@@ -188,7 +188,8 @@ test("sameTurnBatch queues sequentially without cancelling active batch", async 
   await new Promise(r => setTimeout(r, 10));
   h.dispatchGuideCommand([{ type: "attention", selector: "#submit" }], { sameTurnBatch: true, anchor: "turn-same" });
 
-  await new Promise(r => setTimeout(r, 140));
+  // Wait for the second batch itself, even when parallel suites delay timer callbacks.
+  await h.guidePollUntil(() => h.executed[1]?.completed, 2000, 10);
   assert.equal(h.executed.length, 2);
   assert.equal(h.executed[0].completed, true, "batch 1 of same turn must complete");
   assert.equal(h.executed[1].completed, true, "batch 2 of same turn must run sequentially after batch 1");

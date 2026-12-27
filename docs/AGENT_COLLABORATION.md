@@ -49,4 +49,4 @@ NERV MCP가 연결된 대화나 케이스에서는 `case_history`의 `query`로 
 ## A2A(Agent2Agent) 기반 에이전트 통신 및 위임
 
 - **원격 피어 발견과 위임**: 페어링된 NERV 노드는 mTLS + SHA-256 인증서 피닝 위에서 `GET /.well-known/agent.json` Agent Card로 공개 좌석(`skills`)을 교환하고, `POST /a2a`(`message/send`, `tasks/get`, `tasks/cancel`)로 원격 작업 위임을 주고받습니다. 수신 측 `/inbox` 승인 대기(`pending`) 및 회신 검토(`review`) 단계는 A2A `input-required` 상태로 표현됩니다.
-- **콘솔 가시성**: `/seats` 클러스터 원격 노드·좌석 카드, `/inbox` 원격 작업 요청 카드, `/cases/<CASE-ID>` 작업 단계 그래프의 위임 노드에 `A2A` 프로토콜 배지·태스크 상태·`A2A Task ID`가 함께 표시됩니다.
+- **콘솔 가시성**: `/companions` 클러스터 원격 노드·좌석 카드, `/inbox` 원격 작업 요청 카드, `/work/cases/<CASE-ID>` 작업 단계 그래프의 위임 노드에 `A2A` 프로토콜 배지·태스크 상태·`A2A Task ID`가 함께 표시됩니다.

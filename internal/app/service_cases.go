@@ -138,15 +138,38 @@ func (s *Service) ExtendCaseBudget(ctx context.Context, caseID string, addMinute
 
 // CaseProposalOverride carries optional operator edits applied right before admitting a `case_propose` card.
 type CaseProposalOverride struct {
-	Goal              string `json:"goal,omitempty"`
-	Details           string `json:"details,omitempty"`
-	AssignedSeat      string `json:"assigned_seat,omitempty"`
-	MaxMinutes        int    `json:"max_minutes,omitempty"`
-	WorkspaceID       string `json:"workspace_id,omitempty"`
-	TargetBranch      string `json:"target_branch,omitempty"`
-	TargetReleaseID   string `json:"target_release_id,omitempty"`
-	AutoMergeOnVerify bool   `json:"auto_merge_on_verify,omitempty"`
-	ProjectID         string `json:"project_id,omitempty"`
+	Goal                 string `json:"goal,omitempty"`
+	Details              string `json:"details,omitempty"`
+	AssignedSeat         string `json:"assigned_seat,omitempty"`
+	MaxMinutes           int    `json:"max_minutes,omitempty"`
+	WorkspaceID          string `json:"workspace_id,omitempty"`
+	TargetBranch         string `json:"target_branch,omitempty"`
+	TargetReleaseID      string `json:"target_release_id,omitempty"`
+	AutoMergeOnVerify    bool   `json:"auto_merge_on_verify,omitempty"`
+	ProjectID            string `json:"project_id,omitempty"`
+	TargetReleaseIDSet   bool   `json:"target_release_id_set,omitempty"`
+	AutoMergeOnVerifySet bool   `json:"auto_merge_on_verify_set,omitempty"`
+}
+
+// UnmarshalJSON tracks explicit presence of target_release_id (including "") and
+// auto_merge_on_verify (including false) so operator opt-outs override defaults cleanly.
+func (o *CaseProposalOverride) UnmarshalJSON(data []byte) error {
+	type alias CaseProposalOverride
+	var dec alias
+	if err := json.Unmarshal(data, &dec); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		if _, ok := raw["target_release_id"]; ok {
+			dec.TargetReleaseIDSet = true
+		}
+		if _, ok := raw["auto_merge_on_verify"]; ok {
+			dec.AutoMergeOnVerifySet = true
+		}
+	}
+	*o = CaseProposalOverride(dec)
+	return nil
 }
 
 // Normalized returns a trimmed copy or nil if no override fields are set.
@@ -155,19 +178,21 @@ func (o *CaseProposalOverride) Normalized() *CaseProposalOverride {
 		return nil
 	}
 	n := &CaseProposalOverride{
-		Goal:              strings.TrimSpace(o.Goal),
-		Details:           strings.TrimSpace(o.Details),
-		AssignedSeat:      strings.TrimSpace(o.AssignedSeat),
-		MaxMinutes:        o.MaxMinutes,
-		WorkspaceID:       strings.TrimSpace(o.WorkspaceID),
-		TargetBranch:      strings.TrimSpace(o.TargetBranch),
-		TargetReleaseID:   strings.TrimSpace(o.TargetReleaseID),
-		AutoMergeOnVerify: o.AutoMergeOnVerify,
-		ProjectID:         strings.TrimSpace(o.ProjectID),
+		Goal:                 strings.TrimSpace(o.Goal),
+		Details:              strings.TrimSpace(o.Details),
+		AssignedSeat:         strings.TrimSpace(o.AssignedSeat),
+		MaxMinutes:           o.MaxMinutes,
+		WorkspaceID:          strings.TrimSpace(o.WorkspaceID),
+		TargetBranch:         strings.TrimSpace(o.TargetBranch),
+		TargetReleaseID:      strings.TrimSpace(o.TargetReleaseID),
+		AutoMergeOnVerify:    o.AutoMergeOnVerify,
+		ProjectID:            strings.TrimSpace(o.ProjectID),
+		TargetReleaseIDSet:   o.TargetReleaseIDSet || strings.TrimSpace(o.TargetReleaseID) != "",
+		AutoMergeOnVerifySet: o.AutoMergeOnVerifySet || o.AutoMergeOnVerify,
 	}
 	if n.Goal == "" && n.Details == "" && n.AssignedSeat == "" && n.MaxMinutes == 0 &&
 		n.WorkspaceID == "" && n.TargetBranch == "" && n.TargetReleaseID == "" &&
-		!n.AutoMergeOnVerify && n.ProjectID == "" {
+		!n.AutoMergeOnVerify && n.ProjectID == "" && !n.TargetReleaseIDSet && !n.AutoMergeOnVerifySet {
 		return nil
 	}
 	return n

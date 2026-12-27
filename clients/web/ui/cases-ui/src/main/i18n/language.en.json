@@ -1,4 +1,5 @@
 {
+  "cases.stopRun": "Stop",
   "cases.unknownDelegate": "Unknown",
   "cases.advanced": "Advanced settings (Case ID, session, zone, external ref, budget)",
   "cases.archive": "Archive",

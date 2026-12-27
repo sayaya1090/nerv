@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -102,6 +103,8 @@ type caseIdemEntry struct {
 }
 
 type Server struct {
+	magiControls    delegate.MagiControlClient
+	sessionControls *delegate.SessionControlRegistry
 	authState
 	clusterState
 	routingState
@@ -401,6 +404,17 @@ func (s *Server) buildInboxPayload(
 	caseSessionsByCase := make(map[string]string)
 	caseSeats := make(map[string]string)
 	caseGoals := make(map[string]string)
+	defaultsByWorkspace := map[string][]string{}
+	if z == zone.Secure {
+		for _, rel := range allRels {
+			if rel.Zone == z && (workspaceID == "" || rel.WorkspaceID == workspaceID) && rel.State.CanUpdateMilestones() && !s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone).Archived {
+				defaultsByWorkspace[rel.WorkspaceID] = append(defaultsByWorkspace[rel.WorkspaceID], rel.ReleaseID)
+			}
+		}
+		for _, ids := range defaultsByWorkspace {
+			slices.Sort(ids)
+		}
+	}
 	proposalDraftsByDec := make(map[string]app.CaseProposalOverride)
 	ciByDec := make(map[string]*delivery.ReleaseCIReport)
 	gitopsByDec := make(map[string]*delivery.ReleaseGitOpsReport)
@@ -445,6 +459,11 @@ func (s *Server) buildInboxPayload(
 				if seatHint == "" && it.CaseProposal != nil {
 					seatHint = strings.TrimSpace(it.CaseProposal.SuggestedSeat)
 				}
+				ids := defaultsByWorkspace[cObj.WorkspaceID]
+				if cObj.Zone != zone.Secure {
+					ids = nil
+				}
+				defaults := app.ResolveCaseProposalDefaults(cObj.TargetReleaseID, cObj.AutoMergeOnVerify, ids, nil)
 				proposalDraftsByDec[it.DecisionID] = app.CaseProposalOverride{
 					Goal:              strings.TrimSpace(cObj.Goal),
 					Details:           cObj.Details,
@@ -452,8 +471,8 @@ func (s *Server) buildInboxPayload(
 					MaxMinutes:        cObj.Appetite.MaxMinutes,
 					WorkspaceID:       strings.TrimSpace(cObj.WorkspaceID),
 					TargetBranch:      strings.TrimSpace(cObj.TargetBranch),
-					TargetReleaseID:   strings.TrimSpace(cObj.TargetReleaseID),
-					AutoMergeOnVerify: cObj.AutoMergeOnVerify,
+					TargetReleaseID:   defaults.TargetReleaseID,
+					AutoMergeOnVerify: defaults.AutoMergeOnVerify,
 					ProjectID:         strings.TrimSpace(cObj.ProjectID),
 				}
 			}

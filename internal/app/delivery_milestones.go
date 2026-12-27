@@ -86,14 +86,16 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 		}
 
 		found := false
-		linkedVerificationCaseID := ""
+		var completed *delivery.TestMilestone
 		for i := range rel.TestSchedule {
 			if rel.TestSchedule[i].MilestoneID == milestoneID {
 				scope, _ := mcpCallerScopeFrom(ctx)
 				m := rel.TestSchedule[i]
 				replaying := meta != nil && meta.retryScope != ""
 				if err := checkVerificationBinding(rel, m, scope.CaseID, scope.VerificationTarget); err != nil {
-					if !replaying && status == delivery.MilestonePassed && errors.Is(err, ErrInvalidReleaseState) {
+					// Observations made before self-deployment describe the previous
+					// binary. They cannot be replayed once the new server starts.
+					if !replaying && status == delivery.MilestonePassed && errors.Is(err, ErrInvalidReleaseState) && !errors.Is(err, errSelfDeployPending) {
 						if saveErr := s.rememberVerification(ctx, scope, rel, m, actorID, artifactURI, meta, evidence, err.Error()); saveErr != nil {
 							return delivery.Release{}, "", errors.Join(err, saveErr)
 						}
@@ -106,6 +108,28 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					}
 				}
 				if replaying {
+					if archived, err := s.verificationArchived(rel, scope.CaseID); err != nil {
+						return delivery.Release{}, "", err
+					} else if archived {
+						return delivery.Release{}, "", errStaleVerification
+					}
+					current, evs, err := s.LoadCaseWithEvents(ctx, scope.CaseID)
+					if err != nil {
+						return delivery.Release{}, "", err
+					}
+					if current.State != caseflow.Verified && verificationStopped(current, evs) {
+						return delivery.Release{}, "", errStaleVerification
+					}
+					if current.WorkspaceID != rel.WorkspaceID || current.Zone != rel.Zone || m.OwnerSeat != "" && current.AssignedSeat != m.OwnerSeat {
+						return delivery.Release{}, "", errStaleVerification
+					}
+					seats, err := s.loadVerificationSeats(ctx, rel.Zone, rel.WorkspaceID)
+					if err != nil {
+						return delivery.Release{}, "", err
+					}
+					if _, ok := seats[current.AssignedSeat]; !ok {
+						return delivery.Release{}, "", errStaleVerification
+					}
 					if rel.WorkspaceID != scope.WorkspaceID || rel.Zone != zone.Secure {
 						return delivery.Release{}, "", ErrVerificationMilestoneScopeDenied
 					}
@@ -114,6 +138,14 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 						// the case transition. Require the original submission to match.
 						if !matchesVerificationSubmission(m, meta, actorID, artifactURI, evidence) {
 							return delivery.Release{}, "", errStaleVerification
+						}
+						if m.CompletionKind == "agent" {
+							expected, ok := rel.ExpectedCandidateForMilestone(m)
+							if !ok || m.VerifiedSHA != expected.CommitSHA || m.CompletionActor != actorID {
+								return delivery.Release{}, "", errStaleVerification
+							}
+							// Only the case-side completion and archive are missing.
+							return rel, "", s.finalizeVerificationCase(ctx, rel, m)
 						}
 						return rel, "", nil
 					}
@@ -127,6 +159,13 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 				if len(evidence) > 0 && m.Status != status && scope.VerificationTarget == nil {
 					return delivery.Release{}, "", errors.New("test status changed; refresh before recording evidence")
 				}
+				// Journal a complete, scoped submission before the release write so
+				// a restart between the case and release streams needs no new turn.
+				if !replaying && scope.VerificationTarget != nil && status == delivery.MilestonePassed && m.Status == delivery.MilestoneRunning && (meta == nil || meta.OwnerSeat == nil) {
+					if err := s.rememberVerification(ctx, scope, rel, m, actorID, artifactURI, meta, evidence, "검증 결과 저장 대기"); err != nil {
+						return delivery.Release{}, "", err
+					}
+				}
 				if meta != nil {
 					if err := s.validateOwnerChange(ctx, rel, rel.TestSchedule[i], meta.OwnerSeat); err != nil {
 						return delivery.Release{}, "", err
@@ -138,6 +177,9 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					if err := applyMilestoneMetaPatch(&rel, &rel.TestSchedule[i], *meta, metaActor, time.Now().UTC().Format(time.RFC3339), false); err != nil {
 						return delivery.Release{}, "", err
 					}
+				}
+				if m.Status != status {
+					rel.TestSchedule[i].VerificationRecovery = ""
 				}
 				rel.TestSchedule[i].Status = status
 				if evidence != nil {
@@ -176,11 +218,21 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					rel.TestSchedule[i].VerifiedArtifactDigest = ""
 				}
 				if status == delivery.MilestonePassed || status == delivery.MilestoneWaived {
-					rel.TestSchedule[i].CompletedAt = time.Now().Format(time.RFC3339)
+					next := &rel.TestSchedule[i]
+					if m.Status != status || m.CompletedAt == "" {
+						next.CompletedAt = time.Now().Format(time.RFC3339)
+					}
+					if m.Mode == delivery.MilestoneModeAgentAuto && m.Status != status {
+						next.MilestoneCompletion = s.verificationCompletion(rel, *next, scope.VerificationTarget != nil, actorID, meta)
+					}
+					if next.VerificationCaseID != "" && next.CompletionKind != "" {
+						completed = next
+					}
 				} else {
 					rel.TestSchedule[i].CompletedAt = ""
+					rel.TestSchedule[i].MilestoneCompletion = delivery.MilestoneCompletion{}
 				}
-				linkedVerificationCaseID = strings.TrimSpace(rel.TestSchedule[i].VerificationCaseID)
+
 				found = true
 				break
 			}
@@ -206,8 +258,8 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 			return delivery.Release{}, "", appErr
 		}
 		uri, err := s.publishReleaseDeliverable(ctx, rel)
-		if err == nil && status == delivery.MilestonePassed && linkedVerificationCaseID != "" {
-			s.finalizeVerificationCaseOnMilestonePassed(ctx, linkedVerificationCaseID, releaseID, milestoneID)
+		if completed != nil {
+			err = errors.Join(err, s.finalizeVerificationCase(ctx, rel, *completed))
 		}
 		return rel, uri, err
 	}
@@ -662,4 +714,41 @@ func (s *Service) RequestMilestoneWaive(ctx context.Context, _ string, decisionI
 		Data:  b,
 	})
 	return err
+}
+
+func remainingVerificationTodos(steps []CaseStep) int {
+	n := 0
+	for _, step := range steps {
+		if !step.Status.IsTerminal() {
+			n++
+		}
+		n += remainingVerificationTodos(step.Todos)
+	}
+	return n
+}
+
+// Snapshot residual work independently of the outcome. The verification
+// report, task plan and milestone checklist have separate lifecycles.
+func (s *Service) verificationCompletion(rel delivery.Release, m delivery.TestMilestone, bound bool, actor string, meta *MilestoneMetaPatch) delivery.MilestoneCompletion {
+	result := delivery.MilestoneCompletion{CompletionKind: "manual", CompletionActor: actor}
+	if m.Status == delivery.MilestoneWaived {
+		result.CompletionKind = "waived"
+	} else if bound {
+		result.CompletionKind = "agent"
+	}
+	if meta != nil {
+		result.CompletionReason = strings.TrimSpace(meta.AddComment)
+	}
+	checks := 0
+	for _, item := range m.Checklist {
+		if !item.Checked {
+			checks++
+		}
+	}
+	result.RemainingChecks = &checks
+	if m.VerificationCaseID != "" {
+		remaining := remainingVerificationTodos(s.ListCaseSteps(m.VerificationCaseID, rel.Zone, rel.Zone))
+		result.RemainingTodos = &remaining
+	}
+	return result
 }

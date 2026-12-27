@@ -43,6 +43,36 @@ final class MilestoneKanban {
         this.detailModal = detailModal;
     }
 
+    static void renderVerification(HTMLElement parent, JSONObject m) {
+        String recovery = str(m, "verification_recovery").trim();
+        if (!recovery.isEmpty()) {
+            HTMLElement warning = add(parent, "div", recovery);
+            warning.className = "ms-failure-summary";
+            warning.setAttribute("data-verification-recovery", "true");
+            return;
+        }
+        String kind = str(m, "completion_kind");
+        String status = str(m, "status");
+        if (!"passed".equals(status) && !"waived".equals(status)) {
+            add(parent, "span", Labels.t("releases.ms.agentAutoBadge", "에이전트 자동")).className = "badge active";
+            return;
+        }
+        String label = "waived".equals(status) ? Labels.t("releases.ms.waivedCompletion", "승인 면제")
+                : "agent".equals(kind) ? Labels.t("releases.ms.agentCompletion", "자동 검증 통과")
+                : "manual".equals(kind) ? Labels.t("releases.ms.manualCompletion", "수동 마감")
+                : Labels.t("releases.ms.unknownCompletion", "마감 방식 미기록");
+        HTMLElement summary = add(parent, "div", label);
+        summary.setAttribute("data-completion-kind", kind.isEmpty() ? "unknown" : kind);
+        for (String key : new String[]{"completion_actor", "completion_reason", "waive_decision_id", "completed_at"}) {
+            String value = str(m, key).trim();
+            if (!value.isEmpty()) add(summary, "div", value);
+        }
+        if (m.get("remaining_todos") != null && m.get("remaining_checks") != null) {
+            add(summary, "div", Labels.t("releases.ms.remaining", "잔여 투두 / 체크 항목") + " "
+                    + m.get("remaining_todos").toString() + " / " + m.get("remaining_checks").toString());
+        }
+    }
+
     void clear() {
         kanbanLanesEl = null;
         kanbanLanePending = null;
@@ -87,16 +117,24 @@ final class MilestoneKanban {
         List<String> defaultCaseIds = new ArrayList<>();
         String fallbackCase = cases.isEmpty() ? "" : str(cases.get(0), "case_id");
         Set<String> archivedRelIds = host.loadArchivedReleases();
+        String scopedRelId = host.activeScopedReleaseId();
+        String scopedRelLabel = "";
         int hiddenFinalized = 0;
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
             if (r == null) continue;
-            String rid = str(r, "release_id");
+            String rid = str(r, "release_id").trim();
+            if (!scopedRelId.isEmpty() && !scopedRelId.equals(rid)) {
+                continue;
+            }
             String rState = str(r, "state");
             boolean fin = "released".equals(rState) || "rolled_back".equals(rState);
-            if (archivedRelIds.contains(rid) || (fin && !host.showFinalizedMilestones)) {
+            if (scopedRelId.isEmpty() && (archivedRelIds.contains(rid) || (fin && !host.showFinalizedMilestones))) {
                 hiddenFinalized += values(r, "test_schedule").size();
                 continue;
+            }
+            if (!scopedRelId.isEmpty()) {
+                scopedRelLabel = host.formatReleaseLabel(rid, str(r, "version"));
             }
             JSONObject dep = obj(r, "deployment");
             String depCase = dep == null ? "" : str(dep, "deploy_case_id");
@@ -135,6 +173,15 @@ final class MilestoneKanban {
             kanbanCardEls.clear();
             kanbanCardSigs.clear();
             kanbanCardLanes.clear();
+            if (!scopedRelId.isEmpty()) {
+                final String lbl = scopedRelLabel.isEmpty() ? scopedRelId : scopedRelLabel;
+                panel("milestones", () -> {
+                    HTMLElement bar = add(root(), "div", "");
+                    bar.className = "flow-panel rel-archive-bar";
+                    add(bar, "span", Labels.t("releases.ms.noneForScoped", "{0}에 등록된 검증 관문이 없습니다.", lbl));
+                    action(bar, Labels.t("releases.scope.viewAllActive", "전체 활성 보기"), () -> host.setReleaseScope("", true, true), false);
+                }, "empty-scoped", scopedRelId);
+            }
             return;
         }
 
@@ -157,6 +204,10 @@ final class MilestoneKanban {
         }
 
         boolean canManage = Host.canManage() || workspaceTests;
+        final String boardSub = scopedRelId.isEmpty()
+                ? (Labels.t("releases.s019", "총 ") + allMilestones.size() + Labels.t("releases.s020", "개 관문"))
+                : ((scopedRelLabel.isEmpty() ? scopedRelId : scopedRelLabel) + " · "
+                    + Labels.t("releases.s019", "총 ") + allMilestones.size() + Labels.t("releases.s020", "개 관문"));
         panel("milestones", () -> {
             kanbanCardEls.clear();
             kanbanCardSigs.clear();
@@ -165,12 +216,15 @@ final class MilestoneKanban {
                     root(),
                     "TEST MILESTONE KANBAN",
                     Labels.t("releases.s018", "검증 관문 보드"),
-                    Labels.t("releases.s019", "총 ") + allMilestones.size() + Labels.t("releases.s020", "개 관문"),
+                    boardSub,
                     "milestone-board"
             );
-            if (finalHidden > 0 || host.showFinalizedMilestones) {
-                Element panelHead = lanes.parentElement == null ? null : lanes.parentElement.querySelector(".panel-head");
-                if (panelHead != null) {
+            Element panelHead = lanes.parentElement == null ? null : lanes.parentElement.querySelector(".panel-head");
+            if (panelHead != null) {
+                if (!scopedRelId.isEmpty()) {
+                    action(panelHead, Labels.t("releases.scope.viewAllActive", "전체 활성 보기"),
+                            () -> host.setReleaseScope("", true, true), false);
+                } else if (finalHidden > 0 || host.showFinalizedMilestones) {
                     action(panelHead, host.showFinalizedMilestones
                             ? Labels.t("releases.ms.hideFinalized", "종료된 관문 숨기기")
                             : Labels.t("releases.ms.showFinalizedCount", "종료된 관문 {0}건 보기", finalHidden), () -> {
@@ -191,7 +245,7 @@ final class MilestoneKanban {
                 wireKanbanDropLane(kanbanLaneFailed, "failed");
             }
             finishKanban(lanes, null, 1);
-        }, "board", host.showFinalizedMilestones, finalHidden > 0, canManage, workspaceTests);
+        }, "board", scopedRelId, host.showFinalizedMilestones, finalHidden > 0, canManage, workspaceTests);
 
         if (kanbanLanesEl == null) return;
         HTMLElement lanePending = kanbanLanePending;
@@ -294,8 +348,7 @@ final class MilestoneKanban {
                     stChip.addEventListener("click", evt -> Host.go("/releases/stages/" + URL.encodePathSegment(stageId)));
                 }
                 if (MilestoneMode.AGENT_AUTO.matches(msMode)) {
-                    HTMLElement agentBadge = add(stRow, "span", Labels.t("releases.ms.agentAutoBadge", "에이전트 자동"));
-                    agentBadge.className = "badge active";
+                    renderVerification(stRow, m);
                 }
                 if (!verificationCaseId.isEmpty()) {
                     HTMLElement vcBtn = add(stRow, "button", Labels.t("releases.ms.verifyCaseLink", "검증 케이스") + " " + verificationCaseId);

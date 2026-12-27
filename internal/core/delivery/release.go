@@ -99,7 +99,17 @@ type MilestoneAttachment struct {
 	AddedAt string `json:"added_at,omitempty"`
 }
 
+type MilestoneCompletion struct {
+	CompletionKind   string `json:"completion_kind,omitempty"`
+	CompletionActor  string `json:"completion_actor,omitempty"`
+	CompletionReason string `json:"completion_reason,omitempty"`
+	RemainingTodos   *int   `json:"remaining_todos,omitempty"`
+	RemainingChecks  *int   `json:"remaining_checks,omitempty"`
+}
+
 type TestMilestone struct {
+	VerificationRecovery string `json:"verification_recovery,omitempty"`
+	MilestoneCompletion
 	Report                 string                `json:"report,omitempty"`
 	PublishArtifact        string                `json:"publish_artifact,omitempty"`
 	Required               []TestRequirement     `json:"required,omitempty"`
@@ -890,6 +900,16 @@ func RenderReleaseMarkdown(r Release, issues map[string]Issue, resolvedDecisions
 	}
 	b.WriteString("\n")
 
+	for _, m := range r.TestSchedule {
+		if m.CompletionKind == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "- %s (%s) %s · %s · %s · %s %s", m.MilestoneID, m.VerificationCaseID, m.CompletionKind, m.CompletionActor, m.CompletedAt, m.CompletionReason, m.WaiveDecisionID)
+		if m.RemainingTodos != nil && m.RemainingChecks != nil {
+			fmt.Fprintf(&b, " · 잔여 투두 %d / 체크 항목 %d", *m.RemainingTodos, *m.RemainingChecks)
+		}
+		b.WriteString("\n\n")
+	}
 	b.WriteString("## 2. 포함 이슈 및 해결 케이스 추적\n\n")
 	if len(r.IncludedIssue) == 0 {
 		b.WriteString("- 등록된 대상 이슈가 없습니다.\n\n")
@@ -1029,6 +1049,8 @@ func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
 			continue
 		}
 		m.Evidence = nil
+		m.VerificationRecovery = ""
+		m.MilestoneCompletion = MilestoneCompletion{}
 		m.Status, m.VerifiedSHA, m.VerifiedRepo, m.VerifiedEnvironment, m.VerifiedArtifactID, m.VerifiedArtifactDigest, m.CompletedAt, m.ArtifactURI, m.FailureSummary, m.FailureLog = MilestonePending, "", "", "", "", "", "", "", "", ""
 		stage := m.StageID
 		trigger := m.Trigger

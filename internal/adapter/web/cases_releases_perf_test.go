@@ -12,6 +12,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -171,6 +172,61 @@ func TestCasesListSlimsArchivedCasesAndPreservesDetailView(t *testing.T) {
 	if len(archDetail.RecentOutputs) == 0 || len(archDetail.Steps) == 0 {
 		t.Fatalf("detail view for archived case must include full outputs/steps, got %+v", archDetail)
 	}
+
+	t.Run("work archive scope and restore", func(t *testing.T) {
+		get := func(path string, dst any) {
+			t.Helper()
+			rec := doGet("/api/"+path, "")
+			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), dst) != nil {
+				t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+			}
+		}
+		var view app.WorkView
+		get("work?zone=secure&range=all", &view)
+		if len(view.Items) != 1 || view.Items[0].ID != "CASE-ACT-1" || len(view.Runs) != 2 {
+			t.Fatalf("default view: %+v", view)
+		}
+		get("work?zone=secure&include_archived=1", &view)
+		if len(view.Items) != 2 {
+			t.Fatalf("include: %+v", view.Items)
+		}
+		var item work.WorkItem
+		get("work-items/CASE-ARCH-1?zone=secure", &item)
+		if !item.Archived {
+			t.Fatalf("detail: %+v", item)
+		}
+		page := func(query string) work.ItemPage {
+			var p work.ItemPage
+			get("work-items?limit=1&"+query, &p)
+			return p
+		}
+		if p := page("zone=secure"); p.Total != 1 || p.NextCursor != "" {
+			t.Fatalf("default: %+v", p)
+		}
+		if p := page("zone=secure&q=ARCH"); p.Total != 0 {
+			t.Fatalf("search: %+v", p)
+		}
+		if p := page("zone=open&include_archived=1"); p.Total != 0 {
+			t.Fatalf("open: %+v", p)
+		}
+		const all = "zone=secure&include_archived=1"
+		if p := page(all + "&workspace_id=another"); p.Total != 0 {
+			t.Fatalf("workspace: %+v", p)
+		}
+		first := page(all)
+		if first.Total != 2 || first.NextCursor == "" {
+			t.Fatalf("first: %+v", first)
+		}
+		if p := page(all + "&cursor=" + first.NextCursor); p.Total != 2 || len(p.Items) != 1 || !p.Items[0].Archived {
+			t.Fatalf("next: %+v", p)
+		}
+		if _, err := svc.SetCaseArchived(ctx, item.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		if p := page("zone=secure&q=ARCH&status=verified"); p.Total != 1 || len(p.Items) != 1 || p.Items[0].Archived {
+			t.Fatalf("restored: %+v", p)
+		}
+	})
 }
 
 func TestReleasesArchiveOptimizationAndETag304(t *testing.T) {

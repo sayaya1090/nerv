@@ -21,6 +21,7 @@
 - 스테이지 검증 관문(`ProjectMilestoneSpec`)은 수동(`manual`), CI 자동(`ci_auto`), 로컬 스크립트(`script`), 에이전트 자동 검증(`agent_auto`) 네 가지 실행 모드를 지원한다. 모든 모드에 `labels`, `checklist`, `attachments`(링크/런북)를 템플릿으로 선언할 수 있으며, CI 자동(`dispatch`) 관문에는 `{version}`, `{stage_id}`, `{candidate_sha}` 등 치환 변수를 쓰는 `workflow_inputs`를 지정할 수 있다.
 - **에이전트 자동 검증(`agent_auto`) 마일스톤 모드 (`CASE-204`, `CASE-206`)**:
   - `mode = "agent_auto"`로 선언된 체크리스트 마일스톤은 해당 스테이지가 활성화(`testing` 진입 또는 선행 스테이지 통과)될 때 NERV가 **읽기 전용 검증 전용 케이스**(`case.verification_target: {release_id, stage_id, milestone_id, candidate_sha}`, 마일스톤 `verification_case_id`)를 자동 생성·연결해 비동기 실행한다.
+  - **릴리즈 및 배포 → 배포 스테이지**에서 추가(`/releases/stages/new`) 또는 편집(`/releases/stages/<STAGE-ID>`)을 연다. 각 카드의 방식을 `agent_auto`로 선택하고 **실행 컴패니언 (선택)**을 지정한다. 예를 들어 qa 카드의 선택자는 `[data-milestone-id="qa"] [data-ms-field="owner_seat"]`다. 해당 워크스페이스와 구역에서 검증 가능한 컴패니언만 사용한다. 권한이 사라진 경우 다시 지정한다. 신규 계획에만 반영하며 기존 수동 배정과 이력은 보존한다.
   - 담당 시트(`owner_seat`)를 지정하지 않으면 포함 케이스의 주 작성 시트와 다른 시트를 우선으로 **교차 검증 시트**를 자동 선택한다.
   - 검증 전용 케이스는 ① `included_cases` 혼입 차단(`ErrVerificationCaseNotReleasable`, `/releases/new` UI에서도 자동 제외), ② 동일 `(release_id, milestone_id, candidate_sha)` 멱등 생성(`failed` 마일스톤은 재실행 허용) 및 `passed` 시 자동 아카이브(실행 중이 아닌 실패·정체 검증 케이스는 수동 아카이브 가능, `CASE-232`), ③ 독 `default` 세션과 분리된 전용 세션(`verify-...`) 격리·좌석 작업 공간 락(`ErrSeatWorkspaceBusy`) 지수 백오프 대기 및 읽기 전용 `Consult` 강제(쓰기 워크트리·커밋·자동 PR 차단, `CASE-233`), ④ 바인딩된 `(release_id, milestone_id)` 스코프 제한(`nerv_release_update_milestone`의 `checklist`/`comment`/`report` 확장 지원) 4대 시스템 하드 제약으로 보호된다.
 - **범용 로컬 스크립트(`script`) 마일스톤 모드**:
@@ -30,7 +31,7 @@
 - **후처리 자동 태그 및 GitHub Release (`release-tag.yml`)**: `post_release` 스테이지의 `release-tag-announce` 관문을 `ci_auto`(`workflow = "release-tag.yml"`, `trigger = "dispatch"`)로 연결하면 대상 커밋 SHA에 `v{version}` Git 태그를 멱등 생성·푸시하고 릴리즈 노트를 본문으로 GitHub Release를 자동 게시한다. 이후 새 릴리즈 작성(`/releases/new`) 시 `release_targets`와 UI가 직전 배포 태그(없으면 직전 배포 커밋 SHA)로 롤백 기준을 자동 채운다.
 - 릴리즈 계획 수정(`PATCH /api/releases/{releaseID}`) 시 `reset_from_stage`와 `reset_reason`을 지정하면 선행 스테이지의 통과 이력과 체크리스트를 유지한 채 선택한 스테이지부터만 재검증할 수 있으며, `POST /api/releases/{releaseID}/tests` (`stage_id`, `workflow`, `milestone_id`, `force`)로 개별 워크플로나 `script` 관문만 강제 재실행할 수 있다.
 - GitOps나 카나리 커넥터가 설정되지 않은 환경에서는 롤링/카나리/블루-그린 전략 선택 UI와 배지를 숨겨 배포 스크립트와의 혼선을 줄인다.
-- 에이전트 독(`nerv_ui_guide` `fill`)은 `#proj-upstream-targets` 선행 스테이지 칩과 `#proj-milestones` JSON 동적 행 입력(`mode`: `ci_auto`|`script`|`agent_auto`|`manual`, `script`, `script_args`, `detached`, `workflow_inputs`, `publish_artifact`, `labels`, `checklist`, `attachments` 포함)을 모두 지원한다.
+- 에이전트 독(`nerv_ui_guide` `fill`)은 `#proj-upstream-targets` 선행 스테이지 칩과 `#proj-milestones` JSON 동적 행 입력(`mode`: `ci_auto`|`script`|`agent_auto`|`manual`, `owner_seat`(agent_auto 전용), `script`, `script_args`, `detached`, `workflow_inputs`, `publish_artifact`, `labels`, `checklist`, `attachments` 포함)을 모두 지원한다.
 
 ## 배포 실행 방식 (`sync` vs `record`)
 
@@ -205,9 +206,9 @@ sequenceDiagram
   - 연동 바인딩(CI/GitOps/카나리 커넥터, 기본 계획 에이전트)
   - 마일스톤 정책(`manual` / `project_config` / `repo_file_with_fallback`) 및 동적 마일스톤 행 편집기(`manual`, `ci_auto` `observe`/`dispatch`, `script` `detached`, `agent_auto` 읽기 전용 교차 검증 케이스 자동 생성 안내 지원)
   - **연결 사전 진단** 버튼(`POST /api/projects/{projectID}/validate`)
-- **새 릴리즈 작성 (`/releases/new`) & 양방향 검증 케이스 연동 (`/releases` ↔ `/cases`)**:
+- **새 릴리즈 작성 (`/releases/new`) & 양방향 검증 케이스 연동 (`/releases` ↔ `/work/cases`)**:
   - 상단 배포 스테이지 그래프에서 포함할 스테이지를 선택하면 대상 저장소·커넥터·롤백 기준(직전 배포 태그 또는 커밋 SHA)·마일스톤 목록이 자동 채워지며, 포함 케이스 선택 목록에서는 `verification_target`이 있는 검증 전용 케이스가 자동 제외됩니다.
-  - `/releases` 마일스톤 칸반 카드와 상세 모달 상단에는 `agent_auto` 배지와 **`검증 케이스 CASE-xxx` 바로가기 링크**(`.ms-verify-case-link` → `/cases/<verification_case_id>`)가 표시되며, `/cases` 칸반 카드와 상세 화면에는 **`릴리즈 검증` 배지·소속 릴리즈/마일스톤 정보·`/releases` 바로가기 배너**(`.case-verify-banner`)가 양방향으로 연결됩니다.
+  - `/releases` 마일스톤 칸반 카드와 상세 모달 상단에는 `agent_auto` 배지와 **`검증 케이스 CASE-xxx` 바로가기 링크**(`.ms-verify-case-link` → `/work/cases/<verification_case_id>`)가 표시되며, `/work/cases` 칸반 카드와 상세 화면에는 **`릴리즈 검증` 배지·소속 릴리즈/마일스톤 정보·`/releases` 바로가기 배너**(`.case-verify-banner`)가 양방향으로 연결됩니다.
 
 ---
 

@@ -144,6 +144,22 @@ func TestWorkspaceSeatsAgentsAndUsageScoping(t *testing.T) {
 		return w.Body.String()
 	}
 
+	// Run/session controls must reject a viewer before looking up a run or socket.
+	primary := workspace.SeatSessionID("ws-a", "shared-seat")
+	prefix := "/api/seats/shared-seat/sessions/"
+	for _, action := range []string{"compact", "council-mode"} {
+		call(viewerTok, "POST", prefix+primary+"/"+action, `{"enabled":true}`, 403)
+		for _, foreign := range []string{workspace.SeatSessionID("ws-b", "shared-seat"), "dock-u-someone-else", "default"} {
+			call(operatorTok, "POST", prefix+foreign+"/"+action, `{"enabled":true}`, 404)
+		}
+	}
+	call(operatorTok, "GET", prefix+primary+"/controls?zone=secure", "", 200)
+	call(operatorTok, "GET", prefix+primary+"/controls?zone=open", "", 403)
+	call(operatorTok, "GET", "/api/seats/exclusive-b/sessions/"+workspace.SeatSessionID("ws-a", "exclusive-b")+"/controls", "", 404)
+	for _, action := range []string{"interrupt", "steer"} {
+		call(viewerTok, "POST", "/api/runs/not-visible/"+action, `{"directive":"test"}`, 403)
+	}
+
 	// 1. Workspace menus include seats, agents, and cost.
 	var menuResp struct {
 		Menus []MenuEntry `json:"menus"`
@@ -166,10 +182,10 @@ func TestWorkspaceSeatsAgentsAndUsageScoping(t *testing.T) {
 
 	// 2. Viewer permissions & isolation on /api/seats.
 	var viewerSeats struct {
-		Repos            []string                  `json:"repos"`
-		Seats            map[string]archetype.Seat `json:"seats"`
-		CanManageSeats   bool                      `json:"can_manage_workspace_seats"`
-		CanOperateSeats  bool                      `json:"can_operate_workspace_seats"`
+		Repos           []string                  `json:"repos"`
+		Seats           map[string]archetype.Seat `json:"seats"`
+		CanManageSeats  bool                      `json:"can_manage_workspace_seats"`
+		CanOperateSeats bool                      `json:"can_operate_workspace_seats"`
 	}
 	if err := json.Unmarshal([]byte(call(viewerTok, "GET", "/api/seats?zone=secure", "", 200)), &viewerSeats); err != nil {
 		t.Fatal(err)

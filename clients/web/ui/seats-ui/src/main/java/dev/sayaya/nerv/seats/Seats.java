@@ -164,7 +164,6 @@ public class Seats implements EntryPoint {
         if (canManageSeats) {
             panel("provision", () -> seatEditorForm.renderProvisionSeatPanel(payload), fields(payload, "workspace_id", "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
         }
-        panel("org-impact", () -> judgeModelsPanel.renderOrgImpactPanel(scopeKey), scopeKey, lastOrgImpact);
         String localNode=str(payload,"local_node");
         if (!localNode.isEmpty() || !values(payload,"remote_nodes").isEmpty()) {
             panel("local-node", () -> nodeHeading(Labels.t("cluster.local","이 노드"), localNode, "active"), localNode);
@@ -433,9 +432,11 @@ public class Seats implements EntryPoint {
                     });
                 }
             }
-            boolean autoOpenEdit = inDetail && (editRouteOpen || seatId.equals(pendingEditSeatId));
-            if (seatId.equals(pendingEditSeatId)) pendingEditSeatId = "";
-            editBoxRef[0] = seatEditorForm.renderSeatSwitchBox(c, payload, seatId, archId, seatZone, str(row, "delegate"), str(row, "endpoint_profile"), str(row, "model"), str(row, "repo_id"), String.join(", ", curNamespaces), String.join(", ", curConsultWritable), str(row, "folder"), str(row, "start_dir"), curResp, curInst, seatReqCaps, inDetail, autoOpenEdit);
+            if (inDetail) {
+                boolean autoOpenEdit = editRouteOpen || seatId.equals(pendingEditSeatId);
+                if (seatId.equals(pendingEditSeatId)) pendingEditSeatId = "";
+                editBoxRef[0] = seatEditorForm.renderSeatSwitchBox(c, payload, seatId, archId, seatZone, str(row, "delegate"), str(row, "endpoint_profile"), str(row, "model"), str(row, "repo_id"), String.join(", ", curNamespaces), String.join(", ", curConsultWritable), str(row, "folder"), str(row, "start_dir"), curResp, curInst, seatReqCaps, inDetail, autoOpenEdit);
+            }
         }
 
         JSONObject dos = obj(dossiers, seatId);
@@ -519,18 +520,9 @@ public class Seats implements EntryPoint {
         if (canManage || canOperate) {
             HTMLElement foot = add(c, "footer", "");
             foot.className = "seat-card-footer";
-            if (canManage) {
+            if (canManage && !inDetail) {
                 HTMLElement editSeatBtn = actionWithIcon(foot, Labels.t("seats.edit", "에이전트 편집"), () -> {
-                    if (!inDetail) {
-                        Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "/edit");
-                        return;
-                    }
-                    if (editBoxRef[0] != null) {
-                        editBoxRef[0].open = true;
-                        editBoxRef[0].scrollIntoView();
-                        elemental2.dom.Element idEl = editBoxRef[0].querySelector(".seat-switch-id");
-                        if (idEl instanceof HTMLElement) ((HTMLElement) idEl).focus();
-                    }
+                    Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "/edit");
                 }, false, Icons.GEARS, false);
                 editSeatBtn.classList.add("edit-seat-btn");
             }

@@ -78,6 +78,56 @@ public class Releases implements EntryPoint {
     String handledDeepLinkReleaseId = "";
     boolean archiveReleasesOpen = false;
     String archiveReleaseQuery = "";
+    String scopeArchiveQuery = "";
+    boolean releaseScopeAll = false;
+    String pendingCreatedReleaseId = "";
+
+    String activeScopedReleaseId() {
+        return releaseScopeAll ? "" : (selectedGraphReleaseId == null ? "" : selectedGraphReleaseId.trim());
+    }
+
+    JSONObject findReleaseRowById(List<JSONObject> releases, String relId) {
+        if (releases == null || relId == null || relId.trim().isEmpty()) return null;
+        String target = relId.trim();
+        for (JSONObject row : releases) {
+            JSONObject r = obj(row, "release");
+            if (r != null && target.equals(str(r, "release_id").trim())) return row;
+        }
+        return null;
+    }
+
+    void setReleaseScope(String relId, boolean all, boolean syncUrl) {
+        if (all) {
+            releaseScopeAll = true;
+            handledDeepLinkReleaseId = "";
+            if (syncUrl) Host.syncURL("/releases", false);
+            if (!lastSource.isEmpty()) render(lastSource, "");
+            return;
+        }
+        String clean = relId == null ? "" : relId.trim();
+        if (clean.isEmpty()) return;
+        releaseScopeAll = false;
+        selectGraphRelease(clean);
+        handledDeepLinkReleaseId = clean;
+        if (loadArchivedReleases().contains(clean)) {
+            showArchivedReleases = true;
+        }
+        if (!lastSource.isEmpty()) {
+            JSONObject payload = parse(lastSource);
+            JSONObject row = findReleaseRowById(objects(payload, "releases"), clean);
+            if (row != null) {
+                JSONObject rel = obj(row, "release");
+                String stageId = rel == null ? "" : str(rel, "project_id").trim();
+                if (stageId.isEmpty() && rel != null) {
+                    List<String> tids = strings(rel, "target_ids");
+                    if (!tids.isEmpty()) stageId = tids.get(0);
+                }
+                if (!stageId.isEmpty()) selectGraphStage(stageId);
+            }
+        }
+        if (syncUrl) Host.syncURL("/releases/" + URL.encodePathSegment(clean), false);
+        if (!lastSource.isEmpty()) render(lastSource, clean);
+    }
 
     void selectGraphStage(String stage) {
         String clean = stage == null ? "" : stage.trim();
@@ -418,14 +468,23 @@ public class Releases implements EntryPoint {
         boolean workspaceTests = bool(payload, "can_operate_workspace_release");
         Host.onPageCleanup(MilestoneDetailModal::closeModalSilently);
         syncGraphSelectionFromUrl(trimmedDetail, releases);
+        Set<String> archivedRelIds = loadArchivedReleases();
+        String scopedRelId = activeScopedReleaseId();
+        JSONObject scopedRelRow = findReleaseRowById(releases, scopedRelId);
+        JSONObject scopedRelease = scopedRelRow == null ? null : obj(scopedRelRow, "release");
+        boolean canUnarchive = Host.canManage() || canPlan;
+        if (!releases.isEmpty()) {
+            panel("release-scope", () -> ReleaseScopeBar.render(this, releases, archivedRelIds, canUnarchive),
+                    releaseScopeAll, scopedRelId, releaseGraphSignature(releases), new ArrayList<>(archivedRelIds), canUnarchive);
+        }
         if (!releases.isEmpty() || !projects.isEmpty()) {
             pipelineGraph.renderReleaseGraph(payload, projects, releases, cases, Host.canManage() || workspaceTests, Host.canManage() || bool(payload, "can_rollback_workspace_release"));
         }
         milestoneKanban.renderOrPatchMilestoneKanban(projects, releases, cases, objects(payload, "connectors"), workspaceTests);
         syncMilestoneModalFromUrl(trimmedDetail, releases, workspaceTests);
-        panel("trace", () -> pipelineGraph.renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, traceReleaseSignature(releases), new ArrayList<>(loadArchivedReleases()));
+        panel("trace", () -> pipelineGraph.renderTraceabilityGraph(feedbacks, issues, cases, releases),
+                feedbacks, issues, cases, traceReleaseSignature(releases), new ArrayList<>(archivedRelIds), scopedRelId);
 
-        Set<String> archivedRelIds = loadArchivedReleases();
         List<JSONObject> archivedReleaseRows = new ArrayList<>();
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
@@ -435,7 +494,6 @@ public class Releases implements EntryPoint {
             }
         }
         if (!archivedReleaseRows.isEmpty()) {
-            boolean canUnarchive = Host.canManage() || canPlan;
             JSONArray archivedAtInputs = new JSONArray();
             for (JSONObject row : archivedReleaseRows) {
                 archivedAtInputs.set(archivedAtInputs.size(), fields(row, "archived_at"));
@@ -445,17 +503,17 @@ public class Releases implements EntryPoint {
         }
 
         if (!connectorCI.isEmpty()) {
-            panel("ci", () -> prAndCIPanel.renderConnectorWorkflowsPanel(connectorCI, false), connectorCI);
+            panel("ci", () -> prAndCIPanel.renderConnectorWorkflowsPanel(connectorCI, false, scopedRelease), connectorCI, scopedRelId);
         } else if (hasConnectorCI) {
             panel("ci", () -> {
-                HTMLElement asyncSection = prAndCIPanel.renderConnectorWorkflowsPanel(new ArrayList<>(), true);
+                HTMLElement asyncSection = prAndCIPanel.renderConnectorWorkflowsPanel(new ArrayList<>(), true, scopedRelease);
                 SubscriptionBag.forCurrentPage().add(RxHost.loadConnectorCI().subscribe(json -> {
                     if (!asyncSection.isConnected) return;
                     JSONObject ciPayload = parse(json);
                     List<JSONObject> loaded = objects(ciPayload, "connector_ci");
-                    prAndCIPanel.populateConnectorWorkflowsBody(asyncSection, loaded, false);
+                    prAndCIPanel.populateConnectorWorkflowsBody(asyncSection, loaded, false, scopedRelease);
                 }));
-            });
+            }, scopedRelId);
         }
     }
 
@@ -1137,6 +1195,22 @@ public class Releases implements EntryPoint {
         String routeRelId = trimmedDetail == null || trimmedDetail.isEmpty() ? "" : URL.decodePathSegment(trimmedDetail).trim();
         if (routeRelId.isEmpty()) {
             handledDeepLinkReleaseId = "";
+            if (!pendingCreatedReleaseId.isEmpty() && findReleaseRowById(releases, pendingCreatedReleaseId) != null) {
+                releaseScopeAll = false;
+                selectGraphRelease(pendingCreatedReleaseId);
+                pendingCreatedReleaseId = "";
+                return;
+            }
+            if (!releaseScopeAll && (selectedGraphReleaseId == null || selectedGraphReleaseId.trim().isEmpty()
+                    || findReleaseRowById(releases, selectedGraphReleaseId) == null)) {
+                JSONObject first = findFirstActive(releases, loadArchivedReleases());
+                if (first == null && releases != null && !releases.isEmpty()) first = releases.get(0);
+                if (first != null) {
+                    JSONObject rel = obj(first, "release");
+                    String rid = rel == null ? "" : str(rel, "release_id").trim();
+                    if (!rid.isEmpty()) selectGraphRelease(rid);
+                }
+            }
             return;
         }
         if (routeRelId.equals(handledDeepLinkReleaseId)) {
@@ -1148,6 +1222,7 @@ public class Releases implements EntryPoint {
             String relId = str(rel, "release_id").trim();
             if (!routeRelId.equals(relId)) continue;
             handledDeepLinkReleaseId = routeRelId;
+            releaseScopeAll = false;
             selectedGraphReleaseId = relId;
             selectGraphRelease(relId);
             if (loadArchivedReleases().contains(relId)) {

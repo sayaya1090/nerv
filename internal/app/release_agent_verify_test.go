@@ -292,6 +292,9 @@ func TestReleaseAgentVerification_FourHardConstraintsAndMCPChecklist(t *testing.
 	}
 	rels, _ = svc.ListReleases(ctx, zone.Secure)
 	finalMS := rels["REL-AGENT-1"].TestSchedule[0]
+	if finalMS.CompletionKind != "agent" || finalMS.CompletionActor != "agent:"+qaSeat.SeatID || finalMS.RemainingChecks == nil || *finalMS.RemainingChecks != 0 {
+		t.Fatalf("missing agent audit: %+v", finalMS)
+	}
 	if finalMS.Status != delivery.MilestonePassed {
 		t.Fatalf("expected sec-check status=passed, got %s", finalMS.Status)
 	}
@@ -319,82 +322,8 @@ func TestReleaseAgentVerification_FourHardConstraintsAndMCPChecklist(t *testing.
 func TestReleaseAgentVerify_AutoArchiveTransitionsCaseToVerified(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	st, err := jsonl.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := NewService(st, nil)
-	svc.stateRoot = t.TempDir()
-
-	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}
-	if err := svc.ProvisionSeat(ctx, archetype.Seat{
-		SeatID: "qa-soak", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
-		EndpointProfile: "local", Delegate: "spy", AllowedNamespaces: []string{"services/**"},
-	}, ep); err != nil {
-		t.Fatal(err)
-	}
-
-	rel := delivery.Release{
-		ReleaseID:    "REL-SOAK-880",
-		ProjectID:    "nerv-prod",
-		TargetIDs:    []string{"nerv-prod"},
-		TargetRepoID: "nerv",
-		Version:      "v0.10.95",
-		Title:        "Post-prod soak verification",
-		Zone:         zone.Secure,
-		FreezeDate:   "2026-12-26",
-		ReleaseDate:  "2026-12-26",
-		TestSchedule: []delivery.TestMilestone{
-			{
-				MilestoneID: "post-prod-soak",
-				StageID:     "nerv-prod",
-				Mode:        "agent_auto",
-				Title:       "운영 배포 후 안정화 모니터링",
-				PlannedDate: "2026-12-26",
-				Status:      delivery.MilestonePending,
-			},
-		},
-		Deployment: delivery.DeploymentPlan{
-			Environment:  delivery.EnvProduction,
-			Strategy:     delivery.StrategyRolling,
-			CandidateSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-			RollbackRef:  "v0.10.94",
-		},
-	}
-	if _, err := svc.PlanRelease(ctx, rel); err != nil {
-		t.Fatalf("PlanRelease: %v", err)
-	}
-
-	_, vcID, err := svc.RunReleaseAgentVerificationMilestone(ctx, "REL-SOAK-880", "post-prod-soak", false)
-	if err != nil {
-		t.Fatalf("RunReleaseAgentVerificationMilestone: %v", err)
-	}
-	vc, err := svc.LoadCase(ctx, vcID)
-	if err != nil {
-		t.Fatalf("LoadCase(%s): %v", vcID, err)
-	}
-	// Simulate the verification case currently running in investigating state (as during an active consult turn).
-	moveData, _ := json.Marshal(hillMovedPayload{
-		From:            vc.State,
-		To:              caseflow.Investigating,
-		AssignedSeat:    vc.AssignedSeat,
-		AssignedSession: vc.AssignedSession,
-		Reason:          "starting soak verification",
-	})
-	if _, err := st.AppendCase(ctx, vcID, ledger.Event{
-		Type:   ledger.HillMoved,
-		CaseID: vcID,
-		Zone:   vc.Zone,
-		Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
-		Data:   moveData,
-	}); err != nil {
-		t.Fatalf("AppendCase(HillMoved -> investigating): %v", err)
-	}
-	vcBefore, err := svc.LoadCase(ctx, vcID)
-	if err != nil || vcBefore.State != caseflow.Investigating {
-		t.Fatalf("expected case state=investigating before milestone pass, got state=%v err=%v", vcBefore.State, err)
-	}
-
+	svc, _, vcBefore := runningSoakCase(t, false)
+	vcID := vcBefore.ID
 	qaSeat := archetype.Seat{SeatID: "qa-soak", Zone: zone.Secure}
 	scopedCtx := WithMCPCallerScope(ctx, MCPCallerScope{
 		Role:               "operator",
@@ -501,5 +430,148 @@ func TestReleaseAgentStageOwners(t *testing.T) {
 		if err != nil || c.AssignedSeat != rel.TestSchedule[i].OwnerSeat {
 			t.Fatalf("case %s: %+v %v", cid, c, err)
 		}
+	}
+}
+
+func runningSoakCase(t *testing.T, manual bool) (*Service, string, *caseflow.Case) {
+	t.Helper()
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := jsonl.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil)
+	svc.stateRoot = t.TempDir()
+
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "qa-soak", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
+		EndpointProfile: "local", Delegate: "spy", AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+
+	rel := delivery.Release{
+		ReleaseID:    "REL-SOAK-880",
+		ProjectID:    "nerv-prod",
+		TargetIDs:    []string{"nerv-prod"},
+		TargetRepoID: "nerv",
+		Version:      "v0.10.95",
+		Title:        "Post-prod soak verification",
+		Zone:         zone.Secure,
+		FreezeDate:   "2026-12-26",
+		ReleaseDate:  "2026-12-26",
+		TestSchedule: []delivery.TestMilestone{
+			{
+				MilestoneID: "post-prod-soak",
+				StageID:     "nerv-prod",
+				Mode:        "agent_auto",
+				Title:       "운영 배포 후 안정화 모니터링",
+				PlannedDate: "2026-12-26",
+				Status:      delivery.MilestonePending,
+			},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment:  delivery.EnvProduction,
+			Strategy:     delivery.StrategyRolling,
+			CandidateSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			RollbackRef:  "v0.10.94",
+		},
+	}
+	if manual {
+		rel.TestSchedule[0].Checklist = []delivery.ChecklistItem{{ID: "observe", Label: "Observe"}}
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	_, vcID, err := svc.RunReleaseAgentVerificationMilestone(ctx, "REL-SOAK-880", "post-prod-soak", false)
+	if err != nil {
+		t.Fatalf("RunReleaseAgentVerificationMilestone: %v", err)
+	}
+	vc, err := svc.LoadCase(ctx, vcID)
+	if err != nil {
+		t.Fatalf("LoadCase(%s): %v", vcID, err)
+	}
+	// Simulate the verification case currently running in investigating state (as during an active consult turn).
+	moveData, _ := json.Marshal(hillMovedPayload{
+		From:            vc.State,
+		To:              caseflow.Investigating,
+		AssignedSeat:    vc.AssignedSeat,
+		AssignedSession: vc.AssignedSession,
+		Reason:          "starting soak verification",
+	})
+	if _, err := st.AppendCase(ctx, vcID, ledger.Event{
+		Type:   ledger.HillMoved,
+		CaseID: vcID,
+		Zone:   vc.Zone,
+		Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
+		Data:   moveData,
+	}); err != nil {
+		t.Fatalf("AppendCase(HillMoved -> investigating): %v", err)
+	}
+	vcBefore, err := svc.LoadCase(ctx, vcID)
+	if err != nil || vcBefore.State != caseflow.Investigating {
+		t.Fatalf("expected case state=investigating before milestone pass, got state=%v err=%v", vcBefore.State, err)
+	}
+
+	return svc, dir, vcBefore
+}
+
+func TestReleaseAgentVerifyOperatorCompletionRestart(t *testing.T) {
+	for _, kind := range []string{"manual", "waived"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := context.Background()
+			svc, dir, vc := runningSoakCase(t, true)
+			const rel = "REL-SOAK-880"
+			const ms = "post-prod-soak"
+			if _, err := svc.SaveCaseSteps(vc.ID, vc.Zone, []CaseStep{{Title: "finished", Status: CaseStepDone}, {Title: "pending", Status: CaseStepPending}}); err != nil {
+				t.Fatal(err)
+			}
+			status := delivery.MilestonePassed
+			decision := ""
+			if kind == "waived" {
+				status = delivery.MilestoneWaived
+				decision = "dec_soak"
+				if _, _, err := svc.UpdateReleaseMilestone(ctx, rel, ms, status, "", decision, "operator"); !errors.Is(err, ErrWaiveApprovalRequired) {
+					t.Fatal(err)
+				}
+				if err := svc.RequestMilestoneWaive(ctx, vc.ID, decision, rel, ms, "maintenance"); err != nil {
+					t.Fatal(err)
+				}
+				if err := svc.ResolveDecision(ctx, vc.ID, decision, "approve_waive"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, _, err := svc.UpdateReleaseMilestoneWithMeta(ctx, rel, ms, status, "evidence", decision, "operator", &MilestoneMetaPatch{AddComment: "maintenance"}); err != nil {
+				t.Fatal(err)
+			}
+			store, err := jsonl.New(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			replay := NewService(store, nil)
+			replay.stateRoot = svc.stateRoot
+			if err := replay.RecoverReleaseTests(ctx); err != nil {
+				t.Fatal(err)
+			}
+			r, id, err := replay.RunReleaseAgentVerificationMilestone(ctx, rel, ms, false)
+			if err != nil || id != vc.ID {
+				t.Fatalf("requeued %s %v", id, err)
+			}
+			m := r.TestSchedule[0]
+			if m.CompletionKind != kind || m.CompletionActor != "operator" || m.CompletionReason != "maintenance" || m.ArtifactURI != "evidence" || m.WaiveDecisionID != decision || m.RemainingChecks == nil || *m.RemainingChecks != 1 || m.RemainingTodos == nil || *m.RemainingTodos != 1 || m.Checklist[0].Checked {
+				t.Fatalf("lost completion: %+v", m)
+			}
+			after, err := replay.LoadCase(ctx, vc.ID)
+			if err != nil || after.State != caseflow.Closed || !replay.GetCaseArchive(vc.ID, vc.Zone, vc.Zone).Archived || len(replay.ListCaseSteps(vc.ID, vc.Zone, vc.Zone)) != 2 {
+				t.Fatalf("closure %+v %v", after, err)
+			}
+			late := WithMCPCallerScope(ctx, MCPCallerScope{CaseID: vc.ID, VerificationTarget: vc.VerificationTarget})
+			if _, _, err := replay.UpdateReleaseMilestone(late, rel, ms, delivery.MilestonePassed, "", "", "qa"); !errors.Is(err, ErrVerificationMilestoneScopeDenied) {
+				t.Fatalf("late agent: %v", err)
+			}
+		})
 	}
 }

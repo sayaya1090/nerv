@@ -670,7 +670,11 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 			if res := s.BackMergeReleasedBranchToMain(ctx, rel); res.Error != "" {
 				log.Printf("back-merge %s: %s", rel.ReleaseID, res.Error)
 			}
-			_ = s.ForwardMergeReleasedBranchToActiveReleases(ctx, rel)
+			for _, target := range s.ForwardMergeReleasedBranchToActiveReleases(ctx, rel).Targets {
+				if target.SkippedReason != "" || target.Error != "" {
+					log.Printf("forward merge %s -> %s: %s %s", rel.ReleaseID, target.ReleaseID, target.SkippedReason, target.Error)
+				}
+			}
 			if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
 				return delivery.Release{}, err
 			}

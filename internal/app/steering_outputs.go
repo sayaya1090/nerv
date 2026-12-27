@@ -613,22 +613,36 @@ func (s *Service) readAllZoneCaseOutputs(z zone.Zone) []CaseAgentOutputEntry {
 }
 
 func scanCaseOutputFileBounded(path string, maxTailBytes int64) []CaseAgentOutputEntry {
+	items, _ := readCaseOutputTail(path, maxTailBytes)
+	return items
+}
+
+// Dashboard callers tolerate partial history. Recovery must distinguish
+// an absent file (no output yet) from unavailable or incomplete evidence.
+func readCaseOutputTail(path string, maxTailBytes int64) ([]CaseAgentOutputEntry, error) {
 	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer f.Close()
 
 	skipPartialFirstLine := false
 	if maxTailBytes > 0 {
-		if fi, stErr := f.Stat(); stErr == nil && fi.Size() > maxTailBytes {
-			if _, sErr := f.Seek(fi.Size()-maxTailBytes, io.SeekStart); sErr == nil {
-				skipPartialFirstLine = true
+		if fi, err := f.Stat(); err != nil {
+			return nil, err
+		} else if fi.Size() > maxTailBytes {
+			if _, err := f.Seek(fi.Size()-maxTailBytes, io.SeekStart); err != nil {
+				return nil, err
 			}
+			skipPartialFirstLine = true
 		}
 	}
 
 	var out []CaseAgentOutputEntry
+	var malformed error
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	first := true
@@ -645,7 +659,9 @@ func scanCaseOutputFileBounded(path string, maxTailBytes int64) []CaseAgentOutpu
 		var item CaseAgentOutputEntry
 		if json.Unmarshal([]byte(line), &item) == nil && item.CaseID != "" {
 			out = append(out, item)
+		} else {
+			malformed = errors.New("incomplete case output history")
 		}
 	}
-	return out
+	return out, errors.Join(malformed, sc.Err())
 }

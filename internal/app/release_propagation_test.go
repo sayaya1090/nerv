@@ -17,6 +17,7 @@ import (
 type fakePropagationConnector struct {
 	fakeBackMergeConnector
 	mu           sync.Mutex
+	failBase     string
 	compareTable map[string]port.GitHubCompareResult
 	propPRs      []port.CreatePRRequest
 	mergedPRs    []int
@@ -37,6 +38,7 @@ const (
 func (f *fakePropagationConnector) BranchHead(_ context.Context, branch string) (string, error) {
 	return map[string]string{
 		"release/v0.10.83": shaV83,
+		"release/v0.10.89": shaV91, "release/equal": shaV91, "release/preview": shaV91,
 		"release/v0.10.90": shaV90,
 		"release/v0.10.91": shaV91,
 		"release/v0.10.92": shaV92,
@@ -48,6 +50,9 @@ func (f *fakePropagationConnector) BranchHead(_ context.Context, branch string) 
 func (f *fakePropagationConnector) CompareRefs(_ context.Context, baseRef, headRef string) (port.GitHubCompareResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failBase != "" && baseRef == f.failBase {
+		return port.GitHubCompareResult{}, errors.New("comparison offline")
+	}
 	if res, ok := f.compareTable[baseRef+"..."+headRef]; ok {
 		return res, nil
 	}
@@ -81,7 +86,7 @@ func (f *fakePropagationConnector) GetPullRequestDetail(_ context.Context, numbe
 		URL:       fmt.Sprintf("https://github.com/org/repo/pull/%d", number),
 		HeadRef:   req.HeadBranch,
 		BaseRef:   req.BaseBranch,
-		HeadSHA:   "headsha1234",
+		HeadSHA:   shaV90,
 		Mergeable: &mergeable,
 	}, nil
 }
@@ -158,13 +163,35 @@ func TestForwardMergeReleasedBranchToActiveReleases_PropagatesSkipsAndHandlesCon
 	_ = planRel("REL-2026.12.25-v0.10.92", "v0.10.92", "release/v0.10.92", shaV92)
 	_ = planRel("REL-2026.12.25-v0.10.93", "v0.10.93", "release/v0.10.93", shaV93)
 
+	rel90.State = delivery.ReleaseReleased
+	planRel("REL-89", "v0.10.89", "release/v0.10.89", shaV91)
+	planRel("REL-equal", "v0.10.90", "release/equal", shaV91)
+	planRel("REL-unknown", "preview", "release/preview", shaV91)
+	planRel("REL-94", "v0.10.94", "release/v0.10.94", shaV94)
+	fakeGH.failBase = "release/v0.10.94"
 	res := svc.ForwardMergeReleasedBranchToActiveReleases(ctx, rel90)
-	if len(res.Targets) != 3 {
-		t.Fatalf("expected 3 target results, got %+v", res.Targets)
+	if len(res.Targets) != 7 {
+		t.Fatalf("expected 7 target results, got %+v", res.Targets)
 	}
 	byID := map[string]ReleaseBackMergeResult{}
 	for _, tr := range res.Targets {
 		byID[tr.ReleaseID] = tr
+	}
+	for id, want := range map[string]string{"REL-89": "not_later_release", "REL-equal": "not_later_release", "REL-unknown": "version_order_unknown", "REL-94": "comparison_failed"} {
+		if got := byID[id]; got.SkippedReason != want || got.Attempted || got.Merged {
+			t.Errorf("%s: %+v", id, got)
+		}
+	}
+	if len(fakeGH.propPRs) != 2 {
+		t.Fatalf("unexpected PRs: %+v", fakeGH.propPRs)
+	}
+	for _, change := range []func(*delivery.Release){func(r *delivery.Release) { r.Zone = zone.Open }, func(r *delivery.Release) { r.WorkspaceID = "foreign" }, func(r *delivery.Release) { r.TargetRepoID = "foreign" }} {
+		dst := rel90
+		dst.Version = "v0.10.99"
+		change(&dst)
+		if got := forwardScopeReason(rel90, dst); got != "release_scope_mismatch" {
+			t.Fatal(got)
+		}
 	}
 	if !byID["REL-2026.12.25-v0.10.91"].Merged {
 		t.Fatalf("expected v0.10.91 clean forward-merge, got %+v", byID["REL-2026.12.25-v0.10.91"])
@@ -192,7 +219,8 @@ func TestDeployRelease_PredecessorInclusionGateBlocksAndAllowsAfterMerge(t *test
 			},
 		},
 		compareTable: map[string]port.GitHubCompareResult{
-			shaV91 + "..." + shaV90: {Status: "ahead", AheadBy: 2},
+			shaV91 + "..." + shaV90:        {Status: "ahead", AheadBy: 2},
+			"release/v0.10.91..." + shaV90: {Status: "ahead", AheadBy: 2},
 		},
 	}
 	svc := NewService(store, nil).WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
@@ -246,6 +274,19 @@ func TestDeployRelease_PredecessorInclusionGateBlocksAndAllowsAfterMerge(t *test
 	rels, _ := svc.ListReleases(ctx, zone.Secure)
 	rel91 := rels["REL-2026.12.25-v0.10.91"]
 
+	older := rel91
+	older.Version = "v0.10.89"
+	if gap, err := svc.CheckPredecessorReleaseInclusion(ctx, older, ""); err != nil || gap == nil || gap.BlockedReason != "not_later_release" {
+		t.Fatalf("reverse merge advertised %+v %v", gap, err)
+	}
+	// A delayed retry must recheck the branch even when the PR is clean.
+	fakeGH.failBase = rel91.ReleaseBranch
+	fakeGH.propPRs = append(fakeGH.propPRs, port.CreatePRRequest{HeadBranch: "release/v0.10.90", BaseBranch: rel91.ReleaseBranch})
+	retry := svc.RetryReleaseBranchPRMerge(ctx, PendingReleaseRemerge{ReleaseID: rel91.ReleaseID, Kind: RemergeKindForwardMerge, HeadBranch: "release/v0.10.90", BaseBranch: rel91.ReleaseBranch, Connector: "github-nerv", PRNumber: 951})
+	if retry.SkippedReason != "forward_merge_blocked" || len(fakeGH.mergedPRs) != 0 {
+		t.Fatalf("unsafe retry: %+v", retry)
+	}
+	fakeGH.failBase = ""
 	gap, err := svc.CheckPredecessorReleaseInclusion(ctx, rel91, "")
 	if err != nil || gap == nil || gap.MissingCommits != 2 || gap.PredecessorReleaseID != "REL-2026.12.25-v0.10.90" {
 		t.Fatalf("expected PredecessorReleaseGap with 2 missing commits, got gap=%+v err=%v", gap, err)

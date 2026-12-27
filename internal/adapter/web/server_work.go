@@ -78,8 +78,18 @@ func (s *Server) writeWork(w http.ResponseWriter, r *http.Request, z zone.Zone, 
 	if wsID == "" {
 		wsID = filter.WorkspaceID
 	}
+	// Filter only list projections, after building history and source links.
+	// Detail lookups must still resolve IDs against the full authorized set.
+	listItems := func(items []work.WorkItem) []work.WorkItem {
+		if params.Get("include_archived") == "1" {
+			return items
+		}
+		return slices.DeleteFunc(items, func(item work.WorkItem) bool { return item.Archived })
+	}
 	if aggregate {
-		writeNoStoreJSON(w, http.StatusOK, s.svc.WorkView(z, wsID, sources, q, filter.Range, history))
+		view := s.svc.WorkView(z, wsID, sources, q, filter.Range, history)
+		view.Items = listItems(view.Items)
+		writeNoStoreJSON(w, http.StatusOK, view)
 		return
 	}
 	if q.Kind != "" && q.Kind != work.Case && q.Kind != work.Routine {
@@ -112,7 +122,7 @@ func (s *Server) writeWork(w http.ResponseWriter, r *http.Request, z zone.Zone, 
 	}
 	view := s.svc.WorkView(z, wsID, sources, work.Query{}, "all", false)
 	if !itemDetail {
-		writeNoStoreJSON(w, http.StatusOK, work.PageItems(view.Items, q))
+		writeNoStoreJSON(w, http.StatusOK, work.PageItems(listItems(view.Items), q))
 		return
 	}
 	item, ok := work.FindItem(view.Items, q.Kind, path[1])

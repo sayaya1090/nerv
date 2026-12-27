@@ -230,6 +230,7 @@ test('CASE-NERV-765: refreshInboxDrawer and mountInboxDrawerSurface execute with
   let mountedPayload = null;
 
   const sandbox = {
+    inboxState$: null,
     DrawerStore: { isInboxOpen: () => true },
     zone: 'secure',
     modules,

@@ -15,6 +15,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -220,6 +221,20 @@ func TestCompanionWorkloads_ExcludesArchivedAndAbortedCasesFromActiveQueues(t *t
 	})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
+	}
+
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{{"", 0}, {"&include_archived=0", 0}, {"&include_archived=1", 1}} {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:18180/api/seats/orders-api/work-items?zone=secure&type=case"+tc.query, nil)
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		var page work.ItemPage
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &page) != nil || page.Total != tc.want || len(page.Items) != tc.want || (tc.want == 1 && (!page.Items[0].Archived || page.Items[0].ID != cArch.ID)) {
+			t.Fatalf("seat items %q: %d %s", tc.query, rec.Code, rec.Body.String())
+		}
 	}
 
 	// 1. HTTP /api/agents must NOT include the archived case in upcoming_work or squad_matrix,

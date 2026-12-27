@@ -49,6 +49,28 @@ func TestSystemMCPGuideAndOverview(t *testing.T) {
 		t.Fatalf("nerv_system_guide doc lookup failed: handled=%v err=%v res=%+v", handled, err, docRes)
 	}
 
+	// Verify the built-in document, including the default guide returned without a doc selector.
+	for _, body := range []string{guideMap["guide"].(string), docRes.(map[string]any)["content"].(string)} {
+		for _, want := range []string{
+			"/work/cases?create=1", "/work/routines/<ROUTINE-ID>", "/work/runs/<RUN-ID>",
+			"/companions/<SEAT-ID>?tab=work", "/releases/stages/<STAGE-ID>",
+			`[data-ms-field="owner_seat"]`, "#new-case-goal", "#submit-new-case",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("embedded console guide missing %q", want)
+			}
+		}
+	}
+	var scenario uiCommandCollector
+	_, handled, err = s.handleSystemMCP(withUICommandCollector(ctx, &scenario), secSeat, "nerv_ui_guide", json.RawMessage(`{"commands":[
+		{"type":"navigate","path":"/work/cases?create=1"},
+		{"type":"fill","selector":"#new-case-goal","value":"가이드 검증"},
+		{"type":"attention","selector":"#submit-new-case","message":"검토 후 등록하세요."}
+	]}`))
+	if cmds := scenario.snapshot(); !handled || err != nil || len(cmds) != 3 || cmds[0].Path != "/work/cases?create=1" || cmds[1].Selector != "#new-case-goal" || cmds[2].Selector != "#submit-new-case" {
+		t.Fatalf("unexpected guide commands: %+v (%v)", cmds, err)
+	}
+
 	wsRes, handled, err := s.handleSystemMCP(ctx, secSeat, "nerv_workspace_overview", nil)
 	if !handled || err != nil {
 		t.Fatalf("nerv_workspace_overview failed: handled=%v err=%v", handled, err)

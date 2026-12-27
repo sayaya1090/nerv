@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ var ErrPredecessorReleaseNotIncluded = errors.New("predecessor released commits 
 // PredecessorReleaseGap describes missing commits from an already-released predecessor
 // that have not yet been merged into a subsequent active release branch/candidate.
 type PredecessorReleaseGap struct {
+	BlockedReason        string `json:"blocked_reason,omitempty"`
 	PredecessorReleaseID string `json:"predecessor_release_id"`
 	PredecessorVersion   string `json:"predecessor_version,omitempty"`
 	PredecessorBranch    string `json:"predecessor_branch,omitempty"`
@@ -69,12 +71,111 @@ func sameReleaseRepository(a, b delivery.Release) bool {
 	return false
 }
 
+// Only three numeric components have an unambiguous order in both
+// supported release schemes. Do not coerce missing components to zero.
+var propagationVersion = regexp.MustCompile(`^v?[0-9]+[.][0-9]+[.][0-9]+$`)
+
+func forwardScopeReason(src, dst delivery.Release) string {
+	if !src.Zone.Valid() || src.WorkspaceID != dst.WorkspaceID || src.Zone != dst.Zone || !sameReleaseRepository(src, dst) ||
+		(strings.TrimSpace(src.TargetRepoID) == "") != (strings.TrimSpace(dst.TargetRepoID) == "") ||
+		(strings.TrimSpace(src.TargetRepoID) == "" && (strings.TrimSpace(src.Deployment.Connector) == "" || src.Deployment.Connector != dst.Deployment.Connector)) {
+		return "release_scope_mismatch"
+	}
+	for _, v := range []string{src.Version, dst.Version} {
+		if !propagationVersion.MatchString(v) {
+			return "version_order_unknown"
+		}
+		for _, part := range strings.Split(strings.TrimPrefix(v, "v"), ".") {
+			if _, err := strconv.Atoi(part); err != nil {
+				return "version_order_unknown"
+			}
+		}
+	}
+	if compareReleaseSemVer(src.Version, dst.Version) >= 0 {
+		return "not_later_release"
+	}
+	return ""
+}
+
+// Recheck the actual destination branch on every attempt, including
+// delayed conflict-resolution retries. The plan's candidate can be stale.
+func (s *Service) forwardCheck(ctx context.Context, src, dst delivery.Release, headSHA string) ReleaseBackMergeResult {
+	base, head := dst.EffectiveReleaseBranch(), src.EffectiveReleaseBranch()
+	r := ReleaseBackMergeResult{ReleaseID: dst.ReleaseID, ReleaseBranch: head, BaseBranch: base}
+	if reason := forwardScopeReason(src, dst); reason != "" {
+		r.SkippedReason = reason
+		return r
+	}
+	if src.State != delivery.ReleaseReleased || !isHexCommitSHA(src.Deployment.CandidateSHA) {
+		r.SkippedReason = "unconfirmed_released_source"
+		return r
+	}
+	if base == "" || head == "" || base == head || dst.State == delivery.ReleaseReleased || dst.State == delivery.ReleaseRolledBack || s.GetReleaseArchive(dst.ReleaseID, dst.Zone, dst.Zone).Archived {
+		r.SkippedReason = "invalid_forward_target"
+		return r
+	}
+	conn, _, ok := s.resolveGitHubOpsConnector(dst, dst.Deployment.Connector, "")
+	comp, canCompare := conn.(port.BranchComparator)
+	if !ok || !canCompare {
+		r.SkippedReason = "comparison_unavailable"
+		return r
+	}
+	ref := src.Deployment.CandidateSHA
+	if headSHA != "" {
+		if err := releaseContains(ctx, conn, headSHA, ref); err != nil {
+			r.SkippedReason = "source_not_in_head"
+			r.Error = err.Error()
+			return r
+		}
+		ref = headSHA
+	}
+	cmp, err := comp.CompareRefs(ctx, base, ref)
+	switch {
+	case err != nil:
+		r.SkippedReason = "comparison_failed"
+		r.Error = err.Error()
+	case cmp.AheadBy == 0 && (cmp.Status == "identical" || cmp.Status == "behind"):
+		r.SkippedReason = "already_included"
+	case cmp.AheadBy > 0 && (cmp.Status == "ahead" || cmp.Status == "diverged"):
+	default:
+		r.SkippedReason = "comparison_unconfirmed"
+	}
+	return r
+}
+
+func (s *Service) checkForwardRetry(ctx context.Context, dst delivery.Release, head, base, connector, sha string) error {
+	if dst.ReleaseID == "" || dst.EffectiveReleaseBranch() != base || head == "" || sha == "" || connector != dst.Deployment.Connector {
+		return errors.New("forward_merge_binding_mismatch")
+	}
+	rels, err := s.ListReleases(ctx, dst.Zone)
+	if err != nil {
+		return err
+	}
+	var source delivery.Release
+	for _, r := range rels {
+		if r.EffectiveReleaseBranch() != head || r.Zone != dst.Zone || r.WorkspaceID != dst.WorkspaceID || !sameReleaseRepository(r, dst) {
+			continue
+		}
+		if source.ReleaseID != "" {
+			return errors.New("ambiguous_forward_source")
+		}
+		source = r
+	}
+	if source.State != delivery.ReleaseReleased {
+		return errors.New("forward_source_not_released")
+	}
+	if check := s.forwardCheck(ctx, source, dst, sha); check.SkippedReason != "" {
+		return fmt.Errorf("forward merge blocked: %s %s", check.SkippedReason, check.Error)
+	}
+	return nil
+}
+
 // mergeReleaseBranchViaPR opens (or reuses) a Pull Request from headBranch into targetBranch,
 // merges it automatically when clean, and delegates conflicts to AutoMergeConflictResolver.
 func (s *Service) mergeReleaseBranchViaPR(
 	ctx context.Context,
 	rel delivery.Release,
-	headBranch, targetBranch, title, body string,
+	headBranch, targetBranch, title, body, expectedSHA string,
 ) ReleaseBackMergeResult {
 	res := ReleaseBackMergeResult{
 		ReleaseID:     strings.TrimSpace(rel.ReleaseID),
@@ -132,6 +233,10 @@ func (s *Service) mergeReleaseBranchViaPR(
 		return res
 	}
 
+	if live.HeadRef != res.ReleaseBranch || live.BaseRef != res.BaseBranch || live.HeadSHA != expectedSHA {
+		res.SkippedReason = "branch_mismatch"
+		return res
+	}
 	triggerConflict := func(detail string) ReleaseBackMergeResult {
 		res.ConflictTriggered = true
 		res.SkippedReason = "conflict"
@@ -218,7 +323,7 @@ func (s *Service) ForwardMergeReleasedBranchToActiveReleases(ctx context.Context
 		if s.GetReleaseArchive(cand.ReleaseID, released.Zone, cand.Zone).Archived {
 			continue
 		}
-		if !sameReleaseRepository(released, cand) {
+		if cand.WorkspaceID != released.WorkspaceID || cand.Zone != released.Zone || !sameReleaseRepository(released, cand) {
 			continue
 		}
 		targetBranch := cand.EffectiveReleaseBranch()
@@ -231,30 +336,16 @@ func (s *Service) ForwardMergeReleasedBranchToActiveReleases(ctx context.Context
 		return strings.Compare(a.ReleaseID, b.ReleaseID)
 	})
 
-	srcRef := strings.TrimSpace(released.Deployment.CandidateSHA)
-	if srcRef == "" {
-		srcRef = srcBranch
-	}
-
 	for _, target := range activeTargets {
 		targetBranch := target.EffectiveReleaseBranch()
-		if conn, _, ok := s.resolveGitHubOpsConnector(target, target.Deployment.Connector, ""); ok && conn != nil {
-			if comp, hasComp := conn.(port.BranchComparator); hasComp {
-				if cmp, cErr := comp.CompareRefs(ctx, targetBranch, srcRef); cErr == nil && cmp.AheadBy == 0 {
-					out.Targets = append(out.Targets, ReleaseBackMergeResult{
-						ReleaseID:     target.ReleaseID,
-						ReleaseBranch: srcBranch,
-						BaseBranch:    targetBranch,
-						SkippedReason: "already_included",
-					})
-					continue
-				}
-			}
+		if check := s.forwardCheck(ctx, released, target, ""); check.SkippedReason != "" {
+			out.Targets = append(out.Targets, check)
+			continue
 		}
 		title := fmt.Sprintf("nerv(%s): propagate released %s into %s", target.ReleaseID, srcBranch, targetBranch)
 		body := fmt.Sprintf("Automatic forward-merge of released `%s` (%s) into active release branch `%s` (%s) so deployed changes are not lost in subsequent releases.",
 			srcBranch, released.ReleaseID, targetBranch, target.ReleaseID)
-		res := s.mergeReleaseBranchViaPR(ctx, target, srcBranch, targetBranch, title, body)
+		res := s.mergeReleaseBranchViaPR(ctx, target, srcBranch, targetBranch, title, body, released.Deployment.CandidateSHA)
 		out.Targets = append(out.Targets, res)
 	}
 	return out
@@ -285,7 +376,7 @@ func (s *Service) checkPredecessorInclusion(ctx context.Context, target delivery
 	}
 	var preds []delivery.Release
 	for _, cand := range rels {
-		if cand.ReleaseID == target.ReleaseID || cand.WorkspaceID != target.WorkspaceID {
+		if cand.ReleaseID == target.ReleaseID || cand.Zone != target.Zone || cand.WorkspaceID != target.WorkspaceID {
 			continue
 		}
 		// A production deployment can be live while the overall release
@@ -322,6 +413,13 @@ func (s *Service) checkPredecessorInclusion(ctx context.Context, target delivery
 		return strings.Compare(b.ReleaseID, a.ReleaseID)
 	})
 	pred := preds[0]
+	// Never advertise a reverse merge in the planning view. Deployment
+	// still evaluates the pinned candidate independently of this hint.
+	if !deploying && stageID == "" {
+		if reason := forwardScopeReason(pred, target); reason != "" {
+			return &PredecessorReleaseGap{PredecessorReleaseID: pred.ReleaseID, PredecessorVersion: pred.Version, TargetReleaseID: target.ReleaseID, BlockedReason: reason}, nil
+		}
+	}
 	predBranch := pred.EffectiveReleaseBranch()
 	predRef := strings.TrimSpace(pred.Deployment.CandidateSHA)
 	if stageID != "" && len(pred.Deployment.Candidates) == 0 {
@@ -435,14 +533,23 @@ func (s *Service) MergePredecessorReleaseInto(ctx context.Context, targetRelease
 				SkippedReason: "already_included",
 			}, nil
 		}
+		if gap.BlockedReason != "" {
+			return ReleaseBackMergeResult{SkippedReason: gap.BlockedReason}, fmt.Errorf("forward merge blocked: %s", gap.BlockedReason)
+		}
 		pred = rels[gap.PredecessorReleaseID]
+	}
+	if check := s.forwardCheck(ctx, pred, target, ""); check.SkippedReason != "" {
+		if check.SkippedReason == "already_included" {
+			return check, nil
+		}
+		return check, fmt.Errorf("forward merge blocked: %s %s", check.SkippedReason, check.Error)
 	}
 	srcBranch := pred.EffectiveReleaseBranch()
 	targetBranch := target.EffectiveReleaseBranch()
 	title := fmt.Sprintf("nerv(%s): merge predecessor %s into %s", target.ReleaseID, srcBranch, targetBranch)
 	body := fmt.Sprintf("On-demand merge of released predecessor `%s` (%s) into `%s` (%s) before deployment.",
 		srcBranch, pred.ReleaseID, targetBranch, target.ReleaseID)
-	return s.mergeReleaseBranchViaPR(ctx, target, srcBranch, targetBranch, title, body), nil
+	return s.mergeReleaseBranchViaPR(ctx, target, srcBranch, targetBranch, title, body, pred.Deployment.CandidateSHA), nil
 }
 
 // SuggestReleaseBaseBranch inspects the latest released or active predecessor release branch

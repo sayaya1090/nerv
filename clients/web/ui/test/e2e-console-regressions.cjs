@@ -327,7 +327,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
         stage_upstreams: {'nerv-prod': ['nerv-staging']},
         deployment: {environment: 'staging', candidate_sha: '2222222222222222222222222222222222222222', rollback_ref: 'v0.10.89'},
         test_schedule: [
-          {milestone_id: 'stg-ci', stage_id: 'nerv-staging', title: 'Staging CI', status: 'running'},
+          {milestone_id: 'stg-ci', stage_id: 'nerv-staging', title: 'Staging CI', status: 'failed', mode: 'agent_auto', verification_case_id: 'CASE-359', verification_recovery: '재시도 소진 · 09:04 UTC · /cases/CASE-359'},
           {milestone_id: 'prod-smoke', stage_id: 'nerv-prod', title: 'Prod Smoke', status: 'pending'},
         ],
       },
@@ -353,7 +353,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
         deployment: {environment: 'staging', candidate_sha: '1111111111111111111111111111111111111111', rollback_ref: 'v0.10.88'},
         test_schedule: [
           {milestone_id: 'stg-ci', stage_id: 'nerv-staging', title: 'Staging CI', status: 'passed'},
-          {milestone_id: 'prod-smoke', stage_id: 'nerv-prod', title: 'Prod Smoke', status: 'passed'},
+          {milestone_id: 'prod-smoke', stage_id: 'nerv-prod', title: 'Prod Smoke', mode: 'agent_auto', status: 'passed', completion_kind: 'manual', completion_actor: 'qa-operator', completion_reason: 'maintenance window', remaining_todos: 3, remaining_checks: 4},
         ],
       },
       deploy_approval_requested: true,
@@ -471,6 +471,15 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
 
   await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
   await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});
+  await loginTo(page, '/releases/REL-2026.12.25-v0.10.90');
+  const recovery = page.locator('[data-verification-recovery]').first();
+  assert.match(await recovery.textContent({timeout: 8000}), /재시도 소진.*09:04.*CASE-359/);
+  await page.locator('[data-verification-case-id="CASE-359"]').first().waitFor({state: 'attached'});
+  await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
+  await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});
+  const closure = page.locator('[data-completion-kind="manual"]').first();
+  await closure.waitFor({state: 'attached', timeout: 5000});
+  assert.match(await closure.textContent(), /qa-operator.*maintenance window.*3 \/ 4/);
   const stageAttrs = await page.evaluate(() => {
     const stages = Array.from(document.querySelectorAll('.rel-pipe-wrap .rel-pipe-stage')).map(el => ({
       nodeId: el.getAttribute('data-node-id'),
@@ -601,8 +610,10 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   assert.equal(filledState.hasRemove, true);
   await verifier.waitFor({state: 'visible'});
   assert.deepEqual(await verifier.locator('md-select-option').evaluateAll(opts => opts.map(o => o.value)), ['', 'qa-a', 'qa-b']);
-  await verifier.click();
-  await verifier.locator('[value="qa-a"]').click();
+  await page.evaluate(() => window.__nervGuideRx.dispatch([
+    {type: 'fill', selector: '[data-milestone-id="stg-ci"] [data-ms-field="owner_seat"]', value: 'qa-a'},
+  ]));
+  await page.waitForFunction(() => document.querySelector('[data-milestone-id="stg-ci"] [data-ms-field="owner_seat"]')?.value === 'qa-a');
   await page.route('**/api/projects/nerv-staging', route => route.fulfill({json: {}}));
   const request = page.waitForRequest(req => req.url().endsWith('/api/projects/nerv-staging'));
   await page.locator('#proj-submit-btn').click();
@@ -1009,7 +1020,7 @@ async function testMobileResponsiveAndSwimboard(browser) {
 // ============================================================================
 // Suite 4 & 5: #agent-dock activity groups, WS reconnect, keyboard shortcut guard
 // ============================================================================
-async function testDockStreamActivityReconnectAndShortcuts(browser) {
+async function testDockStreamActivityReconnectAndShortcuts(browser, width) {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}});
   page.setDefaultTimeout(8000);
   const pageErrors = [];
@@ -1023,10 +1034,18 @@ async function testDockStreamActivityReconnectAndShortcuts(browser) {
     ws.onMessage(() => ws.send(JSON.stringify({type: 'stream.ready', zone: 'secure', cursors: {}})));
   });
 
+  const controls = [];
+  page.on('dialog', dialog => dialog.accept());
   const baseRun = {case_id: 'CASE-999', run_id: 'run-e2e-1', session_id: 'sess-e2e', seat_id: 'operator'};
   await page.route(origin + '/**', async route => {
     const req = route.request();
     const url = new URL(req.url());
+    if (url.pathname.endsWith('/controls')) return route.fulfill({json: {supported:true, council_readable:true, council_enabled:false, context_percent:65}});
+    if (url.pathname.endsWith('/compact') || url.pathname.endsWith('/council-mode') || url.pathname.startsWith('/api/runs/')) {
+      assert.equal(req.method(), 'POST');
+      controls.push({path:url.pathname, body:req.postDataJSON()});
+      return route.fulfill({json: {ok:true, council_enabled:true, interrupted:true, interrupted_count:1}});
+    }
     if (url.pathname === '/auth/options') return route.fulfill({json: {}});
     if (url.pathname === '/api/stream/ticket') return route.fulfill({json: {ticket: 'e2e-ticket'}});
     if (url.pathname === '/api/menus') {
@@ -1139,6 +1158,35 @@ async function testDockStreamActivityReconnectAndShortcuts(browser) {
   await page.setViewportSize({width: 1440, height: 900});
   await page.waitForTimeout(150);
 
+  {
+    await page.setViewportSize({width, height: 812});
+    const offset = controls.length;
+    await page.locator('#dock-compact-btn').click();
+    await page.mouse.move(1, 1);
+    await page.locator('md-toast[open]').first().waitFor({state:'hidden',timeout:15000});
+    await page.locator('#dock-council-btn').click();
+    await page.mouse.move(1, 1);
+    await page.locator('md-toast[open]').first().waitFor({state:'hidden',timeout:15000});
+    assert.ok(controls[offset].path.endsWith('/sessions/' + controls[offset].body.session_id + '/compact'));
+    assert.ok(controls[offset+1].path.endsWith('/council-mode'));
+    await page.locator('#dock-input').fill('Check run scope');
+    await page.locator('#dock-send').click();
+    await page.mouse.move(1, 1);
+    await page.locator('md-toast[open]').first().waitFor({state:'hidden',timeout:15000});
+    assert.equal(controls[offset+2].path, '/api/runs/run-e2e-1/steer');
+    assert.equal(controls[offset+2].body.directive, 'Check run scope');
+    await page.locator('#dock-stop').click();
+    await page.locator('#stop-turn-cancel').click();
+    assert.equal(controls.length, offset+3);
+    await page.locator('#stop-turn-dialog').waitFor({state:'hidden'});
+    await page.locator('#dock-stop').click();
+    await page.locator('#stop-turn-confirm').click();
+    await page.locator('#stop-turn-dialog').waitFor({state:'hidden'});
+    await page.waitForTimeout(350);
+    assert.equal(controls[offset+3].path, '/api/runs/run-e2e-1/interrupt');
+    await assertNoHorizontalOverflow(page, 'session controls');
+  }
+  await page.setViewportSize({width:1440, height:900});
   // Push live tool + thinking + final text stream update
   await page.waitForFunction(() => true);
   if (activeWs) {
@@ -1173,7 +1221,7 @@ async function testDockStreamActivityReconnectAndShortcuts(browser) {
   if (activeWs) {
     activeWs.close({code: 1006, reason: 'simulated-disconnect'});
   }
-  const retryBtn = page.locator('#stream-retry-btn, .stream-retry-btn').first();
+  const retryBtn = page.locator('#stream-retry').first();
   if (await retryBtn.isVisible({timeout: 2500}).catch(() => false)) {
     await retryBtn.click();
   }
@@ -1312,7 +1360,7 @@ async function main() {
     await testInboxDrawerAndBatchResolve(browser);
     await testReleasesMultiActiveAndPlanForm(browser);
     await testMobileResponsiveAndSwimboard(browser);
-    await testDockStreamActivityReconnectAndShortcuts(browser);
+    for (const width of [1440, 375]) await testDockStreamActivityReconnectAndShortcuts(browser, width);
     await testRoutinesHistoryAndHubBacklinks(browser);
     console.log('ALL E2E REGRESSION SUITES PASSED (0 pageerrors)');
   } finally {

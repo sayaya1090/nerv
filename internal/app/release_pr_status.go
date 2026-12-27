@@ -490,6 +490,7 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			}
 		}
 	}
+	items = filterReleasePRItemsByBranch(items, rel.EffectiveReleaseBranch(), rel.EffectiveBaseBranch())
 	rep := &delivery.ReleasePRReport{
 		ScopeBlockers: blockers,
 		ReferenceURLs: slices.Sorted(maps.Keys(referenceURLs)),
@@ -520,4 +521,36 @@ func firstNonEmptyString(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// A linked open release-to-base back-merge is not an implementation PR.
+// Keep pinned, merged, unreadable and unmatched PRs subject to all release guards.
+func filterReleasePRItemsByBranch(items []delivery.ReleasePRStatus, releaseBranch, baseBranch string) []delivery.ReleasePRStatus {
+	releaseBranch = strings.TrimSpace(releaseBranch)
+	if releaseBranch == "" || len(items) == 0 {
+		return items
+	}
+	hasMatchingBranch := make(map[string]bool)
+	scopeKey := func(it delivery.ReleasePRStatus) string {
+		return strings.ToLower(strings.TrimSpace(it.CaseID)) + "|" + strings.ToLower(strings.TrimSpace(it.Repo))
+	}
+	for _, it := range items {
+		if it.Error == "" && strings.TrimSpace(it.BaseBranch) == releaseBranch && strings.HasPrefix(it.HeadBranch, "nerv/") {
+			hasMatchingBranch[scopeKey(it)] = true
+		}
+	}
+	if len(hasMatchingBranch) == 0 {
+		return items
+	}
+	filtered := make([]delivery.ReleasePRStatus, 0, len(items))
+	for _, it := range items {
+		base := strings.TrimSpace(it.BaseBranch)
+		head := strings.TrimSpace(it.HeadBranch)
+		isExternalHead := strings.HasPrefix(head, "release/") && it.State == "open" && it.PinnedHeadSHA == "" && it.BaseMismatch && it.HeadSHA != ""
+		if hasMatchingBranch[scopeKey(it)] && isExternalHead && base != "" && base == baseBranch && base != releaseBranch {
+			continue
+		}
+		filtered = append(filtered, it)
+	}
+	return filtered
 }

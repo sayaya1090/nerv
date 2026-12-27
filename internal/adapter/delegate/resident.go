@@ -39,23 +39,25 @@ type turnResult struct {
 	err error
 }
 type consultWorker struct {
-	peers         peerMCP
-	retire        chan struct{}
-	serverExited  <-chan struct{}
-	nativeArgs    []string
-	writeSession  bool
-	setRunning    func(bool)
-	setState      func(string)
-	syncCreds     func(force bool)
-	forceCredSync atomic.Bool
-	refreshOAuth  func(context.Context)
-	ctx           context.Context
-	stop          context.CancelFunc
-	signature     [32]byte
-	startedAt     time.Time
-	turns         chan residentTurn
-	done          chan struct{}
-	err           error // published by closing done after process cleanup
+	seatID, sessionID string
+	zone              zone.Zone
+	peers             peerMCP
+	retire            chan struct{}
+	serverExited      <-chan struct{}
+	nativeArgs        []string
+	writeSession      bool
+	setRunning        func(bool)
+	setState          func(string)
+	syncCreds         func(force bool)
+	forceCredSync     atomic.Bool
+	refreshOAuth      func(context.Context)
+	ctx               context.Context
+	stop              context.CancelFunc
+	signature         [32]byte
+	startedAt         time.Time
+	turns             chan residentTurn
+	done              chan struct{}
+	err               error // published by closing done after process cleanup
 }
 
 func (d *CLIDelegate) consultResident(ctx context.Context, home string, signature [32]byte, turn residentTurn, rotateOAuth bool, start func(*consultWorker) error) (port.RunOutput, error) {
@@ -333,6 +335,10 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 			}
 		}
 		defer daemon.close()
+		if strings.TrimSpace(w.seatID) != "" {
+			DefaultSessionControlRegistry().RegisterMagiSocket(string(w.zone), w.seatID, daemon.socket, w.sessionID, daemon.id)
+			defer DefaultSessionControlRegistry().UnregisterMagiSocket(string(w.zone), w.seatID, daemon.socket)
+		}
 		stopRead := context.AfterFunc(w.ctx, daemon.close)
 		defer stopRead()
 	}

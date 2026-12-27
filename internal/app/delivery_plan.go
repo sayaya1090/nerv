@@ -53,7 +53,10 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 		rel.State = delivery.ReleasePlanning
 	}
 	validateOwner := s.verificationOwnerValidator(ctx, rel.Zone, rel.WorkspaceID)
-	for _, m := range rel.TestSchedule {
+	rel.TestSchedule = slices.Clone(rel.TestSchedule)
+	for i, m := range rel.TestSchedule {
+		rel.TestSchedule[i].VerificationRecovery = ""
+		rel.TestSchedule[i].MilestoneCompletion = delivery.MilestoneCompletion{}
 		if err := validateOwner(m.Mode, m.MilestoneID, m.OwnerSeat); err != nil {
 			return "", err
 		}
@@ -195,6 +198,8 @@ type ReleasePlanPatch struct {
 
 // A verification case belongs to one plan, even when the candidate SHA is unchanged.
 func invalidateVerificationCase(m *delivery.TestMilestone, reason string) {
+	m.VerificationRecovery = ""
+	m.MilestoneCompletion = delivery.MilestoneCompletion{}
 	if m.VerificationCaseID == "" {
 		return
 	}
@@ -314,7 +319,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 				return delivery.Release{}, errors.New("reviewed test schedule is empty")
 			}
 			for _, m := range patch.TestSchedule {
-				if m.Workflow != "" || m.Trigger != "" || m.VerifiedSHA != "" || m.WaiveDecisionID != "" || m.Status != delivery.MilestonePending || len(m.Evidence) != 0 {
+				if m.VerificationRecovery != "" || m.MilestoneCompletion != (delivery.MilestoneCompletion{}) || m.Workflow != "" || m.Trigger != "" || m.VerifiedSHA != "" || m.WaiveDecisionID != "" || m.Status != delivery.MilestonePending || len(m.Evidence) != 0 {
 					return delivery.Release{}, errors.New("replacement test steps must be pending")
 				}
 			}

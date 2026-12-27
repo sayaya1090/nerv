@@ -207,7 +207,8 @@ async function run() {
 
     await manager.locator('#railNav .dest[href="/work"]').click();
     await manager.locator('.work-tabs a[href*="/work/cases"]').click();
-    await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
+    await manager.locator('.case-board').first().waitFor();
+    assert.equal(await manager.locator('.stage-pipeline').count(), 0);
     assert((await motions()).includes('lateral-next'),'cases navigation motion: '+JSON.stringify(await motions()));
     assert.equal(await manager.locator('.squad-matrix').count(), 0);
     assert.equal(await manager.locator('.case-board .lane').count(), 4);
@@ -944,7 +945,8 @@ async function run() {
     await english.locator('#railNav .dest[href="/inbox"]').waitFor();
     assert.equal(await english.locator('#railNav .dest[href="/inbox"]').evaluate(el=>el.label),'Inbox');
     assert.equal((await english.locator('#refresh').getAttribute('aria-label')), 'Refresh');
-    await english.getByText('Case progress pipeline by stage',{exact:true}).waitFor();
+    await english.locator('.case-board').first().waitFor();
+    assert.equal(await english.locator('.stage-pipeline').count(), 0);
     assert(!/[가-힣]/.test(await english.locator('#railNav').evaluate(el=>[...el.querySelectorAll('.dest')].map(d=>d.label+' '+d.textContent).join(' '))),'English nav must not contain Korean');
     await english.locator('#open-settings').click();
     await english.locator('#settings-tab-access').click();

@@ -162,7 +162,15 @@ final class ReleaseDetailCard {
         boolean showProdCue = isProdStage && (canDeploy || inFlight);
         if (showProdCue) c.classList.add("is-prod-stage");
         JSONObject predGap = obj(row, "predecessor_gap");
-        if (predGap != null && (int) num(predGap, "missing_commits") > 0) {
+        if (predGap != null && !str(predGap, "blocked_reason").isEmpty()) {
+            String reason = str(predGap, "blocked_reason");
+            String message = "not_later_release".equals(reason)
+                    ? Labels.t("releases.forwardOrder", "같거나 이전 버전으로 자동 전파할 수 없습니다.")
+                    : Labels.t("releases.forwardUnknown", "버전 순서 또는 브랜치 비교를 확인할 수 없어 자동 전파를 차단했습니다.");
+            HTMLElement warning = add(c, "div", message + " " + str(predGap, "predecessor_version") + " (" + reason + ")");
+            warning.className = "rel-pipe-gate-cta is-warn";
+            warning.setAttribute("data-gate-state", "predecessor_gap");
+        } else if (predGap != null && (int) num(predGap, "missing_commits") > 0) {
             String predId = str(predGap, "predecessor_release_id");
             String predVer = str(predGap, "predecessor_version");
             String predBranch = str(predGap, "predecessor_branch");
@@ -598,9 +606,10 @@ final class ReleaseDetailCard {
                 String firstStage = !targetIds.isEmpty() ? targetIds.get(0) : projectId;
                 actionWithIcon(acts, Labels.t("releases.archiveInspect", "상세 보기"), () -> {
                     host.showArchivedReleases = true;
-                    host.selectGraphRelease(relId);
                     if (!firstStage.isEmpty()) host.selectGraphStage(firstStage);
-                    if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
+                    host.setReleaseScope(relId, false, true);
+                    Element topBar = DomGlobal.document.getElementById("release-scope-bar");
+                    if (topBar != null) topBar.scrollIntoView();
                 }, false, Icons.ARROW_RIGHT, true);
             }
             countEl.textContent = Labels.t("releases.archiveResultCount", "표시 ")
