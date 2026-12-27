@@ -48,6 +48,72 @@
     if (menuId === "projects" && curAppPath.startsWith("/projects/")) return curAppPath.slice(10);
     return "";
   }
+  function sanitizeTitleDetailId(raw) {
+    const clean = String(raw || "").split(/[?#]/)[0].replace(/[\u0000-\u001f\u007f]/g, "").replace(/^\/+|\/+$/g, "").trim();
+    if (!clean || clean.length > 80 || /\s/.test(clean)) return "";
+    if (/(?:^|[_-])(token|secret|apikey|api_key|bearer)(?:$|[_-])/i.test(clean)) return "";
+    if (/^(?:eyJ[A-Za-z0-9_-]+\.|(?:ghp|gho|ghu|ghs|ghr|glpat|sk|xox[baprs])[-_])/i.test(clean)) return "";
+    return clean;
+  }
+  function publicTitleDetailId(menuId, curAppPath, detail) {
+    const path = String(curAppPath || "");
+    if (menuId === "cases") {
+      if (path.startsWith("/work/cases/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(12)));
+      if (path.startsWith("/work/routines/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(15)));
+      if (path.startsWith("/work/runs/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(11)));
+      return "";
+    }
+    if (menuId === "seats") {
+      const id = String(detail || "").replace(/\/edit$/, "");
+      return id === "new" ? "" : sanitizeTitleDetailId(id);
+    }
+    if (menuId === "releases") {
+      const d = String(detail || "").replace(/^\/+|\/+$/g, "");
+      if (!d || d === "stages" || d === "stages/new") return "";
+      if (d.startsWith("stages/")) return sanitizeTitleDetailId(safeDecodeURIComponent(d.slice(7).replace(/\/edit$/, "")));
+      return sanitizeTitleDetailId(safeDecodeURIComponent(d));
+    }
+    if (menuId === "hub") return sanitizeTitleDetailId(detail);
+    if (menuId === "projects") {
+      const id = String(detail || "").replace(/\/edit$/, "");
+      return id === "new" ? "" : sanitizeTitleDetailId(id);
+    }
+    return "";
+  }
+  function titleMenuLabel(menu, curAppPath) {
+    if (!menu) return "";
+    if (menu.id === "cases") {
+      const path = String(curAppPath || "");
+      if (path === "/work/cases" || path.startsWith("/work/cases/")) return t("work.cases", "케이스");
+      if (path === "/work/routines" || path.startsWith("/work/routines/")) return t("work.routines", "루틴");
+      if (path === "/work/runs" || path.startsWith("/work/runs/")) return t("work.runs", "실행 이력");
+      if (path === "/work") return t("work.all", "전체 업무");
+    }
+    return t("menu." + menu.id, menu.title || menu.id);
+  }
+  function formatDocumentTitle(state = {}) {
+    const demo = state.isDemo !== undefined ? Boolean(state.isDemo) : isDemoConsole();
+    const demoWord = demo ? t("shell.title.demo", "데모") : "";
+    const product = demoWord ? ("NERV " + demoWord) : "NERV";
+    if (state.signedOut || (!state.section && !state.menu)) {
+      const sub = t("shell.brand.subtitle", "운영 콘솔");
+      return "NERV - " + sub + (demoWord ? (" " + demoWord) : "");
+    }
+    if (state.section) return state.section + " · " + product;
+    const path = state.path || appPath();
+    const menuLabel = titleMenuLabel(state.menu, path);
+    const id = publicTitleDetailId(state.menu.id, path, state.detail !== undefined ? state.detail : detailOf(state.menu.id, path));
+    const parts = [];
+    if (id) parts.push(id);
+    if (menuLabel) parts.push(menuLabel);
+    parts.push(product);
+    return parts.join(" · ");
+  }
+  function syncDocumentTitle(state = {}) {
+    const next = formatDocumentTitle(state);
+    if (next && document.title !== next) document.title = next;
+    return next;
+  }
   function makeRailIconSlot(slotName, viewBox, pathD) {
     const wrap = document.createElement("span");
     wrap.setAttribute("slot", slotName);
@@ -725,6 +791,8 @@
   }
 
   function go(path, opts = {}) {
+    // Keep the first destination until the operator explicitly discards the draft.
+    if (!opts.force && pending?.kind === "leave_dirty") return Promise.resolve();
     const resolvedTarget = resolveLegacyProjectsRedirect(path) || canonicalWorkPath(path);
     if (!opts.force && hasActiveDirtyForm() && String(resolvedTarget || "") !== appPath() && !pending) {
       pending = {kind: "leave_dirty", targetPath: String(resolvedTarget || "")};
@@ -768,6 +836,7 @@
       if (mountedOutput && mountedOutput.menu === menu.id) mountedOutput.detail = nextDetail;
       if (mountedReleases && menu.id === "releases") mountedReleases.detail = nextDetail;
       emitRouteState(appPath(), menu.id, nextDetail);
+      syncDocumentTitle({menu, path: appPath(), detail: nextDetail});
     }
   }
   function register(id, fn) {
@@ -1021,7 +1090,9 @@
     return executeRender(opts, null);
   }
 
+  let workLastRenderRefresh = false;
   async function executeRender(opts = {}, abortCtrl = null) {
+    workLastRenderRefresh = Boolean(opts.livePulse || opts.refreshing);
     if (syncProvisionRoute(appPath()) && provisionModeForPath(appPath())) {
       if (mountedRoute) return;
     }
@@ -1047,11 +1118,15 @@
       runPageCleanups();
       $("nerv-view").replaceChildren();
       $("heading").textContent=t("shell.page.not_found","페이지를 찾을 수 없습니다");
+      syncDocumentTitle({section: t("shell.page.not_found", "페이지를 찾을 수 없습니다")});
       return;
     }
+    const curHeadingPath = appPath();
+    const curHeadingDetail = detailOf(menu.id, curHeadingPath);
     if (!opts.refreshing || menu.id !== lastMenuId) {
       $("heading").textContent=t("menu."+menu.id, menu.title);
     }
+    syncDocumentTitle({menu, path: curHeadingPath, detail: curHeadingDetail});
     if (menu.id === "onboarding") {
       hideProgress();
       runPageCleanups();
@@ -1218,7 +1293,7 @@
         mountedWorkspace = workspaceID;
         mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone, lang} : undefined;
         mountedReleases = menu.id === "releases" ? {body, draw, detail, zone} : undefined;
-        if (!silent && (menu.id !== lastMenuId || detail !== lastDetail)) {
+        if (!silent && !opts.fromHistory && (menu.id !== lastMenuId || detail !== lastDetail)) {
           window.scrollTo(0, 0);
         }
         const detailAttr = menu.id === "seats" ? "data-seat-detail" : "data-case-detail";
@@ -1250,6 +1325,7 @@
         lastMenuId = menu.id; lastMenuIdx = nextIdx; lastDetail = detail;
         if (menu.id !== "settings") lastMainPath = menu.path;
         emitContextState({route: curAppPath});
+        syncDocumentTitle({menu, path: curAppPath, detail});
       }
       if (version === page && !isAborted()) {
         navInFlight = false;
@@ -1265,6 +1341,11 @@
       if (version === page && !isAborted()) {
         navInFlight = false;
         hideProgress();
+        if (err && err.status === 403) {
+          syncDocumentTitle({section: t("shell.page.forbidden", "접근 권한 없음")});
+        } else if (!err || err.status !== 401) {
+          syncDocumentTitle({section: t("shell.page.error", "화면을 불러올 수 없습니다")});
+        }
         const curView = $("nerv-view");
         if (curView && curView.querySelector && curView.querySelector(".nerv-skeleton-grid")) {
           renderRouteErrorState(curView, err, () => render({forceExternalRefresh: opts.forceExternalRefresh}));
@@ -1553,6 +1634,7 @@
     resetAgentDock();
     clearPage(); clearNav();
     $("heading").textContent=t("shell.connecting","연결 중");
+    syncDocumentTitle({section: t("shell.connecting", "연결 중")});
     try {
       if (!prevZone && !workspaceID) {
         workspaceID = urlWorkspaceID() || savedWorkspaceID();

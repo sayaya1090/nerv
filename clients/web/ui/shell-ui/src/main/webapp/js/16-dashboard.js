@@ -33,6 +33,18 @@
   const dashTime = value => Date.parse(value) || 0;
   const dashStamp = value => value ? new Date(value).toLocaleString(lang, {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "—";
   const dashText = key => t("dashboard." + key, key);
+  function formatDashActionMeta(item) {
+    if (!item) return "";
+    const parts = [];
+    if (item.count > 1) {
+      parts.push(dashText("repeatCount").replace("{count}", String(item.count)));
+    }
+    if (item.last) {
+      const timeLabel = item.timeKind === "requested" ? dashText("requestedAt") : dashText("lastOccurred");
+      parts.push(timeLabel + " " + dashStamp(item.last));
+    }
+    return parts.join(" · ");
+  }
   const dashCase = id => (menus.some(m => m.path === "/work") ? "/work/cases/" : "/cases/") + encodeURIComponent(id);
   const dashRelease = id => "/releases/" + encodeURIComponent(id);
   function dashboardModel(data, currentZone, workspace, filters) {
@@ -43,7 +55,7 @@
     const actions = new Map(), work = new Map(), deployed = new Map(), pipeline = [];
     const owners = new Set();
     const delayed = at => at && data.at - at >= 15 * 60000;
-    function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "") {
+    function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "", timeKind = "occurred") {
       const key = JSON.stringify([target, cause]);
       const prev = actions.get(key);
       if (prev) {
@@ -51,7 +63,7 @@
         if (first && (!prev.first || first < prev.first)) prev.first = first;
         prev.last = Math.max(prev.last, last);
         prev.rank = Math.min(prev.rank, rank);
-      } else actions.set(key, {target, rank, label, reason, next, path, first, last, count, stage});
+      } else actions.set(key, {target, rank, label, reason, next, path, first, last, count, stage, timeKind});
     }
     function flow(type, id, title, owner, status, at, path, run) {
       if (owner) owners.add(owner);
@@ -73,7 +85,7 @@
       const cause = [d.kind, d.headline, d.blocking_impact].join("/");
       action(id, cause, d.risk_tier === "high" ? 1 : d.blocking_case ? 2 : 3,
         dashText("approval"), [d.headline, d.blocking_impact].filter(Boolean).join(" · ") || d.kind,
-        dashText("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at);
+        dashText("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at, at, 1, "", "requested");
     }
     for (const [id, c] of cases) {
       const target = c.verification_target, meta = c.dashboard || {};
@@ -239,8 +251,9 @@
           const row = add(box,"article","dash-row");
           const head = add(row,"div","dash-head");
           add(head,"strong",item.rank <= 1 ? "dash-alert" : "",item.label);
-          add(head,"span","",item.target);
-          add(head,"small","", "×" + item.count + " · " + dashStamp(item.last));
+          add(head,"span","dash-target",item.target);
+          const metaText = formatDashActionMeta(item);
+          if (metaText) add(head,"small","dash-action-meta",metaText);
           add(row,"p","",item.reason);
           if (item.stage) link(row,label("upstream"),item.stage);
           link(row,item.next + " →",item.path);
