@@ -14,6 +14,16 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
+func TestFailureExcerptKeepsGoFailureBeforeCleanup(t *testing.T) {
+	raw := "--- FAIL: TestParallelPeerWorkReturnsToOriginalSession (3s)\n    peer_work_test.go:146: git merge: fatal: index.lock\n" +
+		strings.Repeat("warn: injected delivery write failure\n", 200) + "FAIL\tinternal/app\nPost job cleanup."
+	got := extractCIFailureLogExcerpt(raw, 512)
+	if len(got) > 512 || !strings.Contains(got, "--- FAIL: TestParallelPeerWork") ||
+		!strings.Contains(got, "fatal: index.lock") || !strings.Contains(got, "Post job cleanup.") {
+		t.Fatalf("missing failure context: %s", got)
+	}
+}
+
 func TestGitHubConnector_FetchRunFailureLogExtractsRedactsCachesAndCaps(t *testing.T) {
 	t.Parallel()
 

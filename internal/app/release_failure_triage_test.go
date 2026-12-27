@@ -68,7 +68,7 @@ func TestAutoRequestReleaseFailureTriage_IdempotencyHintAndCandidateRefresh(t *t
 				Status:         delivery.CIStatusFailed,
 				RunURL:         "https://github.com/sayaya1090/nerv/actions/runs/999",
 				FailureSummary: "go-test-app failed",
-				FailureLog:     "--- FAIL: TestNudge\n    git rev-parse: signal: segmentation fault ()",
+				FailureLog:     "--- FAIL: TestNudge\n    git rev-parse: signal: segmentation fault ()\n" + strings.Repeat("Post job cleanup.\n", 300),
 			},
 		},
 	}
