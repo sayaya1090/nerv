@@ -98,7 +98,7 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	if c.ParentCase != "" {
 		return nil, fmt.Errorf("handoff execution is managed by case %s", c.ParentCase)
 	}
-	if req.Prompt == "" && !req.ResetFresh && req.ConflictHeadBranch == "" && req.TargetBranch == "" && (req.SeatID == "" || req.SeatID == c.AssignedSeat) {
+	if c.State != caseflow.Verified && req.Prompt == "" && !req.ResetFresh && req.ConflictHeadBranch == "" && req.TargetBranch == "" && (req.SeatID == "" || req.SeatID == c.AssignedSeat) {
 		result, err := s.reconcileCheckpoint(ctx, c, events, false, 0)
 		if err != nil {
 			return nil, err

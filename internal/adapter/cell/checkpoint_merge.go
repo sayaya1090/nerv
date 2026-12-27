@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -68,15 +70,76 @@ func (p *GitWorktreeProvider) VerifyCheckpointMerge(ctx context.Context, repo, b
 	if err != nil {
 		return err
 	}
-	touched := map[string]bool{}
-	for i, path := range strings.Split(later, "\x00") {
-		if i%2 == 1 {
-			touched[path] = true
+	touched := map[string]string{}
+	changes := strings.Split(later, "\x00")
+	for i := 1; i < len(changes); i += 2 {
+		touched[changes[i]] = changes[i-1]
+	}
+	original := strings.Split(source, "\x00")
+	for i := 1; i < len(original); i += 2 {
+		path := original[i]
+		if next, ok := touched[path]; ok {
+			if err := p.checkpointEditsDisjoint(ctx, original[i-1], next); err != nil {
+				return fmt.Errorf("checkpoint path changed after merge: %q: %w", path, err)
+			}
 		}
 	}
-	for i, path := range strings.Split(source, "\x00") {
-		if i%2 == 1 && touched[path] {
-			return fmt.Errorf("checkpoint path changed after merge: %q", path)
+	return nil
+}
+
+var checkpointHunk = regexp.MustCompile(`(?m)^@@ -([0-9]+),([0-9]+) \+([0-9]+),([0-9]+) @@`)
+
+// Compare both diffs in the merged blob's coordinates. Keep three lines of
+// context on both sides. Missing ranges, binary files and mode changes must
+// never be interpreted as disjoint edits.
+func (p *GitWorktreeProvider) checkpointEditsDisjoint(ctx context.Context, original, later string) error {
+	a, b := strings.Fields(original), strings.Fields(later)
+	for _, fields := range [][]string{a, b} {
+		if len(fields) != 5 || fields[4] != "M" || fields[0] != ":"+fields[1] ||
+			(fields[1] != "100644" && fields[1] != "100755") {
+			return fmt.Errorf("not a regular file content edit")
+		}
+	}
+	if a[3] != b[2] {
+		return fmt.Errorf("intermediate blob differs")
+	}
+	type span struct{ start, end int }
+	ranges := func(fields []string, side int) ([]span, error) {
+		diff, err := p.git(ctx, p.repoRoot, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U3", fields[2], fields[3], "--")
+		if err != nil {
+			return nil, err
+		}
+		hunks := checkpointHunk.FindAllStringSubmatch(diff, -1)
+		if len(hunks) == 0 || len(hunks) != strings.Count(diff, "\n@@ ") {
+			return nil, fmt.Errorf("cannot verify text ranges")
+		}
+		var spans []span
+		for _, h := range hunks {
+			start, e1 := strconv.Atoi(h[side])
+			count, e2 := strconv.Atoi(h[side+1])
+			if e1 != nil || e2 != nil || start < 1 || count < 1 || start+count <= start {
+				return nil, fmt.Errorf("invalid text range")
+			}
+			spans = append(spans, span{start, start + count})
+		}
+		return spans, nil
+	}
+	merged, err := ranges(a, 3)
+	if err != nil {
+		return err
+	}
+	subsequent, err := ranges(b, 1)
+	if err != nil {
+		return err
+	}
+	for len(merged) > 0 && len(subsequent) > 0 {
+		switch {
+		case merged[0].end <= subsequent[0].start:
+			merged = merged[1:]
+		case subsequent[0].end <= merged[0].start:
+			subsequent = subsequent[1:]
+		default:
+			return fmt.Errorf("overlapping edits")
 		}
 	}
 	return nil
