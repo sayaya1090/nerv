@@ -81,6 +81,20 @@ async function check(browser, width) {
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
     const columns = await page.locator('.dash-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
     assert.equal(columns,width<=430?1:2);
+    // CASE-NERV-977: KPI 4-col on desktop / 2x2 on mobile, actions above releases on mobile, live/candidate split, active work summary
+    const kpiCols = await page.locator('.dash-metrics').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+    assert.equal(kpiCols, width <= 430 ? 2 : 4);
+    assert.equal(await page.locator('.dash-release-group[data-release-group="live"]').count(), 1);
+    assert.equal(await page.locator('.dash-release-group[data-release-group="candidates"]').count(), 1);
+    await page.locator('.dash-active-work .dash-view-all-work').waitFor();
+    if (width <= 430) {
+      const orderOk = await page.evaluate(() => {
+        const a = document.querySelector('.dash-actions')?.getBoundingClientRect();
+        const r = document.querySelector('.dash-releases')?.getBoundingClientRect();
+        return Boolean(a && r && a.top < r.top);
+      });
+      assert.equal(orderOk, true, 'mobile dashboard must display actions before releases');
+    }
     await page.locator('.dash-bar select').nth(1).selectOption('qa');
     await page.waitForURL(/seat_id=qa/);
     await page.locator('.dash-bar select').first().selectOption('case');
