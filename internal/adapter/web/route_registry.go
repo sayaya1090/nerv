@@ -754,6 +754,51 @@ var httpRouteDefs = []routeDef{
 	},
 	{
 		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/seats/{seatID}/sessions/{sessionID}/controls",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).wsMuxDelegate,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleGetSeatSessionControls },
+	},
+	{
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/seats/{seatID}/sessions/{sessionID}/compact",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).wsMuxDelegate,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleCompactSeatSession },
+	},
+	{
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/seats/{seatID}/sessions/{sessionID}/council-mode",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).wsMuxDelegate,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSetSeatSessionCouncilMode },
+	},
+	{
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/runs/{runID}/interrupt",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).wsMuxDelegate,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleInterruptRun },
+	},
+	{
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/runs/{runID}/steer",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).wsMuxDelegate,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSteerRun },
+	},
+	{
+		spec: RouteSpec{
 			Method: http.MethodPost, Path: "/api/seats/{seatID}/switch",
 			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
 			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin,

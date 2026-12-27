@@ -194,6 +194,12 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		sessID = s.PreferredSeatSessionForSeat(ctx, st)
 	}
 
+	if requestID != "" && st.Zone == zone.Secure {
+		if note := s.takeDockDirective(scope.WorkspaceID, st.SeatID, sessID); note != "" {
+			q = note + "\n\n" + q
+		}
+	}
+
 	loadTurns := sync.OnceValue(func() []SeatInquiry {
 		var sessionTurns []SeatInquiry
 		if st.Zone == zone.Secure && sessID != "default" {

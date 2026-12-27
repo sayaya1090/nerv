@@ -726,12 +726,24 @@ public class View {
     private static String[] splitToolLine(String line) {
         String tag = "tool";
         String rest = line;
-        if (line.startsWith("[tool:fail] ")) {
+        if (line.startsWith("[tool:start] ")) {
+            tag = "tool:start";
+            rest = line.substring(13).trim();
+        } else if (line.startsWith("[tool:done] ")) {
+            tag = "tool:done";
+            rest = line.substring(12).trim();
+        } else if (line.startsWith("[tool:fail] ")) {
             tag = "tool:fail";
             rest = line.substring(12).trim();
         } else if (line.startsWith("[tool] ")) {
             tag = "tool";
             rest = line.substring(7).trim();
+        } else if (line.startsWith("[harness] ") || line.startsWith("[permission] ") || line.startsWith("[warning] ") || line.startsWith("[note] ")) {
+            int close = line.indexOf(']');
+            if (close > 1) {
+                tag = line.substring(1, close);
+                rest = line.substring(close + 1).trim();
+            }
         } else if (line.startsWith("[cmd] ")) {
             tag = "cmd";
             rest = line.substring(6).trim();

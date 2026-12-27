@@ -80,7 +80,10 @@ func (s *Service) resolveCasePRConflict(ctx context.Context, caseID, releaseID s
 
 	var latestPR caseflow.CasePullRequest
 	if prs := collectCasePullRequests(c); len(prs) > 0 {
-		latestPR = prs[len(prs)-1]
+		latestPR, err = s.selectConflictResolutionPR(ctx, c, prs)
+		if err != nil {
+			return ResolveCasePRConflictResult{}, err
+		}
 	}
 	headBranch := strings.TrimSpace(latestPR.HeadBranch)
 	if headBranch == "" {
@@ -643,4 +646,127 @@ func (s *Service) pushBackMergeResolution(ctx context.Context, c *caseflow.Case,
 		return errors.New("release PR changed during verification")
 	}
 	return provider.PushReleaseResolution(ctx, cell, pr.HeadRef, pr.BaseRef, p.HeadSHA, p.BaseSHA, creator.PushAuthToken())
+}
+
+func (s *Service) selectConflictResolutionPR(ctx context.Context, c *caseflow.Case, prs []caseflow.CasePullRequest) (caseflow.CasePullRequest, error) {
+	if len(prs) == 0 {
+		return caseflow.CasePullRequest{}, nil
+	}
+
+	var (
+		conflictedOpenNerv *caseflow.CasePullRequest
+		firstOpenNerv      *caseflow.CasePullRequest
+		firstOpenNonNerv   *caseflow.CasePullRequest
+		firstMergedNerv    *caseflow.CasePullRequest
+		firstClosed        *caseflow.CasePullRequest
+		firstClosedMerged  bool
+	)
+
+	for i := len(prs) - 1; i >= 0; i-- {
+		pr := prs[i]
+		merged := false
+		state := ""
+		var mergeable *bool
+
+		if _, ops, ok := s.resolveGitHubOpsConnector(delivery.Release{WorkspaceID: c.WorkspaceID, Zone: c.Zone}, pr.Connector, pr.Repo); ok && pr.Number > 0 {
+			var (
+				detail port.GitHubPRDetail
+				err    error
+			)
+			if summaryOps, hasSummary := ops.(interface {
+				GetPullRequestSummary(ctx context.Context, number int) (port.GitHubPRDetail, error)
+			}); hasSummary {
+				detail, err = summaryOps.GetPullRequestSummary(ctx, pr.Number)
+			} else {
+				detail, err = ops.GetPullRequestDetail(ctx, pr.Number)
+			}
+			if err != nil {
+				return caseflow.CasePullRequest{}, err
+			}
+			if detail.HeadRef != "" && pr.HeadBranch != "" && detail.HeadRef != pr.HeadBranch {
+				return caseflow.CasePullRequest{}, fmt.Errorf("PR #%d head branch changed", pr.Number)
+			}
+			merged = detail.Merged
+			state = strings.ToLower(strings.TrimSpace(detail.State))
+			mergeable = detail.Mergeable
+			pr.HeadBranch = firstNonEmptyString(detail.HeadRef, pr.HeadBranch)
+			pr.BaseBranch = firstNonEmptyString(detail.BaseRef, pr.BaseBranch)
+			pr.URL = firstNonEmptyString(detail.URL, pr.URL)
+			pr.Title = firstNonEmptyString(detail.Title, pr.Title)
+		} else if pr.Number > 0 {
+			return caseflow.CasePullRequest{}, fmt.Errorf("PR #%d 상태 조회 불가", pr.Number)
+		}
+
+		closedOrMerged := merged || state == "merged" || state == "closed"
+		head := strings.TrimSpace(pr.HeadBranch)
+		isNerv := head == "" || strings.HasPrefix(head, "nerv/")
+
+		prCopy := pr
+		if !closedOrMerged && isNerv {
+			if conflictedOpenNerv == nil && mergeable != nil && !*mergeable {
+				conflictedOpenNerv = &prCopy
+			}
+			if firstOpenNerv == nil {
+				firstOpenNerv = &prCopy
+			}
+			continue
+		}
+		if !closedOrMerged && !isNerv {
+			if firstOpenNonNerv == nil {
+				firstOpenNonNerv = &prCopy
+			}
+			continue
+		}
+		if firstClosed == nil {
+			firstClosed = &prCopy
+			firstClosedMerged = merged || state == "merged"
+		}
+		if (merged || state == "merged") && isNerv && firstMergedNerv == nil {
+			firstMergedNerv = &prCopy
+		}
+	}
+
+	if conflictedOpenNerv != nil {
+		return *conflictedOpenNerv, nil
+	}
+	if firstOpenNerv != nil {
+		return *firstOpenNerv, nil
+	}
+	if firstOpenNonNerv != nil {
+		baseLabel := firstNonEmptyString(firstOpenNonNerv.BaseBranch, "대상 브랜치")
+		if firstMergedNerv != nil {
+			return caseflow.CasePullRequest{}, fmt.Errorf(
+				"%s (%s)는 이미 머지되었고, 남아 있는 %s (%s → %s)는 NERV 관리 브랜치(nerv/*)가 아니어서 자동 충돌 해결을 지원하지 않습니다 — GitHub에서 수동으로 충돌을 해결하거나 닫아 주세요",
+				formatCasePRLabel(*firstMergedNerv, firstMergedNerv.HeadBranch), firstMergedNerv.HeadBranch,
+				formatCasePRLabel(*firstOpenNonNerv, firstOpenNonNerv.HeadBranch), firstOpenNonNerv.HeadBranch, baseLabel,
+			)
+		}
+		return caseflow.CasePullRequest{}, fmt.Errorf(
+			"%s (%s → %s)는 NERV 관리 브랜치(nerv/*)가 아니어서 자동 충돌 해결을 지원하지 않습니다 — GitHub에서 수동으로 충돌을 해결하거나 닫아 주세요",
+			formatCasePRLabel(*firstOpenNonNerv, firstOpenNonNerv.HeadBranch), firstOpenNonNerv.HeadBranch, baseLabel,
+		)
+	}
+	if firstClosed != nil {
+		if firstClosedMerged {
+			return caseflow.CasePullRequest{}, fmt.Errorf(
+				"%s (%s)는 이미 머지 완료된 상태라 충돌 해결이 필요하지 않습니다",
+				formatCasePRLabel(*firstClosed, firstClosed.HeadBranch), firstClosed.HeadBranch,
+			)
+		}
+		return caseflow.CasePullRequest{}, fmt.Errorf(
+			"%s (%s)는 이미 닫힌(closed) 상태라 충돌 해결을 수행할 수 없습니다",
+			formatCasePRLabel(*firstClosed, firstClosed.HeadBranch), firstClosed.HeadBranch,
+		)
+	}
+	return prs[len(prs)-1], nil
+}
+
+func formatCasePRLabel(pr caseflow.CasePullRequest, fallback string) string {
+	if pr.Number > 0 {
+		return fmt.Sprintf("PR #%d", pr.Number)
+	}
+	if s := strings.TrimSpace(fallback); s != "" {
+		return s
+	}
+	return "PR"
 }

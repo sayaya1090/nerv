@@ -20,7 +20,8 @@ async function check(browser, width) {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   };
   assert.equal(new URL(page.url()).pathname, '/work/cases');
-  assert.equal(await page.locator('.squad-matrix').count(), 0);
+  await page.locator('.case-board').waitFor();
+  assert.equal(await page.locator('.stage-pipeline, .squad-matrix').count(), 0);
   if (width === 1440) {
     // Same pathname: the guide must honor the create query before filling.
     await page.evaluate(() => window.__nervGuideRx.dispatch([
@@ -39,6 +40,7 @@ async function check(browser, width) {
     await page.locator('.case-board').waitFor();
   }
   await tap(0, '/work');
+  assert.equal(await page.locator('.stage-pipeline').count(), 0);
   if (width === 1440) {
     await page.evaluate(() => window.NervConsole.setLang('en'));
     await view.getByRole('link', {name: 'All work', exact: true}).waitFor();

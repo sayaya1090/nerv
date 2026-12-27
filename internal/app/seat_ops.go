@@ -88,6 +88,10 @@ func (s *Service) CancelSeatRun(ctx context.Context, readerZone zone.Zone, req C
 	for runKey, ent := range s.activeRuns {
 		if matches(ent.info) {
 			ent.userCancelled = true
+			key := dockDirectiveKey{ent.info.WorkspaceID, ent.info.SeatID, ent.info.SessionID}
+			if s.dockDirectives[key].runID == ent.info.RunID {
+				delete(s.dockDirectives, key)
+			}
 			s.activeRuns[runKey] = ent
 			toStopLocal = append(toStopLocal, ent)
 			if _, seen := cancelledSet[ent.info.RunID]; !seen {
