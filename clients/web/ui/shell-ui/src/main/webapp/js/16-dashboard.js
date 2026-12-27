@@ -29,7 +29,7 @@
     return snapshot;
   }
 
-  const dashKinds = ["running", "delayed", "scheduled", "failed"];
+  const dashKinds = ["running", "delayed", "failed", "scheduled"];
   const dashTime = value => Date.parse(value) || 0;
   const dashStamp = value => value ? new Date(value).toLocaleString(lang, {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "—";
   const dashText = key => t("dashboard." + key, key);
@@ -47,6 +47,11 @@
   }
   const dashCase = id => (menus.some(m => m.path === "/work") ? "/work/cases/" : "/cases/") + encodeURIComponent(id);
   const dashRelease = id => "/releases/" + encodeURIComponent(id);
+  function dashRun(type, path, runId) {
+    const run = encodeURIComponent(runId);
+    return menus.some(m => m.path === "/work") ? "/work/runs/" + run
+      : path + (type === "case" ? "?tab=runs&run=" : "?run=") + run;
+  }
   function dashboardModel(data, currentZone, workspace, filters) {
     const visible = item => item && (!item.zone || item.zone === currentZone) &&
       (!workspace || !item.workspace_id || item.workspace_id === workspace);
@@ -116,7 +121,8 @@
           if (o.status !== recent.status || (o.runtime_error || o.headline || o.status) !== cause) break;
           streak.push(o);
         }
-        action(id, cause, 2, dashText("executionFailed"), cause, dashText("inspect"), dashCase(id),
+        action(id, cause, 2, dashText("executionFailed"), cause, recent.run_id ? dashText("history") : dashText("inspect"),
+          recent.run_id ? dashRun("case", dashCase(id), recent.run_id) : dashCase(id),
           dashTime(streak.at(-1).created_at), at, streak.length);
       }
       const running = active || (open && !blocked && !failed && ["cell_running","gate_checking","investigating","integrating"].includes(c.state));
@@ -142,7 +148,8 @@
         }
         action(rt.id, rt.last_error || rt.last_status, rt.auto_paused ? 1 : 2,
           dashText("executionFailed"), rt.title + " · " + (rt.last_error || rt.last_status),
-          rt.auto_paused ? dashText("resume") : dashText("inspect"), path,
+          rt.auto_paused ? dashText("resume") : run ? dashText("history") : dashText("inspect"),
+          !rt.auto_paused && run ? dashRun("routine", path, run.run_id) : path,
           dashTime(streak.at(-1)?.started_at) || at, at, streak.length || 1);
       }
       const status = running ? delayed(at) ? "delayed" : "running" :
@@ -239,27 +246,12 @@
       refresh.onclick = () => render({refreshing:true});
       if (data.errors.length) add(wrap,"p","dash-alert",label("unavailable") + " · " + data.errors.map(label).join(", ")).setAttribute("role","alert");
       const grid = add(wrap,"div","dash-grid");
-      function section(key) {
-        const box = add(grid,"section","dash-box dash-" + key);
+      function section(key, extraCls = "") {
+        const box = add(grid,"section",("dash-box dash-" + key + (extraCls ? " " + extraCls : "")));
         add(box,"h2","",label(key));
         return box;
       }
-      if (!list) {
-        const box = section("actions");
-        if (!model.actions.length) add(box,"p","",label(data.errors.length ? "partial" : "clear"));
-        for (const item of model.actions) {
-          const row = add(box,"article","dash-row");
-          const head = add(row,"div","dash-head");
-          add(head,"strong",item.rank <= 1 ? "dash-alert" : "",item.label);
-          add(head,"span","dash-target",item.target);
-          const metaText = formatDashActionMeta(item);
-          if (metaText) add(head,"small","dash-action-meta",metaText);
-          add(row,"p","",item.reason);
-          if (item.stage) link(row,label("upstream"),item.stage);
-          link(row,item.next + " →",item.path);
-        }
-      }
-      const flow = section("flow");
+      const flow = section("flow", list ? "" : "dash-span-full");
       const bar = add(flow,"div","dash-bar");
       function select(key, options) {
         const input = add(bar,"select");
@@ -277,10 +269,10 @@
       const metrics = add(flow,"div","dash-metrics");
       for (const status of dashKinds.filter(k => !filters.status || filters.status === k)) {
         const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
-        const metric = link(metrics,"",route({status},true));
+        const metric = link(metrics,"",route({status},true),"dash-kpi");
         metric.dataset.flow = status;
-        add(metric,"span","",label(status));
-        add(metric,"strong","",incomplete ? "—" : rows.length);
+        add(metric,"span","dash-kpi-label",label(status));
+        add(metric,"strong","dash-kpi-count",incomplete ? "—" : rows.length);
         if (!list) continue;
         if (!rows.length && !incomplete && filters.status) add(flow,"p","",label("empty"));
         for (const row of rows) {
@@ -288,9 +280,7 @@
           add(line,"small","",[label(row.type),label(status),row.owner,dashStamp(row.at)].filter(Boolean).join(" · "));
           link(line,row.id + " · " + row.title,row.path);
           if (row.run) {
-            const run = encodeURIComponent(row.run);
-            const path = menus.some(m => m.path === "/work") ? "/work/runs/" + run : row.path + (row.type === "case" ? "?tab=runs&run=" : "?run=") + run;
-            link(line,label("history") + " →",path);
+            link(line,label("history") + " →",dashRun(row.type, row.path, row.run));
           }
         }
       }
@@ -299,34 +289,84 @@
         link(flow,label("home"),route({},false));
         return;
       }
+      const box = section("actions");
+      if (!model.actions.length) add(box,"p","",label(data.errors.length ? "partial" : "clear"));
+      for (const item of model.actions) {
+        const row = add(box,"article","dash-row");
+        row.dataset.priority = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
+        const head = add(row,"div","dash-head");
+        add(head,"strong",item.rank <= 1 ? "dash-alert dash-priority-badge" : "dash-priority-badge",item.label);
+        add(head,"span","dash-target",item.target);
+        const metaText = formatDashActionMeta(item);
+        if (metaText) add(head,"small","dash-action-meta",metaText);
+        add(row,"p","dash-reason",item.reason);
+        const actionLinks = add(row,"div","dash-action-links");
+        if (item.stage) link(actionLinks,label("upstream"),item.stage,"dash-action-link");
+        link(actionLinks,item.next + " →",item.path,"dash-action-link is-primary");
+      }
       const release = section("releases");
       if (data.errors.includes("releases")) {
         add(release,"p","dash-alert",label("unavailable"));
-        return;
-      }
-      add(release,"h3","",label("live"));
-      if (!model.deployed.length) add(release,"p","",label("noReceipt"));
-      for (const d of model.deployed) {
-        const a = link(release,"",d.path,"dash-head");
-        add(a,"strong","",d.stage);
-        add(a,"span","",(d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")));
-        add(a,"small","",dashStamp(d.at));
-      }
-      add(release,"h3","",label("pipeline"));
-      if (!model.pipeline.length) add(release,"p","",label("empty"));
-      for (const r of model.pipeline) {
-        const row = add(release,"article","dash-row");
-        link(row,[r.version || r.id,r.sha?.slice(0,8),r.state].filter(Boolean).join(" · "),r.path);
-        if (r.readiness?.milestones_total) {
-          const {milestones_passed:done,milestones_total:total} = r.readiness;
-          const progress = add(row,"progress");
-          progress.max = total;
-          progress.value = done;
-          progress.setAttribute("aria-label",label("progress"));
-          add(row,"small","",done + " / " + total);
+      } else {
+        const liveGroup = add(release,"div","dash-release-group");
+        liveGroup.dataset.releaseGroup = "live";
+        add(liveGroup,"h3","",label("live"));
+        if (!model.deployed.length) add(liveGroup,"p","",label("noReceipt"));
+        for (const d of model.deployed) {
+          const a = link(liveGroup,"",d.path,"dash-head dash-release-live-row");
+          add(a,"strong","",d.stage);
+          add(a,"span","dash-release-ver",(d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")));
+          add(a,"small","",dashStamp(d.at));
         }
-        if (r.back) add(row,"p","", [label("merge"),r.back,r.reason].filter(Boolean).join(" · "));
-        for (const reason of r.blockers) add(row,"p","",reason);
+        const candGroup = add(release,"div","dash-release-group");
+        candGroup.dataset.releaseGroup = "candidates";
+        add(candGroup,"h3","",label("pipeline"));
+        if (!model.pipeline.length) add(candGroup,"p","",label("empty"));
+        for (const r of model.pipeline) {
+          const row = add(candGroup,"article","dash-row");
+          if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
+          link(row,[r.version || r.id,r.sha?.slice(0,8),r.state].filter(Boolean).join(" · "),r.path,"dash-release-title");
+          const {milestones_passed:done, milestones_total:total} = r.readiness || {};
+          if (Number.isInteger(total) && total > 0 && Number.isInteger(done) && done >= 0 && done <= total) {
+            const gateRow = add(row,"div","dash-gate-progress");
+            const progress = add(gateRow,"progress");
+            progress.max = total;
+            progress.value = done;
+            progress.setAttribute("aria-label",(r.version || r.id) + " · " + label("progress"));
+            add(gateRow,"small","",label("gatesPassed") + " " + done + " / " + total);
+          } else {
+            add(row,"small","dash-gate-unknown",label("gatesUnknown"));
+          }
+          if (r.back) add(row,"p","dash-blocker-item",[label("merge"),r.back,r.reason].filter(Boolean).join(" · "));
+          for (const reason of r.blockers) add(row,"p","dash-blocker-item",reason);
+        }
+      }
+      const activeBox = section("activeWork", "dash-span-full dash-active-work");
+      const activeWorkRows = model.work
+        .filter(w => w.status === "running" || w.status === "delayed")
+        .sort((a,b) => (a.status === "delayed" ? -1 : 1) - (b.status === "delayed" ? -1 : 1) || b.at - a.at);
+      if (incomplete) {
+        add(activeBox,"p","dash-alert",label("partial"));
+      } else if (!activeWorkRows.length) {
+        add(activeBox,"p","",label("noActiveWork"));
+      }
+      if (activeWorkRows.length) {
+        const activeList = add(activeBox,"div","dash-active-list");
+        for (const row of activeWorkRows.slice(0, 6)) {
+          const card = add(activeList,"article","dash-row dash-active-row");
+          const head = add(card,"div","dash-head");
+          add(head,"strong",row.status === "delayed" ? "dash-alert" : "",label(row.status));
+          add(head,"span","dash-target",row.id);
+          add(head,"small","dash-action-meta",[label(row.type), row.owner || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
+          link(card,row.title || row.id,row.path);
+          if (row.run) {
+            link(card,label("history") + " →",dashRun(row.type, row.path, row.run),"dash-action-link");
+          }
+        }
+      }
+      if (menus.some(m => m.path === "/work" || m.id === "cases")) {
+        const allWorkPath = menus.some(m => m.path === "/work") ? "/work" : "/cases";
+        link(activeBox,label("viewAllWork") + " →",allWorkPath,"dash-view-all-work");
       }
     });
   });

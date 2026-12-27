@@ -54,6 +54,22 @@ test('Dashboard flow uses one current state per item and filters before counting
   assert.equal(model(data,{seat_id:'missing'}).work.length,0);
 });
 
+test('Dashboard links a failed execution to its run and falls back to case detail without an ID', () => {
+  const output = {case_id:'C',status:'failed',created_at:'2026-12-26T11:59:00Z',headline:'Build failed'};
+  const data = {cases:[{case_id:'C',recent_outputs:[output]}]};
+  assert.equal(model(data).actions[0].path,'/cases/C');
+  output.run_id = 'run/1';
+  assert.equal(model(data).actions[0].path,'/cases/C?tab=runs&run=run%2F1');
+  context.menus.push({path:'/work'});
+  try {
+    const action = model(data).actions[0];
+    assert.equal(action.path,'/work/runs/run%2F1');
+    assert.equal(action.reason,'Build failed');
+  } finally {
+    context.menus.pop();
+  }
+});
+
 test('Latest receipt wins across releases, rollback and back-merge remain independent', () => {
   const receipt = (version, deployed_at) => ({stage_id:'prod',version,deployed_at});
   const data = {releases:[
@@ -113,4 +129,30 @@ test('CASE-NERV-967: action metadata omits single count and missing timestamp, l
   assert.equal(actions[0].target, longId);
   assert.equal(actions[0].timeKind, 'requested');
   assert.equal(koCtx.formatDashActionMeta(actions[0]), '');
+});
+
+test('CASE-NERV-977: dashboard renders 1x4/2x2 KPI strip, prioritized actions before releases on mobile, separated live/candidate releases, and active work summary', () => {
+  const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+  const dashCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/css/23-dashboard.css'), 'utf8');
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+
+  // KPI strip: desktop 4-col, mobile 2x2
+  assert.match(dashCss, /\.dash-metrics\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(dashCss, /@media\s*\(max-width:\s*880px\)[\s\S]*\.dash-metrics\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+
+  // Actions rendered before releases in DOM order (mobile actions-first) and separated live/candidate release groups
+  const idxActions = dashJs.indexOf('section("actions")');
+  const idxReleases = dashJs.indexOf('section("releases")');
+  const idxActiveWork = dashJs.indexOf('section("activeWork"');
+  assert.ok(idxActions > 0 && idxReleases > idxActions && idxActiveWork > idxReleases, 'DOM order must be actions -> releases -> activeWork');
+  assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"live"/);
+  assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"candidates"/);
+  assert.match(dashJs, /label\("gatesUnknown"\)/);
+  assert.match(dashJs, /dash-view-all-work/);
+
+  for (const key of ['dashboard.activeWork', 'dashboard.viewAllWork', 'dashboard.noActiveWork', 'dashboard.gatesPassed', 'dashboard.gatesUnknown', 'dashboard.unassigned']) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
 });
