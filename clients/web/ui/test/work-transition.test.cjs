@@ -444,3 +444,106 @@ test("all work never downgrades an authorization failure or two failed reads to 
   }
   await assert.rejects(workShell(() => failed(503)).loadScreenWithWork(failed(500), route, "", {}), {status: 500});
 });
+
+test("CASE-NERV-1010: MD3 work tabs (icons, count/alert badges, arrow-key nav), unified header shell, detail breadcrumbs, and KO/EN keys", () => {
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.ko.json"), "utf8"));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.en.json"), "utf8"));
+  for (const key of ["work.backToList", "work.breadcrumb", "work.tabCount", "work.tabAlerts", "work.scrollTabsPrev", "work.scrollTabsNext"]) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
+
+  const shell = workShell();
+  const sampleRows = [
+    {type: "case", id: "CASE-1", title: "Active", seat: "frontend", status: "cell_running", data: {}},
+    {type: "case", id: "CASE-2", title: "Risk", seat: "backend", status: "at_risk", data: {}},
+    {type: "routine", id: "RT-1", title: "Daily", seat: "frontend", status: "paused", data: {}}
+  ];
+  const runsMap = new Map([["1", {run_id: "R1", seat_id: "frontend", status: "failed"}]]);
+
+  // Tab counts & alert aggregation + cross-tab cache persistence
+  const countsAll = shell.workTabCounts(sampleRows, runsMap, {owner: "", tab: ""}, "secure:");
+  assert.equal(countsAll.all, 3);
+  assert.equal(countsAll.cases, 2);
+  assert.equal(countsAll.routines, 1);
+  assert.equal(countsAll.runs, 1);
+  assert.equal(countsAll.alerts.cases, 1);
+  assert.equal(countsAll.alerts.routines, 1);
+  assert.equal(countsAll.alerts.runs, 1);
+  // Switching to cases tab keeps cached routines/runs counts
+  const countsCases = shell.workTabCounts(sampleRows.filter(r => r.type === "case"), new Map(), {owner: "", tab: "cases"}, "secure:");
+  assert.equal(countsCases.cases, 2);
+  assert.equal(countsCases.routines, 1);
+  assert.equal(countsCases.runs, 1);
+
+  // Detail back target preserves saved list origin and falls back cleanly on deep link
+  const fallback = shell.workDetailBackTarget("routines", "", null);
+  assert.equal(fallback.path, "/work/routines");
+  assert.equal(fallback.restored, false);
+  const restored = shell.workDetailBackTarget("routines", "", {path: "/work?q=daily", tab: "", owner: ""});
+  assert.equal(restored.path, "/work?q=daily");
+  assert.equal(restored.restored, true);
+
+  // Render MD3 tabs + arrow-key navigation + detail breadcrumbs
+  let focusedEl = null;
+  const makeEl = tag => ({
+    tagName: String(tag).toUpperCase(),
+    className: "",
+    textContent: "",
+    children: [],
+    attrs: {},
+    dataset: {},
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k]; },
+    append(...nodes) { this.children.push(...nodes); },
+    insertBefore(node, ref) {
+      const existing = this.children.indexOf(node);
+      if (existing >= 0) this.children.splice(existing, 1);
+      const i = this.children.indexOf(ref);
+      if (i >= 0) this.children.splice(i, 0, node);
+      else this.children.push(node);
+    },
+    add(opt) { this.children.push(opt); },
+    focus() { focusedEl = this; }
+  });
+  const findAll = (node, pred, out = []) => {
+    if (!node || typeof node !== "object") return out;
+    if (pred(node)) out.push(node);
+    for (const c of node.children || []) findAll(c, pred, out);
+    return out;
+  };
+  const src = fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/webapp/js/16-work.js"), "utf8");
+  const sandbox = {
+    request: async () => ({}),
+    URL, URLSearchParams,
+    location: {origin: "https://console.example", search: ""},
+    document: {createElement: makeEl, createElementNS: (_, tag) => makeEl(tag)},
+    Option: function(text, value) { return {tagName: "OPTION", text, value}; },
+    t: (k, fb) => en[k] || fb,
+    routineStatusMeta: s => ({label: s}),
+    appPath: () => "/work",
+    buildAppURL: p => p,
+    go: () => {},
+    zone: "secure", manager: true, lang: "en"
+  };
+  vm.runInNewContext(src, sandbox);
+
+  const root = makeEl("div");
+  sandbox.renderWork(root, {owner: "", tab: "", id: ""}, new URLSearchParams(""), sampleRows, sampleRows, {}, true, true, [], countsAll);
+  const tabLinks = findAll(root, n => n.className === "work-tab-link");
+  assert.equal(tabLinks.length, 4);
+  assert.deepEqual(tabLinks.map(a => a.dataset.count), ["3", "2", "1", "1"]);
+  assert.equal(tabLinks[1].dataset.hasAlert, "true");
+  assert.equal(findAll(root, n => (n.attrs?.class || "").includes("work-tab-icon")).length, 4);
+  // ArrowRight moves focus from tab 0 to tab 1
+  tabLinks[0].onkeydown({key: "ArrowRight", preventDefault() {}});
+  assert.equal(focusedEl, tabLinks[1]);
+
+  // Detail breadcrumb rendered on cases, routines, and runs detail
+  for (const [tab, id] of [["cases", "CASE-1"], ["routines", "RT-1"], ["runs", "R1"]]) {
+    const dRoot = makeEl("div");
+    sandbox.renderWork(dRoot, {owner: "", tab, id}, new URLSearchParams(""), sampleRows, sampleRows, {}, true, true, [], countsAll);
+    assert.equal(findAll(dRoot, n => (n.className || "").includes("work-detail-bar")).length, 1, `missing detail bar on ${tab}`);
+    assert.equal(findAll(dRoot, n => n.className === "work-back-link").length, 1, `missing back link on ${tab}`);
+  }
+});
