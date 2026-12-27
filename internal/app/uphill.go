@@ -191,11 +191,20 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		}
 		runID = nextID
 		if attempt != nil {
-			attempt.RunID = runID
-			events, err := s.store.ReadCase(ctx, c.ID, 0)
+			current, events, err := s.LoadCaseWithEvents(ctx, c.ID)
 			if err != nil {
 				return InvestigateResult{}, err
 			}
+			if attempt.Retry > 0 {
+				allowed, err := s.verificationResumeSeat(ctx, current, events, *attempt)
+				if err != nil {
+					return InvestigateResult{}, err
+				}
+				if allowed.SeatID != seat.SeatID || allowed.Delegate != seat.Delegate || allowed.Zone != seat.Zone || allowed.EndpointProfile != seat.EndpointProfile || current.AssignedSession != sessID {
+					return InvestigateResult{}, ErrInvalidReleaseState
+				}
+			}
+			attempt.RunID = runID
 			if err := s.recordVerificationAttempt(ctx, c, events, *attempt); err != nil {
 				return InvestigateResult{}, err
 			}

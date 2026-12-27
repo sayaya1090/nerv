@@ -215,32 +215,37 @@ func TestConsultTransientRetry(t *testing.T) {
 }
 
 func TestVerificationRecoveryAfterReleaseWrite(t *testing.T) {
-	for _, match := range []bool{true, false} {
-		s, r, c := blockedSubmission(t)
-		ctx := t.Context()
-		_, events, err := s.LoadCaseWithEvents(ctx, c.ID)
-		if err != nil || s.CaseRetryBlocker(ctx, c, events) == "" {
-			t.Fatalf("missing blocker: %v", err)
-		}
-		save := pendingVerification(events)
-		r.StageStates = map[string]delivery.ReleaseState{"st-stg": delivery.ReleaseReleased}
-		r.StageDeployedSHA = map[string]string{"st-stg": r.Deployment.CandidateSHA}
-		m := &r.TestSchedule[1]
-		m.Status = delivery.MilestonePassed
-		m.Checklist = save.Checklist
-		m.Comments = []delivery.MilestoneComment{{Author: save.Actor, Text: save.Report}}
-		m.Evidence = save.Evidence
-		if !match {
-			m.Evidence[0].Value = "different"
-		}
-		retryReleaseEvent(t, s, r)
-		s = NewService(s.store, nil)
-		if err := s.RecoverReleaseTests(ctx); err != nil {
-			t.Fatal(err)
-		}
-		fresh, err := s.LoadCase(ctx, c.ID)
-		if err != nil || (fresh.State == caseflow.Verified) != match {
-			t.Fatalf("match=%v case=%+v err=%v", match, fresh, err)
+	for _, kind := range []string{"", "agent"} {
+		for _, match := range []bool{true, false} {
+			s, r, c := blockedSubmission(t)
+			ctx := t.Context()
+			_, events, err := s.LoadCaseWithEvents(ctx, c.ID)
+			if err != nil || s.CaseRetryBlocker(ctx, c, events) == "" {
+				t.Fatalf("missing blocker: %v", err)
+			}
+			save := pendingVerification(events)
+			r.StageStates = map[string]delivery.ReleaseState{"st-stg": delivery.ReleaseReleased}
+			r.StageDeployedSHA = map[string]string{"st-stg": r.Deployment.CandidateSHA}
+			m := &r.TestSchedule[1]
+			m.Status = delivery.MilestonePassed
+			m.VerifiedSHA = r.Deployment.CandidateSHA
+			m.CompletionKind = kind
+			m.CompletionActor = save.Actor
+			m.Checklist = save.Checklist
+			m.Comments = []delivery.MilestoneComment{{Author: save.Actor, Text: save.Report}}
+			m.Evidence = save.Evidence
+			if !match {
+				m.Evidence[0].Value = "different"
+			}
+			retryReleaseEvent(t, s, r)
+			s = NewService(s.store, nil)
+			if err := s.RecoverReleaseTests(ctx); err != nil {
+				t.Fatal(err)
+			}
+			fresh, err := s.LoadCase(ctx, c.ID)
+			if err != nil || (fresh.State == caseflow.Verified) != match || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived != (match && kind == "agent") {
+				t.Fatalf("kind=%s match=%v case=%+v err=%v", kind, match, fresh, err)
+			}
 		}
 	}
 }

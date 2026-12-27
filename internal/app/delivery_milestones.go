@@ -106,7 +106,9 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					}
 				}
 				if replaying {
-					if s.GetReleaseArchive(rel.ReleaseID, rel.Zone, rel.Zone).Archived {
+					if archived, err := s.verificationArchived(rel, scope.CaseID); err != nil {
+						return delivery.Release{}, "", err
+					} else if archived {
 						return delivery.Release{}, "", errStaleVerification
 					}
 					current, evs, err := s.LoadCaseWithEvents(ctx, scope.CaseID)
@@ -134,6 +136,14 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 						// the case transition. Require the original submission to match.
 						if !matchesVerificationSubmission(m, meta, actorID, artifactURI, evidence) {
 							return delivery.Release{}, "", errStaleVerification
+						}
+						if m.CompletionKind == "agent" {
+							expected, ok := rel.ExpectedCandidateForMilestone(m)
+							if !ok || m.VerifiedSHA != expected.CommitSHA || m.CompletionActor != actorID {
+								return delivery.Release{}, "", errStaleVerification
+							}
+							// Only the case-side completion and archive are missing.
+							return rel, "", s.finalizeVerificationCase(ctx, rel, m)
 						}
 						return rel, "", nil
 					}

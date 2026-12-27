@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
@@ -148,52 +149,73 @@ func (s *Service) resumeVerification(ctx context.Context, id string, a verificat
 	if err != nil {
 		return err
 	}
-	if verificationStopped(c, events) || c.VerificationTarget == nil || s.GetCaseArchive(id, c.Zone, c.Zone).Archived {
-		return ErrInvalidReleaseState
+	seat, err := s.verificationResumeSeat(ctx, c, events, a)
+	if err != nil {
+		return err
+	}
+	ctx = WithMCPCallerScope(ctx, MCPCallerScope{WorkspaceID: c.WorkspaceID, Role: "operator", CaseID: id, VerificationTarget: c.VerificationTarget})
+	_, err = s.solveConsultationAttempt(ctx, c, seat, c.AssignedSession, prompt, work.Resume)
+	return err
+}
+
+// A seat workspace may remain busy for minutes. Revalidate the reservation,
+// operator decisions and release immediately before dispatch as well.
+func (s *Service) verificationResumeSeat(ctx context.Context, c *caseflow.Case, events []ledger.Event, a verificationAttempt) (archetype.Seat, error) {
+	current, err := latestVerificationAttempt(events)
+	if err != nil {
+		return archetype.Seat{}, err
+	}
+	if current != a || a.End != "" {
+		return archetype.Seat{}, ErrInvalidReleaseState
+	}
+	if verificationStopped(c, events) || c.VerificationTarget == nil || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived {
+		return archetype.Seat{}, ErrInvalidReleaseState
 	}
 	rels, err := s.ListReleases(ctx, c.Zone)
 	if err != nil {
-		return err
+		return archetype.Seat{}, err
 	}
 	t := c.VerificationTarget
 	r, ok := rels[t.ReleaseID]
 	if !ok || r.Zone != c.Zone || r.WorkspaceID != c.WorkspaceID || !r.State.CanDeploy() || s.GetReleaseArchive(r.ReleaseID, r.Zone, r.Zone).Archived {
-		return ErrInvalidReleaseState
+		return archetype.Seat{}, ErrInvalidReleaseState
 	}
-	if archived, err := s.verificationArchived(r, c.ID); err != nil || archived {
-		return err
+	if archived, err := s.verificationArchived(r, c.ID); err != nil {
+		return archetype.Seat{}, err
+	} else if archived {
+		return archetype.Seat{}, ErrInvalidReleaseState
 	}
-	if busy, err := s.verificationBusy(c.ID); err != nil || busy {
-		return err
+	if busy, err := s.verificationBusy(c.ID); err != nil {
+		return archetype.Seat{}, err
+	} else if busy {
+		return archetype.Seat{}, ErrInvalidReleaseState
 	}
 	for _, m := range r.TestSchedule {
 		if m.MilestoneID != t.MilestoneID {
 			continue
 		}
 		if m.Status != delivery.MilestoneRunning || verificationPlan(r, m) != a.Scope || m.OwnerSeat != c.AssignedSeat || a.Session != c.AssignedSession {
-			return ErrInvalidReleaseState
+			return archetype.Seat{}, ErrInvalidReleaseState
 		}
-		if err := checkVerificationBinding(r, m, id, t); err != nil {
-			return err
+		if err := checkVerificationBinding(r, m, c.ID, t); err != nil {
+			return archetype.Seat{}, err
 		}
 		_, seat, err := s.pickVerificationSeatForRelease(ctx, r, m)
 		if err != nil {
-			return err
+			return archetype.Seat{}, err
 		}
 		if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
-			return err
+			return archetype.Seat{}, err
 		}
 		if c.Appetite.SpentMinutes >= c.Appetite.MaxMinutes || s.IsSeatProvisionIncomplete(ctx, c.Zone, seat.SeatID) {
-			return ErrInvalidReleaseState
+			return archetype.Seat{}, ErrInvalidReleaseState
 		}
 		if err := s.prepareWorkSeat(c.WorkspaceID, c.Zone, seat); err != nil {
-			return err
+			return archetype.Seat{}, err
 		}
-		ctx = WithMCPCallerScope(ctx, MCPCallerScope{WorkspaceID: c.WorkspaceID, Role: "operator", CaseID: id, VerificationTarget: t})
-		_, err = s.solveConsultationAttempt(ctx, c, seat, c.AssignedSession, prompt, work.Resume)
-		return err
+		return seat, nil
 	}
-	return ErrInvalidReleaseState
+	return archetype.Seat{}, ErrInvalidReleaseState
 }
 
 // Fail closed on a partial directory read or an unreadable run record.
@@ -350,13 +372,27 @@ func (s *Service) recoverVerification(ctx context.Context, r delivery.Release, m
 			last = at
 		}
 	}
-	for _, out := range s.CaseAgentOutputsForLoaded(c, c.Zone, nil) {
+	var outputs []CaseAgentOutputEntry
+	if s.stateRoot == "" {
+		outputs = s.readCaseOutputEntries(c.Zone, c.ID)
+	} else {
+		s.inquiryMu.Lock()
+		outputs, err = readCaseOutputTail(s.caseOutputFilePath(c.Zone, c.ID), maxCaseOutputTailReadBytes)
+		s.inquiryMu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	for _, out := range outputs {
+		if out.CaseID != c.ID || !zone.CanReaderSeeCaseItem(c.Zone, c.Zone, out.Zone) {
+			continue
+		}
 		if at, err := time.Parse(time.RFC3339Nano, out.CreatedAt); err == nil && at.After(last) {
 			last = at
 		}
 	}
 	fail := func(reason string) error {
-		return s.blockVerification(ctx, c, events, r, m, fmt.Sprintf("%s · 마지막 진행 %s · 결정 수신함에서 확인 후 /cases/%s 검증 재개", reason, last.UTC().Format(time.RFC3339), c.ID))
+		return s.blockVerification(ctx, c, events, r, m, fmt.Sprintf("%s · 마지막 진행 %s · 결정 수신함에서 확인 후 /work/cases/%s 검증 재개", reason, last.UTC().Format(time.RFC3339), c.ID))
 	}
 	if err := checkVerificationBinding(r, m, c.ID, c.VerificationTarget); err != nil {
 		if m.Status == delivery.MilestoneRunning {
@@ -404,7 +440,7 @@ func (s *Service) recoverVerification(ctx context.Context, r delivery.Release, m
 	if a.Retry >= maxVerificationResumes {
 		return fail("검증 자동 재시도 소진")
 	}
-	if s.cells == nil || s.delegates[seat.Delegate] == nil {
+	if (s.cells == nil && seat.Folder == "") || s.delegates[seat.Delegate] == nil {
 		return fail("검증 실행기 사용 불가")
 	}
 	if a.End == "returned" && remainingVerificationTodos(steps) == 0 && !hasUncheckedItems(m) {
