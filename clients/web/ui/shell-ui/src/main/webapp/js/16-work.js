@@ -284,7 +284,85 @@
   }
 
   const workListReturnState = new Map();
+  const workTabCountsCache = new Map();
+  let workLastListOrigin = null;
   let workPendingFocus = null;
+
+  function workTabIconSvg(key) {
+    const paths = {
+      "": "M3 5h18v2H3V5zm0 6h18v2H3v-2zm0 6h18v2H3v-2z",
+      cases: "M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z",
+      routines: "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z",
+      runs: "M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"
+    };
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS ? document.createElementNS(svgNS, "svg") : document.createElement("svg");
+    svg.setAttribute("class", "work-tab-icon");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "18");
+    svg.setAttribute("height", "18");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const p = document.createElementNS ? document.createElementNS(svgNS, "path") : document.createElement("path");
+    p.setAttribute("fill", "currentColor");
+    p.setAttribute("d", paths[key] || paths[""]);
+    svg.append(p);
+    return svg;
+  }
+
+  function workTabCounts(rows, runs, {owner = "", tab = ""} = {}, cacheScope = "default") {
+    const prev = workTabCountsCache.get(cacheScope) || {
+      all: null, cases: null, routines: null, runs: null,
+      alerts: {all: 0, cases: 0, routines: 0, runs: 0}
+    };
+    const next = {
+      all: prev.all, cases: prev.cases, routines: prev.routines, runs: prev.runs,
+      alerts: {...prev.alerts}
+    };
+    const isAlert = status => {
+      const tone = workStatusTone(status);
+      return tone === "error" || tone === "warning";
+    };
+    const visibleRows = (rows || []).filter(r => (!owner || r.seat === owner) && (r.type !== "case" || !r.archived));
+    const caseRows = visibleRows.filter(r => r.type === "case");
+    const routineRows = visibleRows.filter(r => r.type === "routine");
+    const runList = runs && typeof runs.values === "function"
+      ? Array.from(runs.values()).filter(r => !owner || r.seat_id === owner)
+      : [];
+    if (!tab) {
+      next.all = visibleRows.length;
+      next.cases = caseRows.length;
+      next.routines = routineRows.length;
+      next.alerts.all = visibleRows.filter(r => isAlert(r.status)).length;
+      next.alerts.cases = caseRows.filter(r => isAlert(r.status)).length;
+      next.alerts.routines = routineRows.filter(r => isAlert(r.status)).length;
+      if (runList.length || next.runs === null) {
+        next.runs = runList.length;
+        next.alerts.runs = runList.filter(r => isAlert(r.status)).length;
+      }
+    } else if (tab === "cases") {
+      next.cases = caseRows.length;
+      next.alerts.cases = caseRows.filter(r => isAlert(r.status)).length;
+    } else if (tab === "routines") {
+      next.routines = routineRows.length;
+      next.alerts.routines = routineRows.filter(r => isAlert(r.status)).length;
+    } else if (tab === "runs") {
+      next.runs = runList.length;
+      next.alerts.runs = runList.filter(r => isAlert(r.status)).length;
+    }
+    workTabCountsCache.set(cacheScope, next);
+    return next;
+  }
+
+  function workDetailBackTarget(tab, owner, origin = workLastListOrigin) {
+    const defaultPath = owner
+      ? appPath() + "?tab=work&view=" + (tab || "")
+      : "/work" + (tab ? "/" + tab : "");
+    if (origin && origin.path && (!owner || origin.owner === owner)) {
+      return {path: origin.path, tab: origin.tab, restored: true};
+    }
+    return {path: defaultPath, tab: tab || "", restored: false};
+  }
   function isUserTypingElement(el) {
     if (!el || el === document.body) return false;
     const tag = String(el.tagName || "").toUpperCase();
@@ -297,8 +375,9 @@
     try { el.focus({preventScroll: true}); } catch { el.focus(); }
     return true;
   }
-  function saveWorkListReturnState(listUrl, itemKey, scrollY) {
+  function saveWorkListReturnState(listUrl, itemKey, scrollY, originTab = "", originOwner = "") {
     if (!listUrl || !itemKey) return;
+    workLastListOrigin = {path: String(listUrl), tab: String(originTab || ""), owner: String(originOwner || "")};
     workListReturnState.set(listUrl, {itemKey: String(itemKey), scrollY: Math.max(0, Number(scrollY || 0))});
     if (workListReturnState.size > 40) {
       const oldest = workListReturnState.keys().next().value;
@@ -417,8 +496,10 @@
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
       const currentListUrl = appPath() + location.search;
       const isLiveRefresh = Boolean(typeof workLastRenderRefresh !== "undefined" && workLastRenderRefresh);
+      const cacheScope = [typeof zone !== "undefined" ? zone : "", owner || ""].join(":");
+      const tabCounts = workTabCounts(rows, runs, route, cacheScope);
       renderPanel(parent, panelKey, JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, history.partial, manage, body.can_create_workspace_case]), root => {
-        renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs);
+        renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
       });
       if (nativeCases) {
         if (!id) body.cases = filtered.map(r => r.data);
@@ -462,7 +543,7 @@
     return curPath + (qs ? "?" + qs : "");
   }
 
-  function renderWork(root, {owner, tab, id}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map()) {
+  function renderWork(root, {owner, tab, id}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
     const text = key => t("work." + key, key);
     const enc = encodeURIComponent;
     function add(parent, tag, label, cls) {
@@ -484,28 +565,109 @@
       return a;
     }
     const wrap = add(root, "section", "", "work-view");
-    const tabs = add(wrap, "nav", "", "work-tabs");
+    const headerShell = add(wrap, "div", "", "work-header-shell");
+    const tabsShell = add(headerShell, "div", "", "work-tabs-shell");
+    const tabs = add(tabsShell, "nav", "", "work-tabs");
     tabs.setAttribute("aria-label", text("all"));
-    for (const key of ["", "cases", "routines", "runs"]) {
+    const tabOrder = ["", "cases", "routines", "runs"];
+    const tabLinks = [];
+    for (const key of tabOrder) {
       const path = owner ? appPath() + "?tab=work&view=" + key : "/work" + (key ? "/" + key : "");
-      const a = link(tabs, text(key || "all"), path);
+      const a = link(tabs, "", path, "work-tab-link");
+      a.dataset.workTab = key || "all";
+      a.append(workTabIconSvg(key));
+      add(a, "span", text(key || "all"), "work-tab-label");
+      const countKey = key || "all";
+      const countVal = tabCounts && Number.isFinite(tabCounts[countKey]) ? tabCounts[countKey] : null;
+      const alertVal = tabCounts && tabCounts.alerts && Number.isFinite(tabCounts.alerts[countKey]) ? tabCounts.alerts[countKey] : 0;
+      if (countVal !== null) {
+        a.dataset.count = String(countVal);
+        if (alertVal > 0) a.dataset.hasAlert = "true";
+        const descParts = [text("tabCount").replace("{count}", String(countVal))];
+        if (alertVal > 0) descParts.push(text("tabAlerts").replace("{count}", String(alertVal)));
+        a.setAttribute("aria-description", descParts.join(" · "));
+        a.title = [text(countKey), ...descParts].join(" · ");
+      }
       if (key === tab) a.setAttribute("aria-current", "page");
+      a.onkeydown = e => {
+        const idx = tabLinks.indexOf(a);
+        if (idx < 0) return;
+        let nextIdx = -1;
+        if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabLinks.length;
+        else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabLinks.length) % tabLinks.length;
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = tabLinks.length - 1;
+        if (nextIdx >= 0) {
+          e.preventDefault();
+          tabLinks[nextIdx]?.focus?.();
+        }
+      };
+      tabLinks.push(a);
     }
+    const syncTabsScroll = () => {
+      if (!tabs.scrollWidth || !tabs.clientWidth) return;
+      const maxScroll = Math.max(0, tabs.scrollWidth - tabs.clientWidth);
+      tabsShell.dataset.canScrollStart = tabs.scrollLeft > 4 ? "true" : "false";
+      tabsShell.dataset.canScrollEnd = maxScroll - tabs.scrollLeft > 4 ? "true" : "false";
+    };
+    if (typeof tabs.addEventListener === "function") {
+      tabs.addEventListener("scroll", syncTabsScroll, {passive: true});
+    }
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(syncTabsScroll);
+
+    function renderDetailBreadcrumb(detailId, targetParent, extraBuilder) {
+      const back = workDetailBackTarget(tab, owner);
+      const bar = add(targetParent, "nav", "", "work-detail-bar work-links" + (tab === "cases" ? " work-case-context" : ""));
+      bar.setAttribute("aria-label", tab === "cases" ? detailId + " " + text("caseRuns") : text("breadcrumb"));
+      const left = add(bar, "div", "", "work-detail-crumb");
+      const backLabel = text(back.tab || "all");
+      const backLink = link(left, "← " + backLabel, back.path, "work-back-link");
+      backLink.setAttribute("aria-label", backLabel + " " + text("backToList"));
+      backLink.onclick = e => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        workPendingFocus = {kind: "history"};
+        go(back.path);
+      };
+      const sep = add(left, "span", "/", "work-crumb-sep");
+      sep.setAttribute("aria-hidden", "true");
+      if (tab === "cases") {
+        const scopeGroup = add(left, "span", "", "work-case-scope");
+        add(scopeGroup, "code", detailId, "work-case-id");
+        link(scopeGroup, text("caseRuns"), "/work/runs?case_id=" + enc(detailId), "work-case-runs-link");
+      } else {
+        add(left, "code", detailId, "work-case-id");
+      }
+      if (typeof extraBuilder === "function") {
+        const right = add(bar, "div", "", "work-detail-actions");
+        extraBuilder(right, bar);
+      }
+      return bar;
+    }
+
     if (tab === "cases" && id) {
       const c = scoped.find(row => row.id === id)?.data;
-      if (c) {
-        const links = add(wrap, "div", "", "work-links work-case-context");
-        links.setAttribute("role", "region");
-        links.setAttribute("aria-label", id + " " + text("caseRuns"));
-        const scopeGroup = add(links, "span", "", "work-case-scope");
-        add(scopeGroup, "code", id, "work-case-id");
-        link(scopeGroup, text("caseRuns"), "/work/runs?case_id=" + enc(id), "work-case-runs-link");
-        if (c.assigned_seat) link(links, c.assigned_seat, "/companions/" + enc(c.assigned_seat) + "?tab=work");
-        if (c.source_routine_id) link(links, c.source_routine_id, "/work/routines/" + enc(c.source_routine_id));
-        if (c.parent_case) link(links, c.parent_case, "/work/cases/" + enc(c.parent_case));
-        for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
-      }
+      renderDetailBreadcrumb(id, wrap, right => {
+        if (!c) return;
+        if (c.assigned_seat) link(right, c.assigned_seat, "/companions/" + enc(c.assigned_seat) + "?tab=work");
+        if (c.source_routine_id) link(right, c.source_routine_id, "/work/routines/" + enc(c.source_routine_id));
+        if (c.parent_case) link(right, c.parent_case, "/work/cases/" + enc(c.parent_case));
+        for (const child of related) link(right, child.case_id, "/work/cases/" + enc(child.case_id));
+      });
       return;
+    }
+    if (id && (tab === "routines" || tab === "runs")) {
+      const detailRow = scoped.find(row => row.id === id)?.data;
+      renderDetailBreadcrumb(id, wrap, right => {
+        if (tab === "routines") {
+          link(right, text("routineRuns"), "/work/runs?routine_id=" + enc(id), "work-case-runs-link");
+          if (detailRow?.seat_id) link(right, detailRow.seat_id, "/companions/" + enc(detailRow.seat_id) + "?tab=work");
+        } else if (tab === "runs") {
+          if (detailRow?.case_id) link(right, detailRow.case_id, "/work/cases/" + enc(detailRow.case_id));
+          if (detailRow?.routine_id) link(right, detailRow.routine_id, "/work/routines/" + enc(detailRow.routine_id));
+          link(right, text("viewAllRuns"), "/work/runs");
+        }
+      });
     }
     const canCreateCase = !tab && !owner && ((manager && zone === "secure") || Boolean(canCreate));
     const canCreateRoutine = Boolean(manage && (!tab || tab === "routines"));
@@ -520,7 +682,7 @@
       retry.onclick = () => render();
     }
     if (!id) {
-      const bar = add(wrap, "form", "", "work-tools");
+      const bar = add(headerShell, "form", "", "work-tools work-unified-tools");
       if (!tab) bar.className += " work-all-tools";
       // These controls change URL filters, not an editable draft.
       bar.setAttribute("data-dirty-ignore", "true");
@@ -884,7 +1046,7 @@
         titleLink.onclick = e => {
           if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
           e.preventDefault();
-          saveWorkListReturnState(appPath() + location.search, itemKey, typeof window !== "undefined" ? window.scrollY : 0);
+          saveWorkListReturnState(appPath() + location.search, itemKey, typeof window !== "undefined" ? window.scrollY : 0, tab, owner);
           workPendingFocus = {kind: "detail", targetPath};
           go(targetPath);
         };
@@ -939,7 +1101,7 @@
         titleLink.onclick = e => {
           if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
           e.preventDefault();
-          saveWorkListReturnState(appPath() + location.search, itemKey, typeof window !== "undefined" ? window.scrollY : 0);
+          saveWorkListReturnState(appPath() + location.search, itemKey, typeof window !== "undefined" ? window.scrollY : 0, tab, owner);
           workPendingFocus = {kind: "detail", targetPath};
           go(targetPath);
         };

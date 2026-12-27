@@ -12,7 +12,7 @@ async function check(browser, width) {
   const tap = async (index, path) => {
     const tab = view.locator('.work-tabs a').nth(index);
     const rect = await tab.boundingBox();
-    assert.ok(rect.height >= 44 && rect.x >= 0 && rect.x + rect.width <= width);
+    assert.ok(rect.height >= 48 && rect.x >= 0 && rect.x + rect.width <= width);
     await tab.tap();
     await page.waitForURL(url => url.pathname === path);
     await view.locator('.work-tabs a[aria-current]').filter({hasText: await tab.textContent()}).waitFor();
@@ -97,6 +97,12 @@ async function check(browser, width) {
     await page.evaluate(() => window.NervConsole.setLang('en'));
     await view.getByRole('link', {name: 'All work', exact: true}).waitFor();
     assert.deepEqual(await view.locator('.work-tabs a').allTextContents(), ['All work', 'Cases', 'Routines', 'Run history']);
+    // CASE-NERV-1010: MD3 tabs have icons, count badges, and ArrowRight keyboard navigation
+    assert.equal(await view.locator('.work-tabs a .work-tab-icon').count(), 4);
+    assert.ok(await view.locator('.work-tabs a[data-count]').count() >= 3);
+    await view.locator('.work-tabs a').first().focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await view.locator('.work-tabs a').nth(1).evaluate(el => el === document.activeElement), true);
     const create = view.locator('.work-create-menu summary');
     await create.press('Enter');
     await page.keyboard.press('Tab');
@@ -138,6 +144,8 @@ async function check(browser, width) {
   await page.keyboard.press('Enter');
   await view.locator('.work-card h2:focus').waitFor();
   assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'H2', 'detail entry must focus detail heading');
+  // CASE-NERV-1010: detail breadcrumb back-to-list link preserves filtered list URL
+  await view.locator('.work-detail-bar .work-back-link').waitFor();
   await page.goBack();
   await query.waitFor();
   assert.equal(await query.inputValue(), 'rt_daily_perf_regression');
