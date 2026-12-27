@@ -2246,7 +2246,9 @@
     return executeRender(opts, null);
   }
 
+  let workLastRenderRefresh = false;
   async function executeRender(opts = {}, abortCtrl = null) {
+    workLastRenderRefresh = Boolean(opts.livePulse || opts.refreshing);
     if (syncProvisionRoute(appPath()) && provisionModeForPath(appPath())) {
       if (mountedRoute) return;
     }
@@ -2443,7 +2445,7 @@
         mountedWorkspace = workspaceID;
         mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone, lang} : undefined;
         mountedReleases = menu.id === "releases" ? {body, draw, detail, zone} : undefined;
-        if (!silent && (menu.id !== lastMenuId || detail !== lastDetail)) {
+        if (!silent && !opts.fromHistory && (menu.id !== lastMenuId || detail !== lastDetail)) {
           window.scrollTo(0, 0);
         }
         const detailAttr = menu.id === "seats" ? "data-seat-detail" : "data-case-detail";
@@ -3119,6 +3121,141 @@
     }
   }
   const inboxState$ = rx ? new rx.BehaviorSubject(null) : null;
+  const INBOX_DRAWER_FOCUSABLE_SELECTOR = [
+    "a[href]",
+    "button:not([disabled])",
+    "input:not([disabled]):not([type='hidden'])",
+    "select:not([disabled])",
+    "textarea:not([disabled])",
+    "md-text-button:not([disabled])",
+    "md-outlined-button:not([disabled])",
+    "md-filled-button:not([disabled])",
+    "md-filled-tonal-button:not([disabled])",
+    "md-icon-button:not([disabled])",
+    "md-checkbox:not([disabled])",
+    "md-outlined-select:not([disabled])",
+    "md-outlined-text-field:not([disabled])",
+    "[tabindex]:not([tabindex='-1'])"
+  ].join(", ");
+
+  function isInboxDrawerModalMode() {
+    if (typeof window === "undefined") return false;
+    const vw = Number(window.innerWidth || 0);
+    return vw > 0
+      ? vw <= 720
+      : Boolean(window.matchMedia && window.matchMedia("(max-width: 720px)").matches);
+  }
+
+  function getInboxDrawerFocusables(drawer) {
+    if (!drawer || typeof drawer.querySelectorAll !== "function") return [];
+    return Array.from(drawer.querySelectorAll(INBOX_DRAWER_FOCUSABLE_SELECTOR)).filter(el => {
+      if (!el || el.hidden || el.disabled || el.hasAttribute?.("disabled") || el.getAttribute?.("aria-hidden") === "true") return false;
+      if (typeof el.closest === "function" && el.closest("[hidden]")) return false;
+      if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) return false;
+      return true;
+    });
+  }
+
+  function setInboxDrawerBackgroundInert(active) {
+    const ws = $("workspace");
+    const drawer = $("inbox-drawer");
+    const scrim = $("inbox-drawer-scrim");
+    if (!ws || !ws.children) return;
+    for (const child of Array.from(ws.children)) {
+      if (!child || child === drawer || child === scrim) continue;
+      if (active) {
+        child.inert = true;
+        child.setAttribute?.("inert", "");
+        child.setAttribute?.("aria-hidden", "true");
+      } else {
+        child.inert = false;
+        child.removeAttribute?.("inert");
+        child.removeAttribute?.("aria-hidden");
+      }
+    }
+  }
+
+  function syncInboxDrawerA11yMode() {
+    const drawer = $("inbox-drawer");
+    if (!drawer) return;
+    const isOpen = DrawerStore.isInboxOpen();
+    const isModal = isOpen && isInboxDrawerModalMode();
+    if (isModal) {
+      drawer.setAttribute?.("role", "dialog");
+      drawer.setAttribute?.("aria-modal", "true");
+      setInboxDrawerBackgroundInert(true);
+    } else {
+      drawer.setAttribute?.("role", "complementary");
+      drawer.removeAttribute?.("aria-modal");
+      setInboxDrawerBackgroundInert(false);
+    }
+  }
+
+  function focusInboxDrawerEntry(drawer) {
+    if (!drawer) return;
+    const titleEl = $("inbox-drawer-title");
+    const closeBtn = $("inbox-drawer-close");
+    const target = isInboxDrawerModalMode()
+      ? (closeBtn && !closeBtn.hidden ? closeBtn : titleEl)
+      : (titleEl || closeBtn);
+    if (target && typeof target.focus === "function") {
+      try { target.focus({preventScroll: true}); } catch { target.focus(); }
+    }
+  }
+
+  function handleInboxDrawerKeydown(e) {
+    if (!DrawerStore.isInboxOpen()) return;
+    if (e.key === "Escape") {
+      e.preventDefault?.();
+      closeInboxDrawer();
+      return;
+    }
+    if (e.key !== "Tab" || !isInboxDrawerModalMode()) return;
+    const drawer = $("inbox-drawer");
+    if (!drawer) return;
+    const focusables = getInboxDrawerFocusables(drawer);
+    if (!focusables.length) {
+      e.preventDefault?.();
+      const titleEl = $("inbox-drawer-title");
+      titleEl?.focus?.();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    const inside = Boolean(active && typeof drawer.contains === "function" && drawer.contains(active));
+    if (e.shiftKey) {
+      if (!inside || active === first || active === $("inbox-drawer-title")) {
+        e.preventDefault?.();
+        last.focus?.();
+      }
+    } else if (!inside || active === last) {
+      e.preventDefault?.();
+      first.focus?.();
+    }
+  }
+
+  function navigateInboxFullFromDrawer() {
+    closeInboxDrawer({skipFocusRestore: true});
+    const navResult = typeof go === "function" ? go("/inbox") : null;
+    const focusHeading = () => {
+      const heading = $("heading");
+      if (heading && typeof heading.focus === "function") {
+        try { heading.focus({preventScroll: true}); } catch { heading.focus(); }
+      }
+    };
+    if (navResult && typeof navResult.then === "function") {
+      navResult.then(() => {
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusHeading);
+        else focusHeading();
+      }, focusHeading);
+    } else if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(focusHeading);
+    } else {
+      focusHeading();
+    }
+  }
+
   // Global context-preserving Approval Queue Drawer (#inbox-drawer) — state owned by DrawerStore (CASE-NERV-823)
   function isInboxDrawerMutuallyExclusiveWithDock() {
     if (typeof window === "undefined") return false;
@@ -3190,14 +3327,12 @@
     if (scrim) scrim.addEventListener("click", () => closeInboxDrawer());
     if (openFullBtn) {
       openFullBtn.addEventListener("click", () => {
-        closeInboxDrawer();
-        go("/inbox");
+        navigateInboxFullFromDrawer();
       });
     }
-    document.addEventListener("keydown", e => {
-      if (e.key === "Escape" && DrawerStore.isInboxOpen()) {
-        closeInboxDrawer();
-      }
+    document.addEventListener("keydown", handleInboxDrawerKeydown);
+    window.addEventListener("resize", () => {
+      if (DrawerStore.isInboxOpen()) syncInboxDrawerA11yMode();
     });
     window.__nervInboxDrawer = {
       open: openInboxDrawer,
@@ -3212,6 +3347,12 @@
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
     if (!drawer) return;
+    const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+    if (activeEl && activeEl !== document.body && (!drawer.contains || !drawer.contains(activeEl))) {
+      openInboxDrawer._returnFocusEl = activeEl;
+    } else if (toggleBtn) {
+      openInboxDrawer._returnFocusEl = toggleBtn;
+    }
     if (typeof closeMobileContextPopover === "function") closeMobileContextPopover();
     DrawerStore.setInboxOpen(true);
     if (typeof document !== "undefined" && document.body) {
@@ -3231,6 +3372,8 @@
     const scrim = $("inbox-drawer-scrim");
     if (scrim) scrim.hidden = false;
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
+    if (typeof syncInboxDrawerA11yMode === "function") syncInboxDrawerA11yMode();
+    if (typeof focusInboxDrawerEntry === "function") focusInboxDrawerEntry(drawer);
     refreshInboxDrawer();
   }
 
@@ -3238,10 +3381,12 @@
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
     const scrim = $("inbox-drawer-scrim");
+    const wasOpen = DrawerStore.isInboxOpen();
     DrawerStore.setInboxOpen(false);
     if (typeof document !== "undefined" && document.body) {
       document.body.classList.toggle("inbox-drawer-open", false);
     }
+    if (typeof syncInboxDrawerA11yMode === "function") syncInboxDrawerA11yMode();
     if (drawer) {
       drawer.classList.remove("is-open");
       drawer.hidden = true;
@@ -3256,6 +3401,14 @@
         setDockDrawerOpen(true);
       } finally {
         DrawerStore.setInboxDockMutation(false);
+      }
+    }
+    const returnTarget = openInboxDrawer._returnFocusEl || null;
+    openInboxDrawer._returnFocusEl = null;
+    if (wasOpen && !opts.skipFocusRestore) {
+      const candidate = (returnTarget && returnTarget.isConnected !== false && !returnTarget.hidden) ? returnTarget : toggleBtn;
+      if (candidate && typeof candidate.focus === "function") {
+        try { candidate.focus({preventScroll: true}); } catch { candidate.focus(); }
       }
     }
   }
@@ -3383,8 +3536,7 @@
         detailBtn.className = "inbox-drawer-act-btn is-ghost";
         detailBtn.textContent = t("shell.inboxDrawer.openInInbox", "상세/일괄");
         detailBtn.onclick = () => {
-          closeInboxDrawer();
-          go("/inbox");
+          navigateInboxFullFromDrawer();
         };
         acts.append(detailBtn);
         card.append(acts);
@@ -6123,6 +6275,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   const dashTime = value => Date.parse(value) || 0;
   const dashStamp = value => value ? new Date(value).toLocaleString(lang, {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "—";
   const dashText = key => t("dashboard." + key, key);
+  function formatDashActionMeta(item) {
+    if (!item) return "";
+    const parts = [];
+    if (item.count > 1) {
+      parts.push(dashText("repeatCount").replace("{count}", String(item.count)));
+    }
+    if (item.last) {
+      const timeLabel = item.timeKind === "requested" ? dashText("requestedAt") : dashText("lastOccurred");
+      parts.push(timeLabel + " " + dashStamp(item.last));
+    }
+    return parts.join(" · ");
+  }
   const dashCase = id => (menus.some(m => m.path === "/work") ? "/work/cases/" : "/cases/") + encodeURIComponent(id);
   const dashRelease = id => "/releases/" + encodeURIComponent(id);
   function dashboardModel(data, currentZone, workspace, filters) {
@@ -6133,7 +6297,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const actions = new Map(), work = new Map(), deployed = new Map(), pipeline = [];
     const owners = new Set();
     const delayed = at => at && data.at - at >= 15 * 60000;
-    function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "") {
+    function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "", timeKind = "occurred") {
       const key = JSON.stringify([target, cause]);
       const prev = actions.get(key);
       if (prev) {
@@ -6141,7 +6305,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (first && (!prev.first || first < prev.first)) prev.first = first;
         prev.last = Math.max(prev.last, last);
         prev.rank = Math.min(prev.rank, rank);
-      } else actions.set(key, {target, rank, label, reason, next, path, first, last, count, stage});
+      } else actions.set(key, {target, rank, label, reason, next, path, first, last, count, stage, timeKind});
     }
     function flow(type, id, title, owner, status, at, path, run) {
       if (owner) owners.add(owner);
@@ -6163,7 +6327,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const cause = [d.kind, d.headline, d.blocking_impact].join("/");
       action(id, cause, d.risk_tier === "high" ? 1 : d.blocking_case ? 2 : 3,
         dashText("approval"), [d.headline, d.blocking_impact].filter(Boolean).join(" · ") || d.kind,
-        dashText("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at);
+        dashText("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at, at, 1, "", "requested");
     }
     for (const [id, c] of cases) {
       const target = c.verification_target, meta = c.dashboard || {};
@@ -6329,8 +6493,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const row = add(box,"article","dash-row");
           const head = add(row,"div","dash-head");
           add(head,"strong",item.rank <= 1 ? "dash-alert" : "",item.label);
-          add(head,"span","",item.target);
-          add(head,"small","", "×" + item.count + " · " + dashStamp(item.last));
+          add(head,"span","dash-target",item.target);
+          const metaText = formatDashActionMeta(item);
+          if (metaText) add(head,"small","dash-action-meta",metaText);
           add(row,"p","",item.reason);
           if (item.stage) link(row,label("upstream"),item.stage);
           link(row,item.next + " →",item.path);
@@ -6573,6 +6738,72 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {rows, runs};
   }
 
+  const workListReturnState = new Map();
+  let workPendingFocus = null;
+  function isUserTypingElement(el) {
+    if (!el || el === document.body) return false;
+    const tag = String(el.tagName || "").toUpperCase();
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
+      tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD" || tag === "MD-OUTLINED-SELECT" ||
+      Boolean(el.isContentEditable);
+  }
+  function focusWorkElement(el) {
+    if (!el || typeof el.focus !== "function") return false;
+    try { el.focus({preventScroll: true}); } catch { el.focus(); }
+    return true;
+  }
+  function saveWorkListReturnState(listUrl, itemKey, scrollY) {
+    if (!listUrl || !itemKey) return;
+    workListReturnState.set(listUrl, {itemKey: String(itemKey), scrollY: Math.max(0, Number(scrollY || 0))});
+    if (workListReturnState.size > 40) {
+      const oldest = workListReturnState.keys().next().value;
+      if (oldest !== undefined) workListReturnState.delete(oldest);
+    }
+  }
+  function applyWorkFocusAfterRender(root, {owner, tab, id}, listUrl, isLiveRefresh) {
+    if (isLiveRefresh) return false;
+    const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+    if (isUserTypingElement(activeEl) && workPendingFocus?.kind !== "search" && workPendingFocus?.kind !== "history" && workPendingFocus?.kind !== "detail") {
+      return false;
+    }
+    const pending = workPendingFocus;
+    if (pending && pending.kind === "search" && !id) {
+      workPendingFocus = null;
+      const input = root?.querySelector?.('.work-tools input[name="q"]');
+      if (focusWorkElement(input)) {
+        try { const len = input.value.length; input.setSelectionRange?.(len, len); } catch { /* ignore */ }
+        return true;
+      }
+      return focusWorkElement(root?.querySelector?.(".work-result-summary"));
+    }
+    if (pending && pending.kind === "detail" && id) {
+      workPendingFocus = null;
+      const target = root?.querySelector?.(".work-card h2") ||
+        (typeof document !== "undefined" ? (document.querySelector('[data-case-detail] h2') || $("heading")) : null);
+      if (target) {
+        if (!target.hasAttribute?.("tabindex")) target.setAttribute?.("tabindex", "-1");
+        return focusWorkElement(target);
+      }
+      return false;
+    }
+    if (pending && pending.kind === "history" && !id) {
+      workPendingFocus = null;
+      const saved = workListReturnState.get(listUrl);
+      if (saved) {
+        workListReturnState.delete(listUrl);
+        if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+          window.scrollTo(0, saved.scrollY);
+        }
+        const titles = root?.querySelectorAll ? Array.from(root.querySelectorAll("a.work-title")) : [];
+        const match = titles.find(a => a.dataset?.workItemKey === saved.itemKey);
+        if (match) return focusWorkElement(match);
+        const listEl = root?.querySelector?.(".work-list") || root?.querySelector?.(".work-result-summary");
+        return focusWorkElement(listEl);
+      }
+    }
+    return false;
+  }
+
   function workRenderer(route, draw) {
     const {owner, tab, id} = route;
     const params = new URLSearchParams(location.search);
@@ -6623,6 +6854,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       });
       const manage = zone === "secure" && (manager || workspaceRole === "admin");
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
+      const currentListUrl = appPath() + location.search;
+      const isLiveRefresh = Boolean(typeof workLastRenderRefresh !== "undefined" && workLastRenderRefresh);
       renderPanel(parent, panelKey, JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, manage, body.can_create_workspace_case]), root => {
         renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related);
       });
@@ -6634,6 +6867,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (form && !form.open) $("cases-new-cta-btn")?.click();
         });
       } else if (!owner) $("cases-new-cta-btn")?.remove();
+      if (!isLiveRefresh && workPendingFocus) {
+        const scheduleFocus = typeof requestAnimationFrame === "function" ? requestAnimationFrame : fn => fn();
+        scheduleFocus(() => applyWorkFocusAfterRender(parent, route, currentListUrl, isLiveRefresh));
+      }
     };
   }
 
@@ -6727,6 +6964,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (value) next.set(key, value);
           else next.delete(key);
         }
+        workPendingFocus = {kind: "search"};
         go(appPath() + "?" + next);
       };
       if (!tab && !owner && ((manager && zone === "secure") || canCreate)) link(bar, text("newCase"), "/work/cases?create=1");
@@ -6734,8 +6972,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (tab === "cases" && !owner) return;
     }
     const list = add(wrap, "div", "", "work-list");
+    list.setAttribute("tabindex", "-1");
     let visible = id ? scoped.filter(row => row.id === id && (tab !== "runs" ||
       ["case_id", "routine_id"].every(k => !params.get(k) || params.get(k) === row.data[k]))) : filtered;
+    if (!id) {
+      const summary = add(wrap, "p", "", "work-result-summary");
+      summary.setAttribute("role", "status");
+      summary.setAttribute("aria-live", "polite");
+      summary.setAttribute("tabindex", "-1");
+      summary.textContent = text("resultCount").replace("{count}", String(visible.length));
+      wrap.insertBefore(summary, list);
+    }
     if (!id && (!tab || (owner && tab === "cases"))) {
       const total = visible.length;
       const size = 50;
@@ -6760,11 +7007,23 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       add(info, "span", workStatusLabel(status));
       if (type === "case" && archived) add(info, "span", text("archived"));
       if (seat) link(info, seat, "/companions/" + enc(seat) + "?tab=work");
-      if (id) add(card, "h2", title || key);
-      else {
+      if (id) {
+        const heading = add(card, "h2", title || key);
+        heading.setAttribute("tabindex", "-1");
+      } else {
         const source = type !== "run" ? "" : r.case_id ? "?case_id=" + enc(r.case_id) :
           r.routine_id ? "?routine_id=" + enc(r.routine_id) : "";
-        link(card, title || key, "/work/" + type + "s/" + enc(key) + source, "work-title");
+        const targetPath = "/work/" + type + "s/" + enc(key) + source;
+        const titleLink = link(card, title || key, targetPath, "work-title");
+        const itemKey = type + ":" + key;
+        titleLink.dataset.workItemKey = itemKey;
+        titleLink.onclick = e => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          saveWorkListReturnState(appPath() + location.search, itemKey, typeof window !== "undefined" ? window.scrollY : 0);
+          workPendingFocus = {kind: "detail", targetPath};
+          go(targetPath);
+        };
       }
       add(card, "small", [key, r.schedule, r.started_at || r.finished_at || r.created_at, r.delegate, r.model, r.duration_ms && formatRoutineDuration(r.duration_ms)].filter(Boolean).join(" · "));
       if (id) {
@@ -17736,7 +17995,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         enter(zone);
         return;
       }
-      render();
+      if (typeof workPendingFocus !== "undefined") workPendingFocus = {kind: "history"};
+      render({fromHistory: true});
     });
   }
   window.NervConsole=Object.freeze({

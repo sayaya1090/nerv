@@ -22,6 +22,7 @@ test('CASE-244/247: IssueTriagePanel renders expanded clamped markdown body exce
 test('CASE-244/247: IssueTriagePanel uses inline handling chips with MD3 primary inversion and compact close accordion', () => {
     const src = fs.readFileSync(panelPath, 'utf8');
     assert.doesNotMatch(src, /cases\.issueTag\.edit/, 'raw <details> 처리 유형 지정 wrapper must be removed');
+    assert.match(src, /handlingChips = add\(handlingBar, "md-chip-set", ""\)/);
     assert.match(src, /handlingBar\.className = "issue-handling-bar";/);
     assert.match(src, /chip\.className = "issue-handling-chip" \+ \(active \? " is-active" : ""\);/);
     assert.match(src, /body\.put\("mode", new JSONString\("set_handling"\)\);/);
@@ -41,7 +42,7 @@ test('CASE-244/247: IssueTriagePanel uses inline handling chips with MD3 primary
         assert.match(css, /\.issue-triage-excerpt\.is-clamped\s*\{[^}]*calc\(1\.48em \* 7 \+ 8px\)[^}]*82%/s);
         assert.match(
             css,
-            /\.issue-handling-chip\.is-active\s*\{[^}]*var\(--md-sys-color-primary\)[^}]*var\(--md-sys-color-on-primary\)/s
+            /md-filter-chip\.issue-handling-chip\s*\{[^}]*--md-filter-chip-selected-container-color:\s*var\(--md-sys-color-primary\)[^}]*--md-filter-chip-selected-label-text-color:\s*var\(--md-sys-color-on-primary\)/
         );
         assert.match(css, /\.close-issue-box\s*\{/);
         assert.match(css, /\.close-issue-footer\s*\{/);

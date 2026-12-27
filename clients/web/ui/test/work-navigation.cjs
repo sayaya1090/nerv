@@ -86,13 +86,17 @@ async function check(browser, width) {
   await query.fill('rt_daily_perf_regression');
   await query.press('Enter');
   await page.waitForURL(/q=rt_daily_perf_regression/);
+  await view.locator('.work-result-summary').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('name')), 'q', 'search submit must keep focus on search input');
   const routine = view.locator('.work-title[href*="/work/routines/rt_daily"]');
   await routine.focus();
   await page.keyboard.press('Enter');
   await view.locator('h2').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'H2', 'detail entry must focus detail heading');
   await page.goBack();
   await query.waitFor();
   assert.equal(await query.inputValue(), 'rt_daily_perf_regression');
+  await page.waitForFunction(() => Boolean(document.activeElement?.classList?.contains('work-title')));
   await tap(1, '/work/cases');
   await page.locator('.case-board').waitFor();
   await tap(3, '/work/runs');

@@ -78,22 +78,16 @@ final class SeatHubTabs {
         }
         if (seats.isEmpty()) return;
 
-        HTMLElement strip = add(holder, "section", "");
+        HTMLElement strip = add(holder, "details", "");
         strip.id = "team-hub-live-strip";
         strip.className = "flow-panel team-hub-live-strip";
 
-        HTMLElement head = add(strip, "header", "");
-        head.className = "panel-head team-hub-strip-head";
-        HTMLElement titleBox = add(head, "div", "");
-        add(titleBox, "p", "TEAM · COMPANIONS").className = "eyebrow";
-        add(titleBox, "h3", Labels.t("seats.hub.liveStripTitle", "실시간 팀 · 컴패니언 현황"));
-
-        HTMLElement quickActs = add(head, "div", "");
-        quickActs.className = "team-hub-strip-actions";
-        actionWithIcon(quickActs, Labels.t("seats.hub.openSwimlane", "업무 스윔레인 보드"),
-                () -> Host.go("/agents"), false, Icons.BOLT, false);
-        actionWithIcon(quickActs, Labels.t("seats.hub.openCost", "비용 · 품질 분석"),
-                () -> Host.go("/cost"), false, Icons.CLOCK, false);
+        HTMLElement summary = add(strip, "summary", "");
+        Icons.inline(summary, Icons.USERS);
+        add(summary, "strong", Labels.t("seats.hub.liveStripTitle", "컴패니언 현황 ({0})", String.valueOf(seats.size())));
+        HTMLElement total = add(summary, "span", "");
+        total.className = "team-hub-run-count";
+        int totalRuns = 0;
 
         HTMLElement row = add(strip, "div", "");
         row.className = "team-hub-pill-row";
@@ -103,7 +97,6 @@ final class SeatHubTabs {
 
         for (JSONObject s : seats) {
             String sid = str(s, "seat_id");
-            String rtState = resolveSeatRuntimeState(payload, sid, "");
             int runCount = 0;
             for (JSONValue rv : activeRuns) {
                 JSONObject ro = rv == null ? null : rv.isObject();
@@ -121,22 +114,19 @@ final class SeatHubTabs {
             pill.setAttribute("type", "button");
             pill.className = "team-hub-seat-pill";
             pill.setAttribute("data-hub-seat", sid);
-            pill.setAttribute("data-runtime-state", rtState);
             final String seatDest = "/companions/" + URL.encodePathSegment(sid) + (runCount > 0 ? "?tab=activity" : "");
             pill.addEventListener("click", evt -> Host.go(seatDest));
 
-            HTMLElement dot = add(pill, "span", "");
-            dot.className = "agent-runtime-dot";
-            dot.setAttribute("aria-hidden", "true");
             add(pill, "strong", sid).className = "team-hub-seat-name";
-
+            appendAgentStatusBadge(pill, payload, sid, "");
+            totalRuns += runCount;
             List<String> meta = new ArrayList<>();
             if (runCount > 0) meta.add(Labels.t("seats.hub.runningCount", "실행 {0}건", String.valueOf(runCount)));
-            else meta.add(agentRuntimeLabel(rtState));
             if (rtCount > 0) meta.add(Labels.t("seats.hub.routineCount", "루틴 {0}", String.valueOf(rtCount)));
             if (!maturity.isEmpty()) meta.add(maturity);
-            add(pill, "span", String.join(" · ", meta)).className = "team-hub-seat-meta";
+            if (!meta.isEmpty()) add(pill, "span", String.join(" · ", meta)).className = "team-hub-seat-meta";
         }
+        total.textContent = Labels.t("seats.hub.runningCount", "실행 {0}건", String.valueOf(totalRuns));
     }
 
     static void renderHubTabBar(HTMLElement holder, String seatId, String activeTab) {
