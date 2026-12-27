@@ -569,6 +569,16 @@ func buildReleaseVerificationPromptWithPeers(rel delivery.Release, ms delivery.T
 	b.WriteString("1. 본 케이스는 **저장소 파일 수정만 금지되는 읽기 전용 검증 실행 케이스**입니다. 저장소 파일을 수정하거나 커밋/PR을 만들지 마세요.\n")
 	b.WriteString("2. 하네스가 Plan Mode 안내를 표시하더라도 계획만 세우고 멈추지 말고, 실제 읽기 전용 점검·원격 `request_work`·`nerv_release_update_milestone` 기록을 반드시 수행하세요.\n")
 	b.WriteString("3. 위 체크리스트 각 항목을 코드·테스트·환경 근거로 점검하세요.\n")
-	fmt.Fprintf(&b, "4. 검증이 끝나면 반드시 `nerv_release_update_milestone` MCP 도구를 호출해 `release_id=%q`, `milestone_id=%q`, 항목별 `checklist` (`[{id, checked}]`), 근거 `comment`/`report`, 최종 `status` (`passed` 또는 `failed`)를 기록하세요.\n", rel.ReleaseID, ms.MilestoneID)
+	writeVerificationInstructions(&b, rel, ms)
 	return b.String()
+}
+
+func writeVerificationInstructions(b *strings.Builder, rel delivery.Release, ms delivery.TestMilestone) {
+	if ms.MilestoneID == "out-of-band-deploy" {
+		b.WriteString("\n독립 배포 검증은 nerv_hub_overview에서 후보 SHA로 검색하고 전체 SHA·환경·실행 시각을 대조하세요. 교체 증거가 없으면 승인된 격리 환경에서만 docs/OPERATIONS.md에 따라 신뢰된 현재 후보의 scripts/verify-out-of-band.py를 실행하고 실행 ID와 결과를 기록하세요. 운영 중단·외부 게시는 금지합니다.\n")
+		b.WriteString("로컬 데모나 중단 구간 밖의 게시 성공은 독립 게시 증거가 아닙니다. --pages-evidence 결과와 원본 러너 기록을 대조하세요.\n")
+	}
+	fmt.Fprintf(b, "\n검증 결과는 nerv_release_update_milestone으로 release_id=%q, milestone_id=%q, 항목별 checklist ([{id, checked}]), 근거 comment/report, status를 기록하세요.\n", rel.ReleaseID, ms.MilestoneID)
+	b.WriteString("- 모든 필수 항목이 입증되면 passed, 실제 검증 실패가 확인되면 failed로 기록하세요.\n")
+	b.WriteString("- 증거 부족이나 접근 권한 제한만으로 실패 처리하지 마세요. 가능한 점검을 마친 뒤 미확인 항목은 체크하지 않고 running으로 근거·보류 사유·재개 조건을 기록하세요. 원격 회신 대기 중이면 위임 절차를 따르고, 운영자 조치가 필요하면 ask_operator로 요청하여 같은 검증 케이스에서 이어가세요.\n")
 }

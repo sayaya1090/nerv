@@ -72,6 +72,22 @@ func (d *spyConsultDelegate) Verify(_ context.Context, _ port.VerifyRequest) (po
 }
 func (d *spyConsultDelegate) Interrupt(_ context.Context, _ string) error { return nil }
 
+func TestOutOfBandVerificationEvidenceInstructions(t *testing.T) {
+	r := delivery.Release{ReleaseID: "REL-1"}
+	m := delivery.TestMilestone{MilestoneID: "out-of-band-deploy"}
+	for _, prompt := range []string{buildReleaseVerificationPrompt(r, m), remainingVerificationPrompt(r, m, nil)} {
+		for _, want := range []string{"nerv_hub_overview", "verify-out-of-band.py", "--pages-evidence", "중단 구간", "running", "ask_operator", "passed", "failed"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("missing %q in %s", want, prompt)
+			}
+		}
+	}
+	m.MilestoneID = "other"
+	if strings.Contains(buildReleaseVerificationPrompt(r, m), "verify-out-of-band.py") {
+		t.Fatal("unrelated verification instructed to run a drill")
+	}
+}
+
 func TestReleaseAgentVerification_FourHardConstraintsAndMCPChecklist(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -259,6 +275,25 @@ func TestReleaseAgentVerification_FourHardConstraintsAndMCPChecklist(t *testing.
 		t.Fatalf("expected ErrVerificationMilestoneScopeDenied for other milestone, got %v", err)
 	}
 
+	// Partial evidence must leave the same case open without satisfying completion.
+	waitArgs := []byte(`{"release_id":"REL-AGENT-1","milestone_id":"sec-check","status":"running","checklist":[{"id":"chk-1","checked":true}],"comment":"권한 확인 대기"}`)
+	if _, _, err := svc.handleSystemMCP(scopedCtx, qaSeat, "nerv_release_update_milestone", waitArgs); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.checkConsultationTarget(ctx, vc, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.checkConsultationTarget(ctx, vc, true); !errors.Is(err, ErrInvalidReleaseState) {
+		t.Fatalf("pending evidence allowed completion: %v", err)
+	}
+	waiting, id, err := svc.RunReleaseAgentVerificationMilestone(ctx, rel.ReleaseID, "sec-check", false)
+	if err != nil || id != vcID {
+		t.Fatalf("waiting verification changed: %s %v", id, err)
+	}
+	if m := waiting.TestSchedule[0]; m.Status != delivery.MilestoneRunning || !m.Checklist[0].Checked || m.Checklist[1].Checked {
+		t.Fatalf("partial verification lost: %+v", m)
+	}
+
 	// Valid MCP call: updates individual checklist items + comment/report + status=failed (keeps case active/unarchived).
 	failArgs, _ := json.Marshal(map[string]any{
 		"release_id":   "REL-AGENT-1",
@@ -268,7 +303,7 @@ func TestReleaseAgentVerification_FourHardConstraintsAndMCPChecklist(t *testing.
 			{"id": "chk-1", "checked": true},
 			{"id": "chk-2", "checked": false},
 		},
-		"comment": "권한 경계 테스트 1건 누락",
+		"comment": "권한 경계 테스트 1건 실패",
 	})
 	if _, _, err := svc.handleSystemMCP(scopedCtx, qaSeat, "nerv_release_update_milestone", failArgs); err != nil {
 		t.Fatalf("mcpReleaseUpdateMilestone failed: %v", err)
