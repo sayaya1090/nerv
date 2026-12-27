@@ -229,7 +229,7 @@ public class Settings implements EntryPoint {
                 tabsEl.activeTabIndex = activeIdx;
             }
             if (typeof tabsEl.__nervSyncTabScroll === "function") {
-                tabsEl.__nervSyncTabScroll(true);
+                tabsEl.__nervSyncTabScroll();
             }
         }
         var map = {

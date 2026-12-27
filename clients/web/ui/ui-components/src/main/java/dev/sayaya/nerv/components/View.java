@@ -812,7 +812,7 @@ public class View {
     }
 
     /**
-     * Wraps a horizontal {@code <md-tabs>} bar with directional scroll cues (fade + prev/next buttons)
+     * Wraps a horizontal {@code <md-tabs>} bar with directional scroll buttons
      * that appear only when tabs overflow horizontally on narrow viewports, while preserving touch scroll,
      * keyboard navigation, and desktop equal-width layouts.
      */
@@ -838,48 +838,53 @@ public class View {
 
     public static native void syncScrollableTabs(Element tabs) /*-{
         if (tabs && typeof tabs.__nervSyncTabScroll === "function") {
-            tabs.__nervSyncTabScroll(true);
+            tabs.__nervSyncTabScroll();
         }
     }-*/;
 
     private static native void bindScrollableTabs(Element shell, Element tabs, Element prev, Element next) /*-{
-        if (!shell || !tabs) return;
-        function sync(ensureActive) {
+        // Material Web scrolls the slotted tabs inside its shadow root, not the host.
+        $wnd.requestAnimationFrame(function() {
             if (!tabs.isConnected) return;
-            var maxScroll = Math.max(0, tabs.scrollWidth - tabs.clientWidth);
-            if (ensureActive && maxScroll > 2) {
-                var active = tabs.activeTab || tabs.querySelector("md-primary-tab[active]");
-                if (active && typeof active.scrollIntoView === "function") {
-                    try { active.scrollIntoView({block: "nearest", inline: "nearest"}); } catch (e) {}
-                }
+            var strip = tabs.tabsScrollerElement || tabs;
+            function updateButtons() {
+                var remaining = strip.scrollWidth - strip.clientWidth - strip.scrollLeft;
+                prev.setAttribute("aria-disabled", String(strip.scrollLeft <= 1));
+                next.setAttribute("aria-disabled", String(remaining <= 1));
             }
-            var left = tabs.scrollLeft > 2;
-            var right = maxScroll > 2 && tabs.scrollLeft < maxScroll - 2;
-            shell.setAttribute("data-scroll-left", left ? "true" : "false");
-            shell.setAttribute("data-scroll-right", right ? "true" : "false");
-            if (prev) prev.hidden = !left;
-            if (next) next.hidden = !right;
-        }
-        tabs.__nervSyncTabScroll = sync;
-        if (prev) prev.addEventListener("click", function() {
-            var step = Math.max(120, Math.round(tabs.clientWidth * 0.65));
-            tabs.scrollBy({left: -step, behavior: "smooth"});
+            function sync() {
+                if (!tabs.isConnected) return;
+                // Compare against the entire row so the controls can disappear on resize.
+                var fits = strip.scrollWidth <= shell.clientWidth + 1;
+                prev.hidden = next.hidden = fits;
+                var active = tabs.focusedTab || tabs.activeTab;
+                if (!fits && active) {
+                    var bounds = strip.getBoundingClientRect();
+                    var box = active.getBoundingClientRect();
+                    if (box.left < bounds.left) strip.scrollLeft += box.left - bounds.left;
+                    else if (box.right > bounds.right) strip.scrollLeft += box.right - bounds.right;
+                }
+                updateButtons();
+            }
+            function step(button, direction) {
+                if (button.getAttribute("aria-disabled") === "true") return;
+                strip.scrollBy({
+                    left: direction * Math.round(strip.clientWidth * 0.65),
+                    behavior: $wnd.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
+                });
+            }
+            tabs.__nervSyncTabScroll = sync;
+            prev.addEventListener("click", function() { step(prev, -1); });
+            next.addEventListener("click", function() { step(next, 1); });
+            strip.addEventListener("scroll", updateButtons, {passive: true});
+            tabs.addEventListener("change", function() { $wnd.requestAnimationFrame(sync); });
+            if ($wnd.ResizeObserver) {
+                var observer = new $wnd.ResizeObserver(function() { $wnd.requestAnimationFrame(sync); });
+                observer.observe(shell);
+                for (var i = 0; i < tabs.children.length; i++) observer.observe(tabs.children[i]);
+            }
+            sync();
         });
-        if (next) next.addEventListener("click", function() {
-            var step = Math.max(120, Math.round(tabs.clientWidth * 0.65));
-            tabs.scrollBy({left: step, behavior: "smooth"});
-        });
-        tabs.addEventListener("scroll", function() { sync(false); }, {passive: true});
-        tabs.addEventListener("change", function() {
-            $wnd.requestAnimationFrame(function() { sync(true); });
-        });
-        if (typeof $wnd.ResizeObserver === "function") {
-            var ro = new $wnd.ResizeObserver(function() { sync(false); });
-            ro.observe(tabs);
-        } else {
-            $wnd.addEventListener("resize", function() { sync(false); });
-        }
-        $wnd.requestAnimationFrame(function() { sync(true); });
     }-*/;
 
 }

@@ -43,11 +43,8 @@ test('CASE-NERV-966: companion and settings tabs expose concise labels, full acc
   assert.match(settingsJava, /settings\.tabCoreShort/);
   assert.match(settingsJava, /tabEl\.setAttribute\("aria-label",\s*fullLabel\)/);
   assert.match(viewJava, /tab-scroll-shell/);
-  assert.match(viewJava, /data-scroll-left/);
-  assert.match(viewJava, /data-scroll-right/);
-  assert.match(css, /\.tab-scroll-shell\[data-scroll-right="true"\]::after/);
-  assert.match(css, /\.tab-scroll-btn\.is-next/);
-
+  assert.match(viewJava, /tabs\.tabsScrollerElement/);
+  assert.match(css, /\.tab-scroll-btn:focus-visible/);
   for (const [mod, keys] of [
     ['seats-ui', ['seats.hub.tabActivityShort', 'seats.hub.tabMemoryShort', 'seats.hub.tabWorkShort', 'seats.hub.tabConfigShort', 'seats.hub.tabCostShort']],
     ['settings-ui', ['settings.tabCoreShort', 'settings.tabResourcesShort', 'settings.tabClusterShort', 'settings.tabAccessShort']],

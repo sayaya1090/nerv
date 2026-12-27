@@ -1283,6 +1283,17 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
 }
 }
 @layer responsive {
+@media (max-width: 959px) {
+  #seat-hub-tabs md-primary-tab,
+  #settings-category-tabs md-primary-tab {
+    flex: 1 0 0;
+    min-width: max-content;
+    padding-inline: 6px;
+  }
+  #settings-category-tabs [slot="icon"] {
+    display: none;
+  }
+}
 @media (max-width: 760px) {
   .team-role-row,
   .team-role-add-row {
@@ -1305,13 +1316,18 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   .case-detail-tabs::-webkit-scrollbar {
     display: none;
   }
-  #companion-subtabs md-primary-tab,
-  .companion-subtabs md-primary-tab,
-  .seat-hub-tabs md-primary-tab,
   .case-detail-tabs md-primary-tab {
     flex: 0 0 auto;
     --md-primary-tab-container-height: 40px;
     padding-inline: 10px;
+  }
+  #companion-subtabs md-primary-tab {
+    flex: 1 0 auto;
+    padding-inline: 4px;
+    --md-primary-tab-container-height: 44px;
+  }
+  #companion-subtabs [slot="icon"] {
+    display: none;
   }
   /* CASE-NERV-848: Mobile-friendly Companion Workload Card Stack (<= 720px) */
   #companion-workloads-panel .workload-panel-head {

@@ -262,59 +262,35 @@
   min-width: 0;
 }
 .tab-scroll-shell {
-  position: relative;
   display: flex;
   align-items: center;
-  width: 100%;
+  grid-column: 1 / -1;
   min-width: 0;
-  max-width: 100%;
+  width: 100%;
 }
-.tab-scroll-shell::before,
-.tab-scroll-shell::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 28px;
-  pointer-events: none;
-  z-index: 2;
-  opacity: 0;
-  transition: opacity 150ms ease;
-}
-.tab-scroll-shell::before {
-  left: 0;
-  background: linear-gradient(90deg, var(--md-sys-color-surface) 20%, transparent);
-}
-.tab-scroll-shell::after {
-  right: 0;
-  background: linear-gradient(270deg, var(--md-sys-color-surface) 20%, transparent);
-}
-.tab-scroll-shell[data-scroll-left="true"]::before { opacity: 1; }
-.tab-scroll-shell[data-scroll-right="true"]::after { opacity: 1; }
 .tab-scroll-btn {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
+  flex: 0 0 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  padding: 0;
+  border: 0;
   border-radius: var(--md-sys-shape-corner-full, 999px);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface-container-high);
-  color: var(--md-sys-color-on-surface);
-  font-size: 18px;
+  background: transparent;
+  color: var(--md-sys-color-primary);
+  font-size: 24px;
   line-height: 1;
   cursor: pointer;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
 }
-.tab-scroll-btn.is-prev { left: 2px; }
-.tab-scroll-btn.is-next { right: 2px; }
+.tab-scroll-btn:hover {
+  background: var(--md-sys-color-surface-container-high);
+}
+.tab-scroll-btn[aria-disabled="true"] {
+  opacity: 0.38;
+  cursor: default;
+}
 .tab-scroll-btn:focus-visible {
   outline: 2px solid var(--md-sys-color-primary);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 .tab-scroll-btn[hidden] { display: none; }
 #seat-hub-tabs {
@@ -341,14 +317,6 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-@media (max-width: 959px) {
-  #seat-hub-tabs md-primary-tab,
-  #settings-category-tabs md-primary-tab {
-    flex: 0 0 auto;
-    min-width: max-content;
-    padding-inline: 12px;
-  }
 }
 .seat-hub-panel {
   margin-bottom: 0.85rem;
