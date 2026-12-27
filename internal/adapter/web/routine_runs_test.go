@@ -176,7 +176,8 @@ func TestRoutineRunsAPI_SearchDetailAndWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("workspace viewer list status=%d body=%s", recWSList.Code, recWSList.Body.String())
 	}
 	var wsListResp struct {
-		Runs []app.RoutineRunRecord `json:"runs"`
+		Runs     []app.RoutineRunRecord `json:"runs"`
+		Routines []app.CompanionRoutine `json:"routines"`
 	}
 	if err := json.Unmarshal(recWSList.Body.Bytes(), &wsListResp); err != nil {
 		t.Fatal(err)
@@ -237,6 +238,34 @@ func TestRoutineRunsAPI_SearchDetailAndWorkspaceIsolation(t *testing.T) {
 	var item, parent work.WorkItem
 	get("work-items/"+derived.ID+"?zone=secure", 200, &item)
 	get("work-items/rt-a?zone=secure", 200, &parent)
+	if derived.CreatedAt == "" || item.CreatedAt != derived.CreatedAt || rtA.CreatedAt == "" || parent.CreatedAt != rtA.CreatedAt {
+		t.Fatalf("work detail dates: case=%q routine=%q", item.CreatedAt, parent.CreatedAt)
+	}
+	var all app.WorkView
+	get("work?zone=secure&history=0", 200, &all)
+	dates := map[string]string{}
+	for _, row := range all.Items {
+		dates[row.ID] = row.CreatedAt
+	}
+	if dates[derived.ID] != derived.CreatedAt || dates[rtA.ID] != rtA.CreatedAt {
+		t.Fatalf("work list dates: %v", dates)
+	}
+	var caseList struct {
+		Cases []struct {
+			ID        string `json:"case_id"`
+			CreatedAt string `json:"created_at"`
+		} `json:"cases"`
+	}
+	get("cases?zone=secure", 200, &caseList)
+	var caseDate string
+	for _, c := range caseList.Cases {
+		if c.ID == derived.ID {
+			caseDate = c.CreatedAt
+		}
+	}
+	if caseDate != dates[derived.ID] || len(wsListResp.Routines) != 1 || wsListResp.Routines[0].ID != rtA.ID || wsListResp.Routines[0].CreatedAt != dates[rtA.ID] {
+		t.Fatalf("inconsistent creation dates: case=%q routines=%v work=%v", caseDate, wsListResp.Routines, dates)
+	}
 	if item.SourceRoutineRunID != rtA.LastRunID || item.SourceRoutineID != rtA.ID || len(parent.DerivedCaseIDs) != 1 || parent.DerivedCaseIDs[0] != derived.ID {
 		t.Fatal(item, parent)
 	}

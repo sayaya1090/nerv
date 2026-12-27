@@ -2,7 +2,10 @@ package app_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +16,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -323,6 +327,9 @@ func TestWorkRoutineInterruptedAndRemoved(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || paused.Enabled || paused.NextRunAt != "" || !paused.AutoPaused || paused.ConsecutiveErrors != 0 {
 		t.Fatalf("unexpected interruption %+v %v", paused, err)
 	}
+	if paused.CreatedAt != rt.CreatedAt {
+		t.Fatal("interruption changed creation time")
+	}
 	if _, err := svc.ToggleCompanionRoutine(rt.ID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -386,5 +393,95 @@ func TestWorkRoutineRetryHistory(t *testing.T) {
 		} else if r.PreviousRunID != first.RunID || r.Attempt != work.Retry || r.Trigger != "scheduled" || r.TokensUsed != 321 || r.Status != "ok" || r.SessionID == "" {
 			t.Fatal(r)
 		}
+	}
+}
+
+func TestWorkCreatedAtFromLedgerAndRoutineRegistration(t *testing.T) {
+	svc, root := setupRoutineTestService(t)
+	ctx := t.Context()
+	opened, err := svc.OpenCase(ctx, "CASE-978", "work dates", zone.Secure, 10, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, events, err := svc.LoadCaseWithEvents(ctx, opened.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) == 0 || c.CreatedAt == "" || c.CreatedAt != events[0].TS.UTC().Format(time.RFC3339Nano) || opened.CreatedAt != c.CreatedAt {
+		t.Fatalf("open=%q replay=%q", opened.CreatedAt, c.CreatedAt)
+	}
+	st, err := jsonl.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Append through a second store after warming the projection cache.
+	if _, err := st.AppendCase(ctx, c.ID, ledger.Event{
+		Type: ledger.CaseReleaseOptionsUpdated, CaseID: c.ID, Zone: c.Zone,
+		Data: json.RawMessage(`{"target_release_id":"REL-978"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := svc.LoadCase(ctx, c.ID)
+	if err != nil || reloaded.TargetReleaseID != "REL-978" || reloaded.CreatedAt != opened.CreatedAt {
+		t.Fatalf("incremental replay: %+v err=%v", reloaded, err)
+	}
+	const forged = "2000-01-01T00:00:00Z"
+	input := app.CompanionRoutine{ID: "audit", SeatID: "architect-secure", Title: "audit", Schedule: "1h", Prompt: "audit", CreatedAt: forged}
+	rt, err := svc.UpsertCompanionRoutine(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, rt.CreatedAt); err != nil || rt.CreatedAt == forged {
+		t.Fatalf("created_at=%q", rt.CreatedAt)
+	}
+	input.Title = "edited"
+	updated, err := svc.UpsertCompanionRoutine(ctx, input)
+	if err != nil || updated.CreatedAt != rt.CreatedAt {
+		t.Fatalf("edit=%q err=%v", updated.CreatedAt, err)
+	}
+	enabled, err := svc.ToggleCompanionRoutine(rt.ID, true)
+	if err != nil || enabled.CreatedAt != rt.CreatedAt {
+		t.Fatalf("toggle=%q err=%v", enabled.CreatedAt, err)
+	}
+	svc.Scheduler().SetRoutineExecutor(func(context.Context, app.RoutineExecutionRequest) (app.RoutineExecutionResult, error) {
+		return app.RoutineExecutionResult{Summary: "done"}, nil
+	})
+	finished, err := svc.TriggerRoutineNow(ctx, rt.ID)
+	if err != nil || finished.LastStatus != "ok" || finished.CreatedAt != rt.CreatedAt {
+		t.Fatalf("run=%+v err=%v", finished, err)
+	}
+	restarted := app.NewService(st, declass.New())
+	c, err = restarted.LoadCase(ctx, opened.ID)
+	if err != nil || c.CreatedAt != opened.CreatedAt {
+		t.Fatalf("case after restart: %+v err=%v", c, err)
+	}
+	view := restarted.WorkView(zone.Secure, "", []app.WorkCase{{Case: c}}, work.Query{}, "all", false)
+	got := map[string]string{}
+	for _, item := range view.Items {
+		got[item.ID] = item.CreatedAt
+	}
+	if got[c.ID] != c.CreatedAt || got[rt.ID] != rt.CreatedAt {
+		t.Fatalf("work dates after restart: %v", got)
+	}
+}
+
+func TestLegacyRoutineDoesNotGainCreationDateOnEdit(t *testing.T) {
+	svc, root := setupRoutineTestService(t)
+	data := []byte(`[{"id":"legacy","zone":"secure","seat_id":"architect-secure","updated_at":"2025-01-01T00:00:00Z"}]`)
+	if err := os.WriteFile(filepath.Join(root, "companion-routines.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := jsonl.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc = app.NewService(st, declass.New()).WithDeploymentTier("hybrid-zones")
+	updated, err := svc.UpsertCompanionRoutine(t.Context(), app.CompanionRoutine{ID: "legacy", SeatID: "architect-secure", Title: "edited", Schedule: "1h", Prompt: "audit", CreatedAt: "2001-01-01T00:00:00Z"})
+	if err != nil || updated.CreatedAt != "" {
+		t.Fatalf("legacy created_at=%q err=%v", updated.CreatedAt, err)
+	}
+	raw, err := json.Marshal(updated)
+	if err != nil || strings.Contains(string(raw), `"created_at":`) {
+		t.Fatalf("legacy response: %s err=%v", raw, err)
 	}
 }

@@ -13,7 +13,15 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 	"slices"
 	"strings"
+	"time"
 )
+
+// Use the same server timestamp in the immediate response and in ledger replay.
+func caseOpenedEvent(c *caseflow.Case, actor ledger.Actor, data json.RawMessage) ledger.Event {
+	openedAt := time.Now().UTC()
+	c.CreatedAt = openedAt.Format(time.RFC3339Nano)
+	return ledger.Event{TS: openedAt, Type: ledger.CaseOpened, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: data}
+}
 
 type caseOpenedPayload struct {
 	ProjectID          string                       `json:"project_id,omitempty"`
@@ -458,7 +466,7 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 		return nil, err
 	}
 	if err := s.appendCaseIfSeq(ctx, id, 0,
-		ledger.Event{Type: ledger.CaseOpened, CaseID: id, Zone: z, Actor: ledger.Actor{Kind: "manager", ID: "local"}, Data: openData},
+		caseOpenedEvent(c, ledger.Actor{Kind: "manager", ID: "local"}, openData),
 		ledger.Event{Type: ledger.HillMoved, CaseID: id, Zone: z, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: moveData},
 	); err != nil {
 		return nil, err

@@ -37,6 +37,20 @@
     return {owner: "", tab, id: safeDecodeURIComponent(id)};
   }
 
+  // Only the combined list can be useful with one projection unavailable.
+  async function loadScreenWithWork(bodyRequest, work, scope, opts) {
+    const sources = [bodyRequest, work && loadWork(work, scope, opts)];
+    if (!work || work.owner || work.tab || work.id) return Promise.all(sources);
+    const [body, combined] = await Promise.all(sources.map(source => source.then(value => ({value}), error => {
+      if (!opts.signal?.aborted && (error.status >= 500 || error instanceof TypeError)) return {error};
+      throw error;
+    })));
+    if (body.error && combined.error) throw body.error;
+    if (combined.error) return [body.value, {history: {partial: "workUnavailable"}}];
+    if (body.error) return [{}, {history: {...combined.value.history, partial: "casesUnavailable"}}];
+    return [body.value, combined.value];
+  }
+
   // Fetch the same zone/workspace projections as the native screens. The router
   // owns cancellation and commits these together, including on live refresh.
   async function loadWork({owner, tab, id}, scope, opts) {
@@ -90,6 +104,36 @@
     return key ? t(key, status) : routineStatusMeta(status).label;
   }
 
+  function workStatusTone(status) {
+    const s = String(status || "").toLowerCase();
+    if (["failed", "interrupted", "at_risk", "blocked", "error"].includes(s)) return "error";
+    if (["blocked_on_decision", "crest_review", "paused", "incomplete", "triage"].includes(s)) return "warning";
+    if (["cell_running", "running", "investigating", "coordinating", "gate_checking", "integrating", "pact_drafted"].includes(s)) return "active";
+    if (["verified", "completed", "closed", "ok", "succeeded"].includes(s)) return "success";
+    return "neutral";
+  }
+
+  function workRowCreatedAt(row) {
+    const raw = row?.data?.created_at || row?.created_at || "";
+    return typeof raw === "string" ? raw : "";
+  }
+
+  function canSortWorkByCreatedAt(rows) {
+    return Array.isArray(rows) && rows.length > 1 && rows.every(r => Number.isFinite(Date.parse(workRowCreatedAt(r))));
+  }
+
+  function formatWorkDate(value) {
+    if (!value) return "";
+    const ms = Date.parse(value);
+    if (!Number.isFinite(ms)) return "";
+    try {
+      const locale = typeof lang !== "undefined" && lang ? lang : undefined;
+      return new Date(ms).toLocaleDateString(locale, {year: "numeric", month: "short", day: "numeric"});
+    } catch {
+      return String(value).slice(0, 10);
+    }
+  }
+
   // IDs are scoped to their source. A case turn and an RRUN can share a legacy ID.
   function workRunKey(run) {
     return JSON.stringify([run.case_id, run.routine_id, run.run_id]);
@@ -99,7 +143,7 @@
     const rows = [];
     const runs = new Map();
     if (history.items) {
-      const definitions = new Map(history.routines.map(r => [r.id, r]));
+      const definitions = new Map((history.routines || []).map(r => [r.id, r]));
       const byCase = new Map(cases.map(c => [c.case_id, c]));
       for (const item of history.items) {
         const data = item.type === "case" ? byCase.get(item.id) : definitions.get(item.id);
@@ -163,8 +207,16 @@
       return false;
     }
     const pending = workPendingFocus;
-    if (pending && pending.kind === "search" && !id) {
+    if (pending?.kind === "sort" && !id) {
       workPendingFocus = null;
+      return focusWorkElement(root?.querySelector?.(".work-sort-btn"));
+    }
+    if (pending && (pending.kind === "search" || pending.kind === "reset") && !id) {
+      workPendingFocus = null;
+      if (pending.kind === "reset") {
+        const summary = root?.querySelector?.(".work-result-summary");
+        if (focusWorkElement(summary)) return true;
+      }
       const input = root?.querySelector?.('.work-tools input[name="q"]');
       if (focusWorkElement(input)) {
         try { const len = input.value.length; input.setSelectionRange?.(len, len); } catch { /* ignore */ }
@@ -246,13 +298,13 @@
         const type = r.type === "run" ? (r.data.routine_id ? "routine" : "case") : r.type;
         return matches("status", r.status) && matches("seat_id", r.seat) && matches("type", type) &&
           matches("case_id", r.data.case_id) && matches("routine_id", r.data.routine_id || r.id) &&
-          [r.id, r.title, r.seat, r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)].join(" ").toLowerCase().includes(q);
+          (!tab ? [r.title, r.id] : [r.id, r.title, r.seat, r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)]).join(" ").toLowerCase().includes(q);
       });
       const manage = zone === "secure" && (manager || workspaceRole === "admin");
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
       const currentListUrl = appPath() + location.search;
       const isLiveRefresh = Boolean(typeof workLastRenderRefresh !== "undefined" && workLastRenderRefresh);
-      renderPanel(parent, panelKey, JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, manage, body.can_create_workspace_case]), root => {
+      renderPanel(parent, panelKey, JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, history.partial, manage, body.can_create_workspace_case]), root => {
         renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related);
       });
       if (nativeCases) {
@@ -287,11 +339,12 @@
     if (caseId && caseId !== "all") active.push({key: "case_id", label: text("filterCase"), value: caseId, display: caseId});
     const routineId = params.get("routine_id");
     if (routineId && routineId !== "all") active.push({key: "routine_id", label: text("filterRoutine"), value: routineId, display: routineId});
+    if (params.get("include_archived") === "1") active.push({key: "include_archived", value: "1", display: text("includeArchived")});
     return active;
   }
   function workResetPath(curPath, params) {
     const next = new URLSearchParams(params);
-    for (const key of [...WORK_FILTER_KEYS, "cursor", "page", "create"]) next.delete(key);
+    for (const key of [...WORK_FILTER_KEYS, "cursor", "page", "create", "include_archived", "sort"]) next.delete(key);
     const qs = next.toString();
     return curPath + (qs ? "?" + qs : "");
   }
@@ -312,6 +365,7 @@
       a.onclick = e => {
         if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
+        if (cls === "work-filter-reset" || cls === "work-empty-reset") workPendingFocus = {kind: "reset"};
         go(path);
       };
       return a;
@@ -340,18 +394,33 @@
       }
       return;
     }
+    const canCreateCase = !tab && !owner && ((manager && zone === "secure") || Boolean(canCreate));
+    const canCreateRoutine = Boolean(manage && (!tab || tab === "routines"));
+    const activeFilters = id ? [] : workActiveFilters(params, {owner, tab});
+    const resetUrl = !id ? workResetPath(appPath(), params) : "";
+    if (history.partial) {
+      const notice = add(wrap, "div", "", "work-partial");
+      notice.setAttribute("role", "status");
+      add(notice, "span", text(history.partial));
+      const retry = add(notice, "button", t("shell.retry", "Retry"), "work-reset-btn");
+      retry.type = "button";
+      retry.onclick = () => render();
+    }
     if (!id) {
       const bar = add(wrap, "form", "", "work-tools");
+      if (!tab) bar.className += " work-all-tools";
       // These controls change URL filters, not an editable draft.
       bar.setAttribute("data-dirty-ignore", "true");
-      const query = add(bar, "input");
+      const filterGroup = add(bar, "div", "", "work-tools-filters");
+      const search = add(filterGroup, "div", "", "work-search");
+      const query = add(search, "input");
       query.type = "search";
       query.name = "q";
-      query.placeholder = text("search");
-      query.setAttribute("aria-label", query.placeholder);
+      query.placeholder = text("searchPlaceholder");
+      query.setAttribute("aria-label", text("searchPlaceholder"));
       query.value = params.get("q") || "";
       function filter(key, label, values) {
-        const field = add(bar, "select");
+        const field = add(filterGroup, "select");
         field.name = key;
         field.setAttribute("aria-label", label);
         field.add(new Option(label, ""));
@@ -369,7 +438,7 @@
       filter("status", text("status"), scoped.map(r => r.status));
       if (tab === "runs") filter("range", text("range"), ["24h","7d","30d"]);
       if (!tab || (owner && tab === "cases")) {
-        const label = add(bar, "label", "", "work-archive");
+        const label = add(filterGroup, "label", "", "work-archive");
         const toggle = add(label, "input");
         toggle.type = "checkbox";
         toggle.name = "include_archived";
@@ -378,7 +447,8 @@
         toggle.onchange = () => bar.requestSubmit();
         label.append(text("includeArchived"));
       }
-      add(bar, "button", text("search"));
+      const searchBtn = add(search, "button", text("search"), "work-search-btn");
+      searchBtn.type = "submit";
       bar.onsubmit = e => {
         e.preventDefault();
         const next = new URLSearchParams(params);
@@ -393,12 +463,22 @@
         workPendingFocus = {kind: "search"};
         go(appPath() + "?" + next);
       };
-      const canCreateCase = !owner && ((manager && zone === "secure") || canCreate);
-      const canCreateRoutine = Boolean(manage);
-      const activeFilters = workActiveFilters(params, {owner, tab});
-      const resetUrl = workResetPath(appPath(), params);
-      if (!tab && canCreateCase) link(bar, text("newCase"), "/work/cases?create=1");
-      if (canCreateRoutine && (!tab || tab === "routines")) link(bar, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1");
+      if (canCreateCase || canCreateRoutine) {
+        const createMenu = add(bar, "details", "", "work-create-menu");
+        const trigger = add(createMenu, "summary", text("createMenu"));
+        const choices = add(createMenu, "div", "", "work-create-choices");
+        if (canCreateCase) link(choices, text("newCase"), "/work/cases?create=1", "work-create-link");
+        if (canCreateRoutine) link(choices, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1", "work-create-link");
+        createMenu.onkeydown = event => {
+          if (event.key !== "Escape" || !createMenu.open) return;
+          event.stopPropagation();
+          createMenu.open = false;
+          trigger.focus();
+        };
+        createMenu.onfocusout = event => {
+          if (!createMenu.contains(event.relatedTarget)) createMenu.open = false;
+        };
+      }
       if (tab === "cases" && !owner) return;
       if (activeFilters.length) {
         const filterBar = add(wrap, "div", "", "work-active-filters");
@@ -408,7 +488,7 @@
           const pill = add(filterBar, "span", "", "work-filter-pill");
           pill.dataset.filterKey = f.key;
           pill.dataset.filterValue = f.value;
-          add(pill, "span", f.label + ": ", "work-filter-pill-label");
+          if (f.label) add(pill, "span", f.label + ": ", "work-filter-pill-label");
           add(pill, f.key === "case_id" || f.key === "routine_id" ? "code" : "strong", f.display, "work-filter-pill-value");
           if (f.key === "case_id" || f.key === "routine_id") {
             const next = new URLSearchParams(params);
@@ -423,22 +503,41 @@
         link(filterBar, text("resetFilters"), resetUrl, "work-filter-reset");
       }
     }
-    const activeFilters = id ? [] : workActiveFilters(params, {owner, tab});
-    const resetUrl = id ? "" : workResetPath(appPath(), params);
-    const list = add(wrap, "div", "", "work-list");
+    const isAllTable = !id && !tab;
+    const list = add(wrap, "div", "", isAllTable ? "work-list work-all-list" : "work-list");
     list.setAttribute("tabindex", "-1");
     let visible = id ? scoped.filter(row => row.id === id && (tab !== "runs" ||
-      ["case_id", "routine_id"].every(k => !params.get(k) || params.get(k) === row.data[k]))) : filtered;
-    const totalCount = visible.length;
+      ["case_id", "routine_id"].every(k => !params.get(k) || params.get(k) === row.data[k]))) : [...filtered];
+    const dateSortable = isAllTable && !history.partial && !history.next_cursor && canSortWorkByCreatedAt(visible);
+    const sortDir = dateSortable && params.get("sort") === "created_asc" ? "asc" : "desc";
+    if (dateSortable) {
+      visible.sort((a, b) => {
+        const diff = Date.parse(workRowCreatedAt(a)) - Date.parse(workRowCreatedAt(b));
+        return sortDir === "asc" ? diff : -diff;
+      });
+    }
     if (!id) {
-      const summary = add(wrap, "p", "", "work-result-summary");
+      const summaryBar = add(wrap, "div", "", "work-summary-bar");
+      const summary = add(summaryBar, "p", "", "work-result-summary");
       summary.setAttribute("role", "status");
       summary.setAttribute("aria-live", "polite");
       summary.setAttribute("tabindex", "-1");
       summary.textContent = activeFilters.length
-        ? text("filteredCount") + " " + totalCount
-        : text("resultCount").replace("{count}", String(totalCount));
-      wrap.insertBefore(summary, list);
+        ? text("filteredCount") + " " + visible.length
+        : text("resultCount").replace("{count}", String(visible.length));
+      if (dateSortable) {
+        const sortBtn = add(summaryBar, "button", text("createdAt") + ": " + text(sortDir === "asc" ? "sortOldest" : "sortNewest"), "work-sort-btn");
+        sortBtn.type = "button";
+        sortBtn.title = text("sortByCreated");
+        sortBtn.onclick = () => {
+          const next = new URLSearchParams(params);
+          workPendingFocus = {kind: "sort"};
+          next.set("sort", sortDir === "asc" ? "created_desc" : "created_asc");
+          next.delete("page");
+          go(appPath() + "?" + next);
+        };
+      }
+      wrap.insertBefore(summaryBar, list);
     }
     if (!id && (!tab || (owner && tab === "cases"))) {
       const total = visible.length;
@@ -446,17 +545,17 @@
       const pages = Math.ceil(total / size);
       const page = Math.max(1, Math.min(pages, parseInt(params.get("page"), 10) || 1));
       visible = visible.slice((page - 1) * size, page * size);
-      const nav = add(wrap, "div", "", "work-links");
+      const nav = pages > 1 ? add(wrap, "nav", "", "work-links") : null;
       function pageLink(key, number) {
         const target = new URLSearchParams(params);
         target.set("page", number);
         link(nav, text(key), appPath() + "?" + target);
       }
       if (page > 1) pageLink("previous", page - 1);
-      add(nav, "span", text("total") + " " + total + (pages > 1 ? " · " + page + "/" + pages : ""));
+      if (pages > 1) add(nav, "span", page + " / " + pages);
       if (page < pages) pageLink("next", page + 1);
     }
-    if (!visible.length) {
+    if (!visible.length && !history.partial) {
       const emptyBox = add(list, "div", "", "work-empty-state");
       emptyBox.dataset.emptyKind = activeFilters.length ? "filtered" : "initial";
       add(emptyBox, "p", activeFilters.length ? text("emptyFiltered") : text("empty"));
@@ -472,12 +571,72 @@
         }
       }
     }
-    for (const {type, id: key, title, seat, status, archived, data: r} of visible) {
+    if (isAllTable && visible.length) {
+      list.setAttribute("role", "table");
+      list.setAttribute("aria-label", text("all"));
+      const head = add(list, "div", "", "work-table-head");
+      head.setAttribute("role", "row");
+      add(head, "span", text("colTitle"), "work-col-title");
+      add(head, "span", text("type"), "work-col-type");
+      add(head, "span", text("status"), "work-col-status");
+      add(head, "span", text("owner"), "work-col-owner");
+      add(head, "span", text("createdAt"), "work-col-date");
+      for (const column of head.children) column.setAttribute("role", "columnheader");
+    }
+    for (const row of visible) {
+      const {type, id: key, title, seat, status, archived, data: r} = row;
+      if (isAllTable) {
+        const card = add(list, "article", "", "work-card work-row");
+        card.setAttribute("role", "row");
+        const titleCell = add(card, "div", "", "work-cell-title");
+        const targetPath = "/work/" + type + "s/" + enc(key);
+        const titleLink = link(titleCell, title || key, targetPath, "work-title");
+        const itemKey = type + ":" + key;
+        titleLink.dataset.workItemKey = itemKey;
+        titleLink.onclick = e => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          saveWorkListReturnState(appPath() + location.search, itemKey, typeof window !== "undefined" ? window.scrollY : 0);
+          workPendingFocus = {kind: "detail", targetPath};
+          go(targetPath);
+        };
+        add(titleCell, "small", key, "work-cell-id");
+        const typeCell = add(card, "div", "", "work-cell-type");
+        add(typeCell, "span", text(type + "s"), "work-type-pill");
+        const statusCell = add(card, "div", "", "work-cell-status");
+        const badge = add(statusCell, "span", workStatusLabel(status), "work-status-badge");
+        badge.dataset.tone = workStatusTone(status);
+        if (type === "case" && archived) add(statusCell, "span", text("archived"), "work-archived-badge");
+
+        const ownerCell = add(card, "div", "", "work-cell-owner work-meta");
+        if (seat) {
+          link(ownerCell, seat, "/companions/" + enc(seat) + "?tab=work", "work-owner-link");
+        } else {
+          add(ownerCell, "span", text("unassigned"), "work-muted");
+        }
+        const dateCell = add(card, "div", "", "work-cell-date");
+        const rawDate = workRowCreatedAt(row);
+        const formattedDate = formatWorkDate(rawDate);
+        if (formattedDate) {
+          const timeEl = add(dateCell, "time", formattedDate, "work-date-value");
+          timeEl.setAttribute("datetime", rawDate);
+          timeEl.title = rawDate;
+        } else {
+          const missingEl = add(dateCell, "span", "—", "work-muted work-date-missing");
+          missingEl.setAttribute("aria-label", text("dateMissing"));
+          missingEl.title = text("dateMissing");
+        }
+        for (const cell of card.children) cell.setAttribute("role", "cell");
+        const links = add(titleCell, "div", "", "work-links");
+        if (r.source_routine_id) link(links, r.source_routine_id, "/work/routines/" + enc(r.source_routine_id));
+        continue;
+      }
       const card = add(list, "article", "", "work-card");
       const info = add(card, "div", "", "work-meta");
       add(info, "strong", text(type + "s"));
-      add(info, "span", workStatusLabel(status));
-      if (type === "case" && archived) add(info, "span", text("archived"));
+      const badge = add(info, "span", workStatusLabel(status), "work-status-badge");
+      badge.dataset.tone = workStatusTone(status);
+      if (type === "case" && archived) add(info, "span", text("archived"), "work-archived-badge");
       if (seat) link(info, seat, "/companions/" + enc(seat) + "?tab=work");
       if (id) {
         const heading = add(card, "h2", title || key);

@@ -57,6 +57,12 @@ async function check(browser, width) {
   const toggle = view.locator('[name=include_archived]');
   await completed.waitFor();
   assert.equal(await archived.count(), 0);
+  if (width >= 1024) {
+    assert.equal(await view.locator('.work-table-head').isVisible(), true);
+  } else {
+    assert.equal(await view.locator('.work-table-head').evaluate(el => el.offsetWidth), 1);
+  }
+  assert.ok(await view.locator('.work-row .work-status-badge[data-tone]').count() > 0);
   await toggle.tap();
   await archived.waitFor();
   assert.equal(new URL(page.url()).searchParams.get('include_archived'), '1');
@@ -74,9 +80,17 @@ async function check(browser, width) {
     await page.evaluate(() => window.NervConsole.setLang('en'));
     await view.getByRole('link', {name: 'All work', exact: true}).waitFor();
     assert.deepEqual(await view.locator('.work-tabs a').allTextContents(), ['All work', 'Cases', 'Routines', 'Run history']);
+    const create = view.locator('.work-create-menu summary');
+    await create.press('Enter');
+    await page.keyboard.press('Tab');
+    assert.ok(await view.locator('.work-create-link').first().evaluate(el => el === document.activeElement));
+    await page.keyboard.press('Escape');
+    assert.ok(await create.evaluate(el => el === document.activeElement && !el.parentElement.open));
+    await create.click();
     await view.getByRole('link', {name: 'New case', exact: true}).click();
     await page.locator('details.new-case-panel[open] #new-case-goal').waitFor();
     await page.goBack();
+    await create.click();
     await view.getByRole('link', {name: 'New routine', exact: true}).click();
     await page.locator('#routine-editor-form').waitFor();
     await page.goBack();
@@ -272,6 +286,11 @@ async function checkBookmarks(browser, width) {
   if (width === 1440) {
     await page.evaluate(() => window.NervConsole.setLang('en'));
     await page.waitForFunction(() => document.title === 'Run history · NERV Demo');
+    // The demo login is document-scoped. Exercise popstate within this session.
+    await page.evaluate(() => window.NervConsole.go('/work/runs/RRUN-old'));
+    await view.getByRole('heading', {name: 'Old report'}).waitFor();
+    await view.locator('.work-tabs a').last().click();
+    await page.waitForFunction(() => document.title === 'Run history · NERV Demo');
     await page.goBack();
     await page.waitForURL(u => u.pathname === '/work/runs/RRUN-old');
     await page.waitForFunction(() => document.title === 'RRUN-old · Run history · NERV Demo');
@@ -299,6 +318,75 @@ async function checkBookmarks(browser, width) {
   }
   await page.close();
   console.log('PASS legacy bookmarks ' + width);
+}
+
+async function checkAllWork(browser) {
+  const page = await open(browser, 360);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.evaluate(() => {
+    const original = window.fetch;
+    const cases = Array.from({length: 51}, (_, i) => ({
+      case_id: 'CASE-' + i, state: i ? 'verified' : 'failed',
+      goal: i ? 'Item ' + i : '긴 업무명 '.repeat(12), assigned_seat: i ? 'qa' : '',
+      created_at: new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
+    }));
+    window.fetch = async (url, opts) => {
+      const path = new URL(url, location.href).pathname;
+      if (path === '/api/cases' || path === '/api/work') {
+        if (window.failedPath === path) return Response.json({}, {status: 503});
+        if (path === '/api/cases') return Response.json({cases});
+        if (window.holdWork) await new Promise(resolve => { window.releaseWork = resolve; });
+        const items = cases.map(c => ({type: 'case', id: c.case_id, title: c.goal, status: c.state, seat_id: c.assigned_seat}));
+        items.push({type: 'routine', id: 'weekly', title: 'Weekly', status: 'paused', seat_id: 'owner'.repeat(14)});
+        return Response.json({items, routines: []});
+      }
+      return original(url, opts);
+    };
+    window.holdWork = true;
+  });
+  const view = page.locator('.work-view');
+  await view.locator('.work-tabs a').first().tap();
+  await page.locator('#page-progress:not([hidden]), .nerv-skeleton-grid').first().waitFor();
+  await page.evaluate(() => { window.holdWork = false; window.releaseWork(); });
+  await view.locator('.work-row').first().waitFor();
+  assert.equal(await view.locator('.work-sort-btn').count(), 0);
+  assert.equal(await view.locator('.work-row').count(), 50);
+  assert.equal(await view.locator('.work-cell-owner').first().textContent(), '미배정');
+  await view.locator('select[name=type]').selectOption('case');
+  await view.locator('.work-sort-btn').waitFor();
+  assert.equal(await view.locator('.work-cell-id').first().textContent(), 'CASE-50');
+  await view.locator('.work-sort-btn').press('Enter');
+  await page.waitForURL(/sort=created_asc/);
+  await view.locator('.work-cell-id').first().filter({hasText: /^CASE-0$/}).waitFor();
+  await view.locator('select[name=seat_id]').selectOption('qa');
+  await page.waitForURL(/seat_id=qa/);
+  await view.locator('select[name=status]').selectOption('failed');
+  await view.locator('.work-empty-state').waitFor();
+  await view.locator('.work-empty-reset').press('Enter');
+  await page.waitForURL(url => !url.search);
+  await view.locator('.work-result-summary:focus').waitFor();
+  await page.evaluate(() => { window.failedPath = '/api/work'; });
+  await view.locator('.work-search-btn').click();
+  await view.locator('.work-partial').waitFor();
+  assert.equal(await view.locator('.work-row').count(), 50);
+  assert.equal(await view.locator('.work-sort-btn').count(), 0);
+  await page.evaluate(() => { window.failedPath = '/api/cases'; });
+  await view.locator('.work-partial button').click();
+  await view.locator('.work-date-missing').first().waitFor();
+  await page.evaluate(() => { window.failedPath = ''; });
+  await view.locator('.work-partial button').click();
+  await view.locator('.work-partial').waitFor({state: 'detached'});
+  await view.locator('select[name=type]').selectOption('routine');
+  await view.locator('.work-cell-id').first().filter({hasText: 'weekly'}).waitFor();
+  for (const width of [360, 390, 1440]) {
+    await page.setViewportSize({width, height: 850});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert.ok(await view.locator('.work-row').evaluate(row => row.scrollWidth <= row.clientWidth + 1));
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log('PASS all work loading, missing dates, sorting across pages, filters, reset focus, partial results and recovery');
 }
 
 async function checkUnifiedHistory(browser) {
@@ -331,7 +419,8 @@ async function checkUnifiedHistory(browser) {
   assert.equal(new URL(page.url()).searchParams.has('type'), false);
   await view.locator('.work-title').tap();
   await view.locator('h2').waitFor();
-  assert.match(await view.textContent(), /agy .*model-at-start/);
+  assert.equal(await view.locator('.work-fact-delegate').textContent(), 'agy');
+  assert.equal(await view.locator('.work-fact-model').textContent(), 'model-at-start');
   assert.equal(new URL(page.url()).searchParams.get('routine_id'), 'rt');
   await page.goBack();
   await view.locator('a.work-title[href*="RRUN-old"]').waitFor();
@@ -353,6 +442,7 @@ async function checkUnifiedHistory(browser) {
   const browser = await chromium.launch({executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH});
   try {
     await checkUnifiedHistory(browser);
+    await checkAllWork(browser);
     for (const width of [360, 375, 390, 430, 1440]) {
       await checkBookmarks(browser, width);
       await check(browser, width);

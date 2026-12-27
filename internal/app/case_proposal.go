@@ -331,7 +331,7 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 			return nil, nil, err
 		}
 		if err := s.appendCaseIfSeq(ctx, caseID, 0,
-			ledger.Event{Type: ledger.CaseOpened, CaseID: caseID, Zone: targetZone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: openData},
+			caseOpenedEvent(c, ledger.Actor{Kind: "coordinator", ID: "nerv"}, openData),
 			ledger.Event{Type: ledger.DecisionRequested, CaseID: caseID, Zone: targetZone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decData},
 		); err != nil {
 			if errors.Is(err, port.ErrLedgerSeqConflict) {
@@ -1073,7 +1073,7 @@ func (s *Service) ProposeCaseForRoutineError(ctx context.Context, rt CompanionRo
 			return nil, nil, err
 		}
 		if err := s.appendCaseIfSeq(ctx, caseID, 0,
-			ledger.Event{Type: ledger.CaseOpened, CaseID: caseID, Zone: targetZone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: openData},
+			caseOpenedEvent(c, ledger.Actor{Kind: "coordinator", ID: "nerv"}, openData),
 			ledger.Event{Type: ledger.DecisionRequested, CaseID: caseID, Zone: targetZone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decData},
 		); err != nil {
 			if errors.Is(err, port.ErrLedgerSeqConflict) {
