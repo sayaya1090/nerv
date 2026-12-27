@@ -1021,7 +1021,9 @@
     return executeRender(opts, null);
   }
 
+  let workLastRenderRefresh = false;
   async function executeRender(opts = {}, abortCtrl = null) {
+    workLastRenderRefresh = Boolean(opts.livePulse || opts.refreshing);
     if (syncProvisionRoute(appPath()) && provisionModeForPath(appPath())) {
       if (mountedRoute) return;
     }
@@ -1218,7 +1220,7 @@
         mountedWorkspace = workspaceID;
         mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone, lang} : undefined;
         mountedReleases = menu.id === "releases" ? {body, draw, detail, zone} : undefined;
-        if (!silent && (menu.id !== lastMenuId || detail !== lastDetail)) {
+        if (!silent && !opts.fromHistory && (menu.id !== lastMenuId || detail !== lastDetail)) {
           window.scrollTo(0, 0);
         }
         const detailAttr = menu.id === "seats" ? "data-seat-detail" : "data-case-detail";

@@ -53,6 +53,7 @@
   "work.includeArchived": "Include archived",
   "work.archived": "Archived",
   "work.total": "Total",
+  "work.resultCount": "Showing {count} results",
   "work.previous": "Previous",
   "work.next": "Next",
   "work.all": "All work",
