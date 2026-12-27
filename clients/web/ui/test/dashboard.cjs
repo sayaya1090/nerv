@@ -141,9 +141,9 @@ async function check(browser, width) {
     await page.locator('.dash-flow article a').last().click();
     await page.waitForURL(url => url.pathname === '/work/runs/RUN-2');
     assert.equal(new URL(page.url()).searchParams.get('ws'),'nerv');
-    const detail = page.locator('.work-view');
-    await detail.getByText('RUN-2', {exact:true}).waitFor();
-    assert.match(await detail.innerText(), /CASE-2/);
+    const runCard = page.locator('.work-view').getByRole('article');
+    await runCard.getByText('RUN-2', {exact:true}).waitFor();
+    await runCard.getByRole('link', {name:'CASE-2', exact:true}).waitFor();
     await page.goBack();
     await page.locator('.dash-flow article').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('type'),'case');
