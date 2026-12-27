@@ -108,6 +108,7 @@ type MilestoneCompletion struct {
 }
 
 type TestMilestone struct {
+	VerificationRecovery string `json:"verification_recovery,omitempty"`
 	MilestoneCompletion
 	Report                 string                `json:"report,omitempty"`
 	PublishArtifact        string                `json:"publish_artifact,omitempty"`
@@ -1048,6 +1049,7 @@ func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
 			continue
 		}
 		m.Evidence = nil
+		m.VerificationRecovery = ""
 		m.MilestoneCompletion = MilestoneCompletion{}
 		m.Status, m.VerifiedSHA, m.VerifiedRepo, m.VerifiedEnvironment, m.VerifiedArtifactID, m.VerifiedArtifactDigest, m.CompletedAt, m.ArtifactURI, m.FailureSummary, m.FailureLog = MilestonePending, "", "", "", "", "", "", "", "", ""
 		stage := m.StageID

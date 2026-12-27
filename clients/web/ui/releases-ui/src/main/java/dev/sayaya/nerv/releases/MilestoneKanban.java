@@ -44,6 +44,13 @@ final class MilestoneKanban {
     }
 
     static void renderVerification(HTMLElement parent, JSONObject m) {
+        String recovery = str(m, "verification_recovery").trim();
+        if (!recovery.isEmpty()) {
+            HTMLElement warning = add(parent, "div", recovery);
+            warning.className = "ms-failure-summary";
+            warning.setAttribute("data-verification-recovery", "true");
+            return;
+        }
         String kind = str(m, "completion_kind");
         String status = str(m, "status");
         if (!"passed".equals(status) && !"waived".equals(status)) {

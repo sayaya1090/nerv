@@ -106,6 +106,26 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					}
 				}
 				if replaying {
+					if s.GetReleaseArchive(rel.ReleaseID, rel.Zone, rel.Zone).Archived {
+						return delivery.Release{}, "", errStaleVerification
+					}
+					current, evs, err := s.LoadCaseWithEvents(ctx, scope.CaseID)
+					if err != nil {
+						return delivery.Release{}, "", err
+					}
+					if current.State != caseflow.Verified && verificationStopped(current, evs) {
+						return delivery.Release{}, "", errStaleVerification
+					}
+					if current.WorkspaceID != rel.WorkspaceID || current.Zone != rel.Zone || m.OwnerSeat != "" && current.AssignedSeat != m.OwnerSeat {
+						return delivery.Release{}, "", errStaleVerification
+					}
+					seats, err := s.loadVerificationSeats(ctx, rel.Zone, rel.WorkspaceID)
+					if err != nil {
+						return delivery.Release{}, "", err
+					}
+					if _, ok := seats[current.AssignedSeat]; !ok {
+						return delivery.Release{}, "", errStaleVerification
+					}
 					if rel.WorkspaceID != scope.WorkspaceID || rel.Zone != zone.Secure {
 						return delivery.Release{}, "", ErrVerificationMilestoneScopeDenied
 					}
@@ -127,6 +147,13 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 				if len(evidence) > 0 && m.Status != status && scope.VerificationTarget == nil {
 					return delivery.Release{}, "", errors.New("test status changed; refresh before recording evidence")
 				}
+				// Journal a complete, scoped submission before the release write so
+				// a restart between the case and release streams needs no new turn.
+				if !replaying && scope.VerificationTarget != nil && status == delivery.MilestonePassed && m.Status == delivery.MilestoneRunning && (meta == nil || meta.OwnerSeat == nil) {
+					if err := s.rememberVerification(ctx, scope, rel, m, actorID, artifactURI, meta, evidence, "검증 결과 저장 대기"); err != nil {
+						return delivery.Release{}, "", err
+					}
+				}
 				if meta != nil {
 					if err := s.validateOwnerChange(ctx, rel, rel.TestSchedule[i], meta.OwnerSeat); err != nil {
 						return delivery.Release{}, "", err
@@ -138,6 +165,9 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					if err := applyMilestoneMetaPatch(&rel, &rel.TestSchedule[i], *meta, metaActor, time.Now().UTC().Format(time.RFC3339), false); err != nil {
 						return delivery.Release{}, "", err
 					}
+				}
+				if m.Status != status {
+					rel.TestSchedule[i].VerificationRecovery = ""
 				}
 				rel.TestSchedule[i].Status = status
 				if evidence != nil {

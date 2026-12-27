@@ -327,7 +327,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
         stage_upstreams: {'nerv-prod': ['nerv-staging']},
         deployment: {environment: 'staging', candidate_sha: '2222222222222222222222222222222222222222', rollback_ref: 'v0.10.89'},
         test_schedule: [
-          {milestone_id: 'stg-ci', stage_id: 'nerv-staging', title: 'Staging CI', status: 'running'},
+          {milestone_id: 'stg-ci', stage_id: 'nerv-staging', title: 'Staging CI', status: 'failed', mode: 'agent_auto', verification_case_id: 'CASE-359', verification_recovery: '재시도 소진 · 09:04 UTC · /cases/CASE-359'},
           {milestone_id: 'prod-smoke', stage_id: 'nerv-prod', title: 'Prod Smoke', status: 'pending'},
         ],
       },
@@ -469,6 +469,12 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
     return route.fulfill({path: resolveStaticAsset(url.pathname)});
   });
 
+  await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
+  await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});
+  await loginTo(page, '/releases/REL-2026.12.25-v0.10.90');
+  const recovery = page.locator('[data-verification-recovery]').first();
+  assert.match(await recovery.textContent({timeout: 8000}), /재시도 소진.*09:04.*CASE-359/);
+  await page.locator('[data-verification-case-id="CASE-359"]').first().waitFor({state: 'attached'});
   await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
   await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});
   const closure = page.locator('[data-completion-kind="manual"]').first();
