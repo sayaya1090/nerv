@@ -173,9 +173,13 @@ async function checkBookmarks(browser, width) {
   await page.locator('.work-links a[href*="case_id=CASE-18"]').first().waitFor();
   assert.equal(new URL(page.url()).searchParams.get('q'), 'old');
   assert.equal(new URL(page.url()).hash, '#summary');
+  // CASE-NERV-964: browser tab title reflects menu, public detail ID, demo suffix, language, auth errors, back/forward, and logout
+  assert.equal(await page.title(), 'CASE-18 · 케이스 · NERV 데모');
+  assert.ok(!(await page.title()).includes('old'), 'query text must not leak into document.title');
   await visit('/routines?run=RRUN-old', '/work/runs/RRUN-old');
   const view = page.locator('.work-view');
   await view.getByRole('heading', {name: 'Old report'}).waitFor();
+  assert.equal(await page.title(), 'RRUN-old · 실행 이력 · NERV 데모');
   assert.equal(new URL(page.url()).searchParams.has('run'), false);
   const hub = new URL(await view.locator('.routine-artifact-link').getAttribute('href'), origin);
   assert.equal(hub.pathname, '/hub/reports/daily');
@@ -185,14 +189,36 @@ async function checkBookmarks(browser, width) {
   assert.match(await external.getAttribute('rel'), /noopener/);
   await visit('/routines?range=7d', '/work/runs');
   await view.locator('.work-tabs').waitFor();
+  assert.equal(await page.title(), '실행 이력 · NERV 데모');
   assert.equal(new URL(page.url()).searchParams.get('type'), 'routine');
   assert.equal(new URL(page.url()).searchParams.get('range'), '7d');
   if (width === 1440) {
+    await page.evaluate(() => window.NervConsole.setLang('en'));
+    await page.waitForFunction(() => document.title === 'Run history · NERV Demo');
+    await page.goBack();
+    await page.waitForURL(u => u.pathname === '/work/runs/RRUN-old');
+    await page.waitForFunction(() => document.title === 'RRUN-old · Run history · NERV Demo');
+    await page.goForward();
+    await page.waitForURL(u => u.pathname === '/work/runs');
+    await page.waitForFunction(() => document.title === 'Run history · NERV Demo');
+    await page.evaluate(() => window.NervConsole.setLang('ko'));
+    await page.waitForFunction(() => document.title === '실행 이력 · NERV 데모');
     for (const status of [401, 403]) {
       await visit('/routines?run=RRUN-old&deny=' + status, '/work/runs/RRUN-old');
       await page.waitForFunction(() => window.deniedWork);
       assert.equal(await page.evaluate(() => window.legacyReads), 0);
+      if (status === 401) {
+        await page.waitForFunction(() => document.title === 'NERV - 운영 콘솔 데모');
+      } else {
+        await page.waitForFunction(() => document.title === '접근 권한 없음 · NERV 데모');
+      }
+      assert.ok(!(await page.title()).includes('RRUN-old'), 'previous detail ID must not remain after auth error');
     }
+    await visit('/cases/CASE-18', '/work/cases/CASE-18');
+    await page.waitForFunction(() => document.title === 'CASE-18 · 케이스 · NERV 데모');
+    await page.locator('#logout').click();
+    await page.waitForFunction(() => document.title === 'NERV - 운영 콘솔 데모');
+    assert.ok(!(await page.title()).includes('CASE-18'), 'detail ID must not remain after logout');
   }
   await page.close();
   console.log('PASS legacy bookmarks ' + width);
