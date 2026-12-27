@@ -1,0 +1,129 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {chromium} = require('playwright');
+const origin = 'http://127.0.0.1:19286';
+const root = path.resolve(__dirname, '../build/console');
+
+async function check(browser, width) {
+  const page = await browser.newPage({viewport:{width,height:850}, hasTouch:true, reducedMotion:'reduce'});
+  page.setDefaultTimeout(7000);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  let fail = false, viewer = false, recovered = false, calls = 0;
+  const stamp = new Date().toISOString();
+  await page.routeWebSocket('**/api/stream?*', socket => socket.onMessage(() => {}));
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    const send = json => route.fulfill({json});
+    switch (url.pathname) {
+      case '/auth/options': return send({});
+      case '/api/stream/ticket': return send({ticket:'mock'});
+      case '/api/menus': return send({
+        zone:'secure', workspace:{workspace_id:'nerv',name:'Nerv',role:viewer?'viewer':'admin'},
+        workspaces:[{workspace_id:'nerv',name:'Nerv'}],can_operate:!viewer,
+        menus:['dashboard',...viewer?[]:['inbox'],'cases','releases','seats','hub'].map(id => ({id,title:id,path:id==='seats'?'/companions':id==='cases'?'/work':'/'+id}))
+      });
+      case '/api/inbox':
+        calls++;
+        return send({items:[1,2].map(i => ({case_id:'CASE-2',decision_id:'D'+i,kind:'review',headline:'Review'}))});
+      case '/api/cases':
+        return send({cases:[
+          {case_id:'CASE-337',goal:'Review prod',state:'coordinating',zone:'secure',workspace_id:'nerv',
+            dashboard:{held:true,checked:3,attempts:2,last_at:stamp},verification_target:{release_id:'REL-1',stage_id:'prod'}},
+          {case_id:'CASE-2',goal:'Testing',zone:'secure',state:'cell_running',assigned_seat:'qa',active_runs:[{run_id:'RUN-2',updated_at:stamp,latest_output:'testing',seat_id:'qa'}]},
+          {case_id:'WRONG',zone:'open',state:'at_risk'}, {case_id:'FOREIGN',workspace_id:'other',state:'at_risk'}
+        ]});
+      case '/api/routines/runs':
+        if (fail) return route.fulfill({status:503,json:{error:'busy'}});
+        return send({runs:[],routines:[{id:'R1',title:'Daily',enabled:true,seat_id:'bot',next_run_at:stamp}]});
+      case '/api/releases':
+        return send({releases:[{release:{release_id:'REL-1',version:'v2',state:'testing',stage_upstreams:{prod:['staging']},stage_states:{staging:'testing'}},
+          blocking_upstreams:{prod:'staging'}, readiness:{milestones_total:4,milestones_passed:3,blockers:['staging']}},
+          {release:{release_id:'REL-0',version:'v1',state:'released',deployment_receipts:[{stage_id:'prod',version:'v1',deployed_at:stamp}]},
+            back_merge:recovered ? {status:'merged'} : {status:'blocked',reason:'conflict'}}]});
+      case '/api/seats': return send({seats:{}});
+    }
+    if (url.pathname.startsWith('/api/')) return send({});
+    const file = path.join(root,url.pathname);
+    return route.fulfill({path:fs.existsSync(file) && fs.statSync(file).isFile()?file:path.join(root,'index.html')});
+  });
+  async function login(target) {
+    await page.goto(origin+target);
+    if (await page.locator('#token input').isVisible()) {
+      await page.locator('#token input').fill('test-dashboard');
+      await page.locator('#token input').press('Enter');
+    }
+    await page.locator('#workspace:not([hidden])').waitFor();
+  }
+  try {
+    await login('/');
+    const board = page.locator('.dash');
+    await board.waitFor();
+    assert.equal(new URL(page.url()).pathname,'/dashboard');
+    assert.equal(await page.locator('.dash-actions article').count(),3);
+    assert.match(await page.locator('.dash-actions article').first().innerText(),/conflict/);
+    assert.match(await board.innerText(),/×2/);
+    assert.doesNotMatch(await board.innerText(),/WRONG|FOREIGN/);
+    assert.match(await page.locator('.dash-releases').innerText(),/v1[\s\S]*released[\s\S]*blocked/);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
+    const columns = await page.locator('.dash-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+    assert.equal(columns,width<=430?1:2);
+    await page.locator('.dash-bar select').nth(1).selectOption('qa');
+    await page.waitForURL(/seat_id=qa/);
+    await page.locator('.dash-bar select').first().selectOption('case');
+    await page.waitForURL(/type=case/);
+    await page.locator('.dash-metrics [data-flow="scheduled"] strong').getByText('0').waitFor();
+    const running = page.locator('[data-flow="running"]');
+    assert.equal(await running.locator('strong').innerText(),'1');
+    if (width>430) {await running.focus();await page.keyboard.press('Enter');}
+    else await running.tap();
+    await page.locator('.dash-flow article').waitFor();
+    assert.equal(await page.locator('.dash-flow article').count(),1);
+    assert.equal(new URL(page.url()).searchParams.get('ws'),'nerv');
+    assert.equal(new URL(page.url()).searchParams.get('seat_id'),'qa');
+    await page.locator('.dash-flow article a').last().click();
+    await page.waitForURL(url => url.pathname === '/work/runs/RUN-2');
+    assert.equal(new URL(page.url()).searchParams.get('ws'),'nerv');
+    const detail = page.locator('.work-view');
+    await detail.getByText('RUN-2', {exact:true}).waitFor();
+    assert.match(await detail.innerText(), /CASE-2/);
+    await page.goBack();
+    await page.locator('.dash-flow article').waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('type'),'case');
+    await page.goBack();
+    await page.locator('.dash-actions').waitFor();
+    fail=true;
+    await page.locator('.dash-top button').click();
+    await page.locator('.dash [role=alert]').waitFor();
+    fail=false;
+    recovered=true;
+    await page.locator('.dash-top button').click();
+    await page.locator('.dash [role=alert]').waitFor({state:'detached'});
+    assert.equal(await page.locator('.dash-actions article').count(),2);
+    assert.doesNotMatch(await board.innerText(),/conflict/);
+    if (width>430) {
+      viewer=true;
+      await login('/cases/CASE-2?ws=nerv');
+      assert.equal(new URL(page.url()).pathname,'/work/cases/CASE-2');
+      const before=calls;
+      await page.evaluate(()=>window.NervConsole.go('/dashboard'));
+      await board.waitFor();
+      assert.equal(calls,before);
+      assert.equal(await page.locator('.dash-actions article').count(),1);
+    }
+    assert.deepEqual(errors,[]);
+    console.log('PASS dashboard',width);
+  } catch(err) {
+    console.error(page.url(),errors,(await page.locator('#nerv-view').innerText()).slice(0,550));
+    throw err;
+  } finally { await page.close(); }
+}
+
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH});
+  try { for(const width of [1440,360,375,390,430]) await check(browser,width); }
+  finally {await browser.close();}
+})().catch(err=>{console.error(err);process.exitCode=1;});

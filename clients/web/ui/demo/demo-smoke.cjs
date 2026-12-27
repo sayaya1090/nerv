@@ -25,6 +25,9 @@ async function run() {
     const manager = await open();
     await manager.getByText('관리자로 체험', {exact: true}).click();
     await manager.locator('#workspace').waitFor();
+    await manager.locator('.dash-actions').waitFor();
+    assert.match(new URL(manager.url()).pathname, at('/dashboard'));
+    await manager.locator(`#railNav .dest[href="${base}/inbox"]`).click();
     await manager.locator('#nerv-view md-outlined-card').first().waitFor();
     assert.equal(await manager.locator('#nerv-view md-outlined-card:not([data-handoff])').count(), 3, 'inbox should show 3 demo decisions');
     assert.equal(await manager.locator('[data-handoff]').count(), 2);
@@ -608,6 +611,9 @@ async function run() {
     const viewer = await open();
     await viewer.getByText('열람자로 체험', {exact: true}).click();
     await viewer.locator('#workspace').waitFor();
+    await viewer.locator('.dash-actions').waitFor();
+    assert.match(new URL(viewer.url()).pathname, at('/dashboard'));
+    await viewer.locator(`#railNav .dest[href="${base}/work"]`).click();
     assert.equal(await viewer.locator('#zone').evaluate(el=>el.disabled===true), true);
     assert.equal(await viewer.locator(`#railNav .dest[href="${base}/inbox"]`).count(), 0);
     await viewer.locator('.work-card').first().waitFor();
@@ -630,7 +636,7 @@ async function run() {
       const lanes = document.querySelector('.case-board .lanes');
       return lanes ? lanes.scrollWidth <= lanes.clientWidth + 2 : false;
     }), true, 'stack toggle must eliminate horizontal scroll on kanban board');
-    await viewer.locator(`#railBar md-navigation-tab`).nth(1).click();
+    await viewer.locator('#railBar md-navigation-tab[data-href$="/releases"]').click();
     await viewer.locator('svg.flow-svg.flow-vertical').first().waitFor();
     assert.equal(await viewer.evaluate(() => {
       const fs = document.querySelector('.flow-scroll');

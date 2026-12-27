@@ -990,7 +990,7 @@ func (p *GitWorktreeProvider) PushWorkBranch(ctx context.Context, c port.Cell, r
 }
 
 // EnsureRemoteReleaseBranch verifies whether `origin/refs/heads/<releaseBranch>` exists and,
-// if absent, creates it from `baseBranch` (preferring `origin/<baseBranch>`, falling back to local)
+// if absent, creates it from `baseBranch` on origin
 // without force-pushing or touching local checked-out branches.
 func (p *GitWorktreeProvider) EnsureRemoteReleaseBranch(ctx context.Context, repoID, releaseBranch, baseBranch, token string) (string, error) {
 	relBr := strings.TrimSpace(releaseBranch)
@@ -999,22 +999,29 @@ func (p *GitWorktreeProvider) EnsureRemoteReleaseBranch(ctx context.Context, rep
 	}
 	if sha, err := p.FetchRemoteBranch(ctx, repoID, relBr, token); err == nil && strings.TrimSpace(sha) != "" {
 		return strings.TrimSpace(sha), nil
+	} else if err != nil {
+		// A failed fetch may mean denied access or a network error. Only
+		// initialize after a successful lookup confirms the ref is absent.
+		auth, _, authErr := p.originAuthArgs(ctx, token)
+		if authErr != nil {
+			return "", authErr
+		}
+		args := append(append([]string{}, auth...), "ls-remote", "--heads", "origin", "refs/heads/"+relBr)
+		refs, lookupErr := p.git(ctx, p.repoRoot, args...)
+		if lookupErr != nil || strings.TrimSpace(refs) != "" {
+			return "", err
+		}
 	}
 	baseBr := strings.TrimSpace(baseBranch)
 	if baseBr == "" {
 		baseBr = "main"
 	}
 	baseSHA, err := p.FetchRemoteBranch(ctx, repoID, baseBr, token)
-	if err != nil || strings.TrimSpace(baseSHA) == "" {
-		if out, rErr := p.git(ctx, p.repoRoot, "rev-parse", "--verify", "refs/heads/"+baseBr); rErr == nil {
-			baseSHA = strings.TrimSpace(out)
-		} else if out, hErr := p.git(ctx, p.repoRoot, "rev-parse", "--verify", "HEAD"); hErr == nil {
-			baseSHA = strings.TrimSpace(out)
-		} else if err != nil {
-			return "", err
-		} else {
-			return "", hErr
-		}
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(baseSHA) == "" {
+		return "", fmt.Errorf("origin/%s returned empty SHA", baseBr)
 	}
 	authArgs, extraSecrets, err := p.originAuthArgs(ctx, token)
 	if err != nil {

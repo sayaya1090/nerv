@@ -296,6 +296,14 @@ func buildJudgesFromConfig(cfg *config.Config, opts Options) (map[zone.Zone]port
 					binOverride = strings.TrimSpace(dp.Binary)
 					familyOverride = strings.TrimSpace(dp.ModelFamily)
 				}
+				// Resolve explicit paths before changing directories. Bare names
+				// must still go through the delegate's PATH lookup.
+				if strings.ContainsRune(binOverride, filepath.Separator) && !filepath.IsAbs(binOverride) {
+					binOverride, err = filepath.Abs(binOverride)
+					if err != nil {
+						return nil, fmt.Errorf("judge[%s] resolve binary: %w", jp.Zone, err)
+					}
+				}
 				isolateSecNet := zone.NormalizeDeploymentTier(cfg.DeploymentTier).ForbidsOpenZone()
 				d := delegate.NewCLIDelegate(delegate.Config{
 					Harness:              harness,
@@ -308,11 +316,18 @@ func buildJudgesFromConfig(cfg *config.Config, opts Options) (map[zone.Zone]port
 					DisableOSSandbox:     opts.DisableOSSandbox,
 					IsolateSecureNetwork: isolateSecNet,
 				})
-				judgeCell := filepath.Join(opts.StateDir, "judge-cells", string(jp.Zone))
-				_ = os.MkdirAll(judgeCell, 0700)
+				// Both cmd.Dir and Codex -C use this path. A relative -C would
+				// resolve the cell a second time inside the child process.
+				judgeCell, err := filepath.Abs(filepath.Join(opts.StateDir, "judge-cells", string(jp.Zone)))
+				if err != nil {
+					return nil, fmt.Errorf("judge[%s] resolve workdir: %w", jp.Zone, err)
+				}
 				judgeModel := strings.TrimSpace(jp.Model)
 				judgeZone := jp.Zone
 				j.AttachCompleter(func(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
+					if err := os.MkdirAll(judgeCell, 0700); err != nil {
+						return "", fmt.Errorf("judge[%s] prepare workdir: %w", judgeZone, err)
+					}
 					res, err := d.Consult(ctx, port.ConsultRequest{
 						RunID:     fmt.Sprintf("judge-%s-%d", judgeZone, time.Now().UnixNano()),
 						SeatID:    "judge-" + string(judgeZone),

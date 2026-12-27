@@ -117,7 +117,9 @@ final class CaseDetailPanel {
                 Object activeTabObj = Js.asPropertyMap(tabBar).get("activeTab");
                 if (activeTabObj instanceof elemental2.dom.Element) {
                     String key = ((elemental2.dom.Element) activeTabObj).getAttribute("data-case-tab");
-                    if (key != null && !key.isEmpty()) {
+                    // MD3 can emit change when restoring a deep link. Do not push
+                    // the same tab again or discard the selected execution ID.
+                    if (key != null && !key.isEmpty() && !key.equals(host.activeTabByCase.get(id))) {
                         selectTab(id, key, false, true);
                     }
                 }

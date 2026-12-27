@@ -700,6 +700,7 @@
       else if (current===epoch && err.status===400 && action.kind==="decision") {
         const key = action.body.case_id+"/"+action.body.decision_id;
         evidenceInvalidated?.(key);
+        emitEvidenceInvalidated(key);
         const card = panels.get("decision/" + key);
         if (card) card.inputs = null;
         lastBody = "";

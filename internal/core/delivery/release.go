@@ -456,6 +456,7 @@ type ReleasePRStatus struct {
 
 // ReleasePRReport aggregates Pull Request merge-gate readiness across all included Cases of a Release.
 type ReleasePRReport struct {
+	ScopeBlockers []string          `json:"scope_blockers,omitempty"`
 	ReferenceURLs []string          `json:"reference_urls,omitempty"`
 	PullRequests  []ReleasePRStatus `json:"pull_requests"`
 	OpenCount     int               `json:"open_count"`
@@ -468,17 +469,19 @@ type ReleasePRReport struct {
 // ApplyPRReadinessBlockers adds human-readable blockers to rep when any included Case PR
 // is not yet merged, has merge conflicts, is still a draft, closed without merge, or failed inspection.
 func ApplyPRReadinessBlockers(rep *ReadinessReport, prRep *ReleasePRReport) {
-	if rep == nil || prRep == nil || len(prRep.PullRequests) == 0 {
+	if rep == nil || prRep == nil {
 		return
 	}
-	var added []string
+	added := slices.Clone(prRep.ScopeBlockers)
 	for _, pr := range prRep.PullRequests {
-		if pr.Merged {
+		if pr.Merged && pr.Error == "" && (!pr.BaseMismatch || pr.IncludedInRelease != nil && *pr.IncludedInRelease) {
 			continue
 		}
 		switch {
 		case pr.Error != "":
 			added = append(added, fmt.Sprintf("포함된 케이스 %s의 PR #%d 상태 조회 실패: %s", pr.CaseID, pr.Number, pr.Error))
+		case pr.Merged && pr.BaseMismatch:
+			added = append(added, fmt.Sprintf("PR #%d 릴리즈 브랜치 포함 미확인", pr.Number))
 		case pr.HeadSHADrifted:
 			added = append(added, fmt.Sprintf("포함된 케이스 %s의 PR #%d HEAD SHA가 고정 시점(%s)에서 변경(%s)되었습니다 — 재검토 및 병합 대상 재고정 필요",
 				pr.CaseID, pr.Number, pr.PinnedHeadSHA, pr.HeadSHA))

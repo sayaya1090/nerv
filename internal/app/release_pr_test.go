@@ -21,6 +21,7 @@ type fakeReleasePRConnector struct {
 	allowPush bool
 	prs       map[int]port.GitHubPRDetail
 	ciChecks  map[string][]delivery.CIWorkflowCheck
+	initialTip   string
 	mergeSHA     string
 	mergedLog    []port.GitHubPRMergeRequest
 	dispatchLog  []struct {
@@ -190,6 +191,7 @@ func TestReleasePRGateInspectBlockMergeAndUpdateCandidateSHA(t *testing.T) {
 	// 2. Plan a staging release including CASE-28 with passed milestone.
 	rel := delivery.Release{
 		ReleaseID:     "REL-PR-GATE-1",
+		ReleaseBranch: "none",
 		Version:       "v0.4.0",
 		Title:         "PR 머지 게이트 테스트",
 		Zone:          zone.Secure,
@@ -319,6 +321,7 @@ func TestReleasePRGateBlocksConflictAndDraft(t *testing.T) {
 
 	rel := delivery.Release{
 		ReleaseID:     "REL-PR-CONFLICT",
+		ReleaseBranch: "none",
 		Version:       "v0.4.1",
 		Title:         "충돌 테스트",
 		Zone:          zone.Secure,
@@ -576,6 +579,7 @@ func TestMergeReleasePRs_BlocksOnHeadSHADriftAndMergesAfterRepin(t *testing.T) {
 
 	rel := delivery.Release{
 		ReleaseID:     "REL-PIN-1",
+		ReleaseBranch: "none",
 		Version:       "v0.7.0",
 		Title:         "PR HEAD SHA 고정 테스트",
 		Zone:          zone.Secure,
@@ -608,6 +612,7 @@ func TestMergeReleasePRs_BlocksOnHeadSHADriftAndMergesAfterRepin(t *testing.T) {
 	pr41.HeadSHA = headV2
 	conn.prs[41] = pr41
 
+	rel.ReleaseBranch = "" // PlanRelease normalizes the direct-mode sentinel.
 	prRep := svc.InspectReleasePRs(ctx, rel)
 	if prRep == nil || len(prRep.PullRequests) != 1 {
 		t.Fatalf("expected 1 PR in report, got %+v", prRep)
@@ -757,6 +762,7 @@ func TestMergeReleasePRs_BlocksOutOfScopeRepoAndUnincludedCasePRs(t *testing.T) 
 
 	rel := delivery.Release{
 		ReleaseID:     "REL-SCOPE-1",
+		ReleaseBranch: "none",
 		TargetRepoID:  "sayaya1090/nerv",
 		Version:       "v0.7.1",
 		Title:         "범위 외 PR 차단 테스트",

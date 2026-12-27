@@ -112,11 +112,10 @@ func (s *Service) solveCaseBySteps(
 		if err != nil {
 			return AutonomousSolveResult{}, err
 		}
-		stepTargetBranch := strings.TrimSpace(req.TargetBranch)
-		if stepTargetBranch == "" {
-			stepTargetBranch = s.ResolveDefaultBranchForRepo(stepSeat.RepoID)
+		stepTargetBranch, err := s.caseBranch(ctx, c, stepSeat.RepoID, req.TargetBranch)
+		if err != nil {
+			return AutonomousSolveResult{}, err
 		}
-
 		canWrite := s.CanSeatExecuteCaseAutonomously(stepSeat)
 		if !canWrite && workingSteps[i].Completion != "" && workingSteps[i].Completion != "report" {
 			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, "이 단계에는 실행 권한이 있는 좌석이 필요합니다")

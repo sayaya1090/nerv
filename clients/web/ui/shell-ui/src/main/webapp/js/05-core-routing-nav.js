@@ -26,6 +26,7 @@
   }
   function menuPath() {
     const path = appPath();
+    if (path === "/work/runs" && new URLSearchParams(location.search).has("flow") && menus.some(m => m.id === "dashboard")) return {id:"dashboard", title:t("dashboard.flow","업무 흐름"), path};
     if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
     if (path === "/onboarding") return {id: "onboarding", title: t("menu.onboarding", "시작하기 · 온보딩"), path: "/onboarding"};
     return menus.find(m => m.path === path ||
@@ -242,7 +243,7 @@
       if (railBar) railBar.activeIndex = activeIdx;
     };
     const railGroupForMenu = id => {
-      if (id === "inbox" || id === "cases" || id === "releases" || id === "hub") return "workflow";
+      if (id === "dashboard" || id === "inbox" || id === "cases" || id === "releases" || id === "hub") return "workflow";
       if (id === "seats" || id === "agents" || id === "cost") return "organization";
       return "scope";
     };
@@ -1143,7 +1144,7 @@
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
       const [body, nativeDraw, workData] = await Promise.all([
-        request("/api/" + route + scope + reportQuery + releaseQuery, reqOpts),
+        menu.id === "dashboard" ? loadDashboard(scope, reqOpts) : request("/api/" + route + scope + reportQuery + releaseQuery, reqOpts),
         screen(menu.id),
         work && loadWork(work, scope, reqOpts)
       ]);
@@ -1161,7 +1162,7 @@
         navInFlight = false;
         hideProgress();
         syncDockRouteContext();
-        if (menu.id === "releases" && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
+        if ((menu.id === "releases" || menu.id === "dashboard") && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
           queueRefresh(1500);
         }
       }
@@ -1199,6 +1200,18 @@
         }
         $("nerv-view").dataset.screen = menu.id;
         drawSnapshot(draw, source, detail, update && opts.livePulse);
+        if (!opts.refreshing && (menu.id === "cases" || menu.id === "inbox")) {
+          const attr = menu.id === "cases" ? "data-case-run" : "data-decision-id";
+          const selected = new URLSearchParams(location.search).get(menu.id === "cases" ? "run" : "decision");
+          if (selected) requestAnimationFrame(() => {
+            if (version !== page) return;
+            const target = [...$("nerv-view").querySelectorAll("[" + attr + "]")].find(el => el.getAttribute(attr) === selected);
+            if (!target) return;
+            target.tabIndex = -1;
+            target.focus({preventScroll:true});
+            target.scrollIntoView({block:"center"});
+          });
+        }
         if (!update) applyStaggerEnter($("nerv-view"));
         mountedRoute = routeKey;
         mountedWorkspace = workspaceID;
@@ -1241,7 +1254,7 @@
         navInFlight = false;
         hideProgress();
         syncDockRouteContext();
-        if (menu.id === "releases" && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
+        if ((menu.id === "releases" || menu.id === "dashboard") && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
           queueRefresh(1500);
         }
       }

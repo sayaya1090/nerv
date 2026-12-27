@@ -966,17 +966,6 @@ func (s *Server) handleRunCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	branch := strings.TrimSpace(req.TargetBranch)
-	if branch == "" {
-		repoHint := ""
-		if len(p.Tasks) > 0 {
-			if seatsMap, sErr := s.svc.ListSeats(r.Context(), zone.Secure); sErr == nil {
-				if st, ok := seatsMap[p.Tasks[0].Seat]; ok {
-					repoHint = st.RepoID
-				}
-			}
-		}
-		branch = s.svc.ResolveDefaultBranchForRepo(repoHint)
-	}
 	defVer := strings.TrimSpace(req.DefaultVerifier)
 	autoRotate := false
 	if defVer == "" {

@@ -66,6 +66,7 @@ func TestFetchReleaseCIStatus_ProjectsFailureLogOntoMilestoneAndJSON(t *testing.
 	})
 
 	rel := delivery.Release{
+		ReleaseBranch: "none",
 		ReleaseID:   "REL-FAIL-LOG-1",
 		Version:     "v0.10.52",
 		Title:       "CI failure log projection test",
@@ -143,6 +144,7 @@ func TestMCPReleaseOverview_ProjectsCIFailureLogAndReport(t *testing.T) {
 	})
 
 	rel := delivery.Release{
+		ReleaseBranch: "none",
 		ReleaseID:   "REL-MCP-CI-LOG-1",
 		Version:     "v0.10.57",
 		Title:       "MCP release overview live CI projection test",

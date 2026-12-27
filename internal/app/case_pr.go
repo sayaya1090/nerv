@@ -90,6 +90,17 @@ func (s *Service) deliverCasePR(
 	if !ok {
 		return port.CreatedPR{}, fmt.Errorf("cell provider does not support remote branch push")
 	}
+	if s.store != nil {
+		current, err := s.LoadCase(ctx, c.ID)
+		if err != nil {
+			return port.CreatedPR{}, err
+		}
+		if baseBranch, err = s.caseBranch(ctx, current, seat.RepoID, baseBranch); err != nil {
+			return port.CreatedPR{}, err
+		}
+	} else if c.TargetReleaseID != "" {
+		return port.CreatedPR{}, fmt.Errorf("release ledger unavailable")
+	}
 	remoteBranch := casePRBranchName(c.ID)
 	if err := pusher.PushWorkBranch(ctx, committedCell, remoteBranch, prCreator.PushAuthToken()); err != nil {
 		return port.CreatedPR{}, fmt.Errorf("원격 브랜치(%s) 푸시 실패: %w", remoteBranch, err)
@@ -114,10 +125,6 @@ func (s *Service) deliverCasePR(
 	}
 	body.WriteString(fmt.Sprintf("\n---\nCreated automatically by NERV (`%s`, commit `%s`).\n", seat.SeatID, shortSHA(committedCell.HeadSHA)))
 
-	if strings.HasPrefix(strings.TrimSpace(baseBranch), "release/") {
-		defaultBase := s.ResolveDefaultBranchForRepo(seat.RepoID)
-		_ = s.ensureRemoteReleaseBranch(ctx, c.WorkspaceID, seat.RepoID, baseBranch, defaultBase)
-	}
 	created, err := prCreator.CreatePullRequest(ctx, port.CreatePRRequest{
 		HeadBranch: remoteBranch,
 		BaseBranch: baseBranch,
@@ -126,6 +133,9 @@ func (s *Service) deliverCasePR(
 	})
 	if err != nil {
 		return port.CreatedPR{}, fmt.Errorf("PR 생성 실패(%s): %w", conn.Name(), err)
+	}
+	if created.BaseRef != "" && created.BaseRef != baseBranch {
+		return port.CreatedPR{}, branchMismatch(created.BaseRef, baseBranch)
 	}
 	if s.store != nil {
 		if prPayload, mErr := json.Marshal(caseflow.CasePullRequest{
@@ -219,27 +229,26 @@ func (s *Service) syncAutoPRBaseRef(ctx context.Context, workspaceID, repoID, ba
 	return strings.TrimSpace(remoteSHA)
 }
 
-// ensureRemoteReleaseBranch best-effort ensures a dedicated release branch (e.g. "release/v0.10.80")
+// ensureRemoteReleaseBranch ensures a dedicated release branch (e.g. "release/v0.10.80")
 // exists on origin by branching from baseBranch when absent, so worktrees and case PRs can target it safely.
-func (s *Service) ensureRemoteReleaseBranch(ctx context.Context, workspaceID, repoID, releaseBranch, baseBranch string) string {
+func (s *Service) ensureRemoteReleaseBranch(ctx context.Context, workspaceID, repoID, releaseBranch, baseBranch string) (string, error) {
 	relBr := strings.TrimSpace(releaseBranch)
-	if !strings.HasPrefix(relBr, "release/") {
-		return ""
-	}
 	ensurer, ok := s.cells.(port.ReleaseBranchEnsurer)
 	if !ok {
-		return ""
+		return "", fmt.Errorf("cannot ensure origin/%s: unsupported provider", relBr)
 	}
 	_, prCreator, ok := s.findPRConnectorForRepo(ctx, workspaceID, repoID)
 	if !ok {
-		return ""
+		return "", fmt.Errorf("cannot ensure origin/%s: PR connector unavailable", relBr)
 	}
 	ensureCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	sha, err := ensurer.EnsureRemoteReleaseBranch(ensureCtx, repoID, relBr, baseBranch, prCreator.PushAuthToken())
 	if err != nil {
-		log.Printf("warn: ensure remote release branch %q (base=%q, repo=%q) failed: %v", relBr, baseBranch, repoID, err)
-		return ""
+		return "", fmt.Errorf("ensure origin/%s: %w", relBr, err)
 	}
-	return strings.TrimSpace(sha)
+	if !isHexCommitSHA(sha) {
+		return "", fmt.Errorf("origin/%s: invalid SHA", relBr)
+	}
+	return strings.TrimSpace(sha), nil
 }
