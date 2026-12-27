@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-// NervRuntimeTempRoot returns a dedicated 0700 directory isolating all per-run HOME, TMPDIR,
+// NervRuntimeTempRoot returns a dedicated 0700 directory isolating disposable HOME, Linux TMPDIR,
 // and coordinator JSON schema files away from normal directories so Seatbelt/bwrap can deny
 // reading sibling runs' directories and schemas without breaking getcwd() on Workdir parents.
 func NervRuntimeTempRoot() (string, error) {
@@ -79,11 +79,14 @@ func BuildSanitizedEnv(
 		if !ok {
 			continue
 		}
+		upper := strings.ToUpper(k)
+		if upper == "TMPDIR" || upper == "HOME" || upper == "MAC_CHROMIUM_TMPDIR" {
+			continue
+		}
 		if ep.AuthEnv != "" && k == ep.AuthEnv {
 			explicitAuthKV = kv
 		}
-		upper := strings.ToUpper(k)
-		if isSecretEnvName(upper) || upper == "TMPDIR" || upper == "HOME" {
+		if isSecretEnvName(upper) {
 			continue
 		}
 		if baseSafeEnvKeys[k] || hasAnyPrefix(k, extraPassPrefixes) {
@@ -123,6 +126,11 @@ func BuildSanitizedEnv(
 	}
 	if sandboxTmp != "" {
 		out = append(out, "TMPDIR="+sandboxTmp)
+		// Chromium on macOS checks this before NSTemporaryDirectory(), which
+		// may resolve outside the writable sandbox even with TMPDIR set.
+		if runtime.GOOS == "darwin" {
+			out = append(out, "MAC_CHROMIUM_TMPDIR="+sandboxTmp)
+		}
 	}
 	if z != "" {
 		out = append(out, "NERV_ZONE="+string(z))
