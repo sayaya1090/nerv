@@ -1948,6 +1948,8 @@
   }
 
   function go(path, opts = {}) {
+    // Keep the first destination until the operator explicitly discards the draft.
+    if (!opts.force && pending?.kind === "leave_dirty") return Promise.resolve();
     const resolvedTarget = resolveLegacyProjectsRedirect(path) || canonicalWorkPath(path);
     if (!opts.force && hasActiveDirtyForm() && String(resolvedTarget || "") !== appPath() && !pending) {
       pending = {kind: "leave_dirty", targetPath: String(resolvedTarget || "")};
