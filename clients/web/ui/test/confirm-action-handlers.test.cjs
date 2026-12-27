@@ -37,6 +37,21 @@ test("decision command sends evidence once and releases the submit guard", async
   assert.equal(apply.disabled, false);
 });
 
+test("leaving a dirty editor closes once before navigation and preserves the next prompt", async () => {
+  const {ctx, events} = modal({kind: "leave_dirty", targetPath: "/companions/operator"});
+  const next = {kind: "decision"};
+  ctx.clearFormDirty = () => events.push("clear");
+  ctx.closeConfirm = () => events.push("close");
+  ctx.go = path => {
+    events.push(path);
+    ctx.pending = next;
+  };
+  await ctx.submitDecision();
+  assert.deepEqual(events, ["clear", "close", "/companions/operator"]);
+  assert.equal(ctx.pending, next);
+  assert.equal(ctx.submitting, false);
+});
+
 test("local unlock runs only its callback", async () => {
   let count = 0;
   const {ctx, events} = modal({kind: "unlock_shared_workspace_edit", onConfirm: () => count++});
