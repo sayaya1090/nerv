@@ -84,7 +84,7 @@ final class HubTreePanel {
     }
 
     void ensureSpaceHomeShell(HTMLElement canvas, java.util.function.Consumer<String> onSearchChange) {
-        if (canvas == null || canvas.querySelector("#hub-wiki-home") != null) return;
+        if (canvas == null || "hub-wiki-home".equals(canvas.id) || canvas.querySelector("#hub-wiki-home") != null) return;
         canvas.innerHTML = "";
         HTMLElement homeRoot = add(canvas, "section", "");
         homeRoot.id = "hub-wiki-home";
