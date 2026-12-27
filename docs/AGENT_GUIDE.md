@@ -39,7 +39,7 @@
 
 | 업무 탭 | 목록 | 상세와 다음 행동 |
 |---|---|---|
-| 전체 업무 | `/work` | `.work-tabs`에서 탭 전환. `.work-tools input[name="q"]`로 검색하고 유형·담당자·상태를 좁힌 뒤 `.work-title` 링크를 연다. |
+| 전체 업무 | `/work` | `.work-tabs`에서 탭 전환. `.work-tools input[name="q"]`로 검색하고 유형·담당자·상태를 좁힌 뒤 `.work-title` 링크를 연다. 전체 업무와 컴패니언 업무 목록에서 보관한 케이스는 기본 제외된다. **아카이브 포함**(`.work-tools input[name="include_archived"]`, `?include_archived=1`)으로 함께 볼 수 있다. 보관하지 않은 완료 건과 실행 이력은 유지된다. |
 | 케이스 | `/work/cases` | `/work/cases/<CASE-ID>`에서 진행 상황과 연결된 실행 이력을 확인한다. 등록은 `/work/cases?create=1`로 이동해 `#new-case-goal`에 입력하고 `#submit-new-case`를 강조한다. |
 | 루틴 | `/work/routines` | `/work/routines/<ROUTINE-ID>`는 반복 업무의 설정 상세다. **편집**은 `/agents?seat=<SEAT-ID>&edit_routine=<ROUTINE-ID>`의 `#routine-editor-form`으로 연결된다. |
 | 실행 이력 | `/work/runs` | `/work/runs/<RUN-ID>`에서 한 번의 실행 결과·오류와 제공된 산출물을 확인한다. 루틴 상세의 **실행 이력**은 `/work/runs?routine_id=<ROUTINE-ID>`이며 개별 실행에는 목록의 실행 ID를 쓴다. |

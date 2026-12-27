@@ -39,7 +39,36 @@ async function check(browser, width) {
     }
     await page.locator('.case-board').waitFor();
   }
+  if (width === 360 || width === 1440) {
+    const card = page.locator('.case-board [data-case-id="CASE-07"]');
+    await card.locator('.archive-case-btn').click();
+    await card.waitFor({state: 'detached'});
+    await tap(0, '/work');
+    await view.locator('.work-title').first().waitFor();
+    assert.equal(await view.locator('.work-title[href*="/cases/CASE-07"]').count(), 0);
+    await tap(1, '/work/cases');
+    await page.locator('#archived-cases-panel > summary').click();
+    await page.locator('[data-archived-case="CASE-07"] .unarchive-case-btn').click();
+    await card.waitFor();
+  }
   await tap(0, '/work');
+  const archived = view.locator('.work-title[href*="/work/cases/CASE-03"]');
+  const completed = view.locator('.work-title[href*="/work/cases/CASE-07"]');
+  const toggle = view.locator('[name=include_archived]');
+  await completed.waitFor();
+  assert.equal(await archived.count(), 0);
+  await toggle.tap();
+  await archived.waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('include_archived'), '1');
+  await archived.tap();
+  await page.waitForURL(/work\/cases\/CASE-03/);
+  await page.goBack();
+  await archived.waitFor();
+  assert.ok(await toggle.isChecked());
+  await toggle.tap();
+  await archived.waitFor({state: 'detached'});
+  assert.equal(new URL(page.url()).searchParams.has('include_archived'), false);
+  await completed.waitFor();
   assert.equal(await page.locator('.stage-pipeline').count(), 0);
   if (width === 1440) {
     await page.evaluate(() => window.NervConsole.setLang('en'));
@@ -80,6 +109,12 @@ async function check(browser, width) {
     assert.equal(await page.locator('.work-view').count(), tab === 'work' ? 1 : 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   }
+  await toggle.tap();
+  await page.waitForURL(/include_archived=1/);
+  await page.reload();
+  await page.getByText('관리자로 체험', {exact: true}).click();
+  await toggle.waitFor();
+  assert.ok(await toggle.isChecked());
   await view.locator('.work-tabs a').last().tap();
   await page.waitForURL(/view=runs/);
   await view.locator('.work-title[href*="/work/runs/"]').first().waitFor();
@@ -166,6 +201,13 @@ async function checkUnifiedHistory(browser) {
     window.fetch = (url, opts) => {
       const u = new URL(url, location.href);
       if (u.pathname !== '/api/work') return original(url, opts);
+      if (u.searchParams.get('history') === '0') {
+        const items = Array.from({length: 50}, (_, i) => ({type: 'case', id: 'active-' + i, status: 'investigating'}));
+        if (u.searchParams.get('include_archived') === '1') {
+          items.push({type: 'case', id: 'old', archived: true, status: 'closed'});
+        }
+        return Response.json({items, routines: []});
+      }
       const detail = u.searchParams.get('run_id');
       const more = u.searchParams.get('cursor') === first.run_id;
       const runs = detail ? [first, second].filter(r => r.run_id === detail) : [more ? second : first];
@@ -184,6 +226,16 @@ async function checkUnifiedHistory(browser) {
   assert.equal(new URL(page.url()).searchParams.get('routine_id'), 'rt');
   await page.goBack();
   await view.locator('a.work-title[href*="RRUN-old"]').waitFor();
+  await view.locator('.work-tabs a').first().tap();
+  await view.locator('.work-title').first().waitFor();
+  assert.equal(await view.locator('a[href*="page=2"]').count(), 0);
+  await view.locator('[name=include_archived]').tap();
+  await view.locator('a[href*="page=2"]').tap();
+  await view.locator('.work-title[href*="/cases/old"]').waitFor();
+  assert.equal(await view.locator('.work-title').count(), 1);
+  await view.locator('[name=include_archived]').tap();
+  await page.waitForURL(u => !u.searchParams.has('page') && !u.searchParams.has('include_archived'));
+  await view.locator('.work-title[href*="/cases/active-0"]').waitFor();
   await page.close();
   console.log('PASS unified work history pagination and detail');
 }

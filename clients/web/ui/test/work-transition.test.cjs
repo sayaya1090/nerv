@@ -54,6 +54,24 @@ test("work rows preserve collisions and never infer historical seat from current
   assert.equal(unified.runs.size, 2);
 });
 
+test("archive metadata survives unified and legacy projections without hiding runs", async () => {
+  const shell = workShell(async url => {
+    const params = new URL(url, shell.location.origin).searchParams;
+    assert.equal(params.get("include_archived"), "1");
+    assert.equal(params.get("seat_id"), "qa");
+    return {items: [{type: "case", id: "old", archived: true}], routines: []};
+  });
+  shell.location.search = "?tab=work&include_archived=1";
+  const {history} = await shell.loadWork({owner: "qa", tab: "cases"}, "?zone=secure");
+  assert.equal(shell.workRows([], history).rows[0].archived, true);
+  const cases = [{case_id: "old", archived: true, recent_outputs: [{run_id: "before"}]}];
+  const legacy = shell.workRows(cases, {});
+  assert.equal(legacy.rows[0].archived, true);
+  assert.equal(legacy.runs.size, 1);
+  delete history.items[0].archived;
+  assert.equal(shell.workRows(cases, history).rows[0].archived, true);
+});
+
 test("operator guide uses live work routes and stage form controls", () => {
   const read = file => fs.readFileSync(path.resolve(__dirname, file), "utf8");
   const guide = read("../../../../docs/AGENT_GUIDE.md");

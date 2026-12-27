@@ -17,6 +17,7 @@ const (
 )
 
 type WorkItem struct {
+	Archived           bool     `json:"archived,omitempty"`
 	SourceRoutineID    string   `json:"source_routine_id,omitempty"`
 	SourceRoutineRunID string   `json:"source_routine_run_id,omitempty"`
 	DerivedCaseIDs     []string `json:"derived_case_ids,omitempty"`

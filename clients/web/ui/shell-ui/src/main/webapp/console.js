@@ -6497,6 +6497,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
     const query = new URLSearchParams(params);
+    if (p.get("include_archived") === "1") query.set("include_archived", "1");
     if (tab !== "runs") query.set("history", "0");
     else if (id) {
       query.set("run_id", id);
@@ -6547,13 +6548,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const byCase = new Map(cases.map(c => [c.case_id, c]));
       for (const item of history.items) {
         const data = item.type === "case" ? byCase.get(item.id) : definitions.get(item.id);
-        rows.push({...item, seat: item.seat_id, data: data || item});
+        rows.push({...item, seat: item.seat_id, archived: item.archived || data?.archived, data: data || item});
       }
       for (const run of history.runs || []) runs.set(workRunKey(run), run);
       return {rows, runs};
     }
     for (const c of cases) {
-      rows.push({type: "case", id: c.case_id, title: c.goal, seat: c.assigned_seat, status: c.state, data: c});
+      rows.push({type: "case", id: c.case_id, title: c.goal, seat: c.assigned_seat, status: c.state, archived: c.archived, data: c});
       for (const r of [...(c.active_runs || []), ...(c.recent_outputs || [])]) {
         const id = r.run_id || r.output_id;
         if (!id) continue;
@@ -6603,7 +6604,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         type: "run", id: r.run_id, title: r.routine_title || r.title, seat: r.seat_id, status: r.status, data: r
       })) : rows;
       if (tab === "runs" && !history.items) items.sort((a,b) => (b.data.started_at || b.data.created_at || "").localeCompare(a.data.started_at || a.data.created_at || ""));
-      const scoped = items.filter(r => (!owner || r.seat === owner) &&
+      // The native case board owns its separate archive. Runs retain their history.
+      const includeArchived = nativeCases || params.get("include_archived") === "1";
+      const scoped = items.filter(r => (includeArchived || r.type !== "case" || !r.archived) && (!owner || r.seat === owner) &&
         (!tab || tab === "runs" || r.type + "s" === tab));
       const q = (params.get("q") || "").trim().toLowerCase();
       const days = {"24h": 1, "7d": 7, "30d": 30}[params.get("range")];
@@ -6674,6 +6677,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     if (!id) {
       const bar = add(wrap, "form", "", "work-tools");
+      // These controls change URL filters, not an editable draft.
+      bar.setAttribute("data-dirty-ignore", "true");
       const query = add(bar, "input");
       query.type = "search";
       query.name = "q";
@@ -6698,11 +6703,23 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (!owner) filter("seat_id", text("owner"), scoped.map(r => r.seat));
       filter("status", text("status"), scoped.map(r => r.status));
       if (tab === "runs") filter("range", text("range"), ["24h","7d","30d"]);
+      if (!tab || (owner && tab === "cases")) {
+        const label = add(bar, "label", "", "work-archive");
+        const toggle = add(label, "input");
+        toggle.type = "checkbox";
+        toggle.name = "include_archived";
+        toggle.value = "1";
+        toggle.checked = params.get(toggle.name) === "1";
+        toggle.onchange = () => bar.requestSubmit();
+        label.append(text("includeArchived"));
+      }
       add(bar, "button", text("search"));
       bar.onsubmit = e => {
         e.preventDefault();
         const next = new URLSearchParams(params);
         next.delete("cursor");
+        next.delete("page");
+        next.delete("include_archived");
         next.delete("create");
         for (const [key, value] of new FormData(bar)) {
           if (value) next.set(key, value);
@@ -6715,14 +6732,31 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (tab === "cases" && !owner) return;
     }
     const list = add(wrap, "div", "", "work-list");
-    const visible = id ? scoped.filter(row => row.id === id && (tab !== "runs" ||
+    let visible = id ? scoped.filter(row => row.id === id && (tab !== "runs" ||
       ["case_id", "routine_id"].every(k => !params.get(k) || params.get(k) === row.data[k]))) : filtered;
+    if (!id && (!tab || (owner && tab === "cases"))) {
+      const total = visible.length;
+      const size = 50;
+      const pages = Math.ceil(total / size);
+      const page = Math.max(1, Math.min(pages, parseInt(params.get("page"), 10) || 1));
+      visible = visible.slice((page - 1) * size, page * size);
+      const nav = add(wrap, "div", "", "work-links");
+      function pageLink(key, number) {
+        const target = new URLSearchParams(params);
+        target.set("page", number);
+        link(nav, text(key), appPath() + "?" + target);
+      }
+      if (page > 1) pageLink("previous", page - 1);
+      add(nav, "span", text("total") + " " + total + (pages > 1 ? " · " + page + "/" + pages : ""));
+      if (page < pages) pageLink("next", page + 1);
+    }
     if (!visible.length) add(list, "p", text("empty"));
-    for (const {type, id: key, title, seat, status, data: r} of visible) {
+    for (const {type, id: key, title, seat, status, archived, data: r} of visible) {
       const card = add(list, "article", "", "work-card");
       const info = add(card, "div", "", "work-meta");
       add(info, "strong", text(type + "s"));
       add(info, "span", workStatusLabel(status));
+      if (type === "case" && archived) add(info, "span", text("archived"));
       if (seat) link(info, seat, "/companions/" + enc(seat) + "?tab=work");
       if (id) add(card, "h2", title || key);
       else {
