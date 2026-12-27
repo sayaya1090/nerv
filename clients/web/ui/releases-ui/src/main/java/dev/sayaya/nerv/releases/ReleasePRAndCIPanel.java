@@ -231,6 +231,10 @@ final class ReleasePRAndCIPanel {
         boolean matchedOnly = false;
         if (scopedRelease != null) {
             String relSha = str(scopedRelease, "candidate_sha").trim().toLowerCase();
+            JSONObject deployment = obj(scopedRelease, "deployment");
+            if (relSha.isEmpty() && deployment != null) {
+                relSha = str(deployment, "candidate_sha").trim().toLowerCase();
+            }
             String relBranch = str(scopedRelease, "release_branch").trim();
             String relRepo = str(scopedRelease, "target_repo_id").trim().toLowerCase();
             List<JSONObject> matched = new ArrayList<>();
@@ -243,7 +247,10 @@ final class ReleasePRAndCIPanel {
                 boolean branchHit = !relBranch.isEmpty() && !repBranch.isEmpty() && relBranch.equals(repBranch);
                 boolean repoHit = !relRepo.isEmpty() && !repRepo.isEmpty()
                         && (repRepo.equals(relRepo) || repRepo.endsWith("/" + relRepo));
-                if (shaHit || branchHit || repoHit) {
+                if (!relRepo.isEmpty() && !repRepo.isEmpty() && !repoHit) continue;
+                // Repository alone cannot distinguish parallel releases.
+                boolean comparableSha = !relSha.isEmpty() && !repSha.isEmpty();
+                if (comparableSha ? shaHit : branchHit) {
                     matched.add(rep);
                 }
             }

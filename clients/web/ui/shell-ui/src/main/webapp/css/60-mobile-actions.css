@@ -13,7 +13,7 @@
   }
 
   #mobile-context-chip, .crumb-back, .carousel-pill, .carousel-mode-btn,
-  .case-budget-preset-btn, .team-hub-seat-pill, .rel-pipe-cand-pill,
+  .case-budget-preset-btn, .team-hub-seat-pill,
   .ms-detail-open-btn, .ms-meta-btn, .reissue-token, .case-tab-btn {
     min-height: var(--nerv-touch-size);
     min-width: var(--nerv-touch-size);

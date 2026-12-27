@@ -37,7 +37,7 @@ test("MilestoneKanban, ReleaseProjects, ReleaseProposal, and ReleasePipelineGrap
   assert.match(proposal, /add\(itemRow,\s*"md-icon-button"/);
   assert.doesNotMatch(proposal, /createElement\("select"\)/);
 
-  assert.match(graph, /add\(strip,\s*"md-outlined-select"/);
+  assert.doesNotMatch(graph, /add\(strip,\s*"md-outlined-select"/);
   assert.doesNotMatch(graph, /createElement\("select"\)/);
 });
 
@@ -45,7 +45,7 @@ test("Release Material text/select fields reset legacy fixed height and hydrate 
   const css = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.css"), "utf8");
   assert.match(
     css,
-    /md-outlined-text-field\.ms-owner-input,[\s\S]*?md-outlined-text-field\.proj-chk-edit,[\s\S]*?md-outlined-select\.rel-step-stage,[\s\S]*?\{[^}]*height:\s*auto;/
+    /md-outlined-text-field\.ms-owner-input,[\s\S]*?md-outlined-text-field\.proj-chk-edit,[\s\S]*?md-outlined-select\.rel-step-stage\s*\{[^}]*height:\s*auto;/
   );
   assert.match(
     css,

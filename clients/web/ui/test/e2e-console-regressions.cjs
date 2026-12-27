@@ -373,6 +373,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
     },
   ];
 
+  let releaseRows = releases;
   let plannedBody = null;
   let mergePredecessorReq = null;
 
@@ -411,7 +412,11 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
             {seat_id: 'outside', zone: 'secure', workspace_ids: ['other']},
             {seat_id: 'public', zone: 'open', workspace_ids: ['nerv']},
           ],
-          releases,
+          releases: releaseRows,
+          connector_ci: releaseRows.map(({release}) => ({
+            connector: release.release_id, repo: 'nerv', branch: release.release_branch,
+            candidate_sha: release.deployment.candidate_sha, overall_status: 'passed',
+          })),
           cases: [],
           issues: [],
           feedbacks: [],
@@ -468,6 +473,73 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
     if (url.pathname.startsWith('/api/')) return route.fulfill({json: {}});
     return route.fulfill({path: resolveStaticAsset(url.pathname)});
   });
+
+  // #959: even the ninth active version must be reachable without a stage picker.
+  const firstId = releases[0].release.release_id;
+  const chip = id => page.locator('#release-scope-bar [data-release-scope="' + id + '"]');
+  async function checkScope(id) {
+    await page.locator('.rel-pipe-detail-card-host', {hasText: id}).waitFor();
+    assert.equal(await page.locator('.rel-pipe-cand-strip, .rel-pipe-cand-pill, .rel-pipe-history-select').count(), 0);
+    assert.equal(await page.locator('[data-gate-release]:not([data-gate-release="' + id + '"])').count(), 0);
+    await page.locator('[data-milestone-key^="' + id + ':"]').first().waitFor({state: 'attached'});
+    assert.equal(await page.locator('[data-milestone-key]:not([data-milestone-key^="' + id + ':"])').count(), 0);
+    await page.locator('.trace-graph [data-node-id="rel:' + id + '"]').first().waitFor({state: 'attached'});
+    assert.equal(await page.locator('.trace-graph [data-node-id^="rel:"]').count(), 1);
+    assert.equal(await page.locator('.is-release-scope-match').count(), 1);
+    assert.ok((await page.locator('.is-release-scope-match').textContent()).includes(id));
+  }
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({width, height: 900});
+    for (const count of [1, 2, 9]) {
+      releaseRows = releases.slice(0, count);
+      while (releaseRows.length < count) {
+        const row = structuredClone(releases[0]);
+        const version = 'v0.10.' + (90 - releaseRows.length);
+        Object.assign(row.release, {release_id: 'REL-' + version, version, release_branch: 'release/' + version,
+          target_ids: ['nerv-staging']});
+        row.release.deployment.candidate_sha = String(releaseRows.length + 1).repeat(40);
+        releaseRows.push(row);
+      }
+      const lastId = releaseRows.at(-1).release.release_id;
+      if (count === 9) {
+        const archive = structuredClone(releases[0]);
+        archive.archived = true;
+        archive.release.release_id = 'REL-archive';
+        archive.release.deployment.candidate_sha = 'a'.repeat(40);
+        releaseRows.push(archive);
+      }
+      await loginTo(page, '/releases/' + firstId);
+      await checkScope(firstId);
+      assert.equal(await page.locator('#release-scope-bar [data-release-scope]').count(), count + 1);
+      await chip('all').click();
+      await page.locator('[data-release-scope="all"].is-active').waitFor();
+      assert.equal(await page.locator('.trace-graph [data-node-id^="rel:"]').count(), count);
+      assert.equal(await page.locator('.is-release-scope-match').count(), 0);
+      await chip(lastId).click();
+      await checkScope(lastId);
+      assert.equal(new URL(page.url()).pathname, '/releases/' + lastId);
+      await assertNoHorizontalOverflow(page, 'release scope ' + width + '/' + count);
+      if (count !== 9) continue;
+      await page.locator('[data-node-id="st:nerv-prod"]').click();
+      await page.locator('.rel-pipe-detail-empty').waitFor();
+      assert.equal(await page.locator('.rel-pipe-detail-card-host').count(), 0);
+      await loginTo(page);
+      await checkScope(lastId);
+      await page.goBack();
+      await page.locator('[data-release-scope="all"].is-active').waitFor();
+      await loginTo(page);
+      await page.locator('[data-release-scope="all"].is-active').waitFor();
+      await page.locator('#release-scope-archive-search input').fill('REL-archive');
+      await page.locator('[data-archive-quick-id="REL-archive"]').click();
+      await page.locator('#release-scope-archived-banner').waitFor();
+      await checkScope('REL-archive');
+      await chip(firstId).click();
+      await checkScope(firstId);
+      assert.equal(await page.locator('#release-scope-archived-banner').count(), 0);
+    }
+  }
+  releaseRows = releases;
+  await page.setViewportSize({width: 1440, height: 900});
 
   await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
   await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});
