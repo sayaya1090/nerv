@@ -11436,6 +11436,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     document.body.classList.toggle("dock-side-right", visible && isRight);
     document.body.classList.toggle("dock-collapsed", !dockOpen);
+    const handle = $("dock-resize-handle");
+    if (handle) {
+      handle.setAttribute("aria-orientation", isRight ? "vertical" : "horizontal");
+      handle.dataset.i18nAriaLabel = isRight ? "dock.resizeWidthAria" : "dock.resizeAria";
+      handle.dataset.i18nTitle = isRight ? "dock.resizeWidthTitle" : "dock.resizeTitle";
+      handle.setAttribute("aria-label", t(handle.dataset.i18nAriaLabel, handle.getAttribute("aria-label")));
+      handle.title = t(handle.dataset.i18nTitle, handle.title);
+    }
     if (posBtn) {
       setDockIconBtn(
         posBtn,
@@ -17240,14 +17248,25 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
 
     let dockExpanded = false;
-    const savedHeight = Number(localStorage.getItem("nerv.dock.height") || "0");
-    if (drawer && savedHeight >= 180) {
-      drawer.style.height = `${Math.min(savedHeight, Math.round(window.innerHeight * 0.84))}px`;
-    }
-    const savedWidth = Number(localStorage.getItem("nerv.dock.width") || "0");
-    if (savedWidth >= 280) {
-      document.documentElement.style.setProperty("--nerv-dock-w", `${Math.min(savedWidth, 680)}px`);
-    }
+    const resizeRange = right => right
+      ? {min: 280, max: Math.min(680, Math.round(window.innerWidth * 0.55)), axis: "width"}
+      : {min: 180, max: Math.max(180, Math.round(window.innerHeight * 0.84)), axis: "height"};
+    const setSize = (right, requested) => {
+      const {min, max} = resizeRange(right);
+      const value = Math.max(min, Math.min(max, Math.round(requested)));
+      if (right) document.documentElement.style.setProperty("--nerv-dock-w", value + "px");
+      else drawer.style.height = value + "px";
+      return value;
+    };
+    const restoreSize = () => {
+      if (!drawer || window.innerWidth <= 760) return;
+      for (const right of [false, true]) {
+        const {min, axis} = resizeRange(right);
+        const saved = Number(localStorage.getItem("nerv.dock." + axis));
+        if (saved >= min && (right || !dockExpanded)) setSize(right, saved);
+      }
+    };
+    restoreSize();
     const syncExpandUI = () => {
       if (dockEl) dockEl.classList.toggle("expanded", dockExpanded);
       if (drawer) drawer.classList.toggle("expanded", dockExpanded);
@@ -17276,23 +17295,62 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (drawer && dockExpanded && dockPosition === "bottom") drawer.style.height = "";
       syncExpandUI();
     };
-    if (resizeHandle && drawer) {
+    if (resizeHandle && drawer && dockEl) {
+      const currentSize = right => right ? dockEl.offsetWidth : drawer.offsetHeight;
+      const saveSize = (right, value) => {
+        const {min, axis} = resizeRange(right);
+        if (value >= min) localStorage.setItem("nerv.dock." + axis, String(value));
+      };
+      const describeSize = () => {
+        const right = dockPosition === "right";
+        const {min, max} = resizeRange(right);
+        const value = currentSize(right);
+        if (!dockOpen || !value || window.innerWidth <= 760) return;
+        resizeHandle.setAttribute("aria-valuemin", min);
+        resizeHandle.setAttribute("aria-valuemax", max);
+        resizeHandle.setAttribute("aria-valuenow", value);
+        resizeHandle.setAttribute("aria-valuetext", value + " px");
+      };
+      if (typeof ResizeObserver !== "undefined") {
+        const observer = new ResizeObserver(describeSize);
+        observer.observe(drawer);
+        observer.observe(dockEl);
+      }
+      window.addEventListener("resize", () => {
+        restoreSize();
+        describeSize();
+      });
+      resizeHandle.addEventListener("focus", describeSize);
+      resizeHandle.addEventListener("keydown", e => {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+        const right = dockPosition === "right";
+        const {min, max} = resizeRange(right);
+        let next = currentSize(right);
+        if (e.key === (right ? "ArrowLeft" : "ArrowUp")) next += 10;
+        else if (e.key === (right ? "ArrowRight" : "ArrowDown")) next -= 10;
+        else if (e.key === "Home") next = min;
+        else if (e.key === "End") next = max;
+        else return;
+        e.preventDefault();
+        // Suppress transitions so repeated key presses start at the applied size.
+        const panel = right ? dockEl : drawer;
+        panel.classList.add("resizing");
+        dockExpanded = false;
+        syncExpandUI();
+        saveSize(right, setSize(right, next));
+        describeSize();
+        panel.classList.remove("resizing");
+      });
       const startDrag = (startX, startY) => {
         const isRight = dockPosition === "right";
-        const startRect = (isRight && dockEl ? dockEl : drawer).getBoundingClientRect();
+        const initial = currentSize(isRight);
         dockExpanded = false;
         syncExpandUI();
         drawer.classList.add("resizing");
         if (dockEl) dockEl.classList.add("resizing");
         document.body.classList.add("dock-resizing");
         const onMove = (clientX, clientY) => {
-          if (isRight) {
-            const nextW = Math.max(280, Math.min(Math.min(680, Math.round(window.innerWidth * 0.55)), Math.round(startRect.width + (startX - clientX))));
-            document.documentElement.style.setProperty("--nerv-dock-w", `${nextW}px`);
-          } else {
-            const nextH = Math.max(180, Math.min(Math.round(window.innerHeight * 0.84), Math.round(startRect.height + (startY - clientY))));
-            drawer.style.height = `${nextH}px`;
-          }
+          setSize(isRight, initial + (isRight ? startX - clientX : startY - clientY));
         };
         const handleMouseMove = e => onMove(e.clientX, e.clientY);
         const handleTouchMove = e => { if (e.touches?.[0]) onMove(e.touches[0].clientX, e.touches[0].clientY); };
@@ -17300,13 +17358,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           drawer.classList.remove("resizing");
           if (dockEl) dockEl.classList.remove("resizing");
           document.body.classList.remove("dock-resizing");
-          if (isRight && dockEl) {
-            const finalW = Math.round(dockEl.getBoundingClientRect().width);
-            if (finalW >= 280) localStorage.setItem("nerv.dock.width", String(finalW));
-          } else {
-            const finalH = Math.round(drawer.getBoundingClientRect().height);
-            if (finalH >= 180) localStorage.setItem("nerv.dock.height", String(finalH));
-          }
+          saveSize(isRight, currentSize(isRight));
+          describeSize();
           window.removeEventListener("mousemove", handleMouseMove);
           window.removeEventListener("mouseup", endDrag);
           window.removeEventListener("touchmove", handleTouchMove);
