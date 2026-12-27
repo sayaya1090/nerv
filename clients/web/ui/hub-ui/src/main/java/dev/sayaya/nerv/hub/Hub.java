@@ -453,19 +453,13 @@ public class Hub implements EntryPoint {
                         }
                         if (refreshWikiRef != null) refreshWikiRef.run();
                     }), "home");
-                    treePanel.renderSpaceHome(homePanel, rows, visibleRows, maxVerByKey, searchInput, key -> {
+                    treePanel.renderSpaceHome(homePanel, rows, visibleRows, maxVerByKey, key -> {
                         selectedKey = key;
                         showFullLineage = false;
                         Host.syncURL(hubDocUrlForKey(key, byKey, maxVerByKey), false);
                         refreshWiki[0].run();
                         Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
                         if (wikiEl != null) wikiEl.scrollIntoView();
-                    }, q -> {
-                        searchQuery = q;
-                        if (searchInput != null && !RxBindings.isFocused(searchInput) && !q.equals(fieldValue(searchInput))) {
-                            setFieldValue(searchInput, q);
-                        }
-                        if (refreshWikiRef != null) refreshWikiRef.run();
                     });
                 } else {
                     String activeBaseZone = str(activeDoc, "artifact_uri") + "|" + str(activeDoc, "origin_zone");

@@ -116,21 +116,13 @@ final class HubTreePanel {
     }
 
     void renderSpaceHome(
-            HTMLElement canvas,
+            HTMLElement homeRoot,
             List<JSONObject> allVisibleLatest,
             List<JSONObject> visibleRows,
             Map<String, Integer> maxVerByKey,
-            HTMLElement sidebarSearchInput,
-            java.util.function.Consumer<String> onSelectKey,
-            java.util.function.Consumer<String> onSearchChange) {
-
-        canvas.removeAttribute("data-artifact-ref");
-        canvas.removeAttribute("data-artifact-title");
+            java.util.function.Consumer<String> onSelectKey) {
         Host.setContextFocus("", "", "");
-
-        ensureSpaceHomeShell(canvas, onSearchChange);
-        HTMLElement homeRoot = "hub-wiki-home".equals(canvas.id)
-                ? canvas : (HTMLElement) canvas.querySelector("#hub-wiki-home");
+        // panelAt returns the mounted home section itself. Only refresh its contents.
         if (homeRoot == null) return;
         HTMLElement homeSearch = (HTMLElement) homeRoot.querySelector("#hub-home-search");
         HTMLElement resultsHost = (HTMLElement) homeRoot.querySelector("#hub-home-results");
