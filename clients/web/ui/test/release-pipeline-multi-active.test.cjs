@@ -36,7 +36,8 @@ test('CASE-NERV-775: ReleasePipelineGraph.java passes stageProj and selectedGrap
     src,
     /host\.findFirstPendingForStage\(pRows, pid, archivedIds, proj, host\.selectedGraphReleaseId\)/,
   );
-  assert.match(src, /boolean keepSelectedRelease = false;/);
-  assert.match(src, /if \(!keepSelectedRelease\) \{\s*host\.selectGraphRelease\(""\);\s*\}/);
+  assert.doesNotMatch(src, /host\.selectGraphRelease\(/);
+  assert.match(src, /host\.findReleaseRowById\(selRows, scope\)/);
+  assert.match(src, /if \(!scope\.isEmpty\(\) && !scope\.equals\(arId\)\) continue;/);
   assert.match(src, /host\.selectedGraphStage,\s*host\.selectedGraphReleaseId,\s*new ArrayList<>\(archivedIds\)/);
 });

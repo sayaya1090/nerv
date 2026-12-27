@@ -8,7 +8,6 @@ import dev.sayaya.rx.Observable;
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
-import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONValue;
 import com.google.gwt.storage.client.Storage;
 import dev.sayaya.nerv.bridge.CaseState;
@@ -502,6 +501,7 @@ final class ReleasePipelineGraph {
 
         Map<String, List<JSONObject>> stageReleases = new LinkedHashMap<>();
         for (String pid : stageById.keySet()) stageReleases.put(pid, new ArrayList<>());
+        String scope = host.activeScopedReleaseId();
         List<JSONObject> unassignedReleases = new ArrayList<>();
 
         for (JSONObject row : releases) {
@@ -535,7 +535,6 @@ final class ReleasePipelineGraph {
             stageReleases.put("__unassigned__", unassignedReleases);
         }
         // Sort every stage's releases consistently newest-first (active non-archived first, then SemVer / date / ID desc)
-        // so both the top-3 chips and the history dropdown always follow a deterministic newest-first order.
         for (List<JSONObject> stageList : stageReleases.values()) {
             stageList.sort((a, b) -> host.compareReleasesNewestFirst(a, b, archivedIds));
         }
@@ -558,6 +557,16 @@ final class ReleasePipelineGraph {
             }
         }
 
+        // A release without explicit targets may be mapped by repository.
+        if (!scope.isEmpty() && (host.selectedGraphStage.isEmpty() || "__unassigned__".equals(host.selectedGraphStage)
+                || !stageReleases.containsKey(host.selectedGraphStage))) {
+            for (Map.Entry<String, List<JSONObject>> entry : stageReleases.entrySet()) {
+                if (host.findReleaseRowById(entry.getValue(), scope) != null) {
+                    host.selectGraphStage(entry.getKey());
+                    break;
+                }
+            }
+        }
         // Default selected stage: keep current if valid, else first stage with an active release, else first stage.
         if (host.selectedGraphStage.isEmpty() || !stageReleases.containsKey(host.selectedGraphStage)) {
             host.selectedGraphStage = "";
@@ -685,18 +694,6 @@ final class ReleasePipelineGraph {
                 node.addEventListener("click", evt -> {
                     if (pid.equals(host.selectedGraphStage)) return;
                     host.selectGraphStage(pid);
-                    boolean keepSelectedRelease = false;
-                    if (!host.selectedGraphReleaseId.isEmpty() && rows != null) {
-                        for (JSONObject rRow : rows) {
-                            if (host.selectedGraphReleaseId.equals(str(obj(rRow, "release"), "release_id"))) {
-                                keepSelectedRelease = true;
-                                break;
-                            }
-                        }
-                    }
-                    if (!keepSelectedRelease) {
-                        host.selectGraphRelease("");
-                    }
                     for (Map.Entry<String, HTMLElement> ne : stageNodes.entrySet()) {
                         boolean selectedNow = pid.equals(ne.getKey());
                         if (selectedNow) ne.getValue().classList.add("is-selected");
@@ -749,7 +746,7 @@ final class ReleasePipelineGraph {
                 }
 
                 List<String> blockingUps = new ArrayList<>();
-                if (activeRow != null) {
+                if (activeRow != null && (scope.isEmpty() || scope.equals(str(obj(activeRow, "release"), "release_id")))) {
                     JSONObject ar = obj(activeRow, "release");
                     JSONObject arReady = host.stageReadinessFor(activeRow, pid);
                     blockingUps = host.pendingUpstreamStages(ar, pid, proj);
@@ -818,6 +815,7 @@ final class ReleasePipelineGraph {
 
             JSONObject arReady = host.stageReadinessFor(activeRow, pid);
             String arId = str(ar, "release_id");
+            if (!scope.isEmpty() && !scope.equals(arId)) continue;
             String arVer = str(ar, "version");
             String stageName = !str(proj, "name").isEmpty() ? str(proj, "name") : pid;
             String relDisplay = host.formatReleaseLabel(arId, arVer);
@@ -927,35 +925,20 @@ final class ReleasePipelineGraph {
             }
             JSONObject selProj = stageById.get(host.selectedGraphStage);
             List<JSONObject> selRows = stageReleases.get(host.selectedGraphStage);
-            JSONObject selectedRow = null;
-            if (!selRows.isEmpty()) {
-                if (!host.selectedGraphReleaseId.isEmpty()) {
-                    for (JSONObject row : selRows) {
-                        if (host.selectedGraphReleaseId.equals(str(obj(row, "release"), "release_id"))) {
-                            selectedRow = row;
-                            break;
-                        }
-                    }
-                }
-                if (selectedRow == null) {
-                    selectedRow = host.findFirstPendingForStage(selRows, host.selectedGraphStage, archivedIds, selProj, "");
-                    if (selectedRow == null) selectedRow = host.findFirstActive(selRows, archivedIds);
-                    if (selectedRow == null) selectedRow = selRows.get(0);
-                    host.selectGraphRelease(str(obj(selectedRow, "release"), "release_id"));
-                }
+            JSONObject selectedRow = host.findReleaseRowById(selRows, scope);
+            if (scope.isEmpty() && !selRows.isEmpty()) {
+                selectedRow = host.findFirstPendingForStage(selRows, host.selectedGraphStage, archivedIds, selProj, "");
+                if (selectedRow == null) selectedRow = host.findFirstActive(selRows, archivedIds);
+                if (selectedRow == null) selectedRow = selRows.get(0);
             }
             final JSONObject finalSelectedRow = selectedRow;
             String selectedRelId = finalSelectedRow == null ? "" : str(obj(finalSelectedRow, "release"), "release_id");
-            JSONArray chipsSig = new JSONArray();
-            for (JSONObject r : selRows) {
-                JSONObject relObj = obj(r, "release");
-                if (relObj != null) {
-                    chipsSig.set(chipsSig.size(), fields(relObj, "release_id", "version", "state"));
-                }
-            }
+            // Only the unassigned stage offers a batch archive action.
+            Object stageSignature = "__unassigned__".equals(host.selectedGraphStage)
+                    ? host.releaseGraphSignature(selRows) : null;
 
             panelAt(detailHost, "releases-detail", () -> {
-                if (selRows.isEmpty() && finalArchivedCount > 0 && !host.showArchivedReleases) {
+                if (scope.isEmpty() && selRows.isEmpty() && finalArchivedCount > 0 && !host.showArchivedReleases) {
                     HTMLElement emptyBox = add(root(), "div", "");
                     emptyBox.className = "rel-pipe-detail-empty-slot";
                     return;
@@ -978,6 +961,10 @@ final class ReleasePipelineGraph {
                     String br = str(selProj, "default_branch");
                     if (!repo.isEmpty()) add(dhLeft, "span", repo + (br.isEmpty() ? "" : " / " + br)).className = "badge neutral";
                 }
+                if (finalSelectedRow == null && !scope.isEmpty()) {
+                    add(detailBox, "p", Labels.t("releases.stage.outOfScope", "선택한 릴리즈는 이 스테이지에 없습니다. 상단 릴리즈 필터에서 다른 버전을 선택하세요.")).className = "rel-pipe-detail-empty";
+                    return;
+                }
                 if (selRows.isEmpty()) {
                     HTMLElement emptyNote = add(detailBox, "p", Labels.t("releases.stage.noReleasesHint", "이 스테이지에 등록된 릴리즈가 아직 없습니다. 상단의 새 릴리즈 계획 패널에서 릴리즈를 등록해 보세요."));
                     emptyNote.className = "rel-pipe-detail-empty";
@@ -998,102 +985,10 @@ final class ReleasePipelineGraph {
                     }
                 }
 
-                if (selRows.size() > 1) {
-                    final int maxChipCount = 3;
-                    List<JSONObject> chipRows = new ArrayList<>();
-                    List<JSONObject> dropdownRows = new ArrayList<>();
-                    for (int ri = 0; ri < selRows.size(); ri++) {
-                        if (ri < maxChipCount) {
-                            chipRows.add(selRows.get(ri));
-                        } else {
-                            dropdownRows.add(selRows.get(ri));
-                        }
-                    }
-                    HTMLElement strip = add(detailBox, "div", "");
-                    strip.className = "rel-pipe-cand-strip";
-                    java.util.function.Consumer<JSONObject> appendPill = row -> {
-                        JSONObject r = obj(row, "release");
-                        String rid = str(r, "release_id");
-                        String ver = str(r, "version");
-                        String st = str(r, "state");
-                        String pillStage = "__unassigned__".equals(host.selectedGraphStage) ? "" : host.selectedGraphStage;
-                        boolean pillStageDone = !pillStage.isEmpty() && host.isStageReleased(r, pillStage);
-                        List<String> pillBlockedUps = pillStage.isEmpty() ? new ArrayList<>() : host.pendingUpstreamStages(r, pillStage, stageById.get(pillStage));
-                        boolean pillReady = bool(host.stageReadinessFor(row, pillStage), "ready");
-                        boolean active = rid.equals(host.selectedGraphReleaseId);
-                        HTMLElement pill = add(strip, "button", "");
-                        pill.setAttribute("type", "button");
-                        pill.className = "rel-pipe-cand-pill" + (active ? " is-selected" : "");
-                        add(pill, "strong", ver.isEmpty() ? rid : ver);
-                        add(pill, "span", rid).className = "rel-pipe-cand-id";
-                        String pillLabel;
-                        String pillTone;
-                        if ("rolled_back".equals(st) || "rollback_failed".equals(st)) {
-                            pillLabel = host.releaseStateLabel(st);
-                            pillTone = "error";
-                        } else if (pillStageDone || "released".equals(st)) {
-                            pillLabel = Labels.t("releases.s053", "배포 완료");
-                            pillTone = "done";
-                        } else if (!pillBlockedUps.isEmpty()) {
-                            pillLabel = Labels.t("releases.stage.waitingUpstreamShort", "선행 대기");
-                            pillTone = "warn";
-                        } else if (host.stageHasFailedGate(r, pillStage)) {
-                            pillLabel = Labels.t("releases.stage.verifyFailed", "검증 실패");
-                            pillTone = "error";
-                        } else if (pillReady) {
-                            pillLabel = Labels.t("releases.s039", "배포 준비");
-                            pillTone = "active";
-                        } else {
-                            pillLabel = Labels.t("releases.stage.verifyingShort", "검증 중");
-                            pillTone = "warn";
-                        }
-                        add(pill, "span", pillLabel).className = "badge " + pillTone;
-                        pill.addEventListener("click", evt -> {
-                            if (rid.equals(host.selectedGraphReleaseId) && !host.releaseScopeAll) return;
-                            host.selectGraphRelease(rid);
-                            host.setReleaseScope(rid, false, true);
-                        });
-                    };
-                    for (JSONObject row : chipRows) appendPill.accept(row);
-                    if (!dropdownRows.isEmpty()) {
-                        boolean selectedInDropdown = false;
-                        for (JSONObject dr : dropdownRows) {
-                            if (host.selectedGraphReleaseId.equals(str(obj(dr, "release"), "release_id"))) {
-                                selectedInDropdown = true;
-                                break;
-                            }
-                        }
-                        HTMLElement histSel = add(strip, "md-outlined-select", "");
-                        histSel.className = "rel-pipe-history-select" + (selectedInDropdown ? " is-selected" : "");
-                        String histLbl = Labels.t("releases.graph.historySelect", "이전 릴리즈 선택");
-                        histSel.setAttribute("label", histLbl);
-                        histSel.setAttribute("aria-label", histLbl);
-                        MilestoneDetailModal.mdSelectOption(
-                                histSel,
-                                "",
-                                Labels.t("releases.graph.historyPlaceholder", "이전 릴리즈 ") + dropdownRows.size() + Labels.t("releases.s034", "건") + "…",
-                                !selectedInDropdown
-                        );
-                        for (JSONObject dr : dropdownRows) {
-                            JSONObject r = obj(dr, "release");
-                            String rid = str(r, "release_id");
-                            String ver = str(r, "version");
-                            String optLabel = (ver.isEmpty() ? rid : ver + " · " + rid) + " (" + host.releaseStateLabel(str(r, "state")) + ")";
-                            MilestoneDetailModal.mdSelectOption(histSel, rid, optLabel, rid.equals(host.selectedGraphReleaseId));
-                        }
-                        histSel.addEventListener("change", evt -> {
-                            String nextId = fieldValue(histSel);
-                            if (nextId != null && !nextId.isEmpty() && (!nextId.equals(host.selectedGraphReleaseId) || host.releaseScopeAll)) {
-                                host.setReleaseScope(nextId, false, true);
-                            }
-                        });
-                    }
-                }
-
                 HTMLElement cardHost = add(detailBox, "div", "");
                 cardHost.className = "rel-pipe-detail-card-host";
                 host.renderReleaseDetailCard(cardHost, finalSelectedRow, cases, stageById, canManage, canRevert, archivedIds);
-            }, host.selectedGraphStage, selProj, finalSelectedRow, chipsSig, host.caseIdsSignature(cases), canManage, canRevert, host.showArchivedReleases, archivedIds.contains(selectedRelId));
+            }, host.selectedGraphStage, selProj, scope, finalSelectedRow, stageSignature, host.caseIdsSignature(cases), canManage, canRevert, host.showArchivedReleases, archivedIds.contains(selectedRelId));
         };
         refreshDetail[0].run();
     }

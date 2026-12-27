@@ -375,14 +375,7 @@ async function run() {
     await manager.locator('.ci-status-panel').first().waitFor();
     await manager.locator('.connector-workflows-panel').first().waitFor();
     await manager.locator('.gitops-panel').first().waitFor();
-    const unassignedStage = manager.locator('.rel-pipe-stage', {hasText: 'REL-2026.11.25'});
-    if (await unassignedStage.count()) {
-      await unassignedStage.first().click();
-    }
-    const rel1125Pill = manager.locator('.rel-pipe-cand-pill', {hasText: 'REL-2026.11.25'});
-    if (await rel1125Pill.count()) {
-      await rel1125Pill.first().click();
-    }
+    await manager.locator('#release-scope-bar [data-release-scope="REL-2026.11.25"]').click();
     await manager.locator('.canary-panel').first().waitFor();
     await manager.locator('.published-docs-panel').first().waitFor();
     await manager.getByText('릴리즈 노트 (Obsidian)', {exact: true}).first().click();
@@ -415,14 +408,7 @@ async function run() {
       await manager.getByText('검증 항목 상태를 갱신했습니다', {exact: false}).first().waitFor();
     }
     await manager.waitForTimeout(350);
-    const ordersStageNode = manager.locator('.rel-pipe-stage[data-node-id="st:orders-api"]');
-    if (await ordersStageNode.count()) {
-      await ordersStageNode.first().click();
-    }
-    const rel20Pill = manager.locator('.rel-pipe-cand-pill', {hasText: 'REL-2026.12.20'});
-    if (await rel20Pill.count()) {
-      await rel20Pill.first().click();
-    }
+    await manager.locator('#release-scope-bar [data-release-scope="REL-2026.12.20"]').click();
     const newRelCard = manager.locator('#nerv-view md-outlined-card', {hasText: 'REL-2026.12.20'});
     await newRelCard.locator('.request-deploy-btn').click();
     await manager.getByText('배포 승인을 요청했습니다', {exact: false}).first().waitFor();

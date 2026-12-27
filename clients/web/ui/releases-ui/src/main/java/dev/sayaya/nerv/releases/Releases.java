@@ -100,31 +100,14 @@ public class Releases implements EntryPoint {
         if (all) {
             releaseScopeAll = true;
             handledDeepLinkReleaseId = "";
-            if (syncUrl) Host.syncURL("/releases", false);
+            if (syncUrl) Host.syncURL("/releases?scope=all", false);
             if (!lastSource.isEmpty()) render(lastSource, "");
             return;
         }
         String clean = relId == null ? "" : relId.trim();
         if (clean.isEmpty()) return;
-        releaseScopeAll = false;
-        selectGraphRelease(clean);
-        handledDeepLinkReleaseId = clean;
-        if (loadArchivedReleases().contains(clean)) {
-            showArchivedReleases = true;
-        }
-        if (!lastSource.isEmpty()) {
-            JSONObject payload = parse(lastSource);
-            JSONObject row = findReleaseRowById(objects(payload, "releases"), clean);
-            if (row != null) {
-                JSONObject rel = obj(row, "release");
-                String stageId = rel == null ? "" : str(rel, "project_id").trim();
-                if (stageId.isEmpty() && rel != null) {
-                    List<String> tids = strings(rel, "target_ids");
-                    if (!tids.isEmpty()) stageId = tids.get(0);
-                }
-                if (!stageId.isEmpty()) selectGraphStage(stageId);
-            }
-        }
+        // Resolve the stage exactly as on direct navigation.
+        handledDeepLinkReleaseId = "";
         if (syncUrl) Host.syncURL("/releases/" + URL.encodePathSegment(clean), false);
         if (!lastSource.isEmpty()) render(lastSource, clean);
     }
@@ -1194,6 +1177,10 @@ public class Releases implements EntryPoint {
     private void syncGraphSelectionFromUrl(String trimmedDetail, List<JSONObject> releases) {
         String routeRelId = trimmedDetail == null || trimmedDetail.isEmpty() ? "" : URL.decodePathSegment(trimmedDetail).trim();
         if (routeRelId.isEmpty()) {
+            if (!handledDeepLinkReleaseId.isEmpty()) {
+                selectGraphRelease("");
+                showArchivedReleases = false;
+            }
             handledDeepLinkReleaseId = "";
             if (!pendingCreatedReleaseId.isEmpty() && findReleaseRowById(releases, pendingCreatedReleaseId) != null) {
                 releaseScopeAll = false;
@@ -1201,15 +1188,22 @@ public class Releases implements EntryPoint {
                 pendingCreatedReleaseId = "";
                 return;
             }
-            if (!releaseScopeAll && (selectedGraphReleaseId == null || selectedGraphReleaseId.trim().isEmpty()
-                    || findReleaseRowById(releases, selectedGraphReleaseId) == null)) {
+            releaseScopeAll = "all".equals(readQueryParam("scope"));
+            if (releaseScopeAll) {
+                selectGraphRelease("");
+                showArchivedReleases = false;
+                return;
+            }
+            if (findReleaseRowById(releases, selectedGraphReleaseId) == null) {
                 JSONObject first = findFirstActive(releases, loadArchivedReleases());
-                if (first == null && releases != null && !releases.isEmpty()) first = releases.get(0);
-                if (first != null) {
-                    JSONObject rel = obj(first, "release");
-                    String rid = rel == null ? "" : str(rel, "release_id").trim();
-                    if (!rid.isEmpty()) selectGraphRelease(rid);
+                if (first == null) {
+                    releaseScopeAll = true;
+                    selectGraphRelease("");
+                    return;
                 }
+                JSONObject rel = obj(first, "release");
+                selectGraphRelease(str(rel, "release_id").trim());
+                selectGraphStage(firstActiveStageForRelease(rel));
             }
             return;
         }
@@ -1225,9 +1219,7 @@ public class Releases implements EntryPoint {
             releaseScopeAll = false;
             selectedGraphReleaseId = relId;
             selectGraphRelease(relId);
-            if (loadArchivedReleases().contains(relId)) {
-                showArchivedReleases = true;
-            }
+            showArchivedReleases = loadArchivedReleases().contains(relId);
             String stageId = firstActiveStageForRelease(rel);
             selectedGraphStage = stageId.isEmpty() ? "__unassigned__" : stageId;
             return;

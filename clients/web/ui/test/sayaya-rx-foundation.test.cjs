@@ -117,7 +117,7 @@ test('CASE-NERV-596: releases-ui uses BehaviorSubject, RxBindings, and Subscript
 
   const graphSrc = readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePipelineGraph.java');
   assert.match(graphSrc, /host\.selectGraphStage\(pid\)/);
-  assert.match(graphSrc, /host\.selectGraphRelease\(rid\)/);
+  assert.match(releasesSrc, /selectedRelease\$\.next\(clean\)/);
 
   const planFormSrc = readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePlanForm.java');
   assert.match(planFormSrc, /SubscriptionBag\.forCurrentPage\(\)/);

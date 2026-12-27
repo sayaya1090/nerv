@@ -67,11 +67,12 @@ test('CASE-NERV-733: MilestoneKanban, TraceabilityGraph, PipelineGraph, and CI p
   assert.match(kanbanJava, /if \(!scopedRelId\.isEmpty\(\) && !scopedRelId\.equals\(rid\)\)/, 'MilestoneKanban must skip non-matching releases when scoped');
   assert.match(kanbanJava, /if \(scopedRelId\.isEmpty\(\) && \(archivedRelIds\.contains\(rid\)/, 'MilestoneKanban must only skip archived/finalized releases in All Active mode');
 
-  // 2. TraceabilityGraph filters feedbacks/issues/cases/releases to scopedRelId & PipelineGraph syncs via setReleaseScope
+  // 2. TraceabilityGraph filters feedbacks/issues/cases/releases to scopedRelId & stage-local selectors stay removed
   assert.match(graphJava, /String scopedRelId = host\.activeScopedReleaseId\(\);/, 'renderTraceabilityGraph must read host.activeScopedReleaseId()');
   assert.match(graphJava, /if \(!archivedRelIds\.contains\(rid\) \|\| rid\.equals\(scopedRelId\)\) continue;/, 'renderTraceabilityGraph must include explicitly scoped archived release');
-  assert.match(graphJava, /host\.setReleaseScope\(rid,\s*false,\s*true\)/, 'PipelineGraph pill click must sync via host.setReleaseScope');
-  assert.match(graphJava, /host\.setReleaseScope\(nextId,\s*false,\s*true\)/, 'PipelineGraph history select must sync via host.setReleaseScope');
+  for (const src of [graphJava, read('shell-ui/src/main/webapp/console.css')]) {
+    assert.doesNotMatch(src, /rel-pipe-(?:cand-strip|cand-pill|cand-id|history-select)/);
+  }
 
   // 3. Connector CI panel filters/highlights by scopedRelease and falls back with notice
   assert.match(ciJava, /populateConnectorWorkflowsBody\(HTMLElement section,\s*List<JSONObject> connectorCI,\s*boolean loading,\s*JSONObject scopedRelease\)/, 'CI panel must accept scopedRelease');

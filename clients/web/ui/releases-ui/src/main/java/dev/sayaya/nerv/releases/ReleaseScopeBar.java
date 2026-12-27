@@ -20,8 +20,6 @@ import static dev.sayaya.nerv.components.View.*;
  * release search/select, and an archived-release inspection banner.
  */
 final class ReleaseScopeBar {
-    private static final int MAX_ACTIVE_CHIPS = 8;
-
     private ReleaseScopeBar() {}
 
     static void render(
@@ -96,24 +94,13 @@ final class ReleaseScopeBar {
         allBtn.addEventListener("click", evt -> host.setReleaseScope("", true, true));
 
         // Active release chips (newest / primary first)
-        int shownActive = 0;
-        boolean selectedIsActive = false;
         for (JSONObject row : activeRows) {
-            if (shownActive >= MAX_ACTIVE_CHIPS) break;
             JSONObject r = obj(row, "release");
             String rid = str(r, "release_id").trim();
             String ver = str(r, "version").trim();
             String st = str(r, "state").trim();
             boolean isSel = !host.releaseScopeAll && rid.equals(scopedRelId);
-            if (isSel) selectedIsActive = true;
             appendScopeChip(chips, rid, ver, st, isSel, host);
-            shownActive++;
-        }
-
-        // If an active release beyond MAX_ACTIVE_CHIPS is selected, still show its chip
-        if (!host.releaseScopeAll && !selectedIsActive && selectedRow != null && !archivedIds.contains(scopedRelId)) {
-            JSONObject r = obj(selectedRow, "release");
-            appendScopeChip(chips, scopedRelId, str(r, "version").trim(), str(r, "state").trim(), true, host);
         }
 
         // Quick archive search & picker

@@ -168,7 +168,7 @@ test("CASE-NERV-578: Releases.java syncs /releases/{releaseId} deep link to grap
     "syncGraphSelectionFromUrl must run before pipelineGraph.renderReleaseGraph");
   assert.match(releasesJava, /handledDeepLinkReleaseId = routeRelId;/);
   assert.match(releasesJava, /selectedGraphReleaseId = relId;/);
-  assert.match(releasesJava, /if \(loadArchivedReleases\(\)\.contains\(relId\)\)\s*\{\s*showArchivedReleases = true;\s*\}/s);
+  assert.match(releasesJava, /showArchivedReleases = loadArchivedReleases\(\)\.contains\(relId\);/);
   assert.match(releasesJava, /selectedGraphStage = stageId\.isEmpty\(\) \? "__unassigned__" : stageId;/);
 });
 

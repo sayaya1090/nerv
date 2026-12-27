@@ -32,7 +32,7 @@ test('release pipeline stages/detail, rail badge pop, and details reveal transit
     path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'),
     'utf8'
   );
-  assert.match(css, /\.rel-pipe-stage,\s*\.rel-pipe-status-dot,\s*\.rel-pipe-cand-pill\s*\{[^}]*transition:/);
+  assert.match(css, /\.rel-pipe-stage,\s*\.rel-pipe-status-dot\s*\{[^}]*transition:/);
   assert.match(css, /\.rel-pipe-edge\s*\{[^}]*transition:/);
   assert.match(css, /@keyframes rel-pipe-detail-enter\s*\{/);
   assert.match(css, /\.rel-pipe-detail\.is-entering\s*\{[^}]*rel-pipe-detail-enter 180ms[^}]*backwards;/);

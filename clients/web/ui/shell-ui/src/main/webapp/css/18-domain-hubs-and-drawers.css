@@ -1009,6 +1009,11 @@
 }
 
 /* Global /releases Version Scope Filter Bar & Archive Quick Search (#release-scope-bar, CASE-NERV-733) */
+/* Keep the archive picker above the following pipeline panel. */
+.release-scope-bar:focus-within {
+  position: relative;
+  z-index: 2;
+}
 .release-scope-bar {
   display: flex;
   flex-direction: column;
