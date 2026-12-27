@@ -44,6 +44,9 @@ func pendingVerification(events []ledger.Event) *verificationSave {
 		if json.Unmarshal(events[i].Data, &u) != nil {
 			return nil
 		}
+		if u.Verification != nil {
+			continue
+		}
 		if !u.Resume {
 			return u.Pending
 		}
@@ -88,7 +91,7 @@ func (s *Service) savePendingVerification(ctx context.Context, c *caseflow.Case,
 	if save == nil || c.VerificationTarget == nil || c.Aborted || c.State == caseflow.Closed || hasUnresolvedBlockingDecision(c) {
 		return false, nil
 	}
-	if c.State == caseflow.Verified || unfinishedTodoReason(s.ListCaseSteps(c.ID, c.Zone, c.Zone)) != "" {
+	if c.Interrupted || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived || c.State == caseflow.Verified || remainingVerificationTodos(s.ListCaseSteps(c.ID, c.Zone, c.Zone)) != 0 {
 		return false, nil
 	}
 	target := c.VerificationTarget

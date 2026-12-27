@@ -144,7 +144,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	}
 
 	prompt := strings.TrimSpace(req.Question)
-	if det := strings.TrimSpace(c.Details); det != "" && !strings.Contains(prompt, det) {
+	// The recovery prompt already contains the current unfinished scope.
+	attempt, _ := ctx.Value(verificationAttemptKey{}).(*verificationAttempt)
+	if det := strings.TrimSpace(c.Details); (attempt == nil || attempt.Retry == 0) && det != "" && !strings.Contains(prompt, det) {
 		prompt += "\n\n케이스 상세 설명 및 요구사항:\n" + det
 	}
 	instForTurn, markInstDelivered := s.seatInstructionsForTurn(seat, sessID, false)
@@ -188,6 +190,25 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 			req.attempt = work.Resume
 		}
 		runID = nextID
+		if attempt != nil {
+			current, events, err := s.LoadCaseWithEvents(ctx, c.ID)
+			if err != nil {
+				return InvestigateResult{}, err
+			}
+			if attempt.Retry > 0 {
+				allowed, err := s.verificationResumeSeat(ctx, current, events, *attempt)
+				if err != nil {
+					return InvestigateResult{}, err
+				}
+				if allowed.SeatID != seat.SeatID || allowed.Delegate != seat.Delegate || allowed.Zone != seat.Zone || allowed.EndpointProfile != seat.EndpointProfile || current.AssignedSession != sessID {
+					return InvestigateResult{}, ErrInvalidReleaseState
+				}
+			}
+			attempt.RunID = runID
+			if err := s.recordVerificationAttempt(ctx, c, events, *attempt); err != nil {
+				return InvestigateResult{}, err
+			}
+		}
 		out, err = s.runInvestigationTurn(ctx, req, c, seat, sessID, runID, workCell, seatEP, del, message)
 		if err != nil {
 			return InvestigateResult{}, err

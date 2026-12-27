@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -183,6 +182,12 @@ func (scriptRunner) Run(ctx context.Context, s *Service, r *delivery.Release, m 
 }
 
 func (agentAutoRunner) Run(ctx context.Context, s *Service, r *delivery.Release, m *delivery.TestMilestone, opts ReleaseTestStartOptions) (MilestoneRunControl, error) {
+	if !opts.Force && !opts.Retry && m.VerificationCaseID != "" && (m.Status == delivery.MilestoneRunning || m.Status == delivery.MilestonePassed) {
+		if operatorCompleted(*m) || s.GetReleaseArchive(r.ReleaseID, r.Zone, r.Zone).Archived {
+			return nextMilestone, nil
+		}
+		return nextMilestone, s.recoverVerification(ctx, *r, *m)
+	}
 	_, _, err := s.RunReleaseAgentVerificationMilestone(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry)
 	return nextMilestone, err
 }
@@ -425,32 +430,8 @@ func (s *Service) RecoverReleaseTests(ctx context.Context) error {
 		if s.GetReleaseArchive(r.ReleaseID, zone.Secure, r.Zone).Archived {
 			continue
 		}
-		if r.State.CanDeploy() {
-			for _, m := range r.TestSchedule {
-				if operatorCompleted(m) || m.Mode != delivery.MilestoneModeAgentAuto || (m.Status != delivery.MilestoneRunning && m.Status != delivery.MilestonePassed) || m.VerificationCaseID == "" || r.StageBlockedByUpstream(m.StageID) {
-					continue
-				}
-				current, events, err := s.LoadCaseWithEvents(ctx, m.VerificationCaseID)
-				if err != nil {
-					failures = append(failures, err)
-					continue
-				}
-				save := pendingVerification(events)
-				if save == nil || current.State == caseflow.Verified || operatorHold(current, events) != "" {
-					continue
-				}
-				if m.Status == delivery.MilestonePassed {
-					if current.VerificationTarget == nil || current.VerificationTarget.CandidateSHA != r.Deployment.CandidateSHA {
-						continue
-					}
-					_, err = s.savePendingVerification(ctx, current, save)
-				} else {
-					_, _, err = s.RunReleaseAgentVerificationMilestone(ctx, id, m.MilestoneID, false)
-				}
-				if err != nil {
-					failures = append(failures, err)
-				}
-			}
+		if err := s.recoverVerificationSchedule(ctx, r); err != nil {
+			failures = append(failures, err)
 		}
 		if r.State.CanDeploy() && slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
 			if m.Trigger == delivery.TriggerDispatch {

@@ -14,8 +14,9 @@ import (
 var errOperatorHold = errors.New("운영자 보류 중입니다. 케이스에서 명시적으로 재개하세요")
 
 type retryUpdate struct {
-	Resume  bool              `json:"resume,omitempty"`
-	Pending *verificationSave `json:"pending,omitempty"`
+	Verification *verificationAttempt `json:"verification,omitempty"`
+	Resume       bool                 `json:"resume,omitempty"`
+	Pending      *verificationSave    `json:"pending,omitempty"`
 }
 
 // Decisions are ordered by ledger sequence, not by map iteration or model output.

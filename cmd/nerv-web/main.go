@@ -421,6 +421,18 @@ func main() {
 		if err := srv.RecoverReleaseTests(schedCtx); err != nil && schedCtx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "release test recovery:", err)
 		}
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-schedCtx.Done():
+				return
+			case <-ticker.C:
+				if err := svc.RecoverAgentVerifications(schedCtx); err != nil && schedCtx.Err() == nil {
+					fmt.Fprintln(os.Stderr, "verification recovery:", err)
+				}
+			}
+		}
 	}()
 	go func() {
 		<-schedCtx.Done()
