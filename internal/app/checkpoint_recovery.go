@@ -19,6 +19,20 @@ type checkpointMergeVerifier interface {
 	VerifyCheckpointMerge(ctx context.Context, repo, base, head, pr, merge, tip string) error
 }
 
+// Explicit completion already moved the case. Only reconcile old integration
+// evidence; never reopen the case or record another verification transition.
+func completedWithoutChanges(c *caseflow.Case) bool {
+	if c.State != caseflow.Verified {
+		return false
+	}
+	for _, d := range c.Decisions {
+		if d.Kind == caseflow.KindAgentClarify && d.Resolved && d.SelectedOption == "complete_without_changes" {
+			return true
+		}
+	}
+	return false
+}
+
 func checkpointBlock(cp caseCheckpoint) string {
 	return fmt.Sprintf("미통합 작업 체크포인트(%s, %s, %s)가 남아 있어 verified 전이를 차단했습니다", cp.Step, cp.Seat, shortSHA(cp.Head))
 }
@@ -155,13 +169,14 @@ func (s *Service) reconcileCheckpoint(ctx context.Context, c *caseflow.Case, eve
 	}
 	cp := pending[len(pending)-1]
 	decision := ""
-	if !finishing {
+	alreadyVerified := completedWithoutChanges(c)
+	if !finishing && !alreadyVerified {
 		var retry bool
 		decision, retry = checkpointRetry(c, events, cp)
 		if !retry {
 			return nil, nil
 		}
-	} else if c.State != caseflow.CellRunning {
+	} else if finishing && c.State != caseflow.CellRunning {
 		return nil, nil
 	}
 	hold := func(reason string) (*AutonomousSolveResult, error) {
@@ -229,7 +244,9 @@ func (s *Service) reconcileCheckpoint(ctx context.Context, c *caseflow.Case, eve
 	if decision != "" {
 		add(ledger.DecisionResolved, decisionResolvedPayload{DecisionID: decision, Action: "custom_directive", CorrectionNote: reason, SourceZone: c.Zone})
 	}
-	batch = append(batch, hillMoveEvent(c, c.State, caseflow.Verified, spent, c.AssignedSeat, c.AssignedSession, reason))
+	if !alreadyVerified {
+		batch = append(batch, hillMoveEvent(c, c.State, caseflow.Verified, spent, c.AssignedSeat, c.AssignedSession, reason))
+	}
 	if err := s.appendCaseIfSeq(ctx, c.ID, seq, batch...); err != nil {
 		return nil, err
 	}
@@ -261,7 +278,7 @@ func (s *Service) recoverMergedCheckpoints(ctx context.Context) {
 			log.Printf("checkpoint recovery case=%s: %v", id, err)
 			continue
 		}
-		if len(c.PullRequests) == 0 || (c.State != caseflow.BlockedOnDecision && c.State != caseflow.Coordinating) || s.checkZoneAllowedByTier(c.Zone) != nil {
+		if len(c.PullRequests) == 0 || (c.State != caseflow.BlockedOnDecision && c.State != caseflow.Coordinating && !completedWithoutChanges(c)) || s.checkZoneAllowedByTier(c.Zone) != nil {
 			continue
 		}
 		attempt, cancel := context.WithTimeout(ctx, time.Minute)
