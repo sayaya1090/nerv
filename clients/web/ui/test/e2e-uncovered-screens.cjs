@@ -548,6 +548,16 @@ async function testCompanionsHubAndCost(browser) {
         },
       });
     }
+    // Suite B searches for "ord" and then composes "에이전트" in the runtime filter.
+    if (url.pathname === '/api/agents') {
+      return route.fulfill({json: {
+        zone: 'secure',
+        agents: [
+          {zone: 'secure', delegate: 'orders-api', model: '주문 에이전트', state: 'healthy'},
+          {zone: 'secure', delegate: 'payments-api', model: 'Payments', state: 'idle'},
+        ],
+      }});
+    }
     if (url.pathname === '/api/secure/hub') {
       return route.fulfill({
         json: {
@@ -562,7 +572,7 @@ async function testCompanionsHubAndCost(browser) {
               producer_seat: 'operator',
               source_case_id: 'CASE-862',
               sha256: 'sha2',
-              content: '# 아키텍처 명세 v2\n\n```mermaid\ngraph LR\n  A[Console] --> B[BFF]\n```\n',
+              content: '# 아키텍처 명세 v2\n\nOrders API 요청 흐름\n\n```mermaid\ngraph LR\n  A[Console] --> B[BFF]\n```\n',
             },
             {
               artifact_uri: 'specs/architecture',
@@ -627,17 +637,26 @@ async function testCompanionsHubAndCost(browser) {
   }
 
   // 2. /hub & /agents search input focus/selection/IME/empty-result/result-update regression (CASE-NERV-973)
-  async function verifySearchField(path, fieldId, matchQuery, koreanQuery, resultSelector) {
+  async function verifySearchField(path, fieldId, matchQuery, koreanQuery) {
     await page.evaluate(p => window.NervConsole?.go?.(p), path);
     const field = page.locator(`#${fieldId} input`);
     await field.waitFor({state: 'visible', timeout: 5000});
+    const hub = path === '/hub';
+    const result = hub
+      ? page.locator('#hub-home-results .hub-search-result-card[data-artifact-ref="specs/architecture@v2"]')
+      : page.locator('#agents-filter-count').filter({hasText: /1\s*\/\s*2/});
+    const empty = hub
+      ? page.locator('#hub-home-results .hub-wiki-empty-doc')
+      : page.locator('#agents-filter-count').filter({hasText: /0\s*\/\s*2/});
+    const unfiltered = hub
+      ? page.locator('#hub-home-results .hub-home-folder-card').first()
+      : page.locator('#agents-filter-count').filter({hasText: /2\s*\/\s*2/});
     // 2a. Slow typing (> debounce interval) keeps all characters, focus, and updates results
     await field.click();
     await field.pressSequentially(matchQuery, {delay: 350});
     assert.equal(await field.inputValue(), matchQuery, `${path} #${fieldId} must retain all slowly typed characters`);
     assert.equal(await page.evaluate(() => document.activeElement?.id), fieldId, `${path} #${fieldId} must retain focus across debounced rerenders`);
-    await page.waitForTimeout(350);
-    assert.ok(await page.locator(resultSelector).count() > 0, `${path} search results must update for "${matchQuery}"`);
+    await result.waitFor();
 
     // 2b. Cursor & selection range preservation across debounced update
     await field.evaluate(el => { el.setSelectionRange(0, 2); });
@@ -656,7 +675,8 @@ async function testCompanionsHubAndCost(browser) {
     // 2d. Empty result -> continue typing -> clear & restore results
     await field.fill('');
     await field.pressSequentially('zzz_nomatch_', {delay: 25});
-    await page.waitForTimeout(350);
+    await empty.waitFor();
+    await result.waitFor({state: 'detached'});
     await field.pressSequentially('973', {delay: 350});
     assert.equal(await field.inputValue(), 'zzz_nomatch_973', `${path} #${fieldId} must allow continuing to type on empty results`);
     assert.equal(await page.evaluate(() => document.activeElement?.id), fieldId);
@@ -669,7 +689,8 @@ async function testCompanionsHubAndCost(browser) {
       el.dispatchEvent(new Event('input', {bubbles: true, composed: true}));
       el.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, composed: true, data: text}));
     }, koreanQuery);
-    await page.waitForTimeout(350);
+    await result.waitFor();
+    await empty.waitFor({state: 'detached'});
     assert.equal(await field.inputValue(), koreanQuery, `${path} #${fieldId} must retain Korean IME input`);
     assert.equal(await page.evaluate(() => document.activeElement?.id), fieldId);
 
@@ -680,14 +701,17 @@ async function testCompanionsHubAndCost(browser) {
     await page.waitForTimeout(400);
     assert.notEqual(await page.evaluate(() => document.activeElement?.id), fieldId, `${path} #${fieldId} must not steal focus back after user moves elsewhere`);
     await field.fill('');
+    // Let the debounced reset reach the model before navigation unmounts this input.
+    await unfiltered.waitFor();
+    console.log('PASS search', path, page.viewportSize().width, await page.evaluate(() => document.documentElement.lang));
   }
 
   for (const vp of [{width: 360, height: 850}, {width: 1440, height: 850}]) {
     await page.setViewportSize(vp);
     for (const lang of ['ko', 'en']) {
       await page.evaluate(l => window.NervConsole?.setLang?.(l), lang);
-      await verifySearchField('/hub', 'hub-home-search', 'ord', '명세', '#hub-wiki-home .hub-search-result-card, #hub-wiki-home .hub-home-card');
-      await verifySearchField('/agents', 'agents-search-input', 'ord', '에이전트', '#nerv-view');
+      await verifySearchField('/hub', 'hub-home-search', 'ord', '명세');
+      await verifySearchField('/agents', 'agents-search-input', 'ord', '에이전트');
     }
   }
   await page.evaluate(() => window.NervConsole?.setLang?.('ko'));
@@ -701,6 +725,7 @@ async function testCompanionsHubAndCost(browser) {
   await page.locator('#hub-home-results .hub-wiki-empty-doc').waitFor({state: 'visible', timeout: 5000});
   assert.equal(await page.locator('#hub-wiki-root .hub-wiki-tree-empty').count(), 0, 'empty search notice must not duplicate in tree on home view');
   await page.locator('#hub-home-search input').fill('');
+  await page.locator('#hub-home-results .hub-home-folder-card').first().waitFor();
   await page.evaluate(() => window.NervConsole?.go?.('/hub/specs/architecture'));
   await page.locator('#nerv-view .hub-wiki-byline').waitFor({state: 'visible'});
   await page.locator('#nerv-view').getByText('아키텍처 명세 v2', {exact: false}).first().waitFor({state: 'visible'});
