@@ -22,6 +22,11 @@ async function check(browser, width) {
   assert.equal(new URL(page.url()).pathname, '/work/cases');
   await page.locator('.case-board').waitFor();
   assert.equal(await page.locator('.stage-pipeline, .squad-matrix').count(), 0);
+  // CASE-NERV-1009: compact hill chart renders above Kanban board with focusable pin links
+  await view.locator('.work-hill-card .work-hill-svg .hill-pin').first().waitFor();
+  const hillPinLink = view.locator('.work-hill-card .work-hill-pin-link').first();
+  await hillPinLink.focus();
+  assert.equal(await hillPinLink.evaluate(el => document.activeElement === el), true, 'hill pin link must be focusable');
   if (width === 1440) {
     // Same pathname: the guide must honor the create query before filling.
     await page.evaluate(() => window.__nervGuideRx.dispatch([
@@ -63,6 +68,18 @@ async function check(browser, width) {
     assert.equal(await view.locator('.work-table-head').evaluate(el => el.offsetWidth), 1);
   }
   assert.ok(await view.locator('.work-row .work-status-badge[data-tone]').count() > 0);
+  // CASE-NERV-1009: stacked status ratio bar & owner workload strip with keyboard filter toggle
+  await view.locator('.work-status-viz .work-ratio-bar .work-ratio-seg').first().waitFor();
+  const ownerChip = view.locator('.work-workload-viz .work-owner-chip').first();
+  await ownerChip.waitFor();
+  assert.ok(await view.locator('.work-workload-viz .workload-bar').count() > 0);
+  await ownerChip.focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(/seat_id=/);
+  await view.locator('.work-owner-chip[data-active="true"]').waitFor();
+  await view.locator('.work-owner-chip[data-active="true"]').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(u => u.pathname === '/work' && !u.searchParams.has('seat_id'));
   await toggle.tap();
   await archived.waitFor();
   assert.equal(new URL(page.url()).searchParams.get('include_archived'), '1');
@@ -129,6 +146,8 @@ async function check(browser, width) {
   await page.locator('.case-board').waitFor();
   await tap(3, '/work/runs');
   await view.locator('.work-card .work-facts').first().waitFor();
+  // CASE-NERV-1009: run outcomes summary bar renders cleanly alongside #965 metadata
+  await view.locator('.work-runs-summary .work-ratio-bar').waitFor();
   // CASE-NERV-965: verify no horizontal clipping inside run cards across 360/375/390/430/1440px and original case preservation
   const cardClipping = await view.evaluate(() => {
     const issues = [];
@@ -153,6 +172,8 @@ async function check(browser, width) {
   await view.locator('h2').waitFor();
   assert.match(new URL(page.url()).pathname, /^\/work\/runs\//);
   await tap(2, '/work/routines');
+  // CASE-NERV-1009: routine spark dots render cleanly on /work/routines
+  await view.locator('.work-routine-viz .work-spark-dots .work-spark-dot').first().waitFor();
   await view.locator('.work-meta a[href*="orders-api"]').first().tap();
   await page.locator('#seat-hub-tabs').waitFor();
   for (const tab of ['activity', 'memory', 'cost', 'work', 'activity', 'work']) {
