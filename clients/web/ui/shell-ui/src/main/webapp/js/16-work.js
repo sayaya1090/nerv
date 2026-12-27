@@ -319,7 +319,31 @@
           r.routine_id ? "?routine_id=" + enc(r.routine_id) : "";
         link(card, title || key, "/work/" + type + "s/" + enc(key) + source, "work-title");
       }
-      add(card, "small", [key, r.schedule, r.started_at || r.finished_at || r.created_at, r.delegate, r.model, r.duration_ms && formatRoutineDuration(r.duration_ms)].filter(Boolean).join(" · "));
+      const timestamp = r.started_at || r.finished_at || r.created_at;
+      const duration = r.duration_ms ? formatRoutineDuration(r.duration_ms) : "";
+      const identityParts = [
+        key && ["code", key, "work-fact-item work-fact-id"],
+        r.schedule && ["span", r.schedule, "work-fact-item work-fact-schedule"],
+        timestamp && ["span", timestamp, "work-fact-item work-fact-time"]
+      ].filter(Boolean);
+      const runtimeParts = [
+        r.delegate && ["span", r.delegate, "work-fact-item work-fact-delegate"],
+        r.model && ["code", r.model, "work-fact-item work-fact-model"],
+        duration && ["span", duration, "work-fact-item work-fact-duration"]
+      ].filter(Boolean);
+      if (identityParts.length || runtimeParts.length) {
+        const facts = add(card, "div", "", "work-facts");
+        if (identityParts.length) {
+          const idGroup = add(facts, "div", "", "work-fact-group");
+          idGroup.dataset.factGroup = "identity";
+          for (const [tag, val, cls] of identityParts) add(idGroup, tag, val, cls);
+        }
+        if (runtimeParts.length) {
+          const rtGroup = add(facts, "div", "", "work-fact-group");
+          rtGroup.dataset.factGroup = "runtime";
+          for (const [tag, val, cls] of runtimeParts) add(rtGroup, tag, val, cls);
+        }
+      }
       if (id) {
         for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {
           if (value) add(card, "p", value);

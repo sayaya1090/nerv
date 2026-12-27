@@ -96,6 +96,27 @@ async function check(browser, width) {
   await tap(1, '/work/cases');
   await page.locator('.case-board').waitFor();
   await tap(3, '/work/runs');
+  await view.locator('.work-card .work-facts').first().waitFor();
+  // CASE-NERV-965: verify no horizontal clipping inside run cards across 360/375/390/430/1440px and original case preservation
+  const cardClipping = await view.evaluate(() => {
+    const issues = [];
+    for (const card of document.querySelectorAll('.work-card')) {
+      if (card.scrollWidth > card.clientWidth + 1) {
+        issues.push({cls: card.className, scrollW: card.scrollWidth, clientW: card.clientWidth});
+      }
+      for (const el of card.querySelectorAll('.work-facts, .work-fact-group, .work-fact-item')) {
+        const cs = getComputedStyle(el);
+        if (el.scrollWidth > el.clientWidth + 1) {
+          issues.push({cls: el.className, text: el.textContent, scrollW: el.scrollWidth, clientW: el.clientWidth});
+        }
+        if (cs.textTransform !== 'none') {
+          issues.push({cls: el.className, textTransform: cs.textTransform});
+        }
+      }
+    }
+    return issues;
+  });
+  assert.deepEqual(cardClipping, [], 'work run card metadata must not clip horizontally: ' + JSON.stringify(cardClipping));
   await view.locator('.work-title').first().tap();
   await view.locator('h2').waitFor();
   assert.match(new URL(page.url()).pathname, /^\/work\/runs\//);

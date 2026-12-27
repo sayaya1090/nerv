@@ -106,3 +106,17 @@ test("operator guide uses live work routes and stage form controls", () => {
   }
   assert.doesNotMatch(guide, /#seat-(?:routines-panel|add-routine-link|open-scheduler-link)\b/);
 });
+
+test("CASE-NERV-965: work run cards group identity/time and runtime/model/duration semantically without clipping or case-transform", () => {
+  const read = file => fs.readFileSync(path.resolve(__dirname, file), "utf8");
+  const workJs = read("../shell-ui/src/main/webapp/js/16-work.js");
+  const workCss = read("../shell-ui/src/main/webapp/css/23-work.css");
+  assert.doesNotMatch(workJs, /add\(card,\s*"small",\s*\[key,/);
+  assert.match(workJs, /"work-facts"/);
+  assert.match(workJs, /dataset\.factGroup\s*=\s*"identity"/);
+  assert.match(workJs, /dataset\.factGroup\s*=\s*"runtime"/);
+  assert.match(workJs, /work-fact-id/);
+  assert.match(workJs, /work-fact-model/);
+  assert.match(workJs, /work-fact-duration/);
+  assert.match(workCss, /\.work-fact-item\s*\{[\s\S]*white-space:\s*normal;[\s\S]*overflow:\s*visible;[\s\S]*overflow-wrap:\s*anywhere;[\s\S]*text-transform:\s*none;/);
+});
