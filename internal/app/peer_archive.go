@@ -116,16 +116,7 @@ func (s *Service) syncPeerArchivesLocked(ctx context.Context, parentID string) e
 		if p.Node != "" || p.ChildCase == "" || p.ChildCase == parentID || p.ChildCase != "CASE-"+p.ID || !strings.HasPrefix(p.ID, "peer-") {
 			continue
 		}
-		retry := false
-		if p.Failed || p.Status == "uncertain" {
-			base, _, _ := strings.Cut(p.ID, "-r")
-			for _, later := range jobs[i+1:] {
-				if later.Node == "" && later.From == p.From && later.FromSession == p.FromSession && later.Step == p.Step && later.ChildCase == "CASE-"+later.ID && strings.HasPrefix(later.ID, base+"-r") {
-					retry = true
-					break
-				}
-			}
-		}
+		retry := peerSuperseded(p, jobs[i+1:])
 		meta := s.GetCaseArchive(p.ChildCase, parent.Zone, parent.Zone)
 		inherited := meta.ArchivedByParent == parentID
 		if meta.Archived && !inherited {
@@ -192,6 +183,19 @@ func (s *Service) syncPeerArchivesLocked(ctx context.Context, parentID string) e
 	return errors.Join(errs...)
 }
 
+func peerSuperseded(p PeerWork, remaining []PeerWork) bool {
+	if !p.Failed && p.Status != "uncertain" {
+		return false
+	}
+	base, _, _ := strings.Cut(p.ID, "-r")
+	for _, later := range remaining {
+		if later.Node == "" && later.From == p.From && later.FromSession == p.FromSession && later.Step == p.Step && later.ChildCase == "CASE-"+later.ID && strings.HasPrefix(later.ID, base+"-r") {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) peerArchiveHold(p PeerWork, child *caseflow.Case, stop, terminal bool) string {
 	for _, run := range s.ListActiveRuns(zone.Secure) {
 		if run.CaseID != child.ID {
@@ -215,6 +219,10 @@ func (s *Service) peerArchiveHold(p PeerWork, child *caseflow.Case, stop, termin
 		}
 		return "active run"
 	}
+	return peerDeliveryHold(p, child, terminal)
+}
+
+func peerDeliveryHold(p PeerWork, child *caseflow.Case, terminal bool) string {
 	for _, d := range child.Decisions {
 		if !d.Resolved {
 			return "pending decision"
