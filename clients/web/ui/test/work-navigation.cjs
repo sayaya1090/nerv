@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
 const {open} = require('./demo-page.cjs');
+const {fillAndCheck} = require('./form-interactions.cjs');
 
 async function check(browser, width) {
   const page = await open(browser, width);
@@ -121,7 +122,7 @@ async function check(browser, width) {
   }
   const query = view.locator('input[type=search]');
   // CASE-NERV-968: 0-result filtered state shows active filters and keyboard reset restores results
-  await query.fill('no_matching_case_282');
+  await fillAndCheck(query, 'no_matching_case_282');
   await query.press('Enter');
   await page.waitForURL(/q=no_matching_case_282/);
   await view.locator('.work-active-filters .work-filter-pill[data-filter-key="q"]').waitFor();
@@ -133,7 +134,7 @@ async function check(browser, width) {
   await page.waitForURL(u => u.pathname === '/work' && !u.searchParams.has('q'));
   await view.locator('.work-result-summary:focus').waitFor();
   assert.equal(await view.locator('.work-active-filters').count(), 0);
-  await query.fill('rt_daily_perf_regression');
+  await fillAndCheck(query, 'rt_daily_perf_regression');
   await query.press('Enter');
   await page.waitForURL(/q=rt_daily_perf_regression/);
   await view.locator('.work-result-summary').waitFor();

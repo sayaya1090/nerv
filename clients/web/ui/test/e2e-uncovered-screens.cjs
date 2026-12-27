@@ -12,6 +12,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require('playwright');
+const {fillAndCheck, closeDialog, checkEarlyFocus} = require('./form-interactions.cjs');
 
 const consoleRoot = path.resolve(__dirname, '../build/console');
 const origin = 'http://127.0.0.1:19284';
@@ -348,22 +349,24 @@ async function verifySeatDraft(page, width, refresh) {
   };
   page.on('response', record);
   const enter = () => page.evaluate(() => window.NervConsole.go('/companions/operator/edit'));
-  const box = page.locator('#seat-hub-body[data-seat-hub-panel="config"] .seat-switch-box[open]');
-  const field = box.locator('.seat-switch-responsibility input, .seat-switch-responsibility textarea').first();
+  const editorSelector = '[data-seat-editor="operator"][open]';
+  const responsibility = '[data-seat-field="responsibility"]';
+  const box = page.locator(editorSelector);
+  const field = box.locator(responsibility).getByRole('textbox');
   async function editAndConfirm() {
     await page.waitForURL(url => url.pathname === '/companions/operator/edit');
     await box.waitFor();
     await assertNoHorizontalOverflow(page, 'SuiteB /companions/operator/edit ' + width);
     const original = await field.elementHandle();
     const editor = await box.elementHandle();
-    await field.fill('unsaved responsibility');
+    await fillAndCheck(field, 'unsaved responsibility');
     await page.locator('#seat-tab-memory').click();
     await page.waitForFunction(() => document.getElementById('confirm').open);
     return {original, editor};
   }
   async function openDraft() {
     if (!refresh) {
-      await enter();
+      await checkEarlyFocus(page, editorSelector + " " + responsibility, enter);
       return editAndConfirm();
     }
     // Edit the cached snapshot while the fresh request is blocked. Observe
@@ -400,18 +403,7 @@ async function verifySeatDraft(page, width, refresh) {
     await page.evaluate(() => window.NervConsole.go('/companions/operator?tab=cost'));
     assert.equal(new URL(page.url()).pathname, '/companions/operator/edit', 'second navigation bypassed confirmation');
   }
-  // Navigation can mount the next panel before the Material dialog finishes
-  // closing. Do not reuse it until its focus restoration has completed.
-  async function closeConfirmation(action) {
-    await page.evaluate(() => {
-      window.confirmClosed = false;
-      document.getElementById('confirm').addEventListener('closed', () => {
-        window.confirmClosed = true;
-      }, {once: true});
-    });
-    await action();
-    await page.waitForFunction(() => window.confirmClosed);
-  }
+  const closeConfirmation = action => closeDialog(page.locator('#confirm'), action);
   await closeConfirmation(() => page.keyboard.press('Escape'));
   await check('Escape');
   if (refresh) {
