@@ -13,7 +13,7 @@ test("issue-bulk 3-mode panel and assign dropdown enforce full width without 420
   assert.match(css, /\.issue-bulk-quick\s*\{[\s\S]*?min-width:\s*0;[\s\S]*?max-width:\s*100%;/);
   assert.match(css, /\.issue-bulk-assign\s*\{[\s\S]*?min-width:\s*0;[\s\S]*?max-width:\s*100%;/);
   assert.match(css, /\.issue-bulk-assign md-outlined-select\s*\{[\s\S]*?width:\s*100%;[\s\S]*?max-width:\s*100%;[\s\S]*?min-width:\s*0;/);
-  assert.match(css, /\.issue-bulk-mode-chip\.is-active\s*\{[\s\S]*?var\(--md-sys-color-primary\)[\s\S]*?var\(--md-sys-color-on-primary\)/);
+  assert.match(css, /md-filter-chip\.issue-bulk-mode-chip\s*\{[^}]*--md-filter-chip-selected-container-color:\s*var\(--md-sys-color-primary\)[^}]*--md-filter-chip-selected-label-text-color:\s*var\(--md-sys-color-on-primary\)/);
   assert.match(css, /\.issue-bulk-panel\[hidden\]\s*\{[\s\S]*?display:\s*none !important;/);
   assert.match(css, /@media \(max-width: 820px\)\s*\{[\s\S]*?\.issue-bulk-assign md-outlined-select\s*\{[\s\S]*?width:\s*100%;[\s\S]*?max-width:\s*100%;[\s\S]*?min-width:\s*0;/);
   assert.match(css, /md-select-option \[slot="headline"\]\s*\{[\s\S]*?overflow:\s*hidden;[\s\S]*?text-overflow:\s*ellipsis;/);

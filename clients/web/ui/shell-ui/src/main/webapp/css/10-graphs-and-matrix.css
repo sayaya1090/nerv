@@ -557,7 +557,7 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
   gap: 8px;
   align-items: center;
 }
-.ms-label-chip {
+span.ms-label-chip {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
@@ -568,31 +568,23 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
   background: color-mix(in srgb, var(--md-sys-color-outline-variant) 45%, transparent);
   color: var(--md-sys-color-on-surface-variant);
 }
-button.ms-label-chip {
-  cursor: pointer;
-}
-button.ms-label-chip.is-inactive {
-  opacity: 0.45;
-  border-style: dashed;
-  border-color: var(--md-sys-color-outline);
-}
-.ms-label-chip.tone-error {
+span.ms-label-chip.tone-error {
   background: color-mix(in srgb, var(--md-sys-color-error) 16%, transparent);
   color: var(--md-sys-color-error);
 }
-.ms-label-chip.tone-blue {
+span.ms-label-chip.tone-blue {
   background: color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent);
   color: var(--md-sys-color-primary);
 }
-.ms-label-chip.tone-amber {
+span.ms-label-chip.tone-amber {
   background: color-mix(in srgb, var(--nerv-orange, #d97706) 18%, transparent);
   color: var(--nerv-orange, #b45309);
 }
-.ms-label-chip.tone-purple {
+span.ms-label-chip.tone-purple {
   background: color-mix(in srgb, #7c3aed 16%, transparent);
   color: #7c3aed;
 }
-.ms-label-chip.tone-teal {
+span.ms-label-chip.tone-teal {
   background: color-mix(in srgb, #0d9488 16%, transparent);
   color: #0d9488;
 }
