@@ -284,3 +284,131 @@ test('CASE-NERV-765: refreshInboxDrawer and mountInboxDrawerSurface execute with
   await fallbackSandbox.__run();
   assert.ok(fallbackBody.children.length > 0, 'fallback drawer renderer must render items without throwing');
 });
+
+test('CASE-NERV-970: mobile inbox drawer traps Tab/Shift+Tab, inerts background, restores focus on close, and desktop allows non-modal keyboard entry', () => {
+  const vm = require('node:vm');
+  const drawerJs = read('shell-ui/src/main/webapp/js/07-inbox-drawer.js');
+  const storesJs = read('shell-ui/src/main/webapp/js/01-domain-stores.js');
+  const indexHtml = read('shell-ui/src/main/webapp/index.html');
+  const ko = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('shell-ui/src/main/i18n/language.en.json'));
+
+  assert.match(indexHtml, /id="inbox-drawer-title"[^>]*tabindex="-1"/, 'drawer title must be programmatically focusable');
+  assert.match(indexHtml, /id="inbox-drawer"[^>]*aria-labelledby="inbox-drawer-title"/, 'drawer must reference #inbox-drawer-title');
+  assert.ok(ko['shell.inboxDrawer.title'] && en['shell.inboxDrawer.title']);
+  assert.ok(ko['shell.inboxDrawer.close'] && en['shell.inboxDrawer.close']);
+
+  const makeNode = (id, opts = {}) => {
+    const attrs = {};
+    const classes = new Set();
+    return {
+      id,
+      hidden: Boolean(opts.hidden),
+      disabled: false,
+      isConnected: true,
+      inert: false,
+      attrs,
+      children: opts.children || [],
+      classList: {
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        toggle: (c, f) => (f ? classes.add(c) : classes.delete(c)),
+      },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return attrs[k] ?? null; },
+      removeAttribute(k) { delete attrs[k]; },
+      hasAttribute(k) { return k in attrs; },
+      getClientRects() { return this.hidden ? [] : [{width: 40, height: 40}]; },
+      focus() { doc.activeElement = this; focusLog.push(id); },
+      contains(target) { return target === this || this.children.includes(target); },
+      querySelectorAll() { return this.children.filter(c => c.id !== 'inbox-drawer-title'); },
+    };
+  };
+
+  const focusLog = [];
+  const toggleBtn = makeNode('inbox-drawer-toggle');
+  const titleEl = makeNode('inbox-drawer-title');
+  const openFullBtn = makeNode('inbox-drawer-open-full');
+  const closeBtn = makeNode('inbox-drawer-close');
+  const drawerEl = makeNode('inbox-drawer', {hidden: true, children: [titleEl, openFullBtn, closeBtn]});
+  const scrimEl = makeNode('inbox-drawer-scrim', {hidden: true});
+  const railEl = makeNode('rail');
+  const mainEl = makeNode('main');
+  const headingEl = makeNode('heading');
+  const workspaceEl = makeNode('workspace', {children: [railEl, mainEl, scrimEl, drawerEl]});
+  const bodyEl = {classList: {toggle() {}, contains() { return false; }}};
+  const doc = {body: bodyEl, activeElement: toggleBtn};
+  const win = {innerWidth: 360};
+  const navPaths = [];
+  const byId = {
+    'inbox-drawer': drawerEl,
+    'inbox-drawer-toggle': toggleBtn,
+    'inbox-drawer-title': titleEl,
+    'inbox-drawer-open-full': openFullBtn,
+    'inbox-drawer-close': closeBtn,
+    'inbox-drawer-scrim': scrimEl,
+    workspace: workspaceEl,
+    heading: headingEl,
+  };
+
+  const start = drawerJs.indexOf('  const INBOX_DRAWER_FOCUSABLE_SELECTOR');
+  const midEnd = drawerJs.indexOf('  if (rx && contextSubject', start);
+  const openStart = drawerJs.indexOf('  function openInboxDrawer()', midEnd);
+  const openEnd = drawerJs.indexOf('  function toggleInboxDrawer()', openStart);
+  const snippet = storesJs + '\n' + drawerJs.slice(start, midEnd) + '\n' + drawerJs.slice(openStart, openEnd);
+  const sandbox = {
+    window: win,
+    document: doc,
+    $: id => byId[id] || null,
+    refreshInboxDrawer: () => {},
+    go: p => { navPaths.push(p); return Promise.resolve(); },
+    requestAnimationFrame: fn => fn(),
+  };
+  vm.runInNewContext(
+    `${snippet}\nthis.api = { openInboxDrawer, closeInboxDrawer, handleInboxDrawerKeydown, navigateInboxFullFromDrawer, isInboxDrawerModalMode };`,
+    sandbox
+  );
+
+  // 1) Mobile 360px modal: opens with role=dialog, aria-modal=true, background inert, focuses close button
+  sandbox.api.openInboxDrawer();
+  assert.equal(drawerEl.getAttribute('role'), 'dialog');
+  assert.equal(drawerEl.getAttribute('aria-modal'), 'true');
+  assert.equal(railEl.inert, true);
+  assert.equal(mainEl.inert, true);
+  assert.equal(doc.activeElement, closeBtn);
+
+  // Tab from last focusable wraps to first; Shift+Tab from first wraps to last
+  let prevented = false;
+  sandbox.api.handleInboxDrawerKeydown({key: 'Tab', shiftKey: false, preventDefault() { prevented = true; }});
+  assert.equal(prevented, true);
+  assert.equal(doc.activeElement, openFullBtn);
+
+  prevented = false;
+  sandbox.api.handleInboxDrawerKeydown({key: 'Tab', shiftKey: true, preventDefault() { prevented = true; }});
+  assert.equal(prevented, true);
+  assert.equal(doc.activeElement, closeBtn);
+
+  // Escape closes drawer, clears background inert, and restores focus to toggleBtn
+  sandbox.api.handleInboxDrawerKeydown({key: 'Escape', preventDefault() {}});
+  assert.equal(drawerEl.hidden, true);
+  assert.equal(railEl.inert, false);
+  assert.equal(mainEl.inert, false);
+  assert.equal(doc.activeElement, toggleBtn);
+
+  // Open full /inbox skips toggle restore and focuses destination #heading
+  sandbox.api.openInboxDrawer();
+  sandbox.api.navigateInboxFullFromDrawer();
+  assert.equal(drawerEl.hidden, true);
+  assert.deepEqual(navPaths, ['/inbox']);
+  // Promise.resolve microtask settles heading focus; verify non-modal desktop mode next
+  win.innerWidth = 1440;
+  doc.activeElement = toggleBtn;
+  sandbox.api.openInboxDrawer();
+  assert.equal(drawerEl.getAttribute('role'), 'complementary');
+  assert.equal(drawerEl.getAttribute('aria-modal'), null);
+  assert.equal(railEl.inert, false);
+  assert.equal(mainEl.inert, false);
+  assert.equal(doc.activeElement, titleEl, 'desktop non-modal drawer should move focus to drawer entry for immediate keyboard access');
+  sandbox.api.closeInboxDrawer();
+  assert.equal(doc.activeElement, toggleBtn);
+});

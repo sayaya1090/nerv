@@ -108,9 +108,9 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 .agent-dock.pos-right:not(.collapsed) .dock-resize-handle {
   position: absolute;
   top: 0;
-  left: -5px;
+  left: 0;
   bottom: 0;
-  width: 10px;
+  width: 12px;
   height: auto;
   cursor: ew-resize;
   background: transparent;
@@ -316,6 +316,14 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 .dock-drawer.resizing .dock-resize-handle span {
   width: 64px;
   background: var(--md-sys-color-primary);
+}
+.dock-resize-handle:focus-visible {
+  outline: none;
+}
+.dock-resize-handle:focus-visible span {
+  background: var(--md-sys-color-primary);
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
 }
 .dock-drawer-head {
   display: flex;

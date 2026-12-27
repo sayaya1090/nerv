@@ -5,6 +5,7 @@ const {createRequire} = require('node:module');
 const {join} = require('node:path');
 const {chromium} = createRequire(join(__dirname, '../test/package.json'))('playwright');
 const assert = require('node:assert/strict');
+const checkReleaseCheckboxes = require('./release-checkboxes.cjs');
 
 async function run() {
   const url = process.argv[2];
@@ -251,6 +252,10 @@ async function run() {
     await manager.locator('.issue-triage-cb[data-issue-id="ISS-58"]').click();
     await manager.locator('.issue-triage-cb[data-issue-id="ISS-59"]').click();
     await manager.locator('[data-bulk-mode="create"]').click();
+    await manager.locator('[data-bulk-mode="create"]').press('Space');
+    assert.equal(await manager.locator('.issue-bulk-mode-bar[role="group"]').getByRole('button', {pressed: true}).count(), 1);
+    assert.deepEqual(await manager.locator('.issue-bulk-mode-chip').evaluateAll(chips =>
+      chips.filter(chip => chip.selected).map(chip => chip.dataset.bulkMode)), ['create']);
     await manager.locator('details.issue-bulk-more > summary').click();
     await manager.locator('#bundle-case-id input').fill('CASE-BUNDLE-58');
     await manager.locator('#bundle-case-goal input').fill('유사 주문 타임아웃 및 풀 대기 이슈 통합 해결');
@@ -629,6 +634,7 @@ async function run() {
     await viewer.locator('#login').waitFor();
 
     assert.deepEqual(errors, []);
+    await checkReleaseCheckboxes(browser, url);
     console.log('PASS - demo manager inbox, declassify, new case, case report, gitops/canary/release notes, scheduler, cost, settings/doctor, zone switch, viewer isolation, mobile, logout');
   } finally {
     await browser.close();

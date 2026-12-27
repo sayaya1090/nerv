@@ -83,83 +83,71 @@ final class HubTreePanel {
         }
     }
 
+    void ensureSpaceHomeShell(HTMLElement canvas, java.util.function.Consumer<String> onSearchChange) {
+        if (canvas == null || "hub-wiki-home".equals(canvas.id) || canvas.querySelector("#hub-wiki-home") != null) return;
+        canvas.innerHTML = "";
+        HTMLElement homeRoot = add(canvas, "section", "");
+        homeRoot.id = "hub-wiki-home";
+        homeRoot.className = "hub-wiki-home";
+
+        HTMLElement head = add(homeRoot, "header", "");
+        head.className = "hub-home-head";
+        HTMLElement headText = add(head, "div", "");
+        add(headText, "h2", Labels.t("hub.wikiSpace", "산출물 위키")).className = "hub-home-title";
+        add(headText, "p", Labels.t("hub.wikiHomeSubtitle", "폴더별 계층 구조와 최신 정본 문서를 한눈에 탐색하고 본문 내용까지 통합 검색합니다.")).className = "panel-sub";
+
+        HTMLElement searchBar = add(homeRoot, "div", "");
+        searchBar.className = "hub-home-search-bar";
+        HTMLElement homeSearch = add(searchBar, "md-outlined-text-field", "");
+        homeSearch.id = "hub-home-search";
+        homeSearch.setAttribute("type", "search");
+        homeSearch.className = "hub-home-search";
+        String ph = Labels.t("hub.wikiHomeSearchPlaceholder", "제목, 경로, 케이스 ID, 마크다운 본문 검색...");
+        homeSearch.setAttribute("label", ph);
+        homeSearch.setAttribute("placeholder", ph);
+        homeSearch.setAttribute("aria-label", ph);
+        Icons.slot(homeSearch, "leading-icon", Icons.MAGNIFYING_GLASS);
+        if (!host.searchQuery.isEmpty()) setFieldValue(homeSearch, host.searchQuery);
+        SubscriptionBag.forCurrentPage().add(RxBindings.debouncedInput(homeSearch, 140).subscribe(onSearchChange::accept));
+
+        HTMLElement resultsHost = add(homeRoot, "div", "");
+        resultsHost.id = "hub-home-results";
+        resultsHost.className = "hub-home-results";
+    }
+
     void renderSpaceHome(
-            HTMLElement canvas,
+            HTMLElement homeRoot,
             List<JSONObject> allVisibleLatest,
             List<JSONObject> visibleRows,
             Map<String, Integer> maxVerByKey,
-            HTMLElement sidebarSearchInput,
-            java.util.function.Consumer<String> onSelectKey,
-            java.util.function.Consumer<String> onSearchChange) {
-
-        canvas.removeAttribute("data-artifact-ref");
-        canvas.removeAttribute("data-artifact-title");
+            java.util.function.Consumer<String> onSelectKey) {
         Host.setContextFocus("", "", "");
-
-        Element existingHome = canvas.querySelector("#hub-wiki-home");
-        HTMLElement homeRoot;
-        HTMLElement homeSearch;
-        HTMLElement homeCount;
-        HTMLElement resultsHost;
-
-        if (existingHome != null) {
-            homeRoot = (HTMLElement) existingHome;
-            homeSearch = (HTMLElement) homeRoot.querySelector("#hub-home-search");
-            homeCount = (HTMLElement) homeRoot.querySelector(".hub-home-count");
-            resultsHost = (HTMLElement) homeRoot.querySelector("#hub-home-results");
-            if (homeSearch != null && !host.searchQuery.equals(fieldValue(homeSearch))) {
-                setFieldValue(homeSearch, host.searchQuery);
-            }
-        } else {
-            canvas.innerHTML = "";
-            homeRoot = add(canvas, "section", "");
-            homeRoot.id = "hub-wiki-home";
-            homeRoot.className = "hub-wiki-home";
-
-            HTMLElement head = add(homeRoot, "header", "");
-            head.className = "hub-home-head";
-            HTMLElement headText = add(head, "div", "");
-            add(headText, "h2", Labels.t("hub.wikiSpace", "산출물 위키")).className = "hub-home-title";
-            add(headText, "p", Labels.t("hub.wikiHomeSubtitle", "폴더별 계층 구조와 최신 정본 문서를 한눈에 탐색하고 본문 내용까지 통합 검색합니다.")).className = "panel-sub";
-            homeCount = add(head, "span", "");
-            homeCount.className = "hub-home-count";
-
-            HTMLElement searchBar = add(homeRoot, "div", "");
-            searchBar.className = "hub-home-search-bar";
-            homeSearch = add(searchBar, "md-outlined-text-field", "");
-            homeSearch.id = "hub-home-search";
-            homeSearch.setAttribute("type", "search");
-            homeSearch.className = "hub-home-search";
-            String ph = Labels.t("hub.wikiHomeSearchPlaceholder", "제목, 경로, 케이스 ID, 마크다운 본문 검색...");
-            homeSearch.setAttribute("label", ph);
-            homeSearch.setAttribute("placeholder", ph);
-            homeSearch.setAttribute("aria-label", ph);
-            Icons.slot(homeSearch, "leading-icon", Icons.MAGNIFYING_GLASS);
-            if (!host.searchQuery.isEmpty()) setFieldValue(homeSearch, host.searchQuery);
-            SubscriptionBag.forCurrentPage().add(RxBindings.debouncedInput(homeSearch, 140).subscribe(onSearchChange::accept));
-
-            resultsHost = add(homeRoot, "div", "");
-            resultsHost.id = "hub-home-results";
-            resultsHost.className = "hub-home-results";
+        // panelAt returns the mounted home section itself. Only refresh its contents.
+        if (homeRoot == null) return;
+        HTMLElement homeSearch = (HTMLElement) homeRoot.querySelector("#hub-home-search");
+        HTMLElement resultsHost = (HTMLElement) homeRoot.querySelector("#hub-home-results");
+        if (homeSearch != null && !RxBindings.isFocused(homeSearch) && !host.searchQuery.equals(fieldValue(homeSearch))) {
+            setFieldValue(homeSearch, host.searchQuery);
         }
 
-        if (homeCount != null) {
-            homeCount.textContent = Labels.t("hub.wikiCountShown", "표시") + " " + visibleRows.size()
-                    + " / " + Labels.t("hub.wikiCountTotal", "전체") + " " + allVisibleLatest.size() + Labels.t("hub.s017", "건");
-        }
         if (resultsHost == null) return;
         resultsHost.innerHTML = "";
 
         if (visibleRows.isEmpty()) {
             HTMLElement emptyWrap = add(resultsHost, "div", "");
             emptyWrap.className = "hub-wiki-empty-doc";
+            emptyWrap.setAttribute("role", "status");
+            emptyWrap.setAttribute("aria-live", "polite");
             add(emptyWrap, "p", Labels.t("hub.s036", "필터 조건에 해당하는 산출물 없음"));
             return;
         }
 
-        // When user typed a search query, render flat full-text search results with matched body snippets.
+        // When user typed a search query, render flat full-text search results with matched body snippets first.
         if (!host.searchQuery.trim().isEmpty()) {
-            add(resultsHost, "h3", Labels.t("hub.wikiSearchResults", "검색 결과") + " (" + visibleRows.size() + ")").className = "hub-home-section-title";
+            HTMLElement resultHeading = add(resultsHost, "h3", Labels.t("hub.wikiSearchResults", "검색 결과") + " (" + visibleRows.size() + " / " + allVisibleLatest.size() + ")");
+            resultHeading.className = "hub-home-section-title";
+            resultHeading.setAttribute("role", "status");
+            resultHeading.setAttribute("aria-live", "polite");
             HTMLElement list = add(resultsHost, "div", "");
             list.className = "hub-search-results";
             for (JSONObject doc : visibleRows) {

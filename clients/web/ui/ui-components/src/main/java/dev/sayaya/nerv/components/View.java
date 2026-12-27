@@ -811,4 +811,80 @@ public class View {
         return n < 10 ? ("0" + n) : String.valueOf(n);
     }
 
+    /**
+     * Wraps a horizontal {@code <md-tabs>} bar with directional scroll buttons
+     * that appear only when tabs overflow horizontally on narrow viewports, while preserving touch scroll,
+     * keyboard navigation, and desktop equal-width layouts.
+     */
+    public static HTMLElement createScrollableTabShell(Element parent, HTMLElement tabs) {
+        HTMLElement shell = add(parent, "div", "");
+        shell.className = "tab-scroll-shell";
+        HTMLElement prev = add(shell, "button", "\u2039");
+        prev.setAttribute("type", "button");
+        prev.className = "tab-scroll-btn is-prev";
+        prev.setAttribute("aria-label", Labels.t("view.tabsScrollPrev", "이전 탭 보기"));
+        prev.title = Labels.t("view.tabsScrollPrev", "이전 탭 보기");
+        prev.setAttribute("hidden", "");
+        shell.appendChild(tabs);
+        HTMLElement next = add(shell, "button", "\u203a");
+        next.setAttribute("type", "button");
+        next.className = "tab-scroll-btn is-next";
+        next.setAttribute("aria-label", Labels.t("view.tabsScrollNext", "다음 탭 보기"));
+        next.title = Labels.t("view.tabsScrollNext", "다음 탭 보기");
+        next.setAttribute("hidden", "");
+        bindScrollableTabs(shell, tabs, prev, next);
+        return shell;
+    }
+
+    public static native void syncScrollableTabs(Element tabs) /*-{
+        if (tabs && typeof tabs.__nervSyncTabScroll === "function") {
+            tabs.__nervSyncTabScroll();
+        }
+    }-*/;
+
+    private static native void bindScrollableTabs(Element shell, Element tabs, Element prev, Element next) /*-{
+        // Material Web scrolls the slotted tabs inside its shadow root, not the host.
+        $wnd.requestAnimationFrame(function() {
+            if (!tabs.isConnected) return;
+            var strip = tabs.tabsScrollerElement || tabs;
+            function updateButtons() {
+                var remaining = strip.scrollWidth - strip.clientWidth - strip.scrollLeft;
+                prev.setAttribute("aria-disabled", String(strip.scrollLeft <= 1));
+                next.setAttribute("aria-disabled", String(remaining <= 1));
+            }
+            function sync() {
+                if (!tabs.isConnected) return;
+                // Compare against the entire row so the controls can disappear on resize.
+                var fits = strip.scrollWidth <= shell.clientWidth + 1;
+                prev.hidden = next.hidden = fits;
+                var active = tabs.focusedTab || tabs.activeTab;
+                if (!fits && active) {
+                    var bounds = strip.getBoundingClientRect();
+                    var box = active.getBoundingClientRect();
+                    if (box.left < bounds.left) strip.scrollLeft += box.left - bounds.left;
+                    else if (box.right > bounds.right) strip.scrollLeft += box.right - bounds.right;
+                }
+                updateButtons();
+            }
+            function step(button, direction) {
+                if (button.getAttribute("aria-disabled") === "true") return;
+                strip.scrollBy({
+                    left: direction * Math.round(strip.clientWidth * 0.65),
+                    behavior: $wnd.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
+                });
+            }
+            tabs.__nervSyncTabScroll = sync;
+            prev.addEventListener("click", function() { step(prev, -1); });
+            next.addEventListener("click", function() { step(next, 1); });
+            strip.addEventListener("scroll", updateButtons, {passive: true});
+            tabs.addEventListener("change", function() { $wnd.requestAnimationFrame(sync); });
+            if ($wnd.ResizeObserver) {
+                var observer = new $wnd.ResizeObserver(function() { $wnd.requestAnimationFrame(sync); });
+                observer.observe(shell);
+                for (var i = 0; i < tabs.children.length; i++) observer.observe(tabs.children[i]);
+            }
+            sync();
+        });
+    }-*/;
+
 }

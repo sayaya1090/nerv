@@ -5,6 +5,16 @@
   const $ = id => document.getElementById(id);
   const BASE = (window.__nervBase || document.documentElement.dataset.nervBase || "").replace(/\/+$/, "");
   window.__nervBase = BASE;
+  const INITIAL_DOCUMENT_TITLE = String(document.title || "");
+  function isDemoConsole() {
+    const demoWord = t("shell.title.demo", "데모");
+    return Boolean(
+      (demoWord && INITIAL_DOCUMENT_TITLE.includes(demoWord)) ||
+      /\bdemo\b/i.test(INITIAL_DOCUMENT_TITLE) ||
+      $("demo-banner") ||
+      document.querySelector('script[src*="demo-mock"]')
+    );
+  }
   function appPath() {
     if (typeof window.__nervPath === "function") return window.__nervPath();
     let p = location.pathname;
@@ -318,6 +328,7 @@
     window.__nerv_labels = Object.freeze({...labels});
     document.documentElement.lang = lang;
     applyStaticLabels();
+    if (!zone && typeof syncDocumentTitle === "function") syncDocumentTitle({signedOut: true});
     emitPrefsState();
   }
   async function setLang(next) {

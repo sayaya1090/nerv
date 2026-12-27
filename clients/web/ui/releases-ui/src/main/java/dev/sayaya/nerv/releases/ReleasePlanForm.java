@@ -645,11 +645,13 @@ final class ReleasePlanForm {
             HTMLElement amWrap = add(grid, "label", "");
             amWrap.className = "rel-auto-merge-row form-span-full";
             amWrap.setAttribute("style", "display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:4px;");
+            String autoMergeLabel = Labels.t("releases.plan.autoMergePRs", "포함 케이스의 열린 PR 자동 Merge (충돌 없는 PR 병합 후 candidate_sha 자동 갱신)");
             autoMergeCb = add(amWrap, "md-checkbox", "");
+            autoMergeCb.setAttribute("aria-label", autoMergeLabel);
             autoMergeCb.id = "new-rel-auto-merge";
             jsinterop.base.Js.asPropertyMap(autoMergeCb).set("checked", true);
             autoMergeCb.setAttribute("checked", "");
-            add(amWrap, "span", Labels.t("releases.plan.autoMergePRs", "포함 케이스의 열린 PR 자동 Merge (충돌 없는 PR 병합 후 candidate_sha 자동 갱신)"));
+            add(amWrap, "span", autoMergeLabel);
         } else {
             autoMergeCb = null;
         }

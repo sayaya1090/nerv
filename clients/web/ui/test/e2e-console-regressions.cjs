@@ -512,7 +512,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
       await checkScope(firstId);
       assert.equal(await page.locator('#release-scope-bar [data-release-scope]').count(), count + 1);
       await chip('all').click();
-      await page.locator('[data-release-scope="all"].is-active').waitFor();
+      await page.locator('md-filter-chip[data-release-scope="all"][selected]').waitFor();
       assert.equal(await page.locator('.trace-graph [data-node-id^="rel:"]').count(), count);
       assert.equal(await page.locator('.is-release-scope-match').count(), 0);
       await chip(lastId).click();
@@ -526,9 +526,9 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
       await loginTo(page);
       await checkScope(lastId);
       await page.goBack();
-      await page.locator('[data-release-scope="all"].is-active').waitFor();
+      await page.locator('md-filter-chip[data-release-scope="all"][selected]').waitFor();
       await loginTo(page);
-      await page.locator('[data-release-scope="all"].is-active').waitFor();
+      await page.locator('md-filter-chip[data-release-scope="all"][selected]').waitFor();
       await page.locator('#release-scope-archive-search input').fill('REL-archive');
       await page.locator('[data-archive-quick-id="REL-archive"]').click();
       await page.locator('#release-scope-archived-banner').waitFor();
@@ -907,7 +907,13 @@ async function testMobileResponsiveAndSwimboard(browser) {
     }));
     assert.equal(md3ChipTags.rangeTag, 'MD-FILTER-CHIP', `workload range toggle must be md-filter-chip at ${width}px`);
     assert.equal(md3ChipTags.mobileTag, 'MD-FILTER-CHIP', `workload mobile filter must be md-filter-chip at ${width}px`);
-    await page.locator('#companion-workloads-panel [data-workload-mobile-filter="running"]').click();
+    const statusChips = page.locator('#companion-workloads-panel [data-workload-mobile-filter]');
+    const selectedStatuses = () => statusChips.evaluateAll(chips =>
+      chips.filter(c => c.selected).map(c => c.dataset.workloadMobileFilter));
+    const running = page.locator('#companion-workloads-panel [data-workload-mobile-filter="running"]');
+    const all = page.locator('#companion-workloads-panel [data-workload-mobile-filter="all"]');
+    await running.click();
+    assert.deepEqual(await selectedStatuses(), ['running']);
     const filteredState = await page.evaluate(() => ({
       panelStatus: document.getElementById('companion-workloads-panel')?.getAttribute('data-mobile-status'),
       runningDisplay: getComputedStyle(document.querySelector('#companion-workloads-panel td[data-workload-col="running"]')).display,
@@ -918,7 +924,17 @@ async function testMobileResponsiveAndSwimboard(browser) {
     assert.notEqual(filteredState.runningDisplay, 'none');
     assert.equal(filteredState.queuedDisplay, 'none');
     assert.equal(filteredState.doneDisplay, 'none');
-    await page.locator('#companion-workloads-panel [data-workload-mobile-filter="all"]').click();
+    await all.click();
+    assert.deepEqual(await selectedStatuses(), ['all']);
+    await all.press('ArrowRight');
+    assert.ok(await running.evaluate(chip => chip.matches(':focus-within')));
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await selectedStatuses(), ['running']);
+    await page.keyboard.press('Space');
+    assert.deepEqual(await selectedStatuses(), ['running']);
+    assert.equal(await page.locator('.workload-mobile-filters[role="group"]').getByRole('button', {pressed: true}).count(), 1);
+    await all.press('Space');
+    assert.deepEqual(await selectedStatuses(), ['all']);
 
     // #790 regression guard: companion workload cards render 1-line todo progress (N/M · current step title)
     const todoStepText = await page.locator('#companion-workloads-panel .workload-kcard-todo-step').first().textContent();

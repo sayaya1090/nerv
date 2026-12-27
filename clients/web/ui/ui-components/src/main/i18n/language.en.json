@@ -23,6 +23,8 @@
   "cases.requestedBy": "Requested by",
   "flow.s001": "No graph nodes to show.",
   "flow.s002": "Phase ",
+  "view.tabsScrollPrev": "Scroll tabs left",
+  "view.tabsScrollNext": "Scroll tabs right",
   "view.s001": "No items in this phase",
   "view.s002": "Case progress pipeline by stage",
   "view.s003": "Select a case chip to open its detail view",

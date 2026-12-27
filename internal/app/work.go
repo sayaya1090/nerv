@@ -55,7 +55,7 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 			}
 		}
 		view.Items = append(view.Items, work.WorkItem{
-			Kind: work.Case, ID: c.ID, SeatID: c.AssignedSeat,
+			Kind: work.Case, ID: c.ID, SeatID: c.AssignedSeat, CreatedAt: c.CreatedAt,
 			Title: c.Goal, Status: string(c.State),
 			Archived: s.GetCaseArchive(c.ID, z, c.Zone).Archived,
 		})
@@ -141,7 +141,7 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 			}
 		}
 		definitions[binding{r.WorkspaceID, r.Zone, r.ID}] = len(view.Items)
-		view.Items = append(view.Items, work.WorkItem{Kind: work.Routine, ID: r.ID, Title: r.Title, SeatID: r.SeatID, Status: status})
+		view.Items = append(view.Items, work.WorkItem{Kind: work.Routine, ID: r.ID, Title: r.Title, SeatID: r.SeatID, Status: status, CreatedAt: r.CreatedAt})
 		view.Routines = append(view.Routines, r)
 	}
 	for _, ids := range derived {

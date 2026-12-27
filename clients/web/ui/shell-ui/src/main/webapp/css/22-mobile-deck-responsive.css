@@ -1283,6 +1283,17 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
 }
 }
 @layer responsive {
+@media (max-width: 959px) {
+  #seat-hub-tabs md-primary-tab,
+  #settings-category-tabs md-primary-tab {
+    flex: 1 0 0;
+    min-width: max-content;
+    padding-inline: 6px;
+  }
+  #settings-category-tabs [slot="icon"] {
+    display: none;
+  }
+}
 @media (max-width: 760px) {
   .team-role-row,
   .team-role-add-row {
@@ -1305,13 +1316,18 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   .case-detail-tabs::-webkit-scrollbar {
     display: none;
   }
-  #companion-subtabs md-primary-tab,
-  .companion-subtabs md-primary-tab,
-  .seat-hub-tabs md-primary-tab,
   .case-detail-tabs md-primary-tab {
     flex: 0 0 auto;
     --md-primary-tab-container-height: 40px;
     padding-inline: 10px;
+  }
+  #companion-subtabs md-primary-tab {
+    flex: 1 0 auto;
+    padding-inline: 4px;
+    --md-primary-tab-container-height: 44px;
+  }
+  #companion-subtabs [slot="icon"] {
+    display: none;
   }
   /* CASE-NERV-848: Mobile-friendly Companion Workload Card Stack (<= 720px) */
   #companion-workloads-panel .workload-panel-head {
@@ -1328,45 +1344,11 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
     gap: 6px;
     margin: 4px 0 12px;
   }
-  #companion-workloads-panel .workload-mobile-filter-btn {
-    appearance: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 36px;
-    padding: 6px 11px;
-    border-radius: var(--md-sys-shape-corner-full, 999px);
-    border: 1px solid var(--md-sys-color-outline-variant);
-    background: var(--md-sys-color-surface-container);
-    color: var(--md-sys-color-on-surface-variant);
-    font-family: var(--nerv-font-sans);
-    font-size: 0.8rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
-  }
-  #companion-workloads-panel .workload-mobile-filter-btn.is-active {
-    background: var(--md-sys-color-primary-container);
-    color: var(--md-sys-color-on-primary-container);
-    border-color: var(--md-sys-color-primary);
-  }
-  #companion-workloads-panel .workload-mobile-filter-count {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 20px;
-    height: 18px;
-    padding: 0 6px;
-    border-radius: 999px;
-    background: var(--md-sys-color-surface-container-highest);
-    color: var(--md-sys-color-on-surface-variant);
-    font-family: var(--nerv-font-mono);
-    font-size: 0.72rem;
-    font-variant-numeric: tabular-nums;
-  }
-  #companion-workloads-panel .workload-mobile-filter-btn.is-active .workload-mobile-filter-count {
-    background: var(--md-sys-color-primary);
-    color: var(--md-sys-color-on-primary);
+  #companion-workloads-panel md-filter-chip.workload-mobile-filter-btn {
+    --md-filter-chip-container-height: 36px;
+    --md-filter-chip-label-text-size: 0.8rem;
+    --md-filter-chip-selected-container-color: var(--md-sys-color-primary-container);
+    --md-filter-chip-selected-label-text-color: var(--md-sys-color-on-primary-container);
   }
   #companion-workloads-grid {
     overflow-x: visible;

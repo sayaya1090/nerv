@@ -158,11 +158,11 @@ public class Seats implements EntryPoint {
         }
         panel("team-hub-live-strip", panelRoot -> SeatHubTabs.renderLiveTeamStrip(panelRoot, payload),
                 scopeKey, payload.get("seats"), payload.get("active_runs"), payload.get("routines"), payload.get("seat_runtime_states"), dossiers);
-        if (canManageNode) {
-            panel("judge", () -> judgeModelsPanel.renderJudgePanel(payload), fields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
-        }
         if (canManageSeats) {
             panel("provision", () -> seatEditorForm.renderProvisionSeatPanel(payload), fields(payload, "workspace_id", "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
+        }
+        if (canManageNode) {
+            panel("judge", () -> judgeModelsPanel.renderJudgePanel(payload), fields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
         }
         String localNode=str(payload,"local_node");
         if (!localNode.isEmpty() || !values(payload,"remote_nodes").isEmpty()) {
