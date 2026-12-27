@@ -5,6 +5,7 @@ const {createRequire} = require('node:module');
 const {join} = require('node:path');
 const {chromium} = createRequire(join(__dirname, '../test/package.json'))('playwright');
 const assert = require('node:assert/strict');
+const checkReleaseCheckboxes = require('./release-checkboxes.cjs');
 
 async function run() {
   const url = process.argv[2];
@@ -629,6 +630,7 @@ async function run() {
     await viewer.locator('#login').waitFor();
 
     assert.deepEqual(errors, []);
+    await checkReleaseCheckboxes(browser, url);
     console.log('PASS - demo manager inbox, declassify, new case, case report, gitops/canary/release notes, scheduler, cost, settings/doctor, zone switch, viewer isolation, mobile, logout');
   } finally {
     await browser.close();

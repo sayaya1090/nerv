@@ -34,6 +34,9 @@ import static dev.sayaya.nerv.components.View.*;
 
 
 final class MilestoneDetailModal {
+    // A card and its open dialog can render the same checklist simultaneously.
+    private static int nextChecklistId;
+
     final Releases host;
 
     MilestoneDetailModal(Releases host) {
@@ -539,6 +542,7 @@ final class MilestoneDetailModal {
     }
 
     void renderMilestoneChecklist(HTMLElement card, String relId, String msId, List<JSONObject> initialItems, boolean editable) {
+        String idPrefix = "ms-check-" + (++nextChecklistId) + "-";
         HTMLElement box = add(card, "div", "");
         box.className = "ms-checklist";
         box.addEventListener("mousedown", evt -> evt.stopPropagation());
@@ -583,6 +587,9 @@ final class MilestoneDetailModal {
                     row.className = "ms-chk-item" + (isChecked ? " is-checked" : "");
                     HTMLElement cb = add(row, "md-checkbox", "");
                     cb.className = "ms-chk-box";
+                    cb.id = idPrefix + idx;
+                    String itemLabel = str(it, "label");
+                    cb.setAttribute("aria-label", itemLabel);
                     setMdChecked(cb, isChecked);
                     if (!editable) cb.setAttribute("disabled", "");
                     if (editable) {
@@ -592,17 +599,9 @@ final class MilestoneDetailModal {
                             saveAll.run();
                         });
                     }
-                    HTMLElement lbl = add(row, "span", str(it, "label"));
+                    HTMLElement lbl = add(row, "label", itemLabel);
+                    lbl.setAttribute("for", cb.id);
                     lbl.className = "ms-chk-label";
-                    if (editable) {
-                        lbl.addEventListener("click", evt -> {
-                            boolean nextChecked = !isMdChecked(cb);
-                            setMdChecked(cb, nextChecked);
-                            it.put("checked", com.google.gwt.json.client.JSONBoolean.getInstance(nextChecked));
-                            rebuild[0].run();
-                            saveAll.run();
-                        });
-                    }
                     String by = str(it, "checked_by").trim();
                     if (isChecked && !by.isEmpty()) {
                         add(row, "span", by).className = "ms-chk-by";
