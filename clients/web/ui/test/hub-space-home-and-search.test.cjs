@@ -36,3 +36,12 @@ test("console.css styles #hub-wiki-home, .hub-home-grid, .hub-search-result-card
   assert.match(css, /\.hub-search-snippet\b/);
   assert.match(css, /#hub-back-home-btn\b/);
 });
+
+test("CASE-NERV-973: /hub keeps #hub-home-search mounted across search result updates and avoids overwriting focused input", () => {
+  const hubJava = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java"), "utf8");
+  const treeJava = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/HubTreePanel.java"), "utf8");
+  assert.match(hubJava, /panelAt\(canvas,\s*"hub-doc",\s*\(\)\s*->\s*treePanel\.ensureSpaceHomeShell\([\s\S]*?\),\s*"home"\)/, "hub-doc home shell must use a stable 'home' key without treeSig/searchQuery");
+  assert.doesNotMatch(hubJava, /"home",\s*treeSig,\s*searchQuery/, "treeSig and searchQuery must not invalidate the home search input panel");
+  assert.match(treeJava, /!RxBindings\.isFocused\(homeSearch\)/, "must not overwrite focused #hub-home-search input");
+  assert.match(hubJava, /!RxBindings\.isFocused\(searchInput\)/, "must not overwrite focused sidebar #hub-wiki-search input");
+});

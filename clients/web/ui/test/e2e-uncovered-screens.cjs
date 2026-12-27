@@ -544,7 +544,27 @@ async function testCompanionsHubAndCost(browser) {
   await page.locator('#apply').click();
   await page.locator('#seat-hub-body[data-seat-hub-panel="memory"]').waitFor();
 
-  // 2. /hub document tree, ?v=1 version switch, Markdown/Mermaid, and CASE-862 backlink
+  // 2. /hub slow-typing search focus preservation (CASE-NERV-973), document tree, ?v=1 version switch, and CASE-862 backlink
+  await page.evaluate(() => window.NervConsole?.go?.('/hub'));
+  const hubHomeSearch = page.locator('#hub-home-search input');
+  await hubHomeSearch.waitFor({state: 'visible', timeout: 5000});
+  await hubHomeSearch.click();
+  await hubHomeSearch.pressSequentially('ord', {delay: 350});
+  assert.equal(await hubHomeSearch.inputValue(), 'ord', '/hub #hub-home-search must retain all slowly typed characters');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'hub-home-search', '/hub #hub-home-search must retain focus across debounced rerenders');
+  await hubHomeSearch.press('Backspace');
+  assert.equal(await hubHomeSearch.inputValue(), 'or');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'hub-home-search');
+
+  await page.evaluate(() => window.NervConsole?.go?.('/agents'));
+  const agentsSearch = page.locator('#agents-search-input input');
+  if (await agentsSearch.isVisible({timeout: 3000}).catch(() => false)) {
+    await agentsSearch.click();
+    await agentsSearch.pressSequentially('ord', {delay: 350});
+    assert.equal(await agentsSearch.inputValue(), 'ord', '/agents #agents-search-input must retain all slowly typed characters');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'agents-search-input', '/agents #agents-search-input must retain focus across debounced rerenders');
+  }
+
   await page.evaluate(() => window.NervConsole?.go?.('/hub/specs/architecture'));
   await page.locator('#nerv-view .hub-wiki-byline').waitFor({state: 'visible'});
   await page.locator('#nerv-view').getByText('아키텍처 명세 v2', {exact: false}).first().waitFor({state: 'visible'});
