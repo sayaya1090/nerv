@@ -34,11 +34,13 @@ async function check(page, width, lang, many) {
   assert.equal(await all.getAttribute('label'), (lang === 'ko' ? '전체 활성' : 'All active') + ' (' + count + ')');
   const boxes = await chips.evaluateAll(list => list.map(c => {
     const {left, top, right, bottom, width, height} = c.getBoundingClientRect();
-    return {left, top, right, bottom, width, height, visual: c.shadowRoot.querySelector('button').offsetHeight};
+    const button = c.shadowRoot.querySelector('button').getBoundingClientRect();
+    return {left, top, right, bottom, width, height, visual: button.height, inset: button.top - top};
   }));
   for (const [i, a] of boxes.entries()) {
     assert.ok(a.width >= 48 && a.height >= 48 && a.left >= 0 && a.right <= width, JSON.stringify(a));
     assert.equal(a.visual, 32);
+    assert.ok(Math.abs(a.inset - (a.height - a.visual) / 2) < 1, 'chip must be centered in its touch target');
     for (const b of boxes.slice(i + 1)) {
       assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
     }
