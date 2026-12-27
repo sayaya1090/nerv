@@ -123,9 +123,18 @@ public final class RxBindings {
         });
     }
 
-    /** Returns a debounced, deduplicated trimmed input stream from a text input element. */
+    /** Returns true when {@code el} (or a descendant inside it) currently holds document focus. */
+    public static boolean isFocused(HTMLElement el) {
+        if (el == null) return false;
+        elemental2.dom.Element active = elemental2.dom.DomGlobal.document.activeElement;
+        return active == el || (active != null && el.contains(active));
+    }
+
+    /** Returns a debounced, deduplicated trimmed input stream from a text input element (including IME compositionend). */
     public static Observable<String> debouncedInput(HTMLElement el, int ms) {
-        Observable<String> raw = Observable.fromEvent(el, "input")
+        Observable<String> raw = Observable.merge(
+                        Observable.fromEvent(el, "input"),
+                        Observable.fromEvent(el, "compositionend"))
                 .map(evt -> View.fieldValue(el).trim());
         return (ms > 0 ? raw.debounceTime(ms) : raw).distinctUntilChanged();
     }

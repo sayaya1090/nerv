@@ -107,6 +107,72 @@ test("operator guide uses live work routes and stage form controls", () => {
   assert.doesNotMatch(guide, /#seat-(?:routines-panel|add-routine-link|open-scheduler-link)\b/);
 });
 
+test("CASE-NERV-968: workActiveFilters & workResetPath surface hidden run filters, keep tab/companion scope, and distinguish empty states", () => {
+  const ko = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/i18n/language.ko.json"), "utf8"));
+  const en = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/i18n/language.en.json"), "utf8"));
+  for (const key of ["work.empty", "work.emptyFiltered", "work.activeFilters", "work.resetFilters", "work.filteredCount", "work.filterCase", "work.filterRoutine"]) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
+  const sandbox = {
+    request: async () => ({}),
+    URL,
+    URLSearchParams,
+    location: {origin: "https://console.example", search: ""},
+    t: (k, fb) => ko[k] || fb,
+    routineStatusMeta: s => ({label: s}),
+  };
+  const src = fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/webapp/js/16-work.js"), "utf8");
+  vm.runInNewContext(src, sandbox);
+
+  const runParams = new URLSearchParams("q=no_matching_case_282&case_id=CASE-11&routine_id=rt_daily&status=failed&range=7d&cursor=abc&page=2&ws=nerv");
+  const active = sandbox.workActiveFilters(runParams, {owner: "", tab: "runs"});
+  assert.deepEqual(Array.from(active, f => f.key), ["q", "status", "range", "case_id", "routine_id"]);
+  assert.equal(sandbox.workResetPath("/work/runs", runParams), "/work/runs?ws=nerv");
+
+  // Companion scope (tab=work&view=runs) is preserved when resetting filters
+  const seatParams = new URLSearchParams("tab=work&view=runs&q=missing&status=failed&cursor=c1&ws=nerv");
+  assert.equal(sandbox.workResetPath("/companions/orders-api", seatParams), "/companions/orders-api?tab=work&view=runs&ws=nerv");
+
+  // Source guards for empty state distinction & keyboard-accessible result summary
+  assert.match(src, /data-empty-kind|dataset\.emptyKind\s*=\s*activeFilters\.length\s*\?\s*"filtered"\s*:\s*"initial"/);
+  assert.match(src, /work-result-summary/);
+  assert.match(src, /work-empty-reset/);
+  assert.match(src, /work-empty-cta/);
+});
+
+test("CASE-NERV-965: work run cards group identity/time and runtime/model/duration semantically without clipping or case-transform", () => {
+  const read = file => fs.readFileSync(path.resolve(__dirname, file), "utf8");
+  const workJs = read("../shell-ui/src/main/webapp/js/16-work.js");
+  const workCss = read("../shell-ui/src/main/webapp/css/23-work.css");
+  assert.doesNotMatch(workJs, /add\(card,\s*"small",\s*\[key,/);
+  assert.match(workJs, /"work-facts"/);
+  assert.match(workJs, /dataset\.factGroup\s*=\s*"identity"/);
+  assert.match(workJs, /dataset\.factGroup\s*=\s*"runtime"/);
+  assert.match(workJs, /work-fact-id/);
+  assert.match(workJs, /work-fact-model/);
+  assert.match(workJs, /work-fact-duration/);
+  assert.match(workCss, /\.work-fact-item\s*\{[\s\S]*white-space:\s*normal;[\s\S]*overflow:\s*visible;[\s\S]*overflow-wrap:\s*anywhere;[\s\S]*text-transform:\s*none;/);
+});
+
+test("CASE-NERV-963: case detail distinguishes global run history tab from scoped case run link and provides ko/en filter labels", () => {
+  const read = file => fs.readFileSync(path.resolve(__dirname, file), "utf8");
+  const workJs = read("../shell-ui/src/main/webapp/js/16-work.js");
+  const ko = JSON.parse(read("../shell-ui/src/main/i18n/language.ko.json"));
+  const en = JSON.parse(read("../shell-ui/src/main/i18n/language.en.json"));
+  for (const key of ["work.runs", "work.caseRuns", "work.routineRuns", "work.activeFilters", "work.filterCase", "work.filterRoutine", "work.clearFilter", "work.viewAllRuns", "work.emptyFiltered"]) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
+  assert.notEqual(ko["work.runs"], ko["work.caseRuns"]);
+  assert.notEqual(en["work.runs"], en["work.caseRuns"]);
+  assert.match(workJs, /text\("caseRuns"\)/);
+  assert.match(workJs, /work-case-context/);
+  assert.match(workJs, /work-active-filters/);
+  assert.match(workJs, /work-filter-clear/);
+  assert.match(workJs, /work-empty-reset/);
+});
+
 test("CASE-NERV-972: search keeps logical focus, detail focuses heading, back navigation restores item link & scroll (with list fallback), and live refresh never steals focus", () => {
   const ko = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/i18n/language.ko.json"), "utf8"));
   const en = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/i18n/language.en.json"), "utf8"));
@@ -156,8 +222,15 @@ test("CASE-NERV-972: search keeps logical focus, detail focuses heading, back na
   };
 
   // 1) Search submit keeps focus in search input
+  const frames = [];
+  sandbox.requestAnimationFrame = fn => frames.push(fn);
   sandbox.__setPending({kind: "search"});
-  assert.equal(sandbox.applyWorkFocusAfterRender(rootWithItem, {owner: "", tab: "", id: ""}, "/work?q=CASE-11", false), true);
+  sandbox.scheduleWorkFocus(rootWithItem, {}, "/work");
+  sandbox.__setPending({kind: "search"});
+  frames.shift()(); // The archive filter's frame must not consume the newer search.
+  assert.equal(focused, null);
+  sandbox.scheduleWorkFocus(rootWithItem, {}, "/work?q=CASE-11");
+  frames.shift()();
   assert.equal(focused, searchInput);
 
   // 2) Live refresh does NOT steal focus from user typing

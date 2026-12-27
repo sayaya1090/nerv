@@ -446,7 +446,14 @@ public class Hub implements EntryPoint {
                     ? byKey.get(selectedKey) : null;
             if (canvas != null) {
                 if (activeDoc == null) {
-                    panelAt(canvas, "hub-doc", () -> treePanel.renderSpaceHome(root(), rows, visibleRows, maxVerByKey, searchInput, key -> {
+                    HTMLElement homePanel = panelAt(canvas, "hub-doc", () -> treePanel.ensureSpaceHomeShell(root(), q -> {
+                        searchQuery = q;
+                        if (searchInput != null && !RxBindings.isFocused(searchInput) && !q.equals(fieldValue(searchInput))) {
+                            setFieldValue(searchInput, q);
+                        }
+                        if (refreshWikiRef != null) refreshWikiRef.run();
+                    }), "home");
+                    treePanel.renderSpaceHome(homePanel, rows, visibleRows, maxVerByKey, searchInput, key -> {
                         selectedKey = key;
                         showFullLineage = false;
                         Host.syncURL(hubDocUrlForKey(key, byKey, maxVerByKey), false);
@@ -455,11 +462,11 @@ public class Hub implements EntryPoint {
                         if (wikiEl != null) wikiEl.scrollIntoView();
                     }, q -> {
                         searchQuery = q;
-                        if (searchInput != null && !q.equals(fieldValue(searchInput))) {
+                        if (searchInput != null && !RxBindings.isFocused(searchInput) && !q.equals(fieldValue(searchInput))) {
                             setFieldValue(searchInput, q);
                         }
-                        refreshWiki[0].run();
-                    }), "home", treeSig, searchQuery, new ArrayList<>(activeFilters));
+                        if (refreshWikiRef != null) refreshWikiRef.run();
+                    });
                 } else {
                     String activeBaseZone = str(activeDoc, "artifact_uri") + "|" + str(activeDoc, "origin_zone");
                     String activeFullRef = str(activeDoc, "artifact_uri") + "@v" + str(activeDoc, "version");

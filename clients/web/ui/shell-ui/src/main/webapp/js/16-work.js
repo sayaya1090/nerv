@@ -148,6 +148,14 @@
       if (oldest !== undefined) workListReturnState.delete(oldest);
     }
   }
+  function scheduleWorkFocus(root, route, listUrl) {
+    const pending = workPendingFocus;
+    const schedule = typeof requestAnimationFrame === "function" ? requestAnimationFrame : fn => fn();
+    schedule(() => {
+      // A second submission can replace the request before this frame runs.
+      if (workPendingFocus === pending) applyWorkFocusAfterRender(root, route, listUrl, false);
+    });
+  }
   function applyWorkFocusAfterRender(root, {owner, tab, id}, listUrl, isLiveRefresh) {
     if (isLiveRefresh) return false;
     const activeEl = typeof document !== "undefined" ? document.activeElement : null;
@@ -256,10 +264,36 @@
         });
       } else if (!owner) $("cases-new-cta-btn")?.remove();
       if (!isLiveRefresh && workPendingFocus) {
-        const scheduleFocus = typeof requestAnimationFrame === "function" ? requestAnimationFrame : fn => fn();
-        scheduleFocus(() => applyWorkFocusAfterRender(parent, route, currentListUrl, isLiveRefresh));
+        scheduleWorkFocus(parent, route, currentListUrl);
       }
     };
+  }
+
+  const WORK_FILTER_KEYS = ["q", "type", "seat_id", "status", "range", "case_id", "routine_id"];
+  function workActiveFilters(params, {owner = "", tab = ""} = {}) {
+    const text = key => t("work." + key, key);
+    const active = [];
+    const q = (params.get("q") || "").trim();
+    if (q) active.push({key: "q", label: text("search"), value: q, display: q});
+    const type = params.get("type");
+    if (type && type !== "all") active.push({key: "type", label: text("type"), value: type, display: text(type + "s")});
+    const seatId = params.get("seat_id");
+    if (!owner && seatId && seatId !== "all") active.push({key: "seat_id", label: text("owner"), value: seatId, display: seatId});
+    const status = params.get("status");
+    if (status && status !== "all") active.push({key: "status", label: text("status"), value: status, display: workStatusLabel(status)});
+    const range = params.get("range");
+    if (tab === "runs" && range && range !== "all") active.push({key: "range", label: text("range"), value: range, display: range});
+    const caseId = params.get("case_id");
+    if (caseId && caseId !== "all") active.push({key: "case_id", label: text("filterCase"), value: caseId, display: caseId});
+    const routineId = params.get("routine_id");
+    if (routineId && routineId !== "all") active.push({key: "routine_id", label: text("filterRoutine"), value: routineId, display: routineId});
+    return active;
+  }
+  function workResetPath(curPath, params) {
+    const next = new URLSearchParams(params);
+    for (const key of [...WORK_FILTER_KEYS, "cursor", "page", "create"]) next.delete(key);
+    const qs = next.toString();
+    return curPath + (qs ? "?" + qs : "");
   }
 
   function renderWork(root, {owner, tab, id}, params, scoped, filtered, history, manage, canCreate, related) {
@@ -293,12 +327,16 @@
     if (tab === "cases" && id) {
       const c = scoped.find(row => row.id === id)?.data;
       if (c) {
-        const links = add(wrap, "div", "", "work-links");
+        const links = add(wrap, "div", "", "work-links work-case-context");
+        links.setAttribute("role", "region");
+        links.setAttribute("aria-label", id + " " + text("caseRuns"));
+        const scopeGroup = add(links, "span", "", "work-case-scope");
+        add(scopeGroup, "code", id, "work-case-id");
+        link(scopeGroup, text("caseRuns"), "/work/runs?case_id=" + enc(id), "work-case-runs-link");
         if (c.assigned_seat) link(links, c.assigned_seat, "/companions/" + enc(c.assigned_seat) + "?tab=work");
         if (c.source_routine_id) link(links, c.source_routine_id, "/work/routines/" + enc(c.source_routine_id));
         if (c.parent_case) link(links, c.parent_case, "/work/cases/" + enc(c.parent_case));
         for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
-        link(links, text("runs"), "/work/runs?case_id=" + enc(id));
       }
       return;
     }
@@ -355,20 +393,51 @@
         workPendingFocus = {kind: "search"};
         go(appPath() + "?" + next);
       };
-      if (!tab && !owner && ((manager && zone === "secure") || canCreate)) link(bar, text("newCase"), "/work/cases?create=1");
-      if (manage && (!tab || tab === "routines")) link(bar, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1");
+      const canCreateCase = !owner && ((manager && zone === "secure") || canCreate);
+      const canCreateRoutine = Boolean(manage);
+      const activeFilters = workActiveFilters(params, {owner, tab});
+      const resetUrl = workResetPath(appPath(), params);
+      if (!tab && canCreateCase) link(bar, text("newCase"), "/work/cases?create=1");
+      if (canCreateRoutine && (!tab || tab === "routines")) link(bar, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1");
       if (tab === "cases" && !owner) return;
+      if (activeFilters.length) {
+        const filterBar = add(wrap, "div", "", "work-active-filters");
+        filterBar.setAttribute("role", "region");
+        filterBar.setAttribute("aria-label", text("activeFilters"));
+        for (const f of activeFilters) {
+          const pill = add(filterBar, "span", "", "work-filter-pill");
+          pill.dataset.filterKey = f.key;
+          pill.dataset.filterValue = f.value;
+          add(pill, "span", f.label + ": ", "work-filter-pill-label");
+          add(pill, f.key === "case_id" || f.key === "routine_id" ? "code" : "strong", f.display, "work-filter-pill-value");
+          if (f.key === "case_id" || f.key === "routine_id") {
+            const next = new URLSearchParams(params);
+            next.delete(f.key);
+            next.delete("cursor");
+            const qs = next.toString();
+            const clearPath = appPath() + (qs ? "?" + qs : "");
+            const clearLink = link(pill, text("clearFilter"), clearPath, "work-filter-clear");
+            clearLink.setAttribute("aria-label", f.label + " " + f.value + " " + text("clearFilter"));
+          }
+        }
+        link(filterBar, text("resetFilters"), resetUrl, "work-filter-reset");
+      }
     }
+    const activeFilters = id ? [] : workActiveFilters(params, {owner, tab});
+    const resetUrl = id ? "" : workResetPath(appPath(), params);
     const list = add(wrap, "div", "", "work-list");
     list.setAttribute("tabindex", "-1");
     let visible = id ? scoped.filter(row => row.id === id && (tab !== "runs" ||
       ["case_id", "routine_id"].every(k => !params.get(k) || params.get(k) === row.data[k]))) : filtered;
+    const totalCount = visible.length;
     if (!id) {
       const summary = add(wrap, "p", "", "work-result-summary");
       summary.setAttribute("role", "status");
       summary.setAttribute("aria-live", "polite");
       summary.setAttribute("tabindex", "-1");
-      summary.textContent = text("resultCount").replace("{count}", String(visible.length));
+      summary.textContent = activeFilters.length
+        ? text("filteredCount") + " " + totalCount
+        : text("resultCount").replace("{count}", String(totalCount));
       wrap.insertBefore(summary, list);
     }
     if (!id && (!tab || (owner && tab === "cases"))) {
@@ -387,7 +456,22 @@
       add(nav, "span", text("total") + " " + total + (pages > 1 ? " · " + page + "/" + pages : ""));
       if (page < pages) pageLink("next", page + 1);
     }
-    if (!visible.length) add(list, "p", text("empty"));
+    if (!visible.length) {
+      const emptyBox = add(list, "div", "", "work-empty-state");
+      emptyBox.dataset.emptyKind = activeFilters.length ? "filtered" : "initial";
+      add(emptyBox, "p", activeFilters.length ? text("emptyFiltered") : text("empty"));
+      if (activeFilters.length) {
+        link(emptyBox, text("resetFilters"), resetUrl, "work-empty-reset");
+      } else if (!id) {
+        const actions = add(emptyBox, "div", "", "work-empty-actions");
+        if ((!tab || tab === "cases") && !owner && ((manager && zone === "secure") || canCreate)) {
+          link(actions, text("newCase"), "/work/cases?create=1", "work-empty-cta");
+        }
+        if ((!tab || tab === "routines") && manage) {
+          link(actions, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1", "work-empty-cta");
+        }
+      }
+    }
     for (const {type, id: key, title, seat, status, archived, data: r} of visible) {
       const card = add(list, "article", "", "work-card");
       const info = add(card, "div", "", "work-meta");
@@ -413,7 +497,31 @@
           go(targetPath);
         };
       }
-      add(card, "small", [key, r.schedule, r.started_at || r.finished_at || r.created_at, r.delegate, r.model, r.duration_ms && formatRoutineDuration(r.duration_ms)].filter(Boolean).join(" · "));
+      const timestamp = r.started_at || r.finished_at || r.created_at;
+      const duration = r.duration_ms ? formatRoutineDuration(r.duration_ms) : "";
+      const identityParts = [
+        key && ["code", key, "work-fact-item work-fact-id"],
+        r.schedule && ["span", r.schedule, "work-fact-item work-fact-schedule"],
+        timestamp && ["span", timestamp, "work-fact-item work-fact-time"]
+      ].filter(Boolean);
+      const runtimeParts = [
+        r.delegate && ["span", r.delegate, "work-fact-item work-fact-delegate"],
+        r.model && ["code", r.model, "work-fact-item work-fact-model"],
+        duration && ["span", duration, "work-fact-item work-fact-duration"]
+      ].filter(Boolean);
+      if (identityParts.length || runtimeParts.length) {
+        const facts = add(card, "div", "", "work-facts");
+        if (identityParts.length) {
+          const idGroup = add(facts, "div", "", "work-fact-group");
+          idGroup.dataset.factGroup = "identity";
+          for (const [tag, val, cls] of identityParts) add(idGroup, tag, val, cls);
+        }
+        if (runtimeParts.length) {
+          const rtGroup = add(facts, "div", "", "work-fact-group");
+          rtGroup.dataset.factGroup = "runtime";
+          for (const [tag, val, cls] of runtimeParts) add(rtGroup, tag, val, cls);
+        }
+      }
       if (id) {
         for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {
           if (value) add(card, "p", value);
@@ -440,7 +548,7 @@
       }
       if (type === "routine" && id) {
         for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
-        link(links, text("runs"), "/work/runs?routine_id=" + enc(key));
+        link(links, text("routineRuns"), "/work/runs?routine_id=" + enc(key));
         if (r.last_run_id) link(links, r.last_run_id, "/work/runs/" + enc(r.last_run_id));
         const uri = r.last_artifact_uri || r.artifact_uri;
         if (uri) link(links, uri, buildRoutineHubLink({uri, version: r.last_artifact_version}));

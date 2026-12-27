@@ -54,3 +54,17 @@ test("CASE-NERV-974: wiki home avoids duplicate title, count, and empty-search n
   assert.notEqual(ko["hub.wikiTreeTitle"], ko["hub.wikiSpace"]);
   assert.notEqual(en["hub.wikiTreeTitle"], en["hub.wikiSpace"]);
 });
+
+test("CASE-NERV-973: /hub keeps #hub-home-search mounted across search result updates and avoids overwriting focused input", () => {
+  const hubJava = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java"), "utf8");
+  const treeJava = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/HubTreePanel.java"), "utf8");
+  const e2e = fs.readFileSync(path.join(uiRoot, "test/e2e-uncovered-screens.cjs"), "utf8");
+  assert.match(hubJava, /panelAt\(canvas,\s*"hub-doc",\s*\(\)\s*->\s*treePanel\.ensureSpaceHomeShell\([\s\S]*?\),\s*"home"\)/, "hub-doc home shell must use a stable 'home' key without treeSig/searchQuery");
+  assert.doesNotMatch(hubJava, /"home",\s*treeSig,\s*searchQuery/, "treeSig and searchQuery must not invalidate the home search input panel");
+  assert.match(treeJava, /!RxBindings\.isFocused\(homeSearch\)/, "must not overwrite focused #hub-home-search input");
+  assert.match(hubJava, /!RxBindings\.isFocused\(searchInput\)/, "must not overwrite focused sidebar #hub-wiki-search input");
+  assert.match(e2e, /setSelectionRange\(0, 2\)/, "E2E must verify cursor/selection range preservation");
+  assert.match(e2e, /compositionend/, "E2E must verify Korean IME composition");
+  assert.match(e2e, /zzz_nomatch_/, "E2E must verify typing after empty search results");
+  assert.match(e2e, /must not steal focus back/, "E2E must verify focus moved elsewhere is not stolen back");
+});

@@ -83,6 +83,38 @@ final class HubTreePanel {
         }
     }
 
+    void ensureSpaceHomeShell(HTMLElement canvas, java.util.function.Consumer<String> onSearchChange) {
+        if (canvas == null || canvas.querySelector("#hub-wiki-home") != null) return;
+        canvas.innerHTML = "";
+        HTMLElement homeRoot = add(canvas, "section", "");
+        homeRoot.id = "hub-wiki-home";
+        homeRoot.className = "hub-wiki-home";
+
+        HTMLElement head = add(homeRoot, "header", "");
+        head.className = "hub-home-head";
+        HTMLElement headText = add(head, "div", "");
+        add(headText, "h2", Labels.t("hub.wikiSpace", "산출물 위키")).className = "hub-home-title";
+        add(headText, "p", Labels.t("hub.wikiHomeSubtitle", "폴더별 계층 구조와 최신 정본 문서를 한눈에 탐색하고 본문 내용까지 통합 검색합니다.")).className = "panel-sub";
+
+        HTMLElement searchBar = add(homeRoot, "div", "");
+        searchBar.className = "hub-home-search-bar";
+        HTMLElement homeSearch = add(searchBar, "md-outlined-text-field", "");
+        homeSearch.id = "hub-home-search";
+        homeSearch.setAttribute("type", "search");
+        homeSearch.className = "hub-home-search";
+        String ph = Labels.t("hub.wikiHomeSearchPlaceholder", "제목, 경로, 케이스 ID, 마크다운 본문 검색...");
+        homeSearch.setAttribute("label", ph);
+        homeSearch.setAttribute("placeholder", ph);
+        homeSearch.setAttribute("aria-label", ph);
+        Icons.slot(homeSearch, "leading-icon", Icons.MAGNIFYING_GLASS);
+        if (!host.searchQuery.isEmpty()) setFieldValue(homeSearch, host.searchQuery);
+        SubscriptionBag.forCurrentPage().add(RxBindings.debouncedInput(homeSearch, 140).subscribe(onSearchChange::accept));
+
+        HTMLElement resultsHost = add(homeRoot, "div", "");
+        resultsHost.id = "hub-home-results";
+        resultsHost.className = "hub-home-results";
+    }
+
     void renderSpaceHome(
             HTMLElement canvas,
             List<JSONObject> allVisibleLatest,
@@ -96,47 +128,13 @@ final class HubTreePanel {
         canvas.removeAttribute("data-artifact-title");
         Host.setContextFocus("", "", "");
 
-        Element existingHome = canvas.querySelector("#hub-wiki-home");
-        HTMLElement homeRoot;
-        HTMLElement homeSearch;
-        HTMLElement resultsHost;
-
-        if (existingHome != null) {
-            homeRoot = (HTMLElement) existingHome;
-            homeSearch = (HTMLElement) homeRoot.querySelector("#hub-home-search");
-            resultsHost = (HTMLElement) homeRoot.querySelector("#hub-home-results");
-            if (homeSearch != null && !host.searchQuery.equals(fieldValue(homeSearch))) {
-                setFieldValue(homeSearch, host.searchQuery);
-            }
-        } else {
-            canvas.innerHTML = "";
-            homeRoot = add(canvas, "section", "");
-            homeRoot.id = "hub-wiki-home";
-            homeRoot.className = "hub-wiki-home";
-
-            HTMLElement head = add(homeRoot, "header", "");
-            head.className = "hub-home-head";
-            HTMLElement headText = add(head, "div", "");
-            add(headText, "h2", Labels.t("hub.wikiSpace", "산출물 위키")).className = "hub-home-title";
-            add(headText, "p", Labels.t("hub.wikiHomeSubtitle", "폴더별 계층 구조와 최신 정본 문서를 한눈에 탐색하고 본문 내용까지 통합 검색합니다.")).className = "panel-sub";
-
-            HTMLElement searchBar = add(homeRoot, "div", "");
-            searchBar.className = "hub-home-search-bar";
-            homeSearch = add(searchBar, "md-outlined-text-field", "");
-            homeSearch.id = "hub-home-search";
-            homeSearch.setAttribute("type", "search");
-            homeSearch.className = "hub-home-search";
-            String ph = Labels.t("hub.wikiHomeSearchPlaceholder", "제목, 경로, 케이스 ID, 마크다운 본문 검색...");
-            homeSearch.setAttribute("label", ph);
-            homeSearch.setAttribute("placeholder", ph);
-            homeSearch.setAttribute("aria-label", ph);
-            Icons.slot(homeSearch, "leading-icon", Icons.MAGNIFYING_GLASS);
-            if (!host.searchQuery.isEmpty()) setFieldValue(homeSearch, host.searchQuery);
-            SubscriptionBag.forCurrentPage().add(RxBindings.debouncedInput(homeSearch, 140).subscribe(onSearchChange::accept));
-
-            resultsHost = add(homeRoot, "div", "");
-            resultsHost.id = "hub-home-results";
-            resultsHost.className = "hub-home-results";
+        ensureSpaceHomeShell(canvas, onSearchChange);
+        HTMLElement homeRoot = (HTMLElement) canvas.querySelector("#hub-wiki-home");
+        if (homeRoot == null) return;
+        HTMLElement homeSearch = (HTMLElement) homeRoot.querySelector("#hub-home-search");
+        HTMLElement resultsHost = (HTMLElement) homeRoot.querySelector("#hub-home-results");
+        if (homeSearch != null && !RxBindings.isFocused(homeSearch) && !host.searchQuery.equals(fieldValue(homeSearch))) {
+            setFieldValue(homeSearch, host.searchQuery);
         }
 
         if (resultsHost == null) return;
