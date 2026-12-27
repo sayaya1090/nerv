@@ -23,6 +23,8 @@
   "cases.requestedBy": "요청한 케이스",
   "flow.s001": "표시할 그래프 노드가 없습니다.",
   "flow.s002": "단계 ",
+  "view.tabsScrollPrev": "이전 탭 보기",
+  "view.tabsScrollNext": "다음 탭 보기",
   "view.s001": "해당 단계 항목 없음",
   "view.s002": "단계별 케이스 진행 파이프라인",
   "view.s003": "케이스 칩을 누르면 상세 화면으로 이동합니다",

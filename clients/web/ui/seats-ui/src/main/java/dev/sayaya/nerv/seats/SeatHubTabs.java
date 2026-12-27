@@ -130,25 +130,27 @@ final class SeatHubTabs {
     }
 
     static void renderHubTabBar(HTMLElement holder, String seatId, String activeTab) {
-        HTMLElement tabs = add(holder, "md-tabs", "");
+        HTMLElement tabs = (HTMLElement) DomGlobal.document.createElement("md-tabs");
         tabs.id = "seat-hub-tabs";
         tabs.className = "seat-hub-tabs";
         String[][] defs = new String[][]{
-                {"activity", Labels.t("seats.hub.tabActivity", "실시간 활동·세션")},
-                {"memory", Labels.t("seats.hub.tabMemory", "장기 기억 (RoleDossier)")},
-                {"work", Labels.t("seats.hub.tabWork", "업무")},
-                {"config", Labels.t("seats.hub.tabConfig", "설정·모델·원격 공개")},
-                {"cost", Labels.t("seats.hub.tabCost", "비용·성숙도")}
+                {"activity", Labels.t("seats.hub.tabActivity", "실시간 활동·세션"), Labels.t("seats.hub.tabActivityShort", "활동")},
+                {"memory", Labels.t("seats.hub.tabMemory", "장기 기억 (RoleDossier)"), Labels.t("seats.hub.tabMemoryShort", "기억")},
+                {"work", Labels.t("seats.hub.tabWork", "업무"), Labels.t("seats.hub.tabWorkShort", "업무")},
+                {"config", Labels.t("seats.hub.tabConfig", "설정·모델·원격 공개"), Labels.t("seats.hub.tabConfigShort", "설정")},
+                {"cost", Labels.t("seats.hub.tabCost", "비용·성숙도"), Labels.t("seats.hub.tabCostShort", "비용")}
         };
         for (int i = 0; i < defs.length; i++) {
             String key = defs[i][0];
+            String fullLabel = defs[i][1];
+            String shortLabel = defs[i][2];
             HTMLElement tab = add(tabs, "md-primary-tab", "");
-            add(tab, "span", defs[i][1]).className = "seat-tab-label";
+            add(tab, "span", shortLabel).className = "seat-tab-label";
             tab.id = "seat-tab-" + key;
             tab.setAttribute("data-seat-hub-tab", key);
             tab.setAttribute("aria-controls", "seat-hub-body");
-            tab.setAttribute("aria-label", defs[i][1]);
-            tab.title = defs[i][1];
+            tab.setAttribute("aria-label", fullLabel);
+            tab.title = fullLabel;
             if (key.equals(activeTab)) {
                 tab.setAttribute("active", "");
             }
@@ -162,12 +164,18 @@ final class SeatHubTabs {
             if (DomGlobal.document.body.classList.contains("has-dirty-form")) evt.preventDefault();
             Host.go("/companions/" + URL.encodePathSegment(seatId) + "?tab=" + picked);
         });
+        createScrollableTabShell(holder, tabs);
     }
 
-    static void selectTab(HTMLElement tabs, String key) {
-        Element selected = tabs.querySelector("#seat-tab-" + key);
-        if (selected == null || Js.asPropertyMap(tabs).get("activeTab") == selected) return;
-        Js.asPropertyMap(tabs).set("activeTab", selected);
+    static void selectTab(HTMLElement container, String key) {
+        Element tabBar = "MD-TABS".equalsIgnoreCase(container.tagName) ? container : container.querySelector("#seat-hub-tabs");
+        if (tabBar == null) return;
+        Element selected = tabBar.querySelector("#seat-tab-" + key);
+        if (selected == null) return;
+        if (Js.asPropertyMap(tabBar).get("activeTab") != selected) {
+            Js.asPropertyMap(tabBar).set("activeTab", selected);
+        }
+        syncScrollableTabs(tabBar);
     }
 
     static void renderActivityTab(HTMLElement holder, JSONObject payload, String seatId) {

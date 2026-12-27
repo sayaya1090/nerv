@@ -811,4 +811,75 @@ public class View {
         return n < 10 ? ("0" + n) : String.valueOf(n);
     }
 
+    /**
+     * Wraps a horizontal {@code <md-tabs>} bar with directional scroll cues (fade + prev/next buttons)
+     * that appear only when tabs overflow horizontally on narrow viewports, while preserving touch scroll,
+     * keyboard navigation, and desktop equal-width layouts.
+     */
+    public static HTMLElement createScrollableTabShell(Element parent, HTMLElement tabs) {
+        HTMLElement shell = add(parent, "div", "");
+        shell.className = "tab-scroll-shell";
+        HTMLElement prev = add(shell, "button", "\u2039");
+        prev.setAttribute("type", "button");
+        prev.className = "tab-scroll-btn is-prev";
+        prev.setAttribute("aria-label", Labels.t("view.tabsScrollPrev", "이전 탭 보기"));
+        prev.title = Labels.t("view.tabsScrollPrev", "이전 탭 보기");
+        prev.setAttribute("hidden", "");
+        shell.appendChild(tabs);
+        HTMLElement next = add(shell, "button", "\u203a");
+        next.setAttribute("type", "button");
+        next.className = "tab-scroll-btn is-next";
+        next.setAttribute("aria-label", Labels.t("view.tabsScrollNext", "다음 탭 보기"));
+        next.title = Labels.t("view.tabsScrollNext", "다음 탭 보기");
+        next.setAttribute("hidden", "");
+        bindScrollableTabs(shell, tabs, prev, next);
+        return shell;
+    }
+
+    public static native void syncScrollableTabs(Element tabs) /*-{
+        if (tabs && typeof tabs.__nervSyncTabScroll === "function") {
+            tabs.__nervSyncTabScroll(true);
+        }
+    }-*/;
+
+    private static native void bindScrollableTabs(Element shell, Element tabs, Element prev, Element next) /*-{
+        if (!shell || !tabs) return;
+        function sync(ensureActive) {
+            if (!tabs.isConnected) return;
+            var maxScroll = Math.max(0, tabs.scrollWidth - tabs.clientWidth);
+            if (ensureActive && maxScroll > 2) {
+                var active = tabs.activeTab || tabs.querySelector("md-primary-tab[active]");
+                if (active && typeof active.scrollIntoView === "function") {
+                    try { active.scrollIntoView({block: "nearest", inline: "nearest"}); } catch (e) {}
+                }
+            }
+            var left = tabs.scrollLeft > 2;
+            var right = maxScroll > 2 && tabs.scrollLeft < maxScroll - 2;
+            shell.setAttribute("data-scroll-left", left ? "true" : "false");
+            shell.setAttribute("data-scroll-right", right ? "true" : "false");
+            if (prev) prev.hidden = !left;
+            if (next) next.hidden = !right;
+        }
+        tabs.__nervSyncTabScroll = sync;
+        if (prev) prev.addEventListener("click", function() {
+            var step = Math.max(120, Math.round(tabs.clientWidth * 0.65));
+            tabs.scrollBy({left: -step, behavior: "smooth"});
+        });
+        if (next) next.addEventListener("click", function() {
+            var step = Math.max(120, Math.round(tabs.clientWidth * 0.65));
+            tabs.scrollBy({left: step, behavior: "smooth"});
+        });
+        tabs.addEventListener("scroll", function() { sync(false); }, {passive: true});
+        tabs.addEventListener("change", function() {
+            $wnd.requestAnimationFrame(function() { sync(true); });
+        });
+        if (typeof $wnd.ResizeObserver === "function") {
+            var ro = new $wnd.ResizeObserver(function() { sync(false); });
+            ro.observe(tabs);
+        } else {
+            $wnd.addEventListener("resize", function() { sync(false); });
+        }
+        $wnd.requestAnimationFrame(function() { sync(true); });
+    }-*/;
+
 }

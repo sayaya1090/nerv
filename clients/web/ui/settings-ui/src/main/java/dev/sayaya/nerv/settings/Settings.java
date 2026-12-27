@@ -139,10 +139,10 @@ public class Settings implements EntryPoint {
         nav.className = "settings-category-tabs";
         nav.setAttribute("aria-label", Labels.t("settings.tabsAria", "설정 카테고리"));
         String[][] tabs = new String[][]{
-                {"core", Labels.t("settings.tabCore", "노드 상태 · 핵심 정책")},
-                {"resources", Labels.t("settings.tabResources", "워크스페이스 · 운영 자원")},
-                {"cluster", Labels.t("settings.tabCluster", "클러스터 · 원격 협업")},
-                {"access", Labels.t("settings.tabAccess", "접근 제어 · 개인 환경")}
+                {"core", Labels.t("settings.tabCore", "노드 상태 · 핵심 정책"), Labels.t("settings.tabCoreShort", "핵심 정책")},
+                {"resources", Labels.t("settings.tabResources", "워크스페이스 · 운영 자원"), Labels.t("settings.tabResourcesShort", "운영 자원")},
+                {"cluster", Labels.t("settings.tabCluster", "클러스터 · 원격 협업"), Labels.t("settings.tabClusterShort", "클러스터")},
+                {"access", Labels.t("settings.tabAccess", "접근 제어 · 개인 환경"), Labels.t("settings.tabAccessShort", "접근·환경")}
         };
         Icons.Icon[] icons = new Icons.Icon[]{
                 Icons.SHIELD_CHECK_SOLID,
@@ -153,16 +153,21 @@ public class Settings implements EntryPoint {
         int activeIdx = 0;
         for (int i = 0; i < tabs.length; i++) {
             final String tabId = tabs[i][0];
+            String fullLabel = tabs[i][1];
+            String shortLabel = tabs[i][2];
             boolean isActive = tabId.equals(activeTab);
             if (isActive) activeIdx = i;
             HTMLElement tabEl = add(nav, "md-primary-tab", "");
             tabEl.id = "settings-tab-" + tabId;
             tabEl.setAttribute("inline-icon", "");
             tabEl.setAttribute("data-tab", tabId);
+            tabEl.setAttribute("aria-label", fullLabel);
+            tabEl.title = fullLabel;
             if (isActive) tabEl.setAttribute("active", "");
             Icons.slot(tabEl, "icon", icons[i]);
-            add(tabEl, "span", tabs[i][1]);
+            add(tabEl, "span", shortLabel).className = "settings-tab-label";
         }
+        createScrollableTabShell(root(), nav);
         jsinterop.base.Js.asPropertyMap(nav).set("activeTabIndex", activeIdx);
         SubscriptionBag tabBag = SubscriptionBag.forCurrentPage();
         BehaviorSubject<String> activeTab$ = BehaviorSubject.behavior(activeTab);
@@ -222,6 +227,9 @@ public class Settings implements EntryPoint {
             }
             if (tabsEl.activeTabIndex !== activeIdx) {
                 tabsEl.activeTabIndex = activeIdx;
+            }
+            if (typeof tabsEl.__nervSyncTabScroll === "function") {
+                tabsEl.__nervSyncTabScroll(true);
             }
         }
         var map = {
