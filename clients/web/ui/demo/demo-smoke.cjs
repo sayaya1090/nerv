@@ -252,6 +252,10 @@ async function run() {
     await manager.locator('.issue-triage-cb[data-issue-id="ISS-58"]').click();
     await manager.locator('.issue-triage-cb[data-issue-id="ISS-59"]').click();
     await manager.locator('[data-bulk-mode="create"]').click();
+    await manager.locator('[data-bulk-mode="create"]').press('Space');
+    assert.equal(await manager.locator('.issue-bulk-mode-bar[role="group"]').getByRole('button', {pressed: true}).count(), 1);
+    assert.deepEqual(await manager.locator('.issue-bulk-mode-chip').evaluateAll(chips =>
+      chips.filter(chip => chip.selected).map(chip => chip.dataset.bulkMode)), ['create']);
     await manager.locator('details.issue-bulk-more > summary').click();
     await manager.locator('#bundle-case-id input').fill('CASE-BUNDLE-58');
     await manager.locator('#bundle-case-goal input').fill('유사 주문 타임아웃 및 풀 대기 이슈 통합 해결');

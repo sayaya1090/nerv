@@ -126,6 +126,80 @@
     return {rows, runs};
   }
 
+  const workListReturnState = new Map();
+  let workPendingFocus = null;
+  function isUserTypingElement(el) {
+    if (!el || el === document.body) return false;
+    const tag = String(el.tagName || "").toUpperCase();
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
+      tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD" || tag === "MD-OUTLINED-SELECT" ||
+      Boolean(el.isContentEditable);
+  }
+  function focusWorkElement(el) {
+    if (!el || typeof el.focus !== "function") return false;
+    try { el.focus({preventScroll: true}); } catch { el.focus(); }
+    return true;
+  }
+  function saveWorkListReturnState(listUrl, itemKey, scrollY) {
+    if (!listUrl || !itemKey) return;
+    workListReturnState.set(listUrl, {itemKey: String(itemKey), scrollY: Math.max(0, Number(scrollY || 0))});
+    if (workListReturnState.size > 40) {
+      const oldest = workListReturnState.keys().next().value;
+      if (oldest !== undefined) workListReturnState.delete(oldest);
+    }
+  }
+  function scheduleWorkFocus(root, route, listUrl) {
+    const pending = workPendingFocus;
+    const schedule = typeof requestAnimationFrame === "function" ? requestAnimationFrame : fn => fn();
+    schedule(() => {
+      // A second submission can replace the request before this frame runs.
+      if (workPendingFocus === pending) applyWorkFocusAfterRender(root, route, listUrl, false);
+    });
+  }
+  function applyWorkFocusAfterRender(root, {owner, tab, id}, listUrl, isLiveRefresh) {
+    if (isLiveRefresh) return false;
+    const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+    if (isUserTypingElement(activeEl) && workPendingFocus?.kind !== "search" && workPendingFocus?.kind !== "history" && workPendingFocus?.kind !== "detail") {
+      return false;
+    }
+    const pending = workPendingFocus;
+    if (pending && pending.kind === "search" && !id) {
+      workPendingFocus = null;
+      const input = root?.querySelector?.('.work-tools input[name="q"]');
+      if (focusWorkElement(input)) {
+        try { const len = input.value.length; input.setSelectionRange?.(len, len); } catch { /* ignore */ }
+        return true;
+      }
+      return focusWorkElement(root?.querySelector?.(".work-result-summary"));
+    }
+    if (pending && pending.kind === "detail" && id) {
+      workPendingFocus = null;
+      const target = root?.querySelector?.(".work-card h2") ||
+        (typeof document !== "undefined" ? (document.querySelector('[data-case-detail] h2') || $("heading")) : null);
+      if (target) {
+        if (!target.hasAttribute?.("tabindex")) target.setAttribute?.("tabindex", "-1");
+        return focusWorkElement(target);
+      }
+      return false;
+    }
+    if (pending && pending.kind === "history" && !id) {
+      workPendingFocus = null;
+      const saved = workListReturnState.get(listUrl);
+      if (saved) {
+        workListReturnState.delete(listUrl);
+        if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+          window.scrollTo(0, saved.scrollY);
+        }
+        const titles = root?.querySelectorAll ? Array.from(root.querySelectorAll("a.work-title")) : [];
+        const match = titles.find(a => a.dataset?.workItemKey === saved.itemKey);
+        if (match) return focusWorkElement(match);
+        const listEl = root?.querySelector?.(".work-list") || root?.querySelector?.(".work-result-summary");
+        return focusWorkElement(listEl);
+      }
+    }
+    return false;
+  }
+
   function workRenderer(route, draw) {
     const {owner, tab, id} = route;
     const params = new URLSearchParams(location.search);
@@ -176,6 +250,8 @@
       });
       const manage = zone === "secure" && (manager || workspaceRole === "admin");
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
+      const currentListUrl = appPath() + location.search;
+      const isLiveRefresh = Boolean(typeof workLastRenderRefresh !== "undefined" && workLastRenderRefresh);
       renderPanel(parent, panelKey, JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, manage, body.can_create_workspace_case]), root => {
         renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related);
       });
@@ -187,6 +263,9 @@
           if (form && !form.open) $("cases-new-cta-btn")?.click();
         });
       } else if (!owner) $("cases-new-cta-btn")?.remove();
+      if (!isLiveRefresh && workPendingFocus) {
+        scheduleWorkFocus(parent, route, currentListUrl);
+      }
     };
   }
 
@@ -248,12 +327,16 @@
     if (tab === "cases" && id) {
       const c = scoped.find(row => row.id === id)?.data;
       if (c) {
-        const links = add(wrap, "div", "", "work-links");
+        const links = add(wrap, "div", "", "work-links work-case-context");
+        links.setAttribute("role", "region");
+        links.setAttribute("aria-label", id + " " + text("caseRuns"));
+        const scopeGroup = add(links, "span", "", "work-case-scope");
+        add(scopeGroup, "code", id, "work-case-id");
+        link(scopeGroup, text("caseRuns"), "/work/runs?case_id=" + enc(id), "work-case-runs-link");
         if (c.assigned_seat) link(links, c.assigned_seat, "/companions/" + enc(c.assigned_seat) + "?tab=work");
         if (c.source_routine_id) link(links, c.source_routine_id, "/work/routines/" + enc(c.source_routine_id));
         if (c.parent_case) link(links, c.parent_case, "/work/cases/" + enc(c.parent_case));
         for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
-        link(links, text("runs"), "/work/runs?case_id=" + enc(id));
       }
       return;
     }
@@ -307,6 +390,7 @@
           if (value) next.set(key, value);
           else next.delete(key);
         }
+        workPendingFocus = {kind: "search"};
         go(appPath() + "?" + next);
       };
       const canCreateCase = !owner && ((manager && zone === "secure") || canCreate);
@@ -323,8 +407,18 @@
         for (const f of activeFilters) {
           const pill = add(filterBar, "span", "", "work-filter-pill");
           pill.dataset.filterKey = f.key;
+          pill.dataset.filterValue = f.value;
           add(pill, "span", f.label + ": ", "work-filter-pill-label");
-          add(pill, "strong", f.display, "work-filter-pill-value");
+          add(pill, f.key === "case_id" || f.key === "routine_id" ? "code" : "strong", f.display, "work-filter-pill-value");
+          if (f.key === "case_id" || f.key === "routine_id") {
+            const next = new URLSearchParams(params);
+            next.delete(f.key);
+            next.delete("cursor");
+            const qs = next.toString();
+            const clearPath = appPath() + (qs ? "?" + qs : "");
+            const clearLink = link(pill, text("clearFilter"), clearPath, "work-filter-clear");
+            clearLink.setAttribute("aria-label", f.label + " " + f.value + " " + text("clearFilter"));
+          }
         }
         link(filterBar, text("resetFilters"), resetUrl, "work-filter-reset");
       }
@@ -332,6 +426,7 @@
     const activeFilters = id ? [] : workActiveFilters(params, {owner, tab});
     const resetUrl = id ? "" : workResetPath(appPath(), params);
     const list = add(wrap, "div", "", "work-list");
+    list.setAttribute("tabindex", "-1");
     let visible = id ? scoped.filter(row => row.id === id && (tab !== "runs" ||
       ["case_id", "routine_id"].every(k => !params.get(k) || params.get(k) === row.data[k]))) : filtered;
     const totalCount = visible.length;
@@ -339,7 +434,10 @@
       const summary = add(wrap, "p", "", "work-result-summary");
       summary.setAttribute("role", "status");
       summary.setAttribute("aria-live", "polite");
-      summary.textContent = (activeFilters.length ? text("filteredCount") : text("total")) + " " + totalCount;
+      summary.setAttribute("tabindex", "-1");
+      summary.textContent = activeFilters.length
+        ? text("filteredCount") + " " + totalCount
+        : text("resultCount").replace("{count}", String(totalCount));
       wrap.insertBefore(summary, list);
     }
     if (!id && (!tab || (owner && tab === "cases"))) {
@@ -381,13 +479,49 @@
       add(info, "span", workStatusLabel(status));
       if (type === "case" && archived) add(info, "span", text("archived"));
       if (seat) link(info, seat, "/companions/" + enc(seat) + "?tab=work");
-      if (id) add(card, "h2", title || key);
-      else {
+      if (id) {
+        const heading = add(card, "h2", title || key);
+        heading.setAttribute("tabindex", "-1");
+      } else {
         const source = type !== "run" ? "" : r.case_id ? "?case_id=" + enc(r.case_id) :
           r.routine_id ? "?routine_id=" + enc(r.routine_id) : "";
-        link(card, title || key, "/work/" + type + "s/" + enc(key) + source, "work-title");
+        const targetPath = "/work/" + type + "s/" + enc(key) + source;
+        const titleLink = link(card, title || key, targetPath, "work-title");
+        const itemKey = type + ":" + key;
+        titleLink.dataset.workItemKey = itemKey;
+        titleLink.onclick = e => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          saveWorkListReturnState(appPath() + location.search, itemKey, typeof window !== "undefined" ? window.scrollY : 0);
+          workPendingFocus = {kind: "detail", targetPath};
+          go(targetPath);
+        };
       }
-      add(card, "small", [key, r.schedule, r.started_at || r.finished_at || r.created_at, r.delegate, r.model, r.duration_ms && formatRoutineDuration(r.duration_ms)].filter(Boolean).join(" · "));
+      const timestamp = r.started_at || r.finished_at || r.created_at;
+      const duration = r.duration_ms ? formatRoutineDuration(r.duration_ms) : "";
+      const identityParts = [
+        key && ["code", key, "work-fact-item work-fact-id"],
+        r.schedule && ["span", r.schedule, "work-fact-item work-fact-schedule"],
+        timestamp && ["span", timestamp, "work-fact-item work-fact-time"]
+      ].filter(Boolean);
+      const runtimeParts = [
+        r.delegate && ["span", r.delegate, "work-fact-item work-fact-delegate"],
+        r.model && ["code", r.model, "work-fact-item work-fact-model"],
+        duration && ["span", duration, "work-fact-item work-fact-duration"]
+      ].filter(Boolean);
+      if (identityParts.length || runtimeParts.length) {
+        const facts = add(card, "div", "", "work-facts");
+        if (identityParts.length) {
+          const idGroup = add(facts, "div", "", "work-fact-group");
+          idGroup.dataset.factGroup = "identity";
+          for (const [tag, val, cls] of identityParts) add(idGroup, tag, val, cls);
+        }
+        if (runtimeParts.length) {
+          const rtGroup = add(facts, "div", "", "work-fact-group");
+          rtGroup.dataset.factGroup = "runtime";
+          for (const [tag, val, cls] of runtimeParts) add(rtGroup, tag, val, cls);
+        }
+      }
       if (id) {
         for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {
           if (value) add(card, "p", value);
@@ -414,7 +548,7 @@
       }
       if (type === "routine" && id) {
         for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
-        link(links, text("runs"), "/work/runs?routine_id=" + enc(key));
+        link(links, text("routineRuns"), "/work/runs?routine_id=" + enc(key));
         if (r.last_run_id) link(links, r.last_run_id, "/work/runs/" + enc(r.last_run_id));
         const uri = r.last_artifact_uri || r.artifact_uri;
         if (uri) link(links, uri, buildRoutineHubLink({uri, version: r.last_artifact_version}));

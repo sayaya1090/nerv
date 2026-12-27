@@ -385,6 +385,16 @@ md-assist-chip, md-suggestion-chip, md-filter-chip {
   --md-suggestion-chip-icon-size: 15px;
   --md-filter-chip-icon-size: 15px;
 }
+/* Keep the selected text and checkmark legible across MD3 interaction states. */
+md-filter-chip:is(.workload-range-btn, .workload-mobile-filter-btn, .issue-handling-chip, .issue-bulk-mode-chip, .ms-label-chip:not(.tone-neutral)) {
+  --md-filter-chip-selected-leading-icon-color: var(--md-filter-chip-selected-label-text-color);
+  --md-filter-chip-selected-hover-label-text-color: var(--md-filter-chip-selected-label-text-color);
+  --md-filter-chip-selected-focus-label-text-color: var(--md-filter-chip-selected-label-text-color);
+  --md-filter-chip-selected-pressed-label-text-color: var(--md-filter-chip-selected-label-text-color);
+  --md-filter-chip-selected-hover-leading-icon-color: var(--md-filter-chip-selected-label-text-color);
+  --md-filter-chip-selected-focus-leading-icon-color: var(--md-filter-chip-selected-label-text-color);
+  --md-filter-chip-selected-pressed-leading-icon-color: var(--md-filter-chip-selected-label-text-color);
+}
 md-assist-chip svg[slot="icon"],
 md-suggestion-chip svg[slot="icon"],
 md-filter-chip svg[slot="icon"] {

@@ -1008,7 +1008,8 @@
         enter(zone);
         return;
       }
-      render();
+      if (typeof workPendingFocus !== "undefined") workPendingFocus = {kind: "history"};
+      render({fromHistory: true});
     });
   }
   window.NervConsole=Object.freeze({
