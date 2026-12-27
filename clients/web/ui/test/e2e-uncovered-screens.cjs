@@ -889,7 +889,7 @@ async function testCaseDetailDirtyGuardErrorsAuthAndEscape(browser) {
   await retryBtn.waitFor({state: 'visible', timeout: 5000});
   failCases500 = false;
   await retryBtn.click();
-  await page.locator('#nerv-view').getByText('CASE-862', {exact: false}).first().waitFor({state: 'visible', timeout: 5000});
+  await page.locator('#nerv-view').getByRole('link', {name: 'CASE-862', exact: true}).waitFor({state: 'visible', timeout: 5000});
 
   // 5. Open-zone viewer mode hides write CTA (#cases-new-cta-btn)
   openZoneMode = true;
