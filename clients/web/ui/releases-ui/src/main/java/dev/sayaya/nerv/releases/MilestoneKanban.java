@@ -43,6 +43,29 @@ final class MilestoneKanban {
         this.detailModal = detailModal;
     }
 
+    static void renderVerification(HTMLElement parent, JSONObject m) {
+        String kind = str(m, "completion_kind");
+        String status = str(m, "status");
+        if (!"passed".equals(status) && !"waived".equals(status)) {
+            add(parent, "span", Labels.t("releases.ms.agentAutoBadge", "에이전트 자동")).className = "badge active";
+            return;
+        }
+        String label = "waived".equals(status) ? Labels.t("releases.ms.waivedCompletion", "승인 면제")
+                : "agent".equals(kind) ? Labels.t("releases.ms.agentCompletion", "자동 검증 통과")
+                : "manual".equals(kind) ? Labels.t("releases.ms.manualCompletion", "수동 마감")
+                : Labels.t("releases.ms.unknownCompletion", "마감 방식 미기록");
+        HTMLElement summary = add(parent, "div", label);
+        summary.setAttribute("data-completion-kind", kind.isEmpty() ? "unknown" : kind);
+        for (String key : new String[]{"completion_actor", "completion_reason", "waive_decision_id", "completed_at"}) {
+            String value = str(m, key).trim();
+            if (!value.isEmpty()) add(summary, "div", value);
+        }
+        if (m.get("remaining_todos") != null && m.get("remaining_checks") != null) {
+            add(summary, "div", Labels.t("releases.ms.remaining", "잔여 투두 / 체크 항목") + " "
+                    + m.get("remaining_todos").toString() + " / " + m.get("remaining_checks").toString());
+        }
+    }
+
     void clear() {
         kanbanLanesEl = null;
         kanbanLanePending = null;
@@ -294,8 +317,7 @@ final class MilestoneKanban {
                     stChip.addEventListener("click", evt -> Host.go("/releases/stages/" + URL.encodePathSegment(stageId)));
                 }
                 if (MilestoneMode.AGENT_AUTO.matches(msMode)) {
-                    HTMLElement agentBadge = add(stRow, "span", Labels.t("releases.ms.agentAutoBadge", "에이전트 자동"));
-                    agentBadge.className = "badge active";
+                    renderVerification(stRow, m);
                 }
                 if (!verificationCaseId.isEmpty()) {
                     HTMLElement vcBtn = add(stRow, "button", Labels.t("releases.ms.verifyCaseLink", "검증 케이스") + " " + verificationCaseId);

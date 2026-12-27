@@ -813,6 +813,7 @@
   "shell.done.merge_prs_sha": "PR {count}건 Merge 완료 · candidate_sha 갱신 ({sha})",
   "shell.done.merge_prs_sync": "PR Merge 상태를 확인했습니다.",
   "shell.done.milestone_owner": "검증 담당자를 지정했습니다 ({ms}).",
+  "shell.milestone.reason": "자동 검증과 별도로 마감합니다. 처리 사유를 입력하세요.",
   "shell.done.milestone_updated": "검증 항목 상태를 갱신했습니다 ({ms}: {st}).",
   "shell.done.pact_ratified": "실행 계획을 승인했습니다 ({id}).",
   "shell.done.pact_submitted": "실행 계획 승인을 요청했습니다 ({id}).",

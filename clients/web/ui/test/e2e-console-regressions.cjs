@@ -353,7 +353,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
         deployment: {environment: 'staging', candidate_sha: '1111111111111111111111111111111111111111', rollback_ref: 'v0.10.88'},
         test_schedule: [
           {milestone_id: 'stg-ci', stage_id: 'nerv-staging', title: 'Staging CI', status: 'passed'},
-          {milestone_id: 'prod-smoke', stage_id: 'nerv-prod', title: 'Prod Smoke', status: 'passed'},
+          {milestone_id: 'prod-smoke', stage_id: 'nerv-prod', title: 'Prod Smoke', mode: 'agent_auto', status: 'passed', completion_kind: 'manual', completion_actor: 'qa-operator', completion_reason: 'maintenance window', remaining_todos: 3, remaining_checks: 4},
         ],
       },
       deploy_approval_requested: true,
@@ -471,6 +471,9 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
 
   await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
   await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});
+  const closure = page.locator('[data-completion-kind="manual"]').first();
+  await closure.waitFor({state: 'attached', timeout: 5000});
+  assert.match(await closure.textContent(), /qa-operator.*maintenance window.*3 \/ 4/);
   const stageAttrs = await page.evaluate(() => {
     const stages = Array.from(document.querySelectorAll('.rel-pipe-wrap .rel-pipe-stage')).map(el => ({
       nodeId: el.getAttribute('data-node-id'),

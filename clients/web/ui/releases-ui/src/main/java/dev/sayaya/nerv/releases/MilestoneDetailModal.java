@@ -173,7 +173,7 @@ final class MilestoneDetailModal {
         add(subMeta, "code", relId + " / " + msId);
         add(subMeta, "span", badgeText).className = "badge " + badgeTone;
         if (MilestoneMode.AGENT_AUTO.matches(str(m, "mode"))) {
-            add(subMeta, "span", Labels.t("releases.ms.agentAutoBadge", "에이전트 자동")).className = "badge active";
+            MilestoneKanban.renderVerification(subMeta, m);
         }
         String verificationCaseId = str(m, "verification_case_id").trim();
         if (!verificationCaseId.isEmpty()) {
