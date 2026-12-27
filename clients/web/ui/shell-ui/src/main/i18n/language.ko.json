@@ -53,6 +53,7 @@
   "work.includeArchived": "아카이브 포함",
   "work.archived": "아카이브됨",
   "work.total": "전체",
+  "work.resultCount": "표시 결과 {count}건",
   "work.previous": "이전",
   "work.next": "다음",
   "work.all": "전체 업무",

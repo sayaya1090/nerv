@@ -9473,6 +9473,19 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
 .work-card .work-title { justify-content: flex-start; font-size: 1.1rem; }
 .work-card p { white-space: pre-wrap; }
 .work-links:empty { display: none; }
+.work-result-summary {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.work-list:focus-visible,
+.work-result-summary:focus-visible,
+.work-card h2:focus-visible,
+.work-card .work-title:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+  border-radius: var(--md-sys-shape-corner-extra-small, 4px);
+}
 .work-meta, .work-card small { color: var(--md-sys-color-on-surface-variant); }
 .seat-hub-tabs { min-width: 0; max-width: 100%; overflow-x: auto; }
 .seat-hub-tabs md-primary-tab { flex: 1 0 auto; white-space: nowrap; }
