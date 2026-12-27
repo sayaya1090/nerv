@@ -445,6 +445,143 @@ test("all work never downgrades an authorization failure or two failed reads to 
   await assert.rejects(workShell(() => failed(503)).loadScreenWithWork(failed(500), route, "", {}), {status: 500});
 });
 
+test("CASE-NERV-1009: work visualizations (status buckets, owner workloads, hill points, routine sparkline, run summary) and KO/EN symmetry", () => {
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.ko.json"), "utf8"));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.en.json"), "utf8"));
+  const keys = [
+    "work.statusDistribution", "work.bucketActive", "work.bucketWarning", "work.bucketError",
+    "work.bucketSuccess", "work.bucketNeutral", "work.ownerWorkload", "work.hillTitle",
+    "work.hillExplore", "work.hillExecute", "work.hillEmpty", "work.hillAlert",
+    "work.sparkRecent", "work.successRate", "work.nextRun", "work.consecutiveErrors",
+    "work.autoPaused", "work.runOutcomes", "work.runOk", "work.runFail",
+    "work.runInterrupted", "work.runRunning", "work.durationCompare"
+  ];
+  for (const key of keys) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
+
+  const shell = workShell();
+  const sampleRows = [
+    {type: "case", id: "C-1", title: "Active", seat: "frontend", status: "cell_running", data: {state: "cell_running"}},
+    {type: "case", id: "C-2", title: "Risk", seat: "backend", status: "at_risk", data: {state: "at_risk"}},
+    {type: "case", id: "C-3", title: "Done", seat: "frontend", status: "closed", data: {state: "closed"}},
+    {type: "routine", id: "RT-1", title: "Daily", seat: "frontend", status: "paused", data: {id: "RT-1", enabled: false, auto_paused: true, next_run_at: "2026-12-29T00:00:00Z"}}
+  ];
+
+  // 1. Status buckets & owner workloads
+  const buckets = shell.workStatusBuckets(sampleRows);
+  assert.deepEqual(Array.from(buckets, b => b.tone), ["active", "warning", "error", "success"]);
+  const workloads = shell.workOwnerWorkloads(sampleRows);
+  assert.equal(workloads[0].seat, "frontend");
+  assert.equal(workloads[0].cases, 2);
+  assert.equal(workloads[0].routines, 1);
+  assert.equal(workloads[1].seat, "backend");
+
+  // 2. Hill chart points exclude closed/routines and flag alerts
+  const hill = shell.workHillPoints(sampleRows);
+  assert.equal(hill.length, 2);
+  assert.equal(hill.find(p => p.id === "C-2").alert, true);
+  assert.equal(hill.find(p => p.id === "C-1").alert, false);
+  assert.ok(hill.find(p => p.id === "C-1").x > hill.find(p => p.id === "C-2").x);
+
+  // 3. Routine sparkline
+  const runsMap = new Map([
+    ["1", {run_id: "R1", routine_id: "RT-1", status: "ok", started_at: "2026-12-25T00:00:00Z"}],
+    ["2", {run_id: "R2", routine_id: "RT-1", status: "failed", started_at: "2026-12-26T00:00:00Z"}],
+    ["3", {run_id: "R3", routine_id: "RT-1", status: "ok", started_at: "2026-12-27T00:00:00Z"}]
+  ]);
+  const spark = shell.workRoutineSparkline({id: "RT-1"}, runsMap);
+  assert.equal(spark.dots.length, 3);
+  assert.equal(spark.ok, 2);
+  assert.equal(spark.fail, 1);
+  assert.equal(spark.rate, 67);
+  const emptySpark = shell.workRoutineSparkline({id: "RT-EMPTY", enabled: false}, runsMap);
+  assert.equal(emptySpark.dots.length, 1);
+  assert.equal(emptySpark.dots[0].tone, "warning");
+
+  // 4. Run summary & max duration
+  const runRows = [
+    {type: "run", id: "R1", status: "ok", data: {duration_ms: 1200}},
+    {type: "run", id: "R2", status: "failed", data: {duration_ms: 4800}},
+    {type: "run", id: "R3", status: "interrupted", data: {duration_ms: 2400}}
+  ];
+  const sum = shell.workRunSummary(runRows);
+  assert.equal(sum.ok, 1);
+  assert.equal(sum.fail, 1);
+  assert.equal(sum.interrupted, 1);
+  assert.equal(sum.maxDurationMs, 4800);
+
+  // 5. Render verification across all 4 tabs in mock DOM
+  const makeEl = tag => ({
+    tagName: String(tag).toUpperCase(),
+    className: "",
+    textContent: "",
+    children: [],
+    attrs: {},
+    dataset: {},
+    style: {},
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k]; },
+    append(...nodes) { this.children.push(...nodes); },
+    insertBefore(node, ref) {
+      const existing = this.children.indexOf(node);
+      if (existing >= 0) this.children.splice(existing, 1);
+      const i = this.children.indexOf(ref);
+      if (i >= 0) this.children.splice(i, 0, node);
+      else this.children.push(node);
+    },
+    add(opt) { this.children.push(opt); }
+  });
+  const findAll = (node, pred, out = []) => {
+    if (!node || typeof node !== "object") return out;
+    if (pred(node)) out.push(node);
+    for (const c of node.children || []) findAll(c, pred, out);
+    return out;
+  };
+  const src = fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/webapp/js/16-work.js"), "utf8");
+  const sandbox = {
+    request: async () => ({}),
+    URL, URLSearchParams,
+    location: {origin: "https://console.example", search: ""},
+    document: {createElement: makeEl, createElementNS: (_, tag) => makeEl(tag)},
+    Option: function(text, value) { return {tagName: "OPTION", text, value}; },
+    t: (k, fb) => en[k] || fb,
+    routineStatusMeta: s => ({label: s}),
+    formatRoutineDuration: ms => ms + "ms",
+    appPath: () => "/work",
+    buildAppURL: p => p,
+    go: () => {},
+    zone: "secure", manager: true, lang: "en"
+  };
+  vm.runInNewContext(src, sandbox);
+
+  // All work tab
+  const allRoot = makeEl("div");
+  sandbox.renderWork(allRoot, {owner: "", tab: "", id: ""}, new URLSearchParams(""), sampleRows, sampleRows, {}, true, true, [], runsMap);
+  assert.equal(findAll(allRoot, n => (n.className || "").includes("work-status-viz")).length, 1);
+  assert.equal(findAll(allRoot, n => n.className === "work-owner-chip").length, 2);
+
+  // Cases tab (compact hill chart, no duplicate stage-pipeline)
+  const casesRoot = makeEl("div");
+  sandbox.renderWork(casesRoot, {owner: "", tab: "cases", id: ""}, new URLSearchParams(""), sampleRows, sampleRows, {}, true, true, [], runsMap);
+  assert.equal(findAll(casesRoot, n => (n.className || "").includes("work-hill-card")).length, 1);
+  assert.equal(findAll(casesRoot, n => (n.attrs?.class || "").includes("hill-pin")).length, 2);
+  assert.equal(findAll(casesRoot, n => (n.className || "").includes("stage-pipeline")).length, 0);
+
+  // Routines tab (spark dots)
+  const rtRows = sampleRows.filter(r => r.type === "routine");
+  const rtRoot = makeEl("div");
+  sandbox.renderWork(rtRoot, {owner: "", tab: "routines", id: ""}, new URLSearchParams(""), rtRows, rtRows, {}, true, true, [], runsMap);
+  assert.equal(findAll(rtRoot, n => n.className === "work-spark-dot").length, 3);
+
+  // Runs tab (outcome summary + relative duration bars)
+  const runsRoot = makeEl("div");
+  sandbox.renderWork(runsRoot, {owner: "", tab: "runs", id: ""}, new URLSearchParams(""), runRows, runRows, {}, true, true, [], runsMap);
+  assert.equal(findAll(runsRoot, n => (n.className || "").includes("work-runs-summary")).length, 1);
+  assert.equal(findAll(runsRoot, n => n.className === "work-duration-fill").length, 3);
+});
+
 test("CASE-NERV-1010: MD3 work tabs (icons, count/alert badges, arrow-key nav), unified header shell, detail breadcrumbs, and KO/EN keys", () => {
   const ko = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.ko.json"), "utf8"));
   const en = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.en.json"), "utf8"));
@@ -493,6 +630,7 @@ test("CASE-NERV-1010: MD3 work tabs (icons, count/alert badges, arrow-key nav), 
     children: [],
     attrs: {},
     dataset: {},
+    style: {},
     setAttribute(k, v) { this.attrs[k] = String(v); },
     getAttribute(k) { return this.attrs[k]; },
     append(...nodes) { this.children.push(...nodes); },
@@ -521,6 +659,7 @@ test("CASE-NERV-1010: MD3 work tabs (icons, count/alert badges, arrow-key nav), 
     Option: function(text, value) { return {tagName: "OPTION", text, value}; },
     t: (k, fb) => en[k] || fb,
     routineStatusMeta: s => ({label: s}),
+    formatRoutineDuration: ms => ms + "ms",
     appPath: () => "/work",
     buildAppURL: p => p,
     go: () => {},
@@ -529,7 +668,7 @@ test("CASE-NERV-1010: MD3 work tabs (icons, count/alert badges, arrow-key nav), 
   vm.runInNewContext(src, sandbox);
 
   const root = makeEl("div");
-  sandbox.renderWork(root, {owner: "", tab: "", id: ""}, new URLSearchParams(""), sampleRows, sampleRows, {}, true, true, [], countsAll);
+  sandbox.renderWork(root, {owner: "", tab: "", id: ""}, new URLSearchParams(""), sampleRows, sampleRows, {}, true, true, [], runsMap, countsAll);
   const tabLinks = findAll(root, n => n.className === "work-tab-link");
   assert.equal(tabLinks.length, 4);
   assert.deepEqual(tabLinks.map(a => a.dataset.count), ["3", "2", "1", "1"]);
@@ -542,7 +681,7 @@ test("CASE-NERV-1010: MD3 work tabs (icons, count/alert badges, arrow-key nav), 
   // Detail breadcrumb rendered on cases, routines, and runs detail
   for (const [tab, id] of [["cases", "CASE-1"], ["routines", "RT-1"], ["runs", "R1"]]) {
     const dRoot = makeEl("div");
-    sandbox.renderWork(dRoot, {owner: "", tab, id}, new URLSearchParams(""), sampleRows, sampleRows, {}, true, true, [], countsAll);
+    sandbox.renderWork(dRoot, {owner: "", tab, id}, new URLSearchParams(""), sampleRows, sampleRows, {}, true, true, [], runsMap, countsAll);
     assert.equal(findAll(dRoot, n => (n.className || "").includes("work-detail-bar")).length, 1, `missing detail bar on ${tab}`);
     assert.equal(findAll(dRoot, n => n.className === "work-back-link").length, 1, `missing back link on ${tab}`);
   }
