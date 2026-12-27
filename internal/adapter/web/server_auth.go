@@ -1,6 +1,7 @@
 package web
 
 import (
+	"compress/gzip"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -14,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -251,6 +253,33 @@ func writeNoStoreJSON(w http.ResponseWriter, code int, body any) {
 // writeETagJSON serializes body as JSON, computes a content-hash ETag, and
 // responds with 304 Not Modified when the request's If-None-Match matches.
 func writeETagJSON(w http.ResponseWriter, r *http.Request, body any) {
+	writeEncodedETagJSON(w, r, body, false)
+}
+
+func writeReleaseJSON(w http.ResponseWriter, r *http.Request, body any) {
+	w.Header().Add("Vary", "Accept-Encoding")
+	writeEncodedETagJSON(w, r, body, acceptsReleaseGzip(r.Header.Values("Accept-Encoding")))
+}
+
+func acceptsReleaseGzip(values []string) bool {
+	for _, value := range values {
+		for _, coding := range strings.Split(value, ",") {
+			name, param, hasParam := strings.Cut(coding, ";")
+			if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+				continue
+			}
+			if !hasParam {
+				return true
+			}
+			key, val, ok := strings.Cut(param, "=")
+			q, err := strconv.ParseFloat(strings.TrimSpace(val), 64)
+			return ok && strings.EqualFold(strings.TrimSpace(key), "q") && err == nil && q > 0 && q <= 1
+		}
+	}
+	return false
+}
+
+func writeEncodedETagJSON(w http.ResponseWriter, r *http.Request, body any, compress bool) {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -265,6 +294,13 @@ func writeETagJSON(w http.ResponseWriter, r *http.Request, body any) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if compress && len(raw) >= 4096 {
+		w.Header().Set("Content-Encoding", "gzip")
+		zw, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+		_, _ = zw.Write(append(raw, '\n'))
+		_ = zw.Close()
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(raw)
 	_, _ = w.Write([]byte{'\n'})

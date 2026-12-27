@@ -472,6 +472,7 @@ func (s *Server) triggerAsyncReleaseExternalRefresh(
 				continue
 			}
 			relCopy := t.Release
+			relCopy.TestSchedule = slices.Clone(t.Release.TestSchedule)
 			s.reconcileReleaseCIAndPromote(ctx, &relCopy, snap.CIReport, z)
 		}
 		s.notifyReleaseCI(z)

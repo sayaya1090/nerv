@@ -255,7 +255,17 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		ciRep := extSnap.CIReport
 		relArch := relArchiveByID[id]
 		if rel.State.CanDeploy() {
-			s.reconcileReleaseCIAndPromote(r.Context(), &rel, ciRep, z)
+			// The async refresh worker owns reconciliation. Cached reports
+			// are for display only and may already be stale.
+			rel.TestSchedule = slices.Clone(rel.TestSchedule)
+			if asyncMode && !forceRefresh {
+				rel.ProjectCIMilestones(ciRep)
+				if releaseHasActiveCITests(rel) {
+					s.watchReleaseTests(rel.ReleaseID)
+				}
+			} else {
+				s.reconcileReleaseCIAndPromote(r.Context(), &rel, ciRep, z)
+			}
 		} else if isWS && !relArch.Archived && rel.State == delivery.ReleaseReleased && ciRep == nil {
 			needsArtifactBackfill := slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool {
 				return m.Workflow != "" && strings.TrimSpace(m.PublishArtifact) != "" &&
@@ -541,7 +551,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		resp["can_manage_workspace_targets"] = wc.isAdmin() && wc.isSecure()
 		resp["can_operate_workspace_release"] = wc.canOperate() && wc.isSecure()
 		resp["can_plan_workspace_release"] = wc.canOperate() && wc.isSecure() && len(profiles) > 0
-		writeETagJSON(w, r, resp)
+		writeReleaseJSON(w, r, resp)
 		return
 	}
 
@@ -565,5 +575,5 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 	resp["seat_ids"] = seatIDs
 	resp["release_planners"] = planners
 	resp["repo_heads"] = repoHeads
-	writeETagJSON(w, r, resp)
+	writeReleaseJSON(w, r, resp)
 }
