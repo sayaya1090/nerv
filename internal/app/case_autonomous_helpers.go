@@ -20,6 +20,7 @@ import (
 )
 
 type autonomousSolvePrep struct {
+	recovered  *AutonomousSolveResult
 	attempt    work.Attempt
 	c          *caseflow.Case
 	seats      map[string]archetype.Seat
@@ -96,6 +97,15 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	}
 	if c.ParentCase != "" {
 		return nil, fmt.Errorf("handoff execution is managed by case %s", c.ParentCase)
+	}
+	if req.Prompt == "" && !req.ResetFresh && req.ConflictHeadBranch == "" && req.TargetBranch == "" && (req.SeatID == "" || req.SeatID == c.AssignedSeat) {
+		result, err := s.reconcileCheckpoint(ctx, c, events, false, 0)
+		if err != nil {
+			return nil, err
+		}
+		if result != nil {
+			return &autonomousSolvePrep{recovered: result}, nil
+		}
 	}
 	attempt := resolvedSolveAttempt(events)
 	if hold := operatorHold(c, events); hold != "" {
@@ -454,7 +464,19 @@ func (s *Service) completeAutonomousVerified(
 		return AutonomousSolveResult{}, err
 	}
 	if checkpoint.Head != "" {
-		return s.escalateAutonomousSolveFailure(ctx, c, archetype.Seat{SeatID: seatID}, sessID, spentMinutes, fmt.Sprintf("미통합 작업 체크포인트(%s, %s, %s)가 남아 있어 verified 전이를 차단했습니다", checkpoint.Step, checkpoint.Seat, shortSHA(checkpoint.Head)))
+		fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID)
+		if err != nil {
+			return AutonomousSolveResult{}, err
+		}
+		result, err := s.reconcileCheckpoint(ctx, fresh, events, true, spentMinutes)
+		if err != nil {
+			return AutonomousSolveResult{}, err
+		}
+		if result != nil {
+			result.Output = outputText
+			return *result, nil
+		}
+		return s.escalateAutonomousSolveFailure(ctx, c, archetype.Seat{SeatID: seatID}, sessID, spentMinutes, checkpointBlock(checkpoint))
 	}
 	if c.BackMerge != nil {
 		err := s.appendCaseIfSeq(ctx, c.ID, seq, hillMoveEvent(c, caseflow.CellRunning, caseflow.Coordinating, spentMinutes, seatID, sessID, "충돌 해소 작업 종료 · 원격 병합 확인 대기"))
