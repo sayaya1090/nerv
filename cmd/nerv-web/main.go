@@ -421,6 +421,7 @@ func main() {
 		if err := srv.RecoverReleaseTests(schedCtx); err != nil && schedCtx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "release test recovery:", err)
 		}
+		go svc.MonitorReleasePromotions(schedCtx)
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for {

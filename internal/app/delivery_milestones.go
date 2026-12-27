@@ -525,6 +525,11 @@ func (s *Service) RequestDeployApproval(ctx context.Context, caseID, decisionID,
 // RequestDeployApprovalWithCandidate pins both `releaseID` and `candidateSHA` onto a `deploy_approve` DecisionItem
 // stored on the secure global ledger (independent of any Case) so post-approval candidate swaps are blocked fail-closed.
 func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, _ string, decisionID, releaseID, candidateSHA string) error {
+	return s.requestDeployApproval(ctx, decisionID, releaseID, candidateSHA, "")
+}
+
+// A nonempty automaticBinding pins an automatic request to the evaluated candidate.
+func (s *Service) requestDeployApproval(ctx context.Context, decisionID, releaseID, candidateSHA, automaticBinding string) error {
 	snap, err := s.loadReleaseGlobalSnapshot(ctx)
 	if err != nil {
 		return err
@@ -532,6 +537,16 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, _ stri
 	rel, exists := snap.releases[releaseID]
 	if !exists {
 		return fmt.Errorf("release %q does not exist", releaseID)
+	}
+	if automaticBinding != "" {
+		if rel.Zone != zone.Secure || rel.Deployment.CandidateBindingHash() != automaticBinding {
+			return delivery.ErrDeployCandidateMismatch
+		}
+		for _, d := range snap.globalDecs {
+			if d.Kind == caseflow.KindDeployApprove && d.RefID == releaseID && d.TargetSHA256 == automaticBinding {
+				return nil
+			}
+		}
 	}
 	if !rel.State.CanUpdateMilestones() {
 		return fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
@@ -591,7 +606,7 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, _ stri
 	if rel.Deployment.DeployDecisionID != decisionID {
 		needPlanUpdate = true
 	}
-	if needPlanUpdate {
+	if needPlanUpdate && automaticBinding == "" {
 		if _, err := s.updateExistingReleaseDeploymentCAS(ctx, releaseID, func(cur *delivery.Release) error {
 			if len(cur.Deployment.Candidates) == 0 && pinnedSHA != cur.Deployment.CandidateSHA && (cur.ProjectID != "" || cur.TestPlanReview != nil) {
 				return errors.New("update candidate in release plan before requesting approval")
@@ -647,12 +662,28 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, _ stri
 	if err != nil {
 		return err
 	}
-	_, err = s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+	request := ledger.Event{
 		Type:  ledger.DecisionRequested,
 		Zone:  zone.Secure,
 		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"},
 		Data:  b,
-	})
+	}
+	if automaticBinding != "" {
+		// Commit the decision and its release reference at the same ledger sequence.
+		// On conflict, recovery must evaluate the new plan and gates from scratch.
+		rel.Deployment.DeployDecisionID = decisionID
+		plan, err := json.Marshal(rel)
+		if err != nil {
+			return err
+		}
+		if err := s.appendGlobalIfSeq(ctx, zone.Secure, snap.seqByZone[zone.Secure],
+			ledger.Event{Type: ledger.ReleasePlanned, Zone: zone.Secure, Actor: request.Actor, Data: plan}, request); err != nil {
+			return err
+		}
+		_, _ = s.publishReleaseDeliverable(ctx, rel)
+		return nil
+	}
+	_, err = s.store.AppendGlobal(ctx, zone.Secure, request)
 	return err
 }
 
