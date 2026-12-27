@@ -252,7 +252,7 @@
   font-size: var(--md-sys-typescale-label-medium-size);
   color: var(--md-sys-color-on-surface-variant);
 }
-#nerv-view:has(> #seat-hub-tabs) {
+#nerv-view:has(#seat-hub-tabs) {
   grid-template-columns: minmax(0, 1fr);
 }
 #seat-hub-body {
@@ -261,6 +261,38 @@
   gap: 16px;
   min-width: 0;
 }
+.tab-scroll-shell {
+  display: flex;
+  align-items: center;
+  grid-column: 1 / -1;
+  min-width: 0;
+  width: 100%;
+}
+.tab-scroll-btn {
+  flex: 0 0 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-full, 999px);
+  background: transparent;
+  color: var(--md-sys-color-primary);
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+.tab-scroll-btn:hover {
+  background: var(--md-sys-color-surface-container-high);
+}
+.tab-scroll-btn[aria-disabled="true"] {
+  opacity: 0.38;
+  cursor: default;
+}
+.tab-scroll-btn:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: -2px;
+}
+.tab-scroll-btn[hidden] { display: none; }
 #seat-hub-tabs {
   width: 100%;
   min-width: 0;
@@ -278,19 +310,13 @@
   padding-inline: 8px;
   text-align: center;
 }
-#seat-hub-tabs .seat-tab-label {
+#seat-hub-tabs .seat-tab-label,
+#settings-category-tabs .settings-tab-label {
   pointer-events: none;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-@media (max-width: 959px) {
-  #seat-hub-tabs md-primary-tab {
-    flex: 0 0 auto;
-    min-width: max-content;
-    padding-inline: 14px;
-  }
 }
 .seat-hub-panel {
   margin-bottom: 0.85rem;

@@ -268,7 +268,7 @@ async function verifySeatTabs(page, width) {
     if (key === 'work') await page.locator('#seat-hub-body .work-view').waitFor();
     assert.equal(await page.locator('#nerv-view .seat-hub-panel, .work-view, #nerv-view .seat-detail-aside').count(), 1);
     if (key === 'config') await page.locator('#seat-hub-body .seat-detail-aside').waitFor();
-    else if (key !== 'work') assert.equal(await page.locator('#seat-hub-body h3').first().textContent(), await tab(key).textContent());
+    else if (key !== 'work') assert.equal(await page.locator('#seat-hub-body h3').first().textContent(), await tab(key).getAttribute('aria-label'));
     await assertNoHorizontalOverflow(page, 'seat ' + key + ' ' + width);
   };
   const bar = await tabs.elementHandle();
@@ -285,7 +285,7 @@ async function verifySeatTabs(page, width) {
     const rect = label.getBoundingClientRect();
     return {x, y, width, height, clipped: label.scrollWidth > label.clientWidth + 1,
       centered: Math.abs(rect.y + rect.height / 2 - y - height / 2) < 4,
-      named: el.title === el.textContent && el.getAttribute('aria-label') === el.title};
+      named: Boolean(el.title) && el.getAttribute('aria-label') === el.title && el.textContent.trim().length > 0 && el.textContent.trim().length <= el.title.length};
   }));
   assert.equal(geometry.length, 5);
   for (const [i, box] of geometry.entries()) {

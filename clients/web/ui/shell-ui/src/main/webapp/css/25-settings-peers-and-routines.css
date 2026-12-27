@@ -265,7 +265,22 @@ md-switch.scanline-switch {
 .settings-category-tabs {
   display: block;
   width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
   margin-bottom: 12px;
+}
+.settings-category-tabs::-webkit-scrollbar {
+  display: none;
+}
+.settings-category-tabs md-primary-tab {
+  box-sizing: border-box;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 44px;
+  --md-primary-tab-container-height: 44px;
 }
 .settings-editor-panel[data-tab-view="core"] > .settings-runtime-core ~ :not(.form-actions) {
   display: none;
