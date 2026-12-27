@@ -626,7 +626,73 @@ async function testCompanionsHubAndCost(browser) {
     });
   }
 
-  // 2. /hub document tree, ?v=1 version switch, Markdown/Mermaid, and CASE-862 backlink
+  // 2. /hub & /agents search input focus/selection/IME/empty-result/result-update regression (CASE-NERV-973)
+  async function verifySearchField(path, fieldId, matchQuery, koreanQuery, resultSelector) {
+    await page.evaluate(p => window.NervConsole?.go?.(p), path);
+    const field = page.locator(`#${fieldId} input`);
+    await field.waitFor({state: 'visible', timeout: 5000});
+    // 2a. Slow typing (> debounce interval) keeps all characters, focus, and updates results
+    await field.click();
+    await field.pressSequentially(matchQuery, {delay: 350});
+    assert.equal(await field.inputValue(), matchQuery, `${path} #${fieldId} must retain all slowly typed characters`);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), fieldId, `${path} #${fieldId} must retain focus across debounced rerenders`);
+    await page.waitForTimeout(350);
+    assert.ok(await page.locator(resultSelector).count() > 0, `${path} search results must update for "${matchQuery}"`);
+
+    // 2b. Cursor & selection range preservation across debounced update
+    await field.evaluate(el => { el.setSelectionRange(0, 2); });
+    await page.waitForTimeout(350);
+    const sel = await field.evaluate(el => ({start: el.selectionStart, end: el.selectionEnd}));
+    assert.deepEqual(sel, {start: 0, end: 2}, `${path} #${fieldId} must preserve selection range`);
+
+    // 2c. Backspace & fast typing
+    await field.evaluate(el => { const n = el.value.length; el.setSelectionRange(n, n); });
+    await field.press('Backspace');
+    assert.equal(await field.inputValue(), matchQuery.slice(0, -1));
+    assert.equal(await page.evaluate(() => document.activeElement?.id), fieldId);
+    await field.pressSequentially(matchQuery.slice(-1), {delay: 15});
+    assert.equal(await field.inputValue(), matchQuery, `${path} #${fieldId} must handle fast typing`);
+
+    // 2d. Empty result -> continue typing -> clear & restore results
+    await field.fill('');
+    await field.pressSequentially('zzz_nomatch_', {delay: 25});
+    await page.waitForTimeout(350);
+    await field.pressSequentially('973', {delay: 350});
+    assert.equal(await field.inputValue(), 'zzz_nomatch_973', `${path} #${fieldId} must allow continuing to type on empty results`);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), fieldId);
+
+    // 2e. Korean IME composition (compositionstart -> input -> compositionend)
+    await field.fill('');
+    await field.evaluate((el, text) => {
+      el.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true, composed: true}));
+      el.value = text;
+      el.dispatchEvent(new Event('input', {bubbles: true, composed: true}));
+      el.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, composed: true, data: text}));
+    }, koreanQuery);
+    await page.waitForTimeout(350);
+    assert.equal(await field.inputValue(), koreanQuery, `${path} #${fieldId} must retain Korean IME input`);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), fieldId);
+
+    // 2f. Moving focus elsewhere must NOT be stolen back by debounced updates
+    await field.fill('');
+    await field.pressSequentially(matchQuery, {delay: 20});
+    await page.locator('#heading').evaluate(el => { el.setAttribute('tabindex', '-1'); el.focus(); });
+    await page.waitForTimeout(400);
+    assert.notEqual(await page.evaluate(() => document.activeElement?.id), fieldId, `${path} #${fieldId} must not steal focus back after user moves elsewhere`);
+    await field.fill('');
+  }
+
+  for (const vp of [{width: 360, height: 850}, {width: 1440, height: 850}]) {
+    await page.setViewportSize(vp);
+    for (const lang of ['ko', 'en']) {
+      await page.evaluate(l => window.NervConsole?.setLang?.(l), lang);
+      await verifySearchField('/hub', 'hub-home-search', 'ord', '명세', '#hub-wiki-home .hub-search-result-card, #hub-wiki-home .hub-home-card');
+      await verifySearchField('/agents', 'agents-search-input', 'ord', '에이전트', '#nerv-view');
+    }
+  }
+  await page.evaluate(() => window.NervConsole?.setLang?.('ko'));
+  await page.setViewportSize({width: 1280, height: 800});
+
   await page.evaluate(() => window.NervConsole?.go?.('/hub/specs/architecture'));
   await page.locator('#nerv-view .hub-wiki-byline').waitFor({state: 'visible'});
   await page.locator('#nerv-view').getByText('아키텍처 명세 v2', {exact: false}).first().waitFor({state: 'visible'});
