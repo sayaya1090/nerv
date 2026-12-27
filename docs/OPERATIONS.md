@@ -253,6 +253,19 @@ output_tokens = 4096
 - **로컬 자가배포 (`scripts/nerv-self-deploy.sh`)**: `nerv-post-prod` 스테이지의 `script` 모드(`detached = true`) 관문은 머지된 `main` 브랜치를 로컬에 반영한 뒤 GWT 콘솔 변경 시 `assembleConsole`을 실행하고 `nerv`·`nerv-web` 바이너리를 임시 경로에 빌드해 `nerv.prev` 백업 후 원자적 교체·OS 서비스 매니저(`launchd`/`systemd`) 독립 재시작·`/healthz` 헬스체크를 수행합니다. 결과는 `NERV_RECEIPT_PATH` 영수증 파일로 기록되어 재시작 후 자동 정산됩니다.
 - **셀프 호스티드 GitHub Actions 러너**: 비공개 저장소의 Actions 무료 분 한도와 무관하게 안정적으로 검증·배포하기 위해 `.github/workflows/*.yml`(`ci.yml`, `console-demo-pages.yml`, `release-notes.yml`, `release-tag.yml`)은 로컬 셀프 호스티드 러너에서 실행되며, 병렬 실행 충돌 방지를 위해 데모 스모크 서버는 임시(ephemeral) localhost 포트를 동적 할당합니다.
 
+**운영 승격 전 독립 교체 훈련 (`out-of-band-deploy`)**
+
+Git, Python 3.9+, Go, JDK, Node.js, curl과 콘솔 빌드 의존성을 갖춘 격리 호스트에서 신뢰하는 릴리즈 후보의 전체 SHA와 버전을 지정한다. 후보 코드를 실행하므로 검토되지 않은 커밋에는 사용하지 않는다. 아래 예시는 현재 릴리즈 후보와 일치하는지 먼저 대조한다.
+
+```sh
+python3 scripts/verify-out-of-band.py dd7885e76fffe19afd5fa0be3539f0f6ba559627 v0.10.101 > drill.jsonl
+```
+
+스크립트는 임시 로컬 복제본과 전용 HOME, 빈 상태 디렉터리, 루프백 포트를 사용한다. 동일 소스에 식별용 콘솔을 넣은 기준 서버를 종료하고 후보의 `nerv-self-deploy.sh run`으로 두 바이너리를 빌드·교체한다. OS 서비스 재시작 명령만 훈련용 신호로 대체한다. 서버 중단 중 백업과 두 바이너리의 버전·해시를 확인하고 정적 데모를 빌드한다. 별도 루프백 서버에 복사한 데모의 HTML, 모의 API, 콘솔 JS 응답을 원본과 대조한다. 새 서버의 헬스체크, 영수증, 내장 `console.js` 원본 대조를 거친 뒤 임시 환경을 삭제한다.
+
+- 종료 코드 0과 `local_drill_passed`를 모두 확인한다. Release QA에 JSONL의 실행 ID, SHA, UTC 시각, 종료·교체·재기동 이벤트와 해시를 전달한다. 로컬 결과로 운영 배포 영수증을 작성하거나 마일스톤을 자동 통과시키지 않는다.
+- 이 훈련은 호스트 서비스 관리자와 GitHub 게시를 실행하지 않는다. 실제 게시 독립성 검증에는 러너 운영자가 승인된 격리 훈련에서 같은 후보의 `console-demo-pages.yml` 실행 ID, 실제 러너 이름·레이블, 게시 단계 시작·종료 시각 및 배포 커밋을 수집한다. 호스트 운영자가 별도로 기록한 NERV 중단 구간에 해당 실행이 포함되는지 대조한다. 기존 CI 성공 기록만 있는 경우 해당 항목은 미검증으로 남긴다.
+
 ### 9.1 GitHub Actions 등 외부 CI에서 HMAC 서명 웹훅으로 케이스 생성 트리거
 
 별도 콘솔 세션 토큰 없이도, 커넥터(`[integrations.<name>]`)에 설정된 `webhook_secret_env`의 HMAC-SHA256 서명만으로 케이스를 생성하고 자율 수행을 시작할 수 있습니다.
