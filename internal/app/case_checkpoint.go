@@ -75,6 +75,10 @@ func (s *Service) listPendingCaseCheckpoints(ctx context.Context, caseID string)
 	if err != nil {
 		return nil, 0, err
 	}
+	return pendingCheckpointsFromEvents(evs)
+}
+
+func pendingCheckpointsFromEvents(evs []ledger.Event) ([]caseCheckpoint, int64, error) {
 	type ckptKey struct {
 		step, seat, session, repo, branch string
 	}
