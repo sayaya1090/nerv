@@ -512,7 +512,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
       await checkScope(firstId);
       assert.equal(await page.locator('#release-scope-bar [data-release-scope]').count(), count + 1);
       await chip('all').click();
-      await page.locator('[data-release-scope="all"].is-active').waitFor();
+      await page.locator('md-filter-chip[data-release-scope="all"][selected]').waitFor();
       assert.equal(await page.locator('.trace-graph [data-node-id^="rel:"]').count(), count);
       assert.equal(await page.locator('.is-release-scope-match').count(), 0);
       await chip(lastId).click();
@@ -526,9 +526,9 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
       await loginTo(page);
       await checkScope(lastId);
       await page.goBack();
-      await page.locator('[data-release-scope="all"].is-active').waitFor();
+      await page.locator('md-filter-chip[data-release-scope="all"][selected]').waitFor();
       await loginTo(page);
-      await page.locator('[data-release-scope="all"].is-active').waitFor();
+      await page.locator('md-filter-chip[data-release-scope="all"][selected]').waitFor();
       await page.locator('#release-scope-archive-search input').fill('REL-archive');
       await page.locator('[data-archive-quick-id="REL-archive"]').click();
       await page.locator('#release-scope-archived-banner').waitFor();

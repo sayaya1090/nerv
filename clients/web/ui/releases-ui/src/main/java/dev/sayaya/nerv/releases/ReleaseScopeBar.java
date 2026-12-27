@@ -20,8 +20,6 @@ import static dev.sayaya.nerv.components.View.*;
  * release search/select, and an archived-release inspection banner.
  */
 final class ReleaseScopeBar {
-    private static String pendingFocusScope = "";
-
     private ReleaseScopeBar() {}
 
     static void render(
@@ -89,19 +87,10 @@ final class ReleaseScopeBar {
         allBtn.setAttribute("data-release-scope", "all");
         allBtn.className = "release-scope-chip";
         String allLabel = Labels.t("releases.scope.allActive", "전체 활성")
-                + (activeRows.isEmpty() ? "" : (" (" + activeRows.size() + ")"));
+                + " (" + activeRows.size() + ")";
         allBtn.setAttribute("label", allLabel);
         allBtn.setAttribute("aria-label", allLabel);
-        RxBindings.setSelected(allBtn, host.releaseScopeAll);
-        allBtn.addEventListener("click", evt -> {
-            if (host.releaseScopeAll) {
-                evt.preventDefault();
-                RxBindings.setSelected(allBtn, true);
-                return;
-            }
-            pendingFocusScope = "all";
-            host.setReleaseScope("", true, true);
-        });
+        bindScope(allBtn, host, "", host.releaseScopeAll);
 
         // Active release chips (newest / primary first)
         for (JSONObject row : activeRows) {
@@ -111,21 +100,6 @@ final class ReleaseScopeBar {
             String st = str(r, "state").trim();
             boolean isSel = !host.releaseScopeAll && rid.equals(scopedRelId);
             appendScopeChip(chips, rid, ver, st, isSel, host);
-        }
-
-        if (!pendingFocusScope.isEmpty()) {
-            final String focusTarget = pendingFocusScope;
-            pendingFocusScope = "";
-            DomGlobal.requestAnimationFrame(ts -> {
-                elemental2.dom.NodeList<elemental2.dom.Element> list = chips.querySelectorAll("md-filter-chip[data-release-scope]");
-                for (int i = 0; i < list.length; i++) {
-                    elemental2.dom.Element el = list.getAt(i);
-                    if (focusTarget.equals(el.getAttribute("data-release-scope")) && el instanceof HTMLElement) {
-                        ((HTMLElement) el).focus();
-                        break;
-                    }
-                }
-            });
         }
 
         // Quick archive search & picker
@@ -284,22 +258,34 @@ final class ReleaseScopeBar {
         chip.setAttribute("label", dispLabel);
         chip.setAttribute("aria-label", stateLbl.isEmpty() ? dispLabel : (dispLabel + " · " + stateLbl));
         chip.title = stateLbl.isEmpty() ? dispLabel : (dispLabel + " (" + stateLbl + ")");
-        RxBindings.setSelected(chip, isSelected);
         String dotTone = "released".equals(state) ? "done"
-                : ("rolled_back".equals(state) || "failed".equals(state) || "rollback_failed".equals(state) ? "error" : "active");
+                : ("rolled_back".equals(state) || "failed".equals(state) || "deploy_failed".equals(state) || "rollback_failed".equals(state) ? "error" : "active");
         HTMLElement dot = add(chip, "span", "");
         dot.setAttribute("slot", "icon");
         dot.className = "release-scope-dot";
-        dot.setAttribute("data-tone", dotTone);
+        chip.setAttribute("data-tone", dotTone);
         dot.setAttribute("aria-hidden", "true");
+        bindScope(chip, host, rid, isSelected);
+    }
+
+    private static void bindScope(HTMLElement chip, Releases host, String rid, boolean selected) {
+        RxBindings.setSelected(chip, selected);
         chip.addEventListener("click", evt -> {
-            if (isSelected) {
+            // Material toggles before dispatching click. A scope cannot toggle itself off.
+            if (selected) {
                 evt.preventDefault();
                 RxBindings.setSelected(chip, true);
                 return;
             }
-            pendingFocusScope = rid;
-            host.setReleaseScope(rid, false, true);
+            host.setReleaseScope(rid, rid.isEmpty(), true);
+            // The panel is replaced synchronously. Wait for the new shadow button to render.
+            DomGlobal.requestAnimationFrame(ts -> {
+                HTMLElement active = (HTMLElement) DomGlobal.document.querySelector(
+                        "#release-scope-bar md-filter-chip[selected]");
+                if (active != null && DomGlobal.document.activeElement == DomGlobal.document.body) {
+                    active.focus();
+                }
+            });
         });
     }
 }

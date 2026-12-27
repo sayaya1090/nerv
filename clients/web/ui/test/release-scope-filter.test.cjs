@@ -89,8 +89,8 @@ test('CASE-NERV-975: ReleaseScopeBar uses md-chip-set + md-filter-chip with >=48
   assert.match(scopeBarJava, /add\(chips,\s*"md-filter-chip",\s*""\)/, 'scope bar chips must use md-filter-chip');
   assert.match(scopeBarJava, /dot\.setAttribute\("slot",\s*"icon"\)/, 'status dot must render in md-filter-chip icon slot');
   assert.match(scopeBarJava, /RxBindings\.setSelected\(/, 'must sync MD3 selected state');
-  assert.match(scopeBarJava, /pendingFocusScope/, 'must restore keyboard focus to selected scope chip after rerender');
+  assert.match(scopeBarJava, /#release-scope-bar md-filter-chip\[selected\][\s\S]*active\.focus\(\)/, 'must restore keyboard focus to selected scope chip after rerender');
   assert.match(cssPart, /md-filter-chip\.release-scope-chip\s*\{[\s\S]*border:\s*none;[\s\S]*background:\s*transparent;[\s\S]*--md-filter-chip-selected-container-color:/);
-  assert.match(cssPart, /@media\s*\(max-width:\s*720px\)[\s\S]*md-filter-chip\.release-scope-chip\s*\{[\s\S]*min-width:\s*48px;[\s\S]*min-height:\s*48px;/);
+  assert.match(cssPart, /md-filter-chip\.release-scope-chip\s*\{[\s\S]*min-width:\s*48px;[\s\S]*min-height:\s*48px;[\s\S]*padding:\s*8px 0;[\s\S]*--md-filter-chip-container-height:\s*32px;/);
   assert.ok(consoleCss.includes('md-filter-chip.release-scope-chip'));
 });
