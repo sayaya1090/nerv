@@ -516,6 +516,7 @@
     $("snackbar")?.close?.();
     for (const tst of document.querySelectorAll("md-toast[open]")) tst.close?.();
     clearNav();
+    if (typeof syncDocumentTitle === "function") syncDocumentTitle({signedOut: true});
     $("workspace").hidden = true; $("login").hidden = false;
     $("token").value = "";
     if (opts.local && $("local-login") && !$("local-login").hidden) {
