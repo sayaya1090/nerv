@@ -154,10 +154,10 @@ nerv-web -addr 127.0.0.1:18180 -config nerv.toml
 이제 첫 실제 작업인 `CASE-01`을 웹 콘솔의 `새 케이스 개설` 패널 또는 CLI로 열어 끝까지 완주합니다.
 
 ```bash
-# 1) 첫 케이스 개설 (웹 콘솔 /cases 상단 '새 케이스 개설' 폼에서도 동일하게 생성 가능)
+# 1) 첫 케이스 개설 (웹 콘솔 /work/cases 상단 '새 케이스 개설' 폼에서도 동일하게 생성 가능)
 ./nerv case new -id CASE-01 -goal "주문 단건 조회 엔드포인트 입력 검증 누락 수정" -minutes 45 -cost 2.0
 
-# 2) 등록된 Vault에 있던 기존 설계 메모를 참고 문서(reference_only)로 첨부 (웹 /cases/CASE-01에서도 가능)
+# 2) 등록된 Vault에 있던 기존 설계 메모를 참고 문서(reference_only)로 첨부 (웹 /work/cases/CASE-01에서도 가능)
 ./nerv doc attach -case CASE-01 -vault team-notes -file adr/001-order-validation.md
 
 # 3) 읽기 전용 격리 셀에서 원인 조사 수행 및 재현 증거 확보
@@ -186,7 +186,7 @@ nerv-web -addr 127.0.0.1:18180 -config nerv.toml
 ./nerv case run -id CASE-01 -branch main
 
 # 6) 종료된 첫 케이스의 완료 보고서를 Obsidian Vault 및 Confluence 페이지로 발행
-#    (웹 콘솔 /cases/CASE-01 하단 '보고서 발행 (Obsidian)' / '보고서 발행 (Confluence)' 버튼과 동일)
+#    (웹 콘솔 /work/cases/CASE-01 하단 '보고서 발행 (Obsidian)' / '보고서 발행 (Confluence)' 버튼과 동일)
 ./nerv doc export-retro -case CASE-01 -vault team-notes
 ./nerv doc export-retro -case CASE-01 -confluence ops-wiki
 ```
@@ -218,7 +218,7 @@ sequenceDiagram
     Lead->>NERV: 릴리즈 카드에서 Obsidian / Confluence 릴리즈 노트 발행
 ```
 
-1. **오염 격리 수렴, 다중 유사 이슈 묶음 발행 및 중복 티켓 자동 종결**: GitHub 웹훅(`POST /webhooks/github`) 또는 상시 스케줄러(`connector_sync`)로 들어온 이슈 `#142`, `#143`은 구역 설정과 무관하게 `external_sourced: true`가 부여되어 `ISS-EXT-<8자리해시>`로 등록됩니다. 개발팀 리드는 `/cases` 상단 트리아지 패널(또는 `./nerv issue bundle -issues ISS-EXT-...,ISS-EXT-... -case CASE-11 -goal "..."`)에서 유사 이슈들을 하나의 `CASE-11`로 묶어 발행하고, 케이스 없이 처리 가능한 중복 이슈나 오탐 티켓은 담당 좌석이 종결 댓글을 작성해 원본 GitHub 이슈/GitLab MR까지 바로 닫습니다(`nerv issue close ... -push-external`). 아직 조사 중인 미검증 이슈는 `completed` 종결이 차단되어 릴리즈 관문을 우회할 수 없습니다.
+1. **오염 격리 수렴, 다중 유사 이슈 묶음 발행 및 중복 티켓 자동 종결**: GitHub 웹훅(`POST /webhooks/github`) 또는 상시 스케줄러(`connector_sync`)로 들어온 이슈 `#142`, `#143`은 구역 설정과 무관하게 `external_sourced: true`가 부여되어 `ISS-EXT-<8자리해시>`로 등록됩니다. 개발팀 리드는 `/work/cases` 상단 트리아지 패널(또는 `./nerv issue bundle -issues ISS-EXT-...,ISS-EXT-... -case CASE-11 -goal "..."`)에서 유사 이슈들을 하나의 `CASE-11`로 묶어 발행하고, 케이스 없이 처리 가능한 중복 이슈나 오탐 티켓은 담당 좌석이 종결 댓글을 작성해 원본 GitHub 이슈/GitLab MR까지 바로 닫습니다(`nerv issue close ... -push-external`). 아직 조사 중인 미검증 이슈는 `completed` 종결이 차단되어 릴리즈 관문을 우회할 수 없습니다.
 2. **런북 버전 고정 및 승인 후 불변성**: `./nerv doc attach -case CASE-11 -decision dec_deploy_REL-01 -confluence ops-wiki -page 983041`(또는 웹 케이스 상세 첨부 폼)로 장애 런북을 연결하면 검토 시점 버전(`12`), `SHA-256`, 본문 발췌문이 고정됩니다. 이미 승인된 결정(`resolved == true`)에는 문서를 다시 덮어씌울 수 없으며(`ErrDecisionAlreadyResolved`), 이후 케이스에 추가 첨부한 최신 버전(`13`)은 별도 `승인 이후 후속 첨부` 항목으로 분리 보존됩니다.
 3. **러너 실측 기반 경쟁 실행 (`fan_out`)**: 성능 개선 태스크에 `fan_out: 2`와 `winner_metric: "runner:go-test@p99_ms:min"`을 지정하면 두 대의원이 각자 격리 워크트리에서 경쟁합니다. 에이전트가 응답 본문에 적은 수치는 무시하고 오직 허용목록 러너가 측정한 `p99_ms`(`95ms` 대 `132ms`)만으로 승자를 자동 채택합니다.
 4. **릴리즈 CI 커넥터 고정, Argo CD 동기화, Prometheus 카나리 관측**:
@@ -242,7 +242,7 @@ sequenceDiagram
 
 여러 케이스를 병렬로 돌리는 도중 에이전트가 엉뚱한 방향으로 흘러가거나, 특정 프로바이더의 쿼터가 바닥나거나, 원인을 못 찾고 헤매는 운영 상황입니다.
 
-1. **결정 전 실시간 방향 개입 및 즉시 중단 (`SteerCase`)**: 결정 카드가 올라오기도 전에 `orders-api` 에이전트가 불필요한 DB 스키마 변경 쪽으로 파고드는 징후가 보이면, 관리자는 `/cases` 카드의 **`개입 / 스티어링`** 버튼(또는 `/agents` 런타임 카드의 **`방향 개입`** / **`즉시 중단`**, CLI `./nerv case steer -id CASE-11 -action interrupt_and_steer -pin -msg "스키마 변경 없이 배치 쿼리 안에서만 해결하라"`)을 실행합니다. 코디네이터는 가동 중인 하위 프로세스 그룹을 즉시 정지시키고 오탐 `delegate_failover` 카드 없이 케이스를 `coordinating` 단계로 세운 뒤, 지시사항을 `RoleDossier` 상시 수칙에 고정하고 후속 조사/실행 프롬프트 최상단에 자동 주입합니다. (케이스 개설 전 사전 브리핑이 필요할 때는 `/seats` 화면 또는 `nerv seat ask -id orders-api -session arch-check -q "..."`로 유휴 좌석에 멀티세션 질의를 보냅니다.)
+1. **결정 전 실시간 방향 개입 및 즉시 중단 (`SteerCase`)**: 결정 카드가 올라오기도 전에 `orders-api` 에이전트가 불필요한 DB 스키마 변경 쪽으로 파고드는 징후가 보이면, 관리자는 `/work/cases` 카드의 **`개입 / 스티어링`** 버튼(또는 `/agents` 런타임 카드의 **`방향 개입`** / **`즉시 중단`**, CLI `./nerv case steer -id CASE-11 -action interrupt_and_steer -pin -msg "스키마 변경 없이 배치 쿼리 안에서만 해결하라"`)을 실행합니다. 코디네이터는 가동 중인 하위 프로세스 그룹을 즉시 정지시키고 오탐 `delegate_failover` 카드 없이 케이스를 `coordinating` 단계로 세운 뒤, 지시사항을 `RoleDossier` 상시 수칙에 고정하고 후속 조사/실행 프롬프트 최상단에 자동 주입합니다. (케이스 개설 전 사전 브리핑이 필요할 때는 `/companions` 화면 또는 `nerv seat ask -id orders-api -session arch-check -q "..."`로 유휴 좌석에 멀티세션 질의를 보냅니다.)
 2. **쿼터 소진 즉시 단락과 3축 전환**: `codex` 실행 중 사용량 한도 초과 응답이 감지되면 코디네이터는 남은 재시도를 즉시 생략하고 `quota_exhausted` 상태와 리셋 시각을 기록합니다. 관리자는 수신함 `delegate_failover` 카드에서 원클릭으로 승인하거나 `./nerv seat switch -id orders-qa -delegate magi`를 실행해 직무 기억(`RoleDossier`) 손실 없이 실행 하네스, 엔드포인트, 모델 중 필요한 축만 교체합니다.
 3. **50% 정체 경보(`at_risk`)와 100% 서킷 브레이커**: 메모리 누수 조사 케이스(`CASE-15`, 예산 40분)가 20분을 넘기도록 재현 증거(`evidence_secured`)를 확보하지 못하면 케이스 상태가 자동으로 `at_risk`로 전환되어 케이스 상황판 상단에 경보가 뜹니다(케이스 상세 진입 시 스티어링 콕핏도 자동 펼침). 40분을 모두 소진하면 코디네이터가 프로세스 그룹 전체(`-pgid`)에 `SIGTERM` → 5초 후 `SIGKILL`을 보내 백그라운드 자식 프로세스까지 회수하고, 관리자가 `+15분 연장`(`extend_15m`)을 선택하면 멈추기 직전 단계(`investigating` 또는 `coordinating`)로 예산이 증액되어 복귀합니다.
 4. **업무 기록 수동 정리와 `/cost` 승인 피로도 점검**: 관리자가 `/agents` 화면에서 정리를 요청하면 후보가 쌓인 좌석의 업무 기록을 정리하며, 관리자는 웹 콘솔 `비용`(`/cost`) 화면 또는 `./nerv usage`로 좌석별 재시도 낭비 토큰과 초단기(`3초 미만`) 고무도장 승인 경보(`RubberStampWarning`) 여부를 점검합니다.
@@ -275,8 +275,8 @@ NERV는 일상적인 관제, 실시간 스티어링/중단, 이슈 묶음 처리
 
 1. **웹 운영 콘솔에서 직접 수행하는 작업**:
    - 실시간 수신함 심사(일회용 근거 토큰 발급, 담당 에이전트 참고 질의, 승인/거절/보류/중단) 및 구역(`secure`/`open`) 전환
-   - 새 케이스 개설, 다중 이슈 묶음 케이스 발행/배정 및 에이전트 댓글 종결(`/cases`), 결정 전 실시간 스티어링 및 실행 즉시 중단(`/cases`, `/cases/<id>`, `/agents`), 읽기 전용 격리 조사/헌장 상정/비준 및 참고 문서 연결/완료 보고서 발행(`/cases/<id>`, `-enable-execution` 시 셀 실행 포함)
-   - 담당 에이전트 등록, 3축 라우팅 전환, 에이전트 지식 정리, 에이전트에게 질문(멀티세션), 에이전트 지식 원칙 삭제(`/seats`) 및 반출 승인 요청(`/hub`)
+   - 새 케이스 개설, 다중 이슈 묶음 케이스 발행/배정 및 에이전트 댓글 종결(`/work/cases`), 결정 전 실시간 스티어링 및 실행 즉시 중단(`/work/cases`, `/work/cases/<id>`, `/agents`), 읽기 전용 격리 조사/헌장 상정/비준 및 참고 문서 연결/완료 보고서 발행(`/work/cases/<id>`, `-enable-execution` 시 셀 실행 포함)
+   - 담당 에이전트 등록, 3축 라우팅 전환, 에이전트 지식 정리, 에이전트에게 질문(멀티세션), 에이전트 지식 원칙 삭제(`/companions`) 및 반출 승인 요청(`/hub`)
    - 신규 릴리즈 계획 등록, 마일스톤 갱신/면제 요청, 후보 SHA CI 검증, Argo CD 동기화/헬스 대조, Prometheus 카나리 구간 지표 대조, 운영 배포 승인 상정 및 실행/긴급 롤백, 릴리즈 노트 발행(`/releases`)
    - 상시 백그라운드 스케줄러(`connector_sync`, `stale_triage`) 상태 확인 및 즉시 실행(`/agents`), 구역별 토큰/낭비/고무도장 심사 품질 감사(`/cost`)
    - 표시 언어 및 테마 변경, 실시간 `nerv doctor` 환경 진단, `nerv.toml` 런타임 설정 편집 및 무중단 반영(`/settings`)

@@ -14200,8 +14200,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (!cmd || !cmd.type) continue;
       if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
         const navTarget = (typeof resolveLegacyProjectsRedirect === "function" && resolveLegacyProjectsRedirect(cmd.path)) || cmd.path;
-        if (normalizeGuideNavPath(navTarget) !== normalizeGuideNavPath(appPath())) {
+        // A guide can open a form or switch a companion tab without changing the pathname.
+        const target = new URL(canonicalWorkPath(navTarget), location.origin);
+        const current = new URLSearchParams(location.search);
+        const changedQuery = [...target.searchParams].some(([key, value]) => key !== "ws" && current.get(key) !== value);
+        if (changedQuery || normalizeGuideNavPath(navTarget) !== normalizeGuideNavPath(appPath())) {
           if (!(await guideRacePromise(go(navTarget), 8000, abort$))) return;
+          if (pending?.kind === "leave_dirty") return;
           if (isCancelled()) return;
           await guidePollUntil(() => !navInFlight, 5000, 80, abort$);
           if (isCancelled()) return;
@@ -14346,7 +14351,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       ],
       cases: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.cases.overview"},
-        {selector: "#new-case-title, #nerv-view form, #nerv-view .flow-panel", msgKey: "shell.help.cases.create"},
+        {selector: "#new-case-goal, #cases-new-cta-btn, .work-tools", msgKey: "shell.help.cases.create"},
         {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
       ],
       releases: [

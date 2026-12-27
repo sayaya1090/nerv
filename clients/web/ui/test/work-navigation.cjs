@@ -21,6 +21,23 @@ async function check(browser, width) {
   };
   assert.equal(new URL(page.url()).pathname, '/work/cases');
   assert.equal(await page.locator('.squad-matrix').count(), 0);
+  if (width === 1440) {
+    // Same pathname: the guide must honor the create query before filling.
+    await page.evaluate(() => window.__nervGuideRx.dispatch([
+      {type: 'navigate', path: '/work/cases?create=1'},
+      {type: 'fill', selector: '#new-case-goal', value: '가이드 검증'},
+      {type: 'attention', selector: '#submit-new-case', message: '검토 후 등록하세요.'},
+    ]));
+    await page.locator('.guide-coachmark-msg').filter({hasText: '검토 후 등록하세요.'}).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('create'), '1');
+    assert.equal(await page.locator('details.new-case-panel[open] #new-case-goal').evaluate(el => el.value), '가이드 검증');
+    await page.locator('.guide-coachmark-close').click();
+    await page.reload();
+    if (await page.getByText('관리자로 체험', {exact: true}).isVisible()) {
+      await page.getByText('관리자로 체험', {exact: true}).click();
+    }
+    await page.locator('.case-board').waitFor();
+  }
   await tap(0, '/work');
   if (width === 1440) {
     await page.evaluate(() => window.NervConsole.setLang('en'));
