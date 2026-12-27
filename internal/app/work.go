@@ -54,7 +54,11 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 				derived[src] = append(derived[src], c.ID)
 			}
 		}
-		view.Items = append(view.Items, work.WorkItem{Kind: work.Case, ID: c.ID, SeatID: c.AssignedSeat, Title: c.Goal, Status: string(c.State)})
+		view.Items = append(view.Items, work.WorkItem{
+			Kind: work.Case, ID: c.ID, SeatID: c.AssignedSeat,
+			Title: c.Goal, Status: string(c.State),
+			Archived: s.GetCaseArchive(c.ID, z, c.Zone).Archived,
+		})
 		if !history || q.Kind == work.Routine || q.RoutineID != "" || (q.CaseID != "" && q.CaseID != c.ID) {
 			continue
 		}
