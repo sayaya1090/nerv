@@ -327,7 +327,7 @@ final class IssueTriagePanel {
                 handlingBar.setAttribute("role", "group");
                 handlingBar.setAttribute("aria-label", Labels.t("cases.issueTag.handling", "처리 유형"));
                 add(handlingBar, "span", Labels.t("cases.issueTag.handling", "처리 유형")).className = "issue-handling-label";
-                HTMLElement handlingChips = add(handlingBar, "div", "");
+                HTMLElement handlingChips = add(handlingBar, "md-chip-set", "");
                 handlingChips.className = "issue-handling-chips";
                 String[][] handlingChoices = new String[][]{
                         {"", Labels.t("cases.issueTag.autoShort", "자동")},
@@ -480,9 +480,9 @@ final class IssueTriagePanel {
         HTMLElement bulkStatus = add(bulkBar, "div", "");
         bulkStatus.className = "issue-bulk-status";
 
-        HTMLElement modeBar = add(bulkBar, "div", "");
+        HTMLElement modeBar = add(bulkBar, "md-chip-set", "");
         modeBar.className = "issue-bulk-mode-bar";
-        modeBar.setAttribute("role", "tablist");
+        modeBar.setAttribute("role", "group");
         modeBar.setAttribute("aria-label", Labels.t("cases.bulkModeLabel", "선택 이슈 처리 방식"));
 
         Map<String, HTMLElement> modeChips = new LinkedHashMap<>();
@@ -735,13 +735,9 @@ final class IssueTriagePanel {
             final String modeKey = def[0];
             HTMLElement chip = add(modeBar, "md-filter-chip", "");
             chip.setAttribute("label", def[1]);
-            chip.setAttribute("role", "tab");
             chip.setAttribute("data-bulk-mode", modeKey);
             chip.className = "issue-bulk-mode-chip";
-            chip.addEventListener("click", evt -> {
-                evt.preventDefault();
-                bulkMode$.next(modeKey);
-            });
+            chip.addEventListener("click", evt -> bulkMode$.next(modeKey));
             modeChips.put(modeKey, chip);
         }
         triageBag.add(bulkMode$.subscribe(cur -> {
@@ -750,7 +746,6 @@ final class IssueTriagePanel {
             for (Map.Entry<String, HTMLElement> e : modeChips.entrySet()) {
                 boolean on = e.getKey().equals(nextMode);
                 e.getValue().className = "issue-bulk-mode-chip" + (on ? " is-active" : "");
-                e.getValue().setAttribute("aria-selected", on ? "true" : "false");
                 jsinterop.base.Js.asPropertyMap(e.getValue()).set("selected", on);
                 if (on) e.getValue().setAttribute("selected", "");
                 else e.getValue().removeAttribute("selected");
