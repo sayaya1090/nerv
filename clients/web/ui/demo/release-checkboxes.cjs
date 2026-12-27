@@ -2,6 +2,14 @@
 
 const assert = require('node:assert/strict');
 
+async function checkKeyboardFocus(page, name) {
+  const input = page.getByRole('checkbox', {name, exact: true});
+  await input.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  assert.ok(await input.evaluate(el => el.matches(':focus')), name);
+}
+
 async function checkToggle(page, name, label, initial) {
   // The role must resolve to the native input inside MD3, including after a card redraw.
   const input = page.getByRole('checkbox', {name, exact: true});
@@ -10,11 +18,7 @@ async function checkToggle(page, name, label, initial) {
   assert.ok(await input.evaluate(el => el.matches('input[type=checkbox]')), name);
   assert.equal(await input.isChecked(), initial, name);
   const changes = await page.evaluate(() => window.releaseCheckboxChanges);
-  await input.focus();
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Tab');
-  assert.ok(await input.evaluate(el => el.matches(':focus')), name);
-  await page.keyboard.press('Space');
+  await input.press('Space');
   assert.equal(await input.isChecked(), !initial, name);
   assert.equal(await page.evaluate(() => window.releaseCheckboxChanges), changes + 1, name);
   await label.click();
@@ -45,6 +49,8 @@ module.exports = async function checkReleaseCheckboxes(browser, url) {
         const names = await labels.allTextContents();
         assert.equal(names.length, 6);
         // Checklist labels are user content, independent of the console locale.
+        // Test tab order before any saves can replace a sibling between key presses.
+        for (const name of names) await checkKeyboardFocus(page, name);
         for (const name of names) {
           const row = page.locator('.milestone-board .ms-chk-item').filter({hasText: name});
           const initial = await row.evaluate(el => el.classList.contains('is-checked'));
@@ -63,6 +69,7 @@ module.exports = async function checkReleaseCheckboxes(browser, url) {
         const lang = locale.split('-')[0];
         const name = require('../releases-ui/src/main/i18n/language.' + lang + '.json')['releases.plan.autoMergePRs'];
         assert.equal(await label.textContent(), name);
+        await checkKeyboardFocus(page, name);
         await checkToggle(page, name, label, true);
         console.log('PASS release checkbox names, Space and label click', locale, width);
       } finally {
