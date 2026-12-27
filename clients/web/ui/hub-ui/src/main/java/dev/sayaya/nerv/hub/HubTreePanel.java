@@ -84,7 +84,7 @@ final class HubTreePanel {
     }
 
     void ensureSpaceHomeShell(HTMLElement canvas, java.util.function.Consumer<String> onSearchChange) {
-        if (canvas == null || canvas.querySelector("#hub-wiki-home") != null) return;
+        if (canvas == null || "hub-wiki-home".equals(canvas.id) || canvas.querySelector("#hub-wiki-home") != null) return;
         canvas.innerHTML = "";
         HTMLElement homeRoot = add(canvas, "section", "");
         homeRoot.id = "hub-wiki-home";
@@ -129,7 +129,8 @@ final class HubTreePanel {
         Host.setContextFocus("", "", "");
 
         ensureSpaceHomeShell(canvas, onSearchChange);
-        HTMLElement homeRoot = (HTMLElement) canvas.querySelector("#hub-wiki-home");
+        HTMLElement homeRoot = "hub-wiki-home".equals(canvas.id)
+                ? canvas : (HTMLElement) canvas.querySelector("#hub-wiki-home");
         if (homeRoot == null) return;
         HTMLElement homeSearch = (HTMLElement) homeRoot.querySelector("#hub-home-search");
         HTMLElement resultsHost = (HTMLElement) homeRoot.querySelector("#hub-home-results");
