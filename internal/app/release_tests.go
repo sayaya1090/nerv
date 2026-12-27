@@ -189,6 +189,10 @@ func (agentAutoRunner) Run(ctx context.Context, s *Service, r *delivery.Release,
 		return nextMilestone, s.recoverVerification(ctx, *r, *m)
 	}
 	_, _, err := s.RunReleaseAgentVerificationMilestone(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry)
+	// A batch can continue other stages while the detached script is running.
+	if opts.MilestoneID == "" && errors.Is(err, errSelfDeployPending) {
+		return nextMilestone, nil
+	}
 	return nextMilestone, err
 }
 

@@ -193,7 +193,9 @@ func (s *Service) AutoRequestReleaseFailureTriage(ctx context.Context, releaseID
 
 	created := 0
 	for _, m := range checkRel.TestSchedule {
-		if m.Status != delivery.MilestoneFailed {
+		// Interrupted verification already has a case and a recovery decision.
+		// A missing run owner is not evidence of a candidate defect.
+		if m.Status != delivery.MilestoneFailed || m.VerificationRecovery != "" {
 			continue
 		}
 		msID := strings.TrimSpace(m.MilestoneID)
@@ -358,7 +360,7 @@ func (s *Service) IsReleaseFailureTriageStale(card caseflow.DecisionItem, rels m
 	}
 	for _, m := range checkRel.TestSchedule {
 		if m.MilestoneID == milestoneID {
-			return m.Status == delivery.MilestonePassed || m.Status == delivery.MilestoneWaived
+			return m.VerificationRecovery != "" || m.Status == delivery.MilestonePassed || m.Status == delivery.MilestoneWaived
 		}
 	}
 	return true
@@ -401,6 +403,11 @@ func (s *Service) ExecuteReleaseFailureTriageAction(ctx context.Context, card ca
 
 	switch res.Action {
 	case "create_fix_case":
+		for _, m := range rel.TestSchedule {
+			if m.MilestoneID == milestoneID && m.VerificationRecovery != "" {
+				return res, fmt.Errorf("%w: %s 검증 재개 결정을 확인하세요", ErrInvalidReleaseState, m.VerificationCaseID)
+			}
+		}
 		binding := strings.TrimSpace(card.TargetSHA256)
 		if binding == "" {
 			binding = releaseCandidateBinding(rel)
