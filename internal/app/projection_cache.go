@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -239,6 +240,9 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		c, err = caseflow.New(caseID, p.Goal, p.Zone, p.MaxMinutes, p.MaxCostUSD)
 		if err != nil {
 			return nil, err
+		}
+		if !ev.TS.IsZero() {
+			c.CreatedAt = ev.TS.UTC().Format(time.RFC3339Nano)
 		}
 		c.WorkspaceID = p.WorkspaceID
 		c.ProjectID = p.ProjectID

@@ -1218,10 +1218,11 @@
       const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
-      const [body, nativeDraw, workData] = await Promise.all([
-        menu.id === "dashboard" ? loadDashboard(scope, reqOpts) : request("/api/" + route + scope + reportQuery + releaseQuery, reqOpts),
+      const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts)
+        : request("/api/" + route + scope + reportQuery + releaseQuery, reqOpts);
+      const [nativeDraw, [body, workData]] = await Promise.all([
         screen(menu.id),
-        work && loadWork(work, scope, reqOpts)
+        loadScreenWithWork(bodyRequest, work, scope, reqOpts)
       ]);
       const draw = work ? workRenderer(work, nativeDraw) : nativeDraw;
       if (page !== version || isAborted()) { clearRouteLeaveState(); return; }

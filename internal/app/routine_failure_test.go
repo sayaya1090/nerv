@@ -42,6 +42,7 @@ func TestWorkRoutineInterruptedRestart(t *testing.T) {
 	}
 	sc := NewService(st, nil).Scheduler()
 	rt := &CompanionRoutine{ID: "test", Zone: zone.Open, Enabled: true, LastStatus: RoutineStatusRunning, LastRunID: "RRUN-old", NextRunAt: time.Now().UTC().Format(time.RFC3339)}
+	rt.CreatedAt = "2026-01-02T03:04:05Z"
 	sc.routines[rt.ID] = rt
 	sc.upsertRoutineRunLocked(RoutineRunRecord{RunID: rt.LastRunID, RoutineID: rt.ID, Zone: rt.Zone, Status: RoutineStatusRunning})
 	if err := sc.persistRoutinesLocked(); err != nil {
@@ -54,6 +55,9 @@ func TestWorkRoutineInterruptedRestart(t *testing.T) {
 			t.Fatal(ids)
 		}
 		snap := after.routines[rt.ID]
+		if snap.CreatedAt != rt.CreatedAt {
+			t.Fatalf("interruption recovery changed creation time to %q", snap.CreatedAt)
+		}
 		if snap.Enabled || !snap.AutoPaused || snap.LastStatus != RoutineStatusPaused || len(after.routineRuns) != 1 || after.routineRuns[0].Reason != "interrupted" {
 			t.Fatal(snap, after.routineRuns)
 		}

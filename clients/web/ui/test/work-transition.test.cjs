@@ -7,7 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 function workShell(request) {
-  const sandbox = {request, URL, URLSearchParams, location: {origin: "https://console.example", search: ""}};
+  const sandbox = {request, t: (key, fallback) => fallback, URL, URLSearchParams, location: {origin: "https://console.example", search: ""}};
   const source = fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/webapp/js/16-work.js"), "utf8");
   vm.runInNewContext(source, sandbox);
   return sandbox;
@@ -260,4 +260,187 @@ test("CASE-NERV-972: search keeps logical focus, detail focuses heading, back na
   assert.equal(sandbox.applyWorkFocusAfterRender(rootWithoutItem, {owner: "", tab: "", id: ""}, "/work?q=CASE-11", false), true);
   assert.equal(scrolledY, 180);
   assert.equal(focused, workList);
+});
+
+test("CASE-NERV-978: creation dates never come from retries, archival, edits or run times", () => {
+  const shell = workShell();
+  const at = "2026-12-26T01:00:00Z";
+  const cases = [{case_id: "C", archived_at: at, dashboard: {first_at: at, last_at: at}}];
+  const routines = [{id: "R", updated_at: at, last_run_at: at, next_run_at: at}];
+  const items = [{id: "C", type: "case"}, {id: "R", type: "routine"}];
+  for (const history of [{routines}, {items, routines}]) {
+    const {rows} = shell.workRows(cases, history);
+    assert.equal(rows.length, 2);
+    for (const row of rows) assert.equal(shell.workRowCreatedAt(row), "");
+    assert.equal(shell.canSortWorkByCreatedAt(rows), false);
+  }
+  assert.equal(shell.workRowCreatedAt({data: {started_at: at, finished_at: at}}), "");
+
+  // The optional field may arrive on the combined item or its source record.
+  items[0].created_at = at;
+  routines[0].created_at = "2026-12-20T09:00:00Z";
+  const {rows} = shell.workRows(cases, {items, routines});
+  assert.equal(shell.workRowCreatedAt(rows[0]), at);
+  assert.equal(shell.workRowCreatedAt(rows[1]), routines[0].created_at);
+  assert.equal(shell.canSortWorkByCreatedAt(rows), true);
+  rows[0].created_at = "unknown";
+  assert.equal(shell.canSortWorkByCreatedAt(rows), false);
+  assert.equal(shell.formatWorkDate(shell.workRowCreatedAt(rows[0])), "");
+});
+
+test("CASE-NERV-978: all-work status tones, conditional date sorting, filter reset, permission-gated creation, and KO/EN i18n", () => {
+  const ko = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/i18n/language.ko.json"), "utf8"));
+  const en = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/i18n/language.en.json"), "utf8"));
+  for (const key of [
+    "work.searchPlaceholder", "work.resetFilters", "work.createMenu",
+    "work.colTitle", "work.createdAt", "work.unassigned", "work.dateMissing",
+    "work.sortNewest", "work.sortOldest", "work.sortByCreated", "work.emptyFiltered"
+  ]) {
+    assert.ok(ko[key], `missing ko key ${key}`);
+    assert.ok(en[key], `missing en key ${key}`);
+  }
+
+  const shell = workShell();
+  assert.equal(shell.workStatusTone("failed"), "error");
+  assert.equal(shell.workStatusTone("at_risk"), "error");
+  assert.equal(shell.workStatusTone("blocked_on_decision"), "warning");
+  assert.equal(shell.workStatusTone("paused"), "warning");
+  assert.equal(shell.workStatusTone("cell_running"), "active");
+  assert.equal(shell.workStatusTone("investigating"), "active");
+  assert.equal(shell.workStatusTone("verified"), "success");
+  assert.equal(shell.workStatusTone("closed"), "success");
+  assert.equal(shell.workStatusTone("idle"), "neutral");
+
+  // Date sorting is only enabled when ALL visible rows have valid created_at timestamps
+  assert.equal(shell.canSortWorkByCreatedAt([
+    {data: {created_at: "2026-11-28T09:12:00Z"}},
+    {data: {created_at: "2026-11-29T10:00:00Z"}},
+  ]), true);
+  assert.equal(shell.canSortWorkByCreatedAt([
+    {data: {created_at: "2026-11-28T09:12:00Z"}},
+    {data: {}},
+  ]), false);
+  assert.equal(shell.canSortWorkByCreatedAt([
+    {data: {created_at: "2026-11-28T09:12:00Z"}},
+  ]), false);
+
+  // Filter active detection & reset path preserves companion scope while clearing filters
+  assert.equal(Boolean(shell.workActiveFilters(new URLSearchParams(""), {owner: "", tab: ""}).length), false);
+  assert.equal(Boolean(shell.workActiveFilters(new URLSearchParams("q=CASE-11"), {owner: "", tab: ""}).length), true);
+  assert.equal(Boolean(shell.workActiveFilters(new URLSearchParams("include_archived=1"), {owner: "", tab: ""}).length), true);
+  assert.equal(
+    shell.workResetPath("/companions/orders-api", new URLSearchParams("tab=work&view=&q=foo&status=failed&page=2&include_archived=1")),
+    "/companions/orders-api?tab=work&view="
+  );
+  assert.equal(
+    shell.workResetPath("/work", new URLSearchParams("q=foo&type=case&seat_id=qa&status=closed&sort=created_asc")),
+    "/work"
+  );
+
+  // Render all-work table with unassigned owner, missing date, and viewer permissions (no create links)
+  const makeEl = tag => {
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      className: "",
+      textContent: "",
+      children: [],
+      attrs: {},
+      dataset: {},
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      append(...nodes) { this.children.push(...nodes); },
+      insertBefore(node, ref) {
+        const existing = this.children.indexOf(node);
+        if (existing >= 0) this.children.splice(existing, 1);
+        const i = this.children.indexOf(ref);
+        if (i >= 0) this.children.splice(i, 0, node);
+        else this.children.push(node);
+      },
+      add(opt) { this.children.push(opt); },
+    };
+    return el;
+  };
+  const findAll = (node, pred, out = []) => {
+    if (!node || typeof node !== "object") return out;
+    if (pred(node)) out.push(node);
+    for (const c of node.children || []) findAll(c, pred, out);
+    return out;
+  };
+  const src = fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/webapp/js/16-work.js"), "utf8");
+  const renderSandbox = {
+    request: async () => ({}),
+    URL,
+    URLSearchParams,
+    location: {origin: "https://console.example", search: ""},
+    document: {createElement: makeEl},
+    Option: function(text, value) { return {tagName: "OPTION", text, value}; },
+    t: (k, fb) => en[k] || fb,
+    routineStatusMeta: s => ({label: s}),
+    appPath: () => "/work",
+    buildAppURL: p => p,
+    go: () => {},
+    zone: "open",
+    manager: false,
+    lang: "en",
+  };
+  vm.runInNewContext(src, renderSandbox);
+
+  const root = makeEl("div");
+  const items = [
+    {type: "case", id: "CASE-1", title: "Very long case title for layout check", seat: "orders-api", status: "cell_running", data: {created_at: "2026-11-28T09:12:00Z"}},
+    {type: "routine", id: "rt_daily", title: "Daily regression", seat: "", status: "paused", data: {}},
+  ];
+  renderSandbox.renderWork(root, {owner: "", tab: "", id: ""}, new URLSearchParams(""), items, items, {}, false, false, []);
+
+  // Table header & rows exist
+  assert.equal(findAll(root, n => n.className === "work-table-head").length, 1);
+  assert.equal(findAll(root, n => n.className === "work-card work-row").length, 2);
+  // Status badges carry both text and semantic tone
+  const badges = findAll(root, n => n.className === "work-status-badge");
+  assert.deepEqual(badges.map(b => b.dataset.tone), ["active", "warning"]);
+  // Unassigned fallback & missing date indicator rendered cleanly
+  assert.equal(findAll(root, n => n.textContent === "Unassigned").length, 1);
+  assert.equal(findAll(root, n => (n.className || "").includes("work-date-missing")).length, 1);
+  // Mixed created_at -> date sort button is hidden
+  assert.equal(findAll(root, n => n.className === "work-sort-btn").length, 0);
+  // Open/viewer role -> no create menu rendered
+  assert.equal(findAll(root, n => n.className === "work-create-menu").length, 0);
+
+  // Workspace-specific case and routine permissions are independent.
+  renderSandbox.zone = "secure";
+  for (const [manage, create, expected] of [[false, true, "New case"], [true, false, "New routine"]]) {
+    const scoped = makeEl("div");
+    renderSandbox.renderWork(scoped, {owner: "", tab: "", id: ""}, new URLSearchParams(), [], [], {}, manage, create, []);
+    assert.deepEqual(findAll(scoped, n => n.className === "work-create-link").map(n => n.textContent), [expected]);
+  }
+
+  // When all items have valid created_at and user is secure manager, date sort + both create links render
+  renderSandbox.zone = "secure";
+  renderSandbox.manager = true;
+  const root2 = makeEl("div");
+  const datedItems = [
+    {type: "case", id: "CASE-1", title: "Older case", seat: "orders-api", status: "closed", data: {created_at: "2026-11-28T09:12:00Z"}},
+    {type: "case", id: "CASE-2", title: "Newer case", seat: "orders-api", status: "failed", data: {created_at: "2026-11-30T09:12:00Z"}},
+  ];
+  renderSandbox.renderWork(root2, {owner: "", tab: "", id: ""}, new URLSearchParams("sort=created_desc"), datedItems, datedItems, {}, true, true, []);
+  assert.equal(findAll(root2, n => n.className === "work-sort-btn").length, 1);
+  assert.deepEqual(
+    findAll(root2, n => n.className === "work-title").map(n => n.textContent),
+    ["Newer case", "Older case"]
+  );
+  assert.deepEqual(
+    findAll(root2, n => (n.className || "").includes("work-create-link")).map(n => n.textContent),
+    ["New case", "New routine"]
+  );
+});
+
+
+test("all work never downgrades an authorization failure or two failed reads to an empty list", async () => {
+  const route = {tab: "", owner: "", id: ""};
+  const failed = status => Promise.reject(Object.assign(new Error("request failed"), {status}));
+  for (const status of [401, 403]) {
+    await assert.rejects(workShell(() => failed(status)).loadScreenWithWork(Promise.resolve({}), route, "", {}), {status});
+    await assert.rejects(workShell(async () => ({})).loadScreenWithWork(failed(status), route, "", {}), {status});
+  }
+  await assert.rejects(workShell(() => failed(503)).loadScreenWithWork(failed(500), route, "", {}), {status: 500});
 });

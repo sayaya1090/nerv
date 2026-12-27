@@ -351,6 +351,7 @@ type BackMergeProgress struct {
 }
 
 type Case struct {
+	CreatedAt          string                  `json:"created_at,omitempty"`
 	BackMerge          *BackMergeProgress      `json:"back_merge,omitempty"`
 	ProjectID          string                  `json:"project_id,omitempty"`
 	WorkspaceID        string                  `json:"workspace_id,omitempty"`
