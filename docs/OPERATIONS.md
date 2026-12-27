@@ -258,13 +258,24 @@ output_tokens = 4096
 Git, Python 3.9+, Go, JDK, Node.js, curl과 콘솔 빌드 의존성을 갖춘 격리 호스트에서 신뢰하는 릴리즈 후보의 전체 SHA와 버전을 지정한다. 후보 코드를 실행하므로 검토되지 않은 커밋에는 사용하지 않는다. 아래 예시는 현재 릴리즈 후보와 일치하는지 먼저 대조한다.
 
 ```sh
-python3 scripts/verify-out-of-band.py dd7885e76fffe19afd5fa0be3539f0f6ba559627 v0.10.101 > drill.jsonl
+candidate=$(git rev-parse HEAD)  # 릴리즈 계획의 후보 SHA와 대조
+GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" \
+  python3 scripts/verify-out-of-band.py "$candidate" v0.10.101 > drill.jsonl
 ```
 
 스크립트는 임시 로컬 복제본과 전용 HOME, 빈 상태 디렉터리, 루프백 포트를 사용한다. 동일 소스에 식별용 콘솔을 넣은 기준 서버를 종료하고 후보의 `nerv-self-deploy.sh run`으로 두 바이너리를 빌드·교체한다. OS 서비스 재시작 명령만 훈련용 신호로 대체한다. 서버 중단 중 백업과 두 바이너리의 버전·해시를 확인하고 정적 데모를 빌드한다. 별도 루프백 서버에 복사한 데모의 HTML, 모의 API, 콘솔 JS 응답을 원본과 대조한다. 새 서버의 헬스체크, 영수증, 내장 `console.js` 원본 대조를 거친 뒤 임시 환경을 삭제한다.
 
 - 종료 코드 0과 `local_drill_passed`를 모두 확인한다. Release QA에 JSONL의 실행 ID, SHA, UTC 시각, 종료·교체·재기동 이벤트와 해시를 전달한다. 로컬 결과로 운영 배포 영수증을 작성하거나 마일스톤을 자동 통과시키지 않는다.
-- 이 훈련은 호스트 서비스 관리자와 GitHub 게시를 실행하지 않는다. 실제 게시 독립성 검증에는 러너 운영자가 승인된 격리 훈련에서 같은 후보의 `console-demo-pages.yml` 실행 ID, 실제 러너 이름·레이블, 게시 단계 시작·종료 시각 및 배포 커밋을 수집한다. 호스트 운영자가 별도로 기록한 NERV 중단 구간에 해당 실행이 포함되는지 대조한다. 기존 CI 성공 기록만 있는 경우 해당 항목은 미검증으로 남긴다.
+- 후보 확인 후 임시 경로의 `nerv.prev`, `nerv-web.prev`를 복원하고 실행 권한과 해시, 기준 서버의 헬스체크와 콘솔 응답을 확인한다. `backup_restored`는 격리 환경의 결과다. 운영 백업 경로와 서비스 관리자 접근 권한은 별도로 확인한다.
+
+**승인된 격리 훈련에서 실제 데모 게시 기록 대조**
+
+1. 위 명령에 `--pages-evidence <빈 디렉터리>`를 추가한다. JSONL은 이 디렉터리 밖에 둔다. 스크립트는 GitHub 인증이나 게시를 수행하지 않는다.
+2. 러너 운영자는 `awaiting_pages_evidence`가 출력된 뒤 동일 후보와 버전으로 승인된 `console-demo-pages.yml`을 실행한다. 훈련은 최대 30분간 격리 서버 포트를 매초 확인하며 기다린다. 호스트와 러너 시계는 UTC 기준으로 동기화한다.
+3. 게시가 끝나면 GitHub REST 응답 본문 두 개를 별도 위치에 저장한 후 지정 디렉터리로 옮긴다. `job.json`은 `GET /repos/sayaya1090/nerv/actions/jobs/{job_id}`, `commit.json`은 게시 직후 `GET /repos/sayaya1090/nerv-demo/commits/gh-pages`의 단일 객체다. 인증 헤더는 저장하지 않는다.
+4. `pages_evidence_matched`에서 후보 전체 SHA, 실행·작업 ID, 러너, 게시 구간과 데모 커밋을 확인한다. 작업 전체가 중단 구간 안에 있고 게시 단계 안에 해당 후보의 데모 커밋이 생성되어야 한다. 이후 교체·복원까지 성공하면 `local_drill_passed`의 `pages_evidence_matched`가 true다.
+
+기본 실행은 로컬 정적 파일만 검증한다. 실제 게시 기록을 대조해도 격리 서버 중단만 관측하므로 QA는 원본 실행 링크와 해당 러너가 검증 대상 환경에 속한다는 호스트 기록, 공개 페이지 버전을 별도로 확인한다. 이전 CI 성공이나 로컬 훈련만으로 게시 독립성을 통과 처리하지 않는다.
 
 ### 9.1 GitHub Actions 등 외부 CI에서 HMAC 서명 웹훅으로 케이스 생성 트리거
 
