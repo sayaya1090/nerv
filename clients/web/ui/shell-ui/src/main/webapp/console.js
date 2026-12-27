@@ -6198,8 +6198,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           message: bgOpFailed ? bgOpErrMsg : ""
         });
       }
-      submitting=false; $("apply").disabled=false; pending=null;
-      closeConfirm();
+      submitting = false;
+      // Local handlers close before navigating or invoking callbacks. A second
+      // Material close animation can dismiss the next confirmation.
+      if (pending === action) {
+        $("apply").disabled = false;
+        pending = null;
+        closeConfirm();
+      }
     }
   }
   function unwrapTokenInput(raw) {
