@@ -339,6 +339,67 @@ async function verifySeatTabs(page, width) {
   console.log('PASS companion tabs ' + width, geometry.map(b => Math.round(b.width)));
 }
 
+async function verifyCompanionList(page, width, count) {
+  const names = ['orders-api', 'payments-api', 'platform-architect', 'release-coordinator', 'saas-researcher'];
+  const seats = Array.from({length: count}, (_, i) => ({
+    seat_id: names[i] || (i === 5 ? 'frontend-' + 'internationalization'.repeat(3) : 'companion-' + i),
+    zone: 'secure', archetype_id: 'backend-dev', delegate: 'codex', model: 'gpt-5',
+  }));
+  const payload = {
+    zone:'secure', local_node:'node-seoul-hq', can_manage_workspace_seats:true, seats,
+    seat_runtime_states: {'orders-api': {state:'working'}, 'payments-api': {state:'idle'}},
+    active_runs: count ? [1, 2].map(n => ({seat_id:'orders-api', run_id:'run-' + n})) : [],
+    routines: count ? [{seat_id:'orders-api', id:'daily'}] : [],
+  };
+  const api = '**/api/seats?*';
+  const respond = route => route.fulfill({json:payload});
+  await page.route(api, respond);
+  await page.setViewportSize({width, height:850});
+  try {
+    await loginTo(page, '/companions');
+    const register = page.locator('.new-seat-panel > summary');
+    await register.waitFor();
+    const strip = page.locator('#team-hub-live-strip');
+    const title = page.locator('[data-seat-card] .card-link-title').first();
+    assert.equal(await page.locator('#companion-subtabs [data-companion-tab]').count(), 3);
+    assert.equal(await strip.locator('md-outlined-button, md-filled-button').count(), 0);
+    assert.ok(await register.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+    if (!count) {
+      await page.locator('#nerv-view .empty').waitFor();
+      assert.equal(await strip.count(), 0);
+      await register.press('Enter');
+      await page.locator('#new-seat-id').waitFor();
+    } else {
+      await title.waitFor();
+      assert.ok(await title.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+      const summary = strip.locator('summary');
+      assert.ok((await summary.innerText()).includes('(' + count + ')'));
+      assert.match(await summary.locator('.team-hub-run-count').innerText(), /2/);
+      const pills = strip.locator('[data-hub-seat]');
+      assert.equal(await pills.count(), count);
+      assert.equal(await pills.first().isVisible(), false);
+      await summary.press('Enter');
+      await page.keyboard.press('Tab');
+      assert.ok(await pills.first().evaluate(el => el.matches(':focus-visible')));
+      assert.match(await pills.first().innerText(), /Working|작업 중/i);
+      assert.match(await pills.first().innerText(), /2/);
+      await assertNoHorizontalOverflow(page, 'companion quick links ' + width + '/' + count);
+      if (count === 20) {
+        assert.ok(await pills.nth(5).evaluate(el => el.scrollWidth <= el.clientWidth));
+        await summary.press('Space');
+        assert.equal(await pills.first().isVisible(), false);
+      } else {
+        await page.keyboard.press('Enter');
+        await page.waitForURL(url => url.pathname === '/companions/orders-api' && url.searchParams.get('tab') === 'activity');
+        await page.locator('[data-seat-hub-panel="activity"]').waitFor();
+      }
+    }
+    console.log('PASS companion list', width, count);
+  } finally {
+    await page.unroute(api, respond);
+  }
+}
+
 async function testCompanionsHubAndCost(browser) {
   const page = await browser.newPage({hasTouch: true, viewport: {width: 1440, height: 900}});
   page.setDefaultTimeout(8000);
@@ -453,6 +514,10 @@ async function testCompanionsHubAndCost(browser) {
     if (url.pathname.startsWith('/api/')) return route.fulfill({json: {zone: 'secure'}});
     return route.fulfill({path: resolveStaticAsset(url.pathname)});
   });
+
+  for (const width of [360, 1440]) {
+    for (const count of [0, 5, 20]) await verifyCompanionList(page, width, count);
+  }
 
   // 1. /companions/operator 5-tab switch + /edit
   await loginTo(page, '/companions/operator');
