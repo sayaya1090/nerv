@@ -156,8 +156,15 @@ test("CASE-NERV-972: search keeps logical focus, detail focuses heading, back na
   };
 
   // 1) Search submit keeps focus in search input
+  const frames = [];
+  sandbox.requestAnimationFrame = fn => frames.push(fn);
   sandbox.__setPending({kind: "search"});
-  assert.equal(sandbox.applyWorkFocusAfterRender(rootWithItem, {owner: "", tab: "", id: ""}, "/work?q=CASE-11", false), true);
+  sandbox.scheduleWorkFocus(rootWithItem, {}, "/work");
+  sandbox.__setPending({kind: "search"});
+  frames.shift()(); // The archive filter's frame must not consume the newer search.
+  assert.equal(focused, null);
+  sandbox.scheduleWorkFocus(rootWithItem, {}, "/work?q=CASE-11");
+  frames.shift()();
   assert.equal(focused, searchInput);
 
   // 2) Live refresh does NOT steal focus from user typing

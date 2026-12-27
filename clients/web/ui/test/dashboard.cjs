@@ -30,7 +30,7 @@ async function check(browser, width) {
         calls++;
         return send({items:[
           ...[1,2].map(i => ({case_id:'CASE-2',decision_id:'D'+i,kind:'review',headline:'Review'})),
-          {case_id:'CASE-VERY-LONG-IDENTIFIER-2026-REGRESSION-CHECK',decision_id:'D-SINGLE',kind:'review',headline:'Single approval'}
+          {case_id:'CASE-VERY-LONG-IDENTIFIER-2026-REGRESSION-CHECK',zone:'secure',decision_id:'D-SINGLE',kind:'review',headline:'Single approval'}
         ]});
       case '/api/cases':
         return send({cases:[
@@ -72,7 +72,7 @@ async function check(browser, width) {
     // CASE-NERV-967: no ×1 or empty — placeholder in actions; meaningful timestamp label present; no card overflow on 360px/1440px
     const actionsText = await page.locator('.dash-actions').innerText();
     assert.doesNotMatch(actionsText,/×1|·\s*—/);
-    assert.match(actionsText,/최근 발생|Last occurred/);
+    assert.match(actionsText,/최근 발생|Last occurred/i);
     assert.match(actionsText,/CASE-VERY-LONG-IDENTIFIER-2026-REGRESSION-CHECK/);
     const actionClipped = await page.locator('.dash-actions article').evaluateAll(cards => cards.some(c => c.scrollWidth > c.clientWidth + 1));
     assert.equal(actionClipped,false,'dashboard action card must not clip horizontally at width ' + width);
