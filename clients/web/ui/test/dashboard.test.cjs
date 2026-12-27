@@ -54,6 +54,22 @@ test('Dashboard flow uses one current state per item and filters before counting
   assert.equal(model(data,{seat_id:'missing'}).work.length,0);
 });
 
+test('Dashboard links a failed execution to its run and falls back to case detail without an ID', () => {
+  const output = {case_id:'C',status:'failed',created_at:'2026-12-26T11:59:00Z',headline:'Build failed'};
+  const data = {cases:[{case_id:'C',recent_outputs:[output]}]};
+  assert.equal(model(data).actions[0].path,'/cases/C');
+  output.run_id = 'run/1';
+  assert.equal(model(data).actions[0].path,'/cases/C?tab=runs&run=run%2F1');
+  context.menus.push({path:'/work'});
+  try {
+    const action = model(data).actions[0];
+    assert.equal(action.path,'/work/runs/run%2F1');
+    assert.equal(action.reason,'Build failed');
+  } finally {
+    context.menus.pop();
+  }
+});
+
 test('Latest receipt wins across releases, rollback and back-merge remain independent', () => {
   const receipt = (version, deployed_at) => ({stage_id:'prod',version,deployed_at});
   const data = {releases:[

@@ -12,12 +12,17 @@ async function check(browser, width) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   let fail = false, viewer = false, recovered = false, calls = 0;
+  let empty = false, releaseFailure = false, resume;
+  const held = new Promise(resolve => { resume = resolve; });
   const stamp = new Date().toISOString();
   await page.routeWebSocket('**/api/stream?*', socket => socket.onMessage(() => {}));
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
     if (url.origin !== origin) return route.abort();
     const send = json => route.fulfill({json});
+    if (empty && ['/api/inbox','/api/cases','/api/routines/runs','/api/releases'].includes(url.pathname)) {
+      return send({items:[],cases:[],runs:[],routines:[],releases:[]});
+    }
     switch (url.pathname) {
       case '/auth/options': return send({});
       case '/api/stream/ticket': return send({ticket:'mock'});
@@ -30,7 +35,7 @@ async function check(browser, width) {
         calls++;
         return send({items:[
           ...[1,2].map(i => ({case_id:'CASE-2',decision_id:'D'+i,kind:'review',headline:'Review'})),
-          {case_id:'CASE-VERY-LONG-IDENTIFIER-2026-REGRESSION-CHECK',decision_id:'D-SINGLE',kind:'review',headline:'Single approval'}
+          {case_id:'CASE-VERY-LONG-IDENTIFIER-2026-REGRESSION-CHECK',zone:'secure',decision_id:'D-SINGLE',kind:'review',headline:'Single approval'}
         ]});
       case '/api/cases':
         return send({cases:[
@@ -43,10 +48,14 @@ async function check(browser, width) {
         if (fail) return route.fulfill({status:503,json:{error:'busy'}});
         return send({runs:[],routines:[{id:'R1',title:'Daily',enabled:true,seat_id:'bot',next_run_at:stamp}]});
       case '/api/releases':
+        if (releaseFailure) {
+          await held;
+          return route.fulfill({status:503,json:{error:'busy'}});
+        }
         return send({releases:[{release:{release_id:'REL-1',version:'v2',state:'testing',stage_upstreams:{prod:['staging']},stage_states:{staging:'testing'}},
           blocking_upstreams:{prod:'staging'}, readiness:{milestones_total:4,milestones_passed:3,blockers:['staging']}},
           {release:{release_id:'REL-0',version:'v1',state:'released',deployment_receipts:[{stage_id:'prod',version:'v1',deployed_at:stamp}]},
-            back_merge:recovered ? {status:'merged'} : {status:'blocked',reason:'conflict'}}]});
+            readiness:{milestones_total:3}, back_merge:recovered ? {status:'merged'} : {status:'blocked',reason:'conflict'}}]});
       case '/api/seats': return send({seats:{}});
     }
     if (url.pathname.startsWith('/api/')) return send({});
@@ -72,7 +81,7 @@ async function check(browser, width) {
     // CASE-NERV-967: no ×1 or empty — placeholder in actions; meaningful timestamp label present; no card overflow on 360px/1440px
     const actionsText = await page.locator('.dash-actions').innerText();
     assert.doesNotMatch(actionsText,/×1|·\s*—/);
-    assert.match(actionsText,/최근 발생|Last occurred/);
+    assert.match(actionsText,/최근 발생|Last occurred/i);
     assert.match(actionsText,/CASE-VERY-LONG-IDENTIFIER-2026-REGRESSION-CHECK/);
     const actionClipped = await page.locator('.dash-actions article').evaluateAll(cards => cards.some(c => c.scrollWidth > c.clientWidth + 1));
     assert.equal(actionClipped,false,'dashboard action card must not clip horizontally at width ' + width);
@@ -87,6 +96,13 @@ async function check(browser, width) {
     assert.equal(await page.locator('.dash-release-group[data-release-group="live"]').count(), 1);
     assert.equal(await page.locator('.dash-release-group[data-release-group="candidates"]').count(), 1);
     await page.locator('.dash-active-work .dash-view-all-work').waitFor();
+    assert.deepEqual(await board.locator('.dash-kpi').evaluateAll(links => links.map(a => a.dataset.flow)),
+      ['running','delayed','failed','scheduled']);
+    assert.equal(await board.locator('.dash-gate-progress progress').getAttribute('max'),'4');
+    assert.equal(await board.locator('.dash-gate-progress progress').getAttribute('value'),'3');
+    assert.equal(await board.locator('.dash-gate-unknown').count(),1);
+    assert.match(await board.locator('.dash-active-work').textContent(),/qa/);
+    assert.match(await board.locator('.dash-active-work .dash-action-link').getAttribute('href'),/work\/runs\/RUN-2/);
     if (width <= 430) {
       const orderOk = await page.evaluate(() => {
         const a = document.querySelector('.dash-actions')?.getBoundingClientRect();
@@ -128,6 +144,30 @@ async function check(browser, width) {
     await page.locator('.dash [role=alert]').waitFor({state:'detached'});
     assert.equal(await page.locator('.dash-actions article').count(),3);
     assert.doesNotMatch(await board.innerText(),/conflict/);
+    if (width === 360 || width === 1440) {
+      await page.evaluate(()=>window.NervConsole.go('/dashboard'));
+      await board.locator('.dash-kpi[data-flow="scheduled"] strong').getByText('1').waitFor();
+      const refresh = board.locator('.dash-top button');
+      releaseFailure = true;
+      await refresh.click();
+      await board.locator('#dash-sync').filter({hasText:/Refreshing|갱신 중/i}).waitFor();
+      resume();
+      await board.locator('.dash-releases .dash-alert').waitFor();
+      assert.equal(await board.locator('.dash-release-group').count(),0);
+      releaseFailure = false;
+      fail = true;
+      await refresh.click();
+      await board.locator('.dash-active-work .dash-alert').waitFor();
+      assert.deepEqual(await board.locator('.dash-kpi-count').allTextContents(),Array(4).fill('—'));
+      assert.equal(await board.locator('.dash-active-row').count(),1);
+      fail = false;
+      empty = true;
+      await refresh.click();
+      await board.locator('[role=alert]').waitFor({state:'detached'});
+      assert.deepEqual(await board.locator('.dash-kpi-count').allTextContents(),Array(4).fill('0'));
+      assert.equal(await board.locator('article').count(),0);
+      empty = false;
+    }
     if (width>430) {
       viewer=true;
       await login('/cases/CASE-2?ws=nerv');

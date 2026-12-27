@@ -6269,7 +6269,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return snapshot;
   }
 
-  const dashKinds = ["running", "delayed", "scheduled", "failed"];
+  const dashKinds = ["running", "delayed", "failed", "scheduled"];
   const dashTime = value => Date.parse(value) || 0;
   const dashStamp = value => value ? new Date(value).toLocaleString(lang, {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "—";
   const dashText = key => t("dashboard." + key, key);
@@ -6287,6 +6287,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
   const dashCase = id => (menus.some(m => m.path === "/work") ? "/work/cases/" : "/cases/") + encodeURIComponent(id);
   const dashRelease = id => "/releases/" + encodeURIComponent(id);
+  function dashRun(type, path, runId) {
+    const run = encodeURIComponent(runId);
+    return menus.some(m => m.path === "/work") ? "/work/runs/" + run
+      : path + (type === "case" ? "?tab=runs&run=" : "?run=") + run;
+  }
   function dashboardModel(data, currentZone, workspace, filters) {
     const visible = item => item && (!item.zone || item.zone === currentZone) &&
       (!workspace || !item.workspace_id || item.workspace_id === workspace);
@@ -6356,7 +6361,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (o.status !== recent.status || (o.runtime_error || o.headline || o.status) !== cause) break;
           streak.push(o);
         }
-        action(id, cause, 2, dashText("executionFailed"), cause, dashText("inspect"), dashCase(id),
+        action(id, cause, 2, dashText("executionFailed"), cause, recent.run_id ? dashText("history") : dashText("inspect"),
+          recent.run_id ? dashRun("case", dashCase(id), recent.run_id) : dashCase(id),
           dashTime(streak.at(-1).created_at), at, streak.length);
       }
       const running = active || (open && !blocked && !failed && ["cell_running","gate_checking","investigating","integrating"].includes(c.state));
@@ -6382,7 +6388,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         action(rt.id, rt.last_error || rt.last_status, rt.auto_paused ? 1 : 2,
           dashText("executionFailed"), rt.title + " · " + (rt.last_error || rt.last_status),
-          rt.auto_paused ? dashText("resume") : dashText("inspect"), path,
+          rt.auto_paused ? dashText("resume") : run ? dashText("history") : dashText("inspect"),
+          !rt.auto_paused && run ? dashRun("routine", path, run.run_id) : path,
           dashTime(streak.at(-1)?.started_at) || at, at, streak.length || 1);
       }
       const status = running ? delayed(at) ? "delayed" : "running" :
@@ -6513,9 +6520,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           add(line,"small","",[label(row.type),label(status),row.owner,dashStamp(row.at)].filter(Boolean).join(" · "));
           link(line,row.id + " · " + row.title,row.path);
           if (row.run) {
-            const run = encodeURIComponent(row.run);
-            const path = menus.some(m => m.path === "/work") ? "/work/runs/" + run : row.path + (row.type === "case" ? "?tab=runs&run=" : "?run=") + run;
-            link(line,label("history") + " →",path);
+            link(line,label("history") + " →",dashRun(row.type, row.path, row.run));
           }
         }
       }
@@ -6559,14 +6564,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (!model.pipeline.length) add(candGroup,"p","",label("empty"));
         for (const r of model.pipeline) {
           const row = add(candGroup,"article","dash-row");
+          if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
           link(row,[r.version || r.id,r.sha?.slice(0,8),r.state].filter(Boolean).join(" · "),r.path,"dash-release-title");
-          if (r.readiness?.milestones_total) {
-            const {milestones_passed:done,milestones_total:total} = r.readiness;
+          const {milestones_passed:done, milestones_total:total} = r.readiness || {};
+          if (Number.isInteger(total) && total > 0 && Number.isInteger(done) && done >= 0 && done <= total) {
             const gateRow = add(row,"div","dash-gate-progress");
             const progress = add(gateRow,"progress");
             progress.max = total;
             progress.value = done;
-            progress.setAttribute("aria-label",label("progress"));
+            progress.setAttribute("aria-label",(r.version || r.id) + " · " + label("progress"));
             add(gateRow,"small","",label("gatesPassed") + " " + done + " / " + total);
           } else {
             add(row,"small","dash-gate-unknown",label("gatesUnknown"));
@@ -6583,7 +6589,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         add(activeBox,"p","dash-alert",label("partial"));
       } else if (!activeWorkRows.length) {
         add(activeBox,"p","",label("noActiveWork"));
-      } else {
+      }
+      if (activeWorkRows.length) {
         const activeList = add(activeBox,"div","dash-active-list");
         for (const row of activeWorkRows.slice(0, 6)) {
           const card = add(activeList,"article","dash-row dash-active-row");
@@ -6593,9 +6600,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           add(head,"small","dash-action-meta",[label(row.type), row.owner || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
           link(card,row.title || row.id,row.path);
           if (row.run) {
-            const run = encodeURIComponent(row.run);
-            const runPath = menus.some(m => m.path === "/work") ? "/work/runs/" + run : row.path + (row.type === "case" ? "?tab=runs&run=" : "?run=") + run;
-            link(card,label("history") + " →",runPath,"dash-action-link");
+            link(card,label("history") + " →",dashRun(row.type, row.path, row.run),"dash-action-link");
           }
         }
       }
