@@ -221,12 +221,16 @@
     if (tab === "cases" && id) {
       const c = scoped.find(row => row.id === id)?.data;
       if (c) {
-        const links = add(wrap, "div", "", "work-links");
+        const links = add(wrap, "div", "", "work-links work-case-context");
+        links.setAttribute("role", "region");
+        links.setAttribute("aria-label", id + " " + text("caseRuns"));
+        const scopeGroup = add(links, "span", "", "work-case-scope");
+        add(scopeGroup, "code", id, "work-case-id");
+        link(scopeGroup, text("caseRuns"), "/work/runs?case_id=" + enc(id), "work-case-runs-link");
         if (c.assigned_seat) link(links, c.assigned_seat, "/companions/" + enc(c.assigned_seat) + "?tab=work");
         if (c.source_routine_id) link(links, c.source_routine_id, "/work/routines/" + enc(c.source_routine_id));
         if (c.parent_case) link(links, c.parent_case, "/work/cases/" + enc(c.parent_case));
         for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
-        link(links, text("runs"), "/work/runs?case_id=" + enc(id));
       }
       return;
     }
@@ -285,6 +289,31 @@
       if (!tab && !owner && ((manager && zone === "secure") || canCreate)) link(bar, text("newCase"), "/work/cases?create=1");
       if (manage && (!tab || tab === "routines")) link(bar, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1");
       if (tab === "cases" && !owner) return;
+      if (tab === "runs") {
+        const activeScopeFilters = [
+          ["case_id", text("filterCase"), params.get("case_id")],
+          ["routine_id", text("filterRoutine"), params.get("routine_id")]
+        ].filter(([, , val]) => val && val !== "all");
+        if (activeScopeFilters.length) {
+          const filterBar = add(wrap, "div", "", "work-active-filters");
+          filterBar.setAttribute("role", "region");
+          filterBar.setAttribute("aria-label", text("activeFilters"));
+          for (const [paramKey, scopeLabel, scopeVal] of activeScopeFilters) {
+            const chip = add(filterBar, "span", "", "work-filter-pill");
+            chip.dataset.filterKey = paramKey;
+            chip.dataset.filterValue = scopeVal;
+            add(chip, "span", scopeLabel + ": ", "work-filter-pill-label");
+            add(chip, "code", scopeVal, "work-filter-pill-value");
+            const next = new URLSearchParams(params);
+            next.delete(paramKey);
+            next.delete("cursor");
+            const qs = next.toString();
+            const clearPath = appPath() + (qs ? "?" + qs : "");
+            const clearLink = link(chip, text("clearFilter"), clearPath, "work-filter-clear");
+            clearLink.setAttribute("aria-label", scopeLabel + " " + scopeVal + " " + text("clearFilter"));
+          }
+        }
+      }
     }
     const list = add(wrap, "div", "", "work-list");
     let visible = id ? scoped.filter(row => row.id === id && (tab !== "runs" ||
@@ -305,7 +334,19 @@
       add(nav, "span", text("total") + " " + total + (pages > 1 ? " · " + page + "/" + pages : ""));
       if (page < pages) pageLink("next", page + 1);
     }
-    if (!visible.length) add(list, "p", text("empty"));
+    if (!visible.length) {
+      const hasRunScopeFilter = !id && tab === "runs" && Boolean((params.get("case_id") && params.get("case_id") !== "all") || (params.get("routine_id") && params.get("routine_id") !== "all"));
+      const emptyBox = add(list, "div", "", "work-empty-state");
+      add(emptyBox, "p", hasRunScopeFilter ? text("emptyFiltered") : text("empty"));
+      if (hasRunScopeFilter) {
+        const next = new URLSearchParams(params);
+        next.delete("case_id");
+        next.delete("routine_id");
+        next.delete("cursor");
+        const qs = next.toString();
+        link(emptyBox, text("viewAllRuns"), appPath() + (qs ? "?" + qs : ""), "work-empty-reset");
+      }
+    }
     for (const {type, id: key, title, seat, status, archived, data: r} of visible) {
       const card = add(list, "article", "", "work-card");
       const info = add(card, "div", "", "work-meta");
@@ -346,7 +387,7 @@
       }
       if (type === "routine" && id) {
         for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
-        link(links, text("runs"), "/work/runs?routine_id=" + enc(key));
+        link(links, text("routineRuns"), "/work/runs?routine_id=" + enc(key));
         if (r.last_run_id) link(links, r.last_run_id, "/work/runs/" + enc(r.last_run_id));
         const uri = r.last_artifact_uri || r.artifact_uri;
         if (uri) link(links, uri, buildRoutineHubLink({uri, version: r.last_artifact_version}));

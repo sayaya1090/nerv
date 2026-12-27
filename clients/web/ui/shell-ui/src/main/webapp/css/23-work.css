@@ -44,6 +44,96 @@
 .work-card .work-title { justify-content: flex-start; font-size: 1.1rem; }
 .work-card p { white-space: pre-wrap; }
 .work-links:empty { display: none; }
+.work-case-context {
+  padding: 6px 12px;
+  border-radius: var(--md-sys-shape-corner-medium, 12px);
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  gap: 8px 12px;
+}
+.work-case-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.work-case-id {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  font-family: var(--nerv-font-mono, monospace);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.work-view .work-case-runs-link {
+  padding: 0 12px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+.work-case-runs-link:focus-visible,
+.work-filter-clear:focus-visible,
+.work-empty-reset:focus-visible,
+.work-tabs a:focus-visible,
+.work-links a:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+.work-active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.work-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 6px 4px 12px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  max-width: 100%;
+}
+.work-filter-pill-label {
+  font-size: 0.85rem;
+  color: var(--md-sys-color-on-secondary-container);
+}
+.work-filter-pill-value {
+  font-family: var(--nerv-font-mono, monospace);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.work-view .work-filter-clear {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-primary);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  font-size: 0.85rem;
+}
+.work-empty-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 16px;
+  border-radius: var(--md-sys-shape-corner-medium, 12px);
+  background: var(--md-sys-color-surface-container-low);
+}
+.work-empty-state p { margin: 0; color: var(--md-sys-color-on-surface-variant); }
+.work-view .work-empty-reset {
+  padding: 0 12px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
 .work-meta, .work-card small { color: var(--md-sys-color-on-surface-variant); }
 .seat-hub-tabs { min-width: 0; max-width: 100%; overflow-x: auto; }
 .seat-hub-tabs md-primary-tab { flex: 1 0 auto; white-space: nowrap; }

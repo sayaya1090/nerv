@@ -164,9 +164,53 @@ async function checkBookmarks(browser, width) {
     await page.waitForURL(url => url.pathname === canonical);
   }
   await visit('/cases/CASE-18?q=old#summary', '/work/cases/CASE-18');
-  await page.locator('.work-links a[href*="case_id=CASE-18"]').first().waitFor();
+  const caseRunsLink = page.locator('.work-links a[href*="case_id=CASE-18"]').first();
+  await caseRunsLink.waitFor();
   assert.equal(new URL(page.url()).searchParams.get('q'), 'old');
   assert.equal(new URL(page.url()).hash, '#summary');
+  // CASE-NERV-963: global tab vs scoped case runs link, case_id filter display/clear, back nav, empty state, ko/en, keyboard
+  const globalRunsTab = page.locator('.work-tabs a[href*="/work/runs"]').first();
+  assert.equal((await globalRunsTab.textContent()).trim(), '실행 이력');
+  assert.equal((await caseRunsLink.textContent()).trim(), '이 케이스 실행 이력');
+  assert.equal((await page.locator('.work-case-context .work-case-id').textContent()).trim(), 'CASE-18');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await caseRunsLink.focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(u => u.pathname === '/work/runs' && u.searchParams.get('case_id') === 'CASE-18');
+  const filterPill = page.locator('.work-active-filters .work-filter-pill[data-filter-key="case_id"]');
+  await filterPill.waitFor();
+  assert.match(await filterPill.textContent(), /CASE-18/);
+  const clearBtn = filterPill.locator('.work-filter-clear');
+  assert.equal((await clearBtn.textContent()).trim(), '필터 해제');
+  if (width === 1440) {
+    await page.evaluate(() => window.NervConsole.setLang('en'));
+    await page.locator('.work-tabs a[href*="/work/runs"]').filter({hasText: 'Run history'}).waitFor();
+    assert.equal((await clearBtn.textContent()).trim(), 'Clear filter');
+    await page.goBack();
+    await page.waitForURL(u => u.pathname === '/work/cases/CASE-18');
+    await page.locator('.work-case-runs-link').filter({hasText: 'Case run history'}).waitFor();
+    await page.evaluate(() => window.NervConsole.setLang('ko'));
+    await page.locator('.work-case-runs-link').filter({hasText: '이 케이스 실행 이력'}).waitFor();
+    await page.goForward();
+    await page.waitForURL(u => u.pathname === '/work/runs' && u.searchParams.get('case_id') === 'CASE-18');
+    await filterPill.waitFor();
+  }
+  await clearBtn.focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(u => u.pathname === '/work/runs' && !u.searchParams.has('case_id'));
+  assert.equal(await page.locator('.work-active-filters').count(), 0);
+  await page.goBack();
+  await page.waitForURL(u => u.pathname === '/work/runs' && u.searchParams.get('case_id') === 'CASE-18');
+  await filterPill.waitFor();
+  // Global runs tab clears case_id and shows full scope
+  await page.locator('.work-tabs a[href*="/work/runs"]').first().click();
+  await page.waitForURL(u => u.pathname === '/work/runs' && !u.searchParams.has('case_id'));
+  assert.equal(await page.locator('.work-active-filters').count(), 0);
+  // Empty filtered result shows clear/view-all action
+  await visit('/work/runs?case_id=CASE-NO-SUCH-RUN', '/work/runs');
+  await page.locator('.work-empty-state .work-empty-reset').waitFor();
+  await page.locator('.work-empty-state .work-empty-reset').click();
+  await page.waitForURL(u => u.pathname === '/work/runs' && !u.searchParams.has('case_id'));
   await visit('/routines?run=RRUN-old', '/work/runs/RRUN-old');
   const view = page.locator('.work-view');
   await view.getByRole('heading', {name: 'Old report'}).waitFor();
