@@ -259,6 +259,8 @@ func (d *CLIDelegate) runProcessInternal(
 	var sandboxTmp string
 	if len(resident) > 0 && d.cfg.Harness == "magi" {
 		sandboxTmp, err = makeMagiRuntimeDir()
+	} else if runtime.GOOS == "darwin" && !d.cfg.DisableOSSandbox {
+		sandboxTmp, err = makeDarwinRunTemp(darwinRunTempRoot())
 	} else {
 		sandboxTmp, err = os.MkdirTemp(rtRoot, "nw-*")
 	}
