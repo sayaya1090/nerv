@@ -6760,6 +6760,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (oldest !== undefined) workListReturnState.delete(oldest);
     }
   }
+  function scheduleWorkFocus(root, route, listUrl) {
+    const pending = workPendingFocus;
+    const schedule = typeof requestAnimationFrame === "function" ? requestAnimationFrame : fn => fn();
+    schedule(() => {
+      // A second submission can replace the request before this frame runs.
+      if (workPendingFocus === pending) applyWorkFocusAfterRender(root, route, listUrl, false);
+    });
+  }
   function applyWorkFocusAfterRender(root, {owner, tab, id}, listUrl, isLiveRefresh) {
     if (isLiveRefresh) return false;
     const activeEl = typeof document !== "undefined" ? document.activeElement : null;
@@ -6868,8 +6876,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         });
       } else if (!owner) $("cases-new-cta-btn")?.remove();
       if (!isLiveRefresh && workPendingFocus) {
-        const scheduleFocus = typeof requestAnimationFrame === "function" ? requestAnimationFrame : fn => fn();
-        scheduleFocus(() => applyWorkFocusAfterRender(parent, route, currentListUrl, isLiveRefresh));
+        scheduleWorkFocus(parent, route, currentListUrl);
       }
     };
   }
