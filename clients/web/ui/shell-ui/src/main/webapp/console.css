@@ -6984,14 +6984,14 @@ md-chip-set:not(:last-child),
   min-width: 0;
 }
 md-filter-chip.release-scope-chip {
-  /* Reserve the full Material touch target even when the chips wrap. */
+  /* Center the visual container without shrinking Material's 48px touch target. */
   position: relative;
-  box-sizing: border-box;
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--md-filter-chip-container-height);
+  align-content: center;
   min-width: 48px;
   min-height: 48px;
-  border: none;
-  padding: 8px 0;
-  background: transparent;
   max-width: 100%;
   --md-filter-chip-container-height: 32px;
   --md-filter-chip-container-shape: var(--md-sys-shape-corner-small, 8px);
