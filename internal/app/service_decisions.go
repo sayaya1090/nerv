@@ -672,6 +672,9 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 	if _, err := s.store.AppendCase(ctx, caseID, evs...); err != nil {
 		return err
 	}
+	if c.Aborted || c.State == caseflow.Closed {
+		s.syncPeerArchives(ctx, c.ID)
+	}
 	if postAppendProposalAdmit {
 		if strings.TrimSpace(c.TargetReleaseID) != "" {
 			_ = s.ensureCaseIncludedInRelease(ctx, c.TargetReleaseID, caseID)

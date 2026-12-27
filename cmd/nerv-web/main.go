@@ -379,6 +379,7 @@ func main() {
 	})
 	svc.Scheduler().Start(schedCtx, srv.NotifyZone)
 	go srv.MonitorReleaseRollouts(schedCtx)
+	go svc.MonitorPeerArchives(schedCtx)
 	srv.ResumeShutdownPausedCases(schedCtx)
 	go srv.StartOrgProvisionRecoveryLoop(schedCtx, 30*time.Second)
 	go srv.StartPeerUpgradePoller(schedCtx, 60*time.Second)
