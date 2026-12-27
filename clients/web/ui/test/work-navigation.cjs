@@ -83,6 +83,18 @@ async function check(browser, width) {
     await view.getByRole('link', {name: 'All work', exact: true}).waitFor();
   }
   const query = view.locator('input[type=search]');
+  // CASE-NERV-968: 0-result filtered state shows active filters and keyboard reset restores results
+  await query.fill('no_matching_case_282');
+  await query.press('Enter');
+  await page.waitForURL(/q=no_matching_case_282/);
+  await view.locator('.work-active-filters .work-filter-pill[data-filter-key="q"]').waitFor();
+  await view.locator('.work-empty-state[data-empty-kind="filtered"]').waitFor();
+  const resetBtn = view.locator('.work-empty-state .work-empty-reset');
+  await resetBtn.focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(u => u.pathname === '/work' && !u.searchParams.has('q'));
+  assert.equal(await view.locator('.work-active-filters').count(), 0);
+  await view.locator('.work-result-summary').waitFor();
   await query.fill('rt_daily_perf_regression');
   await query.press('Enter');
   await page.waitForURL(/q=rt_daily_perf_regression/);

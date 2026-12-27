@@ -190,6 +190,33 @@
     };
   }
 
+  const WORK_FILTER_KEYS = ["q", "type", "seat_id", "status", "range", "case_id", "routine_id"];
+  function workActiveFilters(params, {owner = "", tab = ""} = {}) {
+    const text = key => t("work." + key, key);
+    const active = [];
+    const q = (params.get("q") || "").trim();
+    if (q) active.push({key: "q", label: text("search"), value: q, display: q});
+    const type = params.get("type");
+    if (type && type !== "all") active.push({key: "type", label: text("type"), value: type, display: text(type + "s")});
+    const seatId = params.get("seat_id");
+    if (!owner && seatId && seatId !== "all") active.push({key: "seat_id", label: text("owner"), value: seatId, display: seatId});
+    const status = params.get("status");
+    if (status && status !== "all") active.push({key: "status", label: text("status"), value: status, display: workStatusLabel(status)});
+    const range = params.get("range");
+    if (tab === "runs" && range && range !== "all") active.push({key: "range", label: text("range"), value: range, display: range});
+    const caseId = params.get("case_id");
+    if (caseId && caseId !== "all") active.push({key: "case_id", label: text("filterCase"), value: caseId, display: caseId});
+    const routineId = params.get("routine_id");
+    if (routineId && routineId !== "all") active.push({key: "routine_id", label: text("filterRoutine"), value: routineId, display: routineId});
+    return active;
+  }
+  function workResetPath(curPath, params) {
+    const next = new URLSearchParams(params);
+    for (const key of [...WORK_FILTER_KEYS, "cursor", "page", "create"]) next.delete(key);
+    const qs = next.toString();
+    return curPath + (qs ? "?" + qs : "");
+  }
+
   function renderWork(root, {owner, tab, id}, params, scoped, filtered, history, manage, canCreate, related) {
     const text = key => t("work." + key, key);
     const enc = encodeURIComponent;
@@ -282,13 +309,39 @@
         }
         go(appPath() + "?" + next);
       };
-      if (!tab && !owner && ((manager && zone === "secure") || canCreate)) link(bar, text("newCase"), "/work/cases?create=1");
-      if (manage && (!tab || tab === "routines")) link(bar, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1");
+      const canCreateCase = !owner && ((manager && zone === "secure") || canCreate);
+      const canCreateRoutine = Boolean(manage);
+      const activeFilters = workActiveFilters(params, {owner, tab});
+      const resetUrl = workResetPath(appPath(), params);
+      if (!tab && canCreateCase) link(bar, text("newCase"), "/work/cases?create=1");
+      if (canCreateRoutine && (!tab || tab === "routines")) link(bar, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1");
       if (tab === "cases" && !owner) return;
+      if (activeFilters.length) {
+        const filterBar = add(wrap, "div", "", "work-active-filters");
+        filterBar.setAttribute("role", "region");
+        filterBar.setAttribute("aria-label", text("activeFilters"));
+        for (const f of activeFilters) {
+          const pill = add(filterBar, "span", "", "work-filter-pill");
+          pill.dataset.filterKey = f.key;
+          add(pill, "span", f.label + ": ", "work-filter-pill-label");
+          add(pill, "strong", f.display, "work-filter-pill-value");
+        }
+        link(filterBar, text("resetFilters"), resetUrl, "work-filter-reset");
+      }
     }
+    const activeFilters = id ? [] : workActiveFilters(params, {owner, tab});
+    const resetUrl = id ? "" : workResetPath(appPath(), params);
     const list = add(wrap, "div", "", "work-list");
     let visible = id ? scoped.filter(row => row.id === id && (tab !== "runs" ||
       ["case_id", "routine_id"].every(k => !params.get(k) || params.get(k) === row.data[k]))) : filtered;
+    const totalCount = visible.length;
+    if (!id) {
+      const summary = add(wrap, "p", "", "work-result-summary");
+      summary.setAttribute("role", "status");
+      summary.setAttribute("aria-live", "polite");
+      summary.textContent = (activeFilters.length ? text("filteredCount") : text("total")) + " " + totalCount;
+      wrap.insertBefore(summary, list);
+    }
     if (!id && (!tab || (owner && tab === "cases"))) {
       const total = visible.length;
       const size = 50;
@@ -305,7 +358,22 @@
       add(nav, "span", text("total") + " " + total + (pages > 1 ? " · " + page + "/" + pages : ""));
       if (page < pages) pageLink("next", page + 1);
     }
-    if (!visible.length) add(list, "p", text("empty"));
+    if (!visible.length) {
+      const emptyBox = add(list, "div", "", "work-empty-state");
+      emptyBox.dataset.emptyKind = activeFilters.length ? "filtered" : "initial";
+      add(emptyBox, "p", activeFilters.length ? text("emptyFiltered") : text("empty"));
+      if (activeFilters.length) {
+        link(emptyBox, text("resetFilters"), resetUrl, "work-empty-reset");
+      } else if (!id) {
+        const actions = add(emptyBox, "div", "", "work-empty-actions");
+        if ((!tab || tab === "cases") && !owner && ((manager && zone === "secure") || canCreate)) {
+          link(actions, text("newCase"), "/work/cases?create=1", "work-empty-cta");
+        }
+        if ((!tab || tab === "routines") && manage) {
+          link(actions, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1", "work-empty-cta");
+        }
+      }
+    }
     for (const {type, id: key, title, seat, status, archived, data: r} of visible) {
       const card = add(list, "article", "", "work-card");
       const info = add(card, "div", "", "work-meta");
