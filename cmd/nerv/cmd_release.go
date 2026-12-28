@@ -17,6 +17,9 @@ import (
 )
 
 func cmdRelease(dataDir string, args []string) int {
+	if len(args) > 0 && args[0] == "test" {
+		return cmdReleaseTest(dataDir, args[1:])
+	}
 	svc, err := openService(dataDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
@@ -135,25 +138,6 @@ func cmdRelease(dataDir string, args []string) int {
 			}
 		}
 		fmt.Printf("planned release %s (%s) -> deliverable published to Hub: %s\n", rel.ReleaseID, rel.Version, artURI)
-		return 0
-
-	case "test":
-		fs := flag.NewFlagSet("release test", flag.ContinueOnError)
-		id := fs.String("id", "", "release ID")
-		ms := fs.String("milestone", "", "configured milestone ID")
-		st := fs.String("status", "passed", "status (pending|running|passed|failed|waived)")
-		art := fs.String("artifact", "", "evidence artifact URI")
-		waiveDec := fs.String("waive-decision", "", "resolved approve_waive decision ID (required for waived)")
-		if err := fs.Parse(args[1:]); err != nil || *id == "" || *ms == "" {
-			fmt.Fprintln(os.Stderr, "usage: nerv release test -id REL-01 -milestone staging_e2e -status passed [-artifact qa/e2e@v1] [-waive-decision dec_...]")
-			return 2
-		}
-		_, uri, err := svc.UpdateReleaseMilestone(ctx, *id, *ms, delivery.MilestoneStatus(*st), *art, *waiveDec, "local")
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "nerv release test: %v\n", err)
-			return 1
-		}
-		fmt.Printf("updated %s milestone %s=%s -> refreshed deliverable %s\n", *id, *ms, *st, uri)
 		return 0
 
 	case "render":

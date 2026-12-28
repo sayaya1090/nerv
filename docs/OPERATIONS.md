@@ -199,6 +199,33 @@ path = "../payments-service"
 
 ---
 
+### 3.1 승인된 관문 면제 확인과 CLI 복구
+
+릴리즈 상세의 **승인된 관문 면제 적용**에서 `agent_auto` 처리 사유를 입력한다. 취소하거나 공백만 입력하면 전송하지 않는다. 저장 후 관문 카드에서 승인 면제 표시와 사유, 결정 ID를 확인한다.
+
+- HTTP 403이면 운영 권한과 수신함의 `milestone_waive` 결정이 해당 릴리즈·관문에 대해 `approve_waive`로 승인됐는지 확인한다. 다른 관문의 승인이나 철회된 결정은 사용할 수 없다.
+- HTTP 409, 통신 중단, 응답 후 조회 실패 시 릴리즈를 새로고침한다. 이미 면제됐다면 재전송하지 않는다. POST 성공만으로 화면 반영까지 확인할 수 없으며 저장 후 후속 처리에서 오류가 날 수도 있다.
+
+CLI 복구 전 실행 중인 `nerv-web`의 서비스 설정에서 `-config`와 `-state` 또는 해당 환경변수에 지정한 **두 절대 경로**를 확인한다. 상대 경로는 서버 작업 디렉터리를 기준으로 해석한다. 설정 전체, 환경변수 목록, 인증값을 출력하지 않는다. 아래 예시의 경로와 ID는 운영 대상에 맞춰 바꾼다.
+
+```bash
+export NERV_CONFIG=/srv/nerv/nerv.toml
+export NERV_DATA_DIR=/srv/nerv/state
+gate=(release test -id REL-example -milestone out-of-band-deploy -status waived -waive-decision dec_example)
+./nerv "${gate[@]}" -check
+```
+
+`-check`는 기존 상태 디렉터리, 설정과 저장된 `deployment_tier`, 대상 및 승인 유효성을 확인한다. 같은 등급을 쓰는 다른 환경까지 구별할 수 없으므로 두 경로를 서비스 설정과 대조한다. 릴리즈를 찾지 못하거나 등급이 다르면 중단한다. 빈 상태 디렉터리를 초기화하거나 등급 파일을 변경하지 않는다.
+
+승인 대상이 맞고 `applied=false`이며 아직 면제되지 않은 경우에만 아래 첫 명령을 실행한다. 사유는 관문 댓글과 마감 기록에 남으므로 비밀값을 넣지 않는다. 종료 코드와 관계없이 두 번째 명령으로 다시 확인한다.
+
+```bash
+./nerv "${gate[@]}" -reason '검토한 면제 근거 요약'
+./nerv "${gate[@]}" -check
+```
+
+`status=waived`, `applied=true`와 자동 검증 관문의 `reason_recorded=true`를 확인한다. 운영 배포 승인은 별도로 필요하다.
+
 ## 4. 프로세스 격리, 내장 검증 러너 및 즉시 롤백 절차
 
 ### 4.1 기본 활성화 OS 샌드박스, 로컬 역프록시 이그레스 격리, 프로세스 그룹 중단

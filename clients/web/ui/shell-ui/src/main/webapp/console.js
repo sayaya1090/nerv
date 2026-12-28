@@ -4559,7 +4559,8 @@
       const res = await request(path, {
         method: opts.method || "POST",
         headers: {"Content-Type": "application/json"},
-        body: rawBody
+        body: rawBody,
+        ...(opts.timeoutMs ? {signal: AbortSignal.timeout(opts.timeoutMs)} : {})
       });
       if (current === epoch) {
         clearFormDirty();
@@ -5149,21 +5150,50 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     drawSnapshot(view.draw, source, view.detail, false);
     mountedReleases = view;
   }
+  function releaseGate(releaseId, milestoneId) {
+    const rel = mountedReleases?.body?.releases?.map(row => row.release || row).find(r => r.release_id === releaseId);
+    return rel?.test_schedule?.find(m => m.milestone_id === milestoneId);
+  }
+  function waiverNotice(key, vars) {
+    const messages = {
+      busy: () => t("shell.waiver.busy", "다른 요청을 처리 중입니다. 완료 후 면제 상태를 확인하세요."),
+      missing: () => t("shell.waiver.missing", "면제 대상이나 승인을 확인할 수 없습니다. 릴리즈를 새로고침하세요."),
+      reason: () => t("shell.waiver.reason", "사유가 비어 있어 전송하지 않았습니다. 면제 적용을 다시 선택하고 사유를 입력하세요."),
+      pending: () => t("shell.waiver.pending", "{ms} 면제 적용과 저장 결과를 확인하고 있습니다.", {ms: vars.ms}),
+      saved: () => t("shell.waiver.saved", "{ms} 면제 적용을 확인했습니다. 관문 카드에서 사유를 확인하세요.", {ms: vars.ms}),
+      network: () => t("shell.waiver.network", "통신 오류로 면제 응답을 받지 못했습니다. 연결을 확인한 후 릴리즈를 새로고침하고 미적용인 경우에만 다시 시도하세요."),
+      unknown: () => t("shell.waiver.unknown", "면제 저장 결과를 확인하지 못했습니다. 릴리즈를 새로고침하고 미적용인 경우에만 다시 시도하세요."),
+      rejected: () => t("shell.waiver.rejected", "면제 적용 오류 (HTTP {code}) · {error}. 릴리즈를 새로고침하고 대상과 승인 상태를 확인하세요.", {code: vars.code, error: vars.error}),
+      forbidden: () => t("shell.waiver.forbidden", "면제 적용 권한이 없습니다. 워크스페이스 운영 권한을 확인하세요.")
+    };
+    return messages[key]();
+  }
   function updateReleaseMilestone(releaseId, milestoneId, status, artifactUri, waiveDecisionId, evidenceJSON) {
     const nextStatus = String(status || "").trim();
     const nextArtifact = String(artifactUri || "").trim();
     const nextWaive = String(waiveDecisionId || "").trim();
     const canAct = Boolean(workspaceID) ? ["operator","admin"].includes(workspaceRole) : (manager && zone === "secure");
+    const waiver = nextStatus === "waived";
+    const ms = releaseGate(releaseId, milestoneId);
+    if (waiver) {
+      if (!canAct) return showNotice(waiverNotice("forbidden"), true);
+      if (submitting) return showNotice(waiverNotice("busy"), true);
+      if (!ms || !nextWaive || ms.status === "waived") return showNotice(waiverNotice("missing"), true);
+    }
     let reason;
     if (canAct && (nextStatus === "passed" || nextStatus === "waived")) {
-      const rel = mountedReleases?.body?.releases?.map(row => row.release || row).find(r => r.release_id === releaseId);
-      const ms = rel?.test_schedule?.find(m => m.milestone_id === milestoneId);
       if (ms?.mode === "agent_auto" && ms.status !== nextStatus) {
         reason = window.prompt(t("shell.milestone.reason", "자동 검증과 별도로 마감합니다. 처리 사유를 입력하세요."));
-        if (!reason?.trim()) return;
+        if (reason == null) return;
+        reason = reason.trim();
+        if (!reason) {
+          if (waiver) showNotice(waiverNotice("reason"), true);
+          return;
+        }
       }
     }
-    if (canAct && nextStatus) {
+    // Never move a waiver card before the server accepts the decision.
+    if (canAct && nextStatus && !waiver) {
       optimisticUpdateReleaseMilestone(releaseId, milestoneId, {
         status: nextStatus,
         artifact_uri: nextArtifact,
@@ -5177,8 +5207,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       artifact_uri: nextArtifact,
       waive_decision_id: nextWaive
     }, {
-      workspaceCreate:Boolean(workspaceID), queueable: true, nonBlockingRefresh: true, refreshOnError: true,
-      doneNotice: t("shell.done.milestone_updated", "검증 항목 상태를 갱신했습니다 ({ms}: {st}).", {ms: milestoneId, st: status})
+      workspaceCreate:Boolean(workspaceID), queueable: !waiver, nonBlockingRefresh: !waiver, refreshOnError: true,
+      ...(waiver ? {
+        timeoutMs: 30000,
+        pendingNotice: waiverNotice("pending", {ms: milestoneId}),
+        onError: err => {
+          if (err.status === 401) return false;
+          const message = err.status ? waiverNotice("rejected", {code: err.status, error: err.message})
+            : waiverNotice(err.message === "busy" ? "busy" : err.message === "forbidden" ? "forbidden" : "network");
+          showNotice(message, true);
+          if (err.status || (err.message !== "busy" && err.message !== "forbidden")) void refresh({silent:true});
+          return true;
+        },
+        afterRefresh: () => {
+          const saved = releaseGate(releaseId, milestoneId);
+          const confirmed = saved?.status === "waived" && saved.waive_decision_id === nextWaive &&
+            (ms.mode !== "agent_auto" || saved.completion_reason === reason);
+          showNotice(waiverNotice(confirmed ? "saved" : "unknown", {ms: milestoneId}), !confirmed, true, confirmed ? "success" : "error");
+        }
+      } : {}),
+      doneNotice: waiver ? "" : t("shell.done.milestone_updated", "검증 항목 상태를 갱신했습니다 ({ms}: {st}).", {ms: milestoneId, st: status})
     });
   }
   function setMilestoneOwner(releaseId, milestoneId, ownerSeat) {

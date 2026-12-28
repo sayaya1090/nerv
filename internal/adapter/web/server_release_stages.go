@@ -85,7 +85,7 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
-		case errors.Is(err, app.ErrReleaseFinalized):
+		case errors.Is(err, app.ErrReleaseFinalized), errors.Is(err, app.ErrInvalidReleaseState):
 			status = http.StatusConflict
 		case errors.Is(err, app.ErrWaiveApprovalRequired):
 			status = http.StatusForbidden

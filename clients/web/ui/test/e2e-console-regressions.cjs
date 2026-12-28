@@ -377,6 +377,10 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   let releaseRows = releases;
   let plannedBody = null;
   let mergePredecessorReq = null;
+  let waiverMode = 'reject', releaseReadCount = 0;
+  const waiverPosts = [];
+  let releaseWaiverPost;
+  const pendingWaiver = new Promise(resolve => {releaseWaiverPost = resolve;});
 
   await page.routeWebSocket('**/api/stream?*', ws => {
     ws.onMessage(() => ws.send(JSON.stringify({type: 'stream.ready', zone: 'secure', cursors: {}})));
@@ -402,7 +406,21 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
         },
       });
     }
+    if (url.pathname === '/api/releases/' + releases[0].release.release_id + '/milestones/out-of-band-deploy' && req.method() === 'POST') {
+      const body = req.postDataJSON();
+      waiverPosts.push(body);
+      if (waiverMode === 'reject') return route.fulfill({status: 403, json: {error:'approval mismatch'}});
+      if (waiverMode === 'offline') return route.abort('failed');
+      if (waiverMode === 'save') {
+        await pendingWaiver;
+        Object.assign(releases[0].release.test_schedule[0], {status:'waived', completion_kind:'waived',
+          completion_reason:body.add_comment, waive_decision_id:body.waive_decision_id});
+        delete releases[0].approved_waive_decisions;
+      }
+      return route.fulfill({json:{updated:true,release:releases[0].release}});
+    }
     if (url.pathname === '/api/releases' && req.method() === 'GET') {
+      releaseReadCount++;
       return route.fulfill({
         json: {
           zone: 'secure',
@@ -552,6 +570,49 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   const recovery = page.locator('[data-verification-recovery]').first();
   assert.match(await recovery.textContent({timeout: 8000}), /재시도 소진.*09:04.*CASE-359/);
   await page.locator('[data-verification-case-id="CASE-359"]').first().waitFor({state: 'attached'});
+
+  // Failed agent gate with an operator-approved waiver. Exercise the actual GWT button.
+  const gate = releases[0].release.test_schedule[0];
+  gate.status = 'failed';
+  delete gate.verification_hold;
+  releases[0].approved_waive_decisions = {'out-of-band-deploy':'dec_waive'};
+  const card = page.locator('[data-milestone-key$=":out-of-band-deploy"]').first();
+  const applyWaiver = card.locator('.ms-card-footer button, .ms-card-footer md-text-button')
+    .filter({hasText:/면제 적용|Apply.*waiver/i}).first();
+  const notice = pattern => page.locator('md-toast[open]').filter({hasText:pattern}).last().waitFor({state:'attached'});
+  const reason = 'reviewed original records';
+  for (const mode of ['reject','offline','stale','save']) {
+    waiverMode = mode;
+    await loginTo(page, '/releases/' + firstId);
+    await applyWaiver.waitFor({state:'visible'});
+    const reads = releaseReadCount, posts = waiverPosts.length;
+    page.once('dialog', dialog => dialog.accept('  ' + reason + '  '));
+    const sent = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/milestones/out-of-band-deploy'));
+    await applyWaiver.click();
+    const req = await sent;
+    assert.deepEqual(req.postDataJSON(), {status:'waived', artifact_uri:'', waive_decision_id:'dec_waive', add_comment:reason});
+    if (mode === 'save') {
+      await applyWaiver.dispatchEvent('click');
+      assert.equal(await card.locator('[data-completion-kind]').count(), 0);
+      releaseWaiverPost();
+    }
+    const response = await req.response();
+    assert.equal(response?.status(), mode === 'reject' ? 403 : mode === 'offline' ? undefined : 200);
+    if (mode === 'save') {
+      const summary = card.locator('[data-completion-kind="waived"]');
+      await summary.waitFor({state:'visible'});
+      assert.ok((await summary.textContent()).includes(reason));
+      assert.ok((await summary.textContent()).includes('dec_waive'));
+      await notice(/면제 적용을 확인|Waiver confirmed/);
+    } else {
+      await notice(mode === 'reject' ? /HTTP 403.*approval mismatch/
+        : mode === 'offline' ? /통신 오류|No waiver response/ : /저장 결과를 확인하지|Could not verify/);
+      assert.equal(await card.locator('[data-completion-kind]').count(), 0);
+      assert.ok(await applyWaiver.isVisible());
+    }
+    assert.equal(waiverPosts.length, posts + 1);
+    if (mode === 'save' || mode === 'stale') assert.ok(releaseReadCount > reads);
+  }
   await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
   await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});
   const closure = page.locator('[data-completion-kind="manual"]').first();

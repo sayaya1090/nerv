@@ -16,6 +16,46 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+// CheckMilestoneWaiver uses the same ledger projection as the write CAS.
+func (s *Service) CheckMilestoneWaiver(ctx context.Context, releaseID, milestoneID, decisionID string) (delivery.TestMilestone, error) {
+	snap, err := s.loadConsistentDeliverySnapshot(ctx)
+	if err != nil {
+		return delivery.TestMilestone{}, err
+	}
+	rel, ok := snap.releases[releaseID]
+	if !ok {
+		return delivery.TestMilestone{}, fmt.Errorf("release %q not found", releaseID)
+	}
+	for _, m := range rel.TestSchedule {
+		if m.MilestoneID == milestoneID {
+			if err := validateWaiver(snap, releaseID, milestoneID, decisionID); err != nil {
+				return m, err
+			}
+			if m.Status != delivery.MilestoneWaived {
+				if !rel.State.CanUpdateMilestones() {
+					return m, ErrReleaseFinalized
+				}
+				if err := checkMilestoneUpstream(rel, m); err != nil {
+					return m, err
+				}
+			}
+			return m, nil
+		}
+	}
+	return delivery.TestMilestone{}, fmt.Errorf("milestone %q not found", milestoneID)
+}
+
+func validateWaiver(snap consistentDeliverySnapshot, releaseID, milestoneID, waiveDecisionID string) error {
+	expectedRef := releaseID + ":" + milestoneID
+	vd, exists := snap.resolved[waiveDecisionID]
+	if waiveDecisionID == "" || !exists || vd.Kind != string(caseflow.KindMilestoneWaive) ||
+		vd.RefID != expectedRef || vd.SelectedOption != "approve_waive" ||
+		(vd.ConsumedByEntity != "" && vd.ConsumedByEntity != expectedRef) {
+		return fmt.Errorf("%w: decision_id=%q target=%s", ErrWaiveApprovalRequired, waiveDecisionID, expectedRef)
+	}
+	return nil
+}
+
 // UpdateReleaseMilestone updates a test milestone status/evidence on a non-finalized Release,
 // enforcing resolved approve_waive decisions when status == waived, and publishes version N+1!
 func (s *Service) UpdateReleaseMilestone(
@@ -76,14 +116,8 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 		}
 		expectedSeq := snap.seqByZone[rel.Zone]
 		if status == delivery.MilestoneWaived {
-			expectedRef := releaseID + ":" + milestoneID
-			vd, exists := snap.resolved[waiveDecisionID]
-			if waiveDecisionID == "" || !exists ||
-				vd.Kind != string(caseflow.KindMilestoneWaive) ||
-				vd.RefID != expectedRef ||
-				vd.SelectedOption != "approve_waive" ||
-				(vd.ConsumedByEntity != "" && vd.ConsumedByEntity != expectedRef) {
-				return delivery.Release{}, "", fmt.Errorf("%w: decision_id=%q target=%s", ErrWaiveApprovalRequired, waiveDecisionID, expectedRef)
+			if err := validateWaiver(snap, releaseID, milestoneID, waiveDecisionID); err != nil {
+				return delivery.Release{}, "", err
 			}
 		}
 
@@ -93,6 +127,10 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 			if rel.TestSchedule[i].MilestoneID == milestoneID {
 				scope, _ := mcpCallerScopeFrom(ctx)
 				m := rel.TestSchedule[i]
+				if status == delivery.MilestoneWaived && m.Status == status {
+					// Never append another comment or replace the original waiver reason.
+					return delivery.Release{}, "", fmt.Errorf("%w: milestone already waived; reload the release", ErrInvalidReleaseState)
+				}
 				replaying := meta != nil && meta.retryScope != ""
 				if err := checkVerificationBinding(rel, m, scope.CaseID, scope.VerificationTarget); err != nil {
 					// Observations made before self-deployment describe the previous
