@@ -53,3 +53,22 @@ touch browser
   assert.match(failed.stderr, /install-failed/);
   assert.doesNotMatch(failed.stdout, /Chromium smoke/);
 });
+
+test("CI checks assets before assembly and shares only the Chromium demo smoke", () => {
+  const read = file => fs.readFileSync(path.resolve(__dirname, file), "utf8");
+  const ci = read("../../../../.github/workflows/ci.yml");
+  const pages = read("../../../../.github/workflows/console-demo-pages.yml");
+  const pr = ci.slice(ci.indexOf("  pr-ui-test:"), ci.indexOf("  pr-gate:"));
+  const candidate = ci.slice(ci.indexOf("  console-smoke:"));
+  assert.match(pr, /node shell-ui\/assemble-assets\.mjs --check[\s\S]*\.\/gradlew assembleConsole/);
+  assert.doesNotMatch(pr, /node --test|\s-x\s+uiUnitTest/);
+  const gradle = read("../build.gradle.kts");
+  assert.match(gradle, /include\("\*\.test\.\*"\)/);
+  assert.match(gradle, /"assembleConsole"\)\s*\{\s*dependsOn\([^)]*uiUnitTest/);
+  for (const job of [pr, candidate, pages]) {
+    assert.equal(job.match(/python3 demo\/ci-smoke\.py/g)?.length, 1);
+    assert.match(job, /node demo\/build-demo\.mjs[\s\S]*python3 demo\/ci-smoke\.py/);
+    assert.equal(job.includes("npm run test:e2e"), job !== pages);
+  }
+  assert.match(pages, /if: \$\{\{ inputs\.run_smoke == true \}\}\s+run: python3 demo\/ci-smoke\.py/);
+});
