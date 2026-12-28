@@ -12,7 +12,7 @@ async function check(browser, width) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   let fail = false, viewer = false, recovered = false, calls = 0;
-  let empty = false, releaseFailure = false, withWorkloads = true, resume;
+  let empty = false, releaseFailure = false, withWorkloads = true, withFailedKpi = false, resume;
   const held = new Promise(resolve => { resume = resolve; });
   const stamp = new Date().toISOString();
   await page.routeWebSocket('**/api/stream?*', socket => socket.onMessage(() => {}));
@@ -46,7 +46,13 @@ async function check(browser, width) {
         ]});
       case '/api/routines/runs':
         if (fail) return route.fulfill({status:503,json:{error:'busy'}});
-        return send({runs:[{run_id:'RUN-HIST-1',routine_id:'R1',seat_id:'bot',status:'succeeded',started_at:stamp,finished_at:stamp}],routines:[{id:'R1',title:'Daily',enabled:true,seat_id:'bot',next_run_at:stamp}]});
+        return send({
+          runs:[{run_id:'RUN-HIST-1',routine_id:'R1',seat_id:'bot',status:'succeeded',started_at:stamp,finished_at:stamp}],
+          routines:[
+            {id:'R1',title:'Daily',enabled:true,seat_id:'bot',next_run_at:stamp},
+            ...(withFailedKpi ? [{id:'R-FAIL',title:'Nightly',enabled:true,seat_id:'bot',last_status:'failed',last_run_at:stamp,consecutive_errors:1}] : [])
+          ]
+        });
       case '/api/releases':
         if (releaseFailure) {
           await held;
@@ -88,17 +94,23 @@ async function check(browser, width) {
     await board.waitFor();
     assert.equal(await page.locator('#nerv-view .dash').count(), 1, 'overview and details share one dashboard root');
     assert.equal(new URL(page.url()).pathname,'/dashboard');
-    // CASE-NERV-1132: companion workloads at top, flow removed, duplicate activeWork removed when workloads exist
+    // CASE-NERV-1132: companion workloads at top, 4-KPI flow restored with semantic tones, duplicate activeWork removed when workloads exist
     await board.locator('#companion-workloads-panel').waitFor();
-    assert.equal(await board.locator('.dash-flow').count(), 0, 'redundant flow section must be removed from /dashboard');
+    assert.equal(await board.locator('.dash-flow').count(), 1, 'flow KPI section must be present on /dashboard');
+    assert.equal(await board.locator('.dash-flow .dash-metrics a.dash-kpi').count(), 4, 'flow must render all 4 KPI cards');
+    assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="running"]').getAttribute('data-tone'), 'info');
+    assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="delayed"]').getAttribute('data-tone'), 'warn');
+    assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="failed"]').getAttribute('data-tone'), 'neutral');
+    assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="scheduled"]').getAttribute('data-tone'), 'neutral');
     assert.equal(await board.locator('.dash-active-work').count(), 0, 'duplicate activeWork must be omitted when companion_workloads is present');
     const topOrderOk = await page.evaluate(() => {
       const w = document.querySelector('#companion-workloads-panel')?.getBoundingClientRect();
+      const f = document.querySelector('.dash-flow')?.getBoundingClientRect();
       const a = document.querySelector('.dash-actions')?.getBoundingClientRect();
       const r = document.querySelector('.dash-releases')?.getBoundingClientRect();
-      return Boolean(w && a && r && w.top < a.top && w.top < r.top);
+      return Boolean(w && f && a && r && w.top < f.top && f.top < a.top && f.top < r.top);
     });
-    assert.equal(topOrderOk, true, 'companion workloads must appear above actions and releases');
+    assert.equal(topOrderOk, true, 'companion workloads must appear above flow, actions, and releases');
     assert.equal(await page.locator('.dash-actions article').count(),4);
     assert.match(await page.locator('.dash-actions article').first().innerText(),/conflict/);
     assert.equal(await page.locator('.dash-actions article').first().getAttribute('data-tone'), 'error');
@@ -188,7 +200,75 @@ async function check(browser, width) {
       await refresh.click();
       await board.locator('[role=alert]').waitFor({state:'detached'});
       assert.equal(await board.locator('.dash-actions article').count(),0);
+      assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="failed"]').getAttribute('data-tone'), 'neutral', '0 failed KPI must use neutral tone');
       empty = false;
+      withFailedKpi = true;
+      await refresh.click();
+      await board.locator('.dash-flow a.dash-kpi[data-flow="failed"][data-tone="error"]').waitFor();
+      await board.locator('.dash-actions article').first().waitFor();
+      // Verify WCAG AA contrast ratios (>= 4.5:1 text, >= 3.0:1 progress indicator) in both light and dark themes
+      for (const theme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.evaluate((th) => { document.documentElement.setAttribute('data-theme', th); }, theme);
+        await page.waitForTimeout(80);
+        const contrastReport = await page.evaluate(() => {
+          const parseColor = (str) => {
+            const m = String(str || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+            return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+          };
+          const resolveHexOrRgb = (val) => {
+            const tmp = document.createElement('span');
+            tmp.style.color = val;
+            document.body.append(tmp);
+            const c = getComputedStyle(tmp).color;
+            tmp.remove();
+            return parseColor(c);
+          };
+          const relLum = ([r, g, b]) => {
+            const f = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+            return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+          };
+          const ratio = (c1, c2) => {
+            const l1 = relLum(c1), l2 = relLum(c2);
+            return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          };
+          const results = [];
+          for (const kpi of document.querySelectorAll('.dash-flow a.dash-kpi')) {
+            const bg = parseColor(getComputedStyle(kpi).backgroundColor);
+            for (const subSel of ['.dash-kpi-label', '.dash-kpi-count']) {
+              const fg = parseColor(getComputedStyle(kpi.querySelector(subSel)).color);
+              results.push({ kind: `kpi:${kpi.dataset.flow}:${kpi.dataset.tone}:${subSel}`, ratio: Number(ratio(fg, bg).toFixed(2)), min: 4.5 });
+            }
+          }
+          for (const badge of document.querySelectorAll('.dash-releases .dash-release-state-badge')) {
+            const st = getComputedStyle(badge);
+            results.push({ kind: `release-badge:${badge.dataset.tone}`, ratio: Number(ratio(parseColor(st.color), parseColor(st.backgroundColor)).toFixed(2)), min: 4.5 });
+          }
+          for (const badge of document.querySelectorAll('.dash-actions .dash-priority-badge')) {
+            const st = getComputedStyle(badge);
+            results.push({ kind: `action-badge:${badge.dataset.tone}`, ratio: Number(ratio(parseColor(st.color), parseColor(st.backgroundColor)).toFixed(2)), min: 4.5 });
+          }
+          for (const bar of document.querySelectorAll('.dash-releases md-linear-progress.dash-gate-bar')) {
+            const st = getComputedStyle(bar);
+            const active = resolveHexOrRgb(st.getPropertyValue('--md-linear-progress-active-indicator-color').trim());
+            const track = resolveHexOrRgb(st.getPropertyValue('--md-linear-progress-track-color').trim());
+            if (active && track) {
+              results.push({ kind: `gate-bar:${bar.dataset.tone}`, ratio: Number(ratio(active, track).toFixed(2)), min: 3.0 });
+            }
+          }
+          return results;
+        });
+        assert.ok(contrastReport.length >= 10, `expected >=10 contrast checks in ${theme} theme`);
+        const failedContrast = contrastReport.filter(r => r.ratio < r.min);
+        assert.deepEqual(failedContrast, [], `WCAG contrast failure in ${theme} theme at width ${width}: ${JSON.stringify(failedContrast)}`);
+        console.log(`PASS contrast [${theme} ${width}px] min=${Math.min(...contrastReport.map(r => r.ratio)).toFixed(2)}:1 checks=${contrastReport.length}`);
+        if (process.env.ARTIFACT_DIR && (width === 1440 || width === 360)) {
+          await page.screenshot({ path: require('node:path').join(process.env.ARTIFACT_DIR, `dashboard-1132-${width}-${theme}.png`), fullPage: false });
+        }
+      }
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.evaluate(() => { document.documentElement.removeAttribute('data-theme'); });
+      withFailedKpi = false;
     }
     if (width>430) {
       viewer=true;

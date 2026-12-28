@@ -307,11 +307,19 @@ test('CASE-NERV-1061: dashboard fetches companion_workloads, shares nerv.compani
   assert.equal(buckets.upcomingTotal, 1);
 });
 
-test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, flow & duplicate activeWork removal, compact mobile releases, and MD3 semantic colors', () => {
+test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semantic tones, duplicate activeWork removal, compact mobile releases, and MD3 semantic colors', () => {
   const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
   const dashCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/css/23-dashboard.css'), 'utf8');
   const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
   const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+
+  // 0. Flow KPI 4-status semantic tones (running=info, delayed=warn, failed>0=error, failed=0=neutral, scheduled=neutral)
+  assert.equal(context.dashFlowKpiTone('running', 2), 'info');
+  assert.equal(context.dashFlowKpiTone('running', 0), 'info');
+  assert.equal(context.dashFlowKpiTone('delayed', 1), 'warn');
+  assert.equal(context.dashFlowKpiTone('failed', 3), 'error');
+  assert.equal(context.dashFlowKpiTone('failed', 0), 'neutral');
+  assert.equal(context.dashFlowKpiTone('scheduled', 4), 'neutral');
 
   // 1. summarizeDashReleaseBlockers caps to 2 visible items and counts overflow
   const s = context.summarizeDashReleaseBlockers({
@@ -341,17 +349,24 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, flow & duplicate 
   ]);
   assert.deepEqual(Array.from(ordered, r => r.id), ['fail', 'blk', 'act', 'done']);
 
-  // 3. Workloads slot precedes overview slot; duplicate activeWork suppressed when hasWorkloads
+  // 3. Workloads slot precedes overview slot; flow KPI section rendered on /dashboard; duplicate activeWork suppressed when hasWorkloads
   const idxWorkloadsSlot = dashJs.indexOf('dataset.dashSlot = "workloads"');
   const idxOverviewSlot = dashJs.indexOf('dataset.dashSlot = "overview"');
   assert.ok(idxWorkloadsSlot > 0 && idxOverviewSlot > idxWorkloadsSlot, 'workloads slot must precede overview slot');
+  assert.match(dashJs, /section\("flow",\s*list \? "" : "dash-span-full"\)/);
+  assert.match(dashJs, /metric\.dataset\.tone\s*=\s*tone/);
   assert.match(dashJs, /if \(hasWorkloads\)\s*\{\s*if \(detailsSlot\) detailsSlot\.replaceChildren\(\);\s*return;\s*\}/);
   assert.match(dashJs, /add\(gateRow,"md-linear-progress","dash-gate-bar"\)/);
   assert.match(dashJs, /dash-release-state-badge/);
   assert.match(dashJs, /dash-blocker-mobile-chip/);
   assert.match(dashJs, /dash-release-more-fold/);
 
-  // 4. CSS semantic tones & mobile compact rules
+  // 4. CSS semantic tones (light + dark) & mobile compact rules
+  assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="info"\]/);
+  assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="warn"\]/);
+  assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="error"\]/);
+  assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="neutral"\]/);
+  assert.match(dashCss, /\[data-theme="dark"\] \.dash/);
   assert.match(dashCss, /\.dash-actions \.dash-row\[data-tone="error"\]/);
   assert.match(dashCss, /\.dash-release-state-badge\[data-tone="done"\]/);
   assert.match(dashCss, /\.dash-gate-progress \.dash-gate-bar\[data-tone="failed"\]/);

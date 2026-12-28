@@ -8002,6 +8002,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  function dashFlowKpiTone(status, count) {
+    if (status === "running") return "info";
+    if (status === "delayed") return "warn";
+    if (status === "failed") return Number(count) > 0 ? "error" : "neutral";
+    return "neutral";
+  }
+
   function dashReleaseStateTone(r) {
     const st = String(r?.state || "").toLowerCase();
     const back = String(r?.back || "").toLowerCase();
@@ -8112,51 +8119,56 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         add(box,"h2","",label(key));
         return box;
       }
-      if (list) {
-        const flow = section("flow", "");
-        flow.dataset.dashPriority = "primary";
-        const bar = add(flow,"div","dash-bar");
-        function select(key, options) {
-          const input = add(bar,"md-outlined-select","dash-filter-select");
-          input.setAttribute("name", key);
-          input.setAttribute("label", label(key));
-          input.setAttribute("aria-label", label(key));
-          const curVal = filters[key] || "";
-          const appendOpt = (caption, val) => {
-            const opt = add(input, "md-select-option", "");
-            opt.setAttribute("value", val);
-            if (val === curVal) opt.setAttribute("selected", "");
-            const hl = add(opt, "div", "", caption);
-            hl.setAttribute("slot", "headline");
-          };
-          appendOpt(label(key), "");
-          for (const v of options) appendOpt(key === "seat_id" ? seatName(v) : label(v), v);
-          input.value = curVal;
-          const onSelectChange = () => go(route({[key]: input.value}));
-          if (typeof input.addEventListener === "function") input.addEventListener("change", onSelectChange);
-          else input.onchange = onSelectChange;
-        }
-        select("type",["case","routine"]);
-        select("seat_id",[...new Set([...model.owners,filters.seat_id].filter(Boolean))]);
-        select("status",dashKinds);
-        if (incomplete) add(flow,"p","dash-alert",label("partial"));
-        const metrics = add(flow,"div","dash-metrics");
-        for (const status of dashKinds.filter(k => !filters.status || filters.status === k)) {
-          const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
-          const metric = link(metrics,"",route({status},true),"dash-kpi");
-          metric.dataset.flow = status;
-          add(metric,"span","dash-kpi-label",label(status));
-          add(metric,"strong","dash-kpi-count",incomplete ? "—" : rows.length);
-          if (!rows.length && !incomplete && filters.status) add(flow,"p","",label("empty"));
-          for (const row of rows) {
-            const line = add(flow,"article","dash-row");
-            add(line,"small","",[label(row.type),label(status),seatName(row.owner),dashStamp(row.at)].filter(Boolean).join(" · "));
-            link(line,row.id + " · " + row.title,row.path);
-            if (row.run) {
-              link(line,label("history") + " →",dashRun(row.type, row.path, row.run));
-            }
+      const flow = section("flow", list ? "" : "dash-span-full");
+      flow.dataset.dashPriority = "primary";
+      const bar = add(flow,"div","dash-bar");
+      function select(key, options) {
+        const input = add(bar,"md-outlined-select","dash-filter-select");
+        input.setAttribute("name", key);
+        input.setAttribute("label", label(key));
+        input.setAttribute("aria-label", label(key));
+        const curVal = filters[key] || "";
+        const appendOpt = (caption, val) => {
+          const opt = add(input, "md-select-option", "");
+          opt.setAttribute("value", val);
+          if (val === curVal) opt.setAttribute("selected", "");
+          const hl = add(opt, "div", "", caption);
+          hl.setAttribute("slot", "headline");
+        };
+        appendOpt(label(key), "");
+        for (const v of options) appendOpt(key === "seat_id" ? seatName(v) : label(v), v);
+        input.value = curVal;
+        const onSelectChange = () => go(route({[key]: input.value}));
+        if (typeof input.addEventListener === "function") input.addEventListener("change", onSelectChange);
+        else input.onchange = onSelectChange;
+      }
+      select("type",["case","routine"]);
+      select("seat_id",[...new Set([...model.owners,filters.seat_id].filter(Boolean))]);
+      select("status",dashKinds);
+      if (incomplete) add(flow,"p","dash-alert",label("partial"));
+      const metrics = add(flow,"div","dash-metrics");
+      for (const status of dashKinds.filter(k => !list || !filters.status || filters.status === k)) {
+        const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
+        const count = incomplete ? 0 : rows.length;
+        const tone = dashFlowKpiTone(status, count);
+        const metric = link(metrics,"",route({status},true),"dash-kpi");
+        metric.dataset.flow = status;
+        metric.dataset.tone = tone;
+        metric.dataset.zero = !incomplete && rows.length === 0 ? "true" : "false";
+        add(metric,"span","dash-kpi-label",label(status));
+        add(metric,"strong","dash-kpi-count",incomplete ? "—" : rows.length);
+        if (!list) continue;
+        if (!rows.length && !incomplete && filters.status) add(flow,"p","",label("empty"));
+        for (const row of rows) {
+          const line = add(flow,"article","dash-row");
+          add(line,"small","",[label(row.type),label(status),seatName(row.owner),dashStamp(row.at)].filter(Boolean).join(" · "));
+          link(line,row.id + " · " + row.title,row.path);
+          if (row.run) {
+            link(line,label("history") + " →",dashRun(row.type, row.path, row.run));
           }
         }
+      }
+      if (list) {
         if (!filters.status && !model.work.length && !incomplete) add(flow,"p","",label("empty"));
         link(flow,label("home"),route({},false));
         return;
