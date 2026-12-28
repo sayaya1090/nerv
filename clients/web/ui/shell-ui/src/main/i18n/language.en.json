@@ -192,6 +192,8 @@
   "dashboard.railsEmpty": "No companion activity to display.",
   "dashboard.railsIdle": "{count} idle companion(s)",
   "dashboard.stageBar": "Release stage flow",
+  "dashboard.moreBlockers": "+{count} more",
+  "dashboard.viewAllReleases": "View all releases",
   "auth.access": "Users and sign-in",
   "auth.admin": "Administrator",
   "auth.close": "Close",
