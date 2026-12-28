@@ -35,7 +35,15 @@
     min-height: var(--nerv-touch-size);
     padding-inline-end: 4px;
   }
-  #dock-input, .dock-bar .dock-seat { min-height: var(--nerv-touch-size); }
+  #dock-input { min-height: var(--nerv-touch-size); }
+  .dock-bar .dock-seat {
+    height: var(--nerv-touch-size);
+    min-height: var(--nerv-touch-size);
+    --md-outlined-select-text-field-container-shape: 22px;
+    --md-outlined-field-container-shape: 22px;
+    --md-outlined-field-top-space: 10px;
+    --md-outlined-field-bottom-space: 10px;
+  }
 
   /* Selection is independent of the two commands. Keep both labels readable. */
   .inbox-batch-bar {

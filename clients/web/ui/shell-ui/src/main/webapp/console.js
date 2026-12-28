@@ -6432,6 +6432,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         height: 36px !important;
         min-height: 36px !important;
       }
+      @media (max-width: 720px) {
+        :host(.dock-seat) .select,
+        :host(.dock-seat) .field {
+          height: var(--nerv-touch-size, 44px) !important;
+          min-height: var(--nerv-touch-size, 44px) !important;
+        }
+      }
       :host(.dock-seat) .field {
         overflow: hidden !important;
       }
@@ -6459,12 +6466,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         max-width: min(92vw, 760px) !important;
       }
       :host(.dock-seat) md-menu {
+        min-width: var(--__menu-min-width, 100%) !important;
         max-width: min(360px, calc(100vw - 24px)) !important;
         --md-menu-item-leading-space: 14px;
         --md-menu-item-trailing-space: 16px;
       }
       @media (max-width: 960px) {
         :host(.dock-seat) md-menu {
+          min-width: var(--__menu-min-width, 100%) !important;
+          max-width: var(--__menu-max-width, min(360px, calc(100vw - 24px))) !important;
           --md-menu-container-max-height: min(44dvh, 280px);
           max-height: min(44dvh, 280px) !important;
           z-index: 80 !important;
@@ -20219,6 +20229,37 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       destination.addEventListener("change", () => selectDockDestination(destination.value));
     }
     const mobileDockMQ = window.matchMedia?.("(max-width: 960px)");
+    const syncDockPickerMenuGeometry = picker => {
+      if (!picker || picker.hidden) return;
+      if (dockEl?.classList.contains("is-opening")) {
+        dockEl.classList.remove("is-opening");
+      }
+      const rect = picker.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const vw = Math.round(window.visualViewport?.width || window.innerWidth || 0);
+      const isMobile = Boolean(mobileDockMQ?.matches);
+      if (isMobile && vw > 0) {
+        const rightSpace = Math.max(160, Math.floor(vw - Math.max(12, rect.left) - 12));
+        const triggerW = Math.round(rect.width);
+        const minW = Math.min(triggerW, rightSpace);
+        const maxW = Math.min(360, Math.max(minW, rightSpace));
+        picker.style.setProperty("--__menu-min-width", `${minW}px`);
+        picker.style.setProperty("--__menu-max-width", `${maxW}px`);
+      } else {
+        picker.style.setProperty("--__menu-min-width", `${Math.round(rect.width)}px`);
+        picker.style.removeProperty("--__menu-max-width");
+      }
+    };
+    const repositionOpenDockPickers = () => {
+      for (const picker of [seatSel, destination]) {
+        if (!picker || !picker.open) continue;
+        syncDockPickerMenuGeometry(picker);
+        const menu = picker.shadowRoot?.querySelector?.("md-menu");
+        if (menu && typeof menu.reposition === "function") {
+          menu.reposition();
+        }
+      }
+    };
     const syncDockPickerPositioning = () => {
       const mode = mobileDockMQ?.matches ? "fixed" : "popover";
       for (const picker of [seatSel, destination]) {
@@ -20229,10 +20270,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if ("menuPositioning" in picker && picker.menuPositioning !== mode) {
           picker.menuPositioning = mode;
         }
+        if (!picker.dataset.dockMenuGeoBound) {
+          picker.dataset.dockMenuGeoBound = "1";
+          picker.addEventListener("pointerdown", () => syncDockPickerMenuGeometry(picker), { passive: true });
+          picker.addEventListener("focus", () => syncDockPickerMenuGeometry(picker));
+          picker.addEventListener("opening", () => syncDockPickerMenuGeometry(picker));
+        }
       }
+      repositionOpenDockPickers();
     };
     syncDockPickerPositioning();
     mobileDockMQ?.addEventListener?.("change", syncDockPickerPositioning);
+    window.addEventListener("scroll", repositionOpenDockPickers, { passive: true });
+    window.visualViewport?.addEventListener?.("resize", repositionOpenDockPickers);
+    window.visualViewport?.addEventListener?.("scroll", repositionOpenDockPickers);
     const autoSizeInput = () => {
       if (!input) return;
       input.style.height = "auto";
