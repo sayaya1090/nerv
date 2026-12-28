@@ -1,4 +1,13 @@
 {
+  "releases.ms.offline": "Isolated push call only · GitHub access, authentication, remote publication and Pages unverified",
+  "releases.ms.pages": "Actual Pages publication evidence required",
+  "releases.ms.change": "Change publication evidence type",
+  "releases.ms.reason": "Reason for change",
+  "releases.ms.switchOffline": "Approve isolated call verification",
+  "releases.ms.switchPages": "Require actual publication",
+  "releases.ms.confirmScope": "Archive the current chk-3 result and require verification again?",
+  "releases.ms.invalidScope": "Check the reason and required SHA-256 values (64 lowercase hex digits).",
+  "releases.ms.offlineItem": "Verify independent runner push call during isolated outage",
   "releases.scope.aria": "Release version filter",
   "releases.scope.label": "Release filter",
   "releases.scope.allActive": "All active",

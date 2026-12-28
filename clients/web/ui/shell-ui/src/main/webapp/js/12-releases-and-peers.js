@@ -227,7 +227,7 @@
   function updateMilestoneMeta(releaseId, milestoneId, patchJson) {
     const body = patchJson ? JSON.parse(patchJson) : {};
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId), body, {
-      workspaceCreate:Boolean(workspaceID), queueable: true, nonBlockingRefresh: true, doneNotice: ""
+      workspaceCreate:Boolean(workspaceID), queueable: !body.publication_scope, nonBlockingRefresh: true, doneNotice: ""
     });
   }
   function uploadMilestoneAttachment(releaseId, milestoneId, file, onDone) {

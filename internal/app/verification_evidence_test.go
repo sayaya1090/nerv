@@ -318,3 +318,100 @@ func TestEvidenceOutageGate(t *testing.T) {
 		}
 	}
 }
+
+func TestOfflineCallApprovalAndReadiness(t *testing.T) {
+	ctx := t.Context()
+	s, dir, c := runningVerificationCase(t, true, drillID)
+	id, sha := c.VerificationTarget.ReleaseID, c.VerificationTarget.CandidateSHA
+	if _, err := s.mcpReleaseUpdateMilestone(ctx, archetype.Seat{Zone: zone.Secure}, json.RawMessage(`{"publication_scope":{"kind":"offline_call"}}`)); err == nil || !strings.Contains(err.Error(), "secure managers") {
+		t.Fatalf("MCP approval restriction: %v", err)
+	}
+	p := drillProof(sha)
+	pages := p.Pages
+	p.Pages = nil
+	now := time.Now().UTC().Add(-time.Minute)
+	hash := strings.Repeat("d", 64)
+	call := delivery.OfflineCallProof{SourceSHA: sha, DrillRunID: p.DrillRunID, PublishSHA256: hash, Runner: "runner", Server: "server", NetworkNone: true, PrivatePID: true, NoHostMounts: true, NoCredentials: true,
+		Destination: "git@github.com:sayaya1090/nerv-demo.git", Branch: "gh-pages", SSHCommand: "git-receive-pack 'sayaya1090/nerv-demo.git'", PushAt: now.Add(time.Millisecond), SSHAt: now.Add(2 * time.Millisecond), DownSamples: []time.Time{now, now.Add(time.Second)}, Uninterrupted: true, RestoredAt: now.Add(2 * time.Second), BackupSHA256: hash, RestoredSHA256: hash, Basis: "hub/run"}
+	p.Offline = &call
+	if _, err := submitDrill(ctx, s, c, "passed", p, ""); err == nil {
+		t.Fatal("offline accepted as Pages")
+	}
+	if _, err := submitDrill(ctx, s, c, "blocked", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	a := PublicationApproval{Kind: delivery.OfflinePublication, CandidateSHA: sha, WorkflowSHA256: p.Inputs.Workflow, PublishSHA256: hash, Reason: "isolated test"}
+	r, err := s.UpdateReleaseMilestoneMeta(ctx, id, drillID, MilestoneMetaPatch{PublicationApproval: &a}, "manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := r.TestSchedule[0]
+	if !m.OfflinePublication() || m.VerificationHold == nil || !strings.Contains(strings.Join(m.VerificationHold.Missing, ","), "offline_call") {
+		t.Fatalf("scope lost: %+v", m)
+	}
+	example := m
+	example.Checklist = []delivery.ChecklistItem{{ID: "chk-3", Label: "old Pages instruction"}}
+	view := verificationView(delivery.Release{TestSchedule: []delivery.TestMilestone{example}})
+	label := view.TestSchedule[0].Checklist[0].Label
+	if label == example.Checklist[0].Label || !strings.Contains(remainingVerificationPrompt(r, example, nil), label) || !strings.Contains(buildReleaseVerificationPrompt(r, example), label) {
+		t.Fatal("inconsistent offline checklist label")
+	}
+	var prompt strings.Builder
+	writeVerificationInstructions(&prompt, r, m)
+	if !strings.Contains(prompt.String(), hash) || strings.Contains(prompt.String(), "--pages-evidence") {
+		t.Fatal(prompt.String())
+	}
+	for name, mutate := range map[string]func(*delivery.OfflineCallProof){
+		"candidate": func(x *delivery.OfflineCallProof) { x.SourceSHA = strings.Repeat("f", 40) },
+		"run":       func(x *delivery.OfflineCallProof) { x.DrillRunID = "other" },
+		"hash":      func(x *delivery.OfflineCallProof) { x.PublishSHA256 = p.Inputs.Workflow },
+		"runner":    func(x *delivery.OfflineCallProof) { x.Runner = x.Server },
+		"network":   func(x *delivery.OfflineCallProof) { x.NetworkNone = false },
+		"before":    func(x *delivery.OfflineCallProof) { x.PushAt = now.Add(-time.Second) },
+		"after":     func(x *delivery.OfflineCallProof) { x.SSHAt = x.RestoredAt },
+		"gap":       func(x *delivery.OfflineCallProof) { x.DownSamples = []time.Time{now, now.Add(1500 * time.Millisecond)} },
+		"target":    func(x *delivery.OfflineCallProof) { x.Destination = "file:///local" },
+		"branch":    func(x *delivery.OfflineCallProof) { x.Branch = "main" },
+		"restore":   func(x *delivery.OfflineCallProof) { x.RestoredSHA256 = p.Inputs.Workflow },
+	} {
+		bad, x := *p, call
+		mutate(&x)
+		bad.Offline = &x
+		if _, err := deploymentSubmission(r, m, &bad); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	bad := *p
+	bad.Pages = pages
+	if _, err := deploymentSubmission(r, m, &bad); err == nil {
+		t.Fatal("mixed proof")
+	}
+	bad = *p
+	bad.Inputs.Workflow = hash
+	if _, err := deploymentSubmission(r, m, &bad); err == nil {
+		t.Fatal("wrong workflow")
+	}
+	st, err := jsonl.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := NewService(st, nil)
+	restarted.stateRoot = s.stateRoot
+	m, err = submitDrill(ctx, restarted, c, "passed", p, "")
+	if err != nil || m.Status != delivery.MilestonePassed || !m.ValidDeploymentProof(r) {
+		t.Fatalf("pass: %v %+v", err, m)
+	}
+	r.TestSchedule[0] = m
+	rep := r.CheckReadiness(nil, nil)
+	if rep.PublicationKind != "offline_call" || len(rep.Unverified) != 4 || rep.MilestonesPassed != 1 {
+		t.Fatalf("readiness %+v", rep)
+	}
+	r.Deployment.CandidateSHA = strings.Repeat("e", 40)
+	if r.CheckReadiness(nil, nil).MilestonesPassed != 0 {
+		t.Fatal("accepted stale candidate")
+	}
+	invalidateVerificationCase(&m, "changed", true)
+	if m.PublicationScope != nil || m.DeploymentProof != nil {
+		t.Fatal("retained offline approval")
+	}
+}

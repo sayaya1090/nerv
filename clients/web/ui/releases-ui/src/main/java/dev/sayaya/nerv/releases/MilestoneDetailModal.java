@@ -200,6 +200,10 @@ final class MilestoneDetailModal {
         body.setAttribute("slot", "content");
         body.className = "ms-modal-body";
 
+        if ("out-of-band-deploy".equals(msId) && MilestoneMode.AGENT_AUTO.matches(str(m, "mode"))) {
+            publicationSection(body, mRel, m, relId, msId, editable, close);
+        }
+
         // 1. Assignee + Due Date row
         HTMLElement metaGrid = add(body, "div", "");
         metaGrid.className = "ms-modal-meta-grid";
@@ -365,7 +369,7 @@ final class MilestoneDetailModal {
         // 3. Checklist section (works on BOTH manual and CI-auto!)
         HTMLElement chkSec = add(body, "section", "");
         chkSec.className = "ms-modal-section";
-        renderMilestoneChecklist(chkSec, relId, msId, host.objects(m, "checklist"), editable);
+        renderMilestoneChecklist(chkSec, relId, msId, host.objects(m, "checklist"), editable, MilestoneKanban.offline(m));
 
         // 4. Attachments section (external links)
         HTMLElement attSec = add(body, "section", "");
@@ -541,7 +545,66 @@ final class MilestoneDetailModal {
         dialog.setAttribute("open", "");
     }
 
-    void renderMilestoneChecklist(HTMLElement card, String relId, String msId, List<JSONObject> initialItems, boolean editable) {
+    private void publicationSection(HTMLElement body, JSONObject rel, JSONObject m, String relId, String msId, boolean editable, Runnable close) {
+        boolean offline = MilestoneKanban.offline(m);
+        JSONObject scope = obj(m, "publication_scope");
+        HTMLElement section = add(body, "div", "");
+        section.style.setProperty("overflow-wrap", "anywhere");
+        if (scope != null) {
+            add(section, "div", str(scope, "approved_by") + " · " + str(scope, "approved_at") + " · " + str(scope, "reason"));
+            if (offline) {
+                add(section, "div", "workflow_sha256 " + str(scope, "workflow_sha256"));
+                add(section, "div", "publish_run_sha256 " + str(scope, "publish_run_sha256"));
+            }
+        }
+        JSONObject proof = obj(m, "deployment_proof");
+        JSONObject call = proof == null ? null : obj(proof, offline ? "offline_call" : "pages");
+        if (call != null) {
+            add(section, "div", str(call, "source_sha") + " · " + str(call, "drill_run_id") + " · " + str(call, "runner"));
+            if (offline) {
+                add(section, "div", str(call, "destination") + " · " + str(call, "branch"));
+                add(section, "div", "push " + str(call, "push_at") + " · SSH " + str(call, "ssh_at") + " · restore " + str(call, "restored_at"));
+            }
+            add(section, "div", str(call, "basis"));
+        }
+        String status = str(m, "status");
+        JSONObject dep = rel == null ? null : obj(rel, "deployment");
+        String sha = dep == null ? "" : str(dep, "candidate_sha");
+        if (!editable || !Host.canManage() || sha.isEmpty() ||
+                !("pending".equals(status) || "blocked".equals(status))) return;
+        HTMLElement form = add(section, "details", "");
+        add(form, "summary", Labels.t("releases.ms.change", "게시 증빙 유형 변경"));
+        add(form, "div", sha);
+        add(form, "div", offline ? Labels.t("releases.ms.pages", "실제 Pages 게시 증빙 필요") : Labels.t("releases.ms.offline", "격리 게시 호출만 검증 · GitHub 접속·인증·원격 게시·Pages 미검증"));
+        HTMLElement workflow = offline ? null : mdTextField(form, "console-demo-pages.yml SHA-256", "", "", "text", "ms-owner-input", false);
+        HTMLElement publish = offline ? null : mdTextField(form, "Publish run SHA-256", "", "", "text", "ms-owner-input", false);
+        HTMLElement reason = mdTextField(form, Labels.t("releases.ms.reason", "변경 사유"), "", "", "text", "ms-owner-input", false);
+        HTMLElement submit = add(form, "md-outlined-button", offline ? Labels.t("releases.ms.switchPages", "실제 게시 검증으로 변경") : Labels.t("releases.ms.switchOffline", "격리 호출 검증 승인"));
+        HTMLElement error = add(form, "div", "");
+        error.setAttribute("role", "alert");
+        submit.addEventListener("click", evt -> {
+            String why = fieldValue(reason).trim();
+            String wf = offline ? "" : fieldValue(workflow).trim();
+            String run = offline ? "" : fieldValue(publish).trim();
+            if (why.isEmpty() || (!offline && (!wf.matches("[a-f0-9]{64}") || !run.matches("[a-f0-9]{64}")))) {
+                error.textContent = Labels.t("releases.ms.invalidScope", "변경 사유와 필요한 SHA-256 값(소문자 64자리)을 확인하세요.");
+                return;
+            }
+            if (!DomGlobal.confirm(Labels.t("releases.ms.confirmScope", "기존 chk-3을 이력에 남기고 다시 검증합니다. 변경하시겠습니까?"))) return;
+            JSONObject approval = new JSONObject();
+            approval.put("kind", new JSONString(offline ? "pages" : "offline_call"));
+            approval.put("candidate_sha", new JSONString(sha));
+            approval.put("reason", new JSONString(why));
+            approval.put("workflow_sha256", new JSONString(wf));
+            approval.put("publish_run_sha256", new JSONString(run));
+            JSONObject patch = new JSONObject();
+            patch.put("publication_scope", approval);
+            Host.updateMilestoneMeta(relId, msId, patch.toString());
+            close.run();
+        });
+    }
+
+    void renderMilestoneChecklist(HTMLElement card, String relId, String msId, List<JSONObject> initialItems, boolean editable, boolean offline) {
         String idPrefix = "ms-check-" + (++nextChecklistId) + "-";
         HTMLElement box = add(card, "div", "");
         box.className = "ms-checklist";
@@ -588,7 +651,7 @@ final class MilestoneDetailModal {
                     HTMLElement cb = add(row, "md-checkbox", "");
                     cb.className = "ms-chk-box";
                     cb.id = idPrefix + idx;
-                    String itemLabel = str(it, "label");
+                    String itemLabel = offline && "chk-3".equals(str(it, "id")) ? Labels.t("releases.ms.offlineItem", "격리 서버 중단 중 독립 러너의 게시 호출 확인") : str(it, "label");
                     cb.setAttribute("aria-label", itemLabel);
                     setMdChecked(cb, isChecked);
                     if (!editable) cb.setAttribute("disabled", "");
