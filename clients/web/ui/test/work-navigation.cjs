@@ -64,8 +64,9 @@ async function check(browser, width) {
     assert.equal(await view.locator('.work-table-head').evaluate(el => el.offsetWidth), 1);
   }
   assert.ok(await view.locator('.work-row .work-status-badge[data-tone]').count() > 0);
-  // CASE-NERV-1009: stacked status ratio bar & owner workload strip with keyboard filter toggle
-  await view.locator('.work-status-viz .work-ratio-bar .work-ratio-seg').first().waitFor();
+  // CASE-NERV-1009 / CASE-NERV-1069: compact status summary pills, role cue & owner workload strip with keyboard filter toggle
+  await view.locator('.work-role-cue[data-role-surface="all"]').waitFor();
+  await view.locator('.work-viz-compact .work-status-viz .work-legend-link').first().waitFor();
   const ownerChip = view.locator('.work-workload-viz .work-owner-chip').first();
   await ownerChip.waitFor();
   assert.ok(await view.locator('.work-workload-viz .workload-bar').count() > 0);
