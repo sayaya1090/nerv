@@ -86,6 +86,8 @@ func TestRollbackBaselineProductionScope(t *testing.T) {
 			r.DeploymentReceipts = append(r.DeploymentReceipts, rc)
 		}, false},
 		{"unapproved", func(r *Release) { r.DeploymentReceipts[0].DeployDecisionID = "" }, false},
+		{"approval replaced", func(r *Release) { r.Deployment.DeployDecisionID = "other-approval" }, false},
+		{"representative missing from plan", func(r *Release) { r.TargetIDs = []string{"prod"} }, false},
 		{"old binding", func(r *Release) { r.StageDeployedSHA["prod"] = strings.Repeat("b", 40) }, false},
 		{"rollback", func(r *Release) { r.State = ReleaseRolledBack }, false},
 		{"drifted", func(r *Release) { r.PostDeploy = &PostDeployVerification{Status: PostDeployDrifted} }, false},
@@ -104,5 +106,37 @@ func TestRollbackBaselineProductionScope(t *testing.T) {
 				t.Fatalf("unexpected baseline %+v", b)
 			}
 		})
+	}
+}
+
+func TestRollbackBaselineRejectsConflictingEvidence(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	p := Project{ProjectID: "staging", DefaultEnvironment: EnvStaging}
+	r := Release{ProjectID: p.ProjectID, ReleaseID: "multi", Version: "v1", State: ReleaseReleased, TargetIDs: []string{"staging", "prod"},
+		Deployment: DeploymentPlan{CandidateSHA: sha}, StageStates: map[string]ReleaseState{"staging": ReleaseReleased, "prod": ReleaseReleased},
+		StageDeployedSHA: map[string]string{"staging": sha, "prod": sha}}
+	prod := DeploymentReceipt{StageID: "prod", Environment: EnvProduction, Version: "v1", CandidateSHA: sha, DeployDecisionID: "ok", DeployedAt: "2026-12-28T00:19:09Z"}
+	later := prod
+	later.Environment = EnvStaging
+	r.DeploymentReceipts = []DeploymentReceipt{prod, later}
+	if _, ok := p.rollbackEvidence(r); ok {
+		t.Error("stale production receipt reused after same stage changed environment")
+	}
+	later.StageID = "staging"
+	r.DeploymentReceipts[1] = later
+	if _, ok := p.rollbackEvidence(r); !ok {
+		t.Error("independent staging receipt hid production")
+	}
+	p.DefaultEnvironment = EnvPostRelease
+	if _, ok := p.rollbackEvidence(r); ok {
+		t.Error("post-release project inherited production")
+	}
+	p.DefaultEnvironment = EnvStaging
+	r.TargetIDs = nil
+	r.DeploymentReceipts = nil
+	r.Deployment.DeployedAt = prod.DeployedAt
+	r.StageStates["staging"] = ReleaseRolledBack
+	if _, ok := p.rollbackEvidence(r); ok {
+		t.Error("legacy fallback accepted rolled back stage")
 	}
 }

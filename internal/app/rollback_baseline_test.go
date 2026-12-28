@@ -64,11 +64,20 @@ func TestRollbackBaselineStageAndRepresentative(t *testing.T) {
 	old.Deployment.CandidateSHA, old.Deployment.DeployedAt = oldSHA, "2026-12-05T00:00:00Z"
 	retryReleaseEvent(t, s, old)
 
-	r.ProjectID, r.State, r.Version = "st-stg", delivery.ReleaseReleased, "v0.10.101"
+	r.ProjectID, r.State, r.Version = "st-stg", delivery.ReleaseTesting, "v0.10.101"
+	r.TargetIDs = append(r.TargetIDs, "post")
+	r.StageUpstreams["post"] = []string{"st-prod"}
+	r.TestSchedule = append(r.TestSchedule,
+		delivery.TestMilestone{StageID: "post", Environment: string(delivery.EnvPostRelease), MilestoneID: "tag", Status: delivery.MilestonePassed},
+		delivery.TestMilestone{StageID: "post", MilestoneID: "retro", Status: delivery.MilestoneRunning},
+	)
+	r.Deployment.DeployDecisionID = "approved"
 	r.Deployment.CandidateSHA = sha
 	r.StageStates = map[string]delivery.ReleaseState{"st-stg": delivery.ReleaseReleased, "st-prod": delivery.ReleaseReleased}
 	r.StageDeployedSHA = map[string]string{"st-stg": sha, "st-prod": sha}
-	r.DeploymentReceipts = []delivery.DeploymentReceipt{{ReceiptID: "receipt-5", StageID: "st-prod", Environment: delivery.EnvProduction, Version: r.Version, CandidateSHA: sha, DeployDecisionID: "approved", DeployedAt: "2026-12-28T00:19:09Z"}}
+	r.DeploymentReceipts = []delivery.DeploymentReceipt{
+		{ReceiptID: "receipt-4", StageID: "st-stg", Environment: delivery.EnvStaging, Version: r.Version, CandidateSHA: sha, DeployedAt: "2026-12-28T00:01:16Z"},
+		{ReceiptID: "receipt-5", StageID: "st-prod", Environment: delivery.EnvProduction, Version: r.Version, CandidateSHA: sha, DeployDecisionID: "approved", DeployedAt: "2026-12-28T00:19:09Z"}}
 	retryReleaseEvent(t, s, r)
 
 	check := func(want, reason, tagCommit string) {
@@ -94,6 +103,17 @@ func TestRollbackBaselineStageAndRepresentative(t *testing.T) {
 	git("tag", "-f", r.Version, oldSHA)
 	check(sha, "tag_mismatch", oldSHA)
 	git("tag", "-f", r.Version, sha)
+	check(r.Version, "local_tag_verified", sha)
+	// Completing post-release tasks must not change the selected receipt.
+	r.State = delivery.ReleaseReleased
+	r.StageStates["post"] = delivery.ReleaseReleased
+	r.StageDeployedSHA["post"] = sha
+	r.Deployment.DeployedAt = "2026-12-28T01:00:00Z"
+	r.DeploymentReceipts = append(r.DeploymentReceipts, delivery.DeploymentReceipt{
+		ReceiptID: "receipt-6", StageID: "post", Environment: delivery.EnvPostRelease,
+		Version: r.Version, CandidateSHA: sha, DeployedAt: r.Deployment.DeployedAt,
+	})
+	retryReleaseEvent(t, s, r)
 	check(r.Version, "local_tag_verified", sha)
 	// Switching the representative must still exclude the plan itself.
 	// With no explicit reference only the older production release qualifies.

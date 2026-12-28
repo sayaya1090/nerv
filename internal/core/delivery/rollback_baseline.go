@@ -56,6 +56,9 @@ func (p Project) rollbackEvidence(r Release) (RollbackBaseline, bool) {
 	if !ValidCommitRevision(r.Deployment.CandidateSHA) || (r.PostDeploy != nil && (r.PostDeploy.Status == PostDeployDrifted || r.PostDeploy.Status == PostDeployDegraded)) {
 		return none, false
 	}
+	if p.DefaultEnvironment == EnvPostRelease || (len(r.TargetIDs) > 0 && !slices.Contains(r.TargetIDs, r.ProjectID)) {
+		return none, false
+	}
 	representative := r.ProjectID == p.ProjectID
 	if !representative {
 		if p.DefaultEnvironment != EnvProduction && p.DefaultEnvironment != "" {
@@ -72,6 +75,13 @@ func (p Project) rollbackEvidence(r Release) (RollbackBaseline, bool) {
 		if !representative || !single || r.State != ReleaseReleased || (r.Deployment.Environment != "" && r.Deployment.Environment != p.DefaultEnvironment) {
 			return none, false
 		}
+		// Legacy data may lack stage metadata, but explicit conflicts still veto it.
+		if state, exists := r.StageStates[r.ProjectID]; exists && state != ReleaseReleased {
+			return none, false
+		}
+		if binding, exists := r.StageDeployedSHA[r.ProjectID]; exists && binding != r.Deployment.CandidateBindingHash() {
+			return none, false
+		}
 		basis.DeployedAt = r.Deployment.DeployedAt
 		return basis, true
 	}
@@ -80,6 +90,9 @@ func (p Project) rollbackEvidence(r Release) (RollbackBaseline, bool) {
 	}
 	rc, ok := p.latestTargetReceipt(r, single)
 	if !ok || rc.Version != r.Version || rc.CandidateSHA != r.Deployment.CandidateSHA {
+		return none, false
+	}
+	if approval := strings.TrimSpace(r.Deployment.DeployDecisionID); rc.Environment == EnvProduction && approval != "" && approval != rc.DeployDecisionID {
 		return none, false
 	}
 	if r.StageStates[rc.StageID] != ReleaseReleased || r.StageDeployedSHA[rc.StageID] != r.Deployment.CandidateBindingHash() {
@@ -93,6 +106,7 @@ func (p Project) rollbackEvidence(r Release) (RollbackBaseline, bool) {
 // for the same target, even when it predates a replan.
 func (p Project) latestTargetReceipt(r Release, single bool) (DeploymentReceipt, bool) {
 	direct := p.DefaultEnvironment == EnvProduction || r.ProjectID != p.ProjectID
+	seen := make(map[string]bool)
 	for i := len(r.DeploymentReceipts) - 1; i >= 0; i-- {
 		rc := r.DeploymentReceipts[i]
 		if single && rc.StageID == "" {
@@ -101,8 +115,14 @@ func (p Project) latestTargetReceipt(r Release, single bool) (DeploymentReceipt,
 		if direct && rc.StageID != p.ProjectID {
 			continue
 		}
-		if !direct && !single && rc.Environment != EnvProduction {
-			continue
+		if !direct && !single {
+			if rc.Environment != EnvProduction {
+				seen[rc.StageID] = true
+				continue
+			}
+			if seen[rc.StageID] {
+				return rc, false
+			}
 		}
 		if single && rc.StageID != r.ProjectID || !single && !slices.Contains(r.TargetIDs, rc.StageID) {
 			return rc, false
