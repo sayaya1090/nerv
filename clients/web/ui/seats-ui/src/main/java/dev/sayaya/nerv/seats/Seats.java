@@ -347,7 +347,7 @@ public class Seats implements EntryPoint {
 
         HTMLElement emptyMsg = add(root(), "p", Labels.t("seats.filterEmpty", "선택한 상태 또는 검색어에 해당하는 컴패니언이 없습니다."));
         emptyMsg.id = "seats-filter-empty";
-        emptyMsg.className = "empty";
+        emptyMsg.className = "seats-filter-empty panel-sub";
         emptyMsg.setAttribute("hidden", "");
     }
 
