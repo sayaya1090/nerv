@@ -599,11 +599,31 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   releaseRows = releases;
   await page.setViewportSize({width: 1440, height: 900});
 
+  const milestone = 'out-of-band-deploy';
+  // A manager can pin the evidence type before staging finishes. Neither
+  // opening the card nor following its URL should unlock ordinary edits.
+  const lockedGate = releases[0].release.test_schedule[0];
+  const originalStage = lockedGate.stage_id;
+  lockedGate.stage_id = 'nerv-prod';
+  for (const deepLink of [false, true]) {
+    await loginTo(page, '/releases/' + firstId + (deepLink ? '?milestone=' + milestone : ''));
+    if (!deepLink) {
+      await page.locator('[data-milestone-key="' + firstId + ':' + milestone + '"] .ms-detail-open-btn').click();
+    }
+    const modal = page.locator('#ms-detail-modal[data-milestone-id="' + milestone + '"]');
+    await modal.locator('.ms-modal-owner[disabled]').waitFor({state:'attached', timeout:8000});
+    const form = modal.locator('details').filter({has:page.locator('[label="Publish run SHA-256"]')});
+    await form.locator('summary').click({timeout:8000});
+    await form.locator('md-outlined-text-field[label="console-demo-pages.yml SHA-256"]').waitFor({state:'visible'});
+    assert.equal(await form.locator('md-outlined-button').count(), 1);
+    console.log('PASS locked stage: publication scope available, owner locked', deepLink ? 'URL' : 'card');
+  }
+  lockedGate.stage_id = originalStage;
+
   await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
   await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});
   // Inspect the browser's wire response independently of the mock's state.
   // Never log headers, receipts, snapshot tokens or raw response bodies.
-  const milestone = 'out-of-band-deploy';
   const releasesGET = () => page.waitForResponse(r =>
     r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/releases');
   async function verifyRead(response, status, approval, savedReason, savedDecision) {
