@@ -248,3 +248,67 @@ test('CASE-NERV-1008: dashboard model produces companion rails, hill points, 7-d
     assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
   }
 });
+
+test('CASE-NERV-1061: dashboard fetches companion_workloads, shares nerv.companion_order storage with /agents, deduplicates buckets, and reconciles workloads in-place', () => {
+  const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+  const agentsJava = fs.readFileSync(path.join(__dirname, '../agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'), 'utf8');
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+
+  // 1. Storage key prefix matches AgentsWorkloadMatrix.java exactly
+  assert.match(dashJs, /DASH_WORKLOAD_ORDER_PREFIX\s*=\s*"nerv\.companion_order\."/);
+  assert.match(agentsJava, /ORDER_STORAGE_PREFIX\s*=\s*"nerv\.companion_order\."/);
+  assert.match(agentsJava, /customSeatOrder\s*=\s*loadCustomOrder\(scopeKey\);/);
+
+  // 2. Stable panel mount ("dashboard-workloads", "v1") and in-place reconciliation
+  assert.match(dashJs, /renderPanel\(\$\("nerv-view"\),\s*"dashboard-workloads",\s*"v1"/);
+  assert.match(dashJs, /reconcileDashWorkloadMatrix\(/);
+  assert.match(dashJs, /reads\.agents\s*=\s*"agents"\s*\+\s*scope/);
+  assert.ok(ko['dashboard.agents'] && ko['dashboard.agents'].trim(), 'missing ko dashboard.agents');
+  assert.ok(en['dashboard.agents'] && en['dashboard.agents'].trim(), 'missing en dashboard.agents');
+
+  // 3. Shared localStorage ordering & deterministic tie-breaking
+  const store = new Map();
+  const mockStorage = {
+    getItem: k => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: k => store.delete(k)
+  };
+  const ctx = vm.createContext({register() {}, menus: [], localStorage: mockStorage, t: (_, fb) => fb});
+  vm.runInContext(dashJs, ctx);
+
+  const scopeKey = ctx.dashWorkloadScopeKey('secure', 'nerv');
+  assert.equal(scopeKey, 'secure.nerv');
+  ctx.saveDashCompanionOrder(scopeKey, ['zeta', 'alpha']);
+  assert.equal(store.get('nerv.companion_order.secure.nerv'), '["zeta","alpha"]');
+  assert.deepEqual(Array.from(ctx.loadDashCompanionOrder(scopeKey)), ['zeta', 'alpha']);
+
+  const rows = [
+    {seat_id: 'beta', status: 'running'},
+    {seat_id: 'alpha', status: 'idle'},
+    {seat_id: 'zeta', status: 'scheduled'},
+    {seat_id: 'gamma', status: 'running'}
+  ];
+  // Custom order first, then deterministic seat_id ascending regardless of running/idle status
+  const sorted = ctx.sortDashWorkloads(rows, ctx.loadDashCompanionOrder(scopeKey));
+  assert.deepEqual(Array.from(sorted, r => r.seat_id), ['zeta', 'alpha', 'beta', 'gamma']);
+
+  ctx.clearDashCompanionOrder(scopeKey);
+  assert.deepEqual(Array.from(ctx.loadDashCompanionOrder(scopeKey)), []);
+  const defaultSorted = ctx.sortDashWorkloads(rows, []);
+  assert.deepEqual(Array.from(defaultSorted, r => r.seat_id), ['alpha', 'beta', 'gamma', 'zeta']);
+
+  // 4. Defensive per-row bucket deduplication (priority: running > done > queued)
+  const buckets = ctx.deduplicateDashWorkloadBuckets({
+    current_work: [{kind: 'case', id: 'CASE-1', title: 'Run'}],
+    recent_work: [{kind: 'case', id: 'CASE-1', title: 'Dup'}, {kind: 'case', id: 'CASE-2', title: 'Done'}],
+    upcoming_work: [{kind: 'case', id: 'CASE-2', title: 'Dup2'}, {kind: 'routine', id: 'RT-1', title: 'Cron'}],
+    recent_total: 2,
+    upcoming_total: 2
+  });
+  assert.deepEqual(Array.from(buckets.currentItems, x => x.id), ['CASE-1']);
+  assert.deepEqual(Array.from(buckets.recentItems, x => x.id), ['CASE-2']);
+  assert.deepEqual(Array.from(buckets.upcomingItems, x => x.id), ['RT-1']);
+  assert.equal(buckets.recentTotal, 1);
+  assert.equal(buckets.upcomingTotal, 1);
+});
