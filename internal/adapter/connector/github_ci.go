@@ -248,22 +248,6 @@ func ghRunNewer(a, b ghWorkflowRun) bool {
 	return a.UpdatedAt > b.UpdatedAt
 }
 
-func mergeWorkflowNames(a, b []string) []string {
-	var out []string
-	seenLower := make(map[string]bool)
-	for _, list := range [][]string{b, a} {
-		for _, item := range list {
-			clean := strings.TrimSpace(item)
-			low := strings.ToLower(clean)
-			if clean != "" && !seenLower[low] {
-				seenLower[low] = true
-				out = append(out, clean)
-			}
-		}
-	}
-	return out
-}
-
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if s := strings.TrimSpace(v); s != "" {

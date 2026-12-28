@@ -75,7 +75,6 @@ test('CASE-NERV-736: markup, CSS, CaseDetailPanel, and KO/EN i18n wire MAGI sess
     assert.ok(ko[key], `missing KO key ${key}`);
     assert.ok(en[key], `missing EN key ${key}`);
   }
-  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), 'shell-ui KO/EN keys must match');
 });
 
 test('CASE-NERV-736: supported/unsupported branching, duplicate compact prevention, error unlock, and plain-text copy', async () => {

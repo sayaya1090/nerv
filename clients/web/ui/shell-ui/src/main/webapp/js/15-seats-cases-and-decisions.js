@@ -842,6 +842,13 @@
         height: 36px !important;
         min-height: 36px !important;
       }
+      @media (max-width: 720px) {
+        :host(.dock-seat) .select,
+        :host(.dock-seat) .field {
+          height: var(--nerv-touch-size, 44px) !important;
+          min-height: var(--nerv-touch-size, 44px) !important;
+        }
+      }
       :host(.dock-seat) .field {
         overflow: hidden !important;
       }
@@ -869,12 +876,15 @@
         max-width: min(92vw, 760px) !important;
       }
       :host(.dock-seat) md-menu {
+        min-width: var(--__menu-min-width, 100%) !important;
         max-width: min(360px, calc(100vw - 24px)) !important;
         --md-menu-item-leading-space: 14px;
         --md-menu-item-trailing-space: 16px;
       }
       @media (max-width: 960px) {
         :host(.dock-seat) md-menu {
+          min-width: var(--__menu-min-width, 100%) !important;
+          max-width: var(--__menu-max-width, min(360px, calc(100vw - 24px))) !important;
           --md-menu-container-max-height: min(44dvh, 280px);
           max-height: min(44dvh, 280px) !important;
           z-index: 80 !important;

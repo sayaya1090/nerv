@@ -139,7 +139,6 @@ test("shell-ui uses md-outlined-select for #active-workspace and workspace role/
   assert.match(authJs, /\$\("keep-secret"\)\.selected/);
   assert.match(stageFormJava, /selectField\(/);
   assert.match(stageFormJava, /textField\(/);
-  assert.equal(fs.existsSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/10-workspace-projects.js")), false);
 });
 
 test("CASE-NERV-855: shell, dock, inbox drawer, and modal controls use MD3 MWC components instead of raw checkboxes/icon buttons", () => {

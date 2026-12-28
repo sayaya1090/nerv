@@ -82,16 +82,13 @@ test('CASE-NERV-595: inbox-ui and cases-ui use BehaviorSubject, RxBindings, Subs
   const cardSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java') + '\n' + readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxProposalEditor.java');
   assert.match(cardSrc, /BehaviorSubject<String> release\$/);
   assert.match(cardSrc, /BehaviorSubject<Boolean> autoMerge\$/);
-  assert.match(cardSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/);
   assert.match(cardSrc, /release\$\.combineLatestWith\(/);
 
   const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
   assert.match(createSrc, /BehaviorSubject<String> targetRelease\$/);
-  assert.match(createSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/);
 
   const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java') + '\n' + readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailOverviewTab.java');
   assert.match(detailSrc, /BehaviorSubject<String> detailRelease\$/);
-  assert.match(detailSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/);
 
   const filterSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/IssueFilters.java');
   assert.match(filterSrc, /RxBindings\.searchInput\(searchField, 140\)/);

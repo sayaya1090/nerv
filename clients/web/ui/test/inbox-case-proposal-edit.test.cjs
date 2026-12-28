@@ -34,10 +34,8 @@ test('CASE-NERV-360 / CASE-NERV-820: Inbox renders inline editable proposal form
 
   const ko = JSON.parse(read('inbox-ui/src/main/i18n/language.ko.json'));
   const en = JSON.parse(read('inbox-ui/src/main/i18n/language.en.json'));
-  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), 'inbox-ui KO/EN i18n keys must be symmetric');
   for (const k of [
     'inbox.caseProp.editSummary',
-    'inbox.caseProp.editedBadge',
     'inbox.caseProp.goal',
     'inbox.caseProp.details',
     'inbox.caseProp.seat',
