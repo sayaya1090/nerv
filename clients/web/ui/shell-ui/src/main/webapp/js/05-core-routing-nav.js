@@ -1193,7 +1193,10 @@
     };
     if (!silent) {
       showNotice("");
-      scheduleProgress();
+      const isInitialRouteTransition = (!sameRoute && !sameSeat) || !$("nerv-view")?.firstElementChild;
+      if (isInitialRouteTransition && !opts.refreshing && !opts.livePulse) {
+        scheduleProgress();
+      }
       if (!sameRoute && !sameSeat) {
         const curView = $("nerv-view");
         if (curView) {

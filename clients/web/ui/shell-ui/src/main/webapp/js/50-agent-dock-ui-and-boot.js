@@ -229,6 +229,8 @@
             });
           }
           if (current !== epoch) return;
+          setCaseTurnActive(false);
+          if (typeof hideProgress === "function") hideProgress();
           showToast((caseId ? `${caseId} · ` : "") + t("dock.stopped", "사용자에 의해 실행이 중단되었습니다."));
           queueDockLiveRefresh(0);
           await refresh({silent: true});
@@ -256,6 +258,14 @@
           body: JSON.stringify({reason: "operator_stop_dialog"})
         });
         if (current !== epoch) return;
+        msg.pending = false;
+        msg._stopping = false;
+        msg.status = "cancelled";
+        replaceDockMessage(seatId, msg);
+        emitDockBusy();
+        if (msg.caseId) setCaseTurnActive(false);
+        if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+        if (typeof hideProgress === "function") hideProgress();
         if (!msg.caseId && !res?.interrupted_count && msg._abortController) {
           msg._abortController.abort();
         } else if (!msg._abortController) {
@@ -277,7 +287,15 @@
       if (current !== epoch) return;
       if (!res?.interrupted_count) {
         throw new Error(t("dock.stopFailed", "실행 중단에 실패했습니다."));
-      } else if (!msg._abortController) {
+      }
+      msg.pending = false;
+      msg._stopping = false;
+      msg.status = "cancelled";
+      replaceDockMessage(seatId, msg);
+      emitDockBusy();
+      if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+      if (typeof hideProgress === "function") hideProgress();
+      if (!msg._abortController) {
         queueDockLiveRefresh(0);
       }
       showToast(t("dock.stopped", "사용자에 의해 실행이 중단되었습니다."));

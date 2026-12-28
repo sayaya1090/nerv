@@ -496,12 +496,22 @@
     progressTimer = undefined;
     const bar = $("page-progress");
     if (bar) bar.hidden = true;
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
   }
   function scheduleProgress() {
     hideProgress();
     progressTimer = setTimeout(() => {
+      const confirmWrap = $("confirm-progress-wrap");
+      const planBanner = $("release-plan-progress-banner");
+      const hasLocalProgress = Boolean(
+        (confirmWrap && !confirmWrap.hidden) ||
+        (planBanner && !planBanner.hidden && planBanner.classList?.contains("is-running"))
+      );
       const bar = $("page-progress");
-      if (bar && zone) bar.hidden = false;
+      if (bar && zone && !hasLocalProgress) {
+        bar.hidden = false;
+        if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+      }
     }, 200);
   }
   function showToast(message, opts = {}) {
@@ -2457,7 +2467,10 @@
     };
     if (!silent) {
       showNotice("");
-      scheduleProgress();
+      const isInitialRouteTransition = (!sameRoute && !sameSeat) || !$("nerv-view")?.firstElementChild;
+      if (isInitialRouteTransition && !opts.refreshing && !opts.livePulse) {
+        scheduleProgress();
+      }
       if (!sameRoute && !sameSeat) {
         const curView = $("nerv-view");
         if (curView) {
@@ -3992,6 +4005,7 @@
       banner.hidden = true;
       banner.replaceChildren();
       delete banner.dataset.opKey;
+      if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
       return;
     }
     const op = planOps.find(e => e.status === "running")
@@ -4070,6 +4084,7 @@
       msgEl.textContent = op.message;
       banner.append(msgEl);
     }
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
   }
 
   if (typeof window !== "undefined") {
@@ -4177,16 +4192,16 @@
     if (cancelBtn) cancelBtn.disabled = false;
     const pageProg = $("page-progress");
     if (pageProg && !navInFlight) pageProg.hidden = true;
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
   }
   function startConfirmProgress(action) {
     stopConfirmProgress();
     const wrap = $("confirm-progress-wrap");
     const cancelBtn = $("cancel");
     const applyLabel = $("apply-label") || $("apply");
-    const pageProg = $("page-progress");
     if (cancelBtn) cancelBtn.disabled = true;
-    if (pageProg) pageProg.hidden = false;
     if (wrap) wrap.hidden = false;
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
     const kind = action && action.kind ? action.kind : "";
     const targetId = action && (action.releaseId || action.caseId || action.id) ? String(action.releaseId || action.caseId || action.id) : "";
     activeConfirmProgress = {
@@ -14646,6 +14661,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (drawer) drawer.setAttribute("data-dock-state", dockStateAttr);
     if (dockOpen$ && dockOpen$.getValue() !== nextOpen) dockOpen$.next(nextOpen);
     if (typeof onDockDrawerOpenChanged === "function") onDockDrawerOpenChanged(nextOpen);
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
     clearDockAnimState(dock, drawer);
 
     if (dockOpen) {
@@ -20157,15 +20173,40 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  function hasVisibleLocalProgressIndicator(dockActive) {
+    const pageProg = $("page-progress");
+    if (pageProg && !pageProg.hidden) return true;
+    const confirmWrap = $("confirm-progress-wrap");
+    if (confirmWrap && !confirmWrap.hidden) return true;
+    const planBanner = $("release-plan-progress-banner");
+    if (planBanner && !planBanner.hidden && planBanner.classList?.contains("is-running")) return true;
+    const drawer = $("dock-drawer");
+    const isDockVisible = typeof dockOpen !== "undefined"
+      ? Boolean(dockOpen)
+      : Boolean(drawer && !drawer.hidden && !drawer.classList?.contains("is-closing"));
+    if (dockActive && isDockVisible) return true;
+    const view = $("nerv-view");
+    if (view && typeof view.querySelector === "function") {
+      if (view.querySelector("md-linear-progress:not([hidden]), .dock-activity-spinner, .live-activity-stream, .workload-kcard.is-running")) {
+        return true;
+      }
+      if (caseTurnActive && view.querySelector(".nerv-stage-strip, .case-live-output, .run-live-card")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function syncGlobalTurnbar() {
     const bar = $("global-turnbar");
     const dockActive = Boolean(typeof dockBusy$ !== "undefined" && dockBusy$ ? dockBusy$.getValue() : false);
     const active = dockActive || Boolean(caseTurnActive);
+    const showBar = active && !hasVisibleLocalProgressIndicator(dockActive);
     if (bar) {
-      bar.hidden = !active;
+      bar.hidden = !showBar;
     }
     if (typeof document !== "undefined" && document.body) {
-      document.body.classList.toggle("is-turn-active", active);
+      document.body.classList.toggle("is-turn-active", showBar);
     }
   }
 
@@ -20489,6 +20530,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             });
           }
           if (current !== epoch) return;
+          setCaseTurnActive(false);
+          if (typeof hideProgress === "function") hideProgress();
           showToast((caseId ? `${caseId} · ` : "") + t("dock.stopped", "사용자에 의해 실행이 중단되었습니다."));
           queueDockLiveRefresh(0);
           await refresh({silent: true});
@@ -20516,6 +20559,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           body: JSON.stringify({reason: "operator_stop_dialog"})
         });
         if (current !== epoch) return;
+        msg.pending = false;
+        msg._stopping = false;
+        msg.status = "cancelled";
+        replaceDockMessage(seatId, msg);
+        emitDockBusy();
+        if (msg.caseId) setCaseTurnActive(false);
+        if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+        if (typeof hideProgress === "function") hideProgress();
         if (!msg.caseId && !res?.interrupted_count && msg._abortController) {
           msg._abortController.abort();
         } else if (!msg._abortController) {
@@ -20537,7 +20588,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (current !== epoch) return;
       if (!res?.interrupted_count) {
         throw new Error(t("dock.stopFailed", "실행 중단에 실패했습니다."));
-      } else if (!msg._abortController) {
+      }
+      msg.pending = false;
+      msg._stopping = false;
+      msg.status = "cancelled";
+      replaceDockMessage(seatId, msg);
+      emitDockBusy();
+      if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+      if (typeof hideProgress === "function") hideProgress();
+      if (!msg._abortController) {
         queueDockLiveRefresh(0);
       }
       showToast(t("dock.stopped", "사용자에 의해 실행이 중단되었습니다."));

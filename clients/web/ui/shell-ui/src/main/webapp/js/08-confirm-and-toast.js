@@ -301,6 +301,7 @@
       banner.hidden = true;
       banner.replaceChildren();
       delete banner.dataset.opKey;
+      if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
       return;
     }
     const op = planOps.find(e => e.status === "running")
@@ -379,6 +380,7 @@
       msgEl.textContent = op.message;
       banner.append(msgEl);
     }
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
   }
 
   if (typeof window !== "undefined") {
@@ -486,16 +488,16 @@
     if (cancelBtn) cancelBtn.disabled = false;
     const pageProg = $("page-progress");
     if (pageProg && !navInFlight) pageProg.hidden = true;
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
   }
   function startConfirmProgress(action) {
     stopConfirmProgress();
     const wrap = $("confirm-progress-wrap");
     const cancelBtn = $("cancel");
     const applyLabel = $("apply-label") || $("apply");
-    const pageProg = $("page-progress");
     if (cancelBtn) cancelBtn.disabled = true;
-    if (pageProg) pageProg.hidden = false;
     if (wrap) wrap.hidden = false;
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
     const kind = action && action.kind ? action.kind : "";
     const targetId = action && (action.releaseId || action.caseId || action.id) ? String(action.releaseId || action.caseId || action.id) : "";
     activeConfirmProgress = {

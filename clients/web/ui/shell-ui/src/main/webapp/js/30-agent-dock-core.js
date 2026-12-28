@@ -874,6 +874,7 @@
     if (drawer) drawer.setAttribute("data-dock-state", dockStateAttr);
     if (dockOpen$ && dockOpen$.getValue() !== nextOpen) dockOpen$.next(nextOpen);
     if (typeof onDockDrawerOpenChanged === "function") onDockDrawerOpenChanged(nextOpen);
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
     clearDockAnimState(dock, drawer);
 
     if (dockOpen) {

@@ -1477,15 +1477,40 @@
     }
   }
 
+  function hasVisibleLocalProgressIndicator(dockActive) {
+    const pageProg = $("page-progress");
+    if (pageProg && !pageProg.hidden) return true;
+    const confirmWrap = $("confirm-progress-wrap");
+    if (confirmWrap && !confirmWrap.hidden) return true;
+    const planBanner = $("release-plan-progress-banner");
+    if (planBanner && !planBanner.hidden && planBanner.classList?.contains("is-running")) return true;
+    const drawer = $("dock-drawer");
+    const isDockVisible = typeof dockOpen !== "undefined"
+      ? Boolean(dockOpen)
+      : Boolean(drawer && !drawer.hidden && !drawer.classList?.contains("is-closing"));
+    if (dockActive && isDockVisible) return true;
+    const view = $("nerv-view");
+    if (view && typeof view.querySelector === "function") {
+      if (view.querySelector("md-linear-progress:not([hidden]), .dock-activity-spinner, .live-activity-stream, .workload-kcard.is-running")) {
+        return true;
+      }
+      if (caseTurnActive && view.querySelector(".nerv-stage-strip, .case-live-output, .run-live-card")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function syncGlobalTurnbar() {
     const bar = $("global-turnbar");
     const dockActive = Boolean(typeof dockBusy$ !== "undefined" && dockBusy$ ? dockBusy$.getValue() : false);
     const active = dockActive || Boolean(caseTurnActive);
+    const showBar = active && !hasVisibleLocalProgressIndicator(dockActive);
     if (bar) {
-      bar.hidden = !active;
+      bar.hidden = !showBar;
     }
     if (typeof document !== "undefined" && document.body) {
-      document.body.classList.toggle("is-turn-active", active);
+      document.body.classList.toggle("is-turn-active", showBar);
     }
   }
 
