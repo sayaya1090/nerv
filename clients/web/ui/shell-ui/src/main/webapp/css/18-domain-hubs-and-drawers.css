@@ -302,6 +302,57 @@
 }
 
 /* Global Background Ops Popover (#bg-ops-popover) & Approval Queue Drawer (#inbox-drawer) */
+.release-plan-progress-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 35%, var(--md-sys-color-outline-variant));
+  background: var(--md-sys-color-surface-container-low);
+  box-shadow: var(--md-sys-elevation-level1);
+}
+.release-plan-progress-banner[hidden] {
+  display: none;
+}
+.release-plan-progress-banner.is-done {
+  border-color: color-mix(in srgb, var(--nerv-color-success, #2e7d32) 45%, var(--md-sys-color-outline-variant));
+}
+.release-plan-progress-banner.is-error {
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 55%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--md-sys-color-error-container) 35%, var(--md-sys-color-surface-container-low));
+}
+.release-plan-progress-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.release-plan-progress-title {
+  font-size: var(--md-sys-typescale-title-small-size);
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+.release-plan-progress-msg {
+  margin: 0;
+  font-size: var(--md-sys-typescale-body-small-size);
+  color: var(--md-sys-color-on-surface-variant);
+  word-break: break-word;
+}
+.release-plan-progress-banner.is-error .release-plan-progress-msg {
+  color: var(--md-sys-color-error);
+}
+.release-plan-progress-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.release-plan-progress-banner md-linear-progress {
+  width: 100%;
+}
 .bg-ops-anchor {
   position: relative;
   display: inline-flex;

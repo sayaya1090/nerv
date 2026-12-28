@@ -782,63 +782,152 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     startConfirmProgress(action);
     return true;
   }
+  const inFlightReleasePlans = new Map();
+  async function verifyReleasePlanPersisted(relId) {
+    const cleanId = String(relId || "").trim();
+    if (!cleanId) return null;
+    try {
+      const data = await request("/api/releases?zone=" + encodeURIComponent(zone));
+      const rows = Array.isArray(data?.releases) ? data.releases : [];
+      return rows.find(r => (r?.release?.release_id || r?.release_id) === cleanId) || null;
+    } catch {
+      return null;
+    }
+  }
   function planRelease(releaseJson) {
+    const allowed = workspaceID
+      ? ["operator", "admin"].includes(workspaceRole)
+      : (manager && zone === "secure");
+    if (!allowed) {
+      fail(new Error("forbidden"));
+      return Promise.resolve(null);
+    }
     const raw = String(releaseJson || "{}");
     let parsed = null;
     try { parsed = JSON.parse(raw); } catch { parsed = null; }
+    const relId = String(parsed?.release_id || "").trim();
+    const dedupKey = relId || [
+      String(parsed?.version || "").trim(),
+      String(parsed?.title || "").trim(),
+      String(parsed?.project_id || "").trim()
+    ].join("|") || "new";
+    if (inFlightReleasePlans.has(dedupKey)) {
+      showToast(t("shell.progress.plan_already_running", "릴리즈 계획 등록이 이미 진행 중입니다 ({id}).", {id: relId || dedupKey}), {level: "info"});
+      return inFlightReleasePlans.get(dedupKey);
+    }
     const hasIncludedCases = Boolean(
       (Array.isArray(parsed?.included_cases) && parsed.included_cases.length > 0) ||
       String(parsed?.cases_csv || "").trim()
     );
     const autoMergeEnabled = parsed?.auto_merge_prs !== false;
-    const showMergeProgress = Boolean(hasIncludedCases && autoMergeEnabled && !pending && !submitting);
-    let openedDialog = false;
-    const relId = String(parsed?.release_id || "").trim();
-    const bgOpKey = showMergeProgress ? `merge_release_prs:${relId || "new"}` : "";
-    if (showMergeProgress) {
-      const label = formatNamedId(parsed?.title || parsed?.version, relId);
-      startBackgroundOp(bgOpKey, {
-        kind: "merge_release_prs",
-        targetId: relId,
-        label: `${t("shell.progress.plan_merge_title", "릴리즈 저장 및 PR 자동 Merge")}${label ? " · " + label : ""}`,
-        route: relId ? ("/releases/" + encodeURIComponent(relId)) : "/releases"
-      });
-      openedDialog = openProgressOnlyConfirm(
-        t("shell.progress.plan_merge_title", "릴리즈 저장 및 PR 자동 Merge"),
-        label,
-        {kind: "merge_release_prs", releaseId: relId}
-      );
-    }
-    const reqPromise = postManagerAction("/api/releases", raw, {
-      workspaceCreate:Boolean(workspaceID),
-      doneNotice: res => {
-        if (bgOpKey) {
-          finishBackgroundOp(bgOpKey, {
-            status: res?.test_dispatch_error ? "error" : "done",
-            message: res?.test_dispatch_error || res?.auto_merge_result?.summary || t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
-          });
-        }
-        if (res?.test_dispatch_error) return res.test_dispatch_error;
-        const base = t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""});
+    const showMergeProgress = Boolean(hasIncludedCases && autoMergeEnabled);
+    const bgOpKey = `plan_release:${dedupKey}`;
+    const named = formatNamedId(parsed?.title || parsed?.version, relId);
+    const opLabel = `${showMergeProgress
+      ? t("shell.progress.plan_merge_title", "릴리즈 저장 및 PR 자동 Merge")
+      : t("shell.progress.plan_title", "릴리즈 계획 등록")}${named ? " · " + named : ""}`;
+    const initialMsg = showMergeProgress
+      ? t("shell.progress.plan_phase_save", "1/2 단계 · 릴리즈 계획 저장 중…")
+      : t("shell.progress.plan_saving", "릴리즈 계획을 저장하고 있습니다…");
+    const current = epoch;
+    clearFormDirty();
+    if (typeof window !== "undefined") window.__nervFailedReleasePlanDraft = null;
+    startBackgroundOp(bgOpKey, {
+      kind: showMergeProgress ? "merge_release_prs" : "plan_release",
+      hasAutoMerge: showMergeProgress,
+      targetId: relId,
+      label: opLabel,
+      message: initialMsg,
+      route: relId ? ("/releases/" + encodeURIComponent(relId)) : "/releases",
+      onRetry: () => planRelease(raw)
+    });
+
+    const run = (async () => {
+      try {
+        const res = await request("/api/releases", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: raw
+        });
+        if (current !== epoch) return res;
+        clearFormDirty();
+        dockFilledPath = "";
+        if (typeof window !== "undefined") window.__nervFailedReleasePlanDraft = null;
+        const createdId = String(res?.release?.release_id || relId || "").trim();
+        const targetRoute = createdId ? ("/releases/" + encodeURIComponent(createdId)) : "/releases";
         const am = res?.auto_merge_result;
-        if (am && am.attempted && am.summary) {
-          return base + " " + am.summary;
-        }
-        return base;
-      },
-      onError: err => {
-        if (bgOpKey) {
-          finishBackgroundOp(bgOpKey, {
-            status: "error",
-            message: String(err?.message || err || "Failed")
+        let doneMsg;
+        if (res?.test_dispatch_error) {
+          doneMsg = res.test_dispatch_error;
+        } else if (am && am.attempted && am.summary) {
+          doneMsg = t("shell.progress.plan_saved_with_merge", "릴리즈 계획 저장 완료 ({id}) · PR 자동 병합: {summary}", {
+            id: createdId,
+            summary: am.summary
           });
+        } else {
+          doneMsg = t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: createdId});
         }
+        finishBackgroundOp(bgOpKey, {
+          status: res?.test_dispatch_error ? "error" : "done",
+          message: doneMsg,
+          route: targetRoute,
+          ttlMs: 8000
+        });
+        const curPath = appPath();
+        if (createdId && (curPath === "/releases" || curPath === "/releases/new")) {
+          await go(targetRoute);
+        } else {
+          await refresh({silent: true});
+        }
+        if (current === epoch) {
+          showToast(doneMsg, {level: res?.test_dispatch_error ? "error" : "success", timeout: 4500});
+        }
+        return res;
+      } catch (err) {
+        if (current !== epoch) return null;
+        const maybeLost = !err?.status || err.status >= 500 || err.name === "TimeoutError" || err.name === "TypeError";
+        if (maybeLost && relId) {
+          updateBackgroundOp(bgOpKey, {
+            message: t("shell.progress.plan_verifying", "응답이 지연·유실되어 릴리즈 저장 여부를 확인하고 있습니다…")
+          });
+          const existing = await verifyReleasePlanPersisted(relId);
+          if (current !== epoch) return null;
+          if (existing) {
+            if (typeof window !== "undefined") window.__nervFailedReleasePlanDraft = null;
+            const targetRoute = "/releases/" + encodeURIComponent(relId);
+            const recoveredMsg = t("shell.progress.plan_recovered", "응답은 유실되었으나 릴리즈 계획({id})이 정상 저장된 것을 확인했습니다.", {id: relId});
+            finishBackgroundOp(bgOpKey, {
+              status: "done",
+              message: recoveredMsg,
+              route: targetRoute,
+              ttlMs: 8000
+            });
+            const curPath = appPath();
+            if (curPath === "/releases" || curPath === "/releases/new") {
+              await go(targetRoute);
+            } else {
+              await refresh({silent: true});
+            }
+            if (current === epoch) showToast(recoveredMsg, {level: "success", timeout: 5000});
+            return {release: existing.release || existing, recovered: true};
+          }
+        }
+        if (typeof window !== "undefined" && parsed) {
+          window.__nervFailedReleasePlanDraft = parsed;
+        }
+        const errMsg = String(err?.message || err || "Failed");
+        finishBackgroundOp(bgOpKey, {
+          status: "error",
+          message: errMsg,
+          route: "/releases/new",
+          onRetry: () => planRelease(raw)
+        });
+        fail(err);
+        return null;
+      } finally {
+        inFlightReleasePlans.delete(dedupKey);
       }
-    });
-    if (!openedDialog) return reqPromise;
-    return Promise.resolve(reqPromise).finally(() => {
-      const applyBtn = $("apply");
-      if (applyBtn) applyBtn.disabled = false;
-      closeConfirm();
-    });
+    })();
+    inFlightReleasePlans.set(dedupKey, run);
+    return run;
   }
