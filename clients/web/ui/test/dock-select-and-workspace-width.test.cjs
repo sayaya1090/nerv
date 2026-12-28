@@ -86,3 +86,22 @@ test('CASE-NERV-824: #dock-destination keeps right padding, 2-line supporting-te
   assert.match(coreJs, /sup\.setAttribute\("slot", "supporting-text"\)/);
   assert.match(e2e, /Suite4 mobile 375px: #dock-destination must expand beyond cramped 136px cap/);
 });
+
+test('CASE-NERV-1093: mobile dock pickers sync menu width/max-width to trigger geometry, clear .is-opening transform, align 44px field height, and reposition on viewport changes', () => {
+  const bootJs = read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js');
+  const guardJs = read('shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js');
+  const mobileCss = read('shell-ui/src/main/webapp/css/60-mobile-actions.css');
+  const bundleJs = read('shell-ui/src/main/webapp/console.js');
+
+  assert.match(bootJs, /const syncDockPickerMenuGeometry = picker => \{/);
+  assert.match(bootJs, /dockEl\?\.classList\.contains\("is-opening"\)/);
+  assert.match(bootJs, /--__menu-min-width/);
+  assert.match(bootJs, /--__menu-max-width/);
+  assert.match(bootJs, /const repositionOpenDockPickers = \(\) => \{/);
+  assert.match(bootJs, /window\.visualViewport\?\.addEventListener\?\.\("resize", repositionOpenDockPickers\)/);
+  assert.match(guardJs, /@media\s*\(max-width:\s*720px\)\s*\{[\s\S]*?:host\(\.dock-seat\)\s+\.field\s*\{[^}]*height:\s*var\(--nerv-touch-size,\s*44px\)\s*!important;/s);
+  assert.match(guardJs, /min-width:\s*var\(--__menu-min-width,\s*100%\)\s*!important;/);
+  assert.match(guardJs, /max-width:\s*var\(--__menu-max-width,\s*min\(360px,\s*calc\(100vw - 24px\)\)\)\s*!important;/);
+  assert.match(mobileCss, /\.dock-bar\s+\.dock-seat\s*\{[^}]*height:\s*var\(--nerv-touch-size\);/s);
+  assert.ok(bundleJs.includes('const syncDockPickerMenuGeometry = picker =>'), 'assembled console.js must include syncDockPickerMenuGeometry');
+});
