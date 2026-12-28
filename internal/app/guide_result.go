@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/docs"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
 type guideAction struct {
@@ -180,4 +181,86 @@ func (s *Service) dispatchGuide(ctx context.Context, cmds []UICommand) map[strin
 		}
 	}
 	return map[string]any{"queued": n, "commands": cmds, "results": results}
+}
+
+func isSafeInternalGuidePath(raw string) bool {
+	p := strings.TrimSpace(raw)
+	return strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//") && !strings.Contains(p, "\\") && !strings.Contains(p, "..") && !strings.Contains(p, "://")
+}
+
+// buildReplayUICommands builds a sanitized, chronological manual-replay sequence
+// separated from auto-execution UICommands. Live command IDs are cleared and
+// sensitive selectors or credential/secret values are never persisted for replay.
+func buildReplayUICommands(cmds []UICommand, secrets []string) []UICommand {
+	if len(cmds) == 0 {
+		return nil
+	}
+	replay := make([]UICommand, 0, len(cmds))
+	hasActionable := false
+	for _, orig := range cmds {
+		cmd := orig
+		cmd.CommandID = ""
+		cmd.FieldOrder = nil
+		cmd.Fields = nil
+		switch cmd.Type {
+		case UICmdNavigate:
+			if !isSafeInternalGuidePath(cmd.Path) {
+				continue
+			}
+			replay = append(replay, cmd)
+		case UICmdFill:
+			if cmd.Path != "" && !isSafeInternalGuidePath(cmd.Path) {
+				continue
+			}
+			if len(orig.Fields) > 0 {
+				safeFields := make(map[string]string, len(orig.Fields))
+				for k, v := range orig.Fields {
+					sel := normalizeGuideSelector(k)
+					if sel == "" || isSensitiveFillSelector(sel) || isSensitiveFillValue(v, secrets) {
+						continue
+					}
+					safeFields[sel] = v
+				}
+				if len(safeFields) == 0 {
+					continue
+				}
+				cmd.Fields = safeFields
+				cmd.Value = ""
+				cmd.FieldOrder = make([]string, 0, len(safeFields))
+				for k := range safeFields {
+					cmd.FieldOrder = append(cmd.FieldOrder, k)
+				}
+				slices.Sort(cmd.FieldOrder)
+				replay = append(replay, cmd)
+				hasActionable = true
+			} else {
+				sel := normalizeGuideSelector(cmd.Selector)
+				if sel == "" || isSensitiveFillSelector(sel) || isSensitiveFillValue(cmd.Value, secrets) {
+					continue
+				}
+				cmd.Selector = sel
+				replay = append(replay, cmd)
+				hasActionable = true
+			}
+		case UICmdHighlight, UICmdAttention, UICmdScroll:
+			if cmd.Selector == "" && cmd.TargetID == "" {
+				continue
+			}
+			if cmd.Path != "" && !isSafeInternalGuidePath(cmd.Path) {
+				continue
+			}
+			if cmd.Message != "" && len(secrets) > 0 {
+				cmd.Message = zone.RedactSecrets(cmd.Message, secrets...)
+			}
+			if cmd.Description != "" && len(secrets) > 0 {
+				cmd.Description = zone.RedactSecrets(cmd.Description, secrets...)
+			}
+			replay = append(replay, cmd)
+			hasActionable = true
+		}
+	}
+	if !hasActionable {
+		return nil
+	}
+	return replay
 }

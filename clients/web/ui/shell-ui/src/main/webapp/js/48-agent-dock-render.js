@@ -772,26 +772,37 @@
             item.append(createMermaidBlock(cmd.message, cmd.description || ""));
           }
         }
-        const interactiveCmds = msg.uiCommands.filter(c => c && c.type !== "diagram");
-        if (interactiveCmds.length > 0) {
-          const hasFill = interactiveCmds.some(c => c.type === "fill");
-          const attentionCount = interactiveCmds.filter(c => c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
-          const hasGuide = attentionCount > 0 || interactiveCmds.some(c => c.type === "highlight" || c.type === "scroll");
-          const guideBtn = document.createElement("button");
-          guideBtn.type = "button";
-          guideBtn.className = "dock-guide-replay";
-          if (attentionCount > 1) {
-            guideBtn.textContent = hasFill
-              ? t("dock.replayGuideAndFill", "단계별 안내 및 입력 다시 적용 ({n}단계)", {n: attentionCount})
-              : t("dock.replayGuide", "단계별 화면 안내 다시 보기 ({n}단계)", {n: attentionCount});
-          } else {
-            guideBtn.textContent = hasFill
-              ? (hasGuide ? t("dock.reapplyFillAndGuide", "입력값 및 화면 안내 다시 적용") : t("dock.reapplyFill", "입력값 다시 채우기"))
-              : t("dock.replayScreenGuide", "화면 안내 다시 보기");
-          }
-          guideBtn.onclick = () => executeDockUICommands(interactiveCmds);
-          item.append(guideBtn);
+      }
+      const rawReplayCmds = Array.isArray(msg.replayUiCommands) && msg.replayUiCommands.length > 0
+        ? msg.replayUiCommands
+        : (Array.isArray(msg.uiCommands) ? msg.uiCommands.filter(c => c && c.type !== "diagram") : []);
+      const interactiveCmds = typeof sanitizeReplayUICommands === "function"
+        ? sanitizeReplayUICommands(rawReplayCmds)
+        : rawReplayCmds.filter(c => c && c.type && c.type !== "diagram");
+      if (interactiveCmds.length > 0) {
+        const hasFill = interactiveCmds.some(c => c.type === "fill");
+        const attentionCount = interactiveCmds.filter(c => c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
+        const hasGuide = attentionCount > 0 || interactiveCmds.some(c => c.type === "highlight" || c.type === "scroll");
+        const guideBtn = document.createElement("button");
+        guideBtn.type = "button";
+        guideBtn.className = "dock-guide-replay";
+        if (attentionCount > 1) {
+          guideBtn.textContent = hasFill
+            ? t("dock.replayGuideAndFill", "단계별 안내 및 입력 다시 적용 ({n}단계)", {n: attentionCount})
+            : t("dock.replayGuide", "단계별 화면 안내 다시 보기 ({n}단계)", {n: attentionCount});
+        } else {
+          guideBtn.textContent = hasFill
+            ? (hasGuide ? t("dock.reapplyFillAndGuide", "입력값 및 화면 안내 다시 적용") : t("dock.reapplyFill", "입력값 다시 채우기"))
+            : t("dock.replayScreenGuide", "화면 안내 다시 보기");
         }
+        guideBtn.onclick = () => {
+          if (typeof replayDockUICommands === "function") {
+            replayDockUICommands(interactiveCmds, msg, guideBtn);
+          } else {
+            executeDockUICommands(interactiveCmds);
+          }
+        };
+        item.append(guideBtn);
       }
     }
     const row = document.createElement("div");
