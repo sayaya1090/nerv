@@ -103,6 +103,7 @@ type caseIdemEntry struct {
 }
 
 type Server struct {
+	quotas          providerQuotaCache
 	magiControls    delegate.MagiControlClient
 	sessionControls *delegate.SessionControlRegistry
 	authState

@@ -112,6 +112,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusUnauthorized, "missing or invalid session token")
 			return
 		}
+		// Both quota endpoints accept the v1 workspace query selector. Route it
+		// through the same membership checks as the console's workspace header.
+		if r.URL.Path == "/api/agents" || r.URL.Path == "/api/agents/quota/refresh" {
+			if id := r.URL.Query().Get("workspace_id"); id != "" {
+				if h := r.Header.Get("X-Nerv-Workspace"); h != "" && h != id {
+					writeJSONError(w, 404, "workspace not found")
+					return
+				}
+				r = r.Clone(r.Context())
+				r.Header.Set("X-Nerv-Workspace", id)
+			}
+		}
 		if session != nil && session.grant.Role == "member" || r.Header.Get("X-Nerv-Workspace") != "" {
 			if isMutatingMethod(r.Method) && !s.checkOrigin(r) {
 				writeJSONError(w, 403, "cross-origin state mutation blocked")

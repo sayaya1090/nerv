@@ -118,16 +118,22 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 		schedStatus = s.svc.SchedulerStatus(z)
 	}
 	workloads := s.buildCompanionWorkloads(z, allSeats, allowedSeats, snap.loadedCases, visibleRuns, schedStatus.Routines)
+	canRefresh := z == zone.Secure && s.authenticate(r) == privSecureManager
+	if wc != nil {
+		canRefresh = wc.canOperate() && wc.isSecure()
+	}
+	agents := s.quotaAgents(z, ws, allSeats, fleet, canRefresh)
 	resp := map[string]any{
-		"zone":                z,
-		"agents":              fleet,
-		"seats":               seatSummaries,
-		"case_budgets":        snap.caseBudgets,
-		"active_runs":         visibleRuns,
-		"recent_outputs":      s.svc.LatestDelegateOutputsForCases(snap.loadedCases, z, visibleRuns),
-		"squad_matrix":        matrix,
-		"companion_workloads": workloads,
-		"scheduler":           schedStatus,
+		"zone":                         z,
+		"agents":                       agents,
+		"can_operate_workspace_agents": canRefresh,
+		"seats":                        seatSummaries,
+		"case_budgets":                 snap.caseBudgets,
+		"active_runs":                  visibleRuns,
+		"recent_outputs":               s.svc.LatestDelegateOutputsForCases(snap.loadedCases, z, visibleRuns),
+		"squad_matrix":                 matrix,
+		"companion_workloads":          workloads,
+		"scheduler":                    schedStatus,
 	}
 	if topo := s.buildClusterTopology(z, ws); topo != nil {
 		resp["cluster_topology"] = topo
@@ -136,7 +142,6 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 		resp["workspace_id"] = ws.ID
 		resp["workspace_role"] = wc.current.Role
 		resp["node_admin"] = wc.nodeAdmin
-		resp["can_operate_workspace_agents"] = wc.canOperate() && wc.isSecure()
 		resp["can_manage_workspace_agents"] = (wc.nodeAdmin || wc.isAdmin()) && wc.isSecure()
 	}
 	writeETagJSON(w, r, resp)
