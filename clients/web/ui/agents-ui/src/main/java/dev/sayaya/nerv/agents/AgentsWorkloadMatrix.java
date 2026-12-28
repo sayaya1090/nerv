@@ -107,9 +107,8 @@ final class AgentsWorkloadMatrix {
         HTMLElement orderToolbar = add(headControls, "div", "");
         orderToolbar.className = "workload-order-toolbar";
 
-        HTMLElement editOrderBtn = add(orderToolbar, "button", Labels.t("agents.workloadOrderEdit", "순서 편집"));
+        HTMLElement editOrderBtn = add(orderToolbar, "md-outlined-button", Labels.t("agents.workloadOrderEdit", "순서 편집"));
         editOrderBtn.id = "workload-order-edit-btn";
-        editOrderBtn.setAttribute("type", "button");
         editOrderBtn.className = "workload-order-edit-btn";
         editOrderBtn.setAttribute("aria-pressed", orderEditMode ? "true" : "false");
         editOrderBtn.addEventListener("click", evt -> {
@@ -118,9 +117,8 @@ final class AgentsWorkloadMatrix {
             host.rerender();
         });
 
-        HTMLElement resetOrderBtn = add(orderToolbar, "button", Labels.t("agents.workloadOrderReset", "기본 순서"));
+        HTMLElement resetOrderBtn = add(orderToolbar, "md-text-button", Labels.t("agents.workloadOrderReset", "기본 순서"));
         resetOrderBtn.id = "workload-order-reset-btn";
-        resetOrderBtn.setAttribute("type", "button");
         resetOrderBtn.className = "workload-order-reset-btn";
         resetOrderBtn.setAttribute("hidden", "");
         resetOrderBtn.addEventListener("click", evt -> {
@@ -590,8 +588,7 @@ final class AgentsWorkloadMatrix {
 
         HTMLElement orderBtns = add(orderBar, "span", "");
         orderBtns.className = "workload-order-controls";
-        HTMLElement upBtn = add(orderBtns, "button", "↑");
-        upBtn.setAttribute("type", "button");
+        HTMLElement upBtn = add(orderBtns, "md-icon-button", "↑");
         upBtn.className = "workload-order-btn";
         upBtn.setAttribute("data-order-action", "up");
         upBtn.setAttribute("data-seat-id", seatId);
@@ -599,8 +596,7 @@ final class AgentsWorkloadMatrix {
             evt.stopPropagation();
             moveCompanionOrder(seatId, -1);
         });
-        HTMLElement downBtn = add(orderBtns, "button", "↓");
-        downBtn.setAttribute("type", "button");
+        HTMLElement downBtn = add(orderBtns, "md-icon-button", "↓");
         downBtn.className = "workload-order-btn";
         downBtn.setAttribute("data-order-action", "down");
         downBtn.setAttribute("data-seat-id", seatId);
@@ -701,6 +697,7 @@ final class AgentsWorkloadMatrix {
         if (upBtn != null) {
             upBtn.setAttribute("aria-label", Labels.t("agents.workloadOrderMoveUp", "{0} 위로 이동", displayName));
             upBtn.setAttribute("title", Labels.t("agents.workloadOrderMoveUp", "{0} 위로 이동", displayName));
+            jsinterop.base.Js.asPropertyMap(upBtn).set("disabled", !canMoveUp);
             if (canMoveUp) upBtn.removeAttribute("disabled");
             else upBtn.setAttribute("disabled", "");
         }
@@ -708,6 +705,7 @@ final class AgentsWorkloadMatrix {
         if (downBtn != null) {
             downBtn.setAttribute("aria-label", Labels.t("agents.workloadOrderMoveDown", "{0} 아래로 이동", displayName));
             downBtn.setAttribute("title", Labels.t("agents.workloadOrderMoveDown", "{0} 아래로 이동", displayName));
+            jsinterop.base.Js.asPropertyMap(downBtn).set("disabled", !canMoveDown);
             if (canMoveDown) downBtn.removeAttribute("disabled");
             else downBtn.setAttribute("disabled", "");
         }

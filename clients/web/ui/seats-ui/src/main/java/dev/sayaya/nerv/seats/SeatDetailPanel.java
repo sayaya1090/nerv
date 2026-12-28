@@ -146,7 +146,6 @@ final class SeatDetailPanel {
 
         HTMLElement tabBar = add(panel, "div", "");
         tabBar.className = "session-tab-bar";
-        tabBar.setAttribute("role", "tablist");
         tabBar.setAttribute("aria-label", Labels.t("seats.s045", "대화 세션 선택"));
 
         HTMLElement thread = add(panel, "div", "");
@@ -310,18 +309,24 @@ final class SeatDetailPanel {
                 displayedTabs.clear();
                 displayedTabs.addAll(tabState);
                 tabBar.textContent = "";
-                for (SessionSuggestBox.SessionItem sItem : residentItems) {
+                HTMLElement mdTabs = add(tabBar, "md-tabs", "");
+                mdTabs.className = "session-md-tabs";
+                mdTabs.setAttribute("aria-label", Labels.t("seats.s045", "대화 세션 선택"));
+                int activeTabIdx = -1;
+                for (int ti = 0; ti < residentItems.size(); ti++) {
+                    SessionSuggestBox.SessionItem sItem = residentItems.get(ti);
                     final String sName = sItem.sessionId;
                     boolean isActiveTab = !sessionBox.isCreatingNew() && sName.equals(host.activeAskSession);
+                    if (isActiveTab) activeTabIdx = ti;
                     String tabRuntimeState = resolveSeatRuntimeState(host.consolePayload, host.activeAskSeat, sName);
-                    HTMLElement tab = add(tabBar, "button", "");
-                    tab.setAttribute("type", "button");
-                    tab.setAttribute("role", "tab");
+                    HTMLElement tab = add(mdTabs, "md-secondary-tab", "");
                     tab.className = "session-tab";
                     tab.setAttribute("data-session-chip", sName);
                     tab.setAttribute("data-runtime-state", tabRuntimeState);
-                    tab.setAttribute("aria-selected", isActiveTab ? "true" : "false");
-                    if (isActiveTab) tab.setAttribute("data-active", "true");
+                    if (isActiveTab) {
+                        tab.setAttribute("active", "");
+                        tab.setAttribute("data-active", "true");
+                    }
                     tab.title = sName + " (" + agentRuntimeLabel(tabRuntimeState) + ")";
                     HTMLElement dot = add(tab, "span", "");
                     dot.className = "agent-runtime-dot";
@@ -334,15 +339,15 @@ final class SeatDetailPanel {
                         redrawTranscript[0].run();
                     });
                 }
-                HTMLElement newSessTab = add(tabBar, "button", "");
+                if (activeTabIdx >= 0) {
+                    Js.asPropertyMap(mdTabs).set("activeTabIndex", activeTabIdx);
+                }
+                HTMLElement newSessTab = add(tabBar, "md-text-button", Labels.t("session.newTab", "새 세션"));
                 newSessTab.id = "new-seat-session-chip";
-                newSessTab.setAttribute("type", "button");
-                newSessTab.setAttribute("role", "tab");
-                newSessTab.className = "session-tab session-tab-new";
-                newSessTab.setAttribute("aria-selected", sessionBox.isCreatingNew() ? "true" : "false");
+                newSessTab.className = "session-tab-new";
+                newSessTab.setAttribute("aria-pressed", sessionBox.isCreatingNew() ? "true" : "false");
                 if (sessionBox.isCreatingNew()) newSessTab.setAttribute("data-active", "true");
-                Icons.inline(newSessTab, Icons.PLUS);
-                add(newSessTab, "span", Labels.t("session.newTab", "새 세션")).className = "session-tab-label";
+                Icons.slot(newSessTab, "icon", Icons.PLUS);
                 newSessTab.addEventListener("click", evt -> sessionBox.startNewSession());
             }
 
