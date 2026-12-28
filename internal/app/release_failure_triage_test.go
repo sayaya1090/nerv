@@ -403,3 +403,34 @@ func TestExecuteReleaseFailureTriageAction_DeduplicatesSameSignatureAcrossMilest
 		t.Fatalf("expected obsolete waiting triage case to be archived on SHA advance")
 	}
 }
+
+func TestPublishedTagConflictTriage(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+	sha := strings.Repeat("a", 40)
+	log := "Tag v2 already exists at " + strings.Repeat("b", 40) + " (expected " + sha + ")"
+	if hint, _ := app.ClassifyReleaseFailureHint("", `echo "Tag ${TAG_NAME} already exists at ${existing_sha} (expected ${TARGET_SHA})"`); strings.Contains(hint, "태그") {
+		t.Fatal(hint)
+	}
+	rel := delivery.Release{ReleaseID: "REL-tag", Version: "v2", Zone: zone.Secure, State: delivery.ReleaseTesting, Deployment: delivery.DeploymentPlan{CandidateSHA: sha}, TestSchedule: []delivery.TestMilestone{{MilestoneID: "publish", Status: delivery.MilestoneFailed, FailureLog: log}}}
+	raw, _ := json.Marshal(rel)
+	if _, err = st.AppendGlobal(ctx, zone.Secure, ledger.Event{Type: ledger.ReleasePlanned, Zone: zone.Secure, Actor: ledger.Actor{Kind: "manager", ID: "test"}, Data: raw}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := svc.AutoRequestReleaseFailureTriage(ctx, rel.ReleaseID, nil); err != nil || n != 1 {
+		t.Fatalf("created %d: %v", n, err)
+	}
+	cards, err := svc.GlobalDecisions(ctx)
+	if err != nil || len(cards) != 1 {
+		t.Fatal(cards, err)
+	}
+	for _, card := range cards {
+		if card.Recommendation != "dismiss" || !strings.Contains(card.BlockingImpact, "태그") || strings.Contains(card.Options[0].Label, "권장") {
+			t.Fatal(card)
+		}
+	}
+}
