@@ -185,6 +185,9 @@ func classifyVerification(r delivery.Release, m *delivery.TestMilestone, status 
 		if patch.Checklist != nil {
 			next.Checklist = *patch.Checklist
 		}
+		if next.RecoveryOnly && next.PublicationScope == nil && (!bound || strings.TrimSpace(patch.AddComment) == "") {
+			return status, errors.New("recovery_only requires a bound verification report citing drill and recovery access records")
+		}
 		if !next.ValidDeploymentProof(r) {
 			if next.RecoveryOnly && next.PublicationScope == nil {
 				return status, errors.New("recovery_only requires a current replacement, restart and restore drill and both recovery checks")

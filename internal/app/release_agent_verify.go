@@ -600,10 +600,10 @@ func writeVerificationInstructions(b *strings.Builder, rel delivery.Release, ms 
 	if ms.MilestoneID == "post-prod-soak" {
 		b.WriteString("관측은 참고용입니다. 기존 체크리스트에 명시된 범위만 검증하세요. nerv_release_overview의 soak에서 후보 SHA, UTC 구간, gaps, observed를 대조할 수 있습니다. 표본 없음·관측 공백은 미확인이며 오류 0건이 아닙니다. 선택 관측의 누락만으로 보류·실패 처리하거나 추가 권한과 증빙을 요구하지 마세요. 인증 콘솔 스모크를 수행한 경우에만 evidence_name=authenticated-console-smoke, evidence_value=후보전체SHA/실행ID로 연결할 수 있습니다. 인증정보와 원문은 제외하세요.\n")
 	}
-	if ms.MilestoneID == "out-of-band-deploy" {
+	if ms.MilestoneID == delivery.IndependentDeploymentID {
 		b.WriteString("\n독립 배포 검증은 nerv_hub_overview에서 후보 SHA로 검색하고 전체 SHA·환경·실행 시각을 대조하세요. 교체 증거가 없으면 승인된 격리 환경에서만 docs/OPERATIONS.md에 따라 신뢰된 현재 후보의 scripts/verify-out-of-band.py를 실행하고 실행 ID와 결과를 기록하세요. 운영 중단·외부 게시는 금지합니다.\n")
 		if ms.RecoveryOnly && ms.PublicationScope == nil {
-			b.WriteString("recovery_only: chk-1 현재 후보 교체·재기동·복원 원본과 chk-2 운영 복구 명령·백업 접근 근거를 대조하세요. deployment_proof에 candidate_sha, drill_run_id, replaced, restarted, restored만 제출하고 원본 위치를 comment에 남기세요. 데모 게시는 nerv-staging/demo-deploy에서 별도 검증합니다. 중단 중 게시 호출은 검증 범위 밖이며 요청하거나 통과로 기록하지 마세요.\n")
+			b.WriteString("recovery_only: chk-1 현재 후보 교체·재기동·복원 원본과 chk-2 운영 복구 명령·백업 접근 근거를 대조하세요. deployment_proof에 candidate_sha, drill_run_id, replaced, restarted, restored만 제출하고 원본 위치를 comment에 남기세요. 데모 게시 CI는 별도 관문에서 검증합니다. 중단 중 게시 호출은 검증 범위 밖이며 요청하거나 통과로 기록하지 마세요.\n")
 		} else if ms.OfflinePublication() {
 			b.WriteString("scripts/verify-out-of-band.py --offline-overview 및 --runner-image로 격리 훈련 후 --replay로 원본을 다시 확인하세요.\n")
 			fmt.Fprintf(b, "승인된 offline_call 전용. nerv_release_overview에서 승인과 후보를 재확인하세요. workflow_sha256=%s publish_run_sha256=%s. docs/RELEASE_TEST_MILESTONES.md에 따라 현재 후보 교체 기록과 inputs, deployment_proof.offline_call을 제출하세요. 별도 러너(네트워크 없음, 전용 PID, 호스트 마운트·인증정보 없음)의 git@github.com:sayaya1090/nerv-demo.git gh-pages push와 SSH 대역 도달을 UTC down_samples(최대 간격 1초) 안에서 관측하고 백업·복원 해시와 시각을 기록하세요. GitHub 접속·인증·게시·Pages는 미검증입니다. pages와 reuse_basis 금지. 실제 결함은 failed와 defect_ref를 제출하세요.\n", ms.PublicationScope.WorkflowSHA256, ms.PublicationScope.PublishSHA256)

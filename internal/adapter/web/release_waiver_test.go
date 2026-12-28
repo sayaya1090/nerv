@@ -187,3 +187,62 @@ func TestPublicationScopeHTTP(t *testing.T) {
 		t.Fatalf("lost history: %+v", m)
 	}
 }
+
+func TestRecoveryPolicyChangeRequiresManagerAndNewVerification(t *testing.T) {
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+	sha := strings.Repeat("a", 40)
+	stage := delivery.Project{ProjectID: "orders-live", RepoID: "orders", Zone: zone.Secure, Milestones: []delivery.ProjectMilestoneSpec{{
+		MilestoneID: delivery.IndependentDeploymentID, Mode: delivery.MilestoneModeAgentAuto, TestKind: delivery.RecoveryOnly, Checklist: []string{"Restore", "Access"},
+	}}}
+	old := delivery.TestMilestone{MilestoneID: delivery.IndependentDeploymentID, StageID: stage.ProjectID, Mode: delivery.MilestoneModeAgentAuto, Status: delivery.MilestoneBlocked,
+		VerificationCaseID: "CASE-OLD", VerificationHold: &delivery.VerificationHold{Reason: "old"}, DeploymentProof: &delivery.DeploymentProof{CandidateSHA: sha, DrillRunID: "old"},
+		Comments: []delivery.MilestoneComment{{ID: "old", Text: "original"}}, Checklist: []delivery.ChecklistItem{{ID: "chk-1", Checked: true}, {ID: "chk-2", Checked: true}, {ID: "chk-3"}}}
+	rel := delivery.Release{ReleaseID: "REL-POLICY", Zone: zone.Secure, State: delivery.ReleaseTesting, ProjectID: stage.ProjectID, TargetRepoID: stage.RepoID, TestSchedule: []delivery.TestMilestone{old}, Deployment: delivery.DeploymentPlan{CandidateSHA: sha, DeployDecisionID: "old"}}
+	raw, _ := json.Marshal(rel)
+	if _, err = st.AppendGlobal(t.Context(), zone.Secure, ledger.Event{Type: ledger.ReleasePlanned, Zone: zone.Secure, Data: raw}); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "manager", OpenToken: "viewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	post := func(token, candidate, reason string, want int) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"publication_scope": app.PublicationApproval{Kind: delivery.RecoveryOnly, Reason: reason, CandidateSHA: candidate}})
+		req := httptest.NewRequest("POST", "http://127.0.0.1/api/releases/REL-POLICY/milestones/out-of-band-deploy", strings.NewReader(string(body)))
+		req.Header.Set("X-Nerv-Token", token)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("status %d: %.300s", w.Code, w.Body.String())
+		}
+	}
+	post("manager", sha, "change", 400)
+	svc.WithProjects(map[string]delivery.Project{stage.ProjectID: stage})
+	post("viewer", sha, "change", 403)
+	post("manager", strings.Repeat("b", 40), "change", 400)
+	post("manager", sha, "", 400)
+	read := func() delivery.Release {
+		r, err := svc.ListReleases(t.Context(), zone.Secure)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r[rel.ReleaseID]
+	}
+	if r := read(); r.TestSchedule[0].RecoveryOnly || r.TestSchedule[0].VerificationCaseID != "CASE-OLD" || r.Deployment.DeployDecisionID != "old" {
+		t.Fatal(r)
+	}
+	post("manager", sha, "change", 200)
+	post("manager", sha, "change", 409)
+	r := read()
+	m := r.TestSchedule[0]
+	if !m.RecoveryOnly || m.Status != delivery.MilestonePending || m.VerificationCaseID != "" || m.VerificationHold != nil || m.DeploymentProof != nil || r.Deployment.DeployDecisionID != "" || len(m.Checklist) != 2 || m.Checklist[0].Checked || m.Checklist[1].Checked || m.Comments[0].Text != "original" || !strings.Contains(m.Comments[len(m.Comments)-1].Text, "change") {
+		t.Fatal(m)
+	}
+}

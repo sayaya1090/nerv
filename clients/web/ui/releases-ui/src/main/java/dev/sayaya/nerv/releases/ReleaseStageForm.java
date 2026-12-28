@@ -550,13 +550,14 @@ final class ReleaseStageForm {
                     if (MilestoneMode.AGENT_AUTO.matches(m.mode) && !m.ownerSeat.isEmpty()) {
                         mo.put("owner_seat", new JSONString(m.ownerSeat));
                     }
-                    if (MilestoneMode.AGENT_AUTO.matches(m.mode) && "out-of-band-deploy".equals(mid) && !m.testKind.isEmpty()) {
-                        mo.put("test_kind", new JSONString(m.testKind));
+                    if (!m.testKind.trim().isEmpty()) {
+                        mo.put("test_kind", new JSONString(m.testKind.trim()));
+                    } else if (MilestoneMode.AGENT_AUTO.matches(m.mode) && "out-of-band-deploy".equals(mid)) {
+                        mo.put("test_kind", new JSONString("pages"));
                     }
                     if (!m.workflow.trim().isEmpty()) {
                         mo.put("workflow", new JSONString(m.workflow.trim()));
                         mo.put("environment", new JSONString(m.environment));
-                        mo.put("test_kind", new JSONString(m.testKind));
                         mo.put("trigger", new JSONString(m.trigger.isEmpty() ? "observe" : m.trigger));
                     }
                     if (MilestoneMode.SCRIPT.matches(m.mode) && !m.script.trim().isEmpty()) {

@@ -385,6 +385,43 @@ type PublicationApproval struct {
 	Reason         string `json:"reason"`
 }
 
+// Only the secure manager publication endpoint can opt an existing gate into
+// the registered recovery template. Never reuse checks from the old scope.
+func (s *Service) approveRecovery(rel *delivery.Release, m *delivery.TestMilestone, a PublicationApproval, actor string) error {
+	if rel.Zone != zone.Secure || !m.IndependentDeployment() || m.RecoveryOnly ||
+		(m.Status != delivery.MilestonePending && m.Status != delivery.MilestoneBlocked) ||
+		rel.StageStates[m.StageID] == delivery.ReleaseReleased || m.WaiveDecisionID != "" {
+		return ErrInvalidReleaseState
+	}
+	if !delivery.ValidCommitRevision(a.CandidateSHA) || a.CandidateSHA != rel.Deployment.CandidateSHA ||
+		strings.TrimSpace(a.Reason) == "" || a.WorkflowSHA256 != "" || a.PublishSHA256 != "" {
+		return errors.New("recovery policy change requires current candidate and reason")
+	}
+	next := *m
+	next.TestKind, next.Checklist = "", nil
+	if err := s.pinRecoveryTemplate(*rel, &next); err != nil {
+		return err
+	}
+	if !next.RecoveryOnly {
+		return errors.New("register recovery_only on the selected stage first")
+	}
+	prev := delivery.PagesPublication
+	if m.PublicationScope != nil {
+		prev = m.PublicationScope.Kind
+	}
+	now := time.Now().UTC()
+	audit := fmt.Sprintf("publication_scope %s → recovery_only candidate=%s reason=%q; reverify chk-1 and chk-2", prev, a.CandidateSHA, strings.TrimSpace(a.Reason))
+	invalidateVerificationCase(&next, "독립 배포 증빙 정책 변경", false)
+	next.Status = delivery.MilestonePending
+	next.Evidence, next.ArtifactURI, next.CompletedAt = nil, "", ""
+	next.VerifiedSHA, next.VerifiedRepo, next.VerifiedEnvironment = "", "", ""
+	next.VerifiedArtifactID, next.VerifiedArtifactDigest = "", ""
+	next.Comments = append(next.Comments, delivery.MilestoneComment{ID: fmt.Sprintf("cmt-policy-%d", now.UnixNano()), Author: actor, Text: audit, CreatedAt: now.Format(time.RFC3339Nano)})
+	*m = next
+	rel.Deployment.DeployDecisionID = ""
+	return nil
+}
+
 func approvePublication(rel *delivery.Release, m *delivery.TestMilestone, a PublicationApproval, actor string) error {
 	if rel.Zone != zone.Secure || !m.IndependentDeployment() || m.RecoveryOnly || (m.Status != delivery.MilestonePending && m.Status != delivery.MilestoneBlocked) {
 		return ErrInvalidReleaseState
@@ -606,7 +643,11 @@ func (s *Service) UpdateReleaseMilestoneMeta(ctx context.Context, releaseID, mil
 				return delivery.Release{}, err
 			}
 			prevStatus := rel.TestSchedule[i].Status
-			if err := applyMilestoneMetaPatch(&rel, &rel.TestSchedule[i], patch, actorID, now, true); err != nil {
+			if approval := patch.PublicationApproval; approval != nil && approval.Kind == delivery.RecoveryOnly {
+				if err := s.approveRecovery(&rel, &rel.TestSchedule[i], *approval, actorID); err != nil {
+					return delivery.Release{}, err
+				}
+			} else if err := applyMilestoneMetaPatch(&rel, &rel.TestSchedule[i], patch, actorID, now, true); err != nil {
 				return delivery.Release{}, err
 			}
 			refreshHold(&rel.TestSchedule[i])

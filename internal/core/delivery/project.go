@@ -222,31 +222,12 @@ func NormalizeProject(p Project) Project {
 				}
 				m.Attachments = al
 			}
-			if p.ProjectID == "nerv-prod" && p.WorkspaceID == "nerv" && m.MilestoneID == "out-of-band-deploy" && m.Mode == MilestoneModeAgentAuto {
-				normalizeRecoveryTemplate(&m)
-			}
+			m.TestKind = strings.TrimSpace(m.TestKind)
 			cleaned = append(cleaned, m)
 		}
 		p.Milestones = cleaned
 	}
 	return p
-}
-
-// Only migrate the shipped template. A custom third check or an explicit
-// publication requirement must survive upgrades. Never rewrite release history.
-func normalizeRecoveryTemplate(m *ProjectMilestoneSpec) {
-	const originalCall = "격리 NERV 중단 중 별도 러너가 데모 게시 경로를 호출하는지 로컬 전송 대역으로 확인한다. GitHub 서비스·실제 게시 성공은 검증 범위에서 제외한다."
-	if m.TestKind != "" && m.TestKind != RecoveryOnly {
-		return
-	}
-	if len(m.Checklist) == 3 && m.Checklist[2] == originalCall {
-		m.Checklist = m.Checklist[:2:2]
-	} else if len(m.Checklist) == 0 {
-		m.Checklist = []string{"격리 환경에서 후보 바이너리·콘솔 교체, 재기동과 백업 복원 확인", "운영 복구 명령 및 백업 바이너리 경로 접근 확인"}
-	} else {
-		return
-	}
-	m.TestKind = RecoveryOnly
 }
 
 // ValidateProject enforces structural invariants for a release Project profile.
@@ -301,6 +282,16 @@ func ValidateProject(p Project) error {
 			return fmt.Errorf("duplicate milestone_id %q", m.MilestoneID)
 		}
 		seen[m.MilestoneID] = true
+		if m.TestKind == RecoveryOnly && (m.MilestoneID != IndependentDeploymentID || m.Mode != MilestoneModeAgentAuto || len(m.Checklist) != 2) {
+			return errors.New("recovery_only requires agent_auto out-of-band-deploy with both recovery checks")
+		}
+		if m.MilestoneID == IndependentDeploymentID && m.Mode == MilestoneModeAgentAuto {
+			switch m.TestKind {
+			case "", PagesPublication, OfflinePublication, RecoveryOnly:
+			default:
+				return fmt.Errorf("unknown independent deployment policy %q", m.TestKind)
+			}
+		}
 		if err := m.validateReport(); err != nil {
 			return fmt.Errorf("milestone %s: %w", m.MilestoneID, err)
 		}

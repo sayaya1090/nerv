@@ -46,43 +46,69 @@ func (s *Service) validateIncludedCasesNotVerification(ctx context.Context, case
 	return nil
 }
 
-// Pin once, never during candidate refresh or replay. Client checklist edits
+// Pin at creation or explicit manager reset, never on refresh or replay. Client edits
 // cannot select the policy or substitute easier checks for the two required ones.
 func (s *Service) pinRecoveryTemplate(rel delivery.Release, m *delivery.TestMilestone) error {
 	if m.RecoveryOnly {
 		return errors.New("recovery_only is assigned by the release planner")
 	}
-	if m.MilestoneID != "out-of-band-deploy" || rel.WorkspaceID != "nerv" ||
-		(m.StageID != "nerv-prod" && rel.ProjectID != "nerv-prod" && !slices.Contains(rel.TargetIDs, "nerv-prod")) {
+	if m.MilestoneID != delivery.IndependentDeploymentID {
+		if m.TestKind == delivery.RecoveryOnly {
+			return errors.New("recovery_only requires independent deployment")
+		}
 		return nil
 	}
-	project, ok := s.GetProject("nerv-prod", rel.Zone)
-	if !ok || project.WorkspaceID != rel.WorkspaceID {
-		return nil
+	// Resolve the trusted stage from the selected targets, never from a
+	// caller-supplied milestone alone. Duplicate IDs are ambiguous.
+	var template *delivery.ProjectMilestoneSpec
+	ids := rel.TargetIDs
+	if !slices.Contains(ids, rel.ProjectID) {
+		ids = append(slices.Clone(ids), rel.ProjectID)
 	}
-	for _, spec := range project.Milestones {
-		if spec.MilestoneID != m.MilestoneID || spec.Mode != delivery.MilestoneModeAgentAuto {
+	for _, id := range ids {
+		if id == "" {
 			continue
 		}
-		if m.StageID != project.ProjectID || m.Mode != spec.Mode || m.VerifyWith != "" {
-			return errors.New("independent deployment must retain its project stage and verification mode")
+		project, ok := s.GetProject(id, rel.Zone)
+		if !ok || project.WorkspaceID != rel.WorkspaceID || project.Zone != rel.Zone || project.RepoID != rel.TargetRepoID {
+			continue
 		}
-		if spec.TestKind != delivery.RecoveryOnly || (m.TestKind != "" && m.TestKind != delivery.RecoveryOnly) {
-			return nil
+		for i := range project.Milestones {
+			spec := &project.Milestones[i]
+			if spec.MilestoneID != m.MilestoneID || spec.Mode != delivery.MilestoneModeAgentAuto {
+				continue
+			}
+			if m.StageID != id || m.Mode != spec.Mode || m.VerifyWith != "" || m.Workflow != "" {
+				return errors.New("independent deployment must retain its project stage and verification mode")
+			}
+			template = spec
 		}
-		if len(spec.Checklist) != 2 {
-			return errors.New("recovery_only requires two project checks")
-		}
-		checks := make([]delivery.ChecklistItem, 2)
-		for i, label := range spec.Checklist {
-			checks[i] = delivery.ChecklistItem{ID: fmt.Sprintf("chk-%d", i+1), Label: label}
-		}
-		if len(m.Checklist) != 0 && !slices.Equal(m.Checklist, checks) {
-			return errors.New("recovery checklist differs from the project template; refresh the plan")
-		}
-		m.Checklist = checks
-		m.RecoveryOnly = true
 	}
+	if template == nil {
+		if m.TestKind == delivery.RecoveryOnly {
+			return errors.New("recovery_only requires a matching project template")
+		}
+		return nil
+	}
+	if m.TestKind != "" && m.TestKind != template.TestKind {
+		return errors.New("independent deployment policy differs from project")
+	}
+	m.TestKind = template.TestKind
+	if template.TestKind != delivery.RecoveryOnly && len(template.Checklist) == 0 {
+		return nil
+	}
+	if template.TestKind == delivery.RecoveryOnly && len(template.Checklist) != 2 {
+		return errors.New("recovery_only requires two project checks")
+	}
+	checks := make([]delivery.ChecklistItem, len(template.Checklist))
+	for i, label := range template.Checklist {
+		checks[i] = delivery.ChecklistItem{ID: fmt.Sprintf("chk-%d", i+1), Label: label}
+	}
+	if len(m.Checklist) != 0 && !slices.Equal(m.Checklist, checks) {
+		return errors.New("independent deployment checklist differs from the project template; refresh the plan")
+	}
+	m.Checklist = checks
+	m.RecoveryOnly = template.TestKind == delivery.RecoveryOnly
 	return nil
 }
 
@@ -387,20 +413,26 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			for i := range replacement {
 				m := &replacement[i]
 				prev := slices.IndexFunc(cur.TestSchedule, func(old delivery.TestMilestone) bool { return old.MilestoneID == m.MilestoneID })
-				if m.RecoveryOnly && (prev < 0 || !cur.TestSchedule[prev].RecoveryOnly) {
+				if (m.RecoveryOnly || m.TestKind == delivery.RecoveryOnly) && (prev < 0 || !cur.TestSchedule[prev].RecoveryOnly) {
 					return delivery.Release{}, errors.New("cannot introduce recovery_only by editing a plan")
 				}
-				if prev >= 0 && cur.TestSchedule[prev].RecoveryOnly {
+				if prev >= 0 && cur.TestSchedule[prev].IndependentDeployment() {
 					old := cur.TestSchedule[prev]
+					if m.TestKind != "" && m.TestKind != old.TestKind {
+						return delivery.Release{}, errors.New("cannot change independent deployment policy by editing a plan")
+					}
+					m.TestKind = old.TestKind
+					m.PublicationScope = old.PublicationScope
+					m.Comments = slices.Clone(old.Comments)
 					if m.StageID != old.StageID || m.Mode != old.Mode || len(m.Checklist) != len(old.Checklist) {
-						return delivery.Release{}, errors.New("cannot replace recovery checks")
+						return delivery.Release{}, errors.New("cannot replace independent deployment checks")
 					}
 					for j, it := range m.Checklist {
 						if it.ID != old.Checklist[j].ID || it.Label != old.Checklist[j].Label {
-							return delivery.Release{}, errors.New("cannot replace recovery checks")
+							return delivery.Release{}, errors.New("cannot replace independent deployment checks")
 						}
 					}
-					m.RecoveryOnly = true
+					m.RecoveryOnly = old.RecoveryOnly
 				}
 			}
 			cur.TestSchedule = replacement
