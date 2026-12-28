@@ -609,7 +609,7 @@
 .seat-hub-tabs { min-width: 0; max-width: 100%; overflow-x: auto; }
 .seat-hub-tabs md-primary-tab { flex: 1 0 auto; white-space: nowrap; }
 
-/* CASE-NERV-1009: work visualizations (stacked ratio bar, owner workload strip, compact hill chart, routine spark dots, run duration bar) */
+/* CASE-NERV-1009: work visualizations (stacked ratio bar, owner workload strip, routine spark dots, run duration bar) */
 .work-viz-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
@@ -783,60 +783,6 @@
 .work-owner-bar .workload-bar-cases { background: var(--md-sys-color-primary); }
 .work-owner-bar .workload-bar-routines { background: var(--md-sys-color-tertiary); }
 
-/* Compact Hill Chart on /work/cases */
-.work-hill-svg {
-  width: 100%;
-  max-width: 460px;
-  height: 88px;
-  display: block;
-  margin-inline: auto;
-}
-.work-hill-curve {
-  fill: none;
-  stroke: var(--md-sys-color-outline);
-  stroke-width: 2;
-}
-.work-hill-mid {
-  stroke: var(--md-sys-color-outline-variant);
-  stroke-width: 1;
-  stroke-dasharray: 3 3;
-}
-.work-hill-svg .hill-pin {
-  fill: var(--md-sys-color-primary);
-  stroke: var(--md-sys-color-surface);
-  stroke-width: 1.5;
-}
-.work-hill-svg .hill-pin[data-alert="true"] {
-  fill: var(--md-sys-color-error);
-}
-.work-hill-axis {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.76rem;
-  color: var(--md-sys-color-on-surface-variant);
-  padding-inline: 4px;
-}
-.work-hill-pins {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.work-view .work-hill-pin-link {
-  min-height: 32px;
-  padding: 2px 10px;
-  border-radius: var(--md-sys-shape-corner-full, 9999px);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface);
-  color: var(--md-sys-color-on-surface);
-  font-family: var(--nerv-font-mono, monospace);
-  font-size: 0.78rem;
-}
-.work-view .work-hill-pin-link[data-alert="true"] {
-  border-color: var(--md-sys-color-error);
-  background: var(--md-sys-color-error-container);
-  color: var(--md-sys-color-on-error-container);
-}
-
 /* Routine recent run spark dots & schedule indicators */
 .work-routine-viz {
   display: flex;
@@ -942,9 +888,6 @@
   .work-view .work-owner-chip {
     flex: 1 1 calc(50% - 4px);
     min-width: 0;
-  }
-  .work-view .work-hill-pin-link {
-    min-height: 40px;
   }
 }
 }

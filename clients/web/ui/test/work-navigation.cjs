@@ -22,12 +22,7 @@ async function check(browser, width) {
   };
   assert.equal(new URL(page.url()).pathname, '/work/cases');
   await page.locator('.case-board').waitFor();
-  assert.equal(await page.locator('.stage-pipeline, .squad-matrix').count(), 0);
-  // CASE-NERV-1009: compact hill chart renders above Kanban board with focusable pin links
-  await view.locator('.work-hill-card .work-hill-svg .hill-pin').first().waitFor();
-  const hillPinLink = view.locator('.work-hill-card .work-hill-pin-link').first();
-  await hillPinLink.focus();
-  assert.equal(await hillPinLink.evaluate(el => document.activeElement === el), true, 'hill pin link must be focusable');
+  assert.equal(await page.locator('.stage-pipeline, .squad-matrix, .work-hill-card').count(), 0);
   if (width === 1440) {
     // Same pathname: the guide must honor the create query before filling.
     await page.evaluate(() => window.__nervGuideRx.dispatch([

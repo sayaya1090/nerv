@@ -157,7 +157,7 @@ test('CASE-NERV-977: dashboard renders 1x4/2x2 KPI strip, prioritized actions be
   }
 });
 
-test('CASE-NERV-1008: dashboard model produces companion rails, hill points, 7-day trend, release stage lineage, and symmetric ko/en keys', () => {
+test('CASE-NERV-1008 / CASE-NERV-1068: dashboard model produces companion rails, 7-day trend, release stage lineage, symmetric ko/en keys, and omits hill chart', () => {
   const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
   const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
   const data = {
@@ -209,14 +209,10 @@ test('CASE-NERV-1008: dashboard model produces companion rails, hill points, 7-d
   assert.ok(m.rails.idle.includes('idle-seat') && m.rails.idle.includes('idle-bot'));
   assert.equal(model(data, {seat_id: 'dev-a'}).rails.active.length, 1);
 
-  // 2. Hill chart points: active cases mapped with alert flags, routine filter returns empty
-  assert.equal(m.hill.length, 3);
-  const heldPin = m.hill.find(p => p.id === 'CASE-HOLD');
-  const runPin = m.hill.find(p => p.id === 'CASE-RUN');
-  assert.equal(heldPin.alert, true);
-  assert.equal(runPin.alert, false);
-  assert.ok(runPin.x > heldPin.x, 'cell_running should be further right on the hill than coordinating');
-  assert.equal(model(data, {type: 'routine'}).hill.length, 0);
+  // 2. Hill chart removed (CASE-NERV-1068)
+  assert.equal(m.hill, undefined);
+  assert.equal(ko['dashboard.hill'], undefined);
+  assert.equal(en['dashboard.hill'], undefined);
 
   // 3. 7-day trend: 7 buckets with ok/fail counts respecting filters
   assert.equal(m.trend.length, 7);
@@ -236,11 +232,10 @@ test('CASE-NERV-1008: dashboard model produces companion rails, hill points, 7-d
   assert.equal(rel.stages[1].tone, 'active');
   assert.equal(rel.stages[2].tone, 'blocked');
 
-  // 5. Symmetric KO/EN keys for all new visualization labels
+  // 5. Symmetric KO/EN keys for remaining dashboard visualization labels
   const keys = [
     'dashboard.flowRatio', 'dashboard.trend7d', 'dashboard.trendEmpty', 'dashboard.trendOk', 'dashboard.trendFail',
     'dashboard.rails', 'dashboard.railsWindow', 'dashboard.railsNow', 'dashboard.railsEmpty', 'dashboard.railsIdle',
-    'dashboard.hill', 'dashboard.hillExplore', 'dashboard.hillExecute', 'dashboard.hillEmpty', 'dashboard.hillAlert',
     'dashboard.stageBar'
   ];
   for (const key of keys) {
@@ -260,8 +255,9 @@ test('CASE-NERV-1061: dashboard fetches companion_workloads, shares nerv.compani
   assert.match(agentsJava, /ORDER_STORAGE_PREFIX\s*=\s*"nerv\.companion_order\."/);
   assert.match(agentsJava, /customSeatOrder\s*=\s*loadCustomOrder\(scopeKey\);/);
 
-  // 2. Stable panel mount ("dashboard-workloads", "v1") and in-place reconciliation
-  assert.match(dashJs, /renderPanel\(\$\("nerv-view"\),\s*"dashboard-workloads",\s*"v1"/);
+  // 2. Stable panel shell ("dashboard-shell", "v1") and workloads mount ("dashboard-workloads", "v1") with in-place reconciliation
+  assert.match(dashJs, /renderPanel\(\$\("nerv-view"\),\s*"dashboard-shell",\s*"v1"/);
+  assert.match(dashJs, /renderPanel\(workloadsSlot,\s*"dashboard-workloads",\s*"v1"/);
   assert.match(dashJs, /reconcileDashWorkloadMatrix\(/);
   assert.match(dashJs, /reads\.agents\s*=\s*"agents"\s*\+\s*scope/);
   assert.ok(ko['dashboard.agents'] && ko['dashboard.agents'].trim(), 'missing ko dashboard.agents');
