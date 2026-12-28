@@ -33,7 +33,7 @@ func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, requ
 			"NERV harness automatically manages, commits, and closes the Git worktree after the agent turn ends; never mark a turn incomplete for worktree closing or committing. "+
 			"When auto_pr is true, NERV creates the commit, pushes the branch, and opens the pull request AFTER the agent turn ends; never mark a turn incomplete because a PR number or PR URL is not yet created. "+
 			"Do not mark complete if required todos remain pending/in_progress or if the agent stopped on an unresolved blocker without requesting operator input via ask_operator. "+
-			"Use verdict complete, incomplete, or needs_input (only when the user must supply a decision or missing information). Explain what is missing or ask the concrete question.",
+			"Use verdict complete, incomplete, or needs_input (only when the user must supply a decision or missing information). For incomplete, include unmet requirements and the specific evidence needed in reason. For needs_input, ask the concrete question.",
 		map[string]any{
 			"goal":              goal,
 			"request":           request,
