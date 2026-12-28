@@ -46,6 +46,46 @@ func (s *Service) validateIncludedCasesNotVerification(ctx context.Context, case
 	return nil
 }
 
+// Pin once, never during candidate refresh or replay. Client checklist edits
+// cannot select the policy or substitute easier checks for the two required ones.
+func (s *Service) pinRecoveryTemplate(rel delivery.Release, m *delivery.TestMilestone) error {
+	if m.RecoveryOnly {
+		return errors.New("recovery_only is assigned by the release planner")
+	}
+	if m.MilestoneID != "out-of-band-deploy" || rel.WorkspaceID != "nerv" ||
+		(m.StageID != "nerv-prod" && rel.ProjectID != "nerv-prod" && !slices.Contains(rel.TargetIDs, "nerv-prod")) {
+		return nil
+	}
+	project, ok := s.GetProject("nerv-prod", rel.Zone)
+	if !ok || project.WorkspaceID != rel.WorkspaceID {
+		return nil
+	}
+	for _, spec := range project.Milestones {
+		if spec.MilestoneID != m.MilestoneID || spec.Mode != delivery.MilestoneModeAgentAuto {
+			continue
+		}
+		if m.StageID != project.ProjectID || m.Mode != spec.Mode || m.VerifyWith != "" {
+			return errors.New("independent deployment must retain its project stage and verification mode")
+		}
+		if spec.TestKind != delivery.RecoveryOnly || (m.TestKind != "" && m.TestKind != delivery.RecoveryOnly) {
+			return nil
+		}
+		if len(spec.Checklist) != 2 {
+			return errors.New("recovery_only requires two project checks")
+		}
+		checks := make([]delivery.ChecklistItem, 2)
+		for i, label := range spec.Checklist {
+			checks[i] = delivery.ChecklistItem{ID: fmt.Sprintf("chk-%d", i+1), Label: label}
+		}
+		if len(m.Checklist) != 0 && !slices.Equal(m.Checklist, checks) {
+			return errors.New("recovery checklist differs from the project template; refresh the plan")
+		}
+		m.Checklist = checks
+		m.RecoveryOnly = true
+	}
+	return nil
+}
+
 func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string, error) {
 	if rel.BackMerge != nil || rel.State == delivery.ReleaseBackMerging || rel.BackMergeCaseID != "" || len(rel.StageRollouts) > 0 || len(rel.DeploymentReceipts) > 0 || rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
 		return "", errors.New("deployment operations are created by the release executor")
@@ -56,6 +96,9 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	validateOwner := s.verificationOwnerValidator(ctx, rel.Zone, rel.WorkspaceID)
 	rel.TestSchedule = slices.Clone(rel.TestSchedule)
 	for i, m := range rel.TestSchedule {
+		if err := s.pinRecoveryTemplate(rel, &rel.TestSchedule[i]); err != nil {
+			return "", err
+		}
 		if m.PublicationScope != nil || m.DeploymentProof != nil || m.VerificationHold != nil || m.DefectRef != "" || m.Status == delivery.MilestoneBlocked || m.IndependentDeployment() && m.Status == delivery.MilestonePassed {
 			return "", errors.New("verification observations cannot be supplied in a release plan")
 		}
@@ -333,7 +376,34 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 					return delivery.Release{}, errors.New("replacement test steps must be pending")
 				}
 			}
-			cur.TestSchedule = slices.Clone(patch.TestSchedule)
+			replacement := slices.Clone(patch.TestSchedule)
+			for _, old := range cur.TestSchedule {
+				if old.IndependentDeployment() && !slices.ContainsFunc(replacement, func(m delivery.TestMilestone) bool {
+					return m.IndependentDeployment() && m.StageID == old.StageID && m.VerifyWith == old.VerifyWith
+				}) {
+					return delivery.Release{}, errors.New("cannot remove or rebind independent deployment")
+				}
+			}
+			for i := range replacement {
+				m := &replacement[i]
+				prev := slices.IndexFunc(cur.TestSchedule, func(old delivery.TestMilestone) bool { return old.MilestoneID == m.MilestoneID })
+				if m.RecoveryOnly && (prev < 0 || !cur.TestSchedule[prev].RecoveryOnly) {
+					return delivery.Release{}, errors.New("cannot introduce recovery_only by editing a plan")
+				}
+				if prev >= 0 && cur.TestSchedule[prev].RecoveryOnly {
+					old := cur.TestSchedule[prev]
+					if m.StageID != old.StageID || m.Mode != old.Mode || len(m.Checklist) != len(old.Checklist) {
+						return delivery.Release{}, errors.New("cannot replace recovery checks")
+					}
+					for j, it := range m.Checklist {
+						if it.ID != old.Checklist[j].ID || it.Label != old.Checklist[j].Label {
+							return delivery.Release{}, errors.New("cannot replace recovery checks")
+						}
+					}
+					m.RecoveryOnly = true
+				}
+			}
+			cur.TestSchedule = replacement
 			cur.TestPlanReview = patch.TestPlanReview
 		}
 		if patch.TestPlanReview != nil && patch.CandidateSHA == nil {

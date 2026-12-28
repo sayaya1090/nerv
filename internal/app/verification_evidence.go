@@ -33,6 +33,12 @@ func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *deliv
 	if !m.PublicationScope.Valid(next.CandidateSHA) {
 		return nil, errors.New("invalid publication approval for candidate")
 	}
+	if m.RecoveryOnly && m.PublicationScope == nil {
+		if next.Offline != nil || next.Pages != nil || next.ReuseBasis != "" {
+			return nil, errors.New("recovery_only accepts only the current drill")
+		}
+		return &next, nil
+	}
 	if m.OfflinePublication() {
 		if next.Pages != nil || next.ReuseBasis != "" {
 			return nil, errors.New("offline verification cannot use Pages evidence")
@@ -82,7 +88,7 @@ func refreshHold(m *delivery.TestMilestone) {
 			if !m.ValidOfflineCall(m.PublicationScope.CandidateSHA) {
 				hold.Missing = append(hold.Missing, "offline_call")
 			}
-		} else if p == nil || p.Pages == nil || p.CandidateSHA == "" {
+		} else if (!m.RecoveryOnly || m.PublicationScope != nil) && (p == nil || p.Pages == nil || p.CandidateSHA == "") {
 			hold.Missing = append(hold.Missing, "pages_during_outage")
 		}
 	}
@@ -180,6 +186,9 @@ func classifyVerification(r delivery.Release, m *delivery.TestMilestone, status 
 			next.Checklist = *patch.Checklist
 		}
 		if !next.ValidDeploymentProof(r) {
+			if next.RecoveryOnly && next.PublicationScope == nil {
+				return status, errors.New("recovery_only requires a current replacement, restart and restore drill and both recovery checks")
+			}
 			if next.OfflinePublication() {
 				return status, errors.New("independent deployment requires current drill, complete checklist and approved offline_call proof; use blocked")
 			}

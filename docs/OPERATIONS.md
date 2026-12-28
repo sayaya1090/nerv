@@ -295,7 +295,9 @@ GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" \
 - 종료 코드 0과 `local_drill_passed`를 모두 확인한다. Release QA에 JSONL의 실행 ID, SHA, UTC 시각, 종료·교체·재기동 이벤트와 해시를 전달한다. 로컬 결과로 운영 배포 영수증을 작성하거나 마일스톤을 자동 통과시키지 않는다.
 - 후보 확인 후 임시 경로의 `nerv.prev`, `nerv-web.prev`를 복원하고 실행 권한과 해시, 기준 서버의 헬스체크와 콘솔 응답을 확인한다. `backup_restored`는 격리 환경의 결과다. 운영 백업 경로와 서비스 관리자 접근 권한은 별도로 확인한다.
 
-**별도 러너로 로컬 게시 호출만 확인하는 경우**
+신규 nerv-prod 기본 계획의 `out-of-band-deploy`에 `recovery_only: true`가 있으면 Release QA는 위 훈련과 운영 복구 경로 접근만 확인하고 [두 항목 증빙 계약](RELEASE_TEST_MILESTONES.md)에 따라 제출한다. 데모 게시는 별도 필수 CI인 `nerv-staging/demo-deploy`에서 확인한다. 로컬 데모 빌드나 CI 성공을 중단 중 게시 호출 성공으로 기록하지 않는다. 기존 계획의 게시 요구와 과거 면제 기록은 유지한다.
+
+**게시 검증이 필요한 계획에서 별도 러너로 로컬 게시 호출만 확인하는 경우**
 
 1. 보안구역 관리자는 아래 첫 명령으로 후보 해시 두 개를 구하고 [게시 증빙 유형 선택](RELEASE_TEST_MILESTONES.md#게시-증빙-유형-선택) 절차로 원문과 독립 대조한다. 대기·보류 상태에서 해당 후보의 `offline_call`을 등록한다. Release QA는 최신 `nerv_release_overview` 결과의 release와 readiness를 변형 없이 보안구역 임시 파일에 저장한다. 게시 설정이 pages면 중단한다. 스냅샷만으로 현재 승인 유효성을 보장할 수 없으므로 실행 전과 제출 직전에 다시 조회한다.
 2. 러너 운영자는 호스트와 UTC가 동기화된 로컬 Docker 호환 소켓(`/var/run/docker.sock`)과 검토한 Linux 이미지의 전체 ID(`sha256:…`)를 제공한다. 원격 데몬, 인증정보·자동 마운트·볼륨·프록시 주입이 있는 환경은 사용하지 않는다. 이미지에는 Bash, Git, GNU tar·coreutils가 필요하다. 호스트에는 Ruby YAML과 Docker CLI, 로컬에 준비된 빌드 의존성이 필요하다. 격리 서버도 외부 통신이 차단된 승인 환경에서만 실행한다. 이미지 다운로드나 권한 완화로 실패를 우회하지 않는다.

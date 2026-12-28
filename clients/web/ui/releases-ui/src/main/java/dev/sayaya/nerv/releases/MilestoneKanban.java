@@ -43,6 +43,14 @@ final class MilestoneKanban {
         this.detailModal = detailModal;
     }
 
+    static boolean recoveryOnly(JSONObject m) {
+        return bool(m, "recovery_only") && obj(m, "publication_scope") == null;
+    }
+
+    static String recoveryLabel() {
+        return Labels.t("releases.ms.recoveryOnly", "교체·재기동·복원 및 복구 경로 확인 · 데모 게시는 별도 CI에서 검증");
+    }
+
     static boolean offline(JSONObject m) {
         JSONObject scope = obj(m, "publication_scope");
         return scope != null && "offline_call".equals(str(scope, "kind"));
@@ -50,8 +58,8 @@ final class MilestoneKanban {
 
     static void renderVerification(HTMLElement parent, JSONObject m) {
         if ("out-of-band-deploy".equals(str(m, "milestone_id")) && MilestoneMode.AGENT_AUTO.matches(str(m, "mode"))) {
-            add(parent, "div", offline(m) ? Labels.t("releases.ms.offline", "격리 게시 호출만 검증 · GitHub 접속·인증·원격 게시·Pages 미검증") : Labels.t("releases.ms.pages", "실제 Pages 게시 증빙 필요"))
-                    .setAttribute("data-publication-kind", offline(m) ? "offline_call" : "pages");
+            add(parent, "div", recoveryOnly(m) ? recoveryLabel() : offline(m) ? Labels.t("releases.ms.offline", "격리 게시 호출만 검증 · GitHub 접속·인증·원격 게시·Pages 미검증") : Labels.t("releases.ms.pages", "실제 Pages 게시 증빙 필요"))
+                    .setAttribute("data-publication-kind", recoveryOnly(m) ? "recovery_only" : offline(m) ? "offline_call" : "pages");
         }
         JSONObject hold = obj(m, "verification_hold");
         if (MilestoneStatus.BLOCKED.matches(str(m, "status")) && hold != null) {

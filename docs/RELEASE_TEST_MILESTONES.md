@@ -2,7 +2,32 @@
 
 ## 독립 배포 검증의 증빙 계약
 
-`nerv_release_overview`에서 현재 후보와 `test_schedule`의 검증 케이스, 담당자, 체크리스트 ID를 확인한다. 접근 제한이나 기록 누락 시 해당 검증 케이스에서 `nerv_release_update_milestone`을 호출한다. 아래는 세 항목 중 두 번째만 확인한 예다.
+`nerv_release_overview`에서 현재 후보와 `test_schedule`의 검증 케이스, 담당자, 체크리스트 ID를 확인한다. 접근 제한이나 기록 누락 시 해당 검증 케이스에서 `nerv_release_update_milestone`을 호출한다. 반드시 저장된 계획의 정책을 따른다. 체크리스트 개수로 정책을 추정하지 않는다.
+
+### 신규 nerv-prod 기본 계획
+
+서버가 신규 계획에 `recovery_only: true`를 기록한 `out-of-band-deploy`는 두 항목을 모두 확인한다. Release QA는 동일 후보의 격리 교체·재기동·백업 복원 원본(chk-1)과 운영 복구 명령 및 백업 경로 접근 근거(chk-2)를 대조한다. 누락 시 `blocked`와 필요한 근거를 제출한다. 아래 예시의 SHA와 원본 위치는 실측값으로 바꾼다.
+
+```json
+{
+  "release_id": "REL-example",
+  "milestone_id": "out-of-band-deploy",
+  "status": "passed",
+  "checklist": [{"id":"chk-1","checked":true},{"id":"chk-2","checked":true}],
+  "deployment_proof": {
+    "candidate_sha":"0123456789abcdef0123456789abcdef01234567",
+    "drill_run_id":"example-01",
+    "replaced":true, "restarted":true, "restored":true
+  },
+  "comment":"example-01/drill.jsonl 및 example-01/backup-access.log 대조"
+}
+```
+
+후보 변경 시 훈련을 다시 검증한다. `nerv-staging/demo-deploy` CI 실패는 계속 승격을 차단한다. CI 성공으로 중단 중 게시 호출을 입증할 수 없으며 이 호출은 미검증으로 남는다. 이 계획에는 게시 승인이나 게시 증빙을 요청하지 않는다.
+
+### 기존 계획 및 게시 필수 정책
+
+기존 계획과 게시를 명시한 템플릿에는 게시 검증을 유지한다. 아래는 세 항목 중 두 번째만 확인한 예다.
 
 ```json
 {
@@ -23,7 +48,7 @@
 
 ### 게시 증빙 유형 선택
 
-`out-of-band-deploy`의 기본값은 실제 게시(`pages`)다. 기존 기록이나 코멘트, 수동 체크만으로 유형이 바뀌지 않는다. 실행 중이면 QA가 먼저 미확인 항목과 사유를 남겨 보류한다. 보안구역 관리자는 대기 또는 보류 중인 마일스톤 상세의 **게시 증빙 유형 변경**에서 현재 후보와 변경 사유를 확인하고 유형을 전환한다. 승인자·시각·후보·해시·사유와 이전 chk-3 결과는 이력에 남는다. chk-1·2와 기존 검증 케이스는 유지하고 chk-3만 다시 확인한다. 후보 또는 해당 검증 계획을 초기화하면 다시 실제 게시 기준을 적용한다.
+게시 검증이 필요한 계획의 기본값은 실제 게시(`pages`)다. 기존 기록이나 코멘트, 수동 체크만으로 유형이 바뀌지 않는다. 실행 중이면 QA가 먼저 미확인 항목과 사유를 남겨 보류한다. 보안구역 관리자는 대기 또는 보류 중인 마일스톤 상세의 **게시 증빙 유형 변경**에서 현재 후보와 변경 사유를 확인하고 유형을 전환한다. 승인자·시각·후보·해시·사유와 이전 chk-3 결과는 이력에 남는다. chk-1·2와 기존 검증 케이스는 유지하고 chk-3만 다시 확인한다. 후보 또는 해당 검증 계획을 초기화하면 다시 실제 게시 기준을 적용한다.
 
 `nerv_release_overview`에서 `test_schedule[].publication_scope`, `readiness.publication_kind` 및 `publication_unverified`를 확인한다. QA는 승인 유형을 변경할 수 없다. 두 유형 모두 현재 후보의 교체·재시작·복원과 전체 체크가 필요하다. 서버는 제출값을 대조하므로 관리자가 해시를 독립 확인하고 QA가 원본 로그와 러너 분리를 확인해야 한다.
 
@@ -44,7 +69,7 @@
 
 GitHub 접속·인증·쓰기 권한·원격 게시·Pages 서비스는 미검증이다. `pages_evidence_matched`를 변경하거나 이 근거를 실제 게시 또는 다른 후보에 사용하지 않는다.
 
-### 후보별 교체와 게시 기록
+### Pages 정책의 후보별 교체와 게시 기록
 
 모든 항목을 확인한 뒤 `passed`와 체크리스트, 원본 위치를 담은 `comment`, 다음 형식의 `deployment_proof`를 제출한다. 아래 예시는 필드 형식만 보여준다. 검증자는 [운영 절차](OPERATIONS.md)의 격리 훈련 로그와 GitHub 원본을 직접 대조한다. 서버는 제출된 관측값을 검증하며 GitHub 조회나 러너 측정을 대신하지 않는다.
 
