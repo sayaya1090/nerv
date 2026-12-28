@@ -112,9 +112,32 @@ async function sync(input, repo, api) {
   }
 }
 
+// Only GitHub sets the actor fields. Dispatch inputs cannot grant authority.
+function actorPolicy(env, input, now = Math.floor(Date.now()/1000)) {
+  if (env.GITHUB_REPOSITORY !== 'sayaya1090/nerv' || env.GITHUB_REF !== 'refs/heads/main' ||
+      env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_RUN_ATTEMPT !== '1' ||
+      !env.GITHUB_ACTOR || env.GITHUB_TRIGGERING_ACTOR !== env.GITHUB_ACTOR) return 'actor_denied';
+  if (!env.TRUSTED_LOGINS?.trim()) return 'actor_missing';
+  const logins = env.TRUSTED_LOGINS.split(',').map(v => v.trim().toLowerCase());
+  if (!logins.every(v => /^[a-z0-9][a-z0-9-]*(?:\[bot\])?$/.test(v))) return 'actor_invalid';
+  const actor = env.GITHUB_ACTOR.toLowerCase();
+  if (!logins.includes(actor) || input.dispatch_actor?.toLowerCase() !== actor) return 'actor_mismatch';
+  const age = now - Number(input.requested_at);
+  if (!Number.isSafeInteger(age) || age < -60 || age > 900) return 'actor_expired';
+  if (!/^[1-9]\d*$/.test(input.attempt)) return 'actor_denied';
+  return 'allowed';
+}
+
 module.exports = sync;
+module.exports.actorPolicy = actorPolicy;
 if (require.main === module) {
   const {BACK_MERGE_TOKEN:token,GITHUB_REPOSITORY:repo,REQUEST,GITHUB_OUTPUT} = process.env;
+  const policy = actorPolicy(process.env, JSON.parse(REQUEST));
+  if (process.argv[2] === '--authorize') {
+    require('node:fs').appendFileSync(GITHUB_OUTPUT, 'policy=' + policy + '\n');
+    return;
+  }
+  if (policy !== 'allowed') throw Error(policy);
   if (!token) throw Error('back-merge environment token required');
   async function api(path,body,method='GET') {
     const gql = path === 'review';

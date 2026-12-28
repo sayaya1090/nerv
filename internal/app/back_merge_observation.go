@@ -25,6 +25,8 @@ func recordBackRun(r *delivery.Release, m delivery.BackMergeMilestone) {
 	if run.Attempt != m.Attempt || run.Completed != 0 {
 		return
 	}
+	run.DispatchActor, run.RetryBy = m.DispatchActor, m.RetryBy
+	run.Actor, run.TriggeringActor, run.ReportSkipped = m.Actor, m.TriggeringActor, m.ReportSkipped
 	run.Result, run.RunURL, run.JobURL = m.Status, m.RunURL, m.JobURL
 	if !m.Pending || m.Status == "verifying" {
 		if m.Outcome != "" {

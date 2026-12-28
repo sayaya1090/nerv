@@ -219,6 +219,31 @@ func (s *Server) runPostConflictAutoRemerge(ctx context.Context, pending app.Pen
 	s.broadcastSSE(zone.Secure)
 }
 
+func (s *Server) handleBackMergeRetry(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, 403, "manager privilege required")
+		return
+	}
+	var req struct {
+		Intent    string `json:"intent"`
+		Candidate string `json:"candidate_sha"`
+		Attempt   *int   `json:"attempt"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	if req.Attempt == nil {
+		writeJSONError(w, 400, "missing attempt")
+		return
+	}
+	gate, err := s.svc.RetryBackMerge(r.Context(), r.PathValue("releaseID"), r.Header.Get("X-Nerv-Workspace"), req.Intent, req.Candidate, *req.Attempt, s.webActorID(r))
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, gate)
+}
+
 func (s *Server) handleRecoverCheckpoints(w http.ResponseWriter, r *http.Request) {
 	if s.authenticate(r) != privSecureManager {
 		writeJSONError(w, 403, "manager privilege required")

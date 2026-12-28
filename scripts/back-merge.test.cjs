@@ -128,3 +128,49 @@ test('lost write responses reconnect to the same PR and verify both commits on m
  assert.equal(x.creates,1);
  assert.equal(x.merges,1);
 });
+
+test('authorize emits only the policy code and sync rechecks before token use', t => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const {spawnSync} = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'back-policy-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  const env = {
+    GITHUB_OUTPUT:path.join(dir,'result'), GITHUB_ACTOR:'robot', GITHUB_TRIGGERING_ACTOR:'robot',
+    GITHUB_REPOSITORY:'sayaya1090/nerv', GITHUB_REF:'refs/heads/main',
+    GITHUB_EVENT_NAME:'workflow_dispatch', GITHUB_RUN_ATTEMPT:'1', TRUSTED_LOGINS:'primary,robot',
+    REQUEST:JSON.stringify({attempt:'2',dispatch_actor:'robot',requested_at:String(Math.floor(Date.now()/1000))})
+  };
+  const run = (...args) => spawnSync(process.execPath, [require.resolve('./back-merge.cjs'), ...args], {env,encoding:'utf8'});
+  assert.equal(run('--authorize').status,0);
+  assert.equal(fs.readFileSync(env.GITHUB_OUTPUT,'utf8'),'policy=allowed\n');
+  assert.match(run().stderr,/back-merge environment token required/);
+  env.GITHUB_RUN_ATTEMPT='2';
+  assert.equal(run('--authorize').status,0);
+  assert.equal(fs.readFileSync(env.GITHUB_OUTPUT,'utf8'),'policy=allowed\npolicy=actor_denied\n');
+  const denied = run();
+  assert.notEqual(denied.status,0);
+  assert.match(denied.stderr,/Error: actor_denied/);
+  assert.doesNotMatch(denied.stderr,/primary|environment token required/);
+});
+
+test('actor policy requires a trusted dispatch on main, never a GitHub rerun',()=>{
+ const env={GITHUB_ACTOR:'robot[bot]',GITHUB_TRIGGERING_ACTOR:'robot[bot]',GITHUB_REF:'refs/heads/main',
+   GITHUB_REPOSITORY:'sayaya1090/nerv',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_RUN_ATTEMPT:'1',
+   TRUSTED_LOGINS:'previous, Robot[bot]'};
+ const req={dispatch_actor:'robot[bot]',requested_at:'1000',attempt:'2'};
+ const check=(changes,inputs={})=>sync.actorPolicy({...env,...changes},{...req,...inputs},1100);
+ assert.equal(check({}),'allowed');
+ assert.equal(check({TRUSTED_LOGINS:'robot[bot]'}),'allowed');
+ assert.equal(check({TRUSTED_LOGINS:''}),'actor_missing');
+ assert.equal(check({TRUSTED_LOGINS:'robot[bot],*'}),'actor_invalid');
+ assert.equal(check({TRUSTED_LOGINS:'robot[bot]x'}),'actor_invalid');
+ assert.equal(check({TRUSTED_LOGINS:'robot'}),'actor_mismatch');
+ assert.equal(check({},{dispatch_actor:'previous'}),'actor_mismatch');
+ assert.equal(check({},{requested_at:'1'}),'actor_expired');
+ for (const changes of [{GITHUB_ACTOR:'other',GITHUB_TRIGGERING_ACTOR:'other'},
+   {GITHUB_TRIGGERING_ACTOR:'admin'},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_REPOSITORY:'other/repo'},
+   {GITHUB_REF:'refs/heads/release/v1'},{GITHUB_EVENT_NAME:'push'}]) {
+   assert.notEqual(check(changes),'allowed');
+ }
+});
