@@ -263,7 +263,7 @@ func TestCaseOwnedPRsNotCollectedAsFeedback(t *testing.T) {
 		{
 			ExternalRef: "github:sayaya1090/nerv#204",
 			Title:       "docs: external contributor typo fix",
-			HeadRef:     "fix/typo",
+			HeadRef:     "feat/case-101-custom",
 			URL:         "https://github.com/sayaya1090/nerv/pull/204",
 			State:       "open",
 		},
@@ -271,16 +271,16 @@ func TestCaseOwnedPRsNotCollectedAsFeedback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("IngestExternalItems failed: %v", err)
 	}
-	if sum.IssuesOpened != 1 {
-		t.Fatalf("want only 1 standalone external PR opened (PR #204), got IssuesOpened=%d Synced=%v", sum.IssuesOpened, sum.SyncedIssueID)
+	if sum.IssuesOpened != 3 {
+		t.Fatalf("expected PRs 200,202,204: %+v", sum)
 	}
 
 	issues, err := s.ListIssues(ctx, zone.Secure)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(issues) != 2 {
-		t.Fatalf("want 2 issues total (ISS-EXT-103 + standalone PR #204), got %d: %+v", len(issues), issues)
+	if len(issues) != 4 {
+		t.Fatalf("want 4 issues total (ISS-EXT-103 + standalone PRs), got %d: %+v", len(issues), issues)
 	}
 	iss103 := issues["ISS-EXT-103"]
 	if len(iss103.ExternalPRRefs) != 1 || iss103.ExternalPRRefs[0] != "github:sayaya1090/nerv#203" {
@@ -290,7 +290,24 @@ func TestCaseOwnedPRsNotCollectedAsFeedback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fbs) != 1 || fbs[0].ExternalRef != "github:sayaya1090/nerv#204" {
-		t.Fatalf("expected only standalone external PR #204 to record feedback, got %+v", fbs)
+	if len(fbs) != 3 {
+		t.Fatalf("unexpected feedback %+v", fbs)
+	}
+	for _, fb := range fbs {
+		if fb.ExternalRef == "github:sayaya1090/nerv#201" {
+			t.Fatal("re-ingested recorded PR")
+		}
+	}
+	for _, tc := range []struct{ connector, repo string }{
+		{"github-other", "acme/lib"},
+		{"github-other", "sayaya1090/nerv"},
+		{"github-nerv", "acme/lib"},
+	} {
+		sum, err := s.IngestExternalItems(ctx, tc.connector, zone.Secure, nil, []port.ExternalPREnvelope{{
+			ExternalRef: "github:" + tc.repo + "#201", HeadRef: "feat/case-101-custom", Title: "independent contribution", State: "open", URL: "https://github.com/" + tc.repo + "/pull/201",
+		}})
+		if err != nil || sum.IssuesOpened != 1 {
+			t.Fatalf("unrelated PR %v: %+v %v", tc, sum, err)
+		}
 	}
 }

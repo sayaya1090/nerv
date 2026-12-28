@@ -62,7 +62,7 @@ func newBranchGuardFixture(t *testing.T, order ...int) (*Service, *branchGuardCo
 		if _, err := st.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.CasePRLinked, CaseID: c.ID, Zone: c.Zone, Data: b}); err != nil {
 			t.Fatal(err)
 		}
-		conn.prs[n] = port.GitHubPRDetail{Number: n, BaseRef: base, HeadRef: pr.HeadBranch, HeadSHA: strings.Repeat("d", 40), State: "open"}
+		conn.prs[n] = port.GitHubPRDetail{Number: n, HeadRepo: conn.target, BaseRef: base, HeadRef: pr.HeadBranch, HeadSHA: strings.Repeat("d", 40), State: "open"}
 	}
 	updated, err := s.UpdateReleasePlan(ctx, r.ReleaseID, ReleasePlanPatch{HasCases: true, IncludedCases: []string{c.ID}})
 	if err != nil {

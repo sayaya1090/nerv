@@ -11,6 +11,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
@@ -31,13 +32,17 @@ func (s *Service) findPRConnectorForRepo(ctx context.Context, workspaceID, repoI
 	}
 	var allowed map[string]bool
 	if wsID := strings.TrimSpace(workspaceID); wsID != "" {
-		if ws, ok := s.Workspace(wsID); ok && len(ws.Connectors) > 0 {
-			allowed = make(map[string]bool, len(ws.Connectors))
-			for _, name := range ws.Connectors {
-				allowed[strings.TrimSpace(name)] = true
-			}
+		ws, ok := s.Workspace(wsID)
+		if !ok {
+			return nil, nil, false
+		}
+		allowed = map[string]bool{}
+		for _, entry := range s.WorkspaceConnectors(ws, zone.Secure) {
+			allowed[entry.Name] = true
 		}
 	}
+	var chosen port.ExternalConnector
+	var creator port.PullRequestCreator
 	for name, conn := range snap {
 		if allowed != nil && !allowed[name] {
 			continue
@@ -47,10 +52,13 @@ func (s *Service) findPRConnectorForRepo(ctx context.Context, workspaceID, repoI
 			continue
 		}
 		if strings.EqualFold(strings.TrimSpace(conn.Target()), strings.TrimSpace(slug)) {
-			return conn, prCreator, true
+			if chosen != nil {
+				return nil, nil, false
+			}
+			chosen, creator = conn, prCreator
 		}
 	}
-	return nil, nil, false
+	return chosen, creator, chosen != nil
 }
 
 func prWorkflowPromptNote(connName, repoSlug, baseBranch, caseID string) string {
@@ -116,6 +124,9 @@ func (s *Service) deliverCasePR(
 		}
 	} else if c.TargetReleaseID != "" {
 		return port.CreatedPR{}, fmt.Errorf("release ledger unavailable")
+	}
+	if !validCaseBranch(baseBranch) {
+		return port.CreatedPR{}, fmt.Errorf("PR target branch not confirmed")
 	}
 	remoteBranch := casePRBranchName(c.ID)
 	stage = "브랜치 푸시"

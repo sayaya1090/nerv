@@ -42,8 +42,8 @@ type worktreeCloseAndTodoDelegate struct {
 	onExecute func(ctx context.Context, req port.ExecuteRequest) (port.RunOutput, error)
 }
 
-func (d *worktreeCloseAndTodoDelegate) Name() string                  { return "magi" }
-func (d *worktreeCloseAndTodoDelegate) ModelFamily() string           { return "test" }
+func (d *worktreeCloseAndTodoDelegate) Name() string                            { return "magi" }
+func (d *worktreeCloseAndTodoDelegate) ModelFamily() string                     { return "test" }
 func (d *worktreeCloseAndTodoDelegate) Interrupt(context.Context, string) error { return nil }
 func (d *worktreeCloseAndTodoDelegate) Probe(context.Context) (port.ProbeResult, error) {
 	return port.ProbeResult{}, nil
@@ -125,6 +125,9 @@ func TestSolveCaseAutonomously_JudgeReceivesAutoPRContextAndHarnessWorktree(t *t
 	rawCP, err := cell.NewMultiRepoProvider(map[string]string{"nerv": repo}, "nerv", filepath.Join(root, "cells"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main").CombinedOutput(); err != nil {
+		t.Fatalf("set remote HEAD: %v %s", err, out)
 	}
 	cp := &autoPRCellProvider{MultiRepoProvider: rawCP, slug: "acme/nerv"}
 	prConn := &fakePRConnector{

@@ -802,6 +802,9 @@ func FormatTOML(c *Config) string {
 		if pr.RepoID != "" {
 			fmt.Fprintf(&b, "repo_id = %s\n", strconv.Quote(pr.RepoID))
 		}
+		if pr.VerificationInstructions != "" {
+			fmt.Fprintf(&b, "verification_instructions = %s\n", strconv.Quote(pr.VerificationInstructions))
+		}
 		if pr.DefaultBranch != "" {
 			fmt.Fprintf(&b, "default_branch = %s\n", strconv.Quote(pr.DefaultBranch))
 		}

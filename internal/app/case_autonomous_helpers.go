@@ -506,30 +506,6 @@ func (s *Service) completeAutonomousVerified(
 	}, nil
 }
 
-// githubPRRefFromURL converts a GitHub pull request URL (`https://github.com/owner/repo/pull/123`)
-// into NERV's canonical external ref (`github:owner/repo#123`).
-func githubPRRefFromURL(prURL string) string {
-	trimmed := strings.TrimSpace(prURL)
-	if trimmed == "" {
-		return ""
-	}
-	const marker = "github.com/"
-	idx := strings.Index(trimmed, marker)
-	if idx < 0 {
-		return ""
-	}
-	rest := strings.Trim(trimmed[idx+len(marker):], "/")
-	parts := strings.Split(rest, "/")
-	if len(parts) < 4 || parts[2] != "pull" {
-		return ""
-	}
-	num := strings.TrimSpace(parts[3])
-	if parts[0] == "" || parts[1] == "" || num == "" {
-		return ""
-	}
-	return "github:" + parts[0] + "/" + parts[1] + "#" + num
-}
-
 // markLinkedIssuesVerified advances issues actively linked to caseID from open/triaged/in_case to verified
 // once the case reaches Verified/Closed, and attaches the case's PR URL/ref onto the issue automatically.
 func (s *Service) markLinkedIssuesVerified(ctx context.Context, caseID, prURL string) error {
@@ -543,7 +519,18 @@ func (s *Service) markLinkedIssuesVerified(ctx context.Context, caseID, prURL st
 		return err
 	}
 	cleanPRURL := strings.TrimSpace(prURL)
-	prRef := githubPRRefFromURL(cleanPRURL)
+	prRef := ""
+	if cleanPRURL != "" {
+		c, err := s.LoadCase(ctx, cid)
+		if err != nil || c == nil {
+			cleanPRURL = ""
+		} else if pr, ok := s.githubCasePR(c, "", 0, cleanPRURL); ok {
+			cleanPRURL = pr.URL
+			prRef = fmt.Sprintf("github:%s#%d", pr.Repo, pr.Number)
+		} else if !gitlabMRURLRe.MatchString(cleanPRURL) {
+			cleanPRURL = ""
+		}
+	}
 	var errs []error
 	for _, iss := range allIssues {
 		if strings.TrimSpace(iss.ActiveCaseID) != cid {
