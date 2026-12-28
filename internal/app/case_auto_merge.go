@@ -62,6 +62,9 @@ func (s *Service) AutoMergeVerifiedCasePR(ctx context.Context, caseID string) Ca
 	if rErr != nil {
 		return CaseAutoMergeResult{ReleaseID: c.TargetReleaseID, Error: rErr.Error()}
 	}
+	if rel.PRForbidden() {
+		return CaseAutoMergeResult{SkippedReason: "pr_forbidden"}
+	}
 	if rel.ReleaseID == "" {
 		return CaseAutoMergeResult{SkippedReason: "target_release_required"}
 	}

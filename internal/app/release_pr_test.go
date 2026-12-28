@@ -16,15 +16,15 @@ import (
 )
 
 type fakeReleasePRConnector struct {
-	name      string
-	target    string
-	allowPush bool
-	prs       map[int]port.GitHubPRDetail
-	ciChecks  map[string][]delivery.CIWorkflowCheck
-	initialTip   string
-	mergeSHA     string
-	mergedLog    []port.GitHubPRMergeRequest
-	dispatchLog  []struct {
+	name        string
+	target      string
+	allowPush   bool
+	prs         map[int]port.GitHubPRDetail
+	ciChecks    map[string][]delivery.CIWorkflowCheck
+	initialTip  string
+	mergeSHA    string
+	mergedLog   []port.GitHubPRMergeRequest
+	dispatchLog []struct {
 		Workflow string
 		Ref      string
 		SHA      string
@@ -32,10 +32,10 @@ type fakeReleasePRConnector struct {
 	}
 }
 
-func (f *fakeReleasePRConnector) Name() string   { return f.name }
+func (f *fakeReleasePRConnector) Name() string     { return f.name }
 func (f *fakeReleasePRConnector) Provider() string { return "github" }
-func (f *fakeReleasePRConnector) Target() string { return f.target }
-func (f *fakeReleasePRConnector) Zone() zone.Zone { return zone.Secure }
+func (f *fakeReleasePRConnector) Target() string   { return f.target }
+func (f *fakeReleasePRConnector) Zone() zone.Zone  { return zone.Secure }
 func (f *fakeReleasePRConnector) FetchOpenItems(_ context.Context) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {
 	return nil, nil, nil
 }
@@ -59,7 +59,9 @@ func (f *fakeReleasePRConnector) UpdateIssue(_ context.Context, _ int, _ port.Gi
 func (f *fakeReleasePRConnector) AddIssueLabels(_ context.Context, _ int, labels []string) ([]string, error) {
 	return labels, nil
 }
-func (f *fakeReleasePRConnector) RemoveIssueLabel(_ context.Context, _ int, _ string) error { return nil }
+func (f *fakeReleasePRConnector) RemoveIssueLabel(_ context.Context, _ int, _ string) error {
+	return nil
+}
 func (f *fakeReleasePRConnector) AssignIssue(_ context.Context, _ int, _ []string) (port.GitHubIssueResult, error) {
 	return port.GitHubIssueResult{}, nil
 }
@@ -391,7 +393,7 @@ func TestMergeReleasePRsAutoDispatchesCITests(t *testing.T) {
 	svc.WithConnectors(map[string]port.ExternalConnector{"github-nerv": conn})
 
 	if _, err := svc.UpsertProject(ctx, delivery.Project{
-		ProjectID:     "nerv-staging",
+		BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "nerv-staging",
 		Name:          "nerv-staging",
 		RepoID:        "nerv",
 		Zone:          zone.Secure,
@@ -818,10 +820,10 @@ func TestReleasePRReportFiltersOutOfScopeBranchWhenReleaseBranchPRMatches(t *tes
 	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
 
 	conn := &fakeReleasePRConnector{
-		name:      "github-nerv",
-		target:    "sayaya1090/nerv",
+		name:       "github-nerv",
+		target:     "sayaya1090/nerv",
 		initialTip: "ee8569ae9d414bda45f5a77bd8eec11a59c39d62",
-		allowPush: true,
+		allowPush:  true,
 		prs: map[int]port.GitHubPRDetail{
 			// Legacy back-merge PR targeting main with a merge conflict.
 			699: {

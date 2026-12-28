@@ -293,7 +293,7 @@ func lookupExpectedPRHeadSHA(req MergeReleasePRsRequest, pr delivery.ReleasePRSt
 
 // InspectReleasePRsWithCases inspects live PRs, optionally reusing preloaded cases.
 func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.Release, preloaded map[string]*caseflow.Case) *delivery.ReleasePRReport {
-	if len(rel.IncludedCases) == 0 && len(rel.PinnedPRs) == 0 {
+	if rel.PRForbidden() || len(rel.IncludedCases) == 0 && len(rel.PinnedPRs) == 0 {
 		return nil
 	}
 	allowedRepos := s.releaseAllowedPRRepos(rel)

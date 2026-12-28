@@ -273,6 +273,8 @@ type PublishedTag struct {
 }
 
 type Release struct {
+	BackMergePolicy    *BackMergePolicy          `json:"back_merge_policy,omitempty"`
+	AutoMergePRs       bool                      `json:"auto_merge_prs,omitempty"`
 	BackMerge          *BackMergeMilestone       `json:"back_merge_milestone,omitempty"`
 	BackMergeCaseID    string                    `json:"back_merge_case_id,omitempty"`
 	TestPlanReview     *TestPlanReview           `json:"test_plan_review,omitempty"`

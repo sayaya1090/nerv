@@ -380,7 +380,9 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		}
 		predGap := extSnap.PredecessorGap
 		var bm *caseflow.BackMergeProgress
-		if bc := loadedCases[rel.BackMergeCaseID]; bc != nil && bc.WorkspaceID == rel.WorkspaceID && bc.Zone == rel.Zone {
+		if rel.BackMergeDisabled() {
+			bm = &caseflow.BackMergeProgress{Status: "skipped", Reason: rel.BackMergePolicy.Reason}
+		} else if bc := loadedCases[rel.BackMergeCaseID]; bc != nil && bc.WorkspaceID == rel.WorkspaceID && bc.Zone == rel.Zone {
 			bm = bc.BackMerge
 		} else if rel.State == delivery.ReleaseReleased && (rel.EffectiveReleaseBranch() == "" || rel.EffectiveBaseBranch() == rel.EffectiveReleaseBranch()) {
 			bm = &caseflow.BackMergeProgress{Status: "skipped", Reason: "전용 릴리즈 브랜치 없음"}

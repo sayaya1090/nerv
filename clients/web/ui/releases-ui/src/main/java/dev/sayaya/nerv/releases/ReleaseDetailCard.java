@@ -745,6 +745,16 @@ final class ReleaseDetailCard {
     private static void renderMergeStatus(HTMLElement card, HTMLElement lineage, JSONObject row) {
         JSONObject release = obj(row, "release");
         JSONObject gate = release == null ? null : obj(release, "back_merge_milestone");
+        JSONObject policy = release == null ? null : obj(release, "back_merge_policy");
+        if (policy != null) {
+            add(card, "p", Labels.t("releases.bm.back_merge_mode", "역병합 방식") + " · " + str(policy,"back_merge_mode") + " · PR " + str(policy,"pr_usage")
+                    + " · " + str(policy,"reason"));
+            add(card, "small", Labels.t("releases.bm.scope", "케이스 PR 생성(auto_pr) · 검증 후 병합(auto_merge_on_verify)은 케이스별 설정 · 계획 생성 시 병합(auto_merge_prs)") + " · auto_pr=" + policy.get("auto_pr") + " · auto_merge_prs=" + policy.get("auto_merge_prs"));
+            if ("actions".equals(str(policy,"back_merge_mode"))) {
+                add(card, "small", str(policy,"repo") + " · " + str(release,"release_branch") + " → " + str(release,"base_branch")
+                        + " · " + str(policy,"back_merge_workflow") + " · " + str(policy,"back_merge_ci") + " / " + str(policy,"back_merge_check") + " · " + str(policy,"back_merge_method"));
+            }
+        } else if (release != null) add(card, "small", Labels.t("releases.bm.legacy", "기존 계획 · 저장된 역병합 경로 유지"));
         if (gate != null) actionGate(card, release, gate);
         JSONObject bm = gate == null ? obj(row, "back_merge") : null;
         if (bm != null && str(bm, "case_id").isEmpty()) {

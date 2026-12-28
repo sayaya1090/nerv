@@ -67,7 +67,7 @@ mv -f "$tmp" "$NERV_RECEIPT_PATH"`)
 
 	svc.WithProjects(map[string]delivery.Project{
 		"st-stg": {
-			ProjectID:          "st-stg",
+			BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "st-stg",
 			Name:               "Staging",
 			Zone:               zone.Secure,
 			RepoID:             "demo",
@@ -78,7 +78,7 @@ mv -f "$tmp" "$NERV_RECEIPT_PATH"`)
 			},
 		},
 		"st-post": {
-			ProjectID:          "st-post",
+			BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "st-post",
 			Name:               "Post-Deploy",
 			Zone:               zone.Secure,
 			RepoID:             "demo",
@@ -171,7 +171,7 @@ mv -f "$tmp" "$NERV_RECEIPT_PATH"`)
 	}
 
 	// 2. Failing script -> MilestoneFailed with stderr evidence.
-	relFail := delivery.Release{
+	relFail := delivery.Release{ProjectID: "st-stg",
 		ReleaseID:    "REL-SCRIPT-FAIL",
 		TargetRepoID: "demo",
 		Version:      "v1.2.4",
@@ -253,7 +253,7 @@ func TestReconcileAllScriptReceiptsAndAutoPromote(t *testing.T) {
 	svc.stateRoot = t.TempDir()
 	svc.WithProjects(map[string]delivery.Project{
 		"st-post": {
-			ProjectID:          "st-post",
+			BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "st-post",
 			Name:               "Post-Prod",
 			Zone:               zone.Secure,
 			RepoID:             "demo",
@@ -452,7 +452,7 @@ func TestRecoverReleaseTests_RunsPendingLocalScriptOnceAndRespectsUpstreamBlock(
 
 	// Register two stages: st-stg (root) and st-prod (depends on st-stg).
 	if _, err := svc.UpsertProject(ctx, delivery.Project{
-		ProjectID: "st-stg", Name: "Staging", RepoID: "demo", Zone: zone.Secure,
+		BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "st-stg", Name: "Staging", RepoID: "demo", Zone: zone.Secure,
 		DefaultEnvironment: delivery.EnvStaging, DefaultStrategy: delivery.StrategyRolling,
 		Milestones: []delivery.ProjectMilestoneSpec{
 			{MilestoneID: "linux-download-check", Title: "Linux Download Check", Mode: "script", Script: "scripts/linux-download-check.sh"},
@@ -461,7 +461,7 @@ func TestRecoverReleaseTests_RunsPendingLocalScriptOnceAndRespectsUpstreamBlock(
 		t.Fatal(err)
 	}
 	if _, err := svc.UpsertProject(ctx, delivery.Project{
-		ProjectID: "st-prod", Name: "Production", RepoID: "demo", Zone: zone.Secure,
+		BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "st-prod", Name: "Production", RepoID: "demo", Zone: zone.Secure,
 		DefaultEnvironment: delivery.EnvProduction, DefaultStrategy: delivery.StrategyRolling,
 		UpstreamTargets: []string{"st-stg"},
 		Milestones: []delivery.ProjectMilestoneSpec{
@@ -477,11 +477,11 @@ func TestRecoverReleaseTests_RunsPendingLocalScriptOnceAndRespectsUpstreamBlock(
 		TargetIDs:      []string{"st-stg", "st-prod"},
 		StageUpstreams: map[string][]string{"st-prod": {"st-stg"}},
 		TargetRepoID:   "demo",
-		Version:      "v1.4.0",
-		Title:        "Script Recovery Test",
-		Zone:         zone.Secure,
-		FreezeDate:   "2026-12-17",
-		ReleaseDate:  "2026-12-17",
+		Version:        "v1.4.0",
+		Title:          "Script Recovery Test",
+		Zone:           zone.Secure,
+		FreezeDate:     "2026-12-17",
+		ReleaseDate:    "2026-12-17",
 		TestSchedule: []delivery.TestMilestone{
 			{MilestoneID: "linux-download-check", StageID: "st-stg", Title: "Linux Download Check", Script: "scripts/linux-download-check.sh", PlannedDate: "2026-12-17", Status: delivery.MilestonePending},
 			{MilestoneID: "prod-script-check", StageID: "st-prod", Title: "Prod Script Check", Script: "scripts/linux-download-check.sh", PlannedDate: "2026-12-17", Status: delivery.MilestonePending},
@@ -563,7 +563,7 @@ func TestStartReleaseTestsWithOptions_RunsLocalScriptWhenWorkflowDispatchFails(t
 	svc.stateRoot = t.TempDir()
 
 	if _, err := svc.UpsertProject(ctx, delivery.Project{
-		ProjectID: "st-stg", Name: "Staging", RepoID: "demo", Zone: zone.Secure,
+		BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "st-stg", Name: "Staging", RepoID: "demo", Zone: zone.Secure,
 		CIConnector:        "missing-ci-conn",
 		DefaultEnvironment: delivery.EnvStaging, DefaultStrategy: delivery.StrategyRolling,
 	}); err != nil {

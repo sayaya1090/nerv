@@ -2,9 +2,11 @@ package connector
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -12,8 +14,6 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/port"
 )
-
-const backWorkflow = "back-merge.yml"
 
 var backLogin = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]*(\[bot\])?$`)
 
@@ -83,6 +83,13 @@ func (g *GitHubConnector) DispatchBackMerge(ctx context.Context, id string, m de
 		ID int64 `json:"workflow_run_id"`
 	}
 	inputs := map[string]string{"release": id, "intent": m.Intent, "attempt": strconv.Itoa(m.Attempt), "candidate": m.Candidate, "branch": m.Branch, "pr": strconv.Itoa(m.PRNumber)}
+	if m.MergeMethod != "" {
+		target, err := json.Marshal(backTarget{m.Repo, m.Base(), m.Workflow, m.CIWorkflow, m.RequiredCheck, m.MergeMethod})
+		if err != nil {
+			return 0, err
+		}
+		inputs["target"] = string(target)
+	}
 	inputs["dispatch_actor"], inputs["requested_at"] = m.DispatchActor, strconv.FormatInt(m.Updated, 10)
 	inputs["expected_head"], inputs["expected_base"] = "-", "-"
 	if m.Status == "merging" {
@@ -91,7 +98,7 @@ func (g *GitHubConnector) DispatchBackMerge(ctx context.Context, id string, m de
 		}
 		inputs["expected_head"], inputs["expected_base"] = m.HeadSHA, m.BaseSHA
 	}
-	err := g.doMethodResult(ctx, http.MethodPost, g.prof.APIBaseURL+"/repos/"+g.prof.Repo+"/actions/workflows/"+backWorkflow+"/dispatches", map[string]any{"ref": "main", "inputs": inputs, "return_run_details": true}, &result)
+	err := g.doMethodResult(ctx, http.MethodPost, g.prof.APIBaseURL+"/repos/"+g.prof.Repo+"/actions/workflows/"+m.ActionFile()+"/dispatches", map[string]any{"ref": m.Base(), "inputs": inputs, "return_run_details": true}, &result)
 	return result.ID, err
 }
 
@@ -117,7 +124,7 @@ func (g *GitHubConnector) ObserveBackMerge(ctx context.Context, m delivery.BackM
 		var list struct {
 			Runs []backRun `json:"workflow_runs"`
 		}
-		next := root + "workflows/" + backWorkflow + "/runs?event=workflow_dispatch&branch=main&per_page=100"
+		next := root + "workflows/" + m.ActionFile() + "/runs?event=workflow_dispatch&branch=" + url.QueryEscape(m.Base()) + "&per_page=100"
 		for page := 0; page < maxConnectorSyncPages && next != ""; page++ {
 			list.Runs = nil
 			link, err := g.doGETPage(ctx, next, &list)
@@ -144,7 +151,7 @@ func (g *GitHubConnector) ObserveBackMerge(ctx context.Context, m delivery.BackM
 	} else if _, err := g.doGETPage(ctx, root+"runs/"+strconv.FormatInt(m.RunID, 10), &run); err != nil {
 		return m, err
 	}
-	if m.Connector != g.Name() || m.Repo != g.prof.Repo || run.ID <= 0 || m.RunID != 0 && m.RunID != run.ID || run.Title != title || run.Path != ".github/workflows/"+backWorkflow || run.Branch != "main" || run.Event != "workflow_dispatch" || run.Repository.FullName != m.Repo {
+	if m.Connector != g.Name() || m.Repo != g.prof.Repo || run.ID <= 0 || m.RunID != 0 && m.RunID != run.ID || run.Title != title || run.Path != ".github/workflows/"+m.ActionFile() || run.Branch != m.Base() || run.Event != "workflow_dispatch" || run.Repository.FullName != m.Repo {
 		return m, errors.New("back-merge run not confirmed")
 	}
 	m.RunID = run.ID

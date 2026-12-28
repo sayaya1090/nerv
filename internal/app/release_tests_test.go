@@ -158,7 +158,7 @@ func TestRepoTestPolicyUsesCandidateTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := app.NewService(nil, nil).WithRepos(map[string]string{"board": dir})
-	p := delivery.Project{ProjectID: "controller", RepoID: "board", Zone: zone.Secure, CIConnector: "lab", MilestoneSource: delivery.MilestoneSourceRepoFile, RepoMilestoneFile: "policy.toml"}
+	p := delivery.Project{BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "controller", RepoID: "board", Zone: zone.Secure, CIConnector: "lab", MilestoneSource: delivery.MilestoneSourceRepoFile, RepoMilestoneFile: "policy.toml"}
 	if _, err := s.UpsertProject(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestReviewedReleaseScopeChanges(t *testing.T) {
 func planLabRelease(t *testing.T, s *app.Service) (delivery.Project, delivery.Release) {
 	t.Helper()
 	ctx := t.Context()
-	p := delivery.Project{ProjectID: "controller", RepoID: "board", Zone: zone.Open, DefaultBranch: "next", CIConnector: "lab", Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: "bench", Title: "Cold boot", Workflow: "power-cycle", Trigger: "dispatch", Mode: "ci_auto", Environment: "chamber-43", TestKind: "thermal cycling", Platforms: map[string]string{"rev-c": "bench-12", "rev-d": "bench-13"}, WorkflowInputs: map[string]string{"target_version": "rel-{version}", "stage": "{stage_id}", "sha7": "{short_sha}", "dry_run": "false"}}}}
+	p := delivery.Project{BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "controller", RepoID: "board", Zone: zone.Open, DefaultBranch: "next", CIConnector: "lab", Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: "bench", Title: "Cold boot", Workflow: "power-cycle", Trigger: "dispatch", Mode: "ci_auto", Environment: "chamber-43", TestKind: "thermal cycling", Platforms: map[string]string{"rev-c": "bench-12", "rev-d": "bench-13"}, WorkflowInputs: map[string]string{"target_version": "rel-{version}", "stage": "{stage_id}", "sha7": "{short_sha}", "dry_run": "false"}}}}
 	if _, err := s.UpsertProject(ctx, p); err != nil {
 		t.Fatal(err)
 	}

@@ -123,7 +123,7 @@ func TestReleaseAgentVerification_FourHardConstraintsAndMCPChecklist(t *testing.
 
 	// Validate ProjectMilestoneSpec supports mode: "agent_auto".
 	proj := delivery.Project{
-		ProjectID:          "st-stg",
+		BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "st-stg",
 		Name:               "Staging",
 		Zone:               zone.Secure,
 		RepoID:             "nerv",
@@ -407,7 +407,7 @@ func TestReleaseAgentStageOwners(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p := delivery.Project{ProjectID: "st", Name: "Stage", Zone: zone.Secure, WorkspaceID: "w", RepoID: "nerv", DefaultPlannerSeat: "author", DefaultEnvironment: delivery.EnvStaging, DefaultStrategy: delivery.StrategyRolling}
+	p := delivery.Project{BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "st", Name: "Stage", Zone: zone.Secure, WorkspaceID: "w", RepoID: "nerv", DefaultPlannerSeat: "author", DefaultEnvironment: delivery.EnvStaging, DefaultStrategy: delivery.StrategyRolling}
 	for _, id := range []string{"one", "two", "auto"} {
 		p.Milestones = append(p.Milestones, delivery.ProjectMilestoneSpec{MilestoneID: id, Title: id, Mode: "agent_auto", Checklist: []string{"verify"}})
 	}
@@ -525,6 +525,7 @@ func runningVerificationPlan(t *testing.T, manual bool, milestoneID string, conf
 	if manual {
 		rel.TestSchedule[0].Checklist = []delivery.ChecklistItem{{ID: "observe", Label: "Observe"}}
 	}
+	svc.WithProjects(map[string]delivery.Project{"nerv-prod": {ProjectID: "nerv-prod", RepoID: "nerv", Zone: zone.Secure, BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}}})
 	if configure != nil {
 		configure(svc, &rel)
 	}

@@ -3,6 +3,7 @@ run-name: bm-${{ inputs.intent }}-${{ inputs.attempt }}
 on:
   workflow_dispatch:
     inputs:
+      target: {required: false, type: string}
       dispatch_actor: {required: true, type: string}
       requested_at: {required: true, type: string}
       intent: {required: true, type: string}
@@ -19,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   authorize:
-    if: github.ref == 'refs/heads/main' && github.repository == 'sayaya1090/nerv'
+    if: vars.NERV_BACK_MERGE_POLICY != '' && github.repository == fromJSON(vars.NERV_BACK_MERGE_POLICY).repo && github.ref == format('refs/heads/{0}', fromJSON(vars.NERV_BACK_MERGE_POLICY).base)
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -35,6 +36,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - id: check
         env:
+          TRUSTED_POLICY: ${{ vars.NERV_BACK_MERGE_POLICY }}
           TRUSTED_LOGINS: ${{ vars.NERV_DISPATCH_ACTOR }}
           REQUEST: ${{ toJSON(inputs) }}
         run: node scripts/back-merge.cjs --authorize
@@ -55,7 +57,7 @@ jobs:
         run: exit 1
   sync:
     needs: authorize
-    if: needs.authorize.outputs.policy == 'allowed' && github.run_attempt == '1' && github.actor == github.triggering_actor && github.ref == 'refs/heads/main' && github.repository == 'sayaya1090/nerv'
+    if: needs.authorize.outputs.policy == 'allowed' && github.run_attempt == '1' && github.actor == github.triggering_actor && vars.NERV_BACK_MERGE_POLICY != '' && github.repository == fromJSON(vars.NERV_BACK_MERGE_POLICY).repo && github.ref == format('refs/heads/{0}', fromJSON(vars.NERV_BACK_MERGE_POLICY).base)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: back-merge
@@ -76,6 +78,7 @@ jobs:
         run: node --test scripts/back-merge.test.cjs
       - id: sync
         env:
+          TRUSTED_POLICY: ${{ vars.NERV_BACK_MERGE_POLICY }}
           TRUSTED_LOGINS: ${{ vars.NERV_DISPATCH_ACTOR }}
           BACK_MERGE_TOKEN: ${{ secrets.BACK_MERGE_TOKEN }}
           REQUEST: ${{ toJSON(inputs) }}
