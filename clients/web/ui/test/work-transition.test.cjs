@@ -751,3 +751,91 @@ test("CASE-NERV-1038: /work visual signature ignores volatile stream output and 
   assert.equal(sig1, sig2, "stream.output-only payload changes must not invalidate /work visual signature");
   assert.notEqual(sig2, sig3, "visible status change must invalidate /work visual signature");
 });
+
+test("CASE-NERV-1069: /work vs /work/runs role cues, compact top viz with display_name chips, row run shortcut, and 1-line failed run error preview", () => {
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.ko.json"), "utf8"));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.en.json"), "utf8"));
+  for (const key of ["work.allRoleHint", "work.runsRoleHint", "work.runErrorLabel", "work.runsShort"]) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
+
+  const makeEl = tag => ({
+    tagName: String(tag).toUpperCase(),
+    className: "",
+    textContent: "",
+    title: "",
+    children: [],
+    attrs: {},
+    dataset: {},
+    style: {},
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k]; },
+    append(...nodes) { this.children.push(...nodes); },
+    insertBefore(node, ref) {
+      const existing = this.children.indexOf(node);
+      if (existing >= 0) this.children.splice(existing, 1);
+      const i = this.children.indexOf(ref);
+      if (i >= 0) this.children.splice(i, 0, node);
+      else this.children.push(node);
+    },
+    add(opt) { this.children.push(opt); }
+  });
+  const findAll = (node, pred, out = []) => {
+    if (!node || typeof node !== "object") return out;
+    if (pred(node)) out.push(node);
+    for (const c of node.children || []) findAll(c, pred, out);
+    return out;
+  };
+  const src = fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/webapp/js/16-work.js"), "utf8");
+  const sandbox = {
+    request: async () => ({}),
+    URL, URLSearchParams,
+    location: {origin: "https://console.example", search: ""},
+    document: {createElement: makeEl, createElementNS: (_, tag) => makeEl(tag)},
+    Option: function(text, value) { return {tagName: "OPTION", text, value}; },
+    t: (k, fb) => ko[k] || fb,
+    routineStatusMeta: s => ({label: s}),
+    formatRoutineDuration: ms => ms + "ms",
+    appPath: () => "/work",
+    buildAppURL: p => p,
+    go: () => {},
+    zone: "secure", manager: true, lang: "ko"
+  };
+  vm.runInNewContext(src, sandbox);
+
+  // 1. All work tab: role cue, compact top viz without duplicate ratio bar, display_name on owner chips, and per-row runs shortcut
+  const allRows = [
+    {type: "case", id: "CASE-10", title: "Fix login", seat: "seat_alpha", status: "cell_running", data: {created_at: "2026-12-28T01:00:00Z"}},
+    {type: "routine", id: "RT-10", title: "Daily sweep", seat: "seat_beta", status: "active", data: {created_at: "2026-12-28T00:30:00Z"}}
+  ];
+  const displayNames = {seat_alpha: "알파 엔지니어", seat_beta: "베타 옵스"};
+  const allRoot = makeEl("div");
+  sandbox.renderWork(allRoot, {owner: "", tab: "", id: "", seatName: id => displayNames[id] || id}, new URLSearchParams(""), allRows, allRows, {}, true, true, [], new Map());
+  const allCue = findAll(allRoot, n => (n.className || "").includes("work-role-cue"));
+  assert.equal(allCue.length, 1);
+  assert.equal(allCue[0].textContent, ko["work.allRoleHint"]);
+  assert.equal(findAll(allRoot, n => (n.className || "").includes("work-viz-compact")).length, 1);
+  assert.equal(findAll(allRoot, n => (n.className || "").includes("work-ratio-bar")).length, 0, "compact all-work viz should omit redundant ratio bar");
+  const ownerChipNames = findAll(allRoot, n => n.className === "work-owner-chip-name").map(n => n.textContent);
+  assert.deepEqual(ownerChipNames, ["알파 엔지니어", "베타 옵스"]);
+  assert.equal(findAll(allRoot, n => (n.className || "").includes("work-row-runs-link")).length, 2);
+
+  // 2. Runs tab: audit-log role cue, tone-accented run cards, and 1-line error preview on failed runs only
+  const runRows = [
+    {type: "run", id: "RUN-OK", title: "Build check", seat: "seat_alpha", status: "succeeded", data: {case_id: "CASE-10", duration_ms: 1200, summary: "All passed"}},
+    {type: "run", id: "RUN-FAIL", title: "Deploy check", seat: "seat_beta", status: "failed", data: {case_id: "CASE-10", duration_ms: 3400, error: "exit status 1:\nconnection refused"}}
+  ];
+  const runsRoot = makeEl("div");
+  sandbox.renderWork(runsRoot, {owner: "", tab: "runs", id: "", seatName: id => displayNames[id] || id}, new URLSearchParams(""), runRows, runRows, {}, true, true, [], new Map());
+  const runsCue = findAll(runsRoot, n => (n.className || "").includes("work-role-cue"));
+  assert.equal(runsCue.length, 1);
+  assert.equal(runsCue[0].textContent, ko["work.runsRoleHint"]);
+  const runCards = findAll(runsRoot, n => (n.className || "").includes("work-run-card"));
+  assert.equal(runCards.length, 2);
+  const errPreviews = findAll(runsRoot, n => (n.className || "").includes("work-run-error-preview"));
+  assert.equal(errPreviews.length, 1, "only failed/errored run card should render error preview");
+  assert.equal(errPreviews[0].title, "exit status 1: connection refused");
+  const errText = findAll(errPreviews[0], n => n.className === "work-run-error-text")[0];
+  assert.equal(errText.textContent, "exit status 1: connection refused");
+});

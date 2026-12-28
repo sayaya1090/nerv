@@ -183,6 +183,17 @@
     return {dots, ok, fail, total, rate: total ? Math.round((ok / total) * 100) : null};
   }
 
+  function workRunErrorPreview(run, status) {
+    const r = run || {};
+    const tone = workStatusTone(status || r.status);
+    const candidates = [r.error, r.runtime_error, r.last_error, tone === "error" ? r.headline : "", tone === "error" ? r.summary : ""];
+    for (const raw of candidates) {
+      const cleaned = String(raw || "").replace(/\s+/g, " ").trim();
+      if (cleaned) return cleaned;
+    }
+    return "";
+  }
+
   function workRunSummary(rows) {
     let ok = 0, fail = 0, interrupted = 0, running = 0, maxDurationMs = 0;
     for (const row of rows || []) {
@@ -747,6 +758,7 @@
       return a;
     }
     const wrap = add(root, "section", "", "work-view");
+    wrap.dataset.workSurface = tab || "all";
     const headerShell = add(wrap, "div", "", "work-header-shell");
     const tabsShell = add(headerShell, "div", "", "work-tabs-shell");
     const tabs = add(tabsShell, "nav", "", "work-tabs");
@@ -975,13 +987,18 @@
     }
     if (!id) {
       const summaryBar = add(wrap, "div", "", "work-summary-bar");
-      const summary = add(summaryBar, "p", "", "work-result-summary");
+      const summaryMeta = add(summaryBar, "div", "", "work-summary-meta");
+      const summary = add(summaryMeta, "p", "", "work-result-summary");
       summary.setAttribute("role", "status");
       summary.setAttribute("aria-live", "polite");
       summary.setAttribute("tabindex", "-1");
       summary.textContent = activeFilters.length
         ? text("filteredCount") + " " + visible.length
         : text("resultCount").replace("{count}", String(visible.length));
+      if (!owner && (!tab || tab === "runs")) {
+        const roleCue = add(summaryMeta, "span", text(tab === "runs" ? "runsRoleHint" : "allRoleHint"), "work-role-cue");
+        roleCue.dataset.roleSurface = tab === "runs" ? "runs" : "all";
+      }
       if (dateSortable) {
         const sortBtn = add(summaryBar, "button", text("createdAt") + ": " + text(sortDir === "asc" ? "sortOldest" : "sortNewest"), "work-sort-btn");
         sortBtn.type = "button";
@@ -1000,21 +1017,20 @@
         const workloadSource = params.get("seat_id") ? scoped : filtered;
         const workloads = owner ? [] : workOwnerWorkloads(workloadSource);
         if (buckets.length || workloads.length) {
-          const viz = add(wrap, "div", "", "work-viz-grid");
+          const viz = add(wrap, "div", "", "work-viz-grid work-viz-compact");
           if (buckets.length) {
             const card = add(viz, "section", "", "work-viz-card work-status-viz");
             card.setAttribute("aria-label", text("statusDistribution"));
             const head = add(card, "div", "", "work-viz-head");
             add(head, "span", text("statusDistribution"), "work-viz-title");
-            const bar = add(card, "div", "", "work-ratio-bar");
-            bar.setAttribute("role", "group");
-            bar.setAttribute("aria-label", text("statusDistribution"));
             const bucketLabelMap = {
               active: "bucketActive", warning: "bucketWarning", error: "bucketError",
               success: "bucketSuccess", neutral: "bucketNeutral"
             };
             const curStatus = params.get("status") || "";
             const legend = add(card, "div", "", "work-viz-legend");
+            legend.setAttribute("role", "group");
+            legend.setAttribute("aria-label", text("statusDistribution"));
             for (const b of buckets) {
               const bLabel = text(bucketLabelMap[b.tone] || "bucketNeutral");
               const next = new URLSearchParams(params);
@@ -1024,12 +1040,6 @@
               if (isSelected) next.delete("status");
               else if (b.primaryStatus) next.set("status", b.primaryStatus);
               const target = appPath() + (next.toString() ? "?" + next : "");
-              const seg = link(bar, "", target, "work-ratio-seg");
-              seg.dataset.tone = b.tone;
-              if (isSelected) seg.dataset.active = "true";
-              if (seg.style) seg.style.flexGrow = String(b.count);
-              seg.setAttribute("aria-label", bLabel + " " + b.count);
-              seg.title = bLabel + ": " + b.count;
               const leg = link(legend, bLabel + " " + b.count, target, "work-legend-link");
               leg.dataset.tone = b.tone;
               if (isSelected) leg.setAttribute("aria-current", "true");
@@ -1193,12 +1203,16 @@
           missingEl.title = text("dateMissing");
         }
         for (const cell of card.children) cell.setAttribute("role", "cell");
-        const links = add(titleCell, "div", "", "work-links");
+        const links = add(titleCell, "div", "", "work-links work-row-quick-links");
         if (r.source_routine_id) link(links, r.source_routine_id, "/work/routines/" + enc(r.source_routine_id));
+        const runsQuery = type === "routine" ? "?routine_id=" + enc(key) : "?case_id=" + enc(key);
+        const runsQuick = link(links, text("runsShort") + " →", "/work/runs" + runsQuery, "work-row-runs-link");
+        runsQuick.setAttribute("aria-label", (title || key) + " · " + text(type === "routine" ? "routineRuns" : "caseRuns"));
         continue;
       }
-      const card = add(list, "article", "", "work-card");
+      const card = add(list, "article", "", type === "run" ? "work-card work-run-card" : "work-card");
       card.dataset.workCardKey = type + ":" + key;
+      if (type === "run") card.dataset.tone = workStatusTone(status);
       const info = add(card, "div", "", "work-meta");
       add(info, "strong", text(type + "s"));
       const badge = add(info, "span", workStatusLabel(status), "work-status-badge");
@@ -1287,6 +1301,16 @@
         fill.dataset.tone = workStatusTone(status);
         if (fill.style) fill.style.width = pct + "%";
         add(durRow, "span", duration, "work-duration-value");
+      }
+      if (!id && type === "run") {
+        const errPreview = workRunErrorPreview(r, status);
+        if (errPreview) {
+          const errRow = add(card, "p", "", "work-run-error-preview");
+          errRow.setAttribute("role", "note");
+          errRow.title = errPreview;
+          add(errRow, "span", text("runErrorLabel"), "work-run-error-badge");
+          add(errRow, "span", errPreview, "work-run-error-text");
+        }
       }
       if (id) {
         for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {
