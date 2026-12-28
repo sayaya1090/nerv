@@ -504,7 +504,7 @@ func (s *Service) validateTargetReleaseForCase(ctx context.Context, releaseID, w
 	if wsID != "" && relWS != "" && relWS != wsID {
 		return fmt.Errorf("target release %q belongs to workspace %q, not %q", releaseID, relWS, wsID)
 	}
-	return nil
+	return s.requireUnusedVersion(ctx, rel)
 }
 
 func (s *Service) ensureCaseIncludedInRelease(ctx context.Context, releaseID, caseID string) error {
@@ -594,7 +594,9 @@ func (s *Service) UpdateCaseReleaseOptions(ctx context.Context, caseID, targetRe
 		return nil, err
 	}
 	if updatedCase != nil && updatedCase.TargetReleaseID != "" {
-		_ = s.ensureCaseIncludedInRelease(ctx, updatedCase.TargetReleaseID, updatedCase.ID)
+		if err := s.ensureCaseIncludedInRelease(ctx, updatedCase.TargetReleaseID, updatedCase.ID); err != nil {
+			return updatedCase, err
+		}
 	}
 	return updatedCase, nil
 }

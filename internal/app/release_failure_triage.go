@@ -343,10 +343,11 @@ func (s *Service) requestFailureTriage(ctx context.Context, releaseID string, ci
 		}
 		if hint == tagConflictHint {
 			dec.Recommendation = "dismiss"
-			dec.Options[0].Label = "수정 케이스 자동 생성 및 에이전트 실행"
-			dec.Options[2].Label = "(권장) 태그 충돌 직접 확인"
+			dec.ApproveOptions = nil
+			dec.Options[2].Label = "태그 충돌 직접 확인"
 			dec.Options[2].ExpectedOutcome = "태그와 실패 상태를 유지하고 대응 카드만 종료합니다."
 			dec.Options[2].Risk = "동일 버전의 태그 충돌이 해소되기 전까지 승격이 차단됩니다."
+			dec.Options = dec.Options[2:]
 		}
 		raw, mErr := json.Marshal(dec)
 		if mErr != nil {
@@ -482,6 +483,12 @@ func (s *Service) ExecuteReleaseFailureTriageAction(ctx context.Context, card ca
 		artifactURI := strings.TrimSpace(ms.ArtifactURI)
 		if artifactURI == "" {
 			artifactURI = extractEvidenceField(card.TriedAndEvidence, "artifact_uri:")
+		}
+		if hint, _ := ClassifyReleaseFailureHint(summary, failureLog); hint == tagConflictHint {
+			return res, ErrPublishedRelease
+		}
+		if err := s.requireUnusedVersion(ctx, rel); err != nil {
+			return res, err
 		}
 		failSig := NormalizeReleaseFailureSignature(summary)
 

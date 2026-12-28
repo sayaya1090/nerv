@@ -469,10 +469,15 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 			}
 		}
 
+		if !observing && targetMode != delivery.DeployModeSync && effectiveEnv == delivery.EnvProduction {
+			if err := s.checkProductionTag(ctx, &rel); err != nil {
+				return rel, fmt.Errorf("%w: %w", delivery.ErrReleaseNotReady, err)
+			}
+		}
 		var completedRollout *delivery.Rollout
 		if observing || targetMode == delivery.DeployModeSync {
 			if !observing {
-				return s.beginRollout(ctx, snap, rel, targetStage, rel.Deployment.CandidateSHA, delivery.ReleaseDeploying, actor)
+				return s.beginRollout(ctx, snap, rel, targetStage, rel.Deployment.CandidateSHA, delivery.ReleaseDeploying, actor, effectiveEnv == delivery.EnvProduction)
 			}
 			complete, checkErr := s.rolloutComplete(ctx, snap, &rel)
 			if !complete || checkErr != nil {
@@ -924,7 +929,7 @@ func (s *Service) rollbackRelease(ctx context.Context, releaseID, reason string,
 		if n := len(rel.StageRollouts); n > 0 {
 			target := rel.StageRollouts[n-1]
 			rel.Deployment.RollbackReason = cleanReason
-			return s.beginRollout(ctx, snap, rel, target.StageID, target.RollbackSHA, delivery.ReleaseRollingBack, actor)
+			return s.beginRollout(ctx, snap, rel, target.StageID, target.RollbackSHA, delivery.ReleaseRollingBack, actor, false)
 		}
 		if rel.State != delivery.ReleaseRollingBack {
 			if len(rel.TargetIDs) > 1 {
@@ -941,7 +946,7 @@ func (s *Service) rollbackRelease(ctx context.Context, releaseID, reason string,
 					return rel, err
 				}
 				rel.Deployment.RollbackReason = cleanReason
-				return s.beginRollout(ctx, snap, rel, "", revision, delivery.ReleaseRollingBack, actor)
+				return s.beginRollout(ctx, snap, rel, "", revision, delivery.ReleaseRollingBack, actor, false)
 			}
 		}
 		rel.Deployment.Rollout = nil

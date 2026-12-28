@@ -60,6 +60,12 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 		}
 		effectiveIssues := s.EffectiveIssuesForReadiness(ctx, rel, issues)
 		readiness := rel.CheckReadiness(effectiveIssues, resolved)
+		if z == zone.Secure {
+			if err := s.InspectProductionTag(ctx, rel); err != nil {
+				readiness.Ready = false
+				readiness.Blockers = append(readiness.Blockers, err.Error())
+			}
+		}
 		prRep := s.InspectReleasePRs(ctx, rel)
 		if rel.State.CanDeploy() && prRep != nil {
 			delivery.ApplyPRReadinessBlockers(&readiness, prRep)

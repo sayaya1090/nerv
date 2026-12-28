@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -429,6 +430,15 @@ func TestPublishedTagConflictTriage(t *testing.T) {
 		t.Fatal(cards, err)
 	}
 	for _, card := range cards {
+		if len(card.Options) != 1 || card.Options[0].OptionID != "dismiss" {
+			t.Fatal(card.Options)
+		}
+		if _, err := svc.ExecuteReleaseFailureTriageAction(ctx, card, "create_fix_case"); !errors.Is(err, app.ErrPublishedRelease) {
+			t.Fatalf("stale fix action: %v", err)
+		}
+		if err := svc.RequestMilestoneWaive(ctx, "", "dec_tag", rel.ReleaseID, "publish", "retry"); !errors.Is(err, app.ErrPublishedRelease) {
+			t.Fatalf("waive conflict: %v", err)
+		}
 		if card.Recommendation != "dismiss" || !strings.Contains(card.BlockingImpact, "태그") || strings.Contains(card.Options[0].Label, "권장") {
 			t.Fatal(card)
 		}

@@ -23,6 +23,7 @@ const (
 )
 
 type releaseExternalSnapshot struct {
+	TagBlocker     string
 	Fingerprint    string
 	FetchedAt      time.Time
 	IncludedCases  []string
@@ -89,6 +90,8 @@ func releaseExternalFingerprint(rel delivery.Release, archived bool) string {
 	if archived {
 		b.WriteString("arch")
 	}
+	b.WriteByte('|')
+	b.WriteString(rel.Version)
 	b.WriteByte('|')
 	b.WriteString(rel.EffectiveReleaseBranch())
 	b.WriteByte('|')
@@ -158,6 +161,15 @@ func (s *Server) fetchReleaseExternalSnapshot(ctx context.Context, z zone.Zone, 
 	}
 
 	var wg sync.WaitGroup
+	if wantCI && z == zone.Secure {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := s.svc.InspectProductionTag(ctx, rel); err != nil {
+				snap.TagBlocker = err.Error()
+			}
+		}()
+	}
 	if wantCI {
 		wg.Add(1)
 		go func() {
