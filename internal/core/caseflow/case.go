@@ -307,17 +307,31 @@ type HandoffResult struct {
 	Commit string `json:"commit,omitempty"`
 }
 
+type RecoverySource struct {
+	CaseID string `json:"case_id"`
+	Base   string `json:"base_sha"`
+	Head   string `json:"head_sha"`
+}
+type CheckpointRecovery struct {
+	RepoID    string           `json:"repo_id"`
+	ReleaseID string           `json:"release_id"`
+	Owner     string           `json:"recovery_case_id"`
+	Candidate string           `json:"candidate_sha"`
+	Sources   []RecoverySource `json:"sources"`
+}
+
 // CasePullRequest records a Pull Request / Merge Request opened or linked for a Case.
 type CasePullRequest struct {
-	Connector  string `json:"connector,omitempty"`
-	Repo       string `json:"repo,omitempty"`
-	Number     int    `json:"number"`
-	URL        string `json:"url,omitempty"`
-	HeadBranch string `json:"head_branch,omitempty"`
-	BaseBranch string `json:"base_branch,omitempty"`
-	HeadSHA    string `json:"head_sha,omitempty"`
-	MergeSHA   string `json:"merge_sha,omitempty"`
-	Title      string `json:"title,omitempty"`
+	Recovery   *CheckpointRecovery `json:"checkpoint_recovery,omitempty"`
+	Connector  string              `json:"connector,omitempty"`
+	Repo       string              `json:"repo,omitempty"`
+	Number     int                 `json:"number"`
+	URL        string              `json:"url,omitempty"`
+	HeadBranch string              `json:"head_branch,omitempty"`
+	BaseBranch string              `json:"base_branch,omitempty"`
+	HeadSHA    string              `json:"head_sha,omitempty"`
+	MergeSHA   string              `json:"merge_sha,omitempty"`
+	Title      string              `json:"title,omitempty"`
 }
 
 // VerificationTarget binds a read-only release verification Case to a specific release milestone.
