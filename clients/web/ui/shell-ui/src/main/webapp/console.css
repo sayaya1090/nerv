@@ -6351,56 +6351,7 @@ md-chip-set:not(:last-child),
   background: color-mix(in srgb, var(--nerv-tone-warn) 14%, transparent);
 }
 
-/* Unified Team · Companion Hub live strip & 5-tab detail view */
-.team-hub-live-strip {
-  font-variant-numeric: tabular-nums;
-}
-.team-hub-live-strip > summary {
-  min-height: 48px;
-  color: var(--md-sys-color-primary);
-  font-size: var(--md-sys-typescale-title-small-size);
-}
-.team-hub-run-count {
-  color: var(--md-sys-color-on-surface-variant);
-  font-size: var(--md-sys-typescale-label-large-size);
-}
-.team-hub-pill-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
-  gap: 8px;
-  padding: 4px 8px 8px;
-}
-.team-hub-seat-pill {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px 8px;
-  padding: 10px 12px;
-  min-height: 48px;
-  text-align: start;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  border-radius: var(--md-sys-shape-corner-small);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface-container);
-  color: var(--md-sys-color-on-surface);
-  font-family: inherit;
-  font-size: var(--md-sys-typescale-label-large-size);
-  cursor: pointer;
-}
-.team-hub-seat-pill:hover,
-.team-hub-seat-pill:focus-visible {
-  background: color-mix(in srgb, var(--md-sys-color-primary) 10%, var(--md-sys-color-surface));
-}
-.team-hub-seat-pill:focus-visible {
-  outline: 2px solid var(--md-sys-color-primary);
-  outline-offset: 2px;
-}
-.team-hub-seat-meta {
-  grid-column: 1 / -1;
-  font-size: var(--md-sys-typescale-label-medium-size);
-  color: var(--md-sys-color-on-surface-variant);
-}
+/* Unified Team · Companion Hub 5-tab detail view */
 #nerv-view:has(#seat-hub-tabs) {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -7387,8 +7338,8 @@ md-filter-chip.release-scope-chip {
 }
 
 @layer responsive {
-  /* Keep the three disclosures aligned and make the full row tappable. */
-  #nerv-view > :is(.team-hub-live-strip, .new-seat-panel:not([open]), .judge-agent-panel:not([open])) {
+  /* Keep the disclosures aligned and make the full row tappable. */
+  #nerv-view > :is(.new-seat-panel:not([open]), .judge-agent-panel:not([open])) {
     padding: 4px;
   }
   #nerv-view > :is(.new-seat-panel, .judge-agent-panel) > summary {
@@ -7668,9 +7619,6 @@ md-filled-select::part(menu) {
   flex-wrap: wrap;
   gap: 10px;
   margin-top: var(--nerv-footer-gap, 14px);
-}
-.seat-console-panel[open] {
-  padding-bottom: 26px;
 }
 .session-suggest {
   position: relative;
@@ -8065,9 +8013,6 @@ md-icon-button.chat-retry-btn {
 }
 @layer responsive {
 @media (max-width: 760px) {
-  .seat-console-panel[open] {
-    padding-bottom: 22px;
-  }
   .chat-bubble-user,
   .chat-bubble-agent {
     max-width: 96%;
@@ -11711,14 +11656,6 @@ md-switch.scanline-switch {
 }
 .work-routine-editor-host {
   margin: 0.5rem 0 0.75rem;
-}
-.scheduler-routines-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  margin-bottom: 0.75rem;
 }
 .routine-editor-form {
   display: flex;
@@ -19412,7 +19349,7 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   }
 
   #mobile-context-chip, .crumb-back, .carousel-pill, .carousel-mode-btn,
-  .case-budget-preset-btn, .team-hub-seat-pill,
+  .case-budget-preset-btn,
   .ms-detail-open-btn, .ms-meta-btn, .reissue-token, .case-tab-btn {
     min-height: var(--nerv-touch-size);
     min-width: var(--nerv-touch-size);

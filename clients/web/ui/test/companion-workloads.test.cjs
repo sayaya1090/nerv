@@ -239,18 +239,15 @@ test('CASE-NERV-1062: mountWorkloadShell clears caches, initial row creation for
   }
 });
 
-test('CASE-NERV-1075: MD3 unification for session tabs, workload order controls, mobile 40px touch targets, and companion button emphasis', () => {
-  const detailJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatDetailPanel.java'), 'utf8');
+test('CASE-NERV-1075: MD3 unification for workload order controls, mobile 40px touch targets, and companion button emphasis', () => {
   const seatsJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java'), 'utf8');
   const editorJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatEditorForm.java'), 'utf8');
   const workloadJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'), 'utf8');
   const dashJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
 
-  // 1. Session tabs migrated to MD3 md-tabs / md-secondary-tab + md-text-button
-  assert.match(detailJava, /add\(tabBar,\s*"md-tabs"/);
-  assert.match(detailJava, /add\(mdTabs,\s*"md-secondary-tab"/);
-  assert.match(detailJava, /add\(tabBar,\s*"md-text-button",\s*Labels\.t\("session\.newTab"/);
+  // 1. Dead SeatDetailPanel.java removed in CASE-NERV-1098
+  assert.equal(fs.existsSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatDetailPanel.java')), false);
 
   // 2. Workload order header actions & row reorder buttons migrated to MD3 in both /agents and /dashboard
   assert.match(workloadJava, /add\(orderToolbar,\s*"md-outlined-button"/);
