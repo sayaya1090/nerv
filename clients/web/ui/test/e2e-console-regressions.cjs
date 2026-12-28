@@ -1375,6 +1375,7 @@ async function testDockStreamActivityReconnectAndShortcuts(browser, width) {
   });
 
   const controls = [];
+  let interrupted = false;
   page.on('dialog', dialog => dialog.accept());
   const baseRun = {case_id: 'CASE-999', run_id: 'run-e2e-1', session_id: 'sess-e2e', seat_id: 'operator'};
   await page.route(origin + '/**', async route => {
@@ -1384,7 +1385,8 @@ async function testDockStreamActivityReconnectAndShortcuts(browser, width) {
     if (url.pathname.endsWith('/compact') || url.pathname.endsWith('/council-mode') || url.pathname.startsWith('/api/runs/')) {
       assert.equal(req.method(), 'POST');
       controls.push({path:url.pathname, body:req.postDataJSON()});
-      return route.fulfill({json: {ok:true, council_enabled:true, interrupted:true, interrupted_count:1}});
+      if (url.pathname.endsWith('/interrupt')) interrupted = true;
+      return route.fulfill({json: {ok:true, council_enabled:true, interrupted, interrupted_count:interrupted ? 1 : 0}});
     }
     if (url.pathname === '/auth/options') return route.fulfill({json: {}});
     if (url.pathname === '/api/stream/ticket') return route.fulfill({json: {ticket: 'e2e-ticket'}});
@@ -1409,10 +1411,10 @@ async function testDockStreamActivityReconnectAndShortcuts(browser, width) {
           seats: {operator: {seat_id: 'operator', display_name: 'Operator', model: 'Gemini Neon'}},
           private_session: 'priv-nerv',
           preferred_sessions: {operator: 'ws-nerv'},
-          active_runs: [{...baseRun, latest_output: '[thinking] 계획 점검 중\n[tool] read_file | {"path":"README.md"}'}],
+          active_runs: interrupted ? [] : [{...baseRun, latest_output: '[thinking] 계획 점검 중\n[tool] read_file | {"path":"README.md"}'}],
           inquiries: {
             operator: [
-              {...baseRun, inquiry_id: 'case_run-e2e-1', status: 'running', question: 'E2E 점검', answer: ''},
+              {...baseRun, inquiry_id: 'case_run-e2e-1', status: interrupted ? 'cancelled' : 'running', question: 'E2E 점검', answer: ''},
             ],
           },
         },
@@ -1515,6 +1517,13 @@ async function testDockStreamActivityReconnectAndShortcuts(browser, width) {
     await page.locator('md-toast[open]').first().waitFor({state:'hidden',timeout:15000});
     assert.equal(controls[offset+2].path, '/api/runs/run-e2e-1/steer');
     assert.equal(controls[offset+2].body.directive, 'Check run scope');
+    // Output belongs to a live run. A confirmed stop makes it ineligible for tails.
+    assert.ok(activeWs, 'expected an active stream before interrupt');
+    activeWs.send(JSON.stringify({
+      type: 'stream.output', zone: 'secure',
+      tails: [{...baseRun, latest_output: '[thinking] 상태 분석\n[tool] read_file | {"path":"go.mod"}\n최종 응답 텍스트가 정상 출력됩니다.'}],
+    }));
+    await page.locator('#dock-messages').getByText('최종 응답 텍스트가 정상 출력됩니다.', {exact: false}).waitFor({timeout: 6000});
     await page.locator('#dock-stop').click();
     await page.locator('#stop-turn-cancel').click();
     assert.equal(controls.length, offset+3);
@@ -1522,29 +1531,12 @@ async function testDockStreamActivityReconnectAndShortcuts(browser, width) {
     await page.locator('#dock-stop').click();
     await page.locator('#stop-turn-confirm').click();
     await page.locator('#stop-turn-dialog').waitFor({state:'hidden'});
-    await page.waitForTimeout(350);
+    await page.locator('#dock-messages .dock-msg.assistant.cancelled').first().waitFor();
     assert.equal(controls[offset+3].path, '/api/runs/run-e2e-1/interrupt');
     await assertNoHorizontalOverflow(page, 'session controls');
   }
   await page.setViewportSize({width:1440, height:900});
-  // Push live tool + thinking + final text stream update
-  await page.waitForFunction(() => true);
-  if (activeWs) {
-    activeWs.send(
-      JSON.stringify({
-        type: 'stream.output',
-        zone: 'secure',
-        tails: [
-          {
-            ...baseRun,
-            latest_output:
-              '[thinking] 상태 분석\n[tool] read_file | {"path":"go.mod"}\n최종 응답 텍스트가 정상 출력됩니다.',
-          },
-        ],
-      }),
-    );
-  }
-  await page.locator('#dock-messages').getByText('최종 응답 텍스트가 정상 출력됩니다.', {exact: false}).waitFor({timeout: 6000});
+  activeWs.send(JSON.stringify({type:'stream.output', zone:'secure', tails:[{...baseRun, latest_output:'Late output after interrupt'}]}));
 
   // #712 regression guard: Ctrl+C / Ctrl+A / Alt+1 inside #dock-input MUST NOT navigate away from /cases
   const dockInput = page.locator('#dock-input');
@@ -1555,6 +1547,7 @@ async function testDockStreamActivityReconnectAndShortcuts(browser, width) {
   await page.keyboard.press('Alt+1');
   await page.waitForTimeout(200);
   assert.ok(page.url().includes('/cases'), `Shortcuts inside #dock-input must not hijack navigation (url=${page.url()})`);
+  assert.equal(await page.locator('#dock-messages').getByText('Late output after interrupt').count(), 0);
 
   // #740 regression guard: closing WebSocket triggers reconnect recovery and reconnects
   const beforeCloseCount = wsCount;

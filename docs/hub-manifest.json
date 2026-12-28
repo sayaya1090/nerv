@@ -66,6 +66,12 @@
       "derived_from": ["docs/web-ui"]
     },
     {
+      "path": "docs/antigravity-memory.md",
+      "artifact_uri": "docs/antigravity-memory",
+      "title": "Antigravity 비대화형 기억 검증",
+      "derived_from": ["docs/agent-guide"]
+    },
+    {
       "path": "docs/CONSOLE_ACCESS.md",
       "artifact_uri": "docs/console-access",
       "title": "NERV 콘솔 인증·권한 및 접근 제어 가이드",
