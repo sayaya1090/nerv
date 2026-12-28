@@ -56,31 +56,33 @@ type ProjectMilestoneSpec struct {
 // Project groups a repository, CI/GitOps/canary/doc connectors, default planner seat,
 // deployment defaults, and release milestone policy into a reusable release automation profile.
 type Project struct {
-	Policy             *ReleasePolicy         `json:"release_policy,omitempty"`
-	DeploymentMode     DeploymentMode         `json:"deployment_mode,omitempty"`
-	WorkspaceID        string                 `json:"workspace_id,omitempty"`
-	ProjectID          string                 `json:"project_id"`
-	Name               string                 `json:"name"`
-	Description        string                 `json:"description,omitempty"`
-	Zone               zone.Zone              `json:"zone"`
-	RepoID             string                 `json:"repo_id"`
-	UpstreamTargets    []string               `json:"upstream_targets,omitempty"`
-	DefaultBranch      string                 `json:"default_branch,omitempty"`
-	VersionScheme      string                 `json:"version_scheme,omitempty"`       // "semver" | "calver"
-	TagPattern         string                 `json:"tag_pattern,omitempty"`          // e.g. "v{version}"
-	CIConnector        string                 `json:"ci_connector,omitempty"`         // [integrations.<name>]
-	GitOpsConnector    string                 `json:"gitops_connector,omitempty"`     // [integrations.<name>]
-	GitOpsApp          string                 `json:"gitops_app,omitempty"`           // default Argo CD app
-	CanaryConnector    string                 `json:"canary_connector,omitempty"`     // [integrations.<name>]
-	CanaryWindow       string                 `json:"canary_window,omitempty"`        // e.g. "15m"
-	DocTarget          string                 `json:"doc_target,omitempty"`           // "confluence:<name>" or "vault:<name>"
-	DefaultPlannerSeat string                 `json:"default_planner_seat,omitempty"` // default seat for release drafting
-	DefaultEnvironment DeployEnvironment      `json:"default_environment,omitempty"`  // "production" | "staging" | "post_release"
-	DefaultStrategy    DeployStrategy         `json:"default_strategy,omitempty"`     // "canary" | "blue_green" | "rolling"
-	RollbackRefPolicy  string                 `json:"rollback_ref_policy,omitempty"`  // "last_deployed_tag" | "manual"
-	MilestoneSource    MilestoneSource        `json:"milestone_source,omitempty"`     // default "manual"
-	RepoMilestoneFile  string                 `json:"repo_milestone_file,omitempty"`  // default ".nerv/release-milestones.toml"
-	Milestones         []ProjectMilestoneSpec `json:"milestones,omitempty"`
+	Policy *ReleasePolicy `json:"release_policy,omitempty"`
+	BackMergeSettings
+	VerificationInstructions string                 `json:"verification_instructions,omitempty"`
+	DeploymentMode           DeploymentMode         `json:"deployment_mode,omitempty"`
+	WorkspaceID              string                 `json:"workspace_id,omitempty"`
+	ProjectID                string                 `json:"project_id"`
+	Name                     string                 `json:"name"`
+	Description              string                 `json:"description,omitempty"`
+	Zone                     zone.Zone              `json:"zone"`
+	RepoID                   string                 `json:"repo_id"`
+	UpstreamTargets          []string               `json:"upstream_targets,omitempty"`
+	DefaultBranch            string                 `json:"default_branch,omitempty"`
+	VersionScheme            string                 `json:"version_scheme,omitempty"`       // "semver" | "calver"
+	TagPattern               string                 `json:"tag_pattern,omitempty"`          // e.g. "v{version}"
+	CIConnector              string                 `json:"ci_connector,omitempty"`         // [integrations.<name>]
+	GitOpsConnector          string                 `json:"gitops_connector,omitempty"`     // [integrations.<name>]
+	GitOpsApp                string                 `json:"gitops_app,omitempty"`           // default Argo CD app
+	CanaryConnector          string                 `json:"canary_connector,omitempty"`     // [integrations.<name>]
+	CanaryWindow             string                 `json:"canary_window,omitempty"`        // e.g. "15m"
+	DocTarget                string                 `json:"doc_target,omitempty"`           // "confluence:<name>" or "vault:<name>"
+	DefaultPlannerSeat       string                 `json:"default_planner_seat,omitempty"` // default seat for release drafting
+	DefaultEnvironment       DeployEnvironment      `json:"default_environment,omitempty"`  // "production" | "staging" | "post_release"
+	DefaultStrategy          DeployStrategy         `json:"default_strategy,omitempty"`     // "canary" | "blue_green" | "rolling"
+	RollbackRefPolicy        string                 `json:"rollback_ref_policy,omitempty"`  // "last_deployed_tag" | "manual"
+	MilestoneSource          MilestoneSource        `json:"milestone_source,omitempty"`     // default "manual"
+	RepoMilestoneFile        string                 `json:"repo_milestone_file,omitempty"`  // default ".nerv/release-milestones.toml"
+	Milestones               []ProjectMilestoneSpec `json:"milestones,omitempty"`
 }
 
 var commitRevisionPattern = regexp.MustCompile("^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
@@ -235,6 +237,11 @@ func NormalizeProject(p Project) Project {
 func ValidateProject(p Project) error {
 	if err := p.Policy.Validate(); err != nil {
 		return err
+	}
+	if p.BackMergeSettings != (BackMergeSettings{}) {
+		if err := p.BackMergeSettings.Validate(); err != nil {
+			return err
+		}
 	}
 	if !p.DeploymentMode.Valid() {
 		return errors.New("invalid deployment mode")

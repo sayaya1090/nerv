@@ -38,6 +38,9 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	if !ok {
 		return MergeReleasePRsResult{}, fmt.Errorf("release %q not found", releaseID)
 	}
+	if rel.PRForbidden() {
+		return MergeReleasePRsResult{}, fmt.Errorf("프로젝트 정책에서 PR 병합을 금지했습니다")
+	}
 	if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
 		return MergeReleasePRsResult{}, err
 	}
@@ -50,6 +53,9 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		return MergeReleasePRsResult{}, errors.New("이 릴리즈의 포함 케이스에 연결된 PR이 없습니다")
 	}
 
+	if err := s.requireUnusedVersion(ctx, rel); err != nil {
+		return MergeReleasePRsResult{}, err
+	}
 	if req.PRNumber < 0 || (req.Repo != "" && req.PRNumber == 0) {
 		return MergeReleasePRsResult{}, errors.New("invalid PR selector")
 	}
@@ -155,14 +161,10 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	var latestMergeSHA string
 	var firstErr error
 	deployConn := s.connectorsSnapshot()[rel.Deployment.Connector]
-	defaultBranch := s.ResolveDefaultBranchForRepo(rel.TargetRepoID)
-	if p, ok := s.GetProject(rel.ProjectID, rel.Zone); ok && p.DefaultBranch != "" {
-		defaultBranch = p.DefaultBranch
-	}
 	releaseBranch := rel.EffectiveReleaseBranch()
-	branch := releaseBranch
+	branch := firstNonEmptyString(releaseBranch, rel.BaseBranch)
 	if branch == "" {
-		branch = defaultBranch
+		branch = s.repoDefaultBranch(ctx, rel.TargetRepoID, rel.WorkspaceID, rel.Zone)
 	}
 	openTargets := 0
 	for _, pr := range targets {
@@ -267,6 +269,9 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 				if live.HeadSHA == "" || live.HeadSHA != pr.HeadSHA {
 					return port.GitHubPRMergeResult{}, delivery.ErrPRHeadSHAMismatch
 				}
+			}
+			if err := s.recheckUnpublishedPlan(ctx, rel); err != nil {
+				return port.GitHubPRMergeResult{}, err
 			}
 			out, err := ops.MergePullRequest(ctx, pr.Number, port.GitHubPRMergeRequest{MergeMethod: string(method), SHA: pr.HeadSHA})
 			if err == nil && (!out.Merged || out.SHA == "") {
@@ -500,6 +505,10 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID 
 		}
 	}
 	if openCount == 0 {
+		return res
+	}
+	if err := s.requireUnusedVersion(ctx, rel); err != nil {
+		res.Summary = err.Error()
 		return res
 	}
 	totalSteps := openCount + 2

@@ -444,7 +444,7 @@ func TestOfflineCallApprovalAndReadiness(t *testing.T) {
 
 func TestRecoveryOnlyPlanAndReplay(t *testing.T) {
 	ctx := t.Context()
-	project := delivery.Project{WorkspaceID: "nerv", ProjectID: "nerv-prod", RepoID: "nerv", Zone: zone.Secure, DefaultEnvironment: delivery.EnvProduction, Milestones: []delivery.ProjectMilestoneSpec{{
+	project := delivery.Project{BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, WorkspaceID: "nerv", ProjectID: "nerv-prod", RepoID: "nerv", Zone: zone.Secure, DefaultEnvironment: delivery.EnvProduction, Milestones: []delivery.ProjectMilestoneSpec{{
 		MilestoneID: drillID, Mode: delivery.MilestoneModeAgentAuto, OwnerSeat: "qa-soak", TestKind: delivery.RecoveryOnly, Checklist: []string{"교체", "복구"},
 	}}}
 	setup := func(s *Service) {
@@ -579,7 +579,7 @@ func TestPinnedPublicationAcrossRestart(t *testing.T) {
 		r.TargetIDs = []string{"live"}
 		r.TargetRepoID = "shop"
 		r.TestSchedule[0].StageID = "live"
-		stage := delivery.Project{ProjectID: "live", RepoID: "shop", Zone: r.Zone, Policy: &delivery.ReleasePolicy{Repo: "acme/shop", Publication: target}, Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: drillID, Mode: "agent_auto"}}}
+		stage := delivery.Project{BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "live", RepoID: "shop", Zone: r.Zone, Policy: &delivery.ReleasePolicy{Repo: "acme/shop", Publication: target}, Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: drillID, Mode: "agent_auto"}}}
 		s.WithProjects(map[string]delivery.Project{"live": stage})
 		bad := *r
 		bad.Policy = &delivery.ReleasePolicy{}

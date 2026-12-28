@@ -419,6 +419,7 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	if rel.Deployment.RollbackRef == "" {
 		rel.Deployment.RollbackRef = rollback
 	}
+	rel.AutoMergePRs = req.AutoMergePRs == nil || *req.AutoMergePRs
 	artURI, err := s.svc.PlanRelease(r.Context(), rel)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -430,7 +431,12 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
-	autoMergeEnabled := req.AutoMergePRs == nil || *req.AutoMergePRs
+	if plans, e := s.svc.ListReleases(r.Context(), rel.Zone); e == nil {
+		if plan, ok := plans[rel.ReleaseID]; ok {
+			rel = plan
+		}
+	}
+	autoMergeEnabled := rel.AutoMergePRs && !rel.PRForbidden()
 	var autoMergeRes *app.AutoMergeReleasePRsResult
 	if autoMergeEnabled && len(rel.IncludedCases) > 0 {
 		actorID := "operator"

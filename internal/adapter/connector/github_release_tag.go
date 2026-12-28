@@ -152,6 +152,10 @@ func (g *GitHubConnector) observeTagRef(ctx context.Context, tag, candidate stri
 	return o
 }
 
+func (g *GitHubConnector) ReadReleaseTagRef(ctx context.Context, tag, candidate string) port.ReleaseTagObservation {
+	return g.observeTagRef(ctx, tag, candidate)
+}
+
 func (g *GitHubConnector) ReadReleaseTag(ctx context.Context, tag, candidate string) port.ReleaseTagObservation {
 	o := g.observeTagRef(ctx, tag, candidate)
 	if o.Status == "invalid_tag" || o.Status == "permission_denied" || o.Status == "rate_limited" {

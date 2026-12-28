@@ -21,12 +21,12 @@ type stubWebCIConnector struct {
 	checks []delivery.CIWorkflowCheck
 }
 
-func (s *stubWebCIConnector) Name() string               { return s.name }
-func (s *stubWebCIConnector) Provider() string           { return "github" }
-func (s *stubWebCIConnector) Target() string             { return s.repo }
-func (s *stubWebCIConnector) Zone() zone.Zone            { return s.z }
-func (s *stubWebCIConnector) EndpointOrigin() string     { return "http://127.0.0.1" }
-func (s *stubWebCIConnector) AllowsPublicPush() bool     { return true }
+func (s *stubWebCIConnector) Name() string                { return s.name }
+func (s *stubWebCIConnector) Provider() string            { return "github" }
+func (s *stubWebCIConnector) Target() string              { return s.repo }
+func (s *stubWebCIConnector) Zone() zone.Zone             { return s.z }
+func (s *stubWebCIConnector) EndpointOrigin() string      { return "http://127.0.0.1" }
+func (s *stubWebCIConnector) AllowsPublicPush() bool      { return true }
 func (s *stubWebCIConnector) RequiredWorkflows() []string { return nil }
 func (s *stubWebCIConnector) FetchOpenItems(context.Context) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {
 	return nil, nil, nil
@@ -213,7 +213,7 @@ func TestReconcileReleaseCIAndPromote_ObserveRerunUnblocksProdDispatch(t *testin
 	}
 
 	if _, err := svc.UpsertProject(ctx, delivery.Project{
-		ProjectID:          "magi-staging",
+		BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "magi-staging",
 		Name:               "MAGI Staging",
 		Zone:               zone.Secure,
 		RepoID:             "magi",
@@ -226,7 +226,7 @@ func TestReconcileReleaseCIAndPromote_ObserveRerunUnblocksProdDispatch(t *testin
 		t.Fatalf("upsert staging project: %v", err)
 	}
 	if _, err := svc.UpsertProject(ctx, delivery.Project{
-		ProjectID:          "magi-production",
+		BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "magi-production",
 		Name:               "MAGI Production",
 		Zone:               zone.Secure,
 		RepoID:             "magi",
@@ -241,13 +241,13 @@ func TestReconcileReleaseCIAndPromote_ObserveRerunUnblocksProdDispatch(t *testin
 	}
 
 	rel := delivery.Release{
-		ReleaseID: "REL-v0.43.0",
+		ReleaseID:     "REL-v0.43.0",
 		ReleaseBranch: "none",
-		Version:   "v0.43.0",
-		Title:     "MAGI v0.43.0",
-		Zone:      zone.Secure,
-		ProjectID: "magi-production",
-		TargetIDs: []string{"magi-staging", "magi-production"},
+		Version:       "v0.43.0",
+		Title:         "MAGI v0.43.0",
+		Zone:          zone.Secure,
+		ProjectID:     "magi-production",
+		TargetIDs:     []string{"magi-staging", "magi-production"},
 		StageUpstreams: map[string][]string{
 			"magi-production": {"magi-staging"},
 		},
@@ -344,6 +344,7 @@ func TestReconcileReleaseCIAndPromote_AutoQueuesFailureTriageIdempotentlyWithout
 	}
 	svc := app.NewService(st, declass.New())
 
+	svc.WithProjects(map[string]delivery.Project{"nerv-staging": {Zone: zone.Secure, BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}}})
 	sha := "761243a162b39302d6cb4e7d15a2606b36ef472a"
 	rel := delivery.Release{
 		ReleaseID:   "REL-825-FAIL",

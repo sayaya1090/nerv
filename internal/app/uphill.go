@@ -198,7 +198,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 			if err != nil {
 				return InvestigateResult{}, err
 			}
-			if attempt.Retry > 0 {
+			if attempt.Retry > 0 || attempt.Triage {
 				allowed, err := s.verificationResumeSeat(ctx, current, events, *attempt)
 				if err != nil {
 					return InvestigateResult{}, err
@@ -207,9 +207,11 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 					return InvestigateResult{}, ErrInvalidReleaseState
 				}
 			}
-			attempt.RunID = runID
-			if err := s.recordVerificationAttempt(ctx, c, events, *attempt); err != nil {
-				return InvestigateResult{}, err
+			if !attempt.Triage {
+				attempt.RunID = runID
+				if err := s.recordVerificationAttempt(ctx, c, events, *attempt); err != nil {
+					return InvestigateResult{}, err
+				}
 			}
 		}
 		out, err = s.runInvestigationTurn(ctx, req, c, seat, sessID, runID, workCell, seatEP, del, message)
@@ -345,6 +347,27 @@ func (s *Service) runInvestigationTurn(ctx context.Context, req InvestigateReque
 		}
 	}
 	consult := func(callCtx context.Context, message string) (port.RunOutput, error) {
+		// A reservation or a standalone investigation is not an agent verification start.
+		if a, _ := ctx.Value(verificationAttemptKey{}).(*verificationAttempt); a != nil && a.Triage && a.RunID != runID {
+			events, err := s.store.ReadCase(ctx, c.ID, 0)
+			if err != nil {
+				return port.RunOutput{}, err
+			}
+			last, err := latestVerificationAttempt(events)
+			if err != nil {
+				return port.RunOutput{}, err
+			}
+			if last != *a {
+				return port.RunOutput{}, ErrInvalidReleaseState
+			}
+			started := *a
+			started.RunID = runID
+			if err = s.recordVerificationAttempt(ctx, c, events, started); err != nil {
+				return port.RunOutput{}, err
+			}
+			*a = started
+			s.notifyRuntimeChange(c.Zone)
+		}
 		return del.Consult(callCtx, port.ConsultRequest{StartDir: seat.StartDir, OnQuestion: handleQuestion,
 			RunID:     runID,
 			SeatID:    seat.SeatID,

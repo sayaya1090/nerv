@@ -57,7 +57,7 @@ func (s *Service) HandleExternalWebhook(ctx context.Context, name string, header
 	if conn.Provider() == "github" && conn.Zone() == zone.Secure {
 		s.wakeBackMerge(ctx, conn.Name(), webhookHeaderCI(headers, "X-GitHub-Event"), body)
 	}
-	_ = s.ReconcilePendingReleaseClosesForConnector(ctx, conn.Zone(), conn.Name())
+	sum.IssuesUpdated += s.ReconcilePendingReleaseClosesForConnector(ctx, conn.Zone(), conn.Name())
 	return sum, nil
 }
 

@@ -53,7 +53,7 @@ func TestPinnedRolloutRecoveryAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := delivery.Project{ProjectID: "shop-prod", RepoID: "shop", Zone: zone.Secure, GitOpsConnector: "argo", GitOpsApp: "shop", DefaultEnvironment: delivery.EnvStaging, DeploymentMode: "sync"}
+	target := delivery.Project{BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "shop-prod", RepoID: "shop", Zone: zone.Secure, GitOpsConnector: "argo", GitOpsApp: "shop", DefaultEnvironment: delivery.EnvStaging, DeploymentMode: "sync"}
 	start := func() *app.Service {
 		return app.NewService(st, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"argo": c}).WithProjects(map[string]delivery.Project{target.ProjectID: target})
 	}
@@ -246,7 +246,7 @@ func TestStageRolloutTracksActualAppsAcrossRestart(t *testing.T) {
 	ci := &labCI{state: delivery.CIStatusMissing, jobs: map[string]bool{"bench": true}}
 	targets := map[string]delivery.Project{}
 	for _, id := range []string{"manual", "east", "west"} {
-		p := delivery.Project{ProjectID: id, RepoID: "shop", Zone: zone.Secure, DefaultEnvironment: delivery.EnvStaging}
+		p := delivery.Project{BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: id, RepoID: "shop", Zone: zone.Secure, DefaultEnvironment: delivery.EnvStaging}
 		if id != "manual" {
 			p.GitOpsConnector = "argo"
 			p.GitOpsApp = id

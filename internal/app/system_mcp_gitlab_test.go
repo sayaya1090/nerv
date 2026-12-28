@@ -203,7 +203,7 @@ func TestCollectCasePullRequests_SupportsGitLabMRRefsAndURLs(t *testing.T) {
 			"extra-mr":                    "https://gitlab.example.com/team/app/-/merge_requests/99",
 		},
 	}
-	prs := collectCasePullRequests(c)
+	prs := new(Service).collectCasePullRequests(c)
 	if len(prs) != 2 {
 		t.Fatalf("expected 2 GitLab MRs collected, got %+v", prs)
 	}

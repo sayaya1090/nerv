@@ -496,12 +496,22 @@
     progressTimer = undefined;
     const bar = $("page-progress");
     if (bar) bar.hidden = true;
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
   }
   function scheduleProgress() {
     hideProgress();
     progressTimer = setTimeout(() => {
+      const confirmWrap = $("confirm-progress-wrap");
+      const planBanner = $("release-plan-progress-banner");
+      const hasLocalProgress = Boolean(
+        (confirmWrap && !confirmWrap.hidden) ||
+        (planBanner && !planBanner.hidden && planBanner.classList?.contains("is-running"))
+      );
       const bar = $("page-progress");
-      if (bar && zone) bar.hidden = false;
+      if (bar && zone && !hasLocalProgress) {
+        bar.hidden = false;
+        if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+      }
     }, 200);
   }
   function showToast(message, opts = {}) {
@@ -2457,7 +2467,10 @@
     };
     if (!silent) {
       showNotice("");
-      scheduleProgress();
+      const isInitialRouteTransition = (!sameRoute && !sameSeat) || !$("nerv-view")?.firstElementChild;
+      if (isInitialRouteTransition && !opts.refreshing && !opts.livePulse) {
+        scheduleProgress();
+      }
       if (!sameRoute && !sameSeat) {
         const curView = $("nerv-view");
         if (curView) {
@@ -2618,6 +2631,7 @@
       if (version === page && !isAborted()) {
         navInFlight = false;
         hideProgress();
+        if (typeof setCaseTurnActive === "function") setCaseTurnActive(false);
         if (err && err.status === 403) {
           syncDocumentTitle({section: t("shell.page.forbidden", "접근 권한 없음")});
         } else if (!err || err.status !== 401) {
@@ -3811,6 +3825,8 @@
       route: meta.route !== undefined ? String(meta.route || "") : resolveBgOpRoute(kind, targetId),
       status: "running",
       message: String(meta.message || ""),
+      hasAutoMerge: Boolean(meta.hasAutoMerge),
+      onRetry: typeof meta.onRetry === "function" ? meta.onRetry : null,
       determinate: false,
       current: 0,
       total: 0,
@@ -3845,6 +3861,8 @@
     const nextStatus = result && result.status === "error" ? "error" : "done";
     entry.status = nextStatus;
     entry.message = String(result?.message || entry.message || "");
+    if (result?.route !== undefined) entry.route = String(result.route || "");
+    if (typeof result?.onRetry === "function") entry.onRetry = result.onRetry;
     entry.finishedAt = Date.now();
     if (nextStatus === "done") {
       const ttl = Number(result?.ttlMs) > 0 ? Number(result.ttlMs) : BG_OP_DONE_TTL_MS;
@@ -3910,6 +3928,7 @@
       clearBtn.disabled = completedCount === 0;
       clearBtn.hidden = completedCount === 0;
     }
+    renderReleasePlanProgressBanner(entries);
     if (!listEl) return;
     listEl.replaceChildren();
     if (!entries.length) {
@@ -3979,6 +3998,96 @@
     }
   }
 
+  function renderReleasePlanProgressBanner(entries) {
+    const banner = $("release-plan-progress-banner");
+    if (!banner) return;
+    const planOps = (entries || Array.from(backgroundOpsMap.values())).filter(e => e && String(e.opKey || "").startsWith("plan_release:"));
+    if (!planOps.length) {
+      banner.hidden = true;
+      banner.replaceChildren();
+      delete banner.dataset.opKey;
+      if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+      return;
+    }
+    const op = planOps.find(e => e.status === "running")
+      || planOps.slice().sort((a, b) => (b.finishedAt || b.startedAt) - (a.finishedAt || a.startedAt))[0];
+    banner.hidden = false;
+    banner.className = `release-plan-progress-banner is-${op.status}`;
+    banner.dataset.opKey = op.opKey;
+    banner.replaceChildren();
+
+    const head = document.createElement("div");
+    head.className = "release-plan-progress-head";
+    const pill = document.createElement("span");
+    pill.className = `badge ${op.status === "error" ? "warn" : (op.status === "done" ? "done" : "active")}`;
+    pill.textContent = op.status === "error"
+      ? t("shell.bgOps.status.error", "실패")
+      : (op.status === "done" ? t("shell.bgOps.status.done", "완료") : t("shell.bgOps.status.running", "진행 중"));
+    head.append(pill);
+
+    const title = document.createElement("strong");
+    title.className = "release-plan-progress-title";
+    title.textContent = op.label;
+    head.append(title);
+
+    const actions = document.createElement("div");
+    actions.className = "release-plan-progress-actions";
+    if (op.status === "done" && op.route) {
+      const viewBtn = document.createElement("md-text-button");
+      viewBtn.type = "button";
+      viewBtn.id = "release-plan-view-created-btn";
+      viewBtn.textContent = t("shell.progress.plan_view_created", "생성된 계획 보기");
+      viewBtn.onclick = () => {
+        dismissBackgroundOp(op.opKey);
+        go(op.route);
+      };
+      actions.append(viewBtn);
+    }
+    if (op.status === "error") {
+      const editBtn = document.createElement("md-outlined-button");
+      editBtn.type = "button";
+      editBtn.id = "release-plan-edit-draft-btn";
+      editBtn.textContent = t("shell.progress.plan_edit_draft", "입력값 수정");
+      editBtn.onclick = () => go("/releases/new");
+      actions.append(editBtn);
+      if (typeof op.onRetry === "function") {
+        const retryBtn = document.createElement("md-filled-tonal-button");
+        retryBtn.type = "button";
+        retryBtn.id = "release-plan-retry-btn";
+        retryBtn.textContent = t("shell.progress.plan_retry", "다시 시도");
+        retryBtn.onclick = () => op.onRetry();
+        actions.append(retryBtn);
+      }
+    }
+    if (op.status !== "running") {
+      const closeBtn = document.createElement("md-text-button");
+      closeBtn.type = "button";
+      closeBtn.id = "release-plan-dismiss-btn";
+      closeBtn.textContent = t("shell.progress.plan_dismiss", "닫기");
+      closeBtn.onclick = () => dismissBackgroundOp(op.opKey);
+      actions.append(closeBtn);
+    }
+    if (actions.childNodes.length > 0) head.append(actions);
+    banner.append(head);
+
+    if (op.status === "running") {
+      const prog = document.createElement("md-linear-progress");
+      if (op.determinate && op.total > 0) {
+        prog.value = op.current / op.total;
+      } else {
+        prog.setAttribute("indeterminate", "");
+      }
+      banner.append(prog);
+    }
+    if (op.message) {
+      const msgEl = document.createElement("p");
+      msgEl.className = "release-plan-progress-msg";
+      msgEl.textContent = op.message;
+      banner.append(msgEl);
+    }
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+  }
+
   if (typeof window !== "undefined") {
     window.__nervBgOps = {
       ops$: backgroundOps$,
@@ -4042,10 +4151,18 @@
         if (op.status !== "running") continue;
         if (op.kind && op.kind !== msg.kind) continue;
         if (targetId && op.targetId && op.targetId !== targetId) continue;
+        let nextMsg = msg.label || op.message;
+        if (msg.kind === "merge_release_prs" && op.hasAutoMerge && typeof msg.total === "number" && msg.total > 0) {
+          nextMsg = t("shell.progress.plan_phase_merge", "2/2 단계 · PR 자동 병합 중 ({cur}/{total}) · {detail}", {
+            cur: Math.max(0, Math.min(msg.total, Number(msg.current) || 0)),
+            total: msg.total,
+            detail: msg.label || ""
+          });
+        }
         updateBackgroundOp(k, {
           current: msg.current,
           total: msg.total,
-          message: msg.label || op.message
+          message: nextMsg
         });
       }
     }
@@ -4076,16 +4193,16 @@
     if (cancelBtn) cancelBtn.disabled = false;
     const pageProg = $("page-progress");
     if (pageProg && !navInFlight) pageProg.hidden = true;
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
   }
   function startConfirmProgress(action) {
     stopConfirmProgress();
     const wrap = $("confirm-progress-wrap");
     const cancelBtn = $("cancel");
     const applyLabel = $("apply-label") || $("apply");
-    const pageProg = $("page-progress");
     if (cancelBtn) cancelBtn.disabled = true;
-    if (pageProg) pageProg.hidden = false;
     if (wrap) wrap.hidden = false;
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
     const kind = action && action.kind ? action.kind : "";
     const targetId = action && (action.releaseId || action.caseId || action.id) ? String(action.releaseId || action.caseId || action.id) : "";
     activeConfirmProgress = {
@@ -4392,7 +4509,9 @@
               onAction: () => go("/cases/" + encodeURIComponent(createdCaseId))
             });
           } else if (res?.action_error) {
-            showNotice(String(res.action_error), true, true, "error");
+            showNotice(t("shell.done.decision_action_error", "결정은 저장됐지만 후속 작업에 실패했습니다. {error}", {error: String(res.action_error)}), true, true, "error");
+          } else if (res?.rerun_dispatched && res.verification_case_id) {
+            showNotice(t("shell.done.verification_accepted", "결정을 저장하고 검증 요청을 접수했습니다. 실제 시작 여부는 검증 케이스({id})에서 확인하세요.", {id: res.verification_case_id}), false, true, "success");
           } else if (res?.rerun_dispatched) {
             showNotice(t("shell.done.release_failure_rerun", "실패한 마일스톤({id}) 재실행을 시작했습니다.", {id: res.milestone_id || ""}), false, true, "success");
           } else {
@@ -5009,65 +5128,154 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     startConfirmProgress(action);
     return true;
   }
+  const inFlightReleasePlans = new Map();
+  async function verifyReleasePlanPersisted(relId) {
+    const cleanId = String(relId || "").trim();
+    if (!cleanId) return null;
+    try {
+      const data = await request("/api/releases?zone=" + encodeURIComponent(zone));
+      const rows = Array.isArray(data?.releases) ? data.releases : [];
+      return rows.find(r => (r?.release?.release_id || r?.release_id) === cleanId) || null;
+    } catch {
+      return null;
+    }
+  }
   function planRelease(releaseJson) {
+    const allowed = workspaceID
+      ? ["operator", "admin"].includes(workspaceRole)
+      : (manager && zone === "secure");
+    if (!allowed) {
+      fail(new Error("forbidden"));
+      return Promise.resolve(null);
+    }
     const raw = String(releaseJson || "{}");
     let parsed = null;
     try { parsed = JSON.parse(raw); } catch { parsed = null; }
+    const relId = String(parsed?.release_id || "").trim();
+    const dedupKey = relId || [
+      String(parsed?.version || "").trim(),
+      String(parsed?.title || "").trim(),
+      String(parsed?.project_id || "").trim()
+    ].join("|") || "new";
+    if (inFlightReleasePlans.has(dedupKey)) {
+      showToast(t("shell.progress.plan_already_running", "릴리즈 계획 등록이 이미 진행 중입니다 ({id}).", {id: relId || dedupKey}), {level: "info"});
+      return inFlightReleasePlans.get(dedupKey);
+    }
     const hasIncludedCases = Boolean(
       (Array.isArray(parsed?.included_cases) && parsed.included_cases.length > 0) ||
       String(parsed?.cases_csv || "").trim()
     );
     const autoMergeEnabled = parsed?.auto_merge_prs !== false;
-    const showMergeProgress = Boolean(hasIncludedCases && autoMergeEnabled && !pending && !submitting);
-    let openedDialog = false;
-    const relId = String(parsed?.release_id || "").trim();
-    const bgOpKey = showMergeProgress ? `merge_release_prs:${relId || "new"}` : "";
-    if (showMergeProgress) {
-      const label = formatNamedId(parsed?.title || parsed?.version, relId);
-      startBackgroundOp(bgOpKey, {
-        kind: "merge_release_prs",
-        targetId: relId,
-        label: `${t("shell.progress.plan_merge_title", "릴리즈 저장 및 PR 자동 Merge")}${label ? " · " + label : ""}`,
-        route: relId ? ("/releases/" + encodeURIComponent(relId)) : "/releases"
-      });
-      openedDialog = openProgressOnlyConfirm(
-        t("shell.progress.plan_merge_title", "릴리즈 저장 및 PR 자동 Merge"),
-        label,
-        {kind: "merge_release_prs", releaseId: relId}
-      );
-    }
-    const reqPromise = postManagerAction("/api/releases", raw, {
-      workspaceCreate:Boolean(workspaceID),
-      doneNotice: res => {
-        if (bgOpKey) {
-          finishBackgroundOp(bgOpKey, {
-            status: res?.test_dispatch_error ? "error" : "done",
-            message: res?.test_dispatch_error || res?.auto_merge_result?.summary || t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
-          });
-        }
-        if (res?.test_dispatch_error) return res.test_dispatch_error;
-        const base = t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""});
+    const showMergeProgress = Boolean(hasIncludedCases && autoMergeEnabled);
+    const bgOpKey = `plan_release:${dedupKey}`;
+    const named = formatNamedId(parsed?.title || parsed?.version, relId);
+    const opLabel = `${showMergeProgress
+      ? t("shell.progress.plan_merge_title", "릴리즈 저장 및 PR 자동 Merge")
+      : t("shell.progress.plan_title", "릴리즈 계획 등록")}${named ? " · " + named : ""}`;
+    const initialMsg = showMergeProgress
+      ? t("shell.progress.plan_phase_save", "1/2 단계 · 릴리즈 계획 저장 중…")
+      : t("shell.progress.plan_saving", "릴리즈 계획을 저장하고 있습니다…");
+    const current = epoch;
+    clearFormDirty();
+    if (typeof window !== "undefined") window.__nervFailedReleasePlanDraft = null;
+    startBackgroundOp(bgOpKey, {
+      kind: showMergeProgress ? "merge_release_prs" : "plan_release",
+      hasAutoMerge: showMergeProgress,
+      targetId: relId,
+      label: opLabel,
+      message: initialMsg,
+      route: relId ? ("/releases/" + encodeURIComponent(relId)) : "/releases",
+      onRetry: () => planRelease(raw)
+    });
+
+    const run = (async () => {
+      try {
+        const res = await request("/api/releases", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: raw
+        });
+        if (current !== epoch) return res;
+        clearFormDirty();
+        dockFilledPath = "";
+        if (typeof window !== "undefined") window.__nervFailedReleasePlanDraft = null;
+        const createdId = String(res?.release?.release_id || relId || "").trim();
+        const targetRoute = createdId ? ("/releases/" + encodeURIComponent(createdId)) : "/releases";
         const am = res?.auto_merge_result;
-        if (am && am.attempted && am.summary) {
-          return base + " " + am.summary;
-        }
-        return base;
-      },
-      onError: err => {
-        if (bgOpKey) {
-          finishBackgroundOp(bgOpKey, {
-            status: "error",
-            message: String(err?.message || err || "Failed")
+        let doneMsg;
+        if (res?.test_dispatch_error) {
+          doneMsg = res.test_dispatch_error;
+        } else if (am && am.attempted && am.summary) {
+          doneMsg = t("shell.progress.plan_saved_with_merge", "릴리즈 계획 저장 완료 ({id}) · PR 자동 병합: {summary}", {
+            id: createdId,
+            summary: am.summary
           });
+        } else {
+          doneMsg = t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: createdId});
         }
+        finishBackgroundOp(bgOpKey, {
+          status: res?.test_dispatch_error ? "error" : "done",
+          message: doneMsg,
+          route: targetRoute,
+          ttlMs: 8000
+        });
+        const curPath = appPath();
+        if (createdId && (curPath === "/releases" || curPath === "/releases/new")) {
+          await go(targetRoute);
+        } else {
+          await refresh({silent: true});
+        }
+        if (current === epoch) {
+          showToast(doneMsg, {level: res?.test_dispatch_error ? "error" : "success", timeout: 4500});
+        }
+        return res;
+      } catch (err) {
+        if (current !== epoch) return null;
+        const maybeLost = !err?.status || err.status >= 500 || err.name === "TimeoutError" || err.name === "TypeError";
+        if (maybeLost && relId) {
+          updateBackgroundOp(bgOpKey, {
+            message: t("shell.progress.plan_verifying", "응답이 지연·유실되어 릴리즈 저장 여부를 확인하고 있습니다…")
+          });
+          const existing = await verifyReleasePlanPersisted(relId);
+          if (current !== epoch) return null;
+          if (existing) {
+            if (typeof window !== "undefined") window.__nervFailedReleasePlanDraft = null;
+            const targetRoute = "/releases/" + encodeURIComponent(relId);
+            const recoveredMsg = t("shell.progress.plan_recovered", "응답은 유실되었으나 릴리즈 계획({id})이 정상 저장된 것을 확인했습니다.", {id: relId});
+            finishBackgroundOp(bgOpKey, {
+              status: "done",
+              message: recoveredMsg,
+              route: targetRoute,
+              ttlMs: 8000
+            });
+            const curPath = appPath();
+            if (curPath === "/releases" || curPath === "/releases/new") {
+              await go(targetRoute);
+            } else {
+              await refresh({silent: true});
+            }
+            if (current === epoch) showToast(recoveredMsg, {level: "success", timeout: 5000});
+            return {release: existing.release || existing, recovered: true};
+          }
+        }
+        if (typeof window !== "undefined" && parsed) {
+          window.__nervFailedReleasePlanDraft = parsed;
+        }
+        const errMsg = String(err?.message || err || "Failed");
+        finishBackgroundOp(bgOpKey, {
+          status: "error",
+          message: errMsg,
+          route: "/releases/new",
+          onRetry: () => planRelease(raw)
+        });
+        fail(err);
+        return null;
+      } finally {
+        inFlightReleasePlans.delete(dedupKey);
       }
-    });
-    if (!openedDialog) return reqPromise;
-    return Promise.resolve(reqPromise).finally(() => {
-      const applyBtn = $("apply");
-      if (applyBtn) applyBtn.disabled = false;
-      closeConfirm();
-    });
+    })();
+    inFlightReleasePlans.set(dedupKey, run);
+    return run;
   }
   function saveProject(projectJson, isUpdate, projectId, onDone) {
     const pid = String(projectId || "").trim();
@@ -6344,7 +6552,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
               onAction: () => go("/cases/" + encodeURIComponent(createdCaseId))
             });
           } else if (result?.action_error) {
-            showNotice(String(result.action_error), true, true, "error");
+            showNotice(t("shell.done.decision_action_error", "결정은 저장됐지만 후속 작업에 실패했습니다. {error}", {error: String(result.action_error)}), true, true, "error");
+          } else if (result?.rerun_dispatched && result.verification_case_id) {
+            showNotice(t("shell.done.verification_accepted", "결정을 저장하고 검증 요청을 접수했습니다. 실제 시작 여부는 검증 케이스({id})에서 확인하세요.", {id: result.verification_case_id}), false, true, "success");
           } else if (result?.rerun_dispatched) {
             showNotice(t("shell.done.release_failure_rerun", "실패한 마일스톤({id}) 재실행을 시작했습니다.", {id: result.milestone_id || ""}), false, true, "success");
           } else {
@@ -7812,6 +8022,35 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  function dashFlowKpiTone(status, count) {
+    if (status === "running") return "info";
+    if (status === "delayed") return "warn";
+    if (status === "failed") return Number(count) > 0 ? "error" : "neutral";
+    return "neutral";
+  }
+
+  function dashReleaseStateTone(r) {
+    const st = String(r?.state || "").toLowerCase();
+    const back = String(r?.back || "").toLowerCase();
+    if (["deploy_failed", "rollback_failed", "failed"].includes(st) || back === "failed") return "failed";
+    if (["blocked", "rolled_back"].includes(st) || back === "blocked" || (Array.isArray(r?.blockers) && r.blockers.length > 0)) return "blocked";
+    if (["released", "verified", "passed"].includes(st)) return "done";
+    if (["testing", "deploying", "active", "running", "planned"].includes(st)) return "active";
+    return "pending";
+  }
+
+  function prioritizeDashReleases(pipeline) {
+    const rank = r => {
+      const tone = dashReleaseStateTone(r);
+      if (tone === "failed") return 0;
+      if (tone === "blocked") return 1;
+      if (tone === "active") return 2;
+      if (tone === "pending") return 3;
+      return 4;
+    };
+    return [...(pipeline || [])].sort((a, b) => rank(a) - rank(b));
+  }
+
   register("dashboard", source => {
     const data = JSON.parse(source);
     const query = new URLSearchParams(location.search);
@@ -7850,27 +8089,51 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return a;
     }
     const incomplete = data.errors.some(k => (k === "cases" && filters.type !== "routine") || (k === "routines" && filters.type !== "case"));
-    const overviewKey = JSON.stringify({...data, companion_workloads: undefined}) + location.search;
+    const workloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
+    const hasWorkloads = !list && workloads.length > 0;
+    const overviewKey = JSON.stringify({...data, companion_workloads: undefined, hasWorkloads}) + location.search;
     renderPanel($("nerv-view"), "dashboard-shell", "v1", root => {
       const shell = add(root, "div", "dash");
-      add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "topbar";
       add(shell, "div", "dash-slot").dataset.dashSlot = "workloads";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
       add(shell, "div", "dash-slot").dataset.dashSlot = "details";
     });
     const dashShell = $("nerv-view")?.querySelector(":scope > .dash");
-    const overviewSlot = dashShell?.querySelector('[data-dash-slot="overview"]') || $("nerv-view");
+    const topbarSlot = dashShell?.querySelector('[data-dash-slot="topbar"]') || $("nerv-view");
     const workloadsSlot = dashShell?.querySelector('[data-dash-slot="workloads"]') || $("nerv-view");
+    const overviewSlot = dashShell?.querySelector('[data-dash-slot="overview"]') || $("nerv-view");
     const detailsSlot = dashShell?.querySelector('[data-dash-slot="details"]') || $("nerv-view");
-    renderPanel(overviewSlot, "dashboard", overviewKey, root => {
-      const wrap = root;
-      const top = add(wrap,"div","dash-top");
+
+    renderPanel(topbarSlot, "dashboard-topbar", [data.at, data.external_refreshing, data.errors.join(","), lang].join("|"), root => {
+      const top = add(root,"div","dash-top");
       const sync = add(top,"span","", [label(data.external_refreshing ? "loading" : data.errors.length ? "partial" : "updated"), dashStamp(data.at)].join(" · "));
       sync.id = "dash-sync";
       sync.setAttribute("role","status");
+      if (!list && menus.some(m => m.path === "/work" || m.id === "cases")) {
+        const allWorkPath = menus.some(m => m.path === "/work") ? "/work" : "/cases";
+        link(top, label("viewAllWork") + " →", allWorkPath, "dash-section-more");
+      }
       const refresh = add(top,"md-outlined-button","dash-refresh-btn",label("refresh"));
       refresh.onclick = () => render({refreshing:true});
-      if (data.errors.length) add(wrap,"p","dash-alert",label("unavailable") + " · " + data.errors.map(label).join(", ")).setAttribute("role","alert");
-      const grid = add(wrap,"div","dash-grid");
+      if (data.errors.length) add(root,"p","dash-alert",label("unavailable") + " · " + data.errors.map(label).join(", ")).setAttribute("role","alert");
+    });
+
+    if (hasWorkloads) {
+      const wlScopeKey = dashWorkloadScopeKey(data.agentsZone || zone, data.agentsWorkspaceId || workspaceID);
+      renderPanel(workloadsSlot, "dashboard-workloads", "v1", root => {
+        const panelEl = mountDashWorkloadShell(root);
+        panelEl.dataset.dashPriority = "primary";
+      });
+      const wlPanel = workloadsSlot?.querySelector("#companion-workloads-panel") || dashWorkloadState.panelEl;
+      if (wlPanel) wlPanel.dataset.dashPriority = "primary";
+      reconcileDashWorkloadMatrix(wlPanel, workloads, wlScopeKey, filters.seat_id);
+    } else if (workloadsSlot) {
+      workloadsSlot.replaceChildren();
+    }
+
+    renderPanel(overviewSlot, "dashboard", overviewKey, root => {
+      const grid = add(root,"div","dash-grid");
       function section(key, extraCls = "") {
         const box = add(grid,"section",("dash-box dash-" + key + (extraCls ? " " + extraCls : "")));
         add(box,"h2","",label(key));
@@ -7904,10 +8167,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       select("status",dashKinds);
       if (incomplete) add(flow,"p","dash-alert",label("partial"));
       const metrics = add(flow,"div","dash-metrics");
-      for (const status of dashKinds.filter(k => !filters.status || filters.status === k)) {
+      for (const status of dashKinds.filter(k => !list || !filters.status || filters.status === k)) {
         const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
+        const count = incomplete ? 0 : rows.length;
+        const tone = dashFlowKpiTone(status, count);
         const metric = link(metrics,"",route({status},true),"dash-kpi");
         metric.dataset.flow = status;
+        metric.dataset.tone = tone;
+        metric.dataset.zero = !incomplete && rows.length === 0 ? "true" : "false";
         add(metric,"span","dash-kpi-label",label(status));
         add(metric,"strong","dash-kpi-count",incomplete ? "—" : rows.length);
         if (!list) continue;
@@ -7926,104 +8193,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         link(flow,label("home"),route({},false));
         return;
       }
-      // Status ratio stacked bar + 7-day execution trend mini SVG chart
-      const flowViz = add(flow,"div","dash-flow-viz");
-      const statusCounts = dashKinds.map(status => ({
-        status,
-        count: model.work.filter(w => w.status === status).length
-      }));
-      const totalFlow = statusCounts.reduce((sum, s) => sum + s.count, 0);
-      if (!incomplete && totalFlow > 0) {
-        const ratioWrap = add(flowViz,"div","dash-ratio-wrap");
-        add(ratioWrap,"span","dash-viz-title",label("flowRatio"));
-        const ratioBar = add(ratioWrap,"div","dash-flow-ratio");
-        ratioBar.setAttribute("role","group");
-        ratioBar.setAttribute("aria-label",label("flowRatio"));
-        for (const s of statusCounts) {
-          if (!s.count) continue;
-          const seg = link(ratioBar,"",route({status:s.status},true),"dash-ratio-seg");
-          seg.dataset.ratioFlow = s.status;
-          seg.style.flexGrow = String(s.count);
-          seg.setAttribute("aria-label",label(s.status) + " " + s.count);
-          seg.title = label(s.status) + ": " + s.count;
-        }
-      }
-      const trendWrap = add(flowViz,"div","dash-trend-wrap");
-      const trendHead = add(trendWrap,"div","dash-viz-head");
-      add(trendHead,"span","dash-viz-title",label("trend7d"));
-      const trendLegend = add(trendHead,"span","dash-viz-legend");
-      add(trendLegend,"span","dash-legend-item is-ok",label("trendOk"));
-      add(trendLegend,"span","dash-legend-item is-fail",label("trendFail"));
-      const maxDay = Math.max(0, ...model.trend.map(b => b.total));
-      if (incomplete) {
-        add(trendWrap,"small","dash-viz-muted",label("partial"));
-      } else if (!maxDay) {
-        add(trendWrap,"small","dash-viz-muted",label("trendEmpty"));
-      } else {
-        const svgNS = "http://www.w3.org/2000/svg";
-        const svg = document.createElementNS(svgNS, "svg");
-        svg.setAttribute("class","dash-trend-svg");
-        svg.setAttribute("viewBox","0 0 210 46");
-        svg.setAttribute("role","img");
-        const totalOk = model.trend.reduce((s,b) => s + b.ok, 0);
-        const totalFail = model.trend.reduce((s,b) => s + b.fail, 0);
-        svg.setAttribute("aria-label",label("trend7d") + " · " + label("trendOk") + " " + totalOk + ", " + label("trendFail") + " " + totalFail);
-        model.trend.forEach((b, i) => {
-          const x = i * 30 + 6;
-          const w = 18;
-          const failH = b.fail ? Math.max(3, Math.round((b.fail / maxDay) * 28)) : 0;
-          const okH = b.ok ? Math.max(3, Math.round((b.ok / maxDay) * 28)) : 0;
-          const base = 32;
-          if (okH) {
-            const rect = document.createElementNS(svgNS, "rect");
-            rect.setAttribute("x", String(x));
-            rect.setAttribute("y", String(base - okH));
-            rect.setAttribute("width", String(w));
-            rect.setAttribute("height", String(okH));
-            rect.setAttribute("rx","3");
-            rect.setAttribute("class","dash-trend-bar-ok");
-            svg.append(rect);
-          }
-          if (failH) {
-            const rect = document.createElementNS(svgNS, "rect");
-            rect.setAttribute("x", String(x));
-            rect.setAttribute("y", String(Math.max(2, base - okH - failH)));
-            rect.setAttribute("width", String(w));
-            rect.setAttribute("height", String(failH));
-            rect.setAttribute("rx","3");
-            rect.setAttribute("class","dash-trend-bar-fail");
-            svg.append(rect);
-          }
-          if (!okH && !failH) {
-            const rect = document.createElementNS(svgNS, "rect");
-            rect.setAttribute("x", String(x));
-            rect.setAttribute("y", String(base - 2));
-            rect.setAttribute("width", String(w));
-            rect.setAttribute("height","2");
-            rect.setAttribute("rx","1");
-            rect.setAttribute("class","dash-trend-bar-empty");
-            svg.append(rect);
-          }
-          const dayLbl = document.createElementNS(svgNS, "text");
-          dayLbl.setAttribute("x", String(x + w / 2));
-          dayLbl.setAttribute("y", "43");
-          dayLbl.setAttribute("text-anchor","middle");
-          dayLbl.setAttribute("class","dash-trend-label");
-          const dObj = new Date(b.start);
-          dayLbl.textContent = (dObj.getMonth() + 1) + "/" + dObj.getDate();
-          svg.append(dayLbl);
-        });
-        trendWrap.append(svg);
-      }
+
       const box = section("actions");
       box.dataset.dashPriority = "primary";
       const actionsBody = add(box,"div","dash-actions-list");
       if (!model.actions.length) add(actionsBody,"p","",label(data.errors.length ? "partial" : "clear"));
       for (const item of model.actions) {
         const row = add(actionsBody,"article","dash-row");
-        row.dataset.priority = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
+        const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
+        const tone = item.rank <= 0 ? "error" : (item.rank === 1 ? "warn" : "info");
+        row.dataset.priority = prio;
+        row.dataset.tone = tone;
         const head = add(row,"div","dash-head");
-        add(head,"strong",item.rank <= 1 ? "dash-alert dash-priority-badge" : "dash-priority-badge",item.label);
+        const badge = add(head,"strong",item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge",item.label);
+        badge.dataset.tone = tone;
         add(head,"span","dash-target",item.target);
         const metaText = formatDashActionMeta(item);
         if (metaText) add(head,"small","dash-action-meta",metaText);
@@ -8032,6 +8215,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (item.stage) link(actionLinks,label("upstream"),item.stage,"dash-action-link");
         link(actionLinks,item.next + " →",item.path,"dash-action-link is-primary");
       }
+
       const release = section("releases");
       release.dataset.dashPriority = "core";
       if (menus.some(m => m.id === "releases" || m.path === "/releases")) {
@@ -8051,71 +8235,103 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const liveGroup = add(relBody,"div","dash-release-group");
         liveGroup.dataset.releaseGroup = "live";
         add(liveGroup,"h3","",label("live"));
-        if (!model.deployed.length) add(liveGroup,"p","",label("noReceipt"));
-        for (const d of model.deployed) {
-          const a = link(liveGroup,"",d.path,"dash-head dash-release-live-row");
-          add(a,"strong","",d.stage);
-          add(a,"span","dash-release-ver",(d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")));
-          add(a,"small","",dashStamp(d.at));
+        if (!model.deployed.length) {
+          add(liveGroup,"p","",label("noReceipt"));
+        } else {
+          const sortedLive = [...model.deployed].sort((a, b) => (b.at || 0) - (a.at || 0));
+          const renderLiveRow = (parent, d) => {
+            const a = link(parent,"",d.path,"dash-head dash-release-live-row");
+            add(a,"strong","",d.stage);
+            const verBadge = add(a,"span","dash-release-ver dash-release-state-badge",(d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")));
+            verBadge.dataset.tone = d.rollback ? "blocked" : "done";
+            add(a,"small","",dashStamp(d.at));
+          };
+          renderLiveRow(liveGroup, sortedLive[0]);
+          if (sortedLive.length > 1) {
+            const liveFold = add(liveGroup, "details", "dash-release-more-fold");
+            add(liveFold, "summary", "", label("moreStages").replace("{count}", String(sortedLive.length - 1)));
+            for (const d of sortedLive.slice(1)) renderLiveRow(liveFold, d);
+          }
         }
         const candGroup = add(relBody,"div","dash-release-group");
         candGroup.dataset.releaseGroup = "candidates";
         add(candGroup,"h3","",label("pipeline"));
-        if (!model.pipeline.length) add(candGroup,"p","",label("empty"));
-        for (const r of model.pipeline) {
-          const row = add(candGroup,"article","dash-row");
-          if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
-          link(row,[r.version || r.id,r.sha?.slice(0,8),r.state].filter(Boolean).join(" · "),r.path,"dash-release-title");
-          if (r.stages?.length) {
-            const stageBar = add(row,"div","dash-stage-bar lineage-bar");
-            stageBar.setAttribute("role","list");
-            stageBar.setAttribute("aria-label",(r.version || r.id) + " · " + label("stageBar"));
-            r.stages.forEach((st, idx) => {
-              if (idx > 0) {
-                const arrow = add(stageBar,"span","dash-stage-sep","→");
-                arrow.setAttribute("aria-hidden","true");
+        const orderedPipeline = prioritizeDashReleases(model.pipeline);
+        if (!orderedPipeline.length) {
+          add(candGroup,"p","",label("empty"));
+        } else {
+          const renderCandidateRow = (parent, r) => {
+            const row = add(parent,"article","dash-row");
+            const relTone = dashReleaseStateTone(r);
+            row.dataset.tone = relTone;
+            if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
+            const titleRow = add(row,"div","dash-release-title-row");
+            link(titleRow,[r.version || r.id, r.sha?.slice(0,8)].filter(Boolean).join(" · "),r.path,"dash-release-title");
+            if (r.state) {
+              const stBadge = add(titleRow,"span","dash-release-state-badge",r.state);
+              stBadge.dataset.tone = relTone;
+            }
+            if (r.stages?.length) {
+              const stageBar = add(row,"div","dash-stage-bar lineage-bar");
+              stageBar.setAttribute("role","list");
+              stageBar.setAttribute("aria-label",(r.version || r.id) + " · " + label("stageBar"));
+              r.stages.forEach((st, idx) => {
+                if (idx > 0) {
+                  const arrow = add(stageBar,"span","dash-stage-sep","→");
+                  arrow.setAttribute("aria-hidden","true");
+                }
+                const node = link(stageBar,st.stage,st.path,"dash-stage-node");
+                node.setAttribute("role","listitem");
+                node.dataset.tone = st.tone;
+                node.setAttribute("aria-label",st.stage + " · " + st.state);
+              });
+            }
+            const {milestones_passed:done, milestones_total:total} = r.readiness || {};
+            if (Number.isInteger(total) && total > 0 && Number.isInteger(done) && done >= 0 && done <= total) {
+              const gateRow = add(row,"div","dash-gate-progress");
+              const progress = add(gateRow,"md-linear-progress","dash-gate-bar");
+              progress.value = done / total;
+              progress.dataset.tone = relTone;
+              progress.dataset.passed = String(done);
+              progress.dataset.total = String(total);
+              progress.setAttribute("aria-label",(r.version || r.id) + " · " + label("progress"));
+              add(gateRow,"small","",label("gatesPassed") + " " + done + " / " + total);
+            } else {
+              add(row,"small","dash-gate-unknown",label("gatesUnknown"));
+            }
+            const blockerSummary = summarizeDashReleaseBlockers(r, label("merge"));
+            if (blockerSummary.total > 0) {
+              const mobileChip = link(row, label("blockersCount").replace("{count}", String(blockerSummary.total)) + " →", r.path, "dash-blocker-mobile-chip");
+              mobileChip.dataset.tone = relTone === "failed" ? "failed" : "blocked";
+              const desktopList = add(row, "div", "dash-blocker-desktop-list");
+              for (const line of blockerSummary.visible) {
+                const p = add(desktopList,"p","dash-blocker-item",line);
+                p.title = line;
               }
-              const node = link(stageBar,st.stage,st.path,"dash-stage-node");
-              node.setAttribute("role","listitem");
-              node.dataset.tone = st.tone;
-              node.setAttribute("aria-label",st.stage + " · " + st.state);
-            });
-          }
-          const {milestones_passed:done, milestones_total:total} = r.readiness || {};
-          if (Number.isInteger(total) && total > 0 && Number.isInteger(done) && done >= 0 && done <= total) {
-            const gateRow = add(row,"div","dash-gate-progress");
-            const progress = add(gateRow,"progress");
-            progress.max = total;
-            progress.value = done;
-            progress.setAttribute("aria-label",(r.version || r.id) + " · " + label("progress"));
-            add(gateRow,"small","",label("gatesPassed") + " " + done + " / " + total);
-          } else {
-            add(row,"small","dash-gate-unknown",label("gatesUnknown"));
-          }
-          const blockerSummary = summarizeDashReleaseBlockers(r, label("merge"));
-          for (const line of blockerSummary.visible) {
-            const p = add(row,"p","dash-blocker-item",line);
-            p.title = line;
-          }
-          if (blockerSummary.hiddenCount > 0) {
-            const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
-            link(row,moreText,r.path,"dash-blocker-more");
+              if (blockerSummary.hiddenCount > 0) {
+                const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
+                link(desktopList,moreText,r.path,"dash-blocker-more");
+              }
+            }
+          };
+          const MAX_VISIBLE_CANDIDATES = 2;
+          for (const r of orderedPipeline.slice(0, MAX_VISIBLE_CANDIDATES)) renderCandidateRow(candGroup, r);
+          if (orderedPipeline.length > MAX_VISIBLE_CANDIDATES) {
+            const moreFold = add(candGroup, "details", "dash-release-more-fold");
+            add(moreFold, "summary", "", label("moreReleases").replace("{count}", String(orderedPipeline.length - MAX_VISIBLE_CANDIDATES)));
+            for (const r of orderedPipeline.slice(MAX_VISIBLE_CANDIDATES)) renderCandidateRow(moreFold, r);
           }
         }
       }
     });
-    if (list) return;
+    if (list) {
+      if (detailsSlot) detailsSlot.replaceChildren();
+      return;
+    }
 
-    const workloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
-    const wlScopeKey = dashWorkloadScopeKey(data.agentsZone || zone, data.agentsWorkspaceId || workspaceID);
-    if (workloads.length) {
-      renderPanel(workloadsSlot, "dashboard-workloads", "v1", root => {
-        const panelEl = mountDashWorkloadShell(root);
-        panelEl.dataset.dashPriority = "core";
-      });
-      const wlPanel = workloadsSlot?.querySelector("#companion-workloads-panel") || dashWorkloadState.panelEl;
-      if (wlPanel) wlPanel.dataset.dashPriority = "core";
-      reconcileDashWorkloadMatrix(wlPanel, workloads, wlScopeKey, filters.seat_id);
+    if (hasWorkloads) {
+      if (detailsSlot) detailsSlot.replaceChildren();
+      return;
     }
 
     renderPanel(detailsSlot, "dashboard-details", overviewKey, root => {
@@ -8139,6 +8355,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const activeList = add(activeBox,"div","dash-active-list");
         for (const row of activeWorkRows.slice(0, 6)) {
           const card = add(activeList,"article","dash-row dash-active-row");
+          card.dataset.tone = row.status === "delayed" ? "warn" : "info";
           const head = add(card,"div","dash-head");
           add(head,"strong",row.status === "delayed" ? "dash-alert" : "",label(row.status));
           add(head,"span","dash-target",row.id);
@@ -13805,13 +14022,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         // Live output belongs to active_runs. Its matching history entry can precede the final answer.
         if (inq.status === "running" || !(inq.answer || inq.error)) continue;
         let msg = thread.find(m => m.role === "assistant" && matches(m));
+        const nextReplayCount = Array.isArray(inq.replay_ui_commands) ? inq.replay_ui_commands.length : 0;
+        const curReplayCount = Array.isArray(msg?.replayUiCommands) ? msg.replayUiCommands.length : 0;
         if (msg && !msg.pending && msg.inquiryId === inq.inquiry_id &&
-            msg.preview === (inq.error || inq.answer) && msg.status === inq.status) continue;
+            msg.preview === (inq.error || inq.answer) && msg.status === inq.status &&
+            curReplayCount === nextReplayCount) continue;
         const fresh = !msg;
         const wasPending = Boolean(msg && msg.pending);
         if (fresh) { msg = {role:"assistant"}; thread.push(msg); }
         Object.assign(msg, {
-          seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
+          seatId:id, seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
+          zone:inq.zone || s.zone || "", workspaceId:inq.workspace_id || "",
           text:inq.error || inq.answer, preview:inq.error || inq.answer, pending:false, liveRunId:"",
           createdAt:inq.completed_at || inq.answered_at || inq.updated_at || inq.created_at || msg.createdAt || new Date().toISOString(),
           _reconnecting:false, _reconnectMisses:0,
@@ -13819,6 +14040,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           toolCalls:inq.tool_calls || msg.toolCalls || [],
           streamBlocks:Array.isArray(inq.stream_blocks) && inq.stream_blocks.length > 0 ? inq.stream_blocks : null,
           uiCommands:inq.ui_commands || [],
+          replayUiCommands:Array.isArray(inq.replay_ui_commands) ? inq.replay_ui_commands : [],
+          replayContextPath:inq.replay_context_path || "",
           changeSummary:inq.change_summary || "", changeTarget:inq.change_target || "", changePath:inq.change_path || "",
           cacheUsage:inq.cache_usage || msg.cacheUsage, error:Boolean(inq.error)
         });
@@ -13946,6 +14169,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (b.kind === "compaction" && b.active) b.active = false;
       }
     };
+    const finishRunningTools = ({onlyNoCallId = false} = {}) => {
+      for (const it of allToolItems) {
+        if (it.status !== "running") continue;
+        if (onlyNoCallId && it.callId) continue;
+        it.status = "done";
+        if (it.callId) runningByCallId.delete(it.callId);
+      }
+    };
     for (const rawLine of splitLines) {
       const line = rawLine.trim();
       if (line.startsWith("[tool:start] ") || line.startsWith("[tool:done] ") || line.startsWith("[tool:fail] ") || line.startsWith("[tool] ") || line.startsWith("[cmd] ")) {
@@ -13957,7 +14188,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (parsedTool.callId && runningByCallId.has(parsedTool.callId)) {
             target = runningByCallId.get(parsedTool.callId);
             runningByCallId.delete(parsedTool.callId);
-          } else if (!parsedTool.callId && parsedTool.name) {
+          } else if (parsedTool.name) {
             const wantLower = parsedTool.name.toLowerCase();
             for (let i = allToolItems.length - 1; i >= 0; i--) {
               const cand = allToolItems[i];
@@ -14033,9 +14264,34 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const pipe = rest.indexOf(" | ");
         const role = (pipe > 0 ? rest.slice(0, pipe) : rest).trim() || "subagent";
         const detail = pipe > 0 ? rest.slice(pipe + 3).trim() : "";
-        blocks.push({kind: "subagent", status, role, detail});
+        if (status === "done" || status === "fail") {
+          const wantRole = role.toLowerCase();
+          let matched = null;
+          let runningCount = 0;
+          let lastRunning = null;
+          for (let i = blocks.length - 1; i >= 0; i--) {
+            const b = blocks[i];
+            if (b.kind !== "subagent" || b.status !== "running") continue;
+            runningCount++;
+            if (!lastRunning) lastRunning = b;
+            if (!matched && b.role && b.role.toLowerCase() === wantRole) {
+              matched = b;
+            }
+          }
+          const target = matched || ((wantRole === "subagent" || runningCount === 1) ? lastRunning : null);
+          if (target) {
+            target.status = status;
+            if (detail) target.detail = detail;
+            if ((!target.role || target.role === "subagent") && role) target.role = role;
+          } else {
+            blocks.push({kind: "subagent", status, role, detail});
+          }
+        } else {
+          blocks.push({kind: "subagent", status, role, detail});
+        }
       } else if (line.startsWith("[thinking] ")) {
         finishActiveCompactions();
+        finishRunningTools({onlyNoCallId: true});
         const tLine = line.slice("[thinking] ".length);
         thinkingLines.push(tLine);
         if (curKind !== "thinking") { flushBlock(); curKind = "thinking"; }
@@ -14043,7 +14299,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       } else {
         textLines.push(rawLine);
         if (line === "" && curKind !== "text") continue;
-        if (line !== "") finishActiveCompactions();
+        if (line !== "") {
+          finishActiveCompactions();
+          finishRunningTools({onlyNoCallId: false});
+        }
         if (curKind !== "text") { flushBlock(); curKind = "text"; }
         curBuf.push(rawLine);
       }
@@ -14450,6 +14709,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (drawer) drawer.setAttribute("data-dock-state", dockStateAttr);
     if (dockOpen$ && dockOpen$.getValue() !== nextOpen) dockOpen$.next(nextOpen);
     if (typeof onDockDrawerOpenChanged === "function") onDockDrawerOpenChanged(nextOpen);
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
     clearDockAnimState(dock, drawer);
 
     if (dockOpen) {
@@ -15998,10 +16258,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
-  function createDockFold({kind, title, preview, bodyText, failed = false, running = false, isMarkdown = false, renderBody = null, foldState = null, foldKey = ""}) {
+  function createDockFold({kind, title, preview, bodyText, failed = false, running = false, cancelled = false, isMarkdown = false, renderBody = null, foldState = null, foldKey = ""}) {
     const det = document.createElement("details");
     det.className = "dock-fold";
     det.dataset.kind = kind;
+    det.dataset.status = running ? "running" : (failed ? "failed" : (cancelled ? "cancelled" : "done"));
     const hasSaved = Boolean(foldState && foldKey && Object.prototype.hasOwnProperty.call(foldState, foldKey));
     const shouldOpen = hasSaved ? Boolean(foldState[foldKey]) : Boolean(failed);
     if (shouldOpen) det.open = true;
@@ -16019,10 +16280,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (running) {
       mk.className = "dock-activity-spinner is-sm";
       mk.setAttribute("aria-hidden", "true");
-    } else {
-      mk.className = `dock-mk ${failed ? "fail" : (kind === "thinking" ? "think" : "ok")}`;
+    } else if (failed) {
+      mk.className = "dock-mk fail";
       mk.setAttribute("aria-hidden", "true");
-      mk.textContent = failed ? "✕" : (kind === "thinking" ? "✦" : "✓");
+      mk.textContent = "✕";
+    } else if (cancelled) {
+      mk.className = "dock-mk cancelled";
+      mk.setAttribute("aria-hidden", "true");
+      mk.textContent = "■";
+    } else {
+      mk.className = `dock-mk ${kind === "thinking" ? "think" : "ok"}`;
+      mk.setAttribute("aria-hidden", "true");
+      mk.textContent = kind === "thinking" ? "✦" : "✓";
     }
     const titleEl = document.createElement("span");
     titleEl.className = "dock-fold-title";
@@ -16053,12 +16322,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return det;
   }
 
-  function createDockActivityGroup({entries, running = false, foldState = null, foldKey = "", seatId = "", elapsedSec = 0, extraClass = "", counters = null}) {
+  function createDockActivityGroup({entries, running = false, cancelled = false, foldState = null, foldKey = "", seatId = "", elapsedSec = 0, extraClass = "", counters = null}) {
     if (!Array.isArray(entries) || entries.length === 0) return null;
     const c = counters || {thinking: 0, tool: 0};
 
     let toolCount = 0;
     let failCount = 0;
+    let cancelledCount = 0;
     let thinkingCount = 0;
     let subagentCount = 0;
     let harnessCount = 0;
@@ -16072,7 +16342,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const tc = ent.tool || parseToolCallLine(ent.line);
         toolCount++;
         if (tc.failed) failCount++;
-        if (tc.running) hasRunningEntry = true;
+        if (tc.cancelled || tc.status === "cancelled") cancelledCount++;
+        if (tc.running && !tc.cancelled && tc.status !== "cancelled") hasRunningEntry = true;
         if (tc.name && !toolNames.includes(tc.name)) toolNames.push(tc.name);
         latestLabel = tc.name || "tool";
       } else if (ent.kind === "thinking") {
@@ -16081,11 +16352,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       } else if (ent.kind === "subagent") {
         subagentCount++;
         if (ent.status === "fail") failCount++;
+        if (ent.status === "cancelled") cancelledCount++;
         if (ent.status === "running") hasRunningEntry = true;
         latestLabel = ent.role || "subagent";
       } else if (ent.kind === "compaction") {
         harnessCount++;
-        if (ent.active) hasRunningEntry = true;
+        if (ent.cancelled) cancelledCount++;
+        if (ent.active && !ent.cancelled) hasRunningEntry = true;
         latestLabel = t("dock.compacting", "컨텍스트 압축");
       } else if (ent.kind === "harness") {
         harnessCount++;
@@ -16094,7 +16367,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
 
     const isRunning = Boolean(running || hasRunningEntry);
-    const groupStatus = isRunning ? "running" : (failCount > 0 ? "failed" : "done");
+    const isCancelledGroup = !isRunning && failCount === 0 && (cancelledCount > 0 || Boolean(cancelled));
+    const groupStatus = isRunning ? "running" : (failCount > 0 ? "failed" : (isCancelledGroup ? "cancelled" : "done"));
 
     const det = document.createElement("details");
     det.className = extraClass ? `dock-activity-group ${extraClass}` : "dock-activity-group";
@@ -16121,6 +16395,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       mk.className = "dock-mk fail";
       mk.setAttribute("aria-hidden", "true");
       mk.textContent = "✕";
+    } else if (groupStatus === "cancelled") {
+      mk.className = "dock-mk cancelled";
+      mk.setAttribute("aria-hidden", "true");
+      mk.textContent = "■";
     } else {
       mk.className = "dock-mk ok";
       mk.setAttribute("aria-hidden", "true");
@@ -16149,6 +16427,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       titleEl.textContent = latestLabel
         ? `${t("dock.activity.working", "작업 중")} · ${latestLabel}`
         : t("dock.activity.working", "작업 중");
+    } else if (groupStatus === "cancelled") {
+      titleEl.textContent = countParts.length > 0
+        ? `${t("dock.activity.cancelled", "작업 중단됨")} · ${countParts.join(" · ")}`
+        : t("dock.activity.cancelled", "작업 중단됨");
     } else {
       titleEl.textContent = countParts.join(" · ") || t("dock.activity.completed", "작업 완료");
     }
@@ -16196,14 +16478,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }));
       } else if (ent.kind === "tool") {
         const tc = ent.tool || parseToolCallLine(ent.line);
+        const isCancelledTool = Boolean(tc.cancelled || tc.status === "cancelled");
+        const isRunningTool = Boolean(tc.running && !isCancelledTool);
         const previewSrc = summarizeToolArgsPreview(tc.args) || tc.out || "";
         const preview = previewSrc.length > 68 ? previewSrc.slice(0, 67) + "…" : previewSrc;
         body.append(createDockFold({
-          kind: tc.failed ? "failed" : (tc.running ? "running" : "tool"),
+          kind: tc.failed ? "failed" : (isRunningTool ? "running" : (isCancelledTool ? "cancelled" : "tool")),
           title: tc.name,
           preview,
           failed: tc.failed,
-          running: tc.running,
+          running: isRunningTool,
+          cancelled: isCancelledTool,
           renderBody: (bodyEl) => {
             if (tc.args) renderMdToolArgs(bodyEl, tc.args);
             if (tc.out) {
@@ -16223,7 +16508,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           foldKey: `tool:${c.tool++}`
         }));
       } else if (ent.kind === "compaction") {
-        const isActiveCompaction = Boolean(ent.active && isRunning);
+        const isActiveCompaction = Boolean(ent.active && isRunning && !ent.cancelled);
         if (typeof renderDockCompactionCard === "function") {
           body.append(renderDockCompactionCard(isActiveCompaction, ent.detail || "", seatId));
         } else {
@@ -16234,13 +16519,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       } else if (ent.kind === "subagent") {
         const row = document.createElement("div");
-        const st = ent.status === "fail" ? "fail" : (ent.status === "done" ? "done" : "running");
+        const st = ent.status === "fail"
+          ? "fail"
+          : (ent.status === "cancelled" ? "cancelled" : (ent.status === "done" ? "done" : "running"));
         row.className = `dock-subagent-row is-${st}`;
         const badge = document.createElement("span");
         badge.className = "dock-subagent-badge";
         badge.textContent = st === "fail"
           ? t("dock.subagentFail", "서브에이전트 실패")
-          : (st === "done" ? t("dock.subagentDone", "서브에이전트 완료") : t("dock.subagentRunning", "서브에이전트 실행"));
+          : (st === "cancelled"
+            ? t("dock.subagentCancelled", "서브에이전트 중단")
+            : (st === "done" ? t("dock.subagentDone", "서브에이전트 완료") : t("dock.subagentRunning", "서브에이전트 실행")));
         const roleEl = document.createElement("strong");
         roleEl.className = "dock-subagent-role";
         roleEl.textContent = ent.role || "subagent";
@@ -16328,7 +16617,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         args = left.slice(spaceIdx + 1).trim();
       }
     }
-    return {name: name || "tool", args, out, failed, running, raw};
+    let callId = "";
+    const hashIdx = name.indexOf("#");
+    if (hashIdx >= 0 && (running || failed || raw.startsWith("[tool:done] "))) {
+      const afterHash = name.slice(hashIdx + 1);
+      const sp = afterHash.indexOf(" ");
+      callId = (sp >= 0 ? afterHash.slice(0, sp) : afterHash).trim();
+      const trailing = sp >= 0 ? afterHash.slice(sp).trim() : "";
+      name = (name.slice(0, hashIdx).trim() + (trailing ? " " + trailing : "")).trim();
+    }
+    const status = failed ? "fail" : (running ? "running" : "done");
+    return {name: name || (callId ? "" : "tool"), callId, args, out, status, failed, running, raw};
   }
 
   function summarizeToolArgsPreview(rawArgs) {
@@ -16888,14 +17187,172 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return navInFlight ? null : resolveGuideTarget(selector, targetId);
   }
 
+  const SENSITIVE_FILL_VALUE_PATTERNS = [
+    /nerv_(?:sec|open|tok|key)_[A-Za-z0-9._-]{8,}/,
+    /gh[pousr]_[A-Za-z0-9_]{16,}/,
+    /github_pat_[A-Za-z0-9_]{20,}/,
+    /glpat-[A-Za-z0-9_-]{16,}/,
+    /sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}/,
+    /AIza[0-9A-Za-z_-]{30,}/,
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
+    /\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{16,}/i
+  ];
+
   function isSensitiveFillTarget(el, selector = "") {
-    const pattern = /password|passwd|secret|credential|api-key|apikey|private-key|private_key/i;
+    const pattern = /password|passwd|secret|credential|api-key|apikey|private-key|private_key|token|bearer|cookie|authorization/i;
     if (pattern.test(selector)) return true;
     if (!el) return false;
     const typeAttr = String(el.type || el.getAttribute?.("type") || "").toLowerCase();
     if (typeAttr === "password") return true;
     const idName = `${el.id || ""} ${el.name || ""} ${el.getAttribute?.("autocomplete") || ""}`;
     return pattern.test(idName);
+  }
+
+  function isSensitiveFillValue(rawVal) {
+    const val = rawVal == null ? "" : String(rawVal);
+    if (!val) return false;
+    return SENSITIVE_FILL_VALUE_PATTERNS.some(pat => pat.test(val));
+  }
+
+  function isSafeInternalGuidePath(rawPath) {
+    const p = String(rawPath || "").trim();
+    return p.startsWith("/") && !p.startsWith("//") && !p.includes("\\") && !p.includes("..") && !p.includes("://");
+  }
+
+  function sanitizeReplayUICommands(commands) {
+    if (!Array.isArray(commands) || commands.length === 0) return [];
+    const safe = [];
+    let hasActionable = false;
+    for (const orig of commands) {
+      if (!orig || typeof orig !== "object") continue;
+      const type = String(orig.type || "").trim().toLowerCase();
+      if (!["navigate", "fill", "highlight", "attention", "scroll"].includes(type)) continue;
+      const cmd = {...orig, type};
+      delete cmd.command_id;
+      if (cmd.path && !isSafeInternalGuidePath(cmd.path)) continue;
+      if (type === "navigate") {
+        if (!isSafeInternalGuidePath(cmd.path)) continue;
+        safe.push(cmd);
+        continue;
+      }
+      if (type === "fill") {
+        if (orig.fields && typeof orig.fields === "object" && Object.keys(orig.fields).length > 0) {
+          const cleanFields = {};
+          for (const [k, v] of Object.entries(orig.fields)) {
+            const sel = normalizeGuideSelector(k);
+            if (!sel || isSensitiveFillTarget(null, sel) || isSensitiveFillValue(v)) continue;
+            cleanFields[sel] = v;
+          }
+          const keys = Object.keys(cleanFields).sort();
+          if (keys.length === 0) continue;
+          cmd.fields = cleanFields;
+          cmd.field_order = keys;
+          delete cmd.value;
+          safe.push(cmd);
+          hasActionable = true;
+        } else {
+          const sel = normalizeGuideSelector(orig.selector || "");
+          if (!sel || isSensitiveFillTarget(null, sel) || isSensitiveFillValue(orig.value)) continue;
+          cmd.selector = sel;
+          delete cmd.fields;
+          delete cmd.field_order;
+          safe.push(cmd);
+          hasActionable = true;
+        }
+        continue;
+      }
+      if (!cmd.selector && !cmd.target_id) continue;
+      safe.push(cmd);
+      hasActionable = true;
+    }
+    return hasActionable ? safe : [];
+  }
+
+  function extractGuideEntityScope(rawPath) {
+    const clean = normalizeGuideNavPath(rawPath || "").split("?")[0].split("#")[0];
+    let m = clean.match(/^\/companions\/([^/]+)(?:\/edit)?$/);
+    if (m && m[1] !== "new") return {kind: "companion", id: safeDecodeURIComponent(m[1])};
+    m = clean.match(/^\/releases\/stages\/([^/]+)$/);
+    if (m && m[1] !== "new") return {kind: "stage", id: safeDecodeURIComponent(m[1])};
+    m = clean.match(/^\/releases\/([^/]+)$/);
+    if (m && m[1] !== "new" && m[1] !== "stages") return {kind: "release", id: safeDecodeURIComponent(m[1])};
+    m = clean.match(/^\/(?:work\/)?cases\/([^/]+)$/);
+    if (m && m[1] !== "new") return {kind: "case", id: safeDecodeURIComponent(m[1])};
+    return null;
+  }
+
+  function validateReplayTarget(commands, msg) {
+    if (msg?.zone && String(msg.zone) !== String(zone || "")) return "zone";
+    if (msg?.workspaceId && String(msg.workspaceId) !== String(workspaceID || "")) return "workspace";
+    if (msg?.seatId && dockSeatId && String(msg.seatId) !== String(dockSeatId)) return "targetChanged";
+    const hasFill = commands.some(c => c && c.type === "fill");
+    const hasExplicitNav = commands.some(c => c && ((c.type === "navigate" && c.path) || (c.action_id && c.path)));
+    if (hasFill && !hasExplicitNav && $("nerv-view")?.dataset?.guideEdit === "false") {
+      return "permission";
+    }
+    const curPath = normalizeGuideNavPath(appPath());
+    const curEntity = extractGuideEntityScope(curPath);
+    const expectedEntities = [];
+    for (const c of commands) {
+      if (!c) continue;
+      if (c.path) {
+        const ent = extractGuideEntityScope(c.path);
+        if (ent) expectedEntities.push(ent);
+      }
+      if (c.target_id && c.type === "fill") {
+        const keys = c.field_order || Object.keys(c.fields || {});
+        const firstSel = keys[0] || c.selector || "";
+        if (firstSel.includes(".seat-switch-") || /data-seat-(?:card|editor)/.test(firstSel) || String(c.action_id || "").startsWith("companion.")) {
+          expectedEntities.push({kind: "companion", id: String(c.target_id)});
+        }
+      }
+    }
+    if (curEntity && expectedEntities.length > 0) {
+      const sameKind = expectedEntities.filter(e => e.kind === curEntity.kind);
+      if (sameKind.length > 0 && !sameKind.some(e => e.id === curEntity.id)) {
+        return "targetChanged";
+      }
+    }
+    if (hasFill && !hasExplicitNav && expectedEntities.length === 0 && msg?.replayContextPath) {
+      const originPath = normalizeGuideNavPath(msg.replayContextPath);
+      if (originPath && originPath !== curPath) {
+        return "targetChanged";
+      }
+    }
+    return "";
+  }
+
+  async function replayDockUICommands(commands, msg = null, triggerBtn = null) {
+    if (dockGuideExecuting) return false;
+    const safeCmds = sanitizeReplayUICommands(commands);
+    if (!safeCmds.length) {
+      showToast(t("guide.replayBlocked.sensitive", "민감정보 또는 안전하지 않은 입력은 다시 적용할 수 없습니다."));
+      return false;
+    }
+    const blockReason = validateReplayTarget(safeCmds, msg);
+    if (blockReason) {
+      const msgByReason = {
+        zone: t("guide.replayBlocked.zone", "현재 구역이 답변 당시와 달라 다시 적용할 수 없습니다."),
+        workspace: t("guide.replayBlocked.workspace", "현재 워크스페이스가 답변 당시와 달라 다시 적용할 수 없습니다."),
+        permission: t("guide.replayBlocked.permission", "현재 권한으로는 입력값을 다시 채울 수 없습니다."),
+        targetChanged: t("guide.replayBlocked.targetChanged", "현재 화면이나 대상이 변경되어 입력을 적용하지 않았습니다.")
+      };
+      showToast(msgByReason[blockReason] || t("guide.replayBlocked.targetChanged", "현재 화면이나 대상이 변경되어 입력을 적용하지 않았습니다."));
+      return false;
+    }
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.setAttribute("aria-busy", "true");
+    }
+    try {
+      await executeDockUICommands(safeCmds, null, {manualReplay: true});
+      return true;
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.removeAttribute("aria-busy");
+      }
+    }
   }
 
   async function prepareFillContext(selector, abort$ = null) {
@@ -17370,9 +17827,33 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   const guideSockets = new WeakMap();
-  function finishGuide(cmd, status, fields, el) {
+  function formatGuideResultSummary(cmd, status, fields) {
+    const keys = cmd.field_order || Object.keys(cmd.fields || {}).sort();
+    const results = (fields || [status]).map((v, i) => {
+      const field = (keys[i] || cmd.selector || "").match(/seat-switch-(instructions|responsibility)/)?.[1];
+      const name = field ? t("seats." + field, field) : String(i + 1);
+      return name + " · " + t("guide.result." + v, v);
+    });
+    return results.join(" / ") + (fields?.includes("success") ? " " + t("guide.review", "") : "");
+  }
+
+  function finishGuide(cmd, status, fields, el, opts = null) {
     const socket = guideSockets.get(cmd);
     if (!socket) {
+      if (opts?.manualReplay) {
+        if (status === "cancelled") return;
+        if (cmd.type === "fill") {
+          const arr = fields || [status];
+          if (arr.every(v => v === "success")) {
+            showToast(t("guide.review", "확인 후 직접 저장하세요."));
+          } else {
+            showToast(formatGuideResultSummary(cmd, status, arr));
+          }
+        } else if (status && status !== "success") {
+          showToast(t("guide.result." + status, status));
+        }
+        return;
+      }
       if (!cmd.command_id && fields && fields.includes("success")) showToast(t("guide.review","확인 후 직접 저장하세요."));
       return;
     }
@@ -17384,13 +17865,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const ack = {op:"guide_result", command_id:cmd.command_id, status, fields, locale:matches ? lang : ""};
     if (socket.readyState === 1) socket.send(JSON.stringify(ack));
     if (fields || status !== "success") {
-      const keys = cmd.field_order || Object.keys(cmd.fields || {}).sort();
-      const results = (fields || [status]).map((v,i) => {
-        const field = (keys[i] || cmd.selector || "").match(/seat-switch-(instructions|responsibility)/)?.[1];
-        const name = field ? t("seats."+field, field) : String(i+1);
-        return name + " · " + t("guide.result."+v, v);
-      });
-      showToast(results.join(" / ") + (fields?.includes("success") ? " " + t("guide.review", "") : ""));
+      showToast(formatGuideResultSummary(cmd, status, fields));
     }
   }
 
@@ -17422,19 +17897,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {path, editor, selector:editor+" "+inner, id, field:field?.[1]};
   }
 
-  async function fillGuide(cmd, abort$, cancelled) {
+  async function fillGuide(cmd, abort$, cancelled, opts = null) {
     const keys = cmd.field_order || Object.keys(cmd.fields || {}).sort();
     if (!keys.length) keys.push(cmd.selector);
     const items = keys.map(key => ({...guideField(cmd,normalizeGuideSelector(key)), value:cmd.fields?.[key] ?? cmd.value ?? ""}));
     const paths = new Set(items.map(item => item.path).filter(Boolean));
-    if (paths.size > 1 || (paths.size && items.some(item => !item.path && !item.status))) return finishGuide(cmd,"forbidden");
+    if (paths.size > 1 || (paths.size && items.some(item => !item.path && !item.status))) return finishGuide(cmd,"forbidden",null,null,opts);
     if (paths.size) {
       const [path] = paths;
       if (appPath() !== path) {
         const status = await navigateGuide(path,abort$,cancelled);
-        if (status !== "success") return finishGuide(cmd,status);
+        if (status !== "success") return finishGuide(cmd,status,null,null,opts);
       }
-      if ($("nerv-view").dataset.guideEdit === "false") return finishGuide(cmd,"forbidden");
+      if ($("nerv-view").dataset.guideEdit === "false") return finishGuide(cmd,"forbidden",null,null,opts);
     }
     for (const item of [...items].sort((a,b) => fillFieldPriority(a.selector || "") - fillFieldPriority(b.selector || ""))) {
       if (cancelled()) break;
@@ -17455,13 +17930,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       } else await prepareFillContext(selector,abort$);
       if (cancelled() || pending?.kind === "leave_dirty") break;
+      if (opts?.manualReplay && $("nerv-view")?.dataset?.guideEdit === "false") { item.status = "forbidden"; continue; }
       const el = await waitForGuideTarget(selector,id,2500,abort$);
       if (cancelled()) break;
       if (!el) { item.status = navInFlight ? "timeout" : inspectGuideTarget(selector,id).status; continue; }
       if (editor && (!el.closest(editor) || appPath() !== path)) { item.status="mismatch"; continue; }
+      if (el.disabled || el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true") { item.status="disabled"; continue; }
       if (el.closest("#confirm,#agent-dock,#login") || el.matches("#zone,#active-workspace,.lang-select,button:not(.rel-case-chip),input[type=submit],input[type=button],input[type=reset],input[type=file],input[type=hidden]") ||
-          el.readOnly || el.hasAttribute("readonly") || isSensitiveFillTarget(el,selector)) { item.status="forbidden"; continue; }
-      if (dirtyTouchedEls.has(el) && dirtyBaselineMap.get(el) !== readControlValue(el)) { item.status="dirty"; continue; }
+          el.readOnly || el.hasAttribute("readonly") || isSensitiveFillTarget(el,selector) || isSensitiveFillValue(value)) { item.status="forbidden"; continue; }
+      if (dirtyTouchedEls.has(el) && dirtyBaselineMap.get(el) !== readControlValue(el)) {
+        if (opts?.manualReplay && String(readControlValue(el)) === String(value)) { item.status="success"; continue; }
+        item.status="dirty";
+        continue;
+      }
       captureControlBaseline(el,false);
       const chip = isGuideChipContainer(el);
       const res = chip ? await applyGuideChipContainer(selector,value,abort$,id) : applyGuideFillValue(el,value,selector);
@@ -17494,7 +17975,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     if (last) last.scrollIntoView({block:"center"});
     const fields = items.map(item => item.status);
-    finishGuide(cmd,new Set(fields).size === 1 ? fields[0] : "partial",fields,last);
+    finishGuide(cmd,new Set(fields).size === 1 ? fields[0] : "partial",fields,last,opts);
     return fields.filter(v => v==="success").length;
   }
 
@@ -17531,7 +18012,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {status:"success",el};
   }
 
-  async function executeDockUICommands(commands, abort$ = null) {
+  async function executeDockUICommands(commands, abort$ = null, opts = null) {
     if (!Array.isArray(commands) || commands.length === 0) return;
     const mySeq = ++dockGuideSeq;
     const scope = [zone,workspaceID,lang,dockSeatId];
@@ -17556,16 +18037,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (!cmd || !cmd.type) continue;
       if ((cmd.type === "navigate" || cmd.action_id) && cmd.path) {
         const status = await navigateGuide(cmd.path, abort$, isCancelled);
-        if (status !== "success") { finishGuide(cmd,status); break; }
+        if (status !== "success") { finishGuide(cmd,status,null,null,opts); break; }
       }
       if (cmd.type === "fill") {
-        totalFilled += await fillGuide(cmd,abort$,isCancelled) || 0;
+        totalFilled += await fillGuide(cmd,abort$,isCancelled,opts) || 0;
       } else if (["scroll","highlight","attention"].includes(cmd.type)) {
         const {el,status} = await guideVisualTarget(cmd,abort$,isCancelled);
         if (isCancelled()) break;
         if (!el) {
-          finishGuide(cmd,status);
-          if (!cmd.command_id) showToast(t("guide.targetMissing","안내 대상을 찾지 못했습니다."));
+          finishGuide(cmd,status,null,null,opts);
+          if (!cmd.command_id && !opts?.manualReplay) showToast(t("guide.targetMissing","안내 대상을 찾지 못했습니다."));
           continue;
         }
         const style = cmd.type === "attention" ? cmd.style || "coachmark" : "pulse";
@@ -17574,15 +18055,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           style, message:cmd.message || cmd.description, position:cmd.position,
           stepIndex:attentionIdx, stepTotal:attentionTotal, abort$
         });
-        finishGuide(cmd,"success",null,el);
+        finishGuide(cmd,"success",null,el,opts);
         if (style !== "pulse" && await overlay === "cancel") break;
       } else {
         if (cmd.type === "notify" && cmd.message) showToast(cmd.message);
-        finishGuide(cmd,"success");
+        finishGuide(cmd,"success",null,null,opts);
       }
     }
     } finally {
-      for (const cmd of commands) finishGuide(cmd,"cancelled");
+      for (const cmd of commands) finishGuide(cmd,"cancelled",null,null,opts);
       if (mySeq === dockGuideSeq) {
         dockGuideExecuting = false;
         if (!(abort$ && abort$.closed)) {
@@ -18452,16 +18933,172 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return items;
   }
 
+  function normalizeActivityBlocks(blocks, {isLive = false, cancelled = false} = {}) {
+    if (!Array.isArray(blocks) || blocks.length === 0) return [];
+    const out = [];
+    const allTools = [];
+    const runningByCallId = new Map();
+    const finishTools = ({onlyNoCallId = false} = {}) => {
+      for (const tc of allTools) {
+        if (tc.status !== "running") continue;
+        if (onlyNoCallId && tc.callId) continue;
+        tc.status = "done";
+        tc.running = false;
+        if (tc.callId) runningByCallId.delete(tc.callId);
+      }
+    };
+    const finishCompactions = () => {
+      for (const b of out) {
+        if (b.kind === "compaction" && b.active) b.active = false;
+      }
+    };
+
+    for (const blk of blocks) {
+      if (!blk || !blk.kind) continue;
+      if (blk.kind === "tool") {
+        finishCompactions();
+        const rawItems = Array.isArray(blk.items) && blk.items.length > 0
+          ? blk.items.map(it => ({...it}))
+          : mergeToolBlockItems(blk).map(it => ({...it}));
+        const kept = [];
+        for (const tc of rawItems) {
+          const st = tc.status || (tc.failed ? "fail" : (tc.running ? "running" : "done"));
+          tc.status = st;
+          tc.failed = st === "fail" || Boolean(tc.failed);
+          if (st === "done" || st === "fail") {
+            let target = null;
+            if (tc.callId && runningByCallId.has(tc.callId)) {
+              target = runningByCallId.get(tc.callId);
+              runningByCallId.delete(tc.callId);
+            } else if (tc.name) {
+              const low = String(tc.name).toLowerCase();
+              for (let i = allTools.length - 1; i >= 0; i--) {
+                const cand = allTools[i];
+                if (cand.status === "running" && cand.name && String(cand.name).toLowerCase() === low) {
+                  target = cand;
+                  if (cand.callId) runningByCallId.delete(cand.callId);
+                  break;
+                }
+              }
+            }
+            if (target) {
+              target.status = st;
+              target.failed = tc.failed;
+              target.running = false;
+              if (tc.out) target.out = tc.out;
+              if (tc.duration) target.duration = tc.duration;
+              if (!target.name && tc.name) target.name = tc.name;
+              continue;
+            }
+          }
+          if (!tc.name) tc.name = tc.callId || "tool";
+          tc.running = st === "running";
+          kept.push(tc);
+          allTools.push(tc);
+          if (st === "running" && tc.callId) {
+            runningByCallId.set(tc.callId, tc);
+          }
+        }
+        if (kept.length > 0) {
+          out.push({...blk, items: kept});
+        }
+      } else if (blk.kind === "subagent") {
+        finishCompactions();
+        const st = blk.status || "done";
+        const role = blk.role || "subagent";
+        const detail = blk.detail || "";
+        if (st === "done" || st === "fail") {
+          const wantRole = role.toLowerCase();
+          let matched = null;
+          let runningCount = 0;
+          let lastRunning = null;
+          for (let i = out.length - 1; i >= 0; i--) {
+            const b = out[i];
+            if (b.kind !== "subagent" || b.status !== "running") continue;
+            runningCount++;
+            if (!lastRunning) lastRunning = b;
+            if (!matched && b.role && b.role.toLowerCase() === wantRole) matched = b;
+          }
+          const target = matched || ((wantRole === "subagent" || runningCount === 1) ? lastRunning : null);
+          if (target) {
+            target.status = st;
+            if (detail) target.detail = detail;
+            if ((!target.role || target.role === "subagent") && role) target.role = role;
+            continue;
+          }
+        }
+        out.push({kind: "subagent", status: st, role, detail});
+      } else if (blk.kind === "compaction") {
+        if (blk.active) {
+          finishCompactions();
+          out.push({kind: "compaction", active: true, detail: blk.detail || "", cancelled: false});
+        } else {
+          let merged = false;
+          for (let i = out.length - 1; i >= 0; i--) {
+            if (out[i].kind === "compaction" && out[i].active) {
+              out[i].active = false;
+              if (blk.detail) out[i].detail = blk.detail;
+              merged = true;
+              break;
+            }
+          }
+          finishCompactions();
+          if (!merged) out.push({kind: "compaction", active: false, detail: blk.detail || "", cancelled: false});
+        }
+      } else if (blk.kind === "thinking") {
+        finishCompactions();
+        finishTools({onlyNoCallId: true});
+        if (blk.text) out.push({...blk});
+      } else if (blk.kind === "text") {
+        if (blk.text && String(blk.text).trim()) {
+          finishCompactions();
+          finishTools({onlyNoCallId: false});
+        }
+        if (blk.text) out.push({...blk});
+      } else {
+        finishCompactions();
+        out.push({...blk});
+      }
+    }
+
+    for (const tc of allTools) {
+      if (tc.status === "running") {
+        if (!isLive) {
+          tc.status = cancelled ? "cancelled" : "done";
+          tc.cancelled = Boolean(cancelled);
+          tc.running = false;
+        } else {
+          tc.running = true;
+          tc.cancelled = false;
+        }
+      } else {
+        tc.running = false;
+        tc.cancelled = tc.status === "cancelled";
+      }
+    }
+    for (const b of out) {
+      if (b.kind === "subagent" && b.status === "running" && !isLive) {
+        b.status = cancelled ? "cancelled" : "done";
+      } else if (b.kind === "compaction" && b.active && !isLive) {
+        b.active = false;
+        if (cancelled) b.cancelled = true;
+      }
+    }
+    return out;
+  }
+
   function renderActivityBlocks(parent, blocks, opts = {}) {
     if (!parent || !Array.isArray(blocks) || blocks.length === 0) return;
     const foldState = opts.foldState || null;
     const isLive = Boolean(opts.isLive);
+    const isCancelled = Boolean(opts.cancelled);
     const seatId = opts.seatId || (typeof dockSeatId !== "undefined" ? dockSeatId : "");
     const mdFn = typeof opts.markdownRenderer === "function" ? opts.markdownRenderer : renderDockMarkdown;
+    const normalizedBlocks = normalizeActivityBlocks(blocks, {isLive, cancelled: isCancelled});
     let thinkingIdx = 0;
     let toolIdx = 0;
 
-    for (const blk of blocks) {
+    for (const blk of normalizedBlocks) {
       if (!blk || !blk.kind) continue;
       if (blk.kind === "thinking" && blk.text) {
         const firstLine = blk.text.split("\n").map(s => s.trim()).find(Boolean) || "";
@@ -18476,22 +19113,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           foldKey: `thinking:${thinkingIdx++}`
         }));
       } else if (blk.kind === "tool") {
-        const items = mergeToolBlockItems(blk);
+        const items = Array.isArray(blk.items) ? blk.items : [];
         if (items.length === 0) continue;
         const toolsWrap = document.createElement("div");
         toolsWrap.className = "dock-tools-list";
         for (const tc of items) {
-          const effStatus = (tc.status === "running" && !isLive) ? "done" : (tc.status || (tc.failed ? "fail" : "done"));
+          const effStatus = tc.status || (tc.failed ? "fail" : "done");
           const effFailed = effStatus === "fail" || Boolean(tc.failed);
+          const effRunning = effStatus === "running" && isLive;
+          const effCancelled = effStatus === "cancelled";
           const previewSrc = summarizeToolArgsPreview(tc.args) || tc.out || "";
           const preview = previewSrc.length > 68 ? previewSrc.slice(0, 67) + "…" : previewSrc;
           const foldKey = tc.callId ? `tool:${tc.callId}` : `tool:${toolIdx++}`;
           toolsWrap.append(createDockFold({
-            kind: effFailed ? "failed" : "tool",
+            kind: effFailed ? "failed" : (effRunning ? "running" : (effCancelled ? "cancelled" : "tool")),
             title: tc.name || "tool",
             preview,
-            status: effStatus,
-            duration: tc.duration || "",
+            running: effRunning,
+            cancelled: effCancelled,
             renderBody: (bodyEl) => {
               if (tc.args) {
                 renderMdToolArgs(bodyEl, tc.args);
@@ -18518,18 +19157,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       } else if (blk.kind === "harness") {
         parent.append(renderDockHarnessCard(blk));
       } else if (blk.kind === "compaction") {
-        const msg = {pending: isLive};
-        const isActiveCompaction = Boolean(blk.active && msg.pending);
+        const isActiveCompaction = Boolean(blk.active && isLive);
         parent.append(renderDockCompactionCard(isActiveCompaction, blk.detail || "", seatId));
       } else if (blk.kind === "subagent") {
         const row = document.createElement("div");
-        const st = blk.status === "fail" ? "fail" : (blk.status === "done" ? "done" : (isLive ? "running" : "done"));
+        const st = blk.status === "fail"
+          ? "fail"
+          : (blk.status === "cancelled" ? "cancelled" : (blk.status === "done" ? "done" : (isLive ? "running" : "done")));
         row.className = `dock-subagent-row is-${st}`;
         const badge = document.createElement("span");
         badge.className = "dock-subagent-badge";
         badge.textContent = st === "fail"
           ? t("dock.subagentFail", "서브에이전트 실패")
-          : (st === "done" ? t("dock.subagentDone", "서브에이전트 완료") : t("dock.subagentRunning", "서브에이전트 실행"));
+          : (st === "cancelled"
+            ? t("dock.subagentCancelled", "서브에이전트 중단")
+            : (st === "done" ? t("dock.subagentDone", "서브에이전트 완료") : t("dock.subagentRunning", "서브에이전트 실행")));
         const roleEl = document.createElement("strong");
         roleEl.className = "dock-subagent-role";
         roleEl.textContent = blk.role || "subagent";
@@ -18962,85 +19604,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (!msg._foldState || typeof msg._foldState !== "object") {
         msg._foldState = Object.create(null);
       }
-      const foldState = msg._foldState;
-      const foldCounters = {thinking: 0, tool: 0};
-      let activityGroupIdx = 0;
-      const elapsedSec = msg.startedAt && msg.updatedAt
-        ? Math.max(0, (Date.parse(msg.updatedAt) - Date.parse(msg.startedAt)) / 1000)
-        : 0;
+      const isLive = Boolean(msg.pending && !msg._stopping);
+      const isCancelled = Boolean(msg._stopping || msg.status === "cancelled" || msg.status === "interrupted" || msg.error);
+      if (msg._stopping) item.dataset.stopping = "1";
 
       const contentHost = msg.pending ? document.createElement("div") : item;
       if (msg.pending) {
         contentHost.className = "dock-live-content";
       }
-      const flushActivityEntries = (entries, isTrailing) => {
-        if (!entries || entries.length === 0) return;
-        const grp = createDockActivityGroup({
-          entries,
-          running: Boolean(msg.pending && isTrailing),
-          foldState,
-          foldKey: `activity:${activityGroupIdx++}`,
-          seatId: dockSeatId,
-          elapsedSec: isTrailing ? elapsedSec : 0,
-          counters: foldCounters
-        });
-        if (grp) contentHost.append(grp);
-      };
-
-      const hasStreamBlocks = !msg.error && Array.isArray(msg.streamBlocks) && msg.streamBlocks.length > 0;
       if (msg.pending) {
         item.append(renderTurnProgressBar(msg.turnState || null, msg.startedAt || msg.createdAt || ""));
       }
-      if (hasStreamBlocks) {
-        let pendingEntries = [];
-        for (const blk of msg.streamBlocks) {
-          if (!blk || !blk.kind) continue;
-          if (blk.kind === "thinking") {
-            if (blk.text) pendingEntries.push({kind: "thinking", text: blk.text});
-          } else if (blk.kind === "tool") {
-            if (Array.isArray(blk.items) && blk.items.length) {
-              for (const tc of blk.items) pendingEntries.push({kind:"tool", tool:{...tc, running:tc.status === "running" && msg.pending}});
-            } else if (Array.isArray(blk.lines)) {
-              for (const line of blk.lines) pendingEntries.push({kind: "tool", line});
-            }
-          } else if (blk.kind === "compaction") {
-            pendingEntries.push({kind: "compaction", active: Boolean(blk.active && msg.pending), detail: blk.detail || ""});
-          } else if (blk.kind === "subagent") {
-            pendingEntries.push({kind: "subagent", status: blk.status, role: blk.role || "subagent", detail: blk.detail || ""});
-          } else if (blk.kind === "harness") {
-            pendingEntries.push({kind: "harness", tag: blk.tag || "harness", detail: blk.detail || ""});
-          } else if (blk.kind === "text" && blk.text) {
-            flushActivityEntries(pendingEntries, false);
-            pendingEntries = [];
-            const segBody = document.createElement("div");
-            segBody.className = "dock-msg-body";
-            renderDockMarkdown(segBody, blk.text);
-            contentHost.append(segBody);
-          }
-        }
-        flushActivityEntries(pendingEntries, true);
-      } else {
-        const fallbackEntries = [];
-        if (parsed.thinking) fallbackEntries.push({kind: "thinking", text: parsed.thinking});
-        if (Array.isArray(msg.toolCalls)) {
-          for (const line of msg.toolCalls) fallbackEntries.push({kind: "tool", line});
-        }
-        flushActivityEntries(fallbackEntries, true);
-
-        if (msg.pending || msg.error) {
-          body.textContent = msg.text;
-        } else {
-          renderDockMarkdown(body, parsed.answer);
-        }
-        contentHost.append(body);
-      }
+      renderDockMessageStreamContent(contentHost, msg, {parsed, body, isLive, isCancelled});
 
       if (msg.pending) {
         item.append(contentHost);
-        const bar = document.createElement("md-linear-progress");
-        bar.setAttribute("indeterminate", "");
-        bar.className = "dock-runbar";
-        item.append(bar);
+        if (!msg._stopping) {
+          const bar = document.createElement("md-linear-progress");
+          bar.setAttribute("indeterminate", "");
+          bar.className = "dock-runbar";
+          item.append(bar);
+        }
       }
       if (msg.changeSummary) {
         const banner = document.createElement("div");
@@ -19074,26 +19658,37 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             item.append(createMermaidBlock(cmd.message, cmd.description || ""));
           }
         }
-        const interactiveCmds = msg.uiCommands.filter(c => c && c.type !== "diagram");
-        if (interactiveCmds.length > 0) {
-          const hasFill = interactiveCmds.some(c => c.type === "fill");
-          const attentionCount = interactiveCmds.filter(c => c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
-          const hasGuide = attentionCount > 0 || interactiveCmds.some(c => c.type === "highlight" || c.type === "scroll");
-          const guideBtn = document.createElement("button");
-          guideBtn.type = "button";
-          guideBtn.className = "dock-guide-replay";
-          if (attentionCount > 1) {
-            guideBtn.textContent = hasFill
-              ? t("dock.replayGuideAndFill", "단계별 안내 및 입력 다시 적용 ({n}단계)", {n: attentionCount})
-              : t("dock.replayGuide", "단계별 화면 안내 다시 보기 ({n}단계)", {n: attentionCount});
-          } else {
-            guideBtn.textContent = hasFill
-              ? (hasGuide ? t("dock.reapplyFillAndGuide", "입력값 및 화면 안내 다시 적용") : t("dock.reapplyFill", "입력값 다시 채우기"))
-              : t("dock.replayScreenGuide", "화면 안내 다시 보기");
-          }
-          guideBtn.onclick = () => executeDockUICommands(interactiveCmds);
-          item.append(guideBtn);
+      }
+      const rawReplayCmds = Array.isArray(msg.replayUiCommands) && msg.replayUiCommands.length > 0
+        ? msg.replayUiCommands
+        : (Array.isArray(msg.uiCommands) ? msg.uiCommands.filter(c => c && c.type !== "diagram") : []);
+      const interactiveCmds = typeof sanitizeReplayUICommands === "function"
+        ? sanitizeReplayUICommands(rawReplayCmds)
+        : rawReplayCmds.filter(c => c && c.type && c.type !== "diagram");
+      if (interactiveCmds.length > 0) {
+        const hasFill = interactiveCmds.some(c => c.type === "fill");
+        const attentionCount = interactiveCmds.filter(c => c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
+        const hasGuide = attentionCount > 0 || interactiveCmds.some(c => c.type === "highlight" || c.type === "scroll");
+        const guideBtn = document.createElement("button");
+        guideBtn.type = "button";
+        guideBtn.className = "dock-guide-replay";
+        if (attentionCount > 1) {
+          guideBtn.textContent = hasFill
+            ? t("dock.replayGuideAndFill", "단계별 안내 및 입력 다시 적용 ({n}단계)", {n: attentionCount})
+            : t("dock.replayGuide", "단계별 화면 안내 다시 보기 ({n}단계)", {n: attentionCount});
+        } else {
+          guideBtn.textContent = hasFill
+            ? (hasGuide ? t("dock.reapplyFillAndGuide", "입력값 및 화면 안내 다시 적용") : t("dock.reapplyFill", "입력값 다시 채우기"))
+            : t("dock.replayScreenGuide", "화면 안내 다시 보기");
         }
+        guideBtn.onclick = () => {
+          if (typeof replayDockUICommands === "function") {
+            replayDockUICommands(interactiveCmds, msg, guideBtn);
+          } else {
+            executeDockUICommands(interactiveCmds);
+          }
+        };
+        item.append(guideBtn);
       }
     }
     const row = document.createElement("div");
@@ -19145,16 +19740,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     syncDockStopButton();
   }
 
-  function patchPendingDockMessageInPlace(prevRow, msg) {
-    if (!prevRow?.isConnected || !msg?.pending || msg.role !== "assistant" || msg.error) return false;
-    const item = prevRow.querySelector(":scope > .dock-msg.pending");
-    const contentHost = item?.querySelector(":scope > .dock-live-content");
-    if (!item || !contentHost) return false;
-    const turnbar = item.querySelector(":scope > .nerv-turnbar");
-    if (turnbar) {
-      patchTurnProgressBar(turnbar, msg.turnState || null);
-    }
-    const staging = document.createElement("div");
+  function renderDockMessageStreamContent(contentHost, msg, {parsed = null, body = null, isLive = false, isCancelled = false} = {}) {
     if (!msg._foldState || typeof msg._foldState !== "object") {
       msg._foldState = Object.create(null);
     }
@@ -19164,60 +19750,103 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const elapsedSec = msg.startedAt && msg.updatedAt
       ? Math.max(0, (Date.parse(msg.updatedAt) - Date.parse(msg.startedAt)) / 1000)
       : 0;
-    const flushEntries = (entries, isTrailing) => {
+    const flushActivityEntries = (entries, isTrailing) => {
       if (!entries || entries.length === 0) return;
       const grp = createDockActivityGroup({
         entries,
-        running: Boolean(isTrailing),
+        running: Boolean(isLive && isTrailing),
+        cancelled: Boolean(!isLive && isCancelled),
         foldState,
         foldKey: `activity:${activityGroupIdx++}`,
         seatId: dockSeatId,
         elapsedSec: isTrailing ? elapsedSec : 0,
         counters: foldCounters
       });
-      if (grp) staging.append(grp);
+      if (grp) contentHost.append(grp);
     };
-    const hasStreamBlocks = Array.isArray(msg.streamBlocks) && msg.streamBlocks.length > 0;
+
+    const hasStreamBlocks = !msg.error && Array.isArray(msg.streamBlocks) && msg.streamBlocks.length > 0;
     if (hasStreamBlocks) {
+      const normalized = normalizeActivityBlocks(msg.streamBlocks, {isLive, cancelled: isCancelled});
       let pendingEntries = [];
-      for (const blk of msg.streamBlocks) {
+      for (const blk of normalized) {
         if (!blk || !blk.kind) continue;
         if (blk.kind === "thinking") {
           if (blk.text) pendingEntries.push({kind: "thinking", text: blk.text});
         } else if (blk.kind === "tool") {
           if (Array.isArray(blk.items) && blk.items.length) {
-            for (const tc of blk.items) pendingEntries.push({kind: "tool", tool: {...tc, running: tc.status === "running"}});
-          } else if (Array.isArray(blk.lines)) {
-            for (const line of blk.lines) pendingEntries.push({kind: "tool", line});
+            for (const tc of blk.items) {
+              pendingEntries.push({kind: "tool", tool: tc});
+            }
           }
         } else if (blk.kind === "compaction") {
-          pendingEntries.push({kind: "compaction", active: Boolean(blk.active), detail: blk.detail || ""});
+          pendingEntries.push({
+            kind: "compaction",
+            active: Boolean(blk.active && isLive),
+            cancelled: Boolean(blk.cancelled),
+            detail: blk.detail || ""
+          });
         } else if (blk.kind === "subagent") {
-          pendingEntries.push({kind: "subagent", status: blk.status, role: blk.role || "subagent", detail: blk.detail || ""});
+          pendingEntries.push({
+            kind: "subagent",
+            status: blk.status,
+            role: blk.role || "subagent",
+            detail: blk.detail || ""
+          });
         } else if (blk.kind === "harness") {
           pendingEntries.push({kind: "harness", tag: blk.tag || "harness", detail: blk.detail || ""});
         } else if (blk.kind === "text" && blk.text) {
-          flushEntries(pendingEntries, false);
+          flushActivityEntries(pendingEntries, false);
           pendingEntries = [];
           const segBody = document.createElement("div");
           segBody.className = "dock-msg-body";
           renderDockMarkdown(segBody, blk.text);
-          staging.append(segBody);
+          contentHost.append(segBody);
         }
       }
-      flushEntries(pendingEntries, true);
+      flushActivityEntries(pendingEntries, true);
     } else {
       const fallbackEntries = [];
-      if (msg.thinking) fallbackEntries.push({kind: "thinking", text: msg.thinking});
-      if (Array.isArray(msg.toolCalls)) {
-        for (const line of msg.toolCalls) fallbackEntries.push({kind: "tool", line});
+      const thinkingText = parsed ? parsed.thinking : msg.thinking;
+      if (thinkingText) fallbackEntries.push({kind: "thinking", text: thinkingText});
+      if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
+        const normTools = normalizeActivityBlocks([{kind: "tool", lines: msg.toolCalls}], {isLive, cancelled: isCancelled});
+        for (const b of normTools) {
+          if (b.kind === "tool" && Array.isArray(b.items)) {
+            for (const tc of b.items) fallbackEntries.push({kind: "tool", tool: tc});
+          }
+        }
       }
-      flushEntries(fallbackEntries, true);
-      const body = document.createElement("div");
-      body.className = "dock-msg-body";
-      body.textContent = msg.text;
-      staging.append(body);
+      flushActivityEntries(fallbackEntries, true);
+
+      const targetBody = body || (() => {
+        const el = document.createElement("div");
+        el.className = "dock-msg-body";
+        return el;
+      })();
+      if (msg.pending || msg.error) {
+        targetBody.textContent = msg.text;
+      } else {
+        renderDockMarkdown(targetBody, parsed ? parsed.answer : msg.text);
+      }
+      contentHost.append(targetBody);
     }
+  }
+
+  function patchPendingDockMessageInPlace(prevRow, msg) {
+    if (!prevRow?.isConnected || !msg?.pending || msg.role !== "assistant" || msg.error) return false;
+    const item = prevRow.querySelector(":scope > .dock-msg.pending");
+    const contentHost = item?.querySelector(":scope > .dock-live-content");
+    if (!item || !contentHost) return false;
+    if (Boolean(item.dataset.stopping === "1") !== Boolean(msg._stopping)) return false;
+    const turnbar = item.querySelector(":scope > .nerv-turnbar");
+    if (turnbar) {
+      patchTurnProgressBar(turnbar, msg.turnState || null);
+    }
+    const staging = document.createElement("div");
+    const isLive = Boolean(msg.pending && !msg._stopping);
+    const isCancelled = Boolean(msg._stopping || msg.status === "cancelled" || msg.status === "interrupted" || msg.error);
+    renderDockMessageStreamContent(staging, msg, {isLive, isCancelled});
     reconcileLiveStreamChildren(contentHost, Array.from(staging.children));
     return true;
   }
@@ -19768,15 +20397,40 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  function hasVisibleLocalProgressIndicator(dockActive) {
+    const pageProg = $("page-progress");
+    if (pageProg && !pageProg.hidden) return true;
+    const confirmWrap = $("confirm-progress-wrap");
+    if (confirmWrap && !confirmWrap.hidden) return true;
+    const planBanner = $("release-plan-progress-banner");
+    if (planBanner && !planBanner.hidden && planBanner.classList?.contains("is-running")) return true;
+    const drawer = $("dock-drawer");
+    const isDockVisible = typeof dockOpen !== "undefined"
+      ? Boolean(dockOpen)
+      : Boolean(drawer && !drawer.hidden && !drawer.classList?.contains("is-closing"));
+    if (dockActive && isDockVisible) return true;
+    const view = $("nerv-view");
+    if (view && typeof view.querySelector === "function") {
+      if (view.querySelector("md-linear-progress:not([hidden]), .dock-activity-spinner, .live-activity-stream, .workload-kcard.is-running")) {
+        return true;
+      }
+      if (caseTurnActive && view.querySelector(".nerv-stage-strip, .case-live-output, .run-live-card")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function syncGlobalTurnbar() {
     const bar = $("global-turnbar");
     const dockActive = Boolean(typeof dockBusy$ !== "undefined" && dockBusy$ ? dockBusy$.getValue() : false);
     const active = dockActive || Boolean(caseTurnActive);
+    const showBar = active && !hasVisibleLocalProgressIndicator(dockActive);
     if (bar) {
-      bar.hidden = !active;
+      bar.hidden = !showBar;
     }
     if (typeof document !== "undefined" && document.body) {
-      document.body.classList.toggle("is-turn-active", active);
+      document.body.classList.toggle("is-turn-active", showBar);
     }
   }
 
@@ -20100,6 +20754,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             });
           }
           if (current !== epoch) return;
+          setCaseTurnActive(false);
+          if (typeof hideProgress === "function") hideProgress();
           showToast((caseId ? `${caseId} · ` : "") + t("dock.stopped", "사용자에 의해 실행이 중단되었습니다."));
           queueDockLiveRefresh(0);
           await refresh({silent: true});
@@ -20127,6 +20783,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           body: JSON.stringify({reason: "operator_stop_dialog"})
         });
         if (current !== epoch) return;
+        msg.pending = false;
+        msg._stopping = false;
+        msg.status = "cancelled";
+        replaceDockMessage(seatId, msg);
+        emitDockBusy();
+        if (msg.caseId) setCaseTurnActive(false);
+        if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+        if (typeof hideProgress === "function") hideProgress();
         if (!msg.caseId && !res?.interrupted_count && msg._abortController) {
           msg._abortController.abort();
         } else if (!msg._abortController) {
@@ -20148,7 +20812,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (current !== epoch) return;
       if (!res?.interrupted_count) {
         throw new Error(t("dock.stopFailed", "실행 중단에 실패했습니다."));
-      } else if (!msg._abortController) {
+      }
+      msg.pending = false;
+      msg._stopping = false;
+      msg.status = "cancelled";
+      replaceDockMessage(seatId, msg);
+      emitDockBusy();
+      if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+      if (typeof hideProgress === "function") hideProgress();
+      if (!msg._abortController) {
         queueDockLiveRefresh(0);
       }
       showToast(t("dock.stopped", "사용자에 의해 실행이 중단되었습니다."));
@@ -20744,6 +21416,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (Array.isArray(res?.ui_commands) && res.ui_commands.length > 0) {
             pendingMsg.uiCommands = res.ui_commands;
           }
+          pendingMsg.seatId = targetSeatId;
+          pendingMsg.zone = res?.zone || ctxPayload.zone || zone || "";
+          pendingMsg.workspaceId = res?.workspace_id || ctxPayload.workspace_id || workspaceID || "";
+          pendingMsg.replayUiCommands = Array.isArray(res?.replay_ui_commands) ? res.replay_ui_commands : [];
+          pendingMsg.replayContextPath = res?.replay_context_path || ctxPayload.path || "";
           if (res?.change_summary) {
             pendingMsg.changeSummary = res.change_summary;
             pendingMsg.changePath = res.change_path || ctxPayload.path;
@@ -20787,7 +21464,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           pendingMsg.text = classified.text;
           replaceDockMessage(targetSeatId, pendingMsg);
         } finally {
-          if (currentEpoch === epoch && dockSeatId === targetSeatId) syncDockDestination();
+          if (currentEpoch === epoch) {
+            emitDockBusy();
+            if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+            if (!pendingMsg.pending && typeof hideProgress === "function") hideProgress();
+            if (dockSeatId === targetSeatId) syncDockDestination();
+          }
         }
       };
     }

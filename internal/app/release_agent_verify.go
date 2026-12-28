@@ -35,6 +35,10 @@ func verificationDeployment(rel delivery.Release, m delivery.TestMilestone) (req
 	if m.Mode != delivery.MilestoneModeAgentAuto || m.Script != "" || m.Workflow != "" {
 		return false, nil
 	}
+	return stageDeploymentDependency(rel, m)
+}
+
+func stageDeploymentDependency(rel delivery.Release, m delivery.TestMilestone) (required bool, err error) {
 	for _, deploy := range rel.TestSchedule {
 		if deploy.StageID != m.StageID || !selfDeployment(rel, deploy) {
 			continue
@@ -110,11 +114,11 @@ func (s *Service) checkConsultationTarget(ctx context.Context, c *caseflow.Case,
 // transitions the milestone to `running`, and launches asynchronous read-only verification
 // when a delegate harness is registered for the assigned seat.
 func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, releaseID, milestoneID string, force bool) (delivery.Release, string, error) {
-	return s.runAgentVerification(ctx, releaseID, milestoneID, force, "")
+	return s.runAgentVerification(ctx, releaseID, milestoneID, force, "", "")
 }
 
 // A delayed receipt may only start the exact pending milestone seen by the scan.
-func (s *Service) runAgentVerification(ctx context.Context, releaseID, milestoneID string, force bool, pendingScope string) (delivery.Release, string, error) {
+func (s *Service) runAgentVerification(ctx context.Context, releaseID, milestoneID string, force bool, pendingScope, rerunScope string) (delivery.Release, string, error) {
 	// Serialize lookup through binding so concurrent scheduler passes cannot
 	// create orphan cases before the release CAS chooses a winner.
 	s.verificationMu.Lock()
@@ -142,6 +146,11 @@ func (s *Service) runAgentVerification(ctx context.Context, releaseID, milestone
 		return delivery.Release{}, "", fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
 	}
 	ms := rel.TestSchedule[idx]
+	if rerunScope != "" {
+		if err := s.validateFailedVerification(ctx, rel, ms, rerunScope); err != nil {
+			return rel, "", err
+		}
+	}
 	if pendingScope != "" && (verificationScope(rel, ms) != pendingScope || s.GetReleaseArchive(rel.ReleaseID, rel.Zone, rel.Zone).Archived) {
 		return rel, ms.VerificationCaseID, nil
 	}
@@ -230,6 +239,14 @@ func (s *Service) runAgentVerification(ctx context.Context, releaseID, milestone
 		return delivery.Release{}, "", err
 	}
 
+	if rerunScope != "" {
+		if s.delegates[seatObj.Delegate] == nil || s.cells == nil && seatObj.Folder == "" {
+			return rel, "", errors.New("검증 실행기 사용 불가")
+		}
+		if err := s.prepareWorkSeat(rel.WorkspaceID, rel.Zone, seatObj); err != nil {
+			return rel, "", err
+		}
+	}
 	goal := fmt.Sprintf("[%s] %s 검증 (%s)", rel.Version, strings.TrimSpace(ms.Title), ms.MilestoneID)
 	if strings.TrimSpace(rel.Version) == "" {
 		goal = fmt.Sprintf("[%s] %s 검증 (%s)", rel.ReleaseID, strings.TrimSpace(ms.Title), ms.MilestoneID)
@@ -268,10 +285,12 @@ func (s *Service) runAgentVerification(ctx context.Context, releaseID, milestone
 
 	if _, ok := s.delegates[seatObj.Delegate]; ok && seatObj.Delegate != "" {
 		_, events, err := s.LoadCaseWithEvents(ctx, vc.ID)
-		if err != nil {
-			return updatedRel, vc.ID, err
+		if err == nil {
+			err = s.launchVerification(ctx, vc, events, updatedRel, updatedRel.TestSchedule[idx], 0, "", rerunScope != "")
 		}
-		err = s.launchVerification(ctx, vc, events, updatedRel, updatedRel.TestSchedule[idx], 0, "")
+		if err != nil && rerunScope != "" {
+			err = errors.Join(err, s.finishTriageVerification(context.WithoutCancel(ctx), vc, updatedRel, updatedRel.TestSchedule[idx], err))
+		}
 		if err != nil {
 			return updatedRel, vc.ID, err
 		}
@@ -301,7 +320,7 @@ func (s *Service) bindVerificationCaseToMilestone(ctx context.Context, plan deli
 		if err := checkMilestoneUpstream(rel, m); err != nil {
 			return delivery.Release{}, err
 		}
-		if !rel.State.CanUpdateMilestones() || rel.Deployment.CandidateBindingHash() != plan.Deployment.CandidateBindingHash() ||
+		if verificationScope(rel, m) != verificationScope(plan, expected) || !rel.State.CanUpdateMilestones() || rel.Deployment.CandidateBindingHash() != plan.Deployment.CandidateBindingHash() ||
 			!slices.Equal(rel.IncludedCases, plan.IncludedCases) || m.StageID != expected.StageID || m.RecoveryOnly != expected.RecoveryOnly ||
 			!reflect.DeepEqual(m.PublicationScope, expected.PublicationScope) || m.OwnerSeat != expected.OwnerSeat || m.VerificationCaseID != expected.VerificationCaseID || m.Status != expected.Status {
 			return delivery.Release{}, fmt.Errorf("%w: verification plan changed before binding %s", ErrInvalidReleaseState, caseID)

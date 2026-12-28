@@ -18,12 +18,14 @@ import (
 
 // ReleaseTestStartOptions controls targeted or forced release verification.
 type ReleaseTestStartOptions struct {
-	StageID     string
-	Workflow    string
-	MilestoneID string
-	Retry       bool
-	Force       bool
-	Confirm     []string
+	rerunScope         string
+	verificationCaseID *string
+	StageID            string
+	Workflow           string
+	MilestoneID        string
+	Retry              bool
+	Force              bool
+	Confirm            []string
 }
 
 // StartReleaseTests dispatches only operator-configured workflows. Environment
@@ -129,6 +131,11 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 	if !r.State.CanDeploy() {
 		return ErrReleaseFinalized
 	}
+	if opts.rerunScope != "" && !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
+		return opts.matches(&r, &m) && verificationScope(r, m) == opts.rerunScope && m.Trigger == delivery.TriggerDispatch
+	}) {
+		return ErrInvalidReleaseState
+	}
 	p, hasProj := s.GetProject(r.ProjectID, r.Zone)
 	projValid := hasProj && p.Zone == r.Zone && p.WorkspaceID == r.WorkspaceID && p.RepoID == r.TargetRepoID
 	// Build the phase queues from the initial snapshot. Manual activation
@@ -188,7 +195,10 @@ func (agentAutoRunner) Run(ctx context.Context, s *Service, r *delivery.Release,
 		}
 		return nextMilestone, s.recoverVerification(ctx, *r, *m)
 	}
-	_, _, err := s.RunReleaseAgentVerificationMilestone(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry)
+	_, id, err := s.runAgentVerification(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry, "", opts.rerunScope)
+	if opts.verificationCaseID != nil {
+		*opts.verificationCaseID = id
+	}
 	// A batch can continue other stages while the detached script is running.
 	if opts.MilestoneID == "" && errors.Is(err, errSelfDeployPending) {
 		return nextMilestone, nil
@@ -272,6 +282,23 @@ func (runner *ciAutoRunner) Run(ctx context.Context, s *Service, r *delivery.Rel
 		return nextMilestone, nil
 	}
 	conn, _, _ := s.selectCIConnectorForRelease(ctx, *r, r.Zone)
+	target, err := publicationFor(*r)
+	if err != nil {
+		return nextMilestone, err
+	}
+	if target.name != "" && target.milestone == m.MilestoneID {
+		if _, err := stageDeploymentDependency(*r, *m); err != nil {
+			if opts.Force || opts.MilestoneID != "" || opts.Workflow != "" {
+				return nextMilestone, err
+			}
+			// Leave the tag unreserved. Recovery replays the detached receipt
+			// before rebuilding the queues on the replacement server.
+			return nextMilestone, nil
+		}
+		if _, ok := conn.(port.ReleaseWorkflowPreflight); target.repo == "" && !ok {
+			return nextMilestone, errors.New("태그 발행 직전 검사 지원 커넥터 필요")
+		}
+	}
 	dispatch, ok := conn.(port.ReleaseWorkflowDispatcher)
 	if !ok {
 		return stopMode, fmt.Errorf("connector %s does not support workflow dispatch", p.CIConnector)
@@ -403,6 +430,22 @@ func (s *Service) recordTestDispatch(ctx context.Context, plan delivery.Release,
 		if !ok || !r.State.CanDeploy() || r.Version != plan.Version || r.Deployment.CandidateSHA != plan.Deployment.CandidateSHA || r.Deployment.Connector != plan.Deployment.Connector || curDisp != before || !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
 			return m.Workflow == workflow && m.StageID == stage && m.Trigger == delivery.TriggerDispatch
 		}) {
+			return port.ErrLedgerSeqConflict
+		}
+		if after.State == "sending" {
+			t, err := publicationFor(r)
+			if err != nil {
+				return err
+			}
+			for _, m := range r.TestSchedule {
+				if m.MilestoneID == t.milestone && m.Workflow == workflow {
+					if _, err := stageDeploymentDependency(r, m); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if !samePublicationScope(r, plan) {
 			return port.ErrLedgerSeqConflict
 		}
 		if r.TestDispatches == nil {

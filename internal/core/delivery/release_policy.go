@@ -10,7 +10,7 @@ import (
 // Only historical ledger entries lack a snapshot.
 type ReleasePolicy struct {
 	Repo         string             `json:"repo,omitempty"`
-	BackMerge    *BackMergePolicy   `json:"back_merge,omitempty"`
+	BackMerge    *BackMergeBinding  `json:"back_merge,omitempty"`
 	Tag          *TagPolicy         `json:"tag,omitempty"`
 	Publication  *PublicationPolicy `json:"publication,omitempty"`
 	SelfDeployID string             `json:"self_deploy_id,omitempty"`

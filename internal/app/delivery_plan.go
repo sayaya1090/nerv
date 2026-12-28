@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -113,7 +114,7 @@ func (s *Service) pinRecoveryTemplate(rel delivery.Release, m *delivery.TestMile
 }
 
 func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string, error) {
-	if rel.BackMerge != nil || rel.State == delivery.ReleaseBackMerging || rel.BackMergeCaseID != "" || len(rel.StageRollouts) > 0 || len(rel.DeploymentReceipts) > 0 || rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
+	if len(rel.BackMergeRuns) > 0 || rel.PublishedTag != nil || rel.BackMerge != nil || rel.State == delivery.ReleaseBackMerging || rel.BackMergeCaseID != "" || len(rel.StageRollouts) > 0 || len(rel.DeploymentReceipts) > 0 || rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
 		return "", errors.New("deployment operations are created by the release executor")
 	}
 	if rel.State == "" {
@@ -151,10 +152,13 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	}
 	rel.BaseBranch = delivery.NormalizeReleaseBranch(rel.BaseBranch)
 	if rel.BaseBranch == "" {
-		if defBr := strings.TrimSpace(s.ResolveDefaultBranchForRepo(rel.TargetRepoID)); defBr != "" {
+		if defBr := strings.TrimSpace(s.repoDefaultBranch(ctx, rel.TargetRepoID, rel.WorkspaceID, rel.Zone)); defBr != "" {
 			rel.BaseBranch = delivery.NormalizeReleaseBranch(defBr)
 		}
 		if rel.BaseBranch == "" {
+			if _, writes := s.cells.(port.ReleaseBranchEnsurer); writes {
+				return "", errors.New("release default branch not confirmed")
+			}
 			rel.BaseBranch = "main"
 		}
 	}
@@ -198,10 +202,21 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 			}
 			return "", fmt.Errorf("%w: %s (state=%s)", ErrReleaseAlreadyExists, rel.ReleaseID, prev.State)
 		}
+		if casAttempt == 0 {
+			if err := s.pinBackMerge(ctx, &rel); err != nil {
+				return "", err
+			}
+		}
+		if err := s.checkNewPublication(ctx, rel, snap.releases); err != nil {
+			return "", err
+		}
 		if rb := rel.EffectiveReleaseBranch(); rb != "" {
 			verified := false
-			if _, ok := s.cells.(port.ReleaseBranchEnsurer); ok {
+			if _, ok := s.cells.(port.ReleaseBranchEnsurer); ok && !rel.PRForbidden() {
 				if conn, _, auto := s.findPRConnectorForRepo(ctx, rel.WorkspaceID, rel.TargetRepoID); auto {
+					if p := rel.BackMergePolicy; p != nil && !rel.BackMergeDisabled() && (conn.Name() != p.Connector || conn.Target() != p.Repo) {
+						return "", errors.New("릴리즈 브랜치 생성 커넥터와 역병합 정책을 일치시키세요")
+					}
 					branchSHA, ensureErr := s.ensureRemoteReleaseBranch(ctx, rel.WorkspaceID, rel.TargetRepoID, rb, rel.EffectiveBaseBranch())
 					if ensureErr != nil {
 						return "", ensureErr
@@ -213,6 +228,15 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 						return "", fmt.Errorf("%s 후보 확인 실패: %w", rb, err)
 					}
 				}
+			}
+			if !verified && rel.BackMergePolicy != nil && !rel.BackMergeDisabled() && rel.Deployment.CandidateSHA == "" {
+				conn := s.connectorsSnapshot()[rel.BackMergePolicy.Connector]
+				tip, err := releaseTip(ctx, conn, rb)
+				if err != nil {
+					return "", fmt.Errorf("%s 확인 불가 · 릴리즈 브랜치와 조회 권한을 확인하세요", rb)
+				}
+				rel.Deployment.CandidateSHA = tip
+				verified = true
 			}
 			if !verified && rel.Deployment.CandidateSHA != "" {
 				if err := s.checkReleaseCandidate(ctx, rel, nil); err != nil {
@@ -325,6 +349,19 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		if expected := patch.expectedDeployment; expected != nil && (expected.CandidateSHA != cur.Deployment.CandidateSHA || expected.Connector != cur.Deployment.Connector) {
 			return delivery.Release{}, errors.New("release candidate changed concurrently; retry merge reconciliation")
 		}
+		if patch.addCaseID != "" && slices.Contains(cur.IncludedCases, patch.addCaseID) {
+			return cur, nil
+		}
+		if patch.CandidateSHA != nil && strings.TrimSpace(*patch.CandidateSHA) == cur.Deployment.CandidateSHA {
+			rest := patch
+			rest.CandidateSHA = nil
+			if reflect.DeepEqual(rest, ReleasePlanPatch{}) {
+				return cur, nil
+			}
+		}
+		if err := s.requireUnusedVersion(ctx, cur); err != nil {
+			return delivery.Release{}, err
+		}
 		resetFromStage := strings.TrimSpace(patch.ResetFromStage)
 		var resetStages map[string]bool
 		preservedMilestones := map[string]delivery.TestMilestone{}
@@ -363,6 +400,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			if t := strings.TrimSpace(*patch.Title); t != "" {
 				cur.Title = t
 			}
+		}
+		if p := cur.BackMergePolicy; p != nil && !cur.BackMergeDisabled() && (patch.ReleaseBranch != nil && *patch.ReleaseBranch != p.Branch || patch.BaseBranch != nil && *patch.BaseBranch != p.Base || patch.Connector != nil && *patch.Connector != p.Connector) {
+			return cur, errors.New("역병합 계획에 고정된 브랜치·커넥터는 변경할 수 없습니다")
 		}
 		if patch.ReleaseBranch != nil {
 			rawBranch := strings.TrimSpace(*patch.ReleaseBranch)
@@ -513,6 +553,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			cur.IncludedIssue = slices.Clone(patch.IncludedIssues)
 		}
 		if patch.HasPinnedPRs {
+			if cur.PRForbidden() && len(patch.PinnedPRs) > 0 {
+				return cur, errors.New("프로젝트 정책에서 고정 PR을 금지했습니다")
+			}
 			cur.PinnedPRs = delivery.NormalizePinnedReleasePRs(patch.PinnedPRs)
 		}
 		if patch.DeployCaseID != nil {
@@ -634,6 +677,22 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		}
 		if (shaChanged || patch.ReleaseBranch != nil || patch.Connector != nil) && cur.Deployment.CandidateSHA != "" {
 			if err := s.checkReleaseCandidate(ctx, cur, nil); err != nil {
+				return delivery.Release{}, err
+			}
+		}
+		oldTarget, err := publicationFor(snap.releases[cleanID])
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		newTarget, err := publicationFor(cur)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		if oldTarget.milestone != newTarget.milestone || oldTarget.repo != newTarget.repo {
+			return delivery.Release{}, errors.New("태그 게시 정책을 변경하려면 새 계획이 필요합니다")
+		}
+		if oldTarget.name != newTarget.name {
+			if err := s.checkNewPublication(ctx, cur, snap.releases); err != nil {
 				return delivery.Release{}, err
 			}
 		}

@@ -28,15 +28,55 @@ type ReleaseBackMergeResult struct {
 	Error             string               `json:"error,omitempty"`
 }
 
-func (s *Service) attemptBackMerge(ctx context.Context, r delivery.Release, res ReleaseBackMergeResult, p *caseflow.BackMergeProgress) ReleaseBackMergeResult {
-	conn, ops, ok := s.resolveGitHubOpsConnector(r, r.Deployment.Connector, "")
-	if !ok || conn == nil || ops == nil {
+func (s *Service) attemptBackMerge(ctx context.Context, r delivery.Release, res ReleaseBackMergeResult, p *caseflow.BackMergeProgress) (result ReleaseBackMergeResult) {
+	repo := ""
+	if p := r.BackMergePolicy; p != nil {
+		if p.BackMergeMode != "case" || p.Validate() != nil || p.Connector != r.Deployment.Connector || p.Base != r.EffectiveBaseBranch() || p.Branch != r.EffectiveReleaseBranch() {
+			res.Error = "back-merge policy mismatch"
+			return res
+		}
+		if !delivery.ValidCommitRevision(r.Deployment.CandidateSHA) {
+			res.Error = "invalid back-merge candidate"
+			return res
+		}
+		repo = p.Repo
+	}
+	conn, ops, ok := s.resolveGitHubOpsConnector(r, r.Deployment.Connector, repo)
+	if !ok || conn == nil || ops == nil || r.BackMergePolicy != nil && (conn.Name() != r.BackMergePolicy.Connector || conn.Target() != repo || !ops.AllowsPublicPush() || s.enforceConnectorOutboundReadPolicy(conn, r.Zone) != nil) {
 		res.Error = "connector_unavailable"
 		return res
 	}
 	head, base := res.ReleaseBranch, res.BaseBranch
 	res.Attempted = true
+	if r.BackMergePolicy != nil {
+		cmp, ok := conn.(port.BranchComparator)
+		if !ok {
+			res.Error = "remote comparison unavailable"
+			return res
+		}
+		// A successful merge response can precede visibility on the remote branch.
+		defer func() {
+			if !result.Merged || result.PRNumber == 0 {
+				return
+			}
+			for _, sha := range []string{result.MergeSHA, r.Deployment.CandidateSHA} {
+				if delivery.ValidCommitRevision(sha) {
+					diff, err := cmp.CompareRefs(ctx, sha, base)
+					if err == nil && diff.BehindBy == 0 && (diff.Status == "identical" || diff.Status == "ahead") {
+						continue
+					}
+				}
+				result.Merged = false
+				result.SkippedReason = "waiting"
+				return
+			}
+		}()
+	}
 	title := fmt.Sprintf("nerv(%s): back-merge %s into %s", r.ReleaseID, head, base)
+	body := fmt.Sprintf("Automatic back-merge after deployment of %s (%s).", r.ReleaseID, res.CaseID)
+	if r.BackMergePolicy != nil {
+		body += " Candidate: " + r.Deployment.CandidateSHA
+	}
 	if res.PRNumber == 0 {
 		// A previous process may have merged the release before recording a PR number.
 		if comp, ok := conn.(port.BranchComparator); ok && delivery.ValidCommitRevision(r.Deployment.CandidateSHA) {
@@ -45,7 +85,7 @@ func (s *Service) attemptBackMerge(ctx context.Context, r delivery.Release, res 
 				res.Error = err.Error()
 				return res
 			}
-			if cmp.AheadBy == 0 {
+			if cmp.AheadBy == 0 && (r.BackMergePolicy == nil || cmp.Status == "identical" || cmp.Status == "behind") {
 				res.Merged = true
 				res.SkippedReason = "already_merged"
 				p.HeadSHA = r.Deployment.CandidateSHA
@@ -57,7 +97,7 @@ func (s *Service) attemptBackMerge(ctx context.Context, r delivery.Release, res 
 			res.Error = "pr_creator_unavailable"
 			return res
 		}
-		created, err := creator.CreatePullRequest(ctx, port.CreatePRRequest{Title: title, Body: fmt.Sprintf("Automatic back-merge after deployment of %s (%s).", r.ReleaseID, res.CaseID), HeadBranch: head, BaseBranch: base})
+		created, err := creator.CreatePullRequest(ctx, port.CreatePRRequest{Title: title, Body: body, HeadBranch: head, BaseBranch: base})
 		if err != nil {
 			res.Error = fmt.Sprintf("create back-merge PR failed: %v", err)
 			return res
@@ -75,7 +115,7 @@ func (s *Service) attemptBackMerge(ctx context.Context, r delivery.Release, res 
 	}
 	inspect := func() (port.GitHubPRDetail, error) {
 		pr, err := ops.GetPullRequestDetail(ctx, res.PRNumber)
-		if err == nil && (pr.Number != res.PRNumber || pr.HeadRef != head || pr.BaseRef != base || pr.HeadSHA == "") {
+		if err == nil && (pr.Number != res.PRNumber || pr.HeadRef != head || pr.BaseRef != base || pr.HeadSHA == "" || r.BackMergePolicy != nil && (pr.Body != body || pr.HeadRepo != repo || !delivery.ValidCommitRevision(pr.HeadSHA) || !delivery.ValidCommitRevision(pr.BaseSHA))) {
 			err = fmt.Errorf("PR #%d branch or SHA mismatch", res.PRNumber)
 		}
 		return pr, err
@@ -100,7 +140,7 @@ func (s *Service) attemptBackMerge(ctx context.Context, r delivery.Release, res 
 				res.Error = e.Error()
 				return res
 			}
-			if diff.AheadBy != 0 {
+			if diff.AheadBy != 0 || r.BackMergePolicy != nil && diff.Status != "behind" && diff.Status != "identical" {
 				res.Error = "배포 후보가 병합 대상에 포함되지 않았습니다"
 				return res
 			}
@@ -145,7 +185,7 @@ func (s *Service) attemptBackMerge(ctx context.Context, r delivery.Release, res 
 		return res
 	}
 	res.SkippedReason = "waiting"
-	if live.Draft || live.Mergeable == nil || (live.MergeableState != "" && live.MergeableState != "clean" && live.MergeableState != "has_hooks") {
+	if r.BackMergePolicy != nil && live.MergeableState != "clean" || live.Draft || live.Mergeable == nil || (live.MergeableState != "" && live.MergeableState != "clean" && live.MergeableState != "has_hooks") {
 		return res
 	}
 	ci, hasCI := conn.(port.CIStatusProvider)

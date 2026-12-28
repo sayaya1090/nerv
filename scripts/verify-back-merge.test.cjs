@@ -61,3 +61,17 @@ test('audit rejects unrelated, incomplete, stale or superseded evidence',async()
     await assert.rejects(check);
   }
 });
+
+test('audit requires both actor checks for connector rotation',async()=>{
+  const {data,check}=fixture();
+  const run=data['/actions/runs/25'];
+  run.actor.login=run.triggering_actor.login='replacement';
+  await assert.rejects(check);
+  for(const id of [20,25]){
+    const {jobs}=data['/actions/runs/'+id+'/jobs?filter=latest&per_page=100'];
+    jobs.push({...jobs[0],id:id*10+2,name:'authorize'});
+  }
+  assert.equal((await check()).merge_actor,'replacement');
+  run.run_attempt=2;
+  await assert.rejects(check);
+});

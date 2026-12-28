@@ -60,6 +60,12 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 		}
 		effectiveIssues := s.EffectiveIssuesForReadiness(ctx, rel, issues)
 		readiness := rel.CheckReadiness(effectiveIssues, resolved)
+		if z == zone.Secure {
+			if err := s.InspectProductionTag(ctx, rel); err != nil {
+				readiness.Ready = false
+				readiness.Blockers = append(readiness.Blockers, err.Error())
+			}
+		}
 		prRep := s.InspectReleasePRs(ctx, rel)
 		if rel.State.CanDeploy() && prRep != nil {
 			delivery.ApplyPRReadinessBlockers(&readiness, prRep)
@@ -88,17 +94,18 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 	}
 
 	type releaseSummary struct {
-		ReleaseID      string                `json:"release_id"`
-		ProjectID      string                `json:"project_id"`
-		WorkspaceID    string                `json:"workspace_id,omitempty"`
-		Version        string                `json:"version"`
-		Title          string                `json:"title,omitempty"`
-		State          delivery.ReleaseState `json:"state"`
-		CandidateSHA   string                `json:"candidate_sha,omitempty"`
-		IncludedCases  []string              `json:"included_cases,omitempty"`
-		IncludedIssues []string              `json:"included_issues,omitempty"`
-		Ready          bool                  `json:"ready"`
-		Blockers       []string              `json:"blockers,omitempty"`
+		BackMergePolicy *delivery.BackMergePolicy `json:"back_merge_policy,omitempty"`
+		ReleaseID       string                    `json:"release_id"`
+		ProjectID       string                    `json:"project_id"`
+		WorkspaceID     string                    `json:"workspace_id,omitempty"`
+		Version         string                    `json:"version"`
+		Title           string                    `json:"title,omitempty"`
+		State           delivery.ReleaseState     `json:"state"`
+		CandidateSHA    string                    `json:"candidate_sha,omitempty"`
+		IncludedCases   []string                  `json:"included_cases,omitempty"`
+		IncludedIssues  []string                  `json:"included_issues,omitempty"`
+		Ready           bool                      `json:"ready"`
+		Blockers        []string                  `json:"blockers,omitempty"`
 	}
 	list := make([]releaseSummary, 0, len(rels))
 	for _, rel := range rels {
@@ -108,17 +115,18 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 		effectiveIssues := s.EffectiveIssuesForReadiness(ctx, rel, issues)
 		rep := rel.CheckReadiness(effectiveIssues, resolved)
 		list = append(list, releaseSummary{
-			ReleaseID:      rel.ReleaseID,
-			ProjectID:      rel.ProjectID,
-			WorkspaceID:    rel.WorkspaceID,
-			Version:        rel.Version,
-			Title:          rel.Title,
-			State:          rel.State,
-			CandidateSHA:   rel.Deployment.CandidateSHA,
-			IncludedCases:  rel.IncludedCases,
-			IncludedIssues: rel.IncludedIssue,
-			Ready:          rep.Ready,
-			Blockers:       rep.Blockers,
+			BackMergePolicy: rel.BackMergePolicy,
+			ReleaseID:       rel.ReleaseID,
+			ProjectID:       rel.ProjectID,
+			WorkspaceID:     rel.WorkspaceID,
+			Version:         rel.Version,
+			Title:           rel.Title,
+			State:           rel.State,
+			CandidateSHA:    rel.Deployment.CandidateSHA,
+			IncludedCases:   rel.IncludedCases,
+			IncludedIssues:  rel.IncludedIssue,
+			Ready:           rep.Ready,
+			Blockers:        rep.Blockers,
 		})
 	}
 	slices.SortFunc(list, func(a, b releaseSummary) int { return strings.Compare(a.ReleaseID, b.ReleaseID) })

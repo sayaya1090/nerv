@@ -283,7 +283,10 @@ func TestInitializeInstructionsIncludesGlobalProtocol(t *testing.T) {
 			t.Errorf("initialize instructions missing required protocol reference %q", want)
 		}
 	}
-	for _, forbidden := range []string{"open_worktree", "close_worktree"} {
+	if !strings.Contains(instr, "verification_instructions") {
+		t.Error("missing repository validation instructions")
+	}
+	for _, forbidden := range []string{"open_worktree", "close_worktree", "assembleDemo", "clients/web/ui", "go test"} {
 		if strings.Contains(instr, forbidden) {
 			t.Errorf("initialize instructions must not reference removed tool %q", forbidden)
 		}

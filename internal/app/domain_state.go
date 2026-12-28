@@ -156,6 +156,7 @@ type releaseState struct {
 	triageMu            sync.Mutex
 	verificationMu      sync.Mutex
 	releaseMu           sync.Mutex
+	releaseCloseMu      sync.Mutex
 	hubPublishMu        sync.Mutex
 	proposalMu          sync.Mutex
 	conflictRetryMu     sync.Mutex

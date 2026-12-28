@@ -184,9 +184,34 @@ test("CASE-NERV-738: dock pending inbox banner connects to #inbox-drawer with de
   ctx.setCaseTurnActive(true);
   assert.equal(turnbar.hidden, false);
   assert.equal(bodyEl.classList.contains("is-turn-active"), true);
+  // CASE-NERV-1133: local progress indicators suppress #global-turnbar duplication
+  const confirmWrap = registerEl("confirm-progress-wrap");
+  confirmWrap.hidden = false;
+  ctx.syncGlobalTurnbar();
+  assert.equal(turnbar.hidden, true, "confirm modal progress must suppress #global-turnbar");
+  confirmWrap.hidden = true;
+  const pageProg = registerEl("page-progress");
+  pageProg.hidden = false;
+  ctx.syncGlobalTurnbar();
+  assert.equal(turnbar.hidden, true, "#page-progress must suppress #global-turnbar");
+  pageProg.hidden = true;
+  ctx.syncGlobalTurnbar();
+  assert.equal(turnbar.hidden, false, "#global-turnbar restores when local progress clears and turn is still active");
   ctx.setCaseTurnActive(false);
   assert.equal(turnbar.hidden, true);
   assert.equal(bodyEl.classList.contains("is-turn-active"), false);
+});
+
+test("CASE-NERV-1133: #page-progress is scoped to initial route transitions and excluded from confirm modal progress", () => {
+  const navJs = read("clients/web/ui/shell-ui/src/main/webapp/js/05-core-routing-nav.js");
+  const confirmJs = read("clients/web/ui/shell-ui/src/main/webapp/js/08-confirm-and-toast.js");
+  const bootJs = read("clients/web/ui/shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js");
+
+  assert.match(navJs, /isInitialRouteTransition && !opts\.refreshing && !opts\.livePulse/);
+  const startConfirmBody = confirmJs.match(/function startConfirmProgress\(action\) \{[\s\S]*?\n  \}/);
+  assert.ok(startConfirmBody, "startConfirmProgress must exist");
+  assert.doesNotMatch(startConfirmBody[0], /pageProg\.hidden\s*=\s*false/, "startConfirmProgress must not duplicate #page-progress");
+  assert.match(bootJs, /setCaseTurnActive\(false\);\s*if \(typeof hideProgress === "function"\) hideProgress\(\);/);
 });
 
 test("CASE-NERV-738: HTML, CSS, GWT bridge, CaseDetailPanel, and KO/EN i18n are wired cleanly", () => {

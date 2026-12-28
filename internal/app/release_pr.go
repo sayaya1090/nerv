@@ -11,10 +11,11 @@ import (
 )
 
 var (
-	githubPRURLRe = regexp.MustCompile(`https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)`)
-	githubPRRefRe = regexp.MustCompile(`(?i)^github:([^/\s#]+/[^/\s#]+)#(\d+)$`)
-	gitlabMRURLRe = regexp.MustCompile(`https?://[^/\s]+/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)/-/merge_requests/(\d+)`)
-	gitlabMRRefRe = regexp.MustCompile(`(?i)^gitlab:([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)!(\d+)$`)
+	githubPRPathRe = regexp.MustCompile(`^/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)/?$`)
+	githubPRURLRe  = regexp.MustCompile(`https?://[^\s/]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+`)
+	githubPRRefRe  = regexp.MustCompile(`(?i)^github:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$`)
+	gitlabMRURLRe  = regexp.MustCompile(`^https?://[^/@?#\s]+/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)/-/merge_requests/([1-9][0-9]*)/?$`)
+	gitlabMRRefRe  = regexp.MustCompile(`(?i)^gitlab:([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)!(\d+)$`)
 )
 
 // ReleaseProgressEvent reports real-time step progress for long-running release operations.

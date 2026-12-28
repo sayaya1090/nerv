@@ -7,6 +7,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -32,6 +33,21 @@ func TestAssignmentMCP(t *testing.T) {
 	assignment, err := g.tool(ctx, "get_assignment", nil)
 	if err != nil || assignment.(map[string]any)["workdir"] != g.cell.Path || assignment.(map[string]any)["session"] != g.session {
 		t.Fatalf("%v %v", assignment, err)
+	}
+	s.WithProjects(map[string]delivery.Project{
+		"rust":  {RepoID: "lib", VerificationInstructions: "cargo test"},
+		"web":   {RepoID: "web", VerificationInstructions: "npm test"},
+		"other": {RepoID: "lib", WorkspaceID: "other", VerificationInstructions: "other"},
+		"open":  {RepoID: "lib", Zone: zone.Open, VerificationInstructions: "open"},
+	})
+	g.cell.RepoID, g.cell.RepoBacked = "lib", true
+	result, err := g.assignment(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks, _ := result.(map[string]any)["verification_instructions"].([]string)
+	if len(checks) != 1 || checks[0] != "cargo test" {
+		t.Fatalf("instructions: %v", checks)
 	}
 	report := []byte(`{"key":"r","todo_id":"verify","report":"**test evidence**"}`)
 	for range 2 {

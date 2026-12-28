@@ -719,6 +719,18 @@ final class ReleaseDetailCard {
         int minutes = (int) Math.max(0, ((done ? updated : System.currentTimeMillis() / 1000.0) - started) / 60);
         add(panel, "small", minutes + " " + Labels.t("releases.bm.minutes", "분 경과") + " · " + Labels.t("releases.bm.updated", "마지막 갱신") + " " + new elemental2.core.JsDate(updated * 1000).toISOString());
         if (!done && minutes >= 30) add(panel, "p", Labels.t("releases.bm.late", "장기 대기 · 실행 로그와 권한을 확인하세요")).setAttribute("role", "alert");
+        for (JSONObject run : Releases.objects(release, "back_merge_runs")) {
+            String purpose = str(run, "purpose");
+            if ("prepare".equals(purpose)) purpose = Labels.t("releases.bm.prepare", "PR 준비");
+            if ("merge".equals(purpose)) purpose = Labels.t("releases.bm.merge", "병합");
+            String label = "#" + str(run, "attempt") + " · " + purpose + " · " + str(run, "result");
+            String url = str(run, "run_url");
+            if (url.startsWith("https://")) Releases.fieldExternalLink(panel, Labels.t("releases.bm.run", "Actions 실행"), label, url);
+            else add(panel, "p", label);
+            String times = new elemental2.core.JsDate(run.get("requested_at").isNumber().doubleValue() * 1000).toISOString();
+            if (run.get("completed_at") != null) times += " → " + new elemental2.core.JsDate(run.get("completed_at").isNumber().doubleValue() * 1000).toISOString();
+            add(panel, "small", times);
+        }
         String origin = "created".equals(str(gate, "origin")) ? Labels.t("releases.bm.created", "PR 생성") : Labels.t("releases.bm.reuse", "기존 PR 재사용");
         String[] keys = {"pr_url", "run_url", "job_url", "ci_url"};
         String[] labels = {origin + " #" + str(gate, "pr_number"), Labels.t("releases.bm.run", "Actions 실행"), Labels.t("releases.bm.job", "작업 로그"), "CI"};
@@ -733,6 +745,16 @@ final class ReleaseDetailCard {
     private static void renderMergeStatus(HTMLElement card, HTMLElement lineage, JSONObject row) {
         JSONObject release = obj(row, "release");
         JSONObject gate = release == null ? null : obj(release, "back_merge_milestone");
+        JSONObject policy = release == null ? null : obj(release, "back_merge_policy");
+        if (policy != null) {
+            add(card, "p", Labels.t("releases.bm.back_merge_mode", "역병합 방식") + " · " + str(policy,"back_merge_mode") + " · PR " + str(policy,"pr_usage")
+                    + " · " + str(policy,"reason"));
+            add(card, "small", Labels.t("releases.bm.scope", "케이스 PR 생성(auto_pr) · 검증 후 병합(auto_merge_on_verify)은 케이스별 설정 · 계획 생성 시 병합(auto_merge_prs)") + " · auto_pr=" + policy.get("auto_pr") + " · auto_merge_prs=" + policy.get("auto_merge_prs"));
+            if ("actions".equals(str(policy,"back_merge_mode"))) {
+                add(card, "small", str(policy,"repo") + " · " + str(release,"release_branch") + " → " + str(release,"base_branch")
+                        + " · " + str(policy,"back_merge_workflow") + " · " + str(policy,"back_merge_ci") + " / " + str(policy,"back_merge_check") + " · " + str(policy,"back_merge_method"));
+            }
+        } else if (release != null) add(card, "small", Labels.t("releases.bm.legacy", "기존 계획 · 저장된 역병합 경로 유지"));
         if (gate != null) actionGate(card, release, gate);
         JSONObject bm = gate == null ? obj(row, "back_merge") : null;
         if (bm != null && str(bm, "case_id").isEmpty()) {

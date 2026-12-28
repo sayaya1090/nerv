@@ -644,6 +644,11 @@ func cloneDecisionItem(d caseflow.DecisionItem) caseflow.DecisionItem {
 }
 
 func cloneRelease(r delivery.Release) delivery.Release {
+	r.BackMergeRuns = slices.Clone(r.BackMergeRuns)
+	if r.BackMerge != nil {
+		m := *r.BackMerge
+		r.BackMerge = &m
+	}
 	if r.TestPlanReview != nil {
 		tpr := *r.TestPlanReview
 		r.TestPlanReview = &tpr
@@ -668,6 +673,10 @@ func cloneRelease(r delivery.Release) delivery.Release {
 			rcpts[i] = rc
 		}
 		r.DeploymentReceipts = rcpts
+	}
+	if r.PublishedTag != nil {
+		tag := *r.PublishedTag
+		r.PublishedTag = &tag
 	}
 	r.IncludedCases = slices.Clone(r.IncludedCases)
 	r.IncludedIssue = slices.Clone(r.IncludedIssue)

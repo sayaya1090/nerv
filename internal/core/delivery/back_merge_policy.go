@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// BackMergePolicy pins the trusted Actions entry point and the PR CI wakeup.
-type BackMergePolicy struct {
+// BackMergeBinding pins the trusted Actions entry point and the PR CI wakeup.
+type BackMergeBinding struct {
 	Repo       string `json:"repo"`
 	Connector  string `json:"connector"`
 	BaseBranch string `json:"base_branch"`
@@ -26,7 +26,7 @@ func validBackBranch(branch string) bool {
 		!strings.HasPrefix(branch, "refs/") && !strings.Contains(branch+"/", ".lock/")
 }
 
-func (p BackMergePolicy) Validate() error {
+func (p BackMergeBinding) Validate() error {
 	if !backRepoPattern.MatchString(p.Repo) || p.Connector == "" || strings.TrimSpace(p.Connector) != p.Connector ||
 		!validBackBranch(p.BaseBranch) ||
 		!backWorkflowPattern.MatchString(p.Workflow) || !backWorkflowPattern.MatchString(p.CIWorkflow) || p.Workflow == p.CIWorkflow {
@@ -36,13 +36,13 @@ func (p BackMergePolicy) Validate() error {
 }
 
 // LegacyBackMergePolicy is only for records created before policy snapshots.
-func LegacyBackMergePolicy(connector string) BackMergePolicy {
-	return BackMergePolicy{Repo: "sayaya1090/nerv", Connector: connector, BaseBranch: "main", Workflow: "back-merge.yml", CIWorkflow: "ci.yml"}
+func LegacyBackMergePolicy(connector string) BackMergeBinding {
+	return BackMergeBinding{Repo: "sayaya1090/nerv", Connector: connector, BaseBranch: "main", Workflow: "back-merge.yml", CIWorkflow: "ci.yml"}
 }
 
-func (m BackMergeMilestone) ActionPolicy() BackMergePolicy {
+func (m BackMergeMilestone) ActionPolicy() BackMergeBinding {
 	if m.BaseBranch == "" && m.Workflow == "" && m.CIWorkflow == "" {
 		return LegacyBackMergePolicy(m.Connector)
 	}
-	return BackMergePolicy{Repo: m.Repo, Connector: m.Connector, BaseBranch: m.BaseBranch, Workflow: m.Workflow, CIWorkflow: m.CIWorkflow}
+	return BackMergeBinding{Repo: m.Repo, Connector: m.Connector, BaseBranch: m.BaseBranch, Workflow: m.Workflow, CIWorkflow: m.CIWorkflow}
 }

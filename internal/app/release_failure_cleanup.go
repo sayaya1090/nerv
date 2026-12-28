@@ -237,6 +237,9 @@ func (s *Service) retireClosedReleaseFix(ctx context.Context, rid, cid string) e
 	seq := events[len(events)-1].Seq
 	included := slices.Contains(r.IncludedCases, cid)
 	if included {
+		if err := s.requireUnusedVersion(ctx, r); err != nil {
+			return errReleaseFixHeld
+		}
 		r.IncludedCases = slices.DeleteFunc(slices.Clone(r.IncludedCases), func(id string) bool { return id == cid })
 		if r.Deployment.DeployCaseID == cid {
 			r.Deployment.DeployCaseID = ""

@@ -71,6 +71,9 @@ func TestReadReleaseTag(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := g.ReadReleaseTag(t.Context(), "v2", sha)
+			if ref := g.ReadReleaseTagRef(t.Context(), "v2", sha); ref.Status != tc.status || ref.CommitSHA != got.CommitSHA || ref.NotesStatus != "not_checked" {
+				t.Fatal(ref)
+			}
 			for _, version := range []string{"2", "v2"} {
 				err := g.CheckReleaseWorkflow(t.Context(), ".github/workflows/release-tag.yml", sha, map[string]string{"version": version, "sha": sha})
 				if (err == nil) != (tc.status == "match" || tc.status == "missing") {

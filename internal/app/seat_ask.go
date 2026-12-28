@@ -17,6 +17,23 @@ import (
 
 const inFlightLiveChatPrefix = "[운영자 실시간 대화 - reply_operator 도구로 현재 작업을 중단하지 않고 바로 답변할 수 있습니다]"
 
+type dockContextPathKey struct{}
+
+// WithDockContextPath binds the sanitized console path from which a dock inquiry originated
+// so manual UI replay can verify target/screen consistency before re-applying form drafts.
+func WithDockContextPath(ctx context.Context, path string) context.Context {
+	clean := strings.TrimSpace(path)
+	if len(clean) > 256 || !isSafeInternalGuidePath(clean) {
+		return ctx
+	}
+	return context.WithValue(ctx, dockContextPathKey{}, clean)
+}
+
+func dockContextPathFrom(ctx context.Context) string {
+	p, _ := ctx.Value(dockContextPathKey{}).(string)
+	return p
+}
+
 func (s *Service) markRunHadInFlightChat(runID string) {
 	id := strings.TrimSpace(runID)
 	if s == nil || id == "" {
@@ -256,6 +273,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	var thinkingText string
 	var timelineLines []string
 	var uiCommands []UICommand
+	var replayUICommands []UICommand
 	var mcpChange *mcpChangeRecord
 	var inquiryStatus string
 	var cancelled bool
@@ -481,12 +499,15 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					if len(capturedThinking) > 0 {
 						thinkingText = strings.Join(capturedThinking, "\n")
 					}
-					// Live commands must never be persisted or replayed from the inquiry.
-					for _, cmd := range uiCmdCollector.snapshot() {
+					// Live commands must never be persisted into auto-executed UICommands.
+					// Sanitized manual-replay commands are stored separately in ReplayUICommands.
+					collectedCmds := uiCmdCollector.snapshot()
+					for _, cmd := range collectedCmds {
 						if cmd.CommandID == "" {
 							uiCommands = append(uiCommands, cmd)
 						}
 					}
+					replayUICommands = buildReplayUICommands(collectedCmds, secrets)
 					mcpChange = changeCol.snapshot()
 					toolMu.Unlock()
 				}
@@ -596,11 +617,15 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		Answer:       answer,
 		ToolCalls:    toolCalls,
 		Thinking:     thinkingText,
-		StreamBlocks: streamBlocks,
-		UICommands:   uiCommands,
-		Source:       source,
+		StreamBlocks:     streamBlocks,
+		UICommands:       uiCommands,
+		ReplayUICommands: replayUICommands,
+		Source:           source,
 		Error:        consultErrStr,
 		AskedAt:      time.Now().Format(time.RFC3339),
+	}
+	if len(replayUICommands) > 0 {
+		inq.ReplayContextPath = dockContextPathFrom(ctx)
 	}
 	if mcpChange != nil {
 		inq.ChangeTarget = mcpChange.Target

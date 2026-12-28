@@ -251,6 +251,13 @@ final class ReleaseStageForm {
         String initBranch = isUpdate && !str(editing, "default_branch").trim().isEmpty() ? str(editing, "default_branch").trim() : recBranch;
         HTMLElement branchInput = textField(deployGrid, "proj-branch", Labels.t("releases.proj.branch", "배포 브랜치"), "main", initBranch);
 
+        Map<String, HTMLElement> backFields = new LinkedHashMap<>();
+        backFields.put("back_merge_mode", policySelect(deployGrid, "proj-back_merge_mode", Labels.t("releases.bm.back_merge_mode", "역병합 방식"), isUpdate ? str(editing, "back_merge_mode") : "", new String[][]{{"disabled", Labels.t("releases.bm.disabled", "사용 안 함")}, {"case", Labels.t("releases.bm.case", "케이스 기반")}, {"actions", Labels.t("releases.bm.actions", "GitHub Actions")}}));
+        backFields.put("pr_usage", policySelect(deployGrid, "proj-pr_usage", Labels.t("releases.bm.pr_usage", "프로젝트 PR 사용"), isUpdate ? str(editing, "pr_usage") : "", new String[][]{{"allowed", Labels.t("releases.bm.allowed", "허용")}, {"forbidden", Labels.t("releases.bm.forbidden", "금지")}}));
+        backFields.put("back_merge_workflow", textField(deployGrid, "proj-back_merge_workflow", Labels.t("releases.bm.back_merge_workflow", "역병합 워크플로"), "sync.yml", isUpdate ? str(editing, "back_merge_workflow") : ""));
+        backFields.put("back_merge_ci", textField(deployGrid, "proj-back_merge_ci", Labels.t("releases.bm.back_merge_ci", "역병합 검증 워크플로"), "verify.yml", isUpdate ? str(editing, "back_merge_ci") : ""));
+        backFields.put("back_merge_check", textField(deployGrid, "proj-back_merge_check", Labels.t("releases.bm.back_merge_check", "필수 검사"), "quality-check", isUpdate ? str(editing, "back_merge_check") : ""));
+        backFields.put("back_merge_method", textField(deployGrid, "proj-back_merge_method", Labels.t("releases.bm.back_merge_method", "병합 방식"), "merge", isUpdate ? str(editing, "back_merge_method") : ""));
         String initEnv = isUpdate && !str(editing, "default_environment").trim().isEmpty() ? str(editing, "default_environment").trim() : "production";
         HTMLElement envSelect = add(deployGrid, "md-outlined-select", "");
         envSelect.id = "proj-env";
@@ -508,6 +515,9 @@ final class ReleaseStageForm {
             body.put("description", new JSONString(descVal));
             body.put("repo_id", new JSONString(repo));
             body.put("workspace_id", new JSONString(workspaceInput == null ? initialWorkspace : fieldValue(workspaceInput).trim()));
+            for (Map.Entry<String, HTMLElement> field : backFields.entrySet()) {
+                body.put(field.getKey(), new JSONString(fieldValue(field.getValue()).trim()));
+            }
             body.put("default_branch", new JSONString(selectedUpstreams.isEmpty() ? fieldValue(branchInput).trim() : ""));
             body.put("default_environment", new JSONString(fieldValue(envSelect).trim()));
             body.put("default_strategy", new JSONString(stratSelect == null ? initStrat : fieldValue(stratSelect).trim()));
@@ -685,6 +695,21 @@ final class ReleaseStageForm {
         el.removeAttribute("hidden");
     }
 
+
+    private static HTMLElement policySelect(HTMLElement parent, String id, String label, String value, String[][] choices) {
+        HTMLElement select = add(parent, "md-outlined-select", "");
+        select.id = id;
+        select.setAttribute("label", label);
+        select.setAttribute("placeholder", Labels.t("releases.bm.unset", "선택 필요"));
+        for (String[] choice : choices) {
+            HTMLElement opt = add(select, "md-select-option", "");
+            opt.setAttribute("value", choice[0]);
+            if (choice[0].equals(value)) opt.setAttribute("selected", "");
+            add(opt, "div", choice[1]).setAttribute("slot", "headline");
+        }
+        setFieldValue(select, value);
+        return select;
+    }
 
     static HTMLElement textField(HTMLElement parent, String id, String label, String placeholder, String value) {
         HTMLElement tf = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");

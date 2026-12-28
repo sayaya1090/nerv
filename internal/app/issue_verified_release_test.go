@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
@@ -268,6 +270,14 @@ func TestReconcilePendingReleaseCloses_HealsMissedExternalCloses(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if svc.ReconcilePendingReleaseCloses(ctx, zone.Secure) != 0 || len(conn.pushes) != 0 {
+		t.Fatal("unbound issue was closed")
+	}
+	rel := delivery.Release{ReleaseID: "REL-495", Zone: zone.Secure, State: delivery.ReleaseReleased, IncludedIssue: []string{missed.IssueID, alreadyClosed.IssueID}}
+	raw, _ := json.Marshal(rel)
+	if _, err := st.AppendGlobal(ctx, rel.Zone, ledger.Event{Type: ledger.ReleaseDeployed, Zone: rel.Zone, Actor: ledger.Actor{Kind: "manager", ID: "test"}, Data: raw}); err != nil {
+		t.Fatal(err)
+	}
 	reconciled := svc.ReconcilePendingReleaseCloses(ctx, zone.Secure)
 	if reconciled != 1 {
 		t.Fatalf("expected 1 missed released issue reconciled, got %d", reconciled)
@@ -490,5 +500,127 @@ func TestCompleteAutonomousVerified_SurfacesIssueUpdateRetryFailureAndRetriesSyn
 	}
 	if !finalCase.Decisions[syncDecID].Resolved {
 		t.Fatal("expected standalone SyncLinkedIssuesForVerifiedCase to auto-resolve open retry_issue_sync decision")
+	}
+}
+
+type releaseTracker struct {
+	fakeReleasePRConnector
+	close *stubReleaseCloseConnector
+}
+
+func (f *releaseTracker) SupportsIssueClose(ref string) bool { return f.close.SupportsIssueClose(ref) }
+func (f *releaseTracker) PushGovernanceStatus(ctx context.Context, p port.ExternalStatusPush) error {
+	return f.close.PushGovernanceStatus(ctx, p)
+}
+
+func TestReleaseIssuePRAndRestart(t *testing.T) {
+	ctx := t.Context()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := &stubReleaseCloseConnector{name: "gh", zone: zone.Secure, failRemaining: 1, failErr: errors.New("HTTP 401 sensitive response")}
+	tracker := &releaseTracker{fakeReleasePRConnector: fakeReleasePRConnector{name: "gh", target: conn.Target(), allowPush: true, prs: map[int]port.GitHubPRDetail{123: {Number: 123, Merged: true, State: "closed", HeadRef: "nerv/case-pr-1", BaseRef: "main", HeadSHA: "abcdef1234567890", MergeSHA: strings.Repeat("a", 40)}}}, close: conn}
+	restart := func() *Service {
+		return NewService(store, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"gh": tracker})
+	}
+	s := restart()
+	c, err := s.OpenCase(ctx, "CASE-PR-1", "fix layout", zone.Secure, 30, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := delivery.Issue{IssueID: "ISS-A", Title: "original", Kind: "bug", Severity: delivery.SeverityMedium, Zone: c.Zone, ActiveCaseID: c.ID, Status: delivery.IssueInCase, ExternalRef: "github:sayaya1090/nerv#10", SourceConnector: "gh"}
+	j := i
+	j.IssueID = "ISS-B"
+	j.ActiveCaseID = ""
+	j.ExternalRef = "github:sayaya1090/nerv#11"
+	j.Status = delivery.IssueVerified
+	excluded := j
+	excluded.IssueID = "ISS-X"
+	excluded.ExternalRef = "github:sayaya1090/nerv#12"
+	if err := s.UpdateIssuesBatch(ctx, []delivery.Issue{i, j, excluded}); err != nil {
+		t.Fatal(err)
+	}
+	pr := &fakePRConnector{name: "gh", target: conn.Target(), autoPR: true, allowPush: true}
+	s.connectors["gh"] = pr
+	s.cells = &fakePRCellProvider{slug: conn.Target()}
+	get := func(id string) delivery.Issue {
+		t.Helper()
+		items, e := s.ListIssues(ctx, c.Zone)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return items[id]
+	}
+	for range 2 {
+		_, err = s.deliverCasePR(ctx, c, archetype.Seat{SeatID: "dev", RepoID: "repo", Zone: c.Zone}, "sess", "case_solve", port.Cell{RepoBacked: true, RepoID: "repo", HeadSHA: "abcdef1234567890"}, "main", "Fixes #10", pr, pr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := get(i.IssueID)
+		if got.Status != delivery.IssueInCase || len(got.ExternalPRRefs) != 1 || got.ExternalPRURLs["github:sayaya1090/nerv#123"] != "https://github.com/sayaya1090/nerv/pull/123" || !strings.Contains(pr.lastReq.Body, "\nRefs #10\n") || strings.Contains(pr.lastReq.Body, "Fixes #10") || strings.Contains(pr.lastReq.Body, "#11") {
+			t.Fatal(got, pr.lastReq.Body)
+		}
+	}
+	_, err = store.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Data: []byte(`{"from":"triage","to":"verified","reason":"done"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = restart()
+	sha := strings.Repeat("a", 40)
+	r := delivery.Release{ReleaseID: "REL-TEST-1127", Version: "v1.0.0", Title: "test", Zone: c.Zone, ReleaseBranch: "none", IncludedIssue: []string{j.IssueID}, IncludedCases: []string{c.ID}, TestSchedule: []delivery.TestMilestone{{MilestoneID: "ci", Title: "ci", Status: delivery.MilestonePassed, VerifiedSHA: sha}}, Deployment: delivery.DeploymentPlan{Environment: delivery.EnvStaging, CandidateSHA: sha, RollbackRef: "v0"}}
+	if _, err = s.PlanRelease(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DeployRelease(ctx, r.ReleaseID, strings.Repeat("b", 40)); err == nil || len(conn.pushes) != 0 {
+		t.Fatal("invalid deployment closed issues", err)
+	}
+	if _, err = s.DeployRelease(ctx, r.ReleaseID, sha); err != nil {
+		t.Fatal(err)
+	}
+	a := get(i.IssueID)
+	if len(conn.pushes) != 2 || a.Status != delivery.IssueReleased || a.ClosedBySeat != "" || !strings.Contains(a.ResolutionNote, "HTTP 401") || strings.Contains(a.ResolutionNote, "sensitive") || get(j.IssueID).ClosedBySeat != "nerv-release" || get(excluded.IssueID).Status != delivery.IssueVerified {
+		t.Fatal(a, conn.pushes)
+	}
+	s = restart()
+	for _, want := range []int{1, 0} {
+		if sum, err := s.PullExternalConnector(ctx, "gh"); err != nil || sum.IssuesUpdated != want {
+			t.Fatal(sum, err)
+		}
+	}
+	if len(conn.pushes) != 3 || conn.pushes[2].TargetRef != i.ExternalRef || get(i.IssueID).ClosedBySeat != "nerv-release" || len(get(i.IssueID).ExternalPRRefs) != 1 {
+		t.Fatal(conn.pushes, get(i.IssueID))
+	}
+}
+
+func TestReleaseCloseCaseGateRestart(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracker := &stubReleaseCloseConnector{name: "tracker", zone: zone.Secure}
+	gh := &fakeBackMergeConnector{fakeReleasePRConnector: fakeReleasePRConnector{name: "gh", target: tracker.Target(), allowPush: true, mergeSHA: strings.Repeat("b", 40)}}
+	restart := func() *Service {
+		return NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{"gh": gh, "tracker": tracker})
+	}
+	s := restart()
+	i := delivery.Issue{IssueID: "ISS-CASE", Title: "pending", Kind: "bug", Severity: delivery.SeverityMedium, Zone: zone.Secure, Status: delivery.IssueVerified, ExternalRef: "github:sayaya1090/nerv#123", SourceConnector: "tracker"}
+	r := delivery.Release{ReleaseID: "REL-CASE", State: delivery.ReleaseReleased, Version: "v1.0", Zone: i.Zone, ReleaseBranch: "release/v1.0", BaseBranch: "main", Deployment: delivery.DeploymentPlan{Connector: "gh"}, IncludedIssue: []string{i.IssueID}}
+	r.BackMergeCaseID = backMergeCaseID(r)
+	raw, _ := json.Marshal(r)
+	if err := s.appendReleaseAndIssues(ctx, r, 0, ledger.Event{Type: ledger.ReleaseDeployed, Zone: r.Zone, Actor: ledger.Actor{Kind: "manager", ID: "test"}, Data: raw}, map[string]delivery.Issue{i.IssueID: i}); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate process exit between the terminal append and finishReleased.
+	s = restart()
+	if s.ReconcilePendingReleaseCloses(ctx, i.Zone) != 0 || len(tracker.pushes) != 0 {
+		t.Fatal("premature close")
+	}
+	if res := s.BackMergeReleasedBranchToMain(ctx, r); !res.Merged {
+		t.Fatal(res)
+	}
+	if len(tracker.pushes) != 1 || restart().ReconcilePendingReleaseCloses(ctx, i.Zone) != 0 {
+		t.Fatal(tracker.pushes)
 	}
 }

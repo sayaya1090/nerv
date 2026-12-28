@@ -318,6 +318,9 @@ func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int)
 		Assignees          []ghUser  `json:"assignees"`
 		RequestedReviewers []ghUser  `json:"requested_reviewers"`
 		Head               struct {
+			Repo struct {
+				FullName string `json:"full_name"`
+			} `json:"repo"`
 			Ref string `json:"ref"`
 			SHA string `json:"sha"`
 		} `json:"head"`
@@ -341,6 +344,7 @@ func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int)
 		URL:            rawPR.HTMLURL,
 		Author:         rawPR.User.Login,
 		HeadRef:        rawPR.Head.Ref,
+		HeadRepo:       rawPR.Head.Repo.FullName,
 		HeadSHA:        rawPR.Head.SHA,
 		BaseRef:        rawPR.Base.Ref,
 		BaseSHA:        rawPR.Base.SHA,
@@ -392,6 +396,9 @@ func (g *GitHubConnector) GetPullRequestDetail(ctx context.Context, number int) 
 		Assignees          []ghUser  `json:"assignees"`
 		RequestedReviewers []ghUser  `json:"requested_reviewers"`
 		Head               struct {
+			Repo struct {
+				FullName string `json:"full_name"`
+			} `json:"repo"`
 			Ref string `json:"ref"`
 			SHA string `json:"sha"`
 		} `json:"head"`
@@ -415,6 +422,7 @@ func (g *GitHubConnector) GetPullRequestDetail(ctx context.Context, number int) 
 		URL:            rawPR.HTMLURL,
 		Author:         rawPR.User.Login,
 		HeadRef:        rawPR.Head.Ref,
+		HeadRepo:       rawPR.Head.Repo.FullName,
 		HeadSHA:        rawPR.Head.SHA,
 		BaseRef:        rawPR.Base.Ref,
 		BaseSHA:        rawPR.Base.SHA,
@@ -731,4 +739,19 @@ func (g *GitHubConnector) DeleteBranch(ctx context.Context, branch string) error
 		return nil
 	}
 	return fmt.Errorf("github API DELETE %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
+}
+
+// RepositoryDefaultBranch reads metadata only for the configured repository.
+func (g *GitHubConnector) RepositoryDefaultBranch(ctx context.Context) (string, error) {
+	var meta struct {
+		FullName      string `json:"full_name"`
+		DefaultBranch string `json:"default_branch"`
+	}
+	if err := g.doJSON(ctx, http.MethodGet, g.prof.APIBaseURL+"/repos/"+g.prof.Repo, nil, &meta); err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(meta.FullName, g.prof.Repo) || meta.DefaultBranch == "" {
+		return "", errors.New("repository default branch not confirmed")
+	}
+	return meta.DefaultBranch, nil
 }

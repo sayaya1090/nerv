@@ -154,7 +154,7 @@ func (s *Service) RecoverCheckpointBundle(ctx context.Context, id string, req Ch
 				return none, fmt.Errorf("source order changed")
 			}
 			item.cp = caseCheckpoint{Repo: item.prior.RepoID, Head: src.Head, Base: src.Base}
-		} else if item.prior == nil && len(pending) == 1 && len(collectCasePullRequests(c)) == 0 && pending[0].Step == "case_solve" {
+		} else if item.prior == nil && len(pending) == 1 && len(s.collectCasePullRequests(c)) == 0 && pending[0].Step == "case_solve" {
 			item.cp = pending[0]
 		} else {
 			return none, fmt.Errorf("%s requires exactly one pending case_solve checkpoint and no competing PR", cid)

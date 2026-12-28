@@ -72,6 +72,14 @@ func (s *Server) upsertProject(w http.ResponseWriter, r *http.Request, ws *works
 		writeJSONError(w, http.StatusForbidden, "deployment target belongs to another workspace")
 		return
 	}
+	// Preserve an existing policy when a legacy editor omits the whole group.
+	if existed && req.BackMergeSettings == (delivery.BackMergeSettings{}) && prev.WorkspaceID == req.WorkspaceID && prev.RepoID == req.RepoID && prev.Zone == req.Zone {
+		req.BackMergeSettings = prev.BackMergeSettings
+	}
+	// Stage editors may omit repository instructions maintained in configuration.
+	if existed && req.VerificationInstructions == "" && prev.WorkspaceID == req.WorkspaceID && prev.RepoID == req.RepoID && prev.Zone == req.Zone {
+		req.VerificationInstructions = prev.VerificationInstructions
+	}
 	// Older editors omit the policy on label-only updates. Never infer it from the labels.
 	if existed {
 		if req.Policy == nil {

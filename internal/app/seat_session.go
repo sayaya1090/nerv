@@ -51,9 +51,11 @@ type SeatInquiry struct {
 	Answer         string               `json:"answer"`
 	ToolCalls      []string             `json:"tool_calls,omitempty"`
 	Thinking       string               `json:"thinking,omitempty"`
-	StreamBlocks   []InquiryStreamBlock `json:"stream_blocks,omitempty"`
-	UICommands     []UICommand          `json:"ui_commands,omitempty"`
-	ChangeTarget   string               `json:"change_target,omitempty"`
+	StreamBlocks      []InquiryStreamBlock `json:"stream_blocks,omitempty"`
+	UICommands        []UICommand          `json:"ui_commands,omitempty"`
+	ReplayUICommands  []UICommand          `json:"replay_ui_commands,omitempty"`
+	ReplayContextPath string               `json:"replay_context_path,omitempty"`
+	ChangeTarget      string               `json:"change_target,omitempty"`
 	ChangeSummary  string               `json:"change_summary,omitempty"`
 	ChangePath     string               `json:"change_path,omitempty"`
 	Source         string               `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source

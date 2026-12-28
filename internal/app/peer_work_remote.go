@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -967,7 +968,7 @@ const standardPeerReplyTemplate = `[표준 회신 형식]
 ### 변경·산출물 (Changes)
 - 수정 파일·커밋·산출물 경로
 ### 검증 증빙 (Evidence)
-- 실행한 명령어 및 핵심 출력 원문 발췌 (요약이 아닌 실제 PASS/FAIL·수치·오류 줄)
+- 실행한 명령어 및 핵심 출력 원문 발췌 (요약이 아닌 실제 PASS/FAIL·수치·오류 줄). 한 줄 JSON {"command":"...","output":"...","exit_code":0} 형식도 지원합니다.
 ### 제약·미검증 사항 (Limitations)
 - 미실행 검증이나 환경 제약`
 
@@ -1105,44 +1106,58 @@ func peerRequiresEvidence(p PeerWork) bool {
 	}
 }
 
-func hasPeerEvidenceSection(result string) bool {
-	trimmed := strings.TrimSpace(result)
-	if trimmed == "" {
+// Match diagnostic output independently of the translated report heading.
+var peerDiagnostic = regexp.MustCompile(`(?i)(?:^|[[:space:]])(?:--- )?(?:PASS|FAIL|FAILED|PASSED|ERROR|ok)(?:[[:space:]:]|$)|(?:exit(?: code)?[ =:]+[0-9]+)|(?:[0-9]+ (?:passed|failed|tests))`)
+
+func peerValue(s string) bool {
+	s = strings.Trim(strings.TrimSpace(s), " -*#`.:")
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "none", "null", "n/a", "해당 없음", "없음", "なし", "无", "aucun", "ninguno", "[]", "{}":
 		return false
 	}
-	lines := strings.Split(strings.ReplaceAll(trimmed, "\r\n", "\n"), "\n")
-	inEvidence := false
-	for _, raw := range lines {
-		line := strings.TrimSpace(raw)
-		low := strings.ToLower(line)
-		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "**") {
-			if strings.Contains(line, "검증 증빙") || strings.Contains(low, "evidence") {
-				inEvidence = true
-				continue
-			}
-			if inEvidence {
-				break
-			}
+	return true
+}
+
+type peerExecution struct {
+	Command, Output string
+	ExitCode        *int `json:"exit_code"`
+}
+
+func (e peerExecution) substantive() bool {
+	return peerValue(e.Command) && (peerValue(e.Output) || e.ExitCode != nil)
+}
+func hasPeerEvidenceSection(result string) bool {
+	if strings.HasPrefix(strings.TrimSpace(result), "{") {
+		var evidence struct {
+			peerExecution
+			Evidence []peerExecution `json:"evidence"`
 		}
-		if inEvidence && line != "" {
-			clean := strings.Trim(strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(line, "-"), "*")), "` ")
-			cleanLow := strings.ToLower(clean)
-			if clean != "" && clean != "해당 없음" && clean != "없음" && cleanLow != "n/a" && cleanLow != "none" {
+		if json.Unmarshal([]byte(result), &evidence) == nil {
+			return evidence.substantive() || slices.ContainsFunc(evidence.Evidence, peerExecution.substantive)
+		}
+	}
+
+	for _, raw := range strings.Split(result, "\n") {
+		line := strings.TrimSpace(raw)
+		var entry peerExecution
+		if strings.HasPrefix(line, "{") {
+			if json.Unmarshal([]byte(line), &entry) == nil && entry.substantive() {
 				return true
 			}
+			continue
+		}
+		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "**") {
+			continue
+		}
+		if len(strings.Fields(line)) > 1 && peerDiagnostic.MatchString(strings.ReplaceAll(line, "`", " ")) {
+			return true
 		}
 	}
 	return false
 }
 
 func hasObservedExecutionEvidence(obs *PeerObservedEvidence) bool {
-	if obs == nil {
-		return false
-	}
-	return len(obs.ToolCalls) > 0 ||
-		strings.TrimSpace(obs.DiffStat) != "" ||
-		strings.TrimSpace(obs.CommitSHA) != "" ||
-		strings.TrimSpace(obs.OutputSample) != ""
+	return obs != nil && (slices.ContainsFunc(obs.ToolCalls, peerValue) || peerValue(obs.DiffStat) || peerValue(obs.CommitSHA) || hasPeerEvidenceSection(obs.OutputSample))
 }
 
 // EvaluatePeerEvidence checks whether a completed handoff that requires verification evidence
@@ -1162,5 +1177,5 @@ func EvaluatePeerEvidence(p *PeerWork) {
 	}
 	p.EvidenceMissing = true
 	reasonKind := firstNonEmptyStr(strings.TrimSpace(p.Kind), "evidence_required")
-	p.EvidenceWarning = fmt.Sprintf("요청 유형(%s)에 대한 검증 증빙 섹션 및 NERV 관측 실행이력이 비어 있습니다. 필요 시 구체적 실행 증빙을 보완 요청하세요.", reasonKind)
+	p.EvidenceWarning = fmt.Sprintf("요청 유형(%s)에 대한 검증 결과 및 NERV 관측 실행이력이 비어 있습니다. 필요 시 구체적 실행 증빙을 보완 요청하세요.", reasonKind)
 }

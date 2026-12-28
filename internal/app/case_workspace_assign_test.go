@@ -46,9 +46,9 @@ func TestAssignCaseWorkspace_LifecycleAndReleaseInclusion(t *testing.T) {
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
 	ep := zone.EndpointProfile{Name: "ep-test", BaseURL: "https://api.example.com", Zone: zone.Secure, ApprovedForSecure: true, Harnesses: []string{"claude"}, Capabilities: []string{"file_edit", "shell_exec", "test_run", "git_ops"}}
 	if err := svc.ProvisionSeat(ctx, archetype.Seat{
-		SeatID:          "seat-a",
-		ArchetypeID:     archetype.CodeReadWrite,
-		Zone:            zone.Secure,
+		SeatID:            "seat-a",
+		ArchetypeID:       archetype.CodeReadWrite,
+		Zone:              zone.Secure,
 		Delegate:          "claude",
 		EndpointProfile:   ep.Name,
 		AllowedNamespaces: []string{"nerv"},
@@ -56,9 +56,9 @@ func TestAssignCaseWorkspace_LifecycleAndReleaseInclusion(t *testing.T) {
 		t.Fatalf("ProvisionSeat seat-a: %v", err)
 	}
 	if err := svc.ProvisionSeat(ctx, archetype.Seat{
-		SeatID:          "seat-b",
-		ArchetypeID:     archetype.CodeReadWrite,
-		Zone:            zone.Secure,
+		SeatID:            "seat-b",
+		ArchetypeID:       archetype.CodeReadWrite,
+		Zone:              zone.Secure,
 		Delegate:          "claude",
 		EndpointProfile:   ep.Name,
 		AllowedNamespaces: []string{"nerv"},
@@ -80,7 +80,7 @@ func TestAssignCaseWorkspace_LifecycleAndReleaseInclusion(t *testing.T) {
 		},
 		Projects: map[string]delivery.Project{
 			"nerv-prod": {
-				ProjectID:   "nerv-prod",
+				BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "nerv-prod",
 				Name:        "nerv-prod",
 				WorkspaceID: "nerv",
 				Zone:        zone.Secure,
