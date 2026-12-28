@@ -575,7 +575,11 @@ func buildReleaseVerificationPromptWithPeers(rel delivery.Release, ms delivery.T
 	}
 	b.WriteString("\n### 수행 규약\n")
 	b.WriteString("1. 본 케이스는 **저장소 파일 수정만 금지되는 읽기 전용 검증 실행 케이스**입니다. 저장소 파일을 수정하거나 커밋/PR을 만들지 마세요.\n")
-	b.WriteString("2. 하네스가 Plan Mode 안내를 표시하더라도 계획만 세우고 멈추지 말고, 실제 읽기 전용 점검·원격 `request_work`·`nerv_release_update_milestone` 기록을 반드시 수행하세요.\n")
+	if ms.MilestoneID == "post-prod-soak" {
+		b.WriteString("2. 가능한 읽기 전용 점검을 수행하고 nerv_release_update_milestone에 결과를 기록하세요. 필수 항목에 원격 점검이 필요한 경우에만 request_work를 사용하세요.\n")
+	} else {
+		b.WriteString("2. 하네스가 Plan Mode 안내를 표시하더라도 계획만 세우고 멈추지 말고, 실제 읽기 전용 점검·원격 `request_work`·`nerv_release_update_milestone` 기록을 반드시 수행하세요.\n")
+	}
 	b.WriteString("3. 위 체크리스트 각 항목을 코드·테스트·환경 근거로 점검하세요.\n")
 	writeVerificationInstructions(&b, rel, ms)
 	return b.String()
@@ -590,6 +594,9 @@ func verificationLabel(m delivery.TestMilestone, item delivery.ChecklistItem) st
 }
 
 func writeVerificationInstructions(b *strings.Builder, rel delivery.Release, ms delivery.TestMilestone) {
+	if ms.MilestoneID == "post-prod-soak" {
+		b.WriteString("관측은 참고용입니다. 기존 체크리스트에 명시된 범위만 검증하세요. nerv_release_overview의 soak에서 후보 SHA, UTC 구간, gaps, observed를 대조할 수 있습니다. 표본 없음·관측 공백은 미확인이며 오류 0건이 아닙니다. 선택 관측의 누락만으로 보류·실패 처리하거나 추가 권한과 증빙을 요구하지 마세요. 인증 콘솔 스모크를 수행한 경우에만 evidence_name=authenticated-console-smoke, evidence_value=후보전체SHA/실행ID로 연결할 수 있습니다. 인증정보와 원문은 제외하세요.\n")
+	}
 	if ms.MilestoneID == "out-of-band-deploy" {
 		b.WriteString("\n독립 배포 검증은 nerv_hub_overview에서 후보 SHA로 검색하고 전체 SHA·환경·실행 시각을 대조하세요. 교체 증거가 없으면 승인된 격리 환경에서만 docs/OPERATIONS.md에 따라 신뢰된 현재 후보의 scripts/verify-out-of-band.py를 실행하고 실행 ID와 결과를 기록하세요. 운영 중단·외부 게시는 금지합니다.\n")
 		if ms.OfflinePublication() {

@@ -652,6 +652,7 @@ async function run() {
     await viewer.locator('#login').waitFor();
 
     assert.deepEqual(errors, []);
+    await require('./seat-memory.cjs')(browser, url);
     await checkReleaseCheckboxes(browser, url);
     console.log('PASS - demo manager inbox, declassify, new case, case report, gitops/canary/release notes, scheduler, cost, settings/doctor, zone switch, viewer isolation, mobile, logout');
   } finally {

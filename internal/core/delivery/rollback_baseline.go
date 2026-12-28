@@ -43,14 +43,14 @@ func (r Release) currentRollbackStages() bool {
 		}
 		pendingPost = true
 	}
-	return pendingPost || r.State == ReleaseReleased
+	return pendingPost || r.State == ReleaseReleased || r.State == ReleaseBackMerging
 }
 
 // A staging representative follows production in its release. A production
 // project only follows its own stage, even under another representative.
 func (p Project) rollbackEvidence(r Release) (RollbackBaseline, bool) {
 	var none RollbackBaseline
-	if r.State != ReleaseReleased && r.State != ReleaseTesting && r.State != ReleaseReadyForDeploy {
+	if r.State != ReleaseBackMerging && r.State != ReleaseReleased && r.State != ReleaseTesting && r.State != ReleaseReadyForDeploy {
 		return none, false
 	}
 	if !ValidCommitRevision(r.Deployment.CandidateSHA) || (r.PostDeploy != nil && (r.PostDeploy.Status == PostDeployDrifted || r.PostDeploy.Status == PostDeployDegraded)) {

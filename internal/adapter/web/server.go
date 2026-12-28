@@ -269,7 +269,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		return nil, err
 	}
 	s.registerRoutes()
-	if svc != nil && svc.HasInvestigationEngine() {
+	if svc != nil && (svc.HasInvestigationEngine() || svc.HasBackMergeActions()) {
 		go s.watchBackMerges()
 	}
 	if s.nodeCatalog != nil {

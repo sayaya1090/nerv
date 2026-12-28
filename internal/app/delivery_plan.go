@@ -47,7 +47,7 @@ func (s *Service) validateIncludedCasesNotVerification(ctx context.Context, case
 }
 
 func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string, error) {
-	if rel.BackMergeCaseID != "" || len(rel.StageRollouts) > 0 || len(rel.DeploymentReceipts) > 0 || rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
+	if rel.BackMerge != nil || rel.State == delivery.ReleaseBackMerging || rel.BackMergeCaseID != "" || len(rel.StageRollouts) > 0 || len(rel.DeploymentReceipts) > 0 || rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
 		return "", errors.New("deployment operations are created by the release executor")
 	}
 	if rel.State == "" {

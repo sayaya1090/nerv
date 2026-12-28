@@ -391,3 +391,31 @@ func (s *Server) handleWorkspaceTelemetryUsage(w http.ResponseWriter, r *http.Re
 	}
 	writeETagJSON(w, r, proj)
 }
+
+func (s *Server) handleWorkspaceSeatMemory(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	if !wc.isAdmin() || !wc.isSecure() {
+		writeJSONError(w, 403, "secure workspace admin required")
+		return
+	}
+	id, ws, ok := s.requireWorkspaceSeat(w, r, wc)
+	if !ok {
+		return
+	}
+	var req struct {
+		Operation string `json:"operation"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	seats, err := s.svc.ListSeats(r.Context(), zone.Secure)
+	st, ok := seats[id]
+	if err != nil || !ok || st.Zone != zone.Secure || s.isSeatSharedAcrossWorkspaces(ws.ID, id) {
+		writeJSONError(w, 409, "exclusive secure companion required")
+		return
+	}
+	if err = s.svc.ChangeSeatMemory(st, ws.ID, req.Operation); err != nil {
+		writeJSONError(w, 409, "memory operation unavailable")
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, s.svc.SeatMemory(st, ws.ID))
+}

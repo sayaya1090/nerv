@@ -73,6 +73,9 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 			"deployment_target": target,
 			"readiness":         readiness,
 		}
+		if obs := ReleaseSoak(z, rel); obs != nil {
+			res["soak"] = obs
+		}
 		if ciRep != nil {
 			res["ci_report"] = ciRep
 		}

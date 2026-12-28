@@ -115,6 +115,7 @@ public final class Host {
     public static native void deleteSeat(String seatId, String zone);
     public static native void loadSeatSessionTranscript(String seatId, String sessionId, JsonCallback onDone);
     public static native void searchSeatSessions(String seatId, String query, JsonCallback onDone);
+    public static native void changeSeatMemory(String seatId, String operation);
     public static native void dreamSeat(String seatId, String zone);
     public static native void restartSeat(String seatId, String zone, boolean busy);
     public static native void runSchedulerJob(String job);

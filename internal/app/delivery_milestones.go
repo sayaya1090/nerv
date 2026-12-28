@@ -131,6 +131,9 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					// Never append another comment or replace the original waiver reason.
 					return delivery.Release{}, "", fmt.Errorf("%w: milestone already waived; reload the release", ErrInvalidReleaseState)
 				}
+				if err := validateSmoke(m.MilestoneID, soakCandidate(rel, m), evidence); err != nil {
+					return delivery.Release{}, "", err
+				}
 				replaying := meta != nil && meta.retryScope != ""
 				if err := checkVerificationBinding(rel, m, scope.CaseID, scope.VerificationTarget); err != nil {
 					// Observations made before self-deployment describe the previous

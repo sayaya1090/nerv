@@ -110,7 +110,7 @@ func (s *Service) forwardCheck(ctx context.Context, src, dst delivery.Release, h
 		r.SkippedReason = "unconfirmed_released_source"
 		return r
 	}
-	if base == "" || head == "" || base == head || dst.State == delivery.ReleaseReleased || dst.State == delivery.ReleaseRolledBack || s.GetReleaseArchive(dst.ReleaseID, dst.Zone, dst.Zone).Archived {
+	if base == "" || head == "" || base == head || dst.State == delivery.ReleaseBackMerging || dst.State == delivery.ReleaseReleased || dst.State == delivery.ReleaseRolledBack || s.GetReleaseArchive(dst.ReleaseID, dst.Zone, dst.Zone).Archived {
 		r.SkippedReason = "invalid_forward_target"
 		return r
 	}
@@ -317,7 +317,7 @@ func (s *Service) ForwardMergeReleasedBranchToActiveReleases(ctx context.Context
 		if cand.ReleaseID == released.ReleaseID {
 			continue
 		}
-		if cand.State == delivery.ReleaseReleased || cand.State == delivery.ReleaseRolledBack {
+		if cand.State == delivery.ReleaseBackMerging || cand.State == delivery.ReleaseReleased || cand.State == delivery.ReleaseRolledBack {
 			continue
 		}
 		if s.GetReleaseArchive(cand.ReleaseID, released.Zone, cand.Zone).Archived {
@@ -383,7 +383,7 @@ func (s *Service) checkPredecessorInclusion(ctx context.Context, target delivery
 		// is still testing post-production milestones. Use the stage receipt
 		// binding, not a later plan revision, for that predecessor.
 		stageReleased := stageID != "" && cand.StageStates[stageID] == delivery.ReleaseReleased
-		if cand.State != delivery.ReleaseReleased && !(stageReleased && cand.State.CanDeploy() && compareReleaseSemVer(cand.Version, target.Version) < 0) {
+		if cand.State != delivery.ReleaseBackMerging && cand.State != delivery.ReleaseReleased && !(stageReleased && cand.State.CanDeploy() && compareReleaseSemVer(cand.Version, target.Version) < 0) {
 			continue
 		}
 		if s.GetReleaseArchive(cand.ReleaseID, target.Zone, cand.Zone).Archived {

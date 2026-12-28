@@ -92,7 +92,11 @@ func (d *CLIDelegate) runProcessWithSession(
 			rotateOAuth := (d.cfg.Harness == "agy" && (ep.Name == "" && ep.BaseURL == "" || isAntigravityOAuthEndpoint(ep))) ||
 				(d.cfg.Harness == "magi" && MagiUsesAntigravityProvider(baseArgv))
 			instDigest := stagedSessionInstructionsDigest(sessionHome, d.cfg.Harness)
-			signature, e := json.Marshal([]any{sessionHome, workdir, cwd, ep, readOnly, allowProtectedWrites, consultWritableRelPaths, sessionArgs, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone), instDigest})
+			policy := ""
+			if d.cfg.Harness == "codex" && effectiveZone == zone.Secure {
+				policy = memoryPolicy(d.cfg.StateRoot, sessionHome)
+			}
+			signature, e := json.Marshal([]any{policy, sessionHome, workdir, cwd, ep, readOnly, allowProtectedWrites, consultWritableRelPaths, sessionArgs, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone), instDigest})
 			if e != nil {
 				return port.RunOutput{}, e
 			}
@@ -516,6 +520,9 @@ func (d *CLIDelegate) runProcessInternal(
 			socketDir = sandboxTmp
 			childEnv = append(childEnv, "MAGI_SOCKET_DIR="+socketDir)
 		}
+	}
+	if nativeHarnessBin && d.cfg.Harness == "codex" && persistentHome != "" && effectiveZone == zone.Secure && !d.cfg.DisableOSSandbox {
+		execArgv = codexMemoryFlags(ctx, binPath, sbSpec, childEnv, cwd, memoryPolicy(d.cfg.StateRoot, persistentHome), execArgv)
 	}
 	var clientArgs []string
 	if !d.cfg.DisableOSSandbox {

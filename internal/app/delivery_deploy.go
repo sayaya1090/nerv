@@ -557,7 +557,12 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 		}
 		if allStagesReleased {
 			rel.State = delivery.ReleaseReleased
-			rel.BackMergeCaseID = backMergeCaseID(rel)
+			if s.useBackMergeActions(rel) {
+				rel.State = delivery.ReleaseBackMerging
+				rel.BackMerge = newBackMerge(rel)
+			} else {
+				rel.BackMergeCaseID = backMergeCaseID(rel)
+			}
 			if strings.TrimSpace(rel.Deployment.DeployedAt) == "" {
 				rel.Deployment.DeployedAt = time.Now().UTC().Format(time.RFC3339)
 			}
@@ -580,53 +585,8 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 		if appErr != nil {
 			return delivery.Release{}, appErr
 		}
-		if allStagesReleased {
-			releasedSet := make(map[string]struct{}, len(rel.IncludedIssue))
-			for _, iid := range rel.IncludedIssue {
-				releasedSet[iid] = struct{}{}
-			}
-			for iid, iss := range issues {
-				if _, listed := releasedSet[iid]; !listed && strings.TrimSpace(iss.ActiveCaseID) != "" && slices.Contains(rel.IncludedCases, strings.TrimSpace(iss.ActiveCaseID)) {
-					releasedSet[iid] = struct{}{}
-				}
-			}
-			releasedIDs := make([]string, 0, len(releasedSet))
-			for iid := range releasedSet {
-				releasedIDs = append(releasedIDs, iid)
-			}
-			slices.Sort(releasedIDs)
-			closedAttemptIdx := 0
-			for _, iid := range releasedIDs {
-				iss, hasIss := issues[iid]
-				if !hasIss {
-					continue
-				}
-				if iss.Status == delivery.IssueVerified || iss.Status == delivery.IssueScheduled || iss.Status == delivery.IssueInCase {
-					if closedAttemptIdx > 0 && releaseIssueClosePaceDelay > 0 {
-						sleepWithContext(ctx, releaseIssueClosePaceDelay)
-					}
-					closedAttemptIdx++
-					iss.Status = delivery.IssueReleased
-					if note, closedExt := s.closeExternalIssueOnRelease(ctx, rel, iss); closedExt && note != "" {
-						iss.ResolutionKind = "released"
-						iss.ResolutionNote = note
-						iss.ClosedBySeat = "nerv-release"
-					}
-					_ = s.UpdateIssue(ctx, iss)
-				}
-			}
-			for _, cid := range rel.IncludedCases {
-				_, _ = s.SetCaseArchived(ctx, cid, true)
-			}
-			if res := s.BackMergeReleasedBranchToMain(ctx, rel); res.Error != "" {
-				log.Printf("back-merge %s: %s", rel.ReleaseID, res.Error)
-			}
-			for _, target := range s.ForwardMergeReleasedBranchToActiveReleases(ctx, rel).Targets {
-				if target.SkippedReason != "" || target.Error != "" {
-					log.Printf("forward merge %s -> %s: %s %s", rel.ReleaseID, target.ReleaseID, target.SkippedReason, target.Error)
-				}
-			}
-			if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
+		if allStagesReleased && rel.BackMerge == nil {
+			if err := s.finishReleased(ctx, rel, issues); err != nil {
 				return delivery.Release{}, err
 			}
 		}
@@ -1057,4 +1017,57 @@ func (s *Service) ExportReleaseDeliverable(ctx context.Context, releaseID, outPa
 		return delivery.ReadinessReport{}, err
 	}
 	return rel.CheckReadiness(effectiveIssues, resolved), nil
+}
+
+func (s *Service) finishReleased(ctx context.Context, rel delivery.Release, issues map[string]delivery.Issue) error {
+	releasedSet := make(map[string]struct{}, len(rel.IncludedIssue))
+	for _, iid := range rel.IncludedIssue {
+		releasedSet[iid] = struct{}{}
+	}
+	for iid, iss := range issues {
+		if _, listed := releasedSet[iid]; !listed && strings.TrimSpace(iss.ActiveCaseID) != "" && slices.Contains(rel.IncludedCases, strings.TrimSpace(iss.ActiveCaseID)) {
+			releasedSet[iid] = struct{}{}
+		}
+	}
+	releasedIDs := make([]string, 0, len(releasedSet))
+	for iid := range releasedSet {
+		releasedIDs = append(releasedIDs, iid)
+	}
+	slices.Sort(releasedIDs)
+	closedAttemptIdx := 0
+	for _, iid := range releasedIDs {
+		iss, hasIss := issues[iid]
+		if !hasIss {
+			continue
+		}
+		if iss.Status == delivery.IssueVerified || iss.Status == delivery.IssueScheduled || iss.Status == delivery.IssueInCase {
+			if closedAttemptIdx > 0 && releaseIssueClosePaceDelay > 0 {
+				sleepWithContext(ctx, releaseIssueClosePaceDelay)
+			}
+			closedAttemptIdx++
+			iss.Status = delivery.IssueReleased
+			if note, closedExt := s.closeExternalIssueOnRelease(ctx, rel, iss); closedExt && note != "" {
+				iss.ResolutionKind = "released"
+				iss.ResolutionNote = note
+				iss.ClosedBySeat = "nerv-release"
+			}
+			_ = s.UpdateIssue(ctx, iss)
+		}
+	}
+	for _, cid := range rel.IncludedCases {
+		_, _ = s.SetCaseArchived(ctx, cid, true)
+	}
+	if res := s.BackMergeReleasedBranchToMain(ctx, rel); res.Error != "" {
+		log.Printf("back-merge %s: %s", rel.ReleaseID, res.Error)
+	}
+	for _, target := range s.ForwardMergeReleasedBranchToActiveReleases(ctx, rel).Targets {
+		if target.SkippedReason != "" || target.Error != "" {
+			log.Printf("forward merge %s -> %s: %s %s", rel.ReleaseID, target.ReleaseID, target.SkippedReason, target.Error)
+		}
+	}
+	if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
+		return err
+	}
+
+	return nil
 }
