@@ -4510,6 +4510,8 @@
             });
           } else if (res?.action_error) {
             showNotice(t("shell.done.decision_action_error", "결정은 저장됐지만 후속 작업에 실패했습니다. {error}", {error: String(res.action_error)}), true, true, "error");
+          } else if (res?.repair_accepted) {
+            showNotice(t("shell.done.repairAccepted", "{companion}에 수정 작업을 배정하고 실행 요청을 접수했습니다. 실제 시작 여부는 케이스({id})에서 확인하세요.", {companion: res.assigned_seat, id: caseId}), false, true, "success");
           } else if (res?.rerun_dispatched && res.verification_case_id) {
             showNotice(t("shell.done.verification_accepted", "결정을 저장하고 검증 요청을 접수했습니다. 실제 시작 여부는 검증 케이스({id})에서 확인하세요.", {id: res.verification_case_id}), false, true, "success");
           } else if (res?.rerun_dispatched) {
@@ -4537,13 +4539,19 @@
     } catch(err) {
       if (current===epoch && err.status===409) {
         await refresh();
-        if (current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 판단 근거를 확인하고 다시 선택하세요."), true, true);
+        if (current===epoch) showNotice(inboxConflictNotice(opt), true, true);
       } else if (current===epoch) {
         fail(err);
       }
     } finally {
       submitting=false;
     }
+  }
+
+  function inboxConflictNotice(option) {
+    return option === "assign_repair"
+      ? t("shell.conflict.repair", "승인 중 수신함 또는 케이스가 변경됐습니다. 현재 담당자와 상태를 확인한 뒤 배정 요청을 다시 검토하세요.")
+      : t("shell.conflict.inbox", "수신함이 변경됐습니다. 최신 판단 근거를 확인하고 다시 선택하세요.");
   }
   function prune(seatId,seatZone,entryId,label) {
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
@@ -6553,6 +6561,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             });
           } else if (result?.action_error) {
             showNotice(t("shell.done.decision_action_error", "결정은 저장됐지만 후속 작업에 실패했습니다. {error}", {error: String(result.action_error)}), true, true, "error");
+          } else if (result?.repair_accepted) {
+            showNotice(t("shell.done.repairAccepted", "{companion}에 수정 작업을 배정하고 실행 요청을 접수했습니다. 실제 시작 여부는 케이스({id})에서 확인하세요.", {companion: result.assigned_seat, id: action.body.case_id}), false, true, "success");
           } else if (result?.rerun_dispatched && result.verification_case_id) {
             showNotice(t("shell.done.verification_accepted", "결정을 저장하고 검증 요청을 접수했습니다. 실제 시작 여부는 검증 케이스({id})에서 확인하세요.", {id: result.verification_case_id}), false, true, "success");
           } else if (result?.rerun_dispatched) {
@@ -6593,7 +6603,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         err = Object.assign(new Error(waiverNotice(key)), {status: err.status});
       }
       bgOpErrMsg = String(err?.message || err || "");
-      if (current===epoch && err.status===409 && action.kind==="decision") {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
+      if (current===epoch && err.status===409 && action.kind==="decision") {
+        await refresh();
+        if (current===epoch) showNotice(inboxConflictNotice(action.body.option), true, true);
+      }
       else if (current===epoch && err.status===400 && action.kind==="decision") {
         const key = action.body.case_id+"/"+action.body.decision_id;
         evidenceInvalidated?.(key);

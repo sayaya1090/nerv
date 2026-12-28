@@ -98,6 +98,17 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	if c.ParentCase != "" {
 		return nil, fmt.Errorf("handoff execution is managed by case %s", c.ParentCase)
 	}
+	if req.RepairDecisionID != "" && (c.Repair == nil || c.Repair.DecisionID != req.RepairDecisionID || c.AssignedSession != req.SessionID || c.State != caseflow.Coordinating) {
+		return nil, errors.New("수정 배정 상태가 변경되었습니다. 기존 케이스를 확인하세요")
+	}
+	if c.Repair != nil {
+		if err := s.checkRepair(ctx, c, c.Repair); err != nil {
+			return nil, err
+		}
+		if c.AssignedSeat != c.Repair.TargetSeat || (req.SeatID != "" && req.SeatID != c.AssignedSeat) || (req.RepairDecisionID != "" && hasUnresolvedBlockingDecision(c)) || c.State == caseflow.Closed || c.State == caseflow.Verified {
+			return nil, errors.New("수정 배정 또는 상태가 변경되었습니다. 담당자와 수신함을 확인하세요")
+		}
+	}
 	if c.State != caseflow.Verified && req.Prompt == "" && !req.ResetFresh && req.ConflictHeadBranch == "" && req.TargetBranch == "" && (req.SeatID == "" || req.SeatID == c.AssignedSeat) {
 		result, err := s.reconcileCheckpoint(ctx, c, events, false, 0)
 		if err != nil {
@@ -301,6 +312,19 @@ func turnElapsedMinutes(durationMS int64) int {
 }
 
 func (s *Service) appendCaseHillMove(ctx context.Context, c *caseflow.Case, from, to caseflow.HillState, spentMinutes int, seatID, sessID, reason string) error {
+	if to == caseflow.CellRunning && c.Repair != nil {
+		fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID)
+		if err != nil {
+			return err
+		}
+		if fresh.Repair == nil || *fresh.Repair != *c.Repair || from == caseflow.CellRunning || fresh.State != from || fresh.AssignedSeat != seatID || fresh.AssignedSession != c.AssignedSession || seatID != fresh.Repair.TargetSeat || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
+			return errors.New("수정 시작 전 담당 또는 상태가 변경되었습니다. 기존 케이스를 확인하세요")
+		}
+		if err := s.checkRepair(ctx, fresh, fresh.Repair); err != nil {
+			return err
+		}
+		return s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq, hillMoveEvent(c, from, to, spentMinutes, seatID, sessID, reason))
+	}
 	_, err := s.store.AppendCase(ctx, c.ID, hillMoveEvent(c, from, to, spentMinutes, seatID, sessID, reason))
 	return err
 }

@@ -494,6 +494,7 @@ final class InboxDecisionCard {
                 titleRow.className = "inbox-option-title-row";
                 add(titleRow, "span", String.valueOf(answerIdx)).className = "inbox-option-index";
                 add(titleRow, "div", label).className = "inbox-option-title";
+                add(detailCol, "div", Labels.t("inbox.answerOnly", "답변만 전달하며 담당자는 변경되지 않습니다.")).className = "inbox-option-outcome";
                 if (!outcome.isEmpty() && !"현재 에이전트 호출에 답변".equals(outcome)) {
                     fieldWithIcon(detailCol, Labels.t("inbox.s017", "예상 결과"), outcome, Icons.ARROW_RIGHT);
                 }
@@ -510,13 +511,15 @@ final class InboxDecisionCard {
             }
             HTMLElement actionCol = add(choice, "div", "");
             actionCol.className = "inbox-option-action";
-            String btnLabel = isClarifyAnswer ? Labels.t("inbox.selectChoice", "선택") : label;
+            String btnLabel = isClarifyAnswer ? Labels.t("inbox.selectChoice", "답변 전달") : label;
             HTMLElement btn = add(actionCol, primary ? "md-filled-button" : "md-filled-tonal-button", btnLabel);
             if (isClarifyAnswer) {
-                btn.setAttribute("aria-label", label);
+                btn.setAttribute("aria-label", btnLabel + " · " + label);
             }
             if (primary) {
                 Icons.slot(btn, "icon", Icons.CHECK);
+            } else if ("assign_repair".equals(key)) {
+                Icons.slot(btn, "icon", Icons.CODE_BRANCH);
             } else if (isClarifyAnswer || "resume_autonomous".equals(key)) {
                 Icons.slot(btn, "icon", Icons.ARROW_RIGHT);
             } else if ("complete_without_changes".equals(key)) {

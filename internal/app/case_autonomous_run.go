@@ -21,6 +21,7 @@ import (
 
 // AutonomousSolveRequest asks the assigned Seat to solve a Case end-to-end without NERV wrapper prompts or manual Pact authoring.
 type AutonomousSolveRequest struct {
+	RepairDecisionID   string `json:"-"`
 	attempt            work.Attempt
 	OperatorResume     bool   `json:"-"`
 	CaseID             string `json:"case_id"`
@@ -237,7 +238,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		_, _ = s.SaveCaseSteps(c.ID, c.Zone, reseeded)
 	}
 
-	if c.VerificationTarget == nil && c.RemoteHandoff == nil && strings.TrimSpace(req.ConflictHeadBranch) == "" {
+	if c.Repair != nil && !s.CanSeatExecuteCaseAutonomously(seat) {
+		return AutonomousSolveResult{}, errors.New("수정 담당자의 쓰기 권한을 확인하세요")
+	}
+	if c.Repair == nil && c.VerificationTarget == nil && c.RemoteHandoff == nil && strings.TrimSpace(req.ConflictHeadBranch) == "" {
 		if existingSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone); hasAssignedSteps(existingSteps) {
 			return s.solveCaseBySteps(ctx, c, seats, seat, sessID, req)
 		}
@@ -358,6 +362,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 0, fmt.Sprintf("작업공간 생성 실패 (대상 브랜치 %q): %v", targetBranch, err))
 	}
 	defer release()
+	if c.Repair != nil && (!workCell.RepoBacked || workCell.RepoID != c.Repair.RepoID) {
+		return AutonomousSolveResult{}, errors.New("승인된 저장소의 Git 작업트리를 확인하세요")
+	}
 	if provider != nil {
 		s.StageExistingHarnessSession(ctx, seat, sessID, workCell.Path)
 	}
@@ -697,6 +704,13 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			hasChanges := cellHasCommittedChanges(committedCell, changed)
 			hasCommittedChanges = hasChanges
 			assessTurn(hasChanges)
+			if c.Repair != nil && !waiting && incompleteReason == "" {
+				if !hasChanges || committedCell.HeadSHA == "" {
+					incompleteReason = "수정 커밋이 없어 독립 검증을 시작할 수 없습니다"
+				} else if e := s.verifyRepair(ctx, c, committedCell); e != nil {
+					incompleteReason = e.Error()
+				}
+			}
 			if (waiting || incompleteReason != "") && hasChanges {
 				if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
 					return AutonomousSolveResult{}, err

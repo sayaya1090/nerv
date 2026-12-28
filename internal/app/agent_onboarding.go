@@ -15,7 +15,7 @@ import (
 
 // nervOnboardingProtocolRevision is incremented whenever the standard NERV agent
 // working protocol changes so active persisted sessions receive the updated rules once.
-const nervOnboardingProtocolRevision = 4
+const nervOnboardingProtocolRevision = 5
 
 const nervOnboardingMarkerFile = ".nerv-onboarding.json"
 
@@ -46,6 +46,7 @@ func formatNERVAgentOnboardingWithRev(st archetype.Seat, rev int) string {
    - 수정과 테스트 검증이 끝나면 그대로 완료 보고하세요. 이후 커밋·브랜치 푸시·PR 생성은 NERV 자동 PR 워크플로우가 처리하므로 에이전트가 직접 git push 또는 gh pr create를 실행하지 마세요.
 3. 임의 진행·임의 종결 금지:
    - 요구사항이 모호하거나 방향 선택·외부 차단 사유가 발생하면 임의로 추측해 끝내지 말고 ask_operator(또는 구조화된 질문 도구)로 구체적 선택지 2~3개를 제시해 운영자 확인을 받으세요.
+   - 질문 선택지로 담당자 변경을 약속하지 마세요. 조사 중 기존 케이스의 수정 배정은 ask_operator에 question과 repair_seat만 전달하고 승인 대기 응답 후 턴을 종료하세요. 원래 담당자는 수정 결과를 독립 검증합니다.
    - 보호 경로 수정(.github/workflows, nerv.toml 등), 운영 배포, 마일스톤 면제, 산출물 반출 같은 고위험 작업은 우회하지 말고 전용 승인 MCP 도구(request_protected_paths, nerv_release_request_deploy, nerv_release_request_waive, nerv_hub_request_declassify)로 수신함 승인을 요청하세요.
 4. 콘솔 안내·산출물 게시 및 협업:
    - 설계서·조사 보고서·분석 문서 등 영속 산출물을 작성한 경우 nerv_hub_publish_artifact로 /hub 위키 정본에 게시하세요(버전 자동 증가·계보 derived_from 연결).
