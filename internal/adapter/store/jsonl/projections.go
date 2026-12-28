@@ -144,13 +144,13 @@ func (s *Store) ListVisible(ctx context.Context, readerZone zone.Zone) ([]port.A
 					Version     int    `json:"version"`
 				}
 				if json.Unmarshal(ev.Data, &p) == nil {
-					staleKeys[fmt.Sprintf("%s@v%d", p.ArtifactURI, p.Version)] = true
+					staleKeys[fmt.Sprintf("%s:%s@v%d", z, p.ArtifactURI, p.Version)] = true
 				}
 			}
 		}
 	}
 	for i := range out {
-		key := fmt.Sprintf("%s@v%d", out[i].ArtifactURI, out[i].Version)
+		key := fmt.Sprintf("%s:%s@v%d", out[i].OriginZone, out[i].ArtifactURI, out[i].Version)
 		if staleKeys[key] {
 			out[i].Stale = true
 		}
