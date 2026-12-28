@@ -236,3 +236,12 @@ PR #128에서는 “실행 중 받은 지시가 같은 작업 폴더의 후속 �
 3. 후속 `agent_auto` 마일스톤에 새로 연결된 검증 케이스를 확인한다. 자동 실행되지 않았다면 릴리즈에서 해당 마일스톤을 다시 실행한다. 초기화된 검증 케이스의 보고서는 새 계획에 저장할 수 없다.
 
 후보와 선행 단계에 영향이 없는 변경은 계획 변경 시 `reset_from_stage`로 재검증 시작 단계를 지정할 수 있다. 이미 초기화된 선행 단계는 이 옵션으로 복구할 수 없다.
+
+## 회고에서 다음 운영 Rollback 기준 확인
+
+보안구역의 릴리즈 상세에서 **태그와 다음 운영 Rollback 기준 조회**를 누르거나 `nerv_release_overview`에 `{"release_id":"REL-example","retrospective":true}`를 전달한다. 웹 조회는 `GET /api/releases?zone=secure&retrospective=REL-example`을 사용한다. 계획 생성, 변경, 배포 또는 태그 갱신 없이 요청 시점의 결과만 반환한다.
+
+- `planned_rollback_ref`는 기존 계획의 값이다. `next_production[]`은 해당 릴리즈의 운영 단계별 다음 계획 기본값이다. 같은 저장소·구역·워크스페이스에서 실제 계획과 같은 선택 함수를 사용한다. `rollback_basis`에서 영수증과 후보, 배포 시각, 선택 이유를 확인한다. 이전 형식의 단일 대상 이력에는 영수증이 없을 수 있다. 로컬 태그가 없거나 다른 커밋이면 후보 SHA를 사용한다. 원격 결과는 기본값에 영향을 주지 않는다.
+- `local_checked_at`은 로컬 Git 조회 완료 시각, `checked_at`은 전체 조회 완료 시각이며 둘 다 UTC다. `remote.object_sha`는 GitHub Git ref가 가리킨 객체, `commit_sha`는 주석 태그를 최대 8단계 역참조한 커밋이다. 경량 태그는 두 값이 같다. `mismatch`는 회고 후보와의 불일치다.
+- 기존 구역·워크스페이스·외부 접속 정책이 허용하는 GitHub 커넥터를 사용한다. GitHub 저장소 권한은 Contents 읽기만 필요하다. `permission_denied`는 인증 또는 권한 문제, `missing`은 참조 목록 조회로 확인한 부재, `missing_or_hidden`은 404로 부재와 비공개를 구별할 수 없는 경우다. 커넥터가 없거나 여러 개로 모호하면 조회하지 않는다.
+- `remote.notes_compare_base`와 `notes_head`는 해당 태그의 GitHub Release 본문에서 이 저장소의 노트 양식으로 작성한 비교 범위를 읽는다. 짧은 SHA 일치는 접두부만 확인한다. 양식이 다르거나 원본을 읽을 수 없으면 추정하지 않는다.

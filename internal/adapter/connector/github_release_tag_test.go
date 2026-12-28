@@ -1,0 +1,85 @@
+package connector
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+func TestReadReleaseTag(t *testing.T) {
+	sha, tagSHA := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	for _, tc := range []struct{ name, status string }{
+		{"lightweight", "match"}, {"annotated", "match"}, {"wrong", "mismatch"}, {"missing", "missing"}, {"hidden", "missing_or_hidden"}, {"forbidden", "permission_denied"}, {"invalid", "invalid_response"}, {"nested", "match"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" {
+					t.Errorf("unexpected method %s", r.Method)
+				}
+				write := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+				switch r.URL.Path {
+				case "/repos/acme/nerv/git/ref/tags/v2":
+					obj := gitTagObject{SHA: sha, Type: "commit"}
+					switch tc.name {
+					case "annotated", "nested":
+						obj = gitTagObject{SHA: tagSHA, Type: "tag"}
+					case "wrong":
+						obj.SHA = tagSHA
+					case "invalid":
+						obj.Type = "blob"
+					case "missing", "hidden":
+						w.WriteHeader(404)
+						return
+					case "forbidden":
+						http.Error(w, "secret", 403)
+						return
+					}
+					write(map[string]any{"ref": "refs/tags/v2", "object": obj})
+				case "/repos/acme/nerv/git/tags/" + tagSHA:
+					obj := gitTagObject{SHA: sha, Type: "commit"}
+					if tc.name == "nested" {
+						obj = gitTagObject{SHA: strings.Repeat("c", 40), Type: "tag"}
+					}
+					write(map[string]any{"sha": tagSHA, "object": obj})
+				case "/repos/acme/nerv/git/tags/" + strings.Repeat("c", 40):
+					write(map[string]any{"sha": strings.Repeat("c", 40), "object": gitTagObject{SHA: sha, Type: "commit"}})
+				case "/repos/acme/nerv/git/matching-refs/tags/v2":
+					if tc.name == "hidden" {
+						w.WriteHeader(404)
+						return
+					}
+					write([]map[string]string{{"ref": "refs/tags/v20"}})
+				case "/repos/acme/nerv/releases/tags/v2":
+					write(map[string]string{"tag_name": "v2", "body": "secret\n| **비교 범위** | `v1...aaaaaaaa` |\n"})
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+					w.WriteHeader(400)
+				}
+			}))
+			defer srv.Close()
+			g, err := NewGitHubConnector(config.IntegrationProfile{Name: "read", Provider: "github", Repo: "acme/nerv", Zone: zone.Secure, APIBaseURL: srv.URL}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := g.ReadReleaseTag(t.Context(), "v2", sha)
+			if got.Status != tc.status {
+				t.Fatalf("%+v", got)
+			}
+			if tc.status == "match" && (got.CommitSHA != sha || got.NotesBase != "v1" || got.NotesStatus != "head_prefix_match" || (tc.name == "lightweight") != (got.ObjectSHA == sha)) {
+				t.Fatalf("%+v", got)
+			}
+			raw, _ := json.Marshal(got)
+			if strings.Contains(string(raw), "secret") {
+				t.Fatal("leaked body")
+			}
+			if g.ReadReleaseTag(t.Context(), "../bad", sha).Status != "invalid_tag" {
+				t.Fatal("accepted unsafe ref")
+			}
+		})
+	}
+}

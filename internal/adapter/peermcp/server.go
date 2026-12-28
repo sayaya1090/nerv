@@ -190,7 +190,8 @@ func toolsList() []any {
 			"name":        "nerv_release_overview",
 			"description": "Inspect release readiness, blockers, verification milestones, candidate revision and included changes. Omit release_id to list targets and releases.",
 			"inputSchema": schema(map[string]any{
-				"release_id": strField("Exact release ID (e.g. REL-42) to inspect in full detail including readiness blockers and test schedule. Omit to list all releases in the current zone."),
+				"retrospective": map[string]any{"type": "boolean", "description": "With release_id, return only read-only secure retrospective: remote tag object and peeled commit, release notes comparison, local tag, current plan and next production rollback defaults with receipt and UTC timestamps."},
+				"release_id":    strField("Exact release ID (e.g. REL-42) to inspect in full detail including readiness blockers and test schedule. Omit to list all releases in the current zone."),
 			}, []string{}),
 			"annotations": readOnly(),
 		},
