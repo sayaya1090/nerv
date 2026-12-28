@@ -6,9 +6,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
@@ -344,101 +342,6 @@ func ValidateScriptPath(raw string) error {
 		return fmt.Errorf("invalid script path %q (path traversal is not allowed)", s)
 	}
 	return nil
-}
-
-// rollbackBaselineTime is independent of release finalization. A post-release
-// gate may itself verify the next rollback baseline before the release closes.
-func (r Release) rollbackBaselineTime() string {
-	if r.State == ReleaseReleased {
-		return r.Deployment.DeployedAt
-	}
-	if (r.State != ReleaseTesting && r.State != ReleaseReadyForDeploy) || !ValidCommitRevision(r.Deployment.CandidateSHA) {
-		return ""
-	}
-	if r.PostDeploy != nil && (r.PostDeploy.Status == PostDeployDrifted || r.PostDeploy.Status == PostDeployDegraded) {
-		return ""
-	}
-	// Replanning retains receipts. Require current candidate bindings on every
-	// deployed stage, and positive evidence that only post-release work remains.
-	binding := r.Deployment.CandidateBindingHash()
-	pendingPost := false
-	for _, stage := range r.TargetIDs {
-		if r.StageStates[stage] == ReleaseReleased {
-			if r.StageDeployedSHA[stage] != binding || r.StageBlockedByUpstream(stage) {
-				return ""
-			}
-			continue
-		}
-		post := false
-		for _, m := range r.TestSchedule {
-			if m.StageID != stage || m.Environment == "" {
-				continue
-			}
-			if m.Environment != string(EnvPostRelease) {
-				return ""
-			}
-			post = true
-		}
-		if !post {
-			return ""
-		}
-		pendingPost = true
-	}
-	if !pendingPost {
-		return ""
-	}
-	// Only the latest production receipt can describe the current deployment.
-	for i := len(r.DeploymentReceipts) - 1; i >= 0; i-- {
-		rc := r.DeploymentReceipts[i]
-		if rc.Environment != EnvProduction {
-			continue
-		}
-		if !slices.Contains(r.TargetIDs, rc.StageID) || r.StageStates[rc.StageID] != ReleaseReleased ||
-			rc.Version != r.Version || rc.CandidateSHA != r.Deployment.CandidateSHA || rc.DeployDecisionID == "" {
-			return ""
-		}
-		return rc.DeployedAt
-	}
-	return ""
-}
-
-func (p Project) lastDeployedRelease(releases map[string]Release) Release {
-	var latest time.Time
-	var chosen Release
-	for _, r := range releases {
-		if r.ProjectID != p.ProjectID || r.Zone != p.Zone || r.WorkspaceID != p.WorkspaceID || r.TargetRepoID != p.RepoID {
-			continue
-		}
-		at, err := time.Parse(time.RFC3339Nano, r.rollbackBaselineTime())
-		if err != nil {
-			continue
-		}
-		if at.After(latest) || at.Equal(latest) && r.ReleaseID > chosen.ReleaseID {
-			latest, chosen = at, r
-		}
-	}
-	return chosen
-}
-
-// LastDeployedTag selects the most recently deployed release in this target.
-func (p Project) LastDeployedTag(releases map[string]Release) string {
-	if p.RollbackRefPolicy != "last_deployed_tag" {
-		return ""
-	}
-	chosen := p.lastDeployedRelease(releases)
-	if p.DeploymentMode == DeployModeSync && ValidCommitRevision(chosen.Deployment.CandidateSHA) {
-		return chosen.Deployment.CandidateSHA
-	}
-	return chosen.Version
-}
-
-// LastDeployedCommit uses the same release as the tag when Git lacks the tag.
-func (p Project) LastDeployedCommit(releases map[string]Release) string {
-	sha := p.lastDeployedRelease(releases).Deployment.CandidateSHA
-	if ValidCommitRevision(sha) {
-		return sha
-	}
-	return ""
 }
 
 // PredefinedWorkflowInputVars lists all supported {variable} placeholders for CI workflow_inputs.

@@ -28,7 +28,7 @@
   - `mode = "script"`, `script`(저장소 루트 기준 상대 경로, `..`·절대경로·셸 메타문자 차단), `script_args`(선택 인자 배열), `detached`(`true` 시 독립 프로세스 그룹으로 실행)를 `nerv.toml`과 스테이지 편집 UI(`방식` 드롭다운 바로 아래)에서 설정한다.
   - 선행 스테이지 완료로 해당 스테이지가 언블록되면(`StartReleaseTests` / `DeployReleaseStage` 이후) 중복 실행 없이 자동 실행되며, `NERV_RELEASE_ID`, `NERV_VERSION`, `NERV_STAGE_ID`, `NERV_CANDIDATE_SHA`, `NERV_ROLLBACK_REF`, `NERV_REPO_DIR`, `NERV_SOURCE_REPO_DIR`, `NERV_MILESTONE_ID`, `NERV_RECEIPT_PATH` 환경변수를 주입한다.
   - 동기(`detached: false`) 스크립트는 종료 코드(0=`passed`, 비0=`failed`)와 출력 로그를 영속 기록하고, 독립(`detached: true`) 스크립트(예: `scripts/nerv-self-deploy.sh`)는 부모 NERV 서버가 재시작돼도 끝까지 수행한 뒤 `NERV_RECEIPT_PATH` 영수증 파일로 결과를 반영한다.
-- **후처리 자동 태그 및 GitHub Release (`release-tag.yml`)**: `post_release` 스테이지의 `release-tag-announce` 관문을 `ci_auto`(`workflow = "release-tag.yml"`, `trigger = "dispatch"`)로 연결하면 대상 커밋 SHA에 `v{version}` Git 태그를 멱등 생성·푸시하고 릴리즈 노트를 본문으로 GitHub Release를 자동 게시한다. 이후 새 릴리즈 작성(`/releases/new`) 시 `release_targets`와 UI가 직전 배포 태그(없으면 직전 배포 커밋 SHA)로 롤백 기준을 자동 채운다.
+- **후처리 자동 태그 및 GitHub Release (`release-tag.yml`)**: `post_release` 스테이지의 `release-tag-announce` 관문을 `ci_auto`(`workflow = "release-tag.yml"`, `trigger = "dispatch"`)로 연결하면 대상 커밋 SHA에 `v{version}` Git 태그를 멱등 생성·푸시하고 릴리즈 노트를 본문으로 GitHub Release를 자동 게시한다. 이후 새 릴리즈 작성(`/releases/new`) 시 `release_targets`와 UI가 직전 배포 태그(검증할 수 없으면 직전 배포 커밋 SHA)로 롤백 기준을 자동 채운다.
 - 릴리즈 계획 수정(`PATCH /api/releases/{releaseID}`) 시 `reset_from_stage`와 `reset_reason`을 지정하면 선행 스테이지의 통과 이력과 체크리스트를 유지한 채 선택한 스테이지부터만 재검증할 수 있으며, `POST /api/releases/{releaseID}/tests` (`stage_id`, `workflow`, `milestone_id`, `force`)로 개별 워크플로나 `script` 관문만 강제 재실행할 수 있다.
 - GitOps나 카나리 커넥터가 설정되지 않은 환경에서는 롤링/카나리/블루-그린 전략 선택 UI와 배지를 숨겨 배포 스크립트와의 혼선을 줄인다.
 - 에이전트 독(`nerv_ui_guide` `fill`)은 `#proj-upstream-targets` 선행 스테이지 칩과 `#proj-milestones` JSON 동적 행 입력(`mode`: `ci_auto`|`script`|`agent_auto`|`manual`, `owner_seat`(agent_auto 전용), `script`, `script_args`, `detached`, `workflow_inputs`, `publish_artifact`, `labels`, `checklist`, `attachments` 포함)을 모두 지원한다.
@@ -107,6 +107,15 @@ flowchart LR
 | 마일스톤 | `milestone_source` | `manual` \| `project_config` \| `repo_file` \| `repo_file_with_fallback` | 마일스톤 검증 규칙 출처 (기본값 `manual`) |
 | 마일스톤 | `repo_milestone_file` | `string` | 저장소 내 설정 파일 경로 (기본값 `.nerv/release-milestones.toml`) |
 | 마일스톤 | `milestones` | `[]ProjectMilestoneSpec` | NERV에 직접 선언하는 기본 마일스톤 목록 (`publish_artifact` 지정 시 CI 완료 후 산출물 허브 `/hub`로 자동 Pull 수집) |
+
+### 다음 계획의 롤백 기준 확인
+
+`GET /api/releases`의 `release_targets[프로젝트 ID].rollback_ref`가 다음 계획의 기본값이다. `rollback_basis`에는 선택한 릴리즈와 영수증 ID, 단계, 버전, 후보 SHA, 배포 시각, 확인한 태그 커밋과 선택 사유가 담긴다.
+
+- `last_deployed_tag`는 같은 구역·워크스페이스·저장소 안에서 배포 시각으로 정렬한다. 스테이징 대표 프로젝트는 해당 릴리즈의 운영 영수증을, 운영 프로젝트는 대표 프로젝트에 관계없이 자기 단계의 운영 영수증을 확인한다. 예를 들어 `nerv-staging`이 대표이고 `nerv-prod`가 운영 단계이면 양쪽 모두 같은 운영 영수증을 선택할 수 있다.
+- 현재 단계 바인딩과 승인·버전·후보가 일치해야 한다. 후처리만 남은 경우에도 운영 배포 시각을 사용한다. 후처리 프로젝트 자체에는 운영 기준을 자동으로 넣지 않는다. 운영 승인 ID가 계획과 다르거나 같은 단계에 다른 환경의 영수증이 뒤따르면 해당 운영 영수증을 제외한다. 영수증 도입 전 단일 대상의 완료 이력은 해당 대표 프로젝트에서만 사용한다.
+- `local_tag_verified`는 설정된 로컬 저장소에서 버전 태그를 커밋까지 역참조한 결과가 후보 SHA와 일치함을 뜻한다. 원격 동기화 여부는 별도로 확인한다. `tag_mismatch`, `tag_missing_or_unresolved`, `invalid_tag`, `repository_unavailable`이면 같은 배포의 전체 후보 SHA를 사용한다. `sync_commit`도 SHA를 사용한다.
+- `no_valid_deployment`이면 기본값을 비워 둔다. `manual`은 자동 선택을 끈다. 계획에 명시한 기준은 유지하고 재계획 시 자기 릴리즈를 자동 선택에서 제외한다.
 
 ### 2.2 프로젝트 설정 예시 (`nerv.toml`)
 
