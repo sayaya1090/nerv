@@ -682,10 +682,12 @@
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
       const currentListUrl = appPath() + location.search;
       const isLiveRefresh = Boolean(typeof workLastRenderRefresh !== "undefined" && workLastRenderRefresh);
-      const cacheScope = [typeof zone !== "undefined" ? zone : "", owner || ""].join(":");
+      const activeWorkspace = body.workspace_id || workspaceID || "";
+      const cacheScope = JSON.stringify([zone, activeWorkspace, owner || ""]);
       const tabCounts = workTabCounts(rows, runs, route, cacheScope);
       const curLang = typeof lang !== "undefined" ? lang : "";
-      const shellKey = JSON.stringify(["work-shell", route.owner, route.tab, route.id, curLang]);
+      // Routine editor handlers capture the workspace even when the rows are identical.
+      const shellKey = JSON.stringify(["work-shell", cacheScope, route.tab, route.id, curLang]);
       const host = renderPanel(parent, panelKey, shellKey, root => {
         const div = document.createElement("div");
         div.className = "work-view-host";
@@ -694,7 +696,7 @@
       const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]);
       if (host && host.__workVisualSig !== visualSig) {
         const staging = document.createElement("div");
-        renderWork(staging, {...route, seatName, seatNames: names, workspaceId: body.workspace_id || workspaceID || ""}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+        renderWork(staging, {...route, seatName, seatNames: names, workspaceId: activeWorkspace}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
         reconcileWorkDom(host, staging.firstElementChild);
         host.__workVisualSig = visualSig;
       }
