@@ -364,7 +364,8 @@ final class MilestoneKanban {
             String dueDate = str(m, "due_date").trim();
             String msMode = str(m, "mode").trim();
             String verificationCaseId = str(m, "verification_case_id").trim();
-            final boolean modalEditable = canManage && !relFin && !stageLocked;
+            final boolean canEditRelease = canManage && !relFin;
+            final boolean modalEditable = canEditRelease && !stageLocked;
             {
                 HTMLElement stRow = add(card, "div", "");
                 stRow.className = "ms-stage-row";
@@ -407,7 +408,7 @@ final class MilestoneKanban {
                 openModalBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
                 openModalBtn.addEventListener("click", evt -> {
                     evt.stopPropagation();
-                    detailModal.openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, modalEditable);
+                    detailModal.openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, canEditRelease);
                 });
             }
             if (stageLocked) {
@@ -472,7 +473,7 @@ final class MilestoneKanban {
                     cBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
                     cBtn.addEventListener("click", evt -> {
                         evt.stopPropagation();
-                        detailModal.openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, modalEditable);
+                        detailModal.openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, canEditRelease);
                     });
                 }
                 if (!attachments.isEmpty()) {
@@ -503,7 +504,7 @@ final class MilestoneKanban {
                             aBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
                             aBtn.addEventListener("click", evt -> {
                                 evt.stopPropagation();
-                                detailModal.openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, modalEditable);
+                                detailModal.openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, canEditRelease);
                             });
                         }
                     }
@@ -516,7 +517,7 @@ final class MilestoneKanban {
                         moreBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
                         moreBtn.addEventListener("click", evt -> {
                             evt.stopPropagation();
-                            detailModal.openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, modalEditable);
+                            detailModal.openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, canEditRelease);
                         });
                     }
                 }

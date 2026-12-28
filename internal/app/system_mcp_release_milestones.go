@@ -17,7 +17,7 @@ import (
 func verificationView(r delivery.Release) delivery.Release {
 	r.TestSchedule = slices.Clone(r.TestSchedule)
 	for i, m := range r.TestSchedule {
-		if !m.OfflinePublication() {
+		if !m.IndependentDeployment() {
 			continue
 		}
 		checks := slices.Clone(m.Checklist)

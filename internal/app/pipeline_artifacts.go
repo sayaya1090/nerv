@@ -583,7 +583,14 @@ func snapshotProtectedCellPaths(cellPath string) map[string]string {
 	_ = filepath.WalkDir(cellPath, func(p string, d os.DirEntry, wErr error) error {
 		if p == cellPath {
 			if wErr != nil {
-				out["__cell_root__"] = fmt.Sprintf("error:root:%v:%d", wErr, time.Now().UnixNano())
+				cause := "unreadable"
+				switch {
+				case os.IsNotExist(wErr):
+					cause = "missing"
+				case os.IsPermission(wErr):
+					cause = "permission"
+				}
+				out["__cell_root__"] = fmt.Sprintf("error:root:%s:%d", cause, time.Now().UnixNano())
 			}
 			return nil
 		}
@@ -651,6 +658,15 @@ func peerProtectedReadError(snapshot map[string]string) error {
 		return nil
 	}
 	slices.Sort(paths)
+	if root := snapshot["__cell_root__"]; strings.HasPrefix(root, "error:root:") {
+		cause := "읽기 오류"
+		if strings.HasPrefix(root, "error:root:missing:") {
+			cause = "작업트리 경로 없음"
+		} else if strings.HasPrefix(root, "error:root:permission:") {
+			cause = "읽기 권한 부족"
+		}
+		return fmt.Errorf("peer protected path inspection failed: %q (%s). 변경 여부 미확인. 작업트리 수명과 권한을 확인하세요. 읽기 전용 검토는 보안구역의 실행 권한 없는 좌석에 원본 증빙 URI로 요청하세요", paths, cause)
+	}
 	return fmt.Errorf("peer protected path inspection failed: %q. 변경 여부 미확인. NERV 읽기 권한과 경로 상태를 확인한 뒤 재할당하세요", paths)
 }
 

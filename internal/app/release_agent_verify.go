@@ -587,8 +587,11 @@ func buildReleaseVerificationPromptWithPeers(rel delivery.Release, ms delivery.T
 
 // Keep the original plan label intact for audit and for switching back to Pages.
 func verificationLabel(m delivery.TestMilestone, item delivery.ChecklistItem) string {
-	if m.OfflinePublication() && item.ID == "chk-3" {
-		return "격리 NERV 중단 중 별도 오프라인 러너에서 GitHub 게시 호출 확인"
+	if m.IndependentDeployment() && item.ID == "chk-3" {
+		if m.OfflinePublication() {
+			return "격리 NERV 중단 중 별도 오프라인 러너에서 로컬 SSH 전송 대역 호출 확인 (GitHub 접속·인증·게시 제외)"
+		}
+		return "격리 NERV 중단 구간의 실제 Pages 게시 job과 데모 커밋 원본 확인 (로컬 호출만 검증하려면 보안구역 관리자 offline_call 등록 필요)"
 	}
 	return item.Label
 }
@@ -600,6 +603,7 @@ func writeVerificationInstructions(b *strings.Builder, rel delivery.Release, ms 
 	if ms.MilestoneID == "out-of-band-deploy" {
 		b.WriteString("\n독립 배포 검증은 nerv_hub_overview에서 후보 SHA로 검색하고 전체 SHA·환경·실행 시각을 대조하세요. 교체 증거가 없으면 승인된 격리 환경에서만 docs/OPERATIONS.md에 따라 신뢰된 현재 후보의 scripts/verify-out-of-band.py를 실행하고 실행 ID와 결과를 기록하세요. 운영 중단·외부 게시는 금지합니다.\n")
 		if ms.OfflinePublication() {
+			b.WriteString("scripts/verify-out-of-band.py --offline-overview 및 --runner-image로 격리 훈련 후 --replay로 원본을 다시 확인하세요.\n")
 			fmt.Fprintf(b, "승인된 offline_call 전용. nerv_release_overview에서 승인과 후보를 재확인하세요. workflow_sha256=%s publish_run_sha256=%s. docs/RELEASE_TEST_MILESTONES.md에 따라 현재 후보 교체 기록과 inputs, deployment_proof.offline_call을 제출하세요. 별도 러너(네트워크 없음, 전용 PID, 호스트 마운트·인증정보 없음)의 git@github.com:sayaya1090/nerv-demo.git gh-pages push와 SSH 대역 도달을 UTC down_samples(최대 간격 1초) 안에서 관측하고 백업·복원 해시와 시각을 기록하세요. GitHub 접속·인증·게시·Pages는 미검증입니다. pages와 reuse_basis 금지. 실제 결함은 failed와 defect_ref를 제출하세요.\n", ms.PublicationScope.WorkflowSHA256, ms.PublicationScope.PublishSHA256)
 		} else {
 			b.WriteString("실제 결함은 failed와 defect_ref(재현 실패 기록)를 함께 제출하세요. 통과 시 deployment_proof에 현재 후보 교체 기록과 게시 증빙을 제출하세요. docs/RELEASE_TEST_MILESTONES.md의 증빙 계약을 따르세요. 로컬 데모나 중단 구간 밖의 게시 성공은 독립 게시 증거가 아닙니다. --pages-evidence 결과와 원본 러너 기록을 대조하세요.\n")

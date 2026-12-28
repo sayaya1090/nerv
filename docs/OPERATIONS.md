@@ -295,6 +295,37 @@ GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" \
 - 종료 코드 0과 `local_drill_passed`를 모두 확인한다. Release QA에 JSONL의 실행 ID, SHA, UTC 시각, 종료·교체·재기동 이벤트와 해시를 전달한다. 로컬 결과로 운영 배포 영수증을 작성하거나 마일스톤을 자동 통과시키지 않는다.
 - 후보 확인 후 임시 경로의 `nerv.prev`, `nerv-web.prev`를 복원하고 실행 권한과 해시, 기준 서버의 헬스체크와 콘솔 응답을 확인한다. `backup_restored`는 격리 환경의 결과다. 운영 백업 경로와 서비스 관리자 접근 권한은 별도로 확인한다.
 
+**별도 러너로 로컬 게시 호출만 확인하는 경우**
+
+1. 보안구역 관리자는 아래 첫 명령으로 후보 해시 두 개를 구하고 [게시 증빙 유형 선택](RELEASE_TEST_MILESTONES.md#게시-증빙-유형-선택) 절차로 원문과 독립 대조한다. 대기·보류 상태에서 해당 후보의 `offline_call`을 등록한다. Release QA는 최신 `nerv_release_overview` 결과의 release와 readiness를 변형 없이 보안구역 임시 파일에 저장한다. 게시 설정이 pages면 중단한다. 스냅샷만으로 현재 승인 유효성을 보장할 수 없으므로 실행 전과 제출 직전에 다시 조회한다.
+2. 러너 운영자는 호스트와 UTC가 동기화된 로컬 Docker 호환 소켓(`/var/run/docker.sock`)과 검토한 Linux 이미지의 전체 ID(`sha256:…`)를 제공한다. 원격 데몬, 인증정보·자동 마운트·볼륨·프록시 주입이 있는 환경은 사용하지 않는다. 이미지에는 Bash, Git, GNU tar·coreutils가 필요하다. 호스트에는 Ruby YAML과 Docker CLI, 로컬에 준비된 빌드 의존성이 필요하다. 격리 서버도 외부 통신이 차단된 승인 환경에서만 실행한다. 이미지 다운로드나 권한 완화로 실패를 우회하지 않는다.
+3. 러너 운영자는 승인된 이미지 ID를 `image`에 지정하고 저장소 루트에서 다음 명령으로 로컬 전송을 사전 점검할 수 있다. 합성 HTML을 별도 컨테이너의 임시 Git 저장소에만 전송한다. `fixture only` 출력은 러너 진단용이다. 후보 훈련과 구분하고 chk-3에 제출하지 않는다. 이미지 변수가 비어 있으면 통합 테스트를 건너뛰므로 출력에서 실제 실행을 확인한다.
+
+```sh
+(cd scripts && NERV_TEST_OFFLINE_IMAGE="${image:?}" python3 -B -m unittest test_offline_publish.OfflineTest.test_local_transport_in_private_container)
+```
+
+4. Release QA는 승인된 전용 서버에서 아래 명령을 실행한다. `evidence`는 매번 새로 만든 비공개 디렉터리다. `candidate`, `version`, `overview`, `image`는 각각 후보 전체 SHA, 릴리즈 버전, 조회 결과 파일, 승인 이미지 ID다.
+
+```sh
+python3 -B scripts/verify-out-of-band.py "$candidate" "$version" --publication-hashes
+GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" \
+  python3 -B scripts/verify-out-of-band.py "$candidate" "$version" \
+  --offline-overview "$overview" --runner-image "$image" --evidence-dir "$evidence" > "$evidence/drill.jsonl"
+```
+
+별도 컨테이너는 네트워크 없이 전용 PID 공간에서 비루트로 실행한다. 읽기 전용 이미지와 임시 메모리 파일 시스템을 사용한다. 표준 입력으로 후보의 데모와 게시 단계, 로컬 대역만 전달한다. 대역은 가짜 키 문자열을 사용하며 키 조회를 생략한다. 실제 Git의 SSH 명령과 브랜치를 기록하고 임시 bare 저장소에서 수신한 커밋을 확인한다. 호출 전후 루프백 포트의 접속 거부와 이전 서버 종료를 관찰한다. 표본 간격이 1초를 넘거나 복원·해시 검증에 실패하면 제출하지 않는다.
+
+5. 종료 코드 0, `offline_call_verified`, `local_drill_passed`를 확인한다. 실행 ID별 `raw.json`, `deployment_proof.json`과 JSONL을 함께 보존한다. 별도 검증자가 동일 검증 스크립트와 후보 객체로 최신 승인 조회 결과를 대조하고 다음 명령을 실행한다. 재검증은 컨테이너나 서버를 실행하지 않는다.
+
+```sh
+python3 -B scripts/verify-out-of-band.py "$candidate" "$version" \
+  --offline-overview "$overview" --runner-image "$image" --replay "$evidence/$drill_run_id"
+```
+
+6. 원본 파일의 해시와 보안구역 보관 URI를 별도로 기록한다. 재생 검사는 기록 사이의 일관성만 확인하므로 운영자 원본과 독립 대조한다. 읽기 전용 동료 검토에는 실행 권한 없는 보안구역 좌석에 후보 SHA, 훈련 ID, 비밀정보를 제거한 Hub 원본 URI를 제공한다. 쓰기 가능한 좌석은 요청 문구가 읽기 전용이어도 관리 작업트리를 사용할 수 있다. `__cell_root__`는 루트 순회 실패다. 경로 소실이면 할당·회수 시각을, 권한 오류면 읽기 권한을 점검한다. 검사 실패를 무시하거나 보호 경로 쓰기를 허용하지 않는다.
+7. Release QA만 해당 관문에서 재생 결과의 `deployment_proof`를 `nerv_release_update_milestone`에 전달한다. 다른 항목까지 확인한 뒤 전체 체크리스트와 원본 URI를 담은 comment로 passed를 제출한다. 반환값과 재조회에서 후보·유형·훈련 ID, publication_unverified를 확인한다. GitHub 접속·인증·실제 게시·Pages 제공은 미검증이다. 증빙이 누락되면 blocked로 유지한다.
+
 **승인된 격리 훈련에서 실제 데모 게시 기록 대조**
 
 1. 위 명령에 `--pages-evidence <빈 디렉터리>`를 추가한다. JSONL은 이 디렉터리 밖에 둔다. 스크립트는 GitHub 인증이나 게시를 수행하지 않는다.
