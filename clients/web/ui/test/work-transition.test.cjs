@@ -13,6 +13,32 @@ function workShell(request) {
   return sandbox;
 }
 
+test("work renderer falls back to the active workspace and refreshes on a scope change", () => {
+  const shell = workShell();
+  const hosts = new Map();
+  const rendered = [];
+  Object.assign(shell, {
+    zone: "secure", manager: true, workspaceID: "demo",
+    $: () => null, appPath: () => "/work",
+    document: {createElement: () => ({})},
+    renderPanel: (_, key, inputs) => {
+      if (!hosts.has(inputs)) hosts.set(inputs, {});
+      return hosts.get(inputs);
+    },
+    renderWork: (_, route) => rendered.push(route.workspaceId),
+    reconcileWorkDom: () => {}
+  });
+  const draw = shell.workRenderer({owner: "", tab: "", id: ""});
+  draw("{}");
+  draw("{}");
+  shell.workspaceID = "second";
+  draw("{}");
+  draw(JSON.stringify({workspace_id: "explicit"}));
+  delete shell.workspaceID;
+  draw("{}");
+  assert.deepEqual(rendered, ["demo", "second", "explicit", ""]);
+});
+
 test("legacy bookmarks retain scope, filters and fragments without rewriting external URLs", () => {
   const {canonicalWorkPath} = workShell();
   for (const [input, target] of [
