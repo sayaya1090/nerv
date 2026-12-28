@@ -230,8 +230,20 @@
 - **로컬 사전 검증 완료 기준 및 샌드박스 빌드 캐시 (`CASE-NERV-769`)**:
   - **샌드박스 빌드·테스트 캐시 자동 구성**: 에이전트 실행 샌드박스(`internal/adapter/delegate/sandbox_build_caches.go`)는 모든 구역에서 세션 홈 내부의 쓰기 가능한 `GRADLE_USER_HOME`(`<sandboxHome>/.gradle`)과 `GOCACHE`(`<sandboxHome>/.cache/go-build`)를 주입해 호스트 `~/.gradle` 락 충돌(`*.lck: Operation not permitted`)을 방지합니다. `secure` 구역에서는 추가로 호스트의 읽기 전용 의존성·브라우저 캐시(`GRADLE_RO_DEP_CACHE`, Gradle wrapper dist 심볼릭 스테이징, `PLAYWRIGHT_BROWSERS_PATH`, `GOMODCACHE`)를 읽기 전용(`AllowedReadSubpaths`)으로만 연결하며, `open` 구역은 호스트 캐시를 일절 노출하지 않습니다.
   - **Go 변경 시 완료 기준**: 일부 `-run` 필터링 테스트만 실행하고 종료하지 말고, 변경이 포함된 **모든 Go 패키지의 전체 `go test`**를 실행해 동일 패키지 내 회귀를 사전에 차단합니다.
-  - **웹 UI(`clients/web/ui/`) 변경 시 완료 기준**: `node clients/web/ui/shell-ui/scripts/assemble-assets.mjs`로 에셋을 재조립하고 `node --test clients/web/ui/test/*.test.*`를 통과시킨 뒤, 환경에서 가용한 경우 `cd clients/web/ui && ./gradlew assembleDemo --no-daemon` 및 Playwright 데모 스모크 테스트(`demo-smoke.cjs`)까지 검증합니다(도구 미설치 등 실행 불가 사유가 있으면 완료 보고에 명시).
+  - **웹 UI 변경 시 완료 기준**은 이 저장소의 `clients/web/ui`에서 `node shell-ui/assemble-assets.mjs`, `node shell-ui/assemble-assets.mjs --check`, `node --test test/*.test.*`, `./gradlew assembleConsole --no-daemon`을 수행합니다. `export DEMO_BASE=/nerv-demo` 후 `node demo/build-demo.mjs build/console build/demo "$DEMO_BASE"`, `python3 demo/ci-smoke.py`와 `test` 디렉터리의 `npm run test:e2e`도 확인하고 미실행 사유를 기록합니다.
+  - 다른 저장소는 해당 프로젝트의 `verification_instructions`와 저장소 작업 지침을 따릅니다. 같은 워크스페이스·구역·저장소에 등록된 지침만 `get_assignment`로 전달하며 명령을 자동 실행하지 않습니다.
 - **통합 실시간 스트림 마커, 압축 UI 및 다중 탭 가이드 동기화 (`CASE-170`~`179`, `220`, `226`, `228`)**: 5개 하네스(Magi·Claude·Codex·OpenCode·AGY)의 출력은 `[compaction:start|done]`(요약 진행률 바 및 압축 완료 후 Before → After 컨텍스트 윈도우 겹침 게이지 표시), `[subagent:start|done|fail]`, `[thinking]`, `[tool:fail]`, `[tool] <name> | <json>`(2,048B 파라미터 보존) 및 스텝별 실시간 컨텍스트 사용량으로 정규화됩니다. `nerv_ui_guide`는 `BroadcastChannel("nerv-ui-guide")`로 활성 탭 1곳에서만 최신 1건을 실행(백그라운드 탭 지연 재생 차단)하고, `POST /api/cases`는 `idempotency_key`로 다중 창 중복 제출을 방어합니다.
+
+### 케이스별 검증과 PR 판정 (#1117)
+
+| 구분 | 기존 판단 근거 | 적용 기준 |
+| --- | --- | --- |
+| 검증 지침 | 공통 프로토콜에 포함된 웹 빌드 명령 | 관리자가 `[projects.<id>]`에 지정한 `verification_instructions`와 해당 저장소의 CI·작업 지침. 예를 들어 Rust 프로젝트에는 `verification_instructions = "cargo test --workspace"`를 지정할 수 있습니다. |
+| PR 수집 | 브랜치 접두사 또는 본문에 등장한 케이스 ID | 같은 구역에서 케이스와 연결된 커넥터, 공급자, 저장소, PR 번호가 일치할 때만 중복 수집을 생략합니다. |
+| GitHub 링크 | 공개 호스트 고정 | 공개 API는 `github.com`, Enterprise는 등록한 API 원점의 웹 호스트와 포트를 사용합니다. URL의 저장소·번호가 참조와 다르거나 커넥터를 하나로 확정할 수 없으면 연결하지 않습니다. |
+| 케이스 기본 브랜치 | 관례적인 이름이나 현재 체크아웃 | 릴리즈 고정 대상과 명시한 작업 대상을 우선합니다. 기본값은 프로젝트 `default_branch`, 지정한 GitHub CI 커넥터의 저장소 메타데이터, 원격 HEAD 순으로 확인합니다. 설정 충돌이나 공급자 조회 실패 시 대상을 명시해야 합니다. 원격이 없는 로컬 저장소에서는 임시 작업 브랜치를 제외하고 하나만 남아야 합니다. |
+| 충돌 해결 | 비어 있는 head 또는 관리 접두사 우선 | 기록과 현재 열린 PR의 번호·저장소·head·base를 대조합니다. GitHub 포크, 여러 관리 PR, 불명확한 대상은 자동 처리를 중단합니다. |
+| 동료 증빙 | 특정 언어의 제목 | 관측한 도구 호출·변경·검사 출력이나 명령과 결과를 확인합니다. `{"command":"cargo test","exit_code":1}`도 실행 증빙입니다. 통과 여부는 종료 코드와 출력으로 별도 판정합니다. |
 
 ### 에이전트 구성 최적화 (결합도 관측 · 3대안 진단 · 승인 프로비저닝 · 전후 효과 평가)
 `docs/ORG_OPTIMIZATION.md` 기준의 4단계 파이프라인을 통해 에이전트 팀 구성 개선을 제안·검증·평가합니다:

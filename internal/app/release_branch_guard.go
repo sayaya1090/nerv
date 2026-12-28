@@ -8,6 +8,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
@@ -48,7 +49,7 @@ func (s *Service) checkCasePRBase(ctx context.Context, c *caseflow.Case, r deliv
 	if expected == "" {
 		return nil
 	}
-	prs := collectCasePullRequests(c)
+	prs := s.collectCasePullRequests(c)
 	for i := len(prs) - 1; i >= 0; i-- {
 		pr := prs[i]
 		if conflictPR != nil && (pr.Number != conflictPR.Number || !strings.EqualFold(pr.Repo, conflictPR.Repo)) {
@@ -89,7 +90,11 @@ func (s *Service) caseBranch(ctx context.Context, c *caseflow.Case, repoID, requ
 		if requested != "" {
 			return requested, nil
 		}
-		return s.ResolveDefaultBranchForRepo(repoID), nil
+		branch := s.repoDefaultBranch(ctx, repoID, c.WorkspaceID, c.Zone)
+		if branch == "" && (len(s.ConfiguredRepoIDs(zone.Secure)) > 0 || s.hasRepositoryRoot()) {
+			return "", fmt.Errorf("repository %q default branch not confirmed", repoID)
+		}
+		return branch, nil
 	}
 	if requested != "" && requested != rb {
 		return "", branchMismatch(requested, rb)
@@ -98,6 +103,11 @@ func (s *Service) caseBranch(ctx context.Context, c *caseflow.Case, repoID, requ
 		return "", err
 	}
 	return rb, nil
+}
+
+func (s *Service) hasRepositoryRoot() bool {
+	_, ok := s.cells.(interface{ RepositoryRoot(string) string })
+	return ok
 }
 
 type releaseHeadReader interface {

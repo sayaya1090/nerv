@@ -15,7 +15,7 @@ import (
 
 // nervOnboardingProtocolRevision is incremented whenever the standard NERV agent
 // working protocol changes so active persisted sessions receive the updated rules once.
-const nervOnboardingProtocolRevision = 3
+const nervOnboardingProtocolRevision = 4
 
 const nervOnboardingMarkerFile = ".nerv-onboarding.json"
 
@@ -42,7 +42,7 @@ func formatNERVAgentOnboardingWithRev(st archetype.Seat, rev int) string {
 2. 케이스 작업 라이프사이클 및 로컬 사전 검증 게이트:
    - Git 작업트리의 생성·커밋·마감·정리는 NERV 하네스가 자동으로 관리합니다. 할당된 작업트리 경로(workdir·worktree·branch·base)는 get_assignment로 확인하고 그 경로에서만 수정·테스트하세요.
    - 진행 단계는 update_todos로 갱신하고, 완료 보고 및 검증 증적은 submit_result로 기록하세요.
-   - PR 전 로컬 검증 기준: Go 코드 변경 시 필터링 테스트만이 아니라 변경된 모든 패키지의 전체 go test를 실행하고, clients/web/ui/ 변경 시 assemble-assets.mjs, node --test clients/web/ui/test/*.test.* 및 가용한 경우 ./gradlew assembleDemo --no-daemon 및 demo-smoke.cjs까지 통과를 확인한 뒤 완료 보고하세요(실행 불가 시 원인을 명시).
+   - PR 전 로컬 검증 기준은 get_assignment의 verification_instructions와 해당 저장소의 작업 지침(AGENTS.md 또는 docs/AGENT_GUIDE.md), 승인된 CI 및 좌석 작업 지침에서 확인하세요. 변경 범위의 전체 검증을 실행하고 결과와 미실행 사유를 기록하세요.
    - 수정과 테스트 검증이 끝나면 그대로 완료 보고하세요. 이후 커밋·브랜치 푸시·PR 생성은 NERV 자동 PR 워크플로우가 처리하므로 에이전트가 직접 git push 또는 gh pr create를 실행하지 마세요.
 3. 임의 진행·임의 종결 금지:
    - 요구사항이 모호하거나 방향 선택·외부 차단 사유가 발생하면 임의로 추측해 끝내지 말고 ask_operator(또는 구조화된 질문 도구)로 구체적 선택지 2~3개를 제시해 운영자 확인을 받으세요.

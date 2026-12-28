@@ -435,6 +435,8 @@ func (p *tomlParser) applyProjectField(key, val string, lineNo int) error {
 		pr.Zone = zone.Zone(strings.TrimSpace(s))
 	case "repo_id":
 		pr.RepoID = strings.TrimSpace(s)
+	case "verification_instructions":
+		pr.VerificationInstructions = strings.TrimSpace(s)
 	case "default_branch":
 		pr.DefaultBranch = strings.TrimSpace(s)
 	case "version_scheme":

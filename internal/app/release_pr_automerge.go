@@ -158,14 +158,10 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	var latestMergeSHA string
 	var firstErr error
 	deployConn := s.connectorsSnapshot()[rel.Deployment.Connector]
-	defaultBranch := s.ResolveDefaultBranchForRepo(rel.TargetRepoID)
-	if p, ok := s.GetProject(rel.ProjectID, rel.Zone); ok && p.DefaultBranch != "" {
-		defaultBranch = p.DefaultBranch
-	}
 	releaseBranch := rel.EffectiveReleaseBranch()
-	branch := releaseBranch
+	branch := firstNonEmptyString(releaseBranch, rel.BaseBranch)
 	if branch == "" {
-		branch = defaultBranch
+		branch = s.repoDefaultBranch(ctx, rel.TargetRepoID, rel.WorkspaceID, rel.Zone)
 	}
 	openTargets := 0
 	for _, pr := range targets {

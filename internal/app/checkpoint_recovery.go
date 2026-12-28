@@ -93,7 +93,10 @@ func (s *Service) checkpointProof(ctx context.Context, c *caseflow.Case, pending
 		target = c.TargetBranch
 	}
 	if target == "" {
-		target = s.ResolveDefaultBranchForRepo(repo)
+		target = s.repoDefaultBranch(ctx, repo, c.WorkspaceID, c.Zone)
+		if target == "" {
+			return none, fmt.Errorf("checkpoint target branch not confirmed")
+		}
 	}
 	if rel.TargetRepoID != "" && rel.TargetRepoID != repo {
 		return none, fmt.Errorf("release repository mismatch")

@@ -226,7 +226,7 @@ func TestEndpointModelTokenLimitRoundTrip(t *testing.T) {
 
 func TestProjectVerificationOwnerRoundTrip(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "nerv.toml")
-	p := delivery.Project{ProjectID: "p", RepoID: "repo", Milestones: []delivery.ProjectMilestoneSpec{
+	p := delivery.Project{ProjectID: "p", RepoID: "repo", VerificationInstructions: "cargo test", Milestones: []delivery.ProjectMilestoneSpec{
 		{MilestoneID: "first", Mode: "agent_auto", OwnerSeat: "qa-a"},
 		{MilestoneID: "second", Mode: "agent_auto", OwnerSeat: "qa-b"},
 		{MilestoneID: "legacy", Mode: "agent_auto"},
@@ -238,6 +238,9 @@ func TestProjectVerificationOwnerRoundTrip(t *testing.T) {
 	cfg, err := config.Load(file)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cfg.Projects["p"].VerificationInstructions != "cargo test" {
+		t.Fatal("lost verification instructions")
 	}
 	for i, want := range []string{"qa-a", "qa-b", "", ""} {
 		if got := cfg.Projects["p"].Milestones[i].OwnerSeat; got != want {

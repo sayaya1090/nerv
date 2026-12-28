@@ -149,10 +149,13 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	}
 	rel.BaseBranch = delivery.NormalizeReleaseBranch(rel.BaseBranch)
 	if rel.BaseBranch == "" {
-		if defBr := strings.TrimSpace(s.ResolveDefaultBranchForRepo(rel.TargetRepoID)); defBr != "" {
+		if defBr := strings.TrimSpace(s.repoDefaultBranch(ctx, rel.TargetRepoID, rel.WorkspaceID, rel.Zone)); defBr != "" {
 			rel.BaseBranch = delivery.NormalizeReleaseBranch(defBr)
 		}
 		if rel.BaseBranch == "" {
+			if _, writes := s.cells.(port.ReleaseBranchEnsurer); writes {
+				return "", errors.New("release default branch not confirmed")
+			}
 			rel.BaseBranch = "main"
 		}
 	}
