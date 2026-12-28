@@ -8,6 +8,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -216,10 +217,36 @@ func normalizeGuideSelector(sel string) string {
 	return s
 }
 
+var sensitiveFillValuePatterns = []*regexp.Regexp{
+	regexp.MustCompile(`nerv_(?:sec|open|tok|key)_[A-Za-z0-9._-]{8,}`),
+	regexp.MustCompile(`gh[pousr]_[A-Za-z0-9_]{16,}`),
+	regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`),
+	regexp.MustCompile(`glpat-[A-Za-z0-9_-]{16,}`),
+	regexp.MustCompile(`sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}`),
+	regexp.MustCompile(`AIza[0-9A-Za-z_-]{30,}`),
+	regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`),
+	regexp.MustCompile(`(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{16,}`),
+}
+
 func isSensitiveFillSelector(sel string) bool {
 	low := strings.ToLower(normalizeGuideSelector(sel))
-	for _, kw := range []string{"password", "passwd", "secret", "credential", "api-key", "apikey", "private-key", "private_key"} {
+	for _, kw := range []string{"password", "passwd", "secret", "credential", "api-key", "apikey", "private-key", "private_key", "token", "bearer", "cookie", "authorization"} {
 		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSensitiveFillValue(val string, secrets []string) bool {
+	if val == "" {
+		return false
+	}
+	if len(secrets) > 0 && zone.RedactSecrets(val, secrets...) != val {
+		return true
+	}
+	for _, pat := range sensitiveFillValuePatterns {
+		if pat.MatchString(val) {
 			return true
 		}
 	}

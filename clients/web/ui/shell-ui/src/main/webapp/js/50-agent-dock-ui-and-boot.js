@@ -873,6 +873,11 @@
           if (Array.isArray(res?.ui_commands) && res.ui_commands.length > 0) {
             pendingMsg.uiCommands = res.ui_commands;
           }
+          pendingMsg.seatId = targetSeatId;
+          pendingMsg.zone = res?.zone || ctxPayload.zone || zone || "";
+          pendingMsg.workspaceId = res?.workspace_id || ctxPayload.workspace_id || workspaceID || "";
+          pendingMsg.replayUiCommands = Array.isArray(res?.replay_ui_commands) ? res.replay_ui_commands : [];
+          pendingMsg.replayContextPath = res?.replay_context_path || ctxPayload.path || "";
           if (res?.change_summary) {
             pendingMsg.changeSummary = res.change_summary;
             pendingMsg.changePath = res.change_path || ctxPayload.path;
