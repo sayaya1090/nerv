@@ -72,8 +72,9 @@ async function check(browser, width) {
   }
   try {
     await login('/');
-    const board = page.locator('.dash');
+    const board = page.locator('#nerv-view > .dash[data-panel-key="dashboard-shell"]');
     await board.waitFor();
+    assert.equal(await page.locator('#nerv-view .dash').count(), 1, 'overview and details share one dashboard root');
     assert.equal(new URL(page.url()).pathname,'/dashboard');
     assert.equal(await page.locator('.dash-actions article').count(),4);
     assert.match(await page.locator('.dash-actions article').first().innerText(),/conflict/);

@@ -694,7 +694,7 @@
       const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]);
       if (host && host.__workVisualSig !== visualSig) {
         const staging = document.createElement("div");
-        renderWork(staging, {...route, seatName, seatNames: names, workspaceId: body.workspace_id || workspaceId || ""}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+        renderWork(staging, {...route, seatName, seatNames: names, workspaceId: body.workspace_id || workspaceID || ""}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
         reconcileWorkDom(host, staging.firstElementChild);
         host.__workVisualSig = visualSig;
       }
