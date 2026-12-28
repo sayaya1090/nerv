@@ -1259,6 +1259,28 @@
     }
   }
 
+  function dashReleaseStateTone(r) {
+    const st = String(r?.state || "").toLowerCase();
+    const back = String(r?.back || "").toLowerCase();
+    if (["deploy_failed", "rollback_failed", "failed"].includes(st) || back === "failed") return "failed";
+    if (["blocked", "rolled_back"].includes(st) || back === "blocked" || (Array.isArray(r?.blockers) && r.blockers.length > 0)) return "blocked";
+    if (["released", "verified", "passed"].includes(st)) return "done";
+    if (["testing", "deploying", "active", "running", "planned"].includes(st)) return "active";
+    return "pending";
+  }
+
+  function prioritizeDashReleases(pipeline) {
+    const rank = r => {
+      const tone = dashReleaseStateTone(r);
+      if (tone === "failed") return 0;
+      if (tone === "blocked") return 1;
+      if (tone === "active") return 2;
+      if (tone === "pending") return 3;
+      return 4;
+    };
+    return [...(pipeline || [])].sort((a, b) => rank(a) - rank(b));
+  }
+
   register("dashboard", source => {
     const data = JSON.parse(source);
     const query = new URLSearchParams(location.search);
@@ -1297,180 +1319,119 @@
       return a;
     }
     const incomplete = data.errors.some(k => (k === "cases" && filters.type !== "routine") || (k === "routines" && filters.type !== "case"));
-    const overviewKey = JSON.stringify({...data, companion_workloads: undefined}) + location.search;
+    const workloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
+    const hasWorkloads = !list && workloads.length > 0;
+    const overviewKey = JSON.stringify({...data, companion_workloads: undefined, hasWorkloads}) + location.search;
     renderPanel($("nerv-view"), "dashboard-shell", "v1", root => {
       const shell = add(root, "div", "dash");
-      add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "topbar";
       add(shell, "div", "dash-slot").dataset.dashSlot = "workloads";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
       add(shell, "div", "dash-slot").dataset.dashSlot = "details";
     });
     const dashShell = $("nerv-view")?.querySelector(":scope > .dash");
-    const overviewSlot = dashShell?.querySelector('[data-dash-slot="overview"]') || $("nerv-view");
+    const topbarSlot = dashShell?.querySelector('[data-dash-slot="topbar"]') || $("nerv-view");
     const workloadsSlot = dashShell?.querySelector('[data-dash-slot="workloads"]') || $("nerv-view");
+    const overviewSlot = dashShell?.querySelector('[data-dash-slot="overview"]') || $("nerv-view");
     const detailsSlot = dashShell?.querySelector('[data-dash-slot="details"]') || $("nerv-view");
-    renderPanel(overviewSlot, "dashboard", overviewKey, root => {
-      const wrap = root;
-      const top = add(wrap,"div","dash-top");
+
+    renderPanel(topbarSlot, "dashboard-topbar", [data.at, data.external_refreshing, data.errors.join(","), lang].join("|"), root => {
+      const top = add(root,"div","dash-top");
       const sync = add(top,"span","", [label(data.external_refreshing ? "loading" : data.errors.length ? "partial" : "updated"), dashStamp(data.at)].join(" · "));
       sync.id = "dash-sync";
       sync.setAttribute("role","status");
+      if (!list && menus.some(m => m.path === "/work" || m.id === "cases")) {
+        const allWorkPath = menus.some(m => m.path === "/work") ? "/work" : "/cases";
+        link(top, label("viewAllWork") + " →", allWorkPath, "dash-section-more");
+      }
       const refresh = add(top,"md-outlined-button","dash-refresh-btn",label("refresh"));
       refresh.onclick = () => render({refreshing:true});
-      if (data.errors.length) add(wrap,"p","dash-alert",label("unavailable") + " · " + data.errors.map(label).join(", ")).setAttribute("role","alert");
-      const grid = add(wrap,"div","dash-grid");
+      if (data.errors.length) add(root,"p","dash-alert",label("unavailable") + " · " + data.errors.map(label).join(", ")).setAttribute("role","alert");
+    });
+
+    if (hasWorkloads) {
+      const wlScopeKey = dashWorkloadScopeKey(data.agentsZone || zone, data.agentsWorkspaceId || workspaceID);
+      renderPanel(workloadsSlot, "dashboard-workloads", "v1", root => {
+        const panelEl = mountDashWorkloadShell(root);
+        panelEl.dataset.dashPriority = "primary";
+      });
+      const wlPanel = workloadsSlot?.querySelector("#companion-workloads-panel") || dashWorkloadState.panelEl;
+      if (wlPanel) wlPanel.dataset.dashPriority = "primary";
+      reconcileDashWorkloadMatrix(wlPanel, workloads, wlScopeKey, filters.seat_id);
+    } else if (workloadsSlot) {
+      workloadsSlot.replaceChildren();
+    }
+
+    renderPanel(overviewSlot, "dashboard", overviewKey, root => {
+      const grid = add(root,"div","dash-grid");
       function section(key, extraCls = "") {
         const box = add(grid,"section",("dash-box dash-" + key + (extraCls ? " " + extraCls : "")));
         add(box,"h2","",label(key));
         return box;
       }
-      const flow = section("flow", list ? "" : "dash-span-full");
-      flow.dataset.dashPriority = "primary";
-      const bar = add(flow,"div","dash-bar");
-      function select(key, options) {
-        const input = add(bar,"md-outlined-select","dash-filter-select");
-        input.setAttribute("name", key);
-        input.setAttribute("label", label(key));
-        input.setAttribute("aria-label", label(key));
-        const curVal = filters[key] || "";
-        const appendOpt = (caption, val) => {
-          const opt = add(input, "md-select-option", "");
-          opt.setAttribute("value", val);
-          if (val === curVal) opt.setAttribute("selected", "");
-          const hl = add(opt, "div", "", caption);
-          hl.setAttribute("slot", "headline");
-        };
-        appendOpt(label(key), "");
-        for (const v of options) appendOpt(key === "seat_id" ? seatName(v) : label(v), v);
-        input.value = curVal;
-        const onSelectChange = () => go(route({[key]: input.value}));
-        if (typeof input.addEventListener === "function") input.addEventListener("change", onSelectChange);
-        else input.onchange = onSelectChange;
-      }
-      select("type",["case","routine"]);
-      select("seat_id",[...new Set([...model.owners,filters.seat_id].filter(Boolean))]);
-      select("status",dashKinds);
-      if (incomplete) add(flow,"p","dash-alert",label("partial"));
-      const metrics = add(flow,"div","dash-metrics");
-      for (const status of dashKinds.filter(k => !filters.status || filters.status === k)) {
-        const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
-        const metric = link(metrics,"",route({status},true),"dash-kpi");
-        metric.dataset.flow = status;
-        add(metric,"span","dash-kpi-label",label(status));
-        add(metric,"strong","dash-kpi-count",incomplete ? "—" : rows.length);
-        if (!list) continue;
-        if (!rows.length && !incomplete && filters.status) add(flow,"p","",label("empty"));
-        for (const row of rows) {
-          const line = add(flow,"article","dash-row");
-          add(line,"small","",[label(row.type),label(status),seatName(row.owner),dashStamp(row.at)].filter(Boolean).join(" · "));
-          link(line,row.id + " · " + row.title,row.path);
-          if (row.run) {
-            link(line,label("history") + " →",dashRun(row.type, row.path, row.run));
+      if (list) {
+        const flow = section("flow", "");
+        flow.dataset.dashPriority = "primary";
+        const bar = add(flow,"div","dash-bar");
+        function select(key, options) {
+          const input = add(bar,"md-outlined-select","dash-filter-select");
+          input.setAttribute("name", key);
+          input.setAttribute("label", label(key));
+          input.setAttribute("aria-label", label(key));
+          const curVal = filters[key] || "";
+          const appendOpt = (caption, val) => {
+            const opt = add(input, "md-select-option", "");
+            opt.setAttribute("value", val);
+            if (val === curVal) opt.setAttribute("selected", "");
+            const hl = add(opt, "div", "", caption);
+            hl.setAttribute("slot", "headline");
+          };
+          appendOpt(label(key), "");
+          for (const v of options) appendOpt(key === "seat_id" ? seatName(v) : label(v), v);
+          input.value = curVal;
+          const onSelectChange = () => go(route({[key]: input.value}));
+          if (typeof input.addEventListener === "function") input.addEventListener("change", onSelectChange);
+          else input.onchange = onSelectChange;
+        }
+        select("type",["case","routine"]);
+        select("seat_id",[...new Set([...model.owners,filters.seat_id].filter(Boolean))]);
+        select("status",dashKinds);
+        if (incomplete) add(flow,"p","dash-alert",label("partial"));
+        const metrics = add(flow,"div","dash-metrics");
+        for (const status of dashKinds.filter(k => !filters.status || filters.status === k)) {
+          const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
+          const metric = link(metrics,"",route({status},true),"dash-kpi");
+          metric.dataset.flow = status;
+          add(metric,"span","dash-kpi-label",label(status));
+          add(metric,"strong","dash-kpi-count",incomplete ? "—" : rows.length);
+          if (!rows.length && !incomplete && filters.status) add(flow,"p","",label("empty"));
+          for (const row of rows) {
+            const line = add(flow,"article","dash-row");
+            add(line,"small","",[label(row.type),label(status),seatName(row.owner),dashStamp(row.at)].filter(Boolean).join(" · "));
+            link(line,row.id + " · " + row.title,row.path);
+            if (row.run) {
+              link(line,label("history") + " →",dashRun(row.type, row.path, row.run));
+            }
           }
         }
-      }
-      if (list) {
         if (!filters.status && !model.work.length && !incomplete) add(flow,"p","",label("empty"));
         link(flow,label("home"),route({},false));
         return;
       }
-      // Status ratio stacked bar + 7-day execution trend mini SVG chart
-      const flowViz = add(flow,"div","dash-flow-viz");
-      const statusCounts = dashKinds.map(status => ({
-        status,
-        count: model.work.filter(w => w.status === status).length
-      }));
-      const totalFlow = statusCounts.reduce((sum, s) => sum + s.count, 0);
-      if (!incomplete && totalFlow > 0) {
-        const ratioWrap = add(flowViz,"div","dash-ratio-wrap");
-        add(ratioWrap,"span","dash-viz-title",label("flowRatio"));
-        const ratioBar = add(ratioWrap,"div","dash-flow-ratio");
-        ratioBar.setAttribute("role","group");
-        ratioBar.setAttribute("aria-label",label("flowRatio"));
-        for (const s of statusCounts) {
-          if (!s.count) continue;
-          const seg = link(ratioBar,"",route({status:s.status},true),"dash-ratio-seg");
-          seg.dataset.ratioFlow = s.status;
-          seg.style.flexGrow = String(s.count);
-          seg.setAttribute("aria-label",label(s.status) + " " + s.count);
-          seg.title = label(s.status) + ": " + s.count;
-        }
-      }
-      const trendWrap = add(flowViz,"div","dash-trend-wrap");
-      const trendHead = add(trendWrap,"div","dash-viz-head");
-      add(trendHead,"span","dash-viz-title",label("trend7d"));
-      const trendLegend = add(trendHead,"span","dash-viz-legend");
-      add(trendLegend,"span","dash-legend-item is-ok",label("trendOk"));
-      add(trendLegend,"span","dash-legend-item is-fail",label("trendFail"));
-      const maxDay = Math.max(0, ...model.trend.map(b => b.total));
-      if (incomplete) {
-        add(trendWrap,"small","dash-viz-muted",label("partial"));
-      } else if (!maxDay) {
-        add(trendWrap,"small","dash-viz-muted",label("trendEmpty"));
-      } else {
-        const svgNS = "http://www.w3.org/2000/svg";
-        const svg = document.createElementNS(svgNS, "svg");
-        svg.setAttribute("class","dash-trend-svg");
-        svg.setAttribute("viewBox","0 0 210 46");
-        svg.setAttribute("role","img");
-        const totalOk = model.trend.reduce((s,b) => s + b.ok, 0);
-        const totalFail = model.trend.reduce((s,b) => s + b.fail, 0);
-        svg.setAttribute("aria-label",label("trend7d") + " · " + label("trendOk") + " " + totalOk + ", " + label("trendFail") + " " + totalFail);
-        model.trend.forEach((b, i) => {
-          const x = i * 30 + 6;
-          const w = 18;
-          const failH = b.fail ? Math.max(3, Math.round((b.fail / maxDay) * 28)) : 0;
-          const okH = b.ok ? Math.max(3, Math.round((b.ok / maxDay) * 28)) : 0;
-          const base = 32;
-          if (okH) {
-            const rect = document.createElementNS(svgNS, "rect");
-            rect.setAttribute("x", String(x));
-            rect.setAttribute("y", String(base - okH));
-            rect.setAttribute("width", String(w));
-            rect.setAttribute("height", String(okH));
-            rect.setAttribute("rx","3");
-            rect.setAttribute("class","dash-trend-bar-ok");
-            svg.append(rect);
-          }
-          if (failH) {
-            const rect = document.createElementNS(svgNS, "rect");
-            rect.setAttribute("x", String(x));
-            rect.setAttribute("y", String(Math.max(2, base - okH - failH)));
-            rect.setAttribute("width", String(w));
-            rect.setAttribute("height", String(failH));
-            rect.setAttribute("rx","3");
-            rect.setAttribute("class","dash-trend-bar-fail");
-            svg.append(rect);
-          }
-          if (!okH && !failH) {
-            const rect = document.createElementNS(svgNS, "rect");
-            rect.setAttribute("x", String(x));
-            rect.setAttribute("y", String(base - 2));
-            rect.setAttribute("width", String(w));
-            rect.setAttribute("height","2");
-            rect.setAttribute("rx","1");
-            rect.setAttribute("class","dash-trend-bar-empty");
-            svg.append(rect);
-          }
-          const dayLbl = document.createElementNS(svgNS, "text");
-          dayLbl.setAttribute("x", String(x + w / 2));
-          dayLbl.setAttribute("y", "43");
-          dayLbl.setAttribute("text-anchor","middle");
-          dayLbl.setAttribute("class","dash-trend-label");
-          const dObj = new Date(b.start);
-          dayLbl.textContent = (dObj.getMonth() + 1) + "/" + dObj.getDate();
-          svg.append(dayLbl);
-        });
-        trendWrap.append(svg);
-      }
+
       const box = section("actions");
       box.dataset.dashPriority = "primary";
       const actionsBody = add(box,"div","dash-actions-list");
       if (!model.actions.length) add(actionsBody,"p","",label(data.errors.length ? "partial" : "clear"));
       for (const item of model.actions) {
         const row = add(actionsBody,"article","dash-row");
-        row.dataset.priority = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
+        const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
+        const tone = item.rank <= 0 ? "error" : (item.rank === 1 ? "warn" : "info");
+        row.dataset.priority = prio;
+        row.dataset.tone = tone;
         const head = add(row,"div","dash-head");
-        add(head,"strong",item.rank <= 1 ? "dash-alert dash-priority-badge" : "dash-priority-badge",item.label);
+        const badge = add(head,"strong",item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge",item.label);
+        badge.dataset.tone = tone;
         add(head,"span","dash-target",item.target);
         const metaText = formatDashActionMeta(item);
         if (metaText) add(head,"small","dash-action-meta",metaText);
@@ -1479,6 +1440,7 @@
         if (item.stage) link(actionLinks,label("upstream"),item.stage,"dash-action-link");
         link(actionLinks,item.next + " →",item.path,"dash-action-link is-primary");
       }
+
       const release = section("releases");
       release.dataset.dashPriority = "core";
       if (menus.some(m => m.id === "releases" || m.path === "/releases")) {
@@ -1498,71 +1460,103 @@
         const liveGroup = add(relBody,"div","dash-release-group");
         liveGroup.dataset.releaseGroup = "live";
         add(liveGroup,"h3","",label("live"));
-        if (!model.deployed.length) add(liveGroup,"p","",label("noReceipt"));
-        for (const d of model.deployed) {
-          const a = link(liveGroup,"",d.path,"dash-head dash-release-live-row");
-          add(a,"strong","",d.stage);
-          add(a,"span","dash-release-ver",(d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")));
-          add(a,"small","",dashStamp(d.at));
+        if (!model.deployed.length) {
+          add(liveGroup,"p","",label("noReceipt"));
+        } else {
+          const sortedLive = [...model.deployed].sort((a, b) => (b.at || 0) - (a.at || 0));
+          const renderLiveRow = (parent, d) => {
+            const a = link(parent,"",d.path,"dash-head dash-release-live-row");
+            add(a,"strong","",d.stage);
+            const verBadge = add(a,"span","dash-release-ver dash-release-state-badge",(d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")));
+            verBadge.dataset.tone = d.rollback ? "blocked" : "done";
+            add(a,"small","",dashStamp(d.at));
+          };
+          renderLiveRow(liveGroup, sortedLive[0]);
+          if (sortedLive.length > 1) {
+            const liveFold = add(liveGroup, "details", "dash-release-more-fold");
+            add(liveFold, "summary", "", label("moreStages").replace("{count}", String(sortedLive.length - 1)));
+            for (const d of sortedLive.slice(1)) renderLiveRow(liveFold, d);
+          }
         }
         const candGroup = add(relBody,"div","dash-release-group");
         candGroup.dataset.releaseGroup = "candidates";
         add(candGroup,"h3","",label("pipeline"));
-        if (!model.pipeline.length) add(candGroup,"p","",label("empty"));
-        for (const r of model.pipeline) {
-          const row = add(candGroup,"article","dash-row");
-          if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
-          link(row,[r.version || r.id,r.sha?.slice(0,8),r.state].filter(Boolean).join(" · "),r.path,"dash-release-title");
-          if (r.stages?.length) {
-            const stageBar = add(row,"div","dash-stage-bar lineage-bar");
-            stageBar.setAttribute("role","list");
-            stageBar.setAttribute("aria-label",(r.version || r.id) + " · " + label("stageBar"));
-            r.stages.forEach((st, idx) => {
-              if (idx > 0) {
-                const arrow = add(stageBar,"span","dash-stage-sep","→");
-                arrow.setAttribute("aria-hidden","true");
+        const orderedPipeline = prioritizeDashReleases(model.pipeline);
+        if (!orderedPipeline.length) {
+          add(candGroup,"p","",label("empty"));
+        } else {
+          const renderCandidateRow = (parent, r) => {
+            const row = add(parent,"article","dash-row");
+            const relTone = dashReleaseStateTone(r);
+            row.dataset.tone = relTone;
+            if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
+            const titleRow = add(row,"div","dash-release-title-row");
+            link(titleRow,[r.version || r.id, r.sha?.slice(0,8)].filter(Boolean).join(" · "),r.path,"dash-release-title");
+            if (r.state) {
+              const stBadge = add(titleRow,"span","dash-release-state-badge",r.state);
+              stBadge.dataset.tone = relTone;
+            }
+            if (r.stages?.length) {
+              const stageBar = add(row,"div","dash-stage-bar lineage-bar");
+              stageBar.setAttribute("role","list");
+              stageBar.setAttribute("aria-label",(r.version || r.id) + " · " + label("stageBar"));
+              r.stages.forEach((st, idx) => {
+                if (idx > 0) {
+                  const arrow = add(stageBar,"span","dash-stage-sep","→");
+                  arrow.setAttribute("aria-hidden","true");
+                }
+                const node = link(stageBar,st.stage,st.path,"dash-stage-node");
+                node.setAttribute("role","listitem");
+                node.dataset.tone = st.tone;
+                node.setAttribute("aria-label",st.stage + " · " + st.state);
+              });
+            }
+            const {milestones_passed:done, milestones_total:total} = r.readiness || {};
+            if (Number.isInteger(total) && total > 0 && Number.isInteger(done) && done >= 0 && done <= total) {
+              const gateRow = add(row,"div","dash-gate-progress");
+              const progress = add(gateRow,"md-linear-progress","dash-gate-bar");
+              progress.value = done / total;
+              progress.dataset.tone = relTone;
+              progress.dataset.passed = String(done);
+              progress.dataset.total = String(total);
+              progress.setAttribute("aria-label",(r.version || r.id) + " · " + label("progress"));
+              add(gateRow,"small","",label("gatesPassed") + " " + done + " / " + total);
+            } else {
+              add(row,"small","dash-gate-unknown",label("gatesUnknown"));
+            }
+            const blockerSummary = summarizeDashReleaseBlockers(r, label("merge"));
+            if (blockerSummary.total > 0) {
+              const mobileChip = link(row, label("blockersCount").replace("{count}", String(blockerSummary.total)) + " →", r.path, "dash-blocker-mobile-chip");
+              mobileChip.dataset.tone = relTone === "failed" ? "failed" : "blocked";
+              const desktopList = add(row, "div", "dash-blocker-desktop-list");
+              for (const line of blockerSummary.visible) {
+                const p = add(desktopList,"p","dash-blocker-item",line);
+                p.title = line;
               }
-              const node = link(stageBar,st.stage,st.path,"dash-stage-node");
-              node.setAttribute("role","listitem");
-              node.dataset.tone = st.tone;
-              node.setAttribute("aria-label",st.stage + " · " + st.state);
-            });
-          }
-          const {milestones_passed:done, milestones_total:total} = r.readiness || {};
-          if (Number.isInteger(total) && total > 0 && Number.isInteger(done) && done >= 0 && done <= total) {
-            const gateRow = add(row,"div","dash-gate-progress");
-            const progress = add(gateRow,"progress");
-            progress.max = total;
-            progress.value = done;
-            progress.setAttribute("aria-label",(r.version || r.id) + " · " + label("progress"));
-            add(gateRow,"small","",label("gatesPassed") + " " + done + " / " + total);
-          } else {
-            add(row,"small","dash-gate-unknown",label("gatesUnknown"));
-          }
-          const blockerSummary = summarizeDashReleaseBlockers(r, label("merge"));
-          for (const line of blockerSummary.visible) {
-            const p = add(row,"p","dash-blocker-item",line);
-            p.title = line;
-          }
-          if (blockerSummary.hiddenCount > 0) {
-            const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
-            link(row,moreText,r.path,"dash-blocker-more");
+              if (blockerSummary.hiddenCount > 0) {
+                const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
+                link(desktopList,moreText,r.path,"dash-blocker-more");
+              }
+            }
+          };
+          const MAX_VISIBLE_CANDIDATES = 2;
+          for (const r of orderedPipeline.slice(0, MAX_VISIBLE_CANDIDATES)) renderCandidateRow(candGroup, r);
+          if (orderedPipeline.length > MAX_VISIBLE_CANDIDATES) {
+            const moreFold = add(candGroup, "details", "dash-release-more-fold");
+            add(moreFold, "summary", "", label("moreReleases").replace("{count}", String(orderedPipeline.length - MAX_VISIBLE_CANDIDATES)));
+            for (const r of orderedPipeline.slice(MAX_VISIBLE_CANDIDATES)) renderCandidateRow(moreFold, r);
           }
         }
       }
     });
-    if (list) return;
+    if (list) {
+      if (detailsSlot) detailsSlot.replaceChildren();
+      return;
+    }
 
-    const workloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
-    const wlScopeKey = dashWorkloadScopeKey(data.agentsZone || zone, data.agentsWorkspaceId || workspaceID);
-    if (workloads.length) {
-      renderPanel(workloadsSlot, "dashboard-workloads", "v1", root => {
-        const panelEl = mountDashWorkloadShell(root);
-        panelEl.dataset.dashPriority = "core";
-      });
-      const wlPanel = workloadsSlot?.querySelector("#companion-workloads-panel") || dashWorkloadState.panelEl;
-      if (wlPanel) wlPanel.dataset.dashPriority = "core";
-      reconcileDashWorkloadMatrix(wlPanel, workloads, wlScopeKey, filters.seat_id);
+    if (hasWorkloads) {
+      if (detailsSlot) detailsSlot.replaceChildren();
+      return;
     }
 
     renderPanel(detailsSlot, "dashboard-details", overviewKey, root => {
@@ -1586,6 +1580,7 @@
         const activeList = add(activeBox,"div","dash-active-list");
         for (const row of activeWorkRows.slice(0, 6)) {
           const card = add(activeList,"article","dash-row dash-active-row");
+          card.dataset.tone = row.status === "delayed" ? "warn" : "info";
           const head = add(card,"div","dash-head");
           add(head,"strong",row.status === "delayed" ? "dash-alert" : "",label(row.status));
           add(head,"span","dash-target",row.id);

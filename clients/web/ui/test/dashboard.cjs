@@ -12,7 +12,7 @@ async function check(browser, width) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   let fail = false, viewer = false, recovered = false, calls = 0;
-  let empty = false, releaseFailure = false, resume;
+  let empty = false, releaseFailure = false, withWorkloads = true, resume;
   const held = new Promise(resolve => { resume = resolve; });
   const stamp = new Date().toISOString();
   await page.routeWebSocket('**/api/stream?*', socket => socket.onMessage(() => {}));
@@ -20,8 +20,8 @@ async function check(browser, width) {
     const req = route.request(), url = new URL(req.url());
     if (url.origin !== origin) return route.abort();
     const send = json => route.fulfill({json});
-    if (empty && ['/api/inbox','/api/cases','/api/routines/runs','/api/releases'].includes(url.pathname)) {
-      return send({items:[],cases:[],runs:[],routines:[],releases:[]});
+    if (empty && ['/api/inbox','/api/cases','/api/routines/runs','/api/releases','/api/agents'].includes(url.pathname)) {
+      return send({items:[],cases:[],runs:[],routines:[],releases:[],agents:[],companion_workloads:[]});
     }
     switch (url.pathname) {
       case '/auth/options': return send({});
@@ -29,7 +29,7 @@ async function check(browser, width) {
       case '/api/menus': return send({
         zone:'secure', workspace:{workspace_id:'nerv',name:'Nerv',role:viewer?'viewer':'admin'},
         workspaces:[{workspace_id:'nerv',name:'Nerv'}],can_operate:!viewer,
-        menus:['dashboard',...viewer?[]:['inbox'],'cases','releases','seats','hub'].map(id => ({id,title:id,path:id==='seats'?'/companions':id==='cases'?'/work':'/'+id}))
+        menus:['dashboard',...viewer?[]:['inbox'],'cases','releases','seats','agents','hub'].map(id => ({id,title:id,path:id==='seats'?'/companions':id==='cases'?'/work':'/'+id}))
       });
       case '/api/inbox':
         calls++;
@@ -52,10 +52,22 @@ async function check(browser, width) {
           await held;
           return route.fulfill({status:503,json:{error:'busy'}});
         }
-        return send({releases:[{release:{release_id:'REL-1',version:'v2',state:'testing',stage_upstreams:{prod:['staging']},stage_states:{staging:'testing'}},
-          blocking_upstreams:{prod:'staging'}, readiness:{milestones_total:4,milestones_passed:3,blockers:['staging']}},
-          {release:{release_id:'REL-0',version:'v1',state:'released',deployment_receipts:[{stage_id:'prod',version:'v1',deployed_at:stamp}]},
-            readiness:{milestones_total:3}, back_merge:recovered ? {status:'merged'} : {status:'blocked',reason:'conflict'}}]});
+        return send({releases:[
+          {release:{release_id:'REL-1',version:'v2',state:'testing',stage_upstreams:{prod:['staging']},stage_states:{staging:'testing'}},
+            blocking_upstreams:{prod:'staging'}, readiness:{milestones_total:4,milestones_passed:3,blockers:['staging','gate-2','gate-3']}},
+          {release:{release_id:'REL-0',version:'v1',state:'released',deployment_receipts:[{stage_id:'prod',version:'v1',deployed_at:stamp},{stage_id:'staging',version:'v1',deployed_at:stamp}]},
+            readiness:{milestones_total:3}, back_merge:recovered ? {status:'merged'} : {status:'blocked',reason:'conflict'}},
+          {release:{release_id:'REL-2',version:'v3',state:'planned'}, readiness:{milestones_total:2,milestones_passed:0}}
+        ]});
+      case '/api/agents':
+        return send({
+          zone:'secure', workspace_id:'nerv', agents:[],
+          companion_workloads: withWorkloads ? [
+            {seat_id:'qa', display_name:'QA Bot', status:'running', delegate:'agy', model:'gemini',
+              cases_count_24h:1, routines_count_24h:0, current_work:[{kind:'case', id:'CASE-2', title:'Testing', status:'running'}],
+              recent_work:[], upcoming_work:[]}
+          ] : []
+        });
       case '/api/seats': return send({seats:{}});
     }
     if (url.pathname.startsWith('/api/')) return send({});
@@ -76,8 +88,20 @@ async function check(browser, width) {
     await board.waitFor();
     assert.equal(await page.locator('#nerv-view .dash').count(), 1, 'overview and details share one dashboard root');
     assert.equal(new URL(page.url()).pathname,'/dashboard');
+    // CASE-NERV-1132: companion workloads at top, flow removed, duplicate activeWork removed when workloads exist
+    await board.locator('#companion-workloads-panel').waitFor();
+    assert.equal(await board.locator('.dash-flow').count(), 0, 'redundant flow section must be removed from /dashboard');
+    assert.equal(await board.locator('.dash-active-work').count(), 0, 'duplicate activeWork must be omitted when companion_workloads is present');
+    const topOrderOk = await page.evaluate(() => {
+      const w = document.querySelector('#companion-workloads-panel')?.getBoundingClientRect();
+      const a = document.querySelector('.dash-actions')?.getBoundingClientRect();
+      const r = document.querySelector('.dash-releases')?.getBoundingClientRect();
+      return Boolean(w && a && r && w.top < a.top && w.top < r.top);
+    });
+    assert.equal(topOrderOk, true, 'companion workloads must appear above actions and releases');
     assert.equal(await page.locator('.dash-actions article').count(),4);
     assert.match(await page.locator('.dash-actions article').first().innerText(),/conflict/);
+    assert.equal(await page.locator('.dash-actions article').first().getAttribute('data-tone'), 'error');
     assert.match(await board.innerText(),/×2/);
     // CASE-NERV-967: no ×1 or empty — placeholder in actions; meaningful timestamp label present; no card overflow on 360px/1440px
     const actionsText = await page.locator('.dash-actions').innerText();
@@ -87,32 +111,24 @@ async function check(browser, width) {
     const actionClipped = await page.locator('.dash-actions article').evaluateAll(cards => cards.some(c => c.scrollWidth > c.clientWidth + 1));
     assert.equal(actionClipped,false,'dashboard action card must not clip horizontally at width ' + width);
     assert.doesNotMatch(await board.innerText(),/WRONG|FOREIGN/);
-    assert.match(await page.locator('.dash-releases').innerText(),/v1[\s\S]*released[\s\S]*blocked/);
+    assert.match(await page.locator('.dash-releases').innerText(),/v1[\s\S]*released/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
     const columns = await page.locator('.dash-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
     assert.equal(columns,width<=430?1:2);
-    // CASE-NERV-977: KPI 4-col on desktop / 2x2 on mobile, actions above releases on mobile, live/candidate split, active work summary
-    const kpiCols = await page.locator('.dash-metrics').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
-    assert.equal(kpiCols, width <= 430 ? 2 : 4);
     assert.equal(await page.locator('.dash-release-group[data-release-group="live"]').count(), 1);
     assert.equal(await page.locator('.dash-release-group[data-release-group="candidates"]').count(), 1);
-    await page.locator('.dash-active-work .dash-view-all-work').waitFor();
-    assert.deepEqual(await board.locator('.dash-kpi').evaluateAll(links => links.map(a => a.dataset.flow)),
-      ['running','delayed','failed','scheduled']);
-    assert.equal(await board.locator('.dash-gate-progress progress').getAttribute('max'),'4');
-    assert.equal(await board.locator('.dash-gate-progress progress').getAttribute('value'),'3');
+    // CASE-NERV-1132: MD3 linear progress + semantic state badge + compact overflow fold + mobile blocker chip
+    const gateBar = board.locator('.dash-gate-progress md-linear-progress.dash-gate-bar').first();
+    assert.equal(await gateBar.getAttribute('data-total'),'4');
+    assert.equal(await gateBar.getAttribute('data-passed'),'3');
+    assert.equal(await gateBar.getAttribute('data-tone'),'blocked');
     assert.equal(await board.locator('.dash-gate-unknown').count(),1);
-    assert.match(await board.locator('.dash-active-work').textContent(),/qa/);
-    assert.match(await board.locator('.dash-active-work .dash-action-link').getAttribute('href'),/work\/runs\/RUN-2/);
-    // CASE-NERV-1008 / CASE-NERV-1068 / CASE-NERV-1097: flow ratio bar, 7d trend SVG, release stage lineage bar (hill chart & duplicate companion rails removed)
-    await board.locator('.dash-flow-ratio a').first().waitFor();
-    await board.locator('.dash-trend-svg').waitFor();
+    assert.ok((await board.locator('.dash-release-state-badge[data-tone]').count()) >= 2);
     assert.ok((await board.locator('.dash-stage-bar .dash-stage-node').count()) >= 2);
     assert.ok((await board.locator('.dash-stage-bar .dash-stage-node[data-tone="blocked"]').count()) >= 1);
     assert.equal(await board.locator('.dash-rails, .dash-rail-row').count(), 0, 'duplicate companion activity rails must be removed from /dashboard');
     assert.equal(await board.locator('.dash-hill, .dash-hill-svg').count(), 0, 'hill chart must be removed from /dashboard');
-    const vizClipped = await board.locator('.dash-flow-viz').evaluateAll(els => els.some(e => e.scrollWidth > e.clientWidth + 2));
-    assert.equal(vizClipped, false, 'dashboard visualizations must not clip horizontally at width ' + width);
+    assert.ok((await board.locator('.dash-release-more-fold').count()) >= 1, 'extra live stages or candidate releases must fold compactly');
     if (width <= 430) {
       const orderOk = await page.evaluate(() => {
         const a = document.querySelector('.dash-actions')?.getBoundingClientRect();
@@ -120,22 +136,20 @@ async function check(browser, width) {
         return Boolean(a && r && a.top < r.top);
       });
       assert.equal(orderOk, true, 'mobile dashboard must display actions before releases');
+      assert.equal(await board.locator('.dash-blocker-mobile-chip').first().isVisible(), true, 'mobile must show compact blocker chip');
+      assert.equal(await board.locator('.dash-blocker-desktop-list').first().isVisible(), false, 'mobile must hide verbose desktop blocker lines');
     }
-    const pickDashSelect = async (locator, val) => {
-      await locator.evaluate((el, v) => {
-        el.value = v;
-        el.dispatchEvent(new Event('change', {bubbles: true}));
-      }, val);
-    };
-    await pickDashSelect(page.locator('.dash-bar md-outlined-select[name="seat_id"]'), 'qa');
-    await page.waitForURL(/seat_id=qa/);
-    await pickDashSelect(page.locator('.dash-bar md-outlined-select[name="type"]'), 'case');
-    await page.waitForURL(/type=case/);
-    await page.locator('.dash-metrics [data-flow="scheduled"] strong').getByText('0').waitFor();
-    const running = page.locator('[data-flow="running"]');
-    assert.equal(await running.locator('strong').innerText(),'1');
-    if (width>430) {await running.focus();await page.keyboard.press('Enter');}
-    else await running.tap();
+    // Verify fallback activeWork when companion_workloads is empty
+    withWorkloads = false;
+    await page.locator('.dash-top .dash-refresh-btn').click();
+    await board.locator('.dash-active-work .dash-view-all-work').waitFor();
+    assert.match(await board.locator('.dash-active-work').textContent(),/qa/);
+    assert.match(await board.locator('.dash-active-work .dash-action-link').getAttribute('href'),/work\/runs\/RUN-2/);
+    withWorkloads = true;
+    await page.locator('.dash-top .dash-refresh-btn').click();
+    await board.locator('#companion-workloads-panel').waitFor();
+    // Legacy /work/runs?flow=1 list mode still works
+    await page.evaluate(() => window.NervConsole.go('/work/runs?flow=1&seat_id=qa&type=case&status=running'));
     await page.locator('.dash-flow article').waitFor();
     assert.equal(await page.locator('.dash-flow article').count(),1);
     assert.equal(new URL(page.url()).searchParams.get('ws'),'nerv');
@@ -162,7 +176,6 @@ async function check(browser, width) {
     assert.doesNotMatch(await board.innerText(),/conflict/);
     if (width === 360 || width === 1440) {
       await page.evaluate(()=>window.NervConsole.go('/dashboard'));
-      await board.locator('.dash-kpi[data-flow="scheduled"] strong').getByText('1').waitFor();
       const refresh = board.locator('.dash-top .dash-refresh-btn');
       releaseFailure = true;
       await refresh.click();
@@ -171,17 +184,10 @@ async function check(browser, width) {
       await board.locator('.dash-releases .dash-alert').waitFor();
       assert.equal(await board.locator('.dash-release-group').count(),0);
       releaseFailure = false;
-      fail = true;
-      await refresh.click();
-      await board.locator('.dash-active-work .dash-alert').waitFor();
-      assert.deepEqual(await board.locator('.dash-kpi-count').allTextContents(),Array(4).fill('—'));
-      assert.equal(await board.locator('.dash-active-row').count(),1);
-      fail = false;
       empty = true;
       await refresh.click();
       await board.locator('[role=alert]').waitFor({state:'detached'});
-      assert.deepEqual(await board.locator('.dash-kpi-count').allTextContents(),Array(4).fill('0'));
-      assert.equal(await board.locator('article').count(),0);
+      assert.equal(await board.locator('.dash-actions article').count(),0);
       empty = false;
     }
     if (width>430) {
