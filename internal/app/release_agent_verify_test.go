@@ -473,7 +473,18 @@ func runningSoakCase(t *testing.T, manual bool) (*Service, string, *caseflow.Cas
 	return runningVerificationCase(t, manual, "post-prod-soak")
 }
 func runningVerificationCase(t *testing.T, manual bool, milestoneID string) (*Service, string, *caseflow.Case) {
-	return runningVerificationPlan(t, manual, milestoneID, nil)
+	return runningVerificationPlan(t, manual, milestoneID, func(s *Service, r *delivery.Release) {
+		policy := &delivery.ReleasePolicy{}
+		switch milestoneID {
+		case drillID:
+			policy.Repo, policy.Publication = (*delivery.ReleasePolicy)(nil).PublicationTarget()
+		case "post-prod-soak":
+			policy.SoakID = milestoneID
+		default:
+			return
+		}
+		s.WithProjects(map[string]delivery.Project{r.ProjectID: {BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, RepoID: r.TargetRepoID, Zone: r.Zone, Policy: policy, Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: milestoneID, Mode: delivery.MilestoneModeAgentAuto}}}})
+	})
 }
 
 func runningVerificationPlan(t *testing.T, manual bool, milestoneID string, configure func(*Service, *delivery.Release)) (*Service, string, *caseflow.Case) {

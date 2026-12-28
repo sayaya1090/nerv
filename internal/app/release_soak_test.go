@@ -25,11 +25,11 @@ func TestSoakScopeAndSmokeBinding(t *testing.T) {
 		t.Fatal("unbound deployment")
 	}
 	ev := []delivery.TestEvidence{{Name: smokeName, Value: sha + "/qa-123"}}
-	if validateSmoke("post-prod-soak", sha, ev) != nil || validateSmoke("post-prod-soak", "different", ev) == nil || validateSmoke("other", sha, ev) == nil {
+	if validateSmoke(r, "post-prod-soak", sha, ev) != nil || validateSmoke(r, "post-prod-soak", "different", ev) == nil || validateSmoke(r, "other", sha, ev) == nil {
 		t.Fatal("wrong run scope")
 	}
 	ev[0].Value = sha + "/?token=redacted"
-	if validateSmoke("post-prod-soak", sha, ev) == nil {
+	if validateSmoke(r, "post-prod-soak", sha, ev) == nil {
 		t.Fatal("accepted arbitrary query")
 	}
 }
@@ -101,7 +101,7 @@ func TestSoakAdvisoryWithoutMilestone(t *testing.T) {
 			t.Fatal(prompt)
 		}
 	}
-	if err := validateSmoke(m.MilestoneID, sha, nil); err != nil {
+	if err := validateSmoke(r, m.MilestoneID, sha, nil); err != nil {
 		t.Fatal("optional evidence required", err)
 	}
 }
@@ -123,5 +123,54 @@ func TestMCPAdvisoryWithoutSoakChecklist(t *testing.T) {
 	raw, err := json.Marshal(out)
 	if err != nil || !strings.Contains(string(raw), `"advisory":true`) || strings.Contains(string(raw), `"milestone_id":"post-prod-soak"`) {
 		t.Fatal("unexpected advisory scope", err)
+	}
+}
+
+func TestConfiguredSoakAndDeploymentReplay(t *testing.T) {
+	sha := strings.Repeat("b", 40)
+	ev := []delivery.TestEvidence{{Name: smokeName, Value: sha + "/smoke-123"}}
+	r := delivery.Release{Zone: zone.Secure, Policy: &delivery.ReleasePolicy{SelfDeployID: "rollout-orders", SoakID: "observe-orders"},
+		Deployment: delivery.DeploymentPlan{CandidateSHA: sha}, TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "rollout-orders", StageID: "live", Script: "tools/install.sh", Mode: delivery.MilestoneModeScript, Status: delivery.MilestonePassed, VerifiedSHA: sha, CompletedAt: "2026-12-29T04:44:00Z"},
+			{MilestoneID: "observe-orders", StageID: "live", Mode: delivery.MilestoneModeAgentAuto, Evidence: ev},
+			{MilestoneID: "post-prod-self-deploy", StageID: "live", Script: "scripts/nerv-self-deploy.sh", Mode: delivery.MilestoneModeScript, Status: delivery.MilestonePending},
+			{MilestoneID: "post-prod-soak", StageID: "live", Mode: delivery.MilestoneModeAgentAuto},
+		}}
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var replay delivery.Release
+	if err := json.Unmarshal(data, &replay); err != nil {
+		t.Fatal(err)
+	}
+	obs := ReleaseSoak(zone.Secure, replay)
+	if obs == nil || obs.SoakID != "observe-orders" || obs.DeploymentID != "rollout-orders" || obs.Smoke != ev[0].Value || obs.Since.IsZero() {
+		t.Fatal(obs)
+	}
+	watch, other := replay.TestSchedule[1], replay.TestSchedule[3]
+	if validateSmoke(replay, watch.MilestoneID, sha, ev) != nil || validateSmoke(replay, other.MilestoneID, sha, ev) == nil || validateSmoke(replay, watch.MilestoneID, strings.Repeat("a", 40), ev) == nil {
+		t.Fatal("smoke validation ignored policy or candidate")
+	}
+	for _, m := range []delivery.TestMilestone{watch, other} {
+		for _, prompt := range []string{buildReleaseVerificationPrompt(replay, m), remainingVerificationPrompt(replay, m, nil)} {
+			if strings.Contains(prompt, smokeName) != (m.MilestoneID == watch.MilestoneID) {
+				t.Fatal(prompt)
+			}
+		}
+	}
+	if required, err := verificationDeployment(replay, watch); !required || err != nil {
+		t.Fatal(required, err)
+	}
+	replay.TestSchedule[0].VerifiedSHA = strings.Repeat("a", 40)
+	if required, err := verificationDeployment(replay, watch); !required || err == nil {
+		t.Fatal("accepted stale deployment")
+	}
+	replay.Policy = &delivery.ReleasePolicy{}
+	if ReleaseSoak(zone.Secure, replay) != nil || validateSmoke(replay, other.MilestoneID, sha, ev) == nil {
+		t.Fatal("unconfigured soak")
+	}
+	if required, err := verificationDeployment(replay, watch); required || err != nil {
+		t.Fatal("unconfigured deployment")
 	}
 }

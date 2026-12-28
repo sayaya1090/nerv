@@ -193,7 +193,8 @@ func TestTriageRerunGuards(t *testing.T) {
 				m.StageID = "unrelated"
 			}
 			if kind == "upstream" {
-				r.TestSchedule = append(r.TestSchedule, delivery.TestMilestone{StageID: m.StageID, MilestoneID: "post-prod-self-deploy", Mode: "script", Script: "scripts/nerv-self-deploy.sh", Status: delivery.MilestonePending})
+				r.Policy = &delivery.ReleasePolicy{SelfDeployID: "rollout-service"}
+				r.TestSchedule = append(r.TestSchedule, delivery.TestMilestone{StageID: m.StageID, MilestoneID: r.Policy.SelfDeployID, Mode: "script", Script: "scripts/restart-service.sh", Status: delivery.MilestonePending})
 			}
 			retryReleaseEvent(t, s, r)
 			card := rerunDecision(t, s, r)

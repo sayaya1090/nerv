@@ -22,9 +22,10 @@ func TestSelfDeploymentGatesAgentVerification(t *testing.T) {
 	soak := r.TestSchedule[0]
 	soak.Status = delivery.MilestonePending
 	soak.VerificationCaseID = ""
-	deploy := delivery.TestMilestone{StageID: soak.StageID, MilestoneID: "post-prod-self-deploy", Mode: delivery.MilestoneModeScript, Script: "scripts/nerv-self-deploy.sh", Detached: true, Status: delivery.MilestoneRunning}
+	deploy := delivery.TestMilestone{StageID: soak.StageID, MilestoneID: "rollout-live", Mode: delivery.MilestoneModeScript, Script: "tools/rollout.sh", Detached: true, Status: delivery.MilestoneRunning}
 	retro := soak
 	retro.MilestoneID = "post-release-retro"
+	r.Policy = &delivery.ReleasePolicy{SelfDeployID: deploy.MilestoneID, SoakID: soak.MilestoneID}
 	r.TestSchedule = []delivery.TestMilestone{soak, deploy, retro}
 	r.TestSchedule[1].Status = delivery.MilestoneFailed
 	retryReleaseEvent(t, s, r)
@@ -102,6 +103,7 @@ func TestSelfDeploymentRejectsPrematureObservation(t *testing.T) {
 	}
 	r := rels[c.VerificationTarget.ReleaseID]
 	m := r.TestSchedule[0]
+	r.Policy = nil // historical plan without a policy snapshot
 	r.TestSchedule = append(r.TestSchedule, delivery.TestMilestone{StageID: m.StageID, MilestoneID: "post-prod-self-deploy", Script: "scripts/nerv-self-deploy.sh", Status: delivery.MilestoneRunning})
 	retryReleaseEvent(t, s, r)
 	caller := WithMCPCallerScope(ctx, MCPCallerScope{CaseID: c.ID, VerificationTarget: c.VerificationTarget})

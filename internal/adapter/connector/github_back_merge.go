@@ -76,7 +76,8 @@ func (g *GitHubConnector) BackMergeActor(ctx context.Context) (string, string) {
 }
 
 func (g *GitHubConnector) DispatchBackMerge(ctx context.Context, id string, m delivery.BackMergeMilestone) (int64, error) {
-	if m.Updated <= 0 || !backLogin.MatchString(m.DispatchActor) || !m.Pending || m.Attempt < 1 || !g.prof.AllowOutboundPush || m.Repo != g.prof.Repo || m.Connector != g.Name() {
+	policy := m.ActionPolicy()
+	if policy.Validate() != nil || policy.Repo != m.Repo || m.Updated <= 0 || !backLogin.MatchString(m.DispatchActor) || !m.Pending || m.Attempt < 1 || !g.prof.AllowOutboundPush || m.Repo != g.prof.Repo || m.Connector != g.Name() {
 		return 0, errors.New("invalid back-merge connector")
 	}
 	var result struct {
@@ -116,6 +117,10 @@ type backRun struct {
 }
 
 func (g *GitHubConnector) ObserveBackMerge(ctx context.Context, m delivery.BackMergeMilestone) (delivery.BackMergeMilestone, error) {
+	binding := m.ActionPolicy()
+	if binding.Validate() != nil || binding.Repo != m.Repo || m.Repo != g.prof.Repo || m.Connector != g.Name() {
+		return m, errors.New("invalid back-merge connector")
+	}
 	root := g.prof.APIBaseURL + "/repos/" + g.prof.Repo + "/actions/"
 	web := "https://github.com/" + g.prof.Repo
 	title := fmt.Sprintf("bm-%s-%d", m.Intent, m.Attempt)
@@ -136,8 +141,10 @@ func (g *GitHubConnector) ObserveBackMerge(ctx context.Context, m delivery.BackM
 			}
 			for _, r := range list.Runs {
 				if r.Title == title {
+					if run.Title == title {
+						return m, errors.New("ambiguous back-merge runs")
+					}
 					run = r
-					break
 				}
 			}
 			if run.Title == title {

@@ -23,7 +23,11 @@ var errSelfDeployPending = fmt.Errorf("%w: 자체 배포 검증 대기", ErrInva
 
 // Self-deployment restarts this server. A released upstream stage or a
 // successfully spawned detached script does not prove the new build is live.
-func selfDeployment(m delivery.TestMilestone) bool {
+func selfDeployment(rel delivery.Release, m delivery.TestMilestone) bool {
+	if rel.Policy != nil {
+		return m.Script != "" && m.MilestoneID != "" && m.MilestoneID == rel.Policy.SelfDeployID
+	}
+	// Only historical plans use the previous ID and filename convention.
 	return m.Script != "" && (m.MilestoneID == "post-prod-self-deploy" || filepath.Base(m.Script) == "nerv-self-deploy.sh")
 }
 
@@ -36,7 +40,7 @@ func verificationDeployment(rel delivery.Release, m delivery.TestMilestone) (req
 
 func stageDeploymentDependency(rel delivery.Release, m delivery.TestMilestone) (required bool, err error) {
 	for _, deploy := range rel.TestSchedule {
-		if deploy.StageID != m.StageID || !selfDeployment(deploy) {
+		if deploy.StageID != m.StageID || !selfDeployment(rel, deploy) {
 			continue
 		}
 		required = true
@@ -594,7 +598,7 @@ func buildReleaseVerificationPromptWithPeers(rel delivery.Release, ms delivery.T
 	}
 	b.WriteString("\n### 수행 규약\n")
 	b.WriteString("1. 본 케이스는 **저장소 파일 수정만 금지되는 읽기 전용 검증 실행 케이스**입니다. 저장소 파일을 수정하거나 커밋/PR을 만들지 마세요.\n")
-	if ms.MilestoneID == "post-prod-soak" {
+	if soakMilestone(rel, ms.MilestoneID) {
 		b.WriteString("2. 가능한 읽기 전용 점검을 수행하고 nerv_release_update_milestone에 결과를 기록하세요. 필수 항목에 원격 점검이 필요한 경우에만 request_work를 사용하세요.\n")
 	} else {
 		b.WriteString("2. 하네스가 Plan Mode 안내를 표시하더라도 계획만 세우고 멈추지 말고, 실제 읽기 전용 점검·원격 `request_work`·`nerv_release_update_milestone` 기록을 반드시 수행하세요.\n")
@@ -616,18 +620,38 @@ func verificationLabel(m delivery.TestMilestone, item delivery.ChecklistItem) st
 }
 
 func writeVerificationInstructions(b *strings.Builder, rel delivery.Release, ms delivery.TestMilestone) {
-	if ms.MilestoneID == "post-prod-soak" {
+	if soakMilestone(rel, ms.MilestoneID) {
 		b.WriteString("관측은 참고용입니다. 기존 체크리스트에 명시된 범위만 검증하세요. nerv_release_overview의 soak에서 후보 SHA, UTC 구간, gaps, observed를 대조할 수 있습니다. 표본 없음·관측 공백은 미확인이며 오류 0건이 아닙니다. 선택 관측의 누락만으로 보류·실패 처리하거나 추가 권한과 증빙을 요구하지 마세요. 인증 콘솔 스모크를 수행한 경우에만 evidence_name=authenticated-console-smoke, evidence_value=후보전체SHA/실행ID로 연결할 수 있습니다. 인증정보와 원문은 제외하세요.\n")
 	}
 	if ms.MilestoneID == delivery.IndependentDeploymentID {
-		b.WriteString("\n독립 배포 검증은 nerv_hub_overview에서 후보 SHA로 검색하고 전체 SHA·환경·실행 시각을 대조하세요. 교체 증거가 없으면 승인된 격리 환경에서만 docs/OPERATIONS.md에 따라 신뢰된 현재 후보의 scripts/verify-out-of-band.py를 실행하고 실행 ID와 결과를 기록하세요. 운영 중단·외부 게시는 금지합니다.\n")
+		repo, target := rel.Policy.PublicationTarget()
+		if !ms.RecoveryOnly && target == nil {
+			b.WriteString("게시 대상 정책 미등록. 게시 증빙을 추정하지 말고 blocked로 보고하세요.\n")
+		} else if !ms.RecoveryOnly {
+			fmt.Fprintf(b, "승인된 게시 대상 repo=%q target=%q branch=%q workflow=%q labels=%q step=%q commit=%q\n", repo, target.Target, target.Branch, target.Workflow, target.Labels, target.PublishStep, target.CommitFormat)
+		}
+		if rel.Policy == nil {
+			b.WriteString("\n독립 배포 검증은 nerv_hub_overview에서 후보 SHA로 검색하고 전체 SHA·환경·실행 시각을 대조하세요. 교체 증거가 없으면 승인된 격리 환경에서만 docs/OPERATIONS.md에 따라 신뢰된 현재 후보의 scripts/verify-out-of-band.py를 실행하고 실행 ID와 결과를 기록하세요. 운영 중단·외부 게시는 금지합니다.\n")
+		} else {
+			b.WriteString("nerv_hub_overview에서 후보 전체 SHA와 훈련 시각을 대조하세요. 승인된 격리 환경에서만 프로젝트 복구 절차를 사용하세요. 운영 중단·외부 게시 금지.\n")
+		}
 		if ms.RecoveryOnly && ms.PublicationScope == nil {
 			b.WriteString("recovery_only: chk-1 현재 후보 교체·재기동·복원 원본과 chk-2 운영 복구 명령·백업 접근 근거를 대조하세요. deployment_proof에 candidate_sha, drill_run_id, replaced, restarted, restored만 제출하고 원본 위치를 comment에 남기세요. 데모 게시 CI는 별도 관문에서 검증합니다. 중단 중 게시 호출은 검증 범위 밖이며 요청하거나 통과로 기록하지 마세요.\n")
+		} else if target == nil {
+			b.WriteString("관리자 정책 확인 필요.\n")
 		} else if ms.OfflinePublication() {
-			b.WriteString("scripts/verify-out-of-band.py --offline-overview 및 --runner-image로 격리 훈련 후 --replay로 원본을 다시 확인하세요.\n")
-			fmt.Fprintf(b, "승인된 offline_call 전용. nerv_release_overview에서 승인과 후보를 재확인하세요. workflow_sha256=%s publish_run_sha256=%s. docs/RELEASE_TEST_MILESTONES.md에 따라 현재 후보 교체 기록과 inputs, deployment_proof.offline_call을 제출하세요. 별도 러너(네트워크 없음, 전용 PID, 호스트 마운트·인증정보 없음)의 git@github.com:sayaya1090/nerv-demo.git gh-pages push와 SSH 대역 도달을 UTC down_samples(최대 간격 1초) 안에서 관측하고 백업·복원 해시와 시각을 기록하세요. GitHub 접속·인증·게시·Pages는 미검증입니다. pages와 reuse_basis 금지. 실제 결함은 failed와 defect_ref를 제출하세요.\n", ms.PublicationScope.WorkflowSHA256, ms.PublicationScope.PublishSHA256)
+			if rel.Policy == nil {
+				b.WriteString("scripts/verify-out-of-band.py --offline-overview 및 --runner-image로 격리 훈련 후 --replay로 원본을 다시 확인하세요.\n")
+			} else {
+				b.WriteString("승인된 전송 대역에서 원본을 재생 대조하세요.\n")
+			}
+			fmt.Fprintf(b, "승인된 offline_call 전용. nerv_release_overview에서 승인과 후보를 재확인하세요. workflow_sha256=%s publish_run_sha256=%s. docs/RELEASE_TEST_MILESTONES.md에 따라 현재 후보 교체 기록과 inputs, deployment_proof.offline_call을 제출하세요. 별도 러너(네트워크 없음, 전용 PID, 호스트 마운트·인증정보 없음)의 %s %s push와 SSH 대역 도달을 UTC down_samples(최대 간격 1초) 안에서 관측하고 백업·복원 해시와 시각을 기록하세요. GitHub 접속·인증·게시·Pages는 미검증입니다. pages와 reuse_basis 금지. 실제 결함은 failed와 defect_ref를 제출하세요.\n", ms.PublicationScope.WorkflowSHA256, ms.PublicationScope.PublishSHA256, target.Destination(), target.Branch)
 		} else {
-			b.WriteString("실제 결함은 failed와 defect_ref(재현 실패 기록)를 함께 제출하세요. 통과 시 deployment_proof에 현재 후보 교체 기록과 게시 증빙을 제출하세요. docs/RELEASE_TEST_MILESTONES.md의 증빙 계약을 따르세요. 로컬 데모나 중단 구간 밖의 게시 성공은 독립 게시 증거가 아닙니다. --pages-evidence 결과와 원본 러너 기록을 대조하세요.\n")
+			if rel.Policy == nil {
+				b.WriteString("실제 결함은 failed와 defect_ref(재현 실패 기록)를 함께 제출하세요. 통과 시 deployment_proof에 현재 후보 교체 기록과 게시 증빙을 제출하세요. docs/RELEASE_TEST_MILESTONES.md의 증빙 계약을 따르세요. 로컬 데모나 중단 구간 밖의 게시 성공은 독립 게시 증거가 아닙니다. --pages-evidence 결과와 원본 러너 기록을 대조하세요.\n")
+			} else {
+				b.WriteString("중단 구간 내 실제 게시 job 및 커밋 원본을 대조하고 deployment_proof.pages에 branch와 러너 labels를 포함하세요.\n")
+			}
 		}
 	}
 	fmt.Fprintf(b, "\n검증 결과는 nerv_release_update_milestone으로 release_id=%q, milestone_id=%q, 항목별 checklist ([{id, checked}]), 근거 comment/report, status를 기록하세요.\n", rel.ReleaseID, ms.MilestoneID)

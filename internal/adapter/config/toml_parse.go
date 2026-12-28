@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -425,6 +426,10 @@ func (p *tomlParser) applyProjectField(key, val string, lineNo int) error {
 		return fmt.Errorf("%s:%d: %w", p.path, lineNo, err)
 	}
 	switch key {
+	case "release_policy":
+		if err := json.Unmarshal([]byte(s), &pr.Policy); err != nil {
+			return fmt.Errorf("invalid release_policy: %w", err)
+		}
 	case "workspace_id":
 		pr.WorkspaceID = s
 	case "name":

@@ -60,6 +60,12 @@ func (s *Service) pinBackMerge(ctx context.Context, r *delivery.Release) error {
 			policy.AutoPR = auto.AutoPR()
 		}
 	}
+	if r.Policy != nil && r.Policy.BackMerge != nil {
+		b := r.Policy.BackMerge
+		if policy.BackMergeMode != "actions" || b.Repo != policy.Repo || b.Connector != policy.Connector || b.BaseBranch != policy.Base || b.Workflow != policy.BackMergeWorkflow || b.CIWorkflow != policy.BackMergeCI {
+			return errors.New("역병합 정책과 릴리즈 정책의 승인 대상이 다릅니다")
+		}
+	}
 	if r.BackMergeDisabled() {
 		policy.Reason = "프로젝트에서 역병합 사용 안 함"
 		return nil
@@ -112,8 +118,20 @@ func (s *Service) pinBackMerge(ctx context.Context, r *delivery.Release) error {
 }
 
 func gateMatches(r delivery.Release, m delivery.BackMergeMilestone) bool {
+	binding := m.ActionPolicy()
+	if binding.Validate() != nil || binding.Repo != m.Repo || binding.BaseBranch != r.EffectiveBaseBranch() || m.Connector != r.Deployment.Connector || m.Candidate != r.Deployment.CandidateSHA || m.Branch != r.EffectiveReleaseBranch() || !repoMatchesTarget(r.TargetRepoID, m.Repo) {
+		return false
+	}
+	if r.Policy != nil && r.Policy.BackMerge != nil {
+		if r.Policy.Repo != binding.Repo || *r.Policy.BackMerge != binding || m.BaseBranch == "" {
+			return false
+		}
+	}
 	if r.BackMergePolicy == nil {
-		return m.Repo == backRepo && r.EffectiveBaseBranch() == "main" && m.Base() == "main"
+		if r.Policy != nil {
+			return r.Policy.BackMerge != nil
+		}
+		return binding == delivery.LegacyBackMergePolicy(m.Connector)
 	}
 	p := r.BackMergePolicy
 	return p.BackMergeMode == "actions" && p.Validate() == nil && p.Repo == m.Repo && p.Connector == m.Connector && p.Base == r.EffectiveBaseBranch() && p.Base == m.BaseBranch && p.Branch == r.EffectiveReleaseBranch() && p.Branch == m.Branch && p.BackMergeWorkflow == m.Workflow && p.BackMergeCI == m.CIWorkflow && p.BackMergeCheck == m.RequiredCheck && p.BackMergeMethod == m.MergeMethod

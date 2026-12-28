@@ -1,5 +1,27 @@
 # 릴리즈 후보별 CI/E2E 마일스톤 검증
 
+## 스테이지 정책 이전
+
+신규 계획 생성 전에 secure 관리자가 `GET /api/projects`로 기존 스테이지 전체를 확인한다. 기존 마일스톤과 다른 속성을 유지한 채 `PUT /api/projects/{projectID}` 본문에 아래와 같은 `release_policy` 객체를 추가한다. 설정 파일에는 `[projects.<id>]`의 `release_policy`에 JSON 문자열로 저장된다. 편집 시 필드를 생략하면 이전 값을 유지한다. 명시적으로 비활성화할 때는 해당 설정을 제외한 전체 정책 객체를 저장한다. 저장 후 재조회하고 신규 계획의 `nerv_release_overview`에서 `release.release_policy`와 후보 SHA를 대조한다.
+
+```json
+{
+  "release_policy": {
+    "repo": "acme/shop",
+    "publication": {
+      "target": "acme/site", "branch": "www", "ssh_host": "github.com",
+      "workflow": "Docs", "labels": ["linux", "team"],
+      "publish_step": "Deploy site", "commit_format": "Ship {repo} {sha} to {branch}"
+    }
+  }
+}
+```
+
+- 게시 증빙 대상은 `out-of-band-deploy`를 정의한 스테이지에 지정한다. `pages`는 `deployment_proof.pages.branch`와 원본 job 레이블, 단계, 커밋을 대조한다. `{sha}`는 전체 소스 SHA, `{sha7}`은 앞 7자리다. `offline_call`에는 별도 관리자 승인이 필요하며 SSH 대상은 `git@github.com:acme/site.git`, 명령은 `git-receive-pack 'acme/site.git'`이다. 게시 정책이 없으면 신규 계획의 게시 검증은 보류한다. 복구 전용 검증에는 이 설정이 필요 없다.
+- NERV의 기존 게시 계약을 유지하려면 `repo=sayaya1090/nerv`, `target=sayaya1090/nerv-demo`, `branch=gh-pages`, `ssh_host=github.com`, `workflow=console-demo-pages`, 레이블 `self-hosted`와 `nerv-local`, 단계 `Publish to sayaya1090/nerv-demo (gh-pages)`, 커밋 형식 `Deploy console demo from {repo}@{sha7}`을 지정한다. 아래 스크립트와 파일명은 NERV 예시다. 다른 프로젝트는 고정된 대상에 맞는 훈련 도구를 사용한다.
+- 자체 배포가 필요한 스테이지에 `{"self_deploy_id":"boot","soak_id":"watch"}`를 정책으로 지정한다. `boot`는 등록된 script 작업이며 같은 스테이지의 agent_auto 검증은 해당 후보로 통과한 뒤 시작한다. `watch`는 agent_auto 관측 항목이다. 실제 ID를 사용하며 두 역할을 모두 쓸 때는 같은 스테이지에 둔다. NERV에서는 각각 `post-prod-self-deploy`, `post-prod-soak`을 등록한다. 누락된 역할은 자동 추정하지 않는다. 관측은 참고용이며 인증 스모크는 관측 항목에만 후보 전체 SHA와 실행 ID를 연결한다.
+- [역병합](BACK_MERGE_POLICY.md)과 [태그 게시 및 노트](RELEASE_TAG_POLICY.md)도 **신규 계획 생성 전** 등록한다. 각 역할은 선택한 스테이지 전체에서 한 번만 지정한다. 저장소, 역할, 입력 또는 승인된 기준 브랜치가 충돌하면 계획을 수정한 후 다시 생성한다. 이미 생성된 계획에는 설정 변경이 소급되지 않는다. 스냅샷이 없는 과거 계획은 당시의 고정 규칙을 유지한다. 정책을 바꿔야 하면 기존 이력을 보존하고 새 계획으로 재검증한다.
+
 ## 독립 배포 검증의 증빙 계약
 
 `nerv_release_overview`에서 현재 후보와 `test_schedule`의 검증 케이스, 담당자, 체크리스트 ID를 확인한다. 접근 제한이나 기록 누락 시 해당 검증 케이스에서 `nerv_release_update_milestone`을 호출한다. 반드시 저장된 계획의 정책을 따른다. 체크리스트 개수로 정책을 추정하지 않는다.
@@ -278,7 +300,7 @@ PR #128에서는 “실행 중 받은 지시가 같은 작업 폴더의 후속 �
 
 ## 릴리즈 태그 충돌 대응
 
-NERV에서 GitHub `release-tag.yml` 실행을 요청하면 전송 기록을 만들기 전에 `version`에 해당하는 원격 태그를 커밋까지 역참조한다. 일반 실행과 강제 재실행 모두 동일하다. 미사용 버전으로 확인되거나 태그가 현재 후보와 일치할 때만 실행을 요청한다. 조회 실패나 권한 부족은 태그 부재로 간주하지 않는다. 조회 직후 다른 실행이 태그를 생성할 수 있으므로 워크플로 자체의 충돌 검사도 유지한다.
+관리자가 [태그 게시 정책](RELEASE_TAG_POLICY.md)에 지정한 작업의 실행을 요청하면 전송 기록을 만들기 전에 고정된 입력 매핑과 접두부에 해당하는 원격 태그를 커밋까지 역참조한다. 일반 실행과 강제 재실행 모두 동일하다. 미사용 버전으로 확인되거나 태그가 현재 후보와 일치할 때만 실행을 요청한다. 조회 실패나 권한 부족은 태그 부재로 간주하지 않는다. 조회 직후 다른 실행이 태그를 생성할 수 있으므로 워크플로 자체의 충돌 검사도 유지한다.
 
 충돌 시 아래 회고 조회로 후보와 `remote.commit_sha`, 릴리즈 노트의 비교 범위, 실제 배포 영수증을 대조한다. 수신함에서 직접 확인을 선택해도 마일스톤은 통과하지 않는다. 이미 게시된 버전의 태그와 영수증을 보존하고 변경분은 미사용 버전으로 별도 계획해 다시 검증한다. 버전이 같으면 수정 PR을 병합해 후보만 바꿔도 충돌이 계속된다.
 
@@ -289,4 +311,4 @@ NERV에서 GitHub `release-tag.yml` 실행을 요청하면 전송 기록을 만�
 - `planned_rollback_ref`는 기존 계획의 값이다. `next_production[]`은 해당 릴리즈의 운영 단계별 다음 계획 기본값이다. 같은 저장소·구역·워크스페이스에서 실제 계획과 같은 선택 함수를 사용한다. `rollback_basis`에서 영수증과 후보, 배포 시각, 선택 이유를 확인한다. 이전 형식의 단일 대상 이력에는 영수증이 없을 수 있다. 로컬 태그가 없거나 다른 커밋이면 후보 SHA를 사용한다. 원격 결과는 기본값에 영향을 주지 않는다.
 - `local_checked_at`은 로컬 Git 조회 완료 시각, `checked_at`은 전체 조회 완료 시각이며 둘 다 UTC다. `remote.object_sha`는 GitHub Git ref가 가리킨 객체, `commit_sha`는 주석 태그를 최대 8단계 역참조한 커밋이다. 경량 태그는 두 값이 같다. `mismatch`는 회고 후보와의 불일치다.
 - 기존 구역·워크스페이스·외부 접속 정책이 허용하는 GitHub 커넥터를 사용한다. GitHub 저장소 권한은 Contents 읽기만 필요하다. `permission_denied`는 인증 또는 권한 문제, `missing`은 참조 목록 조회로 확인한 부재, `missing_or_hidden`은 404로 부재와 비공개를 구별할 수 없는 경우다. 커넥터가 없거나 여러 개로 모호하면 조회하지 않는다.
-- `remote.notes_compare_base`와 `notes_head`는 해당 태그의 GitHub Release 본문에서 이 저장소의 노트 양식으로 작성한 비교 범위를 읽는다. 짧은 SHA 일치는 접두부만 확인한다. 양식이 다르거나 원본을 읽을 수 없으면 추정하지 않는다.
+- `remote.notes_compare_base`와 `notes_head`는 GitHub Release 본문의 `release-range:v1` 표시에서 비교 기준과 전체 후보 SHA를 읽는다. 표시가 없는 과거 노트의 비교 범위 표에서는 SHA 접두부만 확인한다. 표시가 중복되거나 잘못된 경우 미확인으로 남긴다.

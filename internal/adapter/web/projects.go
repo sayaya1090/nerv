@@ -82,6 +82,9 @@ func (s *Server) upsertProject(w http.ResponseWriter, r *http.Request, ws *works
 	}
 	// Older editors omit the policy on label-only updates. Never infer it from the labels.
 	if existed {
+		if req.Policy == nil {
+			req.Policy = prev.Policy
+		}
 		for i := range req.Milestones {
 			m := &req.Milestones[i]
 			if strings.TrimSpace(m.MilestoneID) != delivery.IndependentDeploymentID || m.Mode != delivery.MilestoneModeAgentAuto || strings.TrimSpace(m.TestKind) != "" {

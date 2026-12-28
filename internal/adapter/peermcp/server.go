@@ -115,7 +115,8 @@ func toolsList() []any {
 	for _, key := range pagesRequired {
 		pages[key] = text
 	}
-	pages["labels"] = strArrayField("Original GitHub job runner labels, including self-hosted and nerv-local")
+	pages["branch"] = strField("Published branch required by the pinned release policy")
+	pages["labels"] = strArrayField("Original GitHub job runner labels including the pinned release policy labels")
 	pagesRequired = append(pagesRequired, "labels")
 	booleanField := map[string]string{"type": "boolean"}
 	offlineRequired := []string{"source_sha", "drill_run_id", "publish_run_sha256", "runner", "server", "destination", "branch", "ssh_command", "push_at", "ssh_at", "restored_at", "backup_sha256", "restored_sha256", "basis"}

@@ -93,7 +93,7 @@ func (m BackMergeMilestone) CheckName() string {
 }
 
 // BackMergeMilestone is a post-deployment gate. Stage receipts remain immutable
-// while the overall release waits for the main branch.
+// while the overall release waits for the approved base branch.
 type BackMergeMilestone struct {
 	RequiredCheck string `json:"required_check,omitempty"`
 	MergeMethod   string `json:"merge_method,omitempty"`

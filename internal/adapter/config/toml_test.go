@@ -248,3 +248,28 @@ func TestProjectVerificationOwnerRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestReleasePolicyRoundTrip(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "nerv.toml")
+	stage := delivery.Project{
+		VerificationInstructions: "Run smoke checks",
+		BackMergeSettings:        delivery.BackMergeSettings{BackMergeMode: "actions", PRUsage: "allowed", BackMergeMethod: "merge", BackMergeWorkflow: "sync.yml", BackMergeCI: "verify.yml", BackMergeCheck: "quality-check"},
+		ProjectID:                "live", RepoID: "shop", DeploymentMode: "record", Policy: &delivery.ReleasePolicy{Repo: "acme/shop", Publication: &delivery.PublicationPolicy{
+			Target: "acme/site", SSHHost: "github.com", Branch: "www", Workflow: "pages", PublishStep: "게시", Labels: []string{"runner"}, CommitFormat: "site {sha}",
+		}}, Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: delivery.IndependentDeploymentID, Mode: "agent_auto"}}}
+	if err := config.SaveAtomic(file, &config.Config{Projects: map[string]delivery.Project{"live": stage}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := config.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := got.Projects["live"]
+	if saved.BackMergeSettings != stage.BackMergeSettings || saved.VerificationInstructions != stage.VerificationInstructions {
+		t.Fatal("lost project settings", saved)
+	}
+	policy := saved.Policy
+	if policy == nil || policy.Publication == nil || policy.Publication.PublishStep != "게시" || policy.Publication.CommitFormat != "site {sha}" || policy.Repo != "acme/shop" {
+		t.Fatal(policy)
+	}
+}

@@ -2,6 +2,7 @@ package config
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -789,6 +790,10 @@ func FormatTOML(c *Config) string {
 	for _, pName := range projNames {
 		pr := delivery.NormalizeProject(c.Projects[pName])
 		fmt.Fprintf(&b, "[projects.%s]\n", pr.ProjectID)
+		if pr.Policy != nil {
+			raw, _ := json.Marshal(pr.Policy)
+			fmt.Fprintf(&b, "release_policy = %s\n", strconv.Quote(string(raw)))
+		}
 		if pr.WorkspaceID != "" {
 			fmt.Fprintf(&b, "workspace_id = %s\n", strconv.Quote(pr.WorkspaceID))
 		}

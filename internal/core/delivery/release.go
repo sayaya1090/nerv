@@ -273,6 +273,7 @@ type PublishedTag struct {
 }
 
 type Release struct {
+	Policy             *ReleasePolicy            `json:"release_policy,omitempty"`
 	BackMergePolicy    *BackMergePolicy          `json:"back_merge_policy,omitempty"`
 	AutoMergePRs       bool                      `json:"auto_merge_prs,omitempty"`
 	BackMerge          *BackMergeMilestone       `json:"back_merge_milestone,omitempty"`
@@ -568,6 +569,20 @@ var (
 
 // ValidateRelease checks structural and typed-environment invariants of a Release plan.
 func ValidateRelease(r Release) error {
+	if p := r.Policy; p != nil {
+		if err := p.Validate(); err != nil {
+			return err
+		}
+		if p.Tag != nil {
+			if err := p.Tag.ValidateSchedule(r.TestSchedule); err != nil {
+				return err
+			}
+		}
+		if b := p.BackMerge; b != nil && (r.Zone != zone.Secure || r.BaseBranch != b.BaseBranch || r.Deployment.Connector != b.Connector ||
+			!ValidBackBranch(r.ReleaseBranch) || r.ReleaseBranch == b.BaseBranch) {
+			return errors.New("back merge binding differs from approved policy")
+		}
+	}
 	if strings.TrimSpace(r.ReleaseID) == "" || strings.TrimSpace(r.Version) == "" {
 		return errors.New("release_id and version are required")
 	}

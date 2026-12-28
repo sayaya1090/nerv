@@ -54,12 +54,22 @@ final class MilestoneDetailModal {
         return "tone-neutral";
     }
 
+    private static boolean matchesSoak(JSONObject report, String milestone, String stage) {
+        return report != null && milestone != null && !milestone.isEmpty()
+                && (milestone.equals(str(report, "soak_milestone_id"))
+                    || milestone.equals(str(report, "deployment_milestone_id")))
+                && str(report, "stage_id").equals(stage);
+    }
+
     // Only replace this section when a new sampled snapshot arrives. Leave
     // the operator's in-progress checklist, evidence and comment edits intact.
     void updateSoak(Element dialog, String relId) {
         HTMLElement section = (HTMLElement) dialog.querySelector("[data-soak]");
         if (section == null) return;
         JSONObject report = host.soakReports.get(relId);
+        if (!matchesSoak(report, dialog.getAttribute("data-milestone-id"), section.getAttribute("data-soak"))) {
+            report = null;
+        }
         String signature = report == null ? "-" : report.toString();
         if (signature.equals(section.getAttribute("data-snapshot"))) return;
         section.setAttribute("data-snapshot", signature);
@@ -264,10 +274,8 @@ final class MilestoneDetailModal {
         body.setAttribute("slot", "content");
         body.className = "ms-modal-body";
         JSONObject observation = host.soakReports.get(relId);
-        if ("post-prod-soak".equals(msId) || (observation != null && !msId.isEmpty()
-                && msId.equals(str(observation, "deployment_milestone_id"))
-                && str(m, "stage_id").equals(str(observation, "stage_id")))) {
-            add(body, "section", "").setAttribute("data-soak", "");
+        if (matchesSoak(observation, msId, str(m, "stage_id"))) {
+            add(body, "section", "").setAttribute("data-soak", str(m, "stage_id"));
             updateSoak(dialog, relId);
         }
 

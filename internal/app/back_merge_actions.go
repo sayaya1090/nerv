@@ -17,28 +17,31 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-const backRepo = "sayaya1090/nerv"
-
 // Only repositories with the dedicated workflow participate. Never downgrade
 // an Actions-owned release to the old merger on connector failure.
 func (s *Service) useBackMergeActions(r delivery.Release) bool {
 	if r.BackMergePolicy != nil {
 		return r.BackMergePolicy.BackMergeMode == "actions"
 	}
-	if backMergeCaseID(r) == "" || r.EffectiveBaseBranch() != "main" {
+	if backMergeCaseID(r) == "" {
 		return false
 	}
-	if c := s.connectorsSnapshot()[r.Deployment.Connector]; c != nil {
-		return c.Target() == backRepo && c.Provider() == "github" && repoMatchesTarget(r.TargetRepoID, backRepo)
+	if r.Policy != nil {
+		return r.Policy.BackMerge != nil
 	}
-	return repoMatchesTarget(r.TargetRepoID, backRepo)
+	legacy := delivery.LegacyBackMergePolicy(r.Deployment.Connector)
+	if r.EffectiveBaseBranch() != legacy.BaseBranch || !repoMatchesTarget(r.TargetRepoID, legacy.Repo) {
+		return false
+	}
+	c := s.connectorsSnapshot()[legacy.Connector]
+	return c == nil || (c.Target() == legacy.Repo && c.Provider() == "github")
 }
 
 func newBackMerge(r delivery.Release) *delivery.BackMergeMilestone {
 	var id [16]byte
 	rand.Read(id[:])
 	now := time.Now().Unix()
-	m := &delivery.BackMergeMilestone{ID: "back-merge", Intent: hex.EncodeToString(id[:]), Connector: r.Deployment.Connector, Repo: backRepo, Branch: r.EffectiveReleaseBranch(), Candidate: r.Deployment.CandidateSHA, Started: now, Updated: now, Status: "pending", Reason: "운영 배포 완료 · PR 생성 또는 재사용 대기", NextAction: "Actions 실행 예정"}
+	m := &delivery.BackMergeMilestone{ID: "back-merge", Intent: hex.EncodeToString(id[:]), Connector: r.Deployment.Connector, Repo: delivery.LegacyBackMergePolicy(r.Deployment.Connector).Repo, Branch: r.EffectiveReleaseBranch(), Candidate: r.Deployment.CandidateSHA, Started: now, Updated: now, Status: "pending", Reason: "운영 배포 완료 · PR 생성 또는 재사용 대기", NextAction: "Actions 실행 예정"}
 	if p := r.BackMergePolicy; p != nil {
 		m.Repo = p.Repo
 		m.BaseBranch = p.Base
@@ -46,6 +49,9 @@ func newBackMerge(r delivery.Release) *delivery.BackMergeMilestone {
 		m.CIWorkflow = p.BackMergeCI
 		m.RequiredCheck = p.BackMergeCheck
 		m.MergeMethod = p.BackMergeMethod
+	} else if r.Policy != nil && r.Policy.BackMerge != nil {
+		b := r.Policy.BackMerge
+		m.Repo, m.BaseBranch, m.Workflow, m.CIWorkflow = b.Repo, b.BaseBranch, b.Workflow, b.CIWorkflow
 	}
 	return m
 }

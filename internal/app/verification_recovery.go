@@ -294,7 +294,7 @@ func (s *Service) RecoverAgentVerifications(ctx context.Context) error {
 		// The detached health check may write its receipt after startup.
 		// Never rerun the deployment or require an open browser to observe it.
 		for _, deploy := range r.TestSchedule {
-			if !selfDeployment(deploy) || !deploy.Detached || deploy.Status != delivery.MilestoneRunning {
+			if !selfDeployment(r, deploy) || !deploy.Detached || deploy.Status != delivery.MilestoneRunning {
 				continue
 			}
 			if !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {

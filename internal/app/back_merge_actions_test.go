@@ -13,8 +13,11 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+const backRepo = "sayaya1090/nerv"
+
 type actionFake struct {
-	actorBlock string
+	expectedBase, seenBase string
+	actorBlock             string
 	fakeBackMergeConnector
 	dispatch   int
 	status     string
@@ -44,13 +47,24 @@ func (f *actionFake) ObserveBackMerge(ctx context.Context, m delivery.BackMergeM
 	return m, nil
 }
 func (f *actionFake) GetPullRequestDetail(ctx context.Context, n int) (port.GitHubPRDetail, error) {
-	return port.GitHubPRDetail{Number: n, HeadRef: "release/v1", BaseRef: "main", HeadSHA: f.head, Merged: true, MergeSHA: strings.Repeat("c", 40)}, nil
+	base := f.expectedBase
+	if base == "" {
+		base = "main"
+	}
+	return port.GitHubPRDetail{Number: n, HeadRef: "release/v1", BaseRef: base, HeadSHA: f.head, Merged: true, MergeSHA: strings.Repeat("c", 40)}, nil
 }
 func (f *actionFake) CompareRefs(ctx context.Context, base, head string) (port.GitHubCompareResult, error) {
+	f.seenBase = head
 	if f.reflected {
 		return port.GitHubCompareResult{Status: "ahead"}, nil
 	}
 	return port.GitHubCompareResult{Status: "behind", BehindBy: 1}, nil
+}
+
+type configuredActions struct{ *actionFake }
+
+func (*configuredActions) CheckBackMergePolicy(context.Context, delivery.BackMergePolicy) error {
+	return nil
 }
 
 func TestDeploymentEntersBackMergeGate(t *testing.T) {
@@ -63,8 +77,25 @@ func TestDeploymentEntersBackMergeGate(t *testing.T) {
 	f.name = "gh"
 	f.target = backRepo
 	f.allowPush = true
-	s := NewService(st, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"gh": f})
-	r := delivery.Release{ReleaseID: "REL-2026.12.28-v1", Version: "v1.0.0", Title: "test", Zone: zone.Secure, TargetRepoID: "nerv", BaseBranch: "main", ReleaseBranch: "release/v1", TestSchedule: []delivery.TestMilestone{{MilestoneID: "gate", Title: "CI", Status: delivery.MilestonePassed, VerifiedSHA: f.head}}, Deployment: delivery.DeploymentPlan{Connector: "gh", Environment: delivery.EnvStaging, CandidateSHA: f.head, RollbackRef: "v0"}}
+	s := NewService(st, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"gh": &configuredActions{f}})
+	binding := delivery.LegacyBackMergePolicy(f.name)
+	stage := delivery.Project{ProjectID: "stage", Zone: zone.Secure, RepoID: "nerv", DefaultBranch: "main", CIConnector: f.name, Policy: &delivery.ReleasePolicy{Repo: backRepo, BackMerge: &binding}, BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "actions", PRUsage: "allowed", BackMergeMethod: "merge", BackMergeWorkflow: binding.Workflow, BackMergeCI: binding.CIWorkflow, BackMergeCheck: "pr-gate"}}
+	s.WithProjects(map[string]delivery.Project{"stage": stage})
+	r := delivery.Release{ProjectID: "stage", ReleaseID: "REL-2026.12.28-v1", Version: "v1.0.0", Title: "test", Zone: zone.Secure, TargetRepoID: "nerv", BaseBranch: "main", ReleaseBranch: "release/v1", TestSchedule: []delivery.TestMilestone{{MilestoneID: "gate", Title: "CI", Status: delivery.MilestonePassed, VerifiedSHA: f.head}}, Deployment: delivery.DeploymentPlan{Connector: "gh", Environment: delivery.EnvStaging, CandidateSHA: f.head, RollbackRef: "v0"}}
+	for _, branch := range []string{"off", "main", "release/unsafe.lock"} {
+		draft := r
+		draft.ReleaseBranch = branch
+		if _, err := s.PlanRelease(ctx, draft); err == nil {
+			t.Fatal("unbound release branch", branch)
+		}
+	}
+	wrong := stage
+	wrong.BackMergeWorkflow = "other.yml"
+	s.WithProjects(map[string]delivery.Project{"stage": wrong})
+	if _, err := s.PlanRelease(ctx, r); err == nil {
+		t.Fatal("conflicting workflow policies accepted")
+	}
+	s.WithProjects(map[string]delivery.Project{"stage": stage})
 	if _, err := s.PlanRelease(ctx, r); err != nil {
 		t.Fatal(err)
 	}
@@ -318,5 +349,72 @@ func TestBackMergeActorRetry(t *testing.T) {
 	runs := readBackMergeRelease(t, s, r).BackMergeRuns
 	if len(runs) != 2 || runs[0].Result != "actor_mismatch" || runs[0].RetryBy != "manager-A" || runs[1].RetryBy != "manager-B" || runs[1].DispatchActor != "robot" || runs[1].Completed != 0 {
 		t.Fatal(runs)
+	}
+}
+
+func TestCustomBackMergeAfterRestart(t *testing.T) {
+	ctx := t.Context()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := delivery.BackMergeBinding{Repo: "octo/shop", Connector: "store", BaseBranch: "stable/next", Workflow: "reconcile.yaml", CIWorkflow: "checks.yml"}
+	f := &actionFake{head: strings.Repeat("a", 40), expectedBase: p.BaseBranch, reflected: true}
+	f.name, f.target, f.allowPush = p.Connector, p.Repo, true
+	restart := func() *Service {
+		return NewService(store, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{p.Connector: f})
+	}
+	s := restart()
+	r := delivery.Release{Zone: zone.Secure, ReleaseID: "S", TargetRepoID: "shop", ReleaseBranch: "release/v1", BaseBranch: p.BaseBranch, State: delivery.ReleaseBackMerging, Deployment: delivery.DeploymentPlan{Connector: f.name, CandidateSHA: f.head}, Policy: &delivery.ReleasePolicy{Repo: p.Repo}}
+	if s.useBackMergeActions(r) {
+		t.Fatal("missing policy enabled Actions")
+	}
+	r.Policy.BackMerge = &p
+	if !s.useBackMergeActions(r) {
+		t.Fatal("configured policy disabled")
+	}
+	r.BackMerge = newBackMerge(r)
+	r.BackMerge.PRNumber = 3
+	r.BackMerge.HeadSHA = f.head
+	raw, _ := json.Marshal(r)
+	if err := s.appendGlobalIfSeq(ctx, r.Zone, 0, ledger.Event{Type: ledger.ReleaseDeployed, Zone: r.Zone, Data: raw}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() delivery.Release {
+		rels, e := restart().ListReleases(ctx, r.Zone)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return rels[r.ReleaseID]
+	}
+	bad := read()
+	bad.BackMerge.Workflow = "another.yml"
+	if err := s.stepBackMerge(ctx, bad, true); err == nil {
+		t.Fatal("policy substitution")
+	}
+	wake := func(repo, base, workflow string) {
+		pr := map[string]any{"number": 3, "base": map[string]string{"ref": base}, "head": map[string]string{"sha": f.head}}
+		run := map[string]any{"path": ".github/workflows/" + workflow, "head_sha": f.head, "pull_requests": []any{pr}}
+		body, _ := json.Marshal(map[string]any{"repository": map[string]string{"full_name": repo}, "action": "completed", "workflow_run": run})
+		restart().wakeBackMerge(ctx, f.name, "workflow_run", body)
+	}
+	wake("other/shop", p.BaseBranch, p.CIWorkflow)
+	wake(p.Repo, "main", p.CIWorkflow)
+	wake(p.Repo, p.BaseBranch, "ci.yml")
+	if f.dispatch != 0 {
+		t.Fatal("unrelated webhook")
+	}
+	wake(p.Repo, p.BaseBranch, p.CIWorkflow)
+	if f.dispatch != 1 || !read().BackMerge.Pending {
+		t.Fatal("missing dispatch")
+	}
+	f.status = "merged"
+	f.expectedBase = "main"
+	if err := restart().stepBackMerge(ctx, read(), true); err != nil || read().State != delivery.ReleaseBackMerging {
+		t.Fatal("wrong base accepted", err)
+	}
+	f.expectedBase = p.BaseBranch
+	if err := restart().stepBackMerge(ctx, read(), true); err != nil || read().State != delivery.ReleaseReleased || f.seenBase != p.BaseBranch || f.dispatch != 1 {
+		t.Fatal("readback after restart", read().BackMerge, err)
 	}
 }

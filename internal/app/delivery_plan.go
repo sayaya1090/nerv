@@ -120,6 +120,9 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	if rel.State == "" {
 		rel.State = delivery.ReleasePlanning
 	}
+	if err := s.pinReleasePolicy(&rel); err != nil {
+		return "", err
+	}
 	validateOwner := s.verificationOwnerValidator(ctx, rel.Zone, rel.WorkspaceID)
 	rel.TestSchedule = slices.Clone(rel.TestSchedule)
 	for i, m := range rel.TestSchedule {
@@ -295,11 +298,11 @@ type ReleasePlanPatch struct {
 }
 
 // A verification case belongs to one plan, even when the candidate SHA is unchanged.
-func invalidateVerificationCase(m *delivery.TestMilestone, reason string, candidateChanged bool) {
+func invalidateVerificationCase(policy *delivery.ReleasePolicy, m *delivery.TestMilestone, reason string, candidateChanged bool) {
 	if !candidateChanged {
 		m.DeploymentProof = nil
 	}
-	retainPages(m)
+	retainPages(m, policy)
 	m.PublicationScope = nil
 	m.VerificationRecovery = ""
 	m.MilestoneCompletion = delivery.MilestoneCompletion{}
@@ -443,6 +446,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 				}
 			}
 			replacement := slices.Clone(patch.TestSchedule)
+			if err := checkPolicyReview(cur, replacement); err != nil {
+				return delivery.Release{}, err
+			}
 			for _, old := range cur.TestSchedule {
 				if old.IndependentDeployment() && !slices.ContainsFunc(replacement, func(m delivery.TestMilestone) bool {
 					return m.IndependentDeployment() && m.StageID == old.StageID && m.VerifyWith == old.VerifyWith
@@ -591,7 +597,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 						continue
 					}
 				}
-				invalidateVerificationCase(&cur.TestSchedule[i], resetCause, shaChanged && patch.Connector == nil && patch.TestPlanReview == nil)
+				invalidateVerificationCase(cur.Policy, &cur.TestSchedule[i], resetCause, shaChanged && patch.Connector == nil && patch.TestPlanReview == nil)
 				cur.TestSchedule[i].Status = delivery.MilestonePending
 				cur.TestSchedule[i].Evidence = nil
 				cur.TestSchedule[i].VerifiedSHA = ""
@@ -640,7 +646,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 					delete(cur.TestDispatches, delivery.TestDispatchKey(m.StageID, m.Workflow))
 					delete(cur.TestDispatches, m.Workflow)
 				}
-				invalidateVerificationCase(&cur.TestSchedule[i], resetCause, false)
+				invalidateVerificationCase(cur.Policy, &cur.TestSchedule[i], resetCause, false)
 				cur.TestSchedule[i].Status = delivery.MilestonePending
 				cur.TestSchedule[i].Evidence = nil
 				cur.TestSchedule[i].VerifiedSHA = ""
