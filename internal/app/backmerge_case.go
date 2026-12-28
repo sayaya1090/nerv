@@ -144,6 +144,8 @@ func (s *Service) runBackMerge(ctx context.Context, r delivery.Release, resume b
 	}
 	if err = s.saveBackMerge(context.WithoutCancel(ctx), p); err != nil {
 		out.Error = err.Error()
+	} else if out.Merged && r.State == delivery.ReleaseReleased {
+		s.reconcileReleaseCloses(ctx, r.Zone, "", r.ReleaseID)
 	}
 	return
 }

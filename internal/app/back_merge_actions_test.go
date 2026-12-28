@@ -102,14 +102,19 @@ func TestBackMergeActions(t *testing.T) {
 		f.name = "gh"
 		f.target = backRepo
 		f.allowPush = true
+		closer := &stubReleaseCloseConnector{name: "tracker", zone: zone.Secure}
 		restart := func() *Service {
-			return NewService(store, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"gh": f})
+			return NewService(store, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"gh": f, "tracker": closer})
 		}
 		s := restart()
 		r := delivery.Release{Zone: zone.Secure, ReleaseID: "R", TargetRepoID: "nerv", ReleaseBranch: "release/v1", State: delivery.ReleaseBackMerging, Deployment: delivery.DeploymentPlan{Connector: "gh", CandidateSHA: f.head}, DeploymentReceipts: []delivery.DeploymentReceipt{{ReceiptID: "success"}}}
+		r.IncludedIssue = []string{"ISS-GATE"}
 		r.BackMerge = newBackMerge(r)
 		raw, _ := json.Marshal(r)
 		if err = s.appendGlobalIfSeq(ctx, r.Zone, 0, ledger.Event{Type: ledger.ReleaseDeployed, Zone: r.Zone, Actor: ledger.Actor{Kind: "manager", ID: "test"}, Data: raw}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdateIssue(ctx, delivery.Issue{IssueID: "ISS-GATE", Title: "waiting", Status: delivery.IssueVerified, Severity: delivery.SeverityMedium, Zone: r.Zone, SourceConnector: "tracker", ExternalRef: "github:sayaya1090/nerv#44"}); err != nil {
 			t.Fatal(err)
 		}
 		read := func() delivery.Release {
@@ -219,9 +224,15 @@ func TestBackMergeActions(t *testing.T) {
 			t.Fatal("connector outage discarded main readback proof")
 		}
 		f.allowPush = true
+		if s.ReconcilePendingReleaseCloses(ctx, r.Zone) != 0 || len(closer.pushes) != 0 {
+			t.Fatal("closed before remote confirmation")
+		}
 		f.reflected = true
 		step("run_failed") // Actions history is no longer needed for main readback.
 		got := read()
+		if s.ReconcilePendingReleaseCloses(ctx, r.Zone) != 0 || len(closer.pushes) != 1 || !closer.pushes[0].CloseIssue {
+			t.Fatal("missing or duplicate closure", closer.pushes)
+		}
 		if f.dispatch != 2 || len(got.BackMergeRuns) != 2 || got.BackMergeRuns[0].Result != "ci_running" || got.BackMergeRuns[1].Purpose != "merge" || got.BackMergeRuns[1].Result != "merged" || got.State != delivery.ReleaseReleased || got.BackMerge.PRNumber != 1058 || got.DeploymentReceipts[0].ReceiptID != "success" {
 			t.Fatal(got)
 		}

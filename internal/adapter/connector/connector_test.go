@@ -609,6 +609,12 @@ func TestGitHubPushGovernanceStatus_ClosesIssueEvenWhenCommentFails(t *testing.T
 
 	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/web/issues/77":
+			if patchAttempts == 0 {
+				fmt.Fprint(w, `{"number":77,"state":"open"}`)
+			} else {
+				fmt.Fprint(w, `{"number":77,"state":"closed","state_reason":"completed"}`)
+			}
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/web/issues/77/comments":
 			commentAttempts++
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -649,5 +655,59 @@ func TestGitHubPushGovernanceStatus_ClosesIssueEvenWhenCommentFails(t *testing.T
 	}
 	if commentAttempts != 1 || patchAttempts != 1 || gotPatchState != "closed" {
 		t.Fatalf("expected 1 comment attempt + 1 PATCH state=closed, got comment=%d patch=%d state=%q", commentAttempts, patchAttempts, gotPatchState)
+	}
+}
+
+func TestGitHubReleaseCloseReadback(t *testing.T) {
+	t.Setenv("TEST_GH_CLOSE_TOK", "fixture")
+	for _, tc := range []struct {
+		name, before, after string
+		patches, comments   int
+		wantErr             bool
+	}{
+		{"already completed", `{"number":7,"state":"closed","state_reason":"completed"}`, "", 0, 0, false},
+		{"different resolution", `{"number":7,"state":"closed","state_reason":"not_planned"}`, "", 0, 0, true},
+		{"pull request", `{"number":7,"state":"open","pull_request":{}}`, "", 0, 0, true},
+		{"wrong target", `{"number":8,"state":"open"}`, "", 0, 0, true},
+		{"stale readback", `{"number":7,"state":"open"}`, `{"number":7,"state":"open"}`, 1, 0, true},
+		{"confirmed", `{"number":7,"state":"open"}`, `{"number":7,"state":"closed","state_reason":"completed"}`, 1, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			patches, comments := 0, 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method {
+				case http.MethodGet:
+					if patches == 0 {
+						fmt.Fprint(w, tc.before)
+					} else {
+						fmt.Fprint(w, tc.after)
+					}
+				case http.MethodPatch:
+					patches++
+					var body map[string]string
+					if json.NewDecoder(r.Body).Decode(&body) != nil || body["state"] != "closed" || body["state_reason"] != "completed" {
+						t.Error(body)
+					}
+					fmt.Fprint(w, `{"number":7,"state":"closed","state_reason":"completed"}`)
+				case http.MethodPost:
+					comments++
+				default:
+					t.Error(r.Method)
+				}
+			}))
+			defer srv.Close()
+			g, err := connector.NewGitHubConnector(config.IntegrationProfile{Name: "gh-close", Provider: "github", Repo: "acme/web", Zone: zone.Secure, APIBaseURL: srv.URL, AuthEnv: "TEST_GH_CLOSE_TOK", SyncMode: "envelope_only"}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := port.ExternalStatusPush{TargetRef: "github:acme/web#7", EntityKind: "issue", SourceZone: zone.Secure, State: "released", CloseIssue: true}
+			err = g.PushGovernanceStatus(t.Context(), req)
+			if !tc.wantErr && err == nil {
+				err = g.PushGovernanceStatus(t.Context(), req)
+			}
+			if (err != nil) != tc.wantErr || patches != tc.patches || comments != tc.comments {
+				t.Fatal(err, patches, comments)
+			}
+		})
 	}
 }
