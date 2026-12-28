@@ -1380,7 +1380,7 @@
       const sync = add(top,"span","", [label(data.external_refreshing ? "loading" : data.errors.length ? "partial" : "updated"), dashStamp(data.at)].join(" · "));
       sync.id = "dash-sync";
       sync.setAttribute("role","status");
-      const refresh = add(top,"button","",label("refresh"));
+      const refresh = add(top,"md-outlined-button","dash-refresh-btn",label("refresh"));
       refresh.onclick = () => render({refreshing:true});
       if (data.errors.length) add(wrap,"p","dash-alert",label("unavailable") + " · " + data.errors.map(label).join(", ")).setAttribute("role","alert");
       const grid = add(wrap,"div","dash-grid");
@@ -1392,12 +1392,24 @@
       const flow = section("flow", list ? "" : "dash-span-full");
       const bar = add(flow,"div","dash-bar");
       function select(key, options) {
-        const input = add(bar,"select");
-        input.setAttribute("aria-label",label(key));
-        input.add(new Option(label(key),""));
-        for (const v of options) input.add(new Option(key === "seat_id" ? seatName(v) : label(v),v));
-        input.value = filters[key] || "";
-        input.onchange = () => go(route({[key]:input.value}));
+        const input = add(bar,"md-outlined-select","dash-filter-select");
+        input.setAttribute("name", key);
+        input.setAttribute("label", label(key));
+        input.setAttribute("aria-label", label(key));
+        const curVal = filters[key] || "";
+        const appendOpt = (caption, val) => {
+          const opt = add(input, "md-select-option", "");
+          opt.setAttribute("value", val);
+          if (val === curVal) opt.setAttribute("selected", "");
+          const hl = add(opt, "div", "", caption);
+          hl.setAttribute("slot", "headline");
+        };
+        appendOpt(label(key), "");
+        for (const v of options) appendOpt(key === "seat_id" ? seatName(v) : label(v), v);
+        input.value = curVal;
+        const onSelectChange = () => go(route({[key]: input.value}));
+        if (typeof input.addEventListener === "function") input.addEventListener("change", onSelectChange);
+        else input.onchange = onSelectChange;
       }
       select("type",["case","routine"]);
       select("seat_id",[...new Set([...model.owners,filters.seat_id].filter(Boolean))]);
