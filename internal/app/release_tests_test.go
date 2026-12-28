@@ -57,20 +57,7 @@ func TestReleaseCandidateRequiresUserDefinedJobs(t *testing.T) {
 	}
 	ci := &labCI{state: delivery.CIStatusMissing}
 	s := app.NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{"lab": ci})
-	p := delivery.Project{ProjectID: "controller", RepoID: "board", Zone: zone.Open, DefaultBranch: "next", CIConnector: "lab", Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: "bench", Title: "Cold boot", Workflow: "power-cycle", Trigger: "dispatch", Mode: "ci_auto", Environment: "chamber-43", TestKind: "thermal cycling", Platforms: map[string]string{"rev-c": "bench-12", "rev-d": "bench-13"}, WorkflowInputs: map[string]string{"target_version": "rel-{version}", "stage": "{stage_id}", "sha7": "{short_sha}", "dry_run": "false"}}}}
-	if _, err = s.UpsertProject(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	r := delivery.Release{ReleaseID: "r1", Version: "1", Title: "controller", Zone: zone.Open, Deployment: delivery.DeploymentPlan{Environment: delivery.EnvStaging, RollbackRef: "v0", CandidateSHA: strings.Repeat("a", 40)}, TestSchedule: []delivery.TestMilestone{{MilestoneID: "case-step", Title: "Restart after voltage drop", VerifyWith: "bench"}}}
-	if err = s.ResolveReleaseDefaultsFromProject(ctx, p.ProjectID, &r, "", "2026-12-04"); err != nil {
-		t.Fatal(err)
-	}
-	if len(r.TestSchedule) != 2 || r.TestSchedule[0].Workflow != "power-cycle" {
-		t.Fatal(r.TestSchedule)
-	}
-	if _, err = s.PlanRelease(ctx, r); err != nil {
-		t.Fatal(err)
-	}
+	p, r := planLabRelease(t, s)
 	// A process restart uses the durable release and discovers the same pending request.
 	if err := s.RecoverReleaseTests(ctx); err != nil {
 		t.Fatal(err)
@@ -207,5 +194,63 @@ func TestReviewedReleaseScopeChanges(t *testing.T) {
 	r.TestPlanReview.CandidateSHA = "B"
 	if !r.CheckReadiness(nil, nil).Ready {
 		t.Fatal("updated review blocked")
+	}
+}
+
+func planLabRelease(t *testing.T, s *app.Service) (delivery.Project, delivery.Release) {
+	t.Helper()
+	ctx := t.Context()
+	p := delivery.Project{ProjectID: "controller", RepoID: "board", Zone: zone.Open, DefaultBranch: "next", CIConnector: "lab", Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: "bench", Title: "Cold boot", Workflow: "power-cycle", Trigger: "dispatch", Mode: "ci_auto", Environment: "chamber-43", TestKind: "thermal cycling", Platforms: map[string]string{"rev-c": "bench-12", "rev-d": "bench-13"}, WorkflowInputs: map[string]string{"target_version": "rel-{version}", "stage": "{stage_id}", "sha7": "{short_sha}", "dry_run": "false"}}}}
+	if _, err := s.UpsertProject(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	r := delivery.Release{ReleaseID: "r1", Version: "1", Title: "controller", Zone: zone.Open, Deployment: delivery.DeploymentPlan{Environment: delivery.EnvStaging, RollbackRef: "v0", CandidateSHA: strings.Repeat("a", 40)}, TestSchedule: []delivery.TestMilestone{{MilestoneID: "case-step", Title: "Restart after voltage drop", VerifyWith: "bench"}}}
+	if err := s.ResolveReleaseDefaultsFromProject(ctx, p.ProjectID, &r, "", "2026-12-04"); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.TestSchedule) != 2 || r.TestSchedule[0].Workflow != "power-cycle" {
+		t.Fatal(r.TestSchedule)
+	}
+	if _, err := s.PlanRelease(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	return p, r
+}
+
+type preflightCI struct {
+	*labCI
+	conflict error
+}
+
+func (c *preflightCI) CheckReleaseWorkflow(_ context.Context, workflow, sha string, in map[string]string) error {
+	if workflow != "power-cycle" || in["sha7"] != sha[:7] || in["target_version"] != "rel-1" {
+		return errors.New("unexpanded workflow inputs")
+	}
+	return c.conflict
+}
+
+func TestReleasePreflightBeforeDispatchReceipt(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conflict := errors.New("tag conflict")
+	ci := &preflightCI{&labCI{state: delivery.CIStatusMissing}, conflict}
+	s := app.NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{"lab": ci})
+	_, r := planLabRelease(t, s)
+	for _, force := range []bool{false, true} {
+		err = s.StartReleaseTestsWithOptions(ctx, r.ReleaseID, app.ReleaseTestStartOptions{Force: force})
+		if !errors.Is(err, conflict) {
+			t.Fatalf("force %v: %v", force, err)
+		}
+	}
+	rels, err := s.ListReleases(ctx, zone.Open)
+	if err != nil || len(rels[r.ReleaseID].TestDispatches) != 0 || ci.calls != 0 {
+		t.Fatalf("unexpected dispatch: %v %v %d", err, rels[r.ReleaseID].TestDispatches, ci.calls)
+	}
+	ci.conflict = nil
+	if err = s.StartReleaseTests(ctx, r.ReleaseID, false); err != nil || ci.calls != 1 {
+		t.Fatalf("recovery: %v %d", err, ci.calls)
 	}
 }

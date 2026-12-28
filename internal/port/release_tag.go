@@ -2,6 +2,12 @@ package port
 
 import "context"
 
+// ReleaseWorkflowPreflight checks immutable publication targets before the
+// dispatcher records a sending receipt. It must not mutate remote state.
+type ReleaseWorkflowPreflight interface {
+	CheckReleaseWorkflow(ctx context.Context, workflow, candidate string, inputs map[string]string) error
+}
+
 // ReleaseTagReader has no dispatch, fetch-to-disk or ref mutation capability.
 type ReleaseTagReader interface {
 	ReadReleaseTag(ctx context.Context, tag, candidate string) ReleaseTagObservation
