@@ -138,6 +138,7 @@
   "dashboard.routines": "루틴",
   "dashboard.inbox": "결재",
   "dashboard.releases": "릴리즈",
+  "dashboard.agents": "컴패니언 업무 현황",
   "dashboard.held": "운영자 보류",
   "dashboard.checks": "건 점검 통과 · 저장 대기",
   "dashboard.prerequisite": "선행 단계 미완료",

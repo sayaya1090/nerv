@@ -1,6 +1,8 @@
 @layer components {
 /* Operations dashboard */
 .dash { width:100%; min-width:0; grid-column:1/-1; overflow-wrap:anywhere; padding-bottom:96px; }
+.dash.dash-top-panel { padding-bottom:0; }
+#nerv-view[data-screen="dashboard"] > #companion-workloads-panel { grid-column:1/-1; width:100%; min-width:0; }
 .dash-grid { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:16px; align-items:start; }
 .dash-box { min-width:0; border-radius:20px; padding:20px; border:1px solid var(--md-sys-color-outline-variant); background:var(--md-sys-color-surface-container-low); }
 .dash-span-full { grid-column:1/-1; }
