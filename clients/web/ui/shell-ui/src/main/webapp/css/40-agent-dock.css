@@ -270,6 +270,11 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 .dock-msg-row.is-entering {
   animation: dock-item-enter 160ms cubic-bezier(0.2, 0, 0, 1) backwards;
 }
+.dock-msg.pending,
+.dock-live-content,
+.nerv-live-activity {
+  overflow-anchor: none;
+}
 .dock-drawer.expanded {
   height: 76vh;
 }
