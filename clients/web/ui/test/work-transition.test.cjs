@@ -904,3 +904,13 @@ test("CASE-408: explicit navigation cancels queued refresh and livePulse never a
   assert.match(navJs, /if \(opts\.livePulse && \$\("nerv-view"\)\?\.querySelector\?\.\("\.nerv-route-error"\)\)/);
   assert.match(navJs, /typeof navInFlight !== "undefined" && navInFlight/);
 });
+
+test("CASE-NERV-1092: .work-view-host spans full #nerv-view grid width and .work-tools aligns cleanly on desktop and mobile", () => {
+  const uiDir = path.resolve(__dirname, "..");
+  const workCss = fs.readFileSync(path.join(uiDir, "shell-ui/src/main/webapp/css/23-work.css"), "utf8");
+  const bundleCss = fs.readFileSync(path.join(uiDir, "shell-ui/src/main/webapp/console.css"), "utf8");
+  for (const sheet of [workCss, bundleCss]) {
+    assert.match(sheet, /\.work-view-host\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;[^}]*width:\s*100%;[^}]*min-width:\s*0;/s);
+    assert.match(sheet, /\.work-tools:not\(\.work-all-tools\)\s+\.work-tools-filters\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/s);
+  }
+});
