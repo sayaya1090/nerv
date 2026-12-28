@@ -56,6 +56,7 @@ type ProjectMilestoneSpec struct {
 // Project groups a repository, CI/GitOps/canary/doc connectors, default planner seat,
 // deployment defaults, and release milestone policy into a reusable release automation profile.
 type Project struct {
+	BackMergeSettings
 	VerificationInstructions string                 `json:"verification_instructions,omitempty"`
 	DeploymentMode           DeploymentMode         `json:"deployment_mode,omitempty"`
 	WorkspaceID              string                 `json:"workspace_id,omitempty"`
@@ -233,6 +234,11 @@ func NormalizeProject(p Project) Project {
 
 // ValidateProject enforces structural invariants for a release Project profile.
 func ValidateProject(p Project) error {
+	if p.BackMergeSettings != (BackMergeSettings{}) {
+		if err := p.BackMergeSettings.Validate(); err != nil {
+			return err
+		}
+	}
 	if !p.DeploymentMode.Valid() {
 		return errors.New("invalid deployment mode")
 	}

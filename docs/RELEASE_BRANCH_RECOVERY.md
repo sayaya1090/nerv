@@ -23,6 +23,48 @@ git diff --stat origin/release/v0.10.97...origin/nerv/case-349
 
 잘못 이관한 PR은 병합 전에 닫고 기록해 둔 포함 목록과 고정 정보를 복원한다. 병합 후에는 전용 브랜치에 되돌리기 PR을 제출하고 새 후보를 재검증한다. 배포가 이미 시작된 경우 기존 릴리즈 롤백 절차로 마지막 검증된 버전을 복구한다.
 
+## 프로젝트별 역병합 정책
+
+릴리즈의 대표 프로젝트(`project_id` 또는 첫 번째 배포 대상)에 다음 값을 저장한다. 새 프로젝트 계획은 명시적인 방식과 PR 사용 정책이 모두 필요하다. 여러 단계가 있는 릴리즈에서는 대표 프로젝트의 정책을 한 번만 적용한다. 기준 브랜치는 해당 프로젝트에 등록한다. 상위 단계에서 상속하는 경우 동일 저장소의 기준 브랜치가 하나로 확인돼야 한다.
+
+| 역병합 방식 | 프로젝트 PR 사용 | 배포 완료 시 동작 |
+| --- | --- | --- |
+| 사용 안 함 (`disabled`) | 허용 또는 금지 | 모든 단계가 끝나면 종료한다. 역병합 점검, PR, 케이스, Actions 요청이 없다. |
+| 케이스 기반 (`case`) | 허용 (`allowed`) | 보호된 기준 브랜치 대상으로 케이스와 PR을 연결한다. 커넥터에 PR 생성과 병합 권한이 필요하다. |
+| GitHub Actions (`actions`) | 허용 (`allowed`) | 전용 환경에서 PR 준비와 병합을 수행한다. 대기 중에는 커넥터가 CI와 리뷰를 조회한다. |
+
+`pr_usage = "forbidden"`은 두 PR 기반 방식 및 고정 PR과 충돌한다. PR을 사용하지 않는 프로젝트에는 `disabled`를 지정한다. 커넥터의 `auto_pr`는 케이스 PR 자동 생성, 케이스별 `auto_merge_on_verify`는 검증 후 병합, 계획의 `auto_merge_prs`는 등록 시 포함 PR 병합을 제어한다. 세 값으로 역병합을 추론하지 않는다. 수동 PR과 자동 역병합을 조합할 때는 승인된 릴리즈 브랜치를 미리 준비한다.
+
+### 설정 예시
+
+`example/widget`에 연결된 프로젝트의 TOML 항목에 아래 값을 넣고 계획의 릴리즈 브랜치를 `ship/v2`로 지정한다. 케이스 방식도 후보 이력을 보존하는 `merge`만 지원한다. 워크플로 두 개와 검사 이름은 Actions 방식에서 사용한다.
+
+```toml
+default_branch = "develop"
+pr_usage = "allowed"
+back_merge_mode = "actions"
+back_merge_method = "merge"
+back_merge_workflow = "sync.yml"
+back_merge_ci = "verify.yml"
+back_merge_check = "quality-check"
+```
+
+관리자는 보호된 기준 브랜치에 역병합 워크플로와 스크립트를 설치하고 CI 워크플로의 PR 검사 이름을 브랜치 보호 규칙에 등록한다. 실행 워크플로는 GitHub 기본 브랜치에도 등록돼 있어야 한다. 저장소 Actions 변수 `NERV_BACK_MERGE_POLICY`에는 다음 JSON을 등록한다. 환경 배포 허용 브랜치 역시 `develop`으로 제한한다. 환경 변수로 저장소 정책을 재정의하지 않는다.
+
+```json
+{"repo":"example/widget","base":"develop","branch_prefix":"ship/","workflow":"sync.yml","ci_workflow":"verify.yml","required_check":"quality-check","merge_method":"merge"}
+```
+
+계획 등록 전에 저장소·커넥터·브랜치·보호 규칙과 방식별 설정을 점검한다. Actions에는 워크플로 및 변수 조회, PR 읽기, 환경 Secret 이름 목록 조회, 실행 요청 권한이 필요하다. 환경 Secret 값은 조회하지 않는다. 목록에 항목이 없으면 등록하고, 확인 불가이면 접근 권한과 응답 누락 또는 페이지 제한을 확인한다. 필수 검사가 브랜치 API에 표시되지 않는 규칙 구성도 확인 불가로 차단한다. 읽기 검사만으로 실제 쓰기 권한이나 PAT 유효성을 증명할 수 없다. 실행 실패 시 기존 관문의 원인을 해결하고 같은 방식으로 재시도한다.
+
+계획 상세와 MCP 릴리즈 조회의 `back_merge_policy`에서 선택값과 판정 근거(`reason`)를 확인한다. 변경된 프로젝트 설정은 다음 계획부터 적용한다. 기존 원장의 케이스, PR, 실행 이력은 변환하지 않는다. 구형 요청에 `target`이 없으면 아래 NERV 정책과 일치할 때만 허용한다. 새 워크플로를 반영하기 전에 저장소 변수를 먼저 준비한다. 다른 저장소에서 사후 검증기를 사용할 때도 승인된 JSON을 `NERV_BACK_MERGE_POLICY` 환경 변수로 제공한다.
+
+### 기존 NERV 구성의 이전 예시
+
+```json
+{"repo":"sayaya1090/nerv","base":"main","branch_prefix":"release/","workflow":"back-merge.yml","ci_workflow":"ci.yml","required_check":"pr-gate","merge_method":"merge"}
+```
+
 ## 운영 후 역병합 관문
 
 `sayaya1090/nerv`의 전용 `release/*` → `main` 릴리즈는 마지막 단계 배포 영수증을 기록하고 `back_merging`으로 전환한다. `back_merge_milestone`은 검증 일정이 끝난 뒤의 독립 관문이다. 운영 배포는 유지되며 대상 PR의 병합과 main의 후보·병합 커밋 포함 여부를 확인한 다음에만 `released`가 된다. 이미 후보가 main에 포함된 경우에는 별도 PR 없이 포함 여부를 다시 확인한다. 현재 진행 중인 실행은 롤백 시 GitHub에서도 중단 여부를 확인한다.

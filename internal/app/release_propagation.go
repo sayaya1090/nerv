@@ -76,6 +76,9 @@ func sameReleaseRepository(a, b delivery.Release) bool {
 var propagationVersion = regexp.MustCompile(`^v?[0-9]+[.][0-9]+[.][0-9]+$`)
 
 func forwardScopeReason(src, dst delivery.Release) string {
+	if src.PRForbidden() || dst.PRForbidden() {
+		return "pr_forbidden"
+	}
 	if !src.Zone.Valid() || src.WorkspaceID != dst.WorkspaceID || src.Zone != dst.Zone || !sameReleaseRepository(src, dst) ||
 		(strings.TrimSpace(src.TargetRepoID) == "") != (strings.TrimSpace(dst.TargetRepoID) == "") ||
 		(strings.TrimSpace(src.TargetRepoID) == "" && (strings.TrimSpace(src.Deployment.Connector) == "" || src.Deployment.Connector != dst.Deployment.Connector)) {

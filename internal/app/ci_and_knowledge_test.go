@@ -156,7 +156,8 @@ func TestCIStatusStrictSHAMatchAndInProgressRerunPriority(t *testing.T) {
 		"gh-orders": ghConn,
 		"gl-pay":    glConn,
 	})
-	if _, err := svc.PlanRelease(ctx, delivery.Release{
+	svc.WithProjects(map[string]delivery.Project{"orders": {Zone: zone.Secure, BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}}})
+	if _, err := svc.PlanRelease(ctx, delivery.Release{ProjectID: "orders",
 		ReleaseID:   "REL-CI-1",
 		Version:     "v2.0.0",
 		Title:       "CI SHA 바인딩 검증",

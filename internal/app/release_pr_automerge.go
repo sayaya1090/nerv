@@ -38,6 +38,9 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	if !ok {
 		return MergeReleasePRsResult{}, fmt.Errorf("release %q not found", releaseID)
 	}
+	if rel.PRForbidden() {
+		return MergeReleasePRsResult{}, fmt.Errorf("프로젝트 정책에서 PR 병합을 금지했습니다")
+	}
 	if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
 		return MergeReleasePRsResult{}, err
 	}

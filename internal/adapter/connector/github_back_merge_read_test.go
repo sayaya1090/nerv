@@ -16,7 +16,7 @@ import (
 func TestBackMergeReadOnly(t *testing.T) {
 	head, base := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	const repo = "org/catalog"
-	m := delivery.BackMergeMilestone{Repo: repo, Connector: "gh", Branch: "release/v2", BaseBranch: "stable", Workflow: "sync.yml", CIWorkflow: "test.yml", Candidate: head, Intent: strings.Repeat("1", 32), PRNumber: 7}
+	m := delivery.BackMergeMilestone{Repo: repo, Connector: "gh", Branch: "release/v2", BaseBranch: "stable", Workflow: "sync.yml", CIWorkflow: "test.yml", RequiredCheck: "quality-check", Candidate: head, Intent: strings.Repeat("1", 32), PRNumber: 7}
 	for _, tc := range []struct{ kind, want string }{
 		{"ok", "ready"}, {"lost_create", "ready"}, {"newer", "ci_running"}, {"failed", "ci_failed"}, {"stale_job", "ci_unknown"}, {"revoked", "approval"}, {"blocked", "protected"}, {"drift", "changed"}, {"oldbase", "behind"}, {"unbound", "binding_error"}, {"error", "ci_unknown"}, {"no_review_field", "ci_unknown"}, {"merged", "merged"}, {"missing", "ci_missing"}, {"unavailable", "ci_unknown"},
 	} {
@@ -86,7 +86,7 @@ func TestBackMergeReadOnly(t *testing.T) {
 					if tc.kind == "stale_job" {
 						attempt--
 					}
-					write(map[string]any{"jobs": []any{map[string]any{"run_id": 42, "run_attempt": attempt, "head_sha": head, "name": "pr-gate", "status": "completed", "conclusion": "success"}}})
+					write(map[string]any{"jobs": []any{map[string]any{"run_id": 42, "run_attempt": attempt, "head_sha": head, "name": "quality-check", "status": "completed", "conclusion": "success"}}})
 				case "/graphql":
 					var request struct{ Query string }
 					if json.NewDecoder(r.Body).Decode(&request) != nil || !strings.HasPrefix(request.Query, "query(") {

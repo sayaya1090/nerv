@@ -31,8 +31,8 @@ func TestApprovalMCPTools_ReleaseDeployWaiveAndDeclassify(t *testing.T) {
 			"other": {ID: "other", Name: "Other"},
 		},
 		Projects: map[string]delivery.Project{
-			"nerv-prod":  {ProjectID: "nerv-prod", Name: "nerv-prod", WorkspaceID: "nerv", Zone: zone.Secure},
-			"other-prod": {ProjectID: "other-prod", Name: "other-prod", WorkspaceID: "other", Zone: zone.Secure},
+			"nerv-prod":  {BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "nerv-prod", Name: "nerv-prod", WorkspaceID: "nerv", Zone: zone.Secure},
+			"other-prod": {BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "other-prod", Name: "other-prod", WorkspaceID: "other", Zone: zone.Secure},
 		},
 	}); err != nil {
 		t.Fatalf("ApplyRuntimeConfig: %v", err)

@@ -188,7 +188,7 @@ func (g *GitHubConnector) InspectBackMerge(ctx context.Context, id string, m del
 	}
 	gates := 0
 	for _, j := range jobs.Jobs {
-		if j.Name != "pr-gate" {
+		if j.Name != m.CheckName() {
 			continue
 		}
 		gates++

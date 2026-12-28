@@ -58,7 +58,7 @@ func TestProjectsCRUDPersistenceZoneIsolationValidateAndReleaseBinding(t *testin
 
 	// 2. Manager creates a secure project with milestones and platforms.
 	projBody := `{
-		"project_id": "orders",
+		"project_id": "orders", "back_merge_mode":"disabled","pr_usage":"allowed",
 		"name": "Orders Service",
 		"zone": "secure",
 		"repo_id": "orders",
@@ -195,7 +195,7 @@ func TestRecoveryStageRoundTrip(t *testing.T) {
 				}
 				return w.Body.Bytes()
 			}
-			project := delivery.Project{ProjectID: tc.stage, Zone: zone.Secure, RepoID: "orders", Name: "Orders", Description: "Recovery stage", MilestoneSource: "project_config", Milestones: []delivery.ProjectMilestoneSpec{
+			project := delivery.Project{BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: tc.stage, Zone: zone.Secure, RepoID: "orders", Name: "Orders", Description: "Recovery stage", MilestoneSource: "project_config", Milestones: []delivery.ProjectMilestoneSpec{
 				{MilestoneID: delivery.IndependentDeploymentID, Mode: "agent_auto", Title: "old", TestKind: delivery.RecoveryOnly, Checklist: []string{"a", "b"}},
 				{MilestoneID: "prod-smoke-rollback", Mode: "manual", Title: "Smoke"},
 			}}
@@ -254,6 +254,9 @@ func TestRecoveryStageRoundTrip(t *testing.T) {
 			body := `{"release_id":"REL-DRILL","project_id":"` + tc.stage + `","title":"Drill","version":"v1.0.0","rollback_ref":"v0.9.0"}`
 			if err := json.Unmarshal(call("POST", "/api/releases", body, 201), &result); err != nil {
 				t.Fatal(err)
+			}
+			if p := result.Release.BackMergePolicy; p == nil || p.BackMergeMode != "disabled" || os.Getenv("NERV_TEST_RECOVERY_BROWSER") == "1" && !result.Release.PRForbidden() {
+				t.Fatal(p)
 			}
 			schedule := result.Release.TestSchedule
 			if len(schedule) != 2 || !schedule[0].RecoveryOnly || schedule[0].TestKind != delivery.RecoveryOnly || schedule[0].Title != tc.title || len(schedule[0].Checklist) != 2 || schedule[0].Checklist[1].Label != tc.access || schedule[0].Checklist[1].ID != "chk-2" {

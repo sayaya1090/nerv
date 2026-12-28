@@ -1,14 +1,17 @@
 'use strict';
 
 // Post-merge audit for Release QA. No checkout, dispatch or write requests.
-const repo = 'sayaya1090/nerv';
+const legacy = {repo:'sayaya1090/nerv',base:'main',branch_prefix:'release/',workflow:'back-merge.yml',ci_workflow:'ci.yml',required_check:'pr-gate'};
 const sha = /^[a-f0-9]{40}$/;
 function requireProof(ok, reason) {
   if (!ok) throw Error(reason);
 }
 
-async function verify(get, {release, candidate, branch, pr, created, merged, reviewer}) {
-  requireProof(sha.test(candidate) && /^release\/[\w.-]+$/.test(branch) &&
+async function verify(get, {release, candidate, branch, pr, created, merged, reviewer}, policy = legacy) {
+  const {repo,base:baseRef,branch_prefix,workflow,ci_workflow,required_check}=policy;
+  requireProof(/^[\w.-]+\/[\w.-]+$/.test(repo) && !repo.includes('..') && baseRef && branch_prefix &&
+    branch.startsWith(branch_prefix) && branch !== baseRef && required_check && workflow && ci_workflow, 'invalid audit policy');
+  requireProof(sha.test(candidate) && /^[\w./-]+$/.test(branch) && !branch.includes('..') &&
     /^[\w.-]+$/.test(release) && reviewer && [pr,created,merged].every(n =>
       Number.isSafeInteger(n) && n > 0) && created !== merged, 'invalid audit inputs');
   const pull = await get('/pulls/'+pr);
@@ -16,7 +19,7 @@ async function verify(get, {release, candidate, branch, pr, created, merged, rev
   const intent = pull.body?.slice(marker.length);
   requireProof(pull.number === pr && pull.body === marker+intent && /^[a-f0-9]{32}$/.test(intent) &&
     pull.head.repo.full_name === repo && pull.base.repo.full_name === repo &&
-    pull.head.ref === branch && pull.base.ref === 'main' && pull.merged === true &&
+    pull.head.ref === branch && pull.base.ref === baseRef && pull.merged === true &&
     pull.user.login && pull.merged_by.login === pull.user.login &&
     sha.test(pull.merge_commit_sha), 'release PR binding or merge missing');
 
@@ -24,7 +27,7 @@ async function verify(get, {release, candidate, branch, pr, created, merged, rev
     const path = '/actions/runs/'+id;
     const run = await get(path);
     requireProof(run.id === id && run.repository.full_name === repo &&
-      run.path === '.github/workflows/'+workflow+'.yml' && run.event === event &&
+      run.path === '.github/workflows/'+workflow && run.event === event &&
       run.status === 'completed' && run.conclusion === 'success' &&
       Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0, 'unconfirmed '+workflow+' run');
     const {jobs} = await get(path+'/jobs?filter=latest&per_page=100');
@@ -38,9 +41,9 @@ async function verify(get, {release, candidate, branch, pr, created, merged, rev
     return {run,job,hasAuth:jobs.some(j => j.name === 'authorize')};
   }
   async function dispatch(id, origin) {
-    const {run,job,hasAuth} = await runProof(id,'back-merge','workflow_dispatch');
+    const {run,job,hasAuth} = await runProof(id,workflow,'workflow_dispatch');
     const title = 'bm-'+intent+'-';
-    requireProof(run.head_branch === 'main' && run.display_title.startsWith(title) &&
+    requireProof(run.head_branch === baseRef && run.display_title.startsWith(title) &&
       /^[1-9]\d*$/.test(run.display_title.slice(title.length)), 'dispatch identity mismatch');
     const sync = job('sync');
     const fields = job('bm-result ').name.split(' ');
@@ -63,13 +66,13 @@ async function verify(get, {release, candidate, branch, pr, created, merged, rev
     Date.parse(pull.created_at) <= Date.parse(first.sync.completed_at) &&
     Date.parse(last.sync.started_at) <= at && at <= Date.parse(last.sync.completed_at),
     'creation or merge outside its dispatch');
-  const {run,job} = await runProof(ci,'ci','pull_request');
-  const gate = job('pr-gate');
+  const {run,job} = await runProof(ci,ci_workflow,'pull_request');
+  const gate = job(required_check);
   requireProof(gate.id > 0 && run.head_sha === head && run.head_repository.full_name === repo &&
     Date.parse(pull.created_at) <= Date.parse(run.created_at) &&
     Date.parse(run.created_at) <= Date.parse(gate.completed_at) &&
     run.pull_requests.some(p => p.number === pr && p.head.sha === head &&
-      p.base.ref === 'main' && p.base.sha === base) && Date.parse(gate.completed_at) <= at,
+      p.base.ref === baseRef && p.base.sha === base) && Date.parse(gate.completed_at) <= at,
     'PR CI does not cover the merged revisions');
   const reviews = await get('/pulls/'+pr+'/reviews?per_page=100');
   requireProof(reviews.length < 100, 'review history may be incomplete');
@@ -81,7 +84,7 @@ async function verify(get, {release, candidate, branch, pr, created, merged, rev
   const commit = await get('/git/commits/'+merge);
   requireProof(commit.sha === merge && commit.parents.length === 2 &&
     commit.parents[0].sha === base && commit.parents[1].sha === head, 'merge parents changed');
-  const tip = (await get('/git/ref/heads/main')).object.sha;
+  const tip = (await get('/git/ref/heads/'+encodeURIComponent(baseRef))).object.sha;
   for (const [from,to] of [[candidate,head],[merge,tip]]) {
     requireProof(sha.test(to), 'invalid revision');
     if (from === to) continue;
@@ -98,6 +101,8 @@ async function verify(get, {release, candidate, branch, pr, created, merged, rev
 module.exports = verify;
 if (require.main === module) {
   const [release,candidate,branch,pr,created,merged,reviewer] = process.argv.slice(2);
+  const policy=JSON.parse(process.env.NERV_BACK_MERGE_POLICY || 'null') || legacy;
+  const repo=policy.repo;
   const get = async path => {
     const token = process.env.GITHUB_TOKEN;
     requireProof(token, 'read-only GITHUB_TOKEN required');
@@ -108,7 +113,7 @@ if (require.main === module) {
     requireProof(response.ok, 'GitHub HTTP '+response.status);
     return response.json();
   };
-  verify(get,{release,candidate,branch,pr:Number(pr),created:Number(created),merged:Number(merged),reviewer})
+  verify(get,{release,candidate,branch,pr:Number(pr),created:Number(created),merged:Number(merged),reviewer},policy)
     .then(result => console.log(JSON.stringify(result)))
     .catch(err => { console.error('UNVERIFIED',err.message); process.exitCode=1; });
 }

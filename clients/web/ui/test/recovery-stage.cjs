@@ -41,6 +41,10 @@ async function run() {
     await open();
     await policy.waitFor({state:'visible'});
     assert.equal(await policy.evaluate(el => el.value), 'pages');
+    const mode = page.locator('#proj-back_merge_mode');
+    assert.equal(await mode.evaluate(el => el.value), 'disabled');
+    await page.locator('#proj-pr_usage').click();
+    await page.locator('#proj-pr_usage md-select-option[value="forbidden"]').click();
     milestones[0].test_kind = 'recovery_only';
     for (const explicit of [true, false]) {
       if (!explicit) delete milestones[0].test_kind;
@@ -54,6 +58,8 @@ async function run() {
       const res = await response;
       assert.equal(res.status(), 200, await res.text());
       for (const p of [res.request().postDataJSON(), await res.json(), (await read())[0]]) {
+        assert.equal(p.back_merge_mode, 'disabled');
+        assert.equal(p.pr_usage, 'forbidden');
         assert.equal(p.milestones[0].test_kind, 'recovery_only');
         assert.equal(p.milestones[0].title, milestones[0].title);
         assert.deepEqual(p.milestones[0].checklist, milestones[0].checklist);

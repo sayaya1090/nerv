@@ -60,6 +60,9 @@ func detectUnmergedBackMergeWarnings(
 	}
 	latestByScope := make(map[scopeKey]delivery.Release)
 	for _, rel := range rels {
+		if rel.BackMergeDisabled() {
+			continue
+		}
 		if rel.BackMerge != nil || rel.State != delivery.ReleaseReleased {
 			continue
 		}

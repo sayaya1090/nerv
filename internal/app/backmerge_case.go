@@ -16,7 +16,7 @@ import (
 )
 
 func backMergeCaseID(r delivery.Release) string {
-	if r.Zone != zone.Secure || r.EffectiveReleaseBranch() == "" || r.EffectiveReleaseBranch() == r.EffectiveBaseBranch() {
+	if r.BackMergeDisabled() || r.Zone != zone.Secure || r.EffectiveReleaseBranch() == "" || r.EffectiveReleaseBranch() == r.EffectiveBaseBranch() {
 		return ""
 	}
 	key := strings.Join([]string{r.WorkspaceID, r.TargetRepoID, r.ReleaseID, r.EffectiveBaseBranch()}, "\x00")
@@ -62,7 +62,10 @@ func (s *Service) BackMergeReleasedBranchToMain(ctx context.Context, r delivery.
 }
 
 func (s *Service) runBackMerge(ctx context.Context, r delivery.Release, resume bool) (out ReleaseBackMergeResult) {
-	if r.BackMerge != nil {
+	if r.BackMergeDisabled() {
+		return ReleaseBackMergeResult{ReleaseID: r.ReleaseID, SkippedReason: "disabled"}
+	}
+	if r.BackMerge != nil || r.BackMergePolicy != nil && r.BackMergePolicy.BackMergeMode == "actions" {
 		return ReleaseBackMergeResult{ReleaseID: r.ReleaseID, SkippedReason: "actions_owned"}
 	}
 	id := backMergeCaseID(r)

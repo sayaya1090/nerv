@@ -116,6 +116,11 @@ func (s *Service) deliverCasePR(
 		if err != nil {
 			return port.CreatedPR{}, err
 		}
+		if rel, e := s.caseRelease(ctx, current); e != nil {
+			return port.CreatedPR{}, e
+		} else if rel.PRForbidden() {
+			return port.CreatedPR{}, fmt.Errorf("프로젝트 정책에서 PR 생성을 금지했습니다")
+		}
 		if baseBranch, err = s.caseBranch(ctx, current, seat.RepoID, baseBranch); err != nil {
 			return port.CreatedPR{}, err
 		}
