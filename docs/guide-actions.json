@@ -130,7 +130,7 @@
     "selector": "#seat-tab-config",
     "key": "seats.hub.tabConfigShort",
     "ko": "설정",
-    "en": "Config"
+    "en": "Settings"
   },
   "companion.cost": {
     "path": "/companions/{id}?tab=cost",

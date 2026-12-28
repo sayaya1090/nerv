@@ -746,13 +746,15 @@ final class SeatEditorForm {
 
         HTMLElement act = add(box, "div", "");
         act.className = "form-actions seat-edit-actions";
-        HTMLElement cancelBtn = actionWithIcon(act, Labels.t("seats.editCancel", "편집 닫기"), () -> {
+        HTMLElement cancelBtn = add(act, "md-text-button", Labels.t("seats.editCancel", "편집 닫기"));
+        Icons.slot(cancelBtn, "icon", Icons.ARROW_LEFT);
+        cancelBtn.addEventListener("click", evt -> {
             box.open = false;
             cardEl.classList.remove("is-editing");
             if (inDetail) {
                 Host.syncURL(seatBaseUrl, false);
             }
-        }, false, Icons.ARROW_LEFT, false);
+        });
         cancelBtn.classList.add("seat-switch-cancel-btn");
 
         HTMLElement swBtn = actionWithIcon(act, Labels.t("seats.s029", "편집 내용 저장"), () -> {

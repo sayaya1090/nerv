@@ -467,6 +467,7 @@ async function run() {
     await manager.locator('.work-list').getByText('일일 주문 조회 p99 지연 회귀 점검', {exact: false}).first().waitFor();
 
     // Cost & Approval Quality screen (accessed via Companion sub-tabs):
+    await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
     await manager.locator('#companion-subtabs [data-companion-tab="cost"]').click();
     await manager.locator('.cost-kpi-panel').waitFor();
     await manager.getByText('심사 품질 양호', {exact: true}).first().waitFor();
