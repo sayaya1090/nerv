@@ -263,7 +263,7 @@ public class Seats implements EntryPoint {
         bar.setAttribute("aria-label", Labels.t("seats.searchPlaceholder", "컴패니언, 역할, 모델 검색..."));
 
         HTMLElement chips = add(bar, "md-chip-set", "");
-        chips.className = "agents-status-chips";
+        chips.className = "agents-filter-chips agents-status-chips seats-filter-chips";
         String[][] defs = new String[][]{
                 {"all", Labels.t("seats.filterAll", "전체")},
                 {"running", Labels.t("seats.filterRunning", "실행 중")},
@@ -292,7 +292,7 @@ public class Seats implements EntryPoint {
 
         HTMLElement searchField = add(bar, "md-outlined-text-field", "");
         searchField.id = "seats-search-input";
-        searchField.className = "agents-search-field";
+        searchField.className = "agents-filter-search seats-search-field";
         String ph = Labels.t("seats.searchPlaceholder", "컴패니언, 역할, 모델 검색...");
         searchField.setAttribute("placeholder", ph);
         searchField.setAttribute("aria-label", ph);
