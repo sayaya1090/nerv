@@ -935,6 +935,9 @@ func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisio
 	//      while open seats execute inside an empty non-repository scratch directory under nerv-runtime-<uid>.
 	if seatExists && st.Zone == c.Zone && len(s.delegates) > 0 {
 		if del, hasDel := s.delegates[st.Delegate]; hasDel {
+			if err := s.adoptLegacySessionHome(st, sessID); err != nil {
+				return DecisionInquiry{}, err
+			}
 			inqCellDir, repoLabel, cleanupCell, cellErr := s.preparePersistentSeatSessionWorkspace(ctx, st, sessID, inqID)
 			if cellErr == nil {
 				defer cleanupCell()

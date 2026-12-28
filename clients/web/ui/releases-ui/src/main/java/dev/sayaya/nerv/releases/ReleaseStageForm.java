@@ -301,7 +301,7 @@ final class ReleaseStageForm {
         String initPlanner = isUpdate ? str(editing, "default_planner_seat").trim() : "";
         HTMLElement plannerInput = seatIds.isEmpty()
                 ? textField(pipeGrid, "proj-planner", Labels.t("releases.proj.plannerSeat", "기본 계획 에이전트 (선택)"), "builder", initPlanner)
-                : selectField(pipeGrid, "proj-planner", Labels.t("releases.proj.plannerSeat", "기본 계획 에이전트 (선택)"), initPlanner, seatIds, true);
+                : selectField(pipeGrid, "proj-planner", Labels.t("releases.proj.plannerSeat", "기본 계획 에이전트 (선택)"), initPlanner, seatIds, true, obj(payload, "seat_names"));
 
         final HTMLElement modeInput;
         final HTMLElement gitOpsInput;
@@ -423,7 +423,7 @@ final class ReleaseStageForm {
                 verifiers.add(str(candidate, "seat_id"));
             }
             StageMilestoneEditor.renderMilestoneCards(inlineRows, owner.draftMilestones, detectedWorkflows,
-                    verifiers, () -> rebuildRows[0].run(), refreshSummary);
+                    verifiers, obj(payload, "seat_names"), () -> rebuildRows[0].run(), refreshSummary);
         };
         if (workspaceInput != null) workspaceInput.addEventListener("change", e -> rebuildRows[0].run());
 
@@ -694,6 +694,10 @@ final class ReleaseStageForm {
     }
 
     static HTMLElement selectField(HTMLElement parent, String id, String label, String currentValue, List<String> options, boolean allowEmpty) {
+        return selectField(parent, id, label, currentValue, options, allowEmpty, null);
+    }
+
+    static HTMLElement selectField(HTMLElement parent, String id, String label, String currentValue, List<String> options, boolean allowEmpty, JSONObject seatNames) {
         HTMLElement sel = add(parent, "md-outlined-select", "");
         if (id != null && !id.isEmpty()) sel.id = id;
         sel.setAttribute("label", label);
@@ -712,7 +716,8 @@ final class ReleaseStageForm {
             HTMLElement opt = add(sel, "md-select-option", "");
             opt.setAttribute("value", optVal);
             if (optVal.equals(currentValue)) opt.setAttribute("selected", "");
-            add(opt, "div", optionDisplayLabel(optVal)).setAttribute("slot", "headline");
+            String name = str(seatNames, optVal).trim();
+            add(opt, "div", name.isEmpty() ? optionDisplayLabel(optVal) : name).setAttribute("slot", "headline");
         }
         if (currentValue != null) setFieldValue(sel, currentValue);
         return sel;

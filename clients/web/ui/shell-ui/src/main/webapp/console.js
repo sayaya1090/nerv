@@ -906,6 +906,9 @@
         const base = d.id ? `id:${d.id}` : `cls:${d.className || ""}`;
         const nth = detailCounts.get(base) || 0;
         detailCounts.set(base, nth + 1);
+        // The companion editor is controlled by /edit. Restoring its
+        // previous open state after a save would push /edit back into history.
+        if (d.hasAttribute?.("data-seat-editor")) continue;
         if (snap.details.get(`${base}#${nth}`)) d.open = true;
       }
     }
@@ -5555,7 +5558,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const cleanStartDir = String(startDir || "").trim();
     const cleanFolder = String(folder || "").trim();
     return postManagerAction("/api/seats", {
-      seat_id: String(seatId || "").trim(),
+      display_name: String(seatId || "").trim(),
       archetype_id: String(archetypeId || "").trim(),
       zone: String(seatZone || "").trim(),
       delegate: String(delegate || "").trim(),
@@ -5570,17 +5573,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       ...(consultWritable.length > 0 ? {consult_writable_paths: consultWritable} : {})
     }, {
       workspaceAdmin: Boolean(workspaceID),
-      doneNotice: res => t("shell.done.seat_provisioned", "컴패니언을 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
+      doneNotice: res => t("shell.done.seat_provisioned", "컴패니언을 등록했습니다 ({id}).", {id: res?.display_name || seatId})
     });
   }
-  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder, newSeatId, newArchetypeId, newRepoId, newNamespacesCsv, newConsultWritablePathsCsv, newRequiredCapabilitiesCsv) {
-    const cleanNewId = String(newSeatId || "").trim();
+  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder, newDisplayName, newArchetypeId, newRepoId, newNamespacesCsv, newConsultWritablePathsCsv, newRequiredCapabilitiesCsv) {
+    const displayName = String(newDisplayName || "").trim();
     const cleanArch = String(newArchetypeId || "").trim();
     const body = {
       zone: String(seatZone || "").trim(),
       new_delegate: String(newDelegate || "").trim(),
       new_endpoint: String(newEndpoint || "").trim(),
-      ...(cleanNewId && cleanNewId !== String(seatId || "").trim() ? {new_seat_id: cleanNewId} : {}),
+      ...(displayName ? {display_name: displayName} : {}),
       ...(cleanArch ? {new_archetype_id: cleanArch} : {}),
       ...(newRepoId !== null && newRepoId !== undefined ? {new_repo_id: String(newRepoId).trim()} : {}),
       ...(folder !== null && folder !== undefined ? {new_folder: String(folder).trim()} : {}),
@@ -5602,23 +5605,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", body, {
       workspaceAdmin: Boolean(workspaceID),
-      onResult: res => {
-        const curPath = appPath();
-        const nextId = (res && res.seat_id) ? res.seat_id : seatId;
-        const fromId = (res && res.renamed_from) ? res.renamed_from : seatId;
-        const oldDetail = "/companions/" + encodeURIComponent(fromId);
-        const oldEdit = oldDetail + "/edit";
-        const legacyDetail = "/seats/" + encodeURIComponent(fromId);
-        const legacyEdit = legacyDetail + "/edit";
-        if (curPath === oldEdit || curPath === legacyEdit || (res && res.renamed_from && (curPath === oldDetail || curPath === legacyDetail))) {
-          syncURL("/companions/" + encodeURIComponent(nextId), true);
+      onResult: () => {
+        const detail = "/companions/" + encodeURIComponent(seatId);
+        if (appPath() === detail + "/edit" || appPath() === "/seats/" + encodeURIComponent(seatId) + "/edit") {
+          syncURL(detail, true);
         }
       },
       doneNotice: res => {
-        if (res && res.renamed_from && res.seat_id) {
-          return t("shell.done.seat_renamed", "컴패니언 이름을 변경하고 구성을 저장했습니다 ({old} → {id}).", {old: res.renamed_from, id: res.seat_id});
-        }
-        return t("shell.done.seat_switched", "컴패니언 구성을 변경했습니다 ({id}).", {id: (res && res.seat_id) || seatId});
+        return t("shell.done.seat_switched", "컴패니언 구성을 변경했습니다 ({id}).", {id: res?.display_name || seatId});
       }
     });
   }
@@ -6488,7 +6482,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const rows = key === "inbox" && !body.items && body.remote_requests ? [] : body[key === "inbox" ? "items" : key];
         if (rows !== null && !Array.isArray(rows)) throw new Error("Invalid projection");
         snapshot[key] = rows || [];
-        if (key === "routines") snapshot.runs = body.runs || [];
+        if (key === "routines") {
+          snapshot.runs = body.runs || [];
+          snapshot.seats = body.seats || [];
+        }
+        if (key === "cases" && body.seats) snapshot.caseSeats = body.seats;
         if (key === "releases") {
           snapshot.warnings = body.unmerged_backmerge_warnings || [];
           snapshot.external_refreshing = body.external_refreshing;
@@ -6876,6 +6874,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!["case","routine"].includes(filters.type)) filters.type = "";
     const model = dashboardModel(data, zone, workspaceID, filters);
     const label = dashText;
+    const names = new Map();
+    for (const seat of [...Object.values(data.caseSeats || {}), ...Object.values(data.seats || {})]) {
+      if (seat?.display_name?.trim()) names.set(seat.seat_id, seat.display_name.trim());
+    }
+    const seatName = id => names.get(id) || id;
     const route = (changes, showList = list) => {
       const p = new URLSearchParams();
       if (showList) p.set("flow","1");
@@ -6920,7 +6923,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const input = add(bar,"select");
         input.setAttribute("aria-label",label(key));
         input.add(new Option(label(key),""));
-        for (const v of options) input.add(new Option(key === "seat_id" ? v : label(v),v));
+        for (const v of options) input.add(new Option(key === "seat_id" ? seatName(v) : label(v),v));
         input.value = filters[key] || "";
         input.onchange = () => go(route({[key]:input.value}));
       }
@@ -6940,7 +6943,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (!rows.length && !incomplete && filters.status) add(flow,"p","",label("empty"));
         for (const row of rows) {
           const line = add(flow,"article","dash-row");
-          add(line,"small","",[label(row.type),label(status),row.owner,dashStamp(row.at)].filter(Boolean).join(" · "));
+          add(line,"small","",[label(row.type),label(status),seatName(row.owner),dashStamp(row.at)].filter(Boolean).join(" · "));
           link(line,row.id + " · " + row.title,row.path);
           if (row.run) {
             link(line,label("history") + " →",dashRun(row.type, row.path, row.run));
@@ -7126,7 +7129,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         for (const rail of model.rails.active) {
           const rowEl = add(railList,"div","dash-rail-row");
           const headEl = add(rowEl,"div","dash-rail-head");
-          link(headEl,rail.seat,"/companions/" + encodeURIComponent(rail.seat) + "?tab=work","dash-rail-seat");
+          link(headEl,seatName(rail.seat),"/companions/" + encodeURIComponent(rail.seat) + "?tab=work","dash-rail-seat");
           const totalLoad = rail.caseCount + rail.routineCount;
           if (totalLoad > 0) {
             const wBar = add(headEl,"div","workload-bar dash-rail-workload");
@@ -7143,7 +7146,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           const track = add(rowEl,"div","dash-rail-track");
           track.setAttribute("role","list");
-          track.setAttribute("aria-label",rail.seat + " · " + label("rails"));
+          track.setAttribute("aria-label",seatName(rail.seat) + " · " + label("rails"));
           const nowLine = add(track,"span","dash-rail-now");
           nowLine.style.left = model.rails.nowPct.toFixed(1) + "%";
           nowLine.title = label("railsNow");
@@ -7176,7 +7179,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           add(idleDetails,"summary","",label("railsIdle").replace("{count}", String(model.rails.idle.length)));
           const idleWrap = add(idleDetails,"div","dash-rails-idle-list");
           for (const seat of model.rails.idle) {
-            link(idleWrap,seat,"/companions/" + encodeURIComponent(seat) + "?tab=work","dash-idle-seat-link");
+            link(idleWrap,seatName(seat),"/companions/" + encodeURIComponent(seat) + "?tab=work","dash-idle-seat-link");
           }
         }
       }
@@ -7246,7 +7249,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const head = add(card,"div","dash-head");
           add(head,"strong",row.status === "delayed" ? "dash-alert" : "",label(row.status));
           add(head,"span","dash-target",row.id);
-          add(head,"small","dash-action-meta",[label(row.type), row.owner || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
+          add(head,"small","dash-action-meta",[label(row.type), seatName(row.owner) || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
           link(card,row.title || row.id,row.path);
           if (row.run) {
             link(card,label("history") + " →",dashRun(row.type, row.path, row.run),"dash-action-link");
@@ -7963,6 +7966,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       const cases = (owner ? data.cases : body)?.cases || [];
       const history = data.history || {};
+      const names = new Map(Object.entries(history.seat_names || {}));
+      for (const seat of Object.values(body.seats || {})) {
+        if (seat?.display_name?.trim()) names.set(seat.seat_id, seat.display_name.trim());
+      }
+      const seatName = id => names.get(id)?.trim() || id;
       if (data.history) updateRoutinesPaletteCache(history);
       const {rows, runs} = workRows(cases, history);
       if (data.selected) runs.set(workRunKey(data.selected), data.selected);
@@ -7983,7 +7991,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const type = r.type === "run" ? (r.data.routine_id ? "routine" : "case") : r.type;
         return matches("status", r.status) && matches("seat_id", r.seat) && matches("type", type) &&
           matches("case_id", r.data.case_id) && matches("routine_id", r.data.routine_id || r.id) &&
-          (!tab ? [r.title, r.id] : [r.id, r.title, r.seat, r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)]).join(" ").toLowerCase().includes(q);
+          (!tab ? [r.title, r.id, r.seat, seatName(r.seat)] : [r.id, r.title, r.seat, seatName(r.seat), r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)]).join(" ").toLowerCase().includes(q);
       });
       const manage = zone === "secure" && (manager || workspaceRole === "admin");
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
@@ -7998,10 +8006,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         div.className = "work-view-host";
         root.append(div);
       });
-      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]);
       if (host && host.__workVisualSig !== visualSig) {
         const staging = document.createElement("div");
-        renderWork(staging, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+        renderWork(staging, {...route, seatName}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
         reconcileWorkDom(host, staging.firstElementChild);
         host.__workVisualSig = visualSig;
       }
@@ -8020,7 +8028,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   const WORK_FILTER_KEYS = ["q", "type", "seat_id", "status", "range", "case_id", "routine_id"];
-  function workActiveFilters(params, {owner = "", tab = ""} = {}) {
+  function workActiveFilters(params, {owner = "", tab = "", seatName = id => id} = {}) {
     const text = key => t("work." + key, key);
     const active = [];
     const q = (params.get("q") || "").trim();
@@ -8028,7 +8036,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const type = params.get("type");
     if (type && type !== "all") active.push({key: "type", label: text("type"), value: type, display: text(type + "s")});
     const seatId = params.get("seat_id");
-    if (!owner && seatId && seatId !== "all") active.push({key: "seat_id", label: text("owner"), value: seatId, display: seatId});
+    if (!owner && seatId && seatId !== "all") active.push({key: "seat_id", label: text("owner"), value: seatId, display: seatName(seatId)});
     const status = params.get("status");
     if (status && status !== "all") active.push({key: "status", label: text("status"), value: status, display: workStatusLabel(status)});
     const range = params.get("range");
@@ -8047,7 +8055,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return curPath + (qs ? "?" + qs : "");
   }
 
-  function renderWork(root, {owner, tab, id}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
+  function renderWork(root, {owner, tab, id, seatName = sid => sid}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
     const text = key => t("work." + key, key);
     const enc = encodeURIComponent;
     function add(parent, tag, label, cls) {
@@ -8153,7 +8161,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const c = scoped.find(row => row.id === id)?.data;
       renderDetailBreadcrumb(id, wrap, right => {
         if (!c) return;
-        if (c.assigned_seat) link(right, c.assigned_seat, "/companions/" + enc(c.assigned_seat) + "?tab=work");
+        if (c.assigned_seat) link(right, seatName(c.assigned_seat), "/companions/" + enc(c.assigned_seat) + "?tab=work");
         if (c.source_routine_id) link(right, c.source_routine_id, "/work/routines/" + enc(c.source_routine_id));
         if (c.parent_case) link(right, c.parent_case, "/work/cases/" + enc(c.parent_case));
         for (const child of related) link(right, child.case_id, "/work/cases/" + enc(child.case_id));
@@ -8165,7 +8173,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       renderDetailBreadcrumb(id, wrap, right => {
         if (tab === "routines") {
           link(right, text("routineRuns"), "/work/runs?routine_id=" + enc(id), "work-case-runs-link");
-          if (detailRow?.seat_id) link(right, detailRow.seat_id, "/companions/" + enc(detailRow.seat_id) + "?tab=work");
+          if (detailRow?.seat_id) link(right, seatName(detailRow.seat_id), "/companions/" + enc(detailRow.seat_id) + "?tab=work");
         } else if (tab === "runs") {
           if (detailRow?.case_id) link(right, detailRow.case_id, "/work/cases/" + enc(detailRow.case_id));
           if (detailRow?.routine_id) link(right, detailRow.routine_id, "/work/routines/" + enc(detailRow.routine_id));
@@ -8175,7 +8183,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     const canCreateCase = !tab && !owner && ((manager && zone === "secure") || Boolean(canCreate));
     const canCreateRoutine = Boolean(manage && (!tab || tab === "routines"));
-    const activeFilters = id ? [] : workActiveFilters(params, {owner, tab});
+    const activeFilters = id ? [] : workActiveFilters(params, {owner, tab, seatName});
     const resetUrl = !id ? workResetPath(appPath(), params) : "";
     if (history.partial) {
       const notice = add(wrap, "div", "", "work-partial");
@@ -8206,7 +8214,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const current = params.get(key);
         for (const value of new Set([...values, current])) {
           if (!value || value === "all") continue;
-          const caption = key === "type" ? text(value + "s") : key === "status" ? workStatusLabel(value) : value;
+          const caption = key === "type" ? text(value + "s") : key === "status" ? workStatusLabel(value) : key === "seat_id" ? seatName(value) : value;
           field.add(new Option(caption, value));
         }
         field.value = current === "all" ? "" : current || "";
@@ -8313,7 +8321,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             const targetPath = "/work/cases/" + enc(pt.id);
             const pinA = link(pinLinks, pt.id, targetPath, "work-hill-pin-link");
             if (pt.alert) pinA.dataset.alert = "true";
-            pinA.setAttribute("aria-label", pt.id + " · " + workStatusLabel(pt.state) + (pt.seat ? " · " + pt.seat : ""));
+            pinA.setAttribute("aria-label", pt.id + " · " + workStatusLabel(pt.state) + (pt.seat ? " · " + seatName(pt.seat) : ""));
             pinA.title = pt.title;
             pinA.onclick = e => {
               if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -8443,9 +8451,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
                 chip.dataset.active = "true";
                 chip.setAttribute("aria-current", "true");
               }
-              chip.setAttribute("aria-label", w.seat + " · " + text("cases") + " " + w.cases + " · " + text("routines") + " " + w.routines);
+              chip.setAttribute("aria-label", seatName(w.seat) + " · " + text("cases") + " " + w.cases + " · " + text("routines") + " " + w.routines);
               const chipTop = add(chip, "span", "", "work-owner-chip-head");
-              add(chipTop, "span", w.seat, "work-owner-chip-name");
+              add(chipTop, "span", seatName(w.seat), "work-owner-chip-name");
               add(chipTop, "span", String(w.total), "work-owner-chip-total");
               const wBar = add(chip, "span", "", "workload-bar work-owner-bar");
               wBar.setAttribute("aria-hidden", "true");
@@ -8565,7 +8573,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
         const ownerCell = add(card, "div", "", "work-cell-owner work-meta");
         if (seat) {
-          link(ownerCell, seat, "/companions/" + enc(seat) + "?tab=work", "work-owner-link");
+          link(ownerCell, seatName(seat), "/companions/" + enc(seat) + "?tab=work", "work-owner-link");
         } else {
           add(ownerCell, "span", text("unassigned"), "work-muted");
         }
@@ -8593,7 +8601,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const badge = add(info, "span", workStatusLabel(status), "work-status-badge");
       badge.dataset.tone = workStatusTone(status);
       if (type === "case" && archived) add(info, "span", text("archived"), "work-archived-badge");
-      if (seat) link(info, seat, "/companions/" + enc(seat) + "?tab=work");
+      if (seat) link(info, seatName(seat), "/companions/" + enc(seat) + "?tab=work");
       if (id) {
         const heading = add(card, "h2", title || key);
         heading.setAttribute("tabindex", "-1");
@@ -13640,7 +13648,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const titleEl = $("dock-drawer-seat");
     if (!titleEl) return;
     const selected = dockSeats.find(s => s.seat_id === dockSeatId);
-    titleEl.textContent = selected ? formatNamedId(selected.name, selected.seat_id) : t("shell.dock.title", "에이전트 대화");
+    titleEl.textContent = selected ? selected.display_name || formatNamedId(selected.name, selected.seat_id) : t("shell.dock.title", "에이전트 대화");
   }
 
   const dockRecoveryReq$ = rx ? new rx.Subject() : null;
@@ -13792,8 +13800,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (seatSel && dockSeatId) {
       if (!hasSeatOptions && typeof seatSel.append === "function") {
         for (const s of dockSeats) {
-          const displayName = s.display_name || s.name || "";
-          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          const label = s.display_name || formatNamedId(s.name, s.seat_id);
           seatSel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
         }
       }
@@ -13832,7 +13839,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         .filter(s => s && s.seat_id)
         .sort((a, b) => String(a.seat_id).localeCompare(String(b.seat_id)));
       let seatsChanged = nextSeats.length !== dockSeats.length ||
-        nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id);
+        nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id || s.display_name !== dockSeats[i]?.display_name);
       dockSeats = nextSeats;
       let autoOpenDock = false;
       if (pendingDockSeatTarget && dockSeats.some(s => s.seat_id === pendingDockSeatTarget)) {
@@ -13854,8 +13861,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (sel && (!incremental || seatsChanged || !hasRenderedOptions)) {
         sel.replaceChildren();
         for (const s of dockSeats) {
-          const displayName = s.display_name || s.name || "";
-          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          const label = s.display_name || formatNamedId(s.name, s.seat_id);
           sel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
         }
       }

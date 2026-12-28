@@ -94,7 +94,7 @@ final class AgentsSchedulerPanel {
             JSONArray seatIdsSig = new JSONArray();
             for (JSONValue sv : values(payload, "seats")) {
                 if (sv.isObject() != null) {
-                    seatIdsSig.set(seatIdsSig.size(), fields(sv.isObject(), "seat_id", "zone"));
+                    seatIdsSig.set(seatIdsSig.size(), fields(sv.isObject(), "seat_id", "display_name", "zone"));
                 }
             }
             final JSONObject finalEditingObj = editingObj;
@@ -115,15 +115,16 @@ final class AgentsSchedulerPanel {
                 JSONObject rt = rv.isObject();
                 if (rt == null) continue;
                 String id = str(rt, "id");
+                String name = seatDisplayName(payload, str(rt, "seat_id"));
                 panelAt(rtGrid, "scheduler/routine/" + id,
-                        () -> renderRoutineCard(root(), rt, canManage),
-                        rt, canManage);
+                        () -> renderRoutineCard(root(), rt, canManage, name),
+                        rt, canManage, name);
             }
         }
         return section;
     }
 
-    private void renderRoutineCard(HTMLElement parent, JSONObject rt, boolean canManage) {
+    private void renderRoutineCard(HTMLElement parent, JSONObject rt, boolean canManage, String name) {
         String id = str(rt, "id");
         String title = str(rt, "title");
         String seatId = str(rt, "seat_id");
@@ -134,7 +135,7 @@ final class AgentsSchedulerPanel {
         String tone = rtStatus == RoutineStatus.OK ? "done"
                 : (rtStatus.isWarn() ? "warn"
                 : (rtStatus == RoutineStatus.RUNNING ? "active" : "neutral"));
-        HTMLElement card = subCardIn(parent, seatId + (rtZone.isEmpty() ? "" : " · " + rtZone),
+        HTMLElement card = subCardIn(parent, name + (rtZone.isEmpty() ? "" : " · " + rtZone),
                 title.isEmpty() ? id : title, status.isEmpty() ? (rtEnabled ? RoutineStatus.IDLE.wire() : RoutineStatus.DISABLED.wire()) : status, tone);
         card.setAttribute("data-routine-id", id);
         field(card, Labels.t("agents.s018", "실행 주기"), str(rt, "schedule"));
@@ -196,7 +197,7 @@ final class AgentsSchedulerPanel {
             opt.setAttribute("value", sid);
             if (selectedSeat.isEmpty()) selectedSeat = sid;
             if (sid.equals(selectedSeat)) opt.setAttribute("selected", "");
-            HTMLElement lbl = add(opt, "div", sid + (sz.isEmpty() ? "" : " (" + sz + ")"));
+            HTMLElement lbl = add(opt, "div", seatDisplayName(sObj) + (sz.isEmpty() ? "" : " (" + sz + ")"));
             lbl.setAttribute("slot", "headline");
         }
         if (!selectedSeat.isEmpty()) setFieldValue(seatSelect, selectedSeat);

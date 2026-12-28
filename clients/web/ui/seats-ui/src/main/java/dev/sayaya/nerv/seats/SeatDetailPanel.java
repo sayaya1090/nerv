@@ -89,7 +89,7 @@ final class SeatDetailPanel {
         Icons.slot(seatSelect, "leading-icon", Icons.USERS);
         for (JSONObject r : seatRows) {
             String sid = str(r, "seat_id");
-            String label = sid + " (" + str(r, "archetype_id") + " / " + str(r, "delegate") + " / " + str(r, "zone") + ")";
+            String label = Seats.seatName(r) + " (" + str(r, "archetype_id") + " / " + str(r, "delegate") + " / " + str(r, "zone") + ")";
             appendSeatOption(seatSelect, sid, label, sid.equals(host.activeAskSeat));
         }
         if (lockedToSeat) {

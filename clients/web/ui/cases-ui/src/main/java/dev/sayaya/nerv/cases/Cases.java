@@ -272,7 +272,7 @@ public class Cases implements EntryPoint {
                 JSONObject cardInputs = fields(row, "case_id", "goal", "state", "assigned_seat", "assigned_session", "steps", "external_links",
                         "aborted", "can_archive", "archived", "queued", "queue_position", "gates_passed", "gates_total", "appetite", "forecast");
                 HTMLElement card = panelAt(targetLane, "card/" + id, () -> renderOverviewCard(payload, row),
-                        cardInputs, resolvedCardSess, !activeRuns.isEmpty(), values(row, "steering_notes").size());
+                        cardInputs, seatDisplayName(payload, str(row, "assigned_seat")), resolvedCardSess, !activeRuns.isEmpty(), values(row, "steering_notes").size());
                 HTMLElement preview = (HTMLElement) card.querySelector(".case-output-slot");
                 panelAt(preview, "preview/" + id, panelRoot -> detailPanel.renderCaseCardOutputSnippet(panelRoot, activeRuns, recentOutputs), activeRuns, recentOutputs);
             }
@@ -363,7 +363,7 @@ public class Cases implements EntryPoint {
                             .append(' ').append(str(pr, "branch"))
                             .append(' ').append(str(pr, "url"));
                 }
-                String blob = (id + " " + goal + " " + details + " " + seat + " " + state + " " + stateLabel(state)
+                String blob = (id + " " + goal + " " + details + " " + seat + " " + seatDisplayName(payloadForSessionTitles, seat) + " " + state + " " + stateLabel(state)
                         + (aborted ? (" aborted " + Labels.t("cases.s068", "중단됨")) : "")
                         + " " + extRef + " " + wsId + " " + archivedDate + " " + archivedAt + prBlob.toString()).toLowerCase();
                 boolean match = true;
@@ -388,7 +388,7 @@ public class Cases implements EntryPoint {
                 String badgeLbl = bool(row, "aborted") ? Labels.t("cases.s068", "중단됨") : stateLabel(state);
                 add(head, "small", badgeLbl).setAttribute("data-tone", bool(row, "aborted") ? "warn" : stateTone(state));
                 if (!seat.isEmpty()) {
-                    add(head, "small", seat).setAttribute("data-tone", "neutral");
+                    add(head, "small", seatDisplayName(payloadForSessionTitles, seat)).setAttribute("data-tone", "neutral");
                 }
                 if (!archivedDate.isEmpty()) {
                     HTMLElement timeEl = add(head, "time", "");
@@ -475,7 +475,7 @@ public class Cases implements EntryPoint {
                 assignPill.className = "case-seat-pill";
                 assignPill.setAttribute("data-tone", "neutral");
                 Icons.inline(assignPill, Icons.USERS);
-                add(assignPill, "span", cardAssignedSeat).className = "pill-text";
+                add(assignPill, "span", seatDisplayName(payload, cardAssignedSeat)).className = "pill-text";
                 assignPill.title = cardAssignedSeat;
                 if (!cardAssignedSess.isEmpty()) {
                     appendSessionBadge(pills, cardAssignedSeat, cardAssignedSess, str(row, "goal"));
@@ -796,7 +796,7 @@ public class Cases implements EntryPoint {
                 JSONObject st = compatibleSeats.get(i);
                 String sid = str(st, "seat_id");
                 String del = str(st, "delegate").trim();
-                appendSelectOption(solveSeatField, sid, del.isEmpty() || del.equalsIgnoreCase(sid) ? sid : (sid + " (" + del + ")"), sid.equals(defaultSeat));
+                appendSelectOption(solveSeatField, sid, del.isEmpty() || del.equalsIgnoreCase(seatDisplayName(st)) ? seatDisplayName(st) : (seatDisplayName(st) + " (" + del + ")"), sid.equals(defaultSeat));
             }
             solveGrid.appendChild(solveSeatField);
         } else {

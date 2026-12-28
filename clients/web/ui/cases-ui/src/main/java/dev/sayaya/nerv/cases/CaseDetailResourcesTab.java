@@ -209,7 +209,7 @@ final class CaseDetailResourcesTab {
             JSONObject st = matchingSeats.get(i);
             String sid = str(st, "seat_id");
             boolean sel = hasPreferred ? sid.equals(preferredSeat) : (i == 0);
-            appendSelectOption(seatSelect, sid, sid + " (" + str(st, "delegate") + ")", sel);
+            appendSelectOption(seatSelect, sid, seatDisplayName(st) + " (" + str(st, "delegate") + ")", sel);
         }
         grid.appendChild(seatSelect);
 

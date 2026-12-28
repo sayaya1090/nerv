@@ -127,7 +127,8 @@ final class InboxDecisionCard {
             subH.className = "inbox-decision-sub";
             renderMarkdown(subH, decisionHeadline);
         }
-        String lineageSeat = !caseId.isEmpty() && assigneesMap != null ? str(assigneesMap, caseId).trim() : "";
+        JSONObject caseSeatsMap = obj(payload, "case_seats");
+        String lineageSeat = !caseId.isEmpty() && caseSeatsMap != null ? str(caseSeatsMap, caseId).trim() : "";
         if (lineageSeat.isEmpty()) lineageSeat = str(row, "seat_id").trim();
         if (lineageSeat.isEmpty()) {
             JSONObject proposal = obj(row, "case_proposal");
@@ -157,7 +158,7 @@ final class InboxDecisionCard {
             }
             if (!lineageSeat.isEmpty()) {
                 final String seatDest = "/companions/" + URL.encodePathSegment(lineageSeat);
-                dev.sayaya.nerv.components.LineageBar.addNode(lineage, Icons.USERS, lineageSeat, "neutral", false,
+                dev.sayaya.nerv.components.LineageBar.addNode(lineage, Icons.USERS, seatDisplayName(payload, lineageSeat), "neutral", false,
                         () -> Host.go(seatDest));
                 JSONObject seatDossiersMap = obj(payload, "seat_dossiers");
                 JSONObject dos = seatDossiersMap == null ? null : obj(seatDossiersMap, lineageSeat);
@@ -249,7 +250,6 @@ final class InboxDecisionCard {
             summaryCell(summaryStrip, Labels.t("inbox.s004", "검토 대상"), str(row, "ref_id"), Icons.CODE_BRANCH);
         }
         String assignedSeat = "";
-        JSONObject caseSeatsMap = obj(payload, "case_seats");
         if (caseSeatsMap != null) assignedSeat = str(caseSeatsMap, caseId).trim();
         if (assignedSeat.isEmpty() && assigneesMap != null) {
             for (JSONValue sv : values(assigneesMap, id)) {
@@ -271,7 +271,7 @@ final class InboxDecisionCard {
             key.appendChild(DomGlobal.document.createTextNode(Labels.t("inbox.agent", "컴패니언")));
             HTMLElement val = add(cell, "span", "");
             val.className = "inbox-summary-agent-val";
-            add(val, "strong", assignedSeat);
+            add(val, "strong", seatDisplayName(payload, assignedSeat));
             appendAgentStatusBadge(val, payload, assignedSeat, assignedSess);
         }
 

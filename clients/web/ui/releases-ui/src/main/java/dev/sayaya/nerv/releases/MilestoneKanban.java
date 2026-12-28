@@ -439,7 +439,8 @@ final class MilestoneKanban {
                     }
                 });
             } else if (!ownerSeat.isEmpty()) {
-                host.fieldInternalLink(card, Labels.t("releases.s030", "담당자"), ownerSeat, "/companions/" + URL.encodePathSegment(ownerSeat));
+                String name = str(host.seatNames, ownerSeat).trim();
+                host.fieldInternalLink(card, Labels.t("releases.s030", "담당자"), name.isEmpty() ? ownerSeat : name, "/companions/" + URL.encodePathSegment(ownerSeat));
             }
             List<JSONObject> checklist = host.objects(m, "checklist");
             if (!checklist.isEmpty()) {

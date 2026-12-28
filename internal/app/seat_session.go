@@ -420,21 +420,22 @@ func (s *Service) BuildSeatSessionContext(seatZone zone.Zone, seatID, sessionID 
 		return ""
 	}
 	var sessionTurns []SeatInquiry
-	if seatZone == zone.Secure && cleanSess != "default" {
-		if seats, sErr := s.ListSeats(context.Background(), zone.Secure); sErr == nil {
-			if st, ok := seats[cleanSeat]; ok && st.Zone == zone.Secure {
-				sessionTurns = append(sessionTurns, s.LoadHarnessSessionTurns(st, cleanSess, 6)...)
-			}
-		}
+	seats, err := s.ListSeats(context.Background(), seatZone)
+	st, ok := seats[cleanSeat]
+	if err != nil || !ok || st.Zone != seatZone {
+		return ""
 	}
-	priorTurns := s.readSeatInquiriesForSeat(seatZone, cleanSeat)
+	if seatZone == zone.Secure && cleanSess != "default" {
+		sessionTurns = append(sessionTurns, s.LoadHarnessSessionTurns(st, cleanSess, 6)...)
+	}
+	priorTurns := s.seatHistory(st)
 	for _, turn := range priorTurns {
 		if turn.SessionID == cleanSess && isSubstantiveSessionTurn(turn) {
 			sessionTurns = append(sessionTurns, turn)
 		}
 	}
 	for _, ro := range s.readAllZoneCaseOutputs(seatZone) {
-		if ro.SeatID == cleanSeat && ro.SessionID == cleanSess && ro.Status == "completed" && strings.TrimSpace(ro.Excerpt) != "" {
+		if (ro.SeatID == cleanSeat || slices.Contains(st.PreviousSeatIDs, ro.SeatID)) && sessionRecordVisible(st, ro.CreatedAt) && ro.SessionID == cleanSess && ro.Status == "completed" && strings.TrimSpace(ro.Excerpt) != "" {
 			sessionTurns = append(sessionTurns, SeatInquiry{
 				SeatID:    cleanSeat,
 				SessionID: cleanSess,
@@ -617,7 +618,7 @@ func (s *Service) SearchSeatSessions(ctx context.Context, readerZone zone.Zone, 
 		return true
 	}
 
-	inquiries := s.readSeatInquiriesForSeat(st.Zone, st.SeatID)
+	inquiries := s.seatHistory(st)
 	inquiriesBySess := make(map[string][]SeatInquiry)
 	for _, inq := range inquiries {
 		sid := strings.TrimSpace(inq.SessionID)
@@ -628,7 +629,7 @@ func (s *Service) SearchSeatSessions(ctx context.Context, readerZone zone.Zone, 
 	}
 	outputsBySess := make(map[string][]CaseAgentOutputEntry)
 	for _, ro := range s.readAllZoneCaseOutputs(st.Zone) {
-		if ro.SeatID == st.SeatID && strings.TrimSpace(ro.SessionID) != "" {
+		if (ro.SeatID == st.SeatID || slices.Contains(st.PreviousSeatIDs, ro.SeatID)) && sessionRecordVisible(st, ro.CreatedAt) && strings.TrimSpace(ro.SessionID) != "" {
 			outputsBySess[strings.TrimSpace(ro.SessionID)] = append(outputsBySess[strings.TrimSpace(ro.SessionID)], ro)
 		}
 	}
@@ -762,7 +763,7 @@ func (s *Service) BuildSeatSessionsAndMeta(
 	addNervSess := func(seatID, sessID, title, preview, ts string) {
 		sid := strings.TrimSpace(seatID)
 		st, ok := seats[sid]
-		if !ok || (readerZone == zone.Open && st.Zone != zone.Open) {
+		if !ok || (readerZone == zone.Open && st.Zone != zone.Open) || !sessionRecordVisible(st, ts) {
 			return
 		}
 		clean := strings.TrimSpace(sessID)
@@ -817,11 +818,12 @@ func (s *Service) BuildSeatSessionsAndMeta(
 	for _, ar := range activeRuns {
 		addNervSess(ar.SeatID, ar.SessionID, ar.RequestSummary, ar.RequestSummary+" "+ar.LatestOutput, ar.StartedAt)
 	}
+	owners := legacySessionIndex(seats)
 	for _, stNote := range steeringNotes {
-		addNervSess(stNote.SeatID, stNote.SessionID, stNote.Directive, stNote.Directive+" "+stNote.AgentAck, stNote.CreatedAt)
+		addNervSess(firstNonEmptyStr(owners[stNote.Zone][stNote.SeatID], stNote.SeatID), stNote.SessionID, stNote.Directive, stNote.Directive+" "+stNote.AgentAck, stNote.CreatedAt)
 	}
 	for _, ro := range recentOutputs {
-		addNervSess(ro.SeatID, ro.SessionID, ro.RequestSummary, ro.RequestSummary+" "+ro.Excerpt, ro.CreatedAt)
+		addNervSess(firstNonEmptyStr(owners[ro.Zone][ro.SeatID], ro.SeatID), ro.SessionID, ro.RequestSummary, ro.RequestSummary+" "+ro.Excerpt, ro.CreatedAt)
 	}
 
 	for sid, nervMap := range nervSeenBySeat {
@@ -898,7 +900,7 @@ func (s *Service) ListSeatInquiriesFast(readerZone zone.Zone, seats map[string]a
 		if readerZone == zone.Open && st.Zone != zone.Open {
 			continue
 		}
-		if list := s.readSeatInquiriesForSeat(st.Zone, st.SeatID); len(list) > 0 {
+		if list := s.seatHistory(st); len(list) > 0 {
 			out[sid] = list
 		}
 	}

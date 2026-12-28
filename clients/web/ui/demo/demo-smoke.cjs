@@ -202,11 +202,15 @@ async function run() {
     await manager.locator('#new-seat-instructions textarea').fill('검증 근거를 함께 기록');
     await manager.locator('#submit-new-seat').click();
     await manager.getByText('컴패니언을 등록했습니다', {exact: false}).first().waitFor();
-    await manager.locator('[data-seat-card="billing-api"]').filter({hasText: '검증 근거를 함께 기록'}).first().waitFor();
-    await manager.locator('[data-seat-card="billing-api"]').filter({hasText: 'anthropic'}).first().waitFor();
-    await manager.locator('[data-seat-card="billing-api"]').filter({hasText: 'claude-sonnet-4-6'}).first().waitFor();
-    await manager.locator('[data-seat-card="billing-api"]').filter({hasText: '이미지 입력'}).first().waitFor();
-    const billingCard = manager.locator('[data-seat-card="billing-api"]');
+    const createdCard = manager.locator('[data-seat-card]').filter({hasText:'billing-api'});
+    await createdCard.waitFor();
+    const billingID = await createdCard.getAttribute('data-seat-card');
+    assert.match(billingID, /^seat-/);
+    const billingCard = manager.locator(`[data-seat-card="${billingID}"]`);
+    await billingCard.filter({hasText: '검증 근거를 함께 기록'}).first().waitFor();
+    await billingCard.filter({hasText: 'anthropic'}).first().waitFor();
+    await billingCard.filter({hasText: 'claude-sonnet-4-6'}).first().waitFor();
+    await billingCard.filter({hasText: '이미지 입력'}).first().waitFor();
     assert.equal(await billingCard.locator('.edit-seat-btn').count(), 1, 'list cards must expose edit button');
     assert.equal(await billingCard.locator('.delete-seat-btn').count(), 1, 'list cards must expose delete button');
     const desktopSize = manager.viewportSize();
@@ -234,16 +238,31 @@ async function run() {
     await manager.keyboard.press('Escape');
     await manager.locator('#mobile-context-popover[hidden]').waitFor({state: 'attached'});
     await manager.setViewportSize(desktopSize);
-    await manager.locator('[data-seat-card="billing-api"] .dream-seat-btn').click();
+    await billingCard.locator('.dream-seat-btn').click();
     await manager.getByText('업무 기록을 정리했습니다', {exact: false}).first().waitFor();
-    await manager.locator('[data-seat-card="billing-api"] header').click();
-    await manager.locator('[data-seat-card="billing-api"] .delete-seat-btn').waitFor();
-    await manager.locator('[data-seat-card="billing-api"] .delete-seat-btn').click();
+    for (const name of ['결제 팀', 'Billing / API']) {
+      await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
+      await billingCard.locator('.edit-seat-btn').click();
+      await billingCard.locator('.seat-switch-id input').fill(name);
+      await billingCard.locator('.switch-seat-btn').click();
+      await billingCard.locator('h2').filter({hasText:name}).waitFor();
+      await billingCard.locator('.seat-switch-box:not([open])').waitFor({state:'attached'});
+      assert.equal(new URL(manager.url()).pathname, base + '/companions/' + billingID);
+    }
+    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
+    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
+    const renamedOption = manager.locator(`#new-case-seat md-select-option[value="${billingID}"]`);
+    await renamedOption.waitFor({state: 'attached'});
+    assert.match(await renamedOption.textContent(), /Billing \/ API/);
+    await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
+    await billingCard.locator('header').click();
+    await billingCard.locator('.delete-seat-btn').waitFor();
+    await billingCard.locator('.delete-seat-btn').click();
     await manager.locator('#confirm-guard-check').waitFor();
     await manager.locator('#confirm-guard-check').click();
     await manager.locator('#apply').click();
-    await manager.getByText('컴패니언을 삭제했습니다 (billing-api).', {exact: false}).first().waitFor();
-    assert.equal(await manager.locator('[data-seat-card="billing-api"]').count(), 0, 'deleted seat card must disappear');
+    await manager.getByText(`컴패니언을 삭제했습니다 (${billingID}).`, {exact: false}).first().waitFor();
+    assert.equal(await billingCard.count(), 0, 'deleted seat card must disappear');
 
     // Multi-issue bundling, active-case assignment, and agent comment + external tracker issue closing:
     await manager.locator(`#railNav .dest[href="${base}/work"]`).click();

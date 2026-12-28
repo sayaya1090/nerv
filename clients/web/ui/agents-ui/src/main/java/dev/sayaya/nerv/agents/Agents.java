@@ -153,7 +153,7 @@ public class Agents implements EntryPoint {
                     matchedRuns.add(ar);
                     String cid = str(ar, "case_id");
                     if (!cid.isEmpty()) liveCaseIds.add(cid);
-                    runSearchBuf.append(' ').append(str(ar, "seat_id")).append(' ').append(cid);
+                    runSearchBuf.append(' ').append(str(ar, "seat_id")).append(' ').append(seatDisplayName(payload, str(ar, "seat_id"))).append(' ').append(cid);
                 }
                 if (liveCaseIds.isEmpty() && !str(row, "active_case_id").isEmpty()) {
                     liveCaseIds.add(str(row, "active_case_id"));
@@ -450,8 +450,8 @@ public class Agents implements EntryPoint {
         JSONObject recent = obj(payload, "recent_outputs");
         if (runs.size() <= 1) {
             JSONObject run = runs.isEmpty() ? null : runs.get(0);
-            panelAt(parent, key + "/output", () -> renderAgentRecentOutput(root(), delegate, zone, run, recent, false),
-                    run, obj(recent, zone + ":" + delegate), obj(recent, delegate));
+            panelAt(parent, key + "/output", () -> renderAgentRecentOutput(root(), payload, delegate, zone, run, recent, false),
+                    run, payload.get("seats"), obj(recent, zone + ":" + delegate), obj(recent, delegate));
             String runCase = str(run, "case_id");
             String caseId = runCase.isEmpty() ? str(row, "active_case_id") : runCase;
             if (canOperate && !caseId.isEmpty()) panelAt(parent, key + "/actions",
@@ -461,7 +461,7 @@ public class Agents implements EntryPoint {
                 JSONObject run = runs.get(i);
                 String runId = str(run, "run_id");
                 panelAt(parent, key + "/run/" + (runId.isEmpty() ? i : runId),
-                        () -> renderAgentRecentOutput(root(), delegate, zone, run, null, canOperate), run);
+                        () -> renderAgentRecentOutput(root(), payload, delegate, zone, run, null, canOperate), run, seatDisplayName(payload, str(run, "seat_id")));
             }
         }
     }
@@ -481,7 +481,7 @@ public class Agents implements EntryPoint {
         haltBtn.setAttribute("data-case-id", targetCaseId);
     }
 
-    private void renderAgentRecentOutput(HTMLElement cardEl, String delegateName, String zone, JSONObject liveRun, JSONObject recentMap, boolean inlineRunActions) {
+    private void renderAgentRecentOutput(HTMLElement cardEl, JSONObject payload, String delegateName, String zone, JSONObject liveRun, JSONObject recentMap, boolean inlineRunActions) {
         String text = "";
         String reqSum = "";
         String reqFull = "";
@@ -498,7 +498,7 @@ public class Agents implements EntryPoint {
             reqSum = str(liveRun, "request_summary");
             reqFull = str(liveRun, "request_prompt");
             String taskPart = str(liveRun, "task_id");
-            String seatPart = str(liveRun, "seat_id");
+            String seatPart = seatDisplayName(payload, str(liveRun, "seat_id"));
             if (!text.isEmpty() || !reqSum.isEmpty() || inlineRunActions) {
                 metaLabel = runCaseId + (taskPart.isEmpty() ? "" : " / " + taskPart) + " / " + seatPart;
                 taskInfo = (!taskPart.isEmpty() ? taskPart : runCaseId) + (seatPart.isEmpty() ? "" : " (" + seatPart + ")");
@@ -516,7 +516,7 @@ public class Agents implements EntryPoint {
                 reqSum = str(rec, "request_summary");
                 reqFull = str(rec, "request_prompt");
                 String taskPart = str(rec, "task_id");
-                String seatPart = str(rec, "seat_id");
+                String seatPart = seatDisplayName(payload, str(rec, "seat_id"));
                 metaLabel = runCaseId + " / " + seatPart;
                 taskInfo = (!taskPart.isEmpty() ? taskPart : runCaseId) + (seatPart.isEmpty() ? "" : " (" + seatPart + ")");
             }

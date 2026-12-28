@@ -129,6 +129,7 @@ public class Releases implements EntryPoint {
     }
     final List<ReleasePlanForm.CustomGateDraft> customPlanGates = new ArrayList<>();
     String lastSource = "";
+    JSONObject seatNames;
     String lastDetail = "";
     final ReleaseProjects projectManager = new ReleaseProjects(
             () -> { if (!lastSource.isEmpty()) render(lastSource, lastDetail); },
@@ -316,6 +317,7 @@ public class Releases implements EntryPoint {
         lastSource = source;
         lastDetail = detail == null ? "" : detail;
         JSONObject payload = parse(source);
+        seatNames = obj(payload, "seat_names");
         List<JSONObject> releases = objects(payload, "releases");
         List<JSONObject> issues = objects(payload, "issues");
         List<JSONObject> feedbacks = objects(payload, "feedbacks");
@@ -347,7 +349,7 @@ public class Releases implements EntryPoint {
             MilestoneDetailModal.closeModalSilently();
             activeTab = "projects";
             panel("stage-form", () -> projectManager.renderFormPage(payload, projects, "new"),
-                    projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"), canManageTargets,
+                    projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"), seatNames, payload.get("verification_seats"), canManageTargets,
                     projectManager.draftRepoId());
             return;
         }
@@ -356,7 +358,7 @@ public class Releases implements EntryPoint {
             activeTab = "projects";
             String stageId = URL.decodePathSegment(trimmedDetail.substring(7));
             panel("stage-form", () -> projectManager.renderFormPage(payload, projects, stageId),
-                    projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"), canManageTargets,
+                    projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"), seatNames, payload.get("verification_seats"), canManageTargets,
                     stageId);
             return;
         }
@@ -369,7 +371,7 @@ public class Releases implements EntryPoint {
                         activeTab, visibleRelCount, projects.size(), canManageTargets, canPlan);
             }
             panel("projects", () -> projectManager.render(payload, projects),
-                    projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"), canManageTargets,
+                    projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"), seatNames, payload.get("verification_seats"), canManageTargets,
                     projectManager.validationCount());
             return;
         }

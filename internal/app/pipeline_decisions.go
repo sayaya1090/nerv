@@ -207,6 +207,10 @@ func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zon
 	if err := s.validateSeatRepoID(seat.RepoID); err != nil {
 		return err
 	}
+	if err := s.checkRetiredSeatID(ctx, seat.Zone, seat.SeatID); err != nil {
+		return err
+	}
+	seat.DisplayName = firstNonEmptyStr(strings.TrimSpace(seat.DisplayName), seat.SeatID)
 	if seat.DedicatedFolder {
 		if seat.Zone != zone.Secure || seat.StartDir != "" || seat.RepoID != "" || s.stateRoot == "" {
 			return errors.New("dedicated folder requires a secure seat with persistent state")
@@ -263,6 +267,7 @@ func (s *Service) ListSeats(ctx context.Context, readerZone zone.Zone) (map[stri
 		if err != nil {
 			return nil, err
 		}
+		history, starts, conflicts := legacySeatOwners(evs)
 		for _, ev := range evs {
 			switch ev.Type {
 			case ledger.SeatProvisioned:
@@ -270,6 +275,10 @@ func (s *Service) ListSeats(ctx context.Context, readerZone zone.Zone) (map[stri
 				if err := json.Unmarshal(ev.Data, &st); err != nil {
 					return nil, err
 				}
+				st.DisplayName = firstNonEmptyStr(st.DisplayName, st.SeatID)
+				st.PreviousSeatIDs = history[st.SeatID]
+				st.SessionStart = starts[st.SeatID]
+				st.SessionHomeConflict = conflicts[st.SeatID]
 				seats[st.SeatID] = st
 			case ledger.SeatRetired:
 				var p struct {

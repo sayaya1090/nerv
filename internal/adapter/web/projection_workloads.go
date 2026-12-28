@@ -79,6 +79,7 @@ func summarizeCaseTodoProgress(steps []app.CaseStep) (total, completed, currentI
 
 type companionWorkloadSummary struct {
 	SeatID              string                  `json:"seat_id"`
+	DisplayName         string                  `json:"display_name,omitempty"`
 	ArchetypeID         string                  `json:"archetype_id,omitempty"`
 	Delegate            string                  `json:"delegate"`
 	Model               string                  `json:"model,omitempty"`
@@ -178,6 +179,7 @@ func (s *Server) buildCompanionWorkloads(
 		sum.SeatID = seatID
 		sum.Zone = z
 		if st != nil {
+			sum.DisplayName = st.DisplayName
 			sum.ArchetypeID = string(st.ArchetypeID)
 			sum.Delegate = st.Delegate
 			sum.Model = st.Model

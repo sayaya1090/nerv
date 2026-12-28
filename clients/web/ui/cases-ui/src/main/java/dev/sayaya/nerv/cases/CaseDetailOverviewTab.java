@@ -115,7 +115,7 @@ final class CaseDetailOverviewTab {
             seatChip.setAttribute("role", "link");
             seatChip.setAttribute("tabindex", "0");
             Icons.inline(seatChip, Icons.USERS);
-            add(seatChip, "span", detailAssignedSeat).className = "pill-text";
+            add(seatChip, "span", seatDisplayName(payload, detailAssignedSeat)).className = "pill-text";
             seatChip.title = detailAssignedSeat;
             final String targetSeatId = detailAssignedSeat;
             seatChip.addEventListener("click", evt -> Host.go("/companions/" + URL.encodePathSegment(targetSeatId)));

@@ -53,34 +53,6 @@ func (s *Service) WithWorkspaces(catalog map[string]workspace.Workspace) {
 	s.workspaces = maps.Clone(catalog)
 }
 
-func (s *Service) renameSeatInWorkspaces(oldID, newID string) {
-	if oldID == "" || newID == "" || oldID == newID {
-		return
-	}
-	s.cfgMu.Lock()
-	defer s.cfgMu.Unlock()
-	for id, ws := range s.workspaces {
-		changed := false
-		seats := slices.Clone(ws.Seats)
-		for i, sid := range seats {
-			if sid == oldID {
-				seats[i] = newID
-				changed = true
-			}
-		}
-		if changed {
-			ws.Seats = seats
-			s.workspaces[id] = ws
-		}
-	}
-	for pid, p := range s.projects {
-		if strings.TrimSpace(p.DefaultPlannerSeat) == oldID {
-			p.DefaultPlannerSeat = newID
-			s.projects[pid] = p
-		}
-	}
-}
-
 func (s *Service) validateReleaseWorkspace(ctx context.Context, rel delivery.Release) error {
 	if rel.WorkspaceID == "" {
 		return nil

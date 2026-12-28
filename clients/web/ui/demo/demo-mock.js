@@ -1327,7 +1327,7 @@
       }
       const status = current_work.length > 0 ? "running" : (upcoming_work.length > 0 ? "scheduled" : "idle");
       return {
-        seat_id: s.seat_id,
+        seat_id: s.seat_id, display_name: s.display_name,
         delegate: s.delegate,
         model: s.model || "",
         zone: s.zone,
@@ -2604,14 +2604,14 @@
   }
 
   function provisionDemoSeat(body) {
-    const sid = String(body.seat_id || "").trim();
+    const sid = String(body.seat_id || (body.display_name ? "seat-" + crypto.randomUUID() : "")).trim();
     const arch = String(body.archetype_id || "backend-dev").trim();
     const sz = String(body.zone || "secure").trim();
     const ns = Array.isArray(body.allowed_namespaces) ? body.allowed_namespaces : [];
     if (!sid || ns.length === 0) return json(400, {error: "seat_id and allowed_namespaces are required"});
     if (state.seats.some(s => s.seat_id === sid)) return json(400, {error: "seat_id already exists"});
     const seat = {
-      seat_id: sid, archetype_id: arch, zone: sz,
+      seat_id: sid, display_name: body.display_name || sid, archetype_id: arch, zone: sz,
       delegate: String(body.delegate || "codex").trim(),
       endpoint_profile: String(body.endpoint_profile || "").trim(),
       model: String(body.model || "").trim(),
@@ -2633,6 +2633,7 @@
   function switchDemoSeat(sid, body) {
     const seat = state.seats.find(s => s.seat_id === sid);
     if (!seat) return json(404, {error: "seat not found"});
+    if (body.display_name) seat.display_name = body.display_name;
     if (body.new_delegate) seat.delegate = String(body.new_delegate).trim();
     if ("new_endpoint" in body) seat.endpoint_profile = String(body.new_endpoint || "").trim();
     if ("new_model" in body) seat.model = String(body.new_model || "").trim();
@@ -2642,7 +2643,7 @@
     if ("new_instructions" in body) seat.instructions = String(body.new_instructions || "").trim();
     if (Array.isArray(body.new_required_capabilities)) seat.required_capabilities = body.new_required_capabilities;
     broadcast({type: "seat.delegate_switched", zone: seat.zone, data: {seat_id: sid, delegate: seat.delegate}});
-    return json(200, {switched: true, seat_id: sid});
+    return json(200, {switched: true, seat_id: sid, display_name: seat.display_name});
   }
 
   function dreamDemoSeat(sid) {

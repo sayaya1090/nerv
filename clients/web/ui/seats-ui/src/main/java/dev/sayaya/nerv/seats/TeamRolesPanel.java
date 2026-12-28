@@ -49,7 +49,8 @@ final class TeamRolesPanel {
             if (sid.isEmpty()) continue;
             seatIds.add(sid);
             String del = str(st, "delegate").trim();
-            seatLabels.put(sid, del.isEmpty() ? sid : (sid + " (" + del + ")"));
+            String displayName = Seats.seatName(st);
+            seatLabels.put(sid, del.isEmpty() ? displayName : (displayName + " (" + del + ")"));
         }
         Set<String> validSeatSet = new LinkedHashSet<>(seatIds);
 

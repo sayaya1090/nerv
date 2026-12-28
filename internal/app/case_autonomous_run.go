@@ -221,6 +221,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	}
 	del := prep.del
 	sessID := prep.sessID
+	if err := s.adoptLegacySessionHome(seat, sessID); err != nil {
+		return AutonomousSolveResult{}, err
+	}
 	resetFresh := prep.resetFresh
 
 	if c.Appetite.SpentMinutes >= c.Appetite.MaxMinutes {

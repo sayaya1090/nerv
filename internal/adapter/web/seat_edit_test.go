@@ -68,6 +68,9 @@ func TestSeatRenameEditAndDeleteViaWebAPI(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest(method, "http://127.0.0.1:8570"+path, strings.NewReader(body))
 		r.Header.Set("X-Nerv-Token", "mgr-tok")
+		if wsID := r.URL.Query().Get("workspace_id"); wsID != "" {
+			r.Header.Set("X-Nerv-Workspace", wsID)
+		}
 		r.Header.Set("Origin", "http://127.0.0.1:8570")
 		if body != "" {
 			r.Header.Set("Content-Type", "application/json")
@@ -99,21 +102,17 @@ func TestSeatRenameEditAndDeleteViaWebAPI(t *testing.T) {
 	if err := json.Unmarshal(editW.Body.Bytes(), &editResp); err != nil {
 		t.Fatal(err)
 	}
-	if editResp["seat_id"] != "renamed-agent" || editResp["renamed_from"] != "old-agent" {
+	if editResp["seat_id"] != "old-agent" || editResp["display_name"] != "renamed-agent" {
 		t.Fatalf("unexpected rename response: %+v", editResp)
 	}
 
-	// Verify old seat is retired and new seat has updated fields.
 	seats, err := svc.ListSeats(ctx, zone.Secure)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, exists := seats["old-agent"]; exists {
-		t.Fatalf("expected old-agent to be retired after rename")
-	}
-	renamed, ok := seats["renamed-agent"]
-	if !ok {
-		t.Fatalf("expected renamed-agent to exist after rename")
+	renamed, ok := seats["old-agent"]
+	if !ok || renamed.DisplayName != "renamed-agent" || len(seats) != 2 {
+		t.Fatalf("unexpected seats %+v", seats)
 	}
 	if !slices.Equal(renamed.AllowedNamespaces, []string{"internal/**", "docs/**"}) {
 		t.Fatalf("AllowedNamespaces = %v, want [internal/** docs/**]", renamed.AllowedNamespaces)
@@ -121,22 +120,55 @@ func TestSeatRenameEditAndDeleteViaWebAPI(t *testing.T) {
 	if renamed.Responsibility != "아키텍처 설계 및 리뷰" || renamed.Instructions != "항상 테스트를 먼저 작성하세요" {
 		t.Fatalf("unexpected responsibility/instructions: %q / %q", renamed.Responsibility, renamed.Instructions)
 	}
-	// Verify workspace seat binding followed the rename both in memory and persisted in nerv.toml.
+	// Verify workspace seat binding remained stable both in memory and persisted in nerv.toml.
 	ws, ok := svc.Workspace("nerv")
-	if !ok || !slices.Contains(ws.Seats, "renamed-agent") || slices.Contains(ws.Seats, "old-agent") {
-		t.Fatalf("expected workspace nerv seats to migrate old-agent -> renamed-agent, got %v", ws.Seats)
+	if !ok || !slices.Contains(ws.Seats, "old-agent") || slices.Contains(ws.Seats, "renamed-agent") {
+		t.Fatalf("expected workspace nerv seats to retain old-agent, got %v", ws.Seats)
 	}
 	reloadedCfg, err := config.Load(cfgPath)
 	if err != nil {
 		t.Fatalf("reload nerv.toml: %v", err)
 	}
 	diskSeats := reloadedCfg.Workspaces["nerv"].Seats
-	if !slices.Contains(diskSeats, "renamed-agent") || slices.Contains(diskSeats, "old-agent") {
-		t.Fatalf("expected nerv.toml [workspaces.nerv].seats to persist renamed-agent, got %v", diskSeats)
+	if !slices.Contains(diskSeats, "old-agent") || slices.Contains(diskSeats, "renamed-agent") {
+		t.Fatalf("expected nerv.toml [workspaces.nerv].seats to retain old-agent, got %v", diskSeats)
+	}
+
+	// A previous display name does not grant the original seat's ID.
+	create := doReq(http.MethodPost, "/api/seats", `{"display_name":"old-agent","zone":"secure","archetype_id":"backend-dev","allowed_namespaces":["services/**"]}`)
+	var created archetype.Seat
+	if create.Code != http.StatusCreated || json.Unmarshal(create.Body.Bytes(), &created) != nil || created.DisplayName != "old-agent" || !strings.HasPrefix(created.SeatID, "seat-") {
+		t.Fatalf("create %d %s", create.Code, create.Body.String())
+	}
+	change := doReq(http.MethodPost, "/api/seats/"+created.SeatID+"/switch", `{"display_name":"UI/UX 팀","zone":"secure"}`)
+	seats, err = svc.ListSeats(ctx, zone.Secure)
+	if change.Code != 200 || err != nil || seats[created.SeatID].DisplayName != "UI/UX 팀" || seats["old-agent"].DisplayName != "renamed-agent" {
+		t.Fatalf("display name %d %s %v", change.Code, change.Body.String(), err)
+	}
+
+	for _, endpoint := range []string{"cases", "agents", "work", "inbox", "releases"} {
+		res := doReq(http.MethodGet, "/api/"+endpoint+"?zone=secure&workspace_id=nerv", "")
+		var projection struct {
+			Seats []archetype.Seat  `json:"seats"`
+			Names map[string]string `json:"seat_names"`
+		}
+		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &projection) != nil {
+			t.Errorf("%s status %d", endpoint, res.Code)
+			continue
+		}
+		if projection.Names == nil {
+			projection.Names = map[string]string{}
+		}
+		for _, seat := range projection.Seats {
+			projection.Names[seat.SeatID] = seat.DisplayName
+		}
+		if projection.Names["old-agent"] != "renamed-agent" || projection.Names[created.SeatID] != "" {
+			t.Errorf("%s scoped seat labels: %v", endpoint, projection.Names)
+		}
 	}
 
 	// 3. Delete renamed seat via DELETE /api/seats/{seatID}.
-	delW := doReq(http.MethodDelete, "/api/seats/renamed-agent?zone=secure", "")
+	delW := doReq(http.MethodDelete, "/api/seats/old-agent?zone=secure", "")
 	if delW.Code != http.StatusOK {
 		t.Fatalf("expected 200 on DELETE seat, got %d: %s", delW.Code, delW.Body.String())
 	}
@@ -144,7 +176,7 @@ func TestSeatRenameEditAndDeleteViaWebAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, exists := seatsAfter["renamed-agent"]; exists {
+	if _, exists := seatsAfter["old-agent"]; exists {
 		t.Fatalf("expected renamed-agent to be deleted")
 	}
 }
@@ -222,24 +254,24 @@ func TestSeatRenamePersistsProjectPlannerAndSaveWorkspaceOrphanCleanup(t *testin
 		return w
 	}
 
-	// 1. Renaming old-agent -> renamed-agent must update both workspace seats AND project default_planner_seat in memory and nerv.toml.
-	renameW := doReq(http.MethodPost, "/api/seats/old-agent/switch", `{"zone":"secure","new_seat_id":"renamed-agent","reason":"rename test"}`)
+	// 1. Renaming old-agent -> renamed-agent must preserve both workspace seats AND project default_planner_seat in memory and nerv.toml.
+	renameW := doReq(http.MethodPost, "/api/seats/old-agent/switch", `{"zone":"secure","display_name":"renamed-agent","reason":"rename test"}`)
 	if renameW.Code != http.StatusOK {
 		t.Fatalf("expected 200 on seat rename, got %d: %s", renameW.Code, renameW.Body.String())
 	}
 	gotProj, ok := svc.GetProject("nerv-staging", zone.Secure)
-	if !ok || gotProj.DefaultPlannerSeat != "renamed-agent" {
-		t.Fatalf("expected in-memory project default_planner_seat=renamed-agent, got %+v (ok=%v)", gotProj, ok)
+	if !ok || gotProj.DefaultPlannerSeat != "old-agent" {
+		t.Fatalf("expected in-memory project default_planner_seat=old-agent, got %+v (ok=%v)", gotProj, ok)
 	}
 	reloadedCfg, err := config.Load(cfgPath)
 	if err != nil {
 		t.Fatalf("reload nerv.toml: %v", err)
 	}
-	if got := reloadedCfg.Projects["nerv-staging"].DefaultPlannerSeat; got != "renamed-agent" {
-		t.Fatalf("expected disk [projects.nerv-staging].default_planner_seat=renamed-agent, got %q", got)
+	if got := reloadedCfg.Projects["nerv-staging"].DefaultPlannerSeat; got != "old-agent" {
+		t.Fatalf("expected disk [projects.nerv-staging].default_planner_seat=old-agent, got %q", got)
 	}
-	if !slices.Contains(reloadedCfg.Workspaces["nerv"].Seats, "renamed-agent") {
-		t.Fatalf("expected disk [workspaces.nerv].seats to contain renamed-agent, got %v", reloadedCfg.Workspaces["nerv"].Seats)
+	if !slices.Contains(reloadedCfg.Workspaces["nerv"].Seats, "old-agent") {
+		t.Fatalf("expected disk [workspaces.nerv].seats to contain old-agent, got %v", reloadedCfg.Workspaces["nerv"].Seats)
 	}
 
 	// 2. Removing an active seat still referenced as default_planner_seat must fail with a clear field-specific message.
@@ -252,7 +284,7 @@ func TestSeatRenamePersistsProjectPlannerAndSaveWorkspaceOrphanCleanup(t *testin
 	}
 
 	// 3. Removing a repository still referenced by a deployment target must fail with a clear repository message.
-	repoConflictW := doReq(http.MethodPut, "/api/workspaces", `{"workspace_id":"nerv","name":"NERV","repositories":[],"seats":["renamed-agent","other-agent"]}`)
+	repoConflictW := doReq(http.MethodPut, "/api/workspaces", `{"workspace_id":"nerv","name":"NERV","repositories":[],"seats":["old-agent","other-agent"]}`)
 	if repoConflictW.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 when removing referenced repository, got %d: %s", repoConflictW.Code, repoConflictW.Body.String())
 	}
@@ -261,7 +293,7 @@ func TestSeatRenamePersistsProjectPlannerAndSaveWorkspaceOrphanCleanup(t *testin
 	}
 
 	// 4. Simulate an orphaned default_planner_seat (deleted seat) in nerv.toml and verify PUT /api/workspaces clears it instead of deadlocking.
-	delW := doReq(http.MethodDelete, "/api/seats/renamed-agent?zone=secure", "")
+	delW := doReq(http.MethodDelete, "/api/seats/old-agent?zone=secure", "")
 	if delW.Code != http.StatusOK {
 		t.Fatalf("expected 200 on DELETE seat, got %d: %s", delW.Code, delW.Body.String())
 	}
@@ -279,5 +311,13 @@ func TestSeatRenamePersistsProjectPlannerAndSaveWorkspaceOrphanCleanup(t *testin
 	}
 	if got := afterCfg.Projects["nerv-staging"].DefaultPlannerSeat; got != "" {
 		t.Fatalf("expected orphaned disk default_planner_seat to be cleared, got %q", got)
+	}
+}
+
+func TestSeatIdentityWorkspaceScope(t *testing.T) {
+	st := archetype.Seat{SeatID: "current", PreviousSeatIDs: []string{"old"}}
+	session := workspace.SeatSessionID("nerv", "old")
+	if !previousWorkspaceSession("nerv", session, st) || !previousWorkspaceSession("nerv", session+"-extra", st) || previousWorkspaceSession("other", session, st) || previousWorkspaceSession("nerv", "dock-u-another", st) || previousWorkspaceSession("nerv", session, archetype.Seat{SeatID: "new", DisplayName: "old"}) {
+		t.Fatal("legacy workspace session scope")
 	}
 }

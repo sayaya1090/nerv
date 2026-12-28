@@ -12,7 +12,7 @@
     const cleanStartDir = String(startDir || "").trim();
     const cleanFolder = String(folder || "").trim();
     return postManagerAction("/api/seats", {
-      seat_id: String(seatId || "").trim(),
+      display_name: String(seatId || "").trim(),
       archetype_id: String(archetypeId || "").trim(),
       zone: String(seatZone || "").trim(),
       delegate: String(delegate || "").trim(),
@@ -27,17 +27,17 @@
       ...(consultWritable.length > 0 ? {consult_writable_paths: consultWritable} : {})
     }, {
       workspaceAdmin: Boolean(workspaceID),
-      doneNotice: res => t("shell.done.seat_provisioned", "컴패니언을 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
+      doneNotice: res => t("shell.done.seat_provisioned", "컴패니언을 등록했습니다 ({id}).", {id: res?.display_name || seatId})
     });
   }
-  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder, newSeatId, newArchetypeId, newRepoId, newNamespacesCsv, newConsultWritablePathsCsv, newRequiredCapabilitiesCsv) {
-    const cleanNewId = String(newSeatId || "").trim();
+  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder, newDisplayName, newArchetypeId, newRepoId, newNamespacesCsv, newConsultWritablePathsCsv, newRequiredCapabilitiesCsv) {
+    const displayName = String(newDisplayName || "").trim();
     const cleanArch = String(newArchetypeId || "").trim();
     const body = {
       zone: String(seatZone || "").trim(),
       new_delegate: String(newDelegate || "").trim(),
       new_endpoint: String(newEndpoint || "").trim(),
-      ...(cleanNewId && cleanNewId !== String(seatId || "").trim() ? {new_seat_id: cleanNewId} : {}),
+      ...(displayName ? {display_name: displayName} : {}),
       ...(cleanArch ? {new_archetype_id: cleanArch} : {}),
       ...(newRepoId !== null && newRepoId !== undefined ? {new_repo_id: String(newRepoId).trim()} : {}),
       ...(folder !== null && folder !== undefined ? {new_folder: String(folder).trim()} : {}),
@@ -59,23 +59,14 @@
     }
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", body, {
       workspaceAdmin: Boolean(workspaceID),
-      onResult: res => {
-        const curPath = appPath();
-        const nextId = (res && res.seat_id) ? res.seat_id : seatId;
-        const fromId = (res && res.renamed_from) ? res.renamed_from : seatId;
-        const oldDetail = "/companions/" + encodeURIComponent(fromId);
-        const oldEdit = oldDetail + "/edit";
-        const legacyDetail = "/seats/" + encodeURIComponent(fromId);
-        const legacyEdit = legacyDetail + "/edit";
-        if (curPath === oldEdit || curPath === legacyEdit || (res && res.renamed_from && (curPath === oldDetail || curPath === legacyDetail))) {
-          syncURL("/companions/" + encodeURIComponent(nextId), true);
+      onResult: () => {
+        const detail = "/companions/" + encodeURIComponent(seatId);
+        if (appPath() === detail + "/edit" || appPath() === "/seats/" + encodeURIComponent(seatId) + "/edit") {
+          syncURL(detail, true);
         }
       },
       doneNotice: res => {
-        if (res && res.renamed_from && res.seat_id) {
-          return t("shell.done.seat_renamed", "컴패니언 이름을 변경하고 구성을 저장했습니다 ({old} → {id}).", {old: res.renamed_from, id: res.seat_id});
-        }
-        return t("shell.done.seat_switched", "컴패니언 구성을 변경했습니다 ({id}).", {id: (res && res.seat_id) || seatId});
+        return t("shell.done.seat_switched", "컴패니언 구성을 변경했습니다 ({id}).", {id: res?.display_name || seatId});
       }
     });
   }

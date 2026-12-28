@@ -63,7 +63,7 @@ final class CaseOutputRenderer {
             if (hl.isEmpty()) hl = lastLines(str(ar, "latest_output"), 1);
             String rl = str(ar, "request_summary");
             if (!hl.isEmpty() || !rl.isEmpty()) {
-                actor = str(ar, "seat_id") + " / " + runDelegate(ar);
+                actor = seatDisplayName(host.payloadForSessionTitles, str(ar, "seat_id")) + " / " + runDelegate(ar);
                 reqLine = rl;
                 line = hl;
                 isLive = true;
@@ -75,7 +75,7 @@ final class CaseOutputRenderer {
             if (last != null) {
                 String lastMode = str(last, "mode");
                 boolean lastAutoPR = "auto_pr".equals(lastMode) || ("nerv".equals(str(last, "delegate")) && str(last, "run_id").contains("-pr-"));
-                actor = lastAutoPR ? Labels.t("cases.autoPrActor", "NERV 자동 PR") : (str(last, "seat_id") + " / " + runDelegate(last));
+                actor = lastAutoPR ? Labels.t("cases.autoPrActor", "NERV 자동 PR") : (seatDisplayName(host.payloadForSessionTitles, str(last, "seat_id")) + " / " + runDelegate(last));
                 reqLine = lastAutoPR ? "" : str(last, "request_summary");
                 line = str(last, "headline");
                 if (line.isEmpty()) line = lastLines(str(last, "excerpt"), 1);
@@ -200,7 +200,7 @@ final class CaseOutputRenderer {
         item.setAttribute("data-live-run", "true");
         HTMLElement meta = add(item, "div", "");
         meta.className = "agent-output-meta";
-        String who = str(ar, "seat_id") + " / " + runDelegate(ar);
+        String who = seatDisplayName(host.payloadForSessionTitles, str(ar, "seat_id")) + " / " + runDelegate(ar);
         if (!str(ar, "task_id").isEmpty()) who += " [" + str(ar, "task_id") + "]";
         add(meta, "strong", who);
         String arSess = str(ar, "session_id");
@@ -292,7 +292,7 @@ final class CaseOutputRenderer {
         } else if (isAssessment) {
             who = Labels.t("cases.assessmentActor", "판정 심사 (Judge)");
         } else {
-            who = str(ro, "seat_id") + " / " + runDelegate(ro);
+            who = seatDisplayName(host.payloadForSessionTitles, str(ro, "seat_id")) + " / " + runDelegate(ro);
             if (!str(ro, "task_id").isEmpty()) who += " [" + str(ro, "task_id") + "]";
         }
         add(meta, "strong", who);

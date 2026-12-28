@@ -62,7 +62,7 @@
     const titleEl = $("dock-drawer-seat");
     if (!titleEl) return;
     const selected = dockSeats.find(s => s.seat_id === dockSeatId);
-    titleEl.textContent = selected ? formatNamedId(selected.name, selected.seat_id) : t("shell.dock.title", "에이전트 대화");
+    titleEl.textContent = selected ? selected.display_name || formatNamedId(selected.name, selected.seat_id) : t("shell.dock.title", "에이전트 대화");
   }
 
   const dockRecoveryReq$ = rx ? new rx.Subject() : null;
@@ -214,8 +214,7 @@
     if (seatSel && dockSeatId) {
       if (!hasSeatOptions && typeof seatSel.append === "function") {
         for (const s of dockSeats) {
-          const displayName = s.display_name || s.name || "";
-          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          const label = s.display_name || formatNamedId(s.name, s.seat_id);
           seatSel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
         }
       }
@@ -254,7 +253,7 @@
         .filter(s => s && s.seat_id)
         .sort((a, b) => String(a.seat_id).localeCompare(String(b.seat_id)));
       let seatsChanged = nextSeats.length !== dockSeats.length ||
-        nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id);
+        nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id || s.display_name !== dockSeats[i]?.display_name);
       dockSeats = nextSeats;
       let autoOpenDock = false;
       if (pendingDockSeatTarget && dockSeats.some(s => s.seat_id === pendingDockSeatTarget)) {
@@ -276,8 +275,7 @@
       if (sel && (!incremental || seatsChanged || !hasRenderedOptions)) {
         sel.replaceChildren();
         for (const s of dockSeats) {
-          const displayName = s.display_name || s.name || "";
-          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          const label = s.display_name || formatNamedId(s.name, s.seat_id);
           sel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
         }
       }

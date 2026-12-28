@@ -494,6 +494,9 @@ func (s *Service) draftIssueClosingComment(
 						if e != nil {
 							return "", "", e
 						}
+						if err := s.adoptLegacySessionHome(st, session); err != nil {
+							return "", "", err
+						}
 						_, syncBack := s.StageExistingHarnessSession(ctx, st, session, cellDir)
 						out, cErr := del.Consult(ctx, port.ConsultRequest{
 							SeatID: st.SeatID, SessionID: session, RunID: newRandomInquiryID("close_" + iss.IssueID),

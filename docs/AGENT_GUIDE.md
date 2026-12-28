@@ -56,6 +56,10 @@
 | 루틴 | `/work/routines` | `/work/routines/<ROUTINE-ID>`는 반복 업무의 설정 상세다. **편집**은 `/agents?seat=<SEAT-ID>&edit_routine=<ROUTINE-ID>`의 `#routine-editor-form`으로 연결된다. |
 | 실행 이력 | `/work/runs` | `/work/runs/<RUN-ID>`에서 한 번의 실행 결과·오류와 제공된 산출물을 확인한다. 루틴 상세의 **실행 이력**은 `/work/runs?routine_id=<ROUTINE-ID>`이며 개별 실행에는 목록의 실행 ID를 쓴다. |
 
+**컴패니언 표시 이름과 ID** — `/companions`에서 컴패니언을 등록하면 서버가 `seat_id`를 발급한다. 편집 폼의 **표시 이름**(`.seat-switch-id`)은 `display_name`이다. 대화, 담당자 지정, URL, 가이드의 `target_id`에는 조회한 `seat_id`를 그대로 쓴다. 기존 컴패니언의 ID가 예전 이름과 같아도 이름을 바꾼 뒤에는 그 ID를 유지한다. 이름을 다른 컴패니언이 다시 쓰더라도 대화는 원래 ID에 남는다.
+
+이전 버전에서 이미 ID가 바뀐 경우 같은 구역의 원장에 이름 변경·신규 등록·기존 ID 폐기가 함께 기록된 이력만 연결한다. 이전 ID가 재사용되거나 세션 경로가 충돌하면 자동 연결을 보류한다. 이때 표시 이름만으로 소유자를 추정하거나 세션 폴더를 덮어쓰지 않는다. 소유자를 확인할 수 없어 재개가 거부되면 새 세션으로 시작한다. 새 세션의 소유 기록은 세션 홈과 별도로 보관하므로 기존 폴더의 수정 시각을 바꿔도 이전 대화에 접근할 수 없다.
+
 **컴패니언별 업무** — 컴패니언 상세에서 **업무** 탭(`[data-seat-hub-tab="work"]`)을 선택한다. `/companions/<SEAT-ID>?tab=work` 아래의 케이스·루틴·실행 이력은 각각 `&view=cases`, `&view=routines`, `&view=runs`로 연다. 담당자는 해당 컴패니언으로 고정된다. 루틴 등록은 `/agents?seat=<SEAT-ID>&new_routine=1`이다.
 
 **기존 북마크 호환** — `/seats`는 컴패니언 목록의 이전 경로다. `/cases`와 `/cases/<CASE-ID>`는 각각 업무의 케이스 목록과 상세로, `/cases/new`는 등록 폼으로 이동한다. `/routines`는 `/work/runs?type=routine`, `/routines/<ROUTINE-ID>`는 루틴 설정 상세, `/routines?run=RRUN-123`은 `/work/runs/RRUN-123`으로 이동한다. 나머지 쿼리와 해시는 유지한다. 컴패니언의 `?tab=routines`는 `?tab=work&view=routines`로 바뀐다. 브라우저 경로 변경은 `/api/cases` 등 서버 API에 적용하지 않는다.
