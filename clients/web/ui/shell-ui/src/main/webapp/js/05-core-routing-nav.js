@@ -15,14 +15,15 @@
     const clean = String(rawPath || "").split(/[?#]/)[0].replace(/\/+$/, "");
     if (!clean || (clean !== "/projects" && !clean.startsWith("/projects/"))) return "";
     if (Array.isArray(menus) && menus.some(m => m.id === "projects")) return "";
-    if (clean === "/projects") return "/releases/stages";
+    const suffix = String(rawPath).match(/[?#].*$/)?.[0] || "";
+    if (clean === "/projects") return "/releases/stages" + suffix;
     const rest = clean.slice(10);
-    if (!rest || rest === "new") return "/releases/stages/new";
+    if (!rest || rest === "new") return "/releases/stages/new" + suffix;
     if (rest.endsWith("/edit")) {
       const stageId = rest.slice(0, -5).replace(/\/+$/, "");
-      return stageId ? ("/releases/stages/" + stageId) : "/releases/stages";
+      return (stageId ? ("/releases/stages/" + stageId) : "/releases/stages") + suffix;
     }
-    return "/releases/stages/" + rest;
+    return "/releases/stages/" + rest + suffix;
   }
   function menuPath() {
     const path = appPath();
@@ -328,6 +329,7 @@
       const subTitle = t("menu." + menu.id + ".sub", fullTitle);
       const a = document.createElement("md-navigation-rail-item");
       a.className = "dest";
+      a.dataset.guideMenu = menu.id;
       a.dataset.railGroup = group;
       if (prevRailGroup && prevRailGroup !== group) {
         a.classList.add("rail-group-start");
@@ -372,6 +374,7 @@
       if (railBar) {
         const tab = document.createElement("md-navigation-tab");
         tab.className = "dest";
+        tab.dataset.guideMenu = menu.id;
         tab.dataset.href = a.href;
         tab.label = shortTitle; tab.setAttribute("label", shortTitle);
         tab.title = fullTitle;
@@ -613,7 +616,7 @@
   }
   function isControlVisibleForDirty(el) {
     if (!el || el.isConnected === false) return false;
-    if (el.closest && el.closest("[hidden]")) return false;
+    if (el.closest && el.closest("[hidden]") && !el.closest("details[data-seat-editor]")) return false;
     const det = el.closest ? el.closest("details") : null;
     if (det && det.open === false) return false;
     return true;
@@ -791,6 +794,7 @@
   }
 
   function go(path, opts = {}) {
+    if (!opts.guide && typeof cancelActiveGuide === "function") cancelActiveGuide("navigation");
     // Keep the first destination until the operator explicitly discards the draft.
     if (!opts.force && pending?.kind === "leave_dirty") return Promise.resolve();
     const resolvedTarget = resolveLegacyProjectsRedirect(path) || canonicalWorkPath(path);
@@ -1275,6 +1279,9 @@
           $("nerv-view").replaceChildren();
         }
         $("nerv-view").dataset.screen = menu.id;
+        $("nerv-view").dataset.guideEdit = String(Boolean((manager && zone === "secure") ||
+          (menu.id === "seats" && body.can_manage_workspace_seats) ||
+          (menu.id === "releases" && body.can_operate_workspace_release)));
         drawSnapshot(draw, source, detail, update && opts.livePulse);
         if (menu.id === "inbox") inboxState$?.next({payloadText: source});
         if (!opts.refreshing && (menu.id === "cases" || menu.id === "inbox")) {
@@ -1572,7 +1579,7 @@
               return;
             }
             if (m.type === "dock.ui_guide") {
-              receiveDockUIGuide(m);
+              receiveDockUIGuide(m, ws);
               return;
             }
             if (m.type === "stream.output" && Array.isArray(m.tails)) {

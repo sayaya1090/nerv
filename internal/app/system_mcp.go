@@ -42,6 +42,13 @@ func (t UICommandType) Valid() bool {
 }
 
 type UICommand struct {
+	LabelKey    string   `json:"label_key,omitempty"`
+	FieldOrder  []string `json:"field_order,omitempty"`
+	CommandID   string   `json:"command_id,omitempty"`
+	ActionID    string   `json:"action_id,omitempty"`
+	StageID     string   `json:"stage_id,omitempty"`
+	MilestoneID string   `json:"milestone_id,omitempty"`
+
 	Type        UICommandType     `json:"type"`                  // navigate | highlight | attention | scroll | notify | fill | diagram
 	Path        string            `json:"path,omitempty"`        // internal console path for navigate (e.g. /releases)
 	Selector    string            `json:"selector,omitempty"`    // canonical CSS selector
@@ -71,13 +78,14 @@ type UIGuideEvent struct {
 type uiCommandCollectorKey struct{}
 
 type uiCommandCollector struct {
+	live  bool
 	mu    sync.Mutex
 	cmds  []UICommand
 	seq   int
 	onAdd func(seq int, cmds []UICommand)
 }
 
-func (c *uiCommandCollector) add(cmds ...UICommand) {
+func (c *uiCommandCollector) add(cmds ...UICommand) int {
 	c.mu.Lock()
 	var added []UICommand
 	for _, cmd := range cmds {
@@ -98,6 +106,7 @@ func (c *uiCommandCollector) add(cmds ...UICommand) {
 	if cb != nil {
 		cb(seq, added)
 	}
+	return len(added)
 }
 
 func (c *uiCommandCollector) snapshot() []UICommand {
@@ -227,9 +236,15 @@ func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, er
 	if len(a.Commands) == 0 {
 		return nil, errors.New("commands array must not be empty")
 	}
+	if len(a.Commands) > 20 {
+		return nil, errors.New("at most 20 commands")
+	}
 	var accepted []UICommand
 	for _, raw := range a.Commands {
 		cmd := UICommand{
+			ActionID:    raw.ActionID,
+			StageID:     raw.StageID,
+			MilestoneID: raw.MilestoneID,
 			Type:        NormalizeUICommandType(string(raw.Type)),
 			Path:        strings.TrimSpace(raw.Path),
 			Selector:    normalizeGuideSelector(raw.Selector),
@@ -241,9 +256,12 @@ func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, er
 			Description: strings.TrimSpace(raw.Description),
 			Value:       raw.Value,
 		}
+		if err := resolveGuideAction(&cmd); err != nil {
+			return nil, err
+		}
 		switch cmd.Type {
 		case UICmdNavigate:
-			if !strings.HasPrefix(cmd.Path, "/") || strings.Contains(cmd.Path, "..") || strings.Contains(cmd.Path, "://") {
+			if !strings.HasPrefix(cmd.Path, "/") || strings.HasPrefix(cmd.Path, "//") || strings.Contains(cmd.Path, "\\") || strings.Contains(cmd.Path, "..") || strings.Contains(cmd.Path, "://") {
 				return nil, fmt.Errorf("invalid navigate path %q", cmd.Path)
 			}
 		case UICmdHighlight, UICmdScroll:
@@ -281,6 +299,9 @@ func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, er
 					if len(v) > 8192 {
 						return nil, fmt.Errorf("fill value for %q exceeds 8192 bytes", sel)
 					}
+					if _, exists := cleaned[sel]; exists {
+						return nil, errors.New("duplicate fill selector")
+					}
 					cleaned[sel] = v
 				}
 				cmd.Fields = cleaned
@@ -300,13 +321,7 @@ func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, er
 		}
 		accepted = append(accepted, cmd)
 	}
-	if col, ok := ctx.Value(uiCommandCollectorKey{}).(*uiCommandCollector); ok && col != nil {
-		col.add(accepted...)
-	}
-	return map[string]any{
-		"queued":   len(accepted),
-		"commands": accepted,
-	}, nil
+	return s.dispatchGuide(ctx, accepted), nil
 }
 
 func (s *Service) mcpRenderDiagram(ctx context.Context, args json.RawMessage) (any, error) {

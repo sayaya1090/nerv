@@ -746,6 +746,7 @@
         const selectedSeat = dockSeats.find(s => s.seat_id === targetSeatId);
         const seatLabel = selectedSeat?.display_name || selectedSeat?.name || targetSeatId;
         const ctxPayload = {
+          locale: lang,
           page: currentPageLabel(),
           path: appPath(),
           zone: zone || "secure",
@@ -985,6 +986,7 @@
       }
     });
     window.addEventListener("popstate",()=>{
+      if (typeof cancelActiveGuide === "function") cancelActiveGuide("history");
       // Browser history bypasses go(). Keep an unsaved companion editor mounted
       // when the operator declines to leave, before switching workspace or view.
       const editor = document.querySelector("#seat-hub-body .seat-switch-box[open]");

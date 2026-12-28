@@ -303,6 +303,7 @@ final class MilestoneKanban {
             HTMLElement card = subCardIn(stagingHost, owners.get(i) + " / " + msId,
                     str(m, "title"), badge, tone);
             card.setAttribute("data-milestone-key", cardKey);
+            card.setAttribute("data-guide-release", relId);
             card.setAttribute("data-milestone-title", str(m, "title"));
             if (stageLocked) card.classList.add("is-stage-locked");
             boolean isManualEditable = canManage && !relFin && !stageLocked && str(m, "workflow").isEmpty();
@@ -559,8 +560,13 @@ final class MilestoneKanban {
                     ciFoot.className = "ms-card-footer";
                     final String targetWf = str(m, "workflow");
                     final String targetSt = stageId;
-                    textActionWithIcon(ciFoot, Labels.t("releases.rerunWorkflow", "이 워크플로만 재실행"),
+                    String rerunLabel = Labels.t("releases.rerunWorkflow", "이 워크플로만 재실행");
+                    HTMLElement rerun = textActionWithIcon(ciFoot, rerunLabel,
                             () -> Host.rerunReleaseTest(relId, targetSt, targetWf, true), Icons.GEARS);
+                    rerun.setAttribute("aria-label", rerunLabel);
+                    rerun.setAttribute("data-guide-action", "release.rerun");
+                    rerun.setAttribute("data-guide-stage", targetSt);
+                    rerun.setAttribute("data-guide-milestone", msId);
                 }
             } else if (!str(m, "script").isEmpty()) {
                 String scriptLabel = str(m, "script") + (bool(m, "detached") ? " (detached)" : "");

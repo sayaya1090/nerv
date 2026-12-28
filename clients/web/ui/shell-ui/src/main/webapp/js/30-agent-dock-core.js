@@ -626,7 +626,7 @@
   function currentPageLabel() {
     const p = appPath();
     const matched = (menus || []).find(m => m.path === p || (m.path && m.path !== "/" && p.startsWith(m.path + "/")));
-    if (matched?.title) return matched.title;
+    if (matched) return t("shell.companionTabs." + matched.id, t("menu." + matched.id, p));
     const h = $("heading")?.textContent?.trim();
     return h || p || "/";
   }

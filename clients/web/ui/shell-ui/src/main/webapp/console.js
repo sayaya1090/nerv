@@ -317,12 +317,16 @@
     if (e.key === "nerv.scanline" || e.key === "nerv.hazardBar") applySavedScanline();
   });
 
+  let labelRequest = 0;
   async function loadLabels(next) {
+    const request = ++labelRequest;
+    if (next !== lang) cancelActiveGuide("locale");
     let pack = {};
     try {
       const res = await fetch(BASE + "/i18n/language." + next + ".json", {credentials:"omit", cache:"no-store"});
       if (res.ok) pack = await res.json();
     } catch { /* fall back to built-in Korean */ }
+    if (request !== labelRequest) return;
     labels = pack && typeof pack === "object" ? pack : {};
     lang = next;
     window.__nerv_labels = Object.freeze({...labels});
@@ -1249,14 +1253,15 @@
     const clean = String(rawPath || "").split(/[?#]/)[0].replace(/\/+$/, "");
     if (!clean || (clean !== "/projects" && !clean.startsWith("/projects/"))) return "";
     if (Array.isArray(menus) && menus.some(m => m.id === "projects")) return "";
-    if (clean === "/projects") return "/releases/stages";
+    const suffix = String(rawPath).match(/[?#].*$/)?.[0] || "";
+    if (clean === "/projects") return "/releases/stages" + suffix;
     const rest = clean.slice(10);
-    if (!rest || rest === "new") return "/releases/stages/new";
+    if (!rest || rest === "new") return "/releases/stages/new" + suffix;
     if (rest.endsWith("/edit")) {
       const stageId = rest.slice(0, -5).replace(/\/+$/, "");
-      return stageId ? ("/releases/stages/" + stageId) : "/releases/stages";
+      return (stageId ? ("/releases/stages/" + stageId) : "/releases/stages") + suffix;
     }
-    return "/releases/stages/" + rest;
+    return "/releases/stages/" + rest + suffix;
   }
   function menuPath() {
     const path = appPath();
@@ -1562,6 +1567,7 @@
       const subTitle = t("menu." + menu.id + ".sub", fullTitle);
       const a = document.createElement("md-navigation-rail-item");
       a.className = "dest";
+      a.dataset.guideMenu = menu.id;
       a.dataset.railGroup = group;
       if (prevRailGroup && prevRailGroup !== group) {
         a.classList.add("rail-group-start");
@@ -1606,6 +1612,7 @@
       if (railBar) {
         const tab = document.createElement("md-navigation-tab");
         tab.className = "dest";
+        tab.dataset.guideMenu = menu.id;
         tab.dataset.href = a.href;
         tab.label = shortTitle; tab.setAttribute("label", shortTitle);
         tab.title = fullTitle;
@@ -1847,7 +1854,7 @@
   }
   function isControlVisibleForDirty(el) {
     if (!el || el.isConnected === false) return false;
-    if (el.closest && el.closest("[hidden]")) return false;
+    if (el.closest && el.closest("[hidden]") && !el.closest("details[data-seat-editor]")) return false;
     const det = el.closest ? el.closest("details") : null;
     if (det && det.open === false) return false;
     return true;
@@ -2025,6 +2032,7 @@
   }
 
   function go(path, opts = {}) {
+    if (!opts.guide && typeof cancelActiveGuide === "function") cancelActiveGuide("navigation");
     // Keep the first destination until the operator explicitly discards the draft.
     if (!opts.force && pending?.kind === "leave_dirty") return Promise.resolve();
     const resolvedTarget = resolveLegacyProjectsRedirect(path) || canonicalWorkPath(path);
@@ -2509,6 +2517,9 @@
           $("nerv-view").replaceChildren();
         }
         $("nerv-view").dataset.screen = menu.id;
+        $("nerv-view").dataset.guideEdit = String(Boolean((manager && zone === "secure") ||
+          (menu.id === "seats" && body.can_manage_workspace_seats) ||
+          (menu.id === "releases" && body.can_operate_workspace_release)));
         drawSnapshot(draw, source, detail, update && opts.livePulse);
         if (menu.id === "inbox") inboxState$?.next({payloadText: source});
         if (!opts.refreshing && (menu.id === "cases" || menu.id === "inbox")) {
@@ -2806,7 +2817,7 @@
               return;
             }
             if (m.type === "dock.ui_guide") {
-              receiveDockUIGuide(m);
+              receiveDockUIGuide(m, ws);
               return;
             }
             if (m.type === "stream.output" && Array.isArray(m.tails)) {
@@ -12942,7 +12953,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function currentPageLabel() {
     const p = appPath();
     const matched = (menus || []).find(m => m.path === p || (m.path && m.path !== "/" && p.startsWith(m.path + "/")));
-    if (matched?.title) return matched.title;
+    if (matched) return t("shell.companionTabs." + matched.id, t("menu." + matched.id, p));
     const h = $("heading")?.textContent?.trim();
     return h || p || "/";
   }
@@ -13771,16 +13782,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
       if (cur.getAttribute?.("role") === "tabpanel") {
-        let tabBtn = null;
-        if (cur.id) {
+        // Companion tabs share a single panel. Its labelledby is authoritative.
+        const labelledBy = cur.getAttribute("aria-labelledby");
+        let tabBtn = labelledBy ? document.getElementById(labelledBy) : null;
+        if (!tabBtn && cur.id) {
           const esc = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(cur.id) : cur.id.replace(/["\\]/g, "\\$&");
           tabBtn = document.querySelector(`[role="tab"][aria-controls="${esc}"], md-primary-tab[aria-controls="${esc}"], md-secondary-tab[aria-controls="${esc}"]`);
         }
-        if (!tabBtn) {
-          const labelledBy = cur.getAttribute("aria-labelledby");
-          if (labelledBy) tabBtn = document.getElementById(labelledBy);
-        }
-        if (tabBtn && tabBtn.getAttribute("aria-selected") !== "true" && tabBtn.getAttribute("data-active") !== "true") {
+        if (tabBtn && (tabBtn.getAttribute("role") === "tab" || ["MD-PRIMARY-TAB","MD-SECONDARY-TAB"].includes(tabBtn.tagName)) && !tabBtn.active && !tabBtn.hasAttribute("active") && tabBtn.getAttribute("aria-selected") !== "true" && tabBtn.getAttribute("data-active") !== "true") {
           const tabBar = tabBtn.closest?.("md-tabs");
           if (tabBar) {
             const allTabs = Array.from(tabBar.querySelectorAll("md-primary-tab, md-secondary-tab, [role='tab']"));
@@ -13815,41 +13824,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function resolveGuideTarget(selector, targetId) {
-    if (selector) {
-      try {
-        const all = document.querySelectorAll(selector);
-        for (const el of all) {
-          const vis = revealAndCheckVisible(el);
-          if (vis) return vis;
-        }
-      } catch { /* ignore invalid selector */ }
-    }
-    if (!targetId) return null;
+    return inspectGuideTarget(selector, targetId).el || null;
+  }
+
+  function inspectGuideTarget(selector, targetId) {
     const view = $("nerv-view") || document.body;
-    const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(targetId) : targetId.replace(/["\\]/g, "\\$&");
-    const direct = view.querySelector(
-      `[data-release-id="${escaped}"], [data-case-id="${escaped}"], [data-issue-id="${escaped}"], [data-handoff="${escaped}"], [data-artifact-ref="${escaped}"], [data-node-id="${escaped}"]`
-    );
-    if (direct) {
-      if (direct.classList?.contains("hub-wiki-tree-item") && !direct.classList.contains("is-selected")) {
-        direct.click();
-      }
-      const vis = revealAndCheckVisible(direct);
-      if (vis) return vis;
-    }
-    const candidates = view.querySelectorAll("md-outlined-card, .kanban-card, tr, .fg-node, article, li");
-    for (const c of candidates) {
-      if ((c.textContent || "").includes(targetId)) {
-        const vis = revealAndCheckVisible(c);
-        if (vis) return vis;
-      }
-    }
-    const projEl = view.querySelector(`[data-project-id="${escaped}"]`);
-    if (projEl) {
-      const vis = revealAndCheckVisible(projEl);
-      if (vis) return vis;
-    }
-    return null;
+    const id = CSS.escape(String(targetId || ""));
+    const scope = ["release-id","guide-release","case-id","issue-id","handoff","artifact-ref","node-id","project-id","seat-card","seat-editor"]
+      .map(key => '[data-' + key + '="' + id + '"]').join(",");
+    let matches;
+    try {
+      matches = Array.from((targetId ? view : document).querySelectorAll(selector || scope))
+        .filter(el => !targetId || el.closest(scope));
+    } catch { return {status:"missing"}; }
+    const visible = matches.filter(el => el.checkVisibility?.({visibilityProperty:true,opacityProperty:true}) ?? el.getClientRects().length);
+    if (visible.length) matches = visible;
+    if (matches.length !== 1) return {status:matches.length ? "duplicate" : "missing"};
+    const el = revealAndCheckVisible(matches[0]);
+    if (!el || (!el.hasAttribute("data-guide-json") && el.checkVisibility?.({visibilityProperty:true}) === false)) return {status:"hidden"};
+    if (el.disabled || el.closest("[disabled],[aria-disabled=true],[inert]")) return {status:"disabled"};
+    return {el, status:"success"};
   }
 
   let activeGuideCleanup = null;
@@ -15220,7 +15214,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function guideRacePromise(promise, timeoutMs, abort$ = null) {
-    const wrapped = Promise.resolve(promise).catch(() => {});
+    const wrapped = Promise.resolve(promise).then(() => true, () => false);
     if (guideHasRx && typeof rx.race === "function" && typeof rx.from === "function" && typeof rx.timer === "function") {
       const cancelObs = buildGuideCancel$(abort$);
       const raced = rx.race(rx.from(wrapped), rx.timer(timeoutMs)).pipe(rx.take(1));
@@ -15228,13 +15222,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return new Promise(resolve => {
         let settled = false;
         obs.subscribe({
-          next: () => { settled = true; },
+          next: value => { settled = value === true; },
           complete: () => resolve(settled),
           error: () => resolve(false)
         });
       });
     }
-    return Promise.race([wrapped, guideDelay(timeoutMs, abort$)]).then(() => true, () => false);
+    return Promise.race([wrapped, guideDelay(timeoutMs, abort$).then(() => false)]);
   }
 
   function guideWaitDockClose(drawer, timeoutMs, abort$ = null) {
@@ -15350,6 +15344,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         runAbort$.next("teardown");
         runAbort$.complete();
         if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+        for (const batch of runState.pendingBatches) for (const cmd of batch) finishGuide(cmd,"cancelled");
         if (typeof dockGuideExecuting !== "undefined") dockGuideExecuting = false;
         screenHelpTourRunning = false;
       };
@@ -15652,31 +15647,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           adv.open = true;
         }
       } else if (!$("proj-form")) {
-        if (!(await guideRacePromise(go("/releases/stages/new"), 5000, abort$))) return;
+        if (!(await guideRacePromise(go("/releases/stages/new",{guide:true}), 5000, abort$))) return;
         if (!(await guideDelay(120, abort$))) return;
       }
     }
     if (/^#new-rel-/.test(selector) && appPath().startsWith("/releases") && !$("submit-new-release")) {
-      if (!(await guideRacePromise(go("/releases/new"), 5000, abort$))) return;
+      if (!(await guideRacePromise(go("/releases/new",{guide:true}), 5000, abort$))) return;
       if (!(await guideDelay(120, abort$))) return;
-    }
-    // Automatically navigate to /seats and open seat-switch-box when filling a specific seat card
-    const seatCardMatch = selector.match(/\[data-seat-card=["']?([^"'\]]+)["']?\]/);
-    if (seatCardMatch) {
-      if (!appPath().startsWith("/companions") && !appPath().startsWith("/seats")) {
-        if (!(await guideRacePromise(go("/companions"), 5000, abort$))) return;
-        if (!(await guideDelay(120, abort$))) return;
-      }
-      const card = await guidePollUntil(
-        () => document.querySelector(`[data-seat-card="${seatCardMatch[1]}"]`),
-        2500,
-        80,
-        abort$
-      );
-      if (card) {
-        const editBox = card.querySelector("details.seat-switch-box");
-        if (editBox && !editBox.open) editBox.open = true;
-      }
     }
     // Wait for async workspace/user chip sets and workspace-role selects on /settings to finish hydrating before filling
     if (/^#(workspace-|seat-owners|user-workspaces)/.test(selector) && appPath() === "/settings") {
@@ -15782,18 +15759,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       mayRerender = true;
     } else if (tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD") {
       el.value = val;
-      el.setAttribute("value", val);
       el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
       el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
-      requestAnimationFrame(() => {
-        if (el.isConnected && el.value !== val) {
-          el.value = val;
-          el.setAttribute("value", val);
-          el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
-          el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
-        }
-      });
-    } else if (tag === "MD-FILTER-CHIP") {
+      } else if (tag === "MD-FILTER-CHIP") {
       const cur = isChipSelected(el);
       if (cur !== truthy) {
         el.click();
@@ -15834,7 +15802,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       el.value = val;
       el.dispatchEvent(new Event("input", {bubbles: true}));
       el.dispatchEvent(new Event("change", {bubbles: true}));
-    } else if (tag === "BUTTON" && (el.hasAttribute("data-case-id") || el.classList.contains("rel-case-chip") || el.hasAttribute("aria-pressed"))) {
+    } else if (tag === "BUTTON" && el.classList.contains("rel-case-chip")) {
       const cur = isChipSelected(el);
       if (cur !== truthy) {
         el.click();
@@ -15845,7 +15813,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       el.dispatchEvent(new Event("input", {bubbles: true}));
     } else {
       // Chip container / multi-select fieldset (#new-seat-capabilities, #workspace-repos, #workspace-seats, .rel-case-chips, etc.)
-      const chips = Array.from(el.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
+      const chips = Array.from(el.querySelectorAll("md-filter-chip, button.rel-case-chip"));
       if (chips.length === 0) return {ok: false, reason: "unsupported"};
       const wanted = val.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
       let touched = 0;
@@ -15876,11 +15844,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD" ||
         tag === "MD-FILTER-CHIP" || tag === "MD-CHECKBOX" || tag === "MD-SWITCH" ||
         tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA" ||
-        (tag === "BUTTON" && (el.hasAttribute("data-case-id") || el.classList.contains("rel-case-chip") || el.hasAttribute("aria-pressed"))) ||
+        (tag === "BUTTON" && el.classList.contains("rel-case-chip")) ||
         el.isContentEditable) {
       return false;
     }
-    return el.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip").length > 0;
+    return el.querySelectorAll("md-filter-chip, button.rel-case-chip").length > 0;
   }
 
   function chipIdentityKey(chip, fallbackIdx) {
@@ -15895,21 +15863,23 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     ).toLowerCase();
   }
 
-  async function applyGuideChipContainer(selector, rawValue, abort$ = null) {
+  async function applyGuideChipContainer(selector, rawValue, abort$ = null, id = "") {
     const val = rawValue == null ? "" : String(rawValue);
     const wanted = val.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
-    const initialContainer = resolveGuideTarget(selector, "");
+    const initialContainer = resolveGuideTarget(selector, id);
     if (!initialContainer) return {ok: false, reason: "missing"};
-    const initialChips = Array.from(initialContainer.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
+    const initialChips = Array.from(initialContainer.querySelectorAll("md-filter-chip, button.rel-case-chip"));
     if (initialChips.length === 0) return {ok: false, reason: "unsupported"};
 
     const chipKeys = initialChips.map((c, idx) => chipIdentityKey(c, idx));
     let touched = 0;
     for (let ci = 0; ci < chipKeys.length; ci++) {
-      const container = await waitForGuideTarget(selector, "", 1500, abort$);
+      const container = await waitForGuideTarget(selector, id, 1500, abort$);
       if (!container) break;
-      const liveChips = Array.from(container.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
-      const chip = liveChips.find((c, idx) => chipIdentityKey(c, idx) === chipKeys[ci]) || liveChips[ci];
+      const liveChips = Array.from(container.querySelectorAll("md-filter-chip, button.rel-case-chip"));
+      const matches = liveChips.filter((c, idx) => chipIdentityKey(c, idx) === chipKeys[ci]);
+      if (matches.length !== 1) return {ok:false,reason:matches.length ? "duplicate" : "missing"};
+      const chip = matches[0];
       if (!chip || chip.disabled || chip.hasAttribute("disabled")) continue;
       const shouldSelect = wanted.some(tok => chipMatchesToken(chip, tok));
       if (isChipSelected(chip) !== shouldSelect) {
@@ -15925,7 +15895,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
     }
-    const finalContainer = resolveGuideTarget(selector, "");
+    const finalContainer = resolveGuideTarget(selector, id);
     if (finalContainer) {
       guidePulseClass(finalContainer, "dock-filled", 3000);
     }
@@ -16018,7 +15988,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return true;
   }
 
-  function receiveDockUIGuide(ev) {
+  function receiveDockUIGuide(ev, socket) {
+    if (ev?.zone && ev.zone !== zone) return false;
     if (!ev || !Array.isArray(ev.commands) || ev.commands.length === 0) return false;
     if (String(ev.workspace_id || "") !== String(workspaceID || "")) return false;
     const seatId = String(ev.seat_id || "").trim();
@@ -16039,6 +16010,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return sess === dockPrivateSession || sess === dockSessionBySeat[seatId];
     });
     if (!pendingMsg) return false;
+    if (socket) for (const cmd of interactiveCmds) {
+      if (!cmd.command_id) continue;
+      if (reqId && pendingMsg.requestId !== reqId) return false;
+      guideSockets.set(cmd,socket);
+    }
     const keys = [reqId, inqId, String(pendingMsg.requestId || "").trim(), String(pendingMsg.inquiryId || "").trim()].filter(Boolean);
     const batchAnchor = inqId || reqId || String(pendingMsg.requestId || "").trim();
     const batchKey = (seq > 0 && batchAnchor) ? `${batchAnchor}#seq:${seq}` : "";
@@ -16115,15 +16091,177 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return true;
   }
 
+  const guideSockets = new WeakMap();
+  function finishGuide(cmd, status, fields, el) {
+    const socket = guideSockets.get(cmd);
+    if (!socket) {
+      if (!cmd.command_id && fields && fields.includes("success")) showToast(t("guide.review","확인 후 직접 저장하세요."));
+      return;
+    }
+    guideSockets.delete(cmd);
+    if (cmd.type === "fill" && !fields) fields = Array(Object.keys(cmd.fields || {}).length || 1).fill(status);
+    const expected = cmd.label_key && labels[cmd.label_key];
+    const matches = expected && el && [el.label, el.getAttribute("label"), el.getAttribute("aria-label"), el.textContent]
+      .some(value => value?.trim() === expected);
+    const ack = {op:"guide_result", command_id:cmd.command_id, status, fields, locale:matches ? lang : ""};
+    if (socket.readyState === 1) socket.send(JSON.stringify(ack));
+    if (fields || status !== "success") {
+      const keys = cmd.field_order || Object.keys(cmd.fields || {}).sort();
+      const results = (fields || [status]).map((v,i) => {
+        const field = (keys[i] || cmd.selector || "").match(/seat-switch-(instructions|responsibility)/)?.[1];
+        const name = field ? t("seats."+field, field) : String(i+1);
+        return name + " · " + t("guide.result."+v, v);
+      });
+      showToast(results.join(" / ") + (fields?.includes("success") ? " " + t("guide.review", "") : ""));
+    }
+  }
+
+  async function navigateGuide(path, abort$, cancelled) {
+    const route = resolveLegacyProjectsRedirect(path) || canonicalWorkPath(path);
+    const target = new URL(buildAppURL(route), location.origin);
+    if (target.searchParams.has("zone") && target.searchParams.get("zone") !== zone) return "forbidden";
+    if (route === "/inbox" && DrawerStore.isInboxOpen()) closeInboxDrawer();
+    if (!route.startsWith("/") || target.origin !== location.origin) return "forbidden";
+    if (location.href === target.href) return "success";
+    if (hasActiveDirtyForm() && appPath() === target.pathname.slice(BASE.length)) return "dirty";
+    if (!(await guideRacePromise(go(route,{guide:true}), 8000, abort$)) || cancelled()) return cancelled() ? "cancelled" : "timeout";
+    if (pending?.kind === "leave_dirty") return "dirty";
+    if (!await guidePollUntil(() => !navInFlight, 5000, 80, abort$)) return "timeout";
+    if (!await guideAfterFrame(120,abort$) || cancelled()) return "cancelled";
+    return location.href === target.href ? "success" : "mismatch";
+  }
+
+  function guideField(cmd, selector) {
+    const seat = selector.match(/\[data-seat-(?:card|editor)=["']?([^"'\]]+)["']?\]/);
+    const field = selector.match(/\.seat-switch-(responsibility|instructions)(?![-\w])/);
+    if (!seat && !field && !selector.includes(".seat-switch-")) return {selector, id:cmd.target_id};
+    const current = appPath().match(/^\/companions\/([^/]+)(?:\/edit)?$/);
+    const id = cmd.target_id || seat?.[1] || (current && safeDecodeURIComponent(current[1]));
+    if (!id || id === "." || id === ".." || (seat && seat[1] !== id)) return {status:"missing"};
+    const path = "/companions/" + encodeURIComponent(id) + "/edit";
+    const editor = 'details[data-seat-editor="' + CSS.escape(id) + '"]';
+    const inner = field ? "md-outlined-text-field.seat-switch-" + field[1] : selector.replace(seat?.[0] || "", "").trim();
+    return {path, editor, selector:editor+" "+inner, id, field:field?.[1]};
+  }
+
+  async function fillGuide(cmd, abort$, cancelled) {
+    const keys = cmd.field_order || Object.keys(cmd.fields || {}).sort();
+    if (!keys.length) keys.push(cmd.selector);
+    const items = keys.map(key => ({...guideField(cmd,normalizeGuideSelector(key)), value:cmd.fields?.[key] ?? cmd.value ?? ""}));
+    const paths = new Set(items.map(item => item.path).filter(Boolean));
+    if (paths.size > 1 || (paths.size && items.some(item => !item.path && !item.status))) return finishGuide(cmd,"forbidden");
+    if (paths.size) {
+      const [path] = paths;
+      if (appPath() !== path) {
+        const status = await navigateGuide(path,abort$,cancelled);
+        if (status !== "success") return finishGuide(cmd,status);
+      }
+      if ($("nerv-view").dataset.guideEdit === "false") return finishGuide(cmd,"forbidden");
+    }
+    for (const item of [...items].sort((a,b) => fillFieldPriority(a.selector || "") - fillFieldPriority(b.selector || ""))) {
+      if (cancelled()) break;
+      if (item.status) continue;
+      const {selector, id, value, editor, path} = item;
+      if (editor) {
+        const boxes = await guidePollUntil(() => {
+          const nodes = document.querySelectorAll(editor);
+          return nodes.length && nodes;
+        },2500,80,abort$);
+        if (cancelled()) break;
+        if (!boxes || boxes.length !== 1) { item.status = boxes ? "duplicate" : "missing"; continue; }
+        if (appPath() !== path || !boxes[0].closest('[data-seat-hub-panel="config"]')) { item.status="mismatch"; continue; }
+        boxes[0].open = true;
+        if (item.field === "instructions" && boxes[0].querySelector(".seat-switch-instructions[hidden]")) {
+          const edit = boxes[0].querySelectorAll(".seat-inst-mode-edit");
+          if (edit.length === 1) edit[0].click();
+        }
+      } else await prepareFillContext(selector,abort$);
+      if (cancelled() || pending?.kind === "leave_dirty") break;
+      const el = await waitForGuideTarget(selector,id,2500,abort$);
+      if (cancelled()) break;
+      if (!el) { item.status = navInFlight ? "timeout" : inspectGuideTarget(selector,id).status; continue; }
+      if (editor && (!el.closest(editor) || appPath() !== path)) { item.status="mismatch"; continue; }
+      if (el.closest("#confirm,#agent-dock,#login") || el.matches("#zone,#active-workspace,.lang-select,button:not(.rel-case-chip),input[type=submit],input[type=button],input[type=reset],input[type=file],input[type=hidden]") ||
+          el.readOnly || el.hasAttribute("readonly") || isSensitiveFillTarget(el,selector)) { item.status="forbidden"; continue; }
+      if (dirtyTouchedEls.has(el) && dirtyBaselineMap.get(el) !== readControlValue(el)) { item.status="dirty"; continue; }
+      captureControlBaseline(el,false);
+      const chip = isGuideChipContainer(el);
+      const res = chip ? await applyGuideChipContainer(selector,value,abort$,id) : applyGuideFillValue(el,value,selector);
+      if (!res.ok) { item.status=["duplicate","missing"].includes(res.reason) ? res.reason : "mismatch"; continue; }
+      dockFilledPath = appPath();
+      if (editor) dirtyTouchedEls.add(el);
+      if (/^#prov-/.test(selector)) window.__nervProvisionBridge?.afterFill?.();
+      item.baseline = dirtyBaselineMap.get(el);
+      item.scalar = el.matches("md-outlined-text-field,md-filled-text-field,textarea,input:not([type=checkbox]):not([type=radio])");
+      item.status = "success";
+      if (res.mayRerender || editor) await guideAfterFrame(140,abort$);
+    }
+    if (!cancelled()) await guideAfterFrame(100,abort$);
+    let last;
+    for (const item of items) {
+      if (cancelled() || !item.status) item.status="cancelled";
+      if (item.status !== "success") continue;
+      const {el,status} = inspectGuideTarget(item.selector,item.id);
+      if (!el) item.status=status;
+      else if ((item.path && appPath() !== item.path) || (item.scalar && String(el.value) !== String(item.value))) item.status="mismatch";
+      else {
+        if (item.editor) {
+          if (item.baseline !== undefined) dirtyBaselineMap.set(el,item.baseline);
+          dirtyTouchedEls.add(el);
+          dirtyTrackedEls.add(el);
+          syncDirtyBodyClass();
+        }
+        last = el;
+      }
+    }
+    if (last) last.scrollIntoView({block:"center"});
+    const fields = items.map(item => item.status);
+    finishGuide(cmd,new Set(fields).size === 1 ? fields[0] : "partial",fields,last);
+    return fields.filter(v => v==="success").length;
+  }
+
+  async function guideVisualTarget(cmd,abort$,cancelled) {
+    let selector = cmd.selector;
+    let id = cmd.target_id;
+    if (cmd.action_id?.startsWith("companion.")) {
+      if (appPath().endsWith("/edit")) selector = guideField(cmd,selector).selector;
+      id = "";
+    }
+    if (cmd.action_id === "inbox.full" && !$("inbox-drawer-toggle")?.hidden && !DrawerStore.isInboxOpen()) openInboxDrawer();
+    if (["release.deploy","release.request","release.rerun"].includes(cmd.action_id)) {
+      const stage = CSS.escape(cmd.stage_id);
+      selector += '[data-guide-stage="' + stage + '"]';
+      if (cmd.milestone_id) selector += '[data-guide-milestone="' + CSS.escape(cmd.milestone_id) + '"]';
+      const nodes = document.querySelectorAll('.rel-pipe-stage[data-node-id="st:'+stage+'"]:has(> [data-guide-stage-release="'+CSS.escape(id)+'"])');
+      if (nodes.length > 1) return {status:"duplicate"};
+      if (cmd.action_id !== "release.rerun" && nodes.length && !nodes[0].classList.contains("is-selected")) nodes[0].click();
+    }
+    const el = await waitForGuideTarget(selector,id,3000,abort$);
+    if (cancelled()) return {status:"cancelled"};
+    if (!el && cmd.stage_id && $("nerv-view").dataset.guideEdit === "false") return {status:"forbidden"};
+    if (!el) return navInFlight ? {status:"timeout"} : inspectGuideTarget(selector,id);
+    if (cmd.action_id?.startsWith("settings.") && el.matches("#settings-category-tabs md-primary-tab") && !el.active) {
+      if (hasActiveDirtyForm()) return {status:"dirty"};
+      el.click();
+      if (!await guidePollUntil(()=>el.active,1000,50,abort$)) return {status:"timeout"};
+    }
+    el.scrollIntoView({block:"center",behavior:"instant"});
+    if (el.tabIndex < 0 && !el.hasAttribute("tabindex")) el.setAttribute("tabindex","-1");
+    el.focus({preventScroll:true});
+    const rect = el.getBoundingClientRect();
+    if (!el.isConnected || rect.bottom <= 0 || rect.top >= innerHeight || rect.right <= 0 || rect.left >= innerWidth) return {status:"hidden"};
+    return {status:"success",el};
+  }
+
   async function executeDockUICommands(commands, abort$ = null) {
     if (!Array.isArray(commands) || commands.length === 0) return;
     const mySeq = ++dockGuideSeq;
-    const isCancelled = () => mySeq !== dockGuideSeq || Boolean(abort$ && abort$.closed);
+    const scope = [zone,workspaceID,lang,dockSeatId];
+    const isCancelled = () => mySeq !== dockGuideSeq || Boolean(abort$ && abort$.closed) ||
+      !isDockGuideTabVisible() || scope.some((v,i) => v !== [zone,workspaceID,lang,dockSeatId][i]);
     hideGuideOverlay();
     dockGuideExecuting = true;
     let totalFilled = 0;
-    let totalMissed = 0;
-    let hasFollowupFeedback = false;
     const attentionTotal = commands.filter(c => c && c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
     const hasVisualGuideCmd = commands.some(c => c && (c.type === "fill" || c.type === "attention" || c.type === "highlight" || c.type === "scroll"));
     const hasFillCmd = commands.some(c => c && c.type === "fill");
@@ -16138,131 +16276,35 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (isCancelled()) return;
       const cmd = commands[i];
       if (!cmd || !cmd.type) continue;
-      if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
-        const navTarget = (typeof resolveLegacyProjectsRedirect === "function" && resolveLegacyProjectsRedirect(cmd.path)) || cmd.path;
-        // A guide can open a form or switch a companion tab without changing the pathname.
-        const target = new URL(canonicalWorkPath(navTarget), location.origin);
-        const current = new URLSearchParams(location.search);
-        const changedQuery = [...target.searchParams].some(([key, value]) => key !== "ws" && current.get(key) !== value);
-        if (changedQuery || normalizeGuideNavPath(navTarget) !== normalizeGuideNavPath(appPath())) {
-          if (!(await guideRacePromise(go(navTarget), 8000, abort$))) return;
-          if (pending?.kind === "leave_dirty") return;
-          if (isCancelled()) return;
-          await guidePollUntil(() => !navInFlight, 5000, 80, abort$);
-          if (isCancelled()) return;
-          if (!(await guideAfterFrame(120, abort$))) return;
+      if ((cmd.type === "navigate" || cmd.action_id) && cmd.path) {
+        const status = await navigateGuide(cmd.path, abort$, isCancelled);
+        if (status !== "success") { finishGuide(cmd,status); break; }
+      }
+      if (cmd.type === "fill") {
+        totalFilled += await fillGuide(cmd,abort$,isCancelled) || 0;
+      } else if (["scroll","highlight","attention"].includes(cmd.type)) {
+        const {el,status} = await guideVisualTarget(cmd,abort$,isCancelled);
+        if (isCancelled()) break;
+        if (!el) {
+          finishGuide(cmd,status);
+          if (!cmd.command_id) showToast(t("guide.targetMissing","안내 대상을 찾지 못했습니다."));
+          continue;
         }
-      } else if (cmd.type === "fill") {
-        const entries = (cmd.fields && typeof cmd.fields === "object" && Object.keys(cmd.fields).length > 0)
-          ? Object.entries(cmd.fields)
-              .map(([k, v]) => [normalizeGuideSelector(k), v])
-              .filter(([k]) => Boolean(k))
-              .sort((a, b) => fillFieldPriority(a[0]) - fillFieldPriority(b[0]))
-          : (cmd.selector ? [[normalizeGuideSelector(cmd.selector), cmd.value ?? ""]] : []);
-        let lastFilledEl = null;
-        let sawRerender = false;
-        const appliedScalarEntries = [];
-        for (const [sel, val] of entries) {
-          if (isCancelled()) return;
-          await prepareFillContext(sel, abort$);
-          if (isCancelled()) return;
-          const el = await waitForGuideTarget(sel, "", 5000, abort$);
-          if (isCancelled()) return;
-          if (!el) {
-            totalMissed++;
-            continue;
-          }
-          openAncestorDetails(el);
-          const chipContainer = isGuideChipContainer(el);
-          const res = chipContainer
-            ? await applyGuideChipContainer(sel, val, abort$)
-            : applyGuideFillValue(el, val, sel);
-          if (isCancelled()) return;
-          if (res.ok) {
-            totalFilled++;
-            dockFilledPath = appPath();
-            lastFilledEl = res.el || el;
-            if (/^#prov-/.test(sel) && window.__nervProvisionBridge && typeof window.__nervProvisionBridge.afterFill === "function") {
-              window.__nervProvisionBridge.afterFill();
-            }
-            if (!chipContainer && !el.hasAttribute("data-guide-json") && val != null && String(val) !== "") {
-              appliedScalarEntries.push([sel, val]);
-            }
-            if (res.mayRerender) {
-              sawRerender = true;
-              if (!(await guideAfterFrame(140, abort$))) return;
-            }
-          } else {
-            totalMissed++;
-          }
-        }
-        if (sawRerender && appliedScalarEntries.length > 0 && !isCancelled()) {
-          if (!(await guideAfterFrame(80, abort$))) return;
-          if (isCancelled()) return;
-          for (const [sel, val] of appliedScalarEntries) {
-            const curEl = resolveGuideTarget(sel, "");
-            if (!curEl) continue;
-            const curTag = String(curEl.tagName || "").toUpperCase();
-            if (curTag === "MD-OUTLINED-TEXT-FIELD" || curTag === "MD-FILLED-TEXT-FIELD" ||
-                curTag === "INPUT" || curTag === "TEXTAREA") {
-              const curVal = String(curEl.value ?? "");
-              if (curVal !== String(val)) {
-                applyGuideFillValue(curEl, val, sel);
-              }
-            }
-          }
-        }
-        if (lastFilledEl && lastFilledEl.isConnected) {
-          lastFilledEl.scrollIntoView({behavior: "auto", block: "center"});
-        }
-        if (cmd.message) {
-          showToast(cmd.message);
-          hasFollowupFeedback = true;
-        }
-      } else if (cmd.type === "scroll") {
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id, 5000, abort$);
-        if (isCancelled()) return;
-        if (el) el.scrollIntoView({behavior: "auto", block: "center"});
-        else showToast(t("guide.targetMissing", "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
-      } else if (cmd.type === "highlight") {
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id, 5000, abort$);
-        if (isCancelled()) return;
-        if (el) showGuideOverlay(el, {style: "pulse", abort$});
-        else showToast(t("guide.highlightMissing", "강조할 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
-      } else if (cmd.type === "attention") {
-        hasFollowupFeedback = true;
-        const style = cmd.style || "coachmark";
+        const style = cmd.type === "attention" ? cmd.style || "coachmark" : "pulse";
         if (style !== "pulse") attentionIdx++;
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id, 5000, abort$);
-        if (isCancelled()) return;
-        if (el) {
-          const outcome = await showGuideOverlay(el, {
-            style,
-            message: cmd.message || cmd.description,
-            position: cmd.position,
-            stepIndex: attentionIdx,
-            stepTotal: attentionTotal,
-            abort$
-          });
-          if (isCancelled() || (attentionTotal > 1 && outcome === "cancel")) {
-            break;
-          }
-        } else {
-          const fallbackMsg = cmd.message || cmd.description;
-          showToast(fallbackMsg ? t("guide.targetMissingWithMsg", "{msg} (현재 화면에서 대상 항목을 찾을 수 없습니다)", {msg: fallbackMsg}) : t("guide.targetMissing", "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
-        }
-      } else if (cmd.type === "notify" && cmd.message) {
-        hasFollowupFeedback = true;
-        showToast(cmd.message);
+        const overlay = cmd.type !== "scroll" && showGuideOverlay(el, {
+          style, message:cmd.message || cmd.description, position:cmd.position,
+          stepIndex:attentionIdx, stepTotal:attentionTotal, abort$
+        });
+        finishGuide(cmd,"success",null,el);
+        if (style !== "pulse" && await overlay === "cancel") break;
+      } else {
+        if (cmd.type === "notify" && cmd.message) showToast(cmd.message);
+        finishGuide(cmd,"success");
       }
     }
-    if (totalFilled > 0 && !hasFollowupFeedback) {
-      const suffix = totalMissed > 0 ? t("guide.fillMissedSuffix", " ({n}개 항목은 현재 화면에서 찾지 못함)", {n: totalMissed}) : "";
-      showToast(t("guide.fillSuccess", "입력 항목 {n}개를 채웠습니다. 내용을 확인한 뒤 직접 저장해 주세요.{suffix}", {n: totalFilled, suffix}));
-    } else if (totalFilled === 0 && totalMissed > 0 && !hasFollowupFeedback) {
-      showToast(t("guide.fillNoneFound", "입력할 항목을 현재 화면에서 찾지 못했습니다. 화면 상태를 확인해 주세요."));
-    }
     } finally {
+      for (const cmd of commands) finishGuide(cmd,"cancelled");
       if (mySeq === dockGuideSeq) {
         dockGuideExecuting = false;
         if (!(abort$ && abort$.closed)) {
@@ -19125,6 +19167,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const selectedSeat = dockSeats.find(s => s.seat_id === targetSeatId);
         const seatLabel = selectedSeat?.display_name || selectedSeat?.name || targetSeatId;
         const ctxPayload = {
+          locale: lang,
           page: currentPageLabel(),
           path: appPath(),
           zone: zone || "secure",
@@ -19364,6 +19407,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     });
     window.addEventListener("popstate",()=>{
+      if (typeof cancelActiveGuide === "function") cancelActiveGuide("history");
       // Browser history bypasses go(). Keep an unsaved companion editor mounted
       // when the operator declines to leave, before switching workspace or view.
       const editor = document.querySelector("#seat-hub-body .seat-switch-box[open]");
