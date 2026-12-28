@@ -160,7 +160,7 @@ func (s *Service) checkpointProof(ctx context.Context, c *caseflow.Case, pending
 // Reconcile only on a complete proof. Clearing, retiring the obsolete prompt
 // and verifying share one sequence guard, including across coordinator restarts.
 func (s *Service) reconcileCheckpoint(ctx context.Context, c *caseflow.Case, events []ledger.Event, finishing bool, spent int) (*AutonomousSolveResult, error) {
-	if len(c.PullRequests) == 0 || len(events) == 0 || c.Aborted || c.Interrupted || c.ParentCase != "" || c.BackMerge != nil || c.VerificationTarget != nil || c.RemoteHandoff != nil {
+	if c.Repair != nil || len(c.PullRequests) == 0 || len(events) == 0 || c.Aborted || c.Interrupted || c.ParentCase != "" || c.BackMerge != nil || c.VerificationTarget != nil || c.RemoteHandoff != nil {
 		return nil, nil
 	}
 	pending, seq, err := pendingCheckpointsFromEvents(events)

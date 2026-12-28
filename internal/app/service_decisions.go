@@ -380,6 +380,9 @@ func (s *Service) HasLiveQuestion(decisionID string) bool {
 
 func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string, override *CaseProposalOverride, nativeText ...string) error {
 	decItem := c.Decisions[decisionID]
+	if option == caseflow.AssignRepair || (decItem.Repair != nil && option != "defer" && option != "abort_case" && option != "reject_repair") {
+		return errors.New("수정 배정은 수신함의 전용 승인으로 처리하세요")
+	}
 	if decItem.Resolved && decItem.Kind == caseflow.KindCasePropose && decItem.CaseProposal != nil && decItem.SelectedOption == option {
 		return s.applyCaseProposalResolution(ctx, c, decItem, option)
 	}
@@ -441,6 +444,9 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 		}
 	}
 	if decItem.Kind == caseflow.KindAgentClarify && option == "complete_without_changes" {
+		if c.Repair != nil {
+			return errors.New("수정 배정은 독립 검증 후 완료할 수 있습니다")
+		}
 		if reason := unfinishedTodoReason(s.ListCaseSteps(caseID, c.Zone, c.Zone)); reason != "" {
 			return errors.New(reason)
 		}

@@ -593,6 +593,10 @@ func cloneCase(src *caseflow.Case) *caseflow.Case {
 		return nil
 	}
 	cp := *src
+	if src.Repair != nil {
+		a := *src.Repair
+		cp.Repair = &a
+	}
 	if src.BackMerge != nil {
 		bm := *src.BackMerge
 		cp.BackMerge = &bm
@@ -622,6 +626,10 @@ func cloneCase(src *caseflow.Case) *caseflow.Case {
 }
 
 func cloneDecisionItem(d caseflow.DecisionItem) caseflow.DecisionItem {
+	if d.Repair != nil {
+		a := *d.Repair
+		d.Repair = &a
+	}
 	d.CandidateTargets = slices.Clone(d.CandidateTargets)
 	if d.NativeQuestion != nil {
 		nq := *d.NativeQuestion

@@ -4510,6 +4510,8 @@
             });
           } else if (res?.action_error) {
             showNotice(t("shell.done.decision_action_error", "결정은 저장됐지만 후속 작업에 실패했습니다. {error}", {error: String(res.action_error)}), true, true, "error");
+          } else if (res?.repair_accepted) {
+            showNotice(t("shell.done.repairAccepted", "{companion}에 수정 작업을 배정하고 실행 요청을 접수했습니다. 실제 시작 여부는 케이스({id})에서 확인하세요.", {companion: res.assigned_seat, id: caseId}), false, true, "success");
           } else if (res?.rerun_dispatched && res.verification_case_id) {
             showNotice(t("shell.done.verification_accepted", "결정을 저장하고 검증 요청을 접수했습니다. 실제 시작 여부는 검증 케이스({id})에서 확인하세요.", {id: res.verification_case_id}), false, true, "success");
           } else if (res?.rerun_dispatched) {
@@ -6553,6 +6555,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             });
           } else if (result?.action_error) {
             showNotice(t("shell.done.decision_action_error", "결정은 저장됐지만 후속 작업에 실패했습니다. {error}", {error: String(result.action_error)}), true, true, "error");
+          } else if (result?.repair_accepted) {
+            showNotice(t("shell.done.repairAccepted", "{companion}에 수정 작업을 배정하고 실행 요청을 접수했습니다. 실제 시작 여부는 케이스({id})에서 확인하세요.", {companion: result.assigned_seat, id: action.body.case_id}), false, true, "success");
           } else if (result?.rerun_dispatched && result.verification_case_id) {
             showNotice(t("shell.done.verification_accepted", "결정을 저장하고 검증 요청을 접수했습니다. 실제 시작 여부는 검증 케이스({id})에서 확인하세요.", {id: result.verification_case_id}), false, true, "success");
           } else if (result?.rerun_dispatched) {
