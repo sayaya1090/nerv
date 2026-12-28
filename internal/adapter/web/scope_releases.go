@@ -78,6 +78,17 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		writeJSONError(w, http.StatusInternalServerError, msg)
 		return
 	}
+	// Return before the regular list path reconciles running scripts or inspects CI.
+	if r.URL.Query().Has("retrospective") {
+		id := r.URL.Query().Get("retrospective")
+		rel, ok := rels[id]
+		if !ok || z != zone.Secure || rel.Zone != z || isWS && rel.WorkspaceID != ws.ID {
+			writeJSONError(w, http.StatusNotFound, "release not found")
+			return
+		}
+		writeNoStoreJSON(w, http.StatusOK, s.svc.InspectReleaseRetrospective(r.Context(), rel, rels))
+		return
+	}
 	for id, rel := range rels {
 		if !rel.State.CanUpdateMilestones() {
 			continue

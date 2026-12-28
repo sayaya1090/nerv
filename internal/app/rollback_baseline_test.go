@@ -1,11 +1,14 @@
 package app
 
 import (
+	"encoding/json"
 	"os/exec"
 	"strings"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
 func TestResolveRollbackBaselineDuringRetro(t *testing.T) {
@@ -82,6 +85,32 @@ func TestRollbackBaselineStageAndRepresentative(t *testing.T) {
 
 	check := func(want, reason, tagCommit string) {
 		t.Helper()
+		before, err := s.ListReleases(t.Context(), zone.Secure)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args, _ := json.Marshal(map[string]any{"release_id": r.ReleaseID, "retrospective": true})
+		other := WithMCPCallerScope(t.Context(), MCPCallerScope{WorkspaceID: "unrelated", Role: zone.RoleViewer})
+		if _, err := s.mcpReleaseOverview(other, archetype.Seat{Zone: zone.Secure}, args); err == nil {
+			t.Fatal("unrelated workspace read")
+		}
+		v, err := s.mcpReleaseOverview(t.Context(), archetype.Seat{Zone: zone.Secure}, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view := v.(ReleaseRetrospective)
+		if len(view.Next) != 1 || view.Next[0].StageID != "st-prod" || view.Next[0].Ref != want || view.Next[0].Basis.ReceiptID != "receipt-5" || view.Next[0].Basis.Reason != reason || view.LocalCommit != tagCommit || view.PlannedRef != r.Deployment.RollbackRef || view.CheckedAt.IsZero() || view.LocalAt.IsZero() {
+			t.Fatalf("retro %+v", view)
+		}
+		after, err := s.ListReleases(t.Context(), zone.Secure)
+		a, _ := json.Marshal(before)
+		b, _ := json.Marshal(after)
+		if err != nil || string(a) != string(b) {
+			t.Fatal("retrospective mutated history")
+		}
+		if _, err = s.mcpReleaseOverview(t.Context(), archetype.Seat{Zone: zone.Open}, args); err == nil {
+			t.Fatal("open access")
+		}
 		for _, id := range []string{"st-stg", "st-prod"} {
 			plan := delivery.Release{ReleaseID: "next"}
 			if err := s.ResolveReleaseDefaultsFromProject(t.Context(), id, &plan, "", ""); err != nil {

@@ -134,3 +134,19 @@ test('Publication approval is candidate-bound and cannot be queued offline', () 
   assert.equal(result.options.queueable, false);
   assert.equal(send('rel', 'other', '{}').options.queueable, true);
 });
+
+test('release retrospective is on demand, fresh and scoped to the initiating workspace', async () => {
+  const shell = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/09-manager-actions.js'), 'utf8');
+  const src = shell.slice(shell.indexOf('async function loadReleaseRetrospective'), shell.indexOf('async function loadConnectorCI'));
+  const calls = [], results = [];
+  const [load, switchWorkspace] = new Function('request', 'zone', 'workspaceID',
+    src + '; return [loadReleaseRetrospective, () => { workspaceID = "other"; }];'
+  )(async (url, opts) => { calls.push([url, opts]); return {release_id:'rel &'}; }, 'secure', 'nerv');
+  assert.equal(calls.length, 0);
+  await load('rel &', data => results.push(JSON.parse(data)));
+  assert.deepEqual(calls[0], ['/api/releases?zone=secure&retrospective=rel%20%26', {skipEtag:true}]);
+  const pending = load('rel &', data => results.push(JSON.parse(data)));
+  switchWorkspace();
+  await pending;
+  assert.deepEqual(results, [{release_id:'rel &'}]);
+});

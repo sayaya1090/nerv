@@ -4683,6 +4683,17 @@
       }
     });
   }
+  async function loadReleaseRetrospective(id, done) {
+    const currentZone = zone, currentWorkspace = workspaceID;
+    if (currentZone !== "secure") return done("{}");
+    let data;
+    try {
+      data = await request("/api/releases?zone=secure&retrospective=" + encodeURIComponent(id), {skipEtag:true});
+    } catch {
+      data = {};
+    }
+    if (currentZone === zone && currentWorkspace === workspaceID) done(JSON.stringify(data || {}));
+  }
   async function loadConnectorCI(onResult) {
     if (!zone) return;
     const current = epoch, reqZone = zone;
@@ -19971,7 +19982,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     recordTestEvidence:updateReleaseMilestone,
     createCase, archiveCase, extendCaseBudget, assignCaseWorkspace, updateCaseReleaseOptions, archiveCompletedCases, requestProtectedPaths, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
-    proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
+    proposeRelease, planRelease, updateReleasePlan, loadReleaseRetrospective, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
     inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadOrgImpact, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat, restartSeat,
     runSchedulerJob, refreshAgentQuota, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,

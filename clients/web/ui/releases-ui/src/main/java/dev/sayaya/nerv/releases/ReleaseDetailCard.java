@@ -72,6 +72,68 @@ final class ReleaseDetailCard {
         fallback();
     }-*/;
 
+    private static String observation(String code) {
+        switch (code) {
+            case "match": return Labels.t("releases.retro.match", "후보 일치");
+            case "mismatch": return Labels.t("releases.retro.mismatch", "후보 불일치");
+            case "missing": return Labels.t("releases.retro.missing", "태그 없음");
+            case "permission_denied": return Labels.t("releases.retro.permission_denied", "권한 부족");
+            case "missing_or_hidden": return Labels.t("releases.retro.missing_or_hidden", "부재 또는 접근 제한");
+            case "local_tag_verified": return Labels.t("releases.retro.local_tag_verified", "로컬 태그와 배포 커밋 일치");
+            case "tag_mismatch": return Labels.t("releases.retro.tag_mismatch", "로컬 태그 불일치로 SHA 사용");
+            case "tag_missing_or_unresolved": return Labels.t("releases.retro.tag_missing_or_unresolved", "로컬 태그 없음 또는 해석 불가");
+            case "repository_unavailable": return Labels.t("releases.retro.repository_unavailable", "로컬 저장소 접근 불가");
+            case "no_valid_deployment": return Labels.t("releases.retro.no_valid_deployment", "유효한 배포 이력 없음");
+            case "sync_commit": return Labels.t("releases.retro.sync_commit", "동기화 배포 커밋 사용");
+            case "head_prefix_match": return Labels.t("releases.retro.head_prefix_match", "후보 SHA 접두부 일치");
+            case "head_mismatch": return Labels.t("releases.retro.head_mismatch", "노트의 비교 대상 불일치");
+            default: return code.isEmpty() ? Labels.t("releases.retro.unknown", "미확인") : code;
+        }
+    }
+
+    private static String valueOrUnknown(JSONObject data, String key) {
+        String value = data == null ? "" : str(data, key);
+        return value.isEmpty() ? Labels.t("releases.retro.unknown", "미확인") : value;
+    }
+
+    private static void retrospective(HTMLElement card, String releaseId) {
+        HTMLElement section = add(card, "div", "");
+        section.style.setProperty("overflow-wrap", "anywhere");
+        HTMLElement button = add(section, "md-outlined-button", Labels.t("releases.retro.title", "태그와 다음 운영 Rollback 기준 조회"));
+        HTMLElement body = add(section, "div", "");
+        body.setAttribute("aria-live", "polite");
+        button.addEventListener("click", event -> {
+            button.setAttribute("disabled", "");
+            body.textContent = Labels.t("releases.retro.loading", "조회 중…");
+            Host.loadReleaseRetrospective(releaseId, raw -> {
+                button.removeAttribute("disabled");
+                JSONObject data = parse(raw);
+                JSONObject remote = data == null ? null : obj(data, "remote");
+                if (remote == null || !releaseId.equals(str(data, "release_id"))) {
+                    body.textContent = Labels.t("releases.retro.unknown", "미확인");
+                    return;
+                }
+                body.textContent = "";
+                field(body, Labels.t("releases.retro.candidate", "회고 후보"), str(data, "version") + " · " + str(data, "candidate_sha"));
+                field(body, Labels.t("releases.retro.plan", "현재 계획의 Rollback 기준"), valueOrUnknown(data, "planned_rollback_ref"));
+                field(body, Labels.t("releases.retro.local", "로컬 Git 태그 → 커밋"), observation(str(data, "local_status")) + " · " + valueOrUnknown(data, "local_commit") + " · " + str(data, "local_checked_at"));
+                field(body, Labels.t("releases.retro.remote", "GitHub 태그 객체"), str(data, "connector") + " " + str(data, "remote_repo") + " · " + str(remote, "object_type") + " " + valueOrUnknown(remote, "object_sha") + " · " + str(data, "checked_at"));
+                field(body, Labels.t("releases.retro.commit", "원격 역참조 커밋"), observation(str(remote, "status")) + " · " + valueOrUnknown(remote, "commit_sha"));
+                field(body, Labels.t("releases.retro.notes", "GitHub 릴리즈 노트 비교 범위"), observation(str(remote, "notes_status")) + " · " + valueOrUnknown(remote, "notes_compare_base") + " → " + valueOrUnknown(remote, "notes_head"));
+                List<JSONObject> defaults = Releases.objects(data, "next_production");
+                if (defaults.isEmpty()) field(body, Labels.t("releases.retro.next", "다음 운영 Rollback 기본값"), Labels.t("releases.retro.unknown", "미확인"));
+                for (JSONObject next : defaults) {
+                    field(body, Labels.t("releases.retro.next", "다음 운영 Rollback 기본값") + " · " + str(next, "stage_id"), valueOrUnknown(next, "rollback_ref"));
+                    JSONObject basis = obj(next, "rollback_basis");
+                    field(body, Labels.t("releases.retro.why", "선택 이유"), str(next, "policy") + " · " + (basis == null ? Labels.t("releases.retro.unknown", "미확인") : observation(str(basis, "reason"))));
+                    if (basis == null) continue;
+                    field(body, Labels.t("releases.retro.receipt", "배포 이력 · 영수증"), str(basis, "release_id") + " · " + str(basis, "version") + " · " + valueOrUnknown(basis, "receipt_id") + " · " + str(basis, "deployed_at"));
+                    field(body, Labels.t("releases.retro.basis", "선택 후보 · 로컬 태그 커밋"), valueOrUnknown(basis, "candidate_sha") + " · " + valueOrUnknown(basis, "tag_commit"));
+                }
+            });
+        });
+    }
+
     void renderReleaseDetailCard(HTMLElement target, JSONObject row, List<JSONObject> cases, Map<String, JSONObject> stageById, boolean canManage, boolean canRevert, Set<String> archivedIds) {
         JSONObject r = obj(row, "release");
         String cardStage = "__unassigned__".equals(host.selectedGraphStage) ? "" : host.selectedGraphStage;
@@ -360,6 +422,8 @@ final class ReleaseDetailCard {
                 c.appendChild(relMeta);
             }
         }
+
+        if ("secure".equals(str(r, "zone"))) retrospective(c, relId);
 
         // 3. Deduplicated external links (omit PR/CI links already shown in PR gate & CI report)
         JSONObject prReport = obj(row, "pr_report");

@@ -15,7 +15,8 @@ import (
 
 func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, args json.RawMessage) (any, error) {
 	var a struct {
-		ReleaseID string `json:"release_id"`
+		Retrospective bool   `json:"retrospective"`
+		ReleaseID     string `json:"release_id"`
 	}
 	if len(args) > 0 {
 		_ = json.Unmarshal(args, &a)
@@ -33,10 +34,19 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 	}
 
 	relID := strings.TrimSpace(a.ReleaseID)
+	if a.Retrospective && relID == "" {
+		return nil, errors.New("retrospective requires release_id")
+	}
 	if relID != "" {
 		rel, ok := rels[relID]
 		if !ok || (scoped && rel.WorkspaceID != wsScope.ID) {
 			return nil, fmt.Errorf("release %q not found", relID)
+		}
+		if a.Retrospective {
+			if z != zone.Secure || rel.Zone != z {
+				return nil, zone.ErrZoneReadDenied
+			}
+			return s.InspectReleaseRetrospective(ctx, rel, rels), nil
 		}
 		var ciRep *delivery.ReleaseCIReport
 		hasWorkflow := slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool {

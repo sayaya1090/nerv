@@ -47,6 +47,29 @@ module.exports = async function checkReleaseCheckboxes(browser, url) {
         const labels = page.locator('.milestone-board .ms-chk-label');
         await labels.first().waitFor({state: 'attached'});
         const names = await labels.allTextContents();
+        // Only the retrospective read is mocked here. Exercise the compiled
+        // release card, bridge and response rendering in both locales.
+        const strings = require('../releases-ui/src/main/i18n/language.' + locale.split('-')[0] + '.json');
+        await page.evaluate(() => {
+          const original = window.fetch;
+          window.fetch = async (input, init) => {
+            const id = new URL(input.url || input, location.href).searchParams.get('retrospective');
+            if (!id) return original(input, init);
+            if ((init?.method || 'GET') !== 'GET') throw new Error('unexpected mutation');
+            return Response.json({
+              release_id: id, planned_rollback_ref: 'plan-v0', local_status: 'match',
+              remote: {status:'mismatch', notes_compare_base:'notes-v1', notes_head:'bbbbbbbb', commit_sha:'c'.repeat(40)},
+              next_production: [{stage_id:'prod', rollback_ref:'next-v2', rollback_basis:{receipt_id:'rcpt-test', reason:'local_tag_verified'}}]
+            });
+          };
+        });
+        const inspect = page.getByText(strings['releases.retro.title'], {exact:true}).first();
+        await inspect.click({timeout:8000});
+        for (const value of ['plan-v0','notes-v1','next-v2','rcpt-test', strings['releases.retro.mismatch']]) {
+          await page.getByText(value, {exact:false}).first().waitFor({timeout:5000});
+        }
+        console.log('PASS release retrospective', locale, width);
+
         assert.equal(names.length, 6);
         // Checklist labels are user content, independent of the console locale.
         // Test tab order before any saves can replace a sibling between key presses.
