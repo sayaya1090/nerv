@@ -55,6 +55,9 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	validateOwner := s.verificationOwnerValidator(ctx, rel.Zone, rel.WorkspaceID)
 	rel.TestSchedule = slices.Clone(rel.TestSchedule)
 	for i, m := range rel.TestSchedule {
+		if m.DeploymentProof != nil || m.VerificationHold != nil || m.DefectRef != "" || m.Status == delivery.MilestoneBlocked || m.IndependentDeployment() && m.Status == delivery.MilestonePassed {
+			return "", errors.New("verification observations cannot be supplied in a release plan")
+		}
 		rel.TestSchedule[i].VerificationRecovery = ""
 		rel.TestSchedule[i].MilestoneCompletion = delivery.MilestoneCompletion{}
 		if err := validateOwner(m.Mode, m.MilestoneID, m.OwnerSeat); err != nil {
@@ -197,7 +200,11 @@ type ReleasePlanPatch struct {
 }
 
 // A verification case belongs to one plan, even when the candidate SHA is unchanged.
-func invalidateVerificationCase(m *delivery.TestMilestone, reason string) {
+func invalidateVerificationCase(m *delivery.TestMilestone, reason string, candidateChanged bool) {
+	if !candidateChanged {
+		m.DeploymentProof = nil
+	}
+	retainPages(m)
 	m.VerificationRecovery = ""
 	m.MilestoneCompletion = delivery.MilestoneCompletion{}
 	if m.VerificationCaseID == "" {
@@ -319,7 +326,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 				return delivery.Release{}, errors.New("reviewed test schedule is empty")
 			}
 			for _, m := range patch.TestSchedule {
-				if m.VerificationRecovery != "" || m.MilestoneCompletion != (delivery.MilestoneCompletion{}) || m.Workflow != "" || m.Trigger != "" || m.VerifiedSHA != "" || m.WaiveDecisionID != "" || m.Status != delivery.MilestonePending || len(m.Evidence) != 0 {
+				if m.DeploymentProof != nil || m.VerificationHold != nil || m.DefectRef != "" || m.VerificationRecovery != "" || m.MilestoneCompletion != (delivery.MilestoneCompletion{}) || m.Workflow != "" || m.Trigger != "" || m.VerifiedSHA != "" || m.WaiveDecisionID != "" || m.Status != delivery.MilestonePending || len(m.Evidence) != 0 {
 					return delivery.Release{}, errors.New("replacement test steps must be pending")
 				}
 			}
@@ -414,7 +421,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			for i := range cur.TestSchedule {
 				// In multi-repo candidate updates, preserve repo-scoped milestones whose bound
 				// target repo SHA and artifact did not change; invalidate everything else.
-				if patch.HasCandidates &&
+				if patch.HasCandidates && !cur.TestSchedule[i].IndependentDeployment() &&
 					len(cur.Deployment.Candidates) > 0 &&
 					cur.TestSchedule[i].Status == delivery.MilestonePassed &&
 					strings.TrimSpace(cur.TestSchedule[i].TargetRepo) != "" {
@@ -422,7 +429,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 						continue
 					}
 				}
-				invalidateVerificationCase(&cur.TestSchedule[i], resetCause)
+				invalidateVerificationCase(&cur.TestSchedule[i], resetCause, shaChanged && patch.Connector == nil && patch.TestPlanReview == nil)
 				cur.TestSchedule[i].Status = delivery.MilestonePending
 				cur.TestSchedule[i].Evidence = nil
 				cur.TestSchedule[i].VerifiedSHA = ""
@@ -471,7 +478,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 					delete(cur.TestDispatches, delivery.TestDispatchKey(m.StageID, m.Workflow))
 					delete(cur.TestDispatches, m.Workflow)
 				}
-				invalidateVerificationCase(&cur.TestSchedule[i], resetCause)
+				invalidateVerificationCase(&cur.TestSchedule[i], resetCause, false)
 				cur.TestSchedule[i].Status = delivery.MilestonePending
 				cur.TestSchedule[i].Evidence = nil
 				cur.TestSchedule[i].VerifiedSHA = ""

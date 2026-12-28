@@ -1,5 +1,65 @@
 # 릴리즈 후보별 CI/E2E 마일스톤 검증
 
+## 독립 배포 검증의 증빙 계약
+
+`nerv_release_overview`에서 현재 후보와 `test_schedule`의 검증 케이스, 담당자, 체크리스트 ID를 확인한다. 접근 제한이나 기록 누락 시 해당 검증 케이스에서 `nerv_release_update_milestone`을 호출한다. 아래는 세 항목 중 두 번째만 확인한 예다.
+
+```json
+{
+  "release_id": "REL-example",
+  "milestone_id": "out-of-band-deploy",
+  "status": "blocked",
+  "checklist": [
+    {"id":"chk-1","checked":false},
+    {"id":"chk-2","checked":true},
+    {"id":"chk-3","checked":false}
+  ],
+  "block_reason": "Actions 원본을 열 수 없음",
+  "needed_evidence": "중단 구간의 Actions job 및 nerv-demo 커밋 원본과 격리 훈련 로그"
+}
+```
+
+반환된 상태와 `verification_hold`의 `missing`, `reason`, `needed`, `owner`, `resume`을 확인한다. 보류 중에는 운영 승격이 차단된다. 강제 재실행도 기존 케이스를 유지한다. 릴리즈 카드의 검증 케이스에서 원본을 전달받으면 같은 후보인지 확인한 후 새 근거를 `comment` 또는 `deployment_proof`에 담아 `running`으로 재개하거나 최종 판정을 제출한다. 확인된 결함은 `failed`와 함께 `defect_ref`에 실패 로그 위치와 재현 근거를 기록한다. 독립 배포에서 이 근거가 없는 실패는 보류로 기록된다. 면제는 수신함의 해당 항목 면제 승인이 필요하며 운영 배포 승인도 별도로 필요하다.
+
+### 후보별 교체와 게시 기록
+
+모든 항목을 확인한 뒤 `passed`와 체크리스트, 원본 위치를 담은 `comment`, 다음 형식의 `deployment_proof`를 제출한다. 아래 예시는 필드 형식만 보여준다. 검증자는 [운영 절차](OPERATIONS.md)의 격리 훈련 로그와 GitHub 원본을 직접 대조한다. 서버는 제출된 관측값을 검증하며 GitHub 조회나 러너 측정을 대신하지 않는다.
+
+```json
+{
+  "candidate_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "drill_run_id":"drill-example",
+  "replaced":true, "restarted":true, "restored":true,
+  "pages":{
+    "source_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "drill_run_id":"drill-example",
+    "run_id":"123", "job_id":"456",
+    "job_url":"https://github.com/sayaya1090/nerv/actions/runs/123/job/456",
+    "workflow":"console-demo-pages", "runner":"example-runner",
+    "labels":["self-hosted","nerv-local"], "conclusion":"success",
+    "publish_step":"Publish to sayaya1090/nerv-demo (gh-pages)",
+    "publish_conclusion":"success",
+    "demo_commit":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "commit_url":"https://github.com/sayaya1090/nerv-demo/commit/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "commit_message":"Deploy console demo from sayaya1090/nerv@aaaaaaa",
+    "outage_start":"2026-01-01T00:00:00Z",
+    "job_start":"2026-01-01T00:01:00Z",
+    "publish_start":"2026-01-01T00:02:00Z",
+    "commit_time":"2026-01-01T00:02:30Z",
+    "publish_end":"2026-01-01T00:03:00Z",
+    "job_end":"2026-01-01T00:04:00Z",
+    "outage_end":"2026-01-01T00:05:00Z",
+    "basis":"격리 훈련의 pages_evidence_matched와 완료된 job 및 게시 커밋 원본 대조"
+  }
+}
+```
+
+- 같은 훈련의 `start`, `swapped_while_down`, `healthy`, `backup_restored`, `local_drill_passed`를 확인한다. 게시 증거가 없으면 `pages`를 생략하고 보류한다. 로컬 데모와 중단 구간 밖의 성공은 게시 통과 근거로 사용할 수 없다. 중단 시작과 종료는 서비스 중단과 마지막 중단 확인 시각을 사용한다.
+- 위 예시처럼 입력 측정값이 없으면 해당 후보에서만 사용한다. 재사용하려면 원본 제출 시 `deployment_proof.inputs`와 `pages.inputs`에 동일한 `script_sha256`, `workflow_sha256`, `runner_sha256`을 넣는다. 각 값은 소문자 64자리 SHA-256이다. 스크립트와 호출 의존 파일, 워크플로와 참조 액션의 고정 리비전, 러너 식별·레이블·OS·도구 버전·네트워크 및 게시 권한 구성을 각각 정렬된 JSON으로 정규화하고 UTF-8로 해시한다. 측정 목록과 방법을 원본 근거에 남기고 비밀값은 제외한다.
+- 후보 변경 후 **교체 훈련은 다시 수행**한다. 기존 게시 기록이 남아 있고 새로 측정한 세 값이 모두 같으면 새 훈련 ID와 현재 `inputs`, 비교 근거 `reuse_basis`를 제출하고 `pages`는 생략한다. 서버가 보존한 원본 SHA, 실행 ID, 근거가 연결됐는지 확인한다. 입력이 바뀌거나 동일성을 확인할 수 없으면 새 게시 증거를 확보한다.
+
+## CI와 E2E 검증 구성
+
 아래 CASE-18 설계안의 설정 단위는 **배포 대상**이다. 테스트는 대상에 연결한 CI에서 실행한다. 콘솔에는 CI 작업과 선택한 필수 테스트 ID의 보고서 판정 근거가 표시된다. 아래 Linux·macOS 시나리오 중 플랫폼별 독립 재실행은 설계 예시다. 현재 콘솔의 재실행 단위는 설정한 워크플로다. [현재 설정 절차](#콘솔에서-배포-대상에-테스트-연결하기)
 
 설계안에서 NERV는 후보를 지정할 때 **실행돼야 할 테스트와 플랫폼**을 확정하고, CI가 남긴 **실제 실행 증거**와 대조한다. 필수 조합 전체가 현재 후보에서 통과해야 마일스톤을 자동 완료한다.

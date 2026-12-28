@@ -44,6 +44,22 @@ final class MilestoneKanban {
     }
 
     static void renderVerification(HTMLElement parent, JSONObject m) {
+        JSONObject hold = obj(m, "verification_hold");
+        if (MilestoneStatus.BLOCKED.matches(str(m, "status")) && hold != null) {
+            HTMLElement box = add(parent, "div", Labels.t("releases.ms.blocked", "증빙 보류"));
+            box.setAttribute("data-verification-hold", "true");
+            box.className = "ms-failure-summary";
+            List<String> missing = new ArrayList<>();
+            for (JSONValue id : values(hold, "missing")) {
+                if (id.isString() != null) missing.add(id.isString().stringValue());
+            }
+            field(box, Labels.t("releases.ms.missing", "미확인 항목"), String.join(", ", missing));
+            field(box, Labels.t("releases.ms.reason", "보류 사유"), str(hold, "reason"));
+            field(box, Labels.t("releases.ms.needed", "필요 증빙"), str(hold, "needed"));
+            field(box, Labels.t("releases.ms.holdOwner", "담당자"), str(hold, "owner"));
+            field(box, Labels.t("releases.ms.resume", "재개 방법"), str(hold, "resume"));
+            return;
+        }
         String recovery = str(m, "verification_recovery").trim();
         if (!recovery.isEmpty()) {
             HTMLElement warning = add(parent, "div", recovery);
@@ -278,6 +294,8 @@ final class MilestoneKanban {
                 target = lanePending; laneKey = "pending"; laneCounts[0]++; tone = "neutral"; badge = Labels.t("releases.msLocked", "선행 스테이지 대기");
             } else {
                 switch (effectiveStatus) {
+                    case "blocked":
+                        target = lanePending; laneKey = "pending"; laneCounts[0]++; tone = "warn"; badge = Labels.t("releases.ms.blocked", "증빙 보류"); break;
                     case "running":
                         target = laneRunning; laneKey = "running"; laneCounts[1]++; tone = "active"; badge = Labels.t("releases.s025", "진행 중"); break;
                     case "passed":
@@ -306,7 +324,7 @@ final class MilestoneKanban {
             card.setAttribute("data-guide-release", relId);
             card.setAttribute("data-milestone-title", str(m, "title"));
             if (stageLocked) card.classList.add("is-stage-locked");
-            boolean isManualEditable = canManage && !relFin && !stageLocked && str(m, "workflow").isEmpty();
+            boolean isManualEditable = !MilestoneStatus.BLOCKED.matches(status) && canManage && !relFin && !stageLocked && str(m, "workflow").isEmpty();
             if (isManualEditable) {
                 final String curStatus = effectiveStatus.isEmpty() ? "pending" : effectiveStatus;
                 card.setAttribute("draggable", "true");
@@ -580,7 +598,9 @@ final class MilestoneKanban {
                             () -> Host.rerunReleaseScript(relId, targetSt, targetMs, true), Icons.GEARS);
                 }
             } else if (!stageLocked && canManage && !relFin) {
+                boolean held = MilestoneStatus.BLOCKED.matches(status);
                 HTMLElement evidenceBox = add(card, "details", "");
+                if (held) evidenceBox.setAttribute("hidden", "");
                 evidenceBox.className = "ms-drawer-box";
                 HTMLElement evSum = add(evidenceBox, "summary", "");
                 evSum.className = "ms-drawer-summary";
@@ -608,16 +628,16 @@ final class MilestoneKanban {
                 },false);
                 HTMLElement foot = add(card, "footer", "");
                 foot.className = "ms-card-footer";
-                if (!MilestoneStatus.PASSED.matches(effectiveStatus)) {
+                if (!held && !MilestoneStatus.PASSED.matches(effectiveStatus)) {
                     HTMLElement passBtn = textActionWithIcon(foot, Labels.t("releases.s071", "통과 처리"),
                             () -> Host.updateReleaseMilestone(relId, msId, "passed", "", ""), Icons.CIRCLE_CHECK_SOLID);
                     passBtn.classList.add("ms-pass-btn");
                 }
-                if (!MilestoneStatus.RUNNING.matches(effectiveStatus) && !MilestoneStatus.fromWire(effectiveStatus).isDone()) {
+                if (!held && !MilestoneStatus.RUNNING.matches(effectiveStatus) && !MilestoneStatus.fromWire(effectiveStatus).isDone()) {
                     textActionWithIcon(foot, Labels.t("releases.s072", "진행 시작"),
                             () -> Host.updateReleaseMilestone(relId, msId, "running", "", ""), Icons.GEARS);
                 }
-                if (!MilestoneStatus.FAILED.matches(status) && !MilestoneStatus.fromWire(status).isDone()) {
+                if (!held && !MilestoneStatus.FAILED.matches(status) && !MilestoneStatus.fromWire(status).isDone()) {
                     HTMLElement failBtn = textActionWithIcon(foot, Labels.t("releases.s073", "실패 처리"),
                             () -> Host.updateReleaseMilestone(relId, msId, "failed", "", ""), Icons.BAN);
                     failBtn.classList.add("ms-fail-btn");

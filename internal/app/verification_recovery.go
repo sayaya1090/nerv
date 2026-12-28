@@ -44,6 +44,9 @@ func (a verificationAttempt) owned() (bool, error) {
 
 func verificationPlan(r delivery.Release, m delivery.TestMilestone) string {
 	// Progress is mutable. Checklist identity, order, owner and inputs are not.
+	m.DeploymentProof = nil
+	m.VerificationHold = nil
+	m.DefectRef = ""
 	m.Comments = nil
 	m.Evidence = nil
 	m.Attachments = nil
@@ -323,7 +326,7 @@ func (s *Service) recoverVerificationSchedule(ctx context.Context, r delivery.Re
 		if operatorCompleted(m) || m.Mode != delivery.MilestoneModeAgentAuto || m.VerificationCaseID == "" || r.StageBlockedByUpstream(m.StageID) {
 			continue
 		}
-		if m.Status != delivery.MilestoneRunning && m.Status != delivery.MilestonePassed && m.VerificationRecovery == "" {
+		if m.Status != delivery.MilestoneRunning && m.Status != delivery.MilestonePassed && m.Status != delivery.MilestoneBlocked && m.VerificationRecovery == "" {
 			continue
 		}
 		if err := s.recoverVerification(ctx, r, m); err != nil && !errors.Is(err, port.ErrLedgerSeqConflict) {
@@ -445,6 +448,15 @@ func (s *Service) recoverVerification(ctx context.Context, r delivery.Release, m
 	if !allowed || m.OwnerSeat != "" && m.OwnerSeat != c.AssignedSeat || s.prepareWorkSeat(r.WorkspaceID, r.Zone, seat) != nil {
 		if m.Status == delivery.MilestoneRunning {
 			return fail("검증 담당 권한을 확인할 수 없습니다")
+		}
+		return nil
+	}
+	// A hold is never a crashed attempt. Only replay a fully journaled
+	// submission made against this exact hold before a restart.
+	if m.Status == delivery.MilestoneBlocked {
+		if save := pendingVerification(events); save != nil && save.Scope == verificationScope(r, m) {
+			_, err := s.savePendingVerification(ctx, c, save)
+			return err
 		}
 		return nil
 	}

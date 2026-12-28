@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 // ReleaseFailureTriageActionResult captures the follow-up effect executed when an operator
@@ -171,15 +173,26 @@ func tailRunes(s string, maxRunes int) string {
 // idempotently queues a release_failure_triage card on the secure global ledger for each
 // (release_id, milestone_id, candidate_binding) tuple that has not been triaged yet.
 func (s *Service) AutoRequestReleaseFailureTriage(ctx context.Context, releaseID string, ciReport *delivery.ReleaseCIReport) (int, error) {
+	s.triageMu.Lock()
+	defer s.triageMu.Unlock()
+	for attempt := 0; ; attempt++ {
+		n, err := s.requestFailureTriage(ctx, releaseID, ciReport)
+		if attempt >= 2 || !errors.Is(err, port.ErrLedgerSeqConflict) {
+			return n, err
+		}
+	}
+}
+
+func (s *Service) requestFailureTriage(ctx context.Context, releaseID string, ciReport *delivery.ReleaseCIReport) (int, error) {
 	cleanID := strings.TrimSpace(releaseID)
 	if cleanID == "" {
 		return 0, nil
 	}
-	rels, err := s.ListReleases(ctx, zone.Secure)
+	snap, err := s.loadReleaseGlobalSnapshot(ctx)
 	if err != nil {
 		return 0, err
 	}
-	rel, ok := rels[cleanID]
+	rel, ok := snap.releases[cleanID]
 	if !ok || !rel.State.CanUpdateMilestones() || rel.Zone != zone.Secure || s.GetReleaseArchive(rel.ReleaseID, zone.Secure, rel.Zone).Archived {
 		return 0, nil
 	}
@@ -193,17 +206,12 @@ func (s *Service) AutoRequestReleaseFailureTriage(ctx context.Context, releaseID
 		checkRel.ProjectCIMilestones(ciReport)
 	}
 
-	globalDecs, err := s.GlobalDecisions(ctx)
-	if err != nil {
-		return 0, err
-	}
-	resolved, _ := s.AllResolvedDecisions(ctx)
-
-	created := 0
+	globalDecs, resolved := snap.globalDecs, snap.resolved
+	var batch []ledger.Event
 	for _, m := range checkRel.TestSchedule {
 		// Interrupted verification already has a case and a recovery decision.
 		// A missing run owner is not evidence of a candidate defect.
-		if m.Status != delivery.MilestoneFailed || m.VerificationRecovery != "" {
+		if m.Status != delivery.MilestoneFailed || m.VerificationRecovery != "" || m.IndependentDeployment() && m.DefectRef == "" {
 			continue
 		}
 		msID := strings.TrimSpace(m.MilestoneID)
@@ -245,6 +253,9 @@ func (s *Service) AutoRequestReleaseFailureTriage(ctx context.Context, releaseID
 		evLines := []string{
 			fmt.Sprintf("target_release: %s", rel.ReleaseID),
 			fmt.Sprintf("milestone_id: %s", msID),
+		}
+		if m.DefectRef != "" {
+			evLines = append(evLines, "defect_ref: "+m.DefectRef)
 		}
 		if strings.TrimSpace(m.StageID) != "" {
 			evLines = append(evLines, fmt.Sprintf("stage_id: %s", strings.TrimSpace(m.StageID)))
@@ -323,23 +334,23 @@ func (s *Service) AutoRequestReleaseFailureTriage(ctx context.Context, releaseID
 		}
 		raw, mErr := json.Marshal(dec)
 		if mErr != nil {
-			return created, mErr
+			return 0, mErr
 		}
-		if _, aErr := s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		batch = append(batch, ledger.Event{
 			Type:  ledger.DecisionRequested,
 			Zone:  zone.Secure,
 			Actor: ledger.Actor{Kind: "system", ID: "release_ci"},
 			Data:  raw,
-		}); aErr != nil {
-			return created, aErr
-		}
+		})
 		globalDecs[decID] = dec
-		created++
 	}
-	if created > 0 {
+	if len(batch) > 0 {
+		if err := s.appendGlobalIfSeq(ctx, zone.Secure, snap.seqByZone[zone.Secure], batch...); err != nil {
+			return 0, err
+		}
 		s.notifyRuntimeChange(zone.Secure)
 	}
-	return created, nil
+	return len(batch), nil
 }
 
 // IsReleaseFailureTriageStale reports whether a pending release_failure_triage card is
@@ -368,7 +379,7 @@ func (s *Service) IsReleaseFailureTriageStale(card caseflow.DecisionItem, rels m
 	}
 	for _, m := range checkRel.TestSchedule {
 		if m.MilestoneID == milestoneID {
-			return m.VerificationRecovery != "" || m.Status == delivery.MilestonePassed || m.Status == delivery.MilestoneWaived
+			return m.VerificationRecovery != "" || m.Status == delivery.MilestoneBlocked || m.IndependentDeployment() && m.DefectRef == "" || m.Status == delivery.MilestonePassed || m.Status == delivery.MilestoneWaived
 		}
 	}
 	return true
@@ -400,6 +411,10 @@ func (s *Service) ExecuteReleaseFailureTriageAction(ctx context.Context, card ca
 		return res, nil
 	}
 
+	if res.Action == "create_fix_case" {
+		s.triageMu.Lock()
+		defer s.triageMu.Unlock()
+	}
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil {
 		return res, err
@@ -412,11 +427,14 @@ func (s *Service) ExecuteReleaseFailureTriageAction(ctx context.Context, card ca
 	switch res.Action {
 	case "create_fix_case":
 		for _, m := range rel.TestSchedule {
-			if m.MilestoneID == milestoneID && m.VerificationRecovery != "" {
+			if m.MilestoneID == milestoneID && (m.VerificationRecovery != "" || m.Status == delivery.MilestoneBlocked || m.Mode == delivery.MilestoneModeAgentAuto && (m.Status != delivery.MilestoneFailed || m.IndependentDeployment() && m.DefectRef == "")) {
 				return res, fmt.Errorf("%w: %s 검증 재개 결정을 확인하세요", ErrInvalidReleaseState, m.VerificationCaseID)
 			}
 		}
 		binding := strings.TrimSpace(card.TargetSHA256)
+		if binding != "" && binding != releaseCandidateBinding(rel) {
+			return res, ErrInvalidReleaseState
+		}
 		if binding == "" {
 			binding = releaseCandidateBinding(rel)
 		}
@@ -431,7 +449,13 @@ func (s *Service) ExecuteReleaseFailureTriageAction(ctx context.Context, card ca
 				break
 			}
 		}
+		if ms.MilestoneID == "" {
+			return res, ErrInvalidReleaseState
+		}
 		summary := strings.TrimSpace(ms.FailureSummary)
+		if summary == "" {
+			summary = ms.DefectRef
+		}
 		if summary == "" {
 			summary = extractEvidenceField(card.TriedAndEvidence, "failure_summary:")
 		}

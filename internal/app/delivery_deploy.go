@@ -121,10 +121,6 @@ func (s *Service) AutoPromoteNonProdStages(ctx context.Context, releaseID string
 				continue
 			}
 			production := stageEnv == delivery.EnvProduction
-			if production {
-				// Evaluate prerequisites without requiring the approval we are about to request.
-				stageEnv = delivery.EnvStaging
-			}
 			if len(ups) == 0 && rel.StageUpstreams != nil {
 				ups = rel.StageUpstreams[stID]
 			}
@@ -138,7 +134,7 @@ func (s *Service) AutoPromoteNonProdStages(ctx context.Context, releaseID string
 			if upBlocked {
 				continue
 			}
-			rep := rel.CheckStageReadiness(stID, stageEnv, issues, resolved)
+			rep := rel.CheckStagePrerequisites(stID, stageEnv, issues, resolved)
 			if !rep.Ready {
 				continue
 			}
