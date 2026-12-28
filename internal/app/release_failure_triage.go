@@ -469,36 +469,48 @@ func (s *Service) ExecuteReleaseFailureTriageAction(ctx context.Context, card ca
 		}
 		failSig := NormalizeReleaseFailureSignature(summary)
 
-		// Prevent duplicate fix cases for:
-		// (1) the exact same (release, milestone, candidate), or
-		// (2) the same (release, candidate) with an identical failure step signature
-		//     (e.g. ci.yml console-smoke and console-demo-pages.yml build failing on the same step).
-		if existingIDs, lErr := s.store.ListCases(ctx); lErr == nil {
-			var sigMatch *caseflow.Case
-			for _, cid := range existingIDs {
-				c, cErr := s.LoadCase(ctx, cid)
-				if cErr != nil || c == nil || c.State == caseflow.Closed || c.Aborted {
-					continue
-				}
-				if c.ExternalRef == extRef {
-					res.CreatedCaseID = c.ID
-					return res, nil
-				}
-				if sigMatch == nil && failSig != "" && c.State != caseflow.Verified && !s.GetCaseArchive(c.ID, zone.Secure, c.Zone).Archived {
-					refRel, _, refBind, ok := ParseReleaseFailureExternalRef(c.ExternalRef)
-					if ok && refRel == releaseID && refBind == shortBinding {
-						if extractCaseFailureSignature(c) == failSig {
-							sigMatch = c
-						}
-					}
-				}
+		// A candidate identifies an observation, not the underlying defect.
+		ids, err := s.store.ListCases(ctx)
+		if err != nil {
+			return res, err
+		}
+		var match *caseflow.Case
+		for _, cid := range ids {
+			c, err := s.LoadCase(ctx, cid)
+			if err != nil {
+				return res, err
 			}
-			if sigMatch != nil {
-				_ = s.linkDuplicateReleaseFailureToCase(ctx, sigMatch, releaseID, milestoneID, ms.StageID, ms.Workflow, artifactURI, binding, failSig, summary)
-				res.CreatedCaseID = sigMatch.ID
-				res.Deduplicated = true
+			if !releaseFixFor(c, rel) || c.State == caseflow.Closed || c.Aborted || s.GetCaseArchive(cid, zone.Secure, c.Zone).Archived {
+				continue
+			}
+			_, oldMS, _, _ := ParseReleaseFailureExternalRef(c.ExternalRef)
+			exact := c.ExternalRef == extRef
+			if !exact && (c.State == caseflow.Verified || failSig == "" || (oldMS == milestoneID && failureLog == "" && ms.DefectRef == "")) {
+				continue
+			}
+			if extractCaseFailureSignature(c) != failSig || !sameFailureLog(c.Details, failureLog) {
+				continue
+			}
+			if exact && (artifactURI == "" || strings.Contains(c.Details, "- **Artifact / Run URL**: "+artifactURI+"\n")) {
+				res.CreatedCaseID = cid
 				return res, nil
 			}
+			if !exact && oldMS == milestoneID && ms.StageID != "" && !strings.Contains(c.Details, "- **Stage**: `"+ms.StageID+"`") {
+				continue
+			}
+			if match == nil || exact || oldMS == milestoneID {
+				match = c
+			}
+			if exact {
+				break
+			}
+		}
+		if match != nil {
+			if err := s.linkDuplicateReleaseFailureToCase(ctx, match, releaseID, milestoneID, ms.StageID, ms.Workflow, artifactURI, rel.Deployment.CandidateSHA, failSig, summary); err != nil {
+				return res, err
+			}
+			res.CreatedCaseID, res.Deduplicated = match.ID, true
+			return res, nil
 		}
 		verLabel := strings.TrimSpace(rel.Version)
 		if verLabel == "" {
@@ -608,8 +620,11 @@ func (s *Service) ExecuteReleaseFailureTriageAction(ctx context.Context, card ca
 	}
 }
 
-func formatLinkedReleaseFailureLine(milestoneID, workflow, artifactURI string) string {
+func formatLinkedReleaseFailureLine(milestoneID, workflow, artifactURI, sha string) string {
 	var parts []string
+	if sha != "" {
+		parts = append(parts, "`"+sha+"`")
+	}
 	if wf := strings.TrimSpace(workflow); wf != "" {
 		parts = append(parts, "`"+wf+"`")
 	}
@@ -626,8 +641,15 @@ func (s *Service) linkDuplicateReleaseFailureToCase(ctx context.Context, existin
 	if existing == nil || strings.TrimSpace(existing.ID) == "" {
 		return nil
 	}
-	line := formatLinkedReleaseFailureLine(milestoneID, workflow, artifactURI)
-	if strings.Contains(existing.Details, line) {
+	current, events, err := s.LoadCaseWithEvents(ctx, existing.ID)
+	if err != nil {
+		return err
+	}
+	if current == nil || len(events) == 0 || current.State == caseflow.Closed || current.Aborted || s.GetCaseArchive(current.ID, zone.Secure, current.Zone).Archived {
+		return ErrInvalidReleaseState
+	}
+	line := formatLinkedReleaseFailureLine(milestoneID, workflow, artifactURI, binding)
+	if strings.Contains(current.Details, line) {
 		return nil
 	}
 	raw, err := json.Marshal(map[string]any{
@@ -644,7 +666,7 @@ func (s *Service) linkDuplicateReleaseFailureToCase(ctx context.Context, existin
 	if err != nil {
 		return err
 	}
-	_, err = s.store.AppendCase(ctx, existing.ID, ledger.Event{
+	err = s.appendCaseIfSeq(ctx, existing.ID, events[len(events)-1].Seq, ledger.Event{
 		Type:   ledger.EvidenceRecorded,
 		Zone:   existing.Zone,
 		CaseID: existing.ID,
@@ -657,85 +679,27 @@ func (s *Service) linkDuplicateReleaseFailureToCase(ctx context.Context, existin
 	return err
 }
 
-// CleanupObsoleteReleaseFailureTriageCases closes and archives unstarted (waiting)
-// release-failure triage cases bound to an older candidate_sha once releaseID advances
-// to newCandidateBinding, preventing redundant triage runs after a fix PR has merged.
-func (s *Service) CleanupObsoleteReleaseFailureTriageCases(ctx context.Context, releaseID, newCandidateBinding string) ([]string, error) {
-	cleanRel := strings.TrimSpace(releaseID)
-	newShort := shortReleaseBinding(newCandidateBinding)
-	if cleanRel == "" || newShort == "" {
-		return nil, nil
+// Compare the recorded diagnostic as well as the job name. Ignore Go test
+// durations and unrelated passing packages when a failure is identifiable.
+func sameFailureLog(details, current string) bool {
+	_, old, _ := strings.Cut(details, "## 실패 로그 발췌\n```text\n")
+	old, _, _ = strings.Cut(old, "\n```")
+	key := func(log string) string {
+		var failures []string
+		lines := strings.Split(strings.TrimSpace(log), "\n")
+		for i, line := range lines {
+			if name, ok := strings.CutPrefix(strings.TrimSpace(line), "--- FAIL: "); ok {
+				test, _, _ := strings.Cut(name, " (")
+				if i+1 < len(lines) {
+					test += " " + strings.TrimSpace(lines[i+1])
+				}
+				failures = append(failures, test)
+			}
+		}
+		if len(failures) > 0 {
+			return strings.Join(failures, "\n")
+		}
+		return strings.TrimSpace(log)
 	}
-	caseIDs, err := s.store.ListCases(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var cleaned []string
-	for _, cid := range caseIDs {
-		c, cErr := s.LoadCase(ctx, cid)
-		if cErr != nil || c == nil {
-			continue
-		}
-		if c.State == caseflow.Closed || c.State == caseflow.Verified || c.Aborted {
-			continue
-		}
-		if s.GetCaseArchive(c.ID, zone.Secure, c.Zone).Archived {
-			continue
-		}
-		refRel, _, refBind, ok := ParseReleaseFailureExternalRef(c.ExternalRef)
-		if !ok || refRel != cleanRel || refBind == "" || refBind == newShort {
-			continue
-		}
-		// Only clean up waiting/unstarted triage cases (never interrupt running or PR-backed work).
-		if c.State != caseflow.Triage && !(c.State == caseflow.Investigating && !c.EvidenceSecured) {
-			continue
-		}
-		if len(c.PullRequests) > 0 {
-			continue
-		}
-		if slices.ContainsFunc(s.ListActiveRuns(zone.Secure), func(run ActiveRunInfo) bool { return run.CaseID == c.ID }) {
-			continue
-		}
-		reason := fmt.Sprintf("release %s candidate_sha advanced to %s", cleanRel, newShort)
-		rawMove, mErr := json.Marshal(map[string]any{
-			"from":   string(c.State),
-			"to":     string(caseflow.Closed),
-			"reason": reason,
-		})
-		if mErr != nil {
-			continue
-		}
-		rawClose, mErr := json.Marshal(map[string]any{
-			"resolution":           "superseded",
-			"reason":               reason,
-			"superseded_candidate": newShort,
-		})
-		if mErr != nil {
-			continue
-		}
-		if _, aErr := s.store.AppendCase(ctx, c.ID,
-			ledger.Event{
-				Type:   ledger.HillMoved,
-				Zone:   c.Zone,
-				CaseID: c.ID,
-				Actor:  ledger.Actor{Kind: "system", ID: "release_ci"},
-				Data:   rawMove,
-			},
-			ledger.Event{
-				Type:   ledger.CaseClosed,
-				Zone:   c.Zone,
-				CaseID: c.ID,
-				Actor:  ledger.Actor{Kind: "system", ID: "release_ci"},
-				Data:   rawClose,
-			},
-		); aErr != nil {
-			continue
-		}
-		_, _ = s.SetCaseArchived(ctx, c.ID, true)
-		cleaned = append(cleaned, c.ID)
-	}
-	if len(cleaned) > 0 {
-		s.notifyRuntimeChange(zone.Secure)
-	}
-	return cleaned, nil
+	return key(old) == key(tailRunes(current, 4000))
 }

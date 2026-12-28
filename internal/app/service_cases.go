@@ -524,11 +524,7 @@ func (s *Service) ensureCaseIncludedInRelease(ctx context.Context, releaseID, ca
 	if slices.Contains(rel.IncludedCases, caseID) {
 		return nil
 	}
-	updated := append(slices.Clone(rel.IncludedCases), caseID)
-	_, err = s.UpdateReleasePlan(ctx, releaseID, ReleasePlanPatch{
-		IncludedCases: updated,
-		HasCases:      true,
-	})
+	_, err = s.UpdateReleasePlan(ctx, releaseID, ReleasePlanPatch{addCaseID: caseID})
 	return err
 }
 

@@ -266,6 +266,21 @@ func (m *MultiRepoProvider) TreeHash(ctx context.Context, dir string) (string, e
 	return p.TreeHash(ctx, dir)
 }
 
+// A fix may span several repositories in one workspace.
+func (m *MultiRepoProvider) HasCaseWork(ctx context.Context, caseID, prBranch string) (bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if len(m.providers) == 0 {
+		return false, ErrRepoNotRegistered
+	}
+	for _, p := range m.providers {
+		if found, err := p.HasCaseWork(ctx, caseID, prBranch); err != nil || found {
+			return found, err
+		}
+	}
+	return false, nil
+}
+
 func (m *MultiRepoProvider) PruneCaseCheckpoints(ctx context.Context, caseID string) error {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

@@ -28,6 +28,7 @@ func (s *Service) recoverReleasePromotions(ctx context.Context) {
 		log.Printf("release promotion recovery: list releases: %v", err)
 		return
 	}
+	s.recoverClosedReleaseFixes(ctx, rels)
 	for _, r := range rels {
 		if ctx.Err() != nil {
 			return
