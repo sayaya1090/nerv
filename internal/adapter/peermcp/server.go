@@ -109,6 +109,15 @@ func toolsList() []any {
 	strArrayField := func(desc string) map[string]any {
 		return map[string]any{"type": "array", "items": text, "description": desc}
 	}
+	pathInputs := schema(map[string]any{"script_sha256": text, "workflow_sha256": text, "runner_sha256": text}, []string{"script_sha256", "workflow_sha256", "runner_sha256"})
+	pages := map[string]any{"inputs": pathInputs}
+	pagesRequired := []string{"drill_run_id", "commit_url", "commit_message", "publish_conclusion", "source_sha", "run_id", "job_id", "job_url", "workflow", "runner", "publish_step", "conclusion", "demo_commit", "outage_start", "job_start", "publish_start", "commit_time", "publish_end", "job_end", "outage_end", "basis"}
+	for _, key := range pagesRequired {
+		pages[key] = text
+	}
+	pages["labels"] = strArrayField("Original GitHub job runner labels, including self-hosted and nerv-local")
+	pagesRequired = append(pagesRequired, "labels")
+	booleanField := map[string]string{"type": "boolean"}
 	readOnly := func() map[string]any {
 		return map[string]any{"readOnlyHint": true}
 	}
@@ -199,11 +208,15 @@ func toolsList() []any {
 		},
 		map[string]any{
 			"name":        "nerv_release_update_milestone",
-			"description": "Record or update a release verification milestone's status (pending, running, passed, failed), individual checklist item states, comments/report, and optional test evidence. Call ONLY when the operator explicitly asks or when running inside a bound release verification case. Inspect the release with nerv_release_overview first to get the exact milestone_id and checklist IDs. Note: 'waived' status cannot be set directly because it requires operator approval in the inbox.",
+			"description": "Record or update a release verification milestone's status (pending, running, blocked, passed, failed), individual checklist item states, comments/report, and optional test evidence. Call ONLY when the operator explicitly asks or when running inside a bound release verification case. Inspect the release with nerv_release_overview first to get the exact milestone_id and checklist IDs. Note: 'waived' status cannot be set directly because it requires operator approval in the inbox.",
 			"inputSchema": schema(map[string]any{
-				"release_id":   strField("Required target release ID (e.g. REL-42)."),
-				"milestone_id": strField("Required milestone ID from nerv_release_overview's test_schedule."),
-				"status":       enumField([]string{"pending", "running", "passed", "failed"}, "New verification status for the milestone."),
+				"release_id":       strField("Required target release ID (e.g. REL-42)."),
+				"milestone_id":     strField("Required milestone ID from nerv_release_overview's test_schedule."),
+				"status":           enumField([]string{"pending", "running", "blocked", "passed", "failed"}, "Use blocked for insufficient evidence or access restrictions. Resume in the same verification case."),
+				"block_reason":     strField("Why a check is unverified."),
+				"needed_evidence":  strField("Original records or access needed to resume."),
+				"defect_ref":       strField("Confirmed defect evidence reference. Required for out-of-band-deploy failure."),
+				"deployment_proof": schema(map[string]any{"candidate_sha": text, "drill_run_id": text, "replaced": booleanField, "restarted": booleanField, "restored": booleanField, "inputs": pathInputs, "pages": schema(pages, pagesRequired), "reuse_basis": strField("Why prior Pages evidence applies; submit current input digests and omit pages to reuse.")}, []string{"candidate_sha", "drill_run_id", "replaced", "restarted", "restored"}),
 				"checklist": map[string]any{
 					"type":        "array",
 					"description": "Optional list of checklist item updates ({id, checked, label?}) merged by id into the milestone checklist.",

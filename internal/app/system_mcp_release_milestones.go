@@ -19,16 +19,20 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 		return nil, zone.ErrZoneWriteDownDenied
 	}
 	var a struct {
-		ReleaseID    string `json:"release_id"`
-		MilestoneID  string `json:"milestone_id"`
-		Status       string `json:"status"`
-		ArtifactURI  string `json:"artifact_uri"`
-		EvidenceName string `json:"evidence_name"`
-		EvidenceVal  string `json:"evidence_value"`
-		EvidenceURL  string `json:"evidence_url"`
-		Comment      string `json:"comment"`
-		Report       string `json:"report"`
-		Checklist    []struct {
+		BlockReason     string                    `json:"block_reason"`
+		NeededEvidence  string                    `json:"needed_evidence"`
+		DefectRef       string                    `json:"defect_ref"`
+		DeploymentProof *delivery.DeploymentProof `json:"deployment_proof"`
+		ReleaseID       string                    `json:"release_id"`
+		MilestoneID     string                    `json:"milestone_id"`
+		Status          string                    `json:"status"`
+		ArtifactURI     string                    `json:"artifact_uri"`
+		EvidenceName    string                    `json:"evidence_name"`
+		EvidenceVal     string                    `json:"evidence_value"`
+		EvidenceURL     string                    `json:"evidence_url"`
+		Comment         string                    `json:"comment"`
+		Report          string                    `json:"report"`
+		Checklist       []struct {
 			ID      string `json:"id"`
 			Label   string `json:"label"`
 			Checked bool   `json:"checked"`
@@ -86,8 +90,8 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 			commentText = reportText
 		}
 	}
-	if commentText != "" || len(a.Checklist) > 0 {
-		mp := MilestoneMetaPatch{AddComment: commentText}
+	if commentText != "" || len(a.Checklist) > 0 || a.BlockReason != "" || a.NeededEvidence != "" || a.DefectRef != "" || a.DeploymentProof != nil {
+		mp := MilestoneMetaPatch{AddComment: commentText, BlockReason: a.BlockReason, NeededEvidence: a.NeededEvidence, DefectRef: a.DefectRef, DeploymentProof: a.DeploymentProof}
 		if len(a.Checklist) > 0 {
 			var existing []delivery.ChecklistItem
 			if relFound {
@@ -129,10 +133,12 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 		}
 		metaPatch = &mp
 	}
+	var independent bool
 	var curStatus delivery.MilestoneStatus
 	if relFound {
 		for _, m := range rel.TestSchedule {
 			if m.MilestoneID == msID {
+				independent = m.IndependentDeployment()
 				curStatus = m.Status
 				break
 			}
@@ -140,6 +146,9 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 	}
 	var updated delivery.Release
 	scope, _ := mcpCallerScopeFrom(ctx)
+	if scope.VerificationTarget == nil && independent && (a.DefectRef != "" || status == delivery.MilestoneFailed || status == delivery.MilestoneBlocked || a.BlockReason != "" || a.NeededEvidence != "") {
+		return nil, ErrVerificationMilestoneScopeDenied
+	}
 	if scope.VerificationTarget == nil && len(evs) > 0 && curStatus != "" && curStatus != status {
 		// Transition status and checklist/comment first, then attach evidence in the target status.
 		updated, _, err = s.UpdateReleaseMilestoneWithMeta(ctx, relID, msID, status, a.ArtifactURI, "", "agent:"+st.SeatID, metaPatch)
@@ -154,6 +163,12 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 		updated, _, err = s.UpdateReleaseMilestoneWithMeta(ctx, relID, msID, status, a.ArtifactURI, "", "agent:"+st.SeatID, metaPatch, evs...)
 		if err != nil {
 			return nil, err
+		}
+	}
+	for _, m := range updated.TestSchedule {
+		if m.MilestoneID == msID {
+			status = m.Status
+			break
 		}
 	}
 	if status == delivery.MilestonePassed && updated.State.CanDeploy() {

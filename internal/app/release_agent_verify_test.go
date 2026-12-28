@@ -470,6 +470,10 @@ func TestReleaseAgentStageOwners(t *testing.T) {
 
 func runningSoakCase(t *testing.T, manual bool) (*Service, string, *caseflow.Case) {
 	t.Helper()
+	return runningVerificationCase(t, manual, "post-prod-soak")
+}
+func runningVerificationCase(t *testing.T, manual bool, milestoneID string) (*Service, string, *caseflow.Case) {
+	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
 	st, err := jsonl.New(dir)
@@ -499,7 +503,7 @@ func runningSoakCase(t *testing.T, manual bool) (*Service, string, *caseflow.Cas
 		ReleaseDate:  "2026-12-26",
 		TestSchedule: []delivery.TestMilestone{
 			{
-				MilestoneID: "post-prod-soak",
+				MilestoneID: milestoneID,
 				StageID:     "nerv-prod",
 				Mode:        "agent_auto",
 				Title:       "운영 배포 후 안정화 모니터링",
@@ -521,7 +525,7 @@ func runningSoakCase(t *testing.T, manual bool) (*Service, string, *caseflow.Cas
 		t.Fatalf("PlanRelease: %v", err)
 	}
 
-	_, vcID, err := svc.RunReleaseAgentVerificationMilestone(ctx, "REL-SOAK-880", "post-prod-soak", false)
+	_, vcID, err := svc.RunReleaseAgentVerificationMilestone(ctx, "REL-SOAK-880", milestoneID, false)
 	if err != nil {
 		t.Fatalf("RunReleaseAgentVerificationMilestone: %v", err)
 	}

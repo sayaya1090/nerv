@@ -140,6 +140,9 @@ func (s *Service) runAgentVerification(ctx context.Context, releaseID, milestone
 	if pendingScope != "" && (verificationScope(rel, ms) != pendingScope || s.GetReleaseArchive(rel.ReleaseID, rel.Zone, rel.Zone).Archived) {
 		return rel, ms.VerificationCaseID, nil
 	}
+	if ms.Status == delivery.MilestoneBlocked {
+		return rel, ms.VerificationCaseID, nil
+	}
 	if (operatorCompleted(ms) || ms.VerificationRecovery != "") && !force {
 		return rel, ms.VerificationCaseID, nil
 	}
@@ -298,6 +301,10 @@ func (s *Service) bindVerificationCaseToMilestone(ctx context.Context, plan deli
 			m.OwnerSeat != expected.OwnerSeat || m.VerificationCaseID != expected.VerificationCaseID || m.Status != expected.Status {
 			return delivery.Release{}, fmt.Errorf("%w: verification plan changed before binding %s", ErrInvalidReleaseState, caseID)
 		}
+		if ms := &rel.TestSchedule[idx]; ms.DeploymentProof != nil && ms.DeploymentProof.CandidateSHA != "" {
+			ms.DeploymentProof = nil
+		}
+		rel.TestSchedule[idx].DefectRef = ""
 		rel.TestSchedule[idx].VerificationRecovery = ""
 		rel.TestSchedule[idx].VerificationCaseID = caseID
 		rel.TestSchedule[idx].MilestoneCompletion = delivery.MilestoneCompletion{}
@@ -576,9 +583,9 @@ func buildReleaseVerificationPromptWithPeers(rel delivery.Release, ms delivery.T
 func writeVerificationInstructions(b *strings.Builder, rel delivery.Release, ms delivery.TestMilestone) {
 	if ms.MilestoneID == "out-of-band-deploy" {
 		b.WriteString("\n독립 배포 검증은 nerv_hub_overview에서 후보 SHA로 검색하고 전체 SHA·환경·실행 시각을 대조하세요. 교체 증거가 없으면 승인된 격리 환경에서만 docs/OPERATIONS.md에 따라 신뢰된 현재 후보의 scripts/verify-out-of-band.py를 실행하고 실행 ID와 결과를 기록하세요. 운영 중단·외부 게시는 금지합니다.\n")
-		b.WriteString("로컬 데모나 중단 구간 밖의 게시 성공은 독립 게시 증거가 아닙니다. --pages-evidence 결과와 원본 러너 기록을 대조하세요.\n")
+		b.WriteString("실제 결함은 failed와 defect_ref(재현 실패 기록)를 함께 제출하세요. 통과 시 deployment_proof에 현재 후보 교체 기록과 게시 증빙을 제출하세요. docs/RELEASE_TEST_MILESTONES.md의 증빙 계약을 따르세요. 로컬 데모나 중단 구간 밖의 게시 성공은 독립 게시 증거가 아닙니다. --pages-evidence 결과와 원본 러너 기록을 대조하세요.\n")
 	}
 	fmt.Fprintf(b, "\n검증 결과는 nerv_release_update_milestone으로 release_id=%q, milestone_id=%q, 항목별 checklist ([{id, checked}]), 근거 comment/report, status를 기록하세요.\n", rel.ReleaseID, ms.MilestoneID)
 	b.WriteString("- 모든 필수 항목이 입증되면 passed, 실제 검증 실패가 확인되면 failed로 기록하세요.\n")
-	b.WriteString("- 증거 부족이나 접근 권한 제한만으로 실패 처리하지 마세요. 가능한 점검을 마친 뒤 미확인 항목은 체크하지 않고 running으로 근거·보류 사유·재개 조건을 기록하세요. 원격 회신 대기 중이면 위임 절차를 따르고, 운영자 조치가 필요하면 ask_operator로 요청하여 같은 검증 케이스에서 이어가세요.\n")
+	b.WriteString("- 증거 부족이나 접근 권한 제한만으로 실패 처리하지 마세요. 가능한 점검을 마친 뒤 점검 중에는 running, 증빙 대기는 blocked로 기록하고 미확인 항목은 체크하지 마세요. block_reason과 needed_evidence를 명시하세요. 증빙 도착 시 같은 검증 케이스에서 이어가세요. 원격 회신 대기 중이면 위임 절차를 따르고, 운영자 조치가 필요하면 ask_operator로 요청하여 같은 검증 케이스에서 이어가세요.\n")
 }

@@ -327,6 +327,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
         stage_upstreams: {'nerv-prod': ['nerv-staging']},
         deployment: {environment: 'staging', candidate_sha: '2222222222222222222222222222222222222222', rollback_ref: 'v0.10.89'},
         test_schedule: [
+          {milestone_id:'out-of-band-deploy', stage_id:'nerv-staging', title:'Independent deployment', status:'blocked', mode:'agent_auto', verification_case_id:'CASE-393', verification_hold:{missing:['chk-1','chk-3'], reason:'runner access', needed:'Actions job',owner:'Release QA',resume:'resume CASE-393'}},
           {milestone_id: 'stg-ci', stage_id: 'nerv-staging', title: 'Staging CI', status: 'failed', mode: 'agent_auto', verification_case_id: 'CASE-359', verification_recovery: '재시도 소진 · 09:04 UTC · /cases/CASE-359'},
           {milestone_id: 'prod-smoke', stage_id: 'nerv-prod', title: 'Prod Smoke', status: 'pending'},
         ],
@@ -544,6 +545,10 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
   await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});
   await loginTo(page, '/releases/REL-2026.12.25-v0.10.90');
+  const held = page.locator('[data-verification-hold]').first();
+  await held.waitFor({state:'visible'});
+  for (const value of ['chk-1','chk-3','runner access','Actions job','Release QA','resume CASE-393']) assert.ok((await held.textContent()).includes(value));
+  assert.equal(await page.locator('[data-milestone-key$=":out-of-band-deploy"] .ms-pass-btn').count(),0);
   const recovery = page.locator('[data-verification-recovery]').first();
   assert.match(await recovery.textContent({timeout: 8000}), /재시도 소진.*09:04.*CASE-359/);
   await page.locator('[data-verification-case-id="CASE-359"]').first().waitFor({state: 'attached'});
@@ -1069,7 +1074,7 @@ async function testMobileResponsiveAndSwimboard(browser) {
 
   // #820 real-browser mobile /cases carousel active slide height sync check
   await loginTo(page, '/cases');
-  await page.waitForTimeout(200);
+  await page.locator('#nerv-view .kanban-board.case-board > .lanes').first().waitFor({state: 'attached'});
   const carouselMetrics = await page.evaluate(() => {
     const lanes = document.querySelector('#nerv-view .kanban-board.case-board > .lanes');
     const activeSlide = lanes?.querySelector('[data-carousel-active="true"]');

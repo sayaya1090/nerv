@@ -72,6 +72,7 @@
     WORKLOAD_COL: Object.freeze({ QUEUED: "queued", RUNNING: "running", DONE: "done" }),
     WORK_KIND: Object.freeze({ CASE: "case", ROUTINE: "routine" }),
     MILESTONE_STATUS: Object.freeze({
+      BLOCKED: "blocked",
       PENDING: "pending",
       RUNNING: "running",
       PASSED: "passed",
