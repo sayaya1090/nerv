@@ -22,6 +22,10 @@
     }
     return null;
   }
+  function isLiveStreamPanelKey(key) {
+    const k = String(key || "");
+    return k.startsWith("live/") || k.startsWith("preview/") || k.endsWith("/output") || k.includes("/run/");
+  }
   function isAnimatableCard(el) {
     if (!el || el.nodeType !== 1 || typeof el.matches !== "function") return false;
     return el.matches("md-outlined-card, md-filled-card, .nerv-card, .kcard, .inbox-card, .handoff-card, .agent-card, .seat-card");
@@ -212,12 +216,27 @@
       else panelUpdated.add(key);
     }
     const before = panel?.parent === parent ? panel.nodes.find(n => n.parentNode === parent) : null;
-    for (const node of nodes) parent.insertBefore(node, before || null);
+    const prevWinY = livePanelMotion && typeof window !== "undefined" ? (window.scrollY || 0) : 0;
+    const frag = document.createDocumentFragment();
+    for (const node of nodes) frag.appendChild(node);
     if (panel) {
       dispose(panel.cleanups);
-      for (const node of panel.nodes) node.remove();
+      if (before && typeof before.replaceWith === "function") {
+        before.replaceWith(frag);
+        for (const node of panel.nodes) {
+          if (node !== before && node.parentNode) node.remove();
+        }
+      } else {
+        parent.insertBefore(frag, before || null);
+        for (const node of panel.nodes) node.remove();
+      }
+    } else {
+      parent.insertBefore(frag, null);
     }
     if (uiSnap) restorePanelUiState(nodes, uiSnap);
+    if (livePanelMotion && prevWinY > 0 && typeof window !== "undefined" && Math.abs((window.scrollY || 0) - prevWinY) > 2) {
+      window.scrollTo(window.scrollX || 0, prevWinY);
+    }
     panels.set(key, {parent, inputs, nodes, cleanups});
     return nodes[0] || null;
   }
@@ -279,9 +298,12 @@
         if (el && isAnimatableCard(el)) applyTransientClass(el, "nerv-card-entering", 220);
       }
       for (const key of panelUpdated) {
+        if (isLiveStreamPanelKey(key)) continue;
         const cur = panels.get(key);
         const el = cur ? primaryPanelElement(cur.nodes) : null;
-        if (el && isAnimatableCard(el)) applyTransientClass(el, "nerv-card-updated", 650);
+        if (el && isAnimatableCard(el) && !el.querySelector?.(".nerv-live-activity")) {
+          applyTransientClass(el, "nerv-card-updated", 650);
+        }
       }
       for (const [key, prev] of panelPrevRects) {
         const cur = panels.get(key);

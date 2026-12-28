@@ -511,8 +511,15 @@
       msgBox.addEventListener("scroll", syncDockScrollButton, {passive: true});
       if (typeof ResizeObserver !== "undefined") {
         new ResizeObserver(() => {
-          if (dockPinnedToBottom) msgBox.scrollTop = msgBox.scrollHeight;
-          else syncDockScrollButton();
+          if (dockPinnedToBottom) {
+            withDockScrollGuard(() => {
+              if (Math.abs(msgBox.scrollHeight - msgBox.clientHeight - msgBox.scrollTop) > 1) {
+                msgBox.scrollTop = msgBox.scrollHeight;
+              }
+            });
+          } else {
+            syncDockScrollButton();
+          }
         }).observe(msgBox);
       }
       scrollBottomBtn.onclick = () => {
