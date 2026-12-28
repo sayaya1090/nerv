@@ -7691,6 +7691,192 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return false;
   }
 
+  function workVisualSignature(route, params, scoped, filtered, history, manage, canCreate, related, runs, tabCounts) {
+    const {owner, tab, id} = route;
+    const curLang = typeof lang !== "undefined" ? lang : "";
+    const seatOpts = !owner ? Array.from(new Set(scoped.map(r => r.seat).filter(Boolean))) : [];
+    const statusOpts = Array.from(new Set(scoped.map(r => r.status).filter(Boolean)));
+    if (tab === "cases" && id) {
+      const c = scoped.find(row => row.id === id)?.data;
+      return JSON.stringify([
+        route, curLang, tabCounts,
+        c ? [c.assigned_seat || "", c.source_routine_id || "", c.parent_case || ""] : null,
+        (related || []).map(x => x.case_id)
+      ]);
+    }
+    if (!owner && tab === "cases" && !id) {
+      return JSON.stringify([
+        route, curLang, params.toString(), tabCounts,
+        history?.partial || "", Boolean(manage), Boolean(canCreate),
+        seatOpts, statusOpts, filtered.length, scoped.length
+      ]);
+    }
+    const rowSigs = filtered.map(row => {
+      const r = row.data || {};
+      const timestamp = r.started_at || r.finished_at || r.created_at || "";
+      const duration = r.duration_ms ? formatRoutineDuration(r.duration_ms) : "";
+      const spark = !id && row.type === "routine" && tab === "routines"
+        ? workRoutineSparkline(r, runs)
+        : null;
+      return [
+        row.type, row.id, row.title, row.seat, row.status, Boolean(row.archived),
+        workRowCreatedAt(row), r.source_routine_id || "", r.case_id || "", r.routine_id || "",
+        timestamp, duration, r.summary || "", r.error || "",
+        r.schedule || "", r.next_run_at || "", r.enabled, r.auto_paused,
+        (r.artifacts || []).map(a => a.uri),
+        spark ? [spark.ok, spark.fail, spark.total, spark.dots.map(d => d.status)] : null
+      ];
+    });
+    return JSON.stringify([
+      route, curLang, params.toString(), tabCounts,
+      history?.next_cursor || "", history?.partial || "",
+      Boolean(manage), Boolean(canCreate),
+      seatOpts, statusOpts,
+      (related || []).map(x => x.case_id),
+      rowSigs
+    ]);
+  }
+
+  function reconcileWorkChildList(curList, nextList) {
+    if (!curList || !nextList) return;
+    if (curList.className !== nextList.className) curList.className = nextList.className;
+    const nextRole = nextList.getAttribute("role");
+    if (nextRole) curList.setAttribute("role", nextRole);
+    else curList.removeAttribute("role");
+    const nextAria = nextList.getAttribute("aria-label");
+    if (nextAria) curList.setAttribute("aria-label", nextAria);
+    else curList.removeAttribute("aria-label");
+
+    const curKeyed = new Map();
+    const curUnkeyed = [];
+    for (const child of Array.from(curList.children)) {
+      const key = child.dataset?.workCardKey || (child.classList?.contains("work-table-head") ? "__table_head__" : "");
+      if (key) curKeyed.set(key, child);
+      else curUnkeyed.push(child);
+    }
+
+    const nextChildren = Array.from(nextList.children);
+    const keepSet = new Set();
+    const desired = [];
+    for (const nextChild of nextChildren) {
+      const key = nextChild.dataset?.workCardKey || (nextChild.classList?.contains("work-table-head") ? "__table_head__" : "");
+      const existing = key ? curKeyed.get(key) : null;
+      if (existing && existing.outerHTML === nextChild.outerHTML) {
+        keepSet.add(existing);
+        desired.push(existing);
+      } else {
+        desired.push(nextChild);
+      }
+    }
+
+    for (const child of Array.from(curList.children)) {
+      if (!keepSet.has(child)) child.remove();
+    }
+    for (let i = 0; i < desired.length; i++) {
+      const node = desired[i];
+      const curAt = curList.children[i] || null;
+      if (curAt !== node) curList.insertBefore(node, curAt);
+    }
+  }
+
+  function reconcileWorkDom(host, nextWrap) {
+    if (!host || !nextWrap) return;
+    const curWrap = host.firstElementChild;
+    if (!curWrap || !curWrap.classList?.contains("work-view")) {
+      host.replaceChildren(nextWrap);
+      return;
+    }
+
+    // 1. Reconcile .work-header-shell (tabs + tools) without tearing down unchanged controls
+    const curHeader = curWrap.querySelector(":scope > .work-header-shell");
+    const nextHeader = nextWrap.querySelector(":scope > .work-header-shell");
+    if (curHeader && nextHeader) {
+      const nextHeaderChildren = Array.from(nextHeader.children);
+      const curByClass = new Map();
+      for (const ch of Array.from(curHeader.children)) {
+        const key = ch.classList?.contains("work-tabs-shell") ? "tabs"
+          : ch.classList?.contains("work-tools") ? "tools" : ch.className;
+        curByClass.set(key, ch);
+      }
+      const keepHeader = new Set();
+      const desiredHeader = [];
+      for (const nch of nextHeaderChildren) {
+        const key = nch.classList?.contains("work-tabs-shell") ? "tabs"
+          : nch.classList?.contains("work-tools") ? "tools" : nch.className;
+        const existing = curByClass.get(key);
+        const sameTabs = key === "tabs" && existing &&
+          existing.querySelector?.(".work-tabs")?.outerHTML === nch.querySelector?.(".work-tabs")?.outerHTML;
+        const activeTools = key === "tools" && existing && typeof document !== "undefined" &&
+          document.activeElement && existing.contains?.(document.activeElement);
+        if (sameTabs || activeTools || (existing && existing.outerHTML === nch.outerHTML)) {
+          keepHeader.add(existing);
+          desiredHeader.push(existing);
+        } else {
+          desiredHeader.push(nch);
+        }
+      }
+      for (const ch of Array.from(curHeader.children)) {
+        if (!keepHeader.has(ch)) ch.remove();
+      }
+      for (let i = 0; i < desiredHeader.length; i++) {
+        const node = desiredHeader[i];
+        const curAt = curHeader.children[i] || null;
+        if (curAt !== node) curHeader.insertBefore(node, curAt);
+      }
+    } else if (nextHeader) {
+      curWrap.replaceChildren(...Array.from(nextWrap.childNodes));
+      return;
+    }
+
+    // 2. Reconcile body sections after .work-header-shell
+    const sectionKey = el => {
+      if (el.classList?.contains("work-header-shell")) return "header";
+      if (el.classList?.contains("work-list")) return "list";
+      if (el.classList?.contains("work-detail-bar")) return "detail-bar";
+      if (el.classList?.contains("work-viz-band")) return "viz-band";
+      if (el.classList?.contains("work-runs-summary")) return "runs-summary";
+      if (el.classList?.contains("work-active-filters")) return "active-filters";
+      if (el.classList?.contains("work-result-summary")) return "result-summary";
+      if (el.classList?.contains("work-partial")) return "partial";
+      if (el.classList?.contains("work-links")) return "links";
+      return el.tagName + ":" + (el.className || "");
+    };
+    const curSections = new Map();
+    for (const ch of Array.from(curWrap.children)) {
+      const k = sectionKey(ch);
+      if (!curSections.has(k)) curSections.set(k, ch);
+    }
+    const keepSections = new Set();
+    const desiredSections = [];
+    for (const nch of Array.from(nextWrap.children)) {
+      const k = sectionKey(nch);
+      if (k === "header" && curHeader) {
+        keepSections.add(curHeader);
+        desiredSections.push(curHeader);
+        continue;
+      }
+      const existing = curSections.get(k);
+      if (k === "list" && existing) {
+        reconcileWorkChildList(existing, nch);
+        keepSections.add(existing);
+        desiredSections.push(existing);
+      } else if (existing && existing.outerHTML === nch.outerHTML) {
+        keepSections.add(existing);
+        desiredSections.push(existing);
+      } else {
+        desiredSections.push(nch);
+      }
+    }
+    for (const ch of Array.from(curWrap.children)) {
+      if (!keepSections.has(ch)) ch.remove();
+    }
+    for (let i = 0; i < desiredSections.length; i++) {
+      const node = desiredSections[i];
+      const curAt = curWrap.children[i] || null;
+      if (curAt !== node) curWrap.insertBefore(node, curAt);
+    }
+  }
+
   function workRenderer(route, draw) {
     const {owner, tab, id} = route;
     const params = new URLSearchParams(location.search);
@@ -7745,9 +7931,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const isLiveRefresh = Boolean(typeof workLastRenderRefresh !== "undefined" && workLastRenderRefresh);
       const cacheScope = [typeof zone !== "undefined" ? zone : "", owner || ""].join(":");
       const tabCounts = workTabCounts(rows, runs, route, cacheScope);
-      renderPanel(parent, panelKey, JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, history.partial, manage, body.can_create_workspace_case]), root => {
-        renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+      const curLang = typeof lang !== "undefined" ? lang : "";
+      const shellKey = JSON.stringify(["work-shell", route.owner, route.tab, route.id, curLang]);
+      const host = renderPanel(parent, panelKey, shellKey, root => {
+        const div = document.createElement("div");
+        div.className = "work-view-host";
+        root.append(div);
       });
+      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+      if (host && host.__workVisualSig !== visualSig) {
+        const staging = document.createElement("div");
+        renderWork(staging, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+        reconcileWorkDom(host, staging.firstElementChild);
+        host.__workVisualSig = visualSig;
+      }
       if (nativeCases) {
         if (!id) body.cases = filtered.map(r => r.data);
         draw(id ? source : JSON.stringify(body), detail);
@@ -8284,6 +8481,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const {type, id: key, title, seat, status, archived, data: r} = row;
       if (isAllTable) {
         const card = add(list, "article", "", "work-card work-row");
+        card.dataset.workCardKey = type + ":" + key;
         card.setAttribute("role", "row");
         const titleCell = add(card, "div", "", "work-cell-title");
         const targetPath = "/work/" + type + "s/" + enc(key);
@@ -8329,6 +8527,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         continue;
       }
       const card = add(list, "article", "", "work-card");
+      card.dataset.workCardKey = type + ":" + key;
       const info = add(card, "div", "", "work-meta");
       add(info, "strong", text(type + "s"));
       const badge = add(info, "span", workStatusLabel(status), "work-status-badge");

@@ -476,18 +476,16 @@
       const r = row.data || {};
       const timestamp = r.started_at || r.finished_at || r.created_at || "";
       const duration = r.duration_ms ? formatRoutineDuration(r.duration_ms) : "";
-      const hill = !id && row.type === "case" && tab === "cases" ? workCaseHillInfo(r) : null;
       const spark = !id && row.type === "routine" && tab === "routines"
-        ? workRoutineRecentRuns(row.id, runs, 8).map(x => x.status || "")
+        ? workRoutineSparkline(r, runs)
         : null;
       return [
         row.type, row.id, row.title, row.seat, row.status, Boolean(row.archived),
         workRowCreatedAt(row), r.source_routine_id || "", r.case_id || "", r.routine_id || "",
         timestamp, duration, r.summary || "", r.error || "",
-        r.schedule || "", r.next_run_at || "", r.enabled,
+        r.schedule || "", r.next_run_at || "", r.enabled, r.auto_paused,
         (r.artifacts || []).map(a => a.uri),
-        hill ? [hill.index, hill.tone, hill.stepLabel] : null,
-        spark
+        spark ? [spark.ok, spark.fail, spark.total, spark.dots.map(d => d.status)] : null
       ];
     });
     return JSON.stringify([
@@ -567,7 +565,11 @@
         const key = nch.classList?.contains("work-tabs-shell") ? "tabs"
           : nch.classList?.contains("work-tools") ? "tools" : nch.className;
         const existing = curByClass.get(key);
-        if (existing && existing.outerHTML === nch.outerHTML) {
+        const sameTabs = key === "tabs" && existing &&
+          existing.querySelector?.(".work-tabs")?.outerHTML === nch.querySelector?.(".work-tabs")?.outerHTML;
+        const activeTools = key === "tools" && existing && typeof document !== "undefined" &&
+          document.activeElement && existing.contains?.(document.activeElement);
+        if (sameTabs || activeTools || (existing && existing.outerHTML === nch.outerHTML)) {
           keepHeader.add(existing);
           desiredHeader.push(existing);
         } else {
