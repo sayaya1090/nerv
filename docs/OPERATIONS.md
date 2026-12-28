@@ -295,7 +295,7 @@ GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" \
 - 종료 코드 0과 `local_drill_passed`를 모두 확인한다. Release QA에 JSONL의 실행 ID, SHA, UTC 시각, 종료·교체·재기동 이벤트와 해시를 전달한다. 로컬 결과로 운영 배포 영수증을 작성하거나 마일스톤을 자동 통과시키지 않는다.
 - 후보 확인 후 임시 경로의 `nerv.prev`, `nerv-web.prev`를 복원하고 실행 권한과 해시, 기준 서버의 헬스체크와 콘솔 응답을 확인한다. `backup_restored`는 격리 환경의 결과다. 운영 백업 경로와 서비스 관리자 접근 권한은 별도로 확인한다.
 
-신규 nerv-prod 기본 계획의 `out-of-band-deploy`에 `recovery_only: true`가 있으면 Release QA는 위 훈련과 운영 복구 경로 접근만 확인하고 [두 항목 증빙 계약](RELEASE_TEST_MILESTONES.md)에 따라 제출한다. 데모 게시는 별도 필수 CI인 `nerv-staging/demo-deploy`에서 확인한다. 로컬 데모 빌드나 CI 성공을 중단 중 게시 호출 성공으로 기록하지 않는다. 기존 계획의 게시 요구와 과거 면제 기록은 유지한다.
+스테이지의 명시적 정책을 반영한 계획의 `out-of-band-deploy`에 `recovery_only: true`가 있으면 Release QA는 위 훈련과 운영 복구 경로 접근만 확인하고 [두 항목 증빙 계약](RELEASE_TEST_MILESTONES.md)에 따라 제출한다. 설정 누락 또는 진행 중 계획 전환 시 [관리자 복구 절차](RELEASE_TEST_MILESTONES.md)를 따른다. NERV의 데모 게시는 별도 필수 CI인 `nerv-staging/demo-deploy`에서 확인한다. 로컬 데모 빌드나 CI 성공을 중단 중 게시 호출 성공으로 기록하지 않는다. 기존 계획의 게시 요구와 과거 면제 기록은 유지한다.
 
 **게시 검증이 필요한 계획에서 별도 러너로 로컬 게시 호출만 확인하는 경우**
 

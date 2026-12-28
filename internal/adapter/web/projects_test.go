@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -156,5 +158,108 @@ func TestProjectsCRUDPersistenceZoneIsolationValidateAndReleaseBinding(t *testin
 	}
 	if rec := doReq(http.MethodDelete, "/api/projects/scratch", "mgr-tok", ""); rec.Code != http.StatusOK {
 		t.Fatalf("delete scratch project: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRecoveryStageRoundTrip(t *testing.T) {
+	for _, tc := range []struct{ stage, title, drill, access string }{
+		{"nerv-prod", "복구 훈련", "교체·재기동·복원", "백업 경로 접근"},
+		{"orders-live", "Disaster recovery", "Replace, restart, restore", "Access backup"},
+	} {
+		t.Run(tc.stage, func(t *testing.T) {
+			root, repo := t.TempDir(), t.TempDir()
+			cfg := web.Config{SessionToken: "manager", ConfigPath: filepath.Join(root, "nerv.toml")}
+			start := func(projects map[string]delivery.Project) *web.Server {
+				st, err := jsonl.New(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				svc := app.NewService(st, declass.New()).WithRepos(map[string]string{"orders": repo}).WithProjects(projects)
+				srv, err := web.NewServer(svc, st, cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return srv
+			}
+			srv := start(nil)
+			defer func() { srv.Close() }()
+			call := func(method, path, body string, want int) []byte {
+				t.Helper()
+				req := httptest.NewRequest(method, "http://127.0.0.1:8570"+path, strings.NewReader(body))
+				req.Header.Set("X-Nerv-Token", "manager")
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				srv.ServeHTTP(w, req)
+				if w.Code != want {
+					t.Fatalf("%s %s: %d %.500s", method, path, w.Code, w.Body.String())
+				}
+				return w.Body.Bytes()
+			}
+			project := delivery.Project{ProjectID: tc.stage, Zone: zone.Secure, RepoID: "orders", Name: "Orders", Description: "Recovery stage", MilestoneSource: "project_config", Milestones: []delivery.ProjectMilestoneSpec{
+				{MilestoneID: delivery.IndependentDeploymentID, Mode: "agent_auto", Title: "old", TestKind: delivery.RecoveryOnly, Checklist: []string{"a", "b"}},
+				{MilestoneID: "prod-smoke-rollback", Mode: "manual", Title: "Smoke"},
+			}}
+			path := "/api/projects/" + tc.stage
+			check := func(p delivery.Project) {
+				t.Helper()
+				if len(p.Milestones) != 2 || p.Milestones[0].TestKind != delivery.RecoveryOnly || p.Milestones[1].MilestoneID != "prod-smoke-rollback" {
+					t.Fatal(p)
+				}
+			}
+			save := func() {
+				t.Helper()
+				raw, _ := json.Marshal(project)
+				var saved delivery.Project
+				if err := json.Unmarshal(call("PUT", path, string(raw), 200), &saved); err != nil {
+					t.Fatal(err)
+				}
+				check(saved)
+			}
+			save()
+			m := &project.Milestones[0]
+			m.Title, m.Checklist, m.TestKind = tc.title, []string{tc.drill, tc.access}, ""
+			save()
+			if os.Getenv("NERV_TEST_RECOVERY_BROWSER") == "1" {
+				func() {
+					api := httptest.NewServer(srv)
+					defer api.Close()
+					cmd := exec.CommandContext(t.Context(), "node", "../../../clients/web/ui/test/recovery-stage.cjs", api.URL, tc.stage, tc.title, tc.drill, tc.access)
+					out, err := cmd.CombinedOutput()
+					t.Log(string(out))
+					if err != nil {
+						t.Fatal(err)
+					}
+				}()
+			}
+			m.Checklist = m.Checklist[:1]
+			raw, _ := json.Marshal(project)
+			call("PUT", path, string(raw), 400)
+			for i := 0; i < 2; i++ {
+				if i == 1 {
+					srv.Close()
+					loaded, err := config.Load(cfg.ConfigPath)
+					if err != nil {
+						t.Fatal(err)
+					}
+					check(loaded.Projects[tc.stage])
+					srv = start(loaded.Projects)
+				}
+				var data struct{ Projects []delivery.Project }
+				if err := json.Unmarshal(call("GET", "/api/projects?zone=secure", "", 200), &data); err != nil || len(data.Projects) != 1 {
+					t.Fatal(err, data)
+				}
+				check(data.Projects[0])
+			}
+			var result struct{ Release delivery.Release }
+			body := `{"release_id":"REL-DRILL","project_id":"` + tc.stage + `","title":"Drill","version":"v1.0.0","rollback_ref":"v0.9.0"}`
+			if err := json.Unmarshal(call("POST", "/api/releases", body, 201), &result); err != nil {
+				t.Fatal(err)
+			}
+			schedule := result.Release.TestSchedule
+			if len(schedule) != 2 || !schedule[0].RecoveryOnly || schedule[0].TestKind != delivery.RecoveryOnly || schedule[0].Title != tc.title || len(schedule[0].Checklist) != 2 || schedule[0].Checklist[1].Label != tc.access || schedule[0].Checklist[1].ID != "chk-2" {
+				t.Fatal(schedule)
+			}
+			t.Log("PUT explicit → PUT omitted → GET → reload config → GET → POST release: recovery_only, chk-1/chk-2")
+		})
 	}
 }

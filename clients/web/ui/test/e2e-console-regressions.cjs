@@ -1679,7 +1679,8 @@ async function main() {
   }
 }
 
-main().catch(err => {
+module.exports = {loginTo, makeBaseMenus, origin, resolveStaticAsset};
+if (require.main === module) main().catch(err => {
   console.error(err);
   process.exitCode = 1;
 });

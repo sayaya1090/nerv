@@ -109,7 +109,7 @@ type MilestoneCompletion struct {
 }
 
 type TestMilestone struct {
-	// Pinned at creation from the registered project. Absent on legacy plans.
+	// Pinned from the registered project at creation or explicit manager revalidation.
 	RecoveryOnly     bool              `json:"recovery_only,omitempty"`
 	PublicationScope *PublicationScope `json:"publication_scope,omitempty"`
 	VerificationHold *VerificationHold `json:"verification_hold,omitempty"`

@@ -431,7 +431,7 @@ func TestOfflineCallApprovalAndReadiness(t *testing.T) {
 func TestRecoveryOnlyPlanAndReplay(t *testing.T) {
 	ctx := t.Context()
 	project := delivery.Project{WorkspaceID: "nerv", ProjectID: "nerv-prod", RepoID: "nerv", Zone: zone.Secure, DefaultEnvironment: delivery.EnvProduction, Milestones: []delivery.ProjectMilestoneSpec{{
-		MilestoneID: drillID, Mode: delivery.MilestoneModeAgentAuto, OwnerSeat: "qa-soak", Checklist: []string{"교체", "복구", "격리 NERV 중단 중 별도 러너가 데모 게시 경로를 호출하는지 로컬 전송 대역으로 확인한다. GitHub 서비스·실제 게시 성공은 검증 범위에서 제외한다."},
+		MilestoneID: drillID, Mode: delivery.MilestoneModeAgentAuto, OwnerSeat: "qa-soak", TestKind: delivery.RecoveryOnly, Checklist: []string{"교체", "복구"},
 	}}}
 	setup := func(s *Service) {
 		s.WithWorkspaces(map[string]workspace.Workspace{"nerv": {ID: "nerv", Repositories: []string{"nerv"}, Seats: []string{"qa-soak"}}})
@@ -448,13 +448,15 @@ func TestRecoveryOnlyPlanAndReplay(t *testing.T) {
 		explicit := project
 		explicit.Milestones = []delivery.ProjectMilestoneSpec{project.Milestones[0]}
 		explicit.Milestones[0].TestKind = kind
+		explicit.Milestones[0].Checklist = []string{"교체", "복구", "게시"}
 		if got := delivery.NormalizeProject(explicit).Milestones[0]; got.TestKind != kind || len(got.Checklist) != 3 {
 			t.Fatal(got)
 		}
 	}
-	for _, labels := range [][]string{{"교체", "복구"}, {"교체", "복구", "custom"}} {
+	for _, labels := range [][]string{nil, {"교체", "복구"}, {"교체", "복구", "격리 NERV 중단 중 별도 러너가 데모 게시 경로를 호출하는지 로컬 전송 대역으로 확인한다. GitHub 서비스·실제 게시 성공은 검증 범위에서 제외한다."}} {
 		custom := project
 		custom.Milestones = []delivery.ProjectMilestoneSpec{project.Milestones[0]}
+		custom.Milestones[0].TestKind = ""
 		custom.Milestones[0].Checklist = labels
 		if delivery.NormalizeProject(custom).Milestones[0].TestKind == delivery.RecoveryOnly {
 			t.Fatal("custom checklist changed policy")
@@ -462,10 +464,12 @@ func TestRecoveryOnlyPlanAndReplay(t *testing.T) {
 	}
 	for _, gate := range []delivery.TestMilestone{
 		{MilestoneID: drillID, StageID: "nerv-prod", Mode: delivery.MilestoneModeAgentAuto, RecoveryOnly: true},
+		{MilestoneID: drillID, StageID: "other", Mode: delivery.MilestoneModeAgentAuto},
+		{MilestoneID: drillID, StageID: "nerv-prod", Mode: delivery.MilestoneModeAgentAuto, TestKind: "pages"},
 		{MilestoneID: drillID, StageID: "nerv-prod", Mode: delivery.MilestoneModeCIAuto},
 		{MilestoneID: drillID, StageID: "nerv-prod", Mode: delivery.MilestoneModeAgentAuto, Checklist: []delivery.ChecklistItem{{ID: "chk-1"}}},
 	} {
-		if err := s.pinRecoveryTemplate(delivery.Release{Zone: zone.Secure, WorkspaceID: "nerv"}, &gate); err == nil {
+		if err := s.pinRecoveryTemplate(delivery.Release{Zone: zone.Secure, WorkspaceID: "nerv", ProjectID: "nerv-prod", TargetRepoID: "nerv"}, &gate); err == nil {
 			t.Fatal("accepted invalid gate", gate)
 		}
 	}
@@ -523,9 +527,17 @@ func TestRecoveryOnlyPlanAndReplay(t *testing.T) {
 		t.Fatalf("replay %+v %+v", rep, m)
 	}
 	legacy := m
+	legacy.TestKind = ""
 	legacy.RecoveryOnly = false
 	if legacy.ValidDeploymentProof(r) {
 		t.Fatal("legacy checklist deletion bypass")
+	}
+	foreign := m
+	foreign.StageID = "orders-live"
+	other := r
+	other.WorkspaceID, other.ProjectID, other.TargetIDs = "retail", "orders-live", []string{"orders-live"}
+	if !foreign.ValidDeploymentProof(other) {
+		t.Fatal("proof depends on project name")
 	}
 	m.Checklist = m.Checklist[:1]
 	if m.ValidDeploymentProof(r) {

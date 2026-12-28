@@ -447,11 +447,6 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 			if am.CandidateSHA != "" {
 				rel.Deployment.CandidateSHA = am.CandidateSHA
 			}
-			if rels, lErr := s.svc.ListReleases(r.Context(), rel.Zone); lErr == nil {
-				if fresh, ok := rels[rel.ReleaseID]; ok {
-					rel = fresh
-				}
-			}
 		}
 	}
 	s.broadcastSSE(zone.Secure)
@@ -464,6 +459,14 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 			dispatchError = err.Error()
 		} else {
 			s.watchReleaseTests(rel.ReleaseID)
+		}
+	}
+	// Return the policy pinned by PlanRelease, not the caller's draft.
+	if autoMergeRes != nil || slices.ContainsFunc(rel.TestSchedule, delivery.TestMilestone.IndependentDeployment) {
+		if rels, err := s.svc.ListReleases(r.Context(), rel.Zone); err == nil {
+			if saved, found := rels[rel.ReleaseID]; found {
+				rel = saved
+			}
 		}
 	}
 	resp := map[string]any{

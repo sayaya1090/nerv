@@ -72,6 +72,20 @@ func (s *Server) upsertProject(w http.ResponseWriter, r *http.Request, ws *works
 		writeJSONError(w, http.StatusForbidden, "deployment target belongs to another workspace")
 		return
 	}
+	// Older editors omit the policy on label-only updates. Never infer it from the labels.
+	if existed {
+		for i := range req.Milestones {
+			m := &req.Milestones[i]
+			if strings.TrimSpace(m.MilestoneID) != delivery.IndependentDeploymentID || m.Mode != delivery.MilestoneModeAgentAuto || strings.TrimSpace(m.TestKind) != "" {
+				continue
+			}
+			for _, old := range prev.Milestones {
+				if old.MilestoneID == delivery.IndependentDeploymentID && old.Mode == m.Mode {
+					m.TestKind = old.TestKind
+				}
+			}
+		}
+	}
 	saved, err := s.svc.UpsertProject(r.Context(), req)
 	if err != nil {
 		status := http.StatusBadRequest

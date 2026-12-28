@@ -4,9 +4,23 @@
 
 `nerv_release_overview`에서 현재 후보와 `test_schedule`의 검증 케이스, 담당자, 체크리스트 ID를 확인한다. 접근 제한이나 기록 누락 시 해당 검증 케이스에서 `nerv_release_update_milestone`을 호출한다. 반드시 저장된 계획의 정책을 따른다. 체크리스트 개수로 정책을 추정하지 않는다.
 
-### 신규 nerv-prod 기본 계획
+### 독립 배포 정책 설정과 누락 복구
 
-서버가 신규 계획에 `recovery_only: true`를 기록한 `out-of-band-deploy`는 두 항목을 모두 확인한다. Release QA는 동일 후보의 격리 교체·재기동·백업 복원 원본(chk-1)과 운영 복구 명령 및 백업 경로 접근 근거(chk-2)를 대조한다. 누락 시 `blocked`와 필요한 근거를 제출한다. 아래 예시의 SHA와 원본 위치는 실측값으로 바꾼다.
+1. 관리자는 대상 스테이지의 `agent_auto` 항목에서 ID `out-of-band-deploy`를 확인한다. `독립 배포 증빙 정책`에서 복구 전용 정책을 선택하고 첫 항목에 교체·재기동·복원, 둘째 항목에 복구 경로 접근을 지정한다. 폼 자동 입력 시 `#proj-milestones` 배열에 다른 마일스톤을 유지하고 해당 항목에 `"test_kind":"recovery_only"`를 명시한다.
+2. 저장 요청과 응답, `GET /api/projects` 및 `nerv_release_overview`의 `deployment_targets`에서 해당 ID의 `test_kind`를 대조한다. 기존 항목의 정책을 생략한 편집은 기존 값을 유지한다. 저장된 정책 자체가 누락된 경우 게시 증빙을 계속 요구한다. 프로젝트명, 번역 문구, 항목 수에 따라 정책을 변경하지 않는다.
+3. 설정을 다시 읽은 뒤 신규 계획의 `test_schedule`에서 해당 스테이지의 `test_kind`, `recovery_only: true`, `chk-1`과 `chk-2`를 확인한다. 기존 계획 및 승인·면제 이력은 스테이지 저장으로 바뀌지 않는다.
+
+진행 중인 계획을 명시적으로 전환할 때는 먼저 같은 저장소와 스테이지에 위 정책을 등록한다. secure 관리자가 미배포 단계의 면제되지 않은 `pending` 또는 `blocked` 항목에 한해 `POST /api/releases/{id}/milestones/out-of-band-deploy`로 다음 본문을 보낸다. 후보 SHA와 사유는 실제 값으로 교체한다.
+
+```json
+{"publication_scope":{"kind":"recovery_only","candidate_sha":"0123456789abcdef0123456789abcdef01234567","reason":"별도 데모 CI 유지 및 독립 복구 검증 분리"}}
+```
+
+관리자·시각·이전 정책·후보·사유가 기록됐는지 확인한다. 기존 검증 연결, 체크 결과, 게시 승인 및 배포 결정의 적용이 해제된다. 계획을 다시 조회하고 새 검증에서 두 항목의 근거를 제출한다. 완료·면제된 항목에 이 절차를 적용하지 않는다.
+
+### 복구 전용 계획의 검증
+
+서버가 신규 계획에 `recovery_only: true`를 기록한 `out-of-band-deploy`는 두 항목을 모두 확인한다. Release QA는 동일 후보의 격리 교체·재기동·백업 복원 원본(chk-1)과 운영 복구 명령 및 백업 경로 접근 근거(chk-2)를 대조한다. 통과 보고의 `comment`에 훈련과 복구 경로 접근 원본의 위치를 남긴다. 누락 시 `blocked`와 필요한 근거를 제출한다. 아래 예시의 SHA와 원본 위치는 실측값으로 바꾼다.
 
 ```json
 {
