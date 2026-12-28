@@ -368,6 +368,7 @@ final class SeatEditorForm {
         HTMLDetailsElement box = (HTMLDetailsElement) add(cardEl, "details", "");
         box.className = "inquiry-box seat-switch-box";
         box.setAttribute("data-seat-editor", seatId);
+        box.setAttribute("data-guide-companion", seatId);
         if (autoOpen) {
             box.open = true;
             cardEl.classList.add("is-editing");

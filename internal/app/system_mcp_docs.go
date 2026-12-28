@@ -249,7 +249,7 @@ func (s *Service) mcpSystemGuide(args json.RawMessage) (any, error) {
 		topic = "all"
 	}
 
-	agentGuide, _ := readEmbeddedDoc("AGENT_GUIDE.md", 24000)
+	agentGuide, _ := readEmbeddedDoc("AGENT_GUIDE.md", 32000)
 	topicDocs := map[string][]string{
 		"releases":     {"RELEASE_PROJECTS.md", "RELEASE_TEST_MILESTONES.md"},
 		"cases":        {"AGENT_COLLABORATION.md", "USECASES.md"},
@@ -273,6 +273,7 @@ func (s *Service) mcpSystemGuide(args json.RawMessage) (any, error) {
 		"source":         "embedded docs/*.md (single source of truth)",
 		"topic":          topic,
 		"guide":          agentGuide,
+		"actions":        guideActions,
 		"topic_docs":     extraDocs,
 		"available_docs": availableDocs,
 	}, nil

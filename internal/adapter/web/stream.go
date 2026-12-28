@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/sayaya1090/nerv/internal/app"
 
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
@@ -26,8 +27,8 @@ import (
 //   - GET  /api/stream?ticket=… upgrades to a WebSocket after a mandatory same-origin Origin check and ticket
 //     consumption, then pushes zone-projected envelopes for BOTH global and case ledgers.
 //
-// The stream is server→browser notification only: state changes stay on REST. The only client frame the
-// server acts on is the initial {"op":"resume","after":{stream:seq}}.
+// State changes stay on REST. The only client frame the
+// server accepts after resume is an ephemeral acknowledgement for a command sent on this socket.
 
 const (
 	streamDefaultTicketTTL = 30 * time.Second
@@ -212,14 +213,31 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var sentMu sync.Mutex
+	sent := map[string]time.Time{}
 	// Reader goroutine: services pong/close control frames and ends the session on disconnect.
 	_ = conn.SetReadDeadline(time.Now().Add(streamPongWait))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(streamPongWait)) })
 	go func() {
 		defer cancel()
 		for {
-			if _, _, err := conn.NextReader(); err != nil {
+			_, data, err := conn.ReadMessage()
+			if err != nil {
 				return
+			}
+			var ack struct {
+				Op string `json:"op"`
+				app.GuideResult
+			}
+			if json.Unmarshal(data, &ack) != nil || ack.Op != "guide_result" {
+				continue
+			}
+			sentMu.Lock()
+			deadline := sent[ack.CommandID]
+			delete(sent, ack.CommandID)
+			sentMu.Unlock()
+			if time.Now().Before(deadline) {
+				s.svc.AcknowledgeGuide(ack.GuideResult)
 			}
 		}
 	}()
@@ -232,6 +250,22 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 
 	cursors := map[string]int64{}
 	send := func(v any) error {
+		if frame, ok := v.(map[string]any); ok && frame["type"] == "dock.ui_guide" {
+			cmds, _ := frame["commands"].([]app.UICommand)
+			sentMu.Lock()
+			now := time.Now()
+			for id, deadline := range sent {
+				if now.After(deadline) {
+					delete(sent, id)
+				}
+			}
+			for _, cmd := range cmds {
+				if cmd.CommandID != "" && len(sent) < 256 {
+					sent[cmd.CommandID] = now.Add(30 * time.Second)
+				}
+			}
+			sentMu.Unlock()
+		}
 		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		return conn.WriteJSON(v)
 	}

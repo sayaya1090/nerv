@@ -33,8 +33,8 @@ test('fillFieldPriority orders runtime/role selectors before dependent model/wor
   assert.ok(prio('#user-role') < prio('#user-scope'));
   assert.ok(prio('#user-scope') < prio('#user-workspaces md-outlined-select[data-workspace="nerv"]'));
 
-  assert.match(js, /\[data-seat-card=/, 'prepareFillContext must handle [data-seat-card=...] auto-navigation');
-  assert.match(js, /details\.seat-switch-box/, 'prepareFillContext must auto-open details.seat-switch-box');
+  assert.ok(js.includes("data-seat-(?:card|editor)"), "legacy card and editor selectors must resolve the ID");
+  assert.ok(js.includes("details[data-seat-editor=") && js.includes("boxes[0].open = true"), "open only the identified editor");
 });
 
 test('Seats.java exposes seat-switch selectors, ModelPicker rAF guard, and #team-roles-list data-guide-json', () => {

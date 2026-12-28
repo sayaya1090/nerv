@@ -1,0 +1,275 @@
+{
+  "menu.dashboard": {
+    "path": "/dashboard",
+    "selector": "[data-guide-menu=\"dashboard\"]",
+    "key": "menu.dashboard.short",
+    "ko": "대시보드",
+    "en": "Dashboard"
+  },
+  "menu.inbox": {
+    "path": "/inbox",
+    "selector": "[data-guide-menu=\"inbox\"]",
+    "key": "menu.inbox.short",
+    "ko": "수신함",
+    "en": "Inbox"
+  },
+  "menu.cases": {
+    "path": "/work",
+    "selector": "[data-guide-menu=\"cases\"]",
+    "key": "menu.cases.short",
+    "ko": "업무",
+    "en": "Work"
+  },
+  "menu.seats": {
+    "path": "/companions",
+    "selector": "[data-guide-menu=\"seats\"]",
+    "key": "menu.seats.short",
+    "ko": "컴패니언",
+    "en": "Companions"
+  },
+  "menu.releases": {
+    "path": "/releases",
+    "selector": "[data-guide-menu=\"releases\"]",
+    "key": "menu.releases.short",
+    "ko": "릴리즈",
+    "en": "Releases"
+  },
+  "menu.hub": {
+    "path": "/hub",
+    "selector": "[data-guide-menu=\"hub\"]",
+    "key": "menu.hub.short",
+    "ko": "산출물",
+    "en": "Artifacts"
+  },
+  "menu.settings": {
+    "path": "/settings",
+    "selector": "#open-settings, #mobile-settings",
+    "key": "menu.settings.short",
+    "ko": "설정",
+    "en": "Settings"
+  },
+  "inbox.drawer": {
+    "path": "",
+    "selector": "#inbox-drawer-toggle",
+    "key": "shell.inboxDrawer.toggle",
+    "ko": "글로벌 결재 큐 열기",
+    "en": "Open global approval queue"
+  },
+  "work.all": {
+    "path": "/work",
+    "selector": "[data-work-tab=\"all\"]",
+    "key": "work.all",
+    "ko": "전체 업무",
+    "en": "All work"
+  },
+  "work.cases": {
+    "path": "/work/cases",
+    "selector": "[data-work-tab=\"cases\"]",
+    "key": "work.cases",
+    "ko": "케이스",
+    "en": "Cases"
+  },
+  "work.routines": {
+    "path": "/work/routines",
+    "selector": "[data-work-tab=\"routines\"]",
+    "key": "work.routines",
+    "ko": "루틴",
+    "en": "Routines"
+  },
+  "work.runs": {
+    "path": "/work/runs",
+    "selector": "[data-work-tab=\"runs\"]",
+    "key": "work.runs",
+    "ko": "실행 이력",
+    "en": "Run history"
+  },
+  "companions.seats": {
+    "path": "/companions",
+    "selector": "#companion-subtabs [data-companion-tab=\"seats\"]",
+    "key": "shell.companionTabs.seats",
+    "ko": "컴패니언",
+    "en": "Companions"
+  },
+  "companions.agents": {
+    "path": "/agents",
+    "selector": "#companion-subtabs [data-companion-tab=\"agents\"]",
+    "key": "shell.companionTabs.agents",
+    "ko": "런타임 · 스케줄러",
+    "en": "Runtime & scheduler"
+  },
+  "companions.cost": {
+    "path": "/cost",
+    "selector": "#companion-subtabs [data-companion-tab=\"cost\"]",
+    "key": "shell.companionTabs.cost",
+    "ko": "비용 · 품질",
+    "en": "Cost & quality"
+  },
+  "companion.activity": {
+    "path": "/companions/{id}?tab=activity",
+    "selector": "#seat-tab-activity",
+    "key": "seats.hub.tabActivityShort",
+    "ko": "활동",
+    "en": "Activity"
+  },
+  "companion.memory": {
+    "path": "/companions/{id}?tab=memory",
+    "selector": "#seat-tab-memory",
+    "key": "seats.hub.tabMemoryShort",
+    "ko": "기억",
+    "en": "Memory"
+  },
+  "companion.work": {
+    "path": "/companions/{id}?tab=work",
+    "selector": "#seat-tab-work",
+    "key": "seats.hub.tabWorkShort",
+    "ko": "업무",
+    "en": "Work"
+  },
+  "companion.config": {
+    "path": "/companions/{id}?tab=config",
+    "selector": "#seat-tab-config",
+    "key": "seats.hub.tabConfigShort",
+    "ko": "설정",
+    "en": "Config"
+  },
+  "companion.cost": {
+    "path": "/companions/{id}?tab=cost",
+    "selector": "#seat-tab-cost",
+    "key": "seats.hub.tabCostShort",
+    "ko": "비용",
+    "en": "Cost"
+  },
+  "companion.instructions": {
+    "path": "/companions/{id}/edit",
+    "selector": "md-outlined-text-field.seat-switch-instructions",
+    "key": "seats.instructions",
+    "ko": "행동 지침",
+    "en": "Agent instructions"
+  },
+  "companion.responsibility": {
+    "path": "/companions/{id}/edit",
+    "selector": "md-outlined-text-field.seat-switch-responsibility",
+    "key": "seats.responsibilityOpt",
+    "ko": "담당 업무 (R&R, 선택)",
+    "en": "Responsibilities (R&R, optional)"
+  },
+  "settings.core": {
+    "path": "/settings",
+    "selector": "#settings-tab-core",
+    "key": "settings.tabCoreShort",
+    "ko": "핵심 정책",
+    "en": "Core"
+  },
+  "settings.resources": {
+    "path": "/settings",
+    "selector": "#settings-tab-resources",
+    "key": "settings.tabResourcesShort",
+    "ko": "운영 자원",
+    "en": "Resources"
+  },
+  "settings.cluster": {
+    "path": "/settings",
+    "selector": "#settings-tab-cluster",
+    "key": "settings.tabClusterShort",
+    "ko": "클러스터",
+    "en": "Cluster"
+  },
+  "settings.access": {
+    "path": "/settings",
+    "selector": "#settings-tab-access",
+    "key": "settings.tabAccessShort",
+    "ko": "접근·환경",
+    "en": "Access"
+  },
+  "release.board": {
+    "path": "/releases",
+    "selector": "#rel-tab-board",
+    "key": "releases.tab.board",
+    "ko": "릴리즈 파이프라인",
+    "en": "Release board"
+  },
+  "release.new": {
+    "path": "/releases",
+    "selector": "#rel-new-btn",
+    "key": "releases.s057",
+    "ko": "새 릴리즈 계획 수립",
+    "en": "Plan new release"
+  },
+  "stage.list": {
+    "path": "/releases/stages",
+    "selector": "#rel-tab-projects",
+    "key": "releases.tab.projects",
+    "ko": "배포 스테이지",
+    "en": "Deploy Stages"
+  },
+  "stage.new": {
+    "path": "/releases/stages",
+    "selector": "#proj-new-btn",
+    "key": "releases.proj.new",
+    "ko": "배포 스테이지 추가",
+    "en": "Add deployment target"
+  },
+  "release.deploy": {
+    "path": "/releases/{id}",
+    "selector": "[data-guide-action=\"release.deploy\"]",
+    "key": "releases.deployStage",
+    "ko": "이 스테이지 배포 실행",
+    "en": "Deploy this stage"
+  },
+  "release.request": {
+    "path": "/releases/{id}",
+    "selector": ".request-deploy-btn",
+    "key": "releases.gateCta.requestBtn",
+    "ko": "운영 배포 승인 요청",
+    "en": "Request deploy approval"
+  },
+  "release.rerun": {
+    "path": "/releases/{id}",
+    "selector": "[data-guide-action=\"release.rerun\"]",
+    "key": "releases.rerunWorkflow",
+    "ko": "이 워크플로만 재실행",
+    "en": "Re-run this workflow"
+  },
+  "case.create": {
+    "path": "/work/cases?create=1",
+    "selector": "#new-case-goal",
+    "key": "cases.s193",
+    "ko": "제목 / 핵심 요약 (선택 - 비워두면 상세 설명 첫 줄 사용)",
+    "en": "Title / one-line summary (optional - defaults to first line of details)"
+  },
+  "console.refresh": {
+    "path": "",
+    "selector": "#refresh",
+    "key": "shell.refresh",
+    "ko": "새로고침",
+    "en": "Refresh"
+  },
+  "inbox.full": {
+    "path": "",
+    "selector": "#inbox-drawer-open-full",
+    "key": "shell.inboxDrawer.openFull",
+    "ko": "전체 일괄 결재 (/inbox)",
+    "en": "Full Batch Triage (/inbox)"
+  },
+  "workspace.new": {
+    "path": "/workspaces/new",
+    "selector": ".provision-title-row h2",
+    "key": "setup.workspaceTitle",
+    "ko": "새 워크스페이스 통합 프로비저닝",
+    "en": "Provision New Workspace"
+  },
+  "onboarding": {
+    "path": "/onboarding",
+    "selector": "#onboarding-page .onboarding-hero h2",
+    "key": "onboarding.hero.title",
+    "ko": "NERV 운영 콘솔에 오신 것을 환영합니다",
+    "en": "Welcome to the NERV Operations Console"
+  },
+  "setup.initial": {
+    "path": "/setup",
+    "selector": ".provision-title-row h2",
+    "key": "setup.initialTitle",
+    "ko": "NERV 초기 프로비저닝",
+    "en": "NERV Initial Provisioning"
+  }
+}

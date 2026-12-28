@@ -688,6 +688,13 @@ final class ReleasePipelineGraph {
                 HTMLElement node = add(stCol, "div", "");
                 node.className = "rel-pipe-node rel-pipe-stage tone-" + tone + (isSel ? " is-selected" : "");
                 node.setAttribute("data-node-id", "st:" + pid);
+                if (rows != null) {
+                    for (JSONObject row : rows) {
+                        HTMLElement marker = add(node, "span", "");
+                        marker.setAttribute("hidden", "");
+                        marker.setAttribute("data-guide-stage-release", str(obj(row, "release"), "release_id"));
+                    }
+                }
                 node.setAttribute("data-stage-tone", tone);
                 node.setAttribute("data-selected", isSel ? "true" : "false");
                 stageNodes.put(pid, node);

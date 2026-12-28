@@ -161,6 +161,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 		Question     string `json:"question"`
 		Context      *struct {
 			Page              string `json:"page,omitempty"`
+			Locale            string `json:"locale,omitempty"`
 			Path              string `json:"path,omitempty"`
 			Zone              string `json:"zone,omitempty"`
 			WorkspaceID       string `json:"workspace_id,omitempty"`
@@ -262,6 +263,9 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 	question := strings.TrimSpace(req.Question)
 	if req.Context != nil {
 		var ctxLines []string
+		if l := req.Context.Locale; l == "ko" || l == "en" {
+			ctxLines = append(ctxLines, "화면 언어: "+l+" · 설명은 질문 언어로, 메뉴·버튼은 현재 표시명 그대로 인용. 동적 대상은 nerv_ui_guide 결과로 확인하고 미확인 시 클릭을 지시하지 마세요.")
+		}
 		if p := strings.TrimSpace(req.Context.Page); p != "" {
 			ctxLines = append(ctxLines, "현재 화면: "+p+" ("+strings.TrimSpace(req.Context.Path)+")")
 		}

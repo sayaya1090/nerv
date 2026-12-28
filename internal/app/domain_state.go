@@ -169,5 +169,6 @@ type seatRuntimeState struct {
 	runtimeNotifyMu    sync.Mutex
 	runtimeNotifyHooks []func(zone.Zone)
 	uiGuideHooks       []func(UIGuideEvent)
+	guidePending       sync.Map // command ID -> chan GuideResult
 	specializedStats   port.SpecializedSessionStatsProvider
 }
