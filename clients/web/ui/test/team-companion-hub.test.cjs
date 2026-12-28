@@ -21,7 +21,7 @@ test('CASE-NERV-651 / CASE-NERV-1073: SeatHubTabs provides unified 5-tab compani
   assert.doesNotMatch(seatsJava, /SeatHubTabs\.renderLiveTeamStrip/, 'CASE-NERV-1073: Seats.java must not render duplicate live team strip');
   assert.match(hubJava, /id\s*=\s*"seat-hub-tabs"/, 'SeatHubTabs must render #seat-hub-tabs');
   assert.match(seatsJava, /SeatHubTabs\.renderHubTabBar/, 'Seats.java must render 5-tab detail hub');
-  assert.match(seatsJava, /panel\("seatFilters",\s*this::renderSeatFilterBar,\s*"v1"\)/, 'CASE-NERV-1073: Seats.java must mount stable #seats-filter-bar');
+  assert.match(seatsJava, /panel\("seatFilters",/, 'CASE-NERV-1073: Seats.java must mount stable #seats-filter-bar');
   assert.match(seatsJava, /id\s*=\s*"seats-search-input"/, 'CASE-NERV-1073: Seats.java must provide companion search input');
   assert.match(agentsJava, /\?tab=activity/, 'Agents.java companion deep link must open unified activity tab');
 
@@ -38,10 +38,20 @@ test('CASE-NERV-651 / CASE-NERV-1073: SeatHubTabs provides unified 5-tab compani
   assert.equal(ko['seats.delete'], '컴패니언 삭제');
   assert.equal(ko['seats.hub.tabMemory'], '장기 기억');
   assert.equal(ko['seats.hub.tabConfig'], '설정');
-  for (const k of ['seats.filterAll', 'seats.filterRunning', 'seats.filterIdle', 'seats.searchPlaceholder', 'seats.filterCount', 'seats.filterTotal', 'seats.filterEmpty', 'seats.hub.runtimeModel', 'seats.hub.costGuide']) {
+  assert.equal(ko['seats.judgeTitle'], '판정 모델');
+  for (const k of ['seats.filterAll', 'seats.filterRunning', 'seats.filterIdle', 'seats.searchPlaceholder', 'seats.filterCount', 'seats.filterTotal', 'seats.filterEmpty', 'seats.hub.runtimeModel', 'seats.hub.costGuide', 'seats.judgeCta']) {
     assert.ok(ko[k] && ko[k].trim(), `missing ko key ${k}`);
     assert.ok(en[k] && en[k].trim(), `missing en key ${k}`);
   }
+  // Companion list renders above collapsed provision & judge panels, with top CTA triggers
+  const filterIdx = seatsJava.indexOf('panel("seatFilters"');
+  const cardIdx = seatsJava.indexOf('panel("seat/" + seatId');
+  const provIdx = seatsJava.indexOf('panel("provision"');
+  const judgeIdx = seatsJava.indexOf('panel("judge"');
+  assert.ok(filterIdx > 0 && cardIdx > filterIdx && provIdx > cardIdx && judgeIdx > provIdx,
+    'seatFilters and seat cards must render before collapsed provision and judge panels');
+  assert.match(seatsJava, /newBtn\.id = "seats-new-cta-btn"/);
+  assert.match(seatsJava, /judgeBtn\.id = "seats-judge-cta-btn"/);
 });
 
 test('CASE-NERV-966: companion and settings tabs expose concise labels, full accessible names, and directional scroll cues', () => {

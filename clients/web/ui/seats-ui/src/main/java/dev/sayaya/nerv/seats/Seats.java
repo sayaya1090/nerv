@@ -165,12 +165,6 @@ public class Seats implements EntryPoint {
             }
             return;
         }
-        if (canManageSeats) {
-            panel("provision", () -> seatEditorForm.renderProvisionSeatPanel(payload), fields(payload, "workspace_id", "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
-        }
-        if (canManageNode) {
-            panel("judge", () -> judgeModelsPanel.renderJudgePanel(payload), fields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
-        }
         List<JSONObject> allLocalSeats = new ArrayList<>();
         for (JSONValue value : values(payload, "seats")) {
             JSONObject row = value.isObject();
@@ -179,8 +173,10 @@ public class Seats implements EntryPoint {
         int totalSeats = allLocalSeats.size();
         String q = seatSearchQuery == null ? "" : seatSearchQuery.trim().toLowerCase();
         int shownSeats = 0;
-        if (totalSeats > 0) {
-            panel("seatFilters", this::renderSeatFilterBar, "v1");
+        if (totalSeats > 0 || canManageSeats || canManageNode) {
+            final boolean showAddCta = canManageSeats;
+            final boolean showJudgeCta = canManageNode;
+            panel("seatFilters", () -> renderSeatFilterBar(showAddCta, showJudgeCta), showAddCta, showJudgeCta);
         }
         String localNode=str(payload,"local_node");
         if (!localNode.isEmpty() || !values(payload,"remote_nodes").isEmpty()) {
@@ -197,11 +193,17 @@ public class Seats implements EntryPoint {
                 else cardEl.setAttribute("hidden", "");
             }
         }
-        if (totalSeats > 0) {
+        if (totalSeats > 0 || canManageSeats || canManageNode) {
             elemental2.dom.Element bar = DomGlobal.document.getElementById("seats-filter-bar");
             if (bar instanceof HTMLElement) {
                 syncSeatFilterBar((HTMLElement) bar, shownSeats, totalSeats);
             }
+        }
+        if (canManageSeats) {
+            panel("provision", () -> seatEditorForm.renderProvisionSeatPanel(payload), fields(payload, "workspace_id", "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
+        }
+        if (canManageNode) {
+            panel("judge", () -> judgeModelsPanel.renderJudgePanel(payload), fields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
         }
         for (JSONValue value : values(payload, "remote_nodes")) {
             JSONObject node = value.isObject();
@@ -254,7 +256,7 @@ public class Seats implements EntryPoint {
         return true;
     }
 
-    private void renderSeatFilterBar() {
+    private void renderSeatFilterBar(boolean canManageSeats, boolean canManageNode) {
         HTMLElement bar = add(root(), "section", "");
         bar.id = "seats-filter-bar";
         bar.className = "flow-panel agents-filter-bar seats-filter-bar";
@@ -307,6 +309,41 @@ public class Seats implements EntryPoint {
         count.id = "seats-filter-count";
         count.className = "agents-filter-count";
         count.setAttribute("role", "status");
+
+        if (canManageSeats || canManageNode) {
+            HTMLElement ctas = add(bar, "div", "");
+            ctas.className = "seats-filter-actions";
+            if (canManageSeats) {
+                HTMLElement newBtn = add(ctas, "md-filled-tonal-button", Labels.t("seats.s018", "컴패니언 등록"));
+                newBtn.id = "seats-new-cta-btn";
+                Icons.slot(newBtn, "icon", Icons.PLUS);
+                newBtn.addEventListener("click", evt -> {
+                    addOpen = true;
+                    elemental2.dom.Element panelEl = DomGlobal.document.querySelector("details.new-seat-panel");
+                    if (panelEl instanceof HTMLDetailsElement) {
+                        ((HTMLDetailsElement) panelEl).open = true;
+                        panelEl.scrollIntoView();
+                        DomGlobal.requestAnimationFrame(ts -> {
+                            elemental2.dom.Element idField = DomGlobal.document.getElementById("new-seat-id");
+                            if (idField instanceof HTMLElement) ((HTMLElement) idField).focus();
+                        });
+                    }
+                });
+            }
+            if (canManageNode) {
+                HTMLElement judgeBtn = add(ctas, "md-outlined-button", Labels.t("seats.judgeCta", "판정 모델"));
+                judgeBtn.id = "seats-judge-cta-btn";
+                Icons.slot(judgeBtn, "icon", Icons.SHIELD_CHECK);
+                judgeBtn.addEventListener("click", evt -> {
+                    judgeOpen = true;
+                    elemental2.dom.Element panelEl = DomGlobal.document.querySelector("details.judge-agent-panel");
+                    if (panelEl instanceof HTMLDetailsElement) {
+                        ((HTMLDetailsElement) panelEl).open = true;
+                        panelEl.scrollIntoView();
+                    }
+                });
+            }
+        }
 
         HTMLElement emptyMsg = add(root(), "p", Labels.t("seats.filterEmpty", "선택한 상태 또는 검색어에 해당하는 컴패니언이 없습니다."));
         emptyMsg.id = "seats-filter-empty";

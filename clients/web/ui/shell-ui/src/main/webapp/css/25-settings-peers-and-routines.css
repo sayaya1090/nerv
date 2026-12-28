@@ -579,6 +579,27 @@ md-switch.scanline-switch {
   display: none !important;
 }
 
+.seats-filter-bar {
+  align-items: center;
+}
+.seats-filter-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.seats-filter-actions md-filled-tonal-button,
+.seats-filter-actions md-outlined-button {
+  --md-filled-tonal-button-container-height: 36px;
+  --md-outlined-button-container-height: 36px;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .seats-filter-actions {
+    width: 100%;
+  }
+}
+
 /* Unified Scheduler: Companion Autonomous Routines */
 .scheduler-routines-section {
   margin-top: 1.25rem;
