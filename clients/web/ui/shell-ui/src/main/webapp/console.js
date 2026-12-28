@@ -2631,6 +2631,7 @@
       if (version === page && !isAborted()) {
         navInFlight = false;
         hideProgress();
+        if (typeof setCaseTurnActive === "function") setCaseTurnActive(false);
         if (err && err.status === 403) {
           syncDocumentTitle({section: t("shell.page.forbidden", "접근 권한 없음")});
         } else if (!err || err.status !== 401) {
@@ -21240,7 +21241,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           pendingMsg.text = classified.text;
           replaceDockMessage(targetSeatId, pendingMsg);
         } finally {
-          if (currentEpoch === epoch && dockSeatId === targetSeatId) syncDockDestination();
+          if (currentEpoch === epoch) {
+            emitDockBusy();
+            if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+            if (!pendingMsg.pending && typeof hideProgress === "function") hideProgress();
+            if (dockSeatId === targetSeatId) syncDockDestination();
+          }
         }
       };
     }

@@ -939,7 +939,12 @@
           pendingMsg.text = classified.text;
           replaceDockMessage(targetSeatId, pendingMsg);
         } finally {
-          if (currentEpoch === epoch && dockSeatId === targetSeatId) syncDockDestination();
+          if (currentEpoch === epoch) {
+            emitDockBusy();
+            if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+            if (!pendingMsg.pending && typeof hideProgress === "function") hideProgress();
+            if (dockSeatId === targetSeatId) syncDockDestination();
+          }
         }
       };
     }

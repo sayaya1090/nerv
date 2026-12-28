@@ -26,6 +26,8 @@ async function checkViewport(browser, viewport) {
   let holdReleases = false;
   let releaseReleasesRoute = null;
   let releaseAsk = null;
+  let askMode = 'done'; // 'done' | 'interrupted' | 'error'
+  let activeRuns = [];
   const stamp = new Date().toISOString();
 
   await page.routeWebSocket('**/api/stream?*', (ws) => ws.onMessage(() => {}));
@@ -44,6 +46,23 @@ async function checkViewport(browser, viewport) {
     if (u.pathname.startsWith('/api/seats/') && u.pathname.endsWith('/ask')) {
       const body = JSON.parse(req.postData() || '{}');
       await new Promise((resolve) => { releaseAsk = resolve; });
+      if (askMode === 'error') {
+        return route.fulfill({ status: 500, json: { error: 'upstream execution failed' } });
+      }
+      if (askMode === 'interrupted') {
+        return send({
+          inquiry_id: 'INQ-1133-INT',
+          request_id: body.request_id,
+          seat_id: 'UI/UX',
+          session_id: body.session_id || 'default',
+          zone: 'secure',
+          workspace_id: 'nerv',
+          question: body.question,
+          answer: '실행이 중단되었습니다.',
+          status: 'interrupted',
+          asked_at: stamp,
+        });
+      }
       return send({
         inquiry_id: 'INQ-1133',
         request_id: body.request_id,
@@ -56,6 +75,10 @@ async function checkViewport(browser, viewport) {
         status: 'done',
         asked_at: stamp,
       });
+    }
+    if (u.pathname.startsWith('/api/runs/') && u.pathname.endsWith('/interrupt')) {
+      activeRuns = [];
+      return send({ interrupted_count: 1 });
     }
     if (u.pathname.startsWith('/api/seats/') && u.pathname.endsWith('/cancel')) {
       if (releaseAsk) releaseAsk();
@@ -85,7 +108,7 @@ async function checkViewport(browser, viewport) {
           zone: 'secure',
           seats: [{ seat_id: 'UI/UX', name: 'UI/UX', display_name: 'UI/UX', zone: 'secure', status: 'idle', delegate: 'agy' }],
           inquiries: {},
-          active_runs: [],
+          active_runs: activeRuns,
         });
       case '/api/agents':
         return send({ zone: 'secure', workspace_id: 'nerv', agents: [], companion_workloads: [] });
@@ -173,8 +196,68 @@ async function checkViewport(browser, viewport) {
   assert.equal(await page.evaluate(() => document.querySelector('#global-turnbar')?.hidden), true);
   assert.equal(await page.evaluate(() => document.querySelector('#page-progress')?.hidden), true);
 
+  // 5. Dock turn server-side interrupted termination -> both top bars immediately hidden
+  askMode = 'interrupted';
+  releaseAsk = null;
+  await page.evaluate(() => {
+    if (document.querySelector('#dock-drawer')?.hidden) document.querySelector('#dock-toggle')?.click();
+    const input = document.querySelector('#dock-input');
+    input.value = '중단 종료 테스트';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.form.requestSubmit();
+  });
+  await page.waitForTimeout(150);
+  await page.evaluate(() => document.querySelector('#dock-collapse')?.click());
+  await page.waitForTimeout(180);
+  assert.equal(await page.evaluate(() => document.querySelector('#global-turnbar')?.hidden), false, 'collapsed dock interrupted turn should show #global-turnbar while active');
+  if (releaseAsk) releaseAsk();
+  await page.waitForFunction(() => document.querySelector('#global-turnbar')?.hidden === true);
+  assert.equal(await page.evaluate(() => document.querySelector('#page-progress')?.hidden), true, '#page-progress must remain hidden after dock interrupted termination');
+
+  // 6. Dock turn HTTP 500 error termination -> both top bars immediately hidden
+  askMode = 'error';
+  releaseAsk = null;
+  await page.evaluate(() => {
+    if (document.querySelector('#dock-drawer')?.hidden) document.querySelector('#dock-toggle')?.click();
+    const input = document.querySelector('#dock-input');
+    input.value = '오류 종료 테스트';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.form.requestSubmit();
+  });
+  await page.waitForTimeout(150);
+  await page.evaluate(() => document.querySelector('#dock-collapse')?.click());
+  await page.waitForTimeout(180);
+  assert.equal(await page.evaluate(() => document.querySelector('#global-turnbar')?.hidden), false, 'collapsed dock error turn should show #global-turnbar while active');
+  if (releaseAsk) releaseAsk();
+  await page.waitForFunction(() => document.querySelector('#global-turnbar')?.hidden === true);
+  assert.equal(await page.evaluate(() => document.querySelector('#page-progress')?.hidden), true, '#page-progress must remain hidden after dock error termination');
+  askMode = 'done';
+
+  // 7. Case execution interrupted termination via requestStopRun -> both top bars immediately hidden
+  await page.evaluate(() => {
+    window.NervConsole.setCaseTurnActive(true);
+  });
+  await page.waitForFunction(() => document.querySelector('#global-turnbar')?.hidden === false);
+  await page.evaluate(() => {
+    window.NervConsole.requestStopRun('RUN-CASE-1133', 'CASE-1133', 'UI/UX', 'UI/UX', '실행 중', '');
+  });
+  await page.locator('#stop-turn-confirm').click();
+  await page.waitForFunction(() => document.querySelector('#global-turnbar')?.hidden === true);
+  assert.equal(await page.evaluate(() => document.querySelector('#page-progress')?.hidden), true, '#page-progress must remain hidden after case interrupt');
+
+  // 8. Case execution error/failed termination -> both top bars immediately hidden
+  await page.evaluate(() => {
+    window.NervConsole.setCaseTurnActive(true);
+  });
+  await page.waitForFunction(() => document.querySelector('#global-turnbar')?.hidden === false);
+  await page.evaluate(() => {
+    window.NervConsole.setCaseTurnActive(false);
+  });
+  await page.waitForFunction(() => document.querySelector('#global-turnbar')?.hidden === true);
+  assert.equal(await page.evaluate(() => document.querySelector('#page-progress')?.hidden), true, '#page-progress must remain hidden after case error termination');
+
   assert.deepEqual(errors, [], `unexpected pageerrors at ${viewport.width}px: ${errors.join('; ')}`);
-  console.log(`PASS top-progress-suppression (${viewport.width}x${viewport.height})`);
+  console.log(`PASS top-progress-suppression (${viewport.width}x${viewport.height}) [init, refresh, dock-open, dock-cancel, dock-interrupted, dock-error, case-interrupt, case-error]`);
   await page.close();
 }
 
