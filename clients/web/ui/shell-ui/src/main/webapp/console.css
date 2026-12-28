@@ -15857,6 +15857,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 }
 .dock-mk.ok { color: var(--md-sys-color-primary); }
 .dock-mk.fail { color: var(--md-sys-color-error); }
+.dock-mk.cancelled { color: var(--md-sys-color-on-surface-variant); }
 .dock-mk.think { color: var(--md-sys-color-tertiary); }
 .dock-mk.running {
   display: inline-block;
@@ -16113,6 +16114,10 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 .dock-subagent-row.is-fail .dock-subagent-badge {
   background: var(--md-sys-color-error-container);
   color: var(--md-sys-color-on-error-container);
+}
+.dock-subagent-row.is-cancelled .dock-subagent-badge {
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface-variant);
 }
 .dock-subagent-role {
   font-weight: 600;
