@@ -196,3 +196,45 @@ test('CASE-NERV-792: AgentsWorkloadMatrix defensively deduplicates case_id acros
   assert.match(workloadJava, /if \("case"\.equals\(str\(item, "kind"\)\)\)/, 'deduplicateRowBuckets must deduplicate case items across columns');
   assert.match(workloadJava, /seenCaseIds\.add\(cid\)/, 'deduplicateRowBuckets must enforce per-row case_id mutual exclusion');
 });
+
+test('CASE-NERV-1062: mountWorkloadShell clears caches, initial row creation forces head render, header controls are grouped, and reorder edit mode keeps default column clean', () => {
+  const workloadJava = fs.readFileSync(
+    path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'),
+    'utf8'
+  );
+  const dashJs = fs.readFileSync(
+    path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-dashboard.js'),
+    'utf8'
+  );
+  const css = fs.readFileSync(
+    path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'),
+    'utf8'
+  );
+  const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.en.json'), 'utf8'));
+
+  // 1. Re-entry cache reset + force initial head population
+  assert.match(workloadJava, /private void mountWorkloadShell\(\)\s*\{\s*lastRowHeadSignatures\.clear\(\);\s*lastRenderedCellSignatures\.clear\(\);/, 'mountWorkloadShell must clear row/cell signature caches');
+  assert.match(workloadJava, /updateRowHeadInPlace\(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, lang, true\);/, 'createWorkloadMatrixRow must force initial head population');
+  assert.match(workloadJava, /if \(!force && headSig\.equals\(lastRowHeadSignatures\.get\(seatId\)\)\)/, 'updateRowHeadInPlace must respect force flag');
+
+  // 2. Unified header control grouping & edit mode toggle in both /agents and /dashboard
+  assert.match(workloadJava, /headControls\.className = "workload-head-controls";/);
+  assert.match(workloadJava, /editOrderBtn\.id = "workload-order-edit-btn";/);
+  assert.match(workloadJava, /setAttribute\("data-order-edit",\s*orderEditMode \? "true" : "false"\)/);
+  assert.match(workloadJava, /moveCompanionOrderTo\(/);
+  assert.match(dashJs, /editOrderBtn\.id = "workload-order-edit-btn";/);
+  assert.match(dashJs, /setAttribute\("data-order-edit",\s*dashWorkloadState\.orderEditMode \? "true" : "false"\)/);
+  assert.match(dashJs, /moveDashCompanionOrderTo\(/);
+
+  // 3. CSS hides order bar by default and reveals in edit mode; reset button no longer floats solo
+  assert.match(css, /\.workload-order-bar\s*\{[^}]*display:\s*none;/s);
+  assert.match(css, /\.companion-workloads-panel\[data-order-edit="true"\]\s+\.workload-order-bar\s*\{[^}]*display:\s*flex;/s);
+  assert.doesNotMatch(css, /\.workload-order-reset-btn\s*\{[^}]*margin-left:\s*auto;/s);
+
+  // 4. Symmetric KO/EN keys
+  for (const k of ['agents.workloadOrderEdit', 'agents.workloadOrderDone', 'agents.workloadOrderDragHint']) {
+    assert.ok(ko[k] && ko[k].trim(), `missing ko key ${k}`);
+    assert.ok(en[k] && en[k].trim(), `missing en key ${k}`);
+  }
+});
