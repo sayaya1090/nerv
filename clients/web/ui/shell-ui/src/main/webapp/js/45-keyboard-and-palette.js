@@ -292,7 +292,7 @@
       ["/releases", t("menu.releases", "릴리즈 및 배포"), formatShortcut("alt+3") + " alt+3 G R releases"],
       ["/companions", t("menu.seats", "컴패니언"), formatShortcut("alt+4") + " alt+4 G A companions seats"],
       ["/hub", t("menu.hub", "산출물"), formatShortcut("alt+5") + " alt+5 G H hub docs"],
-      ["/agents", t("menu.agents", "런타임 · 스케줄러"), "agents runtime scheduler"],
+      ["/agents", t("menu.agents", "런타임"), "agents runtime activity"],
       ["/routines", t("menu.routines", "루틴 실행 이력"), "routines rrun history schedule"],
       ["/cost", t("menu.cost", "비용 · 품질"), "cost tokens"],
       ["/settings", t("menu.settings", "설정"), formatShortcut("alt+6") + " alt+6 G S settings"]
