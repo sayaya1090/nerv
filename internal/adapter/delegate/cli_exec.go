@@ -197,6 +197,13 @@ func (d *CLIDelegate) runProcessInternal(
 	}
 	binPath, err := exec.LookPath(d.binaryName())
 	if err != nil {
+		if runtime.GOOS == "darwin" && d.cfg.Harness == "codex" && d.cfg.BinaryOverride != "" {
+			// LookPath may wrap both exec.Error and PathError with host paths.
+			for errors.Unwrap(err) != nil {
+				err = errors.Unwrap(err)
+			}
+			return port.RunOutput{}, fmt.Errorf("Codex BinaryOverride lookup: %w", err)
+		}
 		return port.RunOutput{}, err
 	}
 
@@ -313,8 +320,12 @@ func (d *CLIDelegate) runProcessInternal(
 	if readOnly && strings.TrimSpace(schemaFile) != "" {
 		allowedReadFiles = append(allowedReadFiles, schemaFile)
 	}
-	// If BinaryOverride lives inside os.TempDir() (e.g. unit test helper scripts), explicitly allow reading that binary!
-	if strings.TrimSpace(d.cfg.BinaryOverride) != "" {
+	// Classify the configured name before resolving the executable for Seatbelt.
+	binPath, grantRead, err := d.sandboxExecutable(binPath, effectiveZone)
+	if err != nil {
+		return port.RunOutput{}, err
+	}
+	if grantRead {
 		allowedReadFiles = append(allowedReadFiles, binPath)
 	}
 
@@ -630,7 +641,7 @@ func (d *CLIDelegate) runProcessInternal(
 			strings.HasPrefix(strings.TrimSpace(stderr.String()), "flag provided but not defined: -session\n") {
 			return out, port.ErrNativeResumeUnsupported
 		}
-		errMsg := zone.RedactSecrets(strings.TrimSpace(stderr.String()), redactSecrets...)
+		errMsg := zone.RedactSecrets(d.launchStderr(stderr.String()), redactSecrets...)
 		stdoutErr := zone.RedactSecrets(strings.TrimSpace(ExtractHarnessErrorMessage(d.cfg.Harness, stdout.String())), redactSecrets...)
 		if errMsg == "" || errMsg == "Reading prompt from stdin..." {
 			if stdoutErr != "" {
@@ -677,11 +688,14 @@ func firstNonEmptyLine(s string) string {
 }
 
 type cappedBuffer struct {
+	mu    sync.Mutex
 	buf   bytes.Buffer
 	limit int
 }
 
 func (c *cappedBuffer) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	origLen := len(p)
 	if c.limit <= 0 {
 		return origLen, nil
@@ -697,5 +711,7 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 }
 
 func (c *cappedBuffer) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.buf.String()
 }
