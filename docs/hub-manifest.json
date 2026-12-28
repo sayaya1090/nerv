@@ -34,7 +34,18 @@
       "path": "docs/provider-quota-v1.md",
       "artifact_uri": "docs/provider-quota-v1",
       "title": "런타임 공급자 쿼터 API v1",
-      "derived_from": ["docs/contracts"]
+      "derived_from": ["docs/contracts"],
+      "lineage_review": {
+        "workspace_id": "nerv",
+        "zone": "secure",
+        "version": 1,
+        "sha256": "268e49a792410d6bad810949c527795c0af918192a46603a6b61fe7869849cee",
+        "upstream_sha256": {
+          "docs/contracts@v12": "a13606c0c95509538186ded418483393646938d36761e85f37468b6c8ece2cb6"
+        },
+        "case_id": "CASE-STALE-BD4C99DA",
+        "result_sha256": "e8aa2120bf8b209f7b44fa73f8e085981be231d7053b5874cc6974e2296baaca"
+      }
     },
     {
       "path": "docs/UX_DESIGN.md",

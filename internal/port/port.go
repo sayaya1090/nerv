@@ -281,6 +281,7 @@ type ArtifactRecord struct {
 	UntaintedVia            string      `json:"untainted_via,omitempty"`
 	DeclassifiedFromDeclass string      `json:"declassified_from_declass_id,omitempty"`
 	DerivedFrom             []string    `json:"derived_from"`
+	LineageReviewCommit     string      `json:"lineage_review_commit,omitempty"`
 	Stale                   bool        `json:"stale"`
 	Content                 string      `json:"content,omitempty"`
 	PublishedAt             time.Time   `json:"published_at,omitempty"`

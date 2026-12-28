@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,10 +20,59 @@ const hubDocManifestRelPath = "docs/hub-manifest.json"
 
 // HubDocManifestEntry maps a repository Markdown document to its canonical /hub artifact URI and lineage.
 type HubDocManifestEntry struct {
-	Path        string   `json:"path"`
-	ArtifactURI string   `json:"artifact_uri"`
-	Title       string   `json:"title,omitempty"`
-	DerivedFrom []string `json:"derived_from,omitempty"`
+	Path          string               `json:"path"`
+	ArtifactURI   string               `json:"artifact_uri"`
+	Title         string               `json:"title,omitempty"`
+	DerivedFrom   []string             `json:"derived_from,omitempty"`
+	LineageReview *HubDocLineageReview `json:"lineage_review,omitempty"`
+}
+
+// HubDocLineageReview is a one-version attestation in the reviewed merge commit.
+// The commit is the trust boundary. ResultSHA256 identifies the review evidence.
+type HubDocLineageReview struct {
+	WorkspaceID    string            `json:"workspace_id"`
+	Zone           zone.Zone         `json:"zone"`
+	Version        int               `json:"version"`
+	SHA256         string            `json:"sha256"`
+	UpstreamSHA256 map[string]string `json:"upstream_sha256"`
+	CaseID         string            `json:"case_id"`
+	ResultSHA256   string            `json:"result_sha256"`
+}
+
+// Only advance existing edges. Removing a dependency, reordering alone, or
+// replaying a review after another upstream publication cannot clear stale.
+func (r *HubDocLineageReview) matches(old port.ArtifactRecord, refs []string, latest map[string]port.ArtifactRecord) bool {
+	if !old.Stale || !old.Canonical || old.ExternalSourced || old.Kind != "markdown_deliverable" ||
+		old.ProducerSeat != "nerv-pr-sync" || old.Version != r.Version || old.SHA256 != r.SHA256 ||
+		old.WorkspaceID != r.WorkspaceID || r.WorkspaceID == "" || old.OriginZone != r.Zone ||
+		strings.TrimSpace(r.CaseID) == "" || len(r.ResultSHA256) != 64 ||
+		len(refs) != len(old.DerivedFrom) || len(refs) != len(r.UpstreamSHA256) {
+		return false
+	}
+	if _, err := hex.DecodeString(r.ResultSHA256); err != nil {
+		return false
+	}
+	previous := make(map[string]int)
+	for _, ref := range old.DerivedFrom {
+		uri, v := parseArtifactVersion(ref)
+		if ref != fmt.Sprintf("%s@v%d", uri, v) || previous[uri] != 0 {
+			return false
+		}
+		previous[uri] = v
+	}
+	advanced := false
+	for _, ref := range refs {
+		uri, _, _ := strings.Cut(ref, "@v")
+		up := latest[uri]
+		v := previous[uri]
+		if v == 0 || up.Version < v || up.Stale || !up.Canonical || up.ExternalSourced ||
+			ref != fmt.Sprintf("%s@v%d", uri, up.Version) || len(up.SHA256) != 64 || r.UpstreamSHA256[ref] != up.SHA256 {
+			return false
+		}
+		advanced = advanced || up.Version > v
+		delete(previous, uri)
+	}
+	return advanced
 }
 
 // HubDocManifest is the repository-level manifest declaring which docs/*.md files sync to /hub.
@@ -194,7 +244,7 @@ func (s *Service) SyncRepoDocsToHub(
 }
 
 // SyncRepoDocsToHubAtRef synchronizes docs/hub-manifest.json entries from gitRef (or disk when gitRef=="")
-// into /hub for targetZone, publishing new monotonic versions only when content SHA-256 changes.
+// into /hub for targetZone. Only merged PR sync may also apply explicit lineage reviews.
 func (s *Service) SyncRepoDocsToHubAtRef(
 	ctx context.Context,
 	targetZone zone.Zone,
@@ -245,22 +295,29 @@ func (s *Service) SyncRepoDocsToHubAtRef(
 	defer s.hubPublishMu.Unlock()
 	maxVersion := map[string]int{}
 	latestByURI := make(map[string]port.ArtifactRecord)
-	existing, lErr := s.artifacts.ListVisible(ctx, targetZone)
-	if lErr != nil {
-		return res, lErr
+	refresh := func() error {
+		existing, lErr := s.artifacts.ListVisible(ctx, targetZone)
+		if lErr != nil {
+			return lErr
+		}
+		for _, rec := range existing {
+			if rec.OriginZone != targetZone {
+				continue
+			}
+			maxVersion[rec.ArtifactURI] = max(maxVersion[rec.ArtifactURI], rec.Version)
+			if rec.WorkspaceID != workspaceID {
+				continue
+			}
+			cur, ok := latestByURI[rec.ArtifactURI]
+			if !ok || rec.Version >= cur.Version {
+				latestByURI[rec.ArtifactURI] = rec
+			}
+		}
+
+		return nil
 	}
-	for _, rec := range existing {
-		if rec.OriginZone != targetZone {
-			continue
-		}
-		maxVersion[rec.ArtifactURI] = max(maxVersion[rec.ArtifactURI], rec.Version)
-		if rec.WorkspaceID != workspaceID {
-			continue
-		}
-		cur, ok := latestByURI[rec.ArtifactURI]
-		if !ok || rec.Version > cur.Version {
-			latestByURI[rec.ArtifactURI] = rec
-		}
+	if err := refresh(); err != nil {
+		return res, err
 	}
 
 	producerSeat := strings.TrimSpace(seatID)
@@ -270,7 +327,9 @@ func (s *Service) SyncRepoDocsToHubAtRef(
 
 	ordered := topologicalSortManifestEntries(manifest.Entries)
 	for _, entry := range ordered {
-		if len(changedSet) > 0 && !changedSet[entry.Path] {
+		review := entry.LineageReview
+		canReview := review != nil && producerSeat == "nerv-pr-sync" && isHexCommitSHA(gitRef)
+		if len(changedSet) > 0 && !changedSet[entry.Path] && !(canReview && changedSet[hubDocManifestRelPath]) {
 			continue
 		}
 		contentBytes, exists, rErr := readRepoFileAtRef(ctx, repoPath, gitRef, entry.Path)
@@ -283,23 +342,16 @@ func (s *Service) SyncRepoDocsToHubAtRef(
 		content := string(contentBytes)
 		digest := sha256Hex(contentBytes)
 
-		if latest, ok := latestByURI[entry.ArtifactURI]; ok && latest.SHA256 == digest {
-			res.Skipped = append(res.Skipped, fmt.Sprintf("%s@v%d", entry.ArtifactURI, latest.Version))
+		// Earlier publications in this batch may have marked a parent or this document stale.
+		if canReview && len(res.Published) > 0 {
+			if err := refresh(); err != nil {
+				return res, err
+			}
+		}
+		latest, existsInHub := latestByURI[entry.ArtifactURI]
+		unchanged := existsInHub && latest.SHA256 == digest
+		if !unchanged && len(changedSet) > 0 && !changedSet[entry.Path] {
 			continue
-		}
-
-		title := entry.Title
-		if title == "" {
-			title = entry.ArtifactURI
-		}
-
-		if targetZone == zone.Open {
-			if s.declass == nil {
-				return res, fmt.Errorf("%w: open-zone secret scanner is not configured", zone.ErrZoneWriteDownDenied)
-			}
-			if scan := s.declass.Scan(title + "\n" + content); !scan.Passed {
-				return res, fmt.Errorf("%w: open-zone doc %q blocked by secret scan (%s)", zone.ErrZoneWriteDownDenied, entry.Path, strings.Join(scan.Findings, ", "))
-			}
 		}
 
 		derivedFrom := make([]string, 0, len(entry.DerivedFrom))
@@ -316,6 +368,25 @@ func (s *Service) SyncRepoDocsToHubAtRef(
 			derivedFrom = append(derivedFrom, clean)
 		}
 
+		title := entry.Title
+		if title == "" {
+			title = entry.ArtifactURI
+		}
+		if unchanged {
+			if !canReview || !review.matches(latest, derivedFrom, latestByURI) {
+				res.Skipped = append(res.Skipped, fmt.Sprintf("%s@v%d", entry.ArtifactURI, latest.Version))
+				continue
+			}
+			title = latest.Title
+		}
+		if targetZone == zone.Open {
+			if s.declass == nil {
+				return res, fmt.Errorf("%w: open-zone secret scanner is not configured", zone.ErrZoneWriteDownDenied)
+			}
+			if scan := s.declass.Scan(title + "\n" + content); !scan.Passed {
+				return res, fmt.Errorf("%w: open-zone doc %q blocked by secret scan (%s)", zone.ErrZoneWriteDownDenied, entry.Path, strings.Join(scan.Findings, ", "))
+			}
+		}
 		nextVer := maxVersion[entry.ArtifactURI] + 1
 
 		rec := port.ArtifactRecord{
@@ -331,6 +402,9 @@ func (s *Service) SyncRepoDocsToHubAtRef(
 			OriginZone:   targetZone,
 			DerivedFrom:  derivedFrom,
 			Content:      content,
+		}
+		if unchanged {
+			rec.LineageReviewCommit = gitRef
 		}
 		if err := s.artifacts.Publish(ctx, rec); err != nil {
 			return res, err
