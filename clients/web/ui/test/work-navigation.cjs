@@ -5,6 +5,33 @@ const {chromium} = require('playwright');
 const {open} = require('./demo-page.cjs');
 const {fillAndCheck} = require('./form-interactions.cjs');
 
+async function checkWorkRenderRetry(browser) {
+  const page = await open(browser, 1440);
+  await page.emulateMedia({reducedMotion: 'no-preference'});
+  // Fail the first full render inside Chromium's transition callback.
+  await page.evaluate(() => {
+    const start = document.startViewTransition.bind(document);
+    document.startViewTransition = draw => start(() => {
+      delete document.startViewTransition;
+      const view = document.querySelector('#nerv-view');
+      view.replaceChildren = function (...nodes) {
+        delete this.replaceChildren;
+        this.replaceChildren(...nodes);
+        throw new Error('work render failed');
+      };
+      return draw();
+    });
+  });
+  await page.locator('.work-tabs [data-work-tab=all]').click();
+  await page.locator('.nerv-route-error-msg').filter({hasText: 'work render failed'}).waitFor();
+  await page.locator('.nerv-route-retry-btn').click();
+  await page.locator('.work-tabs [data-work-tab=all][aria-current=page]').waitFor();
+  await page.locator('.work-tabs [data-work-tab=cases]').click();
+  await page.locator('.case-board').waitFor();
+  await page.close();
+  console.log('PASS work transition failure and retry');
+}
+
 async function check(browser, width) {
   const page = await open(browser, width);
   const errors = [];
@@ -474,6 +501,7 @@ async function checkUnifiedHistory(browser) {
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH});
   try {
+    await checkWorkRenderRetry(browser);
     await checkUnifiedHistory(browser);
     await checkAllWork(browser);
     for (const width of [360, 375, 390, 430, 1440]) {
