@@ -983,14 +983,16 @@
     const actionName = delta < 0 ? "up" : "down";
     if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
       reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
-      requestAnimationFrame(() => {
+      const restoreFocus = () => {
         const esc = dashCssEscapeAttr(seatId);
         const btn = dashWorkloadState.panelEl?.querySelector(`tr[data-seat-workload="${esc}"] .workload-order-btn[data-order-action="${actionName}"]`);
         if (btn && !btn.hasAttribute("disabled")) { btn.focus(); return; }
         const altAction = actionName === "up" ? "down" : "up";
         const alt = dashWorkloadState.panelEl?.querySelector(`tr[data-seat-workload="${esc}"] .workload-order-btn[data-order-action="${altAction}"]`);
         if (alt) alt.focus();
-      });
+      };
+      restoreFocus();
+      requestAnimationFrame(restoreFocus);
     }
   }
 
