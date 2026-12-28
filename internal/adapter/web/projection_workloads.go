@@ -513,20 +513,9 @@ func (s *Server) buildCompanionWorkloads(
 		out = append(out, sum)
 	}
 
-	statusRank := func(st WorkloadSeatStatus) int {
-		switch st {
-		case WorkloadSeatStatusRunning:
-			return 0
-		case WorkloadSeatStatusScheduled:
-			return 1
-		default:
-			return 2
-		}
-	}
+	// CASE-NERV-1037: Keep default companion order deterministic by SeatID regardless of
+	// live execution status so rows do not jump when cases transition queued -> running -> done.
 	slices.SortFunc(out, func(a, b companionWorkloadSummary) int {
-		if ra, rb := statusRank(a.Status), statusRank(b.Status); ra != rb {
-			return ra - rb
-		}
 		return strings.Compare(a.SeatID, b.SeatID)
 	})
 	return out

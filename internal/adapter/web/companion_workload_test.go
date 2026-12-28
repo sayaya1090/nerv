@@ -807,3 +807,33 @@ func TestCompanionWorkloads_MutualExclusionBetweenQueuedAndDone(t *testing.T) {
 		t.Fatalf("unexpected totals: upcoming_total=%d recent_total=%d", wl.UpcomingTotal, wl.RecentTotal)
 	}
 }
+
+func TestBuildCompanionWorkloads_StableOrderAcrossStatusTransitions(t *testing.T) {
+	srv := &Server{}
+	allSeats := map[string]archetype.Seat{
+		"alpha-seat": {SeatID: "alpha-seat", Delegate: "codex", Zone: zone.Secure},
+		"beta-seat":  {SeatID: "beta-seat", Delegate: "claude", Zone: zone.Secure},
+		"gamma-seat": {SeatID: "gamma-seat", Delegate: "agy", Zone: zone.Secure},
+	}
+
+	// Step 1: gamma-seat is running while alpha/beta are idle -> order must still be alpha, beta, gamma.
+	runGamma := []app.ActiveRunInfo{{
+		RunID: "run-gamma-1", CaseID: "CASE-G1", SeatID: "gamma-seat", Delegate: "agy", Zone: zone.Secure,
+	}}
+	w1 := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, nil, runGamma, nil)
+	if len(w1) != 3 || w1[0].SeatID != "alpha-seat" || w1[1].SeatID != "beta-seat" || w1[2].SeatID != "gamma-seat" {
+		t.Fatalf("expected deterministic SeatID order when gamma is running, got %+v", []string{w1[0].SeatID, w1[1].SeatID, w1[2].SeatID})
+	}
+	if w1[2].Status != WorkloadSeatStatusRunning || w1[0].Status != WorkloadSeatStatusIdle {
+		t.Fatalf("unexpected statuses: alpha=%s gamma=%s", w1[0].Status, w1[2].Status)
+	}
+
+	// Step 2: gamma finishes and beta starts running -> order must remain alpha, beta, gamma.
+	runBeta := []app.ActiveRunInfo{{
+		RunID: "run-beta-1", CaseID: "CASE-B1", SeatID: "beta-seat", Delegate: "claude", Zone: zone.Secure,
+	}}
+	w2 := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, nil, runBeta, nil)
+	if len(w2) != 3 || w2[0].SeatID != "alpha-seat" || w2[1].SeatID != "beta-seat" || w2[2].SeatID != "gamma-seat" {
+		t.Fatalf("expected deterministic SeatID order after status transition, got %+v", []string{w2[0].SeatID, w2[1].SeatID, w2[2].SeatID})
+	}
+}

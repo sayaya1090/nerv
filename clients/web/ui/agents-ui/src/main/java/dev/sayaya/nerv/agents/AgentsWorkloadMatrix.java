@@ -1,17 +1,25 @@
 package dev.sayaya.nerv.agents;
 
+import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONParser;
+import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
+import com.google.gwt.storage.client.Storage;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.bridge.WorkKind;
 import dev.sayaya.nerv.bridge.WorkloadCol;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import elemental2.dom.DomGlobal;
+import elemental2.dom.Element;
 import elemental2.dom.HTMLElement;
+import elemental2.dom.NodeList;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -21,15 +29,26 @@ import static dev.sayaya.nerv.components.View.*;
 
 /**
  * Companion x Status swimlane workload matrix renderer extracted from {@link Agents}.
+ * Reconciles rows and cells granularly in-place so case state transitions only touch affected
+ * cells/rows/counts without recreating the panel or losing scroll, expanded decks, or focus.
+ * Supports user-configured companion display ordering persisted in localStorage per scope.
  */
 final class AgentsWorkloadMatrix {
+    private static final String ORDER_STORAGE_PREFIX = "nerv.companion_order.";
+
     private final Agents host;
     String workloadRange = "7d";
     String mobileStatusFilter = "all";
+    private String currentScopeKey = "";
+    private List<String> customSeatOrder = new ArrayList<>();
+    private List<String> lastRenderedSeatIds = new ArrayList<>();
+
     final Set<String> expandedWorkloadDecks = new LinkedHashSet<>();
     final Set<String> animatingExpandDecks = new LinkedHashSet<>();
     final Set<String> animatingRestackDecks = new LinkedHashSet<>();
     final Map<String, String> lastCellSignatures = new HashMap<>();
+    final Map<String, String> lastRenderedCellSignatures = new HashMap<>();
+    final Map<String, String> lastRowHeadSignatures = new HashMap<>();
     final Map<String, JSONObject> lastCellTopItem = new HashMap<>();
 
     AgentsWorkloadMatrix(Agents host) {
@@ -39,129 +58,396 @@ final class AgentsWorkloadMatrix {
     HTMLElement render(JSONObject payload) {
         List<JSONValue> items = values(payload, "companion_workloads");
         if (items.isEmpty()) return null;
-        return panel("workloads", () -> {
-            HTMLElement sec = add(root(), "section", "");
-            sec.id = "companion-workloads-panel";
-            sec.className = "squad-matrix companion-workloads-panel workload-matrix";
-            sec.setAttribute("data-mobile-status", mobileStatusFilter);
 
-            HTMLElement head = add(sec, "header", "");
-            head.className = "panel-head workload-panel-head";
-            HTMLElement titles = add(head, "div", "");
-            add(titles, "p", "COMPANION WORKLOADS").className = "eyebrow";
-            add(titles, "h3", Labels.t("agents.workloadTitle", "컴패니언 업무 현황"));
-            add(titles, "span", Labels.t("agents.workloadSubtitle", "각 컴패니언의 최근 활동량, 수행 중·완료 작업 및 예정된 케이스·루틴을 한눈에 확인합니다.")).className = "panel-sub";
+        String zone = str(payload, "zone");
+        String workspaceId = str(payload, "workspace_id");
+        String scopeKey = (zone.isEmpty() ? "default" : zone) + "." + (workspaceId.isEmpty() ? "default" : workspaceId);
+        if (!scopeKey.equals(currentScopeKey)) {
+            currentScopeKey = scopeKey;
+            customSeatOrder = loadCustomOrder(scopeKey);
+            lastRowHeadSignatures.clear();
+            lastRenderedCellSignatures.clear();
+        }
 
-            HTMLElement rangeGroup = add(head, "md-chip-set", "");
-            rangeGroup.className = "workload-range-toggle";
-            rangeGroup.setAttribute("role", "group");
-            rangeGroup.setAttribute("aria-label", Labels.t("agents.workloadRangeAria", "집계 기간 선택"));
-            String[][] ranges = new String[][]{
-                    {"24h", Labels.t("agents.workloadRange24h", "최근 24시간")},
-                    {"7d", Labels.t("agents.workloadRange7d", "최근 7일")}
-            };
-            for (String[] rg : ranges) {
-                final String rKey = rg[0];
-                boolean isSel = rKey.equals(workloadRange);
-                HTMLElement btn = add(rangeGroup, "md-filter-chip", "");
-                btn.setAttribute("label", rg[1]);
-                btn.className = "workload-range-btn" + (isSel ? " is-active" : "");
-                btn.setAttribute("data-workload-range", rKey);
-                btn.setAttribute("aria-pressed", isSel ? "true" : "false");
-                if (isSel) {
+        HTMLElement sec = panel("workloads", this::mountWorkloadShell, "v2");
+        if (sec == null) return null;
+        HTMLElement panelEl = sec.id != null && sec.id.equals("companion-workloads-panel")
+                ? sec
+                : (HTMLElement) sec.querySelector("#companion-workloads-panel");
+        if (panelEl == null) return sec;
+
+        reconcileWorkloadMatrix(panelEl, items);
+        return sec;
+    }
+
+    private void mountWorkloadShell() {
+        HTMLElement sec = add(root(), "section", "");
+        sec.id = "companion-workloads-panel";
+        sec.className = "squad-matrix companion-workloads-panel workload-matrix";
+        sec.setAttribute("data-mobile-status", mobileStatusFilter);
+
+        HTMLElement head = add(sec, "header", "");
+        head.className = "panel-head workload-panel-head";
+        HTMLElement titles = add(head, "div", "");
+        add(titles, "p", "COMPANION WORKLOADS").className = "eyebrow";
+        HTMLElement titleEl = add(titles, "h3", Labels.t("agents.workloadTitle", "컴패니언 업무 현황"));
+        titleEl.setAttribute("data-workload-title", "true");
+        HTMLElement subEl = add(titles, "span", Labels.t("agents.workloadSubtitle", "각 컴패니언의 최근 활동량, 수행 중·완료 작업 및 예정된 케이스·루틴을 한눈에 확인합니다."));
+        subEl.className = "panel-sub";
+        subEl.setAttribute("data-workload-subtitle", "true");
+
+        HTMLElement resetOrderBtn = add(head, "button", Labels.t("agents.workloadOrderReset", "기본 순서"));
+        resetOrderBtn.id = "workload-order-reset-btn";
+        resetOrderBtn.setAttribute("type", "button");
+        resetOrderBtn.className = "workload-order-reset-btn";
+        resetOrderBtn.setAttribute("hidden", "");
+        resetOrderBtn.addEventListener("click", evt -> {
+            evt.preventDefault();
+            clearCustomOrder(currentScopeKey);
+            customSeatOrder = new ArrayList<>();
+            host.rerender();
+        });
+
+        HTMLElement rangeGroup = add(head, "md-chip-set", "");
+        rangeGroup.className = "workload-range-toggle";
+        rangeGroup.setAttribute("role", "group");
+        rangeGroup.setAttribute("aria-label", Labels.t("agents.workloadRangeAria", "집계 기간 선택"));
+        String[][] ranges = new String[][]{
+                {"24h", Labels.t("agents.workloadRange24h", "최근 24시간")},
+                {"7d", Labels.t("agents.workloadRange7d", "최근 7일")}
+        };
+        for (String[] rg : ranges) {
+            final String rKey = rg[0];
+            boolean isSel = rKey.equals(workloadRange);
+            HTMLElement btn = add(rangeGroup, "md-filter-chip", "");
+            btn.setAttribute("label", rg[1]);
+            btn.className = "workload-range-btn" + (isSel ? " is-active" : "");
+            btn.setAttribute("data-workload-range", rKey);
+            btn.setAttribute("aria-pressed", isSel ? "true" : "false");
+            if (isSel) {
+                jsinterop.base.Js.asPropertyMap(btn).set("selected", true);
+                btn.setAttribute("selected", "");
+            }
+            btn.addEventListener("click", evt -> {
+                evt.preventDefault();
+                if (rKey.equals(workloadRange)) {
                     jsinterop.base.Js.asPropertyMap(btn).set("selected", true);
                     btn.setAttribute("selected", "");
+                    return;
                 }
-                btn.addEventListener("click", evt -> {
-                    evt.preventDefault();
-                    if (rKey.equals(workloadRange)) {
-                        jsinterop.base.Js.asPropertyMap(btn).set("selected", true);
-                        btn.setAttribute("selected", "");
-                        return;
-                    }
-                    workloadRange = rKey;
-                    host.rerender();
-                });
-            }
+                workloadRange = rKey;
+                host.rerender();
+            });
+        }
 
-            List<JSONObject> wlRows = new ArrayList<>();
-            int totalQueued = 0;
-            int totalRunning = 0;
-            int totalDone = 0;
-            for (JSONValue iv : items) {
-                JSONObject wl = iv == null ? null : iv.isObject();
-                if (wl == null) continue;
-                wlRows.add(wl);
-                RowBuckets buckets = deduplicateRowBuckets(wl);
-                totalQueued += buckets.upcomingTotal;
-                totalRunning += buckets.currentItems.size();
-                totalDone += buckets.recentTotal;
+        HTMLElement mobileFilterBar = add(sec, "md-chip-set", "");
+        mobileFilterBar.className = "workload-mobile-filters";
+        mobileFilterBar.setAttribute("role", "group");
+        mobileFilterBar.setAttribute("aria-label", Labels.t("agents.workloadTitle", "컴패니언 업무 현황"));
+        String[][] mobileFilters = new String[][]{
+                {"all", Labels.t("agents.filterAll", "전체"), "neutral"},
+                {"running", Labels.t("agents.workloadColRunning", "진행 중"), "active"},
+                {"queued", Labels.t("agents.workloadColQueued", "대기"), "warn"},
+                {"done", Labels.t("agents.workloadColDone", "완료"), "done"}
+        };
+        for (String[] mf : mobileFilters) {
+            final String fKey = mf[0];
+            HTMLElement btn = add(mobileFilterBar, "md-filter-chip", "");
+            btn.setAttribute("label", mf[1] + " (0)");
+            boolean isAct = fKey.equals(mobileStatusFilter);
+            btn.className = "workload-mobile-filter-btn" + (isAct ? " is-active" : "");
+            btn.setAttribute("data-workload-mobile-filter", fKey);
+            btn.setAttribute("data-tone", mf[2]);
+            if (isAct) {
+                jsinterop.base.Js.asPropertyMap(btn).set("selected", true);
+                btn.setAttribute("selected", "");
             }
+            btn.addEventListener("click", evt -> {
+                mobileStatusFilter = fKey;
+                sec.setAttribute("data-mobile-status", fKey);
+                syncMobileFilterChips(sec, -1, -1, -1);
+            });
+        }
 
-            int totalAll = totalRunning + totalQueued + totalDone;
-            HTMLElement mobileFilterBar = add(sec, "md-chip-set", "");
-            mobileFilterBar.className = "workload-mobile-filters";
-            mobileFilterBar.setAttribute("role", "group");
-            mobileFilterBar.setAttribute("aria-label", Labels.t("agents.workloadTitle", "컴패니언 업무 현황"));
-            String[][] mobileFilters = new String[][]{
-                    {"all", Labels.t("agents.filterAll", "전체"), String.valueOf(totalAll), "neutral"},
-                    {"running", Labels.t("agents.workloadColRunning", "진행 중"), String.valueOf(totalRunning), "active"},
-                    {"queued", Labels.t("agents.workloadColQueued", "대기"), String.valueOf(totalQueued), "warn"},
-                    {"done", Labels.t("agents.workloadColDone", "완료"), String.valueOf(totalDone), "done"}
-            };
-            List<HTMLElement> filterBtns = new ArrayList<>();
-            for (String[] mf : mobileFilters) {
-                final String fKey = mf[0];
-                HTMLElement btn = add(mobileFilterBar, "md-filter-chip", "");
-                btn.setAttribute("label", mf[1] + " (" + mf[2] + ")");
-                boolean isAct = fKey.equals(mobileStatusFilter);
-                btn.className = "workload-mobile-filter-btn" + (isAct ? " is-active" : "");
-                btn.setAttribute("data-workload-mobile-filter", fKey);
-                btn.setAttribute("data-tone", mf[3]);
-                if (isAct) {
-                    jsinterop.base.Js.asPropertyMap(btn).set("selected", true);
-                    btn.setAttribute("selected", "");
+        HTMLElement scroll = add(sec, "div", "");
+        scroll.id = "companion-workloads-grid";
+        scroll.className = "matrix-scroll workload-matrix-scroll";
+
+        HTMLElement table = add(scroll, "table", "");
+        table.className = "matrix-table workload-matrix-table";
+        table.setAttribute("aria-label", Labels.t("agents.workloadTitle", "컴패니언 업무 현황"));
+
+        HTMLElement thead = add(table, "thead", "");
+        HTMLElement headRow = add(thead, "tr", "");
+        HTMLElement corner = add(headRow, "th", "");
+        corner.className = "matrix-corner workload-matrix-corner";
+        corner.setAttribute("scope", "col");
+        HTMLElement cornerSpan = add(corner, "span", Labels.t("agents.workloadMatrixCorner", "컴패니언 ╲ 상태"));
+        cornerSpan.setAttribute("data-workload-corner", "true");
+
+        appendWorkloadColHeader(headRow, WorkloadCol.QUEUED.wire(), Labels.t("agents.workloadColQueued", "대기"), "warn", 0);
+        appendWorkloadColHeader(headRow, WorkloadCol.RUNNING.wire(), Labels.t("agents.workloadColRunning", "진행 중"), "active", 0);
+        appendWorkloadColHeader(headRow, WorkloadCol.DONE.wire(), Labels.t("agents.workloadColDone", "완료"), "done", 0);
+
+        add(table, "tbody", "");
+    }
+
+    private void reconcileWorkloadMatrix(HTMLElement sec, List<JSONValue> items) {
+        List<JSONObject> wlRows = new ArrayList<>();
+        Map<String, RowBuckets> bucketsBySeat = new HashMap<>();
+        int totalQueued = 0;
+        int totalRunning = 0;
+        int totalDone = 0;
+        for (JSONValue iv : items) {
+            JSONObject wl = iv == null ? null : iv.isObject();
+            if (wl == null) continue;
+            wlRows.add(wl);
+            RowBuckets buckets = deduplicateRowBuckets(wl);
+            bucketsBySeat.put(str(wl, "seat_id"), buckets);
+            totalQueued += buckets.upcomingTotal;
+            totalRunning += buckets.currentItems.size();
+            totalDone += buckets.recentTotal;
+        }
+
+        sortWorkloads(wlRows, customSeatOrder);
+
+        // Sync static/i18n labels & counts in-place without recreating containers
+        String lang = Host.getLang();
+        if (lang == null) lang = "ko";
+        sec.setAttribute("data-mobile-status", mobileStatusFilter);
+
+        setTextIfChanged(sec.querySelector("[data-workload-title]"), Labels.t("agents.workloadTitle", "컴패니언 업무 현황"));
+        setTextIfChanged(sec.querySelector("[data-workload-subtitle]"), Labels.t("agents.workloadSubtitle", "각 컴패니언의 최근 활동량, 수행 중·완료 작업 및 예정된 케이스·루틴을 한눈에 확인합니다."));
+        setTextIfChanged(sec.querySelector("[data-workload-corner]"), Labels.t("agents.workloadMatrixCorner", "컴패니언 ╲ 상태"));
+
+        Element resetBtn = sec.querySelector("#workload-order-reset-btn");
+        if (resetBtn != null) {
+            setTextIfChanged(resetBtn, Labels.t("agents.workloadOrderReset", "기본 순서"));
+            if (customSeatOrder.isEmpty()) resetBtn.setAttribute("hidden", "");
+            else resetBtn.removeAttribute("hidden");
+        }
+
+        syncRangeChips(sec);
+        syncMobileFilterChips(sec, totalRunning, totalQueued, totalDone);
+        syncColHeader(sec, WorkloadCol.QUEUED.wire(), Labels.t("agents.workloadColQueued", "대기"), totalQueued);
+        syncColHeader(sec, WorkloadCol.RUNNING.wire(), Labels.t("agents.workloadColRunning", "진행 중"), totalRunning);
+        syncColHeader(sec, WorkloadCol.DONE.wire(), Labels.t("agents.workloadColDone", "완료"), totalDone);
+
+        HTMLElement tbody = (HTMLElement) sec.querySelector("table.workload-matrix-table > tbody");
+        if (tbody == null) return;
+
+        Map<String, HTMLElement> existingRows = new HashMap<>();
+        NodeList<Element> currentTrs = tbody.querySelectorAll(":scope > tr[data-seat-workload]");
+        for (int i = 0; i < currentTrs.length; i++) {
+            HTMLElement tr = (HTMLElement) currentTrs.getAt(i);
+            String sid = tr.getAttribute("data-seat-workload");
+            if (sid != null && !sid.isEmpty()) existingRows.put(sid, tr);
+        }
+
+        Set<String> activeSeatIds = new HashSet<>();
+        List<String> nextSeatOrder = new ArrayList<>(wlRows.size());
+        for (JSONObject wl : wlRows) {
+            String sid = str(wl, "seat_id");
+            activeSeatIds.add(sid);
+            nextSeatOrder.add(sid);
+        }
+        lastRenderedSeatIds = nextSeatOrder;
+
+        // Remove rows for seats no longer present
+        for (Map.Entry<String, HTMLElement> entry : existingRows.entrySet()) {
+            if (!activeSeatIds.contains(entry.getKey())) {
+                entry.getValue().remove();
+                lastRowHeadSignatures.remove(entry.getKey());
+                for (String col : new String[]{WorkloadCol.QUEUED.wire(), WorkloadCol.RUNNING.wire(), WorkloadCol.DONE.wire()}) {
+                    String dk = entry.getKey() + ":" + col;
+                    lastCellSignatures.remove(dk);
+                    lastRenderedCellSignatures.remove(dk);
+                    lastCellTopItem.remove(dk);
                 }
-                filterBtns.add(btn);
-                btn.addEventListener("click", evt -> {
-                    // Cancelling the MD3 click restores the chip's previous selection.
-                    mobileStatusFilter = fKey;
-                    sec.setAttribute("data-mobile-status", fKey);
-                    for (HTMLElement other : filterBtns) {
-                        boolean sel = fKey.equals(other.getAttribute("data-workload-mobile-filter"));
-                        other.classList.toggle("is-active", sel);
-                        jsinterop.base.Js.asPropertyMap(other).set("selected", sel);
-                        if (sel) other.setAttribute("selected", "");
-                        else other.removeAttribute("selected");
-                    }
-                });
             }
+        }
 
-            HTMLElement scroll = add(sec, "div", "");
-            scroll.id = "companion-workloads-grid";
-            scroll.className = "matrix-scroll workload-matrix-scroll";
+        boolean is24h = "24h".equals(workloadRange);
+        int totalRows = wlRows.size();
+        for (int i = 0; i < totalRows; i++) {
+            JSONObject wl = wlRows.get(i);
+            String seatId = str(wl, "seat_id");
+            RowBuckets buckets = bucketsBySeat.get(seatId);
+            boolean canMoveUp = i > 0;
+            boolean canMoveDown = i < totalRows - 1;
 
-            HTMLElement table = add(scroll, "table", "");
-            table.className = "matrix-table workload-matrix-table";
-            table.setAttribute("aria-label", Labels.t("agents.workloadTitle", "컴패니언 업무 현황"));
-
-            HTMLElement thead = add(table, "thead", "");
-            HTMLElement headRow = add(thead, "tr", "");
-            HTMLElement corner = add(headRow, "th", "");
-            corner.className = "matrix-corner workload-matrix-corner";
-            corner.setAttribute("scope", "col");
-            add(corner, "span", Labels.t("agents.workloadMatrixCorner", "컴패니언 ╲ 상태"));
-
-            appendWorkloadColHeader(headRow, WorkloadCol.QUEUED.wire(), Labels.t("agents.workloadColQueued", "대기"), "warn", totalQueued);
-            appendWorkloadColHeader(headRow, WorkloadCol.RUNNING.wire(), Labels.t("agents.workloadColRunning", "진행 중"), "active", totalRunning);
-            appendWorkloadColHeader(headRow, WorkloadCol.DONE.wire(), Labels.t("agents.workloadColDone", "완료"), "done", totalDone);
-
-            HTMLElement tbody = add(table, "tbody", "");
-            boolean is24h = "24h".equals(workloadRange);
-            for (JSONObject wl : wlRows) {
-                renderWorkloadMatrixRow(tbody, wl, is24h);
+            HTMLElement tr = existingRows.get(seatId);
+            if (tr == null) {
+                tr = createWorkloadMatrixRow(seatId, wl, buckets, is24h, canMoveUp, canMoveDown, lang);
+                elemental2.dom.Node ref = i < tbody.childNodes.length ? tbody.childNodes.getAt(i) : null;
+                if (ref != null) tbody.insertBefore(tr, ref);
+                else tbody.appendChild(tr);
+            } else {
+                elemental2.dom.Node currentAtIdx = i < tbody.childNodes.length ? tbody.childNodes.getAt(i) : null;
+                if (currentAtIdx != tr) {
+                    tbody.insertBefore(tr, currentAtIdx);
+                }
+                updateWorkloadMatrixRowInPlace(tr, seatId, wl, buckets, is24h, canMoveUp, canMoveDown, lang);
             }
-        }, payload.get("companion_workloads"), workloadRange);
+        }
+    }
+
+    private void moveCompanionOrder(String seatId, int delta) {
+        if (seatId == null || seatId.isEmpty() || lastRenderedSeatIds.size() < 2) return;
+        int idx = lastRenderedSeatIds.indexOf(seatId);
+        if (idx < 0) return;
+        int target = idx + delta;
+        if (target < 0 || target >= lastRenderedSeatIds.size()) return;
+
+        List<String> updated = new ArrayList<>(lastRenderedSeatIds);
+        String moved = updated.remove(idx);
+        updated.add(target, moved);
+        customSeatOrder = updated;
+        saveCustomOrder(currentScopeKey, updated);
+
+        String actionName = delta < 0 ? "up" : "down";
+        host.rerender();
+
+        // Restore focus to the moved row's button (falling back to opposite button if now at boundary)
+        DomGlobal.requestAnimationFrame(ts -> {
+            Element btn = DomGlobal.document.querySelector(
+                    "tr[data-seat-workload=\"" + cssEscapeAttr(seatId) + "\"] .workload-order-btn[data-order-action=\"" + actionName + "\"]");
+            if (btn instanceof HTMLElement && !btn.hasAttribute("disabled")) {
+                ((HTMLElement) btn).focus();
+                return;
+            }
+            String fallbackAction = "up".equals(actionName) ? "down" : "up";
+            Element alt = DomGlobal.document.querySelector(
+                    "tr[data-seat-workload=\"" + cssEscapeAttr(seatId) + "\"] .workload-order-btn[data-order-action=\"" + fallbackAction + "\"]");
+            if (alt instanceof HTMLElement) {
+                ((HTMLElement) alt).focus();
+            }
+        });
+    }
+
+    private static String cssEscapeAttr(String raw) {
+        return raw == null ? "" : raw.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    private static void sortWorkloads(List<JSONObject> rows, List<String> customOrder) {
+        Map<String, Integer> rank = new HashMap<>();
+        if (customOrder != null) {
+            for (int i = 0; i < customOrder.size(); i++) {
+                String sid = customOrder.get(i);
+                if (sid != null && !sid.isEmpty() && !rank.containsKey(sid)) {
+                    rank.put(sid, i);
+                }
+            }
+        }
+        rows.sort(Comparator.comparing((JSONObject wl) -> {
+            String sid = str(wl, "seat_id");
+            Integer r = rank.get(sid);
+            return r != null ? r : Integer.MAX_VALUE;
+        }).thenComparing(wl -> str(wl, "seat_id")));
+    }
+
+    private static List<String> loadCustomOrder(String scopeKey) {
+        List<String> out = new ArrayList<>();
+        try {
+            Storage store = Storage.getLocalStorageIfSupported();
+            if (store == null) return out;
+            String raw = store.getItem(ORDER_STORAGE_PREFIX + scopeKey);
+            if (raw == null || raw.trim().isEmpty()) return out;
+            JSONValue parsed = JSONParser.parseStrict(raw);
+            JSONArray arr = parsed == null ? null : parsed.isArray();
+            if (arr == null) return out;
+            Set<String> seen = new LinkedHashSet<>();
+            for (int i = 0; i < arr.size(); i++) {
+                JSONValue v = arr.get(i);
+                if (v != null && v.isString() != null) {
+                    String s = v.isString().stringValue().trim();
+                    if (!s.isEmpty() && seen.add(s)) out.add(s);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Storage unavailable or malformed; fall back to deterministic default order
+        }
+        return out;
+    }
+
+    private static void saveCustomOrder(String scopeKey, List<String> order) {
+        try {
+            Storage store = Storage.getLocalStorageIfSupported();
+            if (store == null) return;
+            JSONArray arr = new JSONArray();
+            for (int i = 0; i < order.size(); i++) {
+                arr.set(i, new JSONString(order.get(i)));
+            }
+            store.setItem(ORDER_STORAGE_PREFIX + scopeKey, arr.toString());
+        } catch (Throwable ignored) {
+            // Ignore storage quota/privacy mode errors
+        }
+    }
+
+    private static void clearCustomOrder(String scopeKey) {
+        try {
+            Storage store = Storage.getLocalStorageIfSupported();
+            if (store == null) return;
+            store.removeItem(ORDER_STORAGE_PREFIX + scopeKey);
+        } catch (Throwable ignored) {
+            // Ignore storage errors
+        }
+    }
+
+    private void syncRangeChips(HTMLElement sec) {
+        NodeList<Element> chips = sec.querySelectorAll(".workload-range-btn[data-workload-range]");
+        for (int i = 0; i < chips.length; i++) {
+            HTMLElement btn = (HTMLElement) chips.getAt(i);
+            String rKey = btn.getAttribute("data-workload-range");
+            boolean isSel = workloadRange.equals(rKey);
+            String lbl = "24h".equals(rKey)
+                    ? Labels.t("agents.workloadRange24h", "최근 24시간")
+                    : Labels.t("agents.workloadRange7d", "최근 7일");
+            if (!lbl.equals(btn.getAttribute("label"))) btn.setAttribute("label", lbl);
+            btn.classList.toggle("is-active", isSel);
+            btn.setAttribute("aria-pressed", isSel ? "true" : "false");
+            jsinterop.base.Js.asPropertyMap(btn).set("selected", isSel);
+            if (isSel) btn.setAttribute("selected", "");
+            else btn.removeAttribute("selected");
+        }
+    }
+
+    private void syncMobileFilterChips(HTMLElement sec, int totalRunning, int totalQueued, int totalDone) {
+        boolean updateCounts = totalRunning >= 0;
+        int totalAll = totalRunning + totalQueued + totalDone;
+        NodeList<Element> chips = sec.querySelectorAll(".workload-mobile-filter-btn[data-workload-mobile-filter]");
+        for (int i = 0; i < chips.length; i++) {
+            HTMLElement btn = (HTMLElement) chips.getAt(i);
+            String fKey = btn.getAttribute("data-workload-mobile-filter");
+            boolean sel = mobileStatusFilter.equals(fKey);
+            btn.classList.toggle("is-active", sel);
+            jsinterop.base.Js.asPropertyMap(btn).set("selected", sel);
+            if (sel) btn.setAttribute("selected", "");
+            else btn.removeAttribute("selected");
+            if (updateCounts) {
+                String lbl;
+                if ("running".equals(fKey)) lbl = Labels.t("agents.workloadColRunning", "진행 중") + " (" + totalRunning + ")";
+                else if ("queued".equals(fKey)) lbl = Labels.t("agents.workloadColQueued", "대기") + " (" + totalQueued + ")";
+                else if ("done".equals(fKey)) lbl = Labels.t("agents.workloadColDone", "완료") + " (" + totalDone + ")";
+                else lbl = Labels.t("agents.filterAll", "전체") + " (" + totalAll + ")";
+                if (!lbl.equals(btn.getAttribute("label"))) btn.setAttribute("label", lbl);
+            }
+        }
+    }
+
+    private void syncColHeader(HTMLElement sec, String colKey, String label, int count) {
+        Element th = sec.querySelector("th.workload-col-head[data-workload-col=\"" + colKey + "\"]");
+        if (th == null) return;
+        setTextIfChanged(th.querySelector(".workload-col-title"), label);
+        setTextIfChanged(th.querySelector(".workload-col-count"), String.valueOf(count));
+    }
+
+    private static void setTextIfChanged(Element el, String text) {
+        if (el == null) return;
+        String safe = text == null ? "" : text;
+        if (!safe.equals(el.textContent)) {
+            el.textContent = safe;
+        }
     }
 
     private void appendWorkloadColHeader(HTMLElement headRow, String colKey, String label, String tone, int count) {
@@ -177,26 +463,18 @@ final class AgentsWorkloadMatrix {
         badge.setAttribute("data-tone", tone);
     }
 
-    private void renderWorkloadMatrixRow(HTMLElement tbody, JSONObject wl, boolean is24h) {
-        String seatId = str(wl, "seat_id");
-        String delegateName = str(wl, "delegate");
-        String modelName = str(wl, "model");
-        String status = str(wl, "status");
-        int casesCount = (int) num(wl, is24h ? "cases_count_24h" : "cases_count_7d");
-        int routinesCount = (int) num(wl, is24h ? "routines_count_24h" : "routines_count_7d");
-        int activeMinutes = (int) num(wl, is24h ? "active_minutes_24h" : "active_minutes_7d");
-
-        String statusTone = "running".equals(status) ? "active" : ("scheduled".equals(status) ? "done" : "neutral");
-        String statusText = "running".equals(status)
-                ? Labels.t("agents.workloadStatusRunning", "실행 중")
-                : ("scheduled".equals(status)
-                        ? Labels.t("agents.workloadStatusScheduled", "예약 있음")
-                        : Labels.t("agents.workloadStatusIdle", "유휴"));
-
-        HTMLElement tr = add(tbody, "tr", "");
+    private HTMLElement createWorkloadMatrixRow(
+            String seatId,
+            JSONObject wl,
+            RowBuckets buckets,
+            boolean is24h,
+            boolean canMoveUp,
+            boolean canMoveDown,
+            String lang
+    ) {
+        HTMLElement tr = (HTMLElement) DomGlobal.document.createElement("tr");
         tr.className = "workload-matrix-row";
         tr.setAttribute("data-seat-workload", seatId);
-        tr.setAttribute("data-workload-status", status);
 
         HTMLElement rowHead = add(tr, "th", "");
         rowHead.className = "squad-row-head workload-row-head";
@@ -215,44 +493,150 @@ final class AgentsWorkloadMatrix {
             evt.stopPropagation();
             Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "?tab=activity");
         });
-        HTMLElement stBadge = add(top, "small", statusText);
+
+        HTMLElement rowControls = add(top, "div", "");
+        rowControls.className = "workload-row-controls";
+        HTMLElement stBadge = add(rowControls, "small", "");
         stBadge.className = "workload-status-badge";
-        stBadge.setAttribute("data-tone", statusTone);
+
+        HTMLElement orderBtns = add(rowControls, "span", "");
+        orderBtns.className = "workload-order-controls";
+        HTMLElement upBtn = add(orderBtns, "button", "↑");
+        upBtn.setAttribute("type", "button");
+        upBtn.className = "workload-order-btn";
+        upBtn.setAttribute("data-order-action", "up");
+        upBtn.setAttribute("data-seat-id", seatId);
+        upBtn.addEventListener("click", evt -> {
+            evt.stopPropagation();
+            moveCompanionOrder(seatId, -1);
+        });
+        HTMLElement downBtn = add(orderBtns, "button", "↓");
+        downBtn.setAttribute("type", "button");
+        downBtn.className = "workload-order-btn";
+        downBtn.setAttribute("data-order-action", "down");
+        downBtn.setAttribute("data-seat-id", seatId);
+        downBtn.addEventListener("click", evt -> {
+            evt.stopPropagation();
+            moveCompanionOrder(seatId, 1);
+        });
+
+        HTMLElement metaEl = add(rowHead, "div", "");
+        metaEl.className = "workload-card-meta";
+        HTMLElement metricsEl = add(rowHead, "div", "");
+        metricsEl.className = "workload-metrics-text";
+
+        HTMLElement bar = add(rowHead, "div", "");
+        bar.className = "workload-bar";
+        bar.setAttribute("aria-hidden", "true");
+        HTMLElement segC = add(bar, "span", "");
+        segC.className = "workload-bar-cases";
+        HTMLElement segR = add(bar, "span", "");
+        segR.className = "workload-bar-routines";
+
+        updateRowHeadInPlace(tr, seatId, wl, is24h, canMoveUp, canMoveDown, lang);
+
+        createWorkloadMatrixCell(tr, seatId, WorkloadCol.QUEUED.wire(), buckets.upcomingItems, buckets.upcomingTotal, lang);
+        createWorkloadMatrixCell(tr, seatId, WorkloadCol.RUNNING.wire(), buckets.currentItems, buckets.currentItems.size(), lang);
+        createWorkloadMatrixCell(tr, seatId, WorkloadCol.DONE.wire(), buckets.recentItems, buckets.recentTotal, lang);
+        return tr;
+    }
+
+    private void updateWorkloadMatrixRowInPlace(
+            HTMLElement tr,
+            String seatId,
+            JSONObject wl,
+            RowBuckets buckets,
+            boolean is24h,
+            boolean canMoveUp,
+            boolean canMoveDown,
+            String lang
+    ) {
+        updateRowHeadInPlace(tr, seatId, wl, is24h, canMoveUp, canMoveDown, lang);
+        updateWorkloadMatrixCellInPlace(tr, seatId, WorkloadCol.QUEUED.wire(), buckets.upcomingItems, buckets.upcomingTotal, lang);
+        updateWorkloadMatrixCellInPlace(tr, seatId, WorkloadCol.RUNNING.wire(), buckets.currentItems, buckets.currentItems.size(), lang);
+        updateWorkloadMatrixCellInPlace(tr, seatId, WorkloadCol.DONE.wire(), buckets.recentItems, buckets.recentTotal, lang);
+    }
+
+    private void updateRowHeadInPlace(
+            HTMLElement tr,
+            String seatId,
+            JSONObject wl,
+            boolean is24h,
+            boolean canMoveUp,
+            boolean canMoveDown,
+            String lang
+    ) {
+        String delegateName = str(wl, "delegate");
+        String modelName = str(wl, "model");
+        String status = str(wl, "status");
+        int casesCount = (int) num(wl, is24h ? "cases_count_24h" : "cases_count_7d");
+        int routinesCount = (int) num(wl, is24h ? "routines_count_24h" : "routines_count_7d");
+        int activeMinutes = (int) num(wl, is24h ? "active_minutes_24h" : "active_minutes_7d");
+
+        String headSig = status + "|" + delegateName + "|" + modelName + "|"
+                + casesCount + "|" + routinesCount + "|" + activeMinutes + "|"
+                + canMoveUp + "|" + canMoveDown + "|" + lang;
+        if (headSig.equals(lastRowHeadSignatures.get(seatId))) {
+            return;
+        }
+        lastRowHeadSignatures.put(seatId, headSig);
+
+        tr.setAttribute("data-workload-status", status);
+
+        String statusTone = "running".equals(status) ? "active" : ("scheduled".equals(status) ? "done" : "neutral");
+        String statusText = "running".equals(status)
+                ? Labels.t("agents.workloadStatusRunning", "실행 중")
+                : ("scheduled".equals(status)
+                        ? Labels.t("agents.workloadStatusScheduled", "예약 있음")
+                        : Labels.t("agents.workloadStatusIdle", "유휴"));
+
+        Element stBadge = tr.querySelector(".workload-status-badge");
+        if (stBadge != null) {
+            setTextIfChanged(stBadge, statusText);
+            stBadge.setAttribute("data-tone", statusTone);
+        }
+
+        Element upBtn = tr.querySelector(".workload-order-btn[data-order-action=\"up\"]");
+        if (upBtn != null) {
+            upBtn.setAttribute("aria-label", Labels.t("agents.workloadOrderMoveUp", "{0} 위로 이동", seatId));
+            upBtn.setAttribute("title", Labels.t("agents.workloadOrderMoveUp", "{0} 위로 이동", seatId));
+            if (canMoveUp) upBtn.removeAttribute("disabled");
+            else upBtn.setAttribute("disabled", "");
+        }
+        Element downBtn = tr.querySelector(".workload-order-btn[data-order-action=\"down\"]");
+        if (downBtn != null) {
+            downBtn.setAttribute("aria-label", Labels.t("agents.workloadOrderMoveDown", "{0} 아래로 이동", seatId));
+            downBtn.setAttribute("title", Labels.t("agents.workloadOrderMoveDown", "{0} 아래로 이동", seatId));
+            if (canMoveDown) downBtn.removeAttribute("disabled");
+            else downBtn.setAttribute("disabled", "");
+        }
 
         String metaText = delegateName + (modelName.isEmpty() ? "" : (" · " + modelName));
-        if (!metaText.isEmpty()) {
-            add(rowHead, "div", metaText).className = "workload-card-meta";
+        Element metaEl = tr.querySelector(".workload-card-meta");
+        if (metaEl != null) {
+            setTextIfChanged(metaEl, metaText);
+            if (metaText.isEmpty()) metaEl.setAttribute("hidden", "");
+            else metaEl.removeAttribute("hidden");
         }
+
         String summaryLine = Labels.t("agents.workloadMetricsSummary", "케이스 {0}건 · 루틴 {1}건",
                 String.valueOf(casesCount), String.valueOf(routinesCount));
         if (activeMinutes > 0) {
             summaryLine += " · " + Labels.t("agents.workloadMinutes", "누적 {0}분", String.valueOf(activeMinutes));
         }
-        add(rowHead, "div", summaryLine).className = "workload-metrics-text";
+        setTextIfChanged(tr.querySelector(".workload-metrics-text"), summaryLine);
 
         int totalCount = casesCount + routinesCount;
-        HTMLElement bar = add(rowHead, "div", "");
-        bar.className = "workload-bar";
-        bar.setAttribute("aria-hidden", "true");
-        if (totalCount > 0) {
-            int casePct = (int) Math.round((casesCount * 100.0) / totalCount);
-            int routinePct = 100 - casePct;
-            if (casePct > 0) {
-                HTMLElement segC = add(bar, "span", "");
-                segC.className = "workload-bar-cases";
-                segC.style.setProperty("width", casePct + "%");
-            }
-            if (routinePct > 0) {
-                HTMLElement segR = add(bar, "span", "");
-                segR.className = "workload-bar-routines";
-                segR.style.setProperty("width", routinePct + "%");
-            }
+        int casePct = totalCount > 0 ? (int) Math.round((casesCount * 100.0) / totalCount) : 0;
+        int routinePct = totalCount > 0 ? (100 - casePct) : 0;
+        Element segC = tr.querySelector(".workload-bar-cases");
+        if (segC instanceof HTMLElement) {
+            ((HTMLElement) segC).style.setProperty("width", casePct + "%");
         }
-
-        RowBuckets buckets = deduplicateRowBuckets(wl);
-        renderWorkloadMatrixCell(tr, seatId, WorkloadCol.QUEUED.wire(), buckets.upcomingItems, buckets.upcomingTotal);
-        renderWorkloadMatrixCell(tr, seatId, WorkloadCol.RUNNING.wire(), buckets.currentItems, buckets.currentItems.size());
-        renderWorkloadMatrixCell(tr, seatId, WorkloadCol.DONE.wire(), buckets.recentItems, buckets.recentTotal);
+        Element segR = tr.querySelector(".workload-bar-routines");
+        if (segR instanceof HTMLElement) {
+            ((HTMLElement) segR).style.setProperty("width", routinePct + "%");
+        }
     }
 
     private static final class RowBuckets {
@@ -347,7 +731,10 @@ final class AgentsWorkloadMatrix {
         for (int i = 0; i < cellItems.size(); i++) {
             JSONObject it = cellItems.get(i);
             if (i > 0) sb.append(',');
-            sb.append(str(it, "kind")).append(':').append(str(it, "id"));
+            sb.append(str(it, "kind")).append(':').append(str(it, "id"))
+              .append('@').append(str(it, "status"))
+              .append('~').append(str(it, "title"))
+              .append('|').append(str(it, "at"));
             int todoTotal = (int) num(it, "todo_total");
             if (todoTotal > 0) {
                 sb.append('#').append((int) num(it, "todo_current_index"))
@@ -358,17 +745,45 @@ final class AgentsWorkloadMatrix {
         return sb.toString();
     }
 
-    private void renderWorkloadMatrixCell(HTMLElement tr, String seatId, String colKey, List<JSONObject> cellItems, int totalCount) {
-        HTMLElement td = add(tr, "td", "");
-        td.className = "workload-cell is-col-" + colKey;
-        td.setAttribute("data-workload-col", colKey);
-        String colLabel = "running".equals(colKey)
+    private static String colLabelFor(String colKey) {
+        return "running".equals(colKey)
                 ? Labels.t("agents.workloadColRunning", "진행 중")
                 : ("queued".equals(colKey)
                         ? Labels.t("agents.workloadColQueued", "대기")
                         : Labels.t("agents.workloadColDone", "완료"));
-        td.setAttribute("data-workload-col-label", colLabel);
+    }
+
+    private void createWorkloadMatrixCell(HTMLElement tr, String seatId, String colKey, List<JSONObject> cellItems, int totalCount, String lang) {
+        HTMLElement td = add(tr, "td", "");
+        td.className = "workload-cell is-col-" + colKey;
+        td.setAttribute("data-workload-col", colKey);
+        td.setAttribute("data-workload-col-label", colLabelFor(colKey));
+        final String deckKey = seatId + ":" + colKey;
+        String renderSig = buildRenderedCellSignature(cellItems, totalCount, expandedWorkloadDecks.contains(deckKey), lang);
+        lastRenderedCellSignatures.put(deckKey, renderSig);
         populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, false);
+    }
+
+    private void updateWorkloadMatrixCellInPlace(HTMLElement tr, String seatId, String colKey, List<JSONObject> cellItems, int totalCount, String lang) {
+        Element cellEl = tr.querySelector(":scope > td.workload-cell[data-workload-col=\"" + colKey + "\"]");
+        if (!(cellEl instanceof HTMLElement)) return;
+        HTMLElement td = (HTMLElement) cellEl;
+        String colLabel = colLabelFor(colKey);
+        if (!colLabel.equals(td.getAttribute("data-workload-col-label"))) {
+            td.setAttribute("data-workload-col-label", colLabel);
+        }
+        final String deckKey = seatId + ":" + colKey;
+        String renderSig = buildRenderedCellSignature(cellItems, totalCount, expandedWorkloadDecks.contains(deckKey), lang);
+        if (renderSig.equals(lastRenderedCellSignatures.get(deckKey))) {
+            return;
+        }
+        lastRenderedCellSignatures.put(deckKey, renderSig);
+        populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, false);
+    }
+
+    private static String buildRenderedCellSignature(List<JSONObject> cellItems, int totalCount, boolean expanded, String lang) {
+        int displayTotal = Math.max(cellItems == null ? 0 : cellItems.size(), totalCount);
+        return workloadCellSignature(cellItems) + "|tot=" + displayTotal + "|exp=" + (expanded ? "1" : "0") + "|lang=" + lang;
     }
 
     private void populateWorkloadMatrixCell(HTMLElement td, String seatId, String colKey, List<JSONObject> cellItems, int totalCount, boolean inPlaceToggle) {
@@ -459,6 +874,8 @@ final class AgentsWorkloadMatrix {
             trigger.addEventListener("click", evt -> {
                 expandedWorkloadDecks.add(deckKey);
                 animatingExpandDecks.add(deckKey);
+                String lang = Host.getLang();
+                lastRenderedCellSignatures.put(deckKey, buildRenderedCellSignature(cellItems, totalCount, true, lang == null ? "ko" : lang));
                 populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, true);
             });
         } else {
@@ -471,6 +888,8 @@ final class AgentsWorkloadMatrix {
                 if (deck.classList.contains("is-collapsing")) return;
                 if (prefersReducedMotion()) {
                     expandedWorkloadDecks.remove(deckKey);
+                    String lang = Host.getLang();
+                    lastRenderedCellSignatures.put(deckKey, buildRenderedCellSignature(cellItems, totalCount, false, lang == null ? "ko" : lang));
                     populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, true);
                     return;
                 }
@@ -481,6 +900,8 @@ final class AgentsWorkloadMatrix {
                     if (!td.isConnected) return;
                     expandedWorkloadDecks.remove(deckKey);
                     animatingRestackDecks.add(deckKey);
+                    String lang = Host.getLang();
+                    lastRenderedCellSignatures.put(deckKey, buildRenderedCellSignature(cellItems, totalCount, false, lang == null ? "ko" : lang));
                     populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, true);
                 }, 190);
             });
@@ -521,7 +942,7 @@ final class AgentsWorkloadMatrix {
             if (workKind == WorkKind.CASE && !id.isEmpty()) {
                 Host.go("/cases/" + com.google.gwt.http.client.URL.encodePathSegment(id));
             } else {
-                elemental2.dom.Element rtSec = DomGlobal.document.getElementById("scheduler-routines-section");
+                Element rtSec = DomGlobal.document.getElementById("scheduler-routines-section");
                 if (rtSec != null) rtSec.scrollIntoView();
             }
         });
