@@ -86,6 +86,14 @@ func TestCodexMemoryGrantAndLaunch(t *testing.T) {
 	if memoryPolicy(root, home) != file || memoryPolicy(root, home+"2") != "" {
 		t.Fatal("incorrect scope")
 	}
+	write(grant+".owner", strings.Repeat("a", 64))
+	if memoryPolicy(root, home) != "" {
+		t.Fatal("different owner accepted")
+	}
+	write(grant+".owner", key)
+	if memoryPolicy(root, home) != file {
+		t.Fatal("owner not recognized")
+	}
 	write(file, `{"native":true,"enabled":false}`)
 	if memoryPolicy(root, home) != "" {
 		t.Fatal("disabled policy")
@@ -94,7 +102,10 @@ func TestCodexMemoryGrantAndLaunch(t *testing.T) {
 		for _, probe := range []string{"", "memories unstable true", "external_agent_memory_import stable true", "memories stable false", "memories stable true"} {
 			status := ""
 			got := memoryFeatureArgs(probe, argv, &status)
-			if !slices.Equal(got[2:], argv) || (status == "enabled") != (probe == "memories stable true") || (got[0] == "--enable") != (status == "enabled") {
+			if status == "enabled" && !slices.Equal(got[:4], []string{"--enable", "memories", "-c", "features.external_agent_memory_import=false"}) {
+				t.Fatal(got)
+			}
+			if !slices.Equal(got[len(got)-len(argv):], argv) || (status == "enabled") != (probe == "memories stable true") || (got[0] == "--enable") != (status == "enabled") {
 				t.Fatal(got, status)
 			}
 			if status != "enabled" && got[1] != "features.memories=false" {

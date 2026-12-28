@@ -169,11 +169,13 @@ final class SeatHubTabs {
         panel.className = "dossier-panel";
         field(panel, memoryText("title"), memoryText(status));
         if ("unsupported".equals(status) || "restricted".equals(status)) return;
+        if (bool(m, "defaulted")) add(panel, "p", memoryText("defaulted")).className = "panel-sub";
         String pref = str(m, "preference");
         if (!pref.isEmpty()) field(panel, memoryText("saved"), memoryText(pref));
         add(panel, "p", memoryText("scope")).className = "panel-sub";
         boolean codex = "codex".equals(str(m, "provider"));
         if (codex) {
+            field(panel, memoryText("request"), memoryText(bool(m, "native") ? "requested" : "disabled"));
             String probe = str(m, "runtime");
             field(panel, memoryText("native"), memoryText(probe.isEmpty() ? "disabled" : probe));
             String summary = str(m, "summary");

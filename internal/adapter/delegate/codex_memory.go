@@ -23,14 +23,34 @@ func memoryPolicy(root, home string) string {
 	if fi, e := os.Lstat(dir); e != nil || !fi.IsDir() {
 		return ""
 	}
-	b, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("grant-%x", sha256.Sum256([]byte(home)))))
+	grant := filepath.Join(dir, fmt.Sprintf("grant-%x", sha256.Sum256([]byte(home))))
+	if fi, err := os.Lstat(grant); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	b, err := os.ReadFile(grant)
 	if err != nil || len(b) != 64 {
 		return ""
 	}
 	if _, err = hex.DecodeString(string(b)); err != nil {
 		return ""
 	}
+	// New grants bind the native store to the same workspace and seat
+	// generation. Legacy grants have no owner until the next staged turn.
+	if fi, err := os.Lstat(grant + ".owner"); !os.IsNotExist(err) {
+		if err != nil || !fi.Mode().IsRegular() {
+			return ""
+		}
+		if owner, err := os.ReadFile(grant + ".owner"); err != nil || string(owner) != string(b) {
+			return ""
+		}
+	}
 	file := filepath.Join(dir, string(b))
+	if fi, err := os.Lstat(file); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	if _, err := os.Lstat(file + ".failed"); !os.IsNotExist(err) {
+		return ""
+	}
 	data, err := os.ReadFile(file)
 	var m struct{ Enabled, Native bool }
 	if err != nil || json.Unmarshal(data, &m) != nil || !m.Enabled || !m.Native {
@@ -123,7 +143,7 @@ func memoryFeatureArgs(output string, args []string, status *string) []string {
 		fields := strings.Fields(line)
 		if len(fields) == 3 && fields[0] == "memories" && fields[1] == "stable" && fields[2] == "true" {
 			*status = "enabled"
-			return append([]string{"--enable", "memories"}, args...)
+			return append([]string{"--enable", "memories", "-c", "features.external_agent_memory_import=false"}, args...)
 		}
 	}
 	return append([]string{"-c", "features.memories=false"}, args...)
