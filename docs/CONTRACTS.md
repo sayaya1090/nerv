@@ -54,6 +54,7 @@
 | | `issue.handling_set` | 운영자가 지정한 처리 유형. 빈 값이면 자동 분류로 복귀 (`issue_id`, `handling`) |
 | | `issue.updated` | 해당 구역 원장 (`issue_id`, `status`, `active_case_id`, `target_release_id`) |
 | | `release.planned` | 해당 구역 원장 (`release_id`, `version`, `freeze_date`, `release_date`, `test_schedule[]`, `deployment`) |
+| | `release.rerun_claimed` | secure 원장. 저장된 실패 대응 결정의 재실행을 한 번만 예약합니다. `decision_id`, `scope`는 실행 시작이나 성공을 증명하지 않습니다. |
 | | `release.test_updated` | 해당 구역 원장 (`release_id`, `milestone_id`, `status`, `artifact_uri`) |
 | | `release.deployed` | 해당 구역 원장 (`release_id`, `version`, `candidate_sha`, `deploy_decision_id`) |
 | | `release.rolled_back` | 해당 구역 원장 (`release_id`, `rolled_back_to_ref`, `rolled_back_at`, `reason`, `actor`) |

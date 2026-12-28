@@ -987,6 +987,8 @@
   "shell.done.release_doc": "Published release notes ({dest}).",
   "shell.done.release_failure_case": "Created release failure fix case ({id}).",
   "shell.done.release_failure_case_seat": "Created release failure fix case ({id}) and started {companion}.",
+  "shell.done.verification_accepted": "Decision saved and verification accepted. Check case {id} for the actual start.",
+  "shell.done.decision_action_error": "Decision saved but follow-up failed. {error}",
   "shell.done.release_failure_rerun": "Dispatched rerun for failed milestone ({id}).",
   "shell.done.release_planned": "Registered new release plan ({id}).",
   "shell.done.release_proposed": "Release plan draft received ({repo}).",

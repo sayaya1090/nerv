@@ -404,6 +404,7 @@ func (s *Service) publishReleaseDeliverable(ctx context.Context, rel delivery.Re
 }
 
 type consistentDeliverySnapshot struct {
+	rerunClaims    map[string]bool
 	seqByZone      map[zone.Zone]int64
 	releases       map[string]delivery.Release
 	allIssues      map[string]delivery.Issue
@@ -435,6 +436,7 @@ func (s *Service) loadReleaseGlobalSnapshot(ctx context.Context) (consistentDeli
 		releases:       make(map[string]delivery.Release),
 		consumedDeploy: make(map[string]bool),
 		globalDecs:     make(map[string]caseflow.DecisionItem),
+		rerunClaims:    make(map[string]bool),
 		resolved:       make(map[string]delivery.VerifiedDecision),
 	}
 	for _, z := range []zone.Zone{zone.Open, zone.Secure} {
@@ -447,6 +449,14 @@ func (s *Service) loadReleaseGlobalSnapshot(ctx context.Context) (consistentDeli
 		}
 		for _, ev := range evs {
 			switch ev.Type {
+			case ledger.ReleaseRerunClaimed:
+				if z == zone.Secure {
+					var claim rerunClaim
+					if err := json.Unmarshal(ev.Data, &claim); err != nil {
+						return snap, err
+					}
+					snap.rerunClaims[claim.DecisionID] = true
+				}
 			case ledger.DecisionRequested, ledger.DecisionResolved:
 				if z == zone.Secure {
 					applyGlobalDecisionReplay(ev, snap.globalDecs, snap.resolved)

@@ -218,6 +218,10 @@ func resolveSafeRepoScript(repoDir, relScript string) (string, error) {
 // RunReleaseScriptMilestone executes a configured repo-relative script milestone for a Release,
 // injecting standard NERV_* release environment variables and persisting the outcome and output log.
 func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, milestoneID string, force bool) (delivery.Release, error) {
+	return s.runReleaseScriptMilestone(ctx, releaseID, milestoneID, force, "")
+}
+
+func (s *Service) runReleaseScriptMilestone(ctx context.Context, releaseID, milestoneID string, force bool, rerunScope string) (delivery.Release, error) {
 	cleanRel := strings.TrimSpace(releaseID)
 	cleanMS := strings.TrimSpace(milestoneID)
 	if cleanRel == "" || cleanMS == "" {
@@ -250,6 +254,9 @@ func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, mile
 		return delivery.Release{}, fmt.Errorf("milestone %q not found in release %s", cleanMS, cleanRel)
 	}
 	m := rel.TestSchedule[idx]
+	if rerunScope != "" && (m.Status != delivery.MilestoneFailed || verificationScope(rel, m) != rerunScope) {
+		return delivery.Release{}, ErrInvalidReleaseState
+	}
 	if strings.TrimSpace(m.Script) == "" {
 		return delivery.Release{}, fmt.Errorf("milestone %q is not a script milestone", cleanMS)
 	}

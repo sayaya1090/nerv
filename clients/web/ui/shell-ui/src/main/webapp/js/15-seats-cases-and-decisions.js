@@ -744,7 +744,9 @@
               onAction: () => go("/cases/" + encodeURIComponent(createdCaseId))
             });
           } else if (result?.action_error) {
-            showNotice(String(result.action_error), true, true, "error");
+            showNotice(t("shell.done.decision_action_error", "결정은 저장됐지만 후속 작업에 실패했습니다. {error}", {error: String(result.action_error)}), true, true, "error");
+          } else if (result?.rerun_dispatched && result.verification_case_id) {
+            showNotice(t("shell.done.verification_accepted", "결정을 저장하고 검증 요청을 접수했습니다. 실제 시작 여부는 검증 케이스({id})에서 확인하세요.", {id: result.verification_case_id}), false, true, "success");
           } else if (result?.rerun_dispatched) {
             showNotice(t("shell.done.release_failure_rerun", "실패한 마일스톤({id}) 재실행을 시작했습니다.", {id: result.milestone_id || ""}), false, true, "success");
           } else {

@@ -30,6 +30,7 @@ type releaseCaseSummary struct {
 }
 
 type releaseView struct {
+	VerificationRuns        map[string]string                   `json:"verification_runs,omitempty"`
 	Soak                    *app.SoakEvidence                   `json:"soak,omitempty"`
 	BackMerge               *caseflow.BackMergeProgress         `json:"back_merge,omitempty"`
 	MergePreview            *mergePreview                       `json:"merge_preview,omitempty"`
@@ -396,6 +397,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			}
 		}
 		out = append(out, releaseView{
+			VerificationRuns:  s.svc.VerificationRuns(r.Context(), rel),
 			Soak:              app.ReleaseSoak(z, rel),
 			BlockingUpstreams: upstreams,
 			BackMerge:         bm, MergePreview: s.releaseMergePreview(rel),

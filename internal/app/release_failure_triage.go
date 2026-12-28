@@ -19,13 +19,14 @@ import (
 // ReleaseFailureTriageActionResult captures the follow-up effect executed when an operator
 // resolves a release_failure_triage decision card from /inbox.
 type ReleaseFailureTriageActionResult struct {
-	Action          string `json:"action"`
-	ReleaseID       string `json:"release_id"`
-	MilestoneID     string `json:"milestone_id"`
-	CreatedCaseID   string `json:"created_case_id,omitempty"`
-	ExternalRef     string `json:"external_ref,omitempty"`
-	RerunDispatched bool   `json:"rerun_dispatched,omitempty"`
-	Deduplicated    bool   `json:"deduplicated,omitempty"`
+	Action             string `json:"action"`
+	ReleaseID          string `json:"release_id"`
+	MilestoneID        string `json:"milestone_id"`
+	CreatedCaseID      string `json:"created_case_id,omitempty"`
+	ExternalRef        string `json:"external_ref,omitempty"`
+	VerificationCaseID string `json:"verification_case_id,omitempty"`
+	RerunDispatched    bool   `json:"rerun_dispatched,omitempty"`
+	Deduplicated       bool   `json:"deduplicated,omitempty"`
 }
 
 // ParseReleaseFailureExternalRef parses "release-failure:<releaseID>:<milestoneID>:<shortBinding>".
@@ -217,7 +218,7 @@ func (s *Service) requestFailureTriage(ctx context.Context, releaseID string, ci
 
 	globalDecs, resolved := snap.globalDecs, snap.resolved
 	var batch []ledger.Event
-	for _, m := range checkRel.TestSchedule {
+	for i, m := range checkRel.TestSchedule {
 		// Interrupted verification already has a case and a recovery decision.
 		// A missing run owner is not evidence of a candidate defect.
 		if m.Status != delivery.MilestoneFailed || m.VerificationRecovery != "" || m.IndependentDeployment() && m.DefectRef == "" {
@@ -228,14 +229,22 @@ func (s *Service) requestFailureTriage(ctx context.Context, releaseID string, ci
 			continue
 		}
 		refID := rel.ReleaseID + ":" + msID
+		scope := verificationScope(rel, rel.TestSchedule[i])
+		agent := slices.Contains(milestoneModes(m), delivery.MilestoneModeAgentAuto)
+		canRerun := agent || strings.TrimSpace(m.Script) != "" || m.Workflow != "" && m.Trigger == delivery.TriggerDispatch
 		alreadyIssued := false
 		for _, d := range globalDecs {
 			if d.Kind == caseflow.KindReleaseFailureTriage && d.RefID == refID && strings.TrimSpace(d.TargetSHA256) == candBinding {
+				priorScope := extractEvidenceField(d.TriedAndEvidence, "rerun_scope:")
+				legacy := !d.Resolved && hasDecisionOption(d, "rerun_milestone") && priorScope == ""
+				if legacy || agent && (!d.Resolved || d.SelectedOption == "rerun_milestone") && priorScope != scope {
+					continue
+				}
 				alreadyIssued = true
 				break
 			}
 		}
-		if !alreadyIssued {
+		if !alreadyIssued && !agent {
 			for _, vd := range resolved {
 				if vd.Kind == string(caseflow.KindReleaseFailureTriage) && vd.RefID == refID && strings.TrimSpace(vd.TargetSHA) == candBinding {
 					alreadyIssued = true
@@ -251,16 +260,13 @@ func (s *Service) requestFailureTriage(ctx context.Context, releaseID string, ci
 		_, usedGlobal := globalDecs[decID]
 		_, usedResolved := resolved[decID]
 		if usedGlobal || usedResolved {
-			short := candBinding
-			if len(short) > 8 {
-				short = short[:8]
-			}
-			decID = fmt.Sprintf("dec_relfail_%s_%s_%s", rel.ReleaseID, msID, short)
+			decID += "_" + scope[:24]
 		}
 
 		hint, likelyFlake := ClassifyReleaseFailureHint(m.FailureSummary, m.FailureLog)
 		evLines := []string{
 			fmt.Sprintf("target_release: %s", rel.ReleaseID),
+			"rerun_scope: " + scope,
 			fmt.Sprintf("milestone_id: %s", msID),
 		}
 		if m.DefectRef != "" {
@@ -295,10 +301,13 @@ func (s *Service) requestFailureTriage(ctx context.Context, releaseID string, ci
 		rec := "create_fix_case"
 		fixLabel := "(권장) 수정 케이스 자동 생성 및 에이전트 실행"
 		rerunLabel := "실패 마일스톤(CI/스크립트) 재실행"
-		if likelyFlake {
+		if agent {
+			rerunLabel = "실패한 에이전트 검증 재실행"
+		}
+		if likelyFlake && canRerun {
 			rec = "rerun_milestone"
 			fixLabel = "수정 케이스 자동 생성 및 에이전트 실행"
-			rerunLabel = "(권장) 실패 마일스톤(CI/스크립트) 재실행"
+			rerunLabel = "(권장) " + rerunLabel
 		}
 
 		verLabel := strings.TrimSpace(rel.Version)
@@ -348,6 +357,11 @@ func (s *Service) requestFailureTriage(ctx context.Context, releaseID string, ci
 			dec.Options[2].ExpectedOutcome = "태그와 실패 상태를 유지하고 대응 카드만 종료합니다."
 			dec.Options[2].Risk = "동일 버전의 태그 충돌이 해소되기 전까지 승격이 차단됩니다."
 			dec.Options = dec.Options[2:]
+		} else if !canRerun {
+			dec.Options = slices.Delete(dec.Options, 1, 2)
+			dec.ApproveOptions = dec.ApproveOptions[:1]
+		} else if agent {
+			dec.Options[1].ExpectedOutcome = "현재 후보와 담당 권한을 확인한 뒤 이 항목만 새 검증 케이스로 요청합니다. 실제 시작 여부는 검증 실행 기록에서 확인합니다."
 		}
 		raw, mErr := json.Marshal(dec)
 		if mErr != nil {
@@ -394,8 +408,17 @@ func (s *Service) IsReleaseFailureTriageStale(card caseflow.DecisionItem, rels m
 		checkRel.TestSchedule = slices.Clone(rel.TestSchedule)
 		checkRel.ProjectCIMilestones(ciReport)
 	}
-	for _, m := range checkRel.TestSchedule {
+	for i, m := range checkRel.TestSchedule {
 		if m.MilestoneID == milestoneID {
+			// Replace legacy cards without a target binding. Changes to the
+			// included fix cases do not dismiss a CI or script failure.
+			scope := extractEvidenceField(card.TriedAndEvidence, "rerun_scope:")
+			if hasDecisionOption(card, "rerun_milestone") && scope == "" {
+				return true
+			}
+			if slices.Contains(milestoneModes(m), delivery.MilestoneModeAgentAuto) && (m.Status != delivery.MilestoneFailed || scope != verificationScope(rel, rel.TestSchedule[i])) {
+				return true
+			}
 			return m.VerificationRecovery != "" || m.Status == delivery.MilestoneBlocked || m.IndependentDeployment() && m.DefectRef == "" || m.Status == delivery.MilestonePassed || m.Status == delivery.MilestoneWaived
 		}
 	}
@@ -606,37 +629,7 @@ func (s *Service) ExecuteReleaseFailureTriageAction(ctx context.Context, card ca
 		return res, nil
 
 	case "rerun_milestone":
-		var target *delivery.TestMilestone
-		for i := range rel.TestSchedule {
-			if rel.TestSchedule[i].MilestoneID == milestoneID {
-				target = &rel.TestSchedule[i]
-				break
-			}
-		}
-		if target == nil {
-			return res, fmt.Errorf("milestone %q not found on release %q", milestoneID, releaseID)
-		}
-		if strings.TrimSpace(target.Script) != "" {
-			if _, rErr := s.RunReleaseScriptMilestone(ctx, releaseID, milestoneID, true); rErr != nil {
-				return res, rErr
-			}
-			res.RerunDispatched = true
-			return res, nil
-		}
-		if strings.TrimSpace(target.Workflow) != "" {
-			if rErr := s.StartReleaseTestsWithOptions(ctx, releaseID, ReleaseTestStartOptions{
-				StageID:     target.StageID,
-				Workflow:    target.Workflow,
-				MilestoneID: target.MilestoneID,
-				Retry:       true,
-				Force:       true,
-			}); rErr != nil {
-				return res, rErr
-			}
-			res.RerunDispatched = true
-			return res, nil
-		}
-		return res, fmt.Errorf("milestone %q has neither workflow nor script configured for rerun", milestoneID)
+		return s.rerunFailedMilestone(ctx, card, res)
 
 	default:
 		return res, fmt.Errorf("unsupported release_failure_triage option %q", option)

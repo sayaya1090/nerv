@@ -208,6 +208,12 @@ async function testInboxDrawerAndBatchResolve(browser) {
       items = items.filter(it => it.decision_id !== decId);
       snapshotSeq++;
       const nextTok = `snap-${snapshotSeq}`;
+      if (decId.startsWith('dec-retry-')) {
+        const action = decId === 'dec-retry-ok'
+          ? {rerun_dispatched:true, verification_case_id:'CASE-425'}
+          : {action_error:'QA unavailable, retry after provisioning'};
+        return route.fulfill({json:{resolved:true, decision_id:decId, next_snapshot_token:nextTok, ...action}});
+      }
       return route.fulfill({json: {ok: true, resolved: true, decision_id: decId, snapshot_token: nextTok, next_snapshot_token: nextTok}});
     }
     if (url.pathname === '/api/cases') return route.fulfill({json: {zone: 'secure', cases: [], issues: []}});
@@ -281,6 +287,22 @@ async function testInboxDrawerAndBatchResolve(browser) {
   assert.deepEqual(resolvedCalls.map(c => c.token), ['snap-1', 'snap-2', 'snap-3'], 'resolveBatch must chain next_snapshot_token across all 3 resolves');
   assert.ok(resolvedCalls.every(c => c.decId.startsWith('dec-low-')), 'Only low-risk items should be batch-resolved');
 
+  for (const [suffix, message] of [['ok', /CASE-425/], ['error', /QA unavailable/]]) {
+    const id = 'dec-retry-' + suffix;
+    items.push({decision_id:id, zone:'secure', kind:'release_failure_triage', risk_tier:'medium',
+      ref_id:'REL-425:post-release-retro', headline:'Retry verification',
+      options:[{option_id:'rerun_milestone', label:'Retry', expected_outcome:'Verify again', risk:'medium'}],
+      approve_options:['rerun_milestone']});
+    await loginTo(page, '/inbox');
+    await page.locator('#nerv-view [data-option-key="rerun_milestone"] .inbox-option-action > *').click();
+    await applyConfirm.click();
+    await page.locator('md-toast[open]').filter({hasText:message}).last().waitFor({state:'attached', timeout:6000});
+    await loginTo(page, '/inbox');
+    await page.locator('#nerv-view [data-option-key="approve_deploy"]').first().waitFor({state:'attached', timeout:6000});
+    assert.equal(await page.locator('#nerv-view [data-option-key="rerun_milestone"]').count(), 0);
+    assert.deepEqual(resolvedCalls.filter(c => c.decId === id).map(c => c.option), ['rerun_milestone']);
+  }
+
   assert.deepEqual(pageErrors, [], `Suite 1 pageerrors: ${pageErrors.join('; ')}`);
   await page.close();
   console.log('PASS Suite 1: /inbox & #inbox-drawer lazy-load, mutual exclusion, and batch resolve');
@@ -330,6 +352,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
           {milestone_id:'out-of-band-deploy', stage_id:'nerv-staging', title:'Independent deployment', status:'blocked', mode:'agent_auto', verification_case_id:'CASE-393', verification_hold:{missing:['chk-1','chk-3'], reason:'runner access', needed:'Actions job',owner:'Release QA',resume:'resume CASE-393'}},
           {milestone_id: 'stg-ci', stage_id: 'nerv-staging', title: 'Staging CI', status: 'failed', mode: 'agent_auto', verification_case_id: 'CASE-359', verification_recovery: '재시도 소진 · 09:04 UTC · /cases/CASE-359'},
           {milestone_id: 'prod-smoke', stage_id: 'nerv-prod', title: 'Prod Smoke', status: 'pending'},
+          {milestone_id:'post-release-retro', stage_id:'nerv-staging', title:'Retro', mode:'agent_auto', status:'running', verification_case_id:'CASE-425'},
         ],
       },
       readiness: {ready: false, milestones_passed: 0, milestones_total: 2, blockers: ['Staging CI running']},
@@ -658,6 +681,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
     }
     console.log('1090 GET /api/releases 200 status=' + status + ' approved_waive_decisions[target]=' + Boolean(approval));
   }
+  releases[0].verification_runs = {'post-release-retro':'accepted'};
   const initialRead = releasesGET();
   await loginTo(page, '/releases/' + firstId);
   await verifyRead(await initialRead, 'blocked');
@@ -668,6 +692,11 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   const recovery = page.locator('[data-verification-recovery]').first();
   assert.match(await recovery.textContent({timeout: 8000}), /재시도 소진.*09:04.*CASE-359/);
   await page.locator('[data-verification-case-id="CASE-359"]').first().waitFor({state: 'attached'});
+
+  await page.locator('[data-verification-phase="accepted"]').first().waitFor({state:'attached', timeout:6000});
+  releases[0].verification_runs['post-release-retro'] = 'started';
+  await loginTo(page, '/releases/' + firstId);
+  await page.locator('[data-verification-phase="started"]').first().waitFor({state:'attached', timeout:6000});
 
   // Keep the held gate blocked through inbox approval. Only apply can close it.
   const gate = releases[0].release.test_schedule[0];
