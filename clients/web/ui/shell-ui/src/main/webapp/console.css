@@ -9930,6 +9930,11 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
 }
 }
 @layer components {
+.work-view-host {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+}
 .work-view, .work-list, .work-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -10116,7 +10121,7 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   min-width: 0;
 }
 .work-tools-filters { flex: 1 1 360px; }
-.work-search { flex: 1 1 240px; flex-wrap: nowrap; align-items: center; }
+.work-search { flex: 1 1 240px; max-width: 480px; flex-wrap: nowrap; align-items: center; }
 .work-search-field {
   flex: 1 1 180px;
   min-width: 0;
@@ -10126,8 +10131,8 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   --md-outlined-text-field-bottom-space: 10px;
 }
 .work-filter-select {
-  flex: 0 1 160px;
-  min-width: 0;
+  flex: 0 1 180px;
+  min-width: 132px;
   max-width: 100%;
   --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-medium, 12px);
   --md-outlined-select-text-field-top-space: 10px;
@@ -10379,8 +10384,30 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
     font-size: 0.64rem;
   }
   .work-tools { padding: 10px; }
-  .work-search { flex-basis: 100%; }
+  .work-search { flex-basis: 100%; max-width: none; }
   .work-tools select { flex: 1 1 0; padding-inline: 6px; }
+  .work-tools:not(.work-all-tools) .work-tools-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  .work-tools:not(.work-all-tools) .work-search {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  .work-tools:not(.work-all-tools) .work-filter-select {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .work-tools:not(.work-all-tools) .work-filter-select:last-of-type:nth-of-type(odd) {
+    grid-column: 1 / -1;
+  }
+  .work-tools:not(.work-all-tools) .work-archive {
+    grid-column: 1 / -1;
+  }
   .work-all-tools .work-tools-filters { display: contents; }
   .work-all-tools {
     display: grid;
