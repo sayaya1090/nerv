@@ -1463,7 +1463,7 @@
     const avail = new Set(menus.map(m => m.id));
     const tabs = [
       {id: "seats", path: "/companions", label: t("shell.companionTabs.seats", "컴패니언")},
-      {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임 · 스케줄러")},
+      {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임")},
       {id: "cost", path: "/cost", label: t("shell.companionTabs.cost", "비용 · 품질")}
     ].filter(tab => tab.id === "seats" || avail.has(tab.id) || tab.id === currentId);
     bar.hidden = tabs.length <= 1;
@@ -7066,9 +7066,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     orderToolbar.className = "workload-order-toolbar";
     headControls.append(orderToolbar);
 
-    const editOrderBtn = document.createElement("button");
+    const editOrderBtn = document.createElement("md-outlined-button");
     editOrderBtn.id = "workload-order-edit-btn";
-    editOrderBtn.type = "button";
     editOrderBtn.className = "workload-order-edit-btn";
     editOrderBtn.setAttribute("aria-pressed", dashWorkloadState.orderEditMode ? "true" : "false");
     editOrderBtn.textContent = t("agents.workloadOrderEdit", "순서 편집");
@@ -7079,9 +7078,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
     orderToolbar.append(editOrderBtn);
 
-    const resetOrderBtn = document.createElement("button");
+    const resetOrderBtn = document.createElement("md-text-button");
     resetOrderBtn.id = "workload-order-reset-btn";
-    resetOrderBtn.type = "button";
     resetOrderBtn.className = "workload-order-reset-btn";
     resetOrderBtn.textContent = t("agents.workloadOrderReset", "기본 순서");
     resetOrderBtn.setAttribute("hidden", "");
@@ -7535,6 +7533,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const upLbl = t("agents.workloadOrderMoveUp", "{0} 위로 이동", {0: displayName});
       upBtn.setAttribute("aria-label", upLbl);
       upBtn.setAttribute("title", upLbl);
+      upBtn.disabled = !canMoveUp;
       if (canMoveUp) upBtn.removeAttribute("disabled");
       else upBtn.setAttribute("disabled", "");
     }
@@ -7543,6 +7542,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const downLbl = t("agents.workloadOrderMoveDown", "{0} 아래로 이동", {0: displayName});
       downBtn.setAttribute("aria-label", downLbl);
       downBtn.setAttribute("title", downLbl);
+      downBtn.disabled = !canMoveDown;
       if (canMoveDown) downBtn.removeAttribute("disabled");
       else downBtn.setAttribute("disabled", "");
     }
@@ -7652,8 +7652,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const orderBtns = document.createElement("span");
     orderBtns.className = "workload-order-controls";
-    const upBtn = document.createElement("button");
-    upBtn.type = "button";
+    const upBtn = document.createElement("md-icon-button");
     upBtn.className = "workload-order-btn";
     upBtn.setAttribute("data-order-action", "up");
     upBtn.setAttribute("data-seat-id", seatId);
@@ -7662,8 +7661,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       evt.stopPropagation();
       moveDashCompanionOrder(seatId, -1);
     });
-    const downBtn = document.createElement("button");
-    downBtn.type = "button";
+    const downBtn = document.createElement("md-icon-button");
     downBtn.className = "workload-order-btn";
     downBtn.setAttribute("data-order-action", "down");
     downBtn.setAttribute("data-seat-id", seatId);
@@ -8819,6 +8817,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     // 2. Reconcile body sections after .work-header-shell
     const sectionKey = el => {
       if (el.classList?.contains("work-header-shell")) return "header";
+      if (el.classList?.contains("work-routine-editor-host")) return "routine-editor";
       if (el.classList?.contains("work-list")) return "list";
       if (el.classList?.contains("work-detail-bar")) return "detail-bar";
       if (el.classList?.contains("work-viz-band")) return "viz-band";
@@ -8844,7 +8843,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         continue;
       }
       const existing = curSections.get(k);
-      if (k === "list" && existing) {
+      if (k === "routine-editor" && existing && existing.dataset?.editorKey === nch.dataset?.editorKey) {
+        keepSections.add(existing);
+        desiredSections.push(existing);
+      } else if (k === "list" && existing) {
         reconcileWorkChildList(existing, nch);
         keepSections.add(existing);
         desiredSections.push(existing);
@@ -8934,7 +8936,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]);
       if (host && host.__workVisualSig !== visualSig) {
         const staging = document.createElement("div");
-        renderWork(staging, {...route, seatName}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+        renderWork(staging, {...route, seatName, seatNames: names, workspaceId: body.workspace_id || workspaceID || ""}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
         reconcileWorkDom(host, staging.firstElementChild);
         host.__workVisualSig = visualSig;
       }
@@ -8980,7 +8982,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return curPath + (qs ? "?" + qs : "");
   }
 
-  function renderWork(root, {owner, tab, id, seatName = sid => sid}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
+  function renderWork(root, {owner, tab, id, seatName = sid => sid, seatNames = new Map(), workspaceId = ""}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
     const text = key => t("work." + key, key);
     const enc = encodeURIComponent;
     function add(parent, tag, label, cls) {
@@ -9181,7 +9183,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const trigger = add(createMenu, "summary", text("createMenu"));
         const choices = add(createMenu, "div", "", "work-create-choices");
         if (canCreateCase) link(choices, text("newCase"), "/work/cases?create=1", "work-create-link");
-        if (canCreateRoutine) link(choices, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1", "work-create-link");
+        if (canCreateRoutine) link(choices, text("newRoutine"), "/work/routines?new_routine=1" + (owner ? "&seat=" + enc(owner) : ""), "work-create-link");
         createMenu.onkeydown = event => {
           if (event.key !== "Escape" || !createMenu.open) return;
           event.stopPropagation();
@@ -9193,6 +9195,134 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         };
       }
       if (tab === "cases" && !owner) return;
+      if (tab === "routines" && manage) {
+        const editRoutineId = (params.get("edit_routine") || "").trim();
+        const isNewRoutine = params.get("new_routine") === "1" || params.get("new_routine") === "true";
+        if (isNewRoutine || editRoutineId) {
+          const existingRoutine = editRoutineId
+            ? (scoped.find(row => row.type === "routine" && row.id === editRoutineId)?.data || null)
+            : null;
+          const isUpdate = Boolean(existingRoutine);
+          const editorHost = add(wrap, "div", "", "work-routine-editor-host");
+          editorHost.dataset.editorKey = (isUpdate ? "edit:" + editRoutineId : "new") + ":" + (params.get("seat") || owner || "");
+          const form = add(editorHost, "div", "", "routine-editor-form");
+          form.id = "routine-editor-form";
+          add(form, "h5", isUpdate
+            ? t("agents.routineEditHeading", "자율 루틴 편집")
+            : t("agents.routineNewHeading", "새 컴패니언 자율 루틴 등록"));
+
+          const row1 = add(form, "div", "", "routine-form-grid");
+          const seatSelect = add(row1, "md-outlined-select", "");
+          seatSelect.id = "routine-seat";
+          seatSelect.setAttribute("label", t("agents.routineSeat", "대상 컴패니언"));
+          const seatIds = new Set();
+          for (const [sid] of seatNames) if (sid) seatIds.add(sid);
+          for (const r of scoped) if (r.seat) seatIds.add(r.seat);
+          const prefillSeat = (isUpdate ? existingRoutine.seat_id : (params.get("seat") || owner || "")).trim();
+          if (prefillSeat) seatIds.add(prefillSeat);
+          let selectedSeat = prefillSeat;
+          for (const sid of seatIds) {
+            if (!selectedSeat) selectedSeat = sid;
+            const opt = add(seatSelect, "md-select-option", "");
+            opt.setAttribute("value", sid);
+            if (sid === selectedSeat) opt.setAttribute("selected", "");
+            const lbl = add(opt, "div", seatName(sid));
+            lbl.setAttribute("slot", "headline");
+          }
+          if (selectedSeat) seatSelect.value = selectedSeat;
+
+          const titleField = add(row1, "md-outlined-text-field", "");
+          titleField.id = "routine-title";
+          titleField.setAttribute("label", t("agents.routineTitleField", "루틴 이름"));
+          titleField.setAttribute("placeholder", "Weekly AI Agent Digest");
+          if (isUpdate && existingRoutine.title) titleField.value = existingRoutine.title;
+
+          const schedField = add(row1, "md-outlined-text-field", "");
+          schedField.id = "routine-schedule";
+          schedField.setAttribute("label", t("agents.routineScheduleField", "실행 주기 (Cron 또는 24h / 7d)"));
+          schedField.setAttribute("placeholder", t("agents.routineSchedulePlaceholder", "0 9 * * 1,4 또는 24h"));
+          schedField.value = isUpdate && existingRoutine.schedule ? existingRoutine.schedule : "24h";
+
+          const uriField = add(row1, "md-outlined-text-field", "");
+          uriField.id = "routine-artifact-uri";
+          uriField.setAttribute("label", t("agents.routineArtifactField", "/hub 산출물 URI"));
+          uriField.setAttribute("placeholder", "research/weekly-ai-digest");
+          if (isUpdate && existingRoutine.artifact_uri) uriField.value = existingRoutine.artifact_uri;
+
+          const costField = add(row1, "md-outlined-text-field", "");
+          costField.id = "routine-max-cost";
+          costField.setAttribute("type", "number");
+          costField.setAttribute("label", t("agents.routineMaxCost", "1회 최대 비용 (USD)"));
+          costField.value = isUpdate && existingRoutine.max_cost_usd ? String(existingRoutine.max_cost_usd) : "2";
+
+          const turnsField = add(row1, "md-outlined-text-field", "");
+          turnsField.id = "routine-max-turns";
+          turnsField.setAttribute("type", "number");
+          turnsField.setAttribute("label", t("agents.routineMaxTurns", "1회 최대 턴 수"));
+          turnsField.value = isUpdate && existingRoutine.max_turns ? String(existingRoutine.max_turns) : "12";
+
+          const promptField = add(form, "md-outlined-text-field", "", "routine-prompt-field");
+          promptField.id = "routine-prompt";
+          promptField.setAttribute("type", "textarea");
+          promptField.setAttribute("rows", "3");
+          promptField.setAttribute("label", t("agents.routinePromptField", "자율 탐색 지침"));
+          promptField.setAttribute("placeholder", t("agents.routinePromptPlaceholder", "최신 외부 자료를 탐색하고 직전 버전 대비 변화점만 요약해 /hub 산출물로 발행하세요."));
+          if (isUpdate && existingRoutine.prompt) promptField.value = existingRoutine.prompt;
+
+          const footer = add(form, "div", "", "routine-form-footer");
+          const checks = add(footer, "div", "", "routine-form-checks");
+          const makeCheck = (cid, labelText, initial) => {
+            const lbl = add(checks, "label", "");
+            const cb = add(lbl, "md-checkbox", "");
+            cb.id = cid;
+            cb.checked = Boolean(initial);
+            if (initial) cb.setAttribute("checked", "");
+            add(lbl, "span", labelText);
+            return cb;
+          };
+          const enabledCb = makeCheck("routine-enabled", t("agents.routineEnabledLabel", "주기 실행 활성"), !isUpdate || Boolean(existingRoutine.enabled));
+          const notifyCb = makeCheck("routine-notify", t("agents.routineNotifyLabel", "새 산출물 발행 시 알림"), isUpdate && Boolean(existingRoutine.notify_on_change));
+          const proposeCb = makeCheck("routine-propose-on-error", t("agents.routineProposeOnErrorLabel", "오류 시 수신함에 케이스 제안 자동 생성"), !isUpdate || existingRoutine.propose_case_on_error !== false);
+
+          const actions = add(footer, "div", "", "routine-form-actions");
+          const closeEditor = () => {
+            const next = new URLSearchParams(params);
+            next.delete("new_routine");
+            next.delete("edit_routine");
+            next.delete("seat");
+            const qs = next.toString();
+            go(appPath() + (qs ? "?" + qs : ""));
+          };
+          const cancelBtn = add(actions, "md-outlined-button", t("agents.routineCancel", "취소"));
+          cancelBtn.id = "routine-cancel-btn";
+          cancelBtn.onclick = closeEditor;
+          const saveBtn = add(actions, "md-filled-button", t("agents.routineSave", "루틴 저장"));
+          saveBtn.id = "routine-save-btn";
+          saveBtn.onclick = () => {
+            const payload = {
+              seat_id: String(seatSelect.value || selectedSeat || "").trim(),
+              title: String(titleField.value || "").trim(),
+              schedule: String(schedField.value || "").trim(),
+              artifact_uri: String(uriField.value || "").trim(),
+              prompt: String(promptField.value || "").trim(),
+              enabled: Boolean(enabledCb.checked),
+              notify_on_change: Boolean(notifyCb.checked),
+              propose_case_on_error: Boolean(proposeCb.checked)
+            };
+            if (isUpdate) payload.id = existingRoutine.id;
+            if (workspaceId) payload.workspace_id = workspaceId;
+            const mc = parseFloat(String(costField.value || "").trim());
+            if (Number.isFinite(mc) && mc > 0) payload.max_cost_usd = mc;
+            const mt = parseInt(String(turnsField.value || "").trim(), 10);
+            if (Number.isFinite(mt) && mt > 0) payload.max_turns = mt;
+            saveSchedulerRoutine(JSON.stringify(payload), isUpdate, isUpdate ? existingRoutine.id : "", resJson => {
+              let res = {};
+              try { res = JSON.parse(resJson || "{}"); } catch {}
+              if (!res.error) closeEditor();
+            });
+          };
+        }
+      }
       if (activeFilters.length) {
         const filterBar = add(wrap, "div", "", "work-active-filters");
         filterBar.setAttribute("role", "region");
@@ -9386,7 +9516,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           link(actions, text("newCase"), "/work/cases?create=1", "work-empty-cta");
         }
         if ((!tab || tab === "routines") && manage) {
-          link(actions, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1", "work-empty-cta");
+          link(actions, text("newRoutine"), "/work/routines?new_routine=1" + (owner ? "&seat=" + enc(owner) : ""), "work-empty-cta");
         }
       }
     }
@@ -9580,17 +9710,28 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           doc.target = "_blank";
         }
       }
+      if (type === "routine" && !id && manage) {
+        link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : ""));
+        if (manager) {
+          const runBtn = add(links, "md-outlined-button", text("run"));
+          runBtn.onclick = () => runSchedulerRoutine(key);
+          const toggleBtn = add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume"));
+          toggleBtn.onclick = () => toggleSchedulerRoutine(key, !r.enabled);
+          const delBtn = add(links, "md-outlined-button", t("agents.routineDelete", "삭제"));
+          delBtn.onclick = () => deleteSchedulerRoutine(key);
+        }
+      }
       if (type === "routine" && id) {
         for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
         link(links, text("routineRuns"), "/work/runs?routine_id=" + enc(key));
         if (r.last_run_id) link(links, r.last_run_id, "/work/runs/" + enc(r.last_run_id));
         const uri = r.last_artifact_uri || r.artifact_uri;
         if (uri) link(links, uri, buildRoutineHubLink({uri, version: r.last_artifact_version}));
-        if (manage) link(links, text("edit"), "/agents?seat=" + enc(seat) + "&edit_routine=" + enc(key));
+        if (manage) link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : ""));
         if (manage && manager) {
-          // Use the existing secure manager actions. Deletion stays in the scheduler with confirmation.
           add(links, "md-outlined-button", text("run")).onclick = () => runSchedulerRoutine(key);
           add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")).onclick = () => toggleSchedulerRoutine(key, !r.enabled);
+          add(links, "md-outlined-button", t("agents.routineDelete", "삭제")).onclick = () => deleteSchedulerRoutine(key, () => go("/work/routines"));
         }
       }
     }
@@ -17864,7 +18005,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       ["/releases", t("menu.releases", "릴리즈 및 배포"), formatShortcut("alt+3") + " alt+3 G R releases"],
       ["/companions", t("menu.seats", "컴패니언"), formatShortcut("alt+4") + " alt+4 G A companions seats"],
       ["/hub", t("menu.hub", "산출물"), formatShortcut("alt+5") + " alt+5 G H hub docs"],
-      ["/agents", t("menu.agents", "런타임 · 스케줄러"), "agents runtime scheduler"],
+      ["/agents", t("menu.agents", "런타임"), "agents runtime activity"],
       ["/routines", t("menu.routines", "루틴 실행 이력"), "routines rrun history schedule"],
       ["/cost", t("menu.cost", "비용 · 품질"), "cost tokens"],
       ["/settings", t("menu.settings", "설정"), formatShortcut("alt+6") + " alt+6 G S settings"]

@@ -157,11 +157,13 @@ type CaseProposalSpec struct {
 }
 
 type NativeQuestionRef struct {
-	NextTurn  bool   `json:"next_turn,omitempty"`
-	RunID     string `json:"run_id"`
-	StepID    string `json:"step_id"`
-	SessionID string `json:"session_id"`
-	CallID    string `json:"call_id"`
+	// Incomplete marks completion feedback in the decision evidence, never an operator directive.
+	Incomplete bool   `json:"incomplete,omitempty"`
+	NextTurn   bool   `json:"next_turn,omitempty"`
+	RunID      string `json:"run_id"`
+	StepID     string `json:"step_id"`
+	SessionID  string `json:"session_id"`
+	CallID     string `json:"call_id"`
 }
 
 type ApprovalCandidate struct {

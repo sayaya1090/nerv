@@ -98,6 +98,9 @@ func (s *Service) deliverCasePR(
 		if baseBranch, err = s.caseBranch(ctx, current, seat.RepoID, baseBranch); err != nil {
 			return port.CreatedPR{}, err
 		}
+		if err = s.recheckPeerRelease(ctx, current, seat.RepoID, baseBranch, committedCell); err != nil {
+			return port.CreatedPR{}, err
+		}
 	} else if c.TargetReleaseID != "" {
 		return port.CreatedPR{}, fmt.Errorf("release ledger unavailable")
 	}

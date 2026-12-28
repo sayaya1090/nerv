@@ -450,7 +450,9 @@ async function run() {
     assert.equal(await manager.locator('.squad-matrix:not(#companion-workloads-panel)').count(), 0,
       '/agents must not render duplicate SquadMatrix alongside #companion-workloads-panel');
     await manager.locator('#scheduler-routines-section').waitFor();
-    await manager.locator('#scheduler-routines-grid').getByText('일일 주문 조회 p99 지연 회귀 점검', {exact: false}).first().waitFor();
+    await manager.locator('#scheduler-manage-routines-btn').waitFor();
+    assert.equal(await manager.locator('#scheduler-routines-grid').count(), 0,
+      '/agents must not render duplicate #scheduler-routines-grid after #1074');
     await manager.locator('[data-agent-delegate="codex"] .agent-recent-output').waitFor();
     await manager.locator('[data-agent-delegate="opencode"] .agent-recent-output .agent-request-block').getByText('최소 재현 테스트 확보', {exact: false}).first().waitFor();
     await manager.locator('[data-agent-delegate="opencode"] .agent-recent-output').getByText('GOGC=50', {exact: false}).first().waitFor();
@@ -459,18 +461,13 @@ async function run() {
     await codexHaltBtn.waitFor();
     await codexHaltBtn.click();
     await codexHaltBtn.waitFor({state: 'detached'});
-    await manager.locator('#scheduler-add-routine-btn').click();
-    await manager.locator('#routine-editor-form').waitFor();
-    await manager.locator('#routine-title input').fill('주간 보안 의존성 점검');
-    await manager.locator('#routine-schedule input').fill('7d');
-    await manager.locator('#routine-prompt textarea').fill('주요 의존성 CVE 여부를 점검하고 요약을 발행합니다.');
-    await manager.locator('#routine-save-btn').click();
-    await manager.locator('#scheduler-routines-grid').getByText('주간 보안 의존성 점검', {exact: false}).first().waitFor();
-    await manager.locator('#scheduler-routines-grid').getByText('즉시 실행', {exact: true}).first().click();
-    await manager.locator('#scheduler-routines-grid').getByText('즉시 실행 완료 (데모)', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.agent-board .lane').count(), 4);
+    await manager.locator('#scheduler-manage-routines-btn').click();
+    await manager.waitForURL(/\/work\/routines/);
+    await manager.locator('.work-list').getByText('일일 주문 조회 p99 지연 회귀 점검', {exact: false}).first().waitFor();
 
     // Cost & Approval Quality screen (accessed via Companion sub-tabs):
+    await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
     await manager.locator('#companion-subtabs [data-companion-tab="cost"]').click();
     await manager.locator('.cost-kpi-panel').waitFor();
     await manager.getByText('심사 품질 양호', {exact: true}).first().waitFor();

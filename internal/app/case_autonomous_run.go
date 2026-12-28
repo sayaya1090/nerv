@@ -243,18 +243,22 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		}
 	}
 
-	if req.Prompt == "" && !resetFresh {
+	var reply turnReply
+	if !resetFresh {
 		step := "case_solve"
 		if c.VerificationTarget != nil || c.RemoteHandoff != nil || !s.CanSeatExecuteCaseAutonomously(seat) {
 			step = "uphill_consult"
 		}
-		req.Prompt, err = s.pendingTurnAnswer(ctx, c, seat.SeatID, sessID, step)
+		reply, err = s.pendingTurnAnswer(ctx, c, seat.SeatID, sessID, step)
 		if err != nil {
 			return AutonomousSolveResult{}, err
 		}
 	}
 	// Build un-doctored direct prompt from the Case goal itself (plus explicit operator prompt/steering if given).
-	coreGoal := strings.TrimSpace(req.Prompt)
+	var coreGoal string
+	if reply.feedback == "" {
+		coreGoal = strings.TrimSpace(reply.prompt(req.Prompt))
+	}
 	if coreGoal == "" {
 		coreGoal = strings.TrimSpace(c.Goal)
 		if ext := strings.TrimSpace(c.ExternalRef); ext != "" && !strings.Contains(coreGoal, ext) {
@@ -262,6 +266,11 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		}
 	}
 	directPrompt, markOnboardingDelivered, markInstDelivered := s.buildAutonomousSolvePrompt(ctx, c, seat, sessID, req.ResetFresh, coreGoal)
+	// RequestSummary is reused by BuildSeatSessionContext across cases.
+	// Attach one-turn assessment data only to the execution prompt.
+	if reply.feedback != "" {
+		directPrompt += "\n\n" + reply.prompt(req.Prompt)
+	}
 
 	// Hard Constraint 3: Release verification cases MUST run strictly read-only (Consult mode)
 	// with zero write worktrees, zero git commits, and zero auto-PR creation.
@@ -354,7 +363,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	}
 
 	// Move Case into CellRunning with sticky seat + session assignment.
-	_ = s.appendCaseHillMove(ctx, c, c.State, caseflow.CellRunning, 0, seat.SeatID, sessID, "autonomous seat execution started")
+	if err := s.appendCaseHillMove(ctx, c, c.State, caseflow.CellRunning, 0, seat.SeatID, sessID, "autonomous seat execution started"); err != nil {
+		return AutonomousSolveResult{}, err
+	}
 
 	prConn, prCreator, usePR := s.findPRConnectorForRepo(ctx, c.WorkspaceID, seat.RepoID)
 	if c.BackMerge != nil {
@@ -733,13 +744,13 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	}
 
 	if incompleteReason != "" {
-		return s.incompleteCaseTurn(ctx, c, seat.SeatID, sessID, minutesElapsed, incompleteReason, excerptText)
+		return s.incompleteCaseTurn(ctx, c, seat.SeatID, sessID, "case_solve", minutesElapsed, incompleteReason, excerptText)
 	}
 	if waiting {
 		return s.escalateAutonomousClarify(ctx, c, seat.SeatID, sessID, runID, "case_solve", minutesElapsed, out, excerptText, mergeSHA)
 	}
 	if mergeSHA == "" && strings.TrimSpace(excerptText) == "" {
-		return s.incompleteCaseTurn(ctx, c, seat.SeatID, sessID, minutesElapsed, "최종 답변 또는 브랜치 변경이 필요합니다", out.Text)
+		return s.incompleteCaseTurn(ctx, c, seat.SeatID, sessID, "case_solve", minutesElapsed, "최종 답변 또는 브랜치 변경이 필요합니다", out.Text)
 	}
 	return s.completeAutonomousVerified(ctx, c, seat.SeatID, sessID, minutesElapsed, out.Text, mergeSHA, prURL, "autonomous seat execution completed")
 }

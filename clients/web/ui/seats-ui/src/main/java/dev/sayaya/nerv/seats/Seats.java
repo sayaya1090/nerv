@@ -712,10 +712,11 @@ public class Seats implements EntryPoint {
             HTMLElement foot = add(c, "footer", "");
             foot.className = "seat-card-footer";
             if (canManage && !inDetail) {
-                HTMLElement editSeatBtn = actionWithIcon(foot, Labels.t("seats.edit", "에이전트 편집"), () -> {
-                    Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "/edit");
-                }, false, Icons.GEARS, false);
-                editSeatBtn.classList.add("edit-seat-btn");
+                HTMLElement editSeatBtn = add(foot, "md-filled-tonal-button", Labels.t("seats.edit", "컴패니언 편집"));
+                editSeatBtn.className = "edit-seat-btn";
+                Icons.slot(editSeatBtn, "icon", Icons.GEARS);
+                editSeatBtn.addEventListener("click", evt ->
+                        Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "/edit"));
             }
             if (canOperate) {
                 HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "업무 기록 정리"),
@@ -724,7 +725,9 @@ public class Seats implements EntryPoint {
                 String rtState = resolveSeatRuntimeState(payload, seatId, "");
                 boolean seatBusy = "busy".equals(rtState) || "running".equals(rtState) || "working".equals(rtState) || "booting".equals(rtState);
                 final HTMLElement[] restartBtnRef = new HTMLElement[1];
-                HTMLElement restartBtn = actionWithIcon(foot, Labels.t("seats.restart", "재부팅"), () -> {
+                HTMLElement restartBtn = add(foot, "md-text-button", Labels.t("seats.restart", "재부팅"));
+                Icons.slot(restartBtn, "icon", Icons.ARROWS_ROTATE);
+                restartBtn.addEventListener("click", evt -> {
                     if (restartBtnRef[0] != null && restartBtnRef[0].hasAttribute("disabled")) return;
                     if (!seatBusy && restartBtnRef[0] != null) {
                         restartBtnRef[0].setAttribute("disabled", "");
@@ -733,7 +736,7 @@ public class Seats implements EntryPoint {
                         }, 2000);
                     }
                     Host.restartSeat(seatId, seatZone, seatBusy);
-                }, false, Icons.ARROWS_ROTATE, false);
+                });
                 restartBtnRef[0] = restartBtn;
                 restartBtn.classList.add("restart-seat-btn");
                 restartBtn.setAttribute("data-seat-restart", seatId);

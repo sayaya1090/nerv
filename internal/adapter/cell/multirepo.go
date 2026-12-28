@@ -209,6 +209,14 @@ func (m *MultiRepoProvider) CreateIntegrationCell(ctx context.Context, caseID, t
 	return m.CreateIntegrationCellForRepo(ctx, m.defaultRepo, caseID, targetBranch)
 }
 
+func (m *MultiRepoProvider) PreparePeerIntegration(ctx context.Context, repoID, branch, tip string) error {
+	p, _, err := m.ForRepo(repoID)
+	if err != nil {
+		return err
+	}
+	return p.PreparePeerIntegration(ctx, repoID, branch, tip)
+}
+
 func (m *MultiRepoProvider) CreateIntegrationCellForRepo(ctx context.Context, repoID, caseID, targetBranch string) (port.Cell, error) {
 	p, resolvedID, err := m.ForRepo(repoID)
 	if err != nil {

@@ -94,8 +94,8 @@
     "path": "/agents",
     "selector": "#companion-subtabs [data-companion-tab=\"agents\"]",
     "key": "shell.companionTabs.agents",
-    "ko": "런타임 · 스케줄러",
-    "en": "Runtime & scheduler"
+    "ko": "런타임",
+    "en": "Runtimes"
   },
   "companions.cost": {
     "path": "/cost",
