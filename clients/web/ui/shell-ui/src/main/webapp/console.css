@@ -9661,7 +9661,7 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   .dash > .dash-slot:not([data-dash-slot="workloads"]) a { min-height:32px; }
   .dash-actions-list,
   .dash-releases-body {
-    max-height: 280px;
+    max-height: 308px;
     overflow-y: auto;
     padding-inline-end: 2px;
   }

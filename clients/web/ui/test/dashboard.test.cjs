@@ -339,7 +339,7 @@ test('CASE-NERV-1095: releases card caps visible blockers to 2 with +N overflow 
 
   // 3. CSS single-line ellipsis on blockers & desktop bounded scroll on actions/releases
   assert.match(dashCss, /\.dash-blocker-item\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/);
-  assert.match(dashCss, /\.dash-actions-list,\s*\.dash-releases-body\s*\{[^}]*max-height:\s*280px;/s);
+  assert.match(dashCss, /\.dash-actions-list,\s*\.dash-releases-body\s*\{[^}]*max-height:\s*308px;/s);
   assert.match(dashCss, /@media\s*\(min-width:\s*1100px\)\s*\{\s*\.dash-details-grid\s*\{[^}]*grid-template-columns:/s);
 
   // 4. Symmetric KO/EN i18n keys
