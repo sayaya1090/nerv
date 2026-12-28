@@ -715,7 +715,19 @@
       if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.rolled_back === false ? t("releases.rollingBack","롤백 반영 확인 중") : t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
     },
     async decision(action, current) {
-      const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action.body)});
+      const waiver = action.body.option === "approve_waive";
+      const result = await request("/api/decisions/resolve", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify(action.body),
+        ...(waiver ? {signal: AbortSignal.timeout(30000)} : {})
+      });
+      if (waiver && current === epoch) {
+        if (!result?.resolved || result.decision_id !== action.body.decision_id) throw new Error(waiverNotice("decisionUnknown"));
+        showNotice(waiverNotice("approved"), false, true, "success");
+        await refresh();
+        return;
+      }
       if (current===epoch) {
         await refresh();
         if (current===epoch) {
@@ -766,6 +778,10 @@
       await handler(action, current);
     } catch(err) {
       bgOpFailed = true;
+      if (action.kind === "decision" && action.body.option === "approve_waive") {
+        const key = err.status === 403 ? "forbidden" : err.name === "TimeoutError" ? "decisionTimeout" : "decisionUnknown";
+        err = Object.assign(new Error(waiverNotice(key)), {status: err.status});
+      }
       bgOpErrMsg = String(err?.message || err || "");
       if (current===epoch && err.status===409 && action.kind==="decision") {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
       else if (current===epoch && err.status===400 && action.kind==="decision") {

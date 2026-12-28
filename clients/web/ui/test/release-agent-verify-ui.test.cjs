@@ -116,6 +116,13 @@ test('waiver tracks non-submission and only confirms matching ledger state after
   assert.equal(opts.queueable,false);
   assert.equal(opts.nonBlockingRefresh,false);
   assert.equal(opts.doneNotice,'');
+  ctx.refresh = () => {};
+  opts.onResult();
+  assert.equal(notices.pop(),'shell.waiver.delayed');
+  for (const [error, key] of [[{name:'TimeoutError'}, 'timeout'], [{status:403}, 'rejected'], [{message:'forbidden'}, 'forbidden']]) {
+    assert.equal(opts.onError(error), true);
+    assert.equal(notices.pop(), 'shell.waiver.' + key);
+  }
   for (const [decision, savedReason] of [['other','reviewed'], ['dec','wrong'], ['dec','reviewed']]) {
     Object.assign(gate,{status:'waived',waive_decision_id:decision,completion_reason:savedReason});
     opts.afterRefresh();
