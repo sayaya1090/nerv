@@ -54,6 +54,21 @@ test('CASE-NERV-651 / CASE-NERV-1073: SeatHubTabs provides unified 5-tab compani
   assert.match(seatsJava, /judgeBtn\.id = "seats-judge-cta-btn"/);
 });
 
+test('CASE-NERV-1094: #seats-filter-bar uses flexible compact search field, left-aligned filters, right-aligned actions, and full-width mobile search', () => {
+  const seatsJava = read('seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java');
+  const css = read('shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css');
+  const bundleCss = read('shell-ui/src/main/webapp/console.css');
+
+  assert.match(seatsJava, /searchField\.className\s*=\s*"agents-filter-search seats-search-field"/);
+  assert.match(seatsJava, /chips\.className\s*=\s*"agents-filter-chips agents-status-chips seats-filter-chips"/);
+  for (const sheet of [css, bundleCss]) {
+    assert.match(sheet, /\.seats-filter-bar\s*\{[^}]*justify-content:\s*flex-start;/s);
+    assert.match(sheet, /\.seats-filter-bar\s+\.seats-search-field\s*\{[^}]*flex:\s*1 1 240px;[^}]*--md-outlined-text-field-top-space:\s*8px;/s);
+    assert.match(sheet, /\.seats-filter-actions\s*\{[^}]*margin-left:\s*auto;/s);
+    assert.match(sheet, /@media\s*\(max-width:\s*720px\)\s*\{[\s\S]*?\.seats-filter-bar\s+\.seats-search-field\s*\{[^}]*width:\s*100%;/s);
+  }
+});
+
 test('CASE-NERV-966: companion and settings tabs expose concise labels, full accessible names, and directional scroll cues', () => {
   const uiRoot = path.resolve(__dirname, '..');
   const read = rel => fs.readFileSync(path.join(uiRoot, rel), 'utf8');
