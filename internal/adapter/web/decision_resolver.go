@@ -71,13 +71,22 @@ func executeFailureTriage(s *Server, ctx context.Context, card *caseflow.Decisio
 			resp["auto_investigating"] = started
 		}
 	}
+	if triageRes.VerificationCaseID != "" {
+		resp["verification_case_id"] = triageRes.VerificationCaseID
+	}
+	if triageRes.Deduplicated && option == "rerun_milestone" {
+		resp["action_error"] = "이미 처리한 재실행 요청입니다. 현재 검증 기록을 확인하세요."
+	}
 	if triageRes.RerunDispatched {
 		resp["rerun_dispatched"] = true
-		if triageRes.ReleaseID != "" {
+		if triageRes.VerificationCaseID == "" && triageRes.ReleaseID != "" {
 			s.watchReleaseTests(triageRes.ReleaseID)
 		}
 	}
 	if triageErr != nil {
 		resp["action_error"] = triageErr.Error()
+		if option == "rerun_milestone" {
+			resp["action_error"] = triageErr.Error() + " · 릴리즈에서 현재 후보와 보류 사유를 확인하고 원인을 해소한 뒤 해당 검증을 다시 실행하세요."
+		}
 	}
 }

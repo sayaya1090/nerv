@@ -32,6 +32,7 @@ const (
 	IssueHandlingSet        Type = "issue.handling_set"
 	IssueUpdated            Type = "issue.updated"
 	ReleasePlanned          Type = "release.planned"
+	ReleaseRerunClaimed     Type = "release.rerun_claimed"
 	ReleaseTestUpdated      Type = "release.test_updated"
 	ReleaseDeployed         Type = "release.deployed"
 	ReleaseRolledBack       Type = "release.rolled_back"
@@ -43,6 +44,7 @@ const (
 	OrgProposalApproved     Type = "org.proposal.approved"
 	OrgProposalDeferred     Type = "org.proposal.deferred"
 	OrgProposalRejected     Type = "org.proposal.rejected"
+
 	OrgProvisionStarted       Type = "org.provision.started"
 	OrgProvisionStepStarted   Type = "org.provision.step_started"
 	OrgProvisionStepCompleted Type = "org.provision.step_completed"
@@ -85,7 +87,7 @@ func GlobalFactTypes() []Type {
 		ArtifactPublished, ArtifactDeclassified, ArtifactDeclassRejected,
 		ArtifactRead, ArtifactStaleMarked,
 		FeedbackRecorded, IssueOpened, IssueUpdated, IssueHandlingSet,
-		ReleasePlanned, ReleaseTestUpdated, ReleaseDeployed, ReleaseRolledBack, ReleaseDocPublished, ReleasePRMerged,
+		ReleasePlanned, ReleaseRerunClaimed, ReleaseTestUpdated, ReleaseDeployed, ReleaseRolledBack, ReleaseDocPublished, ReleasePRMerged,
 		RuntimeConfigured,
 		OrgProposalCreated, OrgProposalRevised, OrgProposalApproved, OrgProposalDeferred, OrgProposalRejected,
 		OrgProvisionStarted, OrgProvisionStepStarted, OrgProvisionStepCompleted, OrgProvisionFailed, OrgProvisionCompleted,

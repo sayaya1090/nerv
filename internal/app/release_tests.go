@@ -18,12 +18,14 @@ import (
 
 // ReleaseTestStartOptions controls targeted or forced release verification.
 type ReleaseTestStartOptions struct {
-	StageID     string
-	Workflow    string
-	MilestoneID string
-	Retry       bool
-	Force       bool
-	Confirm     []string
+	rerunScope         string
+	verificationCaseID *string
+	StageID            string
+	Workflow           string
+	MilestoneID        string
+	Retry              bool
+	Force              bool
+	Confirm            []string
 }
 
 // StartReleaseTests dispatches only operator-configured workflows. Environment
@@ -129,6 +131,11 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 	if !r.State.CanDeploy() {
 		return ErrReleaseFinalized
 	}
+	if opts.rerunScope != "" && !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
+		return opts.matches(&r, &m) && verificationScope(r, m) == opts.rerunScope && m.Trigger == delivery.TriggerDispatch
+	}) {
+		return ErrInvalidReleaseState
+	}
 	p, hasProj := s.GetProject(r.ProjectID, r.Zone)
 	projValid := hasProj && p.Zone == r.Zone && p.WorkspaceID == r.WorkspaceID && p.RepoID == r.TargetRepoID
 	// Build the phase queues from the initial snapshot. Manual activation
@@ -188,7 +195,10 @@ func (agentAutoRunner) Run(ctx context.Context, s *Service, r *delivery.Release,
 		}
 		return nextMilestone, s.recoverVerification(ctx, *r, *m)
 	}
-	_, _, err := s.RunReleaseAgentVerificationMilestone(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry)
+	_, id, err := s.runAgentVerification(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry, "", opts.rerunScope)
+	if opts.verificationCaseID != nil {
+		*opts.verificationCaseID = id
+	}
 	// A batch can continue other stages while the detached script is running.
 	if opts.MilestoneID == "" && errors.Is(err, errSelfDeployPending) {
 		return nextMilestone, nil
