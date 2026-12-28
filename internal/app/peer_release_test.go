@@ -177,6 +177,10 @@ func TestPeerReleaseWorkspace(t *testing.T) {
 }
 
 func TestPeerProtectedInspection(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "removed")
+	if err := peerProtectedReadError(snapshotProtectedCellPaths(missing)); err == nil || !strings.Contains(err.Error(), "작업트리 경로 없음") || strings.Contains(err.Error(), missing) {
+		t.Fatalf("missing root must block without leaking path: %v", err)
+	}
 	dir := t.TempDir()
 	before := snapshotProtectedCellPaths(dir)
 	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("fixture"), 0600); err != nil {

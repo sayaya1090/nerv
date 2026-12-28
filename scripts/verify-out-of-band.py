@@ -153,7 +153,7 @@ def wait_for_pages(directory, sha, port, stopped):
     verify_pages(job, commit, sha, stopped, datetime.now(timezone.utc))
 
 
-def drill(home, sha, version, pages_evidence=None):
+def drill(home, sha, version, pages_evidence=None, offline=None, evidence_dir=None):
     run_id = "drill-" + uuid.uuid4().hex
     record("start", run_id=run_id, sha=sha, version=version, host=platform.platform(),
            scope="isolated-local", github_publish=False)
@@ -218,6 +218,14 @@ def drill(home, sha, version, pages_evidence=None):
             sp.run(["node", "demo/build-demo.mjs", "build/console", "build/demo", "/nerv-demo", version],
                    cwd=ui, env=env, check=True, timeout=100, stdout=log)
             verify_demo(ui / "build/demo", home / "site", version, port)
+            if offline:
+                def down():
+                    require(previous.poll() is not None, "baseline server running")
+                    check_down(port)
+
+                offline.collect(ui / "build/demo", down, run_id, port, stopped.isoformat(), before, binaries)
+                record("offline_transport", run_id=run_id, runner=offline.raw["container"],
+                       events=offline.raw["transport"], samples=offline.raw["samples"])
             with server(web, port, home, env) as current:
                 require(deploy.wait(timeout=15) == 0, "self-deploy failed")
                 result = json.loads(receipt.read_text())
@@ -225,6 +233,7 @@ def drill(home, sha, version, pages_evidence=None):
                 asset = ui / "build/console/console.js"
                 require(get(port, "/console.js") == asset.read_bytes(), "embedded console mismatch")
                 record("healthy", pid=current.pid, console_sha256=digest(asset))
+                healthy = datetime.now(timezone.utc).isoformat()
         finally:
             if deploy.poll() is None:
                 os.killpg(deploy.pid, signal.SIGTERM)
@@ -244,6 +253,9 @@ def drill(home, sha, version, pages_evidence=None):
     with server(web, port, home, env) as restored:
         require(get(port, "/") == marker_content, "restored console mismatch")
         record("backup_restored", pid=restored.pid, hashes=before)
+    if offline:
+        offline.save(evidence_dir, binaries, healthy, result)
+        record("offline_call_verified", run_id=run_id, sha=sha, github_publish=False)
     record("local_drill_passed", run_id=run_id, sha=sha,
            pages_evidence_matched=pages_evidence is not None)
 
@@ -252,13 +264,36 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sha", help="full SHA of a trusted local commit")
     parser.add_argument("version")
-    parser.add_argument("--pages-evidence", type=Path,
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--pages-evidence", type=Path,
                         help="wait up to 30 min while stopped for exported job.json and commit.json")
+    mode.add_argument("--publication-hashes", action="store_true", help="print candidate hashes only")
+    mode.add_argument("--offline-overview", type=Path, help="fresh secure release overview JSON")
+    parser.add_argument("--runner-image", help="preloaded trusted image ID (sha256:...)")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--evidence-dir", type=Path)
+    output.add_argument("--replay", type=Path, help="verify existing drill directory without execution")
     args = parser.parse_args()
     if args.pages_evidence is not None and (not args.pages_evidence.is_dir()
                                             or any(args.pages_evidence.iterdir())):
         parser.error("expected an empty evidence directory")
     if not re.fullmatch("[0-9a-f]{40}", args.sha) or not re.fullmatch("v[0-9]+[.][0-9]+[.][0-9]+", args.version):
         parser.error("expected full SHA and vX.Y.Z")
+    offline = None
+    if args.offline_overview or args.publication_hashes:
+        import offline_publish
+        if args.publication_hashes:
+            print(json.dumps(offline_publish.candidate(args.sha)[0]))
+            sys.exit(0)
+        if not args.runner_image or not (args.replay or args.evidence_dir and args.evidence_dir.is_dir()):
+            parser.error("offline mode requires --runner-image and --evidence-dir or --replay")
+        overview = json.loads(args.offline_overview.read_bytes())
+        require(overview["release"]["version"] == args.version, "release version mismatch")
+        offline = offline_publish.Offline(overview, args.sha, args.runner_image)
+        if args.replay:
+            print(json.dumps({"deployment_proof": offline.replay(args.replay)}))
+            sys.exit(0)
+    elif args.runner_image or args.replay or args.evidence_dir:
+        parser.error("offline arguments require --offline-overview")
     with tempfile.TemporaryDirectory(prefix="oob-") as tmp:
-        drill(Path(tmp).resolve(), args.sha, args.version, args.pages_evidence)
+        drill(Path(tmp).resolve(), args.sha, args.version, args.pages_evidence, offline, args.evidence_dir)

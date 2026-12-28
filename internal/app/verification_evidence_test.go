@@ -353,6 +353,13 @@ func TestOfflineCallApprovalAndReadiness(t *testing.T) {
 	example.Checklist = []delivery.ChecklistItem{{ID: "chk-3", Label: "old Pages instruction"}}
 	view := verificationView(delivery.Release{TestSchedule: []delivery.TestMilestone{example}})
 	label := view.TestSchedule[0].Checklist[0].Label
+	pagesOnly := example
+	pagesOnly.PublicationScope = nil
+	pagesOnly.Checklist = []delivery.ChecklistItem{{ID: "chk-3", Label: "로컬 전송 대역"}}
+	public := verificationView(delivery.Release{TestSchedule: []delivery.TestMilestone{pagesOnly}})
+	if !strings.Contains(public.TestSchedule[0].Checklist[0].Label, "실제 Pages") || pagesOnly.Checklist[0].Label != "로컬 전송 대역" {
+		t.Fatal("unapproved local checklist must not override Pages or mutate the plan")
+	}
 	if label == example.Checklist[0].Label || !strings.Contains(remainingVerificationPrompt(r, example, nil), label) || !strings.Contains(buildReleaseVerificationPrompt(r, example), label) {
 		t.Fatal("inconsistent offline checklist label")
 	}
