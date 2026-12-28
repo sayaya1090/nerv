@@ -17,7 +17,7 @@ func retainPages(m *delivery.TestMilestone) {
 	m.DefectRef = ""
 	old := m.DeploymentProof
 	m.DeploymentProof = nil
-	if m.IndependentDeployment() && old != nil && old.Pages != nil && old.Pages.Valid() && old.Pages.Inputs.Complete() {
+	if m.IndependentDeployment() && !m.OfflinePublication() && old != nil && old.Offline == nil && old.Pages != nil && old.Pages.Valid() && old.Pages.Inputs.Complete() {
 		m.DeploymentProof = &delivery.DeploymentProof{Pages: old.Pages}
 	}
 }
@@ -30,12 +30,28 @@ func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *deliv
 	if !m.IndependentDeployment() || next.CandidateSHA == "" || next.CandidateSHA != r.Deployment.CandidateSHA {
 		return nil, errors.New("deployment proof must match the current independent deployment candidate")
 	}
+	if !m.PublicationScope.Valid(next.CandidateSHA) {
+		return nil, errors.New("invalid publication approval for candidate")
+	}
+	if m.OfflinePublication() {
+		if next.Pages != nil || next.ReuseBasis != "" {
+			return nil, errors.New("offline verification cannot use Pages evidence")
+		}
+		m.DeploymentProof = &next
+		if next.Offline != nil && !m.ValidOfflineCall(next.CandidateSHA) {
+			return nil, errors.New("invalid offline call: verify approved hashes, runner isolation, outage observations, SSH push and restore")
+		}
+		return &next, nil
+	}
+	if next.Offline != nil {
+		return nil, errors.New("offline call is not Pages evidence")
+	}
 	if next.Pages != nil {
 		if next.Pages.DrillRunID != next.DrillRunID || next.Pages.SourceSHA != next.CandidateSHA || !next.Pages.Valid() || next.Pages.Inputs != next.Inputs {
 			return nil, errors.New("invalid Pages job, commit, inputs or outage window; omit pages and report blocked")
 		}
 		next.ReuseBasis = ""
-	} else if old := m.DeploymentProof; old != nil && old.Pages != nil && old.Pages.Valid() {
+	} else if old := m.DeploymentProof; old != nil && old.Offline == nil && old.Pages != nil && old.Pages.Valid() {
 		if old.Pages.SourceSHA == next.CandidateSHA && old.CandidateSHA == next.CandidateSHA && old.Pages.DrillRunID == next.DrillRunID && old.Pages.Inputs == next.Inputs {
 			next.Pages = old.Pages
 		} else if old.Pages.SourceSHA != next.CandidateSHA && old.Pages.DrillRunID != next.DrillRunID && next.Inputs.Complete() && next.Inputs == old.Pages.Inputs && strings.TrimSpace(next.ReuseBasis) != "" {
@@ -62,7 +78,11 @@ func refreshHold(m *delivery.TestMilestone) {
 		if !p.ValidDrill() {
 			hold.Missing = append(hold.Missing, "candidate_drill")
 		}
-		if p == nil || p.Pages == nil || p.CandidateSHA == "" {
+		if m.OfflinePublication() {
+			if !m.ValidOfflineCall(m.PublicationScope.CandidateSHA) {
+				hold.Missing = append(hold.Missing, "offline_call")
+			}
+		} else if p == nil || p.Pages == nil || p.CandidateSHA == "" {
 			hold.Missing = append(hold.Missing, "pages_during_outage")
 		}
 	}
@@ -160,6 +180,9 @@ func classifyVerification(r delivery.Release, m *delivery.TestMilestone, status 
 			next.Checklist = *patch.Checklist
 		}
 		if !next.ValidDeploymentProof(r) {
+			if next.OfflinePublication() {
+				return status, errors.New("independent deployment requires current drill, complete checklist and approved offline_call proof; use blocked")
+			}
 			return status, errors.New("independent deployment requires current drill, complete checklist and validated Pages outage proof; use blocked or request a waiver")
 		}
 	}

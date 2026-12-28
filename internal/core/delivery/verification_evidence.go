@@ -79,14 +79,15 @@ func (p PagesProof) Valid() bool {
 }
 
 type DeploymentProof struct {
-	CandidateSHA string      `json:"candidate_sha"`
-	DrillRunID   string      `json:"drill_run_id"`
-	Replaced     bool        `json:"replaced"`
-	Restarted    bool        `json:"restarted"`
-	Restored     bool        `json:"restored"`
-	Inputs       PathInputs  `json:"inputs"`
-	Pages        *PagesProof `json:"pages,omitempty"`
-	ReuseBasis   string      `json:"reuse_basis,omitempty"`
+	Offline      *OfflineCallProof `json:"offline_call,omitempty"`
+	CandidateSHA string            `json:"candidate_sha"`
+	DrillRunID   string            `json:"drill_run_id"`
+	Replaced     bool              `json:"replaced"`
+	Restarted    bool              `json:"restarted"`
+	Restored     bool              `json:"restored"`
+	Inputs       PathInputs        `json:"inputs"`
+	Pages        *PagesProof       `json:"pages,omitempty"`
+	ReuseBasis   string            `json:"reuse_basis,omitempty"`
 }
 
 func (p *DeploymentProof) ValidDrill() bool {
@@ -99,13 +100,19 @@ func (m TestMilestone) IndependentDeployment() bool {
 
 func (m TestMilestone) ValidDeploymentProof(r Release) bool {
 	p := m.DeploymentProof
-	if !p.ValidDrill() || p.CandidateSHA != r.Deployment.CandidateSHA || p.Pages == nil || !p.Pages.Valid() {
+	if !p.ValidDrill() || p.CandidateSHA != r.Deployment.CandidateSHA || !m.PublicationScope.Valid(p.CandidateSHA) {
 		return false
 	}
 	for _, item := range m.Checklist {
 		if !item.Checked {
 			return false
 		}
+	}
+	if m.OfflinePublication() {
+		return m.ValidOfflineCall(r.Deployment.CandidateSHA)
+	}
+	if p.Offline != nil || p.Pages == nil || !p.Pages.Valid() {
+		return false
 	}
 	if p.Pages.SourceSHA == p.CandidateSHA {
 		return p.DrillRunID == p.Pages.DrillRunID && p.Inputs == p.Pages.Inputs

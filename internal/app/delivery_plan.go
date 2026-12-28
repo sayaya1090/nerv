@@ -56,7 +56,7 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	validateOwner := s.verificationOwnerValidator(ctx, rel.Zone, rel.WorkspaceID)
 	rel.TestSchedule = slices.Clone(rel.TestSchedule)
 	for i, m := range rel.TestSchedule {
-		if m.DeploymentProof != nil || m.VerificationHold != nil || m.DefectRef != "" || m.Status == delivery.MilestoneBlocked || m.IndependentDeployment() && m.Status == delivery.MilestonePassed {
+		if m.PublicationScope != nil || m.DeploymentProof != nil || m.VerificationHold != nil || m.DefectRef != "" || m.Status == delivery.MilestoneBlocked || m.IndependentDeployment() && m.Status == delivery.MilestonePassed {
 			return "", errors.New("verification observations cannot be supplied in a release plan")
 		}
 		rel.TestSchedule[i].VerificationRecovery = ""
@@ -207,6 +207,7 @@ func invalidateVerificationCase(m *delivery.TestMilestone, reason string, candid
 		m.DeploymentProof = nil
 	}
 	retainPages(m)
+	m.PublicationScope = nil
 	m.VerificationRecovery = ""
 	m.MilestoneCompletion = delivery.MilestoneCompletion{}
 	if m.VerificationCaseID == "" {
@@ -328,7 +329,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 				return delivery.Release{}, errors.New("reviewed test schedule is empty")
 			}
 			for _, m := range patch.TestSchedule {
-				if m.DeploymentProof != nil || m.VerificationHold != nil || m.DefectRef != "" || m.VerificationRecovery != "" || m.MilestoneCompletion != (delivery.MilestoneCompletion{}) || m.Workflow != "" || m.Trigger != "" || m.VerifiedSHA != "" || m.WaiveDecisionID != "" || m.Status != delivery.MilestonePending || len(m.Evidence) != 0 {
+				if m.PublicationScope != nil || m.DeploymentProof != nil || m.VerificationHold != nil || m.DefectRef != "" || m.VerificationRecovery != "" || m.MilestoneCompletion != (delivery.MilestoneCompletion{}) || m.Workflow != "" || m.Trigger != "" || m.VerifiedSHA != "" || m.WaiveDecisionID != "" || m.Status != delivery.MilestonePending || len(m.Evidence) != 0 {
 					return delivery.Release{}, errors.New("replacement test steps must be pending")
 				}
 			}

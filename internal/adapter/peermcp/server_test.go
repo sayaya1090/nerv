@@ -312,3 +312,33 @@ func TestToolsList_OnDemandNoRepeatDescriptions(t *testing.T) {
 		t.Errorf("nerv_system_guide description should not over-emphasize 'single source of truth': %q", descs["nerv_system_guide"])
 	}
 }
+
+func TestToolsListPublicationProof(t *testing.T) {
+	for _, raw := range toolsList() {
+		tool := raw.(map[string]any)
+		if tool["name"] != "nerv_release_update_milestone" {
+			continue
+		}
+		fields := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
+		if _, ok := fields["publication_scope"]; ok {
+			t.Fatal("QA must not approve its own scope")
+		}
+		proof := fields["deployment_proof"].(map[string]any)["properties"].(map[string]any)
+		if proof["pages"] == nil || proof["offline_call"] == nil {
+			t.Fatal("missing evidence variant")
+		}
+		offline := proof["offline_call"].(map[string]any)
+		props := offline["properties"].(map[string]any)
+		required := offline["required"].([]string)
+		if len(props) != len(required) || len(required) != 20 {
+			t.Fatalf("incomplete offline schema: %v", required)
+		}
+		for _, key := range required {
+			if props[key] == nil {
+				t.Fatalf("missing %s", key)
+			}
+		}
+		return
+	}
+	t.Fatal("missing milestone tool")
+}

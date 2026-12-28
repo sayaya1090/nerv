@@ -109,6 +109,7 @@ type MilestoneCompletion struct {
 }
 
 type TestMilestone struct {
+	PublicationScope *PublicationScope `json:"publication_scope,omitempty"`
 	VerificationHold *VerificationHold `json:"verification_hold,omitempty"`
 	DeploymentProof  *DeploymentProof  `json:"deployment_proof,omitempty"`
 	DefectRef        string            `json:"defect_ref,omitempty"`
@@ -343,6 +344,8 @@ func (r Release) PinnedPRFor(repo string, number int) (PinnedReleasePR, bool) {
 
 // ReadinessReport summarizes whether a Release is safe to deploy and lists human-readable blockers.
 type ReadinessReport struct {
+	PublicationKind  string   `json:"publication_kind,omitempty"`
+	Unverified       []string `json:"publication_unverified,omitempty"`
 	Ready            bool     `json:"ready"`
 	MilestonesPassed int      `json:"milestones_passed"`
 	MilestonesTotal  int      `json:"milestones_total"`
@@ -798,9 +801,16 @@ func (r Release) checkReadiness(issues map[string]Issue, resolvedDecisions map[s
 		}
 	}
 	for _, m := range r.TestSchedule {
+		if m.IndependentDeployment() {
+			rep.PublicationKind = PagesPublication
+			if m.OfflinePublication() {
+				rep.PublicationKind = OfflinePublication
+				rep.Unverified = []string{"github_access", "github_authentication", "remote_publication", "github_pages"}
+			}
+		}
 		if m.Status == MilestonePassed {
 			if m.IndependentDeployment() && !m.ValidDeploymentProof(r) {
-				rep.Blockers = append(rep.Blockers, "독립 배포 증빙 미확인: "+m.MilestoneID)
+				rep.Blockers = append(rep.Blockers, "독립 배포 증빙 미확인: "+m.MilestoneID+" ("+rep.PublicationKind+")")
 				continue
 			}
 			if ok, reason := r.MilestoneVerificationMatchesCandidate(m); ok {

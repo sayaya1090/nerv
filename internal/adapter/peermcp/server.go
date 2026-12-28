@@ -118,6 +118,17 @@ func toolsList() []any {
 	pages["labels"] = strArrayField("Original GitHub job runner labels, including self-hosted and nerv-local")
 	pagesRequired = append(pagesRequired, "labels")
 	booleanField := map[string]string{"type": "boolean"}
+	offlineRequired := []string{"source_sha", "drill_run_id", "publish_run_sha256", "runner", "server", "destination", "branch", "ssh_command", "push_at", "ssh_at", "restored_at", "backup_sha256", "restored_sha256", "basis"}
+	offline := map[string]any{}
+	for _, key := range offlineRequired {
+		offline[key] = text
+	}
+	for _, key := range []string{"network_none", "private_pid", "no_host_mounts", "no_credentials", "uninterrupted"} {
+		offline[key] = booleanField
+		offlineRequired = append(offlineRequired, key)
+	}
+	offline["down_samples"] = strArrayField("UTC process-absent samples bracketing push and SSH, max 1s apart. Only approved offline_call with inputs. GitHub access, authentication, publication and Pages remain unverified. Never combine with pages or reuse_basis.")
+	offlineRequired = append(offlineRequired, "down_samples")
 	readOnly := func() map[string]any {
 		return map[string]any{"readOnlyHint": true}
 	}
@@ -208,7 +219,7 @@ func toolsList() []any {
 		},
 		map[string]any{
 			"name":        "nerv_release_update_milestone",
-			"description": "Record or update a release verification milestone's status (pending, running, blocked, passed, failed), individual checklist item states, comments/report, and optional test evidence. Call ONLY when the operator explicitly asks or when running inside a bound release verification case. Inspect the release with nerv_release_overview first to get the exact milestone_id and checklist IDs. Note: 'waived' status cannot be set directly because it requires operator approval in the inbox.",
+			"description": "Record or update a release verification milestone's status (pending, running, blocked, passed, failed), individual checklist item states, comments/report, and optional test evidence. Call ONLY when the operator explicitly asks or when running inside a bound release verification case. Inspect the release with nerv_release_overview first to get the exact milestone_id and checklist IDs. For independent deployment use pages by default. Only a manager-approved publication_scope.kind=offline_call permits offline_call with matching candidate, workflow and publish digests, isolated runner, continuous outage samples, SSH call and restoration. Note: 'waived' status cannot be set directly because it requires operator approval in the inbox.",
 			"inputSchema": schema(map[string]any{
 				"release_id":       strField("Required target release ID (e.g. REL-42)."),
 				"milestone_id":     strField("Required milestone ID from nerv_release_overview's test_schedule."),
@@ -216,7 +227,7 @@ func toolsList() []any {
 				"block_reason":     strField("Why a check is unverified."),
 				"needed_evidence":  strField("Original records or access needed to resume."),
 				"defect_ref":       strField("Confirmed defect evidence reference. Required for out-of-band-deploy failure."),
-				"deployment_proof": schema(map[string]any{"candidate_sha": text, "drill_run_id": text, "replaced": booleanField, "restarted": booleanField, "restored": booleanField, "inputs": pathInputs, "pages": schema(pages, pagesRequired), "reuse_basis": strField("Why prior Pages evidence applies; submit current input digests and omit pages to reuse.")}, []string{"candidate_sha", "drill_run_id", "replaced", "restarted", "restored"}),
+				"deployment_proof": schema(map[string]any{"candidate_sha": text, "drill_run_id": text, "replaced": booleanField, "restarted": booleanField, "restored": booleanField, "inputs": pathInputs, "offline_call": schema(offline, offlineRequired), "pages": schema(pages, pagesRequired), "reuse_basis": strField("Why prior Pages evidence applies; submit current input digests and omit pages to reuse.")}, []string{"candidate_sha", "drill_run_id", "replaced", "restarted", "restored"}),
 				"checklist": map[string]any{
 					"type":        "array",
 					"description": "Optional list of checklist item updates ({id, checked, label?}) merged by id into the milestone checklist.",

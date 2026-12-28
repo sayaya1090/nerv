@@ -14,25 +14,41 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
+func verificationView(r delivery.Release) delivery.Release {
+	r.TestSchedule = slices.Clone(r.TestSchedule)
+	for i, m := range r.TestSchedule {
+		if !m.OfflinePublication() {
+			continue
+		}
+		checks := slices.Clone(m.Checklist)
+		for j, item := range checks {
+			checks[j].Label = verificationLabel(m, item)
+		}
+		r.TestSchedule[i].Checklist = checks
+	}
+	return r
+}
+
 func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Seat, args json.RawMessage) (any, error) {
 	if st.Zone != zone.Secure {
 		return nil, zone.ErrZoneWriteDownDenied
 	}
 	var a struct {
-		BlockReason     string                    `json:"block_reason"`
-		NeededEvidence  string                    `json:"needed_evidence"`
-		DefectRef       string                    `json:"defect_ref"`
-		DeploymentProof *delivery.DeploymentProof `json:"deployment_proof"`
-		ReleaseID       string                    `json:"release_id"`
-		MilestoneID     string                    `json:"milestone_id"`
-		Status          string                    `json:"status"`
-		ArtifactURI     string                    `json:"artifact_uri"`
-		EvidenceName    string                    `json:"evidence_name"`
-		EvidenceVal     string                    `json:"evidence_value"`
-		EvidenceURL     string                    `json:"evidence_url"`
-		Comment         string                    `json:"comment"`
-		Report          string                    `json:"report"`
-		Checklist       []struct {
+		PublicationScope json.RawMessage           `json:"publication_scope"`
+		BlockReason      string                    `json:"block_reason"`
+		NeededEvidence   string                    `json:"needed_evidence"`
+		DefectRef        string                    `json:"defect_ref"`
+		DeploymentProof  *delivery.DeploymentProof `json:"deployment_proof"`
+		ReleaseID        string                    `json:"release_id"`
+		MilestoneID      string                    `json:"milestone_id"`
+		Status           string                    `json:"status"`
+		ArtifactURI      string                    `json:"artifact_uri"`
+		EvidenceName     string                    `json:"evidence_name"`
+		EvidenceVal      string                    `json:"evidence_value"`
+		EvidenceURL      string                    `json:"evidence_url"`
+		Comment          string                    `json:"comment"`
+		Report           string                    `json:"report"`
+		Checklist        []struct {
 			ID      string `json:"id"`
 			Label   string `json:"label"`
 			Checked bool   `json:"checked"`
@@ -40,6 +56,9 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return nil, fmt.Errorf("invalid arguments: %w", err)
+	}
+	if a.PublicationScope != nil {
+		return nil, errors.New("only secure managers may approve publication scope through the console")
 	}
 	relID := strings.TrimSpace(a.ReleaseID)
 	msID := strings.TrimSpace(a.MilestoneID)
@@ -94,9 +113,11 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 		mp := MilestoneMetaPatch{AddComment: commentText, BlockReason: a.BlockReason, NeededEvidence: a.NeededEvidence, DefectRef: a.DefectRef, DeploymentProof: a.DeploymentProof}
 		if len(a.Checklist) > 0 {
 			var existing []delivery.ChecklistItem
+			var original delivery.TestMilestone
 			if relFound {
 				for _, m := range rel.TestSchedule {
 					if m.MilestoneID == msID {
+						original = m
 						existing = slices.Clone(m.Checklist)
 						break
 					}
@@ -111,7 +132,7 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 				ulbl := strings.TrimSpace(upd.Label)
 				if idx, ok := byID[uid]; ok && uid != "" {
 					existing[idx].Checked = upd.Checked
-					if ulbl != "" {
+					if ulbl != "" && ulbl != verificationLabel(original, existing[idx]) {
 						existing[idx].Label = ulbl
 					}
 				} else if ulbl != "" || uid != "" {
@@ -186,6 +207,6 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 		"release_id":   updated.ReleaseID,
 		"milestone_id": msID,
 		"status":       status,
-		"release":      updated,
+		"release":      verificationView(updated),
 	}, nil
 }

@@ -59,7 +59,7 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 			target = &p
 		}
 		res := map[string]any{
-			"release":           rel,
+			"release":           verificationView(rel),
 			"deployment_target": target,
 			"readiness":         readiness,
 		}
