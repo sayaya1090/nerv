@@ -68,7 +68,7 @@ test('manual closure requires a reason before optimistic update and preserves wa
   const context = {
     mountedReleases: {body: {releases: [{release: {release_id: 'r', test_schedule: [ms]}}]}},
     workspaceID: 'nerv', workspaceRole: 'operator', t: (_, fallback) => fallback,
-    window: {prompt: () => reason},
+    submitting: false, window: {prompt: () => reason},
     postManagerAction: (_, body) => calls.push(body),
   };
   require('node:vm').runInNewContext(source, context);
@@ -79,6 +79,46 @@ test('manual closure requires a reason before optimistic update and preserves wa
   context.updateReleaseMilestone('r', 'soak', 'passed');
   context.updateReleaseMilestone('r', 'soak', 'waived', '', 'dec_1');
   assert.equal(calls[1].add_comment, reason);
-  assert.equal(calls[3].add_comment, reason);
-  assert.equal(calls[3].waive_decision_id, 'dec_1');
+  assert.equal(calls.length, 3, 'waiver must not move the card optimistically');
+  assert.equal(calls[2].add_comment, reason);
+  assert.equal(calls[2].waive_decision_id, 'dec_1');
+});
+
+test('waiver tracks non-submission and only confirms matching ledger state after refresh', () => {
+  const source = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/12-releases-and-peers.js'), 'utf8');
+  const gate = {milestone_id:'gate',mode:'agent_auto',status:'failed'};
+  const notices = [], posts = [];
+  let reason = null;
+  const ctx = {
+    mountedReleases:{body:{releases:[{release:{release_id:'rel',test_schedule:[gate]}}]}},
+    workspaceID:'ws',workspaceRole:'operator',submitting:false,
+    t: key => key, window:{prompt:()=>reason},
+    postManagerAction: (_, body, options) => posts.push({body,options}),
+    showNotice: msg => notices.push(msg),
+  };
+  require('node:vm').runInNewContext(source,ctx);
+  const apply = () => ctx.updateReleaseMilestone('rel','gate','waived','','dec');
+  apply();
+  assert.equal(posts.length,0);
+  reason = '  ';
+  apply();
+  assert.equal(notices.pop(),'shell.waiver.reason');
+  reason = '  reviewed  ';
+  ctx.submitting = true;
+  apply();
+  assert.equal(notices.pop(),'shell.waiver.busy');
+  assert.equal(posts.length,0);
+  ctx.submitting = false;
+  apply();
+  assert.equal(posts.length,1);
+  assert.equal(posts[0].body.add_comment,'reviewed');
+  const opts = posts[0].options;
+  assert.equal(opts.queueable,false);
+  assert.equal(opts.nonBlockingRefresh,false);
+  assert.equal(opts.doneNotice,'');
+  for (const [decision, savedReason] of [['other','reviewed'], ['dec','wrong'], ['dec','reviewed']]) {
+    Object.assign(gate,{status:'waived',waive_decision_id:decision,completion_reason:savedReason});
+    opts.afterRefresh();
+  }
+  assert.deepEqual(notices,['shell.waiver.unknown','shell.waiver.unknown','shell.waiver.saved']);
 });
