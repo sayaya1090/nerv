@@ -94,6 +94,8 @@ func (p *DeploymentProof) ValidDrill() bool {
 	return p != nil && commitPattern.MatchString(p.CandidateSHA) && strings.TrimSpace(p.DrillRunID) != "" && p.Replaced && p.Restarted && p.Restored
 }
 
+const RecoveryOnly = "recovery_only"
+
 func (m TestMilestone) IndependentDeployment() bool {
 	return m.MilestoneID == "out-of-band-deploy" && m.Mode == MilestoneModeAgentAuto
 }
@@ -107,6 +109,11 @@ func (m TestMilestone) ValidDeploymentProof(r Release) bool {
 		if !item.Checked {
 			return false
 		}
+	}
+	if m.RecoveryOnly && m.PublicationScope == nil {
+		return m.IndependentDeployment() && m.StageID == "nerv-prod" &&
+			len(m.Checklist) == 2 && m.Checklist[0].ID == "chk-1" && m.Checklist[1].ID == "chk-2" &&
+			p.Pages == nil && p.Offline == nil && p.ReuseBasis == ""
 	}
 	if m.OfflinePublication() {
 		return m.ValidOfflineCall(r.Deployment.CandidateSHA)

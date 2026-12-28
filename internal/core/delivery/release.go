@@ -109,6 +109,8 @@ type MilestoneCompletion struct {
 }
 
 type TestMilestone struct {
+	// Pinned at creation from the registered project. Absent on legacy plans.
+	RecoveryOnly     bool              `json:"recovery_only,omitempty"`
 	PublicationScope *PublicationScope `json:"publication_scope,omitempty"`
 	VerificationHold *VerificationHold `json:"verification_hold,omitempty"`
 	DeploymentProof  *DeploymentProof  `json:"deployment_proof,omitempty"`
@@ -819,6 +821,10 @@ func (r Release) checkReadiness(issues map[string]Issue, resolvedDecisions map[s
 	for _, m := range r.TestSchedule {
 		if m.IndependentDeployment() {
 			rep.PublicationKind = PagesPublication
+			if m.RecoveryOnly && m.PublicationScope == nil {
+				rep.PublicationKind = RecoveryOnly
+				rep.Unverified = []string{"publication_during_outage"}
+			}
 			if m.OfflinePublication() {
 				rep.PublicationKind = OfflinePublication
 				rep.Unverified = []string{"github_access", "github_authentication", "remote_publication", "github_pages"}

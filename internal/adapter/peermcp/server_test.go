@@ -323,7 +323,11 @@ func TestToolsListPublicationProof(t *testing.T) {
 		if _, ok := fields["publication_scope"]; ok {
 			t.Fatal("QA must not approve its own scope")
 		}
-		proof := fields["deployment_proof"].(map[string]any)["properties"].(map[string]any)
+		schema := fields["deployment_proof"].(map[string]any)
+		if !strings.Contains(tool["description"].(string), "recovery_only") || strings.Join(schema["required"].([]string), ",") != "candidate_sha,drill_run_id,replaced,restarted,restored" {
+			t.Fatal("missing independent recovery contract")
+		}
+		proof := schema["properties"].(map[string]any)
 		if proof["pages"] == nil || proof["offline_call"] == nil {
 			t.Fatal("missing evidence variant")
 		}

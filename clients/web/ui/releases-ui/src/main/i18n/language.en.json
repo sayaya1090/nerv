@@ -34,6 +34,7 @@
   "releases.retro.sync_commit": "Sync deployment commit",
   "releases.retro.head_prefix_match": "Candidate SHA prefix matches",
   "releases.retro.head_mismatch": "Notes head mismatch",
+  "releases.ms.recoveryOnly": "Replacement, restart, restore and recovery access · Demo publication is checked by separate CI",
   "releases.ms.offline": "Isolated push call only · GitHub access, authentication, remote publication and Pages unverified",
   "releases.ms.pages": "Actual Pages publication evidence required",
   "releases.ms.change": "Change publication evidence type",

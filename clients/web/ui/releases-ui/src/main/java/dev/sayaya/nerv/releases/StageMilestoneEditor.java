@@ -110,6 +110,9 @@ final class StageMilestoneEditor {
         HTMLElement hint = add(agentSub, "p", Labels.t("releases.proj.agentAutoHint",
                 "스테이지 진입 시 컴패니언(미지정 시 교차 검증 시트)로 읽기 전용 검증 케이스가 자동 생성·실행되며, 체크리스트 통과 시 자동 아카이브됩니다."));
         hint.className = "proj-agent-auto-hint";
+        if ("out-of-band-deploy".equals(m.id) && "recovery_only".equals(m.testKind)) {
+            add(agentSub, "p", MilestoneKanban.recoveryLabel());
+        }
 
         BehaviorSubject<String> rowMode$ = BehaviorSubject.behavior(m.mode);
         SubscriptionBag rowBag = SubscriptionBag.forCurrentPage();

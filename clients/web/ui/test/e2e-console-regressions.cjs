@@ -604,6 +604,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   // opening the card nor following its URL should unlock ordinary edits.
   const lockedGate = releases[0].release.test_schedule[0];
   const originalStage = lockedGate.stage_id;
+  const originalHold = lockedGate.verification_hold;
   lockedGate.stage_id = 'nerv-prod';
   for (const deepLink of [false, true]) {
     await loginTo(page, '/releases/' + firstId + (deepLink ? '?milestone=' + milestone : ''));
@@ -619,6 +620,23 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
     console.log('PASS locked stage: publication scope available, owner locked', deepLink ? 'URL' : 'card');
   }
   lockedGate.stage_id = originalStage;
+  // New plans show the recovery requirement without a publication toggle.
+  lockedGate.recovery_only = true;
+  lockedGate.checklist = [{id:'chk-1',label:'Restore drill'}, {id:'chk-2',label:'Backup access'}];
+  delete lockedGate.verification_hold;
+  await loginTo(page, '/releases/' + firstId);
+  const recoveryCard = page.locator('[data-milestone-key="' + firstId + ':' + milestone + '"]');
+  await recoveryCard.locator('[data-publication-kind="recovery_only"]').waitFor({state:'visible'});
+  await recoveryCard.locator('.ms-detail-open-btn').click();
+  const recoveryModal = page.locator('#ms-detail-modal');
+  await recoveryModal.locator('[data-publication-kind="recovery_only"]').waitFor({state:'visible'});
+  assert.equal(await recoveryModal.locator('[label="Publish run SHA-256"]').count(), 0);
+  assert.match(await recoveryModal.textContent(), /Restore drill/);
+  assert.match(await recoveryModal.textContent(), /Backup access/);
+  console.log('PASS recovery_only card and detail without publication approval');
+  delete lockedGate.recovery_only;
+  delete lockedGate.checklist;
+  lockedGate.verification_hold = originalHold;
 
   await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
   await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});

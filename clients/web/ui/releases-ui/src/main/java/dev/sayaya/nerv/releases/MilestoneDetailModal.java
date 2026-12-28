@@ -621,6 +621,11 @@ final class MilestoneDetailModal {
         JSONObject scope = obj(m, "publication_scope");
         HTMLElement section = add(body, "div", "");
         section.style.setProperty("overflow-wrap", "anywhere");
+        if (MilestoneKanban.recoveryOnly(m)) {
+            JSONObject drill = obj(m, "deployment_proof");
+            if (drill != null) add(section, "div", str(drill, "candidate_sha") + " · " + str(drill, "drill_run_id"));
+            return;
+        }
         if (scope != null) {
             add(section, "div", str(scope, "approved_by") + " · " + str(scope, "approved_at") + " · " + str(scope, "reason"));
             if (offline) {
