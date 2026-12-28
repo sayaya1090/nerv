@@ -6716,11 +6716,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return menus.some(m => m.path === "/work") ? "/work/runs/" + run
       : path + (type === "case" ? "?tab=runs&run=" : "?run=") + run;
   }
-  const DASH_HILL_POS = {
-    triage: 10, investigating: 24, coordinating: 34, pact_drafted: 44,
-    crest_review: 50, blocked_on_decision: 52, at_risk: 48, blocked: 48,
-    cell_running: 64, gate_checking: 78, integrating: 88
-  };
   function dashboardReleaseStages(row) {
     const r = row?.release || {};
     const names = [];
@@ -6798,30 +6793,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
     return buckets;
-  }
-  function dashboardHillPoints(casesMap, filters, awaiting) {
-    if (filters.type === "routine") return [];
-    const points = [];
-    const bucketCounts = new Map();
-    for (const [id, c] of casesMap) {
-      if (c.aborted || ["closed", "verified"].includes(c.state)) continue;
-      const seat = c.active_runs?.[0]?.seat_id || c.assigned_seat || "";
-      if (filters.seat_id && seat !== filters.seat_id) continue;
-      const baseX = DASH_HILL_POS[c.state] ?? 30;
-      const slot = bucketCounts.get(baseX) || 0;
-      bucketCounts.set(baseX, slot + 1);
-      const offset = slot === 0 ? 0 : (slot % 2 === 1 ? 1 : -1) * Math.ceil(slot / 2) * 3.5;
-      const x = Math.max(6, Math.min(94, baseX + offset));
-      const y = 84 - 62 * Math.sin((Math.PI * x) / 100);
-      const meta = c.dashboard || {};
-      const recent = (c.recent_outputs || [])[0];
-      const alert = Boolean(meta.held || meta.checked || c.retry_blocker ||
-        ["at_risk", "blocked", "blocked_on_decision"].includes(c.state) ||
-        (recent && ["failed", "interrupted", "incomplete"].includes(recent.status)) ||
-        awaiting.has(id));
-      points.push({id, title: c.goal || id, state: c.state, seat, x, y, alert, path: dashCase(id)});
-    }
-    return points;
   }
   function dashboardCompanionRails(data, casesMap, visibleRoutines, visibleRuns, workRows, filters) {
     const now = Number(data.at) || Date.now();
@@ -7054,7 +7025,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {actions:[...actions.values()].sort((a,b) => a.rank-b.rank || (a.first || Infinity)-(b.first || Infinity)),
       work:workList, owners:[...owners].sort(), deployed:[...deployed.values()], pipeline,
       trend: dashboardDailyTrend(data, currentZone, workspace, filters),
-      hill: dashboardHillPoints(cases, filters, awaiting),
       rails: dashboardCompanionRails(data, cases, visibleRoutines, visibleRuns, workList, filters)};
   }
 
@@ -7894,8 +7864,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     const incomplete = data.errors.some(k => (k === "cases" && filters.type !== "routine") || (k === "routines" && filters.type !== "case"));
     const overviewKey = JSON.stringify({...data, companion_workloads: undefined}) + location.search;
-    renderPanel($("nerv-view"), "dashboard", overviewKey, root => {
-      const wrap = add(root,"div", list ? "dash" : "dash dash-top-panel");
+    renderPanel($("nerv-view"), "dashboard-shell", "v1", root => {
+      const shell = add(root, "div", "dash");
+      add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "workloads";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "details";
+    });
+    const dashShell = $("nerv-view")?.querySelector(":scope > .dash");
+    const overviewSlot = dashShell?.querySelector('[data-dash-slot="overview"]') || $("nerv-view");
+    const workloadsSlot = dashShell?.querySelector('[data-dash-slot="workloads"]') || $("nerv-view");
+    const detailsSlot = dashShell?.querySelector('[data-dash-slot="details"]') || $("nerv-view");
+    renderPanel(overviewSlot, "dashboard", overviewKey, root => {
+      const wrap = root;
       const top = add(wrap,"div","dash-top");
       const sync = add(top,"span","", [label(data.external_refreshing ? "loading" : data.errors.length ? "partial" : "updated"), dashStamp(data.at)].join(" · "));
       sync.id = "dash-sync";
@@ -8108,16 +8088,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const workloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
     const wlScopeKey = dashWorkloadScopeKey(data.agentsZone || zone, data.agentsWorkspaceId || workspaceID);
     if (workloads.length) {
-      renderPanel($("nerv-view"), "dashboard-workloads", "v1", root => {
+      renderPanel(workloadsSlot, "dashboard-workloads", "v1", root => {
         mountDashWorkloadShell(root);
       });
-      const wlPanel = $("nerv-view")?.querySelector("#companion-workloads-panel") || dashWorkloadState.panelEl;
+      const wlPanel = workloadsSlot?.querySelector("#companion-workloads-panel") || dashWorkloadState.panelEl;
       reconcileDashWorkloadMatrix(wlPanel, workloads, wlScopeKey, filters.seat_id);
     }
 
-    renderPanel($("nerv-view"), "dashboard-details", overviewKey, root => {
-      const wrap = add(root,"div","dash");
-      const grid = add(wrap,"div","dash-grid");
+    renderPanel(detailsSlot, "dashboard-details", overviewKey, root => {
+      const grid = add(root,"div","dash-details-grid");
       function section(key, extraCls = "") {
         const box = add(grid,"section",("dash-box dash-" + key + (extraCls ? " " + extraCls : "")));
         add(box,"h2","",label(key));
@@ -8193,55 +8172,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           for (const seat of model.rails.idle) {
             link(idleWrap,seatName(seat),"/companions/" + encodeURIComponent(seat) + "?tab=work","dash-idle-seat-link");
           }
-        }
-      }
-
-      // Active case Hill Chart (reusing .hill-pin & data-alert="true" tokens)
-      const hillBox = section("hill", "dash-span-full dash-hill");
-      if (data.errors.includes("cases") && filters.type !== "routine") {
-        add(hillBox,"p","dash-alert",label("partial"));
-      } else if (!model.hill.length) {
-        add(hillBox,"p","",label("hillEmpty"));
-      } else {
-        const hillWrap = add(hillBox,"div","dash-hill-wrap");
-        const svgNS = "http://www.w3.org/2000/svg";
-        const svg = document.createElementNS(svgNS, "svg");
-        svg.setAttribute("class","dash-hill-svg");
-        svg.setAttribute("viewBox","0 0 600 115");
-        svg.setAttribute("aria-hidden","true");
-        const curve = document.createElementNS(svgNS, "path");
-        curve.setAttribute("d","M 20 96 C 160 96, 210 20, 300 20 C 390 20, 440 96, 580 96");
-        curve.setAttribute("class","dash-hill-curve");
-        svg.append(curve);
-        const mid = document.createElementNS(svgNS, "line");
-        mid.setAttribute("x1","300"); mid.setAttribute("y1","16");
-        mid.setAttribute("x2","300"); mid.setAttribute("y2","100");
-        mid.setAttribute("class","dash-hill-mid");
-        svg.append(mid);
-        for (const pt of model.hill) {
-          const cx = 20 + (pt.x / 100) * 560;
-          const cy = 12 + (pt.y / 100) * 86;
-          const cEl = document.createElementNS(svgNS, "circle");
-          cEl.setAttribute("cx", cx.toFixed(1));
-          cEl.setAttribute("cy", cy.toFixed(1));
-          cEl.setAttribute("r", pt.alert ? "6" : "5");
-          cEl.setAttribute("class","hill-pin");
-          if (pt.alert) cEl.setAttribute("data-alert","true");
-          svg.append(cEl);
-        }
-        hillWrap.append(svg);
-        const axis = add(hillWrap,"div","dash-hill-axis");
-        add(axis,"span","",label("hillExplore"));
-        add(axis,"span","",label("hillExecute"));
-        const pinList = add(hillBox,"div","dash-hill-pins");
-        pinList.setAttribute("role","list");
-        pinList.setAttribute("aria-label",label("hill"));
-        for (const pt of model.hill) {
-          const a = link(pinList,pt.id,pt.path,"dash-hill-pin-link");
-          a.setAttribute("role","listitem");
-          if (pt.alert) a.dataset.alert = "true";
-          a.setAttribute("aria-label",[pt.id, pt.title, pt.state, pt.alert ? label("hillAlert") : ""].filter(Boolean).join(" · "));
-          a.title = [pt.id, pt.title, pt.state].filter(Boolean).join(" · ");
         }
       }
 
@@ -8427,12 +8357,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return "neutral";
   }
 
-  const WORK_HILL_POS = {
-    triage: 10, investigating: 22, coordinating: 32, pact_drafted: 40,
-    at_risk: 44, blocked: 45, blocked_on_decision: 46, crest_review: 49,
-    cell_running: 66, gate_checking: 80, integrating: 90
-  };
-
   function workStatusBuckets(rows) {
     const order = ["active", "warning", "error", "success", "neutral"];
     const groups = new Map(order.map(tone => [tone, {tone, count: 0, statusCounts: new Map()}]));
@@ -8468,28 +8392,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       entry.total++;
     }
     return Array.from(map.values()).sort((a, b) => b.total - a.total || a.seat.localeCompare(b.seat));
-  }
-
-  function workHillPoints(rows) {
-    const points = [];
-    const bucketCounts = new Map();
-    for (const row of rows || []) {
-      if (row?.type !== "case" || row.archived) continue;
-      const c = row.data || {};
-      const state = String(c.state || row.status || "");
-      if (c.aborted || state === "closed" || state === "verified") continue;
-      const baseX = WORK_HILL_POS[state] ?? 28;
-      const slot = bucketCounts.get(baseX) || 0;
-      bucketCounts.set(baseX, slot + 1);
-      const offset = slot === 0 ? 0 : (slot % 2 === 1 ? 1 : -1) * Math.ceil(slot / 2) * 3.5;
-      const x = Math.max(6, Math.min(94, baseX + offset));
-      const y = 84 - 62 * Math.sin((Math.PI * x) / 100);
-      const meta = c.dashboard || {};
-      const alert = Boolean(meta.held || meta.checked || c.retry_blocker ||
-        ["at_risk", "blocked", "blocked_on_decision", "failed", "interrupted"].includes(state));
-      points.push({id: row.id, title: row.title || row.id, state, seat: row.seat || "", x, y, alert});
-    }
-    return points;
   }
 
   function workRoutineSparkline(routine, runsCollection) {
@@ -9278,74 +9180,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (!createMenu.contains(event.relatedTarget)) createMenu.open = false;
         };
       }
-      if (tab === "cases" && !owner) {
-        const hillPoints = workHillPoints(filtered);
-        const hillCard = add(wrap, "section", "", "work-viz-card work-hill-card");
-        hillCard.setAttribute("aria-label", text("hillTitle"));
-        const hillHead = add(hillCard, "div", "", "work-viz-head");
-        add(hillHead, "span", text("hillTitle"), "work-viz-title");
-        const alertCount = hillPoints.filter(p => p.alert).length;
-        const hillMeta = add(hillHead, "div", "", "work-viz-meta");
-        add(hillMeta, "span", text("resultCount").replace("{count}", String(hillPoints.length)), "work-viz-count");
-        if (alertCount) {
-          add(hillMeta, "span", text("hillAlert").replace("{count}", String(alertCount)), "work-viz-alert-pill");
-        }
-        if (!hillPoints.length) {
-          add(hillCard, "p", text("hillEmpty"), "work-viz-empty");
-        } else {
-          const svgNS = "http://www.w3.org/2000/svg";
-          const svg = document.createElementNS ? document.createElementNS(svgNS, "svg") : document.createElement("svg");
-          svg.setAttribute("class", "work-hill-svg");
-          svg.setAttribute("viewBox", "0 0 360 88");
-          svg.setAttribute("role", "img");
-          svg.setAttribute("aria-label", text("hillTitle"));
-          const makeSvg = (tag, attrs) => {
-            const el = document.createElementNS ? document.createElementNS(svgNS, tag) : document.createElement(tag);
-            for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-            return el;
-          };
-          svg.append(makeSvg("path", {
-            class: "work-hill-curve",
-            d: "M 18 76 C 95 76, 125 18, 180 18 C 235 18, 265 76, 342 76"
-          }));
-          svg.append(makeSvg("line", {class: "work-hill-mid", x1: 180, y1: 12, x2: 180, y2: 78}));
-          for (const pt of hillPoints) {
-            const cx = 18 + (pt.x / 100) * 324;
-            const cy = 76 - 58 * Math.sin((Math.PI * pt.x) / 100);
-            const cEl = makeSvg("circle", {
-              class: "hill-pin",
-              cx: cx.toFixed(1),
-              cy: cy.toFixed(1),
-              r: pt.alert ? 5.5 : 4.5
-            });
-            if (pt.alert) cEl.setAttribute("data-alert", "true");
-            const titleEl = makeSvg("title", {});
-            titleEl.textContent = pt.id + " · " + workStatusLabel(pt.state);
-            cEl.append(titleEl);
-            svg.append(cEl);
-          }
-          hillCard.append(svg);
-          const axis = add(hillCard, "div", "", "work-hill-axis");
-          add(axis, "span", text("hillExplore"));
-          add(axis, "span", text("hillExecute"));
-          const pinLinks = add(hillCard, "div", "", "work-hill-pins");
-          for (const pt of hillPoints.slice(0, 12)) {
-            const targetPath = "/work/cases/" + enc(pt.id);
-            const pinA = link(pinLinks, pt.id, targetPath, "work-hill-pin-link");
-            if (pt.alert) pinA.dataset.alert = "true";
-            pinA.setAttribute("aria-label", pt.id + " · " + workStatusLabel(pt.state) + (pt.seat ? " · " + seatName(pt.seat) : ""));
-            pinA.title = pt.title;
-            pinA.onclick = e => {
-              if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-              e.preventDefault();
-              saveWorkListReturnState(appPath() + location.search, "case:" + pt.id, typeof window !== "undefined" ? window.scrollY : 0);
-              workPendingFocus = {kind: "detail", targetPath};
-              go(targetPath);
-            };
-          }
-        }
-        return;
-      }
+      if (tab === "cases" && !owner) return;
       if (activeFilters.length) {
         const filterBar = add(wrap, "div", "", "work-active-filters");
         filterBar.setAttribute("role", "region");

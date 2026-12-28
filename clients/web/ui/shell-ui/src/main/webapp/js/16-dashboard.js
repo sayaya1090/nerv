@@ -216,11 +216,6 @@
     return menus.some(m => m.path === "/work") ? "/work/runs/" + run
       : path + (type === "case" ? "?tab=runs&run=" : "?run=") + run;
   }
-  const DASH_HILL_POS = {
-    triage: 10, investigating: 24, coordinating: 34, pact_drafted: 44,
-    crest_review: 50, blocked_on_decision: 52, at_risk: 48, blocked: 48,
-    cell_running: 64, gate_checking: 78, integrating: 88
-  };
   function dashboardReleaseStages(row) {
     const r = row?.release || {};
     const names = [];
@@ -298,30 +293,6 @@
       }
     }
     return buckets;
-  }
-  function dashboardHillPoints(casesMap, filters, awaiting) {
-    if (filters.type === "routine") return [];
-    const points = [];
-    const bucketCounts = new Map();
-    for (const [id, c] of casesMap) {
-      if (c.aborted || ["closed", "verified"].includes(c.state)) continue;
-      const seat = c.active_runs?.[0]?.seat_id || c.assigned_seat || "";
-      if (filters.seat_id && seat !== filters.seat_id) continue;
-      const baseX = DASH_HILL_POS[c.state] ?? 30;
-      const slot = bucketCounts.get(baseX) || 0;
-      bucketCounts.set(baseX, slot + 1);
-      const offset = slot === 0 ? 0 : (slot % 2 === 1 ? 1 : -1) * Math.ceil(slot / 2) * 3.5;
-      const x = Math.max(6, Math.min(94, baseX + offset));
-      const y = 84 - 62 * Math.sin((Math.PI * x) / 100);
-      const meta = c.dashboard || {};
-      const recent = (c.recent_outputs || [])[0];
-      const alert = Boolean(meta.held || meta.checked || c.retry_blocker ||
-        ["at_risk", "blocked", "blocked_on_decision"].includes(c.state) ||
-        (recent && ["failed", "interrupted", "incomplete"].includes(recent.status)) ||
-        awaiting.has(id));
-      points.push({id, title: c.goal || id, state: c.state, seat, x, y, alert, path: dashCase(id)});
-    }
-    return points;
   }
   function dashboardCompanionRails(data, casesMap, visibleRoutines, visibleRuns, workRows, filters) {
     const now = Number(data.at) || Date.now();
@@ -554,7 +525,6 @@
     return {actions:[...actions.values()].sort((a,b) => a.rank-b.rank || (a.first || Infinity)-(b.first || Infinity)),
       work:workList, owners:[...owners].sort(), deployed:[...deployed.values()], pipeline,
       trend: dashboardDailyTrend(data, currentZone, workspace, filters),
-      hill: dashboardHillPoints(cases, filters, awaiting),
       rails: dashboardCompanionRails(data, cases, visibleRoutines, visibleRuns, workList, filters)};
   }
 
@@ -1394,8 +1364,18 @@
     }
     const incomplete = data.errors.some(k => (k === "cases" && filters.type !== "routine") || (k === "routines" && filters.type !== "case"));
     const overviewKey = JSON.stringify({...data, companion_workloads: undefined}) + location.search;
-    renderPanel($("nerv-view"), "dashboard", overviewKey, root => {
-      const wrap = add(root,"div", list ? "dash" : "dash dash-top-panel");
+    renderPanel($("nerv-view"), "dashboard-shell", "v1", root => {
+      const shell = add(root, "div", "dash");
+      add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "workloads";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "details";
+    });
+    const dashShell = $("nerv-view")?.querySelector(":scope > .dash");
+    const overviewSlot = dashShell?.querySelector('[data-dash-slot="overview"]') || $("nerv-view");
+    const workloadsSlot = dashShell?.querySelector('[data-dash-slot="workloads"]') || $("nerv-view");
+    const detailsSlot = dashShell?.querySelector('[data-dash-slot="details"]') || $("nerv-view");
+    renderPanel(overviewSlot, "dashboard", overviewKey, root => {
+      const wrap = root;
       const top = add(wrap,"div","dash-top");
       const sync = add(top,"span","", [label(data.external_refreshing ? "loading" : data.errors.length ? "partial" : "updated"), dashStamp(data.at)].join(" · "));
       sync.id = "dash-sync";
@@ -1608,16 +1588,15 @@
     const workloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
     const wlScopeKey = dashWorkloadScopeKey(data.agentsZone || zone, data.agentsWorkspaceId || workspaceID);
     if (workloads.length) {
-      renderPanel($("nerv-view"), "dashboard-workloads", "v1", root => {
+      renderPanel(workloadsSlot, "dashboard-workloads", "v1", root => {
         mountDashWorkloadShell(root);
       });
-      const wlPanel = $("nerv-view")?.querySelector("#companion-workloads-panel") || dashWorkloadState.panelEl;
+      const wlPanel = workloadsSlot?.querySelector("#companion-workloads-panel") || dashWorkloadState.panelEl;
       reconcileDashWorkloadMatrix(wlPanel, workloads, wlScopeKey, filters.seat_id);
     }
 
-    renderPanel($("nerv-view"), "dashboard-details", overviewKey, root => {
-      const wrap = add(root,"div","dash");
-      const grid = add(wrap,"div","dash-grid");
+    renderPanel(detailsSlot, "dashboard-details", overviewKey, root => {
+      const grid = add(root,"div","dash-details-grid");
       function section(key, extraCls = "") {
         const box = add(grid,"section",("dash-box dash-" + key + (extraCls ? " " + extraCls : "")));
         add(box,"h2","",label(key));
@@ -1693,55 +1672,6 @@
           for (const seat of model.rails.idle) {
             link(idleWrap,seatName(seat),"/companions/" + encodeURIComponent(seat) + "?tab=work","dash-idle-seat-link");
           }
-        }
-      }
-
-      // Active case Hill Chart (reusing .hill-pin & data-alert="true" tokens)
-      const hillBox = section("hill", "dash-span-full dash-hill");
-      if (data.errors.includes("cases") && filters.type !== "routine") {
-        add(hillBox,"p","dash-alert",label("partial"));
-      } else if (!model.hill.length) {
-        add(hillBox,"p","",label("hillEmpty"));
-      } else {
-        const hillWrap = add(hillBox,"div","dash-hill-wrap");
-        const svgNS = "http://www.w3.org/2000/svg";
-        const svg = document.createElementNS(svgNS, "svg");
-        svg.setAttribute("class","dash-hill-svg");
-        svg.setAttribute("viewBox","0 0 600 115");
-        svg.setAttribute("aria-hidden","true");
-        const curve = document.createElementNS(svgNS, "path");
-        curve.setAttribute("d","M 20 96 C 160 96, 210 20, 300 20 C 390 20, 440 96, 580 96");
-        curve.setAttribute("class","dash-hill-curve");
-        svg.append(curve);
-        const mid = document.createElementNS(svgNS, "line");
-        mid.setAttribute("x1","300"); mid.setAttribute("y1","16");
-        mid.setAttribute("x2","300"); mid.setAttribute("y2","100");
-        mid.setAttribute("class","dash-hill-mid");
-        svg.append(mid);
-        for (const pt of model.hill) {
-          const cx = 20 + (pt.x / 100) * 560;
-          const cy = 12 + (pt.y / 100) * 86;
-          const cEl = document.createElementNS(svgNS, "circle");
-          cEl.setAttribute("cx", cx.toFixed(1));
-          cEl.setAttribute("cy", cy.toFixed(1));
-          cEl.setAttribute("r", pt.alert ? "6" : "5");
-          cEl.setAttribute("class","hill-pin");
-          if (pt.alert) cEl.setAttribute("data-alert","true");
-          svg.append(cEl);
-        }
-        hillWrap.append(svg);
-        const axis = add(hillWrap,"div","dash-hill-axis");
-        add(axis,"span","",label("hillExplore"));
-        add(axis,"span","",label("hillExecute"));
-        const pinList = add(hillBox,"div","dash-hill-pins");
-        pinList.setAttribute("role","list");
-        pinList.setAttribute("aria-label",label("hill"));
-        for (const pt of model.hill) {
-          const a = link(pinList,pt.id,pt.path,"dash-hill-pin-link");
-          a.setAttribute("role","listitem");
-          if (pt.alert) a.dataset.alert = "true";
-          a.setAttribute("aria-label",[pt.id, pt.title, pt.state, pt.alert ? label("hillAlert") : ""].filter(Boolean).join(" · "));
-          a.title = [pt.id, pt.title, pt.state].filter(Boolean).join(" · ");
         }
       }
 

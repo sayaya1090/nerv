@@ -465,13 +465,12 @@ test("all work never downgrades an authorization failure or two failed reads to 
   await assert.rejects(workShell(() => failed(503)).loadScreenWithWork(failed(500), route, "", {}), {status: 500});
 });
 
-test("CASE-NERV-1009: work visualizations (status buckets, owner workloads, hill points, routine sparkline, run summary) and KO/EN symmetry", () => {
+test("CASE-NERV-1009 / CASE-NERV-1068: work visualizations (status buckets, owner workloads, routine sparkline, run summary), KO/EN symmetry, and hill chart removal", () => {
   const ko = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.ko.json"), "utf8"));
   const en = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.en.json"), "utf8"));
   const keys = [
     "work.statusDistribution", "work.bucketActive", "work.bucketWarning", "work.bucketError",
-    "work.bucketSuccess", "work.bucketNeutral", "work.ownerWorkload", "work.hillTitle",
-    "work.hillExplore", "work.hillExecute", "work.hillEmpty", "work.hillAlert",
+    "work.bucketSuccess", "work.bucketNeutral", "work.ownerWorkload",
     "work.sparkRecent", "work.successRate", "work.nextRun", "work.consecutiveErrors",
     "work.autoPaused", "work.runOutcomes", "work.runOk", "work.runFail",
     "work.runInterrupted", "work.runRunning", "work.durationCompare"
@@ -498,12 +497,10 @@ test("CASE-NERV-1009: work visualizations (status buckets, owner workloads, hill
   assert.equal(workloads[0].routines, 1);
   assert.equal(workloads[1].seat, "backend");
 
-  // 2. Hill chart points exclude closed/routines and flag alerts
-  const hill = shell.workHillPoints(sampleRows);
-  assert.equal(hill.length, 2);
-  assert.equal(hill.find(p => p.id === "C-2").alert, true);
-  assert.equal(hill.find(p => p.id === "C-1").alert, false);
-  assert.ok(hill.find(p => p.id === "C-1").x > hill.find(p => p.id === "C-2").x);
+  // 2. Hill chart removed (CASE-NERV-1068)
+  assert.equal(typeof shell.workHillPoints, "undefined");
+  assert.equal(ko["work.hillTitle"], undefined);
+  assert.equal(en["work.hillTitle"], undefined);
 
   // 3. Routine sparkline
   const runsMap = new Map([
@@ -582,11 +579,11 @@ test("CASE-NERV-1009: work visualizations (status buckets, owner workloads, hill
   assert.equal(findAll(allRoot, n => (n.className || "").includes("work-status-viz")).length, 1);
   assert.equal(findAll(allRoot, n => n.className === "work-owner-chip").length, 2);
 
-  // Cases tab (compact hill chart, no duplicate stage-pipeline)
+  // Cases tab (no hill chart or duplicate stage-pipeline above Kanban board)
   const casesRoot = makeEl("div");
   sandbox.renderWork(casesRoot, {owner: "", tab: "cases", id: ""}, new URLSearchParams(""), sampleRows, sampleRows, {}, true, true, [], runsMap);
-  assert.equal(findAll(casesRoot, n => (n.className || "").includes("work-hill-card")).length, 1);
-  assert.equal(findAll(casesRoot, n => (n.attrs?.class || "").includes("hill-pin")).length, 2);
+  assert.equal(findAll(casesRoot, n => (n.className || "").includes("work-hill-card")).length, 0);
+  assert.equal(findAll(casesRoot, n => (n.attrs?.class || "").includes("hill-pin")).length, 0);
   assert.equal(findAll(casesRoot, n => (n.className || "").includes("stage-pipeline")).length, 0);
 
   // Routines tab (spark dots)

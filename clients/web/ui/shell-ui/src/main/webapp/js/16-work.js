@@ -113,12 +113,6 @@
     return "neutral";
   }
 
-  const WORK_HILL_POS = {
-    triage: 10, investigating: 22, coordinating: 32, pact_drafted: 40,
-    at_risk: 44, blocked: 45, blocked_on_decision: 46, crest_review: 49,
-    cell_running: 66, gate_checking: 80, integrating: 90
-  };
-
   function workStatusBuckets(rows) {
     const order = ["active", "warning", "error", "success", "neutral"];
     const groups = new Map(order.map(tone => [tone, {tone, count: 0, statusCounts: new Map()}]));
@@ -154,28 +148,6 @@
       entry.total++;
     }
     return Array.from(map.values()).sort((a, b) => b.total - a.total || a.seat.localeCompare(b.seat));
-  }
-
-  function workHillPoints(rows) {
-    const points = [];
-    const bucketCounts = new Map();
-    for (const row of rows || []) {
-      if (row?.type !== "case" || row.archived) continue;
-      const c = row.data || {};
-      const state = String(c.state || row.status || "");
-      if (c.aborted || state === "closed" || state === "verified") continue;
-      const baseX = WORK_HILL_POS[state] ?? 28;
-      const slot = bucketCounts.get(baseX) || 0;
-      bucketCounts.set(baseX, slot + 1);
-      const offset = slot === 0 ? 0 : (slot % 2 === 1 ? 1 : -1) * Math.ceil(slot / 2) * 3.5;
-      const x = Math.max(6, Math.min(94, baseX + offset));
-      const y = 84 - 62 * Math.sin((Math.PI * x) / 100);
-      const meta = c.dashboard || {};
-      const alert = Boolean(meta.held || meta.checked || c.retry_blocker ||
-        ["at_risk", "blocked", "blocked_on_decision", "failed", "interrupted"].includes(state));
-      points.push({id: row.id, title: row.title || row.id, state, seat: row.seat || "", x, y, alert});
-    }
-    return points;
   }
 
   function workRoutineSparkline(routine, runsCollection) {
@@ -964,74 +936,7 @@
           if (!createMenu.contains(event.relatedTarget)) createMenu.open = false;
         };
       }
-      if (tab === "cases" && !owner) {
-        const hillPoints = workHillPoints(filtered);
-        const hillCard = add(wrap, "section", "", "work-viz-card work-hill-card");
-        hillCard.setAttribute("aria-label", text("hillTitle"));
-        const hillHead = add(hillCard, "div", "", "work-viz-head");
-        add(hillHead, "span", text("hillTitle"), "work-viz-title");
-        const alertCount = hillPoints.filter(p => p.alert).length;
-        const hillMeta = add(hillHead, "div", "", "work-viz-meta");
-        add(hillMeta, "span", text("resultCount").replace("{count}", String(hillPoints.length)), "work-viz-count");
-        if (alertCount) {
-          add(hillMeta, "span", text("hillAlert").replace("{count}", String(alertCount)), "work-viz-alert-pill");
-        }
-        if (!hillPoints.length) {
-          add(hillCard, "p", text("hillEmpty"), "work-viz-empty");
-        } else {
-          const svgNS = "http://www.w3.org/2000/svg";
-          const svg = document.createElementNS ? document.createElementNS(svgNS, "svg") : document.createElement("svg");
-          svg.setAttribute("class", "work-hill-svg");
-          svg.setAttribute("viewBox", "0 0 360 88");
-          svg.setAttribute("role", "img");
-          svg.setAttribute("aria-label", text("hillTitle"));
-          const makeSvg = (tag, attrs) => {
-            const el = document.createElementNS ? document.createElementNS(svgNS, tag) : document.createElement(tag);
-            for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-            return el;
-          };
-          svg.append(makeSvg("path", {
-            class: "work-hill-curve",
-            d: "M 18 76 C 95 76, 125 18, 180 18 C 235 18, 265 76, 342 76"
-          }));
-          svg.append(makeSvg("line", {class: "work-hill-mid", x1: 180, y1: 12, x2: 180, y2: 78}));
-          for (const pt of hillPoints) {
-            const cx = 18 + (pt.x / 100) * 324;
-            const cy = 76 - 58 * Math.sin((Math.PI * pt.x) / 100);
-            const cEl = makeSvg("circle", {
-              class: "hill-pin",
-              cx: cx.toFixed(1),
-              cy: cy.toFixed(1),
-              r: pt.alert ? 5.5 : 4.5
-            });
-            if (pt.alert) cEl.setAttribute("data-alert", "true");
-            const titleEl = makeSvg("title", {});
-            titleEl.textContent = pt.id + " · " + workStatusLabel(pt.state);
-            cEl.append(titleEl);
-            svg.append(cEl);
-          }
-          hillCard.append(svg);
-          const axis = add(hillCard, "div", "", "work-hill-axis");
-          add(axis, "span", text("hillExplore"));
-          add(axis, "span", text("hillExecute"));
-          const pinLinks = add(hillCard, "div", "", "work-hill-pins");
-          for (const pt of hillPoints.slice(0, 12)) {
-            const targetPath = "/work/cases/" + enc(pt.id);
-            const pinA = link(pinLinks, pt.id, targetPath, "work-hill-pin-link");
-            if (pt.alert) pinA.dataset.alert = "true";
-            pinA.setAttribute("aria-label", pt.id + " · " + workStatusLabel(pt.state) + (pt.seat ? " · " + seatName(pt.seat) : ""));
-            pinA.title = pt.title;
-            pinA.onclick = e => {
-              if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-              e.preventDefault();
-              saveWorkListReturnState(appPath() + location.search, "case:" + pt.id, typeof window !== "undefined" ? window.scrollY : 0);
-              workPendingFocus = {kind: "detail", targetPath};
-              go(targetPath);
-            };
-          }
-        }
-        return;
-      }
+      if (tab === "cases" && !owner) return;
       if (activeFilters.length) {
         const filterBar = add(wrap, "div", "", "work-active-filters");
         filterBar.setAttribute("role", "region");
