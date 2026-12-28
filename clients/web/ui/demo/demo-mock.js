@@ -505,24 +505,57 @@
         archived: true, archived_at: "2026-11-14T17:30:00Z",
         readiness: {ready: true, milestones_passed: 1, milestones_total: 1, blockers: []}}
     ];
+    const quotaNow = Date.now();
+    const isoOffset = (ms) => new Date(quotaNow + ms).toISOString();
     const agents = [
-      {delegate: "codex", model_family: "openai-gpt", zone: "secure", state: "healthy", model: "gpt-5-codex", endpoint: "corp-gateway", active_case_id: "CASE-09",
+      {delegate: "codex", runtime_id: "rt_codex_secure", model_family: "openai-gpt", zone: "secure", state: "healthy", model: "gpt-5-codex", endpoint: "corp-gateway", active_case_id: "CASE-09",
+        quota: {remaining_pct: -1, limit_usd: 120, used_usd: 42.5, limit_tokens: 2000000, used_tokens: 680000},
+        provider_quota: {
+          status: "ok", source: "codex", observed_at: isoOffset(-3 * 60 * 1000), stale: false, can_refresh: true, retry_at: null,
+          windows: [
+            {id: "primary", duration_seconds: 18000, remaining_pct: 12.5, used: null, limit: null, unit: null, reset_at: isoOffset(2 * 60 * 60 * 1000)},
+            {id: "secondary", duration_seconds: 604800, remaining_pct: 65, used: 350, limit: 1000, unit: "requests", reset_at: isoOffset(3 * 24 * 60 * 60 * 1000)}
+          ]
+        },
         live_seat_id: "orders-api", live_task_id: "t3_integ_canary",
         live_request_summary: "인증 토큰 갱신 동시 요청 200건 통합 경합 검증 수행 (기존 API 불변)",
         live_request_prompt: "Task: t3_integ_canary (seat=orders-api, mode=cell_execute)\nAnswerAs: 통합 워크트리에서 go test -race -count=5 ./internal/auth/... 통과 증적\nNonGoals: 토큰 만료 정책 변경 금지",
         live_output: "[cmd] go test -race -count=5 ./internal/auth/...\n갱신 토큰 동시 요청 200건 경합 시나리오 4/5회차 통과 (남은 회차 검증 중)"},
-      {delegate: "claude", model_family: "anthropic-claude", zone: "secure", state: "healthy", model: "claude-private", endpoint: "vpc-bedrock", active_case_id: "CASE-18",
+      {delegate: "claude", runtime_id: "rt_claude_secure", model_family: "anthropic-claude", zone: "secure", state: "healthy", model: "claude-private", endpoint: "vpc-bedrock", active_case_id: "CASE-18",
+        quota: {remaining_pct: -1, limit_usd: 150, used_usd: 88.2},
+        provider_quota: {
+          status: "ok", source: "claude", observed_at: isoOffset(-5 * 60 * 1000), stale: false, can_refresh: true, retry_at: null,
+          windows: [
+            {id: "primary", duration_seconds: 18000, remaining_pct: 0, used: 500, limit: 500, unit: "requests", reset_at: isoOffset(45 * 60 * 1000)},
+            {id: "secondary", duration_seconds: 604800, remaining_pct: 48, used: 2400, limit: 5000, unit: "requests", reset_at: isoOffset(4 * 24 * 60 * 60 * 1000)}
+          ]
+        },
         live_seat_id: "payments-api", live_task_id: "t2_tier_api",
         live_request_summary: "하위호환을 유지한 채 팀 요금제 과금 API(t2_tier_api) 구현 (제약: 기존 스키마 파괴 금지)",
         live_request_prompt: "Task: t2_tier_api (seat=payments-api, mode=cell_execute)\nInputs: contracts/billing-tier-api@v1\nAnswerAs: 기존 v1 클라이언트를 깨뜨리지 않는 하위호환 팀 요금제 과금 핸들러 구현\nNonGoals: 기존 billing_subscriptions 컬럼 파괴적 변경 금지",
         live_output: "[tool] edit migrations/20261129_alter_plan_code.sql\n기존 billing_subscriptions.plan_code 컬럼 타입을 변경하는 ALTER TABLE 마이그레이션 초안 작성 중...\n레거시 v1 과금 클라이언트 호환 어댑터 생략 여부 검토 중"},
-      {delegate: "magi", model_family: "magi-council", zone: "secure", state: "idle", model: "local-qwen", endpoint: "local-ollama"},
-      {delegate: "opencode", model_family: "opencode-multi", zone: "secure", state: "healthy", model: "ollama/qwen2.5-coder:32b", endpoint: "local-ollama", active_case_id: "CASE-15",
+      {delegate: "magi", runtime_id: "rt_magi_secure", model_family: "magi-council", zone: "secure", state: "idle", model: "local-qwen", endpoint: "local-ollama",
+        provider_quota: {
+          status: "unsupported", source: "ollama", observed_at: null, stale: false, can_refresh: false, retry_at: null, windows: []
+        }},
+      {delegate: "opencode", runtime_id: "rt_opencode_secure", model_family: "opencode-multi", zone: "secure", state: "healthy", model: "ollama/qwen2.5-coder:32b", endpoint: "local-ollama", active_case_id: "CASE-15",
+        provider_quota: {
+          status: "auth_expired", source: "opencode", observed_at: isoOffset(-2 * 60 * 60 * 1000), stale: true, can_refresh: true, retry_at: null,
+          windows: [
+            {id: "primary", duration_seconds: 18000, remaining_pct: null, used: null, limit: null, unit: null, reset_at: null}
+          ]
+        },
         live_seat_id: "orders-api", live_task_id: "uphill_consult",
         live_request_summary: "레거시 정산 배치 워커 메모리 누수 최소 재현 테스트 확보 및 누수 지점 특정",
         live_request_prompt: "Investigation for Case CASE-15 (레거시 정산 배치 메모리 누수)\nQuestion: 커서 미해제 누수를 재현하는 최소 단위 테스트를 먼저 확보하고 정확한 누수 위치를 보고하라\n[Role Dossier 고정 수칙] 재현 증거 없이 런타임 플래그만 임의 조정하지 말 것",
         live_output: "[실험 #14] GOGC=50, GOMEMLIMIT=1536MiB 플래그 조합으로 정산 배치 전체 재실행 중...\n커서 누수 최소 재현 테스트 없이 런타임 GC 파라미터 조합만 반복 측정 중 (경과 41분)"},
-      {delegate: "agy", model_family: "google-gemini", zone: "open", state: "rate_limited", model: "gemini-public", endpoint: "public-gemini", active_case_id: "CASE-21",
+      {delegate: "agy", runtime_id: "rt_agy_open", model_family: "google-gemini", zone: "open", state: "rate_limited", model: "gemini-public", endpoint: "public-gemini", active_case_id: "CASE-21",
+        provider_quota: {
+          status: "rate_limited", source: "gemini", observed_at: isoOffset(-15 * 60 * 1000), stale: true, can_refresh: false, retry_at: isoOffset(6 * 60 * 1000),
+          windows: [
+            {id: "primary", duration_seconds: 18000, remaining_pct: 0, used: 1000, limit: 1000, unit: "requests", reset_at: isoOffset(15 * 60 * 1000)}
+          ]
+        },
         live_seat_id: "saas-researcher", live_task_id: "t2_extract_table",
         live_request_summary: "협업 SaaS 4사 공개 팀 플랜 단가표 정형 JSON 추출 (공식 가격표 URL 필수)",
         live_request_prompt: "Task: t2_extract_table (seat=saas-researcher, zone=open)\nAnswerAs: 4개사 월간/연간 좌석 단가 및 공식 출처 URL 정형 JSON\nNonGoals: 비공개 협의 요금 추정치 기재 금지",
@@ -3182,6 +3215,54 @@
       let body = {};
       try { if (init.body) body = JSON.parse(init.body); } catch { return json(400, {error: "invalid JSON body"}); }
 
+      if (path === "/api/agents/quota/refresh" && method === "POST") {
+        const zt = zoneFor(role, params);
+        if (zt.error) return json(zt.status, {error: zt.error});
+        const z = zt.zone;
+        if (role !== "manager" || z !== "secure") return json(403, {error: "forbidden"});
+        const rtId = String(body?.runtime_id || "").trim();
+        if (!rtId) return json(400, {error: "invalid runtime_id"});
+        const target = byZone(state.agents, z).find(a => a.runtime_id === rtId);
+        if (!target) return json(404, {error: "runtime not found"});
+        const nowIso = new Date().toISOString();
+        const prev = target.provider_quota;
+        if (!prev || prev.status === "unsupported") {
+          return json(200, {
+            runtime_id: rtId,
+            provider_quota: {
+              status: "unsupported", source: prev?.source || null, observed_at: null,
+              stale: false, can_refresh: false, retry_at: null, windows: []
+            }
+          });
+        }
+        if (prev.status === "auth_expired") {
+          target.provider_quota = {
+            ...prev,
+            status: "auth_expired",
+            stale: Boolean(prev.observed_at),
+            can_refresh: true
+          };
+          return json(200, {runtime_id: rtId, provider_quota: target.provider_quota});
+        }
+        const nextWindows = (prev.windows || []).map((w, i) => {
+          if (i === 0 && typeof w.remaining_pct === "number") {
+            const nextPct = w.remaining_pct === 0 ? 0 : Math.min(100, Math.round((w.remaining_pct + 5.5) * 10) / 10);
+            return {...w, remaining_pct: nextPct};
+          }
+          return w;
+        });
+        target.provider_quota = {
+          ...prev,
+          status: "ok",
+          observed_at: nowIso,
+          stale: false,
+          can_refresh: true,
+          retry_at: null,
+          windows: nextWindows
+        };
+        return json(200, {runtime_id: rtId, provider_quota: target.provider_quota});
+      }
+
       if (path === "/api/users" && method === "PUT") {
         const subject = String(body.subject || "").trim();
         const userRole = String(body.role || "viewer").trim();
@@ -4470,17 +4551,32 @@
         });
         return json(200, {zone: z, connector_ci});
       }
-      case "/api/agents": return json(200, {
-        zone: z,
-        node_admin: role === "manager",
-        agents: byZone(state.agents, z),
-        seats: byZone(state.seats, z),
-        active_runs: activeRunsFor(z),
-        recent_outputs: latestOutputsByDelegate(z),
-        companion_workloads: companionWorkloadsFor(z),
-        squad_matrix: squadMatrixFor(z),
-        scheduler: schedulerStatusFor(z)
-      });
+      case "/api/agents": {
+        const canOperateAgents = role === "manager" && z === "secure";
+        const scopedAgents = byZone(state.agents, z).map(a => {
+          if (!a.provider_quota) return a;
+          return {
+            ...a,
+            provider_quota: {
+              ...a.provider_quota,
+              can_refresh: Boolean(a.provider_quota.can_refresh && canOperateAgents && a.zone === "secure")
+            }
+          };
+        });
+        return json(200, {
+          zone: z,
+          workspace_id: params.get("workspace_id") || "nerv",
+          node_admin: role === "manager",
+          can_operate_workspace_agents: canOperateAgents,
+          agents: scopedAgents,
+          seats: byZone(state.seats, z),
+          active_runs: activeRunsFor(z),
+          recent_outputs: latestOutputsByDelegate(z),
+          companion_workloads: companionWorkloadsFor(z),
+          squad_matrix: squadMatrixFor(z),
+          scheduler: schedulerStatusFor(z)
+        });
+      }
       case "/api/telemetry/usage": return json(200, usageFor(z));
       case "/api/settings": {
         if (role !== "manager" || z !== "secure") {

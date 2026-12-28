@@ -130,6 +130,80 @@
       doneNotice: res => res?.job_status?.last_summary || t("shell.done.scheduler", "스케줄러 작업을 실행했습니다 ({job}).", {job})
     });
   }
+  const quotaRefreshInFlight = new Map();
+  const quotaRefreshSeq = new Map();
+  async function refreshAgentQuota(runtimeId, onDone) {
+    const id = String(runtimeId || "").trim();
+    if (!id) {
+      if (typeof onDone === "function") onDone(JSON.stringify({ok: false, http_status: 400}));
+      return;
+    }
+    const reqZone = String(zone || "");
+    const reqWs = String(workspaceID || "");
+    const scopeKey = `${reqZone}|${reqWs}|${id}`;
+    const existing = quotaRefreshInFlight.get(scopeKey);
+    if (existing) {
+      if (typeof onDone === "function") existing.callbacks.push(onDone);
+      return existing.promise;
+    }
+    const currentEpoch = epoch;
+    const seq = (quotaRefreshSeq.get(scopeKey) || 0) + 1;
+    quotaRefreshSeq.set(scopeKey, seq);
+    const callbacks = typeof onDone === "function" ? [onDone] : [];
+    const qs = new URLSearchParams();
+    if (reqZone) qs.set("zone", reqZone);
+    if (reqWs) qs.set("workspace_id", reqWs);
+    const reqUrl = `${BASE}/api/agents/quota/refresh${qs.toString() ? "?" + qs.toString() : ""}`;
+    const headers = {
+      "Content-Type": "application/json",
+      ...(reqWs ? {"X-Nerv-Workspace": reqWs} : {}),
+      ...(token ? {"X-Nerv-Token": token} : {})
+    };
+    const promise = (async () => {
+      let payload;
+      try {
+        const res = await fetch(reqUrl, {
+          method: "POST",
+          credentials: externalLogin ? "same-origin" : "omit",
+          cache: "no-store",
+          headers,
+          body: JSON.stringify({runtime_id: id})
+        });
+        if (res.status === 200) {
+          const data = await res.json().catch(() => null);
+          if (data && typeof data === "object" && data.provider_quota && typeof data.provider_quota === "object") {
+            payload = {
+              ok: true,
+              http_status: 200,
+              runtime_id: String(data.runtime_id || id),
+              provider_quota: data.provider_quota
+            };
+          } else {
+            payload = {ok: false, http_status: 500};
+          }
+        } else {
+          const retryRaw = res.headers && typeof res.headers.get === "function" ? res.headers.get("Retry-After") : null;
+          const retrySec = retryRaw && /^\d+$/.test(String(retryRaw).trim()) ? Number.parseInt(String(retryRaw).trim(), 10) : null;
+          payload = {ok: false, http_status: res.status, retry_after_seconds: retrySec};
+        }
+      } catch {
+        payload = {ok: false, http_status: 0};
+      } finally {
+        if (quotaRefreshInFlight.get(scopeKey)?.seq === seq) {
+          quotaRefreshInFlight.delete(scopeKey);
+        }
+      }
+      const isStaleScope = currentEpoch !== epoch || String(zone || "") !== reqZone || String(workspaceID || "") !== reqWs;
+      const isSuperseded = quotaRefreshSeq.get(scopeKey) !== seq;
+      const finalJson = JSON.stringify(isStaleScope || isSuperseded ? {ignored: true} : payload);
+      for (const cb of callbacks) {
+        try { cb(finalJson); } catch { /* ignore */ }
+      }
+      return payload;
+    })();
+    quotaRefreshInFlight.set(scopeKey, {seq, callbacks, promise});
+    return promise;
+  }
   async function apiRequest(method, path, bodyJson, onDone, opts = {}) {
     if (opts.requireSecureManager && (!manager || zone !== "secure")) {
       if (typeof onDone === "function") onDone(JSON.stringify({error: "manager in secure zone required"}));
