@@ -537,6 +537,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 				st := seatsMap[sid]
 				seatList = append(seatList, map[string]any{
 					"seat_id":            st.SeatID,
+					"display_name":       st.DisplayName,
 					"archetype_id":       st.ArchetypeID,
 					"delegate":           st.Delegate,
 					"zone":               st.Zone,

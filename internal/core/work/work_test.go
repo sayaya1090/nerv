@@ -61,3 +61,17 @@ func TestWorkItemCollision(t *testing.T) {
 		t.Fatal(a, b)
 	}
 }
+
+func TestSeatIdentitySearch(t *testing.T) {
+	for _, term := range []string{"design", "seat-01"} {
+		q := Query{Search: term, SeatNames: map[string]string{"seat-01": "Design / 팀"}}
+		run := WorkRun{SeatID: "seat-01", RunID: "R"}
+		if !q.Matches(run) || PageItems([]WorkItem{{ID: "C", SeatID: "seat-01"}}, q).Total != 1 {
+			t.Fatal(term)
+		}
+		q.SeatID = "Design / 팀"
+		if q.Matches(run) {
+			t.Fatal("label used as ID")
+		}
+	}
+}

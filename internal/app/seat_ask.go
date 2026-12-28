@@ -200,12 +200,15 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		}
 	}
 
+	if err := s.adoptLegacySessionHome(st, sessID); err != nil {
+		return SeatInquiry{}, err
+	}
 	loadTurns := sync.OnceValue(func() []SeatInquiry {
 		var sessionTurns []SeatInquiry
 		if st.Zone == zone.Secure && sessID != "default" {
 			sessionTurns = append(sessionTurns, s.LoadHarnessSessionTurns(st, sessID, 6)...)
 		}
-		priorTurns := s.readSeatInquiriesForSeat(st.Zone, st.SeatID)
+		priorTurns := s.seatHistory(st)
 		for _, turn := range priorTurns {
 			if turn.SessionID == sessID && (scope.WorkspaceID == "" || turn.WorkspaceID == scope.WorkspaceID) && isSubstantiveSessionTurn(turn) {
 				sessionTurns = append(sessionTurns, turn)

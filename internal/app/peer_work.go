@@ -736,6 +736,9 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		if err != nil {
 			return err
 		}
+		if err := s.adoptLegacySessionHome(st, p.ToSession); err != nil {
+			return err
+		}
 		p.Revision = wc.HeadSHA
 		if p.Revision == "" && st.Zone == zone.Secure {
 			if raw, e := exec.CommandContext(ctx, "git", "-C", wc.Path, "rev-parse", "--verify", "HEAD").Output(); e == nil {

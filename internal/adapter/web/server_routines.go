@@ -170,6 +170,7 @@ func (s *Server) handleRunSchedulerRoutine(w http.ResponseWriter, r *http.Reques
 }
 
 type routineSeatSummary struct {
+	DisplayName string    `json:"display_name,omitempty"`
 	SeatID      string    `json:"seat_id"`
 	Zone        zone.Zone `json:"zone"`
 	ArchetypeID string    `json:"archetype_id"`

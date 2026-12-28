@@ -34,12 +34,12 @@ final class StageMilestoneEditor {
             HTMLElement inlineRows,
             List<MilestoneDraft> drafts,
             List<String> detectedWorkflows,
-            List<String> verifiers,
+            List<String> verifiers, JSONObject seatNames,
             Runnable onRebuild,
             Runnable onSummaryChanged) {
         inlineRows.innerHTML = "";
         for (int i = 0; i < drafts.size(); i++) {
-            renderMilestoneCard(inlineRows, drafts, i, detectedWorkflows, verifiers, onRebuild, onSummaryChanged);
+            renderMilestoneCard(inlineRows, drafts, i, detectedWorkflows, verifiers, seatNames, onRebuild, onSummaryChanged);
         }
         onSummaryChanged.run();
     }
@@ -49,7 +49,7 @@ final class StageMilestoneEditor {
             List<MilestoneDraft> drafts,
             int idx,
             List<String> detectedWorkflows,
-            List<String> verifiers,
+            List<String> verifiers, JSONObject seatNames,
             Runnable onRebuild,
             Runnable onSummaryChanged) {
         MilestoneDraft m = drafts.get(idx);
@@ -91,7 +91,7 @@ final class StageMilestoneEditor {
         agentSub.className = "proj-ms-card-sub";
         boolean stale = !m.ownerSeat.isEmpty() && !verifiers.contains(m.ownerSeat);
         HTMLElement executor = selectField(agentSub, "", Labels.t("releases.proj.verifier", "실행 컴패니언 (선택)"),
-                stale ? "" : m.ownerSeat, verifiers, true);
+                stale ? "" : m.ownerSeat, verifiers, true, seatNames);
         executor.setAttribute("data-ms-field", "owner_seat");
         HTMLElement warning = add(agentSub, "small", "");
         if (stale) {

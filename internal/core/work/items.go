@@ -35,7 +35,7 @@ func PageItems(items []WorkItem, q Query) ItemPage {
 		if q.Kind != "" && it.Kind != q.Kind || q.SeatID != "" && it.SeatID != q.SeatID || q.Status != "" && it.Status != q.Status {
 			continue
 		}
-		if needle != "" && !slices.ContainsFunc([]string{it.ID, it.Title, it.SeatID, it.SourceRoutineID, it.SourceRoutineRunID}, func(v string) bool { return strings.Contains(strings.ToLower(v), needle) }) {
+		if needle != "" && !slices.ContainsFunc([]string{it.ID, it.Title, it.SeatID, q.SeatNames[it.SeatID], it.SourceRoutineID, it.SourceRoutineRunID}, func(v string) bool { return strings.Contains(strings.ToLower(v), needle) }) {
 			continue
 		}
 		rows = append(rows, it)

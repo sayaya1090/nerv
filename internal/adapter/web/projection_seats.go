@@ -16,6 +16,17 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
+// Only label IDs already authorized by the calling projection.
+func seatDisplayNames(seats map[string]archetype.Seat, ids []string) map[string]string {
+	names := make(map[string]string, len(ids))
+	for _, id := range ids {
+		if name := seats[id].DisplayName; name != "" {
+			names[id] = name
+		}
+	}
+	return names
+}
+
 func buildScopedSeatSummaries(allSeats map[string]archetype.Seat, z zone.Zone, allowedSeats map[string]bool) []routineSeatSummary {
 	out := make([]routineSeatSummary, 0, len(allSeats))
 	for id, st := range allSeats {
@@ -27,6 +38,7 @@ func buildScopedSeatSummaries(allSeats map[string]archetype.Seat, z zone.Zone, a
 		}
 		out = append(out, routineSeatSummary{
 			SeatID:      st.SeatID,
+			DisplayName: st.DisplayName,
 			Zone:        st.Zone,
 			ArchetypeID: string(st.ArchetypeID),
 			Delegate:    st.Delegate,
@@ -336,7 +348,7 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 					continue
 				}
 			}
-			if inq.CaseID == "" && !workspaceRunVisible(wc.current.ID, prefSess, inq.WorkspaceID, inq.SessionID, id, "") {
+			if inq.CaseID == "" && !workspaceRunVisible(wc.current.ID, prefSess, inq.WorkspaceID, inq.SessionID, id, "") && !previousWorkspaceSession(wc.current.ID, inq.SessionID, seats[id]) {
 				continue
 			}
 			visible = append(visible, inq)

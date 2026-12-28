@@ -488,7 +488,7 @@ final class AgentsWorkloadMatrix {
         seatCode.setAttribute("data-seat-link", seatId);
         seatCode.setAttribute("title", Labels.t("agents.openCompanionDetail", "컴패니언 설정 및 기억 보기"));
         Icons.inline(seatCode, Icons.USERS);
-        seatCode.appendChild(DomGlobal.document.createTextNode(" " + seatId));
+        add(seatCode, "span", "").className = "workload-seat-name";
         seatCode.addEventListener("click", evt -> {
             evt.stopPropagation();
             Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "?tab=activity");
@@ -573,13 +573,15 @@ final class AgentsWorkloadMatrix {
         int routinesCount = (int) num(wl, is24h ? "routines_count_24h" : "routines_count_7d");
         int activeMinutes = (int) num(wl, is24h ? "active_minutes_24h" : "active_minutes_7d");
 
-        String headSig = status + "|" + delegateName + "|" + modelName + "|"
+        String displayName = str(wl, "display_name").isEmpty() ? seatId : str(wl, "display_name");
+        String headSig = displayName + "|" + status + "|" + delegateName + "|" + modelName + "|"
                 + casesCount + "|" + routinesCount + "|" + activeMinutes + "|"
                 + canMoveUp + "|" + canMoveDown + "|" + lang;
         if (headSig.equals(lastRowHeadSignatures.get(seatId))) {
             return;
         }
         lastRowHeadSignatures.put(seatId, headSig);
+        setTextIfChanged(tr.querySelector(".workload-seat-name"), " " + displayName);
 
         tr.setAttribute("data-workload-status", status);
 
@@ -598,15 +600,15 @@ final class AgentsWorkloadMatrix {
 
         Element upBtn = tr.querySelector(".workload-order-btn[data-order-action=\"up\"]");
         if (upBtn != null) {
-            upBtn.setAttribute("aria-label", Labels.t("agents.workloadOrderMoveUp", "{0} 위로 이동", seatId));
-            upBtn.setAttribute("title", Labels.t("agents.workloadOrderMoveUp", "{0} 위로 이동", seatId));
+            upBtn.setAttribute("aria-label", Labels.t("agents.workloadOrderMoveUp", "{0} 위로 이동", displayName));
+            upBtn.setAttribute("title", Labels.t("agents.workloadOrderMoveUp", "{0} 위로 이동", displayName));
             if (canMoveUp) upBtn.removeAttribute("disabled");
             else upBtn.setAttribute("disabled", "");
         }
         Element downBtn = tr.querySelector(".workload-order-btn[data-order-action=\"down\"]");
         if (downBtn != null) {
-            downBtn.setAttribute("aria-label", Labels.t("agents.workloadOrderMoveDown", "{0} 아래로 이동", seatId));
-            downBtn.setAttribute("title", Labels.t("agents.workloadOrderMoveDown", "{0} 아래로 이동", seatId));
+            downBtn.setAttribute("aria-label", Labels.t("agents.workloadOrderMoveDown", "{0} 아래로 이동", displayName));
+            downBtn.setAttribute("title", Labels.t("agents.workloadOrderMoveDown", "{0} 아래로 이동", displayName));
             if (canMoveDown) downBtn.removeAttribute("disabled");
             else downBtn.setAttribute("disabled", "");
         }

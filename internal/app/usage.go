@@ -19,6 +19,7 @@ import (
 
 // SeatUsageRow summarizes token consumption, retry waste, and first-pass verification efficiency per Seat.
 type SeatUsageRow struct {
+	DisplayName       string    `json:"display_name,omitempty"`
 	SeatID            string    `json:"seat_id"`
 	Zone              zone.Zone `json:"zone"`
 	RunsTotal         int       `json:"runs_total"`
@@ -173,13 +174,13 @@ func (s *Service) computeUsageProjection(ctx context.Context, readerZone zone.Zo
 		if allowedSeats != nil && !allowedSeats[id] {
 			continue
 		}
-		for _, turn := range s.readSeatInquiriesForSeat(st.Zone, id) {
+		for _, turn := range s.seatHistory(st) {
 			if ws != nil && turn.WorkspaceID != ws.ID {
 				continue
 			}
 			addCacheUsage(turn.CacheUsage)
 		}
-		seatAgg[id] = &SeatUsageRow{SeatID: id, Zone: st.Zone}
+		seatAgg[id] = &SeatUsageRow{SeatID: id, DisplayName: st.DisplayName, Zone: st.Zone}
 	}
 	delAgg := make(map[string]*DelegateUsageRow)
 	var decisionSamples []telemetry.DecisionAuditSample

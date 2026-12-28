@@ -86,10 +86,30 @@ func (s *Server) writeWork(w http.ResponseWriter, r *http.Request, z zone.Zone, 
 		}
 		return slices.DeleteFunc(items, func(item work.WorkItem) bool { return item.Archived })
 	}
+	if aggregate || q.Search != "" {
+		if seats, err := s.svc.ListSeats(r.Context(), z); err == nil {
+			q.SeatNames = map[string]string{}
+			var members []string
+			if ws != nil {
+				members = ws.Seats
+			} else if wsID != "" {
+				scope, _ := s.svc.Workspace(wsID)
+				members = scope.Seats
+			}
+			for id, st := range seats {
+				if st.Zone == z && (wsID == "" || slices.Contains(members, id)) {
+					q.SeatNames[id] = st.DisplayName
+				}
+			}
+		}
+	}
 	if aggregate {
 		view := s.svc.WorkView(z, wsID, sources, q, filter.Range, history)
 		view.Items = listItems(view.Items)
-		writeNoStoreJSON(w, http.StatusOK, view)
+		writeNoStoreJSON(w, http.StatusOK, struct {
+			app.WorkView
+			SeatNames map[string]string `json:"seat_names,omitempty"`
+		}{view, q.SeatNames})
 		return
 	}
 	if q.Kind != "" && q.Kind != work.Case && q.Kind != work.Routine {

@@ -128,7 +128,7 @@ final class CaseCreateForm {
                 JSONObject st = sv.isObject();
                 if (st != null && curZone.equals(str(st, "zone"))) {
                     String sid = str(st, "seat_id");
-                    appendSelectOption(seatSelect, sid, sid + " (" + str(st, "delegate") + ")", false);
+                    appendSelectOption(seatSelect, sid, seatDisplayName(st) + " (" + str(st, "delegate") + ")", false);
                 }
             }
             createSessTouched[0] = false;

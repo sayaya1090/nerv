@@ -49,8 +49,11 @@ test("CASE-NERV-304: Seats.java and switchSeat sync /companions/{seatID}/edit an
   assert.match(seatsJava, /Host\.go\("\/companions\/" \+ com\.google\.gwt\.http\.client\.URL\.encodePathSegment\(seatId\) \+ "\/edit"\)/);
   assert.match(seatsJava, /Host\.syncURL\(box\.open \? \(seatBaseUrl \+ "\/edit"\) : seatBaseUrl, false\)/);
   assert.match(seatsJava, /Host\.syncURL\(seatBaseUrl, false\)/);
-  assert.match(wsJs, /const oldEdit = oldDetail \+ "\/edit"/);
-  assert.match(wsJs, /syncURL\("\/companions\/" \+ encodeURIComponent\(nextId\), true\)/);
+  assert.ok(wsJs.includes('const detail = "/companions/" + encodeURIComponent(seatId)'));
+  assert.ok(wsJs.includes('appPath() === detail + "/edit"'));
+  assert.ok(wsJs.includes('syncURL(detail, true)'));
+  assert.ok(wsJs.includes('display_name: displayName'));
+  assert.doesNotMatch(wsJs, /new_seat_id:|renamed_from/);
 });
 
 test("CASE-NERV-304 / CASE-NERV-854: Deploy stages editor lives under /releases/stages and legacy /projects/* redirects cleanly", () => {

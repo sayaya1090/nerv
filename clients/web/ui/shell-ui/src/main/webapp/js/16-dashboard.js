@@ -15,7 +15,11 @@
         const rows = key === "inbox" && !body.items && body.remote_requests ? [] : body[key === "inbox" ? "items" : key];
         if (rows !== null && !Array.isArray(rows)) throw new Error("Invalid projection");
         snapshot[key] = rows || [];
-        if (key === "routines") snapshot.runs = body.runs || [];
+        if (key === "routines") {
+          snapshot.runs = body.runs || [];
+          snapshot.seats = body.seats || [];
+        }
+        if (key === "cases" && body.seats) snapshot.caseSeats = body.seats;
         if (key === "releases") {
           snapshot.warnings = body.unmerged_backmerge_warnings || [];
           snapshot.external_refreshing = body.external_refreshing;
@@ -403,6 +407,11 @@
     if (!["case","routine"].includes(filters.type)) filters.type = "";
     const model = dashboardModel(data, zone, workspaceID, filters);
     const label = dashText;
+    const names = new Map();
+    for (const seat of [...Object.values(data.caseSeats || {}), ...Object.values(data.seats || {})]) {
+      if (seat?.display_name?.trim()) names.set(seat.seat_id, seat.display_name.trim());
+    }
+    const seatName = id => names.get(id) || id;
     const route = (changes, showList = list) => {
       const p = new URLSearchParams();
       if (showList) p.set("flow","1");
@@ -447,7 +456,7 @@
         const input = add(bar,"select");
         input.setAttribute("aria-label",label(key));
         input.add(new Option(label(key),""));
-        for (const v of options) input.add(new Option(key === "seat_id" ? v : label(v),v));
+        for (const v of options) input.add(new Option(key === "seat_id" ? seatName(v) : label(v),v));
         input.value = filters[key] || "";
         input.onchange = () => go(route({[key]:input.value}));
       }
@@ -467,7 +476,7 @@
         if (!rows.length && !incomplete && filters.status) add(flow,"p","",label("empty"));
         for (const row of rows) {
           const line = add(flow,"article","dash-row");
-          add(line,"small","",[label(row.type),label(status),row.owner,dashStamp(row.at)].filter(Boolean).join(" · "));
+          add(line,"small","",[label(row.type),label(status),seatName(row.owner),dashStamp(row.at)].filter(Boolean).join(" · "));
           link(line,row.id + " · " + row.title,row.path);
           if (row.run) {
             link(line,label("history") + " →",dashRun(row.type, row.path, row.run));
@@ -653,7 +662,7 @@
         for (const rail of model.rails.active) {
           const rowEl = add(railList,"div","dash-rail-row");
           const headEl = add(rowEl,"div","dash-rail-head");
-          link(headEl,rail.seat,"/companions/" + encodeURIComponent(rail.seat) + "?tab=work","dash-rail-seat");
+          link(headEl,seatName(rail.seat),"/companions/" + encodeURIComponent(rail.seat) + "?tab=work","dash-rail-seat");
           const totalLoad = rail.caseCount + rail.routineCount;
           if (totalLoad > 0) {
             const wBar = add(headEl,"div","workload-bar dash-rail-workload");
@@ -670,7 +679,7 @@
           }
           const track = add(rowEl,"div","dash-rail-track");
           track.setAttribute("role","list");
-          track.setAttribute("aria-label",rail.seat + " · " + label("rails"));
+          track.setAttribute("aria-label",seatName(rail.seat) + " · " + label("rails"));
           const nowLine = add(track,"span","dash-rail-now");
           nowLine.style.left = model.rails.nowPct.toFixed(1) + "%";
           nowLine.title = label("railsNow");
@@ -703,7 +712,7 @@
           add(idleDetails,"summary","",label("railsIdle").replace("{count}", String(model.rails.idle.length)));
           const idleWrap = add(idleDetails,"div","dash-rails-idle-list");
           for (const seat of model.rails.idle) {
-            link(idleWrap,seat,"/companions/" + encodeURIComponent(seat) + "?tab=work","dash-idle-seat-link");
+            link(idleWrap,seatName(seat),"/companions/" + encodeURIComponent(seat) + "?tab=work","dash-idle-seat-link");
           }
         }
       }
@@ -773,7 +782,7 @@
           const head = add(card,"div","dash-head");
           add(head,"strong",row.status === "delayed" ? "dash-alert" : "",label(row.status));
           add(head,"span","dash-target",row.id);
-          add(head,"small","dash-action-meta",[label(row.type), row.owner || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
+          add(head,"small","dash-action-meta",[label(row.type), seatName(row.owner) || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
           link(card,row.title || row.id,row.path);
           if (row.run) {
             link(card,label("history") + " →",dashRun(row.type, row.path, row.run),"dash-action-link");

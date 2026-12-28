@@ -149,6 +149,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if det := strings.TrimSpace(c.Details); (attempt == nil || attempt.Retry == 0) && det != "" && !strings.Contains(prompt, det) {
 		prompt += "\n\n케이스 상세 설명 및 요구사항:\n" + det
 	}
+	if err := s.adoptLegacySessionHome(seat, sessID); err != nil {
+		return InvestigateResult{}, err
+	}
 	instForTurn, markInstDelivered := s.seatInstructionsForTurn(seat, sessID, false)
 	if instForTurn != "" {
 		prompt = instForTurn + "\n\n" + prompt

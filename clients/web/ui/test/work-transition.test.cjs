@@ -402,7 +402,15 @@ test("CASE-NERV-978: all-work status tones, conditional date sorting, filter res
     {type: "case", id: "CASE-1", title: "Very long case title for layout check", seat: "orders-api", status: "cell_running", data: {created_at: "2026-11-28T09:12:00Z"}},
     {type: "routine", id: "rt_daily", title: "Daily regression", seat: "", status: "paused", data: {}},
   ];
-  renderSandbox.renderWork(root, {owner: "", tab: "", id: ""}, new URLSearchParams(""), items, items, {}, false, false, []);
+  const seatName = id => id === "orders-api" ? "주문 / API" : id;
+  renderSandbox.renderWork(root, {owner: "", tab: "", id: "", seatName}, new URLSearchParams(""), items, items, {}, false, false, []);
+  const ownerLink = findAll(root, n => n.className === "work-owner-link")[0];
+  assert.equal(ownerLink.textContent, "주문 / API");
+  assert.equal(ownerLink.href, "/companions/orders-api?tab=work");
+  assert.equal(findAll(root, n => n.tagName === "OPTION" && n.value === "orders-api")[0].text, "주문 / API");
+  const chip = renderSandbox.workActiveFilters(new URLSearchParams("seat_id=orders-api"), {seatName})[0];
+  assert.equal(chip.display, "주문 / API");
+  assert.equal(chip.value, "orders-api");
 
   // Table header & rows exist
   assert.equal(findAll(root, n => n.className === "work-table-head").length, 1);
