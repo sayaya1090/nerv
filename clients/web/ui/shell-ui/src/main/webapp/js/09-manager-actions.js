@@ -195,13 +195,19 @@
     } catch(err) {
       if (current===epoch && err.status===409) {
         await refresh();
-        if (current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 판단 근거를 확인하고 다시 선택하세요."), true, true);
+        if (current===epoch) showNotice(inboxConflictNotice(opt), true, true);
       } else if (current===epoch) {
         fail(err);
       }
     } finally {
       submitting=false;
     }
+  }
+
+  function inboxConflictNotice(option) {
+    return option === "assign_repair"
+      ? t("shell.conflict.repair", "승인 중 수신함 또는 케이스가 변경됐습니다. 현재 담당자와 상태를 확인한 뒤 배정 요청을 다시 검토하세요.")
+      : t("shell.conflict.inbox", "수신함이 변경됐습니다. 최신 판단 근거를 확인하고 다시 선택하세요.");
   }
   function prune(seatId,seatZone,entryId,label) {
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;

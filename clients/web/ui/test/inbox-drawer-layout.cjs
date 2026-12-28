@@ -33,6 +33,7 @@ async function main() {
     page.setDefaultTimeout(10000);
     const pageErrors = [];
     const repairRequests = [];
+    let repairConflicts = 0;
     let repairFixture = false;
     page.on('pageerror', err => pageErrors.push(err.message));
 
@@ -71,6 +72,10 @@ async function main() {
       }
       if (repairFixture && url.pathname === '/api/decisions/resolve') {
         const body = route.request().postDataJSON();
+        if (!repairConflicts) {
+          repairConflicts++;
+          return route.fulfill({status:409, json:{error:'case changed'}});
+        }
         repairRequests.push(body);
         return route.fulfill({json:{resolved:true, decision_id:body.decision_id, repair_accepted:true, assigned_seat:'UI/UX'}});
       }
@@ -336,6 +341,11 @@ async function main() {
     const repair = page.locator('#nerv-view [data-option-key="assign_repair"]');
     await repair.getByText('Release QA 독립 검증').waitFor();
     await repair.getByText('UI/UX에 수정 배정', {exact:true}).click();
+    await page.locator('#apply').click();
+    await page.getByText(/현재 담당자와 상태를 확인한 뒤 배정 요청을 다시 검토하세요/).first().waitFor({timeout:5000});
+    assert.equal(repairConflicts, 1);
+    assert.equal(repairRequests.length, 0);
+    await repair.getByText('UI/UX에 수정 배정', {exact:true}).click();
     await page.locator('#apply').evaluate(btn => {btn.click(); btn.click();});
     await page.getByText(/UI\/UX에 수정 작업을 배정하고 실행 요청을 접수했습니다/).first().waitFor();
     await page.reload();
@@ -345,7 +355,7 @@ async function main() {
     assert.equal(await repair.count(), 0);
     assert.deepEqual(repairRequests.map(x => [x.case_id,x.decision_id,x.option,x.snapshot_token,x.seat_id]),
       [['CASE-426','dec_repair','assign_repair','snap-426',undefined]]);
-    console.log('PASS CASE-NERV-1146: reply only, explicit assignment, double click and reload');
+    console.log('PASS CASE-NERV-1146: reply only, conflict guidance, explicit assignment, double click and reload');
     console.log('PASS CASE-NERV-784 / CASE-NERV-809 / CASE-NERV-970: inbox toggle height =', desktopMetrics, 'drawer fields =', fieldMetrics, 'mobile =', mobileMetrics);
   } finally {
     await browser.close();

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -64,6 +65,15 @@ func TestRepairAssignment(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := res.(map[string]string)["decision_id"]
+			pending, err := s.LoadCase(ctx, c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			card := pending.Decisions[id]
+			want := caseflow.RepairAssignment{DecisionID: id, WorkspaceID: "test", RepoID: "default", TargetSeat: "magi", VerifierSeat: qa.SeatID, ExecutionType: "execute"}
+			if card.Repair == nil || *card.Repair != want || len(card.ApproveOptions) != 1 || card.ApproveOptions[0] != caseflow.AssignRepair {
+				t.Fatalf("unbound approval: %+v", card)
+			}
 			if err := s.ResolveDecision(ctx, c.ID, id, caseflow.AssignRepair); err == nil {
 				t.Fatal("generic resolution")
 			}
@@ -94,10 +104,29 @@ func TestRepairAssignment(t *testing.T) {
 			if accepted != 1 {
 				t.Fatalf("accepted=%d", accepted)
 			}
-			replayed, err := NewService(s.store, nil).LoadCase(ctx, c.ID)
-			if err != nil || replayed.Repair == nil || replayed.AssignedSeat != "magi" || !replayed.Decisions[id].Resolved {
-				t.Fatalf("restart: %+v %v", replayed, err)
+			// Reopen the ledger without any projection or active-run cache.
+			restart := func() {
+				disk, err := jsonl.New(filepath.Join(filepath.Dir(repo), "state"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				next := NewService(disk, nil).WithDeploymentTier("hybrid-zones").
+					WithRepos(map[string]string{"default": repo}).
+					WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
+					WithEndpoints([]zone.EndpointProfile{*ep}).
+					WithExecutionEngine(s.cells, nil, map[string]port.DelegateAdapter{"magi": del})
+				next.judges = s.judges
+				s = next
+				set("magi", qa.SeatID)
+				replayed, err := s.LoadCase(ctx, c.ID)
+				if err != nil || replayed.Repair == nil || *replayed.Repair != want || replayed.AssignedSeat != "magi" || !replayed.Decisions[id].Resolved {
+					t.Fatalf("restart: %+v %v", replayed, err)
+				}
+				if err := s.ApproveRepair(ctx, c.ID, id, "admin"); err == nil {
+					t.Fatal("replayed approval")
+				}
 			}
+			restart()
 			current, err := s.LoadCase(ctx, c.ID)
 			if err != nil || current.Repair == nil || current.AssignedSeat != "magi" || current.State != caseflow.Coordinating {
 				t.Fatalf("assignment %+v %v", current, err)
@@ -114,11 +143,14 @@ func TestRepairAssignment(t *testing.T) {
 			if pass != (err == nil) || pass != (out.ResultingHillState == caseflow.Verified) {
 				t.Fatalf("pass=%v stat=%v state=%s", pass, err, out.ResultingHillState)
 			}
-			if err := s.ApproveRepair(ctx, c.ID, id, "admin"); err == nil {
-				t.Fatal("duplicate approval")
-			}
+			restart()
 			if _, err := s.SolveCaseAutonomously(ctx, req); err == nil {
 				t.Fatal("duplicate dispatch")
+			}
+			cases, err := s.store.ListCases(ctx)
+			t.Logf("after two restarts cases=%v execute=%d verify=%d type=%s target=%s verifier=%s", cases, del.writes.Load(), del.checks.Load(), want.ExecutionType, want.TargetSeat, want.VerifierSeat)
+			if err != nil || len(cases) != 1 || cases[0] != c.ID || del.writes.Load() != 1 || del.checks.Load() != 1 {
+				t.Fatal("duplicate work", err)
 			}
 			outputs, err := s.ListCaseAgentOutputs(ctx, c.ID, c.Zone)
 			if err != nil {

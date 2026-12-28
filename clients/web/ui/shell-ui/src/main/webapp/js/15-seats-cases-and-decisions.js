@@ -787,7 +787,10 @@
         err = Object.assign(new Error(waiverNotice(key)), {status: err.status});
       }
       bgOpErrMsg = String(err?.message || err || "");
-      if (current===epoch && err.status===409 && action.kind==="decision") {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
+      if (current===epoch && err.status===409 && action.kind==="decision") {
+        await refresh();
+        if (current===epoch) showNotice(inboxConflictNotice(action.body.option), true, true);
+      }
       else if (current===epoch && err.status===400 && action.kind==="decision") {
         const key = action.body.case_id+"/"+action.body.decision_id;
         evidenceInvalidated?.(key);

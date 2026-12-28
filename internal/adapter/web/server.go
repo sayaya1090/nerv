@@ -777,6 +777,10 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err = s.svc.ApproveRepair(r.Context(), req.CaseID, req.DecisionID, s.webActorID(r))
+		if errors.Is(err, port.ErrLedgerSeqConflict) {
+			writeJSONError(w, http.StatusConflict, "승인 중 케이스가 변경되어 수정 배정을 중단했습니다. 수신함을 새로고침하고 담당자와 상태를 확인하세요.")
+			return
+		}
 	} else if req.Option == "answer_text" && card.NativeQuestion != nil {
 		err = s.svc.AnswerNativeQuestion(r.Context(), req.CaseID, req.DecisionID, req.Answer)
 	} else {

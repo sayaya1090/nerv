@@ -910,6 +910,7 @@
   "shell.confirm.shared_edit_title": "Edit Cluster-Shared Setting",
   "shell.confirm.title": "Confirm decision",
   "shell.conflict.inbox": "The decision inbox changed. Review the latest evidence and choose again.",
+  "shell.conflict.repair": "The inbox or case changed during approval. Check the current assignee and case status before reviewing the repair request again.",
   "shell.connecting": "Connecting",
   "shell.diagram.zoomHint": "Click to enlarge (zoomable)",
   "shell.diagram.zoomHintScroll": "Scroll horizontally or click to enlarge (zoomable)",

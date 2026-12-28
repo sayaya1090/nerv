@@ -910,6 +910,7 @@
   "shell.confirm.shared_edit_title": "클러스터 공유 설정 편집",
   "shell.confirm.title": "결정 확인",
   "shell.conflict.inbox": "수신함이 변경됐습니다. 최신 판단 근거를 확인하고 다시 선택하세요.",
+  "shell.conflict.repair": "승인 중 수신함 또는 케이스가 변경됐습니다. 현재 담당자와 상태를 확인한 뒤 배정 요청을 다시 검토하세요.",
   "shell.connecting": "연결 중",
   "shell.diagram.zoomHint": "클릭하여 크게 보기 (확대/축소 가능)",
   "shell.diagram.zoomHintScroll": "가로 스크롤 또는 클릭하여 크게 보기 (확대/축소 가능)",

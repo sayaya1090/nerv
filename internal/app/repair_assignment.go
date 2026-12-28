@@ -66,7 +66,10 @@ func (s *Service) checkRepair(ctx context.Context, c *caseflow.Case, a *caseflow
 	if err := authorizeWork(ctx, c.WorkspaceID, c.ID); err != nil {
 		return err
 	}
-	if a.ExecutionType != "execute" || a.TargetSeat == a.VerifierSeat || c.Zone != zone.Secure || c.WorkspaceID == "" || c.WorkspaceID != a.WorkspaceID || c.VerificationTarget != nil || c.RemoteHandoff != nil || c.ParentCase != "" || c.BackMerge != nil || c.Aborted || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived {
+	if a.ExecutionType != "execute" || a.TargetSeat == a.VerifierSeat {
+		return errors.New("수정 배정에는 execute 유형과 별도 검증자가 필요합니다. 배정 요청을 다시 작성하세요")
+	}
+	if c.Zone != zone.Secure || c.WorkspaceID == "" || c.WorkspaceID != a.WorkspaceID || c.VerificationTarget != nil || c.RemoteHandoff != nil || c.ParentCase != "" || c.BackMerge != nil || c.Aborted || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived {
 		return errors.New("수정 배정 불가. 워크스페이스와 일반 보안 케이스 여부를 확인하세요")
 	}
 	seats, err := s.caseSeats(ctx, c)
@@ -99,7 +102,10 @@ func (s *Service) ApproveRepair(ctx context.Context, caseID, id, actor string) e
 	}
 	d := c.Decisions[id]
 	a := d.Repair
-	if a == nil || a.DecisionID != id || d.RefID != a.VerifierSeat || d.EffectiveRiskTier() == caseflow.RiskHigh || d.Kind != caseflow.KindAgentClarify || d.Zone != c.Zone || d.CaseID != caseID || d.Resolved || !d.BlockingCase || c.State != caseflow.BlockedOnDecision || c.AssignedSeat != a.VerifierSeat || c.Repair != nil {
+	if a != nil && d.Zone != c.Zone {
+		return errors.New("결정과 케이스의 구역이 다릅니다. 보안 구역에서 배정 요청을 다시 확인하세요")
+	}
+	if a == nil || a.DecisionID != id || d.RefID != a.VerifierSeat || d.EffectiveRiskTier() == caseflow.RiskHigh || d.Kind != caseflow.KindAgentClarify || d.CaseID != caseID || d.Resolved || !d.BlockingCase || c.State != caseflow.BlockedOnDecision || c.AssignedSeat != a.VerifierSeat || c.Repair != nil {
 		return errors.New("이미 처리됐거나 담당자 또는 상태가 변경되었습니다. 수신함을 새로고침하세요")
 	}
 	if err := s.checkRepair(ctx, c, a); err != nil {
