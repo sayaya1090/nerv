@@ -16,6 +16,12 @@ import (
 )
 
 func TestAgentWaiverHTTP(t *testing.T) {
+	for _, status := range []delivery.MilestoneStatus{delivery.MilestoneBlocked, delivery.MilestoneFailed} {
+		t.Run(string(status), func(t *testing.T) { testAgentWaiverHTTP(t, status) })
+	}
+}
+
+func testAgentWaiverHTTP(t *testing.T, initial delivery.MilestoneStatus) {
 	ctx := t.Context()
 	dir := t.TempDir()
 	st, err := jsonl.New(dir)
@@ -23,10 +29,10 @@ func TestAgentWaiverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := app.NewService(st, nil)
-	const id, ms, dec = "REL-WAIVER", "out-of-band-deploy", "dec_waiver"
+	const id, ms = "REL-WAIVER", "out-of-band-deploy"
 	rel := delivery.Release{ReleaseID: id, Version: "v1.0.0", Title: "Waiver test", Zone: zone.Secure, State: delivery.ReleaseTesting,
 		Deployment:   delivery.DeploymentPlan{Environment: delivery.EnvProduction, CandidateSHA: strings.Repeat("b", 40)},
-		TestSchedule: []delivery.TestMilestone{{MilestoneID: ms, Title: "Independent deployment", Mode: delivery.MilestoneModeAgentAuto, Status: delivery.MilestoneFailed}}}
+		TestSchedule: []delivery.TestMilestone{{MilestoneID: ms, Title: "Independent deployment", Mode: delivery.MilestoneModeAgentAuto, Status: initial}}}
 	rel.TestSchedule = append(rel.TestSchedule, delivery.TestMilestone{MilestoneID: "other", Title: "Other", Status: delivery.MilestoneFailed})
 	raw, err := json.Marshal(rel)
 	if err != nil {
@@ -35,10 +41,6 @@ func TestAgentWaiverHTTP(t *testing.T) {
 	if _, err := st.AppendGlobal(ctx, zone.Secure, ledger.Event{Type: ledger.ReleasePlanned, Zone: zone.Secure, Data: raw}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.RequestMilestoneWaive(ctx, "", dec, id, ms, "reviewed"); err != nil {
-		t.Fatal(err)
-	}
-
 	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "test-manager"})
 	if err != nil {
 		t.Fatal(err)
@@ -50,45 +52,92 @@ func TestAgentWaiverHTTP(t *testing.T) {
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
 		if w.Code != want {
-			t.Fatalf("%s %s: %d want %d: %.200s", method, path, w.Code, want, w.Body.String())
+			t.Fatalf("%s %s: %d want %d", method, path, w.Code, want)
 		}
 		if want == 403 && !strings.Contains(w.Body.String(), "approve_waive") {
 			t.Fatalf("wrong rejection: %s", w.Body.String())
 		}
 		return w
 	}
-	read := func() delivery.TestMilestone {
+	read := func(wantApproval string) delivery.TestMilestone {
 		w := call("GET", "/api/releases?zone=secure&async=1", "", 200)
 		var data struct {
 			Releases []struct {
-				Release delivery.Release `json:"release"`
+				Release  delivery.Release  `json:"release"`
+				Approved map[string]string `json:"approved_waive_decisions"`
 			} `json:"releases"`
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || len(data.Releases) != 1 {
 			t.Fatalf("GET: %v %.160s", err, w.Body.String())
 		}
+		if got := data.Releases[0].Approved[ms]; got != wantApproval {
+			t.Fatalf("approved_waive_decisions[%s] = %q, want %q", ms, got, wantApproval)
+		}
 		return data.Releases[0].Release.TestSchedule[0]
 	}
 	const path = "/api/releases/" + id + "/milestones/" + ms
-	const body = `{"status":"waived","waive_decision_id":"dec_waiver","add_comment":"  reviewed outage  "}`
-	call(http.MethodPost, path, body, 403)
-	receipt, err := svc.InspectDecisionEvidence(ctx, "", dec, "web:mgr")
-	if err != nil {
-		t.Fatal(err)
+	if m := read(""); m.Status != initial {
+		t.Fatal("unexpected initial gate")
 	}
-	if err := svc.ResolveDecisionVerified(ctx, "", dec, "approve_waive", receipt.EvidenceToken, "web:mgr"); err != nil {
-		t.Fatal(err)
+	call(http.MethodPost, path, `{"status":"waived","waive_decision_id":"dec_missing","add_comment":"reviewed outage"}`, 403)
+	requested := call("POST", "/api/releases/"+id+"/request-waive", `{"milestone_id":"out-of-band-deploy","reason":"reviewed"}`, 200)
+	var receipt struct {
+		Requested bool   `json:"requested"`
+		Decision  string `json:"decision_id"`
+		Release   string `json:"release_id"`
+		Milestone string `json:"milestone_id"`
 	}
+	if err := json.Unmarshal(requested.Body.Bytes(), &receipt); err != nil || !receipt.Requested || receipt.Decision == "" || receipt.Release != id || receipt.Milestone != ms {
+		t.Fatal("invalid waiver request receipt")
+	}
+	dec := receipt.Decision
+	body := `{"status":"waived","waive_decision_id":"` + dec + `","add_comment":"  reviewed outage  "}`
+	if m := read(""); m.Status != initial {
+		t.Fatal("request closed gate")
+	}
+	var inbox struct {
+		Snapshot string `json:"snapshot_token"`
+		Items    []struct {
+			Decision string `json:"decision_id"`
+			Ref      string `json:"ref_id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(call("GET", "/api/inbox?zone=secure", "", 200).Body.Bytes(), &inbox); err != nil || inbox.Snapshot == "" {
+		t.Fatal("missing inbox snapshot")
+	}
+	if len(inbox.Items) != 1 || inbox.Items[0].Decision != dec || inbox.Items[0].Ref != id+":"+ms {
+		t.Fatal("inbox target differs from request")
+	}
+	var evidence struct {
+		Token string `json:"evidence_token"`
+	}
+	if err := json.Unmarshal(call("POST", "/api/decisions/evidence", `{"decision_id":"`+dec+`"}`, 200).Body.Bytes(), &evidence); err != nil || evidence.Token == "" {
+		t.Fatal("missing evidence receipt")
+	}
+	payload, _ := json.Marshal(map[string]string{"decision_id": dec, "option": "approve_waive", "snapshot_token": inbox.Snapshot, "evidence_token": evidence.Token})
+	resolved := call("POST", "/api/decisions/resolve", string(payload), 200)
+	var result struct {
+		Resolved bool   `json:"resolved"`
+		Decision string `json:"decision_id"`
+	}
+	if err := json.Unmarshal(resolved.Body.Bytes(), &result); err != nil || !result.Resolved || result.Decision != dec {
+		t.Fatal("missing resolution receipt")
+	}
+	if m := read(dec); m.Status != initial || m.WaiveDecisionID != "" {
+		t.Fatal("approval alone changed the gate")
+	}
+	t.Logf("request-waive 200 → inbox target matched → resolve 200 → approved_waive_decisions matched, status=%s", initial)
 	call(http.MethodPost, path, strings.Replace(body, dec, "dec_other", 1), 403)
 	call(http.MethodPost, "/api/releases/"+id+"/milestones/other", body, 403)
-	if m := read(); m.Status != delivery.MilestoneFailed || len(m.Comments) > 0 {
+	if m := read(dec); m.Status != initial || len(m.Comments) > 0 {
 		t.Fatal("rejected waiver changed gate")
 	}
 	call(http.MethodPost, path, body, 200)
 	call(http.MethodPost, path, body, 409)
-	if m := read(); m.Status != delivery.MilestoneWaived || m.WaiveDecisionID != dec || m.CompletionReason != "reviewed outage" || m.CompletionKind != "waived" || len(m.Comments) != 1 {
-		t.Fatalf("readback %+v", m)
+	if m := read(""); m.Status != delivery.MilestoneWaived || m.WaiveDecisionID != dec || m.CompletionReason != "reviewed outage" || m.CompletionKind != "waived" || len(m.Comments) != 1 {
+		t.Fatal("waiver status, reason, decision or comment count mismatch")
 	}
+	t.Log("wrong decision/target 403 → apply 200 → duplicate 409 → GET waived, reason matched, comments=1, approval consumed")
 }
 
 func TestPublicationScopeHTTP(t *testing.T) {

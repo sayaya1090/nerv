@@ -512,6 +512,7 @@
   "releases.s071": "통과 처리",
   "releases.s072": "진행 시작",
   "releases.s073": "실패 처리",
+  "releases.waiver.pending": "면제 승인됨 · 적용 대기. 이 관문에 면제를 적용하세요.",
   "releases.s074": "승인된 관문 면제 적용",
   "releases.s075": "관문 면제 요청",
   "releases.s076": "면제 사유",

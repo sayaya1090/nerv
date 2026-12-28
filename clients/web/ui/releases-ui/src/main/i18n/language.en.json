@@ -512,6 +512,7 @@
   "releases.s071": "Record verification pass",
   "releases.s072": "Record running",
   "releases.s073": "Record failure",
+  "releases.waiver.pending": "Waiver approved. Apply it to finish this gate.",
   "releases.s074": "Apply milestone waiver",
   "releases.s075": "Request milestone waiver",
   "releases.s076": "Waiver justification",

@@ -653,6 +653,9 @@ final class MilestoneKanban {
                     failBtn.classList.add("ms-fail-btn");
                 }
                 if (!approvedWaiveId.isEmpty() && !MilestoneStatus.fromWire(status).isDone()) {
+                    HTMLElement pending = add(foot, "span", Labels.t("releases.waiver.pending", "면제 승인됨 · 적용 대기"));
+                    pending.className = "ms-waiver-pending";
+                    pending.setAttribute("role", "status");
                     textActionWithIcon(foot, Labels.t("releases.s074", "승인 면제 적용"),
                             () -> Host.updateReleaseMilestone(relId, msId, "waived", "", approvedWaiveId), Icons.SHIELD_CHECK);
                 }

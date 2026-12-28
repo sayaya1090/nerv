@@ -377,10 +377,14 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   let releaseRows = releases;
   let plannedBody = null;
   let mergePredecessorReq = null;
-  let waiverMode = 'reject', releaseReadCount = 0;
+  let waiverMode = 'reject', savedWaivers = 0;
   const waiverPosts = [];
+  let decision;
+  const waiverStages = [];
   let releaseWaiverPost;
   const pendingWaiver = new Promise(resolve => {releaseWaiverPost = resolve;});
+  let releaseReadback;
+  const pendingReadback = new Promise(resolve => {releaseReadback = resolve;});
 
   await page.routeWebSocket('**/api/stream?*', ws => {
     ws.onMessage(() => ws.send(JSON.stringify({type: 'stream.ready', zone: 'secure', cursors: {}})));
@@ -406,13 +410,48 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
         },
       });
     }
+    if (url.pathname === '/api/releases/' + firstId + '/request-waive') {
+      assert.equal(req.method(), 'POST');
+      assert.equal(req.postDataJSON().decision_id, undefined);
+      const {milestone_id, reason} = req.postDataJSON();
+      assert.equal(reason, 'isolated drill');
+      assert.equal(milestone_id, 'out-of-band-deploy');
+      decision = {decision_id:'dec_waive_' + firstId + '_' + milestone_id, case_id:'', kind:'milestone_waive', zone:'secure',
+        risk_tier:'high', ref_id:firstId + ':' + milestone_id, headline:'Independent deployment waiver',
+        tried_and_evidence:[reason], approve_options:['approve_waive'],
+        options:[{option_id:'approve_waive',label:'Approve once'}]};
+      waiverStages.push('request');
+      return route.fulfill({json:{requested:true,release_id:firstId,milestone_id,decision_id:decision.decision_id}});
+    }
+    if (url.pathname === '/api/inbox') {
+      return route.fulfill({json:{zone:'secure',snapshot_token:'snap-waiver',items:decision ? [decision] : []}});
+    }
+    if (url.pathname === '/api/decisions/evidence') {
+      assert.equal(req.postDataJSON().decision_id, decision.decision_id);
+      waiverStages.push('evidence');
+      return route.fulfill({json:{evidence_token:'test-receipt'}});
+    }
+    if (url.pathname === '/api/decisions/resolve') {
+      const body = req.postDataJSON();
+      assert.equal(body.option, 'approve_waive');
+      assert.equal(body.snapshot_token, 'snap-waiver');
+      assert.equal(body.decision_id, decision.decision_id);
+      assert.ok(body.evidence_token === 'test-receipt');
+      waiverStages.push('resolve');
+      releases[0].approved_waive_decisions = {'out-of-band-deploy':decision.decision_id};
+      decision = null;
+      return route.fulfill({json:{resolved:true,decision_id:body.decision_id}});
+    }
     if (url.pathname === '/api/releases/' + releases[0].release.release_id + '/milestones/out-of-band-deploy' && req.method() === 'POST') {
       const body = req.postDataJSON();
       waiverPosts.push(body);
-      if (waiverMode === 'reject') return route.fulfill({status: 403, json: {error:'approval mismatch'}});
+      if (savedWaivers) return route.fulfill({status:409, json:{error:'already consumed'}});
+      assert.equal(body.waive_decision_id, releases[0].approved_waive_decisions['out-of-band-deploy']);
+      if (waiverMode === 'reject') return route.fulfill({status: 403, json: {error:'sensitive-test-marker'}});
       if (waiverMode === 'offline') return route.abort('failed');
       if (waiverMode === 'save') {
         await pendingWaiver;
+        savedWaivers++;
         Object.assign(releases[0].release.test_schedule[0], {status:'waived', completion_kind:'waived',
           completion_reason:body.add_comment, waive_decision_id:body.waive_decision_id});
         delete releases[0].approved_waive_decisions;
@@ -420,7 +459,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
       return route.fulfill({json:{updated:true,release:releases[0].release}});
     }
     if (url.pathname === '/api/releases' && req.method() === 'GET') {
-      releaseReadCount++;
+      if (savedWaivers) await pendingReadback;
       return route.fulfill({
         json: {
           zone: 'secure',
@@ -480,7 +519,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
     if (url.pathname === '/api/cases') {
       return route.fulfill({
         json: {
-          zone: currentZone,
+          zone: 'secure',
           cases: [
             {case_id: 'CASE-M1', goal: '모바일 캐러셀 높이 동기화 테스트', state: 'cell_running', assigned_seat: 'operator'},
             {case_id: 'CASE-M2', goal: '완료된 케이스 샘플', state: 'verified', assigned_seat: 'operator'},
@@ -562,7 +601,28 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
 
   await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
   await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});
-  await loginTo(page, '/releases/REL-2026.12.25-v0.10.90');
+  // Inspect the browser's wire response independently of the mock's state.
+  // Never log headers, receipts, snapshot tokens or raw response bodies.
+  const milestone = 'out-of-band-deploy';
+  const releasesGET = () => page.waitForResponse(r =>
+    r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/releases');
+  async function verifyRead(response, status, approval, savedReason, savedDecision) {
+    assert.equal(response.status(), 200);
+    const row = (await response.json()).releases.find(row => row.release.release_id === firstId);
+    const ms = row.release.test_schedule.find(item => item.milestone_id === milestone);
+    assert.equal(ms.mode, 'agent_auto');
+    assert.equal(ms.status, status);
+    assert.equal(row.approved_waive_decisions?.[milestone], approval);
+    if (savedReason) {
+      assert.equal(ms.completion_kind, 'waived');
+      assert.equal(ms.completion_reason, savedReason);
+      assert.equal(ms.waive_decision_id, savedDecision);
+    }
+    console.log('1090 GET /api/releases 200 status=' + status + ' approved_waive_decisions[target]=' + Boolean(approval));
+  }
+  const initialRead = releasesGET();
+  await loginTo(page, '/releases/' + firstId);
+  await verifyRead(await initialRead, 'blocked');
   const held = page.locator('[data-verification-hold]').first();
   await held.waitFor({state:'visible'});
   for (const value of ['chk-1','chk-3','runner access','Actions job','Release QA','resume CASE-393']) assert.ok((await held.textContent()).includes(value));
@@ -571,26 +631,63 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   assert.match(await recovery.textContent({timeout: 8000}), /재시도 소진.*09:04.*CASE-359/);
   await page.locator('[data-verification-case-id="CASE-359"]').first().waitFor({state: 'attached'});
 
-  // Failed agent gate with an operator-approved waiver. Exercise the actual GWT button.
+  // Keep the held gate blocked through inbox approval. Only apply can close it.
   const gate = releases[0].release.test_schedule[0];
-  gate.status = 'failed';
-  delete gate.verification_hold;
-  releases[0].approved_waive_decisions = {'out-of-band-deploy':'dec_waive'};
-  const card = page.locator('[data-milestone-key$=":out-of-band-deploy"]').first();
+  const card = page.locator('[data-milestone-key="' + firstId + ':' + milestone + '"]');
+  assert.equal(await card.locator('.ms-waiver-pending').count(), 0);
+  const box = card.locator('.waive-request-box');
+  await box.locator('summary').click();
+  await box.locator('input').fill('isolated drill');
+  const requested = page.waitForResponse(r => r.url().endsWith('/request-waive'));
+  await box.locator('.ms-drawer-actions > *').first().click();
+  const receipt = await requested;
+  assert.equal(receipt.status(), 200);
+  const {decision_id: approvalId, requested: accepted} = await receipt.json();
+  assert.ok(accepted && approvalId);
+  console.log('1090 POST request-waive 200 decision issued');
+  // Keep the same document so a full reload cannot mask stale release data.
+  await page.locator('#railNav .dest[href="/inbox"]').click();
+  await page.locator('#nerv-view [data-option-key="approve_waive"] .inbox-option-action > *').click();
+  const resolved = page.waitForResponse(r => r.request().method() === 'POST' &&
+    new URL(r.url()).pathname === '/api/decisions/resolve');
+  await page.locator('#apply').click();
+  const resolution = await resolved;
+  assert.equal(resolution.status(), 200);
+  const result = await resolution.json();
+  assert.equal(result.resolved, true);
+  assert.equal(result.decision_id, approvalId);
+  const notice = pattern => page.locator('md-toast[open]').filter({hasText:pattern}).last().waitFor({state:'attached'});
+  await notice(/적용 대기|pending application/);
+  assert.deepEqual(waiverStages, ['request','evidence','resolve']);
+  assert.equal(gate.status, 'blocked');
+  assert.equal(waiverPosts.length, 0);
+  console.log('1090 POST /api/decisions/resolve 200 resolved=true gate=blocked applies=0');
   const applyWaiver = card.locator('.ms-card-footer button, .ms-card-footer md-text-button')
     .filter({hasText:/면제 적용|Apply.*waiver/i}).first();
-  const notice = pattern => page.locator('md-toast[open]').filter({hasText:pattern}).last().waitFor({state:'attached'});
   const reason = 'reviewed original records';
   for (const mode of ['reject','offline','stale','save']) {
     waiverMode = mode;
-    await loginTo(page, '/releases/' + firstId);
+    const pendingRead = releasesGET();
+    if (mode === 'reject') {
+      await page.locator('#railNav .dest[href="/releases"]').click();
+    } else {
+      await loginTo(page, '/releases/' + firstId);
+    }
+    await verifyRead(await pendingRead, 'blocked', approvalId);
+    await card.locator('.ms-waiver-pending').filter({hasText:/적용 대기|Waiver approved\. Apply it/i}).waitFor({state:'visible'});
+    assert.equal(await box.count(), 0);
     await applyWaiver.waitFor({state:'visible'});
-    const reads = releaseReadCount, posts = waiverPosts.length;
+    console.log('1090 card=pending action=apply scenario=' + mode);
+    const posts = waiverPosts.length;
+    const readback = mode === 'save' || mode === 'stale'
+      ? page.waitForResponse(r => waiverPosts.length > posts && r.request().method() === 'GET' &&
+          new URL(r.url()).pathname === '/api/releases')
+      : null;
     page.once('dialog', dialog => dialog.accept('  ' + reason + '  '));
     const sent = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/milestones/out-of-band-deploy'));
     await applyWaiver.click();
     const req = await sent;
-    assert.deepEqual(req.postDataJSON(), {status:'waived', artifact_uri:'', waive_decision_id:'dec_waive', add_comment:reason});
+    assert.deepEqual(req.postDataJSON(), {status:'waived', artifact_uri:'', waive_decision_id:approvalId, add_comment:reason});
     if (mode === 'save') {
       await applyWaiver.dispatchEvent('click');
       assert.equal(await card.locator('[data-completion-kind]').count(), 0);
@@ -598,21 +695,43 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
     }
     const response = await req.response();
     assert.equal(response?.status(), mode === 'reject' ? 403 : mode === 'offline' ? undefined : 200);
+    console.log('1090 POST /milestones/' + milestone + ' reason=matched response=' + (response?.status() ?? 'offline'));
+    if (readback) {
+      assert.equal((await response.json()).updated, true);
+      if (mode === 'save') {
+        await notice(/재조회가 지연|If readback is delayed/);
+        assert.equal(await card.locator('[data-completion-kind]').count(), 0);
+        releaseReadback();
+        await verifyRead(await readback, 'waived', undefined, reason, approvalId);
+      } else {
+        await verifyRead(await readback, 'blocked', approvalId);
+      }
+    }
     if (mode === 'save') {
       const summary = card.locator('[data-completion-kind="waived"]');
       await summary.waitFor({state:'visible'});
       assert.ok((await summary.textContent()).includes(reason));
-      assert.ok((await summary.textContent()).includes('dec_waive'));
+      assert.ok((await summary.textContent()).includes(approvalId));
       await notice(/면제 적용을 확인|Waiver confirmed/);
     } else {
-      await notice(mode === 'reject' ? /HTTP 403.*approval mismatch/
+      await notice(mode === 'reject' ? /HTTP 403/
         : mode === 'offline' ? /통신 오류|No waiver response/ : /저장 결과를 확인하지|Could not verify/);
       assert.equal(await card.locator('[data-completion-kind]').count(), 0);
       assert.ok(await applyWaiver.isVisible());
+      assert.equal(await page.locator('md-toast').filter({hasText:'sensitive-test-marker'}).count(), 0);
     }
     assert.equal(waiverPosts.length, posts + 1);
-    if (mode === 'save' || mode === 'stale') assert.ok(releaseReadCount > reads);
+    assert.equal(savedWaivers, mode === 'save' ? 1 : 0);
   }
+  const reloadRead = releasesGET();
+  await loginTo(page);
+  await verifyRead(await reloadRead, 'waived', undefined, reason, approvalId);
+  await card.locator('[data-completion-kind="waived"]').filter({hasText:reason}).filter({hasText:approvalId}).waitFor({state:'visible'});
+  assert.equal(await applyWaiver.count(),0);
+  assert.equal(await card.locator('.ms-waiver-pending').count(),0);
+  assert.equal(waiverPosts.length, 4, 'duplicate click and reload must not replay the POST');
+  console.log('1090 reload card=waived reason=matched decision=matched saves=1 applyButtons=0');
+  console.log('PASS blocked waiver: request → inbox evidence → resolve → approval pending → apply → reload');
   await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
   await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});
   const closure = page.locator('[data-completion-kind="manual"]').first();
