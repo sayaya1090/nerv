@@ -3,12 +3,14 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -60,7 +62,37 @@ type gitTagObject struct {
 var releaseTagName = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9._+-]{0,199}$")
 var notesRange = regexp.MustCompile("(?m)^\\| \\*\\*비교 범위\\*\\* \\| `([A-Za-z0-9_+./-]+)\\.\\.\\.([a-fA-F0-9]{8,64})` \\|\\r?$")
 
-func (g *GitHubConnector) ReadReleaseTag(ctx context.Context, tag, candidate string) port.ReleaseTagObservation {
+// CheckReleaseWorkflow mirrors the version/sha contract of release-tag.yml.
+// The workflow still performs its own check to guard against concurrent writers.
+func (g *GitHubConnector) CheckReleaseWorkflow(ctx context.Context, workflow, candidate string, inputs map[string]string) error {
+	file := strings.TrimPrefix(workflow, ".github/workflows/")
+	if file != "release-tag.yml" {
+		return nil
+	}
+	if !delivery.ValidCommitRevision(candidate) || (inputs["sha"] != "" && !strings.EqualFold(inputs["sha"], candidate)) {
+		return fmt.Errorf("release-tag.yml: 태그 대상 SHA와 릴리즈 후보가 일치하지 않습니다")
+	}
+	tag := strings.TrimSpace(inputs["version"])
+	if tag == "" {
+		return fmt.Errorf("release-tag.yml: 릴리즈 버전이 필요합니다")
+	}
+	if !strings.HasPrefix(tag, "v") {
+		tag = "v" + tag
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	o := g.observeTagRef(ctx, tag, candidate)
+	switch o.Status {
+	case "missing", "match":
+		return nil
+	case "mismatch":
+		return fmt.Errorf("태그 %s 충돌: 원격 커밋 %s, 후보 %s. 기존 태그를 보존하고 새 버전으로 계획하세요", tag, o.CommitSHA, candidate)
+	default:
+		return fmt.Errorf("릴리즈 태그 확인 실패 (%s): 원격 조회 권한과 태그를 확인한 후 다시 시도하세요", o.Status)
+	}
+}
+
+func (g *GitHubConnector) observeTagRef(ctx context.Context, tag, candidate string) port.ReleaseTagObservation {
 	o := port.ReleaseTagObservation{Status: "invalid_tag", NotesStatus: "not_checked"}
 	if !releaseTagName.MatchString(tag) || strings.Contains(tag, "..") || strings.HasSuffix(tag, ".") || strings.HasSuffix(tag, ".lock") {
 		return o
@@ -80,9 +112,15 @@ func (g *GitHubConnector) ReadReleaseTag(ctx context.Context, tag, candidate str
 			o.Status = "match"
 		}
 	}
-	if o.Status == "permission_denied" || o.Status == "rate_limited" {
+	return o
+}
+
+func (g *GitHubConnector) ReadReleaseTag(ctx context.Context, tag, candidate string) port.ReleaseTagObservation {
+	o := g.observeTagRef(ctx, tag, candidate)
+	if o.Status == "invalid_tag" || o.Status == "permission_denied" || o.Status == "rate_limited" {
 		return o
 	}
+	name := url.PathEscape(tag)
 	var notes struct {
 		Tag  string `json:"tag_name"`
 		Body string `json:"body"`

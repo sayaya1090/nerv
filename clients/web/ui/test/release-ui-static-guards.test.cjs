@@ -1,0 +1,192 @@
+'use strict';
+
+// Consolidated static source/CSS/i18n regression guards for /releases UI.
+// Replaces fragmented single-case static files:
+//   - release-auto-merge.test.cjs
+//   - release-branch-ui.test.cjs
+//   - release-copy-controls.test.cjs
+//   - release-decisions-decoupled.test.cjs
+//   - release-pipeline-mobile-vertical.test.cjs
+//   - release-pipeline-multi-active.test.cjs
+//   - release-predecessor-propagation.test.cjs
+// (Full KO/EN key-set equality is enforced centrally by i18n-integrity.test.cjs.)
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { readModuleJava } = require('./_java_module_reader.cjs');
+
+const uiRoot = path.resolve(__dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), 'utf8');
+const readJson = (rel) => JSON.parse(read(rel));
+
+test('CASE-NERV-426: /releases/new exposes #new-rel-auto-merge (default ON) and planRelease toast shows auto_merge_result summary', () => {
+  const formJava = read('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePlanForm.java');
+  const routingJs = read('shell-ui/src/main/webapp/js/09-manager-actions.js');
+
+  assert.match(formJava, /new-rel-auto-merge/, 'ReleasePlanForm.java should render #new-rel-auto-merge checkbox');
+  assert.match(formJava, /auto_merge_prs/, 'ReleasePlanForm.java should send auto_merge_prs in POST /api/releases body');
+  assert.match(routingJs, /auto_merge_result/, '09-manager-actions.js planRelease doneNotice should display auto_merge_result summary');
+
+  const ko = readJson('releases-ui/src/main/i18n/language.ko.json');
+  const en = readJson('releases-ui/src/main/i18n/language.en.json');
+  assert.ok(ko['releases.plan.autoMergePRs'], 'KO i18n missing releases.plan.autoMergePRs');
+  assert.ok(en['releases.plan.autoMergePRs'], 'EN i18n missing releases.plan.autoMergePRs');
+});
+
+test('CASE-NERV-455: planRelease opens live merge progress dialog and handlePlanRelease wires OnProgress & auto conflict resolution', () => {
+  const routingJs = read('shell-ui/src/main/webapp/js/09-manager-actions.js');
+  assert.match(routingJs, /function openProgressOnlyConfirm\(/, '09-manager-actions.js should define openProgressOnlyConfirm');
+  assert.match(routingJs, /openProgressOnlyConfirm\(\s*t\("shell\.progress\.plan_merge_title"/, 'planRelease should open progress dialog for auto-merge');
+  assert.match(routingJs, /\{kind:\s*"merge_release_prs",\s*releaseId:\s*relId\}/, 'planRelease should subscribe to merge_release_prs operation.progress events');
+  assert.match(routingJs, /closeConfirm\(\);/, 'planRelease should close progress dialog when finished');
+  const planReleaseBody = routingJs.match(/function planRelease\(releaseJson\) \{[\s\S]*?\n  \}/);
+  assert.ok(planReleaseBody, 'planRelease function must exist');
+  assert.doesNotMatch(planReleaseBody[0], /submitting\s*=\s*true/, 'planRelease must not set submitting=true before calling postManagerAction (which aborts when submitting is true)');
+
+  const shellKo = readJson('shell-ui/src/main/i18n/language.ko.json');
+  const shellEn = readJson('shell-ui/src/main/i18n/language.en.json');
+  assert.ok(shellKo['shell.progress.plan_merge_title'], 'KO shell-ui i18n missing shell.progress.plan_merge_title');
+  assert.ok(shellEn['shell.progress.plan_merge_title'], 'EN shell-ui i18n missing shell.progress.plan_merge_title');
+});
+
+test('CASE-NERV-625: ReleasePlanForm wires #new-rel-branch with auto-sync to version and sends release_branch/base_branch', () => {
+  const formJava = read('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePlanForm.java');
+  assert.match(formJava, /static String defaultReleaseBranchFor\(String version\)/);
+  assert.match(formJava, /"new-rel-branch"/);
+  assert.match(formJava, /host\.draftRelBranch\$/);
+  assert.match(formJava, /host\.draftRelBranchManual/);
+  assert.match(formJava, /host\.draftRelVersion\$\.subscribe/);
+  assert.match(formJava, /body\.put\("release_branch"/);
+  assert.match(formJava, /body\.put\("base_branch"/);
+  assert.match(formJava, /patch\.put\("release_branch"/);
+  assert.match(formJava, /patch\.put\("base_branch"/);
+});
+
+test('CASE-NERV-625: ReleaseDetailCard displays dedicated release_branch chip or direct base branch badge with symmetric i18n', () => {
+  const cardJava = read('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseDetailCard.java');
+  assert.match(cardJava, /str\(r, "release_branch"\)/);
+  assert.match(cardJava, /str\(r, "base_branch"\)/);
+  assert.match(cardJava, /rel-branch-copy/);
+  assert.match(cardJava, /rel-branch-direct/);
+  assert.match(cardJava, /releases\.directBranch/);
+
+  const ko = readJson('releases-ui/src/main/i18n/language.ko.json');
+  const en = readJson('releases-ui/src/main/i18n/language.en.json');
+  for (const key of ['releases.plan.releaseBranch', 'releases.copyReleaseBranchTip', 'releases.directBranch']) {
+    assert.ok(ko[key], `missing KO i18n key: ${key}`);
+    assert.ok(en[key], `missing EN i18n key: ${key}`);
+  }
+});
+
+test('CASE-NERV-398: /releases provides one-click copy buttons for candidate SHA and target branch/tag with execCommand fallback', () => {
+  const relJava = readModuleJava(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java');
+  assert.match(relJava, /appendCopyChip\([\s\S]*?"rel-branch-copy"/, 'Releases.java must render .rel-branch-copy chip');
+  assert.match(relJava, /appendCopyChip\([\s\S]*?"rel-sha-copy"/, 'Releases.java must render .rel-sha-copy chip');
+  assert.match(relJava, /navigator\.clipboard\.writeText/, 'copyToClipboard must use navigator.clipboard.writeText');
+  assert.match(relJava, /execCommand\("copy"\)/, 'copyToClipboard must include execCommand("copy") fallback');
+  assert.match(relJava, /releases\.copied/, 'copy button must show localized copied feedback');
+
+  const css = read('shell-ui/src/main/webapp/console.css');
+  assert.match(css, /\.rel-branch-copy/);
+  assert.match(css, /\.rel-copy-chip\.is-copied/);
+
+  const ko = readJson('releases-ui/src/main/i18n/language.ko.json');
+  const en = readJson('releases-ui/src/main/i18n/language.en.json');
+  for (const k of ['releases.copied', 'releases.copyShaTip', 'releases.copyBranchTip']) {
+    assert.ok(ko[k] && en[k], `missing symmetric releases i18n key ${k}`);
+  }
+});
+
+test('CASE-NERV-307: releases-ui removes deploy_case_id input (#new-rel-deploy-case) and case_id coupling', () => {
+  const planForm = read('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePlanForm.java');
+  const releasesJava = readModuleJava(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java');
+  const kanbanJava = read('releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneKanban.java');
+  const graphJava = read('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePipelineGraph.java');
+  const wsJs = read('shell-ui/src/main/webapp/js/12-releases-and-peers.js');
+
+  assert.doesNotMatch(planForm, /new-rel-deploy-case/);
+  assert.doesNotMatch(planForm, /deploy_case_id/);
+  assert.doesNotMatch(releasesJava, /new-rel-deploy-case/);
+  assert.doesNotMatch(releasesJava, /req-deploy-case/);
+  assert.match(releasesJava, /Host\.requestReleaseDeploy\(relId, "", defSha\)/);
+  assert.doesNotMatch(kanbanJava, /releases\.s069/);
+  assert.match(kanbanJava, /Host\.requestMilestoneWaive\(relId, msId, "", rsn\)/);
+  assert.match(graphJava, /Host\.requestReleaseDeploy\(arId, "", reqSha\)/);
+  assert.match(wsJs, /\.\.\.\(cleanCase \? \{case_id: cleanCase\} : \{\}\)/);
+});
+
+test('CASE-NERV-307: Inbox.java renders release-scoped deploy_approve and milestone_waive cards without case_id', () => {
+  const inboxJava = readModuleJava(uiRoot, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java');
+
+  assert.match(inboxJava, /String refId = str\(row, "ref_id"\)\.trim\(\)/);
+  assert.match(inboxJava, /"deploy_approve"\.equals\(kind\) \|\| "milestone_waive"\.equals\(kind\)/);
+  assert.match(inboxJava, /"\?milestone=" \+ URL\.encodeQueryString\(/);
+  assert.match(inboxJava, /Host\.go\(relRoute\)/);
+});
+
+test('console.css switches release stage dependency graph to vertical column layout on mobile (<=768px)', () => {
+  const css = read('shell-ui/src/main/webapp/console.css');
+  assert.match(
+    css,
+    /@media \(max-width: 768px\)\s*\{[\s\S]*?\.rel-pipe-wrap\s*\{[^}]*overflow-x:\s*visible;[\s\S]*?\.rel-pipe-columns\s*\{[^}]*flex-direction:\s*column;[\s\S]*?\.rel-pipe-col,\s*\.rel-pipe-plan-col\s*\{[^}]*width:\s*100%;/
+  );
+});
+
+test('ReleasePipelineGraph draws vertical bottom-to-top edges with right-gutter bypass and redraws on resize', () => {
+  const java = read('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePipelineGraph.java');
+  assert.match(java, /boolean verticalViewport = DomGlobal\.window\.innerWidth <= 768;/);
+  assert.match(java, /boolean isVertical = verticalViewport \|\| tr\.top >= fr\.bottom - 4;/);
+  assert.match(java, /double y1 = \(fr\.bottom - cr\.top\) \+ canvas\.scrollTop;/);
+  assert.match(java, /double y2 = \(tr\.top - cr\.top\) \+ canvas\.scrollTop - 4;/);
+  assert.match(java, /double gutterX = Math\.max\(rx1, rx2\) \+ 12 \+ \(verticalBypassIdx \* 8\);/);
+  assert.match(java, /SubscriptionBag\.forCurrentPage\(\)\.add\(Observable\.fromEvent\(DomGlobal\.window, "resize"\)/);
+  assert.match(java, /\.debounceTime\(90\)/);
+});
+
+test('CASE-NERV-775: Releases.java prioritizes selected release and unlocked release over upstream-blocked newer release', () => {
+  const src = read('releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java');
+  assert.match(src, /String firstActiveStageForRelease\(JSONObject rel\)/);
+  assert.match(src, /!isStageReleased\(rel, tid\)/);
+  assert.match(src, /String stageId = firstActiveStageForRelease\(rel\);/);
+  assert.match(
+    src,
+    /JSONObject findFirstPendingForStage\(List<JSONObject> rows, String stageId, Set<String> archivedIds, JSONObject stageProj, String preferredReleaseId\)/
+  );
+  assert.match(src, /pendingUpstreamStages\(r, stageId, stageProj\)\.isEmpty\(\)/);
+});
+
+test('CASE-NERV-775: ReleasePipelineGraph.java passes stageProj and selectedGraphReleaseId to pipeline nodes and top CTA banner', () => {
+  const src = read('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePipelineGraph.java');
+  assert.match(
+    src,
+    /host\.findFirstPendingForStage\(rows, pid, archivedIds, proj, host\.selectedGraphReleaseId\)/
+  );
+  assert.match(
+    src,
+    /host\.findFirstPendingForStage\(pRows, pid, archivedIds, proj, host\.selectedGraphReleaseId\)/
+  );
+  assert.doesNotMatch(src, /host\.selectGraphRelease\(/);
+  assert.match(src, /host\.findReleaseRowById\(selRows, scope\)/);
+  assert.match(src, /if \(!scope\.isEmpty\(\) && !scope\.equals\(arId\)\) continue;/);
+  assert.match(src, /host\.selectedGraphStage,\s*host\.selectedGraphReleaseId,\s*new ArrayList<>\(archivedIds\)/);
+});
+
+test('CASE-NERV-793: ReleaseDetailCard and shell-ui wire predecessor_gap banner and one-click mergePredecessorRelease action', () => {
+  const detailJava = read('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseDetailCard.java');
+  const hostJava = read('nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java');
+  const actionsJs = read('shell-ui/src/main/webapp/js/09-manager-actions.js');
+  const bootJs = read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js');
+  const consoleJs = read('shell-ui/src/main/webapp/console.js');
+
+  assert.match(detailJava, /obj\(row,\s*"predecessor_gap"\)/, 'ReleaseDetailCard must read predecessor_gap from release row');
+  assert.match(detailJava, /id\s*=\s*"release-predecessor-gap-banner"/, 'ReleaseDetailCard must render #release-predecessor-gap-banner');
+  assert.match(detailJava, /id\s*=\s*"merge-predecessor-release-btn"/, 'ReleaseDetailCard must render #merge-predecessor-release-btn');
+  assert.match(detailJava, /Host\.mergePredecessorRelease\(/, 'ReleaseDetailCard button must invoke Host.mergePredecessorRelease');
+  assert.match(hostJava, /void mergePredecessorRelease\(/, 'Host.java must declare mergePredecessorRelease bridge method');
+  assert.match(actionsJs, /function mergePredecessorRelease\(/, '09-manager-actions.js must implement mergePredecessorRelease');
+  assert.match(actionsJs, /\/merge-predecessor"/, 'mergePredecessorRelease must POST to /api/releases/{id}/merge-predecessor');
+  assert.match(bootJs, /mergePredecessorRelease/, '50-agent-dock-ui-and-boot.js must export mergePredecessorRelease');
+  assert.ok(consoleJs.includes('function mergePredecessorRelease('), 'assembled console.js must include mergePredecessorRelease');
+});

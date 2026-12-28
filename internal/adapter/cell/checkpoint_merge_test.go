@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 func TestVerifyCheckpointMerge(t *testing.T) {
@@ -59,6 +61,33 @@ func TestVerifyCheckpointMerge(t *testing.T) {
 	normal := run("rev-parse", "HEAD")
 	m, err := NewMultiRepoProvider(map[string]string{"repo": dir}, "repo", t.TempDir())
 	if err != nil {
+		t.Fatal(err)
+	}
+	ranges := []port.CheckpointRange{{Base: base, Head: first}, {Base: first, Head: head}}
+	for _, tc := range []struct {
+		name           string
+		sources        []port.CheckpointRange
+		candidate, tip string
+		want           bool
+	}{
+		{"combined", ranges, squash, tip, true}, {"missing", ranges[:1], squash, tip, false}, {"stale", ranges, base, tip, false}, {"reverted", ranges, squash, reverted, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := m.VerifyCheckpointBundle(context.Background(), "repo", tc.sources, pr, squash, tc.candidate, tc.tip)
+			if (err == nil) != tc.want {
+				t.Fatalf("bundle verification: %v", err)
+			}
+		})
+	}
+	protected := commit("AGENTS.md", "test")
+	// A fast-forward is not a squash. Create a separate commit with the same tree.
+	proof := run("commit-tree", protected+"^{tree}", "-p", normal, "-m", "squash")
+	src := []port.CheckpointRange{{Base: normal, Head: protected}}
+	if err := m.VerifyCheckpointBundle(context.Background(), "repo", src, protected, proof, proof, proof); err == nil {
+		t.Fatal("unapproved protected change")
+	}
+	src[0].AllowProtected = true
+	if err := m.VerifyCheckpointBundle(context.Background(), "repo", src, protected, proof, proof, proof); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

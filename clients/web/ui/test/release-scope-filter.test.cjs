@@ -54,7 +54,6 @@ test('CASE-NERV-733: /releases renders global #release-scope-bar with active chi
     assert.ok(ko[key], `missing KO i18n key: ${key}`);
     assert.ok(en[key], `missing EN i18n key: ${key}`);
   }
-  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), 'releases-ui KO/EN i18n keys must match');
 });
 
 test('CASE-NERV-733: MilestoneKanban, TraceabilityGraph, PipelineGraph, and CI panel all filter by activeScopedReleaseId()', () => {

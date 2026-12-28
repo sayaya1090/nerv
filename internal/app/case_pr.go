@@ -85,7 +85,20 @@ func (s *Service) deliverCasePR(
 	summary string,
 	conn port.ExternalConnector,
 	prCreator port.PullRequestCreator,
-) (port.CreatedPR, error) {
+) (result port.CreatedPR, deliveryErr error) {
+	stage := "시작 · 대상 확인"
+	if s.store != nil {
+		record := func(status OutputStatus) {
+			msg := fmt.Sprintf("자동 PR %s · %s → %s (%s)", status, stage, baseBranch, shortSHA(committedCell.HeadSHA))
+			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{RunID: fmt.Sprintf("%s-pr-%x", c.ID, time.Now().UnixNano()), CaseID: c.ID, TaskID: taskID, SeatID: seat.SeatID, SessionID: sessID, Delegate: "nerv", Zone: effectiveVisibilityZone(c.Zone, seat.Zone), Mode: "auto_pr", Status: status, Headline: msg, Excerpt: msg})
+		}
+		record(OutputStatusIncomplete)
+		defer func() {
+			if deliveryErr != nil {
+				record(OutputStatusFailed)
+			}
+		}()
+	}
 	pusher, ok := s.cells.(port.WorkBranchPusher)
 	if !ok {
 		return port.CreatedPR{}, fmt.Errorf("cell provider does not support remote branch push")
@@ -105,6 +118,7 @@ func (s *Service) deliverCasePR(
 		return port.CreatedPR{}, fmt.Errorf("release ledger unavailable")
 	}
 	remoteBranch := casePRBranchName(c.ID)
+	stage = "브랜치 푸시"
 	if err := pusher.PushWorkBranch(ctx, committedCell, remoteBranch, prCreator.PushAuthToken()); err != nil {
 		return port.CreatedPR{}, fmt.Errorf("원격 브랜치(%s) 푸시 실패: %w", remoteBranch, err)
 	}
@@ -128,6 +142,7 @@ func (s *Service) deliverCasePR(
 	}
 	body.WriteString(fmt.Sprintf("\n---\nCreated automatically by NERV (`%s`, commit `%s`).\n", seat.SeatID, shortSHA(committedCell.HeadSHA)))
 
+	stage = "PR 생성·재사용"
 	created, err := prCreator.CreatePullRequest(ctx, port.CreatePRRequest{
 		HeadBranch: remoteBranch,
 		BaseBranch: baseBranch,
@@ -151,13 +166,17 @@ func (s *Service) deliverCasePR(
 			HeadSHA:    strings.TrimSpace(committedCell.HeadSHA),
 			Title:      title,
 		}); mErr == nil {
-			_, _ = s.store.AppendCase(ctx, c.ID, ledger.Event{
+			stage = "PR 이력 연결"
+			_, linkErr := s.store.AppendCase(ctx, c.ID, ledger.Event{
 				Type:   ledger.CasePRLinked,
 				CaseID: c.ID,
 				Zone:   c.Zone,
 				Actor:  ledger.Actor{Kind: "coordinator", ID: "auto_pr"},
 				Data:   prPayload,
 			})
+			if linkErr != nil {
+				return port.CreatedPR{}, fmt.Errorf("PR #%d 이력 연결 실패: %w", created.Number, linkErr)
+			}
 		}
 	}
 	headline := fmt.Sprintf("PR #%d 생성 완료 (%s -> %s)", created.Number, remoteBranch, baseBranch)

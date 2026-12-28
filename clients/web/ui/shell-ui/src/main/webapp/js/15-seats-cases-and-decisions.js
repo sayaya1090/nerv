@@ -715,7 +715,19 @@
       if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.rolled_back === false ? t("releases.rollingBack","롤백 반영 확인 중") : t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
     },
     async decision(action, current) {
-      const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action.body)});
+      const waiver = action.body.option === "approve_waive";
+      const result = await request("/api/decisions/resolve", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify(action.body),
+        ...(waiver ? {signal: AbortSignal.timeout(30000)} : {})
+      });
+      if (waiver && current === epoch) {
+        if (!result?.resolved || result.decision_id !== action.body.decision_id) throw new Error(waiverNotice("decisionUnknown"));
+        showNotice(waiverNotice("approved"), false, true, "success");
+        await refresh();
+        return;
+      }
       if (current===epoch) {
         await refresh();
         if (current===epoch) {
@@ -766,6 +778,10 @@
       await handler(action, current);
     } catch(err) {
       bgOpFailed = true;
+      if (action.kind === "decision" && action.body.option === "approve_waive") {
+        const key = err.status === 403 ? "forbidden" : err.name === "TimeoutError" ? "decisionTimeout" : "decisionUnknown";
+        err = Object.assign(new Error(waiverNotice(key)), {status: err.status});
+      }
       bgOpErrMsg = String(err?.message || err || "");
       if (current===epoch && err.status===409 && action.kind==="decision") {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
       else if (current===epoch && err.status===400 && action.kind==="decision") {
@@ -842,6 +858,13 @@
         height: 36px !important;
         min-height: 36px !important;
       }
+      @media (max-width: 720px) {
+        :host(.dock-seat) .select,
+        :host(.dock-seat) .field {
+          height: var(--nerv-touch-size, 44px) !important;
+          min-height: var(--nerv-touch-size, 44px) !important;
+        }
+      }
       :host(.dock-seat) .field {
         overflow: hidden !important;
       }
@@ -869,12 +892,15 @@
         max-width: min(92vw, 760px) !important;
       }
       :host(.dock-seat) md-menu {
+        min-width: var(--__menu-min-width, 100%) !important;
         max-width: min(360px, calc(100vw - 24px)) !important;
         --md-menu-item-leading-space: 14px;
         --md-menu-item-trailing-space: 16px;
       }
       @media (max-width: 960px) {
         :host(.dock-seat) md-menu {
+          min-width: var(--__menu-min-width, 100%) !important;
+          max-width: var(--__menu-max-width, min(360px, calc(100vw - 24px))) !important;
           --md-menu-container-max-height: min(44dvh, 280px);
           max-height: min(44dvh, 280px) !important;
           z-index: 80 !important;

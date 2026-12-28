@@ -197,17 +197,16 @@ test('CASE-NERV-1008 / CASE-NERV-1068: dashboard model produces companion rails,
 
   const m = model(data);
 
-  // 1. Companion rails: active companions separated from idle, workload counts preserved
-  assert.ok(m.rails && Array.isArray(m.rails.active) && Array.isArray(m.rails.idle));
-  const devA = m.rails.active.find(r => r.seat === 'dev-a');
-  assert.ok(devA, 'dev-a should be in active rails');
-  assert.equal(devA.caseCount, 1);
-  assert.equal(devA.routineCount, 1);
-  assert.ok(devA.items.some(it => it.kind === 'running'));
-  assert.ok(devA.items.some(it => it.kind === 'scheduled'));
-  assert.ok(devA.items.some(it => it.kind === 'done'));
-  assert.ok(m.rails.idle.includes('idle-seat') && m.rails.idle.includes('idle-bot'));
-  assert.equal(model(data, {seat_id: 'dev-a'}).rails.active.length, 1);
+  // 1. Duplicate companion activity rails removed (CASE-NERV-1097)
+  assert.equal(m.rails, undefined);
+  for (const key of ['dashboard.rails', 'dashboard.railsWindow', 'dashboard.railsNow', 'dashboard.railsEmpty', 'dashboard.railsIdle']) {
+    assert.equal(ko[key], undefined, `removed ko key ${key} must not linger`);
+    assert.equal(en[key], undefined, `removed en key ${key} must not linger`);
+  }
+  const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+  const dashCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/css/23-dashboard.css'), 'utf8');
+  assert.doesNotMatch(dashJs, /dashboardCompanionRails|dash-rails|dash-rail-/);
+  assert.doesNotMatch(dashCss, /\.dash-rail-|\.dash-rails/);
 
   // 2. Hill chart removed (CASE-NERV-1068)
   assert.equal(m.hill, undefined);
@@ -235,7 +234,6 @@ test('CASE-NERV-1008 / CASE-NERV-1068: dashboard model produces companion rails,
   // 5. Symmetric KO/EN keys for remaining dashboard visualization labels
   const keys = [
     'dashboard.flowRatio', 'dashboard.trend7d', 'dashboard.trendEmpty', 'dashboard.trendOk', 'dashboard.trendFail',
-    'dashboard.rails', 'dashboard.railsWindow', 'dashboard.railsNow', 'dashboard.railsEmpty', 'dashboard.railsIdle',
     'dashboard.stageBar'
   ];
   for (const key of keys) {
@@ -307,4 +305,44 @@ test('CASE-NERV-1061: dashboard fetches companion_workloads, shares nerv.compani
   assert.deepEqual(Array.from(buckets.upcomingItems, x => x.id), ['RT-1']);
   assert.equal(buckets.recentTotal, 1);
   assert.equal(buckets.upcomingTotal, 1);
+});
+
+test('CASE-NERV-1095: releases card caps visible blockers to 2 with +N overflow link, sets priority tiers, and bounds desktop first-screen density', () => {
+  const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+  const dashCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/css/23-dashboard.css'), 'utf8');
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+
+  // 1. summarizeDashReleaseBlockers caps to 2 visible items and counts overflow
+  const s = context.summarizeDashReleaseBlockers({
+    back: 'blocked',
+    reason: 'conflict',
+    blockers: ['b1', 'b2', 'b3', 'b4', 'b5', 'b6']
+  }, 'Back-merge');
+  assert.equal(s.total, 7);
+  assert.deepEqual(Array.from(s.visible), ['Back-merge · blocked · conflict', 'b1']);
+  assert.equal(s.hiddenCount, 5);
+
+  const sSmall = context.summarizeDashReleaseBlockers({blockers: ['only-one', 'only-one']}, 'Back-merge');
+  assert.equal(sSmall.total, 1);
+  assert.deepEqual(Array.from(sSmall.visible), ['only-one']);
+  assert.equal(sSmall.hiddenCount, 0);
+
+  // 2. Priority tiers & compact overflow/all-releases links wired
+  assert.match(dashJs, /flow\.dataset\.dashPriority\s*=\s*"primary"/);
+  assert.match(dashJs, /box\.dataset\.dashPriority\s*=\s*"primary"/);
+  assert.match(dashJs, /release\.dataset\.dashPriority\s*=\s*"core"/);
+  assert.match(dashJs, /dash-blocker-more/);
+  assert.match(dashJs, /dash-section-more/);
+
+  // 3. CSS single-line ellipsis on blockers & desktop bounded scroll on actions/releases
+  assert.match(dashCss, /\.dash-blocker-item\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/);
+  assert.match(dashCss, /\.dash-actions-list,\s*\.dash-releases-body\s*\{[^}]*max-height:\s*308px;/s);
+  assert.match(dashCss, /@media\s*\(min-width:\s*1100px\)\s*\{\s*\.dash-details-grid\s*\{[^}]*grid-template-columns:/s);
+
+  // 4. Symmetric KO/EN i18n keys
+  for (const key of ['dashboard.moreBlockers', 'dashboard.viewAllReleases']) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
 });

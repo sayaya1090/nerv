@@ -195,7 +195,9 @@ final class MilestoneDetailModal {
         openMilestoneDetailModal(relId, msId, stageId, mRel, m, badgeText, badgeTone, editable, true);
     }
 
-    void openMilestoneDetailModal(String relId, String msId, String stageId, JSONObject mRel, JSONObject m, String badgeText, String badgeTone, boolean editable, boolean syncUrl) {
+    void openMilestoneDetailModal(String relId, String msId, String stageId, JSONObject mRel, JSONObject m, String badgeText, String badgeTone, boolean canEditRelease, boolean syncUrl) {
+        // Publication scope is a planning decision. Keep ordinary edits locked on both entry paths.
+        boolean editable = canEditRelease && host.pendingUpstreamStagesForMilestone(mRel, stageId).isEmpty();
         closeModalSilently();
 
         if (syncUrl) {
@@ -270,7 +272,7 @@ final class MilestoneDetailModal {
         }
 
         if ("out-of-band-deploy".equals(msId) && MilestoneMode.AGENT_AUTO.matches(str(m, "mode"))) {
-            publicationSection(body, mRel, m, relId, msId, editable, close);
+            publicationSection(body, mRel, m, relId, msId, canEditRelease, close);
         }
 
         // 1. Assignee + Due Date row
@@ -619,6 +621,11 @@ final class MilestoneDetailModal {
         JSONObject scope = obj(m, "publication_scope");
         HTMLElement section = add(body, "div", "");
         section.style.setProperty("overflow-wrap", "anywhere");
+        if (MilestoneKanban.recoveryOnly(m)) {
+            JSONObject drill = obj(m, "deployment_proof");
+            if (drill != null) add(section, "div", str(drill, "candidate_sha") + " · " + str(drill, "drill_run_id"));
+            return;
+        }
         if (scope != null) {
             add(section, "div", str(scope, "approved_by") + " · " + str(scope, "approved_at") + " · " + str(scope, "reason"));
             if (offline) {

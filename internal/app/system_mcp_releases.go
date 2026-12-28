@@ -63,6 +63,8 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 		prRep := s.InspectReleasePRs(ctx, rel)
 		if rel.State.CanDeploy() && prRep != nil {
 			delivery.ApplyPRReadinessBlockers(&readiness, prRep)
+		} else if prRep != nil {
+			readiness.Recoveries = prRep.Recoveries
 		}
 		var target *delivery.Project
 		if p, found := s.GetProject(rel.ProjectID, z); found && (!scoped || p.WorkspaceID == wsScope.ID) {

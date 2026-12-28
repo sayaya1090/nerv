@@ -54,3 +54,25 @@ node scripts/verify-back-merge.cjs "$RELEASE_ID" "$CANDIDATE_SHA" "$RELEASE_BRAN
 ```
 
 검증기는 GitHub에 GET만 요청한다. 릴리즈 표식, 생성·병합 실행의 작업 시각, 최신 시도의 PR CI와 pr-gate, 지정한 독립 리뷰어의 해당 head 승인, 병합 커밋의 두 부모, 배포 후보와 main의 이력을 대조한다. 결과 JSON의 실행·작업·승인 ID와 SHA, UTC 시각을 같은 릴리즈의 증거로 남긴다. 실제 브랜치 보호 설정과 디스패치 계정은 별도로 대조한다. 실행 이력이 만료됐거나 리뷰가 100개 이상이거나 완료 후 재실행되어 증거가 바뀌면 미확인으로 두고 원본 기록을 대조한다. 검증기는 마일스톤을 변경하지 않는다. 모의 회귀 검사는 `node --test scripts/*back-merge.test.cjs`로 실행한다.
+
+## 완료 케이스의 통합 복구 PR 연결
+
+일반 완료는 자동 PR을 시도하고 미통합 체크포인트를 검사한다. 저지 보류 뒤 수신함에서 `complete_without_changes`를 선택하면 자동 PR 단계를 거치지 않고 완료될 수 있다. 두 경로 모두 릴리즈 PR 보고서의 `scope_blockers`에서 완료 경로, 대상 브랜치, 남은 체크포인트와 자동 PR 기록을 확인한다. 기록이 없으면 과거 실행 여부는 미확인이다. secure 케이스 상세의 `pending_checkpoints`와 자동 PR 출력을 함께 확인한다.
+
+기존 PR과 원격 브랜치를 먼저 조회한다. 미병합이면 기존 브랜치에서 누락 변경을 복구하고 필수 검사와 승인을 진행한다. 같은 릴리즈에 포함된 복구 케이스의 자동 PR이 병합된 뒤 secure 관리자 권한으로 아래 요청을 보낸다. 원본은 실제 적용 순서로 나열한다. CASE-407의 예시다.
+
+```http
+POST /api/releases/REL-2026.12.28-v0.10.103/recover-checkpoints
+Content-Type: application/json
+
+{
+  "recovery_case_id": "CASE-407",
+  "source_case_ids": ["CASE-NERV-1054", "CASE-NERV-1059", "CASE-NERV-1060"],
+  "pr_number": 1089,
+  "merge_sha": "bef557935fac67ff309d84d3b71a04582328140b"
+}
+```
+
+- 현재 계획 또는 동일 릴리즈의 과거 계획에 포함된 원본마다 미통합 `case_solve` 범위 하나가 필요하다. 보호 경로는 해당 원본과 복구 케이스 양쪽의 승인을 검사한다.
+- 저장소에 원본, PR head, 병합, 후보와 대상 브랜치 끝 커밋 객체가 필요하다. 원본별 패치를 임시 인덱스에 재적용해 PR 및 병합 트리 전체를 대조한다. 추가 변경, 충돌, 일부 누락, 복구 파일의 후속 변경으로 검증이 실패하면 해당 범위와 후보를 재검토한다. 포함 범위를 삭제하거나 면제하지 않는다.
+- 이 요청은 PR을 생성하거나 병합하지 않는다. 저장 도중 중단되면 같은 본문으로 재시도한다. 원본별 `pull_requests[].checkpoint_recovery`와 릴리즈 PR 보고서 및 readiness의 `checkpoint_recoveries`에서 원본 범위, PR 번호와 병합 SHA를 대조한다. 원본 연결이 빠지면 차단 사유가 남는다.

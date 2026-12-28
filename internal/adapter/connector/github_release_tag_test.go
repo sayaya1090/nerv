@@ -14,7 +14,7 @@ import (
 func TestReadReleaseTag(t *testing.T) {
 	sha, tagSHA := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	for _, tc := range []struct{ name, status string }{
-		{"lightweight", "match"}, {"annotated", "match"}, {"wrong", "mismatch"}, {"missing", "missing"}, {"hidden", "missing_or_hidden"}, {"forbidden", "permission_denied"}, {"invalid", "invalid_response"}, {"nested", "match"},
+		{"lightweight", "match"}, {"annotated", "match"}, {"wrong", "mismatch"}, {"wrong-annotated", "mismatch"}, {"missing", "missing"}, {"hidden", "missing_or_hidden"}, {"forbidden", "permission_denied"}, {"invalid", "invalid_response"}, {"nested", "match"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -26,7 +26,7 @@ func TestReadReleaseTag(t *testing.T) {
 				case "/repos/acme/nerv/git/ref/tags/v2":
 					obj := gitTagObject{SHA: sha, Type: "commit"}
 					switch tc.name {
-					case "annotated", "nested":
+					case "annotated", "nested", "wrong-annotated":
 						obj = gitTagObject{SHA: tagSHA, Type: "tag"}
 					case "wrong":
 						obj.SHA = tagSHA
@@ -42,6 +42,9 @@ func TestReadReleaseTag(t *testing.T) {
 					write(map[string]any{"ref": "refs/tags/v2", "object": obj})
 				case "/repos/acme/nerv/git/tags/" + tagSHA:
 					obj := gitTagObject{SHA: sha, Type: "commit"}
+					if tc.name == "wrong-annotated" {
+						obj.SHA = strings.Repeat("d", 40)
+					}
 					if tc.name == "nested" {
 						obj = gitTagObject{SHA: strings.Repeat("c", 40), Type: "tag"}
 					}
@@ -67,6 +70,21 @@ func TestReadReleaseTag(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := g.ReadReleaseTag(t.Context(), "v2", sha)
+			for _, version := range []string{"2", "v2"} {
+				err := g.CheckReleaseWorkflow(t.Context(), ".github/workflows/release-tag.yml", sha, map[string]string{"version": version, "sha": sha})
+				if (err == nil) != (tc.status == "match" || tc.status == "missing") {
+					t.Fatalf("preflight %s: %v", tc.status, err)
+				}
+				if tc.status == "mismatch" && (!strings.Contains(err.Error(), got.CommitSHA) || !strings.Contains(err.Error(), sha)) {
+					t.Fatal(err)
+				}
+			}
+			if err := g.CheckReleaseWorkflow(t.Context(), "release-notes.yml", sha, map[string]string{"version": "v2"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := g.CheckReleaseWorkflow(t.Context(), "release-tag.yml", sha, map[string]string{"version": "v2", "sha": tagSHA}); err == nil {
+				t.Fatal("accepted different workflow input SHA")
+			}
 			if got.Status != tc.status {
 				t.Fatalf("%+v", got)
 			}

@@ -14,6 +14,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -32,10 +33,14 @@ func drillProof(sha string) *delivery.DeploymentProof {
 }
 
 func submitDrill(ctx context.Context, s *Service, c *caseflow.Case, status string, p *delivery.DeploymentProof, defect string) (delivery.TestMilestone, error) {
+	return submitDrillChecks(ctx, s, c, status, p, defect, []delivery.ChecklistItem{{ID: "observe", Checked: status == "passed"}})
+}
+
+func submitDrillChecks(ctx context.Context, s *Service, c *caseflow.Case, status string, p *delivery.DeploymentProof, defect string, checks []delivery.ChecklistItem) (delivery.TestMilestone, error) {
 	target := c.VerificationTarget
 	ctx = WithMCPCallerScope(ctx, MCPCallerScope{VerificationTarget: target, CaseID: c.ID, Role: "operator"})
 	args := map[string]any{"comment": "checked originals", "release_id": target.ReleaseID, "milestone_id": drillID, "status": status, "deployment_proof": p, "defect_ref": defect,
-		"checklist": []delivery.ChecklistItem{{ID: "observe", Checked: status == "passed"}}}
+		"checklist": checks}
 	if status == "blocked" {
 		args["block_reason"] = "access restricted"
 		args["needed_evidence"] = "original job"
@@ -353,6 +358,13 @@ func TestOfflineCallApprovalAndReadiness(t *testing.T) {
 	example.Checklist = []delivery.ChecklistItem{{ID: "chk-3", Label: "old Pages instruction"}}
 	view := verificationView(delivery.Release{TestSchedule: []delivery.TestMilestone{example}})
 	label := view.TestSchedule[0].Checklist[0].Label
+	pagesOnly := example
+	pagesOnly.PublicationScope = nil
+	pagesOnly.Checklist = []delivery.ChecklistItem{{ID: "chk-3", Label: "로컬 전송 대역"}}
+	public := verificationView(delivery.Release{TestSchedule: []delivery.TestMilestone{pagesOnly}})
+	if !strings.Contains(public.TestSchedule[0].Checklist[0].Label, "실제 Pages") || pagesOnly.Checklist[0].Label != "로컬 전송 대역" {
+		t.Fatal("unapproved local checklist must not override Pages or mutate the plan")
+	}
 	if label == example.Checklist[0].Label || !strings.Contains(remainingVerificationPrompt(r, example, nil), label) || !strings.Contains(buildReleaseVerificationPrompt(r, example), label) {
 		t.Fatal("inconsistent offline checklist label")
 	}
@@ -413,5 +425,123 @@ func TestOfflineCallApprovalAndReadiness(t *testing.T) {
 	invalidateVerificationCase(&m, "changed", true)
 	if m.PublicationScope != nil || m.DeploymentProof != nil {
 		t.Fatal("retained offline approval")
+	}
+}
+
+func TestRecoveryOnlyPlanAndReplay(t *testing.T) {
+	ctx := t.Context()
+	project := delivery.Project{WorkspaceID: "nerv", ProjectID: "nerv-prod", RepoID: "nerv", Zone: zone.Secure, DefaultEnvironment: delivery.EnvProduction, Milestones: []delivery.ProjectMilestoneSpec{{
+		MilestoneID: drillID, Mode: delivery.MilestoneModeAgentAuto, OwnerSeat: "qa-soak", Checklist: []string{"교체", "복구", "격리 NERV 중단 중 별도 러너가 데모 게시 경로를 호출하는지 로컬 전송 대역으로 확인한다. GitHub 서비스·실제 게시 성공은 검증 범위에서 제외한다."},
+	}}}
+	setup := func(s *Service) {
+		s.WithWorkspaces(map[string]workspace.Workspace{"nerv": {ID: "nerv", Repositories: []string{"nerv"}, Seats: []string{"qa-soak"}}})
+		s.WithProjects(map[string]delivery.Project{"nerv-prod": project})
+	}
+	s, dir, c := runningVerificationPlan(t, false, drillID, func(s *Service, r *delivery.Release) {
+		setup(s)
+		r.WorkspaceID = "nerv"
+		if err := s.ResolveReleaseDefaultsFromProject(ctx, r.ProjectID, r, r.FreezeDate, r.ReleaseDate); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, kind := range []string{"pages", "offline_call"} {
+		explicit := project
+		explicit.Milestones = []delivery.ProjectMilestoneSpec{project.Milestones[0]}
+		explicit.Milestones[0].TestKind = kind
+		if got := delivery.NormalizeProject(explicit).Milestones[0]; got.TestKind != kind || len(got.Checklist) != 3 {
+			t.Fatal(got)
+		}
+	}
+	for _, labels := range [][]string{{"교체", "복구"}, {"교체", "복구", "custom"}} {
+		custom := project
+		custom.Milestones = []delivery.ProjectMilestoneSpec{project.Milestones[0]}
+		custom.Milestones[0].Checklist = labels
+		if delivery.NormalizeProject(custom).Milestones[0].TestKind == delivery.RecoveryOnly {
+			t.Fatal("custom checklist changed policy")
+		}
+	}
+	for _, gate := range []delivery.TestMilestone{
+		{MilestoneID: drillID, StageID: "nerv-prod", Mode: delivery.MilestoneModeAgentAuto, RecoveryOnly: true},
+		{MilestoneID: drillID, StageID: "nerv-prod", Mode: delivery.MilestoneModeCIAuto},
+		{MilestoneID: drillID, StageID: "nerv-prod", Mode: delivery.MilestoneModeAgentAuto, Checklist: []delivery.ChecklistItem{{ID: "chk-1"}}},
+	} {
+		if err := s.pinRecoveryTemplate(delivery.Release{Zone: zone.Secure, WorkspaceID: "nerv"}, &gate); err == nil {
+			t.Fatal("accepted invalid gate", gate)
+		}
+	}
+	target := c.VerificationTarget
+	checks := []delivery.ChecklistItem{{ID: "chk-1", Checked: true}, {ID: "chk-2", Checked: true}}
+	p := &delivery.DeploymentProof{CandidateSHA: target.CandidateSHA, DrillRunID: "isolated-417", Replaced: true, Restarted: true, Restored: true}
+	for _, mutate := range []func(*delivery.DeploymentProof){
+		func(p *delivery.DeploymentProof) { p.Restored = false }, func(p *delivery.DeploymentProof) { p.Restarted = false }, func(p *delivery.DeploymentProof) { p.Replaced = false },
+		func(p *delivery.DeploymentProof) { p.CandidateSHA = strings.Repeat("f", 40) }, func(p *delivery.DeploymentProof) { p.DrillRunID = "" }, func(p *delivery.DeploymentProof) { p.Pages = drillProof(target.CandidateSHA).Pages },
+	} {
+		bad := *p
+		mutate(&bad)
+		if _, err := submitDrillChecks(ctx, s, c, "passed", &bad, "", checks); err == nil {
+			t.Fatal("accepted invalid recovery proof")
+		}
+	}
+	if _, err := submitDrillChecks(ctx, s, c, "passed", nil, "", checks); err == nil {
+		t.Fatal("missing drill")
+	}
+	if _, err := submitDrillChecks(ctx, s, c, "passed", p, "", checks[:1]); err == nil {
+		t.Fatal("missing backup check")
+	}
+	m, err := submitDrillChecks(ctx, s, c, "blocked", nil, "", checks[:1])
+	if err != nil || !m.RecoveryOnly || m.VerificationHold == nil || strings.Join(m.VerificationHold.Missing, ",") != "chk-2,candidate_drill" {
+		t.Fatalf("hold=%+v err=%v", m.VerificationHold, err)
+	}
+	for _, prompt := range []string{buildReleaseVerificationPrompt(delivery.Release{}, m), remainingVerificationPrompt(delivery.Release{}, m, nil)} {
+		if !strings.Contains(prompt, "recovery_only") || strings.Contains(prompt, "--pages-evidence") {
+			t.Fatal(prompt)
+		}
+	}
+	restart := func() *Service {
+		st, err := jsonl.New(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc := NewService(st, nil)
+		svc.stateRoot = s.stateRoot
+		setup(svc)
+		return svc
+	}
+	s = restart()
+	if _, err = submitDrillChecks(ctx, s, c, "passed", p, "", checks); err != nil {
+		t.Fatal(err)
+	}
+	s = restart()
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rels[target.ReleaseID]
+	m = r.TestSchedule[0]
+	rep := r.CheckReadiness(nil, nil)
+	if rep.PublicationKind != delivery.RecoveryOnly || rep.MilestonesPassed != 1 || !m.ValidDeploymentProof(r) || m.DeploymentProof.DrillRunID != p.DrillRunID || len(m.Comments) == 0 {
+		t.Fatalf("replay %+v %+v", rep, m)
+	}
+	legacy := m
+	legacy.RecoveryOnly = false
+	if legacy.ValidDeploymentProof(r) {
+		t.Fatal("legacy checklist deletion bypass")
+	}
+	m.Checklist = m.Checklist[:1]
+	if m.ValidDeploymentProof(r) {
+		t.Fatal("deleted recovery check")
+	}
+	r.TestSchedule = append(r.TestSchedule, delivery.TestMilestone{StageID: "nerv-staging", MilestoneID: "demo-deploy", Mode: delivery.MilestoneModeCIAuto, Status: delivery.MilestoneFailed, Title: "demo-deploy"})
+	if x := r.CheckReadiness(nil, nil); x.Ready || !strings.Contains(strings.Join(x.Blockers, " "), "demo-deploy") {
+		t.Fatal(x)
+	}
+	next := strings.Repeat("c", 40)
+	changed, err := s.UpdateReleasePlan(ctx, r.ReleaseID, ReleasePlanPatch{CandidateSHA: &next})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := changed.TestSchedule[0]
+	if !again.RecoveryOnly || again.DeploymentProof != nil || again.Status != delivery.MilestonePending || again.Checklist[0].Checked || len(again.Comments) < len(m.Comments) {
+		t.Fatal(again)
 	}
 }

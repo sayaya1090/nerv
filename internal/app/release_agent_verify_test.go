@@ -473,6 +473,10 @@ func runningSoakCase(t *testing.T, manual bool) (*Service, string, *caseflow.Cas
 	return runningVerificationCase(t, manual, "post-prod-soak")
 }
 func runningVerificationCase(t *testing.T, manual bool, milestoneID string) (*Service, string, *caseflow.Case) {
+	return runningVerificationPlan(t, manual, milestoneID, nil)
+}
+
+func runningVerificationPlan(t *testing.T, manual bool, milestoneID string, configure func(*Service, *delivery.Release)) (*Service, string, *caseflow.Case) {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -520,6 +524,9 @@ func runningVerificationCase(t *testing.T, manual bool, milestoneID string) (*Se
 	}
 	if manual {
 		rel.TestSchedule[0].Checklist = []delivery.ChecklistItem{{ID: "observe", Label: "Observe"}}
+	}
+	if configure != nil {
+		configure(svc, &rel)
 	}
 	if _, err := svc.PlanRelease(ctx, rel); err != nil {
 		t.Fatalf("PlanRelease: %v", err)

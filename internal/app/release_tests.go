@@ -306,6 +306,14 @@ func (runner *ciAutoRunner) Run(ctx context.Context, s *Service, r *delivery.Rel
 	if expErr != nil {
 		return nextMilestone, expErr
 	}
+	if preflight, ok := conn.(port.ReleaseWorkflowPreflight); ok {
+		if err := s.enforceConnectorOutboundReadPolicy(conn, r.Zone); err != nil {
+			return nextMilestone, err
+		}
+		if err := preflight.CheckReleaseWorkflow(ctx, m.Workflow, r.Deployment.CandidateSHA, expandedInputs); err != nil {
+			return nextMilestone, err
+		}
+	}
 	receipt := delivery.TestDispatch{State: "sending", CandidateSHA: r.Deployment.CandidateSHA, PreviousRun: previousRun, RequestedAt: time.Now().UTC()}
 	if err := s.recordTestDispatch(ctx, *r, dispatchKey, m.StageID, m.Workflow, last, receipt); err != nil {
 		return nextMilestone, err

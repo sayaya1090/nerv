@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -123,9 +124,17 @@ func releaseCandidateBinding(rel delivery.Release) string {
 	return b
 }
 
+// Match the actual diagnostic, not the shell command echoed by Actions.
+var tagConflictLine = regexp.MustCompile(`(?m)^Tag (\S+) already exists at ([0-9a-fA-F]{40}) \(expected ([0-9a-fA-F]{40})\)\r?$`)
+
+const tagConflictHint = "이미 사용된 릴리즈 태그입니다. 원격 태그와 후보를 대조하고 기존 태그를 보존한 채 새 버전을 계획하세요."
+
 // ClassifyReleaseFailureHint performs a lightweight pattern check on failure summary/log
 // to help operators distinguish likely runner/infrastructure flakes from code/test regressions.
 func ClassifyReleaseFailureHint(summary, failureLog string) (hint string, likelyFlake bool) {
+	if match := tagConflictLine.FindStringSubmatch(failureLog); match != nil && !strings.EqualFold(match[2], match[3]) {
+		return tagConflictHint, false
+	}
 	hay := strings.ToLower(summary + "\n" + failureLog)
 	flakeTokens := []string{
 		"signal: segmentation fault",
@@ -331,6 +340,13 @@ func (s *Service) requestFailureTriage(ctx context.Context, releaseID string, ci
 			ApproveOptions: []string{"create_fix_case", "rerun_milestone"},
 			SystemActions:  []string{"defer"},
 			Recommendation: rec,
+		}
+		if hint == tagConflictHint {
+			dec.Recommendation = "dismiss"
+			dec.Options[0].Label = "수정 케이스 자동 생성 및 에이전트 실행"
+			dec.Options[2].Label = "(권장) 태그 충돌 직접 확인"
+			dec.Options[2].ExpectedOutcome = "태그와 실패 상태를 유지하고 대응 카드만 종료합니다."
+			dec.Options[2].Risk = "동일 버전의 태그 충돌이 해소되기 전까지 승격이 차단됩니다."
 		}
 		raw, mErr := json.Marshal(dec)
 		if mErr != nil {

@@ -124,6 +124,11 @@
       "path": "docs/companion-draft-969.md",
       "artifact_uri": "reports/companion-draft-969",
       "title": "컴패니언 편집 이탈 취소와 초안 보존 검증 (#969)"
+    },
+    {
+      "path": "docs/TEST_CLEANUP_1096.md",
+      "artifact_uri": "reports/case-nerv-1096-test-coverage",
+      "title": "#1096 미사용 구현 조사와 중복 검증 통합 대응표"
     }
   ],
   "ignore": []

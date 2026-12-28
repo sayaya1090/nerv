@@ -386,7 +386,7 @@ type PublicationApproval struct {
 }
 
 func approvePublication(rel *delivery.Release, m *delivery.TestMilestone, a PublicationApproval, actor string) error {
-	if rel.Zone != zone.Secure || !m.IndependentDeployment() || (m.Status != delivery.MilestonePending && m.Status != delivery.MilestoneBlocked) {
+	if rel.Zone != zone.Secure || !m.IndependentDeployment() || m.RecoveryOnly || (m.Status != delivery.MilestonePending && m.Status != delivery.MilestoneBlocked) {
 		return ErrInvalidReleaseState
 	}
 	scope := &delivery.PublicationScope{Kind: a.Kind, CandidateSHA: a.CandidateSHA, WorkflowSHA256: a.WorkflowSHA256, PublishSHA256: a.PublishSHA256, Reason: strings.TrimSpace(a.Reason), ApprovedAt: time.Now().UTC(), ApprovedBy: actor}

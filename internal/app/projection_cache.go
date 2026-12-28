@@ -414,6 +414,9 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 					if merged.Title == "" {
 						merged.Title = previous.Title
 					}
+					if merged.Recovery == nil && previous.HeadSHA == merged.HeadSHA && previous.BaseBranch == merged.BaseBranch && previous.MergeSHA == merged.MergeSHA && previous.HeadBranch == merged.HeadBranch && previous.Connector == merged.Connector {
+						merged.Recovery = previous.Recovery
+					}
 					c.PullRequests[i] = merged
 					updated = true
 					break

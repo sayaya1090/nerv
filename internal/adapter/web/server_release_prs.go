@@ -219,6 +219,26 @@ func (s *Server) runPostConflictAutoRemerge(ctx context.Context, pending app.Pen
 	s.broadcastSSE(zone.Secure)
 }
 
+func (s *Server) handleRecoverCheckpoints(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, 403, "manager privilege required")
+		return
+	}
+	var req app.CheckpointBundleRequest
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	id := r.PathValue("releaseID")
+	pr, err := s.svc.RecoverCheckpointBundle(r.Context(), id, req)
+	s.invalidateReleaseExternalCache(id)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	writeNoStoreJSON(w, http.StatusOK, pr)
+}
+
 func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
 	if releaseID == "" {
