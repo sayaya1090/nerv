@@ -31,6 +31,10 @@ func verificationDeployment(rel delivery.Release, m delivery.TestMilestone) (req
 	if m.Mode != delivery.MilestoneModeAgentAuto || m.Script != "" || m.Workflow != "" {
 		return false, nil
 	}
+	return stageDeploymentDependency(rel, m)
+}
+
+func stageDeploymentDependency(rel delivery.Release, m delivery.TestMilestone) (required bool, err error) {
 	for _, deploy := range rel.TestSchedule {
 		if deploy.StageID != m.StageID || !selfDeployment(deploy) {
 			continue

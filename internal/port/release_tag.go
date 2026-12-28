@@ -13,6 +13,11 @@ type ReleaseTagReader interface {
 	ReadReleaseTag(ctx context.Context, tag, candidate string) ReleaseTagObservation
 }
 
+// ReleaseTagRefReader omits release notes from time-sensitive gate checks.
+type ReleaseTagRefReader interface {
+	ReadReleaseTagRef(ctx context.Context, tag, candidate string) ReleaseTagObservation
+}
+
 type ReleaseTagObservation struct {
 	Status      string `json:"status"`
 	ObjectType  string `json:"object_type,omitempty"`

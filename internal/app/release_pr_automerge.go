@@ -50,6 +50,9 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		return MergeReleasePRsResult{}, errors.New("이 릴리즈의 포함 케이스에 연결된 PR이 없습니다")
 	}
 
+	if err := s.requireUnusedVersion(ctx, rel); err != nil {
+		return MergeReleasePRsResult{}, err
+	}
 	if req.PRNumber < 0 || (req.Repo != "" && req.PRNumber == 0) {
 		return MergeReleasePRsResult{}, errors.New("invalid PR selector")
 	}
@@ -267,6 +270,9 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 				if live.HeadSHA == "" || live.HeadSHA != pr.HeadSHA {
 					return port.GitHubPRMergeResult{}, delivery.ErrPRHeadSHAMismatch
 				}
+			}
+			if err := s.recheckUnpublishedPlan(ctx, rel); err != nil {
+				return port.GitHubPRMergeResult{}, err
 			}
 			out, err := ops.MergePullRequest(ctx, pr.Number, port.GitHubPRMergeRequest{MergeMethod: string(method), SHA: pr.HeadSHA})
 			if err == nil && (!out.Merged || out.SHA == "") {
@@ -500,6 +506,10 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID 
 		}
 	}
 	if openCount == 0 {
+		return res
+	}
+	if err := s.requireUnusedVersion(ctx, rel); err != nil {
+		res.Summary = err.Error()
 		return res
 	}
 	totalSteps := openCount + 2

@@ -32,6 +32,9 @@ func (s *Service) CheckMilestoneWaiver(ctx context.Context, releaseID, milestone
 				return m, err
 			}
 			if m.Status != delivery.MilestoneWaived {
+				if err := s.checkPublicationWaiver(ctx, rel, m); err != nil {
+					return m, err
+				}
 				if !rel.State.CanUpdateMilestones() {
 					return m, ErrReleaseFinalized
 				}
@@ -127,6 +130,11 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 			if rel.TestSchedule[i].MilestoneID == milestoneID {
 				scope, _ := mcpCallerScopeFrom(ctx)
 				m := rel.TestSchedule[i]
+				if status == delivery.MilestoneWaived && m.Status != status {
+					if err := s.checkPublicationWaiver(ctx, rel, m); err != nil {
+						return delivery.Release{}, "", err
+					}
+				}
 				if status == delivery.MilestoneWaived && m.Status == status {
 					// Never append another comment or replace the original waiver reason.
 					return delivery.Release{}, "", fmt.Errorf("%w: milestone already waived; reload the release", ErrInvalidReleaseState)
@@ -780,6 +788,18 @@ func (s *Service) requestDeployApproval(ctx context.Context, decisionID, release
 			return fmt.Errorf("%w: %w", delivery.ErrReleaseNotReady, err)
 		}
 	}
+	tag, err := publicationFor(rel)
+	if err != nil {
+		return err
+	}
+	if tag.name != "" {
+		if effectiveRel.Deployment.CandidateSHA != rel.Deployment.CandidateSHA {
+			return delivery.ErrDeployCandidateMismatch
+		}
+		if err := s.checkProductionTag(ctx, &effectiveRel); err != nil {
+			return fmt.Errorf("%w: %w", delivery.ErrReleaseNotReady, err)
+		}
+	}
 	needPlanUpdate := false
 	if pinnedSHA != "" && len(rel.Deployment.Candidates) == 0 && rel.Deployment.CandidateSHA != pinnedSHA {
 		needPlanUpdate = true
@@ -787,7 +807,7 @@ func (s *Service) requestDeployApproval(ctx context.Context, decisionID, release
 	if rel.Deployment.DeployDecisionID != decisionID {
 		needPlanUpdate = true
 	}
-	if needPlanUpdate && automaticBinding == "" {
+	if needPlanUpdate && automaticBinding == "" && tag.name == "" {
 		if _, err := s.updateExistingReleaseDeploymentCAS(ctx, releaseID, func(cur *delivery.Release) error {
 			if len(cur.Deployment.Candidates) == 0 && pinnedSHA != cur.Deployment.CandidateSHA && (cur.ProjectID != "" || cur.TestPlanReview != nil) {
 				return errors.New("update candidate in release plan before requesting approval")
@@ -849,7 +869,8 @@ func (s *Service) requestDeployApproval(ctx context.Context, decisionID, release
 		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"},
 		Data:  b,
 	}
-	if automaticBinding != "" {
+	if automaticBinding != "" || tag.name != "" {
+		rel.PublishedTag = effectiveRel.PublishedTag
 		// Commit the decision and its release reference at the same ledger sequence.
 		// On conflict, recovery must evaluate the new plan and gates from scratch.
 		rel.Deployment.DeployDecisionID = decisionID
@@ -885,6 +906,9 @@ func (s *Service) RequestMilestoneWaive(ctx context.Context, _ string, decisionI
 	msFound := false
 	for _, ms := range rel.TestSchedule {
 		if ms.MilestoneID == milestoneID {
+			if err := s.checkPublicationWaiver(ctx, rel, ms); err != nil {
+				return err
+			}
 			msFound = true
 			break
 		}

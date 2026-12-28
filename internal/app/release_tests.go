@@ -272,6 +272,23 @@ func (runner *ciAutoRunner) Run(ctx context.Context, s *Service, r *delivery.Rel
 		return nextMilestone, nil
 	}
 	conn, _, _ := s.selectCIConnectorForRelease(ctx, *r, r.Zone)
+	target, err := publicationFor(*r)
+	if err != nil {
+		return nextMilestone, err
+	}
+	if target.name != "" && target.milestone == m.MilestoneID {
+		if _, err := stageDeploymentDependency(*r, *m); err != nil {
+			if opts.Force || opts.MilestoneID != "" || opts.Workflow != "" {
+				return nextMilestone, err
+			}
+			// Leave the tag unreserved. Recovery replays the detached receipt
+			// before rebuilding the queues on the replacement server.
+			return nextMilestone, nil
+		}
+		if _, ok := conn.(port.ReleaseWorkflowPreflight); target.repo == "" && !ok {
+			return nextMilestone, errors.New("태그 발행 직전 검사 지원 커넥터 필요")
+		}
+	}
 	dispatch, ok := conn.(port.ReleaseWorkflowDispatcher)
 	if !ok {
 		return stopMode, fmt.Errorf("connector %s does not support workflow dispatch", p.CIConnector)
@@ -408,6 +425,22 @@ func (s *Service) recordTestDispatch(ctx context.Context, plan delivery.Release,
 		if !ok || !r.State.CanDeploy() || r.Deployment.CandidateSHA != plan.Deployment.CandidateSHA || r.Deployment.Connector != plan.Deployment.Connector || curDisp != before || !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
 			return m.Workflow == workflow && m.StageID == stage && m.Trigger == delivery.TriggerDispatch
 		}) {
+			return port.ErrLedgerSeqConflict
+		}
+		if after.State == "sending" {
+			t, err := publicationFor(r)
+			if err != nil {
+				return err
+			}
+			for _, m := range r.TestSchedule {
+				if m.MilestoneID == t.milestone && m.Workflow == workflow {
+					if _, err := stageDeploymentDependency(r, m); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if !samePublicationScope(r, plan) {
 			return port.ErrLedgerSeqConflict
 		}
 		if r.TestDispatches == nil {

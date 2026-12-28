@@ -41,7 +41,7 @@ func (s *Service) saveRollout(ctx context.Context, snap consistentDeliverySnapsh
 	return s.appendGlobalIfSeq(ctx, rel.Zone, snap.seqByZone[rel.Zone], ledger.Event{Type: ledger.ReleaseTestUpdated, Zone: rel.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "release-rollout"}, Data: data})
 }
 
-func (s *Service) beginRollout(ctx context.Context, snap consistentDeliverySnapshot, r delivery.Release, stageID, revision string, state delivery.ReleaseState, actor ledger.Actor) (delivery.Release, error) {
+func (s *Service) beginRollout(ctx context.Context, snap consistentDeliverySnapshot, r delivery.Release, stageID, revision string, state delivery.ReleaseState, actor ledger.Actor, production bool) (delivery.Release, error) {
 	d := r.Deployment
 	stageID = strings.TrimSpace(stageID)
 	projID := stageID
@@ -136,6 +136,11 @@ func (s *Service) beginRollout(ctx context.Context, snap consistentDeliverySnaps
 		retryOwnRollback := r.State == delivery.ReleaseRollbackFailed && d.Rollout != nil && report.OperationID == d.Rollout.ID && strings.EqualFold(report.SyncedRevision, revision)
 		if !onCandidate && !retryOwnRollback {
 			return r, errors.New("application revision changed since this release; rollback was not dispatched")
+		}
+	}
+	if production && state == delivery.ReleaseDeploying {
+		if err := s.checkProductionTag(ctx, &r); err != nil {
+			return r, fmt.Errorf("%w: %w", delivery.ErrReleaseNotReady, err)
 		}
 	}
 	r.State = state

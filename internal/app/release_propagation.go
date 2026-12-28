@@ -114,6 +114,11 @@ func (s *Service) forwardCheck(ctx context.Context, src, dst delivery.Release, h
 		r.SkippedReason = "invalid_forward_target"
 		return r
 	}
+	if err := s.requireUnusedVersion(ctx, dst); err != nil {
+		r.SkippedReason = "publication_blocked"
+		r.Error = err.Error()
+		return r
+	}
 	conn, _, ok := s.resolveGitHubOpsConnector(dst, dst.Deployment.Connector, "")
 	comp, canCompare := conn.(port.BranchComparator)
 	if !ok || !canCompare {
@@ -272,6 +277,13 @@ func (s *Service) mergeReleaseBranchViaPR(
 		return res
 	}
 
+	if res.BaseBranch == rel.EffectiveReleaseBranch() {
+		if err := s.recheckUnpublishedPlan(ctx, rel); err != nil {
+			res.SkippedReason = "publication_blocked"
+			res.Error = err.Error()
+			return res
+		}
+	}
 	if live.Mergeable != nil && !*live.Mergeable {
 		return triggerConflict("merge PR has merge conflicts")
 	}

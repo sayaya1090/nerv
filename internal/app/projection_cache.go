@@ -669,6 +669,10 @@ func cloneRelease(r delivery.Release) delivery.Release {
 		}
 		r.DeploymentReceipts = rcpts
 	}
+	if r.PublishedTag != nil {
+		tag := *r.PublishedTag
+		r.PublishedTag = &tag
+	}
 	r.IncludedCases = slices.Clone(r.IncludedCases)
 	r.IncludedIssue = slices.Clone(r.IncludedIssue)
 	r.PinnedPRs = slices.Clone(r.PinnedPRs)

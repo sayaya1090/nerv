@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -113,7 +114,7 @@ func (s *Service) pinRecoveryTemplate(rel delivery.Release, m *delivery.TestMile
 }
 
 func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string, error) {
-	if rel.BackMerge != nil || rel.State == delivery.ReleaseBackMerging || rel.BackMergeCaseID != "" || len(rel.StageRollouts) > 0 || len(rel.DeploymentReceipts) > 0 || rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
+	if rel.PublishedTag != nil || rel.BackMerge != nil || rel.State == delivery.ReleaseBackMerging || rel.BackMergeCaseID != "" || len(rel.StageRollouts) > 0 || len(rel.DeploymentReceipts) > 0 || rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
 		return "", errors.New("deployment operations are created by the release executor")
 	}
 	if rel.State == "" {
@@ -194,6 +195,9 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 				}
 			}
 			return "", fmt.Errorf("%w: %s (state=%s)", ErrReleaseAlreadyExists, rel.ReleaseID, prev.State)
+		}
+		if err := s.checkNewPublication(ctx, rel, snap.releases); err != nil {
+			return "", err
 		}
 		if rb := rel.EffectiveReleaseBranch(); rb != "" {
 			verified := false
@@ -321,6 +325,19 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		}
 		if expected := patch.expectedDeployment; expected != nil && (expected.CandidateSHA != cur.Deployment.CandidateSHA || expected.Connector != cur.Deployment.Connector) {
 			return delivery.Release{}, errors.New("release candidate changed concurrently; retry merge reconciliation")
+		}
+		if patch.addCaseID != "" && slices.Contains(cur.IncludedCases, patch.addCaseID) {
+			return cur, nil
+		}
+		if patch.CandidateSHA != nil && strings.TrimSpace(*patch.CandidateSHA) == cur.Deployment.CandidateSHA {
+			rest := patch
+			rest.CandidateSHA = nil
+			if reflect.DeepEqual(rest, ReleasePlanPatch{}) {
+				return cur, nil
+			}
+		}
+		if err := s.requireUnusedVersion(ctx, cur); err != nil {
+			return delivery.Release{}, err
 		}
 		resetFromStage := strings.TrimSpace(patch.ResetFromStage)
 		var resetStages map[string]bool
@@ -628,6 +645,22 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		}
 		if (shaChanged || patch.ReleaseBranch != nil || patch.Connector != nil) && cur.Deployment.CandidateSHA != "" {
 			if err := s.checkReleaseCandidate(ctx, cur, nil); err != nil {
+				return delivery.Release{}, err
+			}
+		}
+		oldTarget, err := publicationFor(snap.releases[cleanID])
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		newTarget, err := publicationFor(cur)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		if oldTarget.milestone != newTarget.milestone || oldTarget.repo != newTarget.repo {
+			return delivery.Release{}, errors.New("태그 게시 정책을 변경하려면 새 계획이 필요합니다")
+		}
+		if oldTarget.name != newTarget.name {
+			if err := s.checkNewPublication(ctx, cur, snap.releases); err != nil {
 				return delivery.Release{}, err
 			}
 		}

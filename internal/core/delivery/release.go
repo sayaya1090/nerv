@@ -264,6 +264,14 @@ func NormalizePinnedReleasePRs(in []PinnedReleasePR) []PinnedReleasePR {
 	return out
 }
 
+type PublishedTag struct {
+	Name       string    `json:"name"`
+	Repository string    `json:"repository"`
+	ObjectSHA  string    `json:"object_sha"`
+	CommitSHA  string    `json:"commit_sha"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
 type Release struct {
 	BackMerge          *BackMergeMilestone       `json:"back_merge_milestone,omitempty"`
 	BackMergeCaseID    string                    `json:"back_merge_case_id,omitempty"`
@@ -293,6 +301,7 @@ type Release struct {
 	PinnedPRs          []PinnedReleasePR         `json:"pinned_prs,omitempty"`
 	TestSchedule       []TestMilestone           `json:"test_schedule"`
 	Deployment         DeploymentPlan            `json:"deployment"`
+	PublishedTag       *PublishedTag             `json:"published_tag,omitempty"`
 	PostDeploy         *PostDeployVerification   `json:"post_deploy,omitempty"`
 }
 

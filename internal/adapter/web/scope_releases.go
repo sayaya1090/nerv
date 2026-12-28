@@ -351,6 +351,18 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			readiness = rel.CheckReadiness(effectiveIssues, resolved)
 			stageReadiness = s.computeStageReadiness(rel, effectiveIssues, resolved)
 		}
+		if msg := extSnap.TagBlocker; msg != "" && rel.State.CanDeploy() && z == zone.Secure && extSnap.Fingerprint == releaseExternalFingerprint(rel, relArch.Archived) {
+			readiness.Ready = false
+			readiness.Blockers = append(readiness.Blockers, msg)
+			for id, rep := range stageReadiness {
+				p, ok := s.svc.GetProject(id, z)
+				if ok && p.DefaultEnvironment == delivery.EnvProduction && rel.StageStates[id] != delivery.ReleaseReleased {
+					rep.Ready = false
+					rep.Blockers = append(rep.Blockers, msg)
+					stageReadiness[id] = rep
+				}
+			}
+		}
 		if rel.State.CanDeploy() && prRep != nil {
 			delivery.ApplyPRReadinessBlockers(&readiness, prRep)
 			for stID, stRep := range stageReadiness {
