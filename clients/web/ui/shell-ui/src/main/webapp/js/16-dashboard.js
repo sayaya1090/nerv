@@ -194,6 +194,21 @@
   }
 
   const dashKinds = ["running", "delayed", "failed", "scheduled"];
+  const DASH_RELEASE_BLOCKER_LIMIT = 2;
+  function summarizeDashReleaseBlockers(r, mergeLabel) {
+    const items = [];
+    if (r?.back) {
+      const line = [mergeLabel || "Back-merge", r.back, r.reason].filter(Boolean).join(" · ");
+      if (line) items.push(line);
+    }
+    for (const reason of (r?.blockers || [])) {
+      const line = String(reason || "").trim();
+      if (line && !items.includes(line)) items.push(line);
+    }
+    const visible = items.slice(0, DASH_RELEASE_BLOCKER_LIMIT);
+    const hiddenCount = Math.max(0, items.length - visible.length);
+    return {visible, hiddenCount, total: items.length};
+  }
   const dashTime = value => Date.parse(value) || 0;
   const dashStamp = value => value ? new Date(value).toLocaleString(lang, {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "—";
   const dashText = key => t("dashboard." + key, key);
@@ -1309,6 +1324,7 @@
         return box;
       }
       const flow = section("flow", list ? "" : "dash-span-full");
+      flow.dataset.dashPriority = "primary";
       const bar = add(flow,"div","dash-bar");
       function select(key, options) {
         const input = add(bar,"md-outlined-select","dash-filter-select");
@@ -1447,9 +1463,11 @@
         trendWrap.append(svg);
       }
       const box = section("actions");
-      if (!model.actions.length) add(box,"p","",label(data.errors.length ? "partial" : "clear"));
+      box.dataset.dashPriority = "primary";
+      const actionsBody = add(box,"div","dash-actions-list");
+      if (!model.actions.length) add(actionsBody,"p","",label(data.errors.length ? "partial" : "clear"));
       for (const item of model.actions) {
-        const row = add(box,"article","dash-row");
+        const row = add(actionsBody,"article","dash-row");
         row.dataset.priority = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
         const head = add(row,"div","dash-head");
         add(head,"strong",item.rank <= 1 ? "dash-alert dash-priority-badge" : "dash-priority-badge",item.label);
@@ -1462,10 +1480,22 @@
         link(actionLinks,item.next + " →",item.path,"dash-action-link is-primary");
       }
       const release = section("releases");
+      release.dataset.dashPriority = "core";
+      if (menus.some(m => m.id === "releases" || m.path === "/releases")) {
+        const relTitle = release.querySelector(":scope > h2");
+        if (relTitle) {
+          const headBar = document.createElement("div");
+          headBar.className = "dash-section-head";
+          relTitle.replaceWith(headBar);
+          headBar.append(relTitle);
+          link(headBar,label("viewAllReleases") + " →","/releases","dash-section-more");
+        }
+      }
       if (data.errors.includes("releases")) {
         add(release,"p","dash-alert",label("unavailable"));
       } else {
-        const liveGroup = add(release,"div","dash-release-group");
+        const relBody = add(release,"div","dash-releases-body");
+        const liveGroup = add(relBody,"div","dash-release-group");
         liveGroup.dataset.releaseGroup = "live";
         add(liveGroup,"h3","",label("live"));
         if (!model.deployed.length) add(liveGroup,"p","",label("noReceipt"));
@@ -1475,7 +1505,7 @@
           add(a,"span","dash-release-ver",(d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")));
           add(a,"small","",dashStamp(d.at));
         }
-        const candGroup = add(release,"div","dash-release-group");
+        const candGroup = add(relBody,"div","dash-release-group");
         candGroup.dataset.releaseGroup = "candidates";
         add(candGroup,"h3","",label("pipeline"));
         if (!model.pipeline.length) add(candGroup,"p","",label("empty"));
@@ -1509,8 +1539,15 @@
           } else {
             add(row,"small","dash-gate-unknown",label("gatesUnknown"));
           }
-          if (r.back) add(row,"p","dash-blocker-item",[label("merge"),r.back,r.reason].filter(Boolean).join(" · "));
-          for (const reason of r.blockers) add(row,"p","dash-blocker-item",reason);
+          const blockerSummary = summarizeDashReleaseBlockers(r, label("merge"));
+          for (const line of blockerSummary.visible) {
+            const p = add(row,"p","dash-blocker-item",line);
+            p.title = line;
+          }
+          if (blockerSummary.hiddenCount > 0) {
+            const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
+            link(row,moreText,r.path,"dash-blocker-more");
+          }
         }
       }
     });
@@ -1520,9 +1557,11 @@
     const wlScopeKey = dashWorkloadScopeKey(data.agentsZone || zone, data.agentsWorkspaceId || workspaceID);
     if (workloads.length) {
       renderPanel(workloadsSlot, "dashboard-workloads", "v1", root => {
-        mountDashWorkloadShell(root);
+        const panelEl = mountDashWorkloadShell(root);
+        panelEl.dataset.dashPriority = "core";
       });
       const wlPanel = workloadsSlot?.querySelector("#companion-workloads-panel") || dashWorkloadState.panelEl;
+      if (wlPanel) wlPanel.dataset.dashPriority = "core";
       reconcileDashWorkloadMatrix(wlPanel, workloads, wlScopeKey, filters.seat_id);
     }
 
@@ -1534,6 +1573,7 @@
         return box;
       }
       const activeBox = section("activeWork", "dash-span-full dash-active-work");
+      activeBox.dataset.dashPriority = "secondary";
       const activeWorkRows = model.work
         .filter(w => w.status === "running" || w.status === "delayed")
         .sort((a,b) => (a.status === "delayed" ? -1 : 1) - (b.status === "delayed" ? -1 : 1) || b.at - a.at);

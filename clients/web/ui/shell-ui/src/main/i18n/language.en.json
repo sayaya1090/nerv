@@ -187,6 +187,8 @@
   "dashboard.trendOk": "Succeeded",
   "dashboard.trendFail": "Failed",
   "dashboard.stageBar": "Release stage flow",
+  "dashboard.moreBlockers": "+{count} more",
+  "dashboard.viewAllReleases": "View all releases",
   "auth.access": "Users and sign-in",
   "auth.admin": "Administrator",
   "auth.close": "Close",

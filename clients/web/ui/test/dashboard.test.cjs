@@ -306,3 +306,43 @@ test('CASE-NERV-1061: dashboard fetches companion_workloads, shares nerv.compani
   assert.equal(buckets.recentTotal, 1);
   assert.equal(buckets.upcomingTotal, 1);
 });
+
+test('CASE-NERV-1095: releases card caps visible blockers to 2 with +N overflow link, sets priority tiers, and bounds desktop first-screen density', () => {
+  const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+  const dashCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/css/23-dashboard.css'), 'utf8');
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+
+  // 1. summarizeDashReleaseBlockers caps to 2 visible items and counts overflow
+  const s = context.summarizeDashReleaseBlockers({
+    back: 'blocked',
+    reason: 'conflict',
+    blockers: ['b1', 'b2', 'b3', 'b4', 'b5', 'b6']
+  }, 'Back-merge');
+  assert.equal(s.total, 7);
+  assert.deepEqual(Array.from(s.visible), ['Back-merge · blocked · conflict', 'b1']);
+  assert.equal(s.hiddenCount, 5);
+
+  const sSmall = context.summarizeDashReleaseBlockers({blockers: ['only-one', 'only-one']}, 'Back-merge');
+  assert.equal(sSmall.total, 1);
+  assert.deepEqual(Array.from(sSmall.visible), ['only-one']);
+  assert.equal(sSmall.hiddenCount, 0);
+
+  // 2. Priority tiers & compact overflow/all-releases links wired
+  assert.match(dashJs, /flow\.dataset\.dashPriority\s*=\s*"primary"/);
+  assert.match(dashJs, /box\.dataset\.dashPriority\s*=\s*"primary"/);
+  assert.match(dashJs, /release\.dataset\.dashPriority\s*=\s*"core"/);
+  assert.match(dashJs, /dash-blocker-more/);
+  assert.match(dashJs, /dash-section-more/);
+
+  // 3. CSS single-line ellipsis on blockers & desktop bounded scroll on actions/releases
+  assert.match(dashCss, /\.dash-blocker-item\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/);
+  assert.match(dashCss, /\.dash-actions-list,\s*\.dash-releases-body\s*\{[^}]*max-height:\s*308px;/s);
+  assert.match(dashCss, /@media\s*\(min-width:\s*1100px\)\s*\{\s*\.dash-details-grid\s*\{[^}]*grid-template-columns:/s);
+
+  // 4. Symmetric KO/EN i18n keys
+  for (const key of ['dashboard.moreBlockers', 'dashboard.viewAllReleases']) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
+});

@@ -187,6 +187,8 @@
   "dashboard.trendOk": "성공",
   "dashboard.trendFail": "실패",
   "dashboard.stageBar": "릴리즈 스테이지 흐름",
+  "dashboard.moreBlockers": "+{count}건 더 보기",
+  "dashboard.viewAllReleases": "릴리즈 전체 보기",
   "auth.access": "사용자 및 로그인",
   "auth.admin": "관리자",
   "auth.close": "닫기",
