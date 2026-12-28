@@ -34,7 +34,9 @@ test("work renderer falls back to the active workspace and refreshes on a scope 
   shell.workspaceID = "second";
   draw("{}");
   draw(JSON.stringify({workspace_id: "explicit"}));
-  assert.deepEqual(rendered, ["demo", "second", "explicit"]);
+  delete shell.workspaceID;
+  draw("{}");
+  assert.deepEqual(rendered, ["demo", "second", "explicit", ""]);
 });
 
 test("legacy bookmarks retain scope, filters and fragments without rewriting external URLs", () => {
@@ -431,7 +433,9 @@ test("CASE-NERV-978: all-work status tones, conditional date sorting, filter res
   const ownerLink = findAll(root, n => n.className === "work-owner-link")[0];
   assert.equal(ownerLink.textContent, "주문 / API");
   assert.equal(ownerLink.href, "/companions/orders-api?tab=work");
-  assert.equal(findAll(root, n => n.tagName === "OPTION" && n.value === "orders-api")[0].text, "주문 / API");
+  const seatOpt = findAll(root, n => n.tagName === "MD-SELECT-OPTION" && n.getAttribute("value") === "orders-api")[0];
+  assert.ok(seatOpt, "orders-api md-select-option should exist");
+  assert.equal(findAll(seatOpt, n => n.getAttribute("slot") === "headline")[0].textContent, "주문 / API");
   const chip = renderSandbox.workActiveFilters(new URLSearchParams("seat_id=orders-api"), {seatName})[0];
   assert.equal(chip.display, "주문 / API");
   assert.equal(chip.value, "orders-api");
@@ -862,4 +866,33 @@ test("CASE-NERV-1069: /work vs /work/runs role cues, compact top viz with displa
   assert.equal(errPreviews[0].title, "exit status 1: connection refused");
   const errText = findAll(errPreviews[0], n => n.className === "work-run-error-text")[0];
   assert.equal(errText.textContent, "exit status 1: connection refused");
+});
+
+test("CASE-NERV-1076: /work and /dashboard form controls use MD3 web components", () => {
+  const uiDir = path.resolve(__dirname, "..");
+  const workJs = fs.readFileSync(path.join(uiDir, "shell-ui/src/main/webapp/js/16-work.js"), "utf8");
+  const dashJs = fs.readFileSync(path.join(uiDir, "shell-ui/src/main/webapp/js/16-dashboard.js"), "utf8");
+  const workCss = fs.readFileSync(path.join(uiDir, "shell-ui/src/main/webapp/css/23-work.css"), "utf8");
+  const dashCss = fs.readFileSync(path.join(uiDir, "shell-ui/src/main/webapp/css/23-dashboard.css"), "utf8");
+
+  // /work MD3 controls
+  assert.match(workJs, /add\(search,\s*"md-outlined-text-field"/);
+  assert.match(workJs, /add\(filterGroup,\s*"md-outlined-select"/);
+  assert.match(workJs, /add\(field,\s*"md-select-option"/);
+  assert.match(workJs, /add\(label,\s*"md-checkbox"/);
+  assert.match(workJs, /add\(search,\s*"md-filled-tonal-button"/);
+  assert.match(workJs, /add\(summaryBar,\s*"md-outlined-button"/);
+  assert.match(workJs, /add\(notice,\s*"md-outlined-button"/);
+  assert.doesNotMatch(workJs, /workspaceId:\s*body\.workspace_id\s*\|\|\s*workspaceId\b/, "must reference workspaceID, not undefined workspaceId");
+
+  // /dashboard MD3 controls
+  assert.match(dashJs, /add\(top,\s*"md-outlined-button",\s*"dash-refresh-btn"/);
+  assert.match(dashJs, /add\(bar,\s*"md-outlined-select",\s*"dash-filter-select"/);
+  assert.match(dashJs, /add\(input,\s*"md-select-option"/);
+
+  // CSS rules for MD3 controls
+  assert.match(workCss, /\.work-search-field\s*\{/);
+  assert.match(workCss, /\.work-filter-select\s*\{/);
+  assert.match(dashCss, /\.dash-refresh-btn\s*\{/);
+  assert.match(dashCss, /\.dash-filter-select\s*\{/);
 });

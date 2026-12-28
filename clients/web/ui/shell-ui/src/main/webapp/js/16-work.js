@@ -400,7 +400,7 @@
         const summary = root?.querySelector?.(".work-result-summary");
         if (focusWorkElement(summary)) return true;
       }
-      const input = root?.querySelector?.('.work-tools input[name="q"]');
+      const input = root?.querySelector?.('.work-tools md-outlined-text-field[name="q"], .work-tools input[name="q"]');
       if (focusWorkElement(input)) {
         try { const len = input.value.length; input.setSelectionRange?.(len, len); } catch { /* ignore */ }
         return true;
@@ -682,8 +682,8 @@
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
       const currentListUrl = appPath() + location.search;
       const isLiveRefresh = Boolean(typeof workLastRenderRefresh !== "undefined" && workLastRenderRefresh);
-      const activeWorkspace = body.workspace_id || workspaceID || "";
-      const cacheScope = JSON.stringify([zone, activeWorkspace, owner || ""]);
+      const activeWorkspace = body.workspace_id || (typeof workspaceID !== "undefined" ? workspaceID : "") || "";
+      const cacheScope = JSON.stringify([typeof zone !== "undefined" ? zone : "", activeWorkspace, owner || ""]);
       const tabCounts = workTabCounts(rows, runs, route, cacheScope);
       const curLang = typeof lang !== "undefined" ? lang : "";
       // Routine editor handlers capture the workspace even when the rows are identical.
@@ -877,8 +877,7 @@
       const notice = add(wrap, "div", "", "work-partial");
       notice.setAttribute("role", "status");
       add(notice, "span", text(history.partial));
-      const retry = add(notice, "button", t("shell.retry", "Retry"), "work-reset-btn");
-      retry.type = "button";
+      const retry = add(notice, "md-outlined-button", t("shell.retry", "Retry"), "work-reset-btn");
       retry.onclick = () => render();
     }
     if (!id) {
@@ -888,25 +887,67 @@
       bar.setAttribute("data-dirty-ignore", "true");
       const filterGroup = add(bar, "div", "", "work-tools-filters");
       const search = add(filterGroup, "div", "", "work-search");
-      const query = add(search, "input");
-      query.type = "search";
-      query.name = "q";
-      query.placeholder = text("searchPlaceholder");
+      const query = add(search, "md-outlined-text-field", "", "work-search-field");
+      query.setAttribute("type", "search");
+      query.setAttribute("name", "q");
+      query.setAttribute("label", text("searchPlaceholder"));
+      query.setAttribute("placeholder", text("searchPlaceholder"));
       query.setAttribute("aria-label", text("searchPlaceholder"));
       query.value = params.get("q") || "";
+      const selectFields = [];
+      let archiveToggle = null;
+      const submitWorkFilters = e => {
+        if (e && typeof e.preventDefault === "function") e.preventDefault();
+        const next = new URLSearchParams(params);
+        next.delete("cursor");
+        next.delete("page");
+        next.delete("include_archived");
+        next.delete("create");
+        const qVal = String(query.value || "").trim();
+        if (qVal) next.set("q", qVal);
+        else next.delete("q");
+        for (const sf of selectFields) {
+          const v = String(sf.el.value || "").trim();
+          if (v) next.set(sf.key, v);
+          else next.delete(sf.key);
+        }
+        if (archiveToggle && archiveToggle.checked) next.set("include_archived", "1");
+        workPendingFocus = {kind: "search"};
+        go(appPath() + "?" + next);
+      };
+      const onQueryKeydown = e => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          submitWorkFilters();
+        }
+      };
+      if (typeof query.addEventListener === "function") query.addEventListener("keydown", onQueryKeydown);
+      else query.onkeydown = onQueryKeydown;
       function filter(key, label, values) {
-        const field = add(filterGroup, "select");
-        field.name = key;
+        const field = add(filterGroup, "md-outlined-select", "", "work-filter-select");
+        field.setAttribute("name", key);
+        field.setAttribute("label", label);
         field.setAttribute("aria-label", label);
-        field.add(new Option(label, ""));
         const current = params.get(key);
+        const curVal = current === "all" ? "" : current || "";
+        const appendOpt = (caption, val) => {
+          const opt = add(field, "md-select-option", "");
+          opt.setAttribute("value", val);
+          if (val === curVal) opt.setAttribute("selected", "");
+          const hl = add(opt, "div", caption);
+          hl.setAttribute("slot", "headline");
+        };
+        appendOpt(label, "");
         for (const value of new Set([...values, current])) {
           if (!value || value === "all") continue;
           const caption = key === "type" ? text(value + "s") : key === "status" ? workStatusLabel(value) : key === "seat_id" ? seatName(value) : value;
-          field.add(new Option(caption, value));
+          appendOpt(caption, value);
         }
-        field.value = current === "all" ? "" : current || "";
-        field.onchange = () => bar.requestSubmit();
+        field.value = curVal;
+        const onFieldChange = () => submitWorkFilters();
+        if (typeof field.addEventListener === "function") field.addEventListener("change", onFieldChange);
+        else field.onchange = onFieldChange;
+        selectFields.push({key, el: field});
       }
       if (!tab || tab === "runs") filter("type", text("type"), ["case","routine"]);
       if (!owner) filter("seat_id", text("owner"), scoped.map(r => r.seat));
@@ -914,30 +955,22 @@
       if (tab === "runs") filter("range", text("range"), ["24h","7d","30d"]);
       if (!tab || (owner && tab === "cases")) {
         const label = add(filterGroup, "label", "", "work-archive");
-        const toggle = add(label, "input");
-        toggle.type = "checkbox";
-        toggle.name = "include_archived";
-        toggle.value = "1";
-        toggle.checked = params.get(toggle.name) === "1";
-        toggle.onchange = () => bar.requestSubmit();
-        label.append(text("includeArchived"));
+        const toggle = add(label, "md-checkbox", "");
+        toggle.setAttribute("name", "include_archived");
+        toggle.setAttribute("value", "1");
+        toggle.setAttribute("aria-label", text("includeArchived"));
+        toggle.checked = params.get("include_archived") === "1";
+        if (toggle.checked) toggle.setAttribute("checked", "");
+        const onToggleChange = () => submitWorkFilters();
+        if (typeof toggle.addEventListener === "function") toggle.addEventListener("change", onToggleChange);
+        else toggle.onchange = onToggleChange;
+        archiveToggle = toggle;
+        add(label, "span", text("includeArchived"));
       }
-      const searchBtn = add(search, "button", text("search"), "work-search-btn");
-      searchBtn.type = "submit";
-      bar.onsubmit = e => {
-        e.preventDefault();
-        const next = new URLSearchParams(params);
-        next.delete("cursor");
-        next.delete("page");
-        next.delete("include_archived");
-        next.delete("create");
-        for (const [key, value] of new FormData(bar)) {
-          if (value) next.set(key, value);
-          else next.delete(key);
-        }
-        workPendingFocus = {kind: "search"};
-        go(appPath() + "?" + next);
-      };
+      const searchBtn = add(search, "md-filled-tonal-button", text("search"), "work-search-btn");
+      searchBtn.setAttribute("type", "submit");
+      searchBtn.onclick = e => submitWorkFilters(e);
+      bar.onsubmit = submitWorkFilters;
       if (canCreateCase || canCreateRoutine) {
         const createMenu = add(bar, "details", "", "work-create-menu");
         const trigger = add(createMenu, "summary", text("createMenu"));
@@ -1134,8 +1167,7 @@
         roleCue.dataset.roleSurface = tab === "runs" ? "runs" : "all";
       }
       if (dateSortable) {
-        const sortBtn = add(summaryBar, "button", text("createdAt") + ": " + text(sortDir === "asc" ? "sortOldest" : "sortNewest"), "work-sort-btn");
-        sortBtn.type = "button";
+        const sortBtn = add(summaryBar, "md-outlined-button", text("createdAt") + ": " + text(sortDir === "asc" ? "sortOldest" : "sortNewest"), "work-sort-btn");
         sortBtn.title = text("sortByCreated");
         sortBtn.onclick = () => {
           const next = new URLSearchParams(params);

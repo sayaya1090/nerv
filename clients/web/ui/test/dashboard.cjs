@@ -122,9 +122,15 @@ async function check(browser, width) {
       });
       assert.equal(orderOk, true, 'mobile dashboard must display actions before releases');
     }
-    await page.locator('.dash-bar select').nth(1).selectOption('qa');
+    const pickDashSelect = async (locator, val) => {
+      await locator.evaluate((el, v) => {
+        el.value = v;
+        el.dispatchEvent(new Event('change', {bubbles: true}));
+      }, val);
+    };
+    await pickDashSelect(page.locator('.dash-bar md-outlined-select[name="seat_id"]'), 'qa');
     await page.waitForURL(/seat_id=qa/);
-    await page.locator('.dash-bar select').first().selectOption('case');
+    await pickDashSelect(page.locator('.dash-bar md-outlined-select[name="type"]'), 'case');
     await page.waitForURL(/type=case/);
     await page.locator('.dash-metrics [data-flow="scheduled"] strong').getByText('0').waitFor();
     const running = page.locator('[data-flow="running"]');
@@ -147,18 +153,18 @@ async function check(browser, width) {
     await page.goBack();
     await page.locator('.dash-actions').waitFor();
     fail=true;
-    await page.locator('.dash-top button').click();
+    await page.locator('.dash-top .dash-refresh-btn').click();
     await page.locator('.dash [role=alert]').waitFor();
     fail=false;
     recovered=true;
-    await page.locator('.dash-top button').click();
+    await page.locator('.dash-top .dash-refresh-btn').click();
     await page.locator('.dash [role=alert]').waitFor({state:'detached'});
     assert.equal(await page.locator('.dash-actions article').count(),3);
     assert.doesNotMatch(await board.innerText(),/conflict/);
     if (width === 360 || width === 1440) {
       await page.evaluate(()=>window.NervConsole.go('/dashboard'));
       await board.locator('.dash-kpi[data-flow="scheduled"] strong').getByText('1').waitFor();
-      const refresh = board.locator('.dash-top button');
+      const refresh = board.locator('.dash-top .dash-refresh-btn');
       releaseFailure = true;
       await refresh.click();
       await board.locator('#dash-sync').filter({hasText:/Refreshing|갱신 중/i}).waitFor();

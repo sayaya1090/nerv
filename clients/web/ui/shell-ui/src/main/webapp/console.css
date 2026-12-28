@@ -9630,6 +9630,17 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   color: var(--md-sys-color-on-surface-variant);
 }
 @media (max-width: 600px) {
+  .dash-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    width: 100%;
+  }
+  .dash-filter-select {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
   .dash-head .dash-action-meta {
     margin-inline-start: 0;
     flex-basis: 100%;
@@ -9642,6 +9653,18 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
 .dash > .dash-slot:not([data-dash-slot="workloads"]) a { display:flex; align-items:center; text-decoration:none; font-weight:500; }
 .dash > .dash-slot:not([data-dash-slot="workloads"]) a:hover { text-decoration:underline; }
 .dash > .dash-slot:not([data-dash-slot="workloads"]) button,.dash > .dash-slot:not([data-dash-slot="workloads"]) select { border:1px solid var(--md-sys-color-outline); background:var(--md-sys-color-surface); border-radius:22px; padding:0 14px; }
+.dash-refresh-btn {
+  flex: 0 0 auto;
+  --md-outlined-button-container-height: 40px;
+}
+.dash-filter-select {
+  flex: 1 1 150px;
+  min-width: 0;
+  max-width: 100%;
+  --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-medium, 12px);
+  --md-outlined-select-text-field-top-space: 10px;
+  --md-outlined-select-text-field-bottom-space: 10px;
+}
 .dash select { flex:1 1 120px; min-width:0; font-size:.9rem; }
 .dash :focus-visible { outline:3px solid var(--md-sys-color-primary); outline-offset:2px; }
 .dash-flow.dash-span-full { display:grid; grid-template-columns:auto minmax(0, 1fr); align-items:center; column-gap:20px; }
@@ -9880,7 +9903,9 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   .dash-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
   .dash-flow.dash-span-full { display:block; }
   .dash-flow.dash-span-full h2 { margin-bottom:10px; }
-  .dash-flow.dash-span-full .dash-bar { width:100%; }
+  .dash-flow.dash-span-full .dash-bar { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; width:100%; }
+  .dash-flow.dash-span-full .dash-bar .dash-filter-select { width:100%; min-width:0; max-width:100%; }
+  .dash-flow.dash-span-full .dash-bar .dash-filter-select:last-child:nth-child(odd) { grid-column:1/-1; }
   .dash-flow-viz { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .dash-rail-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .dash-rail-track {
@@ -10091,7 +10116,32 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   min-width: 0;
 }
 .work-tools-filters { flex: 1 1 360px; }
-.work-search { flex: 1 1 240px; flex-wrap: nowrap; }
+.work-search { flex: 1 1 240px; flex-wrap: nowrap; align-items: center; }
+.work-search-field {
+  flex: 1 1 180px;
+  min-width: 0;
+  max-width: 100%;
+  --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-medium, 12px);
+  --md-outlined-text-field-top-space: 10px;
+  --md-outlined-text-field-bottom-space: 10px;
+}
+.work-filter-select {
+  flex: 0 1 160px;
+  min-width: 0;
+  max-width: 100%;
+  --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-medium, 12px);
+  --md-outlined-select-text-field-top-space: 10px;
+  --md-outlined-select-text-field-bottom-space: 10px;
+}
+.work-search-btn {
+  flex: 0 0 auto;
+  --md-filled-tonal-button-container-height: 44px;
+}
+.work-sort-btn,
+.work-reset-btn {
+  flex: 0 0 auto;
+  --md-outlined-button-container-height: 36px;
+}
 .work-tools select { flex: 0 1 125px; text-overflow: ellipsis; }
 .work-partial { justify-content: space-between; color: var(--md-sys-color-error); }
 .work-create-menu { position: relative; margin-inline-start: auto; }
@@ -10124,8 +10174,7 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   border-radius: var(--md-sys-shape-corner-medium, 12px);
   box-shadow: 0 4px 12px rgb(0 0 0 / 15%);
 }
-.work-tools input[type=search], .work-tools select, .work-tools button, .work-tools a,
-.work-reset-btn, .work-sort-btn {
+.work-tools input[type=search], .work-tools select, .work-tools button, .work-tools a {
   border: 1px solid var(--md-sys-color-outline);
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
@@ -10140,14 +10189,6 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
 .work-archive input { width: 18px; height: 18px; accent-color: var(--md-sys-color-primary); }
 .work-tools input[type=search] { flex: 1 1 180px; }
 .work-tools button, .work-tools a { cursor: pointer; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); border-color: transparent; }
-.work-tools .work-reset-btn, .work-empty-state .work-reset-btn, .work-sort-btn {
-  cursor: pointer;
-  background: transparent;
-  color: var(--md-sys-color-primary);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  font-weight: 600;
-  font-size: 0.85rem;
-}
 .work-tools .work-create-link {
   justify-content: flex-start;
   background: transparent;
@@ -10347,7 +10388,9 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
     gap: 6px;
   }
   .work-all-tools .work-search { grid-column: 1 / -1; }
-  .work-all-tools select { grid-column: span 2; width: 100%; }
+  .work-all-tools select,
+  .work-all-tools .work-filter-select { grid-column: span 3; width: 100%; min-width: 0; max-width: 100%; }
+  .work-all-tools .work-filter-select:last-of-type:nth-of-type(odd) { grid-column: 1 / -1; }
   .work-all-tools .work-archive { grid-column: span 3; }
   .work-all-tools .work-create-menu { grid-column: 4 / -1; }
   .work-create-menu summary { padding-inline: 10px; font-size: 0.875rem; }
@@ -11460,6 +11503,27 @@ md-switch.scanline-switch {
 }
 .seat-location-group[hidden] {
   display: none !important;
+}
+
+.seats-filter-bar {
+  align-items: center;
+}
+.seats-filter-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.seats-filter-actions md-filled-tonal-button,
+.seats-filter-actions md-outlined-button {
+  --md-filled-tonal-button-container-height: 36px;
+  --md-outlined-button-container-height: 36px;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .seats-filter-actions {
+    width: 100%;
+  }
 }
 
 /* Unified Scheduler: Compact Autonomous Routines Summary Bar on /agents */

@@ -5,6 +5,33 @@ const {chromium} = require('playwright');
 const {open} = require('./demo-page.cjs');
 const {fillAndCheck} = require('./form-interactions.cjs');
 
+async function checkWorkRenderRetry(browser) {
+  const page = await open(browser, 1440);
+  await page.emulateMedia({reducedMotion: 'no-preference'});
+  // Fail the first full render inside Chromium's transition callback.
+  await page.evaluate(() => {
+    const start = document.startViewTransition.bind(document);
+    document.startViewTransition = draw => start(() => {
+      delete document.startViewTransition;
+      const view = document.querySelector('#nerv-view');
+      view.replaceChildren = function (...nodes) {
+        delete this.replaceChildren;
+        this.replaceChildren(...nodes);
+        throw new Error('work render failed');
+      };
+      return draw();
+    });
+  });
+  await page.locator('.work-tabs [data-work-tab=all]').click();
+  await page.locator('.nerv-route-error-msg').filter({hasText: 'work render failed'}).waitFor();
+  await page.locator('.nerv-route-retry-btn').click();
+  await page.locator('.work-tabs [data-work-tab=all][aria-current=page]').waitFor();
+  await page.locator('.work-tabs [data-work-tab=cases]').click();
+  await page.locator('.case-board').waitFor();
+  await page.close();
+  console.log('PASS work transition failure and retry');
+}
+
 async function check(browser, width) {
   const page = await open(browser, width);
   const errors = [];
@@ -84,7 +111,7 @@ async function check(browser, width) {
   await page.waitForURL(/work\/cases\/CASE-03/);
   await page.goBack();
   await archived.waitFor();
-  assert.ok(await toggle.isChecked());
+  assert.ok(await toggle.evaluate(el => Boolean(el.checked)));
   await toggle.tap();
   await archived.waitFor({state: 'detached'});
   assert.equal(new URL(page.url()).searchParams.has('include_archived'), false);
@@ -194,7 +221,7 @@ async function check(browser, width) {
   await page.reload();
   await page.getByText('관리자로 체험', {exact: true}).click();
   await toggle.waitFor();
-  assert.ok(await toggle.isChecked());
+  assert.ok(await toggle.evaluate(el => Boolean(el.checked)));
   await view.locator('.work-tabs a').last().tap();
   await page.waitForURL(/view=runs/);
   await view.locator('.work-title[href*="/work/runs/"]').first().waitFor();
@@ -380,15 +407,21 @@ async function checkAllWork(browser) {
   assert.equal(await view.locator('.work-sort-btn').count(), 0);
   assert.equal(await view.locator('.work-row').count(), 50);
   assert.equal(await view.locator('.work-cell-owner').first().textContent(), '미배정');
-  await view.locator('select[name=type]').selectOption('case');
+  const pickWorkSelect = async (name, val) => {
+    await view.locator(`md-outlined-select[name=${name}]`).evaluate((el, v) => {
+      el.value = v;
+      el.dispatchEvent(new Event('change', {bubbles: true}));
+    }, val);
+  };
+  await pickWorkSelect('type', 'case');
   await view.locator('.work-sort-btn').waitFor();
   assert.equal(await view.locator('.work-cell-id').first().textContent(), 'CASE-50');
   await view.locator('.work-sort-btn').press('Enter');
   await page.waitForURL(/sort=created_asc/);
   await view.locator('.work-cell-id').first().filter({hasText: /^CASE-0$/}).waitFor();
-  await view.locator('select[name=seat_id]').selectOption('qa');
+  await pickWorkSelect('seat_id', 'qa');
   await page.waitForURL(/seat_id=qa/);
-  await view.locator('select[name=status]').selectOption('failed');
+  await pickWorkSelect('status', 'failed');
   await view.locator('.work-empty-state').waitFor();
   await view.locator('.work-empty-reset').press('Enter');
   await page.waitForURL(url => !url.search);
@@ -399,12 +432,12 @@ async function checkAllWork(browser) {
   assert.equal(await view.locator('.work-row').count(), 50);
   assert.equal(await view.locator('.work-sort-btn').count(), 0);
   await page.evaluate(() => { window.failedPath = '/api/cases'; });
-  await view.locator('.work-partial button').click();
+  await view.locator('.work-partial .work-reset-btn').click();
   await view.locator('.work-date-missing').first().waitFor();
   await page.evaluate(() => { window.failedPath = ''; });
-  await view.locator('.work-partial button').click();
+  await view.locator('.work-partial .work-reset-btn').click();
   await view.locator('.work-partial').waitFor({state: 'detached'});
-  await view.locator('select[name=type]').selectOption('routine');
+  await pickWorkSelect('type', 'routine');
   await view.locator('.work-cell-id').first().filter({hasText: 'weekly'}).waitFor();
   for (const width of [360, 390, 1440]) {
     await page.setViewportSize({width, height: 850});
@@ -468,6 +501,7 @@ async function checkUnifiedHistory(browser) {
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH});
   try {
+    await checkWorkRenderRetry(browser);
     await checkUnifiedHistory(browser);
     await checkAllWork(browser);
     for (const width of [360, 375, 390, 430, 1440]) {
