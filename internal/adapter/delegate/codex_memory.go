@@ -69,7 +69,7 @@ func codexMemoryFlags(ctx context.Context, bin string, spec SandboxSpec, env []s
 	defer func() { recordMemoryProbe(policy, spec.SandboxHome, status) }()
 	// Check this exact binary under the same sandbox, including app-server
 	// launches where the resident strategy replaces the original exec argv.
-	wrapped, argv, err := WrapWithOSSandbox(bin, []string{"--enable", "memories", "features", "list"}, spec)
+	wrapped, argv, err := WrapWithOSSandbox(bin, append(nativeMemoryArgs(), "features", "list"), spec)
 	if err != nil {
 		return disabled
 	}
@@ -94,8 +94,23 @@ func codexSummaryState(home string) string {
 	if home == "" || evalOrAbs(home) != home {
 		return "restricted"
 	}
+	// Fresh profiles can use v2 while upgraded profiles retain v1.
+	// Report file presence only, irrespective of which pipeline is active.
+	state := "absent"
+	for _, dir := range []string{"memories_v2", "memories"} {
+		switch summaryFileState(home, dir) {
+		case "restricted":
+			return "restricted"
+		case "present":
+			state = "present"
+		}
+	}
+	return state
+}
+
+func summaryFileState(home, dir string) string {
 	path := home
-	for _, part := range []string{".codex", "memories", "memory_summary.md"} {
+	for _, part := range []string{".codex", dir, "memory_summary.md"} {
 		path = filepath.Join(path, part)
 		fi, err := os.Lstat(path)
 		if os.IsNotExist(err) {
@@ -137,13 +152,19 @@ func recordMemoryProbe(policy, home, status string) {
 	}
 }
 
+// Probe the same overrides used at launch. Dedicated tools allow scoped
+// retrieval of individual summaries before global consolidation succeeds.
+func nativeMemoryArgs() []string {
+	return []string{"--enable", "memories", "-c", "features.external_agent_memory_import=false", "-c", "memories.dedicated_tools=true"}
+}
+
 func memoryFeatureArgs(output string, args []string, status *string) []string {
 	*status = "unsupported"
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 3 && fields[0] == "memories" && fields[1] == "stable" && fields[2] == "true" {
 			*status = "enabled"
-			return append([]string{"--enable", "memories", "-c", "features.external_agent_memory_import=false"}, args...)
+			return append(nativeMemoryArgs(), args...)
 		}
 	}
 	return append([]string{"-c", "features.memories=false"}, args...)

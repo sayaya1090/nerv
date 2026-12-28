@@ -35,6 +35,26 @@ func TestCodexMemorySummaryProbe(t *testing.T) {
 		}
 	}
 	check("enabled", "absent")
+	v2 := filepath.Join(home, ".codex", "memories_v2")
+	if err := os.MkdirAll(v2, 0700); err != nil {
+		t.Fatal(err)
+	}
+	v2Summary := filepath.Join(v2, "memory_summary.md")
+	if err := os.WriteFile(v2Summary, []byte("private v2"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("enabled", "present")
+	if err := os.Remove(v2Summary); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(policy+".probe", v2Summary); err != nil {
+		t.Fatal(err)
+	}
+	check("enabled", "restricted")
+	if err := os.Remove(v2Summary); err != nil {
+		t.Fatal(err)
+	}
+	check("enabled", "absent")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +122,7 @@ func TestCodexMemoryGrantAndLaunch(t *testing.T) {
 		for _, probe := range []string{"", "memories unstable true", "external_agent_memory_import stable true", "memories stable false", "memories stable true"} {
 			status := ""
 			got := memoryFeatureArgs(probe, argv, &status)
-			if status == "enabled" && !slices.Equal(got[:4], []string{"--enable", "memories", "-c", "features.external_agent_memory_import=false"}) {
+			if status == "enabled" && !slices.Equal(got[:6], []string{"--enable", "memories", "-c", "features.external_agent_memory_import=false", "-c", "memories.dedicated_tools=true"}) {
 				t.Fatal(got)
 			}
 			if !slices.Equal(got[len(got)-len(argv):], argv) || (status == "enabled") != (probe == "memories stable true") || (got[0] == "--enable") != (status == "enabled") {

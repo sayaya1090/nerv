@@ -270,7 +270,7 @@ func TestSeatMemoryLocalCLI(t *testing.T) {
 							t.Fatal("unexpected native launch grant", id, grantErr)
 						}
 						if grantErr == nil {
-							args = append([]string{"--enable", "memories", "-c", "features.external_agent_memory_import=false"}, args...)
+							args = append([]string{"--enable", "memories", "-c", "features.external_agent_memory_import=false", "-c", "memories.dedicated_tools=true"}, args...)
 						} else {
 							args = append([]string{"-c", "features.memories=false"}, args...)
 						}
