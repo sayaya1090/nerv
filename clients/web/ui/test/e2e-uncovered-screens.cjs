@@ -463,36 +463,22 @@ async function verifyCompanionList(page, width, count) {
     const strip = page.locator('#team-hub-live-strip');
     const title = page.locator('[data-seat-card] .card-link-title').first();
     assert.equal(await page.locator('#companion-subtabs [data-companion-tab]').count(), 3);
-    assert.equal(await strip.locator('md-outlined-button, md-filled-button').count(), 0);
+    assert.equal(await strip.count(), 0);
     assert.ok(await register.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
     if (!count) {
       await page.locator('#nerv-view .empty').waitFor();
-      assert.equal(await strip.count(), 0);
       await register.press('Enter');
       await page.locator('#new-seat-id').waitFor();
     } else {
       await title.waitFor();
       assert.ok(await title.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
-      const summary = strip.locator('summary');
-      assert.ok((await summary.innerText()).includes('(' + count + ')'));
-      assert.match(await summary.locator('.team-hub-run-count').innerText(), /2/);
-      const pills = strip.locator('[data-hub-seat]');
-      assert.equal(await pills.count(), count);
-      assert.equal(await pills.first().isVisible(), false);
-      await summary.press('Enter');
-      await page.keyboard.press('Tab');
-      assert.ok(await pills.first().evaluate(el => el.matches(':focus-visible')));
-      assert.match(await pills.first().innerText(), /Working|작업 중/i);
-      assert.match(await pills.first().innerText(), /2/);
-      await assertNoHorizontalOverflow(page, 'companion quick links ' + width + '/' + count);
-      if (count === 20) {
-        assert.ok(await pills.nth(5).evaluate(el => el.scrollWidth <= el.clientWidth));
-        await summary.press('Space');
-        assert.equal(await pills.first().isVisible(), false);
-      } else {
-        await page.keyboard.press('Enter');
-        await page.waitForURL(url => url.pathname === '/companions/orders-api' && url.searchParams.get('tab') === 'activity');
-        await page.locator('[data-seat-hub-panel="activity"]').waitFor();
+      await page.locator('#seats-filter-bar').waitFor();
+      await page.locator('#seats-search-input').waitFor();
+      await assertNoHorizontalOverflow(page, 'companion list ' + width + '/' + count);
+      if (count !== 20) {
+        await title.click();
+        await page.waitForURL(url => url.pathname === '/companions/orders-api');
+        await page.locator('#seat-hub-tabs').waitFor();
       }
     }
     console.log('PASS companion list', width, count);
