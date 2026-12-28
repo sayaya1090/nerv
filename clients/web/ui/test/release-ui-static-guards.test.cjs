@@ -35,20 +35,27 @@ test('CASE-NERV-426: /releases/new exposes #new-rel-auto-merge (default ON) and 
   assert.ok(en['releases.plan.autoMergePRs'], 'EN i18n missing releases.plan.autoMergePRs');
 });
 
-test('CASE-NERV-455: planRelease opens live merge progress dialog and handlePlanRelease wires OnProgress & auto conflict resolution', () => {
+test('CASE-NERV-455 / CASE-NERV-1126: planRelease starts immediate non-blocking progress regardless of auto-merge, deduplicates in-flight plans, and reconciles lost responses', () => {
   const routingJs = read('shell-ui/src/main/webapp/js/09-manager-actions.js');
-  assert.match(routingJs, /function openProgressOnlyConfirm\(/, '09-manager-actions.js should define openProgressOnlyConfirm');
-  assert.match(routingJs, /openProgressOnlyConfirm\(\s*t\("shell\.progress\.plan_merge_title"/, 'planRelease should open progress dialog for auto-merge');
-  assert.match(routingJs, /\{kind:\s*"merge_release_prs",\s*releaseId:\s*relId\}/, 'planRelease should subscribe to merge_release_prs operation.progress events');
-  assert.match(routingJs, /closeConfirm\(\);/, 'planRelease should close progress dialog when finished');
+  const bgOpsJs = read('shell-ui/src/main/webapp/js/08-confirm-and-toast.js');
+  const indexHtml = read('shell-ui/src/main/webapp/index.html');
+  assert.match(indexHtml, /id="release-plan-progress-banner"/, 'index.html should mount #release-plan-progress-banner');
+  assert.match(bgOpsJs, /function renderReleasePlanProgressBanner\(/, '08-confirm-and-toast.js should render #release-plan-progress-banner');
+  assert.match(routingJs, /const inFlightReleasePlans = new Map\(\)/, '09-manager-actions.js should deduplicate in-flight release plans');
+  assert.match(routingJs, /async function verifyReleasePlanPersisted\(/, '09-manager-actions.js should re-query /api/releases on delayed/lost responses');
+  assert.match(routingJs, /startBackgroundOp\(bgOpKey,/, 'planRelease should start unified non-blocking background op immediately');
+  assert.match(routingJs, /kind:\s*showMergeProgress \? "merge_release_prs" : "plan_release"/, 'planRelease should subscribe to merge_release_prs operation.progress when auto-merge is active');
   const planReleaseBody = routingJs.match(/function planRelease\(releaseJson\) \{[\s\S]*?\n  \}/);
   assert.ok(planReleaseBody, 'planRelease function must exist');
-  assert.doesNotMatch(planReleaseBody[0], /submitting\s*=\s*true/, 'planRelease must not set submitting=true before calling postManagerAction (which aborts when submitting is true)');
+  assert.doesNotMatch(planReleaseBody[0], /submitting\s*=\s*true/, 'planRelease must not lock global submitting');
+  assert.doesNotMatch(planReleaseBody[0], /openProgressOnlyConfirm\(/, 'planRelease must stay non-blocking without modal dialog');
 
   const shellKo = readJson('shell-ui/src/main/i18n/language.ko.json');
   const shellEn = readJson('shell-ui/src/main/i18n/language.en.json');
-  assert.ok(shellKo['shell.progress.plan_merge_title'], 'KO shell-ui i18n missing shell.progress.plan_merge_title');
-  assert.ok(shellEn['shell.progress.plan_merge_title'], 'EN shell-ui i18n missing shell.progress.plan_merge_title');
+  for (const k of ['shell.progress.plan_merge_title', 'shell.progress.plan_title', 'shell.progress.plan_saving', 'shell.progress.plan_phase_save', 'shell.progress.plan_phase_merge', 'shell.progress.plan_verifying', 'shell.progress.plan_recovered']) {
+    assert.ok(shellKo[k], `KO shell-ui i18n missing ${k}`);
+    assert.ok(shellEn[k], `EN shell-ui i18n missing ${k}`);
+  }
 });
 
 test('CASE-NERV-625: ReleasePlanForm wires #new-rel-branch with auto-sync to version and sends release_branch/base_branch', () => {

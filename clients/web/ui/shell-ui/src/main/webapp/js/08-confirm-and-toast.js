@@ -120,6 +120,8 @@
       route: meta.route !== undefined ? String(meta.route || "") : resolveBgOpRoute(kind, targetId),
       status: "running",
       message: String(meta.message || ""),
+      hasAutoMerge: Boolean(meta.hasAutoMerge),
+      onRetry: typeof meta.onRetry === "function" ? meta.onRetry : null,
       determinate: false,
       current: 0,
       total: 0,
@@ -154,6 +156,8 @@
     const nextStatus = result && result.status === "error" ? "error" : "done";
     entry.status = nextStatus;
     entry.message = String(result?.message || entry.message || "");
+    if (result?.route !== undefined) entry.route = String(result.route || "");
+    if (typeof result?.onRetry === "function") entry.onRetry = result.onRetry;
     entry.finishedAt = Date.now();
     if (nextStatus === "done") {
       const ttl = Number(result?.ttlMs) > 0 ? Number(result.ttlMs) : BG_OP_DONE_TTL_MS;
@@ -219,6 +223,7 @@
       clearBtn.disabled = completedCount === 0;
       clearBtn.hidden = completedCount === 0;
     }
+    renderReleasePlanProgressBanner(entries);
     if (!listEl) return;
     listEl.replaceChildren();
     if (!entries.length) {
@@ -288,6 +293,94 @@
     }
   }
 
+  function renderReleasePlanProgressBanner(entries) {
+    const banner = $("release-plan-progress-banner");
+    if (!banner) return;
+    const planOps = (entries || Array.from(backgroundOpsMap.values())).filter(e => e && String(e.opKey || "").startsWith("plan_release:"));
+    if (!planOps.length) {
+      banner.hidden = true;
+      banner.replaceChildren();
+      delete banner.dataset.opKey;
+      return;
+    }
+    const op = planOps.find(e => e.status === "running")
+      || planOps.slice().sort((a, b) => (b.finishedAt || b.startedAt) - (a.finishedAt || a.startedAt))[0];
+    banner.hidden = false;
+    banner.className = `release-plan-progress-banner is-${op.status}`;
+    banner.dataset.opKey = op.opKey;
+    banner.replaceChildren();
+
+    const head = document.createElement("div");
+    head.className = "release-plan-progress-head";
+    const pill = document.createElement("span");
+    pill.className = `badge ${op.status === "error" ? "warn" : (op.status === "done" ? "done" : "active")}`;
+    pill.textContent = op.status === "error"
+      ? t("shell.bgOps.status.error", "실패")
+      : (op.status === "done" ? t("shell.bgOps.status.done", "완료") : t("shell.bgOps.status.running", "진행 중"));
+    head.append(pill);
+
+    const title = document.createElement("strong");
+    title.className = "release-plan-progress-title";
+    title.textContent = op.label;
+    head.append(title);
+
+    const actions = document.createElement("div");
+    actions.className = "release-plan-progress-actions";
+    if (op.status === "done" && op.route) {
+      const viewBtn = document.createElement("md-text-button");
+      viewBtn.type = "button";
+      viewBtn.id = "release-plan-view-created-btn";
+      viewBtn.textContent = t("shell.progress.plan_view_created", "생성된 계획 보기");
+      viewBtn.onclick = () => {
+        dismissBackgroundOp(op.opKey);
+        go(op.route);
+      };
+      actions.append(viewBtn);
+    }
+    if (op.status === "error") {
+      const editBtn = document.createElement("md-outlined-button");
+      editBtn.type = "button";
+      editBtn.id = "release-plan-edit-draft-btn";
+      editBtn.textContent = t("shell.progress.plan_edit_draft", "입력값 수정");
+      editBtn.onclick = () => go("/releases/new");
+      actions.append(editBtn);
+      if (typeof op.onRetry === "function") {
+        const retryBtn = document.createElement("md-filled-tonal-button");
+        retryBtn.type = "button";
+        retryBtn.id = "release-plan-retry-btn";
+        retryBtn.textContent = t("shell.progress.plan_retry", "다시 시도");
+        retryBtn.onclick = () => op.onRetry();
+        actions.append(retryBtn);
+      }
+    }
+    if (op.status !== "running") {
+      const closeBtn = document.createElement("md-text-button");
+      closeBtn.type = "button";
+      closeBtn.id = "release-plan-dismiss-btn";
+      closeBtn.textContent = t("shell.progress.plan_dismiss", "닫기");
+      closeBtn.onclick = () => dismissBackgroundOp(op.opKey);
+      actions.append(closeBtn);
+    }
+    if (actions.childNodes.length > 0) head.append(actions);
+    banner.append(head);
+
+    if (op.status === "running") {
+      const prog = document.createElement("md-linear-progress");
+      if (op.determinate && op.total > 0) {
+        prog.value = op.current / op.total;
+      } else {
+        prog.setAttribute("indeterminate", "");
+      }
+      banner.append(prog);
+    }
+    if (op.message) {
+      const msgEl = document.createElement("p");
+      msgEl.className = "release-plan-progress-msg";
+      msgEl.textContent = op.message;
+      banner.append(msgEl);
+    }
+  }
+
   if (typeof window !== "undefined") {
     window.__nervBgOps = {
       ops$: backgroundOps$,
@@ -351,10 +444,18 @@
         if (op.status !== "running") continue;
         if (op.kind && op.kind !== msg.kind) continue;
         if (targetId && op.targetId && op.targetId !== targetId) continue;
+        let nextMsg = msg.label || op.message;
+        if (msg.kind === "merge_release_prs" && op.hasAutoMerge && typeof msg.total === "number" && msg.total > 0) {
+          nextMsg = t("shell.progress.plan_phase_merge", "2/2 단계 · PR 자동 병합 중 ({cur}/{total}) · {detail}", {
+            cur: Math.max(0, Math.min(msg.total, Number(msg.current) || 0)),
+            total: msg.total,
+            detail: msg.label || ""
+          });
+        }
         updateBackgroundOp(k, {
           current: msg.current,
           total: msg.total,
-          message: msg.label || op.message
+          message: nextMsg
         });
       }
     }
