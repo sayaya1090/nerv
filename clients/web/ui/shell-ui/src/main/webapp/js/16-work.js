@@ -452,6 +452,192 @@
     return false;
   }
 
+  function workVisualSignature(route, params, scoped, filtered, history, manage, canCreate, related, runs, tabCounts) {
+    const {owner, tab, id} = route;
+    const curLang = typeof lang !== "undefined" ? lang : "";
+    const seatOpts = !owner ? Array.from(new Set(scoped.map(r => r.seat).filter(Boolean))) : [];
+    const statusOpts = Array.from(new Set(scoped.map(r => r.status).filter(Boolean)));
+    if (tab === "cases" && id) {
+      const c = scoped.find(row => row.id === id)?.data;
+      return JSON.stringify([
+        route, curLang, tabCounts,
+        c ? [c.assigned_seat || "", c.source_routine_id || "", c.parent_case || ""] : null,
+        (related || []).map(x => x.case_id)
+      ]);
+    }
+    if (!owner && tab === "cases" && !id) {
+      return JSON.stringify([
+        route, curLang, params.toString(), tabCounts,
+        history?.partial || "", Boolean(manage), Boolean(canCreate),
+        seatOpts, statusOpts, filtered.length, scoped.length
+      ]);
+    }
+    const rowSigs = filtered.map(row => {
+      const r = row.data || {};
+      const timestamp = r.started_at || r.finished_at || r.created_at || "";
+      const duration = r.duration_ms ? formatRoutineDuration(r.duration_ms) : "";
+      const spark = !id && row.type === "routine" && tab === "routines"
+        ? workRoutineSparkline(r, runs)
+        : null;
+      return [
+        row.type, row.id, row.title, row.seat, row.status, Boolean(row.archived),
+        workRowCreatedAt(row), r.source_routine_id || "", r.case_id || "", r.routine_id || "",
+        timestamp, duration, r.summary || "", r.error || "",
+        r.schedule || "", r.next_run_at || "", r.enabled, r.auto_paused,
+        (r.artifacts || []).map(a => a.uri),
+        spark ? [spark.ok, spark.fail, spark.total, spark.dots.map(d => d.status)] : null
+      ];
+    });
+    return JSON.stringify([
+      route, curLang, params.toString(), tabCounts,
+      history?.next_cursor || "", history?.partial || "",
+      Boolean(manage), Boolean(canCreate),
+      seatOpts, statusOpts,
+      (related || []).map(x => x.case_id),
+      rowSigs
+    ]);
+  }
+
+  function reconcileWorkChildList(curList, nextList) {
+    if (!curList || !nextList) return;
+    if (curList.className !== nextList.className) curList.className = nextList.className;
+    const nextRole = nextList.getAttribute("role");
+    if (nextRole) curList.setAttribute("role", nextRole);
+    else curList.removeAttribute("role");
+    const nextAria = nextList.getAttribute("aria-label");
+    if (nextAria) curList.setAttribute("aria-label", nextAria);
+    else curList.removeAttribute("aria-label");
+
+    const curKeyed = new Map();
+    const curUnkeyed = [];
+    for (const child of Array.from(curList.children)) {
+      const key = child.dataset?.workCardKey || (child.classList?.contains("work-table-head") ? "__table_head__" : "");
+      if (key) curKeyed.set(key, child);
+      else curUnkeyed.push(child);
+    }
+
+    const nextChildren = Array.from(nextList.children);
+    const keepSet = new Set();
+    const desired = [];
+    for (const nextChild of nextChildren) {
+      const key = nextChild.dataset?.workCardKey || (nextChild.classList?.contains("work-table-head") ? "__table_head__" : "");
+      const existing = key ? curKeyed.get(key) : null;
+      if (existing && existing.outerHTML === nextChild.outerHTML) {
+        keepSet.add(existing);
+        desired.push(existing);
+      } else {
+        desired.push(nextChild);
+      }
+    }
+
+    for (const child of Array.from(curList.children)) {
+      if (!keepSet.has(child)) child.remove();
+    }
+    for (let i = 0; i < desired.length; i++) {
+      const node = desired[i];
+      const curAt = curList.children[i] || null;
+      if (curAt !== node) curList.insertBefore(node, curAt);
+    }
+  }
+
+  function reconcileWorkDom(host, nextWrap) {
+    if (!host || !nextWrap) return;
+    const curWrap = host.firstElementChild;
+    if (!curWrap || !curWrap.classList?.contains("work-view")) {
+      host.replaceChildren(nextWrap);
+      return;
+    }
+
+    // 1. Reconcile .work-header-shell (tabs + tools) without tearing down unchanged controls
+    const curHeader = curWrap.querySelector(":scope > .work-header-shell");
+    const nextHeader = nextWrap.querySelector(":scope > .work-header-shell");
+    if (curHeader && nextHeader) {
+      const nextHeaderChildren = Array.from(nextHeader.children);
+      const curByClass = new Map();
+      for (const ch of Array.from(curHeader.children)) {
+        const key = ch.classList?.contains("work-tabs-shell") ? "tabs"
+          : ch.classList?.contains("work-tools") ? "tools" : ch.className;
+        curByClass.set(key, ch);
+      }
+      const keepHeader = new Set();
+      const desiredHeader = [];
+      for (const nch of nextHeaderChildren) {
+        const key = nch.classList?.contains("work-tabs-shell") ? "tabs"
+          : nch.classList?.contains("work-tools") ? "tools" : nch.className;
+        const existing = curByClass.get(key);
+        const sameTabs = key === "tabs" && existing &&
+          existing.querySelector?.(".work-tabs")?.outerHTML === nch.querySelector?.(".work-tabs")?.outerHTML;
+        const activeTools = key === "tools" && existing && typeof document !== "undefined" &&
+          document.activeElement && existing.contains?.(document.activeElement);
+        if (sameTabs || activeTools || (existing && existing.outerHTML === nch.outerHTML)) {
+          keepHeader.add(existing);
+          desiredHeader.push(existing);
+        } else {
+          desiredHeader.push(nch);
+        }
+      }
+      for (const ch of Array.from(curHeader.children)) {
+        if (!keepHeader.has(ch)) ch.remove();
+      }
+      for (let i = 0; i < desiredHeader.length; i++) {
+        const node = desiredHeader[i];
+        const curAt = curHeader.children[i] || null;
+        if (curAt !== node) curHeader.insertBefore(node, curAt);
+      }
+    } else if (nextHeader) {
+      curWrap.replaceChildren(...Array.from(nextWrap.childNodes));
+      return;
+    }
+
+    // 2. Reconcile body sections after .work-header-shell
+    const sectionKey = el => {
+      if (el.classList?.contains("work-header-shell")) return "header";
+      if (el.classList?.contains("work-list")) return "list";
+      if (el.classList?.contains("work-detail-bar")) return "detail-bar";
+      if (el.classList?.contains("work-viz-band")) return "viz-band";
+      if (el.classList?.contains("work-runs-summary")) return "runs-summary";
+      if (el.classList?.contains("work-active-filters")) return "active-filters";
+      if (el.classList?.contains("work-result-summary")) return "result-summary";
+      if (el.classList?.contains("work-partial")) return "partial";
+      if (el.classList?.contains("work-links")) return "links";
+      return el.tagName + ":" + (el.className || "");
+    };
+    const curSections = new Map();
+    for (const ch of Array.from(curWrap.children)) {
+      const k = sectionKey(ch);
+      if (!curSections.has(k)) curSections.set(k, ch);
+    }
+    const keepSections = new Set();
+    const desiredSections = [];
+    for (const nch of Array.from(nextWrap.children)) {
+      const k = sectionKey(nch);
+      if (k === "header" && curHeader) {
+        keepSections.add(curHeader);
+        desiredSections.push(curHeader);
+        continue;
+      }
+      const existing = curSections.get(k);
+      if (k === "list" && existing) {
+        reconcileWorkChildList(existing, nch);
+        keepSections.add(existing);
+        desiredSections.push(existing);
+      } else if (existing && existing.outerHTML === nch.outerHTML) {
+        keepSections.add(existing);
+        desiredSections.push(existing);
+      } else {
+        desiredSections.push(nch);
+      }
+    }
+    for (const ch of Array.from(curWrap.children)) {
+      if (!keepSections.has(ch)) ch.remove();
+    }
+    for (let i = 0; i < desiredSections.length; i++) {
+      const node = desiredSections[i];
+      const curAt = curWrap.children[i] || null;
+      if (curAt !== node) curWrap.insertBefore(node, curAt);
+    }
+  }
+
   function workRenderer(route, draw) {
     const {owner, tab, id} = route;
     const params = new URLSearchParams(location.search);
@@ -478,6 +664,11 @@
       }
       const cases = (owner ? data.cases : body)?.cases || [];
       const history = data.history || {};
+      const names = new Map(Object.entries(history.seat_names || {}));
+      for (const seat of Object.values(body.seats || {})) {
+        if (seat?.display_name?.trim()) names.set(seat.seat_id, seat.display_name.trim());
+      }
+      const seatName = id => names.get(id)?.trim() || id;
       if (data.history) updateRoutinesPaletteCache(history);
       const {rows, runs} = workRows(cases, history);
       if (data.selected) runs.set(workRunKey(data.selected), data.selected);
@@ -498,7 +689,7 @@
         const type = r.type === "run" ? (r.data.routine_id ? "routine" : "case") : r.type;
         return matches("status", r.status) && matches("seat_id", r.seat) && matches("type", type) &&
           matches("case_id", r.data.case_id) && matches("routine_id", r.data.routine_id || r.id) &&
-          (!tab ? [r.title, r.id] : [r.id, r.title, r.seat, r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)]).join(" ").toLowerCase().includes(q);
+          (!tab ? [r.title, r.id, r.seat, seatName(r.seat)] : [r.id, r.title, r.seat, seatName(r.seat), r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)]).join(" ").toLowerCase().includes(q);
       });
       const manage = zone === "secure" && (manager || workspaceRole === "admin");
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
@@ -506,9 +697,20 @@
       const isLiveRefresh = Boolean(typeof workLastRenderRefresh !== "undefined" && workLastRenderRefresh);
       const cacheScope = [typeof zone !== "undefined" ? zone : "", owner || ""].join(":");
       const tabCounts = workTabCounts(rows, runs, route, cacheScope);
-      renderPanel(parent, panelKey, JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, history.partial, manage, body.can_create_workspace_case]), root => {
-        renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+      const curLang = typeof lang !== "undefined" ? lang : "";
+      const shellKey = JSON.stringify(["work-shell", route.owner, route.tab, route.id, curLang]);
+      const host = renderPanel(parent, panelKey, shellKey, root => {
+        const div = document.createElement("div");
+        div.className = "work-view-host";
+        root.append(div);
       });
+      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]);
+      if (host && host.__workVisualSig !== visualSig) {
+        const staging = document.createElement("div");
+        renderWork(staging, {...route, seatName}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+        reconcileWorkDom(host, staging.firstElementChild);
+        host.__workVisualSig = visualSig;
+      }
       if (nativeCases) {
         if (!id) body.cases = filtered.map(r => r.data);
         draw(id ? source : JSON.stringify(body), detail);
@@ -524,7 +726,7 @@
   }
 
   const WORK_FILTER_KEYS = ["q", "type", "seat_id", "status", "range", "case_id", "routine_id"];
-  function workActiveFilters(params, {owner = "", tab = ""} = {}) {
+  function workActiveFilters(params, {owner = "", tab = "", seatName = id => id} = {}) {
     const text = key => t("work." + key, key);
     const active = [];
     const q = (params.get("q") || "").trim();
@@ -532,7 +734,7 @@
     const type = params.get("type");
     if (type && type !== "all") active.push({key: "type", label: text("type"), value: type, display: text(type + "s")});
     const seatId = params.get("seat_id");
-    if (!owner && seatId && seatId !== "all") active.push({key: "seat_id", label: text("owner"), value: seatId, display: seatId});
+    if (!owner && seatId && seatId !== "all") active.push({key: "seat_id", label: text("owner"), value: seatId, display: seatName(seatId)});
     const status = params.get("status");
     if (status && status !== "all") active.push({key: "status", label: text("status"), value: status, display: workStatusLabel(status)});
     const range = params.get("range");
@@ -551,7 +753,7 @@
     return curPath + (qs ? "?" + qs : "");
   }
 
-  function renderWork(root, {owner, tab, id}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
+  function renderWork(root, {owner, tab, id, seatName = sid => sid}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
     const text = key => t("work." + key, key);
     const enc = encodeURIComponent;
     function add(parent, tag, label, cls) {
@@ -657,7 +859,7 @@
       const c = scoped.find(row => row.id === id)?.data;
       renderDetailBreadcrumb(id, wrap, right => {
         if (!c) return;
-        if (c.assigned_seat) link(right, c.assigned_seat, "/companions/" + enc(c.assigned_seat) + "?tab=work");
+        if (c.assigned_seat) link(right, seatName(c.assigned_seat), "/companions/" + enc(c.assigned_seat) + "?tab=work");
         if (c.source_routine_id) link(right, c.source_routine_id, "/work/routines/" + enc(c.source_routine_id));
         if (c.parent_case) link(right, c.parent_case, "/work/cases/" + enc(c.parent_case));
         for (const child of related) link(right, child.case_id, "/work/cases/" + enc(child.case_id));
@@ -669,7 +871,7 @@
       renderDetailBreadcrumb(id, wrap, right => {
         if (tab === "routines") {
           link(right, text("routineRuns"), "/work/runs?routine_id=" + enc(id), "work-case-runs-link");
-          if (detailRow?.seat_id) link(right, detailRow.seat_id, "/companions/" + enc(detailRow.seat_id) + "?tab=work");
+          if (detailRow?.seat_id) link(right, seatName(detailRow.seat_id), "/companions/" + enc(detailRow.seat_id) + "?tab=work");
         } else if (tab === "runs") {
           if (detailRow?.case_id) link(right, detailRow.case_id, "/work/cases/" + enc(detailRow.case_id));
           if (detailRow?.routine_id) link(right, detailRow.routine_id, "/work/routines/" + enc(detailRow.routine_id));
@@ -679,7 +881,7 @@
     }
     const canCreateCase = !tab && !owner && ((manager && zone === "secure") || Boolean(canCreate));
     const canCreateRoutine = Boolean(manage && (!tab || tab === "routines"));
-    const activeFilters = id ? [] : workActiveFilters(params, {owner, tab});
+    const activeFilters = id ? [] : workActiveFilters(params, {owner, tab, seatName});
     const resetUrl = !id ? workResetPath(appPath(), params) : "";
     if (history.partial) {
       const notice = add(wrap, "div", "", "work-partial");
@@ -710,7 +912,7 @@
         const current = params.get(key);
         for (const value of new Set([...values, current])) {
           if (!value || value === "all") continue;
-          const caption = key === "type" ? text(value + "s") : key === "status" ? workStatusLabel(value) : value;
+          const caption = key === "type" ? text(value + "s") : key === "status" ? workStatusLabel(value) : key === "seat_id" ? seatName(value) : value;
           field.add(new Option(caption, value));
         }
         field.value = current === "all" ? "" : current || "";
@@ -817,7 +1019,7 @@
             const targetPath = "/work/cases/" + enc(pt.id);
             const pinA = link(pinLinks, pt.id, targetPath, "work-hill-pin-link");
             if (pt.alert) pinA.dataset.alert = "true";
-            pinA.setAttribute("aria-label", pt.id + " · " + workStatusLabel(pt.state) + (pt.seat ? " · " + pt.seat : ""));
+            pinA.setAttribute("aria-label", pt.id + " · " + workStatusLabel(pt.state) + (pt.seat ? " · " + seatName(pt.seat) : ""));
             pinA.title = pt.title;
             pinA.onclick = e => {
               if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -947,9 +1149,9 @@
                 chip.dataset.active = "true";
                 chip.setAttribute("aria-current", "true");
               }
-              chip.setAttribute("aria-label", w.seat + " · " + text("cases") + " " + w.cases + " · " + text("routines") + " " + w.routines);
+              chip.setAttribute("aria-label", seatName(w.seat) + " · " + text("cases") + " " + w.cases + " · " + text("routines") + " " + w.routines);
               const chipTop = add(chip, "span", "", "work-owner-chip-head");
-              add(chipTop, "span", w.seat, "work-owner-chip-name");
+              add(chipTop, "span", seatName(w.seat), "work-owner-chip-name");
               add(chipTop, "span", String(w.total), "work-owner-chip-total");
               const wBar = add(chip, "span", "", "workload-bar work-owner-bar");
               wBar.setAttribute("aria-hidden", "true");
@@ -1045,6 +1247,7 @@
       const {type, id: key, title, seat, status, archived, data: r} = row;
       if (isAllTable) {
         const card = add(list, "article", "", "work-card work-row");
+        card.dataset.workCardKey = type + ":" + key;
         card.setAttribute("role", "row");
         const titleCell = add(card, "div", "", "work-cell-title");
         const targetPath = "/work/" + type + "s/" + enc(key);
@@ -1068,7 +1271,7 @@
 
         const ownerCell = add(card, "div", "", "work-cell-owner work-meta");
         if (seat) {
-          link(ownerCell, seat, "/companions/" + enc(seat) + "?tab=work", "work-owner-link");
+          link(ownerCell, seatName(seat), "/companions/" + enc(seat) + "?tab=work", "work-owner-link");
         } else {
           add(ownerCell, "span", text("unassigned"), "work-muted");
         }
@@ -1090,12 +1293,13 @@
         continue;
       }
       const card = add(list, "article", "", "work-card");
+      card.dataset.workCardKey = type + ":" + key;
       const info = add(card, "div", "", "work-meta");
       add(info, "strong", text(type + "s"));
       const badge = add(info, "span", workStatusLabel(status), "work-status-badge");
       badge.dataset.tone = workStatusTone(status);
       if (type === "case" && archived) add(info, "span", text("archived"), "work-archived-badge");
-      if (seat) link(info, seat, "/companions/" + enc(seat) + "?tab=work");
+      if (seat) link(info, seatName(seat), "/companions/" + enc(seat) + "?tab=work");
       if (id) {
         const heading = add(card, "h2", title || key);
         heading.setAttribute("tabindex", "-1");

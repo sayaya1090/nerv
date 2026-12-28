@@ -200,12 +200,15 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		}
 	}
 
+	if err := s.adoptLegacySessionHome(st, sessID); err != nil {
+		return SeatInquiry{}, err
+	}
 	loadTurns := sync.OnceValue(func() []SeatInquiry {
 		var sessionTurns []SeatInquiry
 		if st.Zone == zone.Secure && sessID != "default" {
 			sessionTurns = append(sessionTurns, s.LoadHarnessSessionTurns(st, sessID, 6)...)
 		}
-		priorTurns := s.readSeatInquiriesForSeat(st.Zone, st.SeatID)
+		priorTurns := s.seatHistory(st)
 		for _, turn := range priorTurns {
 			if turn.SessionID == sessID && (scope.WorkspaceID == "" || turn.WorkspaceID == scope.WorkspaceID) && isSubstantiveSessionTurn(turn) {
 				sessionTurns = append(sessionTurns, turn)
@@ -314,7 +317,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						ConsultWritableRelPaths:     slices.Clone(st.ConsultWritablePaths),
 						SkipTreeHashWhenOSSandboxed: repoLabel != "",
 					}
-					uiCmdCollector := uiCommandCollector{
+					uiCmdCollector := uiCommandCollector{live: true,
 						onAdd: func(seq int, cmds []UICommand) {
 							s.emitUIGuide(UIGuideEvent{
 								Zone:        st.Zone,
@@ -360,6 +363,15 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					ctx = port.WithPeerTools(ctx, func(ctx context.Context, method string, args json.RawMessage) (any, error) {
 						res, handled, err := s.handleSystemMCP(ctx, st, method, args)
 						if handled {
+							if method == "nerv_ui_guide" {
+								// Arguments include the operator's draft. Never log a preview.
+								if err != nil {
+									recordToolLine("[tool:fail] nerv_ui_guide")
+								} else {
+									recordToolLine("[tool] nerv_ui_guide")
+								}
+								return res, err
+							}
 							argPreview := strings.TrimSpace(string(args))
 							if len(argPreview) > 160 {
 								argPreview = argPreview[:159] + "…"
@@ -469,7 +481,12 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					if len(capturedThinking) > 0 {
 						thinkingText = strings.Join(capturedThinking, "\n")
 					}
-					uiCommands = uiCmdCollector.snapshot()
+					// Live commands must never be persisted or replayed from the inquiry.
+					for _, cmd := range uiCmdCollector.snapshot() {
+						if cmd.CommandID == "" {
+							uiCommands = append(uiCommands, cmd)
+						}
+					}
 					mcpChange = changeCol.snapshot()
 					toolMu.Unlock()
 				}

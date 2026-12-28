@@ -78,7 +78,8 @@ val uiUnitTest = tasks.register<Exec>("uiUnitTest") {
     group = "verification"
     description = "Run Node UI unit tests (i18n integrity, hardcoded label guard, confirm dedup, scroll chaining, dock UI guide)"
     workingDir = projectDir
-    val testFiles = fileTree("test") { include("*.test.cjs") }.files.sortedBy { it.name }
+    val testFiles = fileTree("test") { include("*.test.*") }.files.sortedBy { it.name }
+    check(testFiles.isNotEmpty()) { "No UI tests matched test/*.test.*" }
     inputs.files(testFiles)
     inputs.files(fileTree("test") { include("i18n-hardcoded-baseline.json") })
     inputs.files(fileTree("shell-ui/src/main/webapp") { include("console.js", "console.css", "js/*.js", "css/*.css") })

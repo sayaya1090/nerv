@@ -109,6 +109,15 @@ func toolsList() []any {
 	strArrayField := func(desc string) map[string]any {
 		return map[string]any{"type": "array", "items": text, "description": desc}
 	}
+	pathInputs := schema(map[string]any{"script_sha256": text, "workflow_sha256": text, "runner_sha256": text}, []string{"script_sha256", "workflow_sha256", "runner_sha256"})
+	pages := map[string]any{"inputs": pathInputs}
+	pagesRequired := []string{"drill_run_id", "commit_url", "commit_message", "publish_conclusion", "source_sha", "run_id", "job_id", "job_url", "workflow", "runner", "publish_step", "conclusion", "demo_commit", "outage_start", "job_start", "publish_start", "commit_time", "publish_end", "job_end", "outage_end", "basis"}
+	for _, key := range pagesRequired {
+		pages[key] = text
+	}
+	pages["labels"] = strArrayField("Original GitHub job runner labels, including self-hosted and nerv-local")
+	pagesRequired = append(pagesRequired, "labels")
+	booleanField := map[string]string{"type": "boolean"}
 	readOnly := func() map[string]any {
 		return map[string]any{"readOnlyHint": true}
 	}
@@ -185,7 +194,7 @@ func toolsList() []any {
 			"annotations": readOnly(),
 		},
 		map[string]any{
-			"name": "nerv_release_update_plan",
+			"name":        "nerv_release_update_plan",
 			"description": "Apply explicitly requested fields to a non-finalized release plan. Included case and issue arrays replace their previous lists. Saves the plan without deploying.",
 			"inputSchema": schema(map[string]any{
 				"release_id":      strField("Required target release ID (e.g. REL-42)."),
@@ -198,12 +207,16 @@ func toolsList() []any {
 			}, []string{"release_id"}),
 		},
 		map[string]any{
-			"name": "nerv_release_update_milestone",
-			"description": "Record or update a release verification milestone's status (pending, running, passed, failed), individual checklist item states, comments/report, and optional test evidence. Call ONLY when the operator explicitly asks or when running inside a bound release verification case. Inspect the release with nerv_release_overview first to get the exact milestone_id and checklist IDs. Note: 'waived' status cannot be set directly because it requires operator approval in the inbox.",
+			"name":        "nerv_release_update_milestone",
+			"description": "Record or update a release verification milestone's status (pending, running, blocked, passed, failed), individual checklist item states, comments/report, and optional test evidence. Call ONLY when the operator explicitly asks or when running inside a bound release verification case. Inspect the release with nerv_release_overview first to get the exact milestone_id and checklist IDs. Note: 'waived' status cannot be set directly because it requires operator approval in the inbox.",
 			"inputSchema": schema(map[string]any{
-				"release_id":     strField("Required target release ID (e.g. REL-42)."),
-				"milestone_id":   strField("Required milestone ID from nerv_release_overview's test_schedule."),
-				"status":         enumField([]string{"pending", "running", "passed", "failed"}, "New verification status for the milestone."),
+				"release_id":       strField("Required target release ID (e.g. REL-42)."),
+				"milestone_id":     strField("Required milestone ID from nerv_release_overview's test_schedule."),
+				"status":           enumField([]string{"pending", "running", "blocked", "passed", "failed"}, "Use blocked for insufficient evidence or access restrictions. Resume in the same verification case."),
+				"block_reason":     strField("Why a check is unverified."),
+				"needed_evidence":  strField("Original records or access needed to resume."),
+				"defect_ref":       strField("Confirmed defect evidence reference. Required for out-of-band-deploy failure."),
+				"deployment_proof": schema(map[string]any{"candidate_sha": text, "drill_run_id": text, "replaced": booleanField, "restarted": booleanField, "restored": booleanField, "inputs": pathInputs, "pages": schema(pages, pagesRequired), "reuse_basis": strField("Why prior Pages evidence applies; submit current input digests and omit pages to reuse.")}, []string{"candidate_sha", "drill_run_id", "replaced", "restarted", "restored"}),
 				"checklist": map[string]any{
 					"type":        "array",
 					"description": "Optional list of checklist item updates ({id, checked, label?}) merged by id into the milestone checklist.",
@@ -227,7 +240,7 @@ func toolsList() []any {
 			}, []string{"release_id", "milestone_id", "status"}),
 		},
 		map[string]any{
-			"name": "nerv_release_request_deploy",
+			"name":        "nerv_release_request_deploy",
 			"description": "Submit a high-risk production deployment approval card to the decision inbox for a release so the operator only needs to approve once in /inbox. Does not execute deployment directly.",
 			"inputSchema": schema(map[string]any{
 				"release_id":    strField("Required target release ID (e.g. REL-42)."),
@@ -236,7 +249,7 @@ func toolsList() []any {
 			}, []string{"release_id"}),
 		},
 		map[string]any{
-			"name": "nerv_release_request_waive",
+			"name":        "nerv_release_request_waive",
 			"description": "Submit a verification milestone waive approval card to the decision inbox for a release so the operator can approve or reject waiving the check in /inbox.",
 			"inputSchema": schema(map[string]any{
 				"release_id":   strField("Required target release ID (e.g. REL-42)."),
@@ -272,18 +285,21 @@ func toolsList() []any {
 			}, []string{"name", "content"}),
 		},
 		map[string]any{
-			"name": "nerv_ui_guide",
+			"name":        "nerv_ui_guide",
 			"description": "Navigate, highlight an item, guide the operator through multiple steps, or pre-fill non-sensitive fields. Ordered attention steps form a walkthrough. The operator reviews and submits forms.",
 			"inputSchema": schema(map[string]any{
 				"commands": map[string]any{
 					"type":        "array",
 					"description": "Ordered list of UI guidance commands executed sequentially in the operator's browser tab.",
 					"items": schema(map[string]any{
-						"type":        enumField([]string{"navigate", "fill", "highlight", "attention", "scroll", "notify"}, "Command type: 'navigate' opens a console route, 'fill' populates form controls (text fields, dropdowns/selects, filter chips and chip groups via comma-separated values, checkboxes, switches) without clicking submit/save buttons, 'scroll' scrolls to an element, 'highlight' pulses an element without text, 'attention' shows a spotlight/coachmark overlay with message, 'notify' shows a toast."),
-						"path":        strField("Internal console route for 'navigate' (e.g. '/inbox', '/work', '/work/cases/CASE-18', '/work/routines', '/work/runs', '/releases', '/companions', '/settings'). Must start with '/'."),
-						"selector":    strField("CSS selector (e.g. '#new-case-goal', '#proj-env', '#proj-upstream-targets', '#proj-milestones', '#proj-submit-btn'; consult nerv_system_guide only when a selector is not already known). Prefer specific fields, section headings, or buttons over tall whole-form containers like '#proj-form' or '#workspace-form' so spotlight/coachmark callouts stay focused and readable. Use selector or target_id."),
-						"target_id":   strField("Domain item ID (e.g. 'REL-42', 'CASE-18', 'ISS-7') to locate and focus on the current page. Preferred over raw CSS selectors for domain cards/rows."),
-						"value":       strField("Single value to populate when type='fill' with 'selector'. Works for text inputs, dropdowns (option value or label), checkboxes/switches ('true'/'false'), individual chips ('true'/'false'), or chip containers (comma-separated chip keys/labels, e.g. 'vision_input,image_gen' or 'CASE-18,CASE-19')."),
+						"type":         enumField([]string{"navigate", "fill", "highlight", "attention", "scroll", "notify"}, "Command type: 'navigate' opens a console route, 'fill' populates form controls (text fields, dropdowns/selects, filter chips and chip groups via comma-separated values, checkboxes, switches) without clicking submit/save buttons, 'scroll' scrolls to an element, 'highlight' pulses an element without text, 'attention' shows a spotlight/coachmark overlay with message, 'notify' shows a toast."),
+						"path":         strField("Internal console route for 'navigate' (e.g. '/inbox', '/work', '/work/cases/CASE-18', '/work/routines', '/work/runs', '/releases', '/companions', '/settings'). Must start with '/'."),
+						"action_id":    strField("Stable action from nerv_system_guide actions. Supply target_id for detail routes. Quote only verified labels in the console locale. queued is not success. Check results and field statuses."),
+						"milestone_id": strField("Exact milestone for release.rerun. Required to disambiguate multiple CI workflows in the same stage."),
+						"stage_id":     strField("Exact stage ID for release.deploy, release.request or release.rerun, with the release target_id."),
+						"selector":     strField("CSS selector (e.g. '#new-case-goal', '#proj-env', '#proj-upstream-targets', '#proj-milestones', '#proj-submit-btn'; consult nerv_system_guide only when a selector is not already known). Prefer specific fields, section headings, or buttons over tall whole-form containers like '#proj-form' or '#workspace-form' so spotlight/coachmark callouts stay focused and readable. Use selector or target_id."),
+						"target_id":    strField("Domain item ID (e.g. 'REL-42', 'CASE-18', 'ISS-7') to locate and focus on the current page. Preferred over raw CSS selectors for domain cards/rows."),
+						"value":        strField("Single value to populate when type='fill' with 'selector'. Works for text inputs, dropdowns (option value or label), checkboxes/switches ('true'/'false'), individual chips ('true'/'false'), or chip containers (comma-separated chip keys/labels, e.g. 'vision_input,image_gen' or 'CASE-18,CASE-19')."),
 						"fields": map[string]any{
 							"type":                 "object",
 							"description":          "Map of {CSS selector: value} to populate multiple form controls (text fields, dropdowns, chips, checkboxes) in one 'fill' command (e.g. {'#workspace-name': '커머스팀', '#workspace-repos': 'nerv', '#workspace-seats': 'magi'}). Always inspect live IDs via nerv_workspace_overview first so you populate ALL required fields including chip groups and dropdowns, not just text inputs. Parent dropdowns are applied before dependent selects automatically. Sensitive password/secret fields are rejected.",
@@ -473,6 +489,7 @@ func toolsList() []any {
 		},
 	}
 }
+
 // InitializeInstructions is returned in the MCP `initialize` response so MCP clients
 // (MAGI, Claude Code, AGY, Codex, OpenCode) pin the global NERV working protocol in
 // their fixed system prompt where it survives context compaction and stays KV-cache friendly.
@@ -482,7 +499,7 @@ const InitializeInstructions = `NERV Agent Working Protocol:
 3. Worktree & Git lifecycle: NERV automatically manages Git worktrees (open, commit, integrate, cleanup, push, PR). Edit and test only in the assigned worktree/workdir from get_assignment, and never run git push or gh pr create directly.
 4. Progress, local verification & evidence: Track steps with update_todos and record reports/verification evidence with submit_result. Before reporting completion, run full-package 'go test' for every modified Go package (not just filtered subtests), and for clients/web/ui/ changes run assemble-assets.mjs, 'node --test clients/web/ui/test/*.test.*', and when available './gradlew assembleDemo --no-daemon' + demo-smoke.cjs (explicitly report any environment blocker if unavailable).
 5. No silent guessing or bypassing: When requirements are ambiguous or blocked, ask the operator via ask_operator with 2-3 concrete options. For high-risk actions (protected paths like .github/workflows or nerv.toml, prod deploy, milestone waive, declassification), request inbox approval via request_protected_paths, nerv_release_request_deploy, nerv_release_request_waive, or nerv_hub_request_declassify.
-6. Deliverables, UI & handoffs: Publish persistent docs/reports via nerv_hub_publish_artifact; guide console views/forms with nerv_ui_guide without auto-submitting; answer mid-turn operator dock messages via reply_operator without stopping work; discover teammates via team_roles/list_peers and delegate handoffs via request_work.`
+6. Deliverables, UI & handoffs: Publish persistent docs/reports via nerv_hub_publish_artifact; use nerv_system_guide actions and nerv_ui_guide without auto-submitting. Explain in the conversation language, quote only the verified UI label in its current locale, and identify icon location. queued is not success. Check results by command_id and fields in field_order. Never claim unconfirmed completion; answer mid-turn operator dock messages via reply_operator without stopping work; discover teammates via team_roles/list_peers and delegate handoffs via request_work.`
 
 func (s *Server) serve(c io.ReadWriter) {
 	lines := bufio.NewScanner(c)

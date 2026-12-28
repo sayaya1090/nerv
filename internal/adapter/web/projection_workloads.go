@@ -79,6 +79,7 @@ func summarizeCaseTodoProgress(steps []app.CaseStep) (total, completed, currentI
 
 type companionWorkloadSummary struct {
 	SeatID              string                  `json:"seat_id"`
+	DisplayName         string                  `json:"display_name,omitempty"`
 	ArchetypeID         string                  `json:"archetype_id,omitempty"`
 	Delegate            string                  `json:"delegate"`
 	Model               string                  `json:"model,omitempty"`
@@ -178,6 +179,7 @@ func (s *Server) buildCompanionWorkloads(
 		sum.SeatID = seatID
 		sum.Zone = z
 		if st != nil {
+			sum.DisplayName = st.DisplayName
 			sum.ArchetypeID = string(st.ArchetypeID)
 			sum.Delegate = st.Delegate
 			sum.Model = st.Model
@@ -513,20 +515,9 @@ func (s *Server) buildCompanionWorkloads(
 		out = append(out, sum)
 	}
 
-	statusRank := func(st WorkloadSeatStatus) int {
-		switch st {
-		case WorkloadSeatStatusRunning:
-			return 0
-		case WorkloadSeatStatusScheduled:
-			return 1
-		default:
-			return 2
-		}
-	}
+	// CASE-NERV-1037: Keep default companion order deterministic by SeatID regardless of
+	// live execution status so rows do not jump when cases transition queued -> running -> done.
 	slices.SortFunc(out, func(a, b companionWorkloadSummary) int {
-		if ra, rb := statusRank(a.Status), statusRank(b.Status); ra != rb {
-			return ra - rb
-		}
 		return strings.Compare(a.SeatID, b.SeatID)
 	})
 	return out

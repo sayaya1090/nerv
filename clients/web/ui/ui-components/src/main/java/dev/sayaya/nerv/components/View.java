@@ -127,6 +127,22 @@ public class View {
         return v.isString() == null ? v.toString() : v.isString().stringValue();
     }
 
+    public static String seatDisplayName(JSONObject seat) {
+        String label = str(seat, "display_name").trim();
+        return label.isEmpty() ? str(seat, "seat_id") : label;
+    }
+
+    public static String seatDisplayName(JSONObject payload, String id) {
+        if (id.isEmpty() || payload == null) return id;
+        String label = str(obj(payload, "seat_names"), id).trim();
+        if (!label.isEmpty()) return label;
+        for (JSONValue value : values(payload, "seats")) {
+            JSONObject seat = value.isObject();
+            if (id.equals(str(seat, "seat_id"))) return seatDisplayName(seat);
+        }
+        return id;
+    }
+
     public static double num(JSONObject obj, String key) {
         JSONValue v = obj == null ? null : obj.get(key);
         if (v == null || v.isNumber() == null) return 0;

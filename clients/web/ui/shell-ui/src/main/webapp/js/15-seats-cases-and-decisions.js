@@ -12,7 +12,7 @@
     const cleanStartDir = String(startDir || "").trim();
     const cleanFolder = String(folder || "").trim();
     return postManagerAction("/api/seats", {
-      seat_id: String(seatId || "").trim(),
+      display_name: String(seatId || "").trim(),
       archetype_id: String(archetypeId || "").trim(),
       zone: String(seatZone || "").trim(),
       delegate: String(delegate || "").trim(),
@@ -27,17 +27,17 @@
       ...(consultWritable.length > 0 ? {consult_writable_paths: consultWritable} : {})
     }, {
       workspaceAdmin: Boolean(workspaceID),
-      doneNotice: res => t("shell.done.seat_provisioned", "컴패니언을 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
+      doneNotice: res => t("shell.done.seat_provisioned", "컴패니언을 등록했습니다 ({id}).", {id: res?.display_name || seatId})
     });
   }
-  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder, newSeatId, newArchetypeId, newRepoId, newNamespacesCsv, newConsultWritablePathsCsv, newRequiredCapabilitiesCsv) {
-    const cleanNewId = String(newSeatId || "").trim();
+  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder, newDisplayName, newArchetypeId, newRepoId, newNamespacesCsv, newConsultWritablePathsCsv, newRequiredCapabilitiesCsv) {
+    const displayName = String(newDisplayName || "").trim();
     const cleanArch = String(newArchetypeId || "").trim();
     const body = {
       zone: String(seatZone || "").trim(),
       new_delegate: String(newDelegate || "").trim(),
       new_endpoint: String(newEndpoint || "").trim(),
-      ...(cleanNewId && cleanNewId !== String(seatId || "").trim() ? {new_seat_id: cleanNewId} : {}),
+      ...(displayName ? {display_name: displayName} : {}),
       ...(cleanArch ? {new_archetype_id: cleanArch} : {}),
       ...(newRepoId !== null && newRepoId !== undefined ? {new_repo_id: String(newRepoId).trim()} : {}),
       ...(folder !== null && folder !== undefined ? {new_folder: String(folder).trim()} : {}),
@@ -59,23 +59,14 @@
     }
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", body, {
       workspaceAdmin: Boolean(workspaceID),
-      onResult: res => {
-        const curPath = appPath();
-        const nextId = (res && res.seat_id) ? res.seat_id : seatId;
-        const fromId = (res && res.renamed_from) ? res.renamed_from : seatId;
-        const oldDetail = "/companions/" + encodeURIComponent(fromId);
-        const oldEdit = oldDetail + "/edit";
-        const legacyDetail = "/seats/" + encodeURIComponent(fromId);
-        const legacyEdit = legacyDetail + "/edit";
-        if (curPath === oldEdit || curPath === legacyEdit || (res && res.renamed_from && (curPath === oldDetail || curPath === legacyDetail))) {
-          syncURL("/companions/" + encodeURIComponent(nextId), true);
+      onResult: () => {
+        const detail = "/companions/" + encodeURIComponent(seatId);
+        if (appPath() === detail + "/edit" || appPath() === "/seats/" + encodeURIComponent(seatId) + "/edit") {
+          syncURL(detail, true);
         }
       },
       doneNotice: res => {
-        if (res && res.renamed_from && res.seat_id) {
-          return t("shell.done.seat_renamed", "컴패니언 이름을 변경하고 구성을 저장했습니다 ({old} → {id}).", {old: res.renamed_from, id: res.seat_id});
-        }
-        return t("shell.done.seat_switched", "컴패니언 구성을 변경했습니다 ({id}).", {id: (res && res.seat_id) || seatId});
+        return t("shell.done.seat_switched", "컴패니언 구성을 변경했습니다 ({id}).", {id: res?.display_name || seatId});
       }
     });
   }
@@ -129,6 +120,80 @@
       pendingNotice: t("shell.ops.scheduler_running", "스케줄러 작업({job})을 실행하는 중…", {job}),
       doneNotice: res => res?.job_status?.last_summary || t("shell.done.scheduler", "스케줄러 작업을 실행했습니다 ({job}).", {job})
     });
+  }
+  const quotaRefreshInFlight = new Map();
+  const quotaRefreshSeq = new Map();
+  async function refreshAgentQuota(runtimeId, onDone) {
+    const id = String(runtimeId || "").trim();
+    if (!id) {
+      if (typeof onDone === "function") onDone(JSON.stringify({ok: false, http_status: 400}));
+      return;
+    }
+    const reqZone = String(zone || "");
+    const reqWs = String(workspaceID || "");
+    const scopeKey = `${reqZone}|${reqWs}|${id}`;
+    const existing = quotaRefreshInFlight.get(scopeKey);
+    if (existing) {
+      if (typeof onDone === "function") existing.callbacks.push(onDone);
+      return existing.promise;
+    }
+    const currentEpoch = epoch;
+    const seq = (quotaRefreshSeq.get(scopeKey) || 0) + 1;
+    quotaRefreshSeq.set(scopeKey, seq);
+    const callbacks = typeof onDone === "function" ? [onDone] : [];
+    const qs = new URLSearchParams();
+    if (reqZone) qs.set("zone", reqZone);
+    if (reqWs) qs.set("workspace_id", reqWs);
+    const reqUrl = `${BASE}/api/agents/quota/refresh${qs.toString() ? "?" + qs.toString() : ""}`;
+    const headers = {
+      "Content-Type": "application/json",
+      ...(reqWs ? {"X-Nerv-Workspace": reqWs} : {}),
+      ...(token ? {"X-Nerv-Token": token} : {})
+    };
+    const promise = (async () => {
+      let payload;
+      try {
+        const res = await fetch(reqUrl, {
+          method: "POST",
+          credentials: externalLogin ? "same-origin" : "omit",
+          cache: "no-store",
+          headers,
+          body: JSON.stringify({runtime_id: id})
+        });
+        if (res.status === 200) {
+          const data = await res.json().catch(() => null);
+          if (data && typeof data === "object" && data.provider_quota && typeof data.provider_quota === "object") {
+            payload = {
+              ok: true,
+              http_status: 200,
+              runtime_id: String(data.runtime_id || id),
+              provider_quota: data.provider_quota
+            };
+          } else {
+            payload = {ok: false, http_status: 500};
+          }
+        } else {
+          const retryRaw = res.headers && typeof res.headers.get === "function" ? res.headers.get("Retry-After") : null;
+          const retrySec = retryRaw && /^\d+$/.test(String(retryRaw).trim()) ? Number.parseInt(String(retryRaw).trim(), 10) : null;
+          payload = {ok: false, http_status: res.status, retry_after_seconds: retrySec};
+        }
+      } catch {
+        payload = {ok: false, http_status: 0};
+      } finally {
+        if (quotaRefreshInFlight.get(scopeKey)?.seq === seq) {
+          quotaRefreshInFlight.delete(scopeKey);
+        }
+      }
+      const isStaleScope = currentEpoch !== epoch || String(zone || "") !== reqZone || String(workspaceID || "") !== reqWs;
+      const isSuperseded = quotaRefreshSeq.get(scopeKey) !== seq;
+      const finalJson = JSON.stringify(isStaleScope || isSuperseded ? {ignored: true} : payload);
+      for (const cb of callbacks) {
+        try { cb(finalJson); } catch { /* ignore */ }
+      }
+      return payload;
+    })();
+    quotaRefreshInFlight.set(scopeKey, {seq, callbacks, promise});
+    return promise;
   }
   async function apiRequest(method, path, bodyJson, onDone, opts = {}) {
     if (opts.requireSecureManager && (!manager || zone !== "secure")) {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -35,7 +36,7 @@ func (s *Service) SeatInquiriesForRuns(ctx context.Context, readerZone zone.Zone
 		if readerZone == zone.Open && st.Zone != zone.Open {
 			continue
 		}
-		turns := s.readSeatInquiriesForSeat(st.Zone, seatID)
+		turns := s.seatHistory(st)
 		if len(turns) > 0 {
 			out[seatID] = turns
 		}
@@ -45,8 +46,12 @@ func (s *Service) SeatInquiriesForRuns(ctx context.Context, readerZone zone.Zone
 	if err != nil {
 		return nil, err
 	}
+	owners := legacySessionIndex(seats)
 	appendCaseTurn := func(t SeatInquiry) {
-		if _, ok := seats[t.SeatID]; !ok {
+		if id := owners[t.Zone][t.SeatID]; id != "" {
+			t.SeatID = id
+		}
+		if st, ok := seats[t.SeatID]; !ok || st.Zone != t.Zone || !sessionRecordVisible(st, t.AskedAt) {
 			return
 		}
 		if t.SessionID == "" {
@@ -232,7 +237,7 @@ func (s *Service) readSeatInquiriesForSeat(z zone.Zone, seatID string) []SeatInq
 			continue
 		}
 		var item SeatInquiry
-		if json.Unmarshal([]byte(line), &item) == nil && item.SeatID != "" {
+		if json.Unmarshal([]byte(line), &item) == nil && item.SeatID == seatID && item.Zone == z {
 			out = append(out, item)
 		}
 	}
@@ -339,4 +344,33 @@ func buildInquiryStreamBlocks(timeline []string, finalAnswer string) []InquirySt
 		}
 	}
 	return blocks
+}
+
+func legacySessionIndex(seats map[string]archetype.Seat) map[zone.Zone]map[string]string {
+	owners := map[zone.Zone]map[string]string{}
+	for id, st := range seats {
+		if owners[st.Zone] == nil {
+			owners[st.Zone] = map[string]string{}
+		}
+		for _, old := range st.PreviousSeatIDs {
+			owners[st.Zone][old] = id
+		}
+	}
+	return owners
+}
+
+func (s *Service) seatHistory(st archetype.Seat) []SeatInquiry {
+	var turns []SeatInquiry
+	for _, old := range st.PreviousSeatIDs {
+		for _, t := range s.readSeatInquiriesForSeat(st.Zone, old) {
+			t.SeatID = st.SeatID
+			turns = append(turns, t)
+		}
+	}
+	for _, t := range s.readSeatInquiriesForSeat(st.Zone, st.SeatID) {
+		if sessionRecordVisible(st, t.AskedAt) {
+			turns = append(turns, t)
+		}
+	}
+	return turns
 }

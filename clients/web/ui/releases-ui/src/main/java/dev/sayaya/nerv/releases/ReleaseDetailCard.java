@@ -123,6 +123,7 @@ final class ReleaseDetailCard {
         HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
                 str(r, "title"), cardBadge, tone);
         c.classList.add(stageAccentClass, "rel-detail-card");
+        c.setAttribute("data-guide-release", relId);
 
         // Domain Lineage Bar: Deploy Stages -> Current Release (branch) -> Derived Verification Cases
         HTMLElement relLineage = dev.sayaya.nerv.components.LineageBar.create(c, Labels.t("releases.lineageAria", "릴리즈 관계 경로"));
@@ -221,8 +222,12 @@ final class ReleaseDetailCard {
                     && !stageDone && blockedUps.isEmpty() && deployApprovalRequested && !deployApprovalApproved;
             if (canDeploy) {
                 if (!cardStage.isEmpty()) {
-                    actionWithIcon(primarySlot, Labels.t("releases.deployStage", "이 스테이지 배포 실행"),
+                    String deployLabel = Labels.t("releases.deployStage", "이 스테이지 배포 실행");
+                    HTMLElement deploy = actionWithIcon(primarySlot, deployLabel,
                             () -> Host.deployReleaseStage(relId, relLabel + " [" + cardStage + "]", cardStage), true, Icons.ROCKET_SOLID, false);
+                    deploy.setAttribute("data-guide-action", "release.deploy");
+                    deploy.setAttribute("data-guide-stage", cardStage);
+                    deploy.setAttribute("aria-label", deployLabel);
                 } else {
                     actionWithIcon(primarySlot, Labels.t("releases.s042", "배포 실행"),
                             () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
@@ -232,6 +237,8 @@ final class ReleaseDetailCard {
                 HTMLElement reqBtn = actionWithIcon(primarySlot, Labels.t("releases.gateCta.requestBtn", "운영 배포 승인 요청"),
                         () -> Host.requestReleaseDeploy(relId, "", defSha), true, Icons.ROCKET_SOLID, false);
                 reqBtn.classList.add("request-deploy-btn");
+                reqBtn.setAttribute("data-guide-stage", cardStage);
+                reqBtn.setAttribute("aria-label", Labels.t("releases.gateCta.requestBtn", "운영 배포 승인 요청"));
             } else if (awaitingProdApproval) {
                 actionWithIcon(primarySlot, Labels.t("releases.gateCta.inboxBtn", "수신함에서 배포 승인 확인"),
                         () -> Host.go("/inbox"), true, Icons.SHIELD_CHECK, false);

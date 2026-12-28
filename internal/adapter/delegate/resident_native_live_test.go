@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -29,9 +30,10 @@ func TestResidentLocalProvider(t *testing.T) {
 	if os.Getenv("NERV_TEST_RESIDENT_CLI") != "1" {
 		t.Skip("requires installed native clients and OS sandbox")
 	}
-	for _, h := range []string{"codex", "opencode", "agy", "claude", "magi"} {
-		t.Run(h, func(t *testing.T) {
-			var observed atomic.Bool
+	for _, name := range []string{"codex", "codex-open", "opencode", "agy", "claude", "magi"} {
+		t.Run(name, func(t *testing.T) {
+			h := strings.TrimSuffix(name, "-open")
+			var observed, codexResponseRequested atomic.Bool
 			var block, recalled, personal, project, leaked, caseRecall atomic.Bool
 			entered := make(chan struct{}, 1)
 			release := make(chan struct{})
@@ -88,6 +90,7 @@ func TestResidentLocalProvider(t *testing.T) {
 						fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.kind, event.data)
 					}
 				} else if strings.HasSuffix(r.URL.Path, "/responses") {
+					codexResponseRequested.Store(true)
 					for _, ev := range []string{
 						`{"type":"response.created","response":{"id":"resp_local","object":"response","status":"in_progress","output":[]}}`,
 						`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"PONG","annotations":[]}]}}`,
@@ -105,6 +108,20 @@ func TestResidentLocalProvider(t *testing.T) {
 			defer cancel()
 			var starts atomic.Int32
 			wd := t.TempDir()
+			if name == "codex-open" {
+				if runtime.GOOS != "darwin" {
+					t.Skip("requires macOS Seatbelt")
+				}
+				d := NewCLIDelegate(Config{Harness: h, Zone: zone.Open, StateRoot: t.TempDir(), WorkerContext: ctx})
+				defer d.CloseWorkers()
+				ep := zone.EndpointProfile{Name: "fixture", Zone: zone.Open, BaseURL: srv.URL + "/v1", FallbackModel: "fixture"}
+				out, err := d.Consult(ctx, port.ConsultRequest{RunID: "open", SeatID: "seat", SessionID: "first", Workdir: wd, Zone: zone.Open, Endpoint: &ep, Model: "fixture", Prompt: "Reply PONG"})
+				if err != nil || !codexResponseRequested.Load() || !strings.Contains(out.Text, "PONG") {
+					t.Fatalf("open Codex first turn: local responses request=%t, PONG=%t, err=%v", codexResponseRequested.Load(), strings.Contains(out.Text, "PONG"), err)
+				}
+				t.Log("open Codex returned PONG from local Responses fixture")
+				return
+			}
 			d := NewCLIDelegate(Config{Harness: h, Zone: zone.Secure, RepoRoot: wd, StateRoot: t.TempDir(), WorkerContext: ctx, WorkerChanged: func(_ zone.Zone, _, _ string, on bool) {
 				if on {
 					starts.Add(1)

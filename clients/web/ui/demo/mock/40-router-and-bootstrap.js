@@ -57,6 +57,54 @@
       let body = {};
       try { if (init.body) body = JSON.parse(init.body); } catch { return json(400, {error: "invalid JSON body"}); }
 
+      if (path === "/api/agents/quota/refresh" && method === "POST") {
+        const zt = zoneFor(role, params);
+        if (zt.error) return json(zt.status, {error: zt.error});
+        const z = zt.zone;
+        if (role !== "manager" || z !== "secure") return json(403, {error: "forbidden"});
+        const rtId = String(body?.runtime_id || "").trim();
+        if (!rtId) return json(400, {error: "invalid runtime_id"});
+        const target = byZone(state.agents, z).find(a => a.runtime_id === rtId);
+        if (!target) return json(404, {error: "runtime not found"});
+        const nowIso = new Date().toISOString();
+        const prev = target.provider_quota;
+        if (!prev || prev.status === "unsupported") {
+          return json(200, {
+            runtime_id: rtId,
+            provider_quota: {
+              status: "unsupported", source: prev?.source || null, observed_at: null,
+              stale: false, can_refresh: false, retry_at: null, windows: []
+            }
+          });
+        }
+        if (prev.status === "auth_expired") {
+          target.provider_quota = {
+            ...prev,
+            status: "auth_expired",
+            stale: Boolean(prev.observed_at),
+            can_refresh: true
+          };
+          return json(200, {runtime_id: rtId, provider_quota: target.provider_quota});
+        }
+        const nextWindows = (prev.windows || []).map((w, i) => {
+          if (i === 0 && typeof w.remaining_pct === "number") {
+            const nextPct = w.remaining_pct === 0 ? 0 : Math.min(100, Math.round((w.remaining_pct + 5.5) * 10) / 10);
+            return {...w, remaining_pct: nextPct};
+          }
+          return w;
+        });
+        target.provider_quota = {
+          ...prev,
+          status: "ok",
+          observed_at: nowIso,
+          stale: false,
+          can_refresh: true,
+          retry_at: null,
+          windows: nextWindows
+        };
+        return json(200, {runtime_id: rtId, provider_quota: target.provider_quota});
+      }
+
       if (path === "/api/users" && method === "PUT") {
         const subject = String(body.subject || "").trim();
         const userRole = String(body.role || "viewer").trim();
@@ -1345,17 +1393,32 @@
         });
         return json(200, {zone: z, connector_ci});
       }
-      case "/api/agents": return json(200, {
-        zone: z,
-        node_admin: role === "manager",
-        agents: byZone(state.agents, z),
-        seats: byZone(state.seats, z),
-        active_runs: activeRunsFor(z),
-        recent_outputs: latestOutputsByDelegate(z),
-        companion_workloads: companionWorkloadsFor(z),
-        squad_matrix: squadMatrixFor(z),
-        scheduler: schedulerStatusFor(z)
-      });
+      case "/api/agents": {
+        const canOperateAgents = role === "manager" && z === "secure";
+        const scopedAgents = byZone(state.agents, z).map(a => {
+          if (!a.provider_quota) return a;
+          return {
+            ...a,
+            provider_quota: {
+              ...a.provider_quota,
+              can_refresh: Boolean(a.provider_quota.can_refresh && canOperateAgents && a.zone === "secure")
+            }
+          };
+        });
+        return json(200, {
+          zone: z,
+          workspace_id: params.get("workspace_id") || "nerv",
+          node_admin: role === "manager",
+          can_operate_workspace_agents: canOperateAgents,
+          agents: scopedAgents,
+          seats: byZone(state.seats, z),
+          active_runs: activeRunsFor(z),
+          recent_outputs: latestOutputsByDelegate(z),
+          companion_workloads: companionWorkloadsFor(z),
+          squad_matrix: squadMatrixFor(z),
+          scheduler: schedulerStatusFor(z)
+        });
+      }
       case "/api/telemetry/usage": return json(200, usageFor(z));
       case "/api/settings": {
         if (role !== "manager" || z !== "secure") {

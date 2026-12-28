@@ -117,7 +117,7 @@ final class SeatHubTabs {
             final String seatDest = "/companions/" + URL.encodePathSegment(sid) + (runCount > 0 ? "?tab=activity" : "");
             pill.addEventListener("click", evt -> Host.go(seatDest));
 
-            add(pill, "strong", sid).className = "team-hub-seat-name";
+            add(pill, "strong", Seats.seatName(s)).className = "team-hub-seat-name";
             appendAgentStatusBadge(pill, payload, sid, "");
             totalRuns += runCount;
             List<String> meta = new ArrayList<>();

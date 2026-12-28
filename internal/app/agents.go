@@ -23,7 +23,7 @@ var ErrDelegateUnavailable = errors.New("assigned delegate is unavailable (quota
 // SeatRoutingUpdate specifies axes to hot-swap on a Seat (Delegate harness, EndpointProfile, Model,
 // boundary Template NewArchetypeID, RequiredCapabilities, and/or custom NewInstructions) while keeping its RoleDossier intact.
 type SeatRoutingUpdate struct {
-	NewSeatID               string
+	NewDisplayName          string
 	NewArchetypeID          archetype.ID
 	NewRequiredCapabilities *[]archetype.Capability
 	NewDelegate             string
@@ -217,23 +217,17 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 	}
 	prevDel, prevEP, prevMod := seat.Delegate, seat.EndpointProfile, seat.Model
 	capsChanged := false
-	renamed := false
-	newSeatID := strings.TrimSpace(upd.NewSeatID)
-	if newSeatID != "" && newSeatID != seatID {
-		for _, ar := range s.ListActiveRuns(zone.Secure) {
-			if ar.SeatID == seatID {
-				return fmt.Errorf("현재 실행 중인 작업이 있는 담당 에이전트(%s)는 종료 후 이름을 변경할 수 있습니다", seatID)
-			}
-		}
-		allSeats, err := s.ListSeats(ctx, zone.Secure)
+	if name := strings.TrimSpace(upd.NewDisplayName); name != "" && name != seat.DisplayName {
+		all, err := s.ListSeats(ctx, zone.Secure)
 		if err != nil {
 			return err
 		}
-		if _, dup := allSeats[newSeatID]; dup {
-			return fmt.Errorf("이미 등록된 에이전트 이름입니다 (%s)", newSeatID)
+		for id, other := range all {
+			if id != seatID && other.DisplayName == name {
+				return fmt.Errorf("이미 등록된 에이전트 이름입니다 (%s)", name)
+			}
 		}
-		seat.SeatID = newSeatID
-		renamed = true
+		seat.DisplayName = name
 	}
 
 	if upd.NewArchetypeID != "" {
@@ -409,10 +403,6 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 		"reason":        upd.Reason,
 		"decision_id":   upd.DecisionID,
 	}
-	if renamed {
-		swPayload["prev_seat_id"] = seatID
-		swPayload["new_seat_id"] = seat.SeatID
-	}
 	swBytes, err := json.Marshal(swPayload)
 	if err != nil {
 		return err
@@ -435,36 +425,14 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 			Data:  provBytes,
 		},
 	}
-	if renamed {
-		retireBytes, err := json.Marshal(map[string]any{
-			"seat_id": seatID,
-			"zone":    seat.Zone,
-			"reason":  "renamed to " + seat.SeatID,
-		})
-		if err != nil {
-			return err
-		}
-		events = append(events, ledger.Event{
-			Type:  ledger.SeatRetired,
-			Zone:  seat.Zone,
-			Actor: ledger.Actor{Kind: "manager", ID: "local"},
-			Data:  retireBytes,
-		})
+	// A label edit must not reset provider quota or signal a runtime switch.
+	if prevDel == seat.Delegate && prevEP == seat.EndpointProfile && prevMod == seat.Model {
+		events = events[1:]
 	}
 	if _, err := s.store.AppendGlobal(ctx, seat.Zone, events...); err != nil {
 		return err
 	}
-	if renamed {
-		if s.dossiers != nil {
-			if existing, dErr := s.dossiers.LoadDossier(ctx, seatID, seat.Zone); dErr == nil && existing != nil {
-				migrated := *existing
-				migrated.SeatID = seat.SeatID
-				migrated.ArchetypeID = seat.ArchetypeID
-				_ = s.dossiers.SaveDossier(ctx, &migrated)
-			}
-		}
-		s.renameSeatInWorkspaces(seatID, seat.SeatID)
-	}
+
 	return nil
 }
 

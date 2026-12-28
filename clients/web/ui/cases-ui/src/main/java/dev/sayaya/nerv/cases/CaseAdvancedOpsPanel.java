@@ -165,7 +165,7 @@ final class CaseAdvancedOpsPanel {
                 JSONObject st = compatibleSeats.get(i);
                 String sid = str(st, "seat_id");
                 String del = str(st, "delegate").trim();
-                host.appendSelectOption(seatField, sid, del.isEmpty() || del.equalsIgnoreCase(sid) ? sid : (sid + " (" + del + ")"), sid.equals(defaultSeat));
+                host.appendSelectOption(seatField, sid, del.isEmpty() || del.equalsIgnoreCase(seatDisplayName(st)) ? seatDisplayName(st) : (seatDisplayName(st) + " (" + del + ")"), sid.equals(defaultSeat));
             }
             invGrid.appendChild(seatField);
         } else {
@@ -401,7 +401,7 @@ final class CaseAdvancedOpsPanel {
                         JSONObject st = compatibleSeats.get(si);
                         String sid = str(st, "seat_id");
                         String del = str(st, "delegate");
-                        host.appendSelectOption(tSeatSelect, sid, del.isEmpty() || del.equalsIgnoreCase(sid) ? sid : (sid + " (" + del + ")"), sid.equals(curSeatVal) || (curSeatVal.isEmpty() && si == 0));
+                        host.appendSelectOption(tSeatSelect, sid, del.isEmpty() || del.equalsIgnoreCase(seatDisplayName(st)) ? seatDisplayName(st) : (seatDisplayName(st) + " (" + del + ")"), sid.equals(curSeatVal) || (curSeatVal.isEmpty() && si == 0));
                     }
                 }
                 tSeatSelect.addEventListener("change", evt -> {

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -321,11 +322,17 @@ func (spec Spec) DefaultPresetsForZone(z zone.Zone) []ToolPreset {
 // Seat is a standing agent instance provisioned from an execution-boundary Template, carrying optional
 // operator-selected RequiredCapabilities and behavioral Instructions.
 type Seat struct {
-	DedicatedFolder      bool         `json:"-"`
-	Folder               string       `json:"folder,omitempty"`
-	RepoRoot             string       `json:"repo_root,omitempty"`
-	StartDir             string       `json:"start_dir,omitempty"`
-	SeatID               string       `json:"seat_id"`
+	DedicatedFolder bool   `json:"-"`
+	Folder          string `json:"folder,omitempty"`
+	RepoRoot        string `json:"repo_root,omitempty"`
+	StartDir        string `json:"start_dir,omitempty"`
+	SeatID          string `json:"seat_id"`
+	DisplayName     string `json:"display_name,omitempty"`
+	// Derived only from verified legacy rename batches, never from client input.
+	PreviousSeatIDs     []string  `json:"-"`
+	SessionStart        time.Time `json:"-"`
+	SessionHomeConflict bool      `json:"-"`
+
 	ArchetypeID          ID           `json:"archetype_id"`
 	Zone                 zone.Zone    `json:"zone"`
 	RepoID               string       `json:"repo_id,omitempty"`

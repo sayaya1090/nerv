@@ -19,13 +19,14 @@ import (
 // Store only a fully checked submission from the bound verifier. Never derive
 // a pass from an agent's prose, completed todos or a historical receipt.
 type verificationSave struct {
-	Scope     string
-	Reason    string
-	Actor     string
-	Artifact  string
-	Checklist []delivery.ChecklistItem
-	Report    string
-	Evidence  []delivery.TestEvidence
+	DeploymentProof *delivery.DeploymentProof `json:",omitempty"`
+	Scope           string
+	Reason          string
+	Actor           string
+	Artifact        string
+	Checklist       []delivery.ChecklistItem
+	Report          string
+	Evidence        []delivery.TestEvidence
 }
 
 func verificationScope(r delivery.Release, m delivery.TestMilestone) string {
@@ -56,9 +57,9 @@ func pendingVerification(events []ledger.Event) *verificationSave {
 
 func (s *Service) rememberVerification(ctx context.Context, scope MCPCallerScope, r delivery.Release, m delivery.TestMilestone, actor, artifact string, meta *MilestoneMetaPatch, evidence []delivery.TestEvidence, reason string) error {
 	if r.Zone != zone.Secure || scope.VerificationTarget == nil || scope.CaseID == "" || scope.CaseID != m.VerificationCaseID ||
-		m.Mode != delivery.MilestoneModeAgentAuto || m.Status != delivery.MilestoneRunning || r.Deployment.CandidateSHA == "" ||
+		m.Mode != delivery.MilestoneModeAgentAuto || (m.Status != delivery.MilestoneRunning && m.Status != delivery.MilestoneBlocked) || r.Deployment.CandidateSHA == "" ||
 		meta == nil || meta.Checklist == nil || len(m.Checklist) == 0 || len(*meta.Checklist) != len(m.Checklist) ||
-		(strings.TrimSpace(meta.AddComment) == "" && len(evidence) == 0) {
+		(strings.TrimSpace(meta.AddComment) == "" && len(evidence) == 0 && meta.DeploymentProof == nil) {
 		return nil
 	}
 	for i, item := range *meta.Checklist {
@@ -75,7 +76,7 @@ func (s *Service) rememberVerification(ctx context.Context, scope MCPCallerScope
 		c.VerificationTarget.MilestoneID != m.MilestoneID || c.VerificationTarget.StageID != m.StageID {
 		return nil
 	}
-	save := verificationSave{Scope: verificationScope(r, m), Reason: reason, Actor: actor, Artifact: artifact, Checklist: *meta.Checklist, Report: meta.AddComment, Evidence: evidence}
+	save := verificationSave{DeploymentProof: meta.DeploymentProof, Scope: verificationScope(r, m), Reason: reason, Actor: actor, Artifact: artifact, Checklist: *meta.Checklist, Report: meta.AddComment, Evidence: evidence}
 	data, err := json.Marshal(retryUpdate{Pending: &save})
 	if err != nil {
 		return err
@@ -96,7 +97,7 @@ func (s *Service) savePendingVerification(ctx context.Context, c *caseflow.Case,
 	}
 	target := c.VerificationTarget
 	ctx = WithMCPCallerScope(ctx, MCPCallerScope{CaseID: c.ID, WorkspaceID: c.WorkspaceID, Role: "operator", VerificationTarget: target})
-	meta := &MilestoneMetaPatch{Checklist: &save.Checklist, AddComment: save.Report, retryScope: save.Scope}
+	meta := &MilestoneMetaPatch{DeploymentProof: save.DeploymentProof, Checklist: &save.Checklist, AddComment: save.Report, retryScope: save.Scope}
 	_, _, err := s.UpdateReleaseMilestoneWithMeta(ctx, target.ReleaseID, target.MilestoneID, delivery.MilestonePassed, save.Artifact, "", save.Actor, meta, save.Evidence...)
 	if errors.Is(err, errStaleVerification) {
 		return false, nil
@@ -141,5 +142,5 @@ func matchesVerificationSubmission(m delivery.TestMilestone, meta *MilestoneMeta
 		last := m.Comments[len(m.Comments)-1]
 		return last.Author == actor && last.Text == report
 	}
-	return len(evidence) > 0
+	return len(evidence) > 0 || meta.DeploymentProof != nil
 }

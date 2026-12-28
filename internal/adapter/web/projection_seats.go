@@ -16,6 +16,17 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
+// Only label IDs already authorized by the calling projection.
+func seatDisplayNames(seats map[string]archetype.Seat, ids []string) map[string]string {
+	names := make(map[string]string, len(ids))
+	for _, id := range ids {
+		if name := seats[id].DisplayName; name != "" {
+			names[id] = name
+		}
+	}
+	return names
+}
+
 func buildScopedSeatSummaries(allSeats map[string]archetype.Seat, z zone.Zone, allowedSeats map[string]bool) []routineSeatSummary {
 	out := make([]routineSeatSummary, 0, len(allSeats))
 	for id, st := range allSeats {
@@ -27,6 +38,7 @@ func buildScopedSeatSummaries(allSeats map[string]archetype.Seat, z zone.Zone, a
 		}
 		out = append(out, routineSeatSummary{
 			SeatID:      st.SeatID,
+			DisplayName: st.DisplayName,
 			Zone:        st.Zone,
 			ArchetypeID: string(st.ArchetypeID),
 			Delegate:    st.Delegate,
@@ -118,16 +130,22 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 		schedStatus = s.svc.SchedulerStatus(z)
 	}
 	workloads := s.buildCompanionWorkloads(z, allSeats, allowedSeats, snap.loadedCases, visibleRuns, schedStatus.Routines)
+	canRefresh := z == zone.Secure && s.authenticate(r) == privSecureManager
+	if wc != nil {
+		canRefresh = wc.canOperate() && wc.isSecure()
+	}
+	agents := s.quotaAgents(z, ws, allSeats, fleet, canRefresh)
 	resp := map[string]any{
-		"zone":                z,
-		"agents":              fleet,
-		"seats":               seatSummaries,
-		"case_budgets":        snap.caseBudgets,
-		"active_runs":         visibleRuns,
-		"recent_outputs":      s.svc.LatestDelegateOutputsForCases(snap.loadedCases, z, visibleRuns),
-		"squad_matrix":        matrix,
-		"companion_workloads": workloads,
-		"scheduler":           schedStatus,
+		"zone":                         z,
+		"agents":                       agents,
+		"can_operate_workspace_agents": canRefresh,
+		"seats":                        seatSummaries,
+		"case_budgets":                 snap.caseBudgets,
+		"active_runs":                  visibleRuns,
+		"recent_outputs":               s.svc.LatestDelegateOutputsForCases(snap.loadedCases, z, visibleRuns),
+		"squad_matrix":                 matrix,
+		"companion_workloads":          workloads,
+		"scheduler":                    schedStatus,
 	}
 	if topo := s.buildClusterTopology(z, ws); topo != nil {
 		resp["cluster_topology"] = topo
@@ -136,7 +154,6 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 		resp["workspace_id"] = ws.ID
 		resp["workspace_role"] = wc.current.Role
 		resp["node_admin"] = wc.nodeAdmin
-		resp["can_operate_workspace_agents"] = wc.canOperate() && wc.isSecure()
 		resp["can_manage_workspace_agents"] = (wc.nodeAdmin || wc.isAdmin()) && wc.isSecure()
 	}
 	writeETagJSON(w, r, resp)
@@ -331,7 +348,7 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 					continue
 				}
 			}
-			if inq.CaseID == "" && !workspaceRunVisible(wc.current.ID, prefSess, inq.WorkspaceID, inq.SessionID, id, "") {
+			if inq.CaseID == "" && !workspaceRunVisible(wc.current.ID, prefSess, inq.WorkspaceID, inq.SessionID, id, "") && !previousWorkspaceSession(wc.current.ID, inq.SessionID, seats[id]) {
 				continue
 			}
 			visible = append(visible, inq)

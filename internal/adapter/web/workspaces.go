@@ -9,7 +9,6 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
-	"log"
 	"maps"
 	"net/http"
 	"os"
@@ -274,100 +273,6 @@ func (s *Server) saveWorkspaceScoped(w http.ResponseWriter, r *http.Request, for
 	writeNoStoreJSON(w, 200, ws)
 }
 
-// persistRenamedSeatInConfig updates [workspaces.*.seats] and [projects.*].default_planner_seat
-// in nerv.toml when a seat is renamed so workspace and deployment stage bindings survive restarts.
-func (s *Server) persistRenamedSeatInConfig(oldSeatID, newSeatID string) {
-	if oldSeatID == "" || newSeatID == "" || oldSeatID == newSeatID {
-		return
-	}
-	s.settingsMu.Lock()
-	defer s.settingsMu.Unlock()
-
-	wsMap := make(map[string]workspace.Workspace)
-	memChanged := false
-	for _, ws := range s.svc.Workspaces() {
-		seats := make([]string, 0, len(ws.Seats))
-		wsChanged := false
-		for _, sid := range ws.Seats {
-			if sid == oldSeatID {
-				wsChanged = true
-				if !slices.Contains(seats, newSeatID) {
-					seats = append(seats, newSeatID)
-				}
-				continue
-			}
-			if !slices.Contains(seats, sid) {
-				seats = append(seats, sid)
-			}
-		}
-		if wsChanged {
-			ws.Seats = seats
-			memChanged = true
-		}
-		wsMap[ws.ID] = ws
-	}
-	if memChanged {
-		s.svc.WithWorkspaces(wsMap)
-	}
-
-	path := s.effectiveConfigPath()
-	if strings.TrimSpace(path) == "" {
-		return
-	}
-	cfg, err := config.Load(path)
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			log.Printf("warn: persistRenamedSeatInConfig(%q -> %q) failed to load %s: %v", oldSeatID, newSeatID, path, err)
-		}
-		return
-	}
-	if cfg == nil || (len(cfg.Workspaces) == 0 && len(cfg.Projects) == 0) {
-		return
-	}
-	changed := false
-	for id, ws := range cfg.Workspaces {
-		seats := make([]string, 0, len(ws.Seats))
-		wsChanged := false
-		for _, sid := range ws.Seats {
-			if sid == oldSeatID {
-				wsChanged = true
-				if !slices.Contains(seats, newSeatID) {
-					seats = append(seats, newSeatID)
-				}
-				continue
-			}
-			if !slices.Contains(seats, sid) {
-				seats = append(seats, sid)
-			}
-		}
-		if wsChanged {
-			ws.Seats = seats
-			cfg.Workspaces[id] = ws
-			changed = true
-		}
-	}
-	projectsChanged := false
-	for pid, p := range cfg.Projects {
-		if strings.TrimSpace(p.DefaultPlannerSeat) == oldSeatID {
-			p.DefaultPlannerSeat = newSeatID
-			cfg.Projects[pid] = p
-			projectsChanged = true
-			changed = true
-		}
-	}
-	if !changed {
-		return
-	}
-	if err := config.SaveAtomic(path, cfg); err != nil {
-		log.Printf("warn: persistRenamedSeatInConfig(%q -> %q) failed to save %s: %v", oldSeatID, newSeatID, path, err)
-		return
-	}
-	s.svc.WithWorkspaces(cfg.Workspaces)
-	if projectsChanged {
-		s.svc.WithProjects(cfg.Projects)
-	}
-}
-
 func (s *Server) workspaceDecisionAllowed(r *http.Request, card caseflow.DecisionItem) bool {
 	id := r.Header.Get("X-Nerv-Workspace")
 	if id == "" {
@@ -432,6 +337,19 @@ func workspaceCaseSession(ws, seat, name string) string {
 	return primary + "-" + hex.EncodeToString(sum[:8])
 }
 
+func previousWorkspaceSession(ws, session string, st archetype.Seat) bool {
+	if !strings.HasPrefix(session, "ws-") {
+		return false
+	}
+	for _, old := range st.PreviousSeatIDs {
+		base := workspace.SeatSessionID(ws, old)
+		if session == base || strings.HasPrefix(session, base+"-") {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) workspaceSessionAccessible(r *http.Request, ws, seat, session string) bool {
 	primary := workspace.SeatSessionID(ws, seat)
 	if session == primary || strings.HasPrefix(session, primary+"-") {
@@ -440,8 +358,12 @@ func (s *Server) workspaceSessionAccessible(r *http.Request, ws, seat, session s
 	if strings.HasPrefix(session, "dock-u-") {
 		return session == userDockSessionID(r, ws)
 	}
+	if strings.HasPrefix(session, "ws-") {
+		seats, err := s.svc.ListSeats(r.Context(), zone.Secure)
+		return err == nil && previousWorkspaceSession(ws, session, seats[seat])
+	}
 	// Only a node manager may resume older sessions without a workspace binding.
-	return !strings.HasPrefix(session, "ws-") && s.authenticate(r) == privSecureManager
+	return s.authenticate(r) == privSecureManager
 }
 
 // userDockSessionID derives a stable per-user dock session ID so concurrent workspace users

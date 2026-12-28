@@ -376,7 +376,7 @@
       }
       const status = current_work.length > 0 ? "running" : (upcoming_work.length > 0 ? "scheduled" : "idle");
       return {
-        seat_id: s.seat_id,
+        seat_id: s.seat_id, display_name: s.display_name,
         delegate: s.delegate,
         model: s.model || "",
         zone: s.zone,
@@ -391,7 +391,7 @@
         upcoming_work,
         recent_work
       };
-    });
+    }).sort((a, b) => String(a.seat_id || "").localeCompare(String(b.seat_id || "")));
   }
 
   function usageFor(z) {

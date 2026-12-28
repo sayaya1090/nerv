@@ -16,13 +16,14 @@ const (
 	MilestonePending MilestoneStatus = "pending"
 	MilestoneRunning MilestoneStatus = "running"
 	MilestonePassed  MilestoneStatus = "passed"
+	MilestoneBlocked MilestoneStatus = "blocked"
 	MilestoneFailed  MilestoneStatus = "failed"
 	MilestoneWaived  MilestoneStatus = "waived"
 )
 
 func (ms MilestoneStatus) Valid() bool {
 	switch ms {
-	case MilestonePending, MilestoneRunning, MilestonePassed, MilestoneFailed, MilestoneWaived:
+	case MilestonePending, MilestoneRunning, MilestonePassed, MilestoneFailed, MilestoneBlocked, MilestoneWaived:
 		return true
 	default:
 		return false
@@ -108,6 +109,10 @@ type MilestoneCompletion struct {
 }
 
 type TestMilestone struct {
+	VerificationHold *VerificationHold `json:"verification_hold,omitempty"`
+	DeploymentProof  *DeploymentProof  `json:"deployment_proof,omitempty"`
+	DefectRef        string            `json:"defect_ref,omitempty"`
+
 	VerificationRecovery string `json:"verification_recovery,omitempty"`
 	MilestoneCompletion
 	Report                 string                `json:"report,omitempty"`
@@ -603,16 +608,25 @@ func (r Release) BlockingUpstream(stageID string) (string, bool) {
 	return "", false
 }
 
-// CheckStageReadiness evaluates readiness strictly for a single stage in a
-// multi-stage release: only milestones belonging to stageID (and untagged
-// release-wide milestones only on the primary stage) and stageEnv's approval policy are checked.
+// CheckStageReadiness checks stage-local gates and the environment's approval policy.
+// Production also requires cross-stage evidence holds and independent deployment to clear.
 // Release-wide TestPlanReview coverage is evaluated against the full release TestSchedule so
 // downstream stages (e.g. prod/post-release) are not falsely blocked when cases are covered
 // by upstream stage verification steps.
 func (r Release) CheckStageReadiness(stageID string, stageEnv DeployEnvironment, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) ReadinessReport {
+	return r.checkStageReadiness(stageID, stageEnv, issues, resolvedDecisions, true)
+}
+
+// CheckStagePrerequisites is for requesting approval only. Keep production's
+// cross-stage checks and require approved waivers even before requesting deployment.
+func (r Release) CheckStagePrerequisites(stageID string, stageEnv DeployEnvironment, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) ReadinessReport {
+	return r.checkStageReadiness(stageID, stageEnv, issues, resolvedDecisions, false)
+}
+
+func (r Release) checkStageReadiness(stageID string, stageEnv DeployEnvironment, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision, requireApproval bool) ReadinessReport {
 	stageID = strings.TrimSpace(stageID)
 	if stageID == "" {
-		return r.CheckReadiness(issues, resolvedDecisions)
+		return r.checkReadiness(issues, resolvedDecisions, requireApproval)
 	}
 	var reviewBlockers []string
 	if rev := r.TestPlanReview; rev != nil {
@@ -639,8 +653,9 @@ func (r Release) CheckStageReadiness(stageID string, stageEnv DeployEnvironment,
 	scoped := r
 	scoped.TestPlanReview = nil
 	var filtered []TestMilestone
+	production := stageEnv == EnvProduction || stageEnv == "" && r.Deployment.Environment == EnvProduction
 	for _, m := range r.TestSchedule {
-		if m.StageID == stageID || (m.StageID == "" && (len(r.TargetIDs) <= 1 || stageID == primaryStage)) {
+		if (production && (m.Status == MilestoneBlocked || m.IndependentDeployment())) || m.StageID == stageID || (m.StageID == "" && (len(r.TargetIDs) <= 1 || stageID == primaryStage)) {
 			filtered = append(filtered, m)
 		}
 	}
@@ -648,7 +663,7 @@ func (r Release) CheckStageReadiness(stageID string, stageEnv DeployEnvironment,
 	if stageEnv != "" {
 		scoped.Deployment.Environment = stageEnv
 	}
-	rep := scoped.CheckReadiness(issues, resolvedDecisions)
+	rep := scoped.checkReadiness(issues, resolvedDecisions, requireApproval)
 	if r.PostDeploy != nil && (r.PostDeploy.Status == PostDeployDrifted || r.PostDeploy.Status == PostDeployDegraded) {
 		if r.PostDeploy.StageID == "" || r.PostDeploy.StageID != stageID {
 			msg := fmt.Sprintf("배포 후 운영 상태 이상(%s)으로 후속 스테이지 승격 차단: %s", r.PostDeploy.Status, r.PostDeploy.AlertSummary)
@@ -758,6 +773,10 @@ func (r Release) MilestoneVerificationMatchesCandidate(m TestMilestone) (bool, s
 }
 
 func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) ReadinessReport {
+	return r.checkReadiness(issues, resolvedDecisions, true)
+}
+
+func (r Release) checkReadiness(issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision, requireApproval bool) ReadinessReport {
 	rep := ReadinessReport{
 		MilestonesTotal: len(r.TestSchedule),
 	}
@@ -780,6 +799,10 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 	}
 	for _, m := range r.TestSchedule {
 		if m.Status == MilestonePassed {
+			if m.IndependentDeployment() && !m.ValidDeploymentProof(r) {
+				rep.Blockers = append(rep.Blockers, "독립 배포 증빙 미확인: "+m.MilestoneID)
+				continue
+			}
 			if ok, reason := r.MilestoneVerificationMatchesCandidate(m); ok {
 				rep.MilestonesPassed++
 				continue
@@ -821,7 +844,7 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 				iss.IssueID, iss.Title, iss.Status))
 		}
 	}
-	if r.Deployment.Environment == EnvProduction {
+	if requireApproval && r.Deployment.Environment == EnvProduction {
 		candBinding := r.Deployment.CandidateBindingHash()
 		decID := r.Deployment.DeployDecisionID
 		vd, ok := resolvedDecisions[decID]

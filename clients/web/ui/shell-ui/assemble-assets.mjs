@@ -8,6 +8,7 @@
  *   node assemble-assets.mjs          # rebuild console.js and console.css
  *   node assemble-assets.mjs --check  # verify console.js and console.css match modular sources
  */
+import "./guide-actions.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

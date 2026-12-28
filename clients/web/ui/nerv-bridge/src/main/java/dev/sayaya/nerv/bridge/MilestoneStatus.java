@@ -7,6 +7,7 @@ public enum MilestoneStatus {
     PENDING("pending"),
     RUNNING("running"),
     PASSED("passed"),
+    BLOCKED("blocked"),
     FAILED("failed"),
     WAIVED("waived"),
     UNKNOWN("");

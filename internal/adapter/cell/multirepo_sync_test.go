@@ -66,3 +66,25 @@ func TestMultiRepoProvider_SyncReposHotReloadAndPreserveFolderBindings(t *testin
 	}
 	_ = mp.Cleanup(ctx, c)
 }
+
+func TestHasCaseWork(t *testing.T) {
+	repo := initTestGitRepo(t)
+	p, err := NewGitWorktreeProvider(repo, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"refs/heads/nerv/work/CASE-398-case_solve-2", "refs/nerv/checkpoints/CASE-398-step-1", "refs/remotes/origin/nerv/case-398"} {
+		if _, err := p.git(t.Context(), repo, "update-ref", ref, "HEAD"); err != nil {
+			t.Fatal(err)
+		}
+		if yes, err := p.HasCaseWork(t.Context(), "CASE-398", "nerv/case-398"); err != nil || !yes {
+			t.Fatalf("missed %s: %v", ref, err)
+		}
+		if yes, err := p.HasCaseWork(t.Context(), "CASE-39", "nerv/case-39"); err != nil || yes {
+			t.Fatalf("matched sibling: %v", err)
+		}
+		if _, err := p.git(t.Context(), repo, "update-ref", "-d", ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

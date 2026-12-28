@@ -149,7 +149,10 @@ func TestSystemMCPGuideAndOverview(t *testing.T) {
 	if !handled || err != nil {
 		t.Fatalf("nerv_ui_guide quoted fields failed: handled=%v err=%v", handled, err)
 	}
-	if cmds, ok := quotedFillRes.(map[string]any)["commands"].([]UICommand); !ok || len(cmds) != 1 || cmds[0].Fields["#new-rel-id"] != "REL-2026.12.07-v0.5.1" || cmds[0].Fields["#new-rel-version"] != "v0.5.1" {
+	if b, _ := json.Marshal(quotedFillRes); strings.Contains(string(b), "v0.5.1") {
+		t.Fatal("fill payload leaked")
+	}
+	if cmds := col.snapshot()[4:]; len(cmds) != 1 || cmds[0].Fields["#new-rel-id"] != "REL-2026.12.07-v0.5.1" || cmds[0].Fields["#new-rel-version"] != "v0.5.1" {
 		t.Fatalf("expected normalized selector keys in fill fields, got %+v", quotedFillRes)
 	}
 

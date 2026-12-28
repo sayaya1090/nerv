@@ -16,6 +16,46 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+// CheckMilestoneWaiver uses the same ledger projection as the write CAS.
+func (s *Service) CheckMilestoneWaiver(ctx context.Context, releaseID, milestoneID, decisionID string) (delivery.TestMilestone, error) {
+	snap, err := s.loadConsistentDeliverySnapshot(ctx)
+	if err != nil {
+		return delivery.TestMilestone{}, err
+	}
+	rel, ok := snap.releases[releaseID]
+	if !ok {
+		return delivery.TestMilestone{}, fmt.Errorf("release %q not found", releaseID)
+	}
+	for _, m := range rel.TestSchedule {
+		if m.MilestoneID == milestoneID {
+			if err := validateWaiver(snap, releaseID, milestoneID, decisionID); err != nil {
+				return m, err
+			}
+			if m.Status != delivery.MilestoneWaived {
+				if !rel.State.CanUpdateMilestones() {
+					return m, ErrReleaseFinalized
+				}
+				if err := checkMilestoneUpstream(rel, m); err != nil {
+					return m, err
+				}
+			}
+			return m, nil
+		}
+	}
+	return delivery.TestMilestone{}, fmt.Errorf("milestone %q not found", milestoneID)
+}
+
+func validateWaiver(snap consistentDeliverySnapshot, releaseID, milestoneID, waiveDecisionID string) error {
+	expectedRef := releaseID + ":" + milestoneID
+	vd, exists := snap.resolved[waiveDecisionID]
+	if waiveDecisionID == "" || !exists || vd.Kind != string(caseflow.KindMilestoneWaive) ||
+		vd.RefID != expectedRef || vd.SelectedOption != "approve_waive" ||
+		(vd.ConsumedByEntity != "" && vd.ConsumedByEntity != expectedRef) {
+		return fmt.Errorf("%w: decision_id=%q target=%s", ErrWaiveApprovalRequired, waiveDecisionID, expectedRef)
+	}
+	return nil
+}
+
 // UpdateReleaseMilestone updates a test milestone status/evidence on a non-finalized Release,
 // enforcing resolved approve_waive decisions when status == waived, and publishes version N+1!
 func (s *Service) UpdateReleaseMilestone(
@@ -52,7 +92,9 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
 
+	requestedStatus := status
 	for casAttempt := 0; casAttempt < 3; casAttempt++ {
+		status = requestedStatus
 		var (
 			snap    consistentDeliverySnapshot
 			snapErr error
@@ -74,14 +116,8 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 		}
 		expectedSeq := snap.seqByZone[rel.Zone]
 		if status == delivery.MilestoneWaived {
-			expectedRef := releaseID + ":" + milestoneID
-			vd, exists := snap.resolved[waiveDecisionID]
-			if waiveDecisionID == "" || !exists ||
-				vd.Kind != string(caseflow.KindMilestoneWaive) ||
-				vd.RefID != expectedRef ||
-				vd.SelectedOption != "approve_waive" ||
-				(vd.ConsumedByEntity != "" && vd.ConsumedByEntity != expectedRef) {
-				return delivery.Release{}, "", fmt.Errorf("%w: decision_id=%q target=%s", ErrWaiveApprovalRequired, waiveDecisionID, expectedRef)
+			if err := validateWaiver(snap, releaseID, milestoneID, waiveDecisionID); err != nil {
+				return delivery.Release{}, "", err
 			}
 		}
 
@@ -91,6 +127,10 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 			if rel.TestSchedule[i].MilestoneID == milestoneID {
 				scope, _ := mcpCallerScopeFrom(ctx)
 				m := rel.TestSchedule[i]
+				if status == delivery.MilestoneWaived && m.Status == status {
+					// Never append another comment or replace the original waiver reason.
+					return delivery.Release{}, "", fmt.Errorf("%w: milestone already waived; reload the release", ErrInvalidReleaseState)
+				}
 				replaying := meta != nil && meta.retryScope != ""
 				if err := checkVerificationBinding(rel, m, scope.CaseID, scope.VerificationTarget); err != nil {
 					// Observations made before self-deployment describe the previous
@@ -149,7 +189,7 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 						}
 						return rel, "", nil
 					}
-					if m.Status != delivery.MilestoneRunning || verificationScope(rel, m) != meta.retryScope {
+					if (m.Status != delivery.MilestoneRunning && m.Status != delivery.MilestoneBlocked) || verificationScope(rel, m) != meta.retryScope {
 						return delivery.Release{}, "", errStaleVerification
 					}
 				}
@@ -159,9 +199,14 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 				if len(evidence) > 0 && m.Status != status && scope.VerificationTarget == nil {
 					return delivery.Release{}, "", errors.New("test status changed; refresh before recording evidence")
 				}
+				effective, err := classifyVerification(rel, &rel.TestSchedule[i], status, meta, scope.VerificationTarget != nil)
+				if err != nil {
+					return delivery.Release{}, "", err
+				}
+				status = effective
 				// Journal a complete, scoped submission before the release write so
 				// a restart between the case and release streams needs no new turn.
-				if !replaying && scope.VerificationTarget != nil && status == delivery.MilestonePassed && m.Status == delivery.MilestoneRunning && (meta == nil || meta.OwnerSeat == nil) {
+				if !replaying && scope.VerificationTarget != nil && status == delivery.MilestonePassed && (m.Status == delivery.MilestoneRunning || m.Status == delivery.MilestoneBlocked) && (meta == nil || meta.OwnerSeat == nil) {
 					if err := s.rememberVerification(ctx, scope, rel, m, actorID, artifactURI, meta, evidence, "검증 결과 저장 대기"); err != nil {
 						return delivery.Release{}, "", err
 					}
@@ -182,6 +227,7 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					rel.TestSchedule[i].VerificationRecovery = ""
 				}
 				rel.TestSchedule[i].Status = status
+				refreshHold(&rel.TestSchedule[i])
 				if evidence != nil {
 					rel.TestSchedule[i].Evidence = append(rel.TestSchedule[i].Evidence, evidence...)
 				}
@@ -192,6 +238,10 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 				}
 				if artifactURI != "" {
 					rel.TestSchedule[i].ArtifactURI = artifactURI
+				}
+				if repeatedHold(m, rel.TestSchedule[i]) {
+					rel.TestSchedule[i] = m
+					return rel, "", nil
 				}
 				if status == delivery.MilestonePassed {
 					if exp, hasExp := rel.ExpectedCandidateForMilestone(rel.TestSchedule[i]); hasExp {
@@ -293,6 +343,7 @@ func (s *Service) UpdateReleaseMilestoneOwner(ctx context.Context, releaseID, mi
 					return delivery.Release{}, err
 				}
 				rel.TestSchedule[i].OwnerSeat = strings.TrimSpace(ownerSeat)
+				refreshHold(&rel.TestSchedule[i])
 				found = true
 				break
 			}
@@ -324,17 +375,36 @@ func (s *Service) UpdateReleaseMilestoneOwner(ctx context.Context, releaseID, mi
 
 // MilestoneMetaPatch carries Trello-style metadata updates that apply to both manual and CI-auto gates.
 type MilestoneMetaPatch struct {
-	retryScope  string
-	StageID     *string
-	OwnerSeat   *string
-	DueDate     *string
-	Labels      *[]string
-	AddComment  string
-	Attachments *[]delivery.MilestoneAttachment
-	Checklist   *[]delivery.ChecklistItem
+	BlockReason     string
+	NeededEvidence  string
+	DefectRef       string
+	DeploymentProof *delivery.DeploymentProof
+	retryScope      string
+	StageID         *string
+	OwnerSeat       *string
+	DueDate         *string
+	Labels          *[]string
+	AddComment      string
+	Attachments     *[]delivery.MilestoneAttachment
+	Checklist       *[]delivery.ChecklistItem
 }
 
 func applyMilestoneMetaPatch(rel *delivery.Release, m *delivery.TestMilestone, patch MilestoneMetaPatch, actorID, now string, autoAdvancePending bool) error {
+	if m.IndependentDeployment() || m.VerificationHold != nil {
+		if patch.StageID != nil && *patch.StageID != m.StageID {
+			return errors.New("change the verification stage through a plan reset")
+		}
+		if patch.Checklist != nil {
+			if len(*patch.Checklist) != len(m.Checklist) {
+				return errors.New("verification checklist identity changed")
+			}
+			for i, it := range *patch.Checklist {
+				if it.ID != m.Checklist[i].ID || it.Label != m.Checklist[i].Label {
+					return errors.New("verification checklist identity changed")
+				}
+			}
+		}
+	}
 	if patch.StageID != nil {
 		if strings.TrimSpace(m.Workflow) != "" {
 			return errors.New("cannot change stage_id on CI-auto milestone")
@@ -478,6 +548,7 @@ func (s *Service) UpdateReleaseMilestoneMeta(ctx context.Context, releaseID, mil
 			if err := applyMilestoneMetaPatch(&rel, &rel.TestSchedule[i], patch, actorID, now, true); err != nil {
 				return delivery.Release{}, err
 			}
+			refreshHold(&rel.TestSchedule[i])
 			if prevStatus == delivery.MilestonePending && rel.TestSchedule[i].Status == delivery.MilestoneRunning {
 				rel.State = delivery.ReleaseTesting
 			}
@@ -541,6 +612,14 @@ func (s *Service) requestDeployApproval(ctx context.Context, decisionID, release
 	if automaticBinding != "" {
 		if rel.Zone != zone.Secure || rel.Deployment.CandidateBindingHash() != automaticBinding {
 			return delivery.ErrDeployCandidateMismatch
+		}
+		// A hold or verification reset may have landed after the promotion
+		// scan without changing the candidate. Recheck before the ledger CAS.
+		for _, m := range rel.TestSchedule {
+			if m.Status == delivery.MilestoneBlocked || (m.IndependentDeployment() && m.Status != delivery.MilestoneWaived &&
+				(m.Status != delivery.MilestonePassed || !m.ValidDeploymentProof(rel))) {
+				return delivery.ErrReleaseNotReady
+			}
 		}
 		for _, d := range snap.globalDecs {
 			if d.Kind == caseflow.KindDeployApprove && d.RefID == releaseID && d.TargetSHA256 == automaticBinding {

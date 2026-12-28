@@ -72,6 +72,7 @@
     WORKLOAD_COL: Object.freeze({ QUEUED: "queued", RUNNING: "running", DONE: "done" }),
     WORK_KIND: Object.freeze({ CASE: "case", ROUTINE: "routine" }),
     MILESTONE_STATUS: Object.freeze({
+      BLOCKED: "blocked",
       PENDING: "pending",
       RUNNING: "running",
       PASSED: "passed",
@@ -317,12 +318,16 @@
     if (e.key === "nerv.scanline" || e.key === "nerv.hazardBar") applySavedScanline();
   });
 
+  let labelRequest = 0;
   async function loadLabels(next) {
+    const request = ++labelRequest;
+    if (next !== lang) cancelActiveGuide("locale");
     let pack = {};
     try {
       const res = await fetch(BASE + "/i18n/language." + next + ".json", {credentials:"omit", cache:"no-store"});
       if (res.ok) pack = await res.json();
     } catch { /* fall back to built-in Korean */ }
+    if (request !== labelRequest) return;
     labels = pack && typeof pack === "object" ? pack : {};
     lang = next;
     window.__nerv_labels = Object.freeze({...labels});
@@ -901,6 +906,9 @@
         const base = d.id ? `id:${d.id}` : `cls:${d.className || ""}`;
         const nth = detailCounts.get(base) || 0;
         detailCounts.set(base, nth + 1);
+        // The companion editor is controlled by /edit. Restoring its
+        // previous open state after a save would push /edit back into history.
+        if (d.hasAttribute?.("data-seat-editor")) continue;
         if (snap.details.get(`${base}#${nth}`)) d.open = true;
       }
     }
@@ -1249,14 +1257,15 @@
     const clean = String(rawPath || "").split(/[?#]/)[0].replace(/\/+$/, "");
     if (!clean || (clean !== "/projects" && !clean.startsWith("/projects/"))) return "";
     if (Array.isArray(menus) && menus.some(m => m.id === "projects")) return "";
-    if (clean === "/projects") return "/releases/stages";
+    const suffix = String(rawPath).match(/[?#].*$/)?.[0] || "";
+    if (clean === "/projects") return "/releases/stages" + suffix;
     const rest = clean.slice(10);
-    if (!rest || rest === "new") return "/releases/stages/new";
+    if (!rest || rest === "new") return "/releases/stages/new" + suffix;
     if (rest.endsWith("/edit")) {
       const stageId = rest.slice(0, -5).replace(/\/+$/, "");
-      return stageId ? ("/releases/stages/" + stageId) : "/releases/stages";
+      return (stageId ? ("/releases/stages/" + stageId) : "/releases/stages") + suffix;
     }
-    return "/releases/stages/" + rest;
+    return "/releases/stages/" + rest + suffix;
   }
   function menuPath() {
     const path = appPath();
@@ -1562,6 +1571,7 @@
       const subTitle = t("menu." + menu.id + ".sub", fullTitle);
       const a = document.createElement("md-navigation-rail-item");
       a.className = "dest";
+      a.dataset.guideMenu = menu.id;
       a.dataset.railGroup = group;
       if (prevRailGroup && prevRailGroup !== group) {
         a.classList.add("rail-group-start");
@@ -1606,6 +1616,7 @@
       if (railBar) {
         const tab = document.createElement("md-navigation-tab");
         tab.className = "dest";
+        tab.dataset.guideMenu = menu.id;
         tab.dataset.href = a.href;
         tab.label = shortTitle; tab.setAttribute("label", shortTitle);
         tab.title = fullTitle;
@@ -1847,7 +1858,7 @@
   }
   function isControlVisibleForDirty(el) {
     if (!el || el.isConnected === false) return false;
-    if (el.closest && el.closest("[hidden]")) return false;
+    if (el.closest && el.closest("[hidden]") && !el.closest("details[data-seat-editor]")) return false;
     const det = el.closest ? el.closest("details") : null;
     if (det && det.open === false) return false;
     return true;
@@ -2025,6 +2036,7 @@
   }
 
   function go(path, opts = {}) {
+    if (!opts.guide && typeof cancelActiveGuide === "function") cancelActiveGuide("navigation");
     // Keep the first destination until the operator explicitly discards the draft.
     if (!opts.force && pending?.kind === "leave_dirty") return Promise.resolve();
     const resolvedTarget = resolveLegacyProjectsRedirect(path) || canonicalWorkPath(path);
@@ -2509,6 +2521,9 @@
           $("nerv-view").replaceChildren();
         }
         $("nerv-view").dataset.screen = menu.id;
+        $("nerv-view").dataset.guideEdit = String(Boolean((manager && zone === "secure") ||
+          (menu.id === "seats" && body.can_manage_workspace_seats) ||
+          (menu.id === "releases" && body.can_operate_workspace_release)));
         drawSnapshot(draw, source, detail, update && opts.livePulse);
         if (menu.id === "inbox") inboxState$?.next({payloadText: source});
         if (!opts.refreshing && (menu.id === "cases" || menu.id === "inbox")) {
@@ -2806,7 +2821,7 @@
               return;
             }
             if (m.type === "dock.ui_guide") {
-              receiveDockUIGuide(m);
+              receiveDockUIGuide(m, ws);
               return;
             }
             if (m.type === "stream.output" && Array.isArray(m.tails)) {
@@ -4547,7 +4562,8 @@
       const res = await request(path, {
         method: opts.method || "POST",
         headers: {"Content-Type": "application/json"},
-        body: rawBody
+        body: rawBody,
+        ...(opts.timeoutMs ? {signal: AbortSignal.timeout(opts.timeoutMs)} : {})
       });
       if (current === epoch) {
         clearFormDirty();
@@ -5137,21 +5153,50 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     drawSnapshot(view.draw, source, view.detail, false);
     mountedReleases = view;
   }
+  function releaseGate(releaseId, milestoneId) {
+    const rel = mountedReleases?.body?.releases?.map(row => row.release || row).find(r => r.release_id === releaseId);
+    return rel?.test_schedule?.find(m => m.milestone_id === milestoneId);
+  }
+  function waiverNotice(key, vars) {
+    const messages = {
+      busy: () => t("shell.waiver.busy", "다른 요청을 처리 중입니다. 완료 후 면제 상태를 확인하세요."),
+      missing: () => t("shell.waiver.missing", "면제 대상이나 승인을 확인할 수 없습니다. 릴리즈를 새로고침하세요."),
+      reason: () => t("shell.waiver.reason", "사유가 비어 있어 전송하지 않았습니다. 면제 적용을 다시 선택하고 사유를 입력하세요."),
+      pending: () => t("shell.waiver.pending", "{ms} 면제 적용과 저장 결과를 확인하고 있습니다.", {ms: vars.ms}),
+      saved: () => t("shell.waiver.saved", "{ms} 면제 적용을 확인했습니다. 관문 카드에서 사유를 확인하세요.", {ms: vars.ms}),
+      network: () => t("shell.waiver.network", "통신 오류로 면제 응답을 받지 못했습니다. 연결을 확인한 후 릴리즈를 새로고침하고 미적용인 경우에만 다시 시도하세요."),
+      unknown: () => t("shell.waiver.unknown", "면제 저장 결과를 확인하지 못했습니다. 릴리즈를 새로고침하고 미적용인 경우에만 다시 시도하세요."),
+      rejected: () => t("shell.waiver.rejected", "면제 적용 오류 (HTTP {code}) · {error}. 릴리즈를 새로고침하고 대상과 승인 상태를 확인하세요.", {code: vars.code, error: vars.error}),
+      forbidden: () => t("shell.waiver.forbidden", "면제 적용 권한이 없습니다. 워크스페이스 운영 권한을 확인하세요.")
+    };
+    return messages[key]();
+  }
   function updateReleaseMilestone(releaseId, milestoneId, status, artifactUri, waiveDecisionId, evidenceJSON) {
     const nextStatus = String(status || "").trim();
     const nextArtifact = String(artifactUri || "").trim();
     const nextWaive = String(waiveDecisionId || "").trim();
     const canAct = Boolean(workspaceID) ? ["operator","admin"].includes(workspaceRole) : (manager && zone === "secure");
+    const waiver = nextStatus === "waived";
+    const ms = releaseGate(releaseId, milestoneId);
+    if (waiver) {
+      if (!canAct) return showNotice(waiverNotice("forbidden"), true);
+      if (submitting) return showNotice(waiverNotice("busy"), true);
+      if (!ms || !nextWaive || ms.status === "waived") return showNotice(waiverNotice("missing"), true);
+    }
     let reason;
     if (canAct && (nextStatus === "passed" || nextStatus === "waived")) {
-      const rel = mountedReleases?.body?.releases?.map(row => row.release || row).find(r => r.release_id === releaseId);
-      const ms = rel?.test_schedule?.find(m => m.milestone_id === milestoneId);
       if (ms?.mode === "agent_auto" && ms.status !== nextStatus) {
         reason = window.prompt(t("shell.milestone.reason", "자동 검증과 별도로 마감합니다. 처리 사유를 입력하세요."));
-        if (!reason?.trim()) return;
+        if (reason == null) return;
+        reason = reason.trim();
+        if (!reason) {
+          if (waiver) showNotice(waiverNotice("reason"), true);
+          return;
+        }
       }
     }
-    if (canAct && nextStatus) {
+    // Never move a waiver card before the server accepts the decision.
+    if (canAct && nextStatus && !waiver) {
       optimisticUpdateReleaseMilestone(releaseId, milestoneId, {
         status: nextStatus,
         artifact_uri: nextArtifact,
@@ -5165,8 +5210,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       artifact_uri: nextArtifact,
       waive_decision_id: nextWaive
     }, {
-      workspaceCreate:Boolean(workspaceID), queueable: true, nonBlockingRefresh: true, refreshOnError: true,
-      doneNotice: t("shell.done.milestone_updated", "검증 항목 상태를 갱신했습니다 ({ms}: {st}).", {ms: milestoneId, st: status})
+      workspaceCreate:Boolean(workspaceID), queueable: !waiver, nonBlockingRefresh: !waiver, refreshOnError: true,
+      ...(waiver ? {
+        timeoutMs: 30000,
+        pendingNotice: waiverNotice("pending", {ms: milestoneId}),
+        onError: err => {
+          if (err.status === 401) return false;
+          const message = err.status ? waiverNotice("rejected", {code: err.status, error: err.message})
+            : waiverNotice(err.message === "busy" ? "busy" : err.message === "forbidden" ? "forbidden" : "network");
+          showNotice(message, true);
+          if (err.status || (err.message !== "busy" && err.message !== "forbidden")) void refresh({silent:true});
+          return true;
+        },
+        afterRefresh: () => {
+          const saved = releaseGate(releaseId, milestoneId);
+          const confirmed = saved?.status === "waived" && saved.waive_decision_id === nextWaive &&
+            (ms.mode !== "agent_auto" || saved.completion_reason === reason);
+          showNotice(waiverNotice(confirmed ? "saved" : "unknown", {ms: milestoneId}), !confirmed, true, confirmed ? "success" : "error");
+        }
+      } : {}),
+      doneNotice: waiver ? "" : t("shell.done.milestone_updated", "검증 항목 상태를 갱신했습니다 ({ms}: {st}).", {ms: milestoneId, st: status})
     });
   }
   function setMilestoneOwner(releaseId, milestoneId, ownerSeat) {
@@ -5495,7 +5558,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const cleanStartDir = String(startDir || "").trim();
     const cleanFolder = String(folder || "").trim();
     return postManagerAction("/api/seats", {
-      seat_id: String(seatId || "").trim(),
+      display_name: String(seatId || "").trim(),
       archetype_id: String(archetypeId || "").trim(),
       zone: String(seatZone || "").trim(),
       delegate: String(delegate || "").trim(),
@@ -5510,17 +5573,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       ...(consultWritable.length > 0 ? {consult_writable_paths: consultWritable} : {})
     }, {
       workspaceAdmin: Boolean(workspaceID),
-      doneNotice: res => t("shell.done.seat_provisioned", "컴패니언을 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
+      doneNotice: res => t("shell.done.seat_provisioned", "컴패니언을 등록했습니다 ({id}).", {id: res?.display_name || seatId})
     });
   }
-  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder, newSeatId, newArchetypeId, newRepoId, newNamespacesCsv, newConsultWritablePathsCsv, newRequiredCapabilitiesCsv) {
-    const cleanNewId = String(newSeatId || "").trim();
+  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder, newDisplayName, newArchetypeId, newRepoId, newNamespacesCsv, newConsultWritablePathsCsv, newRequiredCapabilitiesCsv) {
+    const displayName = String(newDisplayName || "").trim();
     const cleanArch = String(newArchetypeId || "").trim();
     const body = {
       zone: String(seatZone || "").trim(),
       new_delegate: String(newDelegate || "").trim(),
       new_endpoint: String(newEndpoint || "").trim(),
-      ...(cleanNewId && cleanNewId !== String(seatId || "").trim() ? {new_seat_id: cleanNewId} : {}),
+      ...(displayName ? {display_name: displayName} : {}),
       ...(cleanArch ? {new_archetype_id: cleanArch} : {}),
       ...(newRepoId !== null && newRepoId !== undefined ? {new_repo_id: String(newRepoId).trim()} : {}),
       ...(folder !== null && folder !== undefined ? {new_folder: String(folder).trim()} : {}),
@@ -5542,23 +5605,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", body, {
       workspaceAdmin: Boolean(workspaceID),
-      onResult: res => {
-        const curPath = appPath();
-        const nextId = (res && res.seat_id) ? res.seat_id : seatId;
-        const fromId = (res && res.renamed_from) ? res.renamed_from : seatId;
-        const oldDetail = "/companions/" + encodeURIComponent(fromId);
-        const oldEdit = oldDetail + "/edit";
-        const legacyDetail = "/seats/" + encodeURIComponent(fromId);
-        const legacyEdit = legacyDetail + "/edit";
-        if (curPath === oldEdit || curPath === legacyEdit || (res && res.renamed_from && (curPath === oldDetail || curPath === legacyDetail))) {
-          syncURL("/companions/" + encodeURIComponent(nextId), true);
+      onResult: () => {
+        const detail = "/companions/" + encodeURIComponent(seatId);
+        if (appPath() === detail + "/edit" || appPath() === "/seats/" + encodeURIComponent(seatId) + "/edit") {
+          syncURL(detail, true);
         }
       },
       doneNotice: res => {
-        if (res && res.renamed_from && res.seat_id) {
-          return t("shell.done.seat_renamed", "컴패니언 이름을 변경하고 구성을 저장했습니다 ({old} → {id}).", {old: res.renamed_from, id: res.seat_id});
-        }
-        return t("shell.done.seat_switched", "컴패니언 구성을 변경했습니다 ({id}).", {id: (res && res.seat_id) || seatId});
+        return t("shell.done.seat_switched", "컴패니언 구성을 변경했습니다 ({id}).", {id: res?.display_name || seatId});
       }
     });
   }
@@ -5612,6 +5666,80 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       pendingNotice: t("shell.ops.scheduler_running", "스케줄러 작업({job})을 실행하는 중…", {job}),
       doneNotice: res => res?.job_status?.last_summary || t("shell.done.scheduler", "스케줄러 작업을 실행했습니다 ({job}).", {job})
     });
+  }
+  const quotaRefreshInFlight = new Map();
+  const quotaRefreshSeq = new Map();
+  async function refreshAgentQuota(runtimeId, onDone) {
+    const id = String(runtimeId || "").trim();
+    if (!id) {
+      if (typeof onDone === "function") onDone(JSON.stringify({ok: false, http_status: 400}));
+      return;
+    }
+    const reqZone = String(zone || "");
+    const reqWs = String(workspaceID || "");
+    const scopeKey = `${reqZone}|${reqWs}|${id}`;
+    const existing = quotaRefreshInFlight.get(scopeKey);
+    if (existing) {
+      if (typeof onDone === "function") existing.callbacks.push(onDone);
+      return existing.promise;
+    }
+    const currentEpoch = epoch;
+    const seq = (quotaRefreshSeq.get(scopeKey) || 0) + 1;
+    quotaRefreshSeq.set(scopeKey, seq);
+    const callbacks = typeof onDone === "function" ? [onDone] : [];
+    const qs = new URLSearchParams();
+    if (reqZone) qs.set("zone", reqZone);
+    if (reqWs) qs.set("workspace_id", reqWs);
+    const reqUrl = `${BASE}/api/agents/quota/refresh${qs.toString() ? "?" + qs.toString() : ""}`;
+    const headers = {
+      "Content-Type": "application/json",
+      ...(reqWs ? {"X-Nerv-Workspace": reqWs} : {}),
+      ...(token ? {"X-Nerv-Token": token} : {})
+    };
+    const promise = (async () => {
+      let payload;
+      try {
+        const res = await fetch(reqUrl, {
+          method: "POST",
+          credentials: externalLogin ? "same-origin" : "omit",
+          cache: "no-store",
+          headers,
+          body: JSON.stringify({runtime_id: id})
+        });
+        if (res.status === 200) {
+          const data = await res.json().catch(() => null);
+          if (data && typeof data === "object" && data.provider_quota && typeof data.provider_quota === "object") {
+            payload = {
+              ok: true,
+              http_status: 200,
+              runtime_id: String(data.runtime_id || id),
+              provider_quota: data.provider_quota
+            };
+          } else {
+            payload = {ok: false, http_status: 500};
+          }
+        } else {
+          const retryRaw = res.headers && typeof res.headers.get === "function" ? res.headers.get("Retry-After") : null;
+          const retrySec = retryRaw && /^\d+$/.test(String(retryRaw).trim()) ? Number.parseInt(String(retryRaw).trim(), 10) : null;
+          payload = {ok: false, http_status: res.status, retry_after_seconds: retrySec};
+        }
+      } catch {
+        payload = {ok: false, http_status: 0};
+      } finally {
+        if (quotaRefreshInFlight.get(scopeKey)?.seq === seq) {
+          quotaRefreshInFlight.delete(scopeKey);
+        }
+      }
+      const isStaleScope = currentEpoch !== epoch || String(zone || "") !== reqZone || String(workspaceID || "") !== reqWs;
+      const isSuperseded = quotaRefreshSeq.get(scopeKey) !== seq;
+      const finalJson = JSON.stringify(isStaleScope || isSuperseded ? {ignored: true} : payload);
+      for (const cb of callbacks) {
+        try { cb(finalJson); } catch { /* ignore */ }
+      }
+      return payload;
+    })();
+    quotaRefreshInFlight.set(scopeKey, {seq, callbacks, promise});
+    return promise;
   }
   async function apiRequest(method, path, bodyJson, onDone, opts = {}) {
     if (opts.requireSecureManager && (!manager || zone !== "secure")) {
@@ -6354,7 +6482,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const rows = key === "inbox" && !body.items && body.remote_requests ? [] : body[key === "inbox" ? "items" : key];
         if (rows !== null && !Array.isArray(rows)) throw new Error("Invalid projection");
         snapshot[key] = rows || [];
-        if (key === "routines") snapshot.runs = body.runs || [];
+        if (key === "routines") {
+          snapshot.runs = body.runs || [];
+          snapshot.seats = body.seats || [];
+        }
+        if (key === "cases" && body.seats) snapshot.caseSeats = body.seats;
         if (key === "releases") {
           snapshot.warnings = body.unmerged_backmerge_warnings || [];
           snapshot.external_refreshing = body.external_refreshing;
@@ -6742,6 +6874,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!["case","routine"].includes(filters.type)) filters.type = "";
     const model = dashboardModel(data, zone, workspaceID, filters);
     const label = dashText;
+    const names = new Map();
+    for (const seat of [...Object.values(data.caseSeats || {}), ...Object.values(data.seats || {})]) {
+      if (seat?.display_name?.trim()) names.set(seat.seat_id, seat.display_name.trim());
+    }
+    const seatName = id => names.get(id) || id;
     const route = (changes, showList = list) => {
       const p = new URLSearchParams();
       if (showList) p.set("flow","1");
@@ -6786,7 +6923,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const input = add(bar,"select");
         input.setAttribute("aria-label",label(key));
         input.add(new Option(label(key),""));
-        for (const v of options) input.add(new Option(key === "seat_id" ? v : label(v),v));
+        for (const v of options) input.add(new Option(key === "seat_id" ? seatName(v) : label(v),v));
         input.value = filters[key] || "";
         input.onchange = () => go(route({[key]:input.value}));
       }
@@ -6806,7 +6943,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (!rows.length && !incomplete && filters.status) add(flow,"p","",label("empty"));
         for (const row of rows) {
           const line = add(flow,"article","dash-row");
-          add(line,"small","",[label(row.type),label(status),row.owner,dashStamp(row.at)].filter(Boolean).join(" · "));
+          add(line,"small","",[label(row.type),label(status),seatName(row.owner),dashStamp(row.at)].filter(Boolean).join(" · "));
           link(line,row.id + " · " + row.title,row.path);
           if (row.run) {
             link(line,label("history") + " →",dashRun(row.type, row.path, row.run));
@@ -6992,7 +7129,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         for (const rail of model.rails.active) {
           const rowEl = add(railList,"div","dash-rail-row");
           const headEl = add(rowEl,"div","dash-rail-head");
-          link(headEl,rail.seat,"/companions/" + encodeURIComponent(rail.seat) + "?tab=work","dash-rail-seat");
+          link(headEl,seatName(rail.seat),"/companions/" + encodeURIComponent(rail.seat) + "?tab=work","dash-rail-seat");
           const totalLoad = rail.caseCount + rail.routineCount;
           if (totalLoad > 0) {
             const wBar = add(headEl,"div","workload-bar dash-rail-workload");
@@ -7009,7 +7146,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           const track = add(rowEl,"div","dash-rail-track");
           track.setAttribute("role","list");
-          track.setAttribute("aria-label",rail.seat + " · " + label("rails"));
+          track.setAttribute("aria-label",seatName(rail.seat) + " · " + label("rails"));
           const nowLine = add(track,"span","dash-rail-now");
           nowLine.style.left = model.rails.nowPct.toFixed(1) + "%";
           nowLine.title = label("railsNow");
@@ -7042,7 +7179,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           add(idleDetails,"summary","",label("railsIdle").replace("{count}", String(model.rails.idle.length)));
           const idleWrap = add(idleDetails,"div","dash-rails-idle-list");
           for (const seat of model.rails.idle) {
-            link(idleWrap,seat,"/companions/" + encodeURIComponent(seat) + "?tab=work","dash-idle-seat-link");
+            link(idleWrap,seatName(seat),"/companions/" + encodeURIComponent(seat) + "?tab=work","dash-idle-seat-link");
           }
         }
       }
@@ -7112,7 +7249,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const head = add(card,"div","dash-head");
           add(head,"strong",row.status === "delayed" ? "dash-alert" : "",label(row.status));
           add(head,"span","dash-target",row.id);
-          add(head,"small","dash-action-meta",[label(row.type), row.owner || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
+          add(head,"small","dash-action-meta",[label(row.type), seatName(row.owner) || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
           link(card,row.title || row.id,row.path);
           if (row.run) {
             link(card,label("history") + " →",dashRun(row.type, row.path, row.run),"dash-action-link");
@@ -7617,6 +7754,192 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return false;
   }
 
+  function workVisualSignature(route, params, scoped, filtered, history, manage, canCreate, related, runs, tabCounts) {
+    const {owner, tab, id} = route;
+    const curLang = typeof lang !== "undefined" ? lang : "";
+    const seatOpts = !owner ? Array.from(new Set(scoped.map(r => r.seat).filter(Boolean))) : [];
+    const statusOpts = Array.from(new Set(scoped.map(r => r.status).filter(Boolean)));
+    if (tab === "cases" && id) {
+      const c = scoped.find(row => row.id === id)?.data;
+      return JSON.stringify([
+        route, curLang, tabCounts,
+        c ? [c.assigned_seat || "", c.source_routine_id || "", c.parent_case || ""] : null,
+        (related || []).map(x => x.case_id)
+      ]);
+    }
+    if (!owner && tab === "cases" && !id) {
+      return JSON.stringify([
+        route, curLang, params.toString(), tabCounts,
+        history?.partial || "", Boolean(manage), Boolean(canCreate),
+        seatOpts, statusOpts, filtered.length, scoped.length
+      ]);
+    }
+    const rowSigs = filtered.map(row => {
+      const r = row.data || {};
+      const timestamp = r.started_at || r.finished_at || r.created_at || "";
+      const duration = r.duration_ms ? formatRoutineDuration(r.duration_ms) : "";
+      const spark = !id && row.type === "routine" && tab === "routines"
+        ? workRoutineSparkline(r, runs)
+        : null;
+      return [
+        row.type, row.id, row.title, row.seat, row.status, Boolean(row.archived),
+        workRowCreatedAt(row), r.source_routine_id || "", r.case_id || "", r.routine_id || "",
+        timestamp, duration, r.summary || "", r.error || "",
+        r.schedule || "", r.next_run_at || "", r.enabled, r.auto_paused,
+        (r.artifacts || []).map(a => a.uri),
+        spark ? [spark.ok, spark.fail, spark.total, spark.dots.map(d => d.status)] : null
+      ];
+    });
+    return JSON.stringify([
+      route, curLang, params.toString(), tabCounts,
+      history?.next_cursor || "", history?.partial || "",
+      Boolean(manage), Boolean(canCreate),
+      seatOpts, statusOpts,
+      (related || []).map(x => x.case_id),
+      rowSigs
+    ]);
+  }
+
+  function reconcileWorkChildList(curList, nextList) {
+    if (!curList || !nextList) return;
+    if (curList.className !== nextList.className) curList.className = nextList.className;
+    const nextRole = nextList.getAttribute("role");
+    if (nextRole) curList.setAttribute("role", nextRole);
+    else curList.removeAttribute("role");
+    const nextAria = nextList.getAttribute("aria-label");
+    if (nextAria) curList.setAttribute("aria-label", nextAria);
+    else curList.removeAttribute("aria-label");
+
+    const curKeyed = new Map();
+    const curUnkeyed = [];
+    for (const child of Array.from(curList.children)) {
+      const key = child.dataset?.workCardKey || (child.classList?.contains("work-table-head") ? "__table_head__" : "");
+      if (key) curKeyed.set(key, child);
+      else curUnkeyed.push(child);
+    }
+
+    const nextChildren = Array.from(nextList.children);
+    const keepSet = new Set();
+    const desired = [];
+    for (const nextChild of nextChildren) {
+      const key = nextChild.dataset?.workCardKey || (nextChild.classList?.contains("work-table-head") ? "__table_head__" : "");
+      const existing = key ? curKeyed.get(key) : null;
+      if (existing && existing.outerHTML === nextChild.outerHTML) {
+        keepSet.add(existing);
+        desired.push(existing);
+      } else {
+        desired.push(nextChild);
+      }
+    }
+
+    for (const child of Array.from(curList.children)) {
+      if (!keepSet.has(child)) child.remove();
+    }
+    for (let i = 0; i < desired.length; i++) {
+      const node = desired[i];
+      const curAt = curList.children[i] || null;
+      if (curAt !== node) curList.insertBefore(node, curAt);
+    }
+  }
+
+  function reconcileWorkDom(host, nextWrap) {
+    if (!host || !nextWrap) return;
+    const curWrap = host.firstElementChild;
+    if (!curWrap || !curWrap.classList?.contains("work-view")) {
+      host.replaceChildren(nextWrap);
+      return;
+    }
+
+    // 1. Reconcile .work-header-shell (tabs + tools) without tearing down unchanged controls
+    const curHeader = curWrap.querySelector(":scope > .work-header-shell");
+    const nextHeader = nextWrap.querySelector(":scope > .work-header-shell");
+    if (curHeader && nextHeader) {
+      const nextHeaderChildren = Array.from(nextHeader.children);
+      const curByClass = new Map();
+      for (const ch of Array.from(curHeader.children)) {
+        const key = ch.classList?.contains("work-tabs-shell") ? "tabs"
+          : ch.classList?.contains("work-tools") ? "tools" : ch.className;
+        curByClass.set(key, ch);
+      }
+      const keepHeader = new Set();
+      const desiredHeader = [];
+      for (const nch of nextHeaderChildren) {
+        const key = nch.classList?.contains("work-tabs-shell") ? "tabs"
+          : nch.classList?.contains("work-tools") ? "tools" : nch.className;
+        const existing = curByClass.get(key);
+        const sameTabs = key === "tabs" && existing &&
+          existing.querySelector?.(".work-tabs")?.outerHTML === nch.querySelector?.(".work-tabs")?.outerHTML;
+        const activeTools = key === "tools" && existing && typeof document !== "undefined" &&
+          document.activeElement && existing.contains?.(document.activeElement);
+        if (sameTabs || activeTools || (existing && existing.outerHTML === nch.outerHTML)) {
+          keepHeader.add(existing);
+          desiredHeader.push(existing);
+        } else {
+          desiredHeader.push(nch);
+        }
+      }
+      for (const ch of Array.from(curHeader.children)) {
+        if (!keepHeader.has(ch)) ch.remove();
+      }
+      for (let i = 0; i < desiredHeader.length; i++) {
+        const node = desiredHeader[i];
+        const curAt = curHeader.children[i] || null;
+        if (curAt !== node) curHeader.insertBefore(node, curAt);
+      }
+    } else if (nextHeader) {
+      curWrap.replaceChildren(...Array.from(nextWrap.childNodes));
+      return;
+    }
+
+    // 2. Reconcile body sections after .work-header-shell
+    const sectionKey = el => {
+      if (el.classList?.contains("work-header-shell")) return "header";
+      if (el.classList?.contains("work-list")) return "list";
+      if (el.classList?.contains("work-detail-bar")) return "detail-bar";
+      if (el.classList?.contains("work-viz-band")) return "viz-band";
+      if (el.classList?.contains("work-runs-summary")) return "runs-summary";
+      if (el.classList?.contains("work-active-filters")) return "active-filters";
+      if (el.classList?.contains("work-result-summary")) return "result-summary";
+      if (el.classList?.contains("work-partial")) return "partial";
+      if (el.classList?.contains("work-links")) return "links";
+      return el.tagName + ":" + (el.className || "");
+    };
+    const curSections = new Map();
+    for (const ch of Array.from(curWrap.children)) {
+      const k = sectionKey(ch);
+      if (!curSections.has(k)) curSections.set(k, ch);
+    }
+    const keepSections = new Set();
+    const desiredSections = [];
+    for (const nch of Array.from(nextWrap.children)) {
+      const k = sectionKey(nch);
+      if (k === "header" && curHeader) {
+        keepSections.add(curHeader);
+        desiredSections.push(curHeader);
+        continue;
+      }
+      const existing = curSections.get(k);
+      if (k === "list" && existing) {
+        reconcileWorkChildList(existing, nch);
+        keepSections.add(existing);
+        desiredSections.push(existing);
+      } else if (existing && existing.outerHTML === nch.outerHTML) {
+        keepSections.add(existing);
+        desiredSections.push(existing);
+      } else {
+        desiredSections.push(nch);
+      }
+    }
+    for (const ch of Array.from(curWrap.children)) {
+      if (!keepSections.has(ch)) ch.remove();
+    }
+    for (let i = 0; i < desiredSections.length; i++) {
+      const node = desiredSections[i];
+      const curAt = curWrap.children[i] || null;
+      if (curAt !== node) curWrap.insertBefore(node, curAt);
+    }
+  }
+
   function workRenderer(route, draw) {
     const {owner, tab, id} = route;
     const params = new URLSearchParams(location.search);
@@ -7643,6 +7966,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       const cases = (owner ? data.cases : body)?.cases || [];
       const history = data.history || {};
+      const names = new Map(Object.entries(history.seat_names || {}));
+      for (const seat of Object.values(body.seats || {})) {
+        if (seat?.display_name?.trim()) names.set(seat.seat_id, seat.display_name.trim());
+      }
+      const seatName = id => names.get(id)?.trim() || id;
       if (data.history) updateRoutinesPaletteCache(history);
       const {rows, runs} = workRows(cases, history);
       if (data.selected) runs.set(workRunKey(data.selected), data.selected);
@@ -7663,7 +7991,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const type = r.type === "run" ? (r.data.routine_id ? "routine" : "case") : r.type;
         return matches("status", r.status) && matches("seat_id", r.seat) && matches("type", type) &&
           matches("case_id", r.data.case_id) && matches("routine_id", r.data.routine_id || r.id) &&
-          (!tab ? [r.title, r.id] : [r.id, r.title, r.seat, r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)]).join(" ").toLowerCase().includes(q);
+          (!tab ? [r.title, r.id, r.seat, seatName(r.seat)] : [r.id, r.title, r.seat, seatName(r.seat), r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)]).join(" ").toLowerCase().includes(q);
       });
       const manage = zone === "secure" && (manager || workspaceRole === "admin");
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
@@ -7671,9 +7999,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const isLiveRefresh = Boolean(typeof workLastRenderRefresh !== "undefined" && workLastRenderRefresh);
       const cacheScope = [typeof zone !== "undefined" ? zone : "", owner || ""].join(":");
       const tabCounts = workTabCounts(rows, runs, route, cacheScope);
-      renderPanel(parent, panelKey, JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, history.partial, manage, body.can_create_workspace_case]), root => {
-        renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+      const curLang = typeof lang !== "undefined" ? lang : "";
+      const shellKey = JSON.stringify(["work-shell", route.owner, route.tab, route.id, curLang]);
+      const host = renderPanel(parent, panelKey, shellKey, root => {
+        const div = document.createElement("div");
+        div.className = "work-view-host";
+        root.append(div);
       });
+      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]);
+      if (host && host.__workVisualSig !== visualSig) {
+        const staging = document.createElement("div");
+        renderWork(staging, {...route, seatName}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+        reconcileWorkDom(host, staging.firstElementChild);
+        host.__workVisualSig = visualSig;
+      }
       if (nativeCases) {
         if (!id) body.cases = filtered.map(r => r.data);
         draw(id ? source : JSON.stringify(body), detail);
@@ -7689,7 +8028,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   const WORK_FILTER_KEYS = ["q", "type", "seat_id", "status", "range", "case_id", "routine_id"];
-  function workActiveFilters(params, {owner = "", tab = ""} = {}) {
+  function workActiveFilters(params, {owner = "", tab = "", seatName = id => id} = {}) {
     const text = key => t("work." + key, key);
     const active = [];
     const q = (params.get("q") || "").trim();
@@ -7697,7 +8036,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const type = params.get("type");
     if (type && type !== "all") active.push({key: "type", label: text("type"), value: type, display: text(type + "s")});
     const seatId = params.get("seat_id");
-    if (!owner && seatId && seatId !== "all") active.push({key: "seat_id", label: text("owner"), value: seatId, display: seatId});
+    if (!owner && seatId && seatId !== "all") active.push({key: "seat_id", label: text("owner"), value: seatId, display: seatName(seatId)});
     const status = params.get("status");
     if (status && status !== "all") active.push({key: "status", label: text("status"), value: status, display: workStatusLabel(status)});
     const range = params.get("range");
@@ -7716,7 +8055,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return curPath + (qs ? "?" + qs : "");
   }
 
-  function renderWork(root, {owner, tab, id}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
+  function renderWork(root, {owner, tab, id, seatName = sid => sid}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
     const text = key => t("work." + key, key);
     const enc = encodeURIComponent;
     function add(parent, tag, label, cls) {
@@ -7822,7 +8161,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const c = scoped.find(row => row.id === id)?.data;
       renderDetailBreadcrumb(id, wrap, right => {
         if (!c) return;
-        if (c.assigned_seat) link(right, c.assigned_seat, "/companions/" + enc(c.assigned_seat) + "?tab=work");
+        if (c.assigned_seat) link(right, seatName(c.assigned_seat), "/companions/" + enc(c.assigned_seat) + "?tab=work");
         if (c.source_routine_id) link(right, c.source_routine_id, "/work/routines/" + enc(c.source_routine_id));
         if (c.parent_case) link(right, c.parent_case, "/work/cases/" + enc(c.parent_case));
         for (const child of related) link(right, child.case_id, "/work/cases/" + enc(child.case_id));
@@ -7834,7 +8173,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       renderDetailBreadcrumb(id, wrap, right => {
         if (tab === "routines") {
           link(right, text("routineRuns"), "/work/runs?routine_id=" + enc(id), "work-case-runs-link");
-          if (detailRow?.seat_id) link(right, detailRow.seat_id, "/companions/" + enc(detailRow.seat_id) + "?tab=work");
+          if (detailRow?.seat_id) link(right, seatName(detailRow.seat_id), "/companions/" + enc(detailRow.seat_id) + "?tab=work");
         } else if (tab === "runs") {
           if (detailRow?.case_id) link(right, detailRow.case_id, "/work/cases/" + enc(detailRow.case_id));
           if (detailRow?.routine_id) link(right, detailRow.routine_id, "/work/routines/" + enc(detailRow.routine_id));
@@ -7844,7 +8183,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     const canCreateCase = !tab && !owner && ((manager && zone === "secure") || Boolean(canCreate));
     const canCreateRoutine = Boolean(manage && (!tab || tab === "routines"));
-    const activeFilters = id ? [] : workActiveFilters(params, {owner, tab});
+    const activeFilters = id ? [] : workActiveFilters(params, {owner, tab, seatName});
     const resetUrl = !id ? workResetPath(appPath(), params) : "";
     if (history.partial) {
       const notice = add(wrap, "div", "", "work-partial");
@@ -7875,7 +8214,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const current = params.get(key);
         for (const value of new Set([...values, current])) {
           if (!value || value === "all") continue;
-          const caption = key === "type" ? text(value + "s") : key === "status" ? workStatusLabel(value) : value;
+          const caption = key === "type" ? text(value + "s") : key === "status" ? workStatusLabel(value) : key === "seat_id" ? seatName(value) : value;
           field.add(new Option(caption, value));
         }
         field.value = current === "all" ? "" : current || "";
@@ -7982,7 +8321,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             const targetPath = "/work/cases/" + enc(pt.id);
             const pinA = link(pinLinks, pt.id, targetPath, "work-hill-pin-link");
             if (pt.alert) pinA.dataset.alert = "true";
-            pinA.setAttribute("aria-label", pt.id + " · " + workStatusLabel(pt.state) + (pt.seat ? " · " + pt.seat : ""));
+            pinA.setAttribute("aria-label", pt.id + " · " + workStatusLabel(pt.state) + (pt.seat ? " · " + seatName(pt.seat) : ""));
             pinA.title = pt.title;
             pinA.onclick = e => {
               if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -8112,9 +8451,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
                 chip.dataset.active = "true";
                 chip.setAttribute("aria-current", "true");
               }
-              chip.setAttribute("aria-label", w.seat + " · " + text("cases") + " " + w.cases + " · " + text("routines") + " " + w.routines);
+              chip.setAttribute("aria-label", seatName(w.seat) + " · " + text("cases") + " " + w.cases + " · " + text("routines") + " " + w.routines);
               const chipTop = add(chip, "span", "", "work-owner-chip-head");
-              add(chipTop, "span", w.seat, "work-owner-chip-name");
+              add(chipTop, "span", seatName(w.seat), "work-owner-chip-name");
               add(chipTop, "span", String(w.total), "work-owner-chip-total");
               const wBar = add(chip, "span", "", "workload-bar work-owner-bar");
               wBar.setAttribute("aria-hidden", "true");
@@ -8210,6 +8549,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const {type, id: key, title, seat, status, archived, data: r} = row;
       if (isAllTable) {
         const card = add(list, "article", "", "work-card work-row");
+        card.dataset.workCardKey = type + ":" + key;
         card.setAttribute("role", "row");
         const titleCell = add(card, "div", "", "work-cell-title");
         const targetPath = "/work/" + type + "s/" + enc(key);
@@ -8233,7 +8573,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
         const ownerCell = add(card, "div", "", "work-cell-owner work-meta");
         if (seat) {
-          link(ownerCell, seat, "/companions/" + enc(seat) + "?tab=work", "work-owner-link");
+          link(ownerCell, seatName(seat), "/companions/" + enc(seat) + "?tab=work", "work-owner-link");
         } else {
           add(ownerCell, "span", text("unassigned"), "work-muted");
         }
@@ -8255,12 +8595,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         continue;
       }
       const card = add(list, "article", "", "work-card");
+      card.dataset.workCardKey = type + ":" + key;
       const info = add(card, "div", "", "work-meta");
       add(info, "strong", text(type + "s"));
       const badge = add(info, "span", workStatusLabel(status), "work-status-badge");
       badge.dataset.tone = workStatusTone(status);
       if (type === "case" && archived) add(info, "span", text("archived"), "work-archived-badge");
-      if (seat) link(info, seat, "/companions/" + enc(seat) + "?tab=work");
+      if (seat) link(info, seatName(seat), "/companions/" + enc(seat) + "?tab=work");
       if (id) {
         const heading = add(card, "h2", title || key);
         heading.setAttribute("tabindex", "-1");
@@ -12868,7 +13209,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function currentPageLabel() {
     const p = appPath();
     const matched = (menus || []).find(m => m.path === p || (m.path && m.path !== "/" && p.startsWith(m.path + "/")));
-    if (matched?.title) return matched.title;
+    if (matched) return t("shell.companionTabs." + matched.id, t("menu." + matched.id, p));
     const h = $("heading")?.textContent?.trim();
     return h || p || "/";
   }
@@ -13307,7 +13648,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const titleEl = $("dock-drawer-seat");
     if (!titleEl) return;
     const selected = dockSeats.find(s => s.seat_id === dockSeatId);
-    titleEl.textContent = selected ? formatNamedId(selected.name, selected.seat_id) : t("shell.dock.title", "에이전트 대화");
+    titleEl.textContent = selected ? selected.display_name || formatNamedId(selected.name, selected.seat_id) : t("shell.dock.title", "에이전트 대화");
   }
 
   const dockRecoveryReq$ = rx ? new rx.Subject() : null;
@@ -13459,8 +13800,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (seatSel && dockSeatId) {
       if (!hasSeatOptions && typeof seatSel.append === "function") {
         for (const s of dockSeats) {
-          const displayName = s.display_name || s.name || "";
-          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          const label = s.display_name || formatNamedId(s.name, s.seat_id);
           seatSel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
         }
       }
@@ -13499,7 +13839,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         .filter(s => s && s.seat_id)
         .sort((a, b) => String(a.seat_id).localeCompare(String(b.seat_id)));
       let seatsChanged = nextSeats.length !== dockSeats.length ||
-        nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id);
+        nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id || s.display_name !== dockSeats[i]?.display_name);
       dockSeats = nextSeats;
       let autoOpenDock = false;
       if (pendingDockSeatTarget && dockSeats.some(s => s.seat_id === pendingDockSeatTarget)) {
@@ -13521,8 +13861,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (sel && (!incremental || seatsChanged || !hasRenderedOptions)) {
         sel.replaceChildren();
         for (const s of dockSeats) {
-          const displayName = s.display_name || s.name || "";
-          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          const label = s.display_name || formatNamedId(s.name, s.seat_id);
           sel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
         }
       }
@@ -13697,16 +14036,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
       if (cur.getAttribute?.("role") === "tabpanel") {
-        let tabBtn = null;
-        if (cur.id) {
+        // Companion tabs share a single panel. Its labelledby is authoritative.
+        const labelledBy = cur.getAttribute("aria-labelledby");
+        let tabBtn = labelledBy ? document.getElementById(labelledBy) : null;
+        if (!tabBtn && cur.id) {
           const esc = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(cur.id) : cur.id.replace(/["\\]/g, "\\$&");
           tabBtn = document.querySelector(`[role="tab"][aria-controls="${esc}"], md-primary-tab[aria-controls="${esc}"], md-secondary-tab[aria-controls="${esc}"]`);
         }
-        if (!tabBtn) {
-          const labelledBy = cur.getAttribute("aria-labelledby");
-          if (labelledBy) tabBtn = document.getElementById(labelledBy);
-        }
-        if (tabBtn && tabBtn.getAttribute("aria-selected") !== "true" && tabBtn.getAttribute("data-active") !== "true") {
+        if (tabBtn && (tabBtn.getAttribute("role") === "tab" || ["MD-PRIMARY-TAB","MD-SECONDARY-TAB"].includes(tabBtn.tagName)) && !tabBtn.active && !tabBtn.hasAttribute("active") && tabBtn.getAttribute("aria-selected") !== "true" && tabBtn.getAttribute("data-active") !== "true") {
           const tabBar = tabBtn.closest?.("md-tabs");
           if (tabBar) {
             const allTabs = Array.from(tabBar.querySelectorAll("md-primary-tab, md-secondary-tab, [role='tab']"));
@@ -13741,41 +14078,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function resolveGuideTarget(selector, targetId) {
-    if (selector) {
-      try {
-        const all = document.querySelectorAll(selector);
-        for (const el of all) {
-          const vis = revealAndCheckVisible(el);
-          if (vis) return vis;
-        }
-      } catch { /* ignore invalid selector */ }
-    }
-    if (!targetId) return null;
+    return inspectGuideTarget(selector, targetId).el || null;
+  }
+
+  function inspectGuideTarget(selector, targetId) {
     const view = $("nerv-view") || document.body;
-    const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(targetId) : targetId.replace(/["\\]/g, "\\$&");
-    const direct = view.querySelector(
-      `[data-release-id="${escaped}"], [data-case-id="${escaped}"], [data-issue-id="${escaped}"], [data-handoff="${escaped}"], [data-artifact-ref="${escaped}"], [data-node-id="${escaped}"]`
-    );
-    if (direct) {
-      if (direct.classList?.contains("hub-wiki-tree-item") && !direct.classList.contains("is-selected")) {
-        direct.click();
-      }
-      const vis = revealAndCheckVisible(direct);
-      if (vis) return vis;
-    }
-    const candidates = view.querySelectorAll("md-outlined-card, .kanban-card, tr, .fg-node, article, li");
-    for (const c of candidates) {
-      if ((c.textContent || "").includes(targetId)) {
-        const vis = revealAndCheckVisible(c);
-        if (vis) return vis;
-      }
-    }
-    const projEl = view.querySelector(`[data-project-id="${escaped}"]`);
-    if (projEl) {
-      const vis = revealAndCheckVisible(projEl);
-      if (vis) return vis;
-    }
-    return null;
+    const id = CSS.escape(String(targetId || ""));
+    const scope = ["release-id","guide-release","case-id","issue-id","handoff","artifact-ref","node-id","project-id","seat-card","seat-editor"]
+      .map(key => '[data-' + key + '="' + id + '"]').join(",");
+    let matches;
+    try {
+      matches = Array.from((targetId ? view : document).querySelectorAll(selector || scope))
+        .filter(el => !targetId || el.closest(scope));
+    } catch { return {status:"missing"}; }
+    const visible = matches.filter(el => el.checkVisibility?.({visibilityProperty:true,opacityProperty:true}) ?? el.getClientRects().length);
+    if (visible.length) matches = visible;
+    if (matches.length !== 1) return {status:matches.length ? "duplicate" : "missing"};
+    const el = revealAndCheckVisible(matches[0]);
+    if (!el || (!el.hasAttribute("data-guide-json") && el.checkVisibility?.({visibilityProperty:true}) === false)) return {status:"hidden"};
+    if (el.disabled || el.closest("[disabled],[aria-disabled=true],[inert]")) return {status:"disabled"};
+    return {el, status:"success"};
   }
 
   let activeGuideCleanup = null;
@@ -15146,7 +15468,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function guideRacePromise(promise, timeoutMs, abort$ = null) {
-    const wrapped = Promise.resolve(promise).catch(() => {});
+    const wrapped = Promise.resolve(promise).then(() => true, () => false);
     if (guideHasRx && typeof rx.race === "function" && typeof rx.from === "function" && typeof rx.timer === "function") {
       const cancelObs = buildGuideCancel$(abort$);
       const raced = rx.race(rx.from(wrapped), rx.timer(timeoutMs)).pipe(rx.take(1));
@@ -15154,13 +15476,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return new Promise(resolve => {
         let settled = false;
         obs.subscribe({
-          next: () => { settled = true; },
+          next: value => { settled = value === true; },
           complete: () => resolve(settled),
           error: () => resolve(false)
         });
       });
     }
-    return Promise.race([wrapped, guideDelay(timeoutMs, abort$)]).then(() => true, () => false);
+    return Promise.race([wrapped, guideDelay(timeoutMs, abort$).then(() => false)]);
   }
 
   function guideWaitDockClose(drawer, timeoutMs, abort$ = null) {
@@ -15276,6 +15598,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         runAbort$.next("teardown");
         runAbort$.complete();
         if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+        for (const batch of runState.pendingBatches) for (const cmd of batch) finishGuide(cmd,"cancelled");
         if (typeof dockGuideExecuting !== "undefined") dockGuideExecuting = false;
         screenHelpTourRunning = false;
       };
@@ -15578,31 +15901,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           adv.open = true;
         }
       } else if (!$("proj-form")) {
-        if (!(await guideRacePromise(go("/releases/stages/new"), 5000, abort$))) return;
+        if (!(await guideRacePromise(go("/releases/stages/new",{guide:true}), 5000, abort$))) return;
         if (!(await guideDelay(120, abort$))) return;
       }
     }
     if (/^#new-rel-/.test(selector) && appPath().startsWith("/releases") && !$("submit-new-release")) {
-      if (!(await guideRacePromise(go("/releases/new"), 5000, abort$))) return;
+      if (!(await guideRacePromise(go("/releases/new",{guide:true}), 5000, abort$))) return;
       if (!(await guideDelay(120, abort$))) return;
-    }
-    // Automatically navigate to /seats and open seat-switch-box when filling a specific seat card
-    const seatCardMatch = selector.match(/\[data-seat-card=["']?([^"'\]]+)["']?\]/);
-    if (seatCardMatch) {
-      if (!appPath().startsWith("/companions") && !appPath().startsWith("/seats")) {
-        if (!(await guideRacePromise(go("/companions"), 5000, abort$))) return;
-        if (!(await guideDelay(120, abort$))) return;
-      }
-      const card = await guidePollUntil(
-        () => document.querySelector(`[data-seat-card="${seatCardMatch[1]}"]`),
-        2500,
-        80,
-        abort$
-      );
-      if (card) {
-        const editBox = card.querySelector("details.seat-switch-box");
-        if (editBox && !editBox.open) editBox.open = true;
-      }
     }
     // Wait for async workspace/user chip sets and workspace-role selects on /settings to finish hydrating before filling
     if (/^#(workspace-|seat-owners|user-workspaces)/.test(selector) && appPath() === "/settings") {
@@ -15708,18 +16013,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       mayRerender = true;
     } else if (tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD") {
       el.value = val;
-      el.setAttribute("value", val);
       el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
       el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
-      requestAnimationFrame(() => {
-        if (el.isConnected && el.value !== val) {
-          el.value = val;
-          el.setAttribute("value", val);
-          el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
-          el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
-        }
-      });
-    } else if (tag === "MD-FILTER-CHIP") {
+      } else if (tag === "MD-FILTER-CHIP") {
       const cur = isChipSelected(el);
       if (cur !== truthy) {
         el.click();
@@ -15760,7 +16056,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       el.value = val;
       el.dispatchEvent(new Event("input", {bubbles: true}));
       el.dispatchEvent(new Event("change", {bubbles: true}));
-    } else if (tag === "BUTTON" && (el.hasAttribute("data-case-id") || el.classList.contains("rel-case-chip") || el.hasAttribute("aria-pressed"))) {
+    } else if (tag === "BUTTON" && el.classList.contains("rel-case-chip")) {
       const cur = isChipSelected(el);
       if (cur !== truthy) {
         el.click();
@@ -15771,7 +16067,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       el.dispatchEvent(new Event("input", {bubbles: true}));
     } else {
       // Chip container / multi-select fieldset (#new-seat-capabilities, #workspace-repos, #workspace-seats, .rel-case-chips, etc.)
-      const chips = Array.from(el.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
+      const chips = Array.from(el.querySelectorAll("md-filter-chip, button.rel-case-chip"));
       if (chips.length === 0) return {ok: false, reason: "unsupported"};
       const wanted = val.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
       let touched = 0;
@@ -15802,11 +16098,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD" ||
         tag === "MD-FILTER-CHIP" || tag === "MD-CHECKBOX" || tag === "MD-SWITCH" ||
         tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA" ||
-        (tag === "BUTTON" && (el.hasAttribute("data-case-id") || el.classList.contains("rel-case-chip") || el.hasAttribute("aria-pressed"))) ||
+        (tag === "BUTTON" && el.classList.contains("rel-case-chip")) ||
         el.isContentEditable) {
       return false;
     }
-    return el.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip").length > 0;
+    return el.querySelectorAll("md-filter-chip, button.rel-case-chip").length > 0;
   }
 
   function chipIdentityKey(chip, fallbackIdx) {
@@ -15821,21 +16117,23 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     ).toLowerCase();
   }
 
-  async function applyGuideChipContainer(selector, rawValue, abort$ = null) {
+  async function applyGuideChipContainer(selector, rawValue, abort$ = null, id = "") {
     const val = rawValue == null ? "" : String(rawValue);
     const wanted = val.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
-    const initialContainer = resolveGuideTarget(selector, "");
+    const initialContainer = resolveGuideTarget(selector, id);
     if (!initialContainer) return {ok: false, reason: "missing"};
-    const initialChips = Array.from(initialContainer.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
+    const initialChips = Array.from(initialContainer.querySelectorAll("md-filter-chip, button.rel-case-chip"));
     if (initialChips.length === 0) return {ok: false, reason: "unsupported"};
 
     const chipKeys = initialChips.map((c, idx) => chipIdentityKey(c, idx));
     let touched = 0;
     for (let ci = 0; ci < chipKeys.length; ci++) {
-      const container = await waitForGuideTarget(selector, "", 1500, abort$);
+      const container = await waitForGuideTarget(selector, id, 1500, abort$);
       if (!container) break;
-      const liveChips = Array.from(container.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
-      const chip = liveChips.find((c, idx) => chipIdentityKey(c, idx) === chipKeys[ci]) || liveChips[ci];
+      const liveChips = Array.from(container.querySelectorAll("md-filter-chip, button.rel-case-chip"));
+      const matches = liveChips.filter((c, idx) => chipIdentityKey(c, idx) === chipKeys[ci]);
+      if (matches.length !== 1) return {ok:false,reason:matches.length ? "duplicate" : "missing"};
+      const chip = matches[0];
       if (!chip || chip.disabled || chip.hasAttribute("disabled")) continue;
       const shouldSelect = wanted.some(tok => chipMatchesToken(chip, tok));
       if (isChipSelected(chip) !== shouldSelect) {
@@ -15851,7 +16149,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
     }
-    const finalContainer = resolveGuideTarget(selector, "");
+    const finalContainer = resolveGuideTarget(selector, id);
     if (finalContainer) {
       guidePulseClass(finalContainer, "dock-filled", 3000);
     }
@@ -15944,7 +16242,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return true;
   }
 
-  function receiveDockUIGuide(ev) {
+  function receiveDockUIGuide(ev, socket) {
+    if (ev?.zone && ev.zone !== zone) return false;
     if (!ev || !Array.isArray(ev.commands) || ev.commands.length === 0) return false;
     if (String(ev.workspace_id || "") !== String(workspaceID || "")) return false;
     const seatId = String(ev.seat_id || "").trim();
@@ -15965,6 +16264,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return sess === dockPrivateSession || sess === dockSessionBySeat[seatId];
     });
     if (!pendingMsg) return false;
+    if (socket) for (const cmd of interactiveCmds) {
+      if (!cmd.command_id) continue;
+      if (reqId && pendingMsg.requestId !== reqId) return false;
+      guideSockets.set(cmd,socket);
+    }
     const keys = [reqId, inqId, String(pendingMsg.requestId || "").trim(), String(pendingMsg.inquiryId || "").trim()].filter(Boolean);
     const batchAnchor = inqId || reqId || String(pendingMsg.requestId || "").trim();
     const batchKey = (seq > 0 && batchAnchor) ? `${batchAnchor}#seq:${seq}` : "";
@@ -16041,15 +16345,177 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return true;
   }
 
+  const guideSockets = new WeakMap();
+  function finishGuide(cmd, status, fields, el) {
+    const socket = guideSockets.get(cmd);
+    if (!socket) {
+      if (!cmd.command_id && fields && fields.includes("success")) showToast(t("guide.review","확인 후 직접 저장하세요."));
+      return;
+    }
+    guideSockets.delete(cmd);
+    if (cmd.type === "fill" && !fields) fields = Array(Object.keys(cmd.fields || {}).length || 1).fill(status);
+    const expected = cmd.label_key && labels[cmd.label_key];
+    const matches = expected && el && [el.label, el.getAttribute("label"), el.getAttribute("aria-label"), el.textContent]
+      .some(value => value?.trim() === expected);
+    const ack = {op:"guide_result", command_id:cmd.command_id, status, fields, locale:matches ? lang : ""};
+    if (socket.readyState === 1) socket.send(JSON.stringify(ack));
+    if (fields || status !== "success") {
+      const keys = cmd.field_order || Object.keys(cmd.fields || {}).sort();
+      const results = (fields || [status]).map((v,i) => {
+        const field = (keys[i] || cmd.selector || "").match(/seat-switch-(instructions|responsibility)/)?.[1];
+        const name = field ? t("seats."+field, field) : String(i+1);
+        return name + " · " + t("guide.result."+v, v);
+      });
+      showToast(results.join(" / ") + (fields?.includes("success") ? " " + t("guide.review", "") : ""));
+    }
+  }
+
+  async function navigateGuide(path, abort$, cancelled) {
+    const route = resolveLegacyProjectsRedirect(path) || canonicalWorkPath(path);
+    const target = new URL(buildAppURL(route), location.origin);
+    if (target.searchParams.has("zone") && target.searchParams.get("zone") !== zone) return "forbidden";
+    if (route === "/inbox" && DrawerStore.isInboxOpen()) closeInboxDrawer();
+    if (!route.startsWith("/") || target.origin !== location.origin) return "forbidden";
+    if (location.href === target.href) return "success";
+    if (hasActiveDirtyForm() && appPath() === target.pathname.slice(BASE.length)) return "dirty";
+    if (!(await guideRacePromise(go(route,{guide:true}), 8000, abort$)) || cancelled()) return cancelled() ? "cancelled" : "timeout";
+    if (pending?.kind === "leave_dirty") return "dirty";
+    if (!await guidePollUntil(() => !navInFlight, 5000, 80, abort$)) return "timeout";
+    if (!await guideAfterFrame(120,abort$) || cancelled()) return "cancelled";
+    return location.href === target.href ? "success" : "mismatch";
+  }
+
+  function guideField(cmd, selector) {
+    const seat = selector.match(/\[data-seat-(?:card|editor)=["']?([^"'\]]+)["']?\]/);
+    const field = selector.match(/\.seat-switch-(responsibility|instructions)(?![-\w])/);
+    if (!seat && !field && !selector.includes(".seat-switch-")) return {selector, id:cmd.target_id};
+    const current = appPath().match(/^\/companions\/([^/]+)(?:\/edit)?$/);
+    const id = cmd.target_id || seat?.[1] || (current && safeDecodeURIComponent(current[1]));
+    if (!id || id === "." || id === ".." || (seat && seat[1] !== id)) return {status:"missing"};
+    const path = "/companions/" + encodeURIComponent(id) + "/edit";
+    const editor = 'details[data-seat-editor="' + CSS.escape(id) + '"]';
+    const inner = field ? "md-outlined-text-field.seat-switch-" + field[1] : selector.replace(seat?.[0] || "", "").trim();
+    return {path, editor, selector:editor+" "+inner, id, field:field?.[1]};
+  }
+
+  async function fillGuide(cmd, abort$, cancelled) {
+    const keys = cmd.field_order || Object.keys(cmd.fields || {}).sort();
+    if (!keys.length) keys.push(cmd.selector);
+    const items = keys.map(key => ({...guideField(cmd,normalizeGuideSelector(key)), value:cmd.fields?.[key] ?? cmd.value ?? ""}));
+    const paths = new Set(items.map(item => item.path).filter(Boolean));
+    if (paths.size > 1 || (paths.size && items.some(item => !item.path && !item.status))) return finishGuide(cmd,"forbidden");
+    if (paths.size) {
+      const [path] = paths;
+      if (appPath() !== path) {
+        const status = await navigateGuide(path,abort$,cancelled);
+        if (status !== "success") return finishGuide(cmd,status);
+      }
+      if ($("nerv-view").dataset.guideEdit === "false") return finishGuide(cmd,"forbidden");
+    }
+    for (const item of [...items].sort((a,b) => fillFieldPriority(a.selector || "") - fillFieldPriority(b.selector || ""))) {
+      if (cancelled()) break;
+      if (item.status) continue;
+      const {selector, id, value, editor, path} = item;
+      if (editor) {
+        const boxes = await guidePollUntil(() => {
+          const nodes = document.querySelectorAll(editor);
+          return nodes.length && nodes;
+        },2500,80,abort$);
+        if (cancelled()) break;
+        if (!boxes || boxes.length !== 1) { item.status = boxes ? "duplicate" : "missing"; continue; }
+        if (appPath() !== path || !boxes[0].closest('[data-seat-hub-panel="config"]')) { item.status="mismatch"; continue; }
+        boxes[0].open = true;
+        if (item.field === "instructions" && boxes[0].querySelector(".seat-switch-instructions[hidden]")) {
+          const edit = boxes[0].querySelectorAll(".seat-inst-mode-edit");
+          if (edit.length === 1) edit[0].click();
+        }
+      } else await prepareFillContext(selector,abort$);
+      if (cancelled() || pending?.kind === "leave_dirty") break;
+      const el = await waitForGuideTarget(selector,id,2500,abort$);
+      if (cancelled()) break;
+      if (!el) { item.status = navInFlight ? "timeout" : inspectGuideTarget(selector,id).status; continue; }
+      if (editor && (!el.closest(editor) || appPath() !== path)) { item.status="mismatch"; continue; }
+      if (el.closest("#confirm,#agent-dock,#login") || el.matches("#zone,#active-workspace,.lang-select,button:not(.rel-case-chip),input[type=submit],input[type=button],input[type=reset],input[type=file],input[type=hidden]") ||
+          el.readOnly || el.hasAttribute("readonly") || isSensitiveFillTarget(el,selector)) { item.status="forbidden"; continue; }
+      if (dirtyTouchedEls.has(el) && dirtyBaselineMap.get(el) !== readControlValue(el)) { item.status="dirty"; continue; }
+      captureControlBaseline(el,false);
+      const chip = isGuideChipContainer(el);
+      const res = chip ? await applyGuideChipContainer(selector,value,abort$,id) : applyGuideFillValue(el,value,selector);
+      if (!res.ok) { item.status=["duplicate","missing"].includes(res.reason) ? res.reason : "mismatch"; continue; }
+      dockFilledPath = appPath();
+      if (editor) dirtyTouchedEls.add(el);
+      if (/^#prov-/.test(selector)) window.__nervProvisionBridge?.afterFill?.();
+      item.baseline = dirtyBaselineMap.get(el);
+      item.scalar = el.matches("md-outlined-text-field,md-filled-text-field,textarea,input:not([type=checkbox]):not([type=radio])");
+      item.status = "success";
+      if (res.mayRerender || editor) await guideAfterFrame(140,abort$);
+    }
+    if (!cancelled()) await guideAfterFrame(100,abort$);
+    let last;
+    for (const item of items) {
+      if (cancelled() || !item.status) item.status="cancelled";
+      if (item.status !== "success") continue;
+      const {el,status} = inspectGuideTarget(item.selector,item.id);
+      if (!el) item.status=status;
+      else if ((item.path && appPath() !== item.path) || (item.scalar && String(el.value) !== String(item.value))) item.status="mismatch";
+      else {
+        if (item.editor) {
+          if (item.baseline !== undefined) dirtyBaselineMap.set(el,item.baseline);
+          dirtyTouchedEls.add(el);
+          dirtyTrackedEls.add(el);
+          syncDirtyBodyClass();
+        }
+        last = el;
+      }
+    }
+    if (last) last.scrollIntoView({block:"center"});
+    const fields = items.map(item => item.status);
+    finishGuide(cmd,new Set(fields).size === 1 ? fields[0] : "partial",fields,last);
+    return fields.filter(v => v==="success").length;
+  }
+
+  async function guideVisualTarget(cmd,abort$,cancelled) {
+    let selector = cmd.selector;
+    let id = cmd.target_id;
+    if (cmd.action_id?.startsWith("companion.")) {
+      if (appPath().endsWith("/edit")) selector = guideField(cmd,selector).selector;
+      id = "";
+    }
+    if (cmd.action_id === "inbox.full" && !$("inbox-drawer-toggle")?.hidden && !DrawerStore.isInboxOpen()) openInboxDrawer();
+    if (["release.deploy","release.request","release.rerun"].includes(cmd.action_id)) {
+      const stage = CSS.escape(cmd.stage_id);
+      selector += '[data-guide-stage="' + stage + '"]';
+      if (cmd.milestone_id) selector += '[data-guide-milestone="' + CSS.escape(cmd.milestone_id) + '"]';
+      const nodes = document.querySelectorAll('.rel-pipe-stage[data-node-id="st:'+stage+'"]:has(> [data-guide-stage-release="'+CSS.escape(id)+'"])');
+      if (nodes.length > 1) return {status:"duplicate"};
+      if (cmd.action_id !== "release.rerun" && nodes.length && !nodes[0].classList.contains("is-selected")) nodes[0].click();
+    }
+    const el = await waitForGuideTarget(selector,id,3000,abort$);
+    if (cancelled()) return {status:"cancelled"};
+    if (!el && cmd.stage_id && $("nerv-view").dataset.guideEdit === "false") return {status:"forbidden"};
+    if (!el) return navInFlight ? {status:"timeout"} : inspectGuideTarget(selector,id);
+    if (cmd.action_id?.startsWith("settings.") && el.matches("#settings-category-tabs md-primary-tab") && !el.active) {
+      if (hasActiveDirtyForm()) return {status:"dirty"};
+      el.click();
+      if (!await guidePollUntil(()=>el.active,1000,50,abort$)) return {status:"timeout"};
+    }
+    el.scrollIntoView({block:"center",behavior:"instant"});
+    if (el.tabIndex < 0 && !el.hasAttribute("tabindex")) el.setAttribute("tabindex","-1");
+    el.focus({preventScroll:true});
+    const rect = el.getBoundingClientRect();
+    if (!el.isConnected || rect.bottom <= 0 || rect.top >= innerHeight || rect.right <= 0 || rect.left >= innerWidth) return {status:"hidden"};
+    return {status:"success",el};
+  }
+
   async function executeDockUICommands(commands, abort$ = null) {
     if (!Array.isArray(commands) || commands.length === 0) return;
     const mySeq = ++dockGuideSeq;
-    const isCancelled = () => mySeq !== dockGuideSeq || Boolean(abort$ && abort$.closed);
+    const scope = [zone,workspaceID,lang,dockSeatId];
+    const isCancelled = () => mySeq !== dockGuideSeq || Boolean(abort$ && abort$.closed) ||
+      !isDockGuideTabVisible() || scope.some((v,i) => v !== [zone,workspaceID,lang,dockSeatId][i]);
     hideGuideOverlay();
     dockGuideExecuting = true;
     let totalFilled = 0;
-    let totalMissed = 0;
-    let hasFollowupFeedback = false;
     const attentionTotal = commands.filter(c => c && c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
     const hasVisualGuideCmd = commands.some(c => c && (c.type === "fill" || c.type === "attention" || c.type === "highlight" || c.type === "scroll"));
     const hasFillCmd = commands.some(c => c && c.type === "fill");
@@ -16064,131 +16530,35 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (isCancelled()) return;
       const cmd = commands[i];
       if (!cmd || !cmd.type) continue;
-      if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
-        const navTarget = (typeof resolveLegacyProjectsRedirect === "function" && resolveLegacyProjectsRedirect(cmd.path)) || cmd.path;
-        // A guide can open a form or switch a companion tab without changing the pathname.
-        const target = new URL(canonicalWorkPath(navTarget), location.origin);
-        const current = new URLSearchParams(location.search);
-        const changedQuery = [...target.searchParams].some(([key, value]) => key !== "ws" && current.get(key) !== value);
-        if (changedQuery || normalizeGuideNavPath(navTarget) !== normalizeGuideNavPath(appPath())) {
-          if (!(await guideRacePromise(go(navTarget), 8000, abort$))) return;
-          if (pending?.kind === "leave_dirty") return;
-          if (isCancelled()) return;
-          await guidePollUntil(() => !navInFlight, 5000, 80, abort$);
-          if (isCancelled()) return;
-          if (!(await guideAfterFrame(120, abort$))) return;
+      if ((cmd.type === "navigate" || cmd.action_id) && cmd.path) {
+        const status = await navigateGuide(cmd.path, abort$, isCancelled);
+        if (status !== "success") { finishGuide(cmd,status); break; }
+      }
+      if (cmd.type === "fill") {
+        totalFilled += await fillGuide(cmd,abort$,isCancelled) || 0;
+      } else if (["scroll","highlight","attention"].includes(cmd.type)) {
+        const {el,status} = await guideVisualTarget(cmd,abort$,isCancelled);
+        if (isCancelled()) break;
+        if (!el) {
+          finishGuide(cmd,status);
+          if (!cmd.command_id) showToast(t("guide.targetMissing","안내 대상을 찾지 못했습니다."));
+          continue;
         }
-      } else if (cmd.type === "fill") {
-        const entries = (cmd.fields && typeof cmd.fields === "object" && Object.keys(cmd.fields).length > 0)
-          ? Object.entries(cmd.fields)
-              .map(([k, v]) => [normalizeGuideSelector(k), v])
-              .filter(([k]) => Boolean(k))
-              .sort((a, b) => fillFieldPriority(a[0]) - fillFieldPriority(b[0]))
-          : (cmd.selector ? [[normalizeGuideSelector(cmd.selector), cmd.value ?? ""]] : []);
-        let lastFilledEl = null;
-        let sawRerender = false;
-        const appliedScalarEntries = [];
-        for (const [sel, val] of entries) {
-          if (isCancelled()) return;
-          await prepareFillContext(sel, abort$);
-          if (isCancelled()) return;
-          const el = await waitForGuideTarget(sel, "", 5000, abort$);
-          if (isCancelled()) return;
-          if (!el) {
-            totalMissed++;
-            continue;
-          }
-          openAncestorDetails(el);
-          const chipContainer = isGuideChipContainer(el);
-          const res = chipContainer
-            ? await applyGuideChipContainer(sel, val, abort$)
-            : applyGuideFillValue(el, val, sel);
-          if (isCancelled()) return;
-          if (res.ok) {
-            totalFilled++;
-            dockFilledPath = appPath();
-            lastFilledEl = res.el || el;
-            if (/^#prov-/.test(sel) && window.__nervProvisionBridge && typeof window.__nervProvisionBridge.afterFill === "function") {
-              window.__nervProvisionBridge.afterFill();
-            }
-            if (!chipContainer && !el.hasAttribute("data-guide-json") && val != null && String(val) !== "") {
-              appliedScalarEntries.push([sel, val]);
-            }
-            if (res.mayRerender) {
-              sawRerender = true;
-              if (!(await guideAfterFrame(140, abort$))) return;
-            }
-          } else {
-            totalMissed++;
-          }
-        }
-        if (sawRerender && appliedScalarEntries.length > 0 && !isCancelled()) {
-          if (!(await guideAfterFrame(80, abort$))) return;
-          if (isCancelled()) return;
-          for (const [sel, val] of appliedScalarEntries) {
-            const curEl = resolveGuideTarget(sel, "");
-            if (!curEl) continue;
-            const curTag = String(curEl.tagName || "").toUpperCase();
-            if (curTag === "MD-OUTLINED-TEXT-FIELD" || curTag === "MD-FILLED-TEXT-FIELD" ||
-                curTag === "INPUT" || curTag === "TEXTAREA") {
-              const curVal = String(curEl.value ?? "");
-              if (curVal !== String(val)) {
-                applyGuideFillValue(curEl, val, sel);
-              }
-            }
-          }
-        }
-        if (lastFilledEl && lastFilledEl.isConnected) {
-          lastFilledEl.scrollIntoView({behavior: "auto", block: "center"});
-        }
-        if (cmd.message) {
-          showToast(cmd.message);
-          hasFollowupFeedback = true;
-        }
-      } else if (cmd.type === "scroll") {
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id, 5000, abort$);
-        if (isCancelled()) return;
-        if (el) el.scrollIntoView({behavior: "auto", block: "center"});
-        else showToast(t("guide.targetMissing", "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
-      } else if (cmd.type === "highlight") {
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id, 5000, abort$);
-        if (isCancelled()) return;
-        if (el) showGuideOverlay(el, {style: "pulse", abort$});
-        else showToast(t("guide.highlightMissing", "강조할 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
-      } else if (cmd.type === "attention") {
-        hasFollowupFeedback = true;
-        const style = cmd.style || "coachmark";
+        const style = cmd.type === "attention" ? cmd.style || "coachmark" : "pulse";
         if (style !== "pulse") attentionIdx++;
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id, 5000, abort$);
-        if (isCancelled()) return;
-        if (el) {
-          const outcome = await showGuideOverlay(el, {
-            style,
-            message: cmd.message || cmd.description,
-            position: cmd.position,
-            stepIndex: attentionIdx,
-            stepTotal: attentionTotal,
-            abort$
-          });
-          if (isCancelled() || (attentionTotal > 1 && outcome === "cancel")) {
-            break;
-          }
-        } else {
-          const fallbackMsg = cmd.message || cmd.description;
-          showToast(fallbackMsg ? t("guide.targetMissingWithMsg", "{msg} (현재 화면에서 대상 항목을 찾을 수 없습니다)", {msg: fallbackMsg}) : t("guide.targetMissing", "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
-        }
-      } else if (cmd.type === "notify" && cmd.message) {
-        hasFollowupFeedback = true;
-        showToast(cmd.message);
+        const overlay = cmd.type !== "scroll" && showGuideOverlay(el, {
+          style, message:cmd.message || cmd.description, position:cmd.position,
+          stepIndex:attentionIdx, stepTotal:attentionTotal, abort$
+        });
+        finishGuide(cmd,"success",null,el);
+        if (style !== "pulse" && await overlay === "cancel") break;
+      } else {
+        if (cmd.type === "notify" && cmd.message) showToast(cmd.message);
+        finishGuide(cmd,"success");
       }
     }
-    if (totalFilled > 0 && !hasFollowupFeedback) {
-      const suffix = totalMissed > 0 ? t("guide.fillMissedSuffix", " ({n}개 항목은 현재 화면에서 찾지 못함)", {n: totalMissed}) : "";
-      showToast(t("guide.fillSuccess", "입력 항목 {n}개를 채웠습니다. 내용을 확인한 뒤 직접 저장해 주세요.{suffix}", {n: totalFilled, suffix}));
-    } else if (totalFilled === 0 && totalMissed > 0 && !hasFollowupFeedback) {
-      showToast(t("guide.fillNoneFound", "입력할 항목을 현재 화면에서 찾지 못했습니다. 화면 상태를 확인해 주세요."));
-    }
     } finally {
+      for (const cmd of commands) finishGuide(cmd,"cancelled");
       if (mySeq === dockGuideSeq) {
         dockGuideExecuting = false;
         if (!(abort$ && abort$.closed)) {
@@ -19051,6 +19421,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const selectedSeat = dockSeats.find(s => s.seat_id === targetSeatId);
         const seatLabel = selectedSeat?.display_name || selectedSeat?.name || targetSeatId;
         const ctxPayload = {
+          locale: lang,
           page: currentPageLabel(),
           path: appPath(),
           zone: zone || "secure",
@@ -19290,6 +19661,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     });
     window.addEventListener("popstate",()=>{
+      if (typeof cancelActiveGuide === "function") cancelActiveGuide("history");
       // Browser history bypasses go(). Keep an unsaved companion editor mounted
       // when the operator declines to leave, before switching workspace or view.
       const editor = document.querySelector("#seat-hub-body .seat-switch-box[open]");
@@ -19376,7 +19748,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
     inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadOrgImpact, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat, restartSeat,
-    runSchedulerJob, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
+    runSchedulerJob, refreshAgentQuota, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
     ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream, patchStageStrip, setCaseTurnActive, requestStopRun, openStopTurnDialog

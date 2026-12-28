@@ -395,7 +395,7 @@ final class IssueTriagePanel {
                     for (int si = 0; si < matchingSeats.size(); si++) {
                         JSONObject st = matchingSeats.get(si);
                         String sid = str(st, "seat_id");
-                        host.appendSelectOption(seatSelect, sid, sid + " (" + str(st, "delegate") + ")", si == 0);
+                        host.appendSelectOption(seatSelect, sid, seatDisplayName(st) + " (" + str(st, "delegate") + ")", si == 0);
                     }
                     cGrid.appendChild(seatSelect);
 
@@ -657,7 +657,7 @@ final class IssueTriagePanel {
                 JSONObject st = sv.isObject();
                 if (st != null && curZone.equals(str(st, "zone"))) {
                     String sid = str(st, "seat_id");
-                    host.appendSelectOption(bSeat, sid, sid + " (" + str(st, "delegate") + ")", false);
+                    host.appendSelectOption(bSeat, sid, seatDisplayName(st) + " (" + str(st, "delegate") + ")", false);
                 }
             }
             bundleSessTouched[0] = false;

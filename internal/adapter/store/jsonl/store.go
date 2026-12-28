@@ -175,6 +175,31 @@ func (s *Store) AppendCase(_ context.Context, caseID string, evs ...ledger.Event
 	return s.appendFile(path, "case:"+caseID, "", nil, evs...)
 }
 
+// WithCaseSeq holds the same process and file locks as AppendCase while
+// committing a dependent operation (e.g. a release scope change). The callback
+// must not access a case stream. Lock order is case before global.
+func (s *Store) WithCaseSeq(ctx context.Context, caseID string, seq int64, commit func() error) error {
+	path, err := s.casePath(caseID)
+	if err != nil {
+		return err
+	}
+	sc := s.getStream(path)
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	return withExclusiveFileLock(path+".lock", func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := s.syncStreamLocked(sc, path); err != nil {
+			return err
+		}
+		if len(sc.events) == 0 || sc.events[len(sc.events)-1].Seq != seq {
+			return port.ErrLedgerSeqConflict
+		}
+		return commit()
+	})
+}
+
 // AppendCaseIfSeq atomically verifies under the exclusive per-case `.lock` flock that the latest committed
 // sequence in caseID equals expectedLastSeq before appending evs, returning port.ErrLedgerSeqConflict otherwise.
 func (s *Store) AppendCaseIfSeq(_ context.Context, caseID string, expectedLastSeq int64, evs ...ledger.Event) ([]int64, error) {

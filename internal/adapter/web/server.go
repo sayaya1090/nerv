@@ -103,6 +103,7 @@ type caseIdemEntry struct {
 }
 
 type Server struct {
+	quotas          providerQuotaCache
 	magiControls    delegate.MagiControlClient
 	sessionControls *delegate.SessionControlRegistry
 	authState
@@ -559,6 +560,7 @@ func (s *Server) buildInboxPayload(
 		"inquiries":                 inquiriesByDec,
 		"assignees":                 assigneesByDec,
 		"available_seats":           availableSeats,
+		"seat_names":                seatDisplayNames(seats, availableSeats),
 		"active_releases":           activeReleases,
 		"proposal_drafts":           proposalDraftsByDec,
 		"seat_runtime_states":       s.seatRuntimeStatesForRequest(r, z, seats, s.svc.ListActiveRuns(z)),

@@ -153,6 +153,7 @@ type PendingReleaseRemerge struct {
 type releaseState struct {
 	promotionLocks      sync.Map // release ID -> chan struct{}
 	backMergeActive     sync.Map
+	triageMu            sync.Mutex
 	verificationMu      sync.Mutex
 	releaseMu           sync.Mutex
 	hubPublishMu        sync.Mutex
@@ -169,5 +170,6 @@ type seatRuntimeState struct {
 	runtimeNotifyMu    sync.Mutex
 	runtimeNotifyHooks []func(zone.Zone)
 	uiGuideHooks       []func(UIGuideEvent)
+	guidePending       sync.Map // command ID -> chan GuideResult
 	specializedStats   port.SpecializedSessionStatsProvider
 }

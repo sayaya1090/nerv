@@ -35,6 +35,10 @@ public class Agents implements EntryPoint {
     private final AgentsSchedulerPanel schedulerPanel = new AgentsSchedulerPanel(this);
     private String lastSource = "";
     private String lastDetail = "";
+    private String lastScopeKey = "";
+    private final Map<String, JSONObject> quotaOverrides = new HashMap<>();
+    private final Set<String> refreshingRuntimeIds = new HashSet<>();
+    private final Map<String, AgentQuotaView.RefreshError> refreshErrors = new HashMap<>();
     boolean routineEditorOpen = false;
     boolean pendingRoutineScroll = false;
     String editingRoutineId = "";
@@ -91,10 +95,21 @@ public class Agents implements EntryPoint {
                 }
             }));
         }
+        boolean sourceChanged = !source.equals(lastSource);
         lastSource = source;
         lastDetail = detail;
         syncRoutineDeepLink();
         JSONObject payload = parse(source);
+        String scopeKey = str(payload, "zone") + "|" + str(payload, "workspace_id");
+        if (!scopeKey.equals(lastScopeKey)) {
+            lastScopeKey = scopeKey;
+            quotaOverrides.clear();
+            refreshingRuntimeIds.clear();
+            refreshErrors.clear();
+        } else if (sourceChanged) {
+            quotaOverrides.clear();
+            refreshErrors.clear();
+        }
         JSONObject topo = obj(payload, "cluster_topology");
         if (topo != null) {
             panel("clusterTopology", () -> dev.sayaya.nerv.components.ClusterTopologyBar.render(
@@ -138,7 +153,7 @@ public class Agents implements EntryPoint {
                     matchedRuns.add(ar);
                     String cid = str(ar, "case_id");
                     if (!cid.isEmpty()) liveCaseIds.add(cid);
-                    runSearchBuf.append(' ').append(str(ar, "seat_id")).append(' ').append(cid);
+                    runSearchBuf.append(' ').append(str(ar, "seat_id")).append(' ').append(seatDisplayName(payload, str(ar, "seat_id"))).append(' ').append(cid);
                 }
                 if (liveCaseIds.isEmpty() && !str(row, "active_case_id").isEmpty()) {
                     liveCaseIds.add(str(row, "active_case_id"));
@@ -194,8 +209,14 @@ public class Agents implements EntryPoint {
                 Set<String> liveCaseIds = filteredCases.get(idx);
                 String delegateName = str(row, "delegate");
                 String agentZone = str(row, "zone");
+                String runtimeId = str(row, "runtime_id").trim();
+                JSONObject effectiveProviderQuota = !runtimeId.isEmpty() && quotaOverrides.containsKey(runtimeId)
+                        ? quotaOverrides.get(runtimeId)
+                        : obj(row, "provider_quota");
+                boolean isRefreshing = !runtimeId.isEmpty() && refreshingRuntimeIds.contains(runtimeId);
+                AgentQuotaView.RefreshError refreshError = runtimeId.isEmpty() ? null : refreshErrors.get(runtimeId);
 
-                String key = "agent/" + agentZone + "/" + delegateName;
+                String key = "agent/" + agentZone + "/" + (!runtimeId.isEmpty() ? runtimeId : delegateName);
                 JSONObject budgets = obj(payload, "case_budgets");
                 JSONObject shownBudgets = new JSONObject();
                 for (String cid : liveCaseIds) {
@@ -203,7 +224,8 @@ public class Agents implements EntryPoint {
                     if (budget != null) shownBudgets.put(cid, budget);
                 }
                 HTMLElement card = panelAt(lanesByState[laneIndex(str(row, "state"))], key,
-                        () -> renderAgent(row, delegateName, liveCaseIds, shownBudgets), row, liveCaseIds, shownBudgets);
+                        () -> renderAgent(row, delegateName, runtimeId, effectiveProviderQuota, isRefreshing, refreshError, liveCaseIds, shownBudgets),
+                        row, effectiveProviderQuota, isRefreshing, refreshError, liveCaseIds, shownBudgets);
                 HTMLElement outputs = (HTMLElement) card.querySelector(".runtime-outputs");
                 renderRunPanels(outputs, key, payload, row, delegateName, agentZone, matchedRuns);
             }
@@ -324,7 +346,48 @@ public class Agents implements EntryPoint {
         }
     }
 
-    private void renderAgent(JSONObject row, String delegateName, Set<String> liveCaseIds, JSONObject budgets) {
+    private void requestQuotaRefresh(String runtimeId) {
+        if (runtimeId == null || runtimeId.isEmpty() || refreshingRuntimeIds.contains(runtimeId)) return;
+        final String reqScope = lastScopeKey;
+        refreshingRuntimeIds.add(runtimeId);
+        refreshErrors.remove(runtimeId);
+        rerender();
+        Host.refreshAgentQuota(runtimeId, json -> {
+            if (!reqScope.equals(lastScopeKey)) {
+                return;
+            }
+            refreshingRuntimeIds.remove(runtimeId);
+            JSONObject resp = null;
+            try {
+                resp = parse(json);
+            } catch (Exception ignored) { /* handled below */ }
+            if (resp != null && bool(resp, "ignored")) {
+                rerender();
+                return;
+            }
+            if (resp != null && bool(resp, "ok") && obj(resp, "provider_quota") != null) {
+                quotaOverrides.put(runtimeId, obj(resp, "provider_quota"));
+                refreshErrors.remove(runtimeId);
+            } else {
+                int code = resp != null ? (int) num(resp, "http_status") : 0;
+                double retrySec = resp != null ? num(resp, "retry_after_seconds") : 0;
+                double retryUntil = retrySec > 0 ? elemental2.core.JsDate.now() + (retrySec * 1000.0) : 0;
+                refreshErrors.put(runtimeId, new AgentQuotaView.RefreshError(code, retryUntil));
+            }
+            rerender();
+        });
+    }
+
+    private void renderAgent(
+            JSONObject row,
+            String delegateName,
+            String runtimeId,
+            JSONObject providerQuota,
+            boolean isRefreshing,
+            AgentQuotaView.RefreshError refreshError,
+            Set<String> liveCaseIds,
+            JSONObject budgets
+    ) {
         String st = str(row, "state");
         String tone = new String[]{"active", "neutral", "warn", "error"}[laneIndex(st)];
         String mf = str(row, "model_family");
@@ -333,11 +396,14 @@ public class Agents implements EntryPoint {
         HTMLElement c = cardIn(root(), isA2A ? "A2A · " + mf : mf, delegateName, st, tone);
         c.classList.add("kcard");
         c.setAttribute("data-agent-delegate", delegateName);
+        if (!runtimeId.isEmpty()) c.setAttribute("data-runtime-id", runtimeId);
         String activeCaseDisplay = liveCaseIds.isEmpty()
                 ? str(row, "active_case_id")
                 : String.join(", ", liveCaseIds);
         field(c, Labels.t("agents.s008", "모델"), str(row, "model"));
         field(c, Labels.t("agents.s010", "작업 중인 케이스"), activeCaseDisplay);
+        AgentQuotaView.renderSummary(c, delegateName, runtimeId, providerQuota, isRefreshing, refreshError,
+                () -> requestQuotaRefresh(runtimeId));
         field(c, Labels.t("agents.s011", "최근 오류"), str(row, "last_error"));
         field(c, Labels.t("agents.s012", "복구 안내"), str(row, "recovery_hint"));
 
@@ -346,23 +412,32 @@ public class Agents implements EntryPoint {
         add(metaDetails, "summary", Labels.t("agents.metaDetails", "상세 진단 · 쿼터 정보"));
         HTMLElement metaBody = add(metaDetails, "div", "");
         metaBody.className = "card-meta-details-body";
-        if (isA2A) {
-            field(metaBody, Labels.t("agents.protocol", "통신 프로토콜"), "A2A (JSON-RPC / SSE)");
+        if (providerQuota != null) {
+            AgentQuotaView.renderProviderDetails(metaBody, providerQuota);
         }
-        field(metaBody, Labels.t("agents.s009", "엔드포인트"), str(row, "endpoint"));
+        HTMLElement internalSection = add(metaBody, "div", "");
+        internalSection.className = "agent-quota-detail-section";
+        internalSection.setAttribute("data-quota-detail-kind", "internal");
+        if (providerQuota != null) {
+            add(internalSection, "h4", Labels.t("agents.internalBudgetHeading", "내부 비용 · 토큰 예산")).className = "agent-quota-detail-heading";
+        }
+        if (isA2A) {
+            field(internalSection, Labels.t("agents.protocol", "통신 프로토콜"), "A2A (JSON-RPC / SSE)");
+        }
+        field(internalSection, Labels.t("agents.s009", "엔드포인트"), str(row, "endpoint"));
         JSONObject quota = obj(row, "quota");
         String unknown = Labels.t("agents.quotaUnknown", "미보고");
         String remaining = str(quota, "remaining_pct");
-        field(metaBody, Labels.t("agents.quota", "보고된 잔여 쿼터"), remaining.isEmpty() || num(quota,"remaining_pct") < 0 ? unknown : remaining + "%");
-        field(metaBody, Labels.t("agents.costLimit","런타임 비용 한도"), num(quota,"limit_usd") > 0 ? "$" + str(quota,"limit_usd") : unknown);
-        if (num(quota,"used_usd") > 0) field(metaBody,Labels.t("agents.spent","보고된 사용 금액"), "$" + str(quota,"used_usd"));
-        if (num(quota,"limit_tokens") > 0) field(metaBody,Labels.t("agents.tokenLimit","토큰 한도"), str(quota,"limit_tokens"));
-        if (num(quota,"used_tokens") > 0) field(metaBody,Labels.t("agents.tokenUsage","사용 토큰"), str(quota,"used_tokens"));
-        if (!str(quota,"reset_at").isEmpty()) field(metaBody, Labels.t("agents.reset","쿼터 갱신 시각"),str(quota,"reset_at"));
-        if (!str(row,"updated_at").isEmpty()) field(metaBody,Labels.t("agents.asOf","최근 상태 보고"),str(row,"updated_at"));
+        field(internalSection, Labels.t("agents.quota", "보고된 잔여 쿼터"), remaining.isEmpty() || num(quota,"remaining_pct") < 0 ? unknown : remaining + "%");
+        field(internalSection, Labels.t("agents.costLimit","런타임 비용 한도"), num(quota,"limit_usd") > 0 ? "$" + str(quota,"limit_usd") : unknown);
+        if (num(quota,"used_usd") > 0) field(internalSection,Labels.t("agents.spent","보고된 사용 금액"), "$" + str(quota,"used_usd"));
+        if (num(quota,"limit_tokens") > 0) field(internalSection,Labels.t("agents.tokenLimit","토큰 한도"), str(quota,"limit_tokens"));
+        if (num(quota,"used_tokens") > 0) field(internalSection,Labels.t("agents.tokenUsage","사용 토큰"), str(quota,"used_tokens"));
+        if (!str(quota,"reset_at").isEmpty()) field(internalSection, Labels.t("agents.reset","쿼터 갱신 시각"),str(quota,"reset_at"));
+        if (!str(row,"updated_at").isEmpty()) field(internalSection,Labels.t("agents.asOf","최근 상태 보고"),str(row,"updated_at"));
         for (String cid : liveCaseIds) {
             JSONObject budget = obj(budgets, cid);
-            if (budget != null) field(metaBody,cid+" "+Labels.t("agents.caseBudget","케이스 지출 / 예산"),"$"+str(budget,"spent")+" / $"+str(budget,"limit"));
+            if (budget != null) field(internalSection,cid+" "+Labels.t("agents.caseBudget","케이스 지출 / 예산"),"$"+str(budget,"spent")+" / $"+str(budget,"limit"));
         }
         c.appendChild(metaDetails);
 
@@ -375,8 +450,8 @@ public class Agents implements EntryPoint {
         JSONObject recent = obj(payload, "recent_outputs");
         if (runs.size() <= 1) {
             JSONObject run = runs.isEmpty() ? null : runs.get(0);
-            panelAt(parent, key + "/output", () -> renderAgentRecentOutput(root(), delegate, zone, run, recent, false),
-                    run, obj(recent, zone + ":" + delegate), obj(recent, delegate));
+            panelAt(parent, key + "/output", () -> renderAgentRecentOutput(root(), payload, delegate, zone, run, recent, false),
+                    run, payload.get("seats"), obj(recent, zone + ":" + delegate), obj(recent, delegate));
             String runCase = str(run, "case_id");
             String caseId = runCase.isEmpty() ? str(row, "active_case_id") : runCase;
             if (canOperate && !caseId.isEmpty()) panelAt(parent, key + "/actions",
@@ -386,7 +461,7 @@ public class Agents implements EntryPoint {
                 JSONObject run = runs.get(i);
                 String runId = str(run, "run_id");
                 panelAt(parent, key + "/run/" + (runId.isEmpty() ? i : runId),
-                        () -> renderAgentRecentOutput(root(), delegate, zone, run, null, canOperate), run);
+                        () -> renderAgentRecentOutput(root(), payload, delegate, zone, run, null, canOperate), run, seatDisplayName(payload, str(run, "seat_id")));
             }
         }
     }
@@ -406,7 +481,7 @@ public class Agents implements EntryPoint {
         haltBtn.setAttribute("data-case-id", targetCaseId);
     }
 
-    private void renderAgentRecentOutput(HTMLElement cardEl, String delegateName, String zone, JSONObject liveRun, JSONObject recentMap, boolean inlineRunActions) {
+    private void renderAgentRecentOutput(HTMLElement cardEl, JSONObject payload, String delegateName, String zone, JSONObject liveRun, JSONObject recentMap, boolean inlineRunActions) {
         String text = "";
         String reqSum = "";
         String reqFull = "";
@@ -423,7 +498,7 @@ public class Agents implements EntryPoint {
             reqSum = str(liveRun, "request_summary");
             reqFull = str(liveRun, "request_prompt");
             String taskPart = str(liveRun, "task_id");
-            String seatPart = str(liveRun, "seat_id");
+            String seatPart = seatDisplayName(payload, str(liveRun, "seat_id"));
             if (!text.isEmpty() || !reqSum.isEmpty() || inlineRunActions) {
                 metaLabel = runCaseId + (taskPart.isEmpty() ? "" : " / " + taskPart) + " / " + seatPart;
                 taskInfo = (!taskPart.isEmpty() ? taskPart : runCaseId) + (seatPart.isEmpty() ? "" : " (" + seatPart + ")");
@@ -441,7 +516,7 @@ public class Agents implements EntryPoint {
                 reqSum = str(rec, "request_summary");
                 reqFull = str(rec, "request_prompt");
                 String taskPart = str(rec, "task_id");
-                String seatPart = str(rec, "seat_id");
+                String seatPart = seatDisplayName(payload, str(rec, "seat_id"));
                 metaLabel = runCaseId + " / " + seatPart;
                 taskInfo = (!taskPart.isEmpty() ? taskPart : runCaseId) + (seatPart.isEmpty() ? "" : " (" + seatPart + ")");
             }

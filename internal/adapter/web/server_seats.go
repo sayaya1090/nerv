@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -161,6 +162,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 		Question     string `json:"question"`
 		Context      *struct {
 			Page              string `json:"page,omitempty"`
+			Locale            string `json:"locale,omitempty"`
 			Path              string `json:"path,omitempty"`
 			Zone              string `json:"zone,omitempty"`
 			WorkspaceID       string `json:"workspace_id,omitempty"`
@@ -177,6 +179,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 	wsID := strings.TrimSpace(r.Header.Get("X-Nerv-Workspace"))
 	askCtx := r.Context() // serveWorkspace binds the authenticated workspace and role.
 	askZone := zone.Secure
+	previousSession := false
 	if wsID != "" {
 		z, authorized := s.authorizeZoneParam(w, r)
 		if !authorized {
@@ -194,6 +197,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		st, found := seats[seatID]
+		previousSession = previousWorkspaceSession(wsID, req.SessionID, st)
 		if !found || st.Zone != askZone {
 			writeJSONError(w, http.StatusForbidden, "companion unavailable in this zone")
 			return
@@ -234,7 +238,9 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 		case "", "private": // Older clients only offered private direct chat.
 			req.SessionID = userDockSessionID(r, wsID)
 		case "workspace":
-			req.SessionID = primary
+			if !previousSession {
+				req.SessionID = primary
+			}
 		case "case":
 			c, err := s.svc.LoadCase(askCtx, req.CaseID)
 			if err != nil || c == nil || c.WorkspaceID != wsID || c.Zone != zone.Secure || c.AssignedSeat != seatID {
@@ -262,6 +268,9 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 	question := strings.TrimSpace(req.Question)
 	if req.Context != nil {
 		var ctxLines []string
+		if l := req.Context.Locale; l == "ko" || l == "en" {
+			ctxLines = append(ctxLines, "화면 언어: "+l+" · 설명은 질문 언어로, 메뉴·버튼은 현재 표시명 그대로 인용. 동적 대상은 nerv_ui_guide 결과로 확인하고 미확인 시 클릭을 지시하지 마세요.")
+		}
 		if p := strings.TrimSpace(req.Context.Page); p != "" {
 			ctxLines = append(ctxLines, "현재 화면: "+p+" ("+strings.TrimSpace(req.Context.Path)+")")
 		}
@@ -427,6 +436,7 @@ func (s *Server) provisionSeat(w http.ResponseWriter, r *http.Request, wsScope *
 		Folder               *string                `json:"folder,omitempty"`
 		StartDir             string                 `json:"start_dir,omitempty"`
 		SeatID               string                 `json:"seat_id"`
+		DisplayName          string                 `json:"display_name"`
 		ArchetypeID          archetype.ID           `json:"archetype_id"`
 		Zone                 zone.Zone              `json:"zone,omitempty"`
 		EndpointProfile      string                 `json:"endpoint_profile,omitempty"`
@@ -487,9 +497,25 @@ func (s *Server) provisionSeat(w http.ResponseWriter, r *http.Request, wsScope *
 	if delName == "" {
 		delName = "codex"
 	}
+	name := strings.TrimSpace(req.DisplayName)
+	id := strings.TrimSpace(req.SeatID)
+	if name != "" {
+		id = "seat-" + strings.ToLower(rand.Text())
+	} else {
+		name = id
+	}
+	if id == "" {
+		writeJSONError(w, http.StatusBadRequest, "display_name is required")
+		return
+	}
+	if err := s.svc.CheckSeatCreation(r.Context(), id, name); err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
 	seat := archetype.Seat{
 		StartDir:             req.StartDir,
-		SeatID:               strings.TrimSpace(req.SeatID),
+		SeatID:               id,
+		DisplayName:          name,
 		ArchetypeID:          spec.ID,
 		Zone:                 seatZone,
 		EndpointProfile:      ep.Name,
@@ -548,6 +574,7 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Zone                    zone.Zone               `json:"zone,omitempty"`
+		DisplayName             *string                 `json:"display_name"`
 		NewSeatID               string                  `json:"new_seat_id,omitempty"`
 		NewArchetypeID          archetype.ID            `json:"new_archetype_id,omitempty"`
 		NewRequiredCapabilities *[]archetype.Capability `json:"new_required_capabilities,omitempty"`
@@ -597,9 +624,16 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 	if reason == "" {
 		reason = "operator switch via web console"
 	}
-	newSeatID := strings.TrimSpace(req.NewSeatID)
+	name := strings.TrimSpace(req.NewSeatID) // pre-display_name clients
+	if req.DisplayName != nil {
+		name = strings.TrimSpace(*req.DisplayName)
+		if name == "" {
+			writeJSONError(w, http.StatusBadRequest, "display_name is required")
+			return
+		}
+	}
 	if err := s.svc.SwitchSeatRouting(r.Context(), seatID, seatZone, app.SeatRoutingUpdate{
-		NewSeatID:               newSeatID,
+		NewDisplayName:          name,
 		NewArchetypeID:          req.NewArchetypeID,
 		NewRequiredCapabilities: req.NewRequiredCapabilities,
 		NewDelegate:             strings.TrimSpace(req.NewDelegate),
@@ -632,13 +666,9 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 	if seatZone == zone.Open {
 		s.broadcastSSE(zone.Open)
 	}
-	finalSeatID := seatID
-	resp := map[string]any{"switched": true, "seat_id": finalSeatID}
-	if newSeatID != "" && newSeatID != seatID {
-		finalSeatID = newSeatID
-		s.persistRenamedSeatInConfig(seatID, newSeatID)
-		resp["seat_id"] = finalSeatID
-		resp["renamed_from"] = seatID
+	resp := map[string]any{"switched": true, "seat_id": seatID}
+	if name != "" {
+		resp["display_name"] = name
 	}
 	writeNoStoreJSON(w, http.StatusOK, resp)
 }

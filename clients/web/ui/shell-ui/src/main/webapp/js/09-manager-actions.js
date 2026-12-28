@@ -368,7 +368,8 @@
       const res = await request(path, {
         method: opts.method || "POST",
         headers: {"Content-Type": "application/json"},
-        body: rawBody
+        body: rawBody,
+        ...(opts.timeoutMs ? {signal: AbortSignal.timeout(opts.timeoutMs)} : {})
       });
       if (current === epoch) {
         clearFormDirty();

@@ -49,7 +49,7 @@ final class SeatEditorForm {
         HTMLElement grid = add(panel, "div", "");
         grid.className = "form-grid";
 
-        HTMLElement idInput = seatTextField(grid, "new-seat-id", Labels.t("seats.s019", "컴패니언 ID (예: billing-api)"), "billing-api", Icons.SERVER);
+        HTMLElement idInput = seatTextField(grid, "new-seat-id", Labels.t("seats.s019", "컴패니언 표시 이름 (예: billing-api)"), "billing-api", Icons.SERVER);
 
         boolean isEn = Labels.locale().startsWith("en");
         String titleKey = isEn ? "title_en" : "title_ko";
@@ -364,16 +364,22 @@ final class SeatEditorForm {
     }
 
 
-    HTMLDetailsElement renderSeatSwitchBox(HTMLElement cardEl, JSONObject payload, String seatId, String archId, String seatZone, String curDel, String curEp, String curModel, String curRepoId, String curNamespacesCsv, String curConsultWritableCsv, String curFolder, String curStartDir, String curResponsibility, String curInstructions, List<String> curReqCaps, boolean inDetail, boolean autoOpen) {
+    HTMLDetailsElement renderSeatSwitchBox(HTMLElement cardEl, JSONObject payload, String seatId, String displayName, String archId, String seatZone, String curDel, String curEp, String curModel, String curRepoId, String curNamespacesCsv, String curConsultWritableCsv, String curFolder, String curStartDir, String curResponsibility, String curInstructions, List<String> curReqCaps, boolean inDetail, boolean autoOpen) {
         HTMLDetailsElement box = (HTMLDetailsElement) add(cardEl, "details", "");
         box.className = "inquiry-box seat-switch-box";
         box.setAttribute("data-seat-editor", seatId);
+        box.setAttribute("data-guide-companion", seatId);
         if (autoOpen) {
             box.open = true;
             cardEl.classList.add("is-editing");
         }
         final String seatBaseUrl = "/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId);
+        // Opening from /edit queues a toggle after the route may already
+        // have changed on save. Only user changes should write history.
+        boolean[] lastOpen = {box.open};
         box.addEventListener("toggle", evt -> {
+            if (lastOpen[0] == box.open) return;
+            lastOpen[0] = box.open;
             cardEl.classList.toggle("is-editing", box.open);
             if (inDetail && box.isConnected) {
                 Host.syncURL(box.open ? (seatBaseUrl + "/edit") : seatBaseUrl, false);
@@ -396,9 +402,9 @@ final class SeatEditorForm {
         HTMLElement profileGrid = add(profileSec, "div", "");
         profileGrid.className = "form-grid";
 
-        HTMLElement idInput = seatTextField(profileGrid, "", Labels.t("seats.seatId", "에이전트 이름 (ID)"), seatId, Icons.USERS);
+        HTMLElement idInput = seatTextField(profileGrid, "", Labels.t("seats.seatId", "표시 이름"), displayName, Icons.USERS);
         idInput.classList.add("seat-switch-id");
-        setFieldValue(idInput, seatId);
+        setFieldValue(idInput, displayName);
 
         HTMLElement archSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         archSelect.setAttribute("label", Labels.t("seats.archetype", "역할 템플릿"));
@@ -752,7 +758,7 @@ final class SeatEditorForm {
         HTMLElement swBtn = actionWithIcon(act, Labels.t("seats.s029", "편집 내용 저장"), () -> {
             String nextId = fieldValue(idInput).trim();
             if (nextId.isEmpty()) {
-                validationEl.textContent = Labels.t("seats.editIdRequired", "에이전트 이름(ID)을 입력해 주세요.");
+                validationEl.textContent = Labels.t("seats.editIdRequired", "표시 이름을 입력해 주세요.");
                 validationEl.removeAttribute("hidden");
                 idInput.focus();
                 return;

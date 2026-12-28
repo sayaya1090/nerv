@@ -1092,6 +1092,15 @@ var httpRouteDefs = []routeDef{
 	},
 	{
 		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/agents/quota/refresh",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceQuotaRefresh,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleQuotaRefresh },
+	},
+	{
+		spec: RouteSpec{
 			Method: http.MethodPost, Path: "/api/scheduler/run",
 			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
 			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,

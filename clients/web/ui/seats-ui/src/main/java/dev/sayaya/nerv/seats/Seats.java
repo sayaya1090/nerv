@@ -108,6 +108,7 @@ public class Seats implements EntryPoint {
             }
             final JSONObject seatRow = targetRow;
             final String seatId = str(seatRow, "seat_id");
+            final String displayName = seatName(seatRow);
             final String seatZone = str(seatRow, "zone");
             final boolean openEditorOnRoute = editRouteOpen;
             String currentHubTab = SeatHubTabs.normalizeTab(SeatHubTabs.readTabFromUrl(), openEditorOnRoute);
@@ -121,9 +122,9 @@ public class Seats implements EntryPoint {
                 Icons.slot(backBtn, "icon", Icons.ARROW_LEFT);
                 backBtn.addEventListener("click", evt -> Host.go("/companions"));
                 add(crumb, "span", "›").className = "crumb-sep";
-                add(crumb, "strong", seatId).className = "crumb-current";
+                add(crumb, "strong", displayName).className = "crumb-current";
                 appendAgentStatusBadge(crumb, payload, seatId, "");
-            }, seatId, seatRuntimeState);
+            }, seatId, displayName, seatRuntimeState);
             HTMLElement tabs = panel("seat-hub-tabs/" + seatId, panelRoot ->
                     SeatHubTabs.renderHubTabBar(panelRoot, seatId, currentHubTab), scopeKey, seatId);
             SeatHubTabs.selectTab(tabs, currentHubTab);
@@ -277,9 +278,14 @@ public class Seats implements EntryPoint {
         }
     }
 
+    static String seatName(JSONObject row) {
+        String name = str(row, "display_name").trim();
+        return name.isEmpty() ? str(row, "seat_id") : name;
+    }
+
     private void renderSeatCard(JSONObject payload, JSONObject row, JSONObject dossiers, String seatId, String seatZone, boolean canManage, boolean canOperate, boolean inDetail, boolean editRouteOpen) {
         String archId = str(row, "archetype_id");
-        HTMLElement c = card(archId, seatId, seatZone);
+        HTMLElement c = card(archId, seatName(row), seatZone);
         c.setAttribute("data-seat-card", seatId);
         if (inDetail) {
             c.classList.add("seat-detail-aside");
@@ -435,7 +441,7 @@ public class Seats implements EntryPoint {
             if (inDetail) {
                 boolean autoOpenEdit = editRouteOpen || seatId.equals(pendingEditSeatId);
                 if (seatId.equals(pendingEditSeatId)) pendingEditSeatId = "";
-                editBoxRef[0] = seatEditorForm.renderSeatSwitchBox(c, payload, seatId, archId, seatZone, str(row, "delegate"), str(row, "endpoint_profile"), str(row, "model"), str(row, "repo_id"), String.join(", ", curNamespaces), String.join(", ", curConsultWritable), str(row, "folder"), str(row, "start_dir"), curResp, curInst, seatReqCaps, inDetail, autoOpenEdit);
+                editBoxRef[0] = seatEditorForm.renderSeatSwitchBox(c, payload, seatId, seatName(row), archId, seatZone, str(row, "delegate"), str(row, "endpoint_profile"), str(row, "model"), str(row, "repo_id"), String.join(", ", curNamespaces), String.join(", ", curConsultWritable), str(row, "folder"), str(row, "start_dir"), curResp, curInst, seatReqCaps, inDetail, autoOpenEdit);
             }
         }
 

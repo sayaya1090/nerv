@@ -62,7 +62,7 @@
     const titleEl = $("dock-drawer-seat");
     if (!titleEl) return;
     const selected = dockSeats.find(s => s.seat_id === dockSeatId);
-    titleEl.textContent = selected ? formatNamedId(selected.name, selected.seat_id) : t("shell.dock.title", "에이전트 대화");
+    titleEl.textContent = selected ? selected.display_name || formatNamedId(selected.name, selected.seat_id) : t("shell.dock.title", "에이전트 대화");
   }
 
   const dockRecoveryReq$ = rx ? new rx.Subject() : null;
@@ -214,8 +214,7 @@
     if (seatSel && dockSeatId) {
       if (!hasSeatOptions && typeof seatSel.append === "function") {
         for (const s of dockSeats) {
-          const displayName = s.display_name || s.name || "";
-          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          const label = s.display_name || formatNamedId(s.name, s.seat_id);
           seatSel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
         }
       }
@@ -254,7 +253,7 @@
         .filter(s => s && s.seat_id)
         .sort((a, b) => String(a.seat_id).localeCompare(String(b.seat_id)));
       let seatsChanged = nextSeats.length !== dockSeats.length ||
-        nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id);
+        nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id || s.display_name !== dockSeats[i]?.display_name);
       dockSeats = nextSeats;
       let autoOpenDock = false;
       if (pendingDockSeatTarget && dockSeats.some(s => s.seat_id === pendingDockSeatTarget)) {
@@ -276,8 +275,7 @@
       if (sel && (!incremental || seatsChanged || !hasRenderedOptions)) {
         sel.replaceChildren();
         for (const s of dockSeats) {
-          const displayName = s.display_name || s.name || "";
-          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          const label = s.display_name || formatNamedId(s.name, s.seat_id);
           sel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
         }
       }
@@ -452,16 +450,14 @@
         }
       }
       if (cur.getAttribute?.("role") === "tabpanel") {
-        let tabBtn = null;
-        if (cur.id) {
+        // Companion tabs share a single panel. Its labelledby is authoritative.
+        const labelledBy = cur.getAttribute("aria-labelledby");
+        let tabBtn = labelledBy ? document.getElementById(labelledBy) : null;
+        if (!tabBtn && cur.id) {
           const esc = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(cur.id) : cur.id.replace(/["\\]/g, "\\$&");
           tabBtn = document.querySelector(`[role="tab"][aria-controls="${esc}"], md-primary-tab[aria-controls="${esc}"], md-secondary-tab[aria-controls="${esc}"]`);
         }
-        if (!tabBtn) {
-          const labelledBy = cur.getAttribute("aria-labelledby");
-          if (labelledBy) tabBtn = document.getElementById(labelledBy);
-        }
-        if (tabBtn && tabBtn.getAttribute("aria-selected") !== "true" && tabBtn.getAttribute("data-active") !== "true") {
+        if (tabBtn && (tabBtn.getAttribute("role") === "tab" || ["MD-PRIMARY-TAB","MD-SECONDARY-TAB"].includes(tabBtn.tagName)) && !tabBtn.active && !tabBtn.hasAttribute("active") && tabBtn.getAttribute("aria-selected") !== "true" && tabBtn.getAttribute("data-active") !== "true") {
           const tabBar = tabBtn.closest?.("md-tabs");
           if (tabBar) {
             const allTabs = Array.from(tabBar.querySelectorAll("md-primary-tab, md-secondary-tab, [role='tab']"));
@@ -496,41 +492,26 @@
   }
 
   function resolveGuideTarget(selector, targetId) {
-    if (selector) {
-      try {
-        const all = document.querySelectorAll(selector);
-        for (const el of all) {
-          const vis = revealAndCheckVisible(el);
-          if (vis) return vis;
-        }
-      } catch { /* ignore invalid selector */ }
-    }
-    if (!targetId) return null;
+    return inspectGuideTarget(selector, targetId).el || null;
+  }
+
+  function inspectGuideTarget(selector, targetId) {
     const view = $("nerv-view") || document.body;
-    const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(targetId) : targetId.replace(/["\\]/g, "\\$&");
-    const direct = view.querySelector(
-      `[data-release-id="${escaped}"], [data-case-id="${escaped}"], [data-issue-id="${escaped}"], [data-handoff="${escaped}"], [data-artifact-ref="${escaped}"], [data-node-id="${escaped}"]`
-    );
-    if (direct) {
-      if (direct.classList?.contains("hub-wiki-tree-item") && !direct.classList.contains("is-selected")) {
-        direct.click();
-      }
-      const vis = revealAndCheckVisible(direct);
-      if (vis) return vis;
-    }
-    const candidates = view.querySelectorAll("md-outlined-card, .kanban-card, tr, .fg-node, article, li");
-    for (const c of candidates) {
-      if ((c.textContent || "").includes(targetId)) {
-        const vis = revealAndCheckVisible(c);
-        if (vis) return vis;
-      }
-    }
-    const projEl = view.querySelector(`[data-project-id="${escaped}"]`);
-    if (projEl) {
-      const vis = revealAndCheckVisible(projEl);
-      if (vis) return vis;
-    }
-    return null;
+    const id = CSS.escape(String(targetId || ""));
+    const scope = ["release-id","guide-release","case-id","issue-id","handoff","artifact-ref","node-id","project-id","seat-card","seat-editor"]
+      .map(key => '[data-' + key + '="' + id + '"]').join(",");
+    let matches;
+    try {
+      matches = Array.from((targetId ? view : document).querySelectorAll(selector || scope))
+        .filter(el => !targetId || el.closest(scope));
+    } catch { return {status:"missing"}; }
+    const visible = matches.filter(el => el.checkVisibility?.({visibilityProperty:true,opacityProperty:true}) ?? el.getClientRects().length);
+    if (visible.length) matches = visible;
+    if (matches.length !== 1) return {status:matches.length ? "duplicate" : "missing"};
+    const el = revealAndCheckVisible(matches[0]);
+    if (!el || (!el.hasAttribute("data-guide-json") && el.checkVisibility?.({visibilityProperty:true}) === false)) return {status:"hidden"};
+    if (el.disabled || el.closest("[disabled],[aria-disabled=true],[inert]")) return {status:"disabled"};
+    return {el, status:"success"};
   }
 
   let activeGuideCleanup = null;

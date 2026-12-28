@@ -90,6 +90,9 @@ func (s *Service) solveCaseBySteps(
 		if workingSteps[i].AssignedSession != "" {
 			stepSessID = workingSteps[i].AssignedSession
 		}
+		if err := s.adoptLegacySessionHome(stepSeat, stepSessID); err != nil {
+			return AutonomousSolveResult{}, err
+		}
 		workingSteps[i].AssignedSession = stepSessID
 		lastSeatID = stepSeat.SeatID
 		lastSessID = stepSessID

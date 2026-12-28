@@ -82,6 +82,7 @@ func (r WorkRun) Timestamp() string {
 }
 
 type Query struct {
+	SeatNames                                                map[string]string
 	Kind                                                     Kind
 	CaseID, RoutineID, RunID, SeatID, Status, Search, Cursor string
 	Since                                                    time.Time
@@ -118,6 +119,9 @@ func (q Query) Matches(r WorkRun, extraSearchFields ...string) bool {
 	}
 	fields := append([]string{r.RunID}, extraSearchFields...)
 	fields = append(fields, r.RoutineID, r.Title, r.SeatID, r.Summary, r.Error)
+	if name := q.SeatNames[r.SeatID]; name != "" {
+		fields = append(fields, name)
+	}
 	for _, a := range r.Artifacts {
 		fields = append(fields, a.URI, a.Title)
 	}

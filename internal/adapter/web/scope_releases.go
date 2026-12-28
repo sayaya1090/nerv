@@ -545,6 +545,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		resp["verification_workspace_id"] = ws.ID
 		resp["verification_seats"] = verificationSeats(ws.ID, wsList)
 		resp["seat_ids"] = wsSeatIDs
+		resp["seat_names"] = seatDisplayNames(wsSeats, wsSeatIDs)
 		resp["release_planners"] = planners
 		resp["repo_heads"] = repoHeads
 		resp["can_rollback_workspace_release"] = wc.isAdmin() && wc.isSecure()
@@ -573,6 +574,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 	resp["target_projects"] = targetProjectMap(allWS, z)
 	resp["verification_seats"] = verificationSeats("", allWS)
 	resp["seat_ids"] = seatIDs
+	resp["seat_names"] = seatDisplayNames(allSeats, seatIDs)
 	resp["release_planners"] = planners
 	resp["repo_heads"] = repoHeads
 	writeReleaseJSON(w, r, resp)

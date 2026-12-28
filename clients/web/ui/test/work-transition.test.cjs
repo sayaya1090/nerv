@@ -402,7 +402,15 @@ test("CASE-NERV-978: all-work status tones, conditional date sorting, filter res
     {type: "case", id: "CASE-1", title: "Very long case title for layout check", seat: "orders-api", status: "cell_running", data: {created_at: "2026-11-28T09:12:00Z"}},
     {type: "routine", id: "rt_daily", title: "Daily regression", seat: "", status: "paused", data: {}},
   ];
-  renderSandbox.renderWork(root, {owner: "", tab: "", id: ""}, new URLSearchParams(""), items, items, {}, false, false, []);
+  const seatName = id => id === "orders-api" ? "주문 / API" : id;
+  renderSandbox.renderWork(root, {owner: "", tab: "", id: "", seatName}, new URLSearchParams(""), items, items, {}, false, false, []);
+  const ownerLink = findAll(root, n => n.className === "work-owner-link")[0];
+  assert.equal(ownerLink.textContent, "주문 / API");
+  assert.equal(ownerLink.href, "/companions/orders-api?tab=work");
+  assert.equal(findAll(root, n => n.tagName === "OPTION" && n.value === "orders-api")[0].text, "주문 / API");
+  const chip = renderSandbox.workActiveFilters(new URLSearchParams("seat_id=orders-api"), {seatName})[0];
+  assert.equal(chip.display, "주문 / API");
+  assert.equal(chip.value, "orders-api");
 
   // Table header & rows exist
   assert.equal(findAll(root, n => n.className === "work-table-head").length, 1);
@@ -697,4 +705,52 @@ test("CASE-NERV-1010: MD3 work tabs (icons, count/alert badges, arrow-key nav), 
     assert.equal(findAll(dRoot, n => (n.className || "").includes("work-detail-bar")).length, 1, `missing detail bar on ${tab}`);
     assert.equal(findAll(dRoot, n => n.className === "work-back-link").length, 1, `missing back link on ${tab}`);
   }
+});
+
+test("CASE-NERV-1038: /work visual signature ignores volatile stream output and reconciles DOM granularly without flicker", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/webapp/js/16-work.js"), "utf8");
+  const consoleJs = fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/webapp/console.js"), "utf8");
+
+  assert.match(src, /function workVisualSignature\(/, "16-work.js must define workVisualSignature");
+  assert.match(src, /function reconcileWorkDom\(/, "16-work.js must define reconcileWorkDom");
+  assert.match(src, /function reconcileWorkChildList\(/, "16-work.js must define reconcileWorkChildList");
+  assert.match(src, /shellKey = JSON\.stringify\(\["work-shell",/, "workRenderer must use a stable shellKey for renderPanel");
+  assert.match(src, /host\.__workVisualSig !== visualSig/, "workRenderer must skip DOM work when visual signature is unchanged");
+  assert.match(src, /card\.dataset\.workCardKey = type \+ ":" \+ key;/, "work cards and rows must carry stable data-work-card-key");
+  assert.match(src, /sameTabs \|\| activeTools/, "reconcileWorkDom must preserve tabs despite scroll-hint attrs and preserve focused tools");
+  assert.ok(consoleJs.includes("function reconcileWorkDom("), "assembled console.js must include reconcileWorkDom");
+
+  const sandbox = {
+    lang: "ko",
+    formatRoutineDuration: ms => ms + "ms",
+    workRoutineSparkline: () => ({ok: 0, fail: 0, total: 0, dots: []}),
+    workRowCreatedAt: r => r?.data?.created_at || "",
+  };
+  vm.runInNewContext(
+    src.match(/function workVisualSignature[\s\S]*?\n  \}/)[0],
+    sandbox
+  );
+
+  const route = {owner: "", tab: "", id: ""};
+  const params = new URLSearchParams("");
+  const tabCounts = {all: 2, cases: 2, routines: 0, runs: 1, alerts: {all: 0, cases: 0, routines: 0, runs: 0}};
+  const rowA1 = {
+    type: "case", id: "CASE-1", title: "Work A", seat: "UI/UX", status: "cell_running", archived: false,
+    data: {case_id: "CASE-1", created_at: "2026-12-28T00:00:00Z", active_runs: [{run_id: "R1", latest_output: "chunk 1"}]}
+  };
+  const rowA2 = {
+    type: "case", id: "CASE-1", title: "Work A", seat: "UI/UX", status: "cell_running", archived: false,
+    data: {case_id: "CASE-1", created_at: "2026-12-28T00:00:00Z", active_runs: [{run_id: "R1", latest_output: "chunk 2 (stream update)"}]}
+  };
+  const rowA3 = {
+    type: "case", id: "CASE-1", title: "Work A", seat: "UI/UX", status: "verified", archived: false,
+    data: {case_id: "CASE-1", created_at: "2026-12-28T00:00:00Z", active_runs: []}
+  };
+
+  const sig1 = sandbox.workVisualSignature(route, params, [rowA1], [rowA1], {}, true, true, [], new Map(), tabCounts);
+  const sig2 = sandbox.workVisualSignature(route, params, [rowA2], [rowA2], {}, true, true, [], new Map(), tabCounts);
+  const sig3 = sandbox.workVisualSignature(route, params, [rowA3], [rowA3], {}, true, true, [], new Map(), tabCounts);
+
+  assert.equal(sig1, sig2, "stream.output-only payload changes must not invalidate /work visual signature");
+  assert.notEqual(sig2, sig3, "visible status change must invalidate /work visual signature");
 });

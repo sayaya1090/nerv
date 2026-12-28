@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -397,17 +396,7 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 		if rels, err := s.ListReleases(ctx, zone.Secure); err == nil {
 			// A plan under revision must never become its own rollback target.
 			delete(rels, rel.ReleaseID)
-			ref := p.LastDeployedTag(rels)
-			if ref != "" && !delivery.ValidCommitRevision(ref) {
-				if repoPath := strings.TrimSpace(s.repos[p.RepoID]); repoPath != "" {
-					if err := exec.CommandContext(ctx, "git", "-C", repoPath, "rev-parse", "--verify", "--quiet", "refs/tags/"+ref).Run(); err != nil {
-						if sha := p.LastDeployedCommit(rels); sha != "" {
-							ref = sha
-						}
-					}
-				}
-			}
-			rel.Deployment.RollbackRef = ref
+			rel.Deployment.RollbackRef, _ = s.ResolveRollbackDefault(ctx, p, rels)
 		}
 	}
 	if strings.TrimSpace(p.RepoID) != "" && strings.TrimSpace(rel.TargetRepoID) != "" && rel.TargetRepoID != p.RepoID {

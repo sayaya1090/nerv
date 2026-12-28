@@ -336,7 +336,14 @@ func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Wr
 	if err != nil {
 		msg := err.Error()
 		if stderr != nil {
-			if se := strings.TrimSpace(stderr.String()); se != "" {
+			// stdout can close before os/exec finishes copying the Seatbelt diagnostic.
+			if caps.protocol == codexAppServer && errors.Is(err, io.ErrUnexpectedEOF) {
+				select {
+				case <-exited:
+				case <-time.After(250 * time.Millisecond):
+				}
+			}
+			if se := d.launchStderr(stderr.String()); se != "" {
 				msg += " (" + se + ")"
 			}
 		}
@@ -499,8 +506,8 @@ type nativeUpdate struct {
 	Questions []struct{ ID, Question string }
 	Update    struct {
 		SessionUpdate, Title string
-		ToolCallID           string          `json:"toolCallId"`
-		Status               string          `json:"status"`
+		ToolCallID           string `json:"toolCallId"`
+		Status               string `json:"status"`
 		Content              json.RawMessage
 		RawInput             json.RawMessage `json:"rawInput"`
 		RawOutput            json.RawMessage `json:"rawOutput"`

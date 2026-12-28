@@ -164,6 +164,9 @@
         const base = d.id ? `id:${d.id}` : `cls:${d.className || ""}`;
         const nth = detailCounts.get(base) || 0;
         detailCounts.set(base, nth + 1);
+        // The companion editor is controlled by /edit. Restoring its
+        // previous open state after a save would push /edit back into history.
+        if (d.hasAttribute?.("data-seat-editor")) continue;
         if (snap.details.get(`${base}#${nth}`)) d.open = true;
       }
     }

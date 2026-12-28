@@ -92,7 +92,7 @@ public class Cost implements EntryPoint {
         List<JSONObject> bySeat = new java.util.ArrayList<>();
         for (JSONValue sv : bySeatRaw) {
             JSONObject s = sv == null ? null : sv.isObject();
-            if (s != null && matchesQuery(q, str(s, "seat_id"), str(s, "zone"))) {
+            if (s != null && matchesQuery(q, str(s, "seat_id"), seatDisplayName(s), str(s, "zone"))) {
                 bySeat.add(s);
             }
         }
@@ -142,11 +142,11 @@ public class Cost implements EntryPoint {
             HTMLElement grid = add(panel, "div", "");
             grid.className = "scheduler-grid";
             for (JSONObject s : bySeat) {
-                String seatId = str(s, "seat_id");
+                String seatName = seatDisplayName(s);
                 double rate = num(s, "first_pass_gate_rate");
                 double waste = num(s, "retry_waste_tokens");
                 String tone = waste > 0 && rate < 0.5 ? "warn" : "done";
-                HTMLElement c = subCardIn(grid, str(s, "zone"), seatId, pct(rate), tone);
+                HTMLElement c = subCardIn(grid, str(s, "zone"), seatName, pct(rate), tone);
                 field(c, Labels.t("cost.s016", "총 실행 횟수"), Math.round(num(s, "runs_total")) + Labels.t("cost.s017", "회"));
                 field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(s, "tokens_used")));
                 field(c, Labels.t("cost.s019", "재시도 낭비 토큰"), fmtInt(waste));

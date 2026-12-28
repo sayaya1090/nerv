@@ -27,11 +27,23 @@
 | `/companions` | 컴패니언 | 상세의 업무 탭에서 담당 업무와 실행 이력 조회 |
 | `/releases` | 릴리즈 및 배포 | 릴리즈 파이프라인 보드(`/releases`, 상세 상단 `#release-primary-cta-bar` · 후보 SHA/브랜치 원클릭 복사 · `.card-meta-details`), 새 릴리즈 작성(`/releases/new`, 포함 케이스 PR 자동 Merge `#new-rel-auto-merge` · 실시간 진행 다이얼로그 및 충돌 자동 해소·재머지), 릴리즈 편집(`/releases/<REL-ID>/edit`), 배포 스테이지 관리(`/releases/stages`) |
 | `/agents` | 컴패니언 › 런타임 · 스케줄러 (`RUNTIMES`) | `#companion-subtabs` 하위 탭: 실행 중인 컴패니언 프로세스 모니터링(상태별 필터 칩 + 검색) 및 **통합 스케줄러 정본 화면**(`#scheduler-panel`, 시스템 잡 + 컴패니언 자율 루틴 CRUD `#scheduler-routines-section` · `#routine-editor-form`, `/agents?seat=<id>&new_routine=1` 딥링크 및 자동 스크롤 지원) |
-| `/hub` | 산출물 위키 (`ARTIFACTS`) | 좌측 경로 트리(검색/상태 필터/버전 전환)와 우측 컨플루언스형 마크다운 문서 본문 열람, 비식별 반출 요청, 하단 파생 계보 그래프 |
+| `/hub` | 산출물 허브 (`ARTIFACTS`) | 좌측 경로 트리(검색/상태 필터/버전 전환)와 우측 컨플루언스형 마크다운 문서 본문 열람, 비식별 반출 요청, 하단 파생 계보 그래프 |
 | `/cost` | 컴패니언 › 비용 · 품질 (`TELEMETRY`) | `#companion-subtabs` 하위 탭: 컴패니언(`COMPANION EFFICIENCY`)/하네스/케이스/릴리즈별 토큰 사용량 및 비용 통계 (기간 필터 칩: 전체/최근 7일/최근 30일 + 대상 검색) |
 | `/settings` | 설정 및 진단 (`SETTINGS`) | 노드 관리 4개 위계 카테고리 탭(`노드 상태·핵심 정책` / `워크스페이스·운영 자원` / `클러스터·원격 협업` / `접근 제어·개인 환경`), 피어 실시간 상태·버전·클러스터 업데이트, 워크스페이스 스코프 설정(서버/워크스페이스 설정과 개인 브라우저 표시 설정 구분) |
 | `/workspaces/new` | 새 워크스페이스 통합 프로비저닝 (`PROVISION`) | 첫 단계 프로비저닝 방식 선택(새 로컬 워크스페이스 4개 모듈: 저장소·컴패니언·외부 커넥터·릴리즈 스테이지 / 기존 원격 클러스터 합류 `?mode=join` 2개 모듈: 저장소·컴패니언), 복수 저장소/컴패니언, 사전 검증(`다시 검증` 하단 푸터 통합) 및 대화형 가이드 |
 | `/setup` | 무설정 최초 실행 부트스트랩 (`SETUP`) | `nerv.toml` 미존재 시 1회성 토큰 잠금 해제 후 독립 노드(6개 모듈) 또는 기존 클러스터 합류(`join_cluster`, 2개 모듈) 온보딩 프로비저닝 (완료 즉시 비활성화) |
+
+### 화면과 답변 대조
+
+[동작 대조표](guide-actions.json)는 셸의 `guide-actions.mjs`와 화면별 번역 팩에서 생성한다. `nerv_system_guide` 기본 응답의 `actions`도 같은 표를 사용한다. 각 행은 동작 ID, 경로, 탭 또는 버튼 선택자, 번역 키와 두 언어의 대조용 문구를 제공한다. 빈 경로는 현재 화면을 유지한다. `{id}`에는 `target_id` 원본을 전달하면 서버가 경로 조각으로 인코딩한다. 로그인 계정·구역·워크스페이스를 바꾸지 않는다.
+
+- 대화 언어로 설명하고 현재 콘솔 언어로 메뉴와 버튼을 인용한다. 동적 동작은 `highlight` 또는 `attention`으로 확인한 뒤 같은 명령의 `results[].label`을 쓴다. 언어 전환 뒤에는 다시 확인한다. 표시명이 없거나 숨김·중복·비활성·권한 부족이면 클릭을 지시하지 않는다. 아이콘은 현재 접근성 이름과 위치를 함께 설명한다.
+- `/agents`는 조직 · 활동 그룹의 컴패니언 → `companions.agents` 탭이다. `menu.agents`와 서버의 “런타임 및 활동”은 탭 이름이 아니다. 상세의 `?tab=activity|memory|work|config|cost`는 노출된 탭만 사용한다. 설정은 `settings.core|resources|cluster|access`에서 권한에 따라 보이는 탭만 연다.
+- 상단 결재 아이콘은 `inbox.drawer`, 펼친 드로어의 전체 화면 링크는 `inbox.full`이다. `/inbox`로 직접 이동하면 전체 페이지다. `/onboarding`은 초기 안내, `/setup`은 최초 설정, `/workspaces/new`는 관리자용 워크스페이스 생성이다.
+- 이전 안내 “스테이징에서 Deploy stage를 누르세요”는 번역에만 있는 `releases.gate.deployStageShort`를 잘못 인용한다. 예를 들어 `{"type":"highlight","action_id":"release.deploy","target_id":"REL-42","stage_id":"staging"}`가 영문 UI에서 성공하고 표시명이 확인되면 “REL-42의 staging 상세 상단에서 ‘Deploy this stage’를 확인하세요”라고 안내한다. 한국어 표시는 ‘이 스테이지 배포 실행’이다. 준비 완료·선행 충족·운영 권한이 필요하다. 운영도 해당 운영 스테이지 ID로 다시 확인한다. 승인 요청은 `release.request`, 승인 결정은 수신함, CI 재실행은 `release.rerun`이다. 워크플로가 여러 개면 `release.rerun`에 동일 릴리즈의 `target_id`, `stage_id`와 정확한 `milestone_id`를 함께 전달한다. 어떤 버튼도 대신 실행하지 않는다.
+- 이전 `/projects`는 `/releases/stages`, `/projects/<ID>/edit`는 `/releases/stages/<ID>`에 대응한다. 같은 경로의 쿼리·해시 변경도 별도 이동이다.
+- 예시 `{"type":"fill","target_id":"UI/UX","fields":{".seat-switch-responsibility":"업무 예시",".seat-switch-instructions":"지침 예시"}}`는 관리 권한이 있을 때 `/companions/UI%2FUX/edit` 설정 탭을 열고 Material 호스트에 입력한다. 하위 textarea를 찾거나 저장을 누르지 않는다.
+- `queued`는 접수 수다. `command_id`별 `results`를 확인한다. 복수 입력의 `fields`는 `commands[].field_order` 순서다. `success`만 확인된 성공이며 `partial`은 항목별 상태를 설명한다. `dirty`는 기존 초안 보호, `mismatch`는 값 또는 화면 불일치, `timeout`은 화면 대기 만료다. 취소·응답 미수신(`unconfirmed`)·미접수(`not_queued`)는 완료로 보고하지 않는다. 입력 원문은 회신하지 않는다.
 
 ### 2.1 업무 목록과 상세 이동
 
@@ -44,9 +56,13 @@
 | 루틴 | `/work/routines` | `/work/routines/<ROUTINE-ID>`는 반복 업무의 설정 상세다. **편집**은 `/agents?seat=<SEAT-ID>&edit_routine=<ROUTINE-ID>`의 `#routine-editor-form`으로 연결된다. |
 | 실행 이력 | `/work/runs` | `/work/runs/<RUN-ID>`에서 한 번의 실행 결과·오류와 제공된 산출물을 확인한다. 루틴 상세의 **실행 이력**은 `/work/runs?routine_id=<ROUTINE-ID>`이며 개별 실행에는 목록의 실행 ID를 쓴다. |
 
+**컴패니언 표시 이름과 ID** — `/companions`에서 컴패니언을 등록하면 서버가 `seat_id`를 발급한다. 편집 폼의 **표시 이름**(`.seat-switch-id`)은 `display_name`이다. 대화, 담당자 지정, URL, 가이드의 `target_id`에는 조회한 `seat_id`를 그대로 쓴다. 기존 컴패니언의 ID가 예전 이름과 같아도 이름을 바꾼 뒤에는 그 ID를 유지한다. 이름을 다른 컴패니언이 다시 쓰더라도 대화는 원래 ID에 남는다.
+
+이전 버전에서 이미 ID가 바뀐 경우 같은 구역의 원장에 이름 변경·신규 등록·기존 ID 폐기가 함께 기록된 이력만 연결한다. 이전 ID가 재사용되거나 세션 경로가 충돌하면 자동 연결을 보류한다. 이때 표시 이름만으로 소유자를 추정하거나 세션 폴더를 덮어쓰지 않는다. 소유자를 확인할 수 없어 재개가 거부되면 새 세션으로 시작한다. 새 세션의 소유 기록은 세션 홈과 별도로 보관하므로 기존 폴더의 수정 시각을 바꿔도 이전 대화에 접근할 수 없다.
+
 **컴패니언별 업무** — 컴패니언 상세에서 **업무** 탭(`[data-seat-hub-tab="work"]`)을 선택한다. `/companions/<SEAT-ID>?tab=work` 아래의 케이스·루틴·실행 이력은 각각 `&view=cases`, `&view=routines`, `&view=runs`로 연다. 담당자는 해당 컴패니언으로 고정된다. 루틴 등록은 `/agents?seat=<SEAT-ID>&new_routine=1`이다.
 
-**기존 북마크 호환** — `/cases`와 `/cases/<CASE-ID>`는 각각 업무의 케이스 목록과 상세로, `/cases/new`는 등록 폼으로 이동한다. `/routines`는 `/work/runs?type=routine`, `/routines/<ROUTINE-ID>`는 루틴 설정 상세, `/routines?run=RRUN-123`은 `/work/runs/RRUN-123`으로 이동한다. 나머지 쿼리와 해시는 유지한다. 컴패니언의 `?tab=routines`는 `?tab=work&view=routines`로 바뀐다. 브라우저 경로 변경은 `/api/cases` 등 서버 API에 적용하지 않는다.
+**기존 북마크 호환** — `/seats`는 컴패니언 목록의 이전 경로다. `/cases`와 `/cases/<CASE-ID>`는 각각 업무의 케이스 목록과 상세로, `/cases/new`는 등록 폼으로 이동한다. `/routines`는 `/work/runs?type=routine`, `/routines/<ROUTINE-ID>`는 루틴 설정 상세, `/routines?run=RRUN-123`은 `/work/runs/RRUN-123`으로 이동한다. 나머지 쿼리와 해시는 유지한다. 컴패니언의 `?tab=routines`는 `?tab=work&view=routines`로 바뀐다. 브라우저 경로 변경은 `/api/cases` 등 서버 API에 적용하지 않는다.
 
 ### 2.2 릴리즈 및 배포 안내
 
@@ -99,7 +115,7 @@
 | 케이스 상세 지시 / 조사 / 단계 / 실행 계획(Pact) | `/work/cases/<CASE-ID>` | (진행 현황 탭 — 모든 상태) `#solve-seat`, `#solve-memo-input` (**`verified`/`closed`/`aborted` 등 종결 케이스에 추가 지시·재실행 시 반드시 이 입력란 사용**), `#solve-target-branch`; (수행 기록 탭 — **미종결 케이스 전용**, `verified`/`closed`/`aborted` 상태에서는 DOM에 렌더링되지 않음) `#steer-seat-select`, `#steer-directive-input`; (자료 및 고급 제어 탭) `#case-steps-textarea`, `#inv-seat`, `#inv-question`, `#inv-evidence`, (시각적 실행 계획 편집기) `#pact-visual-id`, `#pact-visual-blast` (영향 범위 쉼표 구분), `#pact-visual-compat` (호환성 정책 드롭다운), `#pact-visual-rollback` (롤백 전략 드롭다운), `#pact-decision-id`, `#pact-tasks-list` (동적 Pact 작업 JSON 배열: `task_id`, `seat`, `task_class`, `mode`, `max_minutes`, `verify_runner`, `non_goals`, `allow_protected_paths`) 또는 개별 `.pact-task-card` 내부 `.pact-task-id`, `.pact-task-seat`, `.pact-task-class`, `.pact-task-mode`, `.pact-task-min`, `.pact-task-runner`, `.pact-task-non-goals`, `.pact-protected-toggle`, (고급 원본 JSON 토글 내부) `#pact-json-input`, `#attach-doc-provider`, `#attach-doc-source`, `#attach-doc-path` | `#solve-case-btn` (종결 케이스 재실행 포함), `#request-protected-paths-btn`, `#submit-steer-nudge` (미종결 케이스 전용), `#save-case-steps-btn`, `#run-investigate-btn`, `#submit-pact-btn`, `#submit-attach-doc` |
 | 접수 이슈 종결 | `/work/cases` | `details[data-close-issue="<ISS-ID>"] .issue-close-seat` (드롭다운), `.issue-close-resolution` (드롭다운), `.issue-close-comment` | `details[data-close-issue="<ISS-ID>"] .submit-close-issue` |
 | 컴패니언 등록 | `/companions` | `#new-seat-location-mode` (등록 저장소 vs 일반 폴더 2택 모드), `#new-seat-id`, `#new-seat-archetype` (드롭다운), `#new-seat-route` (런타임 경로 드롭다운), `#new-seat-provider` (프로바이더 드롭다운), `#new-seat-model-select` (모델 드롭다운), `#new-seat-model` (직접 입력 모델), `#new-seat-start-dir`, `#new-seat-capabilities` (칩 그룹, 예: `vision_input,image_gen`), `#new-seat-ns`, `#new-seat-responsibility`, `#new-seat-instructions` | `#submit-new-seat` |
-| 기존 컴패니언 편집 (런타임·모델·R&R·지침) | `/companions` | `[data-seat-card="<SEAT-ID>"]` 내부 `.seat-switch-id`, `.seat-switch-archetype`, `.seat-switch-delegate` (런타임 드롭다운), `.seat-provider-select` (프로바이더 드롭다운), `.seat-model-select` (모델 드롭다운), `.seat-custom-model-input` (직접 입력 모델), `.seat-switch-responsibility`, `.seat-switch-instructions`, `.seat-switch-repo`, `.seat-switch-namespaces`, `.seat-switch-folder`, `.seat-switch-start-dir`, `.seat-switch-reason` | `[data-seat-card="<SEAT-ID>"] .switch-seat-btn` |
+| 기존 컴패니언 편집 (런타임·모델·R&R·지침) | `/companions/<SEAT-ID>/edit` | `details[data-seat-editor="<SEAT-ID>"]` 내부 `.seat-switch-id`, `.seat-switch-archetype`, `.seat-switch-delegate` (런타임 드롭다운), `.seat-provider-select` (프로바이더 드롭다운), `.seat-model-select` (모델 드롭다운), `.seat-custom-model-input` (직접 입력 모델), `md-outlined-text-field.seat-switch-responsibility`, `md-outlined-text-field.seat-switch-instructions`, `.seat-switch-repo`, `.seat-switch-namespaces`, `.seat-switch-folder`, `.seat-switch-start-dir`, `.seat-switch-reason` | `[data-seat-card="<SEAT-ID>"] .switch-seat-btn` |
 | 팀 업무 분장 (R&R) / 판정 심사(Judge) | `/companions` | `#team-roles-list` (동적 R&R JSON 배열: `[{"seat_id":"...","duty":"..."}]`), `#team-role-add-seat`, `#team-role-add-duty`; (판정 심사) `#judge-delegate` (드롭다운), `#judge-provider`, `#judge-model-select` (드롭다운), `#judge-model` | `#submit-team-roles`, `#submit-judge-agent` |
 | 새 릴리즈 등록 / 편집 | `/releases/new`, `/releases/<REL-ID>/edit` | `#new-rel-id` (필수, 기존 릴리즈와 중복되지 않는 고유 ID), `#new-rel-version` (필수, 다음 SemVer), `#new-rel-title`, `#new-rel-date`, `#new-rel-auto-merge` (포함 케이스 열린 PR 자동 Merge 체크박스, 기본 ON), `.rel-case-chips` (포함 케이스 칩 그룹, 예: `CASE-18,CASE-19` — 선택한 배포 스테이지의 `repo_id`와 일치하는 케이스만 선택 가능하며 `verification_target`·`remote_handoff` 케이스는 자동 제외), (고급 설정) `#new-rel-sha`, `#new-rel-rollback`, (편집 시 부분 재검증) `#edit-rel-reset-stage` (초기화 시작 스테이지 드롭다운), `#edit-rel-reset-reason` | `#submit-new-release` (AI 초안 제안: `#propose-release`) |
 | 컴패니언 자율 루틴 등록 / 편집 | `/agents` | `#routine-seat` (대상 컴패니언 드롭다운), `#routine-title`, `#routine-schedule` (5필드 Cron 또는 `24h`/`7d`), `#routine-artifact-uri`, `#routine-max-cost`, `#routine-max-turns`, `#routine-prompt`, `#routine-enabled`, `#routine-notify` | `#routine-save-btn` |

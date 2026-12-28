@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
@@ -47,10 +48,11 @@ func releaseCommitsPreferRemote(ctx context.Context, dir, branch string) []repoC
 }
 
 type releaseTargetDefaults struct {
-	HeadSHA     string              `json:"head_sha,omitempty"`
-	Branch      string              `json:"branch,omitempty"`
-	Commits     []repoCommitSummary `json:"commits,omitempty"`
-	RollbackRef string              `json:"rollback_ref,omitempty"`
+	HeadSHA       string              `json:"head_sha,omitempty"`
+	Branch        string              `json:"branch,omitempty"`
+	Commits       []repoCommitSummary `json:"commits,omitempty"`
+	RollbackBasis *app.RollbackBasis  `json:"rollback_basis,omitempty"`
+	RollbackRef   string              `json:"rollback_ref,omitempty"`
 }
 
 func (s *Server) releaseTargetDefaults(ctx context.Context, projects []delivery.Project, releases map[string]delivery.Release, z zone.Zone) map[string]releaseTargetDefaults {
@@ -68,11 +70,8 @@ func (s *Server) releaseTargetDefaults(ctx context.Context, projects []delivery.
 		if branch == "" {
 			branch = s.svc.ResolveDefaultBranchForRepo(p.RepoID)
 		}
-		rb := p.LastDeployedTag(releases)
-		if rb == "" {
-			rb = p.LastDeployedCommit(releases)
-		}
-		d := releaseTargetDefaults{Branch: branch, RollbackRef: rb}
+		rb, basis := s.svc.ResolveRollbackDefault(ctx, p, releases)
+		d := releaseTargetDefaults{Branch: branch, RollbackRef: rb, RollbackBasis: basis}
 		dir := s.svc.ConfiguredRepoPath(z, p.RepoID)
 		if dir != "" && branch != "" {
 			key := source{dir, branch}

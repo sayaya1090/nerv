@@ -72,6 +72,7 @@
     WORKLOAD_COL: Object.freeze({ QUEUED: "queued", RUNNING: "running", DONE: "done" }),
     WORK_KIND: Object.freeze({ CASE: "case", ROUTINE: "routine" }),
     MILESTONE_STATUS: Object.freeze({
+      BLOCKED: "blocked",
       PENDING: "pending",
       RUNNING: "running",
       PASSED: "passed",
@@ -317,12 +318,16 @@
     if (e.key === "nerv.scanline" || e.key === "nerv.hazardBar") applySavedScanline();
   });
 
+  let labelRequest = 0;
   async function loadLabels(next) {
+    const request = ++labelRequest;
+    if (next !== lang) cancelActiveGuide("locale");
     let pack = {};
     try {
       const res = await fetch(BASE + "/i18n/language." + next + ".json", {credentials:"omit", cache:"no-store"});
       if (res.ok) pack = await res.json();
     } catch { /* fall back to built-in Korean */ }
+    if (request !== labelRequest) return;
     labels = pack && typeof pack === "object" ? pack : {};
     lang = next;
     window.__nerv_labels = Object.freeze({...labels});
