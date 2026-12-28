@@ -7066,9 +7066,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     orderToolbar.className = "workload-order-toolbar";
     headControls.append(orderToolbar);
 
-    const editOrderBtn = document.createElement("button");
+    const editOrderBtn = document.createElement("md-outlined-button");
     editOrderBtn.id = "workload-order-edit-btn";
-    editOrderBtn.type = "button";
     editOrderBtn.className = "workload-order-edit-btn";
     editOrderBtn.setAttribute("aria-pressed", dashWorkloadState.orderEditMode ? "true" : "false");
     editOrderBtn.textContent = t("agents.workloadOrderEdit", "순서 편집");
@@ -7079,9 +7078,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
     orderToolbar.append(editOrderBtn);
 
-    const resetOrderBtn = document.createElement("button");
+    const resetOrderBtn = document.createElement("md-text-button");
     resetOrderBtn.id = "workload-order-reset-btn";
-    resetOrderBtn.type = "button";
     resetOrderBtn.className = "workload-order-reset-btn";
     resetOrderBtn.textContent = t("agents.workloadOrderReset", "기본 순서");
     resetOrderBtn.setAttribute("hidden", "");
@@ -7535,6 +7533,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const upLbl = t("agents.workloadOrderMoveUp", "{0} 위로 이동", {0: displayName});
       upBtn.setAttribute("aria-label", upLbl);
       upBtn.setAttribute("title", upLbl);
+      upBtn.disabled = !canMoveUp;
       if (canMoveUp) upBtn.removeAttribute("disabled");
       else upBtn.setAttribute("disabled", "");
     }
@@ -7543,6 +7542,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const downLbl = t("agents.workloadOrderMoveDown", "{0} 아래로 이동", {0: displayName});
       downBtn.setAttribute("aria-label", downLbl);
       downBtn.setAttribute("title", downLbl);
+      downBtn.disabled = !canMoveDown;
       if (canMoveDown) downBtn.removeAttribute("disabled");
       else downBtn.setAttribute("disabled", "");
     }
@@ -7652,8 +7652,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const orderBtns = document.createElement("span");
     orderBtns.className = "workload-order-controls";
-    const upBtn = document.createElement("button");
-    upBtn.type = "button";
+    const upBtn = document.createElement("md-icon-button");
     upBtn.className = "workload-order-btn";
     upBtn.setAttribute("data-order-action", "up");
     upBtn.setAttribute("data-seat-id", seatId);
@@ -7662,8 +7661,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       evt.stopPropagation();
       moveDashCompanionOrder(seatId, -1);
     });
-    const downBtn = document.createElement("button");
-    downBtn.type = "button";
+    const downBtn = document.createElement("md-icon-button");
     downBtn.className = "workload-order-btn";
     downBtn.setAttribute("data-order-action", "down");
     downBtn.setAttribute("data-seat-id", seatId);
