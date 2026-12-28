@@ -287,13 +287,6 @@ func (s *Service) CaseDocReferencesFromLoaded(ctx context.Context, c *caseflow.C
 	return out, nil
 }
 
-func (s *Service) shouldCheckDocDrift(c *caseflow.Case, ref delivery.DocReference) bool {
-	return s.shouldCheckDocDriftWithLookup(c, ref, func(decID string) (caseflow.DecisionItem, bool) {
-		dec, ok := c.Decisions[decID]
-		return dec, ok
-	})
-}
-
 func (s *Service) shouldCheckDocDriftWithLookup(c *caseflow.Case, ref delivery.DocReference, lookupDec func(string) (caseflow.DecisionItem, bool)) bool {
 	if ref.PostDecision {
 		return false

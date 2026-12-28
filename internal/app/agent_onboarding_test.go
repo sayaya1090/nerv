@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -178,20 +176,6 @@ func registerOnboardingTestSeat(t *testing.T, svc *Service, seat archetype.Seat)
 	ep := zone.EndpointProfile{Name: "stub-ep", Zone: seat.Zone, BaseURL: "http://127.0.0.1:1"}
 	if err := svc.ProvisionSeat(context.Background(), seat, ep); err != nil {
 		t.Fatalf("ProvisionSeat: %v", err)
-	}
-}
-
-func writeSimulatedSessionBinding(t *testing.T, svc *Service, seat archetype.Seat, sessID string) {
-	t.Helper()
-	home := svc.resolveSeatSessionHome(seat, sessID)
-	if home == "" {
-		t.Fatal("expected non-empty session home")
-	}
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, ".nerv-session-binding.json"), []byte(`{"harness":"agy","native_session_id":"native-1"}`), 0o600); err != nil {
-		t.Fatal(err)
 	}
 }
 

@@ -29,12 +29,6 @@ type NervOnboardingReceipt struct {
 	OnboardedAt string `json:"onboarded_at,omitempty"`
 }
 
-// formatNERVAgentOnboarding builds the concise NERV working protocol briefing
-// injected into newly joined seats or fresh sessions before they execute case work.
-func formatNERVAgentOnboarding(st archetype.Seat) string {
-	return formatNERVAgentOnboardingWithRev(st, nervOnboardingProtocolRevision)
-}
-
 func formatNERVAgentOnboardingWithRev(st archetype.Seat, rev int) string {
 	seatLabel := strings.TrimSpace(st.SeatID)
 	if seatLabel == "" {

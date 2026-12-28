@@ -13,14 +13,17 @@ function loadMergedLocales() {
     const pKo = path.join(uiRoot, mod, 'src/main/i18n/language.ko.json');
     const pEn = path.join(uiRoot, mod, 'src/main/i18n/language.en.json');
     if (!fs.existsSync(pKo) && !fs.existsSync(pEn)) continue;
-    const mKo = fs.existsSync(pKo) ? JSON.parse(fs.readFileSync(pKo, 'utf8')) : {};
-    const mEn = fs.existsSync(pEn) ? JSON.parse(fs.readFileSync(pEn, 'utf8')) : {};
+    assert.ok(fs.existsSync(pKo) && fs.existsSync(pEn), `${mod}: both locale files are required`);
+    const mKo = JSON.parse(fs.readFileSync(pKo, 'utf8'));
+    const mEn = JSON.parse(fs.readFileSync(pEn, 'utf8'));
     perModule.push({ mod, mKo, mEn });
     Object.assign(ko, mKo);
     Object.assign(en, mEn);
   }
   return { ko, en, perModule };
 }
+
+const { ko, en, perModule } = loadMergedLocales();
 
 function walkJavaFiles(dir, out = []) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -34,20 +37,21 @@ function walkJavaFiles(dir, out = []) {
 }
 
 test('language.ko.json and language.en.json maintain 100% key parity across all UI modules', () => {
-  const { perModule } = loadMergedLocales();
-  assert.ok(perModule.length >= 8, 'expected all UI modules to be discovered');
+  const discovered = new Set(perModule.map(({ mod }) => mod));
+  for (const mod of ['agents-ui', 'cases-ui', 'cost-ui', 'hub-ui', 'inbox-ui', 'releases-ui', 'seats-ui', 'settings-ui', 'shell-ui', 'ui-components']) {
+    assert.ok(discovered.has(mod), `missing locale bundles for ${mod}`);
+  }
   for (const { mod, mKo, mEn } of perModule) {
     const koKeys = Object.keys(mKo).sort();
     const enKeys = Object.keys(mEn).sort();
-    const missingEn = koKeys.filter((k) => !(k in mEn));
-    const missingKo = enKeys.filter((k) => !(k in mKo));
+    const missingEn = koKeys.filter((k) => !Object.hasOwn(mEn, k));
+    const missingKo = enKeys.filter((k) => !Object.hasOwn(mKo, k));
     assert.deepEqual(missingEn, [], `${mod}: keys present in ko but missing in en`);
     assert.deepEqual(missingKo, [], `${mod}: keys present in en but missing in ko`);
   }
 });
 
 test('all Labels.t() and t() keys used in Java/JS exist in both language.ko.json and language.en.json', () => {
-  const { ko, en } = loadMergedLocales();
   const files = [
     ...walkJavaFiles(uiRoot),
     path.join(uiRoot, 'shell-ui/src/main/webapp/console.js'),
@@ -71,7 +75,6 @@ test('all Labels.t() and t() keys used in Java/JS exist in both language.ko.json
 });
 
 test('Korean i18n labels prefer natural English terms over awkward transliterations', () => {
-  const { ko } = loadMergedLocales();
   const forbidden = /(머지|카나리아|카나리|롤백|스모크|디스패치|프레이트|브랜치 푸시)/;
   const offenders = [];
   for (const [k, v] of Object.entries(ko)) {
@@ -138,7 +141,6 @@ test('no new hardcoded non-i18n Korean UI strings are introduced in Java or cons
 });
 
 test('CASE-NERV-377: user-facing KO/EN i18n labels use Companion/컴패니언, /companions route, and {companion} placeholder', () => {
-  const { ko, en } = loadMergedLocales();
   const koLegacy = [];
   for (const [k, v] of Object.entries(ko)) {
     if (typeof v === 'string' && (/좌석|\/seats\b|\{seat\}/.test(v))) {

@@ -47,11 +47,3 @@ test("CASE-212: /seats org-impact-panel & /cost org-impact summary share /api/te
   assert.match(css, /\.org-impact-grid/);
   assert.match(css, /\.org-impact-confounder/);
 });
-
-test("CASE-212: KO/EN i18n keys for org impact in seats-ui and cost-ui are symmetric", () => {
-  for (const mod of ["seats-ui", "cost-ui"]) {
-    const ko = JSON.parse(read(`${mod}/src/main/i18n/language.ko.json`));
-    const en = JSON.parse(read(`${mod}/src/main/i18n/language.en.json`));
-    assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), `${mod} KO/EN keys must match`);
-  }
-});

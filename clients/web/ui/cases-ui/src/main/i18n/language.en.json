@@ -16,7 +16,6 @@
   "cases.assessmentBadge": "Review",
   "cases.assignWorkspace": "Assign workspace",
   "cases.autoMergeEnabledBadge": "Auto-merge on verify",
-  "cases.autoMergeOnVerifyHint": "Automatically merge the PR into the target release branch once verified.",
   "cases.autoMergeOnVerifyLabel": "Auto-merge PR when verified",
   "cases.autoMergeRequiresReleaseHint": "Select a target release to enable (prevents unintended direct auto-merge into main).",
   "cases.autoPrActor": "NERV Auto-PR",
