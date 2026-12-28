@@ -266,9 +266,6 @@ md-filled-select::part(menu) {
   gap: 10px;
   margin-top: var(--nerv-footer-gap, 14px);
 }
-.seat-console-panel[open] {
-  padding-bottom: 26px;
-}
 .session-suggest {
   position: relative;
   min-width: 0;
@@ -662,9 +659,6 @@ md-icon-button.chat-retry-btn {
 }
 @layer responsive {
 @media (max-width: 760px) {
-  .seat-console-panel[open] {
-    padding-bottom: 22px;
-  }
   .chat-bubble-user,
   .chat-bubble-agent {
     max-width: 96%;

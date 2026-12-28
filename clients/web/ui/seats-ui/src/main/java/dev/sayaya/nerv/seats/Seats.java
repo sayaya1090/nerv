@@ -41,26 +41,10 @@ public class Seats implements EntryPoint {
     String lastOrgImpactKey = "";
     String lastScopeKey = "";
     boolean rolesOpen = false;
-    boolean askOpen = false;
     String pendingEditSeatId = "";
-    String activeAskSeat = "";
-    String activeAskSession = "default";
-    String lastInitializedSeat = "";
-    final Map<String, List<JSONObject>> loadedResumeTurns = new HashMap<>();
-    final Set<String> fetchedResumeKeys = new LinkedHashSet<>();
-    final Map<String, String> pendingQuestions = new HashMap<>();
-    final Map<String, Integer> pendingBaseTurnCounts = new HashMap<>();
-    final Map<String, String> failedQuestions = new HashMap<>();
-    final Map<String, String> failedErrors = new HashMap<>();
-    Runnable activeRedrawTranscript = null;
-    JSONObject consolePayload;
     final TeamRolesPanel teamRolesPanel = new TeamRolesPanel(this);
     final JudgeModelsPanel judgeModelsPanel = new JudgeModelsPanel(this);
     final SeatEditorForm seatEditorForm = new SeatEditorForm(this);
-    final SeatDetailPanel seatDetailPanel = new SeatDetailPanel(this);
-
-    private final Runnable[] focusSeatInConsole = new Runnable[]{null};
-    private final String[] targetSeatBucket = new String[]{""};
 
     public void onModuleLoad() { Host.register("seats", this::render); }
 
@@ -78,15 +62,6 @@ public class Seats implements EntryPoint {
             lastOrgImpact = null;
             lastOrgImpactKey = "";
             pendingEditSeatId = "";
-            activeAskSeat = "";
-            activeAskSession = "default";
-            lastInitializedSeat = "";
-            loadedResumeTurns.clear();
-            fetchedResumeKeys.clear();
-            pendingQuestions.clear();
-            pendingBaseTurnCounts.clear();
-            failedQuestions.clear();
-            failedErrors.clear();
         }
         JSONObject dossiers = obj(payload, "dossiers");
         boolean canManageNode = Host.canManage();
@@ -408,9 +383,6 @@ public class Seats implements EntryPoint {
             HTMLElement badge = add(head,"span",subtitle);
             badge.className = "badge " + (tone == null || tone.isEmpty() ? "neutral" : tone);
         }
-    }
-    private Runnable[] focusSeatOutWrapper() {
-        return focusSeatInConsole;
     }
 
 
