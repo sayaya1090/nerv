@@ -36,6 +36,17 @@
   color: var(--md-sys-color-on-surface-variant);
 }
 @media (max-width: 600px) {
+  .dash-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    width: 100%;
+  }
+  .dash-filter-select {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
   .dash-head .dash-action-meta {
     margin-inline-start: 0;
     flex-basis: 100%;
@@ -48,6 +59,18 @@
 .dash > .dash-slot:not([data-dash-slot="workloads"]) a { display:flex; align-items:center; text-decoration:none; font-weight:500; }
 .dash > .dash-slot:not([data-dash-slot="workloads"]) a:hover { text-decoration:underline; }
 .dash > .dash-slot:not([data-dash-slot="workloads"]) button,.dash > .dash-slot:not([data-dash-slot="workloads"]) select { border:1px solid var(--md-sys-color-outline); background:var(--md-sys-color-surface); border-radius:22px; padding:0 14px; }
+.dash-refresh-btn {
+  flex: 0 0 auto;
+  --md-outlined-button-container-height: 40px;
+}
+.dash-filter-select {
+  flex: 1 1 150px;
+  min-width: 0;
+  max-width: 100%;
+  --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-medium, 12px);
+  --md-outlined-select-text-field-top-space: 10px;
+  --md-outlined-select-text-field-bottom-space: 10px;
+}
 .dash select { flex:1 1 120px; min-width:0; font-size:.9rem; }
 .dash :focus-visible { outline:3px solid var(--md-sys-color-primary); outline-offset:2px; }
 .dash-flow.dash-span-full { display:grid; grid-template-columns:auto minmax(0, 1fr); align-items:center; column-gap:20px; }
@@ -286,7 +309,9 @@
   .dash-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
   .dash-flow.dash-span-full { display:block; }
   .dash-flow.dash-span-full h2 { margin-bottom:10px; }
-  .dash-flow.dash-span-full .dash-bar { width:100%; }
+  .dash-flow.dash-span-full .dash-bar { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; width:100%; }
+  .dash-flow.dash-span-full .dash-bar .dash-filter-select { width:100%; min-width:0; max-width:100%; }
+  .dash-flow.dash-span-full .dash-bar .dash-filter-select:last-child:nth-child(odd) { grid-column:1/-1; }
   .dash-flow-viz { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .dash-rail-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .dash-rail-track {
