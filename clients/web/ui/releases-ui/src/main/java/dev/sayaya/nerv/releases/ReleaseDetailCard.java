@@ -153,6 +153,10 @@ final class ReleaseDetailCard {
             tone = "error";
             cardBadge = Releases.releaseStateLabel(state);
             stageAccentClass = "card-stage-error";
+        } else if (relState == ReleaseState.BACK_MERGING) {
+            tone = "active";
+            cardBadge = Labels.t("releases.bm.title", "운영 배포 후 역병합");
+            stageAccentClass = "card-stage-active";
         } else if (stageDone || relState == ReleaseState.RELEASED) {
             tone = "done";
             cardBadge = stageDone ? "✓ " + Labels.t("releases.s053", "배포 완료") : Releases.releaseStateLabel(state);
@@ -219,7 +223,7 @@ final class ReleaseDetailCard {
         boolean rollbackFailed = "rollback_failed".equals(state);
         boolean canEdit = canManage && !isFinalized && !inFlight && !rollbackFailed;
         boolean canDeploy = canManage && isReady && canEdit && !stageDone && blockedUps.isEmpty();
-        boolean canRollback = canManage && canRevert && (relState == ReleaseState.RELEASED || rollbackFailed);
+        boolean canRollback = canManage && canRevert && (relState == ReleaseState.RELEASED || relState == ReleaseState.BACK_MERGING || rollbackFailed);
         boolean canVault = canManage && bool(row, "can_export_vault");
         boolean canWiki = canManage && bool(row, "can_publish_wiki");
         boolean showProdCue = isProdStage && (canDeploy || inFlight);
@@ -701,8 +705,36 @@ final class ReleaseDetailCard {
         root().appendChild(panel);
     }
 
+    private static void actionGate(HTMLElement card, JSONObject release, JSONObject gate) {
+        HTMLElement panel = add(card, "div", "");
+        panel.className = "card-meta-details-body";
+        panel.setAttribute("data-milestone", "back-merge");
+        panel.setAttribute("aria-live", "polite");
+        String status = str(gate, "status");
+        add(panel, "strong", Labels.t("releases.bm.title", "운영 배포 후 역병합") + " · " + status);
+        add(panel, "p", str(gate, "reason") + " " + str(gate, "next_action"));
+        double started = gate.get("started_at").isNumber().doubleValue();
+        double updated = gate.get("updated_at").isNumber().doubleValue();
+        boolean done = "merged".equals(status);
+        int minutes = (int) Math.max(0, ((done ? updated : System.currentTimeMillis() / 1000.0) - started) / 60);
+        add(panel, "small", minutes + " " + Labels.t("releases.bm.minutes", "분 경과") + " · " + Labels.t("releases.bm.updated", "마지막 갱신") + " " + new elemental2.core.JsDate(updated * 1000).toISOString());
+        if (!done && minutes >= 30) add(panel, "p", Labels.t("releases.bm.late", "장기 대기 · 실행 로그와 권한을 확인하세요")).setAttribute("role", "alert");
+        String origin = "created".equals(str(gate, "origin")) ? Labels.t("releases.bm.created", "PR 생성") : Labels.t("releases.bm.reuse", "기존 PR 재사용");
+        String[] keys = {"pr_url", "run_url", "job_url", "ci_url"};
+        String[] labels = {origin + " #" + str(gate, "pr_number"), Labels.t("releases.bm.run", "Actions 실행"), Labels.t("releases.bm.job", "작업 로그"), "CI"};
+        for (int i = 0; i < keys.length; i++) {
+            String url = str(gate, keys[i]);
+            if (url.startsWith("https://")) Releases.fieldExternalLink(panel, labels[i], labels[i], url);
+        }
+        String id = str(release, "back_merge_case_id");
+        if (!id.isEmpty()) add(panel, "button", Labels.t("releases.bm.exception", "예외 케이스") + " " + id).addEventListener("click", e -> Host.go("/cases/" + URL.encodePathSegment(id)));
+    }
+
     private static void renderMergeStatus(HTMLElement card, HTMLElement lineage, JSONObject row) {
-        JSONObject bm = obj(row, "back_merge");
+        JSONObject release = obj(row, "release");
+        JSONObject gate = release == null ? null : obj(release, "back_merge_milestone");
+        if (gate != null) actionGate(card, release, gate);
+        JSONObject bm = gate == null ? obj(row, "back_merge") : null;
         if (bm != null && str(bm, "case_id").isEmpty()) {
             add(card, "small", ("skipped".equals(str(bm, "status")) ? Labels.t("releases.backMerge.skipped", "역병합 생략 · ") : "") + str(bm, "reason"));
         } else if (bm != null) {

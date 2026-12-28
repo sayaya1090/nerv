@@ -14,6 +14,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/soak"
 
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
@@ -154,6 +155,10 @@ func (s *Server) isStreamOriginAllowed(r *http.Request) bool {
 	return s.matchesOriginHost(r, u)
 }
 
+func normalSocketClose(err error) bool {
+	return websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway, websocket.CloseNoStatusReceived)
+}
+
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	if !s.isStreamOriginAllowed(r) {
 		writeJSONError(w, http.StatusForbidden, "stream requires a same-origin Origin header")
@@ -177,6 +182,13 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	observation := soak.Process.WebSocket()
+	defer observation.Close()
+	readFailure := func(err error) {
+		if s.bgCtx.Err() == nil && (ticket.life == nil || ticket.life.Err() == nil) && !normalSocketClose(err) {
+			observation.Abnormal()
+		}
+	}
 	if ticket.life != nil {
 		stop := context.AfterFunc(ticket.life, func() { _ = conn.Close() })
 		defer stop()
@@ -209,6 +221,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if rErr != nil {
 		if ne, isTimeout := rErr.(interface{ Timeout() bool }); !isTimeout || !ne.Timeout() {
+			readFailure(rErr)
 			return
 		}
 	}
@@ -223,6 +236,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		for {
 			_, data, err := conn.ReadMessage()
 			if err != nil {
+				readFailure(err)
 				return
 			}
 			var ack struct {
@@ -244,6 +258,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 
 	frames, unsubscribe, err := s.subscribeStream(z)
 	if err != nil {
+		observation.Abnormal()
 		return
 	}
 	defer unsubscribe()
@@ -267,13 +282,20 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			sentMu.Unlock()
 		}
 		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		return conn.WriteJSON(v)
+		err := conn.WriteJSON(v)
+		if err != nil {
+			observation.WriteError()
+		}
+		return err
 	}
 	if ticket.workspace == "" {
 		if ticket.priv != privSecureManager && s.svc.HasWorkspaces() {
 			return
 		}
 		if err := s.streamInit(ctx, z, after, cursors, send); err != nil {
+			if ctx.Err() == nil {
+				observation.Abnormal()
+			}
 			return
 		}
 	}
@@ -287,10 +309,14 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			outFrame := map[string]any{"type": "stream.output", "zone": z, "tails": tails}
 			if ticket.workspace != "" {
 				if projected := s.workspaceStreamFrame(ctx, ticket, outFrame); projected != nil {
-					_ = send(projected)
+					if send(projected) != nil {
+						return
+					}
 				}
 			} else {
-				_ = send(outFrame)
+				if send(outFrame) != nil {
+					return
+				}
 			}
 		}
 	}
@@ -303,10 +329,14 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-ping.C:
 			if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(10*time.Second)); err != nil {
+				observation.WriteError()
 				return
 			}
 		case frame, ok := <-frames:
 			if !ok {
+				if s.bgCtx.Err() == nil {
+					observation.Abnormal()
+				}
 				return
 			}
 			if ticket.workspace != "" {

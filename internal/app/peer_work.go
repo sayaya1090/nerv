@@ -758,6 +758,13 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			basePrompt += fmt.Sprintf("\n\nNERV 관리 작업트리 기준: %s @ %s. Git 메타데이터는 하네스가 관리합니다. 직접 checkout, merge, reset하지 말고 기준이 다르면 경로와 SHA를 보고하세요.", branch, p.Revision)
 		}
 		_, syncBack := s.StageExistingHarnessSession(ctx, st, p.ToSession, wc.Path)
+		if st.Delegate == "codex" || st.Delegate == "agy" {
+			// Peer work bypasses the normal consult/solve prompt builders.
+			// Refresh the scoped file and revoke any stale native grant here too.
+			if inst, _ := s.scopedInstructions(st, p.ToSession, c.WorkspaceID, false); inst != "" {
+				basePrompt += "\n\n" + inst
+			}
+		}
 		var todoMu sync.Mutex
 		var lines todoLineBuffer
 		var todos []CaseStep

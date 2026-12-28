@@ -54,6 +54,68 @@ final class MilestoneDetailModal {
         return "tone-neutral";
     }
 
+    // Only replace this section when a new sampled snapshot arrives. Leave
+    // the operator's in-progress checklist, evidence and comment edits intact.
+    void updateSoak(Element dialog, String relId) {
+        HTMLElement section = (HTMLElement) dialog.querySelector("[data-soak]");
+        if (section == null) return;
+        JSONObject report = host.soakReports.get(relId);
+        String signature = report == null ? "-" : report.toString();
+        if (signature.equals(section.getAttribute("data-snapshot"))) return;
+        section.setAttribute("data-snapshot", signature);
+        section.textContent = "";
+        add(section, "h3", Labels.t("releases.soak.title", "서버 관측 · 참고용"));
+        if (report == null) {
+            add(section, "p", Labels.t("releases.soak.unavailable", "계측 정보 없음 · 실행 버전과 권한을 확인하세요."));
+            return;
+        }
+        add(section, "p", Labels.t("releases.soak.optional", "관측값과 누락은 릴리즈 판정에 자동 반영되지 않습니다.")).className = "panel-sub";
+        field(section, Labels.t("releases.soak.binary", "실행 SHA"), str(report, "sha"));
+        field(section, Labels.t("releases.soak.candidate", "후보 SHA"), str(report, "candidate_sha"));
+        String smoke = str(report, "authenticated_console_smoke");
+        if (!smoke.isEmpty()) field(section, Labels.t("releases.soak.smoke", "인증 콘솔 점검 · SHA/실행 ID"), smoke);
+        if (!str(report, "since").isEmpty()) field(section, Labels.t("releases.soak.since", "자체 배포 완료 (UTC)"), str(report, "since"));
+        field(section, Labels.t("releases.soak.instance", "인스턴스"), str(report, "instance") + " · " + str(report, "started"));
+        field(section, Labels.t("releases.soak.source", "근거"), str(report, "source"));
+        String unknown = Labels.t("releases.soak.unknown", "미확인");
+        String restarts = str(report, "restarts");
+        field(section, Labels.t("releases.soak.restarts", "배포 후 재시작"), restarts.isEmpty() ? unknown : restarts);
+        if (!str(report, "from").isEmpty()) {
+            field(section, "UTC", str(report, "from") + " → " + str(report, "to"));
+            field(section, Labels.t("releases.soak.samples", "RSS 표본 / 누락"), str(report, "samples") + " / " + str(report, "rss_missing"));
+            if (num(report, "samples") > 0) {
+                field(section, Labels.t("releases.soak.rss", "RSS 처음 / 마지막 / 최대 (MiB)"),
+                    mib(report, "rss_first_bytes") + " / " + mib(report, "rss_last_bytes") + " / " + mib(report, "rss_peak_bytes"));
+            }
+        }
+        if (obj(report, "ws") != null) {
+            add(section, "p", Labels.t("releases.soak.legend", "연결 표본 / 신규 / 활성 / 정상 종료 / 비정상 종료 / 전송 오류"));
+            for (String key : new String[]{"ws", "sse"}) {
+                JSONObject t = obj(report, key);
+                field(section, key.equals("ws") ? "WebSocket" : "SSE", num(t, "observed") == 0
+                    ? Labels.t("releases.soak.empty", "표본 없음")
+                    : counts(t, "observed", "opened", "active", "normal", "abnormal", "write_errors"));
+            }
+            field(section, Labels.t("releases.soak.tls", "TLS · 인증서 / 평문 / 시간 초과 / EOF / 기타"),
+                obj(report, "tls") == null ? Labels.t("releases.soak.noTLS", "이 프로세스에서 TLS 미관측") : counts(obj(report, "tls"), "certificate", "plain_http", "timeout", "eof", "other"));
+        }
+        for (JSONValue reason : values(report, "gaps")) {
+            String code = reason.isString().stringValue();
+            add(section, "p", Labels.t("releases.soak." + code, code)).className = "panel-sub";
+        }
+        add(section, "p", Labels.t("releases.soak.resume", str(report, "resume")));
+    }
+
+    private static String counts(JSONObject data, String... keys) {
+        List<String> parts = new ArrayList<>();
+        for (String key : keys) parts.add(str(data, key));
+        return String.join(" / ", parts);
+    }
+
+    private static String mib(JSONObject data, String key) {
+        return "" + Math.round(num(data, key) / 104857.6) / 10.0;
+    }
+
     static String dueDateUrgencyTone(String dueDate, boolean done) {
         if (done || dueDate == null || dueDate.length() < 10) return "is-normal";
         String today = currentIsoDate();
@@ -199,6 +261,13 @@ final class MilestoneDetailModal {
         HTMLElement body = add(dialog, "div", "");
         body.setAttribute("slot", "content");
         body.className = "ms-modal-body";
+        JSONObject observation = host.soakReports.get(relId);
+        if ("post-prod-soak".equals(msId) || (observation != null && !msId.isEmpty()
+                && msId.equals(str(observation, "deployment_milestone_id"))
+                && str(m, "stage_id").equals(str(observation, "stage_id")))) {
+            add(body, "section", "").setAttribute("data-soak", "");
+            updateSoak(dialog, relId);
+        }
 
         if ("out-of-band-deploy".equals(msId) && MilestoneMode.AGENT_AUTO.matches(str(m, "mode"))) {
             publicationSection(body, mRel, m, relId, msId, editable, close);

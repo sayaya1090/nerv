@@ -91,6 +91,9 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 	if status == delivery.MilestoneWaived {
 		return nil, errors.New("waived status requires operator approval in inbox")
 	}
+	if strings.TrimSpace(a.EvidenceName) == smokeName && strings.TrimSpace(a.EvidenceVal) == "" {
+		return nil, errors.New("missing authenticated console smoke SHA/run ID")
+	}
 	var evs []delivery.TestEvidence
 	if strings.TrimSpace(a.EvidenceName) != "" && strings.TrimSpace(a.EvidenceVal) != "" {
 		evs = append(evs, delivery.TestEvidence{
@@ -160,6 +163,9 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 		for _, m := range rel.TestSchedule {
 			if m.MilestoneID == msID {
 				independent = m.IndependentDeployment()
+				if err := validateSmoke(msID, soakCandidate(rel, m), evs); err != nil {
+					return nil, err
+				}
 				curStatus = m.Status
 				break
 			}

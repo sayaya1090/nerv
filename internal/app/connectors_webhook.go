@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
@@ -52,6 +53,9 @@ func (s *Service) HandleExternalWebhook(ctx context.Context, name string, header
 	}
 	if cErr := commitReplay(); cErr != nil {
 		return SyncSummary{}, cErr
+	}
+	if conn.Provider() == "github" && conn.Zone() == zone.Secure {
+		s.wakeBackMerge(ctx, conn.Name(), webhookHeaderCI(headers, "X-GitHub-Event"), body)
 	}
 	_ = s.ReconcilePendingReleaseClosesForConnector(ctx, conn.Zone(), conn.Name())
 	return sum, nil

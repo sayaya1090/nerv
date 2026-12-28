@@ -15,6 +15,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
+	"github.com/sayaya1090/nerv/internal/soak"
 )
 
 // A2ABridgeServer exposes any existing port.DelegateAdapter (e.g. CLIDelegate for agy, codex,
@@ -168,6 +169,14 @@ func (s *A2ABridgeServer) handleMessageSend(w http.ResponseWriter, r *http.Reque
 	var flusher http.Flusher
 	var sseMu sync.Mutex
 	if stream {
+		observed := soak.Process.SSEWriter(w)
+		defer func() {
+			if r.Context().Err() != nil {
+				observed.Abnormal()
+			}
+			observed.Close()
+		}()
+		w = observed
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Connection", "keep-alive")

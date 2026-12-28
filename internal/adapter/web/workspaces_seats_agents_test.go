@@ -203,6 +203,31 @@ func TestWorkspaceSeatsAgentsAndUsageScoping(t *testing.T) {
 		t.Fatal("missing owned seat exclusive-a")
 	}
 	call(viewerTok, "GET", "/api/seats/exclusive-a/sessions?zone=secure", "", 200)
+	for _, tok := range []string{viewerTok, operatorTok} {
+		call(tok, "POST", "/api/seats/exclusive-a/memory", `{"operation":"enable"}`, 403)
+	}
+	call(adminTok, "POST", "/api/seats/shared-seat/memory", `{"operation":"enable"}`, 409)
+	call(adminTok, "POST", "/api/seats/exclusive-b/memory", `{"operation":"enable"}`, 404)
+	for _, op := range []string{"enable", "marker", "disable", "delete"} {
+		call(adminTok, "POST", "/api/seats/exclusive-a/memory", `{"operation":"`+op+`"}`, 200)
+		if op == "marker" {
+			for _, check := range []struct{ token, want string }{{adminTok, "marker"}, {viewerTok, ""}} {
+				var view struct {
+					Memory map[string]app.SeatMemory `json:"seat_memory"`
+				}
+				if err := json.Unmarshal([]byte(call(check.token, "GET", "/api/seats?zone=secure", "", 200)), &view); err != nil {
+					t.Fatal(err)
+				}
+				got := view.Memory["exclusive-a"]
+				if got.Status != "configured" || got.Preference != check.want || got.Provider != "codex" {
+					t.Fatal(got)
+				}
+				if _, ok := view.Memory["exclusive-b"]; ok {
+					t.Fatal("foreign preference")
+				}
+			}
+		}
+	}
 	call(viewerTok, "GET", "/api/seats/exclusive-b/sessions?zone=secure", "", 404)
 	call(viewerTok, "POST", "/api/seats/exclusive-a/dream", `{"zone":"secure"}`, 403)
 	call(viewerTok, "POST", "/api/seats/exclusive-a/switch", `{"zone":"secure","new_instructions":"nope"}`, 403)

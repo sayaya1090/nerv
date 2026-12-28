@@ -361,6 +361,16 @@ GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" \
 
 ---
 
+### 운영 안정화 관측 (CASE-NERV-1054)
+
+관측은 참고용이다. 보안 구역에서 현재 후보의 자체 배포 상세와 `nerv_release_overview(release_id=...)`의 `soak`에서 확인한다. 별도 안정화 마일스톤 없이도 가장 최근에 확인된 자체 배포 시각을 사용한다. 기존 `post-prod-soak`이 있으면 같은 단계의 자체 배포만 연결하고 안정화 상세에도 표시한다. `advisory=true`인 관측은 필수 조건을 추가하거나 체크리스트와 판정을 변경하지 않는다. 측정할 수 없는 값은 미확인으로 남긴다.
+
+- `instance`, `sha`, `started`, 자체 배포 완료 시각 `since`와 실제 UTC 구간 `from`~`to`를 함께 기록한다. 10초마다 표본을 수집하고 최근 한 시간을 보관한다. 최초 표본 이전과 마지막 표본 이후는 관측 범위에서 제외한다. 20초 초과 공백, 보존 범위 초과, 재시작 등은 `gaps`를 확인한다. 프로세스 변경 시 이전 구간의 상세 통계는 사라진다. 상태 디렉터리의 `soak-starts.json`에는 최근 64회 시작 시각만 남긴다. 재시작 횟수가 불명확하면 `restarts`는 null이다.
+- `candidate_sha`는 해당 단계와 저장소에서 선택한 후보이고 `sha`는 실행 중인 서버의 커밋이다. 후보를 하나로 특정할 수 없거나 두 값이 다르면 통계를 연결하지 않는다. 조회 시각보다 늦은 표본은 제외하고 `interval_gap`으로 표시한다.
+- RSS는 macOS(cgo)의 자기 프로세스 Mach 정보 또는 Linux의 `/proc/self/statm`에서 읽는다. `samples`는 유효 RSS 표본 수다. 누락 시 `rss_missing`을 확인하고 제공되는 환경에서 다시 측정한다. 대시보드의 처음·마지막·최대 값은 유효 표본 기준이다.
+- WS는 콘솔 연결, SSE는 같은 프로세스의 A2A·Antigravity 응답 전송을 집계한다. 외부 서비스나 별도 프로세스의 연결은 집계하지 않는다. `observed`는 구간 시작 시 활성 연결과 이후 새 연결의 합이다. 0이면 표본이 없으며 통계 필드 자체가 없으면 구간이 성립하지 않았다. 전송 실패는 비정상 종료와 중복될 수 있다. HTTP 또는 Unix 소켓으로 수신하는 서버는 `tls`를 생략한다. 외부 프록시에서 종료한 TLS는 관측할 수 없다. TLS 협상 오류만으로는 요청 경로나 사용자 영향을 알 수 없다.
+- 기존 `post-prod-soak`에서 인증 콘솔 검증을 수행한 경우에만 QA가 선택적으로 `nerv_release_update_milestone`에 `evidence_name=authenticated-console-smoke`, `evidence_value=<후보 전체 SHA>/<실행 ID>`를 함께 제출한다. 실행 ID에는 영문·숫자·점·밑줄·하이픈만 사용한다. 원문이나 인증정보를 첨부하지 않는다. `authenticated_console_smoke`에는 현재 후보에 맞는 마지막 유효 참조만 표시한다. 이 참조는 실제 브라우저 기록과 별도로 대조한다.
+
 ## 11. 클러스터 업그레이드 동기화 및 외부 커넥터 MCP 운영 (`v0.10.x`)
 
 - **클러스터 피어 실시간 상태·버전 프로브 및 업그레이드 동기화 (`/settings`, `GET /api/peers`, `GET/PUT/POST /api/peers/upgrade`)**:

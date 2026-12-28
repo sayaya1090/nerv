@@ -30,6 +30,7 @@ type releaseCaseSummary struct {
 }
 
 type releaseView struct {
+	Soak                    *app.SoakEvidence                   `json:"soak,omitempty"`
 	BackMerge               *caseflow.BackMergeProgress         `json:"back_merge,omitempty"`
 	MergePreview            *mergePreview                       `json:"merge_preview,omitempty"`
 	BlockingUpstreams       map[string]string                   `json:"blocking_upstreams,omitempty"`
@@ -383,6 +384,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			}
 		}
 		out = append(out, releaseView{
+			Soak:              app.ReleaseSoak(z, rel),
 			BlockingUpstreams: upstreams,
 			BackMerge:         bm, MergePreview: s.releaseMergePreview(rel),
 			Release:                 rel,

@@ -417,6 +417,16 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 	resp["workspace_id"] = wc.current.ID
 	resp["workspace_role"] = wc.current.Role
 	resp["node_admin"] = wc.nodeAdmin
+	memory := map[string]app.SeatMemory{}
+	for id, st := range seats {
+		m := s.svc.SeatMemory(st, wc.current.ID)
+		m.Provider = st.Delegate
+		if !wc.isAdmin() || !wc.isSecure() {
+			m.Preference = ""
+		}
+		memory[id] = m
+	}
+	resp["seat_memory"] = memory
 	resp["can_manage_workspace_seats"] = wc.isAdmin() && wc.isSecure()
 	resp["can_operate_workspace_seats"] = wc.canOperate() && wc.isSecure()
 	resp["repos"] = ws.Repositories

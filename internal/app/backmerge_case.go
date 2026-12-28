@@ -62,6 +62,9 @@ func (s *Service) BackMergeReleasedBranchToMain(ctx context.Context, r delivery.
 }
 
 func (s *Service) runBackMerge(ctx context.Context, r delivery.Release, resume bool) (out ReleaseBackMergeResult) {
+	if r.BackMerge != nil {
+		return ReleaseBackMergeResult{ReleaseID: r.ReleaseID, SkippedReason: "actions_owned"}
+	}
 	id := backMergeCaseID(r)
 	out = ReleaseBackMergeResult{ReleaseID: r.ReleaseID, ReleaseBranch: r.EffectiveReleaseBranch(), BaseBranch: r.EffectiveBaseBranch(), CaseID: id}
 	if id == "" {
@@ -160,6 +163,14 @@ func (s *Service) ReconcileBackMerges(ctx context.Context) error {
 	}
 	var failures []error
 	for _, r := range rels {
+		if r.BackMerge != nil {
+			if r.State == delivery.ReleaseBackMerging {
+				if err := s.stepBackMerge(ctx, r, false); err != nil {
+					failures = append(failures, err)
+				}
+			}
+			continue
+		}
 		if r.State != delivery.ReleaseReleased || r.BackMergeCaseID == "" || r.BackMergeCaseID != backMergeCaseID(r) {
 			continue
 		}
@@ -187,7 +198,7 @@ func (s *Service) ResumeBackMerge(ctx context.Context, id string) (ReleaseBackMe
 		return ReleaseBackMergeResult{}, err
 	}
 	r := rels[c.BackMerge.ReleaseID]
-	if r.State != delivery.ReleaseReleased || backMergeCaseID(r) != id || r.BackMergeCaseID != id {
+	if (r.State != delivery.ReleaseBackMerging && r.State != delivery.ReleaseReleased) || backMergeCaseID(r) != id || r.BackMergeCaseID != id {
 		return ReleaseBackMergeResult{}, fmt.Errorf("release binding changed")
 	}
 	if c.Interrupted || operatorHold(c, ev) != "" {
@@ -206,6 +217,9 @@ func (s *Service) ResumeBackMerge(ctx context.Context, id string) (ReleaseBackMe
 		if err := s.saveBackMerge(ctx, p); err != nil {
 			return ReleaseBackMergeResult{}, err
 		}
+	}
+	if r.BackMerge != nil {
+		return ReleaseBackMergeResult{ReleaseID: r.ReleaseID, CaseID: id, SkippedReason: "actions_recheck"}, s.stepBackMerge(ctx, r, true)
 	}
 	return s.runBackMerge(ctx, r, true), nil
 }

@@ -313,6 +313,9 @@ func EffectiveDeniedReadPaths(
 		stateRoot = filepath.Join(".nerv", "state")
 	}
 	if absState := evalOrAbs(stateRoot); absState != "" {
+		// Only the coordinator reads the policy and grants. The CLI receives
+		// just its selected rule in the isolated session home.
+		paths = append(paths, filepath.Join(absState, "seat-memory"))
 		if effectiveZone == zone.Open {
 			// Open-zone processes may NEVER read secure ledgers, secure dossiers, secure hub, case ledgers,
 			// coordinator-only active-runs, or secure agent output/steering/inquiry/token stores!

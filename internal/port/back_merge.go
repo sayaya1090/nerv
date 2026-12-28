@@ -1,0 +1,19 @@
+package port
+
+import (
+	"context"
+	"errors"
+
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+)
+
+// ErrBackMergeRunAbsent requires a successful lookup for a lost dispatch.
+// Transport failures and a known run whose logs are inaccessible are not absence.
+var ErrBackMergeRunAbsent = errors.New("back-merge dispatch not found")
+
+// The caller reserves a unique attempt in the ledger before dispatch.
+// Observing an attempt must never dispatch or mutate a PR.
+type BackMergeActions interface {
+	DispatchBackMerge(context.Context, string, delivery.BackMergeMilestone) (int64, error)
+	ObserveBackMerge(context.Context, delivery.BackMergeMilestone) (delivery.BackMergeMilestone, error)
+}

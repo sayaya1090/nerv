@@ -225,7 +225,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	if onboardingForTurn != "" {
 		contextSections = append(contextSections, onboardingForTurn)
 	}
-	instForTurn, markInstDelivered := s.seatInstructionsForTurn(st, sessID, false)
+	instForTurn, markInstDelivered := s.scopedInstructions(st, sessID, scope.WorkspaceID, false)
 	if instForTurn != "" {
 		contextSections = append(contextSections, instForTurn)
 	}

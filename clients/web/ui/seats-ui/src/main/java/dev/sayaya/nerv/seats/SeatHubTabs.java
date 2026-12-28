@@ -158,6 +158,51 @@ final class SeatHubTabs {
         }
     }
 
+    private static String memoryText(String key) {
+        return Labels.t("seats.memory." + key, key);
+    }
+
+    private static void renderPreferences(HTMLElement sec, JSONObject payload, String id) {
+        JSONObject m = obj(obj(payload, "seat_memory"), id);
+        String status = m == null ? "restricted" : str(m, "status");
+        HTMLElement panel = add(sec, "section", "");
+        panel.className = "dossier-panel";
+        field(panel, memoryText("title"), memoryText(status));
+        if ("unsupported".equals(status) || "restricted".equals(status)) return;
+        String pref = str(m, "preference");
+        if (!pref.isEmpty()) field(panel, memoryText("saved"), memoryText(pref));
+        add(panel, "p", memoryText("scope")).className = "panel-sub";
+        boolean codex = "codex".equals(str(m, "provider"));
+        if (codex) {
+            String probe = str(m, "runtime");
+            field(panel, memoryText("native"), memoryText(probe.isEmpty() ? "disabled" : probe));
+            String summary = str(m, "summary");
+            if (!summary.isEmpty()) field(panel, memoryText("summary"), memoryText("summary_" + summary));
+            String checked = str(m, "checked_at");
+            if (!checked.isEmpty()) field(panel, memoryText("checked"), checked);
+        }
+        add(panel, "p", memoryText(codex ? "codex" : "agy")).className = "panel-sub";
+        if (!bool(payload, "can_manage_workspace_seats")) {
+            add(panel, "p", memoryText("admin")).className = "panel-sub";
+            return;
+        }
+        HTMLElement actions = add(panel, "div", "");
+        actions.className = "actions";
+        boolean on = bool(m, "enabled");
+        memoryAction(actions, id, on ? "disable" : "enable");
+        if (on) {
+            for (String op : new String[]{"brief", "tests", "marker"}) memoryAction(actions, id, op);
+            if (codex) memoryAction(actions, id, bool(m, "native") ? "native_off" : "native_on");
+        }
+        if (on || !pref.isEmpty()) memoryAction(actions, id, "delete");
+    }
+
+    private static void memoryAction(HTMLElement panel, String id, String op) {
+        action(panel, memoryText(op), () -> {
+            if (!"delete".equals(op) || DomGlobal.window.confirm(memoryText("confirm"))) Host.changeSeatMemory(id, op);
+        }, false);
+    }
+
     static void renderMemoryTab(HTMLElement holder, JSONObject payload, String seatId, String seatZone, boolean canOperate) {
         HTMLElement sec = add(holder, "section", "");
         sec.className = "flow-panel seat-hub-panel";
@@ -169,6 +214,7 @@ final class SeatHubTabs {
                     () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
         }
 
+        renderPreferences(sec, payload, seatId);
         JSONObject dos = obj(obj(payload, "dossiers"), seatId);
         if (dos == null) {
             add(sec, "p", Labels.t("seats.hub.noDossier", "축적된 장기 기억(RoleDossier)이 아직 없습니다.")).className = "panel-sub";

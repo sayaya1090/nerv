@@ -152,7 +152,7 @@ public class Seats implements EntryPoint {
                         currentHubTab, scopeKey, seatId, seatRuntimeState, payload.get("active_runs"), str(obj(obj(payload, "seat_runtime_states"), seatId), "workdir"));
             } else if ("memory".equals(currentHubTab)) {
                 panelAt(body, contentKey, panelRoot -> SeatHubTabs.renderMemoryTab(panelRoot, payload, seatId, seatZone, canOperateSeats),
-                        currentHubTab, scopeKey, seatId, obj(dossiers, seatId), canOperateSeats);
+                        currentHubTab, scopeKey, seatId, obj(dossiers, seatId), obj(obj(payload, "seat_memory"), seatId), canManageSeats, canOperateSeats);
             } else if ("work".equals(currentHubTab)) {
                 // The shell mounts the shared work list inside this tab panel.
                 return;

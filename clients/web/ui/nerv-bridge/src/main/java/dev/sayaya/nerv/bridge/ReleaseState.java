@@ -8,6 +8,7 @@ public enum ReleaseState {
     TESTING("testing"),
     READY("ready"),
     DEPLOYING("deploying"),
+    BACK_MERGING("back_merging"),
     RELEASED("released"),
     ROLLING_BACK("rolling_back"),
     ROLLED_BACK("rolled_back"),
@@ -33,7 +34,7 @@ public enum ReleaseState {
     }
 
     public boolean isInFlight() {
-        return this == DEPLOYING || this == ROLLING_BACK;
+        return this == BACK_MERGING || this == DEPLOYING || this == ROLLING_BACK;
     }
 
     public static ReleaseState fromWire(String raw) {

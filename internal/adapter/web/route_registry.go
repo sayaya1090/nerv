@@ -799,6 +799,19 @@ var httpRouteDefs = []routeDef{
 	},
 	{
 		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/seats/{seatID}/memory",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin,
+			WorkspaceHandler: (*Server).handleWorkspaceSeatMemory,
+		},
+		bind: func(s *Server) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				writeJSONError(w, http.StatusForbidden, "workspace required")
+			}
+		},
+	},
+	{
+		spec: RouteSpec{
 			Method: http.MethodPost, Path: "/api/seats/{seatID}/switch",
 			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
 			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin,

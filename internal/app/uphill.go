@@ -152,7 +152,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if err := s.adoptLegacySessionHome(seat, sessID); err != nil {
 		return InvestigateResult{}, err
 	}
-	instForTurn, markInstDelivered := s.seatInstructionsForTurn(seat, sessID, false)
+	instForTurn, markInstDelivered := s.scopedInstructions(seat, sessID, c.WorkspaceID, false)
 	if instForTurn != "" {
 		prompt = instForTurn + "\n\n" + prompt
 	}

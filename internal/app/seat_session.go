@@ -175,10 +175,25 @@ func (s *Service) stageSeatSessionHomeInstructions(st archetype.Seat, sessionID 
 	if !supported {
 		return "", false
 	}
+	// Refuse symlinked components even when the child directory is still absent.
+	stateRoot := canonicalRepoPath(s.stateRoot)
+	for dir := filepath.Dir(targetPath); dir != stateRoot; dir = filepath.Dir(dir) {
+		if dir == filepath.Dir(dir) {
+			return "", false
+		}
+		if info, err := os.Lstat(dir); err == nil && !info.IsDir() || err != nil && !os.IsNotExist(err) {
+			return "", false
+		}
+	}
+	if fi, err := os.Lstat(targetPath); err == nil && !fi.Mode().IsRegular() || err != nil && !os.IsNotExist(err) {
+		return "", false
+	}
 	inst := strings.TrimSpace(st.Instructions)
 	if inst == "" {
 		if existing, err := os.ReadFile(targetPath); err == nil && strings.HasPrefix(string(existing), nervManagedInstructionsHeader) {
-			_ = os.Remove(targetPath)
+			if err := os.Remove(targetPath); err != nil {
+				return "", false
+			}
 		}
 		return targetPath, true
 	}
