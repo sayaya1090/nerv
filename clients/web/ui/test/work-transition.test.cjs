@@ -896,3 +896,11 @@ test("CASE-NERV-1076: /work and /dashboard form controls use MD3 web components"
   assert.match(dashCss, /\.dash-refresh-btn\s*\{/);
   assert.match(dashCss, /\.dash-filter-select\s*\{/);
 });
+
+test("CASE-408: explicit navigation cancels queued refresh and livePulse never aborts navInFlight or overwrites route error state", () => {
+  const uiDir = path.resolve(__dirname, "..");
+  const navJs = fs.readFileSync(path.join(uiDir, "shell-ui/src/main/webapp/js/05-core-routing-nav.js"), "utf8");
+  assert.match(navJs, /if \(!opts\.livePulse\) cancelQueuedRefresh\(\);/);
+  assert.match(navJs, /if \(opts\.livePulse && \$\("nerv-view"\)\?\.querySelector\?\.\("\.nerv-route-error"\)\)/);
+  assert.match(navJs, /typeof navInFlight !== "undefined" && navInFlight/);
+});

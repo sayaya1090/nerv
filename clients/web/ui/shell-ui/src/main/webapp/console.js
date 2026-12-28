@@ -2371,6 +2371,7 @@
     if (canonical !== current) history.replaceState(history.state, "", BASE + canonical);
     const isAborted = () => Boolean(abortCtrl && abortCtrl.signal.aborted);
     const silent = Boolean(opts.silent) && !navInFlight;
+    if (!opts.livePulse) cancelQueuedRefresh();
     if (!silent) navInFlight = true;
     const version = ++page, menu = menuPath();
     drawMenu();
@@ -2655,7 +2656,10 @@
     if (!zone) return;
     cancelQueuedRefresh();
     if (!opts.livePulse && !opts.silent) dockFilledPath = "";
-    if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
+    if (opts.livePulse && $("nerv-view")?.querySelector?.(".nerv-route-error")) {
+      return;
+    }
+    if ((opts.livePulse && ((typeof navInFlight !== "undefined" && navInFlight) || (submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
         (opts.silent && isGuideFormProtected())) {
       queueRefresh(300);
       return;
@@ -2666,7 +2670,10 @@
       if (current!==epoch || zone!==reqZone) return;
       applyMenu(data);
       if (!opts.livePulse) refreshDockSeats({incremental:true});
-      if ((opts.livePulse && (isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
+      if (opts.livePulse && $("nerv-view")?.querySelector?.(".nerv-route-error")) {
+        return;
+      }
+      if ((opts.livePulse && ((typeof navInFlight !== "undefined" && navInFlight) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
           (opts.silent && isGuideFormProtected())) {
         queueRefresh(300);
         return;
