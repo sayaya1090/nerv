@@ -458,13 +458,15 @@ async function verifyCompanionList(page, width, count) {
   await page.setViewportSize({width, height:850});
   try {
     await loginTo(page, '/companions');
+    const registerCta = page.locator('#seats-new-cta-btn');
+    await registerCta.waitFor();
     const register = page.locator('.new-seat-panel > summary');
     await register.waitFor();
     const strip = page.locator('#team-hub-live-strip');
     const title = page.locator('[data-seat-card] .card-link-title').first();
     assert.equal(await page.locator('#companion-subtabs [data-companion-tab]').count(), 3);
     assert.equal(await strip.count(), 0);
-    assert.ok(await register.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+    assert.ok(await registerCta.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
     if (!count) {
       await page.locator('#nerv-view .empty').waitFor();
       await register.press('Enter');
