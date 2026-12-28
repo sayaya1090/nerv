@@ -76,7 +76,7 @@ class OfflineTest(unittest.TestCase):
                 return json.dumps([self.container]).encode()
             if command == "start":
                 self.assertEqual(opts["input"], b"archive")
-                return "\n".join(self.lines).encode()
+                return ("isolation-verified\n" + "\n".join(self.lines)).encode()
             self.assertEqual(args[5:], ["rm", "-f", cid])
             return b""
 
@@ -102,7 +102,8 @@ class OfflineTest(unittest.TestCase):
             job.raw = dict(binding=job.binding, scripts=op.scripts(self.sha), drill_run_id=run,
                            server="server", stopped=self.at(1), baseline=hashes, backup=hashes,
                            replacement={k: "b"*64 for k in hashes}, samples=self.samples,
-                           container="1"*64, runner=op.isolation(self.container, self.image), transport=self.lines)
+                           container="1"*64, runner=dict(op.isolation(self.container, self.image),
+                                                         preflight="isolation-verified"), transport=self.lines)
             job.save(root, binaries, self.at(4), dict(sha=self.sha, release_id=run, status="passed"))
             proof = job.replay(root / run)
             self.assertNotIn("pages", proof)

@@ -72,7 +72,12 @@ BOOT = r"""
 set -eu
 test "$$" = 1
 test "$(ls /sys/class/net)" = lo
+for cap in CapEff CapPrm CapBnd CapAmb CapInh; do
+  grep -Eq "^${cap}:[[:space:]]+0+$" /proc/1/status
+done
+grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/1/status
 test ! -e /run/secrets || test -z "$(ls -A /run/secrets)"
+echo isolation-verified
 cd /tmp
 tar xf -
 exec env -i HOME=/tmp PATH=/tmp/tools:/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_SSH_VARIANT=ssh \
@@ -123,11 +128,19 @@ def payload(site, sha, step):
     return data.getvalue()
 
 
+def dropped(caps):
+    # Podman expands --cap-drop=ALL into its default set. BOOT checks the
+    # effective and bounding sets before reading any candidate bytes.
+    defaults = set("CHOWN DAC_OVERRIDE FOWNER FSETID KILL NET_BIND_SERVICE SETFCAP SETGID SETPCAP SETUID SYS_CHROOT".split())
+    names = {c.upper().removeprefix("CAP_") for c in caps or []}
+    return "ALL" in names or defaults <= names
+
+
 def isolation(container, image):
     host = container["HostConfig"]
     require(container["Image"].removeprefix("sha256:") == image[7:] and
             container["Config"]["User"] == "65534:65534" and
-            "ALL" in [c.upper() for c in host["CapDrop"]] and not host.get("CapAdd") and
+            dropped(host["CapDrop"]) and not host.get("CapAdd") and
             host["NetworkMode"] == "none" and host["PidMode"] in ("", "private") and
             not host["Privileged"] and host["ReadonlyRootfs"] and not host.get("Binds")
             and not host.get("VolumesFrom") and not host.get("Devices") and
@@ -148,13 +161,16 @@ def execute(image, archive):
         # Default PID namespace is private. Confirm in inspect and as PID 1 in BOOT.
         cid = docker("create", "--pull=never", "-i", "--network=none",
                      "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
+                     "--tmpfs=/run/secrets:ro,noexec,nosuid,nodev,size=64k",
                      "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=256m,mode=1777", "--user=65534:65534",
                      "--entrypoint=/bin/bash", image, "-c", BOOT).decode().strip()
         require(re.fullmatch("[a-f0-9]{64}", cid), "invalid runner ID")
         try:
             info = isolation(json.loads(docker("inspect", cid))[0], image)
             lines = docker("start", "-ai", cid, data=archive).decode().splitlines()
-            return cid, info, lines
+            require(lines and lines[0] == "isolation-verified", "runner preflight incomplete")
+            info["preflight"] = lines[0]
+            return cid, info, lines[1:]
         finally:
             docker("rm", "-f", cid)
 
@@ -217,7 +233,7 @@ def proof(raw, binding, sha, image):
     scope, runner = binding["scope"], raw["runner"]
     require(runner["image"] == image and runner["network"] == "none" and
             runner["pid"] == "private" and runner["readonly"] and runner["user"] == "65534:65534" and
-            "ALL" in [c.upper() for c in runner["cap_drop"]] and
+            dropped(runner["cap_drop"]) and runner["preflight"] == "isolation-verified" and
             all(m == "tmpfs" for m in runner["mounts"]) and runner["tools"] == digest(canonical(TOOLS))
             and runner["boot"] == digest(BOOT.encode()), "runner configuration mismatch")
     run = raw["drill_run_id"]
