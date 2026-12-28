@@ -20,7 +20,7 @@
   "seats.memory.checked": "최근 기능 검사 (UTC)",
   "seats.memory.pending": "다음 실행에서 지원 여부 확인 예정",
   "seats.memory.codex": "지원되는 Codex에서 자동으로 관리합니다. 0.180.0은 기본적으로 6시간 유휴와 잔여 한도 25% 이상이 필요합니다. 세션 홈 간 기록은 공유하지 않습니다. 실제 회상과 정정 반영 여부는 미확인입니다.",
-  "seats.memory.agy": "GEMINI.md 명시 규칙만 적용합니다. /learn은 차단하며 네이티브 자동 회상은 미확인입니다.",
+  "seats.memory.agy": "GEMINI.md 선호만 적용합니다. print·상주 ACP에서 자동 저장·회상·중지 수단이 확인되지 않아 자동 기억을 요청하지 않습니다. /learn은 사용자 검토가 필요한 수동 명령입니다.",
   "seats.memory.admin": "변경은 워크스페이스 관리자만 가능합니다.",
   "seats.memory.enable": "선호 사용",
   "seats.memory.disable": "사용 중지",

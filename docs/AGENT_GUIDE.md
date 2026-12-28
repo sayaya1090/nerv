@@ -40,7 +40,7 @@
 - **결론부터 간결하게**, **테스트와 미확인 항목 요약**, **회상 테스트 표식** 중 하나를 선택할 수 있다. 설정은 워크스페이스, 구역, 좌석 및 제공자별로 분리한다. 대화에서 임의 텍스트를 자동 추출하거나 홈, 인증정보, 대화 DB를 다른 세션으로 복제하지 않는다.
 - **사용 중지**는 저장된 선택을 남기고 네이티브 옵션도 끈다. **선호 삭제**는 저장된 규칙과 관리 지침의 해당 규칙을 지우고 중지 상태를 남긴다. 두 동작 모두 재시작 후에도 유지된다. **선호 사용**으로 다시 켜도 꺼진 자동 기억은 별도로 **Codex 자동 기억 켜기**를 선택해야 한다. 변경은 다음 요청부터 적용한다. 이미 실행 중인 요청, 기존 대화 내용 및 제공자의 자체 기록까지 삭제하지 않는다. 비관리자에게는 저장된 규칙 이름과 변경 버튼을 표시하지 않는다.
 - Codex는 격리 홈의 `.codex/AGENTS.md`를 읽는다. 미설정이면 자동 기억을 기본 요청한다. **Codex 자동 기억 끄기**로 명시 선호만 유지할 수 있다. 다음 샌드박스 실행에서 같은 바이너리의 `--enable memories -c features.external_agent_memory_import=false -c memories.dedicated_tools=true features list`가 `memories stable true`를 반환할 때만 exec 또는 app-server에 옵션을 지정한다. Codex 0.180.0에서는 전용 검색 도구로 격리 홈의 개별 요약도 조회할 수 있다. 기능 목록은 전용 도구의 실제 호출 여부를 알려 주지 않는다. 표시값은 최근 기능 검사 결과이며 요약 생성이나 회상 성공을 보장하지 않는다. [0.180.0 기본 설정](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/config/src/types.rs)은 마지막 활동 후 6시간, 한도 25% 이상 잔여를 요구한다. 생성 및 사용 설정, 적격 대화, 이후 처리 기회가 필요하다. 격리 홈을 바꾸면 이전 홈의 자동 기억 DB는 이어지지 않는다.
-- Antigravity는 격리 홈의 `.gemini/GEMINI.md`에 지정 규칙을 적용한다. print 모드의 `--disable-slash-commands`를 유지한다. `/learn` 실행과 네이티브 자동 기억은 보장하지 않는다.
+- Antigravity는 격리 홈의 `.gemini/GEMINI.md`에 지정 규칙을 적용한다. print 모드의 `--disable-slash-commands`를 유지한다. `/learn`은 수동 승인 절차다. [print·상주 ACP 자동 기억 검증과 재검증 조건](antigravity-memory.md)을 참고한다.
 - `GET /api/seats`의 워크스페이스 응답에서 `seat_memory[seat_id]`를 확인한다. `disabled`, `empty`, `configured`, `stage_failed`, `restricted`, `unsupported`는 명시 선호의 상태다. `POST /api/seats/{seatID}/memory`에는 `operation` 하나를 보낸다. 허용값은 `enable`, `brief`, `tests`, `marker`, `native_on`, `native_off`, `disable`, `delete`다. 네이티브 옵션은 Codex 전용이다.
 
 #### 기본값 이행 및 격리

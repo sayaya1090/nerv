@@ -20,7 +20,7 @@
   "seats.memory.native": "Last launch option check",
   "seats.memory.pending": "Pending next launch check",
   "seats.memory.codex": "Supported Codex versions manage memories automatically. Version 0.180.0 defaults to 6 idle hours and 25% remaining quota. Session homes do not share records. Recall and corrections are unverified.",
-  "seats.memory.agy": "Explicit GEMINI.md rules only. /learn blocked. Automatic native recall unverified.",
+  "seats.memory.agy": "GEMINI.md preferences only. Automatic memory is not requested because saving, recall and stop controls are unverified for print and resident ACP. /learn requires manual review.",
   "seats.memory.admin": "Only workspace admins may change preferences.",
   "seats.memory.enable": "Enable preferences",
   "seats.memory.disable": "Disable",
