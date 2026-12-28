@@ -754,6 +754,9 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			return err
 		}
 		basePrompt := BuildPeerHandoffPrompt(c.ID, g.c.ID, p)
+		if writable && wc.RepoBacked {
+			basePrompt += fmt.Sprintf("\n\nNERV 관리 작업트리 기준: %s @ %s. Git 메타데이터는 하네스가 관리합니다. 직접 checkout, merge, reset하지 말고 기준이 다르면 경로와 SHA를 보고하세요.", branch, p.Revision)
+		}
 		_, syncBack := s.StageExistingHarnessSession(ctx, st, p.ToSession, wc.Path)
 		var todoMu sync.Mutex
 		var lines todoLineBuffer
@@ -780,6 +783,9 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		var before map[string]string
 		if writable {
 			before = snapshotProtectedCellPaths(wc.Path)
+			if err := peerProtectedReadError(before); err != nil {
+				return err
+			}
 		}
 		ownedRunIDs := make(map[string]struct{})
 		defer s.releaseSteeringLoopRuns(ownedRunIDs)
@@ -827,9 +833,16 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 					return d.Consult(turnCtx, port.ConsultRequest{StartDir: st.StartDir, RunID: turnRunID, SeatID: st.SeatID, SessionID: p.ToSession, Workdir: wc.Path, Zone: st.Zone, Prompt: message, Endpoint: ep, Model: st.Model, OnOutput: outFn, OnQuestion: onQ})
 				}
 			})
-			if writable && len(diffProtectedCellPaths(wc.Path, before)) > 0 {
-				finish()
-				return errors.New("peer modified a protected path")
+			if writable {
+				after := snapshotProtectedCellPaths(wc.Path)
+				if inspectErr := peerProtectedReadError(after); inspectErr != nil {
+					finish()
+					return inspectErr
+				}
+				if changed := compareProtectedCellPaths(wc.Path, before, after); len(changed) > 0 {
+					finish()
+					return fmt.Errorf("peer modified a protected path: %q. 보호 경로를 제외하고 재할당하거나 관리자에게 변경 승인을 요청하세요", changed)
+				}
 			}
 			liveTail := strings.TrimSpace(s.ActiveRunOutputSnapshot(turnRunID))
 			excerpt := strings.TrimSpace(turnOut.Text)
@@ -921,6 +934,9 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 				return err
 			}
 			cleanEphemeralHarnessBookkeeping(wc.Path)
+			if err := s.recheckPeerRelease(ctx, fresh, st.RepoID, branch, wc); err != nil {
+				return err
+			}
 			committed, changed, e := s.cells.CommitWorkCell(ctx, wc, "nerv: "+p.ID)
 			if e != nil {
 				return e
@@ -930,6 +946,15 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 				mergeLock := s.consultSessionLock("peer-merge\x00" + st.RepoID + "\x00" + branch)
 				mergeLock.Lock()
 				defer mergeLock.Unlock()
+				if isPeerChild(c) && strings.HasPrefix(branch, "release/") {
+					if prep, ok := s.cells.(interface {
+						PreparePeerIntegration(context.Context, string, string, string) error
+					}); ok {
+						if e := prep.PreparePeerIntegration(ctx, st.RepoID, branch, wc.HeadSHA); e != nil {
+							return e
+						}
+					}
+				}
 				integration, e := s.createRepoIntegrationCell(ctx, st.RepoID, p.ID, branch)
 				if e != nil {
 					return e
