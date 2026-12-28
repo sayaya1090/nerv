@@ -53,7 +53,6 @@ test('cases-ui and shell-ui i18n bundles define symmetric release-option keys in
     'cases.targetReleaseLabel',
     'cases.targetReleaseNone',
     'cases.autoMergeOnVerifyLabel',
-    'cases.autoMergeOnVerifyHint',
     'cases.targetReleaseBadge',
     'cases.autoMergeEnabledBadge',
     'cases.releaseOptionsSave',
@@ -75,14 +74,15 @@ test('CASE-NERV-537: auto-merge switch is disabled and guarded when target relea
   const css = readText('shell-ui/src/main/webapp/css/50-workspace-projects.css');
 
   const rxBindingsSrc = readText('ui-components/src/main/java/dev/sayaya/nerv/components/RxBindings.java');
+  assert.match(rxBindingsSrc, /if \(!hasRel\)\s*\{\s*if \(Boolean\.TRUE\.equals\(autoMerge\$\.getValue\(\)\)\) autoMerge\$\.next\(false\);\s*setSelected\(autoMergeSwitch, false\);/, 'clearing the release resets both the model and switch');
   assert.match(rxBindingsSrc, /autoMergeSwitch\.setAttribute\("disabled", ""\)/);
-  assert.match(createSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/, 'CaseCreateForm must guard auto-merge switch on target release selection');
+  assert.match(createSrc, /RxBindings\.bindReleaseAutoMergeGuard\(\s*targetReleaseSelect, autoMergeSwitch/, 'CaseCreateForm must guard auto-merge switch on target release selection');
   assert.match(createSrc, /cases\.autoMergeRequiresReleaseHint/);
 
-  assert.match(detailSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/, 'CaseDetailPanel must guard auto-merge switch on target release selection');
+  assert.match(detailSrc, /RxBindings\.bindReleaseAutoMergeGuard\(\s*relSelect, amSwitch/, 'CaseDetailPanel must guard auto-merge switch on target release selection');
   assert.match(detailSrc, /!chosenRel\.isEmpty\(\) && CaseCreateForm\.isSwitchSelected\(amSwitch\)/);
 
-  assert.match(inboxSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/, 'InboxDecisionCard must guard auto-merge switch on target release selection');
+  assert.match(inboxSrc, /RxBindings\.bindReleaseAutoMergeGuard\(\s*relSel, autoMergeSwitch/, 'InboxDecisionCard must guard auto-merge switch on target release selection');
   assert.match(inboxSrc, /inbox\.caseProp\.autoMergeRequiresReleaseHint/);
 
   assert.match(css, /\.case-auto-merge-toggle\.is-disabled\s*\{[^}]*cursor:\s*not-allowed;/s);
@@ -114,7 +114,6 @@ test('CASE-NERV-561: auto-merge toggle hides redundant enabled subtitle and wrap
 
 test('CASE-NERV-583: defaults to earliest active release and enables auto-merge ON when release is assigned', () => {
   const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
-  const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java') + '\n' + readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailOverviewTab.java');
   const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java') + '\n' + readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxProposalEditor.java');
 
   const rxBindingsSrc = readText('ui-components/src/main/java/dev/sayaya/nerv/components/RxBindings.java');
@@ -125,15 +124,10 @@ test('CASE-NERV-583: defaults to earliest active release and enables auto-merge 
   assert.match(createSrc, /String firstActiveReleaseId = "";/);
   assert.match(createSrc, /appendSelectOption\(targetReleaseSelect, rid, label, rid\.equals\(firstActiveReleaseId\)\);/);
   assert.match(createSrc, /BehaviorSubject<Boolean> autoMerge\$ = BehaviorSubject\.behavior\(!firstActiveReleaseId\.isEmpty\(\)\);/);
-  assert.match(createSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/);
 
-  // 3. CaseDetailPanel binds target release & auto-merge via shared guard
-  assert.match(detailSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/);
-
-  // 4. InboxDecisionCard / InboxProposalEditor defaults to first active release + auto-merge ON and submits defaults on approve
+  // 3. InboxDecisionCard / InboxProposalEditor defaults to first active release + auto-merge ON and submits defaults on approve
   assert.match(inboxSrc, /base\.defaultRelease = !base\.origRelease\.trim\(\)\.isEmpty\(\)\s*\?\s*base\.origRelease\.trim\(\)\s*:\s*firstActiveRelId;/s);
   assert.match(inboxSrc, /base\.defaultAutoMerge = !base\.defaultRelease\.isEmpty\(\)\s*&&\s*\(base\.origRelease\.trim\(\)\.isEmpty\(\) \|\| base\.origAutoMerge\);/s);
-  assert.match(inboxSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/);
   assert.match(inboxSrc, /String rel = \(host\.draftProposalReleases\.containsKey\(cardKey\)\s*\?\s*host\.draftProposalReleases\.get\(cardKey\)\s*:\s*base\.defaultRelease\)\.trim\(\);/s);
 });
 

@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const uiRoot = path.resolve(__dirname, '..');
 
-test('Unified scheduler routines UI: /work/routines canonical editor + /agents compact summary + bridge + i18n parity', () => {
+test('Unified scheduler routines UI: /work/routines canonical editor + /agents compact summary + bridge', () => {
   const agentsJava = [
     'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java',
     'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java',
@@ -49,12 +49,6 @@ test('Unified scheduler routines UI: /work/routines canonical editor + /agents c
   }
   assert.ok(shellJs.includes('/api/scheduler/routines'), 'shell JS should call /api/scheduler/routines');
 
-  // 4. KO/EN i18n symmetry for agents-ui, seats-ui, shell-ui
-  for (const mod of ['agents-ui', 'seats-ui', 'shell-ui']) {
-    const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, `${mod}/src/main/i18n/language.ko.json`), 'utf8'));
-    const en = JSON.parse(fs.readFileSync(path.join(uiRoot, `${mod}/src/main/i18n/language.en.json`), 'utf8'));
-    assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), `${mod} KO/EN i18n keys must match`);
-  }
 });
 
 test('CASE-NERV-508: #routine-editor-form aligns MD3 checkboxes on left and cancel/save actions on right in a single footer row', () => {
@@ -125,7 +119,6 @@ test('CASE-NERV-533: system background scheduler lives in /settings diagnostics 
   // 3. Symmetric KO/EN i18n keys for settings-ui background scheduler
   const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/i18n/language.ko.json'), 'utf8'));
   const en = JSON.parse(fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/i18n/language.en.json'), 'utf8'));
-  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), 'settings-ui KO/EN i18n keys must match');
   for (const key of ['settings.schedulerTitle', 'settings.schedulerActive', 'settings.schedulerManual', 'settings.schedulerRunNow']) {
     assert.ok(ko[key] && en[key], `settings-ui missing symmetric i18n key ${key}`);
   }

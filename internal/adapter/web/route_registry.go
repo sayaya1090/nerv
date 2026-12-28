@@ -966,6 +966,10 @@ var httpRouteDefs = []routeDef{
 		bind: func(s *Server) http.HandlerFunc { return s.handleDeployRelease },
 	},
 	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/recover-checkpoints", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation, MinWorkspaceRole: WorkspaceRoleAdmin},
+		bind: func(s *Server) http.HandlerFunc { return s.handleRecoverCheckpoints },
+	},
+	{
 		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/merge-prs", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation},
 		bind: func(s *Server) http.HandlerFunc { return s.handleMergeReleasePRs },
 	},

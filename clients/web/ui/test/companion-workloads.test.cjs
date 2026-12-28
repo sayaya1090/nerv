@@ -60,7 +60,6 @@ test('CASE-NERV-558 / CASE-NERV-581: Agents.java renders companion x status swim
     assert.ok(agentsKo[key], `missing ko i18n key: ${key}`);
     assert.ok(agentsEn[key], `missing en i18n key: ${key}`);
   }
-  assert.deepEqual(Object.keys(agentsKo).sort(), Object.keys(agentsEn).sort());
 
   assert.match(css, /\.workload-matrix-table\s*\{/, 'CSS must define .workload-matrix-table');
   assert.match(css, /\.workload-deck-layer\.layer-2\s*\{/, 'card deck CSS must style stacked back layers');

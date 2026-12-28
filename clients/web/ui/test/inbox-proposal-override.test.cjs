@@ -63,7 +63,6 @@ test('inbox-ui KO and EN i18n keys for caseProp extensions are symmetric', () =>
     'inbox.caseProp.targetRelease',
     'inbox.caseProp.targetReleaseNone',
     'inbox.caseProp.autoMergeLabel',
-    'inbox.caseProp.autoMergeHint',
   ];
   for (const k of keys) {
     assert.ok(typeof koI18n[k] === 'string' && koI18n[k].length > 0, `missing ko i18n key: ${k}`);

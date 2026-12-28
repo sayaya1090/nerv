@@ -444,10 +444,6 @@ func (s *Service) proposedIssueIDSet(ctx context.Context) (map[string]bool, erro
 	return seen, nil
 }
 
-func (s *Service) pickDefaultSeatForCase(ctx context.Context, z zone.Zone, externalRef, goal string) (string, error) {
-	return s.pickDefaultSeatForCaseInWorkspace(ctx, "", z, externalRef, goal)
-}
-
 func (s *Service) pickDefaultSeatForCaseInWorkspace(ctx context.Context, workspaceID string, z zone.Zone, externalRef, goal string) (string, error) {
 	allSeats, err := s.ListSeats(ctx, zone.Secure)
 	if err != nil || len(allSeats) == 0 {

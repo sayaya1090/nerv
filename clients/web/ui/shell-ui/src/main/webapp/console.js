@@ -6432,6 +6432,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         height: 36px !important;
         min-height: 36px !important;
       }
+      @media (max-width: 720px) {
+        :host(.dock-seat) .select,
+        :host(.dock-seat) .field {
+          height: var(--nerv-touch-size, 44px) !important;
+          min-height: var(--nerv-touch-size, 44px) !important;
+        }
+      }
       :host(.dock-seat) .field {
         overflow: hidden !important;
       }
@@ -6459,12 +6466,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         max-width: min(92vw, 760px) !important;
       }
       :host(.dock-seat) md-menu {
+        min-width: var(--__menu-min-width, 100%) !important;
         max-width: min(360px, calc(100vw - 24px)) !important;
         --md-menu-item-leading-space: 14px;
         --md-menu-item-trailing-space: 16px;
       }
       @media (max-width: 960px) {
         :host(.dock-seat) md-menu {
+          min-width: var(--__menu-min-width, 100%) !important;
+          max-width: var(--__menu-max-width, min(360px, calc(100vw - 24px))) !important;
           --md-menu-container-max-height: min(44dvh, 280px);
           max-height: min(44dvh, 280px) !important;
           z-index: 80 !important;
@@ -6826,82 +6836,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     return buckets;
   }
-  function dashboardCompanionRails(data, casesMap, visibleRoutines, visibleRuns, workRows, filters) {
-    const now = Number(data.at) || Date.now();
-    const pastMs = 24 * 3600000;
-    const futureMs = 6 * 3600000;
-    const winStart = now - pastMs;
-    const winSpan = pastMs + futureMs;
-    const pct = ts => Math.max(0, Math.min(98, ((ts - winStart) / winSpan) * 100));
-    const map = new Map();
-    const ensure = seat => {
-      const id = seat || "";
-      if (!id) return null;
-      if (!map.has(id)) map.set(id, {seat: id, caseCount: 0, routineCount: 0, items: []});
-      return map.get(id);
-    };
-    for (const row of workRows) {
-      const rail = ensure(row.owner);
-      if (!rail) continue;
-      if (row.type === "case") rail.caseCount++;
-      else rail.routineCount++;
-      const ts = row.at || now;
-      const clampedTs = row.status === "scheduled" ? Math.min(now + futureMs, Math.max(now, ts)) : Math.max(winStart, Math.min(now, ts));
-      const left = pct(clampedTs);
-      const width = row.status === "running" || row.status === "delayed" ? Math.max(6, pct(now) - left + 3) : 6;
-      rail.items.push({
-        kind: row.status,
-        type: row.type,
-        id: row.id,
-        title: row.title || row.id,
-        at: row.at,
-        left: Math.min(92, left),
-        width: Math.min(100 - Math.min(92, left), Math.max(5, width)),
-        path: row.run ? dashRun(row.type, row.path, row.run) : row.path
-      });
-    }
-    if (!filters.type || filters.type === "routine") {
-      for (const r of visibleRuns) {
-        if (!r.seat_id || (filters.seat_id && r.seat_id !== filters.seat_id)) continue;
-        const start = dashTime(r.started_at);
-        const end = dashTime(r.finished_at) || start;
-        if (!start || end < winStart) continue;
-        const rail = ensure(r.seat_id);
-        if (!rail) continue;
-        if (rail.items.some(it => it.id === r.run_id || (it.id === r.routine_id && it.kind !== "scheduled"))) continue;
-        const failed = ["error", "failed", "interrupted", "backoff", "incomplete"].includes(String(r.status || "").toLowerCase());
-        const left = pct(Math.max(winStart, start));
-        const right = pct(Math.min(now, Math.max(start + 1800000, end)));
-        rail.items.push({
-          kind: failed ? "failed" : "done",
-          type: "routine",
-          id: r.run_id || r.routine_id,
-          title: r.routine_title || r.title || r.routine_id || r.run_id,
-          at: end,
-          left: Math.min(92, left),
-          width: Math.max(4, Math.min(28, right - left)),
-          path: r.run_id ? dashRun("routine", "/work/routines/" + encodeURIComponent(r.routine_id || ""), r.run_id) : "/work/routines/" + encodeURIComponent(r.routine_id || "")
-        });
-      }
-      for (const rt of visibleRoutines) {
-        if (rt.seat_id && (!filters.seat_id || rt.seat_id === filters.seat_id)) ensure(rt.seat_id);
-      }
-    }
-    if (!filters.type || filters.type === "case") {
-      for (const c of casesMap.values()) {
-        if (c.assigned_seat && (!filters.seat_id || c.assigned_seat === filters.seat_id)) ensure(c.assigned_seat);
-      }
-    }
-    const active = [], idle = [];
-    for (const rail of map.values()) {
-      rail.items.sort((a, b) => (a.at || 0) - (b.at || 0));
-      if (rail.items.length) active.push(rail);
-      else idle.push(rail.seat);
-    }
-    active.sort((a, b) => b.items.length - a.items.length || a.seat.localeCompare(b.seat));
-    idle.sort();
-    return {active, idle, nowPct: pct(now)};
-  }
   function dashboardModel(data, currentZone, workspace, filters) {
     const visible = item => item && (!item.zone || item.zone === currentZone) &&
       (!workspace || !item.workspace_id || item.workspace_id === workspace);
@@ -7052,12 +6986,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
     const workList = [...work.values()];
-    const visibleRoutines = [...new Map((data.routines || []).filter(visible).map(r => [r.id, r])).values()];
-    const visibleRuns = [...runs.values()];
     return {actions:[...actions.values()].sort((a,b) => a.rank-b.rank || (a.first || Infinity)-(b.first || Infinity)),
       work:workList, owners:[...owners].sort(), deployed:[...deployed.values()], pipeline,
-      trend: dashboardDailyTrend(data, currentZone, workspace, filters),
-      rails: dashboardCompanionRails(data, cases, visibleRoutines, visibleRuns, workList, filters)};
+      trend: dashboardDailyTrend(data, currentZone, workspace, filters)};
   }
 
   function mountDashWorkloadShell(root) {
@@ -8168,81 +8099,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         add(box,"h2","",label(key));
         return box;
       }
-      // Companion timeline rail chart + reused .workload-bar
-      const railBox = section("rails", "dash-rails");
-      railBox.dataset.dashPriority = "secondary";
-      const railSub = add(railBox,"div","dash-viz-head");
-      add(railSub,"small","dash-viz-muted",label("railsWindow"));
-      const railLegend = add(railSub,"span","dash-viz-legend");
-      add(railLegend,"span","dash-legend-item is-running",label("running"));
-      add(railLegend,"span","dash-legend-item is-delayed",label("delayed"));
-      add(railLegend,"span","dash-legend-item is-fail",label("failed"));
-      add(railLegend,"span","dash-legend-item is-scheduled",label("scheduled"));
-      if (incomplete) {
-        add(railBox,"p","dash-alert",label("partial"));
-      } else if (!model.rails.active.length && !model.rails.idle.length) {
-        add(railBox,"p","",label("railsEmpty"));
-      } else {
-        const railList = add(railBox,"div","dash-rail-list");
-        for (const rail of model.rails.active) {
-          const rowEl = add(railList,"div","dash-rail-row");
-          const headEl = add(rowEl,"div","dash-rail-head");
-          link(headEl,seatName(rail.seat),"/companions/" + encodeURIComponent(rail.seat) + "?tab=work","dash-rail-seat");
-          const totalLoad = rail.caseCount + rail.routineCount;
-          if (totalLoad > 0) {
-            const wBar = add(headEl,"div","workload-bar dash-rail-workload");
-            wBar.setAttribute("aria-hidden","true");
-            if (rail.caseCount) {
-              const segC = add(wBar,"span","workload-bar-cases");
-              segC.style.flexGrow = String(rail.caseCount);
-            }
-            if (rail.routineCount) {
-              const segR = add(wBar,"span","workload-bar-routines");
-              segR.style.flexGrow = String(rail.routineCount);
-            }
-            add(headEl,"small","dash-rail-counts",label("case") + " " + rail.caseCount + " · " + label("routine") + " " + rail.routineCount);
-          }
-          const track = add(rowEl,"div","dash-rail-track");
-          track.setAttribute("role","list");
-          track.setAttribute("aria-label",seatName(rail.seat) + " · " + label("rails"));
-          const nowLine = add(track,"span","dash-rail-now");
-          nowLine.style.left = model.rails.nowPct.toFixed(1) + "%";
-          nowLine.title = label("railsNow");
-          nowLine.setAttribute("aria-hidden","true");
-          const laneEnds = [];
-          for (const seg of rail.items.slice(-8)) {
-            const effWidth = Math.max(seg.width, 10);
-            const effLeft = Math.min(100 - effWidth, seg.left);
-            let lane = laneEnds.findIndex(end => end <= effLeft + 0.5);
-            if (lane < 0) {
-              lane = laneEnds.length;
-              laneEnds.push(effLeft + effWidth);
-            } else {
-              laneEnds[lane] = effLeft + effWidth;
-            }
-            const segLink = link(track,seg.id,seg.path,"dash-rail-seg");
-            segLink.setAttribute("role","listitem");
-            segLink.dataset.kind = seg.kind;
-            segLink.style.setProperty("--rail-left", effLeft.toFixed(1) + "%");
-            segLink.style.setProperty("--rail-width", effWidth.toFixed(1) + "%");
-            segLink.style.setProperty("--rail-lane", String(lane));
-            const segLabel = [label(seg.kind), seg.id, seg.title, seg.at ? dashStamp(seg.at) : ""].filter(Boolean).join(" · ");
-            segLink.setAttribute("aria-label", segLabel);
-            segLink.title = segLabel;
-          }
-          if (laneEnds.length > 1) track.style.setProperty("--rail-lanes", String(laneEnds.length));
-        }
-        if (model.rails.idle.length) {
-          const idleDetails = add(railBox,"details","dash-rails-idle");
-          add(idleDetails,"summary","",label("railsIdle").replace("{count}", String(model.rails.idle.length)));
-          const idleWrap = add(idleDetails,"div","dash-rails-idle-list");
-          for (const seat of model.rails.idle) {
-            link(idleWrap,seatName(seat),"/companions/" + encodeURIComponent(seat) + "?tab=work","dash-idle-seat-link");
-          }
-        }
-      }
-
-      const activeBox = section("activeWork", "dash-active-work");
+      const activeBox = section("activeWork", "dash-span-full dash-active-work");
       activeBox.dataset.dashPriority = "secondary";
       const activeWorkRows = model.work
         .filter(w => w.status === "running" || w.status === "delayed")
@@ -20412,6 +20269,37 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       destination.addEventListener("change", () => selectDockDestination(destination.value));
     }
     const mobileDockMQ = window.matchMedia?.("(max-width: 960px)");
+    const syncDockPickerMenuGeometry = picker => {
+      if (!picker || picker.hidden) return;
+      if (dockEl?.classList.contains("is-opening")) {
+        dockEl.classList.remove("is-opening");
+      }
+      const rect = picker.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const vw = Math.round(window.visualViewport?.width || window.innerWidth || 0);
+      const isMobile = Boolean(mobileDockMQ?.matches);
+      if (isMobile && vw > 0) {
+        const rightSpace = Math.max(160, Math.floor(vw - Math.max(12, rect.left) - 12));
+        const triggerW = Math.round(rect.width);
+        const minW = Math.min(triggerW, rightSpace);
+        const maxW = Math.min(360, Math.max(minW, rightSpace));
+        picker.style.setProperty("--__menu-min-width", `${minW}px`);
+        picker.style.setProperty("--__menu-max-width", `${maxW}px`);
+      } else {
+        picker.style.setProperty("--__menu-min-width", `${Math.round(rect.width)}px`);
+        picker.style.removeProperty("--__menu-max-width");
+      }
+    };
+    const repositionOpenDockPickers = () => {
+      for (const picker of [seatSel, destination]) {
+        if (!picker || !picker.open) continue;
+        syncDockPickerMenuGeometry(picker);
+        const menu = picker.shadowRoot?.querySelector?.("md-menu");
+        if (menu && typeof menu.reposition === "function") {
+          menu.reposition();
+        }
+      }
+    };
     const syncDockPickerPositioning = () => {
       const mode = mobileDockMQ?.matches ? "fixed" : "popover";
       for (const picker of [seatSel, destination]) {
@@ -20422,10 +20310,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if ("menuPositioning" in picker && picker.menuPositioning !== mode) {
           picker.menuPositioning = mode;
         }
+        if (!picker.dataset.dockMenuGeoBound) {
+          picker.dataset.dockMenuGeoBound = "1";
+          picker.addEventListener("pointerdown", () => syncDockPickerMenuGeometry(picker), { passive: true });
+          picker.addEventListener("focus", () => syncDockPickerMenuGeometry(picker));
+          picker.addEventListener("opening", () => syncDockPickerMenuGeometry(picker));
+        }
       }
+      repositionOpenDockPickers();
     };
     syncDockPickerPositioning();
     mobileDockMQ?.addEventListener?.("change", syncDockPickerPositioning);
+    window.addEventListener("scroll", repositionOpenDockPickers, { passive: true });
+    window.visualViewport?.addEventListener?.("resize", repositionOpenDockPickers);
+    window.visualViewport?.addEventListener?.("scroll", repositionOpenDockPickers);
     const autoSizeInput = () => {
       if (!input) return;
       input.style.height = "auto";

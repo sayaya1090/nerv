@@ -197,17 +197,16 @@ test('CASE-NERV-1008 / CASE-NERV-1068: dashboard model produces companion rails,
 
   const m = model(data);
 
-  // 1. Companion rails: active companions separated from idle, workload counts preserved
-  assert.ok(m.rails && Array.isArray(m.rails.active) && Array.isArray(m.rails.idle));
-  const devA = m.rails.active.find(r => r.seat === 'dev-a');
-  assert.ok(devA, 'dev-a should be in active rails');
-  assert.equal(devA.caseCount, 1);
-  assert.equal(devA.routineCount, 1);
-  assert.ok(devA.items.some(it => it.kind === 'running'));
-  assert.ok(devA.items.some(it => it.kind === 'scheduled'));
-  assert.ok(devA.items.some(it => it.kind === 'done'));
-  assert.ok(m.rails.idle.includes('idle-seat') && m.rails.idle.includes('idle-bot'));
-  assert.equal(model(data, {seat_id: 'dev-a'}).rails.active.length, 1);
+  // 1. Duplicate companion activity rails removed (CASE-NERV-1097)
+  assert.equal(m.rails, undefined);
+  for (const key of ['dashboard.rails', 'dashboard.railsWindow', 'dashboard.railsNow', 'dashboard.railsEmpty', 'dashboard.railsIdle']) {
+    assert.equal(ko[key], undefined, `removed ko key ${key} must not linger`);
+    assert.equal(en[key], undefined, `removed en key ${key} must not linger`);
+  }
+  const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+  const dashCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/css/23-dashboard.css'), 'utf8');
+  assert.doesNotMatch(dashJs, /dashboardCompanionRails|dash-rails|dash-rail-/);
+  assert.doesNotMatch(dashCss, /\.dash-rail-|\.dash-rails/);
 
   // 2. Hill chart removed (CASE-NERV-1068)
   assert.equal(m.hill, undefined);
@@ -235,7 +234,6 @@ test('CASE-NERV-1008 / CASE-NERV-1068: dashboard model produces companion rails,
   // 5. Symmetric KO/EN keys for remaining dashboard visualization labels
   const keys = [
     'dashboard.flowRatio', 'dashboard.trend7d', 'dashboard.trendEmpty', 'dashboard.trendOk', 'dashboard.trendFail',
-    'dashboard.rails', 'dashboard.railsWindow', 'dashboard.railsNow', 'dashboard.railsEmpty', 'dashboard.railsIdle',
     'dashboard.stageBar'
   ];
   for (const key of keys) {

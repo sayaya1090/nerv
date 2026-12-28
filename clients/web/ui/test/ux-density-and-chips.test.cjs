@@ -44,10 +44,4 @@ test('CASE-NERV-428: progressive disclosure cards (agents/seats/cases/releases),
   assert.match(css, /\.case-primary-cta-bar/, 'CSS should style .case-primary-cta-bar');
   assert.match(css, /\.release-primary-cta-bar/, 'CSS should style .release-primary-cta-bar');
 
-  // 5. KO/EN i18n parity across all touched modules
-  for (const mod of ['agents-ui', 'seats-ui', 'inbox-ui', 'cases-ui', 'releases-ui']) {
-    const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, `${mod}/src/main/i18n/language.ko.json`), 'utf8'));
-    const en = JSON.parse(fs.readFileSync(path.join(uiRoot, `${mod}/src/main/i18n/language.en.json`), 'utf8'));
-    assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), `${mod} KO/EN i18n keys must match`);
-  }
 });

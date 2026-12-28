@@ -104,15 +104,14 @@ async function check(browser, width) {
     assert.equal(await board.locator('.dash-gate-unknown').count(),1);
     assert.match(await board.locator('.dash-active-work').textContent(),/qa/);
     assert.match(await board.locator('.dash-active-work .dash-action-link').getAttribute('href'),/work\/runs\/RUN-2/);
-    // CASE-NERV-1008 / CASE-NERV-1068: flow ratio bar, 7d trend SVG, release stage lineage bar, companion rails + workload-bar (hill chart removed)
+    // CASE-NERV-1008 / CASE-NERV-1068 / CASE-NERV-1097: flow ratio bar, 7d trend SVG, release stage lineage bar (hill chart & duplicate companion rails removed)
     await board.locator('.dash-flow-ratio a').first().waitFor();
     await board.locator('.dash-trend-svg').waitFor();
     assert.ok((await board.locator('.dash-stage-bar .dash-stage-node').count()) >= 2);
     assert.ok((await board.locator('.dash-stage-bar .dash-stage-node[data-tone="blocked"]').count()) >= 1);
-    assert.ok((await board.locator('.dash-rails .dash-rail-row').count()) >= 2);
-    assert.ok((await board.locator('.workload-bar.dash-rail-workload').count()) >= 2);
+    assert.equal(await board.locator('.dash-rails, .dash-rail-row').count(), 0, 'duplicate companion activity rails must be removed from /dashboard');
     assert.equal(await board.locator('.dash-hill, .dash-hill-svg').count(), 0, 'hill chart must be removed from /dashboard');
-    const vizClipped = await board.locator('.dash-rail-row, .dash-flow-viz').evaluateAll(els => els.some(e => e.scrollWidth > e.clientWidth + 2));
+    const vizClipped = await board.locator('.dash-flow-viz').evaluateAll(els => els.some(e => e.scrollWidth > e.clientWidth + 2));
     assert.equal(vizClipped, false, 'dashboard visualizations must not clip horizontally at width ' + width);
     if (width <= 430) {
       const orderOk = await page.evaluate(() => {

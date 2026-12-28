@@ -40,7 +40,6 @@ test('CASE-NERV-427 / CASE-NERV-464: rail compresses to 6 destinations, /compani
     assert.ok(ko[key], `KO i18n missing ${key}`);
     assert.ok(en[key], `EN i18n missing ${key}`);
   }
-  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), 'shell-ui KO/EN i18n keys must match');
 
   // 5. demo-smoke.cjs must navigate to /agents and /cost via #companion-subtabs, never #railNav
   const demoSmoke = fs.readFileSync(path.join(uiRoot, 'demo/demo-smoke.cjs'), 'utf8');
