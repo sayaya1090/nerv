@@ -370,6 +370,14 @@
         if (b.kind === "compaction" && b.active) b.active = false;
       }
     };
+    const finishRunningTools = ({onlyNoCallId = false} = {}) => {
+      for (const it of allToolItems) {
+        if (it.status !== "running") continue;
+        if (onlyNoCallId && it.callId) continue;
+        it.status = "done";
+        if (it.callId) runningByCallId.delete(it.callId);
+      }
+    };
     for (const rawLine of splitLines) {
       const line = rawLine.trim();
       if (line.startsWith("[tool:start] ") || line.startsWith("[tool:done] ") || line.startsWith("[tool:fail] ") || line.startsWith("[tool] ") || line.startsWith("[cmd] ")) {
@@ -381,7 +389,7 @@
           if (parsedTool.callId && runningByCallId.has(parsedTool.callId)) {
             target = runningByCallId.get(parsedTool.callId);
             runningByCallId.delete(parsedTool.callId);
-          } else if (!parsedTool.callId && parsedTool.name) {
+          } else if (parsedTool.name) {
             const wantLower = parsedTool.name.toLowerCase();
             for (let i = allToolItems.length - 1; i >= 0; i--) {
               const cand = allToolItems[i];
@@ -457,9 +465,34 @@
         const pipe = rest.indexOf(" | ");
         const role = (pipe > 0 ? rest.slice(0, pipe) : rest).trim() || "subagent";
         const detail = pipe > 0 ? rest.slice(pipe + 3).trim() : "";
-        blocks.push({kind: "subagent", status, role, detail});
+        if (status === "done" || status === "fail") {
+          const wantRole = role.toLowerCase();
+          let matched = null;
+          let runningCount = 0;
+          let lastRunning = null;
+          for (let i = blocks.length - 1; i >= 0; i--) {
+            const b = blocks[i];
+            if (b.kind !== "subagent" || b.status !== "running") continue;
+            runningCount++;
+            if (!lastRunning) lastRunning = b;
+            if (!matched && b.role && b.role.toLowerCase() === wantRole) {
+              matched = b;
+            }
+          }
+          const target = matched || ((wantRole === "subagent" || runningCount === 1) ? lastRunning : null);
+          if (target) {
+            target.status = status;
+            if (detail) target.detail = detail;
+            if ((!target.role || target.role === "subagent") && role) target.role = role;
+          } else {
+            blocks.push({kind: "subagent", status, role, detail});
+          }
+        } else {
+          blocks.push({kind: "subagent", status, role, detail});
+        }
       } else if (line.startsWith("[thinking] ")) {
         finishActiveCompactions();
+        finishRunningTools({onlyNoCallId: true});
         const tLine = line.slice("[thinking] ".length);
         thinkingLines.push(tLine);
         if (curKind !== "thinking") { flushBlock(); curKind = "thinking"; }
@@ -467,7 +500,10 @@
       } else {
         textLines.push(rawLine);
         if (line === "" && curKind !== "text") continue;
-        if (line !== "") finishActiveCompactions();
+        if (line !== "") {
+          finishActiveCompactions();
+          finishRunningTools({onlyNoCallId: false});
+        }
         if (curKind !== "text") { flushBlock(); curKind = "text"; }
         curBuf.push(rawLine);
       }
