@@ -24,6 +24,7 @@ var preferenceRules = map[string]string{
 }
 
 type SeatMemory struct {
+	Defaulted  bool   `json:"defaulted,omitempty"`
 	Provider   string `json:"provider,omitempty"`
 	Status     string `json:"status"`
 	Enabled    bool   `json:"enabled"`
@@ -35,7 +36,7 @@ type SeatMemory struct {
 }
 
 func safeMemoryDir(root string) bool {
-	if root == "" {
+	if fi, err := os.Stat(root); root == "" || err != nil || !fi.IsDir() {
 		return false
 	}
 	info, err := os.Lstat(filepath.Join(root, "seat-memory"))
@@ -70,18 +71,30 @@ func (s *Service) SeatMemory(st archetype.Seat, ws string) SeatMemory {
 	if file == "" {
 		return SeatMemory{Status: "restricted"}
 	}
-	raw, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return SeatMemory{Status: "disabled"}
-	}
 	var m SeatMemory
-	if err != nil || json.Unmarshal(raw, &m) != nil || m.Preference != "" && preferenceRules[m.Preference] == "" {
+	info, err := os.Lstat(file)
+	missing := errors.Is(err, os.ErrNotExist)
+	switch {
+	case missing:
+		m = SeatMemory{Defaulted: true, Enabled: true, Native: st.Delegate == "codex"}
+	case err != nil || !info.Mode().IsRegular():
 		return SeatMemory{Status: "restricted"}
+	default:
+		raw, err := os.ReadFile(file)
+		var stored struct {
+			Enabled    *bool  `json:"enabled"`
+			Native     bool   `json:"native"`
+			Preference string `json:"preference"`
+			Defaulted  bool   `json:"defaulted"`
+		}
+		if err != nil || json.Unmarshal(raw, &stored) != nil || stored.Enabled == nil || stored.Preference != "" && preferenceRules[stored.Preference] == "" {
+			return SeatMemory{Status: "restricted"}
+		}
+		m = SeatMemory{Defaulted: stored.Defaulted, Enabled: *stored.Enabled, Native: *stored.Enabled && stored.Native && st.Delegate == "codex", Preference: stored.Preference}
 	}
 	m.Status = "disabled"
-	m.Runtime, m.Summary, m.CheckedAt = "", "", ""
 	if m.Enabled {
-		if _, err := os.Stat(file + ".failed"); err == nil {
+		if _, err := os.Lstat(file + ".failed"); !errors.Is(err, os.ErrNotExist) {
 			m.Status = "stage_failed"
 			if m.Native {
 				m.Runtime = "restricted"
@@ -92,9 +105,21 @@ func (s *Service) SeatMemory(st archetype.Seat, ws string) SeatMemory {
 		if m.Preference != "" {
 			m.Status = "configured"
 		}
-		if m.Native && st.Delegate == "codex" {
+		if m.Native {
 			m.Runtime = "pending"
-			if b, e := os.ReadFile(file + ".probe"); e == nil {
+			// Do not attribute a stale probe to a missing policy.
+			if missing {
+				return m
+			}
+			if info, err := os.Lstat(file + ".probe"); !errors.Is(err, os.ErrNotExist) {
+				m.Runtime = "restricted"
+				if err != nil || !info.Mode().IsRegular() {
+					return m
+				}
+				b, e := os.ReadFile(file + ".probe")
+				if e != nil {
+					return m
+				}
 				var probe SeatMemory
 				if json.Unmarshal(b, &probe) != nil {
 					probe.Runtime = string(b)
@@ -118,7 +143,9 @@ func (s *Service) SeatMemory(st archetype.Seat, ws string) SeatMemory {
 	return m
 }
 
-func saveMemoryFile(path string, data []byte) error {
+func saveMemoryFile(path string, data []byte) error { return writeMemoryFile(path, data, false) }
+
+func writeMemoryFile(path string, data []byte, createOnly bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
@@ -130,6 +157,10 @@ func saveMemoryFile(path string, data []byte) error {
 	_, err = f.Write(data)
 	if e := f.Close(); err != nil || e != nil {
 		return errors.Join(err, e)
+	}
+	if createOnly {
+		// Do not overwrite a concurrent administrator opt-out.
+		return os.Link(f.Name(), path)
 	}
 	return os.Rename(f.Name(), path)
 }
@@ -173,15 +204,10 @@ func (s *Service) ChangeSeatMemory(st archetype.Seat, ws, op string) error {
 	if err := os.Remove(file + ".probe"); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if op == "delete" {
-		if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	} else {
-		b, _ := json.Marshal(SeatMemory{Enabled: m.Enabled, Preference: m.Preference, Native: m.Native})
-		if err := saveMemoryFile(file, b); err != nil {
-			return err
-		}
+	// A disabled record distinguishes deletion from a never-configured seat.
+	b, _ := json.Marshal(SeatMemory{Enabled: m.Enabled, Preference: m.Preference, Native: m.Native})
+	if err := saveMemoryFile(file, b); err != nil {
+		return err
 	}
 	// Remove only materialized NERV rules, never native transcripts or auth.
 	changed = true
@@ -227,6 +253,23 @@ func (s *Service) ChangeSeatMemory(st archetype.Seat, ws, op string) error {
 	return nil
 }
 
+// Session homes are keyed by provider and seat, not by workspace. A seat
+// transfer must not authorize the old home's native store under a new key.
+func bindMemoryHome(grant, key string) bool {
+	owner := grant + ".owner"
+	if err := writeMemoryFile(owner, []byte(key), true); err == nil {
+		return true
+	} else if !errors.Is(err, os.ErrExist) {
+		return false
+	}
+	info, err := os.Lstat(owner)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	raw, err := os.ReadFile(owner)
+	return err == nil && string(raw) == key
+}
+
 func memoryGrant(root, home string) string {
 	return filepath.Join(root, "seat-memory", fmt.Sprintf("grant-%x", sha256.Sum256([]byte(home))))
 }
@@ -248,13 +291,31 @@ func (s *Service) scopedInstructions(st archetype.Seat, session, ws string, fres
 		if file == "" {
 			return s.seatInstructionsForTurn(st, session, fresh)
 		}
+		// Only the launch path may materialize defaults. The delegate independently
+		// reads the policy before accepting a per-home grant.
+		if m.Defaulted {
+			if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
+				data, _ := json.Marshal(SeatMemory{Defaulted: true, Enabled: true, Native: m.Native})
+				if err := writeMemoryFile(file, data, true); err != nil {
+					if !errors.Is(err, os.ErrExist) {
+						_ = saveMemoryFile(file+".failed", []byte("restricted"))
+					}
+					return s.seatInstructionsForTurn(st, session, fresh)
+				}
+			} else if err != nil {
+				return s.seatInstructionsForTurn(st, session, fresh)
+			}
+		}
 		copySeat := st
 		copySeat.Instructions = memoryHeader + filepath.Base(file) + " -->\n" + strings.TrimSpace(st.Instructions) + "\n" + preferenceRules[m.Preference]
+		if m.Native {
+			copySeat.Instructions += "\nUse provider-managed memories only when relevant to this task. Current instructions, corrections and permissions take precedence. Do not retain credentials, sensitive data or other agents’ conversations. Consolidate repeated facts and discard superseded information."
+		}
 		if _, ok := s.stageSeatSessionHomeInstructions(copySeat, session); ok {
 			_ = os.Remove(file + ".failed")
 			if m.Native && grant != "" {
 				key := filepath.Base(file)
-				if err := saveMemoryFile(grant, []byte(key)); err != nil {
+				if !bindMemoryHome(grant, key) || saveMemoryFile(grant, []byte(key)) != nil {
 					_ = saveMemoryFile(file+".probe", []byte("restricted"))
 				}
 			}

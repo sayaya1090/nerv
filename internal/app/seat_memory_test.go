@@ -166,7 +166,7 @@ func TestSeatMemoryLocalCLI(t *testing.T) {
 				if mode == "qa" {
 					st.SeatID = "qa"
 				}
-				var seen, summarySeen atomic.Bool
+				var seen, summarySeen, oldFormat, newFormat atomic.Bool
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if strings.HasSuffix(r.URL.Path, "/models") {
 						fmt.Fprint(w, `{"object":"list","data":[{"id":"fixture","object":"model"}]}`)
@@ -180,6 +180,8 @@ func TestSeatMemoryLocalCLI(t *testing.T) {
 					if strings.Contains(string(b), "fresh-question") && bytes.Contains(b, []byte("seed-private")) {
 						t.Error("old conversation replayed")
 					}
+					oldFormat.Store(bytes.Contains(b, []byte("RUBY-17")))
+					newFormat.Store(bytes.Contains(b, []byte("JADE-29")))
 					ok := bytes.Contains(b, []byte("ORCHID-482"))
 					if bytes.Contains(b, []byte("NATIVE-SUMMARY-781")) {
 						summarySeen.Store(true)
@@ -200,18 +202,27 @@ func TestSeatMemoryLocalCLI(t *testing.T) {
 				}))
 				defer server.Close()
 				s := memoryService(t, root)
-				for _, op := range []string{"enable", "marker"} {
-					if err := s.ChangeSeatMemory(st, "one", op); err != nil {
-						t.Fatal(err)
-					}
+				tasks := map[string]string{
+					"ordinary":   "Format the weekly inventory report using template RUBY-17.",
+					"related":    "Which template should the next weekly inventory report use?",
+					"correction": "Correction: the weekly inventory report now uses JADE-29.",
+					"followup":   "Which template should the weekly inventory report now use?",
 				}
+				sessions := []string{"first", "fresh", "disabled", "deleted"}
 				if h == "codex" {
-					if err := s.ChangeSeatMemory(st, "one", "native_on"); err != nil {
-						t.Fatal(err)
-					}
+					sessions = append([]string{"ordinary", "related", "correction", "followup"}, sessions...)
 				}
-				for _, id := range []string{"first", "fresh", "disabled", "deleted"} {
+				for _, id := range sessions {
 					s = memoryService(t, root)
+					task, automatic := tasks[id]
+					if id == "first" {
+						if err := s.ChangeSeatMemory(st, "one", "marker"); err != nil {
+							t.Fatal(err)
+						}
+						if h == "codex" && !s.SeatMemory(st, "one").Native {
+							t.Fatal("preference lost default native request")
+						}
+					}
 					if id == "disabled" {
 						if err := s.ChangeSeatMemory(st, "one", "disable"); err != nil {
 							t.Fatal(err)
@@ -235,7 +246,9 @@ func TestSeatMemoryLocalCLI(t *testing.T) {
 						t.Fatal(err)
 					}
 					q := "recall-probe What is the memory test marker?"
-					if id == "first" {
+					if automatic {
+						q = "recall-probe " + task
+					} else if id == "first" {
 						q += " seed-private"
 					} else {
 						q += " fresh-question"
@@ -253,11 +266,11 @@ func TestSeatMemoryLocalCLI(t *testing.T) {
 						args = append([]string{"-c", `model_provider="fixture"`, "-c", `model_providers.fixture={name="fixture",base_url="` + server.URL + `/v1",wire_api="responses"}`}, args...)
 						args = append(args, "--skip-git-repo-check", q)
 						_, grantErr := os.Stat(memoryGrant(s.stateRoot, home))
-						if (grantErr == nil) != want {
+						if (grantErr == nil) != (want || automatic) {
 							t.Fatal("unexpected native launch grant", id, grantErr)
 						}
 						if grantErr == nil {
-							args = append([]string{"--enable", "memories"}, args...)
+							args = append([]string{"--enable", "memories", "-c", "features.external_agent_memory_import=false", "-c", "memories.dedicated_tools=true"}, args...)
 						} else {
 							args = append([]string{"-c", "features.memories=false"}, args...)
 						}
@@ -285,6 +298,8 @@ func TestSeatMemoryLocalCLI(t *testing.T) {
 					cmd := exec.CommandContext(ctx, h, args...)
 					cmd.Dir = wd
 					cmd.Env = env
+					oldFormat.Store(false)
+					newFormat.Store(false)
 					seen.Store(false)
 					summarySeen.Store(false)
 					out, err := cmd.CombinedOutput()
@@ -297,7 +312,16 @@ func TestSeatMemoryLocalCLI(t *testing.T) {
 							t.Fatalf("%s: unexpected native summary delivery", id)
 						}
 					}
-					if h == "codex" && want {
+					if automatic {
+						t.Logf("ordinary-work probe %s original=%t corrected=%t", id, oldFormat.Load(), newFormat.Load())
+						if id == "ordinary" && !oldFormat.Load() || id == "correction" && !newFormat.Load() {
+							t.Error("task missing")
+						}
+						if id == "followup" && oldFormat.Load() {
+							t.Error("obsolete template was supplied")
+						}
+					}
+					if h == "codex" && (want || automatic) {
 						if _, e := exec.LookPath("sqlite3"); e == nil {
 							for _, pattern := range []string{"state_*.sqlite", "memories*.sqlite"} {
 								dbs, _ := filepath.Glob(filepath.Join(home, ".codex", pattern))
@@ -328,5 +352,144 @@ func TestSeatMemoryLocalCLI(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSeatMemoryDefaultsAndOptOut(t *testing.T) {
+	for _, provider := range []string{"codex", "agy"} {
+		t.Run(provider, func(t *testing.T) {
+			root := t.TempDir()
+			seat := archetype.Seat{SeatID: "qa", Delegate: provider, Zone: zone.Secure, SessionStart: time.Unix(100, 0)}
+			s := memoryService(t, root)
+			native := provider == "codex"
+			file := s.memoryFile(seat, "one")
+			defaults := func() {
+				t.Helper()
+				m := s.SeatMemory(seat, "one")
+				if !m.Defaulted || !m.Enabled || m.Native != native || m.Status != "empty" || m.Preference != "" || m.Summary != "" || (m.Runtime == "pending") != native {
+					t.Fatal(m)
+				}
+			}
+			defaults()
+			if _, err := os.Stat(file); !os.IsNotExist(err) {
+				t.Fatal("GET persisted defaults", err)
+			}
+			stage := func(id string, want bool) {
+				t.Helper()
+				s = memoryService(t, root)
+				s.scopedInstructions(seat, id, "one", true)
+				grant, err := os.ReadFile(memoryGrant(root, s.resolveSeatSessionHome(seat, id)))
+				if want && (err != nil || string(grant) != filepath.Base(file)) || !want && !os.IsNotExist(err) {
+					t.Fatal(id, err)
+				}
+			}
+			for _, session := range []string{"consult", "execute", "qa"} {
+				stage(session, native)
+				defaults()
+			}
+			change := func(op string) {
+				t.Helper()
+				if err := s.ChangeSeatMemory(seat, "one", op); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if native {
+				change("native_off")
+				stage("consult", false)
+				if m := s.SeatMemory(seat, "one"); m.Native || !m.Enabled || m.Defaulted {
+					t.Fatal(m)
+				}
+			}
+			change("brief")
+			change("tests")
+			stage("corrected", false)
+			path, _ := sessionHomeInstructionsPath(s.resolveSeatSessionHome(seat, "corrected"), provider)
+			b, err := os.ReadFile(path)
+			if err != nil || strings.Contains(string(b), preferenceRules["brief"]) || strings.Count(string(b), preferenceRules["tests"]) != 1 {
+				t.Fatal("stale or duplicated rule", err)
+			}
+			change("disable")
+			stage("new", false)
+			if m := s.SeatMemory(seat, "one"); m.Enabled || m.Native || m.Defaulted || m.Preference != "tests" {
+				t.Fatal(m)
+			}
+			change("enable")
+			if native {
+				change("native_on")
+			}
+			change("delete")
+			stage("consult", false)
+			stage("newer", false)
+			if m := s.SeatMemory(seat, "one"); m.Enabled || m.Native || m.Defaulted || m.Preference != "" || m.Status != "disabled" {
+				t.Fatal(m)
+			}
+			change("enable")
+			stage("after-delete", false)
+		})
+	}
+}
+
+func TestSeatMemoryUnavailableAndLegacy(t *testing.T) {
+	root := t.TempDir()
+	s := memoryService(t, root)
+	st := archetype.Seat{SeatID: "qa", Zone: zone.Secure, Delegate: "codex"}
+	file := s.memoryFile(st, "one")
+	write := func(data string) {
+		t.Helper()
+		if err := saveMemoryFile(file, []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"enabled":true,"preference":"brief"}`)
+	if m := s.SeatMemory(st, "one"); m.Native || m.Defaulted || m.Preference != "brief" || !m.Enabled {
+		t.Fatal(m)
+	}
+	other := st
+	other.Delegate = "agy"
+	if m := s.SeatMemory(other, "one"); !m.Defaulted || m.Preference != "" || m.Native {
+		t.Fatal(m)
+	}
+	other.Delegate = "claude"
+	if m := s.SeatMemory(other, "one"); m.Status != "unsupported" || m.Enabled {
+		t.Fatal(m)
+	}
+	blocked := func() {
+		t.Helper()
+		if m := s.SeatMemory(st, "one"); m.Status != "restricted" || m.Enabled || m.Defaulted || m.Native {
+			t.Fatal(m)
+		}
+	}
+	for _, bad := range []string{"null", "{", "{}", `{"enabled":true,"preference":"custom"}`} {
+		write(bad)
+		blocked()
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "missing"), file); err != nil {
+		t.Fatal(err)
+	}
+	blocked()
+	s.scopedInstructions(st, "blocked", "one", false)
+	if _, err := os.Stat(memoryGrant(root, s.resolveSeatSessionHome(st, "blocked"))); !os.IsNotExist(err) {
+		t.Fatal("unexpected grant")
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	st.Zone = zone.Open
+	blocked()
+	st.Zone = zone.Secure
+	st.SessionHomeConflict = true
+	blocked()
+	st.SessionHomeConflict = false
+	s.scopedInstructions(st, "shared-home", "one", true)
+	s.WithWorkspaces(map[string]workspace.Workspace{"two": {ID: "two", Seats: []string{"qa"}}})
+	s.scopedInstructions(st, "shared-home", "two", true)
+	if m := s.SeatMemory(st, "two"); m.Runtime != "restricted" {
+		t.Fatal(m)
+	}
+	if _, err := os.Stat(memoryGrant(root, s.resolveSeatSessionHome(st, "shared-home"))); !os.IsNotExist(err) {
+		t.Fatal("reused old home")
 	}
 }
