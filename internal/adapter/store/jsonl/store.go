@@ -96,6 +96,23 @@ func New(root string) (*Store, error) {
 	return &Store{root: root, streams: make(map[string]*streamCache)}, nil
 }
 
+// OpenExisting opens a coordinator store without initializing missing directories.
+func OpenExisting(root string) (*Store, error) {
+	if root == "" {
+		return nil, errors.New("state directory required")
+	}
+	for _, sub := range []string{"cases", "ledger/secure", "active-runs"} {
+		info, err := os.Lstat(filepath.Join(root, sub))
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("invalid state directory: %s", sub)
+		}
+	}
+	return &Store{root: root, streams: make(map[string]*streamCache)}, nil
+}
+
 // Root returns the base state directory path of this Store.
 func (s *Store) Root() string {
 	return s.root

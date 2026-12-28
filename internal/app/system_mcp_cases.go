@@ -149,6 +149,19 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 				res["resolved_decisions"] = resolved
 			}
 		}
+		if c.ParentCase != "" {
+			if parent, events, e := s.LoadCaseWithEvents(ctx, c.ParentCase); e == nil && parent.Zone == c.Zone && parent.WorkspaceID == c.WorkspaceID {
+				for _, pw := range CasePeerWork(events) {
+					if pw.Node == "" && pw.ChildCase == c.ID {
+						res["parent_case"] = parent.ID
+						res["handoff_status"] = pw.Status
+						res["handoff_failed"] = pw.Failed
+						res["handoff_resume_pending"] = pw.ResumePending
+						break
+					}
+				}
+			}
+		}
 		if a.IncludeOutputs {
 			if len(outputs) > 10 {
 				outputs = outputs[len(outputs)-10:]

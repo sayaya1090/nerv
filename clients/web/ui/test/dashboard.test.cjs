@@ -156,3 +156,95 @@ test('CASE-NERV-977: dashboard renders 1x4/2x2 KPI strip, prioritized actions be
     assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
   }
 });
+
+test('CASE-NERV-1008: dashboard model produces companion rails, hill points, 7-day trend, release stage lineage, and symmetric ko/en keys', () => {
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+  const data = {
+    cases: [
+      {
+        case_id: 'CASE-RUN', goal: 'Active run', state: 'cell_running', zone: 'secure', workspace_id: 'nerv', assigned_seat: 'dev-a',
+        active_runs: [{run_id: 'R-1', seat_id: 'dev-a', updated_at: '2026-12-26T11:55:00Z'}],
+        recent_outputs: [{case_id: 'CASE-RUN', run_id: 'R-0', seat_id: 'dev-a', status: 'succeeded', created_at: '2026-12-25T10:00:00Z'}]
+      },
+      {
+        case_id: 'CASE-HOLD', goal: 'Held case', state: 'coordinating', zone: 'secure', workspace_id: 'nerv', assigned_seat: 'dev-b',
+        dashboard: {held: true, checked: 2, attempts: 1, last_at: '2026-12-26T11:00:00Z'},
+        recent_outputs: [{case_id: 'CASE-HOLD', run_id: 'R-FAIL', seat_id: 'dev-b', status: 'failed', created_at: '2026-12-26T10:30:00Z'}]
+      },
+      {case_id: 'CASE-IDLE', goal: 'Open idle', state: 'open', zone: 'secure', workspace_id: 'nerv', assigned_seat: 'idle-seat'}
+    ],
+    routines: [
+      {id: 'RT-1', title: 'Hourly check', enabled: true, seat_id: 'dev-a', next_run_at: '2026-12-26T14:00:00Z'},
+      {id: 'RT-IDLE', title: 'Paused', enabled: false, seat_id: 'idle-bot'}
+    ],
+    runs: [
+      {run_id: 'RR-1', routine_id: 'RT-1', seat_id: 'dev-a', status: 'succeeded', started_at: '2026-12-26T08:00:00Z', finished_at: '2026-12-26T08:05:00Z'},
+      {run_id: 'RR-2', routine_id: 'RT-1', seat_id: 'dev-a', status: 'failed', started_at: '2026-12-24T08:00:00Z', finished_at: '2026-12-24T08:05:00Z'}
+    ],
+    releases: [
+      {
+        release: {
+          release_id: 'REL-1008', version: 'v0.10.101', state: 'testing',
+          stage_upstreams: {prod: ['staging'], 'post-prod': ['prod']},
+          stage_states: {staging: 'released', prod: 'testing', 'post-prod': 'pending'}
+        },
+        blocking_upstreams: {'post-prod': 'prod'},
+        readiness: {milestones_total: 4, milestones_passed: 3, blockers: ['prod']}
+      }
+    ]
+  };
+
+  const m = model(data);
+
+  // 1. Companion rails: active companions separated from idle, workload counts preserved
+  assert.ok(m.rails && Array.isArray(m.rails.active) && Array.isArray(m.rails.idle));
+  const devA = m.rails.active.find(r => r.seat === 'dev-a');
+  assert.ok(devA, 'dev-a should be in active rails');
+  assert.equal(devA.caseCount, 1);
+  assert.equal(devA.routineCount, 1);
+  assert.ok(devA.items.some(it => it.kind === 'running'));
+  assert.ok(devA.items.some(it => it.kind === 'scheduled'));
+  assert.ok(devA.items.some(it => it.kind === 'done'));
+  assert.ok(m.rails.idle.includes('idle-seat') && m.rails.idle.includes('idle-bot'));
+  assert.equal(model(data, {seat_id: 'dev-a'}).rails.active.length, 1);
+
+  // 2. Hill chart points: active cases mapped with alert flags, routine filter returns empty
+  assert.equal(m.hill.length, 3);
+  const heldPin = m.hill.find(p => p.id === 'CASE-HOLD');
+  const runPin = m.hill.find(p => p.id === 'CASE-RUN');
+  assert.equal(heldPin.alert, true);
+  assert.equal(runPin.alert, false);
+  assert.ok(runPin.x > heldPin.x, 'cell_running should be further right on the hill than coordinating');
+  assert.equal(model(data, {type: 'routine'}).hill.length, 0);
+
+  // 3. 7-day trend: 7 buckets with ok/fail counts respecting filters
+  assert.equal(m.trend.length, 7);
+  const totalOk = m.trend.reduce((s, d) => s + d.ok, 0);
+  const totalFail = m.trend.reduce((s, d) => s + d.fail, 0);
+  assert.equal(totalOk, 2);
+  assert.equal(totalFail, 2);
+  const routineOnly = model(data, {type: 'routine'}).trend;
+  assert.equal(routineOnly.reduce((s, d) => s + d.ok, 0), 1);
+  assert.equal(routineOnly.reduce((s, d) => s + d.fail, 0), 1);
+
+  // 4. Release stage lineage
+  const rel = m.pipeline.find(p => p.version === 'v0.10.101');
+  assert.ok(rel && Array.isArray(rel.stages));
+  assert.deepEqual(Array.from(rel.stages, s => s.stage), ['staging', 'prod', 'post-prod']);
+  assert.equal(rel.stages[0].tone, 'done');
+  assert.equal(rel.stages[1].tone, 'active');
+  assert.equal(rel.stages[2].tone, 'blocked');
+
+  // 5. Symmetric KO/EN keys for all new visualization labels
+  const keys = [
+    'dashboard.flowRatio', 'dashboard.trend7d', 'dashboard.trendEmpty', 'dashboard.trendOk', 'dashboard.trendFail',
+    'dashboard.rails', 'dashboard.railsWindow', 'dashboard.railsNow', 'dashboard.railsEmpty', 'dashboard.railsIdle',
+    'dashboard.hill', 'dashboard.hillExplore', 'dashboard.hillExecute', 'dashboard.hillEmpty', 'dashboard.hillAlert',
+    'dashboard.stageBar'
+  ];
+  for (const key of keys) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
+});

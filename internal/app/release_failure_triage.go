@@ -156,6 +156,14 @@ func tailRunes(s string, maxRunes int) string {
 	if len(r) <= maxRunes {
 		return s
 	}
+	// Preserve the Go test name and assertion through both card and case truncation.
+	if i := strings.Index(s, "--- FAIL:"); i >= 0 {
+		failure := []rune(s[i:])
+		if len(failure) <= maxRunes {
+			return string(failure)
+		}
+		return string(failure[:maxRunes/2]) + "\n…(생략)…\n" + string(r[len(r)-maxRunes/2:])
+	}
 	return "…(생략)…\n" + strings.TrimSpace(string(r[len(r)-maxRunes:]))
 }
 

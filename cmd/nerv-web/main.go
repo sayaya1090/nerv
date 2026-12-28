@@ -379,7 +379,9 @@ func main() {
 	})
 	svc.Scheduler().Start(schedCtx, srv.NotifyZone)
 	go srv.MonitorReleaseRollouts(schedCtx)
+	go svc.MonitorPeerArchives(schedCtx)
 	srv.ResumeShutdownPausedCases(schedCtx)
+	go svc.MonitorMergedCheckpoints(schedCtx)
 	go srv.StartOrgProvisionRecoveryLoop(schedCtx, 30*time.Second)
 	go srv.StartPeerUpgradePoller(schedCtx, 60*time.Second)
 	defer svc.CloseWorkers()
@@ -421,6 +423,7 @@ func main() {
 		if err := srv.RecoverReleaseTests(schedCtx); err != nil && schedCtx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "release test recovery:", err)
 		}
+		go svc.MonitorReleasePromotions(schedCtx)
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for {

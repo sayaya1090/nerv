@@ -518,7 +518,8 @@ func remainingVerificationPrompt(r delivery.Release, m delivery.TestMilestone, s
 			fmt.Fprintf(&b, "- %s %s\n", item.ID, item.Label)
 		}
 	}
-	fmt.Fprintf(&b, "검증 후 nerv_release_update_milestone으로 release_id=%s milestone_id=%s의 checklist, report, status를 기록하세요. 승인·배포·코드 변경 금지.", r.ReleaseID, m.MilestoneID)
+	b.WriteString("승인·배포·코드 변경 금지.\n")
+	writeVerificationInstructions(&b, r, m)
 	return b.String()
 }
 

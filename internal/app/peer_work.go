@@ -130,6 +130,17 @@ type peerGroup struct {
 	results              chan peerResult
 }
 
+func (g *peerGroup) checkParent(ctx context.Context) error {
+	parent, err := g.svc.LoadCase(ctx, g.c.ID)
+	if err != nil {
+		return err
+	}
+	if parent.Aborted || parent.State == caseflow.Closed || g.svc.GetCaseArchive(parent.ID, parent.Zone, parent.Zone).Archived {
+		return errors.New("handoff parent is closed or archived")
+	}
+	return nil
+}
+
 func (g *peerGroup) record(ctx context.Context, p PeerWork, prior string) (PeerWork, bool, error) {
 	for {
 		events, err := g.svc.store.ReadCase(ctx, g.c.ID, 0)
@@ -148,6 +159,11 @@ func (g *peerGroup) record(ctx context.Context, p PeerWork, prior string) (PeerW
 		}
 		if state != prior {
 			return p, false, errors.New("handoff state changed")
+		}
+		if p.Node == "" && p.ChildCase != "" && (p.Status == "queued" || p.Status == "running" || p.Status == "delivering") {
+			if err := g.checkParent(ctx); err != nil {
+				return p, false, err
+			}
 		}
 		p.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		raw, err := json.Marshal(p)
@@ -527,6 +543,9 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 			}
 			return existingPeerRequest(saved, p)
 		}
+		if latestAttempt != nil {
+			g.svc.syncPeerArchives(ctx, g.c.ID)
+		}
 		g.launch(st, p, release, nil)
 		return saved, nil
 	default:
@@ -657,6 +676,7 @@ func (g *peerGroup) launch(st archetype.Seat, p PeerWork, release func(), reserv
 			}
 			res.work = p
 		}
+		g.svc.syncPeerArchives(context.WithoutCancel(g.ctx), g.c.ID)
 		select {
 		case g.results <- res:
 		case <-g.ctx.Done():
@@ -773,6 +793,12 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 				turnPrompt += "\n\n" + claimedSteer
 			}
 			runCtx, finish := s.registerActiveRun(ctx, ActiveRunInfo{Model: st.Model, WorkspaceID: firstNonEmptyStr(c.WorkspaceID, g.c.WorkspaceID), RunID: turnRunID, CaseID: c.ID, TaskID: p.ID, SeatID: st.SeatID, SessionID: p.ToSession, Delegate: st.Delegate, Zone: c.Zone, Mode: "peer", RequestSummary: p.Request, RequestPrompt: turnPrompt})
+			// Recheck after registration so a concurrent close either cancels this
+			// run or is observed before the delegate starts.
+			if err := g.checkParent(runCtx); err != nil {
+				finish()
+				return err
+			}
 			outFn := func(chunk string) {
 				s.UpdateActiveRunOutput(turnRunID, chunk)
 				todoMu.Lock()
@@ -888,6 +914,9 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			return errors.New("handoff case is closed")
 		}
 		if writable && wc.RepoBacked {
+			if err := g.checkParent(ctx); err != nil {
+				return err
+			}
 			cleanEphemeralHarnessBookkeeping(wc.Path)
 			committed, changed, e := s.cells.CommitWorkCell(ctx, wc, "nerv: "+p.ID)
 			if e != nil {
@@ -931,7 +960,12 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		return nil
 	}
 	if err := run(); err != nil {
-		p.Result = err.Error()
+		// Keep the worker's answer when integration or delivery fails afterwards.
+		if p.Result != "" && !strings.Contains(err.Error(), p.Result) {
+			p.Result = err.Error() + "\n" + p.Result
+		} else {
+			p.Result = err.Error()
+		}
 		p.Failed = true
 	}
 	p.Status = "returned"
@@ -1017,7 +1051,7 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 			// outcome. Report the uncertainty instead of replaying a side-effecting turn.
 			prior := p.Status
 			for _, active := range s.ListActiveRuns(c.Zone) {
-				if active.RunID == p.ID {
+				if active.RunID == p.ID || (p.ChildCase != "" && active.CaseID == p.ChildCase && active.TaskID == p.ID) {
 					return port.RunOutput{}, fmt.Errorf("동료 작업 %s이 이미 실행 중입니다", p.ID)
 				}
 			}
@@ -1142,6 +1176,7 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 			if _, _, err = g.record(life, *delivery, "delivering"); err != nil {
 				return out, err
 			}
+			s.syncPeerArchives(life, c.ID)
 			delivery = nil
 		}
 		g.mu.Lock()

@@ -336,7 +336,28 @@ func extractCIFailureLogExcerpt(raw string, maxBytes int) string {
 	}
 	joined := strings.Join(out, "\n")
 	if maxBytes > 0 && len(joined) > maxBytes {
-		// Prefer keeping the tail of the failure excerpt when truncating.
+		// Cleanup and later warnings can displace the only failing test and
+		// its diagnostic. Reserve space for them before retaining the tail.
+		const gap = "\n... [truncated]\n"
+		if maxBytes <= 20 {
+			return truncateUTF8(joined, maxBytes)
+		}
+		for i, line := range out {
+			if strings.Contains(line, "--- FAIL:") || strings.HasPrefix(line, "panic:") {
+				if len(strings.Join(out[i:], "\n")) <= maxBytes-20 {
+					break // The normal tail already includes the full failure.
+				}
+				head := truncateUTF8(strings.Join(out[i:min(i+6, len(out))], "\n"), (maxBytes-len(gap))/2)
+				tail := joined[len(joined)-(maxBytes-len(head)-len(gap)):]
+				if nl := strings.IndexByte(tail, '\n'); nl >= 0 {
+					tail = tail[nl+1:]
+				} else {
+					tail = ""
+				}
+				return head + gap + tail
+			}
+		}
+		// Other log formats generally put the error near the end.
 		keep := joined[len(joined)-(maxBytes-20):]
 		if nl := strings.IndexByte(keep, '\n'); nl >= 0 && nl < len(keep)-1 {
 			keep = keep[nl+1:]

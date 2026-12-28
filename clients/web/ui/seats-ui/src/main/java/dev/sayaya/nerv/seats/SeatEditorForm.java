@@ -14,6 +14,7 @@ import com.google.gwt.json.client.JSONParser;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import elemental2.dom.DomGlobal;
+import elemental2.dom.Element;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
 import elemental2.dom.KeyboardEvent;
@@ -366,6 +367,7 @@ final class SeatEditorForm {
     HTMLDetailsElement renderSeatSwitchBox(HTMLElement cardEl, JSONObject payload, String seatId, String archId, String seatZone, String curDel, String curEp, String curModel, String curRepoId, String curNamespacesCsv, String curConsultWritableCsv, String curFolder, String curStartDir, String curResponsibility, String curInstructions, List<String> curReqCaps, boolean inDetail, boolean autoOpen) {
         HTMLDetailsElement box = (HTMLDetailsElement) add(cardEl, "details", "");
         box.className = "inquiry-box seat-switch-box";
+        box.setAttribute("data-seat-editor", seatId);
         if (autoOpen) {
             box.open = true;
             cardEl.classList.add("is-editing");
@@ -422,6 +424,7 @@ final class SeatEditorForm {
         HTMLElement respInput = seatTextField(profileGrid, "", Labels.t("seats.responsibilityOpt", "담당 업무 (R&R, 선택)"), Labels.t("seats.responsibilityPlaceholder", "예: 백엔드 API 설계, 릴리즈 검증, 프론트엔드 UI"), Icons.USERS);
         respInput.classList.add("form-span-full");
         respInput.classList.add("seat-switch-responsibility");
+        respInput.setAttribute("data-seat-field", "responsibility");
         respInput.setAttribute("type", "textarea");
         respInput.setAttribute("rows", "3");
         respInput.setAttribute("maxlength", "4000");
@@ -764,10 +767,15 @@ final class SeatEditorForm {
         }, true, Icons.CHECK, false);
         swBtn.classList.add("switch-seat-btn");
         if (autoOpen) {
-            DomGlobal.setTimeout(ignored -> {
+            // Initial focus must not interrupt input or navigation after mount.
+            final Element focusAtOpen = DomGlobal.document.activeElement;
+            DomGlobal.requestAnimationFrame(ignored -> {
+                Element active = DomGlobal.document.activeElement;
+                if (!box.isConnected || !box.open || box.contains(active)) return;
+                if (active != DomGlobal.document.body && active != focusAtOpen) return;
                 box.scrollIntoView();
                 idInput.focus();
-            }, 60);
+            });
         }
         return box;
     }

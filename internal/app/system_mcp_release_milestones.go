@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 
@@ -153,6 +154,15 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 		updated, _, err = s.UpdateReleaseMilestoneWithMeta(ctx, relID, msID, status, a.ArtifactURI, "", "agent:"+st.SeatID, metaPatch, evs...)
 		if err != nil {
 			return nil, err
+		}
+	}
+	if status == delivery.MilestonePassed && updated.State.CanDeploy() {
+		// The milestone is already committed. Keep a transient promotion failure
+		// separate from the tool result so callers do not replay evidence.
+		if next, _, promoteErr := s.AutoPromoteNonProdStages(ctx, relID, nil); promoteErr != nil {
+			log.Printf("release %s after MCP milestone %s: %v (retry on recovery)", relID, msID, promoteErr)
+		} else if next.ReleaseID != "" {
+			updated = next
 		}
 	}
 	recordMCPChange(ctx, updated.ReleaseID, fmt.Sprintf("릴리즈 %s 검증 단계 %s 상태를 %s로 변경했습니다.", updated.ReleaseID, msID, status), "/releases")

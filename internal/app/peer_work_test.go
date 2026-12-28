@@ -14,6 +14,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,9 +32,22 @@ func (d *peerTestDelegate) Execute(ctx context.Context, req port.ExecuteRequest)
 
 func TestParallelPeerWorkReturnsToOriginalSession(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	repo, _ := initBillingRepo(t)
+	ctx := t.Context()
+	repo, base := initBillingRepo(t)
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	// Keep the fixture checkout independent of main. Both peers still need to
+	// merge into main, but advancing it must not update a shared checkout.
+	git("checkout", "--detach", base)
+	if err := os.WriteFile(filepath.Join(repo, "local-only"), []byte("untracked"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -98,11 +112,14 @@ func TestParallelPeerWorkReturnsToOriginalSession(t *testing.T) {
 					return port.RunOutput{}, err
 				}
 			}
+			// Bound only the concurrency barrier, not Git setup and integration.
+			readyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
 			for range 2 {
 				select {
 				case <-peerReady:
-				case <-ctx.Done():
-					return port.RunOutput{}, ctx.Err()
+				case <-readyCtx.Done():
+					return port.RunOutput{}, fmt.Errorf("waiting for both peers: %w", readyCtx.Err())
 				}
 			}
 			close(release)
@@ -158,6 +175,9 @@ func TestParallelPeerWorkReturnsToOriginalSession(t *testing.T) {
 		t.Fatalf("unexpected cases %v: %v", ids, err)
 	}
 	for _, j := range jobs {
+		if got := git("show", "main:services/"+j.To+".txt"); got != "checked" {
+			t.Fatalf("missing integrated change for %s: %q", j.To, got)
+		}
 		child, err := svc.LoadCase(ctx, j.ChildCase)
 		if err != nil || child.HandoffResult == nil || child.HandoffResult.Text != j.Result || child.ParentCase != c.ID || child.State != caseflow.Verified || child.AssignedSeat != j.To {
 			t.Fatalf("child=%+v err=%v", child, err)

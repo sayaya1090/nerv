@@ -113,6 +113,119 @@
     return "neutral";
   }
 
+  const WORK_HILL_POS = {
+    triage: 10, investigating: 22, coordinating: 32, pact_drafted: 40,
+    at_risk: 44, blocked: 45, blocked_on_decision: 46, crest_review: 49,
+    cell_running: 66, gate_checking: 80, integrating: 90
+  };
+
+  function workStatusBuckets(rows) {
+    const order = ["active", "warning", "error", "success", "neutral"];
+    const groups = new Map(order.map(tone => [tone, {tone, count: 0, statusCounts: new Map()}]));
+    for (const row of rows || []) {
+      const tone = workStatusTone(row?.status);
+      const bucket = groups.get(tone) || groups.get("neutral");
+      bucket.count++;
+      if (row?.status) bucket.statusCounts.set(row.status, (bucket.statusCounts.get(row.status) || 0) + 1);
+    }
+    const out = [];
+    for (const tone of order) {
+      const b = groups.get(tone);
+      if (!b.count) continue;
+      let primaryStatus = "";
+      let best = 0;
+      for (const [st, cnt] of b.statusCounts) {
+        if (cnt > best) { best = cnt; primaryStatus = st; }
+      }
+      out.push({tone, count: b.count, primaryStatus, statuses: Array.from(b.statusCounts.keys())});
+    }
+    return out;
+  }
+
+  function workOwnerWorkloads(rows) {
+    const map = new Map();
+    for (const row of rows || []) {
+      const seat = row?.seat;
+      if (!seat) continue;
+      if (!map.has(seat)) map.set(seat, {seat, cases: 0, routines: 0, total: 0});
+      const entry = map.get(seat);
+      if (row.type === "routine") entry.routines++;
+      else entry.cases++;
+      entry.total++;
+    }
+    return Array.from(map.values()).sort((a, b) => b.total - a.total || a.seat.localeCompare(b.seat));
+  }
+
+  function workHillPoints(rows) {
+    const points = [];
+    const bucketCounts = new Map();
+    for (const row of rows || []) {
+      if (row?.type !== "case" || row.archived) continue;
+      const c = row.data || {};
+      const state = String(c.state || row.status || "");
+      if (c.aborted || state === "closed" || state === "verified") continue;
+      const baseX = WORK_HILL_POS[state] ?? 28;
+      const slot = bucketCounts.get(baseX) || 0;
+      bucketCounts.set(baseX, slot + 1);
+      const offset = slot === 0 ? 0 : (slot % 2 === 1 ? 1 : -1) * Math.ceil(slot / 2) * 3.5;
+      const x = Math.max(6, Math.min(94, baseX + offset));
+      const y = 84 - 62 * Math.sin((Math.PI * x) / 100);
+      const meta = c.dashboard || {};
+      const alert = Boolean(meta.held || meta.checked || c.retry_blocker ||
+        ["at_risk", "blocked", "blocked_on_decision", "failed", "interrupted"].includes(state));
+      points.push({id: row.id, title: row.title || row.id, state, seat: row.seat || "", x, y, alert});
+    }
+    return points;
+  }
+
+  function workRoutineSparkline(routine, runsCollection) {
+    const r = routine || {};
+    const id = r.id;
+    const matched = [];
+    if (Array.isArray(r.recent_runs)) {
+      for (const item of r.recent_runs) matched.push(item);
+    }
+    if (runsCollection && id) {
+      const iter = typeof runsCollection.values === "function" ? runsCollection.values() : runsCollection;
+      for (const run of iter) {
+        if (run && run.routine_id === id && !matched.some(m => m.run_id && m.run_id === run.run_id)) {
+          matched.push(run);
+        }
+      }
+    }
+    matched.sort((a, b) => String(a.started_at || a.finished_at || a.created_at || "").localeCompare(String(b.started_at || b.finished_at || b.created_at || "")));
+    const recent = matched.slice(-8);
+    let dots = recent.map(item => ({
+      id: item.run_id || "",
+      status: item.status || "idle",
+      tone: workStatusTone(item.status),
+      at: item.started_at || item.finished_at || item.created_at || ""
+    }));
+    if (!dots.length) {
+      const fallbackStatus = r.enabled === false || r.auto_paused ? "paused" : (r.last_status || "idle");
+      dots = [{id: r.last_run_id || "", status: fallbackStatus, tone: workStatusTone(fallbackStatus), at: r.last_run_at || ""}];
+    }
+    const ok = recent.filter(item => workStatusTone(item.status) === "success").length;
+    const fail = recent.filter(item => workStatusTone(item.status) === "error").length;
+    const total = recent.length;
+    return {dots, ok, fail, total, rate: total ? Math.round((ok / total) * 100) : null};
+  }
+
+  function workRunSummary(rows) {
+    let ok = 0, fail = 0, interrupted = 0, running = 0, maxDurationMs = 0;
+    for (const row of rows || []) {
+      const st = String(row?.status || "").toLowerCase();
+      const tone = workStatusTone(st);
+      if (st === "interrupted" || st === "incomplete" || tone === "warning") interrupted++;
+      else if (tone === "error") fail++;
+      else if (tone === "active") running++;
+      else if (tone === "success") ok++;
+      const dur = Number(row?.data?.duration_ms || 0);
+      if (Number.isFinite(dur) && dur > maxDurationMs) maxDurationMs = dur;
+    }
+    return {ok, fail, interrupted, running, total: ok + fail + interrupted + running, maxDurationMs};
+  }
+
   function workRowCreatedAt(row) {
     const raw = row?.data?.created_at || row?.created_at || "";
     return typeof raw === "string" ? raw : "";
@@ -171,7 +284,85 @@
   }
 
   const workListReturnState = new Map();
+  const workTabCountsCache = new Map();
+  let workLastListOrigin = null;
   let workPendingFocus = null;
+
+  function workTabIconSvg(key) {
+    const paths = {
+      "": "M3 5h18v2H3V5zm0 6h18v2H3v-2zm0 6h18v2H3v-2z",
+      cases: "M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z",
+      routines: "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z",
+      runs: "M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"
+    };
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS ? document.createElementNS(svgNS, "svg") : document.createElement("svg");
+    svg.setAttribute("class", "work-tab-icon");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "18");
+    svg.setAttribute("height", "18");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const p = document.createElementNS ? document.createElementNS(svgNS, "path") : document.createElement("path");
+    p.setAttribute("fill", "currentColor");
+    p.setAttribute("d", paths[key] || paths[""]);
+    svg.append(p);
+    return svg;
+  }
+
+  function workTabCounts(rows, runs, {owner = "", tab = ""} = {}, cacheScope = "default") {
+    const prev = workTabCountsCache.get(cacheScope) || {
+      all: null, cases: null, routines: null, runs: null,
+      alerts: {all: 0, cases: 0, routines: 0, runs: 0}
+    };
+    const next = {
+      all: prev.all, cases: prev.cases, routines: prev.routines, runs: prev.runs,
+      alerts: {...prev.alerts}
+    };
+    const isAlert = status => {
+      const tone = workStatusTone(status);
+      return tone === "error" || tone === "warning";
+    };
+    const visibleRows = (rows || []).filter(r => (!owner || r.seat === owner) && (r.type !== "case" || !r.archived));
+    const caseRows = visibleRows.filter(r => r.type === "case");
+    const routineRows = visibleRows.filter(r => r.type === "routine");
+    const runList = runs && typeof runs.values === "function"
+      ? Array.from(runs.values()).filter(r => !owner || r.seat_id === owner)
+      : [];
+    if (!tab) {
+      next.all = visibleRows.length;
+      next.cases = caseRows.length;
+      next.routines = routineRows.length;
+      next.alerts.all = visibleRows.filter(r => isAlert(r.status)).length;
+      next.alerts.cases = caseRows.filter(r => isAlert(r.status)).length;
+      next.alerts.routines = routineRows.filter(r => isAlert(r.status)).length;
+      if (runList.length || next.runs === null) {
+        next.runs = runList.length;
+        next.alerts.runs = runList.filter(r => isAlert(r.status)).length;
+      }
+    } else if (tab === "cases") {
+      next.cases = caseRows.length;
+      next.alerts.cases = caseRows.filter(r => isAlert(r.status)).length;
+    } else if (tab === "routines") {
+      next.routines = routineRows.length;
+      next.alerts.routines = routineRows.filter(r => isAlert(r.status)).length;
+    } else if (tab === "runs") {
+      next.runs = runList.length;
+      next.alerts.runs = runList.filter(r => isAlert(r.status)).length;
+    }
+    workTabCountsCache.set(cacheScope, next);
+    return next;
+  }
+
+  function workDetailBackTarget(tab, owner, origin = workLastListOrigin) {
+    const defaultPath = owner
+      ? appPath() + "?tab=work&view=" + (tab || "")
+      : "/work" + (tab ? "/" + tab : "");
+    if (origin && origin.path && (!owner || origin.owner === owner)) {
+      return {path: origin.path, tab: origin.tab, restored: true};
+    }
+    return {path: defaultPath, tab: tab || "", restored: false};
+  }
   function isUserTypingElement(el) {
     if (!el || el === document.body) return false;
     const tag = String(el.tagName || "").toUpperCase();
@@ -184,8 +375,9 @@
     try { el.focus({preventScroll: true}); } catch { el.focus(); }
     return true;
   }
-  function saveWorkListReturnState(listUrl, itemKey, scrollY) {
+  function saveWorkListReturnState(listUrl, itemKey, scrollY, originTab = "", originOwner = "") {
     if (!listUrl || !itemKey) return;
+    workLastListOrigin = {path: String(listUrl), tab: String(originTab || ""), owner: String(originOwner || "")};
     workListReturnState.set(listUrl, {itemKey: String(itemKey), scrollY: Math.max(0, Number(scrollY || 0))});
     if (workListReturnState.size > 40) {
       const oldest = workListReturnState.keys().next().value;
@@ -194,10 +386,18 @@
   }
   function scheduleWorkFocus(root, route, listUrl) {
     const pending = workPendingFocus;
+    const focusAtRender = document.activeElement;
     const schedule = typeof requestAnimationFrame === "function" ? requestAnimationFrame : fn => fn();
     schedule(() => {
       // A second submission can replace the request before this frame runs.
-      if (workPendingFocus === pending) applyWorkFocusAfterRender(root, route, listUrl, false);
+      if (workPendingFocus !== pending) return;
+      // Don't steal focus from a control reached after the new results appeared.
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== focusAtRender) {
+        workPendingFocus = null;
+        return;
+      }
+      applyWorkFocusAfterRender(root, route, listUrl, false);
     });
   }
   function applyWorkFocusAfterRender(root, {owner, tab, id}, listUrl, isLiveRefresh) {
@@ -304,8 +504,10 @@
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
       const currentListUrl = appPath() + location.search;
       const isLiveRefresh = Boolean(typeof workLastRenderRefresh !== "undefined" && workLastRenderRefresh);
+      const cacheScope = [typeof zone !== "undefined" ? zone : "", owner || ""].join(":");
+      const tabCounts = workTabCounts(rows, runs, route, cacheScope);
       renderPanel(parent, panelKey, JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, history.partial, manage, body.can_create_workspace_case]), root => {
-        renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related);
+        renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
       });
       if (nativeCases) {
         if (!id) body.cases = filtered.map(r => r.data);
@@ -349,7 +551,7 @@
     return curPath + (qs ? "?" + qs : "");
   }
 
-  function renderWork(root, {owner, tab, id}, params, scoped, filtered, history, manage, canCreate, related) {
+  function renderWork(root, {owner, tab, id}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
     const text = key => t("work." + key, key);
     const enc = encodeURIComponent;
     function add(parent, tag, label, cls) {
@@ -371,28 +573,109 @@
       return a;
     }
     const wrap = add(root, "section", "", "work-view");
-    const tabs = add(wrap, "nav", "", "work-tabs");
+    const headerShell = add(wrap, "div", "", "work-header-shell");
+    const tabsShell = add(headerShell, "div", "", "work-tabs-shell");
+    const tabs = add(tabsShell, "nav", "", "work-tabs");
     tabs.setAttribute("aria-label", text("all"));
-    for (const key of ["", "cases", "routines", "runs"]) {
+    const tabOrder = ["", "cases", "routines", "runs"];
+    const tabLinks = [];
+    for (const key of tabOrder) {
       const path = owner ? appPath() + "?tab=work&view=" + key : "/work" + (key ? "/" + key : "");
-      const a = link(tabs, text(key || "all"), path);
+      const a = link(tabs, "", path, "work-tab-link");
+      a.dataset.workTab = key || "all";
+      a.append(workTabIconSvg(key));
+      add(a, "span", text(key || "all"), "work-tab-label");
+      const countKey = key || "all";
+      const countVal = tabCounts && Number.isFinite(tabCounts[countKey]) ? tabCounts[countKey] : null;
+      const alertVal = tabCounts && tabCounts.alerts && Number.isFinite(tabCounts.alerts[countKey]) ? tabCounts.alerts[countKey] : 0;
+      if (countVal !== null) {
+        a.dataset.count = String(countVal);
+        if (alertVal > 0) a.dataset.hasAlert = "true";
+        const descParts = [text("tabCount").replace("{count}", String(countVal))];
+        if (alertVal > 0) descParts.push(text("tabAlerts").replace("{count}", String(alertVal)));
+        a.setAttribute("aria-description", descParts.join(" · "));
+        a.title = [text(countKey), ...descParts].join(" · ");
+      }
       if (key === tab) a.setAttribute("aria-current", "page");
+      a.onkeydown = e => {
+        const idx = tabLinks.indexOf(a);
+        if (idx < 0) return;
+        let nextIdx = -1;
+        if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabLinks.length;
+        else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabLinks.length) % tabLinks.length;
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = tabLinks.length - 1;
+        if (nextIdx >= 0) {
+          e.preventDefault();
+          tabLinks[nextIdx]?.focus?.();
+        }
+      };
+      tabLinks.push(a);
     }
+    const syncTabsScroll = () => {
+      if (!tabs.scrollWidth || !tabs.clientWidth) return;
+      const maxScroll = Math.max(0, tabs.scrollWidth - tabs.clientWidth);
+      tabsShell.dataset.canScrollStart = tabs.scrollLeft > 4 ? "true" : "false";
+      tabsShell.dataset.canScrollEnd = maxScroll - tabs.scrollLeft > 4 ? "true" : "false";
+    };
+    if (typeof tabs.addEventListener === "function") {
+      tabs.addEventListener("scroll", syncTabsScroll, {passive: true});
+    }
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(syncTabsScroll);
+
+    function renderDetailBreadcrumb(detailId, targetParent, extraBuilder) {
+      const back = workDetailBackTarget(tab, owner);
+      const bar = add(targetParent, "nav", "", "work-detail-bar work-links" + (tab === "cases" ? " work-case-context" : ""));
+      bar.setAttribute("aria-label", tab === "cases" ? detailId + " " + text("caseRuns") : text("breadcrumb"));
+      const left = add(bar, "div", "", "work-detail-crumb");
+      const backLabel = text(back.tab || "all");
+      const backLink = link(left, "← " + backLabel, back.path, "work-back-link");
+      backLink.setAttribute("aria-label", backLabel + " " + text("backToList"));
+      backLink.onclick = e => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        workPendingFocus = {kind: "history"};
+        go(back.path);
+      };
+      const sep = add(left, "span", "/", "work-crumb-sep");
+      sep.setAttribute("aria-hidden", "true");
+      if (tab === "cases") {
+        const scopeGroup = add(left, "span", "", "work-case-scope");
+        add(scopeGroup, "code", detailId, "work-case-id");
+        link(scopeGroup, text("caseRuns"), "/work/runs?case_id=" + enc(detailId), "work-case-runs-link");
+      } else {
+        add(left, "code", detailId, "work-case-id");
+      }
+      if (typeof extraBuilder === "function") {
+        const right = add(bar, "div", "", "work-detail-actions");
+        extraBuilder(right, bar);
+      }
+      return bar;
+    }
+
     if (tab === "cases" && id) {
       const c = scoped.find(row => row.id === id)?.data;
-      if (c) {
-        const links = add(wrap, "div", "", "work-links work-case-context");
-        links.setAttribute("role", "region");
-        links.setAttribute("aria-label", id + " " + text("caseRuns"));
-        const scopeGroup = add(links, "span", "", "work-case-scope");
-        add(scopeGroup, "code", id, "work-case-id");
-        link(scopeGroup, text("caseRuns"), "/work/runs?case_id=" + enc(id), "work-case-runs-link");
-        if (c.assigned_seat) link(links, c.assigned_seat, "/companions/" + enc(c.assigned_seat) + "?tab=work");
-        if (c.source_routine_id) link(links, c.source_routine_id, "/work/routines/" + enc(c.source_routine_id));
-        if (c.parent_case) link(links, c.parent_case, "/work/cases/" + enc(c.parent_case));
-        for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
-      }
+      renderDetailBreadcrumb(id, wrap, right => {
+        if (!c) return;
+        if (c.assigned_seat) link(right, c.assigned_seat, "/companions/" + enc(c.assigned_seat) + "?tab=work");
+        if (c.source_routine_id) link(right, c.source_routine_id, "/work/routines/" + enc(c.source_routine_id));
+        if (c.parent_case) link(right, c.parent_case, "/work/cases/" + enc(c.parent_case));
+        for (const child of related) link(right, child.case_id, "/work/cases/" + enc(child.case_id));
+      });
       return;
+    }
+    if (id && (tab === "routines" || tab === "runs")) {
+      const detailRow = scoped.find(row => row.id === id)?.data;
+      renderDetailBreadcrumb(id, wrap, right => {
+        if (tab === "routines") {
+          link(right, text("routineRuns"), "/work/runs?routine_id=" + enc(id), "work-case-runs-link");
+          if (detailRow?.seat_id) link(right, detailRow.seat_id, "/companions/" + enc(detailRow.seat_id) + "?tab=work");
+        } else if (tab === "runs") {
+          if (detailRow?.case_id) link(right, detailRow.case_id, "/work/cases/" + enc(detailRow.case_id));
+          if (detailRow?.routine_id) link(right, detailRow.routine_id, "/work/routines/" + enc(detailRow.routine_id));
+          link(right, text("viewAllRuns"), "/work/runs");
+        }
+      });
     }
     const canCreateCase = !tab && !owner && ((manager && zone === "secure") || Boolean(canCreate));
     const canCreateRoutine = Boolean(manage && (!tab || tab === "routines"));
@@ -407,7 +690,7 @@
       retry.onclick = () => render();
     }
     if (!id) {
-      const bar = add(wrap, "form", "", "work-tools");
+      const bar = add(headerShell, "form", "", "work-tools work-unified-tools");
       if (!tab) bar.className += " work-all-tools";
       // These controls change URL filters, not an editable draft.
       bar.setAttribute("data-dirty-ignore", "true");
@@ -479,7 +762,74 @@
           if (!createMenu.contains(event.relatedTarget)) createMenu.open = false;
         };
       }
-      if (tab === "cases" && !owner) return;
+      if (tab === "cases" && !owner) {
+        const hillPoints = workHillPoints(filtered);
+        const hillCard = add(wrap, "section", "", "work-viz-card work-hill-card");
+        hillCard.setAttribute("aria-label", text("hillTitle"));
+        const hillHead = add(hillCard, "div", "", "work-viz-head");
+        add(hillHead, "span", text("hillTitle"), "work-viz-title");
+        const alertCount = hillPoints.filter(p => p.alert).length;
+        const hillMeta = add(hillHead, "div", "", "work-viz-meta");
+        add(hillMeta, "span", text("resultCount").replace("{count}", String(hillPoints.length)), "work-viz-count");
+        if (alertCount) {
+          add(hillMeta, "span", text("hillAlert").replace("{count}", String(alertCount)), "work-viz-alert-pill");
+        }
+        if (!hillPoints.length) {
+          add(hillCard, "p", text("hillEmpty"), "work-viz-empty");
+        } else {
+          const svgNS = "http://www.w3.org/2000/svg";
+          const svg = document.createElementNS ? document.createElementNS(svgNS, "svg") : document.createElement("svg");
+          svg.setAttribute("class", "work-hill-svg");
+          svg.setAttribute("viewBox", "0 0 360 88");
+          svg.setAttribute("role", "img");
+          svg.setAttribute("aria-label", text("hillTitle"));
+          const makeSvg = (tag, attrs) => {
+            const el = document.createElementNS ? document.createElementNS(svgNS, tag) : document.createElement(tag);
+            for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+            return el;
+          };
+          svg.append(makeSvg("path", {
+            class: "work-hill-curve",
+            d: "M 18 76 C 95 76, 125 18, 180 18 C 235 18, 265 76, 342 76"
+          }));
+          svg.append(makeSvg("line", {class: "work-hill-mid", x1: 180, y1: 12, x2: 180, y2: 78}));
+          for (const pt of hillPoints) {
+            const cx = 18 + (pt.x / 100) * 324;
+            const cy = 76 - 58 * Math.sin((Math.PI * pt.x) / 100);
+            const cEl = makeSvg("circle", {
+              class: "hill-pin",
+              cx: cx.toFixed(1),
+              cy: cy.toFixed(1),
+              r: pt.alert ? 5.5 : 4.5
+            });
+            if (pt.alert) cEl.setAttribute("data-alert", "true");
+            const titleEl = makeSvg("title", {});
+            titleEl.textContent = pt.id + " · " + workStatusLabel(pt.state);
+            cEl.append(titleEl);
+            svg.append(cEl);
+          }
+          hillCard.append(svg);
+          const axis = add(hillCard, "div", "", "work-hill-axis");
+          add(axis, "span", text("hillExplore"));
+          add(axis, "span", text("hillExecute"));
+          const pinLinks = add(hillCard, "div", "", "work-hill-pins");
+          for (const pt of hillPoints.slice(0, 12)) {
+            const targetPath = "/work/cases/" + enc(pt.id);
+            const pinA = link(pinLinks, pt.id, targetPath, "work-hill-pin-link");
+            if (pt.alert) pinA.dataset.alert = "true";
+            pinA.setAttribute("aria-label", pt.id + " · " + workStatusLabel(pt.state) + (pt.seat ? " · " + pt.seat : ""));
+            pinA.title = pt.title;
+            pinA.onclick = e => {
+              if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              saveWorkListReturnState(appPath() + location.search, "case:" + pt.id, typeof window !== "undefined" ? window.scrollY : 0);
+              workPendingFocus = {kind: "detail", targetPath};
+              go(targetPath);
+            };
+          }
+        }
+        return;
+      }
       if (activeFilters.length) {
         const filterBar = add(wrap, "div", "", "work-active-filters");
         filterBar.setAttribute("role", "region");
@@ -538,7 +888,115 @@
         };
       }
       wrap.insertBefore(summaryBar, list);
+      if (isAllTable && visible.length) {
+        const buckets = workStatusBuckets(filtered);
+        const workloadSource = params.get("seat_id") ? scoped : filtered;
+        const workloads = owner ? [] : workOwnerWorkloads(workloadSource);
+        if (buckets.length || workloads.length) {
+          const viz = add(wrap, "div", "", "work-viz-grid");
+          if (buckets.length) {
+            const card = add(viz, "section", "", "work-viz-card work-status-viz");
+            card.setAttribute("aria-label", text("statusDistribution"));
+            const head = add(card, "div", "", "work-viz-head");
+            add(head, "span", text("statusDistribution"), "work-viz-title");
+            const bar = add(card, "div", "", "work-ratio-bar");
+            bar.setAttribute("role", "group");
+            bar.setAttribute("aria-label", text("statusDistribution"));
+            const bucketLabelMap = {
+              active: "bucketActive", warning: "bucketWarning", error: "bucketError",
+              success: "bucketSuccess", neutral: "bucketNeutral"
+            };
+            const curStatus = params.get("status") || "";
+            const legend = add(card, "div", "", "work-viz-legend");
+            for (const b of buckets) {
+              const bLabel = text(bucketLabelMap[b.tone] || "bucketNeutral");
+              const next = new URLSearchParams(params);
+              next.delete("page");
+              next.delete("cursor");
+              const isSelected = curStatus && b.statuses.includes(curStatus);
+              if (isSelected) next.delete("status");
+              else if (b.primaryStatus) next.set("status", b.primaryStatus);
+              const target = appPath() + (next.toString() ? "?" + next : "");
+              const seg = link(bar, "", target, "work-ratio-seg");
+              seg.dataset.tone = b.tone;
+              if (isSelected) seg.dataset.active = "true";
+              if (seg.style) seg.style.flexGrow = String(b.count);
+              seg.setAttribute("aria-label", bLabel + " " + b.count);
+              seg.title = bLabel + ": " + b.count;
+              const leg = link(legend, bLabel + " " + b.count, target, "work-legend-link");
+              leg.dataset.tone = b.tone;
+              if (isSelected) leg.setAttribute("aria-current", "true");
+            }
+          }
+          if (workloads.length) {
+            const card = add(viz, "section", "", "work-viz-card work-workload-viz");
+            card.setAttribute("aria-label", text("ownerWorkload"));
+            const head = add(card, "div", "", "work-viz-head");
+            add(head, "span", text("ownerWorkload"), "work-viz-title");
+            const strip = add(card, "div", "", "work-owner-strip");
+            const curSeat = params.get("seat_id") || "";
+            for (const w of workloads.slice(0, 8)) {
+              const next = new URLSearchParams(params);
+              next.delete("page");
+              next.delete("cursor");
+              const isSelected = curSeat === w.seat;
+              if (isSelected) next.delete("seat_id");
+              else next.set("seat_id", w.seat);
+              const chip = link(strip, "", appPath() + (next.toString() ? "?" + next : ""), "work-owner-chip");
+              if (isSelected) {
+                chip.dataset.active = "true";
+                chip.setAttribute("aria-current", "true");
+              }
+              chip.setAttribute("aria-label", w.seat + " · " + text("cases") + " " + w.cases + " · " + text("routines") + " " + w.routines);
+              const chipTop = add(chip, "span", "", "work-owner-chip-head");
+              add(chipTop, "span", w.seat, "work-owner-chip-name");
+              add(chipTop, "span", String(w.total), "work-owner-chip-total");
+              const wBar = add(chip, "span", "", "workload-bar work-owner-bar");
+              wBar.setAttribute("aria-hidden", "true");
+              if (w.cases) {
+                const segC = add(wBar, "span", "", "workload-bar-cases");
+                if (segC.style) segC.style.flexGrow = String(w.cases);
+              }
+              if (w.routines) {
+                const segR = add(wBar, "span", "", "workload-bar-routines");
+                if (segR.style) segR.style.flexGrow = String(w.routines);
+              }
+            }
+          }
+          wrap.insertBefore(viz, list);
+        }
+      }
+      if (tab === "runs" && visible.length) {
+        const runSum = workRunSummary(filtered);
+        if (runSum.total > 0) {
+          const sumCard = add(wrap, "section", "", "work-viz-card work-runs-summary");
+          sumCard.setAttribute("aria-label", text("runOutcomes"));
+          const head = add(sumCard, "div", "", "work-viz-head");
+          add(head, "span", text("runOutcomes"), "work-viz-title");
+          const bar = add(sumCard, "div", "", "work-ratio-bar");
+          bar.setAttribute("role", "img");
+          const parts = [
+            {tone: "success", label: text("runOk"), count: runSum.ok},
+            {tone: "error", label: text("runFail"), count: runSum.fail},
+            {tone: "warning", label: text("runInterrupted"), count: runSum.interrupted},
+            {tone: "active", label: text("runRunning"), count: runSum.running}
+          ].filter(p => p.count > 0);
+          bar.setAttribute("aria-label", parts.map(p => p.label + " " + p.count).join(", "));
+          const legend = add(sumCard, "div", "", "work-viz-legend");
+          for (const p of parts) {
+            const seg = add(bar, "span", "", "work-ratio-seg");
+            seg.dataset.tone = p.tone;
+            if (seg.style) seg.style.flexGrow = String(p.count);
+            seg.title = p.label + ": " + p.count;
+            const pct = Math.round((p.count / runSum.total) * 100);
+            const item = add(legend, "span", p.label + " " + p.count + " (" + pct + "%)", "work-legend-item");
+            item.dataset.tone = p.tone;
+          }
+          wrap.insertBefore(sumCard, list);
+        }
+      }
     }
+    const maxRunDurationMs = !id && tab === "runs" ? workRunSummary(visible).maxDurationMs : 0;
     if (!id && (!tab || (owner && tab === "cases"))) {
       const total = visible.length;
       const size = 50;
@@ -596,7 +1054,7 @@
         titleLink.onclick = e => {
           if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
           e.preventDefault();
-          saveWorkListReturnState(appPath() + location.search, itemKey, typeof window !== "undefined" ? window.scrollY : 0);
+          saveWorkListReturnState(appPath() + location.search, itemKey, typeof window !== "undefined" ? window.scrollY : 0, tab, owner);
           workPendingFocus = {kind: "detail", targetPath};
           go(targetPath);
         };
@@ -651,7 +1109,7 @@
         titleLink.onclick = e => {
           if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
           e.preventDefault();
-          saveWorkListReturnState(appPath() + location.search, itemKey, typeof window !== "undefined" ? window.scrollY : 0);
+          saveWorkListReturnState(appPath() + location.search, itemKey, typeof window !== "undefined" ? window.scrollY : 0, tab, owner);
           workPendingFocus = {kind: "detail", targetPath};
           go(targetPath);
         };
@@ -680,6 +1138,46 @@
           rtGroup.dataset.factGroup = "runtime";
           for (const [tag, val, cls] of runtimeParts) add(rtGroup, tag, val, cls);
         }
+      }
+      if (!id && type === "routine") {
+        const spark = workRoutineSparkline(r, runs);
+        const rViz = add(card, "div", "", "work-routine-viz");
+        const dotsWrap = add(rViz, "div", "", "work-spark-dots");
+        dotsWrap.setAttribute("role", "list");
+        dotsWrap.setAttribute("aria-label", text("sparkRecent") + (spark.rate !== null ? " · " + text("successRate").replace("{rate}", String(spark.rate)) : ""));
+        for (const d of spark.dots) {
+          const dot = add(dotsWrap, "span", "", "work-spark-dot");
+          dot.setAttribute("role", "listitem");
+          dot.dataset.tone = d.tone;
+          dot.title = [workStatusLabel(d.status), d.at].filter(Boolean).join(" · ");
+          dot.setAttribute("aria-label", dot.title);
+        }
+        const ind = add(rViz, "div", "", "work-routine-indicators");
+        if (spark.rate !== null) {
+          add(ind, "span", text("successRate").replace("{rate}", String(spark.rate)) + " (" + spark.ok + "/" + spark.total + ")", "work-routine-pill");
+        }
+        if (r.auto_paused) {
+          const ap = add(ind, "span", text("autoPaused"), "work-routine-pill");
+          ap.dataset.tone = "warning";
+        } else if (Number(r.consecutive_errors) >= 2) {
+          const ce = add(ind, "span", text("consecutiveErrors").replace("{count}", String(r.consecutive_errors)), "work-routine-pill");
+          ce.dataset.tone = "error";
+        }
+        if (r.next_run_at) {
+          const nextDate = formatWorkDate(r.next_run_at) || r.next_run_at;
+          add(ind, "span", text("nextRun") + ": " + nextDate, "work-routine-pill work-routine-next");
+        }
+      }
+      if (!id && type === "run" && maxRunDurationMs > 0 && Number(r.duration_ms) > 0) {
+        const pct = Math.max(6, Math.min(100, Math.round((Number(r.duration_ms) / maxRunDurationMs) * 100)));
+        const durRow = add(card, "div", "", "work-run-duration");
+        durRow.setAttribute("aria-label", text("durationCompare") + ": " + duration);
+        const track = add(durRow, "span", "", "work-duration-track");
+        track.setAttribute("aria-hidden", "true");
+        const fill = add(track, "span", "", "work-duration-fill");
+        fill.dataset.tone = workStatusTone(status);
+        if (fill.style) fill.style.width = pct + "%";
+        add(durRow, "span", duration, "work-duration-value");
       }
       if (id) {
         for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {

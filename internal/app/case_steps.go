@@ -607,9 +607,10 @@ func (s *Service) writeCaseSteps(cleanID string, caseZone zone.Zone, change func
 // CaseArchiveMeta records whether a finalized (`verified` / `closed` / `aborted`) Case has been archived
 // out of the active Kanban board while remaining searchable and inspectable.
 type CaseArchiveMeta struct {
-	CaseID     string `json:"case_id"`
-	Archived   bool   `json:"archived"`
-	ArchivedAt string `json:"archived_at,omitempty"`
+	ArchivedByParent string `json:"archived_by_parent,omitempty"`
+	CaseID           string `json:"case_id"`
+	Archived         bool   `json:"archived"`
+	ArchivedAt       string `json:"archived_at,omitempty"`
 }
 
 func (s *Service) caseArchiveFilePath(z zone.Zone, caseID string) string {
@@ -699,7 +700,7 @@ func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived b
 	if err != nil {
 		return meta, err
 	}
-	err = s.cascadeArchiveForCase(ctx, c.ID, c.Zone, archived)
+	err = errors.Join(s.cascadeArchiveForCase(ctx, c.ID, c.Zone, archived), s.syncPeerArchivesLocked(ctx, c.ID))
 	if archived {
 		if pruner, ok := s.cells.(interface {
 			PruneCaseWorkBranches(context.Context, string) error
@@ -724,9 +725,14 @@ func (s *Service) validateCaseArchive(c *caseflow.Case, archived bool) error {
 }
 
 func (s *Service) persistCaseArchive(c *caseflow.Case, archived bool) (CaseArchiveMeta, error) {
+	return s.persistArchiveOwner(c, archived, "")
+}
+
+func (s *Service) persistArchiveOwner(c *caseflow.Case, archived bool, owner string) (CaseArchiveMeta, error) {
 	meta := CaseArchiveMeta{
-		CaseID:   c.ID,
-		Archived: archived,
+		ArchivedByParent: owner,
+		CaseID:           c.ID,
+		Archived:         archived,
 	}
 	if archived {
 		meta.ArchivedAt = time.Now().UTC().Format(time.RFC3339)

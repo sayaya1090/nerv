@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Exercise a trusted local commit's self-deploy script without touching installed services."""
+import argparse
+import hashlib
+import http.client
+import json
+import os
+import platform
+import re
+import shutil
+import signal
+import socket
+import subprocess as sp
+import sys
+import tempfile
+import time
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from functools import partial
+from http.server import HTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
+from threading import Thread
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def record(event, **fields):
+    print(json.dumps(dict(time=datetime.now(timezone.utc).isoformat(), event=event, **fields)), flush=True)
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def get(port, path):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        conn.request("GET", path)
+        response = conn.getresponse()
+        require(response.status == 200, f"{path}: HTTP {response.status}")
+        return response.read()
+    finally:
+        conn.close()
+
+
+@contextmanager
+def server(binary, port, home, env):
+    proc = sp.Popen([binary, "-addr", f"127.0.0.1:{port}", "-disable-delegates"],
+                    cwd=home, env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    try:
+        for _ in range(100):
+            require(proc.poll() is None, "isolated server exited")
+            try:
+                get(port, "/healthz")
+                break
+            except ConnectionRefusedError:
+                time.sleep(.1)
+        else:
+            raise RuntimeError("isolated server did not start")
+        yield proc
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except sp.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def check_down(port):
+    with socket.socket() as probe:
+        try:
+            probe.connect(("127.0.0.1", port))
+        except ConnectionRefusedError:
+            return
+        raise RuntimeError("isolated port is still accepting connections")
+
+
+def verify_receipt(result, sha, run_id, version):
+    require(result["status"] == "passed" and result["sha"] == result["candidate_sha"] == sha
+            and result["release_id"] == run_id and result["version"] == version
+            and result["milestone_id"] == "out-of-band-deploy" and result["rolled_back"] is False,
+            "invalid receipt")
+
+
+def verify_demo(source, site, version, web_port):
+    index = source / "index.html"
+    html = index.read_text()
+    require(f'data-version="{version}"' in html and '/nerv-demo/demo-mock.js?' in html,
+            "invalid demo version or mock URL")
+    shutil.copytree(source, site / "nerv-demo")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(site))
+    with HTTPServer(("127.0.0.1", 0), handler) as httpd:
+        worker = Thread(target=httpd.serve_forever, daemon=True)
+        worker.start()
+        try:
+            check_down(web_port)
+            for name in ("index.html", "demo-mock.js", "console.js"):
+                body = get(httpd.server_port, "/nerv-demo/" + name)
+                require(body and body == (source / name).read_bytes(), f"invalid static asset: {name}")
+            check_down(web_port)
+        finally:
+            httpd.shutdown()
+            worker.join()
+    record("local_demo_served_while_down", index_sha256=digest(index))
+
+
+def verify_pages(job, commit, sha, stopped, observed):
+    """Correlate operator-exported GitHub REST responses without credentials."""
+    def timestamp(value):
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+    run = job["run_id"]
+    require(job["html_url"] == f"https://github.com/sayaya1090/nerv/actions/runs/{run}/job/{job['id']}"
+            and job["head_sha"] == sha and job["workflow_name"] == "console-demo-pages"
+            and job["status"] == "completed" and job["conclusion"] == "success"
+            and job["runner_name"] and {"self-hosted", "nerv-local"} <= set(job["labels"]),
+            "unexpected demo job or runner")
+    publish = [step for step in job["steps"]
+               if step["name"] == "Publish to sayaya1090/nerv-demo (gh-pages)"]
+    require(len(publish) == 1 and publish[0]["conclusion"] == "success", "missing successful publish")
+    step = publish[0]
+    revision = commit["sha"]
+    require(re.fullmatch("[0-9a-f]{40}", revision)
+            and commit["html_url"] == f"https://github.com/sayaya1090/nerv-demo/commit/{revision}"
+            and commit["commit"]["message"] == f"Deploy console demo from sayaya1090/nerv@{sha[:7]}",
+            "unexpected demo commit")
+    require(stopped <= timestamp(job["started_at"]) <= timestamp(step["started_at"])
+            <= timestamp(commit["commit"]["committer"]["date"]) <= timestamp(step["completed_at"])
+            <= timestamp(job["completed_at"]) <= observed, "publish outside isolated outage")
+    record("pages_evidence_matched", sha=sha, actions_run_id=run, job_id=job["id"],
+           runner=job["runner_name"], labels=job["labels"], demo_commit=revision,
+           job_start=job["started_at"], job_end=job["completed_at"],
+           publish_start=step["started_at"], publish_end=step["completed_at"])
+
+
+def wait_for_pages(directory, sha, port, stopped):
+    record("awaiting_pages_evidence", sha=sha, timeout_seconds=1800)
+    deadline = time.monotonic() + 1800
+    paths = [directory / name for name in ("job.json", "commit.json")]
+    while not all(path.is_file() for path in paths):
+        check_down(port)
+        require(time.monotonic() < deadline, "timed out waiting for Pages evidence")
+        time.sleep(1)
+    job, commit = (json.loads(path.read_text()) for path in paths)
+    check_down(port)
+    verify_pages(job, commit, sha, stopped, datetime.now(timezone.utc))
+
+
+def drill(home, sha, version, pages_evidence=None):
+    run_id = "drill-" + uuid.uuid4().hex
+    record("start", run_id=run_id, sha=sha, version=version, host=platform.platform(),
+           scope="isolated-local", github_publish=False)
+    repo, bins = home / "src", home / "bin"
+    bins.mkdir()
+    # Never inherit a production trigger, receipt, service hook or web configuration.
+    env = {k: os.environ[k] for k in ("PATH", "JAVA_HOME", "GRADLE_USER_HOME",
+           "GRADLE_RO_DEP_CACHE", "GOCACHE", "GOMODCACHE", "GOROOT") if k in os.environ}
+    env.update(HOME=str(home), TMPDIR=str(home),
+               JAVA_TOOL_OPTIONS=f'"-Djava.io.tmpdir={home}" -Dorg.gradle.caching=true',
+               GIT_CONFIG_NOSYSTEM="1", NO_PROXY="127.0.0.1")
+    sp.run(["git", "clone", "-q", "--shared", "--no-checkout", ROOT, repo], env=env, check=True)
+    opts = dict(cwd=repo, env=env)
+    sp.run(["git", "checkout", "-q", "--detach", sha], check=True, **opts)
+    sp.run(["git", "remote", "remove", "origin"], check=True, **opts)
+    # Build a distinct baseline with a known embedded asset.
+    web = bins / "nerv-web"
+    marker = repo / "cmd/nerv-web/console/index.html"
+    marker_content = b"drill baseline"
+    marker.write_bytes(marker_content)
+    binaries = [bins / "nerv", web]
+    for binary in binaries:
+        sp.run(["go", "build", "-o", binary, "./cmd/" + binary.name], check=True, **opts)
+    marker.unlink()
+    before = {b.name: digest(b) for b in binaries}
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    with server(web, port, home, env) as previous:
+        require(get(port, "/") == marker_content, "unexpected baseline")
+        record("baseline_healthy", pid=previous.pid, hashes=before)
+    check_down(port)
+    stopped = datetime.now(timezone.utc)
+    record("stopped", pid=previous.pid, exit_code=previous.returncode, port=port,
+           stopped_at=stopped.isoformat())
+    if pages_evidence is not None:
+        wait_for_pages(pages_evidence, sha, port, stopped)
+
+    receipt = home / "receipt.json"
+    deploy_env = dict(env, NERV_RELEASE_ID=run_id, NERV_MILESTONE_ID="out-of-band-deploy",
+                      NERV_VERSION=version, NERV_CANDIDATE_SHA=sha, NERV_REPO_DIR=str(repo),
+                      NERV_BIN_DIR=str(bins), NERV_SELF_DEPLOY_DIR=str(home / "deploy"),
+                      NERV_RECEIPT_PATH=str(receipt), NERV_FORCE_UI_BUILD="1",
+                      NERV_HEALTH_URL=f"http://127.0.0.1:{port}/healthz", NERV_HEALTH_TIMEOUT="120",
+                      NERV_RESTART_CMD='touch "$HOME/restart"')
+    ui = repo / "clients/web/ui"
+    with (home / "deploy.log").open("w") as log:
+        deploy = sp.Popen(["bash", "scripts/nerv-self-deploy.sh", "run"], cwd=repo,
+                          env=deploy_env, stdout=log, stderr=sp.STDOUT, start_new_session=True)
+        try:
+            deadline = time.monotonic() + 1800
+            while not (home / "restart").exists():
+                require(deploy.poll() is None, "deployment exited before restart")
+                require(time.monotonic() < deadline, "build exceeded 30 minutes")
+                time.sleep(.2)
+            check_down(port)
+            for binary in binaries:
+                require(digest(binary.with_suffix(".prev")) == before[binary.name], "backup mismatch")
+                output = sp.check_output([binary, "--version"], text=True, **opts)
+                require(sha in output and digest(binary) != before[binary.name], "replacement mismatch")
+            record("swapped_while_down", hashes={b.name: digest(b) for b in binaries})
+            sp.run(["node", "demo/build-demo.mjs", "build/console", "build/demo", "/nerv-demo", version],
+                   cwd=ui, env=env, check=True, timeout=100, stdout=log)
+            verify_demo(ui / "build/demo", home / "site", version, port)
+            with server(web, port, home, env) as current:
+                require(deploy.wait(timeout=15) == 0, "self-deploy failed")
+                result = json.loads(receipt.read_text())
+                verify_receipt(result, sha, run_id, version)
+                asset = ui / "build/console/console.js"
+                require(get(port, "/console.js") == asset.read_bytes(), "embedded console mismatch")
+                record("healthy", pid=current.pid, console_sha256=digest(asset))
+        finally:
+            if deploy.poll() is None:
+                os.killpg(deploy.pid, signal.SIGTERM)
+                deploy.wait(timeout=10)
+            if deploy.returncode:
+                for path in (home / "deploy.log", home / "deploy/self-deploy.last.log"):
+                    if path.exists():
+                        print(path.read_text(errors="replace")[-1800:], file=sys.stderr)
+    # Exercise recovery only inside the disposable bin directory.
+    check_down(port)
+    for binary in binaries:
+        staged = binary.with_suffix(".restore")
+        shutil.copy2(binary.with_suffix(".prev"), staged)
+        staged.replace(binary)
+        require(digest(binary) == before[binary.name] and os.access(binary, os.X_OK),
+                "restored binary mismatch")
+    with server(web, port, home, env) as restored:
+        require(get(port, "/") == marker_content, "restored console mismatch")
+        record("backup_restored", pid=restored.pid, hashes=before)
+    record("local_drill_passed", run_id=run_id, sha=sha,
+           pages_evidence_matched=pages_evidence is not None)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("sha", help="full SHA of a trusted local commit")
+    parser.add_argument("version")
+    parser.add_argument("--pages-evidence", type=Path,
+                        help="wait up to 30 min while stopped for exported job.json and commit.json")
+    args = parser.parse_args()
+    if args.pages_evidence is not None and (not args.pages_evidence.is_dir()
+                                            or any(args.pages_evidence.iterdir())):
+        parser.error("expected an empty evidence directory")
+    if not re.fullmatch("[0-9a-f]{40}", args.sha) or not re.fullmatch("v[0-9]+[.][0-9]+[.][0-9]+", args.version):
+        parser.error("expected full SHA and vX.Y.Z")
+    with tempfile.TemporaryDirectory(prefix="oob-") as tmp:
+        drill(Path(tmp).resolve(), args.sha, args.version, args.pages_evidence)

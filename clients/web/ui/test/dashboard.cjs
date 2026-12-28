@@ -46,7 +46,7 @@ async function check(browser, width) {
         ]});
       case '/api/routines/runs':
         if (fail) return route.fulfill({status:503,json:{error:'busy'}});
-        return send({runs:[],routines:[{id:'R1',title:'Daily',enabled:true,seat_id:'bot',next_run_at:stamp}]});
+        return send({runs:[{run_id:'RUN-HIST-1',routine_id:'R1',seat_id:'bot',status:'succeeded',started_at:stamp,finished_at:stamp}],routines:[{id:'R1',title:'Daily',enabled:true,seat_id:'bot',next_run_at:stamp}]});
       case '/api/releases':
         if (releaseFailure) {
           await held;
@@ -103,6 +103,20 @@ async function check(browser, width) {
     assert.equal(await board.locator('.dash-gate-unknown').count(),1);
     assert.match(await board.locator('.dash-active-work').textContent(),/qa/);
     assert.match(await board.locator('.dash-active-work .dash-action-link').getAttribute('href'),/work\/runs\/RUN-2/);
+    // CASE-NERV-1008: flow ratio bar, 7d trend SVG, release stage lineage bar, companion rails + workload-bar, and hill chart
+    await board.locator('.dash-flow-ratio a').first().waitFor();
+    await board.locator('.dash-trend-svg').waitFor();
+    assert.ok((await board.locator('.dash-stage-bar .dash-stage-node').count()) >= 2);
+    assert.ok((await board.locator('.dash-stage-bar .dash-stage-node[data-tone="blocked"]').count()) >= 1);
+    assert.ok((await board.locator('.dash-rails .dash-rail-row').count()) >= 2);
+    assert.ok((await board.locator('.workload-bar.dash-rail-workload').count()) >= 2);
+    assert.equal(await board.locator('.dash-hill .dash-hill-svg .hill-pin').count(), 2);
+    assert.equal(await board.locator('.dash-hill .dash-hill-svg .hill-pin[data-alert="true"]').count(), 2);
+    const hillLink = board.locator('.dash-hill-pin-link').first();
+    await hillLink.focus();
+    assert.equal(await hillLink.evaluate(el => document.activeElement === el), true, 'hill pin link must be keyboard-focusable');
+    const vizClipped = await board.locator('.dash-rail-row, .dash-hill, .dash-flow-viz').evaluateAll(els => els.some(e => e.scrollWidth > e.clientWidth + 2));
+    assert.equal(vizClipped, false, 'dashboard visualizations must not clip horizontally at width ' + width);
     if (width <= 430) {
       const orderOk = await page.evaluate(() => {
         const a = document.querySelector('.dash-actions')?.getBoundingClientRect();
@@ -127,9 +141,9 @@ async function check(browser, width) {
     await page.locator('.dash-flow article a').last().click();
     await page.waitForURL(url => url.pathname === '/work/runs/RUN-2');
     assert.equal(new URL(page.url()).searchParams.get('ws'),'nerv');
-    const detail = page.locator('.work-view');
-    await detail.getByText('RUN-2', {exact:true}).waitFor();
-    assert.match(await detail.innerText(), /CASE-2/);
+    const runCard = page.locator('.work-view').getByRole('article');
+    await runCard.getByText('RUN-2', {exact:true}).waitFor();
+    await runCard.getByRole('link', {name:'CASE-2', exact:true}).waitFor();
     await page.goBack();
     await page.locator('.dash-flow article').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('type'),'case');

@@ -206,6 +206,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	if err != nil {
 		return AutonomousSolveResult{}, err
 	}
+	if prep.recovered != nil {
+		return *prep.recovered, nil
+	}
 	req.attempt = prep.attempt
 	c := prep.c
 	seats := prep.seats

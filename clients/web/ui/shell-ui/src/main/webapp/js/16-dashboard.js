@@ -52,6 +52,189 @@
     return menus.some(m => m.path === "/work") ? "/work/runs/" + run
       : path + (type === "case" ? "?tab=runs&run=" : "?run=") + run;
   }
+  const DASH_HILL_POS = {
+    triage: 10, investigating: 24, coordinating: 34, pact_drafted: 44,
+    crest_review: 50, blocked_on_decision: 52, at_risk: 48, blocked: 48,
+    cell_running: 64, gate_checking: 78, integrating: 88
+  };
+  function dashboardReleaseStages(row) {
+    const r = row?.release || {};
+    const names = [];
+    const seen = new Set();
+    const pushName = s => { if (s && !seen.has(s)) { seen.add(s); names.push(s); } };
+    for (const [stage, ups] of Object.entries(r.stage_upstreams || {})) {
+      for (const up of (Array.isArray(ups) ? ups : [ups])) pushName(up);
+      pushName(stage);
+    }
+    for (const stage of Object.keys(r.stage_states || {})) pushName(stage);
+    for (const [stage, up] of Object.entries(row?.blocking_upstreams || {})) { pushName(up); pushName(stage); }
+    for (const stage of Object.keys(row?.stage_readiness || {})) pushName(stage);
+    for (const rec of r.deployment_receipts || []) pushName(rec.stage_id || rec.environment);
+    return names.map(stage => {
+      const state = String(r.stage_states?.[stage] || "").toLowerCase();
+      const hasReceipt = (r.deployment_receipts || []).some(rec => (rec.stage_id || rec.environment) === stage);
+      const upstreamBlocked = Boolean(row?.blocking_upstreams?.[stage]);
+      const readinessBlockers = row?.stage_readiness?.[stage]?.blockers || [];
+      let tone = "pending";
+      if (["deploy_failed", "rollback_failed", "failed"].includes(state)) tone = "failed";
+      else if (upstreamBlocked || readinessBlockers.length || state === "blocked" || state === "rolled_back") tone = "blocked";
+      else if (state === "released" || state === "verified" || state === "passed" || hasReceipt) tone = "done";
+      else if (state === "testing" || state === "deploying" || state === "active" || state === "running") tone = "active";
+      return {
+        stage,
+        state: state || (hasReceipt ? "released" : upstreamBlocked ? "blocked" : "pending"),
+        tone,
+        path: "/releases/stages/" + encodeURIComponent(stage)
+      };
+    });
+  }
+  function dashboardDailyTrend(data, currentZone, workspace, filters) {
+    const visible = item => item && (!item.zone || item.zone === currentZone) &&
+      (!workspace || !item.workspace_id || item.workspace_id === workspace);
+    const now = Number(data.at) || Date.now();
+    const dayMs = 86400000;
+    const todayStart = Math.floor(now / dayMs) * dayMs;
+    const buckets = [];
+    for (let i = 6; i >= 0; i--) {
+      const start = todayStart - i * dayMs;
+      buckets.push({start, end: start + dayMs, ok: 0, fail: 0, total: 0});
+    }
+    const addPoint = (ts, failed) => {
+      if (!ts) return;
+      const idx = Math.floor((ts - buckets[0].start) / dayMs);
+      if (idx < 0 || idx >= buckets.length) return;
+      if (failed) buckets[idx].fail++;
+      else buckets[idx].ok++;
+      buckets[idx].total++;
+    };
+    const seen = new Set();
+    if (!filters.type || filters.type === "routine") {
+      for (const r of (data.runs || []).filter(visible)) {
+        if (filters.seat_id && r.seat_id !== filters.seat_id) continue;
+        const key = "rt:" + (r.run_id || r.started_at);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const ts = dashTime(r.finished_at || r.started_at);
+        const failed = ["error", "failed", "interrupted", "backoff", "incomplete"].includes(String(r.status || "").toLowerCase());
+        addPoint(ts, failed);
+      }
+    }
+    if (!filters.type || filters.type === "case") {
+      for (const c of (data.cases || []).filter(c => visible(c) && !c.archived)) {
+        for (const o of (c.recent_outputs || []).filter(visible)) {
+          const seat = o.seat_id || c.assigned_seat;
+          if (filters.seat_id && seat !== filters.seat_id) continue;
+          const key = "c:" + (o.run_id || o.output_id || (c.case_id + ":" + o.created_at));
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const ts = dashTime(o.created_at);
+          const failed = ["error", "failed", "interrupted", "incomplete"].includes(String(o.status || "").toLowerCase());
+          addPoint(ts, failed);
+        }
+      }
+    }
+    return buckets;
+  }
+  function dashboardHillPoints(casesMap, filters, awaiting) {
+    if (filters.type === "routine") return [];
+    const points = [];
+    const bucketCounts = new Map();
+    for (const [id, c] of casesMap) {
+      if (c.aborted || ["closed", "verified"].includes(c.state)) continue;
+      const seat = c.active_runs?.[0]?.seat_id || c.assigned_seat || "";
+      if (filters.seat_id && seat !== filters.seat_id) continue;
+      const baseX = DASH_HILL_POS[c.state] ?? 30;
+      const slot = bucketCounts.get(baseX) || 0;
+      bucketCounts.set(baseX, slot + 1);
+      const offset = slot === 0 ? 0 : (slot % 2 === 1 ? 1 : -1) * Math.ceil(slot / 2) * 3.5;
+      const x = Math.max(6, Math.min(94, baseX + offset));
+      const y = 84 - 62 * Math.sin((Math.PI * x) / 100);
+      const meta = c.dashboard || {};
+      const recent = (c.recent_outputs || [])[0];
+      const alert = Boolean(meta.held || meta.checked || c.retry_blocker ||
+        ["at_risk", "blocked", "blocked_on_decision"].includes(c.state) ||
+        (recent && ["failed", "interrupted", "incomplete"].includes(recent.status)) ||
+        awaiting.has(id));
+      points.push({id, title: c.goal || id, state: c.state, seat, x, y, alert, path: dashCase(id)});
+    }
+    return points;
+  }
+  function dashboardCompanionRails(data, casesMap, visibleRoutines, visibleRuns, workRows, filters) {
+    const now = Number(data.at) || Date.now();
+    const pastMs = 24 * 3600000;
+    const futureMs = 6 * 3600000;
+    const winStart = now - pastMs;
+    const winSpan = pastMs + futureMs;
+    const pct = ts => Math.max(0, Math.min(98, ((ts - winStart) / winSpan) * 100));
+    const map = new Map();
+    const ensure = seat => {
+      const id = seat || "";
+      if (!id) return null;
+      if (!map.has(id)) map.set(id, {seat: id, caseCount: 0, routineCount: 0, items: []});
+      return map.get(id);
+    };
+    for (const row of workRows) {
+      const rail = ensure(row.owner);
+      if (!rail) continue;
+      if (row.type === "case") rail.caseCount++;
+      else rail.routineCount++;
+      const ts = row.at || now;
+      const clampedTs = row.status === "scheduled" ? Math.min(now + futureMs, Math.max(now, ts)) : Math.max(winStart, Math.min(now, ts));
+      const left = pct(clampedTs);
+      const width = row.status === "running" || row.status === "delayed" ? Math.max(6, pct(now) - left + 3) : 6;
+      rail.items.push({
+        kind: row.status,
+        type: row.type,
+        id: row.id,
+        title: row.title || row.id,
+        at: row.at,
+        left: Math.min(92, left),
+        width: Math.min(100 - Math.min(92, left), Math.max(5, width)),
+        path: row.run ? dashRun(row.type, row.path, row.run) : row.path
+      });
+    }
+    if (!filters.type || filters.type === "routine") {
+      for (const r of visibleRuns) {
+        if (!r.seat_id || (filters.seat_id && r.seat_id !== filters.seat_id)) continue;
+        const start = dashTime(r.started_at);
+        const end = dashTime(r.finished_at) || start;
+        if (!start || end < winStart) continue;
+        const rail = ensure(r.seat_id);
+        if (!rail) continue;
+        if (rail.items.some(it => it.id === r.run_id || (it.id === r.routine_id && it.kind !== "scheduled"))) continue;
+        const failed = ["error", "failed", "interrupted", "backoff", "incomplete"].includes(String(r.status || "").toLowerCase());
+        const left = pct(Math.max(winStart, start));
+        const right = pct(Math.min(now, Math.max(start + 1800000, end)));
+        rail.items.push({
+          kind: failed ? "failed" : "done",
+          type: "routine",
+          id: r.run_id || r.routine_id,
+          title: r.routine_title || r.title || r.routine_id || r.run_id,
+          at: end,
+          left: Math.min(92, left),
+          width: Math.max(4, Math.min(28, right - left)),
+          path: r.run_id ? dashRun("routine", "/work/routines/" + encodeURIComponent(r.routine_id || ""), r.run_id) : "/work/routines/" + encodeURIComponent(r.routine_id || "")
+        });
+      }
+      for (const rt of visibleRoutines) {
+        if (rt.seat_id && (!filters.seat_id || rt.seat_id === filters.seat_id)) ensure(rt.seat_id);
+      }
+    }
+    if (!filters.type || filters.type === "case") {
+      for (const c of casesMap.values()) {
+        if (c.assigned_seat && (!filters.seat_id || c.assigned_seat === filters.seat_id)) ensure(c.assigned_seat);
+      }
+    }
+    const active = [], idle = [];
+    for (const rail of map.values()) {
+      rail.items.sort((a, b) => (a.at || 0) - (b.at || 0));
+      if (rail.items.length) active.push(rail);
+      else idle.push(rail.seat);
+    }
+    active.sort((a, b) => b.items.length - a.items.length || a.seat.localeCompare(b.seat));
+    idle.sort();
+    return {active, idle, nowPct: pct(now)};
+  }
   function dashboardModel(data, currentZone, workspace, filters) {
     const visible = item => item && (!item.zone || item.zone === currentZone) &&
       (!workspace || !item.workspace_id || item.workspace_id === workspace);
@@ -197,11 +380,18 @@
         bm?.next_action || dashText("inspectRelease"), blocked && bm.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm.attempts || 1 : 1);
       if (r.state !== "released" || back || failed) {
         pipeline.push({id,path,version:r.version,state:r.state,sha:r.deployment?.candidate_sha,
-          readiness:row.readiness,back, blockers:[...new Set(blockers)], reason:bm?.reason || warning?.message});
+          readiness:row.readiness,back, blockers:[...new Set(blockers)], reason:bm?.reason || warning?.message,
+          stages: dashboardReleaseStages(row)});
       }
     }
+    const workList = [...work.values()];
+    const visibleRoutines = [...new Map((data.routines || []).filter(visible).map(r => [r.id, r])).values()];
+    const visibleRuns = [...runs.values()];
     return {actions:[...actions.values()].sort((a,b) => a.rank-b.rank || (a.first || Infinity)-(b.first || Infinity)),
-      work:[...work.values()], owners:[...owners].sort(), deployed:[...deployed.values()], pipeline};
+      work:workList, owners:[...owners].sort(), deployed:[...deployed.values()], pipeline,
+      trend: dashboardDailyTrend(data, currentZone, workspace, filters),
+      hill: dashboardHillPoints(cases, filters, awaiting),
+      rails: dashboardCompanionRails(data, cases, visibleRoutines, visibleRuns, workList, filters)};
   }
 
   register("dashboard", source => {
@@ -289,6 +479,95 @@
         link(flow,label("home"),route({},false));
         return;
       }
+      // Status ratio stacked bar + 7-day execution trend mini SVG chart
+      const flowViz = add(flow,"div","dash-flow-viz");
+      const statusCounts = dashKinds.map(status => ({
+        status,
+        count: model.work.filter(w => w.status === status).length
+      }));
+      const totalFlow = statusCounts.reduce((sum, s) => sum + s.count, 0);
+      if (!incomplete && totalFlow > 0) {
+        const ratioWrap = add(flowViz,"div","dash-ratio-wrap");
+        add(ratioWrap,"span","dash-viz-title",label("flowRatio"));
+        const ratioBar = add(ratioWrap,"div","dash-flow-ratio");
+        ratioBar.setAttribute("role","group");
+        ratioBar.setAttribute("aria-label",label("flowRatio"));
+        for (const s of statusCounts) {
+          if (!s.count) continue;
+          const seg = link(ratioBar,"",route({status:s.status},true),"dash-ratio-seg");
+          seg.dataset.ratioFlow = s.status;
+          seg.style.flexGrow = String(s.count);
+          seg.setAttribute("aria-label",label(s.status) + " " + s.count);
+          seg.title = label(s.status) + ": " + s.count;
+        }
+      }
+      const trendWrap = add(flowViz,"div","dash-trend-wrap");
+      const trendHead = add(trendWrap,"div","dash-viz-head");
+      add(trendHead,"span","dash-viz-title",label("trend7d"));
+      const trendLegend = add(trendHead,"span","dash-viz-legend");
+      add(trendLegend,"span","dash-legend-item is-ok",label("trendOk"));
+      add(trendLegend,"span","dash-legend-item is-fail",label("trendFail"));
+      const maxDay = Math.max(0, ...model.trend.map(b => b.total));
+      if (incomplete) {
+        add(trendWrap,"small","dash-viz-muted",label("partial"));
+      } else if (!maxDay) {
+        add(trendWrap,"small","dash-viz-muted",label("trendEmpty"));
+      } else {
+        const svgNS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNS, "svg");
+        svg.setAttribute("class","dash-trend-svg");
+        svg.setAttribute("viewBox","0 0 210 46");
+        svg.setAttribute("role","img");
+        const totalOk = model.trend.reduce((s,b) => s + b.ok, 0);
+        const totalFail = model.trend.reduce((s,b) => s + b.fail, 0);
+        svg.setAttribute("aria-label",label("trend7d") + " · " + label("trendOk") + " " + totalOk + ", " + label("trendFail") + " " + totalFail);
+        model.trend.forEach((b, i) => {
+          const x = i * 30 + 6;
+          const w = 18;
+          const failH = b.fail ? Math.max(3, Math.round((b.fail / maxDay) * 28)) : 0;
+          const okH = b.ok ? Math.max(3, Math.round((b.ok / maxDay) * 28)) : 0;
+          const base = 32;
+          if (okH) {
+            const rect = document.createElementNS(svgNS, "rect");
+            rect.setAttribute("x", String(x));
+            rect.setAttribute("y", String(base - okH));
+            rect.setAttribute("width", String(w));
+            rect.setAttribute("height", String(okH));
+            rect.setAttribute("rx","3");
+            rect.setAttribute("class","dash-trend-bar-ok");
+            svg.append(rect);
+          }
+          if (failH) {
+            const rect = document.createElementNS(svgNS, "rect");
+            rect.setAttribute("x", String(x));
+            rect.setAttribute("y", String(Math.max(2, base - okH - failH)));
+            rect.setAttribute("width", String(w));
+            rect.setAttribute("height", String(failH));
+            rect.setAttribute("rx","3");
+            rect.setAttribute("class","dash-trend-bar-fail");
+            svg.append(rect);
+          }
+          if (!okH && !failH) {
+            const rect = document.createElementNS(svgNS, "rect");
+            rect.setAttribute("x", String(x));
+            rect.setAttribute("y", String(base - 2));
+            rect.setAttribute("width", String(w));
+            rect.setAttribute("height","2");
+            rect.setAttribute("rx","1");
+            rect.setAttribute("class","dash-trend-bar-empty");
+            svg.append(rect);
+          }
+          const dayLbl = document.createElementNS(svgNS, "text");
+          dayLbl.setAttribute("x", String(x + w / 2));
+          dayLbl.setAttribute("y", "43");
+          dayLbl.setAttribute("text-anchor","middle");
+          dayLbl.setAttribute("class","dash-trend-label");
+          const dObj = new Date(b.start);
+          dayLbl.textContent = (dObj.getMonth() + 1) + "/" + dObj.getDate();
+          svg.append(dayLbl);
+        });
+        trendWrap.append(svg);
+      }
       const box = section("actions");
       if (!model.actions.length) add(box,"p","",label(data.errors.length ? "partial" : "clear"));
       for (const item of model.actions) {
@@ -326,6 +605,21 @@
           const row = add(candGroup,"article","dash-row");
           if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
           link(row,[r.version || r.id,r.sha?.slice(0,8),r.state].filter(Boolean).join(" · "),r.path,"dash-release-title");
+          if (r.stages?.length) {
+            const stageBar = add(row,"div","dash-stage-bar lineage-bar");
+            stageBar.setAttribute("role","list");
+            stageBar.setAttribute("aria-label",(r.version || r.id) + " · " + label("stageBar"));
+            r.stages.forEach((st, idx) => {
+              if (idx > 0) {
+                const arrow = add(stageBar,"span","dash-stage-sep","→");
+                arrow.setAttribute("aria-hidden","true");
+              }
+              const node = link(stageBar,st.stage,st.path,"dash-stage-node");
+              node.setAttribute("role","listitem");
+              node.dataset.tone = st.tone;
+              node.setAttribute("aria-label",st.stage + " · " + st.state);
+            });
+          }
           const {milestones_passed:done, milestones_total:total} = r.readiness || {};
           if (Number.isInteger(total) && total > 0 && Number.isInteger(done) && done >= 0 && done <= total) {
             const gateRow = add(row,"div","dash-gate-progress");
@@ -341,6 +635,128 @@
           for (const reason of r.blockers) add(row,"p","dash-blocker-item",reason);
         }
       }
+      // Companion timeline rail chart + reused .workload-bar
+      const railBox = section("rails", "dash-span-full dash-rails");
+      const railSub = add(railBox,"div","dash-viz-head");
+      add(railSub,"small","dash-viz-muted",label("railsWindow"));
+      const railLegend = add(railSub,"span","dash-viz-legend");
+      add(railLegend,"span","dash-legend-item is-running",label("running"));
+      add(railLegend,"span","dash-legend-item is-delayed",label("delayed"));
+      add(railLegend,"span","dash-legend-item is-fail",label("failed"));
+      add(railLegend,"span","dash-legend-item is-scheduled",label("scheduled"));
+      if (incomplete) {
+        add(railBox,"p","dash-alert",label("partial"));
+      } else if (!model.rails.active.length && !model.rails.idle.length) {
+        add(railBox,"p","",label("railsEmpty"));
+      } else {
+        const railList = add(railBox,"div","dash-rail-list");
+        for (const rail of model.rails.active) {
+          const rowEl = add(railList,"div","dash-rail-row");
+          const headEl = add(rowEl,"div","dash-rail-head");
+          link(headEl,rail.seat,"/companions/" + encodeURIComponent(rail.seat) + "?tab=work","dash-rail-seat");
+          const totalLoad = rail.caseCount + rail.routineCount;
+          if (totalLoad > 0) {
+            const wBar = add(headEl,"div","workload-bar dash-rail-workload");
+            wBar.setAttribute("aria-hidden","true");
+            if (rail.caseCount) {
+              const segC = add(wBar,"span","workload-bar-cases");
+              segC.style.flexGrow = String(rail.caseCount);
+            }
+            if (rail.routineCount) {
+              const segR = add(wBar,"span","workload-bar-routines");
+              segR.style.flexGrow = String(rail.routineCount);
+            }
+            add(headEl,"small","dash-rail-counts",label("case") + " " + rail.caseCount + " · " + label("routine") + " " + rail.routineCount);
+          }
+          const track = add(rowEl,"div","dash-rail-track");
+          track.setAttribute("role","list");
+          track.setAttribute("aria-label",rail.seat + " · " + label("rails"));
+          const nowLine = add(track,"span","dash-rail-now");
+          nowLine.style.left = model.rails.nowPct.toFixed(1) + "%";
+          nowLine.title = label("railsNow");
+          nowLine.setAttribute("aria-hidden","true");
+          const laneEnds = [];
+          for (const seg of rail.items.slice(-8)) {
+            const effWidth = Math.max(seg.width, 10);
+            const effLeft = Math.min(100 - effWidth, seg.left);
+            let lane = laneEnds.findIndex(end => end <= effLeft + 0.5);
+            if (lane < 0) {
+              lane = laneEnds.length;
+              laneEnds.push(effLeft + effWidth);
+            } else {
+              laneEnds[lane] = effLeft + effWidth;
+            }
+            const segLink = link(track,seg.id,seg.path,"dash-rail-seg");
+            segLink.setAttribute("role","listitem");
+            segLink.dataset.kind = seg.kind;
+            segLink.style.setProperty("--rail-left", effLeft.toFixed(1) + "%");
+            segLink.style.setProperty("--rail-width", effWidth.toFixed(1) + "%");
+            segLink.style.setProperty("--rail-lane", String(lane));
+            const segLabel = [label(seg.kind), seg.id, seg.title, seg.at ? dashStamp(seg.at) : ""].filter(Boolean).join(" · ");
+            segLink.setAttribute("aria-label", segLabel);
+            segLink.title = segLabel;
+          }
+          if (laneEnds.length > 1) track.style.setProperty("--rail-lanes", String(laneEnds.length));
+        }
+        if (model.rails.idle.length) {
+          const idleDetails = add(railBox,"details","dash-rails-idle");
+          add(idleDetails,"summary","",label("railsIdle").replace("{count}", String(model.rails.idle.length)));
+          const idleWrap = add(idleDetails,"div","dash-rails-idle-list");
+          for (const seat of model.rails.idle) {
+            link(idleWrap,seat,"/companions/" + encodeURIComponent(seat) + "?tab=work","dash-idle-seat-link");
+          }
+        }
+      }
+
+      // Active case Hill Chart (reusing .hill-pin & data-alert="true" tokens)
+      const hillBox = section("hill", "dash-span-full dash-hill");
+      if (data.errors.includes("cases") && filters.type !== "routine") {
+        add(hillBox,"p","dash-alert",label("partial"));
+      } else if (!model.hill.length) {
+        add(hillBox,"p","",label("hillEmpty"));
+      } else {
+        const hillWrap = add(hillBox,"div","dash-hill-wrap");
+        const svgNS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNS, "svg");
+        svg.setAttribute("class","dash-hill-svg");
+        svg.setAttribute("viewBox","0 0 600 115");
+        svg.setAttribute("aria-hidden","true");
+        const curve = document.createElementNS(svgNS, "path");
+        curve.setAttribute("d","M 20 96 C 160 96, 210 20, 300 20 C 390 20, 440 96, 580 96");
+        curve.setAttribute("class","dash-hill-curve");
+        svg.append(curve);
+        const mid = document.createElementNS(svgNS, "line");
+        mid.setAttribute("x1","300"); mid.setAttribute("y1","16");
+        mid.setAttribute("x2","300"); mid.setAttribute("y2","100");
+        mid.setAttribute("class","dash-hill-mid");
+        svg.append(mid);
+        for (const pt of model.hill) {
+          const cx = 20 + (pt.x / 100) * 560;
+          const cy = 12 + (pt.y / 100) * 86;
+          const cEl = document.createElementNS(svgNS, "circle");
+          cEl.setAttribute("cx", cx.toFixed(1));
+          cEl.setAttribute("cy", cy.toFixed(1));
+          cEl.setAttribute("r", pt.alert ? "6" : "5");
+          cEl.setAttribute("class","hill-pin");
+          if (pt.alert) cEl.setAttribute("data-alert","true");
+          svg.append(cEl);
+        }
+        hillWrap.append(svg);
+        const axis = add(hillWrap,"div","dash-hill-axis");
+        add(axis,"span","",label("hillExplore"));
+        add(axis,"span","",label("hillExecute"));
+        const pinList = add(hillBox,"div","dash-hill-pins");
+        pinList.setAttribute("role","list");
+        pinList.setAttribute("aria-label",label("hill"));
+        for (const pt of model.hill) {
+          const a = link(pinList,pt.id,pt.path,"dash-hill-pin-link");
+          a.setAttribute("role","listitem");
+          if (pt.alert) a.dataset.alert = "true";
+          a.setAttribute("aria-label",[pt.id, pt.title, pt.state, pt.alert ? label("hillAlert") : ""].filter(Boolean).join(" · "));
+          a.title = [pt.id, pt.title, pt.state].filter(Boolean).join(" · ");
+        }
+      }
+
       const activeBox = section("activeWork", "dash-span-full dash-active-work");
       const activeWorkRows = model.work
         .filter(w => w.status === "running" || w.status === "delayed")
