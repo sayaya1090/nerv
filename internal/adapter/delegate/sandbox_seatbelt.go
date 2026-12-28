@@ -6,9 +6,58 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 )
+
+// Resolve once per launch so argv and the literal read grant follow the same
+// release, even when a standalone update retargets "current" before exec.
+func (d *CLIDelegate) sandboxExecutable(path string, z zone.Zone) (string, bool, error) {
+	if runtime.GOOS != "darwin" || z != zone.Open || d.cfg.Harness != "codex" || d.cfg.DisableOSSandbox {
+		return path, strings.TrimSpace(d.cfg.BinaryOverride) != "", nil
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		real, err = filepath.Abs(real)
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("sandbox-exec: cannot resolve Codex executable")
+	}
+	info, err := os.Lstat(real)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		return "", false, fmt.Errorf("sandbox-exec: Codex target must be a regular executable")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || (stat.Uid != 0 && int(stat.Uid) != os.Geteuid()) || info.Mode().Perm()&0002 != 0 {
+		return "", false, fmt.Errorf("sandbox-exec: unsafe Codex executable owner or permissions")
+	}
+	return real, true, nil
+}
+
+// Seatbelt can print the full host path before the harness answers RPC.
+func (d *CLIDelegate) launchStderr(raw string) string {
+	msg := strings.TrimSpace(raw)
+	if d.cfg.Harness != "codex" || !strings.Contains(msg, "sandbox-exec: execvp() of ") {
+		return msg
+	}
+	source := "PATH"
+	if d.cfg.BinaryOverride != "" {
+		source = "BinaryOverride"
+	}
+	target := "<executable>"
+	if strings.Contains(msg, "/.codex/packages/standalone/releases/") {
+		target = "~/.codex/packages/standalone/releases/…/bin/codex"
+	}
+	reason := "launch failed"
+	for _, cause := range []string{"Operation not permitted", "Permission denied", "No such file or directory", "Exec format error"} {
+		if strings.HasSuffix(msg, ": "+cause) {
+			reason = cause
+			break
+		}
+	}
+	return fmt.Sprintf("sandbox-exec: Codex execvp (%s, %s): %s", source, target, reason)
+}
 
 // Keep the canonical path short enough for Darwin's 104-byte sockaddr_un.sun_path.
 // The coordinator creates this vault before applying Seatbelt to the child.
