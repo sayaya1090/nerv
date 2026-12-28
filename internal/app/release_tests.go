@@ -306,13 +306,8 @@ func (runner *ciAutoRunner) Run(ctx context.Context, s *Service, r *delivery.Rel
 	if expErr != nil {
 		return nextMilestone, expErr
 	}
-	if preflight, ok := conn.(port.ReleaseWorkflowPreflight); ok {
-		if err := s.enforceConnectorOutboundReadPolicy(conn, r.Zone); err != nil {
-			return nextMilestone, err
-		}
-		if err := preflight.CheckReleaseWorkflow(ctx, m.Workflow, r.Deployment.CandidateSHA, expandedInputs); err != nil {
-			return nextMilestone, err
-		}
+	if err := s.checkReleaseDispatch(ctx, conn, r, m, expandedInputs); err != nil {
+		return nextMilestone, err
 	}
 	receipt := delivery.TestDispatch{State: "sending", CandidateSHA: r.Deployment.CandidateSHA, PreviousRun: previousRun, RequestedAt: time.Now().UTC()}
 	if err := s.recordTestDispatch(ctx, *r, dispatchKey, m.StageID, m.Workflow, last, receipt); err != nil {
@@ -405,7 +400,7 @@ func (s *Service) recordTestDispatch(ctx context.Context, plan delivery.Release,
 		if curDisp == (delivery.TestDispatch{}) && dispatchKey != workflow && !plan.SharedWorkflow(stage, workflow) {
 			curDisp = r.TestDispatches[workflow]
 		}
-		if !ok || !r.State.CanDeploy() || r.Deployment.CandidateSHA != plan.Deployment.CandidateSHA || r.Deployment.Connector != plan.Deployment.Connector || curDisp != before || !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
+		if !ok || !r.State.CanDeploy() || r.Version != plan.Version || r.Deployment.CandidateSHA != plan.Deployment.CandidateSHA || r.Deployment.Connector != plan.Deployment.Connector || curDisp != before || !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
 			return m.Workflow == workflow && m.StageID == stage && m.Trigger == delivery.TriggerDispatch
 		}) {
 			return port.ErrLedgerSeqConflict
@@ -518,4 +513,40 @@ func buildWorkflowInputVars(r delivery.Release, stage delivery.Project, m delive
 		"included_cases":   strings.Join(r.IncludedCases, ","),
 		"included_issues":  strings.Join(r.IncludedIssue, ","),
 	}
+}
+
+// Only legacy plans select a GitHub tag check by filename. Other adapters may
+// supply a generic preflight independent of the GitHub publication contract.
+func (s *Service) checkReleaseDispatch(ctx context.Context, conn port.ExternalConnector, r *delivery.Release, m *delivery.TestMilestone, inputs map[string]string) error {
+	preflight, canCheckTag := conn.(port.ReleaseTagPreflight)
+	if r.Policy != nil {
+		if tag := r.Policy.Tag; tag != nil {
+			if err := tag.ValidateSchedule(r.TestSchedule); err != nil {
+				return err
+			}
+			if m.MilestoneID == tag.MilestoneID {
+				if !canCheckTag || !strings.EqualFold(conn.Target(), r.Policy.Repo) || r.Policy.Repo == "" {
+					return errors.New("approved tag publication connector unavailable")
+				}
+				if err := s.enforceConnectorOutboundReadPolicy(conn, r.Zone); err != nil {
+					return err
+				}
+				sha := r.Deployment.CandidateSHA
+				if r.Version == "" || inputs[tag.VersionInput] != r.Version || !delivery.ValidCommitRevision(sha) || inputs[tag.SHAInput] != sha {
+					return errors.New("tag publication inputs must match the release version and candidate")
+				}
+				return preflight.CheckReleaseTag(ctx, tag.TagName(r.Version), sha)
+			}
+		}
+		if canCheckTag {
+			return nil
+		}
+	}
+	if generic, ok := conn.(port.ReleaseWorkflowPreflight); ok {
+		if err := s.enforceConnectorOutboundReadPolicy(conn, r.Zone); err != nil {
+			return err
+		}
+		return generic.CheckReleaseWorkflow(ctx, m.Workflow, r.Deployment.CandidateSHA, inputs)
+	}
+	return nil
 }

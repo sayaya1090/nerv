@@ -91,3 +91,59 @@ func TestBackMergeRunBinding(t *testing.T) {
 		t.Fatal("stale attempt")
 	}
 }
+
+func TestCustomBackMergeRunBinding(t *testing.T) {
+	m := delivery.BackMergeMilestone{Intent: "test", Attempt: 1, Repo: "acme/api", Connector: "acme-gh", Candidate: strings.Repeat("f", 40), Branch: "release/v2", BaseBranch: "trunk/stable", Workflow: "synchronize.yaml", CIWorkflow: "review.yml"}
+	branch, path, repo := m.BaseBranch, m.Workflow, m.Repo
+	duplicate := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/acme/api/actions/workflows/synchronize.yaml/dispatches":
+			var request struct{ Ref string }
+			if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&request) != nil || request.Ref != m.BaseBranch {
+				t.Error(request)
+			}
+			fmt.Fprint(w, `{"workflow_run_id":11}`)
+		case "/repos/acme/api/actions/workflows/synchronize.yaml/runs":
+			if r.URL.Query().Get("branch") != m.BaseBranch {
+				t.Error(r.URL)
+			}
+			run := fmt.Sprintf(`{"id":11,"display_title":"bm-test-1","event":"workflow_dispatch","path":".github/workflows/%s","head_branch":"%s","status":"queued","repository":{"full_name":"%s"}}`, path, branch, repo)
+			if duplicate {
+				run += "," + run
+			}
+			fmt.Fprintf(w, `{"workflow_runs":[%s]}`, run)
+		default:
+			t.Error("unexpected URL", r.URL)
+		}
+	}))
+	defer server.Close()
+	g, err := NewGitHubConnector(config.IntegrationProfile{Name: m.Connector, Repo: m.Repo, APIBaseURL: server.URL, Zone: zone.Secure, AllowOutboundPush: true}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := g.DispatchBackMerge(t.Context(), "R", m); err != nil || id != 11 {
+		t.Fatal(id, err)
+	}
+	if result, err := g.ObserveBackMerge(t.Context(), m); err != nil || result.RunID != 11 {
+		t.Fatal(result, err)
+	}
+	reject := func() {
+		t.Helper()
+		if _, err := g.ObserveBackMerge(t.Context(), m); err == nil {
+			t.Fatal("accepted unrelated or ambiguous run")
+		}
+	}
+	branch = "main"
+	reject()
+	branch, path = m.BaseBranch, "back-merge.yml"
+	reject()
+	path, repo = m.Workflow, "fork/api"
+	reject()
+	repo, duplicate = m.Repo, true
+	reject()
+	m.Workflow = "../escape.yml"
+	if _, err := g.DispatchBackMerge(t.Context(), "R", m); err == nil {
+		t.Fatal("accepted invalid workflow path")
+	}
+}

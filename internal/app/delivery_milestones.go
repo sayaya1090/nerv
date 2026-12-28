@@ -131,7 +131,7 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					// Never append another comment or replace the original waiver reason.
 					return delivery.Release{}, "", fmt.Errorf("%w: milestone already waived; reload the release", ErrInvalidReleaseState)
 				}
-				if err := validateSmoke(m.MilestoneID, soakCandidate(rel, m), evidence); err != nil {
+				if err := validateSmoke(rel, m.MilestoneID, soakCandidate(rel, m), evidence); err != nil {
 					return delivery.Release{}, "", err
 				}
 				replaying := meta != nil && meta.retryScope != ""
@@ -230,7 +230,7 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					rel.TestSchedule[i].VerificationRecovery = ""
 				}
 				rel.TestSchedule[i].Status = status
-				refreshHold(&rel.TestSchedule[i])
+				refreshHold(&rel.TestSchedule[i], rel.Policy)
 				if evidence != nil {
 					rel.TestSchedule[i].Evidence = append(rel.TestSchedule[i].Evidence, evidence...)
 				}
@@ -346,7 +346,7 @@ func (s *Service) UpdateReleaseMilestoneOwner(ctx context.Context, releaseID, mi
 					return delivery.Release{}, err
 				}
 				rel.TestSchedule[i].OwnerSeat = strings.TrimSpace(ownerSeat)
-				refreshHold(&rel.TestSchedule[i])
+				refreshHold(&rel.TestSchedule[i], rel.Policy)
 				found = true
 				break
 			}
@@ -411,7 +411,7 @@ func (s *Service) approveRecovery(rel *delivery.Release, m *delivery.TestMilesto
 	}
 	now := time.Now().UTC()
 	audit := fmt.Sprintf("publication_scope %s → recovery_only candidate=%s reason=%q; reverify chk-1 and chk-2", prev, a.CandidateSHA, strings.TrimSpace(a.Reason))
-	invalidateVerificationCase(&next, "독립 배포 증빙 정책 변경", false)
+	invalidateVerificationCase(rel.Policy, &next, "독립 배포 증빙 정책 변경", false)
 	next.Status = delivery.MilestonePending
 	next.Evidence, next.ArtifactURI, next.CompletedAt = nil, "", ""
 	next.VerifiedSHA, next.VerifiedRepo, next.VerifiedEnvironment = "", "", ""
@@ -425,6 +425,9 @@ func (s *Service) approveRecovery(rel *delivery.Release, m *delivery.TestMilesto
 func approvePublication(rel *delivery.Release, m *delivery.TestMilestone, a PublicationApproval, actor string) error {
 	if rel.Zone != zone.Secure || !m.IndependentDeployment() || m.RecoveryOnly || (m.Status != delivery.MilestonePending && m.Status != delivery.MilestoneBlocked) {
 		return ErrInvalidReleaseState
+	}
+	if _, target := rel.Policy.PublicationTarget(); target == nil {
+		return errors.New("publication policy missing from plan")
 	}
 	scope := &delivery.PublicationScope{Kind: a.Kind, CandidateSHA: a.CandidateSHA, WorkflowSHA256: a.WorkflowSHA256, PublishSHA256: a.PublishSHA256, Reason: strings.TrimSpace(a.Reason), ApprovedAt: time.Now().UTC(), ApprovedBy: actor}
 	if !scope.Valid(rel.Deployment.CandidateSHA) {
@@ -650,7 +653,7 @@ func (s *Service) UpdateReleaseMilestoneMeta(ctx context.Context, releaseID, mil
 			} else if err := applyMilestoneMetaPatch(&rel, &rel.TestSchedule[i], patch, actorID, now, true); err != nil {
 				return delivery.Release{}, err
 			}
-			refreshHold(&rel.TestSchedule[i])
+			refreshHold(&rel.TestSchedule[i], rel.Policy)
 			if prevStatus == delivery.MilestonePending && rel.TestSchedule[i].Status == delivery.MilestoneRunning {
 				rel.State = delivery.ReleaseTesting
 			}

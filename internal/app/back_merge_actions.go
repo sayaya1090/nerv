@@ -17,25 +17,48 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-const backRepo = "sayaya1090/nerv"
-
-// Only repositories with the dedicated workflow participate. Never downgrade
-// an Actions-owned release to the old merger on connector failure.
+// Only old plans may use the historical Actions contract. Keep a configured
+// gate even when its connector is unavailable, and recheck before dispatch.
 func (s *Service) useBackMergeActions(r delivery.Release) bool {
-	if backMergeCaseID(r) == "" || r.EffectiveBaseBranch() != "main" {
+	if backMergeCaseID(r) == "" {
 		return false
 	}
-	if c := s.connectorsSnapshot()[r.Deployment.Connector]; c != nil {
-		return c.Target() == backRepo && c.Provider() == "github" && repoMatchesTarget(r.TargetRepoID, backRepo)
+	if r.Policy != nil {
+		return r.Policy.BackMerge != nil
 	}
-	return repoMatchesTarget(r.TargetRepoID, backRepo)
+	legacy := delivery.LegacyBackMergePolicy(r.Deployment.Connector)
+	if r.EffectiveBaseBranch() != legacy.BaseBranch || !repoMatchesTarget(r.TargetRepoID, legacy.Repo) {
+		return false
+	}
+	c := s.connectorsSnapshot()[legacy.Connector]
+	return c == nil || (c.Target() == legacy.Repo && c.Provider() == "github")
+}
+
+func backBinding(r delivery.Release, m delivery.BackMergeMilestone) bool {
+	p := m.ActionPolicy()
+	if p.Validate() != nil || p.Repo != m.Repo || p.BaseBranch != r.EffectiveBaseBranch() ||
+		!repoMatchesTarget(r.TargetRepoID, p.Repo) || r.EffectiveReleaseBranch() != m.Branch ||
+		m.Candidate != r.Deployment.CandidateSHA || backMergeCaseID(r) == "" {
+		return false
+	}
+	if r.Policy == nil {
+		return p == delivery.LegacyBackMergePolicy(m.Connector)
+	}
+	return r.Policy.Repo == p.Repo && r.Policy.BackMerge != nil && *r.Policy.BackMerge == p && m.BaseBranch != "" && m.Connector == r.Deployment.Connector
 }
 
 func newBackMerge(r delivery.Release) *delivery.BackMergeMilestone {
+	p := delivery.LegacyBackMergePolicy(r.Deployment.Connector)
+	if r.Policy != nil {
+		if r.Policy.BackMerge == nil {
+			return nil
+		}
+		p = *r.Policy.BackMerge
+	}
 	var id [16]byte
 	rand.Read(id[:])
 	now := time.Now().Unix()
-	return &delivery.BackMergeMilestone{ID: "back-merge", Intent: hex.EncodeToString(id[:]), Connector: r.Deployment.Connector, Repo: backRepo, Branch: r.EffectiveReleaseBranch(), Candidate: r.Deployment.CandidateSHA, Started: now, Updated: now, Status: "pending", Reason: "운영 배포 완료 · PR 생성 또는 재사용 대기", NextAction: "Actions 실행 예정"}
+	return &delivery.BackMergeMilestone{ID: "back-merge", Intent: hex.EncodeToString(id[:]), Connector: p.Connector, Repo: p.Repo, BaseBranch: p.BaseBranch, Workflow: p.Workflow, CIWorkflow: p.CIWorkflow, Branch: r.EffectiveReleaseBranch(), Candidate: r.Deployment.CandidateSHA, Started: now, Updated: now, Status: "pending", Reason: "운영 배포 완료 · PR 생성 또는 재사용 대기", NextAction: "Actions 실행 예정"}
 }
 
 var backStages = map[string][2]string{
@@ -45,12 +68,12 @@ var backStages = map[string][2]string{
 	"running":           {"PR 생성·재사용 및 병합 조건 검사 중", "작업 로그 확인"},
 	"checking":          {"충돌 검사 진행 중", "GitHub 판정 후 재확인"},
 	"ci_running":        {"필수 CI 진행 중", "현재 head 검사 완료 대기"},
-	"ci_missing":        {"현재 head의 PR CI 실행 미확인", "토큰의 PR 이벤트 발생 여부와 ci.yml 확인"},
+	"ci_missing":        {"현재 head의 PR CI 실행 미확인", "토큰의 PR 이벤트 발생 여부와 CI 워크플로 확인"},
 	"ci_failed":         {"PR 검사 실패", "실패 로그 확인 후 같은 PR에서 검사 재실행"},
 	"ci_unknown":        {"검사 결과 조회 불가", "Actions·검사·리뷰 읽기 권한 확인"},
 	"approval":          {"승인 대기 또는 변경 요청", "독립 리뷰 및 QA 승인 필요"},
 	"protected":         {"브랜치 보호 조건 또는 초안 해제 대기", "PR의 필수 검사·승인·병합 정책 확인"},
-	"behind":            {"main 변경으로 최신화 필요", "같은 PR의 릴리즈 브랜치에 main 반영"},
+	"behind":            {"기준 브랜치 변경으로 최신화 필요", "같은 PR의 릴리즈 브랜치에 기준 브랜치 반영"},
 	"changed":           {"head 또는 base 변경", "최신 SHA로 재검사 예정"},
 	"conflict":          {"병합 충돌", "쓰기 가능한 담당자가 같은 PR에서 해소 후 독립 QA 검증"},
 	"binding_error":     {"PR 연결 불일치", "릴리즈·저장소·브랜치 연결 확인"},
@@ -58,8 +81,8 @@ var backStages = map[string][2]string{
 	"closed":            {"미병합 PR 닫힘", "같은 PR 다시 열기"},
 	"run_failed":        {"Actions 실행 실패", "작업 로그 및 환경 설정 확인"},
 	"unavailable":       {"Actions 조회 또는 실행 불가", "커넥터·워크플로 권한 확인"},
-	"verifying":         {"병합 후 main 반영 확인 중", "후보와 병합 커밋 포함 여부 재검증"},
-	"merged":            {"main 반영 확인 완료", ""},
+	"verifying":         {"병합 후 기준 브랜치 반영 확인 중", "후보와 병합 커밋 포함 여부 재검증"},
+	"merged":            {"기준 브랜치 반영 확인 완료", ""},
 }
 
 func (s *Service) storeBackGate(ctx context.Context, old delivery.Release, m delivery.BackMergeMilestone, exception bool) (delivery.Release, error) {
@@ -69,7 +92,7 @@ func (s *Service) storeBackGate(ctx context.Context, old delivery.Release, m del
 			return old, err
 		}
 		r := snap.releases[old.ReleaseID]
-		if r.State != delivery.ReleaseBackMerging || r.BackMerge == nil || *r.BackMerge != *old.BackMerge || r.BackMergeCaseID != old.BackMergeCaseID || r.Deployment.CandidateSHA != m.Candidate || r.EffectiveReleaseBranch() != m.Branch || r.Zone != zone.Secure || r.WorkspaceID != old.WorkspaceID || r.TargetRepoID != old.TargetRepoID || r.EffectiveBaseBranch() != "main" || m.Repo != backRepo {
+		if r.State != delivery.ReleaseBackMerging || r.BackMerge == nil || *r.BackMerge != *old.BackMerge || r.BackMergeCaseID != old.BackMergeCaseID || r.Deployment.CandidateSHA != m.Candidate || r.EffectiveReleaseBranch() != m.Branch || r.Zone != zone.Secure || r.WorkspaceID != old.WorkspaceID || r.TargetRepoID != old.TargetRepoID || !backBinding(r, m) {
 			return old, port.ErrLedgerSeqConflict
 		}
 		m.Updated = time.Now().Unix()
@@ -110,7 +133,7 @@ func backConfirmed(ctx context.Context, c port.ExternalConnector, m delivery.Bac
 			return false
 		}
 		pr, e := ops.GetPullRequestDetail(ctx, m.PRNumber)
-		if e != nil || !pr.Merged || pr.Number != m.PRNumber || pr.HeadRef != m.Branch || pr.BaseRef != "main" || pr.HeadSHA != m.HeadSHA || pr.MergeSHA != m.MergeSHA {
+		if e != nil || !pr.Merged || pr.Number != m.PRNumber || pr.HeadRef != m.Branch || pr.BaseRef != m.ActionPolicy().BaseBranch || pr.HeadSHA != m.HeadSHA || pr.MergeSHA != m.MergeSHA {
 			return false
 		}
 	} else if m.Status != "contained" || m.PRNumber != 0 {
@@ -120,7 +143,7 @@ func backConfirmed(ctx context.Context, c port.ExternalConnector, m delivery.Bac
 		if sha == "" {
 			continue
 		}
-		result, e := cmp.CompareRefs(ctx, sha, "main")
+		result, e := cmp.CompareRefs(ctx, sha, m.ActionPolicy().BaseBranch)
 		if e != nil || result.BehindBy != 0 || (result.Status != "identical" && result.Status != "ahead") {
 			return false
 		}
@@ -133,6 +156,9 @@ func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force b
 		return nil
 	}
 	m := *r.BackMerge
+	if !backBinding(r, m) {
+		return errors.New("back-merge policy mismatch")
+	}
 	now := time.Now().Unix()
 	if !force && m.RetryAt > now {
 		return nil
@@ -142,7 +168,7 @@ func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force b
 	}
 	defer s.backMergeActive.Delete(m.Intent)
 	// Never start another action while exception work is held. Still observe
-	// an already dispatched run, including its independent main readback.
+	// an already dispatched run, including its independent base branch readback.
 	if id := r.BackMergeCaseID; id != "" && !m.Pending {
 		if id != backMergeCaseID(r) {
 			return errors.New("back-merge exception identity changed")
@@ -170,7 +196,7 @@ func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force b
 	}
 	conn, ops, ok := s.resolveGitHubOpsConnector(r, m.Connector, m.Repo)
 	actions, capable := conn.(port.BackMergeActions)
-	if !ok || !capable || conn.Zone() != zone.Secure || !ops.AllowsPublicPush() || s.enforceConnectorOutboundReadPolicy(conn, r.Zone) != nil || !delivery.ValidCommitRevision(m.Candidate) || !strings.HasPrefix(m.Branch, "release/") {
+	if !ok || !capable || conn.Target() != m.Repo || conn.Provider() != "github" || conn.Zone() != zone.Secure || !ops.AllowsPublicPush() || s.enforceConnectorOutboundReadPolicy(conn, r.Zone) != nil || !delivery.ValidCommitRevision(m.Candidate) || !strings.HasPrefix(m.Branch, "release/") {
 		// Preserve the independent readback phase through a connector outage.
 		if !m.Pending || m.Status != "verifying" {
 			m.Status = "unavailable"
@@ -321,7 +347,7 @@ func (s *Service) backException(ctx context.Context, r delivery.Release) error {
 	if err = s.saveBackMerge(ctx, p); err != nil {
 		return err
 	}
-	cr := resolver(ctx, r.ReleaseID, delivery.ReleasePRStatus{Kind: delivery.ReleasePRKindBackMerge, CaseID: id, ReleaseID: r.ReleaseID, Connector: m.Connector, Repo: m.Repo, Number: m.PRNumber, URL: m.PRURL, HeadBranch: m.Branch, BaseBranch: "main", HeadSHA: m.HeadSHA, State: "open"})
+	cr := resolver(ctx, r.ReleaseID, delivery.ReleasePRStatus{Kind: delivery.ReleasePRKindBackMerge, CaseID: id, ReleaseID: r.ReleaseID, Connector: m.Connector, Repo: m.Repo, Number: m.PRNumber, URL: m.PRURL, HeadBranch: m.Branch, BaseBranch: m.ActionPolicy().BaseBranch, HeadSHA: m.HeadSHA, State: "open"})
 	if cr.Status != ConflictResolveDelegated {
 		p.Status = "blocked"
 		return s.saveBackMerge(ctx, p)
@@ -343,16 +369,17 @@ func (s *Service) wakeBackMerge(ctx context.Context, name, event string, body []
 		}
 		PR  pull `json:"pull_request"`
 		Run struct {
-			ID   int64
-			Path string
-			SHA  string `json:"head_sha"`
-			PRs  []pull `json:"pull_requests"`
+			ID     int64
+			Path   string
+			SHA    string `json:"head_sha"`
+			Branch string `json:"head_branch"`
+			PRs    []pull `json:"pull_requests"`
 		} `json:"workflow_run"`
 	}
 	if event != "workflow_run" && event != "pull_request_review" && event != "pull_request" {
 		return
 	}
-	if json.Unmarshal(body, &payload) != nil || payload.Repository.FullName != backRepo {
+	if json.Unmarshal(body, &payload) != nil || payload.Repository.FullName == "" {
 		return
 	}
 	rels, err := s.ListReleases(ctx, zone.Secure)
@@ -361,11 +388,12 @@ func (s *Service) wakeBackMerge(ctx context.Context, name, event string, body []
 	}
 	for _, r := range rels {
 		m := r.BackMerge
-		if m == nil || r.State != delivery.ReleaseBackMerging || m.Connector != name || m.Repo != payload.Repository.FullName {
+		if m == nil || r.State != delivery.ReleaseBackMerging || m.Connector != name || m.Repo != payload.Repository.FullName || !backBinding(r, *m) {
 			continue
 		}
+		policy := m.ActionPolicy()
 		match := func(p pull) bool {
-			return m.PRNumber > 0 && p.Number == m.PRNumber && p.Base.Ref == "main" && p.Head.SHA != "" && p.Head.SHA == m.HeadSHA
+			return m.PRNumber > 0 && p.Number == m.PRNumber && p.Base.Ref == policy.BaseBranch && p.Head.SHA != "" && p.Head.SHA == m.HeadSHA
 		}
 		wake := false
 		switch event {
@@ -373,10 +401,10 @@ func (s *Service) wakeBackMerge(ctx context.Context, name, event string, body []
 			if payload.Action != "completed" {
 				continue
 			}
-			if payload.Run.Path == ".github/workflows/back-merge.yml" {
-				wake = m.Pending && m.RunID > 0 && payload.Run.ID == m.RunID
+			if payload.Run.Path == ".github/workflows/"+policy.Workflow {
+				wake = m.Pending && m.RunID > 0 && payload.Run.ID == m.RunID && payload.Run.Branch == policy.BaseBranch
 			}
-			if payload.Run.Path == ".github/workflows/ci.yml" && payload.Run.SHA == m.HeadSHA {
+			if payload.Run.Path == ".github/workflows/"+policy.CIWorkflow && payload.Run.SHA == m.HeadSHA {
 				for _, p := range payload.Run.PRs {
 					if match(p) {
 						wake = true
@@ -386,7 +414,7 @@ func (s *Service) wakeBackMerge(ctx context.Context, name, event string, body []
 		case "pull_request_review":
 			wake = match(payload.PR)
 		case "pull_request":
-			wake = payload.Action == "synchronize" && payload.PR.Number == m.PRNumber && m.PRNumber > 0 && payload.PR.Base.Ref == "main"
+			wake = payload.Action == "synchronize" && payload.PR.Number == m.PRNumber && m.PRNumber > 0 && payload.PR.Base.Ref == policy.BaseBranch
 		}
 		if wake {
 			_ = s.stepBackMerge(ctx, r, true)
@@ -397,7 +425,7 @@ func (s *Service) wakeBackMerge(ctx context.Context, name, event string, body []
 // A deployment node can monitor Actions without a local investigation agent.
 func (s *Service) HasBackMergeActions() bool {
 	for _, c := range s.connectorsSnapshot() {
-		if _, ok := c.(port.BackMergeActions); ok && c.Zone() == zone.Secure && c.Target() == backRepo {
+		if _, ok := c.(port.BackMergeActions); ok && c.Zone() == zone.Secure && c.Provider() == "github" {
 			return true
 		}
 	}

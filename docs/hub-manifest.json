@@ -85,6 +85,18 @@
       "derived_from": ["docs/architecture"]
     },
     {
+      "path": "docs/BACK_MERGE_POLICY.md",
+      "artifact_uri": "docs/back-merge-policy",
+      "title": "릴리즈 역병합 Actions 정책",
+      "derived_from": ["docs/release-projects"]
+    },
+    {
+      "path": "docs/RELEASE_TAG_POLICY.md",
+      "artifact_uri": "docs/release-tag-policy",
+      "title": "태그 게시 작업과 릴리즈 노트",
+      "derived_from": ["docs/release-projects"]
+    },
+    {
       "path": "docs/RELEASE_TEST_MILESTONES.md",
       "artifact_uri": "docs/release-test-milestones",
       "title": "NERV 릴리즈 테스트 마일스톤 및 검증 게이트 명세",

@@ -9,6 +9,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 func TestReadReleaseTag(t *testing.T) {
@@ -99,5 +100,25 @@ func TestReadReleaseTag(t *testing.T) {
 				t.Fatal("accepted unsafe ref")
 			}
 		})
+	}
+}
+
+func TestReleaseRangeMarker(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	marker := "<!-- release-range:v1 base=prod/1.0 head=" + sha + " -->"
+	legacy := "| **비교 범위** | `v1...aaaaaaaa` |"
+	for _, tc := range []struct{ body, want string }{
+		{marker + "\r\nComparison", "match"},
+		{strings.Replace(marker, sha, sha[:8]+strings.Repeat("b", 32), 1) + "\n" + legacy, "head_mismatch"},
+		{marker + "\n" + marker, "unverified"},
+		{strings.Replace(marker, sha, sha[:8], 1) + "\n" + legacy, "unverified"},
+		{strings.Replace(marker, "v1", "v9", 1) + "\n" + legacy, "unverified"},
+		{legacy, "head_prefix_match"},
+	} {
+		var o port.ReleaseTagObservation
+		observeNotes(&o, tc.body, sha)
+		if o.NotesStatus != tc.want || tc.want == "match" && (o.NotesBase != "prod/1.0" || o.NotesHead != sha) {
+			t.Errorf("%s: %+v", tc.body, o)
+		}
 	}
 }

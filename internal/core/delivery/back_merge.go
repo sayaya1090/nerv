@@ -1,13 +1,16 @@
 package delivery
 
 // BackMergeMilestone is a post-deployment gate. Stage receipts remain immutable
-// while the overall release waits for the main branch.
+// while the overall release waits for the approved base branch.
 type BackMergeMilestone struct {
 	ID         string `json:"milestone_id"`
 	Intent     string `json:"intent"`
 	Connector  string `json:"connector"`
 	Repo       string `json:"repo"`
 	Branch     string `json:"branch"`
+	BaseBranch string `json:"base_branch,omitempty"`
+	Workflow   string `json:"workflow,omitempty"`
+	CIWorkflow string `json:"ci_workflow,omitempty"`
 	Candidate  string `json:"candidate_sha"`
 	Started    int64  `json:"started_at"`
 	Updated    int64  `json:"updated_at"`

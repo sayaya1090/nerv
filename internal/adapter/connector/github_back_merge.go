@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -12,10 +13,9 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-const backWorkflow = "back-merge.yml"
-
 func (g *GitHubConnector) DispatchBackMerge(ctx context.Context, id string, m delivery.BackMergeMilestone) (int64, error) {
-	if !g.prof.AllowOutboundPush || m.Repo != g.prof.Repo || m.Connector != g.Name() {
+	policy := m.ActionPolicy()
+	if policy.Validate() != nil || policy.Repo != m.Repo || !g.prof.AllowOutboundPush || m.Repo != g.prof.Repo || m.Connector != g.Name() {
 		return 0, errors.New("invalid back-merge connector")
 	}
 	var result struct {
@@ -29,7 +29,7 @@ func (g *GitHubConnector) DispatchBackMerge(ctx context.Context, id string, m de
 		}
 		inputs["expected_head"], inputs["expected_base"] = m.HeadSHA, m.BaseSHA
 	}
-	err := g.doMethodResult(ctx, http.MethodPost, g.prof.APIBaseURL+"/repos/"+g.prof.Repo+"/actions/workflows/"+backWorkflow+"/dispatches", map[string]any{"ref": "main", "inputs": inputs, "return_run_details": true}, &result)
+	err := g.doMethodResult(ctx, http.MethodPost, g.prof.APIBaseURL+"/repos/"+g.prof.Repo+"/actions/workflows/"+policy.Workflow+"/dispatches", map[string]any{"ref": policy.BaseBranch, "inputs": inputs, "return_run_details": true}, &result)
 	return result.ID, err
 }
 
@@ -45,6 +45,10 @@ type backRun struct {
 }
 
 func (g *GitHubConnector) ObserveBackMerge(ctx context.Context, m delivery.BackMergeMilestone) (delivery.BackMergeMilestone, error) {
+	policy := m.ActionPolicy()
+	if policy.Validate() != nil || policy.Repo != m.Repo || m.Repo != g.prof.Repo || m.Connector != g.Name() {
+		return m, errors.New("invalid back-merge connector")
+	}
 	root := g.prof.APIBaseURL + "/repos/" + g.prof.Repo + "/actions/"
 	web := "https://github.com/" + g.prof.Repo
 	title := fmt.Sprintf("bm-%s-%d", m.Intent, m.Attempt)
@@ -53,7 +57,7 @@ func (g *GitHubConnector) ObserveBackMerge(ctx context.Context, m delivery.BackM
 		var list struct {
 			Runs []backRun `json:"workflow_runs"`
 		}
-		next := root + "workflows/" + backWorkflow + "/runs?event=workflow_dispatch&branch=main&per_page=100"
+		next := root + "workflows/" + policy.Workflow + "/runs?event=workflow_dispatch&branch=" + url.QueryEscape(policy.BaseBranch) + "&per_page=100"
 		for page := 0; page < maxConnectorSyncPages && next != ""; page++ {
 			list.Runs = nil
 			link, err := g.doGETPage(ctx, next, &list)
@@ -65,8 +69,10 @@ func (g *GitHubConnector) ObserveBackMerge(ctx context.Context, m delivery.BackM
 			}
 			for _, r := range list.Runs {
 				if r.Title == title {
+					if run.Title == title {
+						return m, errors.New("ambiguous back-merge runs")
+					}
 					run = r
-					break
 				}
 			}
 			if run.Title == title {
@@ -80,7 +86,7 @@ func (g *GitHubConnector) ObserveBackMerge(ctx context.Context, m delivery.BackM
 	} else if _, err := g.doGETPage(ctx, root+"runs/"+strconv.FormatInt(m.RunID, 10), &run); err != nil {
 		return m, err
 	}
-	if run.ID <= 0 || m.RunID != 0 && m.RunID != run.ID || run.Title != title || run.Path != ".github/workflows/"+backWorkflow || run.Branch != "main" || run.Event != "workflow_dispatch" || run.Repository.FullName != m.Repo {
+	if run.ID <= 0 || m.RunID != 0 && m.RunID != run.ID || run.Title != title || run.Path != ".github/workflows/"+policy.Workflow || run.Branch != policy.BaseBranch || run.Event != "workflow_dispatch" || run.Repository.FullName != m.Repo {
 		return m, errors.New("back-merge run not confirmed")
 	}
 	m.RunID = run.ID

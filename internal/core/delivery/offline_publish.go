@@ -67,7 +67,12 @@ type OfflineCallProof struct {
 	Basis          string      `json:"basis"`
 }
 
-func (m TestMilestone) ValidOfflineCall(sha string) bool {
+func (m TestMilestone) ValidOfflineCall(sha string) bool { return m.ValidOfflineCallFor(sha, nil) }
+func (m TestMilestone) ValidOfflineCallFor(sha string, policy *ReleasePolicy) bool {
+	_, target := policy.PublicationTarget()
+	if target == nil || policy.Validate() != nil {
+		return false
+	}
 	p, s := m.DeploymentProof, m.PublicationScope
 	if !m.IndependentDeployment() || !m.OfflinePublication() || !s.Valid(sha) || !p.ValidDrill() || p.CandidateSHA != sha || p.Pages != nil || p.ReuseBasis != "" || p.Offline == nil || !p.Inputs.Complete() || p.Inputs.Workflow != s.WorkflowSHA256 {
 		return false
@@ -76,7 +81,7 @@ func (m TestMilestone) ValidOfflineCall(sha string) bool {
 	if c.SourceSHA != sha || c.DrillRunID != p.DrillRunID || c.PublishSHA256 != s.PublishSHA256 || strings.TrimSpace(c.Basis) == "" ||
 		strings.TrimSpace(c.Runner) == "" || strings.TrimSpace(c.Server) == "" || strings.EqualFold(strings.TrimSpace(c.Runner), strings.TrimSpace(c.Server)) ||
 		!c.NetworkNone || !c.PrivatePID || !c.NoHostMounts || !c.NoCredentials ||
-		c.Destination != "git@github.com:sayaya1090/nerv-demo.git" || c.Branch != "gh-pages" || c.SSHCommand != "git-receive-pack 'sayaya1090/nerv-demo.git'" ||
+		c.Destination != target.Destination() || c.Branch != target.Branch || c.SSHCommand != target.Command() ||
 		!digestPattern.MatchString(c.BackupSHA256) || c.BackupSHA256 != c.RestoredSHA256 {
 		return false
 	}

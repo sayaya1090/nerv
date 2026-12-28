@@ -163,7 +163,7 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 		for _, m := range rel.TestSchedule {
 			if m.MilestoneID == msID {
 				independent = m.IndependentDeployment()
-				if err := validateSmoke(msID, soakCandidate(rel, m), evs); err != nil {
+				if err := validateSmoke(rel, msID, soakCandidate(rel, m), evs); err != nil {
 					return nil, err
 				}
 				curStatus = m.Status
