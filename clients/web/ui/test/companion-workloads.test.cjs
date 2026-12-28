@@ -112,7 +112,12 @@ test('CASE-NERV-605: Agents.java uses payload companion_workloads cache key + se
   const apiCacheJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/00-core-api-cache.js'), 'utf8');
   const consoleJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.js'), 'utf8');
 
-  assert.match(agentsJava, /payload\.get\("companion_workloads"\),\s*workloadRange/, 'Agents.java must pass raw payload.get("companion_workloads") to panel() for accurate live diffing');
+  assert.match(agentsJava, /panel\("workloads",\s*this::mountWorkloadShell,\s*"v2"\)/, 'CASE-NERV-1037: AgentsWorkloadMatrix must mount #companion-workloads-panel shell once with a stable key');
+  assert.match(agentsJava, /reconcileWorkloadMatrix\(panelEl,\s*items\)/, 'CASE-NERV-1037: AgentsWorkloadMatrix must reconcile rows and cells in-place');
+  assert.match(agentsJava, /lastRenderedCellSignatures/, 'CASE-NERV-1037: AgentsWorkloadMatrix must skip DOM mutation for unchanged cells');
+  assert.match(agentsJava, /lastRowHeadSignatures/, 'CASE-NERV-1037: AgentsWorkloadMatrix must skip DOM mutation for unchanged row headers');
+  assert.match(agentsJava, /ORDER_STORAGE_PREFIX = "nerv\.companion_order\."/, 'CASE-NERV-1037: AgentsWorkloadMatrix must persist companion display order in localStorage');
+  assert.match(agentsJava, /moveCompanionOrder/, 'CASE-NERV-1037: AgentsWorkloadMatrix must provide companion row reorder controls');
   assert.match(agentsJava, /num\(wl,\s*"upcoming_total"\)/, 'Agents.java must read upcoming_total for deck and header counts');
   assert.match(agentsJava, /num\(wl,\s*"recent_total"\)/, 'Agents.java must read recent_total for deck and header counts');
   assert.match(apiCacheJs, /agents:\s*\/\^\(delegate\|seat\|cell\|gate\|hill\|case\|scheduler\|routine\|issue\|release\)\\\.\|\^stream\\\.output\$\//, 'relevantTo.agents must include scheduler/routine/issue/release events');

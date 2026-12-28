@@ -391,7 +391,7 @@
         upcoming_work,
         recent_work
       };
-    });
+    }).sort((a, b) => String(a.seat_id || "").localeCompare(String(b.seat_id || "")));
   }
 
   function usageFor(z) {
