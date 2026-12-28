@@ -1,5 +1,6 @@
 """Offline contract tests. No container, authentication, network or production effects."""
 import json
+import os
 import subprocess as sp
 import tempfile
 import unittest
@@ -10,6 +11,25 @@ import offline_publish as op
 
 
 class OfflineTest(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("NERV_TEST_OFFLINE_IMAGE"), "requires approved local image ID")
+    def test_local_transport_in_private_container(self):
+        # Synthetic input only. No release, approval, server outage or proof.
+        step = b"""cd build/demo
+git init -q -b gh-pages
+git add index.html
+git -c user.name=test -c user.email=test@example.invalid commit -qm fixture
+git push -q --force "git@github.com:${DEMO_REPO}.git" gh-pages
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            (site / "index.html").write_text("fixture")
+            archive = op.payload(site, "0" * 40, step)
+            samples, (cid, info, lines) = op.observe(
+                lambda: None, lambda: op.execute(os.environ["NERV_TEST_OFFLINE_IMAGE"], archive))
+            self.assertEqual(info["preflight"], "isolation-verified")
+            op.validate(samples, lines, op.stamp())
+            print("fixture only", cid, info["network"], info["pid"], lines)
+
     def setUp(self):
         self.sha = "a" * 40
         self.image = "sha256:" + "b" * 64
