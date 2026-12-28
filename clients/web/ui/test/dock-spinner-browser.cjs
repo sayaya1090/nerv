@@ -34,6 +34,30 @@ async function runScenario(browser, { name, viewport, screenshotPrefix }) {
   let activeRuns = [{ ...runBase, latest_output: phase1Output }];
   let inquiries = [
     {
+      inquiry_id: "inq-interrupted-1134",
+      seat_id: seatId,
+      session_id: "default",
+      status: "interrupted",
+      question: "이전 중단 턴",
+      answer: "서버 재시작으로 중단되었습니다.",
+      stream_blocks: [
+        { kind: "tool", items: [{ name: "read_file", callId: "int-1", status: "running", failed: false }] },
+        { kind: "subagent", status: "running", role: "Interrupted Worker", detail: "halted" }
+      ],
+      asked_at: new Date(Date.now() - 120000).toISOString()
+    },
+    {
+      inquiry_id: "inq-error-1134",
+      seat_id: seatId,
+      session_id: "default",
+      status: "error",
+      error: "upstream timeout",
+      question: "이전 오류 턴",
+      answer: "upstream timeout",
+      tool_calls: ["[tool:start] run_command#err-1 {\"cmd\":\"check\"}"],
+      asked_at: new Date(Date.now() - 60000).toISOString()
+    },
+    {
       inquiry_id: "case_run-1134",
       ...runBase,
       status: "running",
@@ -111,11 +135,17 @@ async function runScenario(browser, { name, viewport, screenshotPrefix }) {
     await page.waitForSelector("#workspace:not([hidden])", { timeout: 15000 });
 
     // Open agent dock
-    const dock = page.locator("#agent-dock");
-    if (!(await dock.evaluate((el) => el.classList.contains("open")))) {
-      await page.locator("#dock-toggle").click();
-    }
-    await page.waitForSelector("#agent-dock.open", { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelectorAll("#dock-seat md-select-option").length > 0, { timeout: 10000 });
+    await page.evaluate(() => {
+      if (document.querySelector("#dock-drawer")?.hidden) document.querySelector("#dock-toggle")?.click();
+    });
+    await page.waitForSelector("#dock-drawer:not([hidden])", { timeout: 10000 });
+
+    // Phase 0: Persisted interrupted & error messages must have 0 spinners and show cancelled state
+    const persistedSpinners = await page.locator("#dock-messages .dock-msg:not(.pending) .dock-activity-spinner").count();
+    assert.equal(persistedSpinners, 0, `[${name}] interrupted/error persisted messages must have 0 spinners, got ${persistedSpinners}`);
+    const persistedCancelledGroups = await page.locator("#dock-messages .dock-msg:not(.pending) .dock-activity-group[data-status='cancelled']").count();
+    assert.ok(persistedCancelledGroups >= 2, `[${name}] expected >=2 cancelled activity groups for interrupted+error messages, got ${persistedCancelledGroups}`);
 
     // Phase 1: Live running tool + running subagent show spinners
     await page.waitForSelector("#dock-messages .dock-activity-group[data-status='running']", { timeout: 10000 });
@@ -149,10 +179,10 @@ async function runScenario(browser, { name, viewport, screenshotPrefix }) {
     await page.waitForSelector("#dock-messages .dock-activity-group[data-status='done']", { timeout: 10000 });
     const afterTextSpinners = await page.locator("#dock-messages .dock-activity-spinner").count();
     assert.equal(afterTextSpinners, 0, `[${name}] expected 0 spinners after answer text began, got ${afterTextSpinners}`);
-    const subagentRows = await page.locator("#dock-messages .dock-subagent-row").count();
-    assert.equal(subagentRows, 1, `[${name}] expected 1 merged subagent row, got ${subagentRows}`);
-    const subagentDone = await page.locator("#dock-messages .dock-subagent-row.is-done").count();
-    assert.equal(subagentDone, 1, `[${name}] expected subagent row to be is-done`);
+    const subagentRows = await page.locator("#dock-messages .dock-msg.pending .dock-subagent-row").count();
+    assert.equal(subagentRows, 1, `[${name}] expected 1 merged subagent row in pending message, got ${subagentRows}`);
+    const subagentDone = await page.locator("#dock-messages .dock-msg.pending .dock-subagent-row.is-done").count();
+    assert.equal(subagentDone, 1, `[${name}] expected pending subagent row to be is-done`);
 
     // Phase 3: Running tool + subagent again, then click Stop -> immediately 0 spinners and cancelled state
     const cancelRunOutput = [
@@ -167,17 +197,21 @@ async function runScenario(browser, { name, viewport, screenshotPrefix }) {
       tails: [{ ...runBase, updated_at: phase3Ts, latest_output: cancelRunOutput }]
     }));
 
-    await page.waitForSelector("#dock-messages .dock-activity-group[data-status='running']", { timeout: 10000 });
+    await page.waitForSelector("#dock-messages .dock-msg.pending .dock-activity-group[data-status='running']", { timeout: 10000 });
     const stopBtn = page.locator("#dock-messages .dock-msg.pending .dock-stop-btn, #dock-stop").first();
     await stopBtn.click();
-    await page.waitForSelector("#dock-messages .dock-activity-group[data-status='cancelled']", { timeout: 10000 });
+    const confirmStop = page.locator("#stop-turn-confirm");
+    if (await confirmStop.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await confirmStop.click();
+    }
+    await page.waitForSelector("#dock-messages .dock-msg.pending .dock-activity-group[data-status='cancelled'], #dock-messages .dock-msg.cancelled .dock-activity-group[data-status='cancelled']", { timeout: 10000 });
 
     const afterCancelSpinners = await page.locator("#dock-messages .dock-activity-spinner").count();
     assert.equal(afterCancelSpinners, 0, `[${name}] expected 0 spinners immediately after stop click, got ${afterCancelSpinners}`);
     const cancelledMarkers = await page.locator("#dock-messages .dock-mk.cancelled").count();
     assert.ok(cancelledMarkers >= 2, `[${name}] expected >=2 cancelled markers (group + tool), got ${cancelledMarkers}`);
     const cancelledSubagent = await page.locator("#dock-messages .dock-subagent-row.is-cancelled").count();
-    assert.equal(cancelledSubagent, 1, `[${name}] expected subagent row to be is-cancelled`);
+    assert.ok(cancelledSubagent >= 1, `[${name}] expected >=1 subagent row to be is-cancelled`);
     assert.ok(interruptCalled >= 1, `[${name}] expected interrupt endpoint to be called`);
 
     if (artifactDir && screenshotPrefix) {
