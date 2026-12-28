@@ -3,6 +3,8 @@ run-name: bm-${{ inputs.intent }}-${{ inputs.attempt }}
 on:
   workflow_dispatch:
     inputs:
+      dispatch_actor: {required: true, type: string}
+      requested_at: {required: true, type: string}
       intent: {required: true, type: string}
       attempt: {required: true, type: string}
       release: {required: true, type: string}
@@ -16,8 +18,44 @@ concurrency:
   group: back-merge-${{ inputs.branch }}
   cancel-in-progress: false
 jobs:
+  authorize:
+    if: github.ref == 'refs/heads/main' && github.repository == 'sayaya1090/nerv'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    outputs:
+      policy: ${{ steps.check.outputs.policy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: /scripts/back-merge.cjs
+          sparse-checkout-cone-mode: false
+      - id: check
+        env:
+          TRUSTED_LOGINS: ${{ vars.NERV_DISPATCH_ACTOR }}
+          REQUEST: ${{ toJSON(inputs) }}
+        run: node scripts/back-merge.cjs --authorize
+      - name: actor_denied
+        if: steps.check.outputs.policy == 'actor_denied'
+        run: exit 1
+      - name: actor_missing
+        if: steps.check.outputs.policy == 'actor_missing'
+        run: exit 1
+      - name: actor_invalid
+        if: steps.check.outputs.policy == 'actor_invalid'
+        run: exit 1
+      - name: actor_mismatch
+        if: steps.check.outputs.policy == 'actor_mismatch'
+        run: exit 1
+      - name: actor_expired
+        if: steps.check.outputs.policy == 'actor_expired'
+        run: exit 1
   sync:
-    if: github.ref == 'refs/heads/main' && github.repository == 'sayaya1090/nerv' && github.actor == vars.NERV_DISPATCH_ACTOR && github.triggering_actor == github.actor
+    needs: authorize
+    if: needs.authorize.outputs.policy == 'allowed' && github.run_attempt == '1' && github.actor == github.triggering_actor && github.ref == 'refs/heads/main' && github.repository == 'sayaya1090/nerv'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: back-merge
@@ -38,6 +76,7 @@ jobs:
         run: node --test scripts/back-merge.test.cjs
       - id: sync
         env:
+          TRUSTED_LOGINS: ${{ vars.NERV_DISPATCH_ACTOR }}
           BACK_MERGE_TOKEN: ${{ secrets.BACK_MERGE_TOKEN }}
           REQUEST: ${{ toJSON(inputs) }}
         run: node scripts/back-merge.cjs

@@ -3,6 +3,13 @@ package delivery
 // BackMergeMilestone is a post-deployment gate. Stage receipts remain immutable
 // while the overall release waits for the main branch.
 type BackMergeMilestone struct {
+	PendingRetryBy  string `json:"pending_retry_by,omitempty"`
+	DispatchActor   string `json:"dispatch_actor,omitempty"`
+	RetryBy         string `json:"retry_by,omitempty"`
+	Actor           string `json:"actor,omitempty"`
+	TriggeringActor string `json:"triggering_actor,omitempty"`
+	ReportSkipped   bool   `json:"report_skipped,omitempty"`
+
 	ID         string `json:"milestone_id"`
 	Intent     string `json:"intent"`
 	Connector  string `json:"connector"`
@@ -39,6 +46,12 @@ type BackMergeMilestone struct {
 }
 
 type BackMergeRun struct {
+	DispatchActor   string `json:"dispatch_actor,omitempty"`
+	RetryBy         string `json:"retry_by,omitempty"`
+	Actor           string `json:"actor,omitempty"`
+	TriggeringActor string `json:"triggering_actor,omitempty"`
+	ReportSkipped   bool   `json:"report_skipped,omitempty"`
+
 	Attempt   int    `json:"attempt"`
 	Purpose   string `json:"purpose"`
 	Requested int64  `json:"requested_at"`

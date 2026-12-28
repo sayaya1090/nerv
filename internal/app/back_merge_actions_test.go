@@ -14,6 +14,7 @@ import (
 )
 
 type actionFake struct {
+	actorBlock string
 	fakeBackMergeConnector
 	dispatch   int
 	status     string
@@ -22,6 +23,7 @@ type actionFake struct {
 	observeErr error
 }
 
+func (f *actionFake) BackMergeActor(context.Context) (string, string)    { return "robot", f.actorBlock }
 func (f *actionFake) BranchHead(context.Context, string) (string, error) { return f.head, nil }
 func (f *actionFake) DispatchBackMerge(ctx context.Context, id string, m delivery.BackMergeMilestone) (int64, error) {
 	f.dispatch++
@@ -232,5 +234,78 @@ func TestBackMergeActions(t *testing.T) {
 		if err := s.ReconcileBackMerges(ctx); err != nil || count != f.dispatch || len(f.createdPRs) != 0 {
 			t.Fatal("duplicate execution")
 		}
+	}
+}
+
+func TestBackMergeActorRetry(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &actionFake{head: strings.Repeat("a", 40), actorBlock: "actor_missing"}
+	f.name, f.target, f.allowPush = "gh", backRepo, true
+	restart := func() *Service {
+		return NewService(st, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"gh": f})
+	}
+	s := restart()
+	r := delivery.Release{Zone: zone.Secure, ReleaseID: "REL-ACTOR", TargetRepoID: "nerv", ReleaseBranch: "release/v1", State: delivery.ReleaseBackMerging, Deployment: delivery.DeploymentPlan{Connector: "gh", CandidateSHA: f.head}}
+	r.BackMerge = newBackMerge(r)
+	raw, _ := json.Marshal(r)
+	if err := s.appendGlobalIfSeq(ctx, r.Zone, 0, ledger.Event{Type: ledger.ReleaseDeployed, Zone: r.Zone, Data: raw}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReconcileBackMerges(ctx); err != nil {
+		t.Fatal(err)
+	}
+	blocked := readBackMergeRelease(t, s, r)
+	if blocked.BackMerge.Status != "actor_missing" || f.dispatch != 0 || len(blocked.BackMergeRuns) > 0 {
+		t.Fatal(blocked.BackMerge)
+	}
+	f.actorBlock = ""
+	s = restart()
+	if err := s.stepBackMerge(ctx, blocked, true); err != nil || f.dispatch != 0 {
+		t.Fatal("webhook bypassed administrator", err)
+	}
+	retry := func(attempt int, sha, actor string) (delivery.BackMergeMilestone, error) {
+		return s.RetryBackMerge(ctx, r.ReleaseID, "", r.BackMerge.Intent, sha, attempt, actor)
+	}
+	if _, err := retry(0, f.head, ""); err == nil {
+		t.Fatal("anonymous retry")
+	}
+	if _, err := retry(0, strings.Repeat("b", 40), "admin"); err == nil {
+		t.Fatal("stale candidate")
+	}
+	first, err := retry(0, f.head, "manager-A")
+	if err != nil || first.RunID != 1 || first.RetryBy != "manager-A" || first.DispatchActor != "robot" || f.dispatch != 1 {
+		t.Fatal(first, err)
+	}
+	if _, err := retry(0, f.head, "manager-B"); err == nil {
+		t.Fatal("duplicate request accepted")
+	}
+	f.status = "actor_mismatch"
+	if err := s.stepBackMerge(ctx, readBackMergeRelease(t, s, r), true); err != nil {
+		t.Fatal(err)
+	}
+	s = restart()
+	f.status = "ready"
+	if _, err := retry(0, f.head, "manager-B"); err == nil {
+		t.Fatal("old request accepted")
+	}
+	f.status = "approval"
+	waiting, err := retry(1, f.head, "manager-B")
+	if err != nil || waiting.PendingRetryBy != "manager-B" || f.dispatch != 1 {
+		t.Fatal(waiting, err)
+	}
+	s = restart()
+	f.status = "ready"
+	err = s.stepBackMerge(ctx, readBackMergeRelease(t, s, r), true)
+	next := readBackMergeRelease(t, s, r).BackMerge
+	if err != nil || f.dispatch != 2 || next.RunID != 2 || next.PRNumber != 1058 || next.JobURL != "" || next.Outcome != "" || next.Status != "merging" {
+		t.Fatal(next, err)
+	}
+	runs := readBackMergeRelease(t, s, r).BackMergeRuns
+	if len(runs) != 2 || runs[0].Result != "actor_mismatch" || runs[0].RetryBy != "manager-A" || runs[1].RetryBy != "manager-B" || runs[1].DispatchActor != "robot" || runs[1].Completed != 0 {
+		t.Fatal(runs)
 	}
 }

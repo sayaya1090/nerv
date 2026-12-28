@@ -39,6 +39,14 @@ func newBackMerge(r delivery.Release) *delivery.BackMergeMilestone {
 }
 
 var backStages = map[string][2]string{
+	"actor_expired":   {"실행 요청 만료", "러너와 환경 승인 대기 확인 후 관리자 재시도"},
+	"actor_missing":   {"저장소 실행자 설정 누락", "NERV_DISPATCH_ACTOR 등록 후 관리자 재시도"},
+	"actor_invalid":   {"실행자 목록 형식 오류", "전용 로그인만 쉼표로 구분한 뒤 관리자 재시도"},
+	"actor_unknown":   {"실행자 또는 설정 확인 불가", "커넥터 인증 및 Variables 읽기 권한 확인 후 관리자 재시도"},
+	"actor_mismatch":  {"커넥터와 허용 실행자 불일치", "전용 로그인과 저장소 정책 확인 후 관리자 재시도"},
+	"actor_denied":    {"GitHub 직접 재실행 또는 실행자 변경 거부", "NERV 관리자 재시도로 새 시도 요청"},
+	"sync_skipped":    {"sync 조건 불충족으로 건너뜀", "main 워크플로 및 실행자 정책 확인 후 관리자 재시도"},
+	"report_skipped":  {"sync 성공 후 report 건너뜀", "결과를 확인할 수 없어 중단 · 작업 로그 확인 후 관리자 재시도"},
 	"dispatch_absent": {"실행 요청 미발견", "실행 이력을 대조한 뒤 재시도"},
 
 	"ready":             {"검사·승인 충족", "현재 head와 base에 고정해 병합 실행 예정"},
@@ -90,7 +98,13 @@ func (s *Service) storeBackGate(ctx context.Context, old delivery.Release, m del
 		if err != nil {
 			return old, err
 		}
-		err = s.appendGlobalIfSeq(ctx, r.Zone, snap.seqByZone[r.Zone], ledger.Event{Type: ledger.ReleaseTestUpdated, Zone: r.Zone, Actor: ledger.Actor{Kind: "system", ID: "back-merge"}, Data: raw})
+		actor := ledger.Actor{Kind: "system", ID: "back-merge"}
+		if m.PendingRetryBy != "" && m.PendingRetryBy != old.BackMerge.PendingRetryBy {
+			actor = ledger.Actor{Kind: "manager", ID: m.PendingRetryBy}
+		} else if m.RetryBy != "" && (m.Attempt > old.BackMerge.Attempt || actorBlocked(m.Status) && !old.BackMerge.Pending) {
+			actor = ledger.Actor{Kind: "manager", ID: m.RetryBy}
+		}
+		err = s.appendGlobalIfSeq(ctx, r.Zone, snap.seqByZone[r.Zone], ledger.Event{Type: ledger.ReleaseTestUpdated, Zone: r.Zone, Actor: actor, Data: raw})
 		if errors.Is(err, port.ErrLedgerSeqConflict) {
 			continue
 		}
@@ -134,11 +148,50 @@ func backConfirmed(ctx context.Context, c port.ExternalConnector, m delivery.Bac
 	return true
 }
 
+func actorBlocked(status string) bool {
+	return strings.HasPrefix(status, "actor_") || status == "sync_skipped" || status == "report_skipped"
+}
+
+// RetryBackMerge is called only after the secure manager and workspace checks.
+// The caller supplies the last observed identity, never a replacement target.
+func (s *Service) RetryBackMerge(ctx context.Context, id, workspace, intent, candidate string, attempt int, requester string) (delivery.BackMergeMilestone, error) {
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return delivery.BackMergeMilestone{}, err
+	}
+	r := rels[id]
+	m := r.BackMerge
+	if requester == "" || r.Zone != zone.Secure || r.State != delivery.ReleaseBackMerging || r.WorkspaceID != workspace ||
+		m == nil || m.Pending || m.Intent != intent || intent == "" || candidate != m.Candidate || attempt != m.Attempt ||
+		!(actorBlocked(m.Status) || m.Status == "run_failed" || m.Status == "dispatch_absent") ||
+		s.GetReleaseArchive(id, zone.Secure, zone.Secure).Archived {
+		return delivery.BackMergeMilestone{}, ErrInvalidReleaseState
+	}
+	if err := s.stepBackMergeBy(ctx, r, true, requester); err != nil {
+		return *m, err
+	}
+	rels, err = s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return *m, err
+	}
+	if latest := rels[id].BackMerge; latest != nil && latest.Intent == intent && latest.Candidate == candidate {
+		return *latest, nil
+	}
+	return *m, ErrInvalidReleaseState
+}
+
 func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force bool) error {
+	return s.stepBackMergeBy(ctx, r, force, "")
+}
+
+func (s *Service) stepBackMergeBy(ctx context.Context, r delivery.Release, force bool, requester string) error {
 	if r.State != delivery.ReleaseBackMerging || r.BackMerge == nil {
 		return nil
 	}
 	m := *r.BackMerge
+	if !m.Pending && actorBlocked(m.Status) && requester == "" {
+		return nil
+	}
 	now := time.Now().Unix()
 	if !force && m.RetryAt > now {
 		return nil
@@ -149,6 +202,9 @@ func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force b
 		return errors.New("back-merge target changed")
 	}
 	if _, busy := s.backMergeActive.LoadOrStore(m.Intent, true); busy {
+		if requester != "" {
+			return port.ErrLedgerSeqConflict
+		}
 		return nil
 	}
 	defer s.backMergeActive.Delete(m.Intent)
@@ -170,6 +226,9 @@ func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force b
 			return errors.New("back-merge exception binding mismatch")
 		}
 		if c.Aborted || c.Interrupted || c.State == caseflow.Closed || c.State == caseflow.CellRunning || hasUnresolvedBlockingDecision(c) || operatorHold(c, events) != "" || s.GetCaseArchive(id, zone.Secure, c.Zone).Archived {
+			if requester != "" {
+				return errors.New("역병합 예외 케이스 보류 중")
+			}
 			if m.Status == "paused" {
 				return nil
 			}
@@ -182,6 +241,9 @@ func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force b
 	conn, ops, ok := s.resolveGitHubOpsConnector(r, m.Connector, m.Repo)
 	actions, capable := conn.(port.BackMergeActions)
 	if !ok || !capable || conn.Target() != m.Repo || conn.Provider() != "github" || conn.Zone() != zone.Secure || !ops.AllowsPublicPush() || s.enforceConnectorOutboundReadPolicy(conn, r.Zone) != nil || !delivery.ValidCommitRevision(m.Candidate) || !strings.HasPrefix(m.Branch, "release/") {
+		if requester != "" {
+			return errors.New("역병합 커넥터를 확인할 수 없습니다")
+		}
 		// Preserve the independent readback phase through a connector outage.
 		if !m.Pending || m.Status != "verifying" {
 			m.Status = "unavailable"
@@ -203,12 +265,30 @@ func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force b
 		if conn.Name() != m.Connector {
 			return errors.New("back-merge connector mismatch")
 		}
+		// Keep the requester's identity across CI or review waits. Only
+		// preflight the connector when a dispatch is actually possible.
+		if requester != "" {
+			m.PendingRetryBy = requester
+		}
+		m.ReportSkipped = false
 		if m.PRNumber > 0 || m.Attempt > 0 {
 			observeBackPR(ctx, conn, r.ReleaseID, &m)
 			if m.Status != "ready" && m.Status != "pr_absent" {
 				return s.finishBackStep(ctx, r, m, now)
 			}
 		}
+		login, blocked := actions.BackMergeActor(ctx)
+		if blocked != "" || login == "" {
+			if !actorBlocked(blocked) {
+				blocked = "actor_unknown"
+			}
+			m.Status = blocked
+			m.RetryBy, m.PendingRetryBy = m.PendingRetryBy, ""
+			return s.finishBackStep(ctx, r, m, now)
+		}
+		m.DispatchActor, m.RetryBy, m.PendingRetryBy = login, m.PendingRetryBy, ""
+		m.Actor, m.TriggeringActor, m.ReportSkipped = "", "", false
+		m.MergeSHA = ""
 		m.Connector = conn.Name()
 		m.Pending = true
 		m.Attempt++
@@ -231,6 +311,7 @@ func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force b
 			return err
 		}
 		r = reserved
+		m = *reserved.BackMerge
 		run, err := actions.DispatchBackMerge(ctx, r.ReleaseID, m)
 		if err != nil || run <= 0 {
 			m.Status = "unavailable"
@@ -290,6 +371,14 @@ func (s *Service) finishBackStep(ctx context.Context, r delivery.Release, m deli
 		info = backStages[m.Status]
 	}
 	m.Reason, m.NextAction = info[0], info[1]
+	if m.ReportSkipped && (m.Status == "run_failed" || actorBlocked(m.Status) && m.Status != "report_skipped") {
+		m.Reason += " · report 연쇄 스킵"
+	}
+	if actorBlocked(m.Status) {
+		m.RetryAt = 0
+		_, err := s.storeBackGate(ctx, r, m, false)
+		return err
+	}
 	if m.PRNumber > 0 && !m.Pending && m.Status != "merged" && m.Status != "run_failed" && m.Status != "dispatch_absent" {
 		m.NextAction += " · NERV 자동 재조회"
 	}

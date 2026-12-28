@@ -14,6 +14,8 @@ var ErrBackMergeRunAbsent = errors.New("back-merge dispatch not found")
 // The caller reserves a unique attempt in the ledger before dispatch.
 // Observing an attempt must never dispatch or mutate a PR.
 type BackMergeActions interface {
+	// Returns the authenticated connector login and a safe blocking status, if any.
+	BackMergeActor(context.Context) (login, blocked string)
 	DispatchBackMerge(context.Context, string, delivery.BackMergeMilestone) (int64, error)
 	ObserveBackMerge(context.Context, delivery.BackMergeMilestone) (delivery.BackMergeMilestone, error)
 }

@@ -35,26 +35,28 @@ async function verify(get, {release, candidate, branch, pr, created, merged, rev
         j.head_sha === run.head_sha && j.conclusion === 'success', 'missing or stale '+prefix+' job');
       return j;
     };
-    return {run,job};
+    return {run,job,hasAuth:jobs.some(j => j.name === 'authorize')};
   }
   async function dispatch(id, origin) {
-    const {run,job} = await runProof(id,'back-merge','workflow_dispatch');
+    const {run,job,hasAuth} = await runProof(id,'back-merge','workflow_dispatch');
     const title = 'bm-'+intent+'-';
     requireProof(run.head_branch === 'main' && run.display_title.startsWith(title) &&
       /^[1-9]\d*$/.test(run.display_title.slice(title.length)), 'dispatch identity mismatch');
     const sync = job('sync');
     const fields = job('bm-result ').name.split(' ');
     requireProof(fields.length === 8 && fields[2] === String(pr) && fields[3] === origin &&
-      run.actor.login === run.triggering_actor.login && sync.id > 0,
+      run.run_attempt === 1 && run.actor.login && run.actor.login === run.triggering_actor.login && sync.id > 0,
       'missing '+origin+' evidence');
-    return {fields,sync,actor:run.actor.login,attempt:Number(run.display_title.slice(title.length))};
+    // Legacy evidence requires a single actor. Rotation requires both workflows' authorization jobs.
+    const authorized = hasAuth && job('authorize').conclusion === 'success';
+    return {fields,sync,authorized,actor:run.actor.login,attempt:Number(run.display_title.slice(title.length))};
   }
   const first = await dispatch(created,'created');
   const last = await dispatch(merged,'reuse');
   const [,status,,,head,base,merge,ciID] = last.fields;
   const ci = Number(ciID);
   const at = Date.parse(pull.merged_at);
-  requireProof(first.actor === last.actor && first.attempt < last.attempt && status === 'merged' &&
+  requireProof((first.actor === last.actor || (first.authorized && last.authorized)) && first.attempt < last.attempt && status === 'merged' &&
     head === pull.head.sha && sha.test(head) && sha.test(base) && merge === pull.merge_commit_sha &&
     Number.isSafeInteger(ci) && ci > 0 &&
     Date.parse(first.sync.started_at) <= Date.parse(pull.created_at) &&
@@ -88,7 +90,7 @@ async function verify(get, {release, candidate, branch, pr, created, merged, rev
       diff.merge_base_commit.sha === from, 'missing candidate or main ancestry');
   }
   return {repo,release,candidate,branch,pr,created,merged,head,base,merge,tip,ci,
-    create_job:first.sync.id,merge_job:last.sync.id,ci_attempt:run.run_attempt,
+    create_actor:first.actor,merge_actor:last.actor,create_job:first.sync.id,merge_job:last.sync.id,ci_attempt:run.run_attempt,
     gate:gate.id,approval:approval.id,merged_at:pull.merged_at,
     checked_at:new Date().toISOString()};
 }
