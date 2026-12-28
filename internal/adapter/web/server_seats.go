@@ -830,62 +830,6 @@ type loadedCaseForMatrix struct {
 	ByGate  map[string]matrixGateStatus
 }
 
-// buildSquadMatrix constructs a zone-isolated Squad(Case rail) x Team(Seat/Delegate) 2D assignment grid.
-func (s *Server) buildSquadMatrix(ctx context.Context, z zone.Zone) squadMatrixView {
-	var loaded []loadedCaseForMatrix
-	openCaseIDs := make(map[string]bool)
-	caseIDs, _ := s.store.ListCases(ctx)
-	for _, cid := range caseIDs {
-		c, evs, err := s.svc.LoadCaseWithEvents(ctx, cid)
-		if err != nil || c == nil {
-			continue
-		}
-		if c.Zone == zone.Open {
-			openCaseIDs[c.ID] = true
-		}
-		if c.IsDismissedProposal() {
-			continue
-		}
-		if z == zone.Open && c.Zone != zone.Open {
-			continue
-		}
-		if s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived {
-			continue
-		}
-		var rawPact *pact.Pact
-		byTaskGate := make(map[string]matrixGateStatus)
-		for _, ev := range evs {
-			switch ev.Type {
-			case ledger.PactDrafted, ledger.PactRevised:
-				var pw struct {
-					Pact *pact.Pact `json:"pact"`
-				}
-				if json.Unmarshal(ev.Data, &pw) == nil && pw.Pact != nil && len(pw.Pact.Tasks) > 0 {
-					rawPact = pw.Pact
-				}
-			case ledger.GateEvaluated:
-				var gp struct {
-					Scope            string `json:"scope"`
-					TaskID           string `json:"task_id"`
-					Passed           bool   `json:"passed"`
-					VerifierDelegate string `json:"verifier_delegate"`
-				}
-				if json.Unmarshal(ev.Data, &gp) == nil && gp.Scope == "task" && gp.TaskID != "" {
-					byTaskGate[gp.TaskID] = matrixGateStatus{Passed: gp.Passed, Verifier: gp.VerifierDelegate}
-				}
-			}
-		}
-		loaded = append(loaded, loadedCaseForMatrix{Case: c, RawPact: rawPact, ByGate: byTaskGate})
-	}
-	fleet, _ := s.svc.ListDelegateStatusesWithOpenCases(ctx, z, openCaseIDs)
-	return s.buildSquadMatrixFromLoadedWithFleet(ctx, z, loaded, fleet, s.svc.ListActiveRuns(z), nil)
-}
-
-func (s *Server) buildSquadMatrixFromLoaded(ctx context.Context, z zone.Zone, loaded []loadedCaseForMatrix) squadMatrixView {
-	fleet, _ := s.svc.ListDelegateStatuses(ctx, z)
-	return s.buildSquadMatrixFromLoadedWithFleet(ctx, z, loaded, fleet, s.svc.ListActiveRuns(z), nil)
-}
-
 func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone.Zone, loaded []loadedCaseForMatrix, fleet []telemetry.DelegateStatus, activeRuns []app.ActiveRunInfo, wsScope *workspace.Workspace) squadMatrixView {
 	seatsMap, _ := s.svc.ListSeats(ctx, z)
 	var allowedSeats map[string]bool

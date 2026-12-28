@@ -953,10 +953,6 @@ func (g *peerGroup) remoteScopeKeys() []string {
 	return keys
 }
 
-func (g *peerGroup) remoteRepositoryAllowed() bool {
-	return len(g.remoteScopeKeys()) > 0
-}
-
 const (
 	maxPeerObservedEvidenceBytes = 3584
 	maxPeerObservedToolCalls     = 20
