@@ -7,31 +7,38 @@ const path = require('node:path');
 
 const uiRoot = path.resolve(__dirname, '..');
 
-test('Unified scheduler routines UI: /agents canonical editor + /companions linked view + bridge + i18n parity', () => {
+test('Unified scheduler routines UI: /work/routines canonical editor + /agents compact summary + bridge + i18n parity', () => {
   const agentsJava = [
     'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java',
     'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java',
     'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
   ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
+  const workJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-work.js'), 'utf8');
   const seatsJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java'), 'utf8')
-    + '\n' + fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-work.js'), 'utf8');
+    + '\n' + workJs;
   const hostJava = fs.readFileSync(path.join(uiRoot, 'nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java'), 'utf8');
   const shellJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js'), 'utf8');
 
-  // 1. Canonical unified scheduler in /agents
-  assert.match(agentsJava, /scheduler-routines-section/, 'Agents.java should render #scheduler-routines-section');
-  assert.match(agentsJava, /routine-editor-form/, 'Agents.java should render #routine-editor-form');
-  assert.match(agentsJava, /syncRoutineDeepLink/, 'Agents.java should parse ?seat=&new_routine=&edit_routine= deep links');
+  // 1. /agents renders compact summary bar & redirects legacy routine deep links to /work/routines (#1074)
+  assert.match(agentsJava, /scheduler-routines-section/, 'AgentsSchedulerPanel should render #scheduler-routines-section summary bar');
+  assert.match(agentsJava, /scheduler-manage-routines-btn/, 'AgentsSchedulerPanel should link to /work/routines via #scheduler-manage-routines-btn');
+  assert.doesNotMatch(agentsJava, /scheduler-routines-grid/, 'AgentsSchedulerPanel must not render duplicate #scheduler-routines-grid');
+  assert.doesNotMatch(agentsJava, /routine-editor-form/, 'AgentsSchedulerPanel must not render duplicate #routine-editor-form');
+  assert.match(agentsJava, /syncRoutineDeepLink/, 'Agents.java should redirect legacy ?seat=&new_routine=&edit_routine= deep links');
+  assert.match(agentsJava, /\/work\/routines\?edit_routine=/, 'Agents.java should redirect legacy edit_routine links to /work/routines');
+  assert.match(agentsJava, /\/work\/routines\?new_routine=1/, 'Agents.java should redirect legacy new_routine links to /work/routines');
   assert.match(agentsJava, /can_manage_workspace_agents/, 'Agents.java should check can_manage_workspace_agents alongside Host.canManage()');
-  assert.match(agentsJava, /pendingRoutineScroll[\s\S]*scrollIntoView\(\)/, 'Agents.java should auto-scroll #routine-editor-form into view on deep-link open');
-  assert.match(agentsJava, /Host\.saveSchedulerRoutine/, 'Agents.java should call Host.saveSchedulerRoutine');
-  assert.match(agentsJava, /Host\.toggleSchedulerRoutine/, 'Agents.java should call Host.toggleSchedulerRoutine');
-  assert.match(agentsJava, /Host\.deleteSchedulerRoutine/, 'Agents.java should call Host.deleteSchedulerRoutine');
-  assert.match(agentsJava, /Host\.runSchedulerRoutine/, 'Agents.java should call Host.runSchedulerRoutine');
 
-  // 2. Linked companion routines view in /companions/<id> (Pattern B: no duplicate editor form, deep-link to /agents)
+  // 2. Canonical routine editor and actions live in /work/routines (16-work.js)
+  assert.match(workJs, /form\.id = "routine-editor-form"/, '16-work.js should render canonical #routine-editor-form in /work/routines');
+  assert.match(workJs, /saveSchedulerRoutine\(/, '16-work.js should call saveSchedulerRoutine');
+  assert.match(workJs, /toggleSchedulerRoutine\(/, '16-work.js should call toggleSchedulerRoutine');
+  assert.match(workJs, /deleteSchedulerRoutine\(/, '16-work.js should call deleteSchedulerRoutine');
+  assert.match(workJs, /runSchedulerRoutine\(/, '16-work.js should call runSchedulerRoutine');
+
+  // 3. Linked companion routines view in /companions/<id> points to /work/routines
   assert.match(seatsJava, /workRenderer/);
-  assert.match(seatsJava, /\/agents\?seat=/);
+  assert.match(seatsJava, /\/work\/routines\?new_routine=1/);
   assert.match(seatsJava, /toggleSchedulerRoutine/);
   assert.match(seatsJava, /runSchedulerRoutine/);
 
@@ -51,21 +58,16 @@ test('Unified scheduler routines UI: /agents canonical editor + /companions link
 });
 
 test('CASE-NERV-508: #routine-editor-form aligns MD3 checkboxes on left and cancel/save actions on right in a single footer row', () => {
-  const agentsJava = [
-    'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java',
-    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java',
-    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
-  ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
+  const workJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-work.js'), 'utf8');
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
 
-  assert.match(agentsJava, /footer\.className\s*=\s*"routine-form-footer"/, 'Agents.java should wrap checks and actions in .routine-form-footer');
-  assert.match(agentsJava, /HTMLElement checks\s*=\s*add\(footer,\s*"div",\s*""\)/, '.routine-form-checks should be inside .routine-form-footer');
-  assert.match(agentsJava, /HTMLElement actions\s*=\s*add\(footer,\s*"div",\s*""\)/, '.routine-form-actions should be inside .routine-form-footer');
-  assert.match(agentsJava, /add\(enabledWrap,\s*"md-checkbox",\s*""\)/, '#routine-enabled should use MD3 md-checkbox');
-  assert.match(agentsJava, /add\(notifyWrap,\s*"md-checkbox",\s*""\)/, '#routine-notify should use MD3 md-checkbox');
+  assert.match(workJs, /const footer = add\(form,\s*"div",\s*"",\s*"routine-form-footer"\)/, '16-work.js should wrap checks and actions in .routine-form-footer');
+  assert.match(workJs, /const checks = add\(footer,\s*"div",\s*"",\s*"routine-form-checks"\)/, '.routine-form-checks should be inside .routine-form-footer');
+  assert.match(workJs, /const actions = add\(footer,\s*"div",\s*"",\s*"routine-form-actions"\)/, '.routine-form-actions should be inside .routine-form-footer');
+  assert.match(workJs, /add\(lbl,\s*"md-checkbox",\s*""\)/, 'routine checkboxes should use MD3 md-checkbox');
 
-  const cancelIdx = agentsJava.indexOf('cancelBtn.id = "routine-cancel-btn"');
-  const saveIdx = agentsJava.indexOf('saveBtn.id = "routine-save-btn"');
+  const cancelIdx = workJs.indexOf('cancelBtn.id = "routine-cancel-btn"');
+  const saveIdx = workJs.indexOf('saveBtn.id = "routine-save-btn"');
   assert.ok(cancelIdx > 0 && saveIdx > cancelIdx, 'cancel button should precede primary save button in right-aligned footer');
 
   assert.match(
@@ -126,5 +128,27 @@ test('CASE-NERV-533: system background scheduler lives in /settings diagnostics 
   assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), 'settings-ui KO/EN i18n keys must match');
   for (const key of ['settings.schedulerTitle', 'settings.schedulerActive', 'settings.schedulerManual', 'settings.schedulerRunNow']) {
     assert.ok(ko[key] && en[key], `settings-ui missing symmetric i18n key ${key}`);
+  }
+});
+
+test('CASE-NERV-1074: /agents collapses empty warn/down fleet lanes into compact pills and updates companion tab label', () => {
+  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
+  const shellKo = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const shellEn = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+  const agentsKo = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const agentsEn = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.en.json'), 'utf8'));
+
+  assert.match(agentsJava, /syncCollapsedFleetLanes\(board,\s*lanesByState,\s*counts\)/, 'Agents.java must call syncCollapsedFleetLanes on render');
+  assert.match(agentsJava, /agent-board-collapsed-summary/, 'Agents.java must render .agent-board-collapsed-summary');
+  assert.match(agentsJava, /data-lane-collapsed/, 'Agents.java must toggle data-lane-collapsed on 0-count warn/down lanes');
+  assert.match(agentsJava, /data-visible-lanes/, 'Agents.java must expose data-visible-lanes on .agent-board');
+  assert.match(css, /\.agent-board \.lane\[data-lane-collapsed="true"\]/, 'CSS must hide collapsed fleet lanes');
+  assert.match(css, /\.agent-board-collapsed-summary/, 'CSS must style .agent-board-collapsed-summary');
+
+  assert.equal(shellKo['shell.companionTabs.agents'], '런타임');
+  assert.equal(shellEn['shell.companionTabs.agents'], 'Runtimes');
+  for (const key of ['agents.routinesSummaryTotal', 'agents.routinesSummaryActive', 'agents.routinesSummaryWarn', 'agents.routinesSummaryPaused', 'agents.routinesMovedHint', 'agents.routinesManageLink', 'agents.collapsedLanesAria']) {
+    assert.ok(agentsKo[key] && agentsEn[key], `agents-ui missing symmetric i18n key ${key}`);
   }
 });

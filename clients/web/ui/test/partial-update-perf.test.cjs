@@ -27,9 +27,10 @@ test('CASE-NERV-436: coarse panels are split in releases, hub, and agents; rende
   assert.match(hubJava, /panelAt\(treeHost,\s*"hub-tree"/, 'Hub.java should mount hub-tree as its own panelAt');
   assert.match(hubJava, /panelAt\(canvas,\s*"hub-doc"/, 'Hub.java should mount hub-doc as its own panelAt');
 
-  // 3. Agents: separate routine cards and routine editor form (system background scheduler moved to /settings in CASE-NERV-533)
-  assert.match(agentsJava, /panelAt\(editorHost,\s*"scheduler\/routine-editor"/, 'Agents.java should isolate routine editor form in its own panelAt');
-  assert.match(agentsJava, /panelAt\(rtGrid,\s*"scheduler\/routine\/"\s*\+\s*id/, 'Agents.java should mount per-routine panelAt');
+  // 3. Agents: compact scheduler summary panel keyed on counts + routine editor preserved in 16-work.js (#1074)
+  const workJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-work.js'), 'utf8');
+  assert.match(agentsJava, /panel\("scheduler",/, 'AgentsSchedulerPanel should isolate scheduler summary bar in its own panel');
+  assert.match(workJs, /work-routine-editor-host/, '16-work.js should isolate routine editor host across live DOM reconciliation');
 
   // 4. renderPanel <details> and scroll position preservation
   assert.match(routingJs, /function snapshotPanelUiState\(nodes\)/, '00-core-routing-api.js should define snapshotPanelUiState');

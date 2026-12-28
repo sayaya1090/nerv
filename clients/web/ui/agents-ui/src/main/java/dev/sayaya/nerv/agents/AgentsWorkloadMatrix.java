@@ -1042,9 +1042,10 @@ final class AgentsWorkloadMatrix {
         card.addEventListener("click", evt -> {
             if (workKind == WorkKind.CASE && !id.isEmpty()) {
                 Host.go("/cases/" + com.google.gwt.http.client.URL.encodePathSegment(id));
+            } else if (!id.isEmpty()) {
+                Host.go("/work/routines/" + com.google.gwt.http.client.URL.encodePathSegment(id));
             } else {
-                Element rtSec = DomGlobal.document.getElementById("scheduler-routines-section");
-                if (rtSec != null) rtSec.scrollIntoView();
+                Host.go("/work/routines");
             }
         });
         return card;

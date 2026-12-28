@@ -199,7 +199,7 @@
     const avail = new Set(menus.map(m => m.id));
     const tabs = [
       {id: "seats", path: "/companions", label: t("shell.companionTabs.seats", "컴패니언")},
-      {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임 · 스케줄러")},
+      {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임")},
       {id: "cost", path: "/cost", label: t("shell.companionTabs.cost", "비용 · 품질")}
     ].filter(tab => tab.id === "seats" || avail.has(tab.id) || tab.id === currentId);
     bar.hidden = tabs.length <= 1;

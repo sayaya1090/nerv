@@ -579,11 +579,112 @@ md-switch.scanline-switch {
   display: none !important;
 }
 
-/* Unified Scheduler: Companion Autonomous Routines */
+/* Unified Scheduler: Compact Autonomous Routines Summary Bar on /agents */
+.scheduler-summary-panel {
+  padding: 0;
+}
 .scheduler-routines-section {
   margin-top: 1.25rem;
   padding-top: 1rem;
   border-top: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12));
+}
+.scheduler-routines-section.scheduler-summary-bar {
+  margin-top: 0;
+  padding: 14px 18px;
+  border-top: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+}
+.scheduler-summary-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+.scheduler-summary-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.scheduler-summary-title-row h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.scheduler-summary-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.scheduler-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.scheduler-summary-pill[data-tone="active"] {
+  border-color: color-mix(in srgb, var(--nerv-ok, #34d399) 45%, transparent);
+  color: var(--nerv-ok, #34d399);
+}
+.scheduler-summary-pill[data-tone="warn"] {
+  border-color: color-mix(in srgb, var(--nerv-warn, #f59e0b) 50%, transparent);
+  color: var(--nerv-warn, #f59e0b);
+}
+.scheduler-summary-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+/* Runtime Fleet Board: Collapsed 0-count warn/down lanes (#1074) */
+.agent-board-collapsed-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.agent-board-collapsed-summary[hidden] {
+  display: none !important;
+}
+.agent-collapsed-lane-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 500;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.agent-collapsed-lane-pill[hidden] {
+  display: none !important;
+}
+.agent-collapsed-lane-pill .agent-collapsed-lane-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.agent-board .lane[data-lane-collapsed="true"],
+.agent-board .carousel-pill[data-lane-collapsed="true"],
+.agent-board .carousel-dot[data-lane-collapsed="true"] {
+  display: none !important;
+}
+.work-routine-editor-host {
+  margin: 0.5rem 0 0.75rem;
 }
 .scheduler-routines-head {
   display: flex;

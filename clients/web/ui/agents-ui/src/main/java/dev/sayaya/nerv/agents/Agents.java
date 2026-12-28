@@ -39,10 +39,6 @@ public class Agents implements EntryPoint {
     private final Map<String, JSONObject> quotaOverrides = new HashMap<>();
     private final Set<String> refreshingRuntimeIds = new HashSet<>();
     private final Map<String, AgentQuotaView.RefreshError> refreshErrors = new HashMap<>();
-    boolean routineEditorOpen = false;
-    boolean pendingRoutineScroll = false;
-    String editingRoutineId = "";
-    String prefillRoutineSeatId = "";
     private String handledRoutineQuery = "";
 
     public void onModuleLoad() { Host.register("agents", this::render); }
@@ -58,15 +54,18 @@ public class Agents implements EntryPoint {
         String newParam = queryParam(search, "new_routine");
         String editParam = queryParam(search, "edit_routine");
         if (!editParam.isEmpty()) {
-            routineEditorOpen = true;
-            pendingRoutineScroll = true;
-            editingRoutineId = editParam;
-            prefillRoutineSeatId = seatParam;
+            StringBuilder target = new StringBuilder("/work/routines?edit_routine=")
+                    .append(com.google.gwt.http.client.URL.encodeQueryString(editParam));
+            if (!seatParam.isEmpty()) {
+                target.append("&seat=").append(com.google.gwt.http.client.URL.encodeQueryString(seatParam));
+            }
+            Host.go(target.toString());
         } else if ("1".equals(newParam) || "true".equalsIgnoreCase(newParam)) {
-            routineEditorOpen = true;
-            pendingRoutineScroll = true;
-            editingRoutineId = "";
-            prefillRoutineSeatId = seatParam;
+            StringBuilder target = new StringBuilder("/work/routines?new_routine=1");
+            if (!seatParam.isEmpty()) {
+                target.append("&seat=").append(com.google.gwt.http.client.URL.encodeQueryString(seatParam));
+            }
+            Host.go(target.toString());
         }
     }
 
@@ -190,6 +189,32 @@ public class Agents implements EntryPoint {
                         subtitle,
                         "agent-board"
                 );
+                HTMLElement boardSection = (HTMLElement) lanes.parentElement;
+                if (boardSection != null) {
+                    HTMLElement collapsedStrip = (HTMLElement) DomGlobal.document.createElement("div");
+                    collapsedStrip.className = "agent-board-collapsed-summary";
+                    collapsedStrip.setAttribute("role", "status");
+                    collapsedStrip.setAttribute("aria-label", Labels.t("agents.collapsedLanesAria", "지연 및 장애 레인 요약"));
+
+                    HTMLElement warnPill = add(collapsedStrip, "span", "");
+                    warnPill.className = "agent-collapsed-lane-pill";
+                    warnPill.setAttribute("data-collapsed-lane", "warn");
+                    warnPill.setAttribute("data-tone", "warn");
+                    Icons.inline(warnPill, Icons.TRIANGLE_EXCLAMATION_SOLID);
+                    add(warnPill, "span", stripLeadGlyph(Labels.t("agents.s006", "⚠ 속도 제한 및 지연")));
+                    add(warnPill, "b", "0").className = "agent-collapsed-lane-count";
+
+                    HTMLElement downPill = add(collapsedStrip, "span", "");
+                    downPill.className = "agent-collapsed-lane-pill";
+                    downPill.setAttribute("data-collapsed-lane", "down");
+                    downPill.setAttribute("data-tone", "error");
+                    Icons.inline(downPill, Icons.BAN);
+                    add(downPill, "span", stripLeadGlyph(Labels.t("agents.s007", "✕ 쿼터 소진 및 장애")));
+                    add(downPill, "b", "0").className = "agent-collapsed-lane-count";
+
+                    boardSection.insertBefore(collapsedStrip, lanes);
+                }
+
                 HTMLElement laneHealthy = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s004", "● 정상 가동")), "active", Icons.CIRCLE_CHECK_SOLID);
                 HTMLElement laneIdle = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s005", "- 유휴 대기")), "neutral", Icons.CLOCK);
                 HTMLElement laneWarn = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s006", "⚠ 속도 제한 및 지연")), "warn", Icons.TRIANGLE_EXCLAMATION_SOLID);
@@ -202,6 +227,7 @@ public class Agents implements EntryPoint {
                 finishKanban(lanes, counts);
             });
             updateBoardCounts(board, lanesByState, counts, subtitle);
+            syncCollapsedFleetLanes(board, lanesByState, counts);
 
             for (int idx = 0; idx < filteredAgents.size(); idx++) {
                 JSONObject row = filteredAgents.get(idx);
@@ -337,6 +363,89 @@ public class Agents implements EntryPoint {
     }
 
     private final HTMLElement[] lanesByState = new HTMLElement[4];
+
+    private static void syncCollapsedFleetLanes(HTMLElement board, HTMLElement[] lanes, int[] counts) {
+        if (board == null || lanes == null || counts == null || lanes.length < 4 || counts.length < 4) return;
+        boolean collapseWarn = counts[2] == 0;
+        boolean collapseDown = counts[3] == 0;
+        int visibleLanes = 2 + (collapseWarn ? 0 : 1) + (collapseDown ? 0 : 1);
+
+        elemental2.dom.Element boardSection = board.classList.contains("agent-board") ? board : board.querySelector(".agent-board");
+        if (boardSection != null) {
+            boardSection.setAttribute("data-visible-lanes", String.valueOf(visibleLanes));
+        }
+
+        boolean[] collapsed = new boolean[]{false, false, collapseWarn, collapseDown};
+        elemental2.dom.NodeList<elemental2.dom.Element> carouselPills = board.querySelectorAll(".carousel-pill");
+        elemental2.dom.NodeList<elemental2.dom.Element> carouselDots = board.querySelectorAll(".carousel-dot");
+        boolean activePillCollapsed = false;
+
+        for (int i = 0; i < 4; i++) {
+            elemental2.dom.Element laneWrapper = lanes[i] != null ? lanes[i].parentElement : null;
+            if (laneWrapper != null) {
+                if (collapsed[i]) {
+                    laneWrapper.setAttribute("data-lane-collapsed", "true");
+                    laneWrapper.setAttribute("hidden", "");
+                } else {
+                    laneWrapper.removeAttribute("data-lane-collapsed");
+                    laneWrapper.removeAttribute("hidden");
+                }
+            }
+            if (i < carouselPills.getLength()) {
+                elemental2.dom.Element pill = carouselPills.getAt(i);
+                if (collapsed[i]) {
+                    if ("true".equals(pill.getAttribute("aria-selected"))) {
+                        activePillCollapsed = true;
+                    }
+                    pill.setAttribute("data-lane-collapsed", "true");
+                    pill.setAttribute("hidden", "");
+                } else {
+                    pill.removeAttribute("data-lane-collapsed");
+                    pill.removeAttribute("hidden");
+                }
+            }
+            if (i < carouselDots.getLength()) {
+                elemental2.dom.Element dot = carouselDots.getAt(i);
+                if (collapsed[i]) {
+                    dot.setAttribute("data-lane-collapsed", "true");
+                    dot.setAttribute("hidden", "");
+                } else {
+                    dot.removeAttribute("data-lane-collapsed");
+                    dot.removeAttribute("hidden");
+                }
+            }
+        }
+
+        if (activePillCollapsed && carouselPills.getLength() > 0 && carouselPills.getAt(0) instanceof HTMLElement) {
+            ((HTMLElement) carouselPills.getAt(0)).click();
+        }
+        elemental2.dom.Element carouselStatus = board.querySelector(".carousel-status");
+        if (carouselStatus != null && carouselStatus.textContent != null) {
+            int slash = carouselStatus.textContent.indexOf('/');
+            String cur = slash > 0 ? carouselStatus.textContent.substring(0, slash).trim() : "1";
+            carouselStatus.textContent = cur + " / " + visibleLanes;
+        }
+
+        elemental2.dom.Element summary = board.querySelector(".agent-board-collapsed-summary");
+        if (summary != null) {
+            boolean anyCollapsed = collapseWarn || collapseDown;
+            if (anyCollapsed) {
+                summary.removeAttribute("hidden");
+            } else {
+                summary.setAttribute("hidden", "");
+            }
+            elemental2.dom.Element warnPill = summary.querySelector("[data-collapsed-lane=\"warn\"]");
+            if (warnPill != null) {
+                if (collapseWarn) warnPill.removeAttribute("hidden");
+                else warnPill.setAttribute("hidden", "");
+            }
+            elemental2.dom.Element downPill = summary.querySelector("[data-collapsed-lane=\"down\"]");
+            if (downPill != null) {
+                if (collapseDown) downPill.removeAttribute("hidden");
+                else downPill.setAttribute("hidden", "");
+            }
+        }
+    }
     private int laneIndex(String state) {
         switch (state) {
             case "healthy": return 0;
