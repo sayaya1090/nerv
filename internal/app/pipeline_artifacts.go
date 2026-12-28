@@ -368,13 +368,28 @@ func (s *Service) createTaskWorkCell(ctx context.Context, repoID, caseID, taskID
 		if err != nil {
 			return port.Cell{}, err
 		}
-		r, err := s.caseRelease(ctx, c)
+		r, err := s.worktreeRelease(ctx, c, repoID)
 		if err != nil {
 			return port.Cell{}, err
 		}
 		if rb := r.EffectiveReleaseBranch(); rb != "" {
 			if rb != baseRef {
 				return port.Cell{}, branchMismatch(baseRef, rb)
+			}
+			if isPeerChild(c) {
+				tip, err := s.peerReleaseTip(ctx, c, repoID, rb)
+				if err != nil {
+					return port.Cell{}, err
+				}
+				wc, err := s.createWorkCellForSeat(ctx, archetype.Seat{RepoID: repoID, Zone: z}, caseID, taskID, z, tip)
+				if err != nil {
+					return port.Cell{}, err
+				}
+				if err = checkPeerCheckout(ctx, wc, r, tip, tip); err != nil {
+					_ = s.cells.Cleanup(context.WithoutCancel(ctx), wc)
+					return port.Cell{}, err
+				}
+				return wc, nil
 			}
 			baseRef, err = s.ensureRemoteReleaseBranch(ctx, c.WorkspaceID, repoID, rb, r.EffectiveBaseBranch())
 			if err != nil {
@@ -622,7 +637,24 @@ func hasProtectedSnapshotError(snap map[string]string) bool {
 }
 
 func diffProtectedCellPaths(cellPath string, before map[string]string) []string {
-	after := snapshotProtectedCellPaths(cellPath)
+	return compareProtectedCellPaths(cellPath, before, snapshotProtectedCellPaths(cellPath))
+}
+
+func peerProtectedReadError(snapshot map[string]string) error {
+	var paths []string
+	for path, value := range snapshot {
+		if strings.HasPrefix(value, "error:") {
+			paths = append(paths, path)
+		}
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	slices.Sort(paths)
+	return fmt.Errorf("peer protected path inspection failed: %q. 변경 여부 미확인. NERV 읽기 권한과 경로 상태를 확인한 뒤 재할당하세요", paths)
+}
+
+func compareProtectedCellPaths(cellPath string, before, after map[string]string) []string {
 	seen := make(map[string]bool)
 	var changed []string
 	checkKey := func(k, bVal, aVal string) {

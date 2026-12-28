@@ -79,7 +79,7 @@ func (s *Service) checkCasePRBase(ctx context.Context, c *caseflow.Case, r deliv
 }
 
 func (s *Service) caseBranch(ctx context.Context, c *caseflow.Case, repoID, requested string) (string, error) {
-	r, err := s.caseRelease(ctx, c)
+	r, err := s.worktreeRelease(ctx, c, repoID)
 	if err != nil {
 		return "", err
 	}
