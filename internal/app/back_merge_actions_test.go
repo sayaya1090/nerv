@@ -146,10 +146,17 @@ func TestBackMergeActions(t *testing.T) {
 			t.Fatal("wrong event")
 		}
 		wake(1058, f.head)
-		if f.dispatch != 2 {
+		wake(1058, f.head)
+		if read().BackMerge.Polls != 2 || read().BackMerge.Failures != 0 || f.dispatch != 1 {
 			t.Fatal("review did not resume")
 		}
-		step("approval")
+		for range 8 {
+			step("approval")
+		}
+		gate := read().BackMerge
+		if gate.Attempt != 1 || gate.RetryAt-gate.Updated < 299 || gate.Failures != 0 || gate.Status != "approval" {
+			t.Fatal(gate)
+		}
 		ciCompleted := func(n int, sha string) {
 			pr := map[string]any{"number": n, "base": map[string]string{"ref": "main"}, "head": map[string]string{"sha": sha}}
 			run := map[string]any{"path": ".github/workflows/ci.yml", "head_sha": sha, "pull_requests": []any{pr}}
@@ -158,18 +165,18 @@ func TestBackMergeActions(t *testing.T) {
 		}
 		ciCompleted(1, f.head)
 		ciCompleted(1058, strings.Repeat("e", 40))
-		if f.dispatch != 2 {
+		if f.dispatch != 1 {
 			t.Fatal("unrelated CI resumed back-merge")
 		}
 		ciCompleted(1058, f.head)
 		f.status = "ci_failed"
 		ciCompleted(1058, f.head)
-		if f.dispatch != 3 || read().BackMerge.Status != "ci_failed" || read().BackMergeCaseID != "" {
+		if f.dispatch != 1 || read().BackMerge.Status != "ci_failed" || read().BackMergeCaseID != "" {
 			t.Fatal("duplicate dispatch or case for recoverable CI failure")
 		}
 		if conflict {
 			for range 2 {
-				step("")
+				step("checking")
 				step("conflict")
 			}
 			if read().BackMergeCaseID == "" {
@@ -189,9 +196,14 @@ func TestBackMergeActions(t *testing.T) {
 			}
 			f.head = strings.Repeat("d", 40)
 		}
-		step("")
+		step("checking")
+		f.observeErr = context.DeadlineExceeded
 		step("ready")
-		step("")
+		if read().BackMerge.Status != "ci_unknown" || f.dispatch != 1 {
+			t.Fatal("dispatched on error")
+		}
+		f.observeErr = nil
+		step("ready")
 		if read().BackMerge.Status != "merging" {
 			t.Fatal("missing SHA-bound merge reservation")
 		}
@@ -208,7 +220,7 @@ func TestBackMergeActions(t *testing.T) {
 		f.reflected = true
 		step("run_failed") // Actions history is no longer needed for main readback.
 		got := read()
-		if got.State != delivery.ReleaseReleased || got.BackMerge.PRNumber != 1058 || got.DeploymentReceipts[0].ReceiptID != "success" {
+		if f.dispatch != 2 || len(got.BackMergeRuns) != 2 || got.BackMergeRuns[0].Result != "ci_running" || got.BackMergeRuns[1].Purpose != "merge" || got.BackMergeRuns[1].Result != "merged" || got.State != delivery.ReleaseReleased || got.BackMerge.PRNumber != 1058 || got.DeploymentReceipts[0].ReceiptID != "success" {
 			t.Fatal(got)
 		}
 		cases, _ := store.ListCases(ctx)

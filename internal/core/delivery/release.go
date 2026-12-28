@@ -285,6 +285,7 @@ type Release struct {
 	StageDeployedSHA   map[string]string         `json:"stage_deployed_sha,omitempty"`
 	StageStrategies    map[string]DeployStrategy `json:"stage_strategies,omitempty"`
 	StageUpstreams     map[string][]string       `json:"stage_upstreams,omitempty"`
+	BackMergeRuns      []BackMergeRun            `json:"back_merge_runs,omitempty"`
 	DeploymentReceipts []DeploymentReceipt       `json:"deployment_receipts,omitempty"`
 	TargetRepoID       string                    `json:"target_repo_id,omitempty"`
 	ReleaseBranch      string                    `json:"release_branch,omitempty"`

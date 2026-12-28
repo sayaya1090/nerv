@@ -39,10 +39,12 @@ func newBackMerge(r delivery.Release) *delivery.BackMergeMilestone {
 }
 
 var backStages = map[string][2]string{
+	"dispatch_absent": {"실행 요청 미발견", "실행 이력을 대조한 뒤 재시도"},
+
 	"ready":             {"검사·승인 충족", "현재 head와 base에 고정해 병합 실행 예정"},
 	"merging":           {"병합 실행 중", "필수 검사·승인·후보 및 최신 SHA 재확인"},
 	"queued":            {"Actions 실행 대기", "러너 및 환경 승인 확인"},
-	"running":           {"PR 생성·재사용 및 병합 조건 검사 중", "작업 로그 확인"},
+	"running":           {"Actions 실행 중", "작업 로그 확인"},
 	"checking":          {"충돌 검사 진행 중", "GitHub 판정 후 재확인"},
 	"ci_running":        {"필수 CI 진행 중", "현재 head 검사 완료 대기"},
 	"ci_missing":        {"현재 head의 PR CI 실행 미확인", "토큰의 PR 이벤트 발생 여부와 ci.yml 확인"},
@@ -72,7 +74,11 @@ func (s *Service) storeBackGate(ctx context.Context, old delivery.Release, m del
 		if r.State != delivery.ReleaseBackMerging || r.BackMerge == nil || *r.BackMerge != *old.BackMerge || r.BackMergeCaseID != old.BackMergeCaseID || r.Deployment.CandidateSHA != m.Candidate || r.EffectiveReleaseBranch() != m.Branch || r.Zone != zone.Secure || r.WorkspaceID != old.WorkspaceID || r.TargetRepoID != old.TargetRepoID || r.EffectiveBaseBranch() != "main" || m.Repo != backRepo {
 			return old, port.ErrLedgerSeqConflict
 		}
+		if r.Deployment.Connector != m.Connector {
+			return old, port.ErrLedgerSeqConflict
+		}
 		m.Updated = time.Now().Unix()
+		recordBackRun(&r, m)
 		r.BackMerge = &m
 		if exception {
 			r.BackMergeCaseID = backMergeCaseID(r)
@@ -137,6 +143,11 @@ func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force b
 	if !force && m.RetryAt > now {
 		return nil
 	}
+	if m.Connector != r.Deployment.Connector || m.Candidate != r.Deployment.CandidateSHA ||
+		m.Branch != r.EffectiveReleaseBranch() || !repoMatchesTarget(r.TargetRepoID, m.Repo) ||
+		(m.BaseBranch != "" && m.BaseBranch != r.EffectiveBaseBranch()) {
+		return errors.New("back-merge target changed")
+	}
 	if _, busy := s.backMergeActive.LoadOrStore(m.Intent, true); busy {
 		return nil
 	}
@@ -170,7 +181,7 @@ func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force b
 	}
 	conn, ops, ok := s.resolveGitHubOpsConnector(r, m.Connector, m.Repo)
 	actions, capable := conn.(port.BackMergeActions)
-	if !ok || !capable || conn.Zone() != zone.Secure || !ops.AllowsPublicPush() || s.enforceConnectorOutboundReadPolicy(conn, r.Zone) != nil || !delivery.ValidCommitRevision(m.Candidate) || !strings.HasPrefix(m.Branch, "release/") {
+	if !ok || !capable || conn.Target() != m.Repo || conn.Provider() != "github" || conn.Zone() != zone.Secure || !ops.AllowsPublicPush() || s.enforceConnectorOutboundReadPolicy(conn, r.Zone) != nil || !delivery.ValidCommitRevision(m.Candidate) || !strings.HasPrefix(m.Branch, "release/") {
 		// Preserve the independent readback phase through a connector outage.
 		if !m.Pending || m.Status != "verifying" {
 			m.Status = "unavailable"
@@ -187,13 +198,28 @@ func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force b
 			m.Status, m.Pending = "merged", false
 		}
 	} else if !m.Pending {
+		// A completed preparation or merge attempt never authorizes another
+		// workflow by itself. Re-read the bound PR even for a persisted ready.
+		if conn.Name() != m.Connector {
+			return errors.New("back-merge connector mismatch")
+		}
+		if m.PRNumber > 0 || m.Attempt > 0 {
+			observeBackPR(ctx, conn, r.ReleaseID, &m)
+			if m.Status != "ready" && m.Status != "pr_absent" {
+				return s.finishBackStep(ctx, r, m, now)
+			}
+		}
 		m.Connector = conn.Name()
 		m.Pending = true
 		m.Attempt++
+		m.Absent, m.Polls, m.ReadErrors = 0, 0, 0
+		m.Outcome = ""
+		m.Purpose = "prepare"
 		m.RunID = 0
 		m.RunURL = ""
 		m.JobURL = ""
-		if m.Status == "ready" {
+		if m.PRNumber > 0 {
+			m.Purpose = "merge"
 			m.Status = "merging"
 		} else {
 			m.Status = "queued"
@@ -218,12 +244,23 @@ func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force b
 			m.Status = "unavailable"
 			// A lost dispatch response may still have started a workflow. Search by
 			// the durable run-name first, then allow a serialized idempotent retry.
-			if m.RunID == 0 && m.Failures >= 3 && errors.Is(err, port.ErrBackMergeRunAbsent) {
-				m.Pending = false
+			if m.RunID == 0 && errors.Is(err, port.ErrBackMergeRunAbsent) {
+				m.Absent++
+				if m.Absent >= 4 && now-r.BackMerge.Updated >= 60 {
+					m.Pending = false
+					m.Status = "dispatch_absent"
+				}
+			} else {
+				m.Absent = 0
 			}
 		} else {
 			m = observed
+			m.Absent = 0
+			if !m.Pending && m.Status == "verifying" && m.PRNumber > 0 && delivery.ValidCommitRevision(m.MergeSHA) {
+				m.Pending = true
+			}
 			if m.Status == "merged" || m.Status == "contained" {
+				m.Outcome = m.Status
 				// Retain the merge result across a restart during independent readback.
 				checking := m
 				checking.Status = "verifying"
@@ -243,27 +280,44 @@ func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force b
 			}
 		}
 	}
+	return s.finishBackStep(ctx, r, m, now)
+}
+
+func (s *Service) finishBackStep(ctx context.Context, r delivery.Release, m delivery.BackMergeMilestone, now int64) error {
 	info, known := backStages[m.Status]
 	if !known {
 		m.Status = "run_failed"
 		info = backStages[m.Status]
 	}
 	m.Reason, m.NextAction = info[0], info[1]
-	m.RetryAt = now + 60
-	if !m.Pending && m.Status != "ready" {
-		m.RetryAt = now + 300
+	if m.PRNumber > 0 && !m.Pending && m.Status != "merged" && m.Status != "run_failed" && m.Status != "dispatch_absent" {
+		m.NextAction += " · NERV 자동 재조회"
 	}
-	switch m.Status {
-	case "unavailable", "ci_unknown", "ci_missing", "run_failed", "verifying":
+	m.RetryAt = now + 60
+	if m.Status == "run_failed" || m.Status == "dispatch_absent" {
 		m.Failures++
-	case "queued", "running", "merging":
-	default:
+		m.RetryAt = now + 300
+	} else if !m.Pending && m.Status != "unavailable" && m.Status != "ci_unknown" {
 		m.Failures = 0
+	}
+	if m.Status == "ci_unknown" || m.Status == "unavailable" || m.Status == "verifying" {
+		m.ReadErrors++
+	} else {
+		m.ReadErrors = 0
+	}
+	waiting := !m.Pending && m.PRNumber > 0 && m.Status != "merged" && m.Status != "ready" && m.Status != "run_failed" && m.Status != "dispatch_absent"
+	if waiting || m.ReadErrors > 0 {
+		if m.Status == r.BackMerge.Status {
+			m.Polls = min(m.Polls+1, 3)
+		} else {
+			m.Polls = 0
+		}
+		m.RetryAt = now + min(int64(60)<<m.Polls, 300)
 	}
 	if now-m.Started >= 1800 && m.Status != "merged" {
 		m.Reason = "장기 대기 · " + m.Reason
 	}
-	exception := m.Status == "conflict" || m.Status == "binding_error" || m.Status == "candidate_missing" || m.Status == "closed" || m.Failures >= 4 && m.Status != "running" && m.Status != "queued" && m.Status != "merging"
+	exception := m.Status == "conflict" || m.Status == "binding_error" || m.Status == "candidate_missing" || m.Status == "closed" || (m.ReadErrors >= 4 || m.Failures >= 4) && m.Status != "running" && m.Status != "queued" && m.Status != "merging"
 	if exception {
 		m.RetryAt = now + 900
 	}
@@ -388,7 +442,7 @@ func (s *Service) wakeBackMerge(ctx context.Context, name, event string, body []
 		case "pull_request":
 			wake = payload.Action == "synchronize" && payload.PR.Number == m.PRNumber && m.PRNumber > 0 && payload.PR.Base.Ref == "main"
 		}
-		if wake {
+		if wake && !((m.Status == "run_failed" || m.Status == "dispatch_absent") && m.RetryAt > time.Now().Unix()) {
 			_ = s.stepBackMerge(ctx, r, true)
 		}
 	}
