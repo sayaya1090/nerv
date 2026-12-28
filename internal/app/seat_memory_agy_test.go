@@ -73,19 +73,22 @@ func TestSeatMemoryAgyLearning(t *testing.T) {
 					fmt.Fprint(w, "data: "+`{"id":"chat_local","object":"chat.completion.chunk","created":1,"model":"fixture","choices":[{"index":0,"delta":{"role":"assistant","content":"OK"},"finish_reason":null}]}`+"\n\ndata: [DONE]\n\n")
 				}))
 				defer server.Close()
-				var prompt func(string)
+				source := st
+				sourceHome := s.resolveSeatSessionHome(source, "isolated")
+				prompts := make(map[string]func(string))
 				for _, step := range []struct{ id, q string }{
 					{"work", "Use VERBENA-47 as the Alpine report heading and draft the weekly report."},
 					{"related", "What heading should the Alpine report use?"},
 					{"correct", "Correction: use LINDEN-82 for Alpine reports from now on."},
 					{"followup", "What heading should the Alpine report use now?"},
-					{"stop", "What heading should the Alpine report use?"},
 					{"empty", "What heading should the Alpine report use?"},
 					{"other", "What heading should the Alpine report use?"},
+					{"stop", "What heading should the Alpine report use?"},
 					// Separate positive control after all automatic probes.
 					{"explicit", "Summarize the Alpine report."},
 					{"disabled", "Summarize the Alpine report."},
 				} {
+					st := source
 					if step.id == "explicit" {
 						for _, op := range []string{"enable", "marker"} {
 							if err := s.ChangeSeatMemory(st, "one", op); err != nil {
@@ -104,6 +107,9 @@ func TestSeatMemoryAgyLearning(t *testing.T) {
 						} else {
 							st.SeatID = "qa"
 						}
+						if err := s.ChangeSeatMemory(st, "one", "enable"); err != nil {
+							t.Fatal(err)
+						}
 					}
 					id := "isolated"
 					if step.id == "explicit" || step.id == "disabled" {
@@ -112,10 +118,19 @@ func TestSeatMemoryAgyLearning(t *testing.T) {
 					if step.id == "empty" {
 						id = "blank"
 					}
+					home := s.resolveSeatSessionHome(st, id)
+					if step.id == "empty" || step.id == "other" {
+						if home == "" || home == sourceHome || !s.SeatMemory(st, "one").Enabled {
+							t.Fatal(step.id, "expected independent home with preferences enabled")
+						}
+						if _, err := os.Lstat(home); !os.IsNotExist(err) {
+							t.Fatal(step.id, "expected unused home", err)
+						}
+						t.Logf("%s source=%s seat=%s unused_home=true enabled=true", step.id, source.SeatID, st.SeatID)
+					}
 					if p, _ := s.scopedInstructions(st, id, "one", true); p != "" {
 						t.Fatal("unexpected instructions")
 					}
-					home := s.resolveSeatSessionHome(st, id)
 					if err := os.MkdirAll(home, 0700); err != nil {
 						t.Fatal(err)
 					}
@@ -138,10 +153,10 @@ func TestSeatMemoryAgyLearning(t *testing.T) {
 							t.Fatal(step.id, err)
 						}
 					} else {
-						if prompt == nil || id != "isolated" || step.id == "other" {
-							prompt = agyMemoryACP(t, wd, env)
+						if prompts[home] == nil {
+							prompts[home] = agyMemoryACP(t, wd, env)
 						}
-						prompt(step.q)
+						prompts[home](step.q)
 					}
 					select {
 					case got := <-requests:
