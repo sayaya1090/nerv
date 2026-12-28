@@ -37,7 +37,25 @@ module.exports = async function checkReleaseCheckboxes(browser, url) {
         await page.goto(url);
         await page.getByText('관리자로 체험', {exact: true}).click();
         await page.locator('.dash-actions').waitFor();
-        await page.evaluate(() => window.NervConsole.go('/releases'));
+        await page.evaluate(() => {
+          const original = window.fetch;
+          window.fetch = async (input, init) => {
+            const response = await original(input, init);
+            if (!new URL(input.url || input, location.href).pathname.endsWith('/api/releases')) return response;
+            const data = await response.json();
+            for (const row of data.releases) {
+              row.release.back_merge_milestone = {
+                status:'ci_unknown', reason:'PR #1058 · unstable', next_action:'Inspect checks',
+                pr_number:1058, pr_url:'https://github.com/example/demo/pull/1058',
+                run_url:'https://github.com/example/demo/actions/runs/42',
+                job_url:'https://github.com/example/demo/actions/runs/42/job/77',
+                started_at:Math.floor(Date.now()/1000)-1900, updated_at:Math.floor(Date.now()/1000)
+              };
+            }
+            return Response.json(data);
+          };
+          window.NervConsole.go('/releases');
+        });
         await page.evaluate(() => {
           window.releaseCheckboxChanges = 0;
           document.addEventListener('change', event => {
@@ -46,7 +64,36 @@ module.exports = async function checkReleaseCheckboxes(browser, url) {
         });
         const labels = page.locator('.milestone-board .ms-chk-label');
         await labels.first().waitFor({state: 'attached'});
+        const gate = page.locator('[data-milestone="back-merge"]').first();
+        await gate.waitFor({timeout:8000});
+        assert.match(await gate.textContent(), /ci_unknown.*unstable.*Inspect checks/s);
+        assert.equal(await gate.locator('[role=alert]').count(), 1);
+        assert.equal(await gate.locator('a[href*="github.com/example/demo"]').count(), 3);
+        console.log('PASS back-merge milestone', locale, width);
         const names = await labels.allTextContents();
+        // Only the retrospective read is mocked here. Exercise the compiled
+        // release card, bridge and response rendering in both locales.
+        const strings = require('../releases-ui/src/main/i18n/language.' + locale.split('-')[0] + '.json');
+        await page.evaluate(() => {
+          const original = window.fetch;
+          window.fetch = async (input, init) => {
+            const id = new URL(input.url || input, location.href).searchParams.get('retrospective');
+            if (!id) return original(input, init);
+            if ((init?.method || 'GET') !== 'GET') throw new Error('unexpected mutation');
+            return Response.json({
+              release_id: id, planned_rollback_ref: 'plan-v0', local_status: 'match',
+              remote: {status:'mismatch', notes_compare_base:'notes-v1', notes_head:'bbbbbbbb', commit_sha:'c'.repeat(40)},
+              next_production: [{stage_id:'prod', rollback_ref:'next-v2', rollback_basis:{receipt_id:'rcpt-test', reason:'local_tag_verified'}}]
+            });
+          };
+        });
+        const inspect = page.getByText(strings['releases.retro.title'], {exact:true}).first();
+        await inspect.click({timeout:8000});
+        for (const value of ['plan-v0','notes-v1','next-v2','rcpt-test', strings['releases.retro.mismatch']]) {
+          await page.getByText(value, {exact:false}).first().waitFor({timeout:5000});
+        }
+        console.log('PASS release retrospective', locale, width);
+
         assert.equal(names.length, 6);
         // Checklist labels are user content, independent of the console locale.
         // Test tab order before any saves can replace a sibling between key presses.

@@ -13,6 +13,32 @@ function workShell(request) {
   return sandbox;
 }
 
+test("work renderer falls back to the active workspace and refreshes on a scope change", () => {
+  const shell = workShell();
+  const hosts = new Map();
+  const rendered = [];
+  Object.assign(shell, {
+    zone: "secure", manager: true, workspaceID: "demo",
+    $: () => null, appPath: () => "/work",
+    document: {createElement: () => ({})},
+    renderPanel: (_, key, inputs) => {
+      if (!hosts.has(inputs)) hosts.set(inputs, {});
+      return hosts.get(inputs);
+    },
+    renderWork: (_, route) => rendered.push(route.workspaceId),
+    reconcileWorkDom: () => {}
+  });
+  const draw = shell.workRenderer({owner: "", tab: "", id: ""});
+  draw("{}");
+  draw("{}");
+  shell.workspaceID = "second";
+  draw("{}");
+  draw(JSON.stringify({workspace_id: "explicit"}));
+  delete shell.workspaceID;
+  draw("{}");
+  assert.deepEqual(rendered, ["demo", "second", "explicit", ""]);
+});
+
 test("legacy bookmarks retain scope, filters and fragments without rewriting external URLs", () => {
   const {canonicalWorkPath} = workShell();
   for (const [input, target] of [
@@ -407,7 +433,9 @@ test("CASE-NERV-978: all-work status tones, conditional date sorting, filter res
   const ownerLink = findAll(root, n => n.className === "work-owner-link")[0];
   assert.equal(ownerLink.textContent, "주문 / API");
   assert.equal(ownerLink.href, "/companions/orders-api?tab=work");
-  assert.equal(findAll(root, n => n.tagName === "OPTION" && n.value === "orders-api")[0].text, "주문 / API");
+  const seatOpt = findAll(root, n => n.tagName === "MD-SELECT-OPTION" && n.getAttribute("value") === "orders-api")[0];
+  assert.ok(seatOpt, "orders-api md-select-option should exist");
+  assert.equal(findAll(seatOpt, n => n.getAttribute("slot") === "headline")[0].textContent, "주문 / API");
   const chip = renderSandbox.workActiveFilters(new URLSearchParams("seat_id=orders-api"), {seatName})[0];
   assert.equal(chip.display, "주문 / API");
   assert.equal(chip.value, "orders-api");
@@ -465,13 +493,12 @@ test("all work never downgrades an authorization failure or two failed reads to 
   await assert.rejects(workShell(() => failed(503)).loadScreenWithWork(failed(500), route, "", {}), {status: 500});
 });
 
-test("CASE-NERV-1009: work visualizations (status buckets, owner workloads, hill points, routine sparkline, run summary) and KO/EN symmetry", () => {
+test("CASE-NERV-1009 / CASE-NERV-1068: work visualizations (status buckets, owner workloads, routine sparkline, run summary), KO/EN symmetry, and hill chart removal", () => {
   const ko = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.ko.json"), "utf8"));
   const en = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.en.json"), "utf8"));
   const keys = [
     "work.statusDistribution", "work.bucketActive", "work.bucketWarning", "work.bucketError",
-    "work.bucketSuccess", "work.bucketNeutral", "work.ownerWorkload", "work.hillTitle",
-    "work.hillExplore", "work.hillExecute", "work.hillEmpty", "work.hillAlert",
+    "work.bucketSuccess", "work.bucketNeutral", "work.ownerWorkload",
     "work.sparkRecent", "work.successRate", "work.nextRun", "work.consecutiveErrors",
     "work.autoPaused", "work.runOutcomes", "work.runOk", "work.runFail",
     "work.runInterrupted", "work.runRunning", "work.durationCompare"
@@ -498,12 +525,10 @@ test("CASE-NERV-1009: work visualizations (status buckets, owner workloads, hill
   assert.equal(workloads[0].routines, 1);
   assert.equal(workloads[1].seat, "backend");
 
-  // 2. Hill chart points exclude closed/routines and flag alerts
-  const hill = shell.workHillPoints(sampleRows);
-  assert.equal(hill.length, 2);
-  assert.equal(hill.find(p => p.id === "C-2").alert, true);
-  assert.equal(hill.find(p => p.id === "C-1").alert, false);
-  assert.ok(hill.find(p => p.id === "C-1").x > hill.find(p => p.id === "C-2").x);
+  // 2. Hill chart removed (CASE-NERV-1068)
+  assert.equal(typeof shell.workHillPoints, "undefined");
+  assert.equal(ko["work.hillTitle"], undefined);
+  assert.equal(en["work.hillTitle"], undefined);
 
   // 3. Routine sparkline
   const runsMap = new Map([
@@ -582,11 +607,11 @@ test("CASE-NERV-1009: work visualizations (status buckets, owner workloads, hill
   assert.equal(findAll(allRoot, n => (n.className || "").includes("work-status-viz")).length, 1);
   assert.equal(findAll(allRoot, n => n.className === "work-owner-chip").length, 2);
 
-  // Cases tab (compact hill chart, no duplicate stage-pipeline)
+  // Cases tab (no hill chart or duplicate stage-pipeline above Kanban board)
   const casesRoot = makeEl("div");
   sandbox.renderWork(casesRoot, {owner: "", tab: "cases", id: ""}, new URLSearchParams(""), sampleRows, sampleRows, {}, true, true, [], runsMap);
-  assert.equal(findAll(casesRoot, n => (n.className || "").includes("work-hill-card")).length, 1);
-  assert.equal(findAll(casesRoot, n => (n.attrs?.class || "").includes("hill-pin")).length, 2);
+  assert.equal(findAll(casesRoot, n => (n.className || "").includes("work-hill-card")).length, 0);
+  assert.equal(findAll(casesRoot, n => (n.attrs?.class || "").includes("hill-pin")).length, 0);
   assert.equal(findAll(casesRoot, n => (n.className || "").includes("stage-pipeline")).length, 0);
 
   // Routines tab (spark dots)
@@ -753,4 +778,129 @@ test("CASE-NERV-1038: /work visual signature ignores volatile stream output and 
 
   assert.equal(sig1, sig2, "stream.output-only payload changes must not invalidate /work visual signature");
   assert.notEqual(sig2, sig3, "visible status change must invalidate /work visual signature");
+});
+
+test("CASE-NERV-1069: /work vs /work/runs role cues, compact top viz with display_name chips, row run shortcut, and 1-line failed run error preview", () => {
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.ko.json"), "utf8"));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.en.json"), "utf8"));
+  for (const key of ["work.allRoleHint", "work.runsRoleHint", "work.runErrorLabel", "work.runsShort"]) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
+
+  const makeEl = tag => ({
+    tagName: String(tag).toUpperCase(),
+    className: "",
+    textContent: "",
+    title: "",
+    children: [],
+    attrs: {},
+    dataset: {},
+    style: {},
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k]; },
+    append(...nodes) { this.children.push(...nodes); },
+    insertBefore(node, ref) {
+      const existing = this.children.indexOf(node);
+      if (existing >= 0) this.children.splice(existing, 1);
+      const i = this.children.indexOf(ref);
+      if (i >= 0) this.children.splice(i, 0, node);
+      else this.children.push(node);
+    },
+    add(opt) { this.children.push(opt); }
+  });
+  const findAll = (node, pred, out = []) => {
+    if (!node || typeof node !== "object") return out;
+    if (pred(node)) out.push(node);
+    for (const c of node.children || []) findAll(c, pred, out);
+    return out;
+  };
+  const src = fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/webapp/js/16-work.js"), "utf8");
+  const sandbox = {
+    request: async () => ({}),
+    URL, URLSearchParams,
+    location: {origin: "https://console.example", search: ""},
+    document: {createElement: makeEl, createElementNS: (_, tag) => makeEl(tag)},
+    Option: function(text, value) { return {tagName: "OPTION", text, value}; },
+    t: (k, fb) => ko[k] || fb,
+    routineStatusMeta: s => ({label: s}),
+    formatRoutineDuration: ms => ms + "ms",
+    appPath: () => "/work",
+    buildAppURL: p => p,
+    go: () => {},
+    zone: "secure", manager: true, lang: "ko"
+  };
+  vm.runInNewContext(src, sandbox);
+
+  // 1. All work tab: role cue, compact top viz without duplicate ratio bar, display_name on owner chips, and per-row runs shortcut
+  const allRows = [
+    {type: "case", id: "CASE-10", title: "Fix login", seat: "seat_alpha", status: "cell_running", data: {created_at: "2026-12-28T01:00:00Z"}},
+    {type: "routine", id: "RT-10", title: "Daily sweep", seat: "seat_beta", status: "active", data: {created_at: "2026-12-28T00:30:00Z"}}
+  ];
+  const displayNames = {seat_alpha: "알파 엔지니어", seat_beta: "베타 옵스"};
+  const allRoot = makeEl("div");
+  sandbox.renderWork(allRoot, {owner: "", tab: "", id: "", seatName: id => displayNames[id] || id}, new URLSearchParams(""), allRows, allRows, {}, true, true, [], new Map());
+  const allCue = findAll(allRoot, n => (n.className || "").includes("work-role-cue"));
+  assert.equal(allCue.length, 1);
+  assert.equal(allCue[0].textContent, ko["work.allRoleHint"]);
+  assert.equal(findAll(allRoot, n => (n.className || "").includes("work-viz-compact")).length, 1);
+  assert.equal(findAll(allRoot, n => (n.className || "").includes("work-ratio-bar")).length, 0, "compact all-work viz should omit redundant ratio bar");
+  const ownerChipNames = findAll(allRoot, n => n.className === "work-owner-chip-name").map(n => n.textContent);
+  assert.deepEqual(ownerChipNames, ["알파 엔지니어", "베타 옵스"]);
+  assert.equal(findAll(allRoot, n => (n.className || "").includes("work-row-runs-link")).length, 2);
+
+  // 2. Runs tab: audit-log role cue, tone-accented run cards, and 1-line error preview on failed runs only
+  const runRows = [
+    {type: "run", id: "RUN-OK", title: "Build check", seat: "seat_alpha", status: "succeeded", data: {case_id: "CASE-10", duration_ms: 1200, summary: "All passed"}},
+    {type: "run", id: "RUN-FAIL", title: "Deploy check", seat: "seat_beta", status: "failed", data: {case_id: "CASE-10", duration_ms: 3400, error: "exit status 1:\nconnection refused"}}
+  ];
+  const runsRoot = makeEl("div");
+  sandbox.renderWork(runsRoot, {owner: "", tab: "runs", id: "", seatName: id => displayNames[id] || id}, new URLSearchParams(""), runRows, runRows, {}, true, true, [], new Map());
+  const runsCue = findAll(runsRoot, n => (n.className || "").includes("work-role-cue"));
+  assert.equal(runsCue.length, 1);
+  assert.equal(runsCue[0].textContent, ko["work.runsRoleHint"]);
+  const runCards = findAll(runsRoot, n => (n.className || "").includes("work-run-card"));
+  assert.equal(runCards.length, 2);
+  const errPreviews = findAll(runsRoot, n => (n.className || "").includes("work-run-error-preview"));
+  assert.equal(errPreviews.length, 1, "only failed/errored run card should render error preview");
+  assert.equal(errPreviews[0].title, "exit status 1: connection refused");
+  const errText = findAll(errPreviews[0], n => n.className === "work-run-error-text")[0];
+  assert.equal(errText.textContent, "exit status 1: connection refused");
+});
+
+test("CASE-NERV-1076: /work and /dashboard form controls use MD3 web components", () => {
+  const uiDir = path.resolve(__dirname, "..");
+  const workJs = fs.readFileSync(path.join(uiDir, "shell-ui/src/main/webapp/js/16-work.js"), "utf8");
+  const dashJs = fs.readFileSync(path.join(uiDir, "shell-ui/src/main/webapp/js/16-dashboard.js"), "utf8");
+  const workCss = fs.readFileSync(path.join(uiDir, "shell-ui/src/main/webapp/css/23-work.css"), "utf8");
+  const dashCss = fs.readFileSync(path.join(uiDir, "shell-ui/src/main/webapp/css/23-dashboard.css"), "utf8");
+
+  // /work MD3 controls
+  assert.match(workJs, /add\(search,\s*"md-outlined-text-field"/);
+  assert.match(workJs, /add\(filterGroup,\s*"md-outlined-select"/);
+  assert.match(workJs, /add\(field,\s*"md-select-option"/);
+  assert.match(workJs, /add\(label,\s*"md-checkbox"/);
+  assert.match(workJs, /add\(search,\s*"md-filled-tonal-button"/);
+  assert.match(workJs, /add\(summaryBar,\s*"md-outlined-button"/);
+  assert.match(workJs, /add\(notice,\s*"md-outlined-button"/);
+  assert.doesNotMatch(workJs, /workspaceId:\s*body\.workspace_id\s*\|\|\s*workspaceId\b/, "must reference workspaceID, not undefined workspaceId");
+
+  // /dashboard MD3 controls
+  assert.match(dashJs, /add\(top,\s*"md-outlined-button",\s*"dash-refresh-btn"/);
+  assert.match(dashJs, /add\(bar,\s*"md-outlined-select",\s*"dash-filter-select"/);
+  assert.match(dashJs, /add\(input,\s*"md-select-option"/);
+
+  // CSS rules for MD3 controls
+  assert.match(workCss, /\.work-search-field\s*\{/);
+  assert.match(workCss, /\.work-filter-select\s*\{/);
+  assert.match(dashCss, /\.dash-refresh-btn\s*\{/);
+  assert.match(dashCss, /\.dash-filter-select\s*\{/);
+});
+
+test("CASE-408: explicit navigation cancels queued refresh and livePulse never aborts navInFlight or overwrites route error state", () => {
+  const uiDir = path.resolve(__dirname, "..");
+  const navJs = fs.readFileSync(path.join(uiDir, "shell-ui/src/main/webapp/js/05-core-routing-nav.js"), "utf8");
+  assert.match(navJs, /if \(!opts\.livePulse\) cancelQueuedRefresh\(\);/);
+  assert.match(navJs, /if \(opts\.livePulse && \$\("nerv-view"\)\?\.querySelector\?\.\("\.nerv-route-error"\)\)/);
+  assert.match(navJs, /typeof navInFlight !== "undefined" && navInFlight/);
 });

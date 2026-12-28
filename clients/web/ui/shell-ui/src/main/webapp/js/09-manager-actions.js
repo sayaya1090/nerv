@@ -467,6 +467,17 @@
       }
     });
   }
+  async function loadReleaseRetrospective(id, done) {
+    const currentZone = zone, currentWorkspace = workspaceID;
+    if (currentZone !== "secure") return done("{}");
+    let data;
+    try {
+      data = await request("/api/releases?zone=secure&retrospective=" + encodeURIComponent(id), {skipEtag:true});
+    } catch {
+      data = {};
+    }
+    if (currentZone === zone && currentWorkspace === workspaceID) done(JSON.stringify(data || {}));
+  }
   async function loadConnectorCI(onResult) {
     if (!zone) return;
     const current = epoch, reqZone = zone;

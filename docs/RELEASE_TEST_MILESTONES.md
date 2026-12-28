@@ -21,6 +21,29 @@
 
 반환된 상태와 `verification_hold`의 `missing`, `reason`, `needed`, `owner`, `resume`을 확인한다. 보류 중에는 운영 승격이 차단된다. 강제 재실행도 기존 케이스를 유지한다. 릴리즈 카드의 검증 케이스에서 원본을 전달받으면 같은 후보인지 확인한 후 새 근거를 `comment` 또는 `deployment_proof`에 담아 `running`으로 재개하거나 최종 판정을 제출한다. 확인된 결함은 `failed`와 함께 `defect_ref`에 실패 로그 위치와 재현 근거를 기록한다. 독립 배포에서 이 근거가 없는 실패는 보류로 기록된다. 면제는 수신함의 해당 항목 면제 승인이 필요하며 운영 배포 승인도 별도로 필요하다.
 
+### 게시 증빙 유형 선택
+
+`out-of-band-deploy`의 기본값은 실제 게시(`pages`)다. 기존 기록이나 코멘트, 수동 체크만으로 유형이 바뀌지 않는다. 실행 중이면 QA가 먼저 미확인 항목과 사유를 남겨 보류한다. 보안구역 관리자는 대기 또는 보류 중인 마일스톤 상세의 **게시 증빙 유형 변경**에서 현재 후보와 변경 사유를 확인하고 유형을 전환한다. 승인자·시각·후보·해시·사유와 이전 chk-3 결과는 이력에 남는다. chk-1·2와 기존 검증 케이스는 유지하고 chk-3만 다시 확인한다. 후보 또는 해당 검증 계획을 초기화하면 다시 실제 게시 기준을 적용한다.
+
+`nerv_release_overview`에서 `test_schedule[].publication_scope`, `readiness.publication_kind` 및 `publication_unverified`를 확인한다. QA는 승인 유형을 변경할 수 없다. 두 유형 모두 현재 후보의 교체·재시작·복원과 전체 체크가 필요하다. 서버는 제출값을 대조하므로 관리자가 해시를 독립 확인하고 QA가 원본 로그와 러너 분리를 확인해야 한다.
+
+#### 격리 호출 전용 (`offline_call`)
+
+1. 관리자는 신뢰된 후보에서 `git show "$SHA:.github/workflows/console-demo-pages.yml" | shasum -a 256`으로 파일 해시를 계산한다. 해당 파일의 Publish 단계 `run: |` 블록을 YAML 문자열로 해석한 바이트(공통 들여쓰기 제거, 마지막 LF 포함)의 SHA-256도 확인한다. 원래 대상과 브랜치를 검토하고 두 값을 소문자 64자리로 등록한다.
+2. 승인된 격리 서버와 별도 러너에서만 검증한다. 외부 통신·호스트 마운트·인증정보 없이 전용 PID 공간에서 후보의 게시 단계 원문을 실행한다. Git의 SSH 전송을 로컬 대역에서 포착한다. 운영 서버 중단과 외부 게시를 수행하지 않는다.
+3. `deployment_proof`의 공통 필드와 `inputs` 세 해시를 제출한다. 이 유형에서 `inputs.workflow_sha256`은 위 파일 해시다. `pages`와 `reuse_basis`는 생략하고 `offline_call`에 다음을 넣는다.
+
+| 필드 | 확인할 원본 |
+|---|---|
+| `source_sha`, `drill_run_id`, `publish_run_sha256` | 동일 후보와 훈련 ID, 승인한 게시 단계 해시 |
+| `runner`, `server`, `basis` | 서로 다른 실행 환경 식별자, 분리·중단·호출·복원 기록 위치와 확인 근거 |
+| `network_none`, `private_pid`, `no_host_mounts`, `no_credentials`, `uninterrupted` | 모두 true인 경우만 인정 |
+| `destination`, `branch`, `ssh_command` | `git@github.com:sayaya1090/nerv-demo.git`, `gh-pages`, `git-receive-pack 'sayaya1090/nerv-demo.git'` |
+| `down_samples`, `push_at`, `ssh_at`, `restored_at` | RFC3339 UTC. 중단 확인 시각 배열은 최대 1초 간격으로 증가해야 한다. 첫 확인 < push ≤ SSH < 마지막 확인 < 복원 순서다. |
+| `backup_sha256`, `restored_sha256` | 백업과 복원 파일의 동일한 SHA-256 |
+
+GitHub 접속·인증·쓰기 권한·원격 게시·Pages 서비스는 미검증이다. `pages_evidence_matched`를 변경하거나 이 근거를 실제 게시 또는 다른 후보에 사용하지 않는다.
+
 ### 후보별 교체와 게시 기록
 
 모든 항목을 확인한 뒤 `passed`와 체크리스트, 원본 위치를 담은 `comment`, 다음 형식의 `deployment_proof`를 제출한다. 아래 예시는 필드 형식만 보여준다. 검증자는 [운영 절차](OPERATIONS.md)의 격리 훈련 로그와 GitHub 원본을 직접 대조한다. 서버는 제출된 관측값을 검증하며 GitHub 조회나 러너 측정을 대신하지 않는다.
@@ -213,3 +236,12 @@ PR #128에서는 “실행 중 받은 지시가 같은 작업 폴더의 후속 �
 3. 후속 `agent_auto` 마일스톤에 새로 연결된 검증 케이스를 확인한다. 자동 실행되지 않았다면 릴리즈에서 해당 마일스톤을 다시 실행한다. 초기화된 검증 케이스의 보고서는 새 계획에 저장할 수 없다.
 
 후보와 선행 단계에 영향이 없는 변경은 계획 변경 시 `reset_from_stage`로 재검증 시작 단계를 지정할 수 있다. 이미 초기화된 선행 단계는 이 옵션으로 복구할 수 없다.
+
+## 회고에서 다음 운영 Rollback 기준 확인
+
+보안구역의 릴리즈 상세에서 **태그와 다음 운영 Rollback 기준 조회**를 누르거나 `nerv_release_overview`에 `{"release_id":"REL-example","retrospective":true}`를 전달한다. 웹 조회는 `GET /api/releases?zone=secure&retrospective=REL-example`을 사용한다. 계획 생성, 변경, 배포 또는 태그 갱신 없이 요청 시점의 결과만 반환한다.
+
+- `planned_rollback_ref`는 기존 계획의 값이다. `next_production[]`은 해당 릴리즈의 운영 단계별 다음 계획 기본값이다. 같은 저장소·구역·워크스페이스에서 실제 계획과 같은 선택 함수를 사용한다. `rollback_basis`에서 영수증과 후보, 배포 시각, 선택 이유를 확인한다. 이전 형식의 단일 대상 이력에는 영수증이 없을 수 있다. 로컬 태그가 없거나 다른 커밋이면 후보 SHA를 사용한다. 원격 결과는 기본값에 영향을 주지 않는다.
+- `local_checked_at`은 로컬 Git 조회 완료 시각, `checked_at`은 전체 조회 완료 시각이며 둘 다 UTC다. `remote.object_sha`는 GitHub Git ref가 가리킨 객체, `commit_sha`는 주석 태그를 최대 8단계 역참조한 커밋이다. 경량 태그는 두 값이 같다. `mismatch`는 회고 후보와의 불일치다.
+- 기존 구역·워크스페이스·외부 접속 정책이 허용하는 GitHub 커넥터를 사용한다. GitHub 저장소 권한은 Contents 읽기만 필요하다. `permission_denied`는 인증 또는 권한 문제, `missing`은 참조 목록 조회로 확인한 부재, `missing_or_hidden`은 404로 부재와 비공개를 구별할 수 없는 경우다. 커넥터가 없거나 여러 개로 모호하면 조회하지 않는다.
+- `remote.notes_compare_base`와 `notes_head`는 해당 태그의 GitHub Release 본문에서 이 저장소의 노트 양식으로 작성한 비교 범위를 읽는다. 짧은 SHA 일치는 접두부만 확인한다. 양식이 다르거나 원본을 읽을 수 없으면 추정하지 않는다.

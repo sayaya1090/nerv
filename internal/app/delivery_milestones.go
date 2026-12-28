@@ -131,6 +131,9 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					// Never append another comment or replace the original waiver reason.
 					return delivery.Release{}, "", fmt.Errorf("%w: milestone already waived; reload the release", ErrInvalidReleaseState)
 				}
+				if err := validateSmoke(m.MilestoneID, soakCandidate(rel, m), evidence); err != nil {
+					return delivery.Release{}, "", err
+				}
 				replaying := meta != nil && meta.retryScope != ""
 				if err := checkVerificationBinding(rel, m, scope.CaseID, scope.VerificationTarget); err != nil {
 					// Observations made before self-deployment describe the previous
@@ -373,23 +376,81 @@ func (s *Service) UpdateReleaseMilestoneOwner(ctx context.Context, releaseID, mi
 	return delivery.Release{}, port.ErrLedgerSeqConflict
 }
 
+// PublicationApproval is accepted only by the secure manager endpoint.
+type PublicationApproval struct {
+	Kind           string `json:"kind"`
+	CandidateSHA   string `json:"candidate_sha"`
+	WorkflowSHA256 string `json:"workflow_sha256"`
+	PublishSHA256  string `json:"publish_run_sha256"`
+	Reason         string `json:"reason"`
+}
+
+func approvePublication(rel *delivery.Release, m *delivery.TestMilestone, a PublicationApproval, actor string) error {
+	if rel.Zone != zone.Secure || !m.IndependentDeployment() || (m.Status != delivery.MilestonePending && m.Status != delivery.MilestoneBlocked) {
+		return ErrInvalidReleaseState
+	}
+	scope := &delivery.PublicationScope{Kind: a.Kind, CandidateSHA: a.CandidateSHA, WorkflowSHA256: a.WorkflowSHA256, PublishSHA256: a.PublishSHA256, Reason: strings.TrimSpace(a.Reason), ApprovedAt: time.Now().UTC(), ApprovedBy: actor}
+	if !scope.Valid(rel.Deployment.CandidateSHA) {
+		return errors.New("publication approval requires current candidate, reason and matching digest fields")
+	}
+	prev := delivery.PagesPublication
+	if old := m.PublicationScope; old != nil {
+		prev = old.Kind
+	}
+	if prev == a.Kind {
+		return errors.New("publication type already selected")
+	}
+	audit := fmt.Sprintf("publication_scope %s → %s candidate=%s workflow_sha256=%s publish_run_sha256=%s reason=%q", prev, a.Kind, a.CandidateSHA, a.WorkflowSHA256, a.PublishSHA256, scope.Reason)
+	for i := range m.Checklist {
+		item := &m.Checklist[i]
+		if item.ID == "chk-3" {
+			audit += fmt.Sprintf(" previous chk-3=%t by=%q at=%q", item.Checked, item.CheckedBy, item.CheckedAt)
+			item.Checked, item.CheckedBy, item.CheckedAt = false, "", ""
+		}
+	}
+	m.PublicationScope = scope
+	if p := m.DeploymentProof; p != nil {
+		audit += fmt.Sprintf(" prior_drill=%q", p.DrillRunID)
+		m.DeploymentProof = nil
+		if p.ValidDrill() && p.CandidateSHA == a.CandidateSHA {
+			copyProof := *p
+			copyProof.Pages, copyProof.Offline, copyProof.ReuseBasis = nil, nil, ""
+			m.DeploymentProof = &copyProof
+		}
+	}
+	if h := m.VerificationHold; h != nil {
+		audit += fmt.Sprintf(" prior_hold=%q prior_needed=%q", h.Reason, h.Needed)
+		h.Reason = "게시 증빙 유형 변경 후 재검증 대기"
+		h.Needed = "deployment_proof." + a.Kind
+	}
+	m.Comments = append(m.Comments, delivery.MilestoneComment{ID: fmt.Sprintf("cmt-%d", len(m.Comments)+1), Author: actor, Text: audit, CreatedAt: scope.ApprovedAt.Format(time.RFC3339Nano)})
+	return nil
+}
+
 // MilestoneMetaPatch carries Trello-style metadata updates that apply to both manual and CI-auto gates.
 type MilestoneMetaPatch struct {
-	BlockReason     string
-	NeededEvidence  string
-	DefectRef       string
-	DeploymentProof *delivery.DeploymentProof
-	retryScope      string
-	StageID         *string
-	OwnerSeat       *string
-	DueDate         *string
-	Labels          *[]string
-	AddComment      string
-	Attachments     *[]delivery.MilestoneAttachment
-	Checklist       *[]delivery.ChecklistItem
+	PublicationApproval *PublicationApproval
+	BlockReason         string
+	NeededEvidence      string
+	DefectRef           string
+	DeploymentProof     *delivery.DeploymentProof
+	retryScope          string
+	StageID             *string
+	OwnerSeat           *string
+	DueDate             *string
+	Labels              *[]string
+	AddComment          string
+	Attachments         *[]delivery.MilestoneAttachment
+	Checklist           *[]delivery.ChecklistItem
 }
 
 func applyMilestoneMetaPatch(rel *delivery.Release, m *delivery.TestMilestone, patch MilestoneMetaPatch, actorID, now string, autoAdvancePending bool) error {
+	if patch.PublicationApproval != nil {
+		if !autoAdvancePending {
+			return ErrInvalidReleaseState
+		}
+		return approvePublication(rel, m, *patch.PublicationApproval, actorID)
+	}
 	if m.IndependentDeployment() || m.VerificationHold != nil {
 		if patch.StageID != nil && *patch.StageID != m.StageID {
 			return errors.New("change the verification stage through a plan reset")

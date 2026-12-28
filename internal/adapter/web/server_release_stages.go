@@ -33,17 +33,18 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var req struct {
-		Status          string                          `json:"status"`
-		StageID         *string                         `json:"stage_id,omitempty"`
-		OwnerSeat       *string                         `json:"owner_seat,omitempty"`
-		DueDate         *string                         `json:"due_date,omitempty"`
-		Labels          *[]string                       `json:"labels,omitempty"`
-		AddComment      string                          `json:"add_comment,omitempty"`
-		Attachments     *[]delivery.MilestoneAttachment `json:"attachments,omitempty"`
-		Checklist       *[]delivery.ChecklistItem       `json:"checklist,omitempty"`
-		Evidence        []delivery.TestEvidence         `json:"evidence,omitempty"`
-		ArtifactURI     string                          `json:"artifact_uri,omitempty"`
-		WaiveDecisionID string                          `json:"waive_decision_id,omitempty"`
+		Status           string                          `json:"status"`
+		StageID          *string                         `json:"stage_id,omitempty"`
+		PublicationScope *app.PublicationApproval        `json:"publication_scope,omitempty"`
+		OwnerSeat        *string                         `json:"owner_seat,omitempty"`
+		DueDate          *string                         `json:"due_date,omitempty"`
+		Labels           *[]string                       `json:"labels,omitempty"`
+		AddComment       string                          `json:"add_comment,omitempty"`
+		Attachments      *[]delivery.MilestoneAttachment `json:"attachments,omitempty"`
+		Checklist        *[]delivery.ChecklistItem       `json:"checklist,omitempty"`
+		Evidence         []delivery.TestEvidence         `json:"evidence,omitempty"`
+		ArtifactURI      string                          `json:"artifact_uri,omitempty"`
+		WaiveDecisionID  string                          `json:"waive_decision_id,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -62,6 +63,18 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 		AddComment:  req.AddComment,
 		Attachments: req.Attachments,
 		Checklist:   req.Checklist,
+	}
+	if req.PublicationScope != nil {
+		if s.authenticate(r) != privSecureManager {
+			writeJSONError(w, http.StatusForbidden, "secure manager required")
+			return
+		}
+		if hasMeta || req.Status != "" || req.ArtifactURI != "" || req.WaiveDecisionID != "" || len(req.Evidence) > 0 {
+			writeJSONError(w, http.StatusBadRequest, "submit publication approval separately")
+			return
+		}
+		metaPatch.PublicationApproval = req.PublicationScope
+		hasMeta = true
 	}
 	if hasMeta && strings.TrimSpace(req.Status) == "" {
 		rel, err = s.svc.UpdateReleaseMilestoneMeta(r.Context(), releaseID, milestoneID, metaPatch, s.webActorID(r))

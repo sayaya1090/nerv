@@ -22,3 +22,35 @@ git diff --stat origin/release/v0.10.97...origin/nerv/case-349
 ## 복구
 
 잘못 이관한 PR은 병합 전에 닫고 기록해 둔 포함 목록과 고정 정보를 복원한다. 병합 후에는 전용 브랜치에 되돌리기 PR을 제출하고 새 후보를 재검증한다. 배포가 이미 시작된 경우 기존 릴리즈 롤백 절차로 마지막 검증된 버전을 복구한다.
+
+## 운영 후 역병합 관문
+
+`sayaya1090/nerv`의 전용 `release/*` → `main` 릴리즈는 마지막 단계 배포 영수증을 기록하고 `back_merging`으로 전환한다. `back_merge_milestone`은 검증 일정이 끝난 뒤의 독립 관문이다. 운영 배포는 유지되며 대상 PR의 병합과 main의 후보·병합 커밋 포함 여부를 확인한 다음에만 `released`가 된다. 이미 후보가 main에 포함된 경우에는 별도 PR 없이 포함 여부를 다시 확인한다. 현재 진행 중인 실행은 롤백 시 GitHub에서도 중단 여부를 확인한다.
+
+### 최초 적용 전 설정
+
+- 신뢰된 기본 브랜치 main에 `.github/workflows/back-merge.yml`, `scripts/back-merge.cjs`, `scripts/back-merge.test.cjs`가 먼저 있어야 한다. 최초 도입 시 세 파일을 보호 규칙에 따라 별도 검토한 PR로 main에 먼저 반영하고, 릴리즈 브랜치에도 최신 main을 반영한 뒤 후보를 검증한다. 새 관문이 이미 생성된 경우 워크플로가 없으면 unavailable로 남는다. main에 워크플로와 권한을 준비한 뒤 같은 관문의 재조회를 기다린다. 이전 실행기로 자동 전환하지 않는다. 이전 원장에 `back_merge_case_id`만 있는 릴리즈는 원래 실행기와 동일한 케이스·PR로 마무리한다. 진행 중인 #1058 등에 새 워크플로를 직접 실행하거나 원장을 바꾸지 않는다. 새 관문이 있는 릴리즈에서는 기존 병합 경로를 호출해도 병합하지 않는다.
+- NERV 보안구역의 해당 워크스페이스 GitHub 커넥터에 Actions 실행·조회, PR·저장소 읽기 및 기존 외부 전송 정책이 필요하다. 저장소 변수 `NERV_DISPATCH_ACTOR`는 이 커넥터의 전용 GitHub 사용자 또는 앱 봇 로그인으로 지정한다. 개인 공용 계정 사용을 피한다.
+- GitHub 환경 `back-merge`의 배포 허용 브랜치를 main으로 제한한다. 환경 전용 `BACK_MERGE_TOKEN`은 이 저장소에만 적용하는 별도 fine-grained PAT를 사용한다. Contents 및 Pull requests 쓰기, Actions와 Checks 읽기가 필요하다. 워크플로 파일을 포함하는 병합은 GitHub의 Workflows 권한 정책도 확인한다. 관리자·보호 규칙 우회 권한을 부여하지 않는다. 기본 GITHUB_TOKEN으로 PR을 만들면 후속 PR 이벤트가 억제되므로 대체하지 않는다.
+- main 보호 규칙에서 GitHub Actions의 `pr-gate`, 최신 base 반영 및 필요한 독립 QA 리뷰를 필수로 유지한다. GitHub Merge API는 head SHA만 조건부로 받을 수 있으므로 base 경합 방지를 위해 최신화 규칙이 필요하다. merge commit을 허용해야 한다. 권한 있는 작업은 main의 실행 SHA에서 스크립트만 체크아웃한다. CI에는 쓰기 권한을 추가하지 않으며 태그는 release-tag.yml이 담당한다.
+- 기존 서명 웹훅에 workflow_run, pull_request_review, pull_request를 연결한다. 완료·리뷰·새 커밋은 재조회 신호로만 사용한다. 인증된 이벤트의 저장소와 PR 또는 실행 ID가 맞아야 한다. 러너는 대기하지 않는다. NERV가 1분 간격으로 진행 중인 실행을 관찰하고, 대기 결과는 5분 후 또는 이벤트 수신 시 새 실행에서 재검사한다. 장기 대기(30분)는 화면에 경고한다. 실행 응답이 유실되면 원장의 intent와 시도 번호로 main 실행을 다시 찾는다. 완료 결과를 원장에 기록한 후에는 Actions 이력이 만료돼도 PR과 main을 직접 재조회한다.
+
+### 진단 및 독립 확인
+
+실행 응답이 끊기면 NERV는 같은 intent와 시도 번호를 가진 실행을 목록의 다음 페이지까지 검색한다. 실행 ID가 없고 목록 조회가 끝까지 성공해도 해당 실행이 없을 때만 반복 실패 후 다시 요청한다. 이미 실행 ID가 있으면 API 장애 중에도 그 ID를 유지한다. 이때는 실행 링크에서 작업 상태와 커넥터의 조회 권한을 확인한다. GitHub에서 재실행한 경우 sync와 결과 작업의 실행 ID 및 시도 번호가 모두 일치해야 한다. 이전 시도의 작업이 섞여 있으면 같은 실행에서 전체 작업을 재실행한다.
+
+1. 릴리즈 상세의 운영 배포 후 역병합 영역에서 PR, 실행, 작업 및 CI 링크를 확인한다. Actions 성공은 한 차례 실행이 끝났다는 뜻이다. 검사와 승인을 충족하면 ready로 기록한다. 다음 실행은 확인된 PR 번호와 head/base SHA를 입력으로 받아 병합 직전에 조건을 다시 검증한다. 완료 여부는 main 반영을 검증한 관문 상태로 판단한다.
+2. 최초 적용 시 QA는 자동 생성된 PR의 Checks에서 `ci.yml`의 pull_request 실행이 실제 발생했고 현재 PR 번호와 head·base SHA에 연결된 최신 실행의 pr-gate가 같은 실행 ID·시도 번호·head SHA로 성공했는지 대조한다. main만 바뀌어 기존 CI의 base가 다르면 behind로 표시한다. 같은 PR에 main을 반영하고 새 검사를 기다린다. 이전 SHA, 일반 PR, 다른 워크플로의 성공은 근거로 쓸 수 없다. 실행이 없으면 `ci_missing`, 진행 중이면 `ci_running`, 실패면 `ci_failed`, 판정할 자료가 없으면 `ci_unknown`이다. unstable만으로 실패를 단정하지 않는다. 승인 부족은 `approval`, 그 밖의 보호 조건은 `protected`로 남는다.
+3. 검사 실패는 같은 PR에서 수정·재실행하고 승인 대기는 독립 리뷰어가 검토한다. 충돌·후보 유실·연결 오류·닫힌 PR 또는 4회 연속 자동 복구 실패 시 기존 예외 케이스를 재사용한다. 충돌 수정은 해당 저장소 및 워크스페이스에 쓰기 가능한 좌석만 실행한다. 담당자가 없으면 쓰기 권한을 갖춘 좌석을 확보한다. 해소 커밋을 같은 브랜치에 반영하고 QA가 새 SHA를 확인한다. 예외 시에도 15분 후 재조회한다.
+4. 외부 변경 없이 검증하려면 `node --test scripts/back-merge.test.cjs`, `actionlint .github/workflows/back-merge.yml` 및 `go test ./internal/app ./internal/adapter/connector -run BackMerge`를 사용한다. 로컬 모의 응답으로는 실제 토큰 권한, GitHub 이벤트 전달 및 보호 규칙 적용을 입증할 수 없다.
+
+### 최초 자동 생성 PR의 실환경 증거 대조
+
+Release QA는 첫 백머지에서 PR을 만든 실행 ID와 병합한 실행 ID를 각각 보관한다. 자동 생성 직후 대기 작업이 종료됐는지, 재시도 시 동일 PR을 유지했는지 실행 이력에서 확인한다. 병합 후 신뢰된 검증본에서 다음 명령을 실행한다. `GITHUB_TOKEN`은 Contents·Actions·Pull requests 읽기 전용으로 환경에 주입한다. 병합용 자격증명은 사용하지 않는다.
+
+```sh
+node scripts/verify-back-merge.cjs "$RELEASE_ID" "$CANDIDATE_SHA" "$RELEASE_BRANCH" \
+  "$PR_NUMBER" "$CREATE_RUN_ID" "$MERGE_RUN_ID" "$QA_LOGIN"
+```
+
+검증기는 GitHub에 GET만 요청한다. 릴리즈 표식, 생성·병합 실행의 작업 시각, 최신 시도의 PR CI와 pr-gate, 지정한 독립 리뷰어의 해당 head 승인, 병합 커밋의 두 부모, 배포 후보와 main의 이력을 대조한다. 결과 JSON의 실행·작업·승인 ID와 SHA, UTC 시각을 같은 릴리즈의 증거로 남긴다. 실제 브랜치 보호 설정과 디스패치 계정은 별도로 대조한다. 실행 이력이 만료됐거나 리뷰가 100개 이상이거나 완료 후 재실행되어 증거가 바뀌면 미확인으로 두고 원본 기록을 대조한다. 검증기는 마일스톤을 변경하지 않는다. 모의 회귀 검사는 `node --test scripts/*back-merge.test.cjs`로 실행한다.

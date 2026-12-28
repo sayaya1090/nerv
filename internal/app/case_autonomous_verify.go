@@ -149,15 +149,18 @@ func (s *Service) solveCaseBySteps(
 			s.StageExistingHarnessSession(ctx, stepSeat, stepSessID, workCell.Path)
 		}
 
-		if req.Prompt == "" {
+		if !req.ResetFresh {
 			answer, err := s.pendingTurnAnswer(ctx, c, stepSeatID, stepSessID, workingSteps[i].StepID)
 			if err != nil {
 				release()
 				return AutonomousSolveResult{}, err
 			}
-			req.Prompt = answer
+			req.Prompt = answer.prompt(req.Prompt)
 		}
-		_ = s.appendCaseHillMove(ctx, c, c.State, caseflow.CellRunning, 0, stepSeat.SeatID, stepSessID, fmt.Sprintf("step %d/%d (%s) assigned to %s", i+1, len(workingSteps), workingSteps[i].Title, stepSeat.SeatID))
+		if err := s.appendCaseHillMove(ctx, c, c.State, caseflow.CellRunning, 0, stepSeat.SeatID, stepSessID, fmt.Sprintf("step %d/%d (%s) assigned to %s", i+1, len(workingSteps), workingSteps[i].Title, stepSeat.SeatID)); err != nil {
+			release()
+			return AutonomousSolveResult{}, err
+		}
 		c.State = caseflow.CellRunning
 
 		extraPrompt := req.Prompt
@@ -487,7 +490,7 @@ func (s *Service) solveCaseBySteps(
 				verifyErr := s.checkStepTests(ctx, committedCell, workingSteps[i].StepID)
 				if verifyErr != nil {
 					release()
-					return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, verifyErr.Error(), out.Text)
+					return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, workingSteps[i].StepID, totalMinutes, verifyErr.Error(), out.Text)
 				}
 			}
 			if incompleteReason == "" && !waiting && hasChanges && strings.TrimSpace(committedCell.HeadSHA) != "" {
@@ -502,7 +505,7 @@ func (s *Service) solveCaseBySteps(
 				}
 				if integ.incompleteMsg != "" {
 					release()
-					return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, integ.incompleteMsg, out.Text)
+					return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, workingSteps[i].StepID, totalMinutes, integ.incompleteMsg, out.Text)
 				}
 				if integ.escalateMsg != "" {
 					release()
@@ -521,13 +524,13 @@ func (s *Service) solveCaseBySteps(
 		release()
 
 		if incompleteReason != "" {
-			return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, incompleteReason, excerptText)
+			return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, workingSteps[i].StepID, totalMinutes, incompleteReason, excerptText)
 		}
 		if waiting {
 			return s.escalateAutonomousClarify(ctx, c, stepSeat.SeatID, stepSessID, runID, workingSteps[i].StepID, totalMinutes, out, excerptText, lastMergeSHA)
 		}
 		if (condition == "go-test" && !(canWrite && (workCell.RepoBacked || stepSeat.Folder != ""))) || (needsChange && stepMergeSHA == "" && !folderChanged) || (condition == "report" && strings.TrimSpace(excerptText) == "") || (condition == "" && strings.TrimSpace(excerptText) == "" && stepMergeSHA == "") {
-			return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, "단계 완료 조건을 충족하는 결과가 없습니다: "+workingSteps[i].Title, out.Text)
+			return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, workingSteps[i].StepID, totalMinutes, "단계 완료 조건을 충족하는 결과가 없습니다: "+workingSteps[i].Title, out.Text)
 		}
 		workingSteps[i].Status = "done"
 		if _, err := saveProgress(); err != nil {
@@ -763,13 +766,11 @@ func (s *Service) pauseCaseForShutdown(ctx context.Context, c *caseflow.Case, se
 	return AutonomousSolveResult{CaseID: c.ID, SeatID: seat, SessionID: session, Mode: "execute", Output: output, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone), ResultingHillState: caseflow.Coordinating}, err
 }
 
-func (s *Service) incompleteCaseTurn(ctx context.Context, c *caseflow.Case, seat, session string, minutes int, reason, output string) (AutonomousSolveResult, error) {
+func (s *Service) incompleteCaseTurn(ctx context.Context, c *caseflow.Case, seat, session, stepID string, minutes int, reason, output string) (AutonomousSolveResult, error) {
 	reason = s.redactObservabilityText(reason)
-	stepID := "case_solve"
 	steps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
 	for i := range steps {
-		if steps[i].AssignedSeat == seat && steps[i].AssignedSession == session && steps[i].Status == "in_progress" {
-			stepID = steps[i].StepID
+		if steps[i].StepID == stepID && steps[i].AssignedSeat == seat && steps[i].AssignedSession == session && steps[i].Status == "in_progress" {
 			steps[i].Status = "pending"
 			steps[i].Detail = compactOneLineTitle(reason, 160)
 			if _, err := s.SaveCaseSteps(c.ID, c.Zone, steps); err != nil {
@@ -779,9 +780,10 @@ func (s *Service) incompleteCaseTurn(ctx context.Context, c *caseflow.Case, seat
 		}
 	}
 	if err := s.EscalateCaseForAgentClarify(ctx, c.ID, seat, session, minutes, reason, caseflow.NativeQuestionRef{
-		NextTurn:  true,
-		SessionID: session,
-		StepID:    stepID,
+		Incomplete: strings.TrimSpace(reason) != "",
+		NextTurn:   true,
+		SessionID:  session,
+		StepID:     stepID,
 	}); err != nil {
 		return AutonomousSolveResult{}, err
 	}

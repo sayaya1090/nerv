@@ -764,6 +764,10 @@
     }
     return null;
   }
+  function isLiveStreamPanelKey(key) {
+    const k = String(key || "");
+    return k.startsWith("live/") || k.startsWith("preview/") || k.endsWith("/output") || k.includes("/run/");
+  }
   function isAnimatableCard(el) {
     if (!el || el.nodeType !== 1 || typeof el.matches !== "function") return false;
     return el.matches("md-outlined-card, md-filled-card, .nerv-card, .kcard, .inbox-card, .handoff-card, .agent-card, .seat-card");
@@ -954,12 +958,27 @@
       else panelUpdated.add(key);
     }
     const before = panel?.parent === parent ? panel.nodes.find(n => n.parentNode === parent) : null;
-    for (const node of nodes) parent.insertBefore(node, before || null);
+    const prevWinY = livePanelMotion && typeof window !== "undefined" ? (window.scrollY || 0) : 0;
+    const frag = document.createDocumentFragment();
+    for (const node of nodes) frag.appendChild(node);
     if (panel) {
       dispose(panel.cleanups);
-      for (const node of panel.nodes) node.remove();
+      if (before && typeof before.replaceWith === "function") {
+        before.replaceWith(frag);
+        for (const node of panel.nodes) {
+          if (node !== before && node.parentNode) node.remove();
+        }
+      } else {
+        parent.insertBefore(frag, before || null);
+        for (const node of panel.nodes) node.remove();
+      }
+    } else {
+      parent.insertBefore(frag, null);
     }
     if (uiSnap) restorePanelUiState(nodes, uiSnap);
+    if (livePanelMotion && prevWinY > 0 && typeof window !== "undefined" && Math.abs((window.scrollY || 0) - prevWinY) > 2) {
+      window.scrollTo(window.scrollX || 0, prevWinY);
+    }
     panels.set(key, {parent, inputs, nodes, cleanups});
     return nodes[0] || null;
   }
@@ -1021,9 +1040,12 @@
         if (el && isAnimatableCard(el)) applyTransientClass(el, "nerv-card-entering", 220);
       }
       for (const key of panelUpdated) {
+        if (isLiveStreamPanelKey(key)) continue;
         const cur = panels.get(key);
         const el = cur ? primaryPanelElement(cur.nodes) : null;
-        if (el && isAnimatableCard(el)) applyTransientClass(el, "nerv-card-updated", 650);
+        if (el && isAnimatableCard(el) && !el.querySelector?.(".nerv-live-activity")) {
+          applyTransientClass(el, "nerv-card-updated", 650);
+        }
       }
       for (const [key, prev] of panelPrevRects) {
         const cur = panels.get(key);
@@ -1441,7 +1463,7 @@
     const avail = new Set(menus.map(m => m.id));
     const tabs = [
       {id: "seats", path: "/companions", label: t("shell.companionTabs.seats", "컴패니언")},
-      {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임 · 스케줄러")},
+      {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임")},
       {id: "cost", path: "/cost", label: t("shell.companionTabs.cost", "비용 · 품질")}
     ].filter(tab => tab.id === "seats" || avail.has(tab.id) || tab.id === currentId);
     bar.hidden = tabs.length <= 1;
@@ -2349,6 +2371,7 @@
     if (canonical !== current) history.replaceState(history.state, "", BASE + canonical);
     const isAborted = () => Boolean(abortCtrl && abortCtrl.signal.aborted);
     const silent = Boolean(opts.silent) && !navInFlight;
+    if (!opts.livePulse) cancelQueuedRefresh();
     if (!silent) navInFlight = true;
     const version = ++page, menu = menuPath();
     drawMenu();
@@ -2426,6 +2449,7 @@
     const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
     const ROUTE_LEAVE_MS = 110;
     let swapped = false;
+    let replacingView = false;
     let leaveSkeletonTimer = null;
     const clearRouteLeaveState = () => {
       if (leaveSkeletonTimer) { clearTimeout(leaveSkeletonTimer); leaveSkeletonTimer = null; }
@@ -2518,6 +2542,7 @@
         if (update && lastBody === source) return;
         if (!update) {
           runPageCleanups();
+          replacingView = true;
           $("nerv-view").replaceChildren();
         }
         $("nerv-view").dataset.screen = menu.id;
@@ -2525,6 +2550,7 @@
           (menu.id === "seats" && body.can_manage_workspace_seats) ||
           (menu.id === "releases" && body.can_operate_workspace_release)));
         drawSnapshot(draw, source, detail, update && opts.livePulse);
+        replacingView = false;
         if (menu.id === "inbox") inboxState$?.next({payloadText: source});
         if (!opts.refreshing && (menu.id === "cases" || menu.id === "inbox")) {
           const attr = menu.id === "cases" ? "data-case-run" : "data-decision-id";
@@ -2563,7 +2589,8 @@
         const vt = document.startViewTransition(commitSwap);
         vt.ready.catch(() => {});
         vt.finished.catch(() => {}).finally(() => clearSharedCaseFocus());
-        await vt.updateCallbackDone.catch(() => {});
+        // Animation skips are harmless, but a rejected draw must reach route recovery.
+        await vt.updateCallbackDone;
       } else {
         commitSwap();
         clearSharedCaseFocus();
@@ -2597,7 +2624,7 @@
           syncDocumentTitle({section: t("shell.page.error", "화면을 불러올 수 없습니다")});
         }
         const curView = $("nerv-view");
-        if (curView && curView.querySelector && curView.querySelector(".nerv-skeleton-grid")) {
+        if (curView && (replacingView || curView.querySelector?.(".nerv-skeleton-grid"))) {
           renderRouteErrorState(curView, err, () => render({forceExternalRefresh: opts.forceExternalRefresh}));
         }
         fail(err);
@@ -2629,7 +2656,10 @@
     if (!zone) return;
     cancelQueuedRefresh();
     if (!opts.livePulse && !opts.silent) dockFilledPath = "";
-    if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
+    if (opts.livePulse && $("nerv-view")?.querySelector?.(".nerv-route-error")) {
+      return;
+    }
+    if ((opts.livePulse && ((typeof navInFlight !== "undefined" && navInFlight) || (submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
         (opts.silent && isGuideFormProtected())) {
       queueRefresh(300);
       return;
@@ -2640,7 +2670,10 @@
       if (current!==epoch || zone!==reqZone) return;
       applyMenu(data);
       if (!opts.livePulse) refreshDockSeats({incremental:true});
-      if ((opts.livePulse && (isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
+      if (opts.livePulse && $("nerv-view")?.querySelector?.(".nerv-route-error")) {
+        return;
+      }
+      if ((opts.livePulse && ((typeof navInFlight !== "undefined" && navInFlight) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
           (opts.silent && isGuideFormProtected())) {
         queueRefresh(300);
         return;
@@ -4661,6 +4694,17 @@
       }
     });
   }
+  async function loadReleaseRetrospective(id, done) {
+    const currentZone = zone, currentWorkspace = workspaceID;
+    if (currentZone !== "secure") return done("{}");
+    let data;
+    try {
+      data = await request("/api/releases?zone=secure&retrospective=" + encodeURIComponent(id), {skipEtag:true});
+    } catch {
+      data = {};
+    }
+    if (currentZone === zone && currentWorkspace === workspaceID) done(JSON.stringify(data || {}));
+  }
   async function loadConnectorCI(onResult) {
     if (!zone) return;
     const current = epoch, reqZone = zone;
@@ -5254,7 +5298,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function updateMilestoneMeta(releaseId, milestoneId, patchJson) {
     const body = patchJson ? JSON.parse(patchJson) : {};
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId), body, {
-      workspaceCreate:Boolean(workspaceID), queueable: true, nonBlockingRefresh: true, doneNotice: ""
+      workspaceCreate:Boolean(workspaceID), queueable: !body.publication_scope, nonBlockingRefresh: true, doneNotice: ""
     });
   }
   function uploadMilestoneAttachment(releaseId, milestoneId, file, onDone) {
@@ -5649,6 +5693,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     } catch {
       if (current === epoch && typeof onDone === "function") onDone("{\"sessions\":[]}");
     }
+  }
+  function changeSeatMemory(seatId, operation) {
+    if (!workspaceID) return;
+    return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/memory", {operation}, {
+      workspaceAdmin: true
+    });
   }
   function dreamSeat(seatId, seatZone) {
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/dream", {
@@ -6470,6 +6520,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const reads = {cases: "cases" + scope + "&dashboard=1", routines: "routines/runs" + scope + "&range=7d&limit=100",
       releases: "releases" + scope + "&async=1&dashboard=1"};
     if (menus.some(m => m.id === "inbox")) reads.inbox = "inbox" + scope;
+    if (!menus.length || menus.some(m => m.id === "agents")) reads.agents = "agents" + scope;
     const snapshot = {errors: []};
     const indicator = document.getElementById("dash-sync");
     if (indicator) indicator.textContent = t("dashboard.loading", "Refreshing…");
@@ -6491,6 +6542,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           snapshot.warnings = body.unmerged_backmerge_warnings || [];
           snapshot.external_refreshing = body.external_refreshing;
         }
+        if (key === "agents") {
+          snapshot.companion_workloads = Array.isArray(body.companion_workloads) ? body.companion_workloads : [];
+          if (body.zone) snapshot.agentsZone = body.zone;
+          if (body.workspace_id) snapshot.agentsWorkspaceId = body.workspace_id;
+        }
       } catch (err) {
         if (err?.status === 401 || err?.name === "AbortError") throw err;
         snapshot.errors.push(key);
@@ -6498,6 +6554,160 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }));
     snapshot.at = Date.now();
     return snapshot;
+  }
+
+  // CASE-NERV-1061: Shared companion display ordering & in-place workload matrix for /dashboard
+  const DASH_WORKLOAD_ORDER_PREFIX = "nerv.companion_order.";
+  const dashWorkloadState = {
+    range: "7d",
+    mobileStatus: "all",
+    orderEditMode: false,
+    draggingSeatId: null,
+    scopeKey: "",
+    customOrder: [],
+    lastSeatIds: [],
+    expandedDecks: new Set(),
+    rowHeadSigs: new Map(),
+    cellSigs: new Map(),
+    lastWorkloads: [],
+    lastSeatFilter: "",
+    panelEl: null
+  };
+
+  function dashWorkloadScopeKey(z, ws) {
+    const zz = String(z || "").trim() || "default";
+    const ww = String(ws || "").trim() || "default";
+    return zz + "." + ww;
+  }
+
+  function loadDashCompanionOrder(scopeKey) {
+    const out = [];
+    try {
+      if (typeof localStorage === "undefined") return out;
+      const raw = localStorage.getItem(DASH_WORKLOAD_ORDER_PREFIX + scopeKey);
+      if (!raw || !raw.trim()) return out;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return out;
+      const seen = new Set();
+      for (const item of parsed) {
+        if (typeof item !== "string") continue;
+        const s = item.trim();
+        if (s && !seen.has(s)) {
+          seen.add(s);
+          out.push(s);
+        }
+      }
+    } catch (_) {
+      // Ignore storage errors or malformed data
+    }
+    return out;
+  }
+
+  function saveDashCompanionOrder(scopeKey, order) {
+    try {
+      if (typeof localStorage === "undefined") return;
+      localStorage.setItem(DASH_WORKLOAD_ORDER_PREFIX + scopeKey, JSON.stringify(order));
+    } catch (_) {
+      // Ignore storage quota/privacy mode errors
+    }
+  }
+
+  function clearDashCompanionOrder(scopeKey) {
+    try {
+      if (typeof localStorage === "undefined") return;
+      localStorage.removeItem(DASH_WORKLOAD_ORDER_PREFIX + scopeKey);
+    } catch (_) {
+      // Ignore storage errors
+    }
+  }
+
+  function sortDashWorkloads(rows, customOrder) {
+    const rank = new Map();
+    if (Array.isArray(customOrder)) {
+      for (let i = 0; i < customOrder.length; i++) {
+        const sid = String(customOrder[i] || "").trim();
+        if (sid && !rank.has(sid)) rank.set(sid, i);
+      }
+    }
+    return [...rows].sort((a, b) => {
+      const sa = String(a?.seat_id || "");
+      const sb = String(b?.seat_id || "");
+      const ra = rank.has(sa) ? rank.get(sa) : Number.MAX_SAFE_INTEGER;
+      const rb = rank.has(sb) ? rank.get(sb) : Number.MAX_SAFE_INTEGER;
+      if (ra !== rb) return ra - rb;
+      return sa < sb ? -1 : (sa > sb ? 1 : 0);
+    });
+  }
+
+  function deduplicateDashWorkloadBuckets(wl) {
+    const rawCurrent = Array.isArray(wl?.current_work) ? wl.current_work.filter(x => x && typeof x === "object") : [];
+    const rawRecent = Array.isArray(wl?.recent_work) ? wl.recent_work.filter(x => x && typeof x === "object") : [];
+    const rawUpcoming = Array.isArray(wl?.upcoming_work) ? wl.upcoming_work.filter(x => x && typeof x === "object") : [];
+    const seenCaseIds = new Set();
+    const currentItems = [];
+    for (const item of rawCurrent) {
+      if (item.kind === "case") {
+        const cid = String(item.id || "");
+        if (cid && seenCaseIds.has(cid)) continue;
+        if (cid) seenCaseIds.add(cid);
+      }
+      currentItems.push(item);
+    }
+    let removedRecent = 0;
+    const recentItems = [];
+    for (const item of rawRecent) {
+      if (item.kind === "case") {
+        const cid = String(item.id || "");
+        if (cid && seenCaseIds.has(cid)) { removedRecent++; continue; }
+        if (cid) seenCaseIds.add(cid);
+      }
+      recentItems.push(item);
+    }
+    let removedUpcoming = 0;
+    const upcomingItems = [];
+    for (const item of rawUpcoming) {
+      if (item.kind === "case") {
+        const cid = String(item.id || "");
+        if (cid && seenCaseIds.has(cid)) { removedUpcoming++; continue; }
+        if (cid) seenCaseIds.add(cid);
+      }
+      upcomingItems.push(item);
+    }
+    const rawRecentTotal = Math.max(rawRecent.length, Number(wl?.recent_total) || 0);
+    const rawUpcomingTotal = Math.max(rawUpcoming.length, Number(wl?.upcoming_total) || 0);
+    return {
+      upcomingItems,
+      currentItems,
+      recentItems,
+      upcomingTotal: Math.max(upcomingItems.length, rawUpcomingTotal - removedUpcoming),
+      recentTotal: Math.max(recentItems.length, rawRecentTotal - removedRecent)
+    };
+  }
+
+  function dashWorkloadCellSig(cellItems) {
+    if (!cellItems || !cellItems.length) return "";
+    return cellItems.map(it => {
+      let s = `${it.kind || ""}:${it.id || ""}@${it.status || ""}~${it.title || ""}|${it.at || ""}`;
+      const tt = Number(it.todo_total) || 0;
+      if (tt > 0) s += `#${Number(it.todo_current_index) || 0}/${tt}:${it.todo_current_title || ""}`;
+      return s;
+    }).join(",");
+  }
+
+  function dashCompactIsoStamp(iso) {
+    const s = String(iso || "").trim();
+    if (s.length >= 16 && s[10] === "T") return s.slice(5, 10) + " " + s.slice(11, 16);
+    return s;
+  }
+
+  function dashSetTextIfChanged(el, text) {
+    if (!el) return;
+    const safe = text == null ? "" : String(text);
+    if (el.textContent !== safe) el.textContent = safe;
+  }
+
+  function dashCssEscapeAttr(raw) {
+    return String(raw || "").replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
   }
 
   const dashKinds = ["running", "delayed", "failed", "scheduled"];
@@ -6523,11 +6733,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return menus.some(m => m.path === "/work") ? "/work/runs/" + run
       : path + (type === "case" ? "?tab=runs&run=" : "?run=") + run;
   }
-  const DASH_HILL_POS = {
-    triage: 10, investigating: 24, coordinating: 34, pact_drafted: 44,
-    crest_review: 50, blocked_on_decision: 52, at_risk: 48, blocked: 48,
-    cell_running: 64, gate_checking: 78, integrating: 88
-  };
   function dashboardReleaseStages(row) {
     const r = row?.release || {};
     const names = [];
@@ -6605,30 +6810,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
     return buckets;
-  }
-  function dashboardHillPoints(casesMap, filters, awaiting) {
-    if (filters.type === "routine") return [];
-    const points = [];
-    const bucketCounts = new Map();
-    for (const [id, c] of casesMap) {
-      if (c.aborted || ["closed", "verified"].includes(c.state)) continue;
-      const seat = c.active_runs?.[0]?.seat_id || c.assigned_seat || "";
-      if (filters.seat_id && seat !== filters.seat_id) continue;
-      const baseX = DASH_HILL_POS[c.state] ?? 30;
-      const slot = bucketCounts.get(baseX) || 0;
-      bucketCounts.set(baseX, slot + 1);
-      const offset = slot === 0 ? 0 : (slot % 2 === 1 ? 1 : -1) * Math.ceil(slot / 2) * 3.5;
-      const x = Math.max(6, Math.min(94, baseX + offset));
-      const y = 84 - 62 * Math.sin((Math.PI * x) / 100);
-      const meta = c.dashboard || {};
-      const recent = (c.recent_outputs || [])[0];
-      const alert = Boolean(meta.held || meta.checked || c.retry_blocker ||
-        ["at_risk", "blocked", "blocked_on_decision"].includes(c.state) ||
-        (recent && ["failed", "interrupted", "incomplete"].includes(recent.status)) ||
-        awaiting.has(id));
-      points.push({id, title: c.goal || id, state: c.state, seat, x, y, alert, path: dashCase(id)});
-    }
-    return points;
   }
   function dashboardCompanionRails(data, casesMap, visibleRoutines, visibleRuns, workRows, filters) {
     const now = Number(data.at) || Date.now();
@@ -6861,8 +7042,802 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {actions:[...actions.values()].sort((a,b) => a.rank-b.rank || (a.first || Infinity)-(b.first || Infinity)),
       work:workList, owners:[...owners].sort(), deployed:[...deployed.values()], pipeline,
       trend: dashboardDailyTrend(data, currentZone, workspace, filters),
-      hill: dashboardHillPoints(cases, filters, awaiting),
       rails: dashboardCompanionRails(data, cases, visibleRoutines, visibleRuns, workList, filters)};
+  }
+
+  function mountDashWorkloadShell(root) {
+    dashWorkloadState.rowHeadSigs.clear();
+    dashWorkloadState.cellSigs.clear();
+    const sec = document.createElement("section");
+    sec.id = "companion-workloads-panel";
+    sec.className = "squad-matrix companion-workloads-panel workload-matrix";
+    sec.setAttribute("data-mobile-status", dashWorkloadState.mobileStatus);
+    sec.setAttribute("data-order-edit", dashWorkloadState.orderEditMode ? "true" : "false");
+    root.append(sec);
+
+    const head = document.createElement("header");
+    head.className = "panel-head workload-panel-head";
+    sec.append(head);
+
+    const titles = document.createElement("div");
+    head.append(titles);
+    const eyebrow = document.createElement("p");
+    eyebrow.className = "eyebrow";
+    eyebrow.textContent = "COMPANION WORKLOADS";
+    titles.append(eyebrow);
+    const titleEl = document.createElement("h3");
+    titleEl.setAttribute("data-workload-title", "true");
+    titleEl.textContent = t("agents.workloadTitle", "컴패니언 업무 현황");
+    titles.append(titleEl);
+    const subEl = document.createElement("span");
+    subEl.className = "panel-sub";
+    subEl.setAttribute("data-workload-subtitle", "true");
+    subEl.textContent = t("agents.workloadSubtitle", "각 컴패니언의 최근 활동량, 수행 중·완료 작업 및 예정된 케이스·루틴을 한눈에 확인합니다.");
+    titles.append(subEl);
+
+    const headControls = document.createElement("div");
+    headControls.className = "workload-head-controls";
+    head.append(headControls);
+
+    const orderToolbar = document.createElement("div");
+    orderToolbar.className = "workload-order-toolbar";
+    headControls.append(orderToolbar);
+
+    const editOrderBtn = document.createElement("md-outlined-button");
+    editOrderBtn.id = "workload-order-edit-btn";
+    editOrderBtn.className = "workload-order-edit-btn";
+    editOrderBtn.setAttribute("aria-pressed", dashWorkloadState.orderEditMode ? "true" : "false");
+    editOrderBtn.textContent = t("agents.workloadOrderEdit", "순서 편집");
+    editOrderBtn.addEventListener("click", evt => {
+      evt.preventDefault();
+      dashWorkloadState.orderEditMode = !dashWorkloadState.orderEditMode;
+      reconcileDashWorkloadMatrix(sec, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+    });
+    orderToolbar.append(editOrderBtn);
+
+    const resetOrderBtn = document.createElement("md-text-button");
+    resetOrderBtn.id = "workload-order-reset-btn";
+    resetOrderBtn.className = "workload-order-reset-btn";
+    resetOrderBtn.textContent = t("agents.workloadOrderReset", "기본 순서");
+    resetOrderBtn.setAttribute("hidden", "");
+    resetOrderBtn.addEventListener("click", evt => {
+      evt.preventDefault();
+      clearDashCompanionOrder(dashWorkloadState.scopeKey);
+      dashWorkloadState.customOrder = [];
+      reconcileDashWorkloadMatrix(sec, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+    });
+    orderToolbar.append(resetOrderBtn);
+
+    const rangeGroup = document.createElement("md-chip-set");
+    rangeGroup.className = "workload-range-toggle";
+    rangeGroup.setAttribute("role", "group");
+    rangeGroup.setAttribute("aria-label", t("agents.workloadRangeAria", "집계 기간 선택"));
+    for (const [rKey, rLbl] of [
+      ["24h", t("agents.workloadRange24h", "최근 24시간")],
+      ["7d", t("agents.workloadRange7d", "최근 7일")]
+    ]) {
+      const btn = document.createElement("md-filter-chip");
+      const isSel = rKey === dashWorkloadState.range;
+      btn.setAttribute("label", rLbl);
+      btn.className = "workload-range-btn" + (isSel ? " is-active" : "");
+      btn.setAttribute("data-workload-range", rKey);
+      btn.setAttribute("aria-pressed", isSel ? "true" : "false");
+      if (isSel) {
+        btn.selected = true;
+        btn.setAttribute("selected", "");
+      }
+      btn.addEventListener("click", evt => {
+        evt.preventDefault();
+        if (rKey === dashWorkloadState.range) {
+          btn.selected = true;
+          btn.setAttribute("selected", "");
+          return;
+        }
+        dashWorkloadState.range = rKey;
+        reconcileDashWorkloadMatrix(sec, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+      });
+      rangeGroup.append(btn);
+    }
+    headControls.append(rangeGroup);
+
+    const mobileFilterBar = document.createElement("md-chip-set");
+    mobileFilterBar.className = "workload-mobile-filters";
+    mobileFilterBar.setAttribute("role", "group");
+    mobileFilterBar.setAttribute("aria-label", t("agents.workloadTitle", "컴패니언 업무 현황"));
+    for (const [fKey, fLbl, fTone] of [
+      ["all", t("agents.filterAll", "전체"), "neutral"],
+      ["running", t("agents.workloadColRunning", "진행 중"), "active"],
+      ["queued", t("agents.workloadColQueued", "대기"), "warn"],
+      ["done", t("agents.workloadColDone", "완료"), "done"]
+    ]) {
+      const btn = document.createElement("md-filter-chip");
+      const isAct = fKey === dashWorkloadState.mobileStatus;
+      btn.setAttribute("label", fLbl + " (0)");
+      btn.className = "workload-mobile-filter-btn" + (isAct ? " is-active" : "");
+      btn.setAttribute("data-workload-mobile-filter", fKey);
+      btn.setAttribute("data-tone", fTone);
+      if (isAct) {
+        btn.selected = true;
+        btn.setAttribute("selected", "");
+      }
+      btn.addEventListener("click", () => {
+        dashWorkloadState.mobileStatus = fKey;
+        sec.setAttribute("data-mobile-status", fKey);
+        syncDashWorkloadMobileChips(sec, -1, -1, -1);
+      });
+      mobileFilterBar.append(btn);
+    }
+    sec.append(mobileFilterBar);
+
+    const scroll = document.createElement("div");
+    scroll.id = "companion-workloads-grid";
+    scroll.className = "matrix-scroll workload-matrix-scroll";
+    sec.append(scroll);
+
+    const table = document.createElement("table");
+    table.className = "matrix-table workload-matrix-table";
+    table.setAttribute("aria-label", t("agents.workloadTitle", "컴패니언 업무 현황"));
+    scroll.append(table);
+
+    const thead = document.createElement("thead");
+    table.append(thead);
+    const headRow = document.createElement("tr");
+    thead.append(headRow);
+    const corner = document.createElement("th");
+    corner.className = "matrix-corner workload-matrix-corner";
+    corner.setAttribute("scope", "col");
+    const cornerSpan = document.createElement("span");
+    cornerSpan.setAttribute("data-workload-corner", "true");
+    cornerSpan.textContent = t("agents.workloadMatrixCorner", "컴패니언 ╲ 상태");
+    corner.append(cornerSpan);
+    headRow.append(corner);
+
+    for (const [colKey, colLbl, tone] of [
+      ["queued", t("agents.workloadColQueued", "대기"), "warn"],
+      ["running", t("agents.workloadColRunning", "진행 중"), "active"],
+      ["done", t("agents.workloadColDone", "완료"), "done"]
+    ]) {
+      const th = document.createElement("th");
+      th.className = "workload-col-head";
+      th.setAttribute("scope", "col");
+      th.setAttribute("data-workload-col", colKey);
+      const wrap = document.createElement("div");
+      wrap.className = "workload-col-head-inner";
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "workload-col-title";
+      titleSpan.textContent = colLbl;
+      const badge = document.createElement("span");
+      badge.className = "workload-col-count";
+      badge.setAttribute("data-tone", tone);
+      badge.textContent = "0";
+      wrap.append(titleSpan, badge);
+      th.append(wrap);
+      headRow.append(th);
+    }
+
+    table.append(document.createElement("tbody"));
+    dashWorkloadState.panelEl = sec;
+    return sec;
+  }
+
+  function syncDashWorkloadRangeChips(sec) {
+    for (const btn of sec.querySelectorAll(".workload-range-btn[data-workload-range]")) {
+      const rKey = btn.getAttribute("data-workload-range");
+      const isSel = dashWorkloadState.range === rKey;
+      const lbl = rKey === "24h"
+        ? t("agents.workloadRange24h", "최근 24시간")
+        : t("agents.workloadRange7d", "최근 7일");
+      if (btn.getAttribute("label") !== lbl) btn.setAttribute("label", lbl);
+      btn.classList.toggle("is-active", isSel);
+      btn.setAttribute("aria-pressed", isSel ? "true" : "false");
+      btn.selected = isSel;
+      if (isSel) btn.setAttribute("selected", "");
+      else btn.removeAttribute("selected");
+    }
+  }
+
+  function syncDashWorkloadMobileChips(sec, totalRunning, totalQueued, totalDone) {
+    const updateCounts = totalRunning >= 0;
+    const totalAll = totalRunning + totalQueued + totalDone;
+    for (const btn of sec.querySelectorAll(".workload-mobile-filter-btn[data-workload-mobile-filter]")) {
+      const fKey = btn.getAttribute("data-workload-mobile-filter");
+      const sel = dashWorkloadState.mobileStatus === fKey;
+      btn.classList.toggle("is-active", sel);
+      btn.selected = sel;
+      if (sel) btn.setAttribute("selected", "");
+      else btn.removeAttribute("selected");
+      if (updateCounts) {
+        let lbl;
+        if (fKey === "running") lbl = t("agents.workloadColRunning", "진행 중") + " (" + totalRunning + ")";
+        else if (fKey === "queued") lbl = t("agents.workloadColQueued", "대기") + " (" + totalQueued + ")";
+        else if (fKey === "done") lbl = t("agents.workloadColDone", "완료") + " (" + totalDone + ")";
+        else lbl = t("agents.filterAll", "전체") + " (" + totalAll + ")";
+        if (btn.getAttribute("label") !== lbl) btn.setAttribute("label", lbl);
+      }
+    }
+  }
+
+  function dashWorkloadColLabel(colKey) {
+    if (colKey === "running") return t("agents.workloadColRunning", "진행 중");
+    if (colKey === "queued") return t("agents.workloadColQueued", "대기");
+    return t("agents.workloadColDone", "완료");
+  }
+
+  function dashWorkloadCardMode(colKey, item) {
+    if (colKey === "running") return "running";
+    if (colKey === "queued") return "queued";
+    return item?.status === "error" ? "error" : "done";
+  }
+
+  function populateDashWorkloadKCardContent(card, item, cardMode) {
+    const kind = item?.kind === "routine" ? "routine" : "case";
+    const id = String(item?.id || "");
+    const title = String(item?.title || "");
+    const schedule = String(item?.schedule || "");
+    const at = String(item?.at || "");
+
+    const topRow = document.createElement("div");
+    topRow.className = "workload-kcard-top";
+    const idCluster = document.createElement("span");
+    idCluster.className = "workload-kcard-id-cluster";
+    const kindBadge = document.createElement("span");
+    kindBadge.className = "workload-kind-tag";
+    kindBadge.setAttribute("data-work-kind", kind);
+    kindBadge.setAttribute("data-tone", cardMode === "running" ? "active" : (cardMode === "error" ? "error" : (kind === "routine" ? "done" : "neutral")));
+    kindBadge.textContent = kind === "routine"
+      ? t("agents.workloadKindRoutine", "루틴")
+      : t("agents.workloadKindCase", "케이스");
+    idCluster.append(kindBadge);
+    if (id) {
+      const code = document.createElement("code");
+      code.className = "workload-kcard-id";
+      code.textContent = id;
+      idCluster.append(code);
+    }
+    topRow.append(idCluster);
+
+    let stateLabel, stateTone;
+    if (cardMode === "running") {
+      stateLabel = t("agents.workloadStatusRunning", "실행 중");
+      stateTone = "active";
+    } else if (cardMode === "error") {
+      stateLabel = t("agents.workloadOutcomeError", "오류");
+      stateTone = "error";
+    } else if (cardMode === "queued") {
+      stateLabel = t("agents.workloadOutcomeQueued", "대기");
+      stateTone = "warn";
+    } else {
+      stateLabel = t("agents.workloadOutcomeDone", "완료");
+      stateTone = "done";
+    }
+    const stTag = document.createElement("span");
+    stTag.className = "workload-kcard-state";
+    stTag.setAttribute("data-tone", stateTone);
+    stTag.textContent = stateLabel;
+    topRow.append(stTag);
+    card.append(topRow);
+
+    const titleDiv = document.createElement("div");
+    titleDiv.className = "workload-kcard-title";
+    titleDiv.textContent = title || id;
+    card.append(titleDiv);
+
+    const todoTotal = Number(item?.todo_total) || 0;
+    card.setAttribute("data-has-todo", todoTotal > 0 ? "true" : "false");
+    if (todoTotal > 0) {
+      const todoCurrentIdx = Number(item?.todo_current_index) || 0;
+      const todoCompleted = Number(item?.todo_completed) || 0;
+      const todoCurrentTitle = String(item?.todo_current_title || "").trim();
+      const stepNum = todoCurrentIdx > 0 ? todoCurrentIdx : Math.min(todoCompleted, todoTotal);
+      const stepRatio = stepNum + "/" + todoTotal;
+      const todoRow = document.createElement("div");
+      todoRow.className = "workload-kcard-todo";
+      todoRow.setAttribute("data-tone", cardMode === "running" ? "active" : (cardMode === "error" ? "error" : "neutral"));
+      todoRow.title = todoCurrentTitle ? (stepRatio + " · " + todoCurrentTitle) : stepRatio;
+      const stepSpan = document.createElement("span");
+      stepSpan.className = "workload-kcard-todo-step";
+      stepSpan.textContent = stepRatio;
+      todoRow.append(stepSpan);
+      if (todoCurrentTitle) {
+        const titleSpan = document.createElement("span");
+        titleSpan.className = "workload-kcard-todo-title";
+        titleSpan.textContent = todoCurrentTitle;
+        todoRow.append(titleSpan);
+      }
+      card.append(todoRow);
+    }
+
+    let trail = "";
+    if (schedule) trail = schedule + (at ? " · " + dashCompactIsoStamp(at) : "");
+    else if (at) trail = dashCompactIsoStamp(at);
+    if (trail) {
+      const metaDiv = document.createElement("div");
+      metaDiv.className = "workload-kcard-meta";
+      metaDiv.textContent = trail;
+      card.append(metaDiv);
+    }
+  }
+
+  function appendDashWorkloadKCard(container, item, cardMode) {
+    const kind = item?.kind === "routine" ? "routine" : "case";
+    const id = String(item?.id || "");
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "workload-kcard is-" + cardMode;
+    card.setAttribute("data-work-kind", kind);
+    card.setAttribute("data-work-id", id);
+    card.setAttribute("data-work-bucket", cardMode);
+    populateDashWorkloadKCardContent(card, item, cardMode);
+    card.addEventListener("click", () => {
+      if (kind === "case" && id) {
+        go(dashCase(id));
+      } else if (kind === "routine" && id) {
+        go((menus.some(m => m.path === "/work") ? "/work/routines/" : "/agents") + (menus.some(m => m.path === "/work") ? encodeURIComponent(id) : ""));
+      } else {
+        go("/agents");
+      }
+    });
+    container.append(card);
+    return card;
+  }
+
+  function populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount) {
+    td.innerHTML = "";
+    td.setAttribute("data-empty", cellItems.length === 0 ? "true" : "false");
+    const deckKey = seatId + ":" + colKey;
+    const displayTotal = Math.max(cellItems.length, totalCount);
+
+    if (!cellItems.length) {
+      const emptyEl = document.createElement("span");
+      emptyEl.className = "workload-cell-empty";
+      emptyEl.textContent = "—";
+      td.append(emptyEl);
+      return;
+    }
+    if (cellItems.length === 1) {
+      appendDashWorkloadKCard(td, cellItems[0], dashWorkloadCardMode(colKey, cellItems[0]));
+      return;
+    }
+
+    const expanded = dashWorkloadState.expandedDecks.has(deckKey);
+    const deck = document.createElement("div");
+    deck.className = "workload-deck" + (expanded ? " is-expanded" : " is-stacked");
+    const topItem = cellItems[0];
+    const topMode = dashWorkloadCardMode(colKey, topItem);
+    deck.setAttribute("data-deck-key", deckKey);
+    deck.setAttribute("data-deck-count", String(displayTotal));
+    deck.setAttribute("data-deck-tone", topMode);
+    td.append(deck);
+
+    if (!expanded) {
+      const trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.className = "workload-deck-trigger";
+      trigger.setAttribute("aria-expanded", "false");
+      if (cellItems.length >= 3) {
+        const l3 = document.createElement("span");
+        l3.className = "workload-deck-layer layer-3";
+        l3.setAttribute("aria-hidden", "true");
+        trigger.append(l3);
+      }
+      const l2 = document.createElement("span");
+      l2.className = "workload-deck-layer layer-2";
+      l2.setAttribute("aria-hidden", "true");
+      trigger.append(l2);
+
+      const front = document.createElement("div");
+      front.className = "workload-kcard is-" + topMode + " workload-deck-top";
+      front.setAttribute("data-work-kind", topItem?.kind === "routine" ? "routine" : "case");
+      populateDashWorkloadKCardContent(front, topItem, topMode);
+      const deckFoot = document.createElement("div");
+      deckFoot.className = "workload-deck-footer";
+      const pill = document.createElement("span");
+      pill.className = "workload-deck-count-pill";
+      pill.textContent = t("agents.workloadDeckMoreItems", "+{0}건", {0: displayTotal - 1});
+      const hint = document.createElement("span");
+      hint.className = "workload-deck-hint";
+      hint.textContent = t("agents.workloadDeckExpand", "덱 펼치기") + " ▾";
+      deckFoot.append(pill, hint);
+      front.append(deckFoot);
+      trigger.append(front);
+      trigger.addEventListener("click", () => {
+        dashWorkloadState.expandedDecks.add(deckKey);
+        const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=1|lang=" + lang;
+        dashWorkloadState.cellSigs.set(deckKey, renderSig);
+        populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+      });
+      deck.append(trigger);
+    } else {
+      const collapseBtn = document.createElement("button");
+      collapseBtn.type = "button";
+      collapseBtn.className = "workload-deck-collapse";
+      collapseBtn.setAttribute("aria-expanded", "true");
+      collapseBtn.textContent = t("agents.workloadDeckCollapse", "카드 덱 접기 ({0}건)", {0: displayTotal}) + " ▴";
+      collapseBtn.addEventListener("click", () => {
+        dashWorkloadState.expandedDecks.delete(deckKey);
+        const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=0|lang=" + lang;
+        dashWorkloadState.cellSigs.set(deckKey, renderSig);
+        populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+      });
+      deck.append(collapseBtn);
+
+      const listEl = document.createElement("div");
+      listEl.className = "workload-deck-list";
+      const total = cellItems.length;
+      for (let i = 0; i < total; i++) {
+        const card = appendDashWorkloadKCard(listEl, cellItems[i], dashWorkloadCardMode(colKey, cellItems[i]));
+        card.style.setProperty("--deck-index", String(Math.min(i, 6)));
+        card.style.setProperty("--deck-reverse-index", String(Math.min(total - 1 - i, 6)));
+      }
+      deck.append(listEl);
+    }
+  }
+
+  function moveDashCompanionOrderTo(seatId, targetSeatId) {
+    const ids = dashWorkloadState.lastSeatIds;
+    if (!seatId || !targetSeatId || seatId === targetSeatId || ids.length < 2) return;
+    const fromIdx = ids.indexOf(seatId);
+    const toIdx = ids.indexOf(targetSeatId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const updated = [...ids];
+    const [moved] = updated.splice(fromIdx, 1);
+    updated.splice(toIdx, 0, moved);
+    dashWorkloadState.customOrder = updated;
+    saveDashCompanionOrder(dashWorkloadState.scopeKey, updated);
+    if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
+      reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+    }
+  }
+
+  function moveDashCompanionOrder(seatId, delta) {
+    const ids = dashWorkloadState.lastSeatIds;
+    if (!seatId || ids.length < 2) return;
+    const idx = ids.indexOf(seatId);
+    if (idx < 0) return;
+    const target = idx + delta;
+    if (target < 0 || target >= ids.length) return;
+    const updated = [...ids];
+    const [moved] = updated.splice(idx, 1);
+    updated.splice(target, 0, moved);
+    dashWorkloadState.customOrder = updated;
+    saveDashCompanionOrder(dashWorkloadState.scopeKey, updated);
+    const actionName = delta < 0 ? "up" : "down";
+    if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
+      reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+      const restoreFocus = () => {
+        const esc = dashCssEscapeAttr(seatId);
+        const btn = dashWorkloadState.panelEl?.querySelector(`tr[data-seat-workload="${esc}"] .workload-order-btn[data-order-action="${actionName}"]`);
+        if (btn && !btn.hasAttribute("disabled")) { btn.focus(); return; }
+        const altAction = actionName === "up" ? "down" : "up";
+        const alt = dashWorkloadState.panelEl?.querySelector(`tr[data-seat-workload="${esc}"] .workload-order-btn[data-order-action="${altAction}"]`);
+        if (alt) alt.focus();
+      };
+      restoreFocus();
+      requestAnimationFrame(restoreFocus);
+    }
+  }
+
+  function updateDashWorkloadRowHead(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, force = false) {
+    const delegateName = String(wl?.delegate || "");
+    const modelName = String(wl?.model || "");
+    const status = String(wl?.status || "");
+    const casesCount = Number(wl?.[is24h ? "cases_count_24h" : "cases_count_7d"]) || 0;
+    const routinesCount = Number(wl?.[is24h ? "routines_count_24h" : "routines_count_7d"]) || 0;
+    const activeMinutes = Number(wl?.[is24h ? "active_minutes_24h" : "active_minutes_7d"]) || 0;
+    const displayName = String(wl?.display_name || "").trim() || seatId;
+    const headSig = [displayName, status, delegateName, modelName, casesCount, routinesCount, activeMinutes, rankIndex, dashWorkloadState.orderEditMode, canMoveUp, canMoveDown, lang].join("|");
+    if (!force && dashWorkloadState.rowHeadSigs.get(seatId) === headSig) return;
+    dashWorkloadState.rowHeadSigs.set(seatId, headSig);
+
+    dashSetTextIfChanged(tr.querySelector(".workload-seat-name"), displayName);
+    if (dashWorkloadState.orderEditMode) tr.setAttribute("draggable", "true");
+    else tr.removeAttribute("draggable");
+    const dragHandle = tr.querySelector(".workload-drag-handle");
+    if (dragHandle) dragHandle.setAttribute("title", t("agents.workloadOrderDragHint", "드래그하거나 화살표로 순서 변경"));
+    dashSetTextIfChanged(tr.querySelector(".workload-rank-badge"), "#" + rankIndex);
+    tr.setAttribute("data-workload-status", status);
+    const statusTone = status === "running" ? "active" : (status === "scheduled" ? "done" : "neutral");
+    const statusText = status === "running"
+      ? t("agents.workloadStatusRunning", "실행 중")
+      : (status === "scheduled" ? t("agents.workloadStatusScheduled", "예약 있음") : t("agents.workloadStatusIdle", "유휴"));
+    const stBadge = tr.querySelector(".workload-status-badge");
+    if (stBadge) {
+      dashSetTextIfChanged(stBadge, statusText);
+      stBadge.setAttribute("data-tone", statusTone);
+    }
+    const upBtn = tr.querySelector('.workload-order-btn[data-order-action="up"]');
+    if (upBtn) {
+      const upLbl = t("agents.workloadOrderMoveUp", "{0} 위로 이동", {0: displayName});
+      upBtn.setAttribute("aria-label", upLbl);
+      upBtn.setAttribute("title", upLbl);
+      upBtn.disabled = !canMoveUp;
+      if (canMoveUp) upBtn.removeAttribute("disabled");
+      else upBtn.setAttribute("disabled", "");
+    }
+    const downBtn = tr.querySelector('.workload-order-btn[data-order-action="down"]');
+    if (downBtn) {
+      const downLbl = t("agents.workloadOrderMoveDown", "{0} 아래로 이동", {0: displayName});
+      downBtn.setAttribute("aria-label", downLbl);
+      downBtn.setAttribute("title", downLbl);
+      downBtn.disabled = !canMoveDown;
+      if (canMoveDown) downBtn.removeAttribute("disabled");
+      else downBtn.setAttribute("disabled", "");
+    }
+    const metaText = delegateName + (modelName ? (" · " + modelName) : "");
+    const metaEl = tr.querySelector(".workload-card-meta");
+    if (metaEl) {
+      dashSetTextIfChanged(metaEl, metaText);
+      if (!metaText) metaEl.setAttribute("hidden", "");
+      else metaEl.removeAttribute("hidden");
+    }
+    let summaryLine = t("agents.workloadMetricsSummary", "케이스 {0}건 · 루틴 {1}건", {0: casesCount, 1: routinesCount});
+    if (activeMinutes > 0) summaryLine += " · " + t("agents.workloadMinutes", "누적 {0}분", {0: activeMinutes});
+    dashSetTextIfChanged(tr.querySelector(".workload-metrics-text"), summaryLine);
+    const totalCount = casesCount + routinesCount;
+    const casePct = totalCount > 0 ? Math.round((casesCount * 100) / totalCount) : 0;
+    const routinePct = totalCount > 0 ? (100 - casePct) : 0;
+    const segC = tr.querySelector(".workload-bar-cases");
+    if (segC) segC.style.width = casePct + "%";
+    const segR = tr.querySelector(".workload-bar-routines");
+    if (segR) segR.style.width = routinePct + "%";
+  }
+
+  function updateDashWorkloadCellInPlace(tr, seatId, colKey, cellItems, totalCount) {
+    const td = tr.querySelector(`:scope > td.workload-cell[data-workload-col="${colKey}"]`);
+    if (!td) return;
+    const colLbl = dashWorkloadColLabel(colKey);
+    if (td.getAttribute("data-workload-col-label") !== colLbl) td.setAttribute("data-workload-col-label", colLbl);
+    const deckKey = seatId + ":" + colKey;
+    const displayTotal = Math.max(cellItems.length, totalCount);
+    const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=" + (dashWorkloadState.expandedDecks.has(deckKey) ? "1" : "0") + "|lang=" + lang;
+    if (dashWorkloadState.cellSigs.get(deckKey) === renderSig) return;
+    dashWorkloadState.cellSigs.set(deckKey, renderSig);
+    populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+  }
+
+  function createDashWorkloadRow(seatId, wl, buckets, is24h, rankIndex, canMoveUp, canMoveDown) {
+    const tr = document.createElement("tr");
+    tr.className = "workload-matrix-row";
+    tr.setAttribute("data-seat-workload", seatId);
+    tr.addEventListener("dragstart", evt => {
+      if (!dashWorkloadState.orderEditMode) { evt.preventDefault(); return; }
+      dashWorkloadState.draggingSeatId = seatId;
+      tr.classList.add("is-dragging");
+    });
+    tr.addEventListener("dragover", evt => {
+      if (!dashWorkloadState.orderEditMode || !dashWorkloadState.draggingSeatId || dashWorkloadState.draggingSeatId === seatId) return;
+      evt.preventDefault();
+      tr.classList.add("is-drag-over");
+    });
+    tr.addEventListener("dragleave", () => tr.classList.remove("is-drag-over"));
+    tr.addEventListener("drop", evt => {
+      tr.classList.remove("is-drag-over");
+      if (!dashWorkloadState.orderEditMode || !dashWorkloadState.draggingSeatId || dashWorkloadState.draggingSeatId === seatId) return;
+      evt.preventDefault();
+      const dragged = dashWorkloadState.draggingSeatId;
+      dashWorkloadState.draggingSeatId = null;
+      moveDashCompanionOrderTo(dragged, seatId);
+    });
+    tr.addEventListener("dragend", () => {
+      dashWorkloadState.draggingSeatId = null;
+      tr.classList.remove("is-dragging");
+      for (const el of document.querySelectorAll(".workload-matrix-row.is-drag-over")) el.classList.remove("is-drag-over");
+    });
+
+    const rowHead = document.createElement("th");
+    rowHead.className = "squad-row-head workload-row-head";
+    rowHead.setAttribute("scope", "row");
+    tr.append(rowHead);
+
+    const top = document.createElement("div");
+    top.className = "workload-row-top";
+    rowHead.append(top);
+
+    const seatBtn = document.createElement("button");
+    seatBtn.type = "button";
+    seatBtn.className = "workload-row-name is-link";
+    seatBtn.setAttribute("data-seat-link", seatId);
+    seatBtn.setAttribute("title", t("agents.openCompanionDetail", "컴패니언 설정 및 기억 보기"));
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "workload-seat-name";
+    seatBtn.append(nameSpan);
+    seatBtn.addEventListener("click", evt => {
+      evt.stopPropagation();
+      go("/companions/" + encodeURIComponent(seatId) + "?tab=activity");
+    });
+    top.append(seatBtn);
+
+    const rowControls = document.createElement("div");
+    rowControls.className = "workload-row-controls";
+    const stBadge = document.createElement("small");
+    stBadge.className = "workload-status-badge";
+    rowControls.append(stBadge);
+    top.append(rowControls);
+
+    const orderBar = document.createElement("div");
+    orderBar.className = "workload-order-bar";
+    const orderMeta = document.createElement("span");
+    orderMeta.className = "workload-order-meta";
+    const dragHandle = document.createElement("span");
+    dragHandle.className = "workload-drag-handle";
+    dragHandle.setAttribute("aria-hidden", "true");
+    dragHandle.textContent = "⋮⋮";
+    const rankBadge = document.createElement("span");
+    rankBadge.className = "workload-rank-badge";
+    rankBadge.textContent = "#" + rankIndex;
+    orderMeta.append(dragHandle, rankBadge);
+
+    const orderBtns = document.createElement("span");
+    orderBtns.className = "workload-order-controls";
+    const upBtn = document.createElement("md-icon-button");
+    upBtn.className = "workload-order-btn";
+    upBtn.setAttribute("data-order-action", "up");
+    upBtn.setAttribute("data-seat-id", seatId);
+    upBtn.textContent = "↑";
+    upBtn.addEventListener("click", evt => {
+      evt.stopPropagation();
+      moveDashCompanionOrder(seatId, -1);
+    });
+    const downBtn = document.createElement("md-icon-button");
+    downBtn.className = "workload-order-btn";
+    downBtn.setAttribute("data-order-action", "down");
+    downBtn.setAttribute("data-seat-id", seatId);
+    downBtn.textContent = "↓";
+    downBtn.addEventListener("click", evt => {
+      evt.stopPropagation();
+      moveDashCompanionOrder(seatId, 1);
+    });
+    orderBtns.append(upBtn, downBtn);
+    orderBar.append(orderMeta, orderBtns);
+
+    const metaEl = document.createElement("div");
+    metaEl.className = "workload-card-meta";
+    const metricsEl = document.createElement("div");
+    metricsEl.className = "workload-metrics-text";
+    const bar = document.createElement("div");
+    bar.className = "workload-bar";
+    bar.setAttribute("aria-hidden", "true");
+    const segC = document.createElement("span");
+    segC.className = "workload-bar-cases";
+    const segR = document.createElement("span");
+    segR.className = "workload-bar-routines";
+    bar.append(segC, segR);
+    rowHead.append(orderBar, metaEl, metricsEl, bar);
+
+    updateDashWorkloadRowHead(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, true);
+
+    for (const [colKey, items, total] of [
+      ["queued", buckets.upcomingItems, buckets.upcomingTotal],
+      ["running", buckets.currentItems, buckets.currentItems.length],
+      ["done", buckets.recentItems, buckets.recentTotal]
+    ]) {
+      const td = document.createElement("td");
+      td.className = "workload-cell is-col-" + colKey;
+      td.setAttribute("data-workload-col", colKey);
+      td.setAttribute("data-workload-col-label", dashWorkloadColLabel(colKey));
+      tr.append(td);
+      updateDashWorkloadCellInPlace(tr, seatId, colKey, items, total);
+    }
+    return tr;
+  }
+
+  function reconcileDashWorkloadMatrix(sec, rawWorkloads, scopeKey, seatFilter) {
+    if (!sec) return;
+    dashWorkloadState.panelEl = sec;
+    dashWorkloadState.lastWorkloads = Array.isArray(rawWorkloads) ? rawWorkloads : [];
+    dashWorkloadState.lastSeatFilter = String(seatFilter || "");
+
+    if (scopeKey !== dashWorkloadState.scopeKey) {
+      dashWorkloadState.scopeKey = scopeKey;
+      dashWorkloadState.rowHeadSigs.clear();
+      dashWorkloadState.cellSigs.clear();
+    }
+    dashWorkloadState.customOrder = loadDashCompanionOrder(scopeKey);
+
+    const filtered = dashWorkloadState.lastSeatFilter
+      ? dashWorkloadState.lastWorkloads.filter(wl => String(wl?.seat_id || "") === dashWorkloadState.lastSeatFilter)
+      : dashWorkloadState.lastWorkloads;
+
+    const bucketsBySeat = new Map();
+    let totalQueued = 0, totalRunning = 0, totalDone = 0;
+    for (const wl of filtered) {
+      const sid = String(wl?.seat_id || "");
+      const buckets = deduplicateDashWorkloadBuckets(wl);
+      bucketsBySeat.set(sid, buckets);
+      totalQueued += buckets.upcomingTotal;
+      totalRunning += buckets.currentItems.length;
+      totalDone += buckets.recentTotal;
+    }
+
+    const sorted = sortDashWorkloads(filtered, dashWorkloadState.customOrder);
+    sec.setAttribute("data-mobile-status", dashWorkloadState.mobileStatus);
+    sec.setAttribute("data-order-edit", dashWorkloadState.orderEditMode ? "true" : "false");
+    dashSetTextIfChanged(sec.querySelector("[data-workload-title]"), t("agents.workloadTitle", "컴패니언 업무 현황"));
+    dashSetTextIfChanged(sec.querySelector("[data-workload-subtitle]"), t("agents.workloadSubtitle", "각 컴패니언의 최근 활동량, 수행 중·완료 작업 및 예정된 케이스·루틴을 한눈에 확인합니다."));
+    dashSetTextIfChanged(sec.querySelector("[data-workload-corner]"), t("agents.workloadMatrixCorner", "컴패니언 ╲ 상태"));
+
+    const editBtn = sec.querySelector("#workload-order-edit-btn");
+    if (editBtn) {
+      dashSetTextIfChanged(editBtn, dashWorkloadState.orderEditMode
+        ? t("agents.workloadOrderDone", "편집 완료")
+        : t("agents.workloadOrderEdit", "순서 편집"));
+      editBtn.setAttribute("aria-pressed", dashWorkloadState.orderEditMode ? "true" : "false");
+      editBtn.classList.toggle("is-active", dashWorkloadState.orderEditMode);
+      if (sorted.length < 2 || dashWorkloadState.lastSeatFilter) editBtn.setAttribute("hidden", "");
+      else editBtn.removeAttribute("hidden");
+    }
+
+    const resetBtn = sec.querySelector("#workload-order-reset-btn");
+    if (resetBtn) {
+      dashSetTextIfChanged(resetBtn, t("agents.workloadOrderReset", "기본 순서"));
+      if (!dashWorkloadState.customOrder.length) resetBtn.setAttribute("hidden", "");
+      else resetBtn.removeAttribute("hidden");
+    }
+
+    syncDashWorkloadRangeChips(sec);
+    syncDashWorkloadMobileChips(sec, totalRunning, totalQueued, totalDone);
+    for (const [colKey, lbl, cnt] of [
+      ["queued", t("agents.workloadColQueued", "대기"), totalQueued],
+      ["running", t("agents.workloadColRunning", "진행 중"), totalRunning],
+      ["done", t("agents.workloadColDone", "완료"), totalDone]
+    ]) {
+      const th = sec.querySelector(`th.workload-col-head[data-workload-col="${colKey}"]`);
+      if (th) {
+        dashSetTextIfChanged(th.querySelector(".workload-col-title"), lbl);
+        dashSetTextIfChanged(th.querySelector(".workload-col-count"), String(cnt));
+      }
+    }
+
+    const tbody = sec.querySelector("table.workload-matrix-table > tbody");
+    if (!tbody) return;
+    const existingRows = new Map();
+    for (const tr of tbody.querySelectorAll(":scope > tr[data-seat-workload]")) {
+      const sid = tr.getAttribute("data-seat-workload");
+      if (sid) existingRows.set(sid, tr);
+    }
+
+    const activeSeatIds = new Set();
+    const nextSeatOrder = [];
+    for (const wl of sorted) {
+      const sid = String(wl?.seat_id || "");
+      activeSeatIds.add(sid);
+      nextSeatOrder.push(sid);
+    }
+    dashWorkloadState.lastSeatIds = nextSeatOrder;
+
+    for (const [sid, tr] of existingRows) {
+      if (!activeSeatIds.has(sid)) {
+        tr.remove();
+        dashWorkloadState.rowHeadSigs.delete(sid);
+        for (const col of ["queued", "running", "done"]) dashWorkloadState.cellSigs.delete(sid + ":" + col);
+      }
+    }
+
+    const is24h = dashWorkloadState.range === "24h";
+    const seatFiltered = Boolean(dashWorkloadState.lastSeatFilter);
+    const totalRows = sorted.length;
+    for (let i = 0; i < totalRows; i++) {
+      const wl = sorted[i];
+      const seatId = String(wl?.seat_id || "");
+      const buckets = bucketsBySeat.get(seatId);
+      const canMoveUp = !seatFiltered && i > 0;
+      const canMoveDown = !seatFiltered && i < totalRows - 1;
+      const rankIndex = i + 1;
+      let tr = existingRows.get(seatId);
+      if (!tr) {
+        tr = createDashWorkloadRow(seatId, wl, buckets, is24h, rankIndex, canMoveUp, canMoveDown);
+        const ref = tbody.childNodes[i] || null;
+        if (ref) tbody.insertBefore(tr, ref);
+        else tbody.append(tr);
+      } else {
+        const curAtIdx = tbody.childNodes[i] || null;
+        if (curAtIdx !== tr) tbody.insertBefore(tr, curAtIdx);
+        updateDashWorkloadRowHead(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, false);
+        updateDashWorkloadCellInPlace(tr, seatId, "queued", buckets.upcomingItems, buckets.upcomingTotal);
+        updateDashWorkloadCellInPlace(tr, seatId, "running", buckets.currentItems, buckets.currentItems.length);
+        updateDashWorkloadCellInPlace(tr, seatId, "done", buckets.recentItems, buckets.recentTotal);
+      }
+    }
   }
 
   register("dashboard", source => {
@@ -6902,13 +7877,25 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       };
       return a;
     }
-    renderPanel($("nerv-view"), "dashboard", source + location.search, root => {
-      const wrap = add(root,"div","dash");
+    const incomplete = data.errors.some(k => (k === "cases" && filters.type !== "routine") || (k === "routines" && filters.type !== "case"));
+    const overviewKey = JSON.stringify({...data, companion_workloads: undefined}) + location.search;
+    renderPanel($("nerv-view"), "dashboard-shell", "v1", root => {
+      const shell = add(root, "div", "dash");
+      add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "workloads";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "details";
+    });
+    const dashShell = $("nerv-view")?.querySelector(":scope > .dash");
+    const overviewSlot = dashShell?.querySelector('[data-dash-slot="overview"]') || $("nerv-view");
+    const workloadsSlot = dashShell?.querySelector('[data-dash-slot="workloads"]') || $("nerv-view");
+    const detailsSlot = dashShell?.querySelector('[data-dash-slot="details"]') || $("nerv-view");
+    renderPanel(overviewSlot, "dashboard", overviewKey, root => {
+      const wrap = root;
       const top = add(wrap,"div","dash-top");
       const sync = add(top,"span","", [label(data.external_refreshing ? "loading" : data.errors.length ? "partial" : "updated"), dashStamp(data.at)].join(" · "));
       sync.id = "dash-sync";
       sync.setAttribute("role","status");
-      const refresh = add(top,"button","",label("refresh"));
+      const refresh = add(top,"md-outlined-button","dash-refresh-btn",label("refresh"));
       refresh.onclick = () => render({refreshing:true});
       if (data.errors.length) add(wrap,"p","dash-alert",label("unavailable") + " · " + data.errors.map(label).join(", ")).setAttribute("role","alert");
       const grid = add(wrap,"div","dash-grid");
@@ -6920,17 +7907,28 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const flow = section("flow", list ? "" : "dash-span-full");
       const bar = add(flow,"div","dash-bar");
       function select(key, options) {
-        const input = add(bar,"select");
-        input.setAttribute("aria-label",label(key));
-        input.add(new Option(label(key),""));
-        for (const v of options) input.add(new Option(key === "seat_id" ? seatName(v) : label(v),v));
-        input.value = filters[key] || "";
-        input.onchange = () => go(route({[key]:input.value}));
+        const input = add(bar,"md-outlined-select","dash-filter-select");
+        input.setAttribute("name", key);
+        input.setAttribute("label", label(key));
+        input.setAttribute("aria-label", label(key));
+        const curVal = filters[key] || "";
+        const appendOpt = (caption, val) => {
+          const opt = add(input, "md-select-option", "");
+          opt.setAttribute("value", val);
+          if (val === curVal) opt.setAttribute("selected", "");
+          const hl = add(opt, "div", "", caption);
+          hl.setAttribute("slot", "headline");
+        };
+        appendOpt(label(key), "");
+        for (const v of options) appendOpt(key === "seat_id" ? seatName(v) : label(v), v);
+        input.value = curVal;
+        const onSelectChange = () => go(route({[key]: input.value}));
+        if (typeof input.addEventListener === "function") input.addEventListener("change", onSelectChange);
+        else input.onchange = onSelectChange;
       }
       select("type",["case","routine"]);
       select("seat_id",[...new Set([...model.owners,filters.seat_id].filter(Boolean))]);
       select("status",dashKinds);
-      const incomplete = data.errors.some(k => (k === "cases" && filters.type !== "routine") || (k === "routines" && filters.type !== "case"));
       if (incomplete) add(flow,"p","dash-alert",label("partial"));
       const metrics = add(flow,"div","dash-metrics");
       for (const status of dashKinds.filter(k => !filters.status || filters.status === k)) {
@@ -7111,6 +8109,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           for (const reason of r.blockers) add(row,"p","dash-blocker-item",reason);
         }
       }
+    });
+    if (list) return;
+
+    const workloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
+    const wlScopeKey = dashWorkloadScopeKey(data.agentsZone || zone, data.agentsWorkspaceId || workspaceID);
+    if (workloads.length) {
+      renderPanel(workloadsSlot, "dashboard-workloads", "v1", root => {
+        mountDashWorkloadShell(root);
+      });
+      const wlPanel = workloadsSlot?.querySelector("#companion-workloads-panel") || dashWorkloadState.panelEl;
+      reconcileDashWorkloadMatrix(wlPanel, workloads, wlScopeKey, filters.seat_id);
+    }
+
+    renderPanel(detailsSlot, "dashboard-details", overviewKey, root => {
+      const grid = add(root,"div","dash-details-grid");
+      function section(key, extraCls = "") {
+        const box = add(grid,"section",("dash-box dash-" + key + (extraCls ? " " + extraCls : "")));
+        add(box,"h2","",label(key));
+        return box;
+      }
       // Companion timeline rail chart + reused .workload-bar
       const railBox = section("rails", "dash-span-full dash-rails");
       const railSub = add(railBox,"div","dash-viz-head");
@@ -7181,55 +8199,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           for (const seat of model.rails.idle) {
             link(idleWrap,seatName(seat),"/companions/" + encodeURIComponent(seat) + "?tab=work","dash-idle-seat-link");
           }
-        }
-      }
-
-      // Active case Hill Chart (reusing .hill-pin & data-alert="true" tokens)
-      const hillBox = section("hill", "dash-span-full dash-hill");
-      if (data.errors.includes("cases") && filters.type !== "routine") {
-        add(hillBox,"p","dash-alert",label("partial"));
-      } else if (!model.hill.length) {
-        add(hillBox,"p","",label("hillEmpty"));
-      } else {
-        const hillWrap = add(hillBox,"div","dash-hill-wrap");
-        const svgNS = "http://www.w3.org/2000/svg";
-        const svg = document.createElementNS(svgNS, "svg");
-        svg.setAttribute("class","dash-hill-svg");
-        svg.setAttribute("viewBox","0 0 600 115");
-        svg.setAttribute("aria-hidden","true");
-        const curve = document.createElementNS(svgNS, "path");
-        curve.setAttribute("d","M 20 96 C 160 96, 210 20, 300 20 C 390 20, 440 96, 580 96");
-        curve.setAttribute("class","dash-hill-curve");
-        svg.append(curve);
-        const mid = document.createElementNS(svgNS, "line");
-        mid.setAttribute("x1","300"); mid.setAttribute("y1","16");
-        mid.setAttribute("x2","300"); mid.setAttribute("y2","100");
-        mid.setAttribute("class","dash-hill-mid");
-        svg.append(mid);
-        for (const pt of model.hill) {
-          const cx = 20 + (pt.x / 100) * 560;
-          const cy = 12 + (pt.y / 100) * 86;
-          const cEl = document.createElementNS(svgNS, "circle");
-          cEl.setAttribute("cx", cx.toFixed(1));
-          cEl.setAttribute("cy", cy.toFixed(1));
-          cEl.setAttribute("r", pt.alert ? "6" : "5");
-          cEl.setAttribute("class","hill-pin");
-          if (pt.alert) cEl.setAttribute("data-alert","true");
-          svg.append(cEl);
-        }
-        hillWrap.append(svg);
-        const axis = add(hillWrap,"div","dash-hill-axis");
-        add(axis,"span","",label("hillExplore"));
-        add(axis,"span","",label("hillExecute"));
-        const pinList = add(hillBox,"div","dash-hill-pins");
-        pinList.setAttribute("role","list");
-        pinList.setAttribute("aria-label",label("hill"));
-        for (const pt of model.hill) {
-          const a = link(pinList,pt.id,pt.path,"dash-hill-pin-link");
-          a.setAttribute("role","listitem");
-          if (pt.alert) a.dataset.alert = "true";
-          a.setAttribute("aria-label",[pt.id, pt.title, pt.state, pt.alert ? label("hillAlert") : ""].filter(Boolean).join(" · "));
-          a.title = [pt.id, pt.title, pt.state].filter(Boolean).join(" · ");
         }
       }
 
@@ -7415,12 +8384,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return "neutral";
   }
 
-  const WORK_HILL_POS = {
-    triage: 10, investigating: 22, coordinating: 32, pact_drafted: 40,
-    at_risk: 44, blocked: 45, blocked_on_decision: 46, crest_review: 49,
-    cell_running: 66, gate_checking: 80, integrating: 90
-  };
-
   function workStatusBuckets(rows) {
     const order = ["active", "warning", "error", "success", "neutral"];
     const groups = new Map(order.map(tone => [tone, {tone, count: 0, statusCounts: new Map()}]));
@@ -7458,28 +8421,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return Array.from(map.values()).sort((a, b) => b.total - a.total || a.seat.localeCompare(b.seat));
   }
 
-  function workHillPoints(rows) {
-    const points = [];
-    const bucketCounts = new Map();
-    for (const row of rows || []) {
-      if (row?.type !== "case" || row.archived) continue;
-      const c = row.data || {};
-      const state = String(c.state || row.status || "");
-      if (c.aborted || state === "closed" || state === "verified") continue;
-      const baseX = WORK_HILL_POS[state] ?? 28;
-      const slot = bucketCounts.get(baseX) || 0;
-      bucketCounts.set(baseX, slot + 1);
-      const offset = slot === 0 ? 0 : (slot % 2 === 1 ? 1 : -1) * Math.ceil(slot / 2) * 3.5;
-      const x = Math.max(6, Math.min(94, baseX + offset));
-      const y = 84 - 62 * Math.sin((Math.PI * x) / 100);
-      const meta = c.dashboard || {};
-      const alert = Boolean(meta.held || meta.checked || c.retry_blocker ||
-        ["at_risk", "blocked", "blocked_on_decision", "failed", "interrupted"].includes(state));
-      points.push({id: row.id, title: row.title || row.id, state, seat: row.seat || "", x, y, alert});
-    }
-    return points;
-  }
-
   function workRoutineSparkline(routine, runsCollection) {
     const r = routine || {};
     const id = r.id;
@@ -7511,6 +8452,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const fail = recent.filter(item => workStatusTone(item.status) === "error").length;
     const total = recent.length;
     return {dots, ok, fail, total, rate: total ? Math.round((ok / total) * 100) : null};
+  }
+
+  function workRunErrorPreview(run, status) {
+    const r = run || {};
+    const tone = workStatusTone(status || r.status);
+    const candidates = [r.error, r.runtime_error, r.last_error, tone === "error" ? r.headline : "", tone === "error" ? r.summary : ""];
+    for (const raw of candidates) {
+      const cleaned = String(raw || "").replace(/\s+/g, " ").trim();
+      if (cleaned) return cleaned;
+    }
+    return "";
   }
 
   function workRunSummary(rows) {
@@ -7719,7 +8671,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const summary = root?.querySelector?.(".work-result-summary");
         if (focusWorkElement(summary)) return true;
       }
-      const input = root?.querySelector?.('.work-tools input[name="q"]');
+      const input = root?.querySelector?.('.work-tools md-outlined-text-field[name="q"], .work-tools input[name="q"]');
       if (focusWorkElement(input)) {
         try { const len = input.value.length; input.setSelectionRange?.(len, len); } catch { /* ignore */ }
         return true;
@@ -7894,6 +8846,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     // 2. Reconcile body sections after .work-header-shell
     const sectionKey = el => {
       if (el.classList?.contains("work-header-shell")) return "header";
+      if (el.classList?.contains("work-routine-editor-host")) return "routine-editor";
       if (el.classList?.contains("work-list")) return "list";
       if (el.classList?.contains("work-detail-bar")) return "detail-bar";
       if (el.classList?.contains("work-viz-band")) return "viz-band";
@@ -7919,7 +8872,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         continue;
       }
       const existing = curSections.get(k);
-      if (k === "list" && existing) {
+      if (k === "routine-editor" && existing && existing.dataset?.editorKey === nch.dataset?.editorKey) {
+        keepSections.add(existing);
+        desiredSections.push(existing);
+      } else if (k === "list" && existing) {
         reconcileWorkChildList(existing, nch);
         keepSections.add(existing);
         desiredSections.push(existing);
@@ -7997,10 +8953,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
       const currentListUrl = appPath() + location.search;
       const isLiveRefresh = Boolean(typeof workLastRenderRefresh !== "undefined" && workLastRenderRefresh);
-      const cacheScope = [typeof zone !== "undefined" ? zone : "", owner || ""].join(":");
+      const activeWorkspace = body.workspace_id || (typeof workspaceID !== "undefined" ? workspaceID : "") || "";
+      const cacheScope = JSON.stringify([typeof zone !== "undefined" ? zone : "", activeWorkspace, owner || ""]);
       const tabCounts = workTabCounts(rows, runs, route, cacheScope);
       const curLang = typeof lang !== "undefined" ? lang : "";
-      const shellKey = JSON.stringify(["work-shell", route.owner, route.tab, route.id, curLang]);
+      // Routine editor handlers capture the workspace even when the rows are identical.
+      const shellKey = JSON.stringify(["work-shell", cacheScope, route.tab, route.id, curLang]);
       const host = renderPanel(parent, panelKey, shellKey, root => {
         const div = document.createElement("div");
         div.className = "work-view-host";
@@ -8009,7 +8967,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]);
       if (host && host.__workVisualSig !== visualSig) {
         const staging = document.createElement("div");
-        renderWork(staging, {...route, seatName}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+        renderWork(staging, {...route, seatName, seatNames: names, workspaceId: activeWorkspace}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
         reconcileWorkDom(host, staging.firstElementChild);
         host.__workVisualSig = visualSig;
       }
@@ -8055,7 +9013,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return curPath + (qs ? "?" + qs : "");
   }
 
-  function renderWork(root, {owner, tab, id, seatName = sid => sid}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
+  function renderWork(root, {owner, tab, id, seatName = sid => sid, seatNames = new Map(), workspaceId = ""}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
     const text = key => t("work." + key, key);
     const enc = encodeURIComponent;
     function add(parent, tag, label, cls) {
@@ -8077,6 +9035,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return a;
     }
     const wrap = add(root, "section", "", "work-view");
+    wrap.dataset.workSurface = tab || "all";
     const headerShell = add(wrap, "div", "", "work-header-shell");
     const tabsShell = add(headerShell, "div", "", "work-tabs-shell");
     const tabs = add(tabsShell, "nav", "", "work-tabs");
@@ -8189,8 +9148,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const notice = add(wrap, "div", "", "work-partial");
       notice.setAttribute("role", "status");
       add(notice, "span", text(history.partial));
-      const retry = add(notice, "button", t("shell.retry", "Retry"), "work-reset-btn");
-      retry.type = "button";
+      const retry = add(notice, "md-outlined-button", t("shell.retry", "Retry"), "work-reset-btn");
       retry.onclick = () => render();
     }
     if (!id) {
@@ -8200,25 +9158,67 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       bar.setAttribute("data-dirty-ignore", "true");
       const filterGroup = add(bar, "div", "", "work-tools-filters");
       const search = add(filterGroup, "div", "", "work-search");
-      const query = add(search, "input");
-      query.type = "search";
-      query.name = "q";
-      query.placeholder = text("searchPlaceholder");
+      const query = add(search, "md-outlined-text-field", "", "work-search-field");
+      query.setAttribute("type", "search");
+      query.setAttribute("name", "q");
+      query.setAttribute("label", text("searchPlaceholder"));
+      query.setAttribute("placeholder", text("searchPlaceholder"));
       query.setAttribute("aria-label", text("searchPlaceholder"));
       query.value = params.get("q") || "";
+      const selectFields = [];
+      let archiveToggle = null;
+      const submitWorkFilters = e => {
+        if (e && typeof e.preventDefault === "function") e.preventDefault();
+        const next = new URLSearchParams(params);
+        next.delete("cursor");
+        next.delete("page");
+        next.delete("include_archived");
+        next.delete("create");
+        const qVal = String(query.value || "").trim();
+        if (qVal) next.set("q", qVal);
+        else next.delete("q");
+        for (const sf of selectFields) {
+          const v = String(sf.el.value || "").trim();
+          if (v) next.set(sf.key, v);
+          else next.delete(sf.key);
+        }
+        if (archiveToggle && archiveToggle.checked) next.set("include_archived", "1");
+        workPendingFocus = {kind: "search"};
+        go(appPath() + "?" + next);
+      };
+      const onQueryKeydown = e => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          submitWorkFilters();
+        }
+      };
+      if (typeof query.addEventListener === "function") query.addEventListener("keydown", onQueryKeydown);
+      else query.onkeydown = onQueryKeydown;
       function filter(key, label, values) {
-        const field = add(filterGroup, "select");
-        field.name = key;
+        const field = add(filterGroup, "md-outlined-select", "", "work-filter-select");
+        field.setAttribute("name", key);
+        field.setAttribute("label", label);
         field.setAttribute("aria-label", label);
-        field.add(new Option(label, ""));
         const current = params.get(key);
+        const curVal = current === "all" ? "" : current || "";
+        const appendOpt = (caption, val) => {
+          const opt = add(field, "md-select-option", "");
+          opt.setAttribute("value", val);
+          if (val === curVal) opt.setAttribute("selected", "");
+          const hl = add(opt, "div", caption);
+          hl.setAttribute("slot", "headline");
+        };
+        appendOpt(label, "");
         for (const value of new Set([...values, current])) {
           if (!value || value === "all") continue;
           const caption = key === "type" ? text(value + "s") : key === "status" ? workStatusLabel(value) : key === "seat_id" ? seatName(value) : value;
-          field.add(new Option(caption, value));
+          appendOpt(caption, value);
         }
-        field.value = current === "all" ? "" : current || "";
-        field.onchange = () => bar.requestSubmit();
+        field.value = curVal;
+        const onFieldChange = () => submitWorkFilters();
+        if (typeof field.addEventListener === "function") field.addEventListener("change", onFieldChange);
+        else field.onchange = onFieldChange;
+        selectFields.push({key, el: field});
       }
       if (!tab || tab === "runs") filter("type", text("type"), ["case","routine"]);
       if (!owner) filter("seat_id", text("owner"), scoped.map(r => r.seat));
@@ -8226,36 +9226,28 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (tab === "runs") filter("range", text("range"), ["24h","7d","30d"]);
       if (!tab || (owner && tab === "cases")) {
         const label = add(filterGroup, "label", "", "work-archive");
-        const toggle = add(label, "input");
-        toggle.type = "checkbox";
-        toggle.name = "include_archived";
-        toggle.value = "1";
-        toggle.checked = params.get(toggle.name) === "1";
-        toggle.onchange = () => bar.requestSubmit();
-        label.append(text("includeArchived"));
+        const toggle = add(label, "md-checkbox", "");
+        toggle.setAttribute("name", "include_archived");
+        toggle.setAttribute("value", "1");
+        toggle.setAttribute("aria-label", text("includeArchived"));
+        toggle.checked = params.get("include_archived") === "1";
+        if (toggle.checked) toggle.setAttribute("checked", "");
+        const onToggleChange = () => submitWorkFilters();
+        if (typeof toggle.addEventListener === "function") toggle.addEventListener("change", onToggleChange);
+        else toggle.onchange = onToggleChange;
+        archiveToggle = toggle;
+        add(label, "span", text("includeArchived"));
       }
-      const searchBtn = add(search, "button", text("search"), "work-search-btn");
-      searchBtn.type = "submit";
-      bar.onsubmit = e => {
-        e.preventDefault();
-        const next = new URLSearchParams(params);
-        next.delete("cursor");
-        next.delete("page");
-        next.delete("include_archived");
-        next.delete("create");
-        for (const [key, value] of new FormData(bar)) {
-          if (value) next.set(key, value);
-          else next.delete(key);
-        }
-        workPendingFocus = {kind: "search"};
-        go(appPath() + "?" + next);
-      };
+      const searchBtn = add(search, "md-filled-tonal-button", text("search"), "work-search-btn");
+      searchBtn.setAttribute("type", "submit");
+      searchBtn.onclick = e => submitWorkFilters(e);
+      bar.onsubmit = submitWorkFilters;
       if (canCreateCase || canCreateRoutine) {
         const createMenu = add(bar, "details", "", "work-create-menu");
         const trigger = add(createMenu, "summary", text("createMenu"));
         const choices = add(createMenu, "div", "", "work-create-choices");
         if (canCreateCase) link(choices, text("newCase"), "/work/cases?create=1", "work-create-link");
-        if (canCreateRoutine) link(choices, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1", "work-create-link");
+        if (canCreateRoutine) link(choices, text("newRoutine"), "/work/routines?new_routine=1" + (owner ? "&seat=" + enc(owner) : ""), "work-create-link");
         createMenu.onkeydown = event => {
           if (event.key !== "Escape" || !createMenu.open) return;
           event.stopPropagation();
@@ -8266,73 +9258,134 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (!createMenu.contains(event.relatedTarget)) createMenu.open = false;
         };
       }
-      if (tab === "cases" && !owner) {
-        const hillPoints = workHillPoints(filtered);
-        const hillCard = add(wrap, "section", "", "work-viz-card work-hill-card");
-        hillCard.setAttribute("aria-label", text("hillTitle"));
-        const hillHead = add(hillCard, "div", "", "work-viz-head");
-        add(hillHead, "span", text("hillTitle"), "work-viz-title");
-        const alertCount = hillPoints.filter(p => p.alert).length;
-        const hillMeta = add(hillHead, "div", "", "work-viz-meta");
-        add(hillMeta, "span", text("resultCount").replace("{count}", String(hillPoints.length)), "work-viz-count");
-        if (alertCount) {
-          add(hillMeta, "span", text("hillAlert").replace("{count}", String(alertCount)), "work-viz-alert-pill");
-        }
-        if (!hillPoints.length) {
-          add(hillCard, "p", text("hillEmpty"), "work-viz-empty");
-        } else {
-          const svgNS = "http://www.w3.org/2000/svg";
-          const svg = document.createElementNS ? document.createElementNS(svgNS, "svg") : document.createElement("svg");
-          svg.setAttribute("class", "work-hill-svg");
-          svg.setAttribute("viewBox", "0 0 360 88");
-          svg.setAttribute("role", "img");
-          svg.setAttribute("aria-label", text("hillTitle"));
-          const makeSvg = (tag, attrs) => {
-            const el = document.createElementNS ? document.createElementNS(svgNS, tag) : document.createElement(tag);
-            for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-            return el;
+      if (tab === "cases" && !owner) return;
+      if (tab === "routines" && manage) {
+        const editRoutineId = (params.get("edit_routine") || "").trim();
+        const isNewRoutine = params.get("new_routine") === "1" || params.get("new_routine") === "true";
+        if (isNewRoutine || editRoutineId) {
+          const existingRoutine = editRoutineId
+            ? (scoped.find(row => row.type === "routine" && row.id === editRoutineId)?.data || null)
+            : null;
+          const isUpdate = Boolean(existingRoutine);
+          const editorHost = add(wrap, "div", "", "work-routine-editor-host");
+          editorHost.dataset.editorKey = (isUpdate ? "edit:" + editRoutineId : "new") + ":" + (params.get("seat") || owner || "");
+          const form = add(editorHost, "div", "", "routine-editor-form");
+          form.id = "routine-editor-form";
+          add(form, "h5", isUpdate
+            ? t("agents.routineEditHeading", "자율 루틴 편집")
+            : t("agents.routineNewHeading", "새 컴패니언 자율 루틴 등록"));
+
+          const row1 = add(form, "div", "", "routine-form-grid");
+          const seatSelect = add(row1, "md-outlined-select", "");
+          seatSelect.id = "routine-seat";
+          seatSelect.setAttribute("label", t("agents.routineSeat", "대상 컴패니언"));
+          const seatIds = new Set();
+          for (const [sid] of seatNames) if (sid) seatIds.add(sid);
+          for (const r of scoped) if (r.seat) seatIds.add(r.seat);
+          const prefillSeat = (isUpdate ? existingRoutine.seat_id : (params.get("seat") || owner || "")).trim();
+          if (prefillSeat) seatIds.add(prefillSeat);
+          let selectedSeat = prefillSeat;
+          for (const sid of seatIds) {
+            if (!selectedSeat) selectedSeat = sid;
+            const opt = add(seatSelect, "md-select-option", "");
+            opt.setAttribute("value", sid);
+            if (sid === selectedSeat) opt.setAttribute("selected", "");
+            const lbl = add(opt, "div", seatName(sid));
+            lbl.setAttribute("slot", "headline");
+          }
+          if (selectedSeat) seatSelect.value = selectedSeat;
+
+          const titleField = add(row1, "md-outlined-text-field", "");
+          titleField.id = "routine-title";
+          titleField.setAttribute("label", t("agents.routineTitleField", "루틴 이름"));
+          titleField.setAttribute("placeholder", "Weekly AI Agent Digest");
+          if (isUpdate && existingRoutine.title) titleField.value = existingRoutine.title;
+
+          const schedField = add(row1, "md-outlined-text-field", "");
+          schedField.id = "routine-schedule";
+          schedField.setAttribute("label", t("agents.routineScheduleField", "실행 주기 (Cron 또는 24h / 7d)"));
+          schedField.setAttribute("placeholder", t("agents.routineSchedulePlaceholder", "0 9 * * 1,4 또는 24h"));
+          schedField.value = isUpdate && existingRoutine.schedule ? existingRoutine.schedule : "24h";
+
+          const uriField = add(row1, "md-outlined-text-field", "");
+          uriField.id = "routine-artifact-uri";
+          uriField.setAttribute("label", t("agents.routineArtifactField", "/hub 산출물 URI"));
+          uriField.setAttribute("placeholder", "research/weekly-ai-digest");
+          if (isUpdate && existingRoutine.artifact_uri) uriField.value = existingRoutine.artifact_uri;
+
+          const costField = add(row1, "md-outlined-text-field", "");
+          costField.id = "routine-max-cost";
+          costField.setAttribute("type", "number");
+          costField.setAttribute("label", t("agents.routineMaxCost", "1회 최대 비용 (USD)"));
+          costField.value = isUpdate && existingRoutine.max_cost_usd ? String(existingRoutine.max_cost_usd) : "2";
+
+          const turnsField = add(row1, "md-outlined-text-field", "");
+          turnsField.id = "routine-max-turns";
+          turnsField.setAttribute("type", "number");
+          turnsField.setAttribute("label", t("agents.routineMaxTurns", "1회 최대 턴 수"));
+          turnsField.value = isUpdate && existingRoutine.max_turns ? String(existingRoutine.max_turns) : "12";
+
+          const promptField = add(form, "md-outlined-text-field", "", "routine-prompt-field");
+          promptField.id = "routine-prompt";
+          promptField.setAttribute("type", "textarea");
+          promptField.setAttribute("rows", "3");
+          promptField.setAttribute("label", t("agents.routinePromptField", "자율 탐색 지침"));
+          promptField.setAttribute("placeholder", t("agents.routinePromptPlaceholder", "최신 외부 자료를 탐색하고 직전 버전 대비 변화점만 요약해 /hub 산출물로 발행하세요."));
+          if (isUpdate && existingRoutine.prompt) promptField.value = existingRoutine.prompt;
+
+          const footer = add(form, "div", "", "routine-form-footer");
+          const checks = add(footer, "div", "", "routine-form-checks");
+          const makeCheck = (cid, labelText, initial) => {
+            const lbl = add(checks, "label", "");
+            const cb = add(lbl, "md-checkbox", "");
+            cb.id = cid;
+            cb.checked = Boolean(initial);
+            if (initial) cb.setAttribute("checked", "");
+            add(lbl, "span", labelText);
+            return cb;
           };
-          svg.append(makeSvg("path", {
-            class: "work-hill-curve",
-            d: "M 18 76 C 95 76, 125 18, 180 18 C 235 18, 265 76, 342 76"
-          }));
-          svg.append(makeSvg("line", {class: "work-hill-mid", x1: 180, y1: 12, x2: 180, y2: 78}));
-          for (const pt of hillPoints) {
-            const cx = 18 + (pt.x / 100) * 324;
-            const cy = 76 - 58 * Math.sin((Math.PI * pt.x) / 100);
-            const cEl = makeSvg("circle", {
-              class: "hill-pin",
-              cx: cx.toFixed(1),
-              cy: cy.toFixed(1),
-              r: pt.alert ? 5.5 : 4.5
-            });
-            if (pt.alert) cEl.setAttribute("data-alert", "true");
-            const titleEl = makeSvg("title", {});
-            titleEl.textContent = pt.id + " · " + workStatusLabel(pt.state);
-            cEl.append(titleEl);
-            svg.append(cEl);
-          }
-          hillCard.append(svg);
-          const axis = add(hillCard, "div", "", "work-hill-axis");
-          add(axis, "span", text("hillExplore"));
-          add(axis, "span", text("hillExecute"));
-          const pinLinks = add(hillCard, "div", "", "work-hill-pins");
-          for (const pt of hillPoints.slice(0, 12)) {
-            const targetPath = "/work/cases/" + enc(pt.id);
-            const pinA = link(pinLinks, pt.id, targetPath, "work-hill-pin-link");
-            if (pt.alert) pinA.dataset.alert = "true";
-            pinA.setAttribute("aria-label", pt.id + " · " + workStatusLabel(pt.state) + (pt.seat ? " · " + seatName(pt.seat) : ""));
-            pinA.title = pt.title;
-            pinA.onclick = e => {
-              if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-              e.preventDefault();
-              saveWorkListReturnState(appPath() + location.search, "case:" + pt.id, typeof window !== "undefined" ? window.scrollY : 0);
-              workPendingFocus = {kind: "detail", targetPath};
-              go(targetPath);
+          const enabledCb = makeCheck("routine-enabled", t("agents.routineEnabledLabel", "주기 실행 활성"), !isUpdate || Boolean(existingRoutine.enabled));
+          const notifyCb = makeCheck("routine-notify", t("agents.routineNotifyLabel", "새 산출물 발행 시 알림"), isUpdate && Boolean(existingRoutine.notify_on_change));
+          const proposeCb = makeCheck("routine-propose-on-error", t("agents.routineProposeOnErrorLabel", "오류 시 수신함에 케이스 제안 자동 생성"), !isUpdate || existingRoutine.propose_case_on_error !== false);
+
+          const actions = add(footer, "div", "", "routine-form-actions");
+          const closeEditor = () => {
+            const next = new URLSearchParams(params);
+            next.delete("new_routine");
+            next.delete("edit_routine");
+            next.delete("seat");
+            const qs = next.toString();
+            go(appPath() + (qs ? "?" + qs : ""));
+          };
+          const cancelBtn = add(actions, "md-outlined-button", t("agents.routineCancel", "취소"));
+          cancelBtn.id = "routine-cancel-btn";
+          cancelBtn.onclick = closeEditor;
+          const saveBtn = add(actions, "md-filled-button", t("agents.routineSave", "루틴 저장"));
+          saveBtn.id = "routine-save-btn";
+          saveBtn.onclick = () => {
+            const payload = {
+              seat_id: String(seatSelect.value || selectedSeat || "").trim(),
+              title: String(titleField.value || "").trim(),
+              schedule: String(schedField.value || "").trim(),
+              artifact_uri: String(uriField.value || "").trim(),
+              prompt: String(promptField.value || "").trim(),
+              enabled: Boolean(enabledCb.checked),
+              notify_on_change: Boolean(notifyCb.checked),
+              propose_case_on_error: Boolean(proposeCb.checked)
             };
-          }
+            if (isUpdate) payload.id = existingRoutine.id;
+            if (workspaceId) payload.workspace_id = workspaceId;
+            const mc = parseFloat(String(costField.value || "").trim());
+            if (Number.isFinite(mc) && mc > 0) payload.max_cost_usd = mc;
+            const mt = parseInt(String(turnsField.value || "").trim(), 10);
+            if (Number.isFinite(mt) && mt > 0) payload.max_turns = mt;
+            saveSchedulerRoutine(JSON.stringify(payload), isUpdate, isUpdate ? existingRoutine.id : "", resJson => {
+              let res = {};
+              try { res = JSON.parse(resJson || "{}"); } catch {}
+              if (!res.error) closeEditor();
+            });
+          };
         }
-        return;
       }
       if (activeFilters.length) {
         const filterBar = add(wrap, "div", "", "work-active-filters");
@@ -8372,16 +9425,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     if (!id) {
       const summaryBar = add(wrap, "div", "", "work-summary-bar");
-      const summary = add(summaryBar, "p", "", "work-result-summary");
+      const summaryMeta = add(summaryBar, "div", "", "work-summary-meta");
+      const summary = add(summaryMeta, "p", "", "work-result-summary");
       summary.setAttribute("role", "status");
       summary.setAttribute("aria-live", "polite");
       summary.setAttribute("tabindex", "-1");
       summary.textContent = activeFilters.length
         ? text("filteredCount") + " " + visible.length
         : text("resultCount").replace("{count}", String(visible.length));
+      if (!owner && (!tab || tab === "runs")) {
+        const roleCue = add(summaryMeta, "span", text(tab === "runs" ? "runsRoleHint" : "allRoleHint"), "work-role-cue");
+        roleCue.dataset.roleSurface = tab === "runs" ? "runs" : "all";
+      }
       if (dateSortable) {
-        const sortBtn = add(summaryBar, "button", text("createdAt") + ": " + text(sortDir === "asc" ? "sortOldest" : "sortNewest"), "work-sort-btn");
-        sortBtn.type = "button";
+        const sortBtn = add(summaryBar, "md-outlined-button", text("createdAt") + ": " + text(sortDir === "asc" ? "sortOldest" : "sortNewest"), "work-sort-btn");
         sortBtn.title = text("sortByCreated");
         sortBtn.onclick = () => {
           const next = new URLSearchParams(params);
@@ -8397,21 +9454,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const workloadSource = params.get("seat_id") ? scoped : filtered;
         const workloads = owner ? [] : workOwnerWorkloads(workloadSource);
         if (buckets.length || workloads.length) {
-          const viz = add(wrap, "div", "", "work-viz-grid");
+          const viz = add(wrap, "div", "", "work-viz-grid work-viz-compact");
           if (buckets.length) {
             const card = add(viz, "section", "", "work-viz-card work-status-viz");
             card.setAttribute("aria-label", text("statusDistribution"));
             const head = add(card, "div", "", "work-viz-head");
             add(head, "span", text("statusDistribution"), "work-viz-title");
-            const bar = add(card, "div", "", "work-ratio-bar");
-            bar.setAttribute("role", "group");
-            bar.setAttribute("aria-label", text("statusDistribution"));
             const bucketLabelMap = {
               active: "bucketActive", warning: "bucketWarning", error: "bucketError",
               success: "bucketSuccess", neutral: "bucketNeutral"
             };
             const curStatus = params.get("status") || "";
             const legend = add(card, "div", "", "work-viz-legend");
+            legend.setAttribute("role", "group");
+            legend.setAttribute("aria-label", text("statusDistribution"));
             for (const b of buckets) {
               const bLabel = text(bucketLabelMap[b.tone] || "bucketNeutral");
               const next = new URLSearchParams(params);
@@ -8421,12 +9477,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
               if (isSelected) next.delete("status");
               else if (b.primaryStatus) next.set("status", b.primaryStatus);
               const target = appPath() + (next.toString() ? "?" + next : "");
-              const seg = link(bar, "", target, "work-ratio-seg");
-              seg.dataset.tone = b.tone;
-              if (isSelected) seg.dataset.active = "true";
-              if (seg.style) seg.style.flexGrow = String(b.count);
-              seg.setAttribute("aria-label", bLabel + " " + b.count);
-              seg.title = bLabel + ": " + b.count;
               const leg = link(legend, bLabel + " " + b.count, target, "work-legend-link");
               leg.dataset.tone = b.tone;
               if (isSelected) leg.setAttribute("aria-current", "true");
@@ -8529,7 +9579,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           link(actions, text("newCase"), "/work/cases?create=1", "work-empty-cta");
         }
         if ((!tab || tab === "routines") && manage) {
-          link(actions, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1", "work-empty-cta");
+          link(actions, text("newRoutine"), "/work/routines?new_routine=1" + (owner ? "&seat=" + enc(owner) : ""), "work-empty-cta");
         }
       }
     }
@@ -8590,12 +9640,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           missingEl.title = text("dateMissing");
         }
         for (const cell of card.children) cell.setAttribute("role", "cell");
-        const links = add(titleCell, "div", "", "work-links");
+        const links = add(titleCell, "div", "", "work-links work-row-quick-links");
         if (r.source_routine_id) link(links, r.source_routine_id, "/work/routines/" + enc(r.source_routine_id));
+        const runsQuery = type === "routine" ? "?routine_id=" + enc(key) : "?case_id=" + enc(key);
+        const runsQuick = link(links, text("runsShort") + " →", "/work/runs" + runsQuery, "work-row-runs-link");
+        runsQuick.setAttribute("aria-label", (title || key) + " · " + text(type === "routine" ? "routineRuns" : "caseRuns"));
         continue;
       }
-      const card = add(list, "article", "", "work-card");
+      const card = add(list, "article", "", type === "run" ? "work-card work-run-card" : "work-card");
       card.dataset.workCardKey = type + ":" + key;
+      if (type === "run") card.dataset.tone = workStatusTone(status);
       const info = add(card, "div", "", "work-meta");
       add(info, "strong", text(type + "s"));
       const badge = add(info, "span", workStatusLabel(status), "work-status-badge");
@@ -8685,6 +9739,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (fill.style) fill.style.width = pct + "%";
         add(durRow, "span", duration, "work-duration-value");
       }
+      if (!id && type === "run") {
+        const errPreview = workRunErrorPreview(r, status);
+        if (errPreview) {
+          const errRow = add(card, "p", "", "work-run-error-preview");
+          errRow.setAttribute("role", "note");
+          errRow.title = errPreview;
+          add(errRow, "span", text("runErrorLabel"), "work-run-error-badge");
+          add(errRow, "span", errPreview, "work-run-error-text");
+        }
+      }
       if (id) {
         for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {
           if (value) add(card, "p", value);
@@ -8709,17 +9773,28 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           doc.target = "_blank";
         }
       }
+      if (type === "routine" && !id && manage) {
+        link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : ""));
+        if (manager) {
+          const runBtn = add(links, "md-outlined-button", text("run"));
+          runBtn.onclick = () => runSchedulerRoutine(key);
+          const toggleBtn = add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume"));
+          toggleBtn.onclick = () => toggleSchedulerRoutine(key, !r.enabled);
+          const delBtn = add(links, "md-outlined-button", t("agents.routineDelete", "삭제"));
+          delBtn.onclick = () => deleteSchedulerRoutine(key);
+        }
+      }
       if (type === "routine" && id) {
         for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
         link(links, text("routineRuns"), "/work/runs?routine_id=" + enc(key));
         if (r.last_run_id) link(links, r.last_run_id, "/work/runs/" + enc(r.last_run_id));
         const uri = r.last_artifact_uri || r.artifact_uri;
         if (uri) link(links, uri, buildRoutineHubLink({uri, version: r.last_artifact_version}));
-        if (manage) link(links, text("edit"), "/agents?seat=" + enc(seat) + "&edit_routine=" + enc(key));
+        if (manage) link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : ""));
         if (manage && manager) {
-          // Use the existing secure manager actions. Deletion stays in the scheduler with confirmation.
           add(links, "md-outlined-button", text("run")).onclick = () => runSchedulerRoutine(key);
           add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")).onclick = () => toggleSchedulerRoutine(key, !r.enabled);
+          add(links, "md-outlined-button", t("agents.routineDelete", "삭제")).onclick = () => deleteSchedulerRoutine(key, () => go("/work/routines"));
         }
       }
     }
@@ -13136,9 +14211,30 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     dockLiveTail$.subscribe(tails => processDockLiveTails(tails));
   }
 
+  let dockPendingLiveTails = null;
+  let dockLiveTailRaf = 0;
+
   function applyDockLiveTails(tails) {
-    if (dockLiveTail$) dockLiveTail$.next(tails);
-    else processDockLiveTails(tails);
+    if (!tails || typeof tails.entries !== "function") return;
+    if (typeof requestAnimationFrame !== "function") {
+      if (dockLiveTail$) dockLiveTail$.next(tails);
+      else processDockLiveTails(tails);
+      return;
+    }
+    if (!dockPendingLiveTails) dockPendingLiveTails = new Map();
+    for (const [runId, tail] of tails.entries()) {
+      dockPendingLiveTails.set(runId, tail);
+    }
+    if (!dockLiveTailRaf) {
+      dockLiveTailRaf = requestAnimationFrame(() => {
+        dockLiveTailRaf = 0;
+        const batch = dockPendingLiveTails;
+        dockPendingLiveTails = null;
+        if (!batch) return;
+        if (dockLiveTail$) dockLiveTail$.next(batch);
+        else processDockLiveTails(batch);
+      });
+    }
   }
 
   function syncDockLiveRuns(activeRuns, preferredSessions) {
@@ -13556,21 +14652,25 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!force && !dockPinnedToBottom) return;
     dockPinnedToBottom = true;
     const apply = () => {
+      if (!dockPinnedToBottom) return;
       withDockScrollGuard(() => {
-        box.scrollTop = box.scrollHeight;
+        if (Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) > 1) {
+          box.scrollTop = box.scrollHeight;
+        }
       });
       const btn = $("dock-scroll-bottom");
       if (btn) btn.hidden = true;
     };
-    apply();
-    if (dockScrollRaf) cancelAnimationFrame(dockScrollRaf);
-    dockScrollRaf = requestAnimationFrame(() => {
+    if (typeof requestAnimationFrame !== "function") {
       apply();
+      return;
+    }
+    if (!dockScrollRaf) {
       dockScrollRaf = requestAnimationFrame(() => {
         dockScrollRaf = 0;
         apply();
       });
-    });
+    }
   }
 
   function syncAgentDockVisibility() {
@@ -16968,7 +18068,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       ["/releases", t("menu.releases", "릴리즈 및 배포"), formatShortcut("alt+3") + " alt+3 G R releases"],
       ["/companions", t("menu.seats", "컴패니언"), formatShortcut("alt+4") + " alt+4 G A companions seats"],
       ["/hub", t("menu.hub", "산출물"), formatShortcut("alt+5") + " alt+5 G H hub docs"],
-      ["/agents", t("menu.agents", "런타임 · 스케줄러"), "agents runtime scheduler"],
+      ["/agents", t("menu.agents", "런타임"), "agents runtime activity"],
       ["/routines", t("menu.routines", "루틴 실행 이력"), "routines rrun history schedule"],
       ["/cost", t("menu.cost", "비용 · 품질"), "cost tokens"],
       ["/settings", t("menu.settings", "설정"), formatShortcut("alt+6") + " alt+6 G S settings"]
@@ -17286,6 +18386,40 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return `${min}m ${String(sec).padStart(2, "0")}s`;
   }
 
+  function turnProgressBarLabel(turnState) {
+    const st = turnState && typeof turnState === "object" ? turnState : {phase: "answering", runningTools: []};
+    const phase = st.phase || "answering";
+    if (phase === "compacting") {
+      return t("dock.turnbar.compacting", "컨텍스트 압축 중");
+    }
+    if (phase === "tool") {
+      const toolName = st.activeToolName || (Array.isArray(st.runningTools) && st.runningTools[0]) || "tool";
+      const extra = Array.isArray(st.runningTools) && st.runningTools.length > 1
+        ? ` (+${st.runningTools.length - 1})`
+        : "";
+      return t("dock.turnbar.tool", "도구 실행 중 · {tool}", {tool: toolName + extra});
+    }
+    if (phase === "subagent") {
+      return t("dock.turnbar.subagent", "서브에이전트 실행 중 · {role}", {role: st.activeSubagent || "subagent"});
+    }
+    if (phase === "thinking") {
+      return t("dock.turnbar.thinking", "생각 중");
+    }
+    return t("dock.turnbar.answering", "응답 생성 중");
+  }
+
+  function patchTurnProgressBar(bar, turnState) {
+    if (!bar) return;
+    const st = turnState && typeof turnState === "object" ? turnState : {phase: "answering", runningTools: []};
+    const phase = st.phase || "answering";
+    const nextClass = `nerv-turnbar is-${phase}`;
+    if (bar.className !== nextClass) bar.className = nextClass;
+    if (bar.dataset.phase !== phase) bar.dataset.phase = phase;
+    const label = bar.querySelector(".nerv-turnbar-label");
+    const nextText = turnProgressBarLabel(st);
+    if (label && label.textContent !== nextText) label.textContent = nextText;
+  }
+
   function renderTurnProgressBar(turnState, startedAtIso) {
     const st = turnState && typeof turnState === "object" ? turnState : {phase: "answering", runningTools: []};
     const phase = st.phase || "answering";
@@ -17301,21 +18435,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const label = document.createElement("span");
     label.className = "nerv-turnbar-label";
-    if (phase === "compacting") {
-      label.textContent = t("dock.turnbar.compacting", "컨텍스트 압축 중");
-    } else if (phase === "tool") {
-      const toolName = st.activeToolName || (Array.isArray(st.runningTools) && st.runningTools[0]) || "tool";
-      const extra = Array.isArray(st.runningTools) && st.runningTools.length > 1
-        ? ` (+${st.runningTools.length - 1})`
-        : "";
-      label.textContent = t("dock.turnbar.tool", "도구 실행 중 · {tool}", {tool: toolName + extra});
-    } else if (phase === "subagent") {
-      label.textContent = t("dock.turnbar.subagent", "서브에이전트 실행 중 · {role}", {role: st.activeSubagent || "subagent"});
-    } else if (phase === "thinking") {
-      label.textContent = t("dock.turnbar.thinking", "생각 중");
-    } else {
-      label.textContent = t("dock.turnbar.answering", "응답 생성 중");
-    }
+    label.textContent = turnProgressBarLabel(st);
     bar.append(dot, label);
 
     const elapsedEl = document.createElement("span");
@@ -17506,20 +18626,76 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  function reconcileLiveStreamChildren(container, nextNodes) {
+    if (!container) return;
+    const curNodes = Array.from(container.children);
+    const maxLen = Math.max(curNodes.length, nextNodes.length);
+    for (let i = 0; i < maxLen; i++) {
+      const cur = curNodes[i];
+      const next = nextNodes[i];
+      if (!next) {
+        if (cur) cur.remove();
+        continue;
+      }
+      if (!cur) {
+        container.append(next);
+        continue;
+      }
+      if (cur.tagName === next.tagName && cur.className === next.className && cur.outerHTML === next.outerHTML) {
+        continue;
+      }
+      // Patch plain text body in-place when both are non-markdown or simple text nodes
+      if (cur.classList?.contains("dock-msg-body") && next.classList?.contains("dock-msg-body") &&
+          !cur.classList.contains("dock-md") && !next.classList.contains("dock-md")) {
+        if (cur.textContent !== next.textContent) cur.textContent = next.textContent;
+        continue;
+      }
+      cur.replaceWith(next);
+    }
+  }
+
   function renderLiveActivityStream(container, rawOutput, isLive = true, startedAtIso = "") {
     if (!container) return;
     if (!container._nervFoldState) container._nervFoldState = Object.create(null);
-    const stream = parseLiveRunStream(rawOutput || "");
-    container.replaceChildren();
-    container.classList.add("nerv-live-activity");
-    if (isLive) {
-      container.append(renderTurnProgressBar(stream.turnState, startedAtIso));
+    const raw = String(rawOutput || "");
+    const liveFlag = Boolean(isLive);
+    if (container._nervLastRaw === raw && container._nervLastLive === liveFlag) {
+      return;
     }
-    renderActivityBlocks(container, stream.blocks, {
+    container._nervLastRaw = raw;
+    container._nervLastLive = liveFlag;
+    const stream = parseLiveRunStream(raw);
+    container.classList.add("nerv-live-activity");
+
+    let turnbar = container.querySelector(":scope > .nerv-turnbar");
+    if (liveFlag) {
+      if (turnbar) {
+        patchTurnProgressBar(turnbar, stream.turnState);
+      } else {
+        turnbar = renderTurnProgressBar(stream.turnState, startedAtIso);
+        container.prepend(turnbar);
+      }
+    } else if (turnbar) {
+      turnbar.remove();
+    }
+
+    let bodyHost = container.querySelector(":scope > .nerv-live-blocks");
+    if (!bodyHost) {
+      bodyHost = document.createElement("div");
+      bodyHost.className = "nerv-live-blocks";
+      // Move any legacy direct children (other than turnbar) out cleanly once
+      for (const ch of Array.from(container.children)) {
+        if (ch !== turnbar && ch !== bodyHost) ch.remove();
+      }
+      container.append(bodyHost);
+    }
+    const staging = document.createElement("div");
+    renderActivityBlocks(staging, stream.blocks, {
       foldState: container._nervFoldState,
-      isLive: Boolean(isLive),
+      isLive: liveFlag,
       markdownRenderer: (el, txt) => renderMarkdown(el, txt, { className: "dock-md" })
     });
+    reconcileLiveStreamChildren(bodyHost, Array.from(staging.children));
   }
 
   function parseCompactTok(raw) {
@@ -17869,6 +19045,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         ? Math.max(0, (Date.parse(msg.updatedAt) - Date.parse(msg.startedAt)) / 1000)
         : 0;
 
+      const contentHost = msg.pending ? document.createElement("div") : item;
+      if (msg.pending) {
+        contentHost.className = "dock-live-content";
+      }
       const flushActivityEntries = (entries, isTrailing) => {
         if (!entries || entries.length === 0) return;
         const grp = createDockActivityGroup({
@@ -17880,7 +19060,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           elapsedSec: isTrailing ? elapsedSec : 0,
           counters: foldCounters
         });
-        if (grp) item.append(grp);
+        if (grp) contentHost.append(grp);
       };
 
       const hasStreamBlocks = !msg.error && Array.isArray(msg.streamBlocks) && msg.streamBlocks.length > 0;
@@ -17911,7 +19091,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             const segBody = document.createElement("div");
             segBody.className = "dock-msg-body";
             renderDockMarkdown(segBody, blk.text);
-            item.append(segBody);
+            contentHost.append(segBody);
           }
         }
         flushActivityEntries(pendingEntries, true);
@@ -17928,10 +19108,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         } else {
           renderDockMarkdown(body, parsed.answer);
         }
-        item.append(body);
+        contentHost.append(body);
       }
 
       if (msg.pending) {
+        item.append(contentHost);
         const bar = document.createElement("md-linear-progress");
         bar.setAttribute("indeterminate", "");
         bar.className = "dock-runbar";
@@ -18040,6 +19221,85 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     syncDockStopButton();
   }
 
+  function patchPendingDockMessageInPlace(prevRow, msg) {
+    if (!prevRow?.isConnected || !msg?.pending || msg.role !== "assistant" || msg.error) return false;
+    const item = prevRow.querySelector(":scope > .dock-msg.pending");
+    const contentHost = item?.querySelector(":scope > .dock-live-content");
+    if (!item || !contentHost) return false;
+    const turnbar = item.querySelector(":scope > .nerv-turnbar");
+    if (turnbar) {
+      patchTurnProgressBar(turnbar, msg.turnState || null);
+    }
+    const staging = document.createElement("div");
+    if (!msg._foldState || typeof msg._foldState !== "object") {
+      msg._foldState = Object.create(null);
+    }
+    const foldState = msg._foldState;
+    const foldCounters = {thinking: 0, tool: 0};
+    let activityGroupIdx = 0;
+    const elapsedSec = msg.startedAt && msg.updatedAt
+      ? Math.max(0, (Date.parse(msg.updatedAt) - Date.parse(msg.startedAt)) / 1000)
+      : 0;
+    const flushEntries = (entries, isTrailing) => {
+      if (!entries || entries.length === 0) return;
+      const grp = createDockActivityGroup({
+        entries,
+        running: Boolean(isTrailing),
+        foldState,
+        foldKey: `activity:${activityGroupIdx++}`,
+        seatId: dockSeatId,
+        elapsedSec: isTrailing ? elapsedSec : 0,
+        counters: foldCounters
+      });
+      if (grp) staging.append(grp);
+    };
+    const hasStreamBlocks = Array.isArray(msg.streamBlocks) && msg.streamBlocks.length > 0;
+    if (hasStreamBlocks) {
+      let pendingEntries = [];
+      for (const blk of msg.streamBlocks) {
+        if (!blk || !blk.kind) continue;
+        if (blk.kind === "thinking") {
+          if (blk.text) pendingEntries.push({kind: "thinking", text: blk.text});
+        } else if (blk.kind === "tool") {
+          if (Array.isArray(blk.items) && blk.items.length) {
+            for (const tc of blk.items) pendingEntries.push({kind: "tool", tool: {...tc, running: tc.status === "running"}});
+          } else if (Array.isArray(blk.lines)) {
+            for (const line of blk.lines) pendingEntries.push({kind: "tool", line});
+          }
+        } else if (blk.kind === "compaction") {
+          pendingEntries.push({kind: "compaction", active: Boolean(blk.active), detail: blk.detail || ""});
+        } else if (blk.kind === "subagent") {
+          pendingEntries.push({kind: "subagent", status: blk.status, role: blk.role || "subagent", detail: blk.detail || ""});
+        } else if (blk.kind === "harness") {
+          pendingEntries.push({kind: "harness", tag: blk.tag || "harness", detail: blk.detail || ""});
+        } else if (blk.kind === "text" && blk.text) {
+          flushEntries(pendingEntries, false);
+          pendingEntries = [];
+          const segBody = document.createElement("div");
+          segBody.className = "dock-msg-body";
+          renderDockMarkdown(segBody, blk.text);
+          staging.append(segBody);
+        }
+      }
+      flushEntries(pendingEntries, true);
+    } else {
+      const fallbackEntries = [];
+      if (msg.thinking) fallbackEntries.push({kind: "thinking", text: msg.thinking});
+      if (Array.isArray(msg.toolCalls)) {
+        for (const line of msg.toolCalls) fallbackEntries.push({kind: "tool", line});
+      }
+      flushEntries(fallbackEntries, true);
+      const body = document.createElement("div");
+      body.className = "dock-msg-body";
+      body.textContent = msg.text;
+      staging.append(body);
+    }
+    reconcileLiveStreamChildren(contentHost, Array.from(staging.children));
+    return true;
+  }
+
+  let lastDockMetaSyncSig = "";
+
   function replaceDockMessage(seatId, msg) {
     updateDockHeaderCounts();
     if (seatId !== dockSeatId) return;
@@ -18047,23 +19307,35 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!box) return;
     const wasPinned = dockPinnedToBottom;
     const prevScrollTop = box.scrollTop;
+    let patchedInPlace = false;
     withDockScrollGuard(() => {
       const prev = msg._el;
-      const next = buildDockMessageNode(msg);
-      if (prev?.isConnected) {
-        prev.replaceWith(next);
+      if (patchPendingDockMessageInPlace(prev, msg)) {
+        patchedInPlace = true;
       } else {
-        box.append(next);
+        const next = buildDockMessageNode(msg);
+        if (prev?.isConnected) {
+          prev.replaceWith(next);
+        } else {
+          box.append(next);
+        }
       }
-      if (!wasPinned) {
+      if (!wasPinned && Math.abs(box.scrollTop - prevScrollTop) > 1) {
         box.scrollTop = prevScrollTop;
       }
     });
     if (wasPinned) scrollDockToBottom(true);
-    syncDockStopButton();
-    syncDockFactsBar();
-    syncDockStageStrip();
-    syncGlobalTurnbar();
+    const metaSig = JSON.stringify([
+      seatId, Boolean(msg.pending), msg.caseId || "", Number(msg.tokensUsed || 0),
+      msg.turnState?.phase || "", msg.turnState?.activeToolName || "", Boolean(msg.compacting)
+    ]);
+    if (!patchedInPlace || metaSig !== lastDockMetaSyncSig) {
+      lastDockMetaSyncSig = metaSig;
+      syncDockStopButton();
+      syncDockFactsBar();
+      syncDockStageStrip();
+      syncGlobalTurnbar();
+    }
   }
 
   function renderDockMessages() {
@@ -19186,8 +20458,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       msgBox.addEventListener("scroll", syncDockScrollButton, {passive: true});
       if (typeof ResizeObserver !== "undefined") {
         new ResizeObserver(() => {
-          if (dockPinnedToBottom) msgBox.scrollTop = msgBox.scrollHeight;
-          else syncDockScrollButton();
+          if (dockPinnedToBottom) {
+            withDockScrollGuard(() => {
+              if (Math.abs(msgBox.scrollHeight - msgBox.clientHeight - msgBox.scrollTop) > 1) {
+                msgBox.scrollTop = msgBox.scrollHeight;
+              }
+            });
+          } else {
+            syncDockScrollButton();
+          }
         }).observe(msgBox);
       }
       scrollBottomBtn.onclick = () => {
@@ -19745,9 +21024,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     recordTestEvidence:updateReleaseMilestone,
     createCase, archiveCase, extendCaseBudget, assignCaseWorkspace, updateCaseReleaseOptions, archiveCompletedCases, requestProtectedPaths, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
-    proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
+    proposeRelease, planRelease, updateReleasePlan, loadReleaseRetrospective, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
-    inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadOrgImpact, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat, restartSeat,
+    inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadOrgImpact, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, changeSeatMemory, dreamSeat, restartSeat,
     runSchedulerJob, refreshAgentQuota, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,

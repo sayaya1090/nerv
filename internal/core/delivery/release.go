@@ -109,6 +109,7 @@ type MilestoneCompletion struct {
 }
 
 type TestMilestone struct {
+	PublicationScope *PublicationScope `json:"publication_scope,omitempty"`
 	VerificationHold *VerificationHold `json:"verification_hold,omitempty"`
 	DeploymentProof  *DeploymentProof  `json:"deployment_proof,omitempty"`
 	DefectRef        string            `json:"defect_ref,omitempty"`
@@ -191,7 +192,7 @@ func (rs ReleaseState) CanDeploy() bool {
 
 // CanRollback reports whether a Release has actually been deployed and can be rolled back.
 func (rs ReleaseState) CanRollback() bool {
-	return rs == ReleaseReleased || rs == ReleaseRollbackFailed
+	return rs == ReleaseBackMerging || rs == ReleaseReleased || rs == ReleaseRollbackFailed
 }
 
 // VerifiedDecision carries the authenticated Kind, target entity RefID, pinned TargetSHA, CaseID, SelectedOption,
@@ -262,6 +263,7 @@ func NormalizePinnedReleasePRs(in []PinnedReleasePR) []PinnedReleasePR {
 }
 
 type Release struct {
+	BackMerge          *BackMergeMilestone       `json:"back_merge_milestone,omitempty"`
 	BackMergeCaseID    string                    `json:"back_merge_case_id,omitempty"`
 	TestPlanReview     *TestPlanReview           `json:"test_plan_review,omitempty"`
 	TestDispatches     map[string]TestDispatch   `json:"test_dispatches,omitempty"`
@@ -343,6 +345,8 @@ func (r Release) PinnedPRFor(repo string, number int) (PinnedReleasePR, bool) {
 
 // ReadinessReport summarizes whether a Release is safe to deploy and lists human-readable blockers.
 type ReadinessReport struct {
+	PublicationKind  string   `json:"publication_kind,omitempty"`
+	Unverified       []string `json:"publication_unverified,omitempty"`
 	Ready            bool     `json:"ready"`
 	MilestonesPassed int      `json:"milestones_passed"`
 	MilestonesTotal  int      `json:"milestones_total"`
@@ -798,9 +802,16 @@ func (r Release) checkReadiness(issues map[string]Issue, resolvedDecisions map[s
 		}
 	}
 	for _, m := range r.TestSchedule {
+		if m.IndependentDeployment() {
+			rep.PublicationKind = PagesPublication
+			if m.OfflinePublication() {
+				rep.PublicationKind = OfflinePublication
+				rep.Unverified = []string{"github_access", "github_authentication", "remote_publication", "github_pages"}
+			}
+		}
 		if m.Status == MilestonePassed {
 			if m.IndependentDeployment() && !m.ValidDeploymentProof(r) {
-				rep.Blockers = append(rep.Blockers, "독립 배포 증빙 미확인: "+m.MilestoneID)
+				rep.Blockers = append(rep.Blockers, "독립 배포 증빙 미확인: "+m.MilestoneID+" ("+rep.PublicationKind+")")
 				continue
 			}
 			if ok, reason := r.MilestoneVerificationMatchesCandidate(m); ok {
@@ -881,6 +892,8 @@ func RenderReleaseMarkdown(r Release, issues map[string]Issue, resolvedDecisions
 	readiness := r.CheckReadiness(issues, resolvedDecisions)
 	statusBadge := "승인 대기 / 점검 중"
 	switch {
+	case r.State == ReleaseBackMerging:
+		statusBadge = "배포 성공 · 역병합 진행 중"
 	case r.State == ReleaseRolledBack:
 		statusBadge = "긴급 롤백됨 (Rolled Back)"
 	case r.State == ReleaseReleased:

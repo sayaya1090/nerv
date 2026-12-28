@@ -72,8 +72,9 @@ async function check(browser, width) {
   }
   try {
     await login('/');
-    const board = page.locator('.dash');
+    const board = page.locator('#nerv-view > .dash[data-panel-key="dashboard-shell"]');
     await board.waitFor();
+    assert.equal(await page.locator('#nerv-view .dash').count(), 1, 'overview and details share one dashboard root');
     assert.equal(new URL(page.url()).pathname,'/dashboard');
     assert.equal(await page.locator('.dash-actions article').count(),4);
     assert.match(await page.locator('.dash-actions article').first().innerText(),/conflict/);
@@ -103,19 +104,15 @@ async function check(browser, width) {
     assert.equal(await board.locator('.dash-gate-unknown').count(),1);
     assert.match(await board.locator('.dash-active-work').textContent(),/qa/);
     assert.match(await board.locator('.dash-active-work .dash-action-link').getAttribute('href'),/work\/runs\/RUN-2/);
-    // CASE-NERV-1008: flow ratio bar, 7d trend SVG, release stage lineage bar, companion rails + workload-bar, and hill chart
+    // CASE-NERV-1008 / CASE-NERV-1068: flow ratio bar, 7d trend SVG, release stage lineage bar, companion rails + workload-bar (hill chart removed)
     await board.locator('.dash-flow-ratio a').first().waitFor();
     await board.locator('.dash-trend-svg').waitFor();
     assert.ok((await board.locator('.dash-stage-bar .dash-stage-node').count()) >= 2);
     assert.ok((await board.locator('.dash-stage-bar .dash-stage-node[data-tone="blocked"]').count()) >= 1);
     assert.ok((await board.locator('.dash-rails .dash-rail-row').count()) >= 2);
     assert.ok((await board.locator('.workload-bar.dash-rail-workload').count()) >= 2);
-    assert.equal(await board.locator('.dash-hill .dash-hill-svg .hill-pin').count(), 2);
-    assert.equal(await board.locator('.dash-hill .dash-hill-svg .hill-pin[data-alert="true"]').count(), 2);
-    const hillLink = board.locator('.dash-hill-pin-link').first();
-    await hillLink.focus();
-    assert.equal(await hillLink.evaluate(el => document.activeElement === el), true, 'hill pin link must be keyboard-focusable');
-    const vizClipped = await board.locator('.dash-rail-row, .dash-hill, .dash-flow-viz').evaluateAll(els => els.some(e => e.scrollWidth > e.clientWidth + 2));
+    assert.equal(await board.locator('.dash-hill, .dash-hill-svg').count(), 0, 'hill chart must be removed from /dashboard');
+    const vizClipped = await board.locator('.dash-rail-row, .dash-flow-viz').evaluateAll(els => els.some(e => e.scrollWidth > e.clientWidth + 2));
     assert.equal(vizClipped, false, 'dashboard visualizations must not clip horizontally at width ' + width);
     if (width <= 430) {
       const orderOk = await page.evaluate(() => {
@@ -125,9 +122,15 @@ async function check(browser, width) {
       });
       assert.equal(orderOk, true, 'mobile dashboard must display actions before releases');
     }
-    await page.locator('.dash-bar select').nth(1).selectOption('qa');
+    const pickDashSelect = async (locator, val) => {
+      await locator.evaluate((el, v) => {
+        el.value = v;
+        el.dispatchEvent(new Event('change', {bubbles: true}));
+      }, val);
+    };
+    await pickDashSelect(page.locator('.dash-bar md-outlined-select[name="seat_id"]'), 'qa');
     await page.waitForURL(/seat_id=qa/);
-    await page.locator('.dash-bar select').first().selectOption('case');
+    await pickDashSelect(page.locator('.dash-bar md-outlined-select[name="type"]'), 'case');
     await page.waitForURL(/type=case/);
     await page.locator('.dash-metrics [data-flow="scheduled"] strong').getByText('0').waitFor();
     const running = page.locator('[data-flow="running"]');
@@ -150,18 +153,18 @@ async function check(browser, width) {
     await page.goBack();
     await page.locator('.dash-actions').waitFor();
     fail=true;
-    await page.locator('.dash-top button').click();
+    await page.locator('.dash-top .dash-refresh-btn').click();
     await page.locator('.dash [role=alert]').waitFor();
     fail=false;
     recovered=true;
-    await page.locator('.dash-top button').click();
+    await page.locator('.dash-top .dash-refresh-btn').click();
     await page.locator('.dash [role=alert]').waitFor({state:'detached'});
     assert.equal(await page.locator('.dash-actions article').count(),3);
     assert.doesNotMatch(await board.innerText(),/conflict/);
     if (width === 360 || width === 1440) {
       await page.evaluate(()=>window.NervConsole.go('/dashboard'));
       await board.locator('.dash-kpi[data-flow="scheduled"] strong').getByText('1').waitFor();
-      const refresh = board.locator('.dash-top button');
+      const refresh = board.locator('.dash-top .dash-refresh-btn');
       releaseFailure = true;
       await refresh.click();
       await board.locator('#dash-sync').filter({hasText:/Refreshing|갱신 중/i}).waitFor();

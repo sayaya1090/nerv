@@ -122,3 +122,31 @@ test('waiver tracks non-submission and only confirms matching ledger state after
   }
   assert.deepEqual(notices,['shell.waiver.unknown','shell.waiver.unknown','shell.waiver.saved']);
 });
+
+test('Publication approval is candidate-bound and cannot be queued offline', () => {
+  const shell = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/12-releases-and-peers.js'), 'utf8');
+  const update = shell.slice(shell.indexOf('function updateMilestoneMeta('), shell.indexOf('function uploadMilestoneAttachment('));
+  const send = new Function('postManagerAction', 'workspaceID', update + '; return updateMilestoneMeta;')(
+    (url, body, options) => ({url, body, options}), 'nerv');
+  const scope = {kind:'offline_call', candidate_sha:'a'.repeat(40)};
+  const result = send('rel', 'out-of-band-deploy', JSON.stringify({publication_scope:scope}));
+  assert.deepEqual(result.body.publication_scope, scope);
+  assert.equal(result.options.queueable, false);
+  assert.equal(send('rel', 'other', '{}').options.queueable, true);
+});
+
+test('release retrospective is on demand, fresh and scoped to the initiating workspace', async () => {
+  const shell = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/09-manager-actions.js'), 'utf8');
+  const src = shell.slice(shell.indexOf('async function loadReleaseRetrospective'), shell.indexOf('async function loadConnectorCI'));
+  const calls = [], results = [];
+  const [load, switchWorkspace] = new Function('request', 'zone', 'workspaceID',
+    src + '; return [loadReleaseRetrospective, () => { workspaceID = "other"; }];'
+  )(async (url, opts) => { calls.push([url, opts]); return {release_id:'rel &'}; }, 'secure', 'nerv');
+  assert.equal(calls.length, 0);
+  await load('rel &', data => results.push(JSON.parse(data)));
+  assert.deepEqual(calls[0], ['/api/releases?zone=secure&retrospective=rel%20%26', {skipEtag:true}]);
+  const pending = load('rel &', data => results.push(JSON.parse(data)));
+  switchWorkspace();
+  await pending;
+  assert.deepEqual(results, [{release_id:'rel &'}]);
+});

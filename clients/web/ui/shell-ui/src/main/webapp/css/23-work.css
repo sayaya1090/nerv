@@ -185,7 +185,32 @@
   min-width: 0;
 }
 .work-tools-filters { flex: 1 1 360px; }
-.work-search { flex: 1 1 240px; flex-wrap: nowrap; }
+.work-search { flex: 1 1 240px; flex-wrap: nowrap; align-items: center; }
+.work-search-field {
+  flex: 1 1 180px;
+  min-width: 0;
+  max-width: 100%;
+  --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-medium, 12px);
+  --md-outlined-text-field-top-space: 10px;
+  --md-outlined-text-field-bottom-space: 10px;
+}
+.work-filter-select {
+  flex: 0 1 160px;
+  min-width: 0;
+  max-width: 100%;
+  --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-medium, 12px);
+  --md-outlined-select-text-field-top-space: 10px;
+  --md-outlined-select-text-field-bottom-space: 10px;
+}
+.work-search-btn {
+  flex: 0 0 auto;
+  --md-filled-tonal-button-container-height: 44px;
+}
+.work-sort-btn,
+.work-reset-btn {
+  flex: 0 0 auto;
+  --md-outlined-button-container-height: 36px;
+}
 .work-tools select { flex: 0 1 125px; text-overflow: ellipsis; }
 .work-partial { justify-content: space-between; color: var(--md-sys-color-error); }
 .work-create-menu { position: relative; margin-inline-start: auto; }
@@ -218,8 +243,7 @@
   border-radius: var(--md-sys-shape-corner-medium, 12px);
   box-shadow: 0 4px 12px rgb(0 0 0 / 15%);
 }
-.work-tools input[type=search], .work-tools select, .work-tools button, .work-tools a,
-.work-reset-btn, .work-sort-btn {
+.work-tools input[type=search], .work-tools select, .work-tools button, .work-tools a {
   border: 1px solid var(--md-sys-color-outline);
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
@@ -234,14 +258,6 @@
 .work-archive input { width: 18px; height: 18px; accent-color: var(--md-sys-color-primary); }
 .work-tools input[type=search] { flex: 1 1 180px; }
 .work-tools button, .work-tools a { cursor: pointer; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); border-color: transparent; }
-.work-tools .work-reset-btn, .work-empty-state .work-reset-btn, .work-sort-btn {
-  cursor: pointer;
-  background: transparent;
-  color: var(--md-sys-color-primary);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  font-weight: 600;
-  font-size: 0.85rem;
-}
 .work-tools .work-create-link {
   justify-content: flex-start;
   background: transparent;
@@ -441,7 +457,9 @@
     gap: 6px;
   }
   .work-all-tools .work-search { grid-column: 1 / -1; }
-  .work-all-tools select { grid-column: span 2; width: 100%; }
+  .work-all-tools select,
+  .work-all-tools .work-filter-select { grid-column: span 3; width: 100%; min-width: 0; max-width: 100%; }
+  .work-all-tools .work-filter-select:last-of-type:nth-of-type(odd) { grid-column: 1 / -1; }
   .work-all-tools .work-archive { grid-column: span 3; }
   .work-all-tools .work-create-menu { grid-column: 4 / -1; }
   .work-create-menu summary { padding-inline: 10px; font-size: 0.875rem; }
@@ -609,12 +627,96 @@
 .seat-hub-tabs { min-width: 0; max-width: 100%; overflow-x: auto; }
 .seat-hub-tabs md-primary-tab { flex: 1 0 auto; white-space: nowrap; }
 
-/* CASE-NERV-1009: work visualizations (stacked ratio bar, owner workload strip, compact hill chart, routine spark dots, run duration bar) */
+/* CASE-NERV-1009 / CASE-NERV-1069: compact work visualizations, role cue, and run audit log cards */
+.work-summary-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.work-role-cue {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.work-role-cue[data-role-surface="runs"] {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 35%, var(--md-sys-color-outline-variant));
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-primary);
+}
 .work-viz-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 10px;
   min-width: 0;
+}
+.work-viz-grid.work-viz-compact .work-viz-card {
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: var(--md-sys-shape-corner-medium, 12px);
+}
+.work-viz-grid.work-viz-compact .work-owner-chip {
+  min-width: 96px;
+  min-height: 36px;
+  padding: 4px 9px;
+  gap: 3px;
+}
+.work-view .work-row-runs-link {
+  font-size: 0.76rem;
+  min-height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface-variant);
+  text-decoration: none;
+}
+.work-view .work-row-runs-link:hover {
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-primary);
+}
+.work-run-card {
+  border-inline-start: 3px solid var(--md-sys-color-outline-variant);
+}
+.work-run-card[data-tone="active"] { border-inline-start-color: var(--md-sys-color-primary); }
+.work-run-card[data-tone="success"] { border-inline-start-color: var(--md-sys-color-secondary); }
+.work-run-card[data-tone="warning"] { border-inline-start-color: var(--md-sys-color-tertiary); }
+.work-run-card[data-tone="error"] { border-inline-start-color: var(--md-sys-color-error); }
+.work-run-error-preview {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 4px 0 0;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-error) 35%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--md-sys-color-error-container) 55%, var(--md-sys-color-surface));
+  color: var(--md-sys-color-on-error-container);
+  font-size: 0.8rem;
+  min-width: 0;
+}
+.work-run-error-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--md-sys-color-error);
+  color: var(--md-sys-color-on-error);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+.work-run-error-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--nerv-font-mono, monospace);
 }
 .work-viz-card {
   display: flex;
@@ -783,60 +885,6 @@
 .work-owner-bar .workload-bar-cases { background: var(--md-sys-color-primary); }
 .work-owner-bar .workload-bar-routines { background: var(--md-sys-color-tertiary); }
 
-/* Compact Hill Chart on /work/cases */
-.work-hill-svg {
-  width: 100%;
-  max-width: 460px;
-  height: 88px;
-  display: block;
-  margin-inline: auto;
-}
-.work-hill-curve {
-  fill: none;
-  stroke: var(--md-sys-color-outline);
-  stroke-width: 2;
-}
-.work-hill-mid {
-  stroke: var(--md-sys-color-outline-variant);
-  stroke-width: 1;
-  stroke-dasharray: 3 3;
-}
-.work-hill-svg .hill-pin {
-  fill: var(--md-sys-color-primary);
-  stroke: var(--md-sys-color-surface);
-  stroke-width: 1.5;
-}
-.work-hill-svg .hill-pin[data-alert="true"] {
-  fill: var(--md-sys-color-error);
-}
-.work-hill-axis {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.76rem;
-  color: var(--md-sys-color-on-surface-variant);
-  padding-inline: 4px;
-}
-.work-hill-pins {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.work-view .work-hill-pin-link {
-  min-height: 32px;
-  padding: 2px 10px;
-  border-radius: var(--md-sys-shape-corner-full, 9999px);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface);
-  color: var(--md-sys-color-on-surface);
-  font-family: var(--nerv-font-mono, monospace);
-  font-size: 0.78rem;
-}
-.work-view .work-hill-pin-link[data-alert="true"] {
-  border-color: var(--md-sys-color-error);
-  background: var(--md-sys-color-error-container);
-  color: var(--md-sys-color-on-error-container);
-}
-
 /* Routine recent run spark dots & schedule indicators */
 .work-routine-viz {
   display: flex;
@@ -942,9 +990,6 @@
   .work-view .work-owner-chip {
     flex: 1 1 calc(50% - 4px);
     min-width: 0;
-  }
-  .work-view .work-hill-pin-link {
-    min-height: 40px;
   }
 }
 }

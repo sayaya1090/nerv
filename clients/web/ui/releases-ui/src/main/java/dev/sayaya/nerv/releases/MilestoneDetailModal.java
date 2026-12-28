@@ -54,6 +54,68 @@ final class MilestoneDetailModal {
         return "tone-neutral";
     }
 
+    // Only replace this section when a new sampled snapshot arrives. Leave
+    // the operator's in-progress checklist, evidence and comment edits intact.
+    void updateSoak(Element dialog, String relId) {
+        HTMLElement section = (HTMLElement) dialog.querySelector("[data-soak]");
+        if (section == null) return;
+        JSONObject report = host.soakReports.get(relId);
+        String signature = report == null ? "-" : report.toString();
+        if (signature.equals(section.getAttribute("data-snapshot"))) return;
+        section.setAttribute("data-snapshot", signature);
+        section.textContent = "";
+        add(section, "h3", Labels.t("releases.soak.title", "서버 관측 · 참고용"));
+        if (report == null) {
+            add(section, "p", Labels.t("releases.soak.unavailable", "계측 정보 없음 · 실행 버전과 권한을 확인하세요."));
+            return;
+        }
+        add(section, "p", Labels.t("releases.soak.optional", "관측값과 누락은 릴리즈 판정에 자동 반영되지 않습니다.")).className = "panel-sub";
+        field(section, Labels.t("releases.soak.binary", "실행 SHA"), str(report, "sha"));
+        field(section, Labels.t("releases.soak.candidate", "후보 SHA"), str(report, "candidate_sha"));
+        String smoke = str(report, "authenticated_console_smoke");
+        if (!smoke.isEmpty()) field(section, Labels.t("releases.soak.smoke", "인증 콘솔 점검 · SHA/실행 ID"), smoke);
+        if (!str(report, "since").isEmpty()) field(section, Labels.t("releases.soak.since", "자체 배포 완료 (UTC)"), str(report, "since"));
+        field(section, Labels.t("releases.soak.instance", "인스턴스"), str(report, "instance") + " · " + str(report, "started"));
+        field(section, Labels.t("releases.soak.source", "근거"), str(report, "source"));
+        String unknown = Labels.t("releases.soak.unknown", "미확인");
+        String restarts = str(report, "restarts");
+        field(section, Labels.t("releases.soak.restarts", "배포 후 재시작"), restarts.isEmpty() ? unknown : restarts);
+        if (!str(report, "from").isEmpty()) {
+            field(section, "UTC", str(report, "from") + " → " + str(report, "to"));
+            field(section, Labels.t("releases.soak.samples", "RSS 표본 / 누락"), str(report, "samples") + " / " + str(report, "rss_missing"));
+            if (num(report, "samples") > 0) {
+                field(section, Labels.t("releases.soak.rss", "RSS 처음 / 마지막 / 최대 (MiB)"),
+                    mib(report, "rss_first_bytes") + " / " + mib(report, "rss_last_bytes") + " / " + mib(report, "rss_peak_bytes"));
+            }
+        }
+        if (obj(report, "ws") != null) {
+            add(section, "p", Labels.t("releases.soak.legend", "연결 표본 / 신규 / 활성 / 정상 종료 / 비정상 종료 / 전송 오류"));
+            for (String key : new String[]{"ws", "sse"}) {
+                JSONObject t = obj(report, key);
+                field(section, key.equals("ws") ? "WebSocket" : "SSE", num(t, "observed") == 0
+                    ? Labels.t("releases.soak.empty", "표본 없음")
+                    : counts(t, "observed", "opened", "active", "normal", "abnormal", "write_errors"));
+            }
+            field(section, Labels.t("releases.soak.tls", "TLS · 인증서 / 평문 / 시간 초과 / EOF / 기타"),
+                obj(report, "tls") == null ? Labels.t("releases.soak.noTLS", "이 프로세스에서 TLS 미관측") : counts(obj(report, "tls"), "certificate", "plain_http", "timeout", "eof", "other"));
+        }
+        for (JSONValue reason : values(report, "gaps")) {
+            String code = reason.isString().stringValue();
+            add(section, "p", Labels.t("releases.soak." + code, code)).className = "panel-sub";
+        }
+        add(section, "p", Labels.t("releases.soak.resume", str(report, "resume")));
+    }
+
+    private static String counts(JSONObject data, String... keys) {
+        List<String> parts = new ArrayList<>();
+        for (String key : keys) parts.add(str(data, key));
+        return String.join(" / ", parts);
+    }
+
+    private static String mib(JSONObject data, String key) {
+        return "" + Math.round(num(data, key) / 104857.6) / 10.0;
+    }
+
     static String dueDateUrgencyTone(String dueDate, boolean done) {
         if (done || dueDate == null || dueDate.length() < 10) return "is-normal";
         String today = currentIsoDate();
@@ -199,6 +261,17 @@ final class MilestoneDetailModal {
         HTMLElement body = add(dialog, "div", "");
         body.setAttribute("slot", "content");
         body.className = "ms-modal-body";
+        JSONObject observation = host.soakReports.get(relId);
+        if ("post-prod-soak".equals(msId) || (observation != null && !msId.isEmpty()
+                && msId.equals(str(observation, "deployment_milestone_id"))
+                && str(m, "stage_id").equals(str(observation, "stage_id")))) {
+            add(body, "section", "").setAttribute("data-soak", "");
+            updateSoak(dialog, relId);
+        }
+
+        if ("out-of-band-deploy".equals(msId) && MilestoneMode.AGENT_AUTO.matches(str(m, "mode"))) {
+            publicationSection(body, mRel, m, relId, msId, editable, close);
+        }
 
         // 1. Assignee + Due Date row
         HTMLElement metaGrid = add(body, "div", "");
@@ -365,7 +438,7 @@ final class MilestoneDetailModal {
         // 3. Checklist section (works on BOTH manual and CI-auto!)
         HTMLElement chkSec = add(body, "section", "");
         chkSec.className = "ms-modal-section";
-        renderMilestoneChecklist(chkSec, relId, msId, host.objects(m, "checklist"), editable);
+        renderMilestoneChecklist(chkSec, relId, msId, host.objects(m, "checklist"), editable, MilestoneKanban.offline(m));
 
         // 4. Attachments section (external links)
         HTMLElement attSec = add(body, "section", "");
@@ -541,7 +614,66 @@ final class MilestoneDetailModal {
         dialog.setAttribute("open", "");
     }
 
-    void renderMilestoneChecklist(HTMLElement card, String relId, String msId, List<JSONObject> initialItems, boolean editable) {
+    private void publicationSection(HTMLElement body, JSONObject rel, JSONObject m, String relId, String msId, boolean editable, Runnable close) {
+        boolean offline = MilestoneKanban.offline(m);
+        JSONObject scope = obj(m, "publication_scope");
+        HTMLElement section = add(body, "div", "");
+        section.style.setProperty("overflow-wrap", "anywhere");
+        if (scope != null) {
+            add(section, "div", str(scope, "approved_by") + " · " + str(scope, "approved_at") + " · " + str(scope, "reason"));
+            if (offline) {
+                add(section, "div", "workflow_sha256 " + str(scope, "workflow_sha256"));
+                add(section, "div", "publish_run_sha256 " + str(scope, "publish_run_sha256"));
+            }
+        }
+        JSONObject proof = obj(m, "deployment_proof");
+        JSONObject call = proof == null ? null : obj(proof, offline ? "offline_call" : "pages");
+        if (call != null) {
+            add(section, "div", str(call, "source_sha") + " · " + str(call, "drill_run_id") + " · " + str(call, "runner"));
+            if (offline) {
+                add(section, "div", str(call, "destination") + " · " + str(call, "branch"));
+                add(section, "div", "push " + str(call, "push_at") + " · SSH " + str(call, "ssh_at") + " · restore " + str(call, "restored_at"));
+            }
+            add(section, "div", str(call, "basis"));
+        }
+        String status = str(m, "status");
+        JSONObject dep = rel == null ? null : obj(rel, "deployment");
+        String sha = dep == null ? "" : str(dep, "candidate_sha");
+        if (!editable || !Host.canManage() || sha.isEmpty() ||
+                !("pending".equals(status) || "blocked".equals(status))) return;
+        HTMLElement form = add(section, "details", "");
+        add(form, "summary", Labels.t("releases.ms.change", "게시 증빙 유형 변경"));
+        add(form, "div", sha);
+        add(form, "div", offline ? Labels.t("releases.ms.pages", "실제 Pages 게시 증빙 필요") : Labels.t("releases.ms.offline", "격리 게시 호출만 검증 · GitHub 접속·인증·원격 게시·Pages 미검증"));
+        HTMLElement workflow = offline ? null : mdTextField(form, "console-demo-pages.yml SHA-256", "", "", "text", "ms-owner-input", false);
+        HTMLElement publish = offline ? null : mdTextField(form, "Publish run SHA-256", "", "", "text", "ms-owner-input", false);
+        HTMLElement reason = mdTextField(form, Labels.t("releases.ms.reason", "변경 사유"), "", "", "text", "ms-owner-input", false);
+        HTMLElement submit = add(form, "md-outlined-button", offline ? Labels.t("releases.ms.switchPages", "실제 게시 검증으로 변경") : Labels.t("releases.ms.switchOffline", "격리 호출 검증 승인"));
+        HTMLElement error = add(form, "div", "");
+        error.setAttribute("role", "alert");
+        submit.addEventListener("click", evt -> {
+            String why = fieldValue(reason).trim();
+            String wf = offline ? "" : fieldValue(workflow).trim();
+            String run = offline ? "" : fieldValue(publish).trim();
+            if (why.isEmpty() || (!offline && (!wf.matches("[a-f0-9]{64}") || !run.matches("[a-f0-9]{64}")))) {
+                error.textContent = Labels.t("releases.ms.invalidScope", "변경 사유와 필요한 SHA-256 값(소문자 64자리)을 확인하세요.");
+                return;
+            }
+            if (!DomGlobal.confirm(Labels.t("releases.ms.confirmScope", "기존 chk-3을 이력에 남기고 다시 검증합니다. 변경하시겠습니까?"))) return;
+            JSONObject approval = new JSONObject();
+            approval.put("kind", new JSONString(offline ? "pages" : "offline_call"));
+            approval.put("candidate_sha", new JSONString(sha));
+            approval.put("reason", new JSONString(why));
+            approval.put("workflow_sha256", new JSONString(wf));
+            approval.put("publish_run_sha256", new JSONString(run));
+            JSONObject patch = new JSONObject();
+            patch.put("publication_scope", approval);
+            Host.updateMilestoneMeta(relId, msId, patch.toString());
+            close.run();
+        });
+    }
+
+    void renderMilestoneChecklist(HTMLElement card, String relId, String msId, List<JSONObject> initialItems, boolean editable, boolean offline) {
         String idPrefix = "ms-check-" + (++nextChecklistId) + "-";
         HTMLElement box = add(card, "div", "");
         box.className = "ms-checklist";
@@ -588,7 +720,7 @@ final class MilestoneDetailModal {
                     HTMLElement cb = add(row, "md-checkbox", "");
                     cb.className = "ms-chk-box";
                     cb.id = idPrefix + idx;
-                    String itemLabel = str(it, "label");
+                    String itemLabel = offline && "chk-3".equals(str(it, "id")) ? Labels.t("releases.ms.offlineItem", "격리 서버 중단 중 독립 러너의 게시 호출 확인") : str(it, "label");
                     cb.setAttribute("aria-label", itemLabel);
                     setMdChecked(cb, isChecked);
                     if (!editable) cb.setAttribute("disabled", "");

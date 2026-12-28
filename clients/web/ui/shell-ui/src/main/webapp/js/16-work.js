@@ -113,12 +113,6 @@
     return "neutral";
   }
 
-  const WORK_HILL_POS = {
-    triage: 10, investigating: 22, coordinating: 32, pact_drafted: 40,
-    at_risk: 44, blocked: 45, blocked_on_decision: 46, crest_review: 49,
-    cell_running: 66, gate_checking: 80, integrating: 90
-  };
-
   function workStatusBuckets(rows) {
     const order = ["active", "warning", "error", "success", "neutral"];
     const groups = new Map(order.map(tone => [tone, {tone, count: 0, statusCounts: new Map()}]));
@@ -156,28 +150,6 @@
     return Array.from(map.values()).sort((a, b) => b.total - a.total || a.seat.localeCompare(b.seat));
   }
 
-  function workHillPoints(rows) {
-    const points = [];
-    const bucketCounts = new Map();
-    for (const row of rows || []) {
-      if (row?.type !== "case" || row.archived) continue;
-      const c = row.data || {};
-      const state = String(c.state || row.status || "");
-      if (c.aborted || state === "closed" || state === "verified") continue;
-      const baseX = WORK_HILL_POS[state] ?? 28;
-      const slot = bucketCounts.get(baseX) || 0;
-      bucketCounts.set(baseX, slot + 1);
-      const offset = slot === 0 ? 0 : (slot % 2 === 1 ? 1 : -1) * Math.ceil(slot / 2) * 3.5;
-      const x = Math.max(6, Math.min(94, baseX + offset));
-      const y = 84 - 62 * Math.sin((Math.PI * x) / 100);
-      const meta = c.dashboard || {};
-      const alert = Boolean(meta.held || meta.checked || c.retry_blocker ||
-        ["at_risk", "blocked", "blocked_on_decision", "failed", "interrupted"].includes(state));
-      points.push({id: row.id, title: row.title || row.id, state, seat: row.seat || "", x, y, alert});
-    }
-    return points;
-  }
-
   function workRoutineSparkline(routine, runsCollection) {
     const r = routine || {};
     const id = r.id;
@@ -209,6 +181,17 @@
     const fail = recent.filter(item => workStatusTone(item.status) === "error").length;
     const total = recent.length;
     return {dots, ok, fail, total, rate: total ? Math.round((ok / total) * 100) : null};
+  }
+
+  function workRunErrorPreview(run, status) {
+    const r = run || {};
+    const tone = workStatusTone(status || r.status);
+    const candidates = [r.error, r.runtime_error, r.last_error, tone === "error" ? r.headline : "", tone === "error" ? r.summary : ""];
+    for (const raw of candidates) {
+      const cleaned = String(raw || "").replace(/\s+/g, " ").trim();
+      if (cleaned) return cleaned;
+    }
+    return "";
   }
 
   function workRunSummary(rows) {
@@ -417,7 +400,7 @@
         const summary = root?.querySelector?.(".work-result-summary");
         if (focusWorkElement(summary)) return true;
       }
-      const input = root?.querySelector?.('.work-tools input[name="q"]');
+      const input = root?.querySelector?.('.work-tools md-outlined-text-field[name="q"], .work-tools input[name="q"]');
       if (focusWorkElement(input)) {
         try { const len = input.value.length; input.setSelectionRange?.(len, len); } catch { /* ignore */ }
         return true;
@@ -592,6 +575,7 @@
     // 2. Reconcile body sections after .work-header-shell
     const sectionKey = el => {
       if (el.classList?.contains("work-header-shell")) return "header";
+      if (el.classList?.contains("work-routine-editor-host")) return "routine-editor";
       if (el.classList?.contains("work-list")) return "list";
       if (el.classList?.contains("work-detail-bar")) return "detail-bar";
       if (el.classList?.contains("work-viz-band")) return "viz-band";
@@ -617,7 +601,10 @@
         continue;
       }
       const existing = curSections.get(k);
-      if (k === "list" && existing) {
+      if (k === "routine-editor" && existing && existing.dataset?.editorKey === nch.dataset?.editorKey) {
+        keepSections.add(existing);
+        desiredSections.push(existing);
+      } else if (k === "list" && existing) {
         reconcileWorkChildList(existing, nch);
         keepSections.add(existing);
         desiredSections.push(existing);
@@ -695,10 +682,12 @@
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
       const currentListUrl = appPath() + location.search;
       const isLiveRefresh = Boolean(typeof workLastRenderRefresh !== "undefined" && workLastRenderRefresh);
-      const cacheScope = [typeof zone !== "undefined" ? zone : "", owner || ""].join(":");
+      const activeWorkspace = body.workspace_id || (typeof workspaceID !== "undefined" ? workspaceID : "") || "";
+      const cacheScope = JSON.stringify([typeof zone !== "undefined" ? zone : "", activeWorkspace, owner || ""]);
       const tabCounts = workTabCounts(rows, runs, route, cacheScope);
       const curLang = typeof lang !== "undefined" ? lang : "";
-      const shellKey = JSON.stringify(["work-shell", route.owner, route.tab, route.id, curLang]);
+      // Routine editor handlers capture the workspace even when the rows are identical.
+      const shellKey = JSON.stringify(["work-shell", cacheScope, route.tab, route.id, curLang]);
       const host = renderPanel(parent, panelKey, shellKey, root => {
         const div = document.createElement("div");
         div.className = "work-view-host";
@@ -707,7 +696,7 @@
       const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]);
       if (host && host.__workVisualSig !== visualSig) {
         const staging = document.createElement("div");
-        renderWork(staging, {...route, seatName}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+        renderWork(staging, {...route, seatName, seatNames: names, workspaceId: activeWorkspace}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
         reconcileWorkDom(host, staging.firstElementChild);
         host.__workVisualSig = visualSig;
       }
@@ -753,7 +742,7 @@
     return curPath + (qs ? "?" + qs : "");
   }
 
-  function renderWork(root, {owner, tab, id, seatName = sid => sid}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
+  function renderWork(root, {owner, tab, id, seatName = sid => sid, seatNames = new Map(), workspaceId = ""}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
     const text = key => t("work." + key, key);
     const enc = encodeURIComponent;
     function add(parent, tag, label, cls) {
@@ -775,6 +764,7 @@
       return a;
     }
     const wrap = add(root, "section", "", "work-view");
+    wrap.dataset.workSurface = tab || "all";
     const headerShell = add(wrap, "div", "", "work-header-shell");
     const tabsShell = add(headerShell, "div", "", "work-tabs-shell");
     const tabs = add(tabsShell, "nav", "", "work-tabs");
@@ -887,8 +877,7 @@
       const notice = add(wrap, "div", "", "work-partial");
       notice.setAttribute("role", "status");
       add(notice, "span", text(history.partial));
-      const retry = add(notice, "button", t("shell.retry", "Retry"), "work-reset-btn");
-      retry.type = "button";
+      const retry = add(notice, "md-outlined-button", t("shell.retry", "Retry"), "work-reset-btn");
       retry.onclick = () => render();
     }
     if (!id) {
@@ -898,25 +887,67 @@
       bar.setAttribute("data-dirty-ignore", "true");
       const filterGroup = add(bar, "div", "", "work-tools-filters");
       const search = add(filterGroup, "div", "", "work-search");
-      const query = add(search, "input");
-      query.type = "search";
-      query.name = "q";
-      query.placeholder = text("searchPlaceholder");
+      const query = add(search, "md-outlined-text-field", "", "work-search-field");
+      query.setAttribute("type", "search");
+      query.setAttribute("name", "q");
+      query.setAttribute("label", text("searchPlaceholder"));
+      query.setAttribute("placeholder", text("searchPlaceholder"));
       query.setAttribute("aria-label", text("searchPlaceholder"));
       query.value = params.get("q") || "";
+      const selectFields = [];
+      let archiveToggle = null;
+      const submitWorkFilters = e => {
+        if (e && typeof e.preventDefault === "function") e.preventDefault();
+        const next = new URLSearchParams(params);
+        next.delete("cursor");
+        next.delete("page");
+        next.delete("include_archived");
+        next.delete("create");
+        const qVal = String(query.value || "").trim();
+        if (qVal) next.set("q", qVal);
+        else next.delete("q");
+        for (const sf of selectFields) {
+          const v = String(sf.el.value || "").trim();
+          if (v) next.set(sf.key, v);
+          else next.delete(sf.key);
+        }
+        if (archiveToggle && archiveToggle.checked) next.set("include_archived", "1");
+        workPendingFocus = {kind: "search"};
+        go(appPath() + "?" + next);
+      };
+      const onQueryKeydown = e => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          submitWorkFilters();
+        }
+      };
+      if (typeof query.addEventListener === "function") query.addEventListener("keydown", onQueryKeydown);
+      else query.onkeydown = onQueryKeydown;
       function filter(key, label, values) {
-        const field = add(filterGroup, "select");
-        field.name = key;
+        const field = add(filterGroup, "md-outlined-select", "", "work-filter-select");
+        field.setAttribute("name", key);
+        field.setAttribute("label", label);
         field.setAttribute("aria-label", label);
-        field.add(new Option(label, ""));
         const current = params.get(key);
+        const curVal = current === "all" ? "" : current || "";
+        const appendOpt = (caption, val) => {
+          const opt = add(field, "md-select-option", "");
+          opt.setAttribute("value", val);
+          if (val === curVal) opt.setAttribute("selected", "");
+          const hl = add(opt, "div", caption);
+          hl.setAttribute("slot", "headline");
+        };
+        appendOpt(label, "");
         for (const value of new Set([...values, current])) {
           if (!value || value === "all") continue;
           const caption = key === "type" ? text(value + "s") : key === "status" ? workStatusLabel(value) : key === "seat_id" ? seatName(value) : value;
-          field.add(new Option(caption, value));
+          appendOpt(caption, value);
         }
-        field.value = current === "all" ? "" : current || "";
-        field.onchange = () => bar.requestSubmit();
+        field.value = curVal;
+        const onFieldChange = () => submitWorkFilters();
+        if (typeof field.addEventListener === "function") field.addEventListener("change", onFieldChange);
+        else field.onchange = onFieldChange;
+        selectFields.push({key, el: field});
       }
       if (!tab || tab === "runs") filter("type", text("type"), ["case","routine"]);
       if (!owner) filter("seat_id", text("owner"), scoped.map(r => r.seat));
@@ -924,36 +955,28 @@
       if (tab === "runs") filter("range", text("range"), ["24h","7d","30d"]);
       if (!tab || (owner && tab === "cases")) {
         const label = add(filterGroup, "label", "", "work-archive");
-        const toggle = add(label, "input");
-        toggle.type = "checkbox";
-        toggle.name = "include_archived";
-        toggle.value = "1";
-        toggle.checked = params.get(toggle.name) === "1";
-        toggle.onchange = () => bar.requestSubmit();
-        label.append(text("includeArchived"));
+        const toggle = add(label, "md-checkbox", "");
+        toggle.setAttribute("name", "include_archived");
+        toggle.setAttribute("value", "1");
+        toggle.setAttribute("aria-label", text("includeArchived"));
+        toggle.checked = params.get("include_archived") === "1";
+        if (toggle.checked) toggle.setAttribute("checked", "");
+        const onToggleChange = () => submitWorkFilters();
+        if (typeof toggle.addEventListener === "function") toggle.addEventListener("change", onToggleChange);
+        else toggle.onchange = onToggleChange;
+        archiveToggle = toggle;
+        add(label, "span", text("includeArchived"));
       }
-      const searchBtn = add(search, "button", text("search"), "work-search-btn");
-      searchBtn.type = "submit";
-      bar.onsubmit = e => {
-        e.preventDefault();
-        const next = new URLSearchParams(params);
-        next.delete("cursor");
-        next.delete("page");
-        next.delete("include_archived");
-        next.delete("create");
-        for (const [key, value] of new FormData(bar)) {
-          if (value) next.set(key, value);
-          else next.delete(key);
-        }
-        workPendingFocus = {kind: "search"};
-        go(appPath() + "?" + next);
-      };
+      const searchBtn = add(search, "md-filled-tonal-button", text("search"), "work-search-btn");
+      searchBtn.setAttribute("type", "submit");
+      searchBtn.onclick = e => submitWorkFilters(e);
+      bar.onsubmit = submitWorkFilters;
       if (canCreateCase || canCreateRoutine) {
         const createMenu = add(bar, "details", "", "work-create-menu");
         const trigger = add(createMenu, "summary", text("createMenu"));
         const choices = add(createMenu, "div", "", "work-create-choices");
         if (canCreateCase) link(choices, text("newCase"), "/work/cases?create=1", "work-create-link");
-        if (canCreateRoutine) link(choices, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1", "work-create-link");
+        if (canCreateRoutine) link(choices, text("newRoutine"), "/work/routines?new_routine=1" + (owner ? "&seat=" + enc(owner) : ""), "work-create-link");
         createMenu.onkeydown = event => {
           if (event.key !== "Escape" || !createMenu.open) return;
           event.stopPropagation();
@@ -964,73 +987,134 @@
           if (!createMenu.contains(event.relatedTarget)) createMenu.open = false;
         };
       }
-      if (tab === "cases" && !owner) {
-        const hillPoints = workHillPoints(filtered);
-        const hillCard = add(wrap, "section", "", "work-viz-card work-hill-card");
-        hillCard.setAttribute("aria-label", text("hillTitle"));
-        const hillHead = add(hillCard, "div", "", "work-viz-head");
-        add(hillHead, "span", text("hillTitle"), "work-viz-title");
-        const alertCount = hillPoints.filter(p => p.alert).length;
-        const hillMeta = add(hillHead, "div", "", "work-viz-meta");
-        add(hillMeta, "span", text("resultCount").replace("{count}", String(hillPoints.length)), "work-viz-count");
-        if (alertCount) {
-          add(hillMeta, "span", text("hillAlert").replace("{count}", String(alertCount)), "work-viz-alert-pill");
-        }
-        if (!hillPoints.length) {
-          add(hillCard, "p", text("hillEmpty"), "work-viz-empty");
-        } else {
-          const svgNS = "http://www.w3.org/2000/svg";
-          const svg = document.createElementNS ? document.createElementNS(svgNS, "svg") : document.createElement("svg");
-          svg.setAttribute("class", "work-hill-svg");
-          svg.setAttribute("viewBox", "0 0 360 88");
-          svg.setAttribute("role", "img");
-          svg.setAttribute("aria-label", text("hillTitle"));
-          const makeSvg = (tag, attrs) => {
-            const el = document.createElementNS ? document.createElementNS(svgNS, tag) : document.createElement(tag);
-            for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-            return el;
+      if (tab === "cases" && !owner) return;
+      if (tab === "routines" && manage) {
+        const editRoutineId = (params.get("edit_routine") || "").trim();
+        const isNewRoutine = params.get("new_routine") === "1" || params.get("new_routine") === "true";
+        if (isNewRoutine || editRoutineId) {
+          const existingRoutine = editRoutineId
+            ? (scoped.find(row => row.type === "routine" && row.id === editRoutineId)?.data || null)
+            : null;
+          const isUpdate = Boolean(existingRoutine);
+          const editorHost = add(wrap, "div", "", "work-routine-editor-host");
+          editorHost.dataset.editorKey = (isUpdate ? "edit:" + editRoutineId : "new") + ":" + (params.get("seat") || owner || "");
+          const form = add(editorHost, "div", "", "routine-editor-form");
+          form.id = "routine-editor-form";
+          add(form, "h5", isUpdate
+            ? t("agents.routineEditHeading", "자율 루틴 편집")
+            : t("agents.routineNewHeading", "새 컴패니언 자율 루틴 등록"));
+
+          const row1 = add(form, "div", "", "routine-form-grid");
+          const seatSelect = add(row1, "md-outlined-select", "");
+          seatSelect.id = "routine-seat";
+          seatSelect.setAttribute("label", t("agents.routineSeat", "대상 컴패니언"));
+          const seatIds = new Set();
+          for (const [sid] of seatNames) if (sid) seatIds.add(sid);
+          for (const r of scoped) if (r.seat) seatIds.add(r.seat);
+          const prefillSeat = (isUpdate ? existingRoutine.seat_id : (params.get("seat") || owner || "")).trim();
+          if (prefillSeat) seatIds.add(prefillSeat);
+          let selectedSeat = prefillSeat;
+          for (const sid of seatIds) {
+            if (!selectedSeat) selectedSeat = sid;
+            const opt = add(seatSelect, "md-select-option", "");
+            opt.setAttribute("value", sid);
+            if (sid === selectedSeat) opt.setAttribute("selected", "");
+            const lbl = add(opt, "div", seatName(sid));
+            lbl.setAttribute("slot", "headline");
+          }
+          if (selectedSeat) seatSelect.value = selectedSeat;
+
+          const titleField = add(row1, "md-outlined-text-field", "");
+          titleField.id = "routine-title";
+          titleField.setAttribute("label", t("agents.routineTitleField", "루틴 이름"));
+          titleField.setAttribute("placeholder", "Weekly AI Agent Digest");
+          if (isUpdate && existingRoutine.title) titleField.value = existingRoutine.title;
+
+          const schedField = add(row1, "md-outlined-text-field", "");
+          schedField.id = "routine-schedule";
+          schedField.setAttribute("label", t("agents.routineScheduleField", "실행 주기 (Cron 또는 24h / 7d)"));
+          schedField.setAttribute("placeholder", t("agents.routineSchedulePlaceholder", "0 9 * * 1,4 또는 24h"));
+          schedField.value = isUpdate && existingRoutine.schedule ? existingRoutine.schedule : "24h";
+
+          const uriField = add(row1, "md-outlined-text-field", "");
+          uriField.id = "routine-artifact-uri";
+          uriField.setAttribute("label", t("agents.routineArtifactField", "/hub 산출물 URI"));
+          uriField.setAttribute("placeholder", "research/weekly-ai-digest");
+          if (isUpdate && existingRoutine.artifact_uri) uriField.value = existingRoutine.artifact_uri;
+
+          const costField = add(row1, "md-outlined-text-field", "");
+          costField.id = "routine-max-cost";
+          costField.setAttribute("type", "number");
+          costField.setAttribute("label", t("agents.routineMaxCost", "1회 최대 비용 (USD)"));
+          costField.value = isUpdate && existingRoutine.max_cost_usd ? String(existingRoutine.max_cost_usd) : "2";
+
+          const turnsField = add(row1, "md-outlined-text-field", "");
+          turnsField.id = "routine-max-turns";
+          turnsField.setAttribute("type", "number");
+          turnsField.setAttribute("label", t("agents.routineMaxTurns", "1회 최대 턴 수"));
+          turnsField.value = isUpdate && existingRoutine.max_turns ? String(existingRoutine.max_turns) : "12";
+
+          const promptField = add(form, "md-outlined-text-field", "", "routine-prompt-field");
+          promptField.id = "routine-prompt";
+          promptField.setAttribute("type", "textarea");
+          promptField.setAttribute("rows", "3");
+          promptField.setAttribute("label", t("agents.routinePromptField", "자율 탐색 지침"));
+          promptField.setAttribute("placeholder", t("agents.routinePromptPlaceholder", "최신 외부 자료를 탐색하고 직전 버전 대비 변화점만 요약해 /hub 산출물로 발행하세요."));
+          if (isUpdate && existingRoutine.prompt) promptField.value = existingRoutine.prompt;
+
+          const footer = add(form, "div", "", "routine-form-footer");
+          const checks = add(footer, "div", "", "routine-form-checks");
+          const makeCheck = (cid, labelText, initial) => {
+            const lbl = add(checks, "label", "");
+            const cb = add(lbl, "md-checkbox", "");
+            cb.id = cid;
+            cb.checked = Boolean(initial);
+            if (initial) cb.setAttribute("checked", "");
+            add(lbl, "span", labelText);
+            return cb;
           };
-          svg.append(makeSvg("path", {
-            class: "work-hill-curve",
-            d: "M 18 76 C 95 76, 125 18, 180 18 C 235 18, 265 76, 342 76"
-          }));
-          svg.append(makeSvg("line", {class: "work-hill-mid", x1: 180, y1: 12, x2: 180, y2: 78}));
-          for (const pt of hillPoints) {
-            const cx = 18 + (pt.x / 100) * 324;
-            const cy = 76 - 58 * Math.sin((Math.PI * pt.x) / 100);
-            const cEl = makeSvg("circle", {
-              class: "hill-pin",
-              cx: cx.toFixed(1),
-              cy: cy.toFixed(1),
-              r: pt.alert ? 5.5 : 4.5
-            });
-            if (pt.alert) cEl.setAttribute("data-alert", "true");
-            const titleEl = makeSvg("title", {});
-            titleEl.textContent = pt.id + " · " + workStatusLabel(pt.state);
-            cEl.append(titleEl);
-            svg.append(cEl);
-          }
-          hillCard.append(svg);
-          const axis = add(hillCard, "div", "", "work-hill-axis");
-          add(axis, "span", text("hillExplore"));
-          add(axis, "span", text("hillExecute"));
-          const pinLinks = add(hillCard, "div", "", "work-hill-pins");
-          for (const pt of hillPoints.slice(0, 12)) {
-            const targetPath = "/work/cases/" + enc(pt.id);
-            const pinA = link(pinLinks, pt.id, targetPath, "work-hill-pin-link");
-            if (pt.alert) pinA.dataset.alert = "true";
-            pinA.setAttribute("aria-label", pt.id + " · " + workStatusLabel(pt.state) + (pt.seat ? " · " + seatName(pt.seat) : ""));
-            pinA.title = pt.title;
-            pinA.onclick = e => {
-              if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-              e.preventDefault();
-              saveWorkListReturnState(appPath() + location.search, "case:" + pt.id, typeof window !== "undefined" ? window.scrollY : 0);
-              workPendingFocus = {kind: "detail", targetPath};
-              go(targetPath);
+          const enabledCb = makeCheck("routine-enabled", t("agents.routineEnabledLabel", "주기 실행 활성"), !isUpdate || Boolean(existingRoutine.enabled));
+          const notifyCb = makeCheck("routine-notify", t("agents.routineNotifyLabel", "새 산출물 발행 시 알림"), isUpdate && Boolean(existingRoutine.notify_on_change));
+          const proposeCb = makeCheck("routine-propose-on-error", t("agents.routineProposeOnErrorLabel", "오류 시 수신함에 케이스 제안 자동 생성"), !isUpdate || existingRoutine.propose_case_on_error !== false);
+
+          const actions = add(footer, "div", "", "routine-form-actions");
+          const closeEditor = () => {
+            const next = new URLSearchParams(params);
+            next.delete("new_routine");
+            next.delete("edit_routine");
+            next.delete("seat");
+            const qs = next.toString();
+            go(appPath() + (qs ? "?" + qs : ""));
+          };
+          const cancelBtn = add(actions, "md-outlined-button", t("agents.routineCancel", "취소"));
+          cancelBtn.id = "routine-cancel-btn";
+          cancelBtn.onclick = closeEditor;
+          const saveBtn = add(actions, "md-filled-button", t("agents.routineSave", "루틴 저장"));
+          saveBtn.id = "routine-save-btn";
+          saveBtn.onclick = () => {
+            const payload = {
+              seat_id: String(seatSelect.value || selectedSeat || "").trim(),
+              title: String(titleField.value || "").trim(),
+              schedule: String(schedField.value || "").trim(),
+              artifact_uri: String(uriField.value || "").trim(),
+              prompt: String(promptField.value || "").trim(),
+              enabled: Boolean(enabledCb.checked),
+              notify_on_change: Boolean(notifyCb.checked),
+              propose_case_on_error: Boolean(proposeCb.checked)
             };
-          }
+            if (isUpdate) payload.id = existingRoutine.id;
+            if (workspaceId) payload.workspace_id = workspaceId;
+            const mc = parseFloat(String(costField.value || "").trim());
+            if (Number.isFinite(mc) && mc > 0) payload.max_cost_usd = mc;
+            const mt = parseInt(String(turnsField.value || "").trim(), 10);
+            if (Number.isFinite(mt) && mt > 0) payload.max_turns = mt;
+            saveSchedulerRoutine(JSON.stringify(payload), isUpdate, isUpdate ? existingRoutine.id : "", resJson => {
+              let res = {};
+              try { res = JSON.parse(resJson || "{}"); } catch {}
+              if (!res.error) closeEditor();
+            });
+          };
         }
-        return;
       }
       if (activeFilters.length) {
         const filterBar = add(wrap, "div", "", "work-active-filters");
@@ -1070,16 +1154,20 @@
     }
     if (!id) {
       const summaryBar = add(wrap, "div", "", "work-summary-bar");
-      const summary = add(summaryBar, "p", "", "work-result-summary");
+      const summaryMeta = add(summaryBar, "div", "", "work-summary-meta");
+      const summary = add(summaryMeta, "p", "", "work-result-summary");
       summary.setAttribute("role", "status");
       summary.setAttribute("aria-live", "polite");
       summary.setAttribute("tabindex", "-1");
       summary.textContent = activeFilters.length
         ? text("filteredCount") + " " + visible.length
         : text("resultCount").replace("{count}", String(visible.length));
+      if (!owner && (!tab || tab === "runs")) {
+        const roleCue = add(summaryMeta, "span", text(tab === "runs" ? "runsRoleHint" : "allRoleHint"), "work-role-cue");
+        roleCue.dataset.roleSurface = tab === "runs" ? "runs" : "all";
+      }
       if (dateSortable) {
-        const sortBtn = add(summaryBar, "button", text("createdAt") + ": " + text(sortDir === "asc" ? "sortOldest" : "sortNewest"), "work-sort-btn");
-        sortBtn.type = "button";
+        const sortBtn = add(summaryBar, "md-outlined-button", text("createdAt") + ": " + text(sortDir === "asc" ? "sortOldest" : "sortNewest"), "work-sort-btn");
         sortBtn.title = text("sortByCreated");
         sortBtn.onclick = () => {
           const next = new URLSearchParams(params);
@@ -1095,21 +1183,20 @@
         const workloadSource = params.get("seat_id") ? scoped : filtered;
         const workloads = owner ? [] : workOwnerWorkloads(workloadSource);
         if (buckets.length || workloads.length) {
-          const viz = add(wrap, "div", "", "work-viz-grid");
+          const viz = add(wrap, "div", "", "work-viz-grid work-viz-compact");
           if (buckets.length) {
             const card = add(viz, "section", "", "work-viz-card work-status-viz");
             card.setAttribute("aria-label", text("statusDistribution"));
             const head = add(card, "div", "", "work-viz-head");
             add(head, "span", text("statusDistribution"), "work-viz-title");
-            const bar = add(card, "div", "", "work-ratio-bar");
-            bar.setAttribute("role", "group");
-            bar.setAttribute("aria-label", text("statusDistribution"));
             const bucketLabelMap = {
               active: "bucketActive", warning: "bucketWarning", error: "bucketError",
               success: "bucketSuccess", neutral: "bucketNeutral"
             };
             const curStatus = params.get("status") || "";
             const legend = add(card, "div", "", "work-viz-legend");
+            legend.setAttribute("role", "group");
+            legend.setAttribute("aria-label", text("statusDistribution"));
             for (const b of buckets) {
               const bLabel = text(bucketLabelMap[b.tone] || "bucketNeutral");
               const next = new URLSearchParams(params);
@@ -1119,12 +1206,6 @@
               if (isSelected) next.delete("status");
               else if (b.primaryStatus) next.set("status", b.primaryStatus);
               const target = appPath() + (next.toString() ? "?" + next : "");
-              const seg = link(bar, "", target, "work-ratio-seg");
-              seg.dataset.tone = b.tone;
-              if (isSelected) seg.dataset.active = "true";
-              if (seg.style) seg.style.flexGrow = String(b.count);
-              seg.setAttribute("aria-label", bLabel + " " + b.count);
-              seg.title = bLabel + ": " + b.count;
               const leg = link(legend, bLabel + " " + b.count, target, "work-legend-link");
               leg.dataset.tone = b.tone;
               if (isSelected) leg.setAttribute("aria-current", "true");
@@ -1227,7 +1308,7 @@
           link(actions, text("newCase"), "/work/cases?create=1", "work-empty-cta");
         }
         if ((!tab || tab === "routines") && manage) {
-          link(actions, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1", "work-empty-cta");
+          link(actions, text("newRoutine"), "/work/routines?new_routine=1" + (owner ? "&seat=" + enc(owner) : ""), "work-empty-cta");
         }
       }
     }
@@ -1288,12 +1369,16 @@
           missingEl.title = text("dateMissing");
         }
         for (const cell of card.children) cell.setAttribute("role", "cell");
-        const links = add(titleCell, "div", "", "work-links");
+        const links = add(titleCell, "div", "", "work-links work-row-quick-links");
         if (r.source_routine_id) link(links, r.source_routine_id, "/work/routines/" + enc(r.source_routine_id));
+        const runsQuery = type === "routine" ? "?routine_id=" + enc(key) : "?case_id=" + enc(key);
+        const runsQuick = link(links, text("runsShort") + " →", "/work/runs" + runsQuery, "work-row-runs-link");
+        runsQuick.setAttribute("aria-label", (title || key) + " · " + text(type === "routine" ? "routineRuns" : "caseRuns"));
         continue;
       }
-      const card = add(list, "article", "", "work-card");
+      const card = add(list, "article", "", type === "run" ? "work-card work-run-card" : "work-card");
       card.dataset.workCardKey = type + ":" + key;
+      if (type === "run") card.dataset.tone = workStatusTone(status);
       const info = add(card, "div", "", "work-meta");
       add(info, "strong", text(type + "s"));
       const badge = add(info, "span", workStatusLabel(status), "work-status-badge");
@@ -1383,6 +1468,16 @@
         if (fill.style) fill.style.width = pct + "%";
         add(durRow, "span", duration, "work-duration-value");
       }
+      if (!id && type === "run") {
+        const errPreview = workRunErrorPreview(r, status);
+        if (errPreview) {
+          const errRow = add(card, "p", "", "work-run-error-preview");
+          errRow.setAttribute("role", "note");
+          errRow.title = errPreview;
+          add(errRow, "span", text("runErrorLabel"), "work-run-error-badge");
+          add(errRow, "span", errPreview, "work-run-error-text");
+        }
+      }
       if (id) {
         for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {
           if (value) add(card, "p", value);
@@ -1407,17 +1502,28 @@
           doc.target = "_blank";
         }
       }
+      if (type === "routine" && !id && manage) {
+        link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : ""));
+        if (manager) {
+          const runBtn = add(links, "md-outlined-button", text("run"));
+          runBtn.onclick = () => runSchedulerRoutine(key);
+          const toggleBtn = add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume"));
+          toggleBtn.onclick = () => toggleSchedulerRoutine(key, !r.enabled);
+          const delBtn = add(links, "md-outlined-button", t("agents.routineDelete", "삭제"));
+          delBtn.onclick = () => deleteSchedulerRoutine(key);
+        }
+      }
       if (type === "routine" && id) {
         for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
         link(links, text("routineRuns"), "/work/runs?routine_id=" + enc(key));
         if (r.last_run_id) link(links, r.last_run_id, "/work/runs/" + enc(r.last_run_id));
         const uri = r.last_artifact_uri || r.artifact_uri;
         if (uri) link(links, uri, buildRoutineHubLink({uri, version: r.last_artifact_version}));
-        if (manage) link(links, text("edit"), "/agents?seat=" + enc(seat) + "&edit_routine=" + enc(key));
+        if (manage) link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : ""));
         if (manage && manager) {
-          // Use the existing secure manager actions. Deletion stays in the scheduler with confirmation.
           add(links, "md-outlined-button", text("run")).onclick = () => runSchedulerRoutine(key);
           add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")).onclick = () => toggleSchedulerRoutine(key, !r.enabled);
+          add(links, "md-outlined-button", t("agents.routineDelete", "삭제")).onclick = () => deleteSchedulerRoutine(key, () => go("/work/routines"));
         }
       }
     }

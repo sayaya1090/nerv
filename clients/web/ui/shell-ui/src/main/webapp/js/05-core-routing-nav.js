@@ -199,7 +199,7 @@
     const avail = new Set(menus.map(m => m.id));
     const tabs = [
       {id: "seats", path: "/companions", label: t("shell.companionTabs.seats", "컴패니언")},
-      {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임 · 스케줄러")},
+      {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임")},
       {id: "cost", path: "/cost", label: t("shell.companionTabs.cost", "비용 · 품질")}
     ].filter(tab => tab.id === "seats" || avail.has(tab.id) || tab.id === currentId);
     bar.hidden = tabs.length <= 1;
@@ -1107,6 +1107,7 @@
     if (canonical !== current) history.replaceState(history.state, "", BASE + canonical);
     const isAborted = () => Boolean(abortCtrl && abortCtrl.signal.aborted);
     const silent = Boolean(opts.silent) && !navInFlight;
+    if (!opts.livePulse) cancelQueuedRefresh();
     if (!silent) navInFlight = true;
     const version = ++page, menu = menuPath();
     drawMenu();
@@ -1184,6 +1185,7 @@
     const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
     const ROUTE_LEAVE_MS = 110;
     let swapped = false;
+    let replacingView = false;
     let leaveSkeletonTimer = null;
     const clearRouteLeaveState = () => {
       if (leaveSkeletonTimer) { clearTimeout(leaveSkeletonTimer); leaveSkeletonTimer = null; }
@@ -1276,6 +1278,7 @@
         if (update && lastBody === source) return;
         if (!update) {
           runPageCleanups();
+          replacingView = true;
           $("nerv-view").replaceChildren();
         }
         $("nerv-view").dataset.screen = menu.id;
@@ -1283,6 +1286,7 @@
           (menu.id === "seats" && body.can_manage_workspace_seats) ||
           (menu.id === "releases" && body.can_operate_workspace_release)));
         drawSnapshot(draw, source, detail, update && opts.livePulse);
+        replacingView = false;
         if (menu.id === "inbox") inboxState$?.next({payloadText: source});
         if (!opts.refreshing && (menu.id === "cases" || menu.id === "inbox")) {
           const attr = menu.id === "cases" ? "data-case-run" : "data-decision-id";
@@ -1321,7 +1325,8 @@
         const vt = document.startViewTransition(commitSwap);
         vt.ready.catch(() => {});
         vt.finished.catch(() => {}).finally(() => clearSharedCaseFocus());
-        await vt.updateCallbackDone.catch(() => {});
+        // Animation skips are harmless, but a rejected draw must reach route recovery.
+        await vt.updateCallbackDone;
       } else {
         commitSwap();
         clearSharedCaseFocus();
@@ -1355,7 +1360,7 @@
           syncDocumentTitle({section: t("shell.page.error", "화면을 불러올 수 없습니다")});
         }
         const curView = $("nerv-view");
-        if (curView && curView.querySelector && curView.querySelector(".nerv-skeleton-grid")) {
+        if (curView && (replacingView || curView.querySelector?.(".nerv-skeleton-grid"))) {
           renderRouteErrorState(curView, err, () => render({forceExternalRefresh: opts.forceExternalRefresh}));
         }
         fail(err);
@@ -1387,7 +1392,10 @@
     if (!zone) return;
     cancelQueuedRefresh();
     if (!opts.livePulse && !opts.silent) dockFilledPath = "";
-    if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
+    if (opts.livePulse && $("nerv-view")?.querySelector?.(".nerv-route-error")) {
+      return;
+    }
+    if ((opts.livePulse && ((typeof navInFlight !== "undefined" && navInFlight) || (submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
         (opts.silent && isGuideFormProtected())) {
       queueRefresh(300);
       return;
@@ -1398,7 +1406,10 @@
       if (current!==epoch || zone!==reqZone) return;
       applyMenu(data);
       if (!opts.livePulse) refreshDockSeats({incremental:true});
-      if ((opts.livePulse && (isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
+      if (opts.livePulse && $("nerv-view")?.querySelector?.(".nerv-route-error")) {
+        return;
+      }
+      if ((opts.livePulse && ((typeof navInFlight !== "undefined" && navInFlight) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
           (opts.silent && isGuideFormProtected())) {
         queueRefresh(300);
         return;

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/soak"
 )
 
 type agyModelResult struct {
@@ -731,6 +732,9 @@ func buildAntigravityShimUsage(promptToks, completionToks, cacheReadToks int) ma
 }
 
 func writeAntigravityShimSSE(w http.ResponseWriter, model, reasoning, prose string, calls []parsedToolCall, promptToks, completionToks, cacheReadToks int) {
+	observed := soak.Process.SSEWriter(w)
+	defer observed.Close()
+	w = observed
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	flusher, _ := w.(http.Flusher)

@@ -104,6 +104,12 @@
       if (current === epoch && typeof onDone === "function") onDone("{\"sessions\":[]}");
     }
   }
+  function changeSeatMemory(seatId, operation) {
+    if (!workspaceID) return;
+    return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/memory", {operation}, {
+      workspaceAdmin: true
+    });
+  }
   function dreamSeat(seatId, seatZone) {
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/dream", {
       zone: String(seatZone || "").trim()

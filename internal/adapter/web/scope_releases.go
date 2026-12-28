@@ -30,6 +30,7 @@ type releaseCaseSummary struct {
 }
 
 type releaseView struct {
+	Soak                    *app.SoakEvidence                   `json:"soak,omitempty"`
 	BackMerge               *caseflow.BackMergeProgress         `json:"back_merge,omitempty"`
 	MergePreview            *mergePreview                       `json:"merge_preview,omitempty"`
 	BlockingUpstreams       map[string]string                   `json:"blocking_upstreams,omitempty"`
@@ -76,6 +77,17 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			msg = "cannot list workspace releases"
 		}
 		writeJSONError(w, http.StatusInternalServerError, msg)
+		return
+	}
+	// Return before the regular list path reconciles running scripts or inspects CI.
+	if r.URL.Query().Has("retrospective") {
+		id := r.URL.Query().Get("retrospective")
+		rel, ok := rels[id]
+		if !ok || z != zone.Secure || rel.Zone != z || isWS && rel.WorkspaceID != ws.ID {
+			writeJSONError(w, http.StatusNotFound, "release not found")
+			return
+		}
+		writeNoStoreJSON(w, http.StatusOK, s.svc.InspectReleaseRetrospective(r.Context(), rel, rels))
 		return
 	}
 	for id, rel := range rels {
@@ -372,6 +384,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			}
 		}
 		out = append(out, releaseView{
+			Soak:              app.ReleaseSoak(z, rel),
 			BlockingUpstreams: upstreams,
 			BackMerge:         bm, MergePreview: s.releaseMergePreview(rel),
 			Release:                 rel,

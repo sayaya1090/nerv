@@ -553,9 +553,30 @@
     dockLiveTail$.subscribe(tails => processDockLiveTails(tails));
   }
 
+  let dockPendingLiveTails = null;
+  let dockLiveTailRaf = 0;
+
   function applyDockLiveTails(tails) {
-    if (dockLiveTail$) dockLiveTail$.next(tails);
-    else processDockLiveTails(tails);
+    if (!tails || typeof tails.entries !== "function") return;
+    if (typeof requestAnimationFrame !== "function") {
+      if (dockLiveTail$) dockLiveTail$.next(tails);
+      else processDockLiveTails(tails);
+      return;
+    }
+    if (!dockPendingLiveTails) dockPendingLiveTails = new Map();
+    for (const [runId, tail] of tails.entries()) {
+      dockPendingLiveTails.set(runId, tail);
+    }
+    if (!dockLiveTailRaf) {
+      dockLiveTailRaf = requestAnimationFrame(() => {
+        dockLiveTailRaf = 0;
+        const batch = dockPendingLiveTails;
+        dockPendingLiveTails = null;
+        if (!batch) return;
+        if (dockLiveTail$) dockLiveTail$.next(batch);
+        else processDockLiveTails(batch);
+      });
+    }
   }
 
   function syncDockLiveRuns(activeRuns, preferredSessions) {
@@ -973,21 +994,25 @@
     if (!force && !dockPinnedToBottom) return;
     dockPinnedToBottom = true;
     const apply = () => {
+      if (!dockPinnedToBottom) return;
       withDockScrollGuard(() => {
-        box.scrollTop = box.scrollHeight;
+        if (Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) > 1) {
+          box.scrollTop = box.scrollHeight;
+        }
       });
       const btn = $("dock-scroll-bottom");
       if (btn) btn.hidden = true;
     };
-    apply();
-    if (dockScrollRaf) cancelAnimationFrame(dockScrollRaf);
-    dockScrollRaf = requestAnimationFrame(() => {
+    if (typeof requestAnimationFrame !== "function") {
       apply();
+      return;
+    }
+    if (!dockScrollRaf) {
       dockScrollRaf = requestAnimationFrame(() => {
         dockScrollRaf = 0;
         apply();
       });
-    });
+    }
   }
 
   function syncAgentDockVisibility() {

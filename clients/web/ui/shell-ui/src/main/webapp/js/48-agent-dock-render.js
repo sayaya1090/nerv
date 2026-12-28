@@ -8,6 +8,40 @@
     return `${min}m ${String(sec).padStart(2, "0")}s`;
   }
 
+  function turnProgressBarLabel(turnState) {
+    const st = turnState && typeof turnState === "object" ? turnState : {phase: "answering", runningTools: []};
+    const phase = st.phase || "answering";
+    if (phase === "compacting") {
+      return t("dock.turnbar.compacting", "컨텍스트 압축 중");
+    }
+    if (phase === "tool") {
+      const toolName = st.activeToolName || (Array.isArray(st.runningTools) && st.runningTools[0]) || "tool";
+      const extra = Array.isArray(st.runningTools) && st.runningTools.length > 1
+        ? ` (+${st.runningTools.length - 1})`
+        : "";
+      return t("dock.turnbar.tool", "도구 실행 중 · {tool}", {tool: toolName + extra});
+    }
+    if (phase === "subagent") {
+      return t("dock.turnbar.subagent", "서브에이전트 실행 중 · {role}", {role: st.activeSubagent || "subagent"});
+    }
+    if (phase === "thinking") {
+      return t("dock.turnbar.thinking", "생각 중");
+    }
+    return t("dock.turnbar.answering", "응답 생성 중");
+  }
+
+  function patchTurnProgressBar(bar, turnState) {
+    if (!bar) return;
+    const st = turnState && typeof turnState === "object" ? turnState : {phase: "answering", runningTools: []};
+    const phase = st.phase || "answering";
+    const nextClass = `nerv-turnbar is-${phase}`;
+    if (bar.className !== nextClass) bar.className = nextClass;
+    if (bar.dataset.phase !== phase) bar.dataset.phase = phase;
+    const label = bar.querySelector(".nerv-turnbar-label");
+    const nextText = turnProgressBarLabel(st);
+    if (label && label.textContent !== nextText) label.textContent = nextText;
+  }
+
   function renderTurnProgressBar(turnState, startedAtIso) {
     const st = turnState && typeof turnState === "object" ? turnState : {phase: "answering", runningTools: []};
     const phase = st.phase || "answering";
@@ -23,21 +57,7 @@
 
     const label = document.createElement("span");
     label.className = "nerv-turnbar-label";
-    if (phase === "compacting") {
-      label.textContent = t("dock.turnbar.compacting", "컨텍스트 압축 중");
-    } else if (phase === "tool") {
-      const toolName = st.activeToolName || (Array.isArray(st.runningTools) && st.runningTools[0]) || "tool";
-      const extra = Array.isArray(st.runningTools) && st.runningTools.length > 1
-        ? ` (+${st.runningTools.length - 1})`
-        : "";
-      label.textContent = t("dock.turnbar.tool", "도구 실행 중 · {tool}", {tool: toolName + extra});
-    } else if (phase === "subagent") {
-      label.textContent = t("dock.turnbar.subagent", "서브에이전트 실행 중 · {role}", {role: st.activeSubagent || "subagent"});
-    } else if (phase === "thinking") {
-      label.textContent = t("dock.turnbar.thinking", "생각 중");
-    } else {
-      label.textContent = t("dock.turnbar.answering", "응답 생성 중");
-    }
+    label.textContent = turnProgressBarLabel(st);
     bar.append(dot, label);
 
     const elapsedEl = document.createElement("span");
@@ -228,20 +248,76 @@
     }
   }
 
+  function reconcileLiveStreamChildren(container, nextNodes) {
+    if (!container) return;
+    const curNodes = Array.from(container.children);
+    const maxLen = Math.max(curNodes.length, nextNodes.length);
+    for (let i = 0; i < maxLen; i++) {
+      const cur = curNodes[i];
+      const next = nextNodes[i];
+      if (!next) {
+        if (cur) cur.remove();
+        continue;
+      }
+      if (!cur) {
+        container.append(next);
+        continue;
+      }
+      if (cur.tagName === next.tagName && cur.className === next.className && cur.outerHTML === next.outerHTML) {
+        continue;
+      }
+      // Patch plain text body in-place when both are non-markdown or simple text nodes
+      if (cur.classList?.contains("dock-msg-body") && next.classList?.contains("dock-msg-body") &&
+          !cur.classList.contains("dock-md") && !next.classList.contains("dock-md")) {
+        if (cur.textContent !== next.textContent) cur.textContent = next.textContent;
+        continue;
+      }
+      cur.replaceWith(next);
+    }
+  }
+
   function renderLiveActivityStream(container, rawOutput, isLive = true, startedAtIso = "") {
     if (!container) return;
     if (!container._nervFoldState) container._nervFoldState = Object.create(null);
-    const stream = parseLiveRunStream(rawOutput || "");
-    container.replaceChildren();
-    container.classList.add("nerv-live-activity");
-    if (isLive) {
-      container.append(renderTurnProgressBar(stream.turnState, startedAtIso));
+    const raw = String(rawOutput || "");
+    const liveFlag = Boolean(isLive);
+    if (container._nervLastRaw === raw && container._nervLastLive === liveFlag) {
+      return;
     }
-    renderActivityBlocks(container, stream.blocks, {
+    container._nervLastRaw = raw;
+    container._nervLastLive = liveFlag;
+    const stream = parseLiveRunStream(raw);
+    container.classList.add("nerv-live-activity");
+
+    let turnbar = container.querySelector(":scope > .nerv-turnbar");
+    if (liveFlag) {
+      if (turnbar) {
+        patchTurnProgressBar(turnbar, stream.turnState);
+      } else {
+        turnbar = renderTurnProgressBar(stream.turnState, startedAtIso);
+        container.prepend(turnbar);
+      }
+    } else if (turnbar) {
+      turnbar.remove();
+    }
+
+    let bodyHost = container.querySelector(":scope > .nerv-live-blocks");
+    if (!bodyHost) {
+      bodyHost = document.createElement("div");
+      bodyHost.className = "nerv-live-blocks";
+      // Move any legacy direct children (other than turnbar) out cleanly once
+      for (const ch of Array.from(container.children)) {
+        if (ch !== turnbar && ch !== bodyHost) ch.remove();
+      }
+      container.append(bodyHost);
+    }
+    const staging = document.createElement("div");
+    renderActivityBlocks(staging, stream.blocks, {
       foldState: container._nervFoldState,
-      isLive: Boolean(isLive),
+      isLive: liveFlag,
       markdownRenderer: (el, txt) => renderMarkdown(el, txt, { className: "dock-md" })
     });
+    reconcileLiveStreamChildren(bodyHost, Array.from(staging.children));
   }
 
   function parseCompactTok(raw) {
@@ -591,6 +667,10 @@
         ? Math.max(0, (Date.parse(msg.updatedAt) - Date.parse(msg.startedAt)) / 1000)
         : 0;
 
+      const contentHost = msg.pending ? document.createElement("div") : item;
+      if (msg.pending) {
+        contentHost.className = "dock-live-content";
+      }
       const flushActivityEntries = (entries, isTrailing) => {
         if (!entries || entries.length === 0) return;
         const grp = createDockActivityGroup({
@@ -602,7 +682,7 @@
           elapsedSec: isTrailing ? elapsedSec : 0,
           counters: foldCounters
         });
-        if (grp) item.append(grp);
+        if (grp) contentHost.append(grp);
       };
 
       const hasStreamBlocks = !msg.error && Array.isArray(msg.streamBlocks) && msg.streamBlocks.length > 0;
@@ -633,7 +713,7 @@
             const segBody = document.createElement("div");
             segBody.className = "dock-msg-body";
             renderDockMarkdown(segBody, blk.text);
-            item.append(segBody);
+            contentHost.append(segBody);
           }
         }
         flushActivityEntries(pendingEntries, true);
@@ -650,10 +730,11 @@
         } else {
           renderDockMarkdown(body, parsed.answer);
         }
-        item.append(body);
+        contentHost.append(body);
       }
 
       if (msg.pending) {
+        item.append(contentHost);
         const bar = document.createElement("md-linear-progress");
         bar.setAttribute("indeterminate", "");
         bar.className = "dock-runbar";
@@ -762,6 +843,85 @@
     syncDockStopButton();
   }
 
+  function patchPendingDockMessageInPlace(prevRow, msg) {
+    if (!prevRow?.isConnected || !msg?.pending || msg.role !== "assistant" || msg.error) return false;
+    const item = prevRow.querySelector(":scope > .dock-msg.pending");
+    const contentHost = item?.querySelector(":scope > .dock-live-content");
+    if (!item || !contentHost) return false;
+    const turnbar = item.querySelector(":scope > .nerv-turnbar");
+    if (turnbar) {
+      patchTurnProgressBar(turnbar, msg.turnState || null);
+    }
+    const staging = document.createElement("div");
+    if (!msg._foldState || typeof msg._foldState !== "object") {
+      msg._foldState = Object.create(null);
+    }
+    const foldState = msg._foldState;
+    const foldCounters = {thinking: 0, tool: 0};
+    let activityGroupIdx = 0;
+    const elapsedSec = msg.startedAt && msg.updatedAt
+      ? Math.max(0, (Date.parse(msg.updatedAt) - Date.parse(msg.startedAt)) / 1000)
+      : 0;
+    const flushEntries = (entries, isTrailing) => {
+      if (!entries || entries.length === 0) return;
+      const grp = createDockActivityGroup({
+        entries,
+        running: Boolean(isTrailing),
+        foldState,
+        foldKey: `activity:${activityGroupIdx++}`,
+        seatId: dockSeatId,
+        elapsedSec: isTrailing ? elapsedSec : 0,
+        counters: foldCounters
+      });
+      if (grp) staging.append(grp);
+    };
+    const hasStreamBlocks = Array.isArray(msg.streamBlocks) && msg.streamBlocks.length > 0;
+    if (hasStreamBlocks) {
+      let pendingEntries = [];
+      for (const blk of msg.streamBlocks) {
+        if (!blk || !blk.kind) continue;
+        if (blk.kind === "thinking") {
+          if (blk.text) pendingEntries.push({kind: "thinking", text: blk.text});
+        } else if (blk.kind === "tool") {
+          if (Array.isArray(blk.items) && blk.items.length) {
+            for (const tc of blk.items) pendingEntries.push({kind: "tool", tool: {...tc, running: tc.status === "running"}});
+          } else if (Array.isArray(blk.lines)) {
+            for (const line of blk.lines) pendingEntries.push({kind: "tool", line});
+          }
+        } else if (blk.kind === "compaction") {
+          pendingEntries.push({kind: "compaction", active: Boolean(blk.active), detail: blk.detail || ""});
+        } else if (blk.kind === "subagent") {
+          pendingEntries.push({kind: "subagent", status: blk.status, role: blk.role || "subagent", detail: blk.detail || ""});
+        } else if (blk.kind === "harness") {
+          pendingEntries.push({kind: "harness", tag: blk.tag || "harness", detail: blk.detail || ""});
+        } else if (blk.kind === "text" && blk.text) {
+          flushEntries(pendingEntries, false);
+          pendingEntries = [];
+          const segBody = document.createElement("div");
+          segBody.className = "dock-msg-body";
+          renderDockMarkdown(segBody, blk.text);
+          staging.append(segBody);
+        }
+      }
+      flushEntries(pendingEntries, true);
+    } else {
+      const fallbackEntries = [];
+      if (msg.thinking) fallbackEntries.push({kind: "thinking", text: msg.thinking});
+      if (Array.isArray(msg.toolCalls)) {
+        for (const line of msg.toolCalls) fallbackEntries.push({kind: "tool", line});
+      }
+      flushEntries(fallbackEntries, true);
+      const body = document.createElement("div");
+      body.className = "dock-msg-body";
+      body.textContent = msg.text;
+      staging.append(body);
+    }
+    reconcileLiveStreamChildren(contentHost, Array.from(staging.children));
+    return true;
+  }
+
+  let lastDockMetaSyncSig = "";
+
   function replaceDockMessage(seatId, msg) {
     updateDockHeaderCounts();
     if (seatId !== dockSeatId) return;
@@ -769,23 +929,35 @@
     if (!box) return;
     const wasPinned = dockPinnedToBottom;
     const prevScrollTop = box.scrollTop;
+    let patchedInPlace = false;
     withDockScrollGuard(() => {
       const prev = msg._el;
-      const next = buildDockMessageNode(msg);
-      if (prev?.isConnected) {
-        prev.replaceWith(next);
+      if (patchPendingDockMessageInPlace(prev, msg)) {
+        patchedInPlace = true;
       } else {
-        box.append(next);
+        const next = buildDockMessageNode(msg);
+        if (prev?.isConnected) {
+          prev.replaceWith(next);
+        } else {
+          box.append(next);
+        }
       }
-      if (!wasPinned) {
+      if (!wasPinned && Math.abs(box.scrollTop - prevScrollTop) > 1) {
         box.scrollTop = prevScrollTop;
       }
     });
     if (wasPinned) scrollDockToBottom(true);
-    syncDockStopButton();
-    syncDockFactsBar();
-    syncDockStageStrip();
-    syncGlobalTurnbar();
+    const metaSig = JSON.stringify([
+      seatId, Boolean(msg.pending), msg.caseId || "", Number(msg.tokensUsed || 0),
+      msg.turnState?.phase || "", msg.turnState?.activeToolName || "", Boolean(msg.compacting)
+    ]);
+    if (!patchedInPlace || metaSig !== lastDockMetaSyncSig) {
+      lastDockMetaSyncSig = metaSig;
+      syncDockStopButton();
+      syncDockFactsBar();
+      syncDockStageStrip();
+      syncGlobalTurnbar();
+    }
   }
 
   function renderDockMessages() {

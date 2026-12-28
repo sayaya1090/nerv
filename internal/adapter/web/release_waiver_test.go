@@ -90,3 +90,51 @@ func TestAgentWaiverHTTP(t *testing.T) {
 		t.Fatalf("readback %+v", m)
 	}
 }
+
+func TestPublicationScopeHTTP(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+	sha := strings.Repeat("b", 40)
+	checks := []delivery.ChecklistItem{}
+	for _, id := range []string{"chk-1", "chk-2", "chk-3"} {
+		checks = append(checks, delivery.ChecklistItem{ID: id, Checked: true, CheckedBy: "qa", CheckedAt: "before"})
+	}
+	rel := delivery.Release{ReleaseID: "REL-SCOPE", Version: "v1.0.0", Title: "scope", Zone: zone.Secure, State: delivery.ReleaseTesting, Deployment: delivery.DeploymentPlan{Environment: delivery.EnvProduction, CandidateSHA: sha},
+		TestSchedule: []delivery.TestMilestone{{MilestoneID: "out-of-band-deploy", Title: "Independent", Mode: delivery.MilestoneModeAgentAuto, Status: delivery.MilestoneBlocked, Checklist: checks}}}
+	raw, _ := json.Marshal(rel)
+	if _, err = st.AppendGlobal(ctx, zone.Secure, ledger.Event{Type: ledger.ReleasePlanned, Zone: zone.Secure, Data: raw}); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "test-manager"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := app.PublicationApproval{Kind: "offline_call", Reason: "isolated", CandidateSHA: sha, WorkflowSHA256: strings.Repeat("a", 64), PublishSHA256: strings.Repeat("c", 64)}
+	post := func(want int) {
+		data, _ := json.Marshal(map[string]any{"publication_scope": a})
+		req := httptest.NewRequest("POST", "http://127.0.0.1/api/releases/REL-SCOPE/milestones/out-of-band-deploy", strings.NewReader(string(data)))
+		req.Header.Set("X-Nerv-Token", "test-manager")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("status %d: %.300s", w.Code, w.Body.String())
+		}
+	}
+	post(200)
+	post(400)
+	a = app.PublicationApproval{Kind: "pages", CandidateSHA: sha, Reason: "restore"}
+	post(200)
+	rels, err := svc.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := rels[rel.ReleaseID].TestSchedule[0]
+	if m.PublicationScope.Kind != "pages" || m.Checklist[0] != checks[0] || m.Checklist[1] != checks[1] || m.Checklist[2].Checked || len(m.Comments) != 2 || !strings.Contains(m.Comments[0].Text, "before") {
+		t.Fatalf("lost history: %+v", m)
+	}
+}

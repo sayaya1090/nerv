@@ -128,6 +128,7 @@ public class Releases implements EntryPoint {
         }
     }
     final List<ReleasePlanForm.CustomGateDraft> customPlanGates = new ArrayList<>();
+    final Map<String, JSONObject> soakReports = new LinkedHashMap<>();
     String lastSource = "";
     JSONObject seatNames;
     String lastDetail = "";
@@ -326,9 +327,12 @@ public class Releases implements EntryPoint {
         List<JSONObject> connectorCI = objects(payload, "connector_ci");
         boolean hasConnectorCI = bool(payload, "has_connector_ci");
 
+        soakReports.clear();
         serverArchivedReleases.clear();
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
+            JSONObject soak = obj(row, "soak");
+            if (r != null && soak != null) soakReports.put(str(r, "release_id"), soak);
             if (r != null && bool(row, "archived")) {
                 String rid = str(r, "release_id").trim();
                 if (!rid.isEmpty()) serverArchivedReleases.add(rid);
@@ -1239,6 +1243,9 @@ public class Releases implements EntryPoint {
         if (existing != null
                 && msId.equals(existing.getAttribute("data-milestone-id"))
                 && (routeRelId.isEmpty() || routeRelId.equals(existing.getAttribute("data-release-id")))) {
+            if (existing.querySelector("[data-soak]") != null) {
+                milestoneModal.updateSoak(existing, existing.getAttribute("data-release-id"));
+            }
             return;
         }
         boolean canManage = Host.canManage() || workspaceTests;

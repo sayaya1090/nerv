@@ -43,7 +43,16 @@ final class MilestoneKanban {
         this.detailModal = detailModal;
     }
 
+    static boolean offline(JSONObject m) {
+        JSONObject scope = obj(m, "publication_scope");
+        return scope != null && "offline_call".equals(str(scope, "kind"));
+    }
+
     static void renderVerification(HTMLElement parent, JSONObject m) {
+        if ("out-of-band-deploy".equals(str(m, "milestone_id")) && MilestoneMode.AGENT_AUTO.matches(str(m, "mode"))) {
+            add(parent, "div", offline(m) ? Labels.t("releases.ms.offline", "격리 게시 호출만 검증 · GitHub 접속·인증·원격 게시·Pages 미검증") : Labels.t("releases.ms.pages", "실제 Pages 게시 증빙 필요"))
+                    .setAttribute("data-publication-kind", offline(m) ? "offline_call" : "pages");
+        }
         JSONObject hold = obj(m, "verification_hold");
         if (MilestoneStatus.BLOCKED.matches(str(m, "status")) && hold != null) {
             HTMLElement box = add(parent, "div", Labels.t("releases.ms.blocked", "증빙 보류"));
@@ -444,7 +453,7 @@ final class MilestoneKanban {
             }
             List<JSONObject> checklist = host.objects(m, "checklist");
             if (!checklist.isEmpty()) {
-                detailModal.renderMilestoneChecklist(card, relId, msId, checklist, modalEditable);
+                detailModal.renderMilestoneChecklist(card, relId, msId, checklist, modalEditable, offline(m));
             }
             List<JSONObject> comments = host.objects(m, "comments");
             List<JSONObject> attachments = host.objects(m, "attachments");

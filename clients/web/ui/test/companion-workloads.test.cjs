@@ -196,3 +196,76 @@ test('CASE-NERV-792: AgentsWorkloadMatrix defensively deduplicates case_id acros
   assert.match(workloadJava, /if \("case"\.equals\(str\(item, "kind"\)\)\)/, 'deduplicateRowBuckets must deduplicate case items across columns');
   assert.match(workloadJava, /seenCaseIds\.add\(cid\)/, 'deduplicateRowBuckets must enforce per-row case_id mutual exclusion');
 });
+
+test('CASE-NERV-1062: mountWorkloadShell clears caches, initial row creation forces head render, header controls are grouped, and reorder edit mode keeps default column clean', () => {
+  const workloadJava = fs.readFileSync(
+    path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'),
+    'utf8'
+  );
+  const dashJs = fs.readFileSync(
+    path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-dashboard.js'),
+    'utf8'
+  );
+  const css = fs.readFileSync(
+    path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'),
+    'utf8'
+  );
+  const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.en.json'), 'utf8'));
+
+  // 1. Re-entry cache reset + force initial head population
+  assert.match(workloadJava, /private void mountWorkloadShell\(\)\s*\{\s*lastRowHeadSignatures\.clear\(\);\s*lastRenderedCellSignatures\.clear\(\);/, 'mountWorkloadShell must clear row/cell signature caches');
+  assert.match(workloadJava, /updateRowHeadInPlace\(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, lang, true\);/, 'createWorkloadMatrixRow must force initial head population');
+  assert.match(workloadJava, /if \(!force && headSig\.equals\(lastRowHeadSignatures\.get\(seatId\)\)\)/, 'updateRowHeadInPlace must respect force flag');
+
+  // 2. Unified header control grouping & edit mode toggle in both /agents and /dashboard
+  assert.match(workloadJava, /headControls\.className = "workload-head-controls";/);
+  assert.match(workloadJava, /editOrderBtn\.id = "workload-order-edit-btn";/);
+  assert.match(workloadJava, /setAttribute\("data-order-edit",\s*orderEditMode \? "true" : "false"\)/);
+  assert.match(workloadJava, /moveCompanionOrderTo\(/);
+  assert.match(dashJs, /editOrderBtn\.id = "workload-order-edit-btn";/);
+  assert.match(dashJs, /setAttribute\("data-order-edit",\s*dashWorkloadState\.orderEditMode \? "true" : "false"\)/);
+  assert.match(dashJs, /moveDashCompanionOrderTo\(/);
+
+  // 3. CSS hides order bar by default and reveals in edit mode; reset button no longer floats solo
+  assert.match(css, /\.workload-order-bar\s*\{[^}]*display:\s*none;/s);
+  assert.match(css, /\.companion-workloads-panel\[data-order-edit="true"\]\s+\.workload-order-bar\s*\{[^}]*display:\s*flex;/s);
+  assert.doesNotMatch(css, /\.workload-order-reset-btn\s*\{[^}]*margin-left:\s*auto;/s);
+
+  // 4. Symmetric KO/EN keys
+  for (const k of ['agents.workloadOrderEdit', 'agents.workloadOrderDone', 'agents.workloadOrderDragHint']) {
+    assert.ok(ko[k] && ko[k].trim(), `missing ko key ${k}`);
+    assert.ok(en[k] && en[k].trim(), `missing en key ${k}`);
+  }
+});
+
+test('CASE-NERV-1075: MD3 unification for session tabs, workload order controls, mobile 40px touch targets, and companion button emphasis', () => {
+  const detailJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatDetailPanel.java'), 'utf8');
+  const seatsJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java'), 'utf8');
+  const editorJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatEditorForm.java'), 'utf8');
+  const workloadJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'), 'utf8');
+  const dashJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
+
+  // 1. Session tabs migrated to MD3 md-tabs / md-secondary-tab + md-text-button
+  assert.match(detailJava, /add\(tabBar,\s*"md-tabs"/);
+  assert.match(detailJava, /add\(mdTabs,\s*"md-secondary-tab"/);
+  assert.match(detailJava, /add\(tabBar,\s*"md-text-button",\s*Labels\.t\("session\.newTab"/);
+
+  // 2. Workload order header actions & row reorder buttons migrated to MD3 in both /agents and /dashboard
+  assert.match(workloadJava, /add\(orderToolbar,\s*"md-outlined-button"/);
+  assert.match(workloadJava, /add\(orderToolbar,\s*"md-text-button"/);
+  assert.match(workloadJava, /add\(orderBtns,\s*"md-icon-button",\s*"↑"\)/);
+  assert.match(workloadJava, /add\(orderBtns,\s*"md-icon-button",\s*"↓"\)/);
+  assert.match(dashJs, /document\.createElement\("md-outlined-button"\)/);
+  assert.match(dashJs, /document\.createElement\("md-text-button"\)/);
+  assert.match(dashJs, /document\.createElement\("md-icon-button"\)/);
+
+  // 3. Mobile 40x40px touch target for reorder buttons
+  assert.match(css, /@media\s*\(max-width:\s*720px\)[\s\S]*\.workload-order-btn\s*\{[^}]*min-width:\s*40px;[^}]*min-height:\s*40px;/s);
+
+  // 4. Button emphasis hierarchy in Seats.java and SeatEditorForm.java
+  assert.match(seatsJava, /add\(foot,\s*"md-filled-tonal-button",\s*Labels\.t\("seats\.edit"/);
+  assert.match(seatsJava, /add\(foot,\s*"md-text-button",\s*Labels\.t\("seats\.restart"/);
+  assert.match(editorJava, /add\(act,\s*"md-text-button",\s*Labels\.t\("seats\.editCancel"/);
+});

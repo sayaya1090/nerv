@@ -408,6 +408,37 @@ func (p *GitWorktreeProvider) ResetBranch(ctx context.Context, targetBranch, exp
 	return err
 }
 
+// PreparePeerIntegration initializes only a missing local release ref. Fetch
+// supplies refs/remotes/origin/*, whereas integration needs refs/heads/*.
+// Never reset a local branch carrying another peer's unpublished changes.
+func (p *GitWorktreeProvider) PreparePeerIntegration(ctx context.Context, _ string, branch, tip string) error {
+	if !strings.HasPrefix(branch, "release/") || validateGitBranchName(branch) != nil || tip == "" {
+		return fmt.Errorf("invalid peer integration target %q", branch)
+	}
+	p.gitMu.Lock()
+	defer p.gitMu.Unlock()
+	remote, err := p.git(ctx, p.repoRoot, "rev-parse", "--verify", "refs/remotes/origin/"+branch)
+	if err != nil {
+		return err
+	}
+	if _, err = p.git(ctx, p.repoRoot, "merge-base", "--is-ancestor", remote, tip); err != nil {
+		return fmt.Errorf("origin/%s (%s) not in peer base %s; refresh the peer assignment", branch, remote, tip)
+	}
+	tip = remote
+	ref := "refs/heads/" + branch
+	local, err := p.git(ctx, p.repoRoot, "rev-parse", "--verify", ref)
+	if err != nil {
+		_, err = p.git(ctx, p.repoRoot, "update-ref", ref, tip, "")
+		return err
+	}
+	if _, err = p.git(ctx, p.repoRoot, "merge-base", "--is-ancestor", local, tip); err != nil {
+		if _, err = p.git(ctx, p.repoRoot, "merge-base", "--is-ancestor", tip, local); err != nil {
+			return fmt.Errorf("%s (%s) diverged from origin/%s (%s); reconcile local work before retry", ref, local, branch, tip)
+		}
+	}
+	return nil
+}
+
 // AdvanceBranch atomically advances refs/heads/<targetBranch> to commitSHA ONLY if commitSHA is a
 // descendant of the current branch tip (preserving compare-and-swap fast-forward safety).
 func (p *GitWorktreeProvider) AdvanceBranch(ctx context.Context, targetBranch, commitSHA string) error {

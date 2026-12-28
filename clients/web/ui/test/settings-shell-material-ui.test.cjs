@@ -70,7 +70,7 @@ test("CASE-NERV-856: workload matrix, carousel, issue triage, and setup wizard u
   const wizardReviewJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/26-setup-wizard-review.js"), "utf8");
   const mobileCss = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/css/22-mobile-deck-responsive.css"), "utf8");
 
-  assert.match(workloadJava, /add\(head,\s*"md-chip-set"/);
+  assert.match(workloadJava, /add\(headControls,\s*"md-chip-set"/);
   assert.match(workloadJava, /add\(rangeGroup,\s*"md-filter-chip"/);
   assert.match(workloadJava, /add\(sec,\s*"md-chip-set"/);
   assert.match(workloadJava, /add\(mobileFilterBar,\s*"md-filter-chip"/);

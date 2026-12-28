@@ -1,0 +1,224 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+type actionFake struct {
+	fakeBackMergeConnector
+	dispatch   int
+	status     string
+	head       string
+	reflected  bool
+	observeErr error
+}
+
+func (f *actionFake) BranchHead(context.Context, string) (string, error) { return f.head, nil }
+func (f *actionFake) DispatchBackMerge(ctx context.Context, id string, m delivery.BackMergeMilestone) (int64, error) {
+	f.dispatch++
+	return int64(f.dispatch), nil
+}
+func (f *actionFake) ObserveBackMerge(ctx context.Context, m delivery.BackMergeMilestone) (delivery.BackMergeMilestone, error) {
+	if f.observeErr != nil {
+		return m, f.observeErr
+	}
+	m.PRNumber = 1058
+	m.HeadSHA = f.head
+	m.BaseSHA = strings.Repeat("b", 40)
+	m.Pending = false
+	m.Status = f.status
+	if m.Status == "merged" {
+		m.MergeSHA = strings.Repeat("c", 40)
+	}
+	return m, nil
+}
+func (f *actionFake) GetPullRequestDetail(ctx context.Context, n int) (port.GitHubPRDetail, error) {
+	return port.GitHubPRDetail{Number: n, HeadRef: "release/v1", BaseRef: "main", HeadSHA: f.head, Merged: true, MergeSHA: strings.Repeat("c", 40)}, nil
+}
+func (f *actionFake) CompareRefs(ctx context.Context, base, head string) (port.GitHubCompareResult, error) {
+	if f.reflected {
+		return port.GitHubCompareResult{Status: "ahead"}, nil
+	}
+	return port.GitHubCompareResult{Status: "behind", BehindBy: 1}, nil
+}
+
+func TestDeploymentEntersBackMergeGate(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &actionFake{head: strings.Repeat("a", 40)}
+	f.name = "gh"
+	f.target = backRepo
+	f.allowPush = true
+	s := NewService(st, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"gh": f})
+	r := delivery.Release{ReleaseID: "REL-2026.12.28-v1", Version: "v1.0.0", Title: "test", Zone: zone.Secure, TargetRepoID: "nerv", BaseBranch: "main", ReleaseBranch: "release/v1", TestSchedule: []delivery.TestMilestone{{MilestoneID: "gate", Title: "CI", Status: delivery.MilestonePassed, VerifiedSHA: f.head}}, Deployment: delivery.DeploymentPlan{Connector: "gh", Environment: delivery.EnvStaging, CandidateSHA: f.head, RollbackRef: "v0"}}
+	if _, err := s.PlanRelease(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.DeployRelease(ctx, r.ReleaseID, f.head)
+	if err != nil || got.State != delivery.ReleaseBackMerging || got.BackMerge == nil || got.BackMergeCaseID != "" || len(got.DeploymentReceipts) != 1 || len(f.createdPRs) != 0 {
+		t.Fatal(got, err)
+	}
+	if err = s.ReconcileBackMerges(ctx); err != nil || f.dispatch != 1 {
+		t.Fatal(f.dispatch, err)
+	}
+	f.observeErr = context.DeadlineExceeded
+	for range 6 {
+		rels, err := s.ListReleases(ctx, r.Zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current := rels[r.ReleaseID]
+		if !current.BackMerge.Pending || current.BackMerge.RunID != 1 || f.dispatch != 1 {
+			t.Fatal("lost known run during API outage", current.BackMerge)
+		}
+		if err := s.stepBackMerge(ctx, current, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestBackMergeActions(t *testing.T) {
+	for _, conflict := range []bool{false, true} {
+		ctx := t.Context()
+		store, err := jsonl.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := &actionFake{head: strings.Repeat("a", 40)}
+		f.name = "gh"
+		f.target = backRepo
+		f.allowPush = true
+		restart := func() *Service {
+			return NewService(store, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"gh": f})
+		}
+		s := restart()
+		r := delivery.Release{Zone: zone.Secure, ReleaseID: "R", TargetRepoID: "nerv", ReleaseBranch: "release/v1", State: delivery.ReleaseBackMerging, Deployment: delivery.DeploymentPlan{Connector: "gh", CandidateSHA: f.head}, DeploymentReceipts: []delivery.DeploymentReceipt{{ReceiptID: "success"}}}
+		r.BackMerge = newBackMerge(r)
+		raw, _ := json.Marshal(r)
+		if err = s.appendGlobalIfSeq(ctx, r.Zone, 0, ledger.Event{Type: ledger.ReleaseDeployed, Zone: r.Zone, Actor: ledger.Actor{Kind: "manager", ID: "test"}, Data: raw}); err != nil {
+			t.Fatal(err)
+		}
+		read := func() delivery.Release {
+			rels, e := s.ListReleases(ctx, r.Zone)
+			if e != nil {
+				t.Fatal(e)
+			}
+			return rels["R"]
+		}
+		step := func(status string) {
+			t.Helper()
+			f.status = status
+			if err := s.stepBackMerge(ctx, read(), true); err != nil {
+				t.Fatal(err)
+			}
+			s = restart()
+		}
+		step("")
+		if f.dispatch != 1 || !read().BackMerge.Pending {
+			t.Fatal(read().BackMerge)
+		}
+		if err := s.stepBackMerge(ctx, r, true); err == nil || f.dispatch != 1 {
+			t.Fatal("stale dispatch")
+		}
+		step("ci_running")
+		if read().BackMerge.PRNumber != 1058 {
+			t.Fatal("lost PR")
+		}
+		wake := func(n int, sha string) {
+			raw, _ := json.Marshal(map[string]any{"repository": map[string]string{"full_name": backRepo}, "pull_request": map[string]any{"number": n, "base": map[string]string{"ref": "main"}, "head": map[string]string{"sha": sha}}})
+			s.wakeBackMerge(ctx, "gh", "pull_request_review", raw)
+		}
+		wake(1, f.head)
+		wake(1058, strings.Repeat("d", 40))
+		if f.dispatch != 1 {
+			t.Fatal("wrong event")
+		}
+		wake(1058, f.head)
+		if f.dispatch != 2 {
+			t.Fatal("review did not resume")
+		}
+		step("approval")
+		ciCompleted := func(n int, sha string) {
+			pr := map[string]any{"number": n, "base": map[string]string{"ref": "main"}, "head": map[string]string{"sha": sha}}
+			run := map[string]any{"path": ".github/workflows/ci.yml", "head_sha": sha, "pull_requests": []any{pr}}
+			body, _ := json.Marshal(map[string]any{"repository": map[string]string{"full_name": backRepo}, "action": "completed", "workflow_run": run})
+			s.wakeBackMerge(ctx, "gh", "workflow_run", body)
+		}
+		ciCompleted(1, f.head)
+		ciCompleted(1058, strings.Repeat("e", 40))
+		if f.dispatch != 2 {
+			t.Fatal("unrelated CI resumed back-merge")
+		}
+		ciCompleted(1058, f.head)
+		f.status = "ci_failed"
+		ciCompleted(1058, f.head)
+		if f.dispatch != 3 || read().BackMerge.Status != "ci_failed" || read().BackMergeCaseID != "" {
+			t.Fatal("duplicate dispatch or case for recoverable CI failure")
+		}
+		if conflict {
+			for range 2 {
+				step("")
+				step("conflict")
+			}
+			if read().BackMergeCaseID == "" {
+				t.Fatal("exception missing")
+			}
+			id := read().BackMergeCaseID
+			before := f.dispatch
+			if _, err := s.SetCaseArchived(ctx, id, true); err != nil {
+				t.Fatal(err)
+			}
+			step("")
+			if f.dispatch != before || read().BackMerge.Status != "paused" {
+				t.Fatal("dispatch during exception hold")
+			}
+			if _, err := s.SetCaseArchived(ctx, id, false); err != nil {
+				t.Fatal(err)
+			}
+			f.head = strings.Repeat("d", 40)
+		}
+		step("")
+		step("ready")
+		step("")
+		if read().BackMerge.Status != "merging" {
+			t.Fatal("missing SHA-bound merge reservation")
+		}
+		step("merged")
+		if read().State != delivery.ReleaseBackMerging || read().BackMerge.Status != "verifying" {
+			t.Fatal("premature completion")
+		}
+		f.allowPush = false
+		step("run_failed")
+		if read().BackMerge.Status != "verifying" {
+			t.Fatal("connector outage discarded main readback proof")
+		}
+		f.allowPush = true
+		f.reflected = true
+		step("run_failed") // Actions history is no longer needed for main readback.
+		got := read()
+		if got.State != delivery.ReleaseReleased || got.BackMerge.PRNumber != 1058 || got.DeploymentReceipts[0].ReceiptID != "success" {
+			t.Fatal(got)
+		}
+		cases, _ := store.ListCases(ctx)
+		if conflict && len(cases) != 1 || !conflict && len(cases) != 0 {
+			t.Fatal(cases)
+		}
+		count := f.dispatch
+		wake(1058, f.head)
+		if err := s.ReconcileBackMerges(ctx); err != nil || count != f.dispatch || len(f.createdPRs) != 0 {
+			t.Fatal("duplicate execution")
+		}
+	}
+}

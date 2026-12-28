@@ -92,6 +92,7 @@ public final class Host {
     public static native void saveProject(String projectJson, boolean isUpdate, String projectId, JsonCallback onDone);
     public static native void deleteProject(String projectId, String label);
     public static native void validateProject(String projectId, JsonCallback onResult);
+    public static native void loadReleaseRetrospective(String releaseId, JsonCallback done);
     public static native void loadConnectorCI(JsonCallback onResult);
     public static native void updateReleaseMilestone(String releaseId, String milestoneId, String status, String artifactUri, String waiveDecisionId);
     public static native void setMilestoneOwner(String releaseId, String milestoneId, String ownerSeat);
@@ -114,6 +115,7 @@ public final class Host {
     public static native void deleteSeat(String seatId, String zone);
     public static native void loadSeatSessionTranscript(String seatId, String sessionId, JsonCallback onDone);
     public static native void searchSeatSessions(String seatId, String query, JsonCallback onDone);
+    public static native void changeSeatMemory(String seatId, String operation);
     public static native void dreamSeat(String seatId, String zone);
     public static native void restartSeat(String seatId, String zone, boolean busy);
     public static native void runSchedulerJob(String job);

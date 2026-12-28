@@ -22,6 +22,17 @@ async function run() {
     await page.locator('#demo-banner').waitFor();
     return page;
   };
+  async function openCaseBoard(page) {
+    await page.locator(`#railNav .dest[href="${base}/work"]`).click();
+    const all = page.locator("#nerv-view .work-view[data-work-surface=all]");
+    await all.locator(".work-tabs [data-work-tab=all][aria-current=page]").waitFor();
+    assert.match(new URL(page.url()).pathname, at("/work"));
+    const cases = all.locator(".work-tabs a[data-work-tab=cases]");
+    assert.equal(new URL(await cases.evaluate(a => a.href)).pathname, base + "/work/cases");
+    await cases.click();
+    await page.locator("#nerv-view .work-view[data-work-surface=cases] [data-work-tab=cases][aria-current=page]").waitFor();
+    assert.match(new URL(page.url()).pathname, at("/work/cases"));
+  }
   try {
     const manager = await open();
     await manager.getByText('관리자로 체험', {exact: true}).click();
@@ -65,8 +76,7 @@ async function run() {
     await manager.evaluate(() => window.scrollTo(0, 0));
     await manager.setViewportSize({width: 1280, height: 720});
 
-    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
-    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
+    await openCaseBoard(manager);
     // CASE-NERV-765: verify global #inbox-drawer opens from non-/inbox route without ReferenceError (screens/screen is not defined)
     await manager.locator('#inbox-drawer-toggle').click();
     await manager.locator('#inbox-drawer.is-open').waitFor();
@@ -103,15 +113,13 @@ async function run() {
     assert.match(new URL(manager.url()).pathname, at('/work/cases/CASE-11'));
 
     // Closed case CASE-07: verify Confluence & Obsidian completion report publishing, plus Case Archiving & Archive Search!
-    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
-    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
+    await openCaseBoard(manager);
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-07'}).locator('h2.card-link-title').click();
     await manager.locator('[data-case-tab="resources"]').click();
     await manager.locator('.published-docs-panel').waitFor();
     await manager.getByText('보고서 발행 (Confluence)', {exact: true}).click();
     await manager.getByText('컨플루언스 완료 보고서를 발행했습니다', {exact: false}).waitFor();
-    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
-    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
+    await openCaseBoard(manager);
     const casesBadgeBeforeArch = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/work`);
     await manager.locator('md-outlined-card[data-case-id="CASE-07"] .archive-case-btn').click();
     await manager.getByText('케이스(CASE-07)를 아카이브했습니다.', {exact: false}).first().waitFor();
@@ -249,8 +257,7 @@ async function run() {
       await billingCard.locator('.seat-switch-box:not([open])').waitFor({state:'attached'});
       assert.equal(new URL(manager.url()).pathname, base + '/companions/' + billingID);
     }
-    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
-    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
+    await openCaseBoard(manager);
     const renamedOption = manager.locator(`#new-case-seat md-select-option[value="${billingID}"]`);
     await renamedOption.waitFor({state: 'attached'});
     assert.match(await renamedOption.textContent(), /Billing \/ API/);
@@ -265,8 +272,7 @@ async function run() {
     assert.equal(await billingCard.count(), 0, 'deleted seat card must disappear');
 
     // Multi-issue bundling, active-case assignment, and agent comment + external tracker issue closing:
-    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
-    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
+    await openCaseBoard(manager);
     await manager.locator('details.issue-triage-panel > summary').click();
     await manager.locator('.issue-triage-cb[data-issue-id="ISS-58"]').click();
     await manager.locator('.issue-triage-cb[data-issue-id="ISS-59"]').click();
@@ -312,13 +318,11 @@ async function run() {
     await manager.locator('#case-agent-output-feed').getByText('방향 재정렬 응답', {exact: false}).first().waitFor();
     await manager.locator('#case-steering-thread').getByText('실행 중단 후 새 지시 적용', {exact: true}).waitFor();
     await manager.locator('#case-steering-thread').getByText('운영 지침 고정됨', {exact: true}).waitFor();
-    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
-    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
+    await openCaseBoard(manager);
     await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-BUNDLE-58"]').getByText('추가 지시 1건 등록됨').waitFor();
 
     // End-to-end Case lifecycle from Web UI (Create -> Investigate -> Submit Pact -> Inbox Approve -> Ratify -> Run):
-    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
-    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
+    await openCaseBoard(manager);
     await manager.locator('details.new-case-panel > summary').click();
     await manager.locator('details.new-case-panel details.rel-advanced > summary').click();
     await manager.locator('#new-case-id input').fill('CASE-WEB-01');
@@ -356,8 +360,7 @@ async function run() {
     await pactCard.getByText('(권장) 실행 계획 승인', {exact: true}).click();
     await manager.locator('#apply').click();
     await manager.getByText('결정을 기록했습니다.').first().waitFor();
-    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
-    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
+    await openCaseBoard(manager);
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-WEB-01'}).locator('h2.card-link-title').click();
     await manager.locator('[data-case-tab="resources"]').click();
     await manager.locator('#ratify-pact-btn').waitFor();
@@ -379,8 +382,7 @@ async function run() {
     await manager.getByText('케이스 격리 작업공간 실행 및 검증을 완료했습니다', {exact: false}).first().waitFor();
 
     // Direct end-to-end autonomous agent solve with multi-line Markdown details AND auto-generated Case ID (omitting BOTH #new-case-id and #new-case-goal!):
-    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
-    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
+    await openCaseBoard(manager);
     await manager.locator('details.new-case-panel > summary').click();
     assert.equal(await manager.locator('#new-case-details').getAttribute('type'), 'textarea', 'new case details must be multi-line textarea');
     await manager.locator('#new-case-details textarea').fill('# 담당 에이전트 자율 수행 직결 검증\n- 재현 조건: 배치 웹훅 3회 연속 재시도\n- [ ] 멱등성 키 검증 추가\n- [ ] 통합 테스트 통과');
@@ -450,7 +452,9 @@ async function run() {
     assert.equal(await manager.locator('.squad-matrix:not(#companion-workloads-panel)').count(), 0,
       '/agents must not render duplicate SquadMatrix alongside #companion-workloads-panel');
     await manager.locator('#scheduler-routines-section').waitFor();
-    await manager.locator('#scheduler-routines-grid').getByText('일일 주문 조회 p99 지연 회귀 점검', {exact: false}).first().waitFor();
+    await manager.locator('#scheduler-manage-routines-btn').waitFor();
+    assert.equal(await manager.locator('#scheduler-routines-grid').count(), 0,
+      '/agents must not render duplicate #scheduler-routines-grid after #1074');
     await manager.locator('[data-agent-delegate="codex"] .agent-recent-output').waitFor();
     await manager.locator('[data-agent-delegate="opencode"] .agent-recent-output .agent-request-block').getByText('최소 재현 테스트 확보', {exact: false}).first().waitFor();
     await manager.locator('[data-agent-delegate="opencode"] .agent-recent-output').getByText('GOGC=50', {exact: false}).first().waitFor();
@@ -459,18 +463,13 @@ async function run() {
     await codexHaltBtn.waitFor();
     await codexHaltBtn.click();
     await codexHaltBtn.waitFor({state: 'detached'});
-    await manager.locator('#scheduler-add-routine-btn').click();
-    await manager.locator('#routine-editor-form').waitFor();
-    await manager.locator('#routine-title input').fill('주간 보안 의존성 점검');
-    await manager.locator('#routine-schedule input').fill('7d');
-    await manager.locator('#routine-prompt textarea').fill('주요 의존성 CVE 여부를 점검하고 요약을 발행합니다.');
-    await manager.locator('#routine-save-btn').click();
-    await manager.locator('#scheduler-routines-grid').getByText('주간 보안 의존성 점검', {exact: false}).first().waitFor();
-    await manager.locator('#scheduler-routines-grid').getByText('즉시 실행', {exact: true}).first().click();
-    await manager.locator('#scheduler-routines-grid').getByText('즉시 실행 완료 (데모)', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.agent-board .lane').count(), 4);
+    await manager.locator('#scheduler-manage-routines-btn').click();
+    await manager.waitForURL(/\/work\/routines/);
+    await manager.locator('.work-list').getByText('일일 주문 조회 p99 지연 회귀 점검', {exact: false}).first().waitFor();
 
     // Cost & Approval Quality screen (accessed via Companion sub-tabs):
+    await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
     await manager.locator('#companion-subtabs [data-companion-tab="cost"]').click();
     await manager.locator('.cost-kpi-panel').waitFor();
     await manager.getByText('심사 품질 양호', {exact: true}).first().waitFor();
@@ -653,6 +652,7 @@ async function run() {
     await viewer.locator('#login').waitFor();
 
     assert.deepEqual(errors, []);
+    await require('./seat-memory.cjs')(browser, url);
     await checkReleaseCheckboxes(browser, url);
     console.log('PASS - demo manager inbox, declassify, new case, case report, gitops/canary/release notes, scheduler, cost, settings/doctor, zone switch, viewer isolation, mobile, logout');
   } finally {

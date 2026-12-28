@@ -1,0 +1,165 @@
+package connector
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+// Do not use conditional sync caches or expose GitHub response bodies to readers.
+func (g *GitHubConnector) readTagJSON(ctx context.Context, path string, dst any) string {
+	now := g.now()
+	if now.Before(g.rateLimitResetUntil()) {
+		return "rate_limited"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.prof.APIBaseURL+"/repos/"+g.prof.Repo+path, nil)
+	if err != nil {
+		return "unavailable"
+	}
+	g.applyHeaders(req)
+	resp, err := g.client.Do(req)
+	if err != nil {
+		return "unavailable"
+	}
+	defer resp.Body.Close()
+	g.recordRateLimit(resp, now)
+	switch resp.StatusCode {
+	case 401, 403:
+		if resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "" {
+			return "rate_limited"
+		}
+		return "permission_denied"
+	case 429:
+		return "rate_limited"
+	case 404:
+		return "missing_or_hidden"
+	case 200:
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes+1))
+		if err != nil || len(body) > maxConnectorResponseBytes || json.Unmarshal(body, dst) != nil {
+			return "invalid_response"
+		}
+		return "ok"
+	default:
+		return "unavailable"
+	}
+}
+
+type gitTagObject struct {
+	SHA  string `json:"sha"`
+	Type string `json:"type"`
+}
+
+var releaseTagName = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9._+-]{0,199}$")
+var notesRange = regexp.MustCompile("(?m)^\\| \\*\\*비교 범위\\*\\* \\| `([A-Za-z0-9_+./-]+)\\.\\.\\.([a-fA-F0-9]{8,64})` \\|\\r?$")
+
+func (g *GitHubConnector) ReadReleaseTag(ctx context.Context, tag, candidate string) port.ReleaseTagObservation {
+	o := port.ReleaseTagObservation{Status: "invalid_tag", NotesStatus: "not_checked"}
+	if !releaseTagName.MatchString(tag) || strings.Contains(tag, "..") || strings.HasSuffix(tag, ".") || strings.HasSuffix(tag, ".lock") {
+		return o
+	}
+	if env := strings.TrimSpace(g.prof.AuthEnv); env != "" && strings.TrimSpace(os.Getenv(env)) == "" {
+		o.Status = "permission_denied"
+		return o
+	}
+	name := url.PathEscape(tag)
+	o.Status = g.readTagRef(ctx, name, &o)
+	if o.Status == "ok" {
+		if !delivery.ValidCommitRevision(candidate) {
+			o.Status = "candidate_unknown"
+		} else if !strings.EqualFold(o.CommitSHA, candidate) {
+			o.Status = "mismatch"
+		} else {
+			o.Status = "match"
+		}
+	}
+	if o.Status == "permission_denied" || o.Status == "rate_limited" {
+		return o
+	}
+	var notes struct {
+		Tag  string `json:"tag_name"`
+		Body string `json:"body"`
+	}
+	o.NotesStatus = g.readTagJSON(ctx, "/releases/tags/"+name, &notes)
+	if o.NotesStatus == "ok" {
+		matches := notesRange.FindAllStringSubmatch(notes.Body, 2)
+		if notes.Tag != tag || len(matches) != 1 {
+			o.NotesStatus = "unverified"
+		} else {
+			o.NotesBase, o.NotesHead = matches[0][1], matches[0][2]
+			o.NotesStatus = "head_mismatch"
+			if delivery.ValidCommitRevision(candidate) && strings.HasPrefix(strings.ToLower(candidate), strings.ToLower(o.NotesHead)) {
+				o.NotesStatus = "head_prefix_match"
+			}
+		}
+	}
+	return o
+}
+
+func (g *GitHubConnector) readTagRef(ctx context.Context, name string, o *port.ReleaseTagObservation) string {
+	var ref struct {
+		Ref    string
+		Object gitTagObject
+	}
+	status := g.readTagJSON(ctx, "/git/ref/tags/"+name, &ref)
+	if status == "missing_or_hidden" {
+		// GitHub masks private repositories with 404. Confirm Contents read access
+		// with the matching-refs endpoint before reporting a missing tag.
+		var refs []struct{ Ref string }
+		probe := g.readTagJSON(ctx, "/git/matching-refs/tags/"+name, &refs)
+		if probe != "ok" {
+			return probe
+		}
+		if refs == nil {
+			return "invalid_response"
+		}
+		for _, r := range refs {
+			if r.Ref == "refs/tags/"+name {
+				return "inconsistent"
+			}
+		}
+		return "missing"
+	}
+	if status != "ok" {
+		return status
+	}
+	if ref.Ref != "refs/tags/"+name {
+		return "invalid_response"
+	}
+	obj := ref.Object
+	for depth := 0; depth <= 8; depth++ {
+		if !delivery.ValidCommitRevision(obj.SHA) || (obj.Type != "commit" && obj.Type != "tag") {
+			return "invalid_response"
+		}
+		if depth == 0 {
+			o.ObjectType, o.ObjectSHA = obj.Type, obj.SHA
+		}
+		if obj.Type == "commit" {
+			o.CommitSHA = obj.SHA
+			return "ok"
+		}
+		if depth == 8 {
+			break
+		}
+		var tag struct {
+			SHA    string
+			Object gitTagObject
+		}
+		status = g.readTagJSON(ctx, "/git/tags/"+obj.SHA, &tag)
+		if status != "ok" {
+			return status
+		}
+		if tag.SHA != obj.SHA {
+			return "invalid_response"
+		}
+		obj = tag.Object
+	}
+	return "peel_limit"
+}

@@ -235,7 +235,7 @@ func (s *Service) buildAutonomousSolvePrompt(
 	if onboardingForTurn != "" {
 		sections = append(sections, onboardingForTurn)
 	}
-	instForTurn, markInstDelivered := s.seatInstructionsForTurn(seat, sessID, resetFresh)
+	instForTurn, markInstDelivered := s.scopedInstructions(seat, sessID, c.WorkspaceID, resetFresh)
 	if instForTurn != "" {
 		sections = append(sections, instForTurn)
 	}
@@ -271,7 +271,7 @@ func (s *Service) buildAutonomousStepPrompt(
 	if stepOnboardingForTurn != "" {
 		sections = append(sections, stepOnboardingForTurn)
 	}
-	stepInstForTurn, markStepInstDelivered := s.seatInstructionsForTurn(stepSeat, stepSessID, resetFresh)
+	stepInstForTurn, markStepInstDelivered := s.scopedInstructions(stepSeat, stepSessID, c.WorkspaceID, resetFresh)
 	if stepInstForTurn != "" {
 		sections = append(sections, stepInstForTurn)
 	}

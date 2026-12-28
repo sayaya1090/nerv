@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"flag"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -28,6 +29,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/webcred"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/port"
+	"github.com/sayaya1090/nerv/internal/soak"
 )
 
 var (
@@ -159,6 +161,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "nerv-web: open state store: %v\n", err)
 		os.Exit(1)
 	}
+
 	svc := app.NewService(st, declass.New())
 	explicitCfg := strings.TrimSpace(*cfgFlag) != "" || strings.TrimSpace(os.Getenv("NERV_CONFIG")) != ""
 	cfgPath := strings.TrimSpace(*cfgFlag)
@@ -404,6 +407,7 @@ func main() {
 	tokFile := filepath.Join(statePath, "web-session.token")
 	openTokFile := filepath.Join(statePath, "web-open.token")
 	httpSrv := &http.Server{
+		ErrorLog:          log.New(soak.TLSLog{Monitor: &soak.Process, Output: os.Stderr}, "", log.LstdFlags),
 		Addr:              *addr,
 		Handler:           srv,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -452,6 +456,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer ln.Close()
+		soak.Process.Start(schedCtx, localBuildVersionInfo().CommitSHA, statePath, soak.RSS, false)
 		if cErr := webcred.Publish(statePath, srv.Token(), srv.OpenToken()); cErr != nil {
 			fmt.Fprintln(os.Stderr, "nerv-web:", cErr)
 			os.Exit(1)
@@ -470,6 +475,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer listener.Close()
+	soak.Process.Start(schedCtx, localBuildVersionInfo().CommitSHA, statePath, soak.RSS, certPath != "")
 	mountSuffix := ""
 	if normBasePath != "" {
 		mountSuffix = normBasePath + "/"

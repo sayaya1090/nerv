@@ -19,10 +19,10 @@ import static dev.sayaya.nerv.components.View.*;
 /**
  * Unified 5-tab detail hub for a single Companion (Seat):
  *   1. activity — Real-time runs, runtime state, active sessions
- *   2. memory   — RoleDossier long-term principles, corrections, episodes
- *   3. work — Assigned cases, routines and runs
+ *   2. memory   — Long-term principles, corrections, episodes & maturity
+ *   3. work     — Assigned cases, routines and runs
  *   4. config   — Profile, runtime/model, R&R, instructions, remote publish & editor
- *   5. cost     — Maturity progress, token usage & cost telemetry link
+ *   5. cost     — Active memory token usage, runtime model context & cost telemetry link
  */
 final class SeatHubTabs {
     private SeatHubTabs() {}
@@ -68,77 +68,16 @@ final class SeatHubTabs {
         return "";
     }
 
-    static void renderLiveTeamStrip(HTMLElement holder, JSONObject payload) {
-        List<JSONObject> seats = new ArrayList<>();
-        for (JSONValue sv : values(payload, "seats")) {
-            JSONObject so = sv == null ? null : sv.isObject();
-            if (so != null && !str(so, "seat_id").trim().isEmpty()) {
-                seats.add(so);
-            }
-        }
-        if (seats.isEmpty()) return;
-
-        HTMLElement strip = add(holder, "details", "");
-        strip.id = "team-hub-live-strip";
-        strip.className = "flow-panel team-hub-live-strip";
-
-        HTMLElement summary = add(strip, "summary", "");
-        Icons.inline(summary, Icons.USERS);
-        add(summary, "strong", Labels.t("seats.hub.liveStripTitle", "컴패니언 현황 ({0})", String.valueOf(seats.size())));
-        HTMLElement total = add(summary, "span", "");
-        total.className = "team-hub-run-count";
-        int totalRuns = 0;
-
-        HTMLElement row = add(strip, "div", "");
-        row.className = "team-hub-pill-row";
-        JSONObject dossiers = obj(payload, "dossiers");
-        List<JSONValue> activeRuns = values(payload, "active_runs");
-        List<JSONValue> routines = values(payload, "routines");
-
-        for (JSONObject s : seats) {
-            String sid = str(s, "seat_id");
-            int runCount = 0;
-            for (JSONValue rv : activeRuns) {
-                JSONObject ro = rv == null ? null : rv.isObject();
-                if (ro != null && sid.equals(str(ro, "seat_id"))) runCount++;
-            }
-            int rtCount = 0;
-            for (JSONValue rtv : routines) {
-                JSONObject rto = rtv == null ? null : rtv.isObject();
-                if (rto != null && sid.equals(str(rto, "seat_id"))) rtCount++;
-            }
-            JSONObject dos = dossiers == null ? null : obj(dossiers, sid);
-            String maturity = dos == null ? "" : str(obj(dos, "maturity"), "level").trim();
-
-            HTMLElement pill = add(row, "button", "");
-            pill.setAttribute("type", "button");
-            pill.className = "team-hub-seat-pill";
-            pill.setAttribute("data-hub-seat", sid);
-            final String seatDest = "/companions/" + URL.encodePathSegment(sid) + (runCount > 0 ? "?tab=activity" : "");
-            pill.addEventListener("click", evt -> Host.go(seatDest));
-
-            add(pill, "strong", Seats.seatName(s)).className = "team-hub-seat-name";
-            appendAgentStatusBadge(pill, payload, sid, "");
-            totalRuns += runCount;
-            List<String> meta = new ArrayList<>();
-            if (runCount > 0) meta.add(Labels.t("seats.hub.runningCount", "실행 {0}건", String.valueOf(runCount)));
-            if (rtCount > 0) meta.add(Labels.t("seats.hub.routineCount", "루틴 {0}", String.valueOf(rtCount)));
-            if (!maturity.isEmpty()) meta.add(maturity);
-            if (!meta.isEmpty()) add(pill, "span", String.join(" · ", meta)).className = "team-hub-seat-meta";
-        }
-        total.textContent = Labels.t("seats.hub.runningCount", "실행 {0}건", String.valueOf(totalRuns));
-    }
-
     static void renderHubTabBar(HTMLElement holder, String seatId, String activeTab) {
         HTMLElement tabs = (HTMLElement) DomGlobal.document.createElement("md-tabs");
         tabs.id = "seat-hub-tabs";
         tabs.className = "seat-hub-tabs";
         String[][] defs = new String[][]{
-                {"activity", Labels.t("seats.hub.tabActivity", "실시간 활동·세션"), Labels.t("seats.hub.tabActivityShort", "활동")},
-                {"memory", Labels.t("seats.hub.tabMemory", "장기 기억 (RoleDossier)"), Labels.t("seats.hub.tabMemoryShort", "기억")},
+                {"activity", Labels.t("seats.hub.tabActivity", "실시간 활동"), Labels.t("seats.hub.tabActivityShort", "활동")},
+                {"memory", Labels.t("seats.hub.tabMemory", "장기 기억"), Labels.t("seats.hub.tabMemoryShort", "기억")},
                 {"work", Labels.t("seats.hub.tabWork", "업무"), Labels.t("seats.hub.tabWorkShort", "업무")},
-                {"config", Labels.t("seats.hub.tabConfig", "설정·모델·원격 공개"), Labels.t("seats.hub.tabConfigShort", "설정")},
-                {"cost", Labels.t("seats.hub.tabCost", "비용·성숙도"), Labels.t("seats.hub.tabCostShort", "비용")}
+                {"config", Labels.t("seats.hub.tabConfig", "설정"), Labels.t("seats.hub.tabConfigShort", "설정")},
+                {"cost", Labels.t("seats.hub.tabCost", "비용 · 토큰"), Labels.t("seats.hub.tabCostShort", "비용")}
         };
         for (int i = 0; i < defs.length; i++) {
             String key = defs[i][0];
@@ -183,7 +122,7 @@ final class SeatHubTabs {
         sec.className = "flow-panel seat-hub-panel";
         HTMLElement head = add(sec, "header", "");
         head.className = "panel-head";
-        add(head, "h3", Labels.t("seats.hub.tabActivity", "실시간 활동·세션"));
+        add(head, "h3", Labels.t("seats.hub.tabActivity", "실시간 활동"));
         actionWithIcon(head, Labels.t("seats.hub.openSwimlane", "업무 스윔레인 보드"),
                 () -> Host.go("/agents"), false, Icons.BOLT, false);
 
@@ -219,17 +158,63 @@ final class SeatHubTabs {
         }
     }
 
+    private static String memoryText(String key) {
+        return Labels.t("seats.memory." + key, key);
+    }
+
+    private static void renderPreferences(HTMLElement sec, JSONObject payload, String id) {
+        JSONObject m = obj(obj(payload, "seat_memory"), id);
+        String status = m == null ? "restricted" : str(m, "status");
+        HTMLElement panel = add(sec, "section", "");
+        panel.className = "dossier-panel";
+        field(panel, memoryText("title"), memoryText(status));
+        if ("unsupported".equals(status) || "restricted".equals(status)) return;
+        String pref = str(m, "preference");
+        if (!pref.isEmpty()) field(panel, memoryText("saved"), memoryText(pref));
+        add(panel, "p", memoryText("scope")).className = "panel-sub";
+        boolean codex = "codex".equals(str(m, "provider"));
+        if (codex) {
+            String probe = str(m, "runtime");
+            field(panel, memoryText("native"), memoryText(probe.isEmpty() ? "disabled" : probe));
+            String summary = str(m, "summary");
+            if (!summary.isEmpty()) field(panel, memoryText("summary"), memoryText("summary_" + summary));
+            String checked = str(m, "checked_at");
+            if (!checked.isEmpty()) field(panel, memoryText("checked"), checked);
+        }
+        add(panel, "p", memoryText(codex ? "codex" : "agy")).className = "panel-sub";
+        if (!bool(payload, "can_manage_workspace_seats")) {
+            add(panel, "p", memoryText("admin")).className = "panel-sub";
+            return;
+        }
+        HTMLElement actions = add(panel, "div", "");
+        actions.className = "actions";
+        boolean on = bool(m, "enabled");
+        memoryAction(actions, id, on ? "disable" : "enable");
+        if (on) {
+            for (String op : new String[]{"brief", "tests", "marker"}) memoryAction(actions, id, op);
+            if (codex) memoryAction(actions, id, bool(m, "native") ? "native_off" : "native_on");
+        }
+        if (on || !pref.isEmpty()) memoryAction(actions, id, "delete");
+    }
+
+    private static void memoryAction(HTMLElement panel, String id, String op) {
+        action(panel, memoryText(op), () -> {
+            if (!"delete".equals(op) || DomGlobal.window.confirm(memoryText("confirm"))) Host.changeSeatMemory(id, op);
+        }, false);
+    }
+
     static void renderMemoryTab(HTMLElement holder, JSONObject payload, String seatId, String seatZone, boolean canOperate) {
         HTMLElement sec = add(holder, "section", "");
         sec.className = "flow-panel seat-hub-panel";
         HTMLElement head = add(sec, "header", "");
         head.className = "panel-head";
-        add(head, "h3", Labels.t("seats.hub.tabMemory", "장기 기억 (RoleDossier)"));
+        add(head, "h3", Labels.t("seats.hub.tabMemory", "장기 기억"));
         if (canOperate) {
             actionWithIcon(head, Labels.t("seats.s030", "업무 기록 정리"),
                     () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
         }
 
+        renderPreferences(sec, payload, seatId);
         JSONObject dos = obj(obj(payload, "dossiers"), seatId);
         if (dos == null) {
             add(sec, "p", Labels.t("seats.hub.noDossier", "축적된 장기 기억(RoleDossier)이 아직 없습니다.")).className = "panel-sub";
@@ -260,28 +245,28 @@ final class SeatHubTabs {
         }
     }
 
-    static void renderCostTab(HTMLElement holder, JSONObject payload, String seatId) {
+    static void renderCostTab(HTMLElement holder, JSONObject payload, JSONObject seatRow, String seatId) {
         HTMLElement sec = add(holder, "section", "");
         sec.className = "flow-panel seat-hub-panel";
         HTMLElement head = add(sec, "header", "");
         head.className = "panel-head";
-        add(head, "h3", Labels.t("seats.hub.tabCost", "비용·성숙도"));
+        add(head, "h3", Labels.t("seats.hub.tabCost", "비용 · 토큰"));
         actionWithIcon(head, Labels.t("seats.hub.openCost", "비용 · 품질 분석"),
                 () -> Host.go("/cost"), false, Icons.CLOCK, false);
 
         JSONObject dos = obj(obj(payload, "dossiers"), seatId);
-        JSONObject mat = dos == null ? null : obj(dos, "maturity");
-        String level = mat == null ? "" : str(mat, "level");
         int activeTokens = dos == null ? 0 : (int) num(dos, "active_tokens");
-        int principles = dos == null ? 0 : values(dos, "principles").size();
-        int episodes = dos == null ? 0 : values(dos, "episodes").size();
+        String delegateName = seatRow == null ? "" : str(seatRow, "delegate");
+        String modelName = seatRow == null ? "" : str(seatRow, "model");
+        String runtimeModel = delegateName.isEmpty()
+                ? (modelName.isEmpty() ? "—" : modelName)
+                : (modelName.isEmpty() ? delegateName : (delegateName + " · " + modelName));
 
         HTMLElement kpi = add(sec, "div", "");
         kpi.className = "seat-hub-kpi-grid";
-        kpiCell(kpi, Labels.t("seats.hub.maturityLevel", "성숙도 등급"), level.isEmpty() ? "—" : level);
         kpiCell(kpi, Labels.t("seats.hub.activeTokens", "활성 기억 토큰"), String.valueOf(activeTokens));
-        kpiCell(kpi, Labels.t("seats.hub.principlesCount", "원칙 수"), String.valueOf(principles));
-        kpiCell(kpi, Labels.t("seats.hub.episodesCount", "누적 에피소드"), String.valueOf(episodes));
+        kpiCell(kpi, Labels.t("seats.hub.runtimeModel", "런타임 · 모델"), runtimeModel);
+        add(sec, "p", Labels.t("seats.hub.costGuide", "상세 기간별 토큰 사용량과 비용 추이는 비용 · 품질 분석에서 확인할 수 있습니다.")).className = "panel-sub";
     }
 
     private static void kpiCell(HTMLElement grid, String label, String val) {

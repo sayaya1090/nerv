@@ -310,6 +310,14 @@ func (s *Service) ResolveReleaseBranchPRConflict(
 		}
 	}
 	repoID := strings.TrimSpace(rel.TargetRepoID)
+	if pr.Kind == delivery.ReleasePRKindBackMerge && rel.BackMerge != nil {
+		if rel.State != delivery.ReleaseBackMerging || pr.CaseID == "" || pr.CaseID != rel.BackMergeCaseID || pr.Number != rel.BackMerge.PRNumber || pr.HeadSHA != rel.BackMerge.HeadSHA || rel.BackMerge.Status != "conflict" {
+			return ResolveCasePRConflictResult{}, nil, errors.New("stale back-merge conflict")
+		}
+		if _, ok := s.cells.(port.ReleaseConflictProvider); !ok {
+			return ResolveCasePRConflictResult{}, nil, errors.New("release conflict provider unavailable")
+		}
+	}
 	seat, hasSeat := s.resolveReleaseConflictSeat(ctx, rel)
 	seatID := ""
 	if hasSeat {
@@ -328,7 +336,7 @@ func (s *Service) ResolveReleaseBranchPRConflict(
 	var mergeRes port.PRConflictMergeResult
 	var err error
 	if provider, ok := s.cells.(port.ReleaseConflictProvider); ok && pr.Kind == delivery.ReleasePRKindBackMerge && pr.CaseID != "" {
-		if workKey != rel.BackMergeCaseID || workKey != pr.CaseID || rel.State != delivery.ReleaseReleased || headBranch != rel.EffectiveReleaseBranch() || baseBranch != rel.EffectiveBaseBranch() {
+		if workKey != rel.BackMergeCaseID || workKey != pr.CaseID || (rel.State != delivery.ReleaseReleased && rel.State != delivery.ReleaseBackMerging) || headBranch != rel.EffectiveReleaseBranch() || baseBranch != rel.EffectiveBaseBranch() {
 			return ResolveCasePRConflictResult{}, nil, errors.New("release PR binding changed")
 		}
 		c, e := s.LoadCase(ctx, workKey)
@@ -429,6 +437,13 @@ func (s *Service) RetryReleaseBranchPRMerge(ctx context.Context, pending Pending
 	}
 	if rel.Zone == "" {
 		rel.Zone = zone.Secure
+	}
+	if pending.Kind == RemergeKindBackMerge && rel.BackMerge != nil {
+		if err := s.stepBackMerge(ctx, rel, true); err != nil {
+			res.Error = err.Error()
+		}
+		res.SkippedReason = "actions_recheck"
+		return res
 	}
 	if pending.Kind == RemergeKindBackMerge && rel.BackMergeCaseID != "" {
 		if rel.State != delivery.ReleaseReleased || rel.BackMergeCaseID != backMergeCaseID(rel) {
@@ -620,7 +635,7 @@ func (s *Service) pushBackMergeResolution(ctx context.Context, c *caseflow.Case,
 		return err
 	}
 	r := rels[p.ReleaseID]
-	if r.State != delivery.ReleaseReleased || r.BackMergeCaseID != c.ID || backMergeCaseID(r) != c.ID || seat.RepoID != r.TargetRepoID || r.WorkspaceID != c.WorkspaceID {
+	if (r.State != delivery.ReleaseReleased && r.State != delivery.ReleaseBackMerging) || r.BackMergeCaseID != c.ID || backMergeCaseID(r) != c.ID || seat.RepoID != r.TargetRepoID || r.WorkspaceID != c.WorkspaceID {
 		return errors.New("release binding changed")
 	}
 	provider, ok := s.cells.(port.ReleaseConflictProvider)

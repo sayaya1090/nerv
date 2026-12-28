@@ -1,0 +1,50 @@
+name: back-merge
+run-name: bm-${{ inputs.intent }}-${{ inputs.attempt }}
+on:
+  workflow_dispatch:
+    inputs:
+      intent: {required: true, type: string}
+      attempt: {required: true, type: string}
+      release: {required: true, type: string}
+      candidate: {required: true, type: string}
+      branch: {required: true, type: string}
+      pr: {required: true, type: string}
+      expected_head: {required: true, type: string}
+      expected_base: {required: true, type: string}
+permissions: {}
+concurrency:
+  group: back-merge-${{ inputs.branch }}
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main' && github.repository == 'sayaya1090/nerv' && github.actor == vars.NERV_DISPATCH_ACTOR && github.triggering_actor == github.actor
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: back-merge
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.sync.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/back-merge.cjs
+            /scripts/back-merge.test.cjs
+          sparse-checkout-cone-mode: false
+      - name: Test merge guards without credentials
+        run: node --test scripts/back-merge.test.cjs
+      - id: sync
+        env:
+          BACK_MERGE_TOKEN: ${{ secrets.BACK_MERGE_TOKEN }}
+          REQUEST: ${{ toJSON(inputs) }}
+        run: node scripts/back-merge.cjs
+  report:
+    needs: sync
+    name: bm-result ${{ needs.sync.outputs.result }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: echo 'NERV reads the structured job name through the Actions API.'

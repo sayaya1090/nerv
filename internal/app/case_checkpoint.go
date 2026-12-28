@@ -261,19 +261,28 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 		}
 	}
 	base := branch
-	if r, lookupErr := s.caseRelease(ctx, c); lookupErr != nil {
+	r, lookupErr := s.worktreeRelease(ctx, c, seat.RepoID)
+	if lookupErr != nil {
 		return port.Cell{}, nil, k, lookupErr
 	} else if rb := r.EffectiveReleaseBranch(); rb != "" {
 		if branch != rb {
 			return port.Cell{}, nil, k, branchMismatch(branch, rb)
 		}
-		base, err = s.ensureRemoteReleaseBranch(ctx, c.WorkspaceID, seat.RepoID, rb, r.EffectiveBaseBranch())
+		if isPeerChild(c) {
+			if seat.Folder != "" {
+				return port.Cell{}, nil, k, fmt.Errorf("origin/%s: 직접 폴더 %q 대신 NERV 관리 작업트리에 재할당하세요", rb, seat.Folder)
+			}
+			base, err = s.peerReleaseTip(ctx, c, seat.RepoID, rb)
+		} else {
+			base, err = s.ensureRemoteReleaseBranch(ctx, c.WorkspaceID, seat.RepoID, rb, r.EffectiveBaseBranch())
+		}
 		if err != nil {
 			return port.Cell{}, nil, k, err
 		}
 	} else if k.Head == "" {
 		base = s.syncAutoPRBaseRef(ctx, c.WorkspaceID, seat.RepoID, base)
 	}
+	tip := base
 	if k.Head != "" {
 		base = k.Head
 	}
@@ -297,6 +306,15 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 				return
 			}
 			_ = s.cells.Cleanup(cleanupCtx, cell)
+		}
+	}
+	if isPeerChild(c) && r.EffectiveReleaseBranch() != "" {
+		if err != nil {
+			return port.Cell{}, nil, k, fmt.Errorf("origin/%s 작업트리 생성 실패: NERV Git 메타데이터 권한 확인 후 재할당하세요: %w", branch, err)
+		}
+		if err = checkPeerCheckout(ctx, cell, r, tip, base); err != nil {
+			release()
+			return port.Cell{}, nil, k, err
 		}
 	}
 	if k.Head != "" && err == nil {
