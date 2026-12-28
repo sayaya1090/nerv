@@ -885,6 +885,7 @@
 | `POST /api/connectors/{name}/sync` | `secure` 관리자 전용 외부 커넥터 수동 인바운드 수집(`pull`) 또는 거버넌스 상태 반출(`push`) 엔드포인트입니다. |
 | `POST /webhooks/{name}` | 프로바이더별 HMAC/토큰 서명 검증 및 영속 리플레이 차단(`webhook-deliveries.json`, `±300s`)을 수행하는 외부 웹훅 수신 엔드포인트입니다. |
 | `GET /api/agents?zone=secure\|open` | 에이전트 가용성/잔여 쿼터 목록, 구역 필터링된 활성 실행(`active_runs`) 및 대의원별 최근 출력 발췌(`recent_outputs`), 스쿼드×팀 배정 격자(`squad_matrix`)를 반환합니다. |
+| `POST /api/agents/quota/refresh?zone=secure&workspace_id=…` | 목록에서 받은 `runtime_id`로 [공급자 쿼터 v1](provider-quota-v1.md)을 갱신합니다. |
 | `POST /api/scheduler/run` | `secure` 관리자 전용 상시 백그라운드 스케줄러 잡(`connector_sync`, `idle_dream`, `stale_triage`) 즉시 구동 엔드포인트입니다. |
 | `GET /api/telemetry/usage?zone=secure\|open` | 구역 범위 내 좌석/하네스/케이스별 누적 토큰, 재시도 낭비 토큰, 첫 시도 관문 통과율 및 승인 품질 지표(`UsageProjection`)를 반환합니다. |
 | `GET /api/settings?zone=secure\|open` | 현재 표시/배포 등급 요약(관리자 세션에서는 `nerv.toml` 설정 구조체 포함)을 반환합니다. |
