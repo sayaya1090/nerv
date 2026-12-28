@@ -117,7 +117,11 @@ func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncS
 			}
 		}
 	}
-	return s.IngestExternalItems(ctx, conn.Name(), conn.Zone(), issues, prs)
+	sum, err := s.IngestExternalItems(ctx, conn.Name(), conn.Zone(), issues, prs)
+	if err == nil {
+		sum.IssuesUpdated += s.ReconcilePendingReleaseClosesForConnector(ctx, conn.Zone(), conn.Name())
+	}
+	return sum, err
 }
 
 // Rotate the bounded pull window even when a provider returns errors or deletes issues.

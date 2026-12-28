@@ -116,7 +116,14 @@ func (s *Service) storeBackGate(ctx context.Context, old delivery.Release, m del
 		} else if m.RetryBy != "" && (m.Attempt > old.BackMerge.Attempt || actorBlocked(m.Status) && !old.BackMerge.Pending) {
 			actor = ledger.Actor{Kind: "manager", ID: m.RetryBy}
 		}
-		err = s.appendGlobalIfSeq(ctx, r.Zone, snap.seqByZone[r.Zone], ledger.Event{Type: ledger.ReleaseTestUpdated, Zone: r.Zone, Actor: actor, Data: raw})
+		var issues map[string]delivery.Issue
+		if r.State == delivery.ReleaseReleased {
+			issues, err = s.ListIssues(ctx, r.Zone)
+			if err != nil {
+				return old, err
+			}
+		}
+		err = s.appendReleaseAndIssues(ctx, r, snap.seqByZone[r.Zone], ledger.Event{Type: ledger.ReleaseTestUpdated, Zone: r.Zone, Actor: actor, Data: raw}, issues)
 		if errors.Is(err, port.ErrLedgerSeqConflict) {
 			continue
 		}
@@ -433,11 +440,7 @@ func (s *Service) finishBackStep(ctx context.Context, r delivery.Release, m deli
 		if updated.BackMergeCaseID != "" {
 			_ = s.saveBackMerge(ctx, caseflow.BackMergeProgress{CaseID: updated.BackMergeCaseID, ReleaseID: r.ReleaseID, Status: "merged", PRNumber: m.PRNumber, PRURL: m.PRURL, MergeSHA: m.MergeSHA, HeadSHA: m.HeadSHA, BaseSHA: m.BaseSHA})
 		}
-		issues, e := s.ListIssues(ctx, r.Zone)
-		if e != nil {
-			return e
-		}
-		return s.finishReleased(ctx, updated, issues)
+		return s.finishReleased(ctx, updated)
 	}
 	return nil
 }

@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -121,6 +125,7 @@ func (s *Service) deliverCasePR(
 		} else if rel.PRForbidden() {
 			return port.CreatedPR{}, fmt.Errorf("프로젝트 정책에서 PR 생성을 금지했습니다")
 		}
+		c = current
 		if baseBranch, err = s.caseBranch(ctx, current, seat.RepoID, baseBranch); err != nil {
 			return port.CreatedPR{}, err
 		}
@@ -158,18 +163,45 @@ func (s *Service) deliverCasePR(
 	}
 	body.WriteString(fmt.Sprintf("\n---\nCreated automatically by NERV (`%s`, commit `%s`).\n", seat.SeatID, shortSHA(committedCell.HeadSHA)))
 
+	var sources []delivery.Issue
+	description := body.String()
+	if conn.Provider() == "github" {
+		// Copied issue text must not close issues on merge into the default branch.
+		title = closingDirective.ReplaceAllString(title, "Refs $1")
+		description = closingDirective.ReplaceAllString(description, "Refs $1")
+		if s.store != nil {
+			var refs string
+			var err error
+			sources, refs, err = s.casePRSources(ctx, c, conn)
+			if err != nil {
+				return port.CreatedPR{}, err
+			}
+			if refs != "" {
+				description += "\nRefs " + refs + "\n"
+			}
+		}
+	}
 	stage = "PR 생성·재사용"
 	created, err := prCreator.CreatePullRequest(ctx, port.CreatePRRequest{
 		HeadBranch: remoteBranch,
 		BaseBranch: baseBranch,
 		Title:      title,
-		Body:       body.String(),
+		Body:       description,
 	})
 	if err != nil {
 		return port.CreatedPR{}, fmt.Errorf("PR 생성 실패(%s): %w", conn.Name(), err)
 	}
 	if created.BaseRef != "" && created.BaseRef != baseBranch {
 		return port.CreatedPR{}, branchMismatch(created.BaseRef, baseBranch)
+	}
+	var pr caseflow.CasePullRequest
+	if len(sources) > 0 {
+		var ok bool
+		pr, ok = s.githubCasePR(c, conn.Target(), created.Number, created.URL)
+		if !ok || pr.Connector != conn.Name() || created.HeadRef != "" && created.HeadRef != remoteBranch {
+			return created, fmt.Errorf("PR #%d identity mismatch", created.Number)
+		}
+		created.URL = pr.URL
 	}
 	if s.store != nil {
 		if prPayload, mErr := json.Marshal(caseflow.CasePullRequest{
@@ -195,6 +227,12 @@ func (s *Service) deliverCasePR(
 			}
 		}
 	}
+	if len(sources) > 0 {
+		stage = "원본 이슈 연결"
+		if err := s.linkCasePRSources(ctx, c, conn, pr, sources); err != nil {
+			return created, err
+		}
+	}
 	headline := fmt.Sprintf("PR #%d 생성 완료 (%s -> %s)", created.Number, remoteBranch, baseBranch)
 	if created.Reused {
 		headline = fmt.Sprintf("PR #%d 브랜치 업데이트 완료 (%s -> %s)", created.Number, remoteBranch, baseBranch)
@@ -215,6 +253,54 @@ func (s *Service) deliverCasePR(
 	})
 	return created, nil
 }
+
+func (s *Service) casePRSources(ctx context.Context, c *caseflow.Case, conn port.ExternalConnector) ([]delivery.Issue, string, error) {
+	var sources []delivery.Issue
+
+	issues, e := s.ListIssues(ctx, c.Zone)
+	if e != nil {
+		return nil, "", e
+	}
+	var refs []string
+	for _, iss := range issues {
+		if iss.ActiveCaseID != c.ID || iss.Zone != c.Zone || iss.WorkspaceID != "" && iss.WorkspaceID != c.WorkspaceID || iss.SourceConnector != "" && iss.SourceConnector != conn.Name() {
+			continue
+		}
+		repo, n, ok := strings.Cut(iss.ExternalRef, "#")
+		number, e := strconv.Atoi(n)
+		if !ok || !strings.EqualFold(repo, "github:"+conn.Target()) || e != nil || number <= 0 || strconv.Itoa(number) != n {
+			continue
+		}
+		refs = append(refs, "#"+n)
+		sources = append(sources, iss)
+	}
+	slices.Sort(refs)
+	return sources, strings.Join(slices.Compact(refs), ", "), nil
+}
+
+func (s *Service) linkCasePRSources(ctx context.Context, c *caseflow.Case, conn port.ExternalConnector, pr caseflow.CasePullRequest, sources []delivery.Issue) error {
+	ref := fmt.Sprintf("github:%s#%d", conn.Target(), pr.Number)
+	current, e := s.ListIssues(ctx, c.Zone)
+	if e != nil {
+		return e
+	}
+	var updates []delivery.Issue
+	for _, src := range sources {
+		iss := current[src.IssueID]
+		if iss.ActiveCaseID != c.ID || iss.Zone != src.Zone || iss.WorkspaceID != src.WorkspaceID || iss.ExternalRef != src.ExternalRef || iss.SourceConnector != src.SourceConnector {
+			continue
+		}
+		iss.ExternalPRRefs = mergeUniqueStrings(iss.ExternalPRRefs, []string{ref})
+		iss.ExternalPRURLs = mergePRURLMap(iss.ExternalPRURLs, iss.ExternalPRRefs, map[string]string{ref: pr.URL})
+		updates = append(updates, iss)
+	}
+	if err := s.UpdateIssuesBatch(ctx, updates); err != nil {
+		return fmt.Errorf("PR #%d 이슈 연결 실패: %w", pr.Number, err)
+	}
+	return nil
+}
+
+var closingDirective = regexp.MustCompile("(?i)\\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?\\s+((?:[a-z0-9_.-]+/[a-z0-9_.-]+)?#\\d+|https?://[^\\s]+/issues/\\d+)")
 
 func shortSHA(sha string) string {
 	sha = strings.TrimSpace(sha)
