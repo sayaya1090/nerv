@@ -607,6 +607,7 @@ func (s *Service) writeCaseSteps(cleanID string, caseZone zone.Zone, change func
 // CaseArchiveMeta records whether a finalized (`verified` / `closed` / `aborted`) Case has been archived
 // out of the active Kanban board while remaining searchable and inspectable.
 type CaseArchiveMeta struct {
+	Reason           string `json:"reason,omitempty"`
 	ArchivedByParent string `json:"archived_by_parent,omitempty"`
 	CaseID           string `json:"case_id"`
 	Archived         bool   `json:"archived"`
@@ -734,6 +735,11 @@ func (s *Service) persistArchiveOwner(c *caseflow.Case, archived bool, owner str
 		CaseID:           c.ID,
 		Archived:         archived,
 	}
+	return s.persistArchiveMeta(c, meta)
+}
+
+func (s *Service) persistArchiveMeta(c *caseflow.Case, meta CaseArchiveMeta) (CaseArchiveMeta, error) {
+	archived := meta.Archived
 	if archived {
 		meta.ArchivedAt = time.Now().UTC().Format(time.RFC3339)
 	}

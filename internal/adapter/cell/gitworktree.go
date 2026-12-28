@@ -486,6 +486,20 @@ func (p *GitWorktreeProvider) TreeHash(_ context.Context, dir string) (string, e
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// HasCaseWork checks durable refs without fetching or pruning. Even a clean
+// worktree can hold unpublished commits, so retain any matching branch.
+func (p *GitWorktreeProvider) HasCaseWork(ctx context.Context, caseID, prBranch string) (bool, error) {
+	id := sanitizeToken(caseID)
+	if id == "" || validateGitBranchName(prBranch) != nil {
+		return false, errors.New("invalid case work reference")
+	}
+	p.gitMu.Lock()
+	defer p.gitMu.Unlock()
+	refs, err := p.git(ctx, p.repoRoot, "for-each-ref", "--count=1", "--format=%(refname)",
+		"refs/heads/nerv/work/"+id+"-*", "refs/nerv/checkpoints/"+id+"-*", "refs/heads/"+prBranch, "refs/remotes/*/"+prBranch)
+	return refs != "", err
+}
+
 // PruneCaseCheckpoints deletes temporary `refs/nerv/checkpoints/<caseID>-*` refs once a Case closes
 // so completed cases never accumulate unbounded git refs over long-lived repository history.
 func (p *GitWorktreeProvider) PruneCaseCheckpoints(ctx context.Context, caseID string) error {

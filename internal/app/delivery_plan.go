@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -171,6 +172,7 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 
 // ReleasePlanPatch specifies editable fields for an existing non-finalized Release plan.
 type ReleasePlanPatch struct {
+	addCaseID          string
 	expectedBranch     *string
 	expectedDeployment *delivery.DeploymentPlan
 	TestPlanReview     *delivery.TestPlanReview
@@ -380,6 +382,15 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 				}
 			}
 		}
+		// Apply automatic additions against the current CAS snapshot. A stale
+		// list must not reintroduce a retired case or drop a concurrent addition.
+		if patch.addCaseID != "" {
+			if slices.Contains(cur.IncludedCases, patch.addCaseID) {
+				return cur, nil
+			}
+			patch.IncludedCases = append(slices.Clone(cur.IncludedCases), patch.addCaseID)
+			patch.HasCases = true
+		}
 		if patch.HasCases {
 			if err := s.validateIncludedCasesNotVerification(ctx, patch.IncludedCases); err != nil {
 				return delivery.Release{}, err
@@ -419,6 +430,11 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			cur.StageDeployedSHA = nil
 			cur.TestDispatches = nil
 			for i := range cur.TestSchedule {
+				// Opening a fix case must retain the failure and its run evidence.
+				// A new candidate still invalidates all applicable checks.
+				if patch.addCaseID != "" && cur.TestSchedule[i].Status == delivery.MilestoneFailed {
+					continue
+				}
 				// In multi-repo candidate updates, preserve repo-scoped milestones whose bound
 				// target repo SHA and artifact did not change; invalidate everything else.
 				if patch.HasCandidates && !cur.TestSchedule[i].IndependentDeployment() &&
@@ -534,7 +550,15 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		}
 		_, _ = s.publishReleaseDeliverable(ctx, cur)
 		if shaChanged && strings.TrimSpace(cur.Deployment.CandidateSHA) != "" {
-			_, _ = s.CleanupObsoleteReleaseFailureTriageCases(ctx, cur.ReleaseID, releaseCandidateBinding(cur))
+			cleaned, cleanupErr := s.cleanupReleaseFixesLocked(ctx, cur.ReleaseID, releaseCandidateBinding(cur), nil)
+			if cleanupErr != nil {
+				log.Printf("release fix cleanup %s: %v", cur.ReleaseID, cleanupErr)
+			}
+			if len(cleaned) > 0 || cleanupErr != nil {
+				if snapshot, e := s.loadReleaseGlobalSnapshot(ctx); e == nil {
+					cur = snapshot.releases[cur.ReleaseID]
+				}
+			}
 		}
 		return cur, nil
 	}
