@@ -39,6 +39,8 @@ final class AgentsWorkloadMatrix {
     private final Agents host;
     String workloadRange = "7d";
     String mobileStatusFilter = "all";
+    boolean orderEditMode = false;
+    private String draggingSeatId = null;
     private String currentScopeKey = "";
     private List<String> customSeatOrder = new ArrayList<>();
     private List<String> lastRenderedSeatIds = new ArrayList<>();
@@ -81,10 +83,13 @@ final class AgentsWorkloadMatrix {
     }
 
     private void mountWorkloadShell() {
+        lastRowHeadSignatures.clear();
+        lastRenderedCellSignatures.clear();
         HTMLElement sec = add(root(), "section", "");
         sec.id = "companion-workloads-panel";
         sec.className = "squad-matrix companion-workloads-panel workload-matrix";
         sec.setAttribute("data-mobile-status", mobileStatusFilter);
+        sec.setAttribute("data-order-edit", orderEditMode ? "true" : "false");
 
         HTMLElement head = add(sec, "header", "");
         head.className = "panel-head workload-panel-head";
@@ -96,7 +101,24 @@ final class AgentsWorkloadMatrix {
         subEl.className = "panel-sub";
         subEl.setAttribute("data-workload-subtitle", "true");
 
-        HTMLElement resetOrderBtn = add(head, "button", Labels.t("agents.workloadOrderReset", "기본 순서"));
+        HTMLElement headControls = add(head, "div", "");
+        headControls.className = "workload-head-controls";
+
+        HTMLElement orderToolbar = add(headControls, "div", "");
+        orderToolbar.className = "workload-order-toolbar";
+
+        HTMLElement editOrderBtn = add(orderToolbar, "button", Labels.t("agents.workloadOrderEdit", "순서 편집"));
+        editOrderBtn.id = "workload-order-edit-btn";
+        editOrderBtn.setAttribute("type", "button");
+        editOrderBtn.className = "workload-order-edit-btn";
+        editOrderBtn.setAttribute("aria-pressed", orderEditMode ? "true" : "false");
+        editOrderBtn.addEventListener("click", evt -> {
+            evt.preventDefault();
+            orderEditMode = !orderEditMode;
+            host.rerender();
+        });
+
+        HTMLElement resetOrderBtn = add(orderToolbar, "button", Labels.t("agents.workloadOrderReset", "기본 순서"));
         resetOrderBtn.id = "workload-order-reset-btn";
         resetOrderBtn.setAttribute("type", "button");
         resetOrderBtn.className = "workload-order-reset-btn";
@@ -108,7 +130,7 @@ final class AgentsWorkloadMatrix {
             host.rerender();
         });
 
-        HTMLElement rangeGroup = add(head, "md-chip-set", "");
+        HTMLElement rangeGroup = add(headControls, "md-chip-set", "");
         rangeGroup.className = "workload-range-toggle";
         rangeGroup.setAttribute("role", "group");
         rangeGroup.setAttribute("aria-label", Labels.t("agents.workloadRangeAria", "집계 기간 선택"));
@@ -215,10 +237,22 @@ final class AgentsWorkloadMatrix {
         String lang = Host.getLang();
         if (lang == null) lang = "ko";
         sec.setAttribute("data-mobile-status", mobileStatusFilter);
+        sec.setAttribute("data-order-edit", orderEditMode ? "true" : "false");
 
         setTextIfChanged(sec.querySelector("[data-workload-title]"), Labels.t("agents.workloadTitle", "컴패니언 업무 현황"));
         setTextIfChanged(sec.querySelector("[data-workload-subtitle]"), Labels.t("agents.workloadSubtitle", "각 컴패니언의 최근 활동량, 수행 중·완료 작업 및 예정된 케이스·루틴을 한눈에 확인합니다."));
         setTextIfChanged(sec.querySelector("[data-workload-corner]"), Labels.t("agents.workloadMatrixCorner", "컴패니언 ╲ 상태"));
+
+        Element editBtn = sec.querySelector("#workload-order-edit-btn");
+        if (editBtn != null) {
+            setTextIfChanged(editBtn, orderEditMode
+                    ? Labels.t("agents.workloadOrderDone", "편집 완료")
+                    : Labels.t("agents.workloadOrderEdit", "순서 편집"));
+            editBtn.setAttribute("aria-pressed", orderEditMode ? "true" : "false");
+            editBtn.classList.toggle("is-active", orderEditMode);
+            if (wlRows.size() < 2) editBtn.setAttribute("hidden", "");
+            else editBtn.removeAttribute("hidden");
+        }
 
         Element resetBtn = sec.querySelector("#workload-order-reset-btn");
         if (resetBtn != null) {
@@ -275,10 +309,11 @@ final class AgentsWorkloadMatrix {
             RowBuckets buckets = bucketsBySeat.get(seatId);
             boolean canMoveUp = i > 0;
             boolean canMoveDown = i < totalRows - 1;
+            int rankIndex = i + 1;
 
             HTMLElement tr = existingRows.get(seatId);
             if (tr == null) {
-                tr = createWorkloadMatrixRow(seatId, wl, buckets, is24h, canMoveUp, canMoveDown, lang);
+                tr = createWorkloadMatrixRow(seatId, wl, buckets, is24h, rankIndex, canMoveUp, canMoveDown, lang);
                 elemental2.dom.Node ref = i < tbody.childNodes.length ? tbody.childNodes.getAt(i) : null;
                 if (ref != null) tbody.insertBefore(tr, ref);
                 else tbody.appendChild(tr);
@@ -287,9 +322,23 @@ final class AgentsWorkloadMatrix {
                 if (currentAtIdx != tr) {
                     tbody.insertBefore(tr, currentAtIdx);
                 }
-                updateWorkloadMatrixRowInPlace(tr, seatId, wl, buckets, is24h, canMoveUp, canMoveDown, lang);
+                updateWorkloadMatrixRowInPlace(tr, seatId, wl, buckets, is24h, rankIndex, canMoveUp, canMoveDown, lang);
             }
         }
+    }
+
+    private void moveCompanionOrderTo(String seatId, String targetSeatId) {
+        if (seatId == null || targetSeatId == null || seatId.equals(targetSeatId) || lastRenderedSeatIds.size() < 2) return;
+        int fromIdx = lastRenderedSeatIds.indexOf(seatId);
+        int toIdx = lastRenderedSeatIds.indexOf(targetSeatId);
+        if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) return;
+
+        List<String> updated = new ArrayList<>(lastRenderedSeatIds);
+        String moved = updated.remove(fromIdx);
+        updated.add(toIdx, moved);
+        customSeatOrder = updated;
+        saveCustomOrder(currentScopeKey, updated);
+        host.rerender();
     }
 
     private void moveCompanionOrder(String seatId, int delta) {
@@ -308,8 +357,7 @@ final class AgentsWorkloadMatrix {
         String actionName = delta < 0 ? "up" : "down";
         host.rerender();
 
-        // Restore focus to the moved row's button (falling back to opposite button if now at boundary)
-        DomGlobal.requestAnimationFrame(ts -> {
+        Runnable restoreFocus = () -> {
             Element btn = DomGlobal.document.querySelector(
                     "tr[data-seat-workload=\"" + cssEscapeAttr(seatId) + "\"] .workload-order-btn[data-order-action=\"" + actionName + "\"]");
             if (btn instanceof HTMLElement && !btn.hasAttribute("disabled")) {
@@ -322,7 +370,9 @@ final class AgentsWorkloadMatrix {
             if (alt instanceof HTMLElement) {
                 ((HTMLElement) alt).focus();
             }
-        });
+        };
+        restoreFocus.run();
+        DomGlobal.requestAnimationFrame(ts -> restoreFocus.run());
     }
 
     private static String cssEscapeAttr(String raw) {
@@ -468,6 +518,7 @@ final class AgentsWorkloadMatrix {
             JSONObject wl,
             RowBuckets buckets,
             boolean is24h,
+            int rankIndex,
             boolean canMoveUp,
             boolean canMoveDown,
             String lang
@@ -475,6 +526,34 @@ final class AgentsWorkloadMatrix {
         HTMLElement tr = (HTMLElement) DomGlobal.document.createElement("tr");
         tr.className = "workload-matrix-row";
         tr.setAttribute("data-seat-workload", seatId);
+        tr.addEventListener("dragstart", evt -> {
+            if (!orderEditMode) {
+                evt.preventDefault();
+                return;
+            }
+            draggingSeatId = seatId;
+            tr.classList.add("is-dragging");
+        });
+        tr.addEventListener("dragover", evt -> {
+            if (!orderEditMode || draggingSeatId == null || draggingSeatId.equals(seatId)) return;
+            evt.preventDefault();
+            tr.classList.add("is-drag-over");
+        });
+        tr.addEventListener("dragleave", evt -> tr.classList.remove("is-drag-over"));
+        tr.addEventListener("drop", evt -> {
+            tr.classList.remove("is-drag-over");
+            if (!orderEditMode || draggingSeatId == null || draggingSeatId.equals(seatId)) return;
+            evt.preventDefault();
+            String dragged = draggingSeatId;
+            draggingSeatId = null;
+            moveCompanionOrderTo(dragged, seatId);
+        });
+        tr.addEventListener("dragend", evt -> {
+            draggingSeatId = null;
+            tr.classList.remove("is-dragging");
+            NodeList<Element> overs = DomGlobal.document.querySelectorAll(".workload-matrix-row.is-drag-over");
+            for (int j = 0; j < overs.length; j++) overs.getAt(j).classList.remove("is-drag-over");
+        });
 
         HTMLElement rowHead = add(tr, "th", "");
         rowHead.className = "squad-row-head workload-row-head";
@@ -499,7 +578,17 @@ final class AgentsWorkloadMatrix {
         HTMLElement stBadge = add(rowControls, "small", "");
         stBadge.className = "workload-status-badge";
 
-        HTMLElement orderBtns = add(rowControls, "span", "");
+        HTMLElement orderBar = add(rowHead, "div", "");
+        orderBar.className = "workload-order-bar";
+        HTMLElement orderMeta = add(orderBar, "span", "");
+        orderMeta.className = "workload-order-meta";
+        HTMLElement dragHandle = add(orderMeta, "span", "⋮⋮");
+        dragHandle.className = "workload-drag-handle";
+        dragHandle.setAttribute("aria-hidden", "true");
+        HTMLElement rankBadge = add(orderMeta, "span", "#" + rankIndex);
+        rankBadge.className = "workload-rank-badge";
+
+        HTMLElement orderBtns = add(orderBar, "span", "");
         orderBtns.className = "workload-order-controls";
         HTMLElement upBtn = add(orderBtns, "button", "↑");
         upBtn.setAttribute("type", "button");
@@ -533,7 +622,7 @@ final class AgentsWorkloadMatrix {
         HTMLElement segR = add(bar, "span", "");
         segR.className = "workload-bar-routines";
 
-        updateRowHeadInPlace(tr, seatId, wl, is24h, canMoveUp, canMoveDown, lang);
+        updateRowHeadInPlace(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, lang, true);
 
         createWorkloadMatrixCell(tr, seatId, WorkloadCol.QUEUED.wire(), buckets.upcomingItems, buckets.upcomingTotal, lang);
         createWorkloadMatrixCell(tr, seatId, WorkloadCol.RUNNING.wire(), buckets.currentItems, buckets.currentItems.size(), lang);
@@ -547,11 +636,12 @@ final class AgentsWorkloadMatrix {
             JSONObject wl,
             RowBuckets buckets,
             boolean is24h,
+            int rankIndex,
             boolean canMoveUp,
             boolean canMoveDown,
             String lang
     ) {
-        updateRowHeadInPlace(tr, seatId, wl, is24h, canMoveUp, canMoveDown, lang);
+        updateRowHeadInPlace(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, lang, false);
         updateWorkloadMatrixCellInPlace(tr, seatId, WorkloadCol.QUEUED.wire(), buckets.upcomingItems, buckets.upcomingTotal, lang);
         updateWorkloadMatrixCellInPlace(tr, seatId, WorkloadCol.RUNNING.wire(), buckets.currentItems, buckets.currentItems.size(), lang);
         updateWorkloadMatrixCellInPlace(tr, seatId, WorkloadCol.DONE.wire(), buckets.recentItems, buckets.recentTotal, lang);
@@ -562,9 +652,11 @@ final class AgentsWorkloadMatrix {
             String seatId,
             JSONObject wl,
             boolean is24h,
+            int rankIndex,
             boolean canMoveUp,
             boolean canMoveDown,
-            String lang
+            String lang,
+            boolean force
     ) {
         String delegateName = str(wl, "delegate");
         String modelName = str(wl, "model");
@@ -576,12 +668,19 @@ final class AgentsWorkloadMatrix {
         String displayName = str(wl, "display_name").isEmpty() ? seatId : str(wl, "display_name");
         String headSig = displayName + "|" + status + "|" + delegateName + "|" + modelName + "|"
                 + casesCount + "|" + routinesCount + "|" + activeMinutes + "|"
-                + canMoveUp + "|" + canMoveDown + "|" + lang;
-        if (headSig.equals(lastRowHeadSignatures.get(seatId))) {
+                + rankIndex + "|" + orderEditMode + "|" + canMoveUp + "|" + canMoveDown + "|" + lang;
+        if (!force && headSig.equals(lastRowHeadSignatures.get(seatId))) {
             return;
         }
         lastRowHeadSignatures.put(seatId, headSig);
         setTextIfChanged(tr.querySelector(".workload-seat-name"), " " + displayName);
+        if (orderEditMode) tr.setAttribute("draggable", "true");
+        else tr.removeAttribute("draggable");
+        Element dragHandle = tr.querySelector(".workload-drag-handle");
+        if (dragHandle != null) {
+            dragHandle.setAttribute("title", Labels.t("agents.workloadOrderDragHint", "드래그하거나 화살표로 순서 변경"));
+        }
+        setTextIfChanged(tr.querySelector(".workload-rank-badge"), "#" + rankIndex);
 
         tr.setAttribute("data-workload-status", status);
 

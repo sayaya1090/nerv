@@ -6533,6 +6533,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   const dashWorkloadState = {
     range: "7d",
     mobileStatus: "all",
+    orderEditMode: false,
+    draggingSeatId: null,
     scopeKey: "",
     customOrder: [],
     lastSeatIds: [],
@@ -7052,6 +7054,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     sec.id = "companion-workloads-panel";
     sec.className = "squad-matrix companion-workloads-panel workload-matrix";
     sec.setAttribute("data-mobile-status", dashWorkloadState.mobileStatus);
+    sec.setAttribute("data-order-edit", dashWorkloadState.orderEditMode ? "true" : "false");
     root.append(sec);
 
     const head = document.createElement("header");
@@ -7078,6 +7081,23 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     headControls.className = "workload-head-controls";
     head.append(headControls);
 
+    const orderToolbar = document.createElement("div");
+    orderToolbar.className = "workload-order-toolbar";
+    headControls.append(orderToolbar);
+
+    const editOrderBtn = document.createElement("button");
+    editOrderBtn.id = "workload-order-edit-btn";
+    editOrderBtn.type = "button";
+    editOrderBtn.className = "workload-order-edit-btn";
+    editOrderBtn.setAttribute("aria-pressed", dashWorkloadState.orderEditMode ? "true" : "false");
+    editOrderBtn.textContent = t("agents.workloadOrderEdit", "순서 편집");
+    editOrderBtn.addEventListener("click", evt => {
+      evt.preventDefault();
+      dashWorkloadState.orderEditMode = !dashWorkloadState.orderEditMode;
+      reconcileDashWorkloadMatrix(sec, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+    });
+    orderToolbar.append(editOrderBtn);
+
     const resetOrderBtn = document.createElement("button");
     resetOrderBtn.id = "workload-order-reset-btn";
     resetOrderBtn.type = "button";
@@ -7090,7 +7110,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       dashWorkloadState.customOrder = [];
       reconcileDashWorkloadMatrix(sec, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
     });
-    headControls.append(resetOrderBtn);
+    orderToolbar.append(resetOrderBtn);
 
     const rangeGroup = document.createElement("md-chip-set");
     rangeGroup.className = "workload-range-toggle";
@@ -7457,6 +7477,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  function moveDashCompanionOrderTo(seatId, targetSeatId) {
+    const ids = dashWorkloadState.lastSeatIds;
+    if (!seatId || !targetSeatId || seatId === targetSeatId || ids.length < 2) return;
+    const fromIdx = ids.indexOf(seatId);
+    const toIdx = ids.indexOf(targetSeatId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const updated = [...ids];
+    const [moved] = updated.splice(fromIdx, 1);
+    updated.splice(toIdx, 0, moved);
+    dashWorkloadState.customOrder = updated;
+    saveDashCompanionOrder(dashWorkloadState.scopeKey, updated);
+    if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
+      reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+    }
+  }
+
   function moveDashCompanionOrder(seatId, delta) {
     const ids = dashWorkloadState.lastSeatIds;
     if (!seatId || ids.length < 2) return;
@@ -7485,7 +7521,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
-  function updateDashWorkloadRowHead(tr, seatId, wl, is24h, canMoveUp, canMoveDown) {
+  function updateDashWorkloadRowHead(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, force = false) {
     const delegateName = String(wl?.delegate || "");
     const modelName = String(wl?.model || "");
     const status = String(wl?.status || "");
@@ -7493,11 +7529,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const routinesCount = Number(wl?.[is24h ? "routines_count_24h" : "routines_count_7d"]) || 0;
     const activeMinutes = Number(wl?.[is24h ? "active_minutes_24h" : "active_minutes_7d"]) || 0;
     const displayName = String(wl?.display_name || "").trim() || seatId;
-    const headSig = [displayName, status, delegateName, modelName, casesCount, routinesCount, activeMinutes, canMoveUp, canMoveDown, lang].join("|");
-    if (dashWorkloadState.rowHeadSigs.get(seatId) === headSig) return;
+    const headSig = [displayName, status, delegateName, modelName, casesCount, routinesCount, activeMinutes, rankIndex, dashWorkloadState.orderEditMode, canMoveUp, canMoveDown, lang].join("|");
+    if (!force && dashWorkloadState.rowHeadSigs.get(seatId) === headSig) return;
     dashWorkloadState.rowHeadSigs.set(seatId, headSig);
 
     dashSetTextIfChanged(tr.querySelector(".workload-seat-name"), displayName);
+    if (dashWorkloadState.orderEditMode) tr.setAttribute("draggable", "true");
+    else tr.removeAttribute("draggable");
+    const dragHandle = tr.querySelector(".workload-drag-handle");
+    if (dragHandle) dragHandle.setAttribute("title", t("agents.workloadOrderDragHint", "드래그하거나 화살표로 순서 변경"));
+    dashSetTextIfChanged(tr.querySelector(".workload-rank-badge"), "#" + rankIndex);
     tr.setAttribute("data-workload-status", status);
     const statusTone = status === "running" ? "active" : (status === "scheduled" ? "done" : "neutral");
     const statusText = status === "running"
@@ -7556,10 +7597,34 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
   }
 
-  function createDashWorkloadRow(seatId, wl, buckets, is24h, canMoveUp, canMoveDown) {
+  function createDashWorkloadRow(seatId, wl, buckets, is24h, rankIndex, canMoveUp, canMoveDown) {
     const tr = document.createElement("tr");
     tr.className = "workload-matrix-row";
     tr.setAttribute("data-seat-workload", seatId);
+    tr.addEventListener("dragstart", evt => {
+      if (!dashWorkloadState.orderEditMode) { evt.preventDefault(); return; }
+      dashWorkloadState.draggingSeatId = seatId;
+      tr.classList.add("is-dragging");
+    });
+    tr.addEventListener("dragover", evt => {
+      if (!dashWorkloadState.orderEditMode || !dashWorkloadState.draggingSeatId || dashWorkloadState.draggingSeatId === seatId) return;
+      evt.preventDefault();
+      tr.classList.add("is-drag-over");
+    });
+    tr.addEventListener("dragleave", () => tr.classList.remove("is-drag-over"));
+    tr.addEventListener("drop", evt => {
+      tr.classList.remove("is-drag-over");
+      if (!dashWorkloadState.orderEditMode || !dashWorkloadState.draggingSeatId || dashWorkloadState.draggingSeatId === seatId) return;
+      evt.preventDefault();
+      const dragged = dashWorkloadState.draggingSeatId;
+      dashWorkloadState.draggingSeatId = null;
+      moveDashCompanionOrderTo(dragged, seatId);
+    });
+    tr.addEventListener("dragend", () => {
+      dashWorkloadState.draggingSeatId = null;
+      tr.classList.remove("is-dragging");
+      for (const el of document.querySelectorAll(".workload-matrix-row.is-drag-over")) el.classList.remove("is-drag-over");
+    });
 
     const rowHead = document.createElement("th");
     rowHead.className = "squad-row-head workload-row-head";
@@ -7588,6 +7653,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     rowControls.className = "workload-row-controls";
     const stBadge = document.createElement("small");
     stBadge.className = "workload-status-badge";
+    rowControls.append(stBadge);
+    top.append(rowControls);
+
+    const orderBar = document.createElement("div");
+    orderBar.className = "workload-order-bar";
+    const orderMeta = document.createElement("span");
+    orderMeta.className = "workload-order-meta";
+    const dragHandle = document.createElement("span");
+    dragHandle.className = "workload-drag-handle";
+    dragHandle.setAttribute("aria-hidden", "true");
+    dragHandle.textContent = "⋮⋮";
+    const rankBadge = document.createElement("span");
+    rankBadge.className = "workload-rank-badge";
+    rankBadge.textContent = "#" + rankIndex;
+    orderMeta.append(dragHandle, rankBadge);
+
     const orderBtns = document.createElement("span");
     orderBtns.className = "workload-order-controls";
     const upBtn = document.createElement("button");
@@ -7611,8 +7692,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       moveDashCompanionOrder(seatId, 1);
     });
     orderBtns.append(upBtn, downBtn);
-    rowControls.append(stBadge, orderBtns);
-    top.append(rowControls);
+    orderBar.append(orderMeta, orderBtns);
 
     const metaEl = document.createElement("div");
     metaEl.className = "workload-card-meta";
@@ -7626,9 +7706,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const segR = document.createElement("span");
     segR.className = "workload-bar-routines";
     bar.append(segC, segR);
-    rowHead.append(metaEl, metricsEl, bar);
+    rowHead.append(orderBar, metaEl, metricsEl, bar);
 
-    updateDashWorkloadRowHead(tr, seatId, wl, is24h, canMoveUp, canMoveDown);
+    updateDashWorkloadRowHead(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, true);
 
     for (const [colKey, items, total] of [
       ["queued", buckets.upcomingItems, buckets.upcomingTotal],
@@ -7675,9 +7755,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const sorted = sortDashWorkloads(filtered, dashWorkloadState.customOrder);
     sec.setAttribute("data-mobile-status", dashWorkloadState.mobileStatus);
+    sec.setAttribute("data-order-edit", dashWorkloadState.orderEditMode ? "true" : "false");
     dashSetTextIfChanged(sec.querySelector("[data-workload-title]"), t("agents.workloadTitle", "컴패니언 업무 현황"));
     dashSetTextIfChanged(sec.querySelector("[data-workload-subtitle]"), t("agents.workloadSubtitle", "각 컴패니언의 최근 활동량, 수행 중·완료 작업 및 예정된 케이스·루틴을 한눈에 확인합니다."));
     dashSetTextIfChanged(sec.querySelector("[data-workload-corner]"), t("agents.workloadMatrixCorner", "컴패니언 ╲ 상태"));
+
+    const editBtn = sec.querySelector("#workload-order-edit-btn");
+    if (editBtn) {
+      dashSetTextIfChanged(editBtn, dashWorkloadState.orderEditMode
+        ? t("agents.workloadOrderDone", "편집 완료")
+        : t("agents.workloadOrderEdit", "순서 편집"));
+      editBtn.setAttribute("aria-pressed", dashWorkloadState.orderEditMode ? "true" : "false");
+      editBtn.classList.toggle("is-active", dashWorkloadState.orderEditMode);
+      if (sorted.length < 2 || dashWorkloadState.lastSeatFilter) editBtn.setAttribute("hidden", "");
+      else editBtn.removeAttribute("hidden");
+    }
 
     const resetBtn = sec.querySelector("#workload-order-reset-btn");
     if (resetBtn) {
@@ -7734,16 +7826,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const buckets = bucketsBySeat.get(seatId);
       const canMoveUp = !seatFiltered && i > 0;
       const canMoveDown = !seatFiltered && i < totalRows - 1;
+      const rankIndex = i + 1;
       let tr = existingRows.get(seatId);
       if (!tr) {
-        tr = createDashWorkloadRow(seatId, wl, buckets, is24h, canMoveUp, canMoveDown);
+        tr = createDashWorkloadRow(seatId, wl, buckets, is24h, rankIndex, canMoveUp, canMoveDown);
         const ref = tbody.childNodes[i] || null;
         if (ref) tbody.insertBefore(tr, ref);
         else tbody.append(tr);
       } else {
         const curAtIdx = tbody.childNodes[i] || null;
         if (curAtIdx !== tr) tbody.insertBefore(tr, curAtIdx);
-        updateDashWorkloadRowHead(tr, seatId, wl, is24h, canMoveUp, canMoveDown);
+        updateDashWorkloadRowHead(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, false);
         updateDashWorkloadCellInPlace(tr, seatId, "queued", buckets.upcomingItems, buckets.upcomingTotal);
         updateDashWorkloadCellInPlace(tr, seatId, "running", buckets.currentItems, buckets.currentItems.length);
         updateDashWorkloadCellInPlace(tr, seatId, "done", buckets.recentItems, buckets.recentTotal);
