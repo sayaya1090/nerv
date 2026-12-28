@@ -9,23 +9,39 @@ function read(rel) {
   return fs.readFileSync(path.join(uiRoot, rel), 'utf8');
 }
 
-test('CASE-NERV-651: SeatHubTabs provides unified 5-tab companion detail view and live team strip', () => {
+test('CASE-NERV-651 / CASE-NERV-1073: SeatHubTabs provides unified 5-tab companion detail view without duplicate live team strip and avoids duplicate memory metrics in cost tab', () => {
   const hubJava = read('seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatHubTabs.java');
   const seatsJava = read('seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java');
   const agentsJava = [read('agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), read('agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'), read('agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java')].join('\n');
-  const cssPart = read('shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css');
-  const consoleCss = read('shell-ui/src/main/webapp/console.css');
 
   for (const tabKey of ['"activity"', '"memory"', '"work"', '"config"', '"cost"']) {
     assert.ok(hubJava.includes(`{${tabKey}, Labels.t(`), `SeatHubTabs must define ${tabKey} tab`);
   }
-  assert.match(hubJava, /id\s*=\s*"team-hub-live-strip"/, 'SeatHubTabs must render #team-hub-live-strip');
+  assert.doesNotMatch(hubJava, /id\s*=\s*"team-hub-live-strip"/, 'CASE-NERV-1073: duplicate #team-hub-live-strip must be removed');
+  assert.doesNotMatch(seatsJava, /SeatHubTabs\.renderLiveTeamStrip/, 'CASE-NERV-1073: Seats.java must not render duplicate live team strip');
   assert.match(hubJava, /id\s*=\s*"seat-hub-tabs"/, 'SeatHubTabs must render #seat-hub-tabs');
-  assert.match(seatsJava, /SeatHubTabs\.renderLiveTeamStrip/, 'Seats.java must render live team strip');
   assert.match(seatsJava, /SeatHubTabs\.renderHubTabBar/, 'Seats.java must render 5-tab detail hub');
+  assert.match(seatsJava, /panel\("seatFilters",\s*this::renderSeatFilterBar,\s*"v1"\)/, 'CASE-NERV-1073: Seats.java must mount stable #seats-filter-bar');
+  assert.match(seatsJava, /id\s*=\s*"seats-search-input"/, 'CASE-NERV-1073: Seats.java must provide companion search input');
   assert.match(agentsJava, /\?tab=activity/, 'Agents.java companion deep link must open unified activity tab');
-  assert.match(cssPart, /\.team-hub-live-strip\s*\{/, '15-chips-markdown-overlays.css must style .team-hub-live-strip');
-  assert.ok(consoleCss.includes('.team-hub-live-strip'), 'assembled console.css must include .team-hub-live-strip');
+
+  // Cost tab must not duplicate maturity/principles/episodes already shown in memory tab
+  const costSection = hubJava.slice(hubJava.indexOf('static void renderCostTab'));
+  assert.doesNotMatch(costSection, /seats\.hub\.maturityLevel|seats\.hub\.principlesCount|seats\.hub\.episodesCount/, 'CASE-NERV-1073: cost tab must not duplicate memory tab KPIs');
+  assert.match(costSection, /seats\.hub\.activeTokens/);
+  assert.match(costSection, /seats\.hub\.runtimeModel/);
+
+  // Unified companion terminology & symmetric filter/cost i18n keys
+  const ko = JSON.parse(read('seats-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('seats-ui/src/main/i18n/language.en.json'));
+  assert.equal(ko['seats.edit'], '컴패니언 편집');
+  assert.equal(ko['seats.delete'], '컴패니언 삭제');
+  assert.equal(ko['seats.hub.tabMemory'], '장기 기억');
+  assert.equal(ko['seats.hub.tabConfig'], '설정');
+  for (const k of ['seats.filterAll', 'seats.filterRunning', 'seats.filterIdle', 'seats.searchPlaceholder', 'seats.filterCount', 'seats.filterTotal', 'seats.filterEmpty', 'seats.hub.runtimeModel', 'seats.hub.costGuide']) {
+    assert.ok(ko[k] && ko[k].trim(), `missing ko key ${k}`);
+    assert.ok(en[k] && en[k].trim(), `missing en key ${k}`);
+  }
 });
 
 test('CASE-NERV-966: companion and settings tabs expose concise labels, full accessible names, and directional scroll cues', () => {

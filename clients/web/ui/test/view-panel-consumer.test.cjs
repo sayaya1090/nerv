@@ -43,5 +43,5 @@ test('CASE-NERV-700: core screen panels pass explicit panelRoot parameter instea
   assert.doesNotMatch(casesJava, /SquadMatrix/);
   assert.match(casesJava, /panelAt\(preview,\s*"preview\/"\s*\+\s*id,\s*panelRoot\s*->/, 'Cases.java preview panelAt must pass panelRoot');
   assert.match(caseDetailJava, /panelAt\(lineageSlot,\s*"case-lineage-bar",\s*panelRoot\s*->/, 'CaseDetailPanel lineage bar must pass panelRoot');
-  assert.match(seatsJava, /panel\("team-hub-live-strip",\s*panelRoot\s*->\s*SeatHubTabs\.renderLiveTeamStrip\(panelRoot,/, 'Seats.java live strip must pass panelRoot');
+  assert.match(seatsJava, /panel\("seat-hub-tabs\/"\s*\+\s*seatId,\s*panelRoot\s*->\s*SeatHubTabs\.renderHubTabBar\(panelRoot,/, 'Seats.java hub tabs must pass panelRoot');
 });

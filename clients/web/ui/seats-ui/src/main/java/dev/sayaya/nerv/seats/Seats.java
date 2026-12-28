@@ -31,6 +31,10 @@ import static dev.sayaya.nerv.components.View.*;
 public class Seats implements EntryPoint {
     boolean addOpen = false;
     boolean judgeOpen = false;
+    String seatStatusFilter = "all";
+    String seatSearchQuery = "";
+    String lastSource = "";
+    String lastDetail = "";
     JSONObject lastRoleGapDiagnosis = null;
     JSONObject lastOrgOptDiagnosis = null;
     JSONObject lastOrgImpact = null;
@@ -61,10 +65,14 @@ public class Seats implements EntryPoint {
     public void onModuleLoad() { Host.register("seats", this::render); }
 
     private void render(String source, String detail) {
+        lastSource = source == null ? "" : source;
+        lastDetail = detail == null ? "" : detail;
         JSONObject payload = parse(source);
         String scopeKey = str(payload, "zone") + "|" + str(payload, "workspace_id");
         if (!scopeKey.equals(lastScopeKey)) {
             lastScopeKey = scopeKey;
+            seatStatusFilter = "all";
+            seatSearchQuery = "";
             lastRoleGapDiagnosis = null;
             lastOrgOptDiagnosis = null;
             lastOrgImpact = null;
@@ -149,34 +157,51 @@ public class Seats implements EntryPoint {
                 // The shell mounts the shared work list inside this tab panel.
                 return;
             } else if ("cost".equals(currentHubTab)) {
-                panelAt(body, contentKey, panelRoot -> SeatHubTabs.renderCostTab(panelRoot, payload, seatId),
-                        currentHubTab, scopeKey, seatId, obj(dossiers, seatId));
+                panelAt(body, contentKey, panelRoot -> SeatHubTabs.renderCostTab(panelRoot, payload, seatRow, seatId),
+                        currentHubTab, scopeKey, seatId, seatRow, obj(dossiers, seatId));
             } else {
                 panelAt(body, contentKey, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, true, openEditorOnRoute),
                         currentHubTab, scopeKey, seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"), openEditorOnRoute);
             }
             return;
         }
-        panel("team-hub-live-strip", panelRoot -> SeatHubTabs.renderLiveTeamStrip(panelRoot, payload),
-                scopeKey, payload.get("seats"), payload.get("active_runs"), payload.get("routines"), payload.get("seat_runtime_states"), dossiers);
         if (canManageSeats) {
             panel("provision", () -> seatEditorForm.renderProvisionSeatPanel(payload), fields(payload, "workspace_id", "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
         }
         if (canManageNode) {
             panel("judge", () -> judgeModelsPanel.renderJudgePanel(payload), fields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
         }
+        List<JSONObject> allLocalSeats = new ArrayList<>();
+        for (JSONValue value : values(payload, "seats")) {
+            JSONObject row = value.isObject();
+            if (row != null) allLocalSeats.add(row);
+        }
+        int totalSeats = allLocalSeats.size();
+        String q = seatSearchQuery == null ? "" : seatSearchQuery.trim().toLowerCase();
+        int shownSeats = 0;
+        if (totalSeats > 0) {
+            panel("seatFilters", this::renderSeatFilterBar, "v1");
+        }
         String localNode=str(payload,"local_node");
         if (!localNode.isEmpty() || !values(payload,"remote_nodes").isEmpty()) {
             panel("local-node", () -> nodeHeading(Labels.t("cluster.local","이 노드"), localNode, "active"), localNode);
         }
-        int seatCards = 0;
-        for (JSONValue value : values(payload, "seats")) {
-            JSONObject row = value.isObject();
-            if (row == null) continue;
-            seatCards++;
+        for (JSONObject row : allLocalSeats) {
             String seatId = str(row, "seat_id"), seatZone = str(row, "zone");
-            panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, false, false),
+            boolean visible = matchesSeatFilter(payload, row, seatStatusFilter, q);
+            if (visible) shownSeats++;
+            HTMLElement cardEl = panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, false, false),
                     scopeKey, row, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), resolveSeatRuntimeState(payload, seatId, ""));
+            if (cardEl != null) {
+                if (visible) cardEl.removeAttribute("hidden");
+                else cardEl.setAttribute("hidden", "");
+            }
+        }
+        if (totalSeats > 0) {
+            elemental2.dom.Element bar = DomGlobal.document.getElementById("seats-filter-bar");
+            if (bar instanceof HTMLElement) {
+                syncSeatFilterBar((HTMLElement) bar, shownSeats, totalSeats);
+            }
         }
         for (JSONValue value : values(payload, "remote_nodes")) {
             JSONObject node = value.isObject();
@@ -210,8 +235,131 @@ public class Seats implements EntryPoint {
                 },seat,project,seatZone);
             }
         }
-        if (seatCards == 0 && values(payload, "remote_nodes").isEmpty()) {
+        if (totalSeats == 0 && values(payload, "remote_nodes").isEmpty()) {
             panel("empty", () -> empty(Labels.t("seats.s016", "등록된 컴패니언이 없습니다.")), scopeKey);
+        }
+    }
+
+    private boolean matchesSeatFilter(JSONObject payload, JSONObject row, String filter, String q) {
+        String seatId = str(row, "seat_id");
+        String rtState = resolveSeatRuntimeState(payload, seatId, "");
+        boolean isRunning = "running".equals(rtState) || "active".equals(rtState) || "busy".equals(rtState);
+        if ("running".equals(filter) && !isRunning) return false;
+        if ("idle".equals(filter) && isRunning) return false;
+        if (q != null && !q.isEmpty()) {
+            String hay = (seatId + " " + seatName(row) + " " + str(row, "responsibility") + " "
+                    + str(row, "delegate") + " " + str(row, "model") + " " + str(row, "archetype")).toLowerCase();
+            if (!hay.contains(q)) return false;
+        }
+        return true;
+    }
+
+    private void renderSeatFilterBar() {
+        HTMLElement bar = add(root(), "section", "");
+        bar.id = "seats-filter-bar";
+        bar.className = "flow-panel agents-filter-bar seats-filter-bar";
+        bar.setAttribute("aria-label", Labels.t("seats.searchPlaceholder", "컴패니언, 역할, 모델 검색..."));
+
+        HTMLElement chips = add(bar, "md-chip-set", "");
+        chips.className = "agents-status-chips";
+        String[][] defs = new String[][]{
+                {"all", Labels.t("seats.filterAll", "전체")},
+                {"running", Labels.t("seats.filterRunning", "실행 중")},
+                {"idle", Labels.t("seats.filterIdle", "대기")}
+        };
+        for (String[] def : defs) {
+            final String key = def[0];
+            HTMLElement chip = add(chips, "md-filter-chip", "");
+            chip.setAttribute("label", def[1]);
+            chip.setAttribute("data-seat-filter", key);
+            if (key.equals(seatStatusFilter)) {
+                chip.setAttribute("selected", "");
+                Js.asPropertyMap(chip).set("selected", true);
+            }
+            chip.addEventListener("click", evt -> {
+                evt.preventDefault();
+                if (key.equals(seatStatusFilter)) {
+                    Js.asPropertyMap(chip).set("selected", true);
+                    chip.setAttribute("selected", "");
+                    return;
+                }
+                seatStatusFilter = key;
+                rerenderList();
+            });
+        }
+
+        HTMLElement searchField = add(bar, "md-outlined-text-field", "");
+        searchField.id = "seats-search-input";
+        searchField.className = "agents-search-field";
+        String ph = Labels.t("seats.searchPlaceholder", "컴패니언, 역할, 모델 검색...");
+        searchField.setAttribute("placeholder", ph);
+        searchField.setAttribute("aria-label", ph);
+        searchField.setAttribute("type", "search");
+        Icons.slot(searchField, "leading-icon", Icons.MAGNIFYING_GLASS);
+        if (!seatSearchQuery.isEmpty()) Js.asPropertyMap(searchField).set("value", seatSearchQuery);
+        searchField.addEventListener("input", evt -> {
+            Object val = Js.asPropertyMap(searchField).get("value");
+            seatSearchQuery = val == null ? "" : String.valueOf(val);
+            rerenderList();
+        });
+
+        HTMLElement count = add(bar, "span", "");
+        count.id = "seats-filter-count";
+        count.className = "agents-filter-count";
+        count.setAttribute("role", "status");
+
+        HTMLElement emptyMsg = add(root(), "p", Labels.t("seats.filterEmpty", "선택한 상태 또는 검색어에 해당하는 컴패니언이 없습니다."));
+        emptyMsg.id = "seats-filter-empty";
+        emptyMsg.className = "empty";
+        emptyMsg.setAttribute("hidden", "");
+    }
+
+    private void syncSeatFilterBar(HTMLElement bar, int shown, int total) {
+        if (bar == null) return;
+        elemental2.dom.NodeList<elemental2.dom.Element> chips = bar.querySelectorAll("md-filter-chip[data-seat-filter]");
+        for (int i = 0; i < chips.length; i++) {
+            elemental2.dom.Element chip = chips.getAt(i);
+            String key = chip.getAttribute("data-seat-filter");
+            boolean sel = key != null && key.equals(seatStatusFilter);
+            Js.asPropertyMap(chip).set("selected", sel);
+            if (sel) chip.setAttribute("selected", "");
+            else chip.removeAttribute("selected");
+        }
+        elemental2.dom.Element countEl = bar.querySelector("#seats-filter-count");
+        if (countEl != null) {
+            countEl.textContent = shown == total
+                    ? Labels.t("seats.filterTotal", "총 {0}명", String.valueOf(total))
+                    : Labels.t("seats.filterCount", "{0} / {1}명 표시", String.valueOf(shown), String.valueOf(total));
+        }
+        elemental2.dom.Element emptyEl = DomGlobal.document.getElementById("seats-filter-empty");
+        if (emptyEl != null) {
+            if (total > 0 && shown == 0) emptyEl.removeAttribute("hidden");
+            else emptyEl.setAttribute("hidden", "");
+        }
+    }
+
+    private void rerenderList() {
+        if (lastSource == null || lastSource.isEmpty()) return;
+        JSONObject payload = parse(lastSource);
+        String q = seatSearchQuery == null ? "" : seatSearchQuery.trim().toLowerCase();
+        int total = 0;
+        int shown = 0;
+        for (JSONValue value : values(payload, "seats")) {
+            JSONObject row = value.isObject();
+            if (row == null) continue;
+            total++;
+            String seatId = str(row, "seat_id");
+            boolean visible = matchesSeatFilter(payload, row, seatStatusFilter, q);
+            if (visible) shown++;
+            elemental2.dom.Element cardEl = DomGlobal.document.querySelector("[data-seat-card=\"" + seatId.replace("\\", "\\\\").replace("\"", "\\\"") + "\"]");
+            if (cardEl != null) {
+                if (visible) cardEl.removeAttribute("hidden");
+                else cardEl.setAttribute("hidden", "");
+            }
+        }
+        elemental2.dom.Element bar = DomGlobal.document.getElementById("seats-filter-bar");
+        if (bar instanceof HTMLElement) {
+            syncSeatFilterBar((HTMLElement) bar, shown, total);
         }
     }
 
