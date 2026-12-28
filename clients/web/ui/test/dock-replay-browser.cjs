@@ -276,7 +276,7 @@ async function run() {
     await replayBtn.click();
     await page.waitForTimeout(300);
     assert.equal(await page.evaluate(() => document.querySelector('#new-rel-version')?.value || ''), '', 'revoked permission must block fill');
-    const toastAfterPerm = await page.locator('#toast').textContent();
+    const toastAfterPerm = await page.locator('md-toast').last().textContent();
     assert.ok(toastAfterPerm.includes('권한'), `expected permission reason toast, got: ${toastAfterPerm}`);
 
     // 5. Target changed (companion entity mismatch) -> blocked with visible reason toast
@@ -309,7 +309,7 @@ async function run() {
     await replayBtn.waitFor({ state: 'visible' });
     await replayBtn.click();
     await page.waitForTimeout(250);
-    const toastAfterTarget = await page.locator('#toast').textContent();
+    const toastAfterTarget = await page.locator('md-toast').last().textContent();
     assert.ok(
       toastAfterTarget.includes('대상이 변경') || toastAfterTarget.includes('변경되어'),
       `expected target-changed toast, got: ${toastAfterTarget}`
