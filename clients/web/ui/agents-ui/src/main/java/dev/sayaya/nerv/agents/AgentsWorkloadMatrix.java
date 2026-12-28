@@ -64,10 +64,10 @@ final class AgentsWorkloadMatrix {
         String scopeKey = (zone.isEmpty() ? "default" : zone) + "." + (workspaceId.isEmpty() ? "default" : workspaceId);
         if (!scopeKey.equals(currentScopeKey)) {
             currentScopeKey = scopeKey;
-            customSeatOrder = loadCustomOrder(scopeKey);
             lastRowHeadSignatures.clear();
             lastRenderedCellSignatures.clear();
         }
+        customSeatOrder = loadCustomOrder(scopeKey);
 
         HTMLElement sec = panel("workloads", this::mountWorkloadShell, "v2");
         if (sec == null) return null;

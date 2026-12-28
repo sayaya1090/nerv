@@ -138,6 +138,7 @@
   "dashboard.routines": "Routines",
   "dashboard.inbox": "Inbox",
   "dashboard.releases": "Releases",
+  "dashboard.agents": "Companion workloads",
   "dashboard.held": "Operator hold",
   "dashboard.checks": "checks passed · save pending",
   "dashboard.prerequisite": "Prerequisite incomplete",
