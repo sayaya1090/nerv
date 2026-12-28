@@ -343,14 +343,27 @@ func (r Release) PinnedPRFor(repo string, number int) (PinnedReleasePR, bool) {
 	return PinnedReleasePR{}, false
 }
 
+type RecoveryEvidence struct {
+	CaseID     string `json:"case_id"`
+	Owner      string `json:"recovery_case_id"`
+	Repo       string `json:"repo"`
+	Number     int    `json:"pr_number"`
+	BaseBranch string `json:"base_branch"`
+	Base       string `json:"base_sha"`
+	Head       string `json:"head_sha"`
+	Merge      string `json:"merge_sha"`
+	Candidate  string `json:"candidate_sha"`
+}
+
 // ReadinessReport summarizes whether a Release is safe to deploy and lists human-readable blockers.
 type ReadinessReport struct {
-	PublicationKind  string   `json:"publication_kind,omitempty"`
-	Unverified       []string `json:"publication_unverified,omitempty"`
-	Ready            bool     `json:"ready"`
-	MilestonesPassed int      `json:"milestones_passed"`
-	MilestonesTotal  int      `json:"milestones_total"`
-	Blockers         []string `json:"blockers"`
+	Recoveries       []RecoveryEvidence `json:"checkpoint_recoveries,omitempty"`
+	PublicationKind  string             `json:"publication_kind,omitempty"`
+	Unverified       []string           `json:"publication_unverified,omitempty"`
+	Ready            bool               `json:"ready"`
+	MilestonesPassed int                `json:"milestones_passed"`
+	MilestonesTotal  int                `json:"milestones_total"`
+	Blockers         []string           `json:"blockers"`
 }
 
 // PRMergeMethod declares the allowed Pull Request merge strategies.
@@ -475,14 +488,15 @@ type ReleasePRStatus struct {
 
 // ReleasePRReport aggregates Pull Request merge-gate readiness across all included Cases of a Release.
 type ReleasePRReport struct {
-	ScopeBlockers []string          `json:"scope_blockers,omitempty"`
-	ReferenceURLs []string          `json:"reference_urls,omitempty"`
-	PullRequests  []ReleasePRStatus `json:"pull_requests"`
-	OpenCount     int               `json:"open_count"`
-	MergedCount   int               `json:"merged_count"`
-	ConflictCount int               `json:"conflict_count"`
-	AllMerged     bool              `json:"all_merged"`
-	CheckedAt     time.Time         `json:"checked_at"`
+	Recoveries    []RecoveryEvidence `json:"checkpoint_recoveries,omitempty"`
+	ScopeBlockers []string           `json:"scope_blockers,omitempty"`
+	ReferenceURLs []string           `json:"reference_urls,omitempty"`
+	PullRequests  []ReleasePRStatus  `json:"pull_requests"`
+	OpenCount     int                `json:"open_count"`
+	MergedCount   int                `json:"merged_count"`
+	ConflictCount int                `json:"conflict_count"`
+	AllMerged     bool               `json:"all_merged"`
+	CheckedAt     time.Time          `json:"checked_at"`
 }
 
 // ApplyPRReadinessBlockers adds human-readable blockers to rep when any included Case PR
@@ -491,6 +505,7 @@ func ApplyPRReadinessBlockers(rep *ReadinessReport, prRep *ReleasePRReport) {
 	if rep == nil || prRep == nil {
 		return
 	}
+	rep.Recoveries = slices.Clone(prRep.Recoveries)
 	added := slices.Clone(prRep.ScopeBlockers)
 	for _, pr := range prRep.PullRequests {
 		if pr.Merged && pr.Error == "" && (!pr.BaseMismatch || pr.IncludedInRelease != nil && *pr.IncludedInRelease) {

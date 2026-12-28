@@ -325,6 +325,34 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			continue
 		}
 		prs := collectCasePullRequests(c)
+		if rel.Zone == zone.Secure && (c.State == caseflow.Verified || c.State == caseflow.Closed) && s.store != nil {
+			if cp, _, err := s.pendingCaseCheckpoint(ctx, cid); err != nil {
+				blockers = append(blockers, fmt.Sprintf("%s 체크포인트 조회 실패", cid))
+			} else if cp.Head != "" {
+				path := "일반 완료"
+				if completedWithoutChanges(c) {
+					path = "운영자 변경 없이 완료"
+				}
+				status := "자동 PR 기록 없음"
+				if len(prs) > 0 {
+					status = "PR 연결됨 · 변경 포함 미확인"
+				} else {
+					for _, out := range s.CaseAgentOutputsForLoaded(c, c.Zone, nil) {
+						if out.Mode == "auto_pr" {
+							switch out.Status {
+							case OutputStatusFailed:
+								status = "자동 PR 실패"
+							case OutputStatusIncomplete:
+								status = "자동 PR 시작 · 결과 미확인"
+							case "completed":
+								status = "자동 PR 완료 · 연결 누락"
+							}
+						}
+					}
+				}
+				blockers = append(blockers, fmt.Sprintf("%s %s · %s · %s@%s 미통합 → %s. 원본 범위와 대상 PR 확인 후 recover-checkpoints로 복구하세요", cid, path, status, cp.Repo, shortSHA(cp.Head), rel.EffectiveReleaseBranch()))
+			}
+		}
 		if len(prs) == 0 {
 			for _, entry := range s.CaseAgentOutputsForLoaded(c, c.Zone, nil) {
 				for _, match := range githubPRURLRe.FindAllStringSubmatch(entry.Excerpt, -1) {
@@ -334,6 +362,9 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 		}
 		hasScopedPR := false
 		for _, pr := range prs {
+			if pr.Recovery != nil && pr.Recovery.ReleaseID != rel.ReleaseID {
+				continue
+			}
 			conn, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
 			if ok && pr.Repo == "" {
 				pr.Repo = conn.Target()
@@ -356,7 +387,11 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 				continue
 			}
 			seenGlobal[dedupKey] = true
-			jobs = append(jobs, prJob{caseID: c.ID, pr: pr, conn: conn, ops: ops, ok: ok})
+			owner := c.ID
+			if pr.Recovery != nil && pr.Recovery.ReleaseID == rel.ReleaseID {
+				owner = pr.Recovery.Owner
+			}
+			jobs = append(jobs, prJob{caseID: owner, pr: pr, conn: conn, ops: ops, ok: ok})
 		}
 		if requirePR && !hasScopedPR {
 			blockers = append(blockers, fmt.Sprintf("포함 케이스 %s의 배포 대상 PR 연결 필요", cid))
@@ -443,6 +478,13 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 					st.Error = branchMismatch(st.BaseBranch, rb).Error()
 				}
 			}
+			if pr.Recovery != nil && pr.Recovery.ReleaseID == rel.ReleaseID {
+				if !detail.Merged || detail.Number != pr.Number || detail.HeadSHA != pr.HeadSHA || detail.HeadRef != pr.HeadBranch || detail.BaseRef != pr.BaseBranch || detail.MergeSHA != pr.MergeSHA || pr.BaseBranch != rel.EffectiveReleaseBranch() {
+					st.Error = "통합 복구 PR 대상 또는 SHA 변경"
+				} else if err := releaseContains(ctx, conn, rel.Deployment.CandidateSHA, pr.MergeSHA); err != nil {
+					st.Error = "통합 복구 PR 후보 포함 미확인"
+				}
+			}
 			if detail.Merged {
 				st.MergeSHA = detail.MergeSHA
 			}
@@ -490,8 +532,26 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			}
 		}
 	}
+	var proof []delivery.RecoveryEvidence
+	for i, j := range jobs {
+		rec := j.pr.Recovery
+		if rec == nil || rec.ReleaseID != rel.ReleaseID || items[i].Error != "" {
+			continue
+		}
+		for _, src := range rec.Sources {
+			original, err := s.LoadCase(ctx, src.CaseID)
+			if err != nil || original == nil || original.WorkspaceID != rel.WorkspaceID || original.Zone != rel.Zone || !slices.ContainsFunc(original.PullRequests, func(link caseflow.CasePullRequest) bool {
+				return link.Recovery != nil && link.Recovery.Owner == rec.Owner && link.Recovery.ReleaseID == rec.ReleaseID && slices.Equal(link.Recovery.Sources, rec.Sources) && link.Repo == j.pr.Repo && link.Number == j.pr.Number && link.MergeSHA == j.pr.MergeSHA && link.HeadSHA == j.pr.HeadSHA && link.BaseBranch == j.pr.BaseBranch
+			}) {
+				blockers = append(blockers, fmt.Sprintf("%s 복구 이력 미연결 · 동일한 recover-checkpoints 요청을 재시도하세요", src.CaseID))
+				continue
+			}
+			proof = append(proof, delivery.RecoveryEvidence{CaseID: src.CaseID, Owner: rec.Owner, Repo: j.pr.Repo, Number: j.pr.Number, BaseBranch: j.pr.BaseBranch, Base: src.Base, Head: src.Head, Merge: j.pr.MergeSHA, Candidate: rec.Candidate})
+		}
+	}
 	items = filterReleasePRItemsByBranch(items, rel.EffectiveReleaseBranch(), rel.EffectiveBaseBranch())
 	rep := &delivery.ReleasePRReport{
+		Recoveries:    proof,
 		ScopeBlockers: blockers,
 		ReferenceURLs: slices.Sorted(maps.Keys(referenceURLs)),
 		PullRequests:  items,

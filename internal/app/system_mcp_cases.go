@@ -140,6 +140,13 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 			"steps":               steps,
 			"recent_output_count": len(outputs),
 		}
+		if c.Zone == zone.Secure {
+			res["pull_requests"] = c.PullRequests
+			if cps, _, err := pendingCheckpointsFromEvents(evs); err == nil && len(cps) > 0 {
+				res["pending_checkpoints"] = cps
+				res["checkpoint_recovery"] = "대상 브랜치와 원본 변경을 대조하고 병합된 통합 PR로 recover-checkpoints를 실행하세요."
+			}
+		}
 		if len(caseActiveRuns) > 0 {
 			res["active_runs"] = caseActiveRuns
 		}
