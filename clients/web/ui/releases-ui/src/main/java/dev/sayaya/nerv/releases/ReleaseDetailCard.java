@@ -719,6 +719,18 @@ final class ReleaseDetailCard {
         int minutes = (int) Math.max(0, ((done ? updated : System.currentTimeMillis() / 1000.0) - started) / 60);
         add(panel, "small", minutes + " " + Labels.t("releases.bm.minutes", "분 경과") + " · " + Labels.t("releases.bm.updated", "마지막 갱신") + " " + new elemental2.core.JsDate(updated * 1000).toISOString());
         if (!done && minutes >= 30) add(panel, "p", Labels.t("releases.bm.late", "장기 대기 · 실행 로그와 권한을 확인하세요")).setAttribute("role", "alert");
+        for (JSONObject run : Releases.objects(release, "back_merge_runs")) {
+            String purpose = str(run, "purpose");
+            if ("prepare".equals(purpose)) purpose = Labels.t("releases.bm.prepare", "PR 준비");
+            if ("merge".equals(purpose)) purpose = Labels.t("releases.bm.merge", "병합");
+            String label = "#" + str(run, "attempt") + " · " + purpose + " · " + str(run, "result");
+            String url = str(run, "run_url");
+            if (url.startsWith("https://")) Releases.fieldExternalLink(panel, Labels.t("releases.bm.run", "Actions 실행"), label, url);
+            else add(panel, "p", label);
+            String times = new elemental2.core.JsDate(run.get("requested_at").isNumber().doubleValue() * 1000).toISOString();
+            if (run.get("completed_at") != null) times += " → " + new elemental2.core.JsDate(run.get("completed_at").isNumber().doubleValue() * 1000).toISOString();
+            add(panel, "small", times);
+        }
         String origin = "created".equals(str(gate, "origin")) ? Labels.t("releases.bm.created", "PR 생성") : Labels.t("releases.bm.reuse", "기존 PR 재사용");
         String[] keys = {"pr_url", "run_url", "job_url", "ci_url"};
         String[] labels = {origin + " #" + str(gate, "pr_number"), Labels.t("releases.bm.run", "Actions 실행"), Labels.t("releases.bm.job", "작업 로그"), "CI"};

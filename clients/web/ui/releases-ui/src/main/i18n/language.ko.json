@@ -1,5 +1,7 @@
 {
   "releases.bm.title": "운영 배포 후 역병합",
+  "releases.bm.prepare": "PR 준비",
+  "releases.bm.merge": "병합",
   "releases.bm.run": "Actions 실행",
   "releases.bm.job": "작업 로그",
   "releases.bm.updated": "마지막 갱신",

@@ -8,6 +8,9 @@ type BackMergeMilestone struct {
 	Connector  string `json:"connector"`
 	Repo       string `json:"repo"`
 	Branch     string `json:"branch"`
+	BaseBranch string `json:"base_branch,omitempty"`
+	Workflow   string `json:"workflow,omitempty"`
+	CIWorkflow string `json:"ci_workflow,omitempty"`
 	Candidate  string `json:"candidate_sha"`
 	Started    int64  `json:"started_at"`
 	Updated    int64  `json:"updated_at"`
@@ -28,6 +31,23 @@ type BackMergeMilestone struct {
 	HeadSHA    string `json:"head_sha,omitempty"`
 	BaseSHA    string `json:"base_sha,omitempty"`
 	MergeSHA   string `json:"merge_sha,omitempty"`
+	Purpose    string `json:"purpose,omitempty"`
+	Outcome    string `json:"action_result,omitempty"`
+	Polls      int    `json:"polls,omitempty"`
+	Absent     int    `json:"absent,omitempty"`
+	ReadErrors int    `json:"read_errors,omitempty"`
+}
+
+type BackMergeRun struct {
+	Attempt   int    `json:"attempt"`
+	Purpose   string `json:"purpose"`
+	Requested int64  `json:"requested_at"`
+	Completed int64  `json:"completed_at,omitempty"`
+	Result    string `json:"result"`
+	RunURL    string `json:"run_url,omitempty"`
+	JobURL    string `json:"job_url,omitempty"`
+	HeadSHA   string `json:"head_sha,omitempty"`
+	BaseSHA   string `json:"base_sha,omitempty"`
 }
 
 const ReleaseBackMerging ReleaseState = "back_merging"

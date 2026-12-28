@@ -44,6 +44,10 @@ module.exports = async function checkReleaseCheckboxes(browser, url) {
             if (!new URL(input.url || input, location.href).pathname.endsWith('/api/releases')) return response;
             const data = await response.json();
             for (const row of data.releases) {
+              row.release.back_merge_runs = [
+                {attempt:1,purpose:'prepare',requested_at:1700000000,completed_at:1700000100,result:'ci_running',run_url:'https://github.com/example/demo/actions/runs/41'},
+                {attempt:2,purpose:'merge',requested_at:1700000200,result:'queued',run_url:'https://github.com/example/demo/actions/runs/42'}
+              ];
               row.release.back_merge_milestone = {
                 status:'ci_unknown', reason:'PR #1058 · unstable', next_action:'Inspect checks',
                 pr_number:1058, pr_url:'https://github.com/example/demo/pull/1058',
@@ -68,7 +72,8 @@ module.exports = async function checkReleaseCheckboxes(browser, url) {
         await gate.waitFor({timeout:8000});
         assert.match(await gate.textContent(), /ci_unknown.*unstable.*Inspect checks/s);
         assert.equal(await gate.locator('[role=alert]').count(), 1);
-        assert.equal(await gate.locator('a[href*="github.com/example/demo"]').count(), 3);
+        assert.equal(await gate.locator('a[href*="github.com/example/demo"]').count(), 5);
+        assert.match(await gate.textContent(), /#1.*ci_running.*2023-11-14.*#2.*queued/s);
         console.log('PASS back-merge milestone', locale, width);
         const names = await labels.allTextContents();
         // Only the retrospective read is mocked here. Exercise the compiled

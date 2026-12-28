@@ -17,3 +17,12 @@ type BackMergeActions interface {
 	DispatchBackMerge(context.Context, string, delivery.BackMergeMilestone) (int64, error)
 	ObserveBackMerge(context.Context, delivery.BackMergeMilestone) (delivery.BackMergeMilestone, error)
 }
+
+// BackMergeReader returns only observed facts, never a replacement intent or execution receipt.
+type BackMergeReader interface {
+	InspectBackMerge(context.Context, string, delivery.BackMergeMilestone) (BackMergeObservation, error)
+}
+type BackMergeObservation struct {
+	Status, HeadSHA, BaseSHA, MergeSHA, CIURL string
+	PRNumber                                  int
+}

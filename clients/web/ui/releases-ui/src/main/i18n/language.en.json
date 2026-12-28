@@ -1,5 +1,7 @@
 {
   "releases.bm.title": "Post-deployment back-merge",
+  "releases.bm.prepare": "Prepare PR",
+  "releases.bm.merge": "Merge",
   "releases.bm.run": "Actions run",
   "releases.bm.job": "Job log",
   "releases.bm.updated": "Last updated",
