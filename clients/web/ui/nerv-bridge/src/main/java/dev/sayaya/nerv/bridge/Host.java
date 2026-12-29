@@ -17,6 +17,7 @@ public final class Host {
     public static native void onPageCleanup(CleanupCallback fn);
     public static native void start();
     public static native void go(String path);
+    public static native String buildAppURL(String path);
     public static native void syncURL(String path, boolean replace);
     public static native void goBack();
     public static native void manageUsers();

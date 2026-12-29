@@ -4,6 +4,7 @@ import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import elemental2.core.JsDate;
@@ -259,13 +260,17 @@ final class ReleaseBackmergePanel {
                 HTMLElement reasonBlock = add(body, "div", "");
                 reasonBlock.className = "rel-bm-reason";
                 add(reasonBlock, "span", Labels.t("releases.backMerge.reasonLabel", "현재 상태")).className = "rel-bm-field-k";
-                add(reasonBlock, "p", reason).className = "rel-bm-field-v";
+                HTMLElement reasonVal = add(reasonBlock, "p", "");
+                reasonVal.className = "rel-bm-field-v";
+                EntityLinks.appendTextWithLinks(reasonVal, reason);
             }
             if (!nextAction.isEmpty()) {
                 HTMLElement nextBlock = add(body, "div", "");
                 nextBlock.className = "rel-bm-next-action";
                 add(nextBlock, "span", Labels.t("releases.backMerge.nextActionLabel", "다음 조치")).className = "rel-bm-field-k";
-                add(nextBlock, "p", nextAction).className = "rel-bm-field-v";
+                HTMLElement nextVal = add(nextBlock, "p", "");
+                nextVal.className = "rel-bm-field-v";
+                EntityLinks.appendTextWithLinks(nextVal, nextAction);
             }
         }
 

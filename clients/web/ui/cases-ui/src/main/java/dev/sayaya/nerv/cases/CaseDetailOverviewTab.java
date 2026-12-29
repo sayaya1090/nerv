@@ -5,6 +5,7 @@ import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.RxBindings;
 import dev.sayaya.nerv.components.SubscriptionBag;
@@ -76,7 +77,7 @@ final class CaseDetailOverviewTab {
                     host.caseLink(metricsGrid,label + " · " + str(progress,key),str(progress,key));
                     continue;
                 }
-                if (!str(progress, key).isEmpty()) field(metricsGrid, Labels.t("cases.progress." + key, key), str(progress, key));
+                if (!str(progress, key).isEmpty()) EntityLinks.fieldWithLinks(metricsGrid, Labels.t("cases.progress." + key, key), str(progress, key));
             }
         }
         List<JSONValue> dispatches = values(row,"dispatch_history");
@@ -93,7 +94,9 @@ final class CaseDetailOverviewTab {
                 if (num(d,"position") > 0) line += " #" + (int) num(d,"position");
                 line += " · " + str(d,"request_id");
                 if (!str(d,"run_id").isEmpty()) line += " · " + str(d,"run_id");
-                add(history,"p",line).style.overflowWrap = "anywhere";
+                HTMLElement dispP = add(history, "p", "");
+                dispP.style.overflowWrap = "anywhere";
+                EntityLinks.appendTextWithLinks(dispP, line);
             }
         }
         String caseWsId = str(row, "workspace_id").trim();

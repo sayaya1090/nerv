@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.inbox;
 
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.Live;
@@ -506,7 +507,8 @@ public class Inbox implements EntryPoint {
         HTMLElement lbl = add(item, "span", "");
         if (icon != null) Icons.inline(lbl, icon);
         lbl.appendChild(DomGlobal.document.createTextNode(label));
-        add(item, "strong", value);
+        HTMLElement val = add(item, "strong", "");
+        EntityLinks.appendTextWithLinks(val, value);
     }
 
     static Icons.Icon decisionKindIcon(String kind) {
