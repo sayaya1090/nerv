@@ -57,10 +57,10 @@ public class Cost implements EntryPoint {
         List<JSONValue> byReleaseRaw = values(payload, "by_release");
 
         JSONObject cache = obj(payload, "cache_usage");
-        panel("summary", () -> renderSummaryPanel(totalTokens, retryWaste, totalCost, firstPassRate, aq, cache), totalTokens, retryWaste, totalCost, firstPassRate, aq, cache);
+        panel("summary", () -> renderSummaryPanel(totalTokens, retryWaste, totalCost, firstPassRate, aq, cache), totalTokens, retryWaste, totalCost, firstPassRate, stripVolatileTimestamps(aq), stripVolatileTimestamps(cache));
 
         String impactScope = lastZone + "|" + activeWindow;
-        panel("orgImpactSummary", () -> renderOrgImpactSummaryPanel(impactScope), impactScope, lastOrgImpact);
+        panel("orgImpactSummary", () -> renderOrgImpactSummaryPanel(impactScope), impactScope);
 
         if (bySeatRaw.isEmpty() && byDelegateRaw.isEmpty() && activeCasesAll.isEmpty() && byReleaseRaw.isEmpty()) {
             resultsHost = null;
@@ -74,7 +74,7 @@ public class Cost implements EntryPoint {
             host.className = "cost-results";
             resultsHost = host;
             renderFilteredSections(host, payload);
-        }, fields(payload, "by_seat", "by_delegate", "by_case", "by_release"), activeWindow, searchQuery);
+        }, stableFields(payload, "by_seat", "by_delegate", "by_case", "by_release"), activeWindow, searchQuery);
     }
 
     private void renderFilteredSections(HTMLElement host, JSONObject payload) {

@@ -201,8 +201,8 @@ final class CaseDetailPanel {
         }
         String resolvedDetailSess = host.resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
         panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess, seatDisplayName(payload, str(row, "assigned_seat")),
-                fields(payload, "workspaces", "can_assign_case_workspace", "active_releases"),
-                fields(row, "seat_recommendation", "dispatch_history", "progress", "queue_position", "workspace_id", "project_id", "target_release_id", "auto_merge_on_verify", "source_routine_id", "source_routine_title", "aborted", "details", "assigned_seat", "assigned_session",
+                stableFields(payload, "workspaces", "can_assign_case_workspace", "active_releases"),
+                stableFields(row, "seat_recommendation", "dispatch_history", "progress", "queue_position", "workspace_id", "project_id", "target_release_id", "auto_merge_on_verify", "source_routine_id", "source_routine_title", "aborted", "details", "assigned_seat", "assigned_session",
                 "gates_passed", "gates_total", "appetite", "forecast", "max_retries", "evidence_secured", "pact_id", "gate_tasks", "decisions"));
         List<String> openDecisionIds = new ArrayList<>();
         for (JSONValue item : values(row, "decisions")) {
@@ -244,7 +244,7 @@ final class CaseDetailPanel {
         for (JSONValue value : values(payload, "issues")) {
             if (id.equals(str(value.isObject(), "active_case_id"))) linked.set(linked.size(), value);
         }
-        panelAt(issues, "issues", panelRoot -> renderCaseLinkedIssues(panelRoot, id, payload), linked);
+        panelAt(issues, "issues", panelRoot -> renderCaseLinkedIssues(panelRoot, id, payload), stripVolatileTimestamps(linked));
         panelAt(artifacts, "submitted-results", panelRoot -> {
             if (values(row, "submitted_results").isEmpty()) return;
             HTMLElement section = add(panelRoot, "section", "");
@@ -258,30 +258,30 @@ final class CaseDetailPanel {
                 add(item, "summary", str(result, "seat") + " · " + task);
                 renderMarkdown(item, str(result, "report"));
             }
-        }, row.get("submitted_results"));
+        }, stripVolatileTimestamps(row.get("submitted_results")));
         panelAt(artifacts, "documents", panelRoot -> {
             renderDocReferences(panelRoot, values(row, "doc_refs"));
             renderPublishedDocs(panelRoot, values(row, "published_docs"));
-        }, fields(row, "doc_refs", "published_docs"));
+        }, stableFields(row, "doc_refs", "published_docs"));
         boolean finalized = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
         if (Host.canManage()) {
             panelAt(artifacts, "attach", panelRoot -> host.advancedOpsPanel.renderAttachDocBox(panelRoot, id, openDecisionIds, payload),
-                    openDecisionIds, fields(payload, "vaults", "connectors"));
+                    openDecisionIds, stableFields(payload, "vaults", "connectors"));
         }
         List<JSONValue> active = values(row, "active_runs"), recent = values(row, "recent_outputs");
-        JSONObject routing = fields(payload, "seats", "seat_sessions", "seat_session_meta", "preferred_sessions", "repo_default_branches");
+        JSONObject routing = stableFields(payload, "seats", "seat_sessions", "seat_session_meta", "preferred_sessions", "repo_default_branches");
         JSONArray runTargets = targets(active), recentTargets = targets(recent);
         if (Host.canOperate() && str(row,"parent_case").isEmpty()) {
             panelAt(overview, "solve", panelRoot -> host.renderAutonomousSolvePanel(panelRoot, id, row, payload),
                     routing, runTargets, recentTargets,
-                    fields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "protected_paths_allowed", "protected_paths_pending"));
+                    stableFields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "protected_paths_allowed", "protected_paths_pending"));
             if (!finalized) {
                 panelAt(runsControls, "controls", panelRoot -> renderMidFlightSteeringCockpit(panelRoot, id, state, row, payload, focusSteer),
-                        routing, runTargets, recentTargets, fields(row, "state", "zone", "assigned_seat", "assigned_session", "dag_nodes", "steering_notes"));
+                        routing, runTargets, recentTargets, stableFields(row, "state", "zone", "assigned_seat", "assigned_session", "dag_nodes", "steering_notes"));
             }
             if (Host.canManage()) panelAt(plan, "execution", panelRoot -> host.advancedOpsPanel.renderAdvancedCaseOpsPanel(panelRoot, id, row, payload),
-                    routing, runTargets, recentTargets, fields(payload, "execution_enabled", "investigate_enabled"),
-                    fields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "steering_notes", "pact_id", "pact_ratified", "can_ratify_pact", "ratify_decision_id"));
+                    routing, runTargets, recentTargets, stableFields(payload, "execution_enabled", "investigate_enabled"),
+                    stableFields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "steering_notes", "pact_id", "pact_ratified", "can_ratify_pact", "ratify_decision_id"));
         }
         if (feedParent != null) {
             outputRenderer.renderAgentOutputFeed(feedParent, Host.canOperate() && !finalized ? active : new ArrayList<>(), recent);
@@ -333,7 +333,7 @@ final class CaseDetailPanel {
                 String verdict = str(pub,"verification");
                 add(related,"p",Labels.t("cases.editReview","독립 검증")+" · "+str(pub,"verifier")+" · "+("passed".equals(verdict) ? Labels.t("cases.editPass","통과") : "failed".equals(verdict) ? Labels.t("cases.editFail","실패") : Labels.t("cases.editPending","대기")));
             }
-        }, row.get("parent_case"),row.get("peer_work"),row.get("handoff_result"),row.get("pull_requests"));
+        }, row.get("parent_case"), stripVolatileTimestamps(row.get("peer_work")), stripVolatileTimestamps(row.get("handoff_result")), stripVolatileTimestamps(row.get("pull_requests")));
         panel("graph", () -> {
             HTMLElement graph = host.stageGraph.renderDynamicCaseStageGraph(id, state, parseCaseSteps(row), values(row,"peer_work"), !finalized && Host.canOperate());
             graph.classList.add("case-stage-panel");
@@ -359,11 +359,11 @@ final class CaseDetailPanel {
                 }
             }
             if (!values(row, "dag_nodes").isEmpty()) graph.setAttribute("data-has-dag", "true");
-        }, state, finalized, row.get("steps"), row.get("verification_runners"), row.get("removed_steps"), row.get("peer_work"), !values(row, "dag_nodes").isEmpty());
+        }, state, finalized, stripVolatileTimestamps(row.get("steps")), stripVolatileTimestamps(row.get("verification_runners")), stripVolatileTimestamps(row.get("removed_steps")), stripVolatileTimestamps(row.get("peer_work")), !values(row, "dag_nodes").isEmpty());
         panel("dag", () -> {
             List<JSONValue> nodes = values(row, "dag_nodes");
             if (!nodes.isEmpty()) host.advancedOpsPanel.renderPactDagAndKanban(id, str(row, "pact_id"), nodes);
-        }, fields(row, "dag_nodes", "pact_id"));
+        }, stableFields(row, "dag_nodes", "pact_id"));
         String preferredTab = Host.consumePreferredCaseTab(id);
         if (preferredTab != null && !preferredTab.isEmpty()) {
             String normalizedPreferred = normalizeCaseTab(preferredTab);

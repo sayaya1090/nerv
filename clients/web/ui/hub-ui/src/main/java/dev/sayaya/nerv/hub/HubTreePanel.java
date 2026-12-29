@@ -3,6 +3,7 @@ package dev.sayaya.nerv.hub;
 import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
@@ -131,79 +132,90 @@ final class HubTreePanel {
         }
 
         if (resultsHost == null) return;
-        resultsHost.innerHTML = "";
-
-        if (visibleRows.isEmpty()) {
-            HTMLElement emptyWrap = add(resultsHost, "div", "");
-            emptyWrap.className = "hub-wiki-empty-doc";
-            emptyWrap.setAttribute("role", "status");
-            emptyWrap.setAttribute("aria-live", "polite");
-            add(emptyWrap, "p", Labels.t("hub.s036", "필터 조건에 해당하는 산출물 없음"));
-            return;
-        }
-
-        // When user typed a search query, render flat full-text search results with matched body snippets first.
-        if (!host.searchQuery.trim().isEmpty()) {
-            HTMLElement resultHeading = add(resultsHost, "h3", Labels.t("hub.wikiSearchResults", "검색 결과") + " (" + visibleRows.size() + " / " + allVisibleLatest.size() + ")");
-            resultHeading.className = "hub-home-section-title";
-            resultHeading.setAttribute("role", "status");
-            resultHeading.setAttribute("aria-live", "polite");
-            HTMLElement list = add(resultsHost, "div", "");
-            list.className = "hub-search-results";
-            for (JSONObject doc : visibleRows) {
-                String key = Hub.rowKey(doc);
-                String uri = str(doc, "artifact_uri");
-                String ver = str(doc, "version");
-                String originZone = str(doc, "origin_zone");
-                Integer maxV = maxVerByKey.get(uri + "|" + originZone);
-                boolean isLatest = maxV == null || Hub.parseVer(ver) == maxV;
-                String title = str(doc, "title").trim();
-                if (title.isEmpty()) title = uri;
-
-                HTMLElement item = add(list, "button", "");
-                item.setAttribute("type", "button");
-                item.className = "hub-search-result-card";
-                item.setAttribute("data-artifact-ref", uri + "@v" + ver);
-
-                HTMLElement top = add(item, "div", "");
-                top.className = "hub-search-result-head";
-                add(top, "span", title).className = "hub-search-result-title";
-                add(top, "span", Hub.rowBadge(doc, isLatest)).className = "badge " + Hub.rowTone(doc, isLatest);
-
-                HTMLElement meta = add(item, "div", "");
-                meta.className = "hub-search-result-meta";
-                add(meta, "code", uri + " @v" + ver);
-                String cid = str(doc, "source_case_id").trim();
-                if (!cid.isEmpty()) add(meta, "span", cid).className = "badge neutral";
-                String rrunId = str(doc, "source_routine_run_id").trim();
-                String rId = str(doc, "source_routine_id").trim();
-                if (!rrunId.isEmpty()) add(meta, "span", rrunId).className = "badge neutral";
-                else if (!rId.isEmpty()) add(meta, "span", rId).className = "badge neutral";
-                String seat = str(doc, "producer_seat").trim();
-                if (!seat.isEmpty()) add(meta, "span", seat).className = "hub-search-result-seat";
-
-                String snippet = Hub.extractSearchSnippet(str(doc, "content"), host.searchQuery);
-                if (!snippet.isEmpty()) {
-                    add(item, "p", snippet).className = "hub-search-snippet";
-                }
-                item.addEventListener("click", evt -> onSelectKey.accept(key));
+        JSONArray homeSig = new JSONArray();
+        String trimmedQuery = host.searchQuery == null ? "" : host.searchQuery.trim();
+        for (JSONObject doc : visibleRows) {
+            JSONObject entry = fields(doc, "artifact_uri", "version", "origin_zone", "title", "tainted", "stale",
+                    "source_case_id", "source_routine_id", "source_routine_run_id", "producer_seat", "derived_from");
+            if (!trimmedQuery.isEmpty()) {
+                entry.put("_snippet", new JSONString(Hub.extractSearchSnippet(str(doc, "content"), host.searchQuery)));
             }
-            return;
+            homeSig.set(homeSig.size(), entry);
         }
 
-        // Default Space Home: Folder-grouped hierarchy cards
-        TreeNode rootNode = buildTree(visibleRows);
-        HTMLElement grid = add(resultsHost, "div", "");
-        grid.className = "hub-home-grid";
+        panelAt(resultsHost, "hub-home-results", panelRoot -> {
+            if (visibleRows.isEmpty()) {
+                HTMLElement emptyWrap = add(panelRoot, "div", "");
+                emptyWrap.className = "hub-wiki-empty-doc";
+                emptyWrap.setAttribute("role", "status");
+                emptyWrap.setAttribute("aria-live", "polite");
+                add(emptyWrap, "p", Labels.t("hub.s036", "필터 조건에 해당하는 산출물 없음"));
+                return;
+            }
 
-        for (TreeNode folder : rootNode.children.values()) {
-            renderHomeFolderCard(grid, formatFolderName(folder.name), folder.path, folder, maxVerByKey, onSelectKey);
-        }
-        if (!rootNode.docs.isEmpty()) {
-            TreeNode rootOnly = new TreeNode("", "");
-            rootOnly.docs.addAll(rootNode.docs);
-            renderHomeFolderCard(grid, Labels.t("hub.wikiRootFolder", "일반 문서"), "", rootOnly, maxVerByKey, onSelectKey);
-        }
+            // When user typed a search query, render flat full-text search results with matched body snippets first.
+            if (!trimmedQuery.isEmpty()) {
+                HTMLElement resultHeading = add(panelRoot, "h3", Labels.t("hub.wikiSearchResults", "검색 결과") + " (" + visibleRows.size() + " / " + allVisibleLatest.size() + ")");
+                resultHeading.className = "hub-home-section-title";
+                resultHeading.setAttribute("role", "status");
+                resultHeading.setAttribute("aria-live", "polite");
+                HTMLElement list = add(panelRoot, "div", "");
+                list.className = "hub-search-results";
+                for (JSONObject doc : visibleRows) {
+                    String key = Hub.rowKey(doc);
+                    String uri = str(doc, "artifact_uri");
+                    String ver = str(doc, "version");
+                    String originZone = str(doc, "origin_zone");
+                    Integer maxV = maxVerByKey.get(uri + "|" + originZone);
+                    boolean isLatest = maxV == null || Hub.parseVer(ver) == maxV;
+                    String title = str(doc, "title").trim();
+                    if (title.isEmpty()) title = uri;
+
+                    HTMLElement item = add(list, "button", "");
+                    item.setAttribute("type", "button");
+                    item.className = "hub-search-result-card";
+                    item.setAttribute("data-artifact-ref", uri + "@v" + ver);
+
+                    HTMLElement top = add(item, "div", "");
+                    top.className = "hub-search-result-head";
+                    add(top, "span", title).className = "hub-search-result-title";
+                    add(top, "span", Hub.rowBadge(doc, isLatest)).className = "badge " + Hub.rowTone(doc, isLatest);
+
+                    HTMLElement meta = add(item, "div", "");
+                    meta.className = "hub-search-result-meta";
+                    add(meta, "code", uri + " @v" + ver);
+                    String cid = str(doc, "source_case_id").trim();
+                    if (!cid.isEmpty()) add(meta, "span", cid).className = "badge neutral";
+                    String rrunId = str(doc, "source_routine_run_id").trim();
+                    String rId = str(doc, "source_routine_id").trim();
+                    if (!rrunId.isEmpty()) add(meta, "span", rrunId).className = "badge neutral";
+                    else if (!rId.isEmpty()) add(meta, "span", rId).className = "badge neutral";
+                    String seat = str(doc, "producer_seat").trim();
+                    if (!seat.isEmpty()) add(meta, "span", seat).className = "hub-search-result-seat";
+
+                    String snippet = Hub.extractSearchSnippet(str(doc, "content"), host.searchQuery);
+                    if (!snippet.isEmpty()) {
+                        add(item, "p", snippet).className = "hub-search-snippet";
+                    }
+                    item.addEventListener("click", evt -> onSelectKey.accept(key));
+                }
+                return;
+            }
+
+            // Default Space Home: Folder-grouped hierarchy cards
+            TreeNode rootNode = buildTree(visibleRows);
+            HTMLElement grid = add(panelRoot, "div", "");
+            grid.className = "hub-home-grid";
+
+            for (TreeNode folder : rootNode.children.values()) {
+                renderHomeFolderCard(grid, formatFolderName(folder.name), folder.path, folder, maxVerByKey, onSelectKey);
+            }
+            if (!rootNode.docs.isEmpty()) {
+                TreeNode rootOnly = new TreeNode("", "");
+                rootOnly.docs.addAll(rootNode.docs);
+                renderHomeFolderCard(grid, Labels.t("hub.wikiRootFolder", "일반 문서"), "", rootOnly, maxVerByKey, onSelectKey);
+            }
+        }, homeSig, trimmedQuery, allVisibleLatest.size());
     }
 
     private void renderHomeFolderCard(

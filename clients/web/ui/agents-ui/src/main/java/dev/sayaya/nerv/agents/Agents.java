@@ -251,7 +251,7 @@ public class Agents implements EntryPoint {
                 }
                 HTMLElement card = panelAt(lanesByState[laneIndex(str(row, "state"))], key,
                         () -> renderAgent(row, delegateName, runtimeId, effectiveProviderQuota, isRefreshing, refreshError, liveCaseIds, shownBudgets),
-                        row, effectiveProviderQuota, isRefreshing, refreshError, liveCaseIds, shownBudgets);
+                        stripVolatileTimestamps(row), stripVolatileTimestamps(effectiveProviderQuota), isRefreshing, refreshError, liveCaseIds, stripVolatileTimestamps(shownBudgets));
                 HTMLElement outputs = (HTMLElement) card.querySelector(".runtime-outputs");
                 renderRunPanels(outputs, key, payload, row, delegateName, agentZone, matchedRuns);
             }
@@ -560,7 +560,8 @@ public class Agents implements EntryPoint {
         if (runs.size() <= 1) {
             JSONObject run = runs.isEmpty() ? null : runs.get(0);
             panelAt(parent, key + "/output", () -> renderAgentRecentOutput(root(), payload, delegate, zone, run, recent, false),
-                    run, payload.get("seats"), obj(recent, zone + ":" + delegate), obj(recent, delegate));
+                    stripVolatileTimestamps(run), stripVolatileTimestamps(payload.get("seats")),
+                    stripVolatileTimestamps(obj(recent, zone + ":" + delegate)), stripVolatileTimestamps(obj(recent, delegate)));
             String runCase = str(run, "case_id");
             String caseId = runCase.isEmpty() ? str(row, "active_case_id") : runCase;
             if (canOperate && !caseId.isEmpty()) panelAt(parent, key + "/actions",
@@ -570,7 +571,8 @@ public class Agents implements EntryPoint {
                 JSONObject run = runs.get(i);
                 String runId = str(run, "run_id");
                 panelAt(parent, key + "/run/" + (runId.isEmpty() ? i : runId),
-                        () -> renderAgentRecentOutput(root(), payload, delegate, zone, run, null, canOperate), run, seatDisplayName(payload, str(run, "seat_id")));
+                        () -> renderAgentRecentOutput(root(), payload, delegate, zone, run, null, canOperate),
+                        stripVolatileTimestamps(run), seatDisplayName(payload, str(run, "seat_id")));
             }
         }
     }
