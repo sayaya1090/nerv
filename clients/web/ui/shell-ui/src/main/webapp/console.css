@@ -17655,13 +17655,13 @@ md-outlined-select#dock-seat.has-unread-others {
 md-outlined-select#dock-seat.has-unread-others::after {
   content: "";
   position: absolute;
-  top: -2px;
-  right: -2px;
-  width: 8px;
-  height: 8px;
+  top: 50%;
+  right: 34px;
+  transform: translateY(-50%);
+  width: 7px;
+  height: 7px;
   border-radius: 999px;
   background: var(--md-sys-color-primary);
-  box-shadow: 0 0 0 2px var(--md-sys-color-surface-container-low);
   pointer-events: none;
   z-index: 2;
 }
