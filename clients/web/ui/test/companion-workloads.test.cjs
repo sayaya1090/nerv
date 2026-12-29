@@ -115,10 +115,11 @@ test('CASE-NERV-605: Agents.java uses payload companion_workloads cache key + se
   assert.match(agentsJava, /reconcileWorkloadMatrix\(panelEl,\s*items\)/, 'CASE-NERV-1037: AgentsWorkloadMatrix must reconcile rows and cells in-place');
   assert.match(agentsJava, /lastRenderedCellSignatures/, 'CASE-NERV-1037: AgentsWorkloadMatrix must skip DOM mutation for unchanged cells');
   assert.match(agentsJava, /lastRowHeadSignatures/, 'CASE-NERV-1037: AgentsWorkloadMatrix must skip DOM mutation for unchanged row headers');
+  const workloadModelJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/15b-companion-workload-model.js'), 'utf8');
   assert.match(agentsJava, /ORDER_STORAGE_PREFIX = "nerv\.companion_order\."/, 'CASE-NERV-1037: AgentsWorkloadMatrix must persist companion display order in localStorage');
   assert.match(agentsJava, /moveCompanionOrder/, 'CASE-NERV-1037: AgentsWorkloadMatrix must provide companion row reorder controls');
-  assert.match(agentsJava, /num\(wl,\s*"upcoming_total"\)/, 'Agents.java must read upcoming_total for deck and header counts');
-  assert.match(agentsJava, /num\(wl,\s*"recent_total"\)/, 'Agents.java must read recent_total for deck and header counts');
+  assert.match(agentsJava + '\n' + workloadModelJs, /(?:num\(wl,\s*"upcoming_total"\)|wl\?\.upcoming_total)/, 'Workload model must read upcoming_total for deck and header counts');
+  assert.match(agentsJava + '\n' + workloadModelJs, /(?:num\(wl,\s*"recent_total"\)|wl\?\.recent_total)/, 'Workload model must read recent_total for deck and header counts');
   assert.match(apiCacheJs, /agents:\s*\/\^\(delegate\|seat\|cell\|gate\|hill\|case\|scheduler\|routine\|issue\|release\)\\\.\|\^stream\\\.output\$\//, 'relevantTo.agents must include scheduler/routine/issue/release events');
   assert.match(consoleJs, /agents:\s*\/\^\(delegate\|seat\|cell\|gate\|hill\|case\|scheduler\|routine\|issue\|release\)\\\.\|\^stream\\\.output\$\//, 'assembled console.js must include updated relevantTo.agents');
 });
@@ -184,16 +185,21 @@ test('CASE-NERV-790: workload cards render compact 1-line todo step progress (N/
   assert.ok(consoleCss.includes('.workload-kcard-todo-title'), 'assembled console.css must include .workload-kcard-todo-title');
 });
 
-test('CASE-NERV-792: AgentsWorkloadMatrix defensively deduplicates case_id across running/done/queued columns per row', () => {
+test('CASE-NERV-792: AgentsWorkloadMatrix defensively deduplicates case_id across running/done/queued columns per row via unified WorkloadModel', () => {
   const workloadJava = fs.readFileSync(
     path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'),
+    'utf8'
+  );
+  const workloadModelJs = fs.readFileSync(
+    path.join(uiRoot, 'shell-ui/src/main/webapp/js/15b-companion-workload-model.js'),
     'utf8'
   );
 
   assert.match(workloadJava, /private static RowBuckets deduplicateRowBuckets\(JSONObject wl\)/, 'AgentsWorkloadMatrix must define defensive deduplicateRowBuckets helper');
   assert.match(workloadJava, /RowBuckets buckets = deduplicateRowBuckets\(wl\);/, 'AgentsWorkloadMatrix must apply deduplicateRowBuckets for totals and cells');
-  assert.match(workloadJava, /if \("case"\.equals\(str\(item, "kind"\)\)\)/, 'deduplicateRowBuckets must deduplicate case items across columns');
-  assert.match(workloadJava, /seenCaseIds\.add\(cid\)/, 'deduplicateRowBuckets must enforce per-row case_id mutual exclusion');
+  assert.match(workloadJava, /WorkloadModel\.deduplicateBucketsJson\(/, 'AgentsWorkloadMatrix must delegate bucket deduplication to unified WorkloadModel');
+  assert.match(workloadModelJs, /if \(item\.kind === "case"\)/, 'NervWorkloadModel must deduplicate case items across columns');
+  assert.match(workloadModelJs, /seenCaseIds\.add\(cid\)/, 'NervWorkloadModel must enforce per-row case_id mutual exclusion');
 });
 
 test('CASE-NERV-1062: mountWorkloadShell clears caches, initial row creation forces head render, header controls are grouped, and reorder edit mode keeps default column clean', () => {

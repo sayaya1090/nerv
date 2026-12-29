@@ -170,8 +170,9 @@ func (d Descriptor) clone() Descriptor {
 
 // Registry is assembled by the host. Its zero value is ready for use.
 type Registry struct {
-	mu      sync.RWMutex
-	entries []Descriptor
+	mu          sync.RWMutex
+	entries     []Descriptor
+	generations map[string]uint64
 }
 
 func (r *Registry) Register(d Descriptor) error {
@@ -185,6 +186,10 @@ func (r *Registry) Register(d Descriptor) error {
 			return ErrDuplicate
 		}
 	}
+	if r.generations == nil {
+		r.generations = map[string]uint64{}
+	}
+	r.generations[d.ID]++
 	r.entries = append(r.entries, d.clone())
 	slices.SortStableFunc(r.entries, func(a, b Descriptor) int { return a.Order - b.Order })
 	return nil
@@ -219,4 +224,24 @@ func (r *Registry) Catalog(mode string, grants map[string]bool) []Descriptor {
 		out = append(out, d.clone())
 	}
 	return out
+}
+
+// WithRegistrations keeps removal and replacement out of the host commit
+// window. The callback receives detached descriptors and must not reenter r.
+func (r *Registry) WithRegistrations(mode string, fn func([]Descriptor, map[string]uint64)) {
+	if r == nil {
+		fn(nil, nil)
+		return
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var list []Descriptor
+	epochs := map[string]uint64{}
+	for _, d := range r.entries {
+		if slices.Contains(d.Modes, mode) {
+			list = append(list, d.clone())
+			epochs[d.ID] = r.generations[d.ID]
+		}
+	}
+	fn(list, epochs)
 }

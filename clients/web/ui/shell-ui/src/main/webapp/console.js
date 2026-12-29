@@ -444,6 +444,13 @@
   if (rx) {
     liveEvents.pipe(rx.filter(isRelevant), rx.auditTime(250))
       .subscribe(() => { if (zone) refresh({silent:true, livePulse:true}); });
+    liveEvents.pipe(rx.filter(e => e && e.type === "capability.updated"))
+      .subscribe(e => {
+        etagCache.clear();
+        if (typeof NervSettingsCapabilities !== "undefined") {
+          NervSettingsCapabilities.handleCapabilityUpdatedEvent(e.data || e);
+        }
+      });
   }
 
   const etagCache = new Map();
@@ -1147,10 +1154,23 @@
   // Metadata fields (id, order, depends_on, permissions, extension_points) align with #1220 / #1221.
   const NervExtensionRegistry = (() => {
     const plugins = new Map();
+    const unregistered = new Map();
     const listeners = new Set();
 
     function safeDecode(value) {
       try { return decodeURIComponent(value); } catch { return value; }
+    }
+
+    function hasQueryParam(queryStr, key) {
+      const raw = String(queryStr || "").replace(/^\?/, "");
+      if (!raw) return false;
+      for (const part of raw.split("&")) {
+        if (!part) continue;
+        const eqIdx = part.indexOf("=");
+        const rawKey = eqIdx >= 0 ? part.slice(0, eqIdx) : part;
+        if (safeDecode(rawKey) === key) return true;
+      }
+      return false;
     }
 
     function normalizePath(raw) {
@@ -1218,6 +1238,10 @@
 
     function registerPlugin(desc) {
       const normalized = normalizeDescriptor(desc);
+      if (plugins.has(normalized.id)) {
+        throw new Error(`Plugin "${normalized.id}" is already registered`);
+      }
+      unregistered.delete(normalized.id);
       plugins.set(normalized.id, normalized);
       emitChange({ type: "register", id: normalized.id });
       return normalized;
@@ -1226,6 +1250,7 @@
     function unregisterPlugin(id) {
       const key = String(id || "").trim();
       if (!plugins.has(key)) return false;
+      unregistered.set(key, plugins.get(key));
       plugins.delete(key);
       emitChange({ type: "unregister", id: key });
       return true;
@@ -1243,9 +1268,15 @@
     }
 
     function isPluginEnabled(id) {
-      const entry = plugins.get(String(id || "").trim());
-      if (!entry) return true; // Unknown/server-only menu defaults to enabled
+      const key = String(id || "").trim();
+      if (unregistered.has(key)) return false;
+      const entry = plugins.get(key);
+      if (!entry) return true; // Unknown/server-only menu with no registration history stays compatible
       return entry.enabled;
+    }
+
+    function isPluginUnregistered(id) {
+      return unregistered.has(String(id || "").trim());
     }
 
     function getPlugin(id) {
@@ -1301,8 +1332,8 @@
       const effectiveMenus = resolveMenus(serverMenus);
       const search = String(queryStr || "");
 
-      // 1. Special built-in dashboard flow query route
-      if (path === "/work/runs" && search.includes("flow=") && effectiveMenus.some(m => m.id === "dashboard")) {
+      // 1. Special built-in dashboard flow query route (?flow or ?flow=abc -> dashboard; ?workflow=abc -> cases)
+      if (path === "/work/runs" && hasQueryParam(search, "flow") && effectiveMenus.some(m => m.id === "dashboard")) {
         return { id: "dashboard", title: translateFn("dashboard.flow", "Work flow"), path };
       }
 
@@ -1339,7 +1370,10 @@
       const path = normalizePath(rawPath);
       for (const p of plugins.values()) {
         if (p.enabled) continue;
-        if (matchesPluginRoute(p, path, queryStr)) return p;
+        if (matchesPluginRoute(p, path, queryStr)) return { ...p, state: "disabled" };
+      }
+      for (const p of unregistered.values()) {
+        if (matchesPluginRoute(p, path, queryStr)) return { ...p, state: "unregistered" };
       }
       return null;
     }
@@ -1471,7 +1505,9 @@
           menu: { id: "onboarding", path: "/onboarding", title: "Get Started · Onboarding", railGroup: "scope", showInRail: false, order: 95 }
         }
       ];
-      for (const b of builtins) registerPlugin(b);
+      for (const b of builtins) {
+        if (!plugins.has(b.id) && !unregistered.has(b.id)) registerPlugin(b);
+      }
     }
 
     registerBuiltinPlugins();
@@ -1481,6 +1517,7 @@
       unregisterPlugin,
       setPluginEnabled,
       isPluginEnabled,
+      isPluginUnregistered,
       getPlugin,
       listPlugins,
       resolveMenus,
@@ -2218,16 +2255,20 @@
   function drawCompanionSubtabs(currentId) {
     const bar = $("companion-subtabs");
     if (!bar) return;
-    if (!COMPANION_SUBTAB_IDS.has(currentId)) {
+    const isEnabled = id => typeof NervExtensionRegistry === "undefined" || NervExtensionRegistry.isPluginEnabled(id);
+    if (!COMPANION_SUBTAB_IDS.has(currentId) || !isEnabled(currentId)) {
       bar.hidden = true;
       return;
     }
-    const avail = new Set(menus.map(m => m.id));
+    const effectiveMenus = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveMenus(menus)
+      : menus;
+    const avail = new Set(effectiveMenus.map(m => m.id));
     const tabs = [
       {id: "seats", path: "/companions", label: t("shell.companionTabs.seats", "컴패니언")},
       {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임")},
       {id: "cost", path: "/cost", label: t("shell.companionTabs.cost", "비용 · 품질")}
-    ].filter(tab => tab.id === "seats" || avail.has(tab.id) || tab.id === currentId);
+    ].filter(tab => isEnabled(tab.id) && (avail.has(tab.id) || tab.id === currentId));
     bar.hidden = tabs.length <= 1;
     if (!bar._nervTabBound) {
       bar._nervTabBound = true;
@@ -2449,7 +2490,8 @@
       menuLayout = "";
       if (typeof zone === "string" && zone) {
         drawMenu();
-        if (lastMenuId === "dashboard" || !menuPath()) {
+        const showingFallback = Boolean(document.querySelector("#nerv-view .plugin-disabled-fallback"));
+        if (lastMenuId === "dashboard" || !menuPath() || showingFallback) {
           render({ silent: true, refreshing: true });
         }
       }
@@ -3232,6 +3274,10 @@
       }
       navInFlight = false;
       runPageCleanups();
+      mountedRoute = "";
+      mountedOutput = undefined;
+      mountedReleases = undefined;
+      drawCompanionSubtabs("");
       const viewEl = $("nerv-view");
       viewEl.replaceChildren();
       const disabledPlugin = typeof NervExtensionRegistry !== "undefined"
@@ -3244,6 +3290,7 @@
         const card = document.createElement("section");
         card.className = "empty plugin-disabled-fallback";
         card.dataset.pluginDisabledFallback = disabledPlugin.id;
+        card.dataset.pluginFallbackState = disabledPlugin.state || "disabled";
         card.setAttribute("role", "status");
         const h2 = document.createElement("h2");
         h2.textContent = titleText;
@@ -7686,6 +7733,593 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       await refresh({silent:true});
     } catch(err){fail(err);}
   }
+  // CASE-NERV-1251: Pure Companion Workload domain model (zero DOM dependencies).
+  // Single Source of Truth shared by /dashboard (16-dashboard.js) and /agents (AgentsWorkloadMatrix.java via WorkloadModel JsInterop).
+  const NervWorkloadModel = (() => {
+    function scopeKey(z, ws) {
+      const zz = String(z || "").trim() || "default";
+      const ww = String(ws || "").trim() || "default";
+      return zz + "." + ww;
+    }
+
+    function sortWorkloads(rows, customOrder) {
+      const list = Array.isArray(rows) ? rows : [];
+      const rank = new Map();
+      if (Array.isArray(customOrder)) {
+        for (let i = 0; i < customOrder.length; i++) {
+          const sid = String(customOrder[i] || "").trim();
+          if (sid && !rank.has(sid)) rank.set(sid, i);
+        }
+      }
+      return [...list].sort((a, b) => {
+        const sa = String(a?.seat_id || "");
+        const sb = String(b?.seat_id || "");
+        const ra = rank.has(sa) ? rank.get(sa) : Number.MAX_SAFE_INTEGER;
+        const rb = rank.has(sb) ? rank.get(sb) : Number.MAX_SAFE_INTEGER;
+        if (ra !== rb) return ra - rb;
+        return sa < sb ? -1 : (sa > sb ? 1 : 0);
+      });
+    }
+
+    function deduplicateBuckets(wl) {
+      const rawCurrent = Array.isArray(wl?.current_work) ? wl.current_work.filter(x => x && typeof x === "object") : [];
+      const rawRecent = Array.isArray(wl?.recent_work) ? wl.recent_work.filter(x => x && typeof x === "object") : [];
+      const rawUpcoming = Array.isArray(wl?.upcoming_work) ? wl.upcoming_work.filter(x => x && typeof x === "object") : [];
+      const seenCaseIds = new Set();
+      const currentItems = [];
+      for (const item of rawCurrent) {
+        if (item.kind === "case") {
+          const cid = String(item.id || "");
+          if (cid && seenCaseIds.has(cid)) continue;
+          if (cid) seenCaseIds.add(cid);
+        }
+        currentItems.push(item);
+      }
+      let removedRecent = 0;
+      const recentItems = [];
+      for (const item of rawRecent) {
+        if (item.kind === "case") {
+          const cid = String(item.id || "");
+          if (cid && seenCaseIds.has(cid)) { removedRecent++; continue; }
+          if (cid) seenCaseIds.add(cid);
+        }
+        recentItems.push(item);
+      }
+      let removedUpcoming = 0;
+      const upcomingItems = [];
+      for (const item of rawUpcoming) {
+        if (item.kind === "case") {
+          const cid = String(item.id || "");
+          if (cid && seenCaseIds.has(cid)) { removedUpcoming++; continue; }
+          if (cid) seenCaseIds.add(cid);
+        }
+        upcomingItems.push(item);
+      }
+      const rawRecentTotal = Math.max(rawRecent.length, Number(wl?.recent_total) || 0);
+      const rawUpcomingTotal = Math.max(rawUpcoming.length, Number(wl?.upcoming_total) || 0);
+      return {
+        upcomingItems,
+        currentItems,
+        recentItems,
+        upcomingTotal: Math.max(upcomingItems.length, rawUpcomingTotal - removedUpcoming),
+        recentTotal: Math.max(recentItems.length, rawRecentTotal - removedRecent)
+      };
+    }
+
+    function normalizeOutputSnippet(raw) {
+      if (raw == null) return "";
+      const s = String(raw).replace(/\r\n?/g, "\n");
+      const lines = s.split("\n")
+        .map(line => line.trim())
+        .filter(line => line && !/^```/.test(line) && !/^---+$/.test(line))
+        .map(line => line
+          .replace(/^#{1,6}\s+/, "")
+          .replace(/^[>*+-]\s+/, "")
+          .replace(/`([^`]+)`/g, "$1")
+          .replace(/\*\*([^*]+)\*\*/g, "$1")
+          .replace(/__([^_]+)__/g, "$1")
+          .replace(/\s+/g, " ")
+          .trim())
+        .filter(Boolean);
+      if (!lines.length) return "";
+      const tail = lines.slice(-2).join(" · ");
+      const compact = tail.replace(/\s+/g, " ").trim();
+      return compact.length > 180 ? (compact.slice(0, 179).trimEnd() + "…") : compact;
+    }
+
+    function resolveItemOutput(item) {
+      if (!item || typeof item !== "object") return "";
+      return normalizeOutputSnippet(
+        item.latest_output || item.output_preview || item.output_headline || ""
+      );
+    }
+
+    function attachActiveRunOutputs(workloads, activeRuns) {
+      if (!Array.isArray(workloads) || !workloads.length || !Array.isArray(activeRuns) || !activeRuns.length) {
+        return workloads;
+      }
+      const bySeatAndId = new Map();
+      const bySeatRuns = new Map();
+      for (const run of activeRuns) {
+        if (!run || typeof run !== "object") continue;
+        const sid = String(run.seat_id || "").trim();
+        const rawOut = String(run.latest_output || run.output_headline || "").trim();
+        if (!sid || !rawOut) continue;
+        if (!bySeatRuns.has(sid)) bySeatRuns.set(sid, []);
+        bySeatRuns.get(sid).push(rawOut);
+        const cid = String(run.case_id || "").trim();
+        const tid = String(run.task_id || "").trim();
+        const rid = String(run.run_id || "").trim();
+        if (cid) bySeatAndId.set(sid + "|" + cid, rawOut);
+        if (tid) {
+          bySeatAndId.set(sid + "|" + tid, rawOut);
+          if (tid.startsWith("routine:")) bySeatAndId.set(sid + "|" + tid.slice("routine:".length), rawOut);
+        }
+        if (rid) bySeatAndId.set(sid + "|" + rid, rawOut);
+      }
+      if (!bySeatRuns.size) return workloads;
+      return workloads.map(wl => {
+        if (!wl || !Array.isArray(wl.current_work) || !wl.current_work.length) return wl;
+        const sid = String(wl.seat_id || "").trim();
+        const seatRuns = bySeatRuns.get(sid) || [];
+        let changed = false;
+        const nextCurrent = wl.current_work.map(it => {
+          if (!it || it.latest_output || it.output_preview || it.output_headline) return it;
+          const id = String(it.id || "").trim();
+          const matched = bySeatAndId.get(sid + "|" + id) || (seatRuns.length === 1 ? seatRuns[0] : "");
+          if (!matched) return it;
+          changed = true;
+          return { ...it, latest_output: matched };
+        });
+        return changed ? { ...wl, current_work: nextCurrent } : wl;
+      });
+    }
+
+    function outputSignature(colKey, cellItems) {
+      if (colKey !== "running" || !cellItems || !cellItems.length) return "";
+      return cellItems.map(it => `${it.id || ""}:${resolveItemOutput(it)}`).join("|");
+    }
+
+    function cellSignature(cellItems) {
+      if (!cellItems || !cellItems.length) return "";
+      return cellItems.map(it => {
+        let s = JSON.stringify([it.progress, it.queue_position]) + `${it.kind || ""}:${it.id || ""}@${it.status || ""}~${it.title || ""}|${it.at || ""}`;
+        const tt = Number(it.todo_total) || 0;
+        if (tt > 0) s += `#${Number(it.todo_current_index) || 0}/${tt}:${it.todo_current_title || ""}`;
+        return s;
+      }).join(",");
+    }
+
+    function cardMode(colKey, item) {
+      const st = String(item?.status || "");
+      if (colKey === "running") return "running";
+      if (colKey === "queued") return "queued";
+      return st === "error" ? "error" : "done";
+    }
+
+    function compactIsoStamp(iso) {
+      const s = String(iso || "").trim();
+      if (s.length >= 16 && s[10] === "T") return s.slice(5, 10) + " " + s.slice(11, 16);
+      return s;
+    }
+
+    // JSON-string bridges for GWT JsInterop (AgentsWorkloadMatrix.java)
+    function cardModeByFields(colKey, status, kind) {
+      return cardMode(colKey, { status, kind });
+    }
+
+    function deduplicateBucketsJson(workloadJson) {
+      try {
+        const wl = JSON.parse(String(workloadJson || "{}"));
+        return JSON.stringify(deduplicateBuckets(wl));
+      } catch (_) {
+        return JSON.stringify({ upcomingItems: [], currentItems: [], recentItems: [], upcomingTotal: 0, recentTotal: 0 });
+      }
+    }
+
+    function sortSeatIdsJson(seatIdsJson, customOrderJson) {
+      try {
+        const ids = JSON.parse(String(seatIdsJson || "[]"));
+        const order = JSON.parse(String(customOrderJson || "[]"));
+        const rows = (Array.isArray(ids) ? ids : []).map(seat_id => ({ seat_id }));
+        return JSON.stringify(sortWorkloads(rows, order).map(r => String(r.seat_id || "")));
+      } catch (_) {
+        return "[]";
+      }
+    }
+
+    function cellSignatureJson(itemsJson) {
+      try {
+        const items = JSON.parse(String(itemsJson || "[]"));
+        return cellSignature(Array.isArray(items) ? items : []);
+      } catch (_) {
+        return "";
+      }
+    }
+
+    return Object.freeze({
+      scopeKey,
+      sortWorkloads,
+      deduplicateBuckets,
+      normalizeOutputSnippet,
+      resolveItemOutput,
+      attachActiveRunOutputs,
+      outputSignature,
+      cellSignature,
+      cardMode,
+      cardModeByFields,
+      compactIsoStamp,
+      deduplicateBucketsJson,
+      sortSeatIdsJson,
+      cellSignatureJson
+    });
+  })();
+  if (typeof globalThis !== "undefined") globalThis.NervWorkloadModel = NervWorkloadModel;
+  // CASE-NERV-1251: Pure Dashboard domain model (zero DOM dependencies).
+  // Separates data aggregation, priority ranking, tone classification, and section signatures from 16-dashboard.js DOM rendering.
+  const NervDashboardModel = (() => {
+    const DASH_KINDS = Object.freeze(["running", "delayed", "failed", "scheduled"]);
+    const RELEASE_BLOCKER_LIMIT = 2;
+
+    function parseTime(value) {
+      return Date.parse(value) || 0;
+    }
+
+    function summarizeReleaseBlockers(r, mergeLabel) {
+      const items = [];
+      if (r?.back) {
+        const line = [mergeLabel || "Back-merge", r.back, r.reason].filter(Boolean).join(" · ");
+        if (line) items.push(line);
+      }
+      for (const reason of (r?.blockers || [])) {
+        const line = String(reason || "").trim();
+        if (line && !items.includes(line)) items.push(line);
+      }
+      const visible = items.slice(0, RELEASE_BLOCKER_LIMIT);
+      const hiddenCount = Math.max(0, items.length - visible.length);
+      return { visible, hiddenCount, total: items.length };
+    }
+
+    function formatActionMeta(item, { dashText, dashStamp } = {}) {
+      if (!item) return "";
+      const txt = typeof dashText === "function" ? dashText : (k => k);
+      const stamp = typeof dashStamp === "function" ? dashStamp : (v => (v ? String(v) : "—"));
+      const parts = [];
+      if (item.count > 1) {
+        parts.push(txt("repeatCount").replace("{count}", String(item.count)));
+      }
+      if (item.last) {
+        const timeLabel = item.timeKind === "requested" ? txt("requestedAt") : txt("lastOccurred");
+        parts.push(timeLabel + " " + stamp(item.last));
+      }
+      return parts.join(" · ");
+    }
+
+    function buildReleaseStages(row) {
+      const r = row?.release || {};
+      const names = [];
+      const seen = new Set();
+      const pushName = s => { if (s && !seen.has(s)) { seen.add(s); names.push(s); } };
+      for (const [stage, ups] of Object.entries(r.stage_upstreams || {})) {
+        for (const up of (Array.isArray(ups) ? ups : [ups])) pushName(up);
+        pushName(stage);
+      }
+      for (const stage of Object.keys(r.stage_states || {})) pushName(stage);
+      for (const [stage, up] of Object.entries(row?.blocking_upstreams || {})) { pushName(up); pushName(stage); }
+      for (const stage of Object.keys(row?.stage_readiness || {})) pushName(stage);
+      for (const rec of r.deployment_receipts || []) pushName(rec.stage_id || rec.environment);
+      return names.map(stage => {
+        const state = String(r.stage_states?.[stage] || "").toLowerCase();
+        const hasReceipt = (r.deployment_receipts || []).some(rec => (rec.stage_id || rec.environment) === stage);
+        const upstreamBlocked = Boolean(row?.blocking_upstreams?.[stage]);
+        const readinessBlockers = row?.stage_readiness?.[stage]?.blockers || [];
+        let tone = "pending";
+        if (["deploy_failed", "rollback_failed", "failed"].includes(state)) tone = "failed";
+        else if (upstreamBlocked || readinessBlockers.length || state === "blocked" || state === "rolled_back") tone = "blocked";
+        else if (state === "released" || state === "verified" || state === "passed" || hasReceipt) tone = "done";
+        else if (state === "testing" || state === "deploying" || state === "active" || state === "running") tone = "active";
+        return {
+          stage,
+          state: state || (hasReceipt ? "released" : upstreamBlocked ? "blocked" : "pending"),
+          tone,
+          path: "/releases/stages/" + encodeURIComponent(stage)
+        };
+      });
+    }
+
+    function buildDashboardModel(data, currentZone, workspace, filters, { dashText, hasWorkMenu } = {}) {
+      const txt = typeof dashText === "function" ? dashText : (k => k);
+      const workMenu = Boolean(hasWorkMenu);
+      const dashCase = id => (workMenu ? "/work/cases/" : "/cases/") + encodeURIComponent(id);
+      const dashRelease = id => "/releases/" + encodeURIComponent(id);
+      const dashRun = (type, path, runId) => {
+        const run = encodeURIComponent(runId);
+        return workMenu ? "/work/runs/" + run : path + (type === "case" ? "?tab=runs&run=" : "?run=") + run;
+      };
+      const visible = item => item && (!item.zone || item.zone === currentZone) &&
+        (!workspace || !item.workspace_id || item.workspace_id === workspace);
+      const cases = new Map((data.cases || []).filter(c => visible(c) && !c.archived).map(c => [c.case_id, c]));
+      const releases = new Map((data.releases || []).filter(row => visible(row.release)).map(row => [row.release.release_id, row]));
+      const actions = new Map(), work = new Map(), deployed = new Map(), pipeline = [];
+      const owners = new Set();
+      const delayed = at => at && data.at - at >= 15 * 60000;
+
+      function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "", timeKind = "occurred") {
+        const key = JSON.stringify([target, cause]);
+        const prev = actions.get(key);
+        if (prev) {
+          prev.count += count;
+          if (first && (!prev.first || first < prev.first)) prev.first = first;
+          prev.last = Math.max(prev.last, last);
+          prev.rank = Math.min(prev.rank, rank);
+        } else actions.set(key, { target, rank, label, reason, next, path, first, last, count, stage, timeKind });
+      }
+      function flow(type, id, title, owner, status, at, path, run) {
+        if (owner) owners.add(owner);
+        if ((filters?.type && filters.type !== type) || (filters?.seat_id && filters.seat_id !== owner)) return;
+        work.set(type + "/" + id, { type, id, title, owner, status, at, path, run });
+      }
+
+      const decisions = new Set(), awaiting = new Set();
+      for (const d of data.inbox || []) {
+        if (!visible(d) || d.resolved || !d.decision_id) continue;
+        const id = d.case_id || d.ref_id || d.decision_id;
+        const decision = JSON.stringify([id, d.decision_id]);
+        if (decisions.has(decision)) continue;
+        decisions.add(decision);
+        const c = cases.get(d.case_id);
+        if (d.case_id && !c && !d.zone) continue;
+        if (d.case_id) awaiting.add(d.case_id);
+        const at = parseTime(d.requested_at || d.created_at || c?.dashboard?.requested?.[d.decision_id]);
+        const cause = [d.kind, d.headline, d.blocking_impact].join("/");
+        action(id, cause, d.risk_tier === "high" ? 1 : d.blocking_case ? 2 : 3,
+          txt("approval"), [d.headline, d.blocking_impact].filter(Boolean).join(" · ") || d.kind,
+          txt("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at, at, 1, "", "requested");
+      }
+
+      for (const [id, c] of cases) {
+        const target = c.verification_target, meta = c.dashboard || {};
+        const progress = c.progress || {};
+        if (progress.history) continue;
+        const releaseRow = releases.get(target?.release_id);
+        const upstream = releaseRow?.blocking_upstreams?.[target?.stage_id];
+        const outputs = (c.recent_outputs || []).filter(o => visible(o) && o.case_id === id)
+          .sort((a, b) => parseTime(b.created_at) - parseTime(a.created_at));
+        const active = (c.active_runs || []).find(r => visible(r) && (!r.case_id || r.case_id === id));
+        const recent = outputs[0];
+        const at = parseTime(active?.updated_at || active?.started_at || recent?.created_at || meta.last_at);
+        const failed = recent && ["failed", "interrupted", "incomplete"].includes(recent.status);
+        const open = !["closed", "verified"].includes(c.state) && !c.aborted;
+        const blocked = open && (["blocked", "review"].includes(progress.state) || meta.held || meta.checked || c.state === "at_risk" || c.state === "blocked" || (c.state === "blocked_on_decision" && !awaiting.has(id)) || c.retry_blocker);
+        if (blocked) {
+          const reason = [
+            progress.owner, progress.target, progress.reason,
+            meta.checked && target ? target.stage_id + " · " + meta.checked + " " + txt("checks") : "",
+            upstream ? upstream + " · " + txt("prerequisite") : "",
+            c.retry_blocker || (meta.held ? txt("held") : ""), failed && recent.headline, c.goal
+          ].filter(Boolean).join(" · ");
+          const next = progress.next || [upstream && txt("finishStage"), meta.held ? txt("resume") : txt("inspect")].filter(Boolean).join(" · ");
+          action(id, "blocked", meta.checked ? 1 : 2, txt("blocked"), reason, next, dashCase(id) + (target ? "?tab=runs" : ""),
+            parseTime(meta.first_at || meta.last_at) || at, parseTime(meta.last_at) || at, meta.attempts || 1,
+            upstream ? "/releases/stages/" + encodeURIComponent(upstream) : "");
+        } else if (open && !active && failed && !["waiting", "queued", "ready", "decision"].includes(progress.state)) {
+          const cause = recent.runtime_error || recent.headline || recent.status;
+          const streak = [];
+          for (const o of outputs) {
+            if (o.status !== recent.status || (o.runtime_error || o.headline || o.status) !== cause) break;
+            streak.push(o);
+          }
+          action(id, cause, 2, txt("executionFailed"), cause, recent.run_id ? txt("history") : txt("inspect"),
+            recent.run_id ? dashRun("case", dashCase(id), recent.run_id) : dashCase(id),
+            parseTime(streak.at(-1).created_at), at, streak.length);
+        }
+        const running = active;
+        const status = running ? delayed(at) ? "delayed" : "running" : open && c.queued ? "scheduled" :
+          !["ready", "waiting", "decision"].includes(progress.state) && failed && data.at - at < 7 * 86400000 ? "failed" : "";
+        if (status) flow("case", id, c.goal, active?.seat_id || c.assigned_seat, status, at, dashCase(id), active?.run_id || recent?.run_id);
+      }
+
+      const runs = new Map((data.runs || []).filter(visible).map(r => [r.run_id, r]));
+      for (const rt of new Map((data.routines || []).filter(visible).map(r => [r.id, r])).values()) {
+        const run = runs.get(rt.last_run_id);
+        const running = rt.last_status === "running";
+        const at = parseTime(running ? run?.started_at : run?.finished_at || rt.last_run_at);
+        const failure = rt.auto_paused || ["error", "failed", "backoff"].includes(rt.last_status) || rt.consecutive_errors > 0;
+        const path = (workMenu ? "/work/routines/" : "/routines/") + encodeURIComponent(rt.id);
+        if (failure && !running) {
+          const history = [...runs.values()].filter(r => r.routine_id === rt.id)
+            .sort((a, b) => parseTime(b.started_at) - parseTime(a.started_at));
+          const streak = [];
+          for (const record of history) {
+            if (!record.error || record.error !== rt.last_error || streak.length >= rt.consecutive_errors) break;
+            streak.push(record);
+          }
+          action(rt.id, rt.last_error || rt.last_status, rt.auto_paused ? 1 : 2,
+            txt("executionFailed"), rt.title + " · " + (rt.last_error || rt.last_status),
+            rt.auto_paused ? txt("resume") : run ? txt("history") : txt("inspect"),
+            !rt.auto_paused && run ? dashRun("routine", path, run.run_id) : path,
+            parseTime(streak.at(-1)?.started_at) || at, at, streak.length || 1);
+        }
+        const status = running ? delayed(at) ? "delayed" : "running" :
+          failure && data.at - at < 7 * 86400000 ? "failed" : rt.enabled && !rt.auto_paused && rt.next_run_at ? "scheduled" : "";
+        if (status) flow("routine", rt.id, rt.title, rt.seat_id, status,
+          status === "scheduled" ? parseTime(rt.next_run_at) : at, path, status === "scheduled" ? "" : rt.last_run_id);
+      }
+
+      for (const [id, row] of releases) {
+        const r = row.release, path = dashRelease(id);
+        const receipts = r.deployment_receipts || [];
+        const legacy = !receipts.length && r.deployment?.deployed_at && ["released", "rolled_back"].includes(r.state)
+          ? [{ stage_id: r.project_id, environment: r.deployment.environment, deployed_at: r.deployment.deployed_at, version: r.version }] : [];
+        for (const receipt of receipts.length ? receipts : legacy) {
+          const stage = receipt.stage_id || receipt.environment;
+          const key = JSON.stringify([r.target_repo_id, stage]);
+          const rolled = r.stage_states?.[stage] === "rolled_back" || (r.state === "rolled_back" && (!r.project_id || r.project_id === stage));
+          const at = parseTime((rolled && r.deployment?.rolled_back_at) || receipt.deployed_at);
+          if (!deployed.has(key) || deployed.get(key).at < at) {
+            const rollbackRef = r.stage_rollouts?.find(s => s.stage_id === stage)?.rollback_sha || r.deployment?.rollback_sha;
+            const version = rolled ? rollbackRef || txt("unknown") : receipt.version || receipt.candidate_sha;
+            deployed.set(key, { stage: [r.target_repo_id, stage].filter(Boolean).join(" · "), at, path, version, rollback: rolled });
+          }
+        }
+        if (row.archived && !row.back_merge) continue;
+        const bm = row.back_merge || r.back_merge;
+        const warning = data.warnings?.find(w => w.release_id === id);
+        const blockers = [...(row.readiness?.blockers || [])];
+        for (const [stage, up] of Object.entries(row.blocking_upstreams || {})) blockers.push(stage + " ← " + up + " · " + txt("prerequisite"));
+        for (const [stage, report] of Object.entries(row.stage_readiness || {})) {
+          for (const reason of report.blockers || []) blockers.push(stage + " · " + reason);
+        }
+        for (const m of r.test_schedule || []) {
+          if (["failed", "blocked"].includes(m.status)) blockers.push((m.title || m.milestone_id) + " · " + m.status);
+        }
+        const back = bm?.status || (warning ? txt("unmerged") : "");
+        const failedStages = Object.entries(r.stage_states || {}).filter(([, state]) => ["deploy_failed", "rollback_failed"].includes(state));
+        for (const [stage, state] of failedStages) blockers.push(stage + " · " + state);
+        const failed = failedStages.length || ["deploy_failed", "rollback_failed"].includes(r.state);
+        const blocked = ["blocked", "failed"].includes(back);
+        const at = parseTime(r.updated_at || r.deployment?.rolled_back_at || r.deployment?.rollout?.requested_at || r.deployment?.deployed_at);
+        if (failed || blocked) action(id, failed ? r.state : back, 0, failed ? txt("deployFailed") : txt("mergeFailed"),
+          failed ? r.deployment?.rollout?.error || r.deployment?.rollback_reason || blockers.join(" · ") || r.state : bm.reason || back,
+          bm?.next_action || txt("inspectRelease"), blocked && bm.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm.attempts || 1 : 1);
+        if (r.state !== "released" || back || failed) {
+          pipeline.push({
+            id, path, version: r.version, state: r.state, sha: r.deployment?.candidate_sha,
+            readiness: row.readiness, back, blockers: [...new Set(blockers)], reason: bm?.reason || warning?.message,
+            stages: buildReleaseStages(row)
+          });
+        }
+      }
+
+      const workList = [...work.values()];
+      return {
+        actions: [...actions.values()].sort((a, b) => a.rank - b.rank || (a.first || Infinity) - (b.first || Infinity)),
+        work: workList,
+        owners: [...owners].sort(),
+        deployed: [...deployed.values()],
+        pipeline
+      };
+    }
+
+    function flowKpiTone(status, count) {
+      if (status === "running") return "info";
+      if (status === "delayed") return "warn";
+      if (status === "failed") return Number(count) > 0 ? "error" : "neutral";
+      return "neutral";
+    }
+
+    function releaseStateTone(r) {
+      const st = String(r?.state || "").toLowerCase();
+      const back = String(r?.back || "").toLowerCase();
+      if (["deploy_failed", "rollback_failed", "failed"].includes(st) || back === "failed") return "failed";
+      if (["blocked", "rolled_back"].includes(st) || back === "blocked" || (Array.isArray(r?.blockers) && r.blockers.length > 0)) return "blocked";
+      if (["released", "verified", "passed"].includes(st)) return "done";
+      if (["testing", "deploying", "active", "running", "planned"].includes(st)) return "active";
+      return "pending";
+    }
+
+    function prioritizeReleases(pipeline) {
+      const rank = r => {
+        const tone = releaseStateTone(r);
+        if (tone === "failed") return 0;
+        if (tone === "blocked") return 1;
+        if (tone === "active") return 2;
+        if (tone === "pending") return 3;
+        return 4;
+      };
+      return [...(pipeline || [])].sort((a, b) => rank(a) - rank(b));
+    }
+
+    function buildSectionSignatures({ model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang, dashStamp, formatMeta }) {
+      const stampFn = typeof dashStamp === "function" ? dashStamp : (v => (v ? String(v) : "—"));
+      const metaFn = typeof formatMeta === "function" ? formatMeta : (item => formatActionMeta(item, { dashStamp: stampFn }));
+      const flowBuckets = DASH_KINDS
+        .filter(k => !list || !filters.status || filters.status === k)
+        .map(status => {
+          const rows = model.work
+            .filter(w => w.status === status)
+            .sort((a, b) => status === "scheduled" ? a.at - b.at : b.at - a.at);
+          return list
+            ? [status, rows.map(r => [r.type, r.id, r.title, r.owner || "", seatName(r.owner) || "", r.at ? stampFn(r.at) : "", r.path, r.run || ""])]
+            : [status, incomplete ? "—" : rows.length];
+        });
+      const flowOwners = [...new Set([...(model.owners || []), filters.seat_id].filter(Boolean))]
+        .map(id => [id, seatName(id)]);
+      const flowSig = JSON.stringify({ lang, list, filters, incomplete, flowOwners, flowBuckets });
+
+      const actionsSig = JSON.stringify({
+        lang,
+        hasErrors: Array.isArray(data.errors) && data.errors.length > 0,
+        items: (model.actions || []).map(item => [
+          item.rank,
+          item.label,
+          item.target,
+          metaFn(item),
+          item.reason,
+          item.stage || "",
+          item.next,
+          item.path
+        ])
+      });
+
+      const sortedLive = [...(model.deployed || [])].sort((a, b) => (b.at || 0) - (a.at || 0));
+      const orderedPipeline = prioritizeReleases(model.pipeline);
+      const releasesSig = JSON.stringify({
+        lang,
+        hasReleasesMenu,
+        relErr: Array.isArray(data.errors) && data.errors.includes("releases"),
+        live: sortedLive.map(d => [d.stage, d.version || "", Boolean(d.rollback), d.at ? stampFn(d.at) : "", d.path]),
+        pipeline: orderedPipeline.map(r => [
+          r.id,
+          r.version || "",
+          r.sha ? r.sha.slice(0, 8) : "",
+          r.state || "",
+          r.back || "",
+          r.path,
+          (r.stages || []).map(st => [st.stage, st.state, st.tone, st.path]),
+          r.readiness ? [r.readiness.milestones_passed, r.readiness.milestones_total] : null,
+          summarizeReleaseBlockers(r, label("merge"))
+        ])
+      });
+
+      const activeWorkRows = (model.work || [])
+        .filter(w => w.status === "running" || w.status === "delayed")
+        .sort((a, b) => (a.status === "delayed" ? -1 : 1) - (b.status === "delayed" ? -1 : 1) || b.at - a.at);
+      const detailsSig = JSON.stringify({
+        lang,
+        hasWorkloads,
+        incomplete,
+        hasWorkMenu,
+        rows: activeWorkRows.slice(0, 6).map(r => [
+          r.id,
+          r.status,
+          r.type,
+          r.owner || "",
+          seatName(r.owner) || "",
+          r.at ? stampFn(r.at) : "",
+          r.title || "",
+          r.path,
+          r.run || ""
+        ])
+      });
+
+      return { flowSig, actionsSig, releasesSig, detailsSig, sortedLive, orderedPipeline, activeWorkRows };
+    }
+
+    return Object.freeze({
+      DASH_KINDS,
+      RELEASE_BLOCKER_LIMIT,
+      summarizeReleaseBlockers,
+      formatActionMeta,
+      buildReleaseStages,
+      buildDashboardModel,
+      flowKpiTone,
+      releaseStateTone,
+      prioritizeReleases,
+      buildSectionSignatures
+    });
+  })();
+  if (typeof globalThis !== "undefined") globalThis.NervDashboardModel = NervDashboardModel;
   // Dashboard reads use the same authorization, ETags and cancellation as the detail screens.
   async function loadDashboard(scope, options) {
     const reads = {cases: "cases" + scope + "&dashboard=1", routines: "routines/runs" + scope + "&range=7d&limit=100",
@@ -7751,9 +8385,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   };
 
   function dashWorkloadScopeKey(z, ws) {
-    const zz = String(z || "").trim() || "default";
-    const ww = String(ws || "").trim() || "default";
-    return zz + "." + ww;
+    return NervWorkloadModel.scopeKey(z, ws);
   }
 
   function loadDashCompanionOrder(scopeKey) {
@@ -7798,142 +8430,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function sortDashWorkloads(rows, customOrder) {
-    const rank = new Map();
-    if (Array.isArray(customOrder)) {
-      for (let i = 0; i < customOrder.length; i++) {
-        const sid = String(customOrder[i] || "").trim();
-        if (sid && !rank.has(sid)) rank.set(sid, i);
-      }
-    }
-    return [...rows].sort((a, b) => {
-      const sa = String(a?.seat_id || "");
-      const sb = String(b?.seat_id || "");
-      const ra = rank.has(sa) ? rank.get(sa) : Number.MAX_SAFE_INTEGER;
-      const rb = rank.has(sb) ? rank.get(sb) : Number.MAX_SAFE_INTEGER;
-      if (ra !== rb) return ra - rb;
-      return sa < sb ? -1 : (sa > sb ? 1 : 0);
-    });
+    return NervWorkloadModel.sortWorkloads(rows, customOrder);
   }
 
   function deduplicateDashWorkloadBuckets(wl) {
-    const rawCurrent = Array.isArray(wl?.current_work) ? wl.current_work.filter(x => x && typeof x === "object") : [];
-    const rawRecent = Array.isArray(wl?.recent_work) ? wl.recent_work.filter(x => x && typeof x === "object") : [];
-    const rawUpcoming = Array.isArray(wl?.upcoming_work) ? wl.upcoming_work.filter(x => x && typeof x === "object") : [];
-    const seenCaseIds = new Set();
-    const currentItems = [];
-    for (const item of rawCurrent) {
-      if (item.kind === "case") {
-        const cid = String(item.id || "");
-        if (cid && seenCaseIds.has(cid)) continue;
-        if (cid) seenCaseIds.add(cid);
-      }
-      currentItems.push(item);
-    }
-    let removedRecent = 0;
-    const recentItems = [];
-    for (const item of rawRecent) {
-      if (item.kind === "case") {
-        const cid = String(item.id || "");
-        if (cid && seenCaseIds.has(cid)) { removedRecent++; continue; }
-        if (cid) seenCaseIds.add(cid);
-      }
-      recentItems.push(item);
-    }
-    let removedUpcoming = 0;
-    const upcomingItems = [];
-    for (const item of rawUpcoming) {
-      if (item.kind === "case") {
-        const cid = String(item.id || "");
-        if (cid && seenCaseIds.has(cid)) { removedUpcoming++; continue; }
-        if (cid) seenCaseIds.add(cid);
-      }
-      upcomingItems.push(item);
-    }
-    const rawRecentTotal = Math.max(rawRecent.length, Number(wl?.recent_total) || 0);
-    const rawUpcomingTotal = Math.max(rawUpcoming.length, Number(wl?.upcoming_total) || 0);
-    return {
-      upcomingItems,
-      currentItems,
-      recentItems,
-      upcomingTotal: Math.max(upcomingItems.length, rawUpcomingTotal - removedUpcoming),
-      recentTotal: Math.max(recentItems.length, rawRecentTotal - removedRecent)
-    };
+    return NervWorkloadModel.deduplicateBuckets(wl);
   }
 
   function normalizeDashWorkloadOutputSnippet(raw) {
-    if (raw == null) return "";
-    let s = String(raw).replace(/\r\n?/g, "\n");
-    // Strip fenced code block markers and markdown noise
-    const lines = s.split("\n")
-      .map(line => line.trim())
-      .filter(line => line && !/^```/.test(line) && !/^---+$/.test(line))
-      .map(line => line
-        .replace(/^#{1,6}\s+/, "")
-        .replace(/^[>*+-]\s+/, "")
-        .replace(/`([^`]+)`/g, "$1")
-        .replace(/\*\*([^*]+)\*\*/g, "$1")
-        .replace(/__([^_]+)__/g, "$1")
-        .replace(/\s+/g, " ")
-        .trim())
-      .filter(Boolean);
-    if (!lines.length) return "";
-    // Use the most recent 1-2 lines so live streaming progress is immediately visible
-    const tail = lines.slice(-2).join(" · ");
-    const compact = tail.replace(/\s+/g, " ").trim();
-    return compact.length > 180 ? (compact.slice(0, 179).trimEnd() + "…") : compact;
+    return NervWorkloadModel.normalizeOutputSnippet(raw);
   }
 
   function resolveDashWorkloadItemOutput(item) {
-    if (!item || typeof item !== "object") return "";
-    return normalizeDashWorkloadOutputSnippet(
-      item.latest_output || item.output_preview || item.output_headline || ""
-    );
+    return NervWorkloadModel.resolveItemOutput(item);
   }
 
   function attachActiveRunOutputsToWorkloads(workloads, activeRuns) {
-    if (!Array.isArray(workloads) || !workloads.length || !Array.isArray(activeRuns) || !activeRuns.length) {
-      return workloads;
-    }
-    const bySeatAndId = new Map();
-    const bySeatRuns = new Map();
-    for (const run of activeRuns) {
-      if (!run || typeof run !== "object") continue;
-      const sid = String(run.seat_id || "").trim();
-      const rawOut = String(run.latest_output || run.output_headline || "").trim();
-      if (!sid || !rawOut) continue;
-      if (!bySeatRuns.has(sid)) bySeatRuns.set(sid, []);
-      bySeatRuns.get(sid).push(rawOut);
-      const cid = String(run.case_id || "").trim();
-      const tid = String(run.task_id || "").trim();
-      const rid = String(run.run_id || "").trim();
-      if (cid) bySeatAndId.set(sid + "|" + cid, rawOut);
-      if (tid) {
-        bySeatAndId.set(sid + "|" + tid, rawOut);
-        if (tid.startsWith("routine:")) bySeatAndId.set(sid + "|" + tid.slice("routine:".length), rawOut);
-      }
-      if (rid) bySeatAndId.set(sid + "|" + rid, rawOut);
-    }
-    if (!bySeatRuns.size) return workloads;
-    return workloads.map(wl => {
-      if (!wl || !Array.isArray(wl.current_work) || !wl.current_work.length) return wl;
-      const sid = String(wl.seat_id || "").trim();
-      const seatRuns = bySeatRuns.get(sid) || [];
-      let changed = false;
-      const nextCurrent = wl.current_work.map(it => {
-        if (!it || it.latest_output || it.output_preview || it.output_headline) return it;
-        const id = String(it.id || "").trim();
-        const matched = bySeatAndId.get(sid + "|" + id) || (seatRuns.length === 1 ? seatRuns[0] : "");
-        if (!matched) return it;
-        changed = true;
-        return { ...it, latest_output: matched };
-      });
-      return changed ? { ...wl, current_work: nextCurrent } : wl;
-    });
+    return NervWorkloadModel.attachActiveRunOutputs(workloads, activeRuns);
   }
 
   function dashWorkloadOutputSig(colKey, cellItems) {
-    if (colKey !== "running" || !cellItems || !cellItems.length) return "";
-    return cellItems.map(it => `${it.id || ""}:${resolveDashWorkloadItemOutput(it)}`).join("|");
+    return NervWorkloadModel.outputSignature(colKey, cellItems);
   }
 
   function patchDashWorkloadCellOutputsInPlace(td, colKey, cellItems) {
@@ -7966,19 +8483,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function dashWorkloadCellSig(cellItems) {
-    if (!cellItems || !cellItems.length) return "";
-    return cellItems.map(it => {
-      let s = JSON.stringify([it.progress,it.queue_position]) + `${it.kind || ""}:${it.id || ""}@${it.status || ""}~${it.title || ""}|${it.at || ""}`;
-      const tt = Number(it.todo_total) || 0;
-      if (tt > 0) s += `#${Number(it.todo_current_index) || 0}/${tt}:${it.todo_current_title || ""}`;
-      return s;
-    }).join(",");
+    return NervWorkloadModel.cellSignature(cellItems);
   }
 
   function dashCompactIsoStamp(iso) {
-    const s = String(iso || "").trim();
-    if (s.length >= 16 && s[10] === "T") return s.slice(5, 10) + " " + s.slice(11, 16);
-    return s;
+    return NervWorkloadModel.compactIsoStamp(iso);
   }
 
   function dashSetTextIfChanged(el, text) {
@@ -7991,36 +8500,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return String(raw || "").replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
   }
 
-  const dashKinds = ["running", "delayed", "failed", "scheduled"];
-  const DASH_RELEASE_BLOCKER_LIMIT = 2;
+  const dashKinds = NervDashboardModel.DASH_KINDS;
+  const DASH_RELEASE_BLOCKER_LIMIT = NervDashboardModel.RELEASE_BLOCKER_LIMIT;
   function summarizeDashReleaseBlockers(r, mergeLabel) {
-    const items = [];
-    if (r?.back) {
-      const line = [mergeLabel || "Back-merge", r.back, r.reason].filter(Boolean).join(" · ");
-      if (line) items.push(line);
-    }
-    for (const reason of (r?.blockers || [])) {
-      const line = String(reason || "").trim();
-      if (line && !items.includes(line)) items.push(line);
-    }
-    const visible = items.slice(0, DASH_RELEASE_BLOCKER_LIMIT);
-    const hiddenCount = Math.max(0, items.length - visible.length);
-    return {visible, hiddenCount, total: items.length};
+    return NervDashboardModel.summarizeReleaseBlockers(r, mergeLabel);
   }
   const dashTime = value => Date.parse(value) || 0;
   const dashStamp = value => value ? new Date(value).toLocaleString(lang, {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "—";
   const dashText = key => t("dashboard." + key, key);
   function formatDashActionMeta(item) {
-    if (!item) return "";
-    const parts = [];
-    if (item.count > 1) {
-      parts.push(dashText("repeatCount").replace("{count}", String(item.count)));
-    }
-    if (item.last) {
-      const timeLabel = item.timeKind === "requested" ? dashText("requestedAt") : dashText("lastOccurred");
-      parts.push(timeLabel + " " + dashStamp(item.last));
-    }
-    return parts.join(" · ");
+    return NervDashboardModel.formatActionMeta(item, { dashText, dashStamp });
   }
   const dashCase = id => (menus.some(m => m.path === "/work") ? "/work/cases/" : "/cases/") + encodeURIComponent(id);
   const dashRelease = id => "/releases/" + encodeURIComponent(id);
@@ -8030,191 +8519,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       : path + (type === "case" ? "?tab=runs&run=" : "?run=") + run;
   }
   function dashboardReleaseStages(row) {
-    const r = row?.release || {};
-    const names = [];
-    const seen = new Set();
-    const pushName = s => { if (s && !seen.has(s)) { seen.add(s); names.push(s); } };
-    for (const [stage, ups] of Object.entries(r.stage_upstreams || {})) {
-      for (const up of (Array.isArray(ups) ? ups : [ups])) pushName(up);
-      pushName(stage);
-    }
-    for (const stage of Object.keys(r.stage_states || {})) pushName(stage);
-    for (const [stage, up] of Object.entries(row?.blocking_upstreams || {})) { pushName(up); pushName(stage); }
-    for (const stage of Object.keys(row?.stage_readiness || {})) pushName(stage);
-    for (const rec of r.deployment_receipts || []) pushName(rec.stage_id || rec.environment);
-    return names.map(stage => {
-      const state = String(r.stage_states?.[stage] || "").toLowerCase();
-      const hasReceipt = (r.deployment_receipts || []).some(rec => (rec.stage_id || rec.environment) === stage);
-      const upstreamBlocked = Boolean(row?.blocking_upstreams?.[stage]);
-      const readinessBlockers = row?.stage_readiness?.[stage]?.blockers || [];
-      let tone = "pending";
-      if (["deploy_failed", "rollback_failed", "failed"].includes(state)) tone = "failed";
-      else if (upstreamBlocked || readinessBlockers.length || state === "blocked" || state === "rolled_back") tone = "blocked";
-      else if (state === "released" || state === "verified" || state === "passed" || hasReceipt) tone = "done";
-      else if (state === "testing" || state === "deploying" || state === "active" || state === "running") tone = "active";
-      return {
-        stage,
-        state: state || (hasReceipt ? "released" : upstreamBlocked ? "blocked" : "pending"),
-        tone,
-        path: "/releases/stages/" + encodeURIComponent(stage)
-      };
-    });
+    return NervDashboardModel.buildReleaseStages(row);
   }
   function dashboardModel(data, currentZone, workspace, filters) {
-    const visible = item => item && (!item.zone || item.zone === currentZone) &&
-      (!workspace || !item.workspace_id || item.workspace_id === workspace);
-    const cases = new Map((data.cases || []).filter(c => visible(c) && !c.archived).map(c => [c.case_id, c]));
-    const releases = new Map((data.releases || []).filter(row => visible(row.release)).map(row => [row.release.release_id, row]));
-    const actions = new Map(), work = new Map(), deployed = new Map(), pipeline = [];
-    const owners = new Set();
-    const delayed = at => at && data.at - at >= 15 * 60000;
-    function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "", timeKind = "occurred") {
-      const key = JSON.stringify([target, cause]);
-      const prev = actions.get(key);
-      if (prev) {
-        prev.count += count;
-        if (first && (!prev.first || first < prev.first)) prev.first = first;
-        prev.last = Math.max(prev.last, last);
-        prev.rank = Math.min(prev.rank, rank);
-      } else actions.set(key, {target, rank, label, reason, next, path, first, last, count, stage, timeKind});
-    }
-    function flow(type, id, title, owner, status, at, path, run) {
-      if (owner) owners.add(owner);
-      if ((filters.type && filters.type !== type) || (filters.seat_id && filters.seat_id !== owner)) return;
-      const key = type + "/" + id;
-      work.set(key, {type, id, title, owner, status, at, path, run});
-    }
-    const decisions = new Set(), awaiting = new Set();
-    for (const d of data.inbox || []) {
-      if (!visible(d) || d.resolved || !d.decision_id) continue;
-      const id = d.case_id || d.ref_id || d.decision_id;
-      const decision = JSON.stringify([id, d.decision_id]);
-      if (decisions.has(decision)) continue;
-      decisions.add(decision);
-      const c = cases.get(d.case_id);
-      if (d.case_id && !c && !d.zone) continue;
-      if (d.case_id) awaiting.add(d.case_id);
-      const at = dashTime(d.requested_at || d.created_at || c?.dashboard?.requested?.[d.decision_id]);
-      const cause = [d.kind, d.headline, d.blocking_impact].join("/");
-      action(id, cause, d.risk_tier === "high" ? 1 : d.blocking_case ? 2 : 3,
-        dashText("approval"), [d.headline, d.blocking_impact].filter(Boolean).join(" · ") || d.kind,
-        dashText("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at, at, 1, "", "requested");
-    }
-    for (const [id, c] of cases) {
-      const target = c.verification_target, meta = c.dashboard || {};
-      const progress = c.progress || {};
-      if (progress.history) continue;
-      const releaseRow = releases.get(target?.release_id);
-      const upstream = releaseRow?.blocking_upstreams?.[target?.stage_id];
-      const outputs = (c.recent_outputs || []).filter(o => visible(o) && o.case_id === id)
-        .sort((a,b) => dashTime(b.created_at) - dashTime(a.created_at));
-      const active = (c.active_runs || []).find(r => visible(r) && (!r.case_id || r.case_id === id));
-      const recent = outputs[0];
-      const at = dashTime(active?.updated_at || active?.started_at || recent?.created_at || meta.last_at);
-      const failed = recent && ["failed","interrupted","incomplete"].includes(recent.status);
-      const open = !["closed","verified"].includes(c.state) && !c.aborted;
-      const blocked = open && (["blocked","review"].includes(progress.state) || meta.held || meta.checked || c.state === "at_risk" || c.state === "blocked" || (c.state === "blocked_on_decision" && !awaiting.has(id)) || c.retry_blocker);
-      if (blocked) {
-        const reason = [
-          progress.owner, progress.target, progress.reason,
-          meta.checked && target ? target.stage_id + " · " + meta.checked + " " + dashText("checks") : "",
-          upstream ? upstream + " · " + dashText("prerequisite") : "",
-          c.retry_blocker || (meta.held ? dashText("held") : ""), failed && recent.headline, c.goal
-        ].filter(Boolean).join(" · ");
-        const next = progress.next || [upstream && dashText("finishStage"), meta.held ? dashText("resume") : dashText("inspect")].filter(Boolean).join(" · ");
-        action(id, "blocked", meta.checked ? 1 : 2, dashText("blocked"), reason, next, dashCase(id) + (target ? "?tab=runs" : ""),
-          dashTime(meta.first_at || meta.last_at) || at, dashTime(meta.last_at) || at, meta.attempts || 1,
-          upstream ? "/releases/stages/" + encodeURIComponent(upstream) : "");
-      } else if (open && !active && failed && !["waiting","queued","ready","decision"].includes(progress.state)) {
-        const cause = recent.runtime_error || recent.headline || recent.status;
-        const streak = [];
-        for (const o of outputs) {
-          if (o.status !== recent.status || (o.runtime_error || o.headline || o.status) !== cause) break;
-          streak.push(o);
-        }
-        action(id, cause, 2, dashText("executionFailed"), cause, recent.run_id ? dashText("history") : dashText("inspect"),
-          recent.run_id ? dashRun("case", dashCase(id), recent.run_id) : dashCase(id),
-          dashTime(streak.at(-1).created_at), at, streak.length);
-      }
-      const running = active;
-      const status = running ? delayed(at) ? "delayed" : "running" : open && c.queued ? "scheduled" :
-        !["ready","waiting","decision"].includes(progress.state) && failed && data.at - at < 7 * 86400000 ? "failed" : "";
-      if (status) flow("case", id, c.goal, active?.seat_id || c.assigned_seat, status, at, dashCase(id), active?.run_id || recent?.run_id);
-    }
-    const runs = new Map((data.runs || []).filter(visible).map(r => [r.run_id, r]));
-    for (const rt of new Map((data.routines || []).filter(visible).map(r => [r.id,r])).values()) {
-      const run = runs.get(rt.last_run_id);
-      const running = rt.last_status === "running";
-      // last_run_at still describes the previous completion while a new run is active.
-      const at = dashTime(running ? run?.started_at : run?.finished_at || rt.last_run_at);
-      const failure = rt.auto_paused || ["error","failed","backoff"].includes(rt.last_status) || rt.consecutive_errors > 0;
-      const path = (menus.some(m => m.path === "/work") ? "/work/routines/" : "/routines/") + encodeURIComponent(rt.id);
-      if (failure && !running) {
-        const history = [...runs.values()].filter(r => r.routine_id === rt.id)
-          .sort((a,b) => dashTime(b.started_at) - dashTime(a.started_at));
-        const streak = [];
-        for (const record of history) {
-          if (!record.error || record.error !== rt.last_error || streak.length >= rt.consecutive_errors) break;
-          streak.push(record);
-        }
-        action(rt.id, rt.last_error || rt.last_status, rt.auto_paused ? 1 : 2,
-          dashText("executionFailed"), rt.title + " · " + (rt.last_error || rt.last_status),
-          rt.auto_paused ? dashText("resume") : run ? dashText("history") : dashText("inspect"),
-          !rt.auto_paused && run ? dashRun("routine", path, run.run_id) : path,
-          dashTime(streak.at(-1)?.started_at) || at, at, streak.length || 1);
-      }
-      const status = running ? delayed(at) ? "delayed" : "running" :
-        failure && data.at - at < 7 * 86400000 ? "failed" : rt.enabled && !rt.auto_paused && rt.next_run_at ? "scheduled" : "";
-      if (status) flow("routine", rt.id, rt.title, rt.seat_id, status,
-        status === "scheduled" ? dashTime(rt.next_run_at) : at, path, status === "scheduled" ? "" : rt.last_run_id);
-    }
-    for (const [id, row] of releases) {
-      const r = row.release, path = dashRelease(id);
-      const receipts = r.deployment_receipts || [];
-      // Legacy single-stage releases may predate receipts. Only use a recorded deployment,
-      // never the candidate of a testing plan or the scheduled release date.
-      const legacy = !receipts.length && r.deployment?.deployed_at && ["released","rolled_back"].includes(r.state)
-        ? [{stage_id:r.project_id, environment:r.deployment.environment, deployed_at:r.deployment.deployed_at, version:r.version}] : [];
-      for (const receipt of receipts.length ? receipts : legacy) {
-        const stage = receipt.stage_id || receipt.environment;
-        const key = JSON.stringify([r.target_repo_id, stage]);
-        const rolled = r.stage_states?.[stage] === "rolled_back" || (r.state === "rolled_back" && (!r.project_id || r.project_id === stage));
-        const at = dashTime((rolled && r.deployment?.rolled_back_at) || receipt.deployed_at);
-        if (!deployed.has(key) || deployed.get(key).at < at) {
-          const rollbackRef = r.stage_rollouts?.find(s => s.stage_id === stage)?.rollback_sha || r.deployment?.rollback_sha;
-          const version = rolled ? rollbackRef || dashText("unknown") : receipt.version || receipt.candidate_sha;
-          deployed.set(key,{stage:[r.target_repo_id,stage].filter(Boolean).join(" · "), at, path, version, rollback:rolled});
-        }
-      }
-      if (row.archived && !row.back_merge) continue;
-      const bm = row.back_merge || r.back_merge;
-      const warning = data.warnings?.find(w => w.release_id === id);
-      const blockers = [...(row.readiness?.blockers || [])];
-      for (const [stage,up] of Object.entries(row.blocking_upstreams || {})) blockers.push(stage + " ← " + up + " · " + dashText("prerequisite"));
-      for (const [stage, report] of Object.entries(row.stage_readiness || {})) {
-        for (const reason of report.blockers || []) blockers.push(stage + " · " + reason);
-      }
-      for (const m of r.test_schedule || []) {
-        if (["failed","blocked"].includes(m.status)) blockers.push((m.title || m.milestone_id) + " · " + m.status);
-      }
-      const back = bm?.status || (warning ? dashText("unmerged") : "");
-      const failedStages = Object.entries(r.stage_states || {}).filter(([,state]) => ["deploy_failed","rollback_failed"].includes(state));
-      for (const [stage,state] of failedStages) blockers.push(stage + " · " + state);
-      const failed = failedStages.length || ["deploy_failed","rollback_failed"].includes(r.state);
-      const blocked = ["blocked","failed"].includes(back);
-      const at = dashTime(r.updated_at || r.deployment?.rolled_back_at || r.deployment?.rollout?.requested_at || r.deployment?.deployed_at);
-      if (failed || blocked) action(id, failed ? r.state : back, 0, failed ? dashText("deployFailed") : dashText("mergeFailed"),
-        failed ? r.deployment?.rollout?.error || r.deployment?.rollback_reason || blockers.join(" · ") || r.state : bm.reason || back,
-        bm?.next_action || dashText("inspectRelease"), blocked && bm.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm.attempts || 1 : 1);
-      if (r.state !== "released" || back || failed) {
-        pipeline.push({id,path,version:r.version,state:r.state,sha:r.deployment?.candidate_sha,
-          readiness:row.readiness,back, blockers:[...new Set(blockers)], reason:bm?.reason || warning?.message,
-          stages: dashboardReleaseStages(row)});
-      }
-    }
-    const workList = [...work.values()];
-    return {actions:[...actions.values()].sort((a,b) => a.rank-b.rank || (a.first || Infinity)-(b.first || Infinity)),
-      work:workList, owners:[...owners].sort(), deployed:[...deployed.values()], pipeline};
+    return NervDashboardModel.buildDashboardModel(data, currentZone, workspace, filters, {
+      dashText,
+      hasWorkMenu: menus.some(m => m.path === "/work")
+    });
   }
 
   function mountDashWorkloadShell(root) {
@@ -8452,9 +8763,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function dashWorkloadCardMode(colKey, item) {
-    if (colKey === "running") return "running";
-    if (colKey === "queued") return "queued";
-    return item?.status === "error" ? "error" : "done";
+    return NervWorkloadModel.cardMode(colKey, item);
   }
 
   function populateDashWorkloadKCardContent(card, item, cardMode) {
@@ -9201,106 +9510,23 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function dashFlowKpiTone(status, count) {
-    if (status === "running") return "info";
-    if (status === "delayed") return "warn";
-    if (status === "failed") return Number(count) > 0 ? "error" : "neutral";
-    return "neutral";
+    return NervDashboardModel.flowKpiTone(status, count);
   }
 
   function dashReleaseStateTone(r) {
-    const st = String(r?.state || "").toLowerCase();
-    const back = String(r?.back || "").toLowerCase();
-    if (["deploy_failed", "rollback_failed", "failed"].includes(st) || back === "failed") return "failed";
-    if (["blocked", "rolled_back"].includes(st) || back === "blocked" || (Array.isArray(r?.blockers) && r.blockers.length > 0)) return "blocked";
-    if (["released", "verified", "passed"].includes(st)) return "done";
-    if (["testing", "deploying", "active", "running", "planned"].includes(st)) return "active";
-    return "pending";
+    return NervDashboardModel.releaseStateTone(r);
   }
 
   function prioritizeDashReleases(pipeline) {
-    const rank = r => {
-      const tone = dashReleaseStateTone(r);
-      if (tone === "failed") return 0;
-      if (tone === "blocked") return 1;
-      if (tone === "active") return 2;
-      if (tone === "pending") return 3;
-      return 4;
-    };
-    return [...(pipeline || [])].sort((a, b) => rank(a) - rank(b));
+    return NervDashboardModel.prioritizeReleases(pipeline);
   }
 
-  function buildDashboardSectionSignatures({ model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang }) {
-    const flowBuckets = dashKinds
-      .filter(k => !list || !filters.status || filters.status === k)
-      .map(status => {
-        const rows = model.work
-          .filter(w => w.status === status)
-          .sort((a, b) => status === "scheduled" ? a.at - b.at : b.at - a.at);
-        return list
-          ? [status, rows.map(r => [r.type, r.id, r.title, r.owner || "", seatName(r.owner) || "", r.at ? dashStamp(r.at) : "", r.path, r.run || ""])]
-          : [status, incomplete ? "—" : rows.length];
-      });
-    const flowOwners = [...new Set([...(model.owners || []), filters.seat_id].filter(Boolean))]
-      .map(id => [id, seatName(id)]);
-    const flowSig = JSON.stringify({ lang, list, filters, incomplete, flowOwners, flowBuckets });
-
-    const actionsSig = JSON.stringify({
-      lang,
-      hasErrors: Array.isArray(data.errors) && data.errors.length > 0,
-      items: (model.actions || []).map(item => [
-        item.rank,
-        item.label,
-        item.target,
-        formatDashActionMeta(item),
-        item.reason,
-        item.stage || "",
-        item.next,
-        item.path
-      ])
+  function buildDashboardSectionSignatures(params) {
+    return NervDashboardModel.buildSectionSignatures({
+      ...params,
+      dashStamp,
+      formatMeta: formatDashActionMeta
     });
-
-    const sortedLive = [...(model.deployed || [])].sort((a, b) => (b.at || 0) - (a.at || 0));
-    const orderedPipeline = prioritizeDashReleases(model.pipeline);
-    const releasesSig = JSON.stringify({
-      lang,
-      hasReleasesMenu,
-      relErr: Array.isArray(data.errors) && data.errors.includes("releases"),
-      live: sortedLive.map(d => [d.stage, d.version || "", Boolean(d.rollback), d.at ? dashStamp(d.at) : "", d.path]),
-      pipeline: orderedPipeline.map(r => [
-        r.id,
-        r.version || "",
-        r.sha ? r.sha.slice(0, 8) : "",
-        r.state || "",
-        r.back || "",
-        r.path,
-        (r.stages || []).map(st => [st.stage, st.state, st.tone, st.path]),
-        r.readiness ? [r.readiness.milestones_passed, r.readiness.milestones_total] : null,
-        summarizeDashReleaseBlockers(r, label("merge"))
-      ])
-    });
-
-    const activeWorkRows = (model.work || [])
-      .filter(w => w.status === "running" || w.status === "delayed")
-      .sort((a, b) => (a.status === "delayed" ? -1 : 1) - (b.status === "delayed" ? -1 : 1) || b.at - a.at);
-    const detailsSig = JSON.stringify({
-      lang,
-      hasWorkloads,
-      incomplete,
-      hasWorkMenu,
-      rows: activeWorkRows.slice(0, 6).map(r => [
-        r.id,
-        r.status,
-        r.type,
-        r.owner || "",
-        seatName(r.owner) || "",
-        r.at ? dashStamp(r.at) : "",
-        r.title || "",
-        r.path,
-        r.run || ""
-      ])
-    });
-
-    return { flowSig, actionsSig, releasesSig, detailsSig, sortedLive, orderedPipeline, activeWorkRows };
   }
 
   register("dashboard", source => {
@@ -11667,6 +11893,822 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     };
   }
+  // CASE-NERV-1263: Pure Settings Capability Management, Impact Preview & Extension Sync Model (zero DOM).
+  // Reuses #1258/#1259/#1261 contracts and shares display semantics with #1262 (NervOnboardingCapabilities) and #1252 (NervExtensionRegistry).
+  const NervSettingsCapabilitiesModel = (() => {
+    const CONTRACT_VERSION = 1;
+    const PROTECTED_UI_IDS = new Set(["settings", "onboarding", "dashboard"]);
+    const VALID_STATES = new Set(["unknown", "enabled", "disabled", "blocked"]);
+
+    function buildEndpoints({ zone = "secure", workspaceId = "", mode = "workspace" } = {}) {
+      const q = new URLSearchParams();
+      if (zone) q.set("zone", String(zone));
+      if (workspaceId) q.set("workspace_id", String(workspaceId));
+      if (mode) q.set("mode", String(mode));
+      const suffix = q.toString() ? `?${q.toString()}` : "";
+
+      const pq = new URLSearchParams();
+      if (zone) pq.set("zone", String(zone));
+      if (workspaceId) pq.set("workspace_id", String(workspaceId));
+      const pSuffix = pq.toString() ? `?${pq.toString()}` : "";
+      return {
+        catalog: `/api/capabilities${suffix}`,
+        preview: `/api/capabilities/preview${pSuffix}`,
+        apply: `/api/capabilities${pSuffix}`
+      };
+    }
+
+    function normalizeDiag(raw) {
+      if (!raw || typeof raw !== "object") return null;
+      const code = String(raw.code || "").trim();
+      const message = String(raw.message || raw.detail || "").trim();
+      if (!code && !message) return null;
+      return {
+        code,
+        severity: String(raw.severity || "error").trim().toLowerCase(),
+        feature_id: String(raw.feature_id || raw.target_id || "").trim(),
+        capability: String(raw.capability || "").trim(),
+        field: String(raw.field || "").trim(),
+        path: Array.isArray(raw.path) ? raw.path.map(String) : [],
+        candidates: Array.isArray(raw.candidates) ? raw.candidates.map(s => String(s || "").trim()).filter(Boolean) : [],
+        action_path: String(raw.action_path || "").trim(),
+        message,
+        message_key: String(raw.message_key || "").trim()
+      };
+    }
+
+    function normalizeFeature(raw) {
+      if (!raw || typeof raw !== "object") return null;
+      const id = String(raw.id || "").trim();
+      if (!id) return null;
+      const eff = String(raw.effective_state || "unknown").trim().toLowerCase();
+      const desired = String(raw.desired_state || "").trim().toLowerCase();
+      const i18n = raw.i18n && typeof raw.i18n === "object" ? raw.i18n : {};
+      const providers = Array.isArray(raw.providers)
+        ? raw.providers
+          .filter(p => p && typeof p === "object" && String(p.id || "").trim())
+          .flatMap(p => {
+            const caps = Array.isArray(p.capabilities) && p.capabilities.length > 0
+              ? p.capabilities.map(c => String(c || "").trim()).filter(Boolean)
+              : [String(p.capability || "").trim()];
+            return caps.map(cap => ({
+              id: String(p.id).trim(),
+              label: String(p.label || p.name || p.id).trim(),
+              capability: cap,
+              version: String(p.version || "").trim(),
+              selected: Boolean(p.selected)
+            }));
+          })
+        : [];
+      return {
+        id,
+        version: String(raw.version || "").trim(),
+        order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : 100,
+        configurable: raw.configurable !== false,
+        effective_state: VALID_STATES.has(eff) ? eff : "unknown",
+        desired_state: desired === "enabled" || desired === "disabled" ? desired : "",
+        permissions: Array.isArray(raw.permissions) ? raw.permissions.map(s => String(s || "").trim()).filter(Boolean) : [],
+        provides: Array.isArray(raw.provides) ? raw.provides : [],
+        requires: Array.isArray(raw.requires) ? raw.requires : [],
+        optional: Array.isArray(raw.optional) ? raw.optional : [],
+        conflicts: Array.isArray(raw.conflicts) ? raw.conflicts : [],
+        conditional_requires: Array.isArray(raw.conditional_requires) ? raw.conditional_requires : [],
+        ui_extension_ids: Array.isArray(raw.ui_extension_ids) ? raw.ui_extension_ids.map(s => String(s || "").trim()).filter(Boolean) : [],
+        later_path: String(raw.later_path || "").trim(),
+        title_key: String(i18n.title_key || raw.title_key || `setup.sec.${id}.title`).trim(),
+        summary_key: String(i18n.summary_key || raw.summary_key || `setup.mod.${id}.summary`).trim(),
+        reasons: (Array.isArray(raw.reasons) ? raw.reasons : []).map(normalizeDiag).filter(Boolean),
+        providers,
+        current_providers: raw.current_providers && typeof raw.current_providers === "object" ? { ...raw.current_providers } : {}
+      };
+    }
+
+    function parseCatalog(raw) {
+      if (!raw || typeof raw !== "object" || Number(raw.contract_version) !== CONTRACT_VERSION || !Array.isArray(raw.features)) {
+        return {
+          supported: false,
+          contract_version: 0,
+          revision: "",
+          zone: "",
+          workspace_id: "",
+          mode: "",
+          features: [],
+          featureById: new Map(),
+          granted_permissions: [],
+          valid: true,
+          applied: false,
+          affected: [],
+          diagnostics: []
+        };
+      }
+      const features = raw.features
+        .map(normalizeFeature)
+        .filter(Boolean)
+        .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+      const featureById = new Map(features.map(f => [f.id, f]));
+      const diagnostics = (Array.isArray(raw.diagnostics) ? raw.diagnostics : []).map(normalizeDiag).filter(Boolean);
+      const affected = Array.isArray(raw.affected) ? raw.affected.map(s => String(s || "").trim()).filter(Boolean) : [];
+      return {
+        supported: true,
+        contract_version: CONTRACT_VERSION,
+        revision: String(raw.revision || "").trim(),
+        zone: String(raw.zone || "").trim(),
+        workspace_id: String(raw.workspace_id || "").trim(),
+        mode: String(raw.mode || "workspace").trim(),
+        features,
+        featureById,
+        granted_permissions: Array.isArray(raw.granted_permissions) ? raw.granted_permissions.map(s => String(s || "").trim()).filter(Boolean) : [],
+        valid: raw.valid !== undefined ? Boolean(raw.valid) : diagnostics.every(d => d.severity !== "error"),
+        applied: Boolean(raw.applied),
+        affected,
+        diagnostics
+      };
+    }
+
+    function isFeatureEnabled(feat) {
+      if (!feat) return false;
+      if (feat.desired_state === "enabled") return true;
+      if (feat.desired_state === "disabled") return false;
+      return feat.effective_state === "enabled";
+    }
+
+    // Builds #1259 preview / #1261 apply request body.
+    // Never cascades other features automatically — only sends explicit user draft changes.
+    function buildChangePayload({ revision = "", draftChanges = {} } = {}) {
+      const changes = {};
+      for (const [id, patch] of Object.entries(draftChanges || {})) {
+        const key = String(id || "").trim();
+        if (!key || !patch || typeof patch !== "object" || typeof patch.enabled !== "boolean") continue;
+        const entry = { enabled: patch.enabled };
+        if (patch.options && typeof patch.options === "object" && Object.keys(patch.options).length > 0) {
+          entry.options = { ...patch.options };
+        }
+        if (patch.providers && typeof patch.providers === "object") {
+          const cleanProv = {};
+          for (const [cap, provId] of Object.entries(patch.providers)) {
+            const c = String(cap || "").trim();
+            const p = String(provId || "").trim();
+            if (c && p) cleanProv[c] = p;
+          }
+          if (Object.keys(cleanProv).length > 0) entry.providers = cleanProv;
+        }
+        changes[key] = entry;
+      }
+      const payload = {
+        contract_version: CONTRACT_VERSION,
+        changes
+      };
+      if (revision) payload.expected_revision = String(revision);
+      return payload;
+    }
+
+    // Computes provider groups for a feature from feature.providers + preview diagnostic candidates.
+    function providerGroupsForFeature(feat, diagnostics = []) {
+      const byCap = new Map();
+      const add = (cap, id, label) => {
+        if (!cap || !id) return;
+        if (!byCap.has(cap)) byCap.set(cap, new Map());
+        const m = byCap.get(cap);
+        if (!m.has(id)) m.set(id, { id, label: label || id });
+      };
+      for (const p of (feat?.providers || [])) {
+        add(p.capability || feat.id, p.id, p.label);
+      }
+      for (const d of (diagnostics || [])) {
+        if (d.feature_id && d.feature_id !== feat?.id) continue;
+        if (d.capability && Array.isArray(d.candidates) && d.candidates.length > 0) {
+          for (const cid of d.candidates) add(d.capability, cid, cid);
+        }
+      }
+      const groups = [];
+      for (const [capability, map] of byCap.entries()) {
+        const candidates = [...map.values()];
+        if (candidates.length >= 2) {
+          groups.push({ capability, candidates });
+        }
+      }
+      return groups.sort((a, b) => a.capability.localeCompare(b.capability));
+    }
+
+    // Computes #1252 NervExtensionRegistry toggle operations from committed catalog.
+    // Follows #1258 rule:
+    // - Never disable protected core routes (settings, onboarding, dashboard)
+    // - Never disable extensions owned by features still in `unknown` state
+    // - If multiple features own the same ui_extension_id, enable only when ALL owning features are `enabled`
+    function computeExtensionSyncPlan(catalog) {
+      if (!catalog || !catalog.supported) return [];
+      const owners = new Map(); // uiExtId -> Feature[]
+      for (const feat of catalog.features) {
+        for (const extId of feat.ui_extension_ids) {
+          if (!extId || PROTECTED_UI_IDS.has(extId)) continue;
+          if (!owners.has(extId)) owners.set(extId, []);
+          owners.get(extId).push(feat);
+        }
+      }
+      const plan = [];
+      for (const [extId, feats] of owners.entries()) {
+        // Do not alter menu/route/widget when ownership state is unevaluated (`unknown`)
+        if (feats.some(f => f.effective_state === "unknown")) continue;
+        const allEnabled = feats.every(f => f.effective_state === "enabled");
+        plan.push({ extensionId: extId, enabled: allEnabled });
+      }
+      return plan.sort((a, b) => a.extensionId.localeCompare(b.extensionId));
+    }
+
+    // Classifies HTTP/API error responses for safe recovery & re-fetch guidance.
+    function classifyError(err) {
+      const status = Number(err?.status || err?.statusCode || 0);
+      const code = String(err?.code || err?.body?.code || "").trim().toLowerCase();
+      const msg = String(err?.message || err || "");
+      if (status === 404 || status === 405 || status === 501 || /\b(404|405|501)\b/.test(msg)) {
+        return { kind: "unsupported", shouldRefetch: false, messageKey: "settings.cap.err.unsupported" };
+      }
+      if (status === 401 || /\b401\b/.test(msg)) {
+        return { kind: "unauthenticated", shouldRefetch: true, messageKey: "settings.cap.err.unauthenticated" };
+      }
+      if (status === 403 || /\b403\b/.test(msg)) {
+        return { kind: "forbidden", shouldRefetch: true, messageKey: "settings.cap.err.forbidden" };
+      }
+      if (status === 409 || code === "revision_conflict" || /\b409\b/.test(msg)) {
+        return { kind: "conflict", shouldRefetch: true, messageKey: "settings.cap.err.conflict" };
+      }
+      return { kind: "save_failed", shouldRefetch: true, messageKey: "settings.cap.err.saveFailed" };
+    }
+
+    return Object.freeze({
+      CONTRACT_VERSION,
+      PROTECTED_UI_IDS,
+      buildEndpoints,
+      parseCatalog,
+      isFeatureEnabled,
+      buildChangePayload,
+      providerGroupsForFeature,
+      computeExtensionSyncPlan,
+      classifyError
+    });
+  })();
+
+  if (typeof globalThis !== "undefined") {
+    globalThis.NervSettingsCapabilitiesModel = NervSettingsCapabilitiesModel;
+  }
+  // CASE-NERV-1263: Post-Install Settings Capability Management & Impact Preview View.
+  // Renders allowed features, effective states, required permissions, explicit provider choices,
+  // server impact preview before save/disable, and live #1252 NervExtensionRegistry refresh after apply.
+  const NervSettingsCapabilities = (() => {
+    let activeMount = null;
+
+    function syncRegistryFromCatalog(catalog) {
+      if (typeof NervSettingsCapabilitiesModel === "undefined" || typeof NervExtensionRegistry === "undefined") return [];
+      const plan = NervSettingsCapabilitiesModel.computeExtensionSyncPlan(catalog);
+      for (const item of plan) {
+        NervExtensionRegistry.setPluginEnabled(item.extensionId, item.enabled);
+      }
+      return plan;
+    }
+
+    function mount(container, opts = {}) {
+      if (!container || typeof NervSettingsCapabilitiesModel === "undefined") return null;
+      const model = NervSettingsCapabilitiesModel;
+      const scopeZone = String(opts.zone || (typeof zone !== "undefined" ? zone : "secure") || "secure").trim();
+      const scopeWs = String(opts.workspaceId || (typeof workspaceID !== "undefined" ? workspaceID : "") || "").trim();
+      const canManage = Boolean(opts.canManage);
+
+      const state = {
+        catalog: null,
+        preview: null,
+        draftChanges: Object.create(null), // featureId -> { enabled, providers?, options? }
+        loading: false,
+        previewing: false,
+        saving: false,
+        errorKind: "",
+        errorText: "",
+        noticeText: "",
+        previewSeq: 0,
+      };
+
+      const hasPendingDraft = () => Object.keys(state.draftChanges).length > 0;
+
+      const endpoints = () => model.buildEndpoints({ zone: scopeZone, workspaceId: scopeWs, mode: "workspace" });
+
+      const buildEffectivePatch = (feat, overrides = {}) => {
+        const existing = state.draftChanges[feat.id];
+        const baseEnabled = existing ? existing.enabled : model.isFeatureEnabled(feat);
+        const baseProviders = existing?.providers
+          ? { ...existing.providers }
+          : { ...(feat.current_providers || {}) };
+        return {
+          enabled: typeof overrides.enabled === "boolean" ? overrides.enabled : baseEnabled,
+          providers: overrides.providers ? { ...baseProviders, ...overrides.providers } : baseProviders,
+        };
+      };
+
+      const runPreview = async () => {
+        if (!state.catalog?.supported || !hasPendingDraft()) {
+          state.preview = null;
+          render();
+          return;
+        }
+        const seq = ++state.previewSeq;
+        state.previewing = true;
+        state.errorKind = "";
+        state.errorText = "";
+        render();
+        try {
+          const payload = model.buildChangePayload({
+            revision: state.catalog.revision,
+            draftChanges: state.draftChanges,
+          });
+          const raw = await request(endpoints().preview, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (seq !== state.previewSeq) return;
+          const parsed = model.parseCatalog(raw);
+          state.preview = parsed.supported ? parsed : null;
+        } catch (err) {
+          if (seq !== state.previewSeq) return;
+          const cls = model.classifyError(err);
+          state.errorKind = cls.kind;
+          state.errorText = t(cls.messageKey, err?.message || String(err));
+          if (cls.shouldRefetch) {
+            state.draftChanges = Object.create(null);
+            state.preview = null;
+            await loadCatalog({ preserveError: true });
+            return;
+          }
+        } finally {
+          if (seq === state.previewSeq) state.previewing = false;
+        }
+        render();
+      };
+
+      const applyDraft = async () => {
+        if (!canManage || !state.catalog?.supported || !hasPendingDraft() || state.saving) return;
+        if (state.preview && !state.preview.valid) return;
+        state.saving = true;
+        state.errorKind = "";
+        state.errorText = "";
+        state.noticeText = "";
+        render();
+        try {
+          const payload = model.buildChangePayload({
+            revision: state.catalog.revision,
+            draftChanges: state.draftChanges,
+          });
+          const raw = await request(endpoints().apply, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const parsed = model.parseCatalog(raw);
+          if (parsed.supported && parsed.applied) {
+            state.draftChanges = Object.create(null);
+            state.preview = null;
+            state.noticeText = t("settings.cap.appliedNotice", "기능 구성을 저장하고 메뉴·라우트·위젯을 갱신했습니다.");
+            await loadCatalog({ preserveNotice: true, syncExtensions: true });
+            if (typeof showToast === "function") showToast(state.noticeText);
+            return;
+          }
+          // Server returned valid=false / applied=false -> show preview diagnostics, do not clear user visibility
+          state.preview = parsed.supported ? parsed : null;
+          state.errorKind = "validation";
+          state.errorText = t("settings.cap.err.blockedApply", "의존성 검증을 통과하지 못해 저장이 중단되었습니다.");
+        } catch (err) {
+          const cls = model.classifyError(err);
+          state.errorKind = cls.kind;
+          state.errorText = t(cls.messageKey, err?.message || String(err));
+          state.draftChanges = Object.create(null);
+          state.preview = null;
+          if (cls.shouldRefetch) {
+            await loadCatalog({ preserveError: true });
+            return;
+          }
+        } finally {
+          state.saving = false;
+        }
+        render();
+      };
+
+      const cancelDraft = async () => {
+        state.draftChanges = Object.create(null);
+        state.preview = null;
+        state.errorKind = "";
+        state.errorText = "";
+        state.noticeText = t("settings.cap.cancelledNotice", "변경 초안을 취소하고 서버 설정을 다시 불러왔습니다.");
+        await loadCatalog({ preserveNotice: true });
+      };
+
+      const loadCatalog = async ({ preserveError = false, preserveNotice = false, syncExtensions = false } = {}) => {
+        state.loading = true;
+        if (!preserveError) {
+          state.errorKind = "";
+          state.errorText = "";
+        }
+        if (!preserveNotice) state.noticeText = "";
+        render();
+        try {
+          const raw = await request(endpoints().catalog);
+          const parsed = model.parseCatalog(raw);
+          state.catalog = parsed;
+          if (!parsed.supported) {
+            state.errorKind = "unsupported";
+            state.errorText = t("settings.cap.err.unsupported", "현재 서버는 기능 카탈로그 계약을 지원하지 않습니다. 기존 설정 화면을 그대로 사용하세요.");
+          } else if (syncExtensions) {
+            syncRegistryFromCatalog(parsed);
+            if (typeof refreshMenus === "function") {
+              try { await refreshMenus(); } catch { /* ignore menu refresh error */ }
+            }
+          }
+        } catch (err) {
+          const cls = model.classifyError(err);
+          state.catalog = null;
+          state.errorKind = cls.kind;
+          state.errorText = t(cls.messageKey, err?.message || String(err));
+        } finally {
+          state.loading = false;
+        }
+        render();
+      };
+
+      const render = () => {
+        if (!container.isConnected) return;
+        container.replaceChildren();
+
+        const head = document.createElement("header");
+        head.className = "panel-head settings-cap-head";
+        const headCopy = document.createElement("div");
+        const eyebrow = document.createElement("p");
+        eyebrow.className = "eyebrow";
+        eyebrow.textContent = "CAPABILITIES";
+        const title = document.createElement("h3");
+        title.textContent = t("settings.cap.title", "선택 기능 · 의존성 및 제공자 관리");
+        headCopy.append(eyebrow, title);
+
+        const headActions = document.createElement("div");
+        headActions.className = "settings-cap-head-actions";
+        const reloadBtn = document.createElement("md-outlined-button");
+        reloadBtn.id = "settings-cap-reload-btn";
+        reloadBtn.type = "button";
+        reloadBtn.textContent = t("settings.cap.reloadBtn", "다시 조회");
+        reloadBtn.disabled = state.loading || state.saving;
+        reloadBtn.onclick = () => loadCatalog();
+        headActions.append(reloadBtn);
+        head.append(headCopy, headActions);
+        container.append(head);
+
+        const sub = document.createElement("p");
+        sub.className = "panel-sub";
+        sub.textContent = t("settings.cap.desc", "허용된 기능의 활성 상태, 필요 권한, 제공자 선택을 확인하고 비활성화·교체 전 영향 미리보기를 검증한 뒤 적용합니다.");
+        container.append(sub);
+
+        if (state.errorText) {
+          const errEl = document.createElement("div");
+          errEl.id = "settings-cap-error";
+          errEl.className = `settings-cap-alert is-${state.errorKind || "error"}`;
+          errEl.setAttribute("role", "alert");
+          errEl.textContent = state.errorText;
+          container.append(errEl);
+        }
+        if (state.noticeText) {
+          const noticeEl = document.createElement("div");
+          noticeEl.id = "settings-cap-notice";
+          noticeEl.className = "settings-cap-notice";
+          noticeEl.setAttribute("role", "status");
+          noticeEl.textContent = state.noticeText;
+          container.append(noticeEl);
+        }
+
+        if (state.loading && !state.catalog) {
+          const loadingP = document.createElement("p");
+          loadingP.className = "panel-sub";
+          loadingP.textContent = t("settings.cap.loading", "기능 카탈로그를 불러오는 중…");
+          container.append(loadingP);
+          return;
+        }
+
+        if (!state.catalog || !state.catalog.supported) {
+          return;
+        }
+
+        const grantedSet = new Set(state.catalog.granted_permissions || []);
+        const previewById = state.preview?.featureById || null;
+        const previewDiags = state.preview?.diagnostics || [];
+
+        const list = document.createElement("div");
+        list.id = "settings-cap-list";
+        list.className = "settings-cap-list";
+
+        if (state.catalog.features.length === 0) {
+          const emptyP = document.createElement("p");
+          emptyP.className = "panel-sub";
+          emptyP.textContent = t("settings.cap.empty", "현재 범위에서 표시할 허용된 기능이 없습니다.");
+          list.append(emptyP);
+        }
+
+        for (const feat of state.catalog.features) {
+          const previewFeat = previewById ? previewById.get(feat.id) : null;
+          const draft = state.draftChanges[feat.id];
+          const displayState = previewFeat ? previewFeat.effective_state : feat.effective_state;
+          const isChecked = draft ? draft.enabled : model.isFeatureEnabled(feat);
+
+          const card = document.createElement("article");
+          card.className = `settings-cap-card is-state-${displayState}${draft ? " is-dirty" : ""}`;
+          card.dataset.featureId = feat.id;
+          card.dataset.effectiveState = displayState;
+
+          const top = document.createElement("div");
+          top.className = "settings-cap-card-top";
+          const titleGroup = document.createElement("div");
+          titleGroup.className = "settings-cap-title-group";
+          const titleRow = document.createElement("div");
+          titleRow.className = "settings-cap-title-row";
+          const h4 = document.createElement("strong");
+          h4.textContent = t(feat.title_key, feat.id);
+          const idTag = document.createElement("code");
+          idTag.className = "settings-cap-id";
+          idTag.textContent = feat.version ? `${feat.id}@${feat.version}` : feat.id;
+          const badge = document.createElement("span");
+          badge.className = `provision-cap-state-badge is-${displayState}`;
+          badge.dataset.capState = displayState;
+          badge.textContent = t(`setup.cap.state.${displayState}`, displayState);
+          titleRow.append(h4, idTag, badge);
+
+          const summaryP = document.createElement("p");
+          summaryP.className = "settings-cap-summary";
+          summaryP.textContent = t(feat.summary_key, "");
+          titleGroup.append(titleRow, summaryP);
+
+          const toggleWrap = document.createElement("div");
+          toggleWrap.className = "settings-cap-toggle-wrap";
+          const sw = document.createElement("md-switch");
+          sw.id = `settings-cap-toggle-${feat.id}`;
+          sw.selected = isChecked;
+          sw.disabled = !canManage || !feat.configurable || state.saving;
+          sw.setAttribute("aria-label", t("settings.cap.toggleAria", "{id} 기능 전환", { id: feat.id }));
+          sw.addEventListener("change", () => {
+            const nextEnabled = Boolean(sw.selected);
+            const origEnabled = model.isFeatureEnabled(feat);
+            const nextPatch = buildEffectivePatch(feat, { enabled: nextEnabled });
+            const hasProvChange = JSON.stringify(nextPatch.providers || {}) !== JSON.stringify(feat.current_providers || {});
+            if (nextEnabled === origEnabled && !hasProvChange) {
+              delete state.draftChanges[feat.id];
+            } else {
+              state.draftChanges[feat.id] = nextPatch;
+            }
+            runPreview();
+          });
+          toggleWrap.append(sw);
+          top.append(titleGroup, toggleWrap);
+          card.append(top);
+
+          // Permissions chips
+          if (feat.permissions.length > 0) {
+            const permRow = document.createElement("div");
+            permRow.className = "settings-cap-perms";
+            const permLbl = document.createElement("span");
+            permLbl.className = "settings-cap-meta-label";
+            permLbl.textContent = t("settings.cap.permissionsLabel", "필요 권한");
+            permRow.append(permLbl);
+            for (const perm of feat.permissions) {
+              const chip = document.createElement("span");
+              const ok = grantedSet.has(perm);
+              chip.className = `settings-cap-perm-chip ${ok ? "is-granted" : "is-missing"}`;
+              chip.textContent = perm;
+              permRow.append(chip);
+            }
+            card.append(permRow);
+          }
+
+          // Multi-provider explicit selector (never auto-selected)
+          const provGroups = model.providerGroupsForFeature(feat, previewDiags);
+          if (provGroups.length > 0) {
+            const provBox = document.createElement("div");
+            provBox.className = "settings-cap-providers";
+            for (const pg of provGroups) {
+              const curProv = (draft?.providers && draft.providers[pg.capability]) || feat.current_providers?.[pg.capability] || "";
+              const sel = document.createElement("md-outlined-select");
+              sel.id = `settings-cap-provider-${feat.id}-${pg.capability.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+              sel.dataset.featureId = feat.id;
+              sel.dataset.capability = pg.capability;
+              sel.setAttribute("label", `${t("settings.cap.providerLabel", "제공자")}: ${pg.capability}`);
+              sel.disabled = !canManage || state.saving;
+
+              const emptyOpt = document.createElement("md-select-option");
+              emptyOpt.value = "";
+              emptyOpt.setAttribute("value", "");
+              if (!curProv) { emptyOpt.selected = true; emptyOpt.setAttribute("selected", ""); }
+              const emptyHl = document.createElement("div");
+              emptyHl.slot = "headline";
+              emptyHl.textContent = t("setup.cap.provider.placeholder", "제공자를 직접 선택하세요 (필수)");
+              emptyOpt.append(emptyHl);
+              sel.append(emptyOpt);
+
+              for (const cand of pg.candidates) {
+                const o = document.createElement("md-select-option");
+                o.value = cand.id;
+                o.setAttribute("value", cand.id);
+                if (cand.id === curProv) { o.selected = true; o.setAttribute("selected", ""); }
+                const hl = document.createElement("div");
+                hl.slot = "headline";
+                hl.textContent = cand.label !== cand.id ? `${cand.label} (${cand.id})` : cand.id;
+                o.append(hl);
+                sel.append(o);
+              }
+              sel.value = curProv;
+              sel.setAttribute("value", curProv);
+              sel.addEventListener("change", () => {
+                const chosen = String(sel.value || "").trim();
+                const nextPatch = buildEffectivePatch(feat, { providers: { [pg.capability]: chosen } });
+                state.draftChanges[feat.id] = nextPatch;
+                runPreview();
+              });
+              provBox.append(sel);
+            }
+            card.append(provBox);
+          }
+
+          // Feature reasons
+          const reasons = previewFeat ? previewFeat.reasons : feat.reasons;
+          if (reasons && reasons.length > 0) {
+            const rBox = document.createElement("div");
+            rBox.className = "provision-cap-reasons";
+            for (const r of reasons) {
+              const rRow = document.createElement("div");
+              rRow.className = `provision-cap-reason is-${displayState}`;
+              if (r.code) rRow.dataset.reasonCode = r.code;
+              const txt = document.createElement("span");
+              txt.className = "provision-cap-reason-text";
+              txt.textContent = r.message || r.code;
+              rRow.append(txt);
+              rBox.append(rRow);
+            }
+            card.append(rBox);
+          }
+
+          list.append(card);
+        }
+        container.append(list);
+
+        // Impact preview & explicit confirmation bar (never auto-saves or auto-cascades)
+        if (hasPendingDraft()) {
+          const previewPanel = document.createElement("section");
+          previewPanel.id = "settings-cap-preview-panel";
+          previewPanel.className = `settings-cap-preview-panel${state.preview && !state.preview.valid ? " is-blocked" : " is-ready"}`;
+
+          const pHead = document.createElement("div");
+          pHead.className = "settings-cap-preview-head";
+          const pTitle = document.createElement("strong");
+          pTitle.textContent = state.previewing
+            ? t("settings.cap.previewLoading", "변경 영향 미리보기 계산 중…")
+            : (state.preview?.valid === false
+              ? t("settings.cap.previewBlockedTitle", "변경 영향 미리보기 — 저장 전 확인이 필요합니다")
+              : t("settings.cap.previewReadyTitle", "변경 영향 미리보기 — 확인 후 적용할 수 있습니다"));
+          pHead.append(pTitle);
+          previewPanel.append(pHead);
+
+          if (state.preview) {
+            if (state.preview.affected.length > 0) {
+              const affBox = document.createElement("div");
+              affBox.id = "settings-cap-affected";
+              affBox.className = "settings-cap-affected";
+              const affLbl = document.createElement("strong");
+              affLbl.textContent = t("settings.cap.affectedLabel", "영향받는 기능") + ": ";
+              affBox.append(affLbl, document.createTextNode(state.preview.affected.join(", ")));
+              previewPanel.append(affBox);
+            }
+
+            // Explicit generic-stage preservation note when Git (`repo`) is being disabled
+            if (state.draftChanges.repo && state.draftChanges.repo.enabled === false) {
+              const genNote = document.createElement("p");
+              genNote.id = "settings-cap-generic-preserved-note";
+              genNote.className = "settings-cap-generic-note";
+              genNote.textContent = t("settings.cap.genericPreservedNote", "Git 저장소 기능을 해제하면 PR·역병합 등 저장소 의존 기능은 영향을 받지만, Git을 사용하지 않는 범용 단계(generic stage)는 그대로 유지됩니다.");
+              previewPanel.append(genNote);
+            }
+
+            if (state.preview.diagnostics.length > 0) {
+              const dList = document.createElement("div");
+              dList.id = "settings-cap-preview-diags";
+              dList.className = "provision-diag-list";
+              for (const d of state.preview.diagnostics) {
+                const dRow = document.createElement("div");
+                dRow.className = `provision-diag-item is-${d.severity === "error" ? "fail" : "unknown"}`;
+                dRow.dataset.diagCode = d.code;
+                const dTop = document.createElement("div");
+                dTop.className = "provision-diag-top";
+                const codeEl = document.createElement("code");
+                codeEl.className = "provision-diag-code";
+                codeEl.textContent = d.feature_id ? `${d.feature_id} · ${d.code}` : d.code;
+                dTop.append(codeEl);
+                if (d.capability) {
+                  const capEl = document.createElement("code");
+                  capEl.className = "provision-diag-field";
+                  capEl.textContent = d.capability;
+                  dTop.append(capEl);
+                }
+                dRow.append(dTop);
+
+                if (d.message) {
+                  const msgEl = document.createElement("p");
+                  msgEl.className = "provision-diag-detail";
+                  msgEl.textContent = d.message;
+                  dRow.append(msgEl);
+                }
+
+                if (d.candidates.length > 0 && d.feature_id && d.capability && canManage) {
+                  const candRow = document.createElement("div");
+                  candRow.className = "settings-cap-candidates";
+                  const candLbl = document.createElement("span");
+                  candLbl.textContent = t("settings.cap.altProvidersLabel", "대체 제공자") + ": ";
+                  candRow.append(candLbl);
+                  for (const cid of d.candidates) {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "provision-cap-reason-action";
+                    btn.dataset.altProvider = cid;
+                    btn.textContent = cid;
+                    btn.onclick = () => {
+                      const targetFeat = state.catalog.featureById.get(d.feature_id);
+                      if (!targetFeat) return;
+                      state.draftChanges[d.feature_id] = buildEffectivePatch(targetFeat, {
+                        providers: { [d.capability]: cid },
+                      });
+                      runPreview();
+                    };
+                    candRow.append(btn);
+                  }
+                  dRow.append(candRow);
+                }
+                dList.append(dRow);
+              }
+              previewPanel.append(dList);
+            }
+          }
+
+          const actions = document.createElement("div");
+          actions.className = "settings-cap-preview-actions";
+          const cancelBtn = document.createElement("md-outlined-button");
+          cancelBtn.id = "settings-cap-cancel-btn";
+          cancelBtn.type = "button";
+          cancelBtn.textContent = t("settings.cap.cancelBtn", "변경 취소");
+          cancelBtn.disabled = state.saving;
+          cancelBtn.onclick = () => cancelDraft();
+
+          const applyBtn = document.createElement("md-filled-button");
+          applyBtn.id = "settings-cap-apply-btn";
+          applyBtn.type = "button";
+          applyBtn.textContent = state.saving
+            ? t("settings.cap.applyingBtn", "적용 중…")
+            : t("settings.cap.applyBtn", "영향 확인 후 적용");
+          applyBtn.disabled = !canManage || state.previewing || state.saving || !state.preview || !state.preview.valid;
+          applyBtn.onclick = () => applyDraft();
+
+          actions.append(cancelBtn, applyBtn);
+          previewPanel.append(actions);
+          container.append(previewPanel);
+        }
+      };
+
+      const ctrl = {
+        zone: scopeZone,
+        workspaceId: scopeWs,
+        reload: () => loadCatalog({ syncExtensions: true }),
+      };
+      activeMount = ctrl;
+      loadCatalog();
+      return ctrl;
+    }
+
+    function handleCapabilityUpdatedEvent(ev) {
+      if (!ev || typeof ev !== "object") return;
+      if (activeMount && (!ev.zone || ev.zone === activeMount.zone) && (!ev.workspace_id || ev.workspace_id === activeMount.workspaceId)) {
+        activeMount.reload();
+      } else if (typeof NervSettingsCapabilitiesModel !== "undefined" && typeof request === "function") {
+        const ep = NervSettingsCapabilitiesModel.buildEndpoints({
+          zone: ev.zone || (typeof zone !== "undefined" ? zone : "secure"),
+          workspaceId: ev.workspace_id || (typeof workspaceID !== "undefined" ? workspaceID : ""),
+          mode: "workspace",
+        });
+        request(ep.catalog)
+          .then(raw => {
+            const parsed = NervSettingsCapabilitiesModel.parseCatalog(raw);
+            if (parsed.supported) syncRegistryFromCatalog(parsed);
+          })
+          .catch(() => { /* ignore background sync error */ });
+      }
+    }
+
+    return Object.freeze({
+      mount,
+      syncRegistryFromCatalog,
+      handleCapabilityUpdatedEvent,
+    });
+  })();
+
+  if (typeof globalThis !== "undefined") {
+    globalThis.NervSettingsCapabilities = NervSettingsCapabilities;
+  }
 
   // --- Setup & Workspace Provisioning Engine (CASE-NERV-321 / 330 / 333 / 352 / 359) ---
   // Architecture:
@@ -13116,6 +14158,361 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  // CASE-NERV-1262: Pure Onboarding Capability Catalog, Dependency Guidance & Provider Selection Model (zero DOM).
+  // Consumes #1258/#1259/#1260/#1261 server capability contract without duplicating server dependency policy.
+  // Preserves #1202/#1221 v1 non-transmission rules on legacy servers.
+  const NervOnboardingCapabilities = (() => {
+    const CAPABILITY_CONTRACT_VERSION = 1;
+    const VALID_EFFECTIVE_STATES = new Set(["unknown", "enabled", "disabled", "blocked"]);
+    const CONDITION_GROUPS = Object.freeze(["pr_usage", "pr_automation", "backmerge", "ci"]);
+
+    function capabilityEndpoints(mode = "workspace", { zone = "secure", workspaceId = "", startMode = "standalone" } = {}) {
+      const effectiveMode = mode === "initial"
+        ? (startMode === "join_cluster" ? "join_cluster" : "initial")
+        : (startMode === "join_cluster" ? "join_cluster" : "workspace");
+      if (effectiveMode === "initial") {
+        return {
+          mode: "initial",
+          get: "/api/setup/capabilities?mode=initial",
+          preview: "/api/setup/capabilities/preview"
+        };
+      }
+      const q = new URLSearchParams();
+      if (zone) q.set("zone", String(zone));
+      if (workspaceId) q.set("workspace_id", String(workspaceId));
+      q.set("mode", effectiveMode);
+      const pq = new URLSearchParams();
+      if (zone) pq.set("zone", String(zone));
+      if (workspaceId) pq.set("workspace_id", String(workspaceId));
+      const pSuffix = pq.toString() ? `?${pq.toString()}` : "";
+      return {
+        mode: effectiveMode,
+        get: `/api/capabilities?${q.toString()}`,
+        preview: `/api/capabilities/preview${pSuffix}`
+      };
+    }
+
+    function normalizeCapRefList(raw) {
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter(item => item && typeof item === "object" && String(item.capability || "").trim())
+        .map(item => ({
+          capability: String(item.capability).trim(),
+          version: String(item.version || "").trim()
+        }));
+    }
+
+    function normalizeReason(raw) {
+      if (typeof raw === "string") {
+        const msg = raw.trim();
+        return msg ? { code: "", severity: "info", target_id: "", capability: "", message_key: "", message: msg, action_path: "" } : null;
+      }
+      if (!raw || typeof raw !== "object") return null;
+      const code = String(raw.code || "").trim();
+      const message = String(raw.message || raw.reason || "").trim();
+      const message_key = String(raw.message_key || "").trim();
+      if (!code && !message && !message_key) return null;
+      return {
+        code,
+        severity: String(raw.severity || "warn").trim().toLowerCase(),
+        target_id: String(raw.target_id || raw.feature_id || "").trim(),
+        capability: String(raw.capability || "").trim(),
+        message_key,
+        message,
+        action_path: String(raw.action_path || raw.later_path || "").trim()
+      };
+    }
+
+    function normalizeFeatureEvaluation(raw) {
+      if (!raw || typeof raw !== "object") return null;
+      const id = String(raw.id || "").trim();
+      if (!id) return null;
+      const effRaw = String(raw.effective_state || "unknown").trim().toLowerCase();
+      const effective_state = VALID_EFFECTIVE_STATES.has(effRaw) ? effRaw : "unknown";
+      const providers = Array.isArray(raw.providers)
+        ? raw.providers
+          .filter(p => p && typeof p === "object" && String(p.id || "").trim())
+          .flatMap(p => {
+            const caps = Array.isArray(p.capabilities) && p.capabilities.length > 0
+              ? p.capabilities.map(c => String(c || "").trim()).filter(Boolean)
+              : [String(p.capability || "").trim()];
+            return caps.map(cap => ({
+              id: String(p.id).trim(),
+              label: String(p.label || p.name || p.id).trim(),
+              capability: cap,
+              version: String(p.version || "").trim(),
+              featureId: id
+            }));
+          })
+        : [];
+      return {
+        ...raw,
+        id,
+        version: String(raw.version || "").trim(),
+        effective_state,
+        desired_state: raw.desired_state ? String(raw.desired_state).trim().toLowerCase() : "",
+        configurable: raw.configurable !== false,
+        provides: normalizeCapRefList(raw.provides),
+        requires: normalizeCapRefList(raw.requires),
+        optional: normalizeCapRefList(raw.optional),
+        conflicts: normalizeCapRefList(raw.conflicts),
+        conditional_requires: Array.isArray(raw.conditional_requires) ? raw.conditional_requires : [],
+        ui_extension_ids: Array.isArray(raw.ui_extension_ids)
+          ? raw.ui_extension_ids.map(s => String(s || "").trim()).filter(Boolean)
+          : [],
+        reasons: (Array.isArray(raw.reasons) ? raw.reasons : []).map(normalizeReason).filter(Boolean),
+        providers
+      };
+    }
+
+    function parseCapabilitiesEnvelope(raw) {
+      if (!raw || typeof raw !== "object" || Number(raw.contract_version) !== CAPABILITY_CONTRACT_VERSION || !Array.isArray(raw.features)) {
+        return {
+          supported: false,
+          contract_version: 0,
+          revision: "",
+          mode: "",
+          zone: "",
+          workspace_id: "",
+          features: [],
+          featureById: new Map(),
+          valid: true,
+          applied: false,
+          diagnostics: []
+        };
+      }
+      const features = raw.features.map(normalizeFeatureEvaluation).filter(Boolean);
+      const featureById = new Map(features.map(f => [f.id, f]));
+      const diagnostics = (Array.isArray(raw.diagnostics) ? raw.diagnostics : []).map(normalizeReason).filter(Boolean);
+      return {
+        supported: true,
+        contract_version: CAPABILITY_CONTRACT_VERSION,
+        revision: String(raw.revision || "").trim(),
+        mode: String(raw.mode || "").trim(),
+        zone: String(raw.zone || "").trim(),
+        workspace_id: String(raw.workspace_id || "").trim(),
+        features,
+        featureById,
+        valid: raw.valid !== undefined ? Boolean(raw.valid) : diagnostics.every(d => d.severity !== "error"),
+        applied: Boolean(raw.applied),
+        diagnostics
+      };
+    }
+
+    // Discovers capabilities supplied by multiple providers so UI prompts explicit user choice (never auto-select).
+    function resolveMultiProviderCapabilities(envelope, selectedModules = {}) {
+      if (!envelope || !envelope.supported) return [];
+      const byCapability = new Map();
+      const addProvider = (cap, provider) => {
+        if (!cap || !provider || !provider.id) return;
+        if (!byCapability.has(cap)) byCapability.set(cap, new Map());
+        const map = byCapability.get(cap);
+        if (!map.has(provider.id)) map.set(provider.id, provider);
+      };
+
+      for (const feat of envelope.features) {
+        if (feat.effective_state === "blocked") continue;
+        for (const p of feat.providers) {
+          addProvider(p.capability || feat.id, p);
+        }
+        for (const prov of feat.provides) {
+          addProvider(prov.capability, {
+            id: feat.id,
+            label: String(feat.label || feat.title || feat.id),
+            capability: prov.capability,
+            version: prov.version || feat.version,
+            featureId: feat.id
+          });
+        }
+      }
+
+      // Only require explicit choice for capabilities that are actually required/optional by an active selected feature
+      // OR explicitly exposed with multiple providers on a selected feature.
+      const neededCaps = new Set();
+      for (const feat of envelope.features) {
+        if (!selectedModules || !selectedModules[feat.id]) continue;
+        for (const r of feat.requires) neededCaps.add(r.capability);
+        for (const o of feat.optional) neededCaps.add(o.capability);
+        for (const p of feat.providers) neededCaps.add(p.capability || feat.id);
+      }
+
+      const result = [];
+      for (const [capability, map] of byCapability.entries()) {
+        const providers = [...map.values()];
+        if (providers.length < 2) continue;
+        if (!neededCaps.has(capability)) continue;
+        result.push({
+          capability,
+          providers,
+          requiresExplicitChoice: true
+        });
+      }
+      return result.sort((a, b) => a.capability.localeCompare(b.capability));
+    }
+
+    function missingExplicitProviders(multiProviders = [], providerChoices = {}) {
+      const missing = [];
+      for (const group of multiProviders) {
+        const chosen = String(providerChoices?.[group.capability] || "").trim();
+        if (!chosen || !group.providers.some(p => p.id === chosen)) {
+          missing.push(group.capability);
+        }
+      }
+      return missing;
+    }
+
+    // AC2: Generic stages are allowed without Git repo; software stages require existing or new repo (otherwise block save).
+    function evaluateStageRepositoryRequirement({
+      stagesSelected = false,
+      stageKind = "software",
+      repoSelected = false,
+      newRepos = [],
+      existingRepoIds = [],
+      selectedRepoId = ""
+    } = {}) {
+      if (!stagesSelected) {
+        return { allowed: true, blocked: false, kind: "none", reasonCode: "" };
+      }
+      const kind = String(stageKind || "software").trim().toLowerCase() === "generic" ? "generic" : "software";
+      if (kind === "generic") {
+        return { allowed: true, blocked: false, kind: "generic", reasonCode: "" };
+      }
+      const hasNewRepo = Boolean(repoSelected && Array.isArray(newRepos) && newRepos.some(r => r && String(r.id || r.repo_id || r.path || "").trim()));
+      const cleanExisting = Array.isArray(existingRepoIds) ? existingRepoIds.map(s => String(s || "").trim()).filter(Boolean) : [];
+      const chosenExisting = String(selectedRepoId || "").trim();
+      const hasChosenExisting = Boolean(chosenExisting && (cleanExisting.length === 0 || cleanExisting.includes(chosenExisting)));
+      if (hasNewRepo || hasChosenExisting || cleanExisting.length > 0) {
+        return {
+          allowed: true,
+          blocked: false,
+          kind: "software",
+          reasonCode: "",
+          repoSource: hasChosenExisting ? "existing" : (hasNewRepo ? "new" : "existing_default")
+        };
+      }
+      return {
+        allowed: false,
+        blocked: true,
+        kind: "software",
+        reasonCode: "connect_new_repo_required"
+      };
+    }
+
+    // AC3: Distinguish PR usage, PR automation, back-merge, and CI conditions (using server conditional_requires when present).
+    function summarizeStageConditions(stage = {}, serverStagesFeature = null) {
+      const prUsage = String(stage?.pr_usage || "").trim().toLowerCase();
+      const bmMode = String(stage?.back_merge_mode || "").trim().toLowerCase();
+      const hasCi = Boolean(String(stage?.ci_connector || "").trim() || String(stage?.back_merge_ci || "").trim());
+      const conds = Array.isArray(serverStagesFeature?.conditional_requires) ? serverStagesFeature.conditional_requires : [];
+      const findServerCond = (key) => conds.filter(c => {
+        const raw = JSON.stringify(c || "").toLowerCase();
+        return raw.includes(key);
+      });
+
+      return {
+        pr_usage: {
+          active: prUsage === "allowed",
+          configured: Boolean(prUsage),
+          value: prUsage || "unset",
+          serverConditions: findServerCond("pr_usage")
+        },
+        pr_automation: {
+          active: prUsage === "allowed" && Boolean(stage?.auto_pr || stage?.release_policy),
+          requiresPrUsage: true,
+          blockedByPrForbidden: prUsage === "forbidden",
+          serverConditions: findServerCond("pr_automation")
+        },
+        backmerge: {
+          active: prUsage === "allowed" && (bmMode === "case" || bmMode === "actions"),
+          mode: bmMode || "unset",
+          blockedByPrForbidden: prUsage === "forbidden",
+          requiresWorkflow: bmMode === "actions",
+          serverConditions: findServerCond("backmerge").concat(findServerCond("back_merge"))
+        },
+        ci: {
+          active: hasCi,
+          requiredForActionsBackmerge: bmMode === "actions",
+          serverConditions: findServerCond("ci")
+        }
+      };
+    }
+
+    function buildCapabilityPreviewPayload({
+      mode = "workspace",
+      startMode = "standalone",
+      selectedModules = {},
+      providerChoices = {},
+      stageKind = "software",
+      existingRepoId = "",
+      stages = []
+    } = {}) {
+      const effectiveMode = mode === "initial"
+        ? (startMode === "join_cluster" ? "join_cluster" : "initial")
+        : (startMode === "join_cluster" ? "join_cluster" : "workspace");
+      const selectedFeatures = Object.entries(selectedModules || {})
+        .filter(([, on]) => Boolean(on))
+        .map(([id]) => id)
+        .sort();
+      const cleanProviders = {};
+      for (const [cap, prov] of Object.entries(providerChoices || {})) {
+        const c = String(cap || "").trim();
+        const p = String(prov || "").trim();
+        if (c && p) cleanProviders[c] = p;
+      }
+      return {
+        contract_version: CAPABILITY_CONTRACT_VERSION,
+        mode: effectiveMode,
+        selected_features: selectedFeatures,
+        provider_choices: cleanProviders,
+        stage_kind: selectedModules?.stages ? (stageKind === "generic" ? "generic" : "software") : "",
+        existing_repo_id: String(existingRepoId || "").trim(),
+        stages_count: Array.isArray(stages) ? stages.length : 0
+      };
+    }
+
+    // AC4: Legacy servers NEVER receive unsupported capability/provider fields; v1 payload remains untouched.
+    function attachCapabilitiesToApplyPayload(baseV1Payload, {
+      serverSupported = false,
+      selectedModules = {},
+      providerChoices = {},
+      stageKind = "software"
+    } = {}) {
+      if (!serverSupported) {
+        return baseV1Payload;
+      }
+      const next = { ...baseV1Payload };
+      const cleanProviders = {};
+      for (const [cap, prov] of Object.entries(providerChoices || {})) {
+        const c = String(cap || "").trim();
+        const p = String(prov || "").trim();
+        if (c && p) cleanProviders[c] = p;
+      }
+      if (Object.keys(cleanProviders).length > 0) {
+        next.provider_choices = cleanProviders;
+      }
+      if (selectedModules?.stages && Array.isArray(next.stages) && next.stages.length > 0) {
+        next.stages = next.stages.map(st => ({
+          ...st,
+          stage_kind: stageKind === "generic" ? "generic" : "software"
+        }));
+      }
+      return next;
+    }
+
+    return Object.freeze({
+      CAPABILITY_CONTRACT_VERSION,
+      CONDITION_GROUPS,
+      capabilityEndpoints,
+      parseCapabilitiesEnvelope,
+      resolveMultiProviderCapabilities,
+      missingExplicitProviders,
+      evaluateStageRepositoryRequirement,
+      summarizeStageConditions,
+      buildCapabilityPreviewPayload,
+      attachCapabilitiesToApplyPayload
+    });
+  })();
+  if (typeof globalThis !== "undefined") globalThis.NervOnboardingCapabilities = NervOnboardingCapabilities;
   function openProvisioningModal(mode = "workspace", opts = {}) {
     const isInitial = mode === "initial";
     const existing = $("nerv-provision-overlay");
@@ -13157,18 +14554,31 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       featureCatalog,
       featureOpts
     );
+    const capApi = typeof NervOnboardingCapabilities !== "undefined" ? NervOnboardingCapabilities : null;
+    const capState = {
+      supported: false,
+      envelope: null,
+      preview: null,
+      providerChoices: Object.create(null),
+      stageKind: "software",
+      existingRepoIds: [],
+      loading: false,
+    };
     const provState = {
       selectedHarness: "",
       discoveredHarnesses: [],
       lastForkToggledId: "",
       parsedJoinNodeId: "",
       parsedJoinCert: "",
+      capState,
     };
     let reviewCtrl = null;
+    let stageCapCtrl = null;
     const activateSetupDockBridge = (...a) => reviewCtrl?.activateSetupDockBridge(...a);
     const syncWizardView = (...a) => reviewCtrl?.syncWizardView(...a);
     const runProvisionGuideTour = (...a) => reviewCtrl?.runProvisionGuideTour(...a);
     const loadDiscovery = (...a) => reviewCtrl?.loadDiscovery(...a);
+    const syncStageCapabilityUI = (...a) => stageCapCtrl?.syncStageCapabilityUI?.(...a);
 
     const overlay = document.createElement("div");
     overlay.id = "nerv-provision-overlay";
@@ -13440,6 +14850,44 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const checkAndShowStepErrors = (stepId) => {
       clearStepErrors(stepId);
+      if (stepId === "modules" && capApi && capState.supported) {
+        const selMap = selectedModulesFromToggles(toggles, featureCatalog, featureOpts);
+        const multiProvs = capApi.resolveMultiProviderCapabilities(capState.preview || capState.envelope, selMap);
+        const missingProvs = capApi.missingExplicitProviders(multiProvs, capState.providerChoices);
+        if (missingProvs.length > 0) {
+          const msg = t("setup.cap.provider.missingError", "복수 제공자가 있는 기능은 사용할 제공자를 직접 선택해야 합니다.");
+          const errBox = stepErrorBoxes[stepId];
+          if (errBox) {
+            errBox.textContent = msg;
+            errBox.hidden = false;
+          }
+          const firstKey = typeof missingProvs[0] === "string" ? missingProvs[0] : missingProvs[0]?.capability;
+          const selEl = firstKey ? overlay.querySelector(`[data-provider-cap="${CSS.escape(firstKey)}"]`) : null;
+          selEl?.focus?.();
+          return false;
+        }
+      }
+      if (stepId === "stages" && capApi && toggles.enableStages) {
+        const stageRepoReq = capApi.evaluateStageRepositoryRequirement({
+          stagesSelected: true,
+          stageKind: capState.stageKind,
+          repoSelected: Boolean(toggles.enableRepo),
+          newRepos: collectRepoRows(),
+          existingRepoIds: capState.existingRepoIds,
+          selectedRepoId: collectStageRows().map(s => s.target_repo_id).find(Boolean) || "",
+        });
+        if (stageRepoReq.blocked) {
+          const msg = t("setup.stage.repoBlocker.title", "소프트웨어 배포 스테이지를 저장하려면 연결된 저장소가 필요합니다.");
+          const errBox = stepErrorBoxes[stepId];
+          if (errBox) {
+            errBox.textContent = msg;
+            errBox.hidden = false;
+          }
+          syncStageCapabilityUI();
+          overlay.querySelector("#prov-stage-connect-repo-btn")?.focus?.();
+          return false;
+        }
+      }
       const res = validateProvisionStep(stepId, collectFieldValues(), toggles, isInitial);
       if (res.valid) return true;
       res.errors.forEach((e, idx) => {
@@ -13723,12 +15171,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         provState.lastForkToggledId = nextVal ? modId : "";
         syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts), optsMod.stayOnId || "");
         syncWizardView("none");
+        renderCapabilityGuidance();
+        refreshCapabilityPreview();
+        syncStageCapabilityUI();
       }
     };
 
     const syncSeatRepoOptions = () => {
       const validRepos = collectRepoRows().filter(r => r.id);
-      const opts = [
+      const seatOpts = [
         {value: "", label: t("setup.seat.repoNone", "저장소 미지정 (워크스페이스 기본)")},
         ...validRepos.map(r => ({value: r.id, label: r.path ? `${r.id} (${r.path})` : r.id})),
       ];
@@ -13738,16 +15189,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const nextDesired = (cur && validRepos.some(r => r.id === cur))
           ? cur
           : (validRepos.length === 1 ? validRepos[0].id : "");
-        syncSelectOptions(entry.repoField, opts, nextDesired);
+        syncSelectOptions(entry.repoField, seatOpts, nextDesired);
       }
+      const existingOnly = (capState.existingRepoIds || [])
+        .filter(id => id && !validRepos.some(r => r.id === id))
+        .map(id => ({value: id, label: `${id} (${t("setup.stage.existingRepoTag", "기존 저장소")})`}));
+      const stageRepoOpts = [
+        {value: "", label: t("setup.seat.repoNone", "저장소 미지정 (워크스페이스 기본)")},
+        ...validRepos.map(r => ({value: r.id, label: r.path ? `${r.id} (${r.path})` : r.id})),
+        ...existingOnly,
+      ];
+      const allStageRepoIds = new Set([...validRepos.map(r => r.id), ...(capState.existingRepoIds || [])]);
       for (const entry of stageEntries) {
         if (!entry.repoField) continue;
         const cur = String(entry.repoField.value || "").trim();
-        const nextDesired = (cur && validRepos.some(r => r.id === cur))
+        const nextDesired = (cur && allStageRepoIds.has(cur))
           ? cur
-          : (validRepos.length === 1 ? validRepos[0].id : "");
-        syncSelectOptions(entry.repoField, opts, nextDesired);
+          : (allStageRepoIds.size === 1 ? [...allStageRepoIds][0] : "");
+        syncSelectOptions(entry.repoField, stageRepoOpts, nextDesired);
       }
+      syncStageCapabilityUI();
     };
 
     const syncAllHarnessSelects = () => {
@@ -14146,6 +15607,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     modulesHead.append(modulesSummary);
     modulesContent.append(modulesHead);
 
+    const capBanner = document.createElement("div");
+    capBanner.id = "provision-cap-banner";
+    capBanner.className = "provision-cap-banner";
+    capBanner.hidden = true;
+    modulesContent.append(capBanner);
+
     const modulesGroupsWrap = document.createElement("div");
     modulesGroupsWrap.id = "provision-modules-grid";
     modulesGroupsWrap.className = "provision-module-groups";
@@ -14203,12 +15670,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
         const mTitleWrap = document.createElement("div");
         mTitleWrap.className = "provision-module-title-wrap";
+        const mTitleLine = document.createElement("div");
+        mTitleLine.className = "provision-module-title-line";
         const mTitle = document.createElement("strong");
         mTitle.textContent = t(mod.titleKey, mod.id);
+        const capBadge = document.createElement("span");
+        capBadge.className = "provision-cap-state-badge";
+        capBadge.hidden = true;
+        mTitleLine.append(mTitle, capBadge);
         const mSummary = document.createElement("span");
         mSummary.textContent = t(mod.summaryKey, "");
-        mTitleWrap.append(mTitle, mSummary);
+        mTitleWrap.append(mTitleLine, mSummary);
         mHead.append(cb, mTitleWrap);
+
+        const capReasons = document.createElement("div");
+        capReasons.className = "provision-cap-reasons";
+        capReasons.hidden = true;
 
         const mGuide = document.createElement("div");
         mGuide.className = "provision-module-guide";
@@ -14225,25 +15702,243 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         offP.append(offLbl, document.createTextNode(t(mod.offKey, "")));
         mGuide.append(onP, offP);
 
-        mCard.append(mHead, mGuide);
+        mCard.append(mHead, capReasons, mGuide);
         mCard.tabIndex = 0;
         mCard.addEventListener("keydown", (ev) => {
-          if (ev.target === cb) return;
+          if (ev.target === cb || ev.target.closest?.(".provision-cap-reason-action")) return;
           if (ev.key === "Enter" || ev.key === " ") {
             ev.preventDefault();
             setForkModuleSelected(mod.id, !toggles[mod.toggleKey], {stayOnId: "modules"});
           }
         });
-        mCard.addEventListener("click", () => {
+        mCard.addEventListener("click", (ev) => {
+          if (ev.target.closest?.(".provision-cap-reason-action")) return;
           setForkModuleSelected(mod.id, !toggles[mod.toggleKey], {stayOnId: "modules"});
         });
-        moduleCardControls[mod.id] = {card: mCard, checkbox: cb};
+        moduleCardControls[mod.id] = {card: mCard, checkbox: cb, capBadge, capReasons};
         gGrid.append(mCard);
       }
       grpSec.append(gGrid);
       modulesGroupsWrap.append(grpSec);
     }
     modulesContent.append(modulesGroupsWrap);
+
+    const providerChoicesBox = document.createElement("section");
+    providerChoicesBox.id = "provision-provider-choices";
+    providerChoicesBox.className = "provision-provider-choices";
+    providerChoicesBox.hidden = true;
+    modulesContent.append(providerChoicesBox);
+
+    const renderCapabilityGuidance = () => {
+      if (!capApi) return;
+      const env = capState.preview || capState.envelope;
+      if (!capState.supported || !env) {
+        capBanner.hidden = true;
+        providerChoicesBox.hidden = true;
+        providerChoicesBox.replaceChildren();
+        for (const modId of Object.keys(moduleCardControls)) {
+          const ctrl = moduleCardControls[modId];
+          if (ctrl.capBadge) ctrl.capBadge.hidden = true;
+          if (ctrl.capReasons) {
+            ctrl.capReasons.hidden = true;
+            ctrl.capReasons.replaceChildren();
+          }
+          ctrl.card?.classList.remove("is-cap-blocked", "is-cap-disabled");
+        }
+        return;
+      }
+
+      capBanner.hidden = false;
+      capBanner.className = `provision-cap-banner${env.valid === false ? " is-blocked" : " is-ready"}`;
+      capBanner.textContent = env.valid === false
+        ? t("setup.cap.bannerBlocked", "서버 기능 의존성 판정에서 확인이 필요한 항목이 있습니다. 아래 안내를 확인해 주세요.")
+        : t("setup.cap.bannerReady", "서버 기능 카탈로그 기준으로 선택 가능 여부와 의존성을 표시하고 있습니다.");
+
+      const featById = env.featureById;
+      for (const modId of Object.keys(moduleCardControls)) {
+        const ctrl = moduleCardControls[modId];
+        const feat = featById instanceof Map ? featById.get(modId) : featById?.[modId];
+        if (!feat) {
+          if (ctrl.capBadge) ctrl.capBadge.hidden = true;
+          if (ctrl.capReasons) {
+            ctrl.capReasons.hidden = true;
+            ctrl.capReasons.replaceChildren();
+          }
+          ctrl.card?.classList.remove("is-cap-blocked", "is-cap-disabled");
+          continue;
+        }
+        const st = feat.effective_state || "unknown";
+        if (ctrl.capBadge) {
+          ctrl.capBadge.hidden = false;
+          ctrl.capBadge.className = `provision-cap-state-badge is-${st}`;
+          ctrl.capBadge.dataset.capState = st;
+          ctrl.capBadge.textContent = t(`setup.cap.state.${st}`, st);
+        }
+        ctrl.card?.classList.toggle("is-cap-blocked", st === "blocked");
+        ctrl.card?.classList.toggle("is-cap-disabled", st === "disabled");
+
+        if (ctrl.capReasons) {
+          ctrl.capReasons.replaceChildren();
+          const reasons = Array.isArray(feat.reasons) ? feat.reasons : [];
+          if (reasons.length === 0) {
+            ctrl.capReasons.hidden = true;
+          } else {
+            ctrl.capReasons.hidden = false;
+            for (const r of reasons) {
+              const row = document.createElement("div");
+              row.className = `provision-cap-reason is-${st}`;
+              if (r.code) row.dataset.reasonCode = r.code;
+              const msg = document.createElement("span");
+              msg.className = "provision-cap-reason-text";
+              msg.textContent = r.message || r.code || "";
+              row.append(msg);
+              const guidance = r.remediation || "";
+              if (guidance) {
+                const rem = document.createElement("small");
+                rem.className = "provision-cap-reason-remediation";
+                rem.textContent = guidance;
+                row.append(rem);
+              }
+              const targetFeatureId = r.target_id || r.feature_id || "";
+              if (targetFeatureId && moduleCardControls[targetFeatureId]) {
+                const act = document.createElement("button");
+                act.type = "button";
+                act.className = "provision-cap-reason-action";
+                act.textContent = t("setup.cap.action.enableFeature", "{id} 함께 선택", {id: targetFeatureId});
+                act.onclick = (ev) => {
+                  ev.stopPropagation();
+                  setForkModuleSelected(targetFeatureId, true, {stayOnId: "modules"});
+                };
+                row.append(act);
+              } else if (r.action_path || feat.later_path) {
+                const targetPath = r.action_path || feat.later_path;
+                const pathHint = document.createElement("span");
+                pathHint.className = "provision-cap-reason-path";
+                pathHint.textContent = t("setup.cap.action.laterPath", "설정 경로: {path}", {path: targetPath});
+                row.append(pathHint);
+              }
+              ctrl.capReasons.append(row);
+            }
+          }
+        }
+      }
+
+      const selMap = selectedModulesFromToggles(toggles, featureCatalog, featureOpts);
+      const multiProvs = capApi.resolveMultiProviderCapabilities(env, selMap);
+      providerChoicesBox.replaceChildren();
+      if (multiProvs.length === 0) {
+        providerChoicesBox.hidden = true;
+      } else {
+        providerChoicesBox.hidden = false;
+        const pTitle = document.createElement("h5");
+        pTitle.textContent = t("setup.cap.provider.title", "제공자 명시 선택");
+        const pDesc = document.createElement("p");
+        pDesc.className = "panel-sub";
+        pDesc.textContent = t("setup.cap.provider.desc", "동일 기능을 제공하는 구성 요소가 여러 개입니다. 사용할 제공자를 직접 선택하세요(자동 선택하지 않습니다).");
+        providerChoicesBox.append(pTitle, pDesc);
+
+        const pGrid = document.createElement("div");
+        pGrid.className = "form-grid provision-provider-grid";
+        for (const mp of multiProvs) {
+          const capKey = mp.capability;
+          const curChoice = String(capState.providerChoices[capKey] || "").trim();
+          const sel = document.createElement("md-outlined-select");
+          sel.id = `prov-provider-${capKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+          sel.dataset.providerCap = capKey;
+          sel.setAttribute("label", `${capKey} *`);
+          sel.setAttribute("required", "");
+          const optList = [
+            {value: "", label: t("setup.cap.provider.placeholder", "제공자를 직접 선택하세요 (필수)")},
+            ...mp.providers.map(p => ({
+              value: p.id,
+              label: p.label && p.label !== p.id ? `${p.label} (${p.id})` : p.id,
+            })),
+          ];
+          syncSelectOptions(sel, optList, curChoice);
+          sel.addEventListener("change", () => {
+            capState.providerChoices[capKey] = String(sel.value || "").trim();
+            clearStepErrors("modules");
+            refreshCapabilityPreview();
+          });
+          pGrid.append(sel);
+        }
+        providerChoicesBox.append(pGrid);
+      }
+      syncStageCapabilityUI();
+    };
+
+    let capPreviewSeq = 0;
+    const refreshCapabilityPreview = async () => {
+      if (!capApi || !capState.supported) return;
+      const seq = ++capPreviewSeq;
+      const ep = capApi.capabilityEndpoints(wizard.mode, {
+        zone: typeof zone !== "undefined" ? zone : "secure",
+        workspaceId: typeof workspaceID !== "undefined" ? workspaceID : "",
+        startMode: wizard.startMode || "standalone",
+      });
+      const payload = capApi.buildCapabilityPreviewPayload({
+        mode: wizard.mode,
+        startMode: wizard.startMode || "standalone",
+        zone: typeof zone !== "undefined" ? zone : "secure",
+        workspaceId: typeof workspaceID !== "undefined" ? workspaceID : "",
+        selectedModules: selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
+        providerChoices: capState.providerChoices,
+        stageKind: capState.stageKind,
+      });
+      try {
+        const raw = await setupFetch(ep.preview, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(payload),
+        });
+        if (seq !== capPreviewSeq) return;
+        const parsed = capApi.parseCapabilitiesEnvelope(raw);
+        if (parsed.supported) {
+          capState.preview = parsed;
+          renderCapabilityGuidance();
+        }
+      } catch { /* preview endpoint optional on older servers */ }
+    };
+
+    const loadServerCapabilities = async () => {
+      if (!capApi) return;
+      capState.loading = true;
+      const ep = capApi.capabilityEndpoints(wizard.mode, {
+        zone: typeof zone !== "undefined" ? zone : "secure",
+        workspaceId: typeof workspaceID !== "undefined" ? workspaceID : "",
+        startMode: wizard.startMode || "standalone",
+      });
+      try {
+        const raw = await setupFetch(ep.get);
+        const parsed = capApi.parseCapabilitiesEnvelope(raw);
+        capState.supported = Boolean(parsed.supported);
+        capState.envelope = parsed.supported ? parsed : null;
+        capState.preview = null;
+      } catch {
+        capState.supported = false;
+        capState.envelope = null;
+        capState.preview = null;
+      } finally {
+        capState.loading = false;
+      }
+      if (!isInitial) {
+        try {
+          const z = typeof zone !== "undefined" && zone ? zone : "secure";
+          const st = await setupFetch(`/api/settings?zone=${encodeURIComponent(z)}`);
+          const reposMap = st?.repos || st?.config?.repos || {};
+          if (reposMap && typeof reposMap === "object" && !Array.isArray(reposMap)) {
+            capState.existingRepoIds = Object.keys(reposMap).filter(Boolean);
+          } else if (Array.isArray(reposMap)) {
+            capState.existingRepoIds = reposMap.map(r => String(r?.id || r || "").trim()).filter(Boolean);
+          }
+          syncSeatRepoOptions();
+        } catch { /* ignore if settings unavailable */ }
+      }
+      renderCapabilityGuidance();
+      if (capState.supported) {
+        await refreshCapabilityPreview();
+      }
+    };
 
     if (!isInitial) {
       const nodeExtNote = document.createElement("p");
@@ -14351,9 +16046,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     repoActions.append(addRepoBtn);
     repoContent.append(repoActions);
 
-    const { reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly } = buildProvisionIntegrationSteps({
+    stageCapCtrl = buildProvisionIntegrationSteps({
       isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, syncSelectOptions, fields, seatEntries, stageEntries, provState, harnessSelectOptions, syncSeatRepoOptions, clearFieldError,
+      capApi, capState, toggles, wizard, setForkModuleSelected, syncWizardView, collectRepoRows, collectStageRows, refreshCapabilityPreview, clearStepErrors,
     });
+    const { reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly } = stageCapCtrl;
 
     // Dynamic declarative step cards for non-builtin / extension features
     for (const mod of modeForkModules) {
@@ -14490,13 +16187,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
 
     reviewCtrl = initProvisionReviewAndLifecycle({
-      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
+      mode, isInitial, opts, toggles, wizard, provState, capApi, capState, loadServerCapabilities, refreshCapabilityPreview, renderCapabilityGuidance, syncStageCapabilityUI, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
     });
     return overlay;
   }
   function buildProvisionIntegrationSteps(ctx) {
     const {
-      isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, syncSelectOptions, fields, seatEntries, stageEntries, provState, harnessSelectOptions, syncSeatRepoOptions, clearFieldError
+      isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, syncSelectOptions, fields, seatEntries, stageEntries, provState, harnessSelectOptions, syncSeatRepoOptions, clearFieldError,
+      capApi, capState, toggles, wizard, setForkModuleSelected, syncWizardView, collectRepoRows, collectStageRows, refreshCapabilityPreview, clearStepErrors
     } = ctx;
 
     // --- Fork Step: seats (Dynamic Multi-Seat Team Cards) ---
@@ -14772,6 +16470,100 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     // --- Fork Step: stages (v1 Multi-Stage with explicit PR/Back-Merge policy, optional advanced release_policy & milestones, read-only approved runners) ---
     const stageContent = makeStepCard(stepById.stages, stepIndexOf("stages"));
+
+    const stageKindBox = document.createElement("div");
+    stageKindBox.id = "prov-stage-kind-box";
+    stageKindBox.className = "provision-stage-kind-box";
+    const stageKindGrid = document.createElement("div");
+    stageKindGrid.className = "form-grid";
+    const stageKindField = addSelect(
+      stageKindGrid,
+      "prov-stage-kind",
+      t("setup.stage.kind.label", "단계 유형"),
+      [
+        {value: "software", label: t("setup.stage.kind.software", "소프트웨어 배포 (Git 저장소 필요)")},
+        {value: "generic", label: t("setup.stage.kind.generic", "범용 단계 (Git 연결 없이 사용 가능)")},
+      ],
+      capState ? capState.stageKind : "software",
+      {spanFull: true}
+    );
+    const stageKindHint = document.createElement("p");
+    stageKindHint.id = "prov-stage-kind-hint";
+    stageKindHint.className = "panel-sub provision-stage-kind-hint";
+    stageKindBox.append(stageKindGrid, stageKindHint);
+    stageContent.append(stageKindBox);
+
+    const stageRepoBlocker = document.createElement("div");
+    stageRepoBlocker.id = "prov-stage-repo-blocker";
+    stageRepoBlocker.className = "provision-stage-repo-blocker";
+    stageRepoBlocker.setAttribute("role", "alert");
+    stageRepoBlocker.hidden = true;
+    const blockerTitle = document.createElement("strong");
+    blockerTitle.textContent = t("setup.stage.repoBlocker.title", "소프트웨어 배포 스테이지를 저장하려면 연결된 저장소가 필요합니다.");
+    const blockerDesc = document.createElement("p");
+    blockerDesc.textContent = t("setup.stage.repoBlocker.desc", "작업 저장소를 새로 연결하거나, Git 저장소가 필요 없는 범용 단계로 전환해 주세요.");
+    const blockerActions = document.createElement("div");
+    blockerActions.className = "provision-stage-repo-blocker-actions";
+    const connectRepoBtn = document.createElement("md-filled-tonal-button");
+    connectRepoBtn.id = "prov-stage-connect-repo-btn";
+    connectRepoBtn.type = "button";
+    connectRepoBtn.textContent = t("setup.stage.repoBlocker.connectBtn", "새 저장소 연결하기 →");
+    connectRepoBtn.onclick = () => {
+      if (typeof setForkModuleSelected === "function") {
+        setForkModuleSelected("repo", true, {stayOnId: "repo"});
+      }
+      if (wizard) {
+        stepProvisionWizard(wizard, "goto", "repo");
+        syncWizardView?.("back");
+      }
+    };
+    const switchGenericBtn = document.createElement("md-outlined-button");
+    switchGenericBtn.id = "prov-stage-switch-generic-btn";
+    switchGenericBtn.type = "button";
+    switchGenericBtn.textContent = t("setup.stage.repoBlocker.switchGenericBtn", "범용 단계로 전환");
+    switchGenericBtn.onclick = () => {
+      if (capState) capState.stageKind = "generic";
+      stageKindField.value = "generic";
+      stageKindField.setAttribute("value", "generic");
+      if (typeof clearStepErrors === "function") clearStepErrors("stages");
+      syncStageCapabilityUI();
+      if (typeof refreshCapabilityPreview === "function") refreshCapabilityPreview();
+    };
+    blockerActions.append(connectRepoBtn, switchGenericBtn);
+    stageRepoBlocker.append(blockerTitle, blockerDesc, blockerActions);
+    stageContent.append(stageRepoBlocker);
+
+    const stageCondGuide = document.createElement("section");
+    stageCondGuide.id = "prov-stage-conditions-guide";
+    stageCondGuide.className = "provision-stage-conditions-guide";
+    const condTitle = document.createElement("h5");
+    condTitle.textContent = t("setup.stage.cond.title", "PR · 자동화 · 역병합 · CI 조건 구분");
+    const condGrid = document.createElement("div");
+    condGrid.className = "provision-stage-conditions-grid";
+    const condSpecs = [
+      {id: "pr_usage", titleKey: "setup.stage.cond.prUsage.title", descKey: "setup.stage.cond.prUsage.desc"},
+      {id: "pr_automation", titleKey: "setup.stage.cond.prAutomation.title", descKey: "setup.stage.cond.prAutomation.desc"},
+      {id: "backmerge", titleKey: "setup.stage.cond.backmerge.title", descKey: "setup.stage.cond.backmerge.desc"},
+      {id: "ci", titleKey: "setup.stage.cond.ci.title", descKey: "setup.stage.cond.ci.desc"},
+    ];
+    const condCards = Object.create(null);
+    for (const cs of condSpecs) {
+      const card = document.createElement("div");
+      card.className = "provision-stage-cond-card";
+      card.dataset.condId = cs.id;
+      const h = document.createElement("strong");
+      h.textContent = t(cs.titleKey, cs.id);
+      const p = document.createElement("p");
+      p.textContent = t(cs.descKey, "");
+      const meta = document.createElement("small");
+      meta.className = "provision-stage-cond-meta";
+      card.append(h, p, meta);
+      condGrid.append(card);
+      condCards[cs.id] = {card, meta};
+    }
+    stageCondGuide.append(condTitle, condGrid);
+    stageContent.append(stageCondGuide);
+
     const stagesList = document.createElement("div");
     stagesList.id = "provision-stages-list";
     stagesList.className = "provision-dyn-list";
@@ -15015,8 +16807,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           clearFieldError(bmCheckField.id);
         }
       };
-      prField.addEventListener("change", syncPolicyVisibility);
-      bmModeField.addEventListener("change", syncPolicyVisibility);
+      prField.addEventListener("change", () => {
+        syncPolicyVisibility();
+        syncStageCapabilityUI();
+      });
+      bmModeField.addEventListener("change", () => {
+        syncPolicyVisibility();
+        syncStageCapabilityUI();
+      });
+      repoField.addEventListener("change", () => {
+        syncStageCapabilityUI();
+      });
       syncPolicyVisibility();
 
       // Optional Advanced Release Settings (release_policy + milestones + read-only approved runners)
@@ -15326,11 +17127,66 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     };
 
-    return { reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly };
+    const syncStageCapabilityUI = () => {
+      const kind = capState ? (capState.stageKind === "generic" ? "generic" : "software") : "software";
+      if (String(stageKindField.value || "") !== kind) {
+        stageKindField.value = kind;
+        stageKindField.setAttribute("value", kind);
+      }
+      stageKindHint.textContent = kind === "generic"
+        ? t("setup.stage.kind.genericHint", "Git 저장소를 연결하지 않아도 범용 검증·승인 단계를 구성하고 저장할 수 있습니다.")
+        : t("setup.stage.kind.softwareHint", "소프트웨어 배포는 기존 저장소를 선택하거나 새 저장소를 연결해야 저장할 수 있습니다.");
+
+      if (capApi) {
+        const stageRows = typeof collectStageRows === "function" ? collectStageRows() : [];
+        const newRepos = typeof collectRepoRows === "function" ? collectRepoRows() : [];
+        const repoReq = capApi.evaluateStageRepositoryRequirement({
+          stagesSelected: Boolean(toggles && toggles.enableStages),
+          stageKind: kind,
+          repoSelected: Boolean(toggles && toggles.enableRepo),
+          newRepos,
+          existingRepoIds: capState ? capState.existingRepoIds : [],
+          selectedRepoId: stageRows.map(s => s.target_repo_id).find(Boolean) || "",
+        });
+        stageRepoBlocker.hidden = !repoReq.blocked;
+        stageRepoBlocker.dataset.reason = repoReq.reasonCode || "";
+
+        const env = capState ? (capState.preview || capState.envelope) : null;
+        const serverStagesFeat = env?.featureById instanceof Map ? env.featureById.get("stages") : (env?.featureById?.stages || null);
+        const summary = capApi.summarizeStageConditions(stageRows[0] || {}, serverStagesFeat);
+        for (const condId of ["pr_usage", "pr_automation", "backmerge", "ci"]) {
+          const item = summary[condId];
+          const ref = condCards[condId];
+          if (!item || !ref) continue;
+          ref.card.dataset.active = item.active ? "true" : "false";
+          ref.card.classList.toggle("is-active", Boolean(item.active));
+          const reqLabels = (item.serverConditions || [])
+            .flatMap(sc => Array.isArray(sc?.requires) ? sc.requires.map(r => r?.capability) : [])
+            .filter(Boolean);
+          ref.meta.textContent = reqLabels.length > 0
+            ? `${t("setup.stage.cond.requiresLabel", "필요 기능")}: ${[...new Set(reqLabels)].join(", ")}`
+            : "";
+          ref.meta.hidden = reqLabels.length === 0;
+        }
+      } else {
+        stageRepoBlocker.hidden = true;
+      }
+    };
+
+    stageKindField.addEventListener("change", () => {
+      const nextKind = String(stageKindField.value || "software").trim().toLowerCase() === "generic" ? "generic" : "software";
+      if (capState) capState.stageKind = nextKind;
+      if (typeof clearStepErrors === "function") clearStepErrors("stages");
+      syncStageCapabilityUI();
+      if (typeof refreshCapabilityPreview === "function") refreshCapabilityPreview();
+    });
+    syncStageCapabilityUI();
+
+    return { reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, syncStageCapabilityUI };
   }
   function initProvisionReviewAndLifecycle(ctx) {
     const {
-      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn
+      mode, isInitial, opts, toggles, wizard, provState, capApi, capState, loadServerCapabilities, refreshCapabilityPreview, renderCapabilityGuidance, syncStageCapabilityUI, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn
     } = ctx;
     let selectedModel = "";
     let tourRunning = false;
@@ -15482,9 +17338,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             instructions: s.instructions,
           }))
         : [];
+      const isGenericStage = capState && capState.stageKind === "generic";
       const stages = (!isJoinMode && toggles.enableStages)
         ? collectStageRows()
-          .map(st => normalizeStageSpecV1(st, {target_repo_id: firstRepoId, ci_connector: connName}))
+          .map(st => normalizeStageSpecV1(st, {target_repo_id: isGenericStage ? "" : firstRepoId, ci_connector: connName}))
           .filter(Boolean)
         : [];
 
@@ -15532,14 +17389,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         seats,
         stages,
       };
-      return buildOnboardingApiPayload(
+      const selMods = selectedModulesFromToggles(toggles, featureCatalog, featureOpts);
+      const basePayload = buildOnboardingApiPayload(
         rawDraft,
-        selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
+        selMods,
         wizard.mode,
         wizard.startMode || "standalone",
         featureCatalog,
         featureOpts
       );
+      if (capApi && capState) {
+        return capApi.attachCapabilitiesToApplyPayload(basePayload, {
+          serverSupported: Boolean(capState.supported),
+          selectedModules: selMods,
+          providerChoices: capState.providerChoices,
+          stageKind: toggles.enableStages ? capState.stageKind : "",
+        });
+      }
+      return basePayload;
     };
 
     const renderReviewSummary = () => {
@@ -15596,8 +17463,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (id === "stages") {
           const stRows = collectStageRows();
           const stValid = validateMultiStages(stRows);
+          if (capApi && capState) {
+            const stageRepoReq = capApi.evaluateStageRepositoryRequirement({
+              stagesSelected: true,
+              stageKind: capState.stageKind,
+              repoSelected: Boolean(toggles.enableRepo),
+              newRepos: collectRepoRows(),
+              existingRepoIds: capState.existingRepoIds,
+              selectedRepoId: stRows.map(s => s.target_repo_id).find(Boolean) || "",
+            });
+            if (stageRepoReq.blocked) {
+              return t("setup.stage.repoBlocker.title", "소프트웨어 배포 스테이지를 저장하려면 연결된 저장소가 필요합니다.");
+            }
+          }
           if (!stValid.valid || !Array.isArray(plan.stages) || !plan.stages.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
-          return plan.stages.map(s => `${s.project_id} (PR:${s.pr_usage} · BM:${s.back_merge_mode})`).join(" → ");
+          const kindLabel = capState?.stageKind === "generic"
+            ? t("setup.stage.kind.genericShort", "범용")
+            : t("setup.stage.kind.softwareShort", "소프트웨어");
+          return `[${kindLabel}] ` + plan.stages.map(s => `${s.project_id} (PR:${s.pr_usage} · BM:${s.back_merge_mode})`).join(" → ");
         }
         return t("setup.ext.localPreviewNote", "이 확장 항목은 온보딩 미리보기 전용이며 서버 설정 요청에는 전송되지 않습니다.");
       };
@@ -15608,7 +17491,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (id === "endpoint") return !Array.isArray(plan.endpoints) || !plan.endpoints[0];
         if (id === "vault") return !Array.isArray(plan.vaults) || !plan.vaults[0];
         if (id === "seats") return !Array.isArray(plan.seats) || !plan.seats.length;
-        if (id === "stages") return !validateMultiStages(collectStageRows()).valid || !Array.isArray(plan.stages) || plan.stages.length === 0;
+        if (id === "stages") {
+          const stRows = collectStageRows();
+          if (capApi && capState) {
+            const stageRepoReq = capApi.evaluateStageRepositoryRequirement({
+              stagesSelected: true,
+              stageKind: capState.stageKind,
+              repoSelected: Boolean(toggles.enableRepo),
+              newRepos: collectRepoRows(),
+              existingRepoIds: capState.existingRepoIds,
+              selectedRepoId: stRows.map(s => s.target_repo_id).find(Boolean) || "",
+            });
+            if (stageRepoReq.blocked) return true;
+          }
+          return !validateMultiStages(stRows).valid || !Array.isArray(plan.stages) || plan.stages.length === 0;
+        }
         return false;
       };
 
@@ -15623,6 +17520,37 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           missing: isSel && modMissingOf(mod),
           selected: isSel,
         });
+      }
+
+      if (capApi && capState && capState.supported) {
+        const selMap = selectedModulesFromToggles(toggles, featureCatalog, featureOpts);
+        const capEnv = capState.preview || capState.envelope;
+        const multiProvs = capApi.resolveMultiProviderCapabilities(capEnv, selMap);
+        const missingProvs = capApi.missingExplicitProviders(multiProvs, capState.providerChoices);
+        if (multiProvs.length > 0) {
+          const chosenSummary = multiProvs
+            .map(mp => `${mp.capability}: ${capState.providerChoices[mp.capability] || t("setup.wizard.missingRequired", "필수 입력 필요")}`)
+            .join(", ");
+          rows.push({
+            stepId: "modules",
+            moduleId: "modules",
+            label: t("setup.cap.provider.title", "제공자 명시 선택"),
+            value: chosenSummary,
+            missing: missingProvs.length > 0,
+            selected: true,
+          });
+        }
+        if (capState.preview && capState.preview.valid === false) {
+          const diagTexts = (capState.preview.diagnostics || []).map(d => d.message || d.detail || d.code).filter(Boolean);
+          rows.push({
+            stepId: "modules",
+            moduleId: "modules",
+            label: t("setup.cap.previewBlockedLabel", "서버 기능 의존성 판정"),
+            value: diagTexts[0] || t("setup.cap.bannerBlocked", "서버 기능 의존성 판정에서 확인이 필요한 항목이 있습니다."),
+            missing: true,
+            selected: true,
+          });
+        }
       }
 
       let hasMissing = false;
@@ -15955,6 +17883,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         : (isInitial
           ? t("setup.applyInitialBtn", "구성 적용 및 NERV 시작")
           : t("setup.applyWorkspaceBtn", "워크스페이스 일괄 생성"));
+      if (cur.id === "modules" && typeof renderCapabilityGuidance === "function") {
+        renderCapabilityGuidance();
+      }
+      if (cur.id === "stages" && typeof syncStageCapabilityUI === "function") {
+        syncStageCapabilityUI();
+      }
       if (isLast) {
         runAutoReviewDryRun();
       }
@@ -16430,6 +18364,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
         }
       } catch { /* ignore discovery error on unauthenticated state */ }
+      if (typeof loadServerCapabilities === "function") {
+        await loadServerCapabilities();
+      }
     };
 
     syncWizardView();
@@ -21897,14 +23834,347 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       hideShortcutPeekOverlay();
     });
   }
+  // CASE-NERV-1251: Pure Agent Dock domain model (zero DOM dependencies).
+  // Separates stream block normalization, duration/time formatting, markdown stripping, token parsing,
+  // todo extraction, and inbox matching from 48-agent-dock-render.js DOM rendering.
+  const NervAgentDockModel = (() => {
+    function formatElapsedDuration(startedAtIso, nowMs = Date.now()) {
+      const startMs = startedAtIso ? Date.parse(startedAtIso) : NaN;
+      if (!Number.isFinite(startMs) || startMs <= 0) return "";
+      const diffSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+      if (diffSec < 60) return `${diffSec}s`;
+      const min = Math.floor(diffSec / 60);
+      const sec = diffSec % 60;
+      return `${min}m ${String(sec).padStart(2, "0")}s`;
+    }
+
+    function mergeToolBlockItems(blk, parseToolCallLineFn) {
+      if (Array.isArray(blk?.items) && blk.items.length > 0) return blk.items;
+      const lines = Array.isArray(blk?.lines) ? blk.lines : [];
+      const parser = typeof parseToolCallLineFn === "function" ? parseToolCallLineFn : (line => ({ name: String(line || "tool"), status: "done" }));
+      const items = [];
+      const byCallId = new Map();
+      for (const line of lines) {
+        const tc = parser(line);
+        if (tc.status === "done" || tc.status === "fail") {
+          let target = null;
+          if (tc.callId && byCallId.has(tc.callId)) {
+            target = byCallId.get(tc.callId);
+            byCallId.delete(tc.callId);
+          } else if (tc.name) {
+            const low = tc.name.toLowerCase();
+            for (let i = items.length - 1; i >= 0; i--) {
+              if (items[i].status === "running" && items[i].name && items[i].name.toLowerCase() === low) {
+                target = items[i];
+                if (target.callId) byCallId.delete(target.callId);
+                break;
+              }
+            }
+          }
+          if (target) {
+            target.status = tc.status;
+            target.failed = tc.failed;
+            if (tc.out) target.out = tc.out;
+            if (tc.duration) target.duration = tc.duration;
+            continue;
+          }
+        }
+        if (!tc.name) tc.name = tc.callId || "tool";
+        items.push(tc);
+        if (tc.status === "running" && tc.callId) byCallId.set(tc.callId, tc);
+      }
+      return items;
+    }
+
+    function normalizeActivityBlocks(blocks, { isLive = false, cancelled = false, parseToolCallLine } = {}) {
+      if (!Array.isArray(blocks) || blocks.length === 0) return [];
+      const out = [];
+      const allTools = [];
+      const runningByCallId = new Map();
+      const finishTools = ({ onlyNoCallId = false } = {}) => {
+        for (const tc of allTools) {
+          if (tc.status !== "running") continue;
+          if (onlyNoCallId && tc.callId) continue;
+          tc.status = "done";
+          tc.running = false;
+          if (tc.callId) runningByCallId.delete(tc.callId);
+        }
+      };
+      const finishCompactions = () => {
+        for (const b of out) {
+          if (b.kind === "compaction" && b.active) b.active = false;
+        }
+      };
+
+      for (const blk of blocks) {
+        if (!blk || !blk.kind) continue;
+        if (blk.kind === "tool") {
+          finishCompactions();
+          const rawItems = Array.isArray(blk.items) && blk.items.length > 0
+            ? blk.items.map(it => ({ ...it }))
+            : mergeToolBlockItems(blk, parseToolCallLine).map(it => ({ ...it }));
+          const kept = [];
+          for (const tc of rawItems) {
+            const st = tc.status || (tc.failed ? "fail" : (tc.running ? "running" : "done"));
+            tc.status = st;
+            tc.failed = st === "fail" || Boolean(tc.failed);
+            if (st === "done" || st === "fail") {
+              let target = null;
+              if (tc.callId && runningByCallId.has(tc.callId)) {
+                target = runningByCallId.get(tc.callId);
+                runningByCallId.delete(tc.callId);
+              } else if (tc.name) {
+                const low = String(tc.name).toLowerCase();
+                for (let i = allTools.length - 1; i >= 0; i--) {
+                  const cand = allTools[i];
+                  if (cand.status === "running" && cand.name && String(cand.name).toLowerCase() === low) {
+                    target = cand;
+                    if (cand.callId) runningByCallId.delete(cand.callId);
+                    break;
+                  }
+                }
+              }
+              if (target) {
+                target.status = st;
+                target.failed = tc.failed;
+                target.running = false;
+                if (tc.out) target.out = tc.out;
+                if (tc.duration) target.duration = tc.duration;
+                if (!target.name && tc.name) target.name = tc.name;
+                continue;
+              }
+            }
+            if (!tc.name) tc.name = tc.callId || "tool";
+            tc.running = st === "running";
+            kept.push(tc);
+            allTools.push(tc);
+            if (st === "running" && tc.callId) {
+              runningByCallId.set(tc.callId, tc);
+            }
+          }
+          if (kept.length > 0) {
+            out.push({ ...blk, items: kept });
+          }
+        } else if (blk.kind === "subagent") {
+          finishCompactions();
+          const st = blk.status || "done";
+          const role = blk.role || "subagent";
+          const detail = blk.detail || "";
+          if (st === "done" || st === "fail") {
+            const wantRole = role.toLowerCase();
+            let matched = null;
+            let runningCount = 0;
+            let lastRunning = null;
+            for (let i = out.length - 1; i >= 0; i--) {
+              const b = out[i];
+              if (b.kind !== "subagent" || b.status !== "running") continue;
+              runningCount++;
+              if (!lastRunning) lastRunning = b;
+              if (!matched && b.role && b.role.toLowerCase() === wantRole) matched = b;
+            }
+            const target = matched || ((wantRole === "subagent" || runningCount === 1) ? lastRunning : null);
+            if (target) {
+              target.status = st;
+              if (detail) target.detail = detail;
+              if ((!target.role || target.role === "subagent") && role) target.role = role;
+              continue;
+            }
+          }
+          out.push({ kind: "subagent", status: st, role, detail });
+        } else if (blk.kind === "compaction") {
+          if (blk.active) {
+            finishCompactions();
+            out.push({ kind: "compaction", active: true, detail: blk.detail || "", cancelled: false });
+          } else {
+            let merged = false;
+            for (let i = out.length - 1; i >= 0; i--) {
+              if (out[i].kind === "compaction" && out[i].active) {
+                out[i].active = false;
+                if (blk.detail) out[i].detail = blk.detail;
+                merged = true;
+                break;
+              }
+            }
+            finishCompactions();
+            if (!merged) out.push({ kind: "compaction", active: false, detail: blk.detail || "", cancelled: false });
+          }
+        } else if (blk.kind === "thinking") {
+          finishCompactions();
+          finishTools({ onlyNoCallId: true });
+          if (blk.text) out.push({ ...blk });
+        } else if (blk.kind === "text") {
+          if (blk.text && String(blk.text).trim()) {
+            finishCompactions();
+            finishTools({ onlyNoCallId: false });
+          }
+          if (blk.text) out.push({ ...blk });
+        } else {
+          finishCompactions();
+          out.push({ ...blk });
+        }
+      }
+
+      for (const tc of allTools) {
+        if (tc.status === "running") {
+          if (!isLive) {
+            tc.status = cancelled ? "cancelled" : "done";
+            tc.cancelled = Boolean(cancelled);
+            tc.running = false;
+          } else {
+            tc.running = true;
+            tc.cancelled = false;
+          }
+        } else {
+          tc.running = false;
+          tc.cancelled = tc.status === "cancelled";
+        }
+      }
+      for (const b of out) {
+        if (b.kind === "subagent" && b.status === "running" && !isLive) {
+          b.status = cancelled ? "cancelled" : "done";
+        } else if (b.kind === "compaction" && b.active && !isLive) {
+          b.active = false;
+          if (cancelled) b.cancelled = true;
+        }
+      }
+      return out;
+    }
+
+    function parseCompactTok(raw) {
+      const m = /^(\d+(?:\.\d+)?)([kKmM])?$/.exec(String(raw || "").trim());
+      if (!m) return 0;
+      const n = parseFloat(m[1]);
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      const u = (m[2] || "").toLowerCase();
+      if (u === "m") return Math.round(n * 1000000);
+      if (u === "k") return Math.round(n * 1000);
+      return Math.round(n);
+    }
+
+    function resolveCompactionContextLimit(seat) {
+      if (!seat || typeof seat !== "object") return 0;
+      const explicit = Number(seat.context_tokens || seat.context_window || 0);
+      if (explicit > 0) return explicit;
+      const model = String(seat.model || "").toLowerCase();
+      if (!model) return 0;
+      if (model.includes("gemini")) return 1000000;
+      if (model.includes("claude") || model.includes("gpt-5") || model.includes("codex") || model.includes("o3") || model.includes("o4")) return 200000;
+      if (model.includes("gpt-4") || model.includes("qwen") || model.includes("deepseek")) return 128000;
+      return 0;
+    }
+
+    function formatDockMessageTime(rawIso, now = new Date()) {
+      const raw = String(rawIso || "").trim();
+      if (!raw) return { label: "", title: "", iso: "" };
+      const d = new Date(raw);
+      if (Number.isNaN(d.getTime())) return { label: "", title: "", iso: "" };
+      const pad2 = n => String(n).padStart(2, "0");
+      const yyyy = d.getFullYear();
+      const mm = pad2(d.getMonth() + 1);
+      const dd = pad2(d.getDate());
+      const hh = pad2(d.getHours());
+      const min = pad2(d.getMinutes());
+      const ss = pad2(d.getSeconds());
+      const ref = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+      const sameDay = d.getFullYear() === ref.getFullYear()
+        && d.getMonth() === ref.getMonth()
+        && d.getDate() === ref.getDate();
+      return {
+        label: sameDay ? `${hh}:${min}` : `${mm}-${dd} ${hh}:${min}`,
+        title: `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`,
+        iso: d.toISOString()
+      };
+    }
+
+    function stripMarkdownToPlainText(raw) {
+      let text = String(raw || "");
+      text = text.replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, "$1");
+      text = text.replace(/`([^`]+)`/g, "$1");
+      text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
+      text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+      text = text.replace(/^#{1,6}\s+/gm, "");
+      text = text.replace(/^\s*>\s?/gm, "");
+      text = text.replace(/(\*\*|__)(.*?)\1/g, "$2");
+      text = text.replace(/(\*|_)(.*?)\1/g, "$2");
+      text = text.replace(/~~(.*?)~~/g, "$1");
+      text = text.replace(/^\s*[-*+]\s+/gm, "• ");
+      return text.replace(/\n{3,}/g, "\n\n").trim();
+    }
+
+    function normalizeStageStepStatus(raw) {
+      const s = String(raw || "").trim().toLowerCase();
+      if (s === "done" || s === "completed" || s === "passed") return "done";
+      if (s === "running" || s === "in_progress" || s === "active") return "running";
+      if (s === "failed" || s === "error" || s === "blocked" || s === "alert") return "failed";
+      return "waiting";
+    }
+
+    function extractTodosFromStreamOutput(rawOutput) {
+      if (!rawOutput) return [];
+      const lines = String(rawOutput).split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const ln = lines[i].trim();
+        if (!ln.startsWith("{") || !ln.endsWith("}")) continue;
+        if (!ln.includes('"todos"') && !ln.includes('"plan"')) continue;
+        try {
+          const obj = JSON.parse(ln);
+          const list = Array.isArray(obj?.todos) ? obj.todos : (Array.isArray(obj?.plan) ? obj.plan : null);
+          if (list && list.length > 0) return list;
+        } catch {}
+      }
+      return [];
+    }
+
+    function shortFolderLabel(rawPath) {
+      const clean = String(rawPath || "").trim().replace(/\/+$/, "");
+      if (!clean) return "";
+      const parts = clean.split("/").filter(Boolean);
+      if (parts.length <= 2) return clean;
+      return "…/" + parts.slice(-2).join("/");
+    }
+
+    function findMatchingPendingInboxItems(payloadText, seatId, focusedCaseId, activeCaseRuns) {
+      if (!payloadText) return [];
+      let data = null;
+      try { data = JSON.parse(payloadText); } catch { return []; }
+      const items = Array.isArray(data?.items) ? data.items.filter(it => it && !it.resolved) : [];
+      if (!items.length) return [];
+      const assignees = data?.assignees || {};
+      const caseSeats = data?.case_seats || {};
+      const activeCaseIds = new Set();
+      if (focusedCaseId) activeCaseIds.add(focusedCaseId);
+      for (const r of (activeCaseRuns || [])) {
+        if (r && r.case_id && (!seatId || r.seat_id === seatId)) activeCaseIds.add(r.case_id);
+      }
+      return items.filter(it => {
+        const cid = String(it.case_id || "");
+        const did = String(it.decision_id || "");
+        if (cid && activeCaseIds.has(cid)) return true;
+        if (seatId) {
+          const assigned = String(assignees[did] || caseSeats[cid] || it.seat_id || "");
+          if (assigned && assigned === seatId) return true;
+        }
+        return false;
+      });
+    }
+
+    return Object.freeze({
+      formatElapsedDuration,
+      mergeToolBlockItems,
+      normalizeActivityBlocks,
+      parseCompactTok,
+      resolveCompactionContextLimit,
+      formatDockMessageTime,
+      stripMarkdownToPlainText,
+      normalizeStageStepStatus,
+      extractTodosFromStreamOutput,
+      shortFolderLabel,
+      findMatchingPendingInboxItems
+    });
+  })();
+  if (typeof globalThis !== "undefined") globalThis.NervAgentDockModel = NervAgentDockModel;
   function formatElapsedDuration(startedAtIso) {
-    const startMs = startedAtIso ? Date.parse(startedAtIso) : NaN;
-    if (!Number.isFinite(startMs) || startMs <= 0) return "";
-    const diffSec = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
-    if (diffSec < 60) return `${diffSec}s`;
-    const min = Math.floor(diffSec / 60);
-    const sec = diffSec % 60;
-    return `${min}m ${String(sec).padStart(2, "0")}s`;
+    return NervAgentDockModel.formatElapsedDuration(startedAtIso);
   }
 
   function turnProgressBarLabel(turnState) {
@@ -22013,194 +24283,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function mergeToolBlockItems(blk) {
-    if (Array.isArray(blk?.items) && blk.items.length > 0) return blk.items;
-    const lines = Array.isArray(blk?.lines) ? blk.lines : [];
-    const items = [];
-    const byCallId = new Map();
-    for (const line of lines) {
-      const tc = parseToolCallLine(line);
-      if (tc.status === "done" || tc.status === "fail") {
-        let target = null;
-        if (tc.callId && byCallId.has(tc.callId)) {
-          target = byCallId.get(tc.callId);
-          byCallId.delete(tc.callId);
-        } else if (tc.name) {
-          const low = tc.name.toLowerCase();
-          for (let i = items.length - 1; i >= 0; i--) {
-            if (items[i].status === "running" && items[i].name && items[i].name.toLowerCase() === low) {
-              target = items[i];
-              if (target.callId) byCallId.delete(target.callId);
-              break;
-            }
-          }
-        }
-        if (target) {
-          target.status = tc.status;
-          target.failed = tc.failed;
-          if (tc.out) target.out = tc.out;
-          if (tc.duration) target.duration = tc.duration;
-          continue;
-        }
-      }
-      if (!tc.name) tc.name = tc.callId || "tool";
-      items.push(tc);
-      if (tc.status === "running" && tc.callId) byCallId.set(tc.callId, tc);
-    }
-    return items;
+    return NervAgentDockModel.mergeToolBlockItems(blk, parseToolCallLine);
   }
 
   function normalizeActivityBlocks(blocks, {isLive = false, cancelled = false} = {}) {
-    if (!Array.isArray(blocks) || blocks.length === 0) return [];
-    const out = [];
-    const allTools = [];
-    const runningByCallId = new Map();
-    const finishTools = ({onlyNoCallId = false} = {}) => {
-      for (const tc of allTools) {
-        if (tc.status !== "running") continue;
-        if (onlyNoCallId && tc.callId) continue;
-        tc.status = "done";
-        tc.running = false;
-        if (tc.callId) runningByCallId.delete(tc.callId);
-      }
-    };
-    const finishCompactions = () => {
-      for (const b of out) {
-        if (b.kind === "compaction" && b.active) b.active = false;
-      }
-    };
-
-    for (const blk of blocks) {
-      if (!blk || !blk.kind) continue;
-      if (blk.kind === "tool") {
-        finishCompactions();
-        const rawItems = Array.isArray(blk.items) && blk.items.length > 0
-          ? blk.items.map(it => ({...it}))
-          : mergeToolBlockItems(blk).map(it => ({...it}));
-        const kept = [];
-        for (const tc of rawItems) {
-          const st = tc.status || (tc.failed ? "fail" : (tc.running ? "running" : "done"));
-          tc.status = st;
-          tc.failed = st === "fail" || Boolean(tc.failed);
-          if (st === "done" || st === "fail") {
-            let target = null;
-            if (tc.callId && runningByCallId.has(tc.callId)) {
-              target = runningByCallId.get(tc.callId);
-              runningByCallId.delete(tc.callId);
-            } else if (tc.name) {
-              const low = String(tc.name).toLowerCase();
-              for (let i = allTools.length - 1; i >= 0; i--) {
-                const cand = allTools[i];
-                if (cand.status === "running" && cand.name && String(cand.name).toLowerCase() === low) {
-                  target = cand;
-                  if (cand.callId) runningByCallId.delete(cand.callId);
-                  break;
-                }
-              }
-            }
-            if (target) {
-              target.status = st;
-              target.failed = tc.failed;
-              target.running = false;
-              if (tc.out) target.out = tc.out;
-              if (tc.duration) target.duration = tc.duration;
-              if (!target.name && tc.name) target.name = tc.name;
-              continue;
-            }
-          }
-          if (!tc.name) tc.name = tc.callId || "tool";
-          tc.running = st === "running";
-          kept.push(tc);
-          allTools.push(tc);
-          if (st === "running" && tc.callId) {
-            runningByCallId.set(tc.callId, tc);
-          }
-        }
-        if (kept.length > 0) {
-          out.push({...blk, items: kept});
-        }
-      } else if (blk.kind === "subagent") {
-        finishCompactions();
-        const st = blk.status || "done";
-        const role = blk.role || "subagent";
-        const detail = blk.detail || "";
-        if (st === "done" || st === "fail") {
-          const wantRole = role.toLowerCase();
-          let matched = null;
-          let runningCount = 0;
-          let lastRunning = null;
-          for (let i = out.length - 1; i >= 0; i--) {
-            const b = out[i];
-            if (b.kind !== "subagent" || b.status !== "running") continue;
-            runningCount++;
-            if (!lastRunning) lastRunning = b;
-            if (!matched && b.role && b.role.toLowerCase() === wantRole) matched = b;
-          }
-          const target = matched || ((wantRole === "subagent" || runningCount === 1) ? lastRunning : null);
-          if (target) {
-            target.status = st;
-            if (detail) target.detail = detail;
-            if ((!target.role || target.role === "subagent") && role) target.role = role;
-            continue;
-          }
-        }
-        out.push({kind: "subagent", status: st, role, detail});
-      } else if (blk.kind === "compaction") {
-        if (blk.active) {
-          finishCompactions();
-          out.push({kind: "compaction", active: true, detail: blk.detail || "", cancelled: false});
-        } else {
-          let merged = false;
-          for (let i = out.length - 1; i >= 0; i--) {
-            if (out[i].kind === "compaction" && out[i].active) {
-              out[i].active = false;
-              if (blk.detail) out[i].detail = blk.detail;
-              merged = true;
-              break;
-            }
-          }
-          finishCompactions();
-          if (!merged) out.push({kind: "compaction", active: false, detail: blk.detail || "", cancelled: false});
-        }
-      } else if (blk.kind === "thinking") {
-        finishCompactions();
-        finishTools({onlyNoCallId: true});
-        if (blk.text) out.push({...blk});
-      } else if (blk.kind === "text") {
-        if (blk.text && String(blk.text).trim()) {
-          finishCompactions();
-          finishTools({onlyNoCallId: false});
-        }
-        if (blk.text) out.push({...blk});
-      } else {
-        finishCompactions();
-        out.push({...blk});
-      }
-    }
-
-    for (const tc of allTools) {
-      if (tc.status === "running") {
-        if (!isLive) {
-          tc.status = cancelled ? "cancelled" : "done";
-          tc.cancelled = Boolean(cancelled);
-          tc.running = false;
-        } else {
-          tc.running = true;
-          tc.cancelled = false;
-        }
-      } else {
-        tc.running = false;
-        tc.cancelled = tc.status === "cancelled";
-      }
-    }
-    for (const b of out) {
-      if (b.kind === "subagent" && b.status === "running" && !isLive) {
-        b.status = cancelled ? "cancelled" : "done";
-      } else if (b.kind === "compaction" && b.active && !isLive) {
-        b.active = false;
-        if (cancelled) b.cancelled = true;
-      }
-    }
-    return out;
+    return NervAgentDockModel.normalizeActivityBlocks(blocks, {isLive, cancelled, parseToolCallLine});
   }
 
   function renderActivityBlocks(parent, blocks, opts = {}) {
@@ -22381,28 +24468,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function parseCompactTok(raw) {
-    const m = /^(\d+(?:\.\d+)?)([kKmM])?$/.exec(String(raw || "").trim());
-    if (!m) return 0;
-    const n = parseFloat(m[1]);
-    if (!Number.isFinite(n) || n <= 0) return 0;
-    const u = (m[2] || "").toLowerCase();
-    if (u === "m") return Math.round(n * 1000000);
-    if (u === "k") return Math.round(n * 1000);
-    return Math.round(n);
+    return NervAgentDockModel.parseCompactTok(raw);
   }
 
   function resolveCompactionContextLimit(seatId) {
     const seat = (typeof dockSeats !== "undefined" && Array.isArray(dockSeats))
       ? dockSeats.find(s => s && s.seat_id === seatId)
       : null;
-    const explicit = Number(seat?.context_tokens || seat?.context_window || 0);
-    if (explicit > 0) return explicit;
-    const model = String(seat?.model || "").toLowerCase();
-    if (!model) return 0;
-    if (model.includes("gemini")) return 1000000;
-    if (model.includes("claude") || model.includes("gpt-5") || model.includes("codex") || model.includes("o3") || model.includes("o4")) return 200000;
-    if (model.includes("gpt-4") || model.includes("qwen") || model.includes("deepseek")) return 128000;
-    return 0;
+    return NervAgentDockModel.resolveCompactionContextLimit(seat);
   }
 
   function renderDockCompactionCard(active, detail, seatId) {
@@ -22519,26 +24592,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function formatDockMessageTime(rawIso, now = new Date()) {
-    const raw = String(rawIso || "").trim();
-    if (!raw) return {label: "", title: "", iso: ""};
-    const d = new Date(raw);
-    if (Number.isNaN(d.getTime())) return {label: "", title: "", iso: ""};
-    const pad2 = n => String(n).padStart(2, "0");
-    const yyyy = d.getFullYear();
-    const mm = pad2(d.getMonth() + 1);
-    const dd = pad2(d.getDate());
-    const hh = pad2(d.getHours());
-    const min = pad2(d.getMinutes());
-    const ss = pad2(d.getSeconds());
-    const ref = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
-    const sameDay = d.getFullYear() === ref.getFullYear()
-      && d.getMonth() === ref.getMonth()
-      && d.getDate() === ref.getDate();
-    return {
-      label: sameDay ? `${hh}:${min}` : `${mm}-${dd} ${hh}:${min}`,
-      title: `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`,
-      iso: d.toISOString()
-    };
+    return NervAgentDockModel.formatDockMessageTime(rawIso, now);
   }
 
   // A reader owns its snapshot independently of the rapidly patched bubble.
@@ -23134,18 +25188,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   // --- MAGI Session Context Compaction & Council Mode Controls (CASE-NERV-736) ---
   function stripMarkdownToPlainText(raw) {
-    let text = String(raw || "");
-    text = text.replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, "$1");
-    text = text.replace(/`([^`]+)`/g, "$1");
-    text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
-    text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
-    text = text.replace(/^#{1,6}\s+/gm, "");
-    text = text.replace(/^\s*>\s?/gm, "");
-    text = text.replace(/(\*\*|__)(.*?)\1/g, "$2");
-    text = text.replace(/(\*|_)(.*?)\1/g, "$2");
-    text = text.replace(/~~(.*?)~~/g, "$1");
-    text = text.replace(/^\s*[-*+]\s+/gm, "• ");
-    return text.replace(/\n{3,}/g, "\n\n").trim();
+    return NervAgentDockModel.stripMarkdownToPlainText(raw);
   }
 
   const sessionControlStateMap = new Map();
@@ -23412,11 +25455,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   let dockPendingBannerBound = false;
 
   function normalizeStageStepStatus(raw) {
-    const s = String(raw || "").trim().toLowerCase();
-    if (s === "done" || s === "completed" || s === "passed") return "done";
-    if (s === "running" || s === "in_progress" || s === "active") return "running";
-    if (s === "failed" || s === "error" || s === "blocked" || s === "alert") return "failed";
-    return "waiting";
+    return NervAgentDockModel.normalizeStageStepStatus(raw);
   }
 
   function patchStageStrip(container, stepsInput, caseState = "") {
@@ -23505,19 +25544,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function extractTodosFromStreamOutput(rawOutput) {
-    if (!rawOutput) return [];
-    const lines = String(rawOutput).split("\n");
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const ln = lines[i].trim();
-      if (!ln.startsWith("{") || !ln.endsWith("}")) continue;
-      if (!ln.includes('"todos"') && !ln.includes('"plan"')) continue;
-      try {
-        const obj = JSON.parse(ln);
-        const list = Array.isArray(obj?.todos) ? obj.todos : (Array.isArray(obj?.plan) ? obj.plan : null);
-        if (list && list.length > 0) return list;
-      } catch {}
-    }
-    return [];
+    return NervAgentDockModel.extractTodosFromStreamOutput(rawOutput);
   }
 
   function syncDockStageStrip() {
@@ -23536,11 +25563,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function shortFolderLabel(rawPath) {
-    const clean = String(rawPath || "").trim().replace(/\/+$/, "");
-    if (!clean) return "";
-    const parts = clean.split("/").filter(Boolean);
-    if (parts.length <= 2) return clean;
-    return "…/" + parts.slice(-2).join("/");
+    return NervAgentDockModel.shortFolderLabel(rawPath);
   }
 
   function syncDockFactsBar() {
@@ -23654,28 +25677,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function findMatchingPendingInboxItems(payloadText, seatId, focusedCaseId, activeCaseRuns) {
-    if (!payloadText) return [];
-    let data = null;
-    try { data = JSON.parse(payloadText); } catch { return []; }
-    const items = Array.isArray(data?.items) ? data.items.filter(it => it && !it.resolved) : [];
-    if (!items.length) return [];
-    const assignees = data?.assignees || {};
-    const caseSeats = data?.case_seats || {};
-    const activeCaseIds = new Set();
-    if (focusedCaseId) activeCaseIds.add(focusedCaseId);
-    for (const r of (activeCaseRuns || [])) {
-      if (r && r.case_id && (!seatId || r.seat_id === seatId)) activeCaseIds.add(r.case_id);
-    }
-    return items.filter(it => {
-      const cid = String(it.case_id || "");
-      const did = String(it.decision_id || "");
-      if (cid && activeCaseIds.has(cid)) return true;
-      if (seatId) {
-        const assigned = String(assignees[did] || caseSeats[cid] || it.seat_id || "");
-        if (assigned && assigned === seatId) return true;
-      }
-      return false;
-    });
+    return NervAgentDockModel.findMatchingPendingInboxItems(payloadText, seatId, focusedCaseId, activeCaseRuns);
   }
 
   function syncDockPendingInboxBanner() {

@@ -444,6 +444,13 @@
   if (rx) {
     liveEvents.pipe(rx.filter(isRelevant), rx.auditTime(250))
       .subscribe(() => { if (zone) refresh({silent:true, livePulse:true}); });
+    liveEvents.pipe(rx.filter(e => e && e.type === "capability.updated"))
+      .subscribe(e => {
+        etagCache.clear();
+        if (typeof NervSettingsCapabilities !== "undefined") {
+          NervSettingsCapabilities.handleCapabilityUpdatedEvent(e.data || e);
+        }
+      });
   }
 
   const etagCache = new Map();

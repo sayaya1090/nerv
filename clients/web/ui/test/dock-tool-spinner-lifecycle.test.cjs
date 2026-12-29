@@ -75,6 +75,7 @@ function matchesSel(node, sel) {
 }
 
 function loadDockSpinnerHelpers() {
+  const modelSrc = fs.readFileSync(path.join(webappDir, "js/47-agent-dock-model.js"), "utf8");
   const coreSrc = fs.readFileSync(path.join(webappDir, "js/30-agent-dock-core.js"), "utf8");
   const fmtSrc = fs.readFileSync(path.join(webappDir, "js/41-dock-activity-format.js"), "utf8");
   const renderSrc = fs.readFileSync(path.join(webappDir, "js/48-agent-dock-render.js"), "utf8");
@@ -112,6 +113,7 @@ function loadDockSpinnerHelpers() {
   };
 
   const code = [
+    modelSrc,
     extractFn(coreSrc, "parseLiveRunStream"),
     extractFn(fmtSrc, "parseToolCallLine"),
     extractFn(fmtSrc, "createDockFold"),

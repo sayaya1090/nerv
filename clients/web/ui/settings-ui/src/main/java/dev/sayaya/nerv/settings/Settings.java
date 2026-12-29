@@ -67,8 +67,11 @@ public class Settings implements EntryPoint {
                 if ("admin".equals(str(payload, "workspace_role"))) authPanel.renderMembershipForm(payload);
             }, fields(payload, "workspace_id", "workspace_role", "node_admin", "issuer"));
             if (canAdminWs) {
+                panel("settings-capabilities", () -> renderCapabilitiesPanel(zoneStr, wsScopeId, true), "cap", zoneStr, wsScopeId, true);
                 panel("settings-ws-resources", () -> nodeConfigPanel.renderWorkspaceConfigPanel(wsScopeId), "ws-res", wsScopeId, canAdminWs);
                 panel("settings-ws-peers", () -> peersPanel.renderPeerPairingPanel(wsScopeId), "ws-peers", wsScopeId, canAdminWs);
+            } else {
+                panel("settings-capabilities", () -> renderCapabilitiesPanel(zoneStr, wsScopeId, false), "cap", zoneStr, wsScopeId, false);
             }
             boolean canRunWsScheduler = bool(payload, "can_manage_workspace_scheduler") || canAdminWs;
             if (obj(payload, "scheduler_status") != null) {
@@ -91,6 +94,7 @@ public class Settings implements EntryPoint {
                             () -> Host.switchZone("secure"), true, Icons.SHIELD_CHECK_SOLID, false).id = "switch-secure-settings-btn";
                 }
             }, zoneStr, tierStr, isManagerSession);
+            panel("settings-capabilities", () -> renderCapabilitiesPanel(zoneStr, "", false), "cap-viewer", zoneStr);
             panel("settings-display", () -> renderDisplayPreferencesPanel(zoneStr, tierStr), zoneStr, tierStr);
             bindLivePreferencesAndSession();
             return;
@@ -100,6 +104,7 @@ public class Settings implements EntryPoint {
             activeTab = loadInitialSettingsTab();
         }
         panel("settings-tabs", this::renderCategoryTabs, "tabs", activeTab);
+        panel("settings-capabilities", () -> renderCapabilitiesPanel(zoneStr, "", canManage), "cap", zoneStr, canManage);
         panel("settings-doctor", doctorPanel::renderDoctorPanel, "doctor", canManage);
         panel("settings-scheduler", () -> doctorPanel.renderBackgroundSchedulerPanel(payload, canManage),
                 stableFields(payload, "scheduler_status", "can_manage"));
@@ -113,6 +118,26 @@ public class Settings implements EntryPoint {
         bindLivePreferencesAndSession();
         applySettingsTabVisibility(activeTab);
     }
+
+    private void renderCapabilitiesPanel(String zoneStr, String wsId, boolean canManage) {
+        HTMLElement section = add(root(), "section", "");
+        section.id = "settings-capabilities-panel";
+        section.className = "flow-panel settings-capabilities-panel";
+        section.setAttribute("data-zone", zoneStr == null ? "" : zoneStr);
+        section.setAttribute("data-workspace-id", wsId == null ? "" : wsId);
+        section.setAttribute("data-can-manage", canManage ? "true" : "false");
+        mountCapabilitiesPanel(section, zoneStr == null ? "" : zoneStr, wsId == null ? "" : wsId, canManage);
+    }
+
+    private static native void mountCapabilitiesPanel(HTMLElement container, String zoneStr, String wsId, boolean canManage) /*-{
+        if ($wnd.NervSettingsCapabilities && typeof $wnd.NervSettingsCapabilities.mount === "function") {
+            $wnd.NervSettingsCapabilities.mount(container, {
+                zone: zoneStr,
+                workspaceId: wsId,
+                canManage: canManage
+            });
+        }
+    }-*/;
 
     private void bindLivePreferencesAndSession() {
         SubscriptionBag pageBag = SubscriptionBag.forCurrentPage();
@@ -233,6 +258,7 @@ public class Settings implements EntryPoint {
             }
         }
         var map = {
+            "settings-capabilities": ["core", "resources"],
             "settings-doctor": ["core"],
             "settings-scheduler": ["core"],
             "settings-runtime": ["core", "resources"],

@@ -12,10 +12,11 @@ function read(rel) {
 }
 
 function buildControlsHarness(mockRequest, mockConfirm = () => true) {
+  const modelSrc = read('shell-ui/src/main/webapp/js/47-agent-dock-model.js');
   const src = read('shell-ui/src/main/webapp/js/48-agent-dock-render.js');
   const start = src.indexOf('  // --- MAGI Session Context Compaction & Council Mode Controls (CASE-NERV-736) ---');
   assert.ok(start > 0, 'session controls section must exist in 48-agent-dock-render.js');
-  const snippet = src.slice(start);
+  const snippet = modelSrc + '\n' + src.slice(start);
   const toasts = [];
   const win = { confirm: mockConfirm };
   const factory = new Function(

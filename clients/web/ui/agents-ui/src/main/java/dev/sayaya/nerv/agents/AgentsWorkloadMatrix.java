@@ -9,6 +9,7 @@ import com.google.gwt.storage.client.Storage;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.bridge.WorkKind;
 import dev.sayaya.nerv.bridge.WorkloadCol;
+import dev.sayaya.nerv.bridge.WorkloadModel;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import elemental2.dom.DomGlobal;
@@ -506,18 +507,17 @@ final class AgentsWorkloadMatrix {
     }
 
     private static void sortWorkloads(List<JSONObject> rows, List<String> customOrder) {
-        Map<String, Integer> rank = new HashMap<>();
-        if (customOrder != null) {
-            for (int i = 0; i < customOrder.size(); i++) {
-                String sid = customOrder.get(i);
-                if (sid != null && !sid.isEmpty() && !rank.containsKey(sid)) {
-                    rank.put(sid, i);
-                }
-            }
+        if (rows == null || rows.size() <= 1) return;
+        List<String> seatIds = new ArrayList<>(rows.size());
+        for (JSONObject wl : rows) seatIds.add(str(wl, "seat_id"));
+        List<String> orderedIds = parseStringArray(
+                WorkloadModel.sortSeatIdsJson(toJsonArrayString(seatIds), toJsonArrayString(customOrder)));
+        Map<String, Integer> rank = new HashMap<>(orderedIds.size());
+        for (int i = 0; i < orderedIds.size(); i++) {
+            rank.putIfAbsent(orderedIds.get(i), i);
         }
         rows.sort(Comparator.comparing((JSONObject wl) -> {
-            String sid = str(wl, "seat_id");
-            Integer r = rank.get(sid);
+            Integer r = rank.get(str(wl, "seat_id"));
             return r != null ? r : Integer.MAX_VALUE;
         }).thenComparing(wl -> str(wl, "seat_id")));
     }
@@ -884,54 +884,21 @@ final class AgentsWorkloadMatrix {
     }
 
     /**
-     * Defensive per-row deduplication across status buckets so the same case_id can never
-     * render in multiple columns simultaneously (priority: running > done > queued).
+     * CASE-NERV-1251: Delegates per-row deduplication across status buckets to the single-source-of-truth
+     * {@link WorkloadModel#deduplicateBucketsJson(String)} (priority: running > done > queued).
      */
     private static RowBuckets deduplicateRowBuckets(JSONObject wl) {
-        List<JSONObject> rawCurrent = toJsonObjects(values(wl, "current_work"));
-        List<JSONObject> rawRecent = toJsonObjects(values(wl, "recent_work"));
-        List<JSONObject> rawUpcoming = toJsonObjects(values(wl, "upcoming_work"));
-
-        Set<String> seenCaseIds = new LinkedHashSet<>();
-        List<JSONObject> currentItems = new ArrayList<>(rawCurrent.size());
-        for (JSONObject item : rawCurrent) {
-            if ("case".equals(str(item, "kind"))) {
-                String cid = str(item, "id");
-                if (!cid.isEmpty() && !seenCaseIds.add(cid)) continue;
-            }
-            currentItems.add(item);
+        String rawJson = wl != null ? wl.toString() : "{}";
+        JSONValue parsed = JSONParser.parseStrict(WorkloadModel.deduplicateBucketsJson(rawJson));
+        JSONObject res = parsed != null ? parsed.isObject() : null;
+        if (res == null) {
+            return new RowBuckets(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), 0, 0);
         }
-
-        int removedRecent = 0;
-        List<JSONObject> recentItems = new ArrayList<>(rawRecent.size());
-        for (JSONObject item : rawRecent) {
-            if ("case".equals(str(item, "kind"))) {
-                String cid = str(item, "id");
-                if (!cid.isEmpty() && !seenCaseIds.add(cid)) {
-                    removedRecent++;
-                    continue;
-                }
-            }
-            recentItems.add(item);
-        }
-
-        int removedUpcoming = 0;
-        List<JSONObject> upcomingItems = new ArrayList<>(rawUpcoming.size());
-        for (JSONObject item : rawUpcoming) {
-            if ("case".equals(str(item, "kind"))) {
-                String cid = str(item, "id");
-                if (!cid.isEmpty() && !seenCaseIds.add(cid)) {
-                    removedUpcoming++;
-                    continue;
-                }
-            }
-            upcomingItems.add(item);
-        }
-
-        int rawRecentTotal = Math.max(rawRecent.size(), (int) num(wl, "recent_total"));
-        int rawUpcomingTotal = Math.max(rawUpcoming.size(), (int) num(wl, "upcoming_total"));
-        int recentTotal = Math.max(recentItems.size(), rawRecentTotal - removedRecent);
-        int upcomingTotal = Math.max(upcomingItems.size(), rawUpcomingTotal - removedUpcoming);
+        List<JSONObject> upcomingItems = toJsonObjects(values(res, "upcomingItems"));
+        List<JSONObject> currentItems = toJsonObjects(values(res, "currentItems"));
+        List<JSONObject> recentItems = toJsonObjects(values(res, "recentItems"));
+        int upcomingTotal = Math.max(upcomingItems.size(), (int) num(res, "upcomingTotal"));
+        int recentTotal = Math.max(recentItems.size(), (int) num(res, "recentTotal"));
         return new RowBuckets(upcomingItems, currentItems, recentItems, upcomingTotal, recentTotal);
     }
 
@@ -954,22 +921,12 @@ final class AgentsWorkloadMatrix {
 
     private static String workloadCellSignature(List<JSONObject> cellItems) {
         if (cellItems == null || cellItems.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder();
+        JSONArray arr = new JSONArray();
         for (int i = 0; i < cellItems.size(); i++) {
-            JSONObject it = cellItems.get(i);
-            if (i > 0) sb.append(',');
-            sb.append(str(it, "kind")).append(':').append(str(it, "id"))
-              .append('@').append(str(it, "status"))
-              .append('~').append(str(it, "title"))
-              .append('|').append(str(it, "at"));
-            int todoTotal = (int) num(it, "todo_total");
-            if (todoTotal > 0) {
-                sb.append('#').append((int) num(it, "todo_current_index"))
-                  .append('/').append(todoTotal)
-                  .append(':').append(str(it, "todo_current_title"));
-            }
+            arr.set(i, cellItems.get(i));
         }
-        return sb.toString();
+        String sig = WorkloadModel.cellSignatureJson(arr.toString());
+        return sig != null ? sig : "";
     }
 
     private static String colLabelFor(String colKey) {
@@ -1156,10 +1113,8 @@ final class AgentsWorkloadMatrix {
     }
 
     private static String resolveCardMode(String colKey, JSONObject item) {
-        WorkloadCol col = WorkloadCol.fromWire(colKey);
-        if (col == WorkloadCol.RUNNING) return WorkloadCol.RUNNING.wire();
-        if (col == WorkloadCol.QUEUED) return WorkloadCol.QUEUED.wire();
-        return "error".equals(str(item, "status")) ? "error" : WorkloadCol.DONE.wire();
+        String mode = WorkloadModel.cardModeByFields(colKey, str(item, "status"), str(item, "kind"));
+        return mode != null && !mode.isEmpty() ? mode : WorkloadCol.DONE.wire();
     }
 
     private HTMLElement appendWorkloadKCard(HTMLElement container, JSONObject item, String cardMode) {
@@ -1358,38 +1313,13 @@ final class AgentsWorkloadMatrix {
 
     private static String normalizeWorkloadOutputSnippet(String raw) {
         if (raw == null || raw.isEmpty()) return "";
-        String normalized = raw.replace("\r\n", "\n").replace('\r', '\n');
-        String[] parts = normalized.split("\n");
-        List<String> clean = new ArrayList<>();
-        for (String line : parts) {
-            String t = line.trim();
-            if (t.isEmpty() || t.startsWith("```") || t.matches("^---+$")) continue;
-            t = t.replaceFirst("^#{1,6}\\s+", "")
-                    .replaceFirst("^[>*+-]\\s+", "")
-                    .replace("`", "")
-                    .replace("**", "")
-                    .replace("__", "")
-                    .replaceAll("\\s+", " ")
-                    .trim();
-            if (!t.isEmpty()) clean.add(t);
-        }
-        if (clean.isEmpty()) return "";
-        int start = Math.max(0, clean.size() - 2);
-        StringBuilder sb = new StringBuilder();
-        for (int i = start; i < clean.size(); i++) {
-            if (sb.length() > 0) sb.append(" · ");
-            sb.append(clean.get(i));
-        }
-        String res = sb.toString().trim();
-        return res.length() > 180 ? (res.substring(0, 179).trim() + "…") : res;
+        String res = WorkloadModel.normalizeOutputSnippet(raw);
+        return res != null ? res : "";
     }
 
     private static String compactIsoStamp(String iso) {
-        if (iso == null) return "";
-        String s = iso.trim();
-        if (s.length() >= 16 && s.charAt(10) == 'T') {
-            return s.substring(5, 10) + " " + s.substring(11, 16);
-        }
-        return s;
+        if (iso == null || iso.isEmpty()) return "";
+        String res = WorkloadModel.compactIsoStamp(iso);
+        return res != null ? res : "";
     }
 }

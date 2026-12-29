@@ -8,11 +8,12 @@ const path = require('node:path');
 const uiRoot = path.resolve(__dirname, '..');
 
 test('CASE-NERV-566: formatDockMessageTime formats same-day HH:mm, prior-day MM-DD HH:mm, and full title timestamp', () => {
+  const modelJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/47-agent-dock-model.js'), 'utf8');
   const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/48-agent-dock-render.js'), 'utf8');
   const startIdx = bootJs.indexOf('function formatDockMessageTime(');
   const endIdx = bootJs.indexOf('function buildDockMessageNode(');
   assert.ok(startIdx > 0 && endIdx > startIdx, 'must locate formatDockMessageTime helper');
-  const formatDockMessageTime = new Function(bootJs.slice(startIdx, endIdx) + '\nreturn formatDockMessageTime;')();
+  const formatDockMessageTime = new Function(modelJs + '\n' + bootJs.slice(startIdx, endIdx) + '\nreturn formatDockMessageTime;')();
 
   const refNow = new Date(2026, 11, 24, 11, 30, 0);
   const sameDay = new Date(2026, 11, 24, 9, 5, 12);

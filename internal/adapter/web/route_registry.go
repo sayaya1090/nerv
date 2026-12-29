@@ -209,6 +209,22 @@ var httpRouteDefs = []routeDef{
 			return func(w http.ResponseWriter, r *http.Request) { writeJSONError(w, 400, "workspace required") }
 		},
 	},
+	{
+		spec: RouteSpec{Method: http.MethodPut, Path: capabilitiesPath, ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin, WorkspaceHandler: (*Server).handleWorkspaceCapabilities},
+		bind: func(s *Server) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) { writeJSONError(w, 400, "workspace required") }
+		},
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: capabilityPreviewPath, ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin, WorkspaceHandler: (*Server).previewWorkspaceCapabilities},
+		bind: func(s *Server) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) { writeJSONError(w, 400, "workspace required") }
+		},
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/setup/capabilities/preview", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSetupCapabilities },
+	},
 	// Users, Workspaces, Cluster & Remote Handoffs
 	{
 		spec: RouteSpec{Method: http.MethodPost, Path: "/api/users/recovery", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
