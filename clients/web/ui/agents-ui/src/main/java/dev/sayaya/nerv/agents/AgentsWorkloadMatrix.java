@@ -42,6 +42,9 @@ final class AgentsWorkloadMatrix {
     boolean orderEditMode = false;
     private String draggingSeatId = null;
     private String currentScopeKey = "";
+    private String currentZone = "secure";
+    private String currentWorkspaceId = "";
+    private List<String> allKnownSeatIds = new ArrayList<>();
     private List<String> customSeatOrder = new ArrayList<>();
     private List<String> lastRenderedSeatIds = new ArrayList<>();
 
@@ -63,13 +66,24 @@ final class AgentsWorkloadMatrix {
 
         String zone = str(payload, "zone");
         String workspaceId = str(payload, "workspace_id");
+        currentZone = zone.isEmpty() ? "secure" : zone;
+        currentWorkspaceId = workspaceId;
         String scopeKey = (zone.isEmpty() ? "default" : zone) + "." + (workspaceId.isEmpty() ? "default" : workspaceId);
         if (!scopeKey.equals(currentScopeKey)) {
             currentScopeKey = scopeKey;
             lastRowHeadSignatures.clear();
             lastRenderedCellSignatures.clear();
         }
-        customSeatOrder = loadCustomOrder(scopeKey);
+        allKnownSeatIds = new ArrayList<>();
+        for (JSONValue iv : items) {
+            JSONObject obj = iv.isObject();
+            if (obj != null) {
+                String sid = str(obj, "seat_id").trim();
+                if (!sid.isEmpty()) allKnownSeatIds.add(sid);
+            }
+        }
+        Host.loadCompanionOrder(currentZone, currentWorkspaceId);
+        customSeatOrder = loadOrderFromHost(currentZone, currentWorkspaceId, allKnownSeatIds);
 
         HTMLElement sec = panel("workloads", this::mountWorkloadShell, "v2");
         if (sec == null) return null;
@@ -78,6 +92,7 @@ final class AgentsWorkloadMatrix {
                 : (HTMLElement) sec.querySelector("#companion-workloads-panel");
         if (panelEl == null) return sec;
 
+        renderOrderStatusBanner(panelEl);
         reconcileWorkloadMatrix(panelEl, items);
         return sec;
     }
@@ -123,10 +138,11 @@ final class AgentsWorkloadMatrix {
         resetOrderBtn.setAttribute("hidden", "");
         resetOrderBtn.addEventListener("click", evt -> {
             evt.preventDefault();
-            clearCustomOrder(currentScopeKey);
+            Host.resetCompanionOrder(currentZone, currentWorkspaceId);
             customSeatOrder = new ArrayList<>();
             host.rerender();
         });
+        Host.onCompanionOrderChange(() -> host.rerender());
 
         HTMLElement rangeGroup = add(headControls, "md-chip-set", "");
         rangeGroup.className = "workload-range-toggle";
@@ -327,30 +343,29 @@ final class AgentsWorkloadMatrix {
 
     private void moveCompanionOrderTo(String seatId, String targetSeatId) {
         if (seatId == null || targetSeatId == null || seatId.equals(targetSeatId) || lastRenderedSeatIds.size() < 2) return;
-        int fromIdx = lastRenderedSeatIds.indexOf(seatId);
-        int toIdx = lastRenderedSeatIds.indexOf(targetSeatId);
-        if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) return;
-
-        List<String> updated = new ArrayList<>(lastRenderedSeatIds);
-        String moved = updated.remove(fromIdx);
-        updated.add(toIdx, moved);
+        String reorderedJson = Host.reorderCompanionIds(
+                currentZone, currentWorkspaceId,
+                toJsonArrayString(allKnownSeatIds),
+                toJsonArrayString(lastRenderedSeatIds),
+                seatId, targetSeatId);
+        List<String> updated = parseStringArray(reorderedJson);
+        if (updated.isEmpty()) return;
         customSeatOrder = updated;
-        saveCustomOrder(currentScopeKey, updated);
+        Host.saveCompanionOrder(currentZone, currentWorkspaceId, reorderedJson, toJsonArrayString(allKnownSeatIds));
         host.rerender();
     }
 
     private void moveCompanionOrder(String seatId, int delta) {
         if (seatId == null || seatId.isEmpty() || lastRenderedSeatIds.size() < 2) return;
-        int idx = lastRenderedSeatIds.indexOf(seatId);
-        if (idx < 0) return;
-        int target = idx + delta;
-        if (target < 0 || target >= lastRenderedSeatIds.size()) return;
-
-        List<String> updated = new ArrayList<>(lastRenderedSeatIds);
-        String moved = updated.remove(idx);
-        updated.add(target, moved);
+        String reorderedJson = Host.reorderCompanionIds(
+                currentZone, currentWorkspaceId,
+                toJsonArrayString(allKnownSeatIds),
+                toJsonArrayString(lastRenderedSeatIds),
+                seatId, String.valueOf(delta));
+        List<String> updated = parseStringArray(reorderedJson);
+        if (updated.isEmpty()) return;
         customSeatOrder = updated;
-        saveCustomOrder(currentScopeKey, updated);
+        Host.saveCompanionOrder(currentZone, currentWorkspaceId, reorderedJson, toJsonArrayString(allKnownSeatIds));
 
         String actionName = delta < 0 ? "up" : "down";
         host.rerender();
@@ -371,6 +386,115 @@ final class AgentsWorkloadMatrix {
         };
         restoreFocus.run();
         DomGlobal.requestAnimationFrame(ts -> restoreFocus.run());
+    }
+
+    private static String toJsonArrayString(List<String> items) {
+        JSONArray arr = new JSONArray();
+        if (items != null) {
+            for (int i = 0; i < items.size(); i++) {
+                arr.set(i, new JSONString(items.get(i)));
+            }
+        }
+        return arr.toString();
+    }
+
+    private static List<String> parseStringArray(String raw) {
+        List<String> out = new ArrayList<>();
+        if (raw == null || raw.trim().isEmpty()) return out;
+        try {
+            JSONValue parsed = JSONParser.parseStrict(raw);
+            JSONArray arr = parsed == null ? null : parsed.isArray();
+            if (arr == null) return out;
+            for (int i = 0; i < arr.size(); i++) {
+                JSONValue v = arr.get(i);
+                if (v != null && v.isString() != null) {
+                    String s = v.isString().stringValue().trim();
+                    if (!s.isEmpty()) out.add(s);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    private static List<String> loadOrderFromHost(String z, String ws, List<String> knownIds) {
+        try {
+            String raw = Host.getCompanionOrderState(z, ws, toJsonArrayString(knownIds));
+            JSONValue parsed = raw == null ? null : JSONParser.parseStrict(raw);
+            JSONObject obj = parsed == null ? null : parsed.isObject();
+            if (obj == null) return new ArrayList<>();
+            JSONValue arrVal = obj.get("seat_ids");
+            return arrVal == null ? new ArrayList<>() : parseStringArray(arrVal.toString());
+        } catch (Throwable ignored) {
+            return new ArrayList<>();
+        }
+    }
+
+    private void renderOrderStatusBanner(HTMLElement panelEl) {
+        Element existing = panelEl.querySelector(".companion-order-banner");
+        HTMLElement banner;
+        if (existing instanceof HTMLElement) {
+            banner = (HTMLElement) existing;
+        } else {
+            banner = (HTMLElement) DomGlobal.document.createElement("div");
+            banner.className = "companion-order-banner";
+            Element headEl = panelEl.querySelector(".workload-panel-head");
+            if (headEl != null && headEl.nextSibling != null) {
+                panelEl.insertBefore(banner, headEl.nextSibling);
+            } else {
+                panelEl.appendChild(banner);
+            }
+        }
+        JSONObject snap = null;
+        try {
+            String raw = Host.getCompanionOrderState(currentZone, currentWorkspaceId, toJsonArrayString(allKnownSeatIds));
+            JSONValue parsed = raw == null ? null : JSONParser.parseStrict(raw);
+            snap = parsed == null ? null : parsed.isObject();
+        } catch (Throwable ignored) {}
+        if (snap == null) {
+            banner.setAttribute("hidden", "");
+            return;
+        }
+        boolean hasLegacy = bool(snap, "has_legacy");
+        String mode = str(snap, "mode");
+        boolean showMode = "browser_only".equals(mode) || "conflict".equals(mode) || "error".equals(mode);
+        if (!hasLegacy && !showMode) {
+            banner.innerHTML = "";
+            banner.setAttribute("hidden", "");
+            return;
+        }
+        banner.removeAttribute("hidden");
+        banner.innerHTML = "";
+        banner.className = "companion-order-banner " + (hasLegacy ? "is-legacy" : "is-" + mode);
+        banner.setAttribute("data-order-banner-mode", hasLegacy ? "legacy_import" : mode);
+        if (hasLegacy) {
+            int cnt = values(snap, "legacy_ids").size();
+            add(banner, "span", Labels.t("companionOrder.legacyPrompt",
+                    "이 브라우저에 저장된 과거 컴패니언 순서({0}개)를 계정 설정으로 가져올까요?", String.valueOf(cnt)))
+                    .className = "companion-order-banner-text";
+            HTMLElement actions = add(banner, "div", "");
+            actions.className = "companion-order-banner-actions";
+            HTMLElement impBtn = add(actions, "md-filled-tonal-button", Labels.t("companionOrder.legacyImportBtn", "순서 가져오기"));
+            impBtn.className = "companion-order-import-btn";
+            impBtn.addEventListener("click", evt -> {
+                evt.preventDefault();
+                Host.importLegacyCompanionOrder(currentZone, currentWorkspaceId, toJsonArrayString(allKnownSeatIds));
+            });
+            HTMLElement disBtn = add(actions, "md-text-button", Labels.t("companionOrder.legacyDismissBtn", "무시"));
+            disBtn.className = "companion-order-dismiss-btn";
+            disBtn.addEventListener("click", evt -> {
+                evt.preventDefault();
+                Host.dismissLegacyCompanionOrder(currentZone, currentWorkspaceId);
+            });
+        } else if ("browser_only".equals(mode)) {
+            add(banner, "span", Labels.t("companionOrder.browserOnly",
+                    "공유 인증 환경입니다. 컴패니언 순서는 이 브라우저에만 저장됩니다.")).className = "companion-order-banner-text";
+        } else if ("conflict".equals(mode)) {
+            add(banner, "span", Labels.t("companionOrder.conflict",
+                    "다른 세션에서 순서가 변경되어 최신 순서를 다시 불러왔습니다. 확인 후 다시 조정하세요.")).className = "companion-order-banner-text";
+        } else {
+            add(banner, "span", Labels.t("companionOrder.saveError",
+                    "컴패니언 순서 저장에 실패했습니다: {0}", str(snap, "error"))).className = "companion-order-banner-text";
+        }
     }
 
     private static String cssEscapeAttr(String raw) {

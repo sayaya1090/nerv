@@ -1,4 +1,10 @@
 {
+  "companionOrder.browserOnly": "Shared authentication detected. Companion order is saved in this browser only.",
+  "companionOrder.conflict": "Order changed in another session; reloaded the latest order. Review before editing again.",
+  "companionOrder.legacyDismissBtn": "Dismiss",
+  "companionOrder.legacyImportBtn": "Import order",
+  "companionOrder.legacyPrompt": "Import your previous browser companion order ({count} items) into your account settings?",
+  "companionOrder.saveError": "Failed to save companion order: {err}",
   "dock.turnbar.thinking": "Thinking",
   "dock.turnbar.tool": "Running tool · {tool}",
   "dock.turnbar.subagent": "Running subagent · {role}",

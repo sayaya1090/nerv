@@ -31,6 +31,12 @@ import static dev.sayaya.nerv.components.View.*;
 public class Seats implements EntryPoint {
     boolean addOpen = false;
     boolean judgeOpen = false;
+    boolean orderEditMode = false;
+    String draggingSeatId = null;
+    String currentZone = "secure";
+    String currentWorkspaceId = "";
+    List<String> allKnownSeatIds = new ArrayList<>();
+    List<String> visibleSeatIds = new ArrayList<>();
     String seatStatusFilter = "all";
     String seatSearchQuery = "";
     String lastSource = "";
@@ -53,8 +59,12 @@ public class Seats implements EntryPoint {
         lastDetail = detail == null ? "" : detail;
         JSONObject payload = parse(source);
         String scopeKey = str(payload, "zone") + "|" + str(payload, "workspace_id");
+        currentZone = str(payload, "zone").isEmpty() ? "secure" : str(payload, "zone");
+        currentWorkspaceId = str(payload, "workspace_id");
         if (!scopeKey.equals(lastScopeKey)) {
             lastScopeKey = scopeKey;
+            orderEditMode = false;
+            draggingSeatId = null;
             seatStatusFilter = "all";
             seatSearchQuery = "";
             lastRoleGapDiagnosis = null;
@@ -140,34 +150,77 @@ public class Seats implements EntryPoint {
             }
             return;
         }
-        List<JSONObject> allLocalSeats = new ArrayList<>();
+        List<JSONObject> rawLocalSeats = new ArrayList<>();
+        Map<String, JSONObject> seatById = new HashMap<>();
+        JSONArray knownArr = new JSONArray();
+        allKnownSeatIds = new ArrayList<>();
         for (JSONValue value : values(payload, "seats")) {
             JSONObject row = value.isObject();
-            if (row != null) allLocalSeats.add(row);
+            if (row != null) {
+                rawLocalSeats.add(row);
+                String sid = str(row, "seat_id").trim();
+                if (!sid.isEmpty() && !seatById.containsKey(sid)) {
+                    seatById.put(sid, row);
+                    allKnownSeatIds.add(sid);
+                    knownArr.set(knownArr.size(), new com.google.gwt.json.client.JSONString(sid));
+                }
+            }
         }
+        Host.loadCompanionOrder(currentZone, currentWorkspaceId);
+        List<JSONObject> allLocalSeats = new ArrayList<>();
+        try {
+            String sortedRaw = Host.sortCompanionIds(currentZone, currentWorkspaceId, knownArr.toString());
+            JSONValue parsed = sortedRaw == null ? null : JSONParser.parseStrict(sortedRaw);
+            JSONArray sArr = parsed == null ? null : parsed.isArray();
+            if (sArr != null && sArr.size() > 0) {
+                for (int i = 0; i < sArr.size(); i++) {
+                    JSONValue v = sArr.get(i);
+                    if (v != null && v.isString() != null) {
+                        JSONObject r = seatById.get(v.isString().stringValue());
+                        if (r != null) allLocalSeats.add(r);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (allLocalSeats.isEmpty()) allLocalSeats.addAll(rawLocalSeats);
+
         int totalSeats = allLocalSeats.size();
         String q = seatSearchQuery == null ? "" : seatSearchQuery.trim().toLowerCase();
         int shownSeats = 0;
+        visibleSeatIds = new ArrayList<>();
         if (totalSeats > 0 || canManageSeats || canManageNode) {
             final boolean showAddCta = canManageSeats;
             final boolean showJudgeCta = canManageNode;
-            panel("seatFilters", () -> renderSeatFilterBar(showAddCta, showJudgeCta), showAddCta, showJudgeCta);
+            panel("seatFilters", () -> {
+                renderSeatFilterBar(showAddCta, showJudgeCta);
+                Host.onCompanionOrderChange(() -> {
+                    if (lastSource != null && !lastSource.isEmpty() && (lastDetail == null || lastDetail.isEmpty())) {
+                        render(lastSource, lastDetail);
+                    }
+                });
+            }, showAddCta, showJudgeCta);
         }
         String localNode=str(payload,"local_node");
         if (!localNode.isEmpty() || !values(payload,"remote_nodes").isEmpty()) {
             panel("local-node", () -> nodeHeading(Labels.t("cluster.local","이 노드"), localNode, "active"), localNode);
         }
+        List<HTMLElement> orderedCardEls = new ArrayList<>();
         for (JSONObject row : allLocalSeats) {
             String seatId = str(row, "seat_id"), seatZone = str(row, "zone");
             boolean visible = matchesSeatFilter(payload, row, seatStatusFilter, q);
-            if (visible) shownSeats++;
+            if (visible) {
+                shownSeats++;
+                visibleSeatIds.add(seatId);
+            }
             HTMLElement cardEl = panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, false, false),
                     scopeKey, row, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), resolveSeatRuntimeState(payload, seatId, ""));
             if (cardEl != null) {
                 if (visible) cardEl.removeAttribute("hidden");
                 else cardEl.setAttribute("hidden", "");
+                orderedCardEls.add(cardEl);
             }
         }
+        syncSeatCardsOrderDom(orderedCardEls);
         if (totalSeats > 0 || canManageSeats || canManageNode) {
             elemental2.dom.Element bar = DomGlobal.document.getElementById("seats-filter-bar");
             if (bar instanceof HTMLElement) {
@@ -285,6 +338,26 @@ public class Seats implements EntryPoint {
         count.className = "agents-filter-count";
         count.setAttribute("role", "status");
 
+        HTMLElement orderToolbar = add(bar, "div", "");
+        orderToolbar.className = "workload-order-toolbar seats-order-toolbar";
+        HTMLElement editOrderBtn = add(orderToolbar, "md-outlined-button", Labels.t("agents.workloadOrderEdit", "순서 편집"));
+        editOrderBtn.id = "seats-order-edit-btn";
+        editOrderBtn.className = "workload-order-edit-btn";
+        editOrderBtn.setAttribute("aria-pressed", orderEditMode ? "true" : "false");
+        editOrderBtn.addEventListener("click", evt -> {
+            evt.preventDefault();
+            orderEditMode = !orderEditMode;
+            if (lastSource != null && !lastSource.isEmpty()) render(lastSource, lastDetail);
+        });
+        HTMLElement resetOrderBtn = add(orderToolbar, "md-text-button", Labels.t("agents.workloadOrderReset", "기본 순서"));
+        resetOrderBtn.id = "seats-order-reset-btn";
+        resetOrderBtn.className = "workload-order-reset-btn";
+        resetOrderBtn.setAttribute("hidden", "");
+        resetOrderBtn.addEventListener("click", evt -> {
+            evt.preventDefault();
+            Host.resetCompanionOrder(currentZone, currentWorkspaceId);
+        });
+
         if (canManageSeats || canManageNode) {
             HTMLElement ctas = add(bar, "div", "");
             ctas.className = "seats-filter-actions";
@@ -320,10 +393,231 @@ public class Seats implements EntryPoint {
             }
         }
 
+        HTMLElement orderBanner = add(root(), "div", "");
+        orderBanner.id = "seats-order-banner";
+        orderBanner.className = "companion-order-banner";
+        orderBanner.setAttribute("hidden", "");
+
         HTMLElement emptyMsg = add(root(), "p", Labels.t("seats.filterEmpty", "선택한 상태 또는 검색어에 해당하는 컴패니언이 없습니다."));
         emptyMsg.id = "seats-filter-empty";
         emptyMsg.className = "seats-filter-empty panel-sub";
         emptyMsg.setAttribute("hidden", "");
+    }
+
+    private static String toJsonStringArray(List<String> ids) {
+        JSONArray arr = new JSONArray();
+        if (ids != null) {
+            for (int i = 0; i < ids.size(); i++) {
+                arr.set(i, new com.google.gwt.json.client.JSONString(ids.get(i)));
+            }
+        }
+        return arr.toString();
+    }
+
+    private void moveSeatOrder(String seatId, String targetOrDelta, String focusAction) {
+        if (seatId == null || seatId.isEmpty() || visibleSeatIds.size() < 2) return;
+        String reorderedJson = Host.reorderCompanionIds(
+                currentZone, currentWorkspaceId,
+                toJsonStringArray(allKnownSeatIds),
+                toJsonStringArray(visibleSeatIds),
+                seatId, targetOrDelta);
+        Host.saveCompanionOrder(currentZone, currentWorkspaceId, reorderedJson, toJsonStringArray(allKnownSeatIds));
+        if (focusAction != null && !focusAction.isEmpty()) {
+            Runnable restore = () -> {
+                String esc = seatId.replace("\\", "\\\\").replace("\"", "\\\"");
+                elemental2.dom.Element btn = DomGlobal.document.querySelector(
+                        "[data-seat-card=\"" + esc + "\"] .seat-order-btn[data-order-action=\"" + focusAction + "\"]");
+                if (btn instanceof HTMLElement && !btn.hasAttribute("disabled")) {
+                    ((HTMLElement) btn).focus();
+                    return;
+                }
+                String altAct = "up".equals(focusAction) ? "down" : "up";
+                elemental2.dom.Element alt = DomGlobal.document.querySelector(
+                        "[data-seat-card=\"" + esc + "\"] .seat-order-btn[data-order-action=\"" + altAct + "\"]");
+                if (alt instanceof HTMLElement) ((HTMLElement) alt).focus();
+            };
+            DomGlobal.requestAnimationFrame(ts -> restore.run());
+        }
+    }
+
+    private void syncSeatCardsOrderDom(List<HTMLElement> orderedCardEls) {
+        if (orderedCardEls == null || orderedCardEls.isEmpty()) return;
+        Node parent = orderedCardEls.get(0).parentNode;
+        if (parent != null && orderedCardEls.size() > 1) {
+            Node anchor = orderedCardEls.get(0);
+            for (int i = 1; i < orderedCardEls.size(); i++) {
+                HTMLElement el = orderedCardEls.get(i);
+                if (el.parentNode == parent && anchor.nextSibling != el) {
+                    parent.insertBefore(el, anchor.nextSibling);
+                }
+                anchor = el;
+            }
+        }
+        int visTotal = visibleSeatIds.size();
+        for (HTMLElement cardEl : orderedCardEls) {
+            String sid = cardEl.getAttribute("data-seat-card");
+            if (sid == null || sid.isEmpty()) {
+                elemental2.dom.Element inner = cardEl.querySelector("[data-seat-card]");
+                if (inner != null) sid = inner.getAttribute("data-seat-card");
+            }
+            if (sid == null || sid.isEmpty()) continue;
+            final String seatId = sid;
+            int visIdx = visibleSeatIds.indexOf(seatId);
+            cardEl.setAttribute("data-order-edit", orderEditMode ? "true" : "false");
+            if (orderEditMode && visIdx >= 0 && visTotal >= 2) {
+                cardEl.setAttribute("draggable", "true");
+            } else {
+                cardEl.removeAttribute("draggable");
+            }
+            if (!"1".equals(cardEl.getAttribute("data-seat-order-wired"))) {
+                cardEl.setAttribute("data-seat-order-wired", "1");
+                cardEl.addEventListener("dragstart", evt -> {
+                    if (!orderEditMode) { evt.preventDefault(); return; }
+                    draggingSeatId = seatId;
+                    cardEl.classList.add("is-dragging");
+                });
+                cardEl.addEventListener("dragend", evt -> {
+                    draggingSeatId = null;
+                    cardEl.classList.remove("is-dragging");
+                    cardEl.classList.remove("is-drag-over");
+                });
+                cardEl.addEventListener("dragover", evt -> {
+                    if (!orderEditMode || draggingSeatId == null || draggingSeatId.equals(seatId)) return;
+                    evt.preventDefault();
+                    cardEl.classList.add("is-drag-over");
+                });
+                cardEl.addEventListener("dragleave", evt -> cardEl.classList.remove("is-drag-over"));
+                cardEl.addEventListener("drop", evt -> {
+                    if (!orderEditMode || draggingSeatId == null || draggingSeatId.equals(seatId)) return;
+                    evt.preventDefault();
+                    cardEl.classList.remove("is-drag-over");
+                    String dragged = draggingSeatId;
+                    draggingSeatId = null;
+                    moveSeatOrder(dragged, seatId, null);
+                });
+                cardEl.addEventListener("keydown", evt -> {
+                    if (!orderEditMode) return;
+                    KeyboardEvent ke = Js.uncheckedCast(evt);
+                    if (!ke.altKey) return;
+                    if ("ArrowUp".equals(ke.key)) {
+                        evt.preventDefault();
+                        moveSeatOrder(seatId, "-1", "up");
+                    } else if ("ArrowDown".equals(ke.key)) {
+                        evt.preventDefault();
+                        moveSeatOrder(seatId, "1", "down");
+                    }
+                });
+            }
+            elemental2.dom.Element ctrl = cardEl.querySelector(".seat-order-controls");
+            if (!orderEditMode || visIdx < 0 || visTotal < 2) {
+                if (ctrl != null) ctrl.setAttribute("hidden", "");
+                continue;
+            }
+            HTMLElement ctrlEl;
+            if (ctrl instanceof HTMLElement) {
+                ctrlEl = (HTMLElement) ctrl;
+                ctrlEl.removeAttribute("hidden");
+            } else {
+                ctrlEl = (HTMLElement) DomGlobal.document.createElement("div");
+                ctrlEl.className = "seat-order-controls";
+                HTMLElement handle = add(ctrlEl, "span", "⋮⋮");
+                handle.className = "workload-drag-handle seat-order-drag-handle";
+                handle.setAttribute("aria-hidden", "true");
+                HTMLElement rank = add(ctrlEl, "span", "");
+                rank.className = "workload-rank-badge seat-order-rank";
+                HTMLElement upBtn = add(ctrlEl, "button", "▲");
+                upBtn.setAttribute("type", "button");
+                upBtn.className = "workload-order-btn seat-order-btn";
+                upBtn.setAttribute("data-order-action", "up");
+                upBtn.setAttribute("aria-label", Labels.t("agents.workloadOrderMoveUp", "{0} 위로 이동", seatId));
+                upBtn.addEventListener("click", evt -> {
+                    evt.preventDefault();
+                    evt.stopPropagation();
+                    moveSeatOrder(seatId, "-1", "up");
+                });
+                HTMLElement downBtn = add(ctrlEl, "button", "▼");
+                downBtn.setAttribute("type", "button");
+                downBtn.className = "workload-order-btn seat-order-btn";
+                downBtn.setAttribute("data-order-action", "down");
+                downBtn.setAttribute("aria-label", Labels.t("agents.workloadOrderMoveDown", "{0} 아래로 이동", seatId));
+                downBtn.addEventListener("click", evt -> {
+                    evt.preventDefault();
+                    evt.stopPropagation();
+                    moveSeatOrder(seatId, "1", "down");
+                });
+                if (cardEl.firstChild != null) cardEl.insertBefore(ctrlEl, cardEl.firstChild);
+                else cardEl.appendChild(ctrlEl);
+            }
+            elemental2.dom.Element rankEl = ctrlEl.querySelector(".seat-order-rank");
+            if (rankEl != null) rankEl.textContent = "#" + (visIdx + 1);
+            elemental2.dom.Element up = ctrlEl.querySelector(".seat-order-btn[data-order-action=\"up\"]");
+            if (up != null) {
+                if (visIdx <= 0) up.setAttribute("disabled", "");
+                else up.removeAttribute("disabled");
+            }
+            elemental2.dom.Element down = ctrlEl.querySelector(".seat-order-btn[data-order-action=\"down\"]");
+            if (down != null) {
+                if (visIdx >= visTotal - 1) down.setAttribute("disabled", "");
+                else down.removeAttribute("disabled");
+            }
+        }
+    }
+
+    private void syncSeatOrderBanner() {
+        elemental2.dom.Element el = DomGlobal.document.getElementById("seats-order-banner");
+        if (!(el instanceof HTMLElement)) return;
+        HTMLElement banner = (HTMLElement) el;
+        JSONObject snap = null;
+        try {
+            String raw = Host.getCompanionOrderState(currentZone, currentWorkspaceId, toJsonStringArray(allKnownSeatIds));
+            JSONValue parsed = raw == null ? null : JSONParser.parseStrict(raw);
+            snap = parsed == null ? null : parsed.isObject();
+        } catch (Throwable ignored) {}
+        if (snap == null) {
+            banner.setAttribute("hidden", "");
+            return;
+        }
+        boolean hasLegacy = bool(snap, "has_legacy");
+        String mode = str(snap, "mode");
+        boolean showMode = "browser_only".equals(mode) || "conflict".equals(mode) || "error".equals(mode);
+        if (!hasLegacy && !showMode) {
+            banner.innerHTML = "";
+            banner.setAttribute("hidden", "");
+            return;
+        }
+        banner.removeAttribute("hidden");
+        banner.innerHTML = "";
+        banner.className = "companion-order-banner " + (hasLegacy ? "is-legacy" : "is-" + mode);
+        banner.setAttribute("data-order-banner-mode", hasLegacy ? "legacy_import" : mode);
+        if (hasLegacy) {
+            int cnt = values(snap, "legacy_ids").size();
+            add(banner, "span", Labels.t("companionOrder.legacyPrompt",
+                    "이 브라우저에 저장된 과거 컴패니언 순서({0}개)를 계정 설정으로 가져올까요?", String.valueOf(cnt)))
+                    .className = "companion-order-banner-text";
+            HTMLElement actions = add(banner, "div", "");
+            actions.className = "companion-order-banner-actions";
+            HTMLElement impBtn = add(actions, "md-filled-tonal-button", Labels.t("companionOrder.legacyImportBtn", "순서 가져오기"));
+            impBtn.className = "companion-order-import-btn";
+            impBtn.addEventListener("click", evt -> {
+                evt.preventDefault();
+                Host.importLegacyCompanionOrder(currentZone, currentWorkspaceId, toJsonStringArray(allKnownSeatIds));
+            });
+            HTMLElement disBtn = add(actions, "md-text-button", Labels.t("companionOrder.legacyDismissBtn", "무시"));
+            disBtn.className = "companion-order-dismiss-btn";
+            disBtn.addEventListener("click", evt -> {
+                evt.preventDefault();
+                Host.dismissLegacyCompanionOrder(currentZone, currentWorkspaceId);
+            });
+        } else if ("browser_only".equals(mode)) {
+            add(banner, "span", Labels.t("companionOrder.browserOnly",
+                    "공유 인증 환경입니다. 컴패니언 순서는 이 브라우저에만 저장됩니다.")).className = "companion-order-banner-text";
+        } else if ("conflict".equals(mode)) {
+            add(banner, "span", Labels.t("companionOrder.conflict",
+                    "다른 세션에서 순서가 변경되어 최신 순서를 다시 불러왔습니다. 확인 후 다시 조정하세요.")).className = "companion-order-banner-text";
+        } else {
+            add(banner, "span", Labels.t("companionOrder.saveError",
+                    "컴패니언 순서 저장에 실패했습니다: {0}", str(snap, "error"))).className = "companion-order-banner-text";
+        }
     }
 
     private void syncSeatFilterBar(HTMLElement bar, int shown, int total) {
@@ -343,6 +637,28 @@ public class Seats implements EntryPoint {
                     ? Labels.t("seats.filterTotal", "총 {0}명", String.valueOf(total))
                     : Labels.t("seats.filterCount", "{0} / {1}명 표시", String.valueOf(shown), String.valueOf(total));
         }
+        elemental2.dom.Element editBtn = bar.querySelector("#seats-order-edit-btn");
+        if (editBtn != null) {
+            editBtn.textContent = orderEditMode
+                    ? Labels.t("agents.workloadOrderDone", "편집 완료")
+                    : Labels.t("agents.workloadOrderEdit", "순서 편집");
+            editBtn.setAttribute("aria-pressed", orderEditMode ? "true" : "false");
+            if (shown < 2) editBtn.setAttribute("hidden", "");
+            else editBtn.removeAttribute("hidden");
+        }
+        elemental2.dom.Element resetBtn = bar.querySelector("#seats-order-reset-btn");
+        if (resetBtn != null) {
+            boolean hasCustom = false;
+            try {
+                String raw = Host.getCompanionOrderState(currentZone, currentWorkspaceId, toJsonStringArray(allKnownSeatIds));
+                JSONValue parsed = raw == null ? null : JSONParser.parseStrict(raw);
+                JSONObject snap = parsed == null ? null : parsed.isObject();
+                hasCustom = snap != null && !values(snap, "seat_ids").isEmpty();
+            } catch (Throwable ignored) {}
+            if (!hasCustom) resetBtn.setAttribute("hidden", "");
+            else resetBtn.removeAttribute("hidden");
+        }
+        syncSeatOrderBanner();
         elemental2.dom.Element emptyEl = DomGlobal.document.getElementById("seats-filter-empty");
         if (emptyEl != null) {
             if (total > 0 && shown == 0) emptyEl.removeAttribute("hidden");

@@ -193,10 +193,35 @@ final class CaseDetailResourcesTab {
         seatSelect.setAttribute("label", Labels.t("cases.s136", "개입 대상 컴패니언"));
         Icons.slot(seatSelect, "leading-icon", Icons.USERS);
         List<JSONObject> matchingSeats = new ArrayList<>();
+        java.util.Map<String, JSONObject> seatById = new java.util.LinkedHashMap<>();
+        com.google.gwt.json.client.JSONArray idsArr = new com.google.gwt.json.client.JSONArray();
         for (JSONValue sv : values(payload, "seats")) {
             JSONObject st = sv.isObject();
-            if (st != null && caseZone.equals(str(st, "zone"))) matchingSeats.add(st);
+            if (st != null && caseZone.equals(str(st, "zone"))) {
+                String sid = str(st, "seat_id");
+                if (!sid.isEmpty() && !seatById.containsKey(sid)) {
+                    seatById.put(sid, st);
+                    idsArr.set(idsArr.size(), new JSONString(sid));
+                }
+            }
         }
+        String wsId = str(payload, "workspace_id");
+        Host.loadCompanionOrder(caseZone, wsId);
+        try {
+            String sortedRaw = Host.sortCompanionIds(caseZone, wsId, idsArr.toString());
+            JSONValue parsed = sortedRaw == null ? null : com.google.gwt.json.client.JSONParser.parseStrict(sortedRaw);
+            com.google.gwt.json.client.JSONArray sArr = parsed == null ? null : parsed.isArray();
+            if (sArr != null && sArr.size() > 0) {
+                for (int i = 0; i < sArr.size(); i++) {
+                    JSONValue v = sArr.get(i);
+                    if (v != null && v.isString() != null) {
+                        JSONObject st = seatById.get(v.isString().stringValue());
+                        if (st != null) matchingSeats.add(st);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (matchingSeats.isEmpty()) matchingSeats.addAll(seatById.values());
         boolean hasPreferred = false;
         for (JSONObject st : matchingSeats) {
             if (preferredSeat.equals(str(st, "seat_id"))) {

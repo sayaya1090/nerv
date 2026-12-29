@@ -143,4 +143,13 @@ public final class Host {
     public static native void patchStageStrip(elemental2.dom.Element container, String stepsJson, String caseState);
     public static native void setCaseTurnActive(boolean active);
     public static native void requestStopRun(String runId, String caseId, String seatId, String seatLabel, String phase, String startedAtIso);
+    public static native String getCompanionOrderState(String zone, String workspaceId, String knownSeatIdsJson);
+    public static native void loadCompanionOrder(String zone, String workspaceId);
+    public static native void saveCompanionOrder(String zone, String workspaceId, String seatIdsJson, String knownSeatIdsJson);
+    public static native void resetCompanionOrder(String zone, String workspaceId);
+    public static native void importLegacyCompanionOrder(String zone, String workspaceId, String knownSeatIdsJson);
+    public static native void dismissLegacyCompanionOrder(String zone, String workspaceId);
+    public static native String sortCompanionIds(String zone, String workspaceId, String seatIdsJson);
+    public static native String reorderCompanionIds(String zone, String workspaceId, String allKnownJson, String visibleJson, String movedId, String targetIdOrDelta);
+    public static native void onCompanionOrderChange(CleanupCallback onChanged);
 }
