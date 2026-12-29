@@ -258,7 +258,7 @@ func TestProposeCaseForIssuesInWorkspace_PreservesExplicitWorkspaceAndSourceRepo
 	//    explicit workspaceID="nerv" MUST set WorkspaceID="nerv" and restrict seat recommendation to nerv-seat!
 	ambiguous := delivery.Issue{
 		IssueID:  "ISS-MULTI-AMB",
-		Title:    "Cross-repo issue without source_repo",
+		Title:    "Investigate cross-repo issue without source_repo",
 		Zone:     zone.Secure,
 		Severity: delivery.SeverityMedium,
 		Status:   delivery.IssueOpen,
@@ -269,6 +269,15 @@ func TestProposeCaseForIssuesInWorkspace_PreservesExplicitWorkspaceAndSourceRepo
 	}
 	if got := svc.ResolveIssueWorkspaceID(ambiguous); got != "" {
 		t.Fatalf("expected ambiguous issue without source_repo to resolve to empty, got %q", got)
+	}
+	unscoped := ambiguous
+	unscoped.IssueID = "ISS-MULTI-UNSCOPED"
+	if err := svc.OpenIssue(ctx, unscoped); err != nil {
+		t.Fatal(err)
+	}
+	blocked, _, err := svc.ProposeCaseForIssues(ctx, []string{unscoped.IssueID})
+	if err != nil || blocked.AssignedSeat != "" || blocked.SeatRecommendation.Path != "blocked" || len(blocked.SeatRecommendation.Candidates) != 0 {
+		t.Fatalf("unscoped proposal leaked workspace candidates: %+v, %v", blocked, err)
 	}
 	c1, dec1, err := svc.ProposeCaseForIssuesInWorkspace(ctx, []string{"ISS-MULTI-AMB"}, "nerv")
 	if err != nil {
@@ -285,7 +294,7 @@ func TestProposeCaseForIssuesInWorkspace_PreservesExplicitWorkspaceAndSourceRepo
 	//    ResolveIssueWorkspaceID MUST fall back to unique SourceRepo owner "nerv" even without explicit workspaceID!
 	fromNerv := delivery.Issue{
 		IssueID:         "ISS-MULTI-NERV",
-		Title:           "NERV issue mentioning MAGI",
+		Title:           "Investigate NERV issue mentioning MAGI",
 		Zone:            zone.Secure,
 		Severity:        delivery.SeverityMedium,
 		Status:          delivery.IssueOpen,

@@ -171,8 +171,20 @@ type ApprovalCandidate struct {
 	CommitSHA string `json:"commit_sha"`
 }
 
+const AssignRepair = "assign_repair"
+
+type RepairAssignment struct {
+	DecisionID    string `json:"decision_id"`
+	WorkspaceID   string `json:"workspace_id"`
+	TargetSeat    string `json:"target_seat"`
+	VerifierSeat  string `json:"verifier_seat"`
+	ExecutionType string `json:"execution_type"`
+	RepoID        string `json:"repo_id"`
+}
+
 // DecisionItem is a structured card in the Manager Decision Inbox.
 type DecisionItem struct {
+	Repair           *RepairAssignment   `json:"repair,omitempty"`
 	CandidateTargets []ApprovalCandidate `json:"candidate_targets,omitempty"`
 	NativeQuestion   *NativeQuestionRef  `json:"native_question,omitempty"`
 	DecisionID       string              `json:"decision_id"`
@@ -366,7 +378,24 @@ type BackMergeProgress struct {
 	RetryAt    int64  `json:"retry_at,omitempty"`
 }
 
+// SeatRecommendation records system decisions only. Free-form judge output and
+// request text never enter this projection.
+type SeatRecommendation struct {
+	Required   string          `json:"required"`
+	Path       string          `json:"path"`
+	Selected   string          `json:"selected,omitempty"`
+	Reason     string          `json:"reason"`
+	Candidates []SeatCandidate `json:"candidates,omitempty"`
+}
+type SeatCandidate struct {
+	SeatID   string `json:"seat_id"`
+	Eligible bool   `json:"eligible"`
+	Reason   string `json:"reason"`
+}
+
 type Case struct {
+	SeatRecommendation *SeatRecommendation     `json:"seat_recommendation,omitempty"`
+	Repair             *RepairAssignment       `json:"repair,omitempty"`
 	CreatedAt          string                  `json:"created_at,omitempty"`
 	BackMerge          *BackMergeProgress      `json:"back_merge,omitempty"`
 	ProjectID          string                  `json:"project_id,omitempty"`
@@ -540,6 +569,9 @@ func (c *Case) ResolveDecision(decisionID, actionOrOption string, extendMinutes 
 	d.Resolved = true
 	d.SelectedOption = actionOrOption
 	c.Decisions[decisionID] = d
+	if d.Kind == KindAgentClarify && actionOrOption == AssignRepair && d.Repair != nil {
+		c.Repair = d.Repair
+	}
 
 	if d.Kind == KindCasePropose {
 		if d.IsApprovalOption(actionOrOption) || actionOrOption == "custom_directive" {

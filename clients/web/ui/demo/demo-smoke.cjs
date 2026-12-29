@@ -98,6 +98,14 @@ async function run() {
       'case detail card must not show global agent runtime status badges');
     assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'depth-down');
     await manager.getByText('증거 확보', {exact: true}).waitFor();
+    const peer = manager.locator('.flow-panel').filter({hasText: '주문 조회 개선'});
+    await peer.getByText('수정 커밋 · ' + 'a'.repeat(40), {exact: false}).waitFor();
+    await peer.getByText('PR #311 · ' + 'c'.repeat(40) + ' · 릴리즈 반영 미확인').waitFor();
+    await peer.getByText('독립 검증 · qa-e2e · 실패').waitFor();
+    const routing = manager.getByText('자동 추천 근거 · 저장소 쓰기 · 규칙 기반 선택 · orders-api', {exact: true});
+    await routing.click();
+    await manager.getByText('qa-e2e · 제외 · 저장소 쓰기 불가', {exact: true}).waitFor();
+    await routing.click();
     await manager.locator('#case-release-options-box').waitFor();
     await manager.locator('#case-auto-merge-checkbox').click();
     await manager.locator('#case-release-options-save-btn').click();
@@ -112,13 +120,42 @@ async function run() {
     assert.equal(await manager.locator('.task-board .lane').count(), 4);
     assert.match(new URL(manager.url()).pathname, at('/work/cases/CASE-11'));
 
-    // Closed case CASE-07: verify Confluence & Obsidian completion report publishing, plus Case Archiving & Archive Search!
+    // Closed case CASE-07: verify generic wiki (Confluence-compatible) & Obsidian completion report publishing, plus Case Archiving & Archive Search!
     await openCaseBoard(manager);
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-07'}).locator('h2.card-link-title').click();
     await manager.locator('[data-case-tab="resources"]').click();
     await manager.locator('.published-docs-panel').waitFor();
-    await manager.getByText('보고서 발행 (Confluence)', {exact: true}).click();
-    await manager.getByText('컨플루언스 완료 보고서를 발행했습니다', {exact: false}).waitFor();
+    await manager.evaluate(() => {
+      window.__demoRetroCalls = [];
+      const origFetch = window.fetch.bind(window);
+      window.__origDemoFetch = origFetch;
+      window.fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        const method = ((init && init.method) || 'GET').toUpperCase();
+        if (method === 'POST' && /\/api\/cases\/CASE-07\/retro(?:\?|$)/.test(url)) {
+          try { window.__demoRetroCalls.push(JSON.parse(String(init && init.body || '{}'))); } catch { window.__demoRetroCalls.push(null); }
+        }
+        return origFetch(input, init);
+      };
+    });
+    const wikiPublishBtn = manager.locator('.publish-wiki-report-btn').first();
+    await wikiPublishBtn.waitFor();
+    assert.equal((await wikiPublishBtn.textContent() || '').trim(), '보고서 발행 (위키)', 'generic wiki publish button label must match current UI contract');
+    await wikiPublishBtn.click();
+    await manager.getByText('위키 완료 보고서를 발행했습니다', {exact: false}).waitFor();
+    const afterWikiCalls = await manager.evaluate(() => window.__demoRetroCalls.slice());
+    assert.equal(afterWikiCalls.length, 1, 'generic wiki publish must POST /api/cases/CASE-07/retro once');
+    assert.deepEqual(afterWikiCalls[0], {provider: 'confluence', connector: ''}, 'generic wiki publish must keep Confluence-compatible provider payload');
+    await manager.getByText('보고서 발행 (Obsidian)', {exact: true}).click();
+    await manager.getByText('옵시디언 작업 회고 노트를 내보냈습니다', {exact: false}).waitFor();
+    const allRetroCalls = await manager.evaluate(() => {
+      const calls = window.__demoRetroCalls.slice();
+      if (window.__origDemoFetch) { window.fetch = window.__origDemoFetch; delete window.__origDemoFetch; }
+      delete window.__demoRetroCalls;
+      return calls;
+    });
+    assert.equal(allRetroCalls.length, 2, 'Obsidian publish must POST /api/cases/CASE-07/retro');
+    assert.deepEqual(allRetroCalls[1], {provider: 'obsidian', vault: ''}, 'Obsidian publish must send obsidian provider payload');
     await openCaseBoard(manager);
     const casesBadgeBeforeArch = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/work`);
     await manager.locator('md-outlined-card[data-case-id="CASE-07"] .archive-case-btn').click();

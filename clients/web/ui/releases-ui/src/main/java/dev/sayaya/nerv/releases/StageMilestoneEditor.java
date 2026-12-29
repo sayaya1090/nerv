@@ -110,8 +110,19 @@ final class StageMilestoneEditor {
         HTMLElement hint = add(agentSub, "p", Labels.t("releases.proj.agentAutoHint",
                 "스테이지 진입 시 컴패니언(미지정 시 교차 검증 시트)로 읽기 전용 검증 케이스가 자동 생성·실행되며, 체크리스트 통과 시 자동 아카이브됩니다."));
         hint.className = "proj-agent-auto-hint";
-        if ("out-of-band-deploy".equals(m.id) && "recovery_only".equals(m.testKind)) {
-            add(agentSub, "p", MilestoneKanban.recoveryLabel());
+        if ("out-of-band-deploy".equals(cardMilestoneId)) {
+            HTMLElement policy = selectField(agentSub, "", Labels.t("releases.proj.drillPolicy", "독립 배포 증빙 정책"),
+                    m.testKind.isEmpty() ? "pages" : m.testKind, Arrays.asList("pages", "recovery_only"), false);
+            policy.setAttribute("data-ms-field", "test_kind");
+            HTMLElement explanation = add(agentSub, "p", "");
+            Runnable describe = () -> explanation.textContent = "recovery_only".equals(m.testKind)
+                    ? MilestoneKanban.recoveryLabel()
+                    : Labels.t("releases.proj.publicationPolicy", "Pages 증빙 필요 · offline_call은 계획에서 후보별 관리자 승인 필요");
+            describe.run();
+            policy.addEventListener("change", e -> {
+                m.testKind = fieldValue(policy).trim();
+                describe.run();
+            });
         }
 
         BehaviorSubject<String> rowMode$ = BehaviorSubject.behavior(m.mode);
@@ -452,6 +463,7 @@ final class StageMilestoneEditor {
                     }
                 }
                 if (arr == null) return;
+                List<MilestoneDraft> previous = new ArrayList<>(owner.draftMilestones);
                 if (!append) owner.draftMilestones.clear();
                 for (int i = 0; i < arr.size(); i++) {
                     JSONValue item = arr.get(i);
@@ -477,6 +489,11 @@ final class StageMilestoneEditor {
                     else draft.scriptArgsCsv = str(mo, "script_args").trim();
                     draft.environment = str(mo, "environment").trim();
                     draft.testKind = str(mo, "test_kind").trim();
+                    if (!mo.containsKey("test_kind") && "out-of-band-deploy".equals(mid)) {
+                        for (MilestoneDraft old : previous) {
+                            if (mid.equals(old.id) && mode.equals(old.mode)) draft.testKind = old.testKind;
+                        }
+                    }
                     String trig = str(mo, "trigger").trim();
                     draft.trigger = trig.isEmpty() ? "observe" : trig;
                     String wfInputsCsv = str(mo, "workflow_inputs_csv").trim();

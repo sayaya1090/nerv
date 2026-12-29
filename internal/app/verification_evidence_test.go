@@ -25,7 +25,7 @@ func drillProof(sha string) *delivery.DeploymentProof {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	inputs := delivery.PathInputs{Script: strings.Repeat("a", 64), Workflow: strings.Repeat("b", 64), Runner: strings.Repeat("c", 64)}
 	return &delivery.DeploymentProof{CandidateSHA: sha, DrillRunID: "drill-1", Replaced: true, Restarted: true, Restored: true, Inputs: inputs, Pages: &delivery.PagesProof{
-		DrillRunID: "drill-1", Labels: []string{"self-hosted", "nerv-local"}, CommitURL: "https://github.com/sayaya1090/nerv-demo/commit/" + strings.Repeat("e", 40), CommitMessage: "Deploy console demo from sayaya1090/nerv@" + sha[:7], PublishConclusion: "success",
+		DrillRunID: "drill-1", Branch: "gh-pages", Labels: []string{"self-hosted", "nerv-local"}, CommitURL: "https://github.com/sayaya1090/nerv-demo/commit/" + strings.Repeat("e", 40), CommitMessage: "Deploy console demo from sayaya1090/nerv@" + sha[:7], PublishConclusion: "success",
 		SourceSHA: sha, RunID: "123", JobID: "456", JobURL: "https://github.com/sayaya1090/nerv/actions/runs/123/job/456",
 		Workflow: "console-demo-pages", Runner: "nerv-local", PublishStep: "Publish to sayaya1090/nerv-demo (gh-pages)", Conclusion: "success",
 		DemoCommit: strings.Repeat("e", 40), OutageStart: at, JobStart: at.Add(time.Second), PublishStart: at.Add(2 * time.Second), CommitTime: at.Add(3 * time.Second), PublishEnd: at.Add(4 * time.Second), JobEnd: at.Add(5 * time.Second), OutageEnd: at.Add(6 * time.Second), Inputs: inputs, Basis: "original job and commit matched",
@@ -354,6 +354,20 @@ func TestOfflineCallApprovalAndReadiness(t *testing.T) {
 	if !m.OfflinePublication() || m.VerificationHold == nil || !strings.Contains(strings.Join(m.VerificationHold.Missing, ","), "offline_call") {
 		t.Fatalf("scope lost: %+v", m)
 	}
+	custom := &delivery.ReleasePolicy{Repo: "acme/shop", Publication: &delivery.PublicationPolicy{Target: "acme/docs", Branch: "site", SSHHost: "ssh.example.com", Workflow: "ship", PublishStep: "upload", CommitFormat: "docs {sha}", Labels: []string{"builder"}}}
+	customGate := m
+	customGate.DeploymentProof = p
+	if customGate.ValidOfflineCallFor(sha, custom) {
+		t.Fatal("accepted wrong SSH target")
+	}
+	originalCall := call
+	call.Destination = "git@ssh.example.com:acme/docs.git"
+	call.Branch = "site"
+	call.SSHCommand = "git-receive-pack 'acme/docs.git'"
+	if !customGate.ValidOfflineCallFor(sha, custom) || customGate.ValidOfflineCallFor(sha, r.Policy) {
+		t.Fatal("offline approval scope mismatch")
+	}
+	call = originalCall
 	example := m
 	example.Checklist = []delivery.ChecklistItem{{ID: "chk-3", Label: "old Pages instruction"}}
 	view := verificationView(delivery.Release{TestSchedule: []delivery.TestMilestone{example}})
@@ -422,7 +436,7 @@ func TestOfflineCallApprovalAndReadiness(t *testing.T) {
 	if r.CheckReadiness(nil, nil).MilestonesPassed != 0 {
 		t.Fatal("accepted stale candidate")
 	}
-	invalidateVerificationCase(&m, "changed", true)
+	invalidateVerificationCase(nil, &m, "changed", true)
 	if m.PublicationScope != nil || m.DeploymentProof != nil {
 		t.Fatal("retained offline approval")
 	}
@@ -430,8 +444,8 @@ func TestOfflineCallApprovalAndReadiness(t *testing.T) {
 
 func TestRecoveryOnlyPlanAndReplay(t *testing.T) {
 	ctx := t.Context()
-	project := delivery.Project{WorkspaceID: "nerv", ProjectID: "nerv-prod", RepoID: "nerv", Zone: zone.Secure, DefaultEnvironment: delivery.EnvProduction, Milestones: []delivery.ProjectMilestoneSpec{{
-		MilestoneID: drillID, Mode: delivery.MilestoneModeAgentAuto, OwnerSeat: "qa-soak", Checklist: []string{"교체", "복구", "격리 NERV 중단 중 별도 러너가 데모 게시 경로를 호출하는지 로컬 전송 대역으로 확인한다. GitHub 서비스·실제 게시 성공은 검증 범위에서 제외한다."},
+	project := delivery.Project{BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, WorkspaceID: "nerv", ProjectID: "nerv-prod", RepoID: "nerv", Zone: zone.Secure, DefaultEnvironment: delivery.EnvProduction, Milestones: []delivery.ProjectMilestoneSpec{{
+		MilestoneID: drillID, Mode: delivery.MilestoneModeAgentAuto, OwnerSeat: "qa-soak", TestKind: delivery.RecoveryOnly, Checklist: []string{"교체", "복구"},
 	}}}
 	setup := func(s *Service) {
 		s.WithWorkspaces(map[string]workspace.Workspace{"nerv": {ID: "nerv", Repositories: []string{"nerv"}, Seats: []string{"qa-soak"}}})
@@ -448,13 +462,15 @@ func TestRecoveryOnlyPlanAndReplay(t *testing.T) {
 		explicit := project
 		explicit.Milestones = []delivery.ProjectMilestoneSpec{project.Milestones[0]}
 		explicit.Milestones[0].TestKind = kind
+		explicit.Milestones[0].Checklist = []string{"교체", "복구", "게시"}
 		if got := delivery.NormalizeProject(explicit).Milestones[0]; got.TestKind != kind || len(got.Checklist) != 3 {
 			t.Fatal(got)
 		}
 	}
-	for _, labels := range [][]string{{"교체", "복구"}, {"교체", "복구", "custom"}} {
+	for _, labels := range [][]string{nil, {"교체", "복구"}, {"교체", "복구", "격리 NERV 중단 중 별도 러너가 데모 게시 경로를 호출하는지 로컬 전송 대역으로 확인한다. GitHub 서비스·실제 게시 성공은 검증 범위에서 제외한다."}} {
 		custom := project
 		custom.Milestones = []delivery.ProjectMilestoneSpec{project.Milestones[0]}
+		custom.Milestones[0].TestKind = ""
 		custom.Milestones[0].Checklist = labels
 		if delivery.NormalizeProject(custom).Milestones[0].TestKind == delivery.RecoveryOnly {
 			t.Fatal("custom checklist changed policy")
@@ -462,10 +478,12 @@ func TestRecoveryOnlyPlanAndReplay(t *testing.T) {
 	}
 	for _, gate := range []delivery.TestMilestone{
 		{MilestoneID: drillID, StageID: "nerv-prod", Mode: delivery.MilestoneModeAgentAuto, RecoveryOnly: true},
+		{MilestoneID: drillID, StageID: "other", Mode: delivery.MilestoneModeAgentAuto},
+		{MilestoneID: drillID, StageID: "nerv-prod", Mode: delivery.MilestoneModeAgentAuto, TestKind: "pages"},
 		{MilestoneID: drillID, StageID: "nerv-prod", Mode: delivery.MilestoneModeCIAuto},
 		{MilestoneID: drillID, StageID: "nerv-prod", Mode: delivery.MilestoneModeAgentAuto, Checklist: []delivery.ChecklistItem{{ID: "chk-1"}}},
 	} {
-		if err := s.pinRecoveryTemplate(delivery.Release{Zone: zone.Secure, WorkspaceID: "nerv"}, &gate); err == nil {
+		if err := s.pinRecoveryTemplate(delivery.Release{Zone: zone.Secure, WorkspaceID: "nerv", ProjectID: "nerv-prod", TargetRepoID: "nerv"}, &gate); err == nil {
 			t.Fatal("accepted invalid gate", gate)
 		}
 	}
@@ -523,9 +541,17 @@ func TestRecoveryOnlyPlanAndReplay(t *testing.T) {
 		t.Fatalf("replay %+v %+v", rep, m)
 	}
 	legacy := m
+	legacy.TestKind = ""
 	legacy.RecoveryOnly = false
 	if legacy.ValidDeploymentProof(r) {
 		t.Fatal("legacy checklist deletion bypass")
+	}
+	foreign := m
+	foreign.StageID = "orders-live"
+	other := r
+	other.WorkspaceID, other.ProjectID, other.TargetIDs = "retail", "orders-live", []string{"orders-live"}
+	if !foreign.ValidDeploymentProof(other) {
+		t.Fatal("proof depends on project name")
 	}
 	m.Checklist = m.Checklist[:1]
 	if m.ValidDeploymentProof(r) {
@@ -543,5 +569,101 @@ func TestRecoveryOnlyPlanAndReplay(t *testing.T) {
 	again := changed.TestSchedule[0]
 	if !again.RecoveryOnly || again.DeploymentProof != nil || again.Status != delivery.MilestonePending || again.Checklist[0].Checked || len(again.Comments) < len(m.Comments) {
 		t.Fatal(again)
+	}
+}
+
+func TestPinnedPublicationAcrossRestart(t *testing.T) {
+	target := &delivery.PublicationPolicy{Target: "acme/site", Branch: "www", SSHHost: "git.example.org", Labels: []string{"linux", "team"}, Workflow: "Docs", PublishStep: "Deploy site", CommitFormat: "Ship {repo} {sha} to {branch}"}
+	_, dir, c := runningVerificationPlan(t, true, drillID, func(s *Service, r *delivery.Release) {
+		r.ProjectID = "live"
+		r.TargetIDs = []string{"live"}
+		r.TargetRepoID = "shop"
+		r.TestSchedule[0].StageID = "live"
+		stage := delivery.Project{BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "live", RepoID: "shop", Zone: r.Zone, Policy: &delivery.ReleasePolicy{Repo: "acme/shop", Publication: target}, Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: drillID, Mode: "agent_auto"}}}
+		s.WithProjects(map[string]delivery.Project{"live": stage})
+		bad := *r
+		bad.Policy = &delivery.ReleasePolicy{}
+		if _, err := s.PlanRelease(t.Context(), bad); err == nil {
+			t.Fatal("accepted client policy")
+		}
+	})
+	st, err := jsonl.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := NewService(st, nil)
+	releases, err := restarted.ListReleases(t.Context(), zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := releases[c.VerificationTarget.ReleaseID]
+	m := r.TestSchedule[0]
+	sha := r.Deployment.CandidateSHA
+	proof := drillProof(sha)
+	if _, err := deploymentSubmission(r, m, proof); err == nil {
+		t.Fatal("accepted legacy target")
+	}
+	page := proof.Pages
+	page.Branch = "www"
+	page.JobURL = "https://github.com/acme/shop/actions/runs/123/job/456"
+	page.CommitURL = "https://github.com/acme/site/commit/" + page.DemoCommit
+	page.CommitMessage = "Ship acme/shop " + sha + " to www"
+	page.Workflow = "Docs"
+	page.PublishStep = "Deploy site"
+	page.Labels = []string{"team", "linux"}
+	if !strings.Contains(buildReleaseVerificationPrompt(r, m), "acme/site") {
+		t.Fatal("missing pinned target")
+	}
+	for _, mutate := range []func(*delivery.PagesProof){
+		func(p *delivery.PagesProof) { p.Branch = "main" },
+		func(p *delivery.PagesProof) { p.Labels = []string{"team"} },
+		func(p *delivery.PagesProof) { p.PublishStep = "Other" },
+		func(p *delivery.PagesProof) { p.CommitMessage = "other" },
+		func(p *delivery.PagesProof) { p.SourceSHA = strings.Repeat("c", 40) },
+	} {
+		bad := *page
+		mutate(&bad)
+		if bad.ValidFor(r.Policy) {
+			t.Fatal("accepted altered target")
+		}
+	}
+	if page.ValidFor(&delivery.ReleasePolicy{}) {
+		t.Fatal("accepted missing policy")
+	}
+	got, err := submitDrill(t.Context(), restarted, c, "passed", proof, "")
+	if err != nil || !got.ValidDeploymentProof(r) {
+		t.Fatal(err)
+	}
+}
+
+func TestPolicyStageCannotBeSubstituted(t *testing.T) {
+	stage := delivery.Project{ProjectID: "live", RepoID: "shop", Zone: zone.Secure, Policy: &delivery.ReleasePolicy{SelfDeployID: "boot", SoakID: "watch"}, Milestones: []delivery.ProjectMilestoneSpec{
+		{MilestoneID: "boot", Mode: "script", Script: "scripts/boot.sh"}, {MilestoneID: "watch", Mode: "agent_auto"},
+	}}
+	svc := NewService(nil, nil).WithProjects(map[string]delivery.Project{"live": stage})
+	r := delivery.Release{Zone: zone.Secure, ProjectID: "live", TargetRepoID: "shop", TestSchedule: []delivery.TestMilestone{
+		{MilestoneID: "boot", StageID: "live", Mode: "script", Script: "scripts/boot.sh", Status: "pending"},
+		{MilestoneID: "watch", StageID: "live", Mode: "agent_auto", Status: "pending"},
+	}}
+	if err := svc.pinReleasePolicy(&r); err != nil {
+		t.Fatal(err)
+	}
+	svc.WithProjects(map[string]delivery.Project{"live": {Zone: r.Zone, RepoID: "other"}})
+	if svc.resolveReleaseRepoID(r, "live") != "shop" {
+		t.Fatal("project edit redirected deployment")
+	}
+	svc.WithProjects(map[string]delivery.Project{"live": stage})
+	if checkPolicyReview(r, r.TestSchedule[:1]) == nil {
+		t.Fatal("deleted observation")
+	}
+	other := r.TestSchedule[0]
+	other.Script = "scripts/fake.sh"
+	if checkPolicyReview(r, []delivery.TestMilestone{other, r.TestSchedule[1]}) == nil {
+		t.Fatal("substituted deployment")
+	}
+	r.Policy = nil
+	r.TestSchedule[1].StageID = "other"
+	if err := svc.pinReleasePolicy(&r); err == nil {
+		t.Fatal("moved observation outside dependency")
 	}
 }

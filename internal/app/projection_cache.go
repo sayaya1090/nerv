@@ -250,6 +250,7 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		c.RemoteHandoff = p.RemoteHandoff
 		c.ParentCase = p.ParentCase
 		c.Details = p.Details
+		c.SeatRecommendation = p.SeatRecommendation
 		c.AssignedSeat = p.AssignedSeat
 		c.AssignedSession = p.AssignedSession
 		c.TargetReleaseID = strings.TrimSpace(p.TargetReleaseID)
@@ -286,6 +287,10 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		if p.To != caseflow.Closed {
 			c.Aborted = false
 		}
+		if p.SeatRecommendation != nil {
+			c.SeatRecommendation = p.SeatRecommendation
+			c.AssignedSeat, c.AssignedSession = p.AssignedSeat, p.AssignedSession
+		}
 		if p.AssignedSeat != "" {
 			c.AssignedSeat = p.AssignedSeat
 		}
@@ -303,6 +308,14 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		}
 		if p.ExtendMinutes > 0 {
 			c.Appetite.MaxMinutes += p.ExtendMinutes
+		}
+	case ledger.SeatRecommended:
+		if c != nil {
+			var a caseflow.SeatRecommendation
+			if err := json.Unmarshal(ev.Data, &a); err != nil {
+				return nil, err
+			}
+			c.SeatRecommendation = &a
 		}
 	case ledger.EvidenceRecorded:
 		if c != nil {
@@ -474,9 +487,13 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 				c.Details = d
 			}
 			if ws := strings.TrimSpace(p.ProposalOverride.WorkspaceID); ws != "" {
+				if c.WorkspaceID != ws {
+					c.SeatRecommendation = nil
+				}
 				c.WorkspaceID = ws
 			}
 			if st := strings.TrimSpace(p.ProposalOverride.AssignedSeat); st != "" {
+				c.SeatRecommendation = nil
 				c.AssignedSeat = st
 			}
 			if p.ProposalOverride.MaxMinutes > 0 {
@@ -505,6 +522,9 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 			return nil, err
 		}
 		if wsID := strings.TrimSpace(p.WorkspaceID); wsID != "" {
+			if c.WorkspaceID != wsID {
+				c.SeatRecommendation = nil
+			}
 			c.WorkspaceID = wsID
 		}
 		if sess := strings.TrimSpace(p.AssignedSession); sess != "" {
@@ -593,6 +613,15 @@ func cloneCase(src *caseflow.Case) *caseflow.Case {
 		return nil
 	}
 	cp := *src
+	if src.SeatRecommendation != nil {
+		a := *src.SeatRecommendation
+		a.Candidates = append([]caseflow.SeatCandidate(nil), a.Candidates...)
+		cp.SeatRecommendation = &a
+	}
+	if src.Repair != nil {
+		a := *src.Repair
+		cp.Repair = &a
+	}
 	if src.BackMerge != nil {
 		bm := *src.BackMerge
 		cp.BackMerge = &bm
@@ -622,6 +651,10 @@ func cloneCase(src *caseflow.Case) *caseflow.Case {
 }
 
 func cloneDecisionItem(d caseflow.DecisionItem) caseflow.DecisionItem {
+	if d.Repair != nil {
+		a := *d.Repair
+		d.Repair = &a
+	}
 	d.CandidateTargets = slices.Clone(d.CandidateTargets)
 	if d.NativeQuestion != nil {
 		nq := *d.NativeQuestion
@@ -644,6 +677,11 @@ func cloneDecisionItem(d caseflow.DecisionItem) caseflow.DecisionItem {
 }
 
 func cloneRelease(r delivery.Release) delivery.Release {
+	r.BackMergeRuns = slices.Clone(r.BackMergeRuns)
+	if r.BackMerge != nil {
+		m := *r.BackMerge
+		r.BackMerge = &m
+	}
 	if r.TestPlanReview != nil {
 		tpr := *r.TestPlanReview
 		r.TestPlanReview = &tpr
@@ -668,6 +706,10 @@ func cloneRelease(r delivery.Release) delivery.Release {
 			rcpts[i] = rc
 		}
 		r.DeploymentReceipts = rcpts
+	}
+	if r.PublishedTag != nil {
+		tag := *r.PublishedTag
+		r.PublishedTag = &tag
 	}
 	r.IncludedCases = slices.Clone(r.IncludedCases)
 	r.IncludedIssue = slices.Clone(r.IncludedIssue)

@@ -8,9 +8,19 @@ type ReleaseWorkflowPreflight interface {
 	CheckReleaseWorkflow(ctx context.Context, workflow, candidate string, inputs map[string]string) error
 }
 
+// ReleaseTagPreflight checks the exact tag resolved from pinned input mappings.
+type ReleaseTagPreflight interface {
+	CheckReleaseTag(ctx context.Context, tag, candidate string) error
+}
+
 // ReleaseTagReader has no dispatch, fetch-to-disk or ref mutation capability.
 type ReleaseTagReader interface {
 	ReadReleaseTag(ctx context.Context, tag, candidate string) ReleaseTagObservation
+}
+
+// ReleaseTagRefReader omits release notes from time-sensitive gate checks.
+type ReleaseTagRefReader interface {
+	ReadReleaseTagRef(ctx context.Context, tag, candidate string) ReleaseTagObservation
 }
 
 type ReleaseTagObservation struct {

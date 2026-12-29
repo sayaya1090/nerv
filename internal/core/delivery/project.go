@@ -56,30 +56,33 @@ type ProjectMilestoneSpec struct {
 // Project groups a repository, CI/GitOps/canary/doc connectors, default planner seat,
 // deployment defaults, and release milestone policy into a reusable release automation profile.
 type Project struct {
-	DeploymentMode     DeploymentMode         `json:"deployment_mode,omitempty"`
-	WorkspaceID        string                 `json:"workspace_id,omitempty"`
-	ProjectID          string                 `json:"project_id"`
-	Name               string                 `json:"name"`
-	Description        string                 `json:"description,omitempty"`
-	Zone               zone.Zone              `json:"zone"`
-	RepoID             string                 `json:"repo_id"`
-	UpstreamTargets    []string               `json:"upstream_targets,omitempty"`
-	DefaultBranch      string                 `json:"default_branch,omitempty"`
-	VersionScheme      string                 `json:"version_scheme,omitempty"`       // "semver" | "calver"
-	TagPattern         string                 `json:"tag_pattern,omitempty"`          // e.g. "v{version}"
-	CIConnector        string                 `json:"ci_connector,omitempty"`         // [integrations.<name>]
-	GitOpsConnector    string                 `json:"gitops_connector,omitempty"`     // [integrations.<name>]
-	GitOpsApp          string                 `json:"gitops_app,omitempty"`           // default Argo CD app
-	CanaryConnector    string                 `json:"canary_connector,omitempty"`     // [integrations.<name>]
-	CanaryWindow       string                 `json:"canary_window,omitempty"`        // e.g. "15m"
-	DocTarget          string                 `json:"doc_target,omitempty"`           // "confluence:<name>" or "vault:<name>"
-	DefaultPlannerSeat string                 `json:"default_planner_seat,omitempty"` // default seat for release drafting
-	DefaultEnvironment DeployEnvironment      `json:"default_environment,omitempty"`  // "production" | "staging" | "post_release"
-	DefaultStrategy    DeployStrategy         `json:"default_strategy,omitempty"`     // "canary" | "blue_green" | "rolling"
-	RollbackRefPolicy  string                 `json:"rollback_ref_policy,omitempty"`  // "last_deployed_tag" | "manual"
-	MilestoneSource    MilestoneSource        `json:"milestone_source,omitempty"`     // default "manual"
-	RepoMilestoneFile  string                 `json:"repo_milestone_file,omitempty"`  // default ".nerv/release-milestones.toml"
-	Milestones         []ProjectMilestoneSpec `json:"milestones,omitempty"`
+	Policy *ReleasePolicy `json:"release_policy,omitempty"`
+	BackMergeSettings
+	VerificationInstructions string                 `json:"verification_instructions,omitempty"`
+	DeploymentMode           DeploymentMode         `json:"deployment_mode,omitempty"`
+	WorkspaceID              string                 `json:"workspace_id,omitempty"`
+	ProjectID                string                 `json:"project_id"`
+	Name                     string                 `json:"name"`
+	Description              string                 `json:"description,omitempty"`
+	Zone                     zone.Zone              `json:"zone"`
+	RepoID                   string                 `json:"repo_id"`
+	UpstreamTargets          []string               `json:"upstream_targets,omitempty"`
+	DefaultBranch            string                 `json:"default_branch,omitempty"`
+	VersionScheme            string                 `json:"version_scheme,omitempty"`       // "semver" | "calver"
+	TagPattern               string                 `json:"tag_pattern,omitempty"`          // e.g. "v{version}"
+	CIConnector              string                 `json:"ci_connector,omitempty"`         // [integrations.<name>]
+	GitOpsConnector          string                 `json:"gitops_connector,omitempty"`     // [integrations.<name>]
+	GitOpsApp                string                 `json:"gitops_app,omitempty"`           // default Argo CD app
+	CanaryConnector          string                 `json:"canary_connector,omitempty"`     // [integrations.<name>]
+	CanaryWindow             string                 `json:"canary_window,omitempty"`        // e.g. "15m"
+	DocTarget                string                 `json:"doc_target,omitempty"`           // "confluence:<name>" or "vault:<name>"
+	DefaultPlannerSeat       string                 `json:"default_planner_seat,omitempty"` // default seat for release drafting
+	DefaultEnvironment       DeployEnvironment      `json:"default_environment,omitempty"`  // "production" | "staging" | "post_release"
+	DefaultStrategy          DeployStrategy         `json:"default_strategy,omitempty"`     // "canary" | "blue_green" | "rolling"
+	RollbackRefPolicy        string                 `json:"rollback_ref_policy,omitempty"`  // "last_deployed_tag" | "manual"
+	MilestoneSource          MilestoneSource        `json:"milestone_source,omitempty"`     // default "manual"
+	RepoMilestoneFile        string                 `json:"repo_milestone_file,omitempty"`  // default ".nerv/release-milestones.toml"
+	Milestones               []ProjectMilestoneSpec `json:"milestones,omitempty"`
 }
 
 var commitRevisionPattern = regexp.MustCompile("^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
@@ -222,9 +225,7 @@ func NormalizeProject(p Project) Project {
 				}
 				m.Attachments = al
 			}
-			if p.ProjectID == "nerv-prod" && p.WorkspaceID == "nerv" && m.MilestoneID == "out-of-band-deploy" && m.Mode == MilestoneModeAgentAuto {
-				normalizeRecoveryTemplate(&m)
-			}
+			m.TestKind = strings.TrimSpace(m.TestKind)
 			cleaned = append(cleaned, m)
 		}
 		p.Milestones = cleaned
@@ -232,25 +233,16 @@ func NormalizeProject(p Project) Project {
 	return p
 }
 
-// Only migrate the shipped template. A custom third check or an explicit
-// publication requirement must survive upgrades. Never rewrite release history.
-func normalizeRecoveryTemplate(m *ProjectMilestoneSpec) {
-	const originalCall = "격리 NERV 중단 중 별도 러너가 데모 게시 경로를 호출하는지 로컬 전송 대역으로 확인한다. GitHub 서비스·실제 게시 성공은 검증 범위에서 제외한다."
-	if m.TestKind != "" && m.TestKind != RecoveryOnly {
-		return
-	}
-	if len(m.Checklist) == 3 && m.Checklist[2] == originalCall {
-		m.Checklist = m.Checklist[:2:2]
-	} else if len(m.Checklist) == 0 {
-		m.Checklist = []string{"격리 환경에서 후보 바이너리·콘솔 교체, 재기동과 백업 복원 확인", "운영 복구 명령 및 백업 바이너리 경로 접근 확인"}
-	} else {
-		return
-	}
-	m.TestKind = RecoveryOnly
-}
-
 // ValidateProject enforces structural invariants for a release Project profile.
 func ValidateProject(p Project) error {
+	if err := p.Policy.Validate(); err != nil {
+		return err
+	}
+	if p.BackMergeSettings != (BackMergeSettings{}) {
+		if err := p.BackMergeSettings.Validate(); err != nil {
+			return err
+		}
+	}
 	if !p.DeploymentMode.Valid() {
 		return errors.New("invalid deployment mode")
 	}
@@ -301,6 +293,16 @@ func ValidateProject(p Project) error {
 			return fmt.Errorf("duplicate milestone_id %q", m.MilestoneID)
 		}
 		seen[m.MilestoneID] = true
+		if m.TestKind == RecoveryOnly && (m.MilestoneID != IndependentDeploymentID || m.Mode != MilestoneModeAgentAuto || len(m.Checklist) != 2) {
+			return errors.New("recovery_only requires agent_auto out-of-band-deploy with both recovery checks")
+		}
+		if m.MilestoneID == IndependentDeploymentID && m.Mode == MilestoneModeAgentAuto {
+			switch m.TestKind {
+			case "", PagesPublication, OfflinePublication, RecoveryOnly:
+			default:
+				return fmt.Errorf("unknown independent deployment policy %q", m.TestKind)
+			}
+		}
 		if err := m.validateReport(); err != nil {
 			return fmt.Errorf("milestone %s: %w", m.MilestoneID, err)
 		}

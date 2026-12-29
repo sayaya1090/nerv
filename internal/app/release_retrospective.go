@@ -41,6 +41,10 @@ type ReleaseRetrospective struct {
 // new plan. It never creates a draft, reconciles jobs, or fetches Git refs.
 func (s *Service) InspectReleaseRetrospective(ctx context.Context, r delivery.Release, rels map[string]delivery.Release) ReleaseRetrospective {
 	out := ReleaseRetrospective{ReleaseID: r.ReleaseID, RepoID: r.TargetRepoID, WorkspaceID: r.WorkspaceID, Zone: r.Zone, Version: r.Version, CandidateSHA: r.Deployment.CandidateSHA, PlannedRef: r.Deployment.RollbackRef, Next: []ProductionDefault{}, LocalStatus: "unavailable", Remote: port.ReleaseTagObservation{Status: "unavailable", NotesStatus: "not_checked"}}
+	tagName := r.Version
+	if r.Policy != nil && r.Policy.Tag != nil {
+		tagName = r.Policy.Tag.TagName(r.Version)
+	}
 	if r.Zone == zone.Secure && r.TargetRepoID != "" {
 		ids := r.TargetIDs
 		if len(ids) == 0 {
@@ -55,7 +59,7 @@ func (s *Service) InspectReleaseRetrospective(ctx context.Context, r delivery.Re
 			out.Next = append(out.Next, ProductionDefault{id, p.RollbackRefPolicy, ref, b})
 		}
 		if dir := s.ConfiguredRepoPath(r.Zone, r.TargetRepoID); dir != "" {
-			out.LocalCommit, out.LocalStatus = localTag(ctx, dir, r.Version)
+			out.LocalCommit, out.LocalStatus = localTag(ctx, dir, tagName)
 			if out.LocalStatus == "resolved" {
 				out.LocalStatus = "mismatch"
 				if !delivery.ValidCommitRevision(out.CandidateSHA) {
@@ -67,12 +71,12 @@ func (s *Service) InspectReleaseRetrospective(ctx context.Context, r delivery.Re
 		}
 	}
 	out.LocalAt = time.Now().UTC()
-	s.observeReleaseTag(ctx, r, &out)
+	s.observeReleaseTag(ctx, r, tagName, &out)
 	out.CheckedAt = time.Now().UTC()
 	return out
 }
 
-func (s *Service) observeReleaseTag(ctx context.Context, r delivery.Release, out *ReleaseRetrospective) {
+func (s *Service) observeReleaseTag(ctx context.Context, r delivery.Release, tagName string, out *ReleaseRetrospective) {
 	if r.Zone != zone.Secure || s.DeploymentTier() == "airgapped" {
 		out.Remote.Status = "policy_denied"
 		return
@@ -89,6 +93,9 @@ func (s *Service) observeReleaseTag(ctx context.Context, r delivery.Release, out
 	var selected port.ExternalConnector
 	for _, c := range s.connectorsSnapshot() {
 		if c.Zone() != r.Zone || c.Provider() != "github" || !repoMatchesTarget(r.TargetRepoID, c.Target()) || r.Deployment.Connector != "" && c.Name() != r.Deployment.Connector {
+			continue
+		}
+		if r.Policy != nil && r.Policy.Tag != nil && !strings.EqualFold(c.Target(), r.Policy.Repo) {
 			continue
 		}
 		if r.WorkspaceID != "" && !slices.ContainsFunc(allowed, func(info ConnectorInfo) bool { return info.Name == c.Name() }) {
@@ -114,7 +121,7 @@ func (s *Service) observeReleaseTag(ctx context.Context, r delivery.Release, out
 	out.Connector, out.RemoteRepo = selected.Name(), selected.Target()
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	out.Remote = selected.(port.ReleaseTagReader).ReadReleaseTag(ctx, r.Version, r.Deployment.CandidateSHA)
+	out.Remote = selected.(port.ReleaseTagReader).ReadReleaseTag(ctx, tagName, r.Deployment.CandidateSHA)
 }
 
 func localTag(ctx context.Context, dir, version string) (string, string) {

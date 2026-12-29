@@ -18,29 +18,23 @@ import (
 
 // Do not use conditional sync caches or expose GitHub response bodies to readers.
 func (g *GitHubConnector) readTagJSON(ctx context.Context, path string, dst any) string {
-	now := g.now()
-	if now.Before(g.rateLimitResetUntil()) {
-		return "rate_limited"
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.prof.APIBaseURL+"/repos/"+g.prof.Repo+path, nil)
 	if err != nil {
 		return "unavailable"
 	}
 	g.applyHeaders(req)
-	resp, err := g.client.Do(req)
+	resp, err := g.doAPI(req)
 	if err != nil {
+		if e, ok := err.(*githubRequestBlock); ok {
+			if !e.until.IsZero() {
+				return "rate_limited"
+			}
+			return "permission_denied"
+		}
 		return "unavailable"
 	}
 	defer resp.Body.Close()
-	g.recordRateLimit(resp, now)
 	switch resp.StatusCode {
-	case 401, 403:
-		if resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "" {
-			return "rate_limited"
-		}
-		return "permission_denied"
-	case 429:
-		return "rate_limited"
 	case 404:
 		return "missing_or_hidden"
 	case 200:
@@ -60,9 +54,39 @@ type gitTagObject struct {
 }
 
 var releaseTagName = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9._+-]{0,199}$")
-var notesRange = regexp.MustCompile("(?m)^\\| \\*\\*비교 범위\\*\\* \\| `([A-Za-z0-9_+./-]+)\\.\\.\\.([a-fA-F0-9]{8,64})` \\|\\r?$")
+var legacyNotesRange = regexp.MustCompile("(?m)^\\| \\*\\*비교 범위\\*\\* \\| `([A-Za-z0-9_+./-]+)\\.\\.\\.([a-fA-F0-9]{8,64})` \\|\\r?$")
 
-// CheckReleaseWorkflow mirrors the version/sha contract of release-tag.yml.
+const rangeMarker = "<!-- release-range:"
+
+var machineNotesRange = regexp.MustCompile(`(?m)^<!-- release-range:v1 base=([A-Za-z0-9_+./-]+) head=([a-fA-F0-9]{40}|[a-fA-F0-9]{64}) -->\r?$`)
+
+// A malformed, ambiguous or unknown marker must not fall back to the display table.
+func observeNotes(o *port.ReleaseTagObservation, body, candidate string) {
+	re := legacyNotesRange
+	machine := strings.Contains(body, rangeMarker)
+	if machine {
+		re = machineNotesRange
+	}
+	matches := re.FindAllStringSubmatch(body, 2)
+	if len(matches) != 1 || (machine && strings.Count(body, rangeMarker) != 1) || strings.Contains(matches[0][1], "..") {
+		o.NotesStatus = "unverified"
+		return
+	}
+	o.NotesBase, o.NotesHead = matches[0][1], matches[0][2]
+	o.NotesStatus = "head_mismatch"
+	if !delivery.ValidCommitRevision(candidate) {
+		return
+	}
+	if machine {
+		if strings.EqualFold(candidate, o.NotesHead) {
+			o.NotesStatus = "match"
+		}
+	} else if strings.HasPrefix(strings.ToLower(candidate), strings.ToLower(o.NotesHead)) {
+		o.NotesStatus = "head_prefix_match"
+	}
+}
+
+// CheckReleaseWorkflow preserves the historical contract for legacy plans only.
 // The workflow still performs its own check to guard against concurrent writers.
 func (g *GitHubConnector) CheckReleaseWorkflow(ctx context.Context, workflow, candidate string, inputs map[string]string) error {
 	file := strings.TrimPrefix(workflow, ".github/workflows/")
@@ -78,6 +102,13 @@ func (g *GitHubConnector) CheckReleaseWorkflow(ctx context.Context, workflow, ca
 	}
 	if !strings.HasPrefix(tag, "v") {
 		tag = "v" + tag
+	}
+	return g.CheckReleaseTag(ctx, tag, candidate)
+}
+
+func (g *GitHubConnector) CheckReleaseTag(ctx context.Context, tag, candidate string) error {
+	if !delivery.ValidCommitRevision(candidate) {
+		return fmt.Errorf("invalid tag candidate")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
@@ -115,6 +146,10 @@ func (g *GitHubConnector) observeTagRef(ctx context.Context, tag, candidate stri
 	return o
 }
 
+func (g *GitHubConnector) ReadReleaseTagRef(ctx context.Context, tag, candidate string) port.ReleaseTagObservation {
+	return g.observeTagRef(ctx, tag, candidate)
+}
+
 func (g *GitHubConnector) ReadReleaseTag(ctx context.Context, tag, candidate string) port.ReleaseTagObservation {
 	o := g.observeTagRef(ctx, tag, candidate)
 	if o.Status == "invalid_tag" || o.Status == "permission_denied" || o.Status == "rate_limited" {
@@ -127,15 +162,10 @@ func (g *GitHubConnector) ReadReleaseTag(ctx context.Context, tag, candidate str
 	}
 	o.NotesStatus = g.readTagJSON(ctx, "/releases/tags/"+name, &notes)
 	if o.NotesStatus == "ok" {
-		matches := notesRange.FindAllStringSubmatch(notes.Body, 2)
-		if notes.Tag != tag || len(matches) != 1 {
+		if notes.Tag != tag {
 			o.NotesStatus = "unverified"
 		} else {
-			o.NotesBase, o.NotesHead = matches[0][1], matches[0][2]
-			o.NotesStatus = "head_mismatch"
-			if delivery.ValidCommitRevision(candidate) && strings.HasPrefix(strings.ToLower(candidate), strings.ToLower(o.NotesHead)) {
-				o.NotesStatus = "head_prefix_match"
-			}
+			observeNotes(&o, notes.Body, candidate)
 		}
 	}
 	return o

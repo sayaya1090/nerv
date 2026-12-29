@@ -78,22 +78,24 @@ func (s *Service) resolveCasePRConflict(ctx context.Context, caseID, releaseID s
 		seatID = seat.SeatID
 	}
 
-	var latestPR caseflow.CasePullRequest
-	if prs := collectCasePullRequests(c); len(prs) > 0 {
-		latestPR, err = s.selectConflictResolutionPR(ctx, c, prs)
-		if err != nil {
-			return ResolveCasePRConflictResult{}, err
-		}
+	if selected != nil && !slices.ContainsFunc(c.PullRequests, func(pr caseflow.CasePullRequest) bool {
+		return pr.Number == selected.Number && strings.EqualFold(pr.Repo, selected.Repo) && (selected.Connector == "" || selected.Connector == pr.Connector)
+	}) {
+		return ResolveCasePRConflictResult{}, errors.New("충돌 해소 대상 PR이 변경되었습니다. 다시 조회하세요")
 	}
-	headBranch := strings.TrimSpace(latestPR.HeadBranch)
-	if headBranch == "" {
-		headBranch = casePRBranchName(c.ID)
+	latestPR, err := s.confirmConflictPR(ctx, c, repoID)
+	if err != nil {
+		return ResolveCasePRConflictResult{}, err
 	}
+	headBranch := latestPR.HeadBranch
 	r, err := s.caseRelease(ctx, c)
 	if err != nil {
 		return ResolveCasePRConflictResult{}, err
 	}
 	if selected != nil && (releaseID != r.ReleaseID || selected.Number != latestPR.Number ||
+		selected.Connector != "" && selected.Connector != latestPR.Connector ||
+		selected.HeadSHA != "" && selected.HeadSHA != latestPR.HeadSHA ||
+		selected.BaseBranch != "" && selected.BaseBranch != latestPR.BaseBranch ||
 		latestPR.Repo != "" && !strings.EqualFold(selected.Repo, latestPR.Repo) ||
 		selected.HeadBranch != "" && selected.HeadBranch != headBranch) {
 		return ResolveCasePRConflictResult{}, errors.New("충돌 해소 대상 릴리즈 또는 PR이 변경되었습니다. 다시 조회하세요")
@@ -108,9 +110,6 @@ func (s *Service) resolveCasePRConflict(ctx context.Context, caseID, releaseID s
 		}
 	} else {
 		baseBranch = strings.TrimSpace(latestPR.BaseBranch)
-		if baseBranch == "" {
-			baseBranch = s.ResolveDefaultBranchForRepo(repoID)
-		}
 	}
 	token := s.resolvePRPushToken(ctx, c.WorkspaceID, repoID, latestPR.Connector)
 
@@ -240,8 +239,15 @@ func (s *Service) acquireConflictCaseWorkspace(ctx context.Context, c *caseflow.
 		return port.Cell{}, nil, k, errors.New("cell provider does not support conflict resolution worktrees")
 	}
 	var connectorName string
-	if prs := collectCasePullRequests(c); len(prs) > 0 {
-		connectorName = prs[len(prs)-1].Connector
+	if c.BackMerge == nil {
+		pr, err := s.confirmConflictPR(ctx, c, seat.RepoID)
+		if err != nil {
+			return port.Cell{}, nil, k, err
+		}
+		if pr.HeadBranch != headBranch || pr.BaseBranch != baseBranch {
+			return port.Cell{}, nil, k, errors.New("conflict PR changed")
+		}
+		connectorName = pr.Connector
 	}
 	token := s.resolvePRPushToken(ctx, c.WorkspaceID, seat.RepoID, connectorName)
 	prepare := syncer.PrepareConflictWorkCell
@@ -663,27 +669,51 @@ func (s *Service) pushBackMergeResolution(ctx context.Context, c *caseflow.Case,
 	return provider.PushReleaseResolution(ctx, cell, pr.HeadRef, pr.BaseRef, p.HeadSHA, p.BaseSHA, creator.PushAuthToken())
 }
 
-func (s *Service) selectConflictResolutionPR(ctx context.Context, c *caseflow.Case, prs []caseflow.CasePullRequest) (caseflow.CasePullRequest, error) {
-	if len(prs) == 0 {
-		return caseflow.CasePullRequest{}, nil
+func (s *Service) confirmConflictPR(ctx context.Context, c *caseflow.Case, repoID string) (caseflow.CasePullRequest, error) {
+	pr, err := s.selectConflictResolutionPR(ctx, c, s.collectCasePullRequests(c))
+	if err != nil {
+		return caseflow.CasePullRequest{}, err
 	}
+	remote, ok := s.cells.(port.WorkBranchPusher)
+	if !ok {
+		return caseflow.CasePullRequest{}, errors.New("cannot verify conflict repository")
+	}
+	slug, err := remote.RemoteRepoSlug(ctx, repoID)
+	if err != nil || slug == "" || !strings.EqualFold(slug, pr.Repo) {
+		return caseflow.CasePullRequest{}, errors.New("conflict repository mismatch")
+	}
+	r, err := s.caseRelease(ctx, c)
+	if err != nil {
+		return caseflow.CasePullRequest{}, err
+	}
+	if r.TargetRepoID != "" && r.TargetRepoID != repoID {
+		return caseflow.CasePullRequest{}, errors.New("release repository mismatch")
+	}
+	expected := firstNonEmptyString(r.EffectiveReleaseBranch(), c.TargetBranch)
+	if expected != "" && pr.BaseBranch != expected {
+		return caseflow.CasePullRequest{}, branchMismatch(pr.BaseBranch, expected)
+	}
+	return pr, nil
+}
 
+func (s *Service) selectConflictResolutionPR(ctx context.Context, c *caseflow.Case, prs []caseflow.CasePullRequest) (caseflow.CasePullRequest, error) {
+	expectedHead := casePRBranchName(c.ID)
 	var (
-		conflictedOpenNerv *caseflow.CasePullRequest
-		firstOpenNerv      *caseflow.CasePullRequest
-		firstOpenNonNerv   *caseflow.CasePullRequest
-		firstMergedNerv    *caseflow.CasePullRequest
-		firstClosed        *caseflow.CasePullRequest
-		firstClosedMerged  bool
+		firstOpenNerv     *caseflow.CasePullRequest
+		firstOpenNonNerv  *caseflow.CasePullRequest
+		firstMergedNerv   *caseflow.CasePullRequest
+		firstClosed       *caseflow.CasePullRequest
+		firstClosedMerged bool
 	)
 
 	for i := len(prs) - 1; i >= 0; i-- {
 		pr := prs[i]
 		merged := false
 		state := ""
-		var mergeable *bool
+		recordedHead, recordedBase := pr.HeadBranch, pr.BaseBranch
 
-		if _, ops, ok := s.resolveGitHubOpsConnector(delivery.Release{WorkspaceID: c.WorkspaceID, Zone: c.Zone}, pr.Connector, pr.Repo); ok && pr.Number > 0 {
+		if conn, ops, ok := s.resolveGitHubOpsConnector(delivery.Release{WorkspaceID: c.WorkspaceID, Zone: c.Zone}, pr.Connector, pr.Repo); ok && pr.Number > 0 {
+			pr.Connector = conn.Name()
 			var (
 				detail port.GitHubPRDetail
 				err    error
@@ -703,27 +733,46 @@ func (s *Service) selectConflictResolutionPR(ctx context.Context, c *caseflow.Ca
 			}
 			merged = detail.Merged
 			state = strings.ToLower(strings.TrimSpace(detail.State))
-			mergeable = detail.Mergeable
+			if !merged && state != "merged" && state != "closed" {
+				if !ops.AllowsPublicPush() || state != "open" || detail.Number != pr.Number || detail.HeadRef == "" || detail.BaseRef == "" || pr.Repo == "" || detail.Draft {
+					return caseflow.CasePullRequest{}, fmt.Errorf("PR #%d cannot confirm open PR and branches", pr.Number)
+				}
+				if conn.Provider() == "github" && (detail.HeadRef == expectedHead || detail.HeadRef == expectedHead+"-retry") {
+					if !strings.EqualFold(detail.HeadRepo, pr.Repo) {
+						return caseflow.CasePullRequest{}, fmt.Errorf("PR #%d head repository not confirmed", pr.Number)
+					}
+				}
+				if pr.BaseBranch != "" && detail.BaseRef != pr.BaseBranch {
+					return caseflow.CasePullRequest{}, branchMismatch(detail.BaseRef, pr.BaseBranch)
+				}
+				if detail.HeadSHA != "" {
+					pr.HeadSHA = detail.HeadSHA
+				}
+			}
 			pr.HeadBranch = firstNonEmptyString(detail.HeadRef, pr.HeadBranch)
 			pr.BaseBranch = firstNonEmptyString(detail.BaseRef, pr.BaseBranch)
 			pr.URL = firstNonEmptyString(detail.URL, pr.URL)
 			pr.Title = firstNonEmptyString(detail.Title, pr.Title)
-		} else if pr.Number > 0 {
+		} else {
 			return caseflow.CasePullRequest{}, fmt.Errorf("PR #%d 상태 조회 불가", pr.Number)
 		}
 
 		closedOrMerged := merged || state == "merged" || state == "closed"
 		head := strings.TrimSpace(pr.HeadBranch)
-		isNerv := head == "" || strings.HasPrefix(head, "nerv/")
+		isNerv := head == expectedHead || (head == expectedHead+"-retry" && recordedHead == head)
 
 		prCopy := pr
 		if !closedOrMerged && isNerv {
-			if conflictedOpenNerv == nil && mergeable != nil && !*mergeable {
-				conflictedOpenNerv = &prCopy
+			if firstOpenNerv != nil {
+				if firstOpenNerv.BaseBranch != pr.BaseBranch {
+					return caseflow.CasePullRequest{}, fmt.Errorf("branch_mismatch: multiple open case PRs target %q and %q", firstOpenNerv.BaseBranch, pr.BaseBranch)
+				}
+				return caseflow.CasePullRequest{}, errors.New("multiple open case PRs: conflict target ambiguous")
 			}
-			if firstOpenNerv == nil {
-				firstOpenNerv = &prCopy
+			if recordedHead == "" || recordedBase == "" {
+				return caseflow.CasePullRequest{}, errors.New("incomplete case PR link")
 			}
+			firstOpenNerv = &prCopy
 			continue
 		}
 		if !closedOrMerged && !isNerv {
@@ -741,9 +790,6 @@ func (s *Service) selectConflictResolutionPR(ctx context.Context, c *caseflow.Ca
 		}
 	}
 
-	if conflictedOpenNerv != nil {
-		return *conflictedOpenNerv, nil
-	}
 	if firstOpenNerv != nil {
 		return *firstOpenNerv, nil
 	}
@@ -773,7 +819,7 @@ func (s *Service) selectConflictResolutionPR(ctx context.Context, c *caseflow.Ca
 			formatCasePRLabel(*firstClosed, firstClosed.HeadBranch), firstClosed.HeadBranch,
 		)
 	}
-	return prs[len(prs)-1], nil
+	return caseflow.CasePullRequest{}, errors.New("no confirmed case PR")
 }
 
 func formatCasePRLabel(pr caseflow.CasePullRequest, fallback string) string {

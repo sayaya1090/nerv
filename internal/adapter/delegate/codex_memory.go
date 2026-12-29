@@ -23,14 +23,34 @@ func memoryPolicy(root, home string) string {
 	if fi, e := os.Lstat(dir); e != nil || !fi.IsDir() {
 		return ""
 	}
-	b, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("grant-%x", sha256.Sum256([]byte(home)))))
+	grant := filepath.Join(dir, fmt.Sprintf("grant-%x", sha256.Sum256([]byte(home))))
+	if fi, err := os.Lstat(grant); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	b, err := os.ReadFile(grant)
 	if err != nil || len(b) != 64 {
 		return ""
 	}
 	if _, err = hex.DecodeString(string(b)); err != nil {
 		return ""
 	}
+	// New grants bind the native store to the same workspace and seat
+	// generation. Legacy grants have no owner until the next staged turn.
+	if fi, err := os.Lstat(grant + ".owner"); !os.IsNotExist(err) {
+		if err != nil || !fi.Mode().IsRegular() {
+			return ""
+		}
+		if owner, err := os.ReadFile(grant + ".owner"); err != nil || string(owner) != string(b) {
+			return ""
+		}
+	}
 	file := filepath.Join(dir, string(b))
+	if fi, err := os.Lstat(file); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	if _, err := os.Lstat(file + ".failed"); !os.IsNotExist(err) {
+		return ""
+	}
 	data, err := os.ReadFile(file)
 	var m struct{ Enabled, Native bool }
 	if err != nil || json.Unmarshal(data, &m) != nil || !m.Enabled || !m.Native {
@@ -49,7 +69,7 @@ func codexMemoryFlags(ctx context.Context, bin string, spec SandboxSpec, env []s
 	defer func() { recordMemoryProbe(policy, spec.SandboxHome, status) }()
 	// Check this exact binary under the same sandbox, including app-server
 	// launches where the resident strategy replaces the original exec argv.
-	wrapped, argv, err := WrapWithOSSandbox(bin, []string{"--enable", "memories", "features", "list"}, spec)
+	wrapped, argv, err := WrapWithOSSandbox(bin, append(nativeMemoryArgs(), "features", "list"), spec)
 	if err != nil {
 		return disabled
 	}
@@ -74,8 +94,23 @@ func codexSummaryState(home string) string {
 	if home == "" || evalOrAbs(home) != home {
 		return "restricted"
 	}
+	// Fresh profiles can use v2 while upgraded profiles retain v1.
+	// Report file presence only, irrespective of which pipeline is active.
+	state := "absent"
+	for _, dir := range []string{"memories_v2", "memories"} {
+		switch summaryFileState(home, dir) {
+		case "restricted":
+			return "restricted"
+		case "present":
+			state = "present"
+		}
+	}
+	return state
+}
+
+func summaryFileState(home, dir string) string {
 	path := home
-	for _, part := range []string{".codex", "memories", "memory_summary.md"} {
+	for _, part := range []string{".codex", dir, "memory_summary.md"} {
 		path = filepath.Join(path, part)
 		fi, err := os.Lstat(path)
 		if os.IsNotExist(err) {
@@ -117,13 +152,19 @@ func recordMemoryProbe(policy, home, status string) {
 	}
 }
 
+// Probe the same overrides used at launch. Dedicated tools allow scoped
+// retrieval of individual summaries before global consolidation succeeds.
+func nativeMemoryArgs() []string {
+	return []string{"--enable", "memories", "-c", "features.external_agent_memory_import=false", "-c", "memories.dedicated_tools=true"}
+}
+
 func memoryFeatureArgs(output string, args []string, status *string) []string {
 	*status = "unsupported"
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 3 && fields[0] == "memories" && fields[1] == "stable" && fields[2] == "true" {
 			*status = "enabled"
-			return append([]string{"--enable", "memories"}, args...)
+			return append(nativeMemoryArgs(), args...)
 		}
 	}
 	return append([]string{"-c", "features.memories=false"}, args...)

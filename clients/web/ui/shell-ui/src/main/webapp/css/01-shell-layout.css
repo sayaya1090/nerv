@@ -2,9 +2,11 @@
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  font-family: var(--nerv-font-sans);
+  font-family: var(--md-sys-typescale-body-medium-font);
   font-size: var(--md-sys-typescale-body-medium-size);
   line-height: var(--md-sys-typescale-body-medium-line-height);
+  font-weight: var(--md-sys-typescale-body-medium-weight);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
 }
@@ -14,25 +16,38 @@ button, select, summary { cursor: pointer; }
 svg text { font-family: inherit; }
 h1, h2, h3, p { margin: 0; }
 h1 {
+  font-family: var(--md-sys-typescale-headline-large-font);
   font-size: var(--md-sys-typescale-headline-large-size);
   line-height: var(--md-sys-typescale-headline-large-line-height);
   font-weight: var(--md-sys-typescale-headline-large-weight);
+  letter-spacing: var(--md-sys-typescale-headline-large-tracking);
   color: var(--md-sys-color-on-surface);
 }
 h2 {
+  font-family: var(--md-sys-typescale-title-large-font);
   font-size: var(--md-sys-typescale-title-large-size);
   line-height: var(--md-sys-typescale-title-large-line-height);
   font-weight: var(--md-sys-typescale-title-large-weight);
+  letter-spacing: var(--md-sys-typescale-title-large-tracking);
   color: var(--md-sys-color-on-surface);
 }
 h3 {
+  font-family: var(--md-sys-typescale-title-small-font);
   font-size: var(--md-sys-typescale-title-small-size);
   line-height: var(--md-sys-typescale-title-small-line-height);
   font-weight: var(--md-sys-typescale-title-small-weight);
+  letter-spacing: var(--md-sys-typescale-title-small-tracking);
   color: var(--md-sys-color-on-surface-variant);
 }
-code, pre, kbd, samp, .eyebrow, .wordmark, .wire, small {
+code, pre, kbd, samp {
   font-family: var(--nerv-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+small, .wire {
+  font-family: var(--md-sys-typescale-body-small-font);
+  font-size: var(--md-sys-typescale-body-small-size);
+  line-height: var(--md-sys-typescale-body-small-line-height);
+  letter-spacing: var(--md-sys-typescale-body-small-tracking);
   font-variant-numeric: tabular-nums;
 }
 code { overflow-wrap: anywhere; }
@@ -41,18 +56,19 @@ code { overflow-wrap: anywhere; }
   align-items: center;
   gap: 6px;
   color: var(--md-sys-color-primary);
+  font-family: var(--md-sys-typescale-label-small-font);
   font-size: var(--md-sys-typescale-label-small-size);
   line-height: var(--md-sys-typescale-label-small-line-height);
   font-weight: var(--md-sys-typescale-label-small-weight);
-  letter-spacing: 0.12em;
+  letter-spacing: var(--md-sys-typescale-label-small-tracking);
   margin-bottom: 8px;
 }
 .wordmark {
-  font-family: var(--nerv-font-sans);
+  font-family: var(--md-ref-typeface-brand);
   font-size: var(--md-sys-typescale-headline-small-size);
   line-height: var(--md-sys-typescale-headline-small-line-height);
-  font-weight: 800;
-  letter-spacing: -0.04em;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 .mast, .brand { display: flex; align-items: center; gap: 16px; }
@@ -74,7 +90,7 @@ input:not([type="checkbox"]):not([type="radio"]), select {
   border-radius: var(--md-sys-shape-corner-extra-small);
   background: var(--md-sys-color-surface-container-lowest);
   color: var(--md-sys-color-on-surface);
-  font-size: 16px;
+  font-size: var(--md-sys-typescale-title-medium-size);
   line-height: 24px;
   padding: 12px 16px;
 }
@@ -303,10 +319,9 @@ body[nav="open"] #railNav .dest.rail-group-start::before {
   content: attr(data-rail-group-label);
   display: block;
   padding: 0 12px 4px;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-label-small-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--md-sys-color-on-surface-variant);
   opacity: 0.78;
 }
@@ -373,9 +388,17 @@ md-outlined-text-field {
   --md-outlined-text-field-leading-icon-size: 18px;
   --md-outlined-text-field-trailing-icon-size: 18px;
 }
+md-outlined-text-field:not([type="textarea"]),
+md-filled-text-field:not([type="textarea"]) {
+  resize: none;
+}
 md-outlined-select {
   --md-outlined-select-text-field-leading-icon-size: 18px;
   --md-outlined-select-text-field-trailing-icon-size: 18px;
+  resize: none;
+}
+md-filled-select {
+  resize: none;
 }
 md-icon-button {
   --md-icon-button-icon-size: 18px;
@@ -587,7 +610,7 @@ md-dialog#confirm md-divider {
 }
 .confirm-progress-label {
   margin: 0;
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
   font-variant-numeric: tabular-nums;
 }
@@ -647,8 +670,8 @@ md-dialog#confirm md-divider {
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 0.92rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-body-medium-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -745,7 +768,7 @@ md-dialog#confirm md-divider {
   background: color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent);
   color: var(--md-sys-color-on-surface);
   font-family: inherit;
-  font-size: 0.72rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: none;

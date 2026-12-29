@@ -9,7 +9,7 @@ async function run(url, standalone) {
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     const report = {
-      advisory:true, deployment_milestone_id:'post-prod-self-deploy',stage_id:'orders-staging',
+      advisory:true, deployment_milestone_id:'rollout-orders',stage_id:'orders-staging',
       instance:'test-process', started:'2026-12-28T04:41:32Z',
       from:'2026-12-28T04:41:42Z', to:'2026-12-28T04:41:52Z',
       source:'test only', samples:2, restarts:0, rss_missing:0,
@@ -21,14 +21,15 @@ async function run(url, standalone) {
       gaps:['interval_gap']
     };
     if (standalone) delete report.tls;
-    const id = standalone ? 'post-prod-self-deploy' : 'post-prod-soak';
+    const id = standalone ? report.deployment_milestone_id : 'observe-orders';
+    if (!standalone) report.soak_milestone_id = id;
     // Inject only in the browser fixture. Never modify the published demo.
     await page.route('**/demo-mock.js*', async route => {
       const response = await route.fetch();
       const body = (await response.text())
         .replace('milestone_id: "m1_unit"', `milestone_id: "${id}"`)
         .replace('const rels = rawRels.map(r => {', 'const rels = rawRels.map(r => { r.soak = {...' +
-          JSON.stringify(report) + ', sha:r.release.deployment?.candidate_sha, samples:window.testSamples || 2};');
+          JSON.stringify(report) + ', stage_id:window.testStage || "orders-staging", sha:r.release.deployment?.candidate_sha, samples:window.testSamples || 2};');
       await route.fulfill({response, body});
     });
     await page.goto(url);
@@ -56,8 +57,12 @@ async function run(url, standalone) {
     await refresh();
     await page.waitForFunction(() => document.querySelector('[data-soak]')?.textContent.includes('3 / 0'), null, {timeout:5000});
     assert.equal(await page.evaluate(() => window.soakChanges), 1);
+    await page.evaluate(() => window.testStage = 'orders-other');
+    await refresh();
+    await page.waitForFunction(() => !document.querySelector('[data-soak]')?.textContent.includes('test-process'), null, {timeout:5000});
+    assert.ok(!(await panel.textContent()).includes(report.authenticated_console_smoke));
     assert.deepEqual(errors, []);
-    console.log('PASS', id, 'soak: unchanged 0 DOM updates, new sample 1 update, pageerror 0');
+    console.log('PASS', id, 'soak: unchanged 0 DOM updates, new sample 1 update, other stage hidden, pageerror 0');
   } finally {
     await browser.close();
   }

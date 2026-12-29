@@ -446,14 +446,172 @@
     return navInFlight ? null : resolveGuideTarget(selector, targetId);
   }
 
+  const SENSITIVE_FILL_VALUE_PATTERNS = [
+    /nerv_(?:sec|open|tok|key)_[A-Za-z0-9._-]{8,}/,
+    /gh[pousr]_[A-Za-z0-9_]{16,}/,
+    /github_pat_[A-Za-z0-9_]{20,}/,
+    /glpat-[A-Za-z0-9_-]{16,}/,
+    /sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}/,
+    /AIza[0-9A-Za-z_-]{30,}/,
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
+    /\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{16,}/i
+  ];
+
   function isSensitiveFillTarget(el, selector = "") {
-    const pattern = /password|passwd|secret|credential|api-key|apikey|private-key|private_key/i;
+    const pattern = /password|passwd|secret|credential|api-key|apikey|private-key|private_key|token|bearer|cookie|authorization/i;
     if (pattern.test(selector)) return true;
     if (!el) return false;
     const typeAttr = String(el.type || el.getAttribute?.("type") || "").toLowerCase();
     if (typeAttr === "password") return true;
     const idName = `${el.id || ""} ${el.name || ""} ${el.getAttribute?.("autocomplete") || ""}`;
     return pattern.test(idName);
+  }
+
+  function isSensitiveFillValue(rawVal) {
+    const val = rawVal == null ? "" : String(rawVal);
+    if (!val) return false;
+    return SENSITIVE_FILL_VALUE_PATTERNS.some(pat => pat.test(val));
+  }
+
+  function isSafeInternalGuidePath(rawPath) {
+    const p = String(rawPath || "").trim();
+    return p.startsWith("/") && !p.startsWith("//") && !p.includes("\\") && !p.includes("..") && !p.includes("://");
+  }
+
+  function sanitizeReplayUICommands(commands) {
+    if (!Array.isArray(commands) || commands.length === 0) return [];
+    const safe = [];
+    let hasActionable = false;
+    for (const orig of commands) {
+      if (!orig || typeof orig !== "object") continue;
+      const type = String(orig.type || "").trim().toLowerCase();
+      if (!["navigate", "fill", "highlight", "attention", "scroll"].includes(type)) continue;
+      const cmd = {...orig, type};
+      delete cmd.command_id;
+      if (cmd.path && !isSafeInternalGuidePath(cmd.path)) continue;
+      if (type === "navigate") {
+        if (!isSafeInternalGuidePath(cmd.path)) continue;
+        safe.push(cmd);
+        continue;
+      }
+      if (type === "fill") {
+        if (orig.fields && typeof orig.fields === "object" && Object.keys(orig.fields).length > 0) {
+          const cleanFields = {};
+          for (const [k, v] of Object.entries(orig.fields)) {
+            const sel = normalizeGuideSelector(k);
+            if (!sel || isSensitiveFillTarget(null, sel) || isSensitiveFillValue(v)) continue;
+            cleanFields[sel] = v;
+          }
+          const keys = Object.keys(cleanFields).sort();
+          if (keys.length === 0) continue;
+          cmd.fields = cleanFields;
+          cmd.field_order = keys;
+          delete cmd.value;
+          safe.push(cmd);
+          hasActionable = true;
+        } else {
+          const sel = normalizeGuideSelector(orig.selector || "");
+          if (!sel || isSensitiveFillTarget(null, sel) || isSensitiveFillValue(orig.value)) continue;
+          cmd.selector = sel;
+          delete cmd.fields;
+          delete cmd.field_order;
+          safe.push(cmd);
+          hasActionable = true;
+        }
+        continue;
+      }
+      if (!cmd.selector && !cmd.target_id) continue;
+      safe.push(cmd);
+      hasActionable = true;
+    }
+    return hasActionable ? safe : [];
+  }
+
+  function extractGuideEntityScope(rawPath) {
+    const clean = normalizeGuideNavPath(rawPath || "").split("?")[0].split("#")[0];
+    let m = clean.match(/^\/companions\/([^/]+)(?:\/edit)?$/);
+    if (m && m[1] !== "new") return {kind: "companion", id: safeDecodeURIComponent(m[1])};
+    m = clean.match(/^\/releases\/stages\/([^/]+)$/);
+    if (m && m[1] !== "new") return {kind: "stage", id: safeDecodeURIComponent(m[1])};
+    m = clean.match(/^\/releases\/([^/]+)$/);
+    if (m && m[1] !== "new" && m[1] !== "stages") return {kind: "release", id: safeDecodeURIComponent(m[1])};
+    m = clean.match(/^\/(?:work\/)?cases\/([^/]+)$/);
+    if (m && m[1] !== "new") return {kind: "case", id: safeDecodeURIComponent(m[1])};
+    return null;
+  }
+
+  function validateReplayTarget(commands, msg) {
+    if (msg?.zone && String(msg.zone) !== String(zone || "")) return "zone";
+    if (msg?.workspaceId && String(msg.workspaceId) !== String(workspaceID || "")) return "workspace";
+    if (msg?.seatId && dockSeatId && String(msg.seatId) !== String(dockSeatId)) return "targetChanged";
+    const hasFill = commands.some(c => c && c.type === "fill");
+    const hasExplicitNav = commands.some(c => c && ((c.type === "navigate" && c.path) || (c.action_id && c.path)));
+    if (hasFill && !hasExplicitNav && $("nerv-view")?.dataset?.guideEdit === "false") {
+      return "permission";
+    }
+    const curPath = normalizeGuideNavPath(appPath());
+    const curEntity = extractGuideEntityScope(curPath);
+    const expectedEntities = [];
+    for (const c of commands) {
+      if (!c) continue;
+      if (c.path) {
+        const ent = extractGuideEntityScope(c.path);
+        if (ent) expectedEntities.push(ent);
+      }
+      if (c.target_id && c.type === "fill") {
+        const keys = c.field_order || Object.keys(c.fields || {});
+        const firstSel = keys[0] || c.selector || "";
+        if (firstSel.includes(".seat-switch-") || /data-seat-(?:card|editor)/.test(firstSel) || String(c.action_id || "").startsWith("companion.")) {
+          expectedEntities.push({kind: "companion", id: String(c.target_id)});
+        }
+      }
+    }
+    if (curEntity && expectedEntities.length > 0) {
+      const sameKind = expectedEntities.filter(e => e.kind === curEntity.kind);
+      if (sameKind.length > 0 && !sameKind.some(e => e.id === curEntity.id)) {
+        return "targetChanged";
+      }
+    }
+    if (hasFill && !hasExplicitNav && expectedEntities.length === 0 && msg?.replayContextPath) {
+      const originPath = normalizeGuideNavPath(msg.replayContextPath);
+      if (originPath && originPath !== curPath) {
+        return "targetChanged";
+      }
+    }
+    return "";
+  }
+
+  async function replayDockUICommands(commands, msg = null, triggerBtn = null) {
+    if (dockGuideExecuting) return false;
+    const safeCmds = sanitizeReplayUICommands(commands);
+    if (!safeCmds.length) {
+      showToast(t("guide.replayBlocked.sensitive", "민감정보 또는 안전하지 않은 입력은 다시 적용할 수 없습니다."));
+      return false;
+    }
+    const blockReason = validateReplayTarget(safeCmds, msg);
+    if (blockReason) {
+      const msgByReason = {
+        zone: t("guide.replayBlocked.zone", "현재 구역이 답변 당시와 달라 다시 적용할 수 없습니다."),
+        workspace: t("guide.replayBlocked.workspace", "현재 워크스페이스가 답변 당시와 달라 다시 적용할 수 없습니다."),
+        permission: t("guide.replayBlocked.permission", "현재 권한으로는 입력값을 다시 채울 수 없습니다."),
+        targetChanged: t("guide.replayBlocked.targetChanged", "현재 화면이나 대상이 변경되어 입력을 적용하지 않았습니다.")
+      };
+      showToast(msgByReason[blockReason] || t("guide.replayBlocked.targetChanged", "현재 화면이나 대상이 변경되어 입력을 적용하지 않았습니다."));
+      return false;
+    }
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.setAttribute("aria-busy", "true");
+    }
+    try {
+      await executeDockUICommands(safeCmds, null, {manualReplay: true});
+      return true;
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.removeAttribute("aria-busy");
+      }
+    }
   }
 
   async function prepareFillContext(selector, abort$ = null) {
@@ -514,17 +672,6 @@
     if (/seat-model-select|model-select|route/.test(s)) return 3;
     if (/seat-custom-model-input|-model$/.test(s)) return 4;
     return 2;
-  }
-
-  function openAncestorDetails(el) {
-    activateAncestorTabPanel(el);
-    let cur = el ? el.parentElement : null;
-    while (cur) {
-      if (String(cur.tagName || "").toUpperCase() === "DETAILS" && !cur.open) {
-        cur.open = true;
-      }
-      cur = cur.parentElement;
-    }
   }
 
   function matchSelectOption(opts, rawVal, getVal, getLabel) {
@@ -928,9 +1075,33 @@
   }
 
   const guideSockets = new WeakMap();
-  function finishGuide(cmd, status, fields, el) {
+  function formatGuideResultSummary(cmd, status, fields) {
+    const keys = cmd.field_order || Object.keys(cmd.fields || {}).sort();
+    const results = (fields || [status]).map((v, i) => {
+      const field = (keys[i] || cmd.selector || "").match(/seat-switch-(instructions|responsibility)/)?.[1];
+      const name = field ? t("seats." + field, field) : String(i + 1);
+      return name + " · " + t("guide.result." + v, v);
+    });
+    return results.join(" / ") + (fields?.includes("success") ? " " + t("guide.review", "") : "");
+  }
+
+  function finishGuide(cmd, status, fields, el, opts = null) {
     const socket = guideSockets.get(cmd);
     if (!socket) {
+      if (opts?.manualReplay) {
+        if (status === "cancelled") return;
+        if (cmd.type === "fill") {
+          const arr = fields || [status];
+          if (arr.every(v => v === "success")) {
+            showToast(t("guide.review", "확인 후 직접 저장하세요."));
+          } else {
+            showToast(formatGuideResultSummary(cmd, status, arr));
+          }
+        } else if (status && status !== "success") {
+          showToast(t("guide.result." + status, status));
+        }
+        return;
+      }
       if (!cmd.command_id && fields && fields.includes("success")) showToast(t("guide.review","확인 후 직접 저장하세요."));
       return;
     }
@@ -942,13 +1113,7 @@
     const ack = {op:"guide_result", command_id:cmd.command_id, status, fields, locale:matches ? lang : ""};
     if (socket.readyState === 1) socket.send(JSON.stringify(ack));
     if (fields || status !== "success") {
-      const keys = cmd.field_order || Object.keys(cmd.fields || {}).sort();
-      const results = (fields || [status]).map((v,i) => {
-        const field = (keys[i] || cmd.selector || "").match(/seat-switch-(instructions|responsibility)/)?.[1];
-        const name = field ? t("seats."+field, field) : String(i+1);
-        return name + " · " + t("guide.result."+v, v);
-      });
-      showToast(results.join(" / ") + (fields?.includes("success") ? " " + t("guide.review", "") : ""));
+      showToast(formatGuideResultSummary(cmd, status, fields));
     }
   }
 
@@ -980,19 +1145,19 @@
     return {path, editor, selector:editor+" "+inner, id, field:field?.[1]};
   }
 
-  async function fillGuide(cmd, abort$, cancelled) {
+  async function fillGuide(cmd, abort$, cancelled, opts = null) {
     const keys = cmd.field_order || Object.keys(cmd.fields || {}).sort();
     if (!keys.length) keys.push(cmd.selector);
     const items = keys.map(key => ({...guideField(cmd,normalizeGuideSelector(key)), value:cmd.fields?.[key] ?? cmd.value ?? ""}));
     const paths = new Set(items.map(item => item.path).filter(Boolean));
-    if (paths.size > 1 || (paths.size && items.some(item => !item.path && !item.status))) return finishGuide(cmd,"forbidden");
+    if (paths.size > 1 || (paths.size && items.some(item => !item.path && !item.status))) return finishGuide(cmd,"forbidden",null,null,opts);
     if (paths.size) {
       const [path] = paths;
       if (appPath() !== path) {
         const status = await navigateGuide(path,abort$,cancelled);
-        if (status !== "success") return finishGuide(cmd,status);
+        if (status !== "success") return finishGuide(cmd,status,null,null,opts);
       }
-      if ($("nerv-view").dataset.guideEdit === "false") return finishGuide(cmd,"forbidden");
+      if ($("nerv-view").dataset.guideEdit === "false") return finishGuide(cmd,"forbidden",null,null,opts);
     }
     for (const item of [...items].sort((a,b) => fillFieldPriority(a.selector || "") - fillFieldPriority(b.selector || ""))) {
       if (cancelled()) break;
@@ -1013,13 +1178,19 @@
         }
       } else await prepareFillContext(selector,abort$);
       if (cancelled() || pending?.kind === "leave_dirty") break;
+      if (opts?.manualReplay && $("nerv-view")?.dataset?.guideEdit === "false") { item.status = "forbidden"; continue; }
       const el = await waitForGuideTarget(selector,id,2500,abort$);
       if (cancelled()) break;
       if (!el) { item.status = navInFlight ? "timeout" : inspectGuideTarget(selector,id).status; continue; }
       if (editor && (!el.closest(editor) || appPath() !== path)) { item.status="mismatch"; continue; }
+      if (el.disabled || el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true") { item.status="disabled"; continue; }
       if (el.closest("#confirm,#agent-dock,#login") || el.matches("#zone,#active-workspace,.lang-select,button:not(.rel-case-chip),input[type=submit],input[type=button],input[type=reset],input[type=file],input[type=hidden]") ||
-          el.readOnly || el.hasAttribute("readonly") || isSensitiveFillTarget(el,selector)) { item.status="forbidden"; continue; }
-      if (dirtyTouchedEls.has(el) && dirtyBaselineMap.get(el) !== readControlValue(el)) { item.status="dirty"; continue; }
+          el.readOnly || el.hasAttribute("readonly") || isSensitiveFillTarget(el,selector) || isSensitiveFillValue(value)) { item.status="forbidden"; continue; }
+      if (dirtyTouchedEls.has(el) && dirtyBaselineMap.get(el) !== readControlValue(el)) {
+        if (opts?.manualReplay && String(readControlValue(el)) === String(value)) { item.status="success"; continue; }
+        item.status="dirty";
+        continue;
+      }
       captureControlBaseline(el,false);
       const chip = isGuideChipContainer(el);
       const res = chip ? await applyGuideChipContainer(selector,value,abort$,id) : applyGuideFillValue(el,value,selector);
@@ -1052,7 +1223,7 @@
     }
     if (last) last.scrollIntoView({block:"center"});
     const fields = items.map(item => item.status);
-    finishGuide(cmd,new Set(fields).size === 1 ? fields[0] : "partial",fields,last);
+    finishGuide(cmd,new Set(fields).size === 1 ? fields[0] : "partial",fields,last,opts);
     return fields.filter(v => v==="success").length;
   }
 
@@ -1089,7 +1260,7 @@
     return {status:"success",el};
   }
 
-  async function executeDockUICommands(commands, abort$ = null) {
+  async function executeDockUICommands(commands, abort$ = null, opts = null) {
     if (!Array.isArray(commands) || commands.length === 0) return;
     const mySeq = ++dockGuideSeq;
     const scope = [zone,workspaceID,lang,dockSeatId];
@@ -1114,16 +1285,16 @@
       if (!cmd || !cmd.type) continue;
       if ((cmd.type === "navigate" || cmd.action_id) && cmd.path) {
         const status = await navigateGuide(cmd.path, abort$, isCancelled);
-        if (status !== "success") { finishGuide(cmd,status); break; }
+        if (status !== "success") { finishGuide(cmd,status,null,null,opts); break; }
       }
       if (cmd.type === "fill") {
-        totalFilled += await fillGuide(cmd,abort$,isCancelled) || 0;
+        totalFilled += await fillGuide(cmd,abort$,isCancelled,opts) || 0;
       } else if (["scroll","highlight","attention"].includes(cmd.type)) {
         const {el,status} = await guideVisualTarget(cmd,abort$,isCancelled);
         if (isCancelled()) break;
         if (!el) {
-          finishGuide(cmd,status);
-          if (!cmd.command_id) showToast(t("guide.targetMissing","안내 대상을 찾지 못했습니다."));
+          finishGuide(cmd,status,null,null,opts);
+          if (!cmd.command_id && !opts?.manualReplay) showToast(t("guide.targetMissing","안내 대상을 찾지 못했습니다."));
           continue;
         }
         const style = cmd.type === "attention" ? cmd.style || "coachmark" : "pulse";
@@ -1132,15 +1303,15 @@
           style, message:cmd.message || cmd.description, position:cmd.position,
           stepIndex:attentionIdx, stepTotal:attentionTotal, abort$
         });
-        finishGuide(cmd,"success",null,el);
+        finishGuide(cmd,"success",null,el,opts);
         if (style !== "pulse" && await overlay === "cancel") break;
       } else {
         if (cmd.type === "notify" && cmd.message) showToast(cmd.message);
-        finishGuide(cmd,"success");
+        finishGuide(cmd,"success",null,null,opts);
       }
     }
     } finally {
-      for (const cmd of commands) finishGuide(cmd,"cancelled");
+      for (const cmd of commands) finishGuide(cmd,"cancelled",null,null,opts);
       if (mySeq === dockGuideSeq) {
         dockGuideExecuting = false;
         if (!(abort$ && abort$.closed)) {

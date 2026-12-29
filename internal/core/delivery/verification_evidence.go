@@ -34,6 +34,7 @@ func (i PathInputs) Complete() bool {
 // PagesProof is the verifier's normalized GitHub Actions and demo commit
 // observation. A local drill does not supply this record.
 type PagesProof struct {
+	Branch            string     `json:"branch,omitempty"`
 	DrillRunID        string     `json:"drill_run_id"`
 	Labels            []string   `json:"labels"`
 	CommitURL         string     `json:"commit_url"`
@@ -59,12 +60,24 @@ type PagesProof struct {
 	Basis             string     `json:"basis"`
 }
 
-func (p PagesProof) Valid() bool {
-	if !commitPattern.MatchString(p.SourceSHA) || !commitPattern.MatchString(p.DemoCommit) || !runPattern.MatchString(p.RunID) || !runPattern.MatchString(p.JobID) ||
-		strings.TrimSpace(p.DrillRunID) == "" || !slices.Contains(p.Labels, "self-hosted") || !slices.Contains(p.Labels, "nerv-local") ||
-		p.CommitURL != "https://github.com/sayaya1090/nerv-demo/commit/"+p.DemoCommit || p.CommitMessage != "Deploy console demo from sayaya1090/nerv@"+p.SourceSHA[:7] || p.PublishConclusion != "success" ||
-		p.JobURL != "https://github.com/sayaya1090/nerv/actions/runs/"+p.RunID+"/job/"+p.JobID ||
-		p.Workflow != "console-demo-pages" || p.PublishStep != "Publish to sayaya1090/nerv-demo (gh-pages)" || p.Conclusion != "success" ||
+func (p PagesProof) Valid() bool { return p.ValidFor(nil) }
+
+func (p PagesProof) ValidFor(policy *ReleasePolicy) bool {
+	repo, target := policy.PublicationTarget()
+	if target == nil || (policy != nil || p.Branch != "") && p.Branch != target.Branch || policy.Validate() != nil || !commitPattern.MatchString(p.SourceSHA) {
+		return false
+	}
+	for _, label := range target.Labels {
+		if !slices.Contains(p.Labels, label) {
+			return false
+		}
+	}
+	message := strings.NewReplacer("{sha}", p.SourceSHA, "{sha7}", p.SourceSHA[:7], "{repo}", repo, "{branch}", target.Branch).Replace(target.CommitFormat)
+	if !commitPattern.MatchString(p.DemoCommit) || !runPattern.MatchString(p.RunID) || !runPattern.MatchString(p.JobID) ||
+		strings.TrimSpace(p.DrillRunID) == "" ||
+		p.CommitURL != "https://github.com/"+target.Target+"/commit/"+p.DemoCommit || p.CommitMessage != message || p.PublishConclusion != "success" ||
+		p.JobURL != "https://github.com/"+repo+"/actions/runs/"+p.RunID+"/job/"+p.JobID ||
+		p.Workflow != target.Workflow || p.PublishStep != target.PublishStep || p.Conclusion != "success" ||
 		strings.TrimSpace(p.Runner) == "" || strings.TrimSpace(p.Basis) == "" || p.OutageStart.IsZero() || !p.OutageStart.Before(p.OutageEnd) || p.OutageEnd.After(time.Now()) {
 		return false
 	}
@@ -94,10 +107,13 @@ func (p *DeploymentProof) ValidDrill() bool {
 	return p != nil && commitPattern.MatchString(p.CandidateSHA) && strings.TrimSpace(p.DrillRunID) != "" && p.Replaced && p.Restarted && p.Restored
 }
 
-const RecoveryOnly = "recovery_only"
+const (
+	IndependentDeploymentID = "out-of-band-deploy"
+	RecoveryOnly            = "recovery_only"
+)
 
 func (m TestMilestone) IndependentDeployment() bool {
-	return m.MilestoneID == "out-of-band-deploy" && m.Mode == MilestoneModeAgentAuto
+	return m.MilestoneID == IndependentDeploymentID && m.Mode == MilestoneModeAgentAuto
 }
 
 func (m TestMilestone) ValidDeploymentProof(r Release) bool {
@@ -111,14 +127,15 @@ func (m TestMilestone) ValidDeploymentProof(r Release) bool {
 		}
 	}
 	if m.RecoveryOnly && m.PublicationScope == nil {
-		return m.IndependentDeployment() && m.StageID == "nerv-prod" &&
+		return m.IndependentDeployment() && m.StageID != "" && (m.TestKind == "" || m.TestKind == RecoveryOnly) &&
+			(m.StageID == r.ProjectID || slices.Contains(r.TargetIDs, m.StageID)) &&
 			len(m.Checklist) == 2 && m.Checklist[0].ID == "chk-1" && m.Checklist[1].ID == "chk-2" &&
 			p.Pages == nil && p.Offline == nil && p.ReuseBasis == ""
 	}
 	if m.OfflinePublication() {
-		return m.ValidOfflineCall(r.Deployment.CandidateSHA)
+		return m.ValidOfflineCallFor(r.Deployment.CandidateSHA, r.Policy)
 	}
-	if p.Offline != nil || p.Pages == nil || !p.Pages.Valid() {
+	if p.Offline != nil || p.Pages == nil || !p.Pages.ValidFor(r.Policy) {
 		return false
 	}
 	if p.Pages.SourceSHA == p.CandidateSHA {

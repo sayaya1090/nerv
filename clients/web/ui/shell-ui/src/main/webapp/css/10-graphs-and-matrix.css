@@ -135,7 +135,7 @@ svg.flow-svg.has-node-focus .flow-edge.is-connected {
   opacity: 1;
 }
 svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
-  font-weight: 700;
+  font-weight: var(--md-sys-typescale-title-small-weight);
   opacity: 1;
 }
 .flow-node-box {
@@ -220,19 +220,19 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
   align-items: center;
 }
 .milestone-board .subcard header code {
-  font-size: 0.72rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .milestone-board .subcard h3 {
-  font-size: 0.9rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   line-height: 1.4;
   font-weight: 600;
   margin: 0;
 }
 .milestone-board .subcard .field {
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   line-height: 1.4;
   margin: 0;
 }
@@ -244,7 +244,7 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
 }
 .ms-stage-chip {
   font-family: var(--nerv-font-mono);
-  font-size: 0.7rem;
+  font-size: var(--md-sys-typescale-label-small-size);
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 999px;
@@ -271,7 +271,7 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
 }
 .ms-link.is-external::after {
   content: " ↗";
-  font-size: 0.72rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   opacity: 0.8;
 }
 .ms-link-group {
@@ -287,7 +287,7 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
   border-radius: var(--md-sys-shape-corner-small, 8px);
   background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 0.76rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   line-height: 1.35;
 }
 .ms-lock-banner svg.fa-icon {
@@ -307,7 +307,7 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
   align-items: center;
   gap: 6px;
   padding: 7px 10px;
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
   cursor: pointer;
@@ -364,7 +364,7 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
   --md-text-button-hover-label-text-color: var(--nerv-green, var(--md-sys-color-primary));
   --md-text-button-icon-color: var(--nerv-green, var(--md-sys-color-primary));
   --md-text-button-hover-icon-color: var(--nerv-green, var(--md-sys-color-primary));
-  font-weight: 700;
+  font-weight: var(--md-sys-typescale-title-small-weight);
 }
 .ms-card-footer .ms-fail-btn {
   --md-text-button-label-text-color: var(--md-sys-color-error);
@@ -392,7 +392,7 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   margin-top: 2px;
 }
 .ms-owner-label {
@@ -410,7 +410,7 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
   font-family: var(--nerv-font-sans);
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   transition: border-color 140ms ease;
 }
 .ms-owner-input:focus {
@@ -437,13 +437,13 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.72rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
 }
 .ms-chk-ratio {
   font-family: var(--nerv-font-mono);
-  font-size: 0.7rem;
+  font-size: var(--md-sys-typescale-label-small-size);
   padding: 1px 6px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--md-sys-color-outline-variant) 45%, transparent);
@@ -461,7 +461,7 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.77rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   line-height: 1.3;
 }
 .ms-chk-box {
@@ -484,7 +484,7 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
 }
 .ms-chk-by {
   flex: 0 0 auto;
-  font-size: 0.67rem;
+  font-size: var(--md-sys-typescale-label-small-size);
   color: var(--md-sys-color-on-surface-variant);
   opacity: 0.8;
 }
@@ -494,7 +494,7 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
   background: transparent;
   color: var(--md-sys-color-on-surface-variant);
   cursor: pointer;
-  font-size: 0.85rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   line-height: 1;
   padding: 0 3px;
   opacity: 0.55;
@@ -513,7 +513,7 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
   background: transparent;
   color: var(--md-sys-color-on-surface);
   font-family: var(--nerv-font-sans);
-  font-size: 0.75rem;
+  font-size: var(--md-sys-typescale-body-small-size);
 }
 .ms-chk-add:focus {
   outline: none;
@@ -562,7 +562,7 @@ span.ms-label-chip {
   align-items: center;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 0.69rem;
+  font-size: var(--md-sys-typescale-label-small-size);
   font-weight: 600;
   border: 1px solid transparent;
   background: color-mix(in srgb, var(--md-sys-color-outline-variant) 45%, transparent);
@@ -594,7 +594,7 @@ span.ms-label-chip.tone-teal {
   padding: 2px 7px;
   border-radius: 6px;
   font-family: var(--nerv-font-mono);
-  font-size: 0.69rem;
+  font-size: var(--md-sys-typescale-label-small-size);
   font-weight: 600;
   background: color-mix(in srgb, var(--md-sys-color-outline-variant) 40%, transparent);
   color: var(--md-sys-color-on-surface-variant);
@@ -622,7 +622,7 @@ span.ms-label-chip.tone-teal {
   min-width: 0;
 }
 .ms-meta-pill {
-  font-size: 0.72rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 999px;
@@ -663,7 +663,7 @@ span.ms-label-chip.tone-teal {
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-primary);
-  font-size: 0.73rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   cursor: pointer;
 }
@@ -706,20 +706,20 @@ span.ms-label-chip.tone-teal {
 }
 .ms-modal-title-wrap h3 {
   margin: 6px 0 0;
-  font-size: 1.05rem;
+  font-size: var(--md-sys-typescale-title-medium-size);
 }
 .ms-modal-sub {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 0.76rem;
+  font-size: var(--md-sys-typescale-body-small-size);
 }
 .ms-modal-close {
   border: none;
   background: transparent;
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 1.4rem;
+  font-size: var(--md-sys-typescale-title-large-size);
   line-height: 1;
   cursor: pointer;
   padding: 2px 6px;
@@ -743,7 +743,7 @@ span.ms-label-chip.tone-teal {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
 }
@@ -754,7 +754,7 @@ span.ms-label-chip.tone-teal {
 }
 .ms-modal-section h4 {
   margin: 0;
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 .ms-failure-section {
@@ -765,14 +765,14 @@ span.ms-label-chip.tone-teal {
 }
 .ms-failure-summary {
   margin: 0;
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   color: var(--danger, #e53935);
   word-break: break-word;
 }
 .ms-failure-details summary {
   cursor: pointer;
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
   user-select: none;
 }
@@ -783,7 +783,7 @@ span.ms-label-chip.tone-teal {
   background: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #1e1e1e) 92%, black);
   color: var(--md-sys-color-on-surface);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.75rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   line-height: 1.45;
   max-height: 280px;
   overflow: auto;
@@ -813,7 +813,7 @@ span.ms-label-chip.tone-teal {
   padding: 6px 10px;
   border-radius: 8px;
   background: var(--md-sys-color-surface-container);
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-body-small-size);
 }
 .ms-att-item a {
   color: var(--md-sys-color-primary);
@@ -838,22 +838,22 @@ span.ms-label-chip.tone-teal {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.75rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   margin-bottom: 3px;
 }
 .ms-cmt-time {
   font-family: var(--nerv-font-mono);
-  font-size: 0.7rem;
+  font-size: var(--md-sys-typescale-label-small-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 .ms-cmt-text {
   margin: 0;
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   white-space: pre-wrap;
   word-break: break-word;
 }
 .ms-empty-muted {
-  font-size: 0.76rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
   opacity: 0.75;
 }
@@ -871,14 +871,14 @@ span.ms-label-chip.tone-teal {
   gap: 6px;
 }
 .proj-trello-k {
-  font-size: 0.74rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
 }
 .proj-chk-icon {
   flex: 0 0 auto;
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 0.85rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
 }
 .proj-chk-edit {
   flex: 1 1 auto;
@@ -890,7 +890,7 @@ span.ms-label-chip.tone-teal {
   background: transparent;
   color: var(--md-sys-color-on-surface);
   font-family: var(--nerv-font-sans);
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
 }
 .proj-chk-edit:hover,
 .proj-chk-edit:focus {

@@ -38,6 +38,9 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	if !ok {
 		return MergeReleasePRsResult{}, fmt.Errorf("release %q not found", releaseID)
 	}
+	if rel.PRForbidden() {
+		return MergeReleasePRsResult{}, fmt.Errorf("프로젝트 정책에서 PR 병합을 금지했습니다")
+	}
 	if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
 		return MergeReleasePRsResult{}, err
 	}
@@ -50,6 +53,9 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		return MergeReleasePRsResult{}, errors.New("이 릴리즈의 포함 케이스에 연결된 PR이 없습니다")
 	}
 
+	if err := s.requireUnusedVersion(ctx, rel); err != nil {
+		return MergeReleasePRsResult{}, err
+	}
 	if req.PRNumber < 0 || (req.Repo != "" && req.PRNumber == 0) {
 		return MergeReleasePRsResult{}, errors.New("invalid PR selector")
 	}
@@ -123,6 +129,17 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			return MergeReleasePRsResult{}, fmt.Errorf("%w: %s#%d (%s)의 현재 HEAD SHA(%s)가 기대 SHA(%s)와 다릅니다 — 추가 커밋을 재검토한 뒤 다시 시도하세요",
 				delivery.ErrPRHeadSHAMismatch, pr.Repo, pr.Number, pr.CaseID, shortSHALabel(pr.HeadSHA), shortSHALabel(expectedSHA))
 		}
+		if req.automatic {
+			switch delivery.NormalizeCIStatusState(string(pr.CIStatus)) {
+			case delivery.CIStatusPassed:
+			case delivery.CIStatusUnknown, delivery.CIStatusMissing:
+				if req.requireCI {
+					return MergeReleasePRsResult{}, fmt.Errorf("PR #%d CI 통과 미확인", pr.Number)
+				}
+			default:
+				return MergeReleasePRsResult{}, fmt.Errorf("PR #%d CI 상태 변경 · %s", pr.Number, pr.CIStatus)
+			}
+		}
 		if pr.State != "open" {
 			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s) 상태가 open이 아닙니다 (%s)", pr.Number, pr.CaseID, pr.State)
 		}
@@ -155,14 +172,10 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	var latestMergeSHA string
 	var firstErr error
 	deployConn := s.connectorsSnapshot()[rel.Deployment.Connector]
-	defaultBranch := s.ResolveDefaultBranchForRepo(rel.TargetRepoID)
-	if p, ok := s.GetProject(rel.ProjectID, rel.Zone); ok && p.DefaultBranch != "" {
-		defaultBranch = p.DefaultBranch
-	}
 	releaseBranch := rel.EffectiveReleaseBranch()
-	branch := releaseBranch
+	branch := firstNonEmptyString(releaseBranch, rel.BaseBranch)
 	if branch == "" {
-		branch = defaultBranch
+		branch = s.repoDefaultBranch(ctx, rel.TargetRepoID, rel.WorkspaceID, rel.Zone)
 	}
 	openTargets := 0
 	for _, pr := range targets {
@@ -230,6 +243,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		if pr.Merged {
 			if candidateTarget {
 				targetMergeSHAs = append(targetMergeSHAs, pr.MergeSHA)
+				s.recoverReadbackMerge(ctx, releaseID, pr)
 			}
 			continue
 		}
@@ -256,17 +270,30 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		}
 		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) Merge 중…", pr.Number, pr.CaseID))
 		merge := func() (port.GitHubPRMergeResult, error) {
-			if releaseBranch != "" {
-				live, err := ops.GetPullRequestDetail(ctx, pr.Number)
+			reader, hasLive := ops.(interface {
+				GetLivePullRequestSummary(context.Context, int) (port.GitHubPRDetail, error)
+			})
+			if releaseBranch != "" || hasLive {
+				get := ops.GetPullRequestDetail
+				if hasLive {
+					get = reader.GetLivePullRequestSummary
+				}
+				live, err := get(ctx, pr.Number)
 				if err != nil {
 					return port.GitHubPRMergeResult{}, err
 				}
-				if live.BaseRef != releaseBranch {
-					return port.GitHubPRMergeResult{}, branchMismatch(live.BaseRef, releaseBranch)
+				if live.Draft || live.Merged || live.State != "open" || live.Mergeable != nil && !*live.Mergeable {
+					return port.GitHubPRMergeResult{}, fmt.Errorf("PR #%d 병합 조건 변경", pr.Number)
+				}
+				if live.BaseRef != pr.BaseBranch {
+					return port.GitHubPRMergeResult{}, branchMismatch(live.BaseRef, pr.BaseBranch)
 				}
 				if live.HeadSHA == "" || live.HeadSHA != pr.HeadSHA {
 					return port.GitHubPRMergeResult{}, delivery.ErrPRHeadSHAMismatch
 				}
+			}
+			if err := s.recheckUnpublishedPlan(ctx, rel); err != nil {
+				return port.GitHubPRMergeResult{}, err
 			}
 			out, err := ops.MergePullRequest(ctx, pr.Number, port.GitHubPRMergeRequest{MergeMethod: string(method), SHA: pr.HeadSHA})
 			if err == nil && (!out.Merged || out.SHA == "") {
@@ -347,6 +374,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 				Repo:      strings.TrimSpace(pr.Repo),
 				Number:    pr.Number,
 				URL:       strings.TrimSpace(pr.URL),
+				HeadSHA:   pr.HeadSHA,
 				MergeSHA:  mergeSHA,
 			}); mErr == nil {
 				_, _ = s.store.AppendCase(ctx, pr.CaseID, ledger.Event{
@@ -442,12 +470,24 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 				_, err := s.SyncRepoDocsToHubAtRef(bgCtx, relZone, wsID, repoPath, latestMergeSHA, caseID, "nerv-pr-sync", nil)
 				if err != nil {
 					log.Printf("release %s: sync docs at %s: %v", releaseID, latestMergeSHA, err)
+				} else if latestMergeSHA == updatedRel.Deployment.CandidateSHA {
+					for _, id := range updatedRel.IncludedCases {
+						if c, events, e := s.LoadCaseWithEvents(bgCtx, id); e == nil && c.State == caseflow.Coordinating {
+							if l := pendingPostMerge(events); l != nil && l.Check.Release == releaseID {
+								s.finishPostMerge(bgCtx, c, events, l)
+							}
+						}
+					}
 				}
 			}
 		}(updatedRel.Zone, updatedRel.WorkspaceID, updatedRel.TargetRepoID, branch, deployCaseID)
 	}
 
-	refreshedPRs := s.InspectReleasePRs(ctx, updatedRel)
+	// The automatic loop consumes only merged items and the candidate.
+	var refreshedPRs *delivery.ReleasePRReport
+	if !req.automatic {
+		refreshedPRs = s.InspectReleasePRs(ctx, updatedRel)
+	}
 	return MergeReleasePRsResult{
 		Release:           updatedRel,
 		Merged:            mergedItems,
@@ -500,6 +540,10 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID 
 		}
 	}
 	if openCount == 0 {
+		return res
+	}
+	if err := s.requireUnusedVersion(ctx, rel); err != nil {
+		res.Summary = err.Error()
 		return res
 	}
 	totalSteps := openCount + 2
@@ -632,6 +676,7 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID 
 		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) Merge 중…", pr.Number, pr.CaseID))
 		autoResolveFalse := false
 		mRes, mErr := s.MergeReleasePRs(ctx, releaseID, MergeReleasePRsRequest{
+			automatic: true, requireCI: opts.RequireCIPassed, ExpectedHeadSHA: pr.HeadSHA,
 			Repo:                 pr.Repo,
 			PRNumber:             pr.Number,
 			MergeMethod:          method,
@@ -643,6 +688,7 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID 
 			if isPRConflictError(mErr) {
 				if handleConflict(pr, mErr.Error()) {
 					mRes, mErr = s.MergeReleasePRs(ctx, releaseID, MergeReleasePRsRequest{
+						automatic: true, requireCI: opts.RequireCIPassed,
 						Repo:                 pr.Repo,
 						PRNumber:             pr.Number,
 						MergeMethod:          method,

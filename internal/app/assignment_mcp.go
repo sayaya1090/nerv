@@ -50,6 +50,20 @@ func (g *peerGroup) assignment(ctx context.Context) (any, error) {
 	}
 	if g.cell.RepoBacked && strings.TrimSpace(g.cell.Path) != "" {
 		result["worktree"] = g.cell.Path
+		repo := firstNonEmptyString(g.cell.RepoID, g.owner.RepoID)
+		if repo != "" {
+			result["repo_id"] = repo
+			var checks []string
+			for _, p := range g.svc.ListProjects(c.Zone) {
+				instruction := strings.TrimSpace(p.VerificationInstructions)
+				if p.Zone == c.Zone && p.WorkspaceID == c.WorkspaceID && p.RepoID == repo && instruction != "" && !slices.Contains(checks, instruction) {
+					checks = append(checks, instruction)
+				}
+			}
+			if len(checks) > 0 {
+				result["verification_instructions"] = checks
+			}
+		}
 		if strings.TrimSpace(g.cell.Branch) != "" {
 			result["branch"] = g.cell.Branch
 		}
@@ -124,8 +138,9 @@ func (g *peerGroup) replyOperator(_ context.Context, args json.RawMessage) (any,
 
 func (g *peerGroup) askOperator(ctx context.Context, args json.RawMessage) (any, error) {
 	var a struct {
-		Question string
-		Options  []string
+		Question   string
+		RepairSeat string `json:"repair_seat"`
+		Options    []string
 	}
 	if json.Unmarshal(args, &a) != nil || strings.TrimSpace(a.Question) == "" || len(a.Question) > 8192 || len(a.Options) > 20 {
 		return nil, errors.New("supply a question and up to 20 choices")
@@ -137,6 +152,12 @@ func (g *peerGroup) askOperator(ctx context.Context, args json.RawMessage) (any,
 	}
 	if g.c.Zone == zone.Open && g.svc.declass != nil && !g.svc.declass.Scan(a.Question+"\n"+strings.Join(a.Options, "\n")).Passed {
 		return nil, zone.ErrZoneWriteDownDenied
+	}
+	if a.RepairSeat != "" {
+		if len(a.Options) != 0 {
+			return nil, errors.New("repair_seat requires a question without answer options")
+		}
+		return g.requestRepair(ctx, a.RepairSeat, a.Question)
 	}
 	answers := make(chan string, 1)
 	withdraw, err := g.svc.nativeCaseQuestion(g.c, g.owner.SeatID, g.session, g.step, g.runID)("mcp_"+rand.Text(), a.Question, a.Options, func(_ context.Context, answer string) error {

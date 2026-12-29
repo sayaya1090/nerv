@@ -109,7 +109,7 @@ type MilestoneCompletion struct {
 }
 
 type TestMilestone struct {
-	// Pinned at creation from the registered project. Absent on legacy plans.
+	// Pinned from the registered project at creation or explicit manager revalidation.
 	RecoveryOnly     bool              `json:"recovery_only,omitempty"`
 	PublicationScope *PublicationScope `json:"publication_scope,omitempty"`
 	VerificationHold *VerificationHold `json:"verification_hold,omitempty"`
@@ -264,7 +264,18 @@ func NormalizePinnedReleasePRs(in []PinnedReleasePR) []PinnedReleasePR {
 	return out
 }
 
+type PublishedTag struct {
+	Name       string    `json:"name"`
+	Repository string    `json:"repository"`
+	ObjectSHA  string    `json:"object_sha"`
+	CommitSHA  string    `json:"commit_sha"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
 type Release struct {
+	Policy             *ReleasePolicy            `json:"release_policy,omitempty"`
+	BackMergePolicy    *BackMergePolicy          `json:"back_merge_policy,omitempty"`
+	AutoMergePRs       bool                      `json:"auto_merge_prs,omitempty"`
 	BackMerge          *BackMergeMilestone       `json:"back_merge_milestone,omitempty"`
 	BackMergeCaseID    string                    `json:"back_merge_case_id,omitempty"`
 	TestPlanReview     *TestPlanReview           `json:"test_plan_review,omitempty"`
@@ -277,6 +288,7 @@ type Release struct {
 	StageDeployedSHA   map[string]string         `json:"stage_deployed_sha,omitempty"`
 	StageStrategies    map[string]DeployStrategy `json:"stage_strategies,omitempty"`
 	StageUpstreams     map[string][]string       `json:"stage_upstreams,omitempty"`
+	BackMergeRuns      []BackMergeRun            `json:"back_merge_runs,omitempty"`
 	DeploymentReceipts []DeploymentReceipt       `json:"deployment_receipts,omitempty"`
 	TargetRepoID       string                    `json:"target_repo_id,omitempty"`
 	ReleaseBranch      string                    `json:"release_branch,omitempty"`
@@ -293,6 +305,7 @@ type Release struct {
 	PinnedPRs          []PinnedReleasePR         `json:"pinned_prs,omitempty"`
 	TestSchedule       []TestMilestone           `json:"test_schedule"`
 	Deployment         DeploymentPlan            `json:"deployment"`
+	PublishedTag       *PublishedTag             `json:"published_tag,omitempty"`
 	PostDeploy         *PostDeployVerification   `json:"post_deploy,omitempty"`
 }
 
@@ -556,6 +569,20 @@ var (
 
 // ValidateRelease checks structural and typed-environment invariants of a Release plan.
 func ValidateRelease(r Release) error {
+	if p := r.Policy; p != nil {
+		if err := p.Validate(); err != nil {
+			return err
+		}
+		if p.Tag != nil {
+			if err := p.Tag.ValidateSchedule(r.TestSchedule); err != nil {
+				return err
+			}
+		}
+		if b := p.BackMerge; b != nil && (r.Zone != zone.Secure || r.BaseBranch != b.BaseBranch || r.Deployment.Connector != b.Connector ||
+			!ValidBackBranch(r.ReleaseBranch) || r.ReleaseBranch == b.BaseBranch) {
+			return errors.New("back merge binding differs from approved policy")
+		}
+	}
 	if strings.TrimSpace(r.ReleaseID) == "" || strings.TrimSpace(r.Version) == "" {
 		return errors.New("release_id and version are required")
 	}

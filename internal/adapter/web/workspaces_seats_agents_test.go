@@ -208,6 +208,15 @@ func TestWorkspaceSeatsAgentsAndUsageScoping(t *testing.T) {
 	}
 	call(adminTok, "POST", "/api/seats/shared-seat/memory", `{"operation":"enable"}`, 409)
 	call(adminTok, "POST", "/api/seats/exclusive-b/memory", `{"operation":"enable"}`, 404)
+	var initial struct {
+		Memory map[string]app.SeatMemory `json:"seat_memory"`
+	}
+	if err := json.Unmarshal([]byte(call(adminTok, "GET", "/api/seats?zone=secure", "", 200)), &initial); err != nil {
+		t.Fatal(err)
+	}
+	if got := initial.Memory["exclusive-a"]; !got.Defaulted || !got.Enabled || !got.Native || got.Status != "empty" || got.Runtime != "pending" || got.Preference != "" || initial.Memory["shared-seat"].Enabled {
+		t.Fatal(initial.Memory)
+	}
 	for _, op := range []string{"enable", "marker", "disable", "delete"} {
 		call(adminTok, "POST", "/api/seats/exclusive-a/memory", `{"operation":"`+op+`"}`, 200)
 		if op == "marker" {

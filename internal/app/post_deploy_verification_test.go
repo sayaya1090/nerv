@@ -27,14 +27,14 @@ func TestPostDeployVerification_VerifiedDriftDegradedGateAndRollback(t *testing.
 	}
 	svc.WithProjects(map[string]delivery.Project{
 		"st-stg": {
-			ProjectID:          "st-stg",
+			BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "st-stg",
 			Name:               "Staging",
 			Zone:               zone.Secure,
 			DefaultEnvironment: delivery.EnvStaging,
 			DeploymentMode:     "manual",
 		},
 		"st-prod": {
-			ProjectID:          "st-prod",
+			BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "st-prod",
 			Name:               "Staging-2",
 			Zone:               zone.Secure,
 			DefaultEnvironment: delivery.EnvStaging,

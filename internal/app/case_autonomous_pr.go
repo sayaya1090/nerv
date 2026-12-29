@@ -269,67 +269,128 @@ func (s *Service) extractClarifyChoicesWithJudge(ctx context.Context, z zone.Zon
 	return out
 }
 
-// ResolveDefaultBranchForRepo inspects the configured Git repository for `repoID` (or `"default"`) to determine
-// its real local integration branch (`origin/HEAD` -> `main` / `master` / `dev` / `develop` -> checked-out branch),
-// avoiding hardcoded `"main"` failures on repositories whose primary branch is `dev` or a release branch.
+// ResolveDefaultBranchForRepo is also used for UI prefill. An empty result means
+// there is no unambiguous integration branch.
 func (s *Service) ResolveDefaultBranchForRepo(repoID string) string {
-	repoPath := ""
-	cleanID := strings.TrimSpace(repoID)
-	if cleanID != "" && s.repos != nil {
-		repoPath = strings.TrimSpace(s.repos[cleanID])
+	return s.repoDefaultBranch(context.Background(), repoID, "", zone.Secure)
+}
+
+func validCaseBranch(branch string) bool {
+	return branch != "" && branch != "HEAD" && !strings.HasPrefix(branch, "-") && !strings.HasPrefix(branch, "refs/") && exec.Command("git", "check-ref-format", "refs/heads/"+branch).Run() == nil
+}
+
+func (s *Service) repoDefaultBranch(ctx context.Context, repoID, workspace string, z zone.Zone) string {
+	id := firstNonEmptyString(strings.TrimSpace(repoID), "default")
+	var configured, provider string
+	ambiguousProvider := false
+	for _, p := range s.ListProjects(z) {
+		if p.Zone != z || p.RepoID != id || workspace != "" && p.WorkspaceID != workspace {
+			continue
+		}
+		if p.DefaultBranch != "" {
+			if configured != "" && configured != p.DefaultBranch {
+				return ""
+			}
+			configured = p.DefaultBranch
+		}
+		if p.CIConnector != "" {
+			if provider != "" && provider != p.CIConnector {
+				ambiguousProvider = true
+			}
+			provider = p.CIConnector
+		}
 	}
-	if cleanID != "" && repoPath == "" {
+	if configured != "" {
+		if validCaseBranch(configured) {
+			return configured
+		}
+		return ""
+	}
+	if ambiguousProvider {
+		return ""
+	}
+	if provider != "" {
+		conn := s.connectorsSnapshot()[provider]
+		if conn == nil || !s.caseConnectorAllowed(&caseflow.Case{WorkspaceID: workspace, Zone: z}, conn) {
+			return ""
+		}
+		if reader, ok := conn.(interface {
+			RepositoryDefaultBranch(context.Context) (string, error)
+		}); ok {
+			if s.enforceConnectorOutboundReadPolicy(conn, z) != nil {
+				return ""
+			}
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			branch, err := reader.RepositoryDefaultBranch(ctx)
+			if err != nil || !validCaseBranch(branch) {
+				return ""
+			}
+			return branch
+		}
+	}
+	s.cfgMu.RLock()
+	root := s.repos[id]
+	s.cfgMu.RUnlock()
+	if root == "" {
 		if roots, ok := s.cells.(interface{ RepositoryRoot(string) string }); ok {
-			repoPath = roots.RepositoryRoot(cleanID)
+			root = roots.RepositoryRoot(id)
 		}
 	}
-	if repoPath == "" && s.repos != nil {
-		repoPath = strings.TrimSpace(s.repos["default"])
+	if root == "" {
+		return ""
 	}
-	if repoPath == "" && s.repos != nil && len(s.repos) == 1 {
-		for _, p := range s.repos {
-			repoPath = strings.TrimSpace(p)
+	git := func(args ...string) (string, error) {
+		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...).Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	refs, err := git("for-each-ref", "--format=%(refname)%09%(symref)", "refs/remotes")
+	if err != nil {
+		return ""
+	}
+	var branch string
+	for _, line := range strings.Split(refs, "\n") {
+		ref, target, _ := strings.Cut(line, "\t")
+		prefix, ok := strings.CutSuffix(ref, "HEAD")
+		if !ok || !strings.HasSuffix(prefix, "/") {
+			continue
+		}
+		name, ok := strings.CutPrefix(target, prefix)
+		if !ok || !validCaseBranch(name) || branch != "" && branch != name {
+			return ""
+		}
+		branch = name
+	}
+	if branch != "" {
+		return branch
+	}
+	// An isolated repository with a single branch has no remote write target.
+	if remotes, err := git("remote"); err == nil && remotes == "" && refs == "" {
+		if local, err := git("for-each-ref", "--format=%(refname:strip=2)", "refs/heads"); err == nil {
+			// Concurrent work cells add temporary branches while peers resolve their base.
+			for _, name := range strings.Split(local, "\n") {
+				if strings.HasPrefix(name, "nerv/work/") {
+					continue
+				}
+				if branch != "" || !validCaseBranch(name) {
+					return ""
+				}
+				branch = name
+			}
+			return branch
 		}
 	}
-	if repoPath == "" {
-		return "main"
-	}
-	hasLocalBranch := func(branch string) bool {
-		if strings.TrimSpace(branch) == "" {
-			return false
-		}
-		cmd := exec.Command("git", "-C", repoPath, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
-		return cmd.Run() == nil
-	}
-	if symOut, err := exec.Command("git", "-C", repoPath, "symbolic-ref", "-q", "refs/remotes/origin/HEAD").Output(); err == nil {
-		sym := strings.TrimSpace(string(symOut))
-		if br, ok := strings.CutPrefix(sym, "refs/remotes/origin/"); ok && hasLocalBranch(br) {
-			return br
-		}
-	}
-	for _, cand := range []string{"main", "master", "dev", "develop"} {
-		if hasLocalBranch(cand) {
-			return cand
-		}
-	}
-	if curOut, err := exec.Command("git", "-C", repoPath, "symbolic-ref", "--short", "-q", "HEAD").Output(); err == nil {
-		if cur := strings.TrimSpace(string(curOut)); cur != "" && hasLocalBranch(cur) {
-			return cur
-		}
-	}
-	return "main"
+	return ""
 }
 
 // RepoDefaultBranches returns a map of configured repo_id -> resolved default local branch for UI prefill.
 func (s *Service) RepoDefaultBranches(readerZone zone.Zone) map[string]string {
 	out := make(map[string]string)
-	if readerZone != zone.Secure || s.repos == nil {
+	ids := s.ConfiguredRepoIDs(readerZone)
+	if len(ids) == 0 {
 		return out
 	}
-	for id := range s.repos {
-		if strings.TrimSpace(id) == "" {
-			continue
-		}
+	for _, id := range ids {
 		out[id] = s.ResolveDefaultBranchForRepo(id)
 	}
 	if _, hasDefault := out["default"]; !hasDefault {
@@ -426,13 +487,11 @@ func (s *Service) ReconcileStalledAgentClarifyCases(ctx context.Context) error {
 		}
 		if len(outs) == 0 {
 			if wasProposalAdmitted && c.State == caseflow.Investigating {
-				defBr := "main"
-				if st, ok := seats[c.AssignedSeat]; ok {
-					defBr = s.ResolveDefaultBranchForRepo(st.RepoID)
-				} else {
-					defBr = s.ResolveDefaultBranchForRepo("")
+				defBr := s.repoDefaultBranch(ctx, seats[c.AssignedSeat].RepoID, c.WorkspaceID, c.Zone)
+				msg := "작업공간의 기본 브랜치를 확인할 수 없습니다. 대상 브랜치를 지정해 주세요."
+				if defBr != "" {
+					msg = fmt.Sprintf("이전 자동 실행이 작업공간 기준 브랜치 준비 단계에서 중단되어 진행 기록이 없습니다. 감지된 기본 브랜치(%s)로 자율 수행을 재개하거나 케이스 상세 화면에서 대상 브랜치를 지정해 실행할 수 있습니다.", defBr)
 				}
-				msg := fmt.Sprintf("이전 자동 실행이 작업공간 기준 브랜치 준비 단계에서 중단되어 진행 기록이 없습니다. 감지된 기본 브랜치(%s)로 자율 수행을 재개하거나 케이스 상세 화면에서 대상 브랜치를 지정해 실행할 수 있습니다.", defBr)
 				_ = s.EscalateCaseForAgentClarify(ctx, c.ID, c.AssignedSeat, sess, 0, msg)
 			}
 			continue

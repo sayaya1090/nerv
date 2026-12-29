@@ -380,6 +380,9 @@ func (s *Service) HasLiveQuestion(decisionID string) bool {
 
 func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string, override *CaseProposalOverride, nativeText ...string) error {
 	decItem := c.Decisions[decisionID]
+	if option == caseflow.AssignRepair || (decItem.Repair != nil && option != "defer" && option != "abort_case" && option != "reject_repair") {
+		return errors.New("수정 배정은 수신함의 전용 승인으로 처리하세요")
+	}
 	if decItem.Resolved && decItem.Kind == caseflow.KindCasePropose && decItem.CaseProposal != nil && decItem.SelectedOption == option {
 		return s.applyCaseProposalResolution(ctx, c, decItem, option)
 	}
@@ -441,6 +444,16 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 		}
 	}
 	if decItem.Kind == caseflow.KindAgentClarify && option == "complete_without_changes" {
+		caseEvents, err := s.store.ReadCase(ctx, caseID, 0)
+		if err != nil {
+			return err
+		}
+		if pendingPostMerge(caseEvents) != nil {
+			return errors.New("병합 후 검증 증빙이 필요합니다")
+		}
+		if c.Repair != nil {
+			return errors.New("수정 배정은 독립 검증 후 완료할 수 있습니다")
+		}
 		if reason := unfinishedTodoReason(s.ListCaseSteps(caseID, c.Zone, c.Zone)); reason != "" {
 			return errors.New(reason)
 		}
@@ -619,6 +632,7 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 	}
 	if c.State != prev {
 		var moveSeat, moveSess string
+		var audit *caseflow.SeatRecommendation
 		if postAppendProposalAdmit && option == "admit_case" {
 			eligibleSeats, seatsErr := s.caseSeats(ctx, c)
 			if seatsErr != nil {
@@ -628,18 +642,21 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			if moveSeat == "" && decItem.CaseProposal != nil {
 				moveSeat = strings.TrimSpace(decItem.CaseProposal.SuggestedSeat)
 			}
-			if moveSeat != "" {
-				if _, ok := eligibleSeats[moveSeat]; !ok {
-					moveSeat = ""
-					c.AssignedSession = ""
-				}
+			explicit := appliedOverride != nil && appliedOverride.AssignedSeat != ""
+			edited := appliedOverride != nil && (appliedOverride.Goal != "" || appliedOverride.Details != "" || appliedOverride.WorkspaceID != "")
+			st, ok := eligibleSeats[moveSeat]
+			required := caseRequirement(c)
+			if appliedOverride != nil && (appliedOverride.Goal != "" || appliedOverride.Details != "") {
+				required = ""
 			}
-			if moveSeat == "" {
+			if !explicit && (edited || !ok || st.Zone != c.Zone || s.IsSeatProvisionIncomplete(ctx, c.Zone, moveSeat) || (required != "" && s.seatExclusion(st, required) != "")) {
 				var err error
-				moveSeat, err = s.pickDefaultSeatForCaseInWorkspace(ctx, c.WorkspaceID, c.Zone, c.ExternalRef, c.Goal)
+				audit, err = s.recommendCase(ctx, c, required)
 				if err != nil {
 					return err
 				}
+				moveSeat = audit.Selected
+				c.AssignedSession = ""
 			}
 			if moveSeat != "" {
 				c.AssignedSeat = moveSeat
@@ -658,11 +675,12 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			}
 		}
 		mvData, _ := json.Marshal(hillMovedPayload{
-			From:            prev,
-			To:              c.State,
-			AssignedSeat:    moveSeat,
-			AssignedSession: moveSess,
-			Reason:          "decision resolved",
+			SeatRecommendation: audit,
+			From:               prev,
+			To:                 c.State,
+			AssignedSeat:       moveSeat,
+			AssignedSession:    moveSess,
+			Reason:             "decision resolved",
 		})
 		evs = append(evs, ledger.Event{
 			Type: ledger.HillMoved, CaseID: caseID, Zone: c.Zone,

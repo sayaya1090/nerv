@@ -63,9 +63,9 @@ func (g *GitHubConnector) doJSON(ctx context.Context, method, fullURL string, pa
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := g.client.Do(req)
+	resp, err := g.doAPI(req)
 	if err != nil {
-		return sanitizeHTTPError("github", method, fullURL, err)
+		return err
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
@@ -298,6 +298,16 @@ func (g *GitHubConnector) SetIssuePinned(ctx context.Context, number int, pinned
 // GetPullRequestSummary fetches only the lightweight PR metadata endpoint
 // (1 HTTP call instead of 4), omitting diff files, reviews, and inline comments.
 func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int) (port.GitHubPRDetail, error) {
+	return g.pullSummary(ctx, number, false)
+}
+
+// GetLivePullRequestSummary bypasses both in-flight reads and cached metadata
+// for the final merge guard, without requesting files, comments or reviews.
+func (g *GitHubConnector) GetLivePullRequestSummary(ctx context.Context, number int) (port.GitHubPRDetail, error) {
+	return g.pullSummary(ctx, number, true)
+}
+
+func (g *GitHubConnector) pullSummary(ctx context.Context, number int, live bool) (port.GitHubPRDetail, error) {
 	if number <= 0 {
 		return port.GitHubPRDetail{}, errors.New("positive PR number is required")
 	}
@@ -318,6 +328,9 @@ func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int)
 		Assignees          []ghUser  `json:"assignees"`
 		RequestedReviewers []ghUser  `json:"requested_reviewers"`
 		Head               struct {
+			Repo struct {
+				FullName string `json:"full_name"`
+			} `json:"repo"`
 			Ref string `json:"ref"`
 			SHA string `json:"sha"`
 		} `json:"head"`
@@ -326,7 +339,13 @@ func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int)
 			Ref string `json:"ref"`
 		} `json:"base"`
 	}
-	if err := g.doJSON(ctx, http.MethodGet, prURL, nil, &rawPR); err != nil {
+	var err error
+	if live {
+		err = g.doJSON(ctx, http.MethodGet, prURL, nil, &rawPR)
+	} else {
+		_, err = g.sharedPage(ctx, prURL, &rawPR, true)
+	}
+	if err != nil {
 		return port.GitHubPRDetail{}, err
 	}
 	detail := port.GitHubPRDetail{
@@ -341,6 +360,7 @@ func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int)
 		URL:            rawPR.HTMLURL,
 		Author:         rawPR.User.Login,
 		HeadRef:        rawPR.Head.Ref,
+		HeadRepo:       rawPR.Head.Repo.FullName,
 		HeadSHA:        rawPR.Head.SHA,
 		BaseRef:        rawPR.Base.Ref,
 		BaseSHA:        rawPR.Base.SHA,
@@ -392,6 +412,9 @@ func (g *GitHubConnector) GetPullRequestDetail(ctx context.Context, number int) 
 		Assignees          []ghUser  `json:"assignees"`
 		RequestedReviewers []ghUser  `json:"requested_reviewers"`
 		Head               struct {
+			Repo struct {
+				FullName string `json:"full_name"`
+			} `json:"repo"`
 			Ref string `json:"ref"`
 			SHA string `json:"sha"`
 		} `json:"head"`
@@ -415,6 +438,7 @@ func (g *GitHubConnector) GetPullRequestDetail(ctx context.Context, number int) 
 		URL:            rawPR.HTMLURL,
 		Author:         rawPR.User.Login,
 		HeadRef:        rawPR.Head.Ref,
+		HeadRepo:       rawPR.Head.Repo.FullName,
 		HeadSHA:        rawPR.Head.SHA,
 		BaseRef:        rawPR.Base.Ref,
 		BaseSHA:        rawPR.Base.SHA,
@@ -721,9 +745,9 @@ func (g *GitHubConnector) DeleteBranch(ctx context.Context, branch string) error
 		return err
 	}
 	g.applyHeaders(req)
-	resp, err := g.client.Do(req)
+	resp, err := g.doAPI(req)
 	if err != nil {
-		return sanitizeHTTPError("github", http.MethodDelete, fullURL, err)
+		return err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -731,4 +755,19 @@ func (g *GitHubConnector) DeleteBranch(ctx context.Context, branch string) error
 		return nil
 	}
 	return fmt.Errorf("github API DELETE %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
+}
+
+// RepositoryDefaultBranch reads metadata only for the configured repository.
+func (g *GitHubConnector) RepositoryDefaultBranch(ctx context.Context) (string, error) {
+	var meta struct {
+		FullName      string `json:"full_name"`
+		DefaultBranch string `json:"default_branch"`
+	}
+	if err := g.doJSON(ctx, http.MethodGet, g.prof.APIBaseURL+"/repos/"+g.prof.Repo, nil, &meta); err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(meta.FullName, g.prof.Repo) || meta.DefaultBranch == "" {
+		return "", errors.New("repository default branch not confirmed")
+	}
+	return meta.DefaultBranch, nil
 }

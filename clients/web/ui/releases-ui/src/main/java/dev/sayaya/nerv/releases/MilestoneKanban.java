@@ -386,6 +386,14 @@ final class MilestoneKanban {
                 }
                 if (MilestoneMode.AGENT_AUTO.matches(msMode)) {
                     renderVerification(stRow, m);
+                    JSONObject runs = obj(milestoneRows.get(i), "verification_runs");
+                    String phase = runs == null ? "" : str(runs, str(m, "milestone_id"));
+                    if (!phase.isEmpty()) {
+                        String text = "started".equals(phase) ? Labels.t("releases.ms.verificationStarted", "검증 호출 시작됨")
+                                : "accepted".equals(phase) ? Labels.t("releases.ms.verificationAccepted", "검증 접수 · 시작 대기")
+                                : Labels.t("releases.ms.verificationInactive", "활성 검증 없음 · 케이스 확인");
+                        add(stRow, "span", text).setAttribute("data-verification-phase", phase);
+                    }
                 }
                 if (!verificationCaseId.isEmpty()) {
                     HTMLElement vcBtn = add(stRow, "button", Labels.t("releases.ms.verifyCaseLink", "검증 케이스") + " " + verificationCaseId);

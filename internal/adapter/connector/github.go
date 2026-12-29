@@ -40,7 +40,9 @@ type GitHubConnector struct {
 	cacheMu         sync.Mutex
 	etagCache       map[string]ghETagEntry
 	failureLogCache map[string]ghFailureLogEntry
-	rateLimitUntil  time.Time
+	throttle        githubRequestBlock
+	strikes         uint
+	reads           map[string]*githubRead
 	nowFn           func() time.Time
 	issuesSince     string
 	syncStateDir    string
@@ -145,6 +147,9 @@ type ghPull struct {
 	HTMLURL string `json:"html_url"`
 	User    ghUser `json:"user"`
 	Head    struct {
+		Repo struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
 		Ref string `json:"ref"`
 		SHA string `json:"sha"`
 	} `json:"head"`
@@ -334,14 +339,51 @@ func (g *GitHubConnector) PushGovernanceStatus(ctx context.Context, status port.
 		}
 	}
 	commentURL := fmt.Sprintf("%s/repos/%s/issues/%d/comments", g.prof.APIBaseURL, g.prof.Repo, num)
-	commentErr := g.doPOST(ctx, commentURL, map[string]string{"body": commentBody})
-	if !status.CloseIssue {
+	if status.CloseIssue && status.State == "released" && status.EntityKind == "issue" {
+		// A retry after a lost response must not post another comment or
+		// mutate a PR (GitHub also exposes pull requests under /issues).
+		url := fmt.Sprintf("%s/repos/%s/issues/%d", g.prof.APIBaseURL, g.prof.Repo, num)
+		completed := func() (bool, error) {
+			var issue struct {
+				Number int
+				State  string
+				Reason string    `json:"state_reason"`
+				Pull   *struct{} `json:"pull_request"`
+			}
+			if _, err := g.doGETPage(ctx, url, &issue); err != nil {
+				return false, err
+			}
+			if issue.Number != num || issue.Pull != nil {
+				return false, fmt.Errorf("%w: expected GitHub issue #%d", ErrInvalidExternalTarget, num)
+			}
+			if issue.State == "open" {
+				return false, nil
+			}
+			if issue.State != "closed" || issue.Reason != "completed" {
+				return false, fmt.Errorf("github #%d: expected closed/completed", num)
+			}
+			return true, nil
+		}
+		if done, err := completed(); err != nil || done {
+			return err
+		}
+		if err := g.doMethod(ctx, http.MethodPatch, url, map[string]string{"state": "closed", "state_reason": "completed"}); err != nil {
+			return err
+		}
+		if done, err := completed(); err != nil {
+			return err
+		} else if !done {
+			return fmt.Errorf("github #%d: still open after PATCH", num)
+		}
+		_ = g.doPOST(ctx, commentURL, map[string]string{"body": commentBody})
+	} else if !status.CloseIssue {
+		commentErr := g.doPOST(ctx, commentURL, map[string]string{"body": commentBody})
 		if commentErr != nil {
 			return commentErr
 		}
 	} else {
-		// When CloseIssue is requested, always attempt PATCH state=closed even if the comment
-		// POST hit a transient secondary rate limit so closing the tracker issue is never skipped.
+		_ = g.doPOST(ctx, commentURL, map[string]string{"body": commentBody})
+		// PATCH shares the same cooldown even if posting the comment failed.
 		stateReason := "completed"
 		if status.State == "wontfix" || status.State == "not_needed" || status.State == "duplicate" {
 			stateReason = "not_planned"

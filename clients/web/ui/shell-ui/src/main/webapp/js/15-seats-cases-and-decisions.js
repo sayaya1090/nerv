@@ -744,7 +744,11 @@
               onAction: () => go("/cases/" + encodeURIComponent(createdCaseId))
             });
           } else if (result?.action_error) {
-            showNotice(String(result.action_error), true, true, "error");
+            showNotice(t("shell.done.decision_action_error", "결정은 저장됐지만 후속 작업에 실패했습니다. {error}", {error: String(result.action_error)}), true, true, "error");
+          } else if (result?.repair_accepted) {
+            showNotice(t("shell.done.repairAccepted", "{companion}에 수정 작업을 배정하고 실행 요청을 접수했습니다. 실제 시작 여부는 케이스({id})에서 확인하세요.", {companion: result.assigned_seat, id: action.body.case_id}), false, true, "success");
+          } else if (result?.rerun_dispatched && result.verification_case_id) {
+            showNotice(t("shell.done.verification_accepted", "결정을 저장하고 검증 요청을 접수했습니다. 실제 시작 여부는 검증 케이스({id})에서 확인하세요.", {id: result.verification_case_id}), false, true, "success");
           } else if (result?.rerun_dispatched) {
             showNotice(t("shell.done.release_failure_rerun", "실패한 마일스톤({id}) 재실행을 시작했습니다.", {id: result.milestone_id || ""}), false, true, "success");
           } else {
@@ -783,7 +787,10 @@
         err = Object.assign(new Error(waiverNotice(key)), {status: err.status});
       }
       bgOpErrMsg = String(err?.message || err || "");
-      if (current===epoch && err.status===409 && action.kind==="decision") {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
+      if (current===epoch && err.status===409 && action.kind==="decision") {
+        await refresh();
+        if (current===epoch) showNotice(inboxConflictNotice(action.body.option), true, true);
+      }
       else if (current===epoch && err.status===400 && action.kind==="decision") {
         const key = action.body.case_id+"/"+action.body.decision_id;
         evidenceInvalidated?.(key);
@@ -846,6 +853,11 @@
       else customElements.whenDefined(tagName).then(apply);
     };
     const selectCSS = `
+      :host,
+      .select,
+      .field {
+        resize: none !important;
+      }
       :host(.dock-seat),
       :host(.workspace-picker) {
         min-width: 0 !important;
@@ -944,6 +956,15 @@
     `;
     attachShadowRule("md-outlined-field", fieldLabelCSS);
     attachShadowRule("md-filled-field", fieldLabelCSS);
+    const textFieldResizeCSS = `
+      :host(:not([type="textarea"])),
+      :host(:not([type="textarea"])) .text-field,
+      :host(:not([type="textarea"])) .field {
+        resize: none !important;
+      }
+    `;
+    attachShadowRule("md-outlined-text-field", textFieldResizeCSS);
+    attachShadowRule("md-filled-text-field", textFieldResizeCSS);
   }
   async function decideHandoff(node,id,action,result) {
     try {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +26,7 @@ const maxVerificationResumes = 2
 // A case-stream CAS reserves the turn before launching the goroutine. Time
 // alone never expires a live reservation, including a slow remote turn.
 type verificationAttempt struct {
+	Triage  bool `json:",omitempty"`
 	Node    string
 	PID     int
 	Scope   string
@@ -88,12 +90,12 @@ func (s *Service) recordVerificationAttempt(ctx context.Context, c *caseflow.Cas
 
 type verificationAttemptKey struct{}
 
-func (s *Service) launchVerification(ctx context.Context, c *caseflow.Case, events []ledger.Event, r delivery.Release, m delivery.TestMilestone, retry int, prompt string) error {
+func (s *Service) launchVerification(ctx context.Context, c *caseflow.Case, events []ledger.Event, r delivery.Release, m delivery.TestMilestone, retry int, prompt string, triage bool) error {
 	node, err := os.Hostname()
 	if err != nil {
 		return err
 	}
-	a := verificationAttempt{Node: node, PID: os.Getpid(), Session: c.AssignedSession, Scope: verificationPlan(r, m), Retry: retry}
+	a := verificationAttempt{Triage: triage, Node: node, PID: os.Getpid(), Session: c.AssignedSession, Scope: verificationPlan(r, m), Retry: retry}
 	if err := s.recordVerificationAttempt(ctx, c, events, a); err != nil {
 		return err
 	}
@@ -127,6 +129,15 @@ func (s *Service) launchVerification(ctx context.Context, c *caseflow.Case, even
 				return
 			}
 			if e = s.recordVerificationAttempt(context.Background(), c, evs, a); !errors.Is(e, port.ErrLedgerSeqConflict) {
+				if e == nil && a.Triage {
+					defer s.notifyRuntimeChange(r.Zone)
+					if err == nil && a.RunID == "" {
+						err = errors.New("실제 검증 호출을 확인할 수 없습니다")
+					}
+					if blockErr := s.finishTriageVerification(context.Background(), c, r, m, err); blockErr != nil {
+						log.Printf("verification recovery %s: %v", c.ID, blockErr)
+					}
+				}
 				return
 			}
 		}
@@ -197,6 +208,9 @@ func (s *Service) verificationResumeSeat(ctx context.Context, c *caseflow.Case, 
 	for _, m := range r.TestSchedule {
 		if m.MilestoneID != t.MilestoneID {
 			continue
+		}
+		if a.Triage && m.VerificationHold != nil {
+			return archetype.Seat{}, errOperatorHold
 		}
 		if m.Status != delivery.MilestoneRunning || verificationPlan(r, m) != a.Scope || m.OwnerSeat != c.AssignedSeat || a.Session != c.AssignedSession {
 			return archetype.Seat{}, ErrInvalidReleaseState
@@ -280,7 +294,7 @@ func (s *Service) RecoverAgentVerifications(ctx context.Context) error {
 		// The detached health check may write its receipt after startup.
 		// Never rerun the deployment or require an open browser to observe it.
 		for _, deploy := range r.TestSchedule {
-			if !selfDeployment(deploy) || !deploy.Detached || deploy.Status != delivery.MilestoneRunning {
+			if !selfDeployment(r, deploy) || !deploy.Detached || deploy.Status != delivery.MilestoneRunning {
 				continue
 			}
 			if !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
@@ -305,7 +319,7 @@ func (s *Service) RecoverAgentVerifications(ctx context.Context) error {
 				continue
 			}
 			if required, err := verificationDeployment(r, m); required && err == nil {
-				if _, _, err := s.runAgentVerification(ctx, r.ReleaseID, m.MilestoneID, false, verificationScope(r, m)); err != nil {
+				if _, _, err := s.runAgentVerification(ctx, r.ReleaseID, m.MilestoneID, false, verificationScope(r, m), ""); err != nil {
 					errs = append(errs, err)
 				}
 			}
@@ -499,7 +513,7 @@ func (s *Service) recoverVerification(ctx context.Context, r delivery.Release, m
 		return fail("동시 실행 방지를 위한 원장 잠금 미지원")
 	}
 	prompt := remainingVerificationPrompt(r, m, steps)
-	return s.launchVerification(ctx, c, events, r, m, a.Retry+1, prompt)
+	return s.launchVerification(ctx, c, events, r, m, a.Retry+1, prompt, a.Triage)
 }
 
 func hasUncheckedItems(m delivery.TestMilestone) bool {

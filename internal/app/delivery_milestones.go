@@ -32,6 +32,9 @@ func (s *Service) CheckMilestoneWaiver(ctx context.Context, releaseID, milestone
 				return m, err
 			}
 			if m.Status != delivery.MilestoneWaived {
+				if err := s.checkPublicationWaiver(ctx, rel, m); err != nil {
+					return m, err
+				}
 				if !rel.State.CanUpdateMilestones() {
 					return m, ErrReleaseFinalized
 				}
@@ -127,11 +130,16 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 			if rel.TestSchedule[i].MilestoneID == milestoneID {
 				scope, _ := mcpCallerScopeFrom(ctx)
 				m := rel.TestSchedule[i]
+				if status == delivery.MilestoneWaived && m.Status != status {
+					if err := s.checkPublicationWaiver(ctx, rel, m); err != nil {
+						return delivery.Release{}, "", err
+					}
+				}
 				if status == delivery.MilestoneWaived && m.Status == status {
 					// Never append another comment or replace the original waiver reason.
 					return delivery.Release{}, "", fmt.Errorf("%w: milestone already waived; reload the release", ErrInvalidReleaseState)
 				}
-				if err := validateSmoke(m.MilestoneID, soakCandidate(rel, m), evidence); err != nil {
+				if err := validateSmoke(rel, m.MilestoneID, soakCandidate(rel, m), evidence); err != nil {
 					return delivery.Release{}, "", err
 				}
 				replaying := meta != nil && meta.retryScope != ""
@@ -230,7 +238,7 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					rel.TestSchedule[i].VerificationRecovery = ""
 				}
 				rel.TestSchedule[i].Status = status
-				refreshHold(&rel.TestSchedule[i])
+				refreshHold(&rel.TestSchedule[i], rel.Policy)
 				if evidence != nil {
 					rel.TestSchedule[i].Evidence = append(rel.TestSchedule[i].Evidence, evidence...)
 				}
@@ -346,7 +354,7 @@ func (s *Service) UpdateReleaseMilestoneOwner(ctx context.Context, releaseID, mi
 					return delivery.Release{}, err
 				}
 				rel.TestSchedule[i].OwnerSeat = strings.TrimSpace(ownerSeat)
-				refreshHold(&rel.TestSchedule[i])
+				refreshHold(&rel.TestSchedule[i], rel.Policy)
 				found = true
 				break
 			}
@@ -385,9 +393,49 @@ type PublicationApproval struct {
 	Reason         string `json:"reason"`
 }
 
+// Only the secure manager publication endpoint can opt an existing gate into
+// the registered recovery template. Never reuse checks from the old scope.
+func (s *Service) approveRecovery(rel *delivery.Release, m *delivery.TestMilestone, a PublicationApproval, actor string) error {
+	if rel.Zone != zone.Secure || !m.IndependentDeployment() || m.RecoveryOnly ||
+		(m.Status != delivery.MilestonePending && m.Status != delivery.MilestoneBlocked) ||
+		rel.StageStates[m.StageID] == delivery.ReleaseReleased || m.WaiveDecisionID != "" {
+		return ErrInvalidReleaseState
+	}
+	if !delivery.ValidCommitRevision(a.CandidateSHA) || a.CandidateSHA != rel.Deployment.CandidateSHA ||
+		strings.TrimSpace(a.Reason) == "" || a.WorkflowSHA256 != "" || a.PublishSHA256 != "" {
+		return errors.New("recovery policy change requires current candidate and reason")
+	}
+	next := *m
+	next.TestKind, next.Checklist = "", nil
+	if err := s.pinRecoveryTemplate(*rel, &next); err != nil {
+		return err
+	}
+	if !next.RecoveryOnly {
+		return errors.New("register recovery_only on the selected stage first")
+	}
+	prev := delivery.PagesPublication
+	if m.PublicationScope != nil {
+		prev = m.PublicationScope.Kind
+	}
+	now := time.Now().UTC()
+	audit := fmt.Sprintf("publication_scope %s → recovery_only candidate=%s reason=%q; reverify chk-1 and chk-2", prev, a.CandidateSHA, strings.TrimSpace(a.Reason))
+	invalidateVerificationCase(rel.Policy, &next, "독립 배포 증빙 정책 변경", false)
+	next.Status = delivery.MilestonePending
+	next.Evidence, next.ArtifactURI, next.CompletedAt = nil, "", ""
+	next.VerifiedSHA, next.VerifiedRepo, next.VerifiedEnvironment = "", "", ""
+	next.VerifiedArtifactID, next.VerifiedArtifactDigest = "", ""
+	next.Comments = append(next.Comments, delivery.MilestoneComment{ID: fmt.Sprintf("cmt-policy-%d", now.UnixNano()), Author: actor, Text: audit, CreatedAt: now.Format(time.RFC3339Nano)})
+	*m = next
+	rel.Deployment.DeployDecisionID = ""
+	return nil
+}
+
 func approvePublication(rel *delivery.Release, m *delivery.TestMilestone, a PublicationApproval, actor string) error {
 	if rel.Zone != zone.Secure || !m.IndependentDeployment() || m.RecoveryOnly || (m.Status != delivery.MilestonePending && m.Status != delivery.MilestoneBlocked) {
 		return ErrInvalidReleaseState
+	}
+	if _, target := rel.Policy.PublicationTarget(); target == nil {
+		return errors.New("publication policy missing from plan")
 	}
 	scope := &delivery.PublicationScope{Kind: a.Kind, CandidateSHA: a.CandidateSHA, WorkflowSHA256: a.WorkflowSHA256, PublishSHA256: a.PublishSHA256, Reason: strings.TrimSpace(a.Reason), ApprovedAt: time.Now().UTC(), ApprovedBy: actor}
 	if !scope.Valid(rel.Deployment.CandidateSHA) {
@@ -606,10 +654,14 @@ func (s *Service) UpdateReleaseMilestoneMeta(ctx context.Context, releaseID, mil
 				return delivery.Release{}, err
 			}
 			prevStatus := rel.TestSchedule[i].Status
-			if err := applyMilestoneMetaPatch(&rel, &rel.TestSchedule[i], patch, actorID, now, true); err != nil {
+			if approval := patch.PublicationApproval; approval != nil && approval.Kind == delivery.RecoveryOnly {
+				if err := s.approveRecovery(&rel, &rel.TestSchedule[i], *approval, actorID); err != nil {
+					return delivery.Release{}, err
+				}
+			} else if err := applyMilestoneMetaPatch(&rel, &rel.TestSchedule[i], patch, actorID, now, true); err != nil {
 				return delivery.Release{}, err
 			}
-			refreshHold(&rel.TestSchedule[i])
+			refreshHold(&rel.TestSchedule[i], rel.Policy)
 			if prevStatus == delivery.MilestonePending && rel.TestSchedule[i].Status == delivery.MilestoneRunning {
 				rel.State = delivery.ReleaseTesting
 			}
@@ -739,6 +791,18 @@ func (s *Service) requestDeployApproval(ctx context.Context, decisionID, release
 			return fmt.Errorf("%w: %w", delivery.ErrReleaseNotReady, err)
 		}
 	}
+	tag, err := publicationFor(rel)
+	if err != nil {
+		return err
+	}
+	if tag.name != "" {
+		if effectiveRel.Deployment.CandidateSHA != rel.Deployment.CandidateSHA {
+			return delivery.ErrDeployCandidateMismatch
+		}
+		if err := s.checkProductionTag(ctx, &effectiveRel); err != nil {
+			return fmt.Errorf("%w: %w", delivery.ErrReleaseNotReady, err)
+		}
+	}
 	needPlanUpdate := false
 	if pinnedSHA != "" && len(rel.Deployment.Candidates) == 0 && rel.Deployment.CandidateSHA != pinnedSHA {
 		needPlanUpdate = true
@@ -746,7 +810,7 @@ func (s *Service) requestDeployApproval(ctx context.Context, decisionID, release
 	if rel.Deployment.DeployDecisionID != decisionID {
 		needPlanUpdate = true
 	}
-	if needPlanUpdate && automaticBinding == "" {
+	if needPlanUpdate && automaticBinding == "" && tag.name == "" {
 		if _, err := s.updateExistingReleaseDeploymentCAS(ctx, releaseID, func(cur *delivery.Release) error {
 			if len(cur.Deployment.Candidates) == 0 && pinnedSHA != cur.Deployment.CandidateSHA && (cur.ProjectID != "" || cur.TestPlanReview != nil) {
 				return errors.New("update candidate in release plan before requesting approval")
@@ -808,7 +872,8 @@ func (s *Service) requestDeployApproval(ctx context.Context, decisionID, release
 		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"},
 		Data:  b,
 	}
-	if automaticBinding != "" {
+	if automaticBinding != "" || tag.name != "" {
+		rel.PublishedTag = effectiveRel.PublishedTag
 		// Commit the decision and its release reference at the same ledger sequence.
 		// On conflict, recovery must evaluate the new plan and gates from scratch.
 		rel.Deployment.DeployDecisionID = decisionID
@@ -844,6 +909,9 @@ func (s *Service) RequestMilestoneWaive(ctx context.Context, _ string, decisionI
 	msFound := false
 	for _, ms := range rel.TestSchedule {
 		if ms.MilestoneID == milestoneID {
+			if err := s.checkPublicationWaiver(ctx, rel, ms); err != nil {
+				return err
+			}
 			msFound = true
 			break
 		}

@@ -63,6 +63,9 @@ func TestNervOnboardingFallbackForNonMCPDelegates(t *testing.T) {
 
 	// 1. First turn for a non-MCP fallback delegate MUST inject the NERV onboarding briefing.
 	got1, mark1 := svc.nervOnboardingForTurn(seat, sessID, false)
+	if !strings.Contains(got1, "verification_instructions") || strings.Contains(got1, "clients/web/ui") || strings.Contains(got1, "assembleDemo") {
+		t.Fatal("onboarding must defer stack-specific instructions to repository policy")
+	}
 	if !strings.Contains(got1, fmt.Sprintf("[NERV 시스템 작업 프로토콜 온보딩 - rev %d]", nervOnboardingProtocolRevision)) {
 		t.Fatalf("turn 1: expected onboarding header, got %q", got1)
 	}

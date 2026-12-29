@@ -39,6 +39,7 @@ type InvestigateRequest struct {
 
 // InvestigateResult reports the outcome, recalled memory tokens, and resulting HillState of an Uphill turn.
 type InvestigateResult struct {
+	liveChat           bool
 	NeedsUserInput     bool               `json:"needs_user_input,omitempty"`
 	AwaitingRemotePeer bool               `json:"awaiting_remote_peer,omitempty"`
 	CaseID             string             `json:"case_id"`
@@ -171,6 +172,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	owned := make(map[string]struct{})
 	defer s.releaseSteeringLoopRuns(owned)
 	var out port.RunOutput
+	var liveChat bool
 	var runID string
 	var elapsedMS int64
 	for turn := 0; ; turn++ {
@@ -198,7 +200,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 			if err != nil {
 				return InvestigateResult{}, err
 			}
-			if attempt.Retry > 0 {
+			if attempt.Retry > 0 || attempt.Triage {
 				allowed, err := s.verificationResumeSeat(ctx, current, events, *attempt)
 				if err != nil {
 					return InvestigateResult{}, err
@@ -207,15 +209,18 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 					return InvestigateResult{}, ErrInvalidReleaseState
 				}
 			}
-			attempt.RunID = runID
-			if err := s.recordVerificationAttempt(ctx, c, events, *attempt); err != nil {
-				return InvestigateResult{}, err
+			if !attempt.Triage {
+				attempt.RunID = runID
+				if err := s.recordVerificationAttempt(ctx, c, events, *attempt); err != nil {
+					return InvestigateResult{}, err
+				}
 			}
 		}
 		out, err = s.runInvestigationTurn(ctx, req, c, seat, sessID, runID, workCell, seatEP, del, message)
 		if err != nil {
 			return InvestigateResult{}, err
 		}
+		liveChat = s.consumeRunInFlightChat(runID) || strings.Contains(steering, inFlightLiveChatPrefix)
 		elapsedMS += out.DurationMS
 		if syncBack != nil {
 			syncBack()
@@ -227,6 +232,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 			fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID)
 			if err != nil {
 				return InvestigateResult{}, err
+			}
+			if d, ok := ctx.Value(dispatchKey{}).(CaseDispatch); ok && d.ResumeSeq != 0 && (fresh.WorkspaceID != c.WorkspaceID || fresh.AssignedSeat != c.AssignedSeat || fresh.AssignedSession != c.AssignedSession || fresh.State != c.State && (fresh.State == caseflow.Verified || fresh.State == caseflow.Closed || fresh.Interrupted)) {
+				return InvestigateResult{}, errResumeChanged
 			}
 			if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
 				return InvestigateResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, RunID: runID, Findings: out.Text, ResultingHillState: fresh.State}, nil
@@ -302,7 +310,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		return InvestigateResult{}, err
 	}
 
-	return InvestigateResult{RunID: runID, QuestionText: out.QuestionText,
+	return InvestigateResult{liveChat: liveChat, RunID: runID, QuestionText: out.QuestionText,
 		CaseID:    c.ID,
 		SeatID:    seat.SeatID,
 		SessionID: sessID,
@@ -345,6 +353,32 @@ func (s *Service) runInvestigationTurn(ctx context.Context, req InvestigateReque
 		}
 	}
 	consult := func(callCtx context.Context, message string) (port.RunOutput, error) {
+		// A reservation or a standalone investigation is not an agent verification start.
+		if a, _ := ctx.Value(verificationAttemptKey{}).(*verificationAttempt); a != nil && a.Triage && a.RunID != runID {
+			events, err := s.store.ReadCase(ctx, c.ID, 0)
+			if err != nil {
+				return port.RunOutput{}, err
+			}
+			last, err := latestVerificationAttempt(events)
+			if err != nil {
+				return port.RunOutput{}, err
+			}
+			if last != *a {
+				return port.RunOutput{}, ErrInvalidReleaseState
+			}
+			started := *a
+			started.RunID = runID
+			if err = s.recordVerificationAttempt(ctx, c, events, started); err != nil {
+				return port.RunOutput{}, err
+			}
+			*a = started
+			s.notifyRuntimeChange(c.Zone)
+		}
+		if d, ok := ctx.Value(dispatchKey{}).(CaseDispatch); ok {
+			if err := s.startConsultDispatch(callCtx, c, d, runID); err != nil {
+				return port.RunOutput{}, err
+			}
+		}
 		return del.Consult(callCtx, port.ConsultRequest{StartDir: seat.StartDir, OnQuestion: handleQuestion,
 			RunID:     runID,
 			SeatID:    seat.SeatID,

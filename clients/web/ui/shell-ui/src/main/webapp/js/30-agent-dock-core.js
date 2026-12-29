@@ -143,10 +143,16 @@
     return [workspaceID || "node", dockSeatId || "default"].join(":");
   }
 
+  function formatDockUnreadCount(count) {
+    const n = Math.max(0, Math.floor(Number(count) || 0));
+    if (n <= 0) return "";
+    return n > 99 ? "99+" : String(n);
+  }
+
   function totalUnreadDockCount() {
     let total = 0;
     for (const k of Object.keys(dockUnreadBySeat)) {
-      total += Number(dockUnreadBySeat[k] || 0);
+      total += Math.max(0, Number(dockUnreadBySeat[k] || 0));
     }
     return total;
   }
@@ -181,6 +187,7 @@
 
   function hydrateDockSeatHistory(inquiriesMap, preferredSessions, incremental = false) {
     if (!inquiriesMap || typeof inquiriesMap !== "object") return;
+    let unreadChanged = false;
     for (const s of dockSeats) {
       const id = s.seat_id;
       const thread = getDockMessages(id);
@@ -223,13 +230,17 @@
         // Live output belongs to active_runs. Its matching history entry can precede the final answer.
         if (inq.status === "running" || !(inq.answer || inq.error)) continue;
         let msg = thread.find(m => m.role === "assistant" && matches(m));
+        const nextReplayCount = Array.isArray(inq.replay_ui_commands) ? inq.replay_ui_commands.length : 0;
+        const curReplayCount = Array.isArray(msg?.replayUiCommands) ? msg.replayUiCommands.length : 0;
         if (msg && !msg.pending && msg.inquiryId === inq.inquiry_id &&
-            msg.preview === (inq.error || inq.answer) && msg.status === inq.status) continue;
+            msg.preview === (inq.error || inq.answer) && msg.status === inq.status &&
+            curReplayCount === nextReplayCount) continue;
         const fresh = !msg;
         const wasPending = Boolean(msg && msg.pending);
         if (fresh) { msg = {role:"assistant"}; thread.push(msg); }
         Object.assign(msg, {
-          seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
+          seatId:id, seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
+          zone:inq.zone || s.zone || "", workspaceId:inq.workspace_id || "",
           text:inq.error || inq.answer, preview:inq.error || inq.answer, pending:false, liveRunId:"",
           createdAt:inq.completed_at || inq.answered_at || inq.updated_at || inq.created_at || msg.createdAt || new Date().toISOString(),
           _reconnecting:false, _reconnectMisses:0,
@@ -237,6 +248,8 @@
           toolCalls:inq.tool_calls || msg.toolCalls || [],
           streamBlocks:Array.isArray(inq.stream_blocks) && inq.stream_blocks.length > 0 ? inq.stream_blocks : null,
           uiCommands:inq.ui_commands || [],
+          replayUiCommands:Array.isArray(inq.replay_ui_commands) ? inq.replay_ui_commands : [],
+          replayContextPath:inq.replay_context_path || "",
           changeSummary:inq.change_summary || "", changeTarget:inq.change_target || "", changePath:inq.change_path || "",
           cacheUsage:inq.cache_usage || msg.cacheUsage, error:Boolean(inq.error)
         });
@@ -247,8 +260,12 @@
         }
         if (incremental && !msg.requestId && (!dockOpen || dockSeatId !== id)) {
           dockUnreadBySeat[id] = (dockUnreadBySeat[id] || 0) + 1;
+          unreadChanged = true;
         }
       }
+    }
+    if (unreadChanged && typeof updateDockHeaderCounts === "function") {
+      updateDockHeaderCounts();
     }
   }
 
@@ -364,6 +381,14 @@
         if (b.kind === "compaction" && b.active) b.active = false;
       }
     };
+    const finishRunningTools = ({onlyNoCallId = false} = {}) => {
+      for (const it of allToolItems) {
+        if (it.status !== "running") continue;
+        if (onlyNoCallId && it.callId) continue;
+        it.status = "done";
+        if (it.callId) runningByCallId.delete(it.callId);
+      }
+    };
     for (const rawLine of splitLines) {
       const line = rawLine.trim();
       if (line.startsWith("[tool:start] ") || line.startsWith("[tool:done] ") || line.startsWith("[tool:fail] ") || line.startsWith("[tool] ") || line.startsWith("[cmd] ")) {
@@ -375,7 +400,7 @@
           if (parsedTool.callId && runningByCallId.has(parsedTool.callId)) {
             target = runningByCallId.get(parsedTool.callId);
             runningByCallId.delete(parsedTool.callId);
-          } else if (!parsedTool.callId && parsedTool.name) {
+          } else if (parsedTool.name) {
             const wantLower = parsedTool.name.toLowerCase();
             for (let i = allToolItems.length - 1; i >= 0; i--) {
               const cand = allToolItems[i];
@@ -451,9 +476,34 @@
         const pipe = rest.indexOf(" | ");
         const role = (pipe > 0 ? rest.slice(0, pipe) : rest).trim() || "subagent";
         const detail = pipe > 0 ? rest.slice(pipe + 3).trim() : "";
-        blocks.push({kind: "subagent", status, role, detail});
+        if (status === "done" || status === "fail") {
+          const wantRole = role.toLowerCase();
+          let matched = null;
+          let runningCount = 0;
+          let lastRunning = null;
+          for (let i = blocks.length - 1; i >= 0; i--) {
+            const b = blocks[i];
+            if (b.kind !== "subagent" || b.status !== "running") continue;
+            runningCount++;
+            if (!lastRunning) lastRunning = b;
+            if (!matched && b.role && b.role.toLowerCase() === wantRole) {
+              matched = b;
+            }
+          }
+          const target = matched || ((wantRole === "subagent" || runningCount === 1) ? lastRunning : null);
+          if (target) {
+            target.status = status;
+            if (detail) target.detail = detail;
+            if ((!target.role || target.role === "subagent") && role) target.role = role;
+          } else {
+            blocks.push({kind: "subagent", status, role, detail});
+          }
+        } else {
+          blocks.push({kind: "subagent", status, role, detail});
+        }
       } else if (line.startsWith("[thinking] ")) {
         finishActiveCompactions();
+        finishRunningTools({onlyNoCallId: true});
         const tLine = line.slice("[thinking] ".length);
         thinkingLines.push(tLine);
         if (curKind !== "thinking") { flushBlock(); curKind = "thinking"; }
@@ -461,7 +511,10 @@
       } else {
         textLines.push(rawLine);
         if (line === "" && curKind !== "text") continue;
-        if (line !== "") finishActiveCompactions();
+        if (line !== "") {
+          finishActiveCompactions();
+          finishRunningTools({onlyNoCallId: false});
+        }
         if (curKind !== "text") { flushBlock(); curKind = "text"; }
         curBuf.push(rawLine);
       }
@@ -769,6 +822,7 @@
     code: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
     doc: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
     copy: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    "copy-plain": '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><line x1="8" y1="11" x2="16" y2="11"/><line x1="8" y1="15" x2="13" y2="15"/></svg>',
     check: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
     report: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>'
   };
@@ -868,6 +922,7 @@
     if (drawer) drawer.setAttribute("data-dock-state", dockStateAttr);
     if (dockOpen$ && dockOpen$.getValue() !== nextOpen) dockOpen$.next(nextOpen);
     if (typeof onDockDrawerOpenChanged === "function") onDockDrawerOpenChanged(nextOpen);
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
     clearDockAnimState(dock, drawer);
 
     if (dockOpen) {
@@ -894,12 +949,16 @@
           if (drawer) drawer.classList.remove("is-opening");
         });
       }
-      markDockSeatRead(dockSeatId);
-      const badge = $("dock-badge");
-      if (badge) {
-        const unread = totalUnreadDockCount();
-        badge.textContent = String(unread);
-        badge.hidden = unread === 0;
+      if (typeof updateDockHeaderCounts === "function") {
+        updateDockHeaderCounts();
+      } else {
+        markDockSeatRead(dockSeatId);
+        const badge = $("dock-badge");
+        if (badge) {
+          const unread = totalUnreadDockCount();
+          badge.textContent = formatDockUnreadCount(unread) || "0";
+          badge.hidden = unread === 0;
+        }
       }
       scrollDockToBottom(true);
       return;

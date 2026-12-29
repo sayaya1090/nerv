@@ -161,7 +161,7 @@ func TestResolveCasePRConflictAutoMergeAndConflictDelegation(t *testing.T) {
 	if _, err := svc.ResolveCasePRConflict(ctx, c.ID); err == nil || cellProv.pushedBranch != "" {
 		t.Fatal("missing PR inspection must block synchronization")
 	}
-	svc.connectors["github-nerv"] = conflictTestConnector{prConn, &fakeReleasePRConnector{prs: map[int]port.GitHubPRDetail{62: {Number: 62, State: "open", HeadRef: "nerv/case-76", BaseRef: "main"}}}}
+	svc.connectors["github-nerv"] = conflictTestConnector{prConn, &fakeReleasePRConnector{prs: map[int]port.GitHubPRDetail{62: {Number: 62, State: "open", HeadRepo: "sayaya1090/nerv", HeadRef: "nerv/case-76", BaseRef: "main"}}}}
 
 	// 1) Clean auto-merge case.
 	cellProv.mergeResult = port.PRConflictMergeResult{
@@ -320,6 +320,7 @@ func TestResolveCasePRConflictSkipsMergedAndNonNervPRWithoutFetch(t *testing.T) 
 		State:     "open",
 		Merged:    false,
 		Mergeable: boolPtr(false),
+		HeadRepo:  "sayaya1090/nerv",
 		HeadRef:   "nerv/case-nerv-699-retry",
 		BaseRef:   "release/v0.10.88",
 	}

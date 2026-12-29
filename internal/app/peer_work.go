@@ -37,6 +37,7 @@ type PeerObservedEvidence struct {
 
 // PeerWork is the case ledger's handoff record. All projections share the same ID.
 type PeerWork struct {
+	Publication       *PeerPublication      `json:"publication,omitempty"`
 	RemoteFingerprint string                `json:"remote_fingerprint,omitempty"`
 	Node              string                `json:"node,omitempty"`
 	Expires           string                `json:"expires,omitempty"`
@@ -442,6 +443,13 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 				}
 				return existing, nil
 			}
+			if latestAttempt.Publication != nil && latestAttempt.SHA != "" {
+				// Never replay a code-writing turn after a durable commit, even if the reply was lost.
+				if _, err := existingPeerRequest(*latestAttempt, p); err != nil {
+					return nil, err
+				}
+				return nil, fmt.Errorf("기존 수정 %s 보존 중입니다. 부모 %s의 PR·체크포인트를 확인한 뒤 동일 케이스에서 이관하세요", latestAttempt.SHA, g.c.ID)
+			}
 			// Previous attempt failed or became uncertain: allow clean retry with a fresh attempt ID.
 			p.ID = fmt.Sprintf("%s-r%d", baseID, attemptCount+1)
 			if p.ChildCase != "" {
@@ -692,7 +700,7 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 	}
 	prior := "queued"
 	run := func() error {
-		writable := s.CanSeatExecuteCaseAutonomously(st)
+		writable := p.Kind != "verify" && p.Kind != "consult" && s.CanSeatExecuteCaseAutonomously(st)
 		var wc port.Cell
 		var release func()
 		var err error
@@ -702,14 +710,15 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 				return err
 			}
 		}
-		var branch string
+		var branch, reviewRelease string
+		var checkpoint caseCheckpoint
 		if writable {
 			branch, err = s.caseBranch(ctx, c, st.RepoID, "")
 			if err != nil {
 				return err
 			}
 			for {
-				wc, release, _, err = s.acquireCaseWorkspace(ctx, c, st, p.ToSession, p.ID, branch)
+				wc, release, checkpoint, err = s.acquireCaseWorkspace(ctx, c, st, p.ToSession, p.ID, branch)
 				if !errors.Is(err, syscall.EWOULDBLOCK) {
 					break
 				}
@@ -718,6 +727,31 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 					return ctx.Err()
 				case <-time.After(150 * time.Millisecond):
 				}
+			}
+		} else if p.Kind == "verify" && st.Zone == zone.Secure {
+			// A shared checkout can move while another case is running. Keep the
+			// read-only hash guard, but run release reviews on a detached snapshot.
+			scope, e := s.worktreeRelease(ctx, c, st.RepoID)
+			if e != nil {
+				return e
+			}
+			if scope.EffectiveReleaseBranch() != "" {
+				branch = scope.EffectiveReleaseBranch()
+				reviewRelease = scope.ReleaseID
+				sha := scope.Deployment.CandidateSHA
+				if s.cells == nil || !isHexCommitSHA(sha) || st.RepoID == "" || st.Folder != "" || st.RepoID != p.Repo {
+					return errors.New("읽기 전용 피어의 관리 저장소와 릴리즈 후보 SHA를 확인하세요")
+				}
+				wc, err = s.cells.CreateVerifyCell(ctx, port.Cell{ID: p.ID, Zone: st.Zone, RepoID: st.RepoID, RepoBacked: true, BaseSHA: sha, HeadSHA: sha})
+				release = func() { _ = s.cells.Cleanup(context.WithoutCancel(ctx), wc) }
+				if err == nil {
+					if e = checkPeerCheckout(ctx, wc, scope, sha, sha); e != nil {
+						release()
+						return e
+					}
+				}
+			} else {
+				wc.Path, _, release, err = s.preparePersistentSeatSessionWorkspace(ctx, st, p.ToSession, p.ID)
 			}
 		} else {
 			wc.Path, _, release, err = s.preparePersistentSeatSessionWorkspace(ctx, st, p.ToSession, p.ID)
@@ -745,6 +779,20 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 				p.Revision = strings.TrimSpace(string(raw))
 			}
 		}
+		if writable && wc.RepoBacked {
+			scope, err := s.worktreeRelease(ctx, c, st.RepoID)
+			if err != nil {
+				return err
+			}
+			if scope.EffectiveReleaseBranch() != "" {
+				conn, _, ok := s.findPRConnectorForRepo(ctx, c.WorkspaceID, st.RepoID)
+				if !ok {
+					return fmt.Errorf("피어 PR 커넥터 확인 필요")
+				}
+				p.Repo = st.RepoID
+				p.Publication = &PeerPublication{Connector: conn.Name(), Repository: conn.Target(), Release: scope.ReleaseID, Branch: branch, Candidate: scope.Deployment.CandidateSHA}
+			}
+		}
 		p.Status = "running"
 		if _, ok, e := g.record(ctx, p, prior); e != nil || !ok {
 			return errors.New("unable to claim peer work")
@@ -754,7 +802,7 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			return err
 		}
 		basePrompt := BuildPeerHandoffPrompt(c.ID, g.c.ID, p)
-		if writable && wc.RepoBacked {
+		if wc.RepoBacked && (writable || p.Kind == "verify") {
 			basePrompt += fmt.Sprintf("\n\nNERV 관리 작업트리 기준: %s @ %s. Git 메타데이터는 하네스가 관리합니다. 직접 checkout, merge, reset하지 말고 기준이 다르면 경로와 SHA를 보고하세요.", branch, p.Revision)
 		}
 		_, syncBack := s.StageExistingHarnessSession(ctx, st, p.ToSession, wc.Path)
@@ -915,6 +963,12 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			syncBack()
 		}
 		p.Result = strings.TrimSpace(out.Text)
+		if p.Kind == "verify" && wc.RepoBacked {
+			current, e := s.worktreeRelease(ctx, c, st.RepoID)
+			if e != nil || current.ReleaseID != reviewRelease || current.EffectiveReleaseBranch() != branch || current.Deployment.CandidateSHA != p.Revision {
+				return errors.New("읽기 전용 검증 중 릴리즈 대상 또는 후보 변경")
+			}
+		}
 		if out.NeedsUserInput {
 			return fmt.Errorf("동료에게 추가 입력이 필요합니다. %s %s", out.QuestionText, p.Result)
 		}
@@ -941,8 +995,13 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 				return err
 			}
 			cleanEphemeralHarnessBookkeeping(wc.Path)
-			if err := s.recheckPeerRelease(ctx, fresh, st.RepoID, branch, wc); err != nil {
-				return err
+			if p.Publication == nil {
+				if scope, e := s.worktreeRelease(ctx, fresh, st.RepoID); e != nil || scope.EffectiveReleaseBranch() != "" {
+					return errors.New("피어 실행 중 릴리즈 범위 변경")
+				}
+				if err := s.recheckPeerRelease(ctx, fresh, st.RepoID, branch, wc); err != nil {
+					return err
+				}
 			}
 			committed, changed, e := s.cells.CommitWorkCell(ctx, wc, "nerv: "+p.ID)
 			if e != nil {
@@ -950,31 +1009,41 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			}
 			if changed {
 				p.SHA = committed.HeadSHA
-				mergeLock := s.consultSessionLock("peer-merge\x00" + st.RepoID + "\x00" + branch)
-				mergeLock.Lock()
-				defer mergeLock.Unlock()
-				if isPeerChild(c) && strings.HasPrefix(branch, "release/") {
-					if prep, ok := s.cells.(interface {
-						PreparePeerIntegration(context.Context, string, string, string) error
-					}); ok {
-						if e := prep.PreparePeerIntegration(ctx, st.RepoID, branch, wc.HeadSHA); e != nil {
-							return e
-						}
+				if p.Publication != nil {
+					if e := checkpoint.record(context.WithoutCancel(ctx), s, g.c, committed); e != nil {
+						return e
 					}
+					p.Result = s.redactObservabilityText(p.Result)
+					if _, ok, e := g.record(ctx, p, "running"); e != nil || !ok {
+						return fmt.Errorf("피어 커밋 인계 기록 확인 필요: %s", p.SHA)
+					}
+					if e := g.publishPeer(ctx, fresh, st, &p); e != nil {
+						return fmt.Errorf("수정 %s 보존 · 저장소 관리자에게 분기·중복과 부모 PR 대조 요청 후 기존 케이스에서 재개: %w", p.SHA, e)
+					}
+					if _, ok, e := g.record(context.WithoutCancel(ctx), p, "running"); e != nil || !ok {
+						return errors.New("부모 PR 인계 기록 실패")
+					}
+					if e := checkpoint.record(ctx, s, g.c, port.Cell{}); e != nil {
+						return e
+					}
+				} else {
+					mergeLock := s.consultSessionLock("peer-merge\x00" + st.RepoID + "\x00" + branch)
+					mergeLock.Lock()
+					defer mergeLock.Unlock()
+					integration, e := s.createRepoIntegrationCell(ctx, st.RepoID, p.ID, branch)
+					if e != nil {
+						return e
+					}
+					defer s.cells.Cleanup(context.WithoutCancel(ctx), integration)
+					merged, e := s.cells.MergeIntoIntegration(ctx, integration, p.SHA, "nerv: integrate "+p.ID)
+					if e != nil {
+						return e
+					}
+					if e = s.advanceRepoBranch(ctx, st.RepoID, branch, merged); e != nil {
+						return e
+					}
+					p.SHA = merged
 				}
-				integration, e := s.createRepoIntegrationCell(ctx, st.RepoID, p.ID, branch)
-				if e != nil {
-					return e
-				}
-				defer s.cells.Cleanup(context.WithoutCancel(ctx), integration)
-				merged, e := s.cells.MergeIntoIntegration(ctx, integration, p.SHA, "nerv: integrate "+p.ID)
-				if e != nil {
-					return e
-				}
-				if e = s.advanceRepoBranch(ctx, st.RepoID, branch, merged); e != nil {
-					return e
-				}
-				p.SHA = merged
 			}
 		}
 		if p.Result == "" && p.SHA == "" {
@@ -1056,6 +1125,13 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 		if p.Step != step || p.From != seat.SeatID || p.FromSession != session {
 			continue
 		}
+		if resume, _ := ctx.Value(peerResumeKey{}).(string); resume == c.ID && p.Publication != nil && p.SHA != "" && (p.Status == "delivered" || p.Status == "uncertain") && (p.Publication.PR == 0 || p.Publication.Verification != "passed") {
+			if err := g.resumePeerPublication(life, &p); err != nil {
+				return port.RunOutput{}, err
+			}
+			raw, _ := json.Marshal(p)
+			prompt += "\n기존 피어 수정의 재개 결과입니다. 기존 실패 이력과 구분하여 검토하세요.\n" + string(raw)
+		}
 		switch p.Status {
 		case "remote_pending":
 			if g.usesAsyncRemote() {
@@ -1134,6 +1210,12 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 		}
 		if !ok {
 			return "", errors.New("cannot claim peer result for delivery")
+		}
+		if p.Publication != nil && p.Publication.PR > 0 {
+			g.verifyPeerPublication(life, p)
+			if _, ok, e := g.record(life, *p, "delivering"); e != nil || !ok {
+				return "", errors.New("피어 검증 결과 저장 실패")
+			}
 		}
 		raw, err := json.Marshal(p)
 		return fmt.Sprintf("케이스 %s의 동료 작업 결과입니다. 결과를 반영하고 남은 작업을 계속하세요.\n%s", c.ID, raw), err

@@ -737,6 +737,10 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	targetSeat := strings.TrimSpace(req.SeatID)
 	targetSess := strings.TrimSpace(req.SessionID)
 	directive := strings.TrimSpace(req.Directive)
+	if card.Kind == caseflow.KindAgentClarify && strings.HasPrefix(req.Option, "answer_") && (targetSeat != "" || targetSess != "" || directive != "" || proposalOverride != nil) {
+		writeJSONError(w, http.StatusBadRequest, "답변으로 담당자를 변경할 수 없습니다. 수정 배정을 별도로 요청하세요")
+		return
+	}
 	handler := decisionResolveHandlers[card.Kind]
 	if handler.validate != nil {
 		if err := handler.validate(card, req.Option); err != nil {
@@ -767,7 +771,17 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	// Resolving a live question removes it, so decide whether to restart now.
 	shouldDispatch := req.Option == "custom_directive" ||
 		(handler.dispatch != nil && handler.dispatch(s, card, req.Option))
-	if req.Option == "answer_text" && card.NativeQuestion != nil {
+	if req.Option == caseflow.AssignRepair {
+		if card.Repair == nil || targetSeat != "" || targetSess != "" || directive != "" || proposalOverride != nil || req.Answer != "" {
+			writeJSONError(w, 400, "배정 대상을 변경할 수 없습니다. 수신함을 새로고침하세요")
+			return
+		}
+		err = s.svc.ApproveRepair(r.Context(), req.CaseID, req.DecisionID, s.webActorID(r))
+		if errors.Is(err, port.ErrLedgerSeqConflict) {
+			writeJSONError(w, http.StatusConflict, "승인 중 케이스가 변경되어 수정 배정을 중단했습니다. 수신함을 새로고침하고 담당자와 상태를 확인하세요.")
+			return
+		}
+	} else if req.Option == "answer_text" && card.NativeQuestion != nil {
 		err = s.svc.AnswerNativeQuestion(r.Context(), req.CaseID, req.DecisionID, req.Answer)
 	} else {
 		err = s.svc.ResolveDecisionVerifiedWithOverride(r.Context(), req.CaseID, req.DecisionID, req.Option, req.EvidenceToken, s.webActorID(r), proposalOverride)
@@ -798,7 +812,22 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
-	if shouldDispatch {
+	if req.Option == caseflow.AssignRepair {
+		resp["assigned_seat"] = card.Repair.TargetSeat
+		c, e := s.svc.LoadCase(r.Context(), req.CaseID)
+		if e == nil && c != nil && c.Repair != nil && c.Repair.DecisionID == req.DecisionID && c.AssignedSeat == card.Repair.TargetSeat && c.State == caseflow.Coordinating {
+			id, queued, _, accepted := s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: c.AssignedSeat, SessionID: c.AssignedSession, RepairDecisionID: req.DecisionID})
+			if accepted {
+				resp["repair_accepted"], resp["queued"], resp["request_id"] = true, queued, id
+				if err := s.svc.RecordCaseAgentOutput(c.Zone, app.CaseAgentOutputEntry{CaseID: c.ID, Zone: c.Zone, SeatID: c.AssignedSeat, RunID: id, TaskID: "repair_dispatch", Mode: "dispatch", Status: app.OutputStatusCompleted, Excerpt: "수정 실행 요청 접수 · " + req.DecisionID}); err != nil {
+					resp["action_error"] = "접수 이력 기록 실패. 중복 요청 전에 케이스 실행 상태를 확인하세요."
+				}
+			}
+		}
+		if resp["repair_accepted"] != true {
+			resp["action_error"] = "담당자 변경 후 실행 요청을 접수하지 못했습니다. 진행 중인 실행과 보류 상태를 확인하고 기존 케이스에서 재개하세요."
+		}
+	} else if shouldDispatch {
 		if cLoaded, lErr := s.svc.LoadCase(r.Context(), req.CaseID); lErr == nil && cLoaded != nil {
 			if targetSeat != "" {
 				resp["assigned_seat"] = targetSeat

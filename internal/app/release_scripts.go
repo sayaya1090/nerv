@@ -29,7 +29,23 @@ var (
 	ErrReleaseCandidateMismatch = errors.New("release candidate SHA mismatch")
 )
 
+// A later stage edit must never redirect a pinned restart script.
+func pinnedScriptStage(rel delivery.Release, stageID string) bool {
+	if rel.Policy == nil || rel.Policy.SelfDeployID == "" {
+		return false
+	}
+	for _, m := range rel.TestSchedule {
+		if m.MilestoneID == rel.Policy.SelfDeployID {
+			return m.StageID == stageID
+		}
+	}
+	return false
+}
+
 func (s *Service) resolveReleaseRepoID(rel delivery.Release, stageID string) string {
+	if pinnedScriptStage(rel, stageID) {
+		return rel.TargetRepoID
+	}
 	if strings.TrimSpace(stageID) != "" {
 		if proj, ok := s.GetProject(stageID, rel.Zone); ok && strings.TrimSpace(proj.RepoID) != "" {
 			return strings.TrimSpace(proj.RepoID)
@@ -60,6 +76,9 @@ func hasGitRemote(ctx context.Context, repoDir, remote string) bool {
 }
 
 func (s *Service) resolveReleaseDefaultBranch(ctx context.Context, rel delivery.Release, stageID, sourceRepo string) string {
+	if pinnedScriptStage(rel, stageID) {
+		return rel.BaseBranch
+	}
 	if repoID := s.resolveReleaseRepoID(rel, stageID); repoID != "" {
 		if branches := s.RepoDefaultBranches(rel.Zone); branches != nil {
 			if br := strings.TrimSpace(branches[repoID]); br != "" {
@@ -156,6 +175,9 @@ func (s *Service) scriptReceiptPath(releaseID, milestoneID string) string {
 }
 
 func (s *Service) resolveReleaseRepoDir(rel delivery.Release, stageID string) string {
+	if pinnedScriptStage(rel, stageID) {
+		return s.ConfiguredRepoPath(rel.Zone, rel.TargetRepoID)
+	}
 	if strings.TrimSpace(stageID) != "" {
 		if proj, ok := s.GetProject(stageID, rel.Zone); ok && strings.TrimSpace(proj.RepoID) != "" {
 			if p := s.ConfiguredRepoPath(rel.Zone, proj.RepoID); p != "" {
@@ -218,6 +240,10 @@ func resolveSafeRepoScript(repoDir, relScript string) (string, error) {
 // RunReleaseScriptMilestone executes a configured repo-relative script milestone for a Release,
 // injecting standard NERV_* release environment variables and persisting the outcome and output log.
 func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, milestoneID string, force bool) (delivery.Release, error) {
+	return s.runReleaseScriptMilestone(ctx, releaseID, milestoneID, force, "")
+}
+
+func (s *Service) runReleaseScriptMilestone(ctx context.Context, releaseID, milestoneID string, force bool, rerunScope string) (delivery.Release, error) {
 	cleanRel := strings.TrimSpace(releaseID)
 	cleanMS := strings.TrimSpace(milestoneID)
 	if cleanRel == "" || cleanMS == "" {
@@ -250,6 +276,9 @@ func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, mile
 		return delivery.Release{}, fmt.Errorf("milestone %q not found in release %s", cleanMS, cleanRel)
 	}
 	m := rel.TestSchedule[idx]
+	if rerunScope != "" && (m.Status != delivery.MilestoneFailed || verificationScope(rel, m) != rerunScope) {
+		return delivery.Release{}, ErrInvalidReleaseState
+	}
 	if strings.TrimSpace(m.Script) == "" {
 		return delivery.Release{}, fmt.Errorf("milestone %q is not a script milestone", cleanMS)
 	}
@@ -259,7 +288,7 @@ func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, mile
 	// Duplicate run guard unless forced.
 	if !force {
 		// Startup scans for pending checks must never retry a failed deployment.
-		if selfDeployment(m) && (m.Status == delivery.MilestoneFailed || m.Status == delivery.MilestoneWaived) {
+		if selfDeployment(rel, m) && (m.Status == delivery.MilestoneFailed || m.Status == delivery.MilestoneWaived) {
 			return rel, nil
 		}
 		if m.Status == delivery.MilestoneRunning {

@@ -30,6 +30,7 @@ type releaseCaseSummary struct {
 }
 
 type releaseView struct {
+	VerificationRuns        map[string]string                   `json:"verification_runs,omitempty"`
 	Soak                    *app.SoakEvidence                   `json:"soak,omitempty"`
 	BackMerge               *caseflow.BackMergeProgress         `json:"back_merge,omitempty"`
 	MergePreview            *mergePreview                       `json:"merge_preview,omitempty"`
@@ -351,6 +352,18 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			readiness = rel.CheckReadiness(effectiveIssues, resolved)
 			stageReadiness = s.computeStageReadiness(rel, effectiveIssues, resolved)
 		}
+		if msg := extSnap.TagBlocker; msg != "" && rel.State.CanDeploy() && z == zone.Secure && extSnap.Fingerprint == releaseExternalFingerprint(rel, relArch.Archived) {
+			readiness.Ready = false
+			readiness.Blockers = append(readiness.Blockers, msg)
+			for id, rep := range stageReadiness {
+				p, ok := s.svc.GetProject(id, z)
+				if ok && p.DefaultEnvironment == delivery.EnvProduction && rel.StageStates[id] != delivery.ReleaseReleased {
+					rep.Ready = false
+					rep.Blockers = append(rep.Blockers, msg)
+					stageReadiness[id] = rep
+				}
+			}
+		}
 		if rel.State.CanDeploy() && prRep != nil {
 			delivery.ApplyPRReadinessBlockers(&readiness, prRep)
 			for stID, stRep := range stageReadiness {
@@ -367,7 +380,9 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		}
 		predGap := extSnap.PredecessorGap
 		var bm *caseflow.BackMergeProgress
-		if bc := loadedCases[rel.BackMergeCaseID]; bc != nil && bc.WorkspaceID == rel.WorkspaceID && bc.Zone == rel.Zone {
+		if rel.BackMergeDisabled() {
+			bm = &caseflow.BackMergeProgress{Status: "skipped", Reason: rel.BackMergePolicy.Reason}
+		} else if bc := loadedCases[rel.BackMergeCaseID]; bc != nil && bc.WorkspaceID == rel.WorkspaceID && bc.Zone == rel.Zone {
 			bm = bc.BackMerge
 		} else if rel.State == delivery.ReleaseReleased && (rel.EffectiveReleaseBranch() == "" || rel.EffectiveBaseBranch() == rel.EffectiveReleaseBranch()) {
 			bm = &caseflow.BackMergeProgress{Status: "skipped", Reason: "전용 릴리즈 브랜치 없음"}
@@ -384,6 +399,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			}
 		}
 		out = append(out, releaseView{
+			VerificationRuns:  s.svc.VerificationRuns(r.Context(), rel),
 			Soak:              app.ReleaseSoak(z, rel),
 			BlockingUpstreams: upstreams,
 			BackMerge:         bm, MergePreview: s.releaseMergePreview(rel),

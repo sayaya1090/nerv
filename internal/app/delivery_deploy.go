@@ -469,10 +469,15 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 			}
 		}
 
+		if !observing && targetMode != delivery.DeployModeSync && effectiveEnv == delivery.EnvProduction {
+			if err := s.checkProductionTag(ctx, &rel); err != nil {
+				return rel, fmt.Errorf("%w: %w", delivery.ErrReleaseNotReady, err)
+			}
+		}
 		var completedRollout *delivery.Rollout
 		if observing || targetMode == delivery.DeployModeSync {
 			if !observing {
-				return s.beginRollout(ctx, snap, rel, targetStage, rel.Deployment.CandidateSHA, delivery.ReleaseDeploying, actor)
+				return s.beginRollout(ctx, snap, rel, targetStage, rel.Deployment.CandidateSHA, delivery.ReleaseDeploying, actor, effectiveEnv == delivery.EnvProduction)
 			}
 			complete, checkErr := s.rolloutComplete(ctx, snap, &rel)
 			if !complete || checkErr != nil {
@@ -573,12 +578,12 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 		if err != nil {
 			return delivery.Release{}, err
 		}
-		appErr := s.appendGlobalIfSeq(ctx, rel.Zone, expectedSeq, ledger.Event{
+		appErr := s.appendReleaseAndIssues(ctx, rel, expectedSeq, ledger.Event{
 			Type:  ledger.ReleaseDeployed,
 			Zone:  rel.Zone,
 			Actor: actor,
 			Data:  b,
-		})
+		}, issues)
 		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
 			continue
 		}
@@ -586,7 +591,7 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 			return delivery.Release{}, appErr
 		}
 		if allStagesReleased && rel.BackMerge == nil {
-			if err := s.finishReleased(ctx, rel, issues); err != nil {
+			if err := s.finishReleased(ctx, rel); err != nil {
 				return delivery.Release{}, err
 			}
 		}
@@ -618,11 +623,15 @@ func isPermanentExternalCloseError(err error) bool {
 	if err == nil {
 		return false
 	}
+	var blocked interface{ NoImmediateRetry() bool }
+	if errors.As(err, &blocked) && blocked.NoImmediateRetry() {
+		return true
+	}
 	if errors.Is(err, zone.ErrZoneWriteDownDenied) || errors.Is(err, ErrTierForbidsExternalConnect) {
 		return true
 	}
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "http 404") || strings.Contains(msg, "http 401") || strings.Contains(msg, "invalid external target")
+	return strings.Contains(msg, "expected closed/completed") || strings.Contains(msg, "http 422") || strings.Contains(msg, "http 404") || strings.Contains(msg, "http 401") || strings.Contains(msg, "invalid external target")
 }
 
 // closeExternalIssueOnRelease posts a release completion comment and closes the linked external tracker issue
@@ -631,21 +640,21 @@ func isPermanentExternalCloseError(err error) bool {
 func (s *Service) closeExternalIssueOnRelease(ctx context.Context, rel delivery.Release, iss delivery.Issue) (string, bool) {
 	targetRef := strings.TrimSpace(iss.ExternalRef)
 	if targetRef == "" {
-		return "", false
+		return "대상 없음", false
 	}
 	conn, err := s.resolveConnectorForIssueClose(iss, "")
 	if err != nil {
-		return "", false
+		return "커넥터 확인 실패", false
 	}
 	if err := s.checkOutboundConnectorPolicy(conn); err != nil {
-		return "", false
+		return "외부 전송 정책 제한", false
 	}
 	if !zone.CanFlowDirect(iss.Zone, conn.Zone()) {
-		return "", false
+		return "구역 제한", false
 	}
 	closer, canClose := conn.(externalIssueCloser)
 	if !canClose || !closer.SupportsIssueClose(targetRef) {
-		return "", false
+		return "종료 미지원 또는 저장소 불일치", false
 	}
 	var lines []string
 	ver := strings.TrimSpace(rel.Version)
@@ -677,7 +686,7 @@ func (s *Service) closeExternalIssueOnRelease(ctx context.Context, rel delivery.
 	commentBody := strings.Join(lines, "\n")
 	if s.declass != nil {
 		if scan := s.declass.Scan(commentBody); !scan.Passed {
-			return "", false
+			return "전송 내용 검사 실패", false
 		}
 	}
 	pushReq := port.ExternalStatusPush{
@@ -698,13 +707,23 @@ func (s *Service) closeExternalIssueOnRelease(ctx context.Context, rel delivery.
 			return commentBody, true
 		}
 		if isPermanentExternalCloseError(err) || attempt+1 >= maxAttempts {
-			return "", false
+			return closeFailureReason(err), false
 		}
 		if !sleepWithContext(ctx, releaseIssueCloseRetryDelays[attempt]) {
-			return "", false
+			return "요청 중단", false
 		}
 	}
-	return "", false
+	return "요청 중단", false
+}
+
+// Do not persist raw provider errors, URLs or response bodies.
+func closeFailureReason(err error) string {
+	for _, code := range []string{"HTTP 401", "HTTP 403", "HTTP 404", "HTTP 422", "HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "closed/completed", "still open", "invalid external target", "rate limit"} {
+		if strings.Contains(strings.ToLower(err.Error()), strings.ToLower(code)) {
+			return "종료 실패 (" + code + ")"
+		}
+	}
+	return "외부 요청 실패 또는 응답 미확인"
 }
 
 // ReconcilePendingReleaseCloses retries external issue closing for any `released` issues
@@ -716,78 +735,116 @@ func (s *Service) ReconcilePendingReleaseCloses(ctx context.Context, z zone.Zone
 // ReconcilePendingReleaseClosesForConnector retries external issue closing for `released`
 // issues with empty ClosedBySeat, optionally scoped to a single connector name.
 func (s *Service) ReconcilePendingReleaseClosesForConnector(ctx context.Context, z zone.Zone, connectorName string) int {
+	return s.reconcileReleaseCloses(ctx, z, connectorName, "")
+}
+
+func (s *Service) reconcileReleaseCloses(ctx context.Context, z zone.Zone, connectorName, releaseID string) int {
 	if s.DeploymentTier() == "airgapped" {
 		return 0
 	}
+	s.releaseCloseMu.Lock()
+	defer s.releaseCloseMu.Unlock()
 	issues, err := s.ListIssues(ctx, z)
-	if err != nil || len(issues) == 0 {
+	if err != nil {
+		log.Printf("release close: list issues: %v", err)
 		return 0
 	}
-	rels, _ := s.ListReleases(ctx, z)
-	cleanConn := strings.TrimSpace(connectorName)
-
-	findReleaseForIssue := func(iss delivery.Issue) delivery.Release {
-		cid := strings.TrimSpace(iss.ActiveCaseID)
-		var matched delivery.Release
-		for _, r := range rels {
-			if r.State != delivery.ReleaseReleased {
+	ids := make([]string, 0)
+	for id, i := range issues {
+		if i.Zone != z || i.Status != delivery.IssueReleased || i.ClosedBySeat != "" || i.ExternalRef == "" {
+			continue
+		}
+		if releaseID != "" && i.TargetReleaseID != releaseID {
+			continue
+		}
+		if connectorName != "" {
+			conn, err := s.resolveConnectorForIssueClose(i, "")
+			if err != nil || conn.Name() != connectorName {
 				continue
 			}
-			if slices.Contains(r.IncludedIssue, iss.IssueID) || (cid != "" && slices.Contains(r.IncludedCases, cid)) {
-				if matched.ReleaseID == "" || r.ReleaseID > matched.ReleaseID {
-					matched = r
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return 0
+	}
+	rels, err := s.ListReleases(ctx, z)
+	if err != nil {
+		log.Printf("release close: list releases: %v", err)
+		return 0
+	}
+	slices.Sort(ids)
+	closed := 0
+	for idx, id := range ids {
+		if ctx.Err() != nil || idx > 0 && !sleepWithContext(ctx, releaseIssueClosePaceDelay) {
+			break
+		}
+		i := issues[id]
+		r := rels[i.TargetReleaseID]
+		if i.TargetReleaseID == "" {
+			// Legacy records require a unique matching completed release.
+			for _, candidate := range rels {
+				if releaseCloseReady(candidate) && releaseContainsIssue(candidate, i) {
+					if r.ReleaseID != "" {
+						r = delivery.Release{}
+						break
+					}
+					r = candidate
 				}
 			}
 		}
-		if matched.ReleaseID != "" {
-			return matched
-		}
-		return delivery.Release{
-			ReleaseID: "released-reconciled",
-			Version:   "released",
-			Zone:      iss.Zone,
-		}
-	}
-
-	pendingIDs := make([]string, 0)
-	for iid, iss := range issues {
-		if iss.Status != delivery.IssueReleased {
-			continue
-		}
-		if strings.TrimSpace(iss.ClosedBySeat) != "" || strings.TrimSpace(iss.ExternalRef) == "" {
-			continue
-		}
-		if cleanConn != "" && strings.TrimSpace(iss.SourceConnector) != "" && !strings.EqualFold(strings.TrimSpace(iss.SourceConnector), cleanConn) {
-			continue
-		}
-		pendingIDs = append(pendingIDs, iid)
-	}
-	if len(pendingIDs) == 0 {
-		return 0
-	}
-	slices.Sort(pendingIDs)
-
-	closedCount := 0
-	for i, iid := range pendingIDs {
-		if ctx.Err() != nil {
-			break
-		}
-		if i > 0 && releaseIssueClosePaceDelay > 0 {
-			if !sleepWithContext(ctx, releaseIssueClosePaceDelay) {
+		if idx > 0 {
+			// A slow earlier close may have spanned a rollback or reassignment.
+			current, e := s.ListReleases(ctx, z)
+			if e != nil {
 				break
 			}
+			r = current[r.ReleaseID]
+			latest, e := s.ListIssues(ctx, z)
+			if e != nil {
+				break
+			}
+			now := latest[id]
+			if now.Status != delivery.IssueReleased || now.ClosedBySeat != "" || now.ExternalRef != i.ExternalRef || now.SourceConnector != i.SourceConnector {
+				continue
+			}
+			i = now
 		}
-		iss := issues[iid]
-		rel := findReleaseForIssue(iss)
-		if note, closedExt := s.closeExternalIssueOnRelease(ctx, rel, iss); closedExt && note != "" {
-			iss.ResolutionKind = "released"
-			iss.ResolutionNote = note
-			iss.ClosedBySeat = "nerv-release"
-			_ = s.UpdateIssue(ctx, iss)
-			closedCount++
+		if !releaseCloseReady(r) || !releaseContainsIssue(r, i) || !s.releaseCaseMergeDone(ctx, r) {
+			continue
+		}
+		note, ok := s.closeExternalIssueOnRelease(ctx, r, i)
+		// Do not overwrite concurrent edits with a pre-network snapshot.
+		latest, err := s.ListIssues(ctx, z)
+		if err != nil {
+			log.Printf("release close %s: reload failed: %v", id, err)
+			break
+		}
+		now := latest[id]
+		if now.Status != delivery.IssueReleased || now.ClosedBySeat != "" || now.ExternalRef != i.ExternalRef || now.SourceConnector != i.SourceConnector || !releaseContainsIssue(r, now) {
+			continue
+		}
+		if ok {
+			now.ResolutionKind = "released"
+			now.ResolutionNote = note
+			if strings.HasPrefix(i.ExternalRef, "github:") {
+				now.ResolutionNote += "\n- GitHub: closed (completed)"
+			}
+			now.ClosedBySeat = "nerv-release"
+		} else {
+			now.ResolutionKind = "release_close_pending"
+			now.ResolutionNote = "외부 이슈 종료 확인 대기 · " + note + " · 커넥터 동기화 시 재시도"
+			log.Printf("release close pending release=%s issue=%s target=%s reason=%s", r.ReleaseID, id, i.ExternalRef, note)
+		}
+		if err := s.UpdateIssue(ctx, now); err != nil {
+			log.Printf("release close %s: save failed: %v", id, err)
+			continue
+		}
+		if ok {
+			closed++
 		}
 	}
-	return closedCount
+	return closed
 }
 
 // VerifyReleasePostDeploy compares live GitOps sync/health and Prometheus canary telemetry
@@ -924,7 +981,7 @@ func (s *Service) rollbackRelease(ctx context.Context, releaseID, reason string,
 		if n := len(rel.StageRollouts); n > 0 {
 			target := rel.StageRollouts[n-1]
 			rel.Deployment.RollbackReason = cleanReason
-			return s.beginRollout(ctx, snap, rel, target.StageID, target.RollbackSHA, delivery.ReleaseRollingBack, actor)
+			return s.beginRollout(ctx, snap, rel, target.StageID, target.RollbackSHA, delivery.ReleaseRollingBack, actor, false)
 		}
 		if rel.State != delivery.ReleaseRollingBack {
 			if len(rel.TargetIDs) > 1 {
@@ -941,7 +998,7 @@ func (s *Service) rollbackRelease(ctx context.Context, releaseID, reason string,
 					return rel, err
 				}
 				rel.Deployment.RollbackReason = cleanReason
-				return s.beginRollout(ctx, snap, rel, "", revision, delivery.ReleaseRollingBack, actor)
+				return s.beginRollout(ctx, snap, rel, "", revision, delivery.ReleaseRollingBack, actor, false)
 			}
 		}
 		rel.Deployment.Rollout = nil
@@ -1019,40 +1076,95 @@ func (s *Service) ExportReleaseDeliverable(ctx context.Context, releaseID, outPa
 	return rel.CheckReadiness(effectiveIssues, resolved), nil
 }
 
-func (s *Service) finishReleased(ctx context.Context, rel delivery.Release, issues map[string]delivery.Issue) error {
-	releasedSet := make(map[string]struct{}, len(rel.IncludedIssue))
-	for _, iid := range rel.IncludedIssue {
-		releasedSet[iid] = struct{}{}
-	}
-	for iid, iss := range issues {
-		if _, listed := releasedSet[iid]; !listed && strings.TrimSpace(iss.ActiveCaseID) != "" && slices.Contains(rel.IncludedCases, strings.TrimSpace(iss.ActiveCaseID)) {
-			releasedSet[iid] = struct{}{}
-		}
-	}
-	releasedIDs := make([]string, 0, len(releasedSet))
-	for iid := range releasedSet {
-		releasedIDs = append(releasedIDs, iid)
-	}
-	slices.Sort(releasedIDs)
-	closedAttemptIdx := 0
-	for _, iid := range releasedIDs {
-		iss, hasIss := issues[iid]
-		if !hasIss {
-			continue
-		}
-		if iss.Status == delivery.IssueVerified || iss.Status == delivery.IssueScheduled || iss.Status == delivery.IssueInCase {
-			if closedAttemptIdx > 0 && releaseIssueClosePaceDelay > 0 {
-				sleepWithContext(ctx, releaseIssueClosePaceDelay)
+// Commit the retry record with the terminal release event. A crash before
+// finishReleased must leave enough information for connector sync to resume.
+func (s *Service) appendReleaseAndIssues(ctx context.Context, r delivery.Release, seq int64, event ledger.Event, issues map[string]delivery.Issue) error {
+	events := []ledger.Event{event}
+	if releaseCloseReady(r) {
+		ids := make([]string, 0)
+		for id, iss := range issues {
+			if !releaseContainsIssue(r, iss) {
+				continue
 			}
-			closedAttemptIdx++
+			if iss.ActiveCaseID != "" && !s.isCaseClosedOrVerified(ctx, iss.ActiveCaseID) {
+				continue
+			}
+			switch iss.Status {
+			case delivery.IssueVerified, delivery.IssueScheduled:
+			case delivery.IssueInCase, delivery.IssueOpen, delivery.IssueTriaged:
+				if iss.ActiveCaseID == "" || !slices.Contains(r.IncludedCases, iss.ActiveCaseID) {
+					continue
+				}
+			default:
+				continue
+			}
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			iss := issues[id]
 			iss.Status = delivery.IssueReleased
-			if note, closedExt := s.closeExternalIssueOnRelease(ctx, rel, iss); closedExt && note != "" {
-				iss.ResolutionKind = "released"
-				iss.ResolutionNote = note
-				iss.ClosedBySeat = "nerv-release"
+			iss.TargetReleaseID = r.ReleaseID
+			if iss.ExternalRef != "" && iss.ClosedBySeat == "" {
+				iss.ResolutionKind = "release_close_pending"
+				iss.ResolutionNote = "배포 완료 · 외부 이슈 종료 확인 대기"
+				if r.BackMerge == nil && r.BackMergeCaseID != "" {
+					iss.ResolutionNote = "배포 완료 · 역병합 확인 후 외부 이슈 종료 예정"
+				}
 			}
-			_ = s.UpdateIssue(ctx, iss)
+			item, _, err := s.prepareIssueForZonePersistence(ctx, iss)
+			if err != nil {
+				return err
+			}
+			raw, err := json.Marshal(item)
+			if err != nil {
+				return err
+			}
+			events = append(events, ledger.Event{Type: ledger.IssueUpdated, Zone: r.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv-release"}, Data: raw})
 		}
+	}
+	return s.appendGlobalIfSeq(ctx, r.Zone, seq, events...)
+}
+
+func releaseCloseReady(r delivery.Release) bool {
+	if r.State != delivery.ReleaseReleased || r.ReleaseID == "" {
+		return false
+	}
+	if r.BackMerge != nil {
+		return r.BackMerge.Status == "merged"
+	}
+	return r.BackMergePolicy == nil || r.BackMergePolicy.BackMergeMode != "actions"
+}
+
+// Case-based merges run after the release event. Only their own durable
+// completion authorizes closing the issue. Actions are gated in storeBackGate.
+func (s *Service) releaseCaseMergeDone(ctx context.Context, r delivery.Release) bool {
+	if r.BackMerge != nil || r.BackMergeDisabled() {
+		return true
+	}
+	if r.BackMergeCaseID == "" {
+		return r.BackMergePolicy == nil || backMergeCaseID(r) == ""
+	}
+	if r.BackMergeCaseID != backMergeCaseID(r) {
+		return false
+	}
+	c, err := s.LoadCase(ctx, r.BackMergeCaseID)
+	return err == nil && c != nil && !c.Aborted && !c.Interrupted && c.Zone == r.Zone && c.WorkspaceID == r.WorkspaceID &&
+		c.ExternalRef == "back-merge:"+r.ReleaseID && c.BackMerge != nil && c.BackMerge.ReleaseID == r.ReleaseID &&
+		c.BackMerge.CaseID == c.ID && c.BackMerge.Status == "merged"
+}
+
+func releaseContainsIssue(r delivery.Release, i delivery.Issue) bool {
+	if i.Zone != r.Zone || i.WorkspaceID != "" && i.WorkspaceID != r.WorkspaceID || i.TargetReleaseID != "" && i.TargetReleaseID != r.ReleaseID {
+		return false
+	}
+	// Plans may mix explicit issue IDs and independently included cases.
+	return slices.Contains(r.IncludedIssue, i.IssueID) || i.ActiveCaseID != "" && slices.Contains(r.IncludedCases, i.ActiveCaseID)
+}
+
+func (s *Service) finishReleased(ctx context.Context, rel delivery.Release) error {
+	if rel.BackMerge != nil || rel.BackMergeCaseID == "" {
+		s.reconcileReleaseCloses(ctx, rel.Zone, "", rel.ReleaseID)
 	}
 	for _, cid := range rel.IncludedCases {
 		_, _ = s.SetCaseArchived(ctx, cid, true)

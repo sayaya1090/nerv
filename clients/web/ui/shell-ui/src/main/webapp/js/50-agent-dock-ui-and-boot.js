@@ -229,6 +229,8 @@
             });
           }
           if (current !== epoch) return;
+          setCaseTurnActive(false);
+          if (typeof hideProgress === "function") hideProgress();
           showToast((caseId ? `${caseId} · ` : "") + t("dock.stopped", "사용자에 의해 실행이 중단되었습니다."));
           queueDockLiveRefresh(0);
           await refresh({silent: true});
@@ -256,6 +258,14 @@
           body: JSON.stringify({reason: "operator_stop_dialog"})
         });
         if (current !== epoch) return;
+        msg.pending = false;
+        msg._stopping = false;
+        msg.status = "cancelled";
+        replaceDockMessage(seatId, msg);
+        emitDockBusy();
+        if (msg.caseId) setCaseTurnActive(false);
+        if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+        if (typeof hideProgress === "function") hideProgress();
         if (!msg.caseId && !res?.interrupted_count && msg._abortController) {
           msg._abortController.abort();
         } else if (!msg._abortController) {
@@ -277,7 +287,15 @@
       if (current !== epoch) return;
       if (!res?.interrupted_count) {
         throw new Error(t("dock.stopFailed", "실행 중단에 실패했습니다."));
-      } else if (!msg._abortController) {
+      }
+      msg.pending = false;
+      msg._stopping = false;
+      msg.status = "cancelled";
+      replaceDockMessage(seatId, msg);
+      emitDockBusy();
+      if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+      if (typeof hideProgress === "function") hideProgress();
+      if (!msg._abortController) {
         queueDockLiveRefresh(0);
       }
       showToast(t("dock.stopped", "사용자에 의해 실행이 중단되었습니다."));
@@ -873,6 +891,11 @@
           if (Array.isArray(res?.ui_commands) && res.ui_commands.length > 0) {
             pendingMsg.uiCommands = res.ui_commands;
           }
+          pendingMsg.seatId = targetSeatId;
+          pendingMsg.zone = res?.zone || ctxPayload.zone || zone || "";
+          pendingMsg.workspaceId = res?.workspace_id || ctxPayload.workspace_id || workspaceID || "";
+          pendingMsg.replayUiCommands = Array.isArray(res?.replay_ui_commands) ? res.replay_ui_commands : [];
+          pendingMsg.replayContextPath = res?.replay_context_path || ctxPayload.path || "";
           if (res?.change_summary) {
             pendingMsg.changeSummary = res.change_summary;
             pendingMsg.changePath = res.change_path || ctxPayload.path;
@@ -916,7 +939,12 @@
           pendingMsg.text = classified.text;
           replaceDockMessage(targetSeatId, pendingMsg);
         } finally {
-          if (currentEpoch === epoch && dockSeatId === targetSeatId) syncDockDestination();
+          if (currentEpoch === epoch) {
+            emitDockBusy();
+            if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+            if (!pendingMsg.pending && typeof hideProgress === "function") hideProgress();
+            if (dockSeatId === targetSeatId) syncDockDestination();
+          }
         }
       };
     }

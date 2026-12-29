@@ -1193,7 +1193,10 @@
     };
     if (!silent) {
       showNotice("");
-      scheduleProgress();
+      const isInitialRouteTransition = (!sameRoute && !sameSeat) || !$("nerv-view")?.firstElementChild;
+      if (isInitialRouteTransition && !opts.refreshing && !opts.livePulse) {
+        scheduleProgress();
+      }
       if (!sameRoute && !sameSeat) {
         const curView = $("nerv-view");
         if (curView) {
@@ -1354,6 +1357,7 @@
       if (version === page && !isAborted()) {
         navInFlight = false;
         hideProgress();
+        if (typeof setCaseTurnActive === "function") setCaseTurnActive(false);
         if (err && err.status === 403) {
           syncDocumentTitle({section: t("shell.page.forbidden", "접근 권한 없음")});
         } else if (!err || err.status !== 401) {

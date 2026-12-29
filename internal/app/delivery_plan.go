@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -46,52 +47,81 @@ func (s *Service) validateIncludedCasesNotVerification(ctx context.Context, case
 	return nil
 }
 
-// Pin once, never during candidate refresh or replay. Client checklist edits
+// Pin at creation or explicit manager reset, never on refresh or replay. Client edits
 // cannot select the policy or substitute easier checks for the two required ones.
 func (s *Service) pinRecoveryTemplate(rel delivery.Release, m *delivery.TestMilestone) error {
 	if m.RecoveryOnly {
 		return errors.New("recovery_only is assigned by the release planner")
 	}
-	if m.MilestoneID != "out-of-band-deploy" || rel.WorkspaceID != "nerv" ||
-		(m.StageID != "nerv-prod" && rel.ProjectID != "nerv-prod" && !slices.Contains(rel.TargetIDs, "nerv-prod")) {
+	if m.MilestoneID != delivery.IndependentDeploymentID {
+		if m.TestKind == delivery.RecoveryOnly {
+			return errors.New("recovery_only requires independent deployment")
+		}
 		return nil
 	}
-	project, ok := s.GetProject("nerv-prod", rel.Zone)
-	if !ok || project.WorkspaceID != rel.WorkspaceID {
-		return nil
+	// Resolve the trusted stage from the selected targets, never from a
+	// caller-supplied milestone alone. Duplicate IDs are ambiguous.
+	var template *delivery.ProjectMilestoneSpec
+	ids := rel.TargetIDs
+	if !slices.Contains(ids, rel.ProjectID) {
+		ids = append(slices.Clone(ids), rel.ProjectID)
 	}
-	for _, spec := range project.Milestones {
-		if spec.MilestoneID != m.MilestoneID || spec.Mode != delivery.MilestoneModeAgentAuto {
+	for _, id := range ids {
+		if id == "" {
 			continue
 		}
-		if m.StageID != project.ProjectID || m.Mode != spec.Mode || m.VerifyWith != "" {
-			return errors.New("independent deployment must retain its project stage and verification mode")
+		project, ok := s.GetProject(id, rel.Zone)
+		if !ok || project.WorkspaceID != rel.WorkspaceID || project.Zone != rel.Zone || project.RepoID != rel.TargetRepoID {
+			continue
 		}
-		if spec.TestKind != delivery.RecoveryOnly || (m.TestKind != "" && m.TestKind != delivery.RecoveryOnly) {
-			return nil
+		for i := range project.Milestones {
+			spec := &project.Milestones[i]
+			if spec.MilestoneID != m.MilestoneID || spec.Mode != delivery.MilestoneModeAgentAuto {
+				continue
+			}
+			if m.StageID != id || m.Mode != spec.Mode || m.VerifyWith != "" || m.Workflow != "" {
+				return errors.New("independent deployment must retain its project stage and verification mode")
+			}
+			template = spec
 		}
-		if len(spec.Checklist) != 2 {
-			return errors.New("recovery_only requires two project checks")
-		}
-		checks := make([]delivery.ChecklistItem, 2)
-		for i, label := range spec.Checklist {
-			checks[i] = delivery.ChecklistItem{ID: fmt.Sprintf("chk-%d", i+1), Label: label}
-		}
-		if len(m.Checklist) != 0 && !slices.Equal(m.Checklist, checks) {
-			return errors.New("recovery checklist differs from the project template; refresh the plan")
-		}
-		m.Checklist = checks
-		m.RecoveryOnly = true
 	}
+	if template == nil {
+		if m.TestKind == delivery.RecoveryOnly {
+			return errors.New("recovery_only requires a matching project template")
+		}
+		return nil
+	}
+	if m.TestKind != "" && m.TestKind != template.TestKind {
+		return errors.New("independent deployment policy differs from project")
+	}
+	m.TestKind = template.TestKind
+	if template.TestKind != delivery.RecoveryOnly && len(template.Checklist) == 0 {
+		return nil
+	}
+	if template.TestKind == delivery.RecoveryOnly && len(template.Checklist) != 2 {
+		return errors.New("recovery_only requires two project checks")
+	}
+	checks := make([]delivery.ChecklistItem, len(template.Checklist))
+	for i, label := range template.Checklist {
+		checks[i] = delivery.ChecklistItem{ID: fmt.Sprintf("chk-%d", i+1), Label: label}
+	}
+	if len(m.Checklist) != 0 && !slices.Equal(m.Checklist, checks) {
+		return errors.New("independent deployment checklist differs from the project template; refresh the plan")
+	}
+	m.Checklist = checks
+	m.RecoveryOnly = template.TestKind == delivery.RecoveryOnly
 	return nil
 }
 
 func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string, error) {
-	if rel.BackMerge != nil || rel.State == delivery.ReleaseBackMerging || rel.BackMergeCaseID != "" || len(rel.StageRollouts) > 0 || len(rel.DeploymentReceipts) > 0 || rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
+	if len(rel.BackMergeRuns) > 0 || rel.PublishedTag != nil || rel.BackMerge != nil || rel.State == delivery.ReleaseBackMerging || rel.BackMergeCaseID != "" || len(rel.StageRollouts) > 0 || len(rel.DeploymentReceipts) > 0 || rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
 		return "", errors.New("deployment operations are created by the release executor")
 	}
 	if rel.State == "" {
 		rel.State = delivery.ReleasePlanning
+	}
+	if err := s.pinReleasePolicy(&rel); err != nil {
+		return "", err
 	}
 	validateOwner := s.verificationOwnerValidator(ctx, rel.Zone, rel.WorkspaceID)
 	rel.TestSchedule = slices.Clone(rel.TestSchedule)
@@ -122,10 +152,13 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	}
 	rel.BaseBranch = delivery.NormalizeReleaseBranch(rel.BaseBranch)
 	if rel.BaseBranch == "" {
-		if defBr := strings.TrimSpace(s.ResolveDefaultBranchForRepo(rel.TargetRepoID)); defBr != "" {
+		if defBr := strings.TrimSpace(s.repoDefaultBranch(ctx, rel.TargetRepoID, rel.WorkspaceID, rel.Zone)); defBr != "" {
 			rel.BaseBranch = delivery.NormalizeReleaseBranch(defBr)
 		}
 		if rel.BaseBranch == "" {
+			if _, writes := s.cells.(port.ReleaseBranchEnsurer); writes {
+				return "", errors.New("release default branch not confirmed")
+			}
 			rel.BaseBranch = "main"
 		}
 	}
@@ -169,10 +202,21 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 			}
 			return "", fmt.Errorf("%w: %s (state=%s)", ErrReleaseAlreadyExists, rel.ReleaseID, prev.State)
 		}
+		if casAttempt == 0 {
+			if err := s.pinBackMerge(ctx, &rel); err != nil {
+				return "", err
+			}
+		}
+		if err := s.checkNewPublication(ctx, rel, snap.releases); err != nil {
+			return "", err
+		}
 		if rb := rel.EffectiveReleaseBranch(); rb != "" {
 			verified := false
-			if _, ok := s.cells.(port.ReleaseBranchEnsurer); ok {
+			if _, ok := s.cells.(port.ReleaseBranchEnsurer); ok && !rel.PRForbidden() {
 				if conn, _, auto := s.findPRConnectorForRepo(ctx, rel.WorkspaceID, rel.TargetRepoID); auto {
+					if p := rel.BackMergePolicy; p != nil && !rel.BackMergeDisabled() && (conn.Name() != p.Connector || conn.Target() != p.Repo) {
+						return "", errors.New("릴리즈 브랜치 생성 커넥터와 역병합 정책을 일치시키세요")
+					}
 					branchSHA, ensureErr := s.ensureRemoteReleaseBranch(ctx, rel.WorkspaceID, rel.TargetRepoID, rb, rel.EffectiveBaseBranch())
 					if ensureErr != nil {
 						return "", ensureErr
@@ -184,6 +228,15 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 						return "", fmt.Errorf("%s 후보 확인 실패: %w", rb, err)
 					}
 				}
+			}
+			if !verified && rel.BackMergePolicy != nil && !rel.BackMergeDisabled() && rel.Deployment.CandidateSHA == "" {
+				conn := s.connectorsSnapshot()[rel.BackMergePolicy.Connector]
+				tip, err := releaseTip(ctx, conn, rb)
+				if err != nil {
+					return "", fmt.Errorf("%s 확인 불가 · 릴리즈 브랜치와 조회 권한을 확인하세요", rb)
+				}
+				rel.Deployment.CandidateSHA = tip
+				verified = true
 			}
 			if !verified && rel.Deployment.CandidateSHA != "" {
 				if err := s.checkReleaseCandidate(ctx, rel, nil); err != nil {
@@ -245,11 +298,11 @@ type ReleasePlanPatch struct {
 }
 
 // A verification case belongs to one plan, even when the candidate SHA is unchanged.
-func invalidateVerificationCase(m *delivery.TestMilestone, reason string, candidateChanged bool) {
+func invalidateVerificationCase(policy *delivery.ReleasePolicy, m *delivery.TestMilestone, reason string, candidateChanged bool) {
 	if !candidateChanged {
 		m.DeploymentProof = nil
 	}
-	retainPages(m)
+	retainPages(m, policy)
 	m.PublicationScope = nil
 	m.VerificationRecovery = ""
 	m.MilestoneCompletion = delivery.MilestoneCompletion{}
@@ -296,6 +349,19 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		if expected := patch.expectedDeployment; expected != nil && (expected.CandidateSHA != cur.Deployment.CandidateSHA || expected.Connector != cur.Deployment.Connector) {
 			return delivery.Release{}, errors.New("release candidate changed concurrently; retry merge reconciliation")
 		}
+		if patch.addCaseID != "" && slices.Contains(cur.IncludedCases, patch.addCaseID) {
+			return cur, nil
+		}
+		if patch.CandidateSHA != nil && strings.TrimSpace(*patch.CandidateSHA) == cur.Deployment.CandidateSHA {
+			rest := patch
+			rest.CandidateSHA = nil
+			if reflect.DeepEqual(rest, ReleasePlanPatch{}) {
+				return cur, nil
+			}
+		}
+		if err := s.requireUnusedVersion(ctx, cur); err != nil {
+			return delivery.Release{}, err
+		}
 		resetFromStage := strings.TrimSpace(patch.ResetFromStage)
 		var resetStages map[string]bool
 		preservedMilestones := map[string]delivery.TestMilestone{}
@@ -334,6 +400,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			if t := strings.TrimSpace(*patch.Title); t != "" {
 				cur.Title = t
 			}
+		}
+		if p := cur.BackMergePolicy; p != nil && !cur.BackMergeDisabled() && (patch.ReleaseBranch != nil && *patch.ReleaseBranch != p.Branch || patch.BaseBranch != nil && *patch.BaseBranch != p.Base || patch.Connector != nil && *patch.Connector != p.Connector) {
+			return cur, errors.New("역병합 계획에 고정된 브랜치·커넥터는 변경할 수 없습니다")
 		}
 		if patch.ReleaseBranch != nil {
 			rawBranch := strings.TrimSpace(*patch.ReleaseBranch)
@@ -377,6 +446,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 				}
 			}
 			replacement := slices.Clone(patch.TestSchedule)
+			if err := checkPolicyReview(cur, replacement); err != nil {
+				return delivery.Release{}, err
+			}
 			for _, old := range cur.TestSchedule {
 				if old.IndependentDeployment() && !slices.ContainsFunc(replacement, func(m delivery.TestMilestone) bool {
 					return m.IndependentDeployment() && m.StageID == old.StageID && m.VerifyWith == old.VerifyWith
@@ -387,20 +459,26 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			for i := range replacement {
 				m := &replacement[i]
 				prev := slices.IndexFunc(cur.TestSchedule, func(old delivery.TestMilestone) bool { return old.MilestoneID == m.MilestoneID })
-				if m.RecoveryOnly && (prev < 0 || !cur.TestSchedule[prev].RecoveryOnly) {
+				if (m.RecoveryOnly || m.TestKind == delivery.RecoveryOnly) && (prev < 0 || !cur.TestSchedule[prev].RecoveryOnly) {
 					return delivery.Release{}, errors.New("cannot introduce recovery_only by editing a plan")
 				}
-				if prev >= 0 && cur.TestSchedule[prev].RecoveryOnly {
+				if prev >= 0 && cur.TestSchedule[prev].IndependentDeployment() {
 					old := cur.TestSchedule[prev]
+					if m.TestKind != "" && m.TestKind != old.TestKind {
+						return delivery.Release{}, errors.New("cannot change independent deployment policy by editing a plan")
+					}
+					m.TestKind = old.TestKind
+					m.PublicationScope = old.PublicationScope
+					m.Comments = slices.Clone(old.Comments)
 					if m.StageID != old.StageID || m.Mode != old.Mode || len(m.Checklist) != len(old.Checklist) {
-						return delivery.Release{}, errors.New("cannot replace recovery checks")
+						return delivery.Release{}, errors.New("cannot replace independent deployment checks")
 					}
 					for j, it := range m.Checklist {
 						if it.ID != old.Checklist[j].ID || it.Label != old.Checklist[j].Label {
-							return delivery.Release{}, errors.New("cannot replace recovery checks")
+							return delivery.Release{}, errors.New("cannot replace independent deployment checks")
 						}
 					}
-					m.RecoveryOnly = true
+					m.RecoveryOnly = old.RecoveryOnly
 				}
 			}
 			cur.TestSchedule = replacement
@@ -475,6 +553,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			cur.IncludedIssue = slices.Clone(patch.IncludedIssues)
 		}
 		if patch.HasPinnedPRs {
+			if cur.PRForbidden() && len(patch.PinnedPRs) > 0 {
+				return cur, errors.New("프로젝트 정책에서 고정 PR을 금지했습니다")
+			}
 			cur.PinnedPRs = delivery.NormalizePinnedReleasePRs(patch.PinnedPRs)
 		}
 		if patch.DeployCaseID != nil {
@@ -516,7 +597,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 						continue
 					}
 				}
-				invalidateVerificationCase(&cur.TestSchedule[i], resetCause, shaChanged && patch.Connector == nil && patch.TestPlanReview == nil)
+				invalidateVerificationCase(cur.Policy, &cur.TestSchedule[i], resetCause, shaChanged && patch.Connector == nil && patch.TestPlanReview == nil)
 				cur.TestSchedule[i].Status = delivery.MilestonePending
 				cur.TestSchedule[i].Evidence = nil
 				cur.TestSchedule[i].VerifiedSHA = ""
@@ -565,7 +646,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 					delete(cur.TestDispatches, delivery.TestDispatchKey(m.StageID, m.Workflow))
 					delete(cur.TestDispatches, m.Workflow)
 				}
-				invalidateVerificationCase(&cur.TestSchedule[i], resetCause, false)
+				invalidateVerificationCase(cur.Policy, &cur.TestSchedule[i], resetCause, false)
 				cur.TestSchedule[i].Status = delivery.MilestonePending
 				cur.TestSchedule[i].Evidence = nil
 				cur.TestSchedule[i].VerifiedSHA = ""
@@ -596,6 +677,22 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		}
 		if (shaChanged || patch.ReleaseBranch != nil || patch.Connector != nil) && cur.Deployment.CandidateSHA != "" {
 			if err := s.checkReleaseCandidate(ctx, cur, nil); err != nil {
+				return delivery.Release{}, err
+			}
+		}
+		oldTarget, err := publicationFor(snap.releases[cleanID])
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		newTarget, err := publicationFor(cur)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		if oldTarget.milestone != newTarget.milestone || oldTarget.repo != newTarget.repo {
+			return delivery.Release{}, errors.New("태그 게시 정책을 변경하려면 새 계획이 필요합니다")
+		}
+		if oldTarget.name != newTarget.name {
+			if err := s.checkNewPublication(ctx, cur, snap.releases); err != nil {
 				return delivery.Release{}, err
 			}
 		}

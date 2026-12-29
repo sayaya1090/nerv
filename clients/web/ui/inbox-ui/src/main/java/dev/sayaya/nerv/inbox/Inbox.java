@@ -155,7 +155,7 @@ public class Inbox implements EntryPoint {
 
     static boolean isBatchApproveEligible(JSONObject row) {
         if (row == null) return false;
-        if (bool(row, "resolved")) return false;
+        if (bool(row, "resolved") || obj(row, "repair") != null) return false;
         String riskTier = str(row, "risk_tier").trim();
         if (RiskTier.HIGH.matches(riskTier)) return false;
         String kind = str(row, "kind").trim();

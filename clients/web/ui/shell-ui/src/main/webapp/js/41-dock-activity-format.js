@@ -14,10 +14,11 @@
     };
   }
 
-  function createDockFold({kind, title, preview, bodyText, failed = false, running = false, isMarkdown = false, renderBody = null, foldState = null, foldKey = ""}) {
+  function createDockFold({kind, title, preview, bodyText, failed = false, running = false, cancelled = false, isMarkdown = false, renderBody = null, foldState = null, foldKey = ""}) {
     const det = document.createElement("details");
     det.className = "dock-fold";
     det.dataset.kind = kind;
+    det.dataset.status = running ? "running" : (failed ? "failed" : (cancelled ? "cancelled" : "done"));
     const hasSaved = Boolean(foldState && foldKey && Object.prototype.hasOwnProperty.call(foldState, foldKey));
     const shouldOpen = hasSaved ? Boolean(foldState[foldKey]) : Boolean(failed);
     if (shouldOpen) det.open = true;
@@ -35,10 +36,18 @@
     if (running) {
       mk.className = "dock-activity-spinner is-sm";
       mk.setAttribute("aria-hidden", "true");
-    } else {
-      mk.className = `dock-mk ${failed ? "fail" : (kind === "thinking" ? "think" : "ok")}`;
+    } else if (failed) {
+      mk.className = "dock-mk fail";
       mk.setAttribute("aria-hidden", "true");
-      mk.textContent = failed ? "✕" : (kind === "thinking" ? "✦" : "✓");
+      mk.textContent = "✕";
+    } else if (cancelled) {
+      mk.className = "dock-mk cancelled";
+      mk.setAttribute("aria-hidden", "true");
+      mk.textContent = "■";
+    } else {
+      mk.className = `dock-mk ${kind === "thinking" ? "think" : "ok"}`;
+      mk.setAttribute("aria-hidden", "true");
+      mk.textContent = kind === "thinking" ? "✦" : "✓";
     }
     const titleEl = document.createElement("span");
     titleEl.className = "dock-fold-title";
@@ -69,12 +78,13 @@
     return det;
   }
 
-  function createDockActivityGroup({entries, running = false, foldState = null, foldKey = "", seatId = "", elapsedSec = 0, extraClass = "", counters = null}) {
+  function createDockActivityGroup({entries, running = false, cancelled = false, foldState = null, foldKey = "", seatId = "", elapsedSec = 0, extraClass = "", counters = null}) {
     if (!Array.isArray(entries) || entries.length === 0) return null;
     const c = counters || {thinking: 0, tool: 0};
 
     let toolCount = 0;
     let failCount = 0;
+    let cancelledCount = 0;
     let thinkingCount = 0;
     let subagentCount = 0;
     let harnessCount = 0;
@@ -88,7 +98,8 @@
         const tc = ent.tool || parseToolCallLine(ent.line);
         toolCount++;
         if (tc.failed) failCount++;
-        if (tc.running) hasRunningEntry = true;
+        if (tc.cancelled || tc.status === "cancelled") cancelledCount++;
+        if (tc.running && !tc.cancelled && tc.status !== "cancelled") hasRunningEntry = true;
         if (tc.name && !toolNames.includes(tc.name)) toolNames.push(tc.name);
         latestLabel = tc.name || "tool";
       } else if (ent.kind === "thinking") {
@@ -97,11 +108,13 @@
       } else if (ent.kind === "subagent") {
         subagentCount++;
         if (ent.status === "fail") failCount++;
+        if (ent.status === "cancelled") cancelledCount++;
         if (ent.status === "running") hasRunningEntry = true;
         latestLabel = ent.role || "subagent";
       } else if (ent.kind === "compaction") {
         harnessCount++;
-        if (ent.active) hasRunningEntry = true;
+        if (ent.cancelled) cancelledCount++;
+        if (ent.active && !ent.cancelled) hasRunningEntry = true;
         latestLabel = t("dock.compacting", "컨텍스트 압축");
       } else if (ent.kind === "harness") {
         harnessCount++;
@@ -110,7 +123,8 @@
     }
 
     const isRunning = Boolean(running || hasRunningEntry);
-    const groupStatus = isRunning ? "running" : (failCount > 0 ? "failed" : "done");
+    const isCancelledGroup = !isRunning && failCount === 0 && (cancelledCount > 0 || Boolean(cancelled));
+    const groupStatus = isRunning ? "running" : (failCount > 0 ? "failed" : (isCancelledGroup ? "cancelled" : "done"));
 
     const det = document.createElement("details");
     det.className = extraClass ? `dock-activity-group ${extraClass}` : "dock-activity-group";
@@ -137,6 +151,10 @@
       mk.className = "dock-mk fail";
       mk.setAttribute("aria-hidden", "true");
       mk.textContent = "✕";
+    } else if (groupStatus === "cancelled") {
+      mk.className = "dock-mk cancelled";
+      mk.setAttribute("aria-hidden", "true");
+      mk.textContent = "■";
     } else {
       mk.className = "dock-mk ok";
       mk.setAttribute("aria-hidden", "true");
@@ -165,6 +183,10 @@
       titleEl.textContent = latestLabel
         ? `${t("dock.activity.working", "작업 중")} · ${latestLabel}`
         : t("dock.activity.working", "작업 중");
+    } else if (groupStatus === "cancelled") {
+      titleEl.textContent = countParts.length > 0
+        ? `${t("dock.activity.cancelled", "작업 중단됨")} · ${countParts.join(" · ")}`
+        : t("dock.activity.cancelled", "작업 중단됨");
     } else {
       titleEl.textContent = countParts.join(" · ") || t("dock.activity.completed", "작업 완료");
     }
@@ -212,14 +234,17 @@
         }));
       } else if (ent.kind === "tool") {
         const tc = ent.tool || parseToolCallLine(ent.line);
+        const isCancelledTool = Boolean(tc.cancelled || tc.status === "cancelled");
+        const isRunningTool = Boolean(tc.running && !isCancelledTool);
         const previewSrc = summarizeToolArgsPreview(tc.args) || tc.out || "";
         const preview = previewSrc.length > 68 ? previewSrc.slice(0, 67) + "…" : previewSrc;
         body.append(createDockFold({
-          kind: tc.failed ? "failed" : (tc.running ? "running" : "tool"),
+          kind: tc.failed ? "failed" : (isRunningTool ? "running" : (isCancelledTool ? "cancelled" : "tool")),
           title: tc.name,
           preview,
           failed: tc.failed,
-          running: tc.running,
+          running: isRunningTool,
+          cancelled: isCancelledTool,
           renderBody: (bodyEl) => {
             if (tc.args) renderMdToolArgs(bodyEl, tc.args);
             if (tc.out) {
@@ -239,7 +264,7 @@
           foldKey: `tool:${c.tool++}`
         }));
       } else if (ent.kind === "compaction") {
-        const isActiveCompaction = Boolean(ent.active && isRunning);
+        const isActiveCompaction = Boolean(ent.active && isRunning && !ent.cancelled);
         if (typeof renderDockCompactionCard === "function") {
           body.append(renderDockCompactionCard(isActiveCompaction, ent.detail || "", seatId));
         } else {
@@ -250,13 +275,17 @@
         }
       } else if (ent.kind === "subagent") {
         const row = document.createElement("div");
-        const st = ent.status === "fail" ? "fail" : (ent.status === "done" ? "done" : "running");
+        const st = ent.status === "fail"
+          ? "fail"
+          : (ent.status === "cancelled" ? "cancelled" : (ent.status === "done" ? "done" : "running"));
         row.className = `dock-subagent-row is-${st}`;
         const badge = document.createElement("span");
         badge.className = "dock-subagent-badge";
         badge.textContent = st === "fail"
           ? t("dock.subagentFail", "서브에이전트 실패")
-          : (st === "done" ? t("dock.subagentDone", "서브에이전트 완료") : t("dock.subagentRunning", "서브에이전트 실행"));
+          : (st === "cancelled"
+            ? t("dock.subagentCancelled", "서브에이전트 중단")
+            : (st === "done" ? t("dock.subagentDone", "서브에이전트 완료") : t("dock.subagentRunning", "서브에이전트 실행")));
         const roleEl = document.createElement("strong");
         roleEl.className = "dock-subagent-role";
         roleEl.textContent = ent.role || "subagent";
@@ -344,7 +373,17 @@
         args = left.slice(spaceIdx + 1).trim();
       }
     }
-    return {name: name || "tool", args, out, failed, running, raw};
+    let callId = "";
+    const hashIdx = name.indexOf("#");
+    if (hashIdx >= 0 && (running || failed || raw.startsWith("[tool:done] "))) {
+      const afterHash = name.slice(hashIdx + 1);
+      const sp = afterHash.indexOf(" ");
+      callId = (sp >= 0 ? afterHash.slice(0, sp) : afterHash).trim();
+      const trailing = sp >= 0 ? afterHash.slice(sp).trim() : "";
+      name = (name.slice(0, hashIdx).trim() + (trailing ? " " + trailing : "")).trim();
+    }
+    const status = failed ? "fail" : (running ? "running" : "done");
+    return {name: name || (callId ? "" : "tool"), callId, args, out, status, failed, running, raw};
   }
 
   function summarizeToolArgsPreview(rawArgs) {
@@ -417,6 +456,55 @@
     return {label: parts.join(" / "), tooltip: tip.join("\n")};
   }
 
+  function syncDockSeatUnreadBadges() {
+    const sel = $("dock-seat");
+    if (!sel || typeof sel.querySelectorAll !== "function") return;
+    const opts = Array.from(sel.querySelectorAll("md-select-option"));
+    let otherUnread = 0;
+    for (const opt of opts) {
+      const seatId = opt.getAttribute("value") || "";
+      const count = Math.max(0, Math.floor(Number(dockUnreadBySeat[seatId] || 0)));
+      if (seatId && seatId !== dockSeatId) otherUnread += count;
+      const baseLabel = (opt.getAttribute("display-text") || opt.querySelector?.('[slot="headline"]')?.textContent || "").trim();
+      let badgeEl = opt.querySelector(".dock-seat-unread-badge");
+      if (count > 0) {
+        const badgeText = formatDockUnreadCount(count);
+        if (!badgeEl) {
+          badgeEl = document.createElement("span");
+          badgeEl.setAttribute("slot", "end");
+          badgeEl.className = "dock-seat-unread-badge";
+          badgeEl.setAttribute("aria-hidden", "true");
+          opt.append(badgeEl);
+        }
+        badgeEl.textContent = badgeText;
+        badgeEl.hidden = false;
+        if (badgeEl.dataset) badgeEl.dataset.unreadCount = String(count);
+        const ariaLabel = t("dock.seatUnreadOptionAria", "{companion}, 읽지 않은 메시지 {count}건", {companion: baseLabel || seatId, count: badgeText});
+        opt.setAttribute("aria-label", ariaLabel);
+        opt.title = ariaLabel;
+      } else {
+        if (badgeEl) badgeEl.remove();
+        opt.removeAttribute("aria-label");
+        if (baseLabel) opt.title = baseLabel;
+      }
+      if (baseLabel) {
+        if (opt.getAttribute("display-text") !== baseLabel) opt.setAttribute("display-text", baseLabel);
+        if ("displayText" in opt && opt.displayText !== baseLabel) {
+          try { opt.displayText = baseLabel; } catch {}
+        }
+      }
+    }
+    const otherText = formatDockUnreadCount(otherUnread);
+    sel.classList.toggle("has-unread-others", otherUnread > 0);
+    if (otherUnread > 0) {
+      sel.setAttribute("data-other-unread", otherText);
+      sel.setAttribute("aria-label", t("dock.selectSeatUnread", "대화할 에이전트 선택 (다른 컴패니언 미읽음 {count}건)", {count: otherText}));
+    } else {
+      sel.removeAttribute("data-other-unread");
+      sel.setAttribute("aria-label", t("dock.selectSeat", "대화할 에이전트 선택"));
+    }
+  }
+
   function updateDockHeaderCounts() {
     const badge = $("dock-badge");
     const count = $("dock-drawer-count");
@@ -424,9 +512,10 @@
     if (dockOpen) markDockSeatRead(dockSeatId);
     if (badge) {
       const unread = totalUnreadDockCount();
-      badge.textContent = String(unread);
+      badge.textContent = formatDockUnreadCount(unread) || "0";
       badge.hidden = unread === 0;
     }
+    syncDockSeatUnreadBadges();
     if (count) count.textContent = String(messages.length);
   }
 

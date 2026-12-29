@@ -211,6 +211,7 @@ func TestSystemMCPWorkspaceScopeEnforcement(t *testing.T) {
 	if _, err := s.OpenCaseWithOptions(ctx, OpenCaseOptions{ID: "CASE-B", Goal: "Beta secret", Zone: zone.Secure, WorkspaceID: "ws-b", MaxMinutes: 10, MaxCostUSD: 1}); err != nil {
 		t.Fatal(err)
 	}
+	s.WithProjects(map[string]delivery.Project{"proj-a": {WorkspaceID: "ws-a", Zone: zone.Secure, BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}}, "proj-b": {WorkspaceID: "ws-b", Zone: zone.Secure, BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}}})
 	if _, err := s.PlanRelease(ctx, delivery.Release{
 		ReleaseID:   "REL-A",
 		ProjectID:   "proj-a",

@@ -92,13 +92,27 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
 		return nil, err
 	}
+	if req.Dispatch.ResumeSeq != 0 && (c.Interrupted || c.Aborted || c.State != caseflow.Coordinating || c.AssignedSeat != req.SeatID || c.AssignedSession != req.SessionID || hasUnresolvedBlockingDecision(c) || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived) {
+		return nil, errResumeChanged
+	}
 	if c.BackMerge != nil && (req.ConflictHeadBranch == "" || c.BackMerge.Status != "resolving") {
 		return nil, errors.New("back-merge requires a pending conflict")
 	}
 	if c.ParentCase != "" {
 		return nil, fmt.Errorf("handoff execution is managed by case %s", c.ParentCase)
 	}
-	if c.State != caseflow.Verified && req.Prompt == "" && !req.ResetFresh && req.ConflictHeadBranch == "" && req.TargetBranch == "" && (req.SeatID == "" || req.SeatID == c.AssignedSeat) {
+	if req.RepairDecisionID != "" && (c.Repair == nil || c.Repair.DecisionID != req.RepairDecisionID || c.AssignedSession != req.SessionID || c.State != caseflow.Coordinating) {
+		return nil, errors.New("수정 배정 상태가 변경되었습니다. 기존 케이스를 확인하세요")
+	}
+	if c.Repair != nil {
+		if err := s.checkRepair(ctx, c, c.Repair); err != nil {
+			return nil, err
+		}
+		if c.AssignedSeat != c.Repair.TargetSeat || (req.SeatID != "" && req.SeatID != c.AssignedSeat) || (req.RepairDecisionID != "" && hasUnresolvedBlockingDecision(c)) || c.State == caseflow.Closed || c.State == caseflow.Verified {
+			return nil, errors.New("수정 배정 또는 상태가 변경되었습니다. 담당자와 수신함을 확인하세요")
+		}
+	}
+	if req.Dispatch.ResumeSeq == 0 && c.State != caseflow.Verified && req.Prompt == "" && !req.ResetFresh && req.ConflictHeadBranch == "" && req.TargetBranch == "" && (req.SeatID == "" || req.SeatID == c.AssignedSeat) {
 		result, err := s.reconcileCheckpoint(ctx, c, events, false, 0)
 		if err != nil {
 			return nil, err
@@ -107,7 +121,16 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 			return &autonomousSolvePrep{recovered: result}, nil
 		}
 	}
+	if c.State == caseflow.Coordinating && req.ConflictHeadBranch == "" {
+		if l := pendingPostMerge(events); l != nil {
+			p, _ := s.postMergeProgress(ctx, c, l)
+			return &autonomousSolvePrep{recovered: &AutonomousSolveResult{CaseID: c.ID, ResultingHillState: c.State, PullRequestURL: l.URL, Output: p.Reason + " · " + p.Next}}, nil
+		}
+	}
 	attempt := resolvedSolveAttempt(events)
+	if req.Dispatch.ResumeSeq != 0 {
+		attempt = work.Resume
+	}
 	if hold := operatorHold(c, events); hold != "" {
 		attempt = work.Resume
 		if !req.OperatorResume {
@@ -162,20 +185,19 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	if targetSeatID != "" {
 		seat, hasSeat = seats[targetSeatID]
 	}
+	if a := c.SeatRecommendation; hasSeat && a != nil && a.Selected == targetSeatID && (s.seatExclusion(seat, a.Required) != "" || s.IsSeatProvisionIncomplete(ctx, c.Zone, targetSeatID)) {
+		return nil, errors.New("추천 담당자의 실행 권한 또는 준비 상태가 변경되었습니다. 담당자를 다시 선택하세요.")
+	}
 	if !hasSeat && strings.TrimSpace(req.SeatID) == "" {
-		seatIDs := make([]string, 0, len(seats))
-		for k := range seats {
-			seatIDs = append(seatIDs, k)
+		audit, e := s.refreshRecommendation(ctx, c)
+		if e != nil {
+			return nil, e
 		}
-		slices.Sort(seatIDs)
-		for _, k := range seatIDs {
-			cand := seats[k]
-			if cand.Zone == c.Zone {
-				seat = cand
-				hasSeat = true
-				break
-			}
+		if audit.Selected == "" {
+			return nil, errors.New(audit.Reason)
 		}
+		seat, hasSeat = seats[audit.Selected]
+		c.SeatRecommendation = audit
 	}
 	if !hasSeat {
 		return nil, fmt.Errorf("no compatible seat provisioned for case %s", c.ID)
@@ -301,6 +323,19 @@ func turnElapsedMinutes(durationMS int64) int {
 }
 
 func (s *Service) appendCaseHillMove(ctx context.Context, c *caseflow.Case, from, to caseflow.HillState, spentMinutes int, seatID, sessID, reason string) error {
+	if to == caseflow.CellRunning && c.Repair != nil {
+		fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID)
+		if err != nil {
+			return err
+		}
+		if fresh.Repair == nil || *fresh.Repair != *c.Repair || from == caseflow.CellRunning || fresh.State != from || fresh.AssignedSeat != seatID || fresh.AssignedSession != c.AssignedSession || seatID != fresh.Repair.TargetSeat || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
+			return errors.New("수정 시작 전 담당 또는 상태가 변경되었습니다. 기존 케이스를 확인하세요")
+		}
+		if err := s.checkRepair(ctx, fresh, fresh.Repair); err != nil {
+			return err
+		}
+		return s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq, hillMoveEvent(c, from, to, spentMinutes, seatID, sessID, reason))
+	}
 	_, err := s.store.AppendCase(ctx, c.ID, hillMoveEvent(c, from, to, spentMinutes, seatID, sessID, reason))
 	return err
 }
@@ -345,7 +380,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 	prConn port.ExternalConnector,
 	prCreator port.PullRequestCreator,
 	usePR bool,
-	stepCondition string,
+	stepCondition string, check *postMergeCheck,
 ) autonomousIntegrationResult {
 	if c.BackMerge != nil {
 		if err := s.pushBackMergeResolution(ctx, c, seat, committedCell, stepID); err != nil {
@@ -370,7 +405,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 				return autonomousIntegrationResult{incompleteMsg: testErr.Error()}
 			}
 		}
-		createdPR, prErr := s.deliverCasePR(ctx, c, seat, sessID, stepID, committedCell, targetBranch, reportText, prConn, prCreator)
+		createdPR, prErr := s.deliverCasePR(ctx, c, seat, sessID, stepID, committedCell, targetBranch, reportText, prConn, prCreator, check)
 		if prErr != nil {
 			_ = checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell)
 			return autonomousIntegrationResult{escalateMsg: prErr.Error()}
@@ -459,7 +494,18 @@ func (s *Service) completeAutonomousVerified(
 	spentMinutes int,
 	outputText, mergeSHA, prURL, reason string,
 ) (AutonomousSolveResult, error) {
-	checkpoint, seq, err := s.pendingCaseCheckpoint(ctx, c.ID)
+	events, err := s.store.ReadCase(ctx, c.ID, 0)
+	if err != nil {
+		return AutonomousSolveResult{}, err
+	}
+	if reason := pendingPeerEdit(CasePeerWork(events)); reason != "" {
+		return s.escalateAutonomousSolveFailure(ctx, c, archetype.Seat{SeatID: seatID}, sessID, spentMinutes, reason)
+	}
+	pending, seq, err := pendingCheckpointsFromEvents(events)
+	var checkpoint caseCheckpoint
+	if len(pending) > 0 {
+		checkpoint = pending[len(pending)-1]
+	}
 	if err != nil {
 		return AutonomousSolveResult{}, err
 	}
@@ -477,6 +523,16 @@ func (s *Service) completeAutonomousVerified(
 			return *result, nil
 		}
 		return s.escalateAutonomousSolveFailure(ctx, c, archetype.Seat{SeatID: seatID}, sessID, spentMinutes, checkpointBlock(checkpoint))
+	}
+	if l := pendingPostMerge(events); l != nil {
+		reason := "PR 병합 후 nerv-pr-sync 계보 검증 대기 · " + l.HeadSHA
+		err := s.appendCaseIfSeq(ctx, c.ID, seq, hillMoveEvent(c, caseflow.CellRunning, caseflow.Coordinating, spentMinutes, seatID, sessID, reason))
+		var am *CaseAutoMergeResult
+		if err == nil && c.AutoMergeOnVerify {
+			result := s.autoMergePublishedCase(ctx, c.ID, true)
+			am = &result
+		}
+		return AutonomousSolveResult{CaseID: c.ID, SeatID: seatID, SessionID: sessID, Mode: "execute", AutoMergeResult: am, Output: outputText + "\n" + reason, MergeCommitSHA: mergeSHA, PullRequestURL: prURL, ResultingHillState: caseflow.Coordinating}, err
 	}
 	if c.BackMerge != nil {
 		err := s.appendCaseIfSeq(ctx, c.ID, seq, hillMoveEvent(c, caseflow.CellRunning, caseflow.Coordinating, spentMinutes, seatID, sessID, "충돌 해소 작업 종료 · 원격 병합 확인 대기"))
@@ -506,30 +562,6 @@ func (s *Service) completeAutonomousVerified(
 	}, nil
 }
 
-// githubPRRefFromURL converts a GitHub pull request URL (`https://github.com/owner/repo/pull/123`)
-// into NERV's canonical external ref (`github:owner/repo#123`).
-func githubPRRefFromURL(prURL string) string {
-	trimmed := strings.TrimSpace(prURL)
-	if trimmed == "" {
-		return ""
-	}
-	const marker = "github.com/"
-	idx := strings.Index(trimmed, marker)
-	if idx < 0 {
-		return ""
-	}
-	rest := strings.Trim(trimmed[idx+len(marker):], "/")
-	parts := strings.Split(rest, "/")
-	if len(parts) < 4 || parts[2] != "pull" {
-		return ""
-	}
-	num := strings.TrimSpace(parts[3])
-	if parts[0] == "" || parts[1] == "" || num == "" {
-		return ""
-	}
-	return "github:" + parts[0] + "/" + parts[1] + "#" + num
-}
-
 // markLinkedIssuesVerified advances issues actively linked to caseID from open/triaged/in_case to verified
 // once the case reaches Verified/Closed, and attaches the case's PR URL/ref onto the issue automatically.
 func (s *Service) markLinkedIssuesVerified(ctx context.Context, caseID, prURL string) error {
@@ -543,7 +575,18 @@ func (s *Service) markLinkedIssuesVerified(ctx context.Context, caseID, prURL st
 		return err
 	}
 	cleanPRURL := strings.TrimSpace(prURL)
-	prRef := githubPRRefFromURL(cleanPRURL)
+	prRef := ""
+	if cleanPRURL != "" {
+		c, err := s.LoadCase(ctx, cid)
+		if err != nil || c == nil {
+			cleanPRURL = ""
+		} else if pr, ok := s.githubCasePR(c, "", 0, cleanPRURL); ok {
+			cleanPRURL = pr.URL
+			prRef = fmt.Sprintf("github:%s#%d", pr.Repo, pr.Number)
+		} else if !gitlabMRURLRe.MatchString(cleanPRURL) {
+			cleanPRURL = ""
+		}
+	}
 	var errs []error
 	for _, iss := range allIssues {
 		if strings.TrimSpace(iss.ActiveCaseID) != cid {

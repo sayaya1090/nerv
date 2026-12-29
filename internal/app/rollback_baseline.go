@@ -34,7 +34,11 @@ func (s *Service) ResolveRollbackDefault(ctx context.Context, p delivery.Project
 		b.Reason = "repository_unavailable"
 		return b.CandidateSHA, b
 	}
-	commit, status := localTag(ctx, dir, b.Version)
+	tag := b.Version
+	if policy := releases[b.ReleaseID].Policy; policy != nil && policy.Tag != nil {
+		tag = policy.Tag.TagName(b.Version)
+	}
+	commit, status := localTag(ctx, dir, tag)
 	if status != "resolved" {
 		b.Reason = status
 		return b.CandidateSHA, b
@@ -45,5 +49,5 @@ func (s *Service) ResolveRollbackDefault(ctx context.Context, p delivery.Project
 		return b.CandidateSHA, b
 	}
 	b.Reason = "local_tag_verified"
-	return b.Version, b
+	return tag, b
 }

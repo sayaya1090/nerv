@@ -496,12 +496,22 @@
     progressTimer = undefined;
     const bar = $("page-progress");
     if (bar) bar.hidden = true;
+    if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
   }
   function scheduleProgress() {
     hideProgress();
     progressTimer = setTimeout(() => {
+      const confirmWrap = $("confirm-progress-wrap");
+      const planBanner = $("release-plan-progress-banner");
+      const hasLocalProgress = Boolean(
+        (confirmWrap && !confirmWrap.hidden) ||
+        (planBanner && !planBanner.hidden && planBanner.classList?.contains("is-running"))
+      );
       const bar = $("page-progress");
-      if (bar && zone) bar.hidden = false;
+      if (bar && zone && !hasLocalProgress) {
+        bar.hidden = false;
+        if (typeof syncGlobalTurnbar === "function") syncGlobalTurnbar();
+      }
     }, 200);
   }
   function showToast(message, opts = {}) {

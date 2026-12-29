@@ -35,6 +35,13 @@ class ReleaseNotesClassificationTest(unittest.TestCase):
             with self.subTest(subject=subject):
                 self.assertEqual(MOD.classify_commit(subject), expected)
 
+    def test_release_metadata(self) -> None:
+        sha = "a" * 40
+        self.assertEqual(MOD.range_marker("prod/1.0", sha), f"<!-- release-range:v1 base=prod/1.0 head={sha} -->")
+        for base, head in [("v1", sha[:8]), ("v1 -->", sha), ("a..b", sha)]:
+            with self.assertRaises(ValueError):
+                MOD.range_marker(base, head)
+
     def test_conventional_commits_still_classified(self) -> None:
         cases = [
             ("feat(releases): add auto-merge progress dialog (#459)", "feat"),

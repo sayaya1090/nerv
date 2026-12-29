@@ -142,3 +142,30 @@ test('CASE-NERV-736: supported/unsupported branching, duplicate compact preventi
   const plain = h.stripMarkdownToPlainText('## 제목\n- **굵게**와 `코드` 및 [링크](https://example.com)');
   assert.equal(plain, '제목\n• 굵게와 코드 및 링크');
 });
+
+test('CASE-NERV-1151: markdown code blocks render copy icon button and plain-text copy uses unified md-icon-button', () => {
+  const coreJs = read('shell-ui/src/main/webapp/js/30-agent-dock-core.js');
+  const modalsJs = read('shell-ui/src/main/webapp/js/40-modals.js');
+  const renderJs = read('shell-ui/src/main/webapp/js/48-agent-dock-render.js');
+  const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
+  const ko = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('shell-ui/src/main/i18n/language.en.json'));
+
+  assert.match(coreJs, /"copy-plain":\s*'<svg/, 'DOCK_ICONS must define dedicated copy-plain SVG icon');
+  assert.match(renderJs, /const plainCopyBtn = document\.createElement\("md-icon-button"\)/, 'plainCopyBtn must be md-icon-button');
+  assert.match(renderJs, /plainCopyBtn\.className = "dock-mini-btn is-icon-only dock-copy-plain-btn"/);
+  assert.match(renderJs, /setDockIconBtn\(plainCopyBtn,\s*"copy-plain"/);
+  assert.match(renderJs, /setDockIconBtn\(plainCopyBtn,\s*"check"/);
+
+  assert.match(modalsJs, /wrap\.className = "md-code-wrap"/);
+  assert.match(modalsJs, /head\.className = "md-code-head"/);
+  assert.match(modalsJs, /langEl\.className = "md-code-lang"/);
+  assert.match(modalsJs, /copyCodeBtn\.className = "dock-mini-btn is-icon-only md-code-copy-btn"/);
+  assert.match(modalsJs, /const rawCode = code\.textContent \|\| ""/);
+
+  assert.match(dockCss, /\.md-code-wrap\s*\{/);
+  assert.match(dockCss, /\.md-code-head\s*\{/);
+  assert.match(dockCss, /\.md-code-copy-btn\[data-copied="true"\]/);
+  assert.ok(ko['dock.copyCode'] && ko['dock.copyCode'].trim(), 'missing KO dock.copyCode');
+  assert.ok(en['dock.copyCode'] && en['dock.copyCode'].trim(), 'missing EN dock.copyCode');
+});

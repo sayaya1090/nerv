@@ -186,7 +186,7 @@
       "",
       {
         required: true,
-        placeholder: "sayaya1090/nerv",
+        placeholder: "my-org/my-repo",
         supportingText: t("setup.hint.connRepo", "owner/repo 형식"),
       }
     );
@@ -209,7 +209,7 @@
         if (!connAuthField.value || connAuthField.value === "GITHUB_TOKEN") connAuthField.value = "GITLAB_TOKEN";
       } else {
         connRepoField.setAttribute("label", t("setup.field.connRepo", "GitHub 저장소 (owner/repo)") + " *");
-        connRepoField.setAttribute("placeholder", "sayaya1090/nerv");
+        connRepoField.setAttribute("placeholder", "my-org/my-repo");
         if (!connAuthField.value || connAuthField.value === "GITLAB_TOKEN") connAuthField.value = "GITHUB_TOKEN";
       }
     });

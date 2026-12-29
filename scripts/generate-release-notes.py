@@ -30,7 +30,7 @@ def git(*args: str) -> str:
 
 def resolve_target_sha(raw_sha: str) -> str:
     ref = raw_sha.strip() or "HEAD"
-    return git("rev-parse", ref)
+    return git("rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
 
 
 def has_parent(sha: str) -> bool:
@@ -167,6 +167,14 @@ def render_section(items: list[str]) -> str:
     return "\n".join(items) if items else "- 해당 사항 없음"
 
 
+def range_marker(base: str, head: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_+./-]+", base) or ".." in base:
+        raise ValueError("invalid release comparison base")
+    if not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", head):
+        raise ValueError("expected full candidate commit")
+    return f"<!-- release-range:v1 base={base} head={head} -->"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate NERV release notes from template and Git log.")
     parser.add_argument("--template", default="docs/templates/release-notes.md")
@@ -210,6 +218,15 @@ def main() -> int:
     rendered = template
     for key, val in replacements.items():
         rendered = rendered.replace(key, val)
+
+    if "<!-- release-range:" in rendered:
+        raise ValueError("duplicate release range marker")
+    # For a history window the comparison starts at the parent of the oldest
+    # included commit. Use the actual git range, not the shortened display label.
+    base = rev_range.split("..", 1)[0] if ".." in rev_range else "initial"
+    if base.endswith("~1"):
+        base = resolve_target_sha(base)
+    rendered = range_marker(base, target_sha) + "\n\n" + rendered
 
     out_path = pathlib.Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)

@@ -29,9 +29,12 @@ async function main() {
 
   const browser = await chromium.launch({headless: true});
   try {
-    const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+    const page = await browser.newPage({locale:'ko-KR',viewport: {width: 1440, height: 900}});
     page.setDefaultTimeout(10000);
     const pageErrors = [];
+    const repairRequests = [];
+    let repairConflicts = 0;
+    let repairFixture = false;
     page.on('pageerror', err => pageErrors.push(err.message));
 
     await page.routeWebSocket('**/api/stream?*', ws => {
@@ -66,6 +69,24 @@ async function main() {
             ],
           },
         });
+      }
+      if (repairFixture && url.pathname === '/api/decisions/resolve') {
+        const body = route.request().postDataJSON();
+        if (!repairConflicts) {
+          repairConflicts++;
+          return route.fulfill({status:409, json:{error:'case changed'}});
+        }
+        repairRequests.push(body);
+        return route.fulfill({json:{resolved:true, decision_id:body.decision_id, repair_accepted:true, assigned_seat:'UI/UX'}});
+      }
+      if (repairFixture && url.pathname === '/api/inbox') {
+        const base = {kind:'agent_clarify',risk_tier:'low',case_id:'CASE-426',headline:'수정 요청',tried_and_evidence:['console-build']};
+        const items = repairRequests.length ? [] : [
+          {...base,decision_id:'dec_answer',options:[{option_id:'answer_1',label:'UI/UX에 수정 배정',expected_outcome:'현재 에이전트 호출에 답변'}]},
+          {...base,decision_id:'dec_repair',repair:{target_seat:'UI/UX',execution_type:'execute'},approve_options:['assign_repair'],
+            options:[{option_id:'assign_repair',label:'UI/UX에 수정 배정',expected_outcome:'Release QA 독립 검증'}]}
+        ];
+        return route.fulfill({json:{zone:'secure',snapshot_token:'snap-426',items,decision_contexts:{},remote_requests:[],org_proposals:[]}});
       }
       if (url.pathname === '/api/inbox') {
         return route.fulfill({
@@ -313,6 +334,28 @@ async function main() {
     await page.locator('#inbox-drawer').waitFor({state: 'hidden', timeout: 5000});
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'inbox-drawer-toggle');
 
+    repairFixture = true;
+    await page.locator('#railNav .dest[href="/inbox"]').click();
+    const answer = page.locator('#nerv-view [data-option-key="answer_1"]');
+    await answer.getByText('답변만 전달하며 담당자는 변경되지 않습니다.').waitFor();
+    const repair = page.locator('#nerv-view [data-option-key="assign_repair"]');
+    await repair.getByText('Release QA 독립 검증').waitFor();
+    await repair.getByText('UI/UX에 수정 배정', {exact:true}).click();
+    await page.locator('#apply').click();
+    await page.getByText(/현재 담당자와 상태를 확인한 뒤 배정 요청을 다시 검토하세요/).first().waitFor({timeout:5000});
+    assert.equal(repairConflicts, 1);
+    assert.equal(repairRequests.length, 0);
+    await repair.getByText('UI/UX에 수정 배정', {exact:true}).click();
+    await page.locator('#apply').evaluate(btn => {btn.click(); btn.click();});
+    await page.getByText(/UI\/UX에 수정 작업을 배정하고 실행 요청을 접수했습니다/).first().waitFor();
+    await page.reload();
+    await page.locator('#token input').fill('test-token-784');
+    await page.locator('#token input').press('Enter');
+    await page.locator('#inbox-drawer-toggle').waitFor();
+    assert.equal(await repair.count(), 0);
+    assert.deepEqual(repairRequests.map(x => [x.case_id,x.decision_id,x.option,x.snapshot_token,x.seat_id]),
+      [['CASE-426','dec_repair','assign_repair','snap-426',undefined]]);
+    console.log('PASS CASE-NERV-1146: reply only, conflict guidance, explicit assignment, double click and reload');
     console.log('PASS CASE-NERV-784 / CASE-NERV-809 / CASE-NERV-970: inbox toggle height =', desktopMetrics, 'drawer fields =', fieldMetrics, 'mobile =', mobileMetrics);
   } finally {
     await browser.close();

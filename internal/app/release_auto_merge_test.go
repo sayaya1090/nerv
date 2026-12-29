@@ -308,7 +308,7 @@ func TestAutoMergeReleasePRs_DispatchesVerificationWorkflowOnceAfterBatchMerge(t
 		WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
 
 	if _, err := svc.UpsertProject(ctx, delivery.Project{
-		ProjectID:     "nerv-staging",
+		BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "nerv-staging",
 		Name:          "NERV Staging",
 		Zone:          zone.Secure,
 		RepoID:        "default",
@@ -435,11 +435,11 @@ func TestAutoMergeReleasePRs_DedicatedReleaseBranchUpdatesCandidateSHAAndDispatc
 		mergeSHA  = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 	)
 	fakeGH := &fakeReleasePRConnector{
-		name:      "github-nerv",
-		target:    "sayaya1090/nerv",
-		allowPush: true,
+		name:       "github-nerv",
+		target:     "sayaya1090/nerv",
+		allowPush:  true,
 		initialTip: "66fd2df4803da2d8fb8816729ca5ea8c9ca9c34b",
-		mergeSHA:  mergeSHA,
+		mergeSHA:   mergeSHA,
 		ciChecks: map[string][]delivery.CIWorkflowCheck{
 			mergeSHA: {{
 				Workflow:  "ci.yml",
@@ -466,7 +466,7 @@ func TestAutoMergeReleasePRs_DedicatedReleaseBranchUpdatesCandidateSHAAndDispatc
 		WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
 
 	if _, err := svc.UpsertProject(ctx, delivery.Project{
-		ProjectID:          "nerv-staging",
+		BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "nerv-staging",
 		Name:               "Staging",
 		RepoID:             "default",
 		Zone:               zone.Secure,
@@ -575,11 +575,11 @@ func TestAutoMergeReleasePRs_BlocksFailedAndPendingCIAndMergesPassedCI(t *testin
 	mergeSHA := "5555555555555555555555555555555555555555"
 
 	fakeGH := &fakeReleasePRConnector{
-		name:      "github-nerv",
-		target:    "sayaya1090/nerv",
-		allowPush: true,
+		name:       "github-nerv",
+		target:     "sayaya1090/nerv",
+		allowPush:  true,
 		initialTip: "0000000000000000000000000000000000000000",
-		mergeSHA:  mergeSHA,
+		mergeSHA:   mergeSHA,
 		prs: map[int]port.GitHubPRDetail{
 			701: {
 				Number: 701, State: "open", Mergeable: &mergeableTrue,

@@ -18,12 +18,14 @@ import (
 
 // ReleaseTestStartOptions controls targeted or forced release verification.
 type ReleaseTestStartOptions struct {
-	StageID     string
-	Workflow    string
-	MilestoneID string
-	Retry       bool
-	Force       bool
-	Confirm     []string
+	rerunScope         string
+	verificationCaseID *string
+	StageID            string
+	Workflow           string
+	MilestoneID        string
+	Retry              bool
+	Force              bool
+	Confirm            []string
 }
 
 // StartReleaseTests dispatches only operator-configured workflows. Environment
@@ -129,6 +131,11 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 	if !r.State.CanDeploy() {
 		return ErrReleaseFinalized
 	}
+	if opts.rerunScope != "" && !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
+		return opts.matches(&r, &m) && verificationScope(r, m) == opts.rerunScope && m.Trigger == delivery.TriggerDispatch
+	}) {
+		return ErrInvalidReleaseState
+	}
 	p, hasProj := s.GetProject(r.ProjectID, r.Zone)
 	projValid := hasProj && p.Zone == r.Zone && p.WorkspaceID == r.WorkspaceID && p.RepoID == r.TargetRepoID
 	// Build the phase queues from the initial snapshot. Manual activation
@@ -188,7 +195,10 @@ func (agentAutoRunner) Run(ctx context.Context, s *Service, r *delivery.Release,
 		}
 		return nextMilestone, s.recoverVerification(ctx, *r, *m)
 	}
-	_, _, err := s.RunReleaseAgentVerificationMilestone(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry)
+	_, id, err := s.runAgentVerification(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry, "", opts.rerunScope)
+	if opts.verificationCaseID != nil {
+		*opts.verificationCaseID = id
+	}
 	// A batch can continue other stages while the detached script is running.
 	if opts.MilestoneID == "" && errors.Is(err, errSelfDeployPending) {
 		return nextMilestone, nil
@@ -272,6 +282,23 @@ func (runner *ciAutoRunner) Run(ctx context.Context, s *Service, r *delivery.Rel
 		return nextMilestone, nil
 	}
 	conn, _, _ := s.selectCIConnectorForRelease(ctx, *r, r.Zone)
+	target, err := publicationFor(*r)
+	if err != nil {
+		return nextMilestone, err
+	}
+	if target.name != "" && target.milestone == m.MilestoneID {
+		if _, err := stageDeploymentDependency(*r, *m); err != nil {
+			if opts.Force || opts.MilestoneID != "" || opts.Workflow != "" {
+				return nextMilestone, err
+			}
+			// Leave the tag unreserved. Recovery replays the detached receipt
+			// before rebuilding the queues on the replacement server.
+			return nextMilestone, nil
+		}
+		if _, ok := conn.(port.ReleaseWorkflowPreflight); target.repo == "" && !ok {
+			return nextMilestone, errors.New("태그 발행 직전 검사 지원 커넥터 필요")
+		}
+	}
 	dispatch, ok := conn.(port.ReleaseWorkflowDispatcher)
 	if !ok {
 		return stopMode, fmt.Errorf("connector %s does not support workflow dispatch", p.CIConnector)
@@ -306,13 +333,8 @@ func (runner *ciAutoRunner) Run(ctx context.Context, s *Service, r *delivery.Rel
 	if expErr != nil {
 		return nextMilestone, expErr
 	}
-	if preflight, ok := conn.(port.ReleaseWorkflowPreflight); ok {
-		if err := s.enforceConnectorOutboundReadPolicy(conn, r.Zone); err != nil {
-			return nextMilestone, err
-		}
-		if err := preflight.CheckReleaseWorkflow(ctx, m.Workflow, r.Deployment.CandidateSHA, expandedInputs); err != nil {
-			return nextMilestone, err
-		}
+	if err := s.checkReleaseDispatch(ctx, conn, r, m, expandedInputs); err != nil {
+		return nextMilestone, err
 	}
 	receipt := delivery.TestDispatch{State: "sending", CandidateSHA: r.Deployment.CandidateSHA, PreviousRun: previousRun, RequestedAt: time.Now().UTC()}
 	if err := s.recordTestDispatch(ctx, *r, dispatchKey, m.StageID, m.Workflow, last, receipt); err != nil {
@@ -405,9 +427,25 @@ func (s *Service) recordTestDispatch(ctx context.Context, plan delivery.Release,
 		if curDisp == (delivery.TestDispatch{}) && dispatchKey != workflow && !plan.SharedWorkflow(stage, workflow) {
 			curDisp = r.TestDispatches[workflow]
 		}
-		if !ok || !r.State.CanDeploy() || r.Deployment.CandidateSHA != plan.Deployment.CandidateSHA || r.Deployment.Connector != plan.Deployment.Connector || curDisp != before || !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
+		if !ok || !r.State.CanDeploy() || r.Version != plan.Version || r.Deployment.CandidateSHA != plan.Deployment.CandidateSHA || r.Deployment.Connector != plan.Deployment.Connector || curDisp != before || !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
 			return m.Workflow == workflow && m.StageID == stage && m.Trigger == delivery.TriggerDispatch
 		}) {
+			return port.ErrLedgerSeqConflict
+		}
+		if after.State == "sending" {
+			t, err := publicationFor(r)
+			if err != nil {
+				return err
+			}
+			for _, m := range r.TestSchedule {
+				if m.MilestoneID == t.milestone && m.Workflow == workflow {
+					if _, err := stageDeploymentDependency(r, m); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if !samePublicationScope(r, plan) {
 			return port.ErrLedgerSeqConflict
 		}
 		if r.TestDispatches == nil {
@@ -518,4 +556,40 @@ func buildWorkflowInputVars(r delivery.Release, stage delivery.Project, m delive
 		"included_cases":   strings.Join(r.IncludedCases, ","),
 		"included_issues":  strings.Join(r.IncludedIssue, ","),
 	}
+}
+
+// Only legacy plans select a GitHub tag check by filename. Other adapters may
+// supply a generic preflight independent of the GitHub publication contract.
+func (s *Service) checkReleaseDispatch(ctx context.Context, conn port.ExternalConnector, r *delivery.Release, m *delivery.TestMilestone, inputs map[string]string) error {
+	preflight, canCheckTag := conn.(port.ReleaseTagPreflight)
+	if r.Policy != nil {
+		if tag := r.Policy.Tag; tag != nil {
+			if err := tag.ValidateSchedule(r.TestSchedule); err != nil {
+				return err
+			}
+			if m.MilestoneID == tag.MilestoneID {
+				if !canCheckTag || !strings.EqualFold(conn.Target(), r.Policy.Repo) || r.Policy.Repo == "" {
+					return errors.New("approved tag publication connector unavailable")
+				}
+				if err := s.enforceConnectorOutboundReadPolicy(conn, r.Zone); err != nil {
+					return err
+				}
+				sha := r.Deployment.CandidateSHA
+				if r.Version == "" || inputs[tag.VersionInput] != r.Version || !delivery.ValidCommitRevision(sha) || inputs[tag.SHAInput] != sha {
+					return errors.New("tag publication inputs must match the release version and candidate")
+				}
+				return preflight.CheckReleaseTag(ctx, tag.TagName(r.Version), sha)
+			}
+		}
+		if canCheckTag {
+			return nil
+		}
+	}
+	if generic, ok := conn.(port.ReleaseWorkflowPreflight); ok {
+		if err := s.enforceConnectorOutboundReadPolicy(conn, r.Zone); err != nil {
+			return err
+		}
+		return generic.CheckReleaseWorkflow(ctx, m.Workflow, r.Deployment.CandidateSHA, inputs)
+	}
+	return nil
 }

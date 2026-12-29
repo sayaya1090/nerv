@@ -208,6 +208,12 @@ async function testInboxDrawerAndBatchResolve(browser) {
       items = items.filter(it => it.decision_id !== decId);
       snapshotSeq++;
       const nextTok = `snap-${snapshotSeq}`;
+      if (decId.startsWith('dec-retry-')) {
+        const action = decId === 'dec-retry-ok'
+          ? {rerun_dispatched:true, verification_case_id:'CASE-425'}
+          : {action_error:'QA unavailable, retry after provisioning'};
+        return route.fulfill({json:{resolved:true, decision_id:decId, next_snapshot_token:nextTok, ...action}});
+      }
       return route.fulfill({json: {ok: true, resolved: true, decision_id: decId, snapshot_token: nextTok, next_snapshot_token: nextTok}});
     }
     if (url.pathname === '/api/cases') return route.fulfill({json: {zone: 'secure', cases: [], issues: []}});
@@ -281,6 +287,22 @@ async function testInboxDrawerAndBatchResolve(browser) {
   assert.deepEqual(resolvedCalls.map(c => c.token), ['snap-1', 'snap-2', 'snap-3'], 'resolveBatch must chain next_snapshot_token across all 3 resolves');
   assert.ok(resolvedCalls.every(c => c.decId.startsWith('dec-low-')), 'Only low-risk items should be batch-resolved');
 
+  for (const [suffix, message] of [['ok', /CASE-425/], ['error', /QA unavailable/]]) {
+    const id = 'dec-retry-' + suffix;
+    items.push({decision_id:id, zone:'secure', kind:'release_failure_triage', risk_tier:'medium',
+      ref_id:'REL-425:post-release-retro', headline:'Retry verification',
+      options:[{option_id:'rerun_milestone', label:'Retry', expected_outcome:'Verify again', risk:'medium'}],
+      approve_options:['rerun_milestone']});
+    await loginTo(page, '/inbox');
+    await page.locator('#nerv-view [data-option-key="rerun_milestone"] .inbox-option-action > *').click();
+    await applyConfirm.click();
+    await page.locator('md-toast[open]').filter({hasText:message}).last().waitFor({state:'attached', timeout:6000});
+    await loginTo(page, '/inbox');
+    await page.locator('#nerv-view [data-option-key="approve_deploy"]').first().waitFor({state:'attached', timeout:6000});
+    assert.equal(await page.locator('#nerv-view [data-option-key="rerun_milestone"]').count(), 0);
+    assert.deepEqual(resolvedCalls.filter(c => c.decId === id).map(c => c.option), ['rerun_milestone']);
+  }
+
   assert.deepEqual(pageErrors, [], `Suite 1 pageerrors: ${pageErrors.join('; ')}`);
   await page.close();
   console.log('PASS Suite 1: /inbox & #inbox-drawer lazy-load, mutual exclusion, and batch resolve');
@@ -330,6 +352,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
           {milestone_id:'out-of-band-deploy', stage_id:'nerv-staging', title:'Independent deployment', status:'blocked', mode:'agent_auto', verification_case_id:'CASE-393', verification_hold:{missing:['chk-1','chk-3'], reason:'runner access', needed:'Actions job',owner:'Release QA',resume:'resume CASE-393'}},
           {milestone_id: 'stg-ci', stage_id: 'nerv-staging', title: 'Staging CI', status: 'failed', mode: 'agent_auto', verification_case_id: 'CASE-359', verification_recovery: '재시도 소진 · 09:04 UTC · /cases/CASE-359'},
           {milestone_id: 'prod-smoke', stage_id: 'nerv-prod', title: 'Prod Smoke', status: 'pending'},
+          {milestone_id:'post-release-retro', stage_id:'nerv-staging', title:'Retro', mode:'agent_auto', status:'running', verification_case_id:'CASE-425'},
         ],
       },
       readiness: {ready: false, milestones_passed: 0, milestones_total: 2, blockers: ['Staging CI running']},
@@ -658,6 +681,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
     }
     console.log('1090 GET /api/releases 200 status=' + status + ' approved_waive_decisions[target]=' + Boolean(approval));
   }
+  releases[0].verification_runs = {'post-release-retro':'accepted'};
   const initialRead = releasesGET();
   await loginTo(page, '/releases/' + firstId);
   await verifyRead(await initialRead, 'blocked');
@@ -668,6 +692,11 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   const recovery = page.locator('[data-verification-recovery]').first();
   assert.match(await recovery.textContent({timeout: 8000}), /재시도 소진.*09:04.*CASE-359/);
   await page.locator('[data-verification-case-id="CASE-359"]').first().waitFor({state: 'attached'});
+
+  await page.locator('[data-verification-phase="accepted"]').first().waitFor({state:'attached', timeout:6000});
+  releases[0].verification_runs['post-release-retro'] = 'started';
+  await loginTo(page, '/releases/' + firstId);
+  await page.locator('[data-verification-phase="started"]').first().waitFor({state:'attached', timeout:6000});
 
   // Keep the held gate blocked through inbox approval. Only apply can close it.
   const gate = releases[0].release.test_schedule[0];
@@ -1346,6 +1375,7 @@ async function testDockStreamActivityReconnectAndShortcuts(browser, width) {
   });
 
   const controls = [];
+  let interrupted = false;
   page.on('dialog', dialog => dialog.accept());
   const baseRun = {case_id: 'CASE-999', run_id: 'run-e2e-1', session_id: 'sess-e2e', seat_id: 'operator'};
   await page.route(origin + '/**', async route => {
@@ -1355,7 +1385,8 @@ async function testDockStreamActivityReconnectAndShortcuts(browser, width) {
     if (url.pathname.endsWith('/compact') || url.pathname.endsWith('/council-mode') || url.pathname.startsWith('/api/runs/')) {
       assert.equal(req.method(), 'POST');
       controls.push({path:url.pathname, body:req.postDataJSON()});
-      return route.fulfill({json: {ok:true, council_enabled:true, interrupted:true, interrupted_count:1}});
+      if (url.pathname.endsWith('/interrupt')) interrupted = true;
+      return route.fulfill({json: {ok:true, council_enabled:true, interrupted, interrupted_count:interrupted ? 1 : 0}});
     }
     if (url.pathname === '/auth/options') return route.fulfill({json: {}});
     if (url.pathname === '/api/stream/ticket') return route.fulfill({json: {ticket: 'e2e-ticket'}});
@@ -1380,10 +1411,10 @@ async function testDockStreamActivityReconnectAndShortcuts(browser, width) {
           seats: {operator: {seat_id: 'operator', display_name: 'Operator', model: 'Gemini Neon'}},
           private_session: 'priv-nerv',
           preferred_sessions: {operator: 'ws-nerv'},
-          active_runs: [{...baseRun, latest_output: '[thinking] 계획 점검 중\n[tool] read_file | {"path":"README.md"}'}],
+          active_runs: interrupted ? [] : [{...baseRun, latest_output: '[thinking] 계획 점검 중\n[tool] read_file | {"path":"README.md"}'}],
           inquiries: {
             operator: [
-              {...baseRun, inquiry_id: 'case_run-e2e-1', status: 'running', question: 'E2E 점검', answer: ''},
+              {...baseRun, inquiry_id: 'case_run-e2e-1', status: interrupted ? 'cancelled' : 'running', question: 'E2E 점검', answer: ''},
             ],
           },
         },
@@ -1486,6 +1517,13 @@ async function testDockStreamActivityReconnectAndShortcuts(browser, width) {
     await page.locator('md-toast[open]').first().waitFor({state:'hidden',timeout:15000});
     assert.equal(controls[offset+2].path, '/api/runs/run-e2e-1/steer');
     assert.equal(controls[offset+2].body.directive, 'Check run scope');
+    // Output belongs to a live run. A confirmed stop makes it ineligible for tails.
+    assert.ok(activeWs, 'expected an active stream before interrupt');
+    activeWs.send(JSON.stringify({
+      type: 'stream.output', zone: 'secure',
+      tails: [{...baseRun, latest_output: '[thinking] 상태 분석\n[tool] read_file | {"path":"go.mod"}\n최종 응답 텍스트가 정상 출력됩니다.'}],
+    }));
+    await page.locator('#dock-messages').getByText('최종 응답 텍스트가 정상 출력됩니다.', {exact: false}).waitFor({timeout: 6000});
     await page.locator('#dock-stop').click();
     await page.locator('#stop-turn-cancel').click();
     assert.equal(controls.length, offset+3);
@@ -1493,29 +1531,12 @@ async function testDockStreamActivityReconnectAndShortcuts(browser, width) {
     await page.locator('#dock-stop').click();
     await page.locator('#stop-turn-confirm').click();
     await page.locator('#stop-turn-dialog').waitFor({state:'hidden'});
-    await page.waitForTimeout(350);
+    await page.locator('#dock-messages .dock-msg.assistant.cancelled').first().waitFor();
     assert.equal(controls[offset+3].path, '/api/runs/run-e2e-1/interrupt');
     await assertNoHorizontalOverflow(page, 'session controls');
   }
   await page.setViewportSize({width:1440, height:900});
-  // Push live tool + thinking + final text stream update
-  await page.waitForFunction(() => true);
-  if (activeWs) {
-    activeWs.send(
-      JSON.stringify({
-        type: 'stream.output',
-        zone: 'secure',
-        tails: [
-          {
-            ...baseRun,
-            latest_output:
-              '[thinking] 상태 분석\n[tool] read_file | {"path":"go.mod"}\n최종 응답 텍스트가 정상 출력됩니다.',
-          },
-        ],
-      }),
-    );
-  }
-  await page.locator('#dock-messages').getByText('최종 응답 텍스트가 정상 출력됩니다.', {exact: false}).waitFor({timeout: 6000});
+  activeWs.send(JSON.stringify({type:'stream.output', zone:'secure', tails:[{...baseRun, latest_output:'Late output after interrupt'}]}));
 
   // #712 regression guard: Ctrl+C / Ctrl+A / Alt+1 inside #dock-input MUST NOT navigate away from /cases
   const dockInput = page.locator('#dock-input');
@@ -1526,6 +1547,7 @@ async function testDockStreamActivityReconnectAndShortcuts(browser, width) {
   await page.keyboard.press('Alt+1');
   await page.waitForTimeout(200);
   assert.ok(page.url().includes('/cases'), `Shortcuts inside #dock-input must not hijack navigation (url=${page.url()})`);
+  assert.equal(await page.locator('#dock-messages').getByText('Late output after interrupt').count(), 0);
 
   // #740 regression guard: closing WebSocket triggers reconnect recovery and reconnects
   const beforeCloseCount = wsCount;
@@ -1679,7 +1701,8 @@ async function main() {
   }
 }
 
-main().catch(err => {
+module.exports = {loginTo, makeBaseMenus, origin, resolveStaticAsset};
+if (require.main === module) main().catch(err => {
   console.error(err);
   process.exitCode = 1;
 });

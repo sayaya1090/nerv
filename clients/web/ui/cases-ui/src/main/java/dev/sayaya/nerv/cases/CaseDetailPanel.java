@@ -202,7 +202,7 @@ final class CaseDetailPanel {
         String resolvedDetailSess = host.resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
         panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess, seatDisplayName(payload, str(row, "assigned_seat")),
                 fields(payload, "workspaces", "can_assign_case_workspace", "active_releases"),
-                fields(row, "workspace_id", "project_id", "target_release_id", "auto_merge_on_verify", "source_routine_id", "source_routine_title", "aborted", "details", "assigned_seat", "assigned_session",
+                fields(row, "seat_recommendation", "dispatch_history", "progress", "queue_position", "workspace_id", "project_id", "target_release_id", "auto_merge_on_verify", "source_routine_id", "source_routine_title", "aborted", "details", "assigned_seat", "assigned_session",
                 "gates_passed", "gates_total", "appetite", "forecast", "max_retries", "evidence_secured", "pact_id", "gate_tasks", "decisions"));
         List<String> openDecisionIds = new ArrayList<>();
         for (JSONValue item : values(row, "decisions")) {
@@ -290,7 +290,7 @@ final class CaseDetailPanel {
         int resourcesCount = values(row, "submitted_results").size() + linked.size() + values(row, "doc_refs").size() + values(row, "published_docs").size();
         updateDetailTabLabel("runs", Labels.t("cases.s173", "수행 기록"), runsCount);
         updateDetailTabLabel("resources", Labels.t("cases.s174", "자료 및 고급 제어"), resourcesCount);
-        panelAt(detailFooter, "actions", () -> renderDetailActions(id, row), fields(row, "can_export_retro", "can_publish_wiki", "archived", "state", "aborted", "can_archive"));
+        panelAt(detailFooter, "actions", () -> renderDetailActions(id, row), fields(row, "can_export_retro", "can_publish_wiki", "wiki_targets", "wiki_provider", "wiki_connector", "wiki_label", "archived", "state", "aborted", "can_archive"));
         panelAt(overview,"relations", () -> {
             String parent = str(row,"parent_case");
             List<JSONValue> jobs = values(row,"peer_work");
@@ -309,9 +309,31 @@ final class CaseDetailPanel {
                     continue;
                 }
                 if (str(job,"child_case").isEmpty()) continue;
-                host.caseLink(related,str(job,"to")+" · "+str(job,"request")+" · "+Labels.t("cases.peer."+str(job,"status"),str(job,"status")),str(job,"child_case"));
+                String status = Labels.t("cases.peer."+str(job,"status"),str(job,"status"));
+                if (bool(job,"failed")) status += " · " + Labels.t("cases.peer.failure","작업 실패");
+                host.caseLink(related,str(job,"child_case")+" · "+str(job,"to")+" · "+str(job,"request")+" · "+status,str(job,"child_case"));
+                JSONObject pub = obj(job,"publication");
+                if (pub == null || str(job,"commit").isEmpty()) continue;
+                add(related,"p",Labels.t("cases.editCommit","수정 커밋")+" · "+str(job,"commit")+" · "+str(pub,"repository")+" → "+str(pub,"base_branch"));
+                add(related,"p",str(pub,"release_id")+" · "+Labels.t("cases.editCandidate","기준 후보")+" · "+str(pub,"candidate_sha"));
+                int number = (int)num(pub,"pr_number");
+                if (number <= 0) {
+                    add(related,"p",Labels.t("cases.editRecover","부모 PR 미확인. 저장소 관리자가 분기와 중복을 대조한 후 기존 부모 케이스에서 재개하세요."));
+                    continue;
+                }
+                String merge = "";
+                for (JSONValue item : values(row,"pull_requests")) {
+                    JSONObject pr = item.isObject();
+                    if (pr != null && (int)num(pr,"number")==number && str(pr,"repo").equals(str(pub,"repository"))
+                            && str(pr,"base_branch").equals(str(pub,"base_branch")) && str(pr,"head_sha").equals(str(pub,"head_sha"))) {
+                        merge = str(pr,"merge_sha");
+                    }
+                }
+                add(related,"p","PR #"+number+" · "+str(pub,"head_sha")+" · "+(merge.isEmpty() ? Labels.t("cases.editUnknown","릴리즈 반영 미확인") : Labels.t("cases.editMerged","원격 병합 기록")+" "+merge));
+                String verdict = str(pub,"verification");
+                add(related,"p",Labels.t("cases.editReview","독립 검증")+" · "+str(pub,"verifier")+" · "+("passed".equals(verdict) ? Labels.t("cases.editPass","통과") : "failed".equals(verdict) ? Labels.t("cases.editFail","실패") : Labels.t("cases.editPending","대기")));
             }
-        }, row.get("parent_case"),row.get("peer_work"),row.get("handoff_result"));
+        }, row.get("parent_case"),row.get("peer_work"),row.get("handoff_result"),row.get("pull_requests"));
         panel("graph", () -> {
             HTMLElement graph = host.stageGraph.renderDynamicCaseStageGraph(id, state, parseCaseSteps(row), values(row,"peer_work"), !finalized && Host.canOperate());
             graph.classList.add("case-stage-panel");

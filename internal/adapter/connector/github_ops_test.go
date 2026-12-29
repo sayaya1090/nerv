@@ -22,6 +22,8 @@ func TestGitHubConnectorOperationsFullSuite(t *testing.T) {
 			return
 		}
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/nerv":
+			_ = json.NewEncoder(w).Encode(map[string]string{"full_name": "acme/nerv", "default_branch": "stable/v3"})
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/nerv/issues/10/comments":
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -66,7 +68,7 @@ func TestGitHubConnectorOperationsFullSuite(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/nerv/pulls/12":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"number": 12, "title": "UI 개편", "state": "open", "html_url": "https://github.com/acme/nerv/pull/12",
-				"user": map[string]any{"login": "agy"}, "head": map[string]any{"ref": "nerv/case-25", "sha": "abc1234"}, "base": map[string]any{"ref": "main"},
+				"user": map[string]any{"login": "agy"}, "head": map[string]any{"repo": map[string]string{"full_name": "acme/nerv"}, "ref": "nerv/case-25", "sha": "abc1234"}, "base": map[string]any{"ref": "main"},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/nerv/pulls/12/files":
 			_ = json.NewEncoder(w).Encode([]map[string]any{{
@@ -99,6 +101,9 @@ func TestGitHubConnectorOperationsFullSuite(t *testing.T) {
 	}
 	ctx := context.Background()
 
+	if branch, err := conn.RepositoryDefaultBranch(ctx); err != nil || branch != "stable/v3" {
+		t.Fatalf("metadata: %s %v", branch, err)
+	}
 	if sha, err := conn.BranchHead(ctx, "release/stable"); err != nil || sha != "deadbeef" {
 		t.Fatalf("BranchHead: %s, %v", sha, err)
 	}
@@ -142,7 +147,7 @@ func TestGitHubConnectorOperationsFullSuite(t *testing.T) {
 	}
 
 	detail, err := conn.GetPullRequestDetail(ctx, 12)
-	if err != nil || detail.Number != 12 || len(detail.Files) != 1 || len(detail.Reviews) != 1 || len(detail.Comments) != 1 {
+	if err != nil || detail.HeadRepo != "acme/nerv" || detail.Number != 12 || len(detail.Files) != 1 || len(detail.Reviews) != 1 || len(detail.Comments) != 1 {
 		t.Fatalf("GetPullRequestDetail failed: %+v err=%v", detail, err)
 	}
 	rev, err := conn.SubmitPRReview(ctx, 12, port.GitHubPRReviewRequest{

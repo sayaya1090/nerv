@@ -142,9 +142,9 @@ test('CASE-NERV-977: dashboard renders 1x4/2x2 KPI strip, prioritized actions be
   assert.match(dashCss, /@media\s*\(max-width:\s*880px\)[\s\S]*\.dash-metrics\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
 
   // Actions rendered before releases in DOM order (mobile actions-first) and separated live/candidate release groups
-  const idxActions = dashJs.indexOf('section("actions")');
-  const idxReleases = dashJs.indexOf('section("releases")');
-  const idxActiveWork = dashJs.indexOf('section("activeWork"');
+  const idxActions = dashJs.indexOf('dash-box dash-actions');
+  const idxReleases = dashJs.indexOf('dash-box dash-releases');
+  const idxActiveWork = dashJs.indexOf('dash-box dash-activeWork');
   assert.ok(idxActions > 0 && idxReleases > idxActions && idxActiveWork > idxReleases, 'DOM order must be actions -> releases -> activeWork');
   assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"live"/);
   assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"candidates"/);
@@ -213,15 +213,13 @@ test('CASE-NERV-1008 / CASE-NERV-1068: dashboard model produces companion rails,
   assert.equal(ko['dashboard.hill'], undefined);
   assert.equal(en['dashboard.hill'], undefined);
 
-  // 3. 7-day trend: 7 buckets with ok/fail counts respecting filters
-  assert.equal(m.trend.length, 7);
-  const totalOk = m.trend.reduce((s, d) => s + d.ok, 0);
-  const totalFail = m.trend.reduce((s, d) => s + d.fail, 0);
-  assert.equal(totalOk, 2);
-  assert.equal(totalFail, 2);
-  const routineOnly = model(data, {type: 'routine'}).trend;
-  assert.equal(routineOnly.reduce((s, d) => s + d.ok, 0), 1);
-  assert.equal(routineOnly.reduce((s, d) => s + d.fail, 0), 1);
+  // 3. Unused 7-day trend computation & i18n keys removed (CASE-NERV-1145)
+  assert.equal(m.trend, undefined);
+  assert.doesNotMatch(dashJs, /function dashboardDailyTrend\(/);
+  for (const key of ['dashboard.flowRatio', 'dashboard.trend7d', 'dashboard.trendEmpty', 'dashboard.trendOk', 'dashboard.trendFail']) {
+    assert.equal(ko[key], undefined, `removed ko key ${key} must not linger`);
+    assert.equal(en[key], undefined, `removed en key ${key} must not linger`);
+  }
 
   // 4. Release stage lineage
   const rel = m.pipeline.find(p => p.version === 'v0.10.101');
@@ -231,15 +229,9 @@ test('CASE-NERV-1008 / CASE-NERV-1068: dashboard model produces companion rails,
   assert.equal(rel.stages[1].tone, 'active');
   assert.equal(rel.stages[2].tone, 'blocked');
 
-  // 5. Symmetric KO/EN keys for remaining dashboard visualization labels
-  const keys = [
-    'dashboard.flowRatio', 'dashboard.trend7d', 'dashboard.trendEmpty', 'dashboard.trendOk', 'dashboard.trendFail',
-    'dashboard.stageBar'
-  ];
-  for (const key of keys) {
-    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
-    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
-  }
+  // 5. Symmetric KO/EN key for remaining dashboard stageBar label
+  assert.ok(ko['dashboard.stageBar'] && ko['dashboard.stageBar'].trim(), 'missing ko key dashboard.stageBar');
+  assert.ok(en['dashboard.stageBar'] && en['dashboard.stageBar'].trim(), 'missing en key dashboard.stageBar');
 });
 
 test('CASE-NERV-1061: dashboard fetches companion_workloads, shares nerv.companion_order storage with /agents, deduplicates buckets, and reconciles workloads in-place', () => {
@@ -307,11 +299,19 @@ test('CASE-NERV-1061: dashboard fetches companion_workloads, shares nerv.compani
   assert.equal(buckets.upcomingTotal, 1);
 });
 
-test('CASE-NERV-1095: releases card caps visible blockers to 2 with +N overflow link, sets priority tiers, and bounds desktop first-screen density', () => {
+test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semantic tones, duplicate activeWork removal, compact mobile releases, and MD3 semantic colors', () => {
   const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
   const dashCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/css/23-dashboard.css'), 'utf8');
   const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
   const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+
+  // 0. Flow KPI 4-status semantic tones (running=info, delayed=warn, failed>0=error, failed=0=neutral, scheduled=neutral)
+  assert.equal(context.dashFlowKpiTone('running', 2), 'info');
+  assert.equal(context.dashFlowKpiTone('running', 0), 'info');
+  assert.equal(context.dashFlowKpiTone('delayed', 1), 'warn');
+  assert.equal(context.dashFlowKpiTone('failed', 3), 'error');
+  assert.equal(context.dashFlowKpiTone('failed', 0), 'neutral');
+  assert.equal(context.dashFlowKpiTone('scheduled', 4), 'neutral');
 
   // 1. summarizeDashReleaseBlockers caps to 2 visible items and counts overflow
   const s = context.summarizeDashReleaseBlockers({
@@ -328,21 +328,115 @@ test('CASE-NERV-1095: releases card caps visible blockers to 2 with +N overflow 
   assert.deepEqual(Array.from(sSmall.visible), ['only-one']);
   assert.equal(sSmall.hiddenCount, 0);
 
-  // 2. Priority tiers & compact overflow/all-releases links wired
-  assert.match(dashJs, /flow\.dataset\.dashPriority\s*=\s*"primary"/);
-  assert.match(dashJs, /box\.dataset\.dashPriority\s*=\s*"primary"/);
-  assert.match(dashJs, /release\.dataset\.dashPriority\s*=\s*"core"/);
-  assert.match(dashJs, /dash-blocker-more/);
-  assert.match(dashJs, /dash-section-more/);
+  // 2. Semantic release state tones & prioritization
+  assert.equal(context.dashReleaseStateTone({state: 'deploy_failed'}), 'failed');
+  assert.equal(context.dashReleaseStateTone({state: 'testing', blockers: ['staging']}), 'blocked');
+  assert.equal(context.dashReleaseStateTone({state: 'released', blockers: []}), 'done');
+  assert.equal(context.dashReleaseStateTone({state: 'testing', blockers: []}), 'active');
+  const ordered = context.prioritizeDashReleases([
+    {id: 'done', state: 'released', blockers: []},
+    {id: 'act', state: 'testing', blockers: []},
+    {id: 'blk', state: 'testing', blockers: ['x']},
+    {id: 'fail', state: 'deploy_failed', blockers: []}
+  ]);
+  assert.deepEqual(Array.from(ordered, r => r.id), ['fail', 'blk', 'act', 'done']);
 
-  // 3. CSS single-line ellipsis on blockers & desktop bounded scroll on actions/releases
-  assert.match(dashCss, /\.dash-blocker-item\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/);
-  assert.match(dashCss, /\.dash-actions-list,\s*\.dash-releases-body\s*\{[^}]*max-height:\s*308px;/s);
-  assert.match(dashCss, /@media\s*\(min-width:\s*1100px\)\s*\{\s*\.dash-details-grid\s*\{[^}]*grid-template-columns:/s);
+  // 3. Workloads slot precedes overview slot; flow KPI section rendered on /dashboard; duplicate activeWork suppressed when hasWorkloads
+  const idxWorkloadsSlot = dashJs.indexOf('dataset.dashSlot = "workloads"');
+  const idxOverviewSlot = dashJs.indexOf('dataset.dashSlot = "overview"');
+  assert.ok(idxWorkloadsSlot > 0 && idxOverviewSlot > idxWorkloadsSlot, 'workloads slot must precede overview slot');
+  assert.match(dashJs, /dash-box dash-flow"\s*\+\s*\(list \? "" : " dash-span-full"\)/);
+  assert.match(dashJs, /metric\.dataset\.tone\s*=\s*tone/);
+  assert.match(dashJs, /if \((?:list \|\| )?hasWorkloads\)\s*\{\s*if \(detailsSlot\) detailsSlot\.replaceChildren\(\);/);
+  assert.match(dashJs, /add\(gateRow,\s*"md-linear-progress",\s*"dash-gate-bar"\)/);
+  assert.match(dashJs, /dash-release-state-badge/);
+  assert.match(dashJs, /dash-blocker-mobile-chip/);
+  assert.match(dashJs, /dash-release-more-fold/);
 
-  // 4. Symmetric KO/EN i18n keys
-  for (const key of ['dashboard.moreBlockers', 'dashboard.viewAllReleases']) {
+  // 4. CSS semantic tones (light + dark) & mobile compact rules
+  assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="info"\]/);
+  assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="warn"\]/);
+  assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="error"\]/);
+  assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="neutral"\]/);
+  assert.match(dashCss, /\[data-theme="dark"\] \.dash/);
+  assert.match(dashCss, /\.dash-actions \.dash-row\[data-tone="error"\]/);
+  assert.match(dashCss, /\.dash-release-state-badge\[data-tone="done"\]/);
+  assert.match(dashCss, /\.dash-gate-progress \.dash-gate-bar\[data-tone="failed"\]/);
+  assert.match(dashCss, /@media\(max-width:880px\)[\s\S]*\.dash-blocker-desktop-list\s*\{\s*display:none;\s*\}/);
+  assert.match(dashCss, /@media\(max-width:880px\)[\s\S]*\.dash > \.dash-slot \.dash-blocker-mobile-chip\s*\{\s*display:inline-flex;\s*\}/);
+
+  // 5. Symmetric KO/EN i18n keys
+  for (const key of ['dashboard.moreBlockers', 'dashboard.viewAllReleases', 'dashboard.blockersCount', 'dashboard.moreReleases', 'dashboard.moreStages']) {
     assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
     assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
   }
+});
+
+test('CASE-NERV-1150: dashboard uses stable per-section signatures excluding data.at/latest_output, patches topbar in-place, and splits grid sections cleanly', () => {
+  const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+
+  assert.match(dashJs, /renderPanel\(topbarSlot,\s*"dashboard-topbar",\s*"v1"/, 'dashboard-topbar must mount once with static key v1');
+  assert.match(dashJs, /renderPanel\(overviewSlot,\s*"dashboard-grid-shell",\s*"v1"/, 'dashboard-grid-shell must mount once with static key v1');
+  assert.match(dashJs, /renderPanel\(grid,\s*"dashboard-flow",\s*flowSig/);
+  assert.match(dashJs, /renderPanel\(grid,\s*"dashboard-actions",\s*actionsSig/);
+  assert.match(dashJs, /renderPanel\(grid,\s*"dashboard-releases",\s*releasesSig/);
+  assert.match(dashJs, /renderPanel\(detailsSlot,\s*"dashboard-details",\s*detailsSig/);
+  assert.doesNotMatch(dashJs, /const overviewKey\s*=\s*JSON\.stringify\(\{\.\.\.data/, 'must not hash raw data with volatile data.at/latest_output');
+
+  const baseData = (overrides = {}) => ({
+    at: overrides.at ?? 1700000000000,
+    errors: overrides.errors ?? [],
+    cases: [{
+      case_id: 'CASE-101',
+      goal: 'Running work',
+      state: 'cell_running',
+      zone: 'secure',
+      workspace_id: 'nerv',
+      assigned_seat: 'ui-ux',
+      updated_at: overrides.updatedAt ?? '2026-12-29T00:00:00Z',
+      active_runs: [{ run_id: 'RUN-1', latest_output: overrides.latestOutput ?? 'chunk 1', updated_at: overrides.updatedAt ?? '2026-12-29T00:00:00Z' }]
+    }],
+    runs: [],
+    routines: [],
+    decisions: [],
+    releases: [{
+      release: { release_id: 'REL-1', version: 'v0.10.105', state: 'testing', deployment: { candidate_sha: 'abcdef01' } },
+      readiness: { milestones_passed: overrides.passed ?? 2, milestones_total: 4, blockers: ['staging'] }
+    }],
+    seats: { 'ui-ux': { seat_id: 'ui-ux', display_name: 'UI/UX' } }
+  });
+
+  const makeSigs = (d, lang = 'ko') => {
+    context.lang = lang;
+    const model = context.dashboardModel(d, 'secure', 'nerv', { type: '', seat_id: '', status: '' });
+    return context.buildDashboardSectionSignatures({
+      model,
+      data: d,
+      list: false,
+      filters: { type: '', seat_id: '', status: '' },
+      incomplete: false,
+      hasWorkloads: false,
+      seatName: id => (id === 'ui-ux' ? 'UI/UX' : id),
+      hasWorkMenu: true,
+      hasReleasesMenu: true,
+      label: k => k,
+      lang
+    });
+  };
+
+  const s1 = makeSigs(baseData({ at: 1000, latestOutput: 'line 1', updatedAt: '2026-12-29T00:00:01Z' }));
+  const s2 = makeSigs(baseData({ at: 9999, latestOutput: 'line 2 streaming...', updatedAt: '2026-12-29T00:00:59Z' }));
+  assert.equal(s1.flowSig, s2.flowSig, 'flowSig must ignore data.at and latest_output');
+  assert.equal(s1.actionsSig, s2.actionsSig, 'actionsSig must ignore data.at and latest_output');
+  assert.equal(s1.releasesSig, s2.releasesSig, 'releasesSig must ignore data.at and latest_output');
+  assert.equal(s1.detailsSig, s2.detailsSig, 'detailsSig must ignore data.at and latest_output');
+
+  const sRel = makeSigs(baseData({ at: 9999, passed: 4 }));
+  assert.notEqual(s1.releasesSig, sRel.releasesSig, 'releasesSig must change when release readiness changes');
+  assert.equal(s1.flowSig, sRel.flowSig, 'flowSig must remain unchanged on release-only change');
+  assert.equal(s1.actionsSig, sRel.actionsSig, 'actionsSig must remain unchanged on release-only change');
+
+  const sEn = makeSigs(baseData({ at: 1000 }), 'en');
+  assert.notEqual(s1.flowSig, sEn.flowSig, 'signatures must update when lang changes');
+  assert.notEqual(s1.releasesSig, sEn.releasesSig, 'releasesSig must update when lang changes');
 });

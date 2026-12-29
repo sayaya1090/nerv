@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -180,12 +179,6 @@ func (g *GitHubConnector) now() time.Time {
 	return time.Now()
 }
 
-func (g *GitHubConnector) rateLimitResetUntil() time.Time {
-	g.cacheMu.Lock()
-	defer g.cacheMu.Unlock()
-	return g.rateLimitUntil
-}
-
 func (g *GitHubConnector) getCachedETag(fullURL string) (ghETagEntry, bool) {
 	g.cacheMu.Lock()
 	defer g.cacheMu.Unlock()
@@ -218,80 +211,32 @@ func (g *GitHubConnector) storeCachedETag(fullURL string, ent ghETagEntry) {
 	g.etagCache[fullURL] = ent
 }
 
-func (g *GitHubConnector) recordRateLimit(resp *http.Response, now time.Time) {
-	if resp == nil {
-		return
-	}
-	remStr := strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining"))
-	resetStr := strings.TrimSpace(resp.Header.Get("X-RateLimit-Reset"))
-	retryAfterStr := strings.TrimSpace(resp.Header.Get("Retry-After"))
-
-	isRateLimitedStatus := resp.StatusCode == http.StatusTooManyRequests ||
-		(resp.StatusCode == http.StatusForbidden && (remStr == "0" || retryAfterStr != ""))
-	isProactiveExhausted := resp.StatusCode >= 200 && resp.StatusCode < 400 && remStr == "0" && resetStr != ""
-
-	if !isRateLimitedStatus && !isProactiveExhausted {
-		return
-	}
-
-	var until time.Time
-	if retryAfterStr != "" {
-		if secs, err := strconv.Atoi(retryAfterStr); err == nil && secs > 0 {
-			until = now.Add(time.Duration(secs) * time.Second)
-		} else if t, err := http.ParseTime(retryAfterStr); err == nil && t.After(now) {
-			until = t
-		}
-	}
-	if until.IsZero() && resetStr != "" {
-		if unixSec, err := strconv.ParseInt(resetStr, 10, 64); err == nil && unixSec > 0 {
-			t := time.Unix(unixSec, 0)
-			if t.After(now) {
-				until = t
-			}
-		}
-	}
-	if until.IsZero() {
-		until = now.Add(defaultGitHubRateBackoff)
-	}
-	if maxUntil := now.Add(maxGitHubRateBackoff); until.After(maxUntil) {
-		until = maxUntil
-	}
-	if minUntil := now.Add(5 * time.Second); until.Before(minUntil) {
-		until = minUntil
-	}
-
-	g.cacheMu.Lock()
-	if until.After(g.rateLimitUntil) {
-		g.rateLimitUntil = until
-	}
-	g.cacheMu.Unlock()
-}
-
 func (g *GitHubConnector) doGETPage(ctx context.Context, fullURL string, dst any) (string, error) {
 	nextLink, _, err := g.doGETPageConditional(ctx, fullURL, dst)
 	return nextLink, err
 }
 
 func (g *GitHubConnector) doGETPageConditional(ctx context.Context, fullURL string, dst any) (string, bool, error) {
-	now := g.now()
-	if until := g.rateLimitResetUntil(); now.Before(until) {
-		return "", false, fmt.Errorf("github API GET %s skipped: rate limit exceeded until %s", RedactedOrigin(fullURL), until.UTC().Format(time.RFC3339))
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
 	if err != nil {
 		return "", false, err
 	}
 	g.applyHeaders(req)
-	cached, hasCached := g.getCachedETag(fullURL)
+	return g.readPage(req, githubReadKey(req), dst)
+}
+
+func (g *GitHubConnector) readPage(req *http.Request, key string, dst any) (string, bool, error) {
+	fullURL := req.URL.String()
+	cached, hasCached := g.getCachedETag(key)
 	if hasCached && cached.etag != "" {
 		req.Header.Set("If-None-Match", cached.etag)
 	}
-	resp, err := g.client.Do(req)
+	resp, err := g.doAPI(req)
 	if err != nil {
-		return "", false, sanitizeHTTPError("github", http.MethodGet, fullURL, err)
+		return "", false, err
 	}
 	defer resp.Body.Close()
-	g.recordRateLimit(resp, now)
+
 	if resp.StatusCode == http.StatusNotModified && hasCached {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConnectorResponseBytes))
 		if err := json.Unmarshal(cached.body, dst); err != nil {
@@ -304,18 +249,15 @@ func (g *GitHubConnector) doGETPageConditional(ctx context.Context, fullURL stri
 		return "", false, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if until := g.rateLimitResetUntil(); now.Before(until) {
-			return "", false, fmt.Errorf("github API GET %s failed: HTTP %d (rate limit resets at %s)", RedactedOrigin(fullURL), resp.StatusCode, until.UTC().Format(time.RFC3339))
-		}
 		return "", false, fmt.Errorf("github API GET %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
 	}
 	nextLink := parseSameOriginLinkNext(resp.Header.Get("Link"), g.prof.APIBaseURL)
 	if etag := strings.TrimSpace(resp.Header.Get("ETag")); etag != "" {
-		g.storeCachedETag(fullURL, ghETagEntry{
+		g.storeCachedETag(key, ghETagEntry{
 			etag:     etag,
 			body:     slices.Clone(raw),
 			nextLink: nextLink,
-			storedAt: now,
+			storedAt: g.now(),
 		})
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
@@ -343,12 +285,11 @@ func (g *GitHubConnector) doMethodResult(ctx context.Context, method, fullURL st
 	}
 	g.applyHeaders(req)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := g.client.Do(req)
+	resp, err := g.doAPI(req)
 	if err != nil {
-		return sanitizeHTTPError("github", method, fullURL, err)
+		return err
 	}
 	defer resp.Body.Close()
-	g.recordRateLimit(resp, g.now())
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("github API %s %s failed: HTTP %d", method, RedactedOrigin(fullURL), resp.StatusCode)

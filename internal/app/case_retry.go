@@ -40,7 +40,7 @@ func operatorHold(c *caseflow.Case, events []ledger.Event) string {
 				continue
 			}
 			switch p.Action {
-			case "resume_autonomous", "retry_autonomous", "custom_directive":
+			case caseflow.AssignRepair, "resume_autonomous", "retry_autonomous", "custom_directive":
 				return ""
 			case "defer", "hold":
 				return "결재 보류"

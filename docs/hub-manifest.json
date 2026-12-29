@@ -34,7 +34,18 @@
       "path": "docs/provider-quota-v1.md",
       "artifact_uri": "docs/provider-quota-v1",
       "title": "런타임 공급자 쿼터 API v1",
-      "derived_from": ["docs/contracts"]
+      "derived_from": ["docs/contracts"],
+      "lineage_review": {
+        "workspace_id": "nerv",
+        "zone": "secure",
+        "version": 1,
+        "sha256": "268e49a792410d6bad810949c527795c0af918192a46603a6b61fe7869849cee",
+        "upstream_sha256": {
+          "docs/contracts@v14": "e5dbc4599e9888ab9ec86729f8d2f1a5ba977a18763d613d2b20fade9a8e9fd4"
+        },
+        "case_id": "CASE-STALE-BD4C99DA",
+        "result_sha256": "52395ff1a2c1a51ad9847217743eec6e1efa01215790768cefb0786c84835da4"
+      }
     },
     {
       "path": "docs/UX_DESIGN.md",
@@ -53,6 +64,23 @@
       "artifact_uri": "docs/agent-guide",
       "title": "NERV 에이전트 운영 및 UI 가이드 정본",
       "derived_from": ["docs/web-ui"]
+    },
+    {
+      "path": "docs/antigravity-memory.md",
+      "artifact_uri": "docs/antigravity-memory",
+      "title": "Antigravity 비대화형 기억 검증",
+      "derived_from": ["docs/agent-guide"],
+      "lineage_review": {
+        "workspace_id": "nerv",
+        "zone": "secure",
+        "version": 1,
+        "sha256": "f662acc486b4e04f61a756ebd25e7e7e64a11955aea9ae1b47623771d680d580",
+        "upstream_sha256": {
+          "docs/agent-guide@v41": "468e6095f71fc8627b2c157cb9c892fa1e5475cffd0086f0d3dc8b630b0486c1"
+        },
+        "case_id": "CASE-STALE-AF933BB3",
+        "result_sha256": "38262df62b32d5de6cc457ae294812a5b793e417c933c37754b2822ce6adf028"
+      }
     },
     {
       "path": "docs/CONSOLE_ACCESS.md",
@@ -83,6 +111,18 @@
       "artifact_uri": "docs/release-projects",
       "title": "NERV 배포 스테이지 및 릴리즈 프로젝트 명세",
       "derived_from": ["docs/architecture"]
+    },
+    {
+      "path": "docs/BACK_MERGE_POLICY.md",
+      "artifact_uri": "docs/back-merge-policy",
+      "title": "릴리즈 역병합 Actions 정책",
+      "derived_from": ["docs/release-projects"]
+    },
+    {
+      "path": "docs/RELEASE_TAG_POLICY.md",
+      "artifact_uri": "docs/release-tag-policy",
+      "title": "태그 게시 작업과 릴리즈 노트",
+      "derived_from": ["docs/release-projects"]
     },
     {
       "path": "docs/RELEASE_TEST_MILESTONES.md",

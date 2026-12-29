@@ -76,6 +76,9 @@ func sameReleaseRepository(a, b delivery.Release) bool {
 var propagationVersion = regexp.MustCompile(`^v?[0-9]+[.][0-9]+[.][0-9]+$`)
 
 func forwardScopeReason(src, dst delivery.Release) string {
+	if src.PRForbidden() || dst.PRForbidden() {
+		return "pr_forbidden"
+	}
 	if !src.Zone.Valid() || src.WorkspaceID != dst.WorkspaceID || src.Zone != dst.Zone || !sameReleaseRepository(src, dst) ||
 		(strings.TrimSpace(src.TargetRepoID) == "") != (strings.TrimSpace(dst.TargetRepoID) == "") ||
 		(strings.TrimSpace(src.TargetRepoID) == "" && (strings.TrimSpace(src.Deployment.Connector) == "" || src.Deployment.Connector != dst.Deployment.Connector)) {
@@ -112,6 +115,11 @@ func (s *Service) forwardCheck(ctx context.Context, src, dst delivery.Release, h
 	}
 	if base == "" || head == "" || base == head || dst.State == delivery.ReleaseBackMerging || dst.State == delivery.ReleaseReleased || dst.State == delivery.ReleaseRolledBack || s.GetReleaseArchive(dst.ReleaseID, dst.Zone, dst.Zone).Archived {
 		r.SkippedReason = "invalid_forward_target"
+		return r
+	}
+	if err := s.requireUnusedVersion(ctx, dst); err != nil {
+		r.SkippedReason = "publication_blocked"
+		r.Error = err.Error()
 		return r
 	}
 	conn, _, ok := s.resolveGitHubOpsConnector(dst, dst.Deployment.Connector, "")
@@ -272,6 +280,13 @@ func (s *Service) mergeReleaseBranchViaPR(
 		return res
 	}
 
+	if res.BaseBranch == rel.EffectiveReleaseBranch() {
+		if err := s.recheckUnpublishedPlan(ctx, rel); err != nil {
+			res.SkippedReason = "publication_blocked"
+			res.Error = err.Error()
+			return res
+		}
+	}
 	if live.Mergeable != nil && !*live.Mergeable {
 		return triggerConflict("merge PR has merge conflicts")
 	}

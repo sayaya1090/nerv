@@ -341,6 +341,9 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 			defer stopBg()
 		}
 	}
+	if req.Context != nil && strings.TrimSpace(req.Context.Path) != "" {
+		runCtx = app.WithDockContextPath(runCtx, req.Context.Path)
+	}
 	inq, err := s.svc.AskSeatFromDock(runCtx, askZone, seatID, req.SessionID, question, req.RequestID)
 	if err != nil {
 		status := http.StatusBadRequest

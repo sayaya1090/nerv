@@ -154,10 +154,6 @@ func (g *GitHubConnector) FetchRunFailureLog(ctx context.Context, check delivery
 }
 
 func (g *GitHubConnector) downloadJobFailureLog(ctx context.Context, jobID int64) (string, error) {
-	now := g.now()
-	if until := g.rateLimitResetUntil(); now.Before(until) {
-		return "", fmt.Errorf("github log download skipped: rate limit exceeded until %s", until.UTC().Format(time.RFC3339))
-	}
 	logURL := fmt.Sprintf("%s/repos/%s/actions/jobs/%d/logs", g.prof.APIBaseURL, g.prof.Repo, jobID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, logURL, nil)
 	if err != nil {
@@ -165,11 +161,10 @@ func (g *GitHubConnector) downloadJobFailureLog(ctx context.Context, jobID int64
 	}
 	g.applyHeaders(req)
 
-	resp, err := g.client.Do(req)
+	resp, err := g.doAPI(req)
 	if err != nil {
-		return "", sanitizeHTTPError("github", http.MethodGet, logURL, err)
+		return "", err
 	}
-	g.recordRateLimit(resp, now)
 
 	if resp.StatusCode == http.StatusFound || resp.StatusCode == http.StatusTemporaryRedirect || resp.StatusCode == http.StatusSeeOther {
 		loc, locErr := resp.Location()
@@ -200,7 +195,7 @@ func (g *GitHubConnector) downloadJobFailureLog(ctx context.Context, jobID int64
 			if err != nil {
 				return "", err
 			}
-			resp, err = g.client.Do(dlReq)
+			resp, err = g.doAPI(dlReq)
 			if err != nil {
 				return "", err
 			}

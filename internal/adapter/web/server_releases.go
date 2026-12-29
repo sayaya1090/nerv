@@ -226,39 +226,39 @@ func (s *Server) handleArchiveRelease(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ProjectID         string                            `json:"project_id,omitempty"`
-		TargetIDs         []string                          `json:"target_ids,omitempty"`
-		StageStrategies   map[string]string                 `json:"stage_strategies,omitempty"`
-		TargetRepoID      string                            `json:"target_repo_id,omitempty"`
-		ReleaseBranch     string                            `json:"release_branch,omitempty"`
-		BaseBranch        string                            `json:"base_branch,omitempty"`
-		ReleaseID         string                            `json:"release_id"`
-		Version           string                            `json:"version"`
-		Title             string                            `json:"title"`
-		Zone              zone.Zone                         `json:"zone,omitempty"`
-		FreezeDate        string                            `json:"freeze_date,omitempty"`
-		ReleaseDate       string                            `json:"release_date,omitempty"`
-		Environment       string                            `json:"environment,omitempty"`
-		Strategy          string                            `json:"strategy,omitempty"`
-		RollbackRef       string                            `json:"rollback_ref,omitempty"`
-		CandidateSHA      string                            `json:"candidate_sha,omitempty"`
-		Candidates        []delivery.ReleaseCandidateTarget `json:"candidates,omitempty"`
-		Connector         string                            `json:"connector,omitempty"`
-		RequiredWorkflows []string                          `json:"required_workflows,omitempty"`
-		WorkflowsCSV      string                            `json:"workflows_csv,omitempty"`
-		GitOpsConnector   string                            `json:"gitops_connector,omitempty"`
-		GitOpsApp         string                            `json:"gitops_app,omitempty"`
-		CanaryConnector   string                            `json:"canary_connector,omitempty"`
-		CanaryWindow      string                            `json:"canary_window,omitempty"`
-		IncludedCases     []string                          `json:"included_cases,omitempty"`
-		CasesCSV          string                            `json:"cases_csv,omitempty"`
-		IncludedIssues    []string                          `json:"included_issues,omitempty"`
-		IssuesCSV         string                            `json:"issues_csv,omitempty"`
-		PinnedPRs         []delivery.PinnedReleasePR        `json:"pinned_prs,omitempty"`
-		DeployCaseID      string                            `json:"deploy_case_id,omitempty"`
-		DeployDecisionID  string                            `json:"deploy_decision_id,omitempty"`
-		TestPlanReview    *delivery.TestPlanReview          `json:"test_plan_review,omitempty"`
-		TestSchedule      []delivery.TestMilestone          `json:"test_schedule,omitempty"`
+		ProjectID            string                            `json:"project_id,omitempty"`
+		TargetIDs            []string                          `json:"target_ids,omitempty"`
+		StageStrategies      map[string]string                 `json:"stage_strategies,omitempty"`
+		TargetRepoID         string                            `json:"target_repo_id,omitempty"`
+		ReleaseBranch        string                            `json:"release_branch,omitempty"`
+		BaseBranch           string                            `json:"base_branch,omitempty"`
+		ReleaseID            string                            `json:"release_id"`
+		Version              string                            `json:"version"`
+		Title                string                            `json:"title"`
+		Zone                 zone.Zone                         `json:"zone,omitempty"`
+		FreezeDate           string                            `json:"freeze_date,omitempty"`
+		ReleaseDate          string                            `json:"release_date,omitempty"`
+		Environment          string                            `json:"environment,omitempty"`
+		Strategy             string                            `json:"strategy,omitempty"`
+		RollbackRef          string                            `json:"rollback_ref,omitempty"`
+		CandidateSHA         string                            `json:"candidate_sha,omitempty"`
+		Candidates           []delivery.ReleaseCandidateTarget `json:"candidates,omitempty"`
+		Connector            string                            `json:"connector,omitempty"`
+		RequiredWorkflows    []string                          `json:"required_workflows,omitempty"`
+		WorkflowsCSV         string                            `json:"workflows_csv,omitempty"`
+		GitOpsConnector      string                            `json:"gitops_connector,omitempty"`
+		GitOpsApp            string                            `json:"gitops_app,omitempty"`
+		CanaryConnector      string                            `json:"canary_connector,omitempty"`
+		CanaryWindow         string                            `json:"canary_window,omitempty"`
+		IncludedCases        []string                          `json:"included_cases,omitempty"`
+		CasesCSV             string                            `json:"cases_csv,omitempty"`
+		IncludedIssues       []string                          `json:"included_issues,omitempty"`
+		IssuesCSV            string                            `json:"issues_csv,omitempty"`
+		PinnedPRs            []delivery.PinnedReleasePR        `json:"pinned_prs,omitempty"`
+		DeployCaseID         string                            `json:"deploy_case_id,omitempty"`
+		DeployDecisionID     string                            `json:"deploy_decision_id,omitempty"`
+		TestPlanReview       *delivery.TestPlanReview          `json:"test_plan_review,omitempty"`
+		TestSchedule         []delivery.TestMilestone          `json:"test_schedule,omitempty"`
 		AutoMergePRs         *bool                             `json:"auto_merge_prs,omitempty"`
 		AutoResolveConflicts *bool                             `json:"auto_resolve_conflicts,omitempty"`
 		MergeMethod          delivery.PRMergeMethod            `json:"merge_method,omitempty"`
@@ -419,6 +419,7 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	if rel.Deployment.RollbackRef == "" {
 		rel.Deployment.RollbackRef = rollback
 	}
+	rel.AutoMergePRs = req.AutoMergePRs == nil || *req.AutoMergePRs
 	artURI, err := s.svc.PlanRelease(r.Context(), rel)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -430,7 +431,12 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
-	autoMergeEnabled := req.AutoMergePRs == nil || *req.AutoMergePRs
+	if plans, e := s.svc.ListReleases(r.Context(), rel.Zone); e == nil {
+		if plan, ok := plans[rel.ReleaseID]; ok {
+			rel = plan
+		}
+	}
+	autoMergeEnabled := rel.AutoMergePRs && !rel.PRForbidden()
 	var autoMergeRes *app.AutoMergeReleasePRsResult
 	if autoMergeEnabled && len(rel.IncludedCases) > 0 {
 		actorID := "operator"
@@ -447,11 +453,6 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 			if am.CandidateSHA != "" {
 				rel.Deployment.CandidateSHA = am.CandidateSHA
 			}
-			if rels, lErr := s.svc.ListReleases(r.Context(), rel.Zone); lErr == nil {
-				if fresh, ok := rels[rel.ReleaseID]; ok {
-					rel = fresh
-				}
-			}
 		}
 	}
 	s.broadcastSSE(zone.Secure)
@@ -464,6 +465,14 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 			dispatchError = err.Error()
 		} else {
 			s.watchReleaseTests(rel.ReleaseID)
+		}
+	}
+	// Return the policy pinned by PlanRelease, not the caller's draft.
+	if autoMergeRes != nil || rel.ProjectID != "" || len(rel.TargetIDs) > 0 {
+		if rels, err := s.svc.ListReleases(r.Context(), rel.Zone); err == nil {
+			if saved, found := rels[rel.ReleaseID]; found {
+				rel = saved
+			}
 		}
 	}
 	resp := map[string]any{

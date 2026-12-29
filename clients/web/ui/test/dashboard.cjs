@@ -11,17 +11,37 @@ async function check(browser, width) {
   page.setDefaultTimeout(7000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
+  let mutations = 0, preview = false;
+  const review = ['426','427','NERV-1144','NERV-1145','NERV-1148','NERV-1149','NERV-1150','NERV-1151','STALE-BD4C99DA'];
+  const failed = {'81e90605-r2':'427','147cb5bd-r2':'NERV-1144','3171edbc-r2':'NERV-1149','eadcb86e':'NERV-1150','7bd6e1b7':'STALE-BD4C99DA'};
+  const legacy = [
+    ...review.map(id => ({case_id:'CASE-'+id,state:'coordinating',progress:{state:'review',next:'Compare candidate'},
+      peer_work:Object.entries(failed).filter(([,p])=>p===id).map(([key])=>({id:key,to:'ui',child_case:'CASE-peer-'+key,status:'delivered',failed:true,request:'Review UI'}))})),
+    ...['415','416','421'].map(id=>({case_id:'CASE-'+id,state:'investigating',progress:{state:'superseded',history:true,target:id==='415'?'CASE-424':'CASE-425'}})),
+    ...Object.entries(failed).map(([key,p])=>({case_id:'CASE-peer-'+key,state:'at_risk',parent_case:'CASE-'+p,progress:{state:'failed_handoff',history:true,target:'CASE-'+p}}))
+  ].map(c=>({...c,zone:'secure',workspace_id:'nerv',goal:'Review '+c.case_id,assigned_seat:'qa'}));
+  legacy[1].dispatch_history = ['assignment','manual','consult_resume'].flatMap((source,i)=>
+    ['queued','dispatch','started'].map((phase,k)=>({source,phase,seat_id:'qa',at:'2026-12-29T00:0'+i+':0'+k+'Z',
+      request_id:'REQ-'+i,position:k===0?1:0,run_id:k===2?'RUN-TRACE-'+i:''})));
   let fail = false, viewer = false, recovered = false, calls = 0;
-  let empty = false, releaseFailure = false, resume;
+  let empty = false, releaseFailure = false, withWorkloads = true, withFailedKpi = false, resume;
   const held = new Promise(resolve => { resume = resolve; });
   const stamp = new Date().toISOString();
   await page.routeWebSocket('**/api/stream?*', socket => socket.onMessage(() => {}));
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
     if (url.origin !== origin) return route.abort();
+    if (req.method() !== 'GET' && /^\/api\/(cases|releases|issues)(\/|$)/.test(url.pathname)) mutations++;
     const send = json => route.fulfill({json});
-    if (empty && ['/api/inbox','/api/cases','/api/routines/runs','/api/releases'].includes(url.pathname)) {
-      return send({items:[],cases:[],runs:[],routines:[],releases:[]});
+    if (preview && url.pathname === '/api/cases/CASE-427/solve' && req.method()==='POST') {
+      assert.equal(req.postDataJSON().seat_id,'qa');
+      legacy[1].progress={state:'queued',owner:'qa'};
+      legacy[1].queued=true;
+      legacy[1].queue_position=1;
+      return send({async:true,queued:true,queue_position:1,request_id:'REQ-RECOVERY'});
+    }
+    if (empty && ['/api/inbox','/api/cases','/api/routines/runs','/api/releases','/api/agents'].includes(url.pathname)) {
+      return send({items:[],cases:[],runs:[],routines:[],releases:[],agents:[],companion_workloads:[]});
     }
     switch (url.pathname) {
       case '/auth/options': return send({});
@@ -29,7 +49,7 @@ async function check(browser, width) {
       case '/api/menus': return send({
         zone:'secure', workspace:{workspace_id:'nerv',name:'Nerv',role:viewer?'viewer':'admin'},
         workspaces:[{workspace_id:'nerv',name:'Nerv'}],can_operate:!viewer,
-        menus:['dashboard',...viewer?[]:['inbox'],'cases','releases','seats','hub'].map(id => ({id,title:id,path:id==='seats'?'/companions':id==='cases'?'/work':'/'+id}))
+        menus:['dashboard',...viewer?[]:['inbox'],'cases','releases','seats','agents','hub'].map(id => ({id,title:id,path:id==='seats'?'/companions':id==='cases'?'/work':'/'+id}))
       });
       case '/api/inbox':
         calls++;
@@ -38,24 +58,48 @@ async function check(browser, width) {
           {case_id:'CASE-VERY-LONG-IDENTIFIER-2026-REGRESSION-CHECK',zone:'secure',decision_id:'D-SINGLE',kind:'review',headline:'Single approval'}
         ]});
       case '/api/cases':
+        if (preview) return send({cases:legacy});
         return send({cases:[
           {case_id:'CASE-337',goal:'Review prod',state:'coordinating',zone:'secure',workspace_id:'nerv',
             dashboard:{held:true,checked:3,attempts:2,last_at:stamp},verification_target:{release_id:'REL-1',stage_id:'prod'}},
           {case_id:'CASE-2',goal:'Testing',zone:'secure',state:'cell_running',assigned_seat:'qa',active_runs:[{run_id:'RUN-2',updated_at:stamp,latest_output:'testing',seat_id:'qa'}]},
+          ...Array.from({length:3},(_,i)=>({case_id:'EXPIRED-'+i,state:'investigating',progress:{history:true,state:'superseded'}})),
+          ...Array.from({length:5},(_,i)=>({case_id:'DELIVERED-'+i,state:'at_risk',progress:{history:true,state:'failed_handoff'}})),
+          ...Array.from({length:9},(_,i)=>({case_id:'WAIT-'+i,state:'coordinating',assigned_seat:'qa',progress:{state:'waiting'}})),
           {case_id:'WRONG',zone:'open',state:'at_risk'}, {case_id:'FOREIGN',workspace_id:'other',state:'at_risk'}
         ]});
       case '/api/routines/runs':
         if (fail) return route.fulfill({status:503,json:{error:'busy'}});
-        return send({runs:[{run_id:'RUN-HIST-1',routine_id:'R1',seat_id:'bot',status:'succeeded',started_at:stamp,finished_at:stamp}],routines:[{id:'R1',title:'Daily',enabled:true,seat_id:'bot',next_run_at:stamp}]});
+        return send({
+          runs:[{run_id:'RUN-HIST-1',routine_id:'R1',seat_id:'bot',status:'succeeded',started_at:stamp,finished_at:stamp}],
+          routines:[
+            {id:'R1',title:'Daily',enabled:true,seat_id:'bot',next_run_at:stamp},
+            ...(withFailedKpi ? [{id:'R-FAIL',title:'Nightly',enabled:true,seat_id:'bot',last_status:'failed',last_run_at:stamp,consecutive_errors:1}] : [])
+          ]
+        });
       case '/api/releases':
         if (releaseFailure) {
           await held;
           return route.fulfill({status:503,json:{error:'busy'}});
         }
-        return send({releases:[{release:{release_id:'REL-1',version:'v2',state:'testing',stage_upstreams:{prod:['staging']},stage_states:{staging:'testing'}},
-          blocking_upstreams:{prod:'staging'}, readiness:{milestones_total:4,milestones_passed:3,blockers:['staging']}},
-          {release:{release_id:'REL-0',version:'v1',state:'released',deployment_receipts:[{stage_id:'prod',version:'v1',deployed_at:stamp}]},
-            readiness:{milestones_total:3}, back_merge:recovered ? {status:'merged'} : {status:'blocked',reason:'conflict'}}]});
+        return send({releases:[
+          {release:{release_id:'REL-1',version:'v2',state:'testing',stage_upstreams:{prod:['staging']},stage_states:{staging:'testing'}},
+            blocking_upstreams:{prod:'staging'}, readiness:{milestones_total:4,milestones_passed:3,blockers:['staging','gate-2','gate-3']}},
+          {release:{release_id:'REL-0',version:'v1',state:'released',deployment_receipts:[{stage_id:'prod',version:'v1',deployed_at:stamp},{stage_id:'staging',version:'v1',deployed_at:stamp}]},
+            readiness:{milestones_total:3}, back_merge:recovered ? {status:'merged'} : {status:'blocked',reason:'conflict'}},
+          {release:{release_id:'REL-2',version:'v3',state:'planned'}, readiness:{milestones_total:2,milestones_passed:0}}
+        ]});
+      case '/api/agents':
+        return send({
+          zone:'secure', workspace_id:'nerv', agents:[],
+          companion_workloads: withWorkloads ? [
+            {seat_id:'qa', display_name:'QA Bot', status:'running', delegate:'agy', model:'gemini',
+              cases_count_24h:1, routines_count_24h:0, current_work:[{kind:'case', id:'CASE-2', title:'Testing', status:'running'}],
+              recent_work:[], upcoming_work:[
+              {kind:'case',id:'WAIT-0',title:'Cross-check',progress:{state:'waiting',target:'console-build',owner:'qa',next:'Compare candidate'}},
+              {kind:'case',id:'WAIT-1',title:'Retry',queue_position:2}]}
+          ] : []
+        });
       case '/api/seats': return send({seats:{}});
     }
     if (url.pathname.startsWith('/api/')) return send({});
@@ -76,8 +120,26 @@ async function check(browser, width) {
     await board.waitFor();
     assert.equal(await page.locator('#nerv-view .dash').count(), 1, 'overview and details share one dashboard root');
     assert.equal(new URL(page.url()).pathname,'/dashboard');
+    // CASE-NERV-1132: companion workloads at top, 4-KPI flow restored with semantic tones, duplicate activeWork removed when workloads exist
+    await board.locator('#companion-workloads-panel').waitFor();
+    assert.equal(await board.locator('.dash-flow').count(), 1, 'flow KPI section must be present on /dashboard');
+    assert.equal(await board.locator('.dash-flow .dash-metrics a.dash-kpi').count(), 4, 'flow must render all 4 KPI cards');
+    assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="running"]').getAttribute('data-tone'), 'info');
+    assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="delayed"]').getAttribute('data-tone'), 'warn');
+    assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="failed"]').getAttribute('data-tone'), 'neutral');
+    assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="scheduled"]').getAttribute('data-tone'), 'neutral');
+    assert.equal(await board.locator('.dash-active-work').count(), 0, 'duplicate activeWork must be omitted when companion_workloads is present');
+    const topOrderOk = await page.evaluate(() => {
+      const w = document.querySelector('#companion-workloads-panel')?.getBoundingClientRect();
+      const f = document.querySelector('.dash-flow')?.getBoundingClientRect();
+      const a = document.querySelector('.dash-actions')?.getBoundingClientRect();
+      const r = document.querySelector('.dash-releases')?.getBoundingClientRect();
+      return Boolean(w && f && a && r && w.top < f.top && f.top < a.top && f.top < r.top);
+    });
+    assert.equal(topOrderOk, true, 'companion workloads must appear above flow, actions, and releases');
     assert.equal(await page.locator('.dash-actions article').count(),4);
     assert.match(await page.locator('.dash-actions article').first().innerText(),/conflict/);
+    assert.equal(await page.locator('.dash-actions article').first().getAttribute('data-tone'), 'error');
     assert.match(await board.innerText(),/×2/);
     // CASE-NERV-967: no ×1 or empty — placeholder in actions; meaningful timestamp label present; no card overflow on 360px/1440px
     const actionsText = await page.locator('.dash-actions').innerText();
@@ -86,33 +148,29 @@ async function check(browser, width) {
     assert.match(actionsText,/CASE-VERY-LONG-IDENTIFIER-2026-REGRESSION-CHECK/);
     const actionClipped = await page.locator('.dash-actions article').evaluateAll(cards => cards.some(c => c.scrollWidth > c.clientWidth + 1));
     assert.equal(actionClipped,false,'dashboard action card must not clip horizontally at width ' + width);
-    assert.doesNotMatch(await board.innerText(),/WRONG|FOREIGN/);
-    assert.match(await page.locator('.dash-releases').innerText(),/v1[\s\S]*released[\s\S]*blocked/);
+    assert.doesNotMatch(await board.innerText(),/WRONG|FOREIGN|EXPIRED-|DELIVERED-/);
+    const workload = await board.locator('#companion-workloads-panel').textContent();
+    assert.match(workload,/qa · console-build · Compare candidate/);
+    await board.locator('.workload-deck [aria-expanded="false"]').first().click();
+    assert.match(await board.locator('#companion-workloads-panel').textContent(),/#2/);
+    assert.match(await page.locator('.dash-releases').innerText(),/v1[\s\S]*released/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
     const columns = await page.locator('.dash-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
     assert.equal(columns,width<=430?1:2);
-    // CASE-NERV-977: KPI 4-col on desktop / 2x2 on mobile, actions above releases on mobile, live/candidate split, active work summary
-    const kpiCols = await page.locator('.dash-metrics').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
-    assert.equal(kpiCols, width <= 430 ? 2 : 4);
     assert.equal(await page.locator('.dash-release-group[data-release-group="live"]').count(), 1);
     assert.equal(await page.locator('.dash-release-group[data-release-group="candidates"]').count(), 1);
-    await page.locator('.dash-active-work .dash-view-all-work').waitFor();
-    assert.deepEqual(await board.locator('.dash-kpi').evaluateAll(links => links.map(a => a.dataset.flow)),
-      ['running','delayed','failed','scheduled']);
-    assert.equal(await board.locator('.dash-gate-progress progress').getAttribute('max'),'4');
-    assert.equal(await board.locator('.dash-gate-progress progress').getAttribute('value'),'3');
+    // CASE-NERV-1132: MD3 linear progress + semantic state badge + compact overflow fold + mobile blocker chip
+    const gateBar = board.locator('.dash-gate-progress md-linear-progress.dash-gate-bar').first();
+    assert.equal(await gateBar.getAttribute('data-total'),'4');
+    assert.equal(await gateBar.getAttribute('data-passed'),'3');
+    assert.equal(await gateBar.getAttribute('data-tone'),'blocked');
     assert.equal(await board.locator('.dash-gate-unknown').count(),1);
-    assert.match(await board.locator('.dash-active-work').textContent(),/qa/);
-    assert.match(await board.locator('.dash-active-work .dash-action-link').getAttribute('href'),/work\/runs\/RUN-2/);
-    // CASE-NERV-1008 / CASE-NERV-1068 / CASE-NERV-1097: flow ratio bar, 7d trend SVG, release stage lineage bar (hill chart & duplicate companion rails removed)
-    await board.locator('.dash-flow-ratio a').first().waitFor();
-    await board.locator('.dash-trend-svg').waitFor();
+    assert.ok((await board.locator('.dash-release-state-badge[data-tone]').count()) >= 2);
     assert.ok((await board.locator('.dash-stage-bar .dash-stage-node').count()) >= 2);
     assert.ok((await board.locator('.dash-stage-bar .dash-stage-node[data-tone="blocked"]').count()) >= 1);
     assert.equal(await board.locator('.dash-rails, .dash-rail-row').count(), 0, 'duplicate companion activity rails must be removed from /dashboard');
     assert.equal(await board.locator('.dash-hill, .dash-hill-svg').count(), 0, 'hill chart must be removed from /dashboard');
-    const vizClipped = await board.locator('.dash-flow-viz').evaluateAll(els => els.some(e => e.scrollWidth > e.clientWidth + 2));
-    assert.equal(vizClipped, false, 'dashboard visualizations must not clip horizontally at width ' + width);
+    assert.ok((await board.locator('.dash-release-more-fold').count()) >= 1, 'extra live stages or candidate releases must fold compactly');
     if (width <= 430) {
       const orderOk = await page.evaluate(() => {
         const a = document.querySelector('.dash-actions')?.getBoundingClientRect();
@@ -120,22 +178,58 @@ async function check(browser, width) {
         return Boolean(a && r && a.top < r.top);
       });
       assert.equal(orderOk, true, 'mobile dashboard must display actions before releases');
+      assert.equal(await board.locator('.dash-blocker-mobile-chip').first().isVisible(), true, 'mobile must show compact blocker chip');
+      assert.equal(await board.locator('.dash-blocker-desktop-list').first().isVisible(), false, 'mobile must hide verbose desktop blocker lines');
     }
-    const pickDashSelect = async (locator, val) => {
-      await locator.evaluate((el, v) => {
-        el.value = v;
-        el.dispatchEvent(new Event('change', {bubbles: true}));
-      }, val);
-    };
-    await pickDashSelect(page.locator('.dash-bar md-outlined-select[name="seat_id"]'), 'qa');
-    await page.waitForURL(/seat_id=qa/);
-    await pickDashSelect(page.locator('.dash-bar md-outlined-select[name="type"]'), 'case');
-    await page.waitForURL(/type=case/);
-    await page.locator('.dash-metrics [data-flow="scheduled"] strong').getByText('0').waitFor();
-    const running = page.locator('[data-flow="running"]');
-    assert.equal(await running.locator('strong').innerText(),'1');
-    if (width>430) {await running.focus();await page.keyboard.press('Enter');}
-    else await running.tap();
+    // Verify fallback activeWork when companion_workloads is empty
+    withWorkloads = false;
+    await page.locator('.dash-top .dash-refresh-btn').click();
+    await board.locator('.dash-active-work .dash-view-all-work').waitFor();
+    assert.match(await board.locator('.dash-active-work').textContent(),/qa/);
+    assert.match(await board.locator('.dash-active-work .dash-action-link').getAttribute('href'),/work\/runs\/RUN-2/);
+    withWorkloads = true;
+    await page.locator('.dash-top .dash-refresh-btn').click();
+    await board.locator('#companion-workloads-panel').waitFor();
+    assert.equal(await board.locator('.workload-kcard-id').filter({hasText:'WAIT-0'}).count(),1);
+    assert.doesNotMatch(await board.innerText(),/EXPIRED-|DELIVERED-/);
+    assert.equal(mutations,0,'dashboard review and refresh must never initiate recovery writes');
+    if (width === 1440 || width === 360) {
+      preview = true;
+      const goCase = async id => {
+        await page.evaluate(id=>window.NervConsole.go('/work/cases/'+id),id);
+        await page.locator('[data-case-detail]').first().waitFor();
+      };
+      assert.equal(new Set(legacy.map(c=>c.case_id)).size,17);
+      await goCase('CASE-415');
+      await page.getByText('Superseded · CASE-424',{exact:true}).first().waitFor();
+      await goCase('CASE-416');
+      await page.getByText('Superseded · CASE-425',{exact:true}).first().waitFor();
+      await goCase('CASE-peer-81e90605-r2');
+      await page.getByText('Failure delivered · CASE-427',{exact:true}).first().waitFor();
+      await goCase('CASE-427');
+      await page.getByText(/CASE-peer-81e90605-r2.*Work failed/).first().waitFor();
+      const trace = page.getByText('Recent execution requests',{exact:true});
+      await trace.click();
+      for(let i=0;i<3;i++) assert.equal(await page.getByText(new RegExp('RUN-TRACE-'+i)).count(),1);
+      await page.reload();
+      await login('/work/cases/CASE-427');
+      await trace.waitFor();
+      assert.equal(await trace.count(),1);
+      assert.equal(mutations,0,'preview must not create, solve or publish');
+      const submit = page.waitForResponse(r=>r.url().includes('/CASE-427/solve') && r.request().method()==='POST');
+      await page.locator('#solve-case-btn').evaluate(el=>{el.click();el.click();});
+      await submit;
+      await login('/work/cases/CASE-427');
+      await page.getByText('Queued #1',{exact:true}).first().waitFor();
+      assert.equal(mutations,1,'duplicate click and reload must produce only one solve and no case/PR writes');
+      console.log('PASS recovery double submit + reload, solve=1',width);
+      preview = false;
+      await login('/dashboard');
+      await board.waitFor();
+      console.log('PASS recovery preview 17, dispatch history and reload; preview writes=0',width);
+    }
+    // Legacy /work/runs?flow=1 list mode still works
+    await page.evaluate(() => window.NervConsole.go('/work/runs?flow=1&seat_id=qa&type=case&status=running'));
     await page.locator('.dash-flow article').waitFor();
     assert.equal(await page.locator('.dash-flow article').count(),1);
     assert.equal(new URL(page.url()).searchParams.get('ws'),'nerv');
@@ -157,12 +251,11 @@ async function check(browser, width) {
     fail=false;
     recovered=true;
     await page.locator('.dash-top .dash-refresh-btn').click();
-    await page.locator('.dash [role=alert]').waitFor({state:'detached'});
+    await board.locator('[data-dash-top-alert]').waitFor({state:'hidden'});
     assert.equal(await page.locator('.dash-actions article').count(),3);
     assert.doesNotMatch(await board.innerText(),/conflict/);
     if (width === 360 || width === 1440) {
       await page.evaluate(()=>window.NervConsole.go('/dashboard'));
-      await board.locator('.dash-kpi[data-flow="scheduled"] strong').getByText('1').waitFor();
       const refresh = board.locator('.dash-top .dash-refresh-btn');
       releaseFailure = true;
       await refresh.click();
@@ -171,18 +264,79 @@ async function check(browser, width) {
       await board.locator('.dash-releases .dash-alert').waitFor();
       assert.equal(await board.locator('.dash-release-group').count(),0);
       releaseFailure = false;
-      fail = true;
-      await refresh.click();
-      await board.locator('.dash-active-work .dash-alert').waitFor();
-      assert.deepEqual(await board.locator('.dash-kpi-count').allTextContents(),Array(4).fill('—'));
-      assert.equal(await board.locator('.dash-active-row').count(),1);
-      fail = false;
       empty = true;
       await refresh.click();
-      await board.locator('[role=alert]').waitFor({state:'detached'});
-      assert.deepEqual(await board.locator('.dash-kpi-count').allTextContents(),Array(4).fill('0'));
-      assert.equal(await board.locator('article').count(),0);
+      await board.locator('[role=alert]:visible').waitFor({state:'detached'});
+      assert.equal(await board.locator('.dash-actions article').count(),0);
+      assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="failed"]').getAttribute('data-tone'), 'neutral', '0 failed KPI must use neutral tone');
       empty = false;
+      withFailedKpi = true;
+      await refresh.click();
+      await board.locator('.dash-flow a.dash-kpi[data-flow="failed"][data-tone="error"]').waitFor();
+      await board.locator('.dash-actions article').first().waitFor();
+      // Verify WCAG AA contrast ratios (>= 4.5:1 text, >= 3.0:1 progress indicator) in both light and dark themes
+      for (const theme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.evaluate((th) => { document.documentElement.setAttribute('data-theme', th); }, theme);
+        await page.waitForTimeout(80);
+        const contrastReport = await page.evaluate(() => {
+          const parseColor = (str) => {
+            const m = String(str || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+            return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+          };
+          const resolveHexOrRgb = (val) => {
+            const tmp = document.createElement('span');
+            tmp.style.color = val;
+            document.body.append(tmp);
+            const c = getComputedStyle(tmp).color;
+            tmp.remove();
+            return parseColor(c);
+          };
+          const relLum = ([r, g, b]) => {
+            const f = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+            return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+          };
+          const ratio = (c1, c2) => {
+            const l1 = relLum(c1), l2 = relLum(c2);
+            return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          };
+          const results = [];
+          for (const kpi of document.querySelectorAll('.dash-flow a.dash-kpi')) {
+            const bg = parseColor(getComputedStyle(kpi).backgroundColor);
+            for (const subSel of ['.dash-kpi-label', '.dash-kpi-count']) {
+              const fg = parseColor(getComputedStyle(kpi.querySelector(subSel)).color);
+              results.push({ kind: `kpi:${kpi.dataset.flow}:${kpi.dataset.tone}:${subSel}`, ratio: Number(ratio(fg, bg).toFixed(2)), min: 4.5 });
+            }
+          }
+          for (const badge of document.querySelectorAll('.dash-releases .dash-release-state-badge')) {
+            const st = getComputedStyle(badge);
+            results.push({ kind: `release-badge:${badge.dataset.tone}`, ratio: Number(ratio(parseColor(st.color), parseColor(st.backgroundColor)).toFixed(2)), min: 4.5 });
+          }
+          for (const badge of document.querySelectorAll('.dash-actions .dash-priority-badge')) {
+            const st = getComputedStyle(badge);
+            results.push({ kind: `action-badge:${badge.dataset.tone}`, ratio: Number(ratio(parseColor(st.color), parseColor(st.backgroundColor)).toFixed(2)), min: 4.5 });
+          }
+          for (const bar of document.querySelectorAll('.dash-releases md-linear-progress.dash-gate-bar')) {
+            const st = getComputedStyle(bar);
+            const active = resolveHexOrRgb(st.getPropertyValue('--md-linear-progress-active-indicator-color').trim());
+            const track = resolveHexOrRgb(st.getPropertyValue('--md-linear-progress-track-color').trim());
+            if (active && track) {
+              results.push({ kind: `gate-bar:${bar.dataset.tone}`, ratio: Number(ratio(active, track).toFixed(2)), min: 3.0 });
+            }
+          }
+          return results;
+        });
+        assert.ok(contrastReport.length >= 10, `expected >=10 contrast checks in ${theme} theme`);
+        const failedContrast = contrastReport.filter(r => r.ratio < r.min);
+        assert.deepEqual(failedContrast, [], `WCAG contrast failure in ${theme} theme at width ${width}: ${JSON.stringify(failedContrast)}`);
+        console.log(`PASS contrast [${theme} ${width}px] min=${Math.min(...contrastReport.map(r => r.ratio)).toFixed(2)}:1 checks=${contrastReport.length}`);
+        if (process.env.ARTIFACT_DIR && (width === 1440 || width === 360)) {
+          await page.screenshot({ path: require('node:path').join(process.env.ARTIFACT_DIR, `dashboard-1132-${width}-${theme}.png`), fullPage: false });
+        }
+      }
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.evaluate(() => { document.documentElement.removeAttribute('data-theme'); });
+      withFailedKpi = false;
     }
     if (width>430) {
       viewer=true;

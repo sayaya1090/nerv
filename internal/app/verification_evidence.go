@@ -12,12 +12,12 @@ import (
 
 // Only an existing, validated observation can cross a candidate boundary.
 // The new verifier must independently attest the new inputs and replacement.
-func retainPages(m *delivery.TestMilestone) {
+func retainPages(m *delivery.TestMilestone, policy *delivery.ReleasePolicy) {
 	m.VerificationHold = nil
 	m.DefectRef = ""
 	old := m.DeploymentProof
 	m.DeploymentProof = nil
-	if m.IndependentDeployment() && !m.OfflinePublication() && old != nil && old.Offline == nil && old.Pages != nil && old.Pages.Valid() && old.Pages.Inputs.Complete() {
+	if m.IndependentDeployment() && !m.OfflinePublication() && old != nil && old.Offline == nil && old.Pages != nil && old.Pages.ValidFor(policy) && old.Pages.Inputs.Complete() {
 		m.DeploymentProof = &delivery.DeploymentProof{Pages: old.Pages}
 	}
 }
@@ -26,6 +26,7 @@ func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *deliv
 	if p == nil {
 		return m.DeploymentProof, nil
 	}
+	policy := r.Policy
 	next := *p
 	if !m.IndependentDeployment() || next.CandidateSHA == "" || next.CandidateSHA != r.Deployment.CandidateSHA {
 		return nil, errors.New("deployment proof must match the current independent deployment candidate")
@@ -44,7 +45,7 @@ func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *deliv
 			return nil, errors.New("offline verification cannot use Pages evidence")
 		}
 		m.DeploymentProof = &next
-		if next.Offline != nil && !m.ValidOfflineCall(next.CandidateSHA) {
+		if next.Offline != nil && !m.ValidOfflineCallFor(next.CandidateSHA, policy) {
 			return nil, errors.New("invalid offline call: verify approved hashes, runner isolation, outage observations, SSH push and restore")
 		}
 		return &next, nil
@@ -53,11 +54,11 @@ func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *deliv
 		return nil, errors.New("offline call is not Pages evidence")
 	}
 	if next.Pages != nil {
-		if next.Pages.DrillRunID != next.DrillRunID || next.Pages.SourceSHA != next.CandidateSHA || !next.Pages.Valid() || next.Pages.Inputs != next.Inputs {
+		if next.Pages.DrillRunID != next.DrillRunID || next.Pages.SourceSHA != next.CandidateSHA || !next.Pages.ValidFor(policy) || next.Pages.Inputs != next.Inputs {
 			return nil, errors.New("invalid Pages job, commit, inputs or outage window; omit pages and report blocked")
 		}
 		next.ReuseBasis = ""
-	} else if old := m.DeploymentProof; old != nil && old.Offline == nil && old.Pages != nil && old.Pages.Valid() {
+	} else if old := m.DeploymentProof; old != nil && old.Offline == nil && old.Pages != nil && old.Pages.ValidFor(policy) {
 		if old.Pages.SourceSHA == next.CandidateSHA && old.CandidateSHA == next.CandidateSHA && old.Pages.DrillRunID == next.DrillRunID && old.Pages.Inputs == next.Inputs {
 			next.Pages = old.Pages
 		} else if old.Pages.SourceSHA != next.CandidateSHA && old.Pages.DrillRunID != next.DrillRunID && next.Inputs.Complete() && next.Inputs == old.Pages.Inputs && strings.TrimSpace(next.ReuseBasis) != "" {
@@ -67,7 +68,7 @@ func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *deliv
 	return &next, nil
 }
 
-func refreshHold(m *delivery.TestMilestone) {
+func refreshHold(m *delivery.TestMilestone, policy *delivery.ReleasePolicy) {
 	if m.VerificationHold == nil {
 		return
 	}
@@ -85,7 +86,7 @@ func refreshHold(m *delivery.TestMilestone) {
 			hold.Missing = append(hold.Missing, "candidate_drill")
 		}
 		if m.OfflinePublication() {
-			if !m.ValidOfflineCall(m.PublicationScope.CandidateSHA) {
+			if !m.ValidOfflineCallFor(m.PublicationScope.CandidateSHA, policy) {
 				hold.Missing = append(hold.Missing, "offline_call")
 			}
 		} else if (!m.RecoveryOnly || m.PublicationScope != nil) && (p == nil || p.Pages == nil || p.CandidateSHA == "") {
@@ -184,6 +185,9 @@ func classifyVerification(r delivery.Release, m *delivery.TestMilestone, status 
 		next := *m
 		if patch.Checklist != nil {
 			next.Checklist = *patch.Checklist
+		}
+		if next.RecoveryOnly && next.PublicationScope == nil && (!bound || strings.TrimSpace(patch.AddComment) == "") {
+			return status, errors.New("recovery_only requires a bound verification report citing drill and recovery access records")
 		}
 		if !next.ValidDeploymentProof(r) {
 			if next.RecoveryOnly && next.PublicationScope == nil {

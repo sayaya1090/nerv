@@ -127,7 +127,10 @@
 
   function makeDockMdSelectOption(value, label, selected = false, supportingText = "") {
     const opt = document.createElement("md-select-option");
+    const cleanLabel = String(label || "");
     opt.setAttribute("value", value);
+    opt.setAttribute("display-text", cleanLabel);
+    try { opt.displayText = cleanLabel; } catch {}
     if (selected) {
       opt.setAttribute("selected", "");
       opt.selected = true;
@@ -135,7 +138,7 @@
     const headline = document.createElement("div");
     headline.setAttribute("slot", "headline");
     headline.className = "dock-select-headline";
-    headline.textContent = label;
+    headline.textContent = cleanLabel;
     opt.append(headline);
     if (supportingText) {
       const sup = document.createElement("div");
@@ -143,9 +146,9 @@
       sup.className = "dock-select-supporting";
       sup.textContent = supportingText;
       opt.append(sup);
-      opt.title = `${label} · ${supportingText}`;
+      opt.title = `${cleanLabel} · ${supportingText}`;
     } else {
-      opt.title = String(label || "");
+      opt.title = cleanLabel;
     }
     return opt;
   }
@@ -182,7 +185,7 @@
         try { sel.selectedIndex = matchedIdx; } catch {}
       }
       if (matchedOpt && "displayText" in sel) {
-        const labelText = (matchedOpt.querySelector?.('[slot="headline"]')?.textContent || matchedOpt.textContent || "").trim();
+        const labelText = (matchedOpt.getAttribute?.("display-text") || matchedOpt.querySelector?.('[slot="headline"]')?.textContent || matchedOpt.textContent || "").trim();
         if (labelText && sel.displayText !== labelText) {
           try { sel.displayText = labelText; } catch {}
         }
@@ -219,6 +222,9 @@
         }
       }
       syncDockMdSelectValue(seatSel, dockSeatId);
+      if (typeof syncDockSeatUnreadBadges === "function") {
+        syncDockSeatUnreadBadges();
+      }
     }
     if (typeof syncDockDestination === "function") {
       syncDockDestination();
@@ -298,6 +304,7 @@
       applyDockLiveTails(dockSnapshotTails);
       notifyAsyncCaseStream(data?.active_runs || []);
       updateDockSeatTitle();
+      if (typeof updateDockHeaderCounts === "function") updateDockHeaderCounts();
       emitDockTarget();
       emitDockBusy();
       if (seatsChanged) renderDockMessages();

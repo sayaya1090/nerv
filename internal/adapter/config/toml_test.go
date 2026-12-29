@@ -226,7 +226,7 @@ func TestEndpointModelTokenLimitRoundTrip(t *testing.T) {
 
 func TestProjectVerificationOwnerRoundTrip(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "nerv.toml")
-	p := delivery.Project{ProjectID: "p", RepoID: "repo", Milestones: []delivery.ProjectMilestoneSpec{
+	p := delivery.Project{ProjectID: "p", RepoID: "repo", VerificationInstructions: "cargo test", Milestones: []delivery.ProjectMilestoneSpec{
 		{MilestoneID: "first", Mode: "agent_auto", OwnerSeat: "qa-a"},
 		{MilestoneID: "second", Mode: "agent_auto", OwnerSeat: "qa-b"},
 		{MilestoneID: "legacy", Mode: "agent_auto"},
@@ -239,9 +239,37 @@ func TestProjectVerificationOwnerRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if cfg.Projects["p"].VerificationInstructions != "cargo test" {
+		t.Fatal("lost verification instructions")
+	}
 	for i, want := range []string{"qa-a", "qa-b", "", ""} {
 		if got := cfg.Projects["p"].Milestones[i].OwnerSeat; got != want {
 			t.Errorf("%d = %q, want %q", i, got, want)
 		}
+	}
+}
+
+func TestReleasePolicyRoundTrip(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "nerv.toml")
+	stage := delivery.Project{
+		VerificationInstructions: "Run smoke checks",
+		BackMergeSettings:        delivery.BackMergeSettings{BackMergeMode: "actions", PRUsage: "allowed", BackMergeMethod: "merge", BackMergeWorkflow: "sync.yml", BackMergeCI: "verify.yml", BackMergeCheck: "quality-check"},
+		ProjectID:                "live", RepoID: "shop", DeploymentMode: "record", Policy: &delivery.ReleasePolicy{Repo: "acme/shop", Publication: &delivery.PublicationPolicy{
+			Target: "acme/site", SSHHost: "github.com", Branch: "www", Workflow: "pages", PublishStep: "게시", Labels: []string{"runner"}, CommitFormat: "site {sha}",
+		}}, Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: delivery.IndependentDeploymentID, Mode: "agent_auto"}}}
+	if err := config.SaveAtomic(file, &config.Config{Projects: map[string]delivery.Project{"live": stage}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := config.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := got.Projects["live"]
+	if saved.BackMergeSettings != stage.BackMergeSettings || saved.VerificationInstructions != stage.VerificationInstructions {
+		t.Fatal("lost project settings", saved)
+	}
+	policy := saved.Policy
+	if policy == nil || policy.Publication == nil || policy.Publication.PublishStep != "게시" || policy.Publication.CommitFormat != "site {sha}" || policy.Repo != "acme/shop" {
+		t.Fatal(policy)
 	}
 }

@@ -120,6 +120,53 @@ final class ReleasePlanForm {
             }
         }
 
+        boolean initAutoMerge = true;
+        if (!isEditing) {
+            JSONObject failedDraft = readAndConsumeFailedReleaseDraft();
+            if (failedDraft != null) {
+                String fId = str(failedDraft, "release_id").trim();
+                String fVer = str(failedDraft, "version").trim();
+                String fTitle = str(failedDraft, "title").trim();
+                String fBranch = str(failedDraft, "release_branch").trim();
+                String fSha = str(failedDraft, "candidate_sha").trim();
+                String fDate = str(failedDraft, "release_date").trim();
+                String fRb = str(failedDraft, "rollback_ref").trim();
+                String fProj = str(failedDraft, "project_id").trim();
+                String fCases = str(failedDraft, "cases_csv").trim();
+                if (!fId.isEmpty()) host.draftRelId$.next(fId);
+                if (!fVer.isEmpty()) host.draftRelVersion$.next(fVer);
+                if (!fTitle.isEmpty()) host.draftRelTitle$.next(fTitle);
+                if (!fBranch.isEmpty() && !"none".equals(fBranch)) {
+                    host.draftRelBranch$.next(fBranch);
+                    host.draftRelBranchManual = true;
+                }
+                if (!fSha.isEmpty()) host.draftRelSha$.next(fSha);
+                if (!fDate.isEmpty()) host.draftRelDate$.next(fDate);
+                if (!fRb.isEmpty()) host.draftRelRollback$.next(fRb);
+                if (!fProj.isEmpty()) host.selectedProjectId = fProj;
+                List<String> fTargets = new ArrayList<>();
+                for (JSONValue tv : values(failedDraft, "target_ids")) {
+                    if (tv.isString() != null && !tv.isString().stringValue().trim().isEmpty()) {
+                        fTargets.add(tv.isString().stringValue().trim());
+                    }
+                }
+                if (!fTargets.isEmpty()) {
+                    host.selectedTargetIds.clear();
+                    host.selectedTargetIds.addAll(fTargets);
+                }
+                if (!fCases.isEmpty()) {
+                    host.selectedCases.clear();
+                    for (String cid : fCases.split(",")) {
+                        String trimmed = cid.trim();
+                        if (!trimmed.isEmpty()) host.selectedCases.add(trimmed);
+                    }
+                }
+                if (failedDraft.get("auto_merge_prs") != null && failedDraft.get("auto_merge_prs").isBoolean() != null) {
+                    initAutoMerge = failedDraft.get("auto_merge_prs").isBoolean().booleanValue();
+                }
+            }
+        }
+
         String defaultGitOps = "";
         String defaultCanary = "";
         JSONObject repoHeads = obj(payload, "repo_heads");
@@ -649,8 +696,12 @@ final class ReleasePlanForm {
             autoMergeCb = add(amWrap, "md-checkbox", "");
             autoMergeCb.setAttribute("aria-label", autoMergeLabel);
             autoMergeCb.id = "new-rel-auto-merge";
-            jsinterop.base.Js.asPropertyMap(autoMergeCb).set("checked", true);
-            autoMergeCb.setAttribute("checked", "");
+            jsinterop.base.Js.asPropertyMap(autoMergeCb).set("checked", initAutoMerge);
+            if (initAutoMerge) {
+                autoMergeCb.setAttribute("checked", "");
+            } else {
+                autoMergeCb.removeAttribute("checked");
+            }
             add(amWrap, "span", autoMergeLabel);
         } else {
             autoMergeCb = null;
@@ -815,7 +866,9 @@ final class ReleasePlanForm {
                 Host.go("/releases");
             }, false);
         } else {
-            actionWithIcon(actions, Labels.t("releases.s070", "릴리즈 계획 등록"), () -> {
+            final HTMLElement[] submitBtnRef = new HTMLElement[1];
+            submitBtnRef[0] = actionWithIcon(actions, Labels.t("releases.s070", "릴리즈 계획 등록"), () -> {
+                if (submitBtnRef[0] != null && submitBtnRef[0].hasAttribute("disabled")) return;
                 String rid = fieldValue(idInput).trim();
                 String ver = fieldValue(verInput).trim();
                 String ttl = fieldValue(titleInput).trim();
@@ -827,6 +880,7 @@ final class ReleasePlanForm {
                     rbInput.focus();
                     return;
                 }
+                if (submitBtnRef[0] != null) submitBtnRef[0].setAttribute("disabled", "");
                 JSONObject body = new JSONObject();
                 body.put("release_id", new JSONString(rid));
                 body.put("version", new JSONString(ver));
@@ -899,8 +953,10 @@ final class ReleasePlanForm {
                 }
                 Host.planRelease(body.toString());
                 Host.go("/releases");
-            }, true, Icons.PLUS, false).id = "submit-new-release";
+            }, true, Icons.PLUS, false);
+            submitBtnRef[0].id = "submit-new-release";
             action(actions, Labels.t("releases.proj.cancel", "취소"), () -> {
+                clearFailedReleaseDraft();
                 host.clearReleaseDraftInputs();
                 host.planOpen = false;
                 Host.go("/releases");
@@ -908,6 +964,24 @@ final class ReleasePlanForm {
         }
 
         root().appendChild(panel);
+    }
+
+    private static JSONObject readAndConsumeFailedReleaseDraft() {
+        Object raw = jsinterop.base.Js.asPropertyMap(DomGlobal.window).get("__nervFailedReleasePlanDraft");
+        if (raw == null) return null;
+        clearFailedReleaseDraft();
+        try {
+            String json = elemental2.core.Global.JSON.stringify(raw);
+            if (json == null || json.isEmpty()) return null;
+            JSONValue parsed = com.google.gwt.json.client.JSONParser.parseStrict(json);
+            return parsed != null ? parsed.isObject() : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static void clearFailedReleaseDraft() {
+        jsinterop.base.Js.asPropertyMap(DomGlobal.window).set("__nervFailedReleasePlanDraft", null);
     }
 
     JSONArray selectedReleaseItems(JSONObject payload, String list, String key, String csv) {

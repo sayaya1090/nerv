@@ -32,6 +32,7 @@ const (
 	IssueHandlingSet        Type = "issue.handling_set"
 	IssueUpdated            Type = "issue.updated"
 	ReleasePlanned          Type = "release.planned"
+	ReleaseRerunClaimed     Type = "release.rerun_claimed"
 	ReleaseTestUpdated      Type = "release.test_updated"
 	ReleaseDeployed         Type = "release.deployed"
 	ReleaseRolledBack       Type = "release.rolled_back"
@@ -43,6 +44,7 @@ const (
 	OrgProposalApproved     Type = "org.proposal.approved"
 	OrgProposalDeferred     Type = "org.proposal.deferred"
 	OrgProposalRejected     Type = "org.proposal.rejected"
+
 	OrgProvisionStarted       Type = "org.provision.started"
 	OrgProvisionStepStarted   Type = "org.provision.step_started"
 	OrgProvisionStepCompleted Type = "org.provision.step_completed"
@@ -52,6 +54,8 @@ const (
 
 // Case ledger fact event vocabulary (must match docs/CONTRACTS.md §1.2).
 const (
+	CaseDispatch              Type = "case.dispatch"
+	SeatRecommended           Type = "case.seat_recommended"
 	CaseRetryUpdated          Type = "case.retry_updated"
 	CaseOpened                Type = "case.opened"
 	EvidenceRecorded          Type = "evidence.recorded"
@@ -85,7 +89,7 @@ func GlobalFactTypes() []Type {
 		ArtifactPublished, ArtifactDeclassified, ArtifactDeclassRejected,
 		ArtifactRead, ArtifactStaleMarked,
 		FeedbackRecorded, IssueOpened, IssueUpdated, IssueHandlingSet,
-		ReleasePlanned, ReleaseTestUpdated, ReleaseDeployed, ReleaseRolledBack, ReleaseDocPublished, ReleasePRMerged,
+		ReleasePlanned, ReleaseRerunClaimed, ReleaseTestUpdated, ReleaseDeployed, ReleaseRolledBack, ReleaseDocPublished, ReleasePRMerged,
 		RuntimeConfigured,
 		OrgProposalCreated, OrgProposalRevised, OrgProposalApproved, OrgProposalDeferred, OrgProposalRejected,
 		OrgProvisionStarted, OrgProvisionStepStarted, OrgProvisionStepCompleted, OrgProvisionFailed, OrgProvisionCompleted,
@@ -95,7 +99,7 @@ func GlobalFactTypes() []Type {
 // CaseFactTypes returns the canonical case ledger vocabulary.
 func CaseFactTypes() []Type {
 	return []Type{
-		CaseOpened, CaseRetryUpdated, EvidenceRecorded, HillMoved, CaseClosed,
+		CaseOpened, CaseDispatch, SeatRecommended, CaseRetryUpdated, EvidenceRecorded, HillMoved, CaseClosed,
 		DecisionRequested, DecisionInquired, DecisionResolved,
 		PactDrafted, PactRevised, PactRatified,
 		CellCheckpoint, CellCompleted, GateEvaluated, HandoffRated, PeerWorkUpdated, AssignmentResultSubmitted,
