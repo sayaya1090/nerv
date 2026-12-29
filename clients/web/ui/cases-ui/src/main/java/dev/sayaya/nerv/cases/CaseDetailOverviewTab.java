@@ -123,7 +123,7 @@ final class CaseDetailOverviewTab {
             Icons.inline(rtChip, Icons.ARROWS_ROTATE);
             String rtLabel = srcRoutineTitle.isEmpty() ? srcRoutineId : (srcRoutineTitle + " (" + srcRoutineId + ")");
             add(rtChip, "span", rtLabel).className = "pill-text";
-            rtChip.addEventListener("click", evt -> Host.go("/agents"));
+            rtChip.addEventListener("click", evt -> Cases.currentGateway.go("/agents"));
         }
         String targetRelId = str(row, "target_release_id").trim();
         boolean autoMergeOnVerify = bool(row, "auto_merge_on_verify");
@@ -147,7 +147,7 @@ final class CaseDetailOverviewTab {
                 add(relChip, "span", targetRelId).className = "pill-text";
                 relChip.title = targetRelId;
                 final String linkedRelId = targetRelId;
-                relChip.addEventListener("click", evt -> Host.go("/releases/" + URL.encodePathSegment(linkedRelId)));
+                relChip.addEventListener("click", evt -> Cases.currentGateway.go("/releases/" + URL.encodePathSegment(linkedRelId)));
             }
             if (autoMergeOnVerify) {
                 HTMLElement amChip = add(relChips, "small", "");
@@ -178,7 +178,7 @@ final class CaseDetailOverviewTab {
             add(seatChip, "span", seatDisplayName(payload, detailAssignedSeat)).className = "pill-text";
             seatChip.title = detailAssignedSeat;
             final String targetSeatId = detailAssignedSeat;
-            seatChip.addEventListener("click", evt -> Host.go("/companions/" + URL.encodePathSegment(targetSeatId)));
+            seatChip.addEventListener("click", evt -> Cases.currentGateway.go("/companions/" + URL.encodePathSegment(targetSeatId)));
             if (!detailAssignedSess.isEmpty()) {
                 host.appendSessionBadge(chips, detailAssignedSeat, detailAssignedSess, str(row, "goal"));
                 assignRow.setAttribute("data-session-id", detailAssignedSess);
@@ -198,7 +198,7 @@ final class CaseDetailOverviewTab {
             JSONObject dec = item.isObject();
             if (dec != null) fieldMarkdown(root(), Labels.t("cases.s021", "결정 요청"), str(dec, "headline"));
         }
-        if (!bool(row, "aborted") && (Host.canManage() || Host.canOperate())) {
+        if (!bool(row, "aborted") && (Cases.currentGateway.canManage() || Cases.currentGateway.canOperate())) {
             HTMLElement roBox = add(root(), "div", "");
             roBox.id = "case-release-options-box";
             roBox.className = "case-workspace-assign-box case-release-options-box";
@@ -245,11 +245,11 @@ final class CaseDetailOverviewTab {
             final String targetCaseIdForRel = str(row, "case_id");
             HTMLElement saveRelBtn = actionWithIcon(roRow, Labels.t("cases.releaseOptionsSave", "옵션 저장"), () -> {
                 String chosenRel = fieldValue(relSelect).trim();
-                Host.updateCaseReleaseOptions(targetCaseIdForRel, chosenRel, !chosenRel.isEmpty() && CaseCreateForm.isSwitchSelected(amSwitch));
+                Cases.currentGateway.updateCaseReleaseOptions(targetCaseIdForRel, chosenRel, !chosenRel.isEmpty() && CaseCreateForm.isSwitchSelected(amSwitch));
             }, false, Icons.CHECK, false);
             saveRelBtn.id = "case-release-options-save-btn";
         }
-        if (caseWsId.isEmpty() && Host.canManage() && bool(payload, "can_assign_case_workspace")) {
+        if (caseWsId.isEmpty() && Cases.currentGateway.canManage() && bool(payload, "can_assign_case_workspace")) {
             List<JSONValue> wsItems = values(payload, "workspaces");
             if (!wsItems.isEmpty()) {
                 HTMLElement wsBox = add(root(), "div", "");
@@ -277,7 +277,7 @@ final class CaseDetailOverviewTab {
                 final String targetCaseId = str(row, "id");
                 HTMLElement assignBtn = actionWithIcon(wsRow, Labels.t("cases.assignWorkspace", "워크스페이스 할당"), () -> {
                     String selectedWs = fieldValue(wsSelect).trim();
-                    if (!selectedWs.isEmpty()) Host.assignCaseWorkspace(targetCaseId, selectedWs);
+                    if (!selectedWs.isEmpty()) Cases.currentGateway.assignCaseWorkspace(targetCaseId, selectedWs);
                 }, true, Icons.CHECK, false);
                 assignBtn.id = "case-assign-workspace-btn";
             }
@@ -287,20 +287,20 @@ final class CaseDetailOverviewTab {
     static void renderDetailActions(String id, JSONObject row) {
         HTMLElement detailActions = add(root(), "footer", "");
         detailActions.className = "case-detail-footer";
-        HTMLElement backBtn = actionWithIcon(detailActions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
+        HTMLElement backBtn = actionWithIcon(detailActions, Labels.t("cases.s022", "목록으로"), () -> Cases.currentGateway.go("/cases"), false, Icons.ARROW_LEFT, false);
         backBtn.classList.add("case-detail-back-btn");
         boolean isArchived = bool(row, "archived");
         List<JSONValue> wikiTargets = values(row, "wiki_targets");
         boolean canPublishWiki = bool(row, "can_publish_wiki") || !wikiTargets.isEmpty();
         boolean hasReports = bool(row, "can_export_retro") || canPublishWiki;
-        boolean canArchive = Host.canOperate() && (isArchived || bool(row, "can_archive"));
+        boolean canArchive = Cases.currentGateway.canOperate() && (isArchived || bool(row, "can_archive"));
         if (!hasReports && !canArchive) return;
         HTMLElement reports = add(detailActions, "div", "");
         reports.className = "case-report-actions";
         if (canArchive) {
             HTMLElement archBtn = actionWithIcon(reports,
                     isArchived ? Labels.t("cases.unarchive", "아카이브 해제") : Labels.t("cases.archive", "아카이브"),
-                    () -> Host.archiveCase(id, !isArchived),
+                    () -> Cases.currentGateway.archiveCase(id, !isArchived),
                     false,
                     isArchived ? Icons.ROTATE_LEFT : Icons.BOX_ARCHIVE,
                     false);
@@ -308,7 +308,7 @@ final class CaseDetailOverviewTab {
         }
         if (bool(row, "can_export_retro")) {
             actionWithIcon(reports, Labels.t("cases.s069", "보고서 발행 (Obsidian)"),
-                    () -> Host.publishCaseReport(id, "obsidian", ""), false, Icons.FILE_LINES, false);
+                    () -> Cases.currentGateway.publishCaseReport(id, "obsidian", ""), false, Icons.FILE_LINES, false);
         }
         if (!wikiTargets.isEmpty()) {
             for (JSONValue itemVal : wikiTargets) {
@@ -325,7 +325,7 @@ final class CaseDetailOverviewTab {
                 final String pubConnector = connector;
                 HTMLElement wikiBtn = actionWithIcon(reports,
                         Labels.t("cases.publishWikiWithLabel", "보고서 발행 ({0})", targetLabel),
-                        () -> Host.publishCaseReport(id, pubProvider, pubConnector),
+                        () -> Cases.currentGateway.publishCaseReport(id, pubProvider, pubConnector),
                         false, Icons.EXTERNAL_LINK, false);
                 wikiBtn.classList.add("publish-wiki-report-btn");
                 wikiBtn.setAttribute("data-wiki-provider", pubProvider);
@@ -342,7 +342,7 @@ final class CaseDetailOverviewTab {
             final String pubProvider = provider;
             final String pubConnector = connector;
             HTMLElement wikiBtn = actionWithIcon(reports, btnLabel,
-                    () -> Host.publishCaseReport(id, pubProvider, pubConnector),
+                    () -> Cases.currentGateway.publishCaseReport(id, pubProvider, pubConnector),
                     false, Icons.EXTERNAL_LINK, false);
             wikiBtn.classList.add("publish-wiki-report-btn");
             wikiBtn.setAttribute("data-wiki-provider", pubProvider);

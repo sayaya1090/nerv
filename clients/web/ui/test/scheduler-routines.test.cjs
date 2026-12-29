@@ -105,7 +105,7 @@ test('CASE-NERV-533: system background scheduler lives in /settings diagnostics 
   // 1. /agents no longer renders system background scheduler jobs grid
   assert.doesNotMatch(agentsJava, /scheduler-jobs-grid/, 'Agents.java must not render system #scheduler-jobs-grid');
   assert.doesNotMatch(agentsJava, /"BACKGROUND SCHEDULER"/, 'Agents.java must not render system BACKGROUND SCHEDULER section');
-  assert.doesNotMatch(agentsJava, /Host\.runSchedulerJob/, 'Agents.java must not trigger system Host.runSchedulerJob');
+  assert.doesNotMatch(agentsJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.runSchedulerJob/, 'Agents.java must not trigger system Host.runSchedulerJob');
   assert.match(agentsJava, /scheduler-routines-section/, 'Agents.java must keep #scheduler-routines-section for companion autonomous routines');
 
   // 2. /settings renders system background scheduler in core/diagnostics tab and workspace settings
@@ -114,7 +114,7 @@ test('CASE-NERV-533: system background scheduler lives in /settings diagnostics 
   assert.match(settingsJava, /panel\("settings-ws-scheduler",\s*\(\)\s*->\s*doctorPanel\.renderBackgroundSchedulerPanel/, 'Settings.java must render settings-ws-scheduler in workspace scope');
   assert.match(doctorJava, /sec\.id\s*=\s*"settings-scheduler-panel"/, 'SettingsDoctorPanel.java must render #settings-scheduler-panel');
   assert.match(doctorJava, /grid\.id\s*=\s*"settings-scheduler-jobs-grid"/, 'SettingsDoctorPanel.java must render #settings-scheduler-jobs-grid');
-  assert.match(doctorJava, /Host\.runSchedulerJob\(name\)/, 'SettingsDoctorPanel.java must wire Host.runSchedulerJob for immediate trigger');
+  assert.match(doctorJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.runSchedulerJob\(name\)/, 'SettingsDoctorPanel.java must wire Host.runSchedulerJob for immediate trigger');
 
   // 3. Symmetric KO/EN i18n keys for settings-ui background scheduler
   const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/i18n/language.ko.json'), 'utf8'));

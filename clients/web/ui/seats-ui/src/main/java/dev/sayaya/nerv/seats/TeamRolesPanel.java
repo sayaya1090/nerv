@@ -230,7 +230,7 @@ final class TeamRolesPanel {
                 }
             }
             host.rolesOpen = true;
-            Host.saveTeamRoles(zoneForSave, revision, out.toString());
+            Seats.currentGateway.saveTeamRoles(zoneForSave, revision, out.toString());
         }, true, Icons.CHECK, false).id = "submit-team-roles";
 
         root().appendChild(panel);

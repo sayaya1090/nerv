@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readAllConsoleCss } = require("./read-all-css.cjs");
 const { readModuleJava } = require("./_java_module_reader.cjs");
 const vm = require('node:vm');
 
@@ -30,7 +31,7 @@ test('CASE-NERV-321: shell-ui wires /setup auto-open, workspace wizard button, a
   assert.match(consoleJs, /provision-help-icon/, 'each provisioning section must render a ? help button');
   assert.match(consoleJs, /provision-toggle-all-help/, 'header must render a ? toggle-all help button');
 
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(css, /\.provision-split\s*\{/, 'split-view layout CSS must be assembled into console.css');
   assert.match(css, /\.provision-guide-card\s*\{/, 'inline guide card CSS must be assembled into console.css');
 });
@@ -173,7 +174,7 @@ test('CASE-NERV-342 / CASE-NERV-350: /workspaces/new keeps concise current-step 
   assert.doesNotMatch(js, /provision-aside-scope/, 'persistent workspace scope card must be removed from context pane');
   assert.match(js, /syncContextAside\(cur\);/, 'syncWizardView must refresh contextual step guide on step changes');
 
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(css, /\.provision-split\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:/s, '.provision-split must use a 2-column grid on desktop');
   assert.doesNotMatch(css, /\.provision-context-pane\s*\{[^}]*position:\s*sticky;/s, '.provision-context-pane must not use position: sticky');
   assert.match(css, /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.provision-split\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s, '.provision-split must stack cleanly on narrow/mobile viewports');
@@ -254,7 +255,7 @@ test('CASE-NERV-340: /settings places interactive workspace provisioning button 
   assert.match(authJs, /\$\("workspace-head-actions"\)/, 'provisioning button must mount into #workspace-head-actions');
   assert.match(authJs, /headActions\.append\(provBtn\)/, 'provisioning button must append into header actions container');
 
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(css, /\.workspace-config-panel\s*>\s*\.panel-head\s*\{[^}]*align-items:\s*center;/s, 'workspace panel header must vertically align title and action button');
   assert.match(css, /\.workspace-head-actions\s*\{[^}]*margin-left:\s*auto;/s, 'workspace header actions must right-align on desktop');
   assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?\.workspace-config-panel\s*>\s*\.panel-head\s*\{[^}]*flex-direction:\s*column;/s, 'workspace panel header must stack cleanly on mobile viewports');
@@ -374,7 +375,7 @@ test('CASE-NERV-352: sequential core + fork hub dynamic steps, 0-selection strai
   const guideJs = read('shell-ui/src/main/webapp/js/42-ui-guide.js');
   assert.match(guideJs, /window\.__nervProvisionBridge\.prepareForSelector\(selector\)/, 'prepareFillContext must invoke provisioning bridge for #prov-* selectors');
 
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(css, /\.provision-stepper-group\.is-fork-group\s*\{/, 'console.css must style the dynamic fork branch group in stepper');
   assert.match(css, /\.provision-modules-grid\s*\{/, 'console.css must style the fork hub module cards grid');
 
@@ -459,7 +460,7 @@ test('CASE-NERV-359: fork hub mode scoping, 3-group priority ordering, default O
   assert.match(src, /provision-review-check is-ok/, 'review rows must display inline verification badges');
 
   // 7. Motion keyframes + prefers-reduced-motion guard in assembled console.css
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   for (const kf of ['provision-shell-enter', 'provision-step-in-forward', 'provision-step-in-back', 'provision-step-in-drop', 'provision-card-pulse', 'provision-fork-pill-in', 'provision-badge-pop', 'provision-row-in', 'provision-check-in']) {
     assert.match(css, new RegExp(`@keyframes\\s+${kf}`), `console.css must define @keyframes ${kf}`);
   }
@@ -514,7 +515,7 @@ test('CASE-NERV-363: /setup supports standalone vs join_cluster start mode, invi
   assert.match(src, /prov-start-mode-join/, 'openProvisioningModal must render Join Cluster start mode card');
   assert.match(src, /join_peer:\s*\{/, 'collectPlan must attach join_peer payload in join_cluster mode');
 
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(css, /\.provision-start-mode-grid\s*\{/, 'console.css must style .provision-start-mode-grid');
 
   // 6. KO/EN i18n symmetry
@@ -598,7 +599,7 @@ test('CASE-NERV-370: review dry-run retry button lives in sticky footer beside a
   assert.match(src, /stepId:\s*"review",\s*selector:\s*"#provision-dry-run-btn"/, 'review tour must keep targeting #provision-dry-run-btn');
 
   // 5. CSS class mismatch resolved in assembled console.css
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(css, /\.provision-verify-banner\s*\{[^}]*justify-content:\s*flex-start;/, '.provision-verify-banner must align left');
   assert.match(css, /\.provision-verify-icon\s*\{/, 'console.css must define .provision-verify-icon');
   assert.match(css, /\.provision-verify-copy\s*\{[^}]*flex:\s*1;/, 'console.css must define .provision-verify-copy with flex: 1');
@@ -648,7 +649,7 @@ test('CASE-NERV-371: /workspaces/new reuses join_cluster flow, ?mode=join deep l
 
   // 5. /settings remote peer panel exposes wizard shortcut button
   assert.match(settingsJava, /peer-join-wizard-btn/, 'Settings.java must render #peer-join-wizard-btn');
-  assert.match(settingsJava, /Host\.go\("\/workspaces\/new\?mode=join"\)/, 'Settings.java shortcut must navigate to /workspaces/new?mode=join');
+  assert.match(settingsJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\("\/workspaces\/new\?mode=join"\)/, 'Settings.java shortcut must navigate to /workspaces/new?mode=join');
 
   // 6. KO/EN i18n symmetry for both shell-ui and settings-ui
   const shellKo = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));
@@ -684,7 +685,7 @@ test('CASE-NERV-390: provisioning overlay locks background scroll and prevents h
   const routingSrc = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
   const bundledJs = read('shell-ui/src/main/webapp/console.js');
   const css = read('shell-ui/src/main/webapp/css/55-setup-provisioning.css');
-  const bundledCss = read('shell-ui/src/main/webapp/console.css');
+  const bundledCss = readAllConsoleCss(path.resolve(__dirname, ".."));
 
   assert.match(src, /document\.body\.classList\.add\("provision-open"\);/, 'opening provisioning overlay must lock background scroll');
   assert.match(src, /document\.body\.classList\.remove\("provision-open"\);/, 'closing provisioning overlay must restore background scroll');

@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readAllConsoleCss } = require("./read-all-css.cjs");
 const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, "..");
@@ -34,7 +35,7 @@ test("cases-ui replaces native checkboxes and filter buttons with md-checkbox an
 
 test("hub-ui uses md-outlined-text-field, md-outlined-select version switcher, md-outlined-button, and connected-only lineage graph without double border CSS", () => {
   const hub = readModuleJava(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java");
-  const css = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.css"), "utf8");
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(hub, /add\(searchWrap,\s*"md-outlined-text-field"/);
   assert.match(hub, /searchInput\.id = "hub-wiki-search";/);
   assert.match(hub, /add\(tools,\s*"md-outlined-select"/);
@@ -96,7 +97,7 @@ test("MilestoneKanban, ReleaseProjects, ReleaseProposal, and ReleasePipelineGrap
 });
 
 test("Release Material text/select fields reset legacy fixed height and hydrate initial value attribute", () => {
-  const css = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.css"), "utf8");
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(
     css,
     /md-outlined-text-field\.ms-owner-input,[\s\S]*?md-outlined-text-field\.proj-chk-edit,[\s\S]*?md-outlined-select\.rel-step-stage\s*\{[^}]*height:\s*auto;/

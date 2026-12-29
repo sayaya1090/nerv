@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readAllConsoleCss } = require("./read-all-css.cjs");
 
 const uiRoot = path.resolve(__dirname, '..');
 const cssDir = path.join(uiRoot, 'shell-ui/src/main/webapp/css');
@@ -16,7 +17,7 @@ test('CASE-NERV-532: shared layout inset/padding tokens are defined and applied 
   const baseCss = readCss('01-shell-layout.css') + '\n' + readCss('01b-base-controls.css');
   const projectsCss = readCss('32-cases-detail-and-projects.css');
   const wpCss = readCss('50-workspace-projects.css');
-  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+  const consoleCss = readAllConsoleCss(path.resolve(__dirname, ".."));
 
   assert.match(baseCss, /--nerv-card-pad:\s*20px;/, '.desk should define --nerv-card-pad: 20px');
   assert.match(baseCss, /--nerv-inset-pad:\s*14px 16px;/, '.desk should define --nerv-inset-pad');
@@ -72,7 +73,7 @@ test('CASE-NERV-532: main card grid, form grid, release pipeline columns, and hu
 test('CASE-NERV-567 / CASE-NERV-647: .scheduler-grid stretches outlined/filled/subcard cards to equal height and pins footer action buttons to bottom right', () => {
   const settingsCss = readCss('20-settings-core.css');
   const mobileCss = readCss('22-mobile-deck-responsive.css');
-  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+  const consoleCss = readAllConsoleCss(path.resolve(__dirname, ".."));
 
   assert.match(settingsCss, /\.scheduler-grid\s*\{[^}]*align-items:\s*stretch;/s, '.scheduler-grid must stretch cards to equal row height');
   assert.match(

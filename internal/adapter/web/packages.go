@@ -1,0 +1,205 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/sayaya1090/nerv/internal/app"
+	c "github.com/sayaya1090/nerv/internal/core/capability"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+const packagePrefix = "/api/packages/"
+
+var packageRoute = regexp.MustCompile(`^/plugins/[a-z][a-z0-9-]*$`)
+
+type PackageInfo struct {
+	FallbackTitle string             `json:"fallback_title"`
+	APIPath       string             `json:"api_path"`
+	BundlePath    string             `json:"bundle_path"`
+	Route         string             `json:"route"`
+	Scopes        port.PackageScopes `json:"scopes"`
+	DataVersion   int                `json:"data_version"`
+}
+
+type registeredPackage struct {
+	generation uint64
+	info       PackageInfo
+	bundle     string
+	read       func(context.Context, port.FeatureScope) (json.RawMessage, error)
+}
+
+// RegisterPackages stages all resources before the registry commit. settingsMu
+// serializes publication with catalog reads, approval changes and dispatch.
+func (s *Server) RegisterPackages(ps ...port.BuiltinPackage) error {
+	if len(ps) == 0 {
+		return nil
+	}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	if s.capabilities == nil {
+		return c.ErrInvalid
+	}
+	routes := map[string]bool{}
+	for _, p := range s.packages {
+		routes[p.info.Route] = true
+	}
+	ds := make([]c.Descriptor, 0, len(ps))
+	for _, p := range ps {
+		d := p.Feature
+		if p.BundleVersion != d.Version {
+			return c.ErrVersion
+		}
+		if !packageRoute.MatchString(p.Route) || p.Read == nil || strings.TrimSpace(p.BundleJS) == "" || p.DataVersion < 1 ||
+			p.Scopes != (port.PackageScopes{Installation: "node", Execution: "workspace", Settings: "workspace", Data: "workspace"}) ||
+			!slices.Equal(d.Modes, []string{c.Workspace}) || !slices.Contains(d.ExtensionPoints, "route") ||
+			len(d.UIExtensionIDs) == 0 || len(d.Permissions) == 0 {
+			return c.ErrInvalid
+		}
+		for _, id := range d.UIExtensionIDs {
+			if !strings.HasPrefix(id, "pkg."+d.ID+".") {
+				return c.ErrInvalid
+			}
+		}
+		for _, permission := range d.Permissions {
+			if permission != "workspace.read" && permission != "case.read" {
+				return c.ErrInvalid
+			}
+		}
+		if _, exists := s.packages[d.ID]; exists || routes[p.Route] {
+			return c.ErrDuplicate
+		}
+		routes[p.Route] = true
+		ds = append(ds, d)
+	}
+	epochs, err := s.capabilities.RegisterBatch(ds)
+	if err != nil {
+		return err
+	}
+	if s.packages == nil {
+		s.packages = map[string]registeredPackage{}
+	}
+	for _, p := range ps {
+		id := p.Feature.ID
+		prefix := packagePrefix + id + "/"
+		title := strings.TrimSpace(p.FallbackTitle)
+		if title == "" {
+			title = id
+		}
+		info := PackageInfo{FallbackTitle: title, APIPath: prefix + "read", BundlePath: prefix + "bundle.js", Route: p.Route, Scopes: p.Scopes, DataVersion: p.DataVersion}
+		s.packages[id] = registeredPackage{epochs[id], info, p.BundleJS, p.Read}
+	}
+	return nil
+}
+
+func (s *Server) UnregisterPackage(id string) bool {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	return s.unregisterPackageLocked(id)
+}
+
+func (s *Server) unregisterPackageLocked(id string) bool {
+	p, ok := s.packages[id]
+	if !ok {
+		return false
+	}
+	removed := s.capabilities.UnregisterGeneration(id, p.generation)
+	delete(s.packages, id)
+	for k, a := range s.featureApprovals {
+		if k.ID == id && a.registration == p.generation {
+			delete(s.featureApprovals, k)
+			s.notifyCapabilityUpdated(CapabilityUpdated{"capability.updated", c.ContractVersion, string(k.Scope.Zone), k.Scope.Workspace, ""})
+		}
+	}
+	return removed
+}
+
+// Resolve the same scoped snapshot as preview/save before dispatch. Do not
+// pass the HTTP request, credentials, service or store into package code.
+func (s *Server) packageAccess(r *http.Request, scope port.FeatureScope, id string) (registeredPackage, string) {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	p, ok := s.packages[id]
+	store, available := s.store.(port.FeatureSettingsStore)
+	approval := s.featureApprovals[approvalKey{scope, id}]
+	if !ok || !available || approval.registration != p.generation || !sessionActive(r) {
+		return registeredPackage{}, ""
+	}
+	state, err := store.ReadFeatures(r.Context(), scope)
+	if err != nil || !state.Features[id].Selection.Enabled {
+		return registeredPackage{}, ""
+	}
+	resources := s.capabilityResources(CapabilityCatalog{WorkspaceID: scope.Workspace, Zone: string(scope.Zone)})
+	var revision string
+	s.capabilities.WithRegistrations(c.Workspace, func(ds []c.Descriptor, epochs map[string]uint64) {
+		if epochs[id] != p.generation {
+			return
+		}
+		v := s.featureView(scope, c.Workspace, true, ds, epochs, state, resources)
+		if !v.snap.Current[id].Enabled {
+			return
+		}
+		result := app.ResolveCapabilities(v.snap, nil)
+		if result.Valid() && result.Next[id].Enabled {
+			revision = v.cat.Revision
+		}
+	})
+	return p, revision
+}
+
+func (s *Server) handlePackage(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	// A distinct URL per catalog revision also invalidates the browser's module map.
+	version := q.Get("v")
+	if q.Has("v") && len(q["v"]) == 1 && version != "" {
+		q.Del("v")
+	}
+	if err != nil || len(q) != 2 || len(q["zone"]) != 1 || len(q["workspace_id"]) != 1 ||
+		q.Get("workspace_id") != wc.current.ID || q.Get("zone") != "secure" ||
+		wc.zone != zone.Secure || !wc.isAdmin() || len(r.Header.Values("X-Nerv-Workspace")) != 1 {
+		writeJSONError(w, 403, "invalid package scope")
+		return
+	}
+	id, resource, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, packagePrefix), "/")
+	scope := port.FeatureScope{Node: s.settingsNode(), Zone: wc.zone, Workspace: wc.current.ID}
+	p, revision := s.packageAccess(r, scope, id)
+	if revision == "" {
+		writeJSONError(w, 403, "package unavailable")
+		return
+	}
+	if version != "" && version != revision {
+		writeNoStoreJSON(w, 409, map[string]string{"code": "revision_conflict", "error": "reload package catalog"})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	switch resource {
+	case "bundle.js":
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write([]byte(p.bundle))
+	case "read":
+		// Pass cancellation without passing request identity or session values.
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stop := context.AfterFunc(r.Context(), cancel)
+		defer stop()
+		data, err := p.read(ctx, scope)
+		if err != nil || !json.Valid(data) {
+			writeJSONError(w, 503, "package read failed")
+			return
+		}
+		if _, current := s.packageAccess(r, scope, id); current != revision {
+			writeJSONError(w, 403, "package changed")
+			return
+		}
+		writeNoStoreJSON(w, 200, data)
+	default:
+		http.NotFound(w, r)
+	}
+}

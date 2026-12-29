@@ -46,9 +46,9 @@ test("CASE-NERV-304: Seats.java and switchSeat sync /companions/{seatID}/edit an
   const wsJs = read("shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js");
 
   assert.match(seatsJava, /if \(seatDetail\.endsWith\("\/edit"\)\)/);
-  assert.match(seatsJava, /Host\.go\("\/companions\/" \+ com\.google\.gwt\.http\.client\.URL\.encodePathSegment\(seatId\) \+ "\/edit"\)/);
-  assert.match(seatsJava, /Host\.syncURL\(box\.open \? \(seatBaseUrl \+ "\/edit"\) : seatBaseUrl, false\)/);
-  assert.match(seatsJava, /Host\.syncURL\(seatBaseUrl, false\)/);
+  assert.match(seatsJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\("\/companions\/" \+ com\.google\.gwt\.http\.client\.URL\.encodePathSegment\(seatId\) \+ "\/edit"\)/);
+  assert.match(seatsJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.syncURL\(box\.open \? \(seatBaseUrl \+ "\/edit"\) : seatBaseUrl, false\)/);
+  assert.match(seatsJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.syncURL\(seatBaseUrl, false\)/);
   assert.ok(wsJs.includes('const detail = "/companions/" + encodeURIComponent(seatId)'));
   assert.ok(wsJs.includes('appPath() === detail + "/edit"'));
   assert.ok(wsJs.includes('syncURL(detail, true)'));
@@ -58,9 +58,9 @@ test("CASE-NERV-304: Seats.java and switchSeat sync /companions/{seatID}/edit an
 
 test("CASE-NERV-304 / CASE-NERV-854: Deploy stages editor lives under /releases/stages and legacy /projects/* redirects cleanly", () => {
   const relProjects = readModuleJava(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseProjects.java");
-  assert.match(relProjects, /Host\.go\("\/releases\/stages\/new"\)/);
-  assert.match(relProjects, /Host\.go\("\/releases\/stages\/" \+ URL\.encodePathSegment\(pid\)\)/);
-  assert.match(relProjects, /Host\.go\("\/releases\/stages"\)/);
+  assert.match(relProjects, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\("\/releases\/stages\/new"\)/);
+  assert.match(relProjects, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\("\/releases\/stages\/" \+ URL\.encodePathSegment\(pid\)\)/);
+  assert.match(relProjects, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\("\/releases\/stages"\)/);
   assert.equal(fs.existsSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/10-workspace-projects.js")), false);
 });
 
@@ -70,7 +70,7 @@ test("CASE-NERV-304: Cases.java syncs /cases/{caseID}?tab=... and normalizes pla
   assert.match(casesJava, /private static String normalizeCaseTab\(String raw\)/);
   assert.match(casesJava, /"resources"\.equals\(key\) \|\| "plan"\.equals\(key\) \|\| "advanced"\.equals\(key\)/);
   assert.match(casesJava, /private static String readCaseTabQueryParam\(\)/);
-  assert.match(casesJava, /Host\.syncURL\("\/cases\/" \+ URL\.encodePathSegment\(id\) \+ "\?tab=" \+ selected, false\)/);
+  assert.match(casesJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.syncURL\("\/cases\/" \+ URL\.encodePathSegment\(id\) \+ "\?tab=" \+ selected, false\)/);
 });
 
 test("CASE-NERV-304: Releases.java & MilestoneDetailModal.java sync /releases/{releaseID}?milestone={milestoneID} and restore on popstate", () => {
@@ -78,9 +78,9 @@ test("CASE-NERV-304: Releases.java & MilestoneDetailModal.java sync /releases/{r
   const modalJava = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneDetailModal.java");
 
   assert.match(modalJava, /static void closeModalSilently\(\)/);
-  assert.match(modalJava, /Host\.syncURL\("\/releases\/" \+ URL\.encodePathSegment\(relId\) \+ "\?milestone=" \+ URL\.encodeQueryString\(msId\), false\)/);
-  assert.match(modalJava, /Host\.syncURL\("\/releases\/" \+ URL\.encodePathSegment\(relId\), false\)/);
-  assert.match(releasesJava, /Host\.onPageCleanup\(MilestoneDetailModal::closeModalSilently\)/);
+  assert.match(modalJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.syncURL\("\/releases\/" \+ URL\.encodePathSegment\(relId\) \+ "\?milestone=" \+ URL\.encodeQueryString\(msId\), false\)/);
+  assert.match(modalJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.syncURL\("\/releases\/" \+ URL\.encodePathSegment\(relId\), false\)/);
+  assert.match(releasesJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.onPageCleanup\(MilestoneDetailModal::closeModalSilently\)/);
   assert.match(releasesJava, /syncMilestoneModalFromUrl\(trimmedDetail, releases, workspaceTests\)/);
   assert.match(releasesJava, /readQueryParam\("milestone"\)/);
   assert.match(releasesJava, /objects\(rel, "test_schedule"\)/);
@@ -126,8 +126,10 @@ ${buildMatch[0]}\n${safeDecodeMatch[0]}\n${detailOfMatch[0]}\nreturn { buildAppU
   assert.equal(harness.detailOf("cases", "/work/cases/CASE-1"), "CASE-1");
   assert.equal(harness.detailOf("releases", "/releases/REL-1"), "REL-1");
 
-  // CASE-284 / CASE-285 / CASE-NERV-381: rail menu filter must retain {id: "seats", path: "/companions"}
-  assert.match(routingJs, /\(m\.id === "seats" && m\.path === "\/companions"\)/);
+  // CASE-284 / CASE-285 / CASE-NERV-381 / CASE-NERV-1276: rail menu filter must retain {id: "seats", path: "/companions"} via declarative registry
+  const registryJs = read("shell-ui/src/main/webapp/js/01b-ui-extension-registry.js");
+  assert.match(routingJs, /NervExtensionRegistry\.filterAcceptedServerMenus\(/);
+  assert.match(registryJs, /id:\s*"seats"[\s\S]*?acceptedPaths:\s*\["\/companions",\s*"\/seats"\]/);
   const demoSmoke = read("demo/demo-smoke.cjs");
   assert.match(demoSmoke, /href="\$\{base\}\/companions"/);
   assert.doesNotMatch(demoSmoke, /href="\$\{base\}\/seats"/);

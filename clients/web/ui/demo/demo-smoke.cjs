@@ -742,6 +742,68 @@ async function openCaseBoard(page) {
     await viewer.locator('#logout').click();
     await viewer.locator('#login').waitFor();
 
+    // CASE-NERV-1276: 390px mobile + 1440px desktop per-plugin disable/unregister isolation with agent-dock & sibling features
+    const p1276 = await open();
+    await p1276.setViewportSize({width: 390, height: 844});
+    await p1276.getByText('관리자로 체험', {exact: true}).click();
+    await p1276.locator('#workspace').waitFor();
+    await p1276.locator('.dash-actions').waitFor();
+    assert(await p1276.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '390px dashboard must have zero horizontal overflow');
+    const isolationReport = await p1276.evaluate(() => {
+      const R = window.NervExtensions;
+      if (!R) throw new Error('window.NervExtensions missing');
+      const targets = [
+        { id: 'inbox', path: '/inbox' },
+        { id: 'releases', path: '/releases' },
+        { id: 'cases', path: '/work' },
+        { id: 'seats', path: '/companions' }
+      ];
+      const results = [];
+      for (const t of targets) {
+        const snap = R.getPlugin(t.id);
+        const modSnap = R.getRawFeatureModule(t.id);
+        R.setPluginEnabled(t.id, false);
+        const menuRemoved = !document.querySelector(`#railBar [data-guide-menu="${t.id}"]`) && !document.querySelector(`#railNav [data-guide-menu="${t.id}"]`);
+        const inboxToggleHidden = t.id !== 'inbox' ? true : Boolean(document.getElementById('inbox-drawer-toggle')?.hidden);
+        const siblingsOk = targets.filter(o => o.id !== t.id).every(o =>
+          Boolean(document.querySelector(`#railBar [data-guide-menu="${o.id}"]`)) && R.isPluginEnabled(o.id)
+        );
+        const dockEl = document.getElementById('agent-dock');
+        const dockSeatEl = document.getElementById('dock-seat');
+        const dockInputEl = document.getElementById('dock-input');
+        const dockOk = Boolean(dockEl && !dockEl.hidden && dockSeatEl && dockInputEl);
+
+        // Unregister & verify no resurrection, then re-register cleanly
+        R.unregisterPlugin(t.id);
+        const stillRemovedAfterUnreg = !document.querySelector(`#railBar [data-guide-menu="${t.id}"]`);
+        R.registerPlugin({
+          id: snap.id, builtin: snap.builtin, order: snap.order,
+          extension_points: snap.extension_points, route: snap.route,
+          subtab: snap.subtab, entityLinks: snap.entityLinks, menu: snap.menu
+        });
+        if (modSnap) R.attachFeatureModule(t.id, modSnap);
+        const restoredCount = document.querySelectorAll(`#railBar [data-guide-menu="${t.id}"]`).length;
+        results.push({ id: t.id, menuRemoved, inboxToggleHidden, siblingsOk, dockOk, stillRemovedAfterUnreg, restoredCount });
+      }
+      return results;
+    });
+    for (const r of isolationReport) {
+      assert.equal(r.menuRemoved, true, `390px disabled ${r.id} must be removed from nav: ${JSON.stringify(r)}`);
+      assert.equal(r.inboxToggleHidden, true, `390px disabled inbox must hide #inbox-drawer-toggle: ${JSON.stringify(r)}`);
+      assert.equal(r.siblingsOk, true, `390px sibling plugins must stay intact when ${r.id} disabled: ${JSON.stringify(r)}`);
+      assert.equal(r.dockOk, true, `390px #agent-dock must stay mounted & operational when ${r.id} disabled: ${JSON.stringify(r)}`);
+      assert.equal(r.stillRemovedAfterUnreg, true, `390px unregistered ${r.id} must not resurrect: ${JSON.stringify(r)}`);
+      assert.equal(r.restoredCount, 1, `390px re-registered ${r.id} must restore exactly 1 nav item: ${JSON.stringify(r)}`);
+    }
+    // Verify #agent-dock opens & closes cleanly at 390px after all plugin toggles
+    await p1276.locator('#dock-toggle').click();
+    await p1276.locator('#dock-input').waitFor({state: 'visible'});
+    await p1276.locator('#dock-toggle').click();
+    await p1276.setViewportSize({width: 1440, height: 900});
+    assert(await p1276.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '1440px dashboard must have zero horizontal overflow after plugin isolation');
+    await p1276.close();
+    console.log('PASS CASE-NERV-1276 390px/1440px per-plugin disable/unregister isolation & agent-dock integrity');
+
     assert.deepEqual(errors, []);
     await require('./seat-memory.cjs')(browser, url);
     await checkReleaseCheckboxes(browser, url);

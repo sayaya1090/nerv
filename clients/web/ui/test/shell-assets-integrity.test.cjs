@@ -17,17 +17,21 @@ function concatParts(subDir, ext) {
   };
 }
 
-test("console.js matches concatenated shell-ui/src/main/webapp/js/*.js modules and passes node --check", () => {
-  const { combined } = concatParts("js", ".js");
-  const bundle = fs.readFileSync(path.join(webappDir, "console.js"), "utf8");
-  assert.equal(bundle, combined, "console.js is out of sync with js/*.js; run node shell-ui/assemble-assets.mjs");
+test("console.js and lazy feature bundles match modular sources and pass node --check", () => {
+  execFileSync(process.execPath, [path.join(uiRoot, "shell-ui/assemble-assets.mjs"), "--check"]);
   execFileSync(process.execPath, ["--check", path.join(webappDir, "console.js")]);
+  const pkgDir = path.join(webappDir, "packages");
+  for (const id of fs.readdirSync(pkgDir).sort()) {
+    const jsFile = path.join(pkgDir, id, "bundle.js");
+    if (fs.existsSync(jsFile)) {
+      execFileSync(process.execPath, ["--check", jsFile]);
+    }
+  }
 });
 
-test("console.css matches concatenated shell-ui/src/main/webapp/css/*.css modules with balanced braces", () => {
-  const { files, combined } = concatParts("css", ".css");
-  const bundle = fs.readFileSync(path.join(webappDir, "console.css"), "utf8");
-  assert.equal(bundle, combined, "console.css is out of sync with css/*.css; run node shell-ui/assemble-assets.mjs");
+test("console.css and split feature CSS bundles have balanced braces and stay in sync with css/*.css", () => {
+  const { files } = concatParts("css", ".css");
+  execFileSync(process.execPath, [path.join(uiRoot, "shell-ui/assemble-assets.mjs"), "--check"]);
   for (const f of files) {
     const src = fs.readFileSync(path.join(webappDir, "css", f), "utf8");
     const opens = (src.match(/\{/g) || []).length;

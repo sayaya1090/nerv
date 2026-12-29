@@ -178,30 +178,63 @@ type Registry struct {
 }
 
 func (r *Registry) Register(d Descriptor) error {
-	if err := d.Validate(); err != nil {
-		return err
-	}
+	_, err := r.RegisterBatch([]Descriptor{d})
+	return err
+}
+
+// RegisterBatch validates the whole set before publishing any entry.
+func (r *Registry) RegisterBatch(ds []Descriptor) (map[string]uint64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, p := range r.entries {
-		if p.ID == d.ID || p.StepID == d.StepID {
-			return ErrDuplicate
+	ids, steps := map[string]bool{}, map[string]bool{}
+	// Shared legacy UI targets remain legal. Package-owned extensions are unique.
+	extensions := map[string]bool{}
+	for _, d := range r.entries {
+		for _, id := range d.UIExtensionIDs {
+			extensions[id] = true
 		}
+		ids[d.ID], steps[d.StepID] = true, true
+	}
+	for _, d := range ds {
+		if err := d.Validate(); err != nil {
+			return nil, err
+		}
+		for _, id := range d.UIExtensionIDs {
+			if strings.HasPrefix(id, "pkg.") && extensions[id] {
+				return nil, ErrDuplicate
+			}
+			extensions[id] = true
+		}
+		if ids[d.ID] || steps[d.StepID] {
+			return nil, ErrDuplicate
+		}
+		ids[d.ID], steps[d.StepID] = true, true
 	}
 	if r.generations == nil {
 		r.generations = map[string]uint64{}
 	}
-	r.generations[d.ID]++
-	r.entries = append(r.entries, d.clone())
+	epochs := map[string]uint64{}
+	for _, d := range ds {
+		r.generations[d.ID]++
+		epochs[d.ID] = r.generations[d.ID]
+		r.entries = append(r.entries, d.clone())
+	}
 	slices.SortStableFunc(r.entries, func(a, b Descriptor) int { return a.Order - b.Order })
-	return nil
+	return epochs, nil
 }
 
-func (r *Registry) Unregister(id string) bool {
+func (r *Registry) Unregister(id string) bool { return r.remove(id, 0) }
+
+// UnregisterGeneration prevents a stale owner from removing a replacement.
+func (r *Registry) UnregisterGeneration(id string, generation uint64) bool {
+	return generation != 0 && r.remove(id, generation)
+}
+
+func (r *Registry) remove(id string, generation uint64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i, d := range r.entries {
-		if d.ID == id {
+		if d.ID == id && (generation == 0 || generation == r.generations[id]) {
 			r.entries = slices.Delete(r.entries, i, i+1)
 			return true
 		}

@@ -32,6 +32,14 @@ func (s *Server) SetFeatureApproval(scope port.FeatureScope, id string, permissi
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	key := approvalKey{scope, id}
+	if _, ok := s.packages[id]; ok {
+		old := s.featureApprovals[key].epoch
+		defer func() {
+			if old != s.featureApprovals[key].epoch {
+				s.notifyCapabilityUpdated(CapabilityUpdated{"capability.updated", c.ContractVersion, string(scope.Zone), scope.Workspace, ""})
+			}
+		}()
+	}
 	delete(s.featureApprovals, key)
 	if len(permissions) == 0 {
 		return nil
@@ -96,7 +104,12 @@ func (s *Server) featureView(scope port.FeatureScope, mode string, admin bool, d
 		if len(d.Permissions) > 0 {
 			approvals[d.ID] = approval.epoch
 		}
-		cat.Features = append(cat.Features, CapabilityFeature{Descriptor: d, Configurable: admin, EffectiveState: "unknown", Reasons: []CapabilityDiagnostic{{Code: "not_evaluated", Message: "Activation has not been evaluated."}}})
+		var info *PackageInfo
+		if pkg, ok := s.packages[d.ID]; ok && pkg.generation == epochs[d.ID] {
+			copyInfo := pkg.info
+			info = &copyInfo
+		}
+		cat.Features = append(cat.Features, CapabilityFeature{Package: info, Descriptor: d, Configurable: admin, EffectiveState: "unknown", Reasons: []CapabilityDiagnostic{{Code: "not_evaluated", Message: "Activation has not been evaluated."}}})
 	}
 	cat.GrantedPermissions = append(cat.GrantedPermissions, slices.Sorted(maps.Keys(grants))...)
 	snap := c.Snapshot{}
@@ -111,7 +124,11 @@ func (s *Server) featureView(scope port.FeatureScope, mode string, admin bool, d
 		if !ok {
 			continue
 		}
-		if v.Version != f.Version || !f.ValidOptions(v.Selection.Options) {
+		dataVersion := 0
+		if f.Package != nil {
+			dataVersion = f.Package.DataVersion
+		}
+		if v.DataVersion != dataVersion || v.Version != f.Version || !f.ValidOptions(v.Selection.Options) {
 			f.Configurable = false
 			f.EffectiveState = "blocked"
 			f.Reasons = []CapabilityDiagnostic{{Code: "migration_required", Message: "Configuration migration required."}}
@@ -211,6 +228,17 @@ func (s *Server) resolveFeatureRequest(w http.ResponseWriter, r *http.Request, s
 			if !admin || scope.Zone != zone.Secure || scope.Workspace == "" || !sessionActive(r) {
 				settingsError(w, app.ErrCapabilityDenied)
 				return
+			}
+			// Stamp the package schema in the same CAS as the first activation.
+			for _, f := range view.cat.Features {
+				if _, edited := changes[f.ID]; edited && f.Package != nil {
+					v := saved.Features[f.ID]
+					if v.Version == "" {
+						v.Version = f.Version
+						v.DataVersion = f.Package.DataVersion
+						saved.Features[f.ID] = v
+					}
+				}
 			}
 			next, err := app.CommitFeatureChanges(r.Context(), store, saved, view.snap, changes, body.Expected)
 			if err != nil {

@@ -32,7 +32,7 @@ test('CASE-NERV-531: companion edit form renders additional capability chips, fi
   assert.match(editorJava, /archSelect\.addEventListener\("change",\s*evt -> rebuildEditCapabilityChips\.run\(\)\)/);
   assert.match(editorJava, /routeSupportsAll\(r,\s*editSelectedCaps\)/);
   assert.match(editorJava, /String nextReqCapsCsv = String\.join\(",",\s*editSelectedCaps\)/);
-  assert.match(editorJava, /Host\.switchSeat\([^;]*nextReqCapsCsv\)/);
+  assert.match(editorJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.switchSeat\([^;]*nextReqCapsCsv\)/);
   assert.match(hostJava, /switchSeat\([^)]*newRequiredCapabilitiesCsv/);
 
   for (const rel of [
@@ -145,7 +145,7 @@ test('CASE-215 / CASE-NERV-297: Seats forms expose mutually exclusive repo vs lo
   assert.match(seatsJava, /data-location-mode.*folder/);
   assert.match(seatsJava, /switchRepoMode\[0\]\s*&&\s*repoSelect/);
   assert.match(seatsJava, /!switchRepoMode\[0\]\s*&&\s*folderInput/);
-  assert.match(seatsJava, /allowHostFolder\s*=\s*Host\.canManage\(\)\s*&&\s*str\(payload,\s*"workspace_id"\)\.isEmpty\(\)/);
+  assert.match(seatsJava, /allowHostFolder\s*=\s*(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.canManage\(\)\s*&&\s*str\(payload,\s*"workspace_id"\)\.isEmpty\(\)/);
   assert.match(seatsJava, /if\s*\(!allowHostFolder\)\s*\{\s*swFolderChip\.setAttribute\("hidden",\s*""\);/s);
   assert.match(seatsJava, /hadFolder\s*\?\s*""\s*:\s*null/);
 
@@ -167,7 +167,7 @@ test('CASE-NERV-295: Seats.java and shell-ui wire restartSeat to POST /api/seats
   assert.match(seatsJava, /Labels\.t\("seats\.restart",\s*"재부팅"\)/);
   assert.match(seatsJava, /restartBtn\.classList\.add\("restart-seat-btn"\)/);
   assert.match(seatsJava, /restartBtn\.setAttribute\("data-seat-restart",\s*seatId\)/);
-  assert.match(seatsJava, /Host\.restartSeat\(seatId,\s*seatZone,\s*seatBusy\)/);
+  assert.match(seatsJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.restartSeat\(seatId,\s*seatZone,\s*seatBusy\)/);
   assert.match(seatsJava, /Icons\.ARROWS_ROTATE/);
 
   const hostJava = read('nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java');

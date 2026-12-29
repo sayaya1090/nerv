@@ -899,6 +899,9 @@
       :host(.dock-seat) #label {
         padding-inline-end: 8px !important;
       }
+      :host(.dock-seat.has-unread-others) #label {
+        padding-inline-end: 20px !important;
+      }
       md-menu {
         min-width: max(var(--__menu-min-width, 100%), min(max-content, 92vw)) !important;
         max-width: min(92vw, 760px) !important;
@@ -971,4 +974,29 @@
       await request("/api/remote-handoffs?zone="+encodeURIComponent(zone), {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({node,id,action,result})});
       await refresh({silent:true});
     } catch(err){fail(err);}
+  }
+
+  // CASE-NERV-1276: Register Companions (seats) as an independent Feature Plugin module
+  // owning seat inquiry live-tail merging and deactivation cleanup via explicit context.
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.attachFeatureModule("seats", {
+      routeHooks: {
+        mergeOutput(body, tails) {
+          let changed = false;
+          for (const turns of Object.values(body?.inquiries || {})) for (const turn of turns) {
+            const tail = tails.get(turn.run_id);
+            if (tail && turn.status === "running" && tail.latest_output && turn.answer !== tail.latest_output) {
+              turn.answer = tail.latest_output;
+              changed = true;
+            }
+          }
+          return changed;
+        }
+      },
+      onDeactivate(ctx) {
+        if (ctx?.state?.getMountedOutput?.()?.menu === "seats") {
+          ctx.state.setMountedOutput(undefined);
+        }
+      }
+    });
   }

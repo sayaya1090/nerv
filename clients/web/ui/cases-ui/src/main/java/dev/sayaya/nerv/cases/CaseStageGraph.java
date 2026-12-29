@@ -84,7 +84,7 @@ final class CaseStageGraph {
                     if (h != null && !str(h,"child_case").isEmpty() && (st.stepId.equals(str(h,"todo_id")) || st.stepId.equals(str(h,"step")))) links.add(h);
                 }
                 Runnable open = links.isEmpty() ? null : () -> {
-                    if (links.size()==1) Host.go("/cases/"+URL.encodePathSegment(str(links.get(0),"child_case")));
+                    if (links.size()==1) Cases.currentGateway.go("/cases/"+URL.encodePathSegment(str(links.get(0),"child_case")));
                     else {
                         peerDetails.textContent="";
                         for(JSONObject h:links) host.caseLink(peerDetails,str(h,"request"),str(h,"child_case"));
@@ -205,7 +205,7 @@ final class CaseStageGraph {
             HTMLElement edActions = add(editor, "div", "");
             edActions.className = "form-actions";
             actionWithIcon(edActions, Labels.t("cases.stepsPlanBtn", "리드 에이전트로 작업 단계 초안 생성"), () -> {
-                Host.planCaseSteps(caseId, "", "", r -> {});
+                Cases.currentGateway.planCaseSteps(caseId, "", "", r -> {});
             }, false, Icons.LIGHTBULB, false).id = "plan-case-steps-btn";
             actionWithIcon(edActions, Labels.t("cases.stepsSaveBtn", "진행 단계 반영"), () -> {
                 JSONArray arr = new JSONArray();
@@ -267,7 +267,7 @@ final class CaseStageGraph {
                     item.put("step_id", new JSONString(stepId));
                     arr.set(arr.size(), item);
                 }
-                Host.updateCaseSteps(caseId, arr.toString(), r -> {});
+                Cases.currentGateway.updateCaseSteps(caseId, arr.toString(), r -> {});
             }, false, Icons.CHECK, false).id = "save-case-steps-btn";
             panel.appendChild(editor);
         }

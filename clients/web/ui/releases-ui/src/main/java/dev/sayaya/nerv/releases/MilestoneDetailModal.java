@@ -223,7 +223,7 @@ final class MilestoneDetailModal {
         closeModalSilently();
 
         if (syncUrl) {
-            Host.syncURL("/releases/" + URL.encodePathSegment(relId) + "?milestone=" + URL.encodeQueryString(msId), false);
+            Releases.currentGateway.syncURL("/releases/" + URL.encodePathSegment(relId) + "?milestone=" + URL.encodeQueryString(msId), false);
         }
 
         HTMLElement dialog = (HTMLElement) DomGlobal.document.createElement("md-dialog");
@@ -240,7 +240,7 @@ final class MilestoneDetailModal {
         Runnable restoreUrlIfNeeded = () -> {
             if (urlRestored[0] || "1".equals(dialog.getAttribute("data-silent-close"))) return;
             urlRestored[0] = true;
-            Host.syncURL("/releases/" + URL.encodePathSegment(relId), false);
+            Releases.currentGateway.syncURL("/releases/" + URL.encodePathSegment(relId), false);
         };
         Runnable close = () -> {
             closeDialog.run();
@@ -282,7 +282,7 @@ final class MilestoneDetailModal {
             vcLink.addEventListener("click", evt -> {
                 dialog.setAttribute("data-silent-close", "1");
                 closeDialog.run();
-                Host.go("/cases/" + URL.encodePathSegment(verificationCaseId));
+                Releases.currentGateway.go("/cases/" + URL.encodePathSegment(verificationCaseId));
             });
         }
         add(headLeft, "h3", str(m, "title").isEmpty() ? msId : str(m, "title"));
@@ -324,7 +324,7 @@ final class MilestoneDetailModal {
                     lastOwner[0] = v;
                     JSONObject p = new JSONObject();
                     p.put("owner_seat", new JSONString(v));
-                    Host.updateMilestoneMeta(relId, msId, p.toString());
+                    Releases.currentGateway.updateMilestoneMeta(relId, msId, p.toString());
                 }
             });
         }
@@ -342,7 +342,7 @@ final class MilestoneDetailModal {
             dueIn.addEventListener("change", evt -> {
                 JSONObject p = new JSONObject();
                 p.put("due_date", new JSONString(fieldValue(dueIn).trim()));
-                Host.updateMilestoneMeta(relId, msId, p.toString());
+                Releases.currentGateway.updateMilestoneMeta(relId, msId, p.toString());
             });
         }
 
@@ -364,7 +364,7 @@ final class MilestoneDetailModal {
                     stSel.addEventListener("change", evt -> {
                         JSONObject p = new JSONObject();
                         p.put("stage_id", new JSONString(fieldValue(stSel).trim()));
-                        Host.updateMilestoneMeta(relId, msId, p.toString());
+                        Releases.currentGateway.updateMilestoneMeta(relId, msId, p.toString());
                     });
                 }
             }
@@ -404,7 +404,7 @@ final class MilestoneDetailModal {
             for (String l : activeLabels) la.set(idx++, new JSONString(l));
             JSONObject p = new JSONObject();
             p.put("labels", la);
-            Host.updateMilestoneMeta(relId, msId, p.toString());
+            Releases.currentGateway.updateMilestoneMeta(relId, msId, p.toString());
         };
         Runnable[] rebuildLabels = new Runnable[1];
         rebuildLabels[0] = () -> {
@@ -490,7 +490,7 @@ final class MilestoneDetailModal {
             for (int i = 0; i < atts.size(); i++) aa.set(i, atts.get(i));
             JSONObject p = new JSONObject();
             p.put("attachments", aa);
-            Host.updateMilestoneMeta(relId, msId, p.toString());
+            Releases.currentGateway.updateMilestoneMeta(relId, msId, p.toString());
         };
         Runnable[] rebuildAtts = new Runnable[1];
         rebuildAtts[0] = () -> {
@@ -569,7 +569,7 @@ final class MilestoneDetailModal {
             fileIn.addEventListener("change", evt -> {
                 if (fileIn.files == null || fileIn.files.length == 0) return;
                 Object f = fileIn.files.item(0);
-                Host.uploadMilestoneAttachment(relId, msId, f, raw -> {
+                Releases.currentGateway.uploadMilestoneAttachment(relId, msId, f, raw -> {
                     fileIn.value = "";
                     try {
                         JSONValue parsed = com.google.gwt.json.client.JSONParser.parseStrict(raw);
@@ -631,7 +631,7 @@ final class MilestoneDetailModal {
                 rebuildCmts[0].run();
                 JSONObject p = new JSONObject();
                 p.put("add_comment", new JSONString(txt));
-                Host.updateMilestoneMeta(relId, msId, p.toString());
+                Releases.currentGateway.updateMilestoneMeta(relId, msId, p.toString());
             };
             cmtBtn.addEventListener("click", evt -> postComment.run());
             cmtIn.addEventListener("keydown", evt -> {
@@ -688,7 +688,7 @@ final class MilestoneDetailModal {
         String status = str(m, "status");
         JSONObject dep = rel == null ? null : obj(rel, "deployment");
         String sha = dep == null ? "" : str(dep, "candidate_sha");
-        if (!editable || !Host.canManage() || sha.isEmpty() ||
+        if (!editable || !Releases.currentGateway.canManage() || sha.isEmpty() ||
                 !("pending".equals(status) || "blocked".equals(status))) return;
         HTMLElement form = add(section, "details", "");
         add(form, "summary", Labels.t("releases.ms.change", "게시 증빙 유형 변경"));
@@ -717,7 +717,7 @@ final class MilestoneDetailModal {
             approval.put("publish_run_sha256", new JSONString(run));
             JSONObject patch = new JSONObject();
             patch.put("publication_scope", approval);
-            Host.updateMilestoneMeta(relId, msId, patch.toString());
+            Releases.currentGateway.updateMilestoneMeta(relId, msId, patch.toString());
             close.run();
         });
     }
@@ -743,7 +743,7 @@ final class MilestoneDetailModal {
         Runnable saveAll = () -> {
             JSONArray arr = new JSONArray();
             for (int i = 0; i < items.size(); i++) arr.set(i, items.get(i));
-            Host.saveMilestoneChecklist(relId, msId, arr.toString());
+            Releases.currentGateway.saveMilestoneChecklist(relId, msId, arr.toString());
         };
 
         Runnable[] rebuild = new Runnable[1];

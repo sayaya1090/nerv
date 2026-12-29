@@ -18,7 +18,7 @@ test("CASE-NERV-711: /cases mounts compact #cases-new-cta-btn in .page-heading-a
   assert.match(casesJava, /btn\.id = "cases-new-cta-btn";/);
   assert.match(casesJava, /DomGlobal\.document\.querySelector\("\.page-heading-actions"\)/);
   assert.match(casesJava, /DomGlobal\.document\.querySelector\("details\.new-case-panel"\)/);
-  assert.match(casesJava, /Host\.onPageCleanup\(\(\) -> \{[\s\S]*getElementById\("cases-new-cta-btn"\)/);
+  assert.match(casesJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.onPageCleanup\(\(\) -> \{[\s\S]*getElementById\("cases-new-cta-btn"\)/);
 
   // In non-empty overview, renderOverview must run before create and triage panels
   const overviewBranch = casesJava.slice(

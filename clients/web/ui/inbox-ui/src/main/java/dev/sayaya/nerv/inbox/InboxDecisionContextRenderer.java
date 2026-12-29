@@ -125,7 +125,7 @@ final class InboxDecisionContextRenderer {
             HTMLElement relLink = add(hdr, "md-text-button", Labels.t("inbox.ctx.viewReleases", "릴리즈 보드 보기"));
             relLink.className = "inbox-ctx-rel-link";
             Icons.slot(relLink, "icon", Icons.ROCKET_SOLID);
-            relLink.addEventListener("click", evt -> Host.go(relTargetRoute));
+            relLink.addEventListener("click", evt -> Inbox.currentGateway.go(relTargetRoute));
 
             HTMLElement relBox = add(brief, "div", "");
             relBox.className = "inbox-ctx-release";

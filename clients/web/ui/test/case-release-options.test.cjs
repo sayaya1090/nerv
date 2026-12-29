@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readAllConsoleCss } = require("./read-all-css.cjs");
 
 const uiRoot = path.resolve(__dirname, '..');
 
@@ -18,7 +19,7 @@ test('CaseCreateForm exposes target release dropdown and MD3 md-switch auto-merg
   assert.match(formSrc, /autoMergeSwitch\.setAttribute\("icons", ""\)/);
   assert.doesNotMatch(formSrc, /type = "checkbox"/, 'CaseCreateForm must not use native checkbox');
   assert.match(formSrc, /values\(payload, "active_releases"\)/);
-  assert.match(formSrc, /Host\.createCase\([^\n]+chosenRel, !chosenRel\.isEmpty\(\) && isSwitchSelected\(autoMergeSwitch\)\)/);
+  assert.match(formSrc, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.createCase\([^\n]+chosenRel, !chosenRel\.isEmpty\(\) && isSwitchSelected\(autoMergeSwitch\)\)/);
 });
 
 test('CaseDetailPanel renders target release badge, auto-merge badge, and inline MD3 md-switch options editor', () => {
@@ -31,7 +32,7 @@ test('CaseDetailPanel renders target release badge, auto-merge badge, and inline
   assert.match(detailSrc, /id = "case-auto-merge-checkbox"/);
   assert.match(detailSrc, /amSwitch\.setAttribute\("icons", ""\)/);
   assert.doesNotMatch(detailSrc, /type = "checkbox"/, 'CaseDetailPanel must not use native checkbox');
-  assert.match(detailSrc, /Host\.updateCaseReleaseOptions\(/);
+  assert.match(detailSrc, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.updateCaseReleaseOptions\(/);
 });
 
 test('Host bridge and shell-ui wire target_release_id, auto_merge_on_verify, and updateCaseReleaseOptions', () => {
@@ -100,7 +101,7 @@ test('CASE-NERV-561: auto-merge toggle hides redundant enabled subtitle and wrap
   const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
   const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java') + '\n' + readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxProposalEditor.java');
   const css = readText('shell-ui/src/main/webapp/css/50-workspace-projects.css');
-  const consoleCss = readText('shell-ui/src/main/webapp/console.css');
+  const consoleCss = readAllConsoleCss(path.resolve(__dirname, '..'));
 
   const rxBindingsSrc = readText('ui-components/src/main/java/dev/sayaya/nerv/components/RxBindings.java');
   assert.doesNotMatch(createSrc, /cases\.autoMergeOnVerifyHint/, 'CaseCreateForm must not show redundant enabled auto-merge subtitle');
@@ -135,7 +136,7 @@ test('CASE-NERV-593: syncs md-outlined-select initial value before auto-merge gu
   const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
   const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java') + '\n' + readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxProposalEditor.java');
   const css = readText('shell-ui/src/main/webapp/css/01-shell-layout.css') + '\n' + readText('shell-ui/src/main/webapp/css/01b-base-controls.css');
-  const consoleCss = readText('shell-ui/src/main/webapp/console.css');
+  const consoleCss = readAllConsoleCss(path.resolve(__dirname, '..'));
 
   // 1. Both forms must call setFieldValue on the target release select before running initial auto-merge guard
   assert.match(createSrc, /setFieldValue\(targetReleaseSelect, firstActiveReleaseId\);/);

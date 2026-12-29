@@ -65,7 +65,7 @@ final class ReleasePRAndCIPanel {
         if (canManage && deployable && openCount > 0 && conflictCount == 0) {
             HTMLElement mergeAllBtn = actionWithIcon(head,
                     Labels.t("releases.prMergeAll", "Open PR 일괄 Merge + SHA 갱신"),
-                    () -> Host.mergeReleasePRs(relId, 0, "", "squash", Labels.t("releases.prMergeAllLabel", "{0}건 일괄 Merge", String.valueOf(openCount))),
+                    () -> Releases.currentGateway.mergeReleasePRs(relId, 0, "", "squash", Labels.t("releases.prMergeAllLabel", "{0}건 일괄 Merge", String.valueOf(openCount))),
                     true, Icons.CODE_BRANCH, false);
             mergeAllBtn.id = "merge-all-prs-btn";
             mergeAllBtn.addEventListener("click", evt -> evt.stopPropagation());
@@ -175,7 +175,7 @@ final class ReleasePRAndCIPanel {
                 final String targetLabel = merged ? Labels.t("releases.prReconcile", "Merge 결과 동기화") : cid;
                 HTMLElement mergeBtn = actionWithIcon(rowEl,
                         merged ? Labels.t("releases.prReconcile", "Merge 결과 동기화") : Labels.t("releases.prMergeOne", "Squash Merge"),
-                        () -> Host.mergeReleasePRs(relId, targetNum, repo, "squash", targetLabel),
+                        () -> Releases.currentGateway.mergeReleasePRs(relId, targetNum, repo, "squash", targetLabel),
                         false, Icons.CODE_BRANCH, false);
                 mergeBtn.id = "merge-pr-" + str(pr, "repo") + "-" + number + "-btn";
             } else if (canManage && deployable && !merged && "open".equals(prState) && hasConflict && !cid.isEmpty()) {
@@ -183,7 +183,7 @@ final class ReleasePRAndCIPanel {
                 final String conflictLabel = prLabel + " (" + cid + ")";
                 HTMLElement resolveBtn = actionWithIcon(rowEl,
                         Labels.t("releases.prResolveConflict", "충돌 자동 해결"),
-                        () -> Host.resolveCaseConflict(conflictCaseId, conflictLabel),
+                        () -> Releases.currentGateway.resolveCaseConflict(conflictCaseId, conflictLabel),
                         true, Icons.ARROWS_ROTATE, false);
                 resolveBtn.id = "resolve-conflict-" + cid + "-btn";
             }
