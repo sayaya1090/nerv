@@ -6,25 +6,6 @@
   //   Phase 3 (Dynamic Forked Steps): only selected modules in priority order (1/N .. N/N) with mid-step drop
   //   Phase 4 (Join): review & atomic apply
   const PROVISION_HARNESS_OPTIONS = ["agy", "claude", "codex", "magi", "opencode"];
-  const ONBOARDING_FEATURE_CONTRACT_VERSION = 1;
-  const ONBOARDING_SUPPORTED_MODES = ["initial", "workspace", "join_cluster"];
-  const ONBOARDING_SUPPORTED_MODE_SET = new Set(ONBOARDING_SUPPORTED_MODES);
-  const ONBOARDING_BUILTIN_API_KEYS = Object.freeze({
-    repo: "repos",
-    seats: "seats",
-    connector: "integrations",
-    stages: "stages",
-    endpoint: "endpoints",
-    vault: "vaults",
-  });
-  const ONBOARDING_EXTENSION_GROUP = Object.freeze({
-    id: "extensions",
-    initialOnly: false,
-    modes: ["initial", "workspace", "join_cluster"],
-    titleKey: "setup.modGroup.extensions.title",
-    descKey: "setup.modGroup.extensions.desc",
-    badgeKey: "setup.modGroup.extensions.badge",
-  });
 
   const PROVISION_FORK_GROUPS = [
     {
@@ -248,6 +229,25 @@
     },
   ];
 
+  const ONBOARDING_FEATURE_CONTRACT_VERSION = 1;
+  const ONBOARDING_SUPPORTED_MODES = ["initial", "workspace", "join_cluster"];
+  const ONBOARDING_SUPPORTED_MODE_SET = new Set(ONBOARDING_SUPPORTED_MODES);
+  const ONBOARDING_BUILTIN_API_KEYS = Object.freeze({
+    repo: "repos",
+    seats: "seats",
+    connector: "integrations",
+    stages: "stages",
+    endpoint: "endpoints",
+    vault: "vaults",
+  });
+  const ONBOARDING_EXTENSION_GROUP = Object.freeze({
+    id: "extensions",
+    initialOnly: false,
+    modes: ["initial", "workspace", "join_cluster"],
+    titleKey: "setup.modGroup.extensions.title",
+    descKey: "setup.modGroup.extensions.desc",
+    badgeKey: "setup.modGroup.extensions.badge",
+  });
   const ONBOARDING_FEATURE_CATALOG = PROVISION_FORK_MODULES;
 
   function resolveEffectiveOnboardingMode(mode, startMode = "standalone") {
@@ -323,7 +323,7 @@
       const whatKey = String(i18n.what_key || raw.whatKey || summaryKey);
       const defineKey = String(i18n.define_key || raw.defineKey || onKey);
       const workflowKey = String(i18n.workflow_key || raw.workflowKey || offKey);
-      const knownGroupIds = new Set(PROVISION_FORK_GROUPS.map(g => g.id));
+      const knownGroupIds = new Set(typeof PROVISION_FORK_GROUPS !== "undefined" ? PROVISION_FORK_GROUPS.map(g => g.id) : ["core_exec", "automation", "node_ext"]);
       const rawGroup = String(raw.group || "").trim();
       const group = knownGroupIds.has(rawGroup) ? rawGroup : "extensions";
       const isBuiltin = Object.prototype.hasOwnProperty.call(ONBOARDING_BUILTIN_API_KEYS, id);
@@ -388,6 +388,7 @@
         }
       }
     }
+    const cyclicIds = new Set();
     const visitState = new Map(); // 0=unvisited, 1=visiting, 2=done
     const hasCycle = (id) => {
       const st = visitState.get(id) || 0;
@@ -410,8 +411,24 @@
       if (invalidIds.has(f.id)) continue;
       visitState.clear();
       if (hasCycle(f.id)) {
-        invalidIds.add(f.id);
+        cyclicIds.add(f.id);
         rejected.push({index: f._declIdx, id: f.id, reason: "cyclic_dependency"});
+      }
+    }
+    for (const cid of cyclicIds) invalidIds.add(cid);
+    changed = true;
+    while (changed) {
+      changed = false;
+      for (const f of preliminary) {
+        if (invalidIds.has(f.id)) continue;
+        for (const dep of f.depends_on) {
+          if (!byId.has(dep) || invalidIds.has(dep)) {
+            invalidIds.add(f.id);
+            rejected.push({index: f._declIdx, id: f.id, reason: "missing_dependency", dependency: dep});
+            changed = true;
+            break;
+          }
+        }
       }
     }
 

@@ -758,7 +758,7 @@
       const applyStartMode = (nextMode) => {
         standaloneCard.classList.toggle("is-selected", nextMode === "standalone");
         joinCard.classList.toggle("is-selected", nextMode === "join_cluster");
-        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles), "node", nextMode);
+        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts), "node", nextMode);
         syncWizardView();
       };
       standaloneCard.onclick = () => applyStartMode("standalone");
@@ -816,7 +816,7 @@
         }
         syncProvisionWizardSteps(
           wizard,
-          selectedModulesFromToggles(toggles),
+          selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
           nextMode === "join_cluster" ? "join_cluster" : "workspace",
           nextMode
         );
