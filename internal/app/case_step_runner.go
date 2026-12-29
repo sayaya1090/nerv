@@ -82,7 +82,7 @@ func (s *Service) stepRunners(ctx context.Context, c *caseflow.Case, repo string
 			continue
 		}
 		if !found {
-			ids = slices.DeleteFunc(p.VerificationRunners, func(id string) bool { return !delivery.IsTestRunner(id) || !s.runnerAllow[id] })
+			ids = s.allowedProjectRunners(p)
 			found = true
 		} else {
 			ids = slices.DeleteFunc(ids, func(id string) bool { return !slices.Contains(p.VerificationRunners, id) })
@@ -170,4 +170,16 @@ func (s *Service) checkStepTests(ctx context.Context, c *caseflow.Case, seat arc
 		return errors.New(evidence)
 	}
 	return nil
+}
+
+// ApprovedStageRunners never derives permissions from an onboarding request.
+func (s *Service) ApprovedStageRunners(stage delivery.Project) []string {
+	p, ok := s.GetProject(stage.ProjectID, stage.Zone)
+	if !ok || p.WorkspaceID != stage.WorkspaceID || p.RepoID != stage.RepoID || p.Zone != stage.Zone {
+		return []string{}
+	}
+	return append([]string{}, s.allowedProjectRunners(p)...)
+}
+func (s *Service) allowedProjectRunners(p delivery.Project) []string {
+	return slices.DeleteFunc(slices.Clone(p.VerificationRunners), func(id string) bool { return !delivery.IsTestRunner(id) || !s.runnerAllow[id] })
 }

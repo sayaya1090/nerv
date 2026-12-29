@@ -153,6 +153,12 @@
       "derived_from": ["docs/release-projects"]
     },
     {
+      "path": "docs/ONBOARDING_API.md",
+      "artifact_uri": "docs/onboarding-api-v1",
+      "title": "선택형 온보딩 API v1",
+      "derived_from": ["docs/contracts", "docs/release-projects", "docs/release-test-milestones"]
+    },
+    {
       "path": "docs/RELEASE_BRANCH_RECOVERY.md",
       "artifact_uri": "docs/release-branch-recovery",
       "title": "NERV 전용 릴리즈 브랜치와 기존 PR 이관·복구 가이드",

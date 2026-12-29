@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sayaya1090/nerv/internal/core/a2a"
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/engine"
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/a2a"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
@@ -120,7 +120,8 @@ func (s *Server) probeJoinPeerReachability(ctx context.Context, remoteURL string
 }
 
 type provisionPlanRequest struct {
-	DryRun              bool                        `json:"dry_run,omitempty"`
+	OnboardingVersion   int                         `json:"onboarding_version,omitempty"`
+	DryRun              bool                        `json:"dry_run"`
 	DeploymentTier      string                      `json:"deployment_tier,omitempty"`
 	ProvisioningHarness string                      `json:"provisioning_harness,omitempty"`
 	ProvisioningModel   string                      `json:"provisioning_model,omitempty"`
@@ -170,19 +171,40 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 
+	v1 := plan.OnboardingVersion == 1
+	safeError := func(detail string) string {
+		if v1 {
+			return "onboarding request failed"
+		}
+		return detail
+	}
+	if isInitial && !s.IsSetupRequired() {
+		writeJSONError(w, http.StatusConflict, "setup already completed")
+		return
+	}
 	checks := make([]map[string]any, 0, 8)
 	addCheck := func(id string, ok bool, detail string) {
+		if v1 && !strings.HasPrefix(id, "stage:") {
+			detail = "구성 유효"
+			if !ok {
+				detail = "구성을 확인하세요."
+			}
+		}
 		checks = append(checks, map[string]any{"id": id, "ok": ok, "detail": detail})
 	}
 
 	var joinBundle nodecatalog.PairingInviteBundle
 	hasJoinPeer := plan.JoinPeer != nil
-	if hasJoinPeer {
+	if v1 && hasJoinPeer && len(plan.Stages) > 0 && !plan.DryRun {
+		writeJSONError(w, http.StatusBadRequest, "cluster join cannot provision stages")
+		return
+	}
+	if hasJoinPeer && (!v1 || len(plan.Stages) == 0) {
 		b, jErr := resolveJoinPeerBundle(plan.JoinPeer)
 		if jErr != nil {
-			addCheck("join_peer:invite", false, jErr.Error())
+			addCheck("join_peer:invite", false, safeError(jErr.Error()))
 			if !plan.DryRun {
-				writeJSONError(w, http.StatusBadRequest, jErr.Error())
+				writeJSONError(w, http.StatusBadRequest, safeError(jErr.Error()))
 				return
 			}
 		} else if !b.ExpiresAt.IsZero() && time.Now().UTC().After(b.ExpiresAt) {
@@ -228,7 +250,7 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		wsName = wsID
 	}
 	if !workspace.ValidID(wsID) {
-		if plan.DryRun && hasJoinPeer {
+		if plan.DryRun && (hasJoinPeer || v1) {
 			addCheck("workspace", false, "valid workspace_id or invite project is required")
 		} else {
 			writeJSONError(w, http.StatusBadRequest, "valid workspace_id is required")
@@ -243,6 +265,13 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		return
 	}
 
+	if v1 && plan.conflicts(existing, wsID) {
+		addCheck("scope", false, "ID conflict")
+		if !plan.DryRun {
+			writeJSONError(w, http.StatusConflict, "configuration ID already exists")
+			return
+		}
+	}
 	nextCfg := &config.Config{
 		DeploymentTier: strings.TrimSpace(plan.DeploymentTier),
 		Endpoints:      make(map[string]zone.EndpointProfile),
@@ -255,9 +284,14 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		Projects:       make(map[string]delivery.Project),
 	}
 	if existing != nil {
+		if v1 && !isInitial && existing.DeploymentTier != "" && nextCfg.DeploymentTier != "" && nextCfg.DeploymentTier != existing.DeploymentTier {
+			addCheck("deployment_tier", false, "")
+		}
 		if nextCfg.DeploymentTier == "" {
 			nextCfg.DeploymentTier = existing.DeploymentTier
 		}
+		nextCfg.Upgrade = existing.Upgrade
+		nextCfg.RepoModuleBoundaries = existing.RepoModuleBoundaries
 		nextCfg.Scheduler = existing.Scheduler
 		nextCfg.OrgOptimization = existing.OrgOptimization
 		nextCfg.Setup = existing.Setup
@@ -424,7 +458,7 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		if vErr := archetype.ValidateSeat(seat, ep); vErr != nil {
 			addCheck("seat:"+sid, false, vErr.Error())
 			if !plan.DryRun {
-				writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("seat %q: %v", sid, vErr))
+				writeJSONError(w, http.StatusBadRequest, safeError(fmt.Sprintf("seat %q: %v", sid, vErr)))
 				return
 			}
 			continue
@@ -484,9 +518,11 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		defaultPlanner = wsSeatIDs[0]
 	}
 	var createdStageIDs []string
-	for _, stg := range plan.Stages {
+	results := make([]stageResult, len(plan.Stages))
+	seenStages := map[string]bool{}
+	for i, stg := range plan.Stages {
 		pid := strings.TrimSpace(stg.ProjectID)
-		if pid == "" {
+		if pid == "" && !v1 {
 			continue
 		}
 		env := stg.DefaultEnvironment
@@ -497,7 +533,7 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		if branch == "" {
 			branch = "main"
 		}
-		nextCfg.Projects[pid] = delivery.Project{
+		project := delivery.Project{
 			ProjectID:          pid,
 			Name:               strings.TrimSpace(stg.Name),
 			WorkspaceID:        wsID,
@@ -509,14 +545,49 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 			DefaultPlannerSeat: defaultPlanner,
 			Description:        strings.TrimSpace(stg.Description),
 		}
+		if v1 {
+			project.Zone = zone.Secure
+			project.Policy = stg.Policy
+			project.BackMergeSettings = stg.BackMergeSettings
+			project.Milestones = stg.Milestones
+			result := &results[i]
+			result.ProjectID = pid
+			result.Approved = []string{}
+			code, field := stageConfigCheck(project, nextCfg, hasJoinPeer, seenStages[pid])
+			seenStages[pid] = true
+			if existing != nil {
+				if _, exists := existing.Projects[pid]; exists {
+					code, field = "scope_mismatch", "project_id"
+				}
+			}
+			if code != "" {
+				result.report(i, stageDiagnostic{code, "fail", field, "스테이지 설정과 적용 범위를 확인하세요."})
+				continue
+			}
+			project = delivery.NormalizeProject(project)
+			result.Approved = s.svc.ApprovedStageRunners(project)
+		} else {
+			addCheck("stage:"+pid, true, string(env))
+		}
+		nextCfg.Projects[pid] = project
 		createdStageIDs = append(createdStageIDs, pid)
-		addCheck("stage:"+pid, true, string(env))
 	}
 
+	if v1 {
+		for i := range results {
+			result := &results[i]
+			if result.Readiness == "" {
+				if code, field := checkStageChain(nextCfg.Projects[result.ProjectID], nextCfg.Projects); code != "" {
+					result.report(i, stageDiagnostic{code, "fail", field, "정책과 선행 스테이지 및 검증 관문 참조를 확인하세요."})
+				}
+			}
+			addCheck("stage:"+result.ProjectID, result.Readiness == "", map[bool]string{true: "구성 유효", false: "스테이지 구성 오류"}[result.Readiness == ""])
+		}
+	}
 	validatedCfg, valErr := config.ValidateRoundTrip(nextCfg)
 	if valErr != nil {
 		addCheck("config", false, sanitizeSettingsError(valErr, cfgPath))
-		if !plan.DryRun {
+		if !plan.DryRun && !v1 {
 			writeJSONError(w, http.StatusBadRequest, sanitizeSettingsError(valErr, cfgPath))
 			return
 		}
@@ -524,19 +595,55 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		addCheck("config", true, "nerv.toml validation passed")
 	}
 
-	if plan.DryRun {
-		allOK := true
-		for _, ch := range checks {
-			if ok, _ := ch["ok"].(bool); !ok {
-				allOK = false
-				break
+	allOK := true
+	for _, ch := range checks {
+		if ok, _ := ch["ok"].(bool); !ok {
+			allOK = false
+			break
+		}
+	}
+	var bundle app.RuntimeConfigBundle
+	opts := engine.Options{DisableOSSandbox: os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1", AllowLoopbackTargets: s.allowLoopback}
+	if (v1 && allOK) || (!v1 && !plan.DryRun) {
+		var err error
+		bundle, err = engine.PrepareRuntimeConfig(r.Context(), s.svc, validatedCfg, opts)
+		if err != nil {
+			if !v1 {
+				writeJSONError(w, http.StatusBadRequest, sanitizeSettingsError(err, cfgPath))
+				return
+			}
+			allOK = false
+			addCheck("runtime", false, "")
+		}
+	}
+	if v1 {
+		if !allOK && !plan.DryRun {
+			writeJSONError(w, http.StatusBadRequest, "invalid onboarding configuration")
+			return
+		}
+		if allOK {
+			probeStages(r.Context(), bundle, results)
+		} else {
+			for i := range results {
+				if results[i].Readiness == "" {
+					if plan.Stages[i].BackMergeMode == "disabled" {
+						results[i].report(i, skippedBackMerge())
+						continue
+					}
+					results[i].report(i, stageDiagnostic{"provider_unavailable", "unknown", "ci_connector", "구성 오류를 수정한 후 다시 확인하세요."})
+				}
 			}
 		}
+	}
+	if plan.DryRun {
 		dryResp := map[string]any{
 			"dry_run":      true,
 			"valid":        allOK,
 			"workspace_id": wsID,
 			"checks":       checks,
+		}
+		if v1 {
+			attachReadiness(dryResp, results, allOK)
 		}
 		if hasJoinPeer && joinBundle.URL != "" {
 			if previewMeta := s.probeRemoteWorkspaceMeta(r.Context(), joinBundle); previewMeta != nil {
@@ -547,22 +654,10 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		return
 	}
 
-	bundle, err := engine.PrepareRuntimeConfig(r.Context(), s.svc, validatedCfg, engine.Options{
-		DisableOSSandbox:     os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1",
-		AllowLoopbackTargets: s.allowLoopback,
-	})
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, sanitizeSettingsError(err, cfgPath))
-		return
-	}
-
 	var prevBundle app.RuntimeConfigBundle
 	var hasPrevBundle bool
 	if existing != nil {
-		if pb, pbErr := engine.PrepareRuntimeConfig(r.Context(), s.svc, existing, engine.Options{
-			DisableOSSandbox:     os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1",
-			AllowLoopbackTargets: s.allowLoopback,
-		}); pbErr == nil {
+		if pb, pbErr := engine.PrepareRuntimeConfig(r.Context(), s.svc, existing, opts); pbErr == nil {
 			prevBundle = pb
 			hasPrevBundle = true
 		}
@@ -603,7 +698,7 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 	}
 	if err := s.svc.ApplyRuntimeConfig(bundle); err != nil {
 		rollbackAll(nil)
-		writeJSONError(w, http.StatusInternalServerError, "failed to apply runtime configuration: "+err.Error())
+		writeJSONError(w, http.StatusInternalServerError, safeError("failed to apply runtime configuration: "+err.Error()))
 		return
 	}
 
@@ -629,7 +724,7 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		}
 		if err := s.svc.ProvisionSeat(r.Context(), seat, ep); err != nil {
 			rollbackAll(provisionedSeats)
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("provision seat %q: %v", seat.SeatID, err))
+			writeJSONError(w, http.StatusBadRequest, safeError(fmt.Sprintf("provision seat %q: %v", seat.SeatID, err)))
 			return
 		}
 		provisionedSeats = append(provisionedSeats, seat)
@@ -647,7 +742,7 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		peer, remoteMeta, pErr := s.nodeCatalog.PairWithRemoteWithMeta(r.Context(), joinBundle, plan.JoinPeer.LocalURL, plan.JoinPeer.SendHandoffs, s.peerPairClient)
 		if pErr != nil {
 			rollbackAll(provisionedSeats)
-			writeJSONError(w, http.StatusBadGateway, fmt.Sprintf("pair with remote cluster: %v", pErr))
+			writeJSONError(w, http.StatusBadGateway, safeError(fmt.Sprintf("pair with remote cluster: %v", pErr)))
 			return
 		}
 		if remoteMeta != nil {
@@ -807,6 +902,9 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		"stages":             createdStageIDs,
 		"admin_created":      adminCreated,
 		"checks":             checks,
+	}
+	if v1 {
+		attachReadiness(resp, results, true)
 	}
 	if isInitial {
 		resp["session_token"] = s.secureToken
