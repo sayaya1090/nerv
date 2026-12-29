@@ -208,6 +208,37 @@ public class Releases implements EntryPoint {
         Host.archiveReleasesBatch(String.join(",", cleanIds));
     }
 
+    private static final java.util.Set<String> VOLATILE_TIMESTAMP_KEYS = new java.util.HashSet<>(
+            java.util.Arrays.asList("updated_at", "checked_at", "observed_at", "fetched_at", "last_checked_at", "refreshed_at", "at")
+    );
+
+    static JSONValue stripVolatileTimestamps(JSONValue val) {
+        if (val == null || val.isNull() != null) return val;
+        JSONObject obj = val.isObject();
+        if (obj != null) {
+            JSONObject clean = new JSONObject();
+            for (String k : obj.keySet()) {
+                if (VOLATILE_TIMESTAMP_KEYS.contains(k)) continue;
+                clean.put(k, stripVolatileTimestamps(obj.get(k)));
+            }
+            return clean;
+        }
+        JSONArray arr = val.isArray();
+        if (arr != null) {
+            JSONArray clean = new JSONArray();
+            for (int i = 0; i < arr.size(); i++) {
+                clean.set(i, stripVolatileTimestamps(arr.get(i)));
+            }
+            return clean;
+        }
+        return val;
+    }
+
+    String repoHeadsSignature(JSONValue repoHeads) {
+        JSONValue clean = stripVolatileTimestamps(repoHeads);
+        return clean == null ? "" : clean.toString();
+    }
+
     String releaseGraphSignature(List<JSONObject> releases) {
         JSONArray out = new JSONArray();
         int idx = 0;
@@ -217,8 +248,11 @@ public class Releases implements EntryPoint {
             if (r != null) {
                 JSONObject rs = new JSONObject();
                 for (String k : new String[]{"release_id", "version", "title", "state", "project_id", "stages", "target_ids",
-                        "stage_states", "stage_upstreams", "deployment", "release_date", "freeze_date", "included_cases", "included_issues"}) {
+                        "stage_states", "stage_upstreams", "release_date", "freeze_date", "included_cases", "included_issues"}) {
                     if (r.get(k) != null) rs.put(k, r.get(k));
+                }
+                if (r.get("deployment") != null) {
+                    rs.put("deployment", stripVolatileTimestamps(r.get("deployment")));
                 }
                 JSONArray ms = new JSONArray();
                 int mi = 0;
@@ -235,7 +269,7 @@ public class Releases implements EntryPoint {
                 item.put("release", rs);
             }
             for (String k : new String[]{"stage_readiness", "readiness", "deploy_approval_requested", "deploy_approval_approved", "ci_report", "pr_report", "gitops_report", "canary_report", "published_docs", "approved_waive_decisions"}) {
-                if (row.get(k) != null) item.put(k, row.get(k));
+                if (row.get(k) != null) item.put(k, stripVolatileTimestamps(row.get(k)));
             }
             out.set(idx++, item);
         }

@@ -918,10 +918,10 @@ final class ReleasePipelineGraph {
                         drawPipelineEdges(canvas, edges, host.selectedGraphStage.isEmpty() ? "" : ("st:" + host.selectedGraphStage));
                     }
                 }));
-        }, projects, host.releaseGraphSignature(releases), payload.get("repo_heads"), canManage, host.showArchivedReleases, host.selectedGraphStage, host.selectedGraphReleaseId, new ArrayList<>(archivedIds));
+        }, projects, host.releaseGraphSignature(releases), host.repoHeadsSignature(payload.get("repo_heads")), canManage, host.showArchivedReleases, host.selectedGraphStage, host.selectedGraphReleaseId, new ArrayList<>(archivedIds));
 
-        // Selected Stage Detail Panel as an independent panelAt("releases-detail") so
-        // unrelated releases or repo_heads updates never rebuild the active detail card.
+        // Selected Stage Detail Panel as an independent stable shell panelAt("releases-detail") so
+        // volatile polling/back-merge fields patch in-place without unmounting the detail card or shifting MilestoneKanban.
         refreshDetail[0] = () -> {
             if (host.selectedGraphStage.isEmpty() || !stageReleases.containsKey(host.selectedGraphStage)) {
                 panelAt(detailHost, "releases-detail", () -> {
@@ -940,12 +940,13 @@ final class ReleasePipelineGraph {
             }
             final JSONObject finalSelectedRow = selectedRow;
             String selectedRelId = finalSelectedRow == null ? "" : str(obj(finalSelectedRow, "release"), "release_id");
+            boolean emptyDueToArchive = scope.isEmpty() && selRows.isEmpty() && finalArchivedCount > 0 && !host.showArchivedReleases;
             // Only the unassigned stage offers a batch archive action.
             Object stageSignature = "__unassigned__".equals(host.selectedGraphStage)
                     ? host.releaseGraphSignature(selRows) : null;
 
             panelAt(detailHost, "releases-detail", () -> {
-                if (scope.isEmpty() && selRows.isEmpty() && finalArchivedCount > 0 && !host.showArchivedReleases) {
+                if (emptyDueToArchive) {
                     HTMLElement emptyBox = add(root(), "div", "");
                     emptyBox.className = "rel-pipe-detail-empty-slot";
                     return;
@@ -994,8 +995,14 @@ final class ReleasePipelineGraph {
 
                 HTMLElement cardHost = add(detailBox, "div", "");
                 cardHost.className = "rel-pipe-detail-card-host";
-                host.renderReleaseDetailCard(cardHost, finalSelectedRow, cases, stageById, canManage, canRevert, archivedIds);
-            }, host.selectedGraphStage, selProj, scope, finalSelectedRow, stageSignature, host.caseIdsSignature(cases), canManage, canRevert, host.showArchivedReleases, archivedIds.contains(selectedRelId));
+            }, host.selectedGraphStage, selProj, scope, selectedRelId, selRows.isEmpty(), finalSelectedRow != null, emptyDueToArchive, stageSignature, canManage, canRevert, host.showArchivedReleases, archivedIds.contains(selectedRelId));
+
+            if (!emptyDueToArchive && finalSelectedRow != null) {
+                Element cardHostEl = detailHost.querySelector(".rel-pipe-detail-card-host");
+                if (cardHostEl instanceof HTMLElement) {
+                    host.renderReleaseDetailCard((HTMLElement) cardHostEl, finalSelectedRow, cases, stageById, canManage, canRevert, archivedIds);
+                }
+            }
         };
         refreshDetail[0].run();
     }
