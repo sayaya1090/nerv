@@ -132,7 +132,7 @@ func TestOnboardingV1(t *testing.T) {
 			plan["onboarding_version"] = 2
 			post(400, "error")
 			plan["onboarding_version"] = 1
-			for _, key := range []string{"verification_runners", "command"} {
+			for _, key := range []string{"verification_runners", "command", "stage_kind"} {
 				stage[key] = []string{"go-test"}
 				post(400, "error")
 				delete(stage, key)
@@ -142,6 +142,8 @@ func TestOnboardingV1(t *testing.T) {
 			delete(stage, "pr_usage")
 			post(200, "missing_field", "stages[0].pr_usage")
 			stage["pr_usage"] = "allowed"
+			delete(stage, "target_repo_id")
+			post(200, `"valid":false`, "missing_field", "stages[0].target_repo_id")
 			stage["target_repo_id"] = "elsewhere"
 			post(200, "scope_mismatch")
 			stage["target_repo_id"] = "catalog"

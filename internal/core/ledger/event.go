@@ -14,6 +14,7 @@ type Type string
 
 // Global ledger fact event vocabulary (must match docs/CONTRACTS.md §1.1).
 const (
+	GenericStageChanged     Type = "stage.generic_changed"
 	SeatProposed            Type = "seat.proposed"
 	SeatProvisioned         Type = "seat.provisioned"
 	SeatDelegateSwitched    Type = "seat.delegate_switched"
@@ -83,7 +84,7 @@ const (
 // GlobalFactTypes returns the canonical global ledger vocabulary.
 func GlobalFactTypes() []Type {
 	return []Type{
-		SeatProposed, SeatProvisioned, SeatDelegateSwitched, SeatRetired,
+		GenericStageChanged, SeatProposed, SeatProvisioned, SeatDelegateSwitched, SeatRetired,
 		DelegateStatusChanged,
 		ReflectionRecorded, DreamConsolidated, DossierPruned,
 		ArtifactPublished, ArtifactDeclassified, ArtifactDeclassRejected,

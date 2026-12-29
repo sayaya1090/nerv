@@ -630,6 +630,15 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		}
 	}
 	if v1 {
+		if allOK {
+			for i, result := range results {
+				p := bundle.Projects[result.ProjectID]
+				if app.CheckStageCI(p, bundle.Workspaces[wsID], bundle.Connectors[p.CIConnector]) != nil {
+					results[i].report(i, stageDiagnostic{"policy_conflict", "fail", "ci_connector", "자동 관문에 필요한 커넥터 기능과 권한을 확인하세요."})
+					allOK = false
+				}
+			}
+		}
 		if !allOK && !plan.DryRun {
 			writeJSONError(w, http.StatusBadRequest, "invalid onboarding configuration")
 			return

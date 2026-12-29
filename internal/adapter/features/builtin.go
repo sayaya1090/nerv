@@ -28,7 +28,7 @@ func Builtins() (*c.Registry, error) {
 		if id == "stages" {
 			d.ConditionalRequires = []c.Conditional{
 				{Field: "stage_kind", Equals: "software", Requires: []c.Ref{{Capability: "repository.git", Version: "^1.0.0"}}},
-				{Field: "pr_automation", Equals: "enabled", Requires: []c.Ref{{Capability: "pull_request.manage", Version: "^1.0.0"}}},
+				{Field: "pr_automation", Equals: "enabled", Requires: []c.Ref{{Capability: "source_host.pull_request", Version: "^1.0.0"}, {Capability: "pull_request.manage", Version: "^1.0.0"}}},
 				{Field: "ci_gate", Equals: "enabled", Requires: []c.Ref{{Capability: "ci.checks", Version: "^1.0.0"}}},
 			}
 		}

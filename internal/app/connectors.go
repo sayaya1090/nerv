@@ -30,13 +30,14 @@ type outboundPolicyInspector interface {
 
 // ConnectorInfo summarizes a registered external connector for CLI and Web BFF inspection.
 type ConnectorInfo struct {
-	CIStatus    bool      `json:"ci_status,omitempty"`
-	CanDispatch bool      `json:"can_dispatch,omitempty"`
-	Name        string    `json:"name"`
-	Provider    string    `json:"provider"`
-	Target      string    `json:"target"`
-	WebBaseURL  string    `json:"web_base_url,omitempty"`
-	Zone        zone.Zone `json:"zone"`
+	PullRequestHost bool      `json:"-"`
+	CIStatus        bool      `json:"ci_status,omitempty"`
+	CanDispatch     bool      `json:"can_dispatch,omitempty"`
+	Name            string    `json:"name"`
+	Provider        string    `json:"provider"`
+	Target          string    `json:"target"`
+	WebBaseURL      string    `json:"web_base_url,omitempty"`
+	Zone            zone.Zone `json:"zone"`
 }
 
 // SyncSummary reports the outcome of an inbound pull or webhook sync run.
@@ -107,7 +108,8 @@ func (s *Service) ListConnectors(readerZone zone.Zone) ([]ConnectorInfo, error) 
 				webBase = orig
 			}
 		}
-		out = append(out, ConnectorInfo{CIStatus: ci, CanDispatch: dispatch,
+		ops, host := c.(port.GitHubOperations)
+		out = append(out, ConnectorInfo{PullRequestHost: host && ops.AllowsPublicPush(), CIStatus: ci, CanDispatch: dispatch,
 			Name:       c.Name(),
 			Provider:   c.Provider(),
 			Target:     c.Target(),

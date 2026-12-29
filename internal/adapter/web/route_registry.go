@@ -219,6 +219,14 @@ var httpRouteDefs = []routeDef{
 		spec: RouteSpec{Method: http.MethodPost, Path: "/api/setup/capabilities/preview", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
 		bind: func(s *Server) http.HandlerFunc { return s.handleSetupCapabilities },
 	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: genericStagesPath, ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer, WorkspaceHandler: (*Server).genericStage},
+		bind: genericStageWithoutWorkspace,
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: genericStagesPath, ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin, WorkspaceHandler: (*Server).genericStage},
+		bind: genericStageWithoutWorkspace,
+	},
 	// Users, Workspaces, Cluster & Remote Handoffs
 	{
 		spec: RouteSpec{Method: http.MethodPost, Path: "/api/users/recovery", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
