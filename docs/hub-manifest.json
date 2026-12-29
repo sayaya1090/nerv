@@ -41,10 +41,10 @@
         "version": 1,
         "sha256": "268e49a792410d6bad810949c527795c0af918192a46603a6b61fe7869849cee",
         "upstream_sha256": {
-          "docs/contracts@v12": "a13606c0c95509538186ded418483393646938d36761e85f37468b6c8ece2cb6"
+          "docs/contracts@v13": "bef55bc6368e103cb25d46e0fd2e0bc8b614d0a9bdea0ba40e782f393b456194"
         },
         "case_id": "CASE-STALE-BD4C99DA",
-        "result_sha256": "e8aa2120bf8b209f7b44fa73f8e085981be231d7053b5874cc6974e2296baaca"
+        "result_sha256": "9eea755c838ed11264e5fdb6ca5abfcdae91a4d8a004cd53934a73487202dc5c"
       }
     },
     {
