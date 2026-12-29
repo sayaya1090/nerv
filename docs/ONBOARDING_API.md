@@ -1,5 +1,7 @@
 # 선택형 온보딩 API v1
 
+기능 ID와 모드별 선택 범위는 [온보딩 확장 계약 초안](onboarding/README.md)에 정리했다. 확장 선언과 사용자 정의 설정은 v1 요청에서 제외한다.
+
 최초 설치는 기존 설정 토큰으로 `POST /api/setup/apply`를 호출한다. 워크스페이스 추가는 노드 관리자가 `POST /api/workspaces/provision`을 호출한다. 둘 다 JSON을 사용한다.
 
 ## 요청

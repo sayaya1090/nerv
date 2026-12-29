@@ -1,0 +1,65 @@
+[
+  {
+    "contract_version": 1,
+    "id": "repo",
+    "group": "core_exec",
+    "modes": [
+      "initial",
+      "workspace",
+      "join_cluster"
+    ],
+    "order": 10,
+    "depends_on": [],
+    "permissions": [],
+    "config_schema": {
+      "type": "object"
+    },
+    "i18n": {
+      "title_key": "setup.sec.repo.title",
+      "summary_key": "setup.mod.repo.summary",
+      "on_key": "setup.mod.repo.whenOn",
+      "off_key": "setup.mod.repo.whenOff",
+      "short_key": "setup.wizard.step.repo",
+      "what_key": "setup.sec.repo.what",
+      "define_key": "setup.sec.repo.define",
+      "workflow_key": "setup.sec.repo.workflow"
+    },
+    "step_id": "repo",
+    "extension_points": [
+      "onboarding"
+    ],
+    "later_path": "/settings"
+  },
+  {
+    "contract_version": 1,
+    "id": "example.notifications",
+    "group": "extensions",
+    "modes": [
+      "initial",
+      "workspace"
+    ],
+    "order": 70,
+    "depends_on": [
+      "repo"
+    ],
+    "permissions": [],
+    "config_schema": {
+      "type": "object"
+    },
+    "i18n": {
+      "title_key": "setup.ext.example.notifications.title",
+      "summary_key": "setup.ext.example.notifications.summary",
+      "on_key": "setup.ext.example.notifications.whenOn",
+      "off_key": "setup.ext.example.notifications.whenOff",
+      "short_key": "setup.wizard.step.example.notifications",
+      "what_key": "setup.ext.example.notifications.what",
+      "define_key": "setup.ext.example.notifications.define",
+      "workflow_key": "setup.ext.example.notifications.workflow"
+    },
+    "step_id": "example.notifications",
+    "extension_points": [
+      "onboarding"
+    ],
+    "later_path": "/settings"
+  }
+]
