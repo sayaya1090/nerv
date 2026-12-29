@@ -11,6 +11,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/engine"
 	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/peermcp"
+	"github.com/sayaya1090/nerv/internal/adapter/sessionstore"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/adapter/workdir"
 	"github.com/sayaya1090/nerv/internal/app"
@@ -162,7 +163,7 @@ func openService(dataDir string) (*app.Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	svc := app.NewService(st, declass.New()).WithWorkdirFS(workdir.Local{}).WithRepositoryPorts(gitrepo.Local())
+	svc := app.NewService(st, declass.New()).WithWorkdirFS(workdir.Local{}).WithRepositoryPorts(gitrepo.Local()).WithSessionStores(sessionstore.Local())
 	cfgTier := ""
 	if cfg != nil {
 		cfgTier = cfg.DeploymentTier
@@ -187,7 +188,7 @@ func openExecutionService(dataDir, explicitCfgPath, explicitRepoRoot string) (*a
 	if err != nil {
 		return nil, err
 	}
-	svc := app.NewService(st, declass.New()).WithWorkdirFS(workdir.Local{}).WithRepositoryPorts(gitrepo.Local())
+	svc := app.NewService(st, declass.New()).WithWorkdirFS(workdir.Local{}).WithRepositoryPorts(gitrepo.Local()).WithSessionStores(sessionstore.Local())
 	cfgTier := ""
 	if cfg != nil {
 		cfgTier = cfg.DeploymentTier
@@ -288,7 +289,7 @@ func cmdDoctor(dataDir string) int {
 			if (tier == config.TierAirgapped || tier == config.TierVPCPrivate) && dataDir != "" {
 				if _, stStat := os.Stat(dataDir); stStat == nil {
 					if st, sErr := jsonl.New(dataDir); sErr == nil {
-						svc := app.NewService(st, declass.New()).WithWorkdirFS(workdir.Local{}).WithRepositoryPorts(gitrepo.Local())
+						svc := app.NewService(st, declass.New()).WithWorkdirFS(workdir.Local{}).WithRepositoryPorts(gitrepo.Local()).WithSessionStores(sessionstore.Local())
 						if seats, lErr := svc.ListSeats(context.Background(), zone.Secure); lErr == nil {
 							for _, seat := range seats {
 								if seat.Zone == zone.Open {
