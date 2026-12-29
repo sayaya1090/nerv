@@ -262,53 +262,6 @@
       };
     });
   }
-  function dashboardDailyTrend(data, currentZone, workspace, filters) {
-    const visible = item => item && (!item.zone || item.zone === currentZone) &&
-      (!workspace || !item.workspace_id || item.workspace_id === workspace);
-    const now = Number(data.at) || Date.now();
-    const dayMs = 86400000;
-    const todayStart = Math.floor(now / dayMs) * dayMs;
-    const buckets = [];
-    for (let i = 6; i >= 0; i--) {
-      const start = todayStart - i * dayMs;
-      buckets.push({start, end: start + dayMs, ok: 0, fail: 0, total: 0});
-    }
-    const addPoint = (ts, failed) => {
-      if (!ts) return;
-      const idx = Math.floor((ts - buckets[0].start) / dayMs);
-      if (idx < 0 || idx >= buckets.length) return;
-      if (failed) buckets[idx].fail++;
-      else buckets[idx].ok++;
-      buckets[idx].total++;
-    };
-    const seen = new Set();
-    if (!filters.type || filters.type === "routine") {
-      for (const r of (data.runs || []).filter(visible)) {
-        if (filters.seat_id && r.seat_id !== filters.seat_id) continue;
-        const key = "rt:" + (r.run_id || r.started_at);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const ts = dashTime(r.finished_at || r.started_at);
-        const failed = ["error", "failed", "interrupted", "backoff", "incomplete"].includes(String(r.status || "").toLowerCase());
-        addPoint(ts, failed);
-      }
-    }
-    if (!filters.type || filters.type === "case") {
-      for (const c of (data.cases || []).filter(c => visible(c) && !c.archived)) {
-        for (const o of (c.recent_outputs || []).filter(visible)) {
-          const seat = o.seat_id || c.assigned_seat;
-          if (filters.seat_id && seat !== filters.seat_id) continue;
-          const key = "c:" + (o.run_id || o.output_id || (c.case_id + ":" + o.created_at));
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const ts = dashTime(o.created_at);
-          const failed = ["error", "failed", "interrupted", "incomplete"].includes(String(o.status || "").toLowerCase());
-          addPoint(ts, failed);
-        }
-      }
-    }
-    return buckets;
-  }
   function dashboardModel(data, currentZone, workspace, filters) {
     const visible = item => item && (!item.zone || item.zone === currentZone) &&
       (!workspace || !item.workspace_id || item.workspace_id === workspace);
@@ -460,8 +413,7 @@
     }
     const workList = [...work.values()];
     return {actions:[...actions.values()].sort((a,b) => a.rank-b.rank || (a.first || Infinity)-(b.first || Infinity)),
-      work:workList, owners:[...owners].sort(), deployed:[...deployed.values()], pipeline,
-      trend: dashboardDailyTrend(data, currentZone, workspace, filters)};
+      work:workList, owners:[...owners].sort(), deployed:[...deployed.values()], pipeline};
   }
 
   function mountDashWorkloadShell(root) {

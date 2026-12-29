@@ -674,17 +674,6 @@
     return 2;
   }
 
-  function openAncestorDetails(el) {
-    activateAncestorTabPanel(el);
-    let cur = el ? el.parentElement : null;
-    while (cur) {
-      if (String(cur.tagName || "").toUpperCase() === "DETAILS" && !cur.open) {
-        cur.open = true;
-      }
-      cur = cur.parentElement;
-    }
-  }
-
   function matchSelectOption(opts, rawVal, getVal, getLabel) {
     const val = String(rawVal ?? "").trim();
     const low = val.toLowerCase();

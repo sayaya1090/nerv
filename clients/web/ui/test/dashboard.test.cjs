@@ -213,15 +213,13 @@ test('CASE-NERV-1008 / CASE-NERV-1068: dashboard model produces companion rails,
   assert.equal(ko['dashboard.hill'], undefined);
   assert.equal(en['dashboard.hill'], undefined);
 
-  // 3. 7-day trend: 7 buckets with ok/fail counts respecting filters
-  assert.equal(m.trend.length, 7);
-  const totalOk = m.trend.reduce((s, d) => s + d.ok, 0);
-  const totalFail = m.trend.reduce((s, d) => s + d.fail, 0);
-  assert.equal(totalOk, 2);
-  assert.equal(totalFail, 2);
-  const routineOnly = model(data, {type: 'routine'}).trend;
-  assert.equal(routineOnly.reduce((s, d) => s + d.ok, 0), 1);
-  assert.equal(routineOnly.reduce((s, d) => s + d.fail, 0), 1);
+  // 3. Unused 7-day trend computation & i18n keys removed (CASE-NERV-1145)
+  assert.equal(m.trend, undefined);
+  assert.doesNotMatch(dashJs, /function dashboardDailyTrend\(/);
+  for (const key of ['dashboard.flowRatio', 'dashboard.trend7d', 'dashboard.trendEmpty', 'dashboard.trendOk', 'dashboard.trendFail']) {
+    assert.equal(ko[key], undefined, `removed ko key ${key} must not linger`);
+    assert.equal(en[key], undefined, `removed en key ${key} must not linger`);
+  }
 
   // 4. Release stage lineage
   const rel = m.pipeline.find(p => p.version === 'v0.10.101');
@@ -231,15 +229,9 @@ test('CASE-NERV-1008 / CASE-NERV-1068: dashboard model produces companion rails,
   assert.equal(rel.stages[1].tone, 'active');
   assert.equal(rel.stages[2].tone, 'blocked');
 
-  // 5. Symmetric KO/EN keys for remaining dashboard visualization labels
-  const keys = [
-    'dashboard.flowRatio', 'dashboard.trend7d', 'dashboard.trendEmpty', 'dashboard.trendOk', 'dashboard.trendFail',
-    'dashboard.stageBar'
-  ];
-  for (const key of keys) {
-    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
-    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
-  }
+  // 5. Symmetric KO/EN key for remaining dashboard stageBar label
+  assert.ok(ko['dashboard.stageBar'] && ko['dashboard.stageBar'].trim(), 'missing ko key dashboard.stageBar');
+  assert.ok(en['dashboard.stageBar'] && en['dashboard.stageBar'].trim(), 'missing en key dashboard.stageBar');
 });
 
 test('CASE-NERV-1061: dashboard fetches companion_workloads, shares nerv.companion_order storage with /agents, deduplicates buckets, and reconciles workloads in-place', () => {
