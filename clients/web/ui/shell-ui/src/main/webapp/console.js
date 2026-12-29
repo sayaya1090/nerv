@@ -4793,15 +4793,17 @@
     }
   }
   function publishCaseReport(caseId, provider, target) {
-    const prov = String(provider || "obsidian").toLowerCase();
-    const payload = prov === "confluence"
-      ? {provider: "confluence", connector: String(target || "")}
-      : {provider: "obsidian", vault: String(target || "")};
+    const rawProv = String(provider || "obsidian").trim().toLowerCase();
+    const isObsidian = rawProv === "obsidian" || rawProv === "markdown";
+    const apiProvider = rawProv === "wiki" ? "confluence" : rawProv;
+    const payload = isObsidian
+      ? {provider: "obsidian", vault: String(target || "")}
+      : {provider: apiProvider, connector: String(target || "")};
     return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/retro", payload, {
       doneNotice: res => {
         const dest = res?.retro?.url || res?.retro?.rel_path || caseId;
-        return prov === "confluence"
-          ? t("shell.done.case_wiki", "컨플루언스 완료 보고서를 발행했습니다 ({dest}).", {dest})
+        return !isObsidian
+          ? t("shell.done.case_wiki", "위키 완료 보고서를 발행했습니다 ({dest}).", {dest})
           : t("shell.done.retro", "옵시디언 회고 노트를 내보냈습니다 ({path}).", {path: dest});
       }
     });
@@ -12524,7 +12526,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "",
       {
         required: true,
-        placeholder: "sayaya1090/nerv",
+        placeholder: "my-org/my-repo",
         supportingText: t("setup.hint.connRepo", "owner/repo 형식"),
       }
     );
@@ -12547,7 +12549,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (!connAuthField.value || connAuthField.value === "GITHUB_TOKEN") connAuthField.value = "GITLAB_TOKEN";
       } else {
         connRepoField.setAttribute("label", t("setup.field.connRepo", "GitHub 저장소 (owner/repo)") + " *");
-        connRepoField.setAttribute("placeholder", "sayaya1090/nerv");
+        connRepoField.setAttribute("placeholder", "my-org/my-repo");
         if (!connAuthField.value || connAuthField.value === "GITLAB_TOKEN") connAuthField.value = "GITHUB_TOKEN";
       }
     });

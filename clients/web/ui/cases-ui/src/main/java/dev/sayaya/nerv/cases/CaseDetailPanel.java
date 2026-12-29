@@ -290,7 +290,7 @@ final class CaseDetailPanel {
         int resourcesCount = values(row, "submitted_results").size() + linked.size() + values(row, "doc_refs").size() + values(row, "published_docs").size();
         updateDetailTabLabel("runs", Labels.t("cases.s173", "수행 기록"), runsCount);
         updateDetailTabLabel("resources", Labels.t("cases.s174", "자료 및 고급 제어"), resourcesCount);
-        panelAt(detailFooter, "actions", () -> renderDetailActions(id, row), fields(row, "can_export_retro", "can_publish_wiki", "archived", "state", "aborted", "can_archive"));
+        panelAt(detailFooter, "actions", () -> renderDetailActions(id, row), fields(row, "can_export_retro", "can_publish_wiki", "wiki_targets", "wiki_provider", "wiki_connector", "wiki_label", "archived", "state", "aborted", "can_archive"));
         panelAt(overview,"relations", () -> {
             String parent = str(row,"parent_case");
             List<JSONValue> jobs = values(row,"peer_work");
