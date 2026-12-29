@@ -331,6 +331,9 @@
     labels = pack && typeof pack === "object" ? pack : {};
     lang = next;
     window.__nerv_labels = Object.freeze({...labels});
+    if (typeof NervPackageLoader !== "undefined" && typeof NervPackageLoader.reloadLoadedFeatureI18n === "function") {
+      await NervPackageLoader.reloadLoadedFeatureI18n(lang);
+    }
     document.documentElement.lang = lang;
     applyStaticLabels();
     if (!zone && typeof syncDocumentTitle === "function") syncDocumentTitle({signedOut: true});
@@ -447,10 +450,43 @@
     liveEvents.pipe(rx.filter(e => e && e.type === "capability.updated"))
       .subscribe(e => {
         etagCache.clear();
+        if (typeof syncHostCapabilitiesManifest === "function") {
+          syncHostCapabilitiesManifest({ force: true });
+        }
         if (typeof NervSettingsCapabilities !== "undefined") {
           NervSettingsCapabilities.handleCapabilityUpdatedEvent(e.data || e);
         }
       });
+  }
+
+  // CASE-NERV-1288: Explicit bridge for lazy-loaded feature JS bundles (same-origin /packages/*)
+  if (typeof window !== "undefined") {
+    window.__nervPackageBridge = Object.freeze({
+      request: (path, options) => request(path, options),
+      t: (key, fallback, params) => t(key, fallback, params),
+      showToast: (msg, opts) => (typeof showToast === "function" ? showToast(msg, opts) : undefined),
+      getZone: () => zone,
+      getWorkspaceId: () => workspaceID,
+      getLang: () => lang
+    });
+  }
+
+  let hostCapSyncKey = "";
+  async function syncHostCapabilitiesManifest(opts = {}) {
+    if (!zone || typeof NervExtensionRegistry === "undefined" || typeof NervExtensionRegistry.applyHostPackageManifest !== "function") return null;
+    const key = `${zone}|${workspaceID || ""}`;
+    if (!opts.force && hostCapSyncKey === key) return null;
+    hostCapSyncKey = key;
+    const qs = `?zone=${encodeURIComponent(zone)}` + (workspaceID ? `&workspace_id=${encodeURIComponent(workspaceID)}` : "");
+    try {
+      const data = await request("/api/capabilities" + qs, { skipEtag: Boolean(opts.force) });
+      if (data && typeof data === "object" && Array.isArray(data.features)) {
+        return NervExtensionRegistry.applyHostPackageManifest(data);
+      }
+    } catch (_) {
+      // Legacy servers without /api/capabilities stay compatible via /api/menus manifest.
+    }
+    return null;
   }
 
   const etagCache = new Map();
@@ -1181,6 +1217,33 @@
       return clean.length > 1 ? clean.replace(/\/+$/, "") : clean;
     }
 
+    // CASE-NERV-1288: Strictly reject external arbitrary URLs; allow same-origin root-relative paths only.
+    function isSafeSameOriginPath(raw) {
+      const s = String(raw || "").trim();
+      if (!s) return false;
+      if (!s.startsWith("/") || s.startsWith("//")) return false;
+      if (/^(?:[a-z][a-z0-9+.-]*:)/i.test(s)) return false;
+      if (/(?:^|\/)\.\.(?:\/|$)/.test(s.split(/[?#]/)[0])) return false;
+      return true;
+    }
+
+    function normalizePackageSpec(raw, id) {
+      if (!raw || typeof raw !== "object") return null;
+      const spec = { id: String(id || "").trim() };
+      for (const field of ["api_path", "bundle_path", "css_path", "i18n_path", "route"]) {
+        if (raw[field] != null && String(raw[field]).trim() !== "") {
+          const val = String(raw[field]).trim();
+          if (!isSafeSameOriginPath(val)) {
+            throw new Error(`Unsafe external or non-root-relative path for ${field}: ${val}`);
+          }
+          spec[field] = val;
+        }
+      }
+      if (Array.isArray(raw.scopes)) spec.scopes = raw.scopes.map(s => String(s || "").trim()).filter(Boolean);
+      if (raw.data_version != null) spec.data_version = String(raw.data_version);
+      return spec;
+    }
+
     function emitChange(event) {
       for (const fn of listeners) {
         try { fn(event); } catch (_) { /* isolate listener errors */ }
@@ -1319,6 +1382,7 @@
         extension_points: extPoints,
         route,
         menu,
+        package: normalizePackageSpec(desc.package, id),
         subtab,
         drawer,
         actionSlots,
@@ -1936,6 +2000,148 @@
       }
     }
 
+    // CASE-NERV-1288: Built-in split asset metadata map (no external URLs; same-origin /packages/* only)
+    const BUILTIN_SPLIT_ASSETS = Object.freeze({
+      agents: { i18n_path: "/packages/agents/i18n.{lang}.json" },
+      cases: { css_path: "/packages/cases/bundle.css", i18n_path: "/packages/cases/i18n.{lang}.json" },
+      cost: { i18n_path: "/packages/cost/i18n.{lang}.json" },
+      hub: { i18n_path: "/packages/hub/i18n.{lang}.json" },
+      inbox: { i18n_path: "/packages/inbox/i18n.{lang}.json" },
+      releases: { css_path: "/packages/releases/bundle.css", i18n_path: "/packages/releases/i18n.{lang}.json" },
+      seats: { i18n_path: "/packages/seats/i18n.{lang}.json" },
+      projects: { css_path: "/packages/projects/bundle.css" },
+      settings: { css_path: "/packages/settings/bundle.css", bundle_path: "/packages/settings/bundle.js", i18n_path: "/packages/settings/i18n.{lang}.json" },
+      onboarding: { css_path: "/packages/onboarding/bundle.css", bundle_path: "/packages/onboarding/bundle.js" }
+    });
+
+    const hostAllowedIds = new Set();
+    let hostManifestApplied = false;
+
+    function getPackageSpec(id) {
+      const key = String(id || "").trim();
+      const entry = plugins.get(key);
+      const base = BUILTIN_SPLIT_ASSETS[key] ? { ...BUILTIN_SPLIT_ASSETS[key] } : {};
+      const custom = entry?.package ? { ...entry.package } : {};
+      const merged = { id: key, ...base, ...custom };
+      return (merged.bundle_path || merged.css_path || merged.i18n_path || merged.api_path) ? merged : null;
+    }
+
+    function isHostAllowed(id) {
+      const key = String(id || "").trim();
+      if (!isPluginEnabled(key)) return false;
+      if (!hostManifestApplied) return true;
+      if (key === "settings" || key === "onboarding" || key === "dashboard") return isPluginEnabled(key);
+      return hostAllowedIds.has(key);
+    }
+
+    /**
+     * CASE-NERV-1288: Assemble/reconcile extensions from host-provided allowed package manifest
+     * (supports both #1286 GET /api/capabilities features[].package and legacy /api/menus payloads).
+     */
+    function applyHostPackageManifest(manifest, opts = {}) {
+      if (!manifest || typeof manifest !== "object") return { applied: false, enabled: [], disabled: [], rejected: [] };
+      const enabled = [];
+      const disabled = [];
+      const rejected = [];
+      const nextAllowed = new Set(["dashboard", "settings", "onboarding"]);
+
+      // 1. #1286 Capabilities v1 payload with features[] and optional features[].package
+      if (Array.isArray(manifest.features)) {
+        for (const f of manifest.features) {
+          if (!f || typeof f !== "object") continue;
+          const state = String(f.effective_state || "").toLowerCase();
+          const isAllowed = state === "enabled";
+          const extIds = Array.isArray(f.ui_extension_ids) && f.ui_extension_ids.length
+            ? f.ui_extension_ids.map(x => String(x || "").trim()).filter(Boolean)
+            : (f.id ? [String(f.id).trim()] : []);
+
+          if (f.package && typeof f.package === "object") {
+            let pkgSpec = null;
+            try {
+              pkgSpec = normalizePackageSpec(f.package, f.id);
+            } catch (err) {
+              rejected.push({ id: String(f.id || ""), reason: err.message });
+              continue;
+            }
+            for (const extId of extIds) {
+              if (!plugins.has(extId) && !unregistered.has(extId) && isAllowed && pkgSpec.route) {
+                registerPlugin({
+                  id: extId,
+                  builtin: false,
+                  enabled: true,
+                  order: Number.isFinite(Number(f.order)) ? Number(f.order) : 75,
+                  depends_on: Array.isArray(f.depends_on) ? f.depends_on : [],
+                  permissions: Array.isArray(f.permissions) ? f.permissions : [],
+                  extension_points: Array.isArray(f.extension_points) ? f.extension_points : ["route", "menu"],
+                  route: { path: pkgSpec.route, prefixes: [pkgSpec.route] },
+                  menu: {
+                    id: extId,
+                    path: pkgSpec.route,
+                    title: String(f.title || f.label || extId),
+                    railGroup: "workflow",
+                    injectIfMissing: true,
+                    order: Number.isFinite(Number(f.order)) ? Number(f.order) : 75
+                  },
+                  dashboardWidgets: Array.isArray(f.dashboardWidgets)
+                    ? f.dashboardWidgets
+                    : (Array.isArray(f.package?.dashboard_widgets) ? f.package.dashboard_widgets : []),
+                  package: pkgSpec
+                });
+              } else if (plugins.has(extId)) {
+                plugins.get(extId).package = pkgSpec;
+              }
+            }
+          }
+
+          for (const extId of extIds) {
+            if (isAllowed) {
+              nextAllowed.add(extId);
+              if (plugins.has(extId) && !plugins.get(extId).enabled) {
+                setPluginEnabled(extId, true);
+              }
+              enabled.push(extId);
+            } else if (state === "disabled" || state === "blocked") {
+              if (plugins.has(extId) && plugins.get(extId).enabled) {
+                setPluginEnabled(extId, false);
+              }
+              disabled.push(extId);
+            }
+          }
+        }
+        // Revoke any non-builtin host packages that disappeared from the manifest
+        if (opts.strictRevoke !== false) {
+          for (const p of [...plugins.values()]) {
+            if (!p.builtin && !nextAllowed.has(p.id)) {
+              unregisterPlugin(p.id);
+              disabled.push(p.id);
+            }
+          }
+        }
+      }
+
+      // 2. Legacy /api/menus host list (existing installations without /api/capabilities)
+      if (Array.isArray(manifest.menus)) {
+        for (const m of manifest.menus) {
+          if (m && m.id && !unregistered.has(String(m.id).trim())) {
+            const mid = String(m.id).trim();
+            nextAllowed.add(mid);
+            if (!enabled.includes(mid)) enabled.push(mid);
+          }
+        }
+      }
+
+      hostAllowedIds.clear();
+      for (const id of nextAllowed) hostAllowedIds.add(id);
+      hostManifestApplied = true;
+      emitChange({ type: "manifest", enabled, disabled, rejected });
+      return { applied: true, enabled, disabled, rejected };
+    }
+
+    function resetHostManifest() {
+      hostAllowedIds.clear();
+      hostManifestApplied = false;
+    }
+
     registerBuiltinPlugins();
 
     return Object.freeze({
@@ -1950,6 +2156,11 @@
       invokeDeactivate,
       isPluginEnabled,
       isPluginUnregistered,
+      isHostAllowed,
+      isSafeSameOriginPath,
+      getPackageSpec,
+      applyHostPackageManifest,
+      resetHostManifest,
       getPlugin,
       listPlugins,
       resolveMenus,
@@ -1980,6 +2191,314 @@
   })();
   if (typeof globalThis !== "undefined") globalThis.NervExtensionRegistry = NervExtensionRegistry;
   if (typeof window !== "undefined") window.NervExtensions = NervExtensionRegistry;
+  // CASE-NERV-1288: Package-manifest-driven lazy loader for per-feature JS, CSS, and i18n bundles.
+  // - Single-flight deduplication (0 duplicate requests on concurrent load / revisit)
+  // - Strict same-origin path enforcement (rejects external arbitrary URLs)
+  // - Permission & enabled gating (never loads unregistered, disabled, or unauthorized features)
+  // - Full lifecycle cleanup on disable / unregister / permission revocation
+  const NervPackageLoader = (() => {
+    const loadedFeatures = new Map(); // id -> { cssLoaded, jsLoaded, i18nLang, cleanups: Set<Function> }
+    const inFlight = new Map();       // key -> Promise
+    const metrics = {
+      loads: 0,
+      cssLoads: 0,
+      jsLoads: 0,
+      i18nLoads: 0,
+      deduped: 0,
+      skipped: 0,
+      failures: 0,
+      unloads: 0
+    };
+
+    function validateSameOriginPath(raw) {
+      if (typeof NervExtensionRegistry !== "undefined" && typeof NervExtensionRegistry.isSafeSameOriginPath === "function") {
+        return NervExtensionRegistry.isSafeSameOriginPath(raw);
+      }
+      const s = String(raw || "").trim();
+      if (!s || !s.startsWith("/") || s.startsWith("//")) return false;
+      if (/^(?:[a-z][a-z0-9+.-]*:)/i.test(s)) return false;
+      if (/(?:^|\/)\.\.(?:\/|$)/.test(s.split(/[?#]/)[0])) return false;
+      return true;
+    }
+
+    function canLoadFeature(id) {
+      const key = String(id || "").trim();
+      if (!key) return { ok: false, reason: "empty_id" };
+      if (typeof NervExtensionRegistry !== "undefined") {
+        if (NervExtensionRegistry.isPluginUnregistered(key)) return { ok: false, reason: "unregistered" };
+        if (!NervExtensionRegistry.isPluginEnabled(key)) return { ok: false, reason: "disabled" };
+        if (typeof NervExtensionRegistry.isHostAllowed === "function" && !NervExtensionRegistry.isHostAllowed(key)) {
+          return { ok: false, reason: "unauthorized" };
+        }
+      }
+      return { ok: true, reason: "" };
+    }
+
+    function withBase(relPath) {
+      const basePrefix = typeof BASE === "string" ? BASE : "";
+      return basePrefix + relPath;
+    }
+
+    function loadCssOnce(id, cssPath) {
+      if (!validateSameOriginPath(cssPath)) {
+        return Promise.reject(new Error(`Rejected external CSS path for ${id}: ${cssPath}`));
+      }
+      const existing = typeof document !== "undefined"
+        ? document.head?.querySelector(`link[data-nerv-pkg-css="${id}"]`)
+        : null;
+      if (existing && existing.dataset.loaded === "1") {
+        metrics.deduped++;
+        return Promise.resolve({ deduped: true });
+      }
+      const key = `css:${id}:${cssPath}`;
+      if (inFlight.has(key)) {
+        metrics.deduped++;
+        return inFlight.get(key);
+      }
+      if (typeof document === "undefined" || !document.head) {
+        return Promise.resolve({ skipped: true });
+      }
+      const p = new Promise((resolve, reject) => {
+        const link = existing || document.createElement("link");
+        link.rel = "stylesheet";
+        link.dataset.nervPkgCss = id;
+        link.href = withBase(cssPath);
+        link.onload = () => {
+          link.dataset.loaded = "1";
+          metrics.cssLoads++;
+          inFlight.delete(key);
+          resolve({ loaded: true });
+        };
+        link.onerror = () => {
+          link.remove();
+          metrics.failures++;
+          inFlight.delete(key);
+          reject(new Error(`Failed to load CSS package for ${id}: ${cssPath}`));
+        };
+        if (!existing) document.head.append(link);
+      });
+      inFlight.set(key, p);
+      return p;
+    }
+
+    function loadJsOnce(id, jsPath) {
+      if (!validateSameOriginPath(jsPath)) {
+        return Promise.reject(new Error(`Rejected external JS path for ${id}: ${jsPath}`));
+      }
+      const existing = typeof document !== "undefined"
+        ? document.head?.querySelector(`script[data-nerv-pkg-js="${id}"]`)
+        : null;
+      if (existing && existing.dataset.loaded === "1") {
+        metrics.deduped++;
+        return Promise.resolve({ deduped: true });
+      }
+      const key = `js:${id}:${jsPath}`;
+      if (inFlight.has(key)) {
+        metrics.deduped++;
+        return inFlight.get(key);
+      }
+      if (typeof document === "undefined" || !document.head) {
+        return Promise.resolve({ skipped: true });
+      }
+      const p = new Promise((resolve, reject) => {
+        const script = existing || document.createElement("script");
+        script.dataset.nervPkgJs = id;
+        script.src = withBase(jsPath);
+        script.onload = () => {
+          script.dataset.loaded = "1";
+          metrics.jsLoads++;
+          inFlight.delete(key);
+          resolve({ loaded: true });
+        };
+        script.onerror = () => {
+          script.remove();
+          metrics.failures++;
+          inFlight.delete(key);
+          reject(new Error(`Failed to load JS package for ${id}: ${jsPath}`));
+        };
+        if (!existing) document.head.append(script);
+      });
+      inFlight.set(key, p);
+      return p;
+    }
+
+    function loadI18nOnce(id, templatePath, locale) {
+      const targetLang = String(locale || (typeof lang === "string" ? lang : "ko") || "ko");
+      const i18nPath = String(templatePath || "").replace("{lang}", encodeURIComponent(targetLang));
+      if (!validateSameOriginPath(i18nPath)) {
+        return Promise.reject(new Error(`Rejected external i18n path for ${id}: ${i18nPath}`));
+      }
+      const st = loadedFeatures.get(id);
+      if (st && st.i18nLang === targetLang) {
+        metrics.deduped++;
+        return Promise.resolve({ deduped: true });
+      }
+      const key = `i18n:${id}:${targetLang}`;
+      if (inFlight.has(key)) {
+        metrics.deduped++;
+        return inFlight.get(key);
+      }
+      if (typeof fetch !== "function") {
+        return Promise.resolve({ skipped: true });
+      }
+      const p = fetch(withBase(i18nPath), { credentials: "omit", cache: "no-store" })
+        .then(res => {
+          if (res.status === 404) return null; // Legacy server without split i18n bundle
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+        .then(json => {
+          if (json && typeof json === "object") {
+            if (typeof labels !== "undefined" && labels && typeof labels === "object") {
+              Object.assign(labels, json);
+            }
+            if (typeof window !== "undefined") {
+              window.__nerv_labels = Object.freeze(Object.assign({}, window.__nerv_labels || {}, json));
+            }
+            metrics.i18nLoads++;
+          }
+          const cur = loadedFeatures.get(id) || { cssLoaded: false, jsLoaded: false, i18nLang: "", cleanups: new Set() };
+          cur.i18nLang = targetLang;
+          loadedFeatures.set(id, cur);
+          inFlight.delete(key);
+          return { loaded: Boolean(json) };
+        })
+        .catch(err => {
+          metrics.failures++;
+          inFlight.delete(key);
+          throw err;
+        });
+      inFlight.set(key, p);
+      return p;
+    }
+
+    async function ensureFeaturePackage(id, opts = {}) {
+      const key = String(id || "").trim();
+      const gate = canLoadFeature(key);
+      if (!gate.ok) {
+        metrics.skipped++;
+        return { skipped: true, reason: gate.reason };
+      }
+      const spec = opts.spec || (typeof NervExtensionRegistry !== "undefined" ? NervExtensionRegistry.getPackageSpec(key) : null);
+      if (!spec) return { skipped: true, reason: "no_package_spec" };
+
+      const targetLang = String(opts.lang || (typeof lang === "string" ? lang : "ko") || "ko");
+      const existingState = loadedFeatures.get(key);
+      const needsCss = Boolean(spec.css_path) && !(existingState && existingState.cssLoaded);
+      const needsJs = Boolean(spec.bundle_path) && !(existingState && existingState.jsLoaded);
+      const needsI18n = Boolean(spec.i18n_path) && !(existingState && existingState.i18nLang === targetLang);
+
+      if (!needsCss && !needsJs && !needsI18n) {
+        metrics.deduped++;
+        return { loaded: true, deduped: true };
+      }
+
+      const flightKey = `pkg:${key}:${targetLang}`;
+      if (inFlight.has(flightKey)) {
+        metrics.deduped++;
+        return inFlight.get(flightKey);
+      }
+
+      const run = (async () => {
+        const tasks = [];
+        if (needsCss) tasks.push(loadCssOnce(key, spec.css_path));
+        if (needsI18n) tasks.push(loadI18nOnce(key, spec.i18n_path, targetLang));
+        if (needsJs) tasks.push(loadJsOnce(key, spec.bundle_path));
+        await Promise.all(tasks);
+        const cur = loadedFeatures.get(key) || { cssLoaded: false, jsLoaded: false, i18nLang: "", cleanups: new Set() };
+        if (spec.css_path) cur.cssLoaded = true;
+        if (spec.bundle_path) cur.jsLoaded = true;
+        if (spec.i18n_path) cur.i18nLang = targetLang;
+        loadedFeatures.set(key, cur);
+        metrics.loads++;
+        return { loaded: true, deduped: false };
+      })().finally(() => {
+        inFlight.delete(flightKey);
+      });
+
+      inFlight.set(flightKey, run);
+      return run;
+    }
+
+    function registerCleanup(id, fn) {
+      const key = String(id || "").trim();
+      if (!key || typeof fn !== "function") return () => {};
+      const cur = loadedFeatures.get(key) || { cssLoaded: false, jsLoaded: false, i18nLang: "", cleanups: new Set() };
+      cur.cleanups.add(fn);
+      loadedFeatures.set(key, cur);
+      return () => cur.cleanups.delete(fn);
+    }
+
+    function unloadFeaturePackage(id) {
+      const key = String(id || "").trim();
+      if (!key) return false;
+      let cleaned = false;
+      if (typeof document !== "undefined" && document.head) {
+        const cssEl = document.head.querySelector(`link[data-nerv-pkg-css="${key}"]`);
+        if (cssEl) { cssEl.remove(); cleaned = true; }
+      }
+      const st = loadedFeatures.get(key);
+      if (st) {
+        for (const fn of st.cleanups) {
+          try { fn(); } catch (_) { /* isolate cleanup errors */ }
+        }
+        st.cleanups.clear();
+        loadedFeatures.delete(key);
+        cleaned = true;
+      }
+      for (const k of [...inFlight.keys()]) {
+        if (k.startsWith(`pkg:${key}:`) || k.startsWith(`css:${key}:`) || k.startsWith(`js:${key}:`) || k.startsWith(`i18n:${key}:`)) {
+          inFlight.delete(k);
+        }
+      }
+      if (cleaned) metrics.unloads++;
+      return cleaned;
+    }
+
+    async function reloadLoadedFeatureI18n(nextLang) {
+      const targetLang = String(nextLang || "ko");
+      const tasks = [];
+      for (const [id] of loadedFeatures.entries()) {
+        if (!canLoadFeature(id).ok) continue;
+        const spec = typeof NervExtensionRegistry !== "undefined" ? NervExtensionRegistry.getPackageSpec(id) : null;
+        if (spec && spec.i18n_path) {
+          tasks.push(loadI18nOnce(id, spec.i18n_path, targetLang).catch(() => null));
+        }
+      }
+      await Promise.all(tasks);
+    }
+
+    function getMetrics() {
+      return {
+        ...metrics,
+        loadedIds: [...loadedFeatures.keys()].sort(),
+        inFlightCount: inFlight.size
+      };
+    }
+
+    if (typeof NervExtensionRegistry !== "undefined" && typeof NervExtensionRegistry.subscribe === "function") {
+      NervExtensionRegistry.subscribe(ev => {
+        if (!ev) return;
+        if (ev.type === "unregister" || (ev.type === "toggle" && ev.enabled === false)) {
+          unloadFeaturePackage(ev.id);
+        } else if (ev.type === "manifest" && Array.isArray(ev.disabled)) {
+          for (const id of ev.disabled) unloadFeaturePackage(id);
+        }
+      });
+    }
+
+    return Object.freeze({
+      validateSameOriginPath,
+      canLoadFeature,
+      ensureFeaturePackage,
+      registerCleanup,
+      unloadFeaturePackage,
+      reloadLoadedFeatureI18n,
+      getMetrics
+    });
+  })();
+  if (typeof globalThis !== "undefined") globalThis.NervPackageLoader = NervPackageLoader;
+  if (typeof window !== "undefined") window.NervPackageLoader = NervPackageLoader;
   const pageCleanups = [];
   let cleanupScope = pageCleanups;
   let mountedRoute = "", mountedWorkspace = "", lastBody = "";
@@ -3122,8 +3641,15 @@
         return true;
       }
       if (typeof openProvisioningModal === "function") {
-        openProvisioningModal(mode, {fromRoute: true, search});
-        syncOnboardingLayout(rawPath);
+        const launch = () => {
+          openProvisioningModal(mode, {fromRoute: true, search});
+          syncOnboardingLayout(rawPath);
+        };
+        if (typeof NervPackageLoader !== "undefined") {
+          NervPackageLoader.ensureFeaturePackage("onboarding").then(launch, launch);
+        } else {
+          launch();
+        }
         return true;
       }
       syncOnboardingLayout(rawPath);
@@ -3771,21 +4297,27 @@
     const customPlugin = typeof NervExtensionRegistry !== "undefined"
       ? NervExtensionRegistry.getPlugin(menu.pluginId || menu.id)
       : null;
-    if (customPlugin && !customPlugin.builtin && customPlugin.route?.render) {
+    if (customPlugin && !customPlugin.builtin && (customPlugin.route?.render || customPlugin.package?.bundle_path)) {
       hideProgress();
       runPageCleanups();
       mountedOutput = undefined;
       mountedReleases = undefined;
+      if (typeof NervPackageLoader !== "undefined") {
+        await NervPackageLoader.ensureFeaturePackage(customPlugin.id);
+      }
       const viewEl = $("nerv-view");
       viewEl.replaceChildren();
-      await customPlugin.route.render(viewEl, {
-        zone,
-        workspaceID,
-        lang,
-        path: curHeadingPath,
-        detail: curHeadingDetail,
-        navigate: p => go(p)
-      });
+      const latestPlugin = NervExtensionRegistry.getPlugin(customPlugin.id) || customPlugin;
+      if (typeof latestPlugin.route?.render === "function") {
+        await latestPlugin.route.render(viewEl, {
+          zone,
+          workspaceID,
+          lang,
+          path: curHeadingPath,
+          detail: curHeadingDetail,
+          navigate: p => go(p)
+        });
+      }
       mountedRoute = JSON.stringify([zone, lang, customPlugin.id, curHeadingDetail]);
       lastMenuId = menu.id;
       lastDetail = curHeadingDetail;
@@ -3798,6 +4330,9 @@
       runPageCleanups();
       mountedOutput = undefined;
       mountedReleases = undefined;
+      if (typeof NervPackageLoader !== "undefined") {
+        await NervPackageLoader.ensureFeaturePackage("onboarding");
+      }
       if (typeof renderOnboardingView === "function") {
         await renderOnboardingView($("nerv-view"), onboardingStatus, {
           zone,
@@ -3909,7 +4444,8 @@
         : (work && typeof loadScreenWithWork === "function" ? loadScreenWithWork(bodyRequest, work, scope, reqOpts) : bodyRequest.then(b => [b, null]));
       const [nativeDraw, [body, workData]] = await Promise.all([
         screen(menu.id),
-        loadBodyAndWork
+        loadBodyAndWork,
+        typeof NervPackageLoader !== "undefined" ? NervPackageLoader.ensureFeaturePackage(menu.id) : Promise.resolve()
       ]);
       const draw = (work && workFeatureMod?.wrapRenderer)
         ? workFeatureMod.wrapRenderer(work, nativeDraw)
@@ -4500,6 +5036,12 @@
     menus = typeof NervExtensionRegistry !== "undefined"
       ? NervExtensionRegistry.filterAcceptedServerMenus(data.menus || [], endpoints)
       : (data.menus || []).filter(m => Object.hasOwn(endpoints, m.id) && m.path === "/" + m.id);
+    if (typeof NervExtensionRegistry !== "undefined" && typeof NervExtensionRegistry.applyHostPackageManifest === "function") {
+      NervExtensionRegistry.applyHostPackageManifest({ menus, zone, workspace_id: workspaceID }, { strictRevoke: false });
+    }
+    if (typeof syncHostCapabilitiesManifest === "function") {
+      syncHostCapabilitiesManifest();
+    }
     NavStore.setMenus(menus);
     if ($("zone").value !== zone) $("zone").value = zone;
     manager = Boolean(data.can_manage);
@@ -12604,822 +13146,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     };
   }
-  // CASE-NERV-1263: Pure Settings Capability Management, Impact Preview & Extension Sync Model (zero DOM).
-  // Reuses #1258/#1259/#1261 contracts and shares display semantics with #1262 (NervOnboardingCapabilities) and #1252 (NervExtensionRegistry).
-  const NervSettingsCapabilitiesModel = (() => {
-    const CONTRACT_VERSION = 1;
-    const PROTECTED_UI_IDS = new Set(["settings", "onboarding", "dashboard"]);
-    const VALID_STATES = new Set(["unknown", "enabled", "disabled", "blocked"]);
-
-    function buildEndpoints({ zone = "secure", workspaceId = "", mode = "workspace" } = {}) {
-      const q = new URLSearchParams();
-      if (zone) q.set("zone", String(zone));
-      if (workspaceId) q.set("workspace_id", String(workspaceId));
-      if (mode) q.set("mode", String(mode));
-      const suffix = q.toString() ? `?${q.toString()}` : "";
-
-      const pq = new URLSearchParams();
-      if (zone) pq.set("zone", String(zone));
-      if (workspaceId) pq.set("workspace_id", String(workspaceId));
-      const pSuffix = pq.toString() ? `?${pq.toString()}` : "";
-      return {
-        catalog: `/api/capabilities${suffix}`,
-        preview: `/api/capabilities/preview${pSuffix}`,
-        apply: `/api/capabilities${pSuffix}`
-      };
-    }
-
-    function normalizeDiag(raw) {
-      if (!raw || typeof raw !== "object") return null;
-      const code = String(raw.code || "").trim();
-      const message = String(raw.message || raw.detail || "").trim();
-      if (!code && !message) return null;
-      return {
-        code,
-        severity: String(raw.severity || "error").trim().toLowerCase(),
-        feature_id: String(raw.feature_id || raw.target_id || "").trim(),
-        capability: String(raw.capability || "").trim(),
-        field: String(raw.field || "").trim(),
-        path: Array.isArray(raw.path) ? raw.path.map(String) : [],
-        candidates: Array.isArray(raw.candidates) ? raw.candidates.map(s => String(s || "").trim()).filter(Boolean) : [],
-        action_path: String(raw.action_path || "").trim(),
-        message,
-        message_key: String(raw.message_key || "").trim()
-      };
-    }
-
-    function normalizeFeature(raw) {
-      if (!raw || typeof raw !== "object") return null;
-      const id = String(raw.id || "").trim();
-      if (!id) return null;
-      const eff = String(raw.effective_state || "unknown").trim().toLowerCase();
-      const desired = String(raw.desired_state || "").trim().toLowerCase();
-      const i18n = raw.i18n && typeof raw.i18n === "object" ? raw.i18n : {};
-      const providers = Array.isArray(raw.providers)
-        ? raw.providers
-          .filter(p => p && typeof p === "object" && String(p.id || "").trim())
-          .flatMap(p => {
-            const caps = Array.isArray(p.capabilities) && p.capabilities.length > 0
-              ? p.capabilities.map(c => String(c || "").trim()).filter(Boolean)
-              : [String(p.capability || "").trim()];
-            return caps.map(cap => ({
-              id: String(p.id).trim(),
-              label: String(p.label || p.name || p.id).trim(),
-              capability: cap,
-              version: String(p.version || "").trim(),
-              selected: Boolean(p.selected)
-            }));
-          })
-        : [];
-      return {
-        id,
-        version: String(raw.version || "").trim(),
-        order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : 100,
-        configurable: raw.configurable !== false,
-        effective_state: VALID_STATES.has(eff) ? eff : "unknown",
-        desired_state: desired === "enabled" || desired === "disabled" ? desired : "",
-        permissions: Array.isArray(raw.permissions) ? raw.permissions.map(s => String(s || "").trim()).filter(Boolean) : [],
-        provides: Array.isArray(raw.provides) ? raw.provides : [],
-        requires: Array.isArray(raw.requires) ? raw.requires : [],
-        optional: Array.isArray(raw.optional) ? raw.optional : [],
-        conflicts: Array.isArray(raw.conflicts) ? raw.conflicts : [],
-        conditional_requires: Array.isArray(raw.conditional_requires) ? raw.conditional_requires : [],
-        ui_extension_ids: Array.isArray(raw.ui_extension_ids) ? raw.ui_extension_ids.map(s => String(s || "").trim()).filter(Boolean) : [],
-        later_path: String(raw.later_path || "").trim(),
-        title_key: String(i18n.title_key || raw.title_key || `setup.sec.${id}.title`).trim(),
-        summary_key: String(i18n.summary_key || raw.summary_key || `setup.mod.${id}.summary`).trim(),
-        reasons: (Array.isArray(raw.reasons) ? raw.reasons : []).map(normalizeDiag).filter(Boolean),
-        providers,
-        current_providers: raw.current_providers && typeof raw.current_providers === "object" ? { ...raw.current_providers } : {}
-      };
-    }
-
-    function parseCatalog(raw) {
-      if (!raw || typeof raw !== "object" || Number(raw.contract_version) !== CONTRACT_VERSION || !Array.isArray(raw.features)) {
-        return {
-          supported: false,
-          contract_version: 0,
-          revision: "",
-          zone: "",
-          workspace_id: "",
-          mode: "",
-          features: [],
-          featureById: new Map(),
-          granted_permissions: [],
-          valid: true,
-          applied: false,
-          affected: [],
-          diagnostics: []
-        };
-      }
-      const features = raw.features
-        .map(normalizeFeature)
-        .filter(Boolean)
-        .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-      const featureById = new Map(features.map(f => [f.id, f]));
-      const diagnostics = (Array.isArray(raw.diagnostics) ? raw.diagnostics : []).map(normalizeDiag).filter(Boolean);
-      const affected = Array.isArray(raw.affected) ? raw.affected.map(s => String(s || "").trim()).filter(Boolean) : [];
-      return {
-        supported: true,
-        contract_version: CONTRACT_VERSION,
-        revision: String(raw.revision || "").trim(),
-        zone: String(raw.zone || "").trim(),
-        workspace_id: String(raw.workspace_id || "").trim(),
-        mode: String(raw.mode || "workspace").trim(),
-        features,
-        featureById,
-        granted_permissions: Array.isArray(raw.granted_permissions) ? raw.granted_permissions.map(s => String(s || "").trim()).filter(Boolean) : [],
-        valid: raw.valid !== undefined ? Boolean(raw.valid) : diagnostics.every(d => d.severity !== "error"),
-        applied: Boolean(raw.applied),
-        affected,
-        diagnostics
-      };
-    }
-
-    function isFeatureEnabled(feat) {
-      if (!feat) return false;
-      if (feat.desired_state === "enabled") return true;
-      if (feat.desired_state === "disabled") return false;
-      return feat.effective_state === "enabled";
-    }
-
-    // Builds #1259 preview / #1261 apply request body.
-    // Never cascades other features automatically — only sends explicit user draft changes.
-    function buildChangePayload({ revision = "", draftChanges = {} } = {}) {
-      const changes = {};
-      for (const [id, patch] of Object.entries(draftChanges || {})) {
-        const key = String(id || "").trim();
-        if (!key || !patch || typeof patch !== "object" || typeof patch.enabled !== "boolean") continue;
-        const entry = { enabled: patch.enabled };
-        if (patch.options && typeof patch.options === "object" && Object.keys(patch.options).length > 0) {
-          entry.options = { ...patch.options };
-        }
-        if (patch.providers && typeof patch.providers === "object") {
-          const cleanProv = {};
-          for (const [cap, provId] of Object.entries(patch.providers)) {
-            const c = String(cap || "").trim();
-            const p = String(provId || "").trim();
-            if (c && p) cleanProv[c] = p;
-          }
-          if (Object.keys(cleanProv).length > 0) entry.providers = cleanProv;
-        }
-        changes[key] = entry;
-      }
-      const payload = {
-        contract_version: CONTRACT_VERSION,
-        changes
-      };
-      if (revision) payload.expected_revision = String(revision);
-      return payload;
-    }
-
-    // Computes provider groups for a feature from feature.providers + preview diagnostic candidates.
-    function providerGroupsForFeature(feat, diagnostics = []) {
-      const byCap = new Map();
-      const add = (cap, id, label) => {
-        if (!cap || !id) return;
-        if (!byCap.has(cap)) byCap.set(cap, new Map());
-        const m = byCap.get(cap);
-        if (!m.has(id)) m.set(id, { id, label: label || id });
-      };
-      for (const p of (feat?.providers || [])) {
-        add(p.capability || feat.id, p.id, p.label);
-      }
-      for (const d of (diagnostics || [])) {
-        if (d.feature_id && d.feature_id !== feat?.id) continue;
-        if (d.capability && Array.isArray(d.candidates) && d.candidates.length > 0) {
-          for (const cid of d.candidates) add(d.capability, cid, cid);
-        }
-      }
-      const groups = [];
-      for (const [capability, map] of byCap.entries()) {
-        const candidates = [...map.values()];
-        if (candidates.length >= 2) {
-          groups.push({ capability, candidates });
-        }
-      }
-      return groups.sort((a, b) => a.capability.localeCompare(b.capability));
-    }
-
-    // Computes #1252 NervExtensionRegistry toggle operations from committed catalog.
-    // Follows #1258 rule:
-    // - Never disable protected core routes (settings, onboarding, dashboard)
-    // - Never disable extensions owned by features still in `unknown` state
-    // - If multiple features own the same ui_extension_id, enable only when ALL owning features are `enabled`
-    function computeExtensionSyncPlan(catalog) {
-      if (!catalog || !catalog.supported) return [];
-      const owners = new Map(); // uiExtId -> Feature[]
-      for (const feat of catalog.features) {
-        for (const extId of feat.ui_extension_ids) {
-          if (!extId || PROTECTED_UI_IDS.has(extId)) continue;
-          if (!owners.has(extId)) owners.set(extId, []);
-          owners.get(extId).push(feat);
-        }
-      }
-      const plan = [];
-      for (const [extId, feats] of owners.entries()) {
-        // Do not alter menu/route/widget when ownership state is unevaluated (`unknown`)
-        if (feats.some(f => f.effective_state === "unknown")) continue;
-        const allEnabled = feats.every(f => f.effective_state === "enabled");
-        plan.push({ extensionId: extId, enabled: allEnabled });
-      }
-      return plan.sort((a, b) => a.extensionId.localeCompare(b.extensionId));
-    }
-
-    // Classifies HTTP/API error responses for safe recovery & re-fetch guidance.
-    function classifyError(err) {
-      const status = Number(err?.status || err?.statusCode || 0);
-      const code = String(err?.code || err?.body?.code || "").trim().toLowerCase();
-      const msg = String(err?.message || err || "");
-      if (status === 404 || status === 405 || status === 501 || /\b(404|405|501)\b/.test(msg)) {
-        return { kind: "unsupported", shouldRefetch: false, messageKey: "settings.cap.err.unsupported" };
-      }
-      if (status === 401 || /\b401\b/.test(msg)) {
-        return { kind: "unauthenticated", shouldRefetch: true, messageKey: "settings.cap.err.unauthenticated" };
-      }
-      if (status === 403 || /\b403\b/.test(msg)) {
-        return { kind: "forbidden", shouldRefetch: true, messageKey: "settings.cap.err.forbidden" };
-      }
-      if (status === 409 || code === "revision_conflict" || /\b409\b/.test(msg)) {
-        return { kind: "conflict", shouldRefetch: true, messageKey: "settings.cap.err.conflict" };
-      }
-      return { kind: "save_failed", shouldRefetch: true, messageKey: "settings.cap.err.saveFailed" };
-    }
-
-    return Object.freeze({
-      CONTRACT_VERSION,
-      PROTECTED_UI_IDS,
-      buildEndpoints,
-      parseCatalog,
-      isFeatureEnabled,
-      buildChangePayload,
-      providerGroupsForFeature,
-      computeExtensionSyncPlan,
-      classifyError
-    });
-  })();
-
-  if (typeof globalThis !== "undefined") {
-    globalThis.NervSettingsCapabilitiesModel = NervSettingsCapabilitiesModel;
-  }
-  // CASE-NERV-1263: Post-Install Settings Capability Management & Impact Preview View.
-  // Renders allowed features, effective states, required permissions, explicit provider choices,
-  // server impact preview before save/disable, and live #1252 NervExtensionRegistry refresh after apply.
-  const NervSettingsCapabilities = (() => {
-    let activeMount = null;
-
-    function syncRegistryFromCatalog(catalog) {
-      if (typeof NervSettingsCapabilitiesModel === "undefined" || typeof NervExtensionRegistry === "undefined") return [];
-      const plan = NervSettingsCapabilitiesModel.computeExtensionSyncPlan(catalog);
-      for (const item of plan) {
-        NervExtensionRegistry.setPluginEnabled(item.extensionId, item.enabled);
-      }
-      return plan;
-    }
-
-    function mount(container, opts = {}) {
-      if (!container || typeof NervSettingsCapabilitiesModel === "undefined") return null;
-      const model = NervSettingsCapabilitiesModel;
-      const scopeZone = String(opts.zone || (typeof zone !== "undefined" ? zone : "secure") || "secure").trim();
-      const scopeWs = String(opts.workspaceId || (typeof workspaceID !== "undefined" ? workspaceID : "") || "").trim();
-      const canManage = Boolean(opts.canManage);
-
-      const state = {
-        catalog: null,
-        preview: null,
-        draftChanges: Object.create(null), // featureId -> { enabled, providers?, options? }
-        loading: false,
-        previewing: false,
-        saving: false,
-        errorKind: "",
-        errorText: "",
-        noticeText: "",
-        previewSeq: 0,
-      };
-
-      const hasPendingDraft = () => Object.keys(state.draftChanges).length > 0;
-
-      const endpoints = () => model.buildEndpoints({ zone: scopeZone, workspaceId: scopeWs, mode: "workspace" });
-
-      const buildEffectivePatch = (feat, overrides = {}) => {
-        const existing = state.draftChanges[feat.id];
-        const baseEnabled = existing ? existing.enabled : model.isFeatureEnabled(feat);
-        const baseProviders = existing?.providers
-          ? { ...existing.providers }
-          : { ...(feat.current_providers || {}) };
-        return {
-          enabled: typeof overrides.enabled === "boolean" ? overrides.enabled : baseEnabled,
-          providers: overrides.providers ? { ...baseProviders, ...overrides.providers } : baseProviders,
-        };
-      };
-
-      const runPreview = async () => {
-        if (!state.catalog?.supported || !hasPendingDraft()) {
-          state.preview = null;
-          render();
-          return;
-        }
-        const seq = ++state.previewSeq;
-        state.previewing = true;
-        state.errorKind = "";
-        state.errorText = "";
-        render();
-        try {
-          const payload = model.buildChangePayload({
-            revision: state.catalog.revision,
-            draftChanges: state.draftChanges,
-          });
-          const raw = await request(endpoints().preview, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          if (seq !== state.previewSeq) return;
-          const parsed = model.parseCatalog(raw);
-          state.preview = parsed.supported ? parsed : null;
-        } catch (err) {
-          if (seq !== state.previewSeq) return;
-          const cls = model.classifyError(err);
-          state.errorKind = cls.kind;
-          state.errorText = t(cls.messageKey, err?.message || String(err));
-          if (cls.shouldRefetch) {
-            state.draftChanges = Object.create(null);
-            state.preview = null;
-            await loadCatalog({ preserveError: true });
-            return;
-          }
-        } finally {
-          if (seq === state.previewSeq) state.previewing = false;
-        }
-        render();
-      };
-
-      const applyDraft = async () => {
-        if (!canManage || !state.catalog?.supported || !hasPendingDraft() || state.saving) return;
-        if (state.preview && !state.preview.valid) return;
-        state.saving = true;
-        state.errorKind = "";
-        state.errorText = "";
-        state.noticeText = "";
-        render();
-        try {
-          const payload = model.buildChangePayload({
-            revision: state.catalog.revision,
-            draftChanges: state.draftChanges,
-          });
-          const raw = await request(endpoints().apply, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          const parsed = model.parseCatalog(raw);
-          if (parsed.supported && parsed.applied) {
-            state.draftChanges = Object.create(null);
-            state.preview = null;
-            state.noticeText = t("settings.cap.appliedNotice", "기능 구성을 저장하고 메뉴·라우트·위젯을 갱신했습니다.");
-            await loadCatalog({ preserveNotice: true, syncExtensions: true });
-            if (typeof showToast === "function") showToast(state.noticeText);
-            return;
-          }
-          // Server returned valid=false / applied=false -> show preview diagnostics, do not clear user visibility
-          state.preview = parsed.supported ? parsed : null;
-          state.errorKind = "validation";
-          state.errorText = t("settings.cap.err.blockedApply", "의존성 검증을 통과하지 못해 저장이 중단되었습니다.");
-        } catch (err) {
-          const cls = model.classifyError(err);
-          state.errorKind = cls.kind;
-          state.errorText = t(cls.messageKey, err?.message || String(err));
-          state.draftChanges = Object.create(null);
-          state.preview = null;
-          if (cls.shouldRefetch) {
-            await loadCatalog({ preserveError: true });
-            return;
-          }
-        } finally {
-          state.saving = false;
-        }
-        render();
-      };
-
-      const cancelDraft = async () => {
-        state.draftChanges = Object.create(null);
-        state.preview = null;
-        state.errorKind = "";
-        state.errorText = "";
-        state.noticeText = t("settings.cap.cancelledNotice", "변경 초안을 취소하고 서버 설정을 다시 불러왔습니다.");
-        await loadCatalog({ preserveNotice: true });
-      };
-
-      const loadCatalog = async ({ preserveError = false, preserveNotice = false, syncExtensions = false } = {}) => {
-        state.loading = true;
-        if (!preserveError) {
-          state.errorKind = "";
-          state.errorText = "";
-        }
-        if (!preserveNotice) state.noticeText = "";
-        render();
-        try {
-          const raw = await request(endpoints().catalog);
-          const parsed = model.parseCatalog(raw);
-          state.catalog = parsed;
-          if (!parsed.supported) {
-            state.errorKind = "unsupported";
-            state.errorText = t("settings.cap.err.unsupported", "현재 서버는 기능 카탈로그 계약을 지원하지 않습니다. 기존 설정 화면을 그대로 사용하세요.");
-          } else if (syncExtensions) {
-            syncRegistryFromCatalog(parsed);
-            if (typeof refreshMenus === "function") {
-              try { await refreshMenus(); } catch { /* ignore menu refresh error */ }
-            }
-          }
-        } catch (err) {
-          const cls = model.classifyError(err);
-          state.catalog = null;
-          state.errorKind = cls.kind;
-          state.errorText = t(cls.messageKey, err?.message || String(err));
-        } finally {
-          state.loading = false;
-        }
-        render();
-      };
-
-      const render = () => {
-        if (!container.isConnected) return;
-        container.replaceChildren();
-
-        const head = document.createElement("header");
-        head.className = "panel-head settings-cap-head";
-        const headCopy = document.createElement("div");
-        const eyebrow = document.createElement("p");
-        eyebrow.className = "eyebrow";
-        eyebrow.textContent = "CAPABILITIES";
-        const title = document.createElement("h3");
-        title.textContent = t("settings.cap.title", "선택 기능 · 의존성 및 제공자 관리");
-        headCopy.append(eyebrow, title);
-
-        const headActions = document.createElement("div");
-        headActions.className = "settings-cap-head-actions";
-        const reloadBtn = document.createElement("md-outlined-button");
-        reloadBtn.id = "settings-cap-reload-btn";
-        reloadBtn.type = "button";
-        reloadBtn.textContent = t("settings.cap.reloadBtn", "다시 조회");
-        reloadBtn.disabled = state.loading || state.saving;
-        reloadBtn.onclick = () => loadCatalog();
-        headActions.append(reloadBtn);
-        head.append(headCopy, headActions);
-        container.append(head);
-
-        const sub = document.createElement("p");
-        sub.className = "panel-sub";
-        sub.textContent = t("settings.cap.desc", "허용된 기능의 활성 상태, 필요 권한, 제공자 선택을 확인하고 비활성화·교체 전 영향 미리보기를 검증한 뒤 적용합니다.");
-        container.append(sub);
-
-        if (state.errorText) {
-          const errEl = document.createElement("div");
-          errEl.id = "settings-cap-error";
-          errEl.className = `settings-cap-alert is-${state.errorKind || "error"}`;
-          errEl.setAttribute("role", "alert");
-          errEl.textContent = state.errorText;
-          container.append(errEl);
-        }
-        if (state.noticeText) {
-          const noticeEl = document.createElement("div");
-          noticeEl.id = "settings-cap-notice";
-          noticeEl.className = "settings-cap-notice";
-          noticeEl.setAttribute("role", "status");
-          noticeEl.textContent = state.noticeText;
-          container.append(noticeEl);
-        }
-
-        if (state.loading && !state.catalog) {
-          const loadingP = document.createElement("p");
-          loadingP.className = "panel-sub";
-          loadingP.textContent = t("settings.cap.loading", "기능 카탈로그를 불러오는 중…");
-          container.append(loadingP);
-          return;
-        }
-
-        if (!state.catalog || !state.catalog.supported) {
-          return;
-        }
-
-        const grantedSet = new Set(state.catalog.granted_permissions || []);
-        const previewById = state.preview?.featureById || null;
-        const previewDiags = state.preview?.diagnostics || [];
-
-        const list = document.createElement("div");
-        list.id = "settings-cap-list";
-        list.className = "settings-cap-list";
-
-        if (state.catalog.features.length === 0) {
-          const emptyP = document.createElement("p");
-          emptyP.className = "panel-sub";
-          emptyP.textContent = t("settings.cap.empty", "현재 범위에서 표시할 허용된 기능이 없습니다.");
-          list.append(emptyP);
-        }
-
-        for (const feat of state.catalog.features) {
-          const previewFeat = previewById ? previewById.get(feat.id) : null;
-          const draft = state.draftChanges[feat.id];
-          const displayState = previewFeat ? previewFeat.effective_state : feat.effective_state;
-          const isChecked = draft ? draft.enabled : model.isFeatureEnabled(feat);
-
-          const card = document.createElement("article");
-          card.className = `settings-cap-card is-state-${displayState}${draft ? " is-dirty" : ""}`;
-          card.dataset.featureId = feat.id;
-          card.dataset.effectiveState = displayState;
-
-          const top = document.createElement("div");
-          top.className = "settings-cap-card-top";
-          const titleGroup = document.createElement("div");
-          titleGroup.className = "settings-cap-title-group";
-          const titleRow = document.createElement("div");
-          titleRow.className = "settings-cap-title-row";
-          const h4 = document.createElement("strong");
-          h4.textContent = t(feat.title_key, feat.id);
-          const idTag = document.createElement("code");
-          idTag.className = "settings-cap-id";
-          idTag.textContent = feat.version ? `${feat.id}@${feat.version}` : feat.id;
-          const badge = document.createElement("span");
-          badge.className = `provision-cap-state-badge is-${displayState}`;
-          badge.dataset.capState = displayState;
-          badge.textContent = t(`setup.cap.state.${displayState}`, displayState);
-          titleRow.append(h4, idTag, badge);
-
-          const summaryP = document.createElement("p");
-          summaryP.className = "settings-cap-summary";
-          summaryP.textContent = t(feat.summary_key, "");
-          titleGroup.append(titleRow, summaryP);
-
-          const toggleWrap = document.createElement("div");
-          toggleWrap.className = "settings-cap-toggle-wrap";
-          const sw = document.createElement("md-switch");
-          sw.id = `settings-cap-toggle-${feat.id}`;
-          sw.selected = isChecked;
-          sw.disabled = !canManage || !feat.configurable || state.saving;
-          sw.setAttribute("aria-label", t("settings.cap.toggleAria", "{id} 기능 전환", { id: feat.id }));
-          sw.addEventListener("change", () => {
-            const nextEnabled = Boolean(sw.selected);
-            const origEnabled = model.isFeatureEnabled(feat);
-            const nextPatch = buildEffectivePatch(feat, { enabled: nextEnabled });
-            const hasProvChange = JSON.stringify(nextPatch.providers || {}) !== JSON.stringify(feat.current_providers || {});
-            if (nextEnabled === origEnabled && !hasProvChange) {
-              delete state.draftChanges[feat.id];
-            } else {
-              state.draftChanges[feat.id] = nextPatch;
-            }
-            runPreview();
-          });
-          toggleWrap.append(sw);
-          top.append(titleGroup, toggleWrap);
-          card.append(top);
-
-          // Permissions chips
-          if (feat.permissions.length > 0) {
-            const permRow = document.createElement("div");
-            permRow.className = "settings-cap-perms";
-            const permLbl = document.createElement("span");
-            permLbl.className = "settings-cap-meta-label";
-            permLbl.textContent = t("settings.cap.permissionsLabel", "필요 권한");
-            permRow.append(permLbl);
-            for (const perm of feat.permissions) {
-              const chip = document.createElement("span");
-              const ok = grantedSet.has(perm);
-              chip.className = `settings-cap-perm-chip ${ok ? "is-granted" : "is-missing"}`;
-              chip.textContent = perm;
-              permRow.append(chip);
-            }
-            card.append(permRow);
-          }
-
-          // Multi-provider explicit selector (never auto-selected)
-          const provGroups = model.providerGroupsForFeature(feat, previewDiags);
-          if (provGroups.length > 0) {
-            const provBox = document.createElement("div");
-            provBox.className = "settings-cap-providers";
-            for (const pg of provGroups) {
-              const curProv = (draft?.providers && draft.providers[pg.capability]) || feat.current_providers?.[pg.capability] || "";
-              const sel = document.createElement("md-outlined-select");
-              sel.id = `settings-cap-provider-${feat.id}-${pg.capability.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
-              sel.dataset.featureId = feat.id;
-              sel.dataset.capability = pg.capability;
-              sel.setAttribute("label", `${t("settings.cap.providerLabel", "제공자")}: ${pg.capability}`);
-              sel.disabled = !canManage || state.saving;
-
-              const emptyOpt = document.createElement("md-select-option");
-              emptyOpt.value = "";
-              emptyOpt.setAttribute("value", "");
-              if (!curProv) { emptyOpt.selected = true; emptyOpt.setAttribute("selected", ""); }
-              const emptyHl = document.createElement("div");
-              emptyHl.slot = "headline";
-              emptyHl.textContent = t("setup.cap.provider.placeholder", "제공자를 직접 선택하세요 (필수)");
-              emptyOpt.append(emptyHl);
-              sel.append(emptyOpt);
-
-              for (const cand of pg.candidates) {
-                const o = document.createElement("md-select-option");
-                o.value = cand.id;
-                o.setAttribute("value", cand.id);
-                if (cand.id === curProv) { o.selected = true; o.setAttribute("selected", ""); }
-                const hl = document.createElement("div");
-                hl.slot = "headline";
-                hl.textContent = cand.label !== cand.id ? `${cand.label} (${cand.id})` : cand.id;
-                o.append(hl);
-                sel.append(o);
-              }
-              sel.value = curProv;
-              sel.setAttribute("value", curProv);
-              sel.addEventListener("change", () => {
-                const chosen = String(sel.value || "").trim();
-                const nextPatch = buildEffectivePatch(feat, { providers: { [pg.capability]: chosen } });
-                state.draftChanges[feat.id] = nextPatch;
-                runPreview();
-              });
-              provBox.append(sel);
-            }
-            card.append(provBox);
-          }
-
-          // Feature reasons
-          const reasons = previewFeat ? previewFeat.reasons : feat.reasons;
-          if (reasons && reasons.length > 0) {
-            const rBox = document.createElement("div");
-            rBox.className = "provision-cap-reasons";
-            for (const r of reasons) {
-              const rRow = document.createElement("div");
-              rRow.className = `provision-cap-reason is-${displayState}`;
-              if (r.code) rRow.dataset.reasonCode = r.code;
-              const txt = document.createElement("span");
-              txt.className = "provision-cap-reason-text";
-              txt.textContent = r.message || r.code;
-              rRow.append(txt);
-              rBox.append(rRow);
-            }
-            card.append(rBox);
-          }
-
-          list.append(card);
-        }
-        container.append(list);
-
-        // Impact preview & explicit confirmation bar (never auto-saves or auto-cascades)
-        if (hasPendingDraft()) {
-          const previewPanel = document.createElement("section");
-          previewPanel.id = "settings-cap-preview-panel";
-          previewPanel.className = `settings-cap-preview-panel${state.preview && !state.preview.valid ? " is-blocked" : " is-ready"}`;
-
-          const pHead = document.createElement("div");
-          pHead.className = "settings-cap-preview-head";
-          const pTitle = document.createElement("strong");
-          pTitle.textContent = state.previewing
-            ? t("settings.cap.previewLoading", "변경 영향 미리보기 계산 중…")
-            : (state.preview?.valid === false
-              ? t("settings.cap.previewBlockedTitle", "변경 영향 미리보기 — 저장 전 확인이 필요합니다")
-              : t("settings.cap.previewReadyTitle", "변경 영향 미리보기 — 확인 후 적용할 수 있습니다"));
-          pHead.append(pTitle);
-          previewPanel.append(pHead);
-
-          if (state.preview) {
-            if (state.preview.affected.length > 0) {
-              const affBox = document.createElement("div");
-              affBox.id = "settings-cap-affected";
-              affBox.className = "settings-cap-affected";
-              const affLbl = document.createElement("strong");
-              affLbl.textContent = t("settings.cap.affectedLabel", "영향받는 기능") + ": ";
-              affBox.append(affLbl, document.createTextNode(state.preview.affected.join(", ")));
-              previewPanel.append(affBox);
-            }
-
-            // Explicit generic-stage preservation note when Git (`repo`) is being disabled
-            if (state.draftChanges.repo && state.draftChanges.repo.enabled === false) {
-              const genNote = document.createElement("p");
-              genNote.id = "settings-cap-generic-preserved-note";
-              genNote.className = "settings-cap-generic-note";
-              genNote.textContent = t("settings.cap.genericPreservedNote", "Git 저장소 기능을 해제하면 PR·역병합 등 저장소 의존 기능은 영향을 받지만, Git을 사용하지 않는 범용 단계(generic stage)는 그대로 유지됩니다.");
-              previewPanel.append(genNote);
-            }
-
-            if (state.preview.diagnostics.length > 0) {
-              const dList = document.createElement("div");
-              dList.id = "settings-cap-preview-diags";
-              dList.className = "provision-diag-list";
-              for (const d of state.preview.diagnostics) {
-                const dRow = document.createElement("div");
-                dRow.className = `provision-diag-item is-${d.severity === "error" ? "fail" : "unknown"}`;
-                dRow.dataset.diagCode = d.code;
-                const dTop = document.createElement("div");
-                dTop.className = "provision-diag-top";
-                const codeEl = document.createElement("code");
-                codeEl.className = "provision-diag-code";
-                codeEl.textContent = d.feature_id ? `${d.feature_id} · ${d.code}` : d.code;
-                dTop.append(codeEl);
-                if (d.capability) {
-                  const capEl = document.createElement("code");
-                  capEl.className = "provision-diag-field";
-                  capEl.textContent = d.capability;
-                  dTop.append(capEl);
-                }
-                dRow.append(dTop);
-
-                if (d.message) {
-                  const msgEl = document.createElement("p");
-                  msgEl.className = "provision-diag-detail";
-                  msgEl.textContent = d.message;
-                  dRow.append(msgEl);
-                }
-
-                if (d.candidates.length > 0 && d.feature_id && d.capability && canManage) {
-                  const candRow = document.createElement("div");
-                  candRow.className = "settings-cap-candidates";
-                  const candLbl = document.createElement("span");
-                  candLbl.textContent = t("settings.cap.altProvidersLabel", "대체 제공자") + ": ";
-                  candRow.append(candLbl);
-                  for (const cid of d.candidates) {
-                    const btn = document.createElement("button");
-                    btn.type = "button";
-                    btn.className = "provision-cap-reason-action";
-                    btn.dataset.altProvider = cid;
-                    btn.textContent = cid;
-                    btn.onclick = () => {
-                      const targetFeat = state.catalog.featureById.get(d.feature_id);
-                      if (!targetFeat) return;
-                      state.draftChanges[d.feature_id] = buildEffectivePatch(targetFeat, {
-                        providers: { [d.capability]: cid },
-                      });
-                      runPreview();
-                    };
-                    candRow.append(btn);
-                  }
-                  dRow.append(candRow);
-                }
-                dList.append(dRow);
-              }
-              previewPanel.append(dList);
-            }
-          }
-
-          const actions = document.createElement("div");
-          actions.className = "settings-cap-preview-actions";
-          const cancelBtn = document.createElement("md-outlined-button");
-          cancelBtn.id = "settings-cap-cancel-btn";
-          cancelBtn.type = "button";
-          cancelBtn.textContent = t("settings.cap.cancelBtn", "변경 취소");
-          cancelBtn.disabled = state.saving;
-          cancelBtn.onclick = () => cancelDraft();
-
-          const applyBtn = document.createElement("md-filled-button");
-          applyBtn.id = "settings-cap-apply-btn";
-          applyBtn.type = "button";
-          applyBtn.textContent = state.saving
-            ? t("settings.cap.applyingBtn", "적용 중…")
-            : t("settings.cap.applyBtn", "영향 확인 후 적용");
-          applyBtn.disabled = !canManage || state.previewing || state.saving || !state.preview || !state.preview.valid;
-          applyBtn.onclick = () => applyDraft();
-
-          actions.append(cancelBtn, applyBtn);
-          previewPanel.append(actions);
-          container.append(previewPanel);
-        }
-      };
-
-      const ctrl = {
-        zone: scopeZone,
-        workspaceId: scopeWs,
-        reload: () => loadCatalog({ syncExtensions: true }),
-      };
-      activeMount = ctrl;
-      loadCatalog();
-      return ctrl;
-    }
-
-    function handleCapabilityUpdatedEvent(ev) {
-      if (!ev || typeof ev !== "object") return;
-      if (activeMount && (!ev.zone || ev.zone === activeMount.zone) && (!ev.workspace_id || ev.workspace_id === activeMount.workspaceId)) {
-        activeMount.reload();
-      } else if (typeof NervSettingsCapabilitiesModel !== "undefined" && typeof request === "function") {
-        const ep = NervSettingsCapabilitiesModel.buildEndpoints({
-          zone: ev.zone || (typeof zone !== "undefined" ? zone : "secure"),
-          workspaceId: ev.workspace_id || (typeof workspaceID !== "undefined" ? workspaceID : ""),
-          mode: "workspace",
-        });
-        request(ep.catalog)
-          .then(raw => {
-            const parsed = NervSettingsCapabilitiesModel.parseCatalog(raw);
-            if (parsed.supported) syncRegistryFromCatalog(parsed);
-          })
-          .catch(() => { /* ignore background sync error */ });
-      }
-    }
-
-    return Object.freeze({
-      mount,
-      syncRegistryFromCatalog,
-      handleCapabilityUpdatedEvent,
-    });
-  })();
-
-  if (typeof globalThis !== "undefined") {
-    globalThis.NervSettingsCapabilities = NervSettingsCapabilities;
-  }
 
   // --- Setup & Workspace Provisioning Engine (CASE-NERV-321 / 330 / 333 / 352 / 359) ---
   // Architecture:
@@ -14869,361 +14595,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
-  // CASE-NERV-1262: Pure Onboarding Capability Catalog, Dependency Guidance & Provider Selection Model (zero DOM).
-  // Consumes #1258/#1259/#1260/#1261 server capability contract without duplicating server dependency policy.
-  // Preserves #1202/#1221 v1 non-transmission rules on legacy servers.
-  const NervOnboardingCapabilities = (() => {
-    const CAPABILITY_CONTRACT_VERSION = 1;
-    const VALID_EFFECTIVE_STATES = new Set(["unknown", "enabled", "disabled", "blocked"]);
-    const CONDITION_GROUPS = Object.freeze(["pr_usage", "pr_automation", "backmerge", "ci"]);
-
-    function capabilityEndpoints(mode = "workspace", { zone = "secure", workspaceId = "", startMode = "standalone" } = {}) {
-      const effectiveMode = mode === "initial"
-        ? (startMode === "join_cluster" ? "join_cluster" : "initial")
-        : (startMode === "join_cluster" ? "join_cluster" : "workspace");
-      if (effectiveMode === "initial") {
-        return {
-          mode: "initial",
-          get: "/api/setup/capabilities?mode=initial",
-          preview: "/api/setup/capabilities/preview"
-        };
-      }
-      const q = new URLSearchParams();
-      if (zone) q.set("zone", String(zone));
-      if (workspaceId) q.set("workspace_id", String(workspaceId));
-      q.set("mode", effectiveMode);
-      const pq = new URLSearchParams();
-      if (zone) pq.set("zone", String(zone));
-      if (workspaceId) pq.set("workspace_id", String(workspaceId));
-      const pSuffix = pq.toString() ? `?${pq.toString()}` : "";
-      return {
-        mode: effectiveMode,
-        get: `/api/capabilities?${q.toString()}`,
-        preview: `/api/capabilities/preview${pSuffix}`
-      };
-    }
-
-    function normalizeCapRefList(raw) {
-      if (!Array.isArray(raw)) return [];
-      return raw
-        .filter(item => item && typeof item === "object" && String(item.capability || "").trim())
-        .map(item => ({
-          capability: String(item.capability).trim(),
-          version: String(item.version || "").trim()
-        }));
-    }
-
-    function normalizeReason(raw) {
-      if (typeof raw === "string") {
-        const msg = raw.trim();
-        return msg ? { code: "", severity: "info", target_id: "", capability: "", message_key: "", message: msg, action_path: "" } : null;
-      }
-      if (!raw || typeof raw !== "object") return null;
-      const code = String(raw.code || "").trim();
-      const message = String(raw.message || raw.reason || "").trim();
-      const message_key = String(raw.message_key || "").trim();
-      if (!code && !message && !message_key) return null;
-      return {
-        code,
-        severity: String(raw.severity || "warn").trim().toLowerCase(),
-        target_id: String(raw.target_id || raw.feature_id || "").trim(),
-        capability: String(raw.capability || "").trim(),
-        message_key,
-        message,
-        action_path: String(raw.action_path || raw.later_path || "").trim()
-      };
-    }
-
-    function normalizeFeatureEvaluation(raw) {
-      if (!raw || typeof raw !== "object") return null;
-      const id = String(raw.id || "").trim();
-      if (!id) return null;
-      const effRaw = String(raw.effective_state || "unknown").trim().toLowerCase();
-      const effective_state = VALID_EFFECTIVE_STATES.has(effRaw) ? effRaw : "unknown";
-      const providers = Array.isArray(raw.providers)
-        ? raw.providers
-          .filter(p => p && typeof p === "object" && String(p.id || "").trim())
-          .flatMap(p => {
-            const caps = Array.isArray(p.capabilities) && p.capabilities.length > 0
-              ? p.capabilities.map(c => String(c || "").trim()).filter(Boolean)
-              : [String(p.capability || "").trim()];
-            return caps.map(cap => ({
-              id: String(p.id).trim(),
-              label: String(p.label || p.name || p.id).trim(),
-              capability: cap,
-              version: String(p.version || "").trim(),
-              featureId: id
-            }));
-          })
-        : [];
-      return {
-        ...raw,
-        id,
-        version: String(raw.version || "").trim(),
-        effective_state,
-        desired_state: raw.desired_state ? String(raw.desired_state).trim().toLowerCase() : "",
-        configurable: raw.configurable !== false,
-        provides: normalizeCapRefList(raw.provides),
-        requires: normalizeCapRefList(raw.requires),
-        optional: normalizeCapRefList(raw.optional),
-        conflicts: normalizeCapRefList(raw.conflicts),
-        conditional_requires: Array.isArray(raw.conditional_requires) ? raw.conditional_requires : [],
-        ui_extension_ids: Array.isArray(raw.ui_extension_ids)
-          ? raw.ui_extension_ids.map(s => String(s || "").trim()).filter(Boolean)
-          : [],
-        reasons: (Array.isArray(raw.reasons) ? raw.reasons : []).map(normalizeReason).filter(Boolean),
-        providers
-      };
-    }
-
-    function parseCapabilitiesEnvelope(raw) {
-      if (!raw || typeof raw !== "object" || Number(raw.contract_version) !== CAPABILITY_CONTRACT_VERSION || !Array.isArray(raw.features)) {
-        return {
-          supported: false,
-          contract_version: 0,
-          revision: "",
-          mode: "",
-          zone: "",
-          workspace_id: "",
-          features: [],
-          featureById: new Map(),
-          valid: true,
-          applied: false,
-          diagnostics: []
-        };
-      }
-      const features = raw.features.map(normalizeFeatureEvaluation).filter(Boolean);
-      const featureById = new Map(features.map(f => [f.id, f]));
-      const diagnostics = (Array.isArray(raw.diagnostics) ? raw.diagnostics : []).map(normalizeReason).filter(Boolean);
-      return {
-        supported: true,
-        contract_version: CAPABILITY_CONTRACT_VERSION,
-        revision: String(raw.revision || "").trim(),
-        mode: String(raw.mode || "").trim(),
-        zone: String(raw.zone || "").trim(),
-        workspace_id: String(raw.workspace_id || "").trim(),
-        features,
-        featureById,
-        valid: raw.valid !== undefined ? Boolean(raw.valid) : diagnostics.every(d => d.severity !== "error"),
-        applied: Boolean(raw.applied),
-        diagnostics
-      };
-    }
-
-    // Discovers capabilities supplied by multiple providers so UI prompts explicit user choice (never auto-select).
-    function resolveMultiProviderCapabilities(envelope, selectedModules = {}) {
-      if (!envelope || !envelope.supported) return [];
-      const byCapability = new Map();
-      const addProvider = (cap, provider) => {
-        if (!cap || !provider || !provider.id) return;
-        if (!byCapability.has(cap)) byCapability.set(cap, new Map());
-        const map = byCapability.get(cap);
-        if (!map.has(provider.id)) map.set(provider.id, provider);
-      };
-
-      for (const feat of envelope.features) {
-        if (feat.effective_state === "blocked") continue;
-        for (const p of feat.providers) {
-          addProvider(p.capability || feat.id, p);
-        }
-        for (const prov of feat.provides) {
-          addProvider(prov.capability, {
-            id: feat.id,
-            label: String(feat.label || feat.title || feat.id),
-            capability: prov.capability,
-            version: prov.version || feat.version,
-            featureId: feat.id
-          });
-        }
-      }
-
-      // Only require explicit choice for capabilities that are actually required/optional by an active selected feature
-      // OR explicitly exposed with multiple providers on a selected feature.
-      const neededCaps = new Set();
-      for (const feat of envelope.features) {
-        if (!selectedModules || !selectedModules[feat.id]) continue;
-        for (const r of feat.requires) neededCaps.add(r.capability);
-        for (const o of feat.optional) neededCaps.add(o.capability);
-        for (const p of feat.providers) neededCaps.add(p.capability || feat.id);
-      }
-
-      const result = [];
-      for (const [capability, map] of byCapability.entries()) {
-        const providers = [...map.values()];
-        if (providers.length < 2) continue;
-        if (!neededCaps.has(capability)) continue;
-        result.push({
-          capability,
-          providers,
-          requiresExplicitChoice: true
-        });
-      }
-      return result.sort((a, b) => a.capability.localeCompare(b.capability));
-    }
-
-    function missingExplicitProviders(multiProviders = [], providerChoices = {}) {
-      const missing = [];
-      for (const group of multiProviders) {
-        const chosen = String(providerChoices?.[group.capability] || "").trim();
-        if (!chosen || !group.providers.some(p => p.id === chosen)) {
-          missing.push(group.capability);
-        }
-      }
-      return missing;
-    }
-
-    // AC2: Generic stages are allowed without Git repo; software stages require existing or new repo (otherwise block save).
-    function evaluateStageRepositoryRequirement({
-      stagesSelected = false,
-      stageKind = "software",
-      repoSelected = false,
-      newRepos = [],
-      existingRepoIds = [],
-      selectedRepoId = ""
-    } = {}) {
-      if (!stagesSelected) {
-        return { allowed: true, blocked: false, kind: "none", reasonCode: "" };
-      }
-      const kind = String(stageKind || "software").trim().toLowerCase() === "generic" ? "generic" : "software";
-      if (kind === "generic") {
-        return { allowed: true, blocked: false, kind: "generic", reasonCode: "" };
-      }
-      const hasNewRepo = Boolean(repoSelected && Array.isArray(newRepos) && newRepos.some(r => r && String(r.id || r.repo_id || r.path || "").trim()));
-      const cleanExisting = Array.isArray(existingRepoIds) ? existingRepoIds.map(s => String(s || "").trim()).filter(Boolean) : [];
-      const chosenExisting = String(selectedRepoId || "").trim();
-      const hasChosenExisting = Boolean(chosenExisting && (cleanExisting.length === 0 || cleanExisting.includes(chosenExisting)));
-      if (hasNewRepo || hasChosenExisting || cleanExisting.length > 0) {
-        return {
-          allowed: true,
-          blocked: false,
-          kind: "software",
-          reasonCode: "",
-          repoSource: hasChosenExisting ? "existing" : (hasNewRepo ? "new" : "existing_default")
-        };
-      }
-      return {
-        allowed: false,
-        blocked: true,
-        kind: "software",
-        reasonCode: "connect_new_repo_required"
-      };
-    }
-
-    // AC3: Distinguish PR usage, PR automation, back-merge, and CI conditions (using server conditional_requires when present).
-    function summarizeStageConditions(stage = {}, serverStagesFeature = null) {
-      const prUsage = String(stage?.pr_usage || "").trim().toLowerCase();
-      const bmMode = String(stage?.back_merge_mode || "").trim().toLowerCase();
-      const hasCi = Boolean(String(stage?.ci_connector || "").trim() || String(stage?.back_merge_ci || "").trim());
-      const conds = Array.isArray(serverStagesFeature?.conditional_requires) ? serverStagesFeature.conditional_requires : [];
-      const findServerCond = (key) => conds.filter(c => {
-        const raw = JSON.stringify(c || "").toLowerCase();
-        return raw.includes(key);
-      });
-
-      return {
-        pr_usage: {
-          active: prUsage === "allowed",
-          configured: Boolean(prUsage),
-          value: prUsage || "unset",
-          serverConditions: findServerCond("pr_usage")
-        },
-        pr_automation: {
-          active: prUsage === "allowed" && Boolean(stage?.auto_pr || stage?.release_policy),
-          requiresPrUsage: true,
-          blockedByPrForbidden: prUsage === "forbidden",
-          serverConditions: findServerCond("pr_automation")
-        },
-        backmerge: {
-          active: prUsage === "allowed" && (bmMode === "case" || bmMode === "actions"),
-          mode: bmMode || "unset",
-          blockedByPrForbidden: prUsage === "forbidden",
-          requiresWorkflow: bmMode === "actions",
-          serverConditions: findServerCond("backmerge").concat(findServerCond("back_merge"))
-        },
-        ci: {
-          active: hasCi,
-          requiredForActionsBackmerge: bmMode === "actions",
-          serverConditions: findServerCond("ci")
-        }
-      };
-    }
-
-    function buildCapabilityPreviewPayload({
-      mode = "workspace",
-      startMode = "standalone",
-      selectedModules = {},
-      providerChoices = {},
-      stageKind = "software",
-      existingRepoId = "",
-      stages = []
-    } = {}) {
-      const effectiveMode = mode === "initial"
-        ? (startMode === "join_cluster" ? "join_cluster" : "initial")
-        : (startMode === "join_cluster" ? "join_cluster" : "workspace");
-      const selectedFeatures = Object.entries(selectedModules || {})
-        .filter(([, on]) => Boolean(on))
-        .map(([id]) => id)
-        .sort();
-      const cleanProviders = {};
-      for (const [cap, prov] of Object.entries(providerChoices || {})) {
-        const c = String(cap || "").trim();
-        const p = String(prov || "").trim();
-        if (c && p) cleanProviders[c] = p;
-      }
-      return {
-        contract_version: CAPABILITY_CONTRACT_VERSION,
-        mode: effectiveMode,
-        selected_features: selectedFeatures,
-        provider_choices: cleanProviders,
-        stage_kind: selectedModules?.stages ? (stageKind === "generic" ? "generic" : "software") : "",
-        existing_repo_id: String(existingRepoId || "").trim(),
-        stages_count: Array.isArray(stages) ? stages.length : 0
-      };
-    }
-
-    // AC4: Legacy servers NEVER receive unsupported capability/provider fields; v1 payload remains untouched.
-    function attachCapabilitiesToApplyPayload(baseV1Payload, {
-      serverSupported = false,
-      selectedModules = {},
-      providerChoices = {},
-      stageKind = "software"
-    } = {}) {
-      if (!serverSupported) {
-        return baseV1Payload;
-      }
-      const next = { ...baseV1Payload };
-      const cleanProviders = {};
-      for (const [cap, prov] of Object.entries(providerChoices || {})) {
-        const c = String(cap || "").trim();
-        const p = String(prov || "").trim();
-        if (c && p) cleanProviders[c] = p;
-      }
-      if (Object.keys(cleanProviders).length > 0) {
-        next.provider_choices = cleanProviders;
-      }
-      if (selectedModules?.stages && Array.isArray(next.stages) && next.stages.length > 0) {
-        next.stages = next.stages.map(st => ({
-          ...st,
-          stage_kind: stageKind === "generic" ? "generic" : "software"
-        }));
-      }
-      return next;
-    }
-
-    return Object.freeze({
-      CAPABILITY_CONTRACT_VERSION,
-      CONDITION_GROUPS,
-      capabilityEndpoints,
-      parseCapabilitiesEnvelope,
-      resolveMultiProviderCapabilities,
-      missingExplicitProviders,
-      evaluateStageRepositoryRequirement,
-      summarizeStageConditions,
-      buildCapabilityPreviewPayload,
-      attachCapabilitiesToApplyPayload
-    });
-  })();
-  if (typeof globalThis !== "undefined") globalThis.NervOnboardingCapabilities = NervOnboardingCapabilities;
   function openProvisioningModal(mode = "workspace", opts = {}) {
     const isInitial = mode === "initial";
     const existing = $("nerv-provision-overlay");
@@ -27489,6 +26860,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       $("external-login").hidden=!options.oidc;
       $("local-login").hidden=!options.local;
       if (options.setup_required && typeof openProvisioningModal === "function") {
+        if (typeof NervPackageLoader !== "undefined") {
+          await NervPackageLoader.ensureFeaturePackage("onboarding").catch(() => null);
+        }
         openProvisioningModal("initial");
       } else if ((options.oidc || options.local) && !token && !$("login").hidden) {
         externalLogin=true;

@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readAllConsoleCss } = require("./read-all-css.cjs");
 const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, "..");
@@ -10,10 +11,7 @@ const casesJava = fs.readFileSync(
   path.join(uiRoot, "cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java"),
   "utf8"
 );
-const consoleCss = fs.readFileSync(
-  path.join(uiRoot, "shell-ui/src/main/webapp/console.css"),
-  "utf8"
-);
+const consoleCss = readAllConsoleCss(path.resolve(__dirname, ".."));
 
 test("Releases.java provides #archived-releases-panel with #archive-release-search and multi-field filtering", () => {
   assert.match(releasesJava, /panel\.id = "archived-releases-panel";/);

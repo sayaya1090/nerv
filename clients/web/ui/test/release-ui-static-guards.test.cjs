@@ -15,6 +15,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readAllConsoleCss } = require("./read-all-css.cjs");
 const { readModuleJava } = require('./_java_module_reader.cjs');
 
 const uiRoot = path.resolve(__dirname, '..');
@@ -95,7 +96,7 @@ test('CASE-NERV-398: /releases provides one-click copy buttons for candidate SHA
   assert.match(relJava, /execCommand\("copy"\)/, 'copyToClipboard must include execCommand("copy") fallback');
   assert.match(relJava, /releases\.copied/, 'copy button must show localized copied feedback');
 
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(css, /\.rel-branch-copy/);
   assert.match(css, /\.rel-copy-chip\.is-copied/);
 
@@ -134,7 +135,7 @@ test('CASE-NERV-307: Inbox.java renders release-scoped deploy_approve and milest
 });
 
 test('console.css switches release stage dependency graph to vertical column layout on mobile (<=768px)', () => {
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(
     css,
     /@media \(max-width: 768px\)\s*\{[\s\S]*?\.rel-pipe-wrap\s*\{[^}]*overflow-x:\s*visible;[\s\S]*?\.rel-pipe-columns\s*\{[^}]*flex-direction:\s*column;[\s\S]*?\.rel-pipe-col,\s*\.rel-pipe-plan-col\s*\{[^}]*width:\s*100%;/
