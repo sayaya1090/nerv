@@ -40,7 +40,7 @@
   background: transparent;
   color: var(--md-sys-color-on-surface);
   font: inherit;
-  font-size: 0.98rem;
+  font-size: var(--md-sys-typescale-title-medium-size);
   padding: 14px 18px;
   outline: none;
 }
@@ -79,7 +79,7 @@
   min-width: 0;
 }
 .command-palette-main strong {
-  font-size: 0.9rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -87,7 +87,7 @@
 }
 .command-palette-cat {
   flex-shrink: 0;
-  font-size: 0.72rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--md-sys-color-surface-container-highest);
@@ -95,14 +95,14 @@
 }
 .command-palette-sub {
   flex-shrink: 0;
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
   font-family: var(--nerv-font-mono, monospace);
 }
 .command-palette-empty {
   padding: 24px 16px;
   text-align: center;
-  font-size: 0.88rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 
@@ -115,15 +115,15 @@
 }
 .shortcut-modal-head h3 {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-title-medium-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
 }
 .shortcut-modal-close {
   appearance: none;
   border: none;
   background: transparent;
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 1.35rem;
+  font-size: var(--md-sys-typescale-title-large-size);
   line-height: 1;
   cursor: pointer;
   padding: 4px 8px;
@@ -144,7 +144,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  font-size: 0.86rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
 }
 .shortcut-modal-row kbd,
 .shortcut-peek-badge,
@@ -156,8 +156,8 @@
   padding: 2px 7px;
   border-radius: 6px;
   font-family: var(--nerv-font-mono, monospace);
-  font-size: 0.74rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-body-small-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   line-height: 1.3;
   color: var(--md-sys-color-on-primary);
   background: var(--md-sys-color-primary);
@@ -196,7 +196,7 @@
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.3);
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface);
 }
 .shortcut-peek-legend-item {
@@ -218,7 +218,7 @@
   }
   .command-palette-input {
     padding: 12px 14px;
-    font-size: 0.92rem;
+    font-size: var(--md-sys-typescale-body-medium-size);
   }
   .shortcut-modal-head {
     padding: 12px 14px;

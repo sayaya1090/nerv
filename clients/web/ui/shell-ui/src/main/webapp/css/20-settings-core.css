@@ -79,7 +79,7 @@ details.form-panel[open] > summary.form-summary.form-summary-bar::after {
   max-width: 100%;
 }
 .issue-bulk-status {
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 500;
   padding: 6px 10px;
   border-radius: var(--md-sys-shape-corner-small, 8px);
@@ -120,7 +120,7 @@ md-filter-chip.issue-bulk-mode-chip {
 }
 .issue-bulk-mode-desc {
   margin: 0;
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   line-height: 1.45;
   color: var(--md-sys-color-on-surface-variant);
 }
@@ -180,7 +180,7 @@ md-filter-chip.issue-bulk-mode-chip {
   min-width: 0;
 }
 .issue-bulk-more {
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 .issue-bulk-more > summary {
