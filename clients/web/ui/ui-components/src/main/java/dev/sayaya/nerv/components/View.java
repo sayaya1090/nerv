@@ -108,8 +108,83 @@ public class View {
 
     public static JSONObject fields(JSONObject source, String... keys) {
         JSONObject result = new JSONObject();
+        if (source == null) return result;
         for (String key : keys) if (source.get(key) != null) result.put(key, source.get(key));
         return result;
+    }
+
+    /**
+     * Returns true for volatile polling/heartbeat/cache timestamp keys that should not
+     * invalidate {@link #panel}/{@link #panelAt} DOM caches when visual content is unchanged.
+     */
+    public static boolean isVolatileTimestampKey(String key) {
+        if (key == null) return false;
+        switch (key) {
+            case "updated_at":
+            case "checked_at":
+            case "observed_at":
+            case "fetched_at":
+            case "last_checked_at":
+            case "refreshed_at":
+            case "last_heartbeat":
+            case "last_seen":
+            case "synced_at":
+            case "last_sync_at":
+            case "last_run_at":
+            case "at":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Recursively strips volatile timestamp fields from a JSON value so panel cache keys
+     * stay stable across periodic/SSE refreshes when rendered data has not changed.
+     */
+    public static JSONValue stripVolatileTimestamps(JSONValue value) {
+        return stripVolatileFields(value);
+    }
+
+    /**
+     * Recursively strips volatile timestamp fields plus any caller-specified extra keys.
+     */
+    public static JSONValue stripVolatileFields(JSONValue value, String... extraKeys) {
+        if (value == null) return JSONNull.getInstance();
+        JSONObject obj = value.isObject();
+        if (obj != null) {
+            JSONObject out = new JSONObject();
+            for (String k : obj.keySet()) {
+                if (isVolatileTimestampKey(k) || matchesExtraKey(k, extraKeys)) continue;
+                out.put(k, stripVolatileFields(obj.get(k), extraKeys));
+            }
+            return out;
+        }
+        JSONArray arr = value.isArray();
+        if (arr != null) {
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < arr.size(); i++) {
+                out.set(i, stripVolatileFields(arr.get(i), extraKeys));
+            }
+            return out;
+        }
+        return value;
+    }
+
+    private static boolean matchesExtraKey(String key, String[] extraKeys) {
+        if (key == null || extraKeys == null) return false;
+        for (String extra : extraKeys) {
+            if (key.equals(extra)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Picks the named fields from {@code source} and recursively strips volatile timestamp keys.
+     */
+    public static JSONObject stableFields(JSONObject source, String... keys) {
+        JSONValue stripped = stripVolatileTimestamps(fields(source, keys));
+        return stripped != null && stripped.isObject() != null ? stripped.isObject() : new JSONObject();
     }
 
     public static HTMLElement add(Element parent, String tag, String text) {

@@ -484,7 +484,7 @@ public class Hub implements EntryPoint {
                         showFullLineage = false;
                         Host.syncURL("/hub", false);
                         refreshWiki[0].run();
-                    }), "doc", selectedKey, activeDoc, verSig, activeDerivedBy, allowDeclass, defFallbackCase);
+                    }), "doc", selectedKey, stripVolatileTimestamps(activeDoc), verSig, activeDerivedBy, allowDeclass, defFallbackCase);
                 }
             }
             if (refreshLineageRef != null) refreshLineageRef.run();

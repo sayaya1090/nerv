@@ -134,19 +134,21 @@ public class Seats implements EntryPoint {
             String contentKey = "seat-hub-content/" + seatId;
             if ("activity".equals(currentHubTab)) {
                 panelAt(body, contentKey, panelRoot -> SeatHubTabs.renderActivityTab(panelRoot, payload, seatId),
-                        currentHubTab, scopeKey, seatId, seatRuntimeState, payload.get("active_runs"), str(obj(obj(payload, "seat_runtime_states"), seatId), "workdir"));
+                        currentHubTab, scopeKey, seatId, seatRuntimeState, stripVolatileTimestamps(payload.get("active_runs")), str(obj(obj(payload, "seat_runtime_states"), seatId), "workdir"));
             } else if ("memory".equals(currentHubTab)) {
                 panelAt(body, contentKey, panelRoot -> SeatHubTabs.renderMemoryTab(panelRoot, payload, seatId, seatZone, canOperateSeats),
-                        currentHubTab, scopeKey, seatId, obj(dossiers, seatId), obj(obj(payload, "seat_memory"), seatId), canManageSeats, canOperateSeats);
+                        currentHubTab, scopeKey, seatId, stripVolatileTimestamps(obj(dossiers, seatId)), stripVolatileTimestamps(obj(obj(payload, "seat_memory"), seatId)), canManageSeats, canOperateSeats);
             } else if ("work".equals(currentHubTab)) {
                 // The shell mounts the shared work list inside this tab panel.
                 return;
             } else if ("cost".equals(currentHubTab)) {
                 panelAt(body, contentKey, panelRoot -> SeatHubTabs.renderCostTab(panelRoot, payload, seatRow, seatId),
-                        currentHubTab, scopeKey, seatId, seatRow, obj(dossiers, seatId));
+                        currentHubTab, scopeKey, seatId, stripVolatileTimestamps(seatRow), stripVolatileTimestamps(obj(dossiers, seatId)));
             } else {
                 panelAt(body, contentKey, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, true, openEditorOnRoute),
-                        currentHubTab, scopeKey, seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"), openEditorOnRoute);
+                        currentHubTab, scopeKey, stripVolatileTimestamps(seatRow), stripVolatileTimestamps(obj(dossiers, seatId)),
+                        stripVolatileTimestamps(payload.get("native_routes")), stripVolatileTimestamps(payload.get("runtime_providers")),
+                        seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"), openEditorOnRoute);
             }
             return;
         }
@@ -213,7 +215,9 @@ public class Seats implements EntryPoint {
                 visibleSeatIds.add(seatId);
             }
             HTMLElement cardEl = panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, false, false),
-                    scopeKey, row, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), resolveSeatRuntimeState(payload, seatId, ""));
+                    scopeKey, stripVolatileTimestamps(row), stripVolatileTimestamps(obj(dossiers, seatId)),
+                    stripVolatileTimestamps(payload.get("native_routes")), stripVolatileTimestamps(payload.get("runtime_providers")),
+                    resolveSeatRuntimeState(payload, seatId, ""));
             if (cardEl != null) {
                 if (visible) cardEl.removeAttribute("hidden");
                 else cardEl.setAttribute("hidden", "");
@@ -228,10 +232,10 @@ public class Seats implements EntryPoint {
             }
         }
         if (canManageSeats) {
-            panel("provision", () -> seatEditorForm.renderProvisionSeatPanel(payload), fields(payload, "workspace_id", "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
+            panel("provision", () -> seatEditorForm.renderProvisionSeatPanel(payload), stableFields(payload, "workspace_id", "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
         }
         if (canManageNode) {
-            panel("judge", () -> judgeModelsPanel.renderJudgePanel(payload), fields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
+            panel("judge", () -> judgeModelsPanel.renderJudgePanel(payload), stableFields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
         }
         for (JSONValue value : values(payload, "remote_nodes")) {
             JSONObject node = value.isObject();
@@ -262,7 +266,7 @@ public class Seats implements EntryPoint {
                     if(!proto.isEmpty()) field(c, Labels.t("seats.protocol", "통신 프로토콜"), proto.toUpperCase() + (bool(seat, "handoff") ? " · " + Labels.t("seats.a2aHandoffReady", "작업 위임 가능") : ""));
                     if(!str(seat,"role").isEmpty())field(c,Labels.t("seats.responsibility","담당 업무 (R&R)"),str(seat,"role"));
                     if(!str(seat,"environment").isEmpty())field(c,Labels.t("seats.remoteEnvironment","테스트 환경"),str(seat,"environment"));
-                },seat,project,seatZone);
+                }, stripVolatileTimestamps(seat), project, seatZone);
             }
         }
         if (totalSeats == 0 && values(payload, "remote_nodes").isEmpty()) {
