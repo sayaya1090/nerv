@@ -121,7 +121,7 @@ func TestWorkloadReadModelTrial(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("legacy rows=%d min=%s median=%s state bytes=%d", len(legacy), samples[0], samples[15], size)
+	t.Logf("legacy rows=%d min=%s p50=%s p95=%s state bytes=%d", len(legacy), samples[0], samples[15], samples[29], size)
 	// Normalize only non-sensitive fields from the synthetic fixture.
 	for _, c := range cases {
 		events = append(events, []string{c.ID, "assign", "qa", "queued"})

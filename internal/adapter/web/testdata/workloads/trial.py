@@ -2,7 +2,6 @@
 import hashlib
 import json
 import sqlite3
-import statistics
 import sys
 import tempfile
 import time
@@ -113,42 +112,88 @@ def guard(candidate, fallback):
     return rows if rows == fallback else fallback
 
 
-def lifecycle(db):
-    # Only host code holds this registry. Each grant returns a revocable
-    # count-only capability bound to a scope, a seat and a generation.
+OTHER_SCOPES = [("other", "secure", "team"), ("node", "open", "team"),
+                ("node", "secure", "other")]
+
+
+def lifecycle(reader, backend):
+    # Host-only registry. Revocation leaves the feature registered.
+    registered = set()
     grants = {}
 
-    def register(feature, seat, scope, permitted):
-        if not permitted or scope != SCOPE or feature in grants:
+    def register(feature):
+        if feature in registered:
             raise PermissionError
-        generation = object()
-        grants[feature] = generation
+        registered.add(feature)
+
+    def approve(feature, seat):
+        if feature not in registered:
+            raise PermissionError
+        grants[feature] = (SCOPE, seat, object())
+
+    def unregister(feature):
+        grants.pop(feature, None)
+        registered.remove(feature)
+
+    def bind(feature, scope, seat):
+        grant = grants.get(feature)
+        if feature not in registered or grant is None or grant[:2] != (scope, seat):
+            raise PermissionError
 
         def count():
-            if grants.get(feature) is not generation:
+            if feature not in registered or grants.get(feature) is not grant:
                 raise PermissionError
-            return db.execute("SELECT count(*) FROM work WHERE seat=? AND bucket='running'",
-                              (seat,)).fetchone()[0]
+            return sum(owner == seat and bucket == "running" for _, owner, bucket in reader())
         return count
 
-    original = read(db)
-    denied(lambda: register("custom", "ui", SCOPE, False))
-    builtin = register("repo", "ui", SCOPE, True)
-    custom = register("example.notifications", "qa", SCOPE, True)
+    original = reader()
+    assert len(original) == 12 and not registered and not grants
+    print(f"PASS {backend} plugins=0 rows={len(original)}")
+    for feature in ("repo", "example.notifications"):
+        denied(lambda: approve(feature, "ui"))
+        register(feature)
+        denied(lambda: register(feature))
+        denied(lambda: bind(feature, SCOPE, "ui"))
+        approve(feature, "ui")
+        current = bind(feature, SCOPE, "ui")
+        assert current() == 4
+        denied(lambda: bind(feature, SCOPE, "qa"))
+        for scope in OTHER_SCOPES:
+            denied(lambda: bind(feature, scope, "ui"))
+        del grants[feature]
+        assert feature in registered
+        denied(current)
+        denied(lambda: bind(feature, SCOPE, "ui"))
+        approve(feature, "ui")
+        denied(current)
+        renewed = bind(feature, SCOPE, "ui")
+        assert renewed() == 4
+        unregister(feature)
+        denied(renewed)
+        register(feature)
+        denied(lambda: bind(feature, SCOPE, "ui"))
+        approve(feature, "ui")
+        denied(renewed)
+        assert bind(feature, SCOPE, "ui")() == 4
+        unregister(feature)
+        assert not registered and not grants and reader() == original
+        print(f"PASS {backend} {feature} register/revoke/regrant/unregister/reregister "
+              "denied=default,seat,node,zone,workspace,stale-handle")
+
+    register("repo")
+    register("example.notifications")
+    approve("repo", "ui")
+    approve("example.notifications", "qa")
+    builtin = bind("repo", SCOPE, "ui")
+    custom = bind("example.notifications", SCOPE, "qa")
     assert builtin() == 4 and custom() == 0
-    denied(lambda: register("repo", "qa", SCOPE, True))
-    for scope in [("other", "secure", "team"), ("node", "open", "team"), ("node", "secure", "other")]:
-        denied(lambda: register("untrusted", "ui", scope, True))
-    del grants["example.notifications"]
-    denied(custom)
-    renewed = register("example.notifications", "qa", SCOPE, True)
-    denied(custom)
-    assert renewed() == 0 and builtin() == 4
-    del grants["repo"]
+    unregister("repo")
     denied(builtin)
-    del grants["example.notifications"]
-    denied(renewed)
-    assert not grants and read(db) == original
+    assert custom() == 0
+    unregister("example.notifications")
+    denied(custom)
+    assert not registered and not grants and reader() == original
+    print(f"PASS {backend} independent grants; plugins=0 after removal")
 
 
 def measure(fn):
@@ -157,7 +202,8 @@ def measure(fn):
         start = time.perf_counter_ns()
         fn()
         samples.append(time.perf_counter_ns() - start)
-    return statistics.median(samples) / 1000
+    samples.sort()
+    return f"p50={samples[15]/1000:.2f}us p95={samples[29]/1000:.2f}us"
 
 
 def trial(tmp, events, legacy):
@@ -180,18 +226,25 @@ def trial(tmp, events, legacy):
     assert ui["running_count"] == ui["upcoming_total"] == 4
     assert db.execute("SELECT count(*) FROM agent_runs WHERE seat='qa'").fetchone() == (8,)
     baseline = sorted(map(tuple, legacy))
-    assert guard(lambda: rows, baseline) == baseline
+    assert guard(lambda: read(db), baseline) is baseline
+    assert guard(lambda: rows, expected) is rows
+    denied(lambda: guard(lambda: connect(path, ("node", "open", "team")), baseline))
+    print(f"PASS mismatch -> legacy={len(baseline)} sqlite={len(rows)} "
+          f"memory={len(expected)} extra={len(extras)}; scope denial -> no fallback")
     print("legacy-only rows:", extras)
-    lifecycle(db)
+    lifecycle(lambda: read(db), "sqlite")
+    lifecycle(lambda: reference(events), "memory")
+    for scope in OTHER_SCOPES:
+        denied(lambda: connect(path, scope))
+    print("PASS database partition denied=node,zone,workspace")
     db.close()
     start = time.perf_counter_ns()
     db = connect(path, SCOPE)
     assert read(db) == rows
     restart = time.perf_counter_ns() - start
     print(f"SQLite {sqlite3.sqlite_version} replay={rebuild/1e6:.3f}ms reopen+read={restart/1e6:.3f}ms "
-          f"median={measure(lambda: read(db)):.2f}us memory-reduce={measure(lambda: reference(events)):.2f}us "
+          f"{measure(lambda: read(db))} memory-reduce {measure(lambda: reference(events))} "
           f"db={path.stat().st_size}B normalized={journal.stat().st_size}B")
-    denied(lambda: connect(path, ("node", "open", "team")))
     db.close()
     db = replay(path, journal)  # duplicate delivery after restart
     assert read(db) == rows
