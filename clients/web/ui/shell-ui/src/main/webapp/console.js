@@ -1149,12 +1149,14 @@
     workspace: WorkspaceStore,
     companionOrder: CompanionOrderStore,
   });
-  // CASE-NERV-1252: Declarative UI Extension Point Registry (zero DOM dependencies).
-  // Separates Core Shell (router/nav/slot host) from Feature Plugins (routes, menus, dashboard widgets, onboarding).
+  // CASE-NERV-1252 / CASE-NERV-1276: Declarative UI Extension Point Registry (zero DOM dependencies).
+  // Separates Core Shell (router/nav/slot host) from Feature Plugins (routes, menus, subtabs, drawers,
+  // action slots, dashboard widgets, entity links, onboarding, and lifecycle hooks).
   // Metadata fields (id, order, depends_on, permissions, extension_points) align with #1220 / #1221.
   const NervExtensionRegistry = (() => {
     const plugins = new Map();
     const unregistered = new Map();
+    const featureModules = new Map();
     const listeners = new Set();
 
     function safeDecode(value) {
@@ -1185,18 +1187,92 @@
       }
     }
 
+    function normalizeEntityLinks(raw) {
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter(e => e && typeof e === "object" && e.kind && e.prefix)
+        .map(e => ({
+          kind: String(e.kind).trim(),
+          prefix: String(e.prefix).trim(),
+          pattern: e.pattern instanceof RegExp ? e.pattern : new RegExp("^" + String(e.prefix).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[A-Za-z0-9._-]+$"),
+          routeForId: typeof e.routeForId === "function" ? e.routeForId : null
+        }));
+    }
+
+    function normalizeSubtab(raw, fallbackId, fallbackOrder) {
+      if (!raw || typeof raw !== "object" || !raw.group) return null;
+      return {
+        id: String(raw.id || fallbackId).trim(),
+        group: String(raw.group).trim(),
+        parentMenuId: String(raw.parentMenuId || fallbackId).trim(),
+        path: raw.path ? normalizePath(raw.path) : ("/" + fallbackId),
+        labelKey: raw.labelKey ? String(raw.labelKey) : "",
+        defaultLabel: String(raw.defaultLabel || raw.label || fallbackId),
+        icon: Array.isArray(raw.icon) ? raw.icon : null,
+        order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : fallbackOrder
+      };
+    }
+
+    function normalizeDrawer(raw, pluginId) {
+      if (!raw || typeof raw !== "object" || !raw.id) return null;
+      return {
+        id: String(raw.id).trim(),
+        pluginId,
+        slot: String(raw.slot || "toolbar"),
+        order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : 100,
+        sync: typeof raw.sync === "function" ? raw.sync : null,
+        close: typeof raw.close === "function" ? raw.close : null
+      };
+    }
+
+    function normalizeActionSlots(raw, pluginId) {
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter(a => a && typeof a === "object" && a.id)
+        .map(a => ({
+          id: String(a.id).trim(),
+          pluginId,
+          slot: String(a.slot || "toolbar"),
+          order: Number.isFinite(Number(a.order)) ? Number(a.order) : 100,
+          render: typeof a.render === "function" ? a.render : null
+        }));
+    }
+
     function normalizeDescriptor(desc) {
       if (!desc || typeof desc !== "object") throw new Error("Plugin descriptor must be an object");
       const id = String(desc.id || "").trim();
       if (!id) throw new Error("Plugin descriptor requires a non-empty id");
+      const order = Number.isFinite(Number(desc.order)) ? Number(desc.order) : 100;
       const extPoints = Array.isArray(desc.extension_points)
         ? desc.extension_points.map(s => String(s || "").trim()).filter(Boolean)
         : [];
       const route = desc.route && typeof desc.route === "object" ? {
         path: desc.route.path ? normalizePath(desc.route.path) : "",
         prefixes: Array.isArray(desc.route.prefixes) ? desc.route.prefixes.map(p => String(p || "")) : [],
+        acceptedPaths: Array.isArray(desc.route.acceptedPaths) ? desc.route.acceptedPaths.map(p => normalizePath(p)) : [],
+        canonicalPath: desc.route.canonicalPath ? normalizePath(desc.route.canonicalPath) : "",
+        endpoint: desc.route.endpoint != null ? String(desc.route.endpoint) : "",
+        zonePrefixedEndpoint: Boolean(desc.route.zonePrefixedEndpoint),
         match: typeof desc.route.match === "function" ? desc.route.match : null,
         detailExtractor: typeof desc.route.detailExtractor === "function" ? desc.route.detailExtractor : null,
+        titleDetail: typeof desc.route.titleDetail === "function" ? desc.route.titleDetail : null,
+        titleLabel: typeof desc.route.titleLabel === "function" ? desc.route.titleLabel : null,
+        canonicalize: typeof desc.route.canonicalize === "function" ? desc.route.canonicalize : null,
+        legacyRedirect: typeof desc.route.legacyRedirect === "function" ? desc.route.legacyRedirect : null,
+        resetPathOnWorkspaceSwitch: typeof desc.route.resetPathOnWorkspaceSwitch === "function" ? desc.route.resetPathOnWorkspaceSwitch : null,
+        buildQuery: typeof desc.route.buildQuery === "function" ? desc.route.buildQuery : null,
+        routeIdentityMode: desc.route.routeIdentityMode ? String(desc.route.routeIdentityMode) : "",
+        supportsDepthTransition: Boolean(desc.route.supportsDepthTransition),
+        focusAttrs: desc.route.focusAttrs && typeof desc.route.focusAttrs === "object"
+          ? { detailAttr: String(desc.route.focusAttrs.detailAttr || ""), cardAttr: String(desc.route.focusAttrs.cardAttr || "") }
+          : null,
+        selectQueryParam: desc.route.selectQueryParam && typeof desc.route.selectQueryParam === "object"
+          ? { param: String(desc.route.selectQueryParam.param || ""), attr: String(desc.route.selectQueryParam.attr || "") }
+          : null,
+        supportsOutputTail: Boolean(desc.route.supportsOutputTail),
+        mergeOutput: typeof desc.route.mergeOutput === "function" ? desc.route.mergeOutput : null,
+        canEditInView: typeof desc.route.canEditInView === "function" ? desc.route.canEditInView : null,
+        needsExternalRefreshPoll: Boolean(desc.route.needsExternalRefreshPoll),
         render: typeof desc.route.render === "function" ? desc.route.render : null,
         fallbackNotice: desc.route.fallbackNotice ? String(desc.route.fallbackNotice) : ""
       } : null;
@@ -1207,10 +1283,11 @@
         shortTitle: desc.menu.shortTitle ? String(desc.menu.shortTitle) : "",
         subTitle: desc.menu.subTitle ? String(desc.menu.subTitle) : "",
         railGroup: String(desc.menu.railGroup || "scope"),
+        railParent: desc.menu.railParent ? String(desc.menu.railParent).trim() : "",
         icon: Array.isArray(desc.menu.icon) ? desc.menu.icon : null,
         showInRail: desc.menu.showInRail !== false,
         injectIfMissing: Boolean(desc.menu.injectIfMissing),
-        order: Number.isFinite(Number(desc.menu.order)) ? Number(desc.menu.order) : (Number(desc.order) || 100)
+        order: Number.isFinite(Number(desc.menu.order)) ? Number(desc.menu.order) : order
       } : null;
       const dashboardWidgets = Array.isArray(desc.dashboardWidgets)
         ? desc.dashboardWidgets.filter(w => w && typeof w === "object" && w.id).map(w => ({
@@ -1221,17 +1298,33 @@
           render: typeof w.render === "function" ? w.render : null
         }))
         : [];
+      const subtab = normalizeSubtab(desc.subtab, id, order);
+      const drawer = normalizeDrawer(desc.drawer, id);
+      const actionSlots = normalizeActionSlots(desc.actionSlots, id);
+      const entityLinks = normalizeEntityLinks(desc.entityLinks);
+      const lifecycle = desc.lifecycle && typeof desc.lifecycle === "object" ? {
+        onActivate: typeof desc.lifecycle.onActivate === "function" ? desc.lifecycle.onActivate : null,
+        onDeactivate: typeof desc.lifecycle.onDeactivate === "function" ? desc.lifecycle.onDeactivate : null,
+        onSnapshot: typeof desc.lifecycle.onSnapshot === "function" ? desc.lifecycle.onSnapshot : null,
+        onStreamEvent: typeof desc.lifecycle.onStreamEvent === "function" ? desc.lifecycle.onStreamEvent : null,
+        onMenuSync: typeof desc.lifecycle.onMenuSync === "function" ? desc.lifecycle.onMenuSync : null
+      } : null;
       return {
         id,
         builtin: Boolean(desc.builtin),
         enabled: desc.enabled !== false,
-        order: Number.isFinite(Number(desc.order)) ? Number(desc.order) : 100,
+        order,
         depends_on: Array.isArray(desc.depends_on) ? desc.depends_on.map(String) : [],
         permissions: Array.isArray(desc.permissions) ? desc.permissions.map(String) : [],
         extension_points: extPoints,
         route,
         menu,
+        subtab,
+        drawer,
+        actionSlots,
+        entityLinks,
         dashboardWidgets,
+        lifecycle,
         onboarding: desc.onboarding && typeof desc.onboarding === "object" ? desc.onboarding : null
       };
     }
@@ -1250,9 +1343,10 @@
     function unregisterPlugin(id) {
       const key = String(id || "").trim();
       if (!plugins.has(key)) return false;
-      unregistered.set(key, plugins.get(key));
+      const prev = plugins.get(key);
+      unregistered.set(key, prev);
       plugins.delete(key);
-      emitChange({ type: "unregister", id: key });
+      emitChange({ type: "unregister", id: key, plugin: prev });
       return true;
     }
 
@@ -1263,8 +1357,79 @@
       const next = Boolean(enabled);
       if (entry.enabled === next) return true;
       entry.enabled = next;
-      emitChange({ type: "toggle", id: key, enabled: next });
+      emitChange({ type: "toggle", id: key, enabled: next, plugin: entry });
       return true;
+    }
+
+    function attachFeatureModule(id, mod) {
+      const key = String(id || "").trim();
+      if (!key || !mod || typeof mod !== "object") return false;
+      const entry = plugins.get(key);
+      const normalizedMod = {
+        id: key,
+        drawer: mod.drawer ? normalizeDrawer(mod.drawer, key) : null,
+        actionSlots: Array.isArray(mod.actionSlots) ? normalizeActionSlots(mod.actionSlots, key) : [],
+        routeHooks: mod.routeHooks && typeof mod.routeHooks === "object" ? { ...mod.routeHooks } : null,
+        onActivate: typeof mod.onActivate === "function" ? mod.onActivate : null,
+        onDeactivate: typeof mod.onDeactivate === "function" ? mod.onDeactivate : null,
+        onSnapshot: typeof mod.onSnapshot === "function" ? mod.onSnapshot : null,
+        onStreamEvent: typeof mod.onStreamEvent === "function" ? mod.onStreamEvent : null,
+        onMenuSync: typeof mod.onMenuSync === "function" ? mod.onMenuSync : null,
+        resolveWorkRoute: typeof mod.resolveWorkRoute === "function" ? mod.resolveWorkRoute : null,
+        loadScreenWork: typeof mod.loadScreenWork === "function" ? mod.loadScreenWork : null,
+        wrapRenderer: typeof mod.wrapRenderer === "function" ? mod.wrapRenderer : null
+      };
+      featureModules.set(key, normalizedMod);
+      if (entry) {
+        if (normalizedMod.drawer) entry.drawer = normalizedMod.drawer;
+        if (normalizedMod.actionSlots.length > 0) entry.actionSlots = normalizedMod.actionSlots;
+        if (normalizedMod.routeHooks && entry.route) {
+          for (const [k, v] of Object.entries(normalizedMod.routeHooks)) {
+            if (v !== undefined) entry.route[k] = v;
+          }
+        }
+      }
+      emitChange({ type: "attach_module", id: key });
+      return true;
+    }
+
+    function detachFeatureModule(id) {
+      const key = String(id || "").trim();
+      if (!featureModules.has(key)) return false;
+      featureModules.delete(key);
+      emitChange({ type: "detach_module", id: key });
+      return true;
+    }
+
+    function getFeatureModule(id) {
+      const key = String(id || "").trim();
+      if (!isPluginEnabled(key)) return null;
+      return featureModules.get(key) || null;
+    }
+
+    function getRawFeatureModule(id) {
+      return featureModules.get(String(id || "").trim()) || null;
+    }
+
+    function listFeatureModules({ enabledOnly = true } = {}) {
+      const out = [];
+      for (const [id, mod] of featureModules.entries()) {
+        if (enabledOnly && !isPluginEnabled(id)) continue;
+        out.push(mod);
+      }
+      return out;
+    }
+
+    function invokeDeactivate(id, ctx) {
+      const key = String(id || "").trim();
+      const plugin = plugins.get(key) || unregistered.get(key);
+      const mod = featureModules.get(key);
+      try { plugin?.drawer?.close?.(ctx); } catch (_) { /* isolate */ }
+      try { plugin?.lifecycle?.onDeactivate?.(ctx); } catch (_) { /* isolate */ }
+      if (mod?.drawer && mod.drawer !== plugin?.drawer) {
+        try { mod.drawer.close?.(ctx); } catch (_) { /* isolate */ }
+      }
+      try { mod?.onDeactivate?.(ctx); } catch (_) { /* isolate */ }
     }
 
     function isPluginEnabled(id) {
@@ -1325,6 +1490,181 @@
       }
       extras.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
       return [...base, ...extras];
+    }
+
+    function filterAcceptedServerMenus(serverMenus, knownEndpoints) {
+      if (!Array.isArray(serverMenus)) return [];
+      const out = [];
+      for (const m of serverMenus) {
+        if (!m || !m.id) continue;
+        const p = plugins.get(m.id);
+        const hasEndpoint = Boolean(p?.route?.endpoint || (knownEndpoints && Object.prototype.hasOwnProperty.call(knownEndpoints, m.id)));
+        if (!hasEndpoint) continue;
+        const accepted = m.path === "/" + m.id
+          || Boolean(p?.route?.path && m.path === p.route.path)
+          || Boolean(p?.route?.acceptedPaths && p.route.acceptedPaths.includes(m.path));
+        if (!accepted) continue;
+        if (p?.route?.canonicalPath && m.path !== p.route.canonicalPath) {
+          out.push({ ...m, path: p.route.canonicalPath });
+        } else {
+          out.push(m);
+        }
+      }
+      return out;
+    }
+
+    function resolveEndpoint(menuId, zone, fallbackEndpoints) {
+      const key = String(menuId || "").trim();
+      const p = plugins.get(key);
+      if (p?.route?.endpoint) {
+        return p.route.zonePrefixedEndpoint ? (String(zone || "") + "/" + p.route.endpoint) : p.route.endpoint;
+      }
+      if (fallbackEndpoints && Object.prototype.hasOwnProperty.call(fallbackEndpoints, key)) {
+        return fallbackEndpoints[key];
+      }
+      return "";
+    }
+
+    function resolveRailParent(menuId) {
+      const p = plugins.get(String(menuId || "").trim());
+      if (p?.menu?.railParent) return p.menu.railParent;
+      if (p?.subtab?.parentMenuId) return p.subtab.parentMenuId;
+      return String(menuId || "").trim();
+    }
+
+    function isRailVisible(menuId) {
+      const p = plugins.get(String(menuId || "").trim());
+      if (!p || !p.menu) return true;
+      return p.menu.showInRail !== false;
+    }
+
+    function resolveSubtabs(currentId, serverMenus, translateFn = (_k, fb) => fb) {
+      const curKey = String(currentId || "").trim();
+      if (!curKey || !isPluginEnabled(curKey)) return [];
+      const curPlugin = plugins.get(curKey);
+      const group = curPlugin?.subtab?.group;
+      if (!group) return [];
+      const effectiveMenus = resolveMenus(serverMenus);
+      const avail = new Set(effectiveMenus.map(m => m.id));
+      const tabs = [];
+      for (const p of listPlugins({ enabledOnly: true })) {
+        if (!p.subtab || p.subtab.group !== group) continue;
+        if (!avail.has(p.id) && p.id !== curKey) continue;
+        tabs.push({
+          id: p.subtab.id,
+          path: p.subtab.path,
+          label: p.subtab.labelKey ? translateFn(p.subtab.labelKey, p.subtab.defaultLabel) : p.subtab.defaultLabel,
+          icon: p.subtab.icon,
+          order: p.subtab.order
+        });
+      }
+      return tabs.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+    }
+
+    function resolveDrawers() {
+      const out = [];
+      for (const p of listPlugins({ enabledOnly: true })) {
+        const mod = featureModules.get(p.id);
+        const drawer = mod?.drawer || p.drawer;
+        if (drawer) out.push(drawer);
+      }
+      return out.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+    }
+
+    function resolveActionSlots(slot = "toolbar") {
+      const target = String(slot || "toolbar");
+      const out = [];
+      for (const p of listPlugins({ enabledOnly: true })) {
+        const mod = featureModules.get(p.id);
+        const items = (mod?.actionSlots && mod.actionSlots.length > 0) ? mod.actionSlots : p.actionSlots;
+        for (const a of items || []) {
+          if (a.slot === target) out.push(a);
+        }
+      }
+      return out.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+    }
+
+    function resolveEntityKind(rawId) {
+      const id = String(rawId || "").trim();
+      if (!id) return "";
+      for (const p of listPlugins({ enabledOnly: true })) {
+        for (const spec of p.entityLinks || []) {
+          if (spec.pattern.test(id)) return spec.kind;
+        }
+      }
+      return "";
+    }
+
+    function resolveEntityRoute(rawId) {
+      const id = String(rawId || "").trim();
+      if (!id) return "";
+      for (const p of listPlugins({ enabledOnly: true })) {
+        for (const spec of p.entityLinks || []) {
+          if (spec.pattern.test(id) && spec.routeForId) return spec.routeForId(id);
+        }
+      }
+      return "";
+    }
+
+    function resolveEntityTokenRegex() {
+      const prefixes = [];
+      for (const p of listPlugins({ enabledOnly: true })) {
+        for (const spec of p.entityLinks || []) {
+          if (spec.prefix) prefixes.push(spec.prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[A-Za-z0-9._-]+");
+        }
+      }
+      if (!prefixes.length) return null;
+      return new RegExp("(" + prefixes.join("|") + ")", "g");
+    }
+
+    function canonicalizePath(rawPath) {
+      let cur = String(rawPath || "");
+      for (const p of listPlugins({ enabledOnly: true })) {
+        if (p.route?.canonicalize) {
+          const next = p.route.canonicalize(cur);
+          if (next) cur = next;
+        }
+      }
+      return cur;
+    }
+
+    function resolveLegacyRedirect(rawPath, serverMenus) {
+      for (const p of listPlugins({ enabledOnly: true })) {
+        if (p.route?.legacyRedirect) {
+          const next = p.route.legacyRedirect(rawPath, serverMenus);
+          if (next) return next;
+        }
+      }
+      return "";
+    }
+
+    function resolveWorkspaceSwitchReset(rawPath) {
+      const p = String(rawPath || "");
+      for (const plugin of listPlugins({ enabledOnly: true })) {
+        if (plugin.route?.resetPathOnWorkspaceSwitch) {
+          const target = plugin.route.resetPathOnWorkspaceSwitch(p);
+          if (target) return target;
+        }
+      }
+      return null;
+    }
+
+    function extractTitleDetail(menuId, curAppPath, detail, sanitizeFn) {
+      const p = plugins.get(String(menuId || "").trim());
+      if (p?.route?.titleDetail) {
+        return p.route.titleDetail(String(curAppPath || ""), detail, sanitizeFn, safeDecode) || "";
+      }
+      return "";
+    }
+
+    function resolveTitleLabel(menu, curAppPath, translateFn = (_k, fb) => fb) {
+      if (!menu) return "";
+      const p = plugins.get(String(menu.pluginId || menu.id || "").trim());
+      if (p?.route?.titleLabel) {
+        const custom = p.route.titleLabel(String(curAppPath || ""), translateFn);
+        if (custom) return custom;
+      }
+      return translateFn("menu." + menu.id, menu.title || menu.id);
     }
 
     function matchRoute(rawPath, serverMenus, queryStr = "", translateFn = (_k, fb) => fb) {
@@ -1421,81 +1761,167 @@
         {
           id: "dashboard", builtin: true, order: 10,
           extension_points: ["route", "menu", "dashboard_widget"],
-          route: { path: "/dashboard", prefixes: ["/dashboard"] },
+          route: {
+            path: "/dashboard", prefixes: ["/dashboard"], endpoint: "dashboard",
+            needsExternalRefreshPoll: true
+          },
           menu: { id: "dashboard", path: "/dashboard", title: "Dashboard", railGroup: "workflow", order: 10 }
         },
         {
           id: "inbox", builtin: true, order: 20,
-          extension_points: ["route", "menu"],
-          route: { path: "/inbox", prefixes: ["/inbox"] },
+          extension_points: ["route", "menu", "drawer"],
+          route: {
+            path: "/inbox", prefixes: ["/inbox"], endpoint: "inbox",
+            selectQueryParam: { param: "decision", attr: "data-decision-id" }
+          },
           menu: { id: "inbox", path: "/inbox", title: "Decision Inbox", railGroup: "workflow", order: 20 }
         },
         {
           id: "cases", builtin: true, order: 30,
-          extension_points: ["route", "menu"],
+          extension_points: ["route", "menu", "entity_link"],
           route: {
-            path: "/work",
-            prefixes: ["/work", "/cases"],
-            detailExtractor: (p, dec) => p.startsWith("/work/cases/") ? dec(p.slice(12)) : ""
+            path: "/work", prefixes: ["/work", "/cases"], acceptedPaths: ["/work", "/cases"], canonicalPath: "/work",
+            endpoint: "cases",
+            detailExtractor: (p, dec) => p.startsWith("/work/cases/") ? dec(p.slice(12)) : "",
+            titleDetail: (p, _d, san, dec) => {
+              if (p.startsWith("/work/cases/")) return san(dec(p.slice(12)));
+              if (p.startsWith("/work/routines/")) return san(dec(p.slice(15)));
+              if (p.startsWith("/work/runs/")) return san(dec(p.slice(11)));
+              return "";
+            },
+            titleLabel: (p, tr) => {
+              if (p === "/work/cases" || p.startsWith("/work/cases/")) return tr("work.cases", "Cases");
+              if (p === "/work/routines" || p.startsWith("/work/routines/")) return tr("work.routines", "Routines");
+              if (p === "/work/runs" || p.startsWith("/work/runs/")) return tr("work.runs", "Run history");
+              if (p === "/work") return tr("work.all", "All work");
+              return "";
+            },
+            resetPathOnWorkspaceSwitch: p => p.startsWith("/work/") ? "/work" : (p.startsWith("/cases/") ? "/cases" : null),
+            buildQuery: detail => detail ? ("&report_case=" + encodeURIComponent(detail)) : "",
+            routeIdentityMode: "cases",
+            supportsDepthTransition: true,
+            focusAttrs: { detailAttr: "data-case-detail", cardAttr: "data-case-id" },
+            selectQueryParam: { param: "run", attr: "data-case-run" },
+            supportsOutputTail: true
           },
+          entityLinks: [
+            { kind: "case", prefix: "CASE-", routeForId: id => "/work/cases/" + encodeURIComponent(id) },
+            { kind: "run", prefix: "RRUN-", routeForId: id => "/work/runs/" + encodeURIComponent(id) }
+          ],
           menu: { id: "cases", path: "/work", title: "Work", railGroup: "workflow", order: 30 }
         },
         {
           id: "releases", builtin: true, order: 40,
-          extension_points: ["route", "menu"],
+          extension_points: ["route", "menu", "entity_link"],
           route: {
-            path: "/releases",
-            prefixes: ["/releases"],
-            detailExtractor: p => p.startsWith("/releases/") ? p.slice(10) : ""
+            path: "/releases", prefixes: ["/releases"], endpoint: "releases",
+            detailExtractor: p => p.startsWith("/releases/") ? p.slice(10) : "",
+            titleDetail: (_p, detail, san, dec) => {
+              const d = String(detail || "").replace(/^\/+|\/+$/g, "");
+              if (!d || d === "stages" || d === "stages/new") return "";
+              if (d.startsWith("stages/")) return san(dec(d.slice(7).replace(/\/edit$/, "")));
+              return san(dec(d));
+            },
+            legacyRedirect: (rawPath, serverMenus) => {
+              const clean = String(rawPath || "").split(/[?#]/)[0].replace(/\/+$/, "");
+              if (!clean || (clean !== "/projects" && !clean.startsWith("/projects/"))) return "";
+              if (Array.isArray(serverMenus) && serverMenus.some(m => m.id === "projects")) return "";
+              const suffix = String(rawPath).match(/[?#].*$/)?.[0] || "";
+              if (clean === "/projects") return "/releases/stages" + suffix;
+              const rest = clean.slice(10);
+              if (!rest || rest === "new") return "/releases/stages/new" + suffix;
+              if (rest.endsWith("/edit")) {
+                const stageId = rest.slice(0, -5).replace(/\/+$/, "");
+                return (stageId ? ("/releases/stages/" + stageId) : "/releases/stages") + suffix;
+              }
+              return "/releases/stages/" + rest + suffix;
+            },
+            resetPathOnWorkspaceSwitch: p => p.startsWith("/releases/") ? "/releases" : null,
+            buildQuery: (_detail, opts) => opts?.forceExternalRefresh ? "&refresh=1" : "&async=1",
+            canEditInView: body => Boolean(body?.can_operate_workspace_release),
+            needsExternalRefreshPoll: true
           },
+          entityLinks: [
+            { kind: "release", prefix: "REL-", routeForId: id => "/releases/" + encodeURIComponent(id) }
+          ],
           menu: { id: "releases", path: "/releases", title: "Releases & Deployments", railGroup: "workflow", order: 40 }
         },
         {
           id: "hub", builtin: true, order: 50,
           extension_points: ["route", "menu"],
           route: {
-            path: "/hub",
-            prefixes: ["/hub"],
-            detailExtractor: (p, dec) => p.startsWith("/hub/") ? dec(p.slice(5)) : ""
+            path: "/hub", prefixes: ["/hub"], endpoint: "hub", zonePrefixedEndpoint: true,
+            detailExtractor: (p, dec) => p.startsWith("/hub/") ? dec(p.slice(5)) : "",
+            titleDetail: (_p, detail, san) => san(detail),
+            resetPathOnWorkspaceSwitch: p => p.startsWith("/hub/") ? "/hub" : null
           },
           menu: { id: "hub", path: "/hub", title: "Artifact Hub", railGroup: "workflow", order: 50 }
         },
         {
           id: "seats", builtin: true, order: 60,
-          extension_points: ["route", "menu"],
+          extension_points: ["route", "menu", "subtab"],
           route: {
-            path: "/companions",
-            prefixes: ["/companions", "/seats"],
-            detailExtractor: (p, dec) => p.startsWith("/companions/") ? dec(p.slice(12)) : (p.startsWith("/seats/") ? dec(p.slice(7)) : "")
+            path: "/companions", prefixes: ["/companions", "/seats"], acceptedPaths: ["/companions", "/seats"],
+            endpoint: "seats",
+            detailExtractor: (p, dec) => p.startsWith("/companions/") ? dec(p.slice(12)) : (p.startsWith("/seats/") ? dec(p.slice(7)) : ""),
+            titleDetail: (_p, detail, san) => {
+              const id = String(detail || "").replace(/\/edit$/, "");
+              return id === "new" ? "" : san(id);
+            },
+            resetPathOnWorkspaceSwitch: p => (p.startsWith("/companions/") || p.startsWith("/seats/")) ? "/companions" : null,
+            routeIdentityMode: "seats",
+            supportsDepthTransition: true,
+            focusAttrs: { detailAttr: "data-seat-detail", cardAttr: "data-seat-card" },
+            supportsOutputTail: true,
+            canEditInView: body => Boolean(body?.can_manage_workspace_seats)
+          },
+          subtab: {
+            id: "seats", group: "companions", parentMenuId: "seats", path: "/companions",
+            labelKey: "shell.companionTabs.seats", defaultLabel: "Companions", order: 10,
+            icon: ["0 0 640 512", "M384 128a64 64 0 1 0 -128 0 64 64 0 1 0 128 0zm-176 0a112 112 0 1 1 224 0 112 112 0 1 1 -224 0zm252.8 76c5.9 2.6 12.4 4 19.2 4 26.5 0 48-21.5 48-48s-21.5-48-48-48l-.8 0c-1.6-16.6-5.8-32.4-12.1-47.1 4.2-.6 8.6-.9 12.9-.9 53 0 96 43 96 96s-43 96-96 96c-17.7 0-34.3-4.8-48.6-13.2 11.7-11.3 21.6-24.4 29.4-38.8zM208.6 242.8c-14.2 8.4-30.8 13.2-48.6 13.2-53 0-96-43-96-96s43-96 96-96c4.4 0 8.7 .3 12.9 .9-6.3 14.7-10.5 30.6-12.1 47.1l-.8 0c-26.5 0-48 21.5-48 48s21.5 48 48 48c6.8 0 13.3-1.4 19.2-4 7.8 14.4 17.7 27.5 29.4 38.8zM432 288l69.8 192-51.1 0-52.4-144-156.8 0-52.4 144-51.1 0 69.8-192 224 0zM151.2 304l-17.3 48-36.3 0-46.5 128-51.1 0 64-176 87.2 0zm354.8 48l-17.3-48 87.2 0 64 176-51.1 0-46.5-128-36.3 0z"]
           },
           menu: { id: "seats", path: "/companions", title: "Companions", railGroup: "organization", order: 60 }
         },
         {
           id: "agents", builtin: true, order: 65,
-          extension_points: ["route"],
-          route: { path: "/agents", prefixes: ["/agents"] },
-          menu: { id: "agents", path: "/agents", title: "Runtimes & Scheduler", railGroup: "organization", showInRail: false, order: 65 }
+          extension_points: ["route", "subtab"],
+          route: { path: "/agents", prefixes: ["/agents"], endpoint: "agents", supportsOutputTail: true },
+          subtab: {
+            id: "agents", group: "companions", parentMenuId: "seats", path: "/agents",
+            labelKey: "shell.companionTabs.agents", defaultLabel: "Runtimes", order: 20,
+            icon: ["0 0 512 512", "M464 256a208 208 0 1 1 -416 0 208 208 0 1 1 416 0zM0 256a256 256 0 1 0 512 0 256 256 0 1 0 -512 0zM232 120l0 148.8 10.7 7.1 96 64 20 13.3 26.6-39.9c-2.4-1.6-37.5-25-105.3-70.2l0-147.2-48 0 0 24z"]
+          },
+          menu: { id: "agents", path: "/agents", title: "Runtimes & Scheduler", railGroup: "organization", railParent: "seats", showInRail: false, order: 65 }
         },
         {
           id: "cost", builtin: true, order: 70,
-          extension_points: ["route"],
-          route: { path: "/cost", prefixes: ["/cost"] },
-          menu: { id: "cost", path: "/cost", title: "Cost", railGroup: "organization", showInRail: false, order: 70 }
+          extension_points: ["route", "subtab"],
+          route: { path: "/cost", prefixes: ["/cost"], endpoint: "telemetry/usage" },
+          subtab: {
+            id: "cost", group: "companions", parentMenuId: "seats", path: "/cost",
+            labelKey: "shell.companionTabs.cost", defaultLabel: "Cost · Quality", order: 30,
+            icon: ["0 0 512 512", "M64 64c0-17.7-14.3-32-32-32S0 46.3 0 64V400c0 44.2 35.8 80 80 80H480c17.7 0 32-14.3 32-32s-14.3-32-32-32H80c-8.8 0-16-7.2-16-16V64zm406.6 86.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L320 210.7l-57.4-57.4c-12.5-12.5-32.8-12.5-45.3 0l-112 112c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L240 221.3l57.4 57.4c12.5 12.5 32.8 12.5 45.3 0l128-128z"]
+          },
+          menu: { id: "cost", path: "/cost", title: "Cost", railGroup: "organization", railParent: "seats", showInRail: false, order: 70 }
         },
         {
           id: "projects", builtin: true, order: 80,
           extension_points: ["route", "menu"],
           route: {
-            path: "/projects",
-            prefixes: ["/projects"],
-            detailExtractor: p => p.startsWith("/projects/") ? p.slice(10) : ""
+            path: "/projects", prefixes: ["/projects"], endpoint: "workspace/projects",
+            detailExtractor: p => p.startsWith("/projects/") ? p.slice(10) : "",
+            titleDetail: (_p, detail, san) => {
+              const id = String(detail || "").replace(/\/edit$/, "");
+              return id === "new" ? "" : san(id);
+            },
+            resetPathOnWorkspaceSwitch: p => p.startsWith("/projects/") ? "/projects" : null
           },
           menu: { id: "projects", path: "/projects", title: "Projects", railGroup: "scope", order: 80 }
         },
         {
           id: "settings", builtin: true, order: 90,
           extension_points: ["route"],
-          route: { path: "/settings", prefixes: ["/settings"] },
+          route: { path: "/settings", prefixes: ["/settings"], endpoint: "settings" },
           menu: { id: "settings", path: "/settings", title: "Settings & Diagnostics", railGroup: "scope", showInRail: false, order: 90 }
         },
         {
@@ -1516,11 +1942,32 @@
       registerPlugin,
       unregisterPlugin,
       setPluginEnabled,
+      attachFeatureModule,
+      detachFeatureModule,
+      getFeatureModule,
+      getRawFeatureModule,
+      listFeatureModules,
+      invokeDeactivate,
       isPluginEnabled,
       isPluginUnregistered,
       getPlugin,
       listPlugins,
       resolveMenus,
+      filterAcceptedServerMenus,
+      resolveEndpoint,
+      resolveRailParent,
+      isRailVisible,
+      resolveSubtabs,
+      resolveDrawers,
+      resolveActionSlots,
+      resolveEntityKind,
+      resolveEntityRoute,
+      resolveEntityTokenRegex,
+      canonicalizePath,
+      resolveLegacyRedirect,
+      resolveWorkspaceSwitchReset,
+      extractTitleDetail,
+      resolveTitleLabel,
       matchRoute,
       findDisabledRoute,
       extractDetail,
@@ -2069,6 +2516,9 @@
     return Boolean(menuData?.onboarding?.needs_onboarding) && !dismissed;
   }
   function resolveLegacyProjectsRedirect(rawPath) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveLegacyRedirect(rawPath, menus);
+    }
     const clean = String(rawPath || "").split(/[?#]/)[0].replace(/\/+$/, "");
     if (!clean || (clean !== "/projects" && !clean.startsWith("/projects/"))) return "";
     if (Array.isArray(menus) && menus.some(m => m.id === "projects")) return "";
@@ -2120,38 +2570,15 @@
     return clean;
   }
   function publicTitleDetailId(menuId, curAppPath, detail) {
-    const path = String(curAppPath || "");
-    if (menuId === "cases") {
-      if (path.startsWith("/work/cases/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(12)));
-      if (path.startsWith("/work/routines/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(15)));
-      if (path.startsWith("/work/runs/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(11)));
-      return "";
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.extractTitleDetail(menuId, curAppPath, detail, sanitizeTitleDetailId);
     }
-    if (menuId === "seats") {
-      const id = String(detail || "").replace(/\/edit$/, "");
-      return id === "new" ? "" : sanitizeTitleDetailId(id);
-    }
-    if (menuId === "releases") {
-      const d = String(detail || "").replace(/^\/+|\/+$/g, "");
-      if (!d || d === "stages" || d === "stages/new") return "";
-      if (d.startsWith("stages/")) return sanitizeTitleDetailId(safeDecodeURIComponent(d.slice(7).replace(/\/edit$/, "")));
-      return sanitizeTitleDetailId(safeDecodeURIComponent(d));
-    }
-    if (menuId === "hub") return sanitizeTitleDetailId(detail);
-    if (menuId === "projects") {
-      const id = String(detail || "").replace(/\/edit$/, "");
-      return id === "new" ? "" : sanitizeTitleDetailId(id);
-    }
-    return "";
+    return sanitizeTitleDetailId(detail);
   }
   function titleMenuLabel(menu, curAppPath) {
     if (!menu) return "";
-    if (menu.id === "cases") {
-      const path = String(curAppPath || "");
-      if (path === "/work/cases" || path.startsWith("/work/cases/")) return t("work.cases", "케이스");
-      if (path === "/work/routines" || path.startsWith("/work/routines/")) return t("work.routines", "루틴");
-      if (path === "/work/runs" || path.startsWith("/work/runs/")) return t("work.runs", "실행 이력");
-      if (path === "/work") return t("work.all", "전체 업무");
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveTitleLabel(menu, curAppPath, t);
     }
     return t("menu." + menu.id, menu.title || menu.id);
   }
@@ -2194,7 +2621,6 @@
     wrap.append(svg);
     return wrap;
   }
-  const COMPANION_SUBTAB_IDS = new Set(["seats", "agents", "cost"]);
   let nodeAdmin = false;
   let activeWorkspaceName = "";
 
@@ -2228,16 +2654,6 @@
     }
   }
 
-  const COMPANION_TAB_PATHS = {
-    seats: "/companions",
-    agents: "/agents",
-    cost: "/cost"
-  };
-  const COMPANION_TAB_ICONS = {
-    seats: ["0 0 640 512", "M384 128a64 64 0 1 0 -128 0 64 64 0 1 0 128 0zm-176 0a112 112 0 1 1 224 0 112 112 0 1 1 -224 0zm252.8 76c5.9 2.6 12.4 4 19.2 4 26.5 0 48-21.5 48-48s-21.5-48-48-48l-.8 0c-1.6-16.6-5.8-32.4-12.1-47.1 4.2-.6 8.6-.9 12.9-.9 53 0 96 43 96 96s-43 96-96 96c-17.7 0-34.3-4.8-48.6-13.2 11.7-11.3 21.6-24.4 29.4-38.8zM208.6 242.8c-14.2 8.4-30.8 13.2-48.6 13.2-53 0-96-43-96-96s43-96 96-96c4.4 0 8.7 .3 12.9 .9-6.3 14.7-10.5 30.6-12.1 47.1l-.8 0c-26.5 0-48 21.5-48 48s21.5 48 48 48c6.8 0 13.3-1.4 19.2-4 7.8 14.4 17.7 27.5 29.4 38.8zM432 288l69.8 192-51.1 0-52.4-144-156.8 0-52.4 144-51.1 0 69.8-192 224 0zM151.2 304l-17.3 48-36.3 0-46.5 128-51.1 0 64-176 87.2 0zm354.8 48l-17.3-48 87.2 0 64 176-51.1 0-46.5-128-36.3 0z"],
-    agents: ["0 0 512 512", "M464 256a208 208 0 1 1 -416 0 208 208 0 1 1 416 0zM0 256a256 256 0 1 0 512 0 256 256 0 1 0 -512 0zM232 120l0 148.8 10.7 7.1 96 64 20 13.3 26.6-39.9c-2.4-1.6-37.5-25-105.3-70.2l0-147.2-48 0 0 24z"],
-    cost: ["0 0 512 512", "M64 64c0-17.7-14.3-32-32-32S0 46.3 0 64V400c0 44.2 35.8 80 80 80H480c17.7 0 32-14.3 32-32s-14.3-32-32-32H80c-8.8 0-16-7.2-16-16V64zm406.6 86.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L320 210.7l-57.4-57.4c-12.5-12.5-32.8-12.5-45.3 0l-112 112c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L240 221.3l57.4 57.4c12.5 12.5 32.8 12.5 45.3 0l128-128z"]
-  };
   function makeTabIconSvg(spec) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("slot", "icon");
@@ -2252,31 +2668,27 @@
     return svg;
   }
 
+  // CASE-NERV-1276: Declarative subtab renderer driven by NervExtensionRegistry.resolveSubtabs.
   function drawCompanionSubtabs(currentId) {
     const bar = $("companion-subtabs");
     if (!bar) return;
-    const isEnabled = id => typeof NervExtensionRegistry === "undefined" || NervExtensionRegistry.isPluginEnabled(id);
-    if (!COMPANION_SUBTAB_IDS.has(currentId) || !isEnabled(currentId)) {
+    const tabs = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveSubtabs(currentId, menus, t)
+      : [];
+    if (tabs.length <= 1) {
       bar.hidden = true;
+      bar.dataset.tabsSig = "";
       return;
     }
-    const effectiveMenus = typeof NervExtensionRegistry !== "undefined"
-      ? NervExtensionRegistry.resolveMenus(menus)
-      : menus;
-    const avail = new Set(effectiveMenus.map(m => m.id));
-    const tabs = [
-      {id: "seats", path: "/companions", label: t("shell.companionTabs.seats", "컴패니언")},
-      {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임")},
-      {id: "cost", path: "/cost", label: t("shell.companionTabs.cost", "비용 · 품질")}
-    ].filter(tab => isEnabled(tab.id) && (avail.has(tab.id) || tab.id === currentId));
-    bar.hidden = tabs.length <= 1;
+    bar.hidden = false;
+    bar._nervSubtabPaths = new Map(tabs.map(tab => [tab.id, tab.path]));
     if (!bar._nervTabBound) {
       bar._nervTabBound = true;
       bar.addEventListener("change", () => {
         if (bar._nervSyncing) return;
         const active = bar.activeTab;
         const tabId = active && active.dataset ? active.dataset.companionTab : "";
-        const targetPath = COMPANION_TAB_PATHS[tabId];
+        const targetPath = bar._nervSubtabPaths?.get(tabId) || "";
         if (targetPath && (tabId !== menuPath()?.id || appPath() !== targetPath)) {
           go(targetPath);
         }
@@ -2291,8 +2703,7 @@
         el.setAttribute("inline-icon", "");
         el.className = "companion-subtab";
         el.dataset.companionTab = tab.id;
-        const iconSpec = COMPANION_TAB_ICONS[tab.id];
-        if (iconSpec) el.append(makeTabIconSvg(iconSpec));
+        if (tab.icon) el.append(makeTabIconSvg(tab.icon));
         el.append(document.createTextNode(tab.label));
         el.addEventListener("click", () => {
           if (tab.id === menuPath()?.id && appPath() !== tab.path) go(tab.path);
@@ -2322,22 +2733,38 @@
     }
   }
 
+  function syncRegisteredDrawers(effectiveMenus) {
+    if (typeof NervExtensionRegistry === "undefined") return;
+    const drawers = NervExtensionRegistry.resolveDrawers();
+    for (const drawer of drawers) {
+      if (typeof drawer.sync === "function") {
+        try {
+          const ctx = typeof createShellPluginContext === "function" ? createShellPluginContext(drawer.pluginId) : null;
+          drawer.sync({ menus: effectiveMenus, zone, ctx });
+        } catch (_) { /* isolate drawer plugin errors */ }
+      }
+    }
+  }
+
   function drawMenu() {
     const railNav = $("railNav"), railBar = $("railBar");
     if (!railNav) return;
     const toolbarEl = document.querySelector("header.toolbar");
     if (toolbarEl) toolbarEl.classList.toggle("is-open-zone", zone === "open");
     const currentId = menuPath()?.id;
-    const railActiveId = (currentId === "agents" || currentId === "cost") ? "seats" : currentId;
+    const railActiveId = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveRailParent(currentId)
+      : currentId;
     const effectiveMenus = typeof NervExtensionRegistry !== "undefined"
       ? NervExtensionRegistry.resolveMenus(menus)
       : menus;
-    const railMenus = effectiveMenus.filter(m => m.id !== "agents" && m.id !== "cost");
+    const railMenus = effectiveMenus.filter(m =>
+      typeof NervExtensionRegistry === "undefined" || NervExtensionRegistry.isRailVisible(m.id)
+    );
     drawCompanionSubtabs(currentId);
     syncScopeContextBadge();
     const layout = JSON.stringify([lang, zone, railActiveId, currentId, workspaceID, nodeAdmin, railMenus.map(m => [m.id, m.path, m.title])]);
-    const inboxMenu = effectiveMenus.find(m => m.id === "inbox");
-    syncInboxDrawerToggle(inboxMenu ? Number(inboxMenu.badge || 0) : 0, Boolean(inboxMenu) && zone === "secure");
+    syncRegisteredDrawers(effectiveMenus);
     if (layout === menuLayout) {
       const reduced = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
       railMenus.forEach((menu, idx) => {
@@ -2486,7 +2913,12 @@
     window.__nervRail?.syncExpanded?.();
   }
   if (typeof NervExtensionRegistry !== "undefined") {
-    NervExtensionRegistry.subscribe(() => {
+    NervExtensionRegistry.subscribe(ev => {
+      if (ev && (ev.type === "unregister" || (ev.type === "toggle" && ev.enabled === false))) {
+        const ctx = typeof createShellPluginContext === "function" ? createShellPluginContext(ev.id) : null;
+        NervExtensionRegistry.invokeDeactivate(ev.id, ctx);
+        if (mountedOutput?.menu === ev.id) mountedOutput = undefined;
+      }
       menuLayout = "";
       if (typeof zone === "string" && zone) {
         drawMenu();
@@ -2510,8 +2942,14 @@
       else localStorage.removeItem(WS_STORAGE_KEY);
     } catch {}
   }
+  function canonicalizeAppPath(path) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.canonicalizePath(path);
+    }
+    return typeof canonicalWorkPath === "function" ? canonicalWorkPath(path) : String(path || "");
+  }
   function buildAppURL(path, ws = workspaceID) {
-    const raw = canonicalWorkPath(String(path || "/"));
+    const raw = typeof canonicalizeAppPath === "function" ? canonicalizeAppPath(String(path || "/")) : canonicalWorkPath(String(path || "/"));
     const hashIdx = raw.indexOf("#");
     const hash = hashIdx >= 0 ? raw.slice(hashIdx) : "";
     const withoutHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
@@ -2524,6 +2962,9 @@
     return BASE + pathname + (qs ? "?" + qs : "") + hash;
   }
   function entityKindForId(rawId) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveEntityKind(rawId);
+    }
     const id = String(rawId || "").trim();
     if (/^CASE-[A-Za-z0-9._-]+$/.test(id)) return "case";
     if (/^REL-[A-Za-z0-9._-]+$/.test(id)) return "release";
@@ -2531,6 +2972,9 @@
     return "";
   }
   function entityRouteForId(rawId) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveEntityRoute(rawId);
+    }
     const id = String(rawId || "").trim();
     const kind = entityKindForId(id);
     if (kind === "case") return "/work/cases/" + encodeURIComponent(id);
@@ -2573,7 +3017,13 @@
       parent.append(document.createTextNode(text));
       return;
     }
-    const re = /(CASE-[A-Za-z0-9._-]+|REL-[A-Za-z0-9._-]+|RRUN-[A-Za-z0-9._-]+)/g;
+    const re = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveEntityTokenRegex()
+      : /(CASE-[A-Za-z0-9._-]+|REL-[A-Za-z0-9._-]+|RRUN-[A-Za-z0-9._-]+)/g;
+    if (!re) {
+      parent.append(document.createTextNode(text));
+      return;
+    }
     let cursor = 0;
     let match;
     while ((match = re.exec(text)) !== null) {
@@ -2950,7 +3400,7 @@
     if (!opts.guide && typeof cancelActiveGuide === "function") cancelActiveGuide("navigation");
     // Keep the first destination until the operator explicitly discards the draft.
     if (!opts.force && pending?.kind === "leave_dirty") return Promise.resolve();
-    const resolvedTarget = resolveLegacyProjectsRedirect(path) || canonicalWorkPath(path);
+    const resolvedTarget = resolveLegacyProjectsRedirect(path) || canonicalizeAppPath(path);
     if (!opts.force && hasActiveDirtyForm() && String(resolvedTarget || "") !== appPath() && !pending) {
       pending = {kind: "leave_dirty", targetPath: String(resolvedTarget || "")};
       $("confirm-body").textContent = t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다.");
@@ -2971,9 +3421,12 @@
     return render();
   }
   function routeIdentity(menu, detail) {
-    // Case sub-tabs update their URL in place. Keep the mounted editor on live refresh.
-    const path = menu === "cases" || menu === "seats" ? appPath() : "";
-    const includeQuery = menu === "seats" || (menu === "cases" && !detail);
+    // Sub-tabs update their URL in place. Keep the mounted editor on live refresh.
+    const mode = typeof NervExtensionRegistry !== "undefined"
+      ? (NervExtensionRegistry.getPlugin(menu)?.route?.routeIdentityMode || "")
+      : menu;
+    const path = (mode === "cases" || mode === "seats") ? appPath() : "";
+    const includeQuery = mode === "seats" || (mode === "cases" && !detail);
     return JSON.stringify([zone, lang, menu, detail, includeQuery ? path + location.search : path]);
   }
   function syncURL(path, replace = false) {
@@ -3014,7 +3467,10 @@
   }
   function computeMotion(nextId, nextIdx, nextDetail, silent) {
     if (silent) return "none";
-    if ((lastMenuId === "cases" || lastMenuId === "seats") && nextId === lastMenuId) {
+    const supportsDepth = typeof NervExtensionRegistry !== "undefined"
+      ? Boolean(NervExtensionRegistry.getPlugin(nextId)?.route?.supportsDepthTransition)
+      : (nextId === "cases" || nextId === "seats");
+    if (supportsDepth && nextId === lastMenuId) {
       if (!lastDetail && nextDetail) return "depth-down";
       if (lastDetail && !nextDetail) return "depth-up";
     }
@@ -3077,16 +3533,11 @@
   }
 
   function mergeOutput(menu, body, tails) {
-    if (menu === "seats") {
-      let changed = false;
-      for (const turns of Object.values(body.inquiries || {})) for (const turn of turns) {
-        const tail = tails.get(turn.run_id);
-        if (tail && turn.status === "running" && tail.latest_output && turn.answer !== tail.latest_output) {
-          turn.answer = tail.latest_output;
-          changed = true;
-        }
-      }
-      return changed;
+    const pluginMerge = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getPlugin(menu)?.route?.mergeOutput
+      : null;
+    if (typeof pluginMerge === "function") {
+      return Boolean(pluginMerge(body, tails));
     }
     const groups = menu === "agents" ? [body.active_runs] : (body.cases || []).map(c => c.active_runs);
     let changed = false;
@@ -3256,7 +3707,7 @@
     syncOnboardingLayout(appPath());
     if (!zone) return;
     const current = appPath() + location.search + location.hash;
-    const canonical = canonicalWorkPath(current);
+    const canonical = canonicalizeAppPath(current);
     if (canonical !== current) history.replaceState(history.state, "", BASE + canonical);
     const isAborted = () => Boolean(abortCtrl && abortCtrl.signal.aborted);
     const silent = Boolean(opts.silent) && !navInFlight;
@@ -3370,15 +3821,28 @@
       emitContextState({route: "/onboarding"});
       return;
     }
-    const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
+    const activePlugin = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getPlugin(menu.pluginId || menu.id)
+      : null;
+    const activeFeatureMod = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getFeatureModule(menu.pluginId || menu.id)
+      : null;
+    const workFeatureMod = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getFeatureModule("cases")
+      : null;
+    const route = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveEndpoint(menu.id, zone, endpoints)
+      : endpoints[menu.id];
     const curAppPath = appPath();
     const detail = detailOf(menu.id, curAppPath);
-    const work = workRoute(menu.id, curAppPath, detail);
+    const work = workFeatureMod?.resolveWorkRoute
+      ? workFeatureMod.resolveWorkRoute(menu.id, curAppPath, detail)
+      : (typeof workRoute === "function" ? workRoute(menu.id, curAppPath, detail) : null);
     const routeKey = routeIdentity(menu.id, detail);
     const sameRoute = mountedRoute === routeKey && mountedWorkspace === workspaceID;
     // Tab navigation uses the last authorized snapshot immediately. Keep the
     // normal cancellable request for fresh data, including history navigation.
-    const sameSeat = menu.id === "seats" && detail && mountedOutput?.menu === "seats" &&
+    const sameSeat = activePlugin?.route?.routeIdentityMode === "seats" && detail && mountedOutput?.menu === menu.id &&
       mountedWorkspace === workspaceID && mountedOutput.zone === zone &&
       mountedOutput.lang === lang &&
       detail.replace(/\/edit$/, "") === mountedOutput.detail.replace(/\/edit$/, "") &&
@@ -3386,8 +3850,10 @@
     if (sameSeat && !opts.refreshing) {
       // A cached work renderer closes over the previous tab and filters.
       // Rebind it before drawing so a late stream update cannot restore old content.
-      const seatDraw = modules.get("seats");
-      mountedOutput.draw = work ? workRenderer(work, seatDraw) : seatDraw;
+      const seatDraw = modules.get(menu.id);
+      mountedOutput.draw = (work && workFeatureMod?.wrapRenderer)
+        ? workFeatureMod.wrapRenderer(work, seatDraw)
+        : (work && typeof workRenderer === "function" ? workRenderer(work, seatDraw) : seatDraw);
       mountedOutput.detail = detail;
       mountedRoute = routeKey;
       drawSnapshot(mountedOutput.draw, JSON.stringify(mountedOutput.body), detail, false);
@@ -3429,27 +3895,32 @@
       }
     }
     try {
-      const outputView = menu.id === "seats" || menu.id === "agents" || menu.id === "cases";
+      const outputView = Boolean(activePlugin?.route?.supportsOutputTail);
       const pendingOutput = outputView ? {zone, tails:new Map()} : undefined;
       fetchingOutput = pendingOutput;
       const wsQuery = workspaceID ? "&workspace_id=" + encodeURIComponent(workspaceID) : "";
-      const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
-      const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
+      const extraQuery = activePlugin?.route?.buildQuery ? activePlugin.route.buildQuery(detail, opts) : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
       const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts)
-        : request("/api/" + route + scope + reportQuery + releaseQuery, reqOpts);
+        : request("/api/" + route + scope + extraQuery, reqOpts);
+      const loadBodyAndWork = workFeatureMod?.loadScreenWork
+        ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts)
+        : (work && typeof loadScreenWithWork === "function" ? loadScreenWithWork(bodyRequest, work, scope, reqOpts) : bodyRequest.then(b => [b, null]));
       const [nativeDraw, [body, workData]] = await Promise.all([
         screen(menu.id),
-        loadScreenWithWork(bodyRequest, work, scope, reqOpts)
+        loadBodyAndWork
       ]);
-      const draw = work ? workRenderer(work, nativeDraw) : nativeDraw;
+      const draw = (work && workFeatureMod?.wrapRenderer)
+        ? workFeatureMod.wrapRenderer(work, nativeDraw)
+        : (work && typeof workRenderer === "function" ? workRenderer(work, nativeDraw) : nativeDraw);
       if (page !== version || isAborted()) { clearRouteLeaveState(); return; }
       clearRouteLeaveState();
       hideProgress();
       const nextIdx = menus.findIndex(m => m.id === menu.id);
       const motion = computeMotion(menu.id, nextIdx, detail, silent || (opts.refreshing && sameRoute));
       const focusCase = motion === "depth-down" ? detail : (motion === "depth-up" ? lastDetail : "");
+      const needsPoll = Boolean(activePlugin?.route?.needsExternalRefreshPoll);
 
       if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
           (opts.silent && isGuideFormProtected())) {
@@ -3457,7 +3928,7 @@
         navInFlight = false;
         hideProgress();
         syncDockRouteContext();
-        if ((menu.id === "releases" || menu.id === "dashboard") && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
+        if (needsPoll && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
           queueRefresh(1500);
         }
       }
@@ -3473,15 +3944,6 @@
           return;
         }
         swapped = true;
-        if (menu.id === "cases") {
-          dockCaseBindings = new Map((body.cases || []).filter(c => c.assigned_seat && c.assigned_session).map(c => [c.case_id, c]));
-          const assigned = detail && dockCaseBindings.get(detail)?.assigned_seat;
-          if (!sameRoute && assigned && assigned !== dockSeatId && !$("dock-input").value && dockSeats.some(st => st.seat_id === assigned)) {
-            $("dock-seat").value = assigned;
-            $("dock-seat").dispatchEvent(new Event("change"));
-          }
-          syncDockDestination();
-        }
         if (pendingOutput) mergeOutput(menu.id, body, pendingOutput.tails);
         if (fetchingOutput === pendingOutput) fetchingOutput = undefined;
         if (sameSeat && hasActiveDirtyForm()) return;
@@ -3495,18 +3957,24 @@
           $("nerv-view").replaceChildren();
         }
         $("nerv-view").dataset.screen = menu.id;
-        $("nerv-view").dataset.guideEdit = String(Boolean((manager && zone === "secure") ||
-          (menu.id === "seats" && body.can_manage_workspace_seats) ||
-          (menu.id === "releases" && body.can_operate_workspace_release)));
+        const pluginCanEdit = activePlugin?.route?.canEditInView ? Boolean(activePlugin.route.canEditInView(body)) : false;
+        $("nerv-view").dataset.guideEdit = String(Boolean((manager && zone === "secure") || pluginCanEdit));
         drawSnapshot(draw, source, detail, update && opts.livePulse);
         replacingView = false;
-        if (menu.id === "inbox") inboxState$?.next({payloadText: source});
-        if (!opts.refreshing && (menu.id === "cases" || menu.id === "inbox")) {
-          const attr = menu.id === "cases" ? "data-case-run" : "data-decision-id";
-          const selected = new URLSearchParams(location.search).get(menu.id === "cases" ? "run" : "decision");
+        if (activeFeatureMod?.onSnapshot) {
+          try {
+            activeFeatureMod.onSnapshot({
+              body, source, detail, draw, zone, sameRoute, update,
+              ctx: typeof createShellPluginContext === "function" ? createShellPluginContext(menu.id) : null
+            });
+          } catch (_) { /* isolate plugin snapshot hook errors */ }
+        }
+        const selectSpec = activePlugin?.route?.selectQueryParam;
+        if (!opts.refreshing && selectSpec && selectSpec.param && selectSpec.attr) {
+          const selected = new URLSearchParams(location.search).get(selectSpec.param);
           if (selected) requestAnimationFrame(() => {
             if (version !== page) return;
-            const target = [...$("nerv-view").querySelectorAll("[" + attr + "]")].find(el => el.getAttribute(attr) === selected);
+            const target = [...$("nerv-view").querySelectorAll("[" + selectSpec.attr + "]")].find(el => el.getAttribute(selectSpec.attr) === selected);
             if (!target) return;
             target.tabIndex = -1;
             target.focus({preventScroll:true});
@@ -3517,24 +3985,28 @@
         mountedRoute = routeKey;
         mountedWorkspace = workspaceID;
         mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone, lang} : undefined;
-        mountedReleases = menu.id === "releases" ? {body, draw, detail, zone} : undefined;
+        if (!activeFeatureMod?.onSnapshot) {
+          mountedReleases = undefined;
+        }
         if (!silent && !opts.fromHistory && (menu.id !== lastMenuId || detail !== lastDetail)) {
           window.scrollTo(0, 0);
         }
-        const detailAttr = menu.id === "seats" ? "data-seat-detail" : "data-case-detail";
-        const cardAttr = menu.id === "seats" ? "data-seat-card" : "data-case-id";
-        if (motion === "depth-down") tagSharedCaseFocus(detailAttr, focusCase);
-        else if (motion === "depth-up") tagSharedCaseFocus(cardAttr, focusCase);
+        const focusAttrs = activePlugin?.route?.focusAttrs;
+        if (focusAttrs) {
+          if (motion === "depth-down" && focusAttrs.detailAttr) tagSharedCaseFocus(focusAttrs.detailAttr, focusCase);
+          else if (motion === "depth-up" && focusAttrs.cardAttr) tagSharedCaseFocus(focusAttrs.cardAttr, focusCase);
+        }
         applyHierarchyLayers(reduced ? "none" : motion);
       };
 
       document.documentElement.dataset.transition = motion;
       if (!reduced && motion !== "none" && motion !== "initial" && typeof document.startViewTransition === "function") {
         clearSharedCaseFocus();
-        const detailAttr = menu.id === "seats" ? "data-seat-detail" : "data-case-detail";
-        const cardAttr = menu.id === "seats" ? "data-seat-card" : "data-case-id";
-        if (motion === "depth-down") tagSharedCaseFocus(cardAttr, focusCase);
-        else if (motion === "depth-up") tagSharedCaseFocus(detailAttr, focusCase);
+        const focusAttrs = activePlugin?.route?.focusAttrs;
+        if (focusAttrs) {
+          if (motion === "depth-down" && focusAttrs.cardAttr) tagSharedCaseFocus(focusAttrs.cardAttr, focusCase);
+          else if (motion === "depth-up" && focusAttrs.detailAttr) tagSharedCaseFocus(focusAttrs.detailAttr, focusCase);
+        }
         const vt = document.startViewTransition(commitSwap);
         vt.ready.catch(() => {});
         vt.finished.catch(() => {}).finally(() => clearSharedCaseFocus());
@@ -3557,7 +4029,7 @@
         navInFlight = false;
         hideProgress();
         syncDockRouteContext();
-        if ((menu.id === "releases" || menu.id === "dashboard") && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
+        if (needsPoll && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
           queueRefresh(1500);
         }
       }
@@ -3938,6 +4410,9 @@
 
   function workspaceSwitchResetPath(curPath = appPath()) {
     const p = String(curPath || "");
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveWorkspaceSwitchReset(p);
+    }
     if (p.startsWith("/work/")) return "/work";
     if (p.startsWith("/cases/")) return "/cases";
     if (p.startsWith("/releases/")) return "/releases";
@@ -4022,8 +4497,9 @@
     }
     document.documentElement.setAttribute("data-zone", zone || "");
     onboardingStatus = data?.onboarding || null;
-    menus = (data.menus || []).filter(m => Object.hasOwn(endpoints, m.id) && (m.path === "/" + m.id || (m.id === "seats" && m.path === "/companions") || (m.id === "cases" && m.path === "/work")))
-      .map(m => m.id === "cases" ? {...m, path: "/work"} : m);
+    menus = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.filterAcceptedServerMenus(data.menus || [], endpoints)
+      : (data.menus || []).filter(m => Object.hasOwn(endpoints, m.id) && m.path === "/" + m.id);
     NavStore.setMenus(menus);
     if ($("zone").value !== zone) $("zone").value = zone;
     manager = Boolean(data.can_manage);
@@ -4207,6 +4683,73 @@
         btn.disabled = !canSwitchZone;
       }
     }
+  }
+  // ============================================================================
+  // CASE-NERV-1276: Core Shell Plugin Host Context (Explicit Port Injection)
+  // Domain feature plugins (inbox, releases, companions/seats, work/cases) receive
+  // this scoped context instead of coupling directly to core shell global state.
+  // ============================================================================
+  function createShellPluginContext(pluginId) {
+    const id = String(pluginId || "").trim();
+    return Object.freeze({
+      pluginId: id,
+      registry: typeof NervExtensionRegistry !== "undefined" ? NervExtensionRegistry : null,
+      api: Object.freeze({
+        request: (url, opts) => request(url, opts),
+        postManagerAction: (path, body, opts) => typeof postManagerAction === "function" ? postManagerAction(path, body, opts) : Promise.resolve(),
+        fail: err => typeof fail === "function" ? fail(err) : undefined
+      }),
+      nav: Object.freeze({
+        go: (path, opts) => go(path, opts),
+        syncURL: (path, replace) => syncURL(path, replace),
+        appPath: () => appPath(),
+        buildAppURL: (path, ws) => buildAppURL(path, ws),
+        menuPath: () => menuPath(),
+        detailOf: (menuId, p) => detailOf(menuId, p)
+      }),
+      state: Object.freeze({
+        getZone: () => zone,
+        getWorkspaceId: () => workspaceID,
+        getWorkspaceRole: () => workspaceRole,
+        getLang: () => lang,
+        getEpoch: () => epoch,
+        isManager: () => manager,
+        canOperate: () => canOperate,
+        getMenus: () => (typeof NervExtensionRegistry !== "undefined" ? NervExtensionRegistry.resolveMenus(menus) : menus),
+        getRawMenus: () => menus,
+        getMountedOutput: () => mountedOutput,
+        setMountedOutput: v => { mountedOutput = v; },
+        getMountedReleases: () => mountedReleases,
+        setMountedReleases: v => { mountedReleases = v; },
+        getPanelsSize: () => panels.size,
+        setLastBody: v => { lastBody = v; },
+        getDockCaseBindings: () => (typeof dockCaseBindings !== "undefined" ? dockCaseBindings : null),
+        setDockCaseBindings: v => { if (typeof dockCaseBindings !== "undefined") dockCaseBindings = v; },
+        getDockSeatId: () => (typeof dockSeatId !== "undefined" ? dockSeatId : ""),
+        getDockSeats: () => (typeof dockSeats !== "undefined" ? dockSeats : []),
+        syncDockDestination: () => { if (typeof syncDockDestination === "function") syncDockDestination(); },
+        clearPendingAsyncCases: () => { if (typeof pendingAsyncCases !== "undefined" && pendingAsyncCases?.clear) pendingAsyncCases.clear(); }
+      }),
+      ui: Object.freeze({
+        $: elId => $(elId),
+        t: (key, fallback, params) => t(key, fallback, params),
+        showToast: (msg, opts) => showToast(msg, opts),
+        showNotice: msg => showNotice(msg),
+        openConfirm: (...args) => openConfirm(...args),
+        closeConfirm: () => closeConfirm(),
+        drawSnapshot: (draw, source, detail, preserveEdit) => drawSnapshot(draw, source, detail, preserveEdit),
+        registerCleanup: fn => { if (typeof registerPageCleanup === "function") registerPageCleanup(fn); }
+      }),
+      stores: Object.freeze({
+        workspace: typeof WorkspaceStore !== "undefined" ? WorkspaceStore : null,
+        nav: typeof NavStore !== "undefined" ? NavStore : null,
+        drawer: typeof DrawerStore !== "undefined" ? DrawerStore : null,
+        inbox$: () => (typeof inboxState$ !== "undefined" ? inboxState$ : null)
+      })
+    });
+  }
+  if (typeof window !== "undefined") {
+    window.NervShellContext = Object.freeze({ create: createShellPluginContext });
   }
   const inboxState$ = rx ? new rx.BehaviorSubject(null) : null;
   const INBOX_DRAWER_FOCUSABLE_SELECTOR = [
@@ -4665,6 +5208,39 @@
       errEl.textContent = String(err?.message || err || "Failed to load inbox");
       body.append(errEl);
     }
+  }
+
+  // CASE-NERV-1276: Register Decision Inbox as an independent Feature Plugin module
+  // using explicit Shell Plugin Context ports and declarative drawer extension point.
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.attachFeatureModule("inbox", {
+      drawer: {
+        id: "inbox-drawer",
+        slot: "toolbar",
+        order: 10,
+        sync({ menus: effectiveMenus, zone: activeZone }) {
+          const inboxMenu = Array.isArray(effectiveMenus) ? effectiveMenus.find(m => m.id === "inbox") : null;
+          syncInboxDrawerToggle(inboxMenu ? Number(inboxMenu.badge || 0) : 0, Boolean(inboxMenu) && activeZone === "secure");
+        },
+        close() {
+          closeInboxDrawer({ skipFocusRestore: true });
+          syncInboxDrawerToggle(0, false);
+        }
+      },
+      onSnapshot({ source, ctx }) {
+        const subject = ctx?.stores?.inbox$?.() || inboxState$;
+        subject?.next({ payloadText: source });
+      },
+      onDeactivate(ctx) {
+        closeInboxDrawer({ skipFocusRestore: true });
+        syncInboxDrawerToggle(0, false);
+        const body = ctx?.ui?.$("inbox-drawer-body") || $("inbox-drawer-body");
+        if (body) {
+          body.replaceChildren();
+          delete body.dataset.inboxSnapshot;
+        }
+      }
+    });
   }
   const BG_OP_DONE_TTL_MS = 60 * 1000;
   const backgroundOpsMap = new Map();
@@ -6759,6 +7335,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
   }
+
+  // CASE-NERV-1276: Register Releases & Peers as an independent Feature Plugin module
+  // receiving explicit Shell Plugin Context ports for snapshot & deactivation lifecycle.
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.attachFeatureModule("releases", {
+      onSnapshot({ body, draw, detail, zone: activeZone, ctx }) {
+        if (ctx?.state?.setMountedReleases) {
+          ctx.state.setMountedReleases({ body, draw, detail, zone: activeZone });
+        } else {
+          mountedReleases = { body, draw, detail, zone: activeZone };
+        }
+      },
+      onDeactivate(ctx) {
+        if (ctx?.state?.setMountedReleases) ctx.state.setMountedReleases(undefined);
+        else mountedReleases = undefined;
+      }
+    });
+  }
   async function inspectSeatFolder(path, callback) {
     try {
       const data = await request("/api/seat-folder?path=" + encodeURIComponent(path));
@@ -7735,6 +8329,31 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       await request("/api/remote-handoffs?zone="+encodeURIComponent(zone), {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({node,id,action,result})});
       await refresh({silent:true});
     } catch(err){fail(err);}
+  }
+
+  // CASE-NERV-1276: Register Companions (seats) as an independent Feature Plugin module
+  // owning seat inquiry live-tail merging and deactivation cleanup via explicit context.
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.attachFeatureModule("seats", {
+      routeHooks: {
+        mergeOutput(body, tails) {
+          let changed = false;
+          for (const turns of Object.values(body?.inquiries || {})) for (const turn of turns) {
+            const tail = tails.get(turn.run_id);
+            if (tail && turn.status === "running" && tail.latest_output && turn.answer !== tail.latest_output) {
+              turn.answer = tail.latest_output;
+              changed = true;
+            }
+          }
+          return changed;
+        }
+      },
+      onDeactivate(ctx) {
+        if (ctx?.state?.getMountedOutput?.()?.menu === "seats") {
+          ctx.state.setMountedOutput(undefined);
+        }
+      }
+    });
   }
   // CASE-NERV-1251: Pure Companion Workload domain model (zero DOM dependencies).
   // Single Source of Truth shared by /dashboard (16-dashboard.js) and /agents (AgentsWorkloadMatrix.java via WorkloadModel JsInterop).
@@ -11531,6 +12150,41 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (!history.items) next.set("type", "routine");
       link(wrap, text("more"), appPath() + "?" + next);
     }
+  }
+
+  // CASE-NERV-1276: Register Work (cases/routines/runs) as an independent Feature Plugin module
+  // injecting canonical path normalization, work sub-routing, dock case bindings, and cleanup.
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.attachFeatureModule("cases", {
+      routeHooks: {
+        canonicalize: canonicalWorkPath
+      },
+      resolveWorkRoute: workRoute,
+      loadScreenWork: loadScreenWithWork,
+      wrapRenderer: workRenderer,
+      onSnapshot({ body, detail, sameRoute, ctx }) {
+        const bindings = new Map((body?.cases || []).filter(c => c.assigned_seat && c.assigned_session).map(c => [c.case_id, c]));
+        if (ctx?.state?.setDockCaseBindings) ctx.state.setDockCaseBindings(bindings);
+        else dockCaseBindings = bindings;
+        const assigned = detail && bindings.get(detail)?.assigned_seat;
+        const activeDockSeat = ctx?.state?.getDockSeatId ? ctx.state.getDockSeatId() : dockSeatId;
+        const availableSeats = ctx?.state?.getDockSeats ? ctx.state.getDockSeats() : dockSeats;
+        const dockInput = ctx?.ui?.$("dock-input") || $("dock-input");
+        const dockSeatEl = ctx?.ui?.$("dock-seat") || $("dock-seat");
+        if (!sameRoute && assigned && assigned !== activeDockSeat && dockInput && !dockInput.value && availableSeats.some(st => st.seat_id === assigned) && dockSeatEl) {
+          dockSeatEl.value = assigned;
+          dockSeatEl.dispatchEvent(new Event("change"));
+        }
+        if (ctx?.state?.syncDockDestination) ctx.state.syncDockDestination();
+        else if (typeof syncDockDestination === "function") syncDockDestination();
+      },
+      onDeactivate(ctx) {
+        if (ctx?.state?.setDockCaseBindings) ctx.state.setDockCaseBindings(new Map());
+        else if (typeof dockCaseBindings !== "undefined") dockCaseBindings = new Map();
+        ctx?.state?.clearPendingAsyncCases?.();
+        ctx?.state?.syncDockDestination?.();
+      }
+    });
   }
   async function configureOIDC() {
     const form=$("oidc-form"), panel=$("oidc-panel"), current=epoch;

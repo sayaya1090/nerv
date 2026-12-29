@@ -13,10 +13,13 @@ test('CASE-NERV-427 / CASE-NERV-464: rail compresses to 6 destinations, /compani
   const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
   const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/01-shell-layout.css'), 'utf8') + '\n' + fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/01b-base-controls.css'), 'utf8');
 
-  // 1. Companion sub-tabs container and rail compression
+  // 1. Companion sub-tabs container and rail compression (declarative via NervExtensionRegistry in CASE-NERV-1276)
+  const registryJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/01b-ui-extension-registry.js'), 'utf8');
   assert.match(indexHtml, /id="companion-subtabs"/, 'index.html should declare #companion-subtabs');
-  assert.match(routingJs, /(?:effectiveMenus|menus)\.filter\(m => m\.id !== "agents" && m\.id !== "cost"\)/, 'rail should compress out agents and cost into companion sub-tabs');
-  assert.match(routingJs, /railActiveId = \(currentId === "agents" \|\| currentId === "cost"\) \? "seats" : currentId/, 'companions rail item should stay active for /agents and /cost');
+  assert.match(routingJs, /NervExtensionRegistry\.isRailVisible\(m\.id\)/, 'rail should filter hidden sub-tab destinations via NervExtensionRegistry.isRailVisible');
+  assert.match(routingJs, /railActiveId = typeof NervExtensionRegistry !== "undefined"[\s\S]*?NervExtensionRegistry\.resolveRailParent\(currentId\)/, 'companions rail item should stay active for sub-tab routes via NervExtensionRegistry.resolveRailParent');
+  assert.match(registryJs, /id:\s*"agents"[\s\S]*?railParent:\s*"seats",\s*showInRail:\s*false/, 'agents plugin must declare railParent seats and showInRail false');
+  assert.match(registryJs, /id:\s*"cost"[\s\S]*?railParent:\s*"seats",\s*showInRail:\s*false/, 'cost plugin must declare railParent seats and showInRail false');
   assert.match(routingJs, /drawCompanionSubtabs/, 'drawMenu should render companion sub-tabs');
 
   // 2. CASE-NERV-464: redundant shell chrome removed (#scope-context-badge, #open-node-admin, #section-code) & #stream hidden when live
