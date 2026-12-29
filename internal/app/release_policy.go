@@ -32,6 +32,12 @@ func (s *Service) pinReleasePolicy(r *delivery.Release) error {
 		if err := p.Validate(); err != nil {
 			return err
 		}
+		if v := p.ReleaseBranchPrefix; v != "" {
+			if policy.ReleaseBranchPrefix != "" && policy.ReleaseBranchPrefix != v {
+				return errors.New("conflicting release branch prefixes")
+			}
+			policy.ReleaseBranchPrefix = v
+		}
 		if v := p.PostMergeVerifier; v != "" {
 			if policy.PostMergeVerifier != "" {
 				return errors.New("ambiguous post-merge verifier")

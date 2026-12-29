@@ -143,14 +143,17 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	case strings.EqualFold(rawBranch, "none"), strings.EqualFold(rawBranch, "direct"), strings.EqualFold(rawBranch, "off"):
 		rel.ReleaseBranch = ""
 	case rawBranch == "", strings.EqualFold(rawBranch, "auto"):
-		rel.ReleaseBranch = delivery.DefaultReleaseBranch(rel.Version, rel.ReleaseID)
+		rel.ReleaseBranch = rel.PlannedBranch()
+		if rel.ReleaseBranch == "" {
+			return "", errors.New("invalid automatic release branch")
+		}
 	default:
-		rel.ReleaseBranch = delivery.NormalizeReleaseBranch(rawBranch)
+		rel.ReleaseBranch = strings.TrimPrefix(rawBranch, "refs/heads/")
 		if rel.ReleaseBranch == "" {
 			return "", errors.New("invalid release branch")
 		}
 	}
-	rel.BaseBranch = delivery.NormalizeReleaseBranch(rel.BaseBranch)
+	rel.BaseBranch = strings.TrimPrefix(strings.TrimSpace(rel.BaseBranch), "refs/heads/")
 	if rel.BaseBranch == "" {
 		if defBr := strings.TrimSpace(s.repoDefaultBranch(ctx, rel.TargetRepoID, rel.WorkspaceID, rel.Zone)); defBr != "" {
 			rel.BaseBranch = delivery.NormalizeReleaseBranch(defBr)
@@ -217,7 +220,7 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 					if p := rel.BackMergePolicy; p != nil && !rel.BackMergeDisabled() && (conn.Name() != p.Connector || conn.Target() != p.Repo) {
 						return "", errors.New("릴리즈 브랜치 생성 커넥터와 역병합 정책을 일치시키세요")
 					}
-					branchSHA, ensureErr := s.ensureRemoteReleaseBranch(ctx, rel.WorkspaceID, rel.TargetRepoID, rb, rel.EffectiveBaseBranch())
+					branchSHA, ensureErr := s.ensureRemoteReleaseBranch(ctx, rel.WorkspaceID, rel.TargetRepoID, rel)
 					if ensureErr != nil {
 						return "", ensureErr
 					}
@@ -410,16 +413,27 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			case rawBranch == "", strings.EqualFold(rawBranch, "none"), strings.EqualFold(rawBranch, "direct"), strings.EqualFold(rawBranch, "off"):
 				cur.ReleaseBranch = ""
 			case strings.EqualFold(rawBranch, "auto"):
-				cur.ReleaseBranch = delivery.DefaultReleaseBranch(cur.Version, cur.ReleaseID)
+				cur.ReleaseBranch = cur.PlannedBranch()
+				if cur.ReleaseBranch == "" {
+					return cur, errors.New("invalid automatic release branch")
+				}
 			default:
-				cur.ReleaseBranch = delivery.NormalizeReleaseBranch(rawBranch)
+				cur.ReleaseBranch = strings.TrimPrefix(rawBranch, "refs/heads/")
 				if cur.ReleaseBranch == "" {
 					return delivery.Release{}, errors.New("invalid release branch")
 				}
 			}
 		}
 		if patch.BaseBranch != nil {
-			cur.BaseBranch = delivery.NormalizeReleaseBranch(*patch.BaseBranch)
+			cur.BaseBranch = strings.TrimPrefix(strings.TrimSpace(*patch.BaseBranch), "refs/heads/")
+		}
+		if patch.ReleaseBranch != nil || patch.BaseBranch != nil {
+			if p := cur.BackMergePolicy; p != nil && p.Base != "" && cur.EffectiveBaseBranch() != p.Base {
+				return cur, errors.New("기준 브랜치가 승인된 계획과 다릅니다")
+			}
+			if err := cur.ValidateBranch(); err != nil {
+				return cur, err
+			}
 		}
 		if patch.ReleaseDate != nil {
 			if d := strings.TrimSpace(*patch.ReleaseDate); d != "" {

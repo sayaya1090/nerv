@@ -453,15 +453,25 @@ func (s *Service) syncAutoPRBaseRef(ctx context.Context, workspaceID, repoID, ba
 
 // ensureRemoteReleaseBranch ensures a dedicated release branch (e.g. "release/v0.10.80")
 // exists on origin by branching from baseBranch when absent, so worktrees and case PRs can target it safely.
-func (s *Service) ensureRemoteReleaseBranch(ctx context.Context, workspaceID, repoID, releaseBranch, baseBranch string) (string, error) {
-	relBr := strings.TrimSpace(releaseBranch)
+func (s *Service) ensureRemoteReleaseBranch(ctx context.Context, workspaceID, repoID string, r delivery.Release) (string, error) {
+	if err := r.CheckBranchBinding(repoID); err != nil {
+		return "", err
+	}
+	ctx = port.WithReleaseBranch(ctx, r, repoID)
+	relBr, baseBranch := r.EffectiveReleaseBranch(), r.EffectiveBaseBranch()
 	ensurer, ok := s.cells.(port.ReleaseBranchEnsurer)
 	if !ok {
 		return "", fmt.Errorf("cannot ensure origin/%s: unsupported provider", relBr)
 	}
-	_, prCreator, ok := s.findPRConnectorForRepo(ctx, workspaceID, repoID)
+	conn, prCreator, ok := s.findPRConnectorForRepo(ctx, workspaceID, repoID)
 	if !ok {
 		return "", fmt.Errorf("cannot ensure origin/%s: PR connector unavailable", relBr)
+	}
+	if p := r.Policy; p != nil && p.Repo != "" && !strings.EqualFold(conn.Target(), p.Repo) {
+		return "", fmt.Errorf("release repository differs from approved target")
+	}
+	if p := r.BackMergePolicy; p != nil && p.Repo != "" && !strings.EqualFold(conn.Target(), p.Repo) {
+		return "", fmt.Errorf("release repository differs from project target")
 	}
 	ensureCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

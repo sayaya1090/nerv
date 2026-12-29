@@ -9,13 +9,14 @@ import (
 // ReleasePolicy is copied from manager-controlled stages at planning time.
 // Only historical ledger entries lack a snapshot.
 type ReleasePolicy struct {
-	PostMergeVerifier string             `json:"post_merge_verifier,omitempty"`
-	Repo              string             `json:"repo,omitempty"`
-	BackMerge         *BackMergeBinding  `json:"back_merge,omitempty"`
-	Tag               *TagPolicy         `json:"tag,omitempty"`
-	Publication       *PublicationPolicy `json:"publication,omitempty"`
-	SelfDeployID      string             `json:"self_deploy_id,omitempty"`
-	SoakID            string             `json:"soak_id,omitempty"`
+	ReleaseBranchPrefix string             `json:"release_branch_prefix,omitempty"`
+	PostMergeVerifier   string             `json:"post_merge_verifier,omitempty"`
+	Repo                string             `json:"repo,omitempty"`
+	BackMerge           *BackMergeBinding  `json:"back_merge,omitempty"`
+	Tag                 *TagPolicy         `json:"tag,omitempty"`
+	Publication         *PublicationPolicy `json:"publication,omitempty"`
+	SelfDeployID        string             `json:"self_deploy_id,omitempty"`
+	SoakID              string             `json:"soak_id,omitempty"`
 }
 
 type PublicationPolicy struct {
@@ -37,6 +38,9 @@ func (p PublicationPolicy) Command() string     { return "git-receive-pack '" + 
 func (p *ReleasePolicy) Validate() error {
 	if p == nil {
 		return nil
+	}
+	if v := p.ReleaseBranchPrefix; v != "" && (!strings.HasSuffix(v, "/") || !ValidReleasePair(v+"v1", "main")) {
+		return errors.New("invalid release_branch_prefix: use a dedicated namespace such as rc/")
 	}
 	if v := p.PostMergeVerifier; v != "" && v != "hub_lineage" {
 		id, ok := strings.CutPrefix(v, "ci:")

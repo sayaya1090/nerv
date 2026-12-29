@@ -411,8 +411,8 @@ func (p *GitWorktreeProvider) ResetBranch(ctx context.Context, targetBranch, exp
 // PreparePeerIntegration initializes only a missing local release ref. Fetch
 // supplies refs/remotes/origin/*, whereas integration needs refs/heads/*.
 // Never reset a local branch carrying another peer's unpublished changes.
-func (p *GitWorktreeProvider) PreparePeerIntegration(ctx context.Context, _ string, branch, tip string) error {
-	if !strings.HasPrefix(branch, "release/") || validateGitBranchName(branch) != nil || tip == "" {
+func (p *GitWorktreeProvider) PreparePeerIntegration(ctx context.Context, repoID string, branch, tip string) error {
+	if !port.PeerBranchAllowed(ctx, repoID, branch) || validateGitBranchName(branch) != nil || tip == "" {
 		return fmt.Errorf("invalid peer integration target %q", branch)
 	}
 	p.gitMu.Lock()
@@ -955,11 +955,13 @@ func (p *GitWorktreeProvider) PrepareConflictWorkCell(ctx context.Context, _ str
 	return p.prepareMergeCell(ctx, caseID, taskID, headBranch, baseBranch, token)
 }
 
-func (p *GitWorktreeProvider) PrepareReleaseConflict(ctx context.Context, _ string, caseID, taskID, headBranch, baseBranch, token string) (port.Cell, []string, error) {
-	if !strings.HasPrefix(headBranch, "release/") || headBranch == baseBranch {
+func (p *GitWorktreeProvider) PrepareReleaseConflict(ctx context.Context, repoID string, caseID, taskID, headBranch, baseBranch, token string) (port.Cell, []string, error) {
+	if !port.ReleaseBranchAllowed(ctx, repoID, headBranch, baseBranch) {
 		return port.Cell{}, nil, errors.New("invalid release head")
 	}
-	return p.prepareMergeCell(ctx, caseID, taskID, headBranch, baseBranch, token)
+	wc, files, err := p.prepareMergeCell(ctx, caseID, taskID, headBranch, baseBranch, token)
+	wc.RepoID = repoID
+	return wc, files, err
 }
 
 func (p *GitWorktreeProvider) prepareMergeCell(ctx context.Context, caseID, taskID, headBranch, baseBranch, token string) (port.Cell, []string, error) {
@@ -1051,8 +1053,11 @@ func (p *GitWorktreeProvider) pushWorkBranch(ctx context.Context, c port.Cell, r
 // if absent, creates it from `baseBranch` on origin
 // without force-pushing or touching local checked-out branches.
 func (p *GitWorktreeProvider) EnsureRemoteReleaseBranch(ctx context.Context, repoID, releaseBranch, baseBranch, token string) (string, error) {
-	relBr := strings.TrimSpace(releaseBranch)
-	if relBr == "" || !strings.HasPrefix(relBr, "release/") || validateGitBranchName(relBr) != nil {
+	relBr := releaseBranch
+	if baseBranch == "" {
+		baseBranch = "main"
+	}
+	if !port.ReleaseBranchAllowed(ctx, repoID, relBr, baseBranch) {
 		return "", fmt.Errorf("refusing to create invalid or non-release remote branch %q", relBr)
 	}
 	if sha, err := p.FetchRemoteBranch(ctx, repoID, relBr, token); err == nil && strings.TrimSpace(sha) != "" {
@@ -1070,10 +1075,7 @@ func (p *GitWorktreeProvider) EnsureRemoteReleaseBranch(ctx context.Context, rep
 			return "", err
 		}
 	}
-	baseBr := strings.TrimSpace(baseBranch)
-	if baseBr == "" {
-		baseBr = "main"
-	}
+	baseBr := baseBranch
 	baseSHA, err := p.FetchRemoteBranch(ctx, repoID, baseBr, token)
 	if err != nil {
 		return "", err
@@ -1206,7 +1208,7 @@ func sanitizeToken(s string) string {
 }
 
 func (p *GitWorktreeProvider) PushReleaseResolution(ctx context.Context, c port.Cell, head, base, expectedHead, expectedBase, token string) error {
-	if !c.RepoBacked || !strings.HasPrefix(head, "release/") || validateGitBranchName(head) != nil || validateGitBranchName(base) != nil || head == base || c.BaseSHA != expectedHead || expectedHead == "" || expectedBase == "" {
+	if !c.RepoBacked || !port.ReleaseBranchAllowed(ctx, c.RepoID, head, base) || c.BaseSHA != expectedHead || expectedHead == "" || expectedBase == "" {
 		return errors.New("invalid release conflict binding")
 	}
 	parents, err := p.git(ctx, p.repoRoot, "show", "-s", "--format=%P", c.HeadSHA)
