@@ -117,7 +117,7 @@ final class SettingsNodeConfigPanel {
         HTMLElement wsSave = add(wsActions, "md-filled-button", Labels.t("auth.saveWorkspace", "워크스페이스 저장"));
         wsSave.setAttribute("type", "submit");
         if (isScoped) {
-            Host.manageUsers();
+            Settings.currentGateway.manageUsers();
         }
     }
 
@@ -831,7 +831,7 @@ final class SettingsNodeConfigPanel {
             out.put("vaults", toJsonArray(vaults));
             out.put("integrations", toJsonArray(integrations));
             out.put("endpoints", toJsonArray(endpoints));
-            Host.saveSettings(out.toString());
+            Settings.currentGateway.saveSettings(out.toString());
         }, true, Icons.CHECK, false);
         saveBtn.id = "save-settings-btn";
     }

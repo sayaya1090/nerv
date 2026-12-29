@@ -166,7 +166,7 @@ test('CASE-NERV-708: inbox drawer lazy-loads inbox module, includes remote hando
   assert.match(drawerJs, /countInboxPendingItems\(data\)/, 'drawer badge/count must aggregate items, remote_requests, org_proposals, and org_provisions');
 
   // 2. Inbox.java registers inbox_drawer and renders remote_requests + org_proposals + org_provisions in DRAWER mode
-  assert.match(inboxJava, /Host\.register\("inbox_drawer",\s*this::renderDrawer\)/);
+  assert.match(inboxJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.register\("inbox_drawer",\s*this::renderDrawer\)/);
   assert.match(inboxJava, /enum InboxSurface/);
   assert.match(inboxJava, /remotePanel\.renderHandoff\(container,\s*job,\s*hKey\)/);
   assert.match(inboxJava, /remotePanel\.renderOrgProposal\(container,\s*prop,\s*pid,\s*canApproveOrg\)/);
@@ -180,7 +180,7 @@ test('CASE-NERV-708: inbox drawer lazy-loads inbox module, includes remote hando
   assert.match(cardJava, /inbox-card is-drawer-card/);
   assert.match(cardJava, /drawerDetails\.className = "inbox-drawer-details"/);
   assert.match(cardJava, /if \(compactDrawer\) evGate\.open = false;/);
-  assert.match(cardJava, /RxHost\.inspectEvidence\(caseId,\s*id\)/);
+  assert.match(cardJava, /Rx(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.inspectEvidence\(caseId,\s*id\)/);
 
   // 4. Mobile (<= 720px) toolbar compactness, scrim backdrop click-to-close, and safe-area-inset-bottom
   assert.match(indexHtml, /id="inbox-drawer-scrim"/);

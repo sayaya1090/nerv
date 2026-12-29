@@ -35,6 +35,7 @@ type CapabilityDiagnostic struct {
 }
 
 type CapabilityFeature struct {
+	Package          *PackageInfo      `json:"package,omitempty"`
 	SettingsRevision uint64            `json:"settings_revision,omitempty"`
 	CurrentProviders map[string]string `json:"current_providers,omitempty"`
 	Options          map[string]string `json:"options,omitempty"`

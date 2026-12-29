@@ -337,7 +337,7 @@ final class ReleasePipelineGraph {
                     rState == ReleaseState.RELEASED ? Labels.t("releases.s008", "배포됨") : (isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s010", "관문 대기")),
                     tone,
                     3,
-                    scopedRelId.equals(targetRid) ? null : () -> Host.go("/releases/" + URL.encodePathSegment(targetRid))
+                    scopedRelId.equals(targetRid) ? null : () -> Releases.currentGateway.go("/releases/" + URL.encodePathSegment(targetRid))
             ).withChips(relChips));
             knownNodes.put(nid, true);
 
@@ -374,7 +374,7 @@ final class ReleasePipelineGraph {
                     root(),
                     "DELIVERY TRACEABILITY GRAPH",
                     Labels.t("releases.s011", "피드백 → 이슈 → 케이스 → 릴리즈 연결 흐름 그래프"),
-                    Host.canManage()
+                    Releases.currentGateway.canManage()
                             ? Labels.t("releases.s104", "해결 케이스를 체크해 같은 저장소끼리 묶어 릴리즈를 만들 수 있습니다")
                             : Labels.t("releases.s012", "이슈/케이스 노드를 클릭하면 외부 링크 또는 상세 화면으로 이동합니다"),
                     "trace-graph",
@@ -382,7 +382,7 @@ final class ReleasePipelineGraph {
                     nodes,
                     edges
             );
-            if (Host.canManage() && graphPanel != null) {
+            if (Releases.currentGateway.canManage() && graphPanel != null) {
                 HTMLElement bar = (HTMLElement) DomGlobal.document.createElement("div");
                 bar.className = "trace-select-bar";
                 if (host.selectedCases.isEmpty()) bar.setAttribute("hidden", "");
@@ -394,7 +394,7 @@ final class ReleasePipelineGraph {
                 barBtns.className = "trace-select-actions";
                 HTMLElement createBtn = actionWithIcon(barBtns, Labels.t("releases.selection.createBtn", "선택한 {0}개 케이스로 릴리즈 만들기", host.selectedCases.size()), () -> {
                     host.planOpen = true;
-                    Host.go("/releases/new");
+                    Releases.currentGateway.go("/releases/new");
                 }, true, Icons.ROCKET_SOLID, false);
                 createBtn.classList.add("trace-create-rel-btn");
                 action(barBtns, Labels.t("releases.s102", "선택 해제"), () -> {
@@ -433,7 +433,7 @@ final class ReleasePipelineGraph {
         CaseState caseState = CaseState.fromWire(st);
         String tone = caseState.isTerminal() ? "done"
                 : (caseState.isAlert() ? "error" : "active");
-        boolean selectable = Host.canManage() && !isReleased;
+        boolean selectable = Releases.currentGateway.canManage() && !isReleased;
         boolean isSel = host.selectedCases.contains(cid);
         boolean disabled = selectable && !host.selectedRepo.isEmpty() && !repoId.isEmpty() && !host.selectedRepo.equals(repoId);
         String tip = disabled
@@ -452,7 +452,7 @@ final class ReleasePipelineGraph {
                 st,
                 tone,
                 2,
-                () -> Host.go("/cases/" + URL.encodePathSegment(cid)),
+                () -> Releases.currentGateway.go("/cases/" + URL.encodePathSegment(cid)),
                 selectable,
                 isSel,
                 disabled,
@@ -881,7 +881,7 @@ final class ReleasePipelineGraph {
             if (isReady && canManage) {
                 String arLabel = relDisplay + " [" + stageName + "]";
                 HTMLElement btn = actionWithIcon(actions, Labels.t("releases.gateCta.deployBtn", "운영 배포 실행"), () ->
-                        Host.deployReleaseStage(arId, arLabel, pid), true, Icons.ROCKET_SOLID, false);
+                        Releases.currentGateway.deployReleaseStage(arId, arLabel, pid), true, Icons.ROCKET_SOLID, false);
                 btn.id = "release-gate-cta-deploy";
             } else if (approvalApproved) {
                 if (!pid.equals(host.selectedGraphStage)) {
@@ -893,14 +893,14 @@ final class ReleasePipelineGraph {
                 }
             } else if (approvalPending) {
                 HTMLElement btn = actionWithIcon(actions, Labels.t("releases.gateCta.inboxBtn", "수신함에서 배포 승인 확인"), () ->
-                        Host.go("/inbox"), true, Icons.SHIELD_CHECK, false);
+                        Releases.currentGateway.go("/inbox"), true, Icons.SHIELD_CHECK, false);
                 btn.id = "release-gate-cta-inbox";
             } else if (canManage) {
                 JSONObject arDep = obj(ar, "deployment");
                 String defSha = arDep == null ? "" : str(arDep, "candidate_sha");
                 final String reqSha = defSha;
                 HTMLElement reqBtn = actionWithIcon(actions, Labels.t("releases.gateCta.requestBtn", "운영 배포 승인 요청"), () -> {
-                    Host.requestReleaseDeploy(arId, "", reqSha);
+                    Releases.currentGateway.requestReleaseDeploy(arId, "", reqSha);
                 }, true, Icons.ROCKET_SOLID, false);
                 reqBtn.id = "release-gate-cta-request";
             }

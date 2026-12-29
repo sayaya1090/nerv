@@ -57,11 +57,11 @@ final class CaseDetailPanel {
     void renderDetail(JSONObject row, JSONObject payload) {
         String id = str(row, "case_id");
         String state = str(row, "state");
-        String focusTarget = Host.consumeSteerFocusCase();
+        String focusTarget = Cases.currentGateway.consumeSteerFocusCase();
         boolean focusSteer = id.equals(focusTarget);
         if (focusSteer) {
             host.activeTabByCase.put(id, "runs");
-            Host.syncURL("/cases/" + URL.encodePathSegment(id) + "?tab=runs", true);
+            Cases.currentGateway.syncURL("/cases/" + URL.encodePathSegment(id) + "?tab=runs", true);
         }
 
         panel("detail-layout", () -> {
@@ -72,7 +72,7 @@ final class CaseDetailPanel {
             HTMLElement backBtn = add(crumb, "md-text-button", rawBack.startsWith("← ") ? rawBack.substring(2) : rawBack);
             backBtn.className = "crumb-back";
             Icons.slot(backBtn, "icon", Icons.ARROW_LEFT);
-            backBtn.addEventListener("click", evt -> Host.go("/cases"));
+            backBtn.addEventListener("click", evt -> Cases.currentGateway.go("/cases"));
             add(crumb, "span", "›").className = "crumb-sep";
             add(crumb, "strong", id + Labels.t("cases.s013", " 상세")).className = "crumb-current";
 
@@ -97,7 +97,7 @@ final class CaseDetailPanel {
                 HTMLElement relLinkBtn = add(vBanner, "button", Labels.t("cases.verifyTargetOpenRelease", "릴리즈 보기"));
                 relLinkBtn.setAttribute("type", "button");
                 relLinkBtn.className = "ms-stage-chip is-link";
-                relLinkBtn.addEventListener("click", evt -> Host.go(verifyRelRoute));
+                relLinkBtn.addEventListener("click", evt -> Cases.currentGateway.go(verifyRelRoute));
             }
             HTMLElement lineageSlot = add(c, "div", "");
             lineageSlot.className = "case-lineage-slot";
@@ -192,10 +192,10 @@ final class CaseDetailPanel {
             obj.put("status", new JSONString(item.status == null ? "pending" : item.status));
             stepsArr.set(i, obj);
         }
-        Host.patchStageStrip(strip, stepsArr.toString(), state);
+        Cases.currentGateway.patchStageStrip(strip, stepsArr.toString(), state);
         boolean caseHasActiveRun = !values(row, "active_runs").isEmpty() || "cell_running".equals(state);
-        Host.setCaseTurnActive(caseHasActiveRun);
-        Host.onPageCleanup(() -> Host.setCaseTurnActive(false));
+        Cases.currentGateway.setCaseTurnActive(caseHasActiveRun);
+        Cases.currentGateway.onPageCleanup(() -> Cases.currentGateway.setCaseTurnActive(false));
 
         HTMLElement sessionCtrlSlotEl = (HTMLElement) detailCard.querySelector("#case-session-controls");
         if (sessionCtrlSlotEl != null) {
@@ -233,7 +233,7 @@ final class CaseDetailPanel {
                 if (!openDecisionIds.isEmpty()) {
                     add(labelWrap, "strong", Labels.t("cases.cta.decisionTitle", "확인이 필요한 결정이 대기 중입니다."));
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.openInbox", "수신함에서 결정하기"),
-                            () -> Host.go("/inbox"), true, Icons.INBOX, false);
+                            () -> Cases.currentGateway.go("/inbox"), true, Icons.INBOX, false);
                 } else if ("cell_running".equals(state) || "downhill".equals(state)) {
                     add(labelWrap, "strong", Labels.t("cases.cta.runningTitle", "컴패니언이 현재 이 케이스를 수행 중입니다."));
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.viewRuns", "실시간 실행 보기"),
@@ -241,10 +241,10 @@ final class CaseDetailPanel {
                 } else if ("verified".equals(state)) {
                     add(labelWrap, "strong", Labels.t("cases.cta.verifiedTitle", "검증이 완료되어 릴리즈에 포함할 수 있습니다."));
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.openReleases", "릴리즈로 이동"),
-                            () -> Host.go("/releases"), true, Icons.ROCKET_SOLID, false);
-                    if (!isArchived && (Host.canManage() || Host.canOperate())) {
+                            () -> Cases.currentGateway.go("/releases"), true, Icons.ROCKET_SOLID, false);
+                    if (!isArchived && (Cases.currentGateway.canManage() || Cases.currentGateway.canOperate())) {
                         actionWithIcon(actionsWrap, Labels.t("cases.cta.archive", "아카이브"),
-                                () -> Host.archiveCase(id, true), false, Icons.BOX_ARCHIVE, false);
+                                () -> Cases.currentGateway.archiveCase(id, true), false, Icons.BOX_ARCHIVE, false);
                     }
                 } else {
                     add(labelWrap, "strong", Labels.t("cases.cta.readyTitle", "다음 단계: 수행 탭에서 컴패니언 작업을 시작하거나 이어서 진행하세요."));
@@ -277,14 +277,14 @@ final class CaseDetailPanel {
             renderPublishedDocs(panelRoot, values(row, "published_docs"));
         }, stableFields(row, "doc_refs", "published_docs"));
         boolean finalized = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
-        if (Host.canManage()) {
+        if (Cases.currentGateway.canManage()) {
             panelAt(artifacts, "attach", panelRoot -> host.advancedOpsPanel.renderAttachDocBox(panelRoot, id, openDecisionIds, payload),
                     openDecisionIds, stableFields(payload, "vaults", "connectors"));
         }
         List<JSONValue> active = values(row, "active_runs"), recent = values(row, "recent_outputs");
         JSONObject routing = stableFields(payload, "seats", "seat_sessions", "seat_session_meta", "preferred_sessions", "repo_default_branches");
         JSONArray runTargets = targets(active), recentTargets = targets(recent);
-        if (Host.canOperate() && str(row,"parent_case").isEmpty()) {
+        if (Cases.currentGateway.canOperate() && str(row,"parent_case").isEmpty()) {
             panelAt(overview, "solve", panelRoot -> host.renderAutonomousSolvePanel(panelRoot, id, row, payload),
                     routing, runTargets, recentTargets,
                     stableFields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "protected_paths_allowed", "protected_paths_pending"));
@@ -292,12 +292,12 @@ final class CaseDetailPanel {
                 panelAt(runsControls, "controls", panelRoot -> renderMidFlightSteeringCockpit(panelRoot, id, state, row, payload, focusSteer),
                         routing, runTargets, recentTargets, stableFields(row, "state", "zone", "assigned_seat", "assigned_session", "dag_nodes", "steering_notes"));
             }
-            if (Host.canManage()) panelAt(plan, "execution", panelRoot -> host.advancedOpsPanel.renderAdvancedCaseOpsPanel(panelRoot, id, row, payload),
+            if (Cases.currentGateway.canManage()) panelAt(plan, "execution", panelRoot -> host.advancedOpsPanel.renderAdvancedCaseOpsPanel(panelRoot, id, row, payload),
                     routing, runTargets, recentTargets, stableFields(payload, "execution_enabled", "investigate_enabled"),
                     stableFields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "steering_notes", "pact_id", "pact_ratified", "can_ratify_pact", "ratify_decision_id"));
         }
         if (feedParent != null) {
-            outputRenderer.renderAgentOutputFeed(feedParent, Host.canOperate() && !finalized ? active : new ArrayList<>(), recent);
+            outputRenderer.renderAgentOutputFeed(feedParent, Cases.currentGateway.canOperate() && !finalized ? active : new ArrayList<>(), recent);
         }
         int runsCount = active.size() + recent.size() + values(row, "steering_notes").size();
         int resourcesCount = values(row, "submitted_results").size() + linked.size() + values(row, "doc_refs").size() + values(row, "published_docs").size();
@@ -349,10 +349,10 @@ final class CaseDetailPanel {
             }
         }, row.get("parent_case"), stripVolatileTimestamps(row.get("peer_work")), stripVolatileTimestamps(row.get("handoff_result")), stripVolatileTimestamps(row.get("pull_requests")));
         panel("graph", () -> {
-            HTMLElement graph = host.stageGraph.renderDynamicCaseStageGraph(id, state, parseCaseSteps(row), values(row,"peer_work"), !finalized && Host.canOperate());
+            HTMLElement graph = host.stageGraph.renderDynamicCaseStageGraph(id, state, parseCaseSteps(row), values(row,"peer_work"), !finalized && Cases.currentGateway.canOperate());
             graph.classList.add("case-stage-panel");
             JSONObject options = obj(row, "verification_runners");
-            if (!finalized && Host.canOperate() && options != null) {
+            if (!finalized && Cases.currentGateway.canOperate() && options != null) {
                 for (String seat : options.keySet()) {
                     StringBuilder ids = new StringBuilder();
                     for (JSONValue value : values(options, seat)) {
@@ -378,11 +378,11 @@ final class CaseDetailPanel {
             List<JSONValue> nodes = values(row, "dag_nodes");
             if (!nodes.isEmpty()) host.advancedOpsPanel.renderPactDagAndKanban(id, str(row, "pact_id"), nodes);
         }, stableFields(row, "dag_nodes", "pact_id"));
-        String preferredTab = Host.consumePreferredCaseTab(id);
+        String preferredTab = Cases.currentGateway.consumePreferredCaseTab(id);
         if (preferredTab != null && !preferredTab.isEmpty()) {
             String normalizedPreferred = normalizeCaseTab(preferredTab);
             host.activeTabByCase.put(id, normalizedPreferred);
-            Host.syncURL("/cases/" + URL.encodePathSegment(id) + "?tab=" + normalizedPreferred, true);
+            Cases.currentGateway.syncURL("/cases/" + URL.encodePathSegment(id) + "?tab=" + normalizedPreferred, true);
         } else if (!focusSteer) {
             String urlTab = readCaseTabQueryParam();
             host.activeTabByCase.put(id, urlTab.isEmpty() ? "overview" : urlTab);
@@ -517,7 +517,7 @@ final class CaseDetailPanel {
                     ? ("/releases/" + URL.encodePathSegment(verifyRelId) + "?milestone=" + URL.encodeQueryString(verifyMsId))
                     : ("/releases/" + URL.encodePathSegment(relIdToShow));
             dev.sayaya.nerv.components.LineageBar.addNode(bar, Icons.ROCKET_SOLID, relLabel, "done", false,
-                    () -> Host.go(destRoute));
+                    () -> Cases.currentGateway.go(destRoute));
         }
 
         // 5. Inline calibrated ETA chip for active/queued cases
@@ -541,7 +541,7 @@ final class CaseDetailPanel {
         selected = normalizeCaseTab(selected);
         host.activeTabByCase.put(id, selected);
         if (syncUrl) {
-            Host.syncURL("/cases/" + URL.encodePathSegment(id) + "?tab=" + selected, false);
+            Cases.currentGateway.syncURL("/cases/" + URL.encodePathSegment(id) + "?tab=" + selected, false);
         }
         elemental2.dom.Element tabBar = detailCard.querySelector("md-tabs.case-detail-tabs");
         elemental2.dom.NodeList<elemental2.dom.Element> buttons = detailCard.querySelectorAll("[data-case-tab]");

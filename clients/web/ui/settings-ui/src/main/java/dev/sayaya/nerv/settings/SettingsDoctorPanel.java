@@ -191,7 +191,7 @@ final class SettingsDoctorPanel {
             }
             if (canRunJobs) {
                 HTMLElement foot = add(c, "footer", "");
-                actionWithIcon(foot, Labels.t("settings.schedulerRunNow", "즉시 실행"), () -> Host.runSchedulerJob(name), false, Icons.BOLT, false);
+                actionWithIcon(foot, Labels.t("settings.schedulerRunNow", "즉시 실행"), () -> Settings.currentGateway.runSchedulerJob(name), false, Icons.BOLT, false);
             }
         }
     }

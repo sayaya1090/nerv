@@ -70,7 +70,7 @@ final class InboxRemotePanel {
             retryBtn.className = "org-provision-retry-btn";
             retryBtn.addEventListener("click", ev -> {
                 String body = "{\"zone\":\"" + finalZone + "\",\"approved_version\":" + approvedVer + "}";
-                Host.provisionOrgProposal(propId, body, r -> {});
+                Inbox.currentGateway.provisionOrgProposal(propId, body, r -> {});
             });
         }
     }
@@ -243,7 +243,7 @@ final class InboxRemotePanel {
                 cfg.put("responsibility", new com.google.gwt.json.client.JSONString(fieldValue(respIn).trim()));
                 cfg.put("instructions", new com.google.gwt.json.client.JSONString(fieldValue(instIn).trim()));
                 prop.put("proposed_config", cfg);
-                Host.submitOrgProposal(prop.toString(), r -> {});
+                Inbox.currentGateway.submitOrgProposal(prop.toString(), r -> {});
             });
         }
         c.appendChild(det);
@@ -264,7 +264,7 @@ final class InboxRemotePanel {
             approveBtn.addEventListener("click", ev -> {
                 String body = "{\"zone\":\"" + finalZone + "\",\"action\":\"approve\",\"expected_version\":" + ver
                         + ",\"expected_config_hash\":\"" + cfgHash + "\",\"target_node\":\"" + targetNode + "\"}";
-                Host.decideOrgProposal(pid, body, r -> {});
+                Inbox.currentGateway.decideOrgProposal(pid, body, r -> {});
             });
         }
 
@@ -272,14 +272,14 @@ final class InboxRemotePanel {
         deferBtn.className = "org-proposal-defer-btn";
         deferBtn.addEventListener("click", ev -> {
             String body = "{\"zone\":\"" + finalZone + "\",\"action\":\"defer\",\"expected_version\":" + ver + "}";
-            Host.decideOrgProposal(pid, body, r -> {});
+            Inbox.currentGateway.decideOrgProposal(pid, body, r -> {});
         });
 
         HTMLElement rejectBtn = add(footer, "md-text-button", Labels.t("inbox.orgProp.reject", "기각"));
         rejectBtn.className = "org-proposal-reject-btn";
         rejectBtn.addEventListener("click", ev -> {
             String body = "{\"zone\":\"" + finalZone + "\",\"action\":\"reject\",\"expected_version\":" + ver + "}";
-            Host.decideOrgProposal(pid, body, r -> {});
+            Inbox.currentGateway.decideOrgProposal(pid, body, r -> {});
         });
     }
 
@@ -351,12 +351,12 @@ final class InboxRemotePanel {
                 HTMLElement foot = add(c, "footer", "");
                 if (!localCaseId.isEmpty()) {
                     HTMLElement viewBtn = actionWithIcon(foot, Labels.t("remote.viewCase", "케이스 보기"),
-                            () -> Host.openHandoffCase(targetWorkspace, localCaseId, true), false, Icons.ARROW_RIGHT, true);
+                            () -> Inbox.currentGateway.openHandoffCase(targetWorkspace, localCaseId, true), false, Icons.ARROW_RIGHT, true);
                     viewBtn.classList.add("handoff-case-btn");
                 }
                 if (!seatId.isEmpty()) {
                     HTMLElement dockBtn = actionWithIcon(foot, Labels.t("remote.viewDock", "독에서 실시간 보기"),
-                            () -> Host.openHandoffDock(targetWorkspace, seatId, localCaseId), true, Icons.COMMENT_QUESTION, false);
+                            () -> Inbox.currentGateway.openHandoffDock(targetWorkspace, seatId, localCaseId), true, Icons.COMMENT_QUESTION, false);
                     dockBtn.classList.add("handoff-dock-btn");
                 }
             }
@@ -376,16 +376,16 @@ final class InboxRemotePanel {
             actionWithIcon(foot, Labels.t("remote.release", "검토한 결과 보내기"), () -> {
                 String text = fieldValue(report);
                 host.draftHandoffReports.remove(hKey);
-                Host.decideHandoff(node, id, "release", text);
+                Inbox.currentGateway.decideHandoff(node, id, "release", text);
             }, true, Icons.CIRCLE_CHECK_SOLID, false);
             if (!localCaseId.isEmpty()) {
                 HTMLElement viewBtn = actionWithIcon(foot, Labels.t("remote.viewCase", "케이스 보기"),
-                        () -> Host.openHandoffCase(targetWorkspace, localCaseId, true), false, Icons.ARROW_RIGHT, true);
+                        () -> Inbox.currentGateway.openHandoffCase(targetWorkspace, localCaseId, true), false, Icons.ARROW_RIGHT, true);
                 viewBtn.classList.add("handoff-case-btn");
             }
             actionWithIcon(foot, Labels.t("remote.reject", "거절"), () -> {
                 host.draftHandoffReports.remove(hKey);
-                Host.decideHandoff(node, id, "reject", "");
+                Inbox.currentGateway.decideHandoff(node, id, "reject", "");
             }, false, Icons.BAN, false);
         } else {
             HTMLElement notice = add(c, "p", Labels.t("remote.returnNotice", "승인하면 대상 에이전트가 실행합니다. 결과는 검토 후 회신합니다."));
@@ -393,9 +393,9 @@ final class InboxRemotePanel {
             divider(c);
             HTMLElement foot = add(c, "footer", "");
             actionWithIcon(foot, Labels.t("remote.approve", "실행 승인"),
-                    () -> Host.decideHandoff(node, id, "approve", ""), true, Icons.CIRCLE_CHECK_SOLID, false);
+                    () -> Inbox.currentGateway.decideHandoff(node, id, "approve", ""), true, Icons.CIRCLE_CHECK_SOLID, false);
             actionWithIcon(foot, Labels.t("remote.reject", "거절"),
-                    () -> Host.decideHandoff(node, id, "reject", ""), false, Icons.BAN, false);
+                    () -> Inbox.currentGateway.decideHandoff(node, id, "reject", ""), false, Icons.BAN, false);
         }
     }
 

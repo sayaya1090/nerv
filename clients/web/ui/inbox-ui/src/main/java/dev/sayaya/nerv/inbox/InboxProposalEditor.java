@@ -75,7 +75,7 @@ final class InboxProposalEditor {
                 Icons.inline(rtChip, Icons.ARROWS_ROTATE);
                 String rtLabel = srcRoutineTitle.isEmpty() ? srcRoutineId : (srcRoutineTitle + " (" + srcRoutineId + ")");
                 add(rtChip, "span", Labels.t("inbox.caseProp.sourceRoutineBadge", "자율 루틴 출처: {0}", rtLabel)).className = "pill-text";
-                rtChip.addEventListener("click", evt -> Host.go("/agents"));
+                rtChip.addEventListener("click", evt -> Inbox.currentGateway.go("/agents"));
             }
             base.origGoal = draftObj != null && !str(draftObj, "goal").isEmpty()
                     ? str(draftObj, "goal")
@@ -157,7 +157,7 @@ final class InboxProposalEditor {
             if (!curSeat.isEmpty()) seatChoices.add(curSeat);
             String inboxZone = str(payload, "zone");
             String inboxWs = str(payload, "workspace_id");
-            Host.loadCompanionOrder(inboxZone, inboxWs);
+            Inbox.currentGateway.loadCompanionOrder(inboxZone, inboxWs);
             List<String> orderedChoices = new ArrayList<>();
             if (!base.origSeat.isEmpty()) {
                 orderedChoices.add(base.origSeat);
@@ -169,7 +169,7 @@ final class InboxProposalEditor {
             }
             List<String> sortedRest = new ArrayList<>(seatChoices);
             try {
-                String sortedRaw = Host.sortCompanionIds(inboxZone, inboxWs, availArr.toString());
+                String sortedRaw = Inbox.currentGateway.sortCompanionIds(inboxZone, inboxWs, availArr.toString());
                 JSONValue parsed = sortedRaw == null ? null : com.google.gwt.json.client.JSONParser.parseStrict(sortedRaw);
                 com.google.gwt.json.client.JSONArray sArr = parsed == null ? null : parsed.isArray();
                 if (sArr != null && sArr.size() > 0) {

@@ -215,7 +215,7 @@ final class CaseOutputRenderer {
         } else {
             add(meta, "small", bool(ar, "waiting_for_peers") ? Labels.t("cases.peerWait", "동료 응답 대기") : Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
         }
-        if ((Host.canOperate() || Host.canManage()) && !str(ar, "run_id").isEmpty() && !"pipeline".equals(str(ar, "mode"))) {
+        if ((Cases.currentGateway.canOperate() || Cases.currentGateway.canManage()) && !str(ar, "run_id").isEmpty() && !"pipeline".equals(str(ar, "mode"))) {
             String runId = str(ar, "run_id");
             String caseId = str(ar, "case_id");
             String seatId = str(ar, "seat_id");
@@ -227,7 +227,7 @@ final class CaseOutputRenderer {
             stopBtn.setAttribute("type", "button");
             stopBtn.className = "case-live-stop-btn";
             final String actorLabel = who;
-            stopBtn.addEventListener("click", evt -> Host.requestStopRun(runId, caseId, seatId, actorLabel, phaseText, startedAt));
+            stopBtn.addEventListener("click", evt -> Cases.currentGateway.requestStopRun(runId, caseId, seatId, actorLabel, phaseText, startedAt));
         }
 
         renderRequestBlock(item, reqSum, reqFull);
@@ -253,7 +253,7 @@ final class CaseOutputRenderer {
             String prev = liveEl.getAttribute("data-live-raw");
             if (prev == null || !prev.equals(clean)) {
                 liveEl.setAttribute("data-live-raw", clean);
-                Host.renderLiveActivity(liveEl, clean, true, startedAtIso == null ? "" : startedAtIso);
+                Cases.currentGateway.renderLiveActivity(liveEl, clean, true, startedAtIso == null ? "" : startedAtIso);
             }
             CaseDetailPanel.setElementVisible(liveEl, true);
             CaseDetailPanel.setElementVisible(tailEl, false);

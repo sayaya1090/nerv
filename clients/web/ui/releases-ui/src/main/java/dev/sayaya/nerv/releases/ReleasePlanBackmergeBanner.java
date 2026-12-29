@@ -73,7 +73,7 @@ final class ReleasePlanBackmergeBanner {
                 final String targetCase = bmCaseId;
                 action(warnActions,
                         Labels.t("releases.plan.openBackmergeCase", "Back-Merge 케이스 보기 ({0})", targetCase),
-                        () -> Host.go("/cases/" + targetCase), false);
+                        () -> Releases.currentGateway.go("/cases/" + targetCase), false);
             }
         }
     }

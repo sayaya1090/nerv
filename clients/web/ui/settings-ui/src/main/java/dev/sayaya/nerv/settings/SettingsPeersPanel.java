@@ -44,7 +44,7 @@ final class SettingsPeersPanel {
         HTMLElement headActions = add(header, "div", "");
         headActions.className = "upgrade-session-actions";
         HTMLElement joinWizardBtn = actionWithIcon(headActions, Labels.t("settings.peersJoinWizardBtn", "위자드로 클러스터 합류"), () -> {
-            Host.go("/workspaces/new?mode=join");
+            Settings.currentGateway.go("/workspaces/new?mode=join");
         }, false, Icons.GLOBE, false);
         joinWizardBtn.id = "peer-join-wizard-btn";
         HTMLElement probeBtn = add(headActions, "md-outlined-button", Labels.t("settings.peersProbeBtn", "실시간 상태 검사"));
@@ -157,7 +157,7 @@ final class SettingsPeersPanel {
                 req.put("zone", new JSONString(chosenZone));
                 req.put("project", new JSONString(targetScope));
                 req.put("advertise_url", new JSONString(fieldValue(advUrlInput).trim()));
-                Host.createPeerInvite(req.toString(), resJson -> {
+                Settings.currentGateway.createPeerInvite(req.toString(), resJson -> {
                     JSONObject res = parse(resJson);
                     String key = str(res, "invite_key");
                     if (!key.isEmpty()) {
@@ -202,7 +202,7 @@ final class SettingsPeersPanel {
                 req.put("local_url", new JSONString(fieldValue(localUrlInput).trim()));
                 req.put("send_handoffs", JSONBoolean.getInstance(isChecked(sendChk)));
                 req.put("create_workspace", JSONBoolean.getInstance(isChecked(createWsChk)));
-                Host.registerPeerInvite(req.toString(), resJson -> {
+                Settings.currentGateway.registerPeerInvite(req.toString(), resJson -> {
                     JSONObject res = parse(resJson);
                     if (bool(res, "paired") && reloadRef[0] != null) reloadRef[0].run();
                 });
@@ -255,7 +255,7 @@ final class SettingsPeersPanel {
                 if (targetCard instanceof HTMLElement) {
                     ((HTMLElement) targetCard).scrollIntoView();
                 }
-            }, () -> Host.go("/inbox"));
+            }, () -> Settings.currentGateway.go("/inbox"));
             for (JSONObject p : peers) {
                 String pid = str(p, "id");
                 HTMLElement row = add(listWrap, "div", "");
@@ -304,7 +304,7 @@ final class SettingsPeersPanel {
 
                 HTMLElement delBtn = add(rowHead, "md-text-button", Labels.t("settings.peersDeleteBtn", "연결 해제"));
                 delBtn.className = "peer-delete-btn";
-                delBtn.addEventListener("click", e -> Host.deletePeer(pid, rj -> {
+                delBtn.addEventListener("click", e -> Settings.currentGateway.deletePeer(pid, rj -> {
                     if (reloadRef[0] != null) reloadRef[0].run();
                 }));
 
@@ -333,7 +333,7 @@ final class SettingsPeersPanel {
                             tog.put("enabled", JSONBoolean.getInstance(!wasPub));
                             tog.put("handoff", JSONBoolean.getInstance(true));
                             bodyObj.put("toggle_seat", tog);
-                            Host.updatePeerPublish(pid, bodyObj.toString(), rj -> {
+                            Settings.currentGateway.updatePeerPublish(pid, bodyObj.toString(), rj -> {
                                 if (reloadRef[0] != null) reloadRef[0].run();
                             });
                         });
@@ -454,7 +454,7 @@ final class SettingsPeersPanel {
             saveFeedBtn.addEventListener("click", e -> {
                 JSONObject req = new JSONObject();
                 req.put("release_feed_url", new JSONString(fieldValue(feedInput).trim()));
-                Host.updateClusterUpgradeConfig(req.toString(), resJson -> {
+                Settings.currentGateway.updateClusterUpgradeConfig(req.toString(), resJson -> {
                     JSONObject res = parse(resJson);
                     if (bool(res, "saved")) {
                         statusText.textContent = Labels.t("settings.upgradeFeedSaved", "릴리즈 피드 URL을 저장했습니다: ") + str(res, "release_feed_url");
@@ -475,7 +475,7 @@ final class SettingsPeersPanel {
                 JSONObject req = new JSONObject();
                 String curUrl = fieldValue(feedInput).trim();
                 if (!curUrl.isEmpty()) req.put("feed_url", new JSONString(curUrl));
-                Host.checkClusterUpgradeFeed(req.toString(), resJson -> {
+                Settings.currentGateway.checkClusterUpgradeFeed(req.toString(), resJson -> {
                     JSONObject res = parse(resJson);
                     String rErr = str(res, "error");
                     if (!rErr.isEmpty()) {
@@ -502,7 +502,7 @@ final class SettingsPeersPanel {
                 }
                 String curUrl = fieldValue(feedInput).trim();
                 if (!curUrl.isEmpty()) req.put("feed_url", new JSONString(curUrl));
-                Host.triggerClusterUpgrade(req.toString(), resJson -> {
+                Settings.currentGateway.triggerClusterUpgrade(req.toString(), resJson -> {
                     JSONObject res = parse(resJson);
                     if (!str(res, "error").isEmpty()) {
                         statusText.textContent = str(res, "error");
@@ -625,7 +625,7 @@ final class SettingsPeersPanel {
                     if ("pending_approval".equals(uState)) {
                         HTMLElement approveBtn = add(actRow, "md-filled-button", Labels.t("settings.upgradeApproveBtn", "승인 및 스테이징 시작"));
                         approveBtn.setAttribute("data-upgrade-action", "approve");
-                        approveBtn.addEventListener("click", ev -> Host.actClusterUpgrade(uid, "approve", rj -> {
+                        approveBtn.addEventListener("click", ev -> Settings.currentGateway.actClusterUpgrade(uid, "approve", rj -> {
                             if (reloadRef[0] != null) reloadRef[0].run();
                         }));
                     }
@@ -635,7 +635,7 @@ final class SettingsPeersPanel {
                                 : Labels.t("settings.upgradeApplyLocalNoRestartBtn", "이 노드에 바이너리 적용");
                         HTMLElement applyLocalBtn = add(actRow, "md-filled-button", applyBtnLabel);
                         applyLocalBtn.setAttribute("data-upgrade-action", "apply-local");
-                        applyLocalBtn.addEventListener("click", ev -> Host.actClusterUpgrade(uid, "apply-local", rj -> {
+                        applyLocalBtn.addEventListener("click", ev -> Settings.currentGateway.actClusterUpgrade(uid, "apply-local", rj -> {
                             JSONObject res = parse(rj);
                             String aErr = str(res, "error");
                             if (!aErr.isEmpty()) {
@@ -659,7 +659,7 @@ final class SettingsPeersPanel {
                         syncPeersBtn.setAttribute("data-upgrade-action", "sync-peers");
                         syncPeersBtn.addEventListener("click", ev -> {
                             statusText.textContent = Labels.t("settings.upgradeSyncingPeers", "대상 피어에 즉시 업데이트 동기화를 요청하는 중…");
-                            Host.actClusterUpgrade(uid, "sync-peers", rj -> {
+                            Settings.currentGateway.actClusterUpgrade(uid, "sync-peers", rj -> {
                                 JSONObject res = parse(rj);
                                 String sErr = str(res, "error");
                                 if (!sErr.isEmpty()) {
@@ -673,7 +673,7 @@ final class SettingsPeersPanel {
                     }
                     HTMLElement cancelBtn = add(actRow, "md-text-button", Labels.t("settings.upgradeCancelBtn", "세션 취소"));
                     cancelBtn.setAttribute("data-upgrade-action", "cancel");
-                    cancelBtn.addEventListener("click", ev -> Host.actClusterUpgrade(uid, "cancel", rj -> {
+                    cancelBtn.addEventListener("click", ev -> Settings.currentGateway.actClusterUpgrade(uid, "cancel", rj -> {
                         if (reloadRef[0] != null) reloadRef[0].run();
                     }));
                 }
