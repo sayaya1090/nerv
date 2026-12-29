@@ -619,6 +619,7 @@ final class ReleaseDetailCard {
         }
         if (matched == null) return;
         final HTMLElement targetEl = matched;
+        dev.sayaya.nerv.components.LaneCarousel.revealCard(targetEl);
         targetEl.scrollIntoView();
         targetEl.classList.remove("is-blocker-focus");
         DomGlobal.setTimeout(args -> targetEl.classList.add("is-blocker-focus"), 10);

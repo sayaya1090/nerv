@@ -1379,8 +1379,8 @@ md-outlined-card .inquiry-send {
   }
   .lanes,
   .kanban-board.case-board > .lanes {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     overflow-x: visible;
     overflow-y: visible;
@@ -1391,13 +1391,13 @@ md-outlined-card .inquiry-send {
   }
   .lane-body {
     max-height: none;
+    overflow-x: visible;
     overflow-y: visible;
     overscroll-behavior: auto;
   }
   .lane-body > *:not(.lane-empty) {
-    flex: 0 0 min(86%, 310px);
-    scroll-snap-align: start;
-    scroll-snap-stop: always;
+    width: 100%;
+    min-width: 0;
   }
   .doc-reader-body {
     max-height: none;

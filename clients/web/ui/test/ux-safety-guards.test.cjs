@@ -379,29 +379,28 @@ test('CASE-308: async md-outlined-select upgrade after render/refresh does not f
   assert.equal(api.hasActiveDirtyForm(), false, 'reverting md-outlined-select to original value must clear dirty state');
 });
 
-test('CASE-NERV-1184: kanban .lanes stacks vertically without horizontal scroll and each .lane-body is a horizontal snap carousel without nested vertical scroll', () => {
+test('CASE-NERV-1215: kanban .lanes uses responsive 4/2/1-col grid without horizontal scroll and each .lane-body shows 1 active card with zero scroll', () => {
   const kanbanCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/10-graphs-and-matrix.css'), 'utf8');
   const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
 
   const lanesMatch = kanbanCss.match(/\.lanes\s*\{[^}]*\}/s);
   assert.ok(lanesMatch, '10-graphs-and-matrix.css must define .lanes');
-  assert.match(lanesMatch[0], /flex-direction:\s*column;/, '.lanes must stack lanes vertically');
+  assert.match(lanesMatch[0], /display:\s*grid;/, '.lanes must use CSS Grid');
+  assert.match(lanesMatch[0], /grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\);/, '.lanes must lay out 4 lanes in one row on desktop');
+  assert.match(lanesMatch[0], /align-items:\s*stretch;/, '.lanes must stretch lanes in the same row to tallest active card');
   assert.match(lanesMatch[0], /overflow-x:\s*visible;/, '.lanes must not create board-level horizontal scroll');
   assert.match(lanesMatch[0], /overflow-y:\s*visible;/, '.lanes must not create board-level vertical scroll');
+  assert.match(kanbanCss, /body\.dock-side-right:not\(\.dock-collapsed\)\s+\.lanes\s*\{[^}]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s, 'docked agent dock must wrap .lanes to 2 columns');
+  assert.match(kanbanCss, /\.lane-carousel-stage\s*\{[^}]*grid-template-columns:\s*auto\s+minmax\(0,\s*1fr\)\s+auto;/s, '.lane-carousel-stage must flank .lane-body with prev/next arrow buttons');
 
   const laneBodyMatch = kanbanCss.match(/^\.lane-body\s*\{[^}]*\}/ms);
   assert.ok(laneBodyMatch, '10-graphs-and-matrix.css must define .lane-body');
-  assert.match(laneBodyMatch[0], /flex-direction:\s*row;/, '.lane-body must lay out cards horizontally');
   assert.match(laneBodyMatch[0], /max-height:\s*none;/, '.lane-body must not cap height with nested vertical scroll');
-  assert.match(laneBodyMatch[0], /overflow-x:\s*auto;/, '.lane-body must scroll horizontally as a carousel');
-  assert.match(laneBodyMatch[0], /overflow-y:\s*visible;/, '.lane-body must not create nested vertical scroll');
-  assert.match(laneBodyMatch[0], /scroll-snap-type:\s*x mandatory;/, '.lane-body must snap cards horizontally');
-  assert.match(laneBodyMatch[0], /overscroll-behavior:\s*auto;/, '.lane-body must preserve vertical scroll chaining');
-  assert.match(laneBodyMatch[0], /overscroll-behavior-x:\s*contain;/, '.lane-body must set overscroll-behavior-x: contain');
-  assert.ok(consoleCss.includes('scroll-snap-type: x mandatory;'), 'assembled console.css must include horizontal scroll snap');
+  assert.match(laneBodyMatch[0], /overflow:\s*visible;/, '.lane-body must have zero internal vertical/horizontal scroll');
+  assert.ok(consoleCss.includes('grid-template-columns: auto minmax(0, 1fr) auto;'), 'assembled console.css must include .lane-carousel-stage flanking layout');
 });
 
-test('CASE-NERV-1184: View.kanbanBoard does not hijack vertical wheel into .lanes horizontal scroll and wires LaneCarousel', () => {
+test('CASE-NERV-1215: View.kanbanBoard wires single-card LaneCarousel with flanking arrows, keyboard, swipe, and active-card preservation', () => {
   const viewJava = fs.readFileSync(
     path.join(uiRoot, 'ui-components/src/main/java/dev/sayaya/nerv/components/View.java'),
     'utf8'
@@ -412,10 +411,14 @@ test('CASE-NERV-1184: View.kanbanBoard does not hijack vertical wheel into .lane
   );
   assert.doesNotMatch(viewJava, /lanes\.scrollLeft\s*\+=/, 'View.kanbanBoard must not hijack wheel into lanes.scrollLeft');
   assert.match(viewJava, /LaneCarousel\.enhance\(lanesContainer\);/, 'View.finishKanban must wire LaneCarousel');
+  assert.match(viewJava, /lane-carousel-stage/, 'View.kanbanLaneWithIcon must wrap body with .lane-carousel-stage');
   assert.match(viewJava, /lane-carousel-prev/, 'View.kanbanLaneWithIcon must render prev carousel button');
   assert.match(viewJava, /lane-carousel-next/, 'View.kanbanLaneWithIcon must render next carousel button');
-  assert.match(viewJava, /lane-carousel-range/, 'View.kanbanLaneWithIcon must render visible range indicator');
-  assert.match(laneCarouselJava, /savedScrollLeft/, 'LaneCarousel must preserve scrollLeft across live refreshes');
+  assert.match(viewJava, /lane-carousel-range/, 'View.kanbanLaneWithIcon must render position indicator');
+  assert.match(laneCarouselJava, /savedActiveIndex/, 'LaneCarousel must preserve active card index across live refreshes');
+  assert.match(laneCarouselJava, /savedActiveCardKey/, 'LaneCarousel must preserve active card identity across live refreshes');
   assert.match(laneCarouselJava, /ArrowRight/, 'LaneCarousel must support ArrowRight keyboard navigation');
   assert.match(laneCarouselJava, /ArrowLeft/, 'LaneCarousel must support ArrowLeft keyboard navigation');
+  assert.match(laneCarouselJava, /touchstart/, 'LaneCarousel must support mobile touch swipe navigation');
+  assert.match(laneCarouselJava, /prefers-reduced-motion:\s*reduce/, 'LaneCarousel must respect prefers-reduced-motion');
 });
