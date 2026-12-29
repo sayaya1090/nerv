@@ -1,10 +1,27 @@
 'use strict';
-// One observation per dispatch. Only the trusted main workflow supplies the token.
+// One observation per dispatch. Only the trusted base workflow supplies the token.
 const sha = /^[0-9a-f]{40}$/;
-async function sync(input, repo, api) {
+function approved(input, repo, policy) {
+  const safe = ref => typeof ref === 'string' && /^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$/.test(ref) &&
+    !ref.includes('..') && ref.split('/').every(s => s && !s.startsWith('.') && !s.endsWith('.') && !s.endsWith('.lock'));
+  const file = name => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.ya?ml$/.test(name);
+  if (!policy || policy.repo !== repo || !safe(policy.base) || !safe(input.branch) ||
+      !policy.branch_prefix?.endsWith('/') || !input.branch.startsWith(policy.branch_prefix) ||
+      policy.base === input.branch || !file(policy.workflow) || !file(policy.ci_workflow) ||
+      policy.workflow === policy.ci_workflow || !policy.required_check?.trim() || policy.merge_method !== 'merge') return false;
+  // Older ledgers dispatch without target. They may only use their original
+  // contract, and still require the administrator's matching repository policy.
+  const target = input.target ? JSON.parse(input.target) : {
+    repo:'sayaya1090/nerv',base:'main',workflow:'back-merge.yml',
+    ci_workflow:'ci.yml',required_check:'pr-gate',merge_method:'merge'
+  };
+  if (!input.target && policy.branch_prefix !== 'release/') return false;
+  return ['repo','base','workflow','ci_workflow','required_check','merge_method'].every(k => target[k] === policy[k]);
+}
+async function sync(input, repo, api, policy) {
   const {candidate, branch, release, intent, pr} = input;
-  if (repo !== 'sayaya1090/nerv' || !sha.test(candidate) ||
-      !/^release\/[a-zA-Z0-9_.-]+$/.test(branch) || !/^[a-zA-Z0-9_.-]+$/.test(release) ||
+  if (!approved(input,repo,policy) || !sha.test(candidate) ||
+      !/^[a-zA-Z0-9_.-]+$/.test(release) ||
       !/^[a-f0-9]{32}$/.test(intent) || !/^\d+$/.test(pr)) throw Error('invalid binding');
   const marker = 'NERV back-merge ' + [release, candidate, intent].join(' ');
   const result = {status:'checking', number:Number(pr), origin:'reuse'};
@@ -15,27 +32,28 @@ async function sync(input, repo, api) {
     const diff = await api('/compare/' + commit + '...' + tip);
     return diff.status === 'ahead' && diff.behind_by === 0 && diff.merge_base_commit?.sha === commit;
   };
-  const main = async () => (await api('/git/ref/heads/main')).object.sha;
+  const main = async () => (await api('/git/ref/heads/'+policy.base)).object.sha;
   const bound = p => p.number === result.number && p.head.repo?.full_name === repo &&
-    p.base.repo?.full_name === repo && p.base.ref === 'main' && p.head.ref === branch &&
+    p.base.repo?.full_name === repo && p.base.ref === policy.base && p.head.ref === branch &&
     p.body === marker && sha.test(p.head.sha) && sha.test(p.base.sha);
   const verify = async merge => {
     if (!sha.test(merge)) return stop('verifying');
     result.merge = merge;
-    console.log('Verifying main',merge);
+    console.log('Verifying base',merge);
     const tip = await main();
     return stop(await contains(tip, merge) && await contains(tip, candidate) ? 'merged' : 'verifying');
   };
   try {
     if (!result.number) {
-      const matches = await api('/pulls?state=all&base=main&head=' + encodeURIComponent(repo.split('/')[0]+':'+branch));
+      const matches = await api('/pulls?state=all&base='+encodeURIComponent(policy.base)+'&head=' + encodeURIComponent(repo.split('/')[0]+':'+branch));
+      if (matches.filter(p => p.body === marker).length > 1 || matches.some(p => p.state === 'open' && p.body !== marker)) return stop('binding_error');
       let p = matches.find(p => p.body === marker);
       if (!p) {
         if (matches.some(p => p.state === 'open')) return stop('binding_error');
         if (await contains(await main(),candidate)) return stop('contained');
         const head = (await api('/git/ref/heads/'+branch)).object.sha;
         if (!await contains(head,candidate)) return stop('candidate_missing');
-        p = await api('/pulls', {title:'Back-merge '+release, body:marker, head:branch, base:'main'}, 'POST');
+        p = await api('/pulls', {title:'Back-merge '+release, body:marker, head:branch, base:policy.base}, 'POST');
         result.origin = 'created';
       }
       result.number = p.number;
@@ -55,8 +73,8 @@ async function sync(input, repo, api) {
       if (!await contains(result.head,candidate)) return 'candidate_missing';
       if (p.mergeable === false || p.mergeable_state === 'dirty') return 'conflict';
       // A green aggregate alone is insufficient. Require an actual PR run of
-      // ci.yml on this head and a successful pr-gate for its latest attempt.
-      const runs = await api('/actions/workflows/ci.yml/runs?event=pull_request&head_sha='+result.head);
+      // the pinned CI on this head and a successful required check for its latest attempt.
+      const runs = await api('/actions/workflows/'+policy.ci_workflow+'/runs?event=pull_request&head_sha='+result.head);
       const run = runs.workflow_runs.filter(r => r.head_sha === result.head &&
         r.event === 'pull_request' && r.head_repository?.full_name === repo &&
         r.pull_requests.some(x => x.number === p.number))
@@ -67,12 +85,12 @@ async function sync(input, repo, api) {
           !Number.isSafeInteger(run.run_attempt) || run.run_attempt <= 0) return 'ci_unknown';
       result.ci=run.id;
       const link = run.pull_requests.find(x => x.number === p.number);
-      if (link.head.sha !== result.head || link.base.ref !== 'main') return 'ci_missing';
+      if (link.head.sha !== result.head || link.base.ref !== policy.base) return 'ci_missing';
       if (!sha.test(link.base.sha)) return 'ci_unknown';
       if (link.base.sha !== result.base) return 'behind';
       if (run.status !== 'completed') return 'ci_running';
       const jobs = await api('/actions/runs/'+run.id+'/jobs?filter=latest');
-      const gates = jobs.jobs.filter(j => j.name === 'pr-gate');
+      const gates = jobs.jobs.filter(j => j.name === policy.required_check);
       if (gates.length !== 1) return 'ci_unknown';
       const [gate] = gates;
       if (gate.run_id !== run.id || gate.run_attempt !== run.run_attempt ||
@@ -101,7 +119,7 @@ async function sync(input, repo, api) {
     }
     if (await main() !== result.base) return stop('changed');
     console.log('Merging verified PR',result.number,result.head,result.base);
-    const merged = await api(path+'/merge',{sha:result.head,merge_method:'merge'},'PUT');
+    const merged = await api(path+'/merge',{sha:result.head,merge_method:policy.merge_method},'PUT');
     if (!merged.merged) return stop('protected');
     return await verify(merged.sha);
   } catch (err) {
@@ -112,23 +130,51 @@ async function sync(input, repo, api) {
   }
 }
 
+// Only GitHub sets the actor fields. Dispatch inputs cannot grant authority.
+function actorPolicy(env, input, now = Math.floor(Date.now()/1000)) {
+  try {
+    const p = JSON.parse(env.TRUSTED_POLICY);
+    if (!approved(input,env.GITHUB_REPOSITORY,p) || env.GITHUB_REF !== 'refs/heads/'+p.base ||
+        env.GITHUB_WORKFLOW_REF !== p.repo+'/.github/workflows/'+p.workflow+'@'+env.GITHUB_REF) return 'actor_denied';
+  } catch { return 'actor_denied'; }
+  if (
+      env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_RUN_ATTEMPT !== '1' ||
+      !env.GITHUB_ACTOR || env.GITHUB_TRIGGERING_ACTOR !== env.GITHUB_ACTOR) return 'actor_denied';
+  if (!env.TRUSTED_LOGINS?.trim()) return 'actor_missing';
+  const logins = env.TRUSTED_LOGINS.split(',').map(v => v.trim().toLowerCase());
+  if (!logins.every(v => /^[a-z0-9][a-z0-9-]*(?:\[bot\])?$/.test(v))) return 'actor_invalid';
+  const actor = env.GITHUB_ACTOR.toLowerCase();
+  if (!logins.includes(actor) || input.dispatch_actor?.toLowerCase() !== actor) return 'actor_mismatch';
+  const age = now - Number(input.requested_at);
+  if (!Number.isSafeInteger(age) || age < -60 || age > 900) return 'actor_expired';
+  if (!/^[1-9]\d*$/.test(input.attempt)) return 'actor_denied';
+  return 'allowed';
+}
+
 module.exports = sync;
+module.exports.actorPolicy = actorPolicy;
 if (require.main === module) {
   const {BACK_MERGE_TOKEN:token,GITHUB_REPOSITORY:repo,REQUEST,GITHUB_OUTPUT} = process.env;
+  const policy = actorPolicy(process.env, JSON.parse(REQUEST));
+  if (process.argv[2] === '--authorize') {
+    require('node:fs').appendFileSync(GITHUB_OUTPUT, 'policy=' + policy + '\n');
+    return;
+  }
+  if (policy !== 'allowed') throw Error(policy);
   if (!token) throw Error('back-merge environment token required');
   async function api(path,body,method='GET') {
     const gql = path === 'review';
     const res = await fetch('https://api.github.com'+(gql?'/graphql':'/repos/'+repo+path),{
       method:gql?'POST':method,redirect:'error',signal:AbortSignal.timeout(15000),
       headers:{Authorization:'Bearer '+token, 'Content-Type':'application/json'},
-      body:JSON.stringify(gql?{query:'query($n:Int!){repository(owner:"sayaya1090",name:"nerv"){pullRequest(number:$n){reviewDecision}}}',variables:{n:body}}:body)
+      body:JSON.stringify(gql?{query:'query($n:Int!,$owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequest(number:$n){reviewDecision}}}',variables:{n:body,owner:repo.split("/")[0],name:repo.split("/")[1]}}:body)
     });
     if (!res.ok) throw Object.assign(Error('github'),{status:res.status});
     const data=await res.json();
     if (data.errors) throw Error('graphql');
     return gql?data.data.repository.pullRequest.reviewDecision:data;
   }
-  sync(JSON.parse(REQUEST),repo,api).then(r=>{
+  sync(JSON.parse(REQUEST),repo,api,JSON.parse(process.env.TRUSTED_POLICY)).then(r=>{
     const line=[r.status,r.number,r.origin,r.head||'-',r.base||'-',r.merge||'-',r.ci||0].join(' ');
     if (!/^[a-z0-9_ -]+$/.test(line)) throw Error('invalid result');
     console.log(line);
