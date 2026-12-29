@@ -133,7 +133,18 @@
       "path": "docs/RELEASE_TAG_POLICY.md",
       "artifact_uri": "docs/release-tag-policy",
       "title": "태그 게시 작업과 릴리즈 노트",
-      "derived_from": ["docs/release-projects"]
+      "derived_from": ["docs/release-projects"],
+      "lineage_review": {
+        "workspace_id": "nerv",
+        "zone": "secure",
+        "version": 1,
+        "sha256": "c65c7eefaac14893ce4113fc282d4c912cfb0abde753733c67867cd213669013",
+        "upstream_sha256": {
+          "docs/release-projects@v14": "76ced5682cb66ac57b3a79b2d6b9685c5ac204c1a70f343447413822cd541f14"
+        },
+        "case_id": "CASE-STALE-CA6A67A6",
+        "result_sha256": "87fa5a74f8663afd9f26fa405ada1c117e780ab537985e7f82ae769605e05caa"
+      }
     },
     {
       "path": "docs/RELEASE_TEST_MILESTONES.md",
