@@ -8,6 +8,7 @@ const { chromium } = require("playwright");
 const ORIGIN = "http://127.0.0.1:19295";
 const ROOT = path.resolve(__dirname, "../build/console");
 const MODE = process.env.MODE || "after";
+const SHOT_PREFIX = process.env.SHOT_PREFIX || "typo-1183";
 const ARTIFACT_DIR = process.env.ARTIFACT_DIR || "";
 const CSS_OVERRIDE_FILE = process.env.CSS_OVERRIDE_FILE || "";
 
@@ -279,7 +280,7 @@ async function auditCase(browser, { width, height, theme, lang, screenPath, tag,
 
     const headingSel = isSetup
       ? ".provision-head h2, .provision-overlay h2, #heading"
-      : (openDock ? ".dock-drawer-title strong, #heading" : "#heading");
+      : "#heading";
     const smallSel = openDock
       ? "#agent-dock small, #agent-dock .dock-msg-time"
       : (isSetup ? ".provision-overlay small, .provision-overlay p" : "#nerv-view small:not(.work-cell-id)");
@@ -289,6 +290,8 @@ async function auditCase(browser, { width, height, theme, lang, screenPath, tag,
 
     return {
       h1: pickVisible(headingSel),
+      eyebrow: pickVisible(".eyebrow"),
+      wire: pickVisible(".wire"),
       body: pickVisible("body"),
       small: pickVisible(smallSel),
       code: pickVisible(codeSel),
@@ -300,20 +303,36 @@ async function auditCase(browser, { width, height, theme, lang, screenPath, tag,
 
   if (ARTIFACT_DIR) {
     fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
-    const shotPath = path.join(ARTIFACT_DIR, `typo-1160-${MODE}-${tag}.png`);
+    const shotPath = path.join(ARTIFACT_DIR, `${SHOT_PREFIX}-${MODE}-${tag}.png`);
     await page.screenshot({ path: shotPath, fullPage: false });
   }
   console.log(`[${MODE} ${tag}]`, JSON.stringify(metrics));
 
   if (MODE === "after") {
     assert.ok(metrics.h1, `${tag}: visible heading must exist`);
-    assert.doesNotMatch(metrics.h1.fontFamily, /Mincho|Myungjo|Batang|Times|(?<!sans-)serif/i, `${tag}: heading must use MD3 sans-serif, got ${metrics.h1.fontFamily}`);
-    assert.ok(Number(metrics.h1.fontWeight) <= 600, `${tag}: heading weight should align with MD3, got ${metrics.h1.fontWeight}`);
+    assert.match(metrics.h1.fontFamily, /Mincho|Myungjo|Batang|Georgia|Times|(?<!sans-)serif/i, `${tag}: heading must use NERV brand serif, got ${metrics.h1.fontFamily}`);
+    if (screenPath !== "/setup") {
+      assert.ok(Number(metrics.h1.fontWeight) >= 700, `${tag}: page heading weight should use NERV display weight (>=700), got ${metrics.h1.fontWeight}`);
+    }
     if (metrics.h1.contrast !== null) {
       assert.ok(metrics.h1.contrast >= 3.0, `${tag}: heading contrast too low (${metrics.h1.contrast}:1)`);
     }
-    if (metrics.body && metrics.body.contrast !== null) {
-      assert.ok(metrics.body.contrast >= 4.5, `${tag}: body contrast too low (${metrics.body.contrast}:1)`);
+    if (metrics.eyebrow) {
+      assert.match(metrics.eyebrow.fontFamily, /monospace|Menlo|Consolas/i, `${tag}: .eyebrow must use HUD monospace, got ${metrics.eyebrow.fontFamily}`);
+      assert.equal(metrics.eyebrow.textTransform, "uppercase", `${tag}: .eyebrow must use uppercase HUD styling`);
+      if (metrics.eyebrow.contrast !== null) {
+        assert.ok(metrics.eyebrow.contrast >= 3.0, `${tag}: .eyebrow contrast too low (${metrics.eyebrow.contrast}:1)`);
+      }
+    }
+    if (metrics.wire) {
+      assert.match(metrics.wire.fontFamily, /monospace|Menlo|Consolas/i, `${tag}: .wire must use HUD monospace, got ${metrics.wire.fontFamily}`);
+      assert.equal(metrics.wire.textTransform, "uppercase", `${tag}: .wire must use uppercase HUD styling`);
+    }
+    if (metrics.body) {
+      assert.doesNotMatch(metrics.body.fontFamily, /Mincho|Myungjo|Batang|Times|(?<!sans-)serif/i, `${tag}: body must remain MD3 plain sans-serif, got ${metrics.body.fontFamily}`);
+      if (metrics.body.contrast !== null) {
+        assert.ok(metrics.body.contrast >= 4.5, `${tag}: body contrast too low (${metrics.body.contrast}:1)`);
+      }
     }
     if (metrics.small) {
       assert.doesNotMatch(metrics.small.fontFamily, /monospace|Menlo|Consolas/i, `${tag}: small must use MD3 sans-serif, got ${metrics.small.fontFamily}`);

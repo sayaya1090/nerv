@@ -2,9 +2,13 @@
 
 @layer base {
 :root {
-  /* Offline & secure-zone compatible MD3 sans-serif & monospace stacks (zero external CDN requests) */
+  /* Offline & secure-zone compatible MD3 plain (sans), NERV brand (serif/Myungjo), & monospace stacks (zero external CDN requests) */
   --nerv-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Pretendard", "Roboto", "Noto Sans KR", "Apple SD Gothic Neo", "Segoe UI", "Malgun Gothic", sans-serif;
+  --nerv-font-display: "Hiragino Mincho ProN", "Yu Mincho", "AppleMyungjo", "Noto Serif CJK KR", "Noto Serif KR", "Batang", Georgia, "Times New Roman", serif;
   --nerv-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --nerv-display-weight: 700;
+  --nerv-display-tracking: -0.03em;
+  --nerv-hud-tracking: 0.12em;
 
   /* Material Design 3 — Complete Color Role System (Light) */
   --md-sys-color-primary: #146b52;
@@ -51,9 +55,10 @@
   --md-sys-shape-corner-extra-large: 24px;
   --md-sys-shape-corner-full: 9999px;
 
-  /* Material Design 3 — Complete 15-Role Typescale (size, line-height, weight, tracking) */
+  /* Material Design 3 — Complete 15-Role Typescale (size, line-height, weight, tracking)
+     MD3 Brand (--md-ref-typeface-brand -> NERV serif) vs Plain (--md-ref-typeface-plain -> sans) */
   --md-ref-typeface-plain: var(--nerv-font-sans);
-  --md-ref-typeface-brand: var(--nerv-font-sans);
+  --md-ref-typeface-brand: var(--nerv-font-display);
   --md-ref-typeface-weight-regular: 400;
   --md-ref-typeface-weight-medium: 500;
   --md-ref-typeface-weight-bold: 700;
