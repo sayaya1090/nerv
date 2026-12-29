@@ -11,13 +11,14 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
+func seatVisibleInScope(id string, st archetype.Seat, z zone.Zone, allowed []string) bool {
+	return (z != zone.Open || st.Zone == zone.Open) && (allowed == nil || slices.Contains(allowed, id))
+}
+
 func filterScopedSeats(allSeats map[string]archetype.Seat, z zone.Zone, roles app.TeamRoles, allowedSeatIDs []string) map[string]archetype.Seat {
 	out := make(map[string]archetype.Seat, len(allSeats))
 	for id, st := range allSeats {
-		if z == zone.Open && st.Zone != zone.Open {
-			continue
-		}
-		if allowedSeatIDs != nil && !slices.Contains(allowedSeatIDs, id) {
+		if !seatVisibleInScope(id, st, z, allowedSeatIDs) {
 			continue
 		}
 		if strings.TrimSpace(st.Responsibility) == "" {
