@@ -70,7 +70,9 @@ module.exports = async function checkReleaseCheckboxes(browser, url) {
         await labels.first().waitFor({state: 'attached'});
         const gate = page.locator('[data-milestone="back-merge"]').first();
         await gate.waitFor({timeout:8000});
-        assert.match(await gate.textContent(), /ci_unknown.*unstable.*Inspect checks/s);
+        assert.equal(await gate.getAttribute('data-bm-state'), 'ci_unknown');
+        assert.equal(await gate.locator('.rel-bm-status-badge').getAttribute('data-bm-status'), 'ci_unknown');
+        assert.match(await gate.textContent(), /(확인 중|Checking).*unstable.*Inspect checks/s);
         assert.equal(await gate.locator('[role=alert]').count(), 1);
         assert.equal(await gate.locator('a[href*="github.com/example/demo"]').count(), 5);
         assert.match(await gate.textContent(), /#1.*ci_running.*2023-11-14.*#2.*queued/s);
