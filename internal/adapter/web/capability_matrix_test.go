@@ -102,7 +102,8 @@ func TestCapabilityMatrix1264(t *testing.T) {
 	if _, err := svc.UpsertProject(t.Context(), project); !errors.Is(err, app.ErrCapabilityDenied) {
 		t.Fatalf("expected repository access denial, got %v", err)
 	}
-	svc.WithRepos(map[string]string{"existing": t.TempDir()})
+	repos := map[string]string{"existing": t.TempDir()}
+	svc.WithRepos(repos)
 	check(t, "reuse", stage, "", "", true)
 	if _, err := svc.UpsertProject(t.Context(), project); err != nil {
 		t.Fatal(err)
@@ -130,13 +131,14 @@ func TestCapabilityMatrix1264(t *testing.T) {
 	check(t, "mandatory CI present", ci, "", "", true)
 	check(t, "no cascade", `"repo":{"enabled":false}`, "invalid_provider", "repository.git", false)
 	// Seed an otherwise ready staging release in the temporary ledger. Change
-	// only workspace access after saving the CI requirement.
+	// only the available resources after saving the CI requirement.
 	for _, tc := range []struct {
 		name              string
 		repos, connectors []string
 		allow             bool
 	}{
 		{"allowed", []string{"existing"}, []string{"ci"}, true},
+		{"repo-missing", []string{"existing"}, []string{"ci"}, false},
 		{"repo-revoked", nil, []string{"ci"}, false},
 		{"ci-revoked", []string{"existing"}, nil, false},
 	} {
@@ -158,6 +160,11 @@ func TestCapabilityMatrix1264(t *testing.T) {
 			}
 
 			svc.WithWorkspaces(map[string]workspace.Workspace{"team": {ID: "team", Repositories: tc.repos, Connectors: tc.connectors}})
+			if tc.name == "repo-missing" {
+				// Workspace membership alone must not keep a removed target usable.
+				svc.WithRepos(nil)
+				t.Cleanup(func() { svc.WithRepos(repos) })
+			}
 			if tc.name == "ci-revoked" {
 				check(t, "CI access removed", ci, "missing_capability", "ci.checks", false)
 			}
