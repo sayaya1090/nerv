@@ -640,6 +640,222 @@ test('CASE-NERV-1288: identical concurrent-entry + revisit scenario eliminates d
   assert.equal(L.getMetrics().deduped, 8, '8 concurrent/revisit calls deduplicated');
 });
 
+test('CASE-NERV-1276: core shell (00~06) delegates domain subtabs, drawers, entity links, endpoints, and route hooks to NervExtensionRegistry', () => {
+  const navSrc = fs.readFileSync(path.join(jsDir, '05-core-routing-nav.js'), 'utf8');
+  const mobileWsSrc = fs.readFileSync(path.join(jsDir, '06-mobile-context-and-workspace.js'), 'utf8');
+  const ctxSrc = fs.readFileSync(path.join(jsDir, '06b-shell-plugin-context.js'), 'utf8');
+
+  // 1. Core shell must not hardcode companion subtabs or direct inbox drawer coupling
+  assert.doesNotMatch(navSrc, /COMPANION_SUBTAB_IDS/, '05-core-routing-nav.js must not hardcode COMPANION_SUBTAB_IDS');
+  assert.doesNotMatch(navSrc, /COMPANION_TAB_PATHS/, '05-core-routing-nav.js must not hardcode COMPANION_TAB_PATHS');
+  assert.doesNotMatch(navSrc, /COMPANION_TAB_ICONS/, '05-core-routing-nav.js must not hardcode COMPANION_TAB_ICONS');
+  assert.doesNotMatch(navSrc, /syncInboxDrawerToggle\(/, '05-core-routing-nav.js must sync drawers via NervExtensionRegistry.resolveDrawers');
+  assert.match(navSrc, /NervExtensionRegistry\.resolveSubtabs\(/, '05-core-routing-nav.js must resolve subtabs declaratively');
+  assert.match(navSrc, /NervExtensionRegistry\.resolveDrawers\(/, '05-core-routing-nav.js must resolve drawers declaratively');
+  assert.match(navSrc, /NervExtensionRegistry\.resolveEndpoint\(/, '05-core-routing-nav.js must resolve endpoints declaratively');
+  assert.match(navSrc, /NervExtensionRegistry\.invokeDeactivate\(/, '05-core-routing-nav.js must invoke plugin deactivation on disable/unregister');
+  assert.match(mobileWsSrc, /NervExtensionRegistry\.resolveWorkspaceSwitchReset\(/, '06-mobile-context-and-workspace.js must delegate workspace reset path to registry');
+  assert.match(mobileWsSrc, /NervExtensionRegistry\.filterAcceptedServerMenus\(/, '06-mobile-context-and-workspace.js must filter menus via registry');
+  assert.match(ctxSrc, /function createShellPluginContext\(/, '06b-shell-plugin-context.js must expose explicit Shell Plugin Context port');
+
+  // 2. Domain JS modules must attach as independent feature plugins via NervExtensionRegistry.attachFeatureModule
+  for (const [file, id] of [
+    ['07-inbox-drawer.js', 'inbox'],
+    ['12-releases-and-peers.js', 'releases'],
+    ['15-seats-cases-and-decisions.js', 'seats'],
+    ['16-work.js', 'cases']
+  ]) {
+    const src = fs.readFileSync(path.join(jsDir, file), 'utf8');
+    assert.match(src, new RegExp(`NervExtensionRegistry\\.attachFeatureModule\\("${id}"`),
+      `${file} must register as feature module "${id}"`);
+    assert.match(src, /\bonDeactivate\s*\(/, `${file} must implement onDeactivate cleanup hook`);
+  }
+});
+
+test('CASE-NERV-1276: disabling or unregistering all domain plugins keeps core shell (dashboard/settings/onboarding) intact with zero residual menus/subtabs/drawers/links', () => {
+  const { registry: R } = loadExtensionRegistry();
+  const serverMenus = [
+    { id: 'dashboard', path: '/dashboard', title: '대시보드' },
+    { id: 'inbox', path: '/inbox', title: '결정 수신함', badge: 3 },
+    { id: 'cases', path: '/work', title: '업무' },
+    { id: 'releases', path: '/releases', title: '릴리즈 및 배포' },
+    { id: 'seats', path: '/companions', title: '컴패니언' },
+    { id: 'agents', path: '/agents', title: '런타임' },
+    { id: 'cost', path: '/cost', title: '비용' }
+  ];
+
+  // Attach mock drawer + deactivation hooks simulating 07-inbox-drawer / 12-releases / 15-seats / 16-work
+  const deactivated = [];
+  const closedDrawers = [];
+  R.attachFeatureModule('inbox', {
+    drawer: { id: 'inbox-drawer', slot: 'toolbar', order: 10, sync: () => {}, close: () => closedDrawers.push('inbox-drawer') },
+    onDeactivate: () => deactivated.push('inbox')
+  });
+  R.attachFeatureModule('releases', { onDeactivate: () => deactivated.push('releases') });
+  R.attachFeatureModule('seats', { onDeactivate: () => deactivated.push('seats') });
+  R.attachFeatureModule('cases', { onDeactivate: () => deactivated.push('cases') });
+
+  // Verify enabled state first
+  assert.equal(R.resolveEndpoint('hub', 'secure'), 'secure/hub');
+  assert.equal(R.resolveEndpoint('releases', 'secure'), 'releases');
+  assert.equal(R.resolveRailParent('agents'), 'seats');
+  assert.equal(R.resolveRailParent('cost'), 'seats');
+  assert.equal(R.isRailVisible('agents'), false);
+  assert.equal(R.isRailVisible('seats'), true);
+  assert.deepEqual(Array.from(R.resolveSubtabs('seats', serverMenus).map(t => t.id)), ['seats', 'agents', 'cost']);
+  assert.equal(R.resolveDrawers().map(d => d.id).join(','), 'inbox-drawer');
+  assert.equal(R.resolveEntityRoute('CASE-1276'), '/work/cases/CASE-1276');
+  assert.equal(R.resolveEntityRoute('REL-1276'), '/releases/REL-1276');
+  assert.equal(R.resolveEntityRoute('RRUN-9'), '/work/runs/RRUN-9');
+  assert.equal(R.resolveWorkspaceSwitchReset('/releases/REL-1'), '/releases');
+
+  // Disable inbox, releases, cases, and unregister seats
+  R.setPluginEnabled('inbox', false);
+  R.invokeDeactivate('inbox', {});
+  R.setPluginEnabled('releases', false);
+  R.invokeDeactivate('releases', {});
+  R.setPluginEnabled('cases', false);
+  R.invokeDeactivate('cases', {});
+  const seatsSnapshot = R.getPlugin('seats');
+  R.unregisterPlugin('seats');
+  R.invokeDeactivate('seats', {});
+
+  // Core shell screens remain fully operational
+  assert.equal(R.matchRoute('/dashboard', serverMenus)?.id, 'dashboard');
+  assert.equal(R.matchRoute('/settings', serverMenus)?.id, 'settings');
+  assert.equal(R.matchRoute('/onboarding', serverMenus)?.id, 'onboarding');
+  assert.deepEqual(Array.from(R.resolveMenus(serverMenus).map(m => m.id)), ['dashboard', 'agents', 'cost']);
+
+  // Disabled/unregistered domain plugins leave zero residual drawers, routes, entity links, or subtab leaks
+  assert.equal(R.resolveDrawers().length, 0, 'inbox drawer must disappear when inbox plugin is disabled');
+  assert.equal(R.resolveEntityRoute('CASE-1276'), '', 'disabled cases plugin must not resolve CASE- entity route');
+  assert.equal(R.resolveEntityRoute('REL-1276'), '', 'disabled releases plugin must not resolve REL- entity route');
+  assert.equal(R.resolveSubtabs('seats', serverMenus).length, 0, 'unregistered seats must not render subtabs');
+  assert.equal(R.matchRoute('/inbox', serverMenus), null);
+  assert.equal(R.matchRoute('/work', serverMenus), null);
+  assert.equal(R.matchRoute('/releases', serverMenus), null);
+  assert.equal(R.matchRoute('/companions', serverMenus), null);
+  assert.deepEqual(closedDrawers, ['inbox-drawer']);
+  assert.deepEqual(deactivated, ['inbox', 'releases', 'cases', 'seats']);
+
+  // Re-enable & re-register cleanly restores everything without duplicates
+  R.setPluginEnabled('inbox', true);
+  R.setPluginEnabled('releases', true);
+  R.setPluginEnabled('cases', true);
+  R.registerPlugin({
+    id: seatsSnapshot.id,
+    builtin: seatsSnapshot.builtin,
+    order: seatsSnapshot.order,
+    extension_points: seatsSnapshot.extension_points,
+    route: seatsSnapshot.route,
+    subtab: seatsSnapshot.subtab,
+    menu: seatsSnapshot.menu
+  });
+  assert.equal(R.matchRoute('/companions', serverMenus)?.id, 'seats');
+  assert.equal(R.resolveDrawers().length, 1);
+  assert.equal(R.resolveEntityRoute('CASE-1276'), '/work/cases/CASE-1276');
+  assert.deepEqual(Array.from(R.resolveSubtabs('seats', serverMenus).map(t => t.id)), ['seats', 'agents', 'cost']);
+});
+
+test('CASE-NERV-1276: each domain plugin individually disables/unregisters without impacting sibling plugins, core shell, agent-dock, or leaving residual listeners', () => {
+  const { registry: R } = loadExtensionRegistry();
+  const serverMenus = [
+    { id: 'dashboard', path: '/dashboard', title: '대시보드' },
+    { id: 'inbox', path: '/inbox', title: '결정 수신함', badge: 2 },
+    { id: 'cases', path: '/work', title: '업무' },
+    { id: 'releases', path: '/releases', title: '릴리즈 및 배포' },
+    { id: 'seats', path: '/companions', title: '컴패니언' },
+    { id: 'agents', path: '/agents', title: '런타임' },
+    { id: 'cost', path: '/cost', title: '비용' }
+  ];
+
+  const domainIds = ['inbox', 'releases', 'cases', 'seats'];
+  const routeById = { inbox: '/inbox', releases: '/releases', cases: '/work', seats: '/companions' };
+  const activeListeners = new Map();
+  const dockState = { caseBindings: new Map([['CASE-1', { seat: 's1' }]]), syncCount: 0, healthy: true };
+
+  // Simulate each plugin attaching its module + scoped listener
+  function mountPluginModule(id) {
+    let calls = 0;
+    const unsub = R.subscribe(() => { calls++; });
+    activeListeners.set(id, { unsub, getCalls: () => calls, reset: () => { calls = 0; } });
+    R.attachFeatureModule(id, {
+      drawer: id === 'inbox' ? { id: 'inbox-drawer', slot: 'toolbar', order: 10, sync: () => {}, close: () => {} } : null,
+      onDeactivate(ctx) {
+        activeListeners.get(id)?.unsub?.();
+        if (id === 'cases') {
+          ctx?.state?.setDockCaseBindings?.(new Map());
+          ctx?.state?.syncDockDestination?.();
+        }
+      }
+    });
+  }
+
+  for (const id of domainIds) mountPluginModule(id);
+
+  const mockCtx = {
+    state: {
+      setDockCaseBindings: v => { dockState.caseBindings = v; },
+      syncDockDestination: () => { dockState.syncCount++; }
+    }
+  };
+
+  // Individually disable -> unregister -> verify sibling plugins, core shell, agent-dock, and zero residual listeners -> re-register
+  for (const target of domainIds) {
+    const siblings = domainIds.filter(id => id !== target);
+    const snapshot = R.getPlugin(target);
+
+    // 1. Disable single plugin
+    assert.equal(R.setPluginEnabled(target, false), true);
+    R.invokeDeactivate(target, mockCtx);
+    assert.equal(R.matchRoute(routeById[target], serverMenus), null, `disabled ${target} must not match route`);
+    assert.equal(R.resolveMenus(serverMenus).some(m => m.id === target), false, `disabled ${target} must be hidden from menus`);
+
+    // Sibling plugins remain active and routable
+    for (const sib of siblings) {
+      assert.equal(R.isPluginEnabled(sib), true, `sibling ${sib} must stay enabled when ${target} is disabled`);
+      assert.equal(R.matchRoute(routeById[sib], serverMenus)?.id, sib, `sibling ${sib} route must stay intact when ${target} is disabled`);
+    }
+
+    // Core shell + agent-dock remain intact
+    assert.equal(R.matchRoute('/dashboard', serverMenus)?.id, 'dashboard');
+    assert.equal(R.matchRoute('/settings', serverMenus)?.id, 'settings');
+    assert.equal(R.matchRoute('/onboarding', serverMenus)?.id, 'onboarding');
+    assert.equal(dockState.healthy, true);
+    if (target === 'cases') {
+      assert.equal(dockState.caseBindings.size, 0, 'cases deactivation must clear dockCaseBindings');
+      assert.ok(dockState.syncCount >= 1, 'cases deactivation must sync agent-dock destination');
+    }
+
+    // 2. Unregister & detach single plugin -> verify zero residual listeners fire on subsequent registry events
+    const listenerHandle = activeListeners.get(target);
+    listenerHandle.reset();
+    assert.equal(R.unregisterPlugin(target), true);
+    assert.equal(R.detachFeatureModule(target), true);
+    R.setPluginEnabled('dashboard', true); // no-op or trigger event via temporary plugin
+    R.registerPlugin({ id: '__probe_' + target, route: { path: '/__probe' } });
+    R.unregisterPlugin('__probe_' + target);
+    assert.equal(listenerHandle.getCalls(), 0, `unregistered ${target} must leave zero residual listeners`);
+
+    // 3. Re-register cleanly and verify full restoration with zero duplicates
+    R.registerPlugin({
+      id: snapshot.id,
+      builtin: snapshot.builtin,
+      order: snapshot.order,
+      extension_points: snapshot.extension_points,
+      route: snapshot.route,
+      subtab: snapshot.subtab,
+      entityLinks: snapshot.entityLinks,
+      menu: snapshot.menu
+    });
+    mountPluginModule(target);
+    assert.equal(R.matchRoute(routeById[target], serverMenus)?.id, target, `re-registered ${target} must route cleanly`);
+    assert.equal(R.resolveMenus(serverMenus).filter(m => m.id === target).length, 1, `re-registered ${target} must not duplicate menus`);
+  }
+
+  for (const h of activeListeners.values()) h.unsub();
+});
+
 test('CASE-NERV-1275: all 6 remaining GWT UI modules (cases/releases/inbox/seats/agents/settings) use Gateway Port with zero direct Host.* calls and pure Java DTO/Mapper tests pass', () => {
   const modules = [
     { mod: 'cases-ui', pkg: 'cases', root: 'Cases' },

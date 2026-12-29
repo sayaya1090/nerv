@@ -20,6 +20,9 @@
 
   function workspaceSwitchResetPath(curPath = appPath()) {
     const p = String(curPath || "");
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveWorkspaceSwitchReset(p);
+    }
     if (p.startsWith("/work/")) return "/work";
     if (p.startsWith("/cases/")) return "/cases";
     if (p.startsWith("/releases/")) return "/releases";
@@ -104,8 +107,9 @@
     }
     document.documentElement.setAttribute("data-zone", zone || "");
     onboardingStatus = data?.onboarding || null;
-    menus = (data.menus || []).filter(m => Object.hasOwn(endpoints, m.id) && (m.path === "/" + m.id || (m.id === "seats" && m.path === "/companions") || (m.id === "cases" && m.path === "/work")))
-      .map(m => m.id === "cases" ? {...m, path: "/work"} : m);
+    menus = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.filterAcceptedServerMenus(data.menus || [], endpoints)
+      : (data.menus || []).filter(m => Object.hasOwn(endpoints, m.id) && m.path === "/" + m.id);
     if (typeof NervExtensionRegistry !== "undefined" && typeof NervExtensionRegistry.applyHostPackageManifest === "function") {
       NervExtensionRegistry.applyHostPackageManifest({ menus, zone, workspace_id: workspaceID }, { strictRevoke: false });
     }

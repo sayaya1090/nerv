@@ -1545,3 +1545,38 @@
       link(wrap, text("more"), appPath() + "?" + next);
     }
   }
+
+  // CASE-NERV-1276: Register Work (cases/routines/runs) as an independent Feature Plugin module
+  // injecting canonical path normalization, work sub-routing, dock case bindings, and cleanup.
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.attachFeatureModule("cases", {
+      routeHooks: {
+        canonicalize: canonicalWorkPath
+      },
+      resolveWorkRoute: workRoute,
+      loadScreenWork: loadScreenWithWork,
+      wrapRenderer: workRenderer,
+      onSnapshot({ body, detail, sameRoute, ctx }) {
+        const bindings = new Map((body?.cases || []).filter(c => c.assigned_seat && c.assigned_session).map(c => [c.case_id, c]));
+        if (ctx?.state?.setDockCaseBindings) ctx.state.setDockCaseBindings(bindings);
+        else dockCaseBindings = bindings;
+        const assigned = detail && bindings.get(detail)?.assigned_seat;
+        const activeDockSeat = ctx?.state?.getDockSeatId ? ctx.state.getDockSeatId() : dockSeatId;
+        const availableSeats = ctx?.state?.getDockSeats ? ctx.state.getDockSeats() : dockSeats;
+        const dockInput = ctx?.ui?.$("dock-input") || $("dock-input");
+        const dockSeatEl = ctx?.ui?.$("dock-seat") || $("dock-seat");
+        if (!sameRoute && assigned && assigned !== activeDockSeat && dockInput && !dockInput.value && availableSeats.some(st => st.seat_id === assigned) && dockSeatEl) {
+          dockSeatEl.value = assigned;
+          dockSeatEl.dispatchEvent(new Event("change"));
+        }
+        if (ctx?.state?.syncDockDestination) ctx.state.syncDockDestination();
+        else if (typeof syncDockDestination === "function") syncDockDestination();
+      },
+      onDeactivate(ctx) {
+        if (ctx?.state?.setDockCaseBindings) ctx.state.setDockCaseBindings(new Map());
+        else if (typeof dockCaseBindings !== "undefined") dockCaseBindings = new Map();
+        ctx?.state?.clearPendingAsyncCases?.();
+        ctx?.state?.syncDockDestination?.();
+      }
+    });
+  }

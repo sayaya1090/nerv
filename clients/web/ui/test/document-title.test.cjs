@@ -9,17 +9,20 @@ const vm = require("node:vm");
 function loadTitleHelpers(locale = "ko", initialTitle = "NERV - 운영 콘솔") {
   const i18nPath = path.resolve(__dirname, `../shell-ui/src/main/i18n/language.${locale}.json`);
   const labels = JSON.parse(fs.readFileSync(i18nPath, "utf8"));
+  const regSrc = fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/webapp/js/01b-ui-extension-registry.js"), "utf8");
   const navSrc = fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/webapp/js/05-core-routing-nav.js"), "utf8");
   const start = navSrc.indexOf("  function safeDecodeURIComponent(");
   const end = navSrc.indexOf("  function makeRailIconSlot(");
   assert.ok(start > 0 && end > start, "title helper block must exist in 05-core-routing-nav.js");
-  const block = navSrc.slice(start, end);
+  const block = regSrc + "\n" + navSrc.slice(start, end);
   const sandbox = {
+    globalThis: {},
     document: {title: initialTitle},
     t: (key, fallback) => labels[key] || fallback,
     appPath: () => "/",
     isDemoConsole: () => /(?:데모|demo)/i.test(initialTitle),
   };
+  sandbox.globalThis = sandbox;
   vm.runInNewContext(block + "\nthis.exports = {detailOf, sanitizeTitleDetailId, publicTitleDetailId, titleMenuLabel, formatDocumentTitle, syncDocumentTitle};", sandbox);
   return sandbox.exports;
 }
