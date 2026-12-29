@@ -188,6 +188,253 @@
     return {valid: errs.length === 0, errors: errs};
   }
 
+  const ONBOARDING_API_VERSION = 1;
+  const ONBOARDING_KNOWN_DIAG_CODES = new Set([
+    "missing_field",
+    "policy_conflict",
+    "scope_mismatch",
+    "connector_permission",
+    "branch_unprotected",
+    "required_check_missing",
+    "workflow_unavailable",
+    "back_merge_policy_mismatch",
+    "back_merge_token_missing",
+    "rate_limited",
+    "provider_unavailable",
+    "unsupported_provider",
+    "ok",
+    "not_applicable",
+  ]);
+
+  function validateMultiStages(rows = []) {
+    const errs = [];
+    const seen = new Set();
+    let completeCount = 0;
+    const list = Array.isArray(rows) ? rows : [];
+    list.forEach((r, idx) => {
+      const pid = String(r?.project_id ?? "").trim();
+      const prUsage = String(r?.pr_usage ?? "").trim();
+      const bmMode = String(r?.back_merge_mode ?? "").trim();
+      const bmWf = String(r?.back_merge_workflow ?? "").trim();
+      const bmCi = String(r?.back_merge_ci ?? "").trim();
+      const bmCheck = String(r?.back_merge_check ?? "").trim();
+      const idKey = idx === 0 ? "prov-stage-staging" : `prov-stage-id-${idx}`;
+      const prKey = `prov-stage-pr-${idx}`;
+      const bmModeKey = `prov-stage-bm-mode-${idx}`;
+      const bmWfKey = `prov-stage-bm-wf-${idx}`;
+      const bmCiKey = `prov-stage-bm-ci-${idx}`;
+      const bmCheckKey = `prov-stage-bm-check-${idx}`;
+
+      if (!pid && !prUsage && !bmMode && list.length > 1) return;
+      if (!pid) {
+        errs.push({fieldId: idKey, msgKey: "setup.val.stageIdRequired"});
+      } else {
+        if (seen.has(pid)) {
+          errs.push({fieldId: idKey, msgKey: "setup.val.stageIdDuplicate"});
+        }
+        seen.add(pid);
+      }
+      if (prUsage !== "allowed" && prUsage !== "forbidden") {
+        errs.push({fieldId: prKey, msgKey: "setup.val.stagePrUsageRequired"});
+      }
+      if (bmMode !== "disabled" && bmMode !== "case" && bmMode !== "actions") {
+        errs.push({fieldId: bmModeKey, msgKey: "setup.val.stageBmModeRequired"});
+      }
+      if (prUsage === "forbidden" && bmMode && bmMode !== "disabled") {
+        errs.push({fieldId: bmModeKey, msgKey: "setup.val.stageForbiddenBackMerge"});
+      }
+      if (bmMode === "actions") {
+        if (!bmWf) errs.push({fieldId: bmWfKey, msgKey: "setup.val.stageBmWorkflowRequired"});
+        if (!bmCi) errs.push({fieldId: bmCiKey, msgKey: "setup.val.stageBmCiRequired"});
+        if (!bmCheck) errs.push({fieldId: bmCheckKey, msgKey: "setup.val.stageBmCheckRequired"});
+      }
+      if (pid) completeCount++;
+    });
+    if (completeCount === 0 && errs.length === 0) {
+      errs.push({fieldId: "prov-stage-staging", msgKey: "setup.val.stageIdRequired"});
+    }
+    return {valid: errs.length === 0, errors: errs};
+  }
+
+  function normalizeStageSpecV1(row = {}, defaults = {}) {
+    const pid = String(row.project_id ?? "").trim();
+    if (!pid) return null;
+    const name = String(row.name ?? "").trim() || pid;
+    const targetRepo = String(row.target_repo_id ?? defaults.target_repo_id ?? "").trim();
+    const defaultBranch = String(row.default_branch ?? "").trim() || "main";
+    const defaultEnv = String(row.default_environment ?? "").trim() || "staging";
+    const ciConn = String(row.ci_connector ?? defaults.ci_connector ?? "").trim();
+    const desc = String(row.description ?? "").trim();
+    const upstreams = Array.isArray(row.upstream_targets)
+      ? row.upstream_targets.map(x => String(x || "").trim()).filter(x => x && x !== pid)
+      : String(row.upstream_targets ?? "").split(",").map(x => x.trim()).filter(x => x && x !== pid);
+
+    const prUsage = String(row.pr_usage ?? "").trim();
+    const bmMode = String(row.back_merge_mode ?? "").trim();
+    const stage = {
+      project_id: pid,
+      name,
+      target_repo_id: targetRepo,
+      default_branch: defaultBranch,
+      default_environment: defaultEnv,
+      ...(ciConn ? {ci_connector: ciConn} : {}),
+      ...(upstreams.length > 0 ? {upstream_targets: upstreams} : {}),
+      ...(desc ? {description: desc} : {}),
+      pr_usage: prUsage,
+      back_merge_mode: bmMode,
+    };
+    if (bmMode === "case" || bmMode === "actions") {
+      stage.back_merge_method = "merge";
+    }
+    if (bmMode === "actions") {
+      const bmWf = String(row.back_merge_workflow ?? "").trim();
+      const bmCi = String(row.back_merge_ci ?? "").trim();
+      const bmCheck = String(row.back_merge_check ?? "").trim();
+      if (bmWf) stage.back_merge_workflow = bmWf;
+      if (bmCi) stage.back_merge_ci = bmCi;
+      if (bmCheck) stage.back_merge_check = bmCheck;
+    }
+
+    // Optional release_policy (only include non-empty subfields)
+    const rpIn = row.release_policy && typeof row.release_policy === "object" ? row.release_policy : {};
+    const rp = {};
+    const branchPrefix = String(rpIn.release_branch_prefix ?? "").trim();
+    const pmv = String(rpIn.post_merge_verifier ?? "").trim();
+    const obs = String(rpIn.observation_source ?? "").trim();
+    if (branchPrefix) rp.release_branch_prefix = branchPrefix;
+    if (pmv) rp.post_merge_verifier = pmv;
+    if (obs) rp.observation_source = obs;
+    if (rpIn.tag && typeof rpIn.tag === "object") {
+      const tWf = String(rpIn.tag.workflow ?? "").trim();
+      const tMs = String(rpIn.tag.milestone_id ?? "").trim();
+      const tVer = String(rpIn.tag.version_input ?? "").trim();
+      const tSha = String(rpIn.tag.sha_input ?? "").trim();
+      const tPref = String(rpIn.tag.prefix ?? "").trim();
+      if (tWf || tMs || tVer || tSha || tPref) {
+        rp.tag = {
+          stage_id: String(rpIn.tag.stage_id ?? "").trim() || pid,
+          ...(tMs ? {milestone_id: tMs} : {}),
+          ...(tWf ? {workflow: tWf} : {}),
+          ...(tVer ? {version_input: tVer} : {}),
+          ...(tSha ? {sha_input: tSha} : {}),
+          ...(tPref ? {prefix: tPref} : {}),
+        };
+      }
+    }
+    if (rpIn.publication && typeof rpIn.publication === "object") {
+      const pObj = {};
+      for (const k of ["method", "target", "branch", "workflow", "publish_step", "commit_format", "evidence_host", "ssh_host"]) {
+        const v = String(rpIn.publication[k] ?? "").trim();
+        if (v) pObj[k] = v;
+      }
+      if (Object.keys(pObj).length > 0) rp.publication = pObj;
+    }
+    if (Object.keys(rp).length > 0) {
+      stage.release_policy = rp;
+    }
+
+    // Optional milestones (delivery.ProjectMilestoneSpec[])
+    if (Array.isArray(row.milestones)) {
+      const msList = [];
+      for (const m of row.milestones) {
+        if (!m || typeof m !== "object") continue;
+        const mid = String(m.milestone_id ?? "").trim();
+        const title = String(m.title ?? "").trim();
+        if (!mid && !title) continue;
+        const mMode = String(m.mode ?? "").trim() || "ci_auto";
+        const mTrig = String(m.trigger ?? "").trim();
+        const item = {
+          milestone_id: mid,
+          title: title || mid,
+          mode: mMode,
+          ...(mTrig ? {trigger: mTrig} : {}),
+        };
+        if (mMode === "ci_auto") {
+          const wf = String(m.workflow ?? "").trim();
+          if (wf) item.workflow = wf;
+        } else if (mMode === "script") {
+          const sc = String(m.script ?? "").trim();
+          if (sc) item.script = sc;
+        }
+        msList.push(item);
+      }
+      if (msList.length > 0) stage.milestones = msList;
+    }
+
+    return stage;
+  }
+
+  function resolveDiagnosticFieldTarget(fieldPath = "") {
+    const raw = String(fieldPath || "").trim();
+    if (!raw) return {stepId: "", fieldId: "", openAdvancedIndex: -1};
+    const stMatch = /^stages\[(\d+)\](?:\.(.+))?$/.exec(raw);
+    if (stMatch) {
+      const idx = Number(stMatch[1]);
+      const rest = String(stMatch[2] || "");
+      const idField = idx === 0 ? "prov-stage-staging" : `prov-stage-id-${idx}`;
+      if (!rest || rest === "project_id") return {stepId: "stages", fieldId: idField, openAdvancedIndex: -1};
+      if (rest === "name") return {stepId: "stages", fieldId: `prov-stage-name-${idx}`, openAdvancedIndex: -1};
+      if (rest === "target_repo_id") return {stepId: "stages", fieldId: `prov-stage-repo-${idx}`, openAdvancedIndex: -1};
+      if (rest === "default_branch") return {stepId: "stages", fieldId: `prov-stage-branch-${idx}`, openAdvancedIndex: -1};
+      if (rest === "default_environment") return {stepId: "stages", fieldId: `prov-stage-env-${idx}`, openAdvancedIndex: -1};
+      if (rest === "ci_connector") return {stepId: "stages", fieldId: `prov-stage-conn-${idx}`, openAdvancedIndex: -1};
+      if (rest === "upstream_targets") return {stepId: "stages", fieldId: `prov-stage-upstreams-${idx}`, openAdvancedIndex: -1};
+      if (rest === "pr_usage") return {stepId: "stages", fieldId: `prov-stage-pr-${idx}`, openAdvancedIndex: -1};
+      if (rest === "back_merge_mode" || rest === "back_merge_method") return {stepId: "stages", fieldId: `prov-stage-bm-mode-${idx}`, openAdvancedIndex: -1};
+      if (rest === "back_merge_workflow") return {stepId: "stages", fieldId: `prov-stage-bm-wf-${idx}`, openAdvancedIndex: -1};
+      if (rest === "back_merge_ci") return {stepId: "stages", fieldId: `prov-stage-bm-ci-${idx}`, openAdvancedIndex: -1};
+      if (rest === "back_merge_check") return {stepId: "stages", fieldId: `prov-stage-bm-check-${idx}`, openAdvancedIndex: -1};
+      if (rest.startsWith("release_policy") || rest.startsWith("milestones")) {
+        return {stepId: "stages", fieldId: idField, openAdvancedIndex: idx};
+      }
+      return {stepId: "stages", fieldId: idField, openAdvancedIndex: -1};
+    }
+    const repoMatch = /^repos\[(\d+)\](?:\.(.+))?$/.exec(raw);
+    if (repoMatch) {
+      const idx = Number(repoMatch[1]);
+      const rest = String(repoMatch[2] || "");
+      const key = rest === "path"
+        ? (idx === 0 ? "prov-repo-path" : `prov-repo-path-${idx}`)
+        : (idx === 0 ? "prov-repo-id" : `prov-repo-id-${idx}`);
+      return {stepId: "repo", fieldId: key, openAdvancedIndex: -1};
+    }
+    const seatMatch = /^seats\[(\d+)\](?:\.(.+))?$/.exec(raw);
+    if (seatMatch) {
+      const idx = Number(seatMatch[1]);
+      const rest = String(seatMatch[2] || "");
+      const key = rest === "delegate"
+        ? (idx === 0 ? "prov-seat-delegate" : `prov-seat-delegate-${idx}`)
+        : (idx === 0 ? "prov-seat-id" : `prov-seat-id-${idx}`);
+      return {stepId: "seats", fieldId: key, openAdvancedIndex: -1};
+    }
+    if (raw.startsWith("integrations")) return {stepId: "connector", fieldId: "prov-conn-name", openAdvancedIndex: -1};
+    if (raw.startsWith("endpoints")) return {stepId: "endpoint", fieldId: "prov-ep-name", openAdvancedIndex: -1};
+    if (raw.startsWith("vaults")) return {stepId: "vault", fieldId: "prov-vault-name", openAdvancedIndex: -1};
+    if (raw.startsWith("workspace")) return {stepId: "workspace", fieldId: "prov-ws-id", openAdvancedIndex: -1};
+    if (raw.startsWith("join_peer")) return {stepId: "join_cluster", fieldId: "prov-join-url", openAdvancedIndex: -1};
+    return {stepId: "", fieldId: "", openAdvancedIndex: -1};
+  }
+
+  function classifyProvisionDiagnostic(diag = {}) {
+    const code = String(diag?.code || "").trim();
+    const rawStatus = String(diag?.status || "").trim().toLowerCase();
+    const isKnownCode = ONBOARDING_KNOWN_DIAG_CODES.has(code);
+    let statusKind = "unknown";
+    if (code === "unsupported_provider") {
+      statusKind = "unsupported";
+    } else if (rawStatus === "pass" && isKnownCode) {
+      statusKind = "pass";
+    } else if (rawStatus === "fail") {
+      statusKind = "fail";
+    } else if (rawStatus === "skipped") {
+      statusKind = "skipped";
+    } else {
+      statusKind = "unknown";
+    }
+    const actionKey = isKnownCode ? `setup.diag.action.${code}` : "setup.diag.action.unknown";
+    return {code, status: rawStatus || "unknown", statusKind, isKnownCode, actionKey};
+  }
+
   const PROVISION_GUIDE_SECTIONS = [
     {
       id: "agent",
@@ -594,7 +841,10 @@
       }
     } else if (stepId === "stages") {
       if (toggles.enableStages) {
-        if (!val("prov-stage-staging") && !val("prov-stage-prod")) {
+        if (Array.isArray(values.__stages)) {
+          const stRes = validateMultiStages(values.__stages);
+          for (const e of stRes.errors) errs.push(e);
+        } else if (!val("prov-stage-staging") && !val("prov-stage-prod")) {
           fail("prov-stage-staging", "setup.val.stageRequired");
         }
       }
