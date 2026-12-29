@@ -54,6 +54,8 @@ const (
 
 // Case ledger fact event vocabulary (must match docs/CONTRACTS.md §1.2).
 const (
+	CaseDispatch              Type = "case.dispatch"
+	SeatRecommended           Type = "case.seat_recommended"
 	CaseRetryUpdated          Type = "case.retry_updated"
 	CaseOpened                Type = "case.opened"
 	EvidenceRecorded          Type = "evidence.recorded"
@@ -97,7 +99,7 @@ func GlobalFactTypes() []Type {
 // CaseFactTypes returns the canonical case ledger vocabulary.
 func CaseFactTypes() []Type {
 	return []Type{
-		CaseOpened, CaseRetryUpdated, EvidenceRecorded, HillMoved, CaseClosed,
+		CaseOpened, CaseDispatch, SeatRecommended, CaseRetryUpdated, EvidenceRecorded, HillMoved, CaseClosed,
 		DecisionRequested, DecisionInquired, DecisionResolved,
 		PactDrafted, PactRevised, PactRatified,
 		CellCheckpoint, CellCompleted, GateEvaluated, HandoffRated, PeerWorkUpdated, AssignmentResultSubmitted,

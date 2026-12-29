@@ -87,7 +87,7 @@
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-primary);
-  font-size: 0.74rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   cursor: pointer;
 }
@@ -102,12 +102,12 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 0.92rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-body-medium-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   color: var(--md-sys-color-on-surface);
 }
 .hub-wiki-count {
-  font-size: 0.72rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 999px;
@@ -122,7 +122,7 @@
   border: 1px dashed var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 0.75rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   cursor: pointer;
 }
@@ -148,7 +148,7 @@
 }
 .hub-wiki-tree-empty {
   margin: 12px 4px;
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 .hub-wiki-folder {
@@ -160,7 +160,7 @@
   gap: 6px;
   padding: 5px 8px;
   border-radius: 7px;
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
   cursor: pointer;
@@ -170,7 +170,7 @@
 .hub-wiki-folder-head::-webkit-details-marker { display: none; }
 .hub-wiki-folder-head::before {
   content: "▸";
-  font-size: 0.72rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   opacity: 0.75;
   transition: transform 140ms ease;
 }
@@ -188,7 +188,7 @@
   white-space: nowrap;
 }
 .hub-wiki-folder-count {
-  font-size: 0.7rem;
+  font-size: var(--md-sys-typescale-label-small-size);
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 999px;
@@ -216,7 +216,7 @@
   border-radius: 7px;
   background: transparent;
   color: var(--md-sys-color-on-surface);
-  font-size: 0.81rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
@@ -252,7 +252,7 @@
 .hub-wiki-item-ver {
   flex: 0 0 auto;
   font-family: var(--nerv-font-mono);
-  font-size: 0.68rem;
+  font-size: var(--md-sys-typescale-label-small-size);
   opacity: 0.72;
 }
 .hub-wiki-side-foot {
@@ -270,7 +270,7 @@
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 0.77rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   cursor: pointer;
 }
@@ -301,7 +301,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 .hub-wiki-crumb-root {
@@ -347,13 +347,13 @@ button.hub-wiki-space-title:hover {
 }
 .hub-home-title {
   margin: 0 0 4px;
-  font-size: 1.45rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-title-large-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   color: var(--md-sys-color-on-surface);
 }
 .hub-home-count {
   font-family: var(--nerv-font-mono);
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
   padding: 4px 10px;
   border-radius: 999px;
@@ -368,8 +368,8 @@ button.hub-wiki-space-title:hover {
 }
 .hub-home-section-title {
   margin: 0 0 10px;
-  font-size: 0.92rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-body-medium-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   color: var(--md-sys-color-on-surface);
 }
 .hub-home-grid {
@@ -402,13 +402,13 @@ button.hub-wiki-space-title:hover {
 }
 .hub-home-folder-title {
   margin: 0;
-  font-size: 0.98rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-title-medium-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   color: var(--md-sys-color-on-surface);
 }
 .hub-home-folder-path {
   font-family: var(--nerv-font-mono);
-  font-size: 0.72rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 .hub-home-doc-list {
@@ -432,7 +432,7 @@ button.hub-wiki-space-title:hover {
   text-align: left;
   cursor: pointer;
   font: inherit;
-  font-size: 0.84rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
 }
 .hub-home-doc-row:hover {
   background: color-mix(in srgb, var(--md-sys-color-primary) 10%, transparent);
@@ -446,7 +446,7 @@ button.hub-wiki-space-title:hover {
 }
 .hub-home-doc-prefix {
   font-family: var(--nerv-font-mono);
-  font-size: 0.74rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 .hub-home-doc-title {
@@ -460,7 +460,7 @@ button.hub-wiki-space-title:hover {
 }
 .hub-home-derived-chip {
   font-family: var(--nerv-font-mono);
-  font-size: 0.68rem;
+  font-size: var(--md-sys-typescale-label-small-size);
   padding: 1px 6px;
   border-radius: 4px;
   background: var(--md-sys-color-secondary-container);
@@ -478,7 +478,7 @@ button.hub-wiki-space-title:hover {
     gap: 8px;
   }
   .hub-home-title {
-    font-size: 1.2rem;
+    font-size: var(--md-sys-typescale-title-large-size);
   }
   .hub-home-folder-inner {
     padding: 12px;
@@ -486,13 +486,13 @@ button.hub-wiki-space-title:hover {
   .hub-home-doc-row {
     padding: 6px;
     gap: 6px;
-    font-size: 0.8rem;
+    font-size: var(--md-sys-typescale-body-small-size);
   }
   .hub-home-doc-right {
     gap: 4px;
   }
   .hub-home-derived-chip {
-    font-size: 0.64rem;
+    font-size: var(--md-sys-typescale-label-small-size);
     padding: 1px 4px;
   }
 }
@@ -528,20 +528,20 @@ button.hub-wiki-space-title:hover {
   gap: 8px;
 }
 .hub-search-result-title {
-  font-weight: 700;
-  font-size: 0.94rem;
+  font-weight: var(--md-sys-typescale-title-small-weight);
+  font-size: var(--md-sys-typescale-body-medium-size);
 }
 .hub-search-result-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 0.76rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 .hub-search-snippet {
   margin: 2px 0 0;
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   line-height: 1.45;
   color: var(--md-sys-color-on-surface-variant);
 }
@@ -550,7 +550,7 @@ button.hub-wiki-space-title:hover {
 }
 .hub-wiki-crumb-seg {
   font-family: var(--nerv-font-mono);
-  font-size: 0.75rem;
+  font-size: var(--md-sys-typescale-body-small-size);
 }
 .hub-wiki-tools {
   display: flex;
@@ -578,8 +578,8 @@ button.hub-wiki-space-title:hover {
 }
 .hub-wiki-doc-title {
   margin: 0;
-  font-size: 1.55rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-headline-small-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   line-height: 1.3;
   letter-spacing: -0.015em;
   color: var(--md-sys-color-on-surface);
@@ -593,7 +593,7 @@ button.hub-wiki-space-title:hover {
 }
 .hub-wiki-uri-code {
   font-family: var(--nerv-font-mono);
-  font-size: 0.74rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   padding: 2px 8px;
   border-radius: 6px;
   background: var(--md-sys-color-surface-container);
@@ -618,7 +618,7 @@ button.hub-wiki-space-title:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -636,7 +636,7 @@ button.hub-wiki-space-title:hover {
   margin: 0;
   color: var(--md-sys-color-primary);
   font-weight: 600;
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   cursor: pointer;
   text-decoration: underline;
 }
@@ -654,7 +654,7 @@ button.hub-wiki-space-title:hover {
   gap: 8px;
 }
 .hub-wiki-lineage-label {
-  font-size: 0.76rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
 }
@@ -703,7 +703,7 @@ button.hub-wiki-space-title:hover {
   min-width: 0;
   padding-top: 6px;
   line-height: 1.7;
-  font-size: 0.93rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
 }
 .hub-wiki-body .md-prose h1,
 .hub-wiki-body .md-prose h2 {
@@ -721,7 +721,7 @@ button.hub-wiki-space-title:hover {
   border-radius: 10px;
   border: 1px dashed var(--md-sys-color-outline-variant);
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 0.86rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   text-align: center;
 }
 .hub-wiki-declass {
@@ -781,7 +781,7 @@ button.hub-wiki-space-title:hover {
     gap: 12px;
   }
   .hub-wiki-doc-title {
-    font-size: 1.24rem;
+    font-size: var(--md-sys-typescale-title-large-size);
   }
   .hub-wiki-byline {
     padding: 10px 12px;
@@ -856,7 +856,7 @@ md-list-item.dossier-item .prune-btn {
   border-radius: var(--md-sys-shape-corner-full);
   background: transparent;
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 0.74rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   cursor: pointer;
 }
@@ -869,7 +869,7 @@ md-list-item.dossier-item .prune-btn {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--nerv-font-mono);
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   line-height: 1.55;
   color: var(--md-sys-color-on-surface);
 }
@@ -1056,12 +1056,12 @@ md-outlined-card .inquiry-send {
   margin-top: 6px;
 }
 .md-prose .md-heading[data-level="1"] {
-  font-size: 1.12rem;
+  font-size: var(--md-sys-typescale-title-medium-size);
   padding-bottom: 4px;
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
 }
 .md-prose .md-heading[data-level="2"] {
-  font-size: 1.02rem;
+  font-size: var(--md-sys-typescale-title-medium-size);
 }
 .md-prose .md-quote {
   padding: 8px 12px;
@@ -1289,7 +1289,7 @@ md-outlined-card .inquiry-send {
     max-width: 100%;
   }
   #railBar md-navigation-tab::part(label) {
-    font-size: 10px;
+    font-size: var(--md-sys-typescale-label-small-size);
     line-height: 12px;
     letter-spacing: -0.01em;
     max-width: 100%;

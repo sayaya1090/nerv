@@ -293,15 +293,6 @@
     },
   ];
 
-  function createProvisionGuideVisibility(mode) {
-    const isInitial = mode === "initial";
-    const vis = Object.create(null);
-    for (const sec of PROVISION_GUIDE_SECTIONS) {
-      vis[sec.id] = isInitial;
-    }
-    return vis;
-  }
-
   function selectedModulesFromToggles(toggles = {}) {
     const out = {};
     for (const mod of PROVISION_FORK_MODULES) {

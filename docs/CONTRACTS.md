@@ -96,6 +96,8 @@
 | | `retro.exported` | `case_id`, `vault`, `rel_path`, `sha256`, `zone`, `authority`(`retrospective_draft` — 미승인 마크다운 회고 노트 내보내기 기록) |
 | | `case.pr_linked` | `connector`, `repo`, `number`, `url`, `head_branch`, `base_branch`, `head_sha`, `title` (자동 PR 워크플로우로 생성·갱신된 케이스 PR 메타데이터 기록) |
 | | `case.workspace_assigned` | `workspace_id`, `prev_workspace_id`, `assigned_session` (워크스페이스 미지정 케이스에 사후 워크스페이스 귀속 및 세션 정합성 반영) |
+| | `case.dispatch` | 조사 요청 출처·요청 ID·좌석과 큐 진입 위치, 인계 및 실제 호출 ID. 미완료 조사 재개는 hill 이동의 follow_up을 원장 순번으로 1회 인수한다. |
+| | `case.seat_recommended` | 재추천 결과가 바뀔 때 `required` (cell_write / repo_read / unknown), `path` (judge / fallback / single / blocked), `selected`, `reason`, `candidates[]` (seat_id, eligible, reason)를 기록한다. 최초 추천과 승인 시 재판정은 각각 `case.opened`와 `hill.moved`의 `seat_recommendation`에 같은 형식으로 기록한다. 재추천 자체는 담당자 변경이나 작업 증빙으로 집계하지 않는다. |
 | | `case.retry_updated` | 명시적 재개 또는 선행 배포 대기 중인 검증 결과와 검증 범위 식별값. 운영자 보류는 결재 원장에서 복원한다. |
 | | `case.release_options_updated` | `target_release_id`, `auto_merge_on_verify` (케이스의 대상 릴리즈 자동 편입 및 검증 완료 시 PR 자동 Merge 옵션 변경) |
 

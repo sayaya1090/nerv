@@ -289,7 +289,7 @@ func TestCompanionWorkloads_ExcludesArchivedAndAbortedCasesFromActiveQueues(t *t
 		{RunID: "run-arch", CaseID: "CASE-ARCH-381", SeatID: "orders-api", Zone: zone.Secure, Mode: "execute", StartedAt: time.Now().UTC().Format(time.RFC3339)},
 		{RunID: "run-abort", CaseID: "CASE-ABORT-1", SeatID: "orders-api", Zone: zone.Secure, Mode: "execute", StartedAt: time.Now().UTC().Format(time.RFC3339)},
 	}
-	directWL := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, []*caseflow.Case{archivedCase, abortedCase}, staleRuns, nil)
+	directWL := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, []*caseflow.Case{archivedCase, abortedCase}, staleRuns, nil, nil)
 	if len(directWL) != 1 || directWL[0].Status != "idle" || len(directWL[0].CurrentWork) != 0 || len(directWL[0].UpcomingWork) != 0 {
 		t.Fatalf("expected archived & aborted cases excluded from current_work/upcoming_work, got %+v", directWL)
 	}
@@ -419,7 +419,7 @@ func TestCompanionWorkloads_DedupRunningLatestTimestampAndUncappedTotals(t *test
 		},
 	}
 
-	wls := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, loaded, activeRuns, nil)
+	wls := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, loaded, activeRuns, nil, nil)
 	if len(wls) != 1 {
 		t.Fatalf("expected 1 workload summary, got %d", len(wls))
 	}
@@ -525,7 +525,7 @@ func TestCompanionWorkloads_ExcludesArchivedCasesFromRecentWork(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 	allSeats, _ := svc.ListSeats(ctx, zone.Secure)
-	wls := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, []*caseflow.Case{cArch, cKeep}, nil, nil)
+	wls := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, []*caseflow.Case{cArch, cKeep}, nil, nil, nil)
 	if len(wls) != 1 {
 		t.Fatalf("expected 1 workload, got %d", len(wls))
 	}
@@ -629,7 +629,7 @@ func TestCompanionWorkloads_TodoProgressSummary(t *testing.T) {
 		Zone:      zone.Secure,
 		StartedAt: time.Now().UTC().Format(time.RFC3339),
 	}}
-	wls := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, []*caseflow.Case{cRun, cQueue, cEmpty}, activeRuns, nil)
+	wls := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, []*caseflow.Case{cRun, cQueue, cEmpty}, activeRuns, nil, nil)
 	if len(wls) != 1 {
 		t.Fatalf("expected 1 workload, got %d", len(wls))
 	}
@@ -771,7 +771,7 @@ func TestCompanionWorkloads_MutualExclusionBetweenQueuedAndDone(t *testing.T) {
 	}
 	allSeats, _ := svc.ListSeats(ctx, zone.Secure)
 	// Include duplicate cInterrupted entry to also verify in-bucket dedup.
-	wls := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, []*caseflow.Case{cInterrupted, cInterrupted, cVerified, cClosed}, nil, nil)
+	wls := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, []*caseflow.Case{cInterrupted, cInterrupted, cVerified, cClosed}, nil, nil, nil)
 	if len(wls) != 1 {
 		t.Fatalf("expected 1 workload summary, got %d", len(wls))
 	}
@@ -820,7 +820,7 @@ func TestBuildCompanionWorkloads_StableOrderAcrossStatusTransitions(t *testing.T
 	runGamma := []app.ActiveRunInfo{{
 		RunID: "run-gamma-1", CaseID: "CASE-G1", SeatID: "gamma-seat", Delegate: "agy", Zone: zone.Secure,
 	}}
-	w1 := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, nil, runGamma, nil)
+	w1 := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, nil, runGamma, nil, nil)
 	if len(w1) != 3 || w1[0].SeatID != "alpha-seat" || w1[1].SeatID != "beta-seat" || w1[2].SeatID != "gamma-seat" {
 		t.Fatalf("expected deterministic SeatID order when gamma is running, got %+v", []string{w1[0].SeatID, w1[1].SeatID, w1[2].SeatID})
 	}
@@ -832,7 +832,7 @@ func TestBuildCompanionWorkloads_StableOrderAcrossStatusTransitions(t *testing.T
 	runBeta := []app.ActiveRunInfo{{
 		RunID: "run-beta-1", CaseID: "CASE-B1", SeatID: "beta-seat", Delegate: "claude", Zone: zone.Secure,
 	}}
-	w2 := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, nil, runBeta, nil)
+	w2 := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, nil, runBeta, nil, nil)
 	if len(w2) != 3 || w2[0].SeatID != "alpha-seat" || w2[1].SeatID != "beta-seat" || w2[2].SeatID != "gamma-seat" {
 		t.Fatalf("expected deterministic SeatID order after status transition, got %+v", []string{w2[0].SeatID, w2[1].SeatID, w2[2].SeatID})
 	}

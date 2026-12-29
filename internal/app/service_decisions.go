@@ -625,6 +625,7 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 	}
 	if c.State != prev {
 		var moveSeat, moveSess string
+		var audit *caseflow.SeatRecommendation
 		if postAppendProposalAdmit && option == "admit_case" {
 			eligibleSeats, seatsErr := s.caseSeats(ctx, c)
 			if seatsErr != nil {
@@ -634,18 +635,21 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			if moveSeat == "" && decItem.CaseProposal != nil {
 				moveSeat = strings.TrimSpace(decItem.CaseProposal.SuggestedSeat)
 			}
-			if moveSeat != "" {
-				if _, ok := eligibleSeats[moveSeat]; !ok {
-					moveSeat = ""
-					c.AssignedSession = ""
-				}
+			explicit := appliedOverride != nil && appliedOverride.AssignedSeat != ""
+			edited := appliedOverride != nil && (appliedOverride.Goal != "" || appliedOverride.Details != "" || appliedOverride.WorkspaceID != "")
+			st, ok := eligibleSeats[moveSeat]
+			required := caseRequirement(c)
+			if appliedOverride != nil && (appliedOverride.Goal != "" || appliedOverride.Details != "") {
+				required = ""
 			}
-			if moveSeat == "" {
+			if !explicit && (edited || !ok || st.Zone != c.Zone || s.IsSeatProvisionIncomplete(ctx, c.Zone, moveSeat) || (required != "" && s.seatExclusion(st, required) != "")) {
 				var err error
-				moveSeat, err = s.pickDefaultSeatForCaseInWorkspace(ctx, c.WorkspaceID, c.Zone, c.ExternalRef, c.Goal)
+				audit, err = s.recommendCase(ctx, c, required)
 				if err != nil {
 					return err
 				}
+				moveSeat = audit.Selected
+				c.AssignedSession = ""
 			}
 			if moveSeat != "" {
 				c.AssignedSeat = moveSeat
@@ -664,11 +668,12 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			}
 		}
 		mvData, _ := json.Marshal(hillMovedPayload{
-			From:            prev,
-			To:              c.State,
-			AssignedSeat:    moveSeat,
-			AssignedSession: moveSess,
-			Reason:          "decision resolved",
+			SeatRecommendation: audit,
+			From:               prev,
+			To:                 c.State,
+			AssignedSeat:       moveSeat,
+			AssignedSession:    moveSess,
+			Reason:             "decision resolved",
 		})
 		evs = append(evs, ledger.Event{
 			Type: ledger.HillMoved, CaseID: caseID, Zone: c.Zone,

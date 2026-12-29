@@ -153,7 +153,7 @@ test('CASE-NERV-593: syncs md-outlined-select initial value before auto-merge gu
   assert.match(css, /\.case-proposal-summary\s*\{[^}]*flex-basis:\s*100%;/s);
   assert.match(css, /\.case-proposal-summary\s*\{[^}]*margin-left:\s*0;/s);
   assert.match(css, /\.case-proposal-summary\s*\{[^}]*justify-content:\s*flex-start;/s);
-  assert.match(css, /\.case-proposal-summary-chip\s*\{[^}]*font-size:\s*0\.79rem;/s);
+  assert.match(css, /\.case-proposal-summary-chip\s*\{[^}]*font-size:\s*var\(--md-sys-typescale-body-small-size\);/s);
   assert.match(css, /\.case-proposal-summary-chip\s*\{[^}]*padding:\s*3px 9px;/s);
   assert.ok(consoleCss.includes('.case-proposal-summary-chip'), 'assembled console.css must include .case-proposal-summary-chip');
 

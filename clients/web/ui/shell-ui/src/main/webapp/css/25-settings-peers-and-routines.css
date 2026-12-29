@@ -153,7 +153,7 @@ details.md-tool-call > summary.md-tool-summary::-webkit-details-marker {
 details.md-tool-call > summary.md-tool-summary::after {
   content: "▸";
   margin-left: auto;
-  font-size: 11px;
+  font-size: var(--md-sys-typescale-label-small-size);
   opacity: 0.7;
   transition: transform 140ms ease;
 }
@@ -165,7 +165,7 @@ details.md-tool-call > summary.md-tool-summary:hover {
 }
 .md-tool-tag {
   font-family: var(--nerv-font-mono);
-  font-size: 11px;
+  font-size: var(--md-sys-typescale-label-small-size);
   padding: 1px 6px;
   border-radius: 4px;
   background: var(--md-sys-color-surface-container-highest);
@@ -180,7 +180,7 @@ details.md-tool-call > summary.md-tool-summary:hover {
 }
 .md-tool-preview {
   font-family: var(--nerv-font-mono);
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -219,7 +219,7 @@ details.md-tool-call > summary.md-tool-summary:hover {
   background: var(--md-sys-color-surface-container);
   color: var(--md-sys-color-on-surface-variant);
   font-family: var(--nerv-font-mono);
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-body-small-size);
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
@@ -368,7 +368,7 @@ md-switch.scanline-switch {
   align-items: center;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 0.74rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
@@ -410,7 +410,7 @@ md-switch.scanline-switch {
   gap: 8px;
 }
 .upgrade-check-result {
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 .seat-remote-publish-bar {
@@ -686,7 +686,7 @@ md-switch.scanline-switch {
 }
 .scheduler-summary-title-row h3 {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--md-sys-typescale-title-medium-size);
 }
 .scheduler-summary-stats {
   display: inline-flex;
@@ -700,7 +700,7 @@ md-switch.scanline-switch {
   gap: 4px;
   padding: 2px 9px;
   border-radius: 999px;
-  font-size: 0.75rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   line-height: 1.4;
   border: 1px solid var(--md-sys-color-outline-variant);
@@ -738,7 +738,7 @@ md-switch.scanline-switch {
   gap: 6px;
   padding: 4px 10px;
   border-radius: 999px;
-  font-size: 0.76rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 500;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
@@ -749,7 +749,7 @@ md-switch.scanline-switch {
 }
 .agent-collapsed-lane-pill .agent-collapsed-lane-count {
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
+  font-weight: var(--md-sys-typescale-title-small-weight);
 }
 .agent-board .lane[data-lane-collapsed="true"],
 .agent-board .carousel-pill[data-lane-collapsed="true"],
@@ -771,7 +771,7 @@ md-switch.scanline-switch {
 }
 .routine-editor-form h5 {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
 }
 .routine-form-grid {
   display: grid;
@@ -816,7 +816,7 @@ md-switch.scanline-switch {
   margin-left: 6px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 0.72rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   line-height: 1.4;
   vertical-align: middle;
@@ -854,7 +854,7 @@ md-switch.scanline-switch {
   gap: 6px 8px;
 }
 .ws-scope-group-head strong {
-  font-size: 0.9rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   color: var(--md-sys-color-on-surface);
 }
 .ws-scope-group-head .sync-scope-badge {
@@ -862,7 +862,7 @@ md-switch.scanline-switch {
 }
 .ws-scope-group-desc {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   line-height: 1.45;
   color: var(--md-sys-color-on-surface-variant);
 }
@@ -892,7 +892,7 @@ md-switch.scanline-switch {
   gap: 6px;
 }
 .provision-join-meta-summary {
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 
@@ -975,15 +975,15 @@ md-switch.scanline-switch {
   align-items: center;
   justify-content: center;
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 0.85rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   letter-spacing: -1px;
   cursor: grab;
   user-select: none;
 }
 .workload-rank-badge {
   font-family: var(--nerv-font-mono);
-  font-size: 0.72rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-body-small-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   color: var(--md-sys-color-primary);
 }
 .workload-order-controls {
@@ -1006,8 +1006,8 @@ md-switch.scanline-switch {
   --md-icon-button-hover-icon-color: var(--md-sys-color-primary);
   width: 32px;
   height: 32px;
-  font-size: 0.85rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-body-medium-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
 }
 .workload-order-btn:focus-visible {
   outline: 2px solid var(--md-sys-color-primary);
@@ -1066,8 +1066,8 @@ md-filter-chip.workload-range-btn {
   gap: 8px;
 }
 .workload-col-title {
-  font-size: 0.84rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-body-medium-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   color: var(--md-sys-color-on-surface);
 }
 .workload-col-count {
@@ -1078,8 +1078,8 @@ md-filter-chip.workload-range-btn {
   height: 20px;
   padding: 0 7px;
   border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-body-small-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   font-variant-numeric: tabular-nums;
 }
 .workload-row-head {
@@ -1101,7 +1101,7 @@ md-filter-chip.workload-range-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 0.88rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   color: var(--md-sys-color-on-surface);
   overflow-wrap: anywhere;
 }
@@ -1113,7 +1113,7 @@ md-filter-chip.workload-range-btn {
 .workload-cell-empty {
   display: inline-block;
   padding: 6px 2px;
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
   opacity: 0.48;
 }
@@ -1193,7 +1193,7 @@ md-filter-chip.workload-range-btn {
 }
 .workload-kcard-id {
   font-family: var(--nerv-font-mono);
-  font-size: 0.7rem;
+  font-size: var(--md-sys-typescale-label-small-size);
   font-weight: 500;
   color: var(--md-sys-color-on-surface-variant);
   overflow: hidden;
@@ -1207,8 +1207,8 @@ md-filter-chip.workload-range-btn {
   flex-shrink: 0;
   padding: 2px 7px;
   border-radius: 999px;
-  font-size: 0.65rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-label-small-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   letter-spacing: 0.01em;
 }
 .workload-kcard-state[data-tone="active"] {
@@ -1242,7 +1242,7 @@ md-filter-chip.workload-range-btn {
   100% { box-shadow: 0 0 0 0 transparent; }
 }
 .workload-kcard-title {
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   line-height: 1.35;
   min-height: 2.7em;
@@ -1258,14 +1258,14 @@ md-filter-chip.workload-range-btn {
   align-items: center;
   gap: 5px;
   min-width: 0;
-  font-size: 0.7rem;
+  font-size: var(--md-sys-typescale-label-small-size);
   line-height: 1.25;
   color: var(--md-sys-color-on-surface-variant);
 }
 .workload-kcard-todo-step {
   flex: 0 0 auto;
   font-family: var(--nerv-font-mono);
-  font-weight: 700;
+  font-weight: var(--md-sys-typescale-title-small-weight);
   font-variant-numeric: tabular-nums;
   padding: 1px 5px;
   border-radius: var(--md-sys-shape-corner-extra-small, 2px);
@@ -1289,7 +1289,7 @@ md-filter-chip.workload-range-btn {
 }
 .workload-kcard-meta {
   font-family: var(--nerv-font-mono);
-  font-size: 0.69rem;
+  font-size: var(--md-sys-typescale-label-small-size);
   color: var(--md-sys-color-on-surface-variant);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1396,13 +1396,13 @@ md-filter-chip.workload-range-btn {
 .workload-deck-count-pill {
   padding: 1px 7px;
   border-radius: 999px;
-  font-size: 0.68rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-label-small-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   background: color-mix(in srgb, var(--md-sys-color-tertiary, var(--md-sys-color-primary)) 16%, transparent);
   color: var(--md-sys-color-tertiary, var(--md-sys-color-primary));
 }
 .workload-deck-hint {
-  font-size: 0.7rem;
+  font-size: var(--md-sys-typescale-label-small-size);
   font-weight: 600;
   color: var(--md-sys-color-primary);
 }
@@ -1415,7 +1415,7 @@ md-filter-chip.workload-range-btn {
   background: var(--md-sys-color-surface-container);
   color: var(--md-sys-color-on-surface-variant);
   font-family: inherit;
-  font-size: 0.7rem;
+  font-size: var(--md-sys-typescale-label-small-size);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1550,7 +1550,7 @@ md-filter-chip.workload-range-btn {
 }
 @layer components {
 .workload-card-meta {
-  font-size: 0.76rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
   font-family: var(--nerv-font-mono);
   overflow: hidden;
@@ -1561,11 +1561,11 @@ md-filter-chip.workload-range-btn {
   flex-shrink: 0;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 0.72rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
 }
 .workload-metrics-text {
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
   font-variant-numeric: tabular-nums;
 }
@@ -1588,8 +1588,8 @@ md-filter-chip.workload-range-btn {
   background: var(--nerv-green, #16a34a);
 }
 .workload-section-label {
-  font-size: 0.72rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-body-small-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   letter-spacing: 0.02em;
   color: var(--md-sys-color-on-surface-variant);
 }
@@ -1600,8 +1600,8 @@ md-filter-chip.workload-range-btn {
   margin: 0;
   padding: 2px 6px;
   border-radius: 6px;
-  font-size: 0.66rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-label-small-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   line-height: 1.2;
   letter-spacing: 0.01em;
   border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 75%, transparent);

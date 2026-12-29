@@ -4793,15 +4793,17 @@
     }
   }
   function publishCaseReport(caseId, provider, target) {
-    const prov = String(provider || "obsidian").toLowerCase();
-    const payload = prov === "confluence"
-      ? {provider: "confluence", connector: String(target || "")}
-      : {provider: "obsidian", vault: String(target || "")};
+    const rawProv = String(provider || "obsidian").trim().toLowerCase();
+    const isObsidian = rawProv === "obsidian" || rawProv === "markdown";
+    const apiProvider = rawProv === "wiki" ? "confluence" : rawProv;
+    const payload = isObsidian
+      ? {provider: "obsidian", vault: String(target || "")}
+      : {provider: apiProvider, connector: String(target || "")};
     return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/retro", payload, {
       doneNotice: res => {
         const dest = res?.retro?.url || res?.retro?.rel_path || caseId;
-        return prov === "confluence"
-          ? t("shell.done.case_wiki", "컨플루언스 완료 보고서를 발행했습니다 ({dest}).", {dest})
+        return !isObsidian
+          ? t("shell.done.case_wiki", "위키 완료 보고서를 발행했습니다 ({dest}).", {dest})
           : t("shell.done.retro", "옵시디언 회고 노트를 내보냈습니다 ({path}).", {path: dest});
       }
     });
@@ -5113,28 +5115,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
     if (sentEpoch === epoch) onDone(JSON.stringify(draft));
-  }
-  function openProgressOnlyConfirm(titleText, bodyText, action) {
-    const dlg = $("confirm");
-    if (!dlg) return false;
-    const titleEl = $("confirm-title");
-    if (titleEl) titleEl.textContent = String(titleText || "");
-    const bodyEl = $("confirm-body");
-    if (bodyEl) bodyEl.textContent = String(bodyText || "");
-    const applyBtn = $("apply");
-    if (applyBtn) applyBtn.disabled = true;
-    const iconSvg = $("confirm-icon");
-    const spec = CONFIRM_ICONS[action?.kind] || CONFIRM_ICONS.merge_release_prs || CONFIRM_ICONS.decision;
-    if (iconSvg && spec) {
-      iconSvg.setAttribute("viewBox", spec[0]);
-      const p = iconSvg.querySelector("path");
-      if (p) p.setAttribute("d", spec[1]);
-    }
-    if (typeof dlg.show === "function") dlg.show();
-    else if (typeof dlg.showModal === "function") dlg.showModal();
-    else dlg.open = true;
-    startConfirmProgress(action);
-    return true;
   }
   const inFlightReleasePlans = new Map();
   async function verifyReleasePlanPersisted(relId) {
@@ -6669,6 +6649,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       else customElements.whenDefined(tagName).then(apply);
     };
     const selectCSS = `
+      :host,
+      .select,
+      .field {
+        resize: none !important;
+      }
       :host(.dock-seat),
       :host(.workspace-picker) {
         min-width: 0 !important;
@@ -6767,6 +6752,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     `;
     attachShadowRule("md-outlined-field", fieldLabelCSS);
     attachShadowRule("md-filled-field", fieldLabelCSS);
+    const textFieldResizeCSS = `
+      :host(:not([type="textarea"])),
+      :host(:not([type="textarea"])) .text-field,
+      :host(:not([type="textarea"])) .field {
+        resize: none !important;
+      }
+    `;
+    attachShadowRule("md-outlined-text-field", textFieldResizeCSS);
+    attachShadowRule("md-filled-text-field", textFieldResizeCSS);
   }
   async function decideHandoff(node,id,action,result) {
     try {
@@ -6946,7 +6940,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function dashWorkloadCellSig(cellItems) {
     if (!cellItems || !cellItems.length) return "";
     return cellItems.map(it => {
-      let s = `${it.kind || ""}:${it.id || ""}@${it.status || ""}~${it.title || ""}|${it.at || ""}`;
+      let s = JSON.stringify([it.progress,it.queue_position]) + `${it.kind || ""}:${it.id || ""}@${it.status || ""}~${it.title || ""}|${it.at || ""}`;
       const tt = Number(it.todo_total) || 0;
       if (tt > 0) s += `#${Number(it.todo_current_index) || 0}/${tt}:${it.todo_current_title || ""}`;
       return s;
@@ -7038,53 +7032,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       };
     });
   }
-  function dashboardDailyTrend(data, currentZone, workspace, filters) {
-    const visible = item => item && (!item.zone || item.zone === currentZone) &&
-      (!workspace || !item.workspace_id || item.workspace_id === workspace);
-    const now = Number(data.at) || Date.now();
-    const dayMs = 86400000;
-    const todayStart = Math.floor(now / dayMs) * dayMs;
-    const buckets = [];
-    for (let i = 6; i >= 0; i--) {
-      const start = todayStart - i * dayMs;
-      buckets.push({start, end: start + dayMs, ok: 0, fail: 0, total: 0});
-    }
-    const addPoint = (ts, failed) => {
-      if (!ts) return;
-      const idx = Math.floor((ts - buckets[0].start) / dayMs);
-      if (idx < 0 || idx >= buckets.length) return;
-      if (failed) buckets[idx].fail++;
-      else buckets[idx].ok++;
-      buckets[idx].total++;
-    };
-    const seen = new Set();
-    if (!filters.type || filters.type === "routine") {
-      for (const r of (data.runs || []).filter(visible)) {
-        if (filters.seat_id && r.seat_id !== filters.seat_id) continue;
-        const key = "rt:" + (r.run_id || r.started_at);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const ts = dashTime(r.finished_at || r.started_at);
-        const failed = ["error", "failed", "interrupted", "backoff", "incomplete"].includes(String(r.status || "").toLowerCase());
-        addPoint(ts, failed);
-      }
-    }
-    if (!filters.type || filters.type === "case") {
-      for (const c of (data.cases || []).filter(c => visible(c) && !c.archived)) {
-        for (const o of (c.recent_outputs || []).filter(visible)) {
-          const seat = o.seat_id || c.assigned_seat;
-          if (filters.seat_id && seat !== filters.seat_id) continue;
-          const key = "c:" + (o.run_id || o.output_id || (c.case_id + ":" + o.created_at));
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const ts = dashTime(o.created_at);
-          const failed = ["error", "failed", "interrupted", "incomplete"].includes(String(o.status || "").toLowerCase());
-          addPoint(ts, failed);
-        }
-      }
-    }
-    return buckets;
-  }
   function dashboardModel(data, currentZone, workspace, filters) {
     const visible = item => item && (!item.zone || item.zone === currentZone) &&
       (!workspace || !item.workspace_id || item.workspace_id === workspace);
@@ -7127,6 +7074,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     for (const [id, c] of cases) {
       const target = c.verification_target, meta = c.dashboard || {};
+      const progress = c.progress || {};
+      if (progress.history) continue;
       const releaseRow = releases.get(target?.release_id);
       const upstream = releaseRow?.blocking_upstreams?.[target?.stage_id];
       const outputs = (c.recent_outputs || []).filter(o => visible(o) && o.case_id === id)
@@ -7136,18 +7085,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const at = dashTime(active?.updated_at || active?.started_at || recent?.created_at || meta.last_at);
       const failed = recent && ["failed","interrupted","incomplete"].includes(recent.status);
       const open = !["closed","verified"].includes(c.state) && !c.aborted;
-      const blocked = open && (meta.held || meta.checked || c.state === "at_risk" || c.state === "blocked" || (c.state === "blocked_on_decision" && !awaiting.has(id)) || c.retry_blocker);
+      const blocked = open && (["blocked","review"].includes(progress.state) || meta.held || meta.checked || c.state === "at_risk" || c.state === "blocked" || (c.state === "blocked_on_decision" && !awaiting.has(id)) || c.retry_blocker);
       if (blocked) {
         const reason = [
+          progress.owner, progress.target, progress.reason,
           meta.checked && target ? target.stage_id + " · " + meta.checked + " " + dashText("checks") : "",
           upstream ? upstream + " · " + dashText("prerequisite") : "",
           c.retry_blocker || (meta.held ? dashText("held") : ""), failed && recent.headline, c.goal
         ].filter(Boolean).join(" · ");
-        const next = [upstream && dashText("finishStage"), meta.held ? dashText("resume") : dashText("inspect")].filter(Boolean).join(" · ");
+        const next = progress.next || [upstream && dashText("finishStage"), meta.held ? dashText("resume") : dashText("inspect")].filter(Boolean).join(" · ");
         action(id, "blocked", meta.checked ? 1 : 2, dashText("blocked"), reason, next, dashCase(id) + (target ? "?tab=runs" : ""),
           dashTime(meta.first_at || meta.last_at) || at, dashTime(meta.last_at) || at, meta.attempts || 1,
           upstream ? "/releases/stages/" + encodeURIComponent(upstream) : "");
-      } else if (open && !active && failed) {
+      } else if (open && !active && failed && !["waiting","queued","ready","decision"].includes(progress.state)) {
         const cause = recent.runtime_error || recent.headline || recent.status;
         const streak = [];
         for (const o of outputs) {
@@ -7158,9 +7108,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           recent.run_id ? dashRun("case", dashCase(id), recent.run_id) : dashCase(id),
           dashTime(streak.at(-1).created_at), at, streak.length);
       }
-      const running = active || (open && !blocked && !failed && ["cell_running","gate_checking","investigating","integrating"].includes(c.state));
+      const running = active;
       const status = running ? delayed(at) ? "delayed" : "running" : open && c.queued ? "scheduled" :
-        failed && data.at - at < 7 * 86400000 ? "failed" : "";
+        !["ready","waiting","decision"].includes(progress.state) && failed && data.at - at < 7 * 86400000 ? "failed" : "";
       if (status) flow("case", id, c.goal, active?.seat_id || c.assigned_seat, status, at, dashCase(id), active?.run_id || recent?.run_id);
     }
     const runs = new Map((data.runs || []).filter(visible).map(r => [r.run_id, r]));
@@ -7236,8 +7186,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     const workList = [...work.values()];
     return {actions:[...actions.values()].sort((a,b) => a.rank-b.rank || (a.first || Infinity)-(b.first || Infinity)),
-      work:workList, owners:[...owners].sort(), deployed:[...deployed.values()], pipeline,
-      trend: dashboardDailyTrend(data, currentZone, workspace, filters)};
+      work:workList, owners:[...owners].sort(), deployed:[...deployed.values()], pipeline};
   }
 
   function mountDashWorkloadShell(root) {
@@ -7499,7 +7448,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       stateLabel = t("agents.workloadOutcomeError", "오류");
       stateTone = "error";
     } else if (cardMode === "queued") {
-      stateLabel = t("agents.workloadOutcomeQueued", "대기");
+      stateLabel = item.queue_position > 0 ? t("agents.workloadOutcomeQueued", "대기") + " #" + item.queue_position :
+        item.progress?.state ? t("cases.progress." + item.progress.state, item.progress.state) : t("agents.workloadOutcomeQueued", "대기");
       stateTone = "warn";
     } else {
       stateLabel = t("agents.workloadOutcomeDone", "완료");
@@ -7516,6 +7466,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     titleDiv.className = "workload-kcard-title";
     titleDiv.textContent = title || id;
     card.append(titleDiv);
+    if (cardMode === "queued" && item.progress && !item.queue_position) {
+      const {owner,target,reason,next} = item.progress;
+      const detail = document.createElement("small");
+      detail.textContent = [owner,target,reason,next].filter(Boolean).join(" · ");
+      detail.style.overflowWrap = "anywhere";
+      card.append(detail);
+    }
 
     const todoTotal = Number(item?.todo_total) || 0;
     card.setAttribute("data-has-todo", todoTotal > 0 ? "true" : "false");
@@ -8064,6 +8021,80 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return [...(pipeline || [])].sort((a, b) => rank(a) - rank(b));
   }
 
+  function buildDashboardSectionSignatures({ model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang }) {
+    const flowBuckets = dashKinds
+      .filter(k => !list || !filters.status || filters.status === k)
+      .map(status => {
+        const rows = model.work
+          .filter(w => w.status === status)
+          .sort((a, b) => status === "scheduled" ? a.at - b.at : b.at - a.at);
+        return list
+          ? [status, rows.map(r => [r.type, r.id, r.title, r.owner || "", seatName(r.owner) || "", r.at ? dashStamp(r.at) : "", r.path, r.run || ""])]
+          : [status, incomplete ? "—" : rows.length];
+      });
+    const flowOwners = [...new Set([...(model.owners || []), filters.seat_id].filter(Boolean))]
+      .map(id => [id, seatName(id)]);
+    const flowSig = JSON.stringify({ lang, list, filters, incomplete, flowOwners, flowBuckets });
+
+    const actionsSig = JSON.stringify({
+      lang,
+      hasErrors: Array.isArray(data.errors) && data.errors.length > 0,
+      items: (model.actions || []).map(item => [
+        item.rank,
+        item.label,
+        item.target,
+        formatDashActionMeta(item),
+        item.reason,
+        item.stage || "",
+        item.next,
+        item.path
+      ])
+    });
+
+    const sortedLive = [...(model.deployed || [])].sort((a, b) => (b.at || 0) - (a.at || 0));
+    const orderedPipeline = prioritizeDashReleases(model.pipeline);
+    const releasesSig = JSON.stringify({
+      lang,
+      hasReleasesMenu,
+      relErr: Array.isArray(data.errors) && data.errors.includes("releases"),
+      live: sortedLive.map(d => [d.stage, d.version || "", Boolean(d.rollback), d.at ? dashStamp(d.at) : "", d.path]),
+      pipeline: orderedPipeline.map(r => [
+        r.id,
+        r.version || "",
+        r.sha ? r.sha.slice(0, 8) : "",
+        r.state || "",
+        r.back || "",
+        r.path,
+        (r.stages || []).map(st => [st.stage, st.state, st.tone, st.path]),
+        r.readiness ? [r.readiness.milestones_passed, r.readiness.milestones_total] : null,
+        summarizeDashReleaseBlockers(r, label("merge"))
+      ])
+    });
+
+    const activeWorkRows = (model.work || [])
+      .filter(w => w.status === "running" || w.status === "delayed")
+      .sort((a, b) => (a.status === "delayed" ? -1 : 1) - (b.status === "delayed" ? -1 : 1) || b.at - a.at);
+    const detailsSig = JSON.stringify({
+      lang,
+      hasWorkloads,
+      incomplete,
+      hasWorkMenu,
+      rows: activeWorkRows.slice(0, 6).map(r => [
+        r.id,
+        r.status,
+        r.type,
+        r.owner || "",
+        seatName(r.owner) || "",
+        r.at ? dashStamp(r.at) : "",
+        r.title || "",
+        r.path,
+        r.run || ""
+      ])
+    });
+
+    return { flowSig, actionsSig, releasesSig, detailsSig, sortedLive, orderedPipeline, activeWorkRows };
+  }
+
   register("dashboard", source => {
     const data = JSON.parse(source);
     const query = new URLSearchParams(location.search);
@@ -8104,7 +8135,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const incomplete = data.errors.some(k => (k === "cases" && filters.type !== "routine") || (k === "routines" && filters.type !== "case"));
     const workloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
     const hasWorkloads = !list && workloads.length > 0;
-    const overviewKey = JSON.stringify({...data, companion_workloads: undefined, hasWorkloads}) + location.search;
+    const hasWorkMenu = menus.some(m => m.path === "/work" || m.id === "cases");
+    const hasReleasesMenu = menus.some(m => m.id === "releases" || m.path === "/releases");
+    const allWorkPath = menus.some(m => m.path === "/work") ? "/work" : "/cases";
+    const {
+      flowSig,
+      actionsSig,
+      releasesSig,
+      detailsSig,
+      sortedLive,
+      orderedPipeline,
+      activeWorkRows
+    } = buildDashboardSectionSignatures({
+      model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang
+    });
+
+    const prevWinX = typeof window !== "undefined" ? (window.scrollX || 0) : 0;
+    const prevWinY = typeof window !== "undefined" ? (window.scrollY || 0) : 0;
+    const deskEl = document.querySelector?.(".desk") || null;
+    const prevDeskTop = deskEl ? (deskEl.scrollTop || 0) : 0;
+
     renderPanel($("nerv-view"), "dashboard-shell", "v1", root => {
       const shell = add(root, "div", "dash");
       add(shell, "div", "dash-slot").dataset.dashSlot = "topbar";
@@ -8118,19 +8168,54 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const overviewSlot = dashShell?.querySelector('[data-dash-slot="overview"]') || $("nerv-view");
     const detailsSlot = dashShell?.querySelector('[data-dash-slot="details"]') || $("nerv-view");
 
-    renderPanel(topbarSlot, "dashboard-topbar", [data.at, data.external_refreshing, data.errors.join(","), lang].join("|"), root => {
-      const top = add(root,"div","dash-top");
-      const sync = add(top,"span","", [label(data.external_refreshing ? "loading" : data.errors.length ? "partial" : "updated"), dashStamp(data.at)].join(" · "));
+    // Mount topbar shell once and patch volatile sync timestamp / alerts in-place
+    renderPanel(topbarSlot, "dashboard-topbar", "v1", root => {
+      const top = add(root, "div", "dash-top");
+      const sync = add(top, "span", "", "");
       sync.id = "dash-sync";
-      sync.setAttribute("role","status");
-      if (!list && menus.some(m => m.path === "/work" || m.id === "cases")) {
-        const allWorkPath = menus.some(m => m.path === "/work") ? "/work" : "/cases";
-        link(top, label("viewAllWork") + " →", allWorkPath, "dash-section-more");
-      }
-      const refresh = add(top,"md-outlined-button","dash-refresh-btn",label("refresh"));
-      refresh.onclick = () => render({refreshing:true});
-      if (data.errors.length) add(root,"p","dash-alert",label("unavailable") + " · " + data.errors.map(label).join(", ")).setAttribute("role","alert");
+      sync.setAttribute("role", "status");
+      const allWorkLink = link(top, "", allWorkPath, "dash-section-more");
+      allWorkLink.dataset.dashTopLink = "work";
+      const refreshBtn = add(top, "md-outlined-button", "dash-refresh-btn", "");
+      refreshBtn.onclick = () => render({refreshing:true});
+      const alertEl = add(root, "p", "dash-alert", "");
+      alertEl.dataset.dashTopAlert = "1";
+      alertEl.setAttribute("role", "alert");
+      alertEl.hidden = true;
     });
+    const syncEl = topbarSlot?.querySelector("#dash-sync");
+    if (syncEl) {
+      const nextSyncText = [label(data.external_refreshing ? "loading" : data.errors.length ? "partial" : "updated"), dashStamp(data.at)].join(" · ");
+      if (syncEl.textContent !== nextSyncText) syncEl.textContent = nextSyncText;
+    }
+    const topWorkLink = topbarSlot?.querySelector('[data-dash-top-link="work"]');
+    if (topWorkLink) {
+      const showWorkLink = !list && hasWorkMenu;
+      topWorkLink.hidden = !showWorkLink;
+      if (showWorkLink) {
+        const nextLinkText = label("viewAllWork") + " →";
+        if (topWorkLink.textContent !== nextLinkText) topWorkLink.textContent = nextLinkText;
+        const nextHref = buildAppURL(allWorkPath);
+        if (topWorkLink.getAttribute("href") !== nextHref) topWorkLink.href = nextHref;
+        topWorkLink.onclick = e => {
+          if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          go(allWorkPath);
+        };
+      }
+    }
+    const topRefreshBtn = topbarSlot?.querySelector(".dash-refresh-btn");
+    if (topRefreshBtn) {
+      const nextRefreshText = label("refresh");
+      if (topRefreshBtn.textContent !== nextRefreshText) topRefreshBtn.textContent = nextRefreshText;
+    }
+    const topAlertEl = topbarSlot?.querySelector('[data-dash-top-alert="1"]');
+    if (topAlertEl) {
+      const hasErr = data.errors.length > 0;
+      topAlertEl.hidden = !hasErr;
+      const nextErrText = hasErr ? label("unavailable") + " · " + data.errors.map(label).join(", ") : "";
+      if (topAlertEl.textContent !== nextErrText) topAlertEl.textContent = nextErrText;
+    }
 
     if (hasWorkloads) {
       const wlScopeKey = dashWorkloadScopeKey(data.agentsZone || zone, data.agentsWorkspaceId || workspaceID);
@@ -8145,18 +8230,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       workloadsSlot.replaceChildren();
     }
 
-    renderPanel(overviewSlot, "dashboard", overviewKey, root => {
-      const grid = add(root,"div","dash-grid");
-      function section(key, extraCls = "") {
-        const box = add(grid,"section",("dash-box dash-" + key + (extraCls ? " " + extraCls : "")));
-        add(box,"h2","",label(key));
-        return box;
-      }
-      const flow = section("flow", list ? "" : "dash-span-full");
+    // Mount stable .dash-grid shell once; each section renders via its own renderPanel
+    renderPanel(overviewSlot, "dashboard-grid-shell", "v1", root => {
+      add(root, "div", "dash-grid");
+    });
+    const grid = overviewSlot?.querySelector(":scope > .dash-grid") || overviewSlot;
+
+    renderPanel(grid, "dashboard-flow", flowSig, root => {
+      const flow = add(root, "section", "dash-box dash-flow" + (list ? "" : " dash-span-full"));
+      add(flow, "h2", "", label("flow"));
       flow.dataset.dashPriority = "primary";
-      const bar = add(flow,"div","dash-bar");
+      const bar = add(flow, "div", "dash-bar");
       function select(key, options) {
-        const input = add(bar,"md-outlined-select","dash-filter-select");
+        const input = add(bar, "md-outlined-select", "dash-filter-select");
         input.setAttribute("name", key);
         input.setAttribute("label", label(key));
         input.setAttribute("aria-label", label(key));
@@ -8175,215 +8261,216 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (typeof input.addEventListener === "function") input.addEventListener("change", onSelectChange);
         else input.onchange = onSelectChange;
       }
-      select("type",["case","routine"]);
-      select("seat_id",[...new Set([...model.owners,filters.seat_id].filter(Boolean))]);
-      select("status",dashKinds);
-      if (incomplete) add(flow,"p","dash-alert",label("partial"));
-      const metrics = add(flow,"div","dash-metrics");
+      select("type", ["case", "routine"]);
+      select("seat_id", [...new Set([...model.owners, filters.seat_id].filter(Boolean))]);
+      select("status", dashKinds);
+      if (incomplete) add(flow, "p", "dash-alert", label("partial"));
+      const metrics = add(flow, "div", "dash-metrics");
       for (const status of dashKinds.filter(k => !list || !filters.status || filters.status === k)) {
         const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
         const count = incomplete ? 0 : rows.length;
         const tone = dashFlowKpiTone(status, count);
-        const metric = link(metrics,"",route({status},true),"dash-kpi");
+        const metric = link(metrics, "", route({status}, true), "dash-kpi");
         metric.dataset.flow = status;
         metric.dataset.tone = tone;
         metric.dataset.zero = !incomplete && rows.length === 0 ? "true" : "false";
-        add(metric,"span","dash-kpi-label",label(status));
-        add(metric,"strong","dash-kpi-count",incomplete ? "—" : rows.length);
+        add(metric, "span", "dash-kpi-label", label(status));
+        add(metric, "strong", "dash-kpi-count", incomplete ? "—" : rows.length);
         if (!list) continue;
-        if (!rows.length && !incomplete && filters.status) add(flow,"p","",label("empty"));
+        if (!rows.length && !incomplete && filters.status) add(flow, "p", "", label("empty"));
         for (const row of rows) {
-          const line = add(flow,"article","dash-row");
-          add(line,"small","",[label(row.type),label(status),seatName(row.owner),dashStamp(row.at)].filter(Boolean).join(" · "));
-          link(line,row.id + " · " + row.title,row.path);
+          const line = add(flow, "article", "dash-row");
+          add(line, "small", "", [label(row.type), label(status), seatName(row.owner), dashStamp(row.at)].filter(Boolean).join(" · "));
+          link(line, row.id + " · " + row.title, row.path);
           if (row.run) {
-            link(line,label("history") + " →",dashRun(row.type, row.path, row.run));
+            link(line, label("history") + " →", dashRun(row.type, row.path, row.run));
           }
         }
       }
       if (list) {
-        if (!filters.status && !model.work.length && !incomplete) add(flow,"p","",label("empty"));
-        link(flow,label("home"),route({},false));
-        return;
+        if (!filters.status && !model.work.length && !incomplete) add(flow, "p", "", label("empty"));
+        link(flow, label("home"), route({}, false));
       }
+    });
 
-      const box = section("actions");
-      box.dataset.dashPriority = "primary";
-      const actionsBody = add(box,"div","dash-actions-list");
-      if (!model.actions.length) add(actionsBody,"p","",label(data.errors.length ? "partial" : "clear"));
-      for (const item of model.actions) {
-        const row = add(actionsBody,"article","dash-row");
-        const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
-        const tone = item.rank <= 0 ? "error" : (item.rank === 1 ? "warn" : "info");
-        row.dataset.priority = prio;
-        row.dataset.tone = tone;
-        const head = add(row,"div","dash-head");
-        const badge = add(head,"strong",item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge",item.label);
-        badge.dataset.tone = tone;
-        add(head,"span","dash-target",item.target);
-        const metaText = formatDashActionMeta(item);
-        if (metaText) add(head,"small","dash-action-meta",metaText);
-        add(row,"p","dash-reason",item.reason);
-        const actionLinks = add(row,"div","dash-action-links");
-        if (item.stage) link(actionLinks,label("upstream"),item.stage,"dash-action-link");
-        link(actionLinks,item.next + " →",item.path,"dash-action-link is-primary");
-      }
-
-      const release = section("releases");
-      release.dataset.dashPriority = "core";
-      if (menus.some(m => m.id === "releases" || m.path === "/releases")) {
-        const relTitle = release.querySelector(":scope > h2");
-        if (relTitle) {
-          const headBar = document.createElement("div");
-          headBar.className = "dash-section-head";
-          relTitle.replaceWith(headBar);
-          headBar.append(relTitle);
-          link(headBar,label("viewAllReleases") + " →","/releases","dash-section-more");
+    if (!list) {
+      renderPanel(grid, "dashboard-actions", actionsSig, root => {
+        const box = add(root, "section", "dash-box dash-actions");
+        add(box, "h2", "", label("actions"));
+        box.dataset.dashPriority = "primary";
+        const actionsBody = add(box, "div", "dash-actions-list");
+        if (!model.actions.length) add(actionsBody, "p", "", label(data.errors.length ? "partial" : "clear"));
+        for (const item of model.actions) {
+          const row = add(actionsBody, "article", "dash-row");
+          const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
+          const tone = item.rank <= 0 ? "error" : (item.rank === 1 ? "warn" : "info");
+          row.dataset.priority = prio;
+          row.dataset.tone = tone;
+          const head = add(row, "div", "dash-head");
+          const badge = add(head, "strong", item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge", item.label);
+          badge.dataset.tone = tone;
+          add(head, "span", "dash-target", item.target);
+          const metaText = formatDashActionMeta(item);
+          if (metaText) add(head, "small", "dash-action-meta", metaText);
+          add(row, "p", "dash-reason", item.reason);
+          const actionLinks = add(row, "div", "dash-action-links");
+          if (item.stage) link(actionLinks, label("upstream"), item.stage, "dash-action-link");
+          link(actionLinks, item.next + " →", item.path, "dash-action-link is-primary");
         }
-      }
-      if (data.errors.includes("releases")) {
-        add(release,"p","dash-alert",label("unavailable"));
-      } else {
-        const relBody = add(release,"div","dash-releases-body");
-        const liveGroup = add(relBody,"div","dash-release-group");
-        liveGroup.dataset.releaseGroup = "live";
-        add(liveGroup,"h3","",label("live"));
-        if (!model.deployed.length) {
-          add(liveGroup,"p","",label("noReceipt"));
-        } else {
-          const sortedLive = [...model.deployed].sort((a, b) => (b.at || 0) - (a.at || 0));
-          const renderLiveRow = (parent, d) => {
-            const a = link(parent,"",d.path,"dash-head dash-release-live-row");
-            add(a,"strong","",d.stage);
-            const verBadge = add(a,"span","dash-release-ver dash-release-state-badge",(d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")));
-            verBadge.dataset.tone = d.rollback ? "blocked" : "done";
-            add(a,"small","",dashStamp(d.at));
-          };
-          renderLiveRow(liveGroup, sortedLive[0]);
-          if (sortedLive.length > 1) {
-            const liveFold = add(liveGroup, "details", "dash-release-more-fold");
-            add(liveFold, "summary", "", label("moreStages").replace("{count}", String(sortedLive.length - 1)));
-            for (const d of sortedLive.slice(1)) renderLiveRow(liveFold, d);
+      });
+
+      renderPanel(grid, "dashboard-releases", releasesSig, root => {
+        const release = add(root, "section", "dash-box dash-releases");
+        add(release, "h2", "", label("releases"));
+        release.dataset.dashPriority = "core";
+        if (hasReleasesMenu) {
+          const relTitle = release.querySelector(":scope > h2");
+          if (relTitle) {
+            const headBar = document.createElement("div");
+            headBar.className = "dash-section-head";
+            relTitle.replaceWith(headBar);
+            headBar.append(relTitle);
+            link(headBar, label("viewAllReleases") + " →", "/releases", "dash-section-more");
           }
         }
-        const candGroup = add(relBody,"div","dash-release-group");
-        candGroup.dataset.releaseGroup = "candidates";
-        add(candGroup,"h3","",label("pipeline"));
-        const orderedPipeline = prioritizeDashReleases(model.pipeline);
-        if (!orderedPipeline.length) {
-          add(candGroup,"p","",label("empty"));
+        if (data.errors.includes("releases")) {
+          add(release, "p", "dash-alert", label("unavailable"));
         } else {
-          const renderCandidateRow = (parent, r) => {
-            const row = add(parent,"article","dash-row");
-            const relTone = dashReleaseStateTone(r);
-            row.dataset.tone = relTone;
-            if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
-            const titleRow = add(row,"div","dash-release-title-row");
-            link(titleRow,[r.version || r.id, r.sha?.slice(0,8)].filter(Boolean).join(" · "),r.path,"dash-release-title");
-            if (r.state) {
-              const stBadge = add(titleRow,"span","dash-release-state-badge",r.state);
-              stBadge.dataset.tone = relTone;
+          const relBody = add(release, "div", "dash-releases-body");
+          const liveGroup = add(relBody, "div", "dash-release-group");
+          liveGroup.dataset.releaseGroup = "live";
+          add(liveGroup, "h3", "", label("live"));
+          if (!sortedLive.length) {
+            add(liveGroup, "p", "", label("noReceipt"));
+          } else {
+            const renderLiveRow = (parent, d) => {
+              const a = link(parent, "", d.path, "dash-head dash-release-live-row");
+              add(a, "strong", "", d.stage);
+              const verBadge = add(a, "span", "dash-release-ver dash-release-state-badge", (d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")));
+              verBadge.dataset.tone = d.rollback ? "blocked" : "done";
+              add(a, "small", "", dashStamp(d.at));
+            };
+            renderLiveRow(liveGroup, sortedLive[0]);
+            if (sortedLive.length > 1) {
+              const liveFold = add(liveGroup, "details", "dash-release-more-fold");
+              liveFold.id = "dash-release-live-more";
+              add(liveFold, "summary", "", label("moreStages").replace("{count}", String(sortedLive.length - 1)));
+              for (const d of sortedLive.slice(1)) renderLiveRow(liveFold, d);
             }
-            if (r.stages?.length) {
-              const stageBar = add(row,"div","dash-stage-bar lineage-bar");
-              stageBar.setAttribute("role","list");
-              stageBar.setAttribute("aria-label",(r.version || r.id) + " · " + label("stageBar"));
-              r.stages.forEach((st, idx) => {
-                if (idx > 0) {
-                  const arrow = add(stageBar,"span","dash-stage-sep","→");
-                  arrow.setAttribute("aria-hidden","true");
+          }
+          const candGroup = add(relBody, "div", "dash-release-group");
+          candGroup.dataset.releaseGroup = "candidates";
+          add(candGroup, "h3", "", label("pipeline"));
+          if (!orderedPipeline.length) {
+            add(candGroup, "p", "", label("empty"));
+          } else {
+            const renderCandidateRow = (parent, r) => {
+              const row = add(parent, "article", "dash-row");
+              const relTone = dashReleaseStateTone(r);
+              row.dataset.tone = relTone;
+              if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
+              const titleRow = add(row, "div", "dash-release-title-row");
+              link(titleRow, [r.version || r.id, r.sha?.slice(0,8)].filter(Boolean).join(" · "), r.path, "dash-release-title");
+              if (r.state) {
+                const stBadge = add(titleRow, "span", "dash-release-state-badge", r.state);
+                stBadge.dataset.tone = relTone;
+              }
+              if (r.stages?.length) {
+                const stageBar = add(row, "div", "dash-stage-bar lineage-bar");
+                stageBar.setAttribute("role", "list");
+                stageBar.setAttribute("aria-label", (r.version || r.id) + " · " + label("stageBar"));
+                r.stages.forEach((st, idx) => {
+                  if (idx > 0) {
+                    const arrow = add(stageBar, "span", "dash-stage-sep", "→");
+                    arrow.setAttribute("aria-hidden", "true");
+                  }
+                  const node = link(stageBar, st.stage, st.path, "dash-stage-node");
+                  node.setAttribute("role", "listitem");
+                  node.dataset.tone = st.tone;
+                  node.setAttribute("aria-label", st.stage + " · " + st.state);
+                });
+              }
+              const {milestones_passed:done, milestones_total:total} = r.readiness || {};
+              if (Number.isInteger(total) && total > 0 && Number.isInteger(done) && done >= 0 && done <= total) {
+                const gateRow = add(row, "div", "dash-gate-progress");
+                const progress = add(gateRow, "md-linear-progress", "dash-gate-bar");
+                progress.value = done / total;
+                progress.dataset.tone = relTone;
+                progress.dataset.passed = String(done);
+                progress.dataset.total = String(total);
+                progress.setAttribute("aria-label", (r.version || r.id) + " · " + label("progress"));
+                add(gateRow, "small", "", label("gatesPassed") + " " + done + " / " + total);
+              } else {
+                add(row, "small", "dash-gate-unknown", label("gatesUnknown"));
+              }
+              const blockerSummary = summarizeDashReleaseBlockers(r, label("merge"));
+              if (blockerSummary.total > 0) {
+                const mobileChip = link(row, label("blockersCount").replace("{count}", String(blockerSummary.total)) + " →", r.path, "dash-blocker-mobile-chip");
+                mobileChip.dataset.tone = relTone === "failed" ? "failed" : "blocked";
+                const desktopList = add(row, "div", "dash-blocker-desktop-list");
+                for (const line of blockerSummary.visible) {
+                  const p = add(desktopList, "p", "dash-blocker-item", line);
+                  p.title = line;
                 }
-                const node = link(stageBar,st.stage,st.path,"dash-stage-node");
-                node.setAttribute("role","listitem");
-                node.dataset.tone = st.tone;
-                node.setAttribute("aria-label",st.stage + " · " + st.state);
-              });
-            }
-            const {milestones_passed:done, milestones_total:total} = r.readiness || {};
-            if (Number.isInteger(total) && total > 0 && Number.isInteger(done) && done >= 0 && done <= total) {
-              const gateRow = add(row,"div","dash-gate-progress");
-              const progress = add(gateRow,"md-linear-progress","dash-gate-bar");
-              progress.value = done / total;
-              progress.dataset.tone = relTone;
-              progress.dataset.passed = String(done);
-              progress.dataset.total = String(total);
-              progress.setAttribute("aria-label",(r.version || r.id) + " · " + label("progress"));
-              add(gateRow,"small","",label("gatesPassed") + " " + done + " / " + total);
-            } else {
-              add(row,"small","dash-gate-unknown",label("gatesUnknown"));
-            }
-            const blockerSummary = summarizeDashReleaseBlockers(r, label("merge"));
-            if (blockerSummary.total > 0) {
-              const mobileChip = link(row, label("blockersCount").replace("{count}", String(blockerSummary.total)) + " →", r.path, "dash-blocker-mobile-chip");
-              mobileChip.dataset.tone = relTone === "failed" ? "failed" : "blocked";
-              const desktopList = add(row, "div", "dash-blocker-desktop-list");
-              for (const line of blockerSummary.visible) {
-                const p = add(desktopList,"p","dash-blocker-item",line);
-                p.title = line;
+                if (blockerSummary.hiddenCount > 0) {
+                  const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
+                  link(desktopList, moreText, r.path, "dash-blocker-more");
+                }
               }
-              if (blockerSummary.hiddenCount > 0) {
-                const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
-                link(desktopList,moreText,r.path,"dash-blocker-more");
-              }
+            };
+            const MAX_VISIBLE_CANDIDATES = 2;
+            for (const r of orderedPipeline.slice(0, MAX_VISIBLE_CANDIDATES)) renderCandidateRow(candGroup, r);
+            if (orderedPipeline.length > MAX_VISIBLE_CANDIDATES) {
+              const moreFold = add(candGroup, "details", "dash-release-more-fold");
+              moreFold.id = "dash-release-candidates-more";
+              add(moreFold, "summary", "", label("moreReleases").replace("{count}", String(orderedPipeline.length - MAX_VISIBLE_CANDIDATES)));
+              for (const r of orderedPipeline.slice(MAX_VISIBLE_CANDIDATES)) renderCandidateRow(moreFold, r);
             }
-          };
-          const MAX_VISIBLE_CANDIDATES = 2;
-          for (const r of orderedPipeline.slice(0, MAX_VISIBLE_CANDIDATES)) renderCandidateRow(candGroup, r);
-          if (orderedPipeline.length > MAX_VISIBLE_CANDIDATES) {
-            const moreFold = add(candGroup, "details", "dash-release-more-fold");
-            add(moreFold, "summary", "", label("moreReleases").replace("{count}", String(orderedPipeline.length - MAX_VISIBLE_CANDIDATES)));
-            for (const r of orderedPipeline.slice(MAX_VISIBLE_CANDIDATES)) renderCandidateRow(moreFold, r);
           }
         }
-      }
-    });
-    if (list) {
-      if (detailsSlot) detailsSlot.replaceChildren();
-      return;
+      });
     }
 
-    if (hasWorkloads) {
+    if (list || hasWorkloads) {
       if (detailsSlot) detailsSlot.replaceChildren();
-      return;
-    }
-
-    renderPanel(detailsSlot, "dashboard-details", overviewKey, root => {
-      const grid = add(root,"div","dash-details-grid");
-      function section(key, extraCls = "") {
-        const box = add(grid,"section",("dash-box dash-" + key + (extraCls ? " " + extraCls : "")));
-        add(box,"h2","",label(key));
-        return box;
-      }
-      const activeBox = section("activeWork", "dash-span-full dash-active-work");
-      activeBox.dataset.dashPriority = "secondary";
-      const activeWorkRows = model.work
-        .filter(w => w.status === "running" || w.status === "delayed")
-        .sort((a,b) => (a.status === "delayed" ? -1 : 1) - (b.status === "delayed" ? -1 : 1) || b.at - a.at);
-      if (incomplete) {
-        add(activeBox,"p","dash-alert",label("partial"));
-      } else if (!activeWorkRows.length) {
-        add(activeBox,"p","",label("noActiveWork"));
-      }
-      if (activeWorkRows.length) {
-        const activeList = add(activeBox,"div","dash-active-list");
-        for (const row of activeWorkRows.slice(0, 6)) {
-          const card = add(activeList,"article","dash-row dash-active-row");
-          card.dataset.tone = row.status === "delayed" ? "warn" : "info";
-          const head = add(card,"div","dash-head");
-          add(head,"strong",row.status === "delayed" ? "dash-alert" : "",label(row.status));
-          add(head,"span","dash-target",row.id);
-          add(head,"small","dash-action-meta",[label(row.type), seatName(row.owner) || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
-          link(card,row.title || row.id,row.path);
-          if (row.run) {
-            link(card,label("history") + " →",dashRun(row.type, row.path, row.run),"dash-action-link");
+    } else {
+      renderPanel(detailsSlot, "dashboard-details", detailsSig, root => {
+        const gridEl = add(root, "div", "dash-details-grid");
+        const activeBox = add(gridEl, "section", "dash-box dash-activeWork dash-span-full dash-active-work");
+        add(activeBox, "h2", "", label("activeWork"));
+        activeBox.dataset.dashPriority = "secondary";
+        if (incomplete) {
+          add(activeBox, "p", "dash-alert", label("partial"));
+        } else if (!activeWorkRows.length) {
+          add(activeBox, "p", "", label("noActiveWork"));
+        }
+        if (activeWorkRows.length) {
+          const activeList = add(activeBox, "div", "dash-active-list");
+          for (const row of activeWorkRows.slice(0, 6)) {
+            const card = add(activeList, "article", "dash-row dash-active-row");
+            card.dataset.tone = row.status === "delayed" ? "warn" : "info";
+            const head = add(card, "div", "dash-head");
+            add(head, "strong", row.status === "delayed" ? "dash-alert" : "", label(row.status));
+            add(head, "span", "dash-target", row.id);
+            add(head, "small", "dash-action-meta", [label(row.type), seatName(row.owner) || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
+            link(card, row.title || row.id, row.path);
+            if (row.run) {
+              link(card, label("history") + " →", dashRun(row.type, row.path, row.run), "dash-action-link");
+            }
           }
         }
-      }
-      if (menus.some(m => m.path === "/work" || m.id === "cases")) {
-        const allWorkPath = menus.some(m => m.path === "/work") ? "/work" : "/cases";
-        link(activeBox,label("viewAllWork") + " →",allWorkPath,"dash-view-all-work");
-      }
-    });
+        if (hasWorkMenu) {
+          link(activeBox, label("viewAllWork") + " →", allWorkPath, "dash-view-all-work");
+        }
+      });
+    }
+
+    if (prevWinY > 0 && typeof window !== "undefined" && Math.abs((window.scrollY || 0) - prevWinY) > 1) {
+      window.scrollTo(prevWinX, prevWinY);
+    }
+    if (deskEl && prevDeskTop > 0 && Math.abs((deskEl.scrollTop || 0) - prevDeskTop) > 1) {
+      deskEl.scrollTop = prevDeskTop;
+    }
   });
   // ============================================================================
   // CASE-NERV-861: Routine Execution History (/routines & /routines/<id>?run=RRUN-...)
@@ -10618,15 +10705,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     },
   ];
 
-  function createProvisionGuideVisibility(mode) {
-    const isInitial = mode === "initial";
-    const vis = Object.create(null);
-    for (const sec of PROVISION_GUIDE_SECTIONS) {
-      vis[sec.id] = isInitial;
-    }
-    return vis;
-  }
-
   function selectedModulesFromToggles(toggles = {}) {
     const out = {};
     for (const mod of PROVISION_FORK_MODULES) {
@@ -12524,7 +12602,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "",
       {
         required: true,
-        placeholder: "sayaya1090/nerv",
+        placeholder: "my-org/my-repo",
         supportingText: t("setup.hint.connRepo", "owner/repo 형식"),
       }
     );
@@ -12547,7 +12625,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (!connAuthField.value || connAuthField.value === "GITHUB_TOKEN") connAuthField.value = "GITLAB_TOKEN";
       } else {
         connRepoField.setAttribute("label", t("setup.field.connRepo", "GitHub 저장소 (owner/repo)") + " *");
-        connRepoField.setAttribute("placeholder", "sayaya1090/nerv");
+        connRepoField.setAttribute("placeholder", "my-org/my-repo");
         if (!connAuthField.value || connAuthField.value === "GITLAB_TOKEN") connAuthField.value = "GITHUB_TOKEN";
       }
     });
@@ -13955,10 +14033,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return [workspaceID || "node", dockSeatId || "default"].join(":");
   }
 
+  function formatDockUnreadCount(count) {
+    const n = Math.max(0, Math.floor(Number(count) || 0));
+    if (n <= 0) return "";
+    return n > 99 ? "99+" : String(n);
+  }
+
   function totalUnreadDockCount() {
     let total = 0;
     for (const k of Object.keys(dockUnreadBySeat)) {
-      total += Number(dockUnreadBySeat[k] || 0);
+      total += Math.max(0, Number(dockUnreadBySeat[k] || 0));
     }
     return total;
   }
@@ -13993,6 +14077,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function hydrateDockSeatHistory(inquiriesMap, preferredSessions, incremental = false) {
     if (!inquiriesMap || typeof inquiriesMap !== "object") return;
+    let unreadChanged = false;
     for (const s of dockSeats) {
       const id = s.seat_id;
       const thread = getDockMessages(id);
@@ -14065,8 +14150,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         if (incremental && !msg.requestId && (!dockOpen || dockSeatId !== id)) {
           dockUnreadBySeat[id] = (dockUnreadBySeat[id] || 0) + 1;
+          unreadChanged = true;
         }
       }
+    }
+    if (unreadChanged && typeof updateDockHeaderCounts === "function") {
+      updateDockHeaderCounts();
     }
   }
 
@@ -14623,6 +14712,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     code: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
     doc: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
     copy: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    "copy-plain": '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><line x1="8" y1="11" x2="16" y2="11"/><line x1="8" y1="15" x2="13" y2="15"/></svg>',
     check: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
     report: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>'
   };
@@ -14749,12 +14839,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (drawer) drawer.classList.remove("is-opening");
         });
       }
-      markDockSeatRead(dockSeatId);
-      const badge = $("dock-badge");
-      if (badge) {
-        const unread = totalUnreadDockCount();
-        badge.textContent = String(unread);
-        badge.hidden = unread === 0;
+      if (typeof updateDockHeaderCounts === "function") {
+        updateDockHeaderCounts();
+      } else {
+        markDockSeatRead(dockSeatId);
+        const badge = $("dock-badge");
+        if (badge) {
+          const unread = totalUnreadDockCount();
+          badge.textContent = formatDockUnreadCount(unread) || "0";
+          badge.hidden = unread === 0;
+        }
       }
       scrollDockToBottom(true);
       return;
@@ -15010,7 +15104,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function makeDockMdSelectOption(value, label, selected = false, supportingText = "") {
     const opt = document.createElement("md-select-option");
+    const cleanLabel = String(label || "");
     opt.setAttribute("value", value);
+    opt.setAttribute("display-text", cleanLabel);
+    try { opt.displayText = cleanLabel; } catch {}
     if (selected) {
       opt.setAttribute("selected", "");
       opt.selected = true;
@@ -15018,7 +15115,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const headline = document.createElement("div");
     headline.setAttribute("slot", "headline");
     headline.className = "dock-select-headline";
-    headline.textContent = label;
+    headline.textContent = cleanLabel;
     opt.append(headline);
     if (supportingText) {
       const sup = document.createElement("div");
@@ -15026,9 +15123,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       sup.className = "dock-select-supporting";
       sup.textContent = supportingText;
       opt.append(sup);
-      opt.title = `${label} · ${supportingText}`;
+      opt.title = `${cleanLabel} · ${supportingText}`;
     } else {
-      opt.title = String(label || "");
+      opt.title = cleanLabel;
     }
     return opt;
   }
@@ -15065,7 +15162,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         try { sel.selectedIndex = matchedIdx; } catch {}
       }
       if (matchedOpt && "displayText" in sel) {
-        const labelText = (matchedOpt.querySelector?.('[slot="headline"]')?.textContent || matchedOpt.textContent || "").trim();
+        const labelText = (matchedOpt.getAttribute?.("display-text") || matchedOpt.querySelector?.('[slot="headline"]')?.textContent || matchedOpt.textContent || "").trim();
         if (labelText && sel.displayText !== labelText) {
           try { sel.displayText = labelText; } catch {}
         }
@@ -15102,6 +15199,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
       syncDockMdSelectValue(seatSel, dockSeatId);
+      if (typeof syncDockSeatUnreadBadges === "function") {
+        syncDockSeatUnreadBadges();
+      }
     }
     if (typeof syncDockDestination === "function") {
       syncDockDestination();
@@ -15181,6 +15281,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       applyDockLiveTails(dockSnapshotTails);
       notifyAsyncCaseStream(data?.active_runs || []);
       updateDockSeatTitle();
+      if (typeof updateDockHeaderCounts === "function") updateDockHeaderCounts();
       emitDockTarget();
       emitDockBusy();
       if (seatsChanged) renderDockMessages();
@@ -15753,6 +15854,68 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (lang.toLowerCase() === "mermaid" || lang.toLowerCase() === "mmd") {
             parent.append(createMermaidBlock(codeText, "", { scrollDock: Boolean(opts.scrollDock) }));
           } else {
+            const wrap = document.createElement("div");
+            wrap.className = "md-code-wrap";
+            if (lang) wrap.dataset.lang = lang;
+
+            const head = document.createElement("div");
+            head.className = "md-code-head";
+            if (lang) {
+              const langEl = document.createElement("span");
+              langEl.className = "md-code-lang";
+              langEl.textContent = lang;
+              head.append(langEl);
+            }
+            const copyCodeBtn = document.createElement("md-icon-button");
+            copyCodeBtn.type = "button";
+            copyCodeBtn.className = "dock-mini-btn is-icon-only md-code-copy-btn";
+            const copyLabel = t("dock.copyCode", "코드 복사");
+            const copiedLabel = t("dock.copied", "복사됨");
+            if (typeof setDockIconBtn === "function") {
+              setDockIconBtn(copyCodeBtn, "copy", copyLabel, copyLabel);
+            } else {
+              copyCodeBtn.setAttribute("aria-label", copyLabel);
+              copyCodeBtn.title = copyLabel;
+            }
+            copyCodeBtn.onclick = async () => {
+              const rawCode = code.textContent || "";
+              try {
+                if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                  await navigator.clipboard.writeText(rawCode);
+                } else {
+                  const ta = document.createElement("textarea");
+                  ta.value = rawCode;
+                  ta.style.position = "fixed";
+                  ta.style.opacity = "0";
+                  document.body.append(ta);
+                  ta.select();
+                  document.execCommand("copy");
+                  ta.remove();
+                }
+                copyCodeBtn.dataset.copied = "true";
+                if (typeof setDockIconBtn === "function") {
+                  setDockIconBtn(copyCodeBtn, "check", copiedLabel, copiedLabel);
+                } else {
+                  copyCodeBtn.setAttribute("aria-label", copiedLabel);
+                  copyCodeBtn.title = copiedLabel;
+                }
+                setTimeout(() => {
+                  delete copyCodeBtn.dataset.copied;
+                  if (typeof setDockIconBtn === "function") {
+                    setDockIconBtn(copyCodeBtn, "copy", copyLabel, copyLabel);
+                  } else {
+                    copyCodeBtn.setAttribute("aria-label", copyLabel);
+                    copyCodeBtn.title = copyLabel;
+                  }
+                }, 1400);
+              } catch {
+                if (typeof showToast === "function") {
+                  showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
+                }
+              }
+            };
+            head.append(copyCodeBtn);
+
             const pre = document.createElement("pre");
             pre.className = "md-code-block";
             if (lang) pre.dataset.lang = lang;
@@ -15760,7 +15923,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             if (lang) code.dataset.lang = lang;
             code.textContent = codeText;
             pre.append(code);
-            parent.append(pre);
+            wrap.append(head, pre);
+            parent.append(wrap);
           }
           break;
         }
@@ -16713,6 +16877,55 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {label: parts.join(" / "), tooltip: tip.join("\n")};
   }
 
+  function syncDockSeatUnreadBadges() {
+    const sel = $("dock-seat");
+    if (!sel || typeof sel.querySelectorAll !== "function") return;
+    const opts = Array.from(sel.querySelectorAll("md-select-option"));
+    let otherUnread = 0;
+    for (const opt of opts) {
+      const seatId = opt.getAttribute("value") || "";
+      const count = Math.max(0, Math.floor(Number(dockUnreadBySeat[seatId] || 0)));
+      if (seatId && seatId !== dockSeatId) otherUnread += count;
+      const baseLabel = (opt.getAttribute("display-text") || opt.querySelector?.('[slot="headline"]')?.textContent || "").trim();
+      let badgeEl = opt.querySelector(".dock-seat-unread-badge");
+      if (count > 0) {
+        const badgeText = formatDockUnreadCount(count);
+        if (!badgeEl) {
+          badgeEl = document.createElement("span");
+          badgeEl.setAttribute("slot", "end");
+          badgeEl.className = "dock-seat-unread-badge";
+          badgeEl.setAttribute("aria-hidden", "true");
+          opt.append(badgeEl);
+        }
+        badgeEl.textContent = badgeText;
+        badgeEl.hidden = false;
+        if (badgeEl.dataset) badgeEl.dataset.unreadCount = String(count);
+        const ariaLabel = t("dock.seatUnreadOptionAria", "{companion}, 읽지 않은 메시지 {count}건", {companion: baseLabel || seatId, count: badgeText});
+        opt.setAttribute("aria-label", ariaLabel);
+        opt.title = ariaLabel;
+      } else {
+        if (badgeEl) badgeEl.remove();
+        opt.removeAttribute("aria-label");
+        if (baseLabel) opt.title = baseLabel;
+      }
+      if (baseLabel) {
+        if (opt.getAttribute("display-text") !== baseLabel) opt.setAttribute("display-text", baseLabel);
+        if ("displayText" in opt && opt.displayText !== baseLabel) {
+          try { opt.displayText = baseLabel; } catch {}
+        }
+      }
+    }
+    const otherText = formatDockUnreadCount(otherUnread);
+    sel.classList.toggle("has-unread-others", otherUnread > 0);
+    if (otherUnread > 0) {
+      sel.setAttribute("data-other-unread", otherText);
+      sel.setAttribute("aria-label", t("dock.selectSeatUnread", "대화할 에이전트 선택 (다른 컴패니언 미읽음 {count}건)", {count: otherText}));
+    } else {
+      sel.removeAttribute("data-other-unread");
+      sel.setAttribute("aria-label", t("dock.selectSeat", "대화할 에이전트 선택"));
+    }
+  }
+
   function updateDockHeaderCounts() {
     const badge = $("dock-badge");
     const count = $("dock-drawer-count");
@@ -16720,9 +16933,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (dockOpen) markDockSeatRead(dockSeatId);
     if (badge) {
       const unread = totalUnreadDockCount();
-      badge.textContent = String(unread);
+      badge.textContent = formatDockUnreadCount(unread) || "0";
       badge.hidden = unread === 0;
     }
+    syncDockSeatUnreadBadges();
     if (count) count.textContent = String(messages.length);
   }
 
@@ -17426,17 +17640,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (/seat-model-select|model-select|route/.test(s)) return 3;
     if (/seat-custom-model-input|-model$/.test(s)) return 4;
     return 2;
-  }
-
-  function openAncestorDetails(el) {
-    activateAncestorTabPanel(el);
-    let cur = el ? el.parentElement : null;
-    while (cur) {
-      if (String(cur.tagName || "").toUpperCase() === "DETAILS" && !cur.open) {
-        cur.open = true;
-      }
-      cur = cur.parentElement;
-    }
   }
 
   function matchSelectOption(opts, rawVal, getVal, getLabel) {
@@ -19571,16 +19774,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
           }
         };
-        const plainCopyBtn = document.createElement("button");
+        const plainCopyBtn = document.createElement("md-icon-button");
         plainCopyBtn.type = "button";
-        plainCopyBtn.className = "dock-mini-btn dock-copy-plain-btn";
-        plainCopyBtn.textContent = t("dock.copyPlain", "서식 없이 복사");
-        plainCopyBtn.title = t("dock.copyPlainTitle", "마크다운 서식을 제거한 순수 원문 복사");
+        plainCopyBtn.className = "dock-mini-btn is-icon-only dock-copy-plain-btn";
+        setDockIconBtn(plainCopyBtn, "copy-plain", t("dock.copyPlain", "서식 없이 복사"), t("dock.copyPlainTitle", "마크다운 서식을 제거한 순수 원문 복사"));
         plainCopyBtn.onclick = async () => {
           try {
             await navigator.clipboard.writeText(stripMarkdownToPlainText(parsed.answer || msg.text || ""));
-            plainCopyBtn.textContent = t("dock.copied", "복사됨");
-            setTimeout(() => { plainCopyBtn.textContent = t("dock.copyPlain", "서식 없이 복사"); }, 1400);
+            setDockIconBtn(plainCopyBtn, "check", t("dock.copied", "복사됨"), t("dock.copied", "복사됨"));
+            setTimeout(() => { setDockIconBtn(plainCopyBtn, "copy-plain", t("dock.copyPlain", "서식 없이 복사"), t("dock.copyPlainTitle", "마크다운 서식을 제거한 순수 원문 복사")); }, 1400);
           } catch {
             showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
           }

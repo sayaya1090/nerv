@@ -13,6 +13,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -300,8 +301,8 @@ type liveChatResumeDelegate struct {
 	explicitNeedsInput bool
 }
 
-func (d *liveChatResumeDelegate) Name() string                  { return "magi" }
-func (d *liveChatResumeDelegate) ModelFamily() string           { return "test" }
+func (d *liveChatResumeDelegate) Name() string                            { return "magi" }
+func (d *liveChatResumeDelegate) ModelFamily() string                     { return "test" }
 func (d *liveChatResumeDelegate) Interrupt(context.Context, string) error { return nil }
 func (d *liveChatResumeDelegate) Probe(context.Context) (port.ProbeResult, error) {
 	return port.ProbeResult{}, nil
@@ -309,7 +310,11 @@ func (d *liveChatResumeDelegate) Probe(context.Context) (port.ProbeResult, error
 func (d *liveChatResumeDelegate) TemplateCapabilities() []archetype.Capability {
 	return []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite}
 }
-func (d *liveChatResumeDelegate) Consult(context.Context, port.ConsultRequest) (port.RunOutput, error) {
+func (d *liveChatResumeDelegate) Consult(_ context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+	if req.SeatID == "reader" {
+		d.svc.markRunHadInFlightChat(req.RunID)
+		return port.RunOutput{Text: "등록해 드릴까요?"}, nil
+	}
 	return port.RunOutput{}, nil
 }
 func (d *liveChatResumeDelegate) Verify(context.Context, port.VerifyRequest) (port.RunOutput, error) {
@@ -351,13 +356,14 @@ func (d *liveChatResumeDelegate) Execute(ctx context.Context, req port.ExecuteRe
 	return port.RunOutput{Text: "실시간 대화 후 중단된 작업을 이어서 완료하고 검증했습니다."}, nil
 }
 
-type liveChatClarifyJudge struct{}
+type liveChatClarifyJudge struct{ completions int }
 
 func (j *liveChatClarifyJudge) Judge(_ context.Context, _ string, raw any) (port.Judgment, error) {
 	evidence, _ := raw.(map[string]any)
 	if _, isCompletion := evidence["repository_change"]; !isCompletion {
 		return port.Judgment{IDs: []string{"magi"}}, nil
 	}
+	j.completions++
 	changed, _ := evidence["repository_change"].(bool)
 	result, _ := evidence["result"].(string)
 	if !changed && strings.Contains(result, "등록해 드릴까요?") {
@@ -504,4 +510,88 @@ func TestSolveCaseAutonomously_ExplicitNeedsUserInputStillEscalatesAfterLiveChat
 	if !foundClarify {
 		t.Fatalf("expected pending KindAgentClarify decision for explicit NeedsUserInput, got %+v", loaded.Decisions)
 	}
+}
+
+func TestConsultResumeLiveChatSkipsCompletion(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := setupLiveChatAutonomousTest(t, "CASE-DOCK", false)
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:11434/v1", FallbackModel: "m1", ApprovedForSecure: true}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{SeatID: "reader", ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure, RepoID: "default", Delegate: "magi", EndpointProfile: "local", Model: "m1", AllowedNamespaces: []string{"services/**"}}, ep); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: "CASE-DOCK", SeatID: "reader"})
+	if err != nil || !strings.Contains(res.Output, "실시간 문의 응답") {
+		t.Fatal(res, err)
+	}
+	if n := svc.judges[zone.Secure].(*liveChatClarifyJudge).completions; n != 0 {
+		t.Fatalf("live chat judged %d times", n)
+	}
+	c, events, err := svc.LoadCaseWithEvents(ctx, "CASE-DOCK")
+	if err != nil || len(c.Decisions) > 0 || svc.CaseProgress(ctx, c, events).State != "ready" {
+		t.Fatal(c, err)
+	}
+}
+
+func TestConsultResumeClaimGuards(t *testing.T) {
+	ctx := t.Context()
+	s, _ := setupLiveChatAutonomousTest(t, "CASE-GUARD", false)
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:11434/v1", FallbackModel: "m1", ApprovedForSecure: true}
+	if err := s.ProvisionSeat(ctx, archetype.Seat{SeatID: "reader", ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure, RepoID: "default", Delegate: "magi", EndpointProfile: "local", Model: "m1", AllowedNamespaces: []string{"services/**"}}, ep); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: "CASE-GUARD", SeatID: "reader"}); err != nil {
+		t.Fatal(err)
+	}
+	c, events, err := s.LoadCaseWithEvents(ctx, "CASE-GUARD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, seq := lastResume(events)
+	if seq == 0 {
+		t.Fatal("no resume")
+	}
+	d := CaseDispatch{Source: "consult_resume", Request: "guard", Seat: "reader", ResumeSeq: seq}
+	for _, scope := range []MCPCallerScope{{Role: zone.RoleViewer}, {Role: zone.RoleOperator, WorkspaceID: "other"}, {Role: zone.RoleOperator, CaseID: "other"}} {
+		if err := s.ClaimDispatch(WithMCPCallerScope(ctx, scope), c, d); err == nil {
+			t.Fatal("unauthorized claim", scope)
+		}
+	}
+	// Even without a write-capable engine surface, a writer must not inherit QA.
+	copyCase := *c
+	copyCase.AssignedSeat = "magi"
+	m.AssignedSeat = "magi"
+	data, _ := json.Marshal(m)
+	writerEvents := []ledger.Event{{Type: ledger.HillMoved, Seq: seq, Data: data}}
+	cells := s.cells
+	s.cells = nil
+	p, got := s.consultationProgress(ctx, &copyCase, writerEvents)
+	s.cells = cells
+	if got != 0 || p.State != "blocked" {
+		t.Fatal(p, got)
+	}
+	held := *c
+	held.Decisions = map[string]caseflow.DecisionItem{"hold": {Kind: caseflow.KindAgentClarify, Resolved: true}}
+	data, _ = json.Marshal(decisionResolvedPayload{DecisionID: "hold", Action: "hold"})
+	heldEvents := append([]ledger.Event{{Type: ledger.DecisionResolved, Data: data}}, events...)
+	if p, got := s.consultationProgress(ctx, &held, heldEvents); got != 0 || operatorHold(&held, heldEvents) == "" {
+		t.Fatal(p, got)
+	}
+	if err := s.ClaimDispatch(ctx, c, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClaimDispatch(ctx, c, d); err == nil {
+		t.Fatal("duplicate claim")
+	}
+	data, _ = json.Marshal(PeerWork{ID: "new", Status: "running", To: "ui"})
+	if _, err = s.store.AppendCase(ctx, c.ID, ledger.Event{CaseID: c.ID, Zone: c.Zone, Type: ledger.PeerWorkUpdated, Actor: ledger.Actor{Kind: "coordinator", ID: "test"}, Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.startConsultDispatch(ctx, c, d, "unexpected"); err == nil {
+		t.Fatal("new dependency ignored")
+	}
+	_, events, err = s.LoadCaseWithEvents(ctx, c.ID)
+	if err != nil || len(DispatchHistory(events)) != 1 {
+		t.Fatal(events, err)
+	}
+	t.Log("viewer, foreign workspace/case, writer, hold, duplicate claim, new peer: starts=0")
 }

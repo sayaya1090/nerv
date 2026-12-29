@@ -129,7 +129,7 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 	} else {
 		schedStatus = s.svc.SchedulerStatus(z)
 	}
-	workloads := s.buildCompanionWorkloads(z, allSeats, allowedSeats, snap.loadedCases, visibleRuns, schedStatus.Routines)
+	workloads := s.buildCompanionWorkloads(z, allSeats, allowedSeats, snap.loadedCases, visibleRuns, schedStatus.Routines, snap.progress)
 	canRefresh := z == zone.Secure && s.authenticate(r) == privSecureManager
 	if wc != nil {
 		canRefresh = wc.canOperate() && wc.isSecure()

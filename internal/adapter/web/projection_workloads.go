@@ -12,6 +12,8 @@ import (
 )
 
 type companionWorkloadItem struct {
+	Progress         *app.CaseProgress  `json:"progress,omitempty"`
+	QueuePosition    int                `json:"queue_position,omitempty"`
 	Kind             WorkloadItemKind   `json:"kind"` // WorkloadItemKindCase | WorkloadItemKindRoutine
 	ID               string             `json:"id"`
 	Title            string             `json:"title"`
@@ -107,6 +109,7 @@ func (s *Server) buildCompanionWorkloads(
 	loadedCases []*caseflow.Case,
 	activeRuns []app.ActiveRunInfo,
 	routines []app.CompanionRoutine,
+	progressByCase map[string]*app.CaseProgress,
 ) []companionWorkloadSummary {
 	now := time.Now().UTC()
 	cutoff24h := now.Add(-24 * time.Hour)
@@ -272,6 +275,7 @@ func (s *Server) buildCompanionWorkloads(
 		}
 	}
 
+	positions := s.queuedCasePositions()
 	// 2. Case outputs & assigned waiting cases
 	for _, c := range loadedCases {
 		if c == nil || (z == zone.Open && c.Zone != zone.Open) {
@@ -279,6 +283,11 @@ func (s *Server) buildCompanionWorkloads(
 		}
 		isArchived := s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived
 		isFinal := isArchived || c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed
+		// Historical failures remain visible on the case and parent, never as successful work.
+		progress := progressByCase[c.ID]
+		if progress != nil && progress.History {
+			continue
+		}
 		assignedSeat := strings.TrimSpace(c.AssignedSeat)
 		outputs := s.svc.CaseAgentOutputsForLoaded(c, z, activeRuns)
 		for _, out := range outputs {
@@ -345,7 +354,7 @@ func (s *Server) buildCompanionWorkloads(
 		if bucket, ok := classifyCaseWorkloadBucket(runningCasesBySeat[sid][c.ID], isFinal, isArchived, true); ok {
 			switch bucket {
 			case WorkloadBucketQueued:
-				uItem := companionWorkloadItem{
+				uItem := companionWorkloadItem{Progress: progress, QueuePosition: positions[c.ID],
 					Kind:   WorkloadItemKindCase,
 					ID:     c.ID,
 					Title:  c.Goal,

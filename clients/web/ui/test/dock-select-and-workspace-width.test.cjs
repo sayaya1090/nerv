@@ -105,3 +105,174 @@ test('CASE-NERV-1093: mobile dock pickers sync menu width/max-width to trigger g
   assert.match(mobileCss, /\.dock-bar\s+\.dock-seat\s*\{[^}]*height:\s*var\(--nerv-touch-size\);/s);
   assert.ok(bundleJs.includes('const syncDockPickerMenuGeometry = picker =>'), 'assembled console.js must include syncDockPickerMenuGeometry');
 });
+
+test('CASE-NERV-1148: #dock-seat options render per-seat unread badges (slot="end", 99+ cap, 0 hidden), preserve display-text, and sync read state with #dock-badge', () => {
+  const coreJs = read('shell-ui/src/main/webapp/js/30-agent-dock-core.js');
+  const syncJs = read('shell-ui/src/main/webapp/js/31-agent-dock-sync.js');
+  const fmtJs = read('shell-ui/src/main/webapp/js/41-dock-activity-format.js');
+  const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
+
+  assert.match(dockCss, /\.dock-seat-unread-badge\s*\{/, '40-agent-dock.css must style .dock-seat-unread-badge');
+  assert.match(dockCss, /md-outlined-select#dock-seat\.has-unread-others/, '40-agent-dock.css must style #dock-seat.has-unread-others hint');
+
+  const extractFn = (src, name) => {
+    const m = src.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n  \\}`));
+    assert.ok(m, `${name} must exist`);
+    return m[0];
+  };
+
+  function makeFakeEl(tag) {
+    const attrs = new Map();
+    const classes = new Set();
+    const el = {
+      tagName: tag.toUpperCase(),
+      children: [],
+      dataset: {},
+      hidden: false,
+      title: '',
+      displayText: '',
+      _textContent: '',
+      className: '',
+      classList: {
+        toggle(c, force) {
+          const on = force === undefined ? !classes.has(c) : Boolean(force);
+          if (on) classes.add(c); else classes.delete(c);
+          el.className = Array.from(classes).join(' ');
+          return on;
+        },
+        contains(c) { return classes.has(c); }
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+        if (k === 'class') { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); }
+      },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      append(...nodes) {
+        for (const n of nodes) {
+          n.parentNode = el;
+          el.children.push(n);
+        }
+      },
+      remove() {
+        if (!el.parentNode) return;
+        const idx = el.parentNode.children.indexOf(el);
+        if (idx >= 0) el.parentNode.children.splice(idx, 1);
+        el.parentNode = null;
+      },
+      querySelector(sel) {
+        for (const c of el.children) {
+          if (sel === '.dock-seat-unread-badge' && (c.className.includes('dock-seat-unread-badge') || c.classList.contains('dock-seat-unread-badge'))) return c;
+          if (sel === '[slot="headline"]' && c.getAttribute('slot') === 'headline') return c;
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === 'md-select-option') return el.children.filter(c => c.tagName === 'MD-SELECT-OPTION');
+        return [];
+      },
+      get textContent() {
+        if (el.children.length === 0) return el._textContent;
+        return el.children.map(c => c.textContent).join('');
+      },
+      set textContent(v) { el._textContent = String(v ?? ''); el.children = []; }
+    };
+    return el;
+  }
+
+  const badgeEl = makeFakeEl('span');
+  const countEl = makeFakeEl('span');
+  const seatSel = makeFakeEl('md-outlined-select');
+  const byId = { 'dock-badge': badgeEl, 'dock-drawer-count': countEl, 'dock-seat': seatSel };
+
+  const ctx = vm.createContext({
+    $: (id) => byId[id] || null,
+    document: { createElement: (tag) => makeFakeEl(tag) },
+    t: (_k, fallback, params) => {
+      let out = fallback;
+      if (params) for (const [k, v] of Object.entries(params)) out = out.replaceAll(`{${k}}`, String(v));
+      return out;
+    },
+    dockUnreadBySeat: Object.create(null),
+    dockSeatId: 'seat-alpha',
+    dockOpen: true,
+    getDockMessages: () => []
+  });
+
+  vm.runInContext([
+    extractFn(coreJs, 'formatDockUnreadCount'),
+    extractFn(coreJs, 'totalUnreadDockCount'),
+    extractFn(coreJs, 'markDockSeatRead'),
+    extractFn(syncJs, 'makeDockMdSelectOption'),
+    extractFn(fmtJs, 'syncDockSeatUnreadBadges'),
+    extractFn(fmtJs, 'updateDockHeaderCounts'),
+  ].join('\n'), ctx);
+
+  // formatDockUnreadCount edge cases
+  assert.equal(ctx.formatDockUnreadCount(0), '');
+  assert.equal(ctx.formatDockUnreadCount(-3), '');
+  assert.equal(ctx.formatDockUnreadCount(1), '1');
+  assert.equal(ctx.formatDockUnreadCount(99), '99');
+  assert.equal(ctx.formatDockUnreadCount(100), '99+');
+  assert.equal(ctx.formatDockUnreadCount(250), '99+');
+
+  // Populate 3 seat options
+  seatSel.append(
+    ctx.makeDockMdSelectOption('seat-alpha', 'Alpha', true),
+    ctx.makeDockMdSelectOption('seat-beta', 'Beta', false),
+    ctx.makeDockMdSelectOption('seat-gamma', 'Gamma', false)
+  );
+  const [optA, optB, optG] = seatSel.querySelectorAll('md-select-option');
+
+  // Unread on other seats: beta=3, gamma=120
+  ctx.dockUnreadBySeat['seat-beta'] = 3;
+  ctx.dockUnreadBySeat['seat-gamma'] = 120;
+  ctx.updateDockHeaderCounts();
+
+  assert.equal(badgeEl.hidden, false);
+  assert.equal(badgeEl.textContent, '99+');
+  assert.equal(optA.querySelector('.dock-seat-unread-badge'), null);
+  assert.equal(optB.querySelector('.dock-seat-unread-badge').textContent, '3');
+  assert.equal(optB.querySelector('.dock-seat-unread-badge').getAttribute('slot'), 'end');
+  assert.equal(optB.getAttribute('display-text'), 'Beta');
+  assert.equal(optG.querySelector('.dock-seat-unread-badge').textContent, '99+');
+  assert.equal(optG.getAttribute('display-text'), 'Gamma');
+  assert.equal(seatSel.classList.contains('has-unread-others'), true);
+  assert.equal(seatSel.getAttribute('data-other-unread'), '99+');
+
+  // Switch to seat-gamma while dock is open -> gamma cleared, total drops to 3
+  ctx.dockSeatId = 'seat-gamma';
+  ctx.updateDockHeaderCounts();
+  assert.equal(ctx.dockUnreadBySeat['seat-gamma'], 0);
+  assert.equal(optG.querySelector('.dock-seat-unread-badge'), null);
+  assert.equal(optG.getAttribute('aria-label'), null);
+  assert.equal(badgeEl.textContent, '3');
+  assert.equal(badgeEl.hidden, false);
+  assert.equal(seatSel.getAttribute('data-other-unread'), '3');
+
+  // Switch to seat-beta while dock is open -> all cleared, total badge hidden
+  ctx.dockSeatId = 'seat-beta';
+  ctx.updateDockHeaderCounts();
+  assert.equal(optB.querySelector('.dock-seat-unread-badge'), null);
+  assert.equal(badgeEl.hidden, true);
+  assert.equal(seatSel.classList.contains('has-unread-others'), false);
+  assert.equal(seatSel.getAttribute('data-other-unread'), null);
+});
+
+test('CASE-NERV-1149: md-outlined-select and non-textarea md-outlined-text-field disable resize grip in shadow DOM and global CSS while preserving textarea resize', () => {
+  const guardJs = read('shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js');
+  const layoutCss = read('shell-ui/src/main/webapp/css/01-shell-layout.css');
+  const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
+  const bundleJs = read('shell-ui/src/main/webapp/console.js');
+  const bundleCss = read('shell-ui/src/main/webapp/console.css');
+
+  assert.match(guardJs, /:host,\s*\.select,\s*\.field\s*\{[^}]*resize:\s*none\s*!important;/s, 'selectCSS must force resize: none on :host, .select, and .field');
+  assert.match(guardJs, /:host\(:not\(\[type="textarea"\]\)\),\s*:host\(:not\(\[type="textarea"\]\)\)\s+\.text-field,\s*:host\(:not\(\[type="textarea"\]\)\)\s+\.field\s*\{[^}]*resize:\s*none\s*!important;/s, 'textFieldResizeCSS must disable resize on non-textarea text fields only');
+  assert.match(guardJs, /attachShadowRule\("md-outlined-text-field",\s*textFieldResizeCSS\)/);
+  assert.match(guardJs, /attachShadowRule\("md-filled-text-field",\s*textFieldResizeCSS\)/);
+  assert.match(layoutCss, /md-outlined-text-field:not\(\[type="textarea"\]\),\s*md-filled-text-field:not\(\[type="textarea"\]\)\s*\{[^}]*resize:\s*none;/s);
+  assert.match(layoutCss, /md-outlined-select\s*\{[^}]*resize:\s*none;/s);
+  assert.match(dockCss, /md-outlined-select\.dock-seat,\s*\.dock-seat\s*\{[^}]*resize:\s*none;/s);
+  assert.ok(bundleJs.includes('attachShadowRule("md-outlined-text-field", textFieldResizeCSS)'), 'assembled console.js must include textFieldResizeCSS');
+  assert.ok(bundleCss.includes('md-outlined-text-field:not([type="textarea"])'), 'assembled console.css must include non-textarea resize guard');
+});

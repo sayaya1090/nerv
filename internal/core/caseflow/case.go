@@ -378,7 +378,23 @@ type BackMergeProgress struct {
 	RetryAt    int64  `json:"retry_at,omitempty"`
 }
 
+// SeatRecommendation records system decisions only. Free-form judge output and
+// request text never enter this projection.
+type SeatRecommendation struct {
+	Required   string          `json:"required"`
+	Path       string          `json:"path"`
+	Selected   string          `json:"selected,omitempty"`
+	Reason     string          `json:"reason"`
+	Candidates []SeatCandidate `json:"candidates,omitempty"`
+}
+type SeatCandidate struct {
+	SeatID   string `json:"seat_id"`
+	Eligible bool   `json:"eligible"`
+	Reason   string `json:"reason"`
+}
+
 type Case struct {
+	SeatRecommendation *SeatRecommendation     `json:"seat_recommendation,omitempty"`
 	Repair             *RepairAssignment       `json:"repair,omitempty"`
 	CreatedAt          string                  `json:"created_at,omitempty"`
 	BackMerge          *BackMergeProgress      `json:"back_merge,omitempty"`

@@ -21,7 +21,8 @@ import (
 
 // AutonomousSolveRequest asks the assigned Seat to solve a Case end-to-end without NERV wrapper prompts or manual Pact authoring.
 type AutonomousSolveRequest struct {
-	RepairDecisionID   string `json:"-"`
+	Dispatch           CaseDispatch `json:"-"`
+	RepairDecisionID   string       `json:"-"`
 	attempt            work.Attempt
 	OperatorResume     bool   `json:"-"`
 	CaseID             string `json:"case_id"`
@@ -206,6 +207,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	if req.OperatorResume {
 		ctx = context.WithValue(ctx, peerResumeKey{}, req.CaseID)
 	}
+	if req.Dispatch.Request != "" {
+		ctx = context.WithValue(ctx, dispatchKey{}, req.Dispatch)
+	}
 	prep, err := s.prepareAutonomousSolveContext(ctx, req)
 	if err != nil {
 		return AutonomousSolveResult{}, err
@@ -217,6 +221,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	c := prep.c
 	seats := prep.seats
 	seat := prep.seat
+	if req.Dispatch.ResumeSeq != 0 && (s.CanSeatExecuteCaseAutonomously(seat) || c.AssignedSeat != seat.SeatID || c.AssignedSession != prep.sessID || c.State != caseflow.Coordinating || hasAssignedSteps(s.ListCaseSteps(c.ID, c.Zone, c.Zone))) {
+		return AutonomousSolveResult{}, errResumeChanged
+	}
 	if c.BackMerge != nil && !s.CanSeatExecuteCaseAutonomously(seat) {
 		return AutonomousSolveResult{}, errors.New("back-merge requires a writable seat")
 	}
@@ -828,7 +835,11 @@ func (s *Service) solveConsultationAttempt(ctx context.Context, c *caseflow.Case
 			return result, err
 		}
 		var verdict port.Judgment
-		if !turn.NeedsUserInput {
+		if turn.liveChat && !turn.NeedsUserInput {
+			verdict = port.Judgment{Verdict: "incomplete", Reason: "실시간 문의 응답 후 원래 조사를 이어가세요."}
+		} else if strings.TrimSpace(turn.Findings) == "" && !turn.NeedsUserInput {
+			verdict = port.Judgment{Verdict: "incomplete", Reason: "조사 결과가 비어 있습니다."}
+		} else if !turn.NeedsUserInput {
 			v, jErr := evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, request, turn.Findings, result.Steps, false, completionWorkflowContext{})
 			if jErr != nil {
 				verdict = port.Judgment{Verdict: "incomplete", Reason: "완료 평가 실패: " + jErr.Error()}
@@ -865,6 +876,7 @@ func (s *Service) solveConsultationAttempt(ctx context.Context, c *caseflow.Case
 		if reason := pendingPeerEdit(CasePeerWork(events)); reason != "" {
 			verdict = port.Judgment{Verdict: "incomplete", Reason: reason}
 		}
+		var follow *consultResume
 		next, reason := caseflow.Verified, "consultation report delivered"
 		if verdict.Verdict == "incomplete" {
 			reason = s.redactObservabilityText(verdict.Reason)
@@ -872,13 +884,30 @@ func (s *Service) solveConsultationAttempt(ctx context.Context, c *caseflow.Case
 			if err := s.RecordCaseAgentOutput(c.Zone, assessment); err != nil {
 				return AutonomousSolveResult{}, err
 			}
+			if fresh.AssignedSeat != seat.SeatID || fresh.AssignedSession != session {
+				return result, errResumeChanged
+			}
+			if fresh.VerificationTarget == nil && fresh.RemoteHandoff == nil && fresh.ParentCase == "" && fresh.Repair == nil && fresh.BackMerge == nil {
+				d, _ := ctx.Value(dispatchKey{}).(CaseDispatch)
+				follow = &consultResume{Run: turn.RunID, Workspace: fresh.WorkspaceID}
+				dep := s.consultDependency(ctx, fresh, follow, true)
+				if d.ResumeSeq != 0 || dep.State == "blocked" {
+					question := strings.TrimSpace(reason + " " + dep.Reason + " · 결과와 남은 작업을 확인한 뒤 재개 또는 보류를 선택하세요.")
+					ref := caseflow.NativeQuestionRef{NextTurn: true, RunID: turn.RunID, StepID: "uphill_consult", SessionID: session}
+					if err := s.EscalateCaseForAgentClarify(ctx, c.ID, seat.SeatID, session, 0, question, ref); err != nil {
+						return result, err
+					}
+					result.ResultingHillState = caseflow.BlockedOnDecision
+					return result, nil
+				}
+			}
 			next = caseflow.Coordinating
 			result.Output += "\n\n" + reason
 		} else if strings.TrimSpace(turn.Findings) == "" {
 			return result, nil
 		}
-		data, _ := json.Marshal(hillMovedPayload{From: fresh.State, To: next, AssignedSeat: seat.SeatID, AssignedSession: session, Reason: reason})
-		if _, err := s.store.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: data}); err != nil {
+		data, _ := json.Marshal(hillMovedPayload{FollowUp: follow, From: fresh.State, To: next, AssignedSeat: seat.SeatID, AssignedSession: session, Reason: reason})
+		if err := s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: data}); err != nil {
 			return AutonomousSolveResult{}, err
 		}
 		if next == caseflow.Verified {

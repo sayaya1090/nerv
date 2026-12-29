@@ -92,6 +92,9 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
 		return nil, err
 	}
+	if req.Dispatch.ResumeSeq != 0 && (c.Interrupted || c.Aborted || c.State != caseflow.Coordinating || c.AssignedSeat != req.SeatID || c.AssignedSession != req.SessionID || hasUnresolvedBlockingDecision(c) || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived) {
+		return nil, errResumeChanged
+	}
 	if c.BackMerge != nil && (req.ConflictHeadBranch == "" || c.BackMerge.Status != "resolving") {
 		return nil, errors.New("back-merge requires a pending conflict")
 	}
@@ -109,7 +112,7 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 			return nil, errors.New("수정 배정 또는 상태가 변경되었습니다. 담당자와 수신함을 확인하세요")
 		}
 	}
-	if c.State != caseflow.Verified && req.Prompt == "" && !req.ResetFresh && req.ConflictHeadBranch == "" && req.TargetBranch == "" && (req.SeatID == "" || req.SeatID == c.AssignedSeat) {
+	if req.Dispatch.ResumeSeq == 0 && c.State != caseflow.Verified && req.Prompt == "" && !req.ResetFresh && req.ConflictHeadBranch == "" && req.TargetBranch == "" && (req.SeatID == "" || req.SeatID == c.AssignedSeat) {
 		result, err := s.reconcileCheckpoint(ctx, c, events, false, 0)
 		if err != nil {
 			return nil, err
@@ -119,6 +122,9 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 		}
 	}
 	attempt := resolvedSolveAttempt(events)
+	if req.Dispatch.ResumeSeq != 0 {
+		attempt = work.Resume
+	}
 	if hold := operatorHold(c, events); hold != "" {
 		attempt = work.Resume
 		if !req.OperatorResume {
@@ -173,20 +179,19 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	if targetSeatID != "" {
 		seat, hasSeat = seats[targetSeatID]
 	}
+	if a := c.SeatRecommendation; hasSeat && a != nil && a.Selected == targetSeatID && (s.seatExclusion(seat, a.Required) != "" || s.IsSeatProvisionIncomplete(ctx, c.Zone, targetSeatID)) {
+		return nil, errors.New("추천 담당자의 실행 권한 또는 준비 상태가 변경되었습니다. 담당자를 다시 선택하세요.")
+	}
 	if !hasSeat && strings.TrimSpace(req.SeatID) == "" {
-		seatIDs := make([]string, 0, len(seats))
-		for k := range seats {
-			seatIDs = append(seatIDs, k)
+		audit, e := s.refreshRecommendation(ctx, c)
+		if e != nil {
+			return nil, e
 		}
-		slices.Sort(seatIDs)
-		for _, k := range seatIDs {
-			cand := seats[k]
-			if cand.Zone == c.Zone {
-				seat = cand
-				hasSeat = true
-				break
-			}
+		if audit.Selected == "" {
+			return nil, errors.New(audit.Reason)
 		}
+		seat, hasSeat = seats[audit.Selected]
+		c.SeatRecommendation = audit
 	}
 	if !hasSeat {
 		return nil, fmt.Errorf("no compatible seat provisioned for case %s", c.ID)
