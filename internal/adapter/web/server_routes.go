@@ -112,6 +112,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusUnauthorized, "missing or invalid session token")
 			return
 		}
+		if r.URL.Path == companionOrderPath {
+			var ok bool
+			if r, ok = companionOrderRequest(w, r, session); !ok {
+				return
+			}
+		}
 		// Both quota endpoints accept the v1 workspace query selector. Route it
 		// through the same membership checks as the console's workspace header.
 		if r.URL.Path == "/api/agents" || r.URL.Path == "/api/agents/quota/refresh" {
@@ -144,7 +150,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Open-only viewer tokens cannot perform manager state mutations! (Stream tickets are read-only
 			// and zone-bound, so viewers may obtain open-zone tickets.)
 			_, pattern := s.mux.Handler(r)
-			allowed := pattern == "POST /api/stream/ticket" || pattern == "POST /api/logout"
+			allowed := pattern == "PUT "+companionOrderPath || pattern == "POST /api/stream/ticket" || pattern == "POST /api/logout"
 			if session != nil && session.grant.Role == "operator" {
 				allowed = allowed || pattern == "POST /api/remote-handoffs" || pattern == "POST /api/cases/{caseID}/solve" || pattern == "POST /api/cases/{caseID}/steer"
 			}
