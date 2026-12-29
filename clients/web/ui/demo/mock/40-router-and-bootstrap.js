@@ -57,10 +57,83 @@
       let body = {};
       try { if (init.body) body = JSON.parse(init.body); } catch { return json(400, {error: "invalid JSON body"}); }
 
-      if ((path === "/api/capabilities/preview" || path === "/api/setup/capabilities/preview") && method === "POST") {
+      if ((path === "/api/capabilities/preview" || path === "/api/setup/capabilities/preview" || path === "/api/capabilities") && (method === "POST" || method === "PUT")) {
         const z = params.get("zone") || body.zone || "secure";
         const wsId = params.get("workspace_id") || body.workspace_id || "nerv";
         const modeVal = body.mode || (path.startsWith("/api/setup/") ? "initial" : "workspace");
+        state.capState = state.capState || {
+          revision: "demo-cap-v1",
+          enabled: { repo: true, seats: true, connector: true, stages: true },
+          providers: { "pr.provider": "github-orders", "ci.provider": "github-orders" },
+        };
+        if (body.changes && typeof body.changes === "object") {
+          if (body.expected_revision && body.expected_revision !== state.capState.revision) {
+            return json(409, { error: "catalog changed", code: "revision_conflict" });
+          }
+          const nextEnabled = { ...state.capState.enabled };
+          const nextProviders = { ...state.capState.providers };
+          for (const [fid, patch] of Object.entries(body.changes)) {
+            if (typeof patch?.enabled === "boolean") nextEnabled[fid] = patch.enabled;
+            if (patch?.providers && typeof patch.providers === "object") {
+              Object.assign(nextProviders, patch.providers);
+            }
+          }
+          const affected = [];
+          const diagnostics = [];
+          if (!nextEnabled.repo && nextEnabled.stages) {
+            affected.push("stages");
+            diagnostics.push({
+              code: "missing_capability",
+              severity: "warning",
+              feature_id: "stages",
+              capability: "repository.git",
+              message: "Disabling Git repository affects PR and back-merge automation; generic stages remain available.",
+              action_path: "/settings",
+            });
+          }
+          const valid = diagnostics.every(d => d.severity !== "error");
+          const applied = method === "PUT" && path === "/api/capabilities" && valid;
+          if (applied) {
+            state.capState.enabled = nextEnabled;
+            state.capState.providers = nextProviders;
+            state.capState.revision = "demo-cap-v" + (Date.now() % 10000);
+          }
+          const mkFeat = (id, order, uiExtIds, extra = {}) => ({
+            id, version: "1.0.0", modes: ["initial", "workspace"], order,
+            configurable: true,
+            desired_state: nextEnabled[id] ? "enabled" : "disabled",
+            effective_state: nextEnabled[id] ? "enabled" : "disabled",
+            ui_extension_ids: uiExtIds,
+            permissions: [],
+            reasons: diagnostics.filter(d => d.feature_id === id),
+            ...extra,
+          });
+          return json(200, {
+            contract_version: 1,
+            revision: state.capState.revision,
+            mode: modeVal,
+            zone: z,
+            workspace_id: wsId,
+            valid,
+            applied,
+            affected,
+            diagnostics,
+            granted_permissions: [],
+            features: [
+              mkFeat("repo", 10, [], { provides: [{ capability: "repository.git", version: "1.0.0" }] }),
+              mkFeat("seats", 20, ["seats"], { provides: [{ capability: "companion.manage", version: "1.0.0" }] }),
+              mkFeat("connector", 30, [], {
+                provides: [{ capability: "pr.provider", version: "1.0.0" }, { capability: "ci.provider", version: "1.0.0" }],
+                providers: [
+                  { id: "github-orders", label: "GitHub (acme/orders-service)", capabilities: ["pr.provider", "ci.provider"] },
+                  { id: "gitlab-orders", label: "GitLab (acme/orders-service)", capabilities: ["pr.provider", "ci.provider"] },
+                ],
+                current_providers: { ...nextProviders },
+              }),
+              mkFeat("stages", 40, ["releases"], { provides: [{ capability: "stage.manage", version: "1.0.0" }] }),
+            ],
+          });
+        }
         const selected = Array.isArray(body.selected_features) ? body.selected_features : [];
         const chosenProviders = (body.provider_choices && typeof body.provider_choices === "object") ? body.provider_choices : {};
         const stageKind = String(body.stage_kind || "software").trim().toLowerCase();
@@ -1484,42 +1557,58 @@
       case "/api/capabilities":
       case "/api/setup/capabilities": {
         const modeVal = params.get("mode") || (path.startsWith("/api/setup/") ? "initial" : "workspace");
+        state.capState = state.capState || {
+          revision: "demo-cap-v1",
+          enabled: { repo: true, seats: true, connector: true, stages: true },
+          providers: { "pr.provider": "github-orders", "ci.provider": "github-orders" },
+        };
+        const en = state.capState.enabled;
         return json(200, {
           contract_version: 1,
-          revision: "demo-cap-v1",
+          revision: state.capState.revision,
           mode: modeVal,
           zone: z,
           workspace_id: params.get("workspace_id") || "nerv",
+          granted_permissions: ["repository.read", "pull_request.write"],
           features: [
             {
               id: "repo", version: "1.0.0", modes: ["initial", "workspace", "join_cluster"], order: 10,
-              provides: [{capability: "git.repository", version: "1"}], requires: [], optional: [], conflicts: [],
-              effective_state: "enabled", reasons: [], later_path: "/settings",
+              configurable: true, ui_extension_ids: [], permissions: ["repository.read"],
+              provides: [{capability: "repository.git", version: "1.0.0"}], requires: [], optional: [], conflicts: [],
+              desired_state: en.repo ? "enabled" : "disabled",
+              effective_state: en.repo ? "enabled" : "disabled", reasons: [], later_path: "/settings",
             },
             {
               id: "seats", version: "1.0.0", modes: ["initial", "workspace", "join_cluster"], order: 20,
-              provides: [{capability: "companion.seats", version: "1"}], requires: [], optional: [], conflicts: [],
-              effective_state: "enabled", reasons: [], later_path: "/companions",
+              configurable: true, ui_extension_ids: ["seats"], permissions: [],
+              provides: [{capability: "companion.manage", version: "1.0.0"}], requires: [], optional: [], conflicts: [],
+              desired_state: en.seats ? "enabled" : "disabled",
+              effective_state: en.seats ? "enabled" : "disabled", reasons: [], later_path: "/companions",
             },
             {
               id: "connector", version: "1.0.0", modes: ["initial", "workspace"], order: 30,
-              provides: [{capability: "pr.provider", version: "1"}, {capability: "ci.provider", version: "1"}],
+              configurable: true, ui_extension_ids: [], permissions: ["pull_request.write"],
+              provides: [{capability: "pr.provider", version: "1.0.0"}, {capability: "ci.provider", version: "1.0.0"}],
               requires: [], optional: [], conflicts: [],
               providers: [
                 {id: "github-orders", label: "GitHub (acme/orders-service)", capabilities: ["pr.provider", "ci.provider"]},
                 {id: "gitlab-orders", label: "GitLab (acme/orders-service)", capabilities: ["pr.provider", "ci.provider"]},
               ],
-              effective_state: "disabled", reasons: [], later_path: "/settings",
+              current_providers: { ...state.capState.providers },
+              desired_state: en.connector ? "enabled" : "disabled",
+              effective_state: en.connector ? "enabled" : "disabled", reasons: [], later_path: "/settings",
             },
             {
               id: "stages", version: "1.0.0", modes: ["initial", "workspace"], order: 40,
-              provides: [{capability: "release.stages", version: "1"}], requires: [], optional: [], conflicts: [],
+              configurable: true, ui_extension_ids: ["releases"], permissions: [],
+              provides: [{capability: "stage.manage", version: "1.0.0"}], requires: [], optional: [], conflicts: [],
               conditional_requires: [
-                {when: "pr_automation", requires: [{capability: "pr.provider", version: "1"}]},
-                {when: "backmerge", requires: [{capability: "pr.provider", version: "1"}]},
-                {when: "ci", requires: [{capability: "ci.provider", version: "1"}]},
+                {when: "pr_automation", requires: [{capability: "pr.provider", version: "1.0.0"}]},
+                {when: "backmerge", requires: [{capability: "pr.provider", version: "1.0.0"}]},
+                {when: "ci", requires: [{capability: "ci.provider", version: "1.0.0"}]},
               ],
-              effective_state: "disabled", reasons: [], later_path: "/releases/stages",
+              desired_state: en.stages ? "enabled" : "disabled",
+              effective_state: en.stages ? "enabled" : "disabled", reasons: [], later_path: "/releases/stages",
             },
           ],
         });
