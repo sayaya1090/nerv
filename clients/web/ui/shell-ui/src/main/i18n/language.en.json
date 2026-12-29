@@ -250,6 +250,7 @@
   "dock.contextTitle": "Current screen and item context sent to companion",
   "dock.copied": "Copied",
   "dock.copy": "Copy",
+  "dock.copyCode": "Copy code",
   "dock.copyFailed": "Failed to copy to clipboard.",
   "dock.copyReply": "Copy reply",
   "dock.currentScreen": "Current screen",

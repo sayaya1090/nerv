@@ -14712,6 +14712,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     code: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
     doc: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
     copy: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    "copy-plain": '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><line x1="8" y1="11" x2="16" y2="11"/><line x1="8" y1="15" x2="13" y2="15"/></svg>',
     check: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
     report: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>'
   };
@@ -15853,6 +15854,68 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (lang.toLowerCase() === "mermaid" || lang.toLowerCase() === "mmd") {
             parent.append(createMermaidBlock(codeText, "", { scrollDock: Boolean(opts.scrollDock) }));
           } else {
+            const wrap = document.createElement("div");
+            wrap.className = "md-code-wrap";
+            if (lang) wrap.dataset.lang = lang;
+
+            const head = document.createElement("div");
+            head.className = "md-code-head";
+            if (lang) {
+              const langEl = document.createElement("span");
+              langEl.className = "md-code-lang";
+              langEl.textContent = lang;
+              head.append(langEl);
+            }
+            const copyCodeBtn = document.createElement("md-icon-button");
+            copyCodeBtn.type = "button";
+            copyCodeBtn.className = "dock-mini-btn is-icon-only md-code-copy-btn";
+            const copyLabel = t("dock.copyCode", "코드 복사");
+            const copiedLabel = t("dock.copied", "복사됨");
+            if (typeof setDockIconBtn === "function") {
+              setDockIconBtn(copyCodeBtn, "copy", copyLabel, copyLabel);
+            } else {
+              copyCodeBtn.setAttribute("aria-label", copyLabel);
+              copyCodeBtn.title = copyLabel;
+            }
+            copyCodeBtn.onclick = async () => {
+              const rawCode = code.textContent || "";
+              try {
+                if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                  await navigator.clipboard.writeText(rawCode);
+                } else {
+                  const ta = document.createElement("textarea");
+                  ta.value = rawCode;
+                  ta.style.position = "fixed";
+                  ta.style.opacity = "0";
+                  document.body.append(ta);
+                  ta.select();
+                  document.execCommand("copy");
+                  ta.remove();
+                }
+                copyCodeBtn.dataset.copied = "true";
+                if (typeof setDockIconBtn === "function") {
+                  setDockIconBtn(copyCodeBtn, "check", copiedLabel, copiedLabel);
+                } else {
+                  copyCodeBtn.setAttribute("aria-label", copiedLabel);
+                  copyCodeBtn.title = copiedLabel;
+                }
+                setTimeout(() => {
+                  delete copyCodeBtn.dataset.copied;
+                  if (typeof setDockIconBtn === "function") {
+                    setDockIconBtn(copyCodeBtn, "copy", copyLabel, copyLabel);
+                  } else {
+                    copyCodeBtn.setAttribute("aria-label", copyLabel);
+                    copyCodeBtn.title = copyLabel;
+                  }
+                }, 1400);
+              } catch {
+                if (typeof showToast === "function") {
+                  showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
+                }
+              }
+            };
+            head.append(copyCodeBtn);
+
             const pre = document.createElement("pre");
             pre.className = "md-code-block";
             if (lang) pre.dataset.lang = lang;
@@ -15860,7 +15923,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             if (lang) code.dataset.lang = lang;
             code.textContent = codeText;
             pre.append(code);
-            parent.append(pre);
+            wrap.append(head, pre);
+            parent.append(wrap);
           }
           break;
         }
@@ -19710,16 +19774,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
           }
         };
-        const plainCopyBtn = document.createElement("button");
+        const plainCopyBtn = document.createElement("md-icon-button");
         plainCopyBtn.type = "button";
-        plainCopyBtn.className = "dock-mini-btn dock-copy-plain-btn";
-        plainCopyBtn.textContent = t("dock.copyPlain", "서식 없이 복사");
-        plainCopyBtn.title = t("dock.copyPlainTitle", "마크다운 서식을 제거한 순수 원문 복사");
+        plainCopyBtn.className = "dock-mini-btn is-icon-only dock-copy-plain-btn";
+        setDockIconBtn(plainCopyBtn, "copy-plain", t("dock.copyPlain", "서식 없이 복사"), t("dock.copyPlainTitle", "마크다운 서식을 제거한 순수 원문 복사"));
         plainCopyBtn.onclick = async () => {
           try {
             await navigator.clipboard.writeText(stripMarkdownToPlainText(parsed.answer || msg.text || ""));
-            plainCopyBtn.textContent = t("dock.copied", "복사됨");
-            setTimeout(() => { plainCopyBtn.textContent = t("dock.copyPlain", "서식 없이 복사"); }, 1400);
+            setDockIconBtn(plainCopyBtn, "check", t("dock.copied", "복사됨"), t("dock.copied", "복사됨"));
+            setTimeout(() => { setDockIconBtn(plainCopyBtn, "copy-plain", t("dock.copyPlain", "서식 없이 복사"), t("dock.copyPlainTitle", "마크다운 서식을 제거한 순수 원문 복사")); }, 1400);
           } catch {
             showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
           }

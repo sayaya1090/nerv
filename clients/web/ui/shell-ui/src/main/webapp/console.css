@@ -16583,6 +16583,45 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   font-family: var(--nerv-font-mono);
   font-size: var(--md-sys-typescale-body-small-size);
 }
+.md-code-wrap {
+  margin: 6px 0 8px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  overflow: hidden;
+}
+.md-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 2px 6px 2px 12px;
+  background: var(--md-sys-color-surface-container-low);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+.md-code-lang {
+  font-family: var(--nerv-font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+  user-select: none;
+}
+.md-code-copy-btn {
+  margin-inline-start: auto;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.md-code-copy-btn[data-copied="true"] {
+  color: var(--md-sys-color-primary);
+}
+.md-code-wrap > pre.md-code-block,
+.dock-md .md-code-wrap > pre.md-code-block,
+#nerv-view .md-prose .md-code-wrap > pre.md-code-block {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
 .dock-md pre {
   margin: 6px 0 8px;
   padding: 10px 12px;

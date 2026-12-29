@@ -775,16 +775,15 @@
             showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
           }
         };
-        const plainCopyBtn = document.createElement("button");
+        const plainCopyBtn = document.createElement("md-icon-button");
         plainCopyBtn.type = "button";
-        plainCopyBtn.className = "dock-mini-btn dock-copy-plain-btn";
-        plainCopyBtn.textContent = t("dock.copyPlain", "서식 없이 복사");
-        plainCopyBtn.title = t("dock.copyPlainTitle", "마크다운 서식을 제거한 순수 원문 복사");
+        plainCopyBtn.className = "dock-mini-btn is-icon-only dock-copy-plain-btn";
+        setDockIconBtn(plainCopyBtn, "copy-plain", t("dock.copyPlain", "서식 없이 복사"), t("dock.copyPlainTitle", "마크다운 서식을 제거한 순수 원문 복사"));
         plainCopyBtn.onclick = async () => {
           try {
             await navigator.clipboard.writeText(stripMarkdownToPlainText(parsed.answer || msg.text || ""));
-            plainCopyBtn.textContent = t("dock.copied", "복사됨");
-            setTimeout(() => { plainCopyBtn.textContent = t("dock.copyPlain", "서식 없이 복사"); }, 1400);
+            setDockIconBtn(plainCopyBtn, "check", t("dock.copied", "복사됨"), t("dock.copied", "복사됨"));
+            setTimeout(() => { setDockIconBtn(plainCopyBtn, "copy-plain", t("dock.copyPlain", "서식 없이 복사"), t("dock.copyPlainTitle", "마크다운 서식을 제거한 순수 원문 복사")); }, 1400);
           } catch {
             showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
           }
