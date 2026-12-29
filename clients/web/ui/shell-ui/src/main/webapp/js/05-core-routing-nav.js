@@ -945,13 +945,13 @@
         const usage = tail.cache_usage ?? run.cache_usage;
         const compacting = Boolean(tail.compacting);
         const compactionNote = tail.compaction_note || "";
-        if (run.latest_output === tail.latest_output && run.output_headline === tail.output_headline &&
+        if (run.archive_bytes === tail.archive_bytes && run.latest_output === tail.latest_output && run.output_headline === tail.output_headline &&
             Boolean(run.compacting) === compacting && (run.compaction_note || "") === compactionNote &&
             run.tokens_used === used && run.cache_usage?.input_tokens === usage?.input_tokens &&
             run.cache_usage?.read_tokens === usage?.read_tokens &&
             run.cache_usage?.output_tokens === usage?.output_tokens &&
             run.cache_usage?.last_input_tokens === usage?.last_input_tokens) continue;
-        Object.assign(run, {latest_output:tail.latest_output, output_headline:tail.output_headline,
+        Object.assign(run, {archive_bytes:tail.archive_bytes, latest_output:tail.latest_output, output_headline:tail.output_headline,
           compacting, compaction_note:compactionNote,
           updated_at:tail.updated_at, tokens_used:used, cache_usage:usage});
         changed = true;

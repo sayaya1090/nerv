@@ -749,6 +749,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       draft = {title: parsed.title.trim(), review:{candidate_sha:scope.candidate,baseline:scope.baseline}, covers:parsed.milestones.map(step=>(step.covers||[]).join(", ")), bindings:parsed.milestones.map(step=>String(step.verify_with||"")),steps: descriptions.map(step => step.replace(/\s+/g, " ")).join("\n")};
       if (sentEpoch === epoch) {
         if (pendingMsg) {
+          pendingMsg.completedRunId = response?.run_id || pendingMsg.liveRunId;
+          pendingMsg.archiveBytes = response?.archive_bytes ?? pendingMsg.archiveBytes;
           pendingMsg.liveRunId = "";
           pendingMsg.pending = false;
           pendingMsg.error = false;
