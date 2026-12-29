@@ -60,7 +60,7 @@ final class SettingsAuthPanel {
         actions.className = "form-actions access-form-actions";
         HTMLElement submit = add(actions, "md-filled-button", Labels.t("auth.save", "권한 저장"));
         submit.setAttribute("type", "submit");
-        Host.manageUsers();
+        Settings.currentGateway.manageUsers();
     }
 
 
@@ -143,7 +143,7 @@ final class SettingsAuthPanel {
         Icons.inline(oidcSum, Icons.KEY);
         add(oidcSum, "span", Labels.t("auth.provider", "OIDC (SSO) 공급자 설정"));
         oidcPanel.addEventListener("toggle", evt -> {
-            if (oidcPanel.hasAttribute("open")) Host.configureOIDC();
+            if (oidcPanel.hasAttribute("open")) Settings.currentGateway.configureOIDC();
         });
 
         HTMLElement oidcStatus = add(oidcPanel, "p", "");
@@ -188,7 +188,7 @@ final class SettingsAuthPanel {
         oidcSave.id = "oidc-save";
         oidcSave.setAttribute("type", "submit");
 
-        Host.manageUsers();
+        Settings.currentGateway.manageUsers();
     }
 
 }

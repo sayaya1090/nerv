@@ -69,7 +69,7 @@ final class CaseCreateForm {
 
     void renderCreateCasePanel(JSONObject payload, boolean autoOpenEmptyWorkspace) {
         String deploymentTier = str(payload, "deployment_tier");
-        boolean isWorkspaceScoped = bool(payload, "can_create_workspace_case") && !Host.canManage();
+        boolean isWorkspaceScoped = bool(payload, "can_create_workspace_case") && !Cases.currentGateway.canManage();
         String suggestedId = suggestNextCaseId(payload);
         HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         panel.className = "flow-panel form-panel new-case-panel";
@@ -123,7 +123,7 @@ final class CaseCreateForm {
             if (curZone.isEmpty()) curZone = "secure";
             String prevSelected = fieldValue(seatSelect).trim();
             String wsId = str(payload, "workspace_id");
-            Host.loadCompanionOrder(curZone, wsId);
+            Cases.currentGateway.loadCompanionOrder(curZone, wsId);
             java.util.Map<String, JSONObject> byId = new java.util.LinkedHashMap<>();
             com.google.gwt.json.client.JSONArray idsArr = new com.google.gwt.json.client.JSONArray();
             for (JSONValue sv : values(payload, "seats")) {
@@ -138,7 +138,7 @@ final class CaseCreateForm {
             }
             List<String> orderedIds = new ArrayList<>(byId.keySet());
             try {
-                String sortedRaw = Host.sortCompanionIds(curZone, wsId, idsArr.toString());
+                String sortedRaw = Cases.currentGateway.sortCompanionIds(curZone, wsId, idsArr.toString());
                 JSONValue parsed = sortedRaw == null ? null : com.google.gwt.json.client.JSONParser.parseStrict(sortedRaw);
                 com.google.gwt.json.client.JSONArray sArr = parsed == null ? null : parsed.isArray();
                 if (sArr != null && sArr.size() > 0) {
@@ -164,7 +164,7 @@ final class CaseCreateForm {
             rebuildCreateSessions.run();
         };
         populateSeatsForZone.run();
-        Host.onCompanionOrderChange(() -> populateSeatsForZone.run());
+        Cases.currentGateway.onCompanionOrderChange(() -> populateSeatsForZone.run());
         zoneSelect.addEventListener("change", evt -> populateSeatsForZone.run());
         grid.appendChild(seatSelect);
 
@@ -317,7 +317,7 @@ final class CaseCreateForm {
             host.createOpen = false;
             String pickedSess = (createSessTouched[0] || createSessBox.isCreatingNew()) ? createSessBox.currentSession() : "";
             String chosenRel = fieldValue(targetReleaseSelect).trim();
-            Host.createCase(cid, goal, details, fieldValue(seatSelect), pickedSess, fieldValue(zoneSelect), fieldValue(extInput), mins, cost, fieldValue(project), chosenRel, !chosenRel.isEmpty() && isSwitchSelected(autoMergeSwitch));
+            Cases.currentGateway.createCase(cid, goal, details, fieldValue(seatSelect), pickedSess, fieldValue(zoneSelect), fieldValue(extInput), mins, cost, fieldValue(project), chosenRel, !chosenRel.isEmpty() && isSwitchSelected(autoMergeSwitch));
         }, true, Icons.PLUS, false).id = "submit-new-case";
 
         root().appendChild(panel);

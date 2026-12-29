@@ -106,7 +106,7 @@ final class ReleaseDetailCard {
         button.addEventListener("click", event -> {
             button.setAttribute("disabled", "");
             body.textContent = Labels.t("releases.retro.loading", "조회 중…");
-            Host.loadReleaseRetrospective(releaseId, raw -> {
+            Releases.currentGateway.loadReleaseRetrospective(releaseId, raw -> {
                 button.removeAttribute("disabled");
                 JSONObject data = parse(raw);
                 JSONObject remote = data == null ? null : obj(data, "remote");
@@ -247,7 +247,7 @@ final class ReleaseDetailCard {
             HTMLElement relLineage = dev.sayaya.nerv.components.LineageBar.create(root(), Labels.t("releases.lineageAria", "릴리즈 관계 경로"));
             if (!cardStage.isEmpty()) {
                 dev.sayaya.nerv.components.LineageBar.addNode(relLineage, Icons.GEARS, cardStage, "neutral", false,
-                        () -> Host.go("/releases/stages"));
+                        () -> Releases.currentGateway.go("/releases/stages"));
             }
             dev.sayaya.nerv.components.LineageBar.addNode(relLineage, Icons.ROCKET_SOLID, relNodeLabel, tone, true, null);
             ReleaseBackmergePanel.appendLineageNode(relLineage, row);
@@ -255,7 +255,7 @@ final class ReleaseDetailCard {
                 final String destCase = "/cases/" + com.google.gwt.http.client.URL.encodePathSegment(vcId);
                 HTMLElement vcNode = dev.sayaya.nerv.components.LineageBar.addNode(relLineage, Icons.SHIELD_CHECK,
                         Labels.t("releases.ms.verifyCaseLink", "검증 케이스") + " " + vcId, "active", false,
-                        () -> Host.go(destCase));
+                        () -> Releases.currentGateway.go(destCase));
                 if (vcNode != null) vcNode.setAttribute("data-verification-case-id", vcId);
             }
         }, cardStage, relNodeLabel, tone, bmLineageSig, String.join(",", verifyCaseIds));
@@ -314,7 +314,7 @@ final class ReleaseDetailCard {
                 if (canManage) {
                     HTMLElement mergePredBtn = actionWithIcon(gapBanner,
                             Labels.t("releases.mergePredecessorAction", "선행 배포본({0}) 병합", predLabel),
-                            () -> Host.mergePredecessorRelease(relId, predId, predLabel),
+                            () -> Releases.currentGateway.mergePredecessorRelease(relId, predId, predLabel),
                             true, Icons.CODE_BRANCH, false);
                     mergePredBtn.id = "merge-predecessor-release-btn";
                 }
@@ -352,29 +352,29 @@ final class ReleaseDetailCard {
                     if (!cardStage.isEmpty()) {
                         String deployLabel = Labels.t("releases.deployStage", "이 스테이지 배포 실행");
                         HTMLElement deploy = actionWithIcon(primarySlot, deployLabel,
-                                () -> Host.deployReleaseStage(relId, relLabel + " [" + cardStage + "]", cardStage), true, Icons.ROCKET_SOLID, false);
+                                () -> Releases.currentGateway.deployReleaseStage(relId, relLabel + " [" + cardStage + "]", cardStage), true, Icons.ROCKET_SOLID, false);
                         deploy.setAttribute("data-guide-action", "release.deploy");
                         deploy.setAttribute("data-guide-stage", cardStage);
                         deploy.setAttribute("aria-label", deployLabel);
                     } else {
                         actionWithIcon(primarySlot, Labels.t("releases.s042", "배포 실행"),
-                                () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
+                                () -> Releases.currentGateway.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
                     }
                 } else if (needsProdApprovalRequest) {
                     HTMLElement reqBtn = actionWithIcon(primarySlot, Labels.t("releases.gateCta.requestBtn", "운영 배포 승인 요청"),
-                            () -> Host.requestReleaseDeploy(relId, "", defSha), true, Icons.ROCKET_SOLID, false);
+                            () -> Releases.currentGateway.requestReleaseDeploy(relId, "", defSha), true, Icons.ROCKET_SOLID, false);
                     reqBtn.classList.add("request-deploy-btn");
                     reqBtn.setAttribute("data-guide-stage", cardStage);
                     reqBtn.setAttribute("aria-label", Labels.t("releases.gateCta.requestBtn", "운영 배포 승인 요청"));
                 } else if (awaitingProdApproval) {
                     actionWithIcon(primarySlot, Labels.t("releases.gateCta.inboxBtn", "수신함에서 배포 승인 확인"),
-                            () -> Host.go("/inbox"), true, Icons.SHIELD_CHECK, false);
+                            () -> Releases.currentGateway.go("/inbox"), true, Icons.SHIELD_CHECK, false);
                 } else if (canEdit && !stageDone && blockedUps.isEmpty()) {
                     actionWithIcon(primarySlot, Labels.t("releases.cta.startTests", "검증 테스트 실행"),
-                            () -> Host.startReleaseTests(relId), true, Icons.BOLT, false);
+                            () -> Releases.currentGateway.startReleaseTests(relId), true, Icons.BOLT, false);
                 } else if (canRollback) {
                     actionWithIcon(primarySlot, Labels.t("releases.s043", "긴급 롤백 실행"),
-                            () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
+                            () -> Releases.currentGateway.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
                 }
 
                 HTMLElement secondarySlot = add(topBar, "div", "");
@@ -382,7 +382,7 @@ final class ReleaseDetailCard {
                 if (canEdit) {
                     textActionWithIcon(secondarySlot, Labels.t("releases.s110", "계획 수정"), () -> {
                         host.hydratedEditReleaseId = "";
-                        Host.go("/releases/" + URL.encodePathSegment(relId) + "/edit");
+                        Releases.currentGateway.go("/releases/" + URL.encodePathSegment(relId) + "/edit");
                     }, Icons.COMPASS_DRAFTING);
                 }
                 if (canManage && !inFlight) {
@@ -396,11 +396,11 @@ final class ReleaseDetailCard {
                 }
                 if (canVault) {
                     textActionWithIcon(secondarySlot, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),
-                            () -> Host.publishReleaseDoc(relId, "obsidian", ""), Icons.FILE_LINES);
+                            () -> Releases.currentGateway.publishReleaseDoc(relId, "obsidian", ""), Icons.FILE_LINES);
                 }
                 if (canWiki) {
                     textActionWithIcon(secondarySlot, Labels.t("releases.s056", "릴리즈 노트 (Confluence)"),
-                            () -> Host.publishReleaseDoc(relId, "confluence", ""), Icons.EXTERNAL_LINK);
+                            () -> Releases.currentGateway.publishReleaseDoc(relId, "confluence", ""), Icons.EXTERNAL_LINK);
                 }
             }
         }, relId, cardStage, relLabel, canEdit, canDeploy, canRollback, canVault, canWiki, canManage, isArchived, isFinalized, inFlight, showProdCue, needsProdApprovalRequest, awaitingProdApproval, stageDone, blockedUps.isEmpty(), defSha);

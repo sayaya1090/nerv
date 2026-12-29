@@ -228,7 +228,7 @@ final class SeatEditorForm {
             String chosenStartDir = (secureChoice && useRepoMode[0]) ? fieldValue(provRepoStartDir).trim() : "";
             String chosenFolder = (secureChoice && !useRepoMode[0]) ? fieldValue(startDir).trim() : "";
             host.addOpen = false;
-            Host.provisionSeat(
+            Seats.currentGateway.provisionSeat(
                     sid,
                     fieldValue(templateSelect),
                     chosenZone,
@@ -382,7 +382,7 @@ final class SeatEditorForm {
             lastOpen[0] = box.open;
             cardEl.classList.toggle("is-editing", box.open);
             if (inDetail && box.isConnected) {
-                Host.syncURL(box.open ? (seatBaseUrl + "/edit") : seatBaseUrl, false);
+                Seats.currentGateway.syncURL(box.open ? (seatBaseUrl + "/edit") : seatBaseUrl, false);
             }
         });
 
@@ -617,7 +617,7 @@ final class SeatEditorForm {
         advGrid.className = "form-grid";
 
         final boolean isSecureSeat = "secure".equals(seatZone);
-        final boolean allowHostFolder = Host.canManage() && str(payload, "workspace_id").isEmpty();
+        final boolean allowHostFolder = Seats.currentGateway.canManage() && str(payload, "workspace_id").isEmpty();
         final boolean hadFolder = curFolder != null && !curFolder.trim().isEmpty();
         final boolean[] switchRepoMode = new boolean[]{!allowHostFolder || !hadFolder};
         final HTMLElement repoSelect;
@@ -752,7 +752,7 @@ final class SeatEditorForm {
             box.open = false;
             cardEl.classList.remove("is-editing");
             if (inDetail) {
-                Host.syncURL(seatBaseUrl, false);
+                Seats.currentGateway.syncURL(seatBaseUrl, false);
             }
         });
         cancelBtn.classList.add("seat-switch-cancel-btn");
@@ -771,7 +771,7 @@ final class SeatEditorForm {
             String nextFolder = isSecureSeat ? (!switchRepoMode[0] && folderInput != null ? fieldValue(folderInput) : (hadFolder ? "" : null)) : null;
             String nextRepo = isSecureSeat ? (switchRepoMode[0] && repoSelect != null ? fieldValue(repoSelect) : "") : null;
             String nextReqCapsCsv = String.join(",", editSelectedCaps);
-            Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput), fieldValue(respInput), nextStartDir, nextFolder, nextId, fieldValue(archSelect), nextRepo, fieldValue(nsInput), fieldValue(consultWritableInput), nextReqCapsCsv);
+            Seats.currentGateway.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput), fieldValue(respInput), nextStartDir, nextFolder, nextId, fieldValue(archSelect), nextRepo, fieldValue(nsInput), fieldValue(consultWritableInput), nextReqCapsCsv);
         }, true, Icons.CHECK, false);
         swBtn.classList.add("switch-seat-btn");
         if (autoOpen) {

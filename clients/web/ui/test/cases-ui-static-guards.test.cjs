@@ -29,7 +29,7 @@ test('CASE-242: Cases.java exposes #new-case-minutes with one-click presets outs
   }
 
   assert.match(src, /extBar\.className = "case-budget-extend-bar";/);
-  assert.match(src, /Host\.extendCaseBudget\(cid, addMin\)/);
+  assert.match(src, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.extendCaseBudget\(cid, addMin\)/);
 });
 
 test('CASE-242: Host.java and console.js wire extendCaseBudget to POST /api/cases/{id}/extend-budget', () => {

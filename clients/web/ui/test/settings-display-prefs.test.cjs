@@ -17,7 +17,7 @@ test('Settings.java and shell-ui sync #theme icon after panel mounts into live D
   const settings = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java'), 'utf8');
   assert.match(
     settings,
-    /panel\("settings-display",[^\n]+\);\s*(Host\.syncPreferenceControls|bindLivePreferencesAndSession)\(\);/,
+    /panel\("settings-display",[^\n]+\);\s*((?:Host|[A-Z][A-Za-z]+\.currentGateway)\.syncPreferenceControls|bindLivePreferencesAndSession)\(\);/,
     'Settings.java must sync preference controls (via Live.prefs() or Host.syncPreferenceControls()) after settings-display panel mounts into the live DOM'
   );
   const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
@@ -133,8 +133,8 @@ test('CASE-NERV-573: version & updates panel moves to core tab, supports local s
   const peersPanel = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsPeersPanel.java'), 'utf8');
   assert.match(peersPanel, /settings\.upgradeStandaloneMode/, 'standalone mode badge must be shown when no peers exist');
   assert.match(peersPanel, /"staged"\.equals\(uState\)/, 'staged upgrade sessions must render actionable controls');
-  assert.match(peersPanel, /Host\.actClusterUpgrade\(uid,\s*"apply-local"/, 'staged session must offer apply-local self-upgrade action');
-  assert.match(peersPanel, /Host\.actClusterUpgrade\(uid,\s*"cancel"/, 'staged session must offer cancel action');
+  assert.match(peersPanel, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.actClusterUpgrade\(uid,\s*"apply-local"/, 'staged session must offer apply-local self-upgrade action');
+  assert.match(peersPanel, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.actClusterUpgrade\(uid,\s*"cancel"/, 'staged session must offer cancel action');
   assert.match(peersPanel, /obj\(u,\s*"peer_statuses"\)/, 'session card must read canonical peer_statuses map');
 
   const wsJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/12-releases-and-peers.js'), 'utf8');

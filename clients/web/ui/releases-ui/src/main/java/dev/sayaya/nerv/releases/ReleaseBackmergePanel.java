@@ -77,7 +77,7 @@ final class ReleaseBackmergePanel {
         );
         if (caseId.isEmpty() && status.isEmpty()) return;
         String tone = "blocked".equals(status) ? "danger" : ("merged".equals(status) ? "done" : "active");
-        Runnable nav = caseId.isEmpty() ? null : () -> Host.go("/cases/" + URL.encodePathSegment(caseId));
+        Runnable nav = caseId.isEmpty() ? null : () -> Releases.currentGateway.go("/cases/" + URL.encodePathSegment(caseId));
         dev.sayaya.nerv.components.LineageBar.addNode(
                 lineage,
                 Icons.CODE_BRANCH,
@@ -261,7 +261,7 @@ final class ReleaseBackmergePanel {
                     caseBtn.setAttribute("data-bm-link", "case");
                     Icons.inline(caseBtn, Icons.FOLDER_OPEN);
                     add(caseBtn, "span", Labels.t("releases.backMerge.caseLink", "역병합 케이스") + " " + caseId);
-                    caseBtn.addEventListener("click", e -> Host.go("/cases/" + URL.encodePathSegment(caseId)));
+                    caseBtn.addEventListener("click", e -> Releases.currentGateway.go("/cases/" + URL.encodePathSegment(caseId)));
                 }
             }
             if (links.childElementCount == 0) links.setAttribute("hidden", "");
