@@ -179,20 +179,20 @@ func TestReviewedReleaseScopeChanges(t *testing.T) {
 		TestSchedule:   []delivery.TestMilestone{{Title: "verify startup", Status: delivery.MilestonePassed, Covers: []string{"CASE-1"}}},
 		IncludedCases:  []string{"CASE-1"},
 	}
-	if !r.CheckReadiness(nil, nil).Ready {
+	if !r.CheckReadiness(nil, nil, time.Now()).Ready {
 		t.Fatal("matching plan blocked")
 	}
 	r.IncludedCases = append(r.IncludedCases, "CASE-2")
-	if r.CheckReadiness(nil, nil).Ready {
+	if r.CheckReadiness(nil, nil, time.Now()).Ready {
 		t.Fatal("new case without test passed")
 	}
 	r.TestSchedule[0].Covers = append(r.TestSchedule[0].Covers, "CASE-2")
 	r.Deployment.CandidateSHA = "B"
-	if r.CheckReadiness(nil, nil).Ready {
+	if r.CheckReadiness(nil, nil, time.Now()).Ready {
 		t.Fatal("old review passed new candidate")
 	}
 	r.TestPlanReview.CandidateSHA = "B"
-	if !r.CheckReadiness(nil, nil).Ready {
+	if !r.CheckReadiness(nil, nil, time.Now()).Ready {
 		t.Fatal("updated review blocked")
 	}
 }

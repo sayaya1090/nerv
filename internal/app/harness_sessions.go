@@ -91,7 +91,7 @@ func (s *Service) seatHarnessProjectPath(st archetype.Seat) string {
 		return st.Folder
 	}
 	root := s.seatRepoRootPath(st)
-	path, err := archetype.ResolveStartDir(root, st.StartDir)
+	path, err := s.resolveStartDir(root, st.StartDir)
 	if err != nil {
 		return ""
 	}

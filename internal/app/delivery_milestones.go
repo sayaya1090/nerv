@@ -445,7 +445,7 @@ func approvePublication(rel *delivery.Release, m *delivery.TestMilestone, a Publ
 		return errors.New("publication policy missing from plan")
 	}
 	scope := &delivery.PublicationScope{Kind: a.Kind, CandidateSHA: a.CandidateSHA, WorkflowSHA256: a.WorkflowSHA256, PublishSHA256: a.PublishSHA256, Reason: strings.TrimSpace(a.Reason), ApprovedAt: time.Now().UTC(), ApprovedBy: actor}
-	if !scope.ValidFor(rel.Deployment.CandidateSHA, rel.Policy) {
+	if !scope.ValidFor(rel.Deployment.CandidateSHA, rel.Policy, scope.ApprovedAt) {
 		return errors.New("publication approval requires current candidate, reason and matching digest fields")
 	}
 	prev := target.PublicationMethod()
@@ -735,9 +735,10 @@ func (s *Service) requestDeployApproval(ctx context.Context, decisionID, release
 		}
 		// A hold or verification reset may have landed after the promotion
 		// scan without changing the candidate. Recheck before the ledger CAS.
+		at := time.Now()
 		for _, m := range rel.TestSchedule {
 			if m.Status == delivery.MilestoneBlocked || (m.IndependentDeployment() && m.Status != delivery.MilestoneWaived &&
-				(m.Status != delivery.MilestonePassed || !m.ValidDeploymentProof(rel))) {
+				(m.Status != delivery.MilestonePassed || !m.ValidDeploymentProof(rel, at))) {
 				return delivery.ErrReleaseNotReady
 			}
 		}

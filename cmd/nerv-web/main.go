@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"flag"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/adapter/workdir"
 	"log"
 	"net"
 	"net/http"
@@ -162,7 +163,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	svc := app.NewService(st, declass.New())
+	svc := app.NewService(st, declass.New()).WithWorkdirFS(workdir.Local{})
 	explicitCfg := strings.TrimSpace(*cfgFlag) != "" || strings.TrimSpace(os.Getenv("NERV_CONFIG")) != ""
 	cfgPath := strings.TrimSpace(*cfgFlag)
 	if cfgPath == "" {

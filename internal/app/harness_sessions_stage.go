@@ -334,7 +334,7 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 	if sessionHome == "" {
 		return false, nil
 	}
-	resolvedStart, err := archetype.ResolveStartDir(workdir, st.StartDir)
+	resolvedStart, err := s.resolveStartDir(workdir, st.StartDir)
 	if err != nil {
 		return false, nil
 	}

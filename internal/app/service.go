@@ -112,6 +112,7 @@ type Service struct {
 	cfgMu                 sync.RWMutex
 	deploymentTier        string
 	declass               port.Declassifier
+	workdirFS             port.WorkdirFS
 	cells                 port.CellProvider
 	consultCells          port.CellProvider
 	runners               port.RunnerExecutor
@@ -200,6 +201,16 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 	}
 	svc.scheduler = newScheduler(svc, SchedulerConfig{})
 	return svc
+}
+
+// WithWorkdirFS supplies checkout inspection for non-default start directories.
+func (s *Service) WithWorkdirFS(fs port.WorkdirFS) *Service {
+	s.workdirFS = fs
+	return s
+}
+
+func (s *Service) resolveStartDir(root, relative string) (string, error) {
+	return port.ResolveStartDir(s.workdirFS, root, relative)
 }
 
 // WithExecutionEngine attaches isolated CellProvider, allowlisted RunnerExecutor, and DelegateAdapters.

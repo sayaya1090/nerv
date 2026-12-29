@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 )
@@ -13,16 +14,17 @@ import (
 // Only an existing, validated observation can cross a candidate boundary.
 // The new verifier must independently attest the new inputs and replacement.
 func retainPages(m *delivery.TestMilestone, policy *delivery.ReleasePolicy) {
+	at := time.Now()
 	m.VerificationHold = nil
 	m.DefectRef = ""
 	old := m.DeploymentProof
 	m.DeploymentProof = nil
-	if m.IndependentDeployment() && !m.OfflinePublication() && old != nil && old.Offline == nil && old.Pages != nil && old.Pages.ValidFor(policy) && old.Pages.Inputs.Complete() {
+	if m.IndependentDeployment() && !m.OfflinePublication() && old != nil && old.Offline == nil && old.Pages != nil && old.Pages.ValidFor(policy, at) && old.Pages.Inputs.Complete() {
 		m.DeploymentProof = &delivery.DeploymentProof{Pages: old.Pages}
 	}
 }
 
-func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *delivery.DeploymentProof) (*delivery.DeploymentProof, error) {
+func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *delivery.DeploymentProof, at time.Time) (*delivery.DeploymentProof, error) {
 	if p == nil {
 		return m.DeploymentProof, nil
 	}
@@ -31,7 +33,7 @@ func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *deliv
 	if !m.IndependentDeployment() || next.CandidateSHA == "" || next.CandidateSHA != r.Deployment.CandidateSHA {
 		return nil, errors.New("deployment proof must match the current independent deployment candidate")
 	}
-	if !m.PublicationScope.ValidFor(next.CandidateSHA, policy) {
+	if !m.PublicationScope.ValidFor(next.CandidateSHA, policy, at) {
 		return nil, errors.New("invalid publication approval for candidate")
 	}
 	if m.RecoveryOnly && m.PublicationScope == nil {
@@ -45,7 +47,7 @@ func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *deliv
 			return nil, errors.New("offline verification cannot use publication evidence")
 		}
 		m.DeploymentProof = &next
-		if next.Offline != nil && !m.ValidOfflineCallFor(next.CandidateSHA, policy) {
+		if next.Offline != nil && !m.ValidOfflineCallFor(next.CandidateSHA, policy, at) {
 			return nil, errors.New("invalid offline call: verify approved hashes, runner isolation, outage observations, SSH push and restore")
 		}
 		return &next, nil
@@ -54,11 +56,11 @@ func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *deliv
 		return nil, errors.New("offline call is not publication evidence")
 	}
 	if next.Pages != nil {
-		if next.Pages.DrillRunID != next.DrillRunID || next.Pages.SourceSHA != next.CandidateSHA || !next.Pages.ValidFor(policy) || next.Pages.Inputs != next.Inputs {
+		if next.Pages.DrillRunID != next.DrillRunID || next.Pages.SourceSHA != next.CandidateSHA || !next.Pages.ValidFor(policy, at) || next.Pages.Inputs != next.Inputs {
 			return nil, errors.New("invalid publication job, commit, inputs or outage window; omit pages and report blocked")
 		}
 		next.ReuseBasis = ""
-	} else if old := m.DeploymentProof; old != nil && old.Offline == nil && old.Pages != nil && old.Pages.ValidFor(policy) {
+	} else if old := m.DeploymentProof; old != nil && old.Offline == nil && old.Pages != nil && old.Pages.ValidFor(policy, at) {
 		if old.Pages.SourceSHA == next.CandidateSHA && old.CandidateSHA == next.CandidateSHA && old.Pages.DrillRunID == next.DrillRunID && old.Pages.Inputs == next.Inputs {
 			next.Pages = old.Pages
 		} else if old.Pages.SourceSHA != next.CandidateSHA && old.Pages.DrillRunID != next.DrillRunID && next.Inputs.Complete() && next.Inputs == old.Pages.Inputs && strings.TrimSpace(next.ReuseBasis) != "" {
@@ -69,6 +71,7 @@ func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *deliv
 }
 
 func refreshHold(m *delivery.TestMilestone, policy *delivery.ReleasePolicy) {
+	at := time.Now()
 	if m.VerificationHold == nil {
 		return
 	}
@@ -86,7 +89,7 @@ func refreshHold(m *delivery.TestMilestone, policy *delivery.ReleasePolicy) {
 			hold.Missing = append(hold.Missing, "candidate_drill")
 		}
 		if m.OfflinePublication() {
-			if !m.ValidOfflineCallFor(m.PublicationScope.CandidateSHA, policy) {
+			if !m.ValidOfflineCallFor(m.PublicationScope.CandidateSHA, policy, at) {
 				hold.Missing = append(hold.Missing, "offline_call")
 			}
 		} else if (!m.RecoveryOnly || m.PublicationScope != nil) && (p == nil || p.Pages == nil || p.CandidateSHA == "") {
@@ -123,6 +126,7 @@ func repeatedHold(prev, next delivery.TestMilestone) bool {
 // Classify under the release CAS, before journaling a pass. Never infer a
 // defect from free text, or allow an unchecked historical result to pass.
 func classifyVerification(r delivery.Release, m *delivery.TestMilestone, status delivery.MilestoneStatus, meta *MilestoneMetaPatch, bound bool) (delivery.MilestoneStatus, error) {
+	at := time.Now()
 	var patch MilestoneMetaPatch
 	if meta != nil {
 		patch = *meta
@@ -166,7 +170,7 @@ func classifyVerification(r delivery.Release, m *delivery.TestMilestone, status 
 	if m.Status == delivery.MilestoneBlocked && status == delivery.MilestonePending {
 		return status, ErrInvalidReleaseState
 	}
-	proof, err := deploymentSubmission(r, *m, patch.DeploymentProof)
+	proof, err := deploymentSubmission(r, *m, patch.DeploymentProof, at)
 	if err != nil {
 		return status, err
 	}
@@ -193,7 +197,7 @@ func classifyVerification(r delivery.Release, m *delivery.TestMilestone, status 
 		if next.RecoveryOnly && next.PublicationScope == nil && (!bound || strings.TrimSpace(patch.AddComment) == "") {
 			return status, errors.New("recovery_only requires a bound verification report citing drill and recovery access records")
 		}
-		if !next.ValidDeploymentProof(r) {
+		if !next.ValidDeploymentProof(r, at) {
 			if next.RecoveryOnly && next.PublicationScope == nil {
 				return status, errors.New("recovery_only requires a current replacement, restart and restore drill and both recovery checks")
 			}

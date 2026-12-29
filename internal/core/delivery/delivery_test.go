@@ -3,6 +3,7 @@ package delivery_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -81,7 +82,7 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 	}
 
 	// Without resolved approve_waive and approve_deploy decisions, BOTH waived milestone and prod deploy are blocked!
-	rep := rel.CheckReadiness(issues, nil)
+	rep := rel.CheckReadiness(issues, nil, time.Unix(1700000000, 0))
 	if rep.Ready || len(rep.Blockers) != 3 {
 		t.Fatalf("expected 3 blockers (unapproved waive, unresolved issue, unapproved prod deploy), got %+v", rep)
 	}
@@ -95,7 +96,7 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 		"dec_waive_01":  {DecisionID: "dec_waive_01", CaseID: "CASE-18", Kind: "deploy_approve", RefID: "REL-OTHER:staging_e2e", SelectedOption: "approve_waive"},
 		"dec_deploy_01": {DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "declassify", RefID: "REL-2026.12.01", SelectedOption: "approve_deploy"},
 	}
-	if badRep := rel.CheckReadiness(issues, forged); badRep.Ready || len(badRep.Blockers) != 2 {
+	if badRep := rel.CheckReadiness(issues, forged, time.Unix(1700000000, 0)); badRep.Ready || len(badRep.Blockers) != 2 {
 		t.Fatalf("expected wrong RefID / wrong Kind approvals to be rejected, got %+v", badRep)
 	}
 
@@ -104,7 +105,7 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 		"dec_waive_01":  {DecisionID: "dec_waive_01", CaseID: "CASE-18", Kind: "milestone_waive", RefID: "REL-2026.12.01:staging_e2e", SelectedOption: "approve_waive"},
 		"dec_deploy_01": {DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "deploy_approve", RefID: "REL-2026.12.01", TargetSHA: "other_sha_999", SelectedOption: "approve_deploy"},
 	}
-	if swRep := rel.CheckReadiness(issues, mismatchDec); swRep.Ready {
+	if swRep := rel.CheckReadiness(issues, mismatchDec, time.Unix(1700000000, 0)); swRep.Ready {
 		t.Fatalf("expected mismatched TargetSHA approval to be rejected, got %+v", swRep)
 	}
 
@@ -114,7 +115,7 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 		"dec_deploy_01": {DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "deploy_approve", RefID: "REL-2026.12.01", TargetSHA: "abc12345", SelectedOption: "approve_deploy"},
 	}
 
-	repReady := rel.CheckReadiness(issues, decisions)
+	repReady := rel.CheckReadiness(issues, decisions, time.Unix(1700000000, 0))
 	if !repReady.Ready || repReady.MilestonesPassed != 2 {
 		t.Fatalf("expected release ready with 2/2 milestones after target-bound approvals, got %+v", repReady)
 	}
@@ -124,7 +125,7 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 		DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "deploy_approve",
 		RefID: "REL-2026.12.01", TargetSHA: "abc12345", SelectedOption: "approve_deploy", ConsumedByEntity: "REL-2026.11.01",
 	}
-	if replayed := rel.CheckReadiness(issues, decisions); replayed.Ready {
+	if replayed := rel.CheckReadiness(issues, decisions, time.Unix(1700000000, 0)); replayed.Ready {
 		t.Fatalf("expected already-consumed deploy decision to be rejected, got %+v", replayed)
 	}
 
@@ -132,7 +133,7 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 		DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "deploy_approve",
 		RefID: "REL-2026.12.01", TargetSHA: "abc12345", SelectedOption: "approve_deploy",
 	}
-	md := delivery.RenderReleaseMarkdown(rel, issues, decisions)
+	md := delivery.RenderReleaseMarkdown(rel, issues, decisions, time.Unix(1700000000, 0))
 	if !strings.Contains(md, "v1.4.0") || !strings.Contains(md, "ISS-42") || !strings.Contains(md, "배포 준비 완료") {
 		t.Fatalf("unexpected rendered markdown:\n%s", md)
 	}
@@ -194,7 +195,7 @@ func TestProjectIssuesForZoneUnifiesListAndReleaseVisibility(t *testing.T) {
 		TestSchedule:  []delivery.TestMilestone{{MilestoneID: "m1", Title: "m1", Status: delivery.MilestonePassed}},
 		Deployment:    delivery.DeploymentPlan{Environment: delivery.EnvStaging, Strategy: delivery.StrategyRolling, RollbackRef: "v0.9.0"},
 	}
-	openMD := delivery.RenderReleaseMarkdown(openRel, openView, nil)
+	openMD := delivery.RenderReleaseMarkdown(openRel, openView, nil, time.Unix(1700000000, 0))
 	if strings.Contains(openMD, "CASE-SEC-9") || strings.Contains(openMD, "CASE-SEC-LEGACY") {
 		t.Fatalf("open release markdown leaked secure Case ID:\n%s", openMD)
 	}
@@ -301,11 +302,11 @@ func TestCheckStageReadiness_DoesNotDuplicateUntaggedAcrossStages(t *testing.T) 
 			{MilestoneID: "m-global", StageID: "", Title: "Release manual gate", Status: delivery.MilestonePassed},
 		},
 	}
-	stgRep := rel.CheckStageReadiness("st-stg", delivery.EnvStaging, nil, nil)
+	stgRep := rel.CheckStageReadiness("st-stg", delivery.EnvStaging, nil, nil, time.Unix(1700000000, 0))
 	if stgRep.MilestonesTotal != 1 || stgRep.MilestonesPassed != 0 {
 		t.Fatalf("expected st-stg to count only its own milestone (0/1), got %d/%d", stgRep.MilestonesPassed, stgRep.MilestonesTotal)
 	}
-	prodRep := rel.CheckStageReadiness("st-prod", delivery.EnvProduction, nil, nil)
+	prodRep := rel.CheckStageReadiness("st-prod", delivery.EnvProduction, nil, nil, time.Unix(1700000000, 0))
 	if prodRep.MilestonesTotal != 1 || prodRep.MilestonesPassed != 1 {
 		t.Fatalf("expected primary stage st-prod to own untagged milestone (1/1), got %d/%d", prodRep.MilestonesPassed, prodRep.MilestonesTotal)
 	}
@@ -339,7 +340,7 @@ func TestCheckStageReadiness_EvaluatesTestPlanReviewAcrossFullRelease(t *testing
 			TargetSHA:      sha,
 		},
 	}
-	prodRep := rel.CheckStageReadiness("st-prod", delivery.EnvProduction, nil, resolved)
+	prodRep := rel.CheckStageReadiness("st-prod", delivery.EnvProduction, nil, resolved, time.Unix(1700000000, 0))
 	if !prodRep.Ready {
 		t.Fatalf("expected st-prod ready when CASE-26 is covered in st-stg, got blockers=%v", prodRep.Blockers)
 	}

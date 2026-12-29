@@ -23,19 +23,19 @@ const (
 	OfflinePublication = "offline_call"
 )
 
-func (s *PublicationScope) ValidFor(sha string, policy *ReleasePolicy) bool {
+func (s *PublicationScope) ValidFor(sha string, policy *ReleasePolicy, at time.Time) bool {
 	if s == nil {
 		return true
 	}
 	_, target := policy.PublicationTarget()
-	return s.Valid(sha) && target != nil && policy.Validate() == nil && (s.Kind == OfflinePublication || s.Kind == target.PublicationMethod())
+	return s.Valid(sha, at) && target != nil && policy.Validate() == nil && (s.Kind == OfflinePublication || s.Kind == target.PublicationMethod())
 }
 
-func (s *PublicationScope) Valid(sha string) bool {
+func (s *PublicationScope) Valid(sha string, at time.Time) bool {
 	if s == nil {
 		return true
 	}
-	if s.CandidateSHA != sha || !commitPattern.MatchString(sha) || strings.TrimSpace(s.ApprovedBy) == "" || s.ApprovedAt.IsZero() || s.ApprovedAt.After(time.Now()) || strings.TrimSpace(s.Reason) == "" {
+	if s.CandidateSHA != sha || !commitPattern.MatchString(sha) || strings.TrimSpace(s.ApprovedBy) == "" || s.ApprovedAt.IsZero() || s.ApprovedAt.After(at) || strings.TrimSpace(s.Reason) == "" {
 		return false
 	}
 	switch s.Kind {
@@ -76,14 +76,16 @@ type OfflineCallProof struct {
 	Basis          string      `json:"basis"`
 }
 
-func (m TestMilestone) ValidOfflineCall(sha string) bool { return m.ValidOfflineCallFor(sha, nil) }
-func (m TestMilestone) ValidOfflineCallFor(sha string, policy *ReleasePolicy) bool {
+func (m TestMilestone) ValidOfflineCall(sha string, at time.Time) bool {
+	return m.ValidOfflineCallFor(sha, nil, at)
+}
+func (m TestMilestone) ValidOfflineCallFor(sha string, policy *ReleasePolicy, at time.Time) bool {
 	_, target := policy.PublicationTarget()
 	if target == nil || policy.Validate() != nil {
 		return false
 	}
 	p, s := m.DeploymentProof, m.PublicationScope
-	if !m.IndependentDeployment() || !m.OfflinePublication() || !s.Valid(sha) || !p.ValidDrill() || p.CandidateSHA != sha || p.Pages != nil || p.ReuseBasis != "" || p.Offline == nil || !p.Inputs.Complete() || p.Inputs.Workflow != s.WorkflowSHA256 {
+	if !m.IndependentDeployment() || !m.OfflinePublication() || !s.Valid(sha, at) || !p.ValidDrill() || p.CandidateSHA != sha || p.Pages != nil || p.ReuseBasis != "" || p.Offline == nil || !p.Inputs.Complete() || p.Inputs.Workflow != s.WorkflowSHA256 {
 		return false
 	}
 	c := p.Offline
@@ -96,7 +98,7 @@ func (m TestMilestone) ValidOfflineCallFor(sha string, policy *ReleasePolicy) bo
 	}
 	samples := c.DownSamples
 	if !c.Uninterrupted || len(samples) < 2 || samples[0].IsZero() || !samples[0].Before(c.PushAt) || c.SSHAt.Before(c.PushAt) ||
-		!c.SSHAt.Before(samples[len(samples)-1]) || !samples[len(samples)-1].Before(c.RestoredAt) || c.RestoredAt.After(time.Now()) {
+		!c.SSHAt.Before(samples[len(samples)-1]) || !samples[len(samples)-1].Before(c.RestoredAt) || c.RestoredAt.After(at) {
 		return false
 	}
 	for i := 1; i < len(samples); i++ {
