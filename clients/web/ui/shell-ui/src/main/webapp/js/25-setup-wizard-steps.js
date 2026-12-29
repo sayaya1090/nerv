@@ -214,8 +214,8 @@
       endpoint: () => t("setup.aside.tip.endpoint", "사내 LLM 게이트웨이나 자체 호스팅 모델 API를 쓸 때만 구성하세요. 준비되지 않았다면 하단에서 이번엔 제외하고 넘어갈 수 있습니다."),
       vault: () => t("setup.aside.tip.vault", "로컬 Obsidian Markdown Vault를 연결하면 설계 문서 참조와 완료 케이스·릴리즈 회고 자동 발행이 활성화됩니다."),
       seats: () => t("setup.aside.tip.seats", "R&R을 구체적으로 적을수록 새 이슈 할당 추천 정확도가 높아집니다. 행동 지침은 매 턴 에이전트 세션에 자동 주입됩니다."),
-      stages: () => t("setup.aside.tip.stages", "스테이징은 CI 통과 시 자동 승격되고, 운영 스테이지는 /inbox에 배포 승인 카드를 발행해 사람 검토 후 배포합니다."),
-      review: () => t("setup.aside.tip.review", "먼저 사전 검증(Dry-Run)으로 경로·커넥터·컴패니언 정합성을 확인한 뒤 적용하세요. 생성 후에도 /settings와 /seats에서 언제든 수정할 수 있습니다."),
+      stages: () => t("setup.aside.tip.stages", "스테이지마다 PR 사용 정책(allowed/forbidden)과 역병합 방식(disabled/case/actions)을 명시적으로 선택하세요. 게시·태그·관측·마일스톤은 고급 설정에서 선택적으로 구성할 수 있습니다."),
+      review: () => t("setup.aside.tip.review", "구성 저장 가능 여부(valid)와 릴리즈 준비 상태(readiness)를 분리해 진단합니다. 외부 준비가 차단·미확인이어도 구성이 유효하면 먼저 저장할 수 있습니다."),
     };
 
     const syncContextAside = (stepMeta) => {
@@ -273,7 +273,7 @@
     const clearStepErrors = (stepId) => {
       const card = stepCards[stepId];
       if (card) {
-        for (const el of card.querySelectorAll("md-outlined-text-field")) {
+        for (const el of card.querySelectorAll("md-outlined-text-field, md-outlined-select")) {
           if (el.id) clearFieldError(el.id);
         }
       }
@@ -304,6 +304,7 @@
       responsibility: String(e.respField?.value || "").trim(),
       instructions: String(e.instField?.value || "").trim(),
     }));
+    const collectStageRows = () => stageEntries.map(e => e.collect());
     const collectFieldValues = () => {
       const vals = Object.create(null);
       for (const k of Object.keys(fields)) {
@@ -311,6 +312,7 @@
       }
       vals.__repos = collectRepoRows();
       vals.__seats = collectSeatRows();
+      vals.__stages = collectStageRows();
       return vals;
     };
 
@@ -533,6 +535,7 @@
 
     const repoEntries = [];
     const seatEntries = [];
+    const stageEntries = [];
     const allStepsCatalog = getProvisionSteps(isInitial ? "initial" : "workspace", {
       repo: true, seats: true, connector: true, stages: true, endpoint: true, vault: true,
     });
@@ -573,6 +576,14 @@
         ...validRepos.map(r => ({value: r.id, label: r.path ? `${r.id} (${r.path})` : r.id})),
       ];
       for (const entry of seatEntries) {
+        if (!entry.repoField) continue;
+        const cur = String(entry.repoField.value || "").trim();
+        const nextDesired = (cur && validRepos.some(r => r.id === cur))
+          ? cur
+          : (validRepos.length === 1 ? validRepos[0].id : "");
+        syncSelectOptions(entry.repoField, opts, nextDesired);
+      }
+      for (const entry of stageEntries) {
         if (!entry.repoField) continue;
         const cur = String(entry.repoField.value || "").trim();
         const nextDesired = (cur && validRepos.some(r => r.id === cur))
@@ -1167,11 +1178,11 @@
     repoActions.append(addRepoBtn);
     repoContent.append(repoActions);
 
-    const { reindexSeatRows, addSeatRow } = buildProvisionIntegrationSteps({
-      isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, fields, seatEntries, provState, harnessSelectOptions, syncSeatRepoOptions,
+    const { reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly } = buildProvisionIntegrationSteps({
+      isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, syncSelectOptions, fields, seatEntries, stageEntries, provState, harnessSelectOptions, syncSeatRepoOptions, clearFieldError,
     });
 
-    // --- Join Step: review (Auto Dry-Run Banner + Inline Verification Badges) ---
+    // --- Join Step: review (Auto Dry-Run Banner + Readiness Diagnostics + Inline Verification Badges) ---
     const reviewContent = makeStepCard(stepById.review, stepIndexOf("review"));
     reviewContent.className = "provision-review-pane";
 
@@ -1193,6 +1204,11 @@
     verifyCopy.append(verifyTitle, verifyDesc);
     verifyBanner.append(verifyIcon, verifyCopy);
 
+    const readinessBox = document.createElement("div");
+    readinessBox.id = "provision-readiness-box";
+    readinessBox.className = "provision-readiness-box";
+    readinessBox.hidden = true;
+
     const reviewSummary = document.createElement("div");
     reviewSummary.id = "provision-review-summary";
     reviewSummary.className = "provision-review-summary";
@@ -1202,7 +1218,7 @@
     const statusMsg = document.createElement("p");
     statusMsg.id = "provision-status";
     statusMsg.className = "panel-sub";
-    reviewContent.append(verifyBanner, reviewSummary, checksBox, statusMsg);
+    reviewContent.append(verifyBanner, readinessBox, reviewSummary, checksBox, statusMsg);
 
     // --- Sticky Footer ---
     const footer = document.createElement("footer");
@@ -1279,7 +1295,7 @@
 
 
     reviewCtrl = initProvisionReviewAndLifecycle({
-      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, clearFieldError, collectRepoRows, collectSeatRows, checkAndShowStepErrors, repoEntries, seatEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, verifyBanner, verifyIcon, verifyTitle, verifyDesc, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
+      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
     });
     return overlay;
   }

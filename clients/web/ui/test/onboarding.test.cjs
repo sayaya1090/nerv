@@ -22,7 +22,7 @@ test('CASE-NERV-339: shouldRedirectToOnboarding redirects only empty non-dismiss
   assert.equal(fn(null, false), false);
 });
 
-test('CASE-NERV-339: buildOnboardingChecklist reflects live repo, seat, doctor, and connector state', () => {
+test('CASE-NERV-339 / CASE-NERV-1203: buildOnboardingChecklist marks missing doctor as unknown and separates workspaces & connectors', () => {
   const src = read('shell-ui/src/main/webapp/js/26-setup-wizard-review.js');
   const m = src.match(/function buildOnboardingChecklist\(status = \{\}, opts = \{\}\)\s*\{[\s\S]*?\n  \}/);
   assert.ok(m, 'buildOnboardingChecklist must exist in 26-setup-wizard-review.js');
@@ -33,18 +33,30 @@ test('CASE-NERV-339: buildOnboardingChecklist reflects live repo, seat, doctor, 
   vm.runInContext(`${m[0]}\n__fn = buildOnboardingChecklist;`, ctx);
   const build = ctx.__fn;
 
+  // Doctor result not received must stay unknown even when repos & seats exist
+  const unknownDoctorItems = build({ repos_count: 2, seats_count: 2, connectors_count: 0, workspaces_count: 1 }, {});
+  assert.equal(unknownDoctorItems.length, 5);
+  assert.equal(unknownDoctorItems.find((i) => i.id === 'doctor').done, false);
+  assert.equal(unknownDoctorItems.find((i) => i.id === 'doctor').state, 'unknown');
+  assert.equal(unknownDoctorItems.find((i) => i.id === 'workspaces').done, true);
+  assert.equal(unknownDoctorItems.find((i) => i.id === 'workspaces').required, false);
+  assert.equal(unknownDoctorItems.find((i) => i.id === 'connectors').done, false);
+  assert.equal(unknownDoctorItems.find((i) => i.id === 'connectors').required, false);
+
   const emptyItems = build({ repos_count: 0, seats_count: 0, connectors_count: 0, workspaces_count: 0 }, { doctorOk: false });
-  assert.equal(emptyItems.length, 4);
+  assert.equal(emptyItems.length, 5);
   assert.equal(emptyItems.find((i) => i.id === 'repos').done, false);
   assert.equal(emptyItems.find((i) => i.id === 'seats').done, false);
   assert.equal(emptyItems.find((i) => i.id === 'doctor').done, false);
-  assert.equal(emptyItems.find((i) => i.id === 'workspace_connectors').required, false);
+  assert.equal(emptyItems.find((i) => i.id === 'doctor').state, 'todo');
 
   const readyItems = build({ repos_count: 1, seats_count: 2, connectors_count: 1, workspaces_count: 1 }, { doctorOk: true });
   assert.equal(readyItems.find((i) => i.id === 'doctor').done, true);
+  assert.equal(readyItems.find((i) => i.id === 'doctor').state, 'done');
   assert.equal(readyItems.find((i) => i.id === 'repos').done, true);
   assert.equal(readyItems.find((i) => i.id === 'seats').done, true);
-  assert.equal(readyItems.find((i) => i.id === 'workspace_connectors').done, true);
+  assert.equal(readyItems.find((i) => i.id === 'workspaces').done, true);
+  assert.equal(readyItems.find((i) => i.id === 'connectors').done, true);
 });
 
 test('CASE-NERV-339: shell-ui wires /onboarding clean route, read-only guard, and reopen button', () => {
@@ -78,12 +90,20 @@ test('CASE-NERV-339: KO/EN i18n keys for onboarding are symmetric', () => {
     'onboarding.check.title',
     'onboarding.readonlyNote',
     'onboarding.check.doctor.title',
+    'onboarding.check.doctor.unknownDesc',
     'onboarding.check.repos.title',
     'onboarding.check.seats.title',
+    'onboarding.check.workspaces.title',
+    'onboarding.check.connectors.title',
+    'onboarding.check.state.unknown',
+    'onboarding.check.releaseOptionalNote',
     'onboarding.check.wsConn.title',
   ]) {
     assert.ok(ko[key] && en[key], `missing symmetric onboarding i18n key ${key}`);
   }
+  assert.doesNotMatch(ko['onboarding.check.seats.title'], /컴패니언\(컴패니언\)/, 'duplicate companion label must be removed in KO');
+  assert.doesNotMatch(en['onboarding.check.seats.title'], /companion \(companion\)/i, 'duplicate companion label must be removed in EN');
+  assert.doesNotMatch(ko['setup.sec.seats.title'], /컴패니언\(컴패니언\)/, 'duplicate companion title must be removed in KO');
 });
 
 test('CASE-NERV-351: syncOnboardingLayout hides #rail on /onboarding and /setup and restores it on console views', () => {
