@@ -69,17 +69,29 @@ public class Cost implements EntryPoint {
         }
 
         panel("costFilters", this::renderFilterToolbar, lastZone);
-        panel("costResults", () -> {
-            HTMLElement host = add(root(), "div", "");
-            host.className = "cost-results";
-            resultsHost = host;
-            renderFilteredSections(host, payload);
-        }, stableFields(payload, "by_seat", "by_delegate", "by_case", "by_release"), activeWindow, searchQuery);
+        HTMLElement host = panel("costResults", () -> {
+            HTMLElement container = add(root(), "div", "");
+            container.className = "cost-results";
+        }, "shell");
+        resultsHost = host;
+        renderFilteredSections(host, payload);
+    }
+
+    private static void pruneCostChildren(HTMLElement parent, java.util.Set<String> keepKeys) {
+        if (parent == null) return;
+        for (int i = parent.childNodes.length - 1; i >= 0; i--) {
+            elemental2.dom.Node n = parent.childNodes.getAt(i);
+            if (!(n instanceof elemental2.dom.Element)) continue;
+            elemental2.dom.Element child = (elemental2.dom.Element) n;
+            String pk = child.getAttribute("data-panel-key");
+            if (pk != null && !keepKeys.contains(pk)) {
+                parent.removeChild(child);
+            }
+        }
     }
 
     private void renderFilteredSections(HTMLElement host, JSONObject payload) {
         if (host == null || payload == null) return;
-        host.innerHTML = "";
 
         List<JSONValue> bySeatRaw = values(payload, "by_seat");
         List<JSONValue> byDelegateRaw = values(payload, "by_delegate");
@@ -122,126 +134,185 @@ public class Cost implements EntryPoint {
             }
         }
 
+        java.util.Set<String> keepSections = new java.util.HashSet<>();
         if (bySeat.isEmpty() && byDelegate.isEmpty() && activeCases.isEmpty() && byRelease.isEmpty()) {
-            HTMLElement emptyBox = add(host, "div", "");
-            emptyBox.className = "empty";
-            add(emptyBox, "h2", Labels.t("cost.filterEmpty", "선택한 기간 또는 검색 조건에 일치하는 비용 항목이 없습니다."));
+            keepSections.add("cost-sec-empty");
+            panelAt(host, "cost-sec-empty", panelRoot -> {
+                HTMLElement emptyBox = add(panelRoot, "div", "");
+                emptyBox.className = "empty";
+                add(emptyBox, "h2", Labels.t("cost.filterEmpty", "선택한 기간 또는 검색 조건에 일치하는 비용 항목이 없습니다."));
+            }, "empty");
+            pruneCostChildren(host, keepSections);
             return;
         }
 
         if (!bySeat.isEmpty()) {
-            HTMLElement panel = add(host, "section", "");
-            panel.className = "flow-panel cost-section";
-            HTMLElement head = add(panel, "header", "");
-            head.className = "panel-head";
-            HTMLElement titles = add(head, "div", "");
-            add(titles, "p", "COMPANION EFFICIENCY").className = "eyebrow";
-            add(titles, "h3", Labels.t("cost.s014", "컴패니언별 토큰 효율 및 검증 관문 통과율"));
-            add(head, "span", bySeat.size() + Labels.t("cost.s015", "개 컴패니언")).className = "panel-sub";
-
-            HTMLElement grid = add(panel, "div", "");
-            grid.className = "scheduler-grid";
-            for (JSONObject s : bySeat) {
-                String seatName = seatDisplayName(s);
-                double rate = num(s, "first_pass_gate_rate");
-                double waste = num(s, "retry_waste_tokens");
-                String tone = waste > 0 && rate < 0.5 ? "warn" : "done";
-                HTMLElement c = subCardIn(grid, str(s, "zone"), seatName, pct(rate), tone);
-                field(c, Labels.t("cost.s016", "총 실행 횟수"), Math.round(num(s, "runs_total")) + Labels.t("cost.s017", "회"));
-                field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(s, "tokens_used")));
-                field(c, Labels.t("cost.s019", "재시도 낭비 토큰"), fmtInt(waste));
-                field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(s, "first_pass_gates")) + " / " + Math.round(num(s, "gates_total")));
-                progress(c, rate, 1.0);
+            keepSections.add("cost-sec-seat");
+            HTMLElement sec = panelAt(host, "cost-sec-seat", panelRoot -> {
+                HTMLElement p = add(panelRoot, "section", "");
+                p.className = "flow-panel cost-section";
+                HTMLElement head = add(p, "header", "");
+                head.className = "panel-head";
+                HTMLElement titles = add(head, "div", "");
+                add(titles, "p", "COMPANION EFFICIENCY").className = "eyebrow";
+                add(titles, "h3", Labels.t("cost.s014", "컴패니언별 토큰 효율 및 검증 관문 통과율"));
+                add(head, "span", "").className = "panel-sub cost-sec-count";
+                HTMLElement g = add(p, "div", "");
+                g.className = "scheduler-grid";
+            }, "seat-shell");
+            if (sec != null) {
+                elemental2.dom.Element cnt = sec.querySelector(".cost-sec-count");
+                if (cnt != null) cnt.textContent = bySeat.size() + Labels.t("cost.s015", "개 컴패니언");
+                HTMLElement grid = (HTMLElement) sec.querySelector(".scheduler-grid");
+                java.util.Set<String> keepCards = new java.util.HashSet<>();
+                for (JSONObject s : bySeat) {
+                    String sid = str(s, "seat_id");
+                    String cKey = "cost-seat/" + str(s, "zone") + "/" + sid;
+                    keepCards.add(cKey);
+                    panelAt(grid, cKey, panelRoot -> {
+                        String seatName = seatDisplayName(s);
+                        double rate = num(s, "first_pass_gate_rate");
+                        double waste = num(s, "retry_waste_tokens");
+                        String tone = waste > 0 && rate < 0.5 ? "warn" : "done";
+                        HTMLElement c = subCardIn(panelRoot, str(s, "zone"), seatName, pct(rate), tone);
+                        field(c, Labels.t("cost.s016", "총 실행 횟수"), Math.round(num(s, "runs_total")) + Labels.t("cost.s017", "회"));
+                        field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(s, "tokens_used")));
+                        field(c, Labels.t("cost.s019", "재시도 낭비 토큰"), fmtInt(waste));
+                        field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(s, "first_pass_gates")) + " / " + Math.round(num(s, "gates_total")));
+                        progress(c, rate, 1.0);
+                    }, stripVolatileTimestamps(s));
+                }
+                pruneCostChildren(grid, keepCards);
             }
         }
 
         if (!byDelegate.isEmpty()) {
-            HTMLElement panel = add(host, "section", "");
-            panel.className = "flow-panel cost-section";
-            HTMLElement head = add(panel, "header", "");
-            head.className = "panel-head";
-            HTMLElement titles = add(head, "div", "");
-            add(titles, "p", "DELEGATE HARNESS USAGE").className = "eyebrow";
-            add(titles, "h3", Labels.t("cost.s021", "런타임 하네스별 토큰 소비 및 재시도 효율"));
-            add(head, "span", byDelegate.size() + Labels.t("cost.s022", "개 하네스")).className = "panel-sub";
-
-            HTMLElement grid = add(panel, "div", "");
-            grid.className = "scheduler-grid";
-            for (JSONObject d : byDelegate) {
-                double rate = num(d, "first_pass_gate_rate");
-                HTMLElement c = subCardIn(grid, str(d, "model_family"), str(d, "delegate"), pct(rate), rate >= 0.7 ? "active" : "neutral");
-                field(c, Labels.t("cost.s016", "총 실행 횟수"), Math.round(num(d, "runs_total")) + Labels.t("cost.s017", "회"));
-                field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(d, "tokens_used")));
-                field(c, Labels.t("cost.s019", "재시도 낭비 토큰"), fmtInt(num(d, "retry_waste_tokens")));
-                field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(d, "first_pass_gates")) + " / " + Math.round(num(d, "gates_total")));
+            keepSections.add("cost-sec-delegate");
+            HTMLElement sec = panelAt(host, "cost-sec-delegate", panelRoot -> {
+                HTMLElement p = add(panelRoot, "section", "");
+                p.className = "flow-panel cost-section";
+                HTMLElement head = add(p, "header", "");
+                head.className = "panel-head";
+                HTMLElement titles = add(head, "div", "");
+                add(titles, "p", "DELEGATE HARNESS USAGE").className = "eyebrow";
+                add(titles, "h3", Labels.t("cost.s021", "런타임 하네스별 토큰 소비 및 재시도 효율"));
+                add(head, "span", "").className = "panel-sub cost-sec-count";
+                HTMLElement g = add(p, "div", "");
+                g.className = "scheduler-grid";
+            }, "delegate-shell");
+            if (sec != null) {
+                elemental2.dom.Element cnt = sec.querySelector(".cost-sec-count");
+                if (cnt != null) cnt.textContent = byDelegate.size() + Labels.t("cost.s022", "개 하네스");
+                HTMLElement grid = (HTMLElement) sec.querySelector(".scheduler-grid");
+                java.util.Set<String> keepCards = new java.util.HashSet<>();
+                for (JSONObject d : byDelegate) {
+                    String cKey = "cost-delegate/" + str(d, "delegate") + "/" + str(d, "model_family");
+                    keepCards.add(cKey);
+                    panelAt(grid, cKey, panelRoot -> {
+                        double rate = num(d, "first_pass_gate_rate");
+                        HTMLElement c = subCardIn(panelRoot, str(d, "model_family"), str(d, "delegate"), pct(rate), rate >= 0.7 ? "active" : "neutral");
+                        field(c, Labels.t("cost.s016", "총 실행 횟수"), Math.round(num(d, "runs_total")) + Labels.t("cost.s017", "회"));
+                        field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(d, "tokens_used")));
+                        field(c, Labels.t("cost.s019", "재시도 낭비 토큰"), fmtInt(num(d, "retry_waste_tokens")));
+                        field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(d, "first_pass_gates")) + " / " + Math.round(num(d, "gates_total")));
+                    }, stripVolatileTimestamps(d));
+                }
+                pruneCostChildren(grid, keepCards);
             }
         }
 
         if (!activeCases.isEmpty()) {
-            HTMLElement panel = add(host, "section", "");
-            panel.className = "flow-panel cost-section";
-            HTMLElement head = add(panel, "header", "");
-            head.className = "panel-head";
-            HTMLElement titles = add(head, "div", "");
-            add(titles, "p", "CASE APPETITE & COST").className = "eyebrow";
-            add(titles, "h3", Labels.t("cost.s023", "케이스별 시간 및 비용 예산 소진 현황"));
-            add(head, "span", activeCases.size() + Labels.t("cost.s024", "개 케이스")).className = "panel-sub";
-
-            HTMLElement grid = add(panel, "div", "");
-            grid.className = "scheduler-grid";
-            for (JSONObject cr : activeCases) {
-                String cid = str(cr, "case_id");
-                String st = str(cr, "state");
-                double spentCost = num(cr, "spent_cost_usd");
-                double maxCost = num(cr, "max_cost_usd");
-                String tone = ("verified".equals(st) || "closed".equals(st)) ? "done"
-                        : (maxCost > 0 && spentCost > maxCost * 0.85 ? "warn" : "active");
-                HTMLElement c = cardIn(grid, cid + " / " + str(cr, "zone"), cid, st, tone);
-                makeCardTitleClickable(c, () -> Host.go("/cases/" + URL.encodePathSegment(cid)));
-                field(c, Labels.t("cost.s025", "비용 소진"), "$" + fmtUsd(spentCost) + " / $" + fmtUsd(maxCost));
-                progress(c, spentCost, maxCost > 0 ? maxCost : 1.0);
-                field(c, Labels.t("cost.s026", "시간 소진"), Math.round(num(cr, "spent_minutes")) + " / " + Math.round(num(cr, "max_minutes")) + Labels.t("cost.s027", "분"));
-                field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(cr, "tokens_used"))
-                        + " (" + Labels.t("cost.s028", "낭비 ") + fmtInt(num(cr, "retry_waste_tokens")) + ")");
-                field(c, Labels.t("cost.s029", "관문 통과"), Math.round(num(cr, "gates_passed")) + " / " + Math.round(num(cr, "gates_total"))
-                        + " (" + pct(num(cr, "first_pass_gate_rate")) + ")");
+            keepSections.add("cost-sec-case");
+            HTMLElement sec = panelAt(host, "cost-sec-case", panelRoot -> {
+                HTMLElement p = add(panelRoot, "section", "");
+                p.className = "flow-panel cost-section";
+                HTMLElement head = add(p, "header", "");
+                head.className = "panel-head";
+                HTMLElement titles = add(head, "div", "");
+                add(titles, "p", "CASE APPETITE & COST").className = "eyebrow";
+                add(titles, "h3", Labels.t("cost.s023", "케이스별 시간 및 비용 예산 소진 현황"));
+                add(head, "span", "").className = "panel-sub cost-sec-count";
+                HTMLElement g = add(p, "div", "");
+                g.className = "scheduler-grid";
+            }, "case-shell");
+            if (sec != null) {
+                elemental2.dom.Element cnt = sec.querySelector(".cost-sec-count");
+                if (cnt != null) cnt.textContent = activeCases.size() + Labels.t("cost.s024", "개 케이스");
+                HTMLElement grid = (HTMLElement) sec.querySelector(".scheduler-grid");
+                java.util.Set<String> keepCards = new java.util.HashSet<>();
+                for (JSONObject cr : activeCases) {
+                    String cid = str(cr, "case_id");
+                    String cKey = "cost-case/" + cid;
+                    keepCards.add(cKey);
+                    panelAt(grid, cKey, panelRoot -> {
+                        String st = str(cr, "state");
+                        double spentCost = num(cr, "spent_cost_usd");
+                        double maxCost = num(cr, "max_cost_usd");
+                        String tone = ("verified".equals(st) || "closed".equals(st)) ? "done"
+                                : (maxCost > 0 && spentCost > maxCost * 0.85 ? "warn" : "active");
+                        HTMLElement c = cardIn(panelRoot, cid + " / " + str(cr, "zone"), cid, st, tone);
+                        makeCardTitleClickable(c, () -> Host.go("/cases/" + URL.encodePathSegment(cid)));
+                        field(c, Labels.t("cost.s025", "비용 소진"), "$" + fmtUsd(spentCost) + " / $" + fmtUsd(maxCost));
+                        progress(c, spentCost, maxCost > 0 ? maxCost : 1.0);
+                        field(c, Labels.t("cost.s026", "시간 소진"), Math.round(num(cr, "spent_minutes")) + " / " + Math.round(num(cr, "max_minutes")) + Labels.t("cost.s027", "분"));
+                        field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(cr, "tokens_used"))
+                                + " (" + Labels.t("cost.s028", "낭비 ") + fmtInt(num(cr, "retry_waste_tokens")) + ")");
+                        field(c, Labels.t("cost.s029", "관문 통과"), Math.round(num(cr, "gates_passed")) + " / " + Math.round(num(cr, "gates_total"))
+                                + " (" + pct(num(cr, "first_pass_gate_rate")) + ")");
+                    }, stripVolatileTimestamps(cr));
+                }
+                pruneCostChildren(grid, keepCards);
             }
         }
 
         if (!byRelease.isEmpty()) {
-            HTMLElement panel = add(host, "section", "");
-            panel.className = "flow-panel cost-section";
-            HTMLElement head = add(panel, "header", "");
-            head.className = "panel-head";
-            HTMLElement titles = add(head, "div", "");
-            add(titles, "p", "RELEASE APPETITE & COST").className = "eyebrow";
-            add(titles, "h3", Labels.t("cost.s030", "릴리즈별 시간·비용 한도 소진 현황"));
-            add(head, "span", byRelease.size() + Labels.t("cost.s031", "개 릴리즈")).className = "panel-sub";
-
-            HTMLElement grid = add(panel, "div", "");
-            grid.className = "scheduler-grid";
-            for (JSONObject rr : byRelease) {
-                String rid = str(rr, "release_id");
-                String ver = str(rr, "version");
-                String title = str(rr, "title");
-                String st = str(rr, "state");
-                double spentCost = num(rr, "spent_cost_usd");
-                double maxCost = num(rr, "max_cost_usd");
-                String tone = "released".equals(st) ? "done"
-                        : ("rolled_back".equals(st) ? "error"
-                        : (maxCost > 0 && spentCost > maxCost * 0.85 ? "warn" : "active"));
-                String heading = title.isEmpty() ? rid : (ver.isEmpty() ? title : (ver + " " + title));
-                HTMLElement c = cardIn(grid, rid + " / " + Labels.t("cost.caseCount", "{0}개 케이스", String.valueOf(Math.round(num(rr, "case_count")))), heading, st, tone);
-                makeCardTitleClickable(c, () -> Host.go("/releases"));
-                field(c, Labels.t("cost.s025", "비용 소진"), "$" + fmtUsd(spentCost) + " / $" + fmtUsd(maxCost));
-                progress(c, spentCost, maxCost > 0 ? maxCost : 1.0);
-                field(c, Labels.t("cost.s026", "시간 소진"), Math.round(num(rr, "spent_minutes")) + " / " + Math.round(num(rr, "max_minutes")) + Labels.t("cost.s027", "분"));
-                field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(rr, "tokens_used"))
-                        + " (" + Labels.t("cost.s028", "낭비 ") + fmtInt(num(rr, "retry_waste_tokens")) + ")");
-                field(c, Labels.t("cost.s029", "관문 통과"), Math.round(num(rr, "gates_passed")) + " / " + Math.round(num(rr, "gates_total"))
-                        + " (" + pct(num(rr, "first_pass_gate_rate")) + ")");
+            keepSections.add("cost-sec-release");
+            HTMLElement sec = panelAt(host, "cost-sec-release", panelRoot -> {
+                HTMLElement p = add(panelRoot, "section", "");
+                p.className = "flow-panel cost-section";
+                HTMLElement head = add(p, "header", "");
+                head.className = "panel-head";
+                HTMLElement titles = add(head, "div", "");
+                add(titles, "p", "RELEASE APPETITE & COST").className = "eyebrow";
+                add(titles, "h3", Labels.t("cost.s030", "릴리즈별 시간·비용 한도 소진 현황"));
+                add(head, "span", "").className = "panel-sub cost-sec-count";
+                HTMLElement g = add(p, "div", "");
+                g.className = "scheduler-grid";
+            }, "release-shell");
+            if (sec != null) {
+                elemental2.dom.Element cnt = sec.querySelector(".cost-sec-count");
+                if (cnt != null) cnt.textContent = byRelease.size() + Labels.t("cost.s031", "개 릴리즈");
+                HTMLElement grid = (HTMLElement) sec.querySelector(".scheduler-grid");
+                java.util.Set<String> keepCards = new java.util.HashSet<>();
+                for (JSONObject rr : byRelease) {
+                    String rid = str(rr, "release_id");
+                    String cKey = "cost-release/" + rid;
+                    keepCards.add(cKey);
+                    panelAt(grid, cKey, panelRoot -> {
+                        String ver = str(rr, "version");
+                        String title = str(rr, "title");
+                        String st = str(rr, "state");
+                        double spentCost = num(rr, "spent_cost_usd");
+                        double maxCost = num(rr, "max_cost_usd");
+                        String tone = "released".equals(st) ? "done"
+                                : ("rolled_back".equals(st) ? "error"
+                                : (maxCost > 0 && spentCost > maxCost * 0.85 ? "warn" : "active"));
+                        String heading = title.isEmpty() ? rid : (ver.isEmpty() ? title : (ver + " " + title));
+                        HTMLElement c = cardIn(panelRoot, rid + " / " + Labels.t("cost.caseCount", "{0}개 케이스", String.valueOf(Math.round(num(rr, "case_count")))), heading, st, tone);
+                        makeCardTitleClickable(c, () -> Host.go("/releases"));
+                        field(c, Labels.t("cost.s025", "비용 소진"), "$" + fmtUsd(spentCost) + " / $" + fmtUsd(maxCost));
+                        progress(c, spentCost, maxCost > 0 ? maxCost : 1.0);
+                        field(c, Labels.t("cost.s026", "시간 소진"), Math.round(num(rr, "spent_minutes")) + " / " + Math.round(num(rr, "max_minutes")) + Labels.t("cost.s027", "분"));
+                        field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(rr, "tokens_used"))
+                                + " (" + Labels.t("cost.s028", "낭비 ") + fmtInt(num(rr, "retry_waste_tokens")) + ")");
+                        field(c, Labels.t("cost.s029", "관문 통과"), Math.round(num(rr, "gates_passed")) + " / " + Math.round(num(rr, "gates_total"))
+                                + " (" + pct(num(rr, "first_pass_gate_rate")) + ")");
+                    }, stripVolatileTimestamps(rr));
+                }
+                pruneCostChildren(grid, keepCards);
             }
         }
+        pruneCostChildren(host, keepSections);
     }
 
     private void renderFilterToolbar() {

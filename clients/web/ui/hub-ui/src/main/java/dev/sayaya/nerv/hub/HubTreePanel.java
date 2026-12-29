@@ -132,29 +132,26 @@ final class HubTreePanel {
         }
 
         if (resultsHost == null) return;
-        JSONArray homeSig = new JSONArray();
         String trimmedQuery = host.searchQuery == null ? "" : host.searchQuery.trim();
-        for (JSONObject doc : visibleRows) {
-            JSONObject entry = fields(doc, "artifact_uri", "version", "origin_zone", "title", "tainted", "stale",
-                    "source_case_id", "source_routine_id", "source_routine_run_id", "producer_seat", "derived_from");
-            if (!trimmedQuery.isEmpty()) {
-                entry.put("_snippet", new JSONString(Hub.extractSearchSnippet(str(doc, "content"), host.searchQuery)));
+        if (visibleRows.isEmpty() || !trimmedQuery.isEmpty()) {
+            JSONArray homeSig = new JSONArray();
+            for (JSONObject doc : visibleRows) {
+                JSONObject entry = fields(doc, "artifact_uri", "version", "origin_zone", "title", "tainted", "stale",
+                        "source_case_id", "source_routine_id", "source_routine_run_id", "producer_seat", "derived_from");
+                if (!trimmedQuery.isEmpty()) {
+                    entry.put("_snippet", new JSONString(Hub.extractSearchSnippet(str(doc, "content"), host.searchQuery)));
+                }
+                homeSig.set(homeSig.size(), entry);
             }
-            homeSig.set(homeSig.size(), entry);
-        }
-
-        panelAt(resultsHost, "hub-home-results", panelRoot -> {
-            if (visibleRows.isEmpty()) {
-                HTMLElement emptyWrap = add(panelRoot, "div", "");
-                emptyWrap.className = "hub-wiki-empty-doc";
-                emptyWrap.setAttribute("role", "status");
-                emptyWrap.setAttribute("aria-live", "polite");
-                add(emptyWrap, "p", Labels.t("hub.s036", "필터 조건에 해당하는 산출물 없음"));
-                return;
-            }
-
-            // When user typed a search query, render flat full-text search results with matched body snippets first.
-            if (!trimmedQuery.isEmpty()) {
+            panelAt(resultsHost, "hub-home-results", panelRoot -> {
+                if (visibleRows.isEmpty()) {
+                    HTMLElement emptyWrap = add(panelRoot, "div", "");
+                    emptyWrap.className = "hub-wiki-empty-doc";
+                    emptyWrap.setAttribute("role", "status");
+                    emptyWrap.setAttribute("aria-live", "polite");
+                    add(emptyWrap, "p", Labels.t("hub.s036", "필터 조건에 해당하는 산출물 없음"));
+                    return;
+                }
                 HTMLElement resultHeading = add(panelRoot, "h3", Labels.t("hub.wikiSearchResults", "검색 결과") + " (" + visibleRows.size() + " / " + allVisibleLatest.size() + ")");
                 resultHeading.className = "hub-home-section-title";
                 resultHeading.setAttribute("role", "status");
@@ -199,23 +196,58 @@ final class HubTreePanel {
                     }
                     item.addEventListener("click", evt -> onSelectKey.accept(key));
                 }
-                return;
-            }
+            }, homeSig, trimmedQuery, allVisibleLatest.size());
+            return;
+        }
 
-            // Default Space Home: Folder-grouped hierarchy cards
-            TreeNode rootNode = buildTree(visibleRows);
-            HTMLElement grid = add(panelRoot, "div", "");
-            grid.className = "hub-home-grid";
+        // Default Space Home: Folder-grouped hierarchy cards patched per folder key
+        TreeNode rootNode = buildTree(visibleRows);
+        HTMLElement grid = panelAt(resultsHost, "hub-home-results", panelRoot -> {
+            HTMLElement g = add(panelRoot, "div", "");
+            g.className = "hub-home-grid";
+        }, "folder-grid");
+        if (grid == null) return;
 
-            for (TreeNode folder : rootNode.children.values()) {
-                renderHomeFolderCard(grid, formatFolderName(folder.name), folder.path, folder, maxVerByKey, onSelectKey);
+        Set<String> keepFolderKeys = new HashSet<>();
+        for (TreeNode folder : rootNode.children.values()) {
+            String fKey = "hub-folder/" + folder.path;
+            keepFolderKeys.add(fKey);
+            JSONArray folderSig = buildFolderSignature(folder);
+            panelAt(grid, fKey, panelRoot -> renderHomeFolderCard(panelRoot, formatFolderName(folder.name), folder.path, folder, maxVerByKey, onSelectKey), folderSig);
+        }
+        if (!rootNode.docs.isEmpty()) {
+            TreeNode rootOnly = new TreeNode("", "");
+            rootOnly.docs.addAll(rootNode.docs);
+            String fKey = "hub-folder/__root__";
+            keepFolderKeys.add(fKey);
+            JSONArray folderSig = buildFolderSignature(rootOnly);
+            panelAt(grid, fKey, panelRoot -> renderHomeFolderCard(panelRoot, Labels.t("hub.wikiRootFolder", "일반 문서"), "", rootOnly, maxVerByKey, onSelectKey), folderSig);
+        }
+        for (int i = grid.childNodes.length - 1; i >= 0; i--) {
+            elemental2.dom.Node n = grid.childNodes.getAt(i);
+            if (!(n instanceof Element)) continue;
+            Element child = (Element) n;
+            String pk = child.getAttribute("data-panel-key");
+            if (pk != null && !keepFolderKeys.contains(pk)) {
+                grid.removeChild(child);
             }
-            if (!rootNode.docs.isEmpty()) {
-                TreeNode rootOnly = new TreeNode("", "");
-                rootOnly.docs.addAll(rootNode.docs);
-                renderHomeFolderCard(grid, Labels.t("hub.wikiRootFolder", "일반 문서"), "", rootOnly, maxVerByKey, onSelectKey);
-            }
-        }, homeSig, trimmedQuery, allVisibleLatest.size());
+        }
+    }
+
+    private JSONArray buildFolderSignature(TreeNode node) {
+        JSONArray sig = new JSONArray();
+        appendFolderSignature(node, sig);
+        return sig;
+    }
+
+    private void appendFolderSignature(TreeNode node, JSONArray sig) {
+        for (JSONObject doc : node.docs) {
+            sig.set(sig.size(), fields(doc, "artifact_uri", "version", "origin_zone", "title", "tainted", "stale",
+                    "source_case_id", "source_routine_id", "source_routine_run_id", "producer_seat", "derived_from"));
+        }
+        for (TreeNode child : node.children.values()) {
+            appendFolderSignature(child, sig);
+        }
     }
 
     private void renderHomeFolderCard(
