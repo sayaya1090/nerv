@@ -40,6 +40,9 @@ func (s *Service) caseRelease(ctx context.Context, c *caseflow.Case) (delivery.R
 	if target.ReleaseID != "" && (target.Zone != c.Zone || target.WorkspaceID != "" && target.WorkspaceID != c.WorkspaceID) {
 		return delivery.Release{}, fmt.Errorf("case %s outside release scope", c.ID)
 	}
+	if err := target.CheckBranchBinding(target.TargetRepoID); err != nil {
+		return delivery.Release{}, err
+	}
 	return target, nil
 }
 
@@ -84,9 +87,18 @@ func (s *Service) caseBranch(ctx context.Context, c *caseflow.Case, repoID, requ
 	if err != nil {
 		return "", err
 	}
+	if err := r.CheckBranchBinding(repoID); err != nil {
+		return "", err
+	}
 	requested = strings.TrimSpace(requested)
 	rb := r.EffectiveReleaseBranch()
 	if rb == "" {
+		if r.ReleaseID != "" {
+			if requested != "" && requested != r.EffectiveBaseBranch() {
+				return "", branchMismatch(requested, r.EffectiveBaseBranch())
+			}
+			return r.EffectiveBaseBranch(), nil
+		}
 		if requested != "" {
 			return requested, nil
 		}

@@ -561,7 +561,7 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			proof = append(proof, delivery.RecoveryEvidence{CaseID: src.CaseID, Owner: rec.Owner, Repo: j.pr.Repo, Number: j.pr.Number, BaseBranch: j.pr.BaseBranch, Base: src.Base, Head: src.Head, Merge: j.pr.MergeSHA, Candidate: rec.Candidate})
 		}
 	}
-	items = filterReleasePRItemsByBranch(items, rel.EffectiveReleaseBranch(), rel.EffectiveBaseBranch())
+	items = filterReleasePRItemsByBranch(items, rel)
 	rep := &delivery.ReleasePRReport{
 		Recoveries:    proof,
 		ScopeBlockers: blockers,
@@ -597,8 +597,8 @@ func firstNonEmptyString(vals ...string) string {
 
 // A linked open release-to-base back-merge is not an implementation PR.
 // Keep pinned, merged, unreadable and unmatched PRs subject to all release guards.
-func filterReleasePRItemsByBranch(items []delivery.ReleasePRStatus, releaseBranch, baseBranch string) []delivery.ReleasePRStatus {
-	releaseBranch = strings.TrimSpace(releaseBranch)
+func filterReleasePRItemsByBranch(items []delivery.ReleasePRStatus, rel delivery.Release) []delivery.ReleasePRStatus {
+	releaseBranch, baseBranch := rel.EffectiveReleaseBranch(), rel.EffectiveBaseBranch()
 	if releaseBranch == "" || len(items) == 0 {
 		return items
 	}
@@ -618,7 +618,9 @@ func filterReleasePRItemsByBranch(items []delivery.ReleasePRStatus, releaseBranc
 	for _, it := range items {
 		base := strings.TrimSpace(it.BaseBranch)
 		head := strings.TrimSpace(it.HeadBranch)
-		isExternalHead := strings.HasPrefix(head, "release/") && it.State == "open" && it.PinnedHeadSHA == "" && it.BaseMismatch && it.HeadSHA != ""
+		approvedHead := head == releaseBranch || strings.HasPrefix(head, rel.Policy.BranchPrefix()) && delivery.ValidReleasePair(head, base)
+		onlyMismatch := it.Error == "" || it.Error == branchMismatch(base, releaseBranch).Error()
+		isExternalHead := approvedHead && onlyMismatch && it.State == "open" && it.PinnedHeadSHA == "" && it.BaseMismatch && it.HeadSHA != ""
 		if hasMatchingBranch[scopeKey(it)] && isExternalHead && base != "" && base == baseBranch && base != releaseBranch {
 			continue
 		}

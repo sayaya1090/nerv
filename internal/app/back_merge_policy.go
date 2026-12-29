@@ -66,6 +66,9 @@ func (s *Service) pinBackMerge(ctx context.Context, r *delivery.Release) error {
 			return errors.New("역병합 정책과 릴리즈 정책의 승인 대상이 다릅니다")
 		}
 	}
+	if p.DefaultBranch != "" && r.BaseBranch != p.DefaultBranch {
+		return errors.New("프로젝트에서 승인한 기준 브랜치를 지정하세요")
+	}
 	if r.BackMergeDisabled() {
 		policy.Reason = "프로젝트에서 역병합 사용 안 함"
 		return nil

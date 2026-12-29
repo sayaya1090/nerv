@@ -274,7 +274,7 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 			}
 			base, err = s.peerReleaseTip(ctx, c, seat.RepoID, rb)
 		} else {
-			base, err = s.ensureRemoteReleaseBranch(ctx, c.WorkspaceID, seat.RepoID, rb, r.EffectiveBaseBranch())
+			base, err = s.ensureRemoteReleaseBranch(ctx, c.WorkspaceID, seat.RepoID, r)
 		}
 		if err != nil {
 			return port.Cell{}, nil, k, err

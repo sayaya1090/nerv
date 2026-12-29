@@ -54,11 +54,11 @@ func (s *Service) worktreeRelease(ctx context.Context, c *caseflow.Case, repo st
 		}
 		c = parent
 	}
-	if r.EffectiveReleaseBranch() == "" {
-		return r, nil
-	}
 	if r.TargetRepoID != "" && repo != r.TargetRepoID {
 		return delivery.Release{}, fmt.Errorf("peer repository mismatch: %q, %s 대상 저장소 %q의 쓰기 담당자에게 재할당하세요", repo, r.ReleaseID, r.TargetRepoID)
+	}
+	if r.EffectiveReleaseBranch() == "" {
+		return r, nil
 	}
 	if len(r.Deployment.Candidates) > 0 {
 		slug := repo
@@ -109,8 +109,12 @@ func (s *Service) recheckPeerRelease(ctx context.Context, c *caseflow.Case, repo
 	}
 	rb := r.EffectiveReleaseBranch()
 	if rb == "" {
-		if strings.HasPrefix(branch, "release/") {
-			return branchMismatch(branch, rb)
+		expected := r.EffectiveBaseBranch()
+		if r.ReleaseID == "" {
+			expected = s.repoDefaultBranch(ctx, repo, c.WorkspaceID, c.Zone)
+		}
+		if branch != "" && branch != expected {
+			return branchMismatch(branch, expected)
 		}
 		return nil
 	}

@@ -322,12 +322,16 @@ func NormalizeReleaseBranch(raw string) string {
 
 // DefaultReleaseBranch derives a deterministic isolated release branch name (e.g. "release/v0.10.74").
 func DefaultReleaseBranch(version, releaseID string) string {
+	return defaultBranch("release/", version, releaseID)
+}
+
+func defaultBranch(prefix, version, releaseID string) string {
 	slug := strings.TrimSpace(version)
 	if slug == "" {
 		slug = strings.TrimSpace(releaseID)
 	}
 	slug = strings.ReplaceAll(slug, " ", "-")
-	return NormalizeReleaseBranch("release/" + slug)
+	return NormalizeReleaseBranch(prefix + slug)
 }
 
 // EffectiveReleaseBranch returns the normalized dedicated branch for this release, if configured.
@@ -569,6 +573,9 @@ var (
 
 // ValidateRelease checks structural and typed-environment invariants of a Release plan.
 func ValidateRelease(r Release) error {
+	if err := r.CheckBranchBinding(r.TargetRepoID); err != nil {
+		return err
+	}
 	if p := r.Policy; p != nil {
 		if err := p.Validate(); err != nil {
 			return err

@@ -391,7 +391,7 @@ func (s *Service) createTaskWorkCell(ctx context.Context, repoID, caseID, taskID
 				}
 				return wc, nil
 			}
-			baseRef, err = s.ensureRemoteReleaseBranch(ctx, c.WorkspaceID, repoID, rb, r.EffectiveBaseBranch())
+			baseRef, err = s.ensureRemoteReleaseBranch(ctx, c.WorkspaceID, repoID, r)
 			if err != nil {
 				return port.Cell{}, err
 			}
