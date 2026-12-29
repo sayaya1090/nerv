@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readAllConsoleCss } = require("./read-all-css.cjs");
 
 const consoleJs = fs.readFileSync(
   path.join(__dirname, "..", "shell-ui/src/main/webapp/console.js"),
@@ -29,8 +30,9 @@ test("settings OIDC, membership, and user actions surface errors with is-error c
 });
 
 test("console.css styles #oidc-status.is-error and #membership-status.is-error with error color", () => {
+  const allCss = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(
-    consoleCss,
+    allCss,
     /#oidc-status\.is-error,\s*#membership-status\.is-error\s*\{[^}]*color:\s*var\(--md-sys-color-error\)/
   );
 });

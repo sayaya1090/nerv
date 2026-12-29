@@ -331,6 +331,9 @@
     labels = pack && typeof pack === "object" ? pack : {};
     lang = next;
     window.__nerv_labels = Object.freeze({...labels});
+    if (typeof NervPackageLoader !== "undefined" && typeof NervPackageLoader.reloadLoadedFeatureI18n === "function") {
+      await NervPackageLoader.reloadLoadedFeatureI18n(lang);
+    }
     document.documentElement.lang = lang;
     applyStaticLabels();
     if (!zone && typeof syncDocumentTitle === "function") syncDocumentTitle({signedOut: true});
@@ -447,10 +450,43 @@
     liveEvents.pipe(rx.filter(e => e && e.type === "capability.updated"))
       .subscribe(e => {
         etagCache.clear();
+        if (typeof syncHostCapabilitiesManifest === "function") {
+          syncHostCapabilitiesManifest({ force: true });
+        }
         if (typeof NervSettingsCapabilities !== "undefined") {
           NervSettingsCapabilities.handleCapabilityUpdatedEvent(e.data || e);
         }
       });
+  }
+
+  // CASE-NERV-1288: Explicit bridge for lazy-loaded feature JS bundles (same-origin /packages/*)
+  if (typeof window !== "undefined") {
+    window.__nervPackageBridge = Object.freeze({
+      request: (path, options) => request(path, options),
+      t: (key, fallback, params) => t(key, fallback, params),
+      showToast: (msg, opts) => (typeof showToast === "function" ? showToast(msg, opts) : undefined),
+      getZone: () => zone,
+      getWorkspaceId: () => workspaceID,
+      getLang: () => lang
+    });
+  }
+
+  let hostCapSyncKey = "";
+  async function syncHostCapabilitiesManifest(opts = {}) {
+    if (!zone || typeof NervExtensionRegistry === "undefined" || typeof NervExtensionRegistry.applyHostPackageManifest !== "function") return null;
+    const key = `${zone}|${workspaceID || ""}`;
+    if (!opts.force && hostCapSyncKey === key) return null;
+    hostCapSyncKey = key;
+    const qs = `?zone=${encodeURIComponent(zone)}` + (workspaceID ? `&workspace_id=${encodeURIComponent(workspaceID)}` : "");
+    try {
+      const data = await request("/api/capabilities" + qs, { skipEtag: Boolean(opts.force) });
+      if (data && typeof data === "object" && Array.isArray(data.features)) {
+        return NervExtensionRegistry.applyHostPackageManifest(data);
+      }
+    } catch (_) {
+      // Legacy servers without /api/capabilities stay compatible via /api/menus manifest.
+    }
+    return null;
   }
 
   const etagCache = new Map();

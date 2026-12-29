@@ -2,14 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readAllConsoleCss } = require("./read-all-css.cjs");
 
 const uiRoot = path.resolve(__dirname, '..');
 
 test('dock open/close animations use relaxed 340ms/260ms timings and animate new dock items', () => {
-  const css = fs.readFileSync(
-    path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'),
-    'utf8'
-  );
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(css, /\.dock-drawer\.is-opening\s*\{[^}]*340ms/);
   assert.match(css, /\.dock-drawer\.is-closing\s*\{[^}]*260ms/);
   assert.match(css, /\.agent-dock\.pos-right:not\(\.collapsed\)\.is-opening\s*\{[^}]*340ms/);
@@ -28,10 +26,7 @@ test('dock open/close animations use relaxed 340ms/260ms timings and animate new
 });
 
 test('release pipeline stages/detail, rail badge pop, and details reveal transitions include reduced-motion guard', () => {
-  const css = fs.readFileSync(
-    path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'),
-    'utf8'
-  );
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(css, /\.rel-pipe-stage,\s*\.rel-pipe-status-dot\s*\{[^}]*transition:/);
   assert.match(css, /\.rel-pipe-edge\s*\{[^}]*transition:/);
   assert.match(css, /@keyframes rel-pipe-detail-enter\s*\{/);

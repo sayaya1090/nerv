@@ -31,9 +31,12 @@ subprojects {
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     }
 }
-// I18N (handbook 방식): 모든 모듈의 src/main/i18n/language.<locale>.json을 병합해 build/i18n에 출력.
-// 로케일 간 키 집합이 다르거나 같은 키가 모듈마다 다른 값이면 빌드를 실패시킨다(번역 누락 방지).
+// I18N (handbook 방식 + CASE-NERV-1288 기능별 지연 로딩 분리):
+// 로케일 간 키 집합 검증 및 중복 충돌 검사는 전체 모듈을 대상으로 유지하되,
+// 초기 로딩용 build/i18n/language.<locale>.json에는 코어(shell-ui + ui-components)만 담고
+// 각 화면 기능 모듈(*-ui) 번역은 build/i18n/packages/<feature>/i18n.<locale>.json으로 분리 출력한다.
 val i18nDirs = subprojects.map { it.file("src/main/i18n") }
+val coreI18nProjects = setOf("shell-ui", "ui-components")
 val mergeI18n = tasks.register("mergeI18n") {
     val langFile = Regex("language\\.([a-z]{2})\\.json")
     val sources = i18nDirs.filter { it.isDirectory }.flatMap { d -> d.listFiles()!!.filter { langFile.matches(it.name) } }.sortedBy { it.path }
@@ -42,15 +45,26 @@ val mergeI18n = tasks.register("mergeI18n") {
     outputs.dir(outDir)
     doLast {
         val byLocale = sortedMapOf<String, java.util.TreeMap<String, String>>()
+        val coreByLocale = sortedMapOf<String, java.util.TreeMap<String, String>>()
+        val featureByLocale = sortedMapOf<String, java.util.TreeMap<String, java.util.TreeMap<String, String>>>()
         sources.forEach { f ->
             val locale = langFile.matchEntire(f.name)!!.groupValues[1]
+            val projectName = f.parentFile.parentFile.parentFile.parentFile.name
             @Suppress("UNCHECKED_CAST")
             val map = groovy.json.JsonSlurper().parse(f) as Map<String, Any>
             val target = byLocale.getOrPut(locale) { java.util.TreeMap() }
+            val coreTarget = if (projectName in coreI18nProjects) coreByLocale.getOrPut(locale) { java.util.TreeMap() } else null
+            val featureId = if (projectName !in coreI18nProjects && projectName.endsWith("-ui")) projectName.removeSuffix("-ui") else null
+            val featTarget = if (featureId != null) {
+                featureByLocale.getOrPut(featureId) { java.util.TreeMap() }.getOrPut(locale) { java.util.TreeMap() }
+            } else null
             map.forEach { (k, v) ->
+                val str = v.toString()
                 val prev = target[k]
-                if (prev != null && prev != v.toString()) throw GradleException("i18n key '$k' redefined differently in $f")
-                target[k] = v.toString()
+                if (prev != null && prev != str) throw GradleException("i18n key '$k' redefined differently in $f")
+                target[k] = str
+                if (coreTarget != null) coreTarget[k] = str
+                if (featTarget != null) featTarget[k] = str
             }
         }
         val keySets = byLocale.mapValues { it.value.keys.toSet() }
@@ -61,16 +75,26 @@ val mergeI18n = tasks.register("mergeI18n") {
         }
         val out = outDir.get().asFile
         out.deleteRecursively(); out.mkdirs()
-        byLocale.forEach { (loc, m) -> java.io.File(out, "language.$loc.json").writeText(groovy.json.JsonOutput.toJson(m) + "\n", Charsets.UTF_8) }
+        coreByLocale.forEach { (loc, m) ->
+            java.io.File(out, "language.$loc.json").writeText(groovy.json.JsonOutput.toJson(m) + "\n", Charsets.UTF_8)
+        }
+        featureByLocale.forEach { (featureId, localeMap) ->
+            val featDir = java.io.File(out, "packages/$featureId")
+            featDir.mkdirs()
+            localeMap.forEach { (loc, m) ->
+                java.io.File(featDir, "i18n.$loc.json").writeText(groovy.json.JsonOutput.toJson(m) + "\n", Charsets.UTF_8)
+            }
+        }
     }
 }
 val assembleShellAssets = tasks.register<Exec>("assembleShellAssets") {
     group = "build"
-    description = "Assemble shell-ui console.js and console.css from modular js/*.js and css/*.css sources"
+    description = "Assemble shell-ui console.js, console.css, and per-feature lazy packages"
     workingDir = projectDir
     inputs.files(fileTree("shell-ui/src/main/webapp") { include("js/*.js", "css/*.css") })
     inputs.file("shell-ui/assemble-assets.mjs")
     outputs.files("shell-ui/src/main/webapp/console.js", "shell-ui/src/main/webapp/console.css")
+    outputs.dir("shell-ui/src/main/webapp/packages")
     commandLine("node", "shell-ui/assemble-assets.mjs")
 }
 val uiUnitTest = tasks.register<Exec>("uiUnitTest") {
@@ -82,7 +106,7 @@ val uiUnitTest = tasks.register<Exec>("uiUnitTest") {
     check(testFiles.isNotEmpty()) { "No UI tests matched test/*.test.*" }
     inputs.files(testFiles)
     inputs.files(fileTree("test") { include("i18n-hardcoded-baseline.json") })
-    inputs.files(fileTree("shell-ui/src/main/webapp") { include("console.js", "console.css", "js/*.js", "css/*.css") })
+    inputs.files(fileTree("shell-ui/src/main/webapp") { include("console.js", "console.css", "js/*.js", "css/*.css", "packages/**") })
     inputs.files(i18nDirs.filter { it.isDirectory })
     inputs.files(subprojects.map { it.file("src/main/java") }.filter { it.isDirectory })
     commandLine(listOf("node", "--test") + testFiles.map { it.relativeTo(projectDir).path })
@@ -92,7 +116,13 @@ tasks.named("check") {
 }
 tasks.register<Sync>("assembleConsole") {
     dependsOn(mergeI18n, assembleShellAssets, uiUnitTest)
-    from(mergeI18n) { into("i18n") }
+    from(mergeI18n) {
+        include("language.*.json")
+        into("i18n")
+    }
+    from(mergeI18n) {
+        include("packages/**")
+    }
     screenProjects.forEach { screen ->
         dependsOn(":${screen}:gwtCompile")
         from(project(":${screen}").layout.buildDirectory.dir("gwt/war")) { include("${modules.getValue(screen).lowercase()}/**") }

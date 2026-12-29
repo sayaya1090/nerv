@@ -106,6 +106,12 @@
     onboardingStatus = data?.onboarding || null;
     menus = (data.menus || []).filter(m => Object.hasOwn(endpoints, m.id) && (m.path === "/" + m.id || (m.id === "seats" && m.path === "/companions") || (m.id === "cases" && m.path === "/work")))
       .map(m => m.id === "cases" ? {...m, path: "/work"} : m);
+    if (typeof NervExtensionRegistry !== "undefined" && typeof NervExtensionRegistry.applyHostPackageManifest === "function") {
+      NervExtensionRegistry.applyHostPackageManifest({ menus, zone, workspace_id: workspaceID }, { strictRevoke: false });
+    }
+    if (typeof syncHostCapabilitiesManifest === "function") {
+      syncHostCapabilitiesManifest();
+    }
     NavStore.setMenus(menus);
     if ($("zone").value !== zone) $("zone").value = zone;
     manager = Boolean(data.can_manage);

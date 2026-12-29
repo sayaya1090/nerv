@@ -229,3 +229,176 @@ public class PortMapperUnitTest {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('CASE-NERV-1288: host manifest assembly rejects external URLs, gates unauthorized/disabled features, deduplicates loads, handles failures, and cleans up on revoke', async () => {
+  const regSrc = fs.readFileSync(path.join(jsDir, '01b-ui-extension-registry.js'), 'utf8');
+  const loaderSrc = fs.readFileSync(path.join(jsDir, '01c-package-bundle-loader.js'), 'utf8');
+
+  // Mock minimal DOM head + fetch to exercise NervPackageLoader end-to-end without browser
+  const headChildren = [];
+  let failNextCss = false;
+  const fetchCalls = [];
+  const makeNode = (tag) => {
+    const node = {
+      tagName: tag.toUpperCase(),
+      dataset: {},
+      rel: '',
+      href: '',
+      src: '',
+      removed: false,
+      remove() {
+        this.removed = true;
+        const i = headChildren.indexOf(this);
+        if (i >= 0) headChildren.splice(i, 1);
+      }
+    };
+    return node;
+  };
+  const doc = {
+    head: {
+      querySelector(sel) {
+        const mCss = sel.match(/link\[data-nerv-pkg-css="([^"]+)"\]/);
+        if (mCss) return headChildren.find(n => n.tagName === 'LINK' && n.dataset.nervPkgCss === mCss[1]) || null;
+        const mJs = sel.match(/script\[data-nerv-pkg-js="([^"]+)"\]/);
+        if (mJs) return headChildren.find(n => n.tagName === 'SCRIPT' && n.dataset.nervPkgJs === mJs[1]) || null;
+        return null;
+      },
+      append(node) {
+        headChildren.push(node);
+        queueMicrotask(() => {
+          if (node.tagName === 'LINK' && failNextCss) {
+            failNextCss = false;
+            node.onerror && node.onerror(new Error('network error'));
+          } else {
+            node.onload && node.onload();
+          }
+        });
+      }
+    },
+    createElement: makeNode
+  };
+
+  const sandbox = {
+    globalThis: {},
+    window: { __nerv_labels: Object.freeze({ 'core.ok': 'OK' }) },
+    document: doc,
+    BASE: '/nerv',
+    lang: 'ko',
+    labels: { 'core.ok': 'OK' },
+    Map, Set, Array, Object, String, Number, Boolean, Error, Promise, RegExp,
+    encodeURIComponent, decodeURIComponent, queueMicrotask,
+    fetch: async (url) => {
+      fetchCalls.push(url);
+      if (url.includes('i18n.ko.json')) {
+        return { ok: true, status: 200, json: async () => ({ 'pkg.title': '패키지 제목' }) };
+      }
+      if (url.includes('i18n.en.json')) {
+        return { ok: true, status: 200, json: async () => ({ 'pkg.title': 'Package Title' }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    }
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(regSrc + '\n' + loaderSrc, sandbox, { filename: '01b+01c-package-loader.js' });
+  const R = sandbox.NervExtensionRegistry;
+  const L = sandbox.NervPackageLoader;
+
+  // 1. Reject external arbitrary URLs (no external URL loader)
+  assert.equal(R.isSafeSameOriginPath('https://evil.example/a.js'), false);
+  assert.equal(R.isSafeSameOriginPath('http://evil.example/a.css'), false);
+  assert.equal(R.isSafeSameOriginPath('//cdn.example/a.js'), false);
+  assert.equal(R.isSafeSameOriginPath('javascript:alert(1)'), false);
+  assert.equal(R.isSafeSameOriginPath('data:text/javascript,1'), false);
+  assert.equal(R.isSafeSameOriginPath('/packages/../secret.js'), false);
+  assert.equal(R.isSafeSameOriginPath('/api/packages/demo/bundle.js'), true);
+
+  // 2. Host manifest assembly (#1286 features[].package) + external URL rejection
+  const res = R.applyHostPackageManifest({
+    contract_version: 1,
+    features: [
+      { id: 'releases', effective_state: 'enabled', ui_extension_ids: ['releases'] },
+      { id: 'cases', effective_state: 'disabled', ui_extension_ids: ['cases'] },
+      {
+        id: 'pkg.audit',
+        title: 'Audit Trail',
+        effective_state: 'enabled',
+        ui_extension_ids: ['pkg.audit'],
+        package: {
+          api_path: '/api/packages/pkg.audit/read',
+          bundle_path: '/api/packages/pkg.audit/bundle.js',
+          css_path: '/api/packages/pkg.audit/bundle.css',
+          i18n_path: '/api/packages/pkg.audit/i18n.{lang}.json',
+          route: '/plugins/audit',
+          scopes: ['audit:read'],
+          data_version: '1'
+        }
+      },
+      {
+        id: 'pkg.evil',
+        effective_state: 'enabled',
+        ui_extension_ids: ['pkg.evil'],
+        package: { bundle_path: 'https://evil.example/exploit.js', route: '/plugins/evil' }
+      }
+    ]
+  });
+  assert.equal(res.applied, true);
+  assert.equal(res.rejected.length, 1, 'external bundle_path must be rejected');
+  assert.equal(res.rejected[0].id, 'pkg.evil');
+  assert.equal(R.matchRoute('/plugins/audit', [])?.id, 'pkg.audit');
+
+  // 3. Disabled / unregistered / unauthorized features are NEVER loaded
+  const disabledSkip = await L.ensureFeaturePackage('cases');
+  assert.equal(disabledSkip.skipped, true);
+  assert.equal(disabledSkip.reason, 'disabled');
+  const unauthSkip = await L.ensureFeaturePackage('hub');
+  assert.equal(unauthSkip.skipped, true);
+  assert.equal(unauthSkip.reason, 'unauthorized');
+  assert.equal(fetchCalls.length, 0, 'no network fetches for skipped features');
+
+  // 4. Load failure cleans up failed tag & allows clean retry
+  failNextCss = true;
+  await assert.rejects(() => L.ensureFeaturePackage('releases'), /Failed to load CSS/);
+  assert.equal(doc.head.querySelector('link[data-nerv-pkg-css="releases"]'), null, 'failed CSS tag must be removed');
+  const retryRes = await L.ensureFeaturePackage('releases');
+  assert.equal(retryRes.loaded, true);
+
+  // 5. Concurrent direct-link + revisit deduplication (0 duplicate requests)
+  const fetchesBefore = fetchCalls.length;
+  const [p1, p2] = await Promise.all([
+    L.ensureFeaturePackage('pkg.audit'),
+    L.ensureFeaturePackage('pkg.audit')
+  ]);
+  const p3 = await L.ensureFeaturePackage('pkg.audit');
+  assert.equal(p1.loaded, true);
+  assert.equal(p2.loaded, true);
+  assert.equal(p3.deduped, true, 'revisit must be deduplicated with 0 network requests');
+  assert.equal(fetchCalls.length - fetchesBefore, 1, 'single-flight i18n fetch only once');
+  assert.equal(sandbox.window.__nerv_labels['pkg.title'], '패키지 제목');
+
+  // 6. Locale switch reloads ONLY already-loaded features
+  const beforeSwitch = fetchCalls.length;
+  await L.reloadLoadedFeatureI18n('en');
+  assert.equal(sandbox.window.__nerv_labels['pkg.title'], 'Package Title');
+  assert.equal(fetchCalls.length - beforeSwitch, 2, 'only loaded releases + pkg.audit i18n reloaded');
+
+  // 7. Permission revocation / unregister cleans up CSS, menu, route, and subscriptions
+  let cleanedSub = 0;
+  L.registerCleanup('pkg.audit', () => { cleanedSub++; });
+  R.applyHostPackageManifest({
+    contract_version: 1,
+    features: [{ id: 'releases', effective_state: 'enabled', ui_extension_ids: ['releases'] }]
+  });
+  assert.equal(cleanedSub, 1, 'revoked package cleanup callback must run');
+  assert.equal(doc.head.querySelector('link[data-nerv-pkg-css="pkg.audit"]'), null, 'revoked package CSS must be removed');
+  assert.equal(R.matchRoute('/plugins/audit', []), null, 'revoked package route must not match');
+
+  // 8. Verify split build artifacts exist and reduce initial transfer
+  const webapp = path.join(uiRoot, 'shell-ui/src/main/webapp');
+  const manifest = JSON.parse(fs.readFileSync(path.join(webapp, 'packages/manifest.json'), 'utf8'));
+  assert.ok(manifest.packages.releases.css_bytes > 30000);
+  assert.ok(manifest.packages.cases.css_bytes > 60000);
+  assert.ok(manifest.packages.onboarding.css_bytes > 40000);
+  assert.ok(manifest.packages.settings.js_bytes > 30000);
+  const coreCssBytes = fs.statSync(path.join(webapp, 'console.css')).size;
+  assert.ok(coreCssBytes < 450000, `core console.css should be trimmed by split packages (got ${coreCssBytes}B)`);
+});

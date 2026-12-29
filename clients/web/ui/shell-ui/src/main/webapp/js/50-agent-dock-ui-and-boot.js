@@ -1037,6 +1037,9 @@
       $("external-login").hidden=!options.oidc;
       $("local-login").hidden=!options.local;
       if (options.setup_required && typeof openProvisioningModal === "function") {
+        if (typeof NervPackageLoader !== "undefined") {
+          await NervPackageLoader.ensureFeaturePackage("onboarding").catch(() => null);
+        }
         openProvisioningModal("initial");
       } else if ((options.oidc || options.local) && !token && !$("login").hidden) {
         externalLogin=true;

@@ -615,8 +615,15 @@
         return true;
       }
       if (typeof openProvisioningModal === "function") {
-        openProvisioningModal(mode, {fromRoute: true, search});
-        syncOnboardingLayout(rawPath);
+        const launch = () => {
+          openProvisioningModal(mode, {fromRoute: true, search});
+          syncOnboardingLayout(rawPath);
+        };
+        if (typeof NervPackageLoader !== "undefined") {
+          NervPackageLoader.ensureFeaturePackage("onboarding").then(launch, launch);
+        } else {
+          launch();
+        }
         return true;
       }
       syncOnboardingLayout(rawPath);
@@ -1263,21 +1270,27 @@
     const customPlugin = typeof NervExtensionRegistry !== "undefined"
       ? NervExtensionRegistry.getPlugin(menu.pluginId || menu.id)
       : null;
-    if (customPlugin && !customPlugin.builtin && customPlugin.route?.render) {
+    if (customPlugin && !customPlugin.builtin && (customPlugin.route?.render || customPlugin.package?.bundle_path)) {
       hideProgress();
       runPageCleanups();
       mountedOutput = undefined;
       mountedReleases = undefined;
+      if (typeof NervPackageLoader !== "undefined") {
+        await NervPackageLoader.ensureFeaturePackage(customPlugin.id);
+      }
       const viewEl = $("nerv-view");
       viewEl.replaceChildren();
-      await customPlugin.route.render(viewEl, {
-        zone,
-        workspaceID,
-        lang,
-        path: curHeadingPath,
-        detail: curHeadingDetail,
-        navigate: p => go(p)
-      });
+      const latestPlugin = NervExtensionRegistry.getPlugin(customPlugin.id) || customPlugin;
+      if (typeof latestPlugin.route?.render === "function") {
+        await latestPlugin.route.render(viewEl, {
+          zone,
+          workspaceID,
+          lang,
+          path: curHeadingPath,
+          detail: curHeadingDetail,
+          navigate: p => go(p)
+        });
+      }
       mountedRoute = JSON.stringify([zone, lang, customPlugin.id, curHeadingDetail]);
       lastMenuId = menu.id;
       lastDetail = curHeadingDetail;
@@ -1290,6 +1303,9 @@
       runPageCleanups();
       mountedOutput = undefined;
       mountedReleases = undefined;
+      if (typeof NervPackageLoader !== "undefined") {
+        await NervPackageLoader.ensureFeaturePackage("onboarding");
+      }
       if (typeof renderOnboardingView === "function") {
         await renderOnboardingView($("nerv-view"), onboardingStatus, {
           zone,
@@ -1384,7 +1400,8 @@
         : request("/api/" + route + scope + reportQuery + releaseQuery, reqOpts);
       const [nativeDraw, [body, workData]] = await Promise.all([
         screen(menu.id),
-        loadScreenWithWork(bodyRequest, work, scope, reqOpts)
+        loadScreenWithWork(bodyRequest, work, scope, reqOpts),
+        typeof NervPackageLoader !== "undefined" ? NervPackageLoader.ensureFeaturePackage(menu.id) : Promise.resolve()
       ]);
       const draw = work ? workRenderer(work, nativeDraw) : nativeDraw;
       if (page !== version || isAborted()) { clearRouteLeaveState(); return; }
