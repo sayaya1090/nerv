@@ -364,7 +364,7 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semant
   assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="warn"\]/);
   assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="error"\]/);
   assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="neutral"\]/);
-  assert.match(dashCss, /\[data-theme="dark"\] \.dash/);
+  assert.match(dashCss, /:root\[color-theme="dark"\] \.dash/);
   assert.match(dashCss, /\.dash-actions \.dash-row\[data-tone="error"\]/);
   assert.match(dashCss, /\.dash-release-state-badge\[data-tone="done"\]/);
   assert.match(dashCss, /\.dash-gate-progress \.dash-gate-bar\[data-tone="failed"\]/);
@@ -376,6 +376,21 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semant
     assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
     assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
   }
+});
+
+test('CASE-NERV-1283: dashboard cards adopt NERV HUD sharp shape tokens, corner reticle, section header counts, and color-theme dark selectors', () => {
+  const dashCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/css/23-dashboard.css'), 'utf8');
+  const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+
+  // Must use MD3/NERV shape tokens (0px in NERV theme) instead of hardcoded rounded radii
+  assert.doesNotMatch(dashCss, /border-radius\s*:\s*(?:7|12|14|16|20|22)px/, '23-dashboard.css must not hardcode rounded px radii');
+  assert.doesNotMatch(dashCss, /--md-sys-shape-corner-full|9999px/, '23-dashboard.css must not use pill 9999px radii on NERV HUD badges');
+  assert.match(dashCss, /\.dash-box\s*\{[\s\S]*?border-radius:\s*var\(--md-sys-shape-corner-large,\s*0px\)/, '.dash-box must use shape-corner-large token');
+  assert.match(dashCss, /\.dash-box::before\s*\{[\s\S]*?border-top:\s*2px solid var\(--nerv-orange/, '.dash-box must render NERV tactical corner bracket');
+  assert.match(dashCss, /:root\[color-theme="dark"\] \.dash\s*\{/, 'dark theme must match color-theme="dark"');
+  assert.match(dashCss, /:root:not\(\[color-theme="light"\]\) \.dash\s*\{/, 'prefers-color-scheme dark must guard color-theme="light"');
+  assert.doesNotMatch(dashCss, /data-theme/, '23-dashboard.css must not use data-theme');
+  assert.match(dashJs, /dash-section-count/, '16-dashboard.js must render section count badges in dashboard-actions and dashboard-releases headers');
 });
 
 test('CASE-NERV-1150: dashboard uses stable per-section signatures excluding data.at/latest_output, patches topbar in-place, and splits grid sections cleanly', () => {

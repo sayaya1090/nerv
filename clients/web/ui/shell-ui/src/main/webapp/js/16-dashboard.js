@@ -1410,7 +1410,12 @@
     if (!list) {
       renderPanel(grid, "dashboard-actions", actionsSig, root => {
         const box = add(root, "section", "dash-box dash-actions");
-        add(box, "h2", "", label("actions"));
+        const headBar = add(box, "div", "dash-section-head");
+        const titleGroup = add(headBar, "div", "dash-section-title-group");
+        add(titleGroup, "h2", "", label("actions"));
+        if (model.actions.length > 0) {
+          add(titleGroup, "span", "dash-section-count", String(model.actions.length));
+        }
         box.dataset.dashPriority = "primary";
         const actionsBody = add(box, "div", "dash-actions-list");
         if (!model.actions.length) add(actionsBody, "p", "", label(data.errors.length ? "partial" : "clear"));
@@ -1441,18 +1446,16 @@
 
       renderPanel(grid, "dashboard-releases", releasesSig, root => {
         const release = add(root, "section", "dash-box dash-releases");
-        add(release, "h2", "", label("releases"));
-        release.dataset.dashPriority = "core";
-        if (hasReleasesMenu) {
-          const relTitle = release.querySelector(":scope > h2");
-          if (relTitle) {
-            const headBar = document.createElement("div");
-            headBar.className = "dash-section-head";
-            relTitle.replaceWith(headBar);
-            headBar.append(relTitle);
-            link(headBar, label("viewAllReleases") + " →", "/releases", "dash-section-more");
-          }
+        const headBar = add(release, "div", "dash-section-head");
+        const titleGroup = add(headBar, "div", "dash-section-title-group");
+        add(titleGroup, "h2", "", label("releases"));
+        if (orderedPipeline.length > 0) {
+          add(titleGroup, "span", "dash-section-count", String(orderedPipeline.length));
         }
+        if (hasReleasesMenu) {
+          link(headBar, label("viewAllReleases") + " →", "/releases", "dash-section-more");
+        }
+        release.dataset.dashPriority = "core";
         if (data.errors.includes("releases")) {
           add(release, "p", "dash-alert", label("unavailable"));
         } else {
