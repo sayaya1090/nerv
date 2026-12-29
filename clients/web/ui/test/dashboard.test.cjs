@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const context = vm.createContext({register() {}, menus:[], t: (_,fallback) => fallback});
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../shell-ui/src/main/webapp/js/15b-companion-workload-model.js'),'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../shell-ui/src/main/webapp/js/15c-dashboard-model.js'),'utf8'), context);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../shell-ui/src/main/webapp/js/16-dashboard.js'),'utf8'), context);
 const at = Date.parse('2026-12-26T12:00:00Z');
 function model(data,filters={}) {
@@ -93,6 +95,8 @@ test('CASE-NERV-967: action metadata omits single count and missing timestamp, l
   const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
   const makeCtx = (locale, pack) => {
     const ctx = vm.createContext({register() {}, menus:[], lang: locale, t: (k, fb) => pack[k] || fb});
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/15b-companion-workload-model.js'), 'utf8'), ctx);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/15c-dashboard-model.js'), 'utf8'), ctx);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8'), ctx);
     return ctx;
   };
@@ -261,6 +265,8 @@ test('CASE-NERV-1061: dashboard fetches companion_workloads, shares nerv.compani
     removeItem: k => store.delete(k)
   };
   const ctx = vm.createContext({register() {}, menus: [], localStorage: mockStorage, t: (_, fb) => fb});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/15b-companion-workload-model.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/15c-dashboard-model.js'), 'utf8'), ctx);
   vm.runInContext(dashJs, ctx);
 
   const scopeKey = ctx.dashWorkloadScopeKey('secure', 'nerv');
