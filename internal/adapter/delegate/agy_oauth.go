@@ -523,21 +523,6 @@ func defaultRefreshHostAntigravityOAuth(ctx context.Context, hostHome, _ string)
 	return refreshCmd.Run()
 }
 
-func fetchHostAntigravityKeyringSecret(ctx context.Context) (string, error) {
-	cred, err := defaultAgyOAuth.acquireSanitizedCredential(ctx, false)
-	if err != nil {
-		return "", err
-	}
-	if cred.rawWasJSON {
-		if after, ok := strings.CutPrefix(cred.sanitizedSecret, goKeyringBase64Prefix); ok {
-			if cleanJSON, dErr := base64.StdEncoding.DecodeString(strings.TrimSpace(after)); dErr == nil {
-				return string(cleanJSON), nil
-			}
-		}
-	}
-	return cred.sanitizedSecret, nil
-}
-
 // sandboxHomeLease tracks active runs sharing a sandboxHome so a retiring run's deferred
 // scrub never deletes live OAuth credentials while another run is staging or executing in the same home.
 type sandboxHomeLeaseState struct {

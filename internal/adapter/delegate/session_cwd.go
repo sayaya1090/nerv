@@ -79,11 +79,6 @@ func prepareSessionHomeForCwd(sessionHome, harness, cwd string) (string, error) 
 	}
 }
 
-func readPersistedNativeSessionIDForCwd(sessionHome, harness, cwd string) string {
-	id, _ := prepareSessionHomeForCwd(sessionHome, harness, cwd)
-	return id
-}
-
 // peekNativeSessionIDForCwd resolves the resumable native session ID without mutating or deleting
 // any session files on disk. Used before acquiring the exclusive worker lock / retiring a live
 // resident worker so stale copies are never unlinked while an active daemon is still writing.
@@ -480,23 +475,6 @@ func linkOrCopyFileAtomic(src, dst string, perm os.FileMode) {
 		return
 	}
 	_ = copyFileAtomic(src, dst, perm)
-}
-
-func ensureMagiSessionWorkdir(path, targetCwd string) {
-	f, err := os.Open(path)
-	if err != nil {
-		return
-	}
-	r := bufio.NewReader(f)
-	first, rErr := r.ReadBytes('\n')
-	_ = f.Close()
-	if rErr != nil && rErr != io.EOF {
-		return
-	}
-	if _, changed := rewriteMagiSessionCreatedWorkdir(first, targetCwd); !changed {
-		return
-	}
-	_ = copyMagiSessionRewritingWorkdir(path, path, targetCwd)
 }
 
 func copyMagiSessionRewritingWorkdir(src, dst, targetCwd string) bool {

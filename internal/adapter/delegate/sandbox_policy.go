@@ -240,23 +240,6 @@ func OSSandboxSupported() bool {
 // RootlessKit configures outbound networking in a private network namespace.
 // slirp4netns refuses host loopback forwarding, while its DNS remains available.
 
-func anyInsideDir(dir string, paths []string) bool {
-	if dir == "" {
-		return false
-	}
-	prefix := strings.TrimRight(dir, "/") + "/"
-	for _, p := range paths {
-		if p != "" && (p == dir || strings.HasPrefix(p, prefix)) {
-			return true
-		}
-	}
-	return false
-}
-
-func isParentOrEqual(a, b string) bool {
-	return a == b
-}
-
 func evalOrAbs(p string) string {
 	if strings.TrimSpace(p) == "" {
 		return ""

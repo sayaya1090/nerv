@@ -412,17 +412,14 @@ func TestReconcileScriptReceipt_DefendsAgainstInProgressWrite(t *testing.T) {
 	}
 }
 
-func TestRecoverReleaseTests_RunsPendingLocalScriptOnceAndRespectsUpstreamBlock(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
+func newScriptReleaseTestService(t *testing.T, scriptRelPath, scriptBody string) (*Service, string) {
+	t.Helper()
 	repoDir := t.TempDir()
-	counterFile := filepath.Join(t.TempDir(), "script-runs.log")
-	scriptsDir := filepath.Join(repoDir, "scripts")
-	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+	fullScriptPath := filepath.Join(repoDir, filepath.FromSlash(scriptRelPath))
+	if err := os.MkdirAll(filepath.Dir(fullScriptPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	scriptBody := "#!/usr/bin/env bash\nset -euo pipefail\necho run >> " + counterFile + "\necho linux-download-check ok\n"
-	if err := os.WriteFile(filepath.Join(scriptsDir, "linux-download-check.sh"), []byte(scriptBody), 0o755); err != nil {
+	if err := os.WriteFile(fullScriptPath, []byte(scriptBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	var sha string
@@ -449,6 +446,15 @@ func TestRecoverReleaseTests_RunsPendingLocalScriptOnceAndRespectsUpstreamBlock(
 		WithDeploymentTier("hybrid-zones").
 		WithRepos(map[string]string{"demo": repoDir})
 	svc.stateRoot = t.TempDir()
+	return svc, sha
+}
+
+func TestRecoverReleaseTests_RunsPendingLocalScriptOnceAndRespectsUpstreamBlock(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	counterFile := filepath.Join(t.TempDir(), "script-runs.log")
+	scriptBody := "#!/usr/bin/env bash\nset -euo pipefail\necho run >> " + counterFile + "\necho linux-download-check ok\n"
+	svc, sha := newScriptReleaseTestService(t, "scripts/linux-download-check.sh", scriptBody)
 
 	// Register two stages: st-stg (root) and st-prod (depends on st-stg).
 	if _, err := svc.UpsertProject(ctx, delivery.Project{
@@ -529,38 +535,7 @@ func TestRecoverReleaseTests_RunsPendingLocalScriptOnceAndRespectsUpstreamBlock(
 func TestStartReleaseTestsWithOptions_RunsLocalScriptWhenWorkflowDispatchFails(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	repoDir := t.TempDir()
-	scriptsDir := filepath.Join(repoDir, "scripts")
-	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(scriptsDir, "linux-download-check.sh"), []byte("#!/usr/bin/env bash\necho ok\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	var sha string
-	for _, args := range [][]string{
-		{"init", "-b", "main"},
-		{"add", "."},
-		{"-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "init"},
-		{"rev-parse", "HEAD"},
-	} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repoDir
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v (%s)", args, err, string(out))
-		}
-		sha = strings.TrimSpace(string(out))
-	}
-
-	st, err := jsonl.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := NewService(st, nil).
-		WithDeploymentTier("hybrid-zones").
-		WithRepos(map[string]string{"demo": repoDir})
-	svc.stateRoot = t.TempDir()
+	svc, sha := newScriptReleaseTestService(t, "scripts/linux-download-check.sh", "#!/usr/bin/env bash\necho ok\n")
 
 	if _, err := svc.UpsertProject(ctx, delivery.Project{
 		BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "st-stg", Name: "Staging", RepoID: "demo", Zone: zone.Secure,
