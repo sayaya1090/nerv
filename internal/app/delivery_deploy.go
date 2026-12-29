@@ -623,6 +623,10 @@ func isPermanentExternalCloseError(err error) bool {
 	if err == nil {
 		return false
 	}
+	var blocked interface{ NoImmediateRetry() bool }
+	if errors.As(err, &blocked) && blocked.NoImmediateRetry() {
+		return true
+	}
 	if errors.Is(err, zone.ErrZoneWriteDownDenied) || errors.Is(err, ErrTierForbidsExternalConnect) {
 		return true
 	}

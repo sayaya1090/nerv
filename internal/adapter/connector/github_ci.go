@@ -101,7 +101,7 @@ func (g *GitHubConnector) FetchCommitCIStatus(ctx context.Context, commitSHA str
 		var resp struct {
 			WorkflowRuns []ghWorkflowRun `json:"workflow_runs"`
 		}
-		linkNext, err := g.doGETPage(ctx, nextURL, &resp)
+		linkNext, err := g.sharedPage(ctx, nextURL, &resp, false)
 		if err != nil {
 			return nil, err
 		}
@@ -420,42 +420,52 @@ func (g *GitHubConnector) CreatePullRequest(ctx context.Context, req port.Create
 	}
 	g.applyHeaders(httpReq)
 	httpReq.Header.Set("Content-Type", "application/json")
-	resp, err := g.client.Do(httpReq)
+	// Check the exact branch pair before every attempt, including after a
+	// restart where a previous POST may have reached GitHub without a reply.
+	owner, _, _ := strings.Cut(g.prof.Repo, "/")
+	lookupURL := fmt.Sprintf("%s?state=open&head=%s&base=%s&per_page=5", fullURL, url.QueryEscape(owner+":"+head), url.QueryEscape(base))
+	lookup := func() (port.CreatedPR, error) {
+		var existing []ghPull
+		if _, err := g.doGETPage(ctx, lookupURL, &existing); err != nil {
+			return port.CreatedPR{}, fmt.Errorf("기존 PR 확인 실패: %w", err)
+		}
+		if len(existing) == 0 {
+			return port.CreatedPR{}, nil
+		}
+		pr := existing[0]
+		if len(existing) != 1 || pr.Number <= 0 || pr.HTMLURL == "" || pr.Head.Ref != head || pr.Base.Ref != base || pr.Merged || pr.State != "open" || !strings.EqualFold(pr.Head.Repo.FullName, g.prof.Repo) {
+			return port.CreatedPR{}, errors.New("기존 PR 저장소·브랜치·상태 불일치")
+		}
+		return port.CreatedPR{Number: pr.Number, URL: pr.HTMLURL, HeadRef: head, BaseRef: base, Reused: true}, nil
+	}
+	if pr, err := lookup(); err != nil || pr.Reused {
+		return pr, err
+	}
+	recoverPR := func(cause error) (port.CreatedPR, error) {
+		if pr, e := lookup(); e != nil {
+			return port.CreatedPR{}, errors.Join(cause, e)
+		} else if pr.Reused {
+			return pr, nil
+		}
+		return port.CreatedPR{}, fmt.Errorf("기존 PR 미확인 · 동일 브랜치 확인 후 재시도: %w", cause)
+	}
+	resp, err := g.doAPI(httpReq)
 	if err != nil {
-		return port.CreatedPR{}, sanitizeHTTPError("github", http.MethodPost, fullURL, err)
+		if _, blocked := err.(*githubRequestBlock); blocked || ctx.Err() != nil {
+			return port.CreatedPR{}, err
+		}
+		return recoverPR(err)
 	}
 	defer resp.Body.Close()
-	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		var created ghPull
-		if err := json.Unmarshal(bodyBytes, &created); err != nil {
-			return port.CreatedPR{}, fmt.Errorf("decode github create PR response: %w", err)
+		if err := json.NewDecoder(io.LimitReader(resp.Body, maxConnectorResponseBytes)).Decode(&created); err != nil || created.Number <= 0 || created.HTMLURL == "" || created.Head.Ref != head || created.Base.Ref != base {
+			return recoverPR(errors.New("GitHub PR 생성 응답 확인 불가"))
 		}
-		return port.CreatedPR{
-			Number:  created.Number,
-			URL:     created.HTMLURL,
-			HeadRef: created.Head.Ref,
-			BaseRef: created.Base.Ref,
-		}, nil
+		return port.CreatedPR{Number: created.Number, URL: created.HTMLURL, HeadRef: head, BaseRef: base}, nil
 	}
-	// HTTP 422 often means an open PR already exists for this head branch; check idempotently.
-	if resp.StatusCode == http.StatusUnprocessableEntity {
-		owner := g.prof.Repo
-		if idx := strings.Index(owner, "/"); idx > 0 {
-			owner = owner[:idx]
-		}
-		lookupURL := fmt.Sprintf("%s/repos/%s/pulls?state=open&head=%s&base=%s&per_page=5",
-			g.prof.APIBaseURL, g.prof.Repo, url.QueryEscape(owner+":"+head), url.QueryEscape(base))
-		var existing []ghPull
-		if _, err := g.doGETPage(ctx, lookupURL, &existing); err == nil && len(existing) > 0 {
-			return port.CreatedPR{
-				Number:  existing[0].Number,
-				URL:     existing[0].HTMLURL,
-				HeadRef: existing[0].Head.Ref,
-				BaseRef: existing[0].Base.Ref,
-				Reused:  true,
-			}, nil
-		}
+	if resp.StatusCode == http.StatusUnprocessableEntity || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= 500 {
+		return recoverPR(fmt.Errorf("github API POST failed: HTTP %d", resp.StatusCode))
 	}
 	return port.CreatedPR{}, fmt.Errorf("github API POST %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
 }

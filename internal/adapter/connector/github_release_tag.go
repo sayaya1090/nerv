@@ -18,29 +18,23 @@ import (
 
 // Do not use conditional sync caches or expose GitHub response bodies to readers.
 func (g *GitHubConnector) readTagJSON(ctx context.Context, path string, dst any) string {
-	now := g.now()
-	if now.Before(g.rateLimitResetUntil()) {
-		return "rate_limited"
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.prof.APIBaseURL+"/repos/"+g.prof.Repo+path, nil)
 	if err != nil {
 		return "unavailable"
 	}
 	g.applyHeaders(req)
-	resp, err := g.client.Do(req)
+	resp, err := g.doAPI(req)
 	if err != nil {
+		if e, ok := err.(*githubRequestBlock); ok {
+			if !e.until.IsZero() {
+				return "rate_limited"
+			}
+			return "permission_denied"
+		}
 		return "unavailable"
 	}
 	defer resp.Body.Close()
-	g.recordRateLimit(resp, now)
 	switch resp.StatusCode {
-	case 401, 403:
-		if resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "" {
-			return "rate_limited"
-		}
-		return "permission_denied"
-	case 429:
-		return "rate_limited"
 	case 404:
 		return "missing_or_hidden"
 	case 200:

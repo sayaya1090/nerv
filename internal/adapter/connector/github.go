@@ -40,7 +40,9 @@ type GitHubConnector struct {
 	cacheMu         sync.Mutex
 	etagCache       map[string]ghETagEntry
 	failureLogCache map[string]ghFailureLogEntry
-	rateLimitUntil  time.Time
+	throttle        githubRequestBlock
+	strikes         uint
+	reads           map[string]*githubRead
 	nowFn           func() time.Time
 	issuesSince     string
 	syncStateDir    string
@@ -145,6 +147,9 @@ type ghPull struct {
 	HTMLURL string `json:"html_url"`
 	User    ghUser `json:"user"`
 	Head    struct {
+		Repo struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
 		Ref string `json:"ref"`
 		SHA string `json:"sha"`
 	} `json:"head"`
@@ -378,8 +383,7 @@ func (g *GitHubConnector) PushGovernanceStatus(ctx context.Context, status port.
 		}
 	} else {
 		_ = g.doPOST(ctx, commentURL, map[string]string{"body": commentBody})
-		// When CloseIssue is requested, always attempt PATCH state=closed even if the comment
-		// POST hit a transient secondary rate limit so closing the tracker issue is never skipped.
+		// PATCH shares the same cooldown even if posting the comment failed.
 		stateReason := "completed"
 		if status.State == "wontfix" || status.State == "not_needed" || status.State == "duplicate" {
 			stateReason = "not_planned"

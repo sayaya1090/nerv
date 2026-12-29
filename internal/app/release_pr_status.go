@@ -504,6 +504,8 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 				if ciProv, hasCI := conn.(port.CIStatusProvider); hasCI {
 					if checks, ciErr := ciProv.FetchCommitCIStatus(ctx, st.HeadSHA, nil); ciErr == nil {
 						st.CIStatus, st.CISummary = summarizePRCI(checks)
+					} else if st.Error == "" {
+						st.Error = "PR CI 조회 실패 · " + s.redactObservabilityText(ciErr.Error())
 					}
 				}
 			}
