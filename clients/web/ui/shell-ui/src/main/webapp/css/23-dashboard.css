@@ -257,7 +257,7 @@
   justify-content: space-between;
   gap: 8px;
   font-size: var(--md-sys-typescale-body-medium-size);
-  transition: border-color 160ms ease, background-color 160ms ease;
+  transition: border-color 160ms ease;
 }
 .dash .dash-metrics a.dash-kpi:hover {
   text-decoration: none;
