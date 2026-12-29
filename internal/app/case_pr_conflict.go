@@ -256,6 +256,15 @@ func (s *Service) acquireConflictCaseWorkspace(ctx context.Context, c *caseflow.
 		if !ok {
 			return port.Cell{}, nil, k, errors.New("release conflict worktree unavailable")
 		}
+		rels, e := s.ListReleases(ctx, c.Zone)
+		if e != nil {
+			return port.Cell{}, nil, k, e
+		}
+		r := rels[c.BackMerge.ReleaseID]
+		if r.BackMergeCaseID != c.ID || r.WorkspaceID != c.WorkspaceID || r.TargetRepoID != seat.RepoID || r.EffectiveReleaseBranch() != headBranch || r.EffectiveBaseBranch() != baseBranch {
+			return port.Cell{}, nil, k, errors.New("release conflict binding changed")
+		}
+		ctx = port.WithReleaseBranch(ctx, r, seat.RepoID)
 		prepare = provider.PrepareReleaseConflict
 	}
 	cell, _, err := prepare(ctx, seat.RepoID, c.ID, step, headBranch, baseBranch, token)
@@ -316,6 +325,16 @@ func (s *Service) ResolveReleaseBranchPRConflict(
 		}
 	}
 	repoID := strings.TrimSpace(rel.TargetRepoID)
+	if pr.Kind == delivery.ReleasePRKindBackMerge {
+		matchesRepo := repoID == "" || repoMatchesTarget(repoID, pr.Repo)
+		if p := rel.BackMergePolicy; p != nil && p.Repo != "" {
+			matchesRepo = strings.EqualFold(p.Repo, pr.Repo) && p.Connector == pr.Connector
+		}
+		if rel.ReleaseID == "" || !matchesRepo || rel.CheckBranchBinding(repoID) != nil ||
+			headBranch != rel.EffectiveReleaseBranch() || baseBranch != rel.EffectiveBaseBranch() {
+			return ResolveCasePRConflictResult{}, nil, errors.New("release PR binding changed")
+		}
+	}
 	if pr.Kind == delivery.ReleasePRKindBackMerge && rel.BackMerge != nil {
 		if rel.State != delivery.ReleaseBackMerging || pr.CaseID == "" || pr.CaseID != rel.BackMergeCaseID || pr.Number != rel.BackMerge.PRNumber || pr.HeadSHA != rel.BackMerge.HeadSHA || rel.BackMerge.Status != "conflict" {
 			return ResolveCasePRConflictResult{}, nil, errors.New("stale back-merge conflict")
@@ -349,7 +368,7 @@ func (s *Service) ResolveReleaseBranchPRConflict(
 		if e != nil || c.BackMerge == nil || c.BackMerge.PRNumber != pr.Number {
 			return ResolveCasePRConflictResult{}, nil, errors.New("missing back-merge case binding")
 		}
-		wc, files, e := provider.PrepareReleaseConflict(ctx, repoID, workKey, "probe", headBranch, baseBranch, token)
+		wc, files, e := provider.PrepareReleaseConflict(port.WithReleaseBranch(ctx, rel, repoID), repoID, workKey, "probe", headBranch, baseBranch, token)
 		if e != nil {
 			return ResolveCasePRConflictResult{}, nil, e
 		}
@@ -634,7 +653,7 @@ func (s *Service) ensureReleaseBranchConflictCase(
 	})
 }
 
-func (s *Service) pushBackMergeResolution(ctx context.Context, c *caseflow.Case, seat archetype.Seat, cell port.Cell, step string) error {
+func (s *Service) pushBackMergeResolution(ctx context.Context, c *caseflow.Case, seat archetype.Seat, cell port.Cell, step, condition string) error {
 	p := c.BackMerge
 	rels, err := s.ListReleases(ctx, c.Zone)
 	if err != nil {
@@ -656,7 +675,10 @@ func (s *Service) pushBackMergeResolution(ctx context.Context, c *caseflow.Case,
 	if !ok {
 		return errors.New("release PR operations unavailable")
 	}
-	if err = s.checkStepTests(ctx, cell, step); err != nil {
+	if stepRunner(condition) == "" {
+		condition = "go-test"
+	}
+	if err = s.checkStepTests(ctx, c, seat, cell, step, condition); err != nil {
 		return err
 	}
 	pr, err := ops.GetPullRequestDetail(ctx, p.PRNumber)
@@ -666,7 +688,7 @@ func (s *Service) pushBackMergeResolution(ctx context.Context, c *caseflow.Case,
 	if pr.State != "open" || pr.HeadRef != r.EffectiveReleaseBranch() || pr.BaseRef != r.EffectiveBaseBranch() || pr.HeadSHA != p.HeadSHA || pr.BaseSHA != p.BaseSHA {
 		return errors.New("release PR changed during verification")
 	}
-	return provider.PushReleaseResolution(ctx, cell, pr.HeadRef, pr.BaseRef, p.HeadSHA, p.BaseSHA, creator.PushAuthToken())
+	return provider.PushReleaseResolution(port.WithReleaseBranch(ctx, r, seat.RepoID), cell, pr.HeadRef, pr.BaseRef, p.HeadSHA, p.BaseSHA, creator.PushAuthToken())
 }
 
 func (s *Service) confirmConflictPR(ctx context.Context, c *caseflow.Case, repoID string) (caseflow.CasePullRequest, error) {

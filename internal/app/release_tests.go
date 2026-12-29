@@ -185,6 +185,9 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 
 func (scriptRunner) Run(ctx context.Context, s *Service, r *delivery.Release, m *delivery.TestMilestone, opts ReleaseTestStartOptions) (MilestoneRunControl, error) {
 	_, err := s.RunReleaseScriptMilestone(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry)
+	if opts.MilestoneID == "" && errors.Is(err, errSelfDeployPending) {
+		return nextMilestone, nil
+	}
 	return nextMilestone, err
 }
 

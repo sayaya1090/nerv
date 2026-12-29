@@ -1295,6 +1295,7 @@ public class Releases implements EntryPoint {
             case "deploy_failed": return Labels.t("releases.deployFailed","배포 실패");
             case "rollback_failed": return Labels.t("releases.rollbackFailed","롤백 실패");
             case "ready_for_deploy": return Labels.t("releases.s052", "배포 대기");
+            case "back_merging": return Labels.t("releases.backMerge.inProgress", "역병합 진행 중");
             case "released": return Labels.t("releases.s053", "배포 완료");
             case "rolled_back": return Labels.t("releases.s054", "롤백됨");
             default: return state;

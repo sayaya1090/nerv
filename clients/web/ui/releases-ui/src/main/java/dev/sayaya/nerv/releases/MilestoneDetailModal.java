@@ -82,6 +82,17 @@ final class MilestoneDetailModal {
         add(section, "p", Labels.t("releases.soak.optional", "관측값과 누락은 릴리즈 판정에 자동 반영되지 않습니다.")).className = "panel-sub";
         field(section, Labels.t("releases.soak.binary", "실행 SHA"), str(report, "sha"));
         field(section, Labels.t("releases.soak.candidate", "후보 SHA"), str(report, "candidate_sha"));
+        if (bool(report, "external")) {
+            field(section, Labels.t("releases.soak.source", "근거"), str(report, "source"));
+            if (num(report, "samples") > 0 && !str(report, "errors").isEmpty()) {
+                field(section, "UTC", str(report, "from") + " → " + str(report, "to"));
+                field(section, Labels.t("releases.soak.counts", "표본 / 오류"), counts(report, "samples", "errors"));
+            } else {
+                add(section, "p", Labels.t("releases.soak.noEvidence", "관측 미확인 · 관측원과 배포 SHA, 표본 시각을 확인하세요."));
+                for (JSONValue gap : values(report, "gaps")) add(section, "code", gap.isString().stringValue());
+            }
+            return;
+        }
         String smoke = str(report, "authenticated_console_smoke");
         if (!smoke.isEmpty()) field(section, Labels.t("releases.soak.smoke", "인증 콘솔 점검 · SHA/실행 ID"), smoke);
         if (!str(report, "since").isEmpty()) field(section, Labels.t("releases.soak.since", "자체 배포 완료 (UTC)"), str(report, "since"));
@@ -250,7 +261,7 @@ final class MilestoneDetailModal {
         add(subMeta, "code", relId + " / " + msId);
         add(subMeta, "span", badgeText).className = "badge " + badgeTone;
         if (MilestoneMode.AGENT_AUTO.matches(str(m, "mode"))) {
-            MilestoneKanban.renderVerification(subMeta, m);
+            MilestoneKanban.renderVerification(subMeta, m, mRel);
         }
         String verificationCaseId = str(m, "verification_case_id").trim();
         if (!verificationCaseId.isEmpty()) {
@@ -634,6 +645,19 @@ final class MilestoneDetailModal {
             if (drill != null) add(section, "div", str(drill, "candidate_sha") + " · " + str(drill, "drill_run_id"));
             return;
         }
+        JSONObject target = MilestoneKanban.publication(rel);
+        if (target == null && rel != null && obj(rel, "release_policy") != null) {
+            add(section, "p", Labels.t("releases.ms.noPolicy", "게시 정책 미등록 · 검증 보류"));
+            return;
+        }
+        String workflowName = target == null ? "Workflow" : str(target, "workflow");
+        String publicationKind = target == null || str(target, "method").isEmpty() ? "pages" : str(target, "method");
+        if (target != null) {
+            String hostName = str(target, "evidence_host");
+            add(section, "div", publicationKind + " · " + workflowName + " · " + str(target, "publish_step"));
+            add(section, "div", (hostName.isEmpty() ? "github.com" : hostName) + "/" + str(target, "target") + " · " + str(target, "branch"));
+            if (!offline && !str(target, "guidance").isEmpty()) add(section, "p", str(target, "guidance"));
+        }
         if (scope != null) {
             add(section, "div", str(scope, "approved_by") + " · " + str(scope, "approved_at") + " · " + str(scope, "reason"));
             if (offline) {
@@ -659,8 +683,8 @@ final class MilestoneDetailModal {
         HTMLElement form = add(section, "details", "");
         add(form, "summary", Labels.t("releases.ms.change", "게시 증빙 유형 변경"));
         add(form, "div", sha);
-        add(form, "div", offline ? Labels.t("releases.ms.pages", "실제 Pages 게시 증빙 필요") : Labels.t("releases.ms.offline", "격리 게시 호출만 검증 · GitHub 접속·인증·원격 게시·Pages 미검증"));
-        HTMLElement workflow = offline ? null : mdTextField(form, "console-demo-pages.yml SHA-256", "", "", "text", "ms-owner-input", false);
+        add(form, "div", offline ? Labels.t("releases.ms.pages", "중단 중 실제 게시 증빙 필요") : Labels.t("releases.ms.offline", "격리 호출만 검증 · 원격 접속·인증·게시 미검증"));
+        HTMLElement workflow = offline ? null : mdTextField(form, workflowName + " SHA-256", "", "", "text", "ms-owner-input", false);
         HTMLElement publish = offline ? null : mdTextField(form, "Publish run SHA-256", "", "", "text", "ms-owner-input", false);
         HTMLElement reason = mdTextField(form, Labels.t("releases.ms.reason", "변경 사유"), "", "", "text", "ms-owner-input", false);
         HTMLElement submit = add(form, "md-outlined-button", offline ? Labels.t("releases.ms.switchPages", "실제 게시 검증으로 변경") : Labels.t("releases.ms.switchOffline", "격리 호출 검증 승인"));
@@ -676,7 +700,7 @@ final class MilestoneDetailModal {
             }
             if (!DomGlobal.confirm(Labels.t("releases.ms.confirmScope", "기존 chk-3을 이력에 남기고 다시 검증합니다. 변경하시겠습니까?"))) return;
             JSONObject approval = new JSONObject();
-            approval.put("kind", new JSONString(offline ? "pages" : "offline_call"));
+            approval.put("kind", new JSONString(offline ? publicationKind : "offline_call"));
             approval.put("candidate_sha", new JSONString(sha));
             approval.put("reason", new JSONString(why));
             approval.put("workflow_sha256", new JSONString(wf));
@@ -735,7 +759,11 @@ final class MilestoneDetailModal {
                     HTMLElement cb = add(row, "md-checkbox", "");
                     cb.className = "ms-chk-box";
                     cb.id = idPrefix + idx;
-                    String itemLabel = offline && "chk-3".equals(str(it, "id")) ? Labels.t("releases.ms.offlineItem", "격리 서버 중단 중 독립 러너의 게시 호출 확인") : str(it, "label");
+                    String itemLabel = str(it, "label");
+                    if ("out-of-band-deploy".equals(msId) && "chk-3".equals(str(it, "id"))) {
+                        itemLabel = offline ? Labels.t("releases.ms.offlineItem", "격리 서버 중단 중 독립 러너의 게시 호출 확인")
+                                : Labels.t("releases.ms.pages", "중단 중 실제 게시 증빙 필요");
+                    }
                     cb.setAttribute("aria-label", itemLabel);
                     setMdChecked(cb, isChecked);
                     if (!editable) cb.setAttribute("disabled", "");

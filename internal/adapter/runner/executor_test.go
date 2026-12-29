@@ -2,6 +2,7 @@ package runner_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -31,6 +32,20 @@ func TestArtifactRelPathAndStrictExtractUnit(t *testing.T) {
 	})
 	if err != nil || len(res) != 1 || !res[0].Passed {
 		t.Fatalf("expected strict-extract unit check to pass, got %+v err=%v", res, err)
+	}
+}
+
+func TestGradleStepDeniedAndNotStarted(t *testing.T) {
+	dir := t.TempDir()
+	task := pact.Task{TaskID: "verify", Zone: zone.Secure, VerifyCmds: []pact.VerifyCmd{{RunnerID: "gradle-test", Cwd: "."}}}
+	denied := runner.NewAllowlistExecutor(nil)
+	if results, err := denied.RunTaskChecks(context.Background(), dir, task); !errors.Is(err, runner.ErrRunnerNotAllowed) || len(results) != 0 {
+		t.Fatalf("denied: %v %v", results, err)
+	}
+	approved := runner.NewAllowlistExecutor(map[string]bool{"gradle-test": true})
+	results, err := approved.RunTaskChecks(context.Background(), dir, task)
+	if err != nil || len(results) != 1 || !results[0].NotStarted || results[0].Passed {
+		t.Fatalf("missing gradlew: %v %v", results, err)
 	}
 }
 

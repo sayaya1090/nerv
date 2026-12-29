@@ -48,7 +48,7 @@ final class MilestoneKanban {
     }
 
     static String recoveryLabel() {
-        return Labels.t("releases.ms.recoveryOnly", "교체·재기동·복원 및 복구 경로 확인 · 데모 게시는 별도 CI에서 검증");
+        return Labels.t("releases.ms.recoveryOnly", "복구 경로만 검증 · 중단 중 게시 미검증");
     }
 
     static boolean offline(JSONObject m) {
@@ -56,10 +56,18 @@ final class MilestoneKanban {
         return scope != null && "offline_call".equals(str(scope, "kind"));
     }
 
-    static void renderVerification(HTMLElement parent, JSONObject m) {
+    static JSONObject publication(JSONObject rel) {
+        JSONObject policy = rel == null ? null : obj(rel, "release_policy");
+        return policy == null ? null : obj(policy, "publication");
+    }
+
+    static void renderVerification(HTMLElement parent, JSONObject m, JSONObject rel) {
         if ("out-of-band-deploy".equals(str(m, "milestone_id")) && MilestoneMode.AGENT_AUTO.matches(str(m, "mode"))) {
-            add(parent, "div", recoveryOnly(m) ? recoveryLabel() : offline(m) ? Labels.t("releases.ms.offline", "격리 게시 호출만 검증 · GitHub 접속·인증·원격 게시·Pages 미검증") : Labels.t("releases.ms.pages", "실제 Pages 게시 증빙 필요"))
-                    .setAttribute("data-publication-kind", recoveryOnly(m) ? "recovery_only" : offline(m) ? "offline_call" : "pages");
+            JSONObject target = publication(rel);
+            String method = target == null ? "" : str(target, "method");
+            if (method.isEmpty()) method = target == null && rel != null && obj(rel, "release_policy") != null ? "unsupported" : "pages";
+            add(parent, "div", recoveryOnly(m) ? recoveryLabel() : offline(m) ? Labels.t("releases.ms.offline", "격리 호출만 검증 · 원격 접속·인증·게시 미검증") : Labels.t("releases.ms.pages", "중단 중 실제 게시 증빙 필요"))
+                    .setAttribute("data-publication-kind", recoveryOnly(m) ? "recovery_only" : offline(m) ? "offline_call" : method);
         }
         JSONObject hold = obj(m, "verification_hold");
         if (MilestoneStatus.BLOCKED.matches(str(m, "status")) && hold != null) {
@@ -385,7 +393,7 @@ final class MilestoneKanban {
                     stChip.addEventListener("click", evt -> Host.go("/releases/stages/" + URL.encodePathSegment(stageId)));
                 }
                 if (MilestoneMode.AGENT_AUTO.matches(msMode)) {
-                    renderVerification(stRow, m);
+                    renderVerification(stRow, m, mRel);
                     JSONObject runs = obj(milestoneRows.get(i), "verification_runs");
                     String phase = runs == null ? "" : str(runs, str(m, "milestone_id"));
                     if (!phase.isEmpty()) {

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 func runGitTest(t *testing.T, dir string, args ...string) string {
@@ -216,10 +217,17 @@ func TestAttemptPRBaseMergeDetectsConflictAndPrepareConflictWorkCell(t *testing.
 }
 
 func TestReleaseResolutionUpdatesOnlyReleaseBranch(t *testing.T) {
-	ctx := context.Background()
+	t.Run("legacy", func(t *testing.T) { testResolution(t, t.Context(), "", "release/v1") })
+	t.Run("custom", func(t *testing.T) {
+		r := customRelease()
+		testResolution(t, port.WithReleaseBranch(t.Context(), r, "widget"), "widget", r.ReleaseBranch)
+	})
+}
+
+func testResolution(t *testing.T, ctx context.Context, repo, branch string) {
 	_, local, peer := setupBareAndClone(t)
 	git := func(args ...string) string { return runGitTest(t, peer, args...) }
-	branch := "release/v1"
+
 	change := func(b string) string {
 		if err := os.WriteFile(filepath.Join(peer, "shared.txt"), []byte(b+"\n"), 0644); err != nil {
 			t.Fatal(err)
@@ -236,7 +244,7 @@ func TestReleaseResolutionUpdatesOnlyReleaseBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wc, files, err := p.PrepareReleaseConflict(ctx, "", "CASE-BM-1", "solve", branch, "main", "")
+	wc, files, err := p.PrepareReleaseConflict(ctx, repo, "CASE-BM-1", "solve", branch, "main", "")
 	if err != nil || len(files) != 1 {
 		t.Fatal(files, err)
 	}

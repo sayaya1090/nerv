@@ -716,7 +716,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			hasCommittedChanges = hasChanges
 			if hasChanges && !waiting {
 				var checkErr error
-				check, checkErr = readPostMergeCheck(ctx, c, committedCell, usePR)
+				check, checkErr = s.planPostMerge(ctx, c, committedCell, usePR)
 				if checkErr != nil {
 					incompleteReason = checkErr.Error()
 				}
@@ -999,6 +999,7 @@ func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (
 		}
 	}
 	slices.Sort(seatIDs)
+	runnerOptions := s.CaseRunnerOptions(ctx, c, seats)
 	var rosterLines []string
 	for _, id := range seatIDs {
 		st := seats[id]
@@ -1010,6 +1011,9 @@ func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (
 		if inst := compactOneLineTitle(st.Instructions, 80); inst != "" {
 			line += ": " + inst
 		}
+		if ids := runnerOptions[id]; len(ids) > 0 {
+			line += " / 승인 테스트 ID: " + strings.Join(ids, ", ")
+		}
 		rosterLines = append(rosterLines, line)
 	}
 
@@ -1019,7 +1023,7 @@ func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (
 		promptParts = append(promptParts, "상세 요구사항:\n"+det)
 	}
 	promptParts = append(promptParts, "사용 가능한 담당 에이전트 목록:\n"+strings.Join(rosterLines, "\n"))
-	promptParts = append(promptParts, "각 단계는 한 줄에 하나씩 `- [ ] @에이전트ID [완료조건] 할 일 내용` 형식의 마크다운 체크리스트로 2~6개 작성해 주세요. 완료조건은 report(검토 결과), change(브랜치 반영), go-test(저장소 루트 Go 테스트 통과), change+go-test(반영과 테스트) 중 하나입니다. 파일 수정은 하지 말고 계획 초안만 답해 주세요.")
+	promptParts = append(promptParts, "각 단계는 한 줄에 하나씩 `- [ ] @에이전트ID [완료조건] 할 일 내용` 형식의 마크다운 체크리스트로 2~6개 작성해 주세요. 완료조건은 report(검토 결과), change(브랜치 반영), go-test(저장소 루트 Go 테스트 통과), change+go-test(반영과 테스트), test:ID(테스트), change+test:ID(반영과 테스트) 중 하나입니다. ID는 담당자의 승인 테스트 ID만 사용하세요. 명령과 인자는 금지합니다. 파일 수정은 하지 말고 계획 초안만 답해 주세요.")
 
 	var saved []CaseStep
 	var lastAnswer string
@@ -1042,6 +1046,11 @@ func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (
 			st, ok := seats[step.AssignedSeat]
 			if !ok || st.Zone != c.Zone || step.Completion == "" {
 				return PlanCaseStepsResult{}, fmt.Errorf("단계 %d의 담당 에이전트 또는 완료 조건이 누락되었거나 잘못되었습니다", i+1)
+			}
+			if stepRunner(step.Completion) != "" {
+				if err := s.authorizeStepRunner(ctx, c, st.RepoID, step.Completion); err != nil {
+					return PlanCaseStepsResult{}, err
+				}
 			}
 			if step.Completion != "report" {
 				spec, known := archetype.Lookup(st.ArchetypeID)

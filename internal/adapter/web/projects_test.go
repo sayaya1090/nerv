@@ -56,6 +56,9 @@ func TestProjectsCRUDPersistenceZoneIsolationValidateAndReleaseBinding(t *testin
 		t.Fatalf("expected 403 for open viewer creating project, got %d", rec.Code)
 	}
 
+	if rec := doReq(http.MethodPost, "/api/projects", "mgr-tok", `{"project_id":"orders","repo_id":"orders","verification_runners":["gradle-test"]}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("stage editor granted a runner: %d %s", rec.Code, rec.Body.String())
+	}
 	// 2. Manager creates a secure project with milestones and platforms.
 	projBody := `{
 		"project_id": "orders", "back_merge_mode":"disabled","pr_usage":"allowed",

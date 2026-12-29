@@ -322,12 +322,16 @@ func NormalizeReleaseBranch(raw string) string {
 
 // DefaultReleaseBranch derives a deterministic isolated release branch name (e.g. "release/v0.10.74").
 func DefaultReleaseBranch(version, releaseID string) string {
+	return defaultBranch("release/", version, releaseID)
+}
+
+func defaultBranch(prefix, version, releaseID string) string {
 	slug := strings.TrimSpace(version)
 	if slug == "" {
 		slug = strings.TrimSpace(releaseID)
 	}
 	slug = strings.ReplaceAll(slug, " ", "-")
-	return NormalizeReleaseBranch("release/" + slug)
+	return NormalizeReleaseBranch(prefix + slug)
 }
 
 // EffectiveReleaseBranch returns the normalized dedicated branch for this release, if configured.
@@ -569,6 +573,9 @@ var (
 
 // ValidateRelease checks structural and typed-environment invariants of a Release plan.
 func ValidateRelease(r Release) error {
+	if err := r.CheckBranchBinding(r.TargetRepoID); err != nil {
+		return err
+	}
 	if p := r.Policy; p != nil {
 		if err := p.Validate(); err != nil {
 			return err
@@ -847,7 +854,11 @@ func (r Release) checkReadiness(issues map[string]Issue, resolvedDecisions map[s
 	}
 	for _, m := range r.TestSchedule {
 		if m.IndependentDeployment() {
-			rep.PublicationKind = PagesPublication
+			_, target := r.Policy.PublicationTarget()
+			rep.PublicationKind = "unsupported"
+			if target != nil {
+				rep.PublicationKind = target.PublicationMethod()
+			}
 			if m.RecoveryOnly && m.PublicationScope == nil {
 				rep.PublicationKind = RecoveryOnly
 				rep.Unverified = []string{"publication_during_outage"}
@@ -855,6 +866,9 @@ func (r Release) checkReadiness(issues map[string]Issue, resolvedDecisions map[s
 			if m.OfflinePublication() {
 				rep.PublicationKind = OfflinePublication
 				rep.Unverified = []string{"github_access", "github_authentication", "remote_publication", "github_pages"}
+				if target != nil && target.PublicationMethod() != "pages" {
+					rep.Unverified = []string{"remote_access", "authentication", "remote_publication"}
+				}
 			}
 		}
 		if m.Status == MilestonePassed {

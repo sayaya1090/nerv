@@ -75,8 +75,8 @@ func (p PagesProof) ValidFor(policy *ReleasePolicy) bool {
 	message := strings.NewReplacer("{sha}", p.SourceSHA, "{sha7}", p.SourceSHA[:7], "{repo}", repo, "{branch}", target.Branch).Replace(target.CommitFormat)
 	if !commitPattern.MatchString(p.DemoCommit) || !runPattern.MatchString(p.RunID) || !runPattern.MatchString(p.JobID) ||
 		strings.TrimSpace(p.DrillRunID) == "" ||
-		p.CommitURL != "https://github.com/"+target.Target+"/commit/"+p.DemoCommit || p.CommitMessage != message || p.PublishConclusion != "success" ||
-		p.JobURL != "https://github.com/"+repo+"/actions/runs/"+p.RunID+"/job/"+p.JobID ||
+		p.CommitURL != "https://"+target.Host()+"/"+target.Target+"/commit/"+p.DemoCommit || p.CommitMessage != message || p.PublishConclusion != "success" ||
+		p.JobURL != "https://"+target.Host()+"/"+repo+"/actions/runs/"+p.RunID+"/job/"+p.JobID ||
 		p.Workflow != target.Workflow || p.PublishStep != target.PublishStep || p.Conclusion != "success" ||
 		strings.TrimSpace(p.Runner) == "" || strings.TrimSpace(p.Basis) == "" || p.OutageStart.IsZero() || !p.OutageStart.Before(p.OutageEnd) || p.OutageEnd.After(time.Now()) {
 		return false
@@ -118,7 +118,7 @@ func (m TestMilestone) IndependentDeployment() bool {
 
 func (m TestMilestone) ValidDeploymentProof(r Release) bool {
 	p := m.DeploymentProof
-	if !p.ValidDrill() || p.CandidateSHA != r.Deployment.CandidateSHA || !m.PublicationScope.Valid(p.CandidateSHA) {
+	if !p.ValidDrill() || p.CandidateSHA != r.Deployment.CandidateSHA || !m.PublicationScope.ValidFor(p.CandidateSHA, r.Policy) {
 		return false
 	}
 	for _, item := range m.Checklist {

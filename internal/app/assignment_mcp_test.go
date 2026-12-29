@@ -35,7 +35,7 @@ func TestAssignmentMCP(t *testing.T) {
 		t.Fatalf("%v %v", assignment, err)
 	}
 	s.WithProjects(map[string]delivery.Project{
-		"rust":  {RepoID: "lib", VerificationInstructions: "cargo test"},
+		"rust":  {RepoID: "lib", VerificationInstructions: "cargo test", VerificationRunners: []string{"cargo-test"}},
 		"web":   {RepoID: "web", VerificationInstructions: "npm test"},
 		"other": {RepoID: "lib", WorkspaceID: "other", VerificationInstructions: "other"},
 		"open":  {RepoID: "lib", Zone: zone.Open, VerificationInstructions: "open"},
@@ -44,6 +44,9 @@ func TestAssignmentMCP(t *testing.T) {
 	result, err := g.assignment(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if ids, _ := result.(map[string]any)["verification_runners"].([]string); len(ids) != 1 || ids[0] != "cargo-test" {
+		t.Fatalf("assignment runners: %v", ids)
 	}
 	checks, _ := result.(map[string]any)["verification_instructions"].([]string)
 	if len(checks) != 1 || checks[0] != "cargo test" {

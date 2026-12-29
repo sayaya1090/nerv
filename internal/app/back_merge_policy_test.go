@@ -83,7 +83,7 @@ func TestProjectBackMergePolicy(t *testing.T) {
 				return NewService(store, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"gh": connector})
 			}
 			s := restart()
-			p := delivery.Project{ProjectID: "widget", RepoID: "widget", Zone: zone.Secure, CIConnector: "gh", DefaultBranch: "develop", BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: tc.mode, PRUsage: tc.usage, BackMergeMethod: "merge", BackMergeWorkflow: "sync.yml", BackMergeCI: "verify.yml", BackMergeCheck: "quality-check"}}
+			p := delivery.Project{Policy: &delivery.ReleasePolicy{ReleaseBranchPrefix: "ship/"}, ProjectID: "widget", RepoID: "widget", Zone: zone.Secure, CIConnector: "gh", DefaultBranch: "develop", BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: tc.mode, PRUsage: tc.usage, BackMergeMethod: "merge", BackMergeWorkflow: "sync.yml", BackMergeCI: "verify.yml", BackMergeCheck: "quality-check"}}
 			s.WithProjects(map[string]delivery.Project{"widget": p})
 			r := delivery.Release{ProjectID: "widget", ReleaseID: "REL-2026.12.28-v2", Version: "v2.0.0", Title: "widget", Zone: zone.Secure, TargetRepoID: "widget", BaseBranch: "develop", ReleaseBranch: "ship/v2", TestSchedule: []delivery.TestMilestone{{MilestoneID: "gate", Title: "CI", Status: delivery.MilestonePassed, VerifiedSHA: f.head}}, Deployment: delivery.DeploymentPlan{Connector: "gh", Environment: delivery.EnvStaging, CandidateSHA: f.head, RollbackRef: "v1"}}
 			_, err := s.PlanRelease(ctx, r)

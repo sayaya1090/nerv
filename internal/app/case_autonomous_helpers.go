@@ -360,6 +360,7 @@ func hillMoveEvent(c *caseflow.Case, from, to caseflow.HillState, spentMinutes i
 }
 
 type autonomousIntegrationResult struct {
+	tested        bool
 	mergeSHA      string
 	prURL         string
 	incompleteMsg string
@@ -383,7 +384,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 	stepCondition string, check *postMergeCheck,
 ) autonomousIntegrationResult {
 	if c.BackMerge != nil {
-		if err := s.pushBackMergeResolution(ctx, c, seat, committedCell, stepID); err != nil {
+		if err := s.pushBackMergeResolution(ctx, c, seat, committedCell, stepID, stepCondition); err != nil {
 			if e := checkpoint.record(ctx, s, c, committedCell); e != nil {
 				return autonomousIntegrationResult{fatalErr: e}
 			}
@@ -393,12 +394,12 @@ func (s *Service) integrateAutonomousCommittedCell(
 			return autonomousIntegrationResult{fatalErr: err}
 		}
 		checkpoint.Head, checkpoint.Base = "", ""
-		return autonomousIntegrationResult{mergeSHA: committedCell.HeadSHA, prURL: c.BackMerge.PRURL}
+		return autonomousIntegrationResult{tested: true, mergeSHA: committedCell.HeadSHA, prURL: c.BackMerge.PRURL}
 	}
-	needStepTests := stepCondition == "go-test" || stepCondition == "change+go-test"
+	needStepTests := stepRunner(stepCondition) != ""
 	if usePR {
 		if needStepTests {
-			if testErr := s.checkStepTests(ctx, committedCell, stepID); testErr != nil {
+			if testErr := s.checkStepTests(ctx, c, seat, committedCell, stepID, stepCondition); testErr != nil {
 				if saveErr := checkpoint.record(ctx, s, c, committedCell); saveErr != nil {
 					return autonomousIntegrationResult{fatalErr: saveErr}
 				}
@@ -417,8 +418,8 @@ func (s *Service) integrateAutonomousCommittedCell(
 		_ = s.cells.Cleanup(context.WithoutCancel(ctx), committedCell)
 		s.pruneCaseWorkBranchesBestEffort(context.WithoutCancel(ctx), c.ID)
 		return autonomousIntegrationResult{
-			mergeSHA: committedCell.HeadSHA,
-			prURL:    createdPR.URL,
+			tested: needStepTests, mergeSHA: committedCell.HeadSHA,
+			prURL: createdPR.URL,
 		}
 	}
 
@@ -436,7 +437,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 	if needStepTests {
 		candidate := committedCell
 		candidate.HeadSHA = mergedHead
-		if testErr := s.checkStepTests(ctx, candidate, stepID); testErr != nil {
+		if testErr := s.checkStepTests(ctx, c, seat, candidate, stepID, stepCondition); testErr != nil {
 			if saveErr := checkpoint.record(ctx, s, c, committedCell); saveErr != nil {
 				return autonomousIntegrationResult{fatalErr: saveErr}
 			}
@@ -452,7 +453,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 	}
 	checkpoint.Head, checkpoint.Base = "", ""
 	s.pruneCaseWorkBranchesBestEffort(context.WithoutCancel(ctx), c.ID)
-	return autonomousIntegrationResult{mergeSHA: mergedHead}
+	return autonomousIntegrationResult{tested: needStepTests, mergeSHA: mergedHead}
 }
 
 func (s *Service) escalateAutonomousClarify(
@@ -525,7 +526,7 @@ func (s *Service) completeAutonomousVerified(
 		return s.escalateAutonomousSolveFailure(ctx, c, archetype.Seat{SeatID: seatID}, sessID, spentMinutes, checkpointBlock(checkpoint))
 	}
 	if l := pendingPostMerge(events); l != nil {
-		reason := "PR 병합 후 nerv-pr-sync 계보 검증 대기 · " + l.HeadSHA
+		reason := "PR 병합 후 " + l.Check.verifier() + " 검증 대기 · " + l.HeadSHA
 		err := s.appendCaseIfSeq(ctx, c.ID, seq, hillMoveEvent(c, caseflow.CellRunning, caseflow.Coordinating, spentMinutes, seatID, sessID, reason))
 		var am *CaseAutoMergeResult
 		if err == nil && c.AutoMergeOnVerify {

@@ -227,3 +227,14 @@ sequenceDiagram
 2. **화면(UI) 위치 — 확정·구현 완료**: `/releases` 하위의 전용 탭(`/releases/stages`)으로 배치해 파이프라인 보드와 한 흐름으로 연결.
 3. **마일스톤 규칙 출처 — 확정·구현 완료**: `project_config`와 `repo_file_with_fallback` 모두 지원하며 `manual`/`ci_auto`/`script`/`agent_auto` 4종 실행 모드를 제공.
 4. **스테이지와 저장소 관계 — 확정·구현 완료**: 1 스테이지 = 1 `repo_id` 원칙으로 구현하고, 다중 스테이지 승격(`upstream_targets` DAG + 비운영 자동 승격 `AutoPromoteNonProdStages` + 운영 관리자 승인)을 지원.
+
+## 케이스 단계의 승인 테스트 러너
+
+운영자가 기존 `[projects.<id>]` 설정에 `verification_runners = ["gradle-test"]`처럼 승인할 ID를 등록합니다. 저장소 지침이나 단계 제목으로 실행 권한을 부여할 수 없습니다. 지원하는 ID는 `go-test`, `gradle-test`, `cargo-test`입니다. 명령과 인자, 실행 경로는 입력받지 않습니다.
+
+- `@qa [test:gradle-test] 회귀 테스트`는 테스트 통과를 요구합니다.
+- `@dev [change+test:cargo-test] 수정 및 검증`은 변경과 테스트 통과를 모두 요구합니다.
+- `get_assignment`의 `verification_runners`에서 담당 저장소의 승인 ID를 확인합니다. 구역·워크스페이스·저장소가 일치해야 합니다. 케이스에 워크스페이스 프로젝트가 지정되면 해당 프로젝트의 저장소와 배포 대상만 사용합니다. 릴리즈의 배포 대상이 지정되지 않은 경우 같은 범위의 모든 프로젝트가 승인한 ID만 허용합니다.
+- 기존 `[go-test]`와 `[change+go-test]`는 별도 등록 없이 기존 Go 검사를 실행합니다. 새 `[test:go-test]` 문법에는 명시적인 승인이 필요합니다.
+
+검증은 저장소 루트에서 진행합니다. 변경이 없으면 현재 HEAD, 자동 PR이면 발행 전 커밋, 로컬 통합이면 브랜치를 옮기기 전 병합 후보를 검사합니다. 수행 기록의 `step_test`에 케이스와 단계, 러너, 리비전, 결과를 남깁니다. 실패하거나 실행 증빙이 없으면 완료되지 않으며 재개할 때 다시 검사합니다.

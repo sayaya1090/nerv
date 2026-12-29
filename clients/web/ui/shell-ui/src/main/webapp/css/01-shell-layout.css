@@ -19,8 +19,8 @@ h1 {
   font-family: var(--md-sys-typescale-headline-large-font);
   font-size: var(--md-sys-typescale-headline-large-size);
   line-height: var(--md-sys-typescale-headline-large-line-height);
-  font-weight: var(--md-sys-typescale-headline-large-weight);
-  letter-spacing: var(--md-sys-typescale-headline-large-tracking);
+  font-weight: var(--nerv-display-weight);
+  letter-spacing: var(--nerv-display-tracking);
   color: var(--md-sys-color-on-surface);
 }
 h2 {
@@ -43,7 +43,7 @@ code, pre, kbd, samp {
   font-family: var(--nerv-font-mono);
   font-variant-numeric: tabular-nums;
 }
-small, .wire {
+small {
   font-family: var(--md-sys-typescale-body-small-font);
   font-size: var(--md-sys-typescale-body-small-size);
   line-height: var(--md-sys-typescale-body-small-line-height);
@@ -56,19 +56,20 @@ code { overflow-wrap: anywhere; }
   align-items: center;
   gap: 6px;
   color: var(--md-sys-color-primary);
-  font-family: var(--md-sys-typescale-label-small-font);
+  font-family: var(--nerv-font-mono);
   font-size: var(--md-sys-typescale-label-small-size);
   line-height: var(--md-sys-typescale-label-small-line-height);
   font-weight: var(--md-sys-typescale-label-small-weight);
-  letter-spacing: var(--md-sys-typescale-label-small-tracking);
+  letter-spacing: var(--nerv-hud-tracking);
+  text-transform: uppercase;
   margin-bottom: 8px;
 }
 .wordmark {
   font-family: var(--md-ref-typeface-brand);
   font-size: var(--md-sys-typescale-headline-small-size);
   line-height: var(--md-sys-typescale-headline-small-line-height);
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  font-weight: var(--nerv-display-weight);
+  letter-spacing: var(--nerv-display-tracking);
 }
 
 .mast, .brand { display: flex; align-items: center; gap: 16px; }
@@ -627,8 +628,12 @@ md-dialog#confirm md-divider {
   padding: 6px 12px;
 }
 .wire {
+  font-family: var(--nerv-font-mono);
   font-size: var(--md-sys-typescale-label-medium-size);
   line-height: var(--md-sys-typescale-label-medium-line-height);
+  letter-spacing: var(--nerv-hud-tracking);
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
   color: var(--md-sys-color-on-surface-variant);
 }
 .wire::before {

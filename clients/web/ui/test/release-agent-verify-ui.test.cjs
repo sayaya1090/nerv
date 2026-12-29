@@ -37,8 +37,13 @@ test('MilestoneKanban and MilestoneDetailModal link verification_case_id and sho
   assert.match(kanban, /Host\.go\("\/cases\/"\s*\+\s*URL\.encodePathSegment\(verificationCaseId\)\)/);
   assert.match(modal, /str\(m,\s*"verification_case_id"\)/);
   assert.match(modal, /ms-verify-case-link/);
-  assert.match(modal, /MilestoneKanban\.renderVerification\(subMeta, m\)/);
-  assert.match(kanban, /renderVerification\(stRow, m\)/);
+  assert.match(modal, /MilestoneKanban\.renderVerification\(subMeta, m, mRel\)/);
+  assert.match(kanban, /renderVerification\(stRow, m, mRel\)/);
+  assert.match(modal, /workflowName \+ " SHA-256"/);
+  assert.doesNotMatch(modal, /console-demo-pages|실제 Pages/);
+  assert.match(modal, /bool\(report, "external"\)/);
+  assert.match(modal, /num\(report, "samples"\) > 0 && !str\(report, "errors"\).isEmpty/);
+  assert.match(kanban, /recoveryOnly\(m\) \? "recovery_only" : offline\(m\) \? "offline_call" : method/);
   for (const key of ["agentAutoBadge", "manualCompletion", "agentCompletion", "waivedCompletion", "unknownCompletion", "remaining"]) {
     assert.ok(kanban.includes("releases.ms." + key), key);
   }

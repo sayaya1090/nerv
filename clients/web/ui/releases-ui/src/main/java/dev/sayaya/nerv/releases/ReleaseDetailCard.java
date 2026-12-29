@@ -30,7 +30,7 @@ final class ReleaseDetailCard {
         this.prAndCIPanel = prAndCIPanel;
     }
 
-    private static void appendCopyChip(HTMLElement strip, String kindClass, String label, String displayVal, String copyVal, String tooltip) {
+    static void appendCopyChip(HTMLElement strip, String kindClass, String label, String displayVal, String copyVal, String tooltip) {
         HTMLElement btn = add(strip, "button", "");
         btn.setAttribute("type", "button");
         btn.className = "rel-metric-chip rel-copy-chip " + kindClass;
@@ -155,7 +155,7 @@ final class ReleaseDetailCard {
             stageAccentClass = "card-stage-error";
         } else if (relState == ReleaseState.BACK_MERGING) {
             tone = "active";
-            cardBadge = Labels.t("releases.bm.title", "운영 배포 후 역병합");
+            cardBadge = Labels.t("releases.backMerge.inProgress", "역병합 진행 중");
             stageAccentClass = "card-stage-active";
         } else if (stageDone || relState == ReleaseState.RELEASED) {
             tone = "done";
@@ -189,6 +189,7 @@ final class ReleaseDetailCard {
         HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
                 str(r, "title"), cardBadge, tone);
         c.classList.add(stageAccentClass, "rel-detail-card");
+        if (relState == ReleaseState.BACK_MERGING) c.classList.add("is-back-merging");
         c.setAttribute("data-guide-release", relId);
 
         // Domain Lineage Bar: Deploy Stages -> Current Release (branch) -> Derived Verification Cases
@@ -200,7 +201,7 @@ final class ReleaseDetailCard {
                     () -> Host.go("/releases/stages"));
         }
         dev.sayaya.nerv.components.LineageBar.addNode(relLineage, Icons.ROCKET_SOLID, relNodeLabel, tone, true, null);
-        renderMergeStatus(c, relLineage, row);
+        ReleaseBackmergePanel.appendLineageNode(relLineage, row);
         int verifyChipCount = 0;
         for (JSONValue mv : values(r, "test_schedule")) {
             JSONObject mo = mv.isObject();
@@ -405,6 +406,9 @@ final class ReleaseDetailCard {
             add(dateChip, "strong", relDate).className = "rel-metric-v";
         }
 
+        // 2b. Dedicated MD3 Back-merge tracking panel (below CTA bar & summary strip)
+        ReleaseBackmergePanel.render(c, row, relState == ReleaseState.BACK_MERGING);
+
         // Progressive disclosure for low-frequency deployment metadata
         if (dep != null) {
             String depEnv = str(dep, "environment").trim();
@@ -412,12 +416,14 @@ final class ReleaseDetailCard {
             String depRollback = str(dep, "rollback_ref").trim();
             String depConn = str(dep, "connector").trim();
             String depGitOps = str(dep, "gitops_app").trim();
-            if (!depEnv.isEmpty() || !depStrat.isEmpty() || !depRollback.isEmpty() || !depConn.isEmpty() || !depGitOps.isEmpty()) {
+            boolean hasBmPolicy = obj(r, "back_merge_policy") != null;
+            if (!depEnv.isEmpty() || !depStrat.isEmpty() || !depRollback.isEmpty() || !depConn.isEmpty() || !depGitOps.isEmpty() || hasBmPolicy) {
                 HTMLDetailsElement relMeta = (HTMLDetailsElement) DomGlobal.document.createElement("details");
                 relMeta.className = "card-meta-details";
                 add(relMeta, "summary", Labels.t("releases.cardMetaDetails", "배포 세부 설정 · 메타데이터"));
                 HTMLElement relMetaBody = add(relMeta, "div", "");
                 relMetaBody.className = "card-meta-details-body";
+                ReleaseBackmergePanel.renderPolicyMeta(relMetaBody, r);
                 if (!depEnv.isEmpty()) field(relMetaBody, Labels.t("releases.metaEnv", "배포 환경"), depEnv);
                 if (!depStrat.isEmpty()) field(relMetaBody, Labels.t("releases.metaStrategy", "배포 전략"), depStrat);
                 if (!depRollback.isEmpty()) field(relMetaBody, Labels.t("releases.metaRollback", "Rollback 기준"), depRollback);
@@ -703,103 +709,5 @@ final class ReleaseDetailCard {
         }));
         redrawList.run();
         root().appendChild(panel);
-    }
-
-    private static void actionGate(HTMLElement card, JSONObject release, JSONObject gate) {
-        HTMLElement panel = add(card, "div", "");
-        panel.className = "card-meta-details-body";
-        panel.setAttribute("data-milestone", "back-merge");
-        panel.setAttribute("aria-live", "polite");
-        String status = str(gate, "status");
-        add(panel, "strong", Labels.t("releases.bm.title", "운영 배포 후 역병합") + " · " + status);
-        add(panel, "p", str(gate, "reason") + " " + str(gate, "next_action"));
-        double started = gate.get("started_at").isNumber().doubleValue();
-        double updated = gate.get("updated_at").isNumber().doubleValue();
-        boolean done = "merged".equals(status);
-        int minutes = (int) Math.max(0, ((done ? updated : System.currentTimeMillis() / 1000.0) - started) / 60);
-        add(panel, "small", minutes + " " + Labels.t("releases.bm.minutes", "분 경과") + " · " + Labels.t("releases.bm.updated", "마지막 갱신") + " " + new elemental2.core.JsDate(updated * 1000).toISOString());
-        if (!done && minutes >= 30) add(panel, "p", Labels.t("releases.bm.late", "장기 대기 · 실행 로그와 권한을 확인하세요")).setAttribute("role", "alert");
-        for (JSONObject run : Releases.objects(release, "back_merge_runs")) {
-            String purpose = str(run, "purpose");
-            if ("prepare".equals(purpose)) purpose = Labels.t("releases.bm.prepare", "PR 준비");
-            if ("merge".equals(purpose)) purpose = Labels.t("releases.bm.merge", "병합");
-            String label = "#" + str(run, "attempt") + " · " + purpose + " · " + str(run, "result");
-            String url = str(run, "run_url");
-            if (url.startsWith("https://")) Releases.fieldExternalLink(panel, Labels.t("releases.bm.run", "Actions 실행"), label, url);
-            else add(panel, "p", label);
-            String times = new elemental2.core.JsDate(run.get("requested_at").isNumber().doubleValue() * 1000).toISOString();
-            if (run.get("completed_at") != null) times += " → " + new elemental2.core.JsDate(run.get("completed_at").isNumber().doubleValue() * 1000).toISOString();
-            add(panel, "small", times);
-        }
-        String origin = "created".equals(str(gate, "origin")) ? Labels.t("releases.bm.created", "PR 생성") : Labels.t("releases.bm.reuse", "기존 PR 재사용");
-        String[] keys = {"pr_url", "run_url", "job_url", "ci_url"};
-        String[] labels = {origin + " #" + str(gate, "pr_number"), Labels.t("releases.bm.run", "Actions 실행"), Labels.t("releases.bm.job", "작업 로그"), "CI"};
-        for (int i = 0; i < keys.length; i++) {
-            String url = str(gate, keys[i]);
-            if (url.startsWith("https://")) Releases.fieldExternalLink(panel, labels[i], labels[i], url);
-        }
-        String id = str(release, "back_merge_case_id");
-        if (!id.isEmpty()) add(panel, "button", Labels.t("releases.bm.exception", "예외 케이스") + " " + id).addEventListener("click", e -> Host.go("/cases/" + URL.encodePathSegment(id)));
-    }
-
-    private static void renderMergeStatus(HTMLElement card, HTMLElement lineage, JSONObject row) {
-        JSONObject release = obj(row, "release");
-        JSONObject gate = release == null ? null : obj(release, "back_merge_milestone");
-        JSONObject policy = release == null ? null : obj(release, "back_merge_policy");
-        if (policy != null) {
-            add(card, "p", Labels.t("releases.bm.back_merge_mode", "역병합 방식") + " · " + str(policy,"back_merge_mode") + " · PR " + str(policy,"pr_usage")
-                    + " · " + str(policy,"reason"));
-            add(card, "small", Labels.t("releases.bm.scope", "케이스 PR 생성(auto_pr) · 검증 후 병합(auto_merge_on_verify)은 케이스별 설정 · 계획 생성 시 병합(auto_merge_prs)") + " · auto_pr=" + policy.get("auto_pr") + " · auto_merge_prs=" + policy.get("auto_merge_prs"));
-            if ("actions".equals(str(policy,"back_merge_mode"))) {
-                add(card, "small", str(policy,"repo") + " · " + str(release,"release_branch") + " → " + str(release,"base_branch")
-                        + " · " + str(policy,"back_merge_workflow") + " · " + str(policy,"back_merge_ci") + " / " + str(policy,"back_merge_check") + " · " + str(policy,"back_merge_method"));
-            }
-        } else if (release != null) add(card, "small", Labels.t("releases.bm.legacy", "기존 계획 · 저장된 역병합 경로 유지"));
-        if (gate != null) actionGate(card, release, gate);
-        JSONObject bm = gate == null ? obj(row, "back_merge") : null;
-        if (bm != null && str(bm, "case_id").isEmpty()) {
-            add(card, "small", ("skipped".equals(str(bm, "status")) ? Labels.t("releases.backMerge.skipped", "역병합 생략 · ") : "") + str(bm, "reason"));
-        } else if (bm != null) {
-            String id = str(bm, "case_id");
-            String state = str(bm, "status");
-            String label;
-            switch (state) {
-                case "merged": label = Labels.t("releases.backMerge.merged", "병합 완료"); break;
-                case "resolving": label = Labels.t("releases.backMerge.resolving", "충돌 해소 중"); break;
-                case "blocked": label = Labels.t("releases.backMerge.blocked", "조치 필요"); break;
-                case "retry": label = Labels.t("releases.backMerge.retry", "재시도 예정"); break;
-                case "waiting": label = Labels.t("releases.backMerge.waiting", "병합 대기"); break;
-                default: label = Labels.t("releases.backMerge.checking", "확인 중");
-            }
-            dev.sayaya.nerv.components.LineageBar.addNode(lineage, Icons.CODE_BRANCH,
-                    Labels.t("releases.backMerge.prefix", "역병합 · ") + label, "blocked".equals(state) ? "danger" : "active", false,
-                    () -> Host.go("/cases/" + URL.encodePathSegment(id)));
-            String url = str(bm, "pr_url");
-            if (url.startsWith("https://")) Releases.fieldExternalLink(card, Labels.t("releases.backMerge.title", "역병합"), "PR #" + str(bm, "pr_number"), url);
-            String note = (str(bm, "reason") + " " + str(bm, "next_action")).trim();
-            if (!note.isEmpty()) {
-                HTMLElement message = add(card, "p", note);
-                if ("blocked".equals(state)) message.setAttribute("role", "alert");
-            }
-            String head = str(bm, "head_sha"), base = str(bm, "base_sha");
-            if (!head.isEmpty() && !base.isEmpty()) {
-                add(card, "small", Labels.t("releases.backMerge.sha", "역병합 SHA ") + head.substring(0, Math.min(8, head.length()))
-                        + " → " + base.substring(0, Math.min(8, base.length())));
-            }
-        }
-        JSONObject preview = obj(row, "merge_preview");
-        if (preview != null && !str(preview, "files").isEmpty()) {
-            add(card, "p", Labels.t("releases.backMerge.preview", "역병합 충돌 예상 ") + str(preview, "files") + " " + str(preview, "prs"));
-        }
-        JSONObject report = obj(row, "pr_report");
-        if (report == null) return;
-        for (JSONValue value : values(report, "pull_requests")) {
-            JSONObject pr = value.isObject();
-            if (pr == null || !bool(pr, "base_mismatch")) continue;
-            String inclusion = pr.get("included_in_release") == null ? Labels.t("releases.backMerge.unknown", "포함 여부 미확인")
-                    : bool(pr, "included_in_release") ? Labels.t("releases.backMerge.included", "포함됨") : Labels.t("releases.backMerge.missing", "미포함");
-            add(card, "p", "PR #" + str(pr, "number") + Labels.t("releases.backMerge.mismatch", " 대상 브랜치 불일치 · ")
-                    + str(pr, "base_branch") + " · " + inclusion);
-        }
     }
 }

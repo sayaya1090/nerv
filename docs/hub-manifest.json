@@ -116,13 +116,35 @@
       "path": "docs/BACK_MERGE_POLICY.md",
       "artifact_uri": "docs/back-merge-policy",
       "title": "릴리즈 역병합 Actions 정책",
-      "derived_from": ["docs/release-projects"]
+      "derived_from": ["docs/release-projects"],
+      "lineage_review": {
+        "workspace_id": "nerv",
+        "zone": "secure",
+        "version": 1,
+        "sha256": "f6c14886dcf9c8bfc6fd03f233d965711dded3a235732cc17d9115ab97b938e3",
+        "upstream_sha256": {
+          "docs/release-projects@v14": "76ced5682cb66ac57b3a79b2d6b9685c5ac204c1a70f343447413822cd541f14"
+        },
+        "case_id": "CASE-STALE-8D3A892D",
+        "result_sha256": "970079efa6dacf1f25f054dce44a8d635a5c8ac45913178a858c16246482acac"
+      }
     },
     {
       "path": "docs/RELEASE_TAG_POLICY.md",
       "artifact_uri": "docs/release-tag-policy",
       "title": "태그 게시 작업과 릴리즈 노트",
-      "derived_from": ["docs/release-projects"]
+      "derived_from": ["docs/release-projects"],
+      "lineage_review": {
+        "workspace_id": "nerv",
+        "zone": "secure",
+        "version": 1,
+        "sha256": "c65c7eefaac14893ce4113fc282d4c912cfb0abde753733c67867cd213669013",
+        "upstream_sha256": {
+          "docs/release-projects@v14": "76ced5682cb66ac57b3a79b2d6b9685c5ac204c1a70f343447413822cd541f14"
+        },
+        "case_id": "CASE-STALE-CA6A67A6",
+        "result_sha256": "87fa5a74f8663afd9f26fa405ada1c117e780ab537985e7f82ae769605e05caa"
+      }
     },
     {
       "path": "docs/RELEASE_TEST_MILESTONES.md",
@@ -134,7 +156,18 @@
       "path": "docs/RELEASE_BRANCH_RECOVERY.md",
       "artifact_uri": "docs/release-branch-recovery",
       "title": "NERV 전용 릴리즈 브랜치와 기존 PR 이관·복구 가이드",
-      "derived_from": ["docs/release-projects"]
+      "derived_from": ["docs/release-projects"],
+      "lineage_review": {
+        "workspace_id": "nerv",
+        "zone": "secure",
+        "version": 7,
+        "sha256": "b2ea575988816a86f5592fc1d83d4ce1f01572ef7eaadd1f3c09aa2ce658297c",
+        "upstream_sha256": {
+          "docs/release-projects@v14": "76ced5682cb66ac57b3a79b2d6b9685c5ac204c1a70f343447413822cd541f14"
+        },
+        "case_id": "CASE-STALE-9F040EE6",
+        "result_sha256": "85ce5d8bec63a27e531d8aeb255cf822d54b70c2cb20b12aeb3484e6e7f42104"
+      }
     },
     {
       "path": "docs/OPERATIONS.md",

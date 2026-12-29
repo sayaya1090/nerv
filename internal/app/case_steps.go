@@ -47,6 +47,10 @@ func (s CaseStepStatus) IsTerminal() bool {
 // agent's Todo tool calls / checklist output (`magi` todos.changed/todowrite, `agy` update_steps, `claude` TodoWrite,
 // `codex` update_plan/todo_list, `opencode` todowrite, or Markdown task lists) or updated directly via API.
 type CaseStep struct {
+	verifiedNow      bool   // set only by the solver after recording the runner result
+	Phase            string `json:"phase,omitempty"`
+	VerificationKind string `json:"verification_kind,omitempty"`
+
 	RemovedAt       string         `json:"removed_at,omitempty"`
 	ParentStepID    string         `json:"parent_step_id,omitempty"`
 	Todos           []CaseStep     `json:"todos,omitempty"`
@@ -99,7 +103,7 @@ func NormalizeCaseStepStatus(raw string) CaseStepStatus {
 func unfinishedTodoReason(steps []CaseStep) string {
 	var remaining []string
 	for _, step := range steps {
-		if !step.Status.IsTerminal() {
+		if !step.Status.IsTerminal() || unfinishedTodoReason(step.Todos) != "" {
 			remaining = append(remaining, step.Title)
 		}
 	}
@@ -130,10 +134,24 @@ func normalizeCaseStepsSlice(in []CaseStep, nowISO string) []CaseStep {
 			assignedSeat = ""
 		}
 		completion := st.Completion
-		for _, kind := range stepCompletionKinds {
-			if rest, ok := strings.CutPrefix(rawTitle, "["+kind+"] "); ok {
-				completion, rawTitle = kind, rest
-				break
+		rawTitle = strings.TrimSpace(rawTitle)
+		if strings.HasPrefix(rawTitle, "[test:") || strings.HasPrefix(rawTitle, "[change+test:") {
+			kind, rest, ok := strings.Cut(rawTitle[1:], "]")
+			if !ok || strings.TrimSpace(rest) == "" || completion != "" && completion != kind {
+				completion = "invalid-test-condition"
+			} else {
+				completion, rawTitle = kind, strings.TrimSpace(rest)
+			}
+		} else {
+			for _, kind := range stepCompletionKinds {
+				if rest, ok := strings.CutPrefix(rawTitle, "["+kind+"] "); ok {
+					if completion != "" && completion != kind {
+						completion = "invalid-completion-condition"
+					} else {
+						completion, rawTitle = kind, rest
+					}
+					break
+				}
 			}
 		}
 		title := compactOneLineTitle(rawTitle, 120)
@@ -149,15 +167,18 @@ func normalizeCaseStepsSlice(in []CaseStep, nowISO string) []CaseStep {
 			upd = nowISO
 		}
 		out = append(out, CaseStep{
-			Todos:           slices.Clone(st.Todos),
-			StepID:          id,
-			Title:           title,
-			Status:          NormalizeCaseStepStatus(string(st.Status)),
-			AssignedSeat:    assignedSeat,
-			AssignedSession: strings.TrimSpace(st.AssignedSession),
-			Completion:      completion,
-			Detail:          compactOneLineTitle(st.Detail, 160),
-			UpdatedAt:       upd,
+			verifiedNow:      st.verifiedNow,
+			Todos:            slices.Clone(st.Todos),
+			Phase:            st.Phase,
+			VerificationKind: st.VerificationKind,
+			StepID:           id,
+			Title:            title,
+			Status:           NormalizeCaseStepStatus(string(st.Status)),
+			AssignedSeat:     assignedSeat,
+			AssignedSession:  strings.TrimSpace(st.AssignedSession),
+			Completion:       completion,
+			Detail:           compactOneLineTitle(st.Detail, 160),
+			UpdatedAt:        upd,
 		})
 	}
 	return out
@@ -221,7 +242,9 @@ func parseStepListFromAnySlice(arr []any) []CaseStep {
 			}
 			title = cleaned
 		}
+		completion, _ := m["completion"].(string)
 		out = append(out, CaseStep{
+			Completion:   completion,
 			StepID:       stepID,
 			Title:        compactOneLineTitle(title, 120),
 			Status:       status,
@@ -394,7 +417,7 @@ func caseStepsEqual(a, b []CaseStep) bool {
 		return false
 	}
 	for i := range a {
-		if !caseStepsEqual(a[i].Todos, b[i].Todos) || a[i].StepID != b[i].StepID || a[i].Completion != b[i].Completion || a[i].AssignedSession != b[i].AssignedSession || a[i].Title != b[i].Title || a[i].Status != b[i].Status || a[i].AssignedSeat != b[i].AssignedSeat || a[i].Detail != b[i].Detail {
+		if a[i].Phase != b[i].Phase || a[i].VerificationKind != b[i].VerificationKind || !caseStepsEqual(a[i].Todos, b[i].Todos) || a[i].StepID != b[i].StepID || a[i].Completion != b[i].Completion || a[i].AssignedSession != b[i].AssignedSession || a[i].Title != b[i].Title || a[i].Status != b[i].Status || a[i].AssignedSeat != b[i].AssignedSeat || a[i].Detail != b[i].Detail {
 			return false
 		}
 	}
@@ -547,14 +570,27 @@ func (s *Service) writeCaseSteps(cleanID string, caseZone zone.Zone, change func
 	nowISO := time.Now().UTC().Format(time.RFC3339)
 	normalized := normalizeCaseStepsSlice(steps, nowISO)
 	for i := range normalized {
-		if normalized[i].Completion != "" && !slices.Contains(stepCompletionKinds, normalized[i].Completion) {
+		if normalized[i].Completion != "" && !validStepCondition(normalized[i].Completion) {
 			return nil, fmt.Errorf("unknown completion condition %q", normalized[i].Completion)
 		}
 		if _, err := normalizeOptionalSessionID(normalized[i].AssignedSession); err != nil {
 			return nil, err
 		}
 		for j, todo := range normalized[i].Todos {
-			normalized[i].Todos[j] = CaseStep{Title: s.redactObservabilityText(compactOneLineTitle(todo.Title, 120)), Status: NormalizeCaseStepStatus(string(todo.Status)), StepID: todo.StepID}
+			if stepRunner(todo.Completion) != "" {
+				return nil, errors.New("test conditions require a top-level step")
+			}
+			normalized[i].Todos[j] = CaseStep{
+				Title:            s.redactObservabilityText(compactOneLineTitle(todo.Title, 120)),
+				Status:           NormalizeCaseStepStatus(string(todo.Status)),
+				StepID:           todo.StepID,
+				Phase:            todo.Phase,
+				VerificationKind: todo.VerificationKind,
+				Detail:           s.redactObservabilityText(compactOneLineTitle(todo.Detail, 160)),
+				Completion:       todo.Completion,
+				AssignedSeat:     todo.AssignedSeat,
+				AssignedSession:  todo.AssignedSession,
+			}
 		}
 		normalized[i].Title = s.redactObservabilityText(normalized[i].Title)
 		normalized[i].Detail = s.redactObservabilityText(normalized[i].Detail)
@@ -564,12 +600,21 @@ func (s *Service) writeCaseSteps(cleanID string, caseZone zone.Zone, change func
 		return nil, err
 	}
 	for i := range normalized {
+		st := &normalized[i]
+		needsProof := st.Status == CaseStepDone && stepRunner(st.Completion) != "" && !st.verifiedNow
+		st.verifiedNow = false
 		var prior []CaseStep
 		for _, old := range prev {
 			if old.StepID == normalized[i].StepID {
+				if old.Status == CaseStepDone && old.Completion == st.Completion && old.AssignedSeat == st.AssignedSeat && old.Title == st.Title {
+					needsProof = false
+				}
 				prior = old.Todos
 				break
 			}
+		}
+		if needsProof {
+			return nil, errors.New("테스트 미실행: 실행 증빙 없이 단계를 완료할 수 없습니다")
 		}
 		if err := identifySteps(prior, normalized[i].Todos); err != nil {
 			return nil, err

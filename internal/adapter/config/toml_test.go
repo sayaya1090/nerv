@@ -226,7 +226,7 @@ func TestEndpointModelTokenLimitRoundTrip(t *testing.T) {
 
 func TestProjectVerificationOwnerRoundTrip(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "nerv.toml")
-	p := delivery.Project{ProjectID: "p", RepoID: "repo", VerificationInstructions: "cargo test", Milestones: []delivery.ProjectMilestoneSpec{
+	p := delivery.Project{ProjectID: "p", RepoID: "repo", VerificationInstructions: "cargo test", VerificationRunners: []string{"cargo-test"}, Milestones: []delivery.ProjectMilestoneSpec{
 		{MilestoneID: "first", Mode: "agent_auto", OwnerSeat: "qa-a"},
 		{MilestoneID: "second", Mode: "agent_auto", OwnerSeat: "qa-b"},
 		{MilestoneID: "legacy", Mode: "agent_auto"},
@@ -238,6 +238,9 @@ func TestProjectVerificationOwnerRoundTrip(t *testing.T) {
 	cfg, err := config.Load(file)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if ids := cfg.Projects["p"].VerificationRunners; len(ids) != 1 || ids[0] != "cargo-test" {
+		t.Fatalf("verification runners = %v", ids)
 	}
 	if cfg.Projects["p"].VerificationInstructions != "cargo test" {
 		t.Fatal("lost verification instructions")
@@ -255,7 +258,7 @@ func TestReleasePolicyRoundTrip(t *testing.T) {
 		VerificationInstructions: "Run smoke checks",
 		BackMergeSettings:        delivery.BackMergeSettings{BackMergeMode: "actions", PRUsage: "allowed", BackMergeMethod: "merge", BackMergeWorkflow: "sync.yml", BackMergeCI: "verify.yml", BackMergeCheck: "quality-check"},
 		ProjectID:                "live", RepoID: "shop", DeploymentMode: "record", Policy: &delivery.ReleasePolicy{Repo: "acme/shop", Publication: &delivery.PublicationPolicy{
-			Target: "acme/site", SSHHost: "github.com", Branch: "www", Workflow: "pages", PublishStep: "게시", Labels: []string{"runner"}, CommitFormat: "site {sha}",
+			Method: "git_push", Verifier: "actions_commit", EvidenceHost: "git.example.org", Guidance: "Check origin", Target: "acme/site", SSHHost: "github.com", Branch: "www", Workflow: "pages", PublishStep: "게시", Labels: []string{"runner"}, CommitFormat: "site {sha}",
 		}}, Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: delivery.IndependentDeploymentID, Mode: "agent_auto"}}}
 	if err := config.SaveAtomic(file, &config.Config{Projects: map[string]delivery.Project{"live": stage}}); err != nil {
 		t.Fatal(err)
@@ -269,7 +272,7 @@ func TestReleasePolicyRoundTrip(t *testing.T) {
 		t.Fatal("lost project settings", saved)
 	}
 	policy := saved.Policy
-	if policy == nil || policy.Publication == nil || policy.Publication.PublishStep != "게시" || policy.Publication.CommitFormat != "site {sha}" || policy.Repo != "acme/shop" {
+	if policy == nil || policy.Publication == nil || policy.Publication.Method != "git_push" || policy.Publication.EvidenceHost != "git.example.org" || policy.Publication.Verifier != "actions_commit" || policy.Publication.Guidance != "Check origin" || policy.Publication.PublishStep != "게시" || policy.Publication.CommitFormat != "site {sha}" || policy.Repo != "acme/shop" {
 		t.Fatal(policy)
 	}
 }

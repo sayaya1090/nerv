@@ -466,8 +466,29 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			fetchedRef := s.syncAutoPRBaseRef(bgCtx, wsID, repoID, targetBranch)
+			// CI-only projects have no Hub document contract. The resume worker
+			// checks their workflow directly, independently of local fetch success.
+			if updatedRel.Policy != nil && strings.HasPrefix(updatedRel.Policy.PostMergeVerifier, "ci:") {
+				return
+			}
 			if repoPath := s.ConfiguredRepoPath(relZone, repoID); repoPath != "" && isHexCommitSHA(latestMergeSHA) && isHexCommitSHA(fetchedRef) {
-				_, err := s.SyncRepoDocsToHubAtRef(bgCtx, relZone, wsID, repoPath, latestMergeSHA, caseID, "nerv-pr-sync", nil)
+				// Keep ordinary document publication independent from the authority
+				// to advance unchanged lineage. Honor already-linked legacy reviews.
+				allowReview := func(id string) bool {
+					if !slices.Contains(updatedRel.IncludedCases, id) {
+						return false
+					}
+					if updatedRel.Policy != nil && updatedRel.Policy.PostMergeVerifier == "hub_lineage" {
+						return true
+					}
+					c, events, e := s.LoadCaseWithEvents(bgCtx, id)
+					if e != nil || c.Zone != relZone || c.WorkspaceID != wsID {
+						return false
+					}
+					link := pendingPostMerge(events)
+					return link != nil && link.Check.Release == releaseID && link.Check.verifier() == "hub_lineage"
+				}
+				_, err := s.syncRepoDocsAtRef(bgCtx, relZone, wsID, repoPath, latestMergeSHA, caseID, "nerv-pr-sync", nil, allowReview)
 				if err != nil {
 					log.Printf("release %s: sync docs at %s: %v", releaseID, latestMergeSHA, err)
 				} else if latestMergeSHA == updatedRel.Deployment.CandidateSHA {

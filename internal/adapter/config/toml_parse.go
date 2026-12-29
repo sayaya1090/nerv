@@ -412,12 +412,16 @@ func (p *tomlParser) applyOrgOptimizationField(key, val string, lineNo int) erro
 
 func (p *tomlParser) applyProjectField(key, val string, lineNo int) error {
 	pr := p.cfg.Projects[p.section]
-	if key == "upstream_targets" {
+	if key == "upstream_targets" || key == "verification_runners" {
 		arr, err := parseStringOrArray(val)
 		if err != nil {
 			return fmt.Errorf("%s:%d: %w", p.path, lineNo, err)
 		}
-		pr.UpstreamTargets = arr
+		if key == "verification_runners" {
+			pr.VerificationRunners = arr
+		} else {
+			pr.UpstreamTargets = arr
+		}
 		p.cfg.Projects[p.section] = pr
 		return nil
 	}

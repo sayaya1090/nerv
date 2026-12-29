@@ -53,6 +53,12 @@ func (g *peerGroup) assignment(ctx context.Context) (any, error) {
 		repo := firstNonEmptyString(g.cell.RepoID, g.owner.RepoID)
 		if repo != "" {
 			result["repo_id"] = repo
+			if ids := g.svc.stepRunners(ctx, c, repo); len(ids) > 0 {
+				result["verification_runners"] = ids
+			}
+			if rel, e := g.svc.caseRelease(ctx, c); e == nil && rel.TargetRepoID == repo && rel.Policy != nil && rel.Policy.PostMergeVerifier != "" {
+				result["post_merge_verifier"] = rel.Policy.PostMergeVerifier
+			}
 			var checks []string
 			for _, p := range g.svc.ListProjects(c.Zone) {
 				instruction := strings.TrimSpace(p.VerificationInstructions)

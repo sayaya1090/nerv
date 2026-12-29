@@ -572,7 +572,7 @@ func buildReleaseVerificationPromptWithPeers(rel delivery.Release, ms delivery.T
 			if item.Checked {
 				mark = "[x]"
 			}
-			fmt.Fprintf(&b, "- %s `%s`: %s\n", mark, item.ID, verificationLabel(ms, item))
+			fmt.Fprintf(&b, "- %s `%s`: %s\n", mark, item.ID, verificationLabel(rel.Policy, ms, item))
 		}
 	}
 	if len(remotePeers) > 0 {
@@ -609,10 +609,16 @@ func buildReleaseVerificationPromptWithPeers(rel delivery.Release, ms delivery.T
 }
 
 // Keep the original plan label intact for audit and for switching back to Pages.
-func verificationLabel(m delivery.TestMilestone, item delivery.ChecklistItem) string {
+func verificationLabel(policy *delivery.ReleasePolicy, m delivery.TestMilestone, item delivery.ChecklistItem) string {
 	if m.IndependentDeployment() && !m.RecoveryOnly && item.ID == "chk-3" {
 		if m.OfflinePublication() {
-			return "격리 NERV 중단 중 별도 오프라인 러너에서 로컬 SSH 전송 대역 호출 확인 (GitHub 접속·인증·게시 제외)"
+			return "격리 중단 중 별도 오프라인 러너에서 로컬 SSH 전송 대역 호출 확인 (원격 접속·인증·게시 제외)"
+		}
+		if policy != nil {
+			if p := policy.Publication; p != nil {
+				return fmt.Sprintf("격리 중단 중 %s 게시 원본 확인 · %s · %s · %s", p.PublicationMethod(), p.Workflow, p.Target, p.Branch)
+			}
+			return "게시 정책 미등록 · 검증 보류"
 		}
 		return "격리 NERV 중단 구간의 실제 Pages 게시 job과 데모 커밋 원본 확인 (로컬 호출만 검증하려면 보안구역 관리자 offline_call 등록 필요)"
 	}
@@ -621,13 +627,24 @@ func verificationLabel(m delivery.TestMilestone, item delivery.ChecklistItem) st
 
 func writeVerificationInstructions(b *strings.Builder, rel delivery.Release, ms delivery.TestMilestone) {
 	if soakMilestone(rel, ms.MilestoneID) {
-		b.WriteString("관측은 참고용입니다. 기존 체크리스트에 명시된 범위만 검증하세요. nerv_release_overview의 soak에서 후보 SHA, UTC 구간, gaps, observed를 대조할 수 있습니다. 표본 없음·관측 공백은 미확인이며 오류 0건이 아닙니다. 선택 관측의 누락만으로 보류·실패 처리하거나 추가 권한과 증빙을 요구하지 마세요. 인증 콘솔 스모크를 수행한 경우에만 evidence_name=authenticated-console-smoke, evidence_value=후보전체SHA/실행ID로 연결할 수 있습니다. 인증정보와 원문은 제외하세요.\n")
+		b.WriteString("관측은 참고용입니다. 기존 체크리스트에 명시된 범위만 검증하세요. nerv_release_overview의 soak에서 후보 SHA, UTC 구간, gaps, samples를 대조할 수 있습니다. 표본 없음·관측 공백은 미확인이며 오류 0건이 아닙니다. 선택 관측의 누락만으로 보류·실패 처리하거나 추가 권한과 증빙을 요구하지 마세요. \n")
+		if localObservation(rel) || legacySmoke(rel) {
+			b.WriteString("인증 콘솔 스모크를 수행한 경우에만 evidence_name=authenticated-console-smoke, evidence_value=후보전체SHA/실행ID로 연결할 수 있습니다. 인증정보와 원문은 제외하세요.\n")
+		} else if rel.Policy != nil && rel.Policy.ObservationSource != "" {
+			fmt.Fprintf(b, "승인 관측원 %q의 배포 SHA·시각·표본 수·오류 수를 대조하세요.\n", rel.Policy.ObservationSource)
+		} else {
+			b.WriteString("관측원 미등록 · 서비스 상태 미확인.\n")
+		}
 	}
 	if ms.MilestoneID == delivery.IndependentDeploymentID {
 		repo, target := rel.Policy.PublicationTarget()
 		if !ms.RecoveryOnly && target == nil {
 			b.WriteString("게시 대상 정책 미등록. 게시 증빙을 추정하지 말고 blocked로 보고하세요.\n")
 		} else if !ms.RecoveryOnly {
+			fmt.Fprintf(b, "게시 방식=%s verifier=actions_commit evidence_host=%s\n", target.PublicationMethod(), target.Host())
+			if !ms.OfflinePublication() && target.Guidance != "" {
+				fmt.Fprintf(b, "프로젝트 게시 안내 %q\n", target.Guidance)
+			}
 			fmt.Fprintf(b, "승인된 게시 대상 repo=%q target=%q branch=%q workflow=%q labels=%q step=%q commit=%q\n", repo, target.Target, target.Branch, target.Workflow, target.Labels, target.PublishStep, target.CommitFormat)
 		}
 		if rel.Policy == nil {
@@ -636,7 +653,7 @@ func writeVerificationInstructions(b *strings.Builder, rel delivery.Release, ms 
 			b.WriteString("nerv_hub_overview에서 후보 전체 SHA와 훈련 시각을 대조하세요. 승인된 격리 환경에서만 프로젝트 복구 절차를 사용하세요. 운영 중단·외부 게시 금지.\n")
 		}
 		if ms.RecoveryOnly && ms.PublicationScope == nil {
-			b.WriteString("recovery_only: chk-1 현재 후보 교체·재기동·복원 원본과 chk-2 운영 복구 명령·백업 접근 근거를 대조하세요. deployment_proof에 candidate_sha, drill_run_id, replaced, restarted, restored만 제출하고 원본 위치를 comment에 남기세요. 데모 게시 CI는 별도 관문에서 검증합니다. 중단 중 게시 호출은 검증 범위 밖이며 요청하거나 통과로 기록하지 마세요.\n")
+			b.WriteString("recovery_only: chk-1 현재 후보 교체·재기동·복원 원본과 chk-2 운영 복구 명령·백업 접근 근거를 대조하세요. deployment_proof에 candidate_sha, drill_run_id, replaced, restarted, restored만 제출하고 원본 위치를 comment에 남기세요. 중단 중 게시 호출은 검증 범위 밖이며 요청하거나 통과로 기록하지 마세요.\n")
 		} else if target == nil {
 			b.WriteString("관리자 정책 확인 필요.\n")
 		} else if ms.OfflinePublication() {
@@ -645,7 +662,7 @@ func writeVerificationInstructions(b *strings.Builder, rel delivery.Release, ms 
 			} else {
 				b.WriteString("승인된 전송 대역에서 원본을 재생 대조하세요.\n")
 			}
-			fmt.Fprintf(b, "승인된 offline_call 전용. nerv_release_overview에서 승인과 후보를 재확인하세요. workflow_sha256=%s publish_run_sha256=%s. docs/RELEASE_TEST_MILESTONES.md에 따라 현재 후보 교체 기록과 inputs, deployment_proof.offline_call을 제출하세요. 별도 러너(네트워크 없음, 전용 PID, 호스트 마운트·인증정보 없음)의 %s %s push와 SSH 대역 도달을 UTC down_samples(최대 간격 1초) 안에서 관측하고 백업·복원 해시와 시각을 기록하세요. GitHub 접속·인증·게시·Pages는 미검증입니다. pages와 reuse_basis 금지. 실제 결함은 failed와 defect_ref를 제출하세요.\n", ms.PublicationScope.WorkflowSHA256, ms.PublicationScope.PublishSHA256, target.Destination(), target.Branch)
+			fmt.Fprintf(b, "승인된 offline_call 전용. nerv_release_overview에서 승인과 후보를 재확인하세요. workflow_sha256=%s publish_run_sha256=%s. 현재 후보 교체 기록과 inputs, deployment_proof.offline_call을 제출하세요. 별도 러너(네트워크 없음, 전용 PID, 호스트 마운트·인증정보 없음)의 %s %s push와 SSH 대역 도달을 UTC down_samples(최대 간격 1초) 안에서 관측하고 백업·복원 해시와 시각을 기록하세요. 원격 접속·인증·게시는 미검증입니다. pages와 reuse_basis 금지. 실제 결함은 failed와 defect_ref를 제출하세요.\n", ms.PublicationScope.WorkflowSHA256, ms.PublicationScope.PublishSHA256, target.Destination(), target.Branch)
 		} else {
 			if rel.Policy == nil {
 				b.WriteString("실제 결함은 failed와 defect_ref(재현 실패 기록)를 함께 제출하세요. 통과 시 deployment_proof에 현재 후보 교체 기록과 게시 증빙을 제출하세요. docs/RELEASE_TEST_MILESTONES.md의 증빙 계약을 따르세요. 로컬 데모나 중단 구간 밖의 게시 성공은 독립 게시 증거가 아닙니다. --pages-evidence 결과와 원본 러너 기록을 대조하세요.\n")

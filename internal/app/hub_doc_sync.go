@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -111,9 +112,21 @@ func LoadHubDocManifest(repoPath string) (*HubDocManifest, bool, error) {
 }
 
 func parseHubDocManifest(raw []byte) (*HubDocManifest, error) {
+	return parseCaseHubManifest(raw, "")
+}
+
+// PR preflight validates only this case's lineage. Full synchronization
+// still validates every path before publishing any document.
+func parseCaseHubManifest(raw []byte, caseID string) (*HubDocManifest, error) {
 	var m HubDocManifest
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", hubDocManifestRelPath, err)
+	}
+	if caseID != "" {
+		if m.Entries == nil {
+			return nil, fmt.Errorf("%s: missing entries", hubDocManifestRelPath)
+		}
+		m.Entries = slices.DeleteFunc(m.Entries, func(e HubDocManifestEntry) bool { return e.LineageReview == nil || e.LineageReview.CaseID != caseID })
 	}
 	for i, e := range m.Entries {
 		p := normalizeManifestRelPath(e.Path)
@@ -251,6 +264,12 @@ func (s *Service) SyncRepoDocsToHubAtRef(
 	workspaceID, repoPath, gitRef, caseID, seatID string,
 	changedPaths []string,
 ) (HubDocSyncResult, error) {
+	return s.syncRepoDocsAtRef(ctx, targetZone, workspaceID, repoPath, gitRef, caseID, seatID, changedPaths, nil)
+}
+
+func (s *Service) syncRepoDocsAtRef(ctx context.Context, targetZone zone.Zone,
+	workspaceID, repoPath, gitRef, caseID, seatID string, changedPaths []string, allowReview func(string) bool,
+) (HubDocSyncResult, error) {
 	res := HubDocSyncResult{
 		Published: []string{},
 		Skipped:   []string{},
@@ -328,7 +347,7 @@ func (s *Service) SyncRepoDocsToHubAtRef(
 	ordered := topologicalSortManifestEntries(manifest.Entries)
 	for _, entry := range ordered {
 		review := entry.LineageReview
-		canReview := review != nil && producerSeat == "nerv-pr-sync" && isHexCommitSHA(gitRef)
+		canReview := review != nil && producerSeat == "nerv-pr-sync" && isHexCommitSHA(gitRef) && (allowReview == nil || allowReview(review.CaseID))
 		if len(changedSet) > 0 && !changedSet[entry.Path] && !(canReview && changedSet[hubDocManifestRelPath]) {
 			continue
 		}

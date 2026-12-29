@@ -19,8 +19,17 @@ type PublicationScope struct {
 
 const (
 	PagesPublication   = "pages"
+	GitPushPublication = "git_push"
 	OfflinePublication = "offline_call"
 )
+
+func (s *PublicationScope) ValidFor(sha string, policy *ReleasePolicy) bool {
+	if s == nil {
+		return true
+	}
+	_, target := policy.PublicationTarget()
+	return s.Valid(sha) && target != nil && policy.Validate() == nil && (s.Kind == OfflinePublication || s.Kind == target.PublicationMethod())
+}
 
 func (s *PublicationScope) Valid(sha string) bool {
 	if s == nil {
@@ -30,7 +39,7 @@ func (s *PublicationScope) Valid(sha string) bool {
 		return false
 	}
 	switch s.Kind {
-	case PagesPublication:
+	case PagesPublication, GitPushPublication:
 		return s.WorkflowSHA256 == "" && s.PublishSHA256 == ""
 	case OfflinePublication:
 		return digestPattern.MatchString(s.WorkflowSHA256) && digestPattern.MatchString(s.PublishSHA256)
