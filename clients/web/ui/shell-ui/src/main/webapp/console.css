@@ -9730,6 +9730,7 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
     position: static;
     width: 100%;
     min-width: 0;
+    max-width: none;
     box-sizing: border-box;
     padding: 12px 14px;
     border: none;
@@ -9744,6 +9745,7 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
     gap: 8px;
     width: 100%;
     min-width: 0;
+    max-width: none;
     box-sizing: border-box;
     padding: 10px 12px 12px;
     border: none;
