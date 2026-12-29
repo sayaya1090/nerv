@@ -379,96 +379,43 @@ test('CASE-308: async md-outlined-select upgrade after render/refresh does not f
   assert.equal(api.hasActiveDirtyForm(), false, 'reverting md-outlined-select to original value must clear dirty state');
 });
 
-test('CASE-NERV-552: kanban .lane-body isolates vertical wheel scrolling from parent .lanes horizontal scroller', () => {
+test('CASE-NERV-1184: kanban .lanes stacks vertically without horizontal scroll and each .lane-body is a horizontal snap carousel without nested vertical scroll', () => {
   const kanbanCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/10-graphs-and-matrix.css'), 'utf8');
   const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
-  const navJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
 
   const lanesMatch = kanbanCss.match(/\.lanes\s*\{[^}]*\}/s);
   assert.ok(lanesMatch, '10-graphs-and-matrix.css must define .lanes');
-  assert.match(lanesMatch[0], /overflow-x:\s*auto;/, '.lanes must keep overflow-x: auto');
-  assert.match(lanesMatch[0], /overflow-y:\s*hidden;/, '.lanes must set overflow-y: hidden to avoid 2D scroll chaining');
+  assert.match(lanesMatch[0], /flex-direction:\s*column;/, '.lanes must stack lanes vertically');
+  assert.match(lanesMatch[0], /overflow-x:\s*visible;/, '.lanes must not create board-level horizontal scroll');
+  assert.match(lanesMatch[0], /overflow-y:\s*visible;/, '.lanes must not create board-level vertical scroll');
 
-  const laneBodyMatch = kanbanCss.match(/\.lane-body\s*\{[^}]*\}/s);
+  const laneBodyMatch = kanbanCss.match(/^\.lane-body\s*\{[^}]*\}/ms);
   assert.ok(laneBodyMatch, '10-graphs-and-matrix.css must define .lane-body');
-  assert.match(laneBodyMatch[0], /overflow-x:\s*hidden;/, '.lane-body must set overflow-x: hidden');
-  assert.match(laneBodyMatch[0], /overflow-y:\s*auto;/, '.lane-body must keep overflow-y: auto');
+  assert.match(laneBodyMatch[0], /flex-direction:\s*row;/, '.lane-body must lay out cards horizontally');
+  assert.match(laneBodyMatch[0], /max-height:\s*none;/, '.lane-body must not cap height with nested vertical scroll');
+  assert.match(laneBodyMatch[0], /overflow-x:\s*auto;/, '.lane-body must scroll horizontally as a carousel');
+  assert.match(laneBodyMatch[0], /overflow-y:\s*visible;/, '.lane-body must not create nested vertical scroll');
+  assert.match(laneBodyMatch[0], /scroll-snap-type:\s*x mandatory;/, '.lane-body must snap cards horizontally');
   assert.match(laneBodyMatch[0], /overscroll-behavior:\s*auto;/, '.lane-body must preserve vertical scroll chaining');
   assert.match(laneBodyMatch[0], /overscroll-behavior-x:\s*contain;/, '.lane-body must set overscroll-behavior-x: contain');
-  assert.ok(consoleCss.includes('overscroll-behavior-x: contain;'), 'assembled console.css must include overscroll-behavior-x: contain');
-
-  const startIdx = navJs.indexOf('function handleKanbanLaneWheel(evt)');
-  const endIdx = navJs.indexOf('function go(path, opts = {})');
-  assert.ok(startIdx > 0 && endIdx > startIdx, 'must locate handleKanbanLaneWheel block');
-
-  let wheelHandler = null;
-  const fakeDoc = {
-    addEventListener(type, fn, opts) {
-      if (type === 'wheel') {
-        assert.equal(opts && opts.passive, false, 'wheel guard must register with passive: false');
-        wheelHandler = fn;
-      }
-    }
-  };
-  new Function('document', navJs.slice(startIdx, endIdx))(fakeDoc);
-  assert.equal(typeof wheelHandler, 'function', 'wheel listener must be registered');
-
-  const makeWheelTarget = ({ laneScrollTop = 0, laneScrollH = 900, laneClientH = 400, lanesScrollW = 1400, lanesClientW = 800 } = {}) => {
-    const lanes = { scrollWidth: lanesScrollW, clientWidth: lanesClientW, scrollLeft: 0 };
-    const laneBody = {
-      scrollTop: laneScrollTop,
-      scrollHeight: laneScrollH,
-      clientHeight: laneClientH,
-      closest(sel) { return sel === '.lanes' ? lanes : null; }
-    };
-    const card = {
-      closest(sel) { return sel === '.lane-body' ? laneBody : null; }
-    };
-    return { lanes, laneBody, card };
-  };
-
-  // 1. Vertical-dominant diagonal wheel inside scrollable lane-body is locked to vertical axis
-  const s1 = makeWheelTarget({ laneScrollTop: 20 });
-  let prevented = false;
-  const handled = wheelHandler({
-    target: s1.card,
-    deltaX: 8,
-    deltaY: 45,
-    deltaMode: 0,
-    preventDefault() { prevented = true; }
-  });
-  assert.equal(handled, true, 'vertical-dominant diagonal wheel must be handled');
-  assert.equal(prevented, true, 'vertical-dominant diagonal wheel must call preventDefault');
-  assert.equal(s1.laneBody.scrollTop, 65, 'laneBody.scrollTop must advance by deltaY');
-  assert.equal(s1.lanes.scrollLeft, 0, 'lanes.scrollLeft must remain unchanged');
-
-  // 2. Horizontal-dominant wheel is allowed through for deliberate horizontal scrolling
-  const s2 = makeWheelTarget({ laneScrollTop: 20 });
-  prevented = false;
-  assert.equal(wheelHandler({ target: s2.card, deltaX: 40, deltaY: 10, deltaMode: 0, preventDefault() { prevented = true; } }), false);
-  assert.equal(prevented, false, 'horizontal-dominant wheel must not be prevented');
-
-  // 3. Shift+wheel is allowed through
-  const s3 = makeWheelTarget({ laneScrollTop: 20 });
-  prevented = false;
-  assert.equal(wheelHandler({ target: s3.card, deltaX: 5, deltaY: 40, shiftKey: true, preventDefault() { prevented = true; } }), false);
-  assert.equal(prevented, false, 'Shift+wheel must not be prevented');
-
-  // 4. When .lanes has no horizontal overflow, wheel is untouched
-  const s4 = makeWheelTarget({ lanesScrollW: 800, lanesClientW: 800 });
-  prevented = false;
-  assert.equal(wheelHandler({ target: s4.card, deltaX: 5, deltaY: 40, preventDefault() { prevented = true; } }), false);
-  assert.equal(prevented, false, 'wheel without horizontal overflow must not be prevented');
+  assert.ok(consoleCss.includes('scroll-snap-type: x mandatory;'), 'assembled console.css must include horizontal scroll snap');
 });
 
-test('CASE-NERV-568: View.kanbanBoard .lanes wheel listener skips scrollable .lane-body so vertical wheel does not hijack horizontal scrollLeft', () => {
+test('CASE-NERV-1184: View.kanbanBoard does not hijack vertical wheel into .lanes horizontal scroll and wires LaneCarousel', () => {
   const viewJava = fs.readFileSync(
     path.join(uiRoot, 'ui-components/src/main/java/dev/sayaya/nerv/components/View.java'),
     'utf8'
   );
-  assert.match(
-    viewJava,
-    /lanes\.addEventListener\("wheel",\s*evt -> \{[\s\S]*?!we\.shiftKey && evt\.target instanceof Element[\s\S]*?closest\("\.lane-body"\)[\s\S]*?laneBody\.scrollHeight > laneBody\.clientHeight \+ 1[\s\S]*?return;/,
-    'View.kanbanBoard .lanes wheel listener must let vertical wheel scroll a scrollable .lane-body without modifying lanes.scrollLeft'
+  const laneCarouselJava = fs.readFileSync(
+    path.join(uiRoot, 'ui-components/src/main/java/dev/sayaya/nerv/components/LaneCarousel.java'),
+    'utf8'
   );
+  assert.doesNotMatch(viewJava, /lanes\.scrollLeft\s*\+=/, 'View.kanbanBoard must not hijack wheel into lanes.scrollLeft');
+  assert.match(viewJava, /LaneCarousel\.enhance\(lanesContainer\);/, 'View.finishKanban must wire LaneCarousel');
+  assert.match(viewJava, /lane-carousel-prev/, 'View.kanbanLaneWithIcon must render prev carousel button');
+  assert.match(viewJava, /lane-carousel-next/, 'View.kanbanLaneWithIcon must render next carousel button');
+  assert.match(viewJava, /lane-carousel-range/, 'View.kanbanLaneWithIcon must render visible range indicator');
+  assert.match(laneCarouselJava, /savedScrollLeft/, 'LaneCarousel must preserve scrollLeft across live refreshes');
+  assert.match(laneCarouselJava, /ArrowRight/, 'LaneCarousel must support ArrowRight keyboard navigation');
+  assert.match(laneCarouselJava, /ArrowLeft/, 'LaneCarousel must support ArrowLeft keyboard navigation');
 });

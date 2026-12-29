@@ -1379,30 +1379,25 @@ md-outlined-card .inquiry-send {
   }
   .lanes,
   .kanban-board.case-board > .lanes {
-    --nerv-lane-min-w: 0px;
-    grid-template-columns: none;
-    grid-auto-flow: column;
-    grid-auto-columns: 100%;
-    align-items: start;
-    overflow-y: hidden;
-    scroll-snap-type: x mandatory;
-    scroll-behavior: smooth;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-    transition: height 180ms ease;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-x: visible;
+    overflow-y: visible;
   }
-  .lanes::-webkit-scrollbar { display: none; }
   .lane {
     min-width: 0;
-    padding: 12px;
-    scroll-snap-align: start;
-    scroll-snap-stop: always;
+    padding: 10px 12px;
   }
   .lane-body {
     max-height: none;
     overflow-y: visible;
     overscroll-behavior: auto;
+  }
+  .lane-body > *:not(.lane-empty) {
+    flex: 0 0 min(86%, 310px);
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
   }
   .doc-reader-body {
     max-height: none;

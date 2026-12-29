@@ -14,7 +14,7 @@ test("View.finishKanban exposes defaultLaneIndex overload while preserving legac
   assert.match(src, /public static void finishKanban\(HTMLElement lanesContainer\)/);
   assert.match(src, /public static void finishKanban\(HTMLElement lanesContainer, int\[\] counts\)/);
   assert.match(src, /public static void finishKanban\(HTMLElement lanesContainer, int\[\] counts, int defaultLaneIndex\)/);
-  assert.match(src, /Carousel\.enhance\(\(HTMLElement\) lanesContainer\.parentElement, lanesContainer, "\.lane", specs, defaultLaneIndex\);/);
+  assert.match(src, /LaneCarousel\.enhance\(lanesContainer\);/);
 });
 
 test("Carousel honors explicit defaultIndex and preserves manual tab selection across refreshes", () => {

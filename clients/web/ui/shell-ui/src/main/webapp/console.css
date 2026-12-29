@@ -2523,24 +2523,16 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
 }
 
 .lanes {
-  --nerv-lane-min-w: 280px;
-  display: grid;
-  grid-template-columns: none;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(var(--nerv-lane-min-w), 1fr);
+  display: flex;
+  flex-direction: column;
   gap: 12px;
-  align-items: start;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
-  padding-bottom: 4px;
+  overflow-x: visible;
+  overflow-y: visible;
   max-width: 100%;
 }
-.kanban-board.case-board > .lanes {
-  --nerv-lane-min-w: 320px;
-}
+.kanban-board.case-board > .lanes,
 .kanban-board.milestone-board > .lanes {
-  --nerv-lane-min-w: 310px;
+  gap: 12px;
 }
 .milestone-board md-filled-card.subcard {
   display: flex;
@@ -3311,19 +3303,113 @@ span.ms-label-chip.tone-teal {
   background: var(--md-sys-color-error-container);
   color: var(--md-sys-color-on-error-container);
 }
+.lane-head-left {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.lane-empty-inline {
+  font-size: var(--md-sys-typescale-body-small-size);
+  line-height: var(--md-sys-typescale-body-small-line-height);
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.82;
+}
+.lane-carousel-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.lane-carousel-controls[hidden] {
+  display: none !important;
+}
+.lane-carousel-range {
+  font-family: var(--nerv-font-mono);
+  font-size: var(--md-sys-typescale-label-small-size);
+  line-height: var(--md-sys-typescale-label-small-line-height);
+  color: var(--md-sys-color-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+  padding-inline: 4px;
+}
+.lane-carousel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
+  font-size: var(--md-sys-typescale-title-medium-size);
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+.lane-carousel-btn:hover:not(:disabled) {
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 10%, var(--md-sys-color-surface-container-low));
+}
+.lane-carousel-btn:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+.lane-carousel-btn:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+.lane.is-empty,
+.lane[data-empty="true"] {
+  padding-block: 8px;
+  gap: 0;
+}
+.lane.is-empty > .lane-head,
+.lane[data-empty="true"] > .lane-head {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.lane.is-empty > .lane-body,
+.lane[data-empty="true"] > .lane-body {
+  display: none;
+}
 .lane-body {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 12px;
   min-width: 0;
-  max-height: clamp(360px, 62vh, 680px);
-  overflow-x: hidden;
-  overflow-y: auto;
+  max-height: none;
+  overflow-x: auto;
+  overflow-y: visible;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
   overscroll-behavior: auto;
   overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding-bottom: 4px;
+}
+.lane-body::-webkit-scrollbar {
+  display: none;
+}
+.lane-body:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+  border-radius: var(--md-sys-shape-corner-small);
+}
+.lane-body > *:not(.lane-empty) {
+  flex: 0 0 clamp(276px, calc((100% - 36px) / 4), 320px);
+  scroll-snap-align: start;
+  min-width: 0;
 }
 .lane-empty {
-  padding: 20px 12px;
+  padding: 12px;
   text-align: center;
   color: var(--md-sys-color-on-surface-variant);
   font-size: var(--md-sys-typescale-body-small-size);
@@ -4792,30 +4878,25 @@ md-outlined-card .inquiry-send {
   }
   .lanes,
   .kanban-board.case-board > .lanes {
-    --nerv-lane-min-w: 0px;
-    grid-template-columns: none;
-    grid-auto-flow: column;
-    grid-auto-columns: 100%;
-    align-items: start;
-    overflow-y: hidden;
-    scroll-snap-type: x mandatory;
-    scroll-behavior: smooth;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-    transition: height 180ms ease;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-x: visible;
+    overflow-y: visible;
   }
-  .lanes::-webkit-scrollbar { display: none; }
   .lane {
     min-width: 0;
-    padding: 12px;
-    scroll-snap-align: start;
-    scroll-snap-stop: always;
+    padding: 10px 12px;
   }
   .lane-body {
     max-height: none;
     overflow-y: visible;
     overscroll-behavior: auto;
+  }
+  .lane-body > *:not(.lane-empty) {
+    flex: 0 0 min(86%, 310px);
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
   }
   .doc-reader-body {
     max-height: none;
@@ -9302,7 +9383,8 @@ md-outlined-card.kcard > footer md-filled-tonal-button {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .lanes {
+  .lanes,
+  .lane-body {
     scroll-behavior: auto !important;
   }
   .carousel-pill,
@@ -12576,12 +12658,18 @@ md-filter-chip.workload-range-btn {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.workload-status-badge {
+.workload-status-badge,
+.dash small.workload-status-badge {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: var(--md-sys-typescale-body-small-size);
-  font-weight: 600;
+  font-family: var(--md-sys-typescale-label-medium-font);
+  font-size: var(--md-sys-typescale-label-medium-size);
+  line-height: var(--md-sys-typescale-label-medium-line-height);
+  font-weight: var(--md-sys-typescale-label-medium-weight);
+  letter-spacing: var(--md-sys-typescale-label-medium-tracking);
 }
 .workload-metrics-text {
   font-size: var(--md-sys-typescale-body-small-size);

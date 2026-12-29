@@ -1119,7 +1119,8 @@ md-outlined-card.kcard > footer md-filled-tonal-button {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .lanes {
+  .lanes,
+  .lane-body {
     scroll-behavior: auto !important;
   }
   .carousel-pill,
