@@ -65,20 +65,34 @@ func TestInvalidRegistration(t *testing.T) {
 	if r.Register(other) != ErrDuplicate {
 		t.Fatal("duplicate step")
 	}
+	other = good
+	other.StepID = "example.other"
+	other.Version = "2.0.0"
+	if r.Register(other) != ErrDuplicate || r.Catalog(Workspace, nil)[0].Version != good.Version {
+		t.Fatal("a new version must not overwrite an existing feature ID")
+	}
 	for name, mutate := range map[string]func(*Descriptor){
-		"id":          func(d *Descriptor) { d.ID = "X/Y" },
-		"version":     func(d *Descriptor) { d.Version = "1.0" },
-		"provides":    func(d *Descriptor) { d.Provides[0].Version = "^1.0.0" },
-		"requires":    func(d *Descriptor) { d.Requires = []Ref{{"a", "latest"}} },
-		"optional":    func(d *Descriptor) { d.Optional = []Ref{{"a", "*"}} },
-		"conditional": func(d *Descriptor) { d.ConditionalRequires = []Conditional{{Field: "x"}} },
-		"conflicts":   func(d *Descriptor) { d.Conflicts = []Ref{{"", "1.0.0"}} },
-		"permissions": func(d *Descriptor) { d.Permissions = []string{"*"} },
-		"mode":        func(d *Descriptor) { d.Modes = []string{"all"} },
-		"schema":      func(d *Descriptor) { d.ConfigSchema.Type = "script" },
-		"key":         func(d *Descriptor) { d.I18n.Title = "" },
-		"depends":     func(d *Descriptor) { d.DependsOn = []string{d.ID} },
-		"path":        func(d *Descriptor) { d.LaterPath = "//other" },
+		"id":                   func(d *Descriptor) { d.ID = "X/Y" },
+		"version":              func(d *Descriptor) { d.Version = "1.0" },
+		"provides":             func(d *Descriptor) { d.Provides[0].Version = "^1.0.0" },
+		"requires":             func(d *Descriptor) { d.Requires = []Ref{{"a", "latest"}} },
+		"optional":             func(d *Descriptor) { d.Optional = []Ref{{"a", "*"}} },
+		"conditional":          func(d *Descriptor) { d.ConditionalRequires = []Conditional{{Field: "x"}} },
+		"conflicts":            func(d *Descriptor) { d.Conflicts = []Ref{{"", "1.0.0"}} },
+		"permissions":          func(d *Descriptor) { d.Permissions = []string{"*"} },
+		"mode":                 func(d *Descriptor) { d.Modes = []string{"all"} },
+		"schema":               func(d *Descriptor) { d.ConfigSchema.Type = "script" },
+		"key":                  func(d *Descriptor) { d.I18n.Title = "" },
+		"depends":              func(d *Descriptor) { d.DependsOn = []string{d.ID} },
+		"duplicate_dependency": func(d *Descriptor) { d.DependsOn = []string{"repo", "repo"} },
+		"duplicate_mode":       func(d *Descriptor) { d.Modes = []string{Initial, Initial} },
+		"duplicate_permission": func(d *Descriptor) { d.Permissions = []string{"repo.read", "repo.read"} },
+		"conditional_range": func(d *Descriptor) {
+			d.ConditionalRequires = []Conditional{{"gate", "enabled", []Ref{{"ci.checks", ">=1.0.0"}}}}
+		},
+		"prerelease":   func(d *Descriptor) { d.Version = "1.0.0-beta" },
+		"leading_zero": func(d *Descriptor) { d.Version = "01.0.0" },
+		"path":         func(d *Descriptor) { d.LaterPath = "//other" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := example("example.bad", "test.cap")
