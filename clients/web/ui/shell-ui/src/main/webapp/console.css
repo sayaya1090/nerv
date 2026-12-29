@@ -12273,36 +12273,35 @@ md-filter-chip.workload-range-btn {
 }
 .workload-kcard:hover {
   border-color: color-mix(in srgb, var(--md-sys-color-primary) 48%, var(--md-sys-color-outline-variant));
-  background: var(--md-sys-color-surface-container);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
 }
 .workload-kcard.is-running {
   border-color: color-mix(in srgb, var(--md-sys-color-primary) 42%, var(--md-sys-color-outline-variant));
   border-left-color: var(--md-sys-color-primary);
   background: linear-gradient(135deg,
-    color-mix(in srgb, var(--md-sys-color-primary) 9%, var(--md-sys-color-surface-container-low)),
-    color-mix(in srgb, var(--md-sys-color-primary) 3%, var(--md-sys-color-surface-container-low)));
+    color-mix(in srgb, var(--md-sys-color-primary) 14%, var(--md-sys-color-surface-container-low)),
+    color-mix(in srgb, var(--md-sys-color-primary) 4%, var(--md-sys-color-surface-container-low)));
 }
 .workload-kcard.is-queued {
   border-color: color-mix(in srgb, var(--nerv-amber, #d97706) 36%, var(--md-sys-color-outline-variant));
   border-left-color: var(--nerv-amber, #d97706);
   background: linear-gradient(135deg,
-    color-mix(in srgb, var(--nerv-amber, #d97706) 7%, var(--md-sys-color-surface-container-low)),
-    var(--md-sys-color-surface-container-low));
+    color-mix(in srgb, var(--nerv-amber, #d97706) 13%, var(--md-sys-color-surface-container-low)),
+    color-mix(in srgb, var(--nerv-amber, #d97706) 3%, var(--md-sys-color-surface-container-low)));
 }
 .workload-kcard.is-done {
   border-color: color-mix(in srgb, var(--nerv-green, #16a34a) 34%, var(--md-sys-color-outline-variant));
   border-left-color: var(--nerv-green, #16a34a);
   background: linear-gradient(135deg,
-    color-mix(in srgb, var(--nerv-green, #16a34a) 7%, var(--md-sys-color-surface-container-low)),
-    var(--md-sys-color-surface-container-low));
+    color-mix(in srgb, var(--nerv-green, #16a34a) 13%, var(--md-sys-color-surface-container-low)),
+    color-mix(in srgb, var(--nerv-green, #16a34a) 3%, var(--md-sys-color-surface-container-low)));
 }
 .workload-kcard.is-error {
   border-color: color-mix(in srgb, var(--md-sys-color-error) 46%, var(--md-sys-color-outline-variant));
   border-left-color: var(--md-sys-color-error);
   background: linear-gradient(135deg,
-    color-mix(in srgb, var(--md-sys-color-error) 9%, var(--md-sys-color-surface-container-low)),
-    var(--md-sys-color-surface-container-low));
+    color-mix(in srgb, var(--md-sys-color-error) 14%, var(--md-sys-color-surface-container-low)),
+    color-mix(in srgb, var(--md-sys-color-error) 4%, var(--md-sys-color-surface-container-low)));
 }
 .workload-kcard-top {
   display: flex;
@@ -12438,10 +12437,10 @@ md-filter-chip.workload-range-btn {
   padding-bottom: 14px;
 }
 .workload-deck.is-expanded {
-  padding: 8px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 68%, transparent);
-  background: color-mix(in srgb, var(--md-sys-color-surface-container) 65%, transparent);
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
 }
 .workload-deck-trigger {
   appearance: none;
