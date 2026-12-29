@@ -25,7 +25,7 @@ func profileKey(p map[string]string) string {
 func PrepareFeatureChanges(state port.SettingsSnapshot, snap c.Snapshot, changes map[string]c.Selection) error {
 	for id, v := range changes {
 		i := slices.IndexFunc(snap.Features, func(d c.Descriptor) bool { return d.ID == id })
-		if i < 0 {
+		if i < 0 || !snap.Features[i].ValidOptions(v.Options) {
 			return ErrCapabilityDenied
 		}
 		stored, exists := state.Features[id]
@@ -121,7 +121,7 @@ func ProviderVisible(snap c.Snapshot, name, pid string) bool {
 		return true
 	}
 	return slices.ContainsFunc(snap.Features, func(d c.Descriptor) bool {
-		return d.ID == pid && d.ID != "repo" && slices.ContainsFunc(d.Provides, matches)
+		return d.ID == pid && !d.ResourceOnly && slices.ContainsFunc(d.Provides, matches)
 	})
 }
 

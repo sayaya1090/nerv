@@ -6,15 +6,17 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/sayaya1090/nerv/internal/app"
-	"github.com/sayaya1090/nerv/internal/core/caseflow"
-	"github.com/sayaya1090/nerv/internal/core/delivery"
-	"github.com/sayaya1090/nerv/internal/core/zone"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sayaya1090/nerv/internal/adapter/features"
+	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
 func cmdRelease(dataDir string, args []string) int {
@@ -25,6 +27,16 @@ func cmdRelease(dataDir string, args []string) int {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
 		return 1
+	}
+	// Configured CLI deployments must use the same stage gates as the web host.
+	// Preserve the original ledger-only workflow for installations without stages.
+	if len(args) > 0 && args[0] == "deploy" && (svc.HasWorkspaces() || len(svc.ListProjects(zone.Secure)) > 0) {
+		registry, err := features.Builtins()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		svc.WithCapabilities(registry)
 	}
 	ctx := context.Background()
 	if len(args) == 0 || args[0] == "list" {

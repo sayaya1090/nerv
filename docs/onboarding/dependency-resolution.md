@@ -1,6 +1,6 @@
 # 기능 의존성과 변경 영향 판정 · #1259
 
-[Capability v1](capability-v1.md)의 선언과 범위별 자원을 분리한다. 호스트가 승인한 범위에서만 자원과 권한을 공급한다. Core의 `capability.Resolve`는 입력을 복사해 명시한 변경만 덮어쓴다. App의 `ResolveCapabilities`가 현재 소프트웨어 스테이지 정책을 적용한다. Git 등록 기능을 켜는 것만으로 저장소 접근이 생기지 않는다.
+[Capability v1](capability-v1.md)의 선언과 범위별 자원을 분리한다. 호스트가 승인한 범위에서만 자원과 권한을 공급한다. Core의 `capability.Resolve`는 입력을 복사해 명시한 변경만 덮어쓴다. App의 `ResolveCapabilities`는 공통 해석기로 위임하고 [등록된 기능 정책](feature-policy.md)이 기능별 옵션과 전이 조건을 검사한다. Git 등록 기능을 켜는 것만으로 저장소 접근이 생기지 않는다.
 
 ## 읽기 전용 미리보기
 

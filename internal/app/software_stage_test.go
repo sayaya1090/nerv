@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/features"
+	c "github.com/sayaya1090/nerv/internal/core/capability"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -12,9 +13,12 @@ import (
 
 type stageConnection struct{ port.ExternalConnector }
 
-func (stageConnection) Name() string     { return "host" }
-func (stageConnection) Zone() zone.Zone  { return zone.Secure }
-func (stageConnection) Target() string   { return "org/repo" }
+func (stageConnection) Name() string { return "host" }
+
+func (stageConnection) Zone() zone.Zone { return zone.Secure }
+
+func (stageConnection) Target() string { return "org/repo" }
+
 func (stageConnection) Provider() string { return "probe" }
 
 type stageCI struct {
@@ -33,6 +37,14 @@ type stageHost struct {
 func (stageHost) AllowsPublicPush() bool { return true }
 
 func TestSoftwareStageGates(t *testing.T) {
+	reg, err := features.Builtins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, ok := stagePolicy(reg.Catalog(c.Workspace, nil))
+	if !ok {
+		t.Fatal("missing stage policy")
+	}
 	ws := workspace.Workspace{ID: "team", Repositories: []string{"repo"}, Connectors: []string{"host"}}
 	for _, tt := range []struct {
 		name        string
@@ -63,8 +75,8 @@ func TestSoftwareStageGates(t *testing.T) {
 			if tt.trigger != "" {
 				p.Milestones = []delivery.ProjectMilestoneSpec{{Mode: delivery.MilestoneModeCIAuto, Trigger: tt.trigger}}
 			}
-			if err := checkSoftwareGates(p, ws, tt.provider, tt.auto); (err == nil) != tt.valid {
-				t.Fatal(err)
+			if policy.CheckGates(p, ws, tt.provider, tt.auto) != tt.valid {
+				t.Fatalf("expected allowed=%v", tt.valid)
 			}
 		})
 	}

@@ -1,7 +1,12 @@
 // Package features supplies trusted built-in declarations to the composition root.
 package features
 
-import c "github.com/sayaya1090/nerv/internal/core/capability"
+import (
+	"github.com/sayaya1090/nerv/internal/adapter/features/connector"
+	"github.com/sayaya1090/nerv/internal/adapter/features/repository"
+	"github.com/sayaya1090/nerv/internal/adapter/features/stages"
+	c "github.com/sayaya1090/nerv/internal/core/capability"
+)
 
 func Builtins() (*c.Registry, error) {
 	r := new(c.Registry)
@@ -25,12 +30,14 @@ func Builtins() (*c.Registry, error) {
 		if b.ui != "" {
 			d.UIExtensionIDs = []string{b.ui}
 		}
-		if id == "stages" {
-			d.ConditionalRequires = []c.Conditional{
-				{Field: "stage_kind", Equals: "software", Requires: []c.Ref{{Capability: "repository.git", Version: "^1.0.0"}}},
-				{Field: "pr_automation", Equals: "enabled", Requires: []c.Ref{{Capability: "source_host.pull_request", Version: "^1.0.0"}, {Capability: "pull_request.manage", Version: "^1.0.0"}}},
-				{Field: "ci_gate", Equals: "enabled", Requires: []c.Ref{{Capability: "ci.checks", Version: "^1.0.0"}}},
-			}
+		switch id {
+		case "repo":
+			d.Policy = repository.Policy{}
+			d.ResourceOnly = true
+		case "connector":
+			d.Policy = connector.Policy{}
+		case "stages":
+			stages.Bind(&d)
 		}
 		if err := r.Register(d); err != nil {
 			return nil, err
