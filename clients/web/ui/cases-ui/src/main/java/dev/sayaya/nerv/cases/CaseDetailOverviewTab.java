@@ -37,6 +37,32 @@ final class CaseDetailOverviewTab {
             detailsBody.className = "case-details-body";
             renderMarkdown(detailsBody, caseDetails);
         }
+        JSONObject audit = obj(row, "seat_recommendation");
+        if (audit != null && !str(audit, "path").isEmpty()) {
+            HTMLElement box = add(root(), "details", "");
+            box.className = "case-details-box";
+            String path = str(audit, "path");
+            String required = str(audit, "required");
+            String summary = Labels.t("cases.routing.title", "자동 추천 근거") + " · " +
+                    Labels.t("cases.routing." + required, required) + " · " + Labels.t("cases.routing." + path, path);
+            if (!str(audit, "selected").isEmpty()) summary += " · " + str(audit, "selected");
+            add(box, "summary", summary);
+            String reason = str(audit, "reason");
+            if ("blocked".equals(path)) {
+                box.setAttribute("open", "");
+                add(box, "p", Labels.t("cases.routing.block." + required, reason));
+            } else {
+                add(box, "p", Labels.t("cases.routing." + reason, reason));
+            }
+            for (JSONValue item : values(audit, "candidates")) {
+                JSONObject candidate = item.isObject();
+                if (candidate == null) continue;
+                String label = bool(candidate, "eligible") ? Labels.t("cases.routing.eligible", "적격") : Labels.t("cases.routing.excluded", "제외");
+                String line = str(candidate, "seat_id") + " · " + label;
+                for (String key : str(candidate, "reason").split("[+]")) line += " · " + Labels.t("cases.routing." + key, key);
+                add(box, "p", line);
+            }
+        }
         HTMLElement metricsGrid = add(root(), "div", "");
         metricsGrid.className = "case-metrics-grid";
         JSONObject progress = row.get("progress") == null ? null : row.get("progress").isObject();
@@ -261,7 +287,9 @@ final class CaseDetailOverviewTab {
         HTMLElement backBtn = actionWithIcon(detailActions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
         backBtn.classList.add("case-detail-back-btn");
         boolean isArchived = bool(row, "archived");
-        boolean hasReports = bool(row, "can_export_retro") || bool(row, "can_publish_wiki");
+        List<JSONValue> wikiTargets = values(row, "wiki_targets");
+        boolean canPublishWiki = bool(row, "can_publish_wiki") || !wikiTargets.isEmpty();
+        boolean hasReports = bool(row, "can_export_retro") || canPublishWiki;
         boolean canArchive = Host.canOperate() && (isArchived || bool(row, "can_archive"));
         if (!hasReports && !canArchive) return;
         HTMLElement reports = add(detailActions, "div", "");
@@ -279,9 +307,43 @@ final class CaseDetailOverviewTab {
             actionWithIcon(reports, Labels.t("cases.s069", "보고서 발행 (Obsidian)"),
                     () -> Host.publishCaseReport(id, "obsidian", ""), false, Icons.FILE_LINES, false);
         }
-        if (bool(row, "can_publish_wiki")) {
-            actionWithIcon(reports, Labels.t("cases.s079", "보고서 발행 (Confluence)"),
-                    () -> Host.publishCaseReport(id, "confluence", ""), false, Icons.EXTERNAL_LINK, false);
+        if (!wikiTargets.isEmpty()) {
+            for (JSONValue itemVal : wikiTargets) {
+                JSONObject item = itemVal != null ? itemVal.isObject() : null;
+                if (item == null) continue;
+                String provider = str(item, "provider").trim();
+                if (provider.isEmpty()) provider = "wiki";
+                String connector = str(item, "connector").trim();
+                if (connector.isEmpty()) connector = str(item, "name").trim();
+                String targetLabel = str(item, "label").trim();
+                if (targetLabel.isEmpty()) targetLabel = str(item, "display_name").trim();
+                if (targetLabel.isEmpty()) targetLabel = !connector.isEmpty() ? connector : provider;
+                final String pubProvider = provider;
+                final String pubConnector = connector;
+                HTMLElement wikiBtn = actionWithIcon(reports,
+                        Labels.t("cases.publishWikiWithLabel", "보고서 발행 ({0})", targetLabel),
+                        () -> Host.publishCaseReport(id, pubProvider, pubConnector),
+                        false, Icons.EXTERNAL_LINK, false);
+                wikiBtn.classList.add("publish-wiki-report-btn");
+                wikiBtn.setAttribute("data-wiki-provider", pubProvider);
+                if (!pubConnector.isEmpty()) wikiBtn.setAttribute("data-wiki-connector", pubConnector);
+            }
+        } else if (bool(row, "can_publish_wiki")) {
+            String provider = str(row, "wiki_provider").trim();
+            if (provider.isEmpty()) provider = "wiki";
+            String connector = str(row, "wiki_connector").trim();
+            String targetLabel = str(row, "wiki_label").trim();
+            String btnLabel = targetLabel.isEmpty()
+                    ? Labels.t("cases.s079", "보고서 발행 (위키)")
+                    : Labels.t("cases.publishWikiWithLabel", "보고서 발행 ({0})", targetLabel);
+            final String pubProvider = provider;
+            final String pubConnector = connector;
+            HTMLElement wikiBtn = actionWithIcon(reports, btnLabel,
+                    () -> Host.publishCaseReport(id, pubProvider, pubConnector),
+                    false, Icons.EXTERNAL_LINK, false);
+            wikiBtn.classList.add("publish-wiki-report-btn");
+            wikiBtn.setAttribute("data-wiki-provider", pubProvider);
+            if (!pubConnector.isEmpty()) wikiBtn.setAttribute("data-wiki-connector", pubConnector);
         }
     }
 }

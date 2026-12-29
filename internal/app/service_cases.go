@@ -24,6 +24,7 @@ func caseOpenedEvent(c *caseflow.Case, actor ledger.Actor, data json.RawMessage)
 }
 
 type caseOpenedPayload struct {
+	SeatRecommendation *caseflow.SeatRecommendation `json:"seat_recommendation,omitempty"`
 	ProjectID          string                       `json:"project_id,omitempty"`
 	WorkspaceID        string                       `json:"workspace_id,omitempty"`
 	VerificationTarget *caseflow.VerificationTarget `json:"verification_target,omitempty"`
@@ -48,19 +49,20 @@ type caseOpenedPayload struct {
 }
 
 type hillMovedPayload struct {
-	FollowUp        *consultResume              `json:"follow_up,omitempty"`
-	BackMerge       *caseflow.BackMergeProgress `json:"back_merge,omitempty"`
-	HandoffResult   *caseflow.HandoffResult     `json:"handoff_result,omitempty"`
-	Interrupted     bool                        `json:"interrupted,omitempty"`
-	From            caseflow.HillState          `json:"from"`
-	To              caseflow.HillState          `json:"to"`
-	AssignedSeat    string                      `json:"assigned_seat,omitempty"`
-	AssignedSession string                      `json:"assigned_session,omitempty"`
-	ResumeTarget    caseflow.HillState          `json:"resume_target,omitempty"`
-	SpentMinutes    int                         `json:"spent_minutes,omitempty"`
-	SpentCostUSD    float64                     `json:"spent_cost_usd,omitempty"`
-	ExtendMinutes   int                         `json:"extend_minutes,omitempty"`
-	Reason          string                      `json:"reason,omitempty"`
+	FollowUp           *consultResume               `json:"follow_up,omitempty"`
+	SeatRecommendation *caseflow.SeatRecommendation `json:"seat_recommendation,omitempty"`
+	BackMerge          *caseflow.BackMergeProgress  `json:"back_merge,omitempty"`
+	HandoffResult      *caseflow.HandoffResult      `json:"handoff_result,omitempty"`
+	Interrupted        bool                         `json:"interrupted,omitempty"`
+	From               caseflow.HillState           `json:"from"`
+	To                 caseflow.HillState           `json:"to"`
+	AssignedSeat       string                       `json:"assigned_seat,omitempty"`
+	AssignedSession    string                       `json:"assigned_session,omitempty"`
+	ResumeTarget       caseflow.HillState           `json:"resume_target,omitempty"`
+	SpentMinutes       int                          `json:"spent_minutes,omitempty"`
+	SpentCostUSD       float64                      `json:"spent_cost_usd,omitempty"`
+	ExtendMinutes      int                          `json:"extend_minutes,omitempty"`
+	Reason             string                       `json:"reason,omitempty"`
 }
 
 // MaxBudgetExtendMinutes caps a single manual or decision-driven time budget extension (24 hours).
@@ -425,9 +427,11 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 			c.AssignedSession = s.preferredCaseSession(ctx, c, st)
 		}
 	} else if !opts.coordinatorOnly {
-		if autoSeat, judgeErr := s.pickDefaultSeatForCaseInWorkspace(ctx, c.WorkspaceID, z, c.ExternalRef, cleanGoal+" "+cleanDetails); judgeErr != nil {
-			return nil, judgeErr
-		} else if autoSeat != "" {
+		c.SeatRecommendation, err = s.recommendCase(ctx, c, "")
+		if err != nil {
+			return nil, err
+		}
+		if autoSeat := c.SeatRecommendation.Selected; autoSeat != "" {
 			c.AssignedSeat = autoSeat
 			if explicitSess != "" {
 				c.AssignedSession = explicitSess
@@ -441,7 +445,8 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 		}
 	}
 	openData, err := json.Marshal(caseOpenedPayload{
-		WorkspaceID: c.WorkspaceID, ProjectID: c.ProjectID,
+		SeatRecommendation: c.SeatRecommendation,
+		WorkspaceID:        c.WorkspaceID, ProjectID: c.ProjectID,
 		VerificationTarget: c.VerificationTarget,
 		RemoteHandoff:      c.RemoteHandoff,
 		Goal:               cleanGoal,

@@ -80,9 +80,15 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 
 		var resolvedWS string
 		if explicitWS := strings.TrimSpace(workspaceID); explicitWS != "" {
-			if _, ok := s.Workspace(explicitWS); ok {
-				resolvedWS = explicitWS
+			if _, ok := s.Workspace(explicitWS); !ok {
+				return nil, nil, errors.New("unknown workspace")
 			}
+			for _, iss := range selected {
+				if owner := strings.TrimSpace(iss.WorkspaceID); owner != "" && owner != explicitWS {
+					return nil, nil, zone.ErrZoneReadDenied
+				}
+			}
+			resolvedWS = explicitWS
 		}
 		if resolvedWS == "" {
 			wsConsistent := true
@@ -104,15 +110,22 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 			}
 		}
 
-		seats, _ := s.ListSeats(ctx, zone.Secure)
-		if resolvedWS != "" {
-			if ws, ok := s.Workspace(resolvedWS); ok {
+		seats, err := s.ListSeats(ctx, zone.Secure)
+		if err != nil {
+			return nil, nil, err
+		}
+		if resolvedWS == "" && s.HasWorkspaces() {
+			clear(seats)
+		} else if resolvedWS != "" {
+			if ws, ok := s.Workspace(resolvedWS); !ok {
+				return nil, nil, errors.New("workspace unavailable")
+			} else {
 				maps.DeleteFunc(seats, func(id string, _ archetype.Seat) bool {
 					return !slices.Contains(ws.Seats, id)
 				})
 			}
 		}
-		targetZone, suggestedSeat := chooseProposalZoneAndSeat(selected, hasSecureIssue, seats, s.checkZoneAllowedByTier(zone.Open) == nil)
+		targetZone, _ := chooseProposalZoneAndSeat(selected, hasSecureIssue, seats, s.checkZoneAllowedByTier(zone.Open) == nil)
 		if err := s.checkZoneAllowedByTier(targetZone); err != nil {
 			return nil, nil, err
 		}
@@ -135,7 +148,7 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 					prevIDs := slices.Clone(dec.CaseProposal.IssueIDs)
 					slices.Sort(prevIDs)
 					if slices.Equal(prevIDs, cleanIDs) {
-						if !zone.CanFlowDirect(c.Zone, targetZone) || (resolvedWS != "" && c.WorkspaceID != resolvedWS) {
+						if !zone.CanFlowDirect(c.Zone, targetZone) || (s.HasWorkspaces() && c.WorkspaceID != resolvedWS) {
 							return nil, nil, zone.ErrZoneReadDenied
 						}
 						decCopy := dec
@@ -147,7 +160,7 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 			// AND into which all selected issues can flow directly.
 			if !c.Aborted && c.State != caseflow.Closed && c.State != caseflow.Verified && c.State != caseflow.Triage &&
 				zone.CanFlowDirect(c.Zone, targetZone) &&
-				(resolvedWS == "" || c.WorkspaceID == resolvedWS) {
+				(!s.HasWorkspaces() || c.WorkspaceID == resolvedWS) {
 				canMergeAll := true
 				for _, iss := range selected {
 					if !zone.CanFlowDirect(iss.Zone, c.Zone) {
@@ -182,7 +195,7 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 			issueTexts = append(issueTexts, txt)
 		}
 		issueContext := strings.Join(issueTexts, "\n\n")
-		suggestedSeat, err = s.recommendedSeat(ctx, targetZone, issueContext, seats, suggestedSeat)
+		audit, err := s.recommendedSeat(ctx, targetZone, issueContext, issueRequirement(selected), extractRepoHintFromIssues(selected), seats)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -191,6 +204,8 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 		if err != nil {
 			return nil, nil, err
 		}
+		c.SeatRecommendation = audit
+		suggestedSeat := audit.Selected
 		c.ExternalRef = strings.TrimSpace(primary.ExternalRef)
 		c.ExternalURL = strings.TrimSpace(primary.ExternalURL)
 		if resolvedWS != "" {
@@ -209,7 +224,7 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 		c.ExternalPRRefs = mergedPRs
 		c.ExternalPRURLs = mergedPRURLs
 
-		var evidence []string
+		evidence := []string{fmt.Sprintf("담당자 추천 · 필수 능력 %s · %s · %s", audit.Required, audit.Path, audit.Reason)}
 		for _, iss := range selected {
 			refSuffix := ""
 			if strings.TrimSpace(iss.ExternalRef) != "" {
@@ -230,6 +245,9 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 		if suggestedSeat != "" {
 			admitOutcome = fmt.Sprintf("%s 케이스를 개설해 %s 에이전트(세션 %s)에게 자동 배속하고 연결 이슈 %d건 조사를 시작합니다",
 				caseID, suggestedSeat, c.AssignedSession, len(selected))
+		}
+		if suggestedSeat == "" {
+			admitOutcome = "케이스 개설 후 담당자 선택 필요 · " + audit.Reason
 		}
 		options := []caseflow.DecisionOption{
 			{
@@ -311,17 +329,18 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 		}
 
 		openData, err := json.Marshal(caseOpenedPayload{
-			WorkspaceID:     c.WorkspaceID,
-			Goal:            c.Goal,
-			AssignedSeat:    c.AssignedSeat,
-			AssignedSession: c.AssignedSession,
-			ExternalRef:     c.ExternalRef,
-			ExternalURL:     c.ExternalURL,
-			ExternalPRRefs:  c.ExternalPRRefs,
-			ExternalPRURLs:  c.ExternalPRURLs,
-			Zone:            c.Zone,
-			MaxMinutes:      maxMinutes,
-			MaxCostUSD:      maxCostUSD,
+			SeatRecommendation: audit,
+			WorkspaceID:        c.WorkspaceID,
+			Goal:               c.Goal,
+			AssignedSeat:       c.AssignedSeat,
+			AssignedSession:    c.AssignedSession,
+			ExternalRef:        c.ExternalRef,
+			ExternalURL:        c.ExternalURL,
+			ExternalPRRefs:     c.ExternalPRRefs,
+			ExternalPRURLs:     c.ExternalPRURLs,
+			Zone:               c.Zone,
+			MaxMinutes:         maxMinutes,
+			MaxCostUSD:         maxCostUSD,
 		})
 		if err != nil {
 			return nil, nil, err
@@ -444,90 +463,21 @@ func (s *Service) proposedIssueIDSet(ctx context.Context) (map[string]bool, erro
 	return seen, nil
 }
 
-func (s *Service) pickDefaultSeatForCaseInWorkspace(ctx context.Context, workspaceID string, z zone.Zone, externalRef, goal string) (string, error) {
-	allSeats, err := s.ListSeats(ctx, zone.Secure)
-	if err != nil || len(allSeats) == 0 {
-		return "", err
-	}
-	activeSeats := make(map[string]archetype.Seat, len(allSeats))
-	for sid, st := range allSeats {
-		if !s.IsSeatProvisionIncomplete(ctx, st.Zone, sid) {
-			activeSeats[sid] = st
-		}
-	}
-	if len(activeSeats) == 0 {
-		return "", nil
-	}
-	seats := activeSeats
-	if wsID := strings.TrimSpace(workspaceID); wsID != "" {
-		ws, ok := s.Workspace(wsID)
-		if !ok || len(ws.Seats) == 0 {
-			return "", nil
-		}
-		filtered := make(map[string]archetype.Seat, len(ws.Seats))
-		for _, sid := range ws.Seats {
-			if st, exists := activeSeats[sid]; exists && st.Zone == z {
-				filtered[sid] = st
-			}
-		}
-		if len(filtered) == 0 {
-			return "", nil
-		}
-		seats = filtered
-	}
-	var synth []delivery.Issue
-	if strings.TrimSpace(externalRef) != "" {
-		synth = append(synth, delivery.Issue{ExternalRef: strings.TrimSpace(externalRef), Zone: z})
-	}
-	repoHint := extractRepoHintFromIssues(synth)
-	goalLower := strings.ToLower(strings.TrimSpace(goal))
-
-	bestID := ""
-	bestScore := -1
-	ids := make([]string, 0, len(seats))
-	for id := range seats {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	for _, id := range ids {
-		st := seats[id]
-		if st.Zone != z {
-			continue
-		}
-		score := 1
-		if archetype.IsCodeWorkspaceTemplate(st.ArchetypeID) {
-			score += 2
-		}
-		if repoHint != "" {
-			if strings.EqualFold(strings.TrimSpace(st.RepoID), repoHint) {
-				score += 20
-			} else if strings.Contains(strings.ToLower(st.SeatID), repoHint) || strings.Contains(strings.ToLower(st.RepoID), repoHint) {
-				score += 10
-			}
-		} else if goalLower != "" {
-			if rid := strings.ToLower(strings.TrimSpace(st.RepoID)); rid != "" && strings.Contains(goalLower, rid) {
-				score += 12
-			}
-		}
-		if score > bestScore {
-			bestScore = score
-			bestID = st.SeatID
-		}
-	}
-	return s.recommendedSeat(ctx, z, goal, seats, bestID)
-}
-
 // RecommendSeatForCase chooses an eligible seat (and its canonical session) for a case
 // strictly within the case's workspace (when scoped) and security zone.
 func (s *Service) RecommendSeatForCase(ctx context.Context, c *caseflow.Case) (string, string, error) {
 	if c == nil {
 		return "", "", nil
 	}
-	seatID, err := s.pickDefaultSeatForCaseInWorkspace(ctx, c.WorkspaceID, c.Zone, c.ExternalRef, strings.TrimSpace(c.Goal+" "+c.Details))
-	if err != nil || seatID == "" {
+	audit, err := s.refreshRecommendation(ctx, c)
+	if err != nil {
 		return "", "", err
 	}
-	seats, err := s.ListSeats(ctx, c.Zone)
+	seatID := audit.Selected
+	if seatID == "" {
+		return "", "", errors.New(audit.Reason)
+	}
+	seats, err := s.caseSeats(ctx, c)
 	if err != nil {
 		return "", "", err
 	}

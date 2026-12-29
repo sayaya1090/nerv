@@ -538,9 +538,17 @@ md-outlined-text-field {
   --md-outlined-text-field-leading-icon-size: 18px;
   --md-outlined-text-field-trailing-icon-size: 18px;
 }
+md-outlined-text-field:not([type="textarea"]),
+md-filled-text-field:not([type="textarea"]) {
+  resize: none;
+}
 md-outlined-select {
   --md-outlined-select-text-field-leading-icon-size: 18px;
   --md-outlined-select-text-field-trailing-icon-size: 18px;
+  resize: none;
+}
+md-filled-select {
+  resize: none;
 }
 md-icon-button {
   --md-icon-button-icon-size: 18px;
@@ -16811,6 +16819,7 @@ md-outlined-select.dock-seat,
   padding: 0;
   background: transparent;
   align-self: center;
+  resize: none;
   height: 36px;
   min-height: 36px;
   min-width: 112px;
@@ -16839,9 +16848,47 @@ md-outlined-select#dock-destination {
   --md-outlined-field-trailing-space: 16px;
   --md-outlined-field-with-trailing-content-trailing-space: 16px;
 }
+md-outlined-select#dock-seat {
+  position: relative;
+}
+md-outlined-select#dock-seat.has-unread-others {
+  --md-outlined-select-text-field-outline-color: var(--md-sys-color-primary);
+}
+md-outlined-select#dock-seat.has-unread-others::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 2px var(--md-sys-color-surface-container-low);
+  pointer-events: none;
+  z-index: 2;
+}
 md-outlined-select.dock-seat md-select-option {
   --md-menu-item-leading-space: 14px;
   --md-menu-item-trailing-space: 16px;
+}
+.dock-seat-unread-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.dock-seat-unread-badge[hidden] {
+  display: none !important;
 }
 .dock-select-headline,
 .dock-select-supporting {

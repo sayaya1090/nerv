@@ -9,26 +9,15 @@ const vm = require('node:vm');
 const uiRoot = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), 'utf8');
 
-test('CASE-NERV-321: initial mode expands all inline guides by default while workspace mode hides them until ? toggle', () => {
+test('CASE-NERV-321 / CASE-NERV-1145: PROVISION_GUIDE_SECTIONS covers all 6 sections and unused createProvisionGuideVisibility is removed', () => {
   const src = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '25b-setup-wizard-integrations.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
-  const m = src.match(/const PROVISION_GUIDE_SECTIONS = \[[\s\S]*?function createProvisionGuideVisibility\(mode\) \{[\s\S]*?\n  \}/);
-  assert.ok(m, 'PROVISION_GUIDE_SECTIONS and createProvisionGuideVisibility must exist');
+  const m = src.match(/const PROVISION_GUIDE_SECTIONS = \[[\s\S]*?\n  \];/);
+  assert.ok(m, 'PROVISION_GUIDE_SECTIONS must exist');
+  assert.doesNotMatch(src, /function createProvisionGuideVisibility\(/, 'unused createProvisionGuideVisibility must be removed');
 
   const ctx = vm.createContext({});
-  vm.runInContext(`${m[0]}\n__out = { sections: PROVISION_GUIDE_SECTIONS, createVis: createProvisionGuideVisibility };`, ctx);
-  const { sections, createVis } = ctx.__out;
-
-  assert.ok(sections.length >= 6, 'must cover all 6 provisioning sections');
-
-  const initialVis = createVis('initial');
-  for (const s of sections) {
-    assert.equal(initialVis[s.id], true, `initial mode must show inline guide for ${s.id} by default`);
-  }
-
-  const workspaceVis = createVis('workspace');
-  for (const s of sections) {
-    assert.equal(workspaceVis[s.id], false, `workspace mode must hide inline guide for ${s.id} by default`);
-  }
+  vm.runInContext(`${m[0]}\n__out = PROVISION_GUIDE_SECTIONS;`, ctx);
+  assert.ok(ctx.__out.length >= 6, 'must cover all 6 provisioning sections');
 });
 
 test('CASE-NERV-321: shell-ui wires /setup auto-open, workspace wizard button, and ? help buttons', () => {

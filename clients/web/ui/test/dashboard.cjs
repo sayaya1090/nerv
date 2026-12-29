@@ -251,7 +251,7 @@ async function check(browser, width) {
     fail=false;
     recovered=true;
     await page.locator('.dash-top .dash-refresh-btn').click();
-    await page.locator('.dash [role=alert]').waitFor({state:'detached'});
+    await board.locator('[data-dash-top-alert]').waitFor({state:'hidden'});
     assert.equal(await page.locator('.dash-actions article').count(),3);
     assert.doesNotMatch(await board.innerText(),/conflict/);
     if (width === 360 || width === 1440) {
@@ -266,7 +266,7 @@ async function check(browser, width) {
       releaseFailure = false;
       empty = true;
       await refresh.click();
-      await board.locator('[role=alert]').waitFor({state:'detached'});
+      await board.locator('[role=alert]:visible').waitFor({state:'detached'});
       assert.equal(await board.locator('.dash-actions article').count(),0);
       assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="failed"]').getAttribute('data-tone'), 'neutral', '0 failed KPI must use neutral tone');
       empty = false;

@@ -449,15 +449,17 @@
     }
   }
   function publishCaseReport(caseId, provider, target) {
-    const prov = String(provider || "obsidian").toLowerCase();
-    const payload = prov === "confluence"
-      ? {provider: "confluence", connector: String(target || "")}
-      : {provider: "obsidian", vault: String(target || "")};
+    const rawProv = String(provider || "obsidian").trim().toLowerCase();
+    const isObsidian = rawProv === "obsidian" || rawProv === "markdown";
+    const apiProvider = rawProv === "wiki" ? "confluence" : rawProv;
+    const payload = isObsidian
+      ? {provider: "obsidian", vault: String(target || "")}
+      : {provider: apiProvider, connector: String(target || "")};
     return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/retro", payload, {
       doneNotice: res => {
         const dest = res?.retro?.url || res?.retro?.rel_path || caseId;
-        return prov === "confluence"
-          ? t("shell.done.case_wiki", "컨플루언스 완료 보고서를 발행했습니다 ({dest}).", {dest})
+        return !isObsidian
+          ? t("shell.done.case_wiki", "위키 완료 보고서를 발행했습니다 ({dest}).", {dest})
           : t("shell.done.retro", "옵시디언 회고 노트를 내보냈습니다 ({path}).", {path: dest});
       }
     });
@@ -769,28 +771,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
     if (sentEpoch === epoch) onDone(JSON.stringify(draft));
-  }
-  function openProgressOnlyConfirm(titleText, bodyText, action) {
-    const dlg = $("confirm");
-    if (!dlg) return false;
-    const titleEl = $("confirm-title");
-    if (titleEl) titleEl.textContent = String(titleText || "");
-    const bodyEl = $("confirm-body");
-    if (bodyEl) bodyEl.textContent = String(bodyText || "");
-    const applyBtn = $("apply");
-    if (applyBtn) applyBtn.disabled = true;
-    const iconSvg = $("confirm-icon");
-    const spec = CONFIRM_ICONS[action?.kind] || CONFIRM_ICONS.merge_release_prs || CONFIRM_ICONS.decision;
-    if (iconSvg && spec) {
-      iconSvg.setAttribute("viewBox", spec[0]);
-      const p = iconSvg.querySelector("path");
-      if (p) p.setAttribute("d", spec[1]);
-    }
-    if (typeof dlg.show === "function") dlg.show();
-    else if (typeof dlg.showModal === "function") dlg.showModal();
-    else dlg.open = true;
-    startConfirmProgress(action);
-    return true;
   }
   const inFlightReleasePlans = new Map();
   async function verifyReleasePlanPersisted(relId) {

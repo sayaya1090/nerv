@@ -861,7 +861,11 @@ func TestWorkspaceCaseAutoRecommendsSeatAndStartsAutonomousSolve(t *testing.T) {
 	}
 
 	// 1. Single-seat workspace with empty assigned_seat ("자동 추천 좌석 배속") -> assigns agy & dispatches.
-	c1 := postCase("nerv", `{"goal":"auto assign single seat","assigned_seat":"","auto_investigate":true}`)
+	unclear := postCase("nerv", `{"goal":"auto assign single seat","assigned_seat":"","auto_investigate":true}`)
+	if unclear.AssignedSeat != "" || unclear.AssignedSession != "" {
+		t.Fatalf("ambiguous task assigned: %+v", unclear)
+	}
+	c1 := postCase("nerv", `{"goal":"fix login layout","assigned_seat":"","auto_investigate":true}`)
 	wantSess1 := workspace.SeatSessionID("nerv", "agy")
 	if c1.AssignedSeat != "agy" || c1.AssignedSession != wantSess1 {
 		t.Fatalf("single-seat auto assign: got seat=%q sess=%q, want agy / %q", c1.AssignedSeat, c1.AssignedSession, wantSess1)

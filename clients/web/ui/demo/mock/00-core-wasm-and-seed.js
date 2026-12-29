@@ -167,6 +167,8 @@
             depends_on: ["decision:dec_20261128_001", "decision:dec_20261128_002"]}
         ]},
       {case_id: "CASE-11", zone: "secure", pact_id: "pact_20261128_orders_p99",
+        seat_recommendation: {required: "cell_write", path: "fallback", selected: "orders-api", reason: "judge_empty",
+          candidates: [{seat_id: "orders-api", eligible: true, reason: "repository+duty"}, {seat_id: "qa-e2e", eligible: false, reason: "no_cell_write"}]},
         goal: "주문 조회 p99 480ms 병목 해소 (목표 200ms 이하, 공개 API 불변)", state: "crest_review",
         repo_id: "orders-service", project_id: "orders-core",
         target_release_id: "REL-2026.12.01", auto_merge_on_verify: false, target_branch: "release/v1.8.0",
