@@ -1,0 +1,147 @@
+[
+  {
+    "id": "example.github",
+    "version": "1.0.0",
+    "contract_version": 1,
+    "provides": [
+      {
+        "capability": "source_host.pull_request",
+        "version": "1.0.0"
+      }
+    ],
+    "requires": [],
+    "optional": [],
+    "conditional_requires": [],
+    "conflicts": [],
+    "depends_on": [],
+    "permissions": [],
+    "modes": [
+      "initial",
+      "workspace"
+    ],
+    "config_schema": {
+      "type": "object"
+    },
+    "i18n": {
+      "title_key": "setup.ext.example.github.title",
+      "summary_key": "setup.ext.example.github.summary",
+      "on_key": "setup.ext.example.github.whenOn",
+      "off_key": "setup.ext.example.github.whenOff",
+      "short_key": "setup.wizard.step.example.github",
+      "what_key": "setup.ext.example.github.what",
+      "define_key": "setup.ext.example.github.define",
+      "workflow_key": "setup.ext.example.github.workflow"
+    },
+    "group": "extensions",
+    "order": 70,
+    "step_id": "example.github",
+    "later_path": "/settings",
+    "extension_points": [
+      "onboarding"
+    ],
+    "ui_extension_ids": []
+  },
+  {
+    "id": "example.gitlab",
+    "version": "1.0.0",
+    "contract_version": 1,
+    "provides": [
+      {
+        "capability": "source_host.pull_request",
+        "version": "1.0.0"
+      }
+    ],
+    "requires": [],
+    "optional": [],
+    "conditional_requires": [],
+    "conflicts": [],
+    "depends_on": [],
+    "permissions": [],
+    "modes": [
+      "initial",
+      "workspace"
+    ],
+    "config_schema": {
+      "type": "object"
+    },
+    "i18n": {
+      "title_key": "setup.ext.example.gitlab.title",
+      "summary_key": "setup.ext.example.gitlab.summary",
+      "on_key": "setup.ext.example.gitlab.whenOn",
+      "off_key": "setup.ext.example.gitlab.whenOff",
+      "short_key": "setup.wizard.step.example.gitlab",
+      "what_key": "setup.ext.example.gitlab.what",
+      "define_key": "setup.ext.example.gitlab.define",
+      "workflow_key": "setup.ext.example.gitlab.workflow"
+    },
+    "group": "extensions",
+    "order": 80,
+    "step_id": "example.gitlab",
+    "later_path": "/settings",
+    "extension_points": [
+      "onboarding"
+    ],
+    "ui_extension_ids": []
+  },
+  {
+    "id": "example.pr",
+    "version": "1.0.0",
+    "contract_version": 1,
+    "provides": [
+      {
+        "capability": "pull_request.manage",
+        "version": "1.0.0"
+      }
+    ],
+    "requires": [
+      {
+        "capability": "repository.git",
+        "version": "^1.0.0"
+      },
+      {
+        "capability": "source_host.pull_request",
+        "version": "^1.0.0"
+      }
+    ],
+    "optional": [
+      {
+        "capability": "ci.checks",
+        "version": "^1.0.0"
+      }
+    ],
+    "conditional_requires": [],
+    "conflicts": [],
+    "depends_on": [
+      "repo"
+    ],
+    "permissions": [
+      "repository.read",
+      "pull_request.write"
+    ],
+    "modes": [
+      "initial",
+      "workspace"
+    ],
+    "config_schema": {
+      "type": "object"
+    },
+    "i18n": {
+      "title_key": "setup.ext.example.pr.title",
+      "summary_key": "setup.ext.example.pr.summary",
+      "on_key": "setup.ext.example.pr.whenOn",
+      "off_key": "setup.ext.example.pr.whenOff",
+      "short_key": "setup.wizard.step.example.pr",
+      "what_key": "setup.ext.example.pr.what",
+      "define_key": "setup.ext.example.pr.define",
+      "workflow_key": "setup.ext.example.pr.workflow"
+    },
+    "group": "extensions",
+    "order": 90,
+    "step_id": "example.pr",
+    "later_path": "/settings",
+    "extension_points": [
+      "onboarding"
+    ],
+    "ui_extension_ids": []
+  }
+]

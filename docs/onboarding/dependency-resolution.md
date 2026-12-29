@@ -40,4 +40,4 @@ stages의 기본값은 stage_kind=software다. [범용 단계](generic-stages.md
 
 온보딩 v1은 settingsMu 안에서 준비 검사 후 설치 토큰 또는 관리자 권한, 대상 저장소와 등록소, 설정 파일 변경 여부를 저장 직전에 다시 확인한다. 파일 비교는 외부 프로세스와의 원자적 잠금을 보장하지 않는다. 프로젝트 수정은 cfgMu 안에서 검증하고 신규 배포는 실행 전 대상과 워크스페이스 접근을 재확인한다. 기존 실행 관측은 유지한다.
 
-일반 설정 적용용 `ApplyCapabilities`는 인증된 범위에 묶인 CapabilityStore.Update 트랜잭션 안에서 필수 revision과 최신 권한·자원으로 재판정한다. 오류나 취소 시 전체 변경을 폐기하고 성공 시에만 전체 선택과 새 revision을 함께 게시해야 한다. 메모리 저장소로 동시 변경 및 권한 회수를 검사한다. 영속 저장 어댑터와 저장 API, 변경 알림은 #1261 범위다.
+일반 설정 적용용 `ApplyCapabilities`는 인증된 범위에 묶인 CapabilityStore.Update 트랜잭션 안에서 필수 revision과 최신 권한·자원으로 재판정한다. 오류나 취소 시 전체 변경을 폐기하고 성공 시에만 전체 선택과 새 revision을 함께 게시해야 한다. 메모리 저장소로 동시 변경 및 권한 회수를 검사한다. 영속 저장 어댑터와 저장 API, 변경 알림은 [기능 설정 저장 v1](feature-settings.md)을 따른다.

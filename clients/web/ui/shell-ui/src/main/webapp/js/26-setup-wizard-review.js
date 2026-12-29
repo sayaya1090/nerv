@@ -1,6 +1,6 @@
   function initProvisionReviewAndLifecycle(ctx) {
     const {
-      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn
+      mode, isInitial, opts, toggles, wizard, provState, capApi, capState, loadServerCapabilities, refreshCapabilityPreview, renderCapabilityGuidance, syncStageCapabilityUI, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn
     } = ctx;
     let selectedModel = "";
     let tourRunning = false;
@@ -152,9 +152,10 @@
             instructions: s.instructions,
           }))
         : [];
+      const isGenericStage = capState && capState.stageKind === "generic";
       const stages = (!isJoinMode && toggles.enableStages)
         ? collectStageRows()
-          .map(st => normalizeStageSpecV1(st, {target_repo_id: firstRepoId, ci_connector: connName}))
+          .map(st => normalizeStageSpecV1(st, {target_repo_id: isGenericStage ? "" : firstRepoId, ci_connector: connName}))
           .filter(Boolean)
         : [];
 
@@ -202,14 +203,24 @@
         seats,
         stages,
       };
-      return buildOnboardingApiPayload(
+      const selMods = selectedModulesFromToggles(toggles, featureCatalog, featureOpts);
+      const basePayload = buildOnboardingApiPayload(
         rawDraft,
-        selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
+        selMods,
         wizard.mode,
         wizard.startMode || "standalone",
         featureCatalog,
         featureOpts
       );
+      if (capApi && capState) {
+        return capApi.attachCapabilitiesToApplyPayload(basePayload, {
+          serverSupported: Boolean(capState.supported),
+          selectedModules: selMods,
+          providerChoices: capState.providerChoices,
+          stageKind: toggles.enableStages ? capState.stageKind : "",
+        });
+      }
+      return basePayload;
     };
 
     const renderReviewSummary = () => {
@@ -266,8 +277,24 @@
         if (id === "stages") {
           const stRows = collectStageRows();
           const stValid = validateMultiStages(stRows);
+          if (capApi && capState) {
+            const stageRepoReq = capApi.evaluateStageRepositoryRequirement({
+              stagesSelected: true,
+              stageKind: capState.stageKind,
+              repoSelected: Boolean(toggles.enableRepo),
+              newRepos: collectRepoRows(),
+              existingRepoIds: capState.existingRepoIds,
+              selectedRepoId: stRows.map(s => s.target_repo_id).find(Boolean) || "",
+            });
+            if (stageRepoReq.blocked) {
+              return t("setup.stage.repoBlocker.title", "소프트웨어 배포 스테이지를 저장하려면 연결된 저장소가 필요합니다.");
+            }
+          }
           if (!stValid.valid || !Array.isArray(plan.stages) || !plan.stages.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
-          return plan.stages.map(s => `${s.project_id} (PR:${s.pr_usage} · BM:${s.back_merge_mode})`).join(" → ");
+          const kindLabel = capState?.stageKind === "generic"
+            ? t("setup.stage.kind.genericShort", "범용")
+            : t("setup.stage.kind.softwareShort", "소프트웨어");
+          return `[${kindLabel}] ` + plan.stages.map(s => `${s.project_id} (PR:${s.pr_usage} · BM:${s.back_merge_mode})`).join(" → ");
         }
         return t("setup.ext.localPreviewNote", "이 확장 항목은 온보딩 미리보기 전용이며 서버 설정 요청에는 전송되지 않습니다.");
       };
@@ -278,7 +305,21 @@
         if (id === "endpoint") return !Array.isArray(plan.endpoints) || !plan.endpoints[0];
         if (id === "vault") return !Array.isArray(plan.vaults) || !plan.vaults[0];
         if (id === "seats") return !Array.isArray(plan.seats) || !plan.seats.length;
-        if (id === "stages") return !validateMultiStages(collectStageRows()).valid || !Array.isArray(plan.stages) || plan.stages.length === 0;
+        if (id === "stages") {
+          const stRows = collectStageRows();
+          if (capApi && capState) {
+            const stageRepoReq = capApi.evaluateStageRepositoryRequirement({
+              stagesSelected: true,
+              stageKind: capState.stageKind,
+              repoSelected: Boolean(toggles.enableRepo),
+              newRepos: collectRepoRows(),
+              existingRepoIds: capState.existingRepoIds,
+              selectedRepoId: stRows.map(s => s.target_repo_id).find(Boolean) || "",
+            });
+            if (stageRepoReq.blocked) return true;
+          }
+          return !validateMultiStages(stRows).valid || !Array.isArray(plan.stages) || plan.stages.length === 0;
+        }
         return false;
       };
 
@@ -293,6 +334,37 @@
           missing: isSel && modMissingOf(mod),
           selected: isSel,
         });
+      }
+
+      if (capApi && capState && capState.supported) {
+        const selMap = selectedModulesFromToggles(toggles, featureCatalog, featureOpts);
+        const capEnv = capState.preview || capState.envelope;
+        const multiProvs = capApi.resolveMultiProviderCapabilities(capEnv, selMap);
+        const missingProvs = capApi.missingExplicitProviders(multiProvs, capState.providerChoices);
+        if (multiProvs.length > 0) {
+          const chosenSummary = multiProvs
+            .map(mp => `${mp.capability}: ${capState.providerChoices[mp.capability] || t("setup.wizard.missingRequired", "필수 입력 필요")}`)
+            .join(", ");
+          rows.push({
+            stepId: "modules",
+            moduleId: "modules",
+            label: t("setup.cap.provider.title", "제공자 명시 선택"),
+            value: chosenSummary,
+            missing: missingProvs.length > 0,
+            selected: true,
+          });
+        }
+        if (capState.preview && capState.preview.valid === false) {
+          const diagTexts = (capState.preview.diagnostics || []).map(d => d.message || d.detail || d.code).filter(Boolean);
+          rows.push({
+            stepId: "modules",
+            moduleId: "modules",
+            label: t("setup.cap.previewBlockedLabel", "서버 기능 의존성 판정"),
+            value: diagTexts[0] || t("setup.cap.bannerBlocked", "서버 기능 의존성 판정에서 확인이 필요한 항목이 있습니다."),
+            missing: true,
+            selected: true,
+          });
+        }
       }
 
       let hasMissing = false;
@@ -625,6 +697,12 @@
         : (isInitial
           ? t("setup.applyInitialBtn", "구성 적용 및 NERV 시작")
           : t("setup.applyWorkspaceBtn", "워크스페이스 일괄 생성"));
+      if (cur.id === "modules" && typeof renderCapabilityGuidance === "function") {
+        renderCapabilityGuidance();
+      }
+      if (cur.id === "stages" && typeof syncStageCapabilityUI === "function") {
+        syncStageCapabilityUI();
+      }
       if (isLast) {
         runAutoReviewDryRun();
       }
@@ -1100,6 +1178,9 @@
           }
         }
       } catch { /* ignore discovery error on unauthenticated state */ }
+      if (typeof loadServerCapabilities === "function") {
+        await loadServerCapabilities();
+      }
     };
 
     syncWizardView();

@@ -105,10 +105,11 @@ type caseIdemEntry struct {
 }
 
 type Server struct {
-	capabilities    *capability.Registry
-	quotas          providerQuotaCache
-	magiControls    delegate.MagiControlClient
-	sessionControls *delegate.SessionControlRegistry
+	featureApprovals map[approvalKey]featureApproval
+	capabilities     *capability.Registry
+	quotas           providerQuotaCache
+	magiControls     delegate.MagiControlClient
+	sessionControls  *delegate.SessionControlRegistry
 	authState
 	clusterState
 	routingState

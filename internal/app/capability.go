@@ -16,7 +16,7 @@ var ErrCapabilityDenied = errors.New("capability unavailable")
 
 // CapabilityStore is bound to an authenticated principal and scope. Update
 // supplies fresh grants/resources under the write transaction and publishes
-// the complete replacement only on nil error. Persistence belongs to #1261.
+// the complete replacement only on nil error. The host uses a scope-bound compare-and-swap store.
 type CapabilityStore interface {
 	Update(context.Context, func(c.Snapshot) (map[string]c.Selection, error)) error
 }

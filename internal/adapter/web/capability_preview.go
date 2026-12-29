@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/sayaya1090/nerv/internal/app"
 	c "github.com/sayaya1090/nerv/internal/core/capability"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
@@ -15,16 +14,13 @@ import (
 const capabilityPreviewPath = capabilitiesPath + "/preview"
 
 func (s *Server) previewWorkspaceCapabilities(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
-	s.writeCapabilities(w, r, string(wc.zone), wc.current.ID, c.Workspace)
+	s.writeCapabilities(w, r, string(wc.zone), wc.current.ID, c.Workspace, wc.isAdmin())
 }
 
 // Only the host can supply existing providers. A repository checkbox is
 // not proof of a usable checkout. New resources are validated by setup/apply.
-func (s *Server) capabilitySnapshot(cat CapabilityCatalog) c.Snapshot {
+func (s *Server) capabilityResources(cat CapabilityCatalog) c.Snapshot {
 	snap := c.Snapshot{Current: map[string]c.Selection{}, Resources: map[string][]c.Ref{}, ResourceOwners: map[string]string{}}
-	for _, f := range cat.Features {
-		snap.Features = append(snap.Features, f.Descriptor)
-	}
 	if cat.WorkspaceID == "" || cat.Zone != "secure" {
 		return snap
 	}
@@ -83,42 +79,43 @@ var capabilityHelp = map[string]string{
 	"conflict":             "Resolve the conflicting selections explicitly.",
 }
 
-func (s *Server) previewCapabilities(w http.ResponseWriter, r *http.Request, cat CapabilityCatalog, snap c.Snapshot) {
-	var body struct {
-		ContractVersion int    `json:"contract_version"`
-		Expected        string `json:"expected_revision"`
-		Changes         map[string]struct {
-			Enabled   *bool             `json:"enabled"`
-			Options   map[string]string `json:"options"`
-			Providers map[string]string `json:"providers"`
-		} `json:"changes"`
-	}
+type capabilityRequest struct {
+	ContractVersion int    `json:"contract_version"`
+	Expected        string `json:"expected_revision"`
+	Changes         map[string]struct {
+		Enabled   *bool             `json:"enabled"`
+		Options   map[string]string `json:"options"`
+		Providers map[string]string `json:"providers"`
+	} `json:"changes"`
+}
+
+func decodeCapabilityRequest(w http.ResponseWriter, r *http.Request) *capabilityRequest {
+	var body capabilityRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF || body.ContractVersion != 1 || body.Changes == nil {
-		writeJSONError(w, 400, "invalid capability preview")
-		return
+		writeJSONError(w, 400, "invalid capability request")
+		return nil
 	}
-	if body.Expected != "" && body.Expected != cat.Revision {
-		writeNoStoreJSON(w, 409, map[string]string{"error": "catalog changed", "code": "revision_conflict"})
-		return
-	}
+	return &body
+}
+func (body capabilityRequest) selections(w http.ResponseWriter) (map[string]c.Selection, bool) {
 	changes := map[string]c.Selection{}
 	for id, patch := range body.Changes {
 		if patch.Enabled == nil {
 			writeJSONError(w, 400, "explicit enabled required")
-			return
+			return nil, false
 		}
 		sel := c.Selection{Enabled: *patch.Enabled, Options: patch.Options, Providers: patch.Providers}
-		for key, val := range sel.Options {
-			if id != "stages" || !(key == "stage_kind" && (val == "software" || val == "generic") || (key == "ci_gate" || key == "pr_automation") && (val == "enabled" || val == "disabled")) {
-				writeJSONError(w, 400, "invalid capability option")
-				return
-			}
+		if !validFeatureOptions(id, sel.Options) {
+			writeJSONError(w, 400, "invalid capability option")
+			return nil, false
 		}
 		changes[id] = sel
 	}
-	resolved := app.ResolveCapabilities(snap, changes)
+	return changes, true
+}
+func describeChange(cat CapabilityCatalog, resolved c.Resolution) CapabilityChange {
 	out := CapabilityChange{CapabilityCatalog: cat, Valid: resolved.Valid(), Affected: resolved.Affected, Diagnostics: []CapabilityDiagnostic{}}
 	for _, i := range resolved.Issues {
 		severity := "error"
@@ -148,5 +145,14 @@ func (s *Server) previewCapabilities(w http.ResponseWriter, r *http.Request, cat
 			}
 		}
 	}
-	writeNoStoreJSON(w, 200, out)
+	return out
+}
+
+func validFeatureOptions(id string, options map[string]string) bool {
+	for key, val := range options {
+		if id != "stages" || !(key == "stage_kind" && (val == "software" || val == "generic") || (key == "ci_gate" || key == "pr_automation") && (val == "enabled" || val == "disabled")) {
+			return false
+		}
+	}
+	return true
 }

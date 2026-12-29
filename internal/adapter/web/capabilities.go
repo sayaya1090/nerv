@@ -1,18 +1,17 @@
 package web
 
 import (
-	"crypto/sha256"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 
 	"github.com/sayaya1090/nerv/internal/core/capability"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 const capabilitiesPath = "/api/capabilities"
 
-// CapabilityUpdated is a scoped invalidation hint for the future settings
+// CapabilityUpdated is a scoped invalidation hint for the settings
 // writer. It never carries feature configuration or grants.
 type CapabilityUpdated struct {
 	Type            string `json:"type"`
@@ -36,6 +35,9 @@ type CapabilityDiagnostic struct {
 }
 
 type CapabilityFeature struct {
+	SettingsRevision uint64            `json:"settings_revision,omitempty"`
+	CurrentProviders map[string]string `json:"current_providers,omitempty"`
+	Options          map[string]string `json:"options,omitempty"`
 	capability.Descriptor
 	DesiredState   string                 `json:"desired_state,omitempty"`
 	Configurable   bool                   `json:"configurable"`
@@ -54,7 +56,7 @@ type CapabilityCatalog struct {
 }
 
 // CapabilityChange is the shared preview/save response. Only persistence may
-// return Applied=true. No mutating route is installed by the catalog.
+// return Applied=true.
 type CapabilityChange struct {
 	Affected []string `json:"affected,omitempty"`
 	CapabilityCatalog
@@ -76,14 +78,14 @@ func (s *Server) handleSetupCapabilities(w http.ResponseWriter, r *http.Request)
 	if r.URL.Query().Get("mode") == capability.Join {
 		mode = capability.Join
 	}
-	s.writeCapabilities(w, r, "secure", "", mode)
+	s.writeCapabilities(w, r, "secure", "", mode, true)
 }
 
 func (s *Server) handleWorkspaceCapabilities(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
-	s.writeCapabilities(w, r, string(wc.zone), wc.current.ID, capability.Workspace)
+	s.writeCapabilities(w, r, string(wc.zone), wc.current.ID, capability.Workspace, wc.isAdmin())
 }
 
-func (s *Server) writeCapabilities(w http.ResponseWriter, r *http.Request, z, ws, mode string) {
+func (s *Server) writeCapabilities(w http.ResponseWriter, r *http.Request, z, ws, mode string, admin bool) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || len(r.Header.Values("X-Nerv-Workspace")) > 1 || (ws == "" && r.Header.Get("X-Nerv-Workspace") != "") {
 		writeJSONError(w, 400, "invalid capability scope")
@@ -103,24 +105,12 @@ func (s *Server) writeCapabilities(w http.ResponseWriter, r *http.Request, z, ws
 		writeNoStoreJSON(w, 400, map[string]string{"error": "invalid capability scope", "code": "scope_mismatch"})
 		return
 	}
-	result := CapabilityCatalog{ContractVersion: capability.ContractVersion, Zone: z, WorkspaceID: ws, Mode: mode, Features: []CapabilityFeature{}, GrantedPermissions: []string{}}
-	// No additional feature grants until the host has verified scoped approvals.
-	for _, d := range s.capabilities.Catalog(mode, nil) {
-		result.Features = append(result.Features, CapabilityFeature{
-			Descriptor: d, EffectiveState: "unknown", Configurable: true,
-			Reasons: []CapabilityDiagnostic{{Code: "not_evaluated", Message: "Activation has not been evaluated."}},
-		})
+	var body *capabilityRequest
+	if r.Method != http.MethodGet {
+		body = decodeCapabilityRequest(w, r)
+		if body == nil {
+			return
+		}
 	}
-	snap := s.capabilitySnapshot(result)
-	raw, err := json.Marshal([]any{result, snap.Resources, snap.Current, snap.Bindings})
-	if err != nil {
-		writeJSONError(w, 500, "catalog unavailable")
-		return
-	}
-	result.Revision = fmt.Sprintf("%x", sha256.Sum256(raw))
-	if r.Method == http.MethodPost {
-		s.previewCapabilities(w, r, result, snap)
-		return
-	}
-	writeNoStoreJSON(w, 200, result)
+	s.serveFeatureSettings(w, r, port.FeatureScope{Node: s.settingsNode(), Zone: zone.Zone(z), Workspace: ws}, mode, admin, body)
 }

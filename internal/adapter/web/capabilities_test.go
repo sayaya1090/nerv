@@ -33,7 +33,7 @@ func TestCapabilityCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	get := func(path, token string, status int) CapabilityCatalog {
+	get := func(path, token string, status int, wantCode ...string) CapabilityCatalog {
 		t.Helper()
 		req := httptest.NewRequest("GET", "http://localhost/api/"+path, nil)
 		if token == "setup" {
@@ -47,6 +47,12 @@ func TestCapabilityCatalog(t *testing.T) {
 		s.ServeHTTP(w, req)
 		if w.Code != status {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+		if len(wantCode) > 0 {
+			var problem struct{ Code, Error string }
+			if json.Unmarshal(w.Body.Bytes(), &problem) != nil || problem.Code != wantCode[0] || problem.Error == "" {
+				t.Fatalf("%s: expected %s, got %s", path, wantCode[0], w.Body)
+			}
 		}
 		var result CapabilityCatalog
 		if status == 200 {
@@ -62,8 +68,8 @@ func TestCapabilityCatalog(t *testing.T) {
 	get(team, "", 401)
 	get(team, "reader", 403)
 	get("capabilities?zone=secure&workspace_id=hidden", "mgr", 403)
-	get(team+"&mode=initial", "mgr", 400)
-	get(team+"&contract_version=2", "mgr", 400)
+	get(team+"&mode=initial", "mgr", 400, "scope_mismatch")
+	get(team+"&contract_version=2", "mgr", 400, "unsupported_contract")
 	get(team+"&permissions=private.read", "mgr", 400)
 	get(team+"&workspace_id=other", "mgr", 400)
 	all := []string{"repo", "seats", "connector", "stages", "endpoint", "vault"}
