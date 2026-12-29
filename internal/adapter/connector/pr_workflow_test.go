@@ -37,10 +37,15 @@ func TestGitHubConnectorCreatePullRequestAndReuse(t *testing.T) {
 			return
 		}
 		if r.Method == http.MethodGet && r.URL.Path == "/repos/acme/nerv/pulls" {
+			if postCount == 0 {
+				_, _ = w.Write([]byte("[]"))
+				return
+			}
 			_ = json.NewEncoder(w).Encode([]map[string]any{{
 				"number":   42,
 				"html_url": "https://github.com/acme/nerv/pull/42",
-				"head":     map[string]any{"ref": "nerv/case-42"},
+				"state":    "open",
+				"head":     map[string]any{"ref": "nerv/case-42", "repo": map[string]string{"full_name": "acme/nerv"}},
 				"base":     map[string]any{"ref": "main"},
 			}})
 			return
@@ -87,6 +92,9 @@ func TestGitHubConnectorCreatePullRequestAndReuse(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("idempotent reuse CreatePullRequest failed: %v", err)
+	}
+	if postCount != 1 {
+		t.Fatal(postCount)
 	}
 	if pr2.Number != 42 || !pr2.Reused {
 		t.Fatalf("expected reused PR #42, got %+v", pr2)

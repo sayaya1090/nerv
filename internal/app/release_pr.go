@@ -72,6 +72,8 @@ type ConflictResolvingPR struct {
 
 // MergeReleasePRsRequest requests merging one or all open Pull Requests belonging to a Release's included cases.
 type MergeReleasePRsRequest struct {
+	automatic            bool
+	requireCI            bool
 	Repo                 string                                                                                       `json:"repo,omitempty"`
 	PRNumber             int                                                                                          `json:"pr_number,omitempty"`          // 0 merges all open PRs in the release
 	MergeMethod          delivery.PRMergeMethod                                                                       `json:"merge_method,omitempty"`       // "squash" (default) | "merge" | "rebase"
