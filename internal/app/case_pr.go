@@ -141,6 +141,9 @@ func (s *Service) deliverCasePR(
 			if rel.ReleaseID == "" || rel.EffectiveReleaseBranch() != baseBranch || rel.WorkspaceID != current.WorkspaceID || rel.Zone != current.Zone || s.readbackBlocked(ctx, current, events) {
 				return port.CreatedPR{}, fmt.Errorf("병합 후 검증 대상 또는 승인 상태 확인 필요")
 			}
+			if check.Kind != "" && (rel.Policy == nil || rel.Policy.PostMergeVerifier != check.Kind || rel.TargetRepoID != seat.RepoID || rel.ReleaseID != check.Release) {
+				return port.CreatedPR{}, fmt.Errorf("병합 후 검증 정책 또는 대상 변경")
+			}
 			check.Release, check.Owner, check.RepoID = rel.ReleaseID, seat.SeatID, seat.RepoID
 		}
 		for _, pw := range CasePeerWork(events) {

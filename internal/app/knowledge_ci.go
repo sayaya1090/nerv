@@ -94,6 +94,10 @@ func (s *Service) InspectReleaseCI(ctx context.Context, releaseID string, reader
 // If multiple CI connectors exist and `rel.Deployment.Connector` is unset without a unique repo match, returns `OverallStatus = ambiguous`
 // rather than picking an arbitrary repository's CI result.
 func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, commitSHA string, readerZone zone.Zone) (*delivery.ReleaseCIReport, error) {
+	return s.inspectCommitCI(ctx, rel, commitSHA, readerZone, true)
+}
+
+func (s *Service) inspectCommitCI(ctx context.Context, rel delivery.Release, commitSHA string, readerZone zone.Zone, publish bool) (*delivery.ReleaseCIReport, error) {
 	if !readerZone.Valid() {
 		return nil, zone.ErrInvalidZone
 	}
@@ -220,7 +224,9 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 			}
 			check.ReportEvidence = inspectMilestoneReports(ctx, ciProv, *check, rel.TestSchedule)
 		}
-		s.publishMilestoneCIArtifacts(ctx, ciProv, rel, *check)
+		if publish {
+			s.publishMilestoneCIArtifacts(ctx, ciProv, rel, *check)
+		}
 	}
 	rep.OverallStatus = aggregateCIStatus(checks)
 	return rep, nil

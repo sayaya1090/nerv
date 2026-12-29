@@ -11,6 +11,9 @@ import (
 )
 
 type mcpTodo struct {
+	Phase            string `json:"phase,omitempty"`
+	VerificationKind string `json:"verification_kind,omitempty"`
+
 	ID     string `json:"id,omitempty"`
 	Title  string `json:"title"`
 	Status string `json:"status"`
@@ -43,7 +46,7 @@ func (g *peerGroup) todoScope(steps []CaseStep) (int, error) {
 func todoItems(steps []CaseStep) []mcpTodo {
 	items := make([]mcpTodo, len(steps))
 	for i, st := range steps {
-		items[i] = mcpTodo{st.StepID, st.Title, string(st.Status)}
+		items[i] = mcpTodo{ID: st.StepID, Title: st.Title, Status: string(st.Status), Phase: st.Phase, VerificationKind: st.VerificationKind}
 	}
 	return items
 }
@@ -102,6 +105,17 @@ func (g *peerGroup) manageTodos(method string, args json.RawMessage) (any, error
 				st = current[index]
 			} else {
 				st.StepID = "todo_" + rand.Text()
+			}
+			if item.Phase != "" || item.VerificationKind != "" {
+				if item.Phase != "pre_merge" && item.Phase != "post_merge" || item.Phase == "post_merge" && item.VerificationKind == "" {
+					rejected = errors.New("invalid verification phase or missing verification_kind")
+					return plan
+				}
+				st.Phase, st.VerificationKind = item.Phase, item.VerificationKind
+			}
+			if st.Phase == "post_merge" && item.Status != "pending" {
+				rejected = errors.New("post_merge evidence is recorded by the coordinator")
+				return plan
 			}
 			st.Title = title
 			st.Status = CaseStepStatus(item.Status)

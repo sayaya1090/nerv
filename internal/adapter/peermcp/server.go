@@ -98,7 +98,13 @@ func toolsList() []any {
 		"type":        "boolean",
 		"description": "Optional explicit flag requiring concrete verification evidence in the reply (overrides default for omitted kind).",
 	}
-	todo := schema(map[string]any{"id": map[string]string{"type": "string"}, "title": map[string]string{"type": "string"}, "status": map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "done", "failed", "skipped"}}}, []string{"title", "status"})
+	todo := schema(map[string]any{
+		"phase":             map[string]any{"type": "string", "enum": []string{"pre_merge", "post_merge"}},
+		"verification_kind": map[string]string{"type": "string", "description": "For post_merge copy post_merge_verifier from get_assignment and keep pending. Never defer implementation, local checks, approvals, security or QA."},
+		"id":                map[string]string{"type": "string"},
+		"title":             map[string]string{"type": "string"},
+		"status":            map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "done", "failed", "skipped"}},
+	}, []string{"title", "status"})
 	text := map[string]string{"type": "string"}
 	strField := func(desc string) map[string]string {
 		return map[string]string{"type": "string", "description": desc}

@@ -525,7 +525,7 @@ func (s *Service) completeAutonomousVerified(
 		return s.escalateAutonomousSolveFailure(ctx, c, archetype.Seat{SeatID: seatID}, sessID, spentMinutes, checkpointBlock(checkpoint))
 	}
 	if l := pendingPostMerge(events); l != nil {
-		reason := "PR 병합 후 nerv-pr-sync 계보 검증 대기 · " + l.HeadSHA
+		reason := "PR 병합 후 " + l.Check.verifier() + " 검증 대기 · " + l.HeadSHA
 		err := s.appendCaseIfSeq(ctx, c.ID, seq, hillMoveEvent(c, caseflow.CellRunning, caseflow.Coordinating, spentMinutes, seatID, sessID, reason))
 		var am *CaseAutoMergeResult
 		if err == nil && c.AutoMergeOnVerify {

@@ -9,12 +9,13 @@ import (
 // ReleasePolicy is copied from manager-controlled stages at planning time.
 // Only historical ledger entries lack a snapshot.
 type ReleasePolicy struct {
-	Repo         string             `json:"repo,omitempty"`
-	BackMerge    *BackMergeBinding  `json:"back_merge,omitempty"`
-	Tag          *TagPolicy         `json:"tag,omitempty"`
-	Publication  *PublicationPolicy `json:"publication,omitempty"`
-	SelfDeployID string             `json:"self_deploy_id,omitempty"`
-	SoakID       string             `json:"soak_id,omitempty"`
+	PostMergeVerifier string             `json:"post_merge_verifier,omitempty"`
+	Repo              string             `json:"repo,omitempty"`
+	BackMerge         *BackMergeBinding  `json:"back_merge,omitempty"`
+	Tag               *TagPolicy         `json:"tag,omitempty"`
+	Publication       *PublicationPolicy `json:"publication,omitempty"`
+	SelfDeployID      string             `json:"self_deploy_id,omitempty"`
+	SoakID            string             `json:"soak_id,omitempty"`
 }
 
 type PublicationPolicy struct {
@@ -36,6 +37,12 @@ func (p PublicationPolicy) Command() string     { return "git-receive-pack '" + 
 func (p *ReleasePolicy) Validate() error {
 	if p == nil {
 		return nil
+	}
+	if v := p.PostMergeVerifier; v != "" && v != "hub_lineage" {
+		id, ok := strings.CutPrefix(v, "ci:")
+		if !ok || id == "" || strings.TrimSpace(id) != id {
+			return errors.New("invalid post_merge_verifier")
+		}
 	}
 	if (p.Repo != "" || p.Tag != nil || p.BackMerge != nil || p.Publication != nil) && !githubSlug.MatchString(p.Repo) {
 		return errors.New("release policy requires owner/repository")

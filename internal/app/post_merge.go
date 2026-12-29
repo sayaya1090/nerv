@@ -21,26 +21,91 @@ type postMergeLink struct {
 }
 
 type postMergeCheck struct {
-	Owner   string                `json:"owner"`
-	Release string                `json:"release_id"`
-	RepoID  string                `json:"repo_id"`
-	Reviews []HubDocManifestEntry `json:"reviews"`
-	Todos   []CaseStep            `json:"todos,omitempty"`
+	Kind     string                `json:"verification_kind,omitempty"`
+	Stage    string                `json:"stage_id,omitempty"`
+	Workflow string                `json:"workflow,omitempty"`
+	Owner    string                `json:"owner"`
+	Release  string                `json:"release_id"`
+	RepoID   string                `json:"repo_id"`
+	Reviews  []HubDocManifestEntry `json:"reviews"`
+	Todos    []CaseStep            `json:"todos,omitempty"`
 }
 
-func readPostMergeCheck(ctx context.Context, c *caseflow.Case, cell port.Cell, auto bool) (*postMergeCheck, error) {
-	if !auto || !cell.RepoBacked || !isHexCommitSHA(cell.HeadSHA) || cell.Path == "" || c.BackMerge != nil || c.Repair != nil || c.VerificationTarget != nil || c.RemoteHandoff != nil || c.ParentCase != "" {
+// Resolve only the manager-pinned release policy. Replayed PR links retain
+// their own contract even when the project is subsequently reconfigured.
+func (s *Service) planPostMerge(ctx context.Context, c *caseflow.Case, cell port.Cell, auto bool) (*postMergeCheck, error) {
+	if !auto || !cell.RepoBacked || c.BackMerge != nil || c.Repair != nil || c.VerificationTarget != nil || c.RemoteHandoff != nil || c.ParentCase != "" {
 		return nil, nil
 	}
-	raw, ok, err := readRepoFileAtRef(ctx, cell.Path, cell.HeadSHA, hubDocManifestRelPath)
-	if err != nil || !ok {
-		return nil, err
-	}
-	m, err := parseHubDocManifest(raw)
+	rel, err := s.caseRelease(ctx, c)
 	if err != nil {
 		return nil, err
 	}
-	var p postMergeCheck
+	return resolvePostMerge(ctx, c, cell, rel)
+}
+
+func resolvePostMerge(ctx context.Context, c *caseflow.Case, cell port.Cell, rel delivery.Release) (*postMergeCheck, error) {
+	if rel.Policy == nil || rel.Policy.PostMergeVerifier == "" {
+		return nil, nil
+	}
+	if rel.TargetRepoID == "" || rel.TargetRepoID != cell.RepoID || rel.WorkspaceID != c.WorkspaceID || rel.Zone != c.Zone {
+		return nil, fmt.Errorf("병합 후 검증 저장소 범위 불일치")
+	}
+	var check *postMergeCheck
+	var err error
+	if rel.Policy.PostMergeVerifier == "hub_lineage" {
+		check, err = readHubLineageCheck(ctx, c, cell)
+	} else {
+		check, err = ciPostMergeCheck(rel)
+	}
+	if check != nil {
+		check.Release = rel.ReleaseID
+		check.RepoID = rel.TargetRepoID
+	}
+	return check, err
+}
+
+func ciPostMergeCheck(rel delivery.Release) (*postMergeCheck, error) {
+	if rel.Policy == nil {
+		return nil, fmt.Errorf("병합 후 CI 정책 누락")
+	}
+	kind := rel.Policy.PostMergeVerifier
+	id, ok := strings.CutPrefix(kind, "ci:")
+	if !ok || id == "" {
+		return nil, fmt.Errorf("지원하지 않는 병합 후 검증 %q", kind)
+	}
+	var check *postMergeCheck
+	for _, m := range rel.TestSchedule {
+		if m.MilestoneID != id {
+			continue
+		}
+		if check != nil || m.Mode != delivery.MilestoneModeCIAuto || m.Workflow == "" || m.StageID == "" {
+			return nil, fmt.Errorf("병합 후 CI 설정 오류 %q", id)
+		}
+		check = &postMergeCheck{Kind: kind, Stage: m.StageID, Workflow: m.Workflow}
+	}
+	if check == nil {
+		return nil, fmt.Errorf("병합 후 CI 누락 %q", id)
+	}
+	return check, nil
+}
+
+func readHubLineageCheck(ctx context.Context, c *caseflow.Case, cell port.Cell) (*postMergeCheck, error) {
+	if !isHexCommitSHA(cell.HeadSHA) || cell.Path == "" {
+		return nil, fmt.Errorf("Hub 검증 커밋 확인 필요")
+	}
+	raw, ok, err := readRepoFileAtRef(ctx, cell.Path, cell.HeadSHA, hubDocManifestRelPath)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("Hub 계보 정책에 필요한 %s 누락", hubDocManifestRelPath)
+	}
+	m, err := parseCaseHubManifest(raw, c.ID)
+	if err != nil {
+		return nil, err
+	}
+	p := postMergeCheck{Kind: "hub_lineage"}
 	for _, entry := range m.Entries {
 		r := entry.LineageReview
 		if r == nil || r.CaseID != c.ID {
@@ -67,23 +132,34 @@ func readPostMergeCheck(ctx context.Context, c *caseflow.Case, cell port.Cell, a
 	return &p, nil
 }
 
-// Only a pending readback backed by a concrete review may cross the PR boundary.
+func (p *postMergeCheck) verifier() string {
+	// Older PR links persisted the reviewed entries before a kind was recorded.
+	if p.Kind == "" && len(p.Reviews) > 0 {
+		return "hub_lineage"
+	}
+	return p.Kind
+}
+
+// An explicit policy match is necessary. Text can veto, never grant deferral.
 func (p *postMergeCheck) deferred(t CaseStep) bool {
-	if p == nil || t.AssignedSeat != "" || t.Status != CaseStepPending || len(t.Todos) > 0 || t.Completion != "" {
+	if p == nil || t.Phase != "post_merge" || t.VerificationKind == "" || t.VerificationKind != p.verifier() {
 		return false
 	}
-	title := strings.ToLower(strings.TrimSpace(t.Title))
+	if t.AssignedSession != "" || t.AssignedSeat != "" || t.Status != CaseStepPending || len(t.Todos) > 0 || t.Completion != "" {
+		return false
+	}
+	return !preMergeOnly(t.Title)
+}
+
+func preMergeOnly(label string) bool {
+	title := strings.ToLower(strings.TrimSpace(label))
 	guardText := strings.ReplaceAll(title, "latest", "")
-	for _, term := range []string{"승인", "보안", "독립", "qa", "수정", "구현", "로컬", "테스트", "approval", "security", "implement", "local", "test", "권한", "실패", "차단", "배포", "검토", "수행", "permission", "failed", "blocked", "deploy", "review"} {
+	for _, term := range []string{"승인", "보안", "독립", "qa", "수정", "구현", "로컬", "테스트", "approval", "security", "implement", "local", "test", "권한", "실패", "차단", "배포", "검토", "수행", "개발", "코딩", "결재", "심사", "코드 변경", "coding", "code change", "permission", "failed", "blocked", "deploy", "review"} {
 		if strings.Contains(guardText, term) {
-			return false
+			return true
 		}
 	}
-	if !(strings.HasPrefix(title, "병합 후") || strings.HasPrefix(title, "pr 병합 후") || strings.HasPrefix(title, "pr 병합 및 nerv-pr-sync") || strings.HasPrefix(title, "머지 후") || strings.HasPrefix(title, "after merge") || strings.HasPrefix(title, "post-merge") || strings.HasPrefix(title, "운영 hub")) {
-		return false
-	}
-	return (strings.Contains(title, "hub") || strings.Contains(title, "nerv-pr-sync")) &&
-		(strings.Contains(title, "조회") || strings.Contains(title, "확인") || strings.Contains(title, "검증") || strings.Contains(title, "verify") || strings.Contains(title, "check"))
+	return false
 }
 
 func (p *postMergeCheck) beforePR(steps []CaseStep) []CaseStep {
@@ -157,7 +233,7 @@ func (p *postMergeCheck) evidence(records []port.ArtifactRecord, candidate strin
 }
 
 func (s *Service) postMergeProgress(ctx context.Context, c *caseflow.Case, l *postMergeLink) (CaseProgress, string) {
-	p := CaseProgress{State: "blocked", Owner: l.Check.Owner, Target: fmt.Sprintf("%s#%d @ %s", l.Repo, l.Number, l.HeadSHA), Next: "대상 PR과 릴리즈 후보 확인 후 동기화 재검증"}
+	p := CaseProgress{State: "blocked", Owner: l.Check.Owner, Target: fmt.Sprintf("%s#%d @ %s", l.Repo, l.Number, l.HeadSHA), Next: "대상 PR과 릴리즈 후보 확인 후 재검증"}
 	i := slices.IndexFunc(c.PullRequests, func(pr caseflow.CasePullRequest) bool {
 		return pr.Number == l.Number && pr.Connector == l.Connector && pr.Repo == l.Repo
 	})
@@ -169,7 +245,7 @@ func (s *Service) postMergeProgress(ctx context.Context, c *caseflow.Case, l *po
 	if merge == "" {
 		p.State = "waiting"
 		p.Reason = "PR 병합 대기"
-		p.Next = "병합 후 nerv-pr-sync 결과 확인"
+		p.Next = "병합 후 후보 증빙 확인 · " + l.Check.verifier()
 		return p, ""
 	}
 	rel, err := s.caseRelease(ctx, c)
@@ -180,7 +256,7 @@ func (s *Service) postMergeProgress(ctx context.Context, c *caseflow.Case, l *po
 	candidate := rel.Deployment.CandidateSHA
 	p.Target += " → " + candidate
 	// A batch may have advanced the tip past this PR. Require both ancestry
-	// and a Hub receipt for that exact tip.
+	// and evidence for that exact tip.
 	if !isHexCommitSHA(candidate) {
 		p.Reason = "릴리즈 후보 SHA 미확인"
 		return p, ""
@@ -197,6 +273,27 @@ func (s *Service) postMergeProgress(ctx context.Context, c *caseflow.Case, l *po
 	if candidate != merge {
 		p.Reason = "병합 SHA와 후보 불일치"
 		return p, ""
+	}
+	if l.Check.Kind != "" && (rel.Policy == nil || rel.Policy.PostMergeVerifier != l.Check.Kind || rel.TargetRepoID != l.Check.RepoID) {
+		p.Reason = "병합 후 검증 정책 또는 저장소 변경"
+		return p, ""
+	}
+	if l.Check.verifier() != "hub_lineage" {
+		p.Next = "동일 후보의 CI 실행 결과 확인 · " + l.Check.verifier()
+		report, err := s.inspectCommitCI(ctx, rel, candidate, c.Zone, false)
+		if err != nil || report == nil || report.Error != "" || report.Connector != l.Connector || !strings.EqualFold(report.Repo, l.Repo) {
+			p.Reason = "후보 CI 조회 불가 · 저장소와 커넥터 확인"
+			return p, ""
+		}
+		rel.TestSchedule = slices.Clone(rel.TestSchedule)
+		rel.ProjectCIMilestones(report)
+		proof, err := l.ciProof(rel)
+		if err != nil {
+			p.Reason = err.Error()
+			return p, ""
+		}
+		p.State, p.Reason, p.Next = "ready", proof, "검증 증빙 기록"
+		return p, candidate
 	}
 	if s.artifacts == nil {
 		p.Reason = "Hub 조회 불가"
@@ -217,6 +314,29 @@ func (s *Service) postMergeProgress(ctx context.Context, c *caseflow.Case, l *po
 	p.Reason = proof
 	p.Next = "검증 증빙 기록"
 	return p, candidate
+}
+
+func (l *postMergeLink) ciProof(rel delivery.Release) (string, error) {
+	check, err := ciPostMergeCheck(rel)
+	if err != nil || check == nil || check.Kind != l.Check.Kind || check.Stage != l.Check.Stage || check.Workflow != l.Check.Workflow {
+		return "", fmt.Errorf("병합 후 CI 대상 변경")
+	}
+	for _, m := range rel.TestSchedule {
+		if "ci:"+m.MilestoneID != check.Kind {
+			continue
+		}
+		if m.Status != delivery.MilestonePassed || m.WaiveDecisionID != "" {
+			return "", fmt.Errorf("%s 상태 %s", check.Kind, m.Status)
+		}
+		if m.VerifiedSHA != rel.Deployment.CandidateSHA || !strings.EqualFold(m.VerifiedRepo, l.Repo) || m.ArtifactURI == "" || m.CompletedAt == "" {
+			return "", fmt.Errorf("CI 후보 SHA·저장소·실행 증빙 확인 필요")
+		}
+		if ok, reason := rel.MilestoneVerificationMatchesCandidate(m); !ok {
+			return "", fmt.Errorf("CI 증빙 불일치: %s", reason)
+		}
+		return fmt.Sprintf("%s · %s · %s", check.Kind, m.Workflow, m.ArtifactURI), nil
+	}
+	return "", fmt.Errorf("병합 후 CI 누락")
 }
 
 func (s *Service) readbackBlocked(ctx context.Context, c *caseflow.Case, events []ledger.Event) bool {
@@ -254,7 +374,11 @@ func (s *Service) finishPostMerge(ctx context.Context, c *caseflow.Case, events 
 	if len(l.Check.Todos) > 0 {
 		rows, err := s.editCaseSteps(c.ID, c.Zone, func(rows []CaseStep) []CaseStep {
 			if l.Check.satisfied(rows) {
-				l.Check.mark(rows, "stale=false · nerv-pr-sync @ "+candidate)
+				detail := p.Reason
+				if l.Check.verifier() == "hub_lineage" {
+					detail = "stale=false · nerv-pr-sync"
+				}
+				l.Check.mark(rows, detail+" @ "+candidate)
 			}
 			return rows
 		})
@@ -271,7 +395,15 @@ func (s *Service) finishPostMerge(ctx context.Context, c *caseflow.Case, events 
 }
 
 func (p *postMergeCheck) tracked(t CaseStep) bool {
-	return p.deferred(t) && slices.ContainsFunc(p.Todos, func(old CaseStep) bool { return old.StepID == t.StepID && old.Title == t.Title })
+	return slices.ContainsFunc(p.Todos, func(old CaseStep) bool {
+		if old.StepID != t.StepID || old.Title != t.Title || old.Phase != t.Phase || old.VerificationKind != t.VerificationKind {
+			return false
+		}
+		if p.Kind == "" && len(p.Reviews) > 0 && old.Phase == "" { // already deferred by a legacy PR link
+			t.Phase, t.VerificationKind = "post_merge", "hub_lineage"
+		}
+		return p.deferred(t)
+	})
 }
 func (p *postMergeCheck) satisfied(rows []CaseStep) bool {
 	for _, t := range rows {
