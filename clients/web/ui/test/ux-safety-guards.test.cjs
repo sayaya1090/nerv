@@ -243,7 +243,7 @@ test('CASE-306: postManagerAction and apiRequest re-baseline dirty form state af
   );
   assert.match(
     navJs,
-    /refresh\(opts\.loudRefresh \? \{\} : \{silent: true\}\)\s*\.then\(\(\) => \{ if \(current === epoch\) clearFormDirty\(\); \}\)/,
+    /refresh\(opts\.loudRefresh \? \{[^}]*\} : \{silent: true[^}]*\}\)\s*\.then\(\(\) => \{ if \(current === epoch\) clearFormDirty\(\); \}\)/,
     'nonBlockingRefresh must re-baseline dirty state after refresh resolves',
   );
   assert.match(

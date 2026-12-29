@@ -198,3 +198,18 @@ test('CASE-NERV-793: ReleaseDetailCard and shell-ui wire predecessor_gap banner 
   assert.match(bootJs, /mergePredecessorRelease/, '50-agent-dock-ui-and-boot.js must export mergePredecessorRelease');
   assert.ok(consoleJs.includes('function mergePredecessorRelease('), 'assembled console.js must include mergePredecessorRelease');
 });
+
+test('CASE-447: rapid queueable A->B->A toggles are not dropped as duplicates and stale non-blocking refreshes are discarded', () => {
+  const actionsJs = read('shell-ui/src/main/webapp/js/09-manager-actions.js');
+  const navJs = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
+
+  // 1. Queue deduplication must only compare against the latest queued/active key (preserving A->B->A toggles)
+  assert.match(actionsJs, /const lastKey = managerActionQueue\.length > 0\s*\?\s*managerActionQueue\[managerActionQueue\.length - 1\]\.actionKey\s*:\s*activeManagerActionKey;/);
+  assert.doesNotMatch(actionsJs, /actionKey === activeManagerActionKey \|\| managerActionQueue\.some\(/);
+
+  // 2. Non-blocking refreshes must carry actionSeq and 05-core-routing-nav.js must discard stale non-blocking refreshes
+  assert.match(actionsJs, /let managerActionSeq = 0;/);
+  assert.match(actionsJs, /nonBlocking:\s*true,\s*actionSeq:\s*myActionSeq/);
+  assert.match(navJs, /const isStaleNonBlocking = \(\) => Boolean\(opts\.nonBlocking\)/);
+  assert.match(navJs, /if \(isStaleNonBlocking\(\)\) return;/);
+});

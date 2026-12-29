@@ -1435,6 +1435,21 @@
       const focusCase = motion === "depth-down" ? detail : (motion === "depth-up" ? lastDetail : "");
       const needsPoll = Boolean(activePlugin?.route?.needsExternalRefreshPoll);
 
+      const isStaleNonBlocking = () => Boolean(opts.nonBlocking) && (
+        submitting ||
+        managerActionQueue.length > 0 ||
+        (opts.actionSeq != null && typeof managerActionSeq !== "undefined" && opts.actionSeq !== managerActionSeq)
+      );
+
+      if (isStaleNonBlocking()) {
+        if (version === page && !isAborted()) {
+          navInFlight = false;
+          hideProgress();
+          syncDockRouteContext();
+        }
+        return;
+      }
+
       if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
           (opts.silent && isGuideFormProtected())) {
         if (version === page && !isAborted()) {
@@ -1451,6 +1466,7 @@
 
       const commitSwap = () => {
         if (page !== version || isAborted()) return;
+        if (isStaleNonBlocking()) return;
         if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
             (opts.silent && isGuideFormProtected())) {
           queueRefresh(300);
