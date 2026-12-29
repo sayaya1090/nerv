@@ -111,6 +111,55 @@ test('CASE-NERV-1252: NervExtensionRegistry registers built-in features declarat
   assert.ok(events.length >= 4);
 });
 
+test('CASE-NERV-1266: rejects duplicate ID overwrite, blocks unregistered server-menu resurrection, and parses exact flow query key', () => {
+  const { registry: R } = loadExtensionRegistry();
+  const serverMenus = [
+    { id: 'dashboard', path: '/dashboard', title: '대시보드' },
+    { id: 'cases', path: '/work', title: '업무' },
+    { id: 'hub', path: '/hub', title: '산출물 허브' },
+    { id: 'server_only_legacy', path: '/legacy-extra', title: 'Legacy Extra' }
+  ];
+
+  // 1. Duplicate ID registration must be rejected and preserve builtin metadata, state, and routes
+  assert.throws(() => R.registerPlugin({ id: 'cases', builtin: false, route: { path: '/hijack' } }), /already registered/);
+  assert.equal(R.getPlugin('cases').builtin, true, 'built-in flag must be preserved');
+  assert.equal(R.matchRoute('/work', serverMenus)?.id, 'cases', 'built-in route must be preserved');
+
+  // 2. Unregistering hub after disabling must NOT allow server menu resurrection; unknown server-only menus remain compatible
+  assert.equal(R.setPluginEnabled('hub', false), true);
+  assert.equal(R.matchRoute('/hub', serverMenus), null);
+  assert.equal(R.unregisterPlugin('hub'), true);
+  assert.equal(R.isPluginUnregistered('hub'), true);
+  assert.equal(R.isPluginEnabled('hub'), false);
+  assert.equal(R.matchRoute('/hub', serverMenus), null, 'unregistered hub must NOT resurrect from serverMenus');
+  assert.equal(R.resolveMenus(serverMenus).some(m => m.id === 'hub'), false, 'unregistered hub must stay excluded from menus');
+  const unregFallback = R.findDisabledRoute('/hub');
+  assert.ok(unregFallback && unregFallback.id === 'hub' && unregFallback.state === 'unregistered');
+
+  // Unknown server-only menu with no registration history stays compatible
+  assert.equal(R.isPluginEnabled('server_only_legacy'), true);
+  assert.equal(R.matchRoute('/legacy-extra', serverMenus)?.id, 'server_only_legacy');
+
+  // Re-registering previously unregistered hub restores it cleanly without duplicates
+  R.registerPlugin({
+    id: 'hub', builtin: true, order: 50,
+    extension_points: ['route', 'menu'],
+    route: { path: '/hub', prefixes: ['/hub'] },
+    menu: { id: 'hub', path: '/hub', title: 'Artifact Hub', railGroup: 'workflow', order: 50 }
+  });
+  assert.equal(R.isPluginUnregistered('hub'), false);
+  assert.equal(R.isPluginEnabled('hub'), true);
+  assert.equal(R.matchRoute('/hub', serverMenus)?.id, 'hub');
+  assert.equal(R.resolveMenus(serverMenus).filter(m => m.id === 'hub').length, 1);
+
+  // 3. Exact flow query key parsing on /work/runs
+  assert.equal(R.matchRoute('/work/runs', serverMenus, '?flow')?.id, 'dashboard', '?flow -> dashboard');
+  assert.equal(R.matchRoute('/work/runs', serverMenus, '?flow=abc')?.id, 'dashboard', '?flow=abc -> dashboard');
+  assert.equal(R.matchRoute('/work/runs', serverMenus, '?tab=1&flow=abc')?.id, 'dashboard', '?tab=1&flow=abc -> dashboard');
+  assert.equal(R.matchRoute('/work/runs', serverMenus, '?workflow=abc')?.id, 'cases', '?workflow=abc -> cases');
+  assert.equal(R.matchRoute('/work/runs', serverMenus, '?myflow=1')?.id, 'cases', '?myflow=1 -> cases');
+});
+
 test('CASE-NERV-1252: cost-ui and hub-ui use Gateway Port + pure DTO/Mapper with zero direct Host.* calls in views', () => {
   const costFiles = ['cost-ui/src/main/java/dev/sayaya/nerv/cost/Cost.java'];
   const hubFiles = [

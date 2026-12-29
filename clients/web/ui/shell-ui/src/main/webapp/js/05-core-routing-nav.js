@@ -198,16 +198,20 @@
   function drawCompanionSubtabs(currentId) {
     const bar = $("companion-subtabs");
     if (!bar) return;
-    if (!COMPANION_SUBTAB_IDS.has(currentId)) {
+    const isEnabled = id => typeof NervExtensionRegistry === "undefined" || NervExtensionRegistry.isPluginEnabled(id);
+    if (!COMPANION_SUBTAB_IDS.has(currentId) || !isEnabled(currentId)) {
       bar.hidden = true;
       return;
     }
-    const avail = new Set(menus.map(m => m.id));
+    const effectiveMenus = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveMenus(menus)
+      : menus;
+    const avail = new Set(effectiveMenus.map(m => m.id));
     const tabs = [
       {id: "seats", path: "/companions", label: t("shell.companionTabs.seats", "컴패니언")},
       {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임")},
       {id: "cost", path: "/cost", label: t("shell.companionTabs.cost", "비용 · 품질")}
-    ].filter(tab => tab.id === "seats" || avail.has(tab.id) || tab.id === currentId);
+    ].filter(tab => isEnabled(tab.id) && (avail.has(tab.id) || tab.id === currentId));
     bar.hidden = tabs.length <= 1;
     if (!bar._nervTabBound) {
       bar._nervTabBound = true;
@@ -429,7 +433,8 @@
       menuLayout = "";
       if (typeof zone === "string" && zone) {
         drawMenu();
-        if (lastMenuId === "dashboard" || !menuPath()) {
+        const showingFallback = Boolean(document.querySelector("#nerv-view .plugin-disabled-fallback"));
+        if (lastMenuId === "dashboard" || !menuPath() || showingFallback) {
           render({ silent: true, refreshing: true });
         }
       }
@@ -1212,6 +1217,10 @@
       }
       navInFlight = false;
       runPageCleanups();
+      mountedRoute = "";
+      mountedOutput = undefined;
+      mountedReleases = undefined;
+      drawCompanionSubtabs("");
       const viewEl = $("nerv-view");
       viewEl.replaceChildren();
       const disabledPlugin = typeof NervExtensionRegistry !== "undefined"
@@ -1224,6 +1233,7 @@
         const card = document.createElement("section");
         card.className = "empty plugin-disabled-fallback";
         card.dataset.pluginDisabledFallback = disabledPlugin.id;
+        card.dataset.pluginFallbackState = disabledPlugin.state || "disabled";
         card.setAttribute("role", "status");
         const h2 = document.createElement("h2");
         h2.textContent = titleText;

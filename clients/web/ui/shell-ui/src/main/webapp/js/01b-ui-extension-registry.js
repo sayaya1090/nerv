@@ -3,10 +3,23 @@
   // Metadata fields (id, order, depends_on, permissions, extension_points) align with #1220 / #1221.
   const NervExtensionRegistry = (() => {
     const plugins = new Map();
+    const unregistered = new Map();
     const listeners = new Set();
 
     function safeDecode(value) {
       try { return decodeURIComponent(value); } catch { return value; }
+    }
+
+    function hasQueryParam(queryStr, key) {
+      const raw = String(queryStr || "").replace(/^\?/, "");
+      if (!raw) return false;
+      for (const part of raw.split("&")) {
+        if (!part) continue;
+        const eqIdx = part.indexOf("=");
+        const rawKey = eqIdx >= 0 ? part.slice(0, eqIdx) : part;
+        if (safeDecode(rawKey) === key) return true;
+      }
+      return false;
     }
 
     function normalizePath(raw) {
@@ -74,6 +87,10 @@
 
     function registerPlugin(desc) {
       const normalized = normalizeDescriptor(desc);
+      if (plugins.has(normalized.id)) {
+        throw new Error(`Plugin "${normalized.id}" is already registered`);
+      }
+      unregistered.delete(normalized.id);
       plugins.set(normalized.id, normalized);
       emitChange({ type: "register", id: normalized.id });
       return normalized;
@@ -82,6 +99,7 @@
     function unregisterPlugin(id) {
       const key = String(id || "").trim();
       if (!plugins.has(key)) return false;
+      unregistered.set(key, plugins.get(key));
       plugins.delete(key);
       emitChange({ type: "unregister", id: key });
       return true;
@@ -99,9 +117,15 @@
     }
 
     function isPluginEnabled(id) {
-      const entry = plugins.get(String(id || "").trim());
-      if (!entry) return true; // Unknown/server-only menu defaults to enabled
+      const key = String(id || "").trim();
+      if (unregistered.has(key)) return false;
+      const entry = plugins.get(key);
+      if (!entry) return true; // Unknown/server-only menu with no registration history stays compatible
       return entry.enabled;
+    }
+
+    function isPluginUnregistered(id) {
+      return unregistered.has(String(id || "").trim());
     }
 
     function getPlugin(id) {
@@ -157,8 +181,8 @@
       const effectiveMenus = resolveMenus(serverMenus);
       const search = String(queryStr || "");
 
-      // 1. Special built-in dashboard flow query route
-      if (path === "/work/runs" && search.includes("flow=") && effectiveMenus.some(m => m.id === "dashboard")) {
+      // 1. Special built-in dashboard flow query route (?flow or ?flow=abc -> dashboard; ?workflow=abc -> cases)
+      if (path === "/work/runs" && hasQueryParam(search, "flow") && effectiveMenus.some(m => m.id === "dashboard")) {
         return { id: "dashboard", title: translateFn("dashboard.flow", "Work flow"), path };
       }
 
@@ -195,7 +219,10 @@
       const path = normalizePath(rawPath);
       for (const p of plugins.values()) {
         if (p.enabled) continue;
-        if (matchesPluginRoute(p, path, queryStr)) return p;
+        if (matchesPluginRoute(p, path, queryStr)) return { ...p, state: "disabled" };
+      }
+      for (const p of unregistered.values()) {
+        if (matchesPluginRoute(p, path, queryStr)) return { ...p, state: "unregistered" };
       }
       return null;
     }
@@ -327,7 +354,9 @@
           menu: { id: "onboarding", path: "/onboarding", title: "Get Started · Onboarding", railGroup: "scope", showInRail: false, order: 95 }
         }
       ];
-      for (const b of builtins) registerPlugin(b);
+      for (const b of builtins) {
+        if (!plugins.has(b.id) && !unregistered.has(b.id)) registerPlugin(b);
+      }
     }
 
     registerBuiltinPlugins();
@@ -337,6 +366,7 @@
       unregisterPlugin,
       setPluginEnabled,
       isPluginEnabled,
+      isPluginUnregistered,
       getPlugin,
       listPlugins,
       resolveMenus,
