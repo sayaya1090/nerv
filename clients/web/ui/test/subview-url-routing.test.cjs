@@ -126,8 +126,10 @@ ${buildMatch[0]}\n${safeDecodeMatch[0]}\n${detailOfMatch[0]}\nreturn { buildAppU
   assert.equal(harness.detailOf("cases", "/work/cases/CASE-1"), "CASE-1");
   assert.equal(harness.detailOf("releases", "/releases/REL-1"), "REL-1");
 
-  // CASE-284 / CASE-285 / CASE-NERV-381: rail menu filter must retain {id: "seats", path: "/companions"}
-  assert.match(routingJs, /\(m\.id === "seats" && m\.path === "\/companions"\)/);
+  // CASE-284 / CASE-285 / CASE-NERV-381 / CASE-NERV-1276: rail menu filter must retain {id: "seats", path: "/companions"} via declarative registry
+  const registryJs = read("shell-ui/src/main/webapp/js/01b-ui-extension-registry.js");
+  assert.match(routingJs, /NervExtensionRegistry\.filterAcceptedServerMenus\(/);
+  assert.match(registryJs, /id:\s*"seats"[\s\S]*?acceptedPaths:\s*\["\/companions",\s*"\/seats"\]/);
   const demoSmoke = read("demo/demo-smoke.cjs");
   assert.match(demoSmoke, /href="\$\{base\}\/companions"/);
   assert.doesNotMatch(demoSmoke, /href="\$\{base\}\/seats"/);

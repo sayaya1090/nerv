@@ -972,3 +972,28 @@
       await refresh({silent:true});
     } catch(err){fail(err);}
   }
+
+  // CASE-NERV-1276: Register Companions (seats) as an independent Feature Plugin module
+  // owning seat inquiry live-tail merging and deactivation cleanup via explicit context.
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.attachFeatureModule("seats", {
+      routeHooks: {
+        mergeOutput(body, tails) {
+          let changed = false;
+          for (const turns of Object.values(body?.inquiries || {})) for (const turn of turns) {
+            const tail = tails.get(turn.run_id);
+            if (tail && turn.status === "running" && tail.latest_output && turn.answer !== tail.latest_output) {
+              turn.answer = tail.latest_output;
+              changed = true;
+            }
+          }
+          return changed;
+        }
+      },
+      onDeactivate(ctx) {
+        if (ctx?.state?.getMountedOutput?.()?.menu === "seats") {
+          ctx.state.setMountedOutput(undefined);
+        }
+      }
+    });
+  }
