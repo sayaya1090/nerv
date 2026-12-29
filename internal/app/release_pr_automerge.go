@@ -232,6 +232,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		if pr.Merged {
 			if candidateTarget {
 				targetMergeSHAs = append(targetMergeSHAs, pr.MergeSHA)
+				s.recoverReadbackMerge(ctx, releaseID, pr)
 			}
 			continue
 		}
@@ -352,6 +353,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 				Repo:      strings.TrimSpace(pr.Repo),
 				Number:    pr.Number,
 				URL:       strings.TrimSpace(pr.URL),
+				HeadSHA:   pr.HeadSHA,
 				MergeSHA:  mergeSHA,
 			}); mErr == nil {
 				_, _ = s.store.AppendCase(ctx, pr.CaseID, ledger.Event{
@@ -447,6 +449,14 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 				_, err := s.SyncRepoDocsToHubAtRef(bgCtx, relZone, wsID, repoPath, latestMergeSHA, caseID, "nerv-pr-sync", nil)
 				if err != nil {
 					log.Printf("release %s: sync docs at %s: %v", releaseID, latestMergeSHA, err)
+				} else if latestMergeSHA == updatedRel.Deployment.CandidateSHA {
+					for _, id := range updatedRel.IncludedCases {
+						if c, events, e := s.LoadCaseWithEvents(bgCtx, id); e == nil && c.State == caseflow.Coordinating {
+							if l := pendingPostMerge(events); l != nil && l.Check.Release == releaseID {
+								s.finishPostMerge(bgCtx, c, events, l)
+							}
+						}
+					}
 				}
 			}
 		}(updatedRel.Zone, updatedRel.WorkspaceID, updatedRel.TargetRepoID, branch, deployCaseID)

@@ -444,6 +444,13 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 		}
 	}
 	if decItem.Kind == caseflow.KindAgentClarify && option == "complete_without_changes" {
+		caseEvents, err := s.store.ReadCase(ctx, caseID, 0)
+		if err != nil {
+			return err
+		}
+		if pendingPostMerge(caseEvents) != nil {
+			return errors.New("병합 후 검증 증빙이 필요합니다")
+		}
 		if c.Repair != nil {
 			return errors.New("수정 배정은 독립 검증 후 완료할 수 있습니다")
 		}

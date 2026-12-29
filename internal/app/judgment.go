@@ -20,28 +20,43 @@ func (s *Service) judgeFor(z zone.Zone) port.JudgmentProvider {
 
 type completionWorkflowContext struct {
 	AutoPREnabled bool
+	PostMerge     *postMergeCheck
 }
 
 func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, request, report string, todos []CaseStep, changed bool, wf completionWorkflowContext) (port.Judgment, error) {
 	if j == nil {
 		return port.Judgment{}, nil
 	}
-	r, err := j.Judge(ctx,
-		"Assess whether the requested deliverable is fulfilled. A follow-up offer does not require user input. "+
-			"Pre-existing baseline or sandbox-restricted test failures unrelated to the requested change (when clearly reported) do not make a completed implementation incomplete. "+
-			"NERV harness automatically manages, commits, and closes the Git worktree after the agent turn ends; never mark a turn incomplete for worktree closing or committing. "+
-			"When auto_pr is true, NERV creates the commit, pushes the branch, and opens the pull request AFTER the agent turn ends; never mark a turn incomplete because a PR number or PR URL is not yet created. "+
-			"Do not mark complete if required todos remain pending/in_progress or if the agent stopped on an unresolved blocker without requesting operator input via ask_operator. "+
-			"Use verdict complete, incomplete, or needs_input (only when the user must supply a decision or missing information). For incomplete, include unmet requirements and the specific evidence needed in reason. For needs_input, ask the concrete question.",
-		map[string]any{
-			"goal":              goal,
-			"request":           request,
-			"result":            report,
-			"todos":             todos,
-			"repository_change": changed,
-			"auto_pr":           wf.AutoPREnabled,
-		},
-	)
+	phase := ""
+	if wf.PostMerge != nil && wf.AutoPREnabled && changed {
+		phase = "Assess only implementation and local verification. NERV will record the Hub lineage readback after PR merge. Lack of live nerv-pr-sync evidence alone is not incomplete. Never defer missing implementation, local tests, permissions, approval, security or independent QA. "
+	}
+	instruction := phase +
+		"Assess whether the requested deliverable is fulfilled. A follow-up offer does not require user input. " +
+		"Pre-existing baseline or sandbox-restricted test failures unrelated to the requested change (when clearly reported) do not make a completed implementation incomplete. " +
+		"NERV harness automatically manages, commits, and closes the Git worktree after the agent turn ends; never mark a turn incomplete for worktree closing or committing. " +
+		"When auto_pr is true, NERV creates the commit, pushes the branch, and opens the pull request AFTER the agent turn ends; never mark a turn incomplete because a PR number or PR URL is not yet created. " +
+		"Do not mark complete if required todos remain pending/in_progress or if the agent stopped on an unresolved blocker without requesting operator input via ask_operator. " +
+		"Use verdict complete, incomplete, or needs_input (only when the user must supply a decision or missing information). For incomplete, include unmet requirements and the specific evidence needed in reason. For needs_input, ask the concrete question."
+	input := map[string]any{
+		"goal":              goal,
+		"request":           request,
+		"result":            report,
+		"todos":             todos,
+		"repository_change": changed,
+		"auto_pr":           wf.AutoPREnabled,
+		"post_merge_check":  wf.PostMerge,
+	}
+	r, err := j.Judge(ctx, instruction, input)
+	// A judge may ask for the future readback even without a corresponding todo.
+	// Require a separate affirmative local verdict, never infer it from prose.
+	if err == nil && phase != "" && r.Verdict == "incomplete" && wf.PostMerge.deferred(CaseStep{Status: CaseStepPending, Title: r.Reason}) {
+		input["previous_objection"] = r.Reason
+		r, err = j.Judge(ctx, instruction+" Reassess pre-merge requirements once. Require explicit local evidence. Only the listed readback can wait.", input)
+	}
+	if phase != "" && r.Verdict == "incomplete" && strings.TrimSpace(r.Reason) == "" {
+		r.Reason = "병합 전 완료 증빙 부족"
+	}
 	if err != nil {
 		return r, err
 	}
@@ -170,6 +185,9 @@ func (s *Service) DiagnoseTeamRoleGaps(ctx context.Context, z zone.Zone) (RoleGa
 func (s *Service) assessCaseTurn(ctx context.Context, c *caseflow.Case, request, report string, steps []CaseStep, changed bool, wf completionWorkflowContext, out *port.RunOutput) (bool, string) {
 	v, err := evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, request, report, steps, changed, wf)
 	if err != nil {
+		if wf.PostMerge != nil {
+			return false, "병합 전 완료 평가 실패"
+		}
 		// Fall back to default harness completion handling when Judge output remains malformed after retries.
 		return false, ""
 	}

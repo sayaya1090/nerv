@@ -194,8 +194,12 @@ func (s *Service) reconcileCheckpoint(ctx context.Context, c *caseflow.Case, eve
 	if s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived || s.CaseRetryBlocker(ctx, c, events) != "" {
 		return hold("archived or retry blocked")
 	}
+	follow := pendingPostMerge(events)
 	if !finishing {
 		for _, step := range s.ListCaseSteps(c.ID, c.Zone, c.Zone) {
+			if follow != nil && follow.Check.tracked(step) {
+				continue
+			}
 			if step.Status != CaseStepDone && step.Status != CaseStepSkipped && !(step.Status == CaseStepFailed && step.Detail == checkpointBlock(cp)) {
 				return hold("unfinished step")
 			}
@@ -246,6 +250,18 @@ func (s *Service) reconcileCheckpoint(ctx context.Context, c *caseflow.Case, eve
 	reason := fmt.Sprintf("checkpoint %s integrated by %s#%d (%s)", cp.Head, pr.Repo, pr.Number, pr.MergeSHA)
 	if decision != "" {
 		add(ledger.DecisionResolved, decisionResolvedPayload{DecisionID: decision, Action: "custom_directive", CorrectionNote: reason, SourceZone: c.Zone})
+	}
+	if follow != nil {
+		if follow.Number != pr.Number || follow.HeadSHA != pr.HeadSHA || alreadyVerified {
+			return hold("post-merge target mismatch")
+		}
+		data, _ := json.Marshal(pr)
+		batch = append(batch, ledger.Event{Type: ledger.CasePRLinked, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: data},
+			hillMoveEvent(c, c.State, caseflow.Coordinating, spent, c.AssignedSeat, c.AssignedSession, "체크포인트 복구 · 병합 후 검증 대기"))
+		if err := s.appendCaseIfSeq(ctx, c.ID, seq, batch...); err != nil {
+			return nil, err
+		}
+		return &AutonomousSolveResult{CaseID: c.ID, ResultingHillState: caseflow.Coordinating, PullRequestURL: pr.URL, Output: "병합 후 검증 대기"}, nil
 	}
 	if !alreadyVerified {
 		batch = append(batch, hillMoveEvent(c, c.State, caseflow.Verified, spent, c.AssignedSeat, c.AssignedSession, reason))

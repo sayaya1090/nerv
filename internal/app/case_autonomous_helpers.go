@@ -121,6 +121,12 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 			return &autonomousSolvePrep{recovered: result}, nil
 		}
 	}
+	if c.State == caseflow.Coordinating && req.ConflictHeadBranch == "" {
+		if l := pendingPostMerge(events); l != nil {
+			p, _ := s.postMergeProgress(ctx, c, l)
+			return &autonomousSolvePrep{recovered: &AutonomousSolveResult{CaseID: c.ID, ResultingHillState: c.State, PullRequestURL: l.URL, Output: p.Reason + " · " + p.Next}}, nil
+		}
+	}
 	attempt := resolvedSolveAttempt(events)
 	if req.Dispatch.ResumeSeq != 0 {
 		attempt = work.Resume
@@ -374,7 +380,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 	prConn port.ExternalConnector,
 	prCreator port.PullRequestCreator,
 	usePR bool,
-	stepCondition string,
+	stepCondition string, check *postMergeCheck,
 ) autonomousIntegrationResult {
 	if c.BackMerge != nil {
 		if err := s.pushBackMergeResolution(ctx, c, seat, committedCell, stepID); err != nil {
@@ -399,7 +405,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 				return autonomousIntegrationResult{incompleteMsg: testErr.Error()}
 			}
 		}
-		createdPR, prErr := s.deliverCasePR(ctx, c, seat, sessID, stepID, committedCell, targetBranch, reportText, prConn, prCreator)
+		createdPR, prErr := s.deliverCasePR(ctx, c, seat, sessID, stepID, committedCell, targetBranch, reportText, prConn, prCreator, check)
 		if prErr != nil {
 			_ = checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell)
 			return autonomousIntegrationResult{escalateMsg: prErr.Error()}
@@ -517,6 +523,16 @@ func (s *Service) completeAutonomousVerified(
 			return *result, nil
 		}
 		return s.escalateAutonomousSolveFailure(ctx, c, archetype.Seat{SeatID: seatID}, sessID, spentMinutes, checkpointBlock(checkpoint))
+	}
+	if l := pendingPostMerge(events); l != nil {
+		reason := "PR 병합 후 nerv-pr-sync 계보 검증 대기 · " + l.HeadSHA
+		err := s.appendCaseIfSeq(ctx, c.ID, seq, hillMoveEvent(c, caseflow.CellRunning, caseflow.Coordinating, spentMinutes, seatID, sessID, reason))
+		var am *CaseAutoMergeResult
+		if err == nil && c.AutoMergeOnVerify {
+			result := s.autoMergePublishedCase(ctx, c.ID, true)
+			am = &result
+		}
+		return AutonomousSolveResult{CaseID: c.ID, SeatID: seatID, SessionID: sessID, Mode: "execute", AutoMergeResult: am, Output: outputText + "\n" + reason, MergeCommitSHA: mergeSHA, PullRequestURL: prURL, ResultingHillState: caseflow.Coordinating}, err
 	}
 	if c.BackMerge != nil {
 		err := s.appendCaseIfSeq(ctx, c.ID, seq, hillMoveEvent(c, caseflow.CellRunning, caseflow.Coordinating, spentMinutes, seatID, sessID, "충돌 해소 작업 종료 · 원격 병합 확인 대기"))

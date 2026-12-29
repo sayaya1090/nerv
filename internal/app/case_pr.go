@@ -97,7 +97,17 @@ func (s *Service) deliverCasePR(
 	summary string,
 	conn port.ExternalConnector,
 	prCreator port.PullRequestCreator,
+	checks ...*postMergeCheck,
 ) (result port.CreatedPR, deliveryErr error) {
+	var check *postMergeCheck
+	if len(checks) > 0 && checks[0] != nil {
+		copyCheck := *checks[0]
+		check = &copyCheck
+	}
+	if _, active := s.casePRPublishing.LoadOrStore(c.ID, struct{}{}); active {
+		return port.CreatedPR{}, fmt.Errorf("케이스 %s PR 발행 진행 중", c.ID)
+	}
+	defer s.casePRPublishing.Delete(c.ID)
 	var peerHead bool
 	stage := "시작 · 대상 확인"
 	if s.store != nil {
@@ -121,10 +131,17 @@ func (s *Service) deliverCasePR(
 		if err != nil {
 			return port.CreatedPR{}, err
 		}
-		if rel, e := s.caseRelease(ctx, current); e != nil {
+		rel, e := s.caseRelease(ctx, current)
+		if e != nil {
 			return port.CreatedPR{}, e
 		} else if rel.PRForbidden() {
 			return port.CreatedPR{}, fmt.Errorf("프로젝트 정책에서 PR 생성을 금지했습니다")
+		}
+		if check != nil {
+			if rel.ReleaseID == "" || rel.EffectiveReleaseBranch() != baseBranch || rel.WorkspaceID != current.WorkspaceID || rel.Zone != current.Zone || s.readbackBlocked(ctx, current, events) {
+				return port.CreatedPR{}, fmt.Errorf("병합 후 검증 대상 또는 승인 상태 확인 필요")
+			}
+			check.Release, check.Owner, check.RepoID = rel.ReleaseID, seat.SeatID, seat.RepoID
 		}
 		for _, pw := range CasePeerWork(events) {
 			if pw.Publication != nil && pw.SHA != "" && pw.Repo == seat.RepoID {
@@ -144,13 +161,38 @@ func (s *Service) deliverCasePR(
 		if err = s.recheckPeerRelease(ctx, current, seat.RepoID, baseBranch, committedCell); err != nil {
 			return port.CreatedPR{}, err
 		}
-	} else if c.TargetReleaseID != "" {
+	} else if c.TargetReleaseID != "" || check != nil {
 		return port.CreatedPR{}, fmt.Errorf("release ledger unavailable")
 	}
 	if !validCaseBranch(baseBranch) {
 		return port.CreatedPR{}, fmt.Errorf("PR target branch not confirmed")
 	}
 	remoteBranch := casePRBranchName(c.ID)
+	if check != nil && s.store != nil {
+		for _, pr := range c.PullRequests {
+			if pr.Connector == conn.Name() && strings.EqualFold(pr.Repo, conn.Target()) && pr.HeadBranch == remoteBranch && pr.BaseBranch == baseBranch && pr.HeadSHA == committedCell.HeadSHA {
+				events, e := s.store.ReadCase(ctx, c.ID, 0)
+				if e != nil {
+					return port.CreatedPR{}, e
+				}
+				if old := pendingPostMerge(events); old != nil && old.HeadSHA == pr.HeadSHA && old.Number == pr.Number && old.Connector == pr.Connector && old.Repo == pr.Repo && old.Check.Release == check.Release {
+					if err := verifyPeerPR(ctx, conn, pr.Number, remoteBranch, baseBranch, pr.HeadSHA); err != nil {
+						return port.CreatedPR{}, err
+					}
+					sources, _, e := s.casePRSources(ctx, c, conn)
+					if e != nil {
+						return port.CreatedPR{}, e
+					}
+					if len(sources) > 0 {
+						if e = s.linkCasePRSources(ctx, c, conn, pr, sources); e != nil {
+							return port.CreatedPR{}, e
+						}
+					}
+					return port.CreatedPR{Number: pr.Number, URL: pr.URL, HeadRef: remoteBranch, BaseRef: baseBranch, Reused: true}, nil
+				}
+			}
+		}
+	}
 	stage = "브랜치 푸시"
 	push := pusher.PushWorkBranch
 	if peerHead {
@@ -161,6 +203,13 @@ func (s *Service) deliverCasePR(
 			return port.CreatedPR{}, fmt.Errorf("피어 수정 보호를 위한 fast-forward 푸시 미지원")
 		}
 		push = ff.PushWorkBranchFF
+	}
+	if check != nil && !peerHead {
+		if ff, ok := s.cells.(interface {
+			PushWorkBranchFF(context.Context, port.Cell, string, string) error
+		}); ok {
+			push = ff.PushWorkBranchFF
+		}
 	}
 	if err := push(ctx, committedCell, remoteBranch, prCreator.PushAuthToken()); err != nil {
 		return port.CreatedPR{}, fmt.Errorf("원격 브랜치(%s) 푸시 실패: %w", remoteBranch, err)
@@ -222,13 +271,17 @@ func (s *Service) deliverCasePR(
 			Body:       description,
 		})
 		if err != nil {
+			if strings.Contains(err.Error(), "HTTP 403") {
+				stage = "외부 API HTTP 403 · 커넥터 권한과 호출 제한 확인 후 기존 브랜치 재사용"
+				return port.CreatedPR{}, fmt.Errorf("PR 생성 실패(%s) · %s (%s): %w", conn.Name(), stage, remoteBranch, err)
+			}
 			return port.CreatedPR{}, fmt.Errorf("PR 생성 실패(%s): %w", conn.Name(), err)
 		}
 	}
 	if created.BaseRef != "" && created.BaseRef != baseBranch {
 		return port.CreatedPR{}, branchMismatch(created.BaseRef, baseBranch)
 	}
-	if peerHead {
+	if peerHead || check != nil {
 		if created.Number <= 0 || created.URL == "" || created.HeadRef != remoteBranch || created.BaseRef != baseBranch {
 			return created, fmt.Errorf("부모 PR 대상 확인 실패")
 		}
@@ -246,7 +299,7 @@ func (s *Service) deliverCasePR(
 		created.URL = pr.URL
 	}
 	if s.store != nil {
-		if prPayload, mErr := json.Marshal(caseflow.CasePullRequest{
+		if prPayload, mErr := json.Marshal(postMergeLink{Check: check, CasePullRequest: caseflow.CasePullRequest{
 			Connector:  strings.TrimSpace(conn.Name()),
 			Repo:       strings.TrimSpace(conn.Target()),
 			Number:     created.Number,
@@ -255,7 +308,7 @@ func (s *Service) deliverCasePR(
 			BaseBranch: baseBranch,
 			HeadSHA:    strings.TrimSpace(committedCell.HeadSHA),
 			Title:      title,
-		}); mErr == nil {
+		}}); mErr == nil {
 			stage = "PR 이력 연결"
 			_, linkErr := s.store.AppendCase(ctx, c.ID, ledger.Event{
 				Type:   ledger.CasePRLinked,

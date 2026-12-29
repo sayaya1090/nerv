@@ -95,6 +95,7 @@ type RuntimeConfigBundle struct {
 // Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
+	casePRPublishing sync.Map // case ID -> active PR writer
 	seatMemoryMu sync.Mutex
 	peerRuntimeState
 	archiveRegistryState
