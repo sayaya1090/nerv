@@ -1023,7 +1023,9 @@
   }
 
   let dockPinnedToBottom = true;
+  let dockRenderedSeatId = "";
   let dockScrollRaf = 0;
+  let dockForceScrollPending = false;
   let dockSuppressScrollSync = 0;
 
   function withDockScrollGuard(fn) {
@@ -1031,14 +1033,20 @@
     try {
       fn();
     } finally {
-      requestAnimationFrame(() => {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            dockSuppressScrollSync = Math.max(0, dockSuppressScrollSync - 1);
+          });
+        });
+      } else {
         dockSuppressScrollSync = Math.max(0, dockSuppressScrollSync - 1);
-      });
+      }
     }
   }
 
   function syncDockScrollButton() {
-    if (dockSuppressScrollSync > 0) return;
+    if (dockSuppressScrollSync > 0 || dockForceScrollPending) return;
     const box = $("dock-messages");
     const btn = $("dock-scroll-bottom");
     if (!box) return;
@@ -1052,8 +1060,9 @@
     if (!box) return;
     if (!force && !dockPinnedToBottom) return;
     dockPinnedToBottom = true;
+    if (force) dockForceScrollPending = true;
     const apply = () => {
-      if (!dockPinnedToBottom) return;
+      if (!dockForceScrollPending && !dockPinnedToBottom) return;
       withDockScrollGuard(() => {
         if (Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) > 1) {
           box.scrollTop = box.scrollHeight;
@@ -1062,14 +1071,17 @@
       const btn = $("dock-scroll-bottom");
       if (btn) btn.hidden = true;
     };
+    if (force) apply();
     if (typeof requestAnimationFrame !== "function") {
       apply();
+      dockForceScrollPending = false;
       return;
     }
     if (!dockScrollRaf) {
       dockScrollRaf = requestAnimationFrame(() => {
         dockScrollRaf = 0;
         apply();
+        dockForceScrollPending = false;
       });
     }
   }

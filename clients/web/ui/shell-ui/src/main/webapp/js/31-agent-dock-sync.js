@@ -38,6 +38,9 @@
     if ($("dock-input")) $("dock-input").value = "";
     if ($("dock-send")) $("dock-send").disabled = false;
     dockSeatId = "";
+    dockRenderedSeatId = "";
+    dockPinnedToBottom = true;
+    dockForceScrollPending = false;
     dockSeats = [];
     dockMessagesBySeat = Object.create(null);
     dockSessionBySeat = Object.create(null);

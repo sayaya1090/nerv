@@ -735,11 +735,12 @@
       seatSel.addEventListener("change", () => {
         resetDockDestination();
         dockSeatId = seatSel.value;
+        dockPinnedToBottom = true;
         if (dockOpen) markDockSeatRead(dockSeatId);
         updateDockSeatTitle();
         emitDockTarget();
         emitDockBusy();
-        renderDockMessages();
+        renderDockMessages({forceBottom: true});
         restoreSeatDraft();
       });
     }

@@ -1189,11 +1189,18 @@
     }
   }
 
-  function renderDockMessages() {
+  function renderDockMessages({forceBottom = false} = {}) {
     updateDockHeaderCounts();
     const box = $("dock-messages");
     const messages = getDockMessages();
     if (!box) return;
+    const seatChanged = dockRenderedSeatId !== dockSeatId;
+    dockRenderedSeatId = dockSeatId;
+    const shouldStickToBottom = forceBottom || seatChanged || dockPinnedToBottom;
+    const prevScrollTop = box.scrollTop;
+    if (shouldStickToBottom) {
+      dockPinnedToBottom = true;
+    }
     withDockScrollGuard(() => {
       box.replaceChildren();
       if (messages.length === 0) {
@@ -1206,8 +1213,18 @@
       for (const msg of messages) {
         box.append(buildDockMessageNode(msg));
       }
+      if (shouldStickToBottom) {
+        box.scrollTop = box.scrollHeight;
+      } else {
+        box.scrollTop = prevScrollTop;
+      }
     });
-    if (messages.length > 0) scrollDockToBottom(true);
+    if (shouldStickToBottom && messages.length > 0) {
+      scrollDockToBottom(true);
+    } else if (messages.length === 0) {
+      const btn = $("dock-scroll-bottom");
+      if (btn) btn.hidden = true;
+    }
     syncDockStopButton();
     syncDockSessionControlsBar();
     syncDockFactsBar();
