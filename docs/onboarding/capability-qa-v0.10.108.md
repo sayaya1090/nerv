@@ -1,8 +1,8 @@
 # v0.10.108 선택 기능 조합 검증 · #1264
 
-**부분 검증, 릴리즈 통과 판정 보류** · 2026-12-29 21:19–21:24 UTC · REL-2026.12.30-v0.10.108
+**QA 실패 · CI 접근 회수 후 승격 허용 및 범용 API 미포함** · 2026-12-29 21:19–21:28 UTC · REL-2026.12.30-v0.10.108
 
-[후보 51ac27f1599f3201b565398ddff181c95b774d07](https://github.com/sayaya1090/nerv/commit/51ac27f1599f3201b565398ddff181c95b774d07)와 작업트리 HEAD가 일치했다. 임시 JSONL과 HTTP 테스트 서버, 모의 제공자, 브라우저용 모의 응답을 사용했다. 후보에 추가한 회귀 테스트만 별도 실행했다. 운영 설정과 실행 코드는 변경하지 않았다.
+[후보 51ac27f1599f3201b565398ddff181c95b774d07](https://github.com/sayaya1090/nerv/commit/51ac27f1599f3201b565398ddff181c95b774d07)에서 검증을 시작했다. 재개 시 작업트리 HEAD 44a66da1은 같은 후보 위에 #1264의 테스트와 문서만 추가한 하네스 커밋이다. 21:28 UTC에 릴리즈 후보는 그대로였다. 임시 JSONL과 HTTP 테스트 서버, 모의 제공자, 브라우저용 모의 응답을 사용했다. 추가 회귀 테스트는 동일 후보의 서버 구현에 연결했다. 운영 설정과 실행 코드는 변경하지 않았다.
 
 Release QA 독립 확인(CASE-peer-ca19cdf174f924b042de4d7197756dc8, 21:19:26 UTC)에서도 같은 SHA에서 빈 등록소, v1, 의존성과 설정 관련 Go 검사, Node 모델 13건과 자산 검사는 통과했고 [#1260](https://github.com/sayaya1090/nerv/issues/1260)은 미포함이었다. 아래 HTTP 조합과 브라우저 결과는 이 작업트리에서 추가 확인했다.
 
@@ -20,7 +20,7 @@ generic GET 404 {"error":"unknown API endpoint"}
 
 ## 설정 API와 업무 실행
 
-[추가 회귀 TestCapabilityMatrix1264](../../internal/adapter/web/capability_matrix_test.go)는 같은 변경안을 POST /api/capabilities/preview와 PUT /api/capabilities에 보낸다. 11개 모두 기대와 일치했다. GET으로 미리보기와 거부 후 revision 유지, 적용 성공 때만 revision 변경을 확인했다. 제공자는 등록소에 넣은 모의 기능이다.
+[추가 회귀 TestCapabilityMatrix1264](../../internal/adapter/web/capability_matrix_test.go)는 같은 변경안을 POST /api/capabilities/preview와 PUT /api/capabilities에 보낸다. 설정 API 11개 조합은 모두 기대와 일치했으나 실행 검사는 실패했다. GET으로 미리보기와 거부 후 revision 유지, 적용 성공 때만 revision 변경을 확인했다. 제공자는 등록소에 넣은 모의 기능이다.
 
 | 조건 | 기대 | 실제 미리보기와 저장 |
 |---|---|---|
@@ -36,7 +36,27 @@ generic GET 404 {"error":"unknown API endpoint"}
 | 사용 중인 저장소 기능 해제 | 연쇄 해제 거부 | 단계의 repository.git invalid_provider |
 | 저장한 필수 CI 접근 회수 | 거부 | ci.checks missing_capability 오류 |
 
-별도 관찰에서 마지막 조건으로 프로젝트 이름만 변경한 UpsertProject는 성공했다. [실행 검사](../../internal/app/capability.go)는 저장소와 등록 여부를 확인하며 [저장 설정 검사](../../internal/app/feature_settings.go)는 활성 상태와 버전을 확인한다. 이름 변경 성공으로 실제 배포 관문 우회를 단정할 수 없다. CI 권한 회수 후 실제 실행 직전 차단은 후속 후보에서 모의 배포 호출 수로 확인해야 한다.
+### 승격 시점의 접근 권한 재검사 실패
+
+[회귀 테스트](../../internal/adapter/web/capability_matrix_test.go)에서 실제 설정 API로 필수 CI를 저장한 다음 임시 원장에 준비 완료 상태의 스테이징 릴리즈를 넣었다. 각 조건에서 워크스페이스의 접근 목록을 설정하고 저장소에서 `ci_gate=enabled`가 유지됨을 확인했다. [DeployReleaseStage](../../internal/app/delivery_deploy.go)를 호출한 뒤 ListReleases로 원장 반영 결과를 조회했다.
+
+| 조건 | 기대 | 재조회 결과 |
+|---|---|---|
+| 저장소와 CI 접근 유지 | 승격 | released, 통과 |
+| 저장소만 회수 | 거부 및 상태 유지 | ready_for_deploy, capability unavailable, 통과 |
+| CI만 회수 | 거부 및 상태 유지 | **released, 오류 없음, 실패** |
+
+[설정 API](../../internal/adapter/web/capability_preview.go)는 워크스페이스에 허용된 CI 자원만 판정기에 넣는다. [실행 검사](../../internal/app/capability.go)는 저장소 자원과 stages 활성 여부만 전달한다. [저장 설정 검사](../../internal/app/feature_settings.go)는 활성 상태와 버전을 확인하지만 저장한 ci_gate 옵션을 실행 판정에 전달하지 않는다. 따라서 저장 시 적용된 조건부 의존성이 승격 시 빠진다. [#1259](https://github.com/sayaya1090/nerv/issues/1259) 실행 재검사와 [#1261](https://github.com/sayaya1090/nerv/issues/1261) 저장 설정 연계에 대한 회귀다. 외부 배포 커넥터가 없는 합성 원장에서 상태 전이까지 확인했다. 운영 배포나 별도 워크플로 검사 우회 여부까지 입증한 결과는 아니다.
+
+```text
+--- PASS: TestCapabilityMatrix1264/allowed
+--- PASS: TestCapabilityMatrix1264/repo-revoked
+CI access removed preview/apply valid=false diagnostic=missing_capability
+ci_gate=enabled state=released stages=map[stage:released] err=<nil>
+--- FAIL: TestCapabilityMatrix1264/ci-revoked
+POST create expected state=review revision=1, got HTTP 404 {"error":"unknown API endpoint"}
+--- FAIL: TestCapabilityDocumentApproval1264
+```
 
 ## 기존 회귀와 호환 범위
 
@@ -57,9 +77,9 @@ generic GET 404 {"error":"unknown API endpoint"}
 
 ```sh
 git rev-parse HEAD
-git grep -l 'generic-stages\|GenericStage' HEAD -- internal
+git grep -l 'generic-stages\|GenericStage' 51ac27f1 -- internal
 go test -count=1 ./internal/arch ./internal/adapter/config ./internal/core/capability ./internal/core/delivery
-go test -race -count=1 ./internal/adapter/web ./internal/app ./internal/adapter/store/jsonl -run '^Test(Capability.*|FeatureSettings.*)$'
+go test -race -count=2 -v ./internal/adapter/web ./internal/app ./internal/adapter/store/jsonl -run '^Test(Capability.*|FeatureSettings.*)$'
 go test -count=1 ./internal/adapter/web ./internal/app -run '^Test(Onboarding.*|Setup.*|ProjectBackMergePolicy|CustomBackMergeAfterRestart|BackMergeRequiresCIForExactHead|ReleaseDecisions_LegacyCaseStreamDeployApproveCompatible|StageMilestoneGatingBlocksDownstreamCIUntilUpstreamReleased|DeployReleaseStageEnforcesUpstreamOrderAndSequentialPromotion|ReleaseReplanInvalidatesVerificationAcrossReplay|UpdateReleasePlan_ResetFromStagePreservesUpstream|PinnedPublicationAcrossRestart|RecoveryOnlyPlanAndReplay)$'
 node docs/onboarding/check-examples.cjs <clients/web/ui/shell-ui/src/main/webapp/js/24-setup-wizard-model.js
 cd clients/web/ui
@@ -72,8 +92,8 @@ do
 done
 ```
 
-릴리즈 조회의 CI 종합 상태는 마지막 확인 시 `missing`이었다. Go 4개 패키지 전체와 선택 회귀 및 race 3개 패키지 통과. Node 선택 24/24, assembleConsole 성공. 실제 설치 데이터 이관, 외부 GitHub·GitLab, 운영 배포·승인·면제는 수행하지 않았다.
+릴리즈 조회의 CI 종합 상태는 마지막 확인 시 `missing`이었다. Go 4개 패키지 전체와 기존 선택 회귀는 통과했다. 추가 검사를 포함한 race 실행에서 app과 jsonl은 통과했으며 web은 두 번 모두 위 두 테스트로 실패했다. 데이터 경쟁 보고는 없었다. Node 선택 24/24, assembleConsole 성공. 실제 설치 데이터 이관, 외부 GitHub·GitLab, 운영 배포·승인·면제는 수행하지 않았다.
 
 ## 재검증 조건
 
-#1260 포함 후 새 후보 SHA를 고정하고 위 검사를 반복한다. TestGenericStageDocument가 실제 실행되는지 확인하고 저장소 없는 범용 단계의 재시작·승격 및 소프트웨어 단계의 저장소 누락·PR 금지·CI 회수 시 거부를 대조한다. 기존 설치에서 workspace나 프로젝트 식별자가 없는 경로까지 차단된다고 추정하지 않는다. 모의 UI와 실제 서버를 연결해 온보딩 → 설정 → 실행의 결과가 일치하는지 재확인한 뒤 별도로 판정한다.
+#1260 포함과 필수 CI 실행 검사 수정 후 새 후보 SHA를 고정하고 위 검사를 반복한다. TestGenericStageDocument가 실제 실행되는지 확인하고 저장소 없는 범용 단계의 재시작·승격 및 소프트웨어 단계의 저장소 누락·PR 금지·CI 회수 시 거부를 대조한다. 기존 설치에서 workspace나 프로젝트 식별자가 없는 경로까지 차단된다고 추정하지 않는다. 모의 UI와 실제 서버를 연결해 온보딩 → 설정 → 실행의 결과가 일치하는지 재확인한 뒤 별도로 판정한다.
