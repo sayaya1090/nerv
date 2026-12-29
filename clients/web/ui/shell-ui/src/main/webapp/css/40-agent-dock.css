@@ -1283,7 +1283,8 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 .dock-msg-time {
   flex: 0 0 auto;
   white-space: nowrap;
-  font-family: var(--nerv-font-mono);
+  font-family: var(--nerv-font-sans);
+  font-variant-numeric: tabular-nums;
   font-size: var(--md-sys-typescale-label-small-size);
   line-height: 1.2;
   color: var(--md-sys-color-on-surface-variant);

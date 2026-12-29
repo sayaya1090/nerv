@@ -334,39 +334,44 @@ async function auditCase(browser, { width, height, theme, lang, screenPath, tag,
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
-    const cases = [
-      // 1. dashboard
-      { width: 1440, height: 900, theme: "light", lang: "ko", screenPath: "/dashboard", tag: "dash-1440-light-ko" },
-      { width: 1440, height: 900, theme: "dark",  lang: "en", screenPath: "/dashboard", tag: "dash-1440-dark-en" },
-      { width: 390,  height: 844, theme: "light", lang: "ko", screenPath: "/dashboard", tag: "dash-390-light-ko" },
-      { width: 390,  height: 844, theme: "dark",  lang: "en", screenPath: "/dashboard", tag: "dash-390-dark-en" },
-      // 2. work
-      { width: 1440, height: 900, theme: "light", lang: "ko", screenPath: "/work", tag: "work-1440-light-ko" },
-      { width: 390,  height: 844, theme: "dark",  lang: "en", screenPath: "/work", tag: "work-390-dark-en" },
-      // 3. cases
-      { width: 1440, height: 900, theme: "light", lang: "ko", screenPath: "/cases", tag: "cases-1440-light-ko" },
-      { width: 390,  height: 844, theme: "dark",  lang: "en", screenPath: "/cases", tag: "cases-390-dark-en" },
-      // 4. releases
-      { width: 1440, height: 900, theme: "light", lang: "en", screenPath: "/releases", tag: "rel-1440-light-en" },
-      { width: 390,  height: 844, theme: "dark",  lang: "ko", screenPath: "/releases", tag: "rel-390-dark-ko" },
-      // 5. companions
-      { width: 1440, height: 900, theme: "light", lang: "ko", screenPath: "/companions", tag: "comp-1440-light-ko" },
-      { width: 390,  height: 844, theme: "dark",  lang: "en", screenPath: "/companions", tag: "comp-390-dark-en" },
-      // 6. agents
-      { width: 1440, height: 900, theme: "dark",  lang: "ko", screenPath: "/agents", tag: "agents-1440-dark-ko" },
-      { width: 390,  height: 844, theme: "light", lang: "en", screenPath: "/agents", tag: "agents-390-light-en" },
-      // 7. agent-dock
-      { width: 1440, height: 900, theme: "light", lang: "ko", screenPath: "/dashboard", tag: "dock-1440-light-ko", openDock: true },
-      { width: 390,  height: 844, theme: "dark",  lang: "en", screenPath: "/dashboard", tag: "dock-390-dark-en", openDock: true },
-      // 8. settings
-      { width: 1440, height: 900, theme: "light", lang: "en", screenPath: "/settings", tag: "settings-1440-light-en" },
-      { width: 390,  height: 844, theme: "dark",  lang: "ko", screenPath: "/settings", tag: "settings-390-dark-ko" },
-      // 9. setup
-      { width: 1440, height: 900, theme: "light", lang: "ko", screenPath: "/setup", tag: "setup-1440-light-ko" },
-      { width: 390,  height: 844, theme: "dark",  lang: "en", screenPath: "/setup", tag: "setup-390-dark-en" }
+    const screens = [
+      { key: "dash", screenPath: "/dashboard" },
+      { key: "work", screenPath: "/work" },
+      { key: "cases", screenPath: "/cases" },
+      { key: "rel", screenPath: "/releases" },
+      { key: "comp", screenPath: "/companions" },
+      { key: "agents", screenPath: "/agents" },
+      { key: "dock", screenPath: "/dashboard", openDock: true },
+      { key: "settings", screenPath: "/settings" },
+      { key: "setup", screenPath: "/setup" }
     ];
-    for (const c of cases) await auditCase(browser, c);
-    console.log(`PASS md3-typography-audit (${MODE}, ${cases.length} views across 9 screens)`);
+    const matrix = [
+      { width: 1440, height: 900, theme: "light", lang: "ko" },
+      { width: 1440, height: 900, theme: "dark",  lang: "en" },
+      { width: 390,  height: 844, theme: "light", lang: "en" },
+      { width: 390,  height: 844, theme: "dark",  lang: "ko" }
+    ];
+    const cases = [];
+    for (const s of screens) {
+      for (const m of matrix) {
+        cases.push({
+          ...m,
+          screenPath: s.screenPath,
+          openDock: Boolean(s.openDock),
+          tag: `${s.key}-${m.width}-${m.theme}-${m.lang}`
+        });
+      }
+    }
+    const CONCURRENCY = 4;
+    let cursor = 0;
+    const workers = Array.from({ length: CONCURRENCY }, async () => {
+      while (cursor < cases.length) {
+        const idx = cursor++;
+        await auditCase(browser, cases[idx]);
+      }
+    });
+    await Promise.all(workers);
+    console.log(`PASS md3-typography-audit (${MODE}, ${cases.length} views across ${screens.length} screens: 1440/390 x light/dark x ko/en)`);
   } finally {
     await browser.close();
   }
