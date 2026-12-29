@@ -142,9 +142,9 @@ test('CASE-NERV-977: dashboard renders 1x4/2x2 KPI strip, prioritized actions be
   assert.match(dashCss, /@media\s*\(max-width:\s*880px\)[\s\S]*\.dash-metrics\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
 
   // Actions rendered before releases in DOM order (mobile actions-first) and separated live/candidate release groups
-  const idxActions = dashJs.indexOf('section("actions")');
-  const idxReleases = dashJs.indexOf('section("releases")');
-  const idxActiveWork = dashJs.indexOf('section("activeWork"');
+  const idxActions = dashJs.indexOf('dash-box dash-actions');
+  const idxReleases = dashJs.indexOf('dash-box dash-releases');
+  const idxActiveWork = dashJs.indexOf('dash-box dash-activeWork');
   assert.ok(idxActions > 0 && idxReleases > idxActions && idxActiveWork > idxReleases, 'DOM order must be actions -> releases -> activeWork');
   assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"live"/);
   assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"candidates"/);
@@ -345,10 +345,10 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semant
   const idxWorkloadsSlot = dashJs.indexOf('dataset.dashSlot = "workloads"');
   const idxOverviewSlot = dashJs.indexOf('dataset.dashSlot = "overview"');
   assert.ok(idxWorkloadsSlot > 0 && idxOverviewSlot > idxWorkloadsSlot, 'workloads slot must precede overview slot');
-  assert.match(dashJs, /section\("flow",\s*list \? "" : "dash-span-full"\)/);
+  assert.match(dashJs, /dash-box dash-flow"\s*\+\s*\(list \? "" : " dash-span-full"\)/);
   assert.match(dashJs, /metric\.dataset\.tone\s*=\s*tone/);
-  assert.match(dashJs, /if \(hasWorkloads\)\s*\{\s*if \(detailsSlot\) detailsSlot\.replaceChildren\(\);\s*return;\s*\}/);
-  assert.match(dashJs, /add\(gateRow,"md-linear-progress","dash-gate-bar"\)/);
+  assert.match(dashJs, /if \((?:list \|\| )?hasWorkloads\)\s*\{\s*if \(detailsSlot\) detailsSlot\.replaceChildren\(\);/);
+  assert.match(dashJs, /add\(gateRow,\s*"md-linear-progress",\s*"dash-gate-bar"\)/);
   assert.match(dashJs, /dash-release-state-badge/);
   assert.match(dashJs, /dash-blocker-mobile-chip/);
   assert.match(dashJs, /dash-release-more-fold/);
@@ -370,4 +370,73 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semant
     assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
     assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
   }
+});
+
+test('CASE-NERV-1150: dashboard uses stable per-section signatures excluding data.at/latest_output, patches topbar in-place, and splits grid sections cleanly', () => {
+  const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+
+  assert.match(dashJs, /renderPanel\(topbarSlot,\s*"dashboard-topbar",\s*"v1"/, 'dashboard-topbar must mount once with static key v1');
+  assert.match(dashJs, /renderPanel\(overviewSlot,\s*"dashboard-grid-shell",\s*"v1"/, 'dashboard-grid-shell must mount once with static key v1');
+  assert.match(dashJs, /renderPanel\(grid,\s*"dashboard-flow",\s*flowSig/);
+  assert.match(dashJs, /renderPanel\(grid,\s*"dashboard-actions",\s*actionsSig/);
+  assert.match(dashJs, /renderPanel\(grid,\s*"dashboard-releases",\s*releasesSig/);
+  assert.match(dashJs, /renderPanel\(detailsSlot,\s*"dashboard-details",\s*detailsSig/);
+  assert.doesNotMatch(dashJs, /const overviewKey\s*=\s*JSON\.stringify\(\{\.\.\.data/, 'must not hash raw data with volatile data.at/latest_output');
+
+  const baseData = (overrides = {}) => ({
+    at: overrides.at ?? 1700000000000,
+    errors: overrides.errors ?? [],
+    cases: [{
+      case_id: 'CASE-101',
+      goal: 'Running work',
+      state: 'cell_running',
+      zone: 'secure',
+      workspace_id: 'nerv',
+      assigned_seat: 'ui-ux',
+      updated_at: overrides.updatedAt ?? '2026-12-29T00:00:00Z',
+      active_runs: [{ run_id: 'RUN-1', latest_output: overrides.latestOutput ?? 'chunk 1', updated_at: overrides.updatedAt ?? '2026-12-29T00:00:00Z' }]
+    }],
+    runs: [],
+    routines: [],
+    decisions: [],
+    releases: [{
+      release: { release_id: 'REL-1', version: 'v0.10.105', state: 'testing', deployment: { candidate_sha: 'abcdef01' } },
+      readiness: { milestones_passed: overrides.passed ?? 2, milestones_total: 4, blockers: ['staging'] }
+    }],
+    seats: { 'ui-ux': { seat_id: 'ui-ux', display_name: 'UI/UX' } }
+  });
+
+  const makeSigs = (d, lang = 'ko') => {
+    context.lang = lang;
+    const model = context.dashboardModel(d, 'secure', 'nerv', { type: '', seat_id: '', status: '' });
+    return context.buildDashboardSectionSignatures({
+      model,
+      data: d,
+      list: false,
+      filters: { type: '', seat_id: '', status: '' },
+      incomplete: false,
+      hasWorkloads: false,
+      seatName: id => (id === 'ui-ux' ? 'UI/UX' : id),
+      hasWorkMenu: true,
+      hasReleasesMenu: true,
+      label: k => k,
+      lang
+    });
+  };
+
+  const s1 = makeSigs(baseData({ at: 1000, latestOutput: 'line 1', updatedAt: '2026-12-29T00:00:01Z' }));
+  const s2 = makeSigs(baseData({ at: 9999, latestOutput: 'line 2 streaming...', updatedAt: '2026-12-29T00:00:59Z' }));
+  assert.equal(s1.flowSig, s2.flowSig, 'flowSig must ignore data.at and latest_output');
+  assert.equal(s1.actionsSig, s2.actionsSig, 'actionsSig must ignore data.at and latest_output');
+  assert.equal(s1.releasesSig, s2.releasesSig, 'releasesSig must ignore data.at and latest_output');
+  assert.equal(s1.detailsSig, s2.detailsSig, 'detailsSig must ignore data.at and latest_output');
+
+  const sRel = makeSigs(baseData({ at: 9999, passed: 4 }));
+  assert.notEqual(s1.releasesSig, sRel.releasesSig, 'releasesSig must change when release readiness changes');
+  assert.equal(s1.flowSig, sRel.flowSig, 'flowSig must remain unchanged on release-only change');
+  assert.equal(s1.actionsSig, sRel.actionsSig, 'actionsSig must remain unchanged on release-only change');
+
+  const sEn = makeSigs(baseData({ at: 1000 }), 'en');
+  assert.notEqual(s1.flowSig, sEn.flowSig, 'signatures must update when lang changes');
+  assert.notEqual(s1.releasesSig, sEn.releasesSig, 'releasesSig must update when lang changes');
 });
