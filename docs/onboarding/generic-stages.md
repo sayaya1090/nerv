@@ -42,3 +42,26 @@ secure 워크스페이스에서 별도 ID로 생성한다. 서버가 지원하�
 [미리보기](dependency-resolution.md)에서 `{"contract_version":1,"changes":{"stages":{"enabled":true,"options":{"stage_kind":"generic"}}}}`은 신규 범용 설정이다. 기존 소프트웨어 바인딩을 이 요청으로 전환할 수 없다. 별도 문서 API는 소프트웨어와 공존한다.
 
 PR 허용만으로 자동화를 요구하지 않는다. PR 자동화에는 호스팅과 관리 능력이 필요하다. PR 금지 시 역병합은 disabled만 허용한다. CI 자동 관문은 대상·구역·소속이 일치하는 상태 조회 연결이 필요하고 dispatch는 실행 기능도 요구한다. 온보딩의 역병합 준비 진단은 기존처럼 저장 유효성과 분리한다. 실행 시 릴리즈에 고정된 정책과 관문을 적용하고 현재 연결 및 접근 범위를 다시 확인한다.
+
+## 실행 직전 검사와 회귀 근거
+
+기존 설치에서 새 저장소 입력을 생략하는 것과 기존 repo 기능을 명시적으로 비활성화하는 것은 다르다. 전자는 워크스페이스에 배정된 등록 저장소를 사용할 수 있다. 후자는 저장소를 사용하는 소프트웨어 작업을 차단한다. 등록소에 repository.git 선언이 있어도 실제 대상과 소속 확인을 대신할 수 없다.
+
+설정 저장소를 제공하는 호스트에서는 프로젝트 변경·릴리즈 계획·실행 시 노드, 구역, 워크스페이스에 맞는 설정을 다시 읽는다. 저장된 CI·PR 옵션은 릴리즈에 고정한 정책에 추가로 적용한다. CI 접근 회수, 사용할 수 없는 제공자 지정, 읽기 실패, 범용 설정을 통한 소프트웨어 실행은 거부한다. 설정 포트가 없는 기존 호스트는 기존 프로젝트와 릴리즈 관문을 유지한다.
+
+| 검사 | 관측 결과 |
+|---|---|
+| [TestGenericStageDocument](../../internal/adapter/web/generic_stage_test.go) | 검토 후와 승격 후 서버 재시작 및 재조회 성공. 증빙 누락 400, 승인 전 승격 409, 다른 워크스페이스 404. 승인된 전이 4건만 기록됐고 checkout과 GitOps 호출은 각각 0건 |
+| [TestCapabilityPreview](../../internal/adapter/web/capability_preview_test.go) | 저장소 없는 신규 범용 설정 허용, 소프트웨어 대상 누락·기존 바인딩의 범용 전환 거부, 기존 저장소 재사용 및 소속 회수 확인 |
+| [TestSoftwareStageGates, TestSoftwareStageSnapshot](../../internal/app/software_stage_test.go) | 수동·PR·역병합·CI 조합 11개와 기존 스냅샷 검사 통과. 수동 프로젝트로 바꾸어도 고정 CI가 유지되며 보조 대상 누락과 PR 금지 상태의 자동 병합은 거부 |
+| [TestSoftwareStageSavedGates, TestSoftwareStageSettingsIsolation](../../internal/app/software_stage_settings_test.go) | 저장 설정 포트 대역과 임시 JSONL을 사용했다. 정상·명시 지정은 승격, 접근 회수 2종·무효 지정·범용 설정은 ready_for_deploy 유지. 다른 노드 및 기능 비활성화도 차단 |
+| [TestOnboardingV1](../../internal/adapter/web/setup_readiness_test.go) | setup/apply와 workspaces/provision 모두 stage_kind=generic 거부. target_repo_id 누락 시 미리보기 valid=false, 저장 400 |
+| [릴리즈 재생](../../internal/app/stage_deploy_test.go), [고정 정책](../../internal/app/verification_evidence_test.go) | 상위 단계 보존, 재계획 후 검증 무효화, 재시작 후 고정 게시 계획 유지, 정책 단계 대체 거부 |
+
+저장소 루트에서 핵심 회귀를 재실행한다.
+
+```sh
+go test -race -count=1 -v ./internal/app ./internal/adapter/web -run '^Test(GenericStage.*|SoftwareStage.*|Capability.*|OnboardingV1|StageRunnersScope|ProjectBackMergePolicy|CustomBackMergeAfterRestart|BackMergeRequiresCIForExactHead|DeployReleaseStageEnforcesUpstreamOrderAndSequentialPromotion|StageMilestoneGatingBlocksDownstreamCIUntilUpstreamReleased|UpdateReleasePlan_ResetFromStagePreservesUpstream|PinnedPublicationAcrossRestart|RecoveryOnlyPlanAndReplay|ReleaseReplanInvalidatesVerificationAcrossReplay|PolicyStageCannotBeSubstituted|RecordStageRequiresPRAndPinnedCandidate)$'
+```
+
+2026-12-29 21:38 UTC에 할당 기준 540e0bef 위 변경으로 24개 상위 테스트가 통과했다. 별도로 Go overlay에서 51ac27f1의 #1261 저장 구현과 f6708b07의 #1264 회귀를 연결했다. 두 브랜치가 함께 바꾼 라우트와 미리보기에는 PUT, 범용 단계, PR 제공 능력을 함께 반영했다. TestCapabilityMatrix1264의 정상·저장소 회수·CI 회수와 TestCapabilityDocumentApproval1264가 통과했다. 통합 후보에서는 해당 SHA 기준으로 다시 실행한다. 운영 배포는 수행하지 않았다.

@@ -12,9 +12,10 @@ import (
 
 type stageConnection struct{ port.ExternalConnector }
 
-func (stageConnection) Name() string    { return "host" }
-func (stageConnection) Zone() zone.Zone { return zone.Secure }
-func (stageConnection) Target() string  { return "org/repo" }
+func (stageConnection) Name() string     { return "host" }
+func (stageConnection) Zone() zone.Zone  { return zone.Secure }
+func (stageConnection) Target() string   { return "org/repo" }
+func (stageConnection) Provider() string { return "probe" }
 
 type stageCI struct {
 	stageConnection

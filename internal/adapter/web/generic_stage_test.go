@@ -1,9 +1,11 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/features"
@@ -13,10 +15,41 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
+
+// No real repository or deployment target exists. Any other Git method
+// would hit the unimplemented embedded port and fail the request.
+type documentEffects struct {
+	port.RepositoryReader
+	port.RepositoryHistory
+	port.ReleaseCheckout
+	git, deployments atomic.Int32
+}
+
+func (e *documentEffects) CheckoutCandidate(context.Context, string, string) (port.CandidateWorktree, error) {
+	e.git.Add(1)
+	return nil, port.ErrRepositoryUnavailable
+}
+
+type documentDeployProbe struct {
+	port.ExternalConnector
+	effects *documentEffects
+}
+
+func (documentDeployProbe) Name() string     { return "other" }
+func (documentDeployProbe) Zone() zone.Zone  { return zone.Secure }
+func (documentDeployProbe) Target() string   { return "other" }
+func (documentDeployProbe) Provider() string { return "probe" }
+
+func (p documentDeployProbe) DispatchGitOpsRevision(context.Context, string, string, string) error {
+	p.effects.deployments.Add(1)
+	return app.ErrCapabilityDenied
+}
 
 func TestGenericStageDocument(t *testing.T) {
 	dir := t.TempDir()
+	effects := new(documentEffects)
 	reg, err := features.Builtins()
 	if err != nil {
 		t.Fatal(err)
@@ -27,6 +60,11 @@ func TestGenericStageDocument(t *testing.T) {
 			t.Fatal(err)
 		}
 		svc := app.NewService(st, nil)
+		svc.WithRepositoryPorts(port.RepositoryPorts{Read: effects, History: effects, Checkout: effects})
+		// An unrelated target must never be selected as a fallback.
+		svc.WithConnectors(map[string]port.ExternalConnector{
+			"other": documentDeployProbe{effects: effects},
+		})
 		svc.WithCapabilities(reg)
 		svc.WithWorkspaces(map[string]workspace.Workspace{"team": {ID: "team"}, "other": {ID: "other"}})
 		s, err := NewServer(svc, st, Config{Capabilities: reg, SessionToken: "mgr", OpenToken: "open"})
@@ -95,13 +133,17 @@ func TestGenericStageDocument(t *testing.T) {
 	}
 	call("team", "mgr", prefix+`"promote","expected_revision":2}`, 409)
 	call("team", "mgr", prefix+`"approve","expected_revision":1}`, 409, 2)
-	call("team", "mgr", prefix+`"approve","expected_revision":2}`, 200)
+	if got := call("team", "mgr", prefix+`"approve","expected_revision":2}`, 200); got.State != "approved" || got.Revision != 3 {
+		t.Fatal(got)
+	}
 	promote := prefix + `"promote","expected_revision":3}`
 	if got := call("team", "mgr", promote, 200); got.State != "promoted" || got.Revision != 4 {
 		t.Fatal(got)
 	}
 	call("team", "mgr", promote, 409, 4)
-	if got := call("team", "mgr", "", 200); got.State != "promoted" {
+	s.Close()
+	s = start()
+	if got := call("team", "mgr", "", 200); got.State != "promoted" || got.Revision != 4 || got.Evidence != "review-42" || got.DocumentRef != "policy@v1" {
 		t.Fatal(got)
 	}
 	for _, ws := range []string{"team", "other"} {
@@ -135,5 +177,9 @@ func TestGenericStageDocument(t *testing.T) {
 		if ev.Type != ledger.GenericStageChanged || ev.Actor.ID == "" {
 			t.Fatal(ev.Type)
 		}
+	}
+	t.Logf("review -> awaiting_approval -> approved -> promoted, revision=4 events=%d checkout=%d gitops=%d", len(events), effects.git.Load(), effects.deployments.Load())
+	if effects.git.Load() != 0 || effects.deployments.Load() != 0 {
+		t.Fatal("document approval invoked software operations")
 	}
 }

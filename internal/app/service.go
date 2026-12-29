@@ -97,6 +97,7 @@ type RuntimeConfigBundle struct {
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
 	capabilities *capability.Registry
+	featureNode  string
 
 	casePRPublishing sync.Map // case ID -> active PR writer
 	seatMemoryMu sync.Mutex

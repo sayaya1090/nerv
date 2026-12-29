@@ -90,9 +90,14 @@ func CheckStageCapabilities(registry *c.Registry, repo string, allowed bool) err
 }
 
 func (s *Service) WithCapabilities(r *c.Registry) {
+	s.WithNodeCapabilities(r, "local")
+}
+
+func (s *Service) WithNodeCapabilities(r *c.Registry, node string) {
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 	s.capabilities = r
+	s.featureNode = node
 }
 
 // Unscoped legacy projects use the node catalog and still need a real target.
@@ -112,6 +117,9 @@ func (s *Service) checkStageLocked(p delivery.Project) error {
 	}
 	ws, ok := s.stageScopeLocked(p.WorkspaceID)
 	if err := CheckStageCapabilities(s.capabilities, p.RepoID, ok && s.repos[p.RepoID] != ""); err != nil {
+		return err
+	}
+	if err := s.checkStageSettingsLocked(p, ws); err != nil {
 		return err
 	}
 	return checkSoftwareGates(p, ws, s.connectors[p.CIConnector], false)
@@ -185,5 +193,8 @@ func (s *Service) checkStageExecution(rel delivery.Release, id string) error {
 
 	// Older clients default auto_merge_prs to true even on a plan with no PR work.
 	autoMerge := rel.AutoMergePRs && (len(rel.IncludedCases) > 0 || len(rel.PinnedPRs) > 0)
+	if err := s.checkStageSettingsLocked(p, ws); err != nil {
+		return err
+	}
 	return checkSoftwareGates(p, ws, s.connectors[p.CIConnector], autoMerge)
 }
