@@ -1289,13 +1289,18 @@ md-outlined-card .inquiry-send {
     max-width: 100%;
   }
   #railBar md-navigation-tab::part(label) {
+    font-family: var(--md-ref-typeface-brand);
     font-size: var(--md-sys-typescale-label-small-size);
+    font-weight: 600;
     line-height: 12px;
     letter-spacing: -0.01em;
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  #railBar md-navigation-tab[active]::part(label) {
+    font-weight: var(--nerv-display-weight);
   }
   #railFoot {
     flex: none;
