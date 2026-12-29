@@ -13878,10 +13878,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return [workspaceID || "node", dockSeatId || "default"].join(":");
   }
 
+  function formatDockUnreadCount(count) {
+    const n = Math.max(0, Math.floor(Number(count) || 0));
+    if (n <= 0) return "";
+    return n > 99 ? "99+" : String(n);
+  }
+
   function totalUnreadDockCount() {
     let total = 0;
     for (const k of Object.keys(dockUnreadBySeat)) {
-      total += Number(dockUnreadBySeat[k] || 0);
+      total += Math.max(0, Number(dockUnreadBySeat[k] || 0));
     }
     return total;
   }
@@ -13916,6 +13922,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function hydrateDockSeatHistory(inquiriesMap, preferredSessions, incremental = false) {
     if (!inquiriesMap || typeof inquiriesMap !== "object") return;
+    let unreadChanged = false;
     for (const s of dockSeats) {
       const id = s.seat_id;
       const thread = getDockMessages(id);
@@ -13988,8 +13995,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         if (incremental && !msg.requestId && (!dockOpen || dockSeatId !== id)) {
           dockUnreadBySeat[id] = (dockUnreadBySeat[id] || 0) + 1;
+          unreadChanged = true;
         }
       }
+    }
+    if (unreadChanged && typeof updateDockHeaderCounts === "function") {
+      updateDockHeaderCounts();
     }
   }
 
@@ -14672,12 +14683,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (drawer) drawer.classList.remove("is-opening");
         });
       }
-      markDockSeatRead(dockSeatId);
-      const badge = $("dock-badge");
-      if (badge) {
-        const unread = totalUnreadDockCount();
-        badge.textContent = String(unread);
-        badge.hidden = unread === 0;
+      if (typeof updateDockHeaderCounts === "function") {
+        updateDockHeaderCounts();
+      } else {
+        markDockSeatRead(dockSeatId);
+        const badge = $("dock-badge");
+        if (badge) {
+          const unread = totalUnreadDockCount();
+          badge.textContent = formatDockUnreadCount(unread) || "0";
+          badge.hidden = unread === 0;
+        }
       }
       scrollDockToBottom(true);
       return;
@@ -14933,7 +14948,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function makeDockMdSelectOption(value, label, selected = false, supportingText = "") {
     const opt = document.createElement("md-select-option");
+    const cleanLabel = String(label || "");
     opt.setAttribute("value", value);
+    opt.setAttribute("display-text", cleanLabel);
+    try { opt.displayText = cleanLabel; } catch {}
     if (selected) {
       opt.setAttribute("selected", "");
       opt.selected = true;
@@ -14941,7 +14959,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const headline = document.createElement("div");
     headline.setAttribute("slot", "headline");
     headline.className = "dock-select-headline";
-    headline.textContent = label;
+    headline.textContent = cleanLabel;
     opt.append(headline);
     if (supportingText) {
       const sup = document.createElement("div");
@@ -14949,9 +14967,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       sup.className = "dock-select-supporting";
       sup.textContent = supportingText;
       opt.append(sup);
-      opt.title = `${label} · ${supportingText}`;
+      opt.title = `${cleanLabel} · ${supportingText}`;
     } else {
-      opt.title = String(label || "");
+      opt.title = cleanLabel;
     }
     return opt;
   }
@@ -14988,7 +15006,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         try { sel.selectedIndex = matchedIdx; } catch {}
       }
       if (matchedOpt && "displayText" in sel) {
-        const labelText = (matchedOpt.querySelector?.('[slot="headline"]')?.textContent || matchedOpt.textContent || "").trim();
+        const labelText = (matchedOpt.getAttribute?.("display-text") || matchedOpt.querySelector?.('[slot="headline"]')?.textContent || matchedOpt.textContent || "").trim();
         if (labelText && sel.displayText !== labelText) {
           try { sel.displayText = labelText; } catch {}
         }
@@ -15025,6 +15043,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
       syncDockMdSelectValue(seatSel, dockSeatId);
+      if (typeof syncDockSeatUnreadBadges === "function") {
+        syncDockSeatUnreadBadges();
+      }
     }
     if (typeof syncDockDestination === "function") {
       syncDockDestination();
@@ -15104,6 +15125,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       applyDockLiveTails(dockSnapshotTails);
       notifyAsyncCaseStream(data?.active_runs || []);
       updateDockSeatTitle();
+      if (typeof updateDockHeaderCounts === "function") updateDockHeaderCounts();
       emitDockTarget();
       emitDockBusy();
       if (seatsChanged) renderDockMessages();
@@ -16636,6 +16658,55 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {label: parts.join(" / "), tooltip: tip.join("\n")};
   }
 
+  function syncDockSeatUnreadBadges() {
+    const sel = $("dock-seat");
+    if (!sel || typeof sel.querySelectorAll !== "function") return;
+    const opts = Array.from(sel.querySelectorAll("md-select-option"));
+    let otherUnread = 0;
+    for (const opt of opts) {
+      const seatId = opt.getAttribute("value") || "";
+      const count = Math.max(0, Math.floor(Number(dockUnreadBySeat[seatId] || 0)));
+      if (seatId && seatId !== dockSeatId) otherUnread += count;
+      const baseLabel = (opt.getAttribute("display-text") || opt.querySelector?.('[slot="headline"]')?.textContent || "").trim();
+      let badgeEl = opt.querySelector(".dock-seat-unread-badge");
+      if (count > 0) {
+        const badgeText = formatDockUnreadCount(count);
+        if (!badgeEl) {
+          badgeEl = document.createElement("span");
+          badgeEl.setAttribute("slot", "end");
+          badgeEl.className = "dock-seat-unread-badge";
+          badgeEl.setAttribute("aria-hidden", "true");
+          opt.append(badgeEl);
+        }
+        badgeEl.textContent = badgeText;
+        badgeEl.hidden = false;
+        if (badgeEl.dataset) badgeEl.dataset.unreadCount = String(count);
+        const ariaLabel = t("dock.seatUnreadOptionAria", "{companion}, 읽지 않은 메시지 {count}건", {companion: baseLabel || seatId, count: badgeText});
+        opt.setAttribute("aria-label", ariaLabel);
+        opt.title = ariaLabel;
+      } else {
+        if (badgeEl) badgeEl.remove();
+        opt.removeAttribute("aria-label");
+        if (baseLabel) opt.title = baseLabel;
+      }
+      if (baseLabel) {
+        if (opt.getAttribute("display-text") !== baseLabel) opt.setAttribute("display-text", baseLabel);
+        if ("displayText" in opt && opt.displayText !== baseLabel) {
+          try { opt.displayText = baseLabel; } catch {}
+        }
+      }
+    }
+    const otherText = formatDockUnreadCount(otherUnread);
+    sel.classList.toggle("has-unread-others", otherUnread > 0);
+    if (otherUnread > 0) {
+      sel.setAttribute("data-other-unread", otherText);
+      sel.setAttribute("aria-label", t("dock.selectSeatUnread", "대화할 에이전트 선택 (다른 컴패니언 미읽음 {count}건)", {count: otherText}));
+    } else {
+      sel.removeAttribute("data-other-unread");
+      sel.setAttribute("aria-label", t("dock.selectSeat", "대화할 에이전트 선택"));
+    }
+  }
+
   function updateDockHeaderCounts() {
     const badge = $("dock-badge");
     const count = $("dock-drawer-count");
@@ -16643,9 +16714,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (dockOpen) markDockSeatRead(dockSeatId);
     if (badge) {
       const unread = totalUnreadDockCount();
-      badge.textContent = String(unread);
+      badge.textContent = formatDockUnreadCount(unread) || "0";
       badge.hidden = unread === 0;
     }
+    syncDockSeatUnreadBadges();
     if (count) count.textContent = String(messages.length);
   }
 

@@ -143,10 +143,16 @@
     return [workspaceID || "node", dockSeatId || "default"].join(":");
   }
 
+  function formatDockUnreadCount(count) {
+    const n = Math.max(0, Math.floor(Number(count) || 0));
+    if (n <= 0) return "";
+    return n > 99 ? "99+" : String(n);
+  }
+
   function totalUnreadDockCount() {
     let total = 0;
     for (const k of Object.keys(dockUnreadBySeat)) {
-      total += Number(dockUnreadBySeat[k] || 0);
+      total += Math.max(0, Number(dockUnreadBySeat[k] || 0));
     }
     return total;
   }
@@ -181,6 +187,7 @@
 
   function hydrateDockSeatHistory(inquiriesMap, preferredSessions, incremental = false) {
     if (!inquiriesMap || typeof inquiriesMap !== "object") return;
+    let unreadChanged = false;
     for (const s of dockSeats) {
       const id = s.seat_id;
       const thread = getDockMessages(id);
@@ -253,8 +260,12 @@
         }
         if (incremental && !msg.requestId && (!dockOpen || dockSeatId !== id)) {
           dockUnreadBySeat[id] = (dockUnreadBySeat[id] || 0) + 1;
+          unreadChanged = true;
         }
       }
+    }
+    if (unreadChanged && typeof updateDockHeaderCounts === "function") {
+      updateDockHeaderCounts();
     }
   }
 
@@ -937,12 +948,16 @@
           if (drawer) drawer.classList.remove("is-opening");
         });
       }
-      markDockSeatRead(dockSeatId);
-      const badge = $("dock-badge");
-      if (badge) {
-        const unread = totalUnreadDockCount();
-        badge.textContent = String(unread);
-        badge.hidden = unread === 0;
+      if (typeof updateDockHeaderCounts === "function") {
+        updateDockHeaderCounts();
+      } else {
+        markDockSeatRead(dockSeatId);
+        const badge = $("dock-badge");
+        if (badge) {
+          const unread = totalUnreadDockCount();
+          badge.textContent = formatDockUnreadCount(unread) || "0";
+          badge.hidden = unread === 0;
+        }
       }
       scrollDockToBottom(true);
       return;
