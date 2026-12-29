@@ -246,3 +246,78 @@ test('CASE-NERV-1221: evaluateOnboardingDryRunResponse handles v1 readiness and 
   assert.equal(legacyPlain.compatible, true);
   assert.equal(legacyPlain.canSave, true);
 });
+
+test('CASE-NERV-1221: initial /api/setup/apply v1 payload preserves 6-module scope, blocks legacy v1 stage save, and protects existing draft data under malformed catalogs', () => {
+  const m = loadWizardModel();
+  const mockExt = {
+    contract_version: 1,
+    id: 'example.notifications',
+    modes: ['initial', 'workspace'],
+    order: 70,
+    depends_on: ['repo'],
+    permissions: [],
+    config_schema: {type: 'object'},
+    extension_points: ['onboarding'],
+  };
+  const extendedCatalog = [...m.ONBOARDING_FEATURE_CATALOG, mockExt];
+
+  const initialDraft = {
+    dry_run: true,
+    deployment_tier: 'hybrid-zones',
+    admin_username: 'admin',
+    admin_password: 'secret',
+    workspace: {workspace_id: 'main', name: 'Main'},
+    repos: [{id: 'catalog', path: '/srv/catalog'}],
+    seats: [{seat_id: 'dev', delegate: 'codex'}],
+    integrations: [{name: 'gh', provider: 'github', repo: 'acme/catalog'}],
+    stages: [{project_id: 'staging', name: 'Staging', target_repo_id: 'catalog', ci_connector: 'gh', verification_runners: ['blocked']}],
+    endpoints: [{id: 'local-llm', url: 'http://127.0.0.1:11434'}],
+    vaults: [{id: 'team-vault', path: '/srv/vault'}],
+    'example.notifications': {webhook: 'https://example.invalid'},
+  };
+
+  // Initial mode (/api/setup/apply) with subset selected + mock extension selected
+  const initialPayload = m.buildOnboardingApiPayload(
+    initialDraft,
+    {repo: true, seats: false, connector: true, stages: true, endpoint: true, vault: false, 'example.notifications': true},
+    'initial',
+    'standalone',
+    extendedCatalog
+  );
+  assert.equal(initialPayload.onboarding_version, 1);
+  assert.equal(initialPayload.dry_run, true);
+  assert.equal(initialPayload.deployment_tier, 'hybrid-zones');
+  assert.equal(initialPayload.admin_username, 'admin');
+  assert.equal(initialPayload.repos.length, 1);
+  assert.equal(initialPayload.integrations.length, 1);
+  assert.equal(initialPayload.stages.length, 1);
+  assert.equal(initialPayload.endpoints.length, 1);
+  assert.equal('seats' in initialPayload, false, 'unselected seats omitted in /api/setup/apply');
+  assert.equal('vaults' in initialPayload, false, 'unselected vaults omitted in /api/setup/apply');
+  assert.equal('example.notifications' in initialPayload, false, 'mock extension never sent to /api/setup/apply');
+  assert.equal('verification_runners' in initialPayload.stages[0], false);
+
+  // Legacy /api/setup/apply response (missing onboarding_version) blocks v1 stage save
+  const legacyInitial = m.evaluateOnboardingDryRunResponse({dry_run: true, valid: true, checks: []}, initialPayload);
+  assert.equal(legacyInitial.legacyBlocked, true);
+  assert.equal(legacyInitial.canSave, false);
+
+  // Malformed catalog protects core/existing user draft data (workspace, deployment_tier, admin, valid repo)
+  const badCatalog = [
+    m.ONBOARDING_FEATURE_CATALOG[0], // valid repo
+    {...m.ONBOARDING_FEATURE_CATALOG[0]}, // duplicate
+    {contract_version: 2, id: 'future.v2', modes: ['initial'], order: 15},
+    {contract_version: 1, id: 'cycle.a', modes: ['initial'], order: 25, depends_on: ['cycle.b']},
+    {contract_version: 1, id: 'cycle.b', modes: ['initial'], order: 26, depends_on: ['cycle.a']},
+    {contract_version: 1, id: 'missing.dep', modes: ['initial'], order: 35, depends_on: ['unknown']},
+  ];
+  const draftBefore = JSON.stringify(initialDraft);
+  const protectedPayload = m.buildOnboardingApiPayload(initialDraft, {repo: true, 'future.v2': true, 'cycle.a': true}, 'initial', 'standalone', badCatalog);
+  assert.equal(JSON.stringify(initialDraft), draftBefore, 'malformed catalog must never mutate existing user draft data');
+  assert.deepEqual(protectedPayload.workspace, {workspace_id: 'main', name: 'Main'});
+  assert.equal(protectedPayload.deployment_tier, 'hybrid-zones');
+  assert.equal(protectedPayload.admin_username, 'admin');
+  assert.equal(protectedPayload.repos.length, 1);
+  assert.equal('future.v2' in protectedPayload, false);
+  assert.equal('cycle.a' in protectedPayload, false);
+});
