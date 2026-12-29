@@ -16839,9 +16839,47 @@ md-outlined-select#dock-destination {
   --md-outlined-field-trailing-space: 16px;
   --md-outlined-field-with-trailing-content-trailing-space: 16px;
 }
+md-outlined-select#dock-seat {
+  position: relative;
+}
+md-outlined-select#dock-seat.has-unread-others {
+  --md-outlined-select-text-field-outline-color: var(--md-sys-color-primary);
+}
+md-outlined-select#dock-seat.has-unread-others::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 2px var(--md-sys-color-surface-container-low);
+  pointer-events: none;
+  z-index: 2;
+}
 md-outlined-select.dock-seat md-select-option {
   --md-menu-item-leading-space: 14px;
   --md-menu-item-trailing-space: 16px;
+}
+.dock-seat-unread-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.dock-seat-unread-badge[hidden] {
+  display: none !important;
 }
 .dock-select-headline,
 .dock-select-supporting {

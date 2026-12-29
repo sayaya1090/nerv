@@ -456,6 +456,55 @@
     return {label: parts.join(" / "), tooltip: tip.join("\n")};
   }
 
+  function syncDockSeatUnreadBadges() {
+    const sel = $("dock-seat");
+    if (!sel || typeof sel.querySelectorAll !== "function") return;
+    const opts = Array.from(sel.querySelectorAll("md-select-option"));
+    let otherUnread = 0;
+    for (const opt of opts) {
+      const seatId = opt.getAttribute("value") || "";
+      const count = Math.max(0, Math.floor(Number(dockUnreadBySeat[seatId] || 0)));
+      if (seatId && seatId !== dockSeatId) otherUnread += count;
+      const baseLabel = (opt.getAttribute("display-text") || opt.querySelector?.('[slot="headline"]')?.textContent || "").trim();
+      let badgeEl = opt.querySelector(".dock-seat-unread-badge");
+      if (count > 0) {
+        const badgeText = formatDockUnreadCount(count);
+        if (!badgeEl) {
+          badgeEl = document.createElement("span");
+          badgeEl.setAttribute("slot", "end");
+          badgeEl.className = "dock-seat-unread-badge";
+          badgeEl.setAttribute("aria-hidden", "true");
+          opt.append(badgeEl);
+        }
+        badgeEl.textContent = badgeText;
+        badgeEl.hidden = false;
+        if (badgeEl.dataset) badgeEl.dataset.unreadCount = String(count);
+        const ariaLabel = t("dock.seatUnreadOptionAria", "{companion}, 읽지 않은 메시지 {count}건", {companion: baseLabel || seatId, count: badgeText});
+        opt.setAttribute("aria-label", ariaLabel);
+        opt.title = ariaLabel;
+      } else {
+        if (badgeEl) badgeEl.remove();
+        opt.removeAttribute("aria-label");
+        if (baseLabel) opt.title = baseLabel;
+      }
+      if (baseLabel) {
+        if (opt.getAttribute("display-text") !== baseLabel) opt.setAttribute("display-text", baseLabel);
+        if ("displayText" in opt && opt.displayText !== baseLabel) {
+          try { opt.displayText = baseLabel; } catch {}
+        }
+      }
+    }
+    const otherText = formatDockUnreadCount(otherUnread);
+    sel.classList.toggle("has-unread-others", otherUnread > 0);
+    if (otherUnread > 0) {
+      sel.setAttribute("data-other-unread", otherText);
+      sel.setAttribute("aria-label", t("dock.selectSeatUnread", "대화할 에이전트 선택 (다른 컴패니언 미읽음 {count}건)", {count: otherText}));
+    } else {
+      sel.removeAttribute("data-other-unread");
+      sel.setAttribute("aria-label", t("dock.selectSeat", "대화할 에이전트 선택"));
+    }
+  }
+
   function updateDockHeaderCounts() {
     const badge = $("dock-badge");
     const count = $("dock-drawer-count");
@@ -463,9 +512,10 @@
     if (dockOpen) markDockSeatRead(dockSeatId);
     if (badge) {
       const unread = totalUnreadDockCount();
-      badge.textContent = String(unread);
+      badge.textContent = formatDockUnreadCount(unread) || "0";
       badge.hidden = unread === 0;
     }
+    syncDockSeatUnreadBadges();
     if (count) count.textContent = String(messages.length);
   }
 
