@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -62,7 +63,7 @@ mv -f "$tmp" "$NERV_RECEIPT_PATH"`)
 		}
 	}
 
-	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones").WithRepos(map[string]string{"demo": repoDir})
+	svc := NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).WithDeploymentTier("hybrid-zones").WithRepos(map[string]string{"demo": repoDir})
 	svc.stateRoot = t.TempDir()
 
 	svc.WithProjects(map[string]delivery.Project{
@@ -249,7 +250,7 @@ func TestReconcileAllScriptReceiptsAndAutoPromote(t *testing.T) {
 		t.Fatalf("write self-deploy.sh: %v", err)
 	}
 
-	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones").WithRepos(map[string]string{"demo": repoDir})
+	svc := NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).WithDeploymentTier("hybrid-zones").WithRepos(map[string]string{"demo": repoDir})
 	svc.stateRoot = t.TempDir()
 	svc.WithProjects(map[string]delivery.Project{
 		"st-post": {
@@ -337,7 +338,7 @@ func TestReconcileScriptReceipt_DefendsAgainstInProgressWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("jsonl.New: %v", err)
 	}
-	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+	svc := NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).WithDeploymentTier("hybrid-zones")
 	svc.stateRoot = t.TempDir()
 
 	const sha = "cccccccccccccccccccccccccccccccccccccccc"
@@ -442,7 +443,7 @@ func newScriptReleaseTestService(t *testing.T, scriptRelPath, scriptBody string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(st, nil).
+	svc := NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).
 		WithDeploymentTier("hybrid-zones").
 		WithRepos(map[string]string{"demo": repoDir})
 	svc.stateRoot = t.TempDir()
@@ -592,7 +593,7 @@ func TestReconcileScriptReceipt_FailedReceiptWithMismatchedSHATransitionsRunning
 	if err != nil {
 		t.Fatalf("jsonl.New: %v", err)
 	}
-	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+	svc := NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).WithDeploymentTier("hybrid-zones")
 	svc.stateRoot = t.TempDir()
 
 	const (

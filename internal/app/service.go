@@ -112,6 +112,7 @@ type Service struct {
 	cfgMu                 sync.RWMutex
 	deploymentTier        string
 	declass               port.Declassifier
+	repository            port.RepositoryPorts
 	workdirFS             port.WorkdirFS
 	cells                 port.CellProvider
 	consultCells          port.CellProvider
@@ -201,6 +202,12 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 	}
 	svc.scheduler = newScheduler(svc, SchedulerConfig{})
 	return svc
+}
+
+// WithRepositoryPorts installs the host's repository capabilities before service use.
+func (s *Service) WithRepositoryPorts(ports port.RepositoryPorts) *Service {
+	s.repository = ports
+	return s
 }
 
 // WithWorkdirFS supplies checkout inspection for non-default start directories.

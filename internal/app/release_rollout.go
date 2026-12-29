@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -24,9 +23,12 @@ func (s *Service) rollbackRevision(ctx context.Context, r delivery.Release) (str
 		return ref, nil
 	}
 	dir := s.ConfiguredRepoPath(r.Zone, r.TargetRepoID)
-	if dir != "" {
-		raw, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}").Output()
-		if revision := strings.TrimSpace(string(raw)); err == nil && delivery.ValidCommitRevision(revision) {
+	if dir != "" && s.repository.Read != nil {
+		revision, err := s.repository.Read.ResolveCommit(ctx, dir, ref)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if err == nil && delivery.ValidCommitRevision(revision) {
 			return revision, nil
 		}
 	}

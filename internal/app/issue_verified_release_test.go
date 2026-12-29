@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -522,7 +523,7 @@ func TestReleaseIssuePRAndRestart(t *testing.T) {
 	conn := &stubReleaseCloseConnector{name: "gh", zone: zone.Secure, failRemaining: 1, failErr: errors.New("HTTP 401 sensitive response")}
 	tracker := &releaseTracker{fakeReleasePRConnector: fakeReleasePRConnector{name: "gh", target: conn.Target(), allowPush: true, prs: map[int]port.GitHubPRDetail{123: {Number: 123, Merged: true, State: "closed", HeadRef: "nerv/case-pr-1", BaseRef: "main", HeadSHA: "abcdef1234567890", MergeSHA: strings.Repeat("a", 40)}}}, close: conn}
 	restart := func() *Service {
-		return NewService(store, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"gh": tracker})
+		return NewService(store, nil).WithRepositoryPorts(gitrepo.Local()).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"gh": tracker})
 	}
 	s := restart()
 	c, err := s.OpenCase(ctx, "CASE-PR-1", "fix layout", zone.Secure, 30, 2)

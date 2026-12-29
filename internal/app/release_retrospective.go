@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -59,7 +58,7 @@ func (s *Service) InspectReleaseRetrospective(ctx context.Context, r delivery.Re
 			out.Next = append(out.Next, ProductionDefault{id, p.RollbackRefPolicy, ref, b})
 		}
 		if dir := s.ConfiguredRepoPath(r.Zone, r.TargetRepoID); dir != "" {
-			out.LocalCommit, out.LocalStatus = localTag(ctx, dir, tagName)
+			out.LocalCommit, out.LocalStatus = s.localTag(ctx, dir, tagName)
 			if out.LocalStatus == "resolved" {
 				out.LocalStatus = "mismatch"
 				if !delivery.ValidCommitRevision(out.CandidateSHA) {
@@ -124,17 +123,17 @@ func (s *Service) observeReleaseTag(ctx context.Context, r delivery.Release, tag
 	out.Remote = selected.(port.ReleaseTagReader).ReadReleaseTag(ctx, tagName, r.Deployment.CandidateSHA)
 }
 
-func localTag(ctx context.Context, dir, version string) (string, string) {
+func (s *Service) localTag(ctx context.Context, dir, version string) (string, string) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	ref := "refs/tags/" + version
-	if exec.CommandContext(ctx, "git", "check-ref-format", ref).Run() != nil {
+	if s.repository.Read == nil {
+		return "", "tag_missing_or_unresolved"
+	}
+	if s.repository.Read.ValidRef(ctx, ref) != nil {
 		return "", "invalid_tag"
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
-	cmd.Env = append(cmd.Environ(), "GIT_NO_LAZY_FETCH=1")
-	raw, err := cmd.Output()
-	commit := strings.TrimSpace(string(raw))
+	commit, err := s.repository.Read.LocalTag(ctx, dir, ref)
 	if err != nil || !delivery.ValidCommitRevision(commit) {
 		return "", "tag_missing_or_unresolved"
 	}

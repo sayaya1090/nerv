@@ -23,6 +23,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/engine"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/adapter/peermcp"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
@@ -163,7 +164,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	svc := app.NewService(st, declass.New()).WithWorkdirFS(workdir.Local{})
+	svc := app.NewService(st, declass.New()).WithWorkdirFS(workdir.Local{}).WithRepositoryPorts(gitrepo.Local())
 	explicitCfg := strings.TrimSpace(*cfgFlag) != "" || strings.TrimSpace(os.Getenv("NERV_CONFIG")) != ""
 	cfgPath := strings.TrimSpace(*cfgFlag)
 	if cfgPath == "" {

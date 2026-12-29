@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
@@ -59,7 +60,7 @@ func TestSolveCaseAutonomously_RolloverOversizedContextSession(t *testing.T) {
 		FallbackModel:     "m-100k",
 		Models:            []zone.EndpointModel{{Name: "m-100k", ContextTokens: 100000}},
 	}
-	svc := NewService(st, nil).
+	svc := NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).
 		WithExecutionEngine(cp, nil, map[string]port.DelegateAdapter{"magi": del}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
 	svc.WithEndpoints([]zone.EndpointProfile{ep})

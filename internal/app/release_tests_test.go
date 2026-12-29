@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -56,13 +57,13 @@ func TestReleaseCandidateRequiresUserDefinedJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	ci := &labCI{state: delivery.CIStatusMissing}
-	s := app.NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{"lab": ci})
+	s := app.NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).WithConnectors(map[string]port.ExternalConnector{"lab": ci})
 	p, r := planLabRelease(t, s)
 	// A process restart uses the durable release and discovers the same pending request.
 	if err := s.RecoverReleaseTests(ctx); err != nil {
 		t.Fatal(err)
 	}
-	s = app.NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{"lab": ci})
+	s = app.NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).WithConnectors(map[string]port.ExternalConnector{"lab": ci})
 	if _, err := s.UpsertProject(ctx, p); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +158,7 @@ func TestRepoTestPolicyUsesCandidateTree(t *testing.T) {
 	if err := os.WriteFile(path, []byte("different working tree"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s := app.NewService(nil, nil).WithRepos(map[string]string{"board": dir})
+	s := app.NewService(nil, nil).WithRepositoryPorts(gitrepo.Local()).WithRepos(map[string]string{"board": dir})
 	p := delivery.Project{BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: "disabled", PRUsage: "allowed"}, ProjectID: "controller", RepoID: "board", Zone: zone.Secure, CIConnector: "lab", MilestoneSource: delivery.MilestoneSourceRepoFile, RepoMilestoneFile: "policy.toml"}
 	if _, err := s.UpsertProject(t.Context(), p); err != nil {
 		t.Fatal(err)
@@ -237,7 +238,7 @@ func TestReleasePreflightBeforeDispatchReceipt(t *testing.T) {
 	}
 	conflict := errors.New("tag conflict")
 	ci := &preflightCI{&labCI{state: delivery.CIStatusMissing}, conflict}
-	s := app.NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{"lab": ci})
+	s := app.NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).WithConnectors(map[string]port.ExternalConnector{"lab": ci})
 	_, r := planLabRelease(t, s)
 	for _, force := range []bool{false, true} {
 		err = s.StartReleaseTestsWithOptions(ctx, r.ReleaseID, app.ReleaseTestStartOptions{Force: force})

@@ -16,6 +16,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/runner"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
@@ -368,7 +369,7 @@ func TestDockFollowUpsWhileSeatBusy(t *testing.T) {
 			caps: []archetype.Capability{archetype.CapRepoRead},
 		}
 		ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, Harnesses: []string{"codex"}, BaseURL: "http://localhost/v1", ApprovedForSecure: true, FallbackModel: "model"}
-		svc := app.NewService(store, nil).WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{"codex": runtime}).
+		svc := app.NewService(store, nil).WithRepositoryPorts(gitrepo.Local()).WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{"codex": runtime}).
 			WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
 		svc.WithEndpoints([]zone.EndpointProfile{ep})
 		st := archetype.Seat{SeatID: "review", Zone: zone.Secure, ArchetypeID: archetype.CodeReadOnly, Delegate: "codex", Folder: folder, EndpointProfile: ep.Name, AllowedNamespaces: []string{"services/**"}}
@@ -862,7 +863,7 @@ func TestNonMainDefaultBranchAndPreflightEscalation(t *testing.T) {
 		caps: []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite},
 	}
 
-	svc := app.NewService(st, declass.New()).
+	svc := app.NewService(st, declass.New()).WithRepositoryPorts(gitrepo.Local()).
 		WithRepos(map[string]string{"opencode": devRepo}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
 	svc.WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{"magi": rt})
@@ -1686,7 +1687,7 @@ func TestAssignedStepsUseEachRepositoryDefaultBranch(t *testing.T) {
 		tasks = append(tasks, req.Task.TaskID)
 		return port.RunOutput{Text: "done"}, os.WriteFile(filepath.Join(req.CellPath, "result.txt"), []byte(req.Task.TaskID), 0600)
 	}}
-	svc := app.NewService(state, declass.New()).WithRepos(repos).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).WithEndpoints([]zone.EndpointProfile{ep}).WithExecutionEngine(cells, nil, map[string]port.DelegateAdapter{"codex": delegate})
+	svc := app.NewService(state, declass.New()).WithRepositoryPorts(gitrepo.Local()).WithRepos(repos).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).WithEndpoints([]zone.EndpointProfile{ep}).WithExecutionEngine(cells, nil, map[string]port.DelegateAdapter{"codex": delegate})
 	for _, id := range []string{"lead", "worker"} {
 		seat := archetype.Seat{SeatID: id, RepoID: id, ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, Delegate: "codex", EndpointProfile: ep.Name, Model: "m1", AllowedNamespaces: []string{"services/**"}}
 		if err := svc.ProvisionSeat(ctx, seat, ep); err != nil {

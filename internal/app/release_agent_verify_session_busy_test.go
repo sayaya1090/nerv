@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -21,7 +22,7 @@ func TestInvestigateCaseWaitsForBusySeatFolderLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(store, nil)
+	svc := NewService(store, nil).WithRepositoryPorts(gitrepo.Local())
 	svc.stateRoot = t.TempDir()
 
 	folder := t.TempDir()
