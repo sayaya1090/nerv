@@ -46,21 +46,33 @@ func (s *Service) getAutoMergeConflictResolver() func(ctx context.Context, relea
 //   - If no release includes or is assigned to the case, auto-merge is skipped ("target_release_required") so standalone
 //     cases never silently merge into main and contaminate concurrent releases.
 func (s *Service) AutoMergeVerifiedCasePR(ctx context.Context, caseID string) CaseAutoMergeResult {
+	return s.autoMergePublishedCase(ctx, caseID, false)
+}
+func (s *Service) autoMergePublishedCase(ctx context.Context, caseID string, awaitingReadback bool) CaseAutoMergeResult {
 	caseID = strings.TrimSpace(caseID)
 	if caseID == "" {
 		return CaseAutoMergeResult{}
 	}
-	c, err := s.LoadCase(ctx, caseID)
+	c, events, err := s.LoadCaseWithEvents(ctx, caseID)
 	if err != nil || c == nil || c.Aborted || !c.AutoMergeOnVerify {
 		return CaseAutoMergeResult{}
 	}
 	if c.State != caseflow.Verified && c.State != caseflow.Closed {
-		return CaseAutoMergeResult{}
+		l := pendingPostMerge(events)
+		if !awaitingReadback || l == nil || c.State != caseflow.Coordinating || s.readbackBlocked(ctx, c, events) || !l.Check.satisfied(s.ListCaseSteps(c.ID, c.Zone, c.Zone)) {
+			return CaseAutoMergeResult{}
+		}
 	}
 
 	rel, rErr := s.caseRelease(ctx, c)
 	if rErr != nil {
 		return CaseAutoMergeResult{ReleaseID: c.TargetReleaseID, Error: rErr.Error()}
+	}
+	if awaitingReadback {
+		l := pendingPostMerge(events)
+		if l == nil || l.Check.Release != rel.ReleaseID || l.BaseBranch != rel.EffectiveReleaseBranch() {
+			return CaseAutoMergeResult{SkippedReason: "release_changed"}
+		}
 	}
 	if rel.PRForbidden() {
 		return CaseAutoMergeResult{SkippedReason: "pr_forbidden"}

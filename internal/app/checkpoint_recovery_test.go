@@ -30,7 +30,7 @@ func (checkpointProofCells) VerifyCheckpointMerge(_ context.Context, repo, base,
 }
 
 func TestMergedCheckpointRecovery(t *testing.T) {
-	for _, name := range []string{"restart", "retry", "finish", "operator", "operator unmerged", "open", "other repo", "other case", "different head", "extra checkpoint", "partial", "other decision", "other failure", "new work"} {
+	for _, name := range []string{"post-merge", "restart", "retry", "finish", "operator", "operator unmerged", "open", "other repo", "other case", "different head", "extra checkpoint", "partial", "other decision", "other failure", "new work"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			store, err := jsonl.New(t.TempDir())
@@ -83,6 +83,9 @@ func TestMergedCheckpointRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			data, _ := json.Marshal(pr)
+			if name == "post-merge" {
+				data, _ = json.Marshal(postMergeLink{CasePullRequest: pr, Check: &postMergeCheck{Release: "REL-1", Owner: "dev"}})
+			}
 			if _, err := store.AppendCase(ctx, id, ledger.Event{Type: ledger.CasePRLinked, CaseID: id, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "auto_pr"}, Data: data}, hillMoveEvent(c, c.State, caseflow.CellRunning, 0, "dev", "session", "start")); err != nil {
 				t.Fatal(err)
 			}
@@ -155,6 +158,12 @@ func TestMergedCheckpointRecovery(t *testing.T) {
 			pending, _, err := s.listPendingCaseCheckpoints(ctx, id)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if name == "post-merge" {
+				if len(pending) != 0 || fresh.State != caseflow.Coordinating || pendingPostMerge(events) == nil || len(fresh.PullRequests) != 1 || fresh.PullRequests[0].MergeSHA != live.MergeSHA {
+					t.Fatal(fresh.State, pending, fresh.PullRequests)
+				}
+				return
 			}
 			if strings.HasPrefix(name, "operator") {
 				issues, err := s.ListIssues(ctx, c.Zone)

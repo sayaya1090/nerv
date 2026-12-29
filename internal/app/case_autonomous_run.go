@@ -687,12 +687,13 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		incompleteReason = ""
 		todoOnlyIncomplete := false
 		hasCommittedChanges := false
+		var check *postMergeCheck
 		combinedReport := combineTurnReports(priorTurnReport, excerptText)
 		assessTurn := func(hasChanges bool) {
 			if !waiting {
-				steps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
+				steps := check.beforePR(s.ListCaseSteps(c.ID, c.Zone, c.Zone))
 				waiting, incompleteReason = s.assessCaseTurn(ctx, c, directPrompt, combinedReport, steps, hasChanges, completionWorkflowContext{
-					AutoPREnabled: usePR,
+					AutoPREnabled: usePR, PostMerge: check,
 				}, &out)
 				if !waiting && incompleteReason == "" {
 					if todoReason := unfinishedTodoReason(steps); todoReason != "" {
@@ -713,7 +714,16 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			}
 			hasChanges := cellHasCommittedChanges(committedCell, changed)
 			hasCommittedChanges = hasChanges
-			assessTurn(hasChanges)
+			if hasChanges && !waiting {
+				var checkErr error
+				check, checkErr = readPostMergeCheck(ctx, c, committedCell, usePR)
+				if checkErr != nil {
+					incompleteReason = checkErr.Error()
+				}
+			}
+			if incompleteReason == "" {
+				assessTurn(hasChanges)
+			}
 			if c.Repair != nil && !waiting && incompleteReason == "" {
 				if !hasChanges || committedCell.HeadSHA == "" {
 					incompleteReason = "수정 커밋이 없어 독립 검증을 시작할 수 없습니다"
@@ -731,7 +741,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				integ := s.integrateAutonomousCommittedCell(
 					ctx, c, seat, sessID, "case_solve", committedCell, &checkpoint,
 					targetBranch, combinedReport, fmt.Sprintf("nerv(%s): integrate %s", c.ID, seat.SeatID),
-					prConn, prCreator, usePR, "",
+					prConn, prCreator, usePR, "", check,
 				)
 				if integ.fatalErr != nil {
 					return AutonomousSolveResult{}, integ.fatalErr

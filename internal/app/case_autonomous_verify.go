@@ -43,10 +43,11 @@ func (s *Service) solveCaseBySteps(
 	var outputs []string
 	var prevSummary string
 	totalMinutes := 0
+	var follow *postMergeCheck
 
 	for {
 		workingSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
-		i := slices.IndexFunc(workingSteps, func(st CaseStep) bool { return st.Status != "done" && st.Status != "skipped" })
+		i := slices.IndexFunc(workingSteps, func(st CaseStep) bool { return !st.Status.IsTerminal() && (follow == nil || !follow.tracked(st)) })
 		if i < 0 {
 			break
 		}
@@ -441,13 +442,24 @@ func (s *Service) solveCaseBySteps(
 
 		waiting := out.NeedsUserInput
 		var incompleteReason string
+		var check *postMergeCheck
 		assessTurn := func(changed bool) {
 			if !waiting {
-				waiting, incompleteReason = s.assessCaseTurn(ctx, c, stepPrompt, excerptText, workingSteps[i:i+1], changed, completionWorkflowContext{
-					AutoPREnabled: stepUsePR,
+				step := workingSteps[i]
+				step.Todos = check.beforePR(step.Todos)
+				local := []CaseStep{step}
+				if check != nil {
+					for _, other := range workingSteps {
+						if check.deferred(other) {
+							check.Todos = append(check.Todos, other)
+						}
+					}
+				}
+				waiting, incompleteReason = s.assessCaseTurn(ctx, c, stepPrompt, excerptText, local, changed, completionWorkflowContext{
+					AutoPREnabled: stepUsePR, PostMerge: check,
 				}, &out)
 				if !waiting && incompleteReason == "" {
-					incompleteReason = unfinishedTodoReason(workingSteps[i].Todos)
+					incompleteReason = unfinishedTodoReason(local[0].Todos)
 				}
 			}
 		}
@@ -479,7 +491,16 @@ func (s *Service) solveCaseBySteps(
 				return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
 			}
 			hasChanges := cellHasCommittedChanges(committedCell, changed)
-			assessTurn(hasChanges)
+			if hasChanges && !waiting {
+				var checkErr error
+				check, checkErr = readPostMergeCheck(ctx, c, committedCell, stepUsePR)
+				if checkErr != nil {
+					incompleteReason = checkErr.Error()
+				}
+			}
+			if incompleteReason == "" {
+				assessTurn(hasChanges)
+			}
 			if (waiting || incompleteReason != "") && hasChanges {
 				if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
 					release()
@@ -497,7 +518,7 @@ func (s *Service) solveCaseBySteps(
 				integ := s.integrateAutonomousCommittedCell(
 					ctx, c, stepSeat, stepSessID, workingSteps[i].StepID, committedCell, &checkpoint,
 					stepTargetBranch, excerptText, fmt.Sprintf("nerv(%s/%s): integrate %s", c.ID, workingSteps[i].StepID, stepSeat.SeatID),
-					stepPRConn, stepPRCreator, stepUsePR, condition,
+					stepPRConn, stepPRCreator, stepUsePR, condition, check,
 				)
 				if integ.fatalErr != nil {
 					release()
@@ -513,6 +534,7 @@ func (s *Service) solveCaseBySteps(
 					_, _ = saveProgress()
 					return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, integ.escalateMsg)
 				}
+				follow = check
 				stepMergeSHA = integ.mergeSHA
 				lastMergeSHA = integ.mergeSHA
 				if integ.prURL != "" {

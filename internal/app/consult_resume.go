@@ -208,6 +208,10 @@ func (s *Service) VisitConsultResumes(ctx context.Context, visit func(*caseflow.
 		if err != nil || c.State != caseflow.Coordinating {
 			continue
 		}
+		if l := pendingPostMerge(events); l != nil {
+			s.finishPostMerge(ctx, c, events, l)
+			continue
+		}
 		if _, seq := s.consultationProgress(ctx, c, events); seq != 0 {
 			visit(c, seq)
 		}
@@ -324,6 +328,10 @@ func (s *Service) CaseProgress(ctx context.Context, c *caseflow.Case, events []l
 	}
 	if hasUnresolvedBlockingDecision(c) {
 		return CaseProgress{State: "decision", Owner: "operator", Next: "수신함 확인"}
+	}
+	if l := pendingPostMerge(events); c.State == caseflow.Coordinating && l != nil {
+		p, _ := s.postMergeProgress(ctx, c, l)
+		return p
 	}
 	if p, _ := s.consultationProgress(ctx, c, events); p.State != "" {
 		return p
