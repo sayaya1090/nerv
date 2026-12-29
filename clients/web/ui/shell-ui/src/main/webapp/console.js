@@ -1656,6 +1656,9 @@
                     injectIfMissing: true,
                     order: Number.isFinite(Number(f.order)) ? Number(f.order) : 75
                   },
+                  dashboardWidgets: Array.isArray(f.dashboardWidgets)
+                    ? f.dashboardWidgets
+                    : (Array.isArray(f.package?.dashboard_widgets) ? f.package.dashboard_widgets : []),
                   package: pkgSpec
                 });
               } else if (plugins.has(extId)) {
