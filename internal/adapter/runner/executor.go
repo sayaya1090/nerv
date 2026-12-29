@@ -27,7 +27,7 @@ var _ port.RunnerExecutor = (*AllowlistExecutor)(nil)
 const maxRunnerOutputBytes = 1 << 20 // 1 MiB cap per runner invocation
 
 var (
-	ErrRunnerNotAllowed = errors.New("runner_id is not in allowlist")
+	ErrRunnerNotAllowed = port.ErrRunnerNotAllowed
 	ErrInvalidRunnerArg = errors.New("invalid or disallowed runner argument")
 	ErrSymlinkEscape    = errors.New("resolved path escapes cell root via symlink")
 	ErrStrictExtract    = errors.New("strict-extract schema violation: free-prose or non-enum string detected")
@@ -156,7 +156,7 @@ func (e *AllowlistExecutor) runOne(ctx context.Context, cellPath string, task pa
 		}
 		if _, stErr := os.Stat(binPath); stErr != nil {
 			return port.RunnerResult{
-				RunnerID: vc.RunnerID, Cwd: vc.Cwd, Passed: false, ExitCode: 1,
+				NotStarted: true, RunnerID: vc.RunnerID, Cwd: vc.Cwd, Passed: false, ExitCode: 1,
 				Output: stErr.Error(), DurationMS: time.Since(start).Milliseconds(),
 			}, nil
 		}
@@ -164,7 +164,7 @@ func (e *AllowlistExecutor) runOne(ctx context.Context, cellPath string, task pa
 		binPath, err = exec.LookPath(bin)
 		if err != nil {
 			return port.RunnerResult{
-				RunnerID: vc.RunnerID, Cwd: vc.Cwd, Passed: false, ExitCode: 1,
+				NotStarted: true, RunnerID: vc.RunnerID, Cwd: vc.Cwd, Passed: false, ExitCode: 1,
 				Output: err.Error(), DurationMS: time.Since(start).Milliseconds(),
 			}, nil
 		}
@@ -217,7 +217,7 @@ func (e *AllowlistExecutor) runOne(ctx context.Context, cellPath string, task pa
 
 	if err := cmd.Start(); err != nil {
 		return port.RunnerResult{
-			RunnerID: vc.RunnerID, Cwd: vc.Cwd, Passed: false, ExitCode: 1,
+			NotStarted: true, RunnerID: vc.RunnerID, Cwd: vc.Cwd, Passed: false, ExitCode: 1,
 			Output: err.Error(), DurationMS: time.Since(start).Milliseconds(),
 		}, nil
 	}

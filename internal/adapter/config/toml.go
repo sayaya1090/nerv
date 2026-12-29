@@ -825,6 +825,9 @@ func FormatTOML(c *Config) string {
 		if pr.BackMergeMethod != "" {
 			fmt.Fprintf(&b, "back_merge_method = %s\n", strconv.Quote(pr.BackMergeMethod))
 		}
+		if len(pr.VerificationRunners) > 0 {
+			fmt.Fprintf(&b, "verification_runners = %s\n", quoteStringSliceTOML(pr.VerificationRunners))
+		}
 		if pr.VerificationInstructions != "" {
 			fmt.Fprintf(&b, "verification_instructions = %s\n", strconv.Quote(pr.VerificationInstructions))
 		}

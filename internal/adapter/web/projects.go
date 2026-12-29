@@ -76,6 +76,17 @@ func (s *Server) upsertProject(w http.ResponseWriter, r *http.Request, ws *works
 	if existed && req.BackMergeSettings == (delivery.BackMergeSettings{}) && prev.WorkspaceID == req.WorkspaceID && prev.RepoID == req.RepoID && prev.Zone == req.Zone {
 		req.BackMergeSettings = prev.BackMergeSettings
 	}
+	// Only the operator configuration grants runner access. A stage edit must
+	// neither widen the grant nor copy it to a new repository.
+	var approved []string
+	if existed && prev.WorkspaceID == req.WorkspaceID && prev.RepoID == req.RepoID && prev.Zone == req.Zone {
+		approved = prev.VerificationRunners
+	}
+	if req.VerificationRunners != nil && !slices.Equal(req.VerificationRunners, approved) {
+		writeJSONError(w, http.StatusForbidden, "verification_runners requires operator configuration")
+		return
+	}
+	req.VerificationRunners = approved
 	// Stage editors may omit repository instructions maintained in configuration.
 	if existed && req.VerificationInstructions == "" && prev.WorkspaceID == req.WorkspaceID && prev.RepoID == req.RepoID && prev.Zone == req.Zone {
 		req.VerificationInstructions = prev.VerificationInstructions

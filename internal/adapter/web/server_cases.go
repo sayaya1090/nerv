@@ -50,6 +50,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		DependsOn []string  `json:"depends_on,omitempty"`
 	}
 	type caseView struct {
+		RunnerOptions   map[string][]string `json:"verification_runners,omitempty"`
 		DispatchHistory []app.DispatchEntry `json:"dispatch_history,omitempty"`
 		Progress        app.CaseProgress    `json:"progress"`
 		*caseflow.Case
@@ -149,7 +150,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		}
 		return false
 	}
-	var cases []any
+	var cases []caseView
 	var loadedForMatrix []loadedCaseForMatrix
 	var allSteeringNotes []app.CaseSteeringEntry
 	var allRecentOutputs []app.CaseAgentOutputEntry
@@ -539,6 +540,14 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 				seatsMap = filtered
 			}
 			seatsMapForSessions = seatsMap
+			if reportCaseID != "" && z == zone.Secure {
+				for i := range cases {
+					if cases[i].ID == reportCaseID && cases[i].Zone == z {
+						cases[i].RunnerOptions = s.svc.CaseRunnerOptions(r.Context(), cases[i].Case, seatsMap)
+						break
+					}
+				}
+			}
 			sids := make([]string, 0, len(seatsMap))
 			for sid := range seatsMap {
 				sids = append(sids, sid)

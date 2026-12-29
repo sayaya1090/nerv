@@ -185,7 +185,7 @@ final class CaseStageGraph {
                     "한 줄에 하나씩 `- [ ] @에이전트ID 할 일`, `- [-] 진행 중`, `- [x] 완료`, `- [!] 실패` 형식으로 입력하면 단계별로 컴패니언을 배정해 실행할 수 있습니다."))
                     .className = "panel-sub";
 
-            add(editor, "p", Labels.t("cases.completionHint", "완료 조건은 담당자 뒤에 [report], [change], [go-test], [change+go-test]로 지정합니다.")).className = "panel-sub";
+            add(editor, "p", Labels.t("cases.completionHint", "완료 조건은 담당자 뒤에 [report], [change], [go-test], [change+go-test]로 지정합니다. 프로젝트 승인 러너는 [test:ID]로 테스트 통과를, [change+test:ID]로 변경과 테스트 통과를 요구합니다. 예시 [test:gradle-test]. 명령과 인자는 입력할 수 없습니다.")).className = "panel-sub";
             HTMLElement ta = host.textareaField(editor, Labels.t("view.s021", "진행 단계"),
                 Labels.t("cases.stepsPlaceholder", "- [ ] @backend 원인 파악 및 수정\n- [ ] @frontend UI 반영\n- [ ] 통합 검증"), 4);
             ta.id = "case-steps-textarea";

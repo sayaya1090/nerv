@@ -60,6 +60,7 @@ func (s *Service) ListProjects(readerZone zone.Zone) []delivery.Project {
 		if readerZone == zone.Open && p.Zone != zone.Open {
 			continue
 		}
+		p.VerificationRunners = slices.Clone(p.VerificationRunners)
 		out = append(out, p)
 	}
 	s.cfgMu.RUnlock()
@@ -84,6 +85,7 @@ func (s *Service) GetProject(projectID string, readerZone zone.Zone) (delivery.P
 	if readerZone == zone.Open && p.Zone != zone.Open {
 		return delivery.Project{}, false
 	}
+	p.VerificationRunners = slices.Clone(p.VerificationRunners)
 	return p, true
 }
 
@@ -167,6 +169,7 @@ func (s *Service) UpsertProject(ctx context.Context, p delivery.Project) (delive
 		}
 	}
 	s.projects[p.ProjectID] = p
+	p.VerificationRunners = slices.Clone(p.VerificationRunners)
 	s.cfgMu.Unlock()
 	return p, nil
 }
