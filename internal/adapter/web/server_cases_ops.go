@@ -497,7 +497,7 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "서버가 종료 중입니다")
 		return
 	}
-	cLoaded, lErr := s.svc.LoadCase(r.Context(), caseID)
+	cLoaded, events, lErr := s.svc.LoadCaseWithEvents(r.Context(), caseID)
 	if lErr != nil || cLoaded == nil {
 		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("케이스 %q를 찾을 수 없습니다", caseID))
 		return
@@ -534,6 +534,7 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		writeNoStoreJSON(w, http.StatusOK, res)
 		return
 	}
+	s.svc.BindManualConsultResume(r.Context(), cLoaded, events, &solveReq)
 	requestID, queued, queuePos, accepted := s.enqueueOrDispatchSolve(cLoaded, solveReq)
 	if !accepted {
 		writeJSONError(w, http.StatusConflict, "해당 케이스에서 이미 에이전트 작업이 실행 중이거나 대기열에 등록되어 있습니다")

@@ -27,6 +27,12 @@ func (incompleteReview) Judge(context.Context, string, any) (port.Judgment, erro
 	return port.Judgment{Verdict: "incomplete", Reason: "missing test"}, nil
 }
 func TestConsultResumeRestartCIAndManual(t *testing.T) {
+	for _, mode := range []string{"automatic", "manual_first", "simultaneous"} {
+		t.Run(mode, func(t *testing.T) { testConsultDispatch(t, mode) })
+	}
+}
+
+func testConsultDispatch(t *testing.T, mode string) {
 	ctx := context.Background()
 	root := t.TempDir()
 	del := newGatedQueueDelegate("codex")
@@ -53,7 +59,7 @@ func TestConsultResumeRestartCIAndManual(t *testing.T) {
 	svc, srv, st := open(true)
 	defer func() { srv.Close() }()
 	sha := strings.Repeat("a", 40)
-	r := delivery.Release{ReleaseID: "REL", Zone: zone.Secure, State: delivery.ReleaseTesting, Deployment: delivery.DeploymentPlan{CandidateSHA: sha}, TestSchedule: []delivery.TestMilestone{{MilestoneID: "build", Workflow: "ci.yml", Status: delivery.MilestoneRunning}}}
+	r := delivery.Release{ReleaseID: "REL", Zone: zone.Secure, State: delivery.ReleaseTesting, Deployment: delivery.DeploymentPlan{CandidateSHA: sha}, TestSchedule: []delivery.TestMilestone{{MilestoneID: "build", Workflow: "ci.yml", Status: delivery.MilestoneRunning}, {MilestoneID: "other", Workflow: "other.yml", Status: delivery.MilestoneRunning}}}
 	save := func() {
 		data, _ := json.Marshal(r)
 		if _, err := st.AppendGlobal(ctx, zone.Secure, ledger.Event{Type: ledger.ReleasePlanned, Zone: zone.Secure, Actor: ledger.Actor{Kind: "manager", ID: "test"}, Data: data}); err != nil {
@@ -62,18 +68,29 @@ func TestConsultResumeRestartCIAndManual(t *testing.T) {
 	}
 	save()
 	id := "CASE-Q1"
-	_, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{ID: id, Goal: "review", ExternalRef: "release-failure:REL:build:" + sha[:12], AssignedSeat: "qa", Zone: zone.Secure, MaxMinutes: 30, MaxCostUSD: 2})
-	if err != nil {
-		t.Fatal(err)
-	}
-	manual := func() int {
-		req := httptest.NewRequest("POST", "http://127.0.0.1:8570/api/cases/"+id+"/solve", strings.NewReader(`{"seat_id":"qa"}`))
+	post := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "http://127.0.0.1:8570/api/cases"+path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer mgr-tok")
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
-		return rec.Code
+		return rec
 	}
+	create := func(key, mid string) {
+		body, _ := json.Marshal(map[string]any{"case_id": key, "goal": "review", "zone": "secure", "assigned_seat": "qa", "auto_investigate": true, "external_ref": "release-failure:REL:" + mid + ":" + sha[:12]})
+		if rec := post("", string(body)); rec.Code != 201 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		select {
+		case got := <-del.started:
+			if got != key {
+				t.Fatal(got)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing initial dispatch", key)
+		}
+	}
+	manual := func() int { return post("/"+id+"/solve", `{"seat_id":"qa"}`).Code }
 	wait := func(state string) {
 		for i := 0; i < 300; i++ {
 			c, e, err := svc.LoadCaseWithEvents(ctx, id)
@@ -90,13 +107,32 @@ func TestConsultResumeRestartCIAndManual(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
+	create(id, "build")
+	wait("waiting")
+	srv.Close()
+	svc, srv, st = open(false)
+	srv.ResumeConsultations(ctx)
 	if code := manual(); code >= 300 {
 		t.Fatal(code)
+	}
+	select {
+	case got := <-del.started:
+		if got != id {
+			t.Fatal(got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing manual dispatch")
 	}
 	wait("waiting")
 	srv.Close()
 	svc, srv, st = open(false)
 	srv.ResumeConsultations(ctx)
+	// Keep QA busy until both contenders have returned, so the queue is observable.
+	busy := make(chan struct{})
+	del.mu.Lock()
+	del.gates["CASE-Q2"] = busy
+	del.mu.Unlock()
+	create("CASE-Q2", "other")
 	r.TestSchedule[0].Status = delivery.MilestonePassed
 	r.TestSchedule[0].VerifiedSHA = sha
 	r.Deployment.CandidateSHA = strings.Repeat("b", 40)
@@ -124,24 +160,53 @@ func TestConsultResumeRestartCIAndManual(t *testing.T) {
 	wait("ready")
 	gate := make(chan struct{})
 	del.mu.Lock()
-	if len(del.orderBySeat["qa"]) != 1 {
-		t.Fatal("premature resume")
-	}
 	del.gates[id] = gate
 	del.mu.Unlock()
-	select {
-	case <-del.started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("initial investigation missing")
-	}
 	var wg sync.WaitGroup
-	for i := 0; i < 6; i++ {
-		wg.Add(1)
-		go func() { defer wg.Done(); srv.ResumeConsultations(ctx) }()
+	start := make(chan struct{})
+	code := 409
+	if mode == "manual_first" {
+		code = manual()
+		if code != 202 {
+			t.Fatal(code)
+		}
 	}
+	if mode == "simultaneous" {
+		wg.Add(1)
+		go func() { defer wg.Done(); <-start; code = manual() }()
+	}
+	for range 6 {
+		wg.Add(1)
+		go func() { defer wg.Done(); <-start; srv.ResumeConsultations(ctx) }()
+	}
+	close(start)
 	wg.Wait()
+	if mode == "automatic" {
+		code = manual()
+		if code != 409 {
+			t.Fatal(code)
+		}
+	}
+	winner := "consult_resume"
+	if code == 202 {
+		winner = "manual"
+	} else if code != 409 {
+		t.Fatal(code)
+	}
+	ev, err := st.ReadCase(ctx, id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := app.DispatchHistory(ev)
+	if len(queued) != 7 || queued[6].Phase != "queued" || queued[6].Position != 1 || queued[6].Source != winner {
+		t.Fatal(queued)
+	}
+	close(busy)
 	select {
-	case <-del.started:
+	case got := <-del.started:
+		if got != id {
+			t.Fatal(got)
+		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("resume not started")
 	}
@@ -158,41 +223,43 @@ func TestConsultResumeRestartCIAndManual(t *testing.T) {
 		t.Fatalf("%+v %v", c, err)
 	}
 	ids, _ := st.ListCases(ctx)
-	if len(ids) != 1 {
+	if len(ids) != 2 {
 		t.Fatal(ids)
 	}
 	history := app.DispatchHistory(events)
-	if len(history) != 6 {
+	if len(history) != 9 {
 		t.Fatalf("history %+v", history)
 	}
+	runs := map[string]bool{}
+	requests := map[string]bool{}
 	for i, d := range history {
-		source, actor := "manual", "manager"
-		if i >= 3 {
-			source, actor = "consult_resume", "coordinator"
+		source := []string{"assignment", "manual", winner}[i/3]
+		actor := "coordinator"
+		if source == "manual" {
+			actor = "manager"
 		}
-		if d.Source != source || d.Actor != actor || d.Request != history[i/3*3].Request || d.Phase != []string{"accepted", "dispatch", "started"}[i%3] || i > 0 && d.At.Before(history[i-1].At) {
+		phase := []string{"accepted", "dispatch", "started"}[i%3]
+		if i == 6 {
+			phase = "queued"
+		}
+		if d.At.IsZero() || d.Source != source || d.Actor != actor || d.Request == "" || d.Seat != "qa" || d.Request != history[i/3*3].Request || d.Phase != phase || i > 0 && d.At.Before(history[i-1].At) {
 			t.Fatal(d)
 		}
-		t.Logf("%s %s %s %s %s %s", d.At.Format(time.RFC3339Nano), d.Actor, d.Source, d.Request, d.Phase, d.Run)
-	}
-	runs := map[string]string{}
-	for _, e := range events {
-		if e.Type != ledger.CaseDispatch {
-			continue
-		}
-		var d app.CaseDispatch
-		if json.Unmarshal(e.Data, &d) != nil || d.Request == "" || e.TS.IsZero() {
-			t.Fatal(e)
-		}
+		t.Logf("%s %s %s request=%s %s pos=%d run=%s resume=%d", d.At.Format(time.RFC3339Nano), d.Actor, d.Source, d.Request, d.Phase, d.Position, d.Run, d.ResumeSeq)
 		if d.Phase == "started" {
-			runs[d.Source] = d.Run
+			if d.Run == "" || runs[d.Run] || requests[d.Request] || (i == 8) != (d.ResumeSeq != 0) {
+				t.Fatal(d)
+			}
+			runs[d.Run] = true
+			requests[d.Request] = true
 		}
 	}
 	del.mu.Lock()
 	defer del.mu.Unlock()
-	if len(del.orderBySeat["qa"]) != 2 || runs["manual"] == "" || runs["consult_resume"] == "" || runs["manual"] == runs["consult_resume"] {
-		t.Fatalf("runs %v %v", runs, del.orderBySeat)
+	if strings.Join(del.orderBySeat["qa"], ",") != "CASE-Q1,CASE-Q1,CASE-Q2,CASE-Q1" || del.maxBySeat["qa"] != 1 {
+		t.Fatal(del.orderBySeat)
 	}
+	t.Logf("manual HTTP=%d winner=%s post-CI runs=1 duplicate=0 PR=0 decisions=1", code, winner)
 }
 
 func TestConsultResumeLegacyPreview17(t *testing.T) {

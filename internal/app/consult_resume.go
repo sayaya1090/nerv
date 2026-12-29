@@ -217,6 +217,21 @@ func (s *Service) VisitConsultResumes(ctx context.Context, visit func(*caseflow.
 
 var errResumeChanged = errors.New("조사 재개 조건이 변경되었습니다. 담당자와 후보, 대기 조건을 확인하세요")
 
+// A plain manual retry can win the race with the idle-seat watchdog. Bind
+// it to the same ready follow-up so an incomplete result cannot spawn a
+// second retry. Keep the manager as the initiator in the audit trail.
+func (s *Service) BindManualConsultResume(ctx context.Context, c *caseflow.Case, events []ledger.Event, req *AutonomousSolveRequest) {
+	if !req.OperatorResume || c.State != caseflow.Coordinating || req.ResetFresh ||
+		req.Prompt != "" || req.TargetBranch != "" || (req.SeatID != "" && req.SeatID != c.AssignedSeat) ||
+		(req.SessionID != "" && req.SessionID != c.AssignedSession) {
+		return
+	}
+	if _, seq := s.consultationProgress(ctx, c, events); seq != 0 {
+		req.SeatID, req.SessionID = c.AssignedSeat, c.AssignedSession
+		req.Dispatch.ResumeSeq = seq
+	}
+}
+
 func (s *Service) ClaimDispatch(ctx context.Context, c *caseflow.Case, d CaseDispatch) error {
 	fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID)
 	if err != nil {
