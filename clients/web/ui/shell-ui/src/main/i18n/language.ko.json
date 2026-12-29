@@ -250,6 +250,7 @@
   "dock.contextTitle": "현재 에이전트에게 전달되는 화면 및 항목 맥락",
   "dock.copied": "복사됨",
   "dock.copy": "복사",
+  "dock.copyCode": "코드 복사",
   "dock.copyFailed": "클립보드에 복사하지 못했습니다.",
   "dock.copyReply": "응답 복사",
   "dock.currentScreen": "현재 화면",

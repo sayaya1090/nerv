@@ -345,6 +345,68 @@
           if (lang.toLowerCase() === "mermaid" || lang.toLowerCase() === "mmd") {
             parent.append(createMermaidBlock(codeText, "", { scrollDock: Boolean(opts.scrollDock) }));
           } else {
+            const wrap = document.createElement("div");
+            wrap.className = "md-code-wrap";
+            if (lang) wrap.dataset.lang = lang;
+
+            const head = document.createElement("div");
+            head.className = "md-code-head";
+            if (lang) {
+              const langEl = document.createElement("span");
+              langEl.className = "md-code-lang";
+              langEl.textContent = lang;
+              head.append(langEl);
+            }
+            const copyCodeBtn = document.createElement("md-icon-button");
+            copyCodeBtn.type = "button";
+            copyCodeBtn.className = "dock-mini-btn is-icon-only md-code-copy-btn";
+            const copyLabel = t("dock.copyCode", "코드 복사");
+            const copiedLabel = t("dock.copied", "복사됨");
+            if (typeof setDockIconBtn === "function") {
+              setDockIconBtn(copyCodeBtn, "copy", copyLabel, copyLabel);
+            } else {
+              copyCodeBtn.setAttribute("aria-label", copyLabel);
+              copyCodeBtn.title = copyLabel;
+            }
+            copyCodeBtn.onclick = async () => {
+              const rawCode = code.textContent || "";
+              try {
+                if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                  await navigator.clipboard.writeText(rawCode);
+                } else {
+                  const ta = document.createElement("textarea");
+                  ta.value = rawCode;
+                  ta.style.position = "fixed";
+                  ta.style.opacity = "0";
+                  document.body.append(ta);
+                  ta.select();
+                  document.execCommand("copy");
+                  ta.remove();
+                }
+                copyCodeBtn.dataset.copied = "true";
+                if (typeof setDockIconBtn === "function") {
+                  setDockIconBtn(copyCodeBtn, "check", copiedLabel, copiedLabel);
+                } else {
+                  copyCodeBtn.setAttribute("aria-label", copiedLabel);
+                  copyCodeBtn.title = copiedLabel;
+                }
+                setTimeout(() => {
+                  delete copyCodeBtn.dataset.copied;
+                  if (typeof setDockIconBtn === "function") {
+                    setDockIconBtn(copyCodeBtn, "copy", copyLabel, copyLabel);
+                  } else {
+                    copyCodeBtn.setAttribute("aria-label", copyLabel);
+                    copyCodeBtn.title = copyLabel;
+                  }
+                }, 1400);
+              } catch {
+                if (typeof showToast === "function") {
+                  showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
+                }
+              }
+            };
+            head.append(copyCodeBtn);
+
             const pre = document.createElement("pre");
             pre.className = "md-code-block";
             if (lang) pre.dataset.lang = lang;
@@ -352,7 +414,8 @@
             if (lang) code.dataset.lang = lang;
             code.textContent = codeText;
             pre.append(code);
-            parent.append(pre);
+            wrap.append(head, pre);
+            parent.append(wrap);
           }
           break;
         }
