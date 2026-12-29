@@ -202,7 +202,7 @@ final class CaseDetailPanel {
         String resolvedDetailSess = host.resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
         panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess, seatDisplayName(payload, str(row, "assigned_seat")),
                 fields(payload, "workspaces", "can_assign_case_workspace", "active_releases"),
-                fields(row, "workspace_id", "project_id", "target_release_id", "auto_merge_on_verify", "source_routine_id", "source_routine_title", "aborted", "details", "assigned_seat", "assigned_session",
+                fields(row, "seat_recommendation", "workspace_id", "project_id", "target_release_id", "auto_merge_on_verify", "source_routine_id", "source_routine_title", "aborted", "details", "assigned_seat", "assigned_session",
                 "gates_passed", "gates_total", "appetite", "forecast", "max_retries", "evidence_secured", "pact_id", "gate_tasks", "decisions"));
         List<String> openDecisionIds = new ArrayList<>();
         for (JSONValue item : values(row, "decisions")) {

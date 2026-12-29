@@ -129,6 +129,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 			"zone":                string(c.Zone),
 			"goal":                c.Goal,
 			"details":             c.Details,
+			"seat_recommendation": c.SeatRecommendation,
 			"assigned_seat":       c.AssignedSeat,
 			"state":               c.State,
 			"interrupted":         c.Interrupted,

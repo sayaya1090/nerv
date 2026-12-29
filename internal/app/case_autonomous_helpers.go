@@ -173,20 +173,19 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	if targetSeatID != "" {
 		seat, hasSeat = seats[targetSeatID]
 	}
+	if a := c.SeatRecommendation; hasSeat && a != nil && a.Selected == targetSeatID && (s.seatExclusion(seat, a.Required) != "" || s.IsSeatProvisionIncomplete(ctx, c.Zone, targetSeatID)) {
+		return nil, errors.New("추천 담당자의 실행 권한 또는 준비 상태가 변경되었습니다. 담당자를 다시 선택하세요.")
+	}
 	if !hasSeat && strings.TrimSpace(req.SeatID) == "" {
-		seatIDs := make([]string, 0, len(seats))
-		for k := range seats {
-			seatIDs = append(seatIDs, k)
+		audit, e := s.refreshRecommendation(ctx, c)
+		if e != nil {
+			return nil, e
 		}
-		slices.Sort(seatIDs)
-		for _, k := range seatIDs {
-			cand := seats[k]
-			if cand.Zone == c.Zone {
-				seat = cand
-				hasSeat = true
-				break
-			}
+		if audit.Selected == "" {
+			return nil, errors.New(audit.Reason)
 		}
+		seat, hasSeat = seats[audit.Selected]
+		c.SeatRecommendation = audit
 	}
 	if !hasSeat {
 		return nil, fmt.Errorf("no compatible seat provisioned for case %s", c.ID)

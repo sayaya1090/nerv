@@ -98,6 +98,10 @@ async function run() {
       'case detail card must not show global agent runtime status badges');
     assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'depth-down');
     await manager.getByText('증거 확보', {exact: true}).waitFor();
+    const routing = manager.getByText('자동 추천 근거 · 저장소 쓰기 · 규칙 기반 선택 · orders-api', {exact: true});
+    await routing.click();
+    await manager.getByText('qa-e2e · 제외 · 저장소 쓰기 불가', {exact: true}).waitFor();
+    await routing.click();
     await manager.locator('#case-release-options-box').waitFor();
     await manager.locator('#case-auto-merge-checkbox').click();
     await manager.locator('#case-release-options-save-btn').click();
@@ -117,8 +121,8 @@ async function run() {
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-07'}).locator('h2.card-link-title').click();
     await manager.locator('[data-case-tab="resources"]').click();
     await manager.locator('.published-docs-panel').waitFor();
-    await manager.getByText('보고서 발행 (Confluence)', {exact: true}).click();
-    await manager.getByText('컨플루언스 완료 보고서를 발행했습니다', {exact: false}).waitFor();
+    await manager.getByText('보고서 발행 (위키)', {exact: true}).click();
+    await manager.getByText('위키 완료 보고서를 발행했습니다', {exact: false}).waitFor();
     await openCaseBoard(manager);
     const casesBadgeBeforeArch = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/work`);
     await manager.locator('md-outlined-card[data-case-id="CASE-07"] .archive-case-btn').click();
