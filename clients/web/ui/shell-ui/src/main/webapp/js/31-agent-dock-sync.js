@@ -28,6 +28,7 @@
   }
 
   function resetAgentDock() {
+    if (typeof CompanionOrderStore !== "undefined") CompanionOrderStore.resetAll();
     $("dock-output-reader")?.remove();
     cancelDockLiveRefresh();
     if (dockSeatsRefreshCancel$) dockSeatsRefreshCancel$.next();
@@ -209,6 +210,28 @@
     }
   }
 
+  let dockOrderWorkspaceId = "";
+  if (typeof CompanionOrderStore !== "undefined") {
+    CompanionOrderStore.subscribe(() => {
+      if (!zone || !Array.isArray(dockSeats) || dockSeats.length < 2) return;
+      const wsScope = String(dockOrderWorkspaceId || workspaceID || "").trim();
+      const reordered = CompanionOrderStore.sortItems(zone, wsScope, dockSeats, s => s?.seat_id);
+      const changed = reordered.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id);
+      if (!changed) return;
+      dockSeats = reordered;
+      const sel = $("dock-seat");
+      if (sel && typeof sel.replaceChildren === "function") {
+        sel.replaceChildren();
+        for (const s of dockSeats) {
+          const label = s.display_name || formatNamedId(s.name, s.seat_id);
+          sel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
+        }
+        if (dockSeatId) syncDockMdSelectValue(sel, dockSeatId);
+        if (typeof syncDockSeatUnreadBadges === "function") syncDockSeatUnreadBadges();
+      }
+    });
+  }
+
   function ensureDockSelectionSynced() {
     const seatSel = $("dock-seat");
     const hasSeatOptions = Boolean(
@@ -259,9 +282,15 @@
       } else if (Array.isArray(data)) {
         list = data;
       }
-      const nextSeats = list
-        .filter(s => s && s.seat_id)
-        .sort((a, b) => String(a.seat_id).localeCompare(String(b.seat_id)));
+      const filteredSeats = list.filter(s => s && s.seat_id);
+      dockOrderWorkspaceId = String(data?.workspace_id || workspaceID || "").trim();
+      let nextSeats;
+      if (typeof CompanionOrderStore !== "undefined") {
+        CompanionOrderStore.load(zone, dockOrderWorkspaceId).catch(() => {});
+        nextSeats = CompanionOrderStore.sortItems(zone, dockOrderWorkspaceId, filteredSeats, s => s.seat_id);
+      } else {
+        nextSeats = filteredSeats.sort((a, b) => String(a.seat_id).localeCompare(String(b.seat_id)));
+      }
       let seatsChanged = nextSeats.length !== dockSeats.length ||
         nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id || s.display_name !== dockSeats[i]?.display_name);
       dockSeats = nextSeats;

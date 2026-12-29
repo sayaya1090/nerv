@@ -243,7 +243,7 @@ test('CASE-NERV-1061: dashboard fetches companion_workloads, shares nerv.compani
   // 1. Storage key prefix matches AgentsWorkloadMatrix.java exactly
   assert.match(dashJs, /DASH_WORKLOAD_ORDER_PREFIX\s*=\s*"nerv\.companion_order\."/);
   assert.match(agentsJava, /ORDER_STORAGE_PREFIX\s*=\s*"nerv\.companion_order\."/);
-  assert.match(agentsJava, /customSeatOrder\s*=\s*loadCustomOrder\(scopeKey\);/);
+  assert.match(agentsJava, /customSeatOrder\s*=\s*(?:loadCustomOrder\(scopeKey\)|loadOrderFromHost\()/);
 
   // 2. Stable panel shell ("dashboard-shell", "v1") and workloads mount ("dashboard-workloads", "v1") with in-place reconciliation
   assert.match(dashJs, /renderPanel\(\$\("nerv-view"\),\s*"dashboard-shell",\s*"v1"/);
