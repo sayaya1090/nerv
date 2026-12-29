@@ -232,8 +232,8 @@ test("CASE-NERV-738: HTML, CSS, GWT bridge, CaseDetailPanel, and KO/EN i18n are 
   assert.match(html, /id="dock-open-inbox-drawer-btn"/);
   assert.match(hostJava, /public static native void patchStageStrip\(/);
   assert.match(hostJava, /public static native void setCaseTurnActive\(/);
-  assert.match(detailJava, /Host\.patchStageStrip\(/);
-  assert.match(detailJava, /Host\.setCaseTurnActive\(/);
+  assert.match(detailJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.patchStageStrip\(/);
+  assert.match(detailJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.setCaseTurnActive\(/);
   assert.match(consoleJs, /function patchStageStrip\(/);
   assert.match(consoleCss, /\.global-turnbar\s*\{/);
   assert.match(consoleCss, /\.nerv-stage-strip\s*\{/);

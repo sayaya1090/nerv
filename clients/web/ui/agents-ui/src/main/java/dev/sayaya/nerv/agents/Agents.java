@@ -29,6 +29,17 @@ import java.util.Set;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Agents implements EntryPoint {
+    final AgentsGateway gateway;
+    static AgentsGateway currentGateway = new HostAgentsGateway();
+
+    public Agents() {
+        this(new HostAgentsGateway());
+    }
+
+    Agents(AgentsGateway gateway) {
+        this.gateway = gateway != null ? gateway : new HostAgentsGateway();
+        currentGateway = this.gateway;
+    }
     private String statusFilter = "all";
     private String searchQuery = "";
     private final AgentsWorkloadMatrix workloadMatrix = new AgentsWorkloadMatrix(this);
@@ -41,7 +52,7 @@ public class Agents implements EntryPoint {
     private final Map<String, AgentQuotaView.RefreshError> refreshErrors = new HashMap<>();
     private String handledRoutineQuery = "";
 
-    public void onModuleLoad() { Host.register("agents", this::render); }
+    public void onModuleLoad() { Agents.currentGateway.register("agents", this::render); }
 
     void rerender() { if (!lastSource.isEmpty()) render(lastSource, lastDetail); }
 
@@ -59,13 +70,13 @@ public class Agents implements EntryPoint {
             if (!seatParam.isEmpty()) {
                 target.append("&seat=").append(com.google.gwt.http.client.URL.encodeQueryString(seatParam));
             }
-            Host.go(target.toString());
+            Agents.currentGateway.go(target.toString());
         } else if ("1".equals(newParam) || "true".equalsIgnoreCase(newParam)) {
             StringBuilder target = new StringBuilder("/work/routines?new_routine=1");
             if (!seatParam.isEmpty()) {
                 target.append("&seat=").append(com.google.gwt.http.client.URL.encodeQueryString(seatParam));
             }
-            Host.go(target.toString());
+            Agents.currentGateway.go(target.toString());
         }
     }
 
@@ -112,7 +123,7 @@ public class Agents implements EntryPoint {
         JSONObject topo = obj(payload, "cluster_topology");
         if (topo != null) {
             panel("clusterTopology", () -> dev.sayaya.nerv.components.ClusterTopologyBar.render(
-                    root(), topo, pid -> Host.go("/settings"), () -> Host.go("/inbox")), topo);
+                    root(), topo, pid -> Agents.currentGateway.go("/settings"), () -> Agents.currentGateway.go("/inbox")), topo);
         }
         HTMLElement workloads = workloadMatrix.render(payload);
 
@@ -461,7 +472,7 @@ public class Agents implements EntryPoint {
         refreshingRuntimeIds.add(runtimeId);
         refreshErrors.remove(runtimeId);
         rerender();
-        Host.refreshAgentQuota(runtimeId, json -> {
+        Agents.currentGateway.refreshAgentQuota(runtimeId, json -> {
             if (!reqScope.equals(lastScopeKey)) {
                 return;
             }
@@ -555,7 +566,7 @@ public class Agents implements EntryPoint {
 
     private void renderRunPanels(HTMLElement parent, String key, JSONObject payload, JSONObject row,
                                  String delegate, String zone, List<JSONObject> runs) {
-        boolean canOperate = Host.canManage() || bool(payload, "can_operate_workspace_agents");
+        boolean canOperate = Agents.currentGateway.canManage() || bool(payload, "can_operate_workspace_agents");
         JSONObject recent = obj(payload, "recent_outputs");
         if (runs.size() <= 1) {
             JSONObject run = runs.isEmpty() ? null : runs.get(0);
@@ -583,11 +594,11 @@ public class Agents implements EntryPoint {
         if (inlineRunScoped) foot.className = "agent-run-actions";
         String suffix = inlineRunScoped ? " (" + targetCaseId + ")" : "";
         HTMLElement steerBtn = actionWithIcon(foot, Labels.t("agents.s027", "추가 지시 보내기") + suffix,
-                () -> Host.openCaseSteer(targetCaseId), false, Icons.COMPASS_DRAFTING, false);
+                () -> Agents.currentGateway.openCaseSteer(targetCaseId), false, Icons.COMPASS_DRAFTING, false);
         steerBtn.classList.add("agent-steer-btn");
         steerBtn.setAttribute("data-case-id", targetCaseId);
         HTMLElement haltBtn = actionWithIcon(foot, Labels.t("agents.s028", "실행 중단") + suffix,
-                () -> Host.steerCase(targetCaseId, "{\"action\":\"interrupt\"}", r -> {}), false, Icons.BAN, false);
+                () -> Agents.currentGateway.steerCase(targetCaseId, "{\"action\":\"interrupt\"}", r -> {}), false, Icons.BAN, false);
         haltBtn.classList.add("agent-interrupt-btn");
         haltBtn.setAttribute("data-case-id", targetCaseId);
     }

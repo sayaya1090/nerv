@@ -229,3 +229,110 @@ public class PortMapperUnitTest {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('CASE-NERV-1275: all 6 remaining GWT UI modules (cases/releases/inbox/seats/agents/settings) use Gateway Port with zero direct Host.* calls and pure Java DTO/Mapper tests pass', () => {
+  const modules = [
+    { mod: 'cases-ui', pkg: 'cases', root: 'Cases' },
+    { mod: 'releases-ui', pkg: 'releases', root: 'Releases' },
+    { mod: 'inbox-ui', pkg: 'inbox', root: 'Inbox' },
+    { mod: 'seats-ui', pkg: 'seats', root: 'Seats' },
+    { mod: 'agents-ui', pkg: 'agents', root: 'Agents' },
+    { mod: 'settings-ui', pkg: 'settings', root: 'Settings' }
+  ];
+
+  for (const { mod, pkg, root } of modules) {
+    const dir = path.join(uiRoot, mod, 'src/main/java/dev/sayaya/nerv', pkg);
+    assert.equal(fs.existsSync(path.join(dir, `${root}Gateway.java`)), true, `${mod} must define ${root}Gateway.java`);
+    assert.equal(fs.existsSync(path.join(dir, `Host${root}Gateway.java`)), true, `${mod} must define Host${root}Gateway.java`);
+    for (const file of fs.readdirSync(dir)) {
+      if (!file.endsWith('.java')) continue;
+      if (file === `Host${root}Gateway.java`) continue;
+      const src = fs.readFileSync(path.join(dir, file), 'utf8');
+      assert.doesNotMatch(
+        src,
+        /\bHost\.[a-z][a-zA-Z0-9_]*\(/,
+        `${mod}/${file} must communicate through injected ${root}Gateway instead of static Host.*`
+      );
+    }
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nerv-ui-port-1275-'));
+  try {
+    const javaSources = [
+      path.join(uiRoot, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionDto.java'),
+      path.join(uiRoot, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionMapper.java'),
+      path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatSummaryDto.java'),
+      path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatSummaryMapper.java'),
+      path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentRuntimeDto.java'),
+      path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentRuntimeMapper.java'),
+      path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsScopeDto.java'),
+      path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsScopeMapper.java'),
+      path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseItemDto.java'),
+      path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseItemMapper.java'),
+      path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseItemDto.java'),
+      path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseItemMapper.java')
+    ];
+    const harnessPath = path.join(tmpDir, 'Stage3PortMapperUnitTest.java');
+    fs.writeFileSync(harnessPath, `
+import dev.sayaya.nerv.inbox.InboxDecisionDto;
+import dev.sayaya.nerv.inbox.InboxDecisionMapper;
+import dev.sayaya.nerv.seats.SeatSummaryDto;
+import dev.sayaya.nerv.seats.SeatSummaryMapper;
+import dev.sayaya.nerv.agents.AgentRuntimeDto;
+import dev.sayaya.nerv.agents.AgentRuntimeMapper;
+import dev.sayaya.nerv.settings.SettingsScopeDto;
+import dev.sayaya.nerv.settings.SettingsScopeMapper;
+import dev.sayaya.nerv.cases.CaseItemDto;
+import dev.sayaya.nerv.cases.CaseItemMapper;
+import dev.sayaya.nerv.releases.ReleaseItemDto;
+import dev.sayaya.nerv.releases.ReleaseItemMapper;
+
+public class Stage3PortMapperUnitTest {
+    private static void check(boolean cond, String msg) {
+        if (!cond) throw new AssertionError(msg);
+    }
+    public static void main(String[] args) {
+        InboxDecisionDto dec = InboxDecisionMapper.fromRaw(" CASE-1 ", " DEC-9 ", " deploy ", " urgent ", true);
+        check("CASE-1/DEC-9".equals(dec.key()), "decision key");
+        check("critical".equals(dec.priority) && dec.priorityRank() == 0, "critical priority");
+        check(!dec.batchEligible, "deploy/evidence not batch eligible");
+
+        InboxDecisionDto batchDec = InboxDecisionMapper.fromRaw("CASE-2", "DEC-2", "approval", "normal", false);
+        check(batchDec.batchEligible, "standard approval batch eligible");
+
+        SeatSummaryDto seat = SeatSummaryMapper.fromRaw(" backend ", " 백엔드 ", " secure ", " codex ", true);
+        check("백엔드 (backend)".equals(seat.label()), "seat display label");
+        check(seat.isSecure() && seat.busy, "seat secure & busy");
+
+        AgentRuntimeDto rt = AgentRuntimeMapper.fromRaw(" rt-1 ", " codex ", " BUSY ", " ok ", false);
+        check("running".equals(rt.statusBucket), "busy maps to running");
+        check(rt.matchesFilter("running", "codex"), "matches filter & query");
+        check(!rt.matchesFilter("error", ""), "filtered out by bucket");
+
+        SettingsScopeDto wsScope = SettingsScopeMapper.fromRaw("secure", "nerv", "admin", false, false);
+        check(wsScope.isWorkspaceScoped() && wsScope.canAdminWorkspace() && "workspace".equals(wsScope.mode()), "workspace admin scope");
+        SettingsScopeDto viewerScope = SettingsScopeMapper.fromRaw("open", "", "", false, false);
+        check("viewer".equals(viewerScope.mode()), "viewer scope");
+
+        CaseItemDto c = CaseItemMapper.fromRaw(" CASE-1275 ", " Clean Architecture ", " cell_running ", "");
+        check("running".equals(c.lane) && !c.isArchived() && c.matchesQuery("clean"), "case dto");
+        CaseItemDto doneC = CaseItemMapper.fromRaw("CASE-1", "Done", "done", "2026-12-30T00:00:00Z");
+        check("done".equals(doneC.lane) && doneC.isArchived(), "archived case dto");
+
+        ReleaseItemDto rel = ReleaseItemMapper.fromRaw(" REL-1 ", " v0.10.108 ", " rolled_back ", "");
+        check("failed".equals(rel.tone) && rel.matchesQuery("v0.10.108"), "release dto");
+        ReleaseItemDto doneRel = ReleaseItemMapper.fromRaw("REL-0", "v0.10.107", "released", "2026-12-29T00:00:00Z");
+        check("done".equals(doneRel.tone) && doneRel.isArchived(), "archived release dto");
+
+        System.out.println("STAGE3_PORT_MAPPER_TESTS_OK");
+    }
+}
+`, 'utf8');
+
+    execFileSync('javac', ['-d', tmpDir, ...javaSources, harnessPath], { stdio: 'pipe' });
+    const out = execFileSync('java', ['-cp', tmpDir, 'Stage3PortMapperUnitTest'], { encoding: 'utf8' });
+    assert.match(out, /STAGE3_PORT_MAPPER_TESTS_OK/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

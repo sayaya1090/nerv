@@ -18,7 +18,7 @@ test('CaseCreateForm exposes target release dropdown and MD3 md-switch auto-merg
   assert.match(formSrc, /autoMergeSwitch\.setAttribute\("icons", ""\)/);
   assert.doesNotMatch(formSrc, /type = "checkbox"/, 'CaseCreateForm must not use native checkbox');
   assert.match(formSrc, /values\(payload, "active_releases"\)/);
-  assert.match(formSrc, /Host\.createCase\([^\n]+chosenRel, !chosenRel\.isEmpty\(\) && isSwitchSelected\(autoMergeSwitch\)\)/);
+  assert.match(formSrc, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.createCase\([^\n]+chosenRel, !chosenRel\.isEmpty\(\) && isSwitchSelected\(autoMergeSwitch\)\)/);
 });
 
 test('CaseDetailPanel renders target release badge, auto-merge badge, and inline MD3 md-switch options editor', () => {
@@ -31,7 +31,7 @@ test('CaseDetailPanel renders target release badge, auto-merge badge, and inline
   assert.match(detailSrc, /id = "case-auto-merge-checkbox"/);
   assert.match(detailSrc, /amSwitch\.setAttribute\("icons", ""\)/);
   assert.doesNotMatch(detailSrc, /type = "checkbox"/, 'CaseDetailPanel must not use native checkbox');
-  assert.match(detailSrc, /Host\.updateCaseReleaseOptions\(/);
+  assert.match(detailSrc, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.updateCaseReleaseOptions\(/);
 });
 
 test('Host bridge and shell-ui wire target_release_id, auto_merge_on_verify, and updateCaseReleaseOptions', () => {

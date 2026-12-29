@@ -15,8 +15,8 @@ test('CASE-NERV-360 / CASE-NERV-820: Inbox renders inline editable proposal form
   assert.match(inboxJava, /case-propose-edit-details/, 'Inbox must provide editable details textarea');
   assert.match(inboxJava, /case-propose-edit-seat/, 'Inbox must provide editable assigned_seat md-outlined-select');
   assert.match(inboxJava, /case-propose-edit-minutes/, 'Inbox must provide editable max_minutes field');
-  assert.match(inboxJava, /Host\.resolveCaseProposal\(caseId, id, key, snapshot, ov\.toString\(\)\)/, 'Inbox must invoke Host.resolveCaseProposal when edited');
-  assert.match(inboxJava, /Host\.resolveQuick\(caseId, id, key, snapshot, ""\)/, 'Inbox must preserve 1-click Host.resolveQuick when unedited');
+  assert.match(inboxJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.resolveCaseProposal\(caseId, id, key, snapshot, ov\.toString\(\)\)/, 'Inbox must invoke Host.resolveCaseProposal when edited');
+  assert.match(inboxJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.resolveQuick\(caseId, id, key, snapshot, ""\)/, 'Inbox must preserve 1-click Host.resolveQuick when unedited');
 
   const hostJava = read('nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java');
   assert.match(hostJava, /resolveCaseProposal\(String caseId, String decisionId, String option, String snapshot, String overrideJson\)/, 'Host.java must declare resolveCaseProposal native bridge');

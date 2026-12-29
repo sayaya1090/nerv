@@ -38,6 +38,17 @@ import java.util.Set;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Releases implements EntryPoint {
+    final ReleasesGateway gateway;
+    static ReleasesGateway currentGateway = new HostReleasesGateway();
+
+    public Releases() {
+        this(new HostReleasesGateway());
+    }
+
+    Releases(ReleasesGateway gateway) {
+        this.gateway = gateway != null ? gateway : new HostReleasesGateway();
+        currentGateway = this.gateway;
+    }
     String activeTab = "board";
     String selectedProjectId = "";
     final Set<String> selectedTargetIds = new LinkedHashSet<>();
@@ -100,7 +111,7 @@ public class Releases implements EntryPoint {
         if (all) {
             releaseScopeAll = true;
             handledDeepLinkReleaseId = "";
-            if (syncUrl) Host.syncURL("/releases?scope=all", false);
+            if (syncUrl) Releases.currentGateway.syncURL("/releases?scope=all", false);
             if (!lastSource.isEmpty()) render(lastSource, "");
             return;
         }
@@ -108,7 +119,7 @@ public class Releases implements EntryPoint {
         if (clean.isEmpty()) return;
         // Resolve the stage exactly as on direct navigation.
         handledDeepLinkReleaseId = "";
-        if (syncUrl) Host.syncURL("/releases/" + URL.encodePathSegment(clean), false);
+        if (syncUrl) Releases.currentGateway.syncURL("/releases/" + URL.encodePathSegment(clean), false);
         if (!lastSource.isEmpty()) render(lastSource, clean);
     }
 
@@ -150,7 +161,7 @@ public class Releases implements EntryPoint {
         editingReleaseId = "";
         hydratedEditReleaseId = "";
         planOpen = true;
-        Host.go("/releases/new");
+        Releases.currentGateway.go("/releases/new");
     }
 
     Set<String> loadArchivedReleases() {
@@ -185,7 +196,7 @@ public class Releases implements EntryPoint {
             Storage store = Storage.getLocalStorageIfSupported();
             if (store != null) store.setItem("nerv.archivedReleases", String.join(",", cur));
         } catch (Exception ignored) {}
-        Host.archiveRelease(clean, archived);
+        Releases.currentGateway.archiveRelease(clean, archived);
         if (!lastSource.isEmpty()) render(lastSource, lastDetail);
     }
 
@@ -205,7 +216,7 @@ public class Releases implements EntryPoint {
             setReleaseArchived(cleanIds.get(0), true);
             return;
         }
-        Host.archiveReleasesBatch(String.join(",", cleanIds));
+        Releases.currentGateway.archiveReleasesBatch(String.join(",", cleanIds));
     }
 
     private static final java.util.Set<String> VOLATILE_TIMESTAMP_KEYS = new java.util.HashSet<>(
@@ -326,7 +337,7 @@ public class Releases implements EntryPoint {
         return out.toString();
     }
 
-    public void onModuleLoad() { Host.register("releases", this::render); }
+    public void onModuleLoad() { Releases.currentGateway.register("releases", this::render); }
 
     int countVisibleReleases(List<JSONObject> releases) {
         if (showArchivedReleases) return releases.size();
@@ -372,8 +383,8 @@ public class Releases implements EntryPoint {
                 if (!rid.isEmpty()) serverArchivedReleases.add(rid);
             }
         }
-        boolean canManageTargets = Host.canManage() || bool(payload, "can_manage_workspace_targets");
-        boolean canPlan = Host.canManage() || bool(payload, "can_plan_workspace_release");
+        boolean canManageTargets = Releases.currentGateway.canManage() || bool(payload, "can_manage_workspace_targets");
+        boolean canPlan = Releases.currentGateway.canManage() || bool(payload, "can_plan_workspace_release");
 
         // Parse sub-routes under /releases:
         // "" -> board, "new" -> release_new, "<id>/edit" -> release_edit,
@@ -489,19 +500,19 @@ public class Releases implements EntryPoint {
         }
 
         boolean workspaceTests = bool(payload, "can_operate_workspace_release");
-        Host.onPageCleanup(MilestoneDetailModal::closeModalSilently);
+        Releases.currentGateway.onPageCleanup(MilestoneDetailModal::closeModalSilently);
         syncGraphSelectionFromUrl(trimmedDetail, releases);
         Set<String> archivedRelIds = loadArchivedReleases();
         String scopedRelId = activeScopedReleaseId();
         JSONObject scopedRelRow = findReleaseRowById(releases, scopedRelId);
         JSONObject scopedRelease = scopedRelRow == null ? null : obj(scopedRelRow, "release");
-        boolean canUnarchive = Host.canManage() || canPlan;
+        boolean canUnarchive = Releases.currentGateway.canManage() || canPlan;
         if (!releases.isEmpty()) {
             panel("release-scope", () -> ReleaseScopeBar.render(this, releases, archivedRelIds, canUnarchive),
                     releaseScopeAll, scopedRelId, releaseGraphSignature(releases), new ArrayList<>(archivedRelIds), canUnarchive);
         }
         if (!releases.isEmpty() || !projects.isEmpty()) {
-            pipelineGraph.renderReleaseGraph(payload, projects, releases, cases, Host.canManage() || workspaceTests, Host.canManage() || bool(payload, "can_rollback_workspace_release"));
+            pipelineGraph.renderReleaseGraph(payload, projects, releases, cases, Releases.currentGateway.canManage() || workspaceTests, Releases.currentGateway.canManage() || bool(payload, "can_rollback_workspace_release"));
         }
         milestoneKanban.renderOrPatchMilestoneKanban(projects, releases, cases, objects(payload, "connectors"), workspaceTests);
         syncMilestoneModalFromUrl(trimmedDetail, releases, workspaceTests);
@@ -698,16 +709,16 @@ public class Releases implements EntryPoint {
             if (activeTabObj instanceof elemental2.dom.Element) {
                 String key = ((elemental2.dom.Element) activeTabObj).getAttribute("data-rel-tab");
                 if ("board".equals(key) && !"board".equals(activeTab)) {
-                    Host.go("/releases");
+                    Releases.currentGateway.go("/releases");
                 } else if ("projects".equals(key) && !"projects".equals(activeTab)) {
-                    Host.go("/releases/stages");
+                    Releases.currentGateway.go("/releases/stages");
                 }
             }
         });
 
         if (canPlan && isBoard) {
             HTMLElement newBtn = actionWithIcon(wrap, Labels.t("releases.s057", "새 릴리즈 계획"),
-                    () -> Host.go("/releases/new"), true, Icons.PLUS, false);
+                    () -> Releases.currentGateway.go("/releases/new"), true, Icons.PLUS, false);
             newBtn.id = "rel-new-btn";
             newBtn.style.setProperty("margin-left", "auto");
         }
@@ -945,7 +956,7 @@ public class Releases implements EntryPoint {
         a.setAttribute("href", "#");
         a.addEventListener("click", evt -> {
             evt.preventDefault();
-            Host.go(route);
+            Releases.currentGateway.go(route);
         });
     }
 
@@ -977,7 +988,7 @@ public class Releases implements EntryPoint {
                 a.setAttribute("href", "#");
                 a.addEventListener("click", evt -> {
                     evt.preventDefault();
-                    Host.go("/cases/" + URL.encodePathSegment(id));
+                    Releases.currentGateway.go("/cases/" + URL.encodePathSegment(id));
                 });
             } else {
                 add(span, "span", id);
@@ -1282,7 +1293,7 @@ public class Releases implements EntryPoint {
             }
             return;
         }
-        boolean canManage = Host.canManage() || workspaceTests;
+        boolean canManage = Releases.currentGateway.canManage() || workspaceTests;
         for (JSONObject row : releases) {
             JSONObject rel = obj(row, "release");
             if (rel == null) continue;

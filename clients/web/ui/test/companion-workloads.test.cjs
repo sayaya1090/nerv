@@ -35,7 +35,7 @@ test('CASE-NERV-558 / CASE-NERV-581: Agents.java renders companion x status swim
   assert.match(agentsJava, /data-workload-range/, 'Agents.java must render 24h/7d range switcher');
   assert.match(agentsJava, /workload-bar-cases/, 'Agents.java must render case activity bar segment');
   assert.match(agentsJava, /workload-bar-routines/, 'Agents.java must render routine activity bar segment');
-  assert.match(agentsJava, /Host\.go\("\/cases\/"/, 'workload case card must navigate to case detail');
+  assert.match(agentsJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\("\/cases\/"/, 'workload case card must navigate to case detail');
 
   for (const key of [
     'agents.workloadTitle',
