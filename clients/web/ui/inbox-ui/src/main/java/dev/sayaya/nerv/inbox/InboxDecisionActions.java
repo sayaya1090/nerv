@@ -175,7 +175,7 @@ final class InboxDecisionActions {
             if (pickedSeat.isEmpty()) pickedSeat = initialSeat;
             String pickedSess = sessionBox.currentSession();
             host.draftDirectives.remove(cardKey);
-            Host.resolveDirective(caseId, decisionId, "custom_directive", snapshot, "", pickedSeat, pickedSess, dirText);
+            Host.resolveDirective(caseId, decisionId, "custom_directive", host.currentSnapshotToken(), "", pickedSeat, pickedSess, dirText);
         });
 
         cardEl.appendChild(box);
