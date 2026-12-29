@@ -37,8 +37,8 @@ test("CASE-NERV-304: Hub.java syncs /hub/{ref} (?v={version}) and restores on po
   assert.match(hubJava, /"\/hub\/" \+ URL\.encodePathSegment\(uri\)/);
   assert.match(hubJava, /"\?v=" \+ URL\.encodeQueryString\(ver\)/);
   assert.match(hubJava, /String routeVer = readQueryParam\("v"\)/);
-  assert.match(hubJava, /Host\.syncURL\(hubDocUrlForKey\(/);
-  assert.match(hubJava, /Host\.syncURL\("\/hub", false\)/);
+  assert.match(hubJava, /(?:Host|gateway)\.syncURL\(hubDocUrlForKey\(/);
+  assert.match(hubJava, /(?:Host|gateway)\.syncURL\("\/hub", false\)/);
 });
 
 test("CASE-NERV-304: Seats.java and switchSeat sync /companions/{seatID}/edit and return to /companions/{seatID}", () => {

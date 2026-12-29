@@ -27,6 +27,9 @@
   }
   function menuPath() {
     const path = appPath();
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.matchRoute(path, menus, location.search, t);
+    }
     if (path === "/work/runs" && new URLSearchParams(location.search).has("flow") && menus.some(m => m.id === "dashboard")) return {id:"dashboard", title:t("dashboard.flow","업무 흐름"), path};
     if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
     if (path === "/onboarding") return {id: "onboarding", title: t("menu.onboarding", "시작하기 · 온보딩"), path: "/onboarding"};
@@ -41,6 +44,9 @@
     try { return decodeURIComponent(value); } catch { return value; }
   }
   function detailOf(menuId, curAppPath) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.extractDetail(menuId, curAppPath);
+    }
     if (menuId === "cases" && curAppPath.startsWith("/work/cases/")) return safeDecodeURIComponent(curAppPath.slice(12));
     if (menuId === "seats" && curAppPath.startsWith("/companions/")) return safeDecodeURIComponent(curAppPath.slice(12));
     if (menuId === "seats" && curAppPath.startsWith("/seats/")) return safeDecodeURIComponent(curAppPath.slice(7));
@@ -262,11 +268,14 @@
     if (toolbarEl) toolbarEl.classList.toggle("is-open-zone", zone === "open");
     const currentId = menuPath()?.id;
     const railActiveId = (currentId === "agents" || currentId === "cost") ? "seats" : currentId;
-    const railMenus = menus.filter(m => m.id !== "agents" && m.id !== "cost");
+    const effectiveMenus = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveMenus(menus)
+      : menus;
+    const railMenus = effectiveMenus.filter(m => m.id !== "agents" && m.id !== "cost");
     drawCompanionSubtabs(currentId);
     syncScopeContextBadge();
     const layout = JSON.stringify([lang, zone, railActiveId, currentId, workspaceID, nodeAdmin, railMenus.map(m => [m.id, m.path, m.title])]);
-    const inboxMenu = menus.find(m => m.id === "inbox");
+    const inboxMenu = effectiveMenus.find(m => m.id === "inbox");
     syncInboxDrawerToggle(inboxMenu ? Number(inboxMenu.badge || 0) : 0, Boolean(inboxMenu) && zone === "secure");
     if (layout === menuLayout) {
       const reduced = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -310,6 +319,9 @@
       if (railBar) railBar.activeIndex = activeIdx;
     };
     const railGroupForMenu = id => {
+      if (typeof NervExtensionRegistry !== "undefined") {
+        return NervExtensionRegistry.railGroupForMenu(id);
+      }
       if (id === "dashboard" || id === "inbox" || id === "cases" || id === "releases" || id === "hub") return "workflow";
       if (id === "seats" || id === "agents" || id === "cost") return "organization";
       return "scope";
@@ -325,8 +337,8 @@
       if (isCurrent) activeIdx = idx;
       const group = railGroupForMenu(menu.id);
       const fullTitle = t("menu." + menu.id, menu.title);
-      const shortTitle = t("menu." + menu.id + ".short", fullTitle);
-      const subTitle = t("menu." + menu.id + ".sub", fullTitle);
+      const shortTitle = menu.shortTitle || t("menu." + menu.id + ".short", fullTitle);
+      const subTitle = menu.subTitle || t("menu." + menu.id + ".sub", fullTitle);
       const a = document.createElement("md-navigation-rail-item");
       a.className = "dest";
       a.dataset.guideMenu = menu.id;
@@ -343,7 +355,9 @@
       a.label = shortTitle; a.setAttribute("label", shortTitle);
       a.fullWidthIndicator = true;
       a.title = fullTitle;
-      const icons = MENU_ICONS[menu.id];
+      const icons = typeof NervExtensionRegistry !== "undefined"
+        ? NervExtensionRegistry.iconForMenu(menu.id, MENU_ICONS)
+        : MENU_ICONS[menu.id];
       if (icons) {
         a.append(makeRailIconSlot("inactive-icon", icons[0], icons[1]));
         a.append(makeRailIconSlot("active-icon", icons[0], icons[2]));
@@ -409,6 +423,17 @@
     });
     syncActive();
     window.__nervRail?.syncExpanded?.();
+  }
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.subscribe(() => {
+      menuLayout = "";
+      if (typeof zone === "string" && zone) {
+        drawMenu();
+        if (lastMenuId === "dashboard" || !menuPath()) {
+          render({ silent: true, refreshing: true });
+        }
+      }
+    });
   }
   const WS_STORAGE_KEY = "nerv.workspace";
   function urlWorkspaceID() {
@@ -1187,7 +1212,34 @@
       }
       navInFlight = false;
       runPageCleanups();
-      $("nerv-view").replaceChildren();
+      const viewEl = $("nerv-view");
+      viewEl.replaceChildren();
+      const disabledPlugin = typeof NervExtensionRegistry !== "undefined"
+        ? NervExtensionRegistry.findDisabledRoute(appPath(), location.search)
+        : null;
+      if (disabledPlugin) {
+        const titleText = t("shell.plugin.disabledTitle", "비활성화된 기능입니다");
+        $("heading").textContent = titleText;
+        syncDocumentTitle({section: titleText});
+        const card = document.createElement("section");
+        card.className = "empty plugin-disabled-fallback";
+        card.dataset.pluginDisabledFallback = disabledPlugin.id;
+        card.setAttribute("role", "status");
+        const h2 = document.createElement("h2");
+        h2.textContent = titleText;
+        const p = document.createElement("p");
+        p.textContent = disabledPlugin.route?.fallbackNotice || t(
+          "shell.plugin.disabledBody",
+          "이 기능 플러그인({id})은 현재 비활성화되어 있습니다. 대시보드에서 활성화된 메뉴를 이용해 주세요.",
+          {id: disabledPlugin.id}
+        );
+        const btn = document.createElement("md-outlined-button");
+        btn.textContent = t("shell.plugin.backDashboard", "대시보드로 돌아가기");
+        btn.onclick = () => go("/dashboard");
+        card.append(h2, p, btn);
+        viewEl.append(card);
+        return;
+      }
       $("heading").textContent=t("shell.page.not_found","페이지를 찾을 수 없습니다");
       syncDocumentTitle({section: t("shell.page.not_found", "페이지를 찾을 수 없습니다")});
       return;
@@ -1198,6 +1250,31 @@
       $("heading").textContent=t("menu."+menu.id, menu.title);
     }
     syncDocumentTitle({menu, path: curHeadingPath, detail: curHeadingDetail});
+    const customPlugin = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getPlugin(menu.pluginId || menu.id)
+      : null;
+    if (customPlugin && !customPlugin.builtin && customPlugin.route?.render) {
+      hideProgress();
+      runPageCleanups();
+      mountedOutput = undefined;
+      mountedReleases = undefined;
+      const viewEl = $("nerv-view");
+      viewEl.replaceChildren();
+      await customPlugin.route.render(viewEl, {
+        zone,
+        workspaceID,
+        lang,
+        path: curHeadingPath,
+        detail: curHeadingDetail,
+        navigate: p => go(p)
+      });
+      mountedRoute = JSON.stringify([zone, lang, customPlugin.id, curHeadingDetail]);
+      lastMenuId = menu.id;
+      lastDetail = curHeadingDetail;
+      navInFlight = false;
+      emitContextState({route: curHeadingPath});
+      return;
+    }
     if (menu.id === "onboarding") {
       hideProgress();
       runPageCleanups();

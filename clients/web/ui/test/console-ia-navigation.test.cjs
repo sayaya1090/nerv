@@ -15,7 +15,7 @@ test('CASE-NERV-427 / CASE-NERV-464: rail compresses to 6 destinations, /compani
 
   // 1. Companion sub-tabs container and rail compression
   assert.match(indexHtml, /id="companion-subtabs"/, 'index.html should declare #companion-subtabs');
-  assert.match(routingJs, /menus\.filter\(m => m\.id !== "agents" && m\.id !== "cost"\)/, 'rail should compress out agents and cost into companion sub-tabs');
+  assert.match(routingJs, /(?:effectiveMenus|menus)\.filter\(m => m\.id !== "agents" && m\.id !== "cost"\)/, 'rail should compress out agents and cost into companion sub-tabs');
   assert.match(routingJs, /railActiveId = \(currentId === "agents" \|\| currentId === "cost"\) \? "seats" : currentId/, 'companions rail item should stay active for /agents and /cost');
   assert.match(routingJs, /drawCompanionSubtabs/, 'drawMenu should render companion sub-tabs');
 

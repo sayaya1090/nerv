@@ -35,7 +35,7 @@ test("CASE-212: /seats org-impact-panel & /cost org-impact summary share /api/te
 
   const costJava = read("cost-ui/src/main/java/dev/sayaya/nerv/cost/Cost.java");
   assert.match(costJava, /cost-org-impact-panel/);
-  assert.match(costJava, /Host\.loadOrgImpact\(/);
+  assert.match(costJava, /(?:Host|gateway)\.loadOrgImpact\(/);
   assert.match(costJava, /cost_per_completed_case_usd/);
   assert.match(costJava, /tokens_per_completed_case/);
   assert.match(costJava, /cost-org-impact-refresh-btn/);

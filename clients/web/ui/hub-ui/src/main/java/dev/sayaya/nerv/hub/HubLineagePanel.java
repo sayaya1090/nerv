@@ -125,7 +125,7 @@ final class HubLineagePanel {
             Runnable onClick = () -> {
                 hub.selectedKey = selKey;
                 hub.showFullLineage = false;
-                Host.syncURL(Hub.hubDocUrl(uri, ver, isLatest), false);
+                hub.gateway.syncURL(Hub.hubDocUrl(uri, ver, isLatest), false);
                 if (hub.refreshWikiRef != null) hub.refreshWikiRef.run();
                 Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
                 if (wikiEl != null) wikiEl.scrollIntoView();
@@ -172,7 +172,7 @@ final class HubLineagePanel {
                             ? "/routines/" + com.google.gwt.http.client.URL.encodePathSegment(srcRoutineId)
                                 + (!srcRoutineRunId.isEmpty() ? "?run=" + com.google.gwt.http.client.URL.encodeQueryString(srcRoutineRunId) : "")
                             : "/routines?run=" + com.google.gwt.http.client.URL.encodeQueryString(srcRoutineRunId);
-                    allNodes.add(new FlowGraph.Node(nodeId, title, Labels.t("hub.sourceRoutine", "출처 루틴"), sub, Labels.t("hub.routineBadge", "루틴"), "info", -1, () -> Host.go(targetPath)));
+                    allNodes.add(new FlowGraph.Node(nodeId, title, Labels.t("hub.sourceRoutine", "출처 루틴"), sub, Labels.t("hub.routineBadge", "루틴"), "info", -1, () -> hub.gateway.navigate(targetPath)));
                 }
                 allEdges.add(new FlowGraph.Edge(nodeId, targetKey, "dashed", Labels.t("hub.routineProduced", "루틴 발행")));
                 HubViewerPanel.addUniqueRef(parentsOf, targetKey, nodeId);
