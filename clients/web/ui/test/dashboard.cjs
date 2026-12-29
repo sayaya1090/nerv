@@ -277,7 +277,7 @@ async function check(browser, width) {
       // Verify WCAG AA contrast ratios (>= 4.5:1 text, >= 3.0:1 progress indicator) in both light and dark themes
       for (const theme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme: theme });
-        await page.evaluate((th) => { document.documentElement.setAttribute('data-theme', th); }, theme);
+        await page.evaluate((th) => { document.documentElement.setAttribute('color-theme', th); }, theme);
         await page.waitForTimeout(80);
         const contrastReport = await page.evaluate(() => {
           const parseColor = (str) => {
@@ -335,7 +335,7 @@ async function check(browser, width) {
         }
       }
       await page.emulateMedia({ colorScheme: 'light' });
-      await page.evaluate(() => { document.documentElement.removeAttribute('data-theme'); });
+      await page.evaluate(() => { document.documentElement.removeAttribute('color-theme'); });
       withFailedKpi = false;
     }
     if (width>430) {

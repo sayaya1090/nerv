@@ -632,7 +632,7 @@ final class ReleaseStageForm {
             }
 
 
-            Host.saveProject(body.toString(), isUpdate, pid, raw -> {
+            Releases.currentGateway.saveProject(body.toString(), isUpdate, pid, raw -> {
                 JSONObject res = parse(raw);
                 String err = str(res, "__nerv_error");
                 if (!err.isEmpty()) {

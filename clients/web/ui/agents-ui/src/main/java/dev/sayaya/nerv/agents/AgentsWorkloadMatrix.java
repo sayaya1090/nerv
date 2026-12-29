@@ -87,7 +87,7 @@ final class AgentsWorkloadMatrix {
                 if (!sid.isEmpty()) allKnownSeatIds.add(sid);
             }
         }
-        Host.loadCompanionOrder(currentZone, currentWorkspaceId);
+        Agents.currentGateway.loadCompanionOrder(currentZone, currentWorkspaceId);
         customSeatOrder = loadOrderFromHost(currentZone, currentWorkspaceId, allKnownSeatIds);
 
         HTMLElement sec = panel("workloads", this::mountWorkloadShell, "v2");
@@ -143,11 +143,11 @@ final class AgentsWorkloadMatrix {
         resetOrderBtn.setAttribute("hidden", "");
         resetOrderBtn.addEventListener("click", evt -> {
             evt.preventDefault();
-            Host.resetCompanionOrder(currentZone, currentWorkspaceId);
+            Agents.currentGateway.resetCompanionOrder(currentZone, currentWorkspaceId);
             customSeatOrder = new ArrayList<>();
             host.rerender();
         });
-        Host.onCompanionOrderChange(() -> host.rerender());
+        Agents.currentGateway.onCompanionOrderChange(() -> host.rerender());
 
         HTMLElement rangeGroup = add(headControls, "md-chip-set", "");
         rangeGroup.className = "workload-range-toggle";
@@ -253,7 +253,7 @@ final class AgentsWorkloadMatrix {
         sortWorkloads(wlRows, customSeatOrder);
 
         // Sync static/i18n labels & counts in-place without recreating containers
-        String lang = Host.getLang();
+        String lang = Agents.currentGateway.getLang();
         if (lang == null) lang = "ko";
         sec.setAttribute("data-mobile-status", mobileStatusFilter);
         sec.setAttribute("data-order-edit", orderEditMode ? "true" : "false");
@@ -348,7 +348,7 @@ final class AgentsWorkloadMatrix {
 
     private void moveCompanionOrderTo(String seatId, String targetSeatId) {
         if (seatId == null || targetSeatId == null || seatId.equals(targetSeatId) || lastRenderedSeatIds.size() < 2) return;
-        String reorderedJson = Host.reorderCompanionIds(
+        String reorderedJson = Agents.currentGateway.reorderCompanionIds(
                 currentZone, currentWorkspaceId,
                 toJsonArrayString(allKnownSeatIds),
                 toJsonArrayString(lastRenderedSeatIds),
@@ -356,13 +356,13 @@ final class AgentsWorkloadMatrix {
         List<String> updated = parseStringArray(reorderedJson);
         if (updated.isEmpty()) return;
         customSeatOrder = updated;
-        Host.saveCompanionOrder(currentZone, currentWorkspaceId, reorderedJson, toJsonArrayString(allKnownSeatIds));
+        Agents.currentGateway.saveCompanionOrder(currentZone, currentWorkspaceId, reorderedJson, toJsonArrayString(allKnownSeatIds));
         host.rerender();
     }
 
     private void moveCompanionOrder(String seatId, int delta) {
         if (seatId == null || seatId.isEmpty() || lastRenderedSeatIds.size() < 2) return;
-        String reorderedJson = Host.reorderCompanionIds(
+        String reorderedJson = Agents.currentGateway.reorderCompanionIds(
                 currentZone, currentWorkspaceId,
                 toJsonArrayString(allKnownSeatIds),
                 toJsonArrayString(lastRenderedSeatIds),
@@ -370,7 +370,7 @@ final class AgentsWorkloadMatrix {
         List<String> updated = parseStringArray(reorderedJson);
         if (updated.isEmpty()) return;
         customSeatOrder = updated;
-        Host.saveCompanionOrder(currentZone, currentWorkspaceId, reorderedJson, toJsonArrayString(allKnownSeatIds));
+        Agents.currentGateway.saveCompanionOrder(currentZone, currentWorkspaceId, reorderedJson, toJsonArrayString(allKnownSeatIds));
 
         String actionName = delta < 0 ? "up" : "down";
         host.rerender();
@@ -423,7 +423,7 @@ final class AgentsWorkloadMatrix {
 
     private static List<String> loadOrderFromHost(String z, String ws, List<String> knownIds) {
         try {
-            String raw = Host.getCompanionOrderState(z, ws, toJsonArrayString(knownIds));
+            String raw = Agents.currentGateway.getCompanionOrderState(z, ws, toJsonArrayString(knownIds));
             JSONValue parsed = raw == null ? null : JSONParser.parseStrict(raw);
             JSONObject obj = parsed == null ? null : parsed.isObject();
             if (obj == null) return new ArrayList<>();
@@ -451,7 +451,7 @@ final class AgentsWorkloadMatrix {
         }
         JSONObject snap = null;
         try {
-            String raw = Host.getCompanionOrderState(currentZone, currentWorkspaceId, toJsonArrayString(allKnownSeatIds));
+            String raw = Agents.currentGateway.getCompanionOrderState(currentZone, currentWorkspaceId, toJsonArrayString(allKnownSeatIds));
             JSONValue parsed = raw == null ? null : JSONParser.parseStrict(raw);
             snap = parsed == null ? null : parsed.isObject();
         } catch (Throwable ignored) {}
@@ -482,13 +482,13 @@ final class AgentsWorkloadMatrix {
             impBtn.className = "companion-order-import-btn";
             impBtn.addEventListener("click", evt -> {
                 evt.preventDefault();
-                Host.importLegacyCompanionOrder(currentZone, currentWorkspaceId, toJsonArrayString(allKnownSeatIds));
+                Agents.currentGateway.importLegacyCompanionOrder(currentZone, currentWorkspaceId, toJsonArrayString(allKnownSeatIds));
             });
             HTMLElement disBtn = add(actions, "md-text-button", Labels.t("companionOrder.legacyDismissBtn", "무시"));
             disBtn.className = "companion-order-dismiss-btn";
             disBtn.addEventListener("click", evt -> {
                 evt.preventDefault();
-                Host.dismissLegacyCompanionOrder(currentZone, currentWorkspaceId);
+                Agents.currentGateway.dismissLegacyCompanionOrder(currentZone, currentWorkspaceId);
             });
         } else if ("browser_only".equals(mode)) {
             add(banner, "span", Labels.t("companionOrder.browserOnly",
@@ -696,7 +696,7 @@ final class AgentsWorkloadMatrix {
         add(seatCode, "span", "").className = "workload-seat-name";
         seatCode.addEventListener("click", evt -> {
             evt.stopPropagation();
-            Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "?tab=activity");
+            Agents.currentGateway.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "?tab=activity");
         });
 
         HTMLElement rowControls = add(top, "div", "");
@@ -1066,7 +1066,7 @@ final class AgentsWorkloadMatrix {
             trigger.addEventListener("click", evt -> {
                 expandedWorkloadDecks.add(deckKey);
                 animatingExpandDecks.add(deckKey);
-                String lang = Host.getLang();
+                String lang = Agents.currentGateway.getLang();
                 lastRenderedCellSignatures.put(deckKey, buildRenderedCellSignature(cellItems, totalCount, true, lang == null ? "ko" : lang));
                 populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, true);
             });
@@ -1080,7 +1080,7 @@ final class AgentsWorkloadMatrix {
                 if (deck.classList.contains("is-collapsing")) return;
                 if (prefersReducedMotion()) {
                     expandedWorkloadDecks.remove(deckKey);
-                    String lang = Host.getLang();
+                    String lang = Agents.currentGateway.getLang();
                     lastRenderedCellSignatures.put(deckKey, buildRenderedCellSignature(cellItems, totalCount, false, lang == null ? "ko" : lang));
                     populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, true);
                     return;
@@ -1092,7 +1092,7 @@ final class AgentsWorkloadMatrix {
                     if (!td.isConnected) return;
                     expandedWorkloadDecks.remove(deckKey);
                     animatingRestackDecks.add(deckKey);
-                    String lang = Host.getLang();
+                    String lang = Agents.currentGateway.getLang();
                     lastRenderedCellSignatures.put(deckKey, buildRenderedCellSignature(cellItems, totalCount, false, lang == null ? "ko" : lang));
                     populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, true);
                 }, 190);
@@ -1130,11 +1130,11 @@ final class AgentsWorkloadMatrix {
         populateWorkloadKCardContent(card, item, cardMode);
         card.addEventListener("click", evt -> {
             if (workKind == WorkKind.CASE && !id.isEmpty()) {
-                Host.go("/cases/" + com.google.gwt.http.client.URL.encodePathSegment(id));
+                Agents.currentGateway.go("/cases/" + com.google.gwt.http.client.URL.encodePathSegment(id));
             } else if (!id.isEmpty()) {
-                Host.go("/work/routines/" + com.google.gwt.http.client.URL.encodePathSegment(id));
+                Agents.currentGateway.go("/work/routines/" + com.google.gwt.http.client.URL.encodePathSegment(id));
             } else {
-                Host.go("/work/routines");
+                Agents.currentGateway.go("/work/routines");
             }
         });
         return card;

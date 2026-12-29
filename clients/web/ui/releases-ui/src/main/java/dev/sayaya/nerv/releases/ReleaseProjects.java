@@ -95,13 +95,13 @@ final class ReleaseProjects {
         draftMilestoneSource = "inline";
         loadedFormKey = "new:" + draftRepoId;
         formOpen = true;
-        Host.go("/releases/stages/new");
+        Releases.currentGateway.go("/releases/stages/new");
     }
 
     private void openEditForm(JSONObject proj) {
         String pid = str(proj, "project_id").trim();
         loadedFormKey = "";
-        Host.go("/releases/stages/" + URL.encodePathSegment(pid));
+        Releases.currentGateway.go("/releases/stages/" + URL.encodePathSegment(pid));
     }
 
     private void hydrateEditDraft(JSONObject proj) {
@@ -149,11 +149,11 @@ final class ReleaseProjects {
         draftRepoId = "";
         loadedFormKey = "";
         draftMilestones.clear();
-        Host.go("/releases/stages");
+        Releases.currentGateway.go("/releases/stages");
     }
 
     void renderFormPage(JSONObject payload, List<JSONObject> projects, String stageId) {
-        boolean canManage = Host.canManage() || bool(payload, "can_manage_workspace_targets");
+        boolean canManage = Releases.currentGateway.canManage() || bool(payload, "can_manage_workspace_targets");
         HTMLElement section = add(root(), "section", "");
         section.className = "proj-manager";
 
@@ -226,7 +226,7 @@ final class ReleaseProjects {
             if (!registeredRepos.contains(r)) unregisteredRepos.add(r);
         }
 
-        boolean canManage = Host.canManage() || bool(payload, "can_manage_workspace_targets");
+        boolean canManage = Releases.currentGateway.canManage() || bool(payload, "can_manage_workspace_targets");
         if (canManage) {
             String firstSuggestion = unregisteredRepos.isEmpty()
                     ? (allRepos.isEmpty() ? "" : allRepos.get(0))
@@ -543,7 +543,7 @@ final class ReleaseProjects {
             final String targetName = name;
 
             HTMLElement validateBtn = actionWithIcon(actions, Labels.t("releases.proj.validate", "연결 진단"), () -> {
-                Host.validateProject(targetPid, raw -> {
+                Releases.currentGateway.validateProject(targetPid, raw -> {
                     JSONObject parsed = parse(raw);
                     if (str(parsed, "__nerv_error").isEmpty()) {
                         validationReports.put(targetPid, parsed);
@@ -558,7 +558,7 @@ final class ReleaseProjects {
             editBtn.setAttribute("data-proj-action", "edit");
 
             HTMLElement delBtn = action(actions, Labels.t("releases.proj.delete", "삭제"),
-                    () -> Host.deleteProject(targetPid, targetName), false);
+                    () -> Releases.currentGateway.deleteProject(targetPid, targetName), false);
             delBtn.classList.add("proj-btn-danger");
             delBtn.setAttribute("data-proj-action", "delete");
         }

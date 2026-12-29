@@ -649,7 +649,7 @@ test('CASE-NERV-371: /workspaces/new reuses join_cluster flow, ?mode=join deep l
 
   // 5. /settings remote peer panel exposes wizard shortcut button
   assert.match(settingsJava, /peer-join-wizard-btn/, 'Settings.java must render #peer-join-wizard-btn');
-  assert.match(settingsJava, /Host\.go\("\/workspaces\/new\?mode=join"\)/, 'Settings.java shortcut must navigate to /workspaces/new?mode=join');
+  assert.match(settingsJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\("\/workspaces\/new\?mode=join"\)/, 'Settings.java shortcut must navigate to /workspaces/new?mode=join');
 
   // 6. KO/EN i18n symmetry for both shell-ui and settings-ui
   const shellKo = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));

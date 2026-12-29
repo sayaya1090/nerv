@@ -35,7 +35,7 @@ test('CASE-NERV-558 / CASE-NERV-581: Agents.java renders companion x status swim
   assert.match(agentsJava, /data-workload-range/, 'Agents.java must render 24h/7d range switcher');
   assert.match(agentsJava, /workload-bar-cases/, 'Agents.java must render case activity bar segment');
   assert.match(agentsJava, /workload-bar-routines/, 'Agents.java must render routine activity bar segment');
-  assert.match(agentsJava, /Host\.go\("\/cases\/"/, 'workload case card must navigate to case detail');
+  assert.match(agentsJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\("\/cases\/"/, 'workload case card must navigate to case detail');
 
   for (const key of [
     'agents.workloadTitle',
@@ -319,4 +319,20 @@ test('CASE-NERV-1210: dashboard deck restores expand/collapse/restack animations
   assert.ok(hoverBlock, 'CSS must define .workload-kcard:hover');
   assert.doesNotMatch(hoverBlock[0], /background\s*:/, '.workload-kcard:hover must not flatten diagonal card gradient to solid background');
   assert.match(consoleCss, /\.workload-deck\.is-expanded\s*\{[^}]*border:\s*none;/s, 'assembled console.css must include borderless .workload-deck.is-expanded');
+});
+
+test('CASE-NERV-1273: mobile workload card header and cells clear .squad-row-head max-width: 280px cap', () => {
+  const mobileCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/22-mobile-deck-responsive.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  const headBlock = mobileCss.match(/table\.workload-matrix-table\s+th\.workload-row-head\s*\{[^}]*\}/s);
+  assert.ok(headBlock, '22-mobile-deck-responsive.css must style table.workload-matrix-table th.workload-row-head');
+  assert.match(headBlock[0], /width:\s*100%;/, 'mobile th.workload-row-head must span 100% width');
+  assert.match(headBlock[0], /max-width:\s*none;/, 'mobile th.workload-row-head must clear .squad-row-head max-width: 280px');
+
+  const cellBlock = mobileCss.match(/table\.workload-matrix-table\s+td\.workload-cell\s*\{[^}]*\}/s);
+  assert.ok(cellBlock, '22-mobile-deck-responsive.css must style table.workload-matrix-table td.workload-cell');
+  assert.match(cellBlock[0], /max-width:\s*none;/, 'mobile td.workload-cell must clear any max-width cap');
+
+  assert.match(consoleCss, /table\.workload-matrix-table\s+th\.workload-row-head\s*\{[^}]*max-width:\s*none;/s, 'assembled console.css must include max-width: none on mobile th.workload-row-head');
 });

@@ -109,7 +109,7 @@ test("CASE-NERV-739: StopDialog markup, /api/runs/{id}/interrupt & /steer, STEER
   assert.match(bootJs, /requestStopRun/);
   assert.match(hostJava, /public static native void requestStopRun\(/);
   assert.match(outJava, /case-live-stop-btn/);
-  assert.match(outJava, /Host\.requestStopRun\(/);
+  assert.match(outJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.requestStopRun\(/);
   assert.match(consoleJs, /function openStopTurnDialog\(/);
   assert.match(consoleCss, /\.dock-steer-badge\s*\{/);
   assert.match(consoleCss, /\.case-live-stop-btn\s*\{/);

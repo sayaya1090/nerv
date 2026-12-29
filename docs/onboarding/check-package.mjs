@@ -1,0 +1,21 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import vm from "node:vm";
+import {activate} from "../../internal/adapter/web/testdata/package-example.mjs";
+
+const registryURL = new URL("../../clients/web/ui/shell-ui/src/main/webapp/js/01b-ui-extension-registry.js", import.meta.url);
+const sandbox = {};
+vm.runInNewContext(readFileSync(registryURL, "utf8"), sandbox);
+const registry = sandbox.NervExtensionRegistry;
+const id = "pkg.audit.view";
+const route = "/plugins/audit";
+const feature = {ui_extension_ids: [id], extension_points: ["route", "menu"], package: {route}};
+const before = registry.listPlugins().length;
+const deactivate = activate(registry, feature);
+assert.equal(registry.matchRoute(route, []).id, id);
+assert.throws(() => activate(registry, feature), /already registered/);
+deactivate();
+assert.equal(registry.listPlugins().length, before);
+assert.ok(!registry.resolveMenus([]).some(m => m.id === id));
+assert.ok(!registry.matchRoute(route, []));
+console.log("PASS package UI registration, duplicate rejection and cleanup");

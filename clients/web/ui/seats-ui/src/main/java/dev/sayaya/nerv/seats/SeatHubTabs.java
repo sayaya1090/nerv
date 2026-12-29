@@ -101,7 +101,7 @@ final class SeatHubTabs {
             if (picked == null || picked.isEmpty() || picked.equals(normalizeTab(readTabFromUrl(), DomGlobal.window.location.pathname.endsWith("/edit")))) return;
             // MD3 restores the previous selection when its change is cancelled.
             if (DomGlobal.document.body.classList.contains("has-dirty-form")) evt.preventDefault();
-            Host.go("/companions/" + URL.encodePathSegment(seatId) + "?tab=" + picked);
+            Seats.currentGateway.go("/companions/" + URL.encodePathSegment(seatId) + "?tab=" + picked);
         });
         createScrollableTabShell(holder, tabs);
     }
@@ -124,7 +124,7 @@ final class SeatHubTabs {
         head.className = "panel-head";
         add(head, "h3", Labels.t("seats.hub.tabActivity", "실시간 활동"));
         actionWithIcon(head, Labels.t("seats.hub.openSwimlane", "업무 스윔레인 보드"),
-                () -> Host.go("/agents"), false, Icons.BOLT, false);
+                () -> Seats.currentGateway.go("/agents"), false, Icons.BOLT, false);
 
         JSONObject rtObj = obj(obj(payload, "seat_runtime_states"), seatId);
         String rtState = resolveSeatRuntimeState(payload, seatId, "");
@@ -152,7 +152,7 @@ final class SeatHubTabs {
                 if (!sess.isEmpty()) add(item, "code", sess);
                 if (!cid.isEmpty()) {
                     actionWithIcon(item, Labels.t("seats.hub.openCase", "케이스 보기"),
-                            () -> Host.go("/cases/" + URL.encodePathSegment(cid)), false, Icons.ARROW_RIGHT, true);
+                            () -> Seats.currentGateway.go("/cases/" + URL.encodePathSegment(cid)), false, Icons.ARROW_RIGHT, true);
                 }
             }
         }
@@ -201,7 +201,7 @@ final class SeatHubTabs {
 
     private static void memoryAction(HTMLElement panel, String id, String op) {
         action(panel, memoryText(op), () -> {
-            if (!"delete".equals(op) || DomGlobal.window.confirm(memoryText("confirm"))) Host.changeSeatMemory(id, op);
+            if (!"delete".equals(op) || DomGlobal.window.confirm(memoryText("confirm"))) Seats.currentGateway.changeSeatMemory(id, op);
         }, false);
     }
 
@@ -213,7 +213,7 @@ final class SeatHubTabs {
         add(head, "h3", Labels.t("seats.hub.tabMemory", "장기 기억"));
         if (canOperate) {
             actionWithIcon(head, Labels.t("seats.s030", "업무 기록 정리"),
-                    () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
+                    () -> Seats.currentGateway.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
         }
 
         renderPreferences(sec, payload, seatId);
@@ -254,7 +254,7 @@ final class SeatHubTabs {
         head.className = "panel-head";
         add(head, "h3", Labels.t("seats.hub.tabCost", "비용 · 토큰"));
         actionWithIcon(head, Labels.t("seats.hub.openCost", "비용 · 품질 분석"),
-                () -> Host.go("/cost"), false, Icons.CLOCK, false);
+                () -> Seats.currentGateway.go("/cost"), false, Icons.CLOCK, false);
 
         JSONObject dos = obj(obj(payload, "dossiers"), seatId);
         int activeTokens = dos == null ? 0 : (int) num(dos, "active_tokens");
