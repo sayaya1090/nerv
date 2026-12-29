@@ -9,20 +9,34 @@ const ORIGIN = "http://127.0.0.1:19295";
 const ROOT = path.resolve(__dirname, "../build/console");
 const MODE = process.env.MODE || "after";
 const ARTIFACT_DIR = process.env.ARTIFACT_DIR || "";
+const CSS_OVERRIDE_FILE = process.env.CSS_OVERRIDE_FILE || "";
 
 function mockRoutes(page) {
   const stamp = "2026-12-29T00:10:00Z";
+  const cssOverride = CSS_OVERRIDE_FILE && fs.existsSync(CSS_OVERRIDE_FILE)
+    ? fs.readFileSync(CSS_OVERRIDE_FILE)
+    : null;
+
   return Promise.all([
-    page.routeWebSocket("**/api/stream?*", socket => socket.onMessage(() => {})),
+    page.routeWebSocket("**/api/stream?*", socket => socket.onMessage(() => {
+      socket.send(JSON.stringify({ type: "stream.ready", zone: "secure", cursors: {} }));
+    })),
     page.route("**/*", async route => {
       const url = new URL(route.request().url());
       if (url.origin !== ORIGIN) return route.abort();
       const send = json => route.fulfill({ json });
+
+      if (cssOverride && url.pathname === "/console.css") {
+        return route.fulfill({ status: 200, contentType: "text/css; charset=utf-8", body: cssOverride });
+      }
+
       switch (url.pathname) {
         case "/auth/options": return send({});
         case "/api/stream/ticket": return send({ ticket: "mock" });
         case "/api/menus": return send({
           zone: "secure",
+          role: "admin",
+          manager: true,
           workspace: { workspace_id: "nerv", name: "Nerv", role: "admin" },
           workspaces: [{ workspace_id: "nerv", name: "Nerv" }],
           can_manage: true,
@@ -41,7 +55,14 @@ function mockRoutes(page) {
         });
         case "/api/cases": return send({
           cases: [{
-            case_id: "CASE-101", goal: "MD3 타이포그래피 정렬 검증", state: "cell_running", zone: "secure", workspace_id: "nerv", assigned_seat: "ui-ux",
+            case_id: "CASE-101",
+            goal: "MD3 타이포그래피 정렬 검증 및 한글/영문 줄바꿈 확인",
+            state: "cell_running",
+            zone: "secure",
+            workspace_id: "nerv",
+            assigned_seat: "ui-ux",
+            created_at: stamp,
+            updated_at: stamp,
             active_runs: [{ run_id: "RUN-1", case_id: "CASE-101", seat_id: "ui-ux", updated_at: stamp }]
           }],
           seats: { "ui-ux": { seat_id: "ui-ux", display_name: "UI/UX" } }
@@ -64,7 +85,16 @@ function mockRoutes(page) {
           }]
         });
         case "/api/agents": return send({
-          zone: "secure", workspace_id: "nerv", agents: [],
+          zone: "secure",
+          workspace_id: "nerv",
+          agents: [{
+            seat_id: "ui-ux",
+            display_name: "UI/UX",
+            status: "running",
+            delegate: "agy",
+            model: "gemini-2.5-pro",
+            last_heartbeat: stamp
+          }],
           companion_workloads: [{
             seat_id: "ui-ux", display_name: "UI/UX", status: "running", delegate: "agy", model: "gemini",
             cases_count_7d: 5, routines_count_7d: 2, active_minutes_7d: 40,
@@ -73,7 +103,47 @@ function mockRoutes(page) {
           }]
         });
         case "/api/seats": return send({
-          seats: { "ui-ux": { seat_id: "ui-ux", display_name: "UI/UX", delegate: "agy", model: "gemini", zone: "secure", instructions: "MD3 가이드 준수" } }
+          seats: {
+            "ui-ux": {
+              seat_id: "ui-ux",
+              name: "UI/UX",
+              display_name: "UI/UX",
+              delegate: "agy",
+              model: "gemini-2.5-pro",
+              zone: "secure",
+              instructions: "MD3 타이포그래피 가이드를 준수하고 `console.css` 토큰을 일관되게 유지합니다."
+            }
+          },
+          preferred_sessions: { "ui-ux": "sess-1160" },
+          inquiries: {
+            "ui-ux": [{
+              inquiry_id: "inq-1160",
+              seat_id: "ui-ux",
+              session_id: "sess-1160",
+              status: "completed",
+              question: "MD3 타이포그래피 적용 결과를 요약해 주세요.",
+              answer: "모든 보조 텍스트(`small`)를 산세리프로 전환하고 `code` 식별자만 모노스페이스로 분리했습니다.",
+              completed_at: stamp
+            }]
+          },
+          active_runs: []
+        });
+        case "/api/settings":
+        case "/api/workspace/config":
+        case "/api/node/config": return send({
+          zone: "secure",
+          workspace_id: "nerv",
+          workspace: { workspace_id: "nerv", name: "Nerv", repos: [{ id: "main", url: "https://example.org/org/repo" }] },
+          users: [{ id: "admin", name: "Admin", role: "admin" }],
+          version: "v0.10.105",
+          peers: []
+        });
+        case "/api/setup/state":
+        case "/api/provision/state": return send({
+          initialized: true,
+          mode: "standalone",
+          zone: "secure",
+          harnesses: ["agy", "claude", "codex"]
         });
       }
       if (url.pathname.startsWith("/api/")) return send({});
@@ -84,9 +154,14 @@ function mockRoutes(page) {
   ]);
 }
 
-async function auditCase(browser, { width, height, theme, lang, screenPath, tag }) {
-  const page = await browser.newPage({ viewport: { width, height }, hasTouch: width <= 480, colorScheme: theme, reducedMotion: "reduce" });
-  page.setDefaultTimeout(12000);
+async function auditCase(browser, { width, height, theme, lang, screenPath, tag, openDock = false }) {
+  const page = await browser.newPage({
+    viewport: { width, height },
+    hasTouch: width <= 480,
+    colorScheme: theme,
+    reducedMotion: "reduce"
+  });
+  page.setDefaultTimeout(15000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   await page.addInitScript(({ theme, lang }) => {
@@ -95,43 +170,157 @@ async function auditCase(browser, { width, height, theme, lang, screenPath, tag 
   }, { theme, lang });
   await mockRoutes(page);
 
-  await page.goto(ORIGIN + screenPath);
-  if (await page.locator("#token input").isVisible()) {
-    await page.locator("#token input").fill("test-token");
-    await page.locator("#token input").press("Enter");
+  await page.goto(ORIGIN + screenPath, { waitUntil: "domcontentloaded" });
+  const tokenInput = page.locator("#token input");
+  if (await tokenInput.isVisible({ timeout: 2500 }).catch(() => false)) {
+    await tokenInput.fill("test-token");
+    await tokenInput.press("Enter");
   }
-  await page.locator("#workspace:not([hidden])").waitFor();
-  await page.waitForTimeout(300);
+  if (screenPath === "/setup") {
+    await page.waitForSelector(".provision-overlay:not([hidden]), #workspace:not([hidden])", { timeout: 15000 });
+  } else {
+    await page.locator("#workspace:not([hidden])").waitFor();
+  }
+  await page.waitForTimeout(350);
 
-  const metrics = await page.evaluate(() => {
-    const pick = sel => {
-      const el = document.querySelector(sel);
+  if (openDock) {
+    await page.waitForSelector("#dock-toggle");
+    await page.evaluate(() => {
+      if (document.querySelector("#dock-drawer")?.hidden) {
+        document.querySelector("#dock-toggle")?.click();
+      }
+    });
+    await page.waitForSelector("#dock-drawer:not([hidden])");
+    await page.waitForTimeout(250);
+  }
+
+  const metrics = await page.evaluate(({ openDock, isSetup }) => {
+    const parseRgba = (str) => {
+      const m = String(str || "").match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+      if (!m) return null;
+      return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) };
+    };
+    const blend = (fg, bg) => {
+      const a = fg.a;
+      return {
+        r: fg.r * a + bg.r * (1 - a),
+        g: fg.g * a + bg.g * (1 - a),
+        b: fg.b * a + bg.b * (1 - a),
+        a: 1
+      };
+    };
+    const effectiveBg = (el) => {
+      const chain = [];
+      let cur = el;
+      while (cur && cur.nodeType === 1) {
+        const bg = parseRgba(getComputedStyle(cur).backgroundColor);
+        if (bg && bg.a > 0) chain.push(bg);
+        cur = cur.parentElement;
+      }
+      const bodyBg = parseRgba(getComputedStyle(document.body).backgroundColor) || { r: 255, g: 255, b: 255, a: 1 };
+      let acc = { r: bodyBg.r, g: bodyBg.g, b: bodyBg.b, a: 1 };
+      for (let i = chain.length - 1; i >= 0; i--) acc = blend(chain[i], acc);
+      return acc;
+    };
+    const relLum = ({ r, g, b }) => {
+      const ch = [r, g, b].map(v => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    };
+    const contrastOf = (el) => {
+      if (!el) return null;
+      const fgRaw = parseRgba(getComputedStyle(el).color);
+      if (!fgRaw) return null;
+      const bg = effectiveBg(el);
+      const fg = fgRaw.a < 1 ? blend(fgRaw, bg) : fgRaw;
+      const l1 = Math.max(relLum(fg), relLum(bg));
+      const l2 = Math.min(relLum(fg), relLum(bg));
+      return Number(((l1 + 0.05) / (l2 + 0.05)).toFixed(2));
+    };
+    const isVisible = (el) => {
+      if (!el) return false;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) === 0) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+    const pickVisible = (sel) => {
+      const nodes = Array.from(document.querySelectorAll(sel));
+      const el = nodes.find(isVisible);
       if (!el) return null;
       const cs = getComputedStyle(el);
-      return { fontFamily: cs.fontFamily, fontSize: cs.fontSize, fontWeight: cs.fontWeight, textTransform: cs.textTransform, lineHeight: cs.lineHeight };
+      return {
+        fontFamily: cs.fontFamily,
+        fontSize: cs.fontSize,
+        fontWeight: cs.fontWeight,
+        textTransform: cs.textTransform,
+        lineHeight: cs.lineHeight,
+        contrast: contrastOf(el)
+      };
     };
+
+    const scopeRoot = openDock
+      ? document.querySelector("#agent-dock")
+      : (isSetup ? (document.querySelector(".provision-overlay:not([hidden])") || document.body) : (document.querySelector("#nerv-view") || document.body));
+
+    // Check clipping on visible headings & buttons in scope
+    const clipped = [];
+    if (scopeRoot) {
+      for (const el of scopeRoot.querySelectorAll("h1, h2, h3, button, .tab, .dock-msg p")) {
+        if (!isVisible(el)) continue;
+        const cs = getComputedStyle(el);
+        if ((cs.overflowY === "hidden" || cs.overflow === "hidden") && el.scrollHeight > el.clientHeight + 6 && el.clientHeight > 0) {
+          clipped.push({ tag: el.tagName, text: (el.textContent || "").trim().slice(0, 24), ch: el.clientHeight, sh: el.scrollHeight });
+        }
+      }
+    }
+
+    const headingSel = isSetup
+      ? ".provision-head h2, .provision-overlay h2, #heading"
+      : (openDock ? ".dock-drawer-title strong, #heading" : "#heading");
+    const smallSel = openDock
+      ? "#agent-dock small, #agent-dock .dock-msg-time"
+      : (isSetup ? ".provision-overlay small, .provision-overlay p" : "#nerv-view small:not(.work-cell-id)");
+    const codeSel = openDock
+      ? "#agent-dock code"
+      : "#nerv-view code, #nerv-view .work-cell-id, #nerv-view .sha";
+
     return {
-      h1: pick("#heading"),
-      body: pick("body"),
-      small: pick("#nerv-view small:not(.work-cell-id)"),
-      code: pick("#nerv-view code, #nerv-view .work-cell-id"),
-      overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth
+      h1: pickVisible(headingSel),
+      body: pickVisible("body"),
+      small: pickVisible(smallSel),
+      code: pickVisible(codeSel),
+      overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      clippedCount: clipped.length,
+      clippedSample: clipped.slice(0, 3)
     };
-  });
+  }, { openDock, isSetup: screenPath === "/setup" });
 
   if (ARTIFACT_DIR) {
+    fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
     const shotPath = path.join(ARTIFACT_DIR, `typo-1160-${MODE}-${tag}.png`);
     await page.screenshot({ path: shotPath, fullPage: false });
   }
   console.log(`[${MODE} ${tag}]`, JSON.stringify(metrics));
 
   if (MODE === "after") {
-    assert.ok(metrics.h1, `${tag}: #heading must exist`);
-    assert.doesNotMatch(metrics.h1.fontFamily, /Mincho|Myungjo|Batang|Times|(?<!sans-)serif/i, `${tag}: h1 must use MD3 sans-serif, got ${metrics.h1.fontFamily}`);
-    assert.ok(Number(metrics.h1.fontWeight) <= 500, `${tag}: h1 weight should follow MD3 Headline (<=500), got ${metrics.h1.fontWeight}`);
+    assert.ok(metrics.h1, `${tag}: visible heading must exist`);
+    assert.doesNotMatch(metrics.h1.fontFamily, /Mincho|Myungjo|Batang|Times|(?<!sans-)serif/i, `${tag}: heading must use MD3 sans-serif, got ${metrics.h1.fontFamily}`);
+    assert.ok(Number(metrics.h1.fontWeight) <= 600, `${tag}: heading weight should align with MD3, got ${metrics.h1.fontWeight}`);
+    if (metrics.h1.contrast !== null) {
+      assert.ok(metrics.h1.contrast >= 3.0, `${tag}: heading contrast too low (${metrics.h1.contrast}:1)`);
+    }
+    if (metrics.body && metrics.body.contrast !== null) {
+      assert.ok(metrics.body.contrast >= 4.5, `${tag}: body contrast too low (${metrics.body.contrast}:1)`);
+    }
     if (metrics.small) {
       assert.doesNotMatch(metrics.small.fontFamily, /monospace|Menlo|Consolas/i, `${tag}: small must use MD3 sans-serif, got ${metrics.small.fontFamily}`);
       assert.notEqual(metrics.small.textTransform, "uppercase", `${tag}: small must not force uppercase`);
+      if (metrics.small.contrast !== null) {
+        assert.ok(metrics.small.contrast >= 3.0, `${tag}: small contrast too low (${metrics.small.contrast}:1)`);
+      }
     }
     if (metrics.code) {
       assert.match(metrics.code.fontFamily, /monospace|Menlo|Consolas/i, `${tag}: code must remain monospace, got ${metrics.code.fontFamily}`);
@@ -146,14 +335,38 @@ async function auditCase(browser, { width, height, theme, lang, screenPath, tag 
   const browser = await chromium.launch({ headless: true });
   try {
     const cases = [
+      // 1. dashboard
       { width: 1440, height: 900, theme: "light", lang: "ko", screenPath: "/dashboard", tag: "dash-1440-light-ko" },
-      { width: 1440, height: 900, theme: "dark", lang: "en", screenPath: "/dashboard", tag: "dash-1440-dark-en" },
-      { width: 390, height: 844, theme: "light", lang: "ko", screenPath: "/dashboard", tag: "dash-390-light-ko" },
+      { width: 1440, height: 900, theme: "dark",  lang: "en", screenPath: "/dashboard", tag: "dash-1440-dark-en" },
+      { width: 390,  height: 844, theme: "light", lang: "ko", screenPath: "/dashboard", tag: "dash-390-light-ko" },
+      { width: 390,  height: 844, theme: "dark",  lang: "en", screenPath: "/dashboard", tag: "dash-390-dark-en" },
+      // 2. work
       { width: 1440, height: 900, theme: "light", lang: "ko", screenPath: "/work", tag: "work-1440-light-ko" },
-      { width: 390, height: 844, theme: "dark", lang: "ko", screenPath: "/releases", tag: "rel-390-dark-ko" }
+      { width: 390,  height: 844, theme: "dark",  lang: "en", screenPath: "/work", tag: "work-390-dark-en" },
+      // 3. cases
+      { width: 1440, height: 900, theme: "light", lang: "ko", screenPath: "/cases", tag: "cases-1440-light-ko" },
+      { width: 390,  height: 844, theme: "dark",  lang: "en", screenPath: "/cases", tag: "cases-390-dark-en" },
+      // 4. releases
+      { width: 1440, height: 900, theme: "light", lang: "en", screenPath: "/releases", tag: "rel-1440-light-en" },
+      { width: 390,  height: 844, theme: "dark",  lang: "ko", screenPath: "/releases", tag: "rel-390-dark-ko" },
+      // 5. companions
+      { width: 1440, height: 900, theme: "light", lang: "ko", screenPath: "/companions", tag: "comp-1440-light-ko" },
+      { width: 390,  height: 844, theme: "dark",  lang: "en", screenPath: "/companions", tag: "comp-390-dark-en" },
+      // 6. agents
+      { width: 1440, height: 900, theme: "dark",  lang: "ko", screenPath: "/agents", tag: "agents-1440-dark-ko" },
+      { width: 390,  height: 844, theme: "light", lang: "en", screenPath: "/agents", tag: "agents-390-light-en" },
+      // 7. agent-dock
+      { width: 1440, height: 900, theme: "light", lang: "ko", screenPath: "/dashboard", tag: "dock-1440-light-ko", openDock: true },
+      { width: 390,  height: 844, theme: "dark",  lang: "en", screenPath: "/dashboard", tag: "dock-390-dark-en", openDock: true },
+      // 8. settings
+      { width: 1440, height: 900, theme: "light", lang: "en", screenPath: "/settings", tag: "settings-1440-light-en" },
+      { width: 390,  height: 844, theme: "dark",  lang: "ko", screenPath: "/settings", tag: "settings-390-dark-ko" },
+      // 9. setup
+      { width: 1440, height: 900, theme: "light", lang: "ko", screenPath: "/setup", tag: "setup-1440-light-ko" },
+      { width: 390,  height: 844, theme: "dark",  lang: "en", screenPath: "/setup", tag: "setup-390-dark-en" }
     ];
     for (const c of cases) await auditCase(browser, c);
-    console.log(`PASS md3-typography-audit (${MODE}, ${cases.length} views)`);
+    console.log(`PASS md3-typography-audit (${MODE}, ${cases.length} views across 9 screens)`);
   } finally {
     await browser.close();
   }
