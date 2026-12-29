@@ -124,8 +124,8 @@
   border-radius: var(--md-sys-shape-corner-full);
   background: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-primary-container);
-  font-size: 0.75rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-body-small-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
 }
 .inbox-option-title {
   font-size: var(--md-sys-typescale-body-medium-size);
@@ -161,7 +161,7 @@
   flex-wrap: wrap;
   gap: 6px 8px;
   padding: 10px 14px;
-  font-size: 0.86rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface);
   min-width: 0;
@@ -179,7 +179,7 @@
   max-width: 100%;
 }
 .case-proposal-summary-chip {
-  font-size: 0.79rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 500;
   line-height: 1.35;
   padding: 3px 9px;
@@ -246,15 +246,15 @@
   margin-bottom: 10px;
 }
 .pact-task-badge {
-  font-size: 0.78rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-body-small-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   color: var(--md-sys-color-primary);
 }
 .pact-protected-toggle {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.84rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   color: var(--md-sys-color-on-surface);
   cursor: pointer;
 }
@@ -279,7 +279,7 @@
   border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 35%, transparent);
   background: color-mix(in srgb, var(--md-sys-color-primary-container) 55%, transparent);
   color: var(--md-sys-color-on-primary-container);
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -329,7 +329,7 @@
   border-radius: var(--md-sys-shape-corner-full);
   background: var(--md-sys-color-surface-container-highest);
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 0.75rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
 }
 .case-solve-fold {
@@ -344,7 +344,7 @@
   gap: 8px;
   max-width: 100%;
   cursor: pointer;
-  font-size: 0.84rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
   user-select: none;
@@ -367,7 +367,7 @@
 }
 .case-solve-adv-summary {
   cursor: pointer;
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
   user-select: none;
@@ -415,7 +415,7 @@
 }
 .pact-raw-details > summary {
   cursor: pointer;
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
 }
@@ -689,7 +689,7 @@ details.seat-edit-advanced {
 }
 details.seat-edit-advanced > summary {
   cursor: pointer;
-  font-size: 0.84rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
   user-select: none;
@@ -730,8 +730,8 @@ details.seat-switch-box[open] {
 }
 .seat-edit-section-title {
   margin: 0;
-  font-size: 0.88rem;
-  font-weight: 700;
+  font-size: var(--md-sys-typescale-body-medium-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
   letter-spacing: 0.01em;
   color: var(--md-sys-color-on-surface);
 }
@@ -762,7 +762,7 @@ details.seat-switch-box[open] {
   margin-top: 10px;
   padding: 8px 12px;
   border-radius: 8px;
-  font-size: 0.84rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   color: var(--md-sys-color-error);
   background: color-mix(in srgb, var(--md-sys-color-error-container) 55%, transparent);
 }
@@ -1116,7 +1116,7 @@ blockquote {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 0.85rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface);
   cursor: pointer;
@@ -1275,7 +1275,7 @@ md-filled-tonal-button.is-busy::after {
 }
 .nerv-route-error-msg {
   margin: 0;
-  font-size: 0.92rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   color: var(--md-sys-color-on-surface);
 }
 }

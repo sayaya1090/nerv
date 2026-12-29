@@ -44,7 +44,7 @@
   background: var(--md-sys-color-surface-container-low);
   color: var(--md-sys-color-on-surface);
   font: inherit;
-  font-size: 0.88rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   box-sizing: border-box;
 }
 .wp-search-input:focus {
@@ -79,7 +79,7 @@
 }
 .wp-form-title h3 {
   margin: 0;
-  font-size: 1.04rem;
+  font-size: var(--md-sys-typescale-title-medium-size);
 }
 .workspace-project-editor {
   display: flex;
@@ -92,7 +92,7 @@
 }
 .wp-field-hint {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 400;
   color: var(--md-sys-color-on-surface-variant);
   line-height: 1.4;
@@ -119,7 +119,7 @@
   gap: 2px;
 }
 .wp-section-label {
-  font-size: 0.84rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface);
 }
@@ -143,7 +143,7 @@
   min-height: 40px;
   padding: 8px 12px;
   font: inherit;
-  font-size: 0.88rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   border-radius: var(--md-sys-shape-corner-small);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface);
@@ -164,7 +164,7 @@
   border-left: 3px solid var(--md-sys-color-error);
   background: color-mix(in srgb, var(--md-sys-color-error) 10%, var(--md-sys-color-surface));
   color: var(--md-sys-color-error);
-  font-size: 0.86rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
 }
 .wp-form-actions {
   display: flex;
@@ -201,7 +201,7 @@
   gap: 8px;
 }
 .wp-meta-label {
-  font-size: 0.76rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
   padding-top: 3px;
@@ -220,7 +220,7 @@
   background: var(--md-sys-color-surface-container-high);
   border: 1px solid var(--md-sys-color-outline-variant);
   color: var(--md-sys-color-on-surface);
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   line-height: 1.4;
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -232,7 +232,7 @@
   background: color-mix(in srgb, var(--md-sys-color-primary) 8%, var(--md-sys-color-surface-container-high));
 }
 .wp-meta-empty {
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-outline);
   padding-top: 2px;
 }
@@ -264,7 +264,7 @@
   background: var(--md-sys-color-surface-container);
   color: var(--md-sys-color-on-surface);
   text-decoration: none;
-  font-size: 0.84rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   transition: background-color 120ms ease;
 }
 .wp-case-link:hover {
@@ -272,7 +272,7 @@
 }
 .wp-case-id {
   font-family: var(--nerv-font-mono);
-  font-size: 0.76rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   color: var(--md-sys-color-primary);
   white-space: nowrap;
@@ -285,7 +285,7 @@
 }
 .wp-case-state {
   font-family: var(--nerv-font-mono);
-  font-size: 0.72rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   padding: 1px 7px;
   border-radius: var(--md-sys-shape-corner-full);
   background: var(--md-sys-color-surface-container-highest, var(--md-sys-color-surface-container-high));
@@ -298,7 +298,7 @@
   background: transparent;
   color: var(--md-sys-color-primary);
   font: inherit;
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   padding: 4px 6px;
   cursor: pointer;
@@ -350,7 +350,7 @@
 }
 .case-workspace-assign-hint {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 .case-workspace-assign-row {
@@ -382,7 +382,7 @@
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
   cursor: pointer;
-  font-size: 0.875rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   color: var(--md-sys-color-on-surface);
   transition: border-color 140ms ease, background-color 140ms ease;
 }
@@ -431,7 +431,7 @@
   overflow-wrap: anywhere;
 }
 .case-auto-merge-copy small {
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   line-height: 1.35;
   color: var(--md-sys-color-on-surface-variant);
   white-space: normal;
@@ -478,11 +478,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 0.95rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
 }
 .rel-pipe-gate-cta-sub {
   margin: 0;
-  font-size: 0.84rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 .rel-pipe-gate-cta-actions {

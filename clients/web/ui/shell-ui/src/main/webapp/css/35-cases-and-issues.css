@@ -16,7 +16,7 @@
   margin-top: 6px;
 }
 .case-budget-extend-label {
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
   margin-right: 2px;
 }
@@ -27,7 +27,7 @@
   color: var(--md-sys-color-on-surface);
   border-radius: 999px;
   padding: 4px 10px;
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 500;
   cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
@@ -58,13 +58,13 @@
 }
 .issue-triage-excerpt {
   width: 100%;
-  font-size: 0.78rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   line-height: 1.48;
   color: var(--md-sys-color-on-surface-variant);
   position: relative;
 }
 .issue-triage-excerpt :is(h1, h2, h3, h4) {
-  font-size: 0.84rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   line-height: 1.35;
   margin: 4px 0 2px;
   color: var(--md-sys-color-on-surface);
@@ -92,7 +92,7 @@
   border: none;
   background: transparent;
   color: var(--md-sys-color-primary);
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   padding: 2px 0;
   cursor: pointer;
@@ -110,7 +110,7 @@
   border-top: 1px dashed var(--md-sys-color-outline-variant);
 }
 .issue-handling-label {
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
   font-weight: 500;
   margin-right: 2px;
@@ -140,7 +140,7 @@ md-filter-chip.issue-handling-chip {
 .close-issue-box > summary.close-issue-summary {
   min-height: 34px;
   padding: 6px 12px;
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 500;
   color: var(--md-sys-color-on-surface-variant);
   border-radius: 0;
@@ -170,7 +170,7 @@ md-filter-chip.issue-handling-chip {
 }
 .close-issue-ext-toggle {
   margin: 0;
-  font-size: 0.82rem;
+  font-size: var(--md-sys-typescale-body-small-size);
 }
 .close-issue-actions {
   margin: 0 0 0 auto;
@@ -249,7 +249,7 @@ md-filter-chip.issue-handling-chip {
   --md-outlined-button-trailing-space: 12px;
 }
 .issue-pagination-info {
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface);
   padding: 4px 10px;
@@ -258,7 +258,7 @@ md-filter-chip.issue-handling-chip {
   font-variant-numeric: tabular-nums;
 }
 .issue-page-size-label {
-  font-size: 0.76rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 .issue-page-size-chip {
@@ -272,7 +272,7 @@ md-filter-chip.issue-handling-chip {
   margin-bottom: 6px;
 }
 .issue-selected-count {
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface);
 }
@@ -281,7 +281,7 @@ md-filter-chip.issue-handling-chip {
   border: none;
   background: transparent;
   color: var(--md-sys-color-primary);
-  font-size: 0.76rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   padding: 2px 6px;
   border-radius: 6px;
@@ -309,7 +309,7 @@ md-filter-chip.issue-handling-chip {
   border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 50%, var(--md-sys-color-outline-variant));
   background: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-primary-container);
-  font-size: 0.76rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
   animation: issue-chip-pop 160ms cubic-bezier(0.2, 0, 0, 1);
   transition: border-color 140ms ease, filter 140ms ease;
@@ -320,7 +320,7 @@ md-filter-chip.issue-handling-chip {
 }
 .issue-selected-chip code {
   font-family: var(--nerv-font-mono);
-  font-size: 0.75rem;
+  font-size: var(--md-sys-typescale-body-small-size);
   background: transparent;
   padding: 0;
   color: inherit;
@@ -336,7 +336,7 @@ md-filter-chip.issue-handling-chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.88rem;
+  font-size: var(--md-sys-typescale-body-medium-size);
   line-height: 1;
   padding: 0;
   cursor: pointer;
