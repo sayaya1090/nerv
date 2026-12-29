@@ -21,7 +21,7 @@ def verify(root, tmp):
     env = dict(os.environ, GOWORK="off", GOFLAGS="", NERV_DOCUMENT_BROWSER="1",
                NERV_MATRIX_UI=str(ROOT / "clients/web/ui/test/package-access.cjs"),
                NODE_PATH=str(ROOT / "clients/web/ui/test/node_modules"))
-    tests = "^Test(ReleasePackageMatrix|DocumentPackage|PackageLifecycle|PackageAtomicRegistration|GenericStageDocument|OnboardingV1|OnboardingWithoutOptionalFeatures)$"
+    tests = "^Test(PackageManagement|ReleasePackageMatrix|DocumentPackage|PackageLifecycle|PackageAtomicRegistration|GenericStageDocument|OnboardingV1|OnboardingWithoutOptionalFeatures)$"
     result = subprocess.run(["go", "test", "-overlay", str(overlay), "-count=1", "-json",
                              "./internal/adapter/web", "-run", tests], env=env, cwd=root,
                             stdout=subprocess.PIPE, text=True)
@@ -37,6 +37,8 @@ def verify(root, tmp):
                 "TestReleasePackageMatrix/combined", "TestOnboardingV1",
                 "TestOnboardingWithoutOptionalFeatures", "TestGenericStageDocument",
                 "TestPackageLifecycle", "TestPackageAtomicRegistration"}
+    if (target / "package_management.go").exists():
+        required.update({"TestPackageManagement", "TestPackageManagement/Browser"})
     if required - passed:
         sys.exit("Missing or failed: " + ", ".join(sorted(required - passed)))
     result.check_returncode()

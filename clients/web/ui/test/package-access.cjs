@@ -14,8 +14,11 @@ async function request(path, opts={}) {
 }
 ` + source("01b-ui-extension-registry.js") + source("01d-workspace-packages.js") + `
 async function sync() {
-  await workspacePackages.sync();
   const registry=NervExtensionRegistry;
+  const catalog = await request("/api/capabilities?zone=secure&workspace_id=one");
+  registry.applyHostPackageManifest(catalog);
+  await workspacePackages.sync();
+  registry.applyHostPackageManifest(catalog);
   const menu=registry.matchRoute(location.pathname,[]);
   if (menu) await registry.getPlugin(menu.pluginId).route.render(document.querySelector("main"),{workspaceID,zone,lang});
   return {route:Boolean(menu), menus:registry.resolveMenus([]).length, text:document.querySelector("main").innerText};
@@ -32,7 +35,7 @@ async function sync() {
     }));
     await page.route("**/fixture.js", route => route.fulfill({contentType:"text/javascript",body:js}));
     await page.goto(origin + "/plugins/document-approval");
-    for (const step of ["active","revoke","approve","remove","duplicate","version","partial","register","approve"]) {
+    for (const step of ["active","revoke","approve","remove","duplicate","version","contract","partial","register","approve"]) {
       const res = await page.request.post(origin + "/qa/" + step);
       assert.equal(res.status(),200,step);
       const state = await page.evaluate(() => sync());
@@ -41,6 +44,7 @@ async function sync() {
         assert.equal(state.menus,1);
         assert.match(state.text,/Register document/);
         assert.match(state.text,/legacy-one/);
+        assert.match(state.text,/private-one/);
         assert.doesNotMatch(state.text,/private-two|legacy-two/);
       } else {
         assert.deepEqual(state,{route:false,menus:0,text:""},step);

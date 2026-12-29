@@ -51,13 +51,15 @@ def smoke():
                 server.shutdown()
                 thread.join()
     if os.environ.get("GITHUB_WORKFLOW") == "ci":
-        root = UI.parents[2]
-        minimal = subprocess.run([sys.executable, "scripts/verify-package-isolation.py"], cwd=root)
-        if (root / "internal/port/packages.go").exists() or (root / "internal/adapter/documentapproval").exists():
-            subprocess.run([sys.executable, "scripts/verify-document-package.py"], cwd=root, check=True)
-        else:
-            print("Pre-contract checkout: #1286 and #1289 unavailable, integrated matrix not run.", flush=True)
-        minimal.check_returncode()
+        package_checks()
+
+
+def package_checks():
+    root = UI.parents[2]
+    subprocess.run(["go", "test", "./internal/arch", "-run", "^TestPackageBoundaries$", "-count=1", "-v"],
+                   cwd=root, check=True)
+    subprocess.run([sys.executable, "scripts/verify-package-isolation.py"], cwd=root, check=True)
+    subprocess.run([sys.executable, "scripts/verify-document-package.py"], cwd=root, check=True)
 
 
 def cancelled(signum, frame):

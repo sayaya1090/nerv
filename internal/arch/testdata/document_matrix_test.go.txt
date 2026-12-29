@@ -112,14 +112,23 @@ func TestReleasePackageMatrix(t *testing.T) {
 				}
 				call(ws, "GET", bundle, "", 200)
 				created := call(ws, "POST", api, strings.ReplaceAll(create, "private-one", "private-"+ws), 200)
-				if strings.Contains(created, "private-"+ws) && !strings.Contains(call(ws, "GET", read, "", 200), "private-"+ws) {
-					t.Error("new document not durable")
+				if !strings.Contains(created, "private-"+ws) || !strings.Contains(call(ws, "GET", read, "", 200), "private-"+ws) {
+					t.Errorf("%s: new document not durable", ws)
+					continue
 				}
+				const cmd = `{"contract_version":1,"stage_kind":"generic","id":"same","action":`
+				call(ws, "POST", api, cmd+`"review","expected_revision":1}`, 400)
+				call(ws, "POST", api, cmd+`"review","expected_revision":1,"evidence":"proof-`+ws+`"}`, 200)
+				call(ws, "POST", api, cmd+`"approve","expected_revision":2}`, 200)
+				call(ws, "POST", api, cmd+`"promote","expected_revision":3}`, 200)
+				t.Logf("%s: created, rejected empty proof, reviewed, approved, promoted", ws)
 			}
 			check := func(ws, other string) {
 				t.Helper()
 				body := call(ws, "GET", read, "", 200)
-				if !strings.Contains(body, "legacy-"+ws) || strings.Contains(body, "legacy-"+other) || strings.Contains(body, "private-"+other) {
+				if !strings.Contains(body, "private-"+ws) || !strings.Contains(body, "promoted") ||
+					!strings.Contains(body, "proof-"+ws) || strings.Contains(body, "proof-"+other) ||
+					!strings.Contains(body, "legacy-"+ws) || strings.Contains(body, "legacy-"+other) || strings.Contains(body, "private-"+other) {
 					t.Errorf("scope %s: %s", ws, body)
 				}
 			}
@@ -144,16 +153,21 @@ func TestReleasePackageMatrix(t *testing.T) {
 				case "contract":
 					invalid.Feature.ContractVersion = 99
 				case "entry":
+					invalid = examplePackage("invalid")
 					invalid.Read = nil
 				}
 				batch := []port.BuiltinPackage{invalid}
 				if kind == "duplicate" {
 					batch = append(batch, p)
 				}
+				if kind == "entry" {
+					batch = []port.BuiltinPackage{p, invalid}
+				}
 				if err := s.RegisterPackages(batch...); err == nil {
 					t.Fatalf("accepted %s", kind)
 				}
 				hidden()
+				t.Logf("%s rejected, catalog hidden and bundle/read/command denied", kind)
 			}
 			if err := s.RegisterPackages(p); err != nil {
 				t.Fatal(err)
@@ -187,7 +201,13 @@ func TestReleasePackageMatrix(t *testing.T) {
 						if s.RegisterPackages(bad) == nil {
 							t.Error("version accepted")
 						}
+					case "contract":
+						bad.Feature.ContractVersion = 99
+						if s.RegisterPackages(bad) == nil {
+							t.Error("contract accepted")
+						}
 					case "partial":
+						bad = examplePackage("invalid")
 						bad.Read = nil
 						if s.RegisterPackages(p, bad) == nil {
 							t.Error("partial registration")
