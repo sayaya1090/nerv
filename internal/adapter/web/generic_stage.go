@@ -31,7 +31,26 @@ func (s *Server) genericStage(w http.ResponseWriter, r *http.Request, wc workspa
 			return
 		}
 	}
-	var state delivery.GenericStage
+	var cmd delivery.GenericCommand
+    if r.Method != "GET" {
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&cmd) != nil || dec.Decode(new(any)) != io.EOF {
+			writeNoStoreJSON(w, 400, map[string]string{"error": "invalid generic command", "code": "invalid_generic_command"})
+			return
+		}
+		}
+    // Serialize grant checks and ledger writes with disable/unregister.
+    s.settingsMu.Lock()
+    defer s.settingsMu.Unlock()
+    if owner:=s.packageOwners[genericStagesPath];owner!="" {
+        scope:=port.FeatureScope{Node:s.settingsNode(),Zone:wc.zone,Workspace:ws}
+        if _,rev:=s.packageAccessLocked(r,scope,owner);rev=="" || !wc.isAdmin() {
+            writeJSONError(w,403,"package unavailable")
+            return
+        }
+    }
+    var state delivery.GenericStage
 	if r.Method == "GET" {
 		if !q.Has("id") {
 			stages, loadErr := s.svc.ListGenericStages(r.Context(), ws)
@@ -52,13 +71,6 @@ func (s *Server) genericStage(w http.ResponseWriter, r *http.Request, wc workspa
 			return
 		}
 	} else {
-		var cmd delivery.GenericCommand
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
-		dec.DisallowUnknownFields()
-		if dec.Decode(&cmd) != nil || dec.Decode(new(any)) != io.EOF {
-			writeNoStoreJSON(w, 400, map[string]string{"error": "invalid generic command", "code": "invalid_generic_command"})
-			return
-		}
 		state, err = s.svc.ChangeGenericStage(r.Context(), ws, s.webActorID(r), cmd)
 	}
 	switch {

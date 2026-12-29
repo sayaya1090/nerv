@@ -22,10 +22,11 @@ type ProviderSettings struct {
 // The active provider set selects an independent configuration profile.
 // Approval and user credentials never enter this record.
 type FeatureSettings struct {
-	Version   string                      `json:"version"`
-	Revision  uint64                      `json:"revision"`
-	Selection capability.Selection        `json:"selection"`
-	Profiles  map[string]ProviderSettings `json:"profiles"`
+	DataVersion int                         `json:"data_version,omitempty"`
+	Version     string                      `json:"version"`
+	Revision    uint64                      `json:"revision"`
+	Selection   capability.Selection        `json:"selection"`
+	Profiles    map[string]ProviderSettings `json:"profiles"`
 }
 
 type SettingsSnapshot struct {
