@@ -281,6 +281,69 @@ func TestPeerPublicationRestart(t *testing.T) {
 	if _, e = os.Stat(review.dir); !os.IsNotExist(e) {
 		t.Fatal("review worktree not released")
 	}
+	t.Run("shared checkout changes during read-only review", func(t *testing.T) {
+		// Simulate another case writing to the shared fixture while the
+		// delegate's read-only guard is watching its assigned directory.
+		before, err := cells.TreeHash(ctx, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		review.duringReview = func() error {
+			snapshot, err := cells.TreeHash(ctx, review.dir)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(repo, "other-case.txt"), []byte("unrelated edit"), 0600); err != nil {
+				return err
+			}
+			after, err := cells.TreeHash(ctx, review.dir)
+			if err != nil {
+				return err
+			}
+			if after != snapshot {
+				return port.ErrConsultMutatedTree
+			}
+			return nil
+		}
+		defer func() { review.duringReview = nil }()
+		isolated := request
+		isolated.ID, isolated.ChildCase = "peer-isolated", "CASE-peer-isolated"
+		if _, ok, err := g.record(ctx, isolated, ""); !ok || err != nil {
+			t.Fatal(err)
+		}
+		got := g.runPeer(seat, isolated)
+		after, err := cells.TreeHash(ctx, repo)
+		if err != nil || before == after || got.err != nil || got.work.Failed || got.work.Revision != candidate ||
+			review.head != candidate || remote.pushes != 4 || remote.creates != 1 {
+			t.Fatal(err, got.err, got.work, review.head, remote.pushes, remote.creates)
+		}
+		if _, err := os.Stat(review.dir); !os.IsNotExist(err) {
+			t.Fatal("isolated review retained")
+		}
+	})
+	t.Run("read-only guard failure overrides review output", func(t *testing.T) {
+		// Consult can return both a completed report and a post-run hash error.
+		review.duringReview = func() error { return port.ErrConsultMutatedTree }
+		defer func() { review.duringReview = nil }()
+		rejected := request
+		rejected.ID, rejected.ChildCase = "peer-rejected", "CASE-peer-rejected"
+		if _, ok, err := g.record(ctx, rejected, ""); !ok || err != nil {
+			t.Fatal(err)
+		}
+		got := g.runPeer(seat, rejected)
+		if got.err != nil || !got.work.Failed || got.work.Revision != candidate ||
+			!strings.Contains(got.work.Result, port.ErrConsultMutatedTree.Error()) ||
+			got.work.SHA != "" || got.work.Publication != nil || remote.pushes != 4 || remote.creates != 1 {
+			t.Fatal(got.err, got.work, remote.pushes, remote.creates)
+		}
+		child, err := restart().svc.LoadCase(ctx, rejected.ChildCase)
+		if err != nil || child.HandoffResult == nil || !child.HandoffResult.Failed {
+			t.Fatal(err, child)
+		}
+		if _, err := os.Stat(review.dir); !os.IsNotExist(err) {
+			t.Fatal("rejected review retained")
+		}
+	})
 	// An equivalent patch on the updated release branch needs manual review.
 	fifth := makePeer("five")
 	remote.mergeSHA = fifth.SHA
