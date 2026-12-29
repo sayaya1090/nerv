@@ -116,7 +116,18 @@
       "path": "docs/BACK_MERGE_POLICY.md",
       "artifact_uri": "docs/back-merge-policy",
       "title": "릴리즈 역병합 Actions 정책",
-      "derived_from": ["docs/release-projects"]
+      "derived_from": ["docs/release-projects"],
+      "lineage_review": {
+        "workspace_id": "nerv",
+        "zone": "secure",
+        "version": 1,
+        "sha256": "f6c14886dcf9c8bfc6fd03f233d965711dded3a235732cc17d9115ab97b938e3",
+        "upstream_sha256": {
+          "docs/release-projects@v14": "76ced5682cb66ac57b3a79b2d6b9685c5ac204c1a70f343447413822cd541f14"
+        },
+        "case_id": "CASE-STALE-8D3A892D",
+        "result_sha256": "970079efa6dacf1f25f054dce44a8d635a5c8ac45913178a858c16246482acac"
+      }
     },
     {
       "path": "docs/RELEASE_TAG_POLICY.md",
