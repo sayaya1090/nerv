@@ -26,7 +26,9 @@
           snapshot.external_refreshing = body.external_refreshing;
         }
         if (key === "agents") {
-          snapshot.companion_workloads = Array.isArray(body.companion_workloads) ? body.companion_workloads : [];
+          const rawWorkloads = Array.isArray(body.companion_workloads) ? body.companion_workloads : [];
+          const activeRuns = Array.isArray(body.active_runs) ? body.active_runs : [];
+          snapshot.companion_workloads = attachActiveRunOutputsToWorkloads(rawWorkloads, activeRuns);
           if (body.zone) snapshot.agentsZone = body.zone;
           if (body.workspace_id) snapshot.agentsWorkspaceId = body.workspace_id;
         }
@@ -54,6 +56,7 @@
     animatingRestackDecks: new Set(),
     rowHeadSigs: new Map(),
     cellSigs: new Map(),
+    cellOutputSigs: new Map(),
     lastWorkloads: [],
     lastSeatFilter: "",
     panelEl: null
@@ -167,6 +170,111 @@
       upcomingTotal: Math.max(upcomingItems.length, rawUpcomingTotal - removedUpcoming),
       recentTotal: Math.max(recentItems.length, rawRecentTotal - removedRecent)
     };
+  }
+
+  function normalizeDashWorkloadOutputSnippet(raw) {
+    if (raw == null) return "";
+    let s = String(raw).replace(/\r\n?/g, "\n");
+    // Strip fenced code block markers and markdown noise
+    const lines = s.split("\n")
+      .map(line => line.trim())
+      .filter(line => line && !/^```/.test(line) && !/^---+$/.test(line))
+      .map(line => line
+        .replace(/^#{1,6}\s+/, "")
+        .replace(/^[>*+-]\s+/, "")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/__([^_]+)__/g, "$1")
+        .replace(/\s+/g, " ")
+        .trim())
+      .filter(Boolean);
+    if (!lines.length) return "";
+    // Use the most recent 1-2 lines so live streaming progress is immediately visible
+    const tail = lines.slice(-2).join(" · ");
+    const compact = tail.replace(/\s+/g, " ").trim();
+    return compact.length > 180 ? (compact.slice(0, 179).trimEnd() + "…") : compact;
+  }
+
+  function resolveDashWorkloadItemOutput(item) {
+    if (!item || typeof item !== "object") return "";
+    return normalizeDashWorkloadOutputSnippet(
+      item.latest_output || item.output_preview || item.output_headline || ""
+    );
+  }
+
+  function attachActiveRunOutputsToWorkloads(workloads, activeRuns) {
+    if (!Array.isArray(workloads) || !workloads.length || !Array.isArray(activeRuns) || !activeRuns.length) {
+      return workloads;
+    }
+    const bySeatAndId = new Map();
+    const bySeatRuns = new Map();
+    for (const run of activeRuns) {
+      if (!run || typeof run !== "object") continue;
+      const sid = String(run.seat_id || "").trim();
+      const rawOut = String(run.latest_output || run.output_headline || "").trim();
+      if (!sid || !rawOut) continue;
+      if (!bySeatRuns.has(sid)) bySeatRuns.set(sid, []);
+      bySeatRuns.get(sid).push(rawOut);
+      const cid = String(run.case_id || "").trim();
+      const tid = String(run.task_id || "").trim();
+      const rid = String(run.run_id || "").trim();
+      if (cid) bySeatAndId.set(sid + "|" + cid, rawOut);
+      if (tid) {
+        bySeatAndId.set(sid + "|" + tid, rawOut);
+        if (tid.startsWith("routine:")) bySeatAndId.set(sid + "|" + tid.slice("routine:".length), rawOut);
+      }
+      if (rid) bySeatAndId.set(sid + "|" + rid, rawOut);
+    }
+    if (!bySeatRuns.size) return workloads;
+    return workloads.map(wl => {
+      if (!wl || !Array.isArray(wl.current_work) || !wl.current_work.length) return wl;
+      const sid = String(wl.seat_id || "").trim();
+      const seatRuns = bySeatRuns.get(sid) || [];
+      let changed = false;
+      const nextCurrent = wl.current_work.map(it => {
+        if (!it || it.latest_output || it.output_preview || it.output_headline) return it;
+        const id = String(it.id || "").trim();
+        const matched = bySeatAndId.get(sid + "|" + id) || (seatRuns.length === 1 ? seatRuns[0] : "");
+        if (!matched) return it;
+        changed = true;
+        return { ...it, latest_output: matched };
+      });
+      return changed ? { ...wl, current_work: nextCurrent } : wl;
+    });
+  }
+
+  function dashWorkloadOutputSig(colKey, cellItems) {
+    if (colKey !== "running" || !cellItems || !cellItems.length) return "";
+    return cellItems.map(it => `${it.id || ""}:${resolveDashWorkloadItemOutput(it)}`).join("|");
+  }
+
+  function patchDashWorkloadCellOutputsInPlace(td, colKey, cellItems) {
+    if (colKey !== "running" || !td || !cellItems || !cellItems.length) return;
+    const cards = Array.from(td.querySelectorAll(".workload-kcard"));
+    if (!cards.length) return;
+    for (let i = 0; i < cards.length && i < cellItems.length; i++) {
+      const card = cards[i];
+      const item = cellItems[i];
+      const snippet = resolveDashWorkloadItemOutput(item);
+      let outEl = card.querySelector(".workload-kcard-output");
+      if (snippet) {
+        card.setAttribute("data-has-output", "true");
+        if (!outEl) {
+          outEl = document.createElement("div");
+          outEl.className = "workload-kcard-output";
+          const meta = card.querySelector(".workload-kcard-meta");
+          const foot = card.querySelector(".workload-deck-footer");
+          const anchor = meta || foot || null;
+          if (anchor && anchor.parentElement === card) card.insertBefore(outEl, anchor);
+          else card.append(outEl);
+        }
+        dashSetTextIfChanged(outEl, snippet);
+        if (outEl.title !== snippet) outEl.title = snippet;
+      } else {
+        card.setAttribute("data-has-output", "false");
+        if (outEl) outEl.remove();
+      }
+    }
   }
 
   function dashWorkloadCellSig(cellItems) {
@@ -747,6 +855,16 @@
       card.append(todoRow);
     }
 
+    const outputSnippet = cardMode === "running" ? resolveDashWorkloadItemOutput(item) : "";
+    card.setAttribute("data-has-output", outputSnippet ? "true" : "false");
+    if (outputSnippet) {
+      const outDiv = document.createElement("div");
+      outDiv.className = "workload-kcard-output";
+      outDiv.textContent = outputSnippet;
+      outDiv.title = outputSnippet;
+      card.append(outDiv);
+    }
+
     let trail = "";
     if (schedule) trail = schedule + (at ? " · " + dashCompactIsoStamp(at) : "");
     else if (at) trail = dashCompactIsoStamp(at);
@@ -1115,8 +1233,16 @@
     const deckKey = seatId + ":" + colKey;
     const displayTotal = Math.max(cellItems.length, totalCount);
     const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=" + (dashWorkloadState.expandedDecks.has(deckKey) ? "1" : "0") + "|lang=" + lang;
-    if (dashWorkloadState.cellSigs.get(deckKey) === renderSig) return;
+    const outSig = dashWorkloadOutputSig(colKey, cellItems);
+    if (dashWorkloadState.cellSigs.get(deckKey) === renderSig) {
+      if (dashWorkloadState.cellOutputSigs.get(deckKey) !== outSig) {
+        dashWorkloadState.cellOutputSigs.set(deckKey, outSig);
+        patchDashWorkloadCellOutputsInPlace(td, colKey, cellItems);
+      }
+      return;
+    }
     dashWorkloadState.cellSigs.set(deckKey, renderSig);
+    dashWorkloadState.cellOutputSigs.set(deckKey, outSig);
     populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
   }
 

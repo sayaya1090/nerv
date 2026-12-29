@@ -53,8 +53,11 @@ final class AgentsWorkloadMatrix {
     final Set<String> animatingRestackDecks = new LinkedHashSet<>();
     final Map<String, String> lastCellSignatures = new HashMap<>();
     final Map<String, String> lastRenderedCellSignatures = new HashMap<>();
+    final Map<String, String> lastCellOutputSignatures = new HashMap<>();
     final Map<String, String> lastRowHeadSignatures = new HashMap<>();
     final Map<String, JSONObject> lastCellTopItem = new HashMap<>();
+    private final Map<String, String> activeRunOutputBySeatAndId = new HashMap<>();
+    private final Map<String, String> activeRunSingleOutputBySeat = new HashMap<>();
 
     AgentsWorkloadMatrix(Agents host) {
         this.host = host;
@@ -63,6 +66,7 @@ final class AgentsWorkloadMatrix {
     HTMLElement render(JSONObject payload) {
         List<JSONValue> items = values(payload, "companion_workloads");
         if (items.isEmpty()) return null;
+        indexActiveRunOutputs(values(payload, "active_runs"));
 
         String zone = str(payload, "zone");
         String workspaceId = str(payload, "workspace_id");
@@ -983,7 +987,9 @@ final class AgentsWorkloadMatrix {
         td.setAttribute("data-workload-col-label", colLabelFor(colKey));
         final String deckKey = seatId + ":" + colKey;
         String renderSig = buildRenderedCellSignature(cellItems, totalCount, expandedWorkloadDecks.contains(deckKey), lang);
+        String outSig = buildCellOutputSignature(seatId, colKey, cellItems);
         lastRenderedCellSignatures.put(deckKey, renderSig);
+        lastCellOutputSignatures.put(deckKey, outSig);
         populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, false);
     }
 
@@ -997,10 +1003,16 @@ final class AgentsWorkloadMatrix {
         }
         final String deckKey = seatId + ":" + colKey;
         String renderSig = buildRenderedCellSignature(cellItems, totalCount, expandedWorkloadDecks.contains(deckKey), lang);
+        String outSig = buildCellOutputSignature(seatId, colKey, cellItems);
         if (renderSig.equals(lastRenderedCellSignatures.get(deckKey))) {
+            if (!outSig.equals(lastCellOutputSignatures.get(deckKey))) {
+                lastCellOutputSignatures.put(deckKey, outSig);
+                patchWorkloadCellOutputsInPlace(td, seatId, colKey, cellItems);
+            }
             return;
         }
         lastRenderedCellSignatures.put(deckKey, renderSig);
+        lastCellOutputSignatures.put(deckKey, outSig);
         populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, false);
     }
 
@@ -1234,6 +1246,20 @@ final class AgentsWorkloadMatrix {
             }
         }
 
+        String seatId = "";
+        Element rowEl = card.closest("tr[data-seat-workload]");
+        if (rowEl != null) {
+            String attr = rowEl.getAttribute("data-seat-workload");
+            if (attr != null) seatId = attr;
+        }
+        String outputSnippet = WorkloadCol.RUNNING.matches(cardMode) ? resolveItemOutputSnippet(seatId, item) : "";
+        card.setAttribute("data-has-output", outputSnippet.isEmpty() ? "false" : "true");
+        if (!outputSnippet.isEmpty()) {
+            HTMLElement outDiv = add(card, "div", outputSnippet);
+            outDiv.className = "workload-kcard-output";
+            outDiv.title = outputSnippet;
+        }
+
         String trail = "";
         if (!schedule.isEmpty()) {
             trail = schedule + (at.isEmpty() ? "" : (" · " + compactIsoStamp(at)));
@@ -1243,6 +1269,119 @@ final class AgentsWorkloadMatrix {
         if (!trail.isEmpty()) {
             add(card, "div", trail).className = "workload-kcard-meta";
         }
+    }
+
+    private void indexActiveRunOutputs(List<JSONValue> activeRuns) {
+        activeRunOutputBySeatAndId.clear();
+        activeRunSingleOutputBySeat.clear();
+        Map<String, Integer> seatCounts = new HashMap<>();
+        for (JSONValue rv : activeRuns) {
+            JSONObject run = rv.isObject();
+            if (run == null) continue;
+            String sid = str(run, "seat_id").trim();
+            String rawOut = str(run, "latest_output").trim();
+            if (rawOut.isEmpty()) rawOut = str(run, "output_headline").trim();
+            if (sid.isEmpty() || rawOut.isEmpty()) continue;
+            int cnt = seatCounts.containsKey(sid) ? seatCounts.get(sid) + 1 : 1;
+            seatCounts.put(sid, cnt);
+            if (cnt == 1) activeRunSingleOutputBySeat.put(sid, rawOut);
+            else activeRunSingleOutputBySeat.remove(sid);
+            String cid = str(run, "case_id").trim();
+            String tid = str(run, "task_id").trim();
+            String rid = str(run, "run_id").trim();
+            if (!cid.isEmpty()) activeRunOutputBySeatAndId.put(sid + "|" + cid, rawOut);
+            if (!tid.isEmpty()) {
+                activeRunOutputBySeatAndId.put(sid + "|" + tid, rawOut);
+                if (tid.startsWith("routine:")) {
+                    activeRunOutputBySeatAndId.put(sid + "|" + tid.substring("routine:".length()), rawOut);
+                }
+            }
+            if (!rid.isEmpty()) activeRunOutputBySeatAndId.put(sid + "|" + rid, rawOut);
+        }
+    }
+
+    private String resolveItemOutputSnippet(String seatId, JSONObject item) {
+        if (item == null) return "";
+        String raw = str(item, "latest_output").trim();
+        if (raw.isEmpty()) raw = str(item, "output_preview").trim();
+        if (raw.isEmpty()) raw = str(item, "output_headline").trim();
+        if (raw.isEmpty() && seatId != null && !seatId.isEmpty()) {
+            String id = str(item, "id").trim();
+            String matched = activeRunOutputBySeatAndId.get(seatId + "|" + id);
+            if (matched == null || matched.isEmpty()) matched = activeRunSingleOutputBySeat.get(seatId);
+            if (matched != null) raw = matched;
+        }
+        return normalizeWorkloadOutputSnippet(raw);
+    }
+
+    private String buildCellOutputSignature(String seatId, String colKey, List<JSONObject> cellItems) {
+        if (!WorkloadCol.RUNNING.matches(colKey) || cellItems == null || cellItems.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < cellItems.size(); i++) {
+            JSONObject it = cellItems.get(i);
+            if (i > 0) sb.append('|');
+            sb.append(str(it, "id")).append(':').append(resolveItemOutputSnippet(seatId, it));
+        }
+        return sb.toString();
+    }
+
+    private void patchWorkloadCellOutputsInPlace(HTMLElement td, String seatId, String colKey, List<JSONObject> cellItems) {
+        if (!WorkloadCol.RUNNING.matches(colKey) || td == null || cellItems == null || cellItems.isEmpty()) return;
+        NodeList<Element> cards = td.querySelectorAll(".workload-kcard");
+        for (int i = 0; i < cards.getLength() && i < cellItems.size(); i++) {
+            Element cardEl = cards.getAt(i);
+            if (!(cardEl instanceof HTMLElement)) continue;
+            HTMLElement card = (HTMLElement) cardEl;
+            String snippet = resolveItemOutputSnippet(seatId, cellItems.get(i));
+            Element existing = card.querySelector(".workload-kcard-output");
+            if (!snippet.isEmpty()) {
+                card.setAttribute("data-has-output", "true");
+                HTMLElement outEl;
+                if (existing instanceof HTMLElement) {
+                    outEl = (HTMLElement) existing;
+                } else {
+                    outEl = (HTMLElement) DomGlobal.document.createElement("div");
+                    outEl.className = "workload-kcard-output";
+                    Element anchor = card.querySelector(".workload-kcard-meta");
+                    if (anchor == null) anchor = card.querySelector(".workload-deck-footer");
+                    if (anchor != null && anchor.parentElement == card) card.insertBefore(outEl, anchor);
+                    else card.appendChild(outEl);
+                }
+                setTextIfChanged(outEl, snippet);
+                if (!snippet.equals(outEl.title)) outEl.title = snippet;
+            } else {
+                card.setAttribute("data-has-output", "false");
+                if (existing != null) existing.remove();
+            }
+        }
+    }
+
+    private static String normalizeWorkloadOutputSnippet(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String normalized = raw.replace("\r\n", "\n").replace('\r', '\n');
+        String[] parts = normalized.split("\n");
+        List<String> clean = new ArrayList<>();
+        for (String line : parts) {
+            String t = line.trim();
+            if (t.isEmpty() || t.startsWith("```") || t.matches("^---+$")) continue;
+            t = t.replaceFirst("^#{1,6}\\s+", "")
+                    .replaceFirst("^[>*+-]\\s+", "")
+                    .replace("`", "")
+                    .replace("**", "")
+                    .replace("__", "")
+                    .replaceAll("\\s+", " ")
+                    .trim();
+            if (!t.isEmpty()) clean.add(t);
+        }
+        if (clean.isEmpty()) return "";
+        int start = Math.max(0, clean.size() - 2);
+        StringBuilder sb = new StringBuilder();
+        for (int i = start; i < clean.size(); i++) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(clean.get(i));
+        }
+        String res = sb.toString().trim();
+        return res.length() > 180 ? (res.substring(0, 179).trim() + "…") : res;
     }
 
     private static String compactIsoStamp(String iso) {
