@@ -49,6 +49,7 @@ type caseOpenedPayload struct {
 }
 
 type hillMovedPayload struct {
+	FollowUp           *consultResume               `json:"follow_up,omitempty"`
 	SeatRecommendation *caseflow.SeatRecommendation `json:"seat_recommendation,omitempty"`
 	BackMerge          *caseflow.BackMergeProgress  `json:"back_merge,omitempty"`
 	HandoffResult      *caseflow.HandoffResult      `json:"handoff_result,omitempty"`

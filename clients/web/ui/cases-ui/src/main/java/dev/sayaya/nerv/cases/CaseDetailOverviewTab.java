@@ -65,6 +65,37 @@ final class CaseDetailOverviewTab {
         }
         HTMLElement metricsGrid = add(root(), "div", "");
         metricsGrid.className = "case-metrics-grid";
+        JSONObject progress = row.get("progress") == null ? null : row.get("progress").isObject();
+        if (progress != null && !str(progress, "state").isEmpty()) {
+            String state = str(progress, "state");
+            String label = Labels.t("cases.progress." + state, state);
+            int pos = (int) num(row, "queue_position");
+            field(metricsGrid, Labels.t("cases.progress", "진행 상황"), label + (pos > 0 ? " #" + pos : ""));
+            for (String key : new String[]{"owner", "target", "reason", "next"}) {
+                if ("target".equals(key) && bool(progress,"history") && !str(progress,key).isEmpty()) {
+                    host.caseLink(metricsGrid,label + " · " + str(progress,key),str(progress,key));
+                    continue;
+                }
+                if (!str(progress, key).isEmpty()) field(metricsGrid, Labels.t("cases.progress." + key, key), str(progress, key));
+            }
+        }
+        List<JSONValue> dispatches = values(row,"dispatch_history");
+        if (!dispatches.isEmpty()) {
+            HTMLElement history = add(root(),"details","");
+            history.className = "case-details-box";
+            add(history,"summary",Labels.t("cases.dispatch.title","최근 실행 요청 이력"));
+            for (JSONValue value : dispatches) {
+                JSONObject d = value.isObject();
+                if (d == null) continue;
+                String source = str(d,"source"), phase = str(d,"phase");
+                String line = str(d,"at") + " · " + Labels.t("cases.dispatch."+source,source)
+                        + " · " + str(d,"seat_id") + " · " + Labels.t("cases.dispatch."+phase,phase);
+                if (num(d,"position") > 0) line += " #" + (int) num(d,"position");
+                line += " · " + str(d,"request_id");
+                if (!str(d,"run_id").isEmpty()) line += " · " + str(d,"run_id");
+                add(history,"p",line).style.overflowWrap = "anywhere";
+            }
+        }
         String caseWsId = str(row, "workspace_id").trim();
         if (!caseWsId.isEmpty()) field(metricsGrid, Labels.t("cases.workspace", "워크스페이스"), caseWsId);
         if (!str(row,"project_id").isEmpty()) field(metricsGrid, Labels.t("menu.projects","프로젝트"), str(row,"project_id"));

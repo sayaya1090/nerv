@@ -202,7 +202,7 @@ final class CaseDetailPanel {
         String resolvedDetailSess = host.resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
         panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess, seatDisplayName(payload, str(row, "assigned_seat")),
                 fields(payload, "workspaces", "can_assign_case_workspace", "active_releases"),
-                fields(row, "seat_recommendation", "workspace_id", "project_id", "target_release_id", "auto_merge_on_verify", "source_routine_id", "source_routine_title", "aborted", "details", "assigned_seat", "assigned_session",
+                fields(row, "seat_recommendation", "dispatch_history", "progress", "queue_position", "workspace_id", "project_id", "target_release_id", "auto_merge_on_verify", "source_routine_id", "source_routine_title", "aborted", "details", "assigned_seat", "assigned_session",
                 "gates_passed", "gates_total", "appetite", "forecast", "max_retries", "evidence_secured", "pact_id", "gate_tasks", "decisions"));
         List<String> openDecisionIds = new ArrayList<>();
         for (JSONValue item : values(row, "decisions")) {
@@ -309,7 +309,9 @@ final class CaseDetailPanel {
                     continue;
                 }
                 if (str(job,"child_case").isEmpty()) continue;
-                host.caseLink(related,str(job,"to")+" · "+str(job,"request")+" · "+Labels.t("cases.peer."+str(job,"status"),str(job,"status")),str(job,"child_case"));
+                String status = Labels.t("cases.peer."+str(job,"status"),str(job,"status"));
+                if (bool(job,"failed")) status += " · " + Labels.t("cases.peer.failure","작업 실패");
+                host.caseLink(related,str(job,"child_case")+" · "+str(job,"to")+" · "+str(job,"request")+" · "+status,str(job,"child_case"));
             }
         }, row.get("parent_case"),row.get("peer_work"),row.get("handoff_result"));
         panel("graph", () -> {

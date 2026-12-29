@@ -21,6 +21,7 @@ import (
 // scopedCasesSnapshot holds zone- and optional workspace-scoped case projections
 // shared across node-level and workspace-level BFF handlers.
 type scopedCasesSnapshot struct {
+	progress        map[string]*app.CaseProgress
 	openCaseIDs     map[string]bool
 	wsCaseIDs       map[string]bool
 	loadedCases     []*caseflow.Case
@@ -31,6 +32,7 @@ type scopedCasesSnapshot struct {
 func (s *Server) loadScopedCasesForMatrix(ctx context.Context, z zone.Zone, workspaceID string) scopedCasesSnapshot {
 	caseIDs, _ := s.store.ListCases(ctx)
 	snap := scopedCasesSnapshot{
+		progress:        make(map[string]*app.CaseProgress),
 		openCaseIDs:     make(map[string]bool),
 		wsCaseIDs:       make(map[string]bool),
 		loadedCases:     make([]*caseflow.Case, 0, len(caseIDs)),
@@ -85,6 +87,11 @@ func (s *Server) loadScopedCasesForMatrix(ctx context.Context, z zone.Zone, work
 			}
 		}
 		if !s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived {
+			progress := s.svc.CaseProgress(ctx, c, evs)
+			snap.progress[c.ID] = &progress
+			if progress.History {
+				continue
+			}
 			snap.loadedForMatrix = append(snap.loadedForMatrix, loadedCaseForMatrix{Case: c, RawPact: rawPact, ByGate: byTaskGate})
 		}
 	}

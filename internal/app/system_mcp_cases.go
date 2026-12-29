@@ -134,6 +134,8 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 			"state":               c.State,
 			"interrupted":         c.Interrupted,
 			"retry_blocker":       s.CaseRetryBlocker(ctx, c, evs),
+			"dispatch_history":    DispatchHistory(evs),
+			"progress":            s.CaseProgress(ctx, c, evs),
 			"aborted":             c.Aborted,
 			"archived":            s.GetCaseArchive(c.ID, z, c.Zone).Archived,
 			"pending_decisions":   pending,
@@ -150,6 +152,9 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 		}
 		if len(caseActiveRuns) > 0 {
 			res["active_runs"] = caseActiveRuns
+			if own := activeByCase[c.ID]; len(own) > 0 {
+				res["progress"] = CaseProgress{State: "running", Owner: own[0].SeatID, Target: own[0].RunID}
+			}
 		}
 		if len(resolved) > 0 {
 			res["resolved_decision_count"] = len(resolved)
@@ -213,6 +218,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 	}
 	q := strings.ToLower(strings.TrimSpace(a.Query))
 	type caseSummary struct {
+		Progress         CaseProgress            `json:"progress"`
 		CaseID           string                  `json:"case_id"`
 		WorkspaceID      string                  `json:"workspace_id,omitempty"`
 		Zone             string                  `json:"zone"`
@@ -225,7 +231,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 	}
 	var out []caseSummary
 	for _, id := range ids {
-		c, loadErr := s.LoadCase(ctx, id)
+		c, events, loadErr := s.LoadCaseWithEvents(ctx, id)
 		if loadErr != nil {
 			continue
 		}
@@ -239,7 +245,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 			continue
 		}
 		pending, _ := splitCaseDecisions(c.Decisions)
-		out = append(out, caseSummary{
+		out = append(out, caseSummary{Progress: s.CaseProgress(ctx, c, events),
 			CaseID:           c.ID,
 			WorkspaceID:      c.WorkspaceID,
 			Zone:             string(c.Zone),
