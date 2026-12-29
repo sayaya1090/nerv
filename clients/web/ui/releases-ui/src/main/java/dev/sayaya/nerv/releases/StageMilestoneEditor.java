@@ -112,12 +112,12 @@ final class StageMilestoneEditor {
         hint.className = "proj-agent-auto-hint";
         if ("out-of-band-deploy".equals(cardMilestoneId)) {
             HTMLElement policy = selectField(agentSub, "", Labels.t("releases.proj.drillPolicy", "독립 배포 증빙 정책"),
-                    m.testKind.isEmpty() ? "pages" : m.testKind, Arrays.asList("pages", "recovery_only"), false);
+                    m.testKind.isEmpty() ? "pages" : m.testKind, Arrays.asList("pages", "git_push", "recovery_only"), false);
             policy.setAttribute("data-ms-field", "test_kind");
             HTMLElement explanation = add(agentSub, "p", "");
             Runnable describe = () -> explanation.textContent = "recovery_only".equals(m.testKind)
                     ? MilestoneKanban.recoveryLabel()
-                    : Labels.t("releases.proj.publicationPolicy", "Pages 증빙 필요 · offline_call은 계획에서 후보별 관리자 승인 필요");
+                    : Labels.t("releases.proj.publicationPolicy", "프로젝트 게시 증빙 필요 · offline_call은 후보별 관리자 승인 필요");
             describe.run();
             policy.addEventListener("change", e -> {
                 m.testKind = fieldValue(policy).trim();

@@ -9,6 +9,7 @@ import (
 // ReleasePolicy is copied from manager-controlled stages at planning time.
 // Only historical ledger entries lack a snapshot.
 type ReleasePolicy struct {
+	ObservationSource   string             `json:"observation_source,omitempty"`
 	ReleaseBranchPrefix string             `json:"release_branch_prefix,omitempty"`
 	PostMergeVerifier   string             `json:"post_merge_verifier,omitempty"`
 	Repo                string             `json:"repo,omitempty"`
@@ -20,6 +21,10 @@ type ReleasePolicy struct {
 }
 
 type PublicationPolicy struct {
+	Method       string   `json:"method,omitempty"`
+	EvidenceHost string   `json:"evidence_host,omitempty"`
+	Verifier     string   `json:"verifier,omitempty"`
+	Guidance     string   `json:"guidance,omitempty"`
 	Target       string   `json:"target"`
 	Branch       string   `json:"branch"`
 	Labels       []string `json:"labels"`
@@ -31,6 +36,20 @@ type PublicationPolicy struct {
 
 var githubSlug = regexp.MustCompile("^[a-zA-Z0-9_-]+/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$")
 var sshHost = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9.-]*$")
+
+// Empty fields preserve the Actions proof contract of existing snapshots.
+func (p PublicationPolicy) Host() string {
+	if p.EvidenceHost == "" {
+		return "github.com"
+	}
+	return p.EvidenceHost
+}
+func (p PublicationPolicy) PublicationMethod() string {
+	if p.Method == "" {
+		return "pages"
+	}
+	return p.Method
+}
 
 func (p PublicationPolicy) Destination() string { return "git@" + p.SSHHost + ":" + p.Target + ".git" }
 func (p PublicationPolicy) Command() string     { return "git-receive-pack '" + p.Target + ".git'" }
@@ -64,7 +83,33 @@ func (p *ReleasePolicy) Validate() error {
 			return err
 		}
 	}
+	if src := p.ObservationSource; src != "" {
+		if p.SoakID == "" || p.SelfDeployID == "" {
+			return errors.New("observation_source requires soak_id and self_deploy_id")
+		}
+		if src == "nerv-process" {
+			if p.Repo != "sayaya1090/nerv" {
+				return errors.New("nerv-process requires the NERV repository")
+			}
+		} else if id, ok := strings.CutPrefix(src, "script:"); !ok || id == "" || strings.TrimSpace(id) != id || id == p.SoakID || id == p.SelfDeployID {
+			return errors.New("unsupported observation_source: use script:<milestone> or nerv-process")
+		}
+	}
 	if v := p.Publication; v != nil {
+		if v.PublicationMethod() != "pages" && v.Method != "git_push" {
+			return errors.New("unsupported publication method: use pages or git_push")
+		}
+		if v.Verifier != "" && v.Verifier != "actions_commit" || v.Method == "git_push" && (v.Verifier == "" || v.EvidenceHost == "") {
+			return errors.New("unsupported publication verifier: git_push requires actions_commit and evidence_host")
+		}
+		if len(v.Host()) > 253 {
+			return errors.New("invalid publication evidence_host")
+		}
+		for _, label := range strings.Split(v.Host(), ".") {
+			if len(label) > 63 || !sshHost.MatchString(label) || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+				return errors.New("invalid publication evidence_host")
+			}
+		}
 		if !githubSlug.MatchString(v.Target) || !sshHost.MatchString(v.SSHHost) || v.Branch == "" || NormalizeReleaseBranch(v.Branch) != v.Branch || strings.TrimSpace(v.Workflow) == "" || strings.TrimSpace(v.PublishStep) == "" || len(v.Labels) == 0 || (!strings.Contains(v.CommitFormat, "{sha}") && !strings.Contains(v.CommitFormat, "{sha7}")) {
 			return errors.New("incomplete publication policy")
 		}

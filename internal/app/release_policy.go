@@ -85,6 +85,7 @@ func (s *Service) pinReleasePolicy(r *delivery.Release) error {
 				return errors.New("ambiguous soak verification")
 			}
 			policy.SoakID = p.SoakID
+			policy.ObservationSource = p.ObservationSource
 		}
 		if err := bindStagePolicy(stage, r.TestSchedule); err != nil {
 			return err
@@ -102,6 +103,10 @@ func (s *Service) pinReleasePolicy(r *delivery.Release) error {
 func bindStagePolicy(stage delivery.Project, schedule []delivery.TestMilestone) error {
 	p := stage.Policy
 	required := []string{p.SelfDeployID, p.SoakID}
+	source, external := strings.CutPrefix(p.ObservationSource, "script:")
+	if external {
+		required = append(required, source)
+	}
 	ciID, ci := strings.CutPrefix(p.PostMergeVerifier, "ci:")
 	if ci {
 		required = append(required, ciID)
@@ -133,6 +138,10 @@ func bindStagePolicy(stage delivery.Project, schedule []delivery.TestMilestone) 
 			return errors.New("post-merge verification requires a registered CI workflow")
 		}
 		switch id {
+		case source:
+			if m.Mode != delivery.MilestoneModeScript || m.Script == "" || m.Workflow != "" || m.Detached || m.CompletedAt != "" {
+				return errors.New("observation source requires a registered foreground script")
+			}
 		case p.SelfDeployID:
 			if m.Mode != delivery.MilestoneModeScript || m.Script == "" || m.Workflow != "" {
 				return errors.New("self deployment requires a script milestone")
@@ -152,7 +161,7 @@ func checkPolicyReview(r delivery.Release, next []delivery.TestMilestone) error 
 		return nil
 	}
 	for _, old := range r.TestSchedule {
-		if old.MilestoneID != p.SelfDeployID && old.MilestoneID != p.SoakID && (p.Tag == nil || old.MilestoneID != p.Tag.MilestoneID) {
+		if p.ObservationSource != "script:"+old.MilestoneID && old.MilestoneID != p.SelfDeployID && old.MilestoneID != p.SoakID && (p.Tag == nil || old.MilestoneID != p.Tag.MilestoneID) {
 			continue
 		}
 		i := slices.IndexFunc(next, func(m delivery.TestMilestone) bool { return m.MilestoneID == old.MilestoneID })

@@ -285,6 +285,11 @@ func (s *Service) runReleaseScriptMilestone(ctx context.Context, releaseID, mile
 	if m.StageID != "" && rel.StageBlockedByUpstream(m.StageID) {
 		return delivery.Release{}, fmt.Errorf("%w: 선행 스테이지가 배포 완료되기 전에는 %s 스크립트 마일스톤을 실행할 수 없습니다", ErrInvalidReleaseState, m.StageID)
 	}
+	if rel.Policy != nil && rel.Policy.ObservationSource == "script:"+cleanMS {
+		if required, err := stageDeploymentDependency(rel, m); err != nil || !required {
+			return delivery.Release{}, fmt.Errorf("%w: observation requires the current deployment", errSelfDeployPending)
+		}
+	}
 	// Duplicate run guard unless forced.
 	if !force {
 		// Startup scans for pending checks must never retry a failed deployment.

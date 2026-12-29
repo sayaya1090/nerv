@@ -44,8 +44,12 @@ func TestMCPSoakEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := json.Marshal(out)
-	if err != nil || !strings.Contains(string(b), `"soak":`) || !strings.Contains(string(b), `"gaps":["not_started"]`) {
+	if err != nil || !strings.Contains(string(b), `"soak":`) || !strings.Contains(string(b), `"gaps":["source_unconfigured"]`) {
 		t.Fatalf("expected missing telemetry reason, err=%v", err)
+	}
+	r.TargetRepoID = "nerv"
+	if obs := ReleaseSoak(zone.Secure, r); obs == nil || obs.External || len(obs.Gaps) == 0 || obs.Gaps[0] != "not_started" {
+		t.Fatal("legacy NERV telemetry", obs)
 	}
 }
 

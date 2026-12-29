@@ -626,6 +626,8 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   // A manager can pin the evidence type before staging finishes. Neither
   // opening the card nor following its URL should unlock ordinary edits.
   const lockedGate = releases[0].release.test_schedule[0];
+  const oldPolicy = releases[0].release.release_policy;
+  releases[0].release.release_policy = {publication:{method:'git_push', workflow:'ship-orders.yml', target:'example/orders', evidence_host:'git.example.org', branch:'live'}};
   const originalStage = lockedGate.stage_id;
   const originalHold = lockedGate.verification_hold;
   lockedGate.stage_id = 'nerv-prod';
@@ -638,10 +640,26 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
     await modal.locator('.ms-modal-owner[disabled]').waitFor({state:'attached', timeout:8000});
     const form = modal.locator('details').filter({has:page.locator('[label="Publish run SHA-256"]')});
     await form.locator('summary').click({timeout:8000});
-    await form.locator('md-outlined-text-field[label="console-demo-pages.yml SHA-256"]').waitFor({state:'visible'});
+    await form.locator('md-outlined-text-field[label="ship-orders.yml SHA-256"]').waitFor({state:'visible'});
     assert.equal(await form.locator('md-outlined-button').count(), 1);
+    assert.match(await modal.textContent(), /git\.example\.org\/example\/orders/);
+    assert.doesNotMatch(await modal.textContent(), /console-demo-pages/);
     console.log('PASS locked stage: publication scope available, owner locked', deepLink ? 'URL' : 'card');
   }
+  for (const count of [8, 0]) {
+    releases[0].soak = {external:true, advisory:true, source:'script:metrics', stage_id:'nerv-staging',
+      soak_milestone_id:'stg-ci', samples:count, ...(count ? {errors:0} : {gaps:['no_samples']})};
+    await loginTo(page, '/releases/' + firstId + '?milestone=stg-ci');
+    const section = page.locator('#ms-detail-modal [data-soak]');
+    await section.waitFor({state:'visible'});
+    const text = await section.textContent();
+    assert.match(text, /script:metrics/);
+    assert.match(text, count ? /8 \/ 0/ : /no_samples/);
+    assert.doesNotMatch(text, /RSS|WebSocket|SSE|TLS/);
+  }
+  delete releases[0].soak;
+  console.log('PASS external observation distinguishes no samples from zero errors');
+  releases[0].release.release_policy = oldPolicy;
   lockedGate.stage_id = originalStage;
   // New plans show the recovery requirement without a publication toggle.
   lockedGate.recovery_only = true;

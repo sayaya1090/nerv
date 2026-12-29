@@ -139,6 +139,9 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					// Never append another comment or replace the original waiver reason.
 					return delivery.Release{}, "", fmt.Errorf("%w: milestone already waived; reload the release", ErrInvalidReleaseState)
 				}
+				if rel.Policy != nil && rel.Policy.ObservationSource == "script:"+m.MilestoneID && (len(evidence) > 0 || status == delivery.MilestonePassed && m.Status != status) {
+					return delivery.Release{}, "", errors.New("observation evidence requires the registered script run")
+				}
 				if err := validateSmoke(rel, m.MilestoneID, soakCandidate(rel, m), evidence); err != nil {
 					return delivery.Release{}, "", err
 				}
@@ -413,7 +416,10 @@ func (s *Service) approveRecovery(rel *delivery.Release, m *delivery.TestMilesto
 	if !next.RecoveryOnly {
 		return errors.New("register recovery_only on the selected stage first")
 	}
-	prev := delivery.PagesPublication
+	prev := "unsupported"
+	if _, target := rel.Policy.PublicationTarget(); target != nil {
+		prev = target.PublicationMethod()
+	}
 	if m.PublicationScope != nil {
 		prev = m.PublicationScope.Kind
 	}
@@ -434,14 +440,15 @@ func approvePublication(rel *delivery.Release, m *delivery.TestMilestone, a Publ
 	if rel.Zone != zone.Secure || !m.IndependentDeployment() || m.RecoveryOnly || (m.Status != delivery.MilestonePending && m.Status != delivery.MilestoneBlocked) {
 		return ErrInvalidReleaseState
 	}
-	if _, target := rel.Policy.PublicationTarget(); target == nil {
+	_, target := rel.Policy.PublicationTarget()
+	if target == nil {
 		return errors.New("publication policy missing from plan")
 	}
 	scope := &delivery.PublicationScope{Kind: a.Kind, CandidateSHA: a.CandidateSHA, WorkflowSHA256: a.WorkflowSHA256, PublishSHA256: a.PublishSHA256, Reason: strings.TrimSpace(a.Reason), ApprovedAt: time.Now().UTC(), ApprovedBy: actor}
-	if !scope.Valid(rel.Deployment.CandidateSHA) {
+	if !scope.ValidFor(rel.Deployment.CandidateSHA, rel.Policy) {
 		return errors.New("publication approval requires current candidate, reason and matching digest fields")
 	}
-	prev := delivery.PagesPublication
+	prev := target.PublicationMethod()
 	if old := m.PublicationScope; old != nil {
 		prev = old.Kind
 	}

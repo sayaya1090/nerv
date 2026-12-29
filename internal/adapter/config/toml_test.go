@@ -255,7 +255,7 @@ func TestReleasePolicyRoundTrip(t *testing.T) {
 		VerificationInstructions: "Run smoke checks",
 		BackMergeSettings:        delivery.BackMergeSettings{BackMergeMode: "actions", PRUsage: "allowed", BackMergeMethod: "merge", BackMergeWorkflow: "sync.yml", BackMergeCI: "verify.yml", BackMergeCheck: "quality-check"},
 		ProjectID:                "live", RepoID: "shop", DeploymentMode: "record", Policy: &delivery.ReleasePolicy{Repo: "acme/shop", Publication: &delivery.PublicationPolicy{
-			Target: "acme/site", SSHHost: "github.com", Branch: "www", Workflow: "pages", PublishStep: "게시", Labels: []string{"runner"}, CommitFormat: "site {sha}",
+			Method: "git_push", Verifier: "actions_commit", EvidenceHost: "git.example.org", Guidance: "Check origin", Target: "acme/site", SSHHost: "github.com", Branch: "www", Workflow: "pages", PublishStep: "게시", Labels: []string{"runner"}, CommitFormat: "site {sha}",
 		}}, Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: delivery.IndependentDeploymentID, Mode: "agent_auto"}}}
 	if err := config.SaveAtomic(file, &config.Config{Projects: map[string]delivery.Project{"live": stage}}); err != nil {
 		t.Fatal(err)
@@ -269,7 +269,7 @@ func TestReleasePolicyRoundTrip(t *testing.T) {
 		t.Fatal("lost project settings", saved)
 	}
 	policy := saved.Policy
-	if policy == nil || policy.Publication == nil || policy.Publication.PublishStep != "게시" || policy.Publication.CommitFormat != "site {sha}" || policy.Repo != "acme/shop" {
+	if policy == nil || policy.Publication == nil || policy.Publication.Method != "git_push" || policy.Publication.EvidenceHost != "git.example.org" || policy.Publication.Verifier != "actions_commit" || policy.Publication.Guidance != "Check origin" || policy.Publication.PublishStep != "게시" || policy.Publication.CommitFormat != "site {sha}" || policy.Repo != "acme/shop" {
 		t.Fatal(policy)
 	}
 }
