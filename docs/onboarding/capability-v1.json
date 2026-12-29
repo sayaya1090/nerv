@@ -1,0 +1,271 @@
+{
+  "catalog": {
+    "contract_version": 1,
+    "revision": "r1",
+    "zone": "secure",
+    "workspace_id": "team",
+    "mode": "workspace",
+    "features": [
+      {
+        "contract_version": 1,
+        "id": "repo",
+        "group": "core_exec",
+        "modes": [
+          "initial",
+          "workspace",
+          "join_cluster"
+        ],
+        "order": 10,
+        "depends_on": [],
+        "permissions": [],
+        "config_schema": {
+          "type": "object"
+        },
+        "i18n": {
+          "title_key": "setup.sec.repo.title",
+          "summary_key": "setup.mod.repo.summary",
+          "on_key": "setup.mod.repo.whenOn",
+          "off_key": "setup.mod.repo.whenOff",
+          "short_key": "setup.wizard.step.repo",
+          "what_key": "setup.sec.repo.what",
+          "define_key": "setup.sec.repo.define",
+          "workflow_key": "setup.sec.repo.workflow"
+        },
+        "step_id": "repo",
+        "extension_points": [
+          "onboarding"
+        ],
+        "later_path": "/settings",
+        "version": "1.0.0",
+        "provides": [
+          {
+            "capability": "repository.git",
+            "version": "1.0.0"
+          }
+        ],
+        "requires": [],
+        "optional": [],
+        "conditional_requires": [],
+        "conflicts": [],
+        "ui_extension_ids": [],
+        "effective_state": "unknown",
+        "reasons": [
+          {
+            "code": "not_evaluated",
+            "message": "Activation has not been evaluated."
+          }
+        ],
+        "configurable": true
+      }
+    ],
+    "granted_permissions": []
+  },
+  "preview": {
+    "contract_version": 1,
+    "revision": "r1",
+    "zone": "secure",
+    "workspace_id": "team",
+    "mode": "workspace",
+    "features": [
+      {
+        "contract_version": 1,
+        "id": "repo",
+        "group": "core_exec",
+        "modes": [
+          "initial",
+          "workspace",
+          "join_cluster"
+        ],
+        "order": 10,
+        "depends_on": [],
+        "permissions": [],
+        "config_schema": {
+          "type": "object"
+        },
+        "i18n": {
+          "title_key": "setup.sec.repo.title",
+          "summary_key": "setup.mod.repo.summary",
+          "on_key": "setup.mod.repo.whenOn",
+          "off_key": "setup.mod.repo.whenOff",
+          "short_key": "setup.wizard.step.repo",
+          "what_key": "setup.sec.repo.what",
+          "define_key": "setup.sec.repo.define",
+          "workflow_key": "setup.sec.repo.workflow"
+        },
+        "step_id": "repo",
+        "extension_points": [
+          "onboarding"
+        ],
+        "later_path": "/settings",
+        "version": "1.0.0",
+        "provides": [
+          {
+            "capability": "repository.git",
+            "version": "1.0.0"
+          }
+        ],
+        "requires": [],
+        "optional": [],
+        "conditional_requires": [],
+        "conflicts": [],
+        "ui_extension_ids": [],
+        "effective_state": "enabled",
+        "reasons": [],
+        "configurable": true,
+        "desired_state": "enabled"
+      }
+    ],
+    "granted_permissions": [],
+    "valid": true,
+    "applied": false,
+    "diagnostics": []
+  },
+  "save": {
+    "contract_version": 1,
+    "revision": "r2",
+    "zone": "secure",
+    "workspace_id": "team",
+    "mode": "workspace",
+    "features": [
+      {
+        "contract_version": 1,
+        "id": "repo",
+        "group": "core_exec",
+        "modes": [
+          "initial",
+          "workspace",
+          "join_cluster"
+        ],
+        "order": 10,
+        "depends_on": [],
+        "permissions": [],
+        "config_schema": {
+          "type": "object"
+        },
+        "i18n": {
+          "title_key": "setup.sec.repo.title",
+          "summary_key": "setup.mod.repo.summary",
+          "on_key": "setup.mod.repo.whenOn",
+          "off_key": "setup.mod.repo.whenOff",
+          "short_key": "setup.wizard.step.repo",
+          "what_key": "setup.sec.repo.what",
+          "define_key": "setup.sec.repo.define",
+          "workflow_key": "setup.sec.repo.workflow"
+        },
+        "step_id": "repo",
+        "extension_points": [
+          "onboarding"
+        ],
+        "later_path": "/settings",
+        "version": "1.0.0",
+        "provides": [
+          {
+            "capability": "repository.git",
+            "version": "1.0.0"
+          }
+        ],
+        "requires": [],
+        "optional": [],
+        "conditional_requires": [],
+        "conflicts": [],
+        "ui_extension_ids": [],
+        "effective_state": "enabled",
+        "reasons": [],
+        "configurable": true,
+        "desired_state": "enabled"
+      }
+    ],
+    "granted_permissions": [],
+    "valid": true,
+    "applied": true,
+    "diagnostics": []
+  },
+  "blocked": {
+    "contract_version": 1,
+    "revision": "r1",
+    "zone": "secure",
+    "workspace_id": "team",
+    "mode": "workspace",
+    "features": [
+      {
+        "contract_version": 1,
+        "id": "repo",
+        "group": "core_exec",
+        "modes": [
+          "initial",
+          "workspace",
+          "join_cluster"
+        ],
+        "order": 10,
+        "depends_on": [],
+        "permissions": [],
+        "config_schema": {
+          "type": "object"
+        },
+        "i18n": {
+          "title_key": "setup.sec.repo.title",
+          "summary_key": "setup.mod.repo.summary",
+          "on_key": "setup.mod.repo.whenOn",
+          "off_key": "setup.mod.repo.whenOff",
+          "short_key": "setup.wizard.step.repo",
+          "what_key": "setup.sec.repo.what",
+          "define_key": "setup.sec.repo.define",
+          "workflow_key": "setup.sec.repo.workflow"
+        },
+        "step_id": "repo",
+        "extension_points": [
+          "onboarding"
+        ],
+        "later_path": "/settings",
+        "version": "1.0.0",
+        "provides": [
+          {
+            "capability": "repository.git",
+            "version": "1.0.0"
+          }
+        ],
+        "requires": [],
+        "optional": [],
+        "conditional_requires": [],
+        "conflicts": [],
+        "ui_extension_ids": [],
+        "effective_state": "unknown",
+        "reasons": [
+          {
+            "code": "not_evaluated",
+            "message": "Activation has not been evaluated."
+          }
+        ],
+        "configurable": true
+      }
+    ],
+    "granted_permissions": [],
+    "valid": false,
+    "applied": false,
+    "diagnostics": [
+      {
+        "code": "missing_capability",
+        "feature_id": "example.pr",
+        "capability": "source_host.pull_request",
+        "path": [
+          "example.pr",
+          "source_host.pull_request"
+        ],
+        "message": "A pull request provider is required.",
+        "action_path": "/settings",
+        "severity": "error",
+        "message_key": "capability.missingProvider"
+      }
+    ]
+  },
+  "legacy": {
+    "error": "not found"
+  },
+  "updated": {
+    "type": "capability.updated",
+    "contract_version": 1,
+    "zone": "secure",
+    "workspace_id": "team",
+    "revision": "r2"
+  }
+}

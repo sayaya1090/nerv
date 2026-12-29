@@ -199,6 +199,16 @@ var httpRouteDefs = []routeDef{
 		bind: func(s *Server) http.HandlerFunc { return s.handleWorkspaceProvision },
 	},
 
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/setup/capabilities", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSetupCapabilities },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: capabilitiesPath, ZoneScope: ZoneScopeZoneParam, AuthRequired: true, WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer, WorkspaceHandler: (*Server).handleWorkspaceCapabilities},
+		bind: func(s *Server) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) { writeJSONError(w, 400, "workspace required") }
+		},
+	},
 	// Users, Workspaces, Cluster & Remote Handoffs
 	{
 		spec: RouteSpec{Method: http.MethodPost, Path: "/api/users/recovery", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
