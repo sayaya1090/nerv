@@ -391,6 +391,23 @@ test('CASE-NERV-1283: dashboard cards adopt NERV HUD sharp shape tokens, corner 
   assert.match(dashCss, /:root:not\(\[color-theme="light"\]\) \.dash\s*\{/, 'prefers-color-scheme dark must guard color-theme="light"');
   assert.doesNotMatch(dashCss, /data-theme/, '23-dashboard.css must not use data-theme');
   assert.match(dashJs, /dash-section-count/, '16-dashboard.js must render section count badges in dashboard-actions and dashboard-releases headers');
+
+  // IA & operator workflow improvements: eyebrow HUD headers, mobile priority order, filter reset, inbox shortcut, structured empty/error states
+  assert.match(dashJs, /add\(flowHead,\s*"p",\s*"eyebrow",\s*"WORK FLOW"\)/);
+  assert.match(dashJs, /add\(titleStack,\s*"p",\s*"eyebrow",\s*"ACTION REQUIRED"\)/);
+  assert.match(dashJs, /add\(titleStack,\s*"p",\s*"eyebrow",\s*"RELEASE PIPELINE"\)/);
+  assert.match(dashJs, /dash-filter-reset-btn/, 'active filters must expose one-click reset button');
+  assert.match(dashJs, /dashboard\.openInbox/, 'Action Required header must expose direct Decision Inbox shortcut');
+  assert.match(dashJs, /dash-empty-state/, 'empty sections must render structured tactical empty state');
+  assert.match(dashJs, /dash-error-state/, 'error sections must render structured error state with inline retry');
+  assert.match(dashCss, /@media\(max-width:880px\)[\s\S]*\.dash-grid\s*>\s*\.dash-actions\s*\{\s*order:\s*-1;\s*\}/, 'mobile must promote urgent Action Required above Work Flow & Releases');
+
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+  for (const key of ['dashboard.openInbox', 'dashboard.resetFilters', 'dashboard.retry', 'dashboard.urgentCount', 'dashboard.blockedSummary']) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
 });
 
 test('CASE-NERV-1150: dashboard uses stable per-section signatures excluding data.at/latest_output, patches topbar in-place, and splits grid sections cleanly', () => {

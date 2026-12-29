@@ -9570,6 +9570,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const workloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
     const hasWorkloads = !list && workloads.length > 0;
     const hasWorkMenu = menus.some(m => m.path === "/work" || m.id === "cases");
+    const hasInboxMenu = menus.some(m => m.id === "inbox" || m.path === "/inbox");
     const hasReleasesMenu = menus.some(m => m.id === "releases" || m.path === "/releases");
     const allWorkPath = menus.some(m => m.path === "/work") ? "/work" : "/cases";
     const {
@@ -9674,7 +9675,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     renderPanel(grid, "dashboard-flow", flowSig, root => {
       const flow = add(root, "section", "dash-box dash-flow" + (list ? "" : " dash-span-full"));
-      add(flow, "h2", "", label("flow"));
+      const flowHead = add(flow, "div", "dash-flow-title-wrap");
+      add(flowHead, "p", "eyebrow", "WORK FLOW");
+      add(flowHead, "h2", "", label("flow"));
       flow.dataset.dashPriority = "primary";
       const bar = add(flow, "div", "dash-bar");
       function select(key, options) {
@@ -9700,7 +9703,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       select("type", ["case", "routine"]);
       select("seat_id", [...new Set([...model.owners, filters.seat_id].filter(Boolean))]);
       select("status", dashKinds);
-      if (incomplete) add(flow, "p", "dash-alert", label("partial"));
+      if (filters.type || filters.seat_id || filters.status) {
+        const resetBtn = add(bar, "md-outlined-button", "dash-filter-reset-btn", t("dashboard.resetFilters", "Reset filters"));
+        resetBtn.type = "button";
+        resetBtn.onclick = () => go(route({type: "", seat_id: "", status: ""}));
+      }
+      if (incomplete) {
+        const errBox = add(flow, "div", "dash-error-state");
+        errBox.setAttribute("role", "status");
+        add(errBox, "p", "dash-alert", label("partial"));
+        const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
+        retryBtn.type = "button";
+        retryBtn.onclick = () => render({refreshing: true});
+      }
       const metrics = add(flow, "div", "dash-metrics");
       for (const status of dashKinds.filter(k => !list || !filters.status || filters.status === k)) {
         const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
@@ -9733,14 +9748,37 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       renderPanel(grid, "dashboard-actions", actionsSig, root => {
         const box = add(root, "section", "dash-box dash-actions");
         const headBar = add(box, "div", "dash-section-head");
-        const titleGroup = add(headBar, "div", "dash-section-title-group");
+        const titleStack = add(headBar, "div", "dash-section-title-stack");
+        add(titleStack, "p", "eyebrow", "ACTION REQUIRED");
+        const titleGroup = add(titleStack, "div", "dash-section-title-group");
         add(titleGroup, "h2", "", label("actions"));
         if (model.actions.length > 0) {
           add(titleGroup, "span", "dash-section-count", String(model.actions.length));
+          const urgentCount = model.actions.filter(it => it.rank <= 0).length;
+          if (urgentCount > 0) {
+            const urg = add(titleGroup, "span", "dash-section-count", t("dashboard.urgentCount", "Urgent {count}", {count: urgentCount}));
+            urg.dataset.tone = "error";
+          }
+        }
+        if (hasInboxMenu) {
+          link(headBar, t("dashboard.openInbox", "Decision inbox") + " →", "/inbox", "dash-section-more");
         }
         box.dataset.dashPriority = "primary";
         const actionsBody = add(box, "div", "dash-actions-list");
-        if (!model.actions.length) add(actionsBody, "p", "", label(data.errors.length ? "partial" : "clear"));
+        if (!model.actions.length) {
+          if (data.errors.length) {
+            const errBox = add(actionsBody, "div", "dash-error-state");
+            errBox.setAttribute("role", "status");
+            add(errBox, "p", "dash-alert", label("partial"));
+            const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
+            retryBtn.type = "button";
+            retryBtn.onclick = () => render({refreshing: true});
+          } else {
+            const emptyBox = add(actionsBody, "div", "dash-empty-state");
+            add(emptyBox, "p", "", label("clear"));
+            if (hasWorkMenu) link(emptyBox, label("viewAllWork") + " →", allWorkPath, "dash-section-more");
+          }
+        }
         for (const item of model.actions) {
           const row = add(actionsBody, "article", "dash-row");
           const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
@@ -9769,17 +9807,29 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       renderPanel(grid, "dashboard-releases", releasesSig, root => {
         const release = add(root, "section", "dash-box dash-releases");
         const headBar = add(release, "div", "dash-section-head");
-        const titleGroup = add(headBar, "div", "dash-section-title-group");
+        const titleStack = add(headBar, "div", "dash-section-title-stack");
+        add(titleStack, "p", "eyebrow", "RELEASE PIPELINE");
+        const titleGroup = add(titleStack, "div", "dash-section-title-group");
         add(titleGroup, "h2", "", label("releases"));
         if (orderedPipeline.length > 0) {
           add(titleGroup, "span", "dash-section-count", String(orderedPipeline.length));
+          const blockedCandidates = orderedPipeline.filter(r => (r.blockers && r.blockers.length > 0) || ["failed", "blocked"].includes(r.back)).length;
+          if (blockedCandidates > 0) {
+            const blk = add(titleGroup, "span", "dash-section-count", t("dashboard.blockedSummary", "Blocked {count}", {count: blockedCandidates}));
+            blk.dataset.tone = "warn";
+          }
         }
         if (hasReleasesMenu) {
           link(headBar, label("viewAllReleases") + " →", "/releases", "dash-section-more");
         }
         release.dataset.dashPriority = "core";
         if (data.errors.includes("releases")) {
-          add(release, "p", "dash-alert", label("unavailable"));
+          const errBox = add(release, "div", "dash-error-state");
+          errBox.setAttribute("role", "status");
+          add(errBox, "p", "dash-alert", label("unavailable"));
+          const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
+          retryBtn.type = "button";
+          retryBtn.onclick = () => render({refreshing: true});
         } else {
           const relBody = add(release, "div", "dash-releases-body");
           const liveGroup = add(relBody, "div", "dash-release-group");
@@ -9807,7 +9857,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           candGroup.dataset.releaseGroup = "candidates";
           add(candGroup, "h3", "", label("pipeline"));
           if (!orderedPipeline.length) {
-            add(candGroup, "p", "", label("empty"));
+            const emptyBox = add(candGroup, "div", "dash-empty-state");
+            add(emptyBox, "p", "", label("empty"));
           } else {
             const renderCandidateRow = (parent, r) => {
               const row = add(parent, "article", "dash-row");
