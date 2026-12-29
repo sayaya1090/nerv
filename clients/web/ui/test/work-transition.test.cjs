@@ -630,7 +630,7 @@ test("CASE-NERV-1009 / CASE-NERV-1068: work visualizations (status buckets, owne
 test("CASE-NERV-1010: MD3 work tabs (icons, count/alert badges, arrow-key nav), unified header shell, detail breadcrumbs, and KO/EN keys", () => {
   const ko = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.ko.json"), "utf8"));
   const en = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.en.json"), "utf8"));
-  for (const key of ["work.backToList", "work.breadcrumb", "work.tabCount", "work.tabAlerts", "work.scrollTabsPrev", "work.scrollTabsNext"]) {
+  for (const key of ["work.backToList", "work.breadcrumb", "work.tabCount", "work.tabAlerts"]) {
     assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
     assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
   }

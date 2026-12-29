@@ -5116,28 +5116,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     if (sentEpoch === epoch) onDone(JSON.stringify(draft));
   }
-  function openProgressOnlyConfirm(titleText, bodyText, action) {
-    const dlg = $("confirm");
-    if (!dlg) return false;
-    const titleEl = $("confirm-title");
-    if (titleEl) titleEl.textContent = String(titleText || "");
-    const bodyEl = $("confirm-body");
-    if (bodyEl) bodyEl.textContent = String(bodyText || "");
-    const applyBtn = $("apply");
-    if (applyBtn) applyBtn.disabled = true;
-    const iconSvg = $("confirm-icon");
-    const spec = CONFIRM_ICONS[action?.kind] || CONFIRM_ICONS.merge_release_prs || CONFIRM_ICONS.decision;
-    if (iconSvg && spec) {
-      iconSvg.setAttribute("viewBox", spec[0]);
-      const p = iconSvg.querySelector("path");
-      if (p) p.setAttribute("d", spec[1]);
-    }
-    if (typeof dlg.show === "function") dlg.show();
-    else if (typeof dlg.showModal === "function") dlg.showModal();
-    else dlg.open = true;
-    startConfirmProgress(action);
-    return true;
-  }
   const inFlightReleasePlans = new Map();
   async function verifyReleasePlanPersisted(relId) {
     const cleanId = String(relId || "").trim();
@@ -7040,53 +7018,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       };
     });
   }
-  function dashboardDailyTrend(data, currentZone, workspace, filters) {
-    const visible = item => item && (!item.zone || item.zone === currentZone) &&
-      (!workspace || !item.workspace_id || item.workspace_id === workspace);
-    const now = Number(data.at) || Date.now();
-    const dayMs = 86400000;
-    const todayStart = Math.floor(now / dayMs) * dayMs;
-    const buckets = [];
-    for (let i = 6; i >= 0; i--) {
-      const start = todayStart - i * dayMs;
-      buckets.push({start, end: start + dayMs, ok: 0, fail: 0, total: 0});
-    }
-    const addPoint = (ts, failed) => {
-      if (!ts) return;
-      const idx = Math.floor((ts - buckets[0].start) / dayMs);
-      if (idx < 0 || idx >= buckets.length) return;
-      if (failed) buckets[idx].fail++;
-      else buckets[idx].ok++;
-      buckets[idx].total++;
-    };
-    const seen = new Set();
-    if (!filters.type || filters.type === "routine") {
-      for (const r of (data.runs || []).filter(visible)) {
-        if (filters.seat_id && r.seat_id !== filters.seat_id) continue;
-        const key = "rt:" + (r.run_id || r.started_at);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const ts = dashTime(r.finished_at || r.started_at);
-        const failed = ["error", "failed", "interrupted", "backoff", "incomplete"].includes(String(r.status || "").toLowerCase());
-        addPoint(ts, failed);
-      }
-    }
-    if (!filters.type || filters.type === "case") {
-      for (const c of (data.cases || []).filter(c => visible(c) && !c.archived)) {
-        for (const o of (c.recent_outputs || []).filter(visible)) {
-          const seat = o.seat_id || c.assigned_seat;
-          if (filters.seat_id && seat !== filters.seat_id) continue;
-          const key = "c:" + (o.run_id || o.output_id || (c.case_id + ":" + o.created_at));
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const ts = dashTime(o.created_at);
-          const failed = ["error", "failed", "interrupted", "incomplete"].includes(String(o.status || "").toLowerCase());
-          addPoint(ts, failed);
-        }
-      }
-    }
-    return buckets;
-  }
   function dashboardModel(data, currentZone, workspace, filters) {
     const visible = item => item && (!item.zone || item.zone === currentZone) &&
       (!workspace || !item.workspace_id || item.workspace_id === workspace);
@@ -7238,8 +7169,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     const workList = [...work.values()];
     return {actions:[...actions.values()].sort((a,b) => a.rank-b.rank || (a.first || Infinity)-(b.first || Infinity)),
-      work:workList, owners:[...owners].sort(), deployed:[...deployed.values()], pipeline,
-      trend: dashboardDailyTrend(data, currentZone, workspace, filters)};
+      work:workList, owners:[...owners].sort(), deployed:[...deployed.values()], pipeline};
   }
 
   function mountDashWorkloadShell(root) {
@@ -10619,15 +10549,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       workflowKey: "setup.sec.stages.workflow",
     },
   ];
-
-  function createProvisionGuideVisibility(mode) {
-    const isInitial = mode === "initial";
-    const vis = Object.create(null);
-    for (const sec of PROVISION_GUIDE_SECTIONS) {
-      vis[sec.id] = isInitial;
-    }
-    return vis;
-  }
 
   function selectedModulesFromToggles(toggles = {}) {
     const out = {};
@@ -17428,17 +17349,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (/seat-model-select|model-select|route/.test(s)) return 3;
     if (/seat-custom-model-input|-model$/.test(s)) return 4;
     return 2;
-  }
-
-  function openAncestorDetails(el) {
-    activateAncestorTabPanel(el);
-    let cur = el ? el.parentElement : null;
-    while (cur) {
-      if (String(cur.tagName || "").toUpperCase() === "DETAILS" && !cur.open) {
-        cur.open = true;
-      }
-      cur = cur.parentElement;
-    }
   }
 
   function matchSelectOption(opts, rawVal, getVal, getLabel) {

@@ -772,28 +772,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     if (sentEpoch === epoch) onDone(JSON.stringify(draft));
   }
-  function openProgressOnlyConfirm(titleText, bodyText, action) {
-    const dlg = $("confirm");
-    if (!dlg) return false;
-    const titleEl = $("confirm-title");
-    if (titleEl) titleEl.textContent = String(titleText || "");
-    const bodyEl = $("confirm-body");
-    if (bodyEl) bodyEl.textContent = String(bodyText || "");
-    const applyBtn = $("apply");
-    if (applyBtn) applyBtn.disabled = true;
-    const iconSvg = $("confirm-icon");
-    const spec = CONFIRM_ICONS[action?.kind] || CONFIRM_ICONS.merge_release_prs || CONFIRM_ICONS.decision;
-    if (iconSvg && spec) {
-      iconSvg.setAttribute("viewBox", spec[0]);
-      const p = iconSvg.querySelector("path");
-      if (p) p.setAttribute("d", spec[1]);
-    }
-    if (typeof dlg.show === "function") dlg.show();
-    else if (typeof dlg.showModal === "function") dlg.showModal();
-    else dlg.open = true;
-    startConfirmProgress(action);
-    return true;
-  }
   const inFlightReleasePlans = new Map();
   async function verifyReleasePlanPersisted(relId) {
     const cleanId = String(relId || "").trim();
