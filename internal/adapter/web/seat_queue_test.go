@@ -18,6 +18,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -270,6 +271,31 @@ func TestSeatCaseQueueSerializesSameSeatAndRunsOtherSeatsInParallel(t *testing.T
 
 	del.mu.Lock()
 	defer del.mu.Unlock()
+	for id, want := range map[string]string{"CASE-Q1": "accepted,dispatch,started", "CASE-Q2": "queued,dispatch,started"} {
+		evs, err := st.ReadCase(ctx, id, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var phases []string
+		var request string
+		for _, e := range evs {
+			if e.Type != ledger.CaseDispatch {
+				continue
+			}
+			var d app.CaseDispatch
+			if err := json.Unmarshal(e.Data, &d); err != nil {
+				t.Fatal(err)
+			}
+			if d.Source != "assignment" || e.TS.IsZero() || d.Request == "" || request != "" && d.Request != request || d.Phase == "started" && d.Run == "" || d.Phase == "queued" && d.Position != 1 {
+				t.Fatal(e, d)
+			}
+			request = d.Request
+			phases = append(phases, d.Phase)
+		}
+		if strings.Join(phases, ",") != want {
+			t.Fatal(id, phases)
+		}
+	}
 	if del.maxBySeat["seat-a"] != 1 {
 		t.Fatalf("expected max concurrency 1 on seat-a, got %d", del.maxBySeat["seat-a"])
 	}

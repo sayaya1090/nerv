@@ -50,6 +50,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		DependsOn []string  `json:"depends_on,omitempty"`
 	}
 	type caseView struct {
+		Progress app.CaseProgress `json:"progress"`
 		*caseflow.Case
 		Dashboard             *app.CaseDashboard             `json:"dashboard,omitempty"`
 		PactID                string                         `json:"pact_id,omitempty"`
@@ -463,7 +464,15 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		if r.URL.Query().Get("dashboard") == "1" && cCopy.Zone == z {
 			dashboard = app.ProjectCaseDashboard(&cCopy, evs)
 		}
+		progress := s.svc.CaseProgress(r.Context(), c, evs)
+		if queuedPositions[c.ID] > 0 {
+			progress = app.CaseProgress{State: "queued", Owner: c.AssignedSeat, Next: "대기열 순서대로 실행"}
+		}
+		if runs := activeRunsByCase[c.ID]; len(runs) > 0 {
+			progress = app.CaseProgress{State: "running", Owner: runs[0].SeatID, Target: runs[0].RunID}
+		}
 		cases = append(cases, caseView{
+			Progress:              progress,
 			Case:                  &cCopy,
 			PactID:                latestPactID,
 			PactRatified:          pactRatified,
@@ -494,7 +503,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			CanExportRetro:        canRetro,
 			CanPublishWiki:        canWiki,
 		})
-		if !archMeta.Archived {
+		if !archMeta.Archived && !progress.History {
 			byTaskGate := make(map[string]matrixGateStatus, len(gateTasks))
 			for _, gt := range gateTasks {
 				byTaskGate[gt.TaskID] = matrixGateStatus{Passed: gt.Passed, Verifier: gt.VerifierDelegate}

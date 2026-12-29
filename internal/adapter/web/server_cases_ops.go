@@ -90,6 +90,7 @@ func (s *Server) ResumeShutdownPausedCases(ctx context.Context) int {
 	if s.svc == nil {
 		return 0
 	}
+	s.ResumeConsultations(ctx)
 	paused, err := s.svc.ListShutdownPausedCases(ctx)
 	if err != nil || len(paused) == 0 {
 		return 0
@@ -103,6 +104,7 @@ func (s *Server) ResumeShutdownPausedCases(ctx context.Context) int {
 			continue
 		}
 		if _, _, _, ok := s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{
+			Dispatch:  app.CaseDispatch{Source: "shutdown_resume"},
 			CaseID:    c.ID,
 			SeatID:    c.AssignedSeat,
 			SessionID: c.AssignedSession,
@@ -141,7 +143,29 @@ func (s *Server) enqueueOrDispatchSolve(c *caseflow.Case, req app.AutonomousSolv
 		return "", false, 0, false
 	}
 	requestID = rand.Text()
-	if seatKey != "" && (s.seatRunning[seatKey] != "" || activeSeats[seatKey]) {
+	busy := seatKey != "" && (s.seatRunning[seatKey] != "" || activeSeats[seatKey])
+	if s.svc != nil && s.bgCtx != nil && c.ParentCase == "" && c.VerificationTarget == nil && c.Repair == nil && c.BackMerge == nil && (c.State == caseflow.Investigating || c.State == caseflow.Coordinating) {
+		d := &req.Dispatch
+		d.Request = requestID
+		d.Seat = seatKey
+		d.Phase = "accepted"
+		if busy {
+			d.Phase = "queued"
+			d.Position = len(s.seatQueues[seatKey]) + 1
+		}
+		if d.Source == "" {
+			d.Source = "assignment"
+		}
+		if req.OperatorResume {
+			d.Source = "manual"
+		}
+		if err := s.svc.RecordDispatch(s.bgCtx, c, *d); err != nil {
+			s.caseExecMu.Unlock()
+			log.Printf("record case dispatch %s: %v", c.ID, err)
+			return "", false, 0, false
+		}
+	}
+	if busy {
 		item := &queuedCaseSolve{c: c, req: req, seatKey: seatKey, requestID: requestID}
 		s.seatQueues[seatKey] = append(s.seatQueues[seatKey], item)
 		s.caseQueued[c.ID] = seatKey
@@ -184,7 +208,13 @@ func (s *Server) launchSolveGoroutine(c *caseflow.Case, req app.AutonomousSolveR
 		}
 		// Preserve the authorized case binding across the seat queue.
 		ctx := app.WithMCPCallerScope(s.bgCtx, app.MCPCallerScope{WorkspaceID: c.WorkspaceID, CaseID: c.ID, Role: zone.RoleOperator, VerificationTarget: c.VerificationTarget})
-		_, err := s.svc.SolveCaseAutonomously(ctx, req)
+		var err error
+		if req.Dispatch.Request != "" {
+			err = s.svc.ClaimDispatch(ctx, c, req.Dispatch)
+		}
+		if err == nil {
+			_, err = s.svc.SolveCaseAutonomously(ctx, req)
+		}
 		if err != nil && s.bgCtx.Err() == nil && !errors.Is(err, app.ErrManagerInterrupted) {
 			seat, session := req.SeatID, req.SessionID
 			if seat == "" {
@@ -319,6 +349,11 @@ func (s *Server) cancelQueuedCaseSolve(caseID string) caseExecutionKind {
 	for _, item := range q {
 		if item.c.ID != caseID {
 			filtered = append(filtered, item)
+		} else if d := item.req.Dispatch; d.Request != "" {
+			d.Phase = "cancelled"
+			if err := s.svc.RecordDispatch(s.bgCtx, item.c, d); err != nil {
+				log.Printf("cancel case dispatch %s: %v", caseID, err)
+			}
 		}
 	}
 	if len(filtered) == 0 {
@@ -351,7 +386,7 @@ func (s *Server) persistShutdownQueuedCases(stranded []*queuedCaseSolve) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	for _, item := range stranded {
-		if item == nil || item.c == nil {
+		if item == nil || item.c == nil || item.req.Dispatch.ResumeSeq != 0 {
 			continue
 		}
 		seat := item.req.SeatID
@@ -365,6 +400,24 @@ func (s *Server) persistShutdownQueuedCases(stranded []*queuedCaseSolve) {
 		if err := s.svc.PauseQueuedCaseForShutdown(ctx, item.c.ID, seat, sess); err != nil {
 			log.Printf("persist shutdown-queued case %s: %v", item.c.ID, err)
 		}
+	}
+}
+
+// ResumeConsultations also recovers queued requests lost in an unclean shutdown.
+// The original hill sequence is consumed only at dispatch, never while waiting.
+func (s *Server) ResumeConsultations(ctx context.Context) {
+	if s.svc == nil || !s.svc.HasInvestigationEngine() {
+		return
+	}
+	if err := s.svc.VisitConsultResumes(ctx, func(c *caseflow.Case, seq int64) {
+		for _, r := range s.svc.ListActiveRuns(c.Zone) {
+			if r.CaseID == c.ID {
+				return
+			}
+		}
+		s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: c.AssignedSeat, SessionID: c.AssignedSession, Dispatch: app.CaseDispatch{Source: "consult_resume", ResumeSeq: seq}})
+	}); err != nil && ctx.Err() == nil {
+		log.Printf("consultation recovery: %v", err)
 	}
 }
 
@@ -383,6 +436,7 @@ func (s *Server) startSeatQueueWatchdog() {
 				return
 			case <-ticker.C:
 				s.drainIdleSeatQueues()
+				s.ResumeConsultations(s.bgCtx)
 			}
 		}
 	}()

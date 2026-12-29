@@ -300,8 +300,8 @@ type liveChatResumeDelegate struct {
 	explicitNeedsInput bool
 }
 
-func (d *liveChatResumeDelegate) Name() string                  { return "magi" }
-func (d *liveChatResumeDelegate) ModelFamily() string           { return "test" }
+func (d *liveChatResumeDelegate) Name() string                            { return "magi" }
+func (d *liveChatResumeDelegate) ModelFamily() string                     { return "test" }
 func (d *liveChatResumeDelegate) Interrupt(context.Context, string) error { return nil }
 func (d *liveChatResumeDelegate) Probe(context.Context) (port.ProbeResult, error) {
 	return port.ProbeResult{}, nil
@@ -309,7 +309,11 @@ func (d *liveChatResumeDelegate) Probe(context.Context) (port.ProbeResult, error
 func (d *liveChatResumeDelegate) TemplateCapabilities() []archetype.Capability {
 	return []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite}
 }
-func (d *liveChatResumeDelegate) Consult(context.Context, port.ConsultRequest) (port.RunOutput, error) {
+func (d *liveChatResumeDelegate) Consult(_ context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+	if req.SeatID == "reader" {
+		d.svc.markRunHadInFlightChat(req.RunID)
+		return port.RunOutput{Text: "등록해 드릴까요?"}, nil
+	}
 	return port.RunOutput{}, nil
 }
 func (d *liveChatResumeDelegate) Verify(context.Context, port.VerifyRequest) (port.RunOutput, error) {
@@ -503,5 +507,22 @@ func TestSolveCaseAutonomously_ExplicitNeedsUserInputStillEscalatesAfterLiveChat
 	}
 	if !foundClarify {
 		t.Fatalf("expected pending KindAgentClarify decision for explicit NeedsUserInput, got %+v", loaded.Decisions)
+	}
+}
+
+func TestConsultResumeLiveChatSkipsCompletion(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := setupLiveChatAutonomousTest(t, "CASE-DOCK", false)
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:11434/v1", FallbackModel: "m1", ApprovedForSecure: true}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{SeatID: "reader", ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure, RepoID: "default", Delegate: "magi", EndpointProfile: "local", Model: "m1", AllowedNamespaces: []string{"services/**"}}, ep); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: "CASE-DOCK", SeatID: "reader"})
+	if err != nil || !strings.Contains(res.Output, "실시간 문의 응답") {
+		t.Fatal(res, err)
+	}
+	c, events, err := svc.LoadCaseWithEvents(ctx, "CASE-DOCK")
+	if err != nil || len(c.Decisions) > 0 || svc.CaseProgress(ctx, c, events).State != "ready" {
+		t.Fatal(c, err)
 	}
 }

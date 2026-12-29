@@ -39,6 +39,7 @@ type InvestigateRequest struct {
 
 // InvestigateResult reports the outcome, recalled memory tokens, and resulting HillState of an Uphill turn.
 type InvestigateResult struct {
+	liveChat           bool
 	NeedsUserInput     bool               `json:"needs_user_input,omitempty"`
 	AwaitingRemotePeer bool               `json:"awaiting_remote_peer,omitempty"`
 	CaseID             string             `json:"case_id"`
@@ -171,6 +172,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	owned := make(map[string]struct{})
 	defer s.releaseSteeringLoopRuns(owned)
 	var out port.RunOutput
+	var liveChat bool
 	var runID string
 	var elapsedMS int64
 	for turn := 0; ; turn++ {
@@ -218,6 +220,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		if err != nil {
 			return InvestigateResult{}, err
 		}
+		liveChat = s.consumeRunInFlightChat(runID) || strings.Contains(steering, inFlightLiveChatPrefix)
 		elapsedMS += out.DurationMS
 		if syncBack != nil {
 			syncBack()
@@ -229,6 +232,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 			fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID)
 			if err != nil {
 				return InvestigateResult{}, err
+			}
+			if d, ok := ctx.Value(dispatchKey{}).(CaseDispatch); ok && d.ResumeSeq != 0 && (fresh.WorkspaceID != c.WorkspaceID || fresh.AssignedSeat != c.AssignedSeat || fresh.AssignedSession != c.AssignedSession || fresh.State != c.State && (fresh.State == caseflow.Verified || fresh.State == caseflow.Closed || fresh.Interrupted)) {
+				return InvestigateResult{}, errResumeChanged
 			}
 			if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
 				return InvestigateResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, RunID: runID, Findings: out.Text, ResultingHillState: fresh.State}, nil
@@ -304,7 +310,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		return InvestigateResult{}, err
 	}
 
-	return InvestigateResult{RunID: runID, QuestionText: out.QuestionText,
+	return InvestigateResult{liveChat: liveChat, RunID: runID, QuestionText: out.QuestionText,
 		CaseID:    c.ID,
 		SeatID:    seat.SeatID,
 		SessionID: sessID,
@@ -367,6 +373,11 @@ func (s *Service) runInvestigationTurn(ctx context.Context, req InvestigateReque
 			}
 			*a = started
 			s.notifyRuntimeChange(c.Zone)
+		}
+		if d, ok := ctx.Value(dispatchKey{}).(CaseDispatch); ok {
+			if err := s.startConsultDispatch(callCtx, c, d, runID); err != nil {
+				return port.RunOutput{}, err
+			}
 		}
 		return del.Consult(callCtx, port.ConsultRequest{StartDir: seat.StartDir, OnQuestion: handleQuestion,
 			RunID:     runID,

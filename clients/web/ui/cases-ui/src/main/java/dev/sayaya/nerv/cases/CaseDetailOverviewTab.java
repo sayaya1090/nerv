@@ -39,6 +39,16 @@ final class CaseDetailOverviewTab {
         }
         HTMLElement metricsGrid = add(root(), "div", "");
         metricsGrid.className = "case-metrics-grid";
+        JSONObject progress = row.get("progress") == null ? null : row.get("progress").isObject();
+        if (progress != null && !str(progress, "state").isEmpty()) {
+            String state = str(progress, "state");
+            String label = Labels.t("cases.progress." + state, state);
+            int pos = (int) num(row, "queue_position");
+            field(metricsGrid, Labels.t("cases.progress", "진행 상황"), label + (pos > 0 ? " #" + pos : ""));
+            for (String key : new String[]{"owner", "target", "reason", "next"}) {
+                if (!str(progress, key).isEmpty()) field(metricsGrid, Labels.t("cases.progress." + key, key), str(progress, key));
+            }
+        }
         String caseWsId = str(row, "workspace_id").trim();
         if (!caseWsId.isEmpty()) field(metricsGrid, Labels.t("cases.workspace", "워크스페이스"), caseWsId);
         if (!str(row,"project_id").isEmpty()) field(metricsGrid, Labels.t("menu.projects","프로젝트"), str(row,"project_id"));

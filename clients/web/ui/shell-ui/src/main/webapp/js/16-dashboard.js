@@ -170,7 +170,7 @@
   function dashWorkloadCellSig(cellItems) {
     if (!cellItems || !cellItems.length) return "";
     return cellItems.map(it => {
-      let s = `${it.kind || ""}:${it.id || ""}@${it.status || ""}~${it.title || ""}|${it.at || ""}`;
+      let s = JSON.stringify([it.progress,it.queue_position]) + `${it.kind || ""}:${it.id || ""}@${it.status || ""}~${it.title || ""}|${it.at || ""}`;
       const tt = Number(it.todo_total) || 0;
       if (tt > 0) s += `#${Number(it.todo_current_index) || 0}/${tt}:${it.todo_current_title || ""}`;
       return s;
@@ -351,6 +351,8 @@
     }
     for (const [id, c] of cases) {
       const target = c.verification_target, meta = c.dashboard || {};
+      const progress = c.progress || {};
+      if (progress.history) continue;
       const releaseRow = releases.get(target?.release_id);
       const upstream = releaseRow?.blocking_upstreams?.[target?.stage_id];
       const outputs = (c.recent_outputs || []).filter(o => visible(o) && o.case_id === id)
@@ -360,18 +362,19 @@
       const at = dashTime(active?.updated_at || active?.started_at || recent?.created_at || meta.last_at);
       const failed = recent && ["failed","interrupted","incomplete"].includes(recent.status);
       const open = !["closed","verified"].includes(c.state) && !c.aborted;
-      const blocked = open && (meta.held || meta.checked || c.state === "at_risk" || c.state === "blocked" || (c.state === "blocked_on_decision" && !awaiting.has(id)) || c.retry_blocker);
+      const blocked = open && (["blocked","review"].includes(progress.state) || meta.held || meta.checked || c.state === "at_risk" || c.state === "blocked" || (c.state === "blocked_on_decision" && !awaiting.has(id)) || c.retry_blocker);
       if (blocked) {
         const reason = [
+          progress.owner, progress.target, progress.reason,
           meta.checked && target ? target.stage_id + " · " + meta.checked + " " + dashText("checks") : "",
           upstream ? upstream + " · " + dashText("prerequisite") : "",
           c.retry_blocker || (meta.held ? dashText("held") : ""), failed && recent.headline, c.goal
         ].filter(Boolean).join(" · ");
-        const next = [upstream && dashText("finishStage"), meta.held ? dashText("resume") : dashText("inspect")].filter(Boolean).join(" · ");
+        const next = progress.next || [upstream && dashText("finishStage"), meta.held ? dashText("resume") : dashText("inspect")].filter(Boolean).join(" · ");
         action(id, "blocked", meta.checked ? 1 : 2, dashText("blocked"), reason, next, dashCase(id) + (target ? "?tab=runs" : ""),
           dashTime(meta.first_at || meta.last_at) || at, dashTime(meta.last_at) || at, meta.attempts || 1,
           upstream ? "/releases/stages/" + encodeURIComponent(upstream) : "");
-      } else if (open && !active && failed) {
+      } else if (open && !active && failed && !["waiting","queued","ready","decision"].includes(progress.state)) {
         const cause = recent.runtime_error || recent.headline || recent.status;
         const streak = [];
         for (const o of outputs) {
@@ -382,9 +385,9 @@
           recent.run_id ? dashRun("case", dashCase(id), recent.run_id) : dashCase(id),
           dashTime(streak.at(-1).created_at), at, streak.length);
       }
-      const running = active || (open && !blocked && !failed && ["cell_running","gate_checking","investigating","integrating"].includes(c.state));
+      const running = active;
       const status = running ? delayed(at) ? "delayed" : "running" : open && c.queued ? "scheduled" :
-        failed && data.at - at < 7 * 86400000 ? "failed" : "";
+        !["ready","waiting","decision"].includes(progress.state) && failed && data.at - at < 7 * 86400000 ? "failed" : "";
       if (status) flow("case", id, c.goal, active?.seat_id || c.assigned_seat, status, at, dashCase(id), active?.run_id || recent?.run_id);
     }
     const runs = new Map((data.runs || []).filter(visible).map(r => [r.run_id, r]));
@@ -723,7 +726,8 @@
       stateLabel = t("agents.workloadOutcomeError", "오류");
       stateTone = "error";
     } else if (cardMode === "queued") {
-      stateLabel = t("agents.workloadOutcomeQueued", "대기");
+      stateLabel = item.queue_position > 0 ? t("agents.workloadOutcomeQueued", "대기") + " #" + item.queue_position :
+        item.progress?.state ? t("cases.progress." + item.progress.state, item.progress.state) : t("agents.workloadOutcomeQueued", "대기");
       stateTone = "warn";
     } else {
       stateLabel = t("agents.workloadOutcomeDone", "완료");
@@ -740,6 +744,13 @@
     titleDiv.className = "workload-kcard-title";
     titleDiv.textContent = title || id;
     card.append(titleDiv);
+    if (cardMode === "queued" && item.progress && !item.queue_position) {
+      const {owner,target,reason,next} = item.progress;
+      const detail = document.createElement("small");
+      detail.textContent = [owner,target,reason,next].filter(Boolean).join(" · ");
+      detail.style.overflowWrap = "anywhere";
+      card.append(detail);
+    }
 
     const todoTotal = Number(item?.todo_total) || 0;
     card.setAttribute("data-has-todo", todoTotal > 0 ? "true" : "false");
