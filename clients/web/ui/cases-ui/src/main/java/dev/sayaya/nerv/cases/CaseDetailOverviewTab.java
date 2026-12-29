@@ -37,6 +37,32 @@ final class CaseDetailOverviewTab {
             detailsBody.className = "case-details-body";
             renderMarkdown(detailsBody, caseDetails);
         }
+        JSONObject audit = obj(row, "seat_recommendation");
+        if (audit != null && !str(audit, "path").isEmpty()) {
+            HTMLElement box = add(root(), "details", "");
+            box.className = "case-details-box";
+            String path = str(audit, "path");
+            String required = str(audit, "required");
+            String summary = Labels.t("cases.routing.title", "자동 추천 근거") + " · " +
+                    Labels.t("cases.routing." + required, required) + " · " + Labels.t("cases.routing." + path, path);
+            if (!str(audit, "selected").isEmpty()) summary += " · " + str(audit, "selected");
+            add(box, "summary", summary);
+            String reason = str(audit, "reason");
+            if ("blocked".equals(path)) {
+                box.setAttribute("open", "");
+                add(box, "p", Labels.t("cases.routing.block." + required, reason));
+            } else {
+                add(box, "p", Labels.t("cases.routing." + reason, reason));
+            }
+            for (JSONValue item : values(audit, "candidates")) {
+                JSONObject candidate = item.isObject();
+                if (candidate == null) continue;
+                String label = bool(candidate, "eligible") ? Labels.t("cases.routing.eligible", "적격") : Labels.t("cases.routing.excluded", "제외");
+                String line = str(candidate, "seat_id") + " · " + label;
+                for (String key : str(candidate, "reason").split("[+]")) line += " · " + Labels.t("cases.routing." + key, key);
+                add(box, "p", line);
+            }
+        }
         HTMLElement metricsGrid = add(root(), "div", "");
         metricsGrid.className = "case-metrics-grid";
         String caseWsId = str(row, "workspace_id").trim();

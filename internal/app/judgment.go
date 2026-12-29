@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -71,58 +70,6 @@ func judgeRanking(ctx context.Context, j port.JudgmentProvider, instruction, goa
 	return r, nil
 }
 
-func (s *Service) recommendedSeat(ctx context.Context, z zone.Zone, goal string, seats map[string]archetype.Seat, fallback string) (string, error) {
-	roles, err := s.TeamRoles(z)
-	if err != nil {
-		return "", err
-	}
-	matchByDuty := func() string {
-		matched := ""
-		for id, st := range seats {
-			if st.Zone != z {
-				continue
-			}
-			for _, duty := range roles.duties(id) {
-				if strings.Contains(strings.ToLower(goal), strings.ToLower(duty)) {
-					if matched != "" && matched != id {
-						return fallback
-					}
-					matched = id
-					break
-				}
-			}
-		}
-		if matched != "" {
-			return matched
-		}
-		return fallback
-	}
-	j := s.judgeFor(z)
-	if j == nil {
-		return matchByDuty(), nil
-	}
-	candidates := map[string]string{}
-	for id, st := range seats {
-		if st.Zone == z {
-			candidates[id] = strings.Join([]string{string(st.ArchetypeID), st.RepoID, strings.Join(st.AllowedNamespaces, ", "), st.Instructions, strings.Join(roles.duties(id), "\n")}, "\n")
-		}
-	}
-	if len(candidates) == 0 {
-		return "", nil
-	}
-	if len(candidates) == 1 {
-		for id := range candidates {
-			return id, nil
-		}
-	}
-	r, err := judgeRanking(ctx, j, "Choose at most one suitable seat based on capabilities, repository scope and instructions.", goal, candidates, 1)
-	if err != nil || len(r.IDs) == 0 {
-		// Fall back to deterministic routing when Judge fails or returns no selection.
-		return matchByDuty(), nil
-	}
-	return r.IDs[0], nil
-}
-
 // RoleGapDiagnosis summarizes the Judge agent's assessment of missing or overlapping responsibilities in a zone.
 type RoleGapDiagnosis struct {
 	Zone            zone.Zone `json:"zone"`
@@ -171,15 +118,15 @@ func (s *Service) DiagnoseTeamRoleGaps(ctx context.Context, z zone.Zone) (RoleGa
 			unassigned = append(unassigned, id)
 		}
 		seatSummaries = append(seatSummaries, map[string]any{
-			"seat_id":      id,
-			"archetype":    st.ArchetypeID,
-			"repo":         st.RepoID,
-			"delegate":     st.Delegate,
-			"model":        st.Model,
-			"namespaces":   st.AllowedNamespaces,
+			"seat_id":        id,
+			"archetype":      st.ArchetypeID,
+			"repo":           st.RepoID,
+			"delegate":       st.Delegate,
+			"model":          st.Model,
+			"namespaces":     st.AllowedNamespaces,
 			"responsibility": resp,
-			"instructions": st.Instructions,
-			"capabilities": st.EffectiveRequiredCapabilities(),
+			"instructions":   st.Instructions,
+			"capabilities":   st.EffectiveRequiredCapabilities(),
 		})
 	}
 	evidence := map[string]any{
