@@ -368,6 +368,14 @@ func (m *MultiRepoProvider) RemoteRepoSlug(ctx context.Context, repoID string) (
 	return p.RemoteRepoSlug(ctx, repoID)
 }
 
+func (m *MultiRepoProvider) PushWorkBranchFF(ctx context.Context, c port.Cell, remoteBranch, token string) error {
+	p, _, err := m.ForRepo(c.RepoID)
+	if err != nil {
+		return err
+	}
+	return p.PushWorkBranchFF(ctx, c, remoteBranch, token)
+}
+
 func (m *MultiRepoProvider) PushWorkBranch(ctx context.Context, c port.Cell, remoteBranch, token string) error {
 	p, _, err := m.ForRepo(c.RepoID)
 	if err != nil {

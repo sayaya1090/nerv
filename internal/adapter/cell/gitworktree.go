@@ -282,7 +282,7 @@ func (p *GitWorktreeProvider) CreateVerifyCell(ctx context.Context, source port.
 	}
 	// Also copy untracked scratch local_outputs (e.g., consult_extract_only outputs under scratch/) if present.
 	scratchSrc := filepath.Join(source.Path, "scratch")
-	if info, err := os.Stat(scratchSrc); err == nil && info.IsDir() {
+	if info, err := os.Stat(scratchSrc); source.Path != "" && err == nil && info.IsDir() {
 		if err := copyDirSnapshot(scratchSrc, filepath.Join(dst, "scratch")); err != nil {
 			return port.Cell{}, err
 		}
@@ -1015,6 +1015,15 @@ func (p *GitWorktreeProvider) conflictedFiles(ctx context.Context, dir string) (
 // the agent sandbox. When pushing over HTTPS with a connector token, credentials are passed via
 // an ephemeral `http.extraHeader` (never written to `.git/config`) and scrubbed from errors.
 func (p *GitWorktreeProvider) PushWorkBranch(ctx context.Context, c port.Cell, remoteBranch, token string) error {
+	return p.pushWorkBranch(ctx, c, remoteBranch, token, true)
+}
+
+// PushWorkBranchFF never replaces another writer's unpublished parent PR head.
+func (p *GitWorktreeProvider) PushWorkBranchFF(ctx context.Context, c port.Cell, remoteBranch, token string) error {
+	return p.pushWorkBranch(ctx, c, remoteBranch, token, false)
+}
+
+func (p *GitWorktreeProvider) pushWorkBranch(ctx context.Context, c port.Cell, remoteBranch, token string, force bool) error {
 	if !c.RepoBacked || strings.TrimSpace(c.HeadSHA) == "" {
 		return ErrNotRepoBackedCell
 	}
@@ -1026,7 +1035,11 @@ func (p *GitWorktreeProvider) PushWorkBranch(ctx context.Context, c port.Cell, r
 	if err != nil {
 		return err
 	}
-	args := append(append([]string{}, authArgs...), "push", "--force", "origin", c.HeadSHA+":refs/heads/"+remoteBranch)
+	args := append(append([]string{}, authArgs...), "push")
+	if force {
+		args = append(args, "--force")
+	}
+	args = append(args, "origin", c.HeadSHA+":refs/heads/"+remoteBranch)
 	if _, err := p.git(ctx, p.repoRoot, args...); err != nil {
 		return redactGitErr(err, extraSecrets)
 	}

@@ -204,6 +204,9 @@ func (s *Service) workspaceProvider(st archetype.Seat) sessionCellProvider {
 // wrapper boilerplate or manual Pact JSON authoring, updating Case Todo steps dynamically as the agent works
 // and integrating verified changes cleanly (or raising a Decision Inbox card only if human attention is needed).
 func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolveRequest) (AutonomousSolveResult, error) {
+	if req.OperatorResume {
+		ctx = context.WithValue(ctx, peerResumeKey{}, req.CaseID)
+	}
 	if req.Dispatch.Request != "" {
 		ctx = context.WithValue(ctx, dispatchKey{}, req.Dispatch)
 	}
@@ -868,6 +871,9 @@ func (s *Service) solveConsultationAttempt(ctx context.Context, c *caseflow.Case
 			return result, nil
 		}
 		if reason := unfinishedTodoReason(result.Steps); reason != "" && verdict.Verdict != "incomplete" {
+			verdict = port.Judgment{Verdict: "incomplete", Reason: reason}
+		}
+		if reason := pendingPeerEdit(CasePeerWork(events)); reason != "" {
 			verdict = port.Judgment{Verdict: "incomplete", Reason: reason}
 		}
 		var follow *consultResume

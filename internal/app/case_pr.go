@@ -98,6 +98,7 @@ func (s *Service) deliverCasePR(
 	conn port.ExternalConnector,
 	prCreator port.PullRequestCreator,
 ) (result port.CreatedPR, deliveryErr error) {
+	var peerHead bool
 	stage := "시작 · 대상 확인"
 	if s.store != nil {
 		record := func(status OutputStatus) {
@@ -116,7 +117,7 @@ func (s *Service) deliverCasePR(
 		return port.CreatedPR{}, fmt.Errorf("cell provider does not support remote branch push")
 	}
 	if s.store != nil {
-		current, err := s.LoadCase(ctx, c.ID)
+		current, events, err := s.LoadCaseWithEvents(ctx, c.ID)
 		if err != nil {
 			return port.CreatedPR{}, err
 		}
@@ -124,6 +125,17 @@ func (s *Service) deliverCasePR(
 			return port.CreatedPR{}, e
 		} else if rel.PRForbidden() {
 			return port.CreatedPR{}, fmt.Errorf("프로젝트 정책에서 PR 생성을 금지했습니다")
+		}
+		for _, pw := range CasePeerWork(events) {
+			if pw.Publication != nil && pw.SHA != "" && pw.Repo == seat.RepoID {
+				peerHead = true
+				pub := pw.Publication
+				scope, e := s.worktreeRelease(ctx, current, pw.Repo)
+				if e != nil || !scope.State.CanDeploy() || scope.ReleaseID != pub.Release || scope.EffectiveReleaseBranch() != pub.Branch ||
+					scope.Deployment.CandidateSHA != pub.Candidate || pub.Branch != baseBranch || conn.Name() != pub.Connector || conn.Target() != pub.Repository {
+					return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경")
+				}
+			}
 		}
 		c = current
 		if baseBranch, err = s.caseBranch(ctx, current, seat.RepoID, baseBranch); err != nil {
@@ -140,7 +152,17 @@ func (s *Service) deliverCasePR(
 	}
 	remoteBranch := casePRBranchName(c.ID)
 	stage = "브랜치 푸시"
-	if err := pusher.PushWorkBranch(ctx, committedCell, remoteBranch, prCreator.PushAuthToken()); err != nil {
+	push := pusher.PushWorkBranch
+	if peerHead {
+		ff, ok := s.cells.(interface {
+			PushWorkBranchFF(context.Context, port.Cell, string, string) error
+		})
+		if !ok {
+			return port.CreatedPR{}, fmt.Errorf("피어 수정 보호를 위한 fast-forward 푸시 미지원")
+		}
+		push = ff.PushWorkBranchFF
+	}
+	if err := push(ctx, committedCell, remoteBranch, prCreator.PushAuthToken()); err != nil {
 		return port.CreatedPR{}, fmt.Errorf("원격 브랜치(%s) 푸시 실패: %w", remoteBranch, err)
 	}
 	title := fmt.Sprintf("[%s] %s", c.ID, compactOneLineTitle(c.Goal, 72))
@@ -182,17 +204,37 @@ func (s *Service) deliverCasePR(
 		}
 	}
 	stage = "PR 생성·재사용"
-	created, err := prCreator.CreatePullRequest(ctx, port.CreatePRRequest{
-		HeadBranch: remoteBranch,
-		BaseBranch: baseBranch,
-		Title:      title,
-		Body:       description,
-	})
-	if err != nil {
-		return port.CreatedPR{}, fmt.Errorf("PR 생성 실패(%s): %w", conn.Name(), err)
+	var created port.CreatedPR
+	if peerHead {
+		for _, linked := range c.PullRequests {
+			if linked.Connector == conn.Name() && strings.EqualFold(linked.Repo, conn.Target()) && linked.HeadBranch == remoteBranch && linked.BaseBranch == baseBranch {
+				created = port.CreatedPR{Number: linked.Number, URL: linked.URL, HeadRef: remoteBranch, BaseRef: baseBranch}
+				break
+			}
+		}
+	}
+	if created.Number == 0 {
+		var err error
+		created, err = prCreator.CreatePullRequest(ctx, port.CreatePRRequest{
+			HeadBranch: remoteBranch,
+			BaseBranch: baseBranch,
+			Title:      title,
+			Body:       description,
+		})
+		if err != nil {
+			return port.CreatedPR{}, fmt.Errorf("PR 생성 실패(%s): %w", conn.Name(), err)
+		}
 	}
 	if created.BaseRef != "" && created.BaseRef != baseBranch {
 		return port.CreatedPR{}, branchMismatch(created.BaseRef, baseBranch)
+	}
+	if peerHead {
+		if created.Number <= 0 || created.URL == "" || created.HeadRef != remoteBranch || created.BaseRef != baseBranch {
+			return created, fmt.Errorf("부모 PR 대상 확인 실패")
+		}
+		if err := verifyPeerPR(ctx, conn, created.Number, remoteBranch, baseBranch, committedCell.HeadSHA); err != nil {
+			return created, err
+		}
 	}
 	var pr caseflow.CasePullRequest
 	if len(sources) > 0 {
