@@ -22440,39 +22440,39 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     getCompanionOrderState: (z, ws, knownJson) => {
       let known = null;
       try { known = knownJson ? JSON.parse(knownJson) : null; } catch (_) {}
-      return JSON.stringify(CompanionOrderStore.snapshot(z || zone, ws == null ? workspaceID : ws, known));
+      return JSON.stringify(CompanionOrderStore.snapshot(z || zone, (ws == null || ws === "") ? workspaceID : ws, known));
     },
     loadCompanionOrder: (z, ws) => {
-      CompanionOrderStore.load(z || zone, ws == null ? workspaceID : ws).catch(() => {});
+      CompanionOrderStore.load(z || zone, (ws == null || ws === "") ? workspaceID : ws).catch(() => {});
     },
     saveCompanionOrder: (z, ws, idsJson, knownJson) => {
       let ids = [], known = null;
       try { ids = JSON.parse(idsJson || "[]"); } catch (_) {}
       try { known = knownJson ? JSON.parse(knownJson) : null; } catch (_) {}
-      CompanionOrderStore.save(z || zone, ws == null ? workspaceID : ws, ids, known).catch(() => {});
+      CompanionOrderStore.save(z || zone, (ws == null || ws === "") ? workspaceID : ws, ids, known).catch(() => {});
     },
     resetCompanionOrder: (z, ws) => {
-      CompanionOrderStore.reset(z || zone, ws == null ? workspaceID : ws).catch(() => {});
+      CompanionOrderStore.reset(z || zone, (ws == null || ws === "") ? workspaceID : ws).catch(() => {});
     },
     importLegacyCompanionOrder: (z, ws, knownJson) => {
       let known = null;
       try { known = knownJson ? JSON.parse(knownJson) : null; } catch (_) {}
-      CompanionOrderStore.importLegacy(z || zone, ws == null ? workspaceID : ws, known).catch(() => {});
+      CompanionOrderStore.importLegacy(z || zone, (ws == null || ws === "") ? workspaceID : ws, known).catch(() => {});
     },
     dismissLegacyCompanionOrder: (z, ws) => {
-      CompanionOrderStore.dismissLegacy(z || zone, ws == null ? workspaceID : ws);
+      CompanionOrderStore.dismissLegacy(z || zone, (ws == null || ws === "") ? workspaceID : ws);
     },
     sortCompanionIds: (z, ws, idsJson) => {
       let ids = [];
       try { ids = JSON.parse(idsJson || "[]"); } catch (_) {}
-      return JSON.stringify(CompanionOrderStore.sortIds(z || zone, ws == null ? workspaceID : ws, ids));
+      return JSON.stringify(CompanionOrderStore.sortIds(z || zone, (ws == null || ws === "") ? workspaceID : ws, ids));
     },
     reorderCompanionIds: (z, ws, allJson, visJson, movedId, targetOrDelta) => {
       let all = [], vis = [];
       try { all = JSON.parse(allJson || "[]"); } catch (_) {}
       try { vis = JSON.parse(visJson || "[]"); } catch (_) {}
       const parsedTarget = (targetOrDelta === "-1" || targetOrDelta === "1") ? Number(targetOrDelta) : String(targetOrDelta || "");
-      return JSON.stringify(CompanionOrderStore.reorderIds(z || zone, ws == null ? workspaceID : ws, all, vis, movedId, parsedTarget));
+      return JSON.stringify(CompanionOrderStore.reorderIds(z || zone, (ws == null || ws === "") ? workspaceID : ws, all, vis, movedId, parsedTarget));
     },
     onCompanionOrderChange: (cb) => {
       if (typeof cb !== "function") return;

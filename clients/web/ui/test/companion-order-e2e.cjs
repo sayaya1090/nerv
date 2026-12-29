@@ -55,6 +55,7 @@ function makeCasesPayload() {
     zone: 'secure',
     workspace_id: 'nerv',
     can_create_case: true,
+    can_create_workspace_case: true,
     deployment_tier: 'hybrid-zones',
     seats: makeSeatsPayload().seats,
     cases: [],
@@ -105,7 +106,7 @@ async function run() {
                 workspaces: [{ workspace_id: 'nerv', name: 'NERV' }],
                 menus: [
                   { id: 'dashboard', title: '대시보드', path: '/dashboard' },
-                  { id: 'cases', title: '업무', path: '/work/cases' },
+                  { id: 'cases', title: '업무', path: '/work' },
                   { id: 'agents', title: '런타임', path: '/agents' },
                   { id: 'seats', title: '컴패니언', path: '/companions' },
                 ],
@@ -144,6 +145,9 @@ async function run() {
           }
           if (p === '/api/cases') {
             return route.fulfill({ contentType: 'application/json', body: JSON.stringify(makeCasesPayload()) });
+          }
+          if (p === '/api/work/history') {
+            return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ items: [], routines: [], seat_names: {} }) });
           }
           if (p === '/api/events' || p === '/api/stream') {
             return route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' });
@@ -184,13 +188,16 @@ async function run() {
       });
       assert.equal(await page.evaluate(() => localStorage.getItem('nerv.companion_order.secure.nerv')), null, 'legacy localStorage cleared after save');
 
-      // Enter order edit mode & move 'beta' up using move button (verifying focus preservation!)
+      // Enter order edit mode & move 'beta' up using KEYBOARD (focus + Enter) and verify focus preservation!
       await page.locator('#seats-order-edit-btn').click();
-      await page.locator('[data-seat-card="beta"] .seat-order-btn[data-order-action="up"]').click();
+      const betaUp = page.locator('[data-seat-card="beta"] .seat-order-btn[data-order-action="up"]');
+      await betaUp.focus();
+      await page.keyboard.press('Enter');
       await page.waitForFunction(() => {
         const cards = Array.from(document.querySelectorAll('[data-seat-card]')).map(el => el.getAttribute('data-seat-card'));
         return cards[0] === 'gamma' && cards[1] === 'beta' && cards[2] === 'alpha';
       });
+      await page.waitForFunction(() => Boolean(document.activeElement && document.activeElement.closest('[data-seat-card="beta"]')), { timeout: 3000 });
       if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'companion-order-companions-edit-1440-ko.png') });
 
       // Verify #dock-seat immediately uses the same order ['gamma', 'beta', 'alpha']
@@ -208,6 +215,31 @@ async function run() {
       await page.locator('#companion-workloads-panel tr[data-seat-workload]').first().waitFor();
       const agentRows = await page.locator('#companion-workloads-panel tr[data-seat-workload]').evaluateAll(els => els.map(e => e.getAttribute('data-seat-workload')));
       assert.deepEqual(agentRows, ['gamma', 'beta', 'alpha'], '/agents must match unified companion order');
+
+      // Verify /work/cases assignee selector uses the same order & preserves selected value across refresh
+      await page.evaluate(() => NervConsole.go('/work/cases'));
+      await page.locator('#new-case-seat').waitFor({ state: 'attached' });
+      await page.evaluate(() => { const d = document.querySelector('details.new-case-panel'); if (d) d.open = true; });
+      await page.locator('#new-case-seat').waitFor({ state: 'visible' });
+      const caseSeatOpts = await page.locator('#new-case-seat md-select-option').evaluateAll(els =>
+        els.map(e => e.getAttribute('value')).filter(v => ['alpha', 'beta', 'gamma'].includes(v))
+      );
+      assert.deepEqual(caseSeatOpts, ['gamma', 'beta', 'alpha'], '/work/cases assignee selector must match unified companion order');
+      await page.locator('#new-case-seat').evaluate(el => { el.value = 'alpha'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+      await page.evaluate(() => { document.getElementById('refresh')?.onclick?.(); });
+      await page.waitForTimeout(250);
+      assert.equal(await page.locator('#new-case-seat').evaluate(el => el.value), 'alpha', '#new-case-seat selection must survive refresh');
+
+      // Re-login & other device (fresh page/session) preserves ['gamma', 'beta', 'alpha']
+      {
+        const otherDevice = await createPage({ width: 1440, height: 900, seedLegacy: false });
+        await otherDevice.loginTo('/companions');
+        await otherDevice.page.locator('[data-seat-card="gamma"]').waitFor();
+        const otherCards = await otherDevice.page.locator('[data-seat-card]').evaluateAll(els => els.map(e => e.getAttribute('data-seat-card')));
+        assert.deepEqual(otherCards, ['gamma', 'beta', 'alpha'], 'other device / re-login must load synced server order');
+        assert.deepEqual(otherDevice.pageErrors, []);
+        await otherDevice.page.close();
+      }
 
       // Verify 409 conflict notice & re-fetch on /companions
       await loginTo('/companions');

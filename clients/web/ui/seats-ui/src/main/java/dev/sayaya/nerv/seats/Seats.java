@@ -423,25 +423,48 @@ public class Seats implements EntryPoint {
                 seatId, targetOrDelta);
         Host.saveCompanionOrder(currentZone, currentWorkspaceId, reorderedJson, toJsonStringArray(allKnownSeatIds));
         if (focusAction != null && !focusAction.isEmpty()) {
-            Runnable restore = () -> {
-                String esc = seatId.replace("\\", "\\\\").replace("\"", "\\\"");
-                elemental2.dom.Element btn = DomGlobal.document.querySelector(
-                        "[data-seat-card=\"" + esc + "\"] .seat-order-btn[data-order-action=\"" + focusAction + "\"]");
-                if (btn instanceof HTMLElement && !btn.hasAttribute("disabled")) {
-                    ((HTMLElement) btn).focus();
-                    return;
-                }
-                String altAct = "up".equals(focusAction) ? "down" : "up";
-                elemental2.dom.Element alt = DomGlobal.document.querySelector(
-                        "[data-seat-card=\"" + esc + "\"] .seat-order-btn[data-order-action=\"" + altAct + "\"]");
-                if (alt instanceof HTMLElement) ((HTMLElement) alt).focus();
-            };
+            pendingFocusSeatId = seatId;
+            pendingFocusAction = focusAction;
+            Runnable restore = () -> restorePendingSeatOrderFocus();
+            restore.run();
             DomGlobal.requestAnimationFrame(ts -> restore.run());
+        }
+    }
+
+    private String pendingFocusSeatId = "";
+    private String pendingFocusAction = "";
+
+    private void restorePendingSeatOrderFocus() {
+        if (pendingFocusSeatId == null || pendingFocusSeatId.isEmpty()) return;
+        String seatId = pendingFocusSeatId;
+        String focusAction = pendingFocusAction;
+        String esc = seatId.replace("\\", "\\\\").replace("\"", "\\\"");
+        elemental2.dom.Element btn = DomGlobal.document.querySelector(
+                "[data-seat-card=\"" + esc + "\"] .seat-order-btn[data-order-action=\"" + focusAction + "\"]");
+        if (btn instanceof HTMLElement && !btn.hasAttribute("disabled")) {
+            ((HTMLElement) btn).focus();
+            return;
+        }
+        String altAct = "up".equals(focusAction) ? "down" : "up";
+        elemental2.dom.Element alt = DomGlobal.document.querySelector(
+                "[data-seat-card=\"" + esc + "\"] .seat-order-btn[data-order-action=\"" + altAct + "\"]");
+        if (alt instanceof HTMLElement && !alt.hasAttribute("disabled")) {
+            ((HTMLElement) alt).focus();
         }
     }
 
     private void syncSeatCardsOrderDom(List<HTMLElement> orderedCardEls) {
         if (orderedCardEls == null || orderedCardEls.isEmpty()) return;
+        elemental2.dom.Element prevActive = DomGlobal.document.activeElement;
+        boolean activeInsideCards = false;
+        if (prevActive != null) {
+            for (HTMLElement c : orderedCardEls) {
+                if (c != null && c.contains(prevActive)) {
+                    activeInsideCards = true;
+                    break;
+                }
+            }
+        }
         Node parent = orderedCardEls.get(0).parentNode;
         if (parent != null && orderedCardEls.size() > 1) {
             Node anchor = orderedCardEls.get(0);
@@ -452,6 +475,14 @@ public class Seats implements EntryPoint {
                 }
                 anchor = el;
             }
+        }
+        if (activeInsideCards && prevActive instanceof HTMLElement && DomGlobal.document.activeElement != prevActive) {
+            ((HTMLElement) prevActive).focus();
+        }
+        if (pendingFocusSeatId != null && !pendingFocusSeatId.isEmpty()) {
+            restorePendingSeatOrderFocus();
+            pendingFocusSeatId = "";
+            pendingFocusAction = "";
         }
         int visTotal = visibleSeatIds.size();
         for (HTMLElement cardEl : orderedCardEls) {
