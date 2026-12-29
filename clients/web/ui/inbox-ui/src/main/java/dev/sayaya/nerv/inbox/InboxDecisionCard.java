@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.inbox;
 
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.RxBindings;
@@ -194,7 +195,9 @@ final class InboxDecisionCard {
                 hdrCode.setAttribute("tabindex", "0");
                 Icons.inline(hdrCode, Icons.FOLDER_OPEN);
                 hdrCode.appendChild(DomGlobal.document.createTextNode(origCode));
-                hdrCode.addEventListener("click", evt -> Host.go("/cases/" + URL.encodePathSegment(caseId)));
+                Runnable openCase = () -> Host.go("/cases/" + URL.encodePathSegment(caseId));
+                hdrCode.addEventListener("click", evt -> openCase.run());
+                EntityLinks.bindKeyboardLink(hdrCode, openCase);
             }
         } else if (!refId.isEmpty() && ("deploy_approve".equals(kind) || "milestone_waive".equals(kind) || "release_failure_triage".equals(kind))) {
             Element hdrCode = c.querySelector("header > code");
@@ -216,7 +219,9 @@ final class InboxDecisionCard {
                     targetRoute = "/releases/" + URL.encodePathSegment(refId);
                 }
                 final String relRoute = targetRoute;
-                hdrCode.addEventListener("click", evt -> Host.go(relRoute));
+                Runnable openRel = () -> Host.go(relRoute);
+                hdrCode.addEventListener("click", evt -> openRel.run());
+                EntityLinks.bindKeyboardLink(hdrCode, openRel);
             }
         }
         if (caseLinksMap != null && !caseId.isEmpty()) {
@@ -231,8 +236,9 @@ final class InboxDecisionCard {
             HTMLElement riskChip = add(chipRow, "span", riskTierLabel(riskTier));
             riskChip.className = highRisk ? "badge warn" : "badge neutral";
             if (!str(row, "ref_id").isEmpty()) {
-                HTMLElement refChip = add(chipRow, "span", str(row, "ref_id"));
+                HTMLElement refChip = add(chipRow, "span", "");
                 refChip.className = "badge neutral";
+                EntityLinks.appendTextWithLinks(refChip, str(row, "ref_id"));
             }
             drawerDetails = (HTMLDetailsElement) DomGlobal.document.createElement("details");
             drawerDetails.className = "inbox-drawer-details";

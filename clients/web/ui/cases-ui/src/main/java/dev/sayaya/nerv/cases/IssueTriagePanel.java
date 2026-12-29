@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.cases;
 
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.SessionSuggestBox;
@@ -234,8 +235,9 @@ final class IssueTriagePanel {
                     add(head, "small", Labels.t("cases.s130", "외부 오염 주의")).setAttribute("data-tone", "error");
                 }
                 if (!activeCase.isEmpty()) {
-                    HTMLElement caseBadge = add(head, "small", Labels.t("cases.s131", "연결 케이스: ") + activeCase);
+                    HTMLElement caseBadge = add(head, "small", Labels.t("cases.s131", "연결 케이스: "));
                     caseBadge.setAttribute("data-tone", "active");
+                    EntityLinks.link(caseBadge, activeCase, activeCase, "", null);
                 }
                 List<JSONValue> issueComments = values(iss, "comments");
                 if (!issueComments.isEmpty()) {

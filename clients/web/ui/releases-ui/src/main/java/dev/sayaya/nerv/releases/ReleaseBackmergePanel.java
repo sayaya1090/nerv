@@ -4,6 +4,7 @@ import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import elemental2.core.JsDate;
@@ -310,7 +311,11 @@ final class ReleaseBackmergePanel {
         if (reasonBlock != null && reasonVal != null) {
             if (!reason.isEmpty()) {
                 reasonBlock.removeAttribute("hidden");
-                setTextIfChanged(reasonVal, reason);
+                if (!reason.equals(reasonVal.getAttribute("data-bm-raw-text"))) {
+                    reasonVal.setAttribute("data-bm-raw-text", reason);
+                    while (reasonVal.firstChild != null) reasonVal.removeChild(reasonVal.firstChild);
+                    EntityLinks.appendTextWithLinks(reasonVal, reason);
+                }
             } else {
                 reasonBlock.setAttribute("hidden", "");
             }
@@ -318,7 +323,11 @@ final class ReleaseBackmergePanel {
         if (nextBlock != null && nextVal != null) {
             if (!nextAction.isEmpty()) {
                 nextBlock.removeAttribute("hidden");
-                setTextIfChanged(nextVal, nextAction);
+                if (!nextAction.equals(nextVal.getAttribute("data-bm-raw-text"))) {
+                    nextVal.setAttribute("data-bm-raw-text", nextAction);
+                    while (nextVal.firstChild != null) nextVal.removeChild(nextVal.firstChild);
+                    EntityLinks.appendTextWithLinks(nextVal, nextAction);
+                }
             } else {
                 nextBlock.setAttribute("hidden", "");
             }

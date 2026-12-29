@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.cases;
 
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.RxBindings;
@@ -85,12 +86,18 @@ final class CaseDetailPanel {
                 HTMLElement vBanner = add(c, "div", "");
                 vBanner.className = "case-verify-banner";
                 add(vBanner, "span", Labels.t("cases.verifyTargetBadge", "릴리즈 검증")).className = "badge active";
-                add(vBanner, "code", detailVerifyRel + (detailVerifyMs.isEmpty() ? "" : (" / " + detailVerifyMs)));
+                HTMLElement vCode = add(vBanner, "code", "");
+                EntityLinks.link(vCode, detailVerifyRel, detailVerifyRel, "", null);
+                if (!detailVerifyMs.isEmpty()) {
+                    vCode.appendChild(DomGlobal.document.createTextNode(" / " + detailVerifyMs));
+                }
                 add(vBanner, "span", Labels.t("cases.verifyTargetReadOnly", "읽기 전용 자동 검증 케이스 (릴리즈 포함 불가)")).className = "case-verify-note";
+                final String verifyRelRoute = "/releases/" + URL.encodePathSegment(detailVerifyRel)
+                        + (detailVerifyMs.isEmpty() ? "" : ("?milestone=" + URL.encodeQueryString(detailVerifyMs)));
                 HTMLElement relLinkBtn = add(vBanner, "button", Labels.t("cases.verifyTargetOpenRelease", "릴리즈 보기"));
                 relLinkBtn.setAttribute("type", "button");
                 relLinkBtn.className = "ms-stage-chip is-link";
-                relLinkBtn.addEventListener("click", evt -> Host.go("/releases"));
+                relLinkBtn.addEventListener("click", evt -> Host.go(verifyRelRoute));
             }
             HTMLElement lineageSlot = add(c, "div", "");
             lineageSlot.className = "case-lineage-slot";
@@ -315,7 +322,8 @@ final class CaseDetailPanel {
                 JSONObject pub = obj(job,"publication");
                 if (pub == null || str(job,"commit").isEmpty()) continue;
                 add(related,"p",Labels.t("cases.editCommit","수정 커밋")+" · "+str(job,"commit")+" · "+str(pub,"repository")+" → "+str(pub,"base_branch"));
-                add(related,"p",str(pub,"release_id")+" · "+Labels.t("cases.editCandidate","기준 후보")+" · "+str(pub,"candidate_sha"));
+                HTMLElement pubRelP = add(related, "p", "");
+                EntityLinks.appendTextWithLinks(pubRelP, str(pub, "release_id") + " · " + Labels.t("cases.editCandidate", "기준 후보") + " · " + str(pub, "candidate_sha"));
                 int number = (int)num(pub,"pr_number");
                 if (number <= 0) {
                     add(related,"p",Labels.t("cases.editRecover","부모 PR 미확인. 저장소 관리자가 분기와 중복을 대조한 후 기존 부모 케이스에서 재개하세요."));

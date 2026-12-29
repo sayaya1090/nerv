@@ -766,6 +766,20 @@
   font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-primary);
   opacity: 0.85;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--md-sys-shape-corner-extra-small, 4px);
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.rel-blocker-jump:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--md-sys-color-primary) 10%, transparent);
+}
+.rel-blocker-jump:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+  opacity: 1;
 }
 .release-pr-gate-box {
   margin: 6px 0;

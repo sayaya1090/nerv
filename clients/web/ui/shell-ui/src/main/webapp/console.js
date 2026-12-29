@@ -2102,6 +2102,72 @@
     const qs = params.toString();
     return BASE + pathname + (qs ? "?" + qs : "") + hash;
   }
+  function entityKindForId(rawId) {
+    const id = String(rawId || "").trim();
+    if (/^CASE-[A-Za-z0-9._-]+$/.test(id)) return "case";
+    if (/^REL-[A-Za-z0-9._-]+$/.test(id)) return "release";
+    if (/^RRUN-[A-Za-z0-9._-]+$/.test(id)) return "run";
+    return "";
+  }
+  function entityRouteForId(rawId) {
+    const id = String(rawId || "").trim();
+    const kind = entityKindForId(id);
+    if (kind === "case") return "/work/cases/" + encodeURIComponent(id);
+    if (kind === "release") return "/releases/" + encodeURIComponent(id);
+    if (kind === "run") return "/work/runs/" + encodeURIComponent(id);
+    return "";
+  }
+  function createEntityLink(rawId, opts = {}) {
+    const id = String(rawId || "").trim();
+    const label = opts.label != null && String(opts.label).trim() ? String(opts.label).trim() : id;
+    const route = entityRouteForId(id);
+    if (!route) {
+      const span = document.createElement("span");
+      if (opts.className) span.className = opts.className;
+      span.textContent = label;
+      return span;
+    }
+    const a = document.createElement("a");
+    a.className = "nerv-entity-link" + (opts.className ? " " + opts.className : "");
+    a.href = buildAppURL(route);
+    a.textContent = label;
+    a.dataset.entityId = id;
+    a.dataset.entityKind = entityKindForId(id);
+    if (opts.title) a.title = opts.title;
+    a.addEventListener("mousedown", e => e.stopPropagation());
+    a.addEventListener("click", e => {
+      e.stopPropagation();
+      if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      go(route);
+    });
+    return a;
+  }
+  function appendLinkifiedEntityText(parent, rawText, opts = {}) {
+    if (!parent || rawText == null) return;
+    const text = String(rawText);
+    if (!text) return;
+    const insideAnchor = typeof parent.closest === "function" && Boolean(parent.closest("a"));
+    if (insideAnchor) {
+      parent.append(document.createTextNode(text));
+      return;
+    }
+    const re = /(CASE-[A-Za-z0-9._-]+|REL-[A-Za-z0-9._-]+|RRUN-[A-Za-z0-9._-]+)/g;
+    let cursor = 0;
+    let match;
+    while ((match = re.exec(text)) !== null) {
+      const idx = match.index;
+      const prev = idx > 0 ? text[idx - 1] : "";
+      if (prev && /[A-Za-z0-9_./-]/.test(prev)) continue;
+      let token = match[1];
+      while (token.length > 0 && /[._-]$/.test(token)) token = token.slice(0, -1);
+      if (!entityRouteForId(token)) continue;
+      if (idx > cursor) parent.append(document.createTextNode(text.slice(cursor, idx)));
+      parent.append(createEntityLink(token, opts));
+      cursor = idx + token.length;
+    }
+    if (cursor < text.length) parent.append(document.createTextNode(text.slice(cursor)));
+  }
   function syncWorkspaceURL(replace = true, targetPath = null) {
     const pathname = targetPath != null ? targetPath : appPath();
     const params = new URLSearchParams(targetPath != null ? "" : location.search);
@@ -8826,10 +8892,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const head = add(row, "div", "dash-head");
           const badge = add(head, "strong", item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge", item.label);
           badge.dataset.tone = tone;
-          add(head, "span", "dash-target", item.target);
+          if (typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(item.target)) {
+            head.append(createEntityLink(item.target, {className: "dash-target"}));
+          } else {
+            add(head, "span", "dash-target", item.target);
+          }
           const metaText = formatDashActionMeta(item);
           if (metaText) add(head, "small", "dash-action-meta", metaText);
-          add(row, "p", "dash-reason", item.reason);
+          const reasonEl = add(row, "p", "dash-reason", "");
+          if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(reasonEl, item.reason);
+          else reasonEl.textContent = item.reason || "";
           const actionLinks = add(row, "div", "dash-action-links");
           if (item.stage) link(actionLinks, label("upstream"), item.stage, "dash-action-link");
           link(actionLinks, item.next + " →", item.path, "dash-action-link is-primary");
@@ -8926,8 +8998,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
                 mobileChip.dataset.tone = relTone === "failed" ? "failed" : "blocked";
                 const desktopList = add(row, "div", "dash-blocker-desktop-list");
                 for (const line of blockerSummary.visible) {
-                  const p = add(desktopList, "p", "dash-blocker-item", line);
+                  const p = add(desktopList, "p", "dash-blocker-item", "");
                   p.title = line;
+                  if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, line);
+                  else p.textContent = line;
                 }
                 if (blockerSummary.hiddenCount > 0) {
                   const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
@@ -8968,7 +9042,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             card.dataset.tone = row.status === "delayed" ? "warn" : "info";
             const head = add(card, "div", "dash-head");
             add(head, "strong", row.status === "delayed" ? "dash-alert" : "", label(row.status));
-            add(head, "span", "dash-target", row.id);
+            if (typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(row.id)) {
+              head.append(createEntityLink(row.id, {className: "dash-target"}));
+            } else {
+              add(head, "span", "dash-target", row.id);
+            }
             add(head, "small", "dash-action-meta", [label(row.type), seatName(row.owner) || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
             link(card, row.title || row.id, row.path);
             if (row.run) {
@@ -10449,7 +10527,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (identityParts.length) {
           const idGroup = add(facts, "div", "", "work-fact-group");
           idGroup.dataset.factGroup = "identity";
-          for (const [tag, val, cls] of identityParts) add(idGroup, tag, val, cls);
+          for (const [tag, val, cls] of identityParts) {
+            if (!id && cls === "work-fact-item work-fact-id" && typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(val)) {
+              idGroup.append(createEntityLink(val, {className: cls}));
+            } else {
+              add(idGroup, tag, val, cls);
+            }
+          }
         }
         if (runtimeParts.length) {
           const rtGroup = add(facts, "div", "", "work-fact-group");
@@ -10504,12 +10588,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           errRow.setAttribute("role", "note");
           errRow.title = errPreview;
           add(errRow, "span", text("runErrorLabel"), "work-run-error-badge");
-          add(errRow, "span", errPreview, "work-run-error-text");
+          const errTextEl = add(errRow, "span", "", "work-run-error-text");
+          if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(errTextEl, errPreview);
+          else errTextEl.textContent = errPreview;
         }
       }
       if (id) {
         for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {
-          if (value) add(card, "p", value);
+          if (!value) continue;
+          const p = add(card, "p", "");
+          if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, value);
+          else p.textContent = value;
         }
       }
       const links = add(card, "div", "", "work-links");
@@ -23110,7 +23199,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   window.NervConsole=Object.freeze({
     ENUMS: NERV_ENUMS,
     stores: ShellStores,
-    register, renderPanel, onPageCleanup, start, go, syncURL, decideHandoff, openHandoffCase, openHandoffDock, consumePreferredCaseTab, manageUsers:()=>queueMicrotask(()=>{openUserManagement();}), configureOIDC,
+    register, renderPanel, onPageCleanup, start, go, syncURL, buildAppURL, decideHandoff, openHandoffCase, openHandoffDock, consumePreferredCaseTab, manageUsers:()=>queueMicrotask(()=>{openUserManagement();}), configureOIDC,
     setContextFocus,
     goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),
     openNodeSettings: () => { workspaceID = ""; saveWorkspaceID(""); syncWorkspaceURL(false, "/settings"); evidenceInvalidated?.("*"); enter(zone); },

@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.inbox;
 
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.SessionSuggestBox;
@@ -114,7 +115,7 @@ final class InboxRemotePanel {
             if (rv.isString() != null && !rv.isString().stringValue().isEmpty()) evRefs.add(rv.isString().stringValue());
         }
         if (!evRefs.isEmpty()) {
-            field(c, Labels.t("inbox.orgProp.evidenceCases", "근거 케이스"), String.join(", ", evRefs));
+            EntityLinks.fieldWithLinks(c, Labels.t("inbox.orgProp.evidenceCases", "근거 케이스"), String.join(", ", evRefs));
         }
         String addedCost = str(prop, "estimated_added_cost");
         if (!addedCost.isEmpty()) {
@@ -132,7 +133,8 @@ final class InboxRemotePanel {
                 HTMLElement cell = add(specGrid, "div", "");
                 cell.className = "org-proposal-spec-item";
                 add(cell, "span", label);
-                add(cell, "strong", clean);
+                HTMLElement strongEl = add(cell, "strong", "");
+                EntityLinks.appendTextWithLinks(strongEl, clean);
             };
             addSpec.accept(Labels.t("inbox.target_node", "대상 노드"), str(prop, "target_node"));
             addSpec.accept(Labels.t("inbox.zone", "보안 구역"), str(scope, "zone"));
@@ -336,7 +338,7 @@ final class InboxRemotePanel {
         if (!str(job, "id").isEmpty()) field(c, Labels.t("remote.a2aTaskId", "A2A Task ID"), str(job, "id"));
         if (!project.isEmpty()) field(c, Labels.t("seats.remoteProject", "공유 프로젝트"), project);
         if (!targetWorkspace.isEmpty()) field(c, Labels.t("remote.workspace", "대상 워크스페이스"), targetWorkspace);
-        if (!localCaseId.isEmpty()) field(c, Labels.t("remote.caseId", "실행 케이스"), localCaseId);
+        if (!localCaseId.isEmpty()) EntityLinks.fieldWithLinks(c, Labels.t("remote.caseId", "실행 케이스"), localCaseId);
         renderMarkdown(c, str(job, "request"));
         if (!str(job, "expected").isEmpty()) {
             field(c, Labels.t("cases.peerExpected", "기대 결과"), str(job, "expected"));

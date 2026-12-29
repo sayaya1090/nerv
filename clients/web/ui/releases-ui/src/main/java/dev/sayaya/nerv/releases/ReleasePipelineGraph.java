@@ -14,6 +14,7 @@ import dev.sayaya.nerv.bridge.CaseState;
 import dev.sayaya.nerv.bridge.EnvironmentKind;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.bridge.ReleaseState;
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.FlowGraph;
 import com.google.gwt.json.client.JSONString;
 import elemental2.dom.DOMRect;
@@ -327,6 +328,7 @@ final class ReleasePipelineGraph {
             relChips.add(new FlowGraph.Chip(Labels.t("releases.s007", "관문 ") + str(ready, "milestones_passed") + "/" + str(ready, "milestones_total"), isReady ? "done" : "warn", null));
             String rDate = str(r, "release_date").trim();
             if (!rDate.isEmpty()) relChips.add(new FlowGraph.Chip(rDate, "neutral", null));
+            final String targetRid = rid;
             nodes.add(new FlowGraph.Node(
                     nid,
                     rid,
@@ -335,7 +337,7 @@ final class ReleasePipelineGraph {
                     rState == ReleaseState.RELEASED ? Labels.t("releases.s008", "배포됨") : (isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s010", "관문 대기")),
                     tone,
                     3,
-                    null
+                    scopedRelId.equals(targetRid) ? null : () -> Host.go("/releases/" + URL.encodePathSegment(targetRid))
             ).withChips(relChips));
             knownNodes.put(nid, true);
 
@@ -870,7 +872,9 @@ final class ReleasePipelineGraph {
                     }
                 }
             }
-            add(info, "p", ctaMetaText).className = "rel-pipe-gate-cta-sub";
+            HTMLElement ctaSub = add(info, "p", "");
+            ctaSub.className = "rel-pipe-gate-cta-sub";
+            EntityLinks.appendTextWithLinks(ctaSub, ctaMetaText);
 
             HTMLElement actions = add(banner, "div", "");
             actions.className = "rel-pipe-gate-cta-actions";

@@ -1662,10 +1662,16 @@
           const head = add(row, "div", "dash-head");
           const badge = add(head, "strong", item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge", item.label);
           badge.dataset.tone = tone;
-          add(head, "span", "dash-target", item.target);
+          if (typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(item.target)) {
+            head.append(createEntityLink(item.target, {className: "dash-target"}));
+          } else {
+            add(head, "span", "dash-target", item.target);
+          }
           const metaText = formatDashActionMeta(item);
           if (metaText) add(head, "small", "dash-action-meta", metaText);
-          add(row, "p", "dash-reason", item.reason);
+          const reasonEl = add(row, "p", "dash-reason", "");
+          if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(reasonEl, item.reason);
+          else reasonEl.textContent = item.reason || "";
           const actionLinks = add(row, "div", "dash-action-links");
           if (item.stage) link(actionLinks, label("upstream"), item.stage, "dash-action-link");
           link(actionLinks, item.next + " →", item.path, "dash-action-link is-primary");
@@ -1762,8 +1768,10 @@
                 mobileChip.dataset.tone = relTone === "failed" ? "failed" : "blocked";
                 const desktopList = add(row, "div", "dash-blocker-desktop-list");
                 for (const line of blockerSummary.visible) {
-                  const p = add(desktopList, "p", "dash-blocker-item", line);
+                  const p = add(desktopList, "p", "dash-blocker-item", "");
                   p.title = line;
+                  if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, line);
+                  else p.textContent = line;
                 }
                 if (blockerSummary.hiddenCount > 0) {
                   const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
@@ -1804,7 +1812,11 @@
             card.dataset.tone = row.status === "delayed" ? "warn" : "info";
             const head = add(card, "div", "dash-head");
             add(head, "strong", row.status === "delayed" ? "dash-alert" : "", label(row.status));
-            add(head, "span", "dash-target", row.id);
+            if (typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(row.id)) {
+              head.append(createEntityLink(row.id, {className: "dash-target"}));
+            } else {
+              add(head, "span", "dash-target", row.id);
+            }
             add(head, "small", "dash-action-meta", [label(row.type), seatName(row.owner) || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
             link(card, row.title || row.id, row.path);
             if (row.run) {

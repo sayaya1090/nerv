@@ -5,6 +5,7 @@ import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.bridge.ReleaseState;
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.RxBindings;
@@ -127,7 +128,7 @@ final class ReleaseDetailCard {
                     JSONObject basis = obj(next, "rollback_basis");
                     field(body, Labels.t("releases.retro.why", "선택 이유"), str(next, "policy") + " · " + (basis == null ? Labels.t("releases.retro.unknown", "미확인") : observation(str(basis, "reason"))));
                     if (basis == null) continue;
-                    field(body, Labels.t("releases.retro.receipt", "배포 이력 · 영수증"), str(basis, "release_id") + " · " + str(basis, "version") + " · " + valueOrUnknown(basis, "receipt_id") + " · " + str(basis, "deployed_at"));
+                    EntityLinks.fieldWithLinks(body, Labels.t("releases.retro.receipt", "배포 이력 · 영수증"), str(basis, "release_id") + " · " + str(basis, "version") + " · " + valueOrUnknown(basis, "receipt_id") + " · " + str(basis, "deployed_at"));
                     field(body, Labels.t("releases.retro.basis", "선택 후보 · 로컬 태그 커밋"), valueOrUnknown(basis, "candidate_sha") + " · " + valueOrUnknown(basis, "tag_commit"));
                 }
             });
@@ -277,9 +278,18 @@ final class ReleaseDetailCard {
                 String message = "not_later_release".equals(reason)
                         ? Labels.t("releases.forwardOrder", "같거나 이전 버전으로 자동 전파할 수 없습니다.")
                         : Labels.t("releases.forwardUnknown", "버전 순서 또는 브랜치 비교를 확인할 수 없어 자동 전파를 차단했습니다.");
-                HTMLElement warning = add(root(), "div", message + " " + str(predGap, "predecessor_version") + " (" + reason + ")");
+                HTMLElement warning = add(root(), "div", "");
                 warning.className = "rel-pipe-gate-cta is-warn";
                 warning.setAttribute("data-gate-state", "predecessor_gap");
+                String warnPredId = str(predGap, "predecessor_release_id").trim();
+                String warnPredVer = str(predGap, "predecessor_version").trim();
+                EntityLinks.appendTextWithLinks(warning, message + " ");
+                if (!warnPredId.isEmpty() && !EntityLinks.routeFor(warnPredId).isEmpty()) {
+                    EntityLinks.link(warning, warnPredId, warnPredVer.isEmpty() ? warnPredId : warnPredVer, "", null);
+                    EntityLinks.appendTextWithLinks(warning, " (" + reason + ")");
+                } else {
+                    EntityLinks.appendTextWithLinks(warning, warnPredVer + " (" + reason + ")");
+                }
             } else if (predGap != null && (int) num(predGap, "missing_commits") > 0) {
                 String predId = str(predGap, "predecessor_release_id");
                 String predVer = str(predGap, "predecessor_version");
@@ -291,11 +301,16 @@ final class ReleaseDetailCard {
                 gapBanner.id = "release-predecessor-gap-banner";
                 gapBanner.className = "rel-pipe-gate-cta is-warn";
                 gapBanner.setAttribute("data-gate-state", "predecessor_gap");
-                HTMLElement gapText = add(gapBanner, "span",
+                HTMLElement gapText = add(gapBanner, "span", "");
+                gapText.className = "rel-pipe-gate-cta-text";
+                EntityLinks.appendTextWithLinks(gapText,
                         Labels.t("releases.predecessorGapWarning",
                                 "선행 배포본 {0}({1})의 커밋 {2}건이 현재 릴리즈 브랜치({3})에 포함되지 않아 운영 배포가 차단됩니다.",
                                 predLabel, predBranch, String.valueOf(missing), targetBranch));
-                gapText.className = "rel-pipe-gate-cta-text";
+                if (!predId.isEmpty() && !EntityLinks.routeFor(predId).isEmpty() && !predLabel.equals(predId)) {
+                    gapText.appendChild(DomGlobal.document.createTextNode(" "));
+                    EntityLinks.link(gapText, predId, predId, "", null);
+                }
                 if (canManage) {
                     HTMLElement mergePredBtn = actionWithIcon(gapBanner,
                             Labels.t("releases.mergePredecessorAction", "선행 배포본({0}) 병합", predLabel),
@@ -530,16 +545,23 @@ final class ReleaseDetailCard {
                 List<HTMLElement> extraItems = new ArrayList<>();
                 for (int bi = 0; bi < blockerTexts.size(); bi++) {
                     final String bText = blockerTexts.get(bi);
-                    HTMLElement bItem = add(bList, "button", "");
-                    bItem.setAttribute("type", "button");
+                    HTMLElement bItem = add(bList, "div", "");
                     bItem.className = "rel-blocker-item";
                     if (bi >= maxVisibleBlockers) {
                         bItem.setAttribute("hidden", "");
                         extraItems.add(bItem);
                     }
                     add(bItem, "span", "•").className = "rel-blocker-bullet";
-                    add(bItem, "span", bText).className = "rel-blocker-text";
-                    add(bItem, "span", Labels.t("releases.blockers.jump", "이동 ↗")).className = "rel-blocker-jump";
+                    HTMLElement textSpan = add(bItem, "span", "");
+                    textSpan.className = "rel-blocker-text";
+                    EntityLinks.appendTextWithLinks(textSpan, bText);
+                    HTMLElement jumpBtn = add(bItem, "button", Labels.t("releases.blockers.jump", "이동 ↗"));
+                    jumpBtn.setAttribute("type", "button");
+                    jumpBtn.className = "rel-blocker-jump";
+                    jumpBtn.addEventListener("click", evt -> {
+                        evt.stopPropagation();
+                        focusMilestoneFromBlocker(relId, bText);
+                    });
                     bItem.addEventListener("click", evt -> focusMilestoneFromBlocker(relId, bText));
                 }
                 if (!extraItems.isEmpty()) {
@@ -561,7 +583,10 @@ final class ReleaseDetailCard {
             prAndCIPanel.renderReleasePRGate(root(), relId, state, canManage, prReport);
             renderCIReport(root(), stageCIReport);
             renderGitOpsReport(root(), gitopsReport);
-            if (!rolloutErr.isEmpty()) add(root(), "blockquote", rolloutErr);
+            if (!rolloutErr.isEmpty()) {
+                HTMLElement bq = add(root(), "blockquote", "");
+                EntityLinks.appendTextWithLinks(bq, rolloutErr);
+            }
             renderCanaryReport(root(), canaryReport);
             renderPublishedDocs(root(), pubDocs);
         }, relId, state, canManage, filteredLinks.toString(), blockerTexts.toString(),
@@ -709,7 +734,11 @@ final class ReleaseDetailCard {
                 main.className = "archived-case-main";
                 HTMLElement head = add(main, "div", "");
                 head.className = "archived-case-head";
-                add(head, "code", relId);
+                if (!EntityLinks.routeFor(relId).isEmpty()) {
+                    EntityLinks.link(head, relId, relId, "archived-entity-link", null);
+                } else {
+                    add(head, "code", relId);
+                }
                 if (!version.isEmpty()) {
                     add(head, "small", version).setAttribute("data-tone", "active");
                 }
@@ -735,8 +764,12 @@ final class ReleaseDetailCard {
                     add(main, "strong", title).className = "issue-triage-title";
                 }
                 if (!includedCases.isEmpty()) {
-                    add(main, "span", Labels.t("releases.archiveCasesPrefix", "포함 케이스: ") + String.join(", ", includedCases))
-                            .className = "panel-sub";
+                    HTMLElement casesSub = add(main, "span", Labels.t("releases.archiveCasesPrefix", "포함 케이스: "));
+                    casesSub.className = "panel-sub";
+                    for (int ci = 0; ci < includedCases.size(); ci++) {
+                        if (ci > 0) casesSub.appendChild(DomGlobal.document.createTextNode(", "));
+                        EntityLinks.link(casesSub, includedCases.get(ci), includedCases.get(ci), "", null);
+                    }
                 }
 
                 HTMLElement acts = add(item, "div", "");

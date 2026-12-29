@@ -1420,7 +1420,13 @@
         if (identityParts.length) {
           const idGroup = add(facts, "div", "", "work-fact-group");
           idGroup.dataset.factGroup = "identity";
-          for (const [tag, val, cls] of identityParts) add(idGroup, tag, val, cls);
+          for (const [tag, val, cls] of identityParts) {
+            if (!id && cls === "work-fact-item work-fact-id" && typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(val)) {
+              idGroup.append(createEntityLink(val, {className: cls}));
+            } else {
+              add(idGroup, tag, val, cls);
+            }
+          }
         }
         if (runtimeParts.length) {
           const rtGroup = add(facts, "div", "", "work-fact-group");
@@ -1475,12 +1481,17 @@
           errRow.setAttribute("role", "note");
           errRow.title = errPreview;
           add(errRow, "span", text("runErrorLabel"), "work-run-error-badge");
-          add(errRow, "span", errPreview, "work-run-error-text");
+          const errTextEl = add(errRow, "span", "", "work-run-error-text");
+          if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(errTextEl, errPreview);
+          else errTextEl.textContent = errPreview;
         }
       }
       if (id) {
         for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {
-          if (value) add(card, "p", value);
+          if (!value) continue;
+          const p = add(card, "p", "");
+          if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, value);
+          else p.textContent = value;
         }
       }
       const links = add(card, "div", "", "work-links");
