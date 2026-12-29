@@ -364,7 +364,7 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semant
   assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="warn"\]/);
   assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="error"\]/);
   assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="neutral"\]/);
-  assert.match(dashCss, /\[data-theme="dark"\] \.dash/);
+  assert.match(dashCss, /:root\[color-theme="dark"\] \.dash/);
   assert.match(dashCss, /\.dash-actions \.dash-row\[data-tone="error"\]/);
   assert.match(dashCss, /\.dash-release-state-badge\[data-tone="done"\]/);
   assert.match(dashCss, /\.dash-gate-progress \.dash-gate-bar\[data-tone="failed"\]/);
@@ -375,6 +375,21 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semant
   for (const key of ['dashboard.moreBlockers', 'dashboard.viewAllReleases', 'dashboard.blockersCount', 'dashboard.moreReleases', 'dashboard.moreStages']) {
     assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
     assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
+});
+
+test('CASE-NERV-1279: dashboard and all shell CSS use color-theme attribute selectors with zero data-theme typos', () => {
+  const cssDir = path.join(__dirname, '../shell-ui/src/main/webapp/css');
+  const dashCss = fs.readFileSync(path.join(cssDir, '23-dashboard.css'), 'utf8');
+  const bundledCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  assert.match(dashCss, /:root\[color-theme="dark"\] \.dash\s*\{/, '23-dashboard.css must match :root[color-theme="dark"] .dash');
+  assert.match(dashCss, /@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[color-theme="light"\]\) \.dash\s*\{/, '23-dashboard.css must guard prefers-color-scheme with :root:not([color-theme="light"]) .dash');
+  assert.doesNotMatch(bundledCss, /data-theme/, 'assembled console.css must not contain data-theme selectors');
+
+  for (const file of fs.readdirSync(cssDir).filter(f => f.endsWith('.css'))) {
+    const src = fs.readFileSync(path.join(cssDir, file), 'utf8');
+    assert.doesNotMatch(src, /data-theme/, `${file} must use color-theme instead of data-theme`);
   }
 });
 
