@@ -104,11 +104,11 @@ func TestMarkLinkedIssuesVerified_LinksPRAndUnblocksReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rel.CheckReadiness(rawIssues, nil).Ready {
+	if rel.CheckReadiness(rawIssues, nil, time.Now()).Ready {
 		t.Fatal("raw in_case issue should still fail raw CheckReadiness before effective projection")
 	}
 	eff := svc.EffectiveIssuesForReadiness(ctx, rel, rawIssues)
-	if rep := rel.CheckReadiness(eff, nil); !rep.Ready {
+	if rep := rel.CheckReadiness(eff, nil, time.Now()); !rep.Ready {
 		t.Fatalf("expected EffectiveIssuesForReadiness to unblock verified linked case issue, blockers=%v", rep.Blockers)
 	}
 

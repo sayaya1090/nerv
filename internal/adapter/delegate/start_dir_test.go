@@ -35,7 +35,20 @@ func TestSeatStartDirRunsHarnessInsideWorkspace(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), filepath.Join(repo, "outside")); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"../elsewhere", "/", "outside", "missing"} {
+	if err := os.WriteFile(filepath.Join(repo, "file"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Replace the previously validated directory before the next launch.
+	if err := os.Remove(sub); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), sub); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"../elsewhere", "/", "outside", "missing", "file", "services/payment"} {
+		if _, err := d.Execute(t.Context(), port.ExecuteRequest{CellPath: repo, StartDir: bad, Zone: zone.Secure, DirectPrompt: "cwd"}); err == nil {
+			t.Errorf("execute accepted %q", bad)
+		}
 		req.StartDir = bad
 		if _, err := d.Consult(t.Context(), req); err == nil {
 			t.Errorf("accepted %q", bad)

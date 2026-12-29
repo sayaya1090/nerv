@@ -1747,7 +1747,7 @@ func TestReviewRound9_AllFiveBackendFindings(t *testing.T) {
 	}
 	relsOpen, _ := svc.ListReleases(ctx, zone.Open)
 	issOpenNow, _ := svc.ListIssues(ctx, zone.Open)
-	if relsOpen["REL-OPEN-R9"].CheckReadiness(issOpenNow, nil).Ready {
+	if relsOpen["REL-OPEN-R9"].CheckReadiness(issOpenNow, nil, time.Now()).Ready {
 		t.Fatal("expected REL-OPEN-R9 readiness to remain blocked while ISS-OPEN-R9 is unverified")
 	}
 	// Once CASE-SEC-R9 is verified, closing as `completed` succeeds!

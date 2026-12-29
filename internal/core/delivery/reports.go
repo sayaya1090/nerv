@@ -183,7 +183,7 @@ type PostDeployVerification struct {
 // EvaluatePostDeployVerification reconciles live GitOps sync/health and Prometheus canary
 // telemetry against rel's deployed candidate SHA (or stage-deployed SHA), returning a
 // structured verdict with rollback guidance when drift or degradation is detected.
-func EvaluatePostDeployVerification(rel Release, stageID string, gitops *ReleaseGitOpsReport, canary *ReleaseCanaryReport) *PostDeployVerification {
+func EvaluatePostDeployVerification(rel Release, stageID string, gitops *ReleaseGitOpsReport, canary *ReleaseCanaryReport, at time.Time) *PostDeployVerification {
 	if gitops == nil && canary == nil {
 		return nil
 	}
@@ -198,7 +198,7 @@ func EvaluatePostDeployVerification(rel Release, stageID string, gitops *Release
 	if rollbackTarget == "" {
 		rollbackTarget = strings.TrimSpace(rel.Deployment.RollbackRef)
 	}
-	checkedAt := time.Now().UTC().Format(time.RFC3339)
+	checkedAt := at.UTC().Format(time.RFC3339)
 	if gitops != nil && strings.TrimSpace(gitops.CheckedAt) != "" {
 		checkedAt = strings.TrimSpace(gitops.CheckedAt)
 	} else if canary != nil && strings.TrimSpace(canary.CheckedAt) != "" {

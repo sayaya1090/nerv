@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -221,7 +222,7 @@ func TestReleasePRGateInspectBlockMergeAndUpdateCandidateSHA(t *testing.T) {
 	if prRep.PullRequests[0].CIStatus != "passed" {
 		t.Fatalf("expected CIStatus=passed, got %+v", prRep.PullRequests[0])
 	}
-	readiness := rel.CheckReadiness(nil, nil)
+	readiness := rel.CheckReadiness(nil, nil, time.Now())
 	delivery.ApplyPRReadinessBlockers(&readiness, prRep)
 	if readiness.Ready || len(readiness.Blockers) == 0 || !strings.Contains(readiness.Blockers[0], "PR #16") {
 		t.Fatalf("expected readiness blocked by PR #16, got %+v", readiness)
@@ -622,7 +623,7 @@ func TestMergeReleasePRs_BlocksOnHeadSHADriftAndMergesAfterRepin(t *testing.T) {
 	if !prRep.PullRequests[0].HeadSHADrifted || prRep.PullRequests[0].PinnedHeadSHA != headV1 || prRep.PullRequests[0].HeadSHA != headV2 {
 		t.Fatalf("expected HeadSHADrifted=true (pinned=%s, live=%s), got %+v", headV1, headV2, prRep.PullRequests[0])
 	}
-	readiness := rel.CheckReadiness(nil, nil)
+	readiness := rel.CheckReadiness(nil, nil, time.Now())
 	delivery.ApplyPRReadinessBlockers(&readiness, prRep)
 	if readiness.Ready || !strings.Contains(strings.Join(readiness.Blockers, " | "), "HEAD SHA가 고정 시점") {
 		t.Fatalf("expected readiness blocker for HEAD SHA drift, got %+v", readiness)
