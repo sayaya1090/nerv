@@ -73,11 +73,133 @@ public class Inbox implements EntryPoint {
     final Map<String, String[]> failedQuestions = new HashMap<>();
     String activeFilter = "all";
     final Set<String> selectedBatchKeys = new LinkedHashSet<>();
+    String latestSnapshotToken = "";
+    List<String> currentVisibleBatchKeys = new ArrayList<>();
+    Map<String, JSONObject> currentBatchEligibleRows = new HashMap<>();
     String lastPageSource = "";
     String lastPageDetail = "";
     Runnable batchToolbarSync = null;
     final InboxRemotePanel remotePanel = new InboxRemotePanel(this);
     final InboxDecisionCard decisionCard = new InboxDecisionCard(this);
+
+    String currentSnapshotToken() {
+        return latestSnapshotToken == null ? "" : latestSnapshotToken;
+    }
+
+    private static final Set<String> VOLATILE_TIMESTAMP_KEYS = new HashSet<>(
+            java.util.Arrays.asList("updated_at", "checked_at", "observed_at", "fetched_at", "last_checked_at", "refreshed_at", "at")
+    );
+
+    static JSONValue stripVolatileTimestamps(JSONValue val) {
+        if (val == null || val.isNull() != null) return val;
+        JSONObject obj = val.isObject();
+        if (obj != null) {
+            JSONObject clean = new JSONObject();
+            for (String k : obj.keySet()) {
+                if (VOLATILE_TIMESTAMP_KEYS.contains(k)) continue;
+                clean.put(k, stripVolatileTimestamps(obj.get(k)));
+            }
+            return clean;
+        }
+        JSONArray arr = val.isArray();
+        if (arr != null) {
+            JSONArray clean = new JSONArray();
+            for (int i = 0; i < arr.size(); i++) {
+                clean.set(i, stripVolatileTimestamps(arr.get(i)));
+            }
+            return clean;
+        }
+        return val;
+    }
+
+    private static String resolveDecisionSeat(JSONObject payload, String id, String caseId) {
+        JSONObject caseSeatsMap = obj(payload, "case_seats");
+        String seat = caseSeatsMap == null ? "" : str(caseSeatsMap, caseId).trim();
+        if (!seat.isEmpty()) return seat;
+        JSONObject assigneesMap = obj(payload, "assignees");
+        if (assigneesMap != null) {
+            for (JSONValue sv : values(assigneesMap, id)) {
+                if (sv.isString() != null && !sv.isString().stringValue().trim().isEmpty()) {
+                    return sv.isString().stringValue().trim();
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String buildDecisionPanelSignature(JSONObject payload, JSONObject row, String id, String caseId) {
+        JSONObject sig = new JSONObject();
+        sig.put("row", stripVolatileTimestamps(row));
+        for (String name : new String[]{"inquiries", "assignees", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "decision_contexts", "proposal_drafts", "case_links", "case_sessions", "case_seats"}) {
+            JSONObject map = obj(payload, name);
+            String key = name.equals("case_links") || name.equals("case_sessions") || name.equals("case_seats") ? caseId : id;
+            if (map != null && map.get(key) != null) {
+                sig.put(name, stripVolatileTimestamps(map.get(key)));
+            }
+        }
+        String assignedSeat = resolveDecisionSeat(payload, id, caseId);
+        if (!assignedSeat.isEmpty()) {
+            JSONObject dossiers = obj(payload, "seat_dossiers");
+            if (dossiers != null && dossiers.get(assignedSeat) != null) {
+                sig.put("seat_dossier", stripVolatileTimestamps(dossiers.get(assignedSeat)));
+            }
+        }
+        return sig.toString();
+    }
+
+    private static void syncBatchCheckboxInPlace(Element cardEl, boolean checked) {
+        if (cardEl == null) return;
+        Element cb = cardEl.querySelector(".inbox-batch-check");
+        if (cb == null) return;
+        Js.asPropertyMap(cb).set("checked", checked);
+        if (checked) cb.setAttribute("checked", "");
+        else cb.removeAttribute("checked");
+    }
+
+    private static void syncAgentRuntimeBadgeInPlace(Element cardEl, JSONObject payload, String seatId, String sessionId) {
+        if (cardEl == null || seatId == null || seatId.isEmpty()) return;
+        Element badge = cardEl.querySelector(".agent-runtime-badge");
+        if (badge == null) return;
+        String state = resolveSeatRuntimeState(payload, seatId, sessionId);
+        if (!state.equals(badge.getAttribute("data-runtime-state"))) {
+            badge.setAttribute("data-runtime-state", state);
+        }
+        String tip = agentRuntimeTooltip(state);
+        if (!tip.equals(badge.getAttribute("title"))) {
+            badge.setAttribute("title", tip);
+        }
+        setTextIfChanged(badge.querySelector(".agent-runtime-label"), agentRuntimeLabel(state));
+    }
+
+    private void syncAllBatchCheckboxesInPlace() {
+        elemental2.dom.NodeList<Element> boxes = DomGlobal.document.querySelectorAll(".inbox-batch-check[data-batch-key]");
+        for (int i = 0; i < boxes.length; i++) {
+            Element cb = boxes.getAt(i);
+            String k = cb.getAttribute("data-batch-key");
+            boolean checked = k != null && selectedBatchKeys.contains(k);
+            Js.asPropertyMap(cb).set("checked", checked);
+            if (checked) cb.setAttribute("checked", "");
+            else cb.removeAttribute("checked");
+        }
+    }
+
+    private static void reconcileDrawerItem(HTMLElement container, String itemKey, String itemSig, Map<String, HTMLElement> existing, List<HTMLElement> ordered, java.util.function.Consumer<HTMLElement> renderer) {
+        HTMLElement slot = existing.remove(itemKey);
+        if (slot != null && itemSig.equals(slot.getAttribute("data-drawer-item-sig"))) {
+            ordered.add(slot);
+            return;
+        }
+        if (slot == null) {
+            slot = (HTMLElement) DomGlobal.document.createElement("div");
+            slot.className = "inbox-drawer-slot";
+            slot.setAttribute("data-drawer-item-key", itemKey);
+        } else {
+            while (slot.firstChild != null) slot.removeChild(slot.firstChild);
+        }
+        slot.setAttribute("data-drawer-item-sig", itemSig);
+        renderer.accept(slot);
+        ordered.add(slot);
+    }
 
     public void onModuleLoad() {
         Observable<String> inv$ = Live.evidenceInvalidations();
@@ -181,7 +303,7 @@ public class Inbox implements EntryPoint {
         renderSurface(InboxSurface.DRAWER, Js.uncheckedCast(el), source, "");
     }
 
-    private void renderSurface(InboxSurface surface, HTMLElement container, String source, String detail) {
+    private void renderSurface(InboxSurface surface, HTMLElement drawerContainer, String source, String detail) {
         InboxSurface effSurface = surface == null ? InboxSurface.PAGE : surface;
         if (!effSurface.isDrawer()) {
             SubscriptionBag pageBag = SubscriptionBag.forCurrentPage();
@@ -192,10 +314,24 @@ public class Inbox implements EntryPoint {
                     if (!key.isEmpty()) Live.mark("data-decision-id", key, "updated");
                 }));
             }
-        } else if (container != null) {
-            container.innerHTML = "";
         }
         JSONObject payload = parse(source);
+        String freshSnap = str(payload, "snapshot_token");
+        if (!freshSnap.isEmpty()) latestSnapshotToken = freshSnap;
+        Map<String, HTMLElement> drawerExisting = new HashMap<>();
+        List<HTMLElement> drawerOrdered = new ArrayList<>();
+        if (effSurface.isDrawer() && drawerContainer != null) {
+            elemental2.dom.NodeList<Element> prevSlots = drawerContainer.querySelectorAll(":scope > .inbox-drawer-slot[data-drawer-item-key]");
+            for (int i = 0; i < prevSlots.length; i++) {
+                Element el = prevSlots.getAt(i);
+                if (el instanceof HTMLElement) {
+                    String k = el.getAttribute("data-drawer-item-key");
+                    if (k != null && !k.isEmpty()) drawerExisting.put(k, (HTMLElement) el);
+                }
+            }
+            Element loadingOrEmpty = drawerContainer.querySelector(":scope > .inbox-drawer-empty");
+            if (loadingOrEmpty != null) loadingOrEmpty.remove();
+        }
         List<JSONObject> decisionRows = new ArrayList<>();
         Set<String> activeKeys = new HashSet<>();
         Set<String> allBatchEligibleKeys = new HashSet<>();
@@ -246,7 +382,6 @@ public class Inbox implements EntryPoint {
             if (totalAll > 0) {
                 final String curFilter = activeFilter;
                 final int fAll = totalAll, fCase = countCasePropose, fDeploy = countDeployApprove, fHandoff = countHandoff, fProt = countProtectedPaths, fOther = countOther;
-                final String snapshot = str(payload, "snapshot_token");
                 List<String> visibleBatchKeys = new ArrayList<>();
                 for (JSONObject row : decisionRows) {
                     String cat = filterCategoryForDecisionKind(str(row, "kind"));
@@ -254,10 +389,12 @@ public class Inbox implements EntryPoint {
                     String cardKey = str(row, "case_id") + "/" + str(row, "decision_id");
                     if (allBatchEligibleKeys.contains(cardKey)) visibleBatchKeys.add(cardKey);
                 }
+                currentVisibleBatchKeys = visibleBatchKeys;
+                currentBatchEligibleRows = batchEligibleRows;
                 panel("inbox-triage-toolbar", panelRoot -> renderTriageToolbar(
-                        panelRoot, curFilter, fAll, fCase, fDeploy, fHandoff, fProt, fOther,
-                        visibleBatchKeys, batchEligibleRows, snapshot
-                ), curFilter, fAll, fCase, fDeploy, fHandoff, fProt, fOther, selectedBatchKeys.size(), visibleBatchKeys.size());
+                        panelRoot, curFilter, fAll, fCase, fDeploy, fHandoff, fProt, fOther
+                ), curFilter, fAll, fCase, fDeploy, fHandoff, fProt, fOther, visibleBatchKeys.size());
+                syncBatchToolbar();
             } else {
                 batchToolbarSync = null;
             }
@@ -270,16 +407,17 @@ public class Inbox implements EntryPoint {
                     && !activeFilter.equals(filterCategoryForDecisionKind(str(row, "kind")))) {
                 continue;
             }
+            String cardSig = buildDecisionPanelSignature(payload, row, id, caseId);
             if (effSurface.isDrawer()) {
-                decisionCard.renderDecision(container, payload, row, id, caseId, cardKey, InboxSurface.DRAWER);
+                reconcileDrawerItem(drawerContainer, "decision/" + cardKey, cardSig, drawerExisting, drawerOrdered,
+                        container -> decisionCard.renderDecision(container, payload, row, id, caseId, cardKey, InboxSurface.DRAWER));
             } else {
-                JSONObject inputs = fields(payload, "seat_sessions", "seat_session_meta", "preferred_sessions", "seat_runtime_states", "snapshot_token", "available_seats");
-                for (String name : new String[]{"inquiries", "assignees", "seat_dossiers", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "decision_contexts", "proposal_drafts", "case_links", "case_sessions","case_seats"}) {
-                    JSONObject map = obj(payload, name);
-                    String key = name.equals("case_links") || name.equals("case_sessions") || name.equals("case_seats") ? caseId : id;
-                    if (map != null && map.get(key) != null) inputs.put(name, map.get(key));
-                }
-                panel("decision/" + cardKey, panelRoot -> decisionCard.renderDecision(panelRoot, payload, row, id, caseId, cardKey, InboxSurface.PAGE), row, inputs, selectedBatchKeys.contains(cardKey));
+                HTMLElement mounted = panel("decision/" + cardKey, panelRoot -> decisionCard.renderDecision(panelRoot, payload, row, id, caseId, cardKey, InboxSurface.PAGE), cardSig);
+                syncBatchCheckboxInPlace(mounted, selectedBatchKeys.contains(cardKey));
+                String assignedSeat = resolveDecisionSeat(payload, id, caseId);
+                JSONObject caseSessMap = obj(payload, "case_sessions");
+                String assignedSess = caseSessMap == null ? "" : str(caseSessMap, caseId).trim();
+                syncAgentRuntimeBadgeInPlace(mounted, payload, assignedSeat, assignedSess);
             }
         }
         if (!effSurface.isDrawer()) {
@@ -303,9 +441,10 @@ public class Inbox implements EntryPoint {
                 continue;
             }
             if (effSurface.isDrawer()) {
-                remotePanel.renderHandoff(container, job, hKey);
+                reconcileDrawerItem(drawerContainer, "handoff/" + hKey, stripVolatileTimestamps(job).toString(), drawerExisting, drawerOrdered,
+                        container -> remotePanel.renderHandoff(container, job, hKey));
             } else {
-                panel("handoff/" + hKey, panelRoot -> remotePanel.renderHandoff(panelRoot, job, hKey), job);
+                panel("handoff/" + hKey, panelRoot -> remotePanel.renderHandoff(panelRoot, job, hKey), stripVolatileTimestamps(job));
             }
         }
         if (!effSurface.isDrawer()) {
@@ -320,9 +459,10 @@ public class Inbox implements EntryPoint {
                 continue;
             }
             if (effSurface.isDrawer()) {
-                remotePanel.renderOrgProposal(container, prop, pid, canApproveOrg);
+                reconcileDrawerItem(drawerContainer, "org_proposal/" + pid, stripVolatileTimestamps(prop).toString() + "|" + canApproveOrg, drawerExisting, drawerOrdered,
+                        container -> remotePanel.renderOrgProposal(container, prop, pid, canApproveOrg));
             } else {
-                panel("org_proposal/" + pid, panelRoot -> remotePanel.renderOrgProposal(panelRoot, prop, pid, canApproveOrg), prop, canApproveOrg);
+                panel("org_proposal/" + pid, panelRoot -> remotePanel.renderOrgProposal(panelRoot, prop, pid, canApproveOrg), stripVolatileTimestamps(prop), canApproveOrg);
             }
         }
         for (JSONObject prov : incompleteProvisions) {
@@ -332,14 +472,27 @@ public class Inbox implements EntryPoint {
                 continue;
             }
             if (effSurface.isDrawer()) {
-                remotePanel.renderOrgProvision(container, prov, provId, canApproveOrg);
+                reconcileDrawerItem(drawerContainer, "org_provision/" + provId, stripVolatileTimestamps(prov).toString() + "|" + canApproveOrg, drawerExisting, drawerOrdered,
+                        container -> remotePanel.renderOrgProvision(container, prov, provId, canApproveOrg));
             } else {
-                panel("org_provision/" + provId, panelRoot -> remotePanel.renderOrgProvision(panelRoot, prov, provId, canApproveOrg), prov, canApproveOrg);
+                panel("org_provision/" + provId, panelRoot -> remotePanel.renderOrgProvision(panelRoot, prov, provId, canApproveOrg), stripVolatileTimestamps(prov), canApproveOrg);
+            }
+        }
+        if (effSurface.isDrawer() && drawerContainer != null) {
+            for (HTMLElement stale : drawerExisting.values()) {
+                if (stale != null) stale.remove();
+            }
+            for (int i = 0; i < drawerOrdered.size(); i++) {
+                HTMLElement slot = drawerOrdered.get(i);
+                elemental2.dom.Node curAt = drawerContainer.childNodes.item(i);
+                if (curAt != slot) {
+                    drawerContainer.insertBefore(slot, curAt);
+                }
             }
         }
         if (activeKeys.isEmpty() && handoffs.isEmpty() && orgProposals.isEmpty() && incompleteProvisions.isEmpty()) {
             if (effSurface.isDrawer()) {
-                HTMLElement emptyEl = add(container, "p", Labels.t("shell.inboxDrawer.empty", "현재 대기 중인 결재 항목이 없습니다."));
+                HTMLElement emptyEl = add(drawerContainer, "p", Labels.t("shell.inboxDrawer.empty", "현재 대기 중인 결재 항목이 없습니다."));
                 emptyEl.className = "inbox-drawer-empty";
             } else {
                 panel("empty", () -> empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
@@ -355,10 +508,7 @@ public class Inbox implements EntryPoint {
             int countDeployApprove,
             int countHandoff,
             int countProtectedPaths,
-            int countOther,
-            List<String> visibleBatchKeys,
-            Map<String, JSONObject> batchEligibleRows,
-            String snapshot
+            int countOther
     ) {
         HTMLElement bar = add(parent, "section", "");
         bar.id = "inbox-triage-toolbar";
@@ -384,7 +534,7 @@ public class Inbox implements EntryPoint {
             addFilterChip(chips, "other", Labels.t("inbox.filter.other", "기타") + " (" + countOther + ")", "other".equals(curFilter));
         }
 
-        if (!visibleBatchKeys.isEmpty()) {
+        if (!currentVisibleBatchKeys.isEmpty()) {
             HTMLElement batchBar = add(bar, "div", "");
             batchBar.className = "inbox-batch-bar";
 
@@ -403,14 +553,15 @@ public class Inbox implements EntryPoint {
             Icons.slot(deferBtn, "icon", Icons.CLOCK);
 
             Runnable syncButtons = () -> {
+                List<String> visKeys = currentVisibleBatchKeys;
                 int selectedVisible = 0;
-                for (String k : visibleBatchKeys) {
+                for (String k : visKeys) {
                     if (selectedBatchKeys.contains(k)) selectedVisible++;
                 }
-                boolean allSelected = selectedVisible == visibleBatchKeys.size() && selectedVisible > 0;
+                boolean allSelected = selectedVisible == visKeys.size() && selectedVisible > 0;
                 selectAllBtn.textContent = allSelected
                         ? Labels.t("inbox.batch.clearSelection", "선택 해제")
-                        : Labels.t("inbox.batch.selectAllLowRisk", "저위험 전체 선택") + " (" + visibleBatchKeys.size() + ")";
+                        : Labels.t("inbox.batch.selectAllLowRisk", "저위험 전체 선택") + " (" + visKeys.size() + ")";
                 approveBtn.textContent = Labels.t("inbox.batch.approveSelected", "선택 일괄 승인") + " (" + selectedVisible + ")";
                 if (selectedVisible == 0) {
                     approveBtn.setAttribute("disabled", "");
@@ -424,30 +575,36 @@ public class Inbox implements EntryPoint {
             syncButtons.run();
 
             selectAllBtn.addEventListener("click", evt -> {
+                List<String> visKeys = currentVisibleBatchKeys;
                 int selectedVisible = 0;
-                for (String k : visibleBatchKeys) {
+                for (String k : visKeys) {
                     if (selectedBatchKeys.contains(k)) selectedVisible++;
                 }
-                if (selectedVisible == visibleBatchKeys.size()) {
-                    selectedBatchKeys.removeAll(visibleBatchKeys);
+                if (selectedVisible == visKeys.size()) {
+                    selectedBatchKeys.removeAll(visKeys);
                 } else {
-                    selectedBatchKeys.addAll(visibleBatchKeys);
+                    selectedBatchKeys.addAll(visKeys);
                 }
-                renderSurface(InboxSurface.PAGE, null, lastPageSource, lastPageDetail);
+                syncAllBatchCheckboxesInPlace();
+                syncBatchToolbar();
             });
 
             approveBtn.addEventListener("click", evt -> {
-                String payloadJson = buildBatchPayload(visibleBatchKeys, batchEligibleRows, snapshot, "approve");
+                String payloadJson = buildBatchPayload(currentVisibleBatchKeys, currentBatchEligibleRows, currentSnapshotToken(), "approve");
                 if (!payloadJson.isEmpty()) {
-                    selectedBatchKeys.removeAll(visibleBatchKeys);
+                    selectedBatchKeys.removeAll(currentVisibleBatchKeys);
+                    syncAllBatchCheckboxesInPlace();
+                    syncBatchToolbar();
                     Host.resolveBatch(payloadJson, "approve");
                 }
             });
 
             deferBtn.addEventListener("click", evt -> {
-                String payloadJson = buildBatchPayload(visibleBatchKeys, batchEligibleRows, snapshot, "defer");
+                String payloadJson = buildBatchPayload(currentVisibleBatchKeys, currentBatchEligibleRows, currentSnapshotToken(), "defer");
                 if (!payloadJson.isEmpty()) {
-                    selectedBatchKeys.removeAll(visibleBatchKeys);
+                    selectedBatchKeys.removeAll(currentVisibleBatchKeys);
+                    syncAllBatchCheckboxesInPlace();
+                    syncBatchToolbar();
                     Host.resolveBatch(payloadJson, "defer");
                 }
             });
