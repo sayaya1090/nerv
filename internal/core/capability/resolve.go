@@ -112,6 +112,31 @@ func Resolve(s Snapshot, changes map[string]Selection) Resolution {
 			report(Issue{Feature: id, Code: "missing_permission", Path: []string{id}})
 		}
 	}
+	// Run feature policy before resolving any edges, so every consumer
+	// observes the same normalized selections.
+	for _, id := range ids {
+		d, ok := defs[id]
+		if !ok || d.Policy == nil || blocked[id].Code != "" {
+			continue
+		}
+		next := r.Next[id]
+		if !d.ValidOptions(next.Options) {
+			report(Issue{Feature: id, Code: "invalid_option", Path: []string{id}})
+			continue
+		}
+		if !next.Enabled {
+			continue
+		}
+		prev := s.Current[id]
+		prev.Options = maps.Clone(prev.Options)
+		prev.Providers = maps.Clone(prev.Providers)
+		next, field := d.Policy.Normalize(next, prev, len(s.Bindings[id]) > 0)
+		if field != "" {
+			report(Issue{Feature: id, Code: "conflict", Field: field, Path: []string{id, field}})
+			continue
+		}
+		r.Next[id] = next
+	}
 	for _, id := range ids {
 		sel := r.Next[id]
 		if !sel.Enabled || blocked[id].Code != "" {
@@ -153,6 +178,9 @@ func Resolve(s Snapshot, changes map[string]Selection) Resolution {
 				}
 			}
 			for _, p := range s.Features {
+				if p.ResourceOnly {
+					continue
+				}
 				add(p.ID, p.Provides, r.Next[p.ID].Enabled, !slices.ContainsFunc(p.Permissions, func(g string) bool { return !s.Grants[g] }))
 			}
 			for pid, refs := range s.Resources {

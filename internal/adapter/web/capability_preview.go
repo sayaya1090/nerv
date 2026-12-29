@@ -3,12 +3,10 @@ package web
 import (
 	"encoding/json"
 	"io"
-	"maps"
 	"net/http"
-	"slices"
 
 	c "github.com/sayaya1090/nerv/internal/core/capability"
-	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 const capabilityPreviewPath = capabilitiesPath + "/preview"
@@ -17,57 +15,15 @@ func (s *Server) previewWorkspaceCapabilities(w http.ResponseWriter, r *http.Req
 	s.writeCapabilities(w, r, string(wc.zone), wc.current.ID, c.Workspace, wc.isAdmin())
 }
 
-// Only the host can supply existing providers. A repository checkbox is
-// not proof of a usable checkout. New resources are validated by setup/apply.
-func (s *Server) capabilityResources(cat CapabilityCatalog) c.Snapshot {
-	snap := c.Snapshot{Current: map[string]c.Selection{}, Resources: map[string][]c.Ref{}, ResourceOwners: map[string]string{}}
+func (s *Server) capabilityResources(cat CapabilityCatalog) port.FeatureInventory {
 	if cat.WorkspaceID == "" || cat.Zone != "secure" {
-		return snap
+		return port.FeatureInventory{}
 	}
-	ws, ok := s.svc.Workspace(cat.WorkspaceID)
-	if !ok {
-		return snap
-	}
-	for _, id := range s.svc.ConfiguredRepoIDs(zone.Secure) {
-		if slices.Contains(ws.Repositories, id) {
-			snap.Current["repo"] = c.Selection{Enabled: true}
-			snap.ResourceOwners["repo:"+id] = "repo"
-			snap.Resources["repo:"+id] = []c.Ref{{Capability: "repository.git", Version: "1.0.0"}}
-		}
-	}
-	connectors, _ := s.svc.ListConnectors(zone.Secure)
-	for _, conn := range connectors {
-		if conn.Zone != zone.Secure || !slices.Contains(ws.Connectors, conn.Name) {
-			continue
-		}
-		if conn.CIStatus || conn.PullRequestHost {
-			snap.Current["connector"] = c.Selection{Enabled: true}
-			snap.ResourceOwners["connector:"+conn.Name] = "connector"
-			key := "connector:" + conn.Name
-			if conn.CIStatus {
-				snap.Resources[key] = append(snap.Resources[key], c.Ref{Capability: "ci.checks", Version: "1.0.0"})
-			}
-			if conn.PullRequestHost {
-				snap.Resources[key] = append(snap.Resources[key], c.Ref{Capability: "source_host.pull_request", Version: "1.0.0"})
-			}
-		}
-	}
-	// Distinct projects can already have different, equally valid targets.
-	targets := map[string]bool{}
-	for _, p := range s.svc.ListProjects(zone.Secure) {
-		if p.WorkspaceID != ws.ID || p.Zone != zone.Secure {
-			continue
-		}
-		targets["repo:"+p.RepoID] = true
-	}
-	if len(targets) > 0 {
-		snap.Current["stages"] = c.Selection{Enabled: true, Options: map[string]string{"stage_kind": "software"}}
-		snap.Bindings = map[string]map[string][]string{"stages": {"repository.git": slices.Sorted(maps.Keys(targets))}}
-	}
-	return snap
+	return s.svc.FeatureInventory(cat.WorkspaceID)
 }
 
 var capabilityHelp = map[string]string{
+	"invalid_option":       "Check the selected feature configuration.",
 	"unregistered":         "Register the required feature or remove its dependent selection.",
 	"disabled":             "Enable the dependency explicitly or select an accessible resource.",
 	"missing_permission":   "Request access before retrying.",
@@ -99,7 +55,12 @@ func decodeCapabilityRequest(w http.ResponseWriter, r *http.Request) *capability
 	}
 	return &body
 }
-func (body capabilityRequest) selections(w http.ResponseWriter) (map[string]c.Selection, bool) {
+
+func (body capabilityRequest) selections(w http.ResponseWriter, features []c.Descriptor) (map[string]c.Selection, bool) {
+	defs := map[string]c.Descriptor{}
+	for _, d := range features {
+		defs[d.ID] = d
+	}
 	changes := map[string]c.Selection{}
 	for id, patch := range body.Changes {
 		if patch.Enabled == nil {
@@ -107,7 +68,7 @@ func (body capabilityRequest) selections(w http.ResponseWriter) (map[string]c.Se
 			return nil, false
 		}
 		sel := c.Selection{Enabled: *patch.Enabled, Options: patch.Options, Providers: patch.Providers}
-		if !validFeatureOptions(id, sel.Options) {
+		if !defs[id].ValidOptions(sel.Options) {
 			writeJSONError(w, 400, "invalid capability option")
 			return nil, false
 		}
@@ -115,6 +76,7 @@ func (body capabilityRequest) selections(w http.ResponseWriter) (map[string]c.Se
 	}
 	return changes, true
 }
+
 func describeChange(cat CapabilityCatalog, resolved c.Resolution) CapabilityChange {
 	out := CapabilityChange{CapabilityCatalog: cat, Valid: resolved.Valid(), Affected: resolved.Affected, Diagnostics: []CapabilityDiagnostic{}}
 	for _, i := range resolved.Issues {
@@ -146,13 +108,4 @@ func describeChange(cat CapabilityCatalog, resolved c.Resolution) CapabilityChan
 		}
 	}
 	return out
-}
-
-func validFeatureOptions(id string, options map[string]string) bool {
-	for key, val := range options {
-		if id != "stages" || !(key == "stage_kind" && (val == "software" || val == "generic") || (key == "ci_gate" || key == "pr_automation") && (val == "enabled" || val == "disabled")) {
-			return false
-		}
-	}
-	return true
 }
