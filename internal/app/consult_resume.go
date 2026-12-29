@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
@@ -36,6 +39,29 @@ type CaseDispatch struct {
 	Run       string `json:"run_id,omitempty"`
 	ResumeSeq int64  `json:"resume_seq,omitempty"`
 }
+type DispatchEntry struct {
+	CaseDispatch
+	At    time.Time `json:"at"`
+	Actor string    `json:"actor"`
+}
+
+// Keep the full audit trail in the ledger, and bound the case list payload.
+func DispatchHistory(events []ledger.Event) []DispatchEntry {
+	var out []DispatchEntry
+	for i := len(events) - 1; i >= 0 && len(out) < 12; i-- {
+		e := events[i]
+		if e.Type != ledger.CaseDispatch {
+			continue
+		}
+		var d CaseDispatch
+		if json.Unmarshal(e.Data, &d) == nil && d.Request != "" {
+			out = append(out, DispatchEntry{CaseDispatch: d, At: e.TS, Actor: e.Actor.Kind})
+		}
+	}
+	slices.Reverse(out)
+	return out
+}
+
 type dispatchKey struct{}
 
 func dispatchEvent(c *caseflow.Case, d CaseDispatch) ledger.Event {
@@ -131,6 +157,9 @@ func (s *Service) consultationProgress(ctx context.Context, c *caseflow.Case, ev
 	if seq == 0 || f.Run == "" || c.State != caseflow.Coordinating || c.Interrupted || c.Aborted || c.ParentCase != "" || c.BackMerge != nil || c.RemoteHandoff != nil || c.Repair != nil || c.VerificationTarget != nil || c.WorkspaceID != f.Workspace || c.AssignedSeat == "" || c.AssignedSeat != m.AssignedSeat || c.AssignedSession != m.AssignedSession || operatorHold(c, events) != "" || hasUnresolvedBlockingDecision(c) || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived {
 		return CaseProgress{}, 0
 	}
+	if authorizeWork(ctx, c.WorkspaceID, c.ID) != nil {
+		return CaseProgress{State: "blocked", Owner: "operator", Reason: "조사 재개 권한 없음", Next: "워크스페이스 권한 확인"}, 0
+	}
 	p := s.consultDependency(ctx, c, f, false)
 	if p.State != "ready" {
 		return p, 0
@@ -149,7 +178,12 @@ func (s *Service) consultationProgress(ctx context.Context, c *caseflow.Case, ev
 	}
 	seats, err := s.caseSeats(ctx, c)
 	seat, ok := seats[c.AssignedSeat]
-	if err != nil || !ok || seat.Zone != c.Zone || s.prepareWorkSeat(c.WorkspaceID, c.Zone, seat) != nil || s.CanSeatExecuteCaseAutonomously(seat) || s.IsSeatProvisionIncomplete(ctx, c.Zone, seat.SeatID) || hasAssignedSteps(s.ListCaseSteps(c.ID, c.Zone, c.Zone)) {
+	spec, known := archetype.Lookup(seat.ArchetypeID)
+	// An unavailable execution adapter does not turn a writer into independent QA.
+	writer := slices.Contains(spec.DefaultToolPresets, archetype.PresetCellWrite) || slices.Contains(seat.ToolPresets, archetype.PresetCellWrite)
+	if err != nil || !ok || !known || writer || s.delegates[seat.Delegate] == nil ||
+		s.prepareWorkSeat(c.WorkspaceID, c.Zone, seat) != nil || s.IsSeatProvisionIncomplete(ctx, c.Zone, seat.SeatID) ||
+		hasAssignedSteps(s.ListCaseSteps(c.ID, c.Zone, c.Zone)) {
 		return CaseProgress{State: "blocked", Owner: "operator", Reason: "읽기 전용 조사 권한 또는 담당 변경", Next: "배정 확인"}, 0
 	}
 	p.Reason = m.Reason
@@ -230,7 +264,15 @@ func (s *Service) startConsultDispatch(ctx context.Context, c *caseflow.Case, d 
 		if claim.Phase != "dispatch" {
 			break
 		}
-		if _, seq := s.consultationProgress(ctx, current, events[:i]); seq != d.ResumeSeq {
+		// Ignore only this dispatch and its started events. A peer update after
+		// the claim can introduce a new dependency before the delegate runs.
+		remaining := slices.Clone(events[:i])
+		for _, after := range events[i+1:] {
+			if after.Type != ledger.CaseDispatch {
+				remaining = append(remaining, after)
+			}
+		}
+		if _, seq := s.consultationProgress(ctx, current, remaining); seq != d.ResumeSeq || current.AssignedSeat != d.Seat {
 			break
 		}
 		return s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq, dispatchEvent(c, d))
@@ -255,7 +297,7 @@ func (s *Service) CaseProgress(ctx context.Context, c *caseflow.Case, events []l
 		if releases, err := s.ListReleases(ctx, c.Zone); err == nil {
 			if r, ok := releases[t.ReleaseID]; ok && r.Zone == c.Zone && r.WorkspaceID == c.WorkspaceID {
 				for _, m := range r.TestSchedule {
-					if m.MilestoneID == t.MilestoneID && m.VerificationCaseID != c.ID && m.VerificationCaseID != "" {
+					if m.MilestoneID == t.MilestoneID && (t.StageID == "" || m.StageID == "" || m.StageID == t.StageID) && m.VerificationCaseID != c.ID && m.VerificationCaseID != "" {
 						return CaseProgress{State: "superseded", Owner: "operator", Target: m.VerificationCaseID, Reason: "검증 연결 만료", Next: "대체 검증 확인 · " + string(m.Status), History: true}
 					}
 				}
@@ -276,6 +318,11 @@ func (s *Service) CaseProgress(ctx context.Context, c *caseflow.Case, events []l
 			p := s.consultDependency(ctx, c, &consultResume{}, true)
 			if p.State == "blocked" {
 				return p
+			}
+		}
+		for _, pw := range CasePeerWork(events) {
+			if pw.Node == "" && pw.ChildCase != "" && pw.Status == "delivered" && pw.Failed && !pw.ResumePending {
+				return CaseProgress{State: "review", Owner: "operator", Target: pw.ChildCase, Reason: "협업 실패 결과 전달됨", Next: "실패 원인과 기존 변경을 검토하고 부모 케이스에서 재개"}
 			}
 		}
 		return CaseProgress{State: "review", Owner: "operator", Reason: "자동 재개 요청 없음", Next: "최근 결과와 의존성 대조 후 기존 케이스 재개"}

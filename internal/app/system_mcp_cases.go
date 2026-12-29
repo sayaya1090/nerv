@@ -133,6 +133,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 			"state":               c.State,
 			"interrupted":         c.Interrupted,
 			"retry_blocker":       s.CaseRetryBlocker(ctx, c, evs),
+			"dispatch_history":    DispatchHistory(evs),
 			"progress":            s.CaseProgress(ctx, c, evs),
 			"aborted":             c.Aborted,
 			"archived":            s.GetCaseArchive(c.ID, z, c.Zone).Archived,

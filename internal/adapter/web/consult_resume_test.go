@@ -104,6 +104,11 @@ func TestConsultResumeRestartCIAndManual(t *testing.T) {
 	wait("blocked")
 	srv.ResumeConsultations(ctx)
 	r.Deployment.CandidateSHA = sha
+	r.TestSchedule[0].VerificationHold = &delivery.VerificationHold{Reason: "operator"}
+	save()
+	wait("blocked")
+	srv.ResumeConsultations(ctx)
+	r.TestSchedule[0].VerificationHold = nil
 	save()
 	wait("ready")
 	peer := func(status string) {
@@ -155,6 +160,20 @@ func TestConsultResumeRestartCIAndManual(t *testing.T) {
 	ids, _ := st.ListCases(ctx)
 	if len(ids) != 1 {
 		t.Fatal(ids)
+	}
+	history := app.DispatchHistory(events)
+	if len(history) != 6 {
+		t.Fatalf("history %+v", history)
+	}
+	for i, d := range history {
+		source, actor := "manual", "manager"
+		if i >= 3 {
+			source, actor = "consult_resume", "coordinator"
+		}
+		if d.Source != source || d.Actor != actor || d.Request != history[i/3*3].Request || d.Phase != []string{"accepted", "dispatch", "started"}[i%3] || i > 0 && d.At.Before(history[i-1].At) {
+			t.Fatal(d)
+		}
+		t.Logf("%s %s %s %s %s %s", d.At.Format(time.RFC3339Nano), d.Actor, d.Source, d.Request, d.Phase, d.Run)
 	}
 	runs := map[string]string{}
 	for _, e := range events {
@@ -211,7 +230,7 @@ func TestConsultResumeLegacyPreview17(t *testing.T) {
 	for _, id := range []string{"426", "427", "NERV-1144", "NERV-1145", "NERV-1148", "NERV-1149", "NERV-1150", "NERV-1151", "STALE-BD4C99DA"} {
 		create("CASE-"+id, "", "", caseflow.Coordinating)
 	}
-	for id, mid := range map[string]string{"415": "soak", "416": "soak", "421": "retro"} {
+	for id, mid := range map[string]string{"415": "soak", "416": "retro", "421": "retro"} {
 		create("CASE-"+id, "", mid, caseflow.Investigating)
 	}
 	for key, parent := range map[string]string{"81e90605-r2": "427", "147cb5bd-r2": "NERV-1144", "3171edbc-r2": "NERV-1149", "eadcb86e": "NERV-1150", "7bd6e1b7": "STALE-BD4C99DA"} {
@@ -233,6 +252,22 @@ func TestConsultResumeLegacyPreview17(t *testing.T) {
 		if p.History != (p.State != "review") || p.History && p.Target == "" || c.State == caseflow.Verified || len(c.PullRequests) != 0 {
 			t.Fatal(c, p)
 		}
+		if p.State == "superseded" {
+			want := "CASE-424"
+			if id == "CASE-416" || id == "CASE-421" {
+				want = "CASE-425"
+			}
+			t.Logf("%s -> %s %s", id, p.Target, p.Next)
+			if p.Target != want || !strings.Contains(p.Next, "passed") {
+				t.Fatal(id, p)
+			}
+		}
+		if p.State == "failed_handoff" {
+			parent, pe, err := svc.LoadCaseWithEvents(ctx, p.Target)
+			if err != nil || svc.CaseProgress(ctx, parent, pe).Target != id {
+				t.Fatal(id, p, err)
+			}
+		}
 		counts[p.State]++
 	}
 	if counts["review"] != 9 || counts["superseded"] != 3 || counts["failed_handoff"] != 5 {
@@ -242,4 +277,106 @@ func TestConsultResumeLegacyPreview17(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log(counts)
+	// Only the operator-selected parent is resumed. Preserve all eight history rows.
+	del := newGatedQueueDelegate("codex")
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true, Harnesses: []string{"codex"}, BaseURL: "https://gw.local/v1", FallbackModel: "m1"}
+	connect := func() *web.Server {
+		svc = app.NewService(st, declass.New()).WithExecutionEngine(noopCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del}).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+		svc.WithEndpoints([]zone.EndpointProfile{ep}).WithJudges(map[zone.Zone]port.JudgmentProvider{zone.Secure: incompleteReview{}})
+		srv, err := web.NewServer(svc, st, web.Config{SessionToken: "mgr-tok", OpenToken: "open-tok"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return srv
+	}
+	srv := connect()
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{SeatID: "qa", ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure, EndpointProfile: "local", Delegate: "codex", Model: "m1", AllowedNamespaces: []string{"services/**"}}, ep); err != nil {
+		t.Fatal(err)
+	}
+	request := func(token string) int {
+		req := httptest.NewRequest("POST", "http://127.0.0.1:8570/api/cases/CASE-427/solve", strings.NewReader(`{"seat_id":"qa"}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	srv.ResumeConsultations(ctx)
+	if code := request("open-tok"); code < 400 {
+		t.Fatal(code)
+	}
+	gate := make(chan struct{})
+	// Keep the first request active until the duplicate has been rejected.
+	del.mu.Lock()
+	del.gates["CASE-427"] = gate
+	del.mu.Unlock()
+	if code := request("mgr-tok"); code >= 300 {
+		t.Fatal(code)
+	}
+	select {
+	case <-del.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("not started")
+	}
+	if code := request("mgr-tok"); code != 409 {
+		t.Fatal(code)
+	}
+	close(gate)
+	for i := 0; i < 300; i++ {
+		c, e, err := svc.LoadCaseWithEvents(ctx, "CASE-427")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if svc.CaseProgress(ctx, c, e).State == "ready" {
+			break
+		}
+		if i == 299 {
+			t.Fatal("manual result", c.State, svc.CaseProgress(ctx, c, e))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	srv.Close()
+	srv = connect()
+	defer srv.Close()
+	for range 3 {
+		srv.ResumeConsultations(ctx)
+	}
+	for i := 0; i < 300; i++ {
+		c, e, err := svc.LoadCaseWithEvents(ctx, "CASE-427")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if svc.CaseProgress(ctx, c, e).State == "decision" {
+			break
+		}
+		if i == 299 {
+			t.Fatal("resume result", c.State, svc.CaseProgress(ctx, c, e))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	srv.ResumeConsultations(ctx)
+	after, err := st.ListCases(ctx)
+	if err != nil || len(after) != 17 {
+		t.Fatal(after, err)
+	}
+	for _, key := range ids {
+		c, e, err := svc.LoadCaseWithEvents(ctx, key)
+		if err != nil || len(c.PullRequests) != 0 || c.State == caseflow.Verified {
+			t.Fatal(key, err)
+		}
+		h := app.DispatchHistory(e)
+		if key == "CASE-427" {
+			if len(h) != 6 || h[2].Run == "" || h[5].Run == "" || h[2].Run == h[5].Run || len(c.Decisions) != 1 || !app.CasePeerWork(e)[0].Failed {
+				t.Fatal(h)
+			}
+		} else if len(h) != 0 {
+			t.Fatal(key, h)
+		}
+	}
+	del.mu.Lock()
+	defer del.mu.Unlock()
+	if len(del.orderBySeat["qa"]) != 2 || del.maxBySeat["qa"] != 1 {
+		t.Fatal(del.orderBySeat)
+	}
+	t.Log("cases=17 history=8 manual=1 resume=1 duplicate=0 PR=0 decisions=1")
 }

@@ -50,7 +50,8 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		DependsOn []string  `json:"depends_on,omitempty"`
 	}
 	type caseView struct {
-		Progress app.CaseProgress `json:"progress"`
+		DispatchHistory []app.DispatchEntry `json:"dispatch_history,omitempty"`
+		Progress        app.CaseProgress    `json:"progress"`
 		*caseflow.Case
 		Dashboard             *app.CaseDashboard             `json:"dashboard,omitempty"`
 		PactID                string                         `json:"pact_id,omitempty"`
@@ -472,6 +473,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			progress = app.CaseProgress{State: "running", Owner: runs[0].SeatID, Target: runs[0].RunID}
 		}
 		cases = append(cases, caseView{
+			DispatchHistory:       app.DispatchHistory(evs),
 			Progress:              progress,
 			Case:                  &cCopy,
 			PactID:                latestPactID,

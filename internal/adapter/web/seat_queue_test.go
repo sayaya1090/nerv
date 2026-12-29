@@ -62,7 +62,7 @@ func (d *gatedQueueDelegate) Interrupt(context.Context, string) error { return n
 
 func (d *gatedQueueDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
 	caseKey := req.RunID
-	for _, cid := range []string{"CASE-Q1", "CASE-Q2", "CASE-Q3", "CASE-OTHER"} {
+	for _, cid := range []string{"CASE-Q1", "CASE-Q2", "CASE-Q3", "CASE-OTHER", "CASE-427"} {
 		if strings.HasPrefix(req.RunID, cid+"-") {
 			caseKey = cid
 			break
@@ -275,6 +275,12 @@ func TestSeatCaseQueueSerializesSameSeatAndRunsOtherSeatsInParallel(t *testing.T
 		evs, err := st.ReadCase(ctx, id, 0)
 		if err != nil {
 			t.Fatal(err)
+		}
+		for _, d := range app.DispatchHistory(evs) {
+			if d.Actor != "coordinator" {
+				t.Fatal(d)
+			}
+			t.Logf("%s %s %s %s %s %s pos=%d %s", id, d.At.Format(time.RFC3339Nano), d.Actor, d.Source, d.Request, d.Phase, d.Position, d.Run)
 		}
 		var phases []string
 		var request string

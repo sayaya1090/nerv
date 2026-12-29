@@ -11,7 +11,18 @@ async function check(browser, width) {
   page.setDefaultTimeout(7000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  let mutations = 0;
+  let mutations = 0, preview = false;
+  const review = ['426','427','NERV-1144','NERV-1145','NERV-1148','NERV-1149','NERV-1150','NERV-1151','STALE-BD4C99DA'];
+  const failed = {'81e90605-r2':'427','147cb5bd-r2':'NERV-1144','3171edbc-r2':'NERV-1149','eadcb86e':'NERV-1150','7bd6e1b7':'STALE-BD4C99DA'};
+  const legacy = [
+    ...review.map(id => ({case_id:'CASE-'+id,state:'coordinating',progress:{state:'review',next:'Compare candidate'},
+      peer_work:Object.entries(failed).filter(([,p])=>p===id).map(([key])=>({id:key,to:'ui',child_case:'CASE-peer-'+key,status:'delivered',failed:true,request:'Review UI'}))})),
+    ...['415','416','421'].map(id=>({case_id:'CASE-'+id,state:'investigating',progress:{state:'superseded',history:true,target:id==='415'?'CASE-424':'CASE-425'}})),
+    ...Object.entries(failed).map(([key,p])=>({case_id:'CASE-peer-'+key,state:'at_risk',parent_case:'CASE-'+p,progress:{state:'failed_handoff',history:true,target:'CASE-'+p}}))
+  ].map(c=>({...c,zone:'secure',workspace_id:'nerv',goal:'Review '+c.case_id,assigned_seat:'qa'}));
+  legacy[1].dispatch_history = ['assignment','manual','consult_resume'].flatMap((source,i)=>
+    ['queued','dispatch','started'].map((phase,k)=>({source,phase,seat_id:'qa',at:'2026-12-29T00:0'+i+':0'+k+'Z',
+      request_id:'REQ-'+i,position:k===0?1:0,run_id:k===2?'RUN-TRACE-'+i:''})));
   let fail = false, viewer = false, recovered = false, calls = 0;
   let empty = false, releaseFailure = false, withWorkloads = true, withFailedKpi = false, resume;
   const held = new Promise(resolve => { resume = resolve; });
@@ -22,6 +33,13 @@ async function check(browser, width) {
     if (url.origin !== origin) return route.abort();
     if (req.method() !== 'GET' && /^\/api\/(cases|releases|issues)(\/|$)/.test(url.pathname)) mutations++;
     const send = json => route.fulfill({json});
+    if (preview && url.pathname === '/api/cases/CASE-427/solve' && req.method()==='POST') {
+      assert.equal(req.postDataJSON().seat_id,'qa');
+      legacy[1].progress={state:'queued',owner:'qa'};
+      legacy[1].queued=true;
+      legacy[1].queue_position=1;
+      return send({async:true,queued:true,queue_position:1,request_id:'REQ-RECOVERY'});
+    }
     if (empty && ['/api/inbox','/api/cases','/api/routines/runs','/api/releases','/api/agents'].includes(url.pathname)) {
       return send({items:[],cases:[],runs:[],routines:[],releases:[],agents:[],companion_workloads:[]});
     }
@@ -40,6 +58,7 @@ async function check(browser, width) {
           {case_id:'CASE-VERY-LONG-IDENTIFIER-2026-REGRESSION-CHECK',zone:'secure',decision_id:'D-SINGLE',kind:'review',headline:'Single approval'}
         ]});
       case '/api/cases':
+        if (preview) return send({cases:legacy});
         return send({cases:[
           {case_id:'CASE-337',goal:'Review prod',state:'coordinating',zone:'secure',workspace_id:'nerv',
             dashboard:{held:true,checked:3,attempts:2,last_at:stamp},verification_target:{release_id:'REL-1',stage_id:'prod'}},
@@ -174,6 +193,41 @@ async function check(browser, width) {
     assert.equal(await board.locator('.workload-kcard-id').filter({hasText:'WAIT-0'}).count(),1);
     assert.doesNotMatch(await board.innerText(),/EXPIRED-|DELIVERED-/);
     assert.equal(mutations,0,'dashboard review and refresh must never initiate recovery writes');
+    if (width === 1440 || width === 360) {
+      preview = true;
+      const goCase = async id => {
+        await page.evaluate(id=>window.NervConsole.go('/work/cases/'+id),id);
+        await page.locator('[data-case-detail]').first().waitFor();
+      };
+      assert.equal(new Set(legacy.map(c=>c.case_id)).size,17);
+      await goCase('CASE-415');
+      await page.getByText('Superseded · CASE-424',{exact:true}).first().waitFor();
+      await goCase('CASE-416');
+      await page.getByText('Superseded · CASE-425',{exact:true}).first().waitFor();
+      await goCase('CASE-peer-81e90605-r2');
+      await page.getByText('Failure delivered · CASE-427',{exact:true}).first().waitFor();
+      await goCase('CASE-427');
+      await page.getByText(/CASE-peer-81e90605-r2.*Work failed/).first().waitFor();
+      const trace = page.getByText('Recent execution requests',{exact:true});
+      await trace.click();
+      for(let i=0;i<3;i++) assert.equal(await page.getByText(new RegExp('RUN-TRACE-'+i)).count(),1);
+      await page.reload();
+      await login('/work/cases/CASE-427');
+      await trace.waitFor();
+      assert.equal(await trace.count(),1);
+      assert.equal(mutations,0,'preview must not create, solve or publish');
+      const submit = page.waitForResponse(r=>r.url().includes('/CASE-427/solve') && r.request().method()==='POST');
+      await page.locator('#solve-case-btn').evaluate(el=>{el.click();el.click();});
+      await submit;
+      await login('/work/cases/CASE-427');
+      await page.getByText('Queued #1',{exact:true}).first().waitFor();
+      assert.equal(mutations,1,'duplicate click and reload must produce only one solve and no case/PR writes');
+      console.log('PASS recovery double submit + reload, solve=1',width);
+      preview = false;
+      await login('/dashboard');
+      await board.waitFor();
+      console.log('PASS recovery preview 17, dispatch history and reload; preview writes=0',width);
+    }
     // Legacy /work/runs?flow=1 list mode still works
     await page.evaluate(() => window.NervConsole.go('/work/runs?flow=1&seat_id=qa&type=case&status=running'));
     await page.locator('.dash-flow article').waitFor();
