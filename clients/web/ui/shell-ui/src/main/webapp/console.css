@@ -538,9 +538,17 @@ md-outlined-text-field {
   --md-outlined-text-field-leading-icon-size: 18px;
   --md-outlined-text-field-trailing-icon-size: 18px;
 }
+md-outlined-text-field:not([type="textarea"]),
+md-filled-text-field:not([type="textarea"]) {
+  resize: none;
+}
 md-outlined-select {
   --md-outlined-select-text-field-leading-icon-size: 18px;
   --md-outlined-select-text-field-trailing-icon-size: 18px;
+  resize: none;
+}
+md-filled-select {
+  resize: none;
 }
 md-icon-button {
   --md-icon-button-icon-size: 18px;
@@ -16811,6 +16819,7 @@ md-outlined-select.dock-seat,
   padding: 0;
   background: transparent;
   align-self: center;
+  resize: none;
   height: 36px;
   min-height: 36px;
   min-width: 112px;

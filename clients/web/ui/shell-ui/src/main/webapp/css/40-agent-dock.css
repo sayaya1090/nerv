@@ -1602,6 +1602,7 @@ md-outlined-select.dock-seat,
   padding: 0;
   background: transparent;
   align-self: center;
+  resize: none;
   height: 36px;
   min-height: 36px;
   min-width: 112px;
