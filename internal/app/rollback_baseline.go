@@ -38,7 +38,7 @@ func (s *Service) ResolveRollbackDefault(ctx context.Context, p delivery.Project
 	if policy := releases[b.ReleaseID].Policy; policy != nil && policy.Tag != nil {
 		tag = policy.Tag.TagName(b.Version)
 	}
-	commit, status := localTag(ctx, dir, tag)
+	commit, status := s.localTag(ctx, dir, tag)
 	if status != "resolved" {
 		b.Reason = status
 		return b.CandidateSHA, b

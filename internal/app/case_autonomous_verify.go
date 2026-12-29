@@ -493,7 +493,7 @@ func (s *Service) solveCaseBySteps(
 		}
 		var stepMergeSHA string
 		if canWrite && workCell.RepoBacked {
-			cleanEphemeralHarnessBookkeeping(workCell.Path)
+			s.cleanEphemeralHarnessBookkeeping(ctx, workCell.Path)
 			committedCell, changed, cErr := s.cells.CommitWorkCell(ctx, workCell, fmt.Sprintf("nerv(%s/%s): %s", c.ID, workingSteps[i].StepID, compactOneLineTitle(workingSteps[i].Title, 56)))
 			if cErr != nil {
 				release()

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -43,7 +44,7 @@ func newBranchGuardFixture(t *testing.T, order ...int) (*Service, *branchGuardCo
 		t.Fatal(err)
 	}
 	conn := &branchGuardConnector{fakeReleasePRConnector: &fakeReleasePRConnector{name: "gh", target: "org/repo", allowPush: true, mergeSHA: strings.Repeat("a", 40), prs: map[int]port.GitHubPRDetail{}}}
-	s := NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{"gh": conn})
+	s := NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).WithConnectors(map[string]port.ExternalConnector{"gh": conn})
 	r := delivery.Release{ReleaseID: "REL-SCOPE", Version: "9.1", ReleaseBranch: testDedicatedBranch, BaseBranch: "main", Zone: zone.Secure, Title: "dedicated", TestSchedule: []delivery.TestMilestone{{MilestoneID: "qa", Title: "qa", Status: delivery.MilestonePassed}}, Deployment: delivery.DeploymentPlan{Connector: "gh", CandidateSHA: conn.mergeSHA, Environment: delivery.EnvStaging, RollbackRef: "v9"}}
 	if _, err := s.PlanRelease(ctx, r); err != nil {
 		t.Fatal(err)

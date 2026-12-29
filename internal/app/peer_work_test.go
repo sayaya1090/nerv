@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -56,7 +57,7 @@ func TestParallelPeerWorkReturnsToOriginalSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).WithRepos(map[string]string{"billing": repo}).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+	svc := app.NewService(store, declass.New()).WithRepositoryPorts(gitrepo.Local()).WithHomeDir(t.TempDir()).WithRepos(map[string]string{"billing": repo}).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
 	peerReady := make(chan string, 2)
 	release := make(chan struct{})
 	received := map[string]int{}
@@ -218,7 +219,7 @@ func TestRemotePeerReturnsOnceToOriginalSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).WithRepos(map[string]string{"billing": repo}).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+	svc := app.NewService(store, declass.New()).WithRepositoryPorts(gitrepo.Local()).WithHomeDir(t.TempDir()).WithRepos(map[string]string{"billing": repo}).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
 	remote := &remoteReport{}
 	svc.ConfigureRemotePeers(remote)
 	calls := 0
@@ -285,7 +286,7 @@ func TestPeerWorkLiveProgressProjectedInDockAndParentCaseOverview(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := app.NewService(store, declass.New()).
+	svc := app.NewService(store, declass.New()).WithRepositoryPorts(gitrepo.Local()).
 		WithHomeDir(t.TempDir()).
 		WithRepos(map[string]string{"billing": repo}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })

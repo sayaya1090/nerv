@@ -385,7 +385,7 @@ func (s *Service) createTaskWorkCell(ctx context.Context, repoID, caseID, taskID
 				if err != nil {
 					return port.Cell{}, err
 				}
-				if err = checkPeerCheckout(ctx, wc, r, tip, tip); err != nil {
+				if err = s.checkPeerCheckout(ctx, wc, r, tip, tip); err != nil {
 					_ = s.cells.Cleanup(context.WithoutCancel(ctx), wc)
 					return port.Cell{}, err
 				}

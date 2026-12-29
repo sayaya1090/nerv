@@ -14,6 +14,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/adapter/web"
 	"github.com/sayaya1090/nerv/internal/app"
@@ -88,7 +89,7 @@ func TestParentCaseHTTPViewIncludesPeerActiveRunsAndRecentOutputs(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := app.NewService(st, declass.New()).
+	svc := app.NewService(st, declass.New()).WithRepositoryPorts(gitrepo.Local()).
 		WithHomeDir(t.TempDir()).
 		WithRepos(map[string]string{"billing": repo}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })

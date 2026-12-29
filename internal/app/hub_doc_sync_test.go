@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -20,7 +21,7 @@ func TestSyncRepoDocsToHub_PublishIdempotentStaleAndFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := app.NewService(st, declass.New())
+	svc := app.NewService(st, declass.New()).WithRepositoryPorts(gitrepo.Local())
 
 	repoDir := t.TempDir()
 	docsDir := filepath.Join(repoDir, "docs")

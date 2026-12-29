@@ -14,6 +14,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -108,7 +109,7 @@ func TestNudgeConsumedInLastTodoStepSameSessionAndWorkspace(t *testing.T) {
 	}
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
 	del := &steerRecordingDelegate{name: "magi"}
-	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).
+	svc := app.NewService(store, declass.New()).WithRepositoryPorts(gitrepo.Local()).WithHomeDir(t.TempDir()).
 		WithRepos(map[string]string{"billing": repo}).
 		WithEndpoints([]zone.EndpointProfile{ep}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
@@ -303,7 +304,7 @@ func TestNudgeConsumedInPeerWorkWithoutInterruptingParallelPeer(t *testing.T) {
 	}
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
 	del := &steerRecordingDelegate{name: "magi"}
-	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).
+	svc := app.NewService(store, declass.New()).WithRepositoryPorts(gitrepo.Local()).WithHomeDir(t.TempDir()).
 		WithRepos(map[string]string{"billing": repo}).
 		WithEndpoints([]zone.EndpointProfile{ep}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
@@ -904,7 +905,7 @@ func TestNudgeWithCompletedRunIDTracksOutcomeAndRecoversOnNextTurn(t *testing.T)
 	}
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
 	del := &steerRecordingDelegate{name: "magi"}
-	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).
+	svc := app.NewService(store, declass.New()).WithRepositoryPorts(gitrepo.Local()).WithHomeDir(t.TempDir()).
 		WithRepos(map[string]string{"billing": repo}).
 		WithEndpoints([]zone.EndpointProfile{ep}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).

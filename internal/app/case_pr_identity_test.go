@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -23,7 +24,7 @@ func TestCasePRIdentityEnterprise(t *testing.T) {
 	const repo = "acme/lib"
 	const link = "https://git.example.org:8443/acme/lib/pull/9"
 	conn := enterprisePRConnector{&fakeReleasePRConnector{name: "corp", target: repo, allowPush: true}}
-	s := NewService(nil, nil)
+	s := NewService(nil, nil).WithRepositoryPorts(gitrepo.Local())
 	s.connectors = map[string]port.ExternalConnector{"corp": conn}
 	c := &caseflow.Case{Zone: zone.Secure, ExternalPRRefs: []string{"github:acme/lib#9"}}
 	check := func(want int) {
@@ -72,7 +73,7 @@ func TestCaseBranchRemoteMetadata(t *testing.T) {
 	git("init", "-b", "main")
 	git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "test")
 	git("remote", "add", "upstream", "https://git.example.org/acme/lib")
-	s := NewService(nil, nil)
+	s := NewService(nil, nil).WithRepositoryPorts(gitrepo.Local())
 	s.repos = map[string]string{"lib": root}
 	if got := s.ResolveDefaultBranchForRepo("lib"); got != "" {
 		t.Fatalf("guessed %s", got)
