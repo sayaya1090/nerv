@@ -34,6 +34,7 @@ const sessionCookieName = "__nerv_session"
 // Config parameterizes the Go BFF + WebSocket server (`cmd/nerv-web`, docs/WEB_UI.md §5).
 type Config struct {
 	Capabilities            *capability.Registry
+	Packages                []port.BuiltinPackage
 	IdentityProvider        IdentityProvider
 	UserFile                string
 	OIDCFile                string
@@ -107,6 +108,7 @@ type caseIdemEntry struct {
 type Server struct {
 	featureApprovals map[approvalKey]featureApproval
 	capabilities     *capability.Registry
+	packages         map[string]registeredPackage
 	quotas           providerQuotaCache
 	magiControls     delegate.MagiControlClient
 	sessionControls  *delegate.SessionControlRegistry
@@ -273,6 +275,10 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 	if err := s.initSetupBootstrap(cfg); err != nil {
 		return nil, err
 	}
+	if err := s.RegisterPackages(cfg.Packages...); err != nil {
+		s.Close()
+		return nil, err
+	}
 	s.registerRoutes()
 	if svc != nil && (svc.HasInvestigationEngine() || svc.HasBackMergeActions()) {
 		go s.watchBackMerges()
@@ -296,6 +302,11 @@ func (s *Server) OpenToken() string {
 
 // Close cancels background auto-investigation tasks and waits for clean shutdown.
 func (s *Server) Close() {
+	s.settingsMu.Lock()
+	for id := range s.packages {
+		s.unregisterPackageLocked(id)
+	}
+	s.settingsMu.Unlock()
 	s.caseExecMu.Lock()
 	var stranded []*queuedCaseSolve
 	for _, q := range s.seatQueues {

@@ -34,7 +34,7 @@ test('MilestoneKanban and MilestoneDetailModal link verification_case_id and sho
   );
   assert.match(kanban, /str\(m,\s*"verification_case_id"\)/);
   assert.match(kanban, /ms-verify-case-link/);
-  assert.match(kanban, /Host\.go\("\/cases\/"\s*\+\s*URL\.encodePathSegment\(verificationCaseId\)\)/);
+  assert.match(kanban, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\("\/cases\/"\s*\+\s*URL\.encodePathSegment\(verificationCaseId\)\)/);
   assert.match(modal, /str\(m,\s*"verification_case_id"\)/);
   assert.match(modal, /ms-verify-case-link/);
   assert.match(modal, /MilestoneKanban\.renderVerification\(subMeta, m, mRel\)/);

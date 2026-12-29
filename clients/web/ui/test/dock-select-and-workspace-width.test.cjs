@@ -276,3 +276,19 @@ test('CASE-NERV-1149: md-outlined-select and non-textarea md-outlined-text-field
   assert.ok(bundleJs.includes('attachShadowRule("md-outlined-text-field", textFieldResizeCSS)'), 'assembled console.js must include textFieldResizeCSS');
   assert.ok(bundleCss.includes('md-outlined-text-field:not([type="textarea"])'), 'assembled console.css must include non-textarea resize guard');
 });
+
+test('CASE-NERV-1274: #dock-seat.has-unread-others::after unread point is positioned inside dropdown before chevron with label padding clearance', () => {
+  const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
+  const guardJs = read('shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js');
+  const bundleCss = read('shell-ui/src/main/webapp/console.css');
+
+  const dotBlock = dockCss.match(/md-outlined-select#dock-seat\.has-unread-others::after\s*\{[^}]*\}/s);
+  assert.ok(dotBlock, '40-agent-dock.css must style md-outlined-select#dock-seat.has-unread-others::after');
+  assert.match(dotBlock[0], /top:\s*50%;/, 'unread dot must be vertically centered inside #dock-seat');
+  assert.match(dotBlock[0], /transform:\s*translateY\(-50%\);/, 'unread dot must translateY(-50%)');
+  assert.match(dotBlock[0], /right:\s*34px;/, 'unread dot must sit inside #dock-seat to the left of the trailing chevron');
+  assert.doesNotMatch(dotBlock[0], /(?:top|right):\s*-[0-9]/, 'unread dot must NOT protrude outside #dock-seat with negative top/right');
+
+  assert.match(guardJs, /:host\(\.dock-seat\.has-unread-others\)\s+#label\s*\{[^}]*padding-inline-end:\s*20px\s*!important;/s, 'shadow label must reserve trailing padding for inner unread dot');
+  assert.match(bundleCss, /md-outlined-select#dock-seat\.has-unread-others::after\s*\{[^}]*right:\s*34px;/s, 'assembled console.css must include inner unread dot positioning');
+});

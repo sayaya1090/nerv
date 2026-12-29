@@ -9730,6 +9730,7 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
     position: static;
     width: 100%;
     min-width: 0;
+    max-width: none;
     box-sizing: border-box;
     padding: 12px 14px;
     border: none;
@@ -9744,6 +9745,7 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
     gap: 8px;
     width: 100%;
     min-width: 0;
+    max-width: none;
     box-sizing: border-box;
     padding: 10px 12px 12px;
     border: none;
@@ -17830,13 +17832,13 @@ md-outlined-select#dock-seat.has-unread-others {
 md-outlined-select#dock-seat.has-unread-others::after {
   content: "";
   position: absolute;
-  top: -2px;
-  right: -2px;
-  width: 8px;
-  height: 8px;
+  top: 50%;
+  right: 34px;
+  transform: translateY(-50%);
+  width: 7px;
+  height: 7px;
   border-radius: 999px;
   background: var(--md-sys-color-primary);
-  box-shadow: 0 0 0 2px var(--md-sys-color-surface-container-low);
   pointer-events: none;
   z-index: 2;
 }

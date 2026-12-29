@@ -410,6 +410,21 @@ test('CASE-NERV-1283: dashboard cards adopt NERV HUD sharp shape tokens, corner 
   }
 });
 
+test('CASE-NERV-1279: dashboard and all shell CSS use color-theme attribute selectors with zero data-theme typos', () => {
+  const cssDir = path.join(__dirname, '../shell-ui/src/main/webapp/css');
+  const dashCss = fs.readFileSync(path.join(cssDir, '23-dashboard.css'), 'utf8');
+  const bundledCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  assert.match(dashCss, /:root\[color-theme="dark"\] \.dash\s*\{/, '23-dashboard.css must match :root[color-theme="dark"] .dash');
+  assert.match(dashCss, /@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[color-theme="light"\]\) \.dash\s*\{/, '23-dashboard.css must guard prefers-color-scheme with :root:not([color-theme="light"]) .dash');
+  assert.doesNotMatch(bundledCss, /data-theme/, 'assembled console.css must not contain data-theme selectors');
+
+  for (const file of fs.readdirSync(cssDir).filter(f => f.endsWith('.css'))) {
+    const src = fs.readFileSync(path.join(cssDir, file), 'utf8');
+    assert.doesNotMatch(src, /data-theme/, `${file} must use color-theme instead of data-theme`);
+  }
+});
+
 test('CASE-NERV-1150: dashboard uses stable per-section signatures excluding data.at/latest_output, patches topbar in-place, and splits grid sections cleanly', () => {
   const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
 

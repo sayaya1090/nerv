@@ -7660,6 +7660,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       :host(.dock-seat) #label {
         padding-inline-end: 8px !important;
       }
+      :host(.dock-seat.has-unread-others) #label {
+        padding-inline-end: 20px !important;
+      }
       md-menu {
         min-width: max(var(--__menu-min-width, 100%), min(max-content, 92vw)) !important;
         max-width: min(92vw, 760px) !important;

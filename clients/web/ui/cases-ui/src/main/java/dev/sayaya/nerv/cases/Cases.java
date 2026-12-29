@@ -39,6 +39,17 @@ import java.util.Set;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Cases implements EntryPoint {
+    final CasesGateway gateway;
+    static CasesGateway currentGateway = new HostCasesGateway();
+
+    public Cases() {
+        this(new HostCasesGateway());
+    }
+
+    Cases(CasesGateway gateway) {
+        this.gateway = gateway != null ? gateway : new HostCasesGateway();
+        currentGateway = this.gateway;
+    }
     boolean createOpen = false;
     final IssueFilters issueFilters = new IssueFilters();
     boolean triageOpen = false;
@@ -66,7 +77,7 @@ public class Cases implements EntryPoint {
     final CaseAdvancedOpsPanel advancedOpsPanel = new CaseAdvancedOpsPanel(this);
     final CaseStageGraph stageGraph = new CaseStageGraph(this);
 
-    public void onModuleLoad() { Host.register("cases", this::render); }
+    public void onModuleLoad() { Cases.currentGateway.register("cases", this::render); }
 
     void render(String source, String detail) {
         Observable<JsPropertyMap<Object>> casesSlice$ = Live.casesSlice();
@@ -86,14 +97,14 @@ public class Cases implements EntryPoint {
             rows.add(row);
         }
 
-        boolean canCreateCase = detail.isEmpty() && (Host.canManage() || bool(payload, "can_create_workspace_case"));
+        boolean canCreateCase = detail.isEmpty() && (Cases.currentGateway.canManage() || bool(payload, "can_create_workspace_case"));
         mountNewCaseHeadingCta(canCreateCase);
 
         if (rows.isEmpty()) {
             if (canCreateCase) {
                 panel("create", () -> createForm.renderCreateCasePanel(payload, true), suggestNextCaseId(payload), stableFields(payload, "deployment_tier", "seats", "workspace_seats", "workspace_projects", "active_releases", "zone", "can_create_workspace_case"));
             }
-            if (detail.isEmpty() && (Host.canManage() || bool(payload, "can_sync_workspace_issues") || !values(payload, "issues").isEmpty())) {
+            if (detail.isEmpty() && (Cases.currentGateway.canManage() || bool(payload, "can_sync_workspace_issues") || !values(payload, "issues").isEmpty())) {
                 JSONArray targets = new JSONArray();
                 panel("triage", () -> issueTriagePanel.renderIssueTriagePanel(payload, rows), targets, stableFields(payload, "issues", "seats", "deployment_tier", "connectors", "can_sync_workspace_issues", "can_create_workspace_case", "issues_syncing", "issues_syncing_connectors"));
             }
@@ -106,7 +117,7 @@ public class Cases implements EntryPoint {
             if (canCreateCase) {
                 panel("create", () -> createForm.renderCreateCasePanel(payload, false), suggestNextCaseId(payload), stableFields(payload, "deployment_tier", "seats", "workspace_seats", "workspace_projects", "active_releases", "zone", "can_create_workspace_case"));
             }
-            if (Host.canManage() || bool(payload, "can_sync_workspace_issues") || !values(payload, "issues").isEmpty()) {
+            if (Cases.currentGateway.canManage() || bool(payload, "can_sync_workspace_issues") || !values(payload, "issues").isEmpty()) {
                 JSONArray targets = new JSONArray();
                 for (JSONObject row : rows) {
                     if (!bool(row, "aborted")) targets.set(targets.size(), fields(row, "case_id", "zone", "goal"));
@@ -147,7 +158,7 @@ public class Cases implements EntryPoint {
             }
         });
         actions.insertBefore(btn, actions.firstChild);
-        Host.onPageCleanup(() -> {
+        Cases.currentGateway.onPageCleanup(() -> {
             Element cur = DomGlobal.document.getElementById("cases-new-cta-btn");
             if (cur != null && cur.parentNode != null) cur.parentNode.removeChild(cur);
         });
@@ -232,7 +243,7 @@ public class Cases implements EntryPoint {
                     Icons.inline(chip, Icons.ROCKET_SOLID);
                     chip.appendChild(DomGlobal.document.createTextNode(" " + text));
                     final String relDest = "/releases/" + URL.encodePathSegment(rid);
-                    chip.addEventListener("click", evt -> Host.go(relDest));
+                    chip.addEventListener("click", evt -> Cases.currentGateway.go(relDest));
                 }
             }, payload.get("active_releases"));
         }
@@ -282,7 +293,7 @@ public class Cases implements EntryPoint {
             panel("empty-active", () -> empty(Labels.t("cases.archiveEmpty", "현재 활성 칸반 보드의 케이스가 모두 아카이브되었습니다.")));
         }
 
-        if (!archivedRows.isEmpty() || (Host.canOperate() && finalizedCount > 0)) {
+        if (!archivedRows.isEmpty() || (Cases.currentGateway.canOperate() && finalizedCount > 0)) {
             JSONArray archInputs = new JSONArray();
             for (JSONObject r : archivedRows) {
                 archInputs.set(archInputs.size(), fields(r, "case_id", "goal", "details", "state", "aborted", "assigned_seat", "external_ref", "archived_at"));
@@ -318,7 +329,7 @@ public class Cases implements EntryPoint {
             setFieldValue(searchField, archiveQuery);
         }
 
-        if (Host.canOperate() && finalizedUnarchivedCount > 0) {
+        if (Cases.currentGateway.canOperate() && finalizedUnarchivedCount > 0) {
             HTMLElement bulkBtn = actionWithIcon(bar,
                     Labels.t("cases.archiveBulk", "완료 및 종결 일괄 아카이브") + " (" + finalizedUnarchivedCount + ")",
                     Host::archiveCompletedCases, false, Icons.BOX_ARCHIVE, false);
@@ -409,13 +420,13 @@ public class Cases implements EntryPoint {
 
                 HTMLElement acts = add(item, "div", "");
                 acts.className = "archived-case-actions";
-                if (Host.canOperate()) {
+                if (Cases.currentGateway.canOperate()) {
                     HTMLElement unarchBtn = actionWithIcon(acts, Labels.t("cases.unarchive", "아카이브 해제"),
-                            () -> Host.archiveCase(id, false), false, Icons.ROTATE_LEFT, false);
+                            () -> Cases.currentGateway.archiveCase(id, false), false, Icons.ROTATE_LEFT, false);
                     unarchBtn.classList.add("unarchive-case-btn");
                 }
                 actionWithIcon(acts, Labels.t("cases.s010", "상세 보기"),
-                        () -> Host.go("/cases/" + URL.encodePathSegment(id)), false, Icons.ARROW_RIGHT, true);
+                        () -> Cases.currentGateway.go("/cases/" + URL.encodePathSegment(id)), false, Icons.ARROW_RIGHT, true);
             }
             countEl.textContent = Labels.t("cases.archiveResultCount", "표시 ")
                     + shown + " / " + archivedRows.size() + Labels.t("cases.s005", "건");
@@ -442,7 +453,7 @@ public class Cases implements EntryPoint {
         List<JSONValue> activeRuns = values(row, "active_runs");
         List<JSONValue> steerNotes = values(row, "steering_notes");
         List<CaseStepItem> caseSteps = parseCaseSteps(row);
-        Runnable openDetail = () -> Host.go("/cases/" + URL.encodePathSegment(id));
+        Runnable openDetail = () -> Cases.currentGateway.go("/cases/" + URL.encodePathSegment(id));
         HTMLElement c = cardIn(root(), id, str(row, "goal"), stateLabel(state), stateTone(state));
         c.classList.add("kcard");
         c.setAttribute("data-case-id", id);
@@ -527,14 +538,14 @@ public class Cases implements EntryPoint {
         }
         HTMLElement cardFoot = add(c, "footer", "");
         boolean isFinal = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
-        if (Host.canOperate() && !isFinal) {
+        if (Cases.currentGateway.canOperate() && !isFinal) {
             HTMLElement steerBtn = actionWithIcon(cardFoot, Labels.t("cases.s148", "추가 지시 보내기"),
-                    () -> Host.openCaseSteer(id), "at_risk".equals(state), Icons.COMPASS_DRAFTING, false);
+                    () -> Cases.currentGateway.openCaseSteer(id), "at_risk".equals(state), Icons.COMPASS_DRAFTING, false);
             steerBtn.classList.add("case-steer-shortcut-btn");
         }
-        if (Host.canOperate() && bool(row, "can_archive")) {
+        if (Cases.currentGateway.canOperate() && bool(row, "can_archive")) {
             HTMLElement archBtn = actionWithIcon(cardFoot, Labels.t("cases.archive", "아카이브"),
-                    () -> Host.archiveCase(id, true), false, Icons.BOX_ARCHIVE, false);
+                    () -> Cases.currentGateway.archiveCase(id, true), false, Icons.BOX_ARCHIVE, false);
             archBtn.classList.add("archive-case-btn");
         }
         actionWithIcon(cardFoot, Labels.t("cases.s010", "상세 보기"), openDetail, false, Icons.ARROW_RIGHT, true);
@@ -738,12 +749,12 @@ public class Cases implements EntryPoint {
                 badge.appendChild(DomGlobal.document.createTextNode(Labels.t("cases.protectedAllowedShort", "보호 경로 승인됨")));
             } else if (bool(row, "protected_paths_pending")) {
                 HTMLElement pendBtn = actionWithIcon(target, Labels.t("cases.protectedPendingShort", "보호 경로 대기 중"),
-                        () -> Host.go("/inbox"), false, Icons.SHIELD_CHECK, false);
+                        () -> Cases.currentGateway.go("/inbox"), false, Icons.SHIELD_CHECK, false);
                 pendBtn.id = "pending-protected-paths-btn";
                 pendBtn.setAttribute("title", Labels.t("cases.protectedPending", "보호 경로 승인 대기 중 (수신함)"));
             } else {
                 HTMLElement reqBtn = actionWithIcon(target, Labels.t("cases.requestProtectedPathsShort", "보호 경로 요청"),
-                        () -> Host.requestProtectedPaths(caseId, ""), false, Icons.SHIELD_CHECK, false);
+                        () -> Cases.currentGateway.requestProtectedPaths(caseId, ""), false, Icons.SHIELD_CHECK, false);
                 reqBtn.id = "request-protected-paths-btn";
                 reqBtn.setAttribute("title", Labels.t("cases.requestProtectedPaths", "보호 경로 쓰기 승인 요청 (.github 등)"));
             }
@@ -753,7 +764,7 @@ public class Cases implements EntryPoint {
         if (compactFold) {
             HTMLElement topBar = add(solveBox, "div", "");
             topBar.className = "form-actions case-solve-actions";
-            HTMLElement inlineBack = actionWithIcon(topBar, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
+            HTMLElement inlineBack = actionWithIcon(topBar, Labels.t("cases.s022", "목록으로"), () -> Cases.currentGateway.go("/cases"), false, Icons.ARROW_LEFT, false);
             inlineBack.classList.add("case-solve-back-btn");
 
             HTMLElement topRight = add(topBar, "div", "");
@@ -855,7 +866,7 @@ public class Cases implements EntryPoint {
             } else {
                 solveSessPicker.box.selectExisting(sess);
             }
-            Host.solveCase(caseId, sid, sess, fieldValue(solveBranchInput), fieldValue(solveMemo), resetFresh, jsonStr -> {});
+            Cases.currentGateway.solveCase(caseId, sid, sess, fieldValue(solveBranchInput), fieldValue(solveMemo), resetFresh, jsonStr -> {});
         };
 
         if (compactFold) {
@@ -869,7 +880,7 @@ public class Cases implements EntryPoint {
         } else {
             HTMLElement solveActions = add(solveBox, "div", "");
             solveActions.className = "form-actions case-solve-actions";
-            HTMLElement inlineBack = actionWithIcon(solveActions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
+            HTMLElement inlineBack = actionWithIcon(solveActions, Labels.t("cases.s022", "목록으로"), () -> Cases.currentGateway.go("/cases"), false, Icons.ARROW_LEFT, false);
             inlineBack.classList.add("case-solve-back-btn");
 
             HTMLElement solveRight = add(solveActions, "div", "");
@@ -1073,7 +1084,7 @@ public class Cases implements EntryPoint {
             if (spentMin > 0) {
                 progress(c, spentMin, maxMin);
             }
-            if (showFullLimits && !isFinal && Host.canOperate()) {
+            if (showFullLimits && !isFinal && Cases.currentGateway.canOperate()) {
                 String cid = str(row, "case_id");
                 if (!cid.isEmpty()) {
                     HTMLElement extBar = add(c, "div", "");
@@ -1092,7 +1103,7 @@ public class Cases implements EntryPoint {
                         btn.setAttribute("type", "button");
                         btn.setAttribute("data-extend-minutes", String.valueOf(addMin));
                         btn.className = "case-budget-preset-btn";
-                        btn.addEventListener("click", evt -> Host.extendCaseBudget(cid, addMin));
+                        btn.addEventListener("click", evt -> Cases.currentGateway.extendCaseBudget(cid, addMin));
                     }
                 }
             }
@@ -1131,7 +1142,7 @@ public class Cases implements EntryPoint {
     }
 
     void caseLink(HTMLElement parent,String label,String id) {
-        actionWithIcon(parent,label,() -> Host.go("/cases/" + URL.encodePathSegment(id)),false,Icons.ARROW_RIGHT,true);
+        actionWithIcon(parent,label,() -> Cases.currentGateway.go("/cases/" + URL.encodePathSegment(id)),false,Icons.ARROW_RIGHT,true);
     }
 
     static int operationalLane(String state, boolean hasActiveRun, boolean hasOutputs) {

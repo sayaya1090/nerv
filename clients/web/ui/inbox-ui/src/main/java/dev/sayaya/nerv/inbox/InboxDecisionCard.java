@@ -155,12 +155,12 @@ final class InboxDecisionCard {
             HTMLElement lineage = dev.sayaya.nerv.components.LineageBar.create(c, Labels.t("inbox.lineageAria", "결정 대상 관계 경로"));
             if (!caseId.isEmpty()) {
                 dev.sayaya.nerv.components.LineageBar.addNode(lineage, Icons.FOLDER_OPEN, caseId, "active", false,
-                        () -> Host.go("/cases/" + URL.encodePathSegment(caseId)));
+                        () -> Inbox.currentGateway.go("/cases/" + URL.encodePathSegment(caseId)));
             }
             if (!lineageSeat.isEmpty()) {
                 final String seatDest = "/companions/" + URL.encodePathSegment(lineageSeat);
                 dev.sayaya.nerv.components.LineageBar.addNode(lineage, Icons.USERS, seatDisplayName(payload, lineageSeat), "neutral", false,
-                        () -> Host.go(seatDest));
+                        () -> Inbox.currentGateway.go(seatDest));
                 JSONObject seatDossiersMap = obj(payload, "seat_dossiers");
                 JSONObject dos = seatDossiersMap == null ? null : obj(seatDossiersMap, lineageSeat);
                 if (dos != null) {
@@ -170,7 +170,7 @@ final class InboxDecisionCard {
                     String dosLabel = formatDossierChipLabel(principlesCnt, correctionsCnt, maturityLevel);
                     if (!dosLabel.isEmpty()) {
                         HTMLElement dosNode = dev.sayaya.nerv.components.LineageBar.addNode(lineage, Icons.LIGHTBULB,
-                                dosLabel, "warn", false, () -> Host.go(seatDest));
+                                dosLabel, "warn", false, () -> Inbox.currentGateway.go(seatDest));
                         if (dosNode != null) {
                             dosNode.classList.add("inbox-dossier-chip");
                             dosNode.setAttribute("data-dossier-seat", lineageSeat);
@@ -182,7 +182,7 @@ final class InboxDecisionCard {
             if (!lineageRelId.isEmpty()) {
                 final String relDest = lineageRelRoute;
                 dev.sayaya.nerv.components.LineageBar.addNode(lineage, Icons.ROCKET_SOLID, lineageRelId, "done", false,
-                        () -> Host.go(relDest));
+                        () -> Inbox.currentGateway.go(relDest));
             }
         }
         if (!caseId.isEmpty()) {
@@ -195,7 +195,7 @@ final class InboxDecisionCard {
                 hdrCode.setAttribute("tabindex", "0");
                 Icons.inline(hdrCode, Icons.FOLDER_OPEN);
                 hdrCode.appendChild(DomGlobal.document.createTextNode(origCode));
-                Runnable openCase = () -> Host.go("/cases/" + URL.encodePathSegment(caseId));
+                Runnable openCase = () -> Inbox.currentGateway.go("/cases/" + URL.encodePathSegment(caseId));
                 hdrCode.addEventListener("click", evt -> openCase.run());
                 EntityLinks.bindKeyboardLink(hdrCode, openCase);
             }
@@ -219,7 +219,7 @@ final class InboxDecisionCard {
                     targetRoute = "/releases/" + URL.encodePathSegment(refId);
                 }
                 final String relRoute = targetRoute;
-                Runnable openRel = () -> Host.go(relRoute);
+                Runnable openRel = () -> Inbox.currentGateway.go(relRoute);
                 hdrCode.addEventListener("click", evt -> openRel.run());
                 EntityLinks.bindKeyboardLink(hdrCode, openRel);
             }
@@ -475,7 +475,7 @@ final class InboxDecisionCard {
                 });
                 send.addEventListener("click",evt -> {
                     String answer=fieldValue(input).trim();
-                    if (!answer.isEmpty()) Host.resolveQuick(caseId,id,key,host.currentSnapshotToken(),answer);
+                    if (!answer.isEmpty()) Inbox.currentGateway.resolveQuick(caseId,id,key,host.currentSnapshotToken(),answer);
                 });
                 continue;
             }
@@ -539,7 +539,7 @@ final class InboxDecisionCard {
                 String snapshot = host.currentSnapshotToken();
                 if (highRisk && isApproval && !alreadyResolved) {
                     String confirmLabel = buildHighRiskConfirmLabel(label, str(row, "ref_id"), evItems);
-                    Runnable openConfirm = () -> Host.resolve(caseId, id, key, confirmLabel, host.currentSnapshotToken(), host.evidenceTokens.getOrDefault(cardKey, ""));
+                    Runnable openConfirm = () -> Inbox.currentGateway.resolve(caseId, id, key, confirmLabel, host.currentSnapshotToken(), host.evidenceTokens.getOrDefault(cardKey, ""));
                     if (!host.hasFreshToken(cardKey)) {
                         if (evGateHolder[0] != null) evGateHolder[0].open = true;
                         host.collapsedEvidenceGates.remove(cardKey);
@@ -553,14 +553,14 @@ final class InboxDecisionCard {
                     if (isEditableCaseProposal && "admit_case".equals(key)) {
                         JSONObject ov = proposalEditor.buildAdmitOverrides(cardKey, proposalBaseline);
                         if (!ov.keySet().isEmpty()) {
-                            Host.resolveCaseProposal(caseId, id, key, snapshot, ov.toString());
+                            Inbox.currentGateway.resolveCaseProposal(caseId, id, key, snapshot, ov.toString());
                             return;
                         }
                     }
-                    Host.resolveQuick(caseId, id, key, snapshot, "");
+                    Inbox.currentGateway.resolveQuick(caseId, id, key, snapshot, "");
                     return;
                 }
-                Host.resolve(caseId, id, key, label, snapshot, host.evidenceTokens.getOrDefault(cardKey, ""));
+                Inbox.currentGateway.resolve(caseId, id, key, label, snapshot, host.evidenceTokens.getOrDefault(cardKey, ""));
             });
         }
         if (drawerDetails != null) {
@@ -573,7 +573,7 @@ final class InboxDecisionCard {
             for (JSONObject opt : clarifySecondary) {
                 String key = str(opt, "option_id");
                 String label = str(opt, "label");
-                actionWithIcon(controls, label, () -> Host.resolveQuick(caseId, id, key, host.currentSnapshotToken(), ""), false,
+                actionWithIcon(controls, label, () -> Inbox.currentGateway.resolveQuick(caseId, id, key, host.currentSnapshotToken(), ""), false,
                         "complete_without_changes".equals(key) ? Icons.CHECK : Icons.ARROW_RIGHT, false);
             }
             for (JSONValue item : sysActions) {
@@ -584,9 +584,9 @@ final class InboxDecisionCard {
                         ? (kindEnum.isCaseProposal() ? Labels.t("inbox.s061", "제안 기각") : Labels.t("inbox.s020", "케이스 중단"))
                         : key);
                 if ("defer".equals(key)) {
-                    actionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, host.currentSnapshotToken(), ""), false, Icons.CLOCK, false);
+                    actionWithIcon(controls, label, () -> Inbox.currentGateway.resolve(caseId, id, key, label, host.currentSnapshotToken(), ""), false, Icons.CLOCK, false);
                 } else {
-                    actionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, host.currentSnapshotToken(), ""), false, "abort_case".equals(key) ? Icons.BAN : null, false);
+                    actionWithIcon(controls, label, () -> Inbox.currentGateway.resolve(caseId, id, key, label, host.currentSnapshotToken(), ""), false, "abort_case".equals(key) ? Icons.BAN : null, false);
                 }
             }
         }
