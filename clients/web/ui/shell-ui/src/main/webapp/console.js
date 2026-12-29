@@ -10425,6 +10425,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     {
       id: "core_exec",
       initialOnly: false,
+      modes: ["initial", "workspace", "join_cluster"],
       titleKey: "setup.modGroup.coreExec.title",
       descKey: "setup.modGroup.coreExec.desc",
       badgeKey: "setup.modGroup.coreExec.badge",
@@ -10432,6 +10433,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     {
       id: "automation",
       initialOnly: false,
+      modes: ["initial", "workspace"],
       titleKey: "setup.modGroup.automation.title",
       descKey: "setup.modGroup.automation.desc",
       badgeKey: "setup.modGroup.automation.badge",
@@ -10439,6 +10441,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     {
       id: "node_ext",
       initialOnly: true,
+      modes: ["initial"],
       titleKey: "setup.modGroup.nodeExt.title",
       descKey: "setup.modGroup.nodeExt.desc",
       badgeKey: "setup.modGroup.nodeExt.badge",
@@ -10447,8 +10450,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   const PROVISION_FORK_MODULES = [
     {
+      contract_version: 1,
       id: "repo",
       group: "core_exec",
+      modes: ["initial", "workspace", "join_cluster"],
+      order: 10,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.repo.title",
+        summary_key: "setup.mod.repo.summary",
+        on_key: "setup.mod.repo.whenOn",
+        off_key: "setup.mod.repo.whenOff",
+        short_key: "setup.wizard.step.repo",
+        what_key: "setup.sec.repo.what",
+        define_key: "setup.sec.repo.define",
+        workflow_key: "setup.sec.repo.workflow",
+      },
+      step_id: "repo",
+      extension_points: ["onboarding"],
+      later_path: "/settings",
       initialOnly: false,
       toggleKey: "enableRepo",
       checkboxId: "prov-mod-repo",
@@ -10460,8 +10482,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       offKey: "setup.mod.repo.whenOff",
     },
     {
+      contract_version: 1,
       id: "seats",
       group: "core_exec",
+      modes: ["initial", "workspace", "join_cluster"],
+      order: 20,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.seats.title",
+        summary_key: "setup.mod.seats.summary",
+        on_key: "setup.mod.seats.whenOn",
+        off_key: "setup.mod.seats.whenOff",
+        short_key: "setup.wizard.step.seats",
+        what_key: "setup.sec.seats.what",
+        define_key: "setup.sec.seats.define",
+        workflow_key: "setup.sec.seats.workflow",
+      },
+      step_id: "seats",
+      extension_points: ["onboarding"],
+      later_path: "/companions",
       initialOnly: false,
       toggleKey: "enableSeat",
       checkboxId: "prov-mod-seats",
@@ -10473,8 +10514,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       offKey: "setup.mod.seats.whenOff",
     },
     {
+      contract_version: 1,
       id: "connector",
       group: "automation",
+      modes: ["initial", "workspace"],
+      order: 30,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.connector.title",
+        summary_key: "setup.mod.connector.summary",
+        on_key: "setup.mod.connector.whenOn",
+        off_key: "setup.mod.connector.whenOff",
+        short_key: "setup.wizard.step.connector",
+        what_key: "setup.sec.connector.what",
+        define_key: "setup.sec.connector.define",
+        workflow_key: "setup.sec.connector.workflow",
+      },
+      step_id: "connector",
+      extension_points: ["onboarding"],
+      later_path: "/settings",
       initialOnly: false,
       toggleKey: "enableConnector",
       checkboxId: "prov-mod-connector",
@@ -10486,8 +10546,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       offKey: "setup.mod.connector.whenOff",
     },
     {
+      contract_version: 1,
       id: "stages",
       group: "automation",
+      modes: ["initial", "workspace"],
+      order: 40,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.stages.title",
+        summary_key: "setup.mod.stages.summary",
+        on_key: "setup.mod.stages.whenOn",
+        off_key: "setup.mod.stages.whenOff",
+        short_key: "setup.wizard.step.stages",
+        what_key: "setup.sec.stages.what",
+        define_key: "setup.sec.stages.define",
+        workflow_key: "setup.sec.stages.workflow",
+      },
+      step_id: "stages",
+      extension_points: ["onboarding"],
+      later_path: "/releases/stages",
       initialOnly: false,
       toggleKey: "enableStages",
       checkboxId: "prov-mod-stages",
@@ -10499,8 +10578,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       offKey: "setup.mod.stages.whenOff",
     },
     {
+      contract_version: 1,
       id: "endpoint",
       group: "node_ext",
+      modes: ["initial"],
+      order: 50,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.endpoint.title",
+        summary_key: "setup.mod.endpoint.summary",
+        on_key: "setup.mod.endpoint.whenOn",
+        off_key: "setup.mod.endpoint.whenOff",
+        short_key: "setup.wizard.step.endpoint",
+        what_key: "setup.sec.endpoint.what",
+        define_key: "setup.sec.endpoint.define",
+        workflow_key: "setup.sec.endpoint.workflow",
+      },
+      step_id: "endpoint",
+      extension_points: ["onboarding"],
+      later_path: "/settings",
       initialOnly: true,
       toggleKey: "enableEndpoint",
       checkboxId: "prov-mod-endpoint",
@@ -10512,8 +10610,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       offKey: "setup.mod.endpoint.whenOff",
     },
     {
+      contract_version: 1,
       id: "vault",
       group: "node_ext",
+      modes: ["initial"],
+      order: 60,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.vault.title",
+        summary_key: "setup.mod.vault.summary",
+        on_key: "setup.mod.vault.whenOn",
+        off_key: "setup.mod.vault.whenOff",
+        short_key: "setup.wizard.step.vault",
+        what_key: "setup.sec.vault.what",
+        define_key: "setup.sec.vault.define",
+        workflow_key: "setup.sec.vault.workflow",
+      },
+      step_id: "vault",
+      extension_points: ["onboarding"],
+      later_path: "/settings",
       initialOnly: true,
       toggleKey: "enableVault",
       checkboxId: "prov-mod-vault",
@@ -10526,14 +10643,241 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     },
   ];
 
-  function getForkModulesForMode(mode) {
-    const isInitial = mode === "initial";
-    return PROVISION_FORK_MODULES.filter(m => isInitial || !m.initialOnly);
+  const ONBOARDING_FEATURE_CONTRACT_VERSION = 1;
+  const ONBOARDING_SUPPORTED_MODES = ["initial", "workspace", "join_cluster"];
+  const ONBOARDING_SUPPORTED_MODE_SET = new Set(ONBOARDING_SUPPORTED_MODES);
+  const ONBOARDING_BUILTIN_API_KEYS = Object.freeze({
+    repo: "repos",
+    seats: "seats",
+    connector: "integrations",
+    stages: "stages",
+    endpoint: "endpoints",
+    vault: "vaults",
+  });
+  const ONBOARDING_EXTENSION_GROUP = Object.freeze({
+    id: "extensions",
+    initialOnly: false,
+    modes: ["initial", "workspace", "join_cluster"],
+    titleKey: "setup.modGroup.extensions.title",
+    descKey: "setup.modGroup.extensions.desc",
+    badgeKey: "setup.modGroup.extensions.badge",
+  });
+  const ONBOARDING_FEATURE_CATALOG = PROVISION_FORK_MODULES;
+
+  function resolveEffectiveOnboardingMode(mode, startMode = "standalone") {
+    if (startMode === "join_cluster") return "join_cluster";
+    return mode === "initial" ? "initial" : "workspace";
   }
 
-  function getForkGroupsForMode(mode) {
-    const isInitial = mode === "initial";
-    return PROVISION_FORK_GROUPS.filter(g => isInitial || !g.initialOnly);
+  function sanitizeFeatureDomToken(id) {
+    return String(id || "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "feature";
+  }
+
+  function normalizeOnboardingFeatureCatalog(rawCatalog = PROVISION_FORK_MODULES, opts = {}) {
+    const rejected = [];
+    if (!Array.isArray(rawCatalog) || rawCatalog.length === 0) {
+      return {features: [], rejected};
+    }
+    const grantedSet = Array.isArray(opts?.grantedPermissions)
+      ? new Set(opts.grantedPermissions.map(p => String(p || "").trim()).filter(Boolean))
+      : null;
+    const seenIds = new Set();
+    const preliminary = [];
+
+    rawCatalog.forEach((raw, declIdx) => {
+      if (!raw || typeof raw !== "object") {
+        rejected.push({index: declIdx, id: "", reason: "invalid_entry"});
+        return;
+      }
+      const id = String(raw.id || "").trim();
+      if (!id || /\s/.test(id)) {
+        rejected.push({index: declIdx, id, reason: "invalid_id"});
+        return;
+      }
+      if (seenIds.has(id)) {
+        rejected.push({index: declIdx, id, reason: "duplicate_id"});
+        return;
+      }
+      const contractVer = raw.contract_version === undefined ? ONBOARDING_FEATURE_CONTRACT_VERSION : Number(raw.contract_version);
+      if (contractVer !== ONBOARDING_FEATURE_CONTRACT_VERSION) {
+        rejected.push({index: declIdx, id, reason: "unsupported_contract_version"});
+        return;
+      }
+      const extPoints = Array.isArray(raw.extension_points) ? raw.extension_points.map(e => String(e || "").trim()) : ["onboarding"];
+      if (!extPoints.includes("onboarding")) {
+        rejected.push({index: declIdx, id, reason: "unsupported_extension_point"});
+        return;
+      }
+      let modes = [];
+      if (Array.isArray(raw.modes)) {
+        modes = raw.modes.map(m => String(m || "").trim()).filter(m => ONBOARDING_SUPPORTED_MODE_SET.has(m));
+      } else {
+        modes = raw.initialOnly ? ["initial"] : ["initial", "workspace"];
+      }
+      if (modes.length === 0) {
+        rejected.push({index: declIdx, id, reason: "unsupported_mode"});
+        return;
+      }
+      const permissions = Array.isArray(raw.permissions) ? raw.permissions.map(p => String(p || "").trim()).filter(Boolean) : [];
+      if (permissions.length > 0 && (!grantedSet || permissions.some(p => !grantedSet.has(p)))) {
+        rejected.push({index: declIdx, id, reason: "missing_permission"});
+        return;
+      }
+      const dependsOn = Array.isArray(raw.depends_on)
+        ? [...new Set(raw.depends_on.map(d => String(d || "").trim()).filter(Boolean))]
+        : [];
+      const order = Number.isFinite(Number(raw.order)) ? Number(raw.order) : ((declIdx + 1) * 100);
+      const domTok = sanitizeFeatureDomToken(id);
+      const i18n = (raw.i18n && typeof raw.i18n === "object") ? raw.i18n : {};
+      const titleKey = String(i18n.title_key || raw.titleKey || `setup.ext.${id}.title`);
+      const summaryKey = String(i18n.summary_key || raw.summaryKey || `setup.ext.${id}.summary`);
+      const onKey = String(i18n.on_key || raw.onKey || `setup.ext.${id}.whenOn`);
+      const offKey = String(i18n.off_key || raw.offKey || `setup.ext.${id}.whenOff`);
+      const shortKey = String(i18n.short_key || raw.shortKey || `setup.wizard.step.${id}`);
+      const whatKey = String(i18n.what_key || raw.whatKey || summaryKey);
+      const defineKey = String(i18n.define_key || raw.defineKey || onKey);
+      const workflowKey = String(i18n.workflow_key || raw.workflowKey || offKey);
+      const knownGroupIds = new Set(typeof PROVISION_FORK_GROUPS !== "undefined" ? PROVISION_FORK_GROUPS.map(g => g.id) : ["core_exec", "automation", "node_ext"]);
+      const rawGroup = String(raw.group || "").trim();
+      const group = knownGroupIds.has(rawGroup) ? rawGroup : "extensions";
+      const isBuiltin = Object.prototype.hasOwnProperty.call(ONBOARDING_BUILTIN_API_KEYS, id);
+
+      seenIds.add(id);
+      preliminary.push({
+        contract_version: ONBOARDING_FEATURE_CONTRACT_VERSION,
+        id,
+        group,
+        modes: [...new Set(modes)],
+        order,
+        depends_on: dependsOn,
+        permissions,
+        config_schema: (raw.config_schema && typeof raw.config_schema === "object") ? raw.config_schema : {type: "object"},
+        i18n: {
+          title_key: titleKey,
+          summary_key: summaryKey,
+          on_key: onKey,
+          off_key: offKey,
+          short_key: shortKey,
+          what_key: whatKey,
+          define_key: defineKey,
+          workflow_key: workflowKey,
+        },
+        step_id: String(raw.step_id || id).trim() || id,
+        extension_points: extPoints,
+        later_path: String(raw.later_path || raw.laterPath || "/settings"),
+        initialOnly: modes.length === 1 && modes[0] === "initial",
+        toggleKey: String(raw.toggleKey || `enableFeature_${domTok}`),
+        checkboxId: String(raw.checkboxId || `prov-mod-${domTok}`),
+        fieldPrefix: String(raw.fieldPrefix || `#prov-ext-${domTok}-`),
+        laterPath: String(raw.laterPath || raw.later_path || "/settings"),
+        titleKey,
+        summaryKey,
+        onKey,
+        offKey,
+        shortKey,
+        whatKey,
+        defineKey,
+        workflowKey,
+        isBuiltin,
+        apiKey: isBuiltin ? ONBOARDING_BUILTIN_API_KEYS[id] : "",
+        _declIdx: declIdx,
+      });
+    });
+
+    // Reject missing dependencies and cyclic dependencies while preserving valid features
+    const byId = new Map(preliminary.map(f => [f.id, f]));
+    const invalidIds = new Set();
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const f of preliminary) {
+        if (invalidIds.has(f.id)) continue;
+        for (const dep of f.depends_on) {
+          if (!byId.has(dep) || invalidIds.has(dep)) {
+            invalidIds.add(f.id);
+            rejected.push({index: f._declIdx, id: f.id, reason: "missing_dependency", dependency: dep});
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    const cyclicIds = new Set();
+    const visitState = new Map(); // 0=unvisited, 1=visiting, 2=done
+    const hasCycle = (id) => {
+      const st = visitState.get(id) || 0;
+      if (st === 1) return true;
+      if (st === 2) return false;
+      visitState.set(id, 1);
+      const f = byId.get(id);
+      if (f) {
+        for (const dep of f.depends_on) {
+          if (!invalidIds.has(dep) && hasCycle(dep)) {
+            visitState.set(id, 2);
+            return true;
+          }
+        }
+      }
+      visitState.set(id, 2);
+      return false;
+    };
+    for (const f of preliminary) {
+      if (invalidIds.has(f.id)) continue;
+      visitState.clear();
+      if (hasCycle(f.id)) {
+        cyclicIds.add(f.id);
+        rejected.push({index: f._declIdx, id: f.id, reason: "cyclic_dependency"});
+      }
+    }
+    for (const cid of cyclicIds) invalidIds.add(cid);
+    changed = true;
+    while (changed) {
+      changed = false;
+      for (const f of preliminary) {
+        if (invalidIds.has(f.id)) continue;
+        for (const dep of f.depends_on) {
+          if (!byId.has(dep) || invalidIds.has(dep)) {
+            invalidIds.add(f.id);
+            rejected.push({index: f._declIdx, id: f.id, reason: "missing_dependency", dependency: dep});
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+
+    const features = preliminary
+      .filter(f => !invalidIds.has(f.id))
+      .sort((a, b) => (a.order - b.order) || (a._declIdx - b._declIdx))
+      .map(({_declIdx, ...rest}) => rest);
+
+    return {features, rejected};
+  }
+
+  function getForkModulesForMode(mode, startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
+    const effectiveMode = resolveEffectiveOnboardingMode(mode, startMode);
+    const {features} = normalizeOnboardingFeatureCatalog(catalog, opts);
+    const modeFiltered = features.filter(m => m.modes.includes(effectiveMode));
+    const allowedIds = new Set(modeFiltered.map(m => m.id));
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const m of modeFiltered) {
+        if (!allowedIds.has(m.id)) continue;
+        if (m.depends_on.some(dep => !allowedIds.has(dep))) {
+          allowedIds.delete(m.id);
+          changed = true;
+        }
+      }
+    }
+    return modeFiltered.filter(m => allowedIds.has(m.id));
+  }
+
+  function getForkGroupsForMode(mode, startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
+    const activeMods = getForkModulesForMode(mode, startMode, catalog, opts);
+    const usedGroups = new Set(activeMods.map(m => m.group));
+    const allGroups = [...PROVISION_FORK_GROUPS, ONBOARDING_EXTENSION_GROUP];
+    return allGroups.filter(g => usedGroups.has(g.id));
   }
 
   function validateMultiRepos(rows = []) {
@@ -10707,10 +11051,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     },
   ];
 
-  function selectedModulesFromToggles(toggles = {}) {
+  function selectedModulesFromToggles(toggles = {}, catalog = PROVISION_FORK_MODULES, opts = {}) {
     const out = {};
-    for (const mod of PROVISION_FORK_MODULES) {
-      out[mod.id] = Boolean(toggles[mod.toggleKey]);
+    const {features} = normalizeOnboardingFeatureCatalog(catalog, opts);
+    for (const mod of features) {
+      out[mod.id] = Boolean(toggles[mod.toggleKey] || toggles[mod.id]);
     }
     return out;
   }
@@ -10771,7 +11116,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return "standalone";
   }
 
-  function getProvisionSteps(mode, selectedModules = {}, startMode = "standalone") {
+  function getProvisionSteps(mode, selectedModules = {}, startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
     const isInitial = mode === "initial";
     const isJoin = startMode === "join_cluster";
     const secById = Object.fromEntries(PROVISION_GUIDE_SECTIONS.map(s => [s.id, s]));
@@ -10809,23 +11154,36 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       workflowKey: hub.workflowKey,
     });
 
-    const allowedForkMods = isJoin
-      ? getForkModulesForMode(mode).filter(m => m.id === "repo" || m.id === "seats")
-      : getForkModulesForMode(mode);
-    const chosen = allowedForkMods.filter(m => Boolean(selectedModules && selectedModules[m.id]));
+    const allowedForkMods = getForkModulesForMode(mode, startMode, catalog, opts);
+    const selectedSet = new Set(allowedForkMods.filter(m => Boolean(selectedModules && selectedModules[m.id])).map(m => m.id));
+    // Ensure dependency consistency: if a feature's dependency is not selected, omit the dependent step
+    let depChanged = true;
+    while (depChanged) {
+      depChanged = false;
+      for (const m of allowedForkMods) {
+        if (!selectedSet.has(m.id)) continue;
+        if (m.depends_on.some(dep => !selectedSet.has(dep))) {
+          selectedSet.delete(m.id);
+          depChanged = true;
+        }
+      }
+    }
+    const chosen = allowedForkMods.filter(m => selectedSet.has(m.id));
     chosen.forEach((m, idx) => {
-      const sec = secById[m.id];
+      const sec = secById[m.step_id] || secById[m.id] || null;
       steps.push({
-        id: sec.id,
+        id: m.step_id || m.id,
+        featureId: m.id,
         phase: "fork",
         forkIndex: idx + 1,
         forkTotal: chosen.length,
         optional: true,
-        titleKey: sec.titleKey,
-        shortKey: `setup.wizard.step.${sec.id}`,
-        whatKey: sec.whatKey,
-        defineKey: sec.defineKey,
-        workflowKey: sec.workflowKey,
+        isBuiltin: Boolean(m.isBuiltin),
+        titleKey: sec ? sec.titleKey : m.titleKey,
+        shortKey: sec ? `setup.wizard.step.${sec.id}` : m.shortKey,
+        whatKey: sec ? sec.whatKey : m.whatKey,
+        defineKey: sec ? sec.defineKey : m.defineKey,
+        workflowKey: sec ? sec.workflowKey : m.workflowKey,
       });
     });
 
@@ -10842,17 +11200,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return steps;
   }
 
-  function createProvisionWizardState(mode, selectedModules = {}, startMode = "standalone") {
+  function createProvisionWizardState(mode, selectedModules = {}, startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
     const normalizedMode = mode === "initial" ? "initial" : "workspace";
     const normalizedStart = startMode === "join_cluster" ? "join_cluster" : "standalone";
     const sel = {};
-    for (const mod of getForkModulesForMode(normalizedMode)) {
+    for (const mod of getForkModulesForMode(normalizedMode, normalizedStart, catalog, opts)) {
       sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
     }
-    const steps = getProvisionSteps(normalizedMode, sel, normalizedStart);
+    const steps = getProvisionSteps(normalizedMode, sel, normalizedStart, catalog, opts);
     return {
       mode: normalizedMode,
       startMode: normalizedStart,
+      featureCatalog: catalog,
+      featureOpts: opts,
       selectedModules: sel,
       steps,
       index: 0,
@@ -10867,12 +11227,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (startMode) {
       state.startMode = startMode === "join_cluster" ? "join_cluster" : "standalone";
     }
+    const catalog = state.featureCatalog || PROVISION_FORK_MODULES;
+    const featureOpts = state.featureOpts || {};
     const sel = {};
-    for (const mod of getForkModulesForMode(state.mode)) {
+    for (const mod of getForkModulesForMode(state.mode, state.startMode || "standalone", catalog, featureOpts)) {
       sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
     }
     state.selectedModules = sel;
-    state.steps = getProvisionSteps(state.mode, sel, state.startMode || "standalone");
+    state.steps = getProvisionSteps(state.mode, sel, state.startMode || "standalone", catalog, featureOpts);
     const keepIdx = prevId ? state.steps.findIndex(s => s.id === prevId) : -1;
     if (keepIdx >= 0) {
       state.index = keepIdx;
@@ -10888,14 +11250,30 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!state || !Array.isArray(state.steps) || state.steps.length === 0) return state;
     const lastIdx = state.steps.length - 1;
     const cur = state.steps[state.index];
+    const catalog = state.featureCatalog || PROVISION_FORK_MODULES;
+    const featureOpts = state.featureOpts || {};
     if (action === "next" && state.index < lastIdx) {
       delete state.skipped[cur.id];
       state.index += 1;
     } else if ((action === "skip" || action === "drop") && cur && cur.phase === "fork") {
-      state.selectedModules[cur.id] = false;
+      const targetFeatureId = cur.featureId || cur.id;
+      state.selectedModules[targetFeatureId] = false;
       state.skipped[cur.id] = true;
+      const activeMods = getForkModulesForMode(state.mode, state.startMode || "standalone", catalog, featureOpts);
+      let depDrop = true;
+      while (depDrop) {
+        depDrop = false;
+        for (const m of activeMods) {
+          if (!state.selectedModules[m.id]) continue;
+          if (m.depends_on.some(dep => !state.selectedModules[dep])) {
+            state.selectedModules[m.id] = false;
+            state.skipped[m.step_id || m.id] = true;
+            depDrop = true;
+          }
+        }
+      }
       const curIdx = state.index;
-      state.steps = getProvisionSteps(state.mode, state.selectedModules, state.startMode || "standalone");
+      state.steps = getProvisionSteps(state.mode, state.selectedModules, state.startMode || "standalone", catalog, featureOpts);
       state.index = Math.min(curIdx, state.steps.length - 1);
     } else if (action === "prev" && state.index > 0) {
       state.index -= 1;
@@ -10912,15 +11290,117 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return state;
   }
 
-  function resolveProvisionModuleForSelector(selector) {
+  function buildOnboardingApiPayload(rawDraft = {}, selectedModules = {}, mode = "workspace", startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
+    const isInitial = mode === "initial";
+    const isJoin = startMode === "join_cluster";
+    const activeBuiltins = new Set(
+      getForkModulesForMode(mode, startMode, catalog, opts)
+        .filter(m => m.isBuiltin && Boolean(selectedModules && selectedModules[m.id]))
+        .map(m => m.id)
+    );
+
+    const payload = {
+      onboarding_version: 1,
+      dry_run: Boolean(rawDraft.dry_run),
+      workspace: rawDraft.workspace || {workspace_id: "", name: ""},
+    };
+    if (isInitial) {
+      payload.deployment_tier = String(rawDraft.deployment_tier || "hybrid-zones");
+    }
+    if (rawDraft.provisioning_harness) {
+      payload.provisioning_harness = String(rawDraft.provisioning_harness);
+    }
+    if (rawDraft.provisioning_model) {
+      payload.provisioning_model = String(rawDraft.provisioning_model);
+    }
+    if (isInitial && rawDraft.admin_username) {
+      payload.admin_username = String(rawDraft.admin_username);
+      payload.admin_password = String(rawDraft.admin_password || "");
+    }
+    if (isJoin && rawDraft.join_peer) {
+      payload.join_peer = rawDraft.join_peer;
+    }
+
+    // Explicit built-in serializer allowlist: unselected features and non-builtin mock extensions are NEVER sent.
+    if (activeBuiltins.has("repo") && Array.isArray(rawDraft.repos) && rawDraft.repos.length > 0) {
+      payload.repos = rawDraft.repos;
+    }
+    if (activeBuiltins.has("connector") && Array.isArray(rawDraft.integrations) && rawDraft.integrations.length > 0) {
+      payload.integrations = rawDraft.integrations;
+    }
+    if (activeBuiltins.has("endpoint") && Array.isArray(rawDraft.endpoints) && rawDraft.endpoints.length > 0) {
+      payload.endpoints = rawDraft.endpoints;
+    }
+    if (activeBuiltins.has("vault") && Array.isArray(rawDraft.vaults) && rawDraft.vaults.length > 0) {
+      payload.vaults = rawDraft.vaults;
+    }
+    if (activeBuiltins.has("seats") && Array.isArray(rawDraft.seats) && rawDraft.seats.length > 0) {
+      payload.seats = rawDraft.seats;
+    }
+    if (!isJoin && activeBuiltins.has("stages") && Array.isArray(rawDraft.stages) && rawDraft.stages.length > 0) {
+      payload.stages = rawDraft.stages.map(st => {
+        const clean = {...st};
+        delete clean.verification_runners;
+        if (!clean.pr_usage) {
+          clean.pr_usage = clean.ci_connector ? "allowed" : "forbidden";
+        }
+        if (!clean.back_merge_mode) {
+          clean.back_merge_mode = "disabled";
+        }
+        if (clean.pr_usage === "forbidden") {
+          clean.back_merge_mode = "disabled";
+        }
+        return clean;
+      });
+    }
+    return payload;
+  }
+
+  function evaluateOnboardingDryRunResponse(res, payload = {}) {
+    const isV1 = Number(res?.onboarding_version) === 1;
+    const hasV1Policies = Array.isArray(payload?.stages) && payload.stages.some(st =>
+      Boolean(st && (st.pr_usage || st.back_merge_mode || st.release_policy || (Array.isArray(st.milestones) && st.milestones.length > 0)))
+    );
+    if (!isV1) {
+      if (hasV1Policies) {
+        return {
+          isV1: false,
+          compatible: false,
+          legacyBlocked: true,
+          canSave: false,
+          readiness: "unknown",
+          stageResults: [],
+        };
+      }
+      return {
+        isV1: false,
+        compatible: true,
+        legacyBlocked: false,
+        canSave: Boolean(res?.valid),
+        readiness: "not_applicable",
+        stageResults: [],
+      };
+    }
+    return {
+      isV1: true,
+      compatible: true,
+      legacyBlocked: false,
+      canSave: Boolean(res?.valid),
+      readiness: String(res?.readiness || "not_applicable"),
+      stageResults: Array.isArray(res?.stage_results) ? res.stage_results : [],
+    };
+  }
+
+  function resolveProvisionModuleForSelector(selector, catalog = PROVISION_FORK_MODULES, opts = {}) {
     const sel = String(selector || "").trim();
     if (!sel) return {stepId: "", moduleId: "", autoEnable: false};
-    for (const mod of PROVISION_FORK_MODULES) {
+    const {features} = normalizeOnboardingFeatureCatalog(catalog, opts);
+    for (const mod of features) {
       if (sel === "#" + mod.checkboxId) {
         return {stepId: "modules", moduleId: mod.id, autoEnable: false};
       }
       if (sel.startsWith(mod.fieldPrefix)) {
-        return {stepId: mod.id, moduleId: mod.id, autoEnable: true};
+        return {stepId: mod.step_id || mod.id, moduleId: mod.id, autoEnable: true};
       }
     }
     if (sel.startsWith("#prov-join-")) return {stepId: "join_cluster", moduleId: "", autoEnable: false};
@@ -11154,6 +11634,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       history.replaceState(null, "", buildAppURL("/setup"));
     }
 
+    const featureCatalog = Array.isArray(opts.featureCatalog) ? opts.featureCatalog : PROVISION_FORK_MODULES;
+    const featureOpts = (opts.featureOpts && typeof opts.featureOpts === "object") ? opts.featureOpts : {};
     const toggles = {
       enableAdmin: false,
       enableRepo: true,
@@ -11165,8 +11647,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
     const wizard = createProvisionWizardState(
       isInitial ? "initial" : "workspace",
-      selectedModulesFromToggles(toggles),
-      initialStartMode
+      selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
+      initialStartMode,
+      featureCatalog,
+      featureOpts
     );
     const provState = {
       selectedHarness: "",
@@ -11666,22 +12150,57 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const repoEntries = [];
     const seatEntries = [];
-    const allStepsCatalog = getProvisionSteps(isInitial ? "initial" : "workspace", {
-      repo: true, seats: true, connector: true, stages: true, endpoint: true, vault: true,
-    });
+    const allNormalizedFeatures = normalizeOnboardingFeatureCatalog(featureCatalog, featureOpts).features;
+    const allSelectedMap = Object.fromEntries(allNormalizedFeatures.map(f => [f.id, true]));
+    const allStepsCatalog = getProvisionSteps(isInitial ? "initial" : "workspace", allSelectedMap, "standalone", featureCatalog, featureOpts);
     const stepById = Object.fromEntries(allStepsCatalog.map(s => [s.id, s]));
-    const joinSteps = getProvisionSteps(isInitial ? "initial" : "workspace", {}, "join_cluster");
+    const joinSteps = getProvisionSteps(isInitial ? "initial" : "workspace", {}, "join_cluster", featureCatalog, featureOpts);
     const jc = joinSteps.find(s => s.id === "join_cluster");
     if (jc) stepById.join_cluster = jc;
     const stepIndexOf = (id) => Math.max(0, wizard.steps.findIndex(s => s.id === id));
 
     const setForkModuleSelected = (modId, checked, optsMod = {}) => {
-      const mod = getForkModulesForMode(wizard.mode).find(m => m.id === modId);
+      const modeMods = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts);
+      const mod = modeMods.find(m => m.id === modId);
       if (!mod) return;
       const nextVal = Boolean(checked);
       toggles[mod.toggleKey] = nextVal;
-      if (nextVal) delete wizard.skipped[modId];
-      else clearStepErrors(modId);
+      if (nextVal) {
+        delete wizard.skipped[mod.step_id || modId];
+        for (const depId of mod.depends_on || []) {
+          const depMod = modeMods.find(m => m.id === depId);
+          if (depMod && !toggles[depMod.toggleKey]) {
+            toggles[depMod.toggleKey] = true;
+            const depCtrl = moduleCardControls[depMod.id];
+            if (depCtrl) {
+              depCtrl.checkbox.checked = true;
+              depCtrl.card.classList.add("is-selected");
+            }
+          }
+        }
+      } else {
+        clearStepErrors(mod.step_id || modId);
+        let depCleared = true;
+        while (depCleared) {
+          depCleared = false;
+          for (const m of modeMods) {
+            if (!toggles[m.toggleKey]) continue;
+            if ((m.depends_on || []).some(depId => {
+              const dm = modeMods.find(x => x.id === depId);
+              return !dm || !toggles[dm.toggleKey];
+            })) {
+              toggles[m.toggleKey] = false;
+              clearStepErrors(m.step_id || m.id);
+              const depCtrl = moduleCardControls[m.id];
+              if (depCtrl) {
+                depCtrl.checkbox.checked = false;
+                depCtrl.card.classList.remove("is-selected");
+              }
+              depCleared = true;
+            }
+          }
+        }
+      }
       const ctrl = moduleCardControls[modId];
       if (ctrl) {
         ctrl.checkbox.checked = nextVal;
@@ -11694,7 +12213,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       if (!optsMod.skipSync) {
         provState.lastForkToggledId = nextVal ? modId : "";
-        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles), optsMod.stayOnId || "");
+        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts), optsMod.stayOnId || "");
         syncWizardView("none");
       }
     };
@@ -11852,7 +12371,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const applyStartMode = (nextMode) => {
         standaloneCard.classList.toggle("is-selected", nextMode === "standalone");
         joinCard.classList.toggle("is-selected", nextMode === "join_cluster");
-        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles), "node", nextMode);
+        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts), "node", nextMode);
         syncWizardView();
       };
       standaloneCard.onclick = () => applyStartMode("standalone");
@@ -11910,7 +12429,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         syncProvisionWizardSteps(
           wizard,
-          selectedModulesFromToggles(toggles),
+          selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
           nextMode === "join_cluster" ? "join_cluster" : "workspace",
           nextMode
         );
@@ -12115,14 +12634,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     modulesGroupsWrap.id = "provision-modules-grid";
     modulesGroupsWrap.className = "provision-module-groups";
 
-    const modeForkGroups = getForkGroupsForMode(wizard.mode);
-    const modeForkModules = getForkModulesForMode(wizard.mode);
+    const moduleGroupSections = Object.create(null);
+    const modeForkGroups = getForkGroupsForMode(wizard.mode, "standalone", featureCatalog, featureOpts);
+    const modeForkModules = getForkModulesForMode(wizard.mode, "standalone", featureCatalog, featureOpts);
+    if (modeForkModules.length === 0) {
+      const emptyNote = document.createElement("p");
+      emptyNote.className = "panel-sub provision-modules-empty";
+      emptyNote.textContent = t("setup.modules.emptyCatalog", "현재 모드에서 선택할 수 있는 추가 기능이 없습니다. 필수 설정만으로 최종 검토로 이동할 수 있습니다.");
+      modulesGroupsWrap.append(emptyNote);
+    }
     for (const grp of modeForkGroups) {
       const grpMods = modeForkModules.filter(m => m.group === grp.id);
       if (grpMods.length === 0) continue;
       const grpSec = document.createElement("div");
       grpSec.className = `provision-module-group is-${grp.id}`;
       grpSec.dataset.group = grp.id;
+      moduleGroupSections[grp.id] = grpSec;
 
       const gHead = document.createElement("div");
       gHead.className = "provision-module-group-head";
@@ -12183,6 +12710,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         mGuide.append(onP, offP);
 
         mCard.append(mHead, mGuide);
+        mCard.tabIndex = 0;
+        mCard.addEventListener("keydown", (ev) => {
+          if (ev.target === cb) return;
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            setForkModuleSelected(mod.id, !toggles[mod.toggleKey], {stayOnId: "modules"});
+          }
+        });
         mCard.addEventListener("click", () => {
           setForkModuleSelected(mod.id, !toggles[mod.toggleKey], {stayOnId: "modules"});
         });
@@ -12304,6 +12839,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, fields, seatEntries, provState, harnessSelectOptions, syncSeatRepoOptions,
     });
 
+    // Dynamic declarative step cards for non-builtin / extension features
+    for (const mod of modeForkModules) {
+      const stepId = mod.step_id || mod.id;
+      if (stepCards[stepId] || !stepById[stepId]) continue;
+      const extContent = makeStepCard(stepById[stepId], stepIndexOf(stepId));
+      const extNote = document.createElement("p");
+      extNote.className = "panel-sub provision-ext-preview-note";
+      extNote.textContent = t("setup.ext.localPreviewNote", "이 확장 항목은 온보딩 미리보기 전용이며 서버 설정 요청에는 전송되지 않습니다.");
+      extContent.append(extNote);
+    }
+
     // --- Join Step: review (Auto Dry-Run Banner + Inline Verification Badges) ---
     const reviewContent = makeStepCard(stepById.review, stepIndexOf("review"));
     reviewContent.className = "provision-review-pane";
@@ -12365,7 +12911,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     skipBtn.onclick = () => {
       const cur = wizard.steps[wizard.index];
       if (!cur || cur.phase !== "fork") return;
-      const mod = PROVISION_FORK_MODULES.find(m => m.id === cur.id);
+      const mod = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts)
+        .find(m => m.id === (cur.featureId || cur.id));
       if (mod) {
         toggles[mod.toggleKey] = false;
         clearStepErrors(cur.id);
@@ -12376,6 +12923,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
       stepProvisionWizard(wizard, "drop");
+      for (const m of getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts)) {
+        if (!wizard.selectedModules[m.id] && toggles[m.toggleKey]) {
+          toggles[m.toggleKey] = false;
+          const depCtrl = moduleCardControls[m.id];
+          if (depCtrl) {
+            depCtrl.checkbox.checked = false;
+            depCtrl.card.classList.remove("is-selected");
+          }
+        }
+      }
       syncWizardView("drop");
     };
 
@@ -12412,7 +12969,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
 
     reviewCtrl = initProvisionReviewAndLifecycle({
-      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, clearFieldError, collectRepoRows, collectSeatRows, checkAndShowStepErrors, repoEntries, seatEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, verifyBanner, verifyIcon, verifyTitle, verifyDesc, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
+      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, checkAndShowStepErrors, repoEntries, seatEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, verifyBanner, verifyIcon, verifyTitle, verifyDesc, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
     });
     return overlay;
   }
@@ -12722,7 +13279,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
   function initProvisionReviewAndLifecycle(ctx) {
     const {
-      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, clearFieldError, collectRepoRows, collectSeatRows, checkAndShowStepErrors, repoEntries, seatEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, verifyBanner, verifyIcon, verifyTitle, verifyDesc, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn
+      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, checkAndShowStepErrors, repoEntries, seatEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, verifyBanner, verifyIcon, verifyTitle, verifyDesc, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn
     } = ctx;
     let selectedModel = "";
     let tourRunning = false;
@@ -12871,7 +13428,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const stgStaging = (!isJoinMode && toggles.enableStages) ? String(fields["prov-stage-staging"]?.value || "").trim() : "";
       const stgProd = (!isJoinMode && toggles.enableStages) ? String(fields["prov-stage-prod"]?.value || "").trim() : "";
 
-      return {
+      const rawDraft = {
         dry_run: Boolean(dryRun),
         deployment_tier: isInitial ? (String(fields["prov-tier"]?.value || "").trim() || "hybrid-zones") : "",
         provisioning_harness: String(fields["prov-bootstrap-harness"]?.value || provState.selectedHarness || "").trim(),
@@ -12932,6 +13489,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }] : []),
         ],
       };
+      return buildOnboardingApiPayload(
+        rawDraft,
+        selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
+        wizard.mode,
+        wizard.startMode || "standalone",
+        featureCatalog,
+        featureOpts
+      );
     };
 
     const renderReviewSummary = () => {
@@ -12972,42 +13537,42 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       ];
 
       const notIncludedText = t("setup.wizard.notIncludedLater", "미포함 (나중에 설정 가능)");
-      const modValueOf = (id) => {
+      const modValueOf = (mod) => {
+        const id = mod.id;
         if (id === "repo") {
-          if (!plan.repos.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
+          if (!Array.isArray(plan.repos) || !plan.repos.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
           return plan.repos.map(r => `${r.id} (${r.path})`).join(", ");
         }
-        if (id === "connector") return plan.integrations[0] ? `${plan.integrations[0].name} [${plan.integrations[0].provider}] (${plan.integrations[0].repo})` : t("setup.wizard.missingRequired", "필수 입력 필요");
-        if (id === "endpoint") return plan.endpoints[0] ? `${plan.endpoints[0].name} (${plan.endpoints[0].base_url})` : t("setup.wizard.missingRequired", "필수 입력 필요");
-        if (id === "vault") return plan.vaults[0] ? `${plan.vaults[0].name} (${plan.vaults[0].path})` : t("setup.wizard.missingRequired", "필수 입력 필요");
+        if (id === "connector") return plan.integrations?.[0] ? `${plan.integrations[0].name} [${plan.integrations[0].provider}] (${plan.integrations[0].repo})` : t("setup.wizard.missingRequired", "필수 입력 필요");
+        if (id === "endpoint") return plan.endpoints?.[0] ? `${plan.endpoints[0].name} (${plan.endpoints[0].base_url})` : t("setup.wizard.missingRequired", "필수 입력 필요");
+        if (id === "vault") return plan.vaults?.[0] ? `${plan.vaults[0].name} (${plan.vaults[0].path})` : t("setup.wizard.missingRequired", "필수 입력 필요");
         if (id === "seats") {
-          if (!plan.seats.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
+          if (!Array.isArray(plan.seats) || !plan.seats.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
           return plan.seats.map(s => `${s.seat_id} (${s.delegate})`).join(", ");
         }
-        if (id === "stages") return plan.stages.length > 0 ? plan.stages.map(s => s.project_id).join(" → ") : t("setup.wizard.missingRequired", "필수 입력 필요");
-        return "";
+        if (id === "stages") return (Array.isArray(plan.stages) && plan.stages.length > 0) ? plan.stages.map(s => s.project_id).join(" → ") : t("setup.wizard.missingRequired", "필수 입력 필요");
+        return t("setup.ext.localPreviewNote", "이 확장 항목은 온보딩 미리보기 전용이며 서버 설정 요청에는 전송되지 않습니다.");
       };
-      const modMissingOf = (id) => {
-        if (id === "repo") return !plan.repos.length;
-        if (id === "connector") return !plan.integrations[0];
-        if (id === "endpoint") return !plan.endpoints[0];
-        if (id === "vault") return !plan.vaults[0];
-        if (id === "seats") return !plan.seats.length;
-        if (id === "stages") return plan.stages.length === 0;
+      const modMissingOf = (mod) => {
+        const id = mod.id;
+        if (id === "repo") return !Array.isArray(plan.repos) || !plan.repos.length;
+        if (id === "connector") return !plan.integrations?.[0];
+        if (id === "endpoint") return !plan.endpoints?.[0];
+        if (id === "vault") return !plan.vaults?.[0];
+        if (id === "seats") return !Array.isArray(plan.seats) || !plan.seats.length;
+        if (id === "stages") return !Array.isArray(plan.stages) || plan.stages.length === 0;
         return false;
       };
 
-      const visibleMods = isJoinMode
-        ? getForkModulesForMode(wizard.mode).filter(m => m.id === "repo" || m.id === "seats")
-        : getForkModulesForMode(wizard.mode);
+      const visibleMods = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts);
       for (const mod of visibleMods) {
-        const isSel = Boolean(toggles[mod.toggleKey]);
+        const isSel = Boolean(toggles[mod.toggleKey] || toggles[mod.id]);
         rows.push({
-          stepId: mod.id,
+          stepId: mod.step_id || mod.id,
           moduleId: mod.id,
-          label: t(`setup.wizard.step.${mod.id}`, mod.id),
-          value: isSel ? modValueOf(mod.id) : notIncludedText,
-          missing: isSel && modMissingOf(mod.id),
+          label: t(mod.shortKey || `setup.wizard.step.${mod.id}`, t(mod.titleKey, mod.id)),
+          value: isSel ? modValueOf(mod) : notIncludedText,
+          missing: isSel && modMissingOf(mod),
           selected: isSel,
         });
       }
@@ -13272,10 +13837,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         ? t("setup.modules.selectedSummary", "{count}개 모듈 선택됨 — 선택한 항목만 순서대로 입력합니다.", {count: forkCount})
         : t("setup.modules.noneSelected", "선택된 추가 기능 없음 — 바로 최종 검토로 이동해 워크스페이스를 생성합니다.");
 
-      for (const mod of PROVISION_FORK_MODULES) {
-        const ctrl = moduleCardControls[mod.id];
+      const activeModeMods = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts);
+      const activeModIds = new Set(activeModeMods.map(m => m.id));
+      const activeGroupIds = new Set(activeModeMods.map(m => m.group));
+      for (const modId of Object.keys(moduleCardControls)) {
+        const ctrl = moduleCardControls[modId];
         if (ctrl?.card) {
-          ctrl.card.hidden = wizard.startMode === "join_cluster" && mod.id !== "repo" && mod.id !== "seats";
+          ctrl.card.hidden = !activeModIds.has(modId);
+        }
+      }
+      if (moduleGroupSections) {
+        for (const grpId of Object.keys(moduleGroupSections)) {
+          const grpEl = moduleGroupSections[grpId];
+          if (grpEl) grpEl.hidden = !activeGroupIds.has(grpId);
         }
       }
 
@@ -13445,17 +14019,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (draft.stages[0]) fields["prov-stage-staging"].value = draft.stages[0].project_id || "";
         if (draft.stages[1]) fields["prov-stage-prod"].value = draft.stages[1].project_id || "";
       }
-      syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles));
+      syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts));
       syncWizardView();
     };
 
     // Bridge for nerv_ui_guide(type: "fill") so agent-driven fills automatically include fork modules and switch steps.
     window.__nervProvisionBridge = {
       prepareForSelector: (selector) => {
-        const info = resolveProvisionModuleForSelector(selector);
+        const info = resolveProvisionModuleForSelector(selector, featureCatalog, featureOpts);
         if (!info.stepId) return;
         if (info.moduleId && info.autoEnable) {
-          const mod = getForkModulesForMode(wizard.mode).find(m => m.id === info.moduleId);
+          const mod = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts).find(m => m.id === info.moduleId);
           if (mod && !toggles[mod.toggleKey]) {
             setForkModuleSelected(info.moduleId, true, {stayOnId: info.stepId});
           }
@@ -13469,7 +14043,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       },
       afterFill: () => {
-        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles));
+        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts));
         syncWizardView();
       },
     };
@@ -13524,18 +14098,42 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       statusMsg.textContent = "";
       try {
         const endpoint = isInitial ? "/api/setup/apply" : "/api/workspaces/provision";
+        const payload = collectPlan(dryRun);
         const fetchOpts = {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify(collectPlan(dryRun)),
+          body: JSON.stringify(payload),
         };
         if (abortCtrl) fetchOpts.signal = abortCtrl.signal;
         const res = await setupFetch(endpoint, fetchOpts);
         if (dryRun && (seq !== reviewDryRunSeq || (abortCtrl && abortCtrl.signal.aborted))) return;
         renderChecks(res.checks || [], res.workspace_meta || null);
         if (dryRun) {
+          const evalRes = evaluateOnboardingDryRunResponse(res, payload);
           lastReviewCheckMap = mapChecksToSteps(res.checks || []);
-          setVerifyBannerState(res.valid ? "ok" : "fail");
+          if (evalRes.stageResults.length > 0) {
+            for (const sr of evalRes.stageResults) {
+              for (const diag of sr.diagnostics || []) {
+                const row = document.createElement("div");
+                const isOk = diag.status === "pass" || diag.status === "skipped";
+                row.className = `provision-check-row ${isOk ? "is-ok" : "is-fail"}`;
+                row.dataset.readinessCode = diag.code || "";
+                row.textContent = `${isOk ? "✓" : "!"} [${sr.project_id || "stage"}] ${diag.detail || diag.code || ""}`;
+                checksBox.append(row);
+              }
+            }
+          }
+          if (evalRes.legacyBlocked) {
+            setVerifyBannerState("fail", t("setup.review.legacyServerDesc", "서버 응답에 onboarding_version=1이 없어 신규 배포·역병합 정책을 저장할 수 없습니다. 서버 업그레이드 후 다시 시도하거나 배포 스테이지 항목을 해제하세요."));
+            verifyTitle.textContent = t("setup.review.legacyServerTitle", "구 서버 호환 안내 — 신규 정책 저장 중단");
+          } else if (evalRes.canSave) {
+            const readinessNote = evalRes.isV1 && evalRes.readiness && evalRes.readiness !== "not_applicable"
+              ? t(`setup.review.readiness.${evalRes.readiness}`, "")
+              : "";
+            setVerifyBannerState("ok", readinessNote);
+          } else {
+            setVerifyBannerState("fail");
+          }
           renderReviewSummary();
           return;
         }

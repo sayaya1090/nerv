@@ -11,6 +11,7 @@
     {
       id: "core_exec",
       initialOnly: false,
+      modes: ["initial", "workspace", "join_cluster"],
       titleKey: "setup.modGroup.coreExec.title",
       descKey: "setup.modGroup.coreExec.desc",
       badgeKey: "setup.modGroup.coreExec.badge",
@@ -18,6 +19,7 @@
     {
       id: "automation",
       initialOnly: false,
+      modes: ["initial", "workspace"],
       titleKey: "setup.modGroup.automation.title",
       descKey: "setup.modGroup.automation.desc",
       badgeKey: "setup.modGroup.automation.badge",
@@ -25,6 +27,7 @@
     {
       id: "node_ext",
       initialOnly: true,
+      modes: ["initial"],
       titleKey: "setup.modGroup.nodeExt.title",
       descKey: "setup.modGroup.nodeExt.desc",
       badgeKey: "setup.modGroup.nodeExt.badge",
@@ -33,8 +36,27 @@
 
   const PROVISION_FORK_MODULES = [
     {
+      contract_version: 1,
       id: "repo",
       group: "core_exec",
+      modes: ["initial", "workspace", "join_cluster"],
+      order: 10,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.repo.title",
+        summary_key: "setup.mod.repo.summary",
+        on_key: "setup.mod.repo.whenOn",
+        off_key: "setup.mod.repo.whenOff",
+        short_key: "setup.wizard.step.repo",
+        what_key: "setup.sec.repo.what",
+        define_key: "setup.sec.repo.define",
+        workflow_key: "setup.sec.repo.workflow",
+      },
+      step_id: "repo",
+      extension_points: ["onboarding"],
+      later_path: "/settings",
       initialOnly: false,
       toggleKey: "enableRepo",
       checkboxId: "prov-mod-repo",
@@ -46,8 +68,27 @@
       offKey: "setup.mod.repo.whenOff",
     },
     {
+      contract_version: 1,
       id: "seats",
       group: "core_exec",
+      modes: ["initial", "workspace", "join_cluster"],
+      order: 20,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.seats.title",
+        summary_key: "setup.mod.seats.summary",
+        on_key: "setup.mod.seats.whenOn",
+        off_key: "setup.mod.seats.whenOff",
+        short_key: "setup.wizard.step.seats",
+        what_key: "setup.sec.seats.what",
+        define_key: "setup.sec.seats.define",
+        workflow_key: "setup.sec.seats.workflow",
+      },
+      step_id: "seats",
+      extension_points: ["onboarding"],
+      later_path: "/companions",
       initialOnly: false,
       toggleKey: "enableSeat",
       checkboxId: "prov-mod-seats",
@@ -59,8 +100,27 @@
       offKey: "setup.mod.seats.whenOff",
     },
     {
+      contract_version: 1,
       id: "connector",
       group: "automation",
+      modes: ["initial", "workspace"],
+      order: 30,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.connector.title",
+        summary_key: "setup.mod.connector.summary",
+        on_key: "setup.mod.connector.whenOn",
+        off_key: "setup.mod.connector.whenOff",
+        short_key: "setup.wizard.step.connector",
+        what_key: "setup.sec.connector.what",
+        define_key: "setup.sec.connector.define",
+        workflow_key: "setup.sec.connector.workflow",
+      },
+      step_id: "connector",
+      extension_points: ["onboarding"],
+      later_path: "/settings",
       initialOnly: false,
       toggleKey: "enableConnector",
       checkboxId: "prov-mod-connector",
@@ -72,8 +132,27 @@
       offKey: "setup.mod.connector.whenOff",
     },
     {
+      contract_version: 1,
       id: "stages",
       group: "automation",
+      modes: ["initial", "workspace"],
+      order: 40,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.stages.title",
+        summary_key: "setup.mod.stages.summary",
+        on_key: "setup.mod.stages.whenOn",
+        off_key: "setup.mod.stages.whenOff",
+        short_key: "setup.wizard.step.stages",
+        what_key: "setup.sec.stages.what",
+        define_key: "setup.sec.stages.define",
+        workflow_key: "setup.sec.stages.workflow",
+      },
+      step_id: "stages",
+      extension_points: ["onboarding"],
+      later_path: "/releases/stages",
       initialOnly: false,
       toggleKey: "enableStages",
       checkboxId: "prov-mod-stages",
@@ -85,8 +164,27 @@
       offKey: "setup.mod.stages.whenOff",
     },
     {
+      contract_version: 1,
       id: "endpoint",
       group: "node_ext",
+      modes: ["initial"],
+      order: 50,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.endpoint.title",
+        summary_key: "setup.mod.endpoint.summary",
+        on_key: "setup.mod.endpoint.whenOn",
+        off_key: "setup.mod.endpoint.whenOff",
+        short_key: "setup.wizard.step.endpoint",
+        what_key: "setup.sec.endpoint.what",
+        define_key: "setup.sec.endpoint.define",
+        workflow_key: "setup.sec.endpoint.workflow",
+      },
+      step_id: "endpoint",
+      extension_points: ["onboarding"],
+      later_path: "/settings",
       initialOnly: true,
       toggleKey: "enableEndpoint",
       checkboxId: "prov-mod-endpoint",
@@ -98,8 +196,27 @@
       offKey: "setup.mod.endpoint.whenOff",
     },
     {
+      contract_version: 1,
       id: "vault",
       group: "node_ext",
+      modes: ["initial"],
+      order: 60,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.vault.title",
+        summary_key: "setup.mod.vault.summary",
+        on_key: "setup.mod.vault.whenOn",
+        off_key: "setup.mod.vault.whenOff",
+        short_key: "setup.wizard.step.vault",
+        what_key: "setup.sec.vault.what",
+        define_key: "setup.sec.vault.define",
+        workflow_key: "setup.sec.vault.workflow",
+      },
+      step_id: "vault",
+      extension_points: ["onboarding"],
+      later_path: "/settings",
       initialOnly: true,
       toggleKey: "enableVault",
       checkboxId: "prov-mod-vault",
@@ -112,14 +229,241 @@
     },
   ];
 
-  function getForkModulesForMode(mode) {
-    const isInitial = mode === "initial";
-    return PROVISION_FORK_MODULES.filter(m => isInitial || !m.initialOnly);
+  const ONBOARDING_FEATURE_CONTRACT_VERSION = 1;
+  const ONBOARDING_SUPPORTED_MODES = ["initial", "workspace", "join_cluster"];
+  const ONBOARDING_SUPPORTED_MODE_SET = new Set(ONBOARDING_SUPPORTED_MODES);
+  const ONBOARDING_BUILTIN_API_KEYS = Object.freeze({
+    repo: "repos",
+    seats: "seats",
+    connector: "integrations",
+    stages: "stages",
+    endpoint: "endpoints",
+    vault: "vaults",
+  });
+  const ONBOARDING_EXTENSION_GROUP = Object.freeze({
+    id: "extensions",
+    initialOnly: false,
+    modes: ["initial", "workspace", "join_cluster"],
+    titleKey: "setup.modGroup.extensions.title",
+    descKey: "setup.modGroup.extensions.desc",
+    badgeKey: "setup.modGroup.extensions.badge",
+  });
+  const ONBOARDING_FEATURE_CATALOG = PROVISION_FORK_MODULES;
+
+  function resolveEffectiveOnboardingMode(mode, startMode = "standalone") {
+    if (startMode === "join_cluster") return "join_cluster";
+    return mode === "initial" ? "initial" : "workspace";
   }
 
-  function getForkGroupsForMode(mode) {
-    const isInitial = mode === "initial";
-    return PROVISION_FORK_GROUPS.filter(g => isInitial || !g.initialOnly);
+  function sanitizeFeatureDomToken(id) {
+    return String(id || "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "feature";
+  }
+
+  function normalizeOnboardingFeatureCatalog(rawCatalog = PROVISION_FORK_MODULES, opts = {}) {
+    const rejected = [];
+    if (!Array.isArray(rawCatalog) || rawCatalog.length === 0) {
+      return {features: [], rejected};
+    }
+    const grantedSet = Array.isArray(opts?.grantedPermissions)
+      ? new Set(opts.grantedPermissions.map(p => String(p || "").trim()).filter(Boolean))
+      : null;
+    const seenIds = new Set();
+    const preliminary = [];
+
+    rawCatalog.forEach((raw, declIdx) => {
+      if (!raw || typeof raw !== "object") {
+        rejected.push({index: declIdx, id: "", reason: "invalid_entry"});
+        return;
+      }
+      const id = String(raw.id || "").trim();
+      if (!id || /\s/.test(id)) {
+        rejected.push({index: declIdx, id, reason: "invalid_id"});
+        return;
+      }
+      if (seenIds.has(id)) {
+        rejected.push({index: declIdx, id, reason: "duplicate_id"});
+        return;
+      }
+      const contractVer = raw.contract_version === undefined ? ONBOARDING_FEATURE_CONTRACT_VERSION : Number(raw.contract_version);
+      if (contractVer !== ONBOARDING_FEATURE_CONTRACT_VERSION) {
+        rejected.push({index: declIdx, id, reason: "unsupported_contract_version"});
+        return;
+      }
+      const extPoints = Array.isArray(raw.extension_points) ? raw.extension_points.map(e => String(e || "").trim()) : ["onboarding"];
+      if (!extPoints.includes("onboarding")) {
+        rejected.push({index: declIdx, id, reason: "unsupported_extension_point"});
+        return;
+      }
+      let modes = [];
+      if (Array.isArray(raw.modes)) {
+        modes = raw.modes.map(m => String(m || "").trim()).filter(m => ONBOARDING_SUPPORTED_MODE_SET.has(m));
+      } else {
+        modes = raw.initialOnly ? ["initial"] : ["initial", "workspace"];
+      }
+      if (modes.length === 0) {
+        rejected.push({index: declIdx, id, reason: "unsupported_mode"});
+        return;
+      }
+      const permissions = Array.isArray(raw.permissions) ? raw.permissions.map(p => String(p || "").trim()).filter(Boolean) : [];
+      if (permissions.length > 0 && (!grantedSet || permissions.some(p => !grantedSet.has(p)))) {
+        rejected.push({index: declIdx, id, reason: "missing_permission"});
+        return;
+      }
+      const dependsOn = Array.isArray(raw.depends_on)
+        ? [...new Set(raw.depends_on.map(d => String(d || "").trim()).filter(Boolean))]
+        : [];
+      const order = Number.isFinite(Number(raw.order)) ? Number(raw.order) : ((declIdx + 1) * 100);
+      const domTok = sanitizeFeatureDomToken(id);
+      const i18n = (raw.i18n && typeof raw.i18n === "object") ? raw.i18n : {};
+      const titleKey = String(i18n.title_key || raw.titleKey || `setup.ext.${id}.title`);
+      const summaryKey = String(i18n.summary_key || raw.summaryKey || `setup.ext.${id}.summary`);
+      const onKey = String(i18n.on_key || raw.onKey || `setup.ext.${id}.whenOn`);
+      const offKey = String(i18n.off_key || raw.offKey || `setup.ext.${id}.whenOff`);
+      const shortKey = String(i18n.short_key || raw.shortKey || `setup.wizard.step.${id}`);
+      const whatKey = String(i18n.what_key || raw.whatKey || summaryKey);
+      const defineKey = String(i18n.define_key || raw.defineKey || onKey);
+      const workflowKey = String(i18n.workflow_key || raw.workflowKey || offKey);
+      const knownGroupIds = new Set(typeof PROVISION_FORK_GROUPS !== "undefined" ? PROVISION_FORK_GROUPS.map(g => g.id) : ["core_exec", "automation", "node_ext"]);
+      const rawGroup = String(raw.group || "").trim();
+      const group = knownGroupIds.has(rawGroup) ? rawGroup : "extensions";
+      const isBuiltin = Object.prototype.hasOwnProperty.call(ONBOARDING_BUILTIN_API_KEYS, id);
+
+      seenIds.add(id);
+      preliminary.push({
+        contract_version: ONBOARDING_FEATURE_CONTRACT_VERSION,
+        id,
+        group,
+        modes: [...new Set(modes)],
+        order,
+        depends_on: dependsOn,
+        permissions,
+        config_schema: (raw.config_schema && typeof raw.config_schema === "object") ? raw.config_schema : {type: "object"},
+        i18n: {
+          title_key: titleKey,
+          summary_key: summaryKey,
+          on_key: onKey,
+          off_key: offKey,
+          short_key: shortKey,
+          what_key: whatKey,
+          define_key: defineKey,
+          workflow_key: workflowKey,
+        },
+        step_id: String(raw.step_id || id).trim() || id,
+        extension_points: extPoints,
+        later_path: String(raw.later_path || raw.laterPath || "/settings"),
+        initialOnly: modes.length === 1 && modes[0] === "initial",
+        toggleKey: String(raw.toggleKey || `enableFeature_${domTok}`),
+        checkboxId: String(raw.checkboxId || `prov-mod-${domTok}`),
+        fieldPrefix: String(raw.fieldPrefix || `#prov-ext-${domTok}-`),
+        laterPath: String(raw.laterPath || raw.later_path || "/settings"),
+        titleKey,
+        summaryKey,
+        onKey,
+        offKey,
+        shortKey,
+        whatKey,
+        defineKey,
+        workflowKey,
+        isBuiltin,
+        apiKey: isBuiltin ? ONBOARDING_BUILTIN_API_KEYS[id] : "",
+        _declIdx: declIdx,
+      });
+    });
+
+    // Reject missing dependencies and cyclic dependencies while preserving valid features
+    const byId = new Map(preliminary.map(f => [f.id, f]));
+    const invalidIds = new Set();
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const f of preliminary) {
+        if (invalidIds.has(f.id)) continue;
+        for (const dep of f.depends_on) {
+          if (!byId.has(dep) || invalidIds.has(dep)) {
+            invalidIds.add(f.id);
+            rejected.push({index: f._declIdx, id: f.id, reason: "missing_dependency", dependency: dep});
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    const cyclicIds = new Set();
+    const visitState = new Map(); // 0=unvisited, 1=visiting, 2=done
+    const hasCycle = (id) => {
+      const st = visitState.get(id) || 0;
+      if (st === 1) return true;
+      if (st === 2) return false;
+      visitState.set(id, 1);
+      const f = byId.get(id);
+      if (f) {
+        for (const dep of f.depends_on) {
+          if (!invalidIds.has(dep) && hasCycle(dep)) {
+            visitState.set(id, 2);
+            return true;
+          }
+        }
+      }
+      visitState.set(id, 2);
+      return false;
+    };
+    for (const f of preliminary) {
+      if (invalidIds.has(f.id)) continue;
+      visitState.clear();
+      if (hasCycle(f.id)) {
+        cyclicIds.add(f.id);
+        rejected.push({index: f._declIdx, id: f.id, reason: "cyclic_dependency"});
+      }
+    }
+    for (const cid of cyclicIds) invalidIds.add(cid);
+    changed = true;
+    while (changed) {
+      changed = false;
+      for (const f of preliminary) {
+        if (invalidIds.has(f.id)) continue;
+        for (const dep of f.depends_on) {
+          if (!byId.has(dep) || invalidIds.has(dep)) {
+            invalidIds.add(f.id);
+            rejected.push({index: f._declIdx, id: f.id, reason: "missing_dependency", dependency: dep});
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+
+    const features = preliminary
+      .filter(f => !invalidIds.has(f.id))
+      .sort((a, b) => (a.order - b.order) || (a._declIdx - b._declIdx))
+      .map(({_declIdx, ...rest}) => rest);
+
+    return {features, rejected};
+  }
+
+  function getForkModulesForMode(mode, startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
+    const effectiveMode = resolveEffectiveOnboardingMode(mode, startMode);
+    const {features} = normalizeOnboardingFeatureCatalog(catalog, opts);
+    const modeFiltered = features.filter(m => m.modes.includes(effectiveMode));
+    const allowedIds = new Set(modeFiltered.map(m => m.id));
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const m of modeFiltered) {
+        if (!allowedIds.has(m.id)) continue;
+        if (m.depends_on.some(dep => !allowedIds.has(dep))) {
+          allowedIds.delete(m.id);
+          changed = true;
+        }
+      }
+    }
+    return modeFiltered.filter(m => allowedIds.has(m.id));
+  }
+
+  function getForkGroupsForMode(mode, startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
+    const activeMods = getForkModulesForMode(mode, startMode, catalog, opts);
+    const usedGroups = new Set(activeMods.map(m => m.group));
+    const allGroups = [...PROVISION_FORK_GROUPS, ONBOARDING_EXTENSION_GROUP];
+    return allGroups.filter(g => usedGroups.has(g.id));
   }
 
   function validateMultiRepos(rows = []) {
@@ -293,10 +637,11 @@
     },
   ];
 
-  function selectedModulesFromToggles(toggles = {}) {
+  function selectedModulesFromToggles(toggles = {}, catalog = PROVISION_FORK_MODULES, opts = {}) {
     const out = {};
-    for (const mod of PROVISION_FORK_MODULES) {
-      out[mod.id] = Boolean(toggles[mod.toggleKey]);
+    const {features} = normalizeOnboardingFeatureCatalog(catalog, opts);
+    for (const mod of features) {
+      out[mod.id] = Boolean(toggles[mod.toggleKey] || toggles[mod.id]);
     }
     return out;
   }
@@ -357,7 +702,7 @@
     return "standalone";
   }
 
-  function getProvisionSteps(mode, selectedModules = {}, startMode = "standalone") {
+  function getProvisionSteps(mode, selectedModules = {}, startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
     const isInitial = mode === "initial";
     const isJoin = startMode === "join_cluster";
     const secById = Object.fromEntries(PROVISION_GUIDE_SECTIONS.map(s => [s.id, s]));
@@ -395,23 +740,36 @@
       workflowKey: hub.workflowKey,
     });
 
-    const allowedForkMods = isJoin
-      ? getForkModulesForMode(mode).filter(m => m.id === "repo" || m.id === "seats")
-      : getForkModulesForMode(mode);
-    const chosen = allowedForkMods.filter(m => Boolean(selectedModules && selectedModules[m.id]));
+    const allowedForkMods = getForkModulesForMode(mode, startMode, catalog, opts);
+    const selectedSet = new Set(allowedForkMods.filter(m => Boolean(selectedModules && selectedModules[m.id])).map(m => m.id));
+    // Ensure dependency consistency: if a feature's dependency is not selected, omit the dependent step
+    let depChanged = true;
+    while (depChanged) {
+      depChanged = false;
+      for (const m of allowedForkMods) {
+        if (!selectedSet.has(m.id)) continue;
+        if (m.depends_on.some(dep => !selectedSet.has(dep))) {
+          selectedSet.delete(m.id);
+          depChanged = true;
+        }
+      }
+    }
+    const chosen = allowedForkMods.filter(m => selectedSet.has(m.id));
     chosen.forEach((m, idx) => {
-      const sec = secById[m.id];
+      const sec = secById[m.step_id] || secById[m.id] || null;
       steps.push({
-        id: sec.id,
+        id: m.step_id || m.id,
+        featureId: m.id,
         phase: "fork",
         forkIndex: idx + 1,
         forkTotal: chosen.length,
         optional: true,
-        titleKey: sec.titleKey,
-        shortKey: `setup.wizard.step.${sec.id}`,
-        whatKey: sec.whatKey,
-        defineKey: sec.defineKey,
-        workflowKey: sec.workflowKey,
+        isBuiltin: Boolean(m.isBuiltin),
+        titleKey: sec ? sec.titleKey : m.titleKey,
+        shortKey: sec ? `setup.wizard.step.${sec.id}` : m.shortKey,
+        whatKey: sec ? sec.whatKey : m.whatKey,
+        defineKey: sec ? sec.defineKey : m.defineKey,
+        workflowKey: sec ? sec.workflowKey : m.workflowKey,
       });
     });
 
@@ -428,17 +786,19 @@
     return steps;
   }
 
-  function createProvisionWizardState(mode, selectedModules = {}, startMode = "standalone") {
+  function createProvisionWizardState(mode, selectedModules = {}, startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
     const normalizedMode = mode === "initial" ? "initial" : "workspace";
     const normalizedStart = startMode === "join_cluster" ? "join_cluster" : "standalone";
     const sel = {};
-    for (const mod of getForkModulesForMode(normalizedMode)) {
+    for (const mod of getForkModulesForMode(normalizedMode, normalizedStart, catalog, opts)) {
       sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
     }
-    const steps = getProvisionSteps(normalizedMode, sel, normalizedStart);
+    const steps = getProvisionSteps(normalizedMode, sel, normalizedStart, catalog, opts);
     return {
       mode: normalizedMode,
       startMode: normalizedStart,
+      featureCatalog: catalog,
+      featureOpts: opts,
       selectedModules: sel,
       steps,
       index: 0,
@@ -453,12 +813,14 @@
     if (startMode) {
       state.startMode = startMode === "join_cluster" ? "join_cluster" : "standalone";
     }
+    const catalog = state.featureCatalog || PROVISION_FORK_MODULES;
+    const featureOpts = state.featureOpts || {};
     const sel = {};
-    for (const mod of getForkModulesForMode(state.mode)) {
+    for (const mod of getForkModulesForMode(state.mode, state.startMode || "standalone", catalog, featureOpts)) {
       sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
     }
     state.selectedModules = sel;
-    state.steps = getProvisionSteps(state.mode, sel, state.startMode || "standalone");
+    state.steps = getProvisionSteps(state.mode, sel, state.startMode || "standalone", catalog, featureOpts);
     const keepIdx = prevId ? state.steps.findIndex(s => s.id === prevId) : -1;
     if (keepIdx >= 0) {
       state.index = keepIdx;
@@ -474,14 +836,30 @@
     if (!state || !Array.isArray(state.steps) || state.steps.length === 0) return state;
     const lastIdx = state.steps.length - 1;
     const cur = state.steps[state.index];
+    const catalog = state.featureCatalog || PROVISION_FORK_MODULES;
+    const featureOpts = state.featureOpts || {};
     if (action === "next" && state.index < lastIdx) {
       delete state.skipped[cur.id];
       state.index += 1;
     } else if ((action === "skip" || action === "drop") && cur && cur.phase === "fork") {
-      state.selectedModules[cur.id] = false;
+      const targetFeatureId = cur.featureId || cur.id;
+      state.selectedModules[targetFeatureId] = false;
       state.skipped[cur.id] = true;
+      const activeMods = getForkModulesForMode(state.mode, state.startMode || "standalone", catalog, featureOpts);
+      let depDrop = true;
+      while (depDrop) {
+        depDrop = false;
+        for (const m of activeMods) {
+          if (!state.selectedModules[m.id]) continue;
+          if (m.depends_on.some(dep => !state.selectedModules[dep])) {
+            state.selectedModules[m.id] = false;
+            state.skipped[m.step_id || m.id] = true;
+            depDrop = true;
+          }
+        }
+      }
       const curIdx = state.index;
-      state.steps = getProvisionSteps(state.mode, state.selectedModules, state.startMode || "standalone");
+      state.steps = getProvisionSteps(state.mode, state.selectedModules, state.startMode || "standalone", catalog, featureOpts);
       state.index = Math.min(curIdx, state.steps.length - 1);
     } else if (action === "prev" && state.index > 0) {
       state.index -= 1;
@@ -498,15 +876,117 @@
     return state;
   }
 
-  function resolveProvisionModuleForSelector(selector) {
+  function buildOnboardingApiPayload(rawDraft = {}, selectedModules = {}, mode = "workspace", startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
+    const isInitial = mode === "initial";
+    const isJoin = startMode === "join_cluster";
+    const activeBuiltins = new Set(
+      getForkModulesForMode(mode, startMode, catalog, opts)
+        .filter(m => m.isBuiltin && Boolean(selectedModules && selectedModules[m.id]))
+        .map(m => m.id)
+    );
+
+    const payload = {
+      onboarding_version: 1,
+      dry_run: Boolean(rawDraft.dry_run),
+      workspace: rawDraft.workspace || {workspace_id: "", name: ""},
+    };
+    if (isInitial) {
+      payload.deployment_tier = String(rawDraft.deployment_tier || "hybrid-zones");
+    }
+    if (rawDraft.provisioning_harness) {
+      payload.provisioning_harness = String(rawDraft.provisioning_harness);
+    }
+    if (rawDraft.provisioning_model) {
+      payload.provisioning_model = String(rawDraft.provisioning_model);
+    }
+    if (isInitial && rawDraft.admin_username) {
+      payload.admin_username = String(rawDraft.admin_username);
+      payload.admin_password = String(rawDraft.admin_password || "");
+    }
+    if (isJoin && rawDraft.join_peer) {
+      payload.join_peer = rawDraft.join_peer;
+    }
+
+    // Explicit built-in serializer allowlist: unselected features and non-builtin mock extensions are NEVER sent.
+    if (activeBuiltins.has("repo") && Array.isArray(rawDraft.repos) && rawDraft.repos.length > 0) {
+      payload.repos = rawDraft.repos;
+    }
+    if (activeBuiltins.has("connector") && Array.isArray(rawDraft.integrations) && rawDraft.integrations.length > 0) {
+      payload.integrations = rawDraft.integrations;
+    }
+    if (activeBuiltins.has("endpoint") && Array.isArray(rawDraft.endpoints) && rawDraft.endpoints.length > 0) {
+      payload.endpoints = rawDraft.endpoints;
+    }
+    if (activeBuiltins.has("vault") && Array.isArray(rawDraft.vaults) && rawDraft.vaults.length > 0) {
+      payload.vaults = rawDraft.vaults;
+    }
+    if (activeBuiltins.has("seats") && Array.isArray(rawDraft.seats) && rawDraft.seats.length > 0) {
+      payload.seats = rawDraft.seats;
+    }
+    if (!isJoin && activeBuiltins.has("stages") && Array.isArray(rawDraft.stages) && rawDraft.stages.length > 0) {
+      payload.stages = rawDraft.stages.map(st => {
+        const clean = {...st};
+        delete clean.verification_runners;
+        if (!clean.pr_usage) {
+          clean.pr_usage = clean.ci_connector ? "allowed" : "forbidden";
+        }
+        if (!clean.back_merge_mode) {
+          clean.back_merge_mode = "disabled";
+        }
+        if (clean.pr_usage === "forbidden") {
+          clean.back_merge_mode = "disabled";
+        }
+        return clean;
+      });
+    }
+    return payload;
+  }
+
+  function evaluateOnboardingDryRunResponse(res, payload = {}) {
+    const isV1 = Number(res?.onboarding_version) === 1;
+    const hasV1Policies = Array.isArray(payload?.stages) && payload.stages.some(st =>
+      Boolean(st && (st.pr_usage || st.back_merge_mode || st.release_policy || (Array.isArray(st.milestones) && st.milestones.length > 0)))
+    );
+    if (!isV1) {
+      if (hasV1Policies) {
+        return {
+          isV1: false,
+          compatible: false,
+          legacyBlocked: true,
+          canSave: false,
+          readiness: "unknown",
+          stageResults: [],
+        };
+      }
+      return {
+        isV1: false,
+        compatible: true,
+        legacyBlocked: false,
+        canSave: Boolean(res?.valid),
+        readiness: "not_applicable",
+        stageResults: [],
+      };
+    }
+    return {
+      isV1: true,
+      compatible: true,
+      legacyBlocked: false,
+      canSave: Boolean(res?.valid),
+      readiness: String(res?.readiness || "not_applicable"),
+      stageResults: Array.isArray(res?.stage_results) ? res.stage_results : [],
+    };
+  }
+
+  function resolveProvisionModuleForSelector(selector, catalog = PROVISION_FORK_MODULES, opts = {}) {
     const sel = String(selector || "").trim();
     if (!sel) return {stepId: "", moduleId: "", autoEnable: false};
-    for (const mod of PROVISION_FORK_MODULES) {
+    const {features} = normalizeOnboardingFeatureCatalog(catalog, opts);
+    for (const mod of features) {
       if (sel === "#" + mod.checkboxId) {
         return {stepId: "modules", moduleId: mod.id, autoEnable: false};
       }
       if (sel.startsWith(mod.fieldPrefix)) {
-        return {stepId: mod.id, moduleId: mod.id, autoEnable: true};
+        return {stepId: mod.step_id || mod.id, moduleId: mod.id, autoEnable: true};
       }
     }
     if (sel.startsWith("#prov-join-")) return {stepId: "join_cluster", moduleId: "", autoEnable: false};
