@@ -672,13 +672,26 @@ async function run() {
     assert.equal(await viewer.locator('#nerv-view', {hasText: 'ALTER TABLE'}).count(), 0, 'viewer must not see secure agent outputs');
     await viewer.setViewportSize({width: 375, height: 760});
     assert(await viewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    await viewer.locator('.case-board .carousel-chrome').waitFor();
+    await viewer.locator('.case-board .lanes .lane').first().waitFor();
     assert.equal(await viewer.locator('.stage-pipeline').count(), 0);
-    await viewer.locator('.case-board .carousel-mode-btn').click();
-    assert.equal(await viewer.evaluate(() => {
+    const laneCarousel = await viewer.evaluate(() => {
       const lanes = document.querySelector('.case-board .lanes');
-      return lanes ? lanes.scrollWidth <= lanes.clientWidth + 2 : false;
-    }), true, 'stack toggle must eliminate horizontal scroll on kanban board');
+      const laneEls = Array.from(document.querySelectorAll('.case-board .lanes > .lane'));
+      const bodies = laneEls.map(el => el.querySelector('.lane-body')).filter(Boolean);
+      const controls = document.querySelectorAll('.case-board .lane-head .lane-carousel-controls').length;
+      return {
+        laneCount: laneEls.length,
+        controls,
+        lanesNoHorizontalOverflow: lanes ? lanes.scrollWidth <= lanes.clientWidth + 2 : false,
+        allBodiesNoVerticalScroll: bodies.length > 0 && bodies.every(b => b.scrollHeight <= b.clientHeight + 2),
+        allBodiesSnapX: bodies.length > 0 && bodies.every(b => getComputedStyle(b).scrollSnapType.includes('x')),
+      };
+    });
+    assert.equal(laneCarousel.laneCount, 4, `mobile case-board must render 4 vertical lanes: ${JSON.stringify(laneCarousel)}`);
+    assert.equal(laneCarousel.controls, 4, `each lane must render lane-carousel-controls: ${JSON.stringify(laneCarousel)}`);
+    assert.equal(laneCarousel.lanesNoHorizontalOverflow, true, 'stacked lane carousels must eliminate horizontal scroll on kanban board');
+    assert.equal(laneCarousel.allBodiesNoVerticalScroll, true, 'lane bodies must not have nested vertical scroll');
+    assert.equal(laneCarousel.allBodiesSnapX, true, 'lane bodies must enable horizontal scroll-snap');
     await viewer.locator('#railBar md-navigation-tab[data-href$="/releases"]').click();
     await viewer.locator('svg.flow-svg.flow-vertical').first().waitFor();
     assert.equal(await viewer.evaluate(() => {
