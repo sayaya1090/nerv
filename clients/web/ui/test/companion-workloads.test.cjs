@@ -184,16 +184,21 @@ test('CASE-NERV-790: workload cards render compact 1-line todo step progress (N/
   assert.ok(consoleCss.includes('.workload-kcard-todo-title'), 'assembled console.css must include .workload-kcard-todo-title');
 });
 
-test('CASE-NERV-792: AgentsWorkloadMatrix defensively deduplicates case_id across running/done/queued columns per row', () => {
+test('CASE-NERV-792: AgentsWorkloadMatrix defensively deduplicates case_id across running/done/queued columns per row via unified WorkloadModel', () => {
   const workloadJava = fs.readFileSync(
     path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'),
+    'utf8'
+  );
+  const workloadModelJs = fs.readFileSync(
+    path.join(uiRoot, 'shell-ui/src/main/webapp/js/15b-companion-workload-model.js'),
     'utf8'
   );
 
   assert.match(workloadJava, /private static RowBuckets deduplicateRowBuckets\(JSONObject wl\)/, 'AgentsWorkloadMatrix must define defensive deduplicateRowBuckets helper');
   assert.match(workloadJava, /RowBuckets buckets = deduplicateRowBuckets\(wl\);/, 'AgentsWorkloadMatrix must apply deduplicateRowBuckets for totals and cells');
-  assert.match(workloadJava, /if \("case"\.equals\(str\(item, "kind"\)\)\)/, 'deduplicateRowBuckets must deduplicate case items across columns');
-  assert.match(workloadJava, /seenCaseIds\.add\(cid\)/, 'deduplicateRowBuckets must enforce per-row case_id mutual exclusion');
+  assert.match(workloadJava, /WorkloadModel\.deduplicateBucketsJson\(/, 'AgentsWorkloadMatrix must delegate bucket deduplication to unified WorkloadModel');
+  assert.match(workloadModelJs, /if \(item\.kind === "case"\)/, 'NervWorkloadModel must deduplicate case items across columns');
+  assert.match(workloadModelJs, /seenCaseIds\.add\(cid\)/, 'NervWorkloadModel must enforce per-row case_id mutual exclusion');
 });
 
 test('CASE-NERV-1062: mountWorkloadShell clears caches, initial row creation forces head render, header controls are grouped, and reorder edit mode keeps default column clean', () => {

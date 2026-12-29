@@ -58,6 +58,7 @@ function makeMockElement(tag = "div") {
 }
 
 function loadVisibilityRuntime(overrides = {}) {
+  const modelSrc = read("clients/web/ui/shell-ui/src/main/webapp/js/47-agent-dock-model.js");
   const src = read("clients/web/ui/shell-ui/src/main/webapp/js/48-agent-dock-render.js");
   const start = src.indexOf("// --- CASE-NERV-738:");
   const end = src.indexOf("if (typeof window !== \"undefined\") {", start);

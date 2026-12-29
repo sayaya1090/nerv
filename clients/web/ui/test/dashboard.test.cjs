@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const context = vm.createContext({register() {}, menus:[], t: (_,fallback) => fallback});
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../shell-ui/src/main/webapp/js/15b-companion-workload-model.js'),'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../shell-ui/src/main/webapp/js/15c-dashboard-model.js'),'utf8'), context);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../shell-ui/src/main/webapp/js/16-dashboard.js'),'utf8'), context);
 const at = Date.parse('2026-12-26T12:00:00Z');
 function model(data,filters={}) {

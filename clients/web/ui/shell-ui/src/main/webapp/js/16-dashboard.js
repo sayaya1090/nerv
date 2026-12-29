@@ -62,11 +62,7 @@
     panelEl: null
   };
 
-  function dashWorkloadScopeKey(z, ws) {
-    const zz = String(z || "").trim() || "default";
-    const ww = String(ws || "").trim() || "default";
-    return zz + "." + ww;
-  }
+  const dashWorkloadScopeKey = (z, ws) => NervWorkloadModel.scopeKey(z, ws);
 
   function loadDashCompanionOrder(scopeKey) {
     const out = [];
@@ -110,142 +106,27 @@
   }
 
   function sortDashWorkloads(rows, customOrder) {
-    const rank = new Map();
-    if (Array.isArray(customOrder)) {
-      for (let i = 0; i < customOrder.length; i++) {
-        const sid = String(customOrder[i] || "").trim();
-        if (sid && !rank.has(sid)) rank.set(sid, i);
-      }
-    }
-    return [...rows].sort((a, b) => {
-      const sa = String(a?.seat_id || "");
-      const sb = String(b?.seat_id || "");
-      const ra = rank.has(sa) ? rank.get(sa) : Number.MAX_SAFE_INTEGER;
-      const rb = rank.has(sb) ? rank.get(sb) : Number.MAX_SAFE_INTEGER;
-      if (ra !== rb) return ra - rb;
-      return sa < sb ? -1 : (sa > sb ? 1 : 0);
-    });
+    return NervWorkloadModel.sortWorkloads(rows, customOrder);
   }
 
   function deduplicateDashWorkloadBuckets(wl) {
-    const rawCurrent = Array.isArray(wl?.current_work) ? wl.current_work.filter(x => x && typeof x === "object") : [];
-    const rawRecent = Array.isArray(wl?.recent_work) ? wl.recent_work.filter(x => x && typeof x === "object") : [];
-    const rawUpcoming = Array.isArray(wl?.upcoming_work) ? wl.upcoming_work.filter(x => x && typeof x === "object") : [];
-    const seenCaseIds = new Set();
-    const currentItems = [];
-    for (const item of rawCurrent) {
-      if (item.kind === "case") {
-        const cid = String(item.id || "");
-        if (cid && seenCaseIds.has(cid)) continue;
-        if (cid) seenCaseIds.add(cid);
-      }
-      currentItems.push(item);
-    }
-    let removedRecent = 0;
-    const recentItems = [];
-    for (const item of rawRecent) {
-      if (item.kind === "case") {
-        const cid = String(item.id || "");
-        if (cid && seenCaseIds.has(cid)) { removedRecent++; continue; }
-        if (cid) seenCaseIds.add(cid);
-      }
-      recentItems.push(item);
-    }
-    let removedUpcoming = 0;
-    const upcomingItems = [];
-    for (const item of rawUpcoming) {
-      if (item.kind === "case") {
-        const cid = String(item.id || "");
-        if (cid && seenCaseIds.has(cid)) { removedUpcoming++; continue; }
-        if (cid) seenCaseIds.add(cid);
-      }
-      upcomingItems.push(item);
-    }
-    const rawRecentTotal = Math.max(rawRecent.length, Number(wl?.recent_total) || 0);
-    const rawUpcomingTotal = Math.max(rawUpcoming.length, Number(wl?.upcoming_total) || 0);
-    return {
-      upcomingItems,
-      currentItems,
-      recentItems,
-      upcomingTotal: Math.max(upcomingItems.length, rawUpcomingTotal - removedUpcoming),
-      recentTotal: Math.max(recentItems.length, rawRecentTotal - removedRecent)
-    };
+    return NervWorkloadModel.deduplicateBuckets(wl);
   }
 
   function normalizeDashWorkloadOutputSnippet(raw) {
-    if (raw == null) return "";
-    let s = String(raw).replace(/\r\n?/g, "\n");
-    // Strip fenced code block markers and markdown noise
-    const lines = s.split("\n")
-      .map(line => line.trim())
-      .filter(line => line && !/^```/.test(line) && !/^---+$/.test(line))
-      .map(line => line
-        .replace(/^#{1,6}\s+/, "")
-        .replace(/^[>*+-]\s+/, "")
-        .replace(/`([^`]+)`/g, "$1")
-        .replace(/\*\*([^*]+)\*\*/g, "$1")
-        .replace(/__([^_]+)__/g, "$1")
-        .replace(/\s+/g, " ")
-        .trim())
-      .filter(Boolean);
-    if (!lines.length) return "";
-    // Use the most recent 1-2 lines so live streaming progress is immediately visible
-    const tail = lines.slice(-2).join(" · ");
-    const compact = tail.replace(/\s+/g, " ").trim();
-    return compact.length > 180 ? (compact.slice(0, 179).trimEnd() + "…") : compact;
+    return NervWorkloadModel.normalizeOutputSnippet(raw);
   }
 
   function resolveDashWorkloadItemOutput(item) {
-    if (!item || typeof item !== "object") return "";
-    return normalizeDashWorkloadOutputSnippet(
-      item.latest_output || item.output_preview || item.output_headline || ""
-    );
+    return NervWorkloadModel.resolveItemOutput(item);
   }
 
   function attachActiveRunOutputsToWorkloads(workloads, activeRuns) {
-    if (!Array.isArray(workloads) || !workloads.length || !Array.isArray(activeRuns) || !activeRuns.length) {
-      return workloads;
-    }
-    const bySeatAndId = new Map();
-    const bySeatRuns = new Map();
-    for (const run of activeRuns) {
-      if (!run || typeof run !== "object") continue;
-      const sid = String(run.seat_id || "").trim();
-      const rawOut = String(run.latest_output || run.output_headline || "").trim();
-      if (!sid || !rawOut) continue;
-      if (!bySeatRuns.has(sid)) bySeatRuns.set(sid, []);
-      bySeatRuns.get(sid).push(rawOut);
-      const cid = String(run.case_id || "").trim();
-      const tid = String(run.task_id || "").trim();
-      const rid = String(run.run_id || "").trim();
-      if (cid) bySeatAndId.set(sid + "|" + cid, rawOut);
-      if (tid) {
-        bySeatAndId.set(sid + "|" + tid, rawOut);
-        if (tid.startsWith("routine:")) bySeatAndId.set(sid + "|" + tid.slice("routine:".length), rawOut);
-      }
-      if (rid) bySeatAndId.set(sid + "|" + rid, rawOut);
-    }
-    if (!bySeatRuns.size) return workloads;
-    return workloads.map(wl => {
-      if (!wl || !Array.isArray(wl.current_work) || !wl.current_work.length) return wl;
-      const sid = String(wl.seat_id || "").trim();
-      const seatRuns = bySeatRuns.get(sid) || [];
-      let changed = false;
-      const nextCurrent = wl.current_work.map(it => {
-        if (!it || it.latest_output || it.output_preview || it.output_headline) return it;
-        const id = String(it.id || "").trim();
-        const matched = bySeatAndId.get(sid + "|" + id) || (seatRuns.length === 1 ? seatRuns[0] : "");
-        if (!matched) return it;
-        changed = true;
-        return { ...it, latest_output: matched };
-      });
-      return changed ? { ...wl, current_work: nextCurrent } : wl;
-    });
+    return NervWorkloadModel.attachActiveRunOutputs(workloads, activeRuns);
   }
 
   function dashWorkloadOutputSig(colKey, cellItems) {
-    if (colKey !== "running" || !cellItems || !cellItems.length) return "";
-    return cellItems.map(it => `${it.id || ""}:${resolveDashWorkloadItemOutput(it)}`).join("|");
+    return NervWorkloadModel.outputSignature(colKey, cellItems);
   }
 
   function patchDashWorkloadCellOutputsInPlace(td, colKey, cellItems) {
@@ -278,19 +159,11 @@
   }
 
   function dashWorkloadCellSig(cellItems) {
-    if (!cellItems || !cellItems.length) return "";
-    return cellItems.map(it => {
-      let s = JSON.stringify([it.progress,it.queue_position]) + `${it.kind || ""}:${it.id || ""}@${it.status || ""}~${it.title || ""}|${it.at || ""}`;
-      const tt = Number(it.todo_total) || 0;
-      if (tt > 0) s += `#${Number(it.todo_current_index) || 0}/${tt}:${it.todo_current_title || ""}`;
-      return s;
-    }).join(",");
+    return NervWorkloadModel.cellSignature(cellItems);
   }
 
   function dashCompactIsoStamp(iso) {
-    const s = String(iso || "").trim();
-    if (s.length >= 16 && s[10] === "T") return s.slice(5, 10) + " " + s.slice(11, 16);
-    return s;
+    return NervWorkloadModel.compactIsoStamp(iso);
   }
 
   function dashSetTextIfChanged(el, text) {
@@ -303,36 +176,16 @@
     return String(raw || "").replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
   }
 
-  const dashKinds = ["running", "delayed", "failed", "scheduled"];
-  const DASH_RELEASE_BLOCKER_LIMIT = 2;
+  const dashKinds = NervDashboardModel.DASH_KINDS;
+  const DASH_RELEASE_BLOCKER_LIMIT = NervDashboardModel.RELEASE_BLOCKER_LIMIT;
   function summarizeDashReleaseBlockers(r, mergeLabel) {
-    const items = [];
-    if (r?.back) {
-      const line = [mergeLabel || "Back-merge", r.back, r.reason].filter(Boolean).join(" · ");
-      if (line) items.push(line);
-    }
-    for (const reason of (r?.blockers || [])) {
-      const line = String(reason || "").trim();
-      if (line && !items.includes(line)) items.push(line);
-    }
-    const visible = items.slice(0, DASH_RELEASE_BLOCKER_LIMIT);
-    const hiddenCount = Math.max(0, items.length - visible.length);
-    return {visible, hiddenCount, total: items.length};
+    return NervDashboardModel.summarizeReleaseBlockers(r, mergeLabel);
   }
   const dashTime = value => Date.parse(value) || 0;
   const dashStamp = value => value ? new Date(value).toLocaleString(lang, {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "—";
   const dashText = key => t("dashboard." + key, key);
   function formatDashActionMeta(item) {
-    if (!item) return "";
-    const parts = [];
-    if (item.count > 1) {
-      parts.push(dashText("repeatCount").replace("{count}", String(item.count)));
-    }
-    if (item.last) {
-      const timeLabel = item.timeKind === "requested" ? dashText("requestedAt") : dashText("lastOccurred");
-      parts.push(timeLabel + " " + dashStamp(item.last));
-    }
-    return parts.join(" · ");
+    return NervDashboardModel.formatActionMeta(item, { dashText, dashStamp });
   }
   const dashCase = id => (menus.some(m => m.path === "/work") ? "/work/cases/" : "/cases/") + encodeURIComponent(id);
   const dashRelease = id => "/releases/" + encodeURIComponent(id);
@@ -342,191 +195,13 @@
       : path + (type === "case" ? "?tab=runs&run=" : "?run=") + run;
   }
   function dashboardReleaseStages(row) {
-    const r = row?.release || {};
-    const names = [];
-    const seen = new Set();
-    const pushName = s => { if (s && !seen.has(s)) { seen.add(s); names.push(s); } };
-    for (const [stage, ups] of Object.entries(r.stage_upstreams || {})) {
-      for (const up of (Array.isArray(ups) ? ups : [ups])) pushName(up);
-      pushName(stage);
-    }
-    for (const stage of Object.keys(r.stage_states || {})) pushName(stage);
-    for (const [stage, up] of Object.entries(row?.blocking_upstreams || {})) { pushName(up); pushName(stage); }
-    for (const stage of Object.keys(row?.stage_readiness || {})) pushName(stage);
-    for (const rec of r.deployment_receipts || []) pushName(rec.stage_id || rec.environment);
-    return names.map(stage => {
-      const state = String(r.stage_states?.[stage] || "").toLowerCase();
-      const hasReceipt = (r.deployment_receipts || []).some(rec => (rec.stage_id || rec.environment) === stage);
-      const upstreamBlocked = Boolean(row?.blocking_upstreams?.[stage]);
-      const readinessBlockers = row?.stage_readiness?.[stage]?.blockers || [];
-      let tone = "pending";
-      if (["deploy_failed", "rollback_failed", "failed"].includes(state)) tone = "failed";
-      else if (upstreamBlocked || readinessBlockers.length || state === "blocked" || state === "rolled_back") tone = "blocked";
-      else if (state === "released" || state === "verified" || state === "passed" || hasReceipt) tone = "done";
-      else if (state === "testing" || state === "deploying" || state === "active" || state === "running") tone = "active";
-      return {
-        stage,
-        state: state || (hasReceipt ? "released" : upstreamBlocked ? "blocked" : "pending"),
-        tone,
-        path: "/releases/stages/" + encodeURIComponent(stage)
-      };
-    });
+    return NervDashboardModel.buildReleaseStages(row);
   }
   function dashboardModel(data, currentZone, workspace, filters) {
-    const visible = item => item && (!item.zone || item.zone === currentZone) &&
-      (!workspace || !item.workspace_id || item.workspace_id === workspace);
-    const cases = new Map((data.cases || []).filter(c => visible(c) && !c.archived).map(c => [c.case_id, c]));
-    const releases = new Map((data.releases || []).filter(row => visible(row.release)).map(row => [row.release.release_id, row]));
-    const actions = new Map(), work = new Map(), deployed = new Map(), pipeline = [];
-    const owners = new Set();
-    const delayed = at => at && data.at - at >= 15 * 60000;
-    function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "", timeKind = "occurred") {
-      const key = JSON.stringify([target, cause]);
-      const prev = actions.get(key);
-      if (prev) {
-        prev.count += count;
-        if (first && (!prev.first || first < prev.first)) prev.first = first;
-        prev.last = Math.max(prev.last, last);
-        prev.rank = Math.min(prev.rank, rank);
-      } else actions.set(key, {target, rank, label, reason, next, path, first, last, count, stage, timeKind});
-    }
-    function flow(type, id, title, owner, status, at, path, run) {
-      if (owner) owners.add(owner);
-      if ((filters.type && filters.type !== type) || (filters.seat_id && filters.seat_id !== owner)) return;
-      const key = type + "/" + id;
-      work.set(key, {type, id, title, owner, status, at, path, run});
-    }
-    const decisions = new Set(), awaiting = new Set();
-    for (const d of data.inbox || []) {
-      if (!visible(d) || d.resolved || !d.decision_id) continue;
-      const id = d.case_id || d.ref_id || d.decision_id;
-      const decision = JSON.stringify([id, d.decision_id]);
-      if (decisions.has(decision)) continue;
-      decisions.add(decision);
-      const c = cases.get(d.case_id);
-      if (d.case_id && !c && !d.zone) continue;
-      if (d.case_id) awaiting.add(d.case_id);
-      const at = dashTime(d.requested_at || d.created_at || c?.dashboard?.requested?.[d.decision_id]);
-      const cause = [d.kind, d.headline, d.blocking_impact].join("/");
-      action(id, cause, d.risk_tier === "high" ? 1 : d.blocking_case ? 2 : 3,
-        dashText("approval"), [d.headline, d.blocking_impact].filter(Boolean).join(" · ") || d.kind,
-        dashText("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at, at, 1, "", "requested");
-    }
-    for (const [id, c] of cases) {
-      const target = c.verification_target, meta = c.dashboard || {};
-      const progress = c.progress || {};
-      if (progress.history) continue;
-      const releaseRow = releases.get(target?.release_id);
-      const upstream = releaseRow?.blocking_upstreams?.[target?.stage_id];
-      const outputs = (c.recent_outputs || []).filter(o => visible(o) && o.case_id === id)
-        .sort((a,b) => dashTime(b.created_at) - dashTime(a.created_at));
-      const active = (c.active_runs || []).find(r => visible(r) && (!r.case_id || r.case_id === id));
-      const recent = outputs[0];
-      const at = dashTime(active?.updated_at || active?.started_at || recent?.created_at || meta.last_at);
-      const failed = recent && ["failed","interrupted","incomplete"].includes(recent.status);
-      const open = !["closed","verified"].includes(c.state) && !c.aborted;
-      const blocked = open && (["blocked","review"].includes(progress.state) || meta.held || meta.checked || c.state === "at_risk" || c.state === "blocked" || (c.state === "blocked_on_decision" && !awaiting.has(id)) || c.retry_blocker);
-      if (blocked) {
-        const reason = [
-          progress.owner, progress.target, progress.reason,
-          meta.checked && target ? target.stage_id + " · " + meta.checked + " " + dashText("checks") : "",
-          upstream ? upstream + " · " + dashText("prerequisite") : "",
-          c.retry_blocker || (meta.held ? dashText("held") : ""), failed && recent.headline, c.goal
-        ].filter(Boolean).join(" · ");
-        const next = progress.next || [upstream && dashText("finishStage"), meta.held ? dashText("resume") : dashText("inspect")].filter(Boolean).join(" · ");
-        action(id, "blocked", meta.checked ? 1 : 2, dashText("blocked"), reason, next, dashCase(id) + (target ? "?tab=runs" : ""),
-          dashTime(meta.first_at || meta.last_at) || at, dashTime(meta.last_at) || at, meta.attempts || 1,
-          upstream ? "/releases/stages/" + encodeURIComponent(upstream) : "");
-      } else if (open && !active && failed && !["waiting","queued","ready","decision"].includes(progress.state)) {
-        const cause = recent.runtime_error || recent.headline || recent.status;
-        const streak = [];
-        for (const o of outputs) {
-          if (o.status !== recent.status || (o.runtime_error || o.headline || o.status) !== cause) break;
-          streak.push(o);
-        }
-        action(id, cause, 2, dashText("executionFailed"), cause, recent.run_id ? dashText("history") : dashText("inspect"),
-          recent.run_id ? dashRun("case", dashCase(id), recent.run_id) : dashCase(id),
-          dashTime(streak.at(-1).created_at), at, streak.length);
-      }
-      const running = active;
-      const status = running ? delayed(at) ? "delayed" : "running" : open && c.queued ? "scheduled" :
-        !["ready","waiting","decision"].includes(progress.state) && failed && data.at - at < 7 * 86400000 ? "failed" : "";
-      if (status) flow("case", id, c.goal, active?.seat_id || c.assigned_seat, status, at, dashCase(id), active?.run_id || recent?.run_id);
-    }
-    const runs = new Map((data.runs || []).filter(visible).map(r => [r.run_id, r]));
-    for (const rt of new Map((data.routines || []).filter(visible).map(r => [r.id,r])).values()) {
-      const run = runs.get(rt.last_run_id);
-      const running = rt.last_status === "running";
-      // last_run_at still describes the previous completion while a new run is active.
-      const at = dashTime(running ? run?.started_at : run?.finished_at || rt.last_run_at);
-      const failure = rt.auto_paused || ["error","failed","backoff"].includes(rt.last_status) || rt.consecutive_errors > 0;
-      const path = (menus.some(m => m.path === "/work") ? "/work/routines/" : "/routines/") + encodeURIComponent(rt.id);
-      if (failure && !running) {
-        const history = [...runs.values()].filter(r => r.routine_id === rt.id)
-          .sort((a,b) => dashTime(b.started_at) - dashTime(a.started_at));
-        const streak = [];
-        for (const record of history) {
-          if (!record.error || record.error !== rt.last_error || streak.length >= rt.consecutive_errors) break;
-          streak.push(record);
-        }
-        action(rt.id, rt.last_error || rt.last_status, rt.auto_paused ? 1 : 2,
-          dashText("executionFailed"), rt.title + " · " + (rt.last_error || rt.last_status),
-          rt.auto_paused ? dashText("resume") : run ? dashText("history") : dashText("inspect"),
-          !rt.auto_paused && run ? dashRun("routine", path, run.run_id) : path,
-          dashTime(streak.at(-1)?.started_at) || at, at, streak.length || 1);
-      }
-      const status = running ? delayed(at) ? "delayed" : "running" :
-        failure && data.at - at < 7 * 86400000 ? "failed" : rt.enabled && !rt.auto_paused && rt.next_run_at ? "scheduled" : "";
-      if (status) flow("routine", rt.id, rt.title, rt.seat_id, status,
-        status === "scheduled" ? dashTime(rt.next_run_at) : at, path, status === "scheduled" ? "" : rt.last_run_id);
-    }
-    for (const [id, row] of releases) {
-      const r = row.release, path = dashRelease(id);
-      const receipts = r.deployment_receipts || [];
-      // Legacy single-stage releases may predate receipts. Only use a recorded deployment,
-      // never the candidate of a testing plan or the scheduled release date.
-      const legacy = !receipts.length && r.deployment?.deployed_at && ["released","rolled_back"].includes(r.state)
-        ? [{stage_id:r.project_id, environment:r.deployment.environment, deployed_at:r.deployment.deployed_at, version:r.version}] : [];
-      for (const receipt of receipts.length ? receipts : legacy) {
-        const stage = receipt.stage_id || receipt.environment;
-        const key = JSON.stringify([r.target_repo_id, stage]);
-        const rolled = r.stage_states?.[stage] === "rolled_back" || (r.state === "rolled_back" && (!r.project_id || r.project_id === stage));
-        const at = dashTime((rolled && r.deployment?.rolled_back_at) || receipt.deployed_at);
-        if (!deployed.has(key) || deployed.get(key).at < at) {
-          const rollbackRef = r.stage_rollouts?.find(s => s.stage_id === stage)?.rollback_sha || r.deployment?.rollback_sha;
-          const version = rolled ? rollbackRef || dashText("unknown") : receipt.version || receipt.candidate_sha;
-          deployed.set(key,{stage:[r.target_repo_id,stage].filter(Boolean).join(" · "), at, path, version, rollback:rolled});
-        }
-      }
-      if (row.archived && !row.back_merge) continue;
-      const bm = row.back_merge || r.back_merge;
-      const warning = data.warnings?.find(w => w.release_id === id);
-      const blockers = [...(row.readiness?.blockers || [])];
-      for (const [stage,up] of Object.entries(row.blocking_upstreams || {})) blockers.push(stage + " ← " + up + " · " + dashText("prerequisite"));
-      for (const [stage, report] of Object.entries(row.stage_readiness || {})) {
-        for (const reason of report.blockers || []) blockers.push(stage + " · " + reason);
-      }
-      for (const m of r.test_schedule || []) {
-        if (["failed","blocked"].includes(m.status)) blockers.push((m.title || m.milestone_id) + " · " + m.status);
-      }
-      const back = bm?.status || (warning ? dashText("unmerged") : "");
-      const failedStages = Object.entries(r.stage_states || {}).filter(([,state]) => ["deploy_failed","rollback_failed"].includes(state));
-      for (const [stage,state] of failedStages) blockers.push(stage + " · " + state);
-      const failed = failedStages.length || ["deploy_failed","rollback_failed"].includes(r.state);
-      const blocked = ["blocked","failed"].includes(back);
-      const at = dashTime(r.updated_at || r.deployment?.rolled_back_at || r.deployment?.rollout?.requested_at || r.deployment?.deployed_at);
-      if (failed || blocked) action(id, failed ? r.state : back, 0, failed ? dashText("deployFailed") : dashText("mergeFailed"),
-        failed ? r.deployment?.rollout?.error || r.deployment?.rollback_reason || blockers.join(" · ") || r.state : bm.reason || back,
-        bm?.next_action || dashText("inspectRelease"), blocked && bm.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm.attempts || 1 : 1);
-      if (r.state !== "released" || back || failed) {
-        pipeline.push({id,path,version:r.version,state:r.state,sha:r.deployment?.candidate_sha,
-          readiness:row.readiness,back, blockers:[...new Set(blockers)], reason:bm?.reason || warning?.message,
-          stages: dashboardReleaseStages(row)});
-      }
-    }
-    const workList = [...work.values()];
-    return {actions:[...actions.values()].sort((a,b) => a.rank-b.rank || (a.first || Infinity)-(b.first || Infinity)),
-      work:workList, owners:[...owners].sort(), deployed:[...deployed.values()], pipeline};
+    return NervDashboardModel.buildDashboardModel(data, currentZone, workspace, filters, {
+      dashText,
+      hasWorkMenu: menus.some(m => m.path === "/work")
+    });
   }
 
   function mountDashWorkloadShell(root) {
@@ -764,9 +439,7 @@
   }
 
   function dashWorkloadCardMode(colKey, item) {
-    if (colKey === "running") return "running";
-    if (colKey === "queued") return "queued";
-    return item?.status === "error" ? "error" : "done";
+    return NervWorkloadModel.cardMode(colKey, item);
   }
 
   function populateDashWorkloadKCardContent(card, item, cardMode) {
@@ -1513,106 +1186,23 @@
   }
 
   function dashFlowKpiTone(status, count) {
-    if (status === "running") return "info";
-    if (status === "delayed") return "warn";
-    if (status === "failed") return Number(count) > 0 ? "error" : "neutral";
-    return "neutral";
+    return NervDashboardModel.flowKpiTone(status, count);
   }
 
   function dashReleaseStateTone(r) {
-    const st = String(r?.state || "").toLowerCase();
-    const back = String(r?.back || "").toLowerCase();
-    if (["deploy_failed", "rollback_failed", "failed"].includes(st) || back === "failed") return "failed";
-    if (["blocked", "rolled_back"].includes(st) || back === "blocked" || (Array.isArray(r?.blockers) && r.blockers.length > 0)) return "blocked";
-    if (["released", "verified", "passed"].includes(st)) return "done";
-    if (["testing", "deploying", "active", "running", "planned"].includes(st)) return "active";
-    return "pending";
+    return NervDashboardModel.releaseStateTone(r);
   }
 
   function prioritizeDashReleases(pipeline) {
-    const rank = r => {
-      const tone = dashReleaseStateTone(r);
-      if (tone === "failed") return 0;
-      if (tone === "blocked") return 1;
-      if (tone === "active") return 2;
-      if (tone === "pending") return 3;
-      return 4;
-    };
-    return [...(pipeline || [])].sort((a, b) => rank(a) - rank(b));
+    return NervDashboardModel.prioritizeReleases(pipeline);
   }
 
-  function buildDashboardSectionSignatures({ model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang }) {
-    const flowBuckets = dashKinds
-      .filter(k => !list || !filters.status || filters.status === k)
-      .map(status => {
-        const rows = model.work
-          .filter(w => w.status === status)
-          .sort((a, b) => status === "scheduled" ? a.at - b.at : b.at - a.at);
-        return list
-          ? [status, rows.map(r => [r.type, r.id, r.title, r.owner || "", seatName(r.owner) || "", r.at ? dashStamp(r.at) : "", r.path, r.run || ""])]
-          : [status, incomplete ? "—" : rows.length];
-      });
-    const flowOwners = [...new Set([...(model.owners || []), filters.seat_id].filter(Boolean))]
-      .map(id => [id, seatName(id)]);
-    const flowSig = JSON.stringify({ lang, list, filters, incomplete, flowOwners, flowBuckets });
-
-    const actionsSig = JSON.stringify({
-      lang,
-      hasErrors: Array.isArray(data.errors) && data.errors.length > 0,
-      items: (model.actions || []).map(item => [
-        item.rank,
-        item.label,
-        item.target,
-        formatDashActionMeta(item),
-        item.reason,
-        item.stage || "",
-        item.next,
-        item.path
-      ])
+  function buildDashboardSectionSignatures(params) {
+    return NervDashboardModel.buildSectionSignatures({
+      ...params,
+      dashStamp,
+      formatMeta: formatDashActionMeta
     });
-
-    const sortedLive = [...(model.deployed || [])].sort((a, b) => (b.at || 0) - (a.at || 0));
-    const orderedPipeline = prioritizeDashReleases(model.pipeline);
-    const releasesSig = JSON.stringify({
-      lang,
-      hasReleasesMenu,
-      relErr: Array.isArray(data.errors) && data.errors.includes("releases"),
-      live: sortedLive.map(d => [d.stage, d.version || "", Boolean(d.rollback), d.at ? dashStamp(d.at) : "", d.path]),
-      pipeline: orderedPipeline.map(r => [
-        r.id,
-        r.version || "",
-        r.sha ? r.sha.slice(0, 8) : "",
-        r.state || "",
-        r.back || "",
-        r.path,
-        (r.stages || []).map(st => [st.stage, st.state, st.tone, st.path]),
-        r.readiness ? [r.readiness.milestones_passed, r.readiness.milestones_total] : null,
-        summarizeDashReleaseBlockers(r, label("merge"))
-      ])
-    });
-
-    const activeWorkRows = (model.work || [])
-      .filter(w => w.status === "running" || w.status === "delayed")
-      .sort((a, b) => (a.status === "delayed" ? -1 : 1) - (b.status === "delayed" ? -1 : 1) || b.at - a.at);
-    const detailsSig = JSON.stringify({
-      lang,
-      hasWorkloads,
-      incomplete,
-      hasWorkMenu,
-      rows: activeWorkRows.slice(0, 6).map(r => [
-        r.id,
-        r.status,
-        r.type,
-        r.owner || "",
-        seatName(r.owner) || "",
-        r.at ? dashStamp(r.at) : "",
-        r.title || "",
-        r.path,
-        r.run || ""
-      ])
-    });
-
-    return { flowSig, actionsSig, releasesSig, detailsSig, sortedLive, orderedPipeline, activeWorkRows };
   }
 
   register("dashboard", source => {
