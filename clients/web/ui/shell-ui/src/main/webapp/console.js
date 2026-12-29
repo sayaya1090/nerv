@@ -18299,53 +18299,67 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   // --- Shell-Wide Screen Help (?) Tour (CASE-NERV-343) ---
   function buildScreenHelpTourSteps(sectionId) {
-    const id = String(sectionId || "cases").trim().toLowerCase();
+    const path = typeof appPath === "function" ? appPath() : "";
+    const id = /^\/releases\/stages(?:\/|$)/.test(path) ? "projects"
+      : String(sectionId || "").trim().toLowerCase();
     const catalog = {
+      dashboard: [
+        {selector: "#nerv-view", overview: true, msgKey: path === "/work/runs" ? "shell.help.dashboard.flow" : "shell.help.dashboard.overview"},
+        {selector: "#companion-workloads-panel", msgKey: "shell.help.dashboard.workloads"},
+        {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
+      ],
+      onboarding: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.onboarding.overview"},
+        {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
+      ],
       inbox: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.inbox.overview"},
         {selector: "#zone", msgKey: "shell.help.common.zone"},
-        {selector: "#nerv-view .inbox-list, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.inbox.cards"},
+        {selector: "#nerv-view .inbox-card", msgKey: "shell.help.inbox.cards"},
       ],
       cases: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.cases.overview"},
-        {selector: "#new-case-goal, #cases-new-cta-btn, .work-tools", msgKey: "shell.help.cases.create"},
+        {selector: ".kanban-board.case-board", msgKey: "shell.help.cases.kanban"},
+        {selector: ".case-report-actions:has(.publish-wiki-report-btn)", msgKey: "shell.help.cases.wiki"},
+        {selector: "#new-case-goal, #cases-new-cta-btn", msgKey: "shell.help.cases.create"},
         {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
       ],
       releases: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.releases.overview"},
-        {selector: "#nerv-view .rel-tabs, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.releases.pipeline"},
+        {selector: "#nerv-view .rel-pipe-columns, #nerv-view .milestone-board", msgKey: "shell.help.releases.pipeline"},
+        {selector: ".rel-backmerge-panel", msgKey: "shell.help.releases.backmerge"},
         {selector: "#refresh", msgKey: "shell.help.common.refresh"},
       ],
       hub: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.hub.overview"},
         {selector: "#zone", msgKey: "shell.help.common.zone"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.hub.artifacts"},
+        {selector: "#nerv-view .hub-home-doc-list, #nerv-view .hub-wiki-topbar", msgKey: "shell.help.hub.artifacts"},
       ],
       seats: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.seats.overview"},
-        {selector: "#nerv-view .seat-card, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.seats.config"},
+        {selector: "#nerv-view [data-seat-card], #nerv-view .seat-edit-sections", msgKey: "shell.help.seats.config"},
         {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
       ],
       agents: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.agents.overview"},
         {selector: "#stream", msgKey: "shell.help.agents.stream"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.agents.runtimes"},
+        {selector: "#nerv-view .agent-board, #scheduler-panel", msgKey: "shell.help.agents.runtimes"},
       ],
       cost: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.cost.overview"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.cost.metrics"},
+        {selector: "#nerv-view .cost-kpi-panel", msgKey: "shell.help.cost.metrics"},
       ],
       settings: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.settings.overview"},
         {selector: "#open-workspace-provision-btn, #workspace-form, #nerv-view .workspace-config-panel", msgKey: "shell.help.settings.workspaces"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.settings.runtime"},
+        {selector: "#nerv-view .doctor-panel, #nerv-view .settings-runtime-resources", msgKey: "shell.help.settings.runtime"},
       ],
       projects: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.projects.overview"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.projects.stages"},
+        {selector: "#nerv-view .proj-manager", msgKey: "shell.help.projects.stages"},
       ],
     };
-    return (catalog[id] || catalog.cases).slice();
+    return (catalog[id] || []).slice();
   }
 
   let screenHelpTourRunning = false;
@@ -18379,11 +18393,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     if (screenHelpTourRunning || typeof showGuideOverlay !== "function") return;
     const curMenu = typeof menuPath === "function" ? menuPath(appPath()) : null;
-    const steps = buildScreenHelpTourSteps(curMenu?.id || "cases");
+    const steps = buildScreenHelpTourSteps(curMenu?.id);
     const resolved = [];
     for (const item of steps) {
-      const el = document.querySelector(item.selector);
-      if (el && !el.hidden) {
+      const el = Array.from(document.querySelectorAll(item.selector)).find(node =>
+        !node.closest("[hidden]") && node.checkVisibility?.({visibilityProperty:true}) !== false);
+      if (el) {
         resolved.push({el, item});
       }
     }

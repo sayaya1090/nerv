@@ -186,3 +186,40 @@ func TestGuideReplayPersistsAcrossSuccessPartialAndUnconfirmedWithoutAutoExec(t 
 		}
 	}
 }
+
+func TestGuideConsoleWalkthrough(t *testing.T) {
+	s := new(Service)
+	res, err := s.mcpSystemGuide(json.RawMessage(`{"topic":"ui"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guide := res.(map[string]any)
+	actions := guide["actions"].(map[string]guideAction)
+	ui := guide["topic_docs"].(map[string]string)["WEB_UI.md"]
+	for _, marker := range []string{"#companion-workloads-panel", "LaneCarousel", "wiki_targets", ".rel-backmerge-panel", "#dock-seat", ".md-code-copy-btn"} {
+		if !strings.Contains(ui, marker) {
+			t.Errorf("missing from embedded UI excerpt: %s", marker)
+		}
+	}
+	for _, id := range []string{"dashboard.workloads", "dashboard.reorder", "dashboard.resetOrder", "case.kanban", "release.backmerge", "dock.companion"} {
+		a := actions[id]
+		if a.Ko == "" || a.En == "" || !strings.Contains(guide["guide"].(string), id) {
+			t.Errorf("missing bilingual action or walkthrough: %s", id)
+		}
+	}
+	col := new(uiCommandCollector)
+	ctx := withUICommandCollector(t.Context(), col)
+	_, err = s.mcpUIGuide(ctx, json.RawMessage(`{"commands":[{"type":"highlight","action_id":"release.backmerge","target_id":"REL/42"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := col.snapshot()[0]
+	if cmd.Path != "/releases/REL%2F42" || cmd.Selector != ".rel-backmerge-panel .rel-bm-heading" || cmd.LabelKey != "releases.bm.title" {
+		t.Fatal(cmd)
+	}
+	for _, bad := range []string{`{"type":"highlight","action_id":"release.backmerge"}`, `{"type":"highlight","action_id":"release.backmerge","target_id":"REL-42","stage_id":"prod"}`, `{"type":"fill","action_id":"dashboard.reorder","value":"x"}`} {
+		if _, err := s.mcpUIGuide(ctx, json.RawMessage(`{"commands":[`+bad+`]}`)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

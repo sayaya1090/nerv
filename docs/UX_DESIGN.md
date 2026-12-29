@@ -174,6 +174,8 @@
 
 ### 3.2 셰이프 스케일 (`Shape Scale`)과 타이포그래피 5역할 (`Typescale`)
 
+NERV 브랜드 서체는 `--md-ref-typeface-brand`에서 `--nerv-font-display`로 연결한다. Display, Headline, Title Large는 로컬 명조·세리프 글꼴을 사용한다. Title Medium/Small, Body, Label은 `--md-ref-typeface-plain`의 산세리프, 코드에는 `--nerv-font-mono`를 사용한다. 외부 폰트 다운로드 없이 한국어와 영어 화면에서 같은 위계를 유지한다.
+
 | 스케일 분류 | 토큰 및 규격 | 적용 대상 |
 |---|---|---|
 | **Shape (전술 관제 각진 곡률)** | `--md-*-container-shape: 0px ~ 4px` (관제 패널 오버라이드) | MD3 둥근 기본값(`9999px` 알약형) 대신 작전 통제실 밀도에 맞춰 카드/버튼/칩/입력 필드를 `0px ~ 4px` 각진 모서리로 통일하되, 컴포넌트 호스트 이중 테두리는 금지하고 내부 `--md-*` 토큰만 오버라이드 |
