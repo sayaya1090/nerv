@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -14,6 +15,8 @@ import (
 // SoakEvidence is a read-only projection, never a milestone verdict.
 type SoakEvidence struct {
 	soak.Report
+	External     bool   `json:"external,omitempty"`
+	Errors       *int   `json:"errors,omitempty"`
 	Advisory     bool   `json:"advisory"`
 	Candidate    string `json:"candidate_sha,omitempty"`
 	Smoke        string `json:"authenticated_console_smoke,omitempty"`
@@ -91,6 +94,21 @@ func ReleaseSoak(z zone.Zone, r delivery.Release) *SoakEvidence {
 	if soakID == "" && deploymentID == "" {
 		return nil
 	}
+	if !localObservation(r) {
+		obs := &SoakEvidence{
+			Advisory: true, External: true, Candidate: candidate,
+			StageID: stage, DeploymentID: deploymentID, SoakID: soakID,
+			Report: soak.Report{Since: since}, Source: "unconfigured",
+			Resume: "관측원·배포 SHA·표본 시각을 확인하세요. 표본 없음은 미확인입니다.",
+		}
+		if legacySmoke(r) {
+			obs.Smoke = smoke
+		}
+		if gap := externalObservation(r, obs); gap != "" {
+			obs.Gaps = []string{gap}
+		}
+		return obs
+	}
 	return &SoakEvidence{
 		Advisory:     true,
 		SoakID:       soakID,
@@ -104,6 +122,95 @@ func ReleaseSoak(z zone.Zone, r delivery.Release) *SoakEvidence {
 	}
 }
 
+// Pre-source snapshots may include a manually reported smoke run. It is
+// independent of the process metrics and never supplies an observation.
+func legacySmoke(r delivery.Release) bool {
+	return r.TargetRepoID == "" && (r.Policy == nil || r.Policy.Repo == "" && r.Policy.ObservationSource == "")
+}
+
+// Only the coordinator's own release may use process-wide measurements.
+func localObservation(r delivery.Release) bool {
+	if r.TargetRepoID != "" && r.TargetRepoID != "nerv" && r.TargetRepoID != "sayaya1090/nerv" {
+		return false
+	}
+	for _, c := range r.Deployment.Candidates {
+		if c.Repo != "" && c.Repo != "nerv" && c.Repo != "sayaya1090/nerv" {
+			return false
+		}
+	}
+	if r.BackMergePolicy != nil && r.BackMergePolicy.Repo != "" && r.BackMergePolicy.Repo != "sayaya1090/nerv" {
+		return false
+	}
+	if r.Policy != nil {
+		if r.Policy.Repo != "" && r.Policy.Repo != "sayaya1090/nerv" {
+			return false
+		}
+		if r.Policy.ObservationSource != "" {
+			return r.Policy.ObservationSource == "nerv-process" && r.Policy.Repo == "sayaya1090/nerv"
+		}
+		if r.Policy.SoakID != "post-prod-soak" || r.Policy.SelfDeployID != "post-prod-self-deploy" {
+			return false
+		}
+	}
+	return r.TargetRepoID != "" || r.Policy != nil && r.Policy.Repo == "sayaya1090/nerv"
+}
+
+// Only a completed same-stage script may supply the advisory. Never
+// project raw script output or substitute coordinator metrics on failure.
+func externalObservation(r delivery.Release, o *SoakEvidence) string {
+	if r.Policy == nil || r.Policy.ObservationSource == "" {
+		return "source_unconfigured"
+	}
+	o.Source = r.Policy.ObservationSource
+	id, ok := strings.CutPrefix(o.Source, "script:")
+	if !ok || r.Policy.Validate() != nil {
+		return "unsupported_source"
+	}
+	if deployed := r.StageDeployedSHA[o.StageID]; deployed != "" && !strings.EqualFold(deployed, r.Deployment.CandidateBindingHash()) && !strings.EqualFold(deployed, o.Candidate) {
+		return "deployment_mismatch"
+	}
+	if o.Since.IsZero() || o.Candidate == "" {
+		return "deployment_unverified"
+	}
+	for _, m := range r.TestSchedule {
+		if m.MilestoneID != id {
+			continue
+		}
+		if m.StageID != o.StageID || m.Mode != delivery.MilestoneModeScript || m.Script == "" || m.Detached || m.Status != delivery.MilestonePassed || m.VerifiedSHA != o.Candidate || soakCandidate(r, m) != o.Candidate {
+			return "source_mismatch"
+		}
+		end, err := time.Parse(time.RFC3339, m.CompletedAt)
+		if err != nil || end.Before(o.Since) || end.After(time.Now()) {
+			return "invalid_window"
+		}
+		if len(m.Evidence) != 2 || m.Evidence[0].Name != "script" || m.Evidence[0].Value != "passed (exit 0)" || m.Evidence[1].Name != "output" {
+			return "missing_output"
+		}
+		var sample struct {
+			SHA     string    `json:"sha"`
+			From    time.Time `json:"from"`
+			To      time.Time `json:"to"`
+			Samples int       `json:"samples"`
+			Errors  *int      `json:"errors"`
+		}
+		if json.Unmarshal([]byte(m.Evidence[1].Value), &sample) != nil || sample.SHA != o.Candidate {
+			return "invalid_observation"
+		}
+		if sample.From.Before(o.Since) || sample.To.Before(sample.From) || sample.To.After(end) {
+			return "invalid_window"
+		}
+		if sample.Samples == 0 {
+			return "no_samples"
+		}
+		if sample.Samples < 0 || sample.Errors == nil || *sample.Errors < 0 {
+			return "invalid_counts"
+		}
+		o.SHA, o.From, o.To, o.Samples, o.Errors = sample.SHA, sample.From, sample.To, sample.Samples, sample.Errors
+		return ""
+	}
+	return "missing_source"
+}
+
 const smokeName = "authenticated-console-smoke"
 
 var smokeRef = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})/[a-zA-Z0-9._-]{1,100}$`)
@@ -115,7 +222,7 @@ func validateSmoke(r delivery.Release, ms, sha string, evidence []delivery.TestE
 			continue
 		}
 		match := smokeRef.FindStringSubmatch(e.Value)
-		if !soakMilestone(r, ms) || match == nil || match[1] != sha || e.URL != "" || e.Unit != "" {
+		if (!localObservation(r) && !legacySmoke(r)) || !soakMilestone(r, ms) || match == nil || match[1] != sha || e.URL != "" || e.Unit != "" {
 			return fmt.Errorf("authenticated-console-smoke requires the configured soak milestone and current candidate SHA/run ID only")
 		}
 	}

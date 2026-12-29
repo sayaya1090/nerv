@@ -95,6 +95,14 @@ func (s *Service) pinRecoveryTemplate(rel delivery.Release, m *delivery.TestMile
 		return errors.New("independent deployment policy differs from project")
 	}
 	m.TestKind = template.TestKind
+	if m.TestKind != delivery.RecoveryOnly && rel.Policy != nil && rel.Policy.Publication != nil {
+		method := rel.Policy.Publication.PublicationMethod()
+		if m.TestKind == "" {
+			m.TestKind = method
+		} else if m.TestKind != delivery.OfflinePublication && m.TestKind != method {
+			return errors.New("independent deployment method differs from project publication policy")
+		}
+	}
 	if template.TestKind != delivery.RecoveryOnly && len(template.Checklist) == 0 {
 		return nil
 	}

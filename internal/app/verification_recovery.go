@@ -541,7 +541,7 @@ func remainingVerificationPrompt(r delivery.Release, m delivery.TestMilestone, s
 	writeSteps(steps)
 	for _, item := range m.Checklist {
 		if !item.Checked {
-			fmt.Fprintf(&b, "- %s %s\n", item.ID, verificationLabel(m, item))
+			fmt.Fprintf(&b, "- %s %s\n", item.ID, verificationLabel(r.Policy, m, item))
 		}
 	}
 	b.WriteString("승인·배포·코드 변경 금지.\n")

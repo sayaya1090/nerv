@@ -854,7 +854,11 @@ func (r Release) checkReadiness(issues map[string]Issue, resolvedDecisions map[s
 	}
 	for _, m := range r.TestSchedule {
 		if m.IndependentDeployment() {
-			rep.PublicationKind = PagesPublication
+			_, target := r.Policy.PublicationTarget()
+			rep.PublicationKind = "unsupported"
+			if target != nil {
+				rep.PublicationKind = target.PublicationMethod()
+			}
 			if m.RecoveryOnly && m.PublicationScope == nil {
 				rep.PublicationKind = RecoveryOnly
 				rep.Unverified = []string{"publication_during_outage"}
@@ -862,6 +866,9 @@ func (r Release) checkReadiness(issues map[string]Issue, resolvedDecisions map[s
 			if m.OfflinePublication() {
 				rep.PublicationKind = OfflinePublication
 				rep.Unverified = []string{"github_access", "github_authentication", "remote_publication", "github_pages"}
+				if target != nil && target.PublicationMethod() != "pages" {
+					rep.Unverified = []string{"remote_access", "authentication", "remote_publication"}
+				}
 			}
 		}
 		if m.Status == MilestonePassed {

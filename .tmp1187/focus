@@ -1,0 +1,165 @@
+=== RUN   TestPeerEvidenceLanguageIndependent
+--- PASS: TestPeerEvidenceLanguageIndependent (0.00s)
+=== RUN   TestReaderAdviceRequiresEvidence
+=== PAUSE TestReaderAdviceRequiresEvidence
+=== RUN   TestPeerPublicationRestart
+=== RUN   TestPeerPublicationRestart/shared_checkout_changes_during_read-only_review
+=== RUN   TestPeerPublicationRestart/read-only_guard_failure_overrides_review_output
+=== RUN   TestPeerPublicationRestart/candidate_changes_during_read-only_review
+--- PASS: TestPeerPublicationRestart (5.24s)
+    --- PASS: TestPeerPublicationRestart/shared_checkout_changes_during_read-only_review (0.16s)
+    --- PASS: TestPeerPublicationRestart/read-only_guard_failure_overrides_review_output (0.20s)
+    --- PASS: TestPeerPublicationRestart/candidate_changes_during_read-only_review (0.16s)
+=== RUN   TestPostMergeEvidence
+--- PASS: TestPostMergeEvidence (0.00s)
+=== RUN   TestConfiguredObservation
+--- PASS: TestConfiguredObservation (0.00s)
+=== RUN   TestSoakProcessRequiresNERV
+--- PASS: TestSoakProcessRequiresNERV (0.00s)
+=== RUN   TestPublicationGitPushPolicy
+--- PASS: TestPublicationGitPushPolicy (0.00s)
+=== RUN   TestOutOfBandVerificationEvidenceInstructions
+--- PASS: TestOutOfBandVerificationEvidenceInstructions (0.00s)
+=== RUN   TestPublicationApprovalAndDeploy
+=== RUN   TestPublicationApprovalAndDeploy/permission_denied
+=== RUN   TestPublicationApprovalAndDeploy/missing_or_hidden
+=== RUN   TestPublicationApprovalAndDeploy/unavailable
+=== RUN   TestPublicationApprovalAndDeploy/invalid_response
+=== RUN   TestPublicationApprovalAndDeploy/mismatch
+=== RUN   TestPublicationApprovalAndDeploy/match
+=== RUN   TestPublicationApprovalAndDeploy/missing
+--- PASS: TestPublicationApprovalAndDeploy (0.21s)
+    --- PASS: TestPublicationApprovalAndDeploy/permission_denied (0.02s)
+    --- PASS: TestPublicationApprovalAndDeploy/missing_or_hidden (0.02s)
+    --- PASS: TestPublicationApprovalAndDeploy/unavailable (0.01s)
+    --- PASS: TestPublicationApprovalAndDeploy/invalid_response (0.01s)
+    --- PASS: TestPublicationApprovalAndDeploy/mismatch (0.01s)
+    --- PASS: TestPublicationApprovalAndDeploy/match (0.07s)
+    --- PASS: TestPublicationApprovalAndDeploy/missing (0.06s)
+=== RUN   TestPublicationFreezeRestart
+--- PASS: TestPublicationFreezeRestart (0.03s)
+=== RUN   TestPublicationApprovalCAS
+--- PASS: TestPublicationApprovalCAS (0.03s)
+=== RUN   TestPublicationNoTagAndPending
+--- PASS: TestPublicationNoTagAndPending (0.03s)
+=== RUN   TestPublicationTransfer
+--- PASS: TestPublicationTransfer (0.05s)
+=== RUN   TestPublicationWaitForReplacement
+--- PASS: TestPublicationWaitForReplacement (0.04s)
+=== RUN   TestPublicationAutoApprovalAndReadOnly
+--- PASS: TestPublicationAutoApprovalAndReadOnly (0.04s)
+=== RUN   TestPublicationRejectContradictions
+--- PASS: TestPublicationRejectContradictions (0.02s)
+=== RUN   TestSelfDeploymentGatesAgentVerification
+--- PASS: TestSelfDeploymentGatesAgentVerification (0.18s)
+=== RUN   TestSelfDeploymentRejectsPrematureObservation
+--- PASS: TestSelfDeploymentRejectsPrematureObservation (0.09s)
+=== RUN   TestSelfDeploymentGateScope
+--- PASS: TestSelfDeploymentGateScope (0.00s)
+=== RUN   TestSoakScopeAndSmokeBinding
+--- PASS: TestSoakScopeAndSmokeBinding (0.00s)
+=== RUN   TestMCPSoakEvidence
+--- PASS: TestMCPSoakEvidence (0.02s)
+=== RUN   TestSoakStageBindingAndSmokeRefresh
+--- PASS: TestSoakStageBindingAndSmokeRefresh (0.00s)
+=== RUN   TestSoakAdvisoryWithoutMilestone
+--- PASS: TestSoakAdvisoryWithoutMilestone (0.00s)
+=== RUN   TestMCPAdvisoryWithoutSoakChecklist
+--- PASS: TestMCPAdvisoryWithoutSoakChecklist (0.03s)
+=== RUN   TestConfiguredSoakAndDeploymentReplay
+--- PASS: TestConfiguredSoakAndDeploymentReplay (0.00s)
+=== RUN   TestReleaseVerificationPromptIncludesRemotePeersAndAllowsFailedRetry
+=== PAUSE TestReleaseVerificationPromptIncludesRemotePeersAndAllowsFailedRetry
+=== RUN   TestRestoreRunDelegatesRequiresUnambiguousEvidence
+--- PASS: TestRestoreRunDelegatesRequiresUnambiguousEvidence (0.00s)
+=== RUN   TestWorkSourceRequiresVisibleEvidence
+--- PASS: TestWorkSourceRequiresVisibleEvidence (0.02s)
+=== RUN   TestEvidenceHoldRestartAndResume
+2026/12/29 15:21:13 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+--- PASS: TestEvidenceHoldRestartAndResume (0.18s)
+=== RUN   TestEvidenceHoldStopsProductionApproval
+--- PASS: TestEvidenceHoldStopsProductionApproval (0.14s)
+=== RUN   TestEvidenceResumeInterruptedWrite
+--- PASS: TestEvidenceResumeInterruptedWrite (0.22s)
+=== RUN   TestEvidenceDefectTriage
+--- PASS: TestEvidenceDefectTriage (0.17s)
+=== RUN   TestEvidenceCandidateChange
+2026/12/29 15:21:14 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+=== RUN   TestEvidenceCandidateChange/feature
+=== RUN   TestEvidenceCandidateChange/script
+=== RUN   TestEvidenceCandidateChange/workflow
+=== RUN   TestEvidenceCandidateChange/runner
+=== RUN   TestEvidenceCandidateChange/unknown
+=== RUN   TestEvidenceCandidateChange/missing_basis
+=== RUN   TestEvidenceCandidateChange/same_run
+=== RUN   TestEvidenceCandidateChange/old_drill
+=== RUN   TestEvidenceCandidateChange/forged_history
+2026/12/29 15:21:14 release REL-SOAK-880 approval requested for bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+--- PASS: TestEvidenceCandidateChange (0.30s)
+    --- PASS: TestEvidenceCandidateChange/feature (0.00s)
+    --- PASS: TestEvidenceCandidateChange/script (0.00s)
+    --- PASS: TestEvidenceCandidateChange/workflow (0.00s)
+    --- PASS: TestEvidenceCandidateChange/runner (0.00s)
+    --- PASS: TestEvidenceCandidateChange/unknown (0.00s)
+    --- PASS: TestEvidenceCandidateChange/missing_basis (0.00s)
+    --- PASS: TestEvidenceCandidateChange/same_run (0.00s)
+    --- PASS: TestEvidenceCandidateChange/old_drill (0.00s)
+    --- PASS: TestEvidenceCandidateChange/forged_history (0.00s)
+=== RUN   TestEvidenceOutageGate
+--- PASS: TestEvidenceOutageGate (0.13s)
+=== RUN   TestOfflineCallApprovalAndReadiness
+2026/12/29 15:21:14 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+--- PASS: TestOfflineCallApprovalAndReadiness (0.20s)
+=== RUN   TestRecoveryOnlyPlanAndReplay
+2026/12/29 15:21:14 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+--- PASS: TestRecoveryOnlyPlanAndReplay (0.14s)
+=== RUN   TestPinnedPublicationAcrossRestart
+2026/12/29 15:21:14 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+--- PASS: TestPinnedPublicationAcrossRestart (0.11s)
+=== RUN   TestPolicyStageCannotBeSubstituted
+--- PASS: TestPolicyStageCannotBeSubstituted (0.00s)
+=== RUN   TestBuildPeerObservedEvidence_DiffStatToolsCapAndRedaction
+=== PAUSE TestBuildPeerObservedEvidence_DiffStatToolsCapAndRedaction
+=== RUN   TestEvaluatePeerEvidence_KindAndEvidenceRequired
+=== PAUSE TestEvaluatePeerEvidence_KindAndEvidenceRequired
+=== RUN   TestPeerWorkEndToEndAttachesObservedDiffStatAndEvidenceFlag
+=== PAUSE TestPeerWorkEndToEndAttachesObservedDiffStatAndEvidenceFlag
+=== RUN   TestCrossProcessEvidenceTokenLockingAndDeploymentTierZoneEnforcement
+=== PAUSE TestCrossProcessEvidenceTokenLockingAndDeploymentTierZoneEnforcement
+=== CONT  TestReaderAdviceRequiresEvidence
+=== CONT  TestEvaluatePeerEvidence_KindAndEvidenceRequired
+=== CONT  TestCrossProcessEvidenceTokenLockingAndDeploymentTierZoneEnforcement
+=== CONT  TestBuildPeerObservedEvidence_DiffStatToolsCapAndRedaction
+=== CONT  TestReleaseVerificationPromptIncludesRemotePeersAndAllowsFailedRetry
+=== CONT  TestPeerWorkEndToEndAttachesObservedDiffStatAndEvidenceFlag
+--- PASS: TestEvaluatePeerEvidence_KindAndEvidenceRequired (0.00s)
+--- PASS: TestReaderAdviceRequiresEvidence (0.00s)
+--- PASS: TestBuildPeerObservedEvidence_DiffStatToolsCapAndRedaction (0.00s)
+--- PASS: TestCrossProcessEvidenceTokenLockingAndDeploymentTierZoneEnforcement (0.22s)
+--- PASS: TestReleaseVerificationPromptIncludesRemotePeersAndAllowsFailedRetry (0.24s)
+--- PASS: TestPeerWorkEndToEndAttachesObservedDiffStatAndEvidenceFlag (1.44s)
+PASS
+ok  	github.com/sayaya1090/nerv/internal/app	9.451s
+=== RUN   TestRollbackBaselineRejectsConflictingEvidence
+--- PASS: TestRollbackBaselineRejectsConflictingEvidence (0.00s)
+=== RUN   TestEvidenceProductionGate
+--- PASS: TestEvidenceProductionGate (0.00s)
+PASS
+ok  	github.com/sayaya1090/nerv/internal/core/delivery	0.118s
+=== RUN   TestPeersLiveProbe_OnlineNewerAndOfflinePeersParallel
+=== PAUSE TestPeersLiveProbe_OnlineNewerAndOfflinePeersParallel
+=== RUN   TestSoakSocketClose
+--- PASS: TestSoakSocketClose (0.00s)
+=== RUN   TestPublicationScopeHTTP
+--- PASS: TestPublicationScopeHTTP (0.08s)
+=== CONT  TestPeersLiveProbe_OnlineNewerAndOfflinePeersParallel
+--- PASS: TestPeersLiveProbe_OnlineNewerAndOfflinePeersParallel (0.03s)
+PASS
+ok  	github.com/sayaya1090/nerv/internal/adapter/web	0.488s
+=== RUN   TestReleasePolicyRoundTrip
+--- PASS: TestReleasePolicyRoundTrip (0.00s)
+PASS
+ok  	github.com/sayaya1090/nerv/internal/adapter/config	0.274s
+testing: warning: no tests to run
+PASS
+ok  	github.com/sayaya1090/nerv/internal/soak	0.121s [no tests to run]

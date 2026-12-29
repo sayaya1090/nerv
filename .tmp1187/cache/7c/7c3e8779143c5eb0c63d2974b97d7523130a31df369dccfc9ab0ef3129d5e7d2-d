@@ -1,0 +1,16 @@
+=== RUN   TestConfiguredObservation
+--- PASS: TestConfiguredObservation (0.01s)
+=== RUN   TestPublicationGitPushPolicy
+--- PASS: TestPublicationGitPushPolicy (0.00s)
+=== RUN   TestSoakScopeAndSmokeBinding
+--- PASS: TestSoakScopeAndSmokeBinding (0.00s)
+=== RUN   TestMCPSoakEvidence
+--- PASS: TestMCPSoakEvidence (0.04s)
+=== RUN   TestSoakStageBindingAndSmokeRefresh
+--- PASS: TestSoakStageBindingAndSmokeRefresh (0.00s)
+=== RUN   TestSoakAdvisoryWithoutMilestone
+--- PASS: TestSoakAdvisoryWithoutMilestone (0.00s)
+=== RUN   TestConfiguredSoakAndDeploymentReplay
+--- PASS: TestConfiguredSoakAndDeploymentReplay (0.00s)
+PASS
+ok  	github.com/sayaya1090/nerv/internal/app	0.468s

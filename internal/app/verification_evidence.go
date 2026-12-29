@@ -31,7 +31,7 @@ func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *deliv
 	if !m.IndependentDeployment() || next.CandidateSHA == "" || next.CandidateSHA != r.Deployment.CandidateSHA {
 		return nil, errors.New("deployment proof must match the current independent deployment candidate")
 	}
-	if !m.PublicationScope.Valid(next.CandidateSHA) {
+	if !m.PublicationScope.ValidFor(next.CandidateSHA, policy) {
 		return nil, errors.New("invalid publication approval for candidate")
 	}
 	if m.RecoveryOnly && m.PublicationScope == nil {
@@ -42,7 +42,7 @@ func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *deliv
 	}
 	if m.OfflinePublication() {
 		if next.Pages != nil || next.ReuseBasis != "" {
-			return nil, errors.New("offline verification cannot use Pages evidence")
+			return nil, errors.New("offline verification cannot use publication evidence")
 		}
 		m.DeploymentProof = &next
 		if next.Offline != nil && !m.ValidOfflineCallFor(next.CandidateSHA, policy) {
@@ -51,11 +51,11 @@ func deploymentSubmission(r delivery.Release, m delivery.TestMilestone, p *deliv
 		return &next, nil
 	}
 	if next.Offline != nil {
-		return nil, errors.New("offline call is not Pages evidence")
+		return nil, errors.New("offline call is not publication evidence")
 	}
 	if next.Pages != nil {
 		if next.Pages.DrillRunID != next.DrillRunID || next.Pages.SourceSHA != next.CandidateSHA || !next.Pages.ValidFor(policy) || next.Pages.Inputs != next.Inputs {
-			return nil, errors.New("invalid Pages job, commit, inputs or outage window; omit pages and report blocked")
+			return nil, errors.New("invalid publication job, commit, inputs or outage window; omit pages and report blocked")
 		}
 		next.ReuseBasis = ""
 	} else if old := m.DeploymentProof; old != nil && old.Offline == nil && old.Pages != nil && old.Pages.ValidFor(policy) {
@@ -90,7 +90,11 @@ func refreshHold(m *delivery.TestMilestone, policy *delivery.ReleasePolicy) {
 				hold.Missing = append(hold.Missing, "offline_call")
 			}
 		} else if (!m.RecoveryOnly || m.PublicationScope != nil) && (p == nil || p.Pages == nil || p.CandidateSHA == "") {
-			hold.Missing = append(hold.Missing, "pages_during_outage")
+			kind := "publication"
+			if _, target := policy.PublicationTarget(); target != nil {
+				kind = target.PublicationMethod()
+			}
+			hold.Missing = append(hold.Missing, kind+"_during_outage")
 		}
 	}
 	if len(hold.Missing) == 0 {
@@ -196,7 +200,7 @@ func classifyVerification(r delivery.Release, m *delivery.TestMilestone, status 
 			if next.OfflinePublication() {
 				return status, errors.New("independent deployment requires current drill, complete checklist and approved offline_call proof; use blocked")
 			}
-			return status, errors.New("independent deployment requires current drill, complete checklist and validated Pages outage proof; use blocked or request a waiver")
+			return status, errors.New("independent deployment requires current drill, complete checklist and validated publication outage proof; use blocked or request a waiver")
 		}
 	}
 	return status, nil

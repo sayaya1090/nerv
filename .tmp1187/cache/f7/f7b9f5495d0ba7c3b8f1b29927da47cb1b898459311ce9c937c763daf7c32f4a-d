@@ -1,0 +1,3 @@
+./candidate_binding_test.go
+./ci_projection_test.go
+./delivery_test.go

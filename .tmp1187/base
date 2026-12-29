@@ -1,0 +1,141 @@
+2026/12/29 15:10:36 checkpoint recovery case=CASE-TRANSFER: ledger stream sequence changed concurrently (compare-and-swap conflict): stream case:CASE-TRANSFER got seq 11, expected 7
+2026/12/29 15:10:36 checkpoint recovery case=CASE-TRANSFER cleared=1 checkpoint bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb integrated by org/repo#1 (dddddddddddddddddddddddddddddddddddddddd)
+2026/12/29 15:10:36 checkpoint recovery case=CASE-TRANSFER: ledger stream sequence changed concurrently (compare-and-swap conflict): stream case:CASE-TRANSFER got seq 10, expected 7
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER cleared=1 checkpoint bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb integrated by org/repo#1 (dddddddddddddddddddddddddddddddddddddddd)
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER cleared=1 checkpoint bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb integrated by org/repo#1 (dddddddddddddddddddddddddddddddddddddddd)
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER cleared=1 checkpoint bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb integrated by org/repo#1 (dddddddddddddddddddddddddddddddddddddddd)
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER: ledger stream sequence changed concurrently (compare-and-swap conflict): stream case:CASE-TRANSFER got seq 10, expected 9
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=PR #1 merge or pinned refs unconfirmed
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=PR #1 merge or pinned refs unconfirmed
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=PR #1 merge or pinned refs unconfirmed
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=PR #1 merge or pinned refs unconfirmed
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=PR #1 merge or pinned refs unconfirmed
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=PR #1 merge or pinned refs unconfirmed
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=no pinned case PR for org/other/release/v1
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=no pinned case PR for org/other/release/v1
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=no pinned case PR for org/other/release/v1
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=no pinned case PR for org/repo/release/v1
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=no pinned case PR for org/repo/release/v1
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=no pinned case PR for org/repo/release/v1
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=PR #1 merge or pinned refs unconfirmed
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=PR #1 merge or pinned refs unconfirmed
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=PR #1 merge or pinned refs unconfirmed
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=incomplete transfer
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=incomplete transfer
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb held=incomplete transfer
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=ffffffffffffffffffffffffffffffffffffffff held=incomplete transfer
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=ffffffffffffffffffffffffffffffffffffffff held=incomplete transfer
+2026/12/29 15:10:37 checkpoint recovery case=CASE-TRANSFER head=ffffffffffffffffffffffffffffffffffffffff held=incomplete transfer
+2026/12/29 15:10:40 release close pending release=REL-TEST-1127 issue=ISS-A target=github:sayaya1090/nerv#10 reason=종료 실패 (HTTP 401)
+2026/12/29 15:10:41 peer archive parent=parent child=CASE-peer-aa archived=true retry=false delivery=delivered failed=true
+2026/12/29 15:10:41 peer archive parent=parent child=CASE-peer-bb archived=true retry=true delivery=delivered failed=true
+2026/12/29 15:10:41 peer archive parent=parent child=CASE-peer-bb-r2 archived=true retry=false delivery=delivered failed=true
+2026/12/29 15:10:41 peer archive parent=parent child=CASE-peer-cc archived=true retry=false delivery=delivered failed=true
+2026/12/29 15:10:41 peer archive parent=parent child=CASE-peer-dd archived=true retry=false delivery=delivered failed=true
+2026/12/29 15:10:41 peer archive deferred parent=parent child=CASE-peer-ee status=returned reason=unconfirmed delivery
+2026/12/29 15:10:41 peer archive parent=parent child=CASE-peer-ff archived=true retry=false delivery=delivered failed=false
+2026/12/29 15:10:41 peer archive parent=parent changed=6 deferred=1
+2026/12/29 15:10:41 peer archive recovery: unarchived before=7 after=1 errors=0
+2026/12/29 15:10:42 peer archive deferred parent=parent child=CASE-peer-ee status=returned reason=unconfirmed delivery
+2026/12/29 15:10:42 peer archive parent=parent changed=0 deferred=1
+2026/12/29 15:10:42 peer archive parent=parent child=CASE-peer-aa archived=false retry=false delivery=delivered failed=true
+2026/12/29 15:10:42 peer archive parent=parent child=CASE-peer-bb-r2 archived=false retry=false delivery=delivered failed=true
+2026/12/29 15:10:42 peer archive parent=parent child=CASE-peer-cc archived=false retry=false delivery=delivered failed=true
+2026/12/29 15:10:42 peer archive parent=parent child=CASE-peer-dd archived=false retry=false delivery=delivered failed=true
+2026/12/29 15:10:42 peer archive parent=parent child=CASE-peer-ff archived=false retry=false delivery=delivered failed=false
+2026/12/29 15:10:42 peer archive parent=parent changed=5 deferred=0
+2026/12/29 15:10:42 peer archive parent=parent child=CASE-peer-abc archived=true retry=true delivery=delivered failed=true
+2026/12/29 15:10:42 peer archive parent=parent changed=1 deferred=0
+2026/12/29 15:10:42 peer archive deferred parent=parent child=CASE-peer-abc-r2 status=delivering reason=unconfirmed delivery
+2026/12/29 15:10:42 peer archive parent=parent changed=0 deferred=1
+2026/12/29 15:10:42 peer archive parent=parent child=CASE-peer-abc-r2 archived=true retry=false delivery=delivered failed=false
+2026/12/29 15:10:42 peer archive parent=parent changed=1 deferred=0
+2026/12/29 15:10:42 peer archive recovery: unarchived before=1 after=0 errors=0
+2026/12/29 15:10:42 peer archive deferred parent=parent child=CASE-peer-abc status=running reason=active run
+2026/12/29 15:10:42 peer archive parent=parent changed=0 deferred=1
+2026/12/29 15:10:42 peer archive parent=parent child=CASE-peer-abc archived=true retry=false delivery=returned failed=false
+2026/12/29 15:10:42 peer archive parent=parent changed=1 deferred=0
+2026/12/29 15:10:42 peer archive recovery: unarchived before=1 after=0 errors=0
+2026/12/29 15:10:42 peer archive parent=other: CASE-peer-abc: handoff identity mismatch
+2026/12/29 15:10:42 peer archive parent=parent child=CASE-peer-ff archived=true retry=false delivery=delivered failed=false
+2026/12/29 15:10:42 peer archive parent=parent changed=1 deferred=0
+2026/12/29 15:10:42 peer archive recovery: unarchived before=1 after=0 errors=0
+2026/12/29 15:10:42 peer archive recovery: unarchived before=1 after=0 errors=0
+2026/12/29 15:10:42 peer archive recovery: unarchived before=1 after=0 errors=0
+2026/12/29 15:10:42 peer archive recovery: unarchived before=1 after=0 errors=0
+2026/12/29 15:10:51 back-merge REL-SCOPE: pr_creator_unavailable
+2026/12/29 15:10:55 release REL-RECOVER candidate bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb promotion recovery failed, retry next pass: inspect CI: temporary CI outage
+2026/12/29 15:10:55 release REL-RECOVER promotion recovery completed stages [stg]
+2026/12/29 15:10:55 release REL-RECOVER approval requested for bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+2026/12/29 15:10:55 release REL-RECOVER candidate bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb promotion recovery failed, retry next pass: inspect CI: temporary CI outage
+2026/12/29 15:10:55 release REL-RECOVER promotion recovery completed stages [stg]
+2026/12/29 15:10:55 release REL-RECOVER after MCP milestone verify: request production approval: ledger stream sequence changed concurrently (compare-and-swap conflict) (retry on recovery)
+2026/12/29 15:10:55 release REL-RECOVER approval requested for bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+2026/12/29 15:11:03 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+2026/12/29 15:11:03 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+2026/12/29 15:11:03 release REL-SOAK-880 approval requested for bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+2026/12/29 15:11:03 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+2026/12/29 15:11:04 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+2026/12/29 15:11:04 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+--- FAIL: TestExistingHarnessSessionAppendSyncBackAndPurePrompt (0.06s)
+    harness_sessions_test.go:1178: expected magi Question #1 to resume in realRepoA with instructions+new-message wrapper (no user-prompt onboarding):
+        got:  "에이전트 응답 없음."
+        want prefix: "MAGI_APPENDED cwd=/Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestExistingHarnessSessionAppendSyncBackAndPurePrompt2467920622/001/repos/alpha prompt=" suffix: "좌석 전용 기본 지침||첫 질문부터 캐시 적중 확인"
+--- FAIL: TestRedTeamOpenZoneBypassAndStateAtomicity (0.31s)
+    redteam_zone_bypass_test.go:91: StartEndpointEgressProxy failed under >185-byte TMPDIR: mkdir /tmp/nvp2812220267: operation not permitted
+--- FAIL: TestRepoLocalCellsRootOpenTaskEndToEndWithCLIDelegate (0.21s)
+    redteam_zone_bypass_test.go:774: expected open-zone ExecutePact with repo-local .nerv/cells to succeed end-to-end, got: create Darwin sandbox temp: mkdir /private/tmp/nerv-tmp-501/nw-1232591006: operation not permitted
+2026/12/29 15:11:11 release REL-CASELESS-1 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+2026/12/29 15:11:13 back-merge REL-70: connector_unavailable
+2026/12/29 15:11:13 back-merge REL-OBS-1: connector_unavailable
+2026/12/29 15:11:14 back-merge REL-R2: connector_unavailable
+--- FAIL: TestFanOutWinnerAdoptionPhaseCRetireStaleTriageAndDream (2.58s)
+    usage_and_automation_test.go:283: ExecutePact fan_out=2 failed: competitive fan_out task produced zero verified candidates with valid winner_metric: task=t1_opt metric=p99_ms:min contenders=[map[delegate:codex has_metric:false metric:0 quorum_split:false verified:false] map[delegate:claude has_metric:false metric:0 quorum_split:false verified:false]]
+--- FAIL: TestProtectedPathGateDualVerifyQuorumAndFanOutValidation (4.28s)
+    security_regressions_test.go:350: expected ErrVerifyQuorumSplitContest on 1:1 split verdict, got task failed verification gate after exhausting max_retries: t_q2
+2026/12/29 15:11:17 release REL-AUTO-APPROVE approval requested for 1111111111111111111111111111111111111111
+--- FAIL: TestSessionBindingInInvestigateAndExecutePact (2.38s)
+    pipeline_test.go:790: ExecutePact: task failed verification gate after exhausting max_retries: t1_fix
+2026/12/29 15:11:18 release REL-AUTO-APPROVE approval requested for 2222222222222222222222222222222222222222
+--- FAIL: TestEndToEndMixedZonePipelineAndIntegrationRollback (2.84s)
+    pipeline_test.go:422: ExecutePact failed: task failed verification gate after exhausting max_retries: t1_billing_impl
+2026/12/29 15:11:20 warn: release case worktree nerv/work/CASE-unregistered-step-1-345ANNFSCAZLZ4D6TBIZFAHU4M (/Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestSeatFolderBinding2308256525/004/folder-fecde30c9ef5ddcd72843224a0bdaff9120ee1c210694427bfc523ce20558627/secure/work/CASE-unregistered-step-1-345ANNFSCAZLZ4D6TBIZFAHU4M): worktree /Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestSeatFolderBinding2308256525/004/folder-fecde30c9ef5ddcd72843224a0bdaff9120ee1c210694427bfc523ce20558627/secure/work/CASE-unregistered-step-1-345ANNFSCAZLZ4D6TBIZFAHU4M has uncommitted changes; keeping recoverable
+2026/12/29 15:11:21 back-merge REL-RCPT-1: connector_unavailable
+--- FAIL: TestQuotaExhaustionShortCircuitAndSeamlessFailover (5.64s)
+    pipeline_test.go:670: expected resumed ExecutePact on magi to succeed, got task failed verification gate after exhausting max_retries: t1_patch
+--- FAIL: TestSeatFolderBinding (2.83s)
+    --- FAIL: TestSeatFolderBinding/plain (0.25s)
+        seat_folder_test.go:63: binding: {DedicatedFolder:false Folder:/Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestSeatFolderBinding2308256525/005 RepoRoot:/Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF StartDir: SeatID:plain DisplayName:plain PreviousSeatIDs:[] SessionStart:0001-01-01 00:00:00 +0000 UTC SessionHomeConflict:false ArchetypeID:code-readonly Zone:secure RepoID: EndpointProfile: Delegate:codex Model: RequiredCapabilities:[] Responsibility: Instructions: ToolPresets:[repo-readonly] AllowedNamespaces:[docs/**] ConsultWritablePaths:[]}
+    --- FAIL: TestSeatFolderBinding/dedicated (0.11s)
+        seat_folder_test.go:63: binding: {DedicatedFolder:false Folder:/Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestSeatFolderBinding2308256525/001/seat-folders/462b641b205469ea29a796f63cc6f048213bf7b46d3627526f811a850fbe8035 RepoRoot:/Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF StartDir: SeatID:dedicated DisplayName:dedicated PreviousSeatIDs:[] SessionStart:0001-01-01 00:00:00 +0000 UTC SessionHomeConflict:false ArchetypeID:code-readonly Zone:secure RepoID: EndpointProfile: Delegate:codex Model: RequiredCapabilities:[] Responsibility: Instructions: ToolPresets:[repo-readonly] AllowedNamespaces:[docs/**] ConsultWritablePaths:[]}
+2026/12/29 15:11:22 back-merge REL-CAND-1: connector_unavailable
+2026/12/29 15:11:22 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+--- FAIL: TestCaseRecordsStayOutOfHarnessMemory (3.33s)
+    enhancements_test.go:297: case CASE-61 ExecutePact: task failed verification gate after exhausting max_retries: t1
+--- FAIL: TestCheckpointResumeParallelWavesAndVerifierAutoRotation (3.91s)
+    enhancements_test.go:149: expected ErrDelegateUnavailable on t2 quota exhaustion, got task failed verification gate after exhausting max_retries: t1_orders
+2026/12/29 15:11:25 warn: markLinkedIssuesVerified(CASE-SYNC-WRITE-258): update issue ISS-WRITE-258 failed: injected delivery write failure
+2026/12/29 15:11:25 warn: markLinkedIssuesVerified(CASE-SYNC-WRITE-258): update issue ISS-WRITE-258 failed: injected delivery write failure
+2026/12/29 15:11:25 warn: markLinkedIssuesVerified(CASE-SYNC-LIST-258): list issues failed: injected delivery read failure
+2026/12/29 15:11:28 warn: fetch origin/main for repo "" failed (falling back to local main): offline
+2026/12/29 15:11:32 warn: release case worktree nerv/work/CASE-TAMPER-SINGLE_RUN-case_solve-1-4EZUIJILQJSJNIEMDD3GCCPKHZ (/Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestSolveCaseAutonomously_ProtectedPathTamperingDiscardsWithoutC3311552361/001/cells/default/secure/work/CASE-TAMPER-SINGLE_RUN-case_solve-1-4EZUIJILQJSJNIEMDD3GCCPKHZ): worktree /Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestSolveCaseAutonomously_ProtectedPathTamperingDiscardsWithoutC3311552361/001/cells/default/secure/work/CASE-TAMPER-SINGLE_RUN-case_solve-1-4EZUIJILQJSJNIEMDD3GCCPKHZ has uncommitted changes; keeping recoverable
+2026/12/29 15:11:34 warn: release case worktree nerv/work/CASE-TAMPER-MULTI_STEP-step_1-1-AOC672NWTSDQPBBXYWNS4CSODP (/Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestSolveCaseAutonomously_ProtectedPathTamperingDiscardsWithoutC3743718233/001/cells/default/secure/work/CASE-TAMPER-MULTI_STEP-step_1-1-AOC672NWTSDQPBBXYWNS4CSODP): worktree /Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestSolveCaseAutonomously_ProtectedPathTamperingDiscardsWithoutC3743718233/001/cells/default/secure/work/CASE-TAMPER-MULTI_STEP-step_1-1-AOC672NWTSDQPBBXYWNS4CSODP has uncommitted changes; keeping recoverable
+FAIL
+FAIL	github.com/sayaya1090/nerv/internal/app	66.483s
+ok  	github.com/sayaya1090/nerv/internal/core/delivery	0.392s
+2026/12/29 15:10:41 back-merge REL-WEB-01: connector_unavailable
+2026/12/29 15:10:41 back-merge REL-WEB-PLAN-1: connector_unavailable
+2026/12/29 15:10:43 auto-resumed 1 shutdown-paused case(s)
+2026/12/29 15:10:43 release REL-301-A approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+2026/12/29 15:10:44 release REL-301-B approval requested for bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+2026/12/29 15:10:44 warn: addSeatToWorkspaceConfig("ws-a", "ws-a-rollback") failed to load /Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestWorkspaceSeatsAgentsAndUsageScoping2877260196/005: read /Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestWorkspaceSeatsAgentsAndUsageScoping2877260196/005: is a directory
+2026/12/29 15:10:44 auto-resumed 3 shutdown-paused case(s)
+2026/12/29 15:10:46 release REL-v0.43.0 approval requested for a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2
+2026/12/29 15:10:47 back-merge release: connector_unavailable
+--- FAIL: TestReviewRound11_LiveStreamOutputClosedCaseCASExternalSandboxVerifierHistoryAndSubpathGateway (1.82s)
+    server_test.go:2993: expected OS sandbox to block reading active-runs & case-outputs/secure, got out={QuestionText: CacheUsage:<nil> Text: ModelFamily: TokensUsed:0 DurationMS:0 NeedsUserInput:false AwaitingRemotePeer:false Verdict:<nil>} err=create Darwin sandbox temp: mkdir /private/tmp/nerv-tmp-501/nw-138292563: operation not permitted
+FAIL
+FAIL	github.com/sayaya1090/nerv/internal/adapter/web	19.333s
+ok  	github.com/sayaya1090/nerv/internal/adapter/config	0.419s
+ok  	github.com/sayaya1090/nerv/internal/soak	0.410s
+FAIL

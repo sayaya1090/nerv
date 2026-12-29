@@ -1,0 +1,17 @@
+--- FAIL: TestMCPSoakEvidence (0.03s)
+    release_soak_test.go:48: expected missing telemetry reason, err=<nil>
+--- FAIL: TestSoakStageBindingAndSmokeRefresh (0.00s)
+    release_soak_test.go:67: &{{  0001-01-01 00:00:00 +0000 UTC 2026-01-02 12:34:56 +0000 UTC 0001-01-01 00:00:00 +0000 UTC 0001-01-01 00:00:00 +0000 UTC 0 0 0 0 0 <nil> [source_unconfigured] <nil> <nil> <nil>} true <nil> true bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  post-prod-soak post-prod-self-deploy post unconfigured 관측원·배포 SHA·표본 시각을 확인하세요. 표본 없음은 미확인입니다.}
+2026/12/29 15:12:48 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+2026/12/29 15:12:48 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+2026/12/29 15:12:48 release REL-SOAK-880 approval requested for bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+2026/12/29 15:12:49 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+2026/12/29 15:12:49 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+2026/12/29 15:12:49 release REL-SOAK-880 approval requested for aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+FAIL
+FAIL	github.com/sayaya1090/nerv/internal/app	14.331s
+ok  	github.com/sayaya1090/nerv/internal/core/delivery	0.260s
+ok  	github.com/sayaya1090/nerv/internal/adapter/web	0.580s
+ok  	github.com/sayaya1090/nerv/internal/adapter/config	0.260s [no tests to run]
+ok  	github.com/sayaya1090/nerv/internal/soak	0.107s [no tests to run]
+FAIL

@@ -17,6 +17,34 @@
 }
 ```
 
+### 프로젝트별 게시와 관측
+
+다음은 사내 Actions 호스트에서 일반 Git 브랜치에 게시하는 서비스의 `release_policy` 예시다. 같은 스테이지에 독립 배포 항목과 배포·관측 스크립트, 관측 검토 항목을 등록한다.
+
+```json
+{
+  "repo": "acme/orders",
+  "publication": {
+    "method": "git_push", "verifier": "actions_commit",
+    "evidence_host": "git.example.org", "ssh_host": "ssh.example.org",
+    "target": "acme/release", "branch": "stable",
+    "workflow": "publish.yml", "publish_step": "Push",
+    "labels": ["orders"], "commit_format": "publish {sha}",
+    "guidance": "배포 미러의 stable 커밋과 게시 작업을 대조하세요."
+  },
+  "self_deploy_id": "deploy", "soak_id": "watch",
+  "observation_source": "script:metrics"
+}
+```
+
+- 독립 배포의 `test_kind`는 `git_push`로 설정한다. 지원하는 실제 게시 방식은 `pages`와 `git_push`다. 기존 기록의 기본값은 `pages`, `actions_commit`, `github.com`이다. `git_push`는 검증기와 증빙 호스트를 명시해야 한다. `evidence_host`는 포트·경로가 없는 호스트명이며 SSH 전송용 `ssh_host`와 별개다.
+- 두 방식 모두 기존 전송 필드 `deployment_proof.pages`와 `demo_commit`을 사용한다. 검증자는 승인 호스트의 Actions job 및 게시 커밋 원본을 확인한다. 서버는 제출한 HTTPS URL, 저장소, 워크플로, 단계, 레이블, 후보 SHA, 훈련 ID와 중단 구간의 시각 순서를 대조한다. 외부 원본을 자동 조회하지 않는다. `recovery_only`는 복구 검증만 포함하며, `offline_call`은 격리 호출만 확인한다.
+- 예시의 `deploy`와 `metrics`는 같은 스테이지의 등록된 script 항목이다. 현재 후보 배포가 통과한 후 읽기 전용 `metrics`를 포그라운드로 실행한다. 스크립트는 대상 서비스에서 실제 실행 SHA와 통계를 읽고 아래 형식의 JSON 한 건만 출력한다. 관측값과 원문에 인증정보를 넣지 않는다.
+- `{"sha":"0123456789abcdef0123456789abcdef01234567","from":"2026-12-29T01:00:01Z","to":"2026-12-29T01:04:59Z","samples":8,"errors":0}`
+- 검증기는 배포가 완료된 시각부터 관측 스크립트가 완료된 시각까지의 표본만 사용한다. 표본 0개, 관측원 누락, SHA 불일치는 미확인이다. 기존 마일스톤 판정과 별개로 참고용 통계만 제공한다. NERV 자체 계측은 `repo=sayaya1090/nerv`, `observation_source=nerv-process`로 지정한다. 외부 서비스에 NERV 프로세스 관측값을 대입하지 않는다.
+
+### 기존 게시 계약
+
 - 게시 증빙 대상은 `out-of-band-deploy`를 정의한 스테이지에 지정한다. `pages`는 `deployment_proof.pages.branch`와 원본 job 레이블, 단계, 커밋을 대조한다. `{sha}`는 전체 소스 SHA, `{sha7}`은 앞 7자리다. `offline_call`에는 별도 관리자 승인이 필요하며 SSH 대상은 `git@github.com:acme/site.git`, 명령은 `git-receive-pack 'acme/site.git'`이다. 게시 정책이 없으면 신규 계획의 게시 검증은 보류한다. 복구 전용 검증에는 이 설정이 필요 없다.
 - NERV의 기존 게시 계약을 유지하려면 `repo=sayaya1090/nerv`, `target=sayaya1090/nerv-demo`, `branch=gh-pages`, `ssh_host=github.com`, `workflow=console-demo-pages`, 레이블 `self-hosted`와 `nerv-local`, 단계 `Publish to sayaya1090/nerv-demo (gh-pages)`, 커밋 형식 `Deploy console demo from {repo}@{sha7}`을 지정한다. 아래 스크립트와 파일명은 NERV 예시다. 다른 프로젝트는 고정된 대상에 맞는 훈련 도구를 사용한다.
 - 자체 배포가 필요한 스테이지에 `{"self_deploy_id":"boot","soak_id":"watch"}`를 정책으로 지정한다. `boot`는 등록된 script 작업이며 같은 스테이지의 agent_auto 검증은 해당 후보로 통과한 뒤 시작한다. `watch`는 agent_auto 관측 항목이다. 실제 ID를 사용하며 두 역할을 모두 쓸 때는 같은 스테이지에 둔다. NERV에서는 각각 `post-prod-self-deploy`, `post-prod-soak`을 등록한다. 누락된 역할은 자동 추정하지 않는다. 관측은 참고용이며 인증 스모크는 관측 항목에만 후보 전체 SHA와 실행 ID를 연결한다.

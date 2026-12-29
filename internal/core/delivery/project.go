@@ -298,6 +298,10 @@ func ValidateProject(p Project) error {
 		}
 		if m.MilestoneID == IndependentDeploymentID && m.Mode == MilestoneModeAgentAuto {
 			switch m.TestKind {
+			case GitPushPublication:
+				if p.Policy == nil || p.Policy.Publication == nil || p.Policy.Publication.Method != GitPushPublication {
+					return errors.New("git_push requires a registered git_push publication policy")
+				}
 			case "", PagesPublication, OfflinePublication, RecoveryOnly:
 			default:
 				return fmt.Errorf("unknown independent deployment policy %q", m.TestKind)

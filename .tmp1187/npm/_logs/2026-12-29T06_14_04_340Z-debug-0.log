@@ -1,0 +1,36 @@
+0 verbose cli /opt/homebrew/Cellar/node/24.4.1/bin/node /opt/homebrew/bin/npm
+1 info using npm@11.15.0
+2 info using node@v24.4.1
+3 silly config load:file:/opt/homebrew/lib/node_modules/npm/npmrc
+4 silly config load:file:/Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/clients/web/ui/test/.npmrc
+5 silly config load:file:/Users/sayaya/.nerv/magi-nerv/state/session-homes/secure/codex-______/ws-d9ea67b9d7a4306eb2eaedc3a18cb192/.npmrc
+6 silly config load:file:/opt/homebrew/etc/npmrc
+7 verbose title npm ci
+8 verbose argv "ci" "--ignore-scripts" "--no-fund" "--no-audit" "--fetch-retries" "1" "--cache" "/Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/clients/web/ui/test/../../../../.tmp1187/npm"
+9 verbose logfile logs-max:10 dir:/Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/npm/_logs/2026-12-29T06_14_04_340Z-
+10 verbose logfile /Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/npm/_logs/2026-12-29T06_14_04_340Z-debug-0.log
+11 silly logfile done cleaning log files
+12 silly packumentCache heap:4496293888 maxSize:1124073472 maxEntrySize:562036736
+13 silly packumentCache heap:4496293888 maxSize:1124073472 maxEntrySize:562036736
+14 silly idealTree buildDeps
+15 silly reify moves {}
+16 http cache playwright-core@https://registry.npmjs.org/playwright-core/-/playwright-core-1.65.1.tgz 0ms (cache hit)
+17 http cache playwright@https://registry.npmjs.org/playwright/-/playwright-1.65.1.tgz 0ms (cache hit)
+18 silly tarball no local data for playwright-core@https://registry.npmjs.org/playwright-core/-/playwright-core-1.65.1.tgz. Extracting by manifest.
+19 silly tarball no local data for playwright@https://registry.npmjs.org/playwright/-/playwright-1.65.1.tgz. Extracting by manifest.
+20 http fetch GET 200 https://registry.npmjs.org/npm 174ms
+21 http fetch GET 200 https://registry.npmjs.org/playwright/-/playwright-1.65.1.tgz 223ms (cache miss)
+22 http fetch GET 200 https://registry.npmjs.org/playwright-core/-/playwright-core-1.65.1.tgz 522ms (cache miss)
+23 silly ADD node_modules/playwright-core
+24 silly ADD node_modules/playwright
+25 verbose cwd /Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/clients/web/ui/test
+26 verbose os Darwin 27.2.0
+27 verbose node v24.4.1
+28 verbose npm  v11.15.0
+29 notice
+29 notice New minor version of npm available! 11.15.0 -> 11.21.3
+29 notice Changelog: https://github.com/npm/cli/releases/tag/v11.21.3
+29 notice To update run: npm install -g npm@11.21.3
+29 notice  { force: true, Symbol(proc-log.meta): true }
+30 verbose exit 0
+31 info ok

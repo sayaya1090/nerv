@@ -1,0 +1,258 @@
+✔ CASE-NERV-553: all UI language.ko.json and language.en.json bundles have symmetric keys and English values contain no Korean (11.865542ms)
+✔ CASE-NERV-553: UI Java and JS sources contain no unwrapped hardcoded Korean strings (29.750625ms)
+✔ CASE-NERV-553: index.html dock/toolbar static labels wire data-i18n attributes and applyStaticLabels supports data-i18n-title (0.486417ms)
+✔ language.ko.json and language.en.json maintain 100% key parity across all UI modules (1.475125ms)
+✔ all Labels.t() and t() keys used in Java/JS exist in both language.ko.json and language.en.json (24.485125ms)
+✔ Korean i18n labels prefer natural English terms over awkward transliterations (1.16625ms)
+✔ no new hardcoded non-i18n Korean UI strings are introduced in Java or console.js (23.424584ms)
+✔ CASE-NERV-377: user-facing KO/EN i18n labels use Companion/컴패니언, /companions route, and {companion} placeholder (4.378042ms)
+✔ ReleaseProjects exposes agent_auto milestone mode option, hint, and stage summary badge (1.185542ms)
+✖ MilestoneKanban and MilestoneDetailModal link verification_case_id and show agent_auto badge (1.535292ms)
+✔ Cases displays verification_target badge/link and ReleasePlanForm excludes verification cases (1.337416ms)
+✔ manual closure requires a reason before optimistic update and preserves waiver approval (1.418167ms)
+✔ waiver tracks non-submission and only confirms matching ledger state after refresh (0.670708ms)
+✔ Publication approval is candidate-bound and cannot be queued offline (0.224625ms)
+✔ release retrospective is on demand, fresh and scoped to the initiating workspace (0.262792ms)
+✔ CASE-NERV-426: /releases/new exposes #new-rel-auto-merge (default ON) and planRelease toast shows auto_merge_result summary (1.642792ms)
+✔ CASE-NERV-455 / CASE-NERV-1126: planRelease starts immediate non-blocking progress regardless of auto-merge, deduplicates in-flight plans, and reconciles lost responses (2.07475ms)
+✔ CASE-NERV-625: ReleasePlanForm wires #new-rel-branch with auto-sync to version and sends release_branch/base_branch (0.259084ms)
+✔ CASE-NERV-625: ReleaseDetailCard displays dedicated release_branch chip or direct base branch badge with symmetric i18n (0.652542ms)
+✔ CASE-NERV-398: /releases provides one-click copy buttons for candidate SHA and target branch/tag with execCommand fallback (4.545667ms)
+✔ CASE-NERV-307: releases-ui removes deploy_case_id input (#new-rel-deploy-case) and case_id coupling (3.025208ms)
+✔ CASE-NERV-307: Inbox.java renders release-scoped deploy_approve and milestone_waive cards without case_id (0.597375ms)
+✔ console.css switches release stage dependency graph to vertical column layout on mobile (<=768px) (1.0575ms)
+✔ ReleasePipelineGraph draws vertical bottom-to-top edges with right-gutter bypass and redraws on resize (0.276333ms)
+✔ CASE-NERV-775: Releases.java prioritizes selected release and unlocked release over upstream-blocked newer release (0.234459ms)
+✔ CASE-NERV-775: ReleasePipelineGraph.java passes stageProj and selectedGraphReleaseId to pipeline nodes and top CTA banner (0.282542ms)
+✔ CASE-NERV-793: ReleaseDetailCard and shell-ui wire predecessor_gap banner and one-click mergePredecessorRelease action (2.407166ms)
+ℹ tests 27
+ℹ suites 0
+ℹ pass 26
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 104.92575
+
+✖ failing tests:
+
+test at test/release-agent-verify-ui.test.cjs:26:1
+✖ MilestoneKanban and MilestoneDetailModal link verification_case_id and show agent_auto badge (1.535292ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /MilestoneKanban\.renderVerification\(subMeta, m\)/. Input:
+  
+  'package dev.sayaya.nerv.releases;\n' +
+    '\n' +
+    'import dev.sayaya.nerv.components.Icons;\n' +
+    'import dev.sayaya.nerv.components.Labels;\n' +
+    '\n' +
+    'import com.google.gwt.core.client.EntryPoint;\n' +
+    'import com.google.gwt.http.client.URL;\n' +
+    'import com.google.gwt.json.client.JSONObject;\n' +
+    'import com.google.gwt.json.client.JSONArray;\n' +
+    'import com.google.gwt.json.client.JSONValue;\n' +
+    'import com.google.gwt.storage.client.Storage;\n' +
+    'import dev.sayaya.nerv.bridge.Host;\n' +
+    'import dev.sayaya.nerv.bridge.MilestoneMode;\n' +
+    'import dev.sayaya.nerv.components.FlowGraph;\n' +
+    'import com.google.gwt.json.client.JSONString;\n' +
+    'import elemental2.dom.DOMRect;\n' +
+    'import elemental2.dom.DomGlobal;\n' +
+    'import elemental2.dom.DragEvent;\n' +
+    'import elemental2.dom.Element;\n' +
+    'import elemental2.dom.HTMLDetailsElement;\n' +
+    'import elemental2.dom.HTMLElement;\n' +
+    'import elemental2.dom.HTMLInputElement;\n' +
+    'import elemental2.dom.KeyboardEvent;\n' +
+    'import elemental2.dom.NodeList;\n' +
+    '\n' +
+    'import java.util.ArrayList;\n' +
+    'import java.util.LinkedHashMap;\n' +
+    'import java.util.LinkedHashSet;\n' +
+    'import java.util.List;\n' +
+    'import java.util.Map;\n' +
+    'import java.util.Set;\n' +
+    '\n' +
+    'import static dev.sayaya.nerv.components.View.*;\n' +
+    '\n' +
+    '\n' +
+    'final class MilestoneDetailModal {\n' +
+    '    // A card and its open dialog can render the same checklist simultaneously.\n' +
+    '    private static int nextChecklistId;\n' +
+    '\n' +
+    '    final Releases host;\n' +
+    '\n' +
+    '    MilestoneDetailModal(Releases host) {\n' +
+    '        this.host = host;\n' +
+    '    }\n' +
+    '\n' +
+    '    static String labelColorClass(String label) {\n' +
+    '        if (label == null) return "tone-neutral";\n' +
+    '        String l = label.trim().toLowerCase();\n' +
+    '        if (l.contains("보안") || l.contains("sec") || l.contains("긴급") || l.contains("hotfix")) return "tone-error";\n' +
+    '        if (l.contains("qa") || l.contains("테스트") || l.contains("test")) return "tone-blue";\n' +
+    '        if (l.contains("db") || l.contains("마이그레이션") || l.contains("data")) return "tone-amber";\n' +
+    '        if (l.contains("성능") || l.contains("perf")) return "tone-purple";\n' +
+    '        if (l.contains("인프라") || l.contains("infra") || l.contains("ops")) return "tone-teal";\n' +
+    '        return "tone-neutral";\n' +
+    '    }\n' +
+    '\n' +
+    '    private static boolean matchesSoak(JSONObject report, String milestone, String stage) {\n' +
+    '        return report != null && milestone != null && !milestone.isEmpty()\n' +
+    '                && (milestone.equals(str(report, "soak_milestone_id"))\n' +
+    '                    || milestone.equals(str(report, "deployment_milestone_id")))\n' +
+    '                && str(report, "stage_id").equals(stage);\n' +
+    '    }\n' +
+    '\n' +
+    '    // Only replace this section when a new sampled snapshot arrives. Leave\n' +
+    "    // the operator's in-progress checklist, evidence and comment edits intact.\n" +
+    '    void updateSoak(Element dialog, String relId) {\n' +
+    '        HTMLElement section = (HTMLElement) dialog.querySelector("[data-soak]");\n' +
+    '        if (section == null) return;\n' +
+    '        JSONObject report = host.soakReports.get(relId);\n' +
+    '        if (!matchesSoak(report, dialog.getAttribute("data-milestone-id"), section.getAttribute("data-soak"))) {\n' +
+    '            report = null;\n' +
+    '        }\n' +
+    '        String signature = report == null ? "-" : report.toString();\n' +
+    '        if (signature.equals(section.getAttribute("data-snapshot"))) return;\n' +
+    '        section.setAttribute("data-snapshot", signature);\n' +
+    '        section.textContent = "";\n' +
+    '        add(section, "h3", Labels.t("releases.soak.title", "서버 관측 · 참고용"));\n' +
+    '        if (report == null) {\n' +
+    '            add(section, "p", Labels.t("releases.soak.unavailable", "계측 정보 없음 · 실행 버전과 권한을 확인하세요."));\n' +
+    '            return;\n' +
+    '        }\n' +
+    '        add(section, "p", Labels.t("releases.soak.optional", "관측값과 누락은 릴리즈 판정에 자동 반영되지 않습니다.")).className = "panel-sub";\n' +
+    '        field(section, Labels.t("releases.soak.binary", "실행 SHA"), str(report, "sha"));\n' +
+    '        field(section, Labels.t("releases.soak.candidate", "후보 SHA"), str(report, "candidate_sha"));\n' +
+    '        if (bool(report, "external")) {\n' +
+    '            field(section, Labels.t("releases.soak.source", "근거"), str(report, "source"));\n' +
+    '            if (num(report, "samples") > 0 && !str(report, "errors").isEmpty()) {\n' +
+    '                field(section, "UTC", str(report, "from") + " → " + str(report, "to"));\n' +
+    '                field(section, Labels.t("releases.soak.counts", "표본 / 오류"), counts(report, "samples", "errors"));\n' +
+    '            } else {\n' +
+    '                add(section, "p", Labels.t("releases.soak.noEvidence", "관측 미확인 · 관측원과 배포 SHA, 표본 시각을 확인하세요."));\n' +
+    '                for (JSONValue gap : values(report, "gaps")) add(section, "code", gap.isString().stringValue());\n' +
+    '            }\n' +
+    '            return;\n' +
+    '        }\n' +
+    '        String smoke = str(report, "authenticated_console_smoke");\n' +
+    '        if (!smoke.isEmpty()) field(section, Labels.t("releases.soak.smoke", "인증 콘솔 점검 · SHA/실행 ID"), smoke);\n' +
+    '        if (!str(report, "since").isEmpty()) field(section, Labels.t("releases.soak.since", "자체 배포 완료 (UTC)"), str(report, "since"));\n' +
+    '        field(section, Labels.t("releases.soak.instance", "인스턴스"), str(report, "instance") + " · " + str(report, "started"));\n' +
+    '        field(section, Labels.t("releases.soak.source", "근거"), str(report, "source"));\n' +
+    '        String unknown = Labels.t("releases.soak.unknown", "미확인");\n' +
+    '        String restarts = str(report, "restarts");\n' +
+    '        field(section, Labels.t("releases.soak.restarts", "배포 후 재시작"), restarts.isEmpty() ? unknown : restarts);\n' +
+    '        if (!str(report, "from").isEmpty()) {\n' +
+    '            field(section, "UTC", str(report, "from") + " → " + str(report, "to"));\n' +
+    '            field(section, Labels.t("releases.soak.samples", "RSS 표본 / 누락"), str(report, "samples") + " / " + str(report, "rss_missing"));\n' +
+    '            if (num(report, "samples") > 0) {\n' +
+    '                field(section, Labels.t("releases.soak.rss", "RSS 처음 / 마지막 / 최대 (MiB)"),\n' +
+    '                    mib(report, "rss_first_bytes") + " / " + mib(report, "rss_last_bytes") + " / " + mib(report, "rss_peak_bytes"));\n' +
+    '            }\n' +
+    '        }\n' +
+    '        if (obj(report, "ws") != null) {\n' +
+    '            add(section, "p", Labels.t("releases.soak.legend", "연결 표본 / 신규 / 활성 / 정상 종료 / 비정상 종료 / 전송 오류"));\n' +
+    '            for (String key : new String[]{"ws", "sse"}) {\n' +
+    '                JSONObject t = obj(report, key);\n' +
+    '                field(section, key.equals("ws") ? "WebSocket" : "SSE", num(t, "observed") == 0\n' +
+    '                    ? Labels.t("releases.soak.empty", "표본 없음")\n' +
+    '                    : counts(t, "observed", "opened", "active", "normal", "abnormal", "write_errors"));\n' +
+    '            }\n' +
+    '            field(section, Labels.t("releases.soak.tls", "TLS · 인증서 / 평문 / 시간 초과 / EOF / 기타"),\n' +
+    '                obj(report, "tls") == null ? Labels.t("releases.soak.noTLS", "이 프로세스에서 TLS 미관측") : counts(obj(report, "tls"), "certificate", "plain_http", "timeout", "eof", "other"));\n' +
+    '        }\n' +
+    '        for (JSONValue reason : values(report, "gaps")) {\n' +
+    '            String code = reason.isString().stringValue();\n' +
+    '            add(section, "p", Labels.t("releases.soak." + code, code)).className = "panel-sub";\n' +
+    '        }\n' +
+    '        add(section, "p", Labels.t("releases.soak.resume", str(report, "resume")));\n' +
+    '    }\n' +
+    '\n' +
+    '    private static String counts(JSONObject data, String... keys) {\n' +
+    '        List<String> parts = new ArrayList<>();\n' +
+    '        for (String key : keys) parts.add(str(data, key));\n' +
+    '        return String.join(" / ", parts);\n' +
+    '    }\n' +
+    '\n' +
+    '    private static String mib(JSONObject data, String key) {\n' +
+    '        return "" + Math.round(num(data, key) / 104857.6) / 10.0;\n' +
+    '    }\n' +
+    '\n' +
+    '    static String dueDateUrgencyTone(String dueDate, boolean done) {\n' +
+    '        if (done || dueDate == null || dueDate.length() < 10) return "is-normal";\n' +
+    '        String today = currentIsoDate();\n' +
+    '        int cmp = dueDate.substring(0, 10).compareTo(today);\n' +
+    '        if (cmp < 0) return "is-overdue";\n' +
+    '        if (cmp == 0) return "is-soon";\n' +
+    '        return "is-normal";\n' +
+    '    }\n' +
+    '\n' +
+    '    static native String basePathPrefix() /*-{\n' +
+    '        return ($wnd.__nervBase || "");\n' +
+    '    }-*/;\n' +
+    '\n' +
+    '    static native String currentIsoDate() /*-{\n' +
+    '        var d = new Date();\n' +
+    '        var y = d.getFullYear();\n' +
+    '        var m = String(d.getMonth() + 1); if (m.length < 2) m = "0" + m;\n' +
+    '        var day = String(d.getDate()); if (day.length < 2) day = "0" + day;\n' +
+    '        return y + "-" + m + "-" + day;\n' +
+    '    }-*/;\n' +
+    '\n' +
+    '    static boolean isMdChecked(Element el) {\n' +
+    '        if (el == null) return false;\n' +
+    '        Object v = jsinterop.base.Js.asPropertyMap(el).get("checked");\n' +
+    '        if (v instanceof Boolean) return (Boolean) v;\n' +
+    '        return el.hasAttribute("checked");\n' +
+    '    }\n' +
+    '\n' +
+    '    static void setMdChecked(Element el, boolean checked) {\n' +
+    '        if (el == null) return;\n' +
+    '        jsinterop.base.Js.asPropertyMap(el).set("checked", checked);\n' +
+    '        if (checked) el.setAttribute("checked", "");\n' +
+    '        else el.removeAttribute("checked");\n' +
+    '    }\n' +
+    '\n' +
+    '    static HTMLElement mdTextField(Element parent, String label, String placeholder, String value, String type, String extraClass, boolean disabled) {\n' +
+    '        HTMLElement tf = add(parent, "md-outlined-text-field", "");\n' +
+    '        if (extraClass != null && !extraClass.isEmpty()) tf.className = extraClass;\n' +
+    '        if (type != null && !type.isEmpty() && !"text".equals(type)) tf.setAttribute("type", type);\n' +
+    '        if (label != null && !label.isEmpty()) {\n' +
+    '            tf.setAttribute("label", label);\n' +
+    '            tf.setAttribute("aria-label", label);\n' +
+    '        } else if (placeholder != null && !placeholder.isEmpty()) {\n' +
+    '            tf.setAttribute("aria-label", placeholder);\n' +
+    '        }\n' +
+    '        if (placeholder != null && !placeholder.isEmpty()) tf.setAttribute("placeholder", placeholder);\n' +
+    '        if (disabled) tf.setAttribute("disabled", "");\n' +
+    '        if (value != null && !value.isEmpty()) {\n' +
+    '            tf.setAttribute("value", value);\n' +
+    '            setFieldValue(tf, value);\n' +
+    '        }\n' +
+    '        return tf;\n' +
+    '    }\n' +
+    '\n' +
+    '    static HTMLElement mdSelectOption(Element select, String value, String label, boolean selected) {\n' +
+    '        HTMLElement opt = add(select, "md-select-option", "");\n' +
+    '        opt.setAttribute("value", value == null ? "" : value);\n' +
+    '        if (selected) {\n' +
+    '            opt.setAttribute("selected", "");\n' +
+    '            jsinterop.base.Js.asPropertyMap(opt).set("selected", true);\n' +
+    '        }\n' +
+    '        add(opt, "div", label == null ? "" : label).setAttribute("slot", "headline");\n' +
+    '       '... 36737 more characters
+  
+      at TestContext.<anonymous> (/Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/clients/web/ui/test/release-agent-verify-ui.test.cjs:40:10)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1062:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:752:18)
+      at Test.postRun (node:internal/test_runner/test:1191:19)
+      at Test.run (node:internal/test_runner/test:1119:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:332:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: `package dev.sayaya.nerv.releases;\n\nimport dev.sayaya.nerv.components.Icons;\nimport dev.sayaya.nerv.components.Labels;\n\nimport com.google.gwt.core.client.EntryPoint;\nimport com.google.gwt.http.client.URL;\nimport com.google.gwt.json.client.JSONObject;\nimport com.google.gwt.json.client.JSONArray;\nimport com.google.gwt.json.client.JSONValue;\nimport com.google.gwt.storage.client.Storage;\nimport dev.sayaya.nerv.bridge.Host;\nimport dev.sayaya.nerv.bridge.MilestoneMode;\nimport dev.sayaya.nerv.components.FlowGraph;\nimport com.google.gwt.json.client.JSONString;\nimport elemental2.dom.DOMRect;\nimport elemental2.dom.DomGlobal;\nimport elemental2.dom.DragEvent;\nimport elemental2.dom.Element;\nimport elemental2.dom.HTMLDetailsElement;\nimport elemental2.dom.HTMLElement;\nimport elemental2.dom.HTMLInputElement;\nimport elemental2.dom.KeyboardEvent;\nimport elemental2.dom.NodeList;\n\nimport java.util.ArrayList;\nimport java.util.LinkedHashMap;\nimport java.util.LinkedHashSet;\nimport java.util.List;\nimport java.util.Map;\nimport java.util.Set;\n\nimport static dev.sayaya.nerv.components.View.*;\n\n\nfinal class MilestoneDetailModal {\n    // A card and its open dialog can render the same checklist simultaneously.\n    private static int nextChecklistId;\n\n    final Releases host;\n\n    MilestoneDetailModal(Releases host) {\n        this.host = host;\n    }\n\n    static String labelColorClass(String label) {\n        if (label == null) return "tone-neutral";\n        String l = label.trim().toLowerCase();\n        if (l.contains("보안") || l.contains("sec") || l.contains("긴급") || l.contains("hotfix")) return "tone-error";\n        if (l.contains("qa") || l.contains("테스트") || l.contains("test")) return "tone-blue";\n        if (l.contains("db") || l.contains("마이그레이션") || l.contains("data")) return "tone-amber";\n        if (l.contains("성능") || l.contains("perf")) return "tone-purple";\n        if (l.contains("인프라") || l.contains("infra") || l.contains("ops")) return "tone-teal";\n        return "tone-neutral";\n    }\n\n    private static boolean matchesSoak(JSONObject report, String milestone, String stage) {\n        return report != null && milestone != null && !milestone.isEmpty()\n                && (milestone.equals(str(report, "soak_milestone_id"))\n                    || milestone.equals(str(report, "deployment_milestone_id")))\n                && str(report, "stage_id").equals(stage);\n    }\n\n    // Only replace this section when a new sampled snapshot arrives. Leave\n    // the operator's in-progress checklist, evidence and comment edits intact.\n    void updateSoak(Element dialog, String relId) {\n        HTMLElement section = (HTMLElement) dialog.querySelector("[data-soak]");\n        if (section == null) return;\n        JSONObject report = host.soakReports.get(relId);\n        if (!matchesSoak(report, dialog.getAttribute("data-milestone-id"), section.getAttribute("data-soak"))) {\n            report = null;\n        }\n        String signature = report == null ? "-" : report.toString();\n        if (signature.equals(section.getAttribute("data-snapshot"))) return;\n        section.setAttribute("data-snapshot", signature);\n        section.textContent = "";\n        add(section, "h3", Labels.t("releases.soak.title", "서버 관측 · 참고용"));\n        if (report == null) {\n            add(section, "p", Labels.t("releases.soak.unavailable", "계측 정보 없음 · 실행 버전과 권한을 확인하세요."));\n            return;\n        }\n        add(section, "p", Labels.t("releases.soak.optional", "관측값과 누락은 릴리즈 판정에 자동 반영되지 않습니다.")).className = "panel-sub";\n        field(section, Labels.t("releases.soak.binary", "실행 SHA"), str(report, "sha"));\n        field(section, Labels.t("releases.soak.candidate", "후보 SHA"), str(report, "candidate_sha"));\n        if (bool(report, "external")) {\n            field(section, Labels.t("releases.soak.source", "근거"), str(report, "source"));\n            if (num(report, "samples") > 0 && !str(report, "errors").isEmpty()) {\n                field(section, "UTC", str(report, "from") + " → " + str(report, "to"));\n                field(section, Labels.t("releases.soak.counts", "표본 / 오류"), counts(report, "samples", "errors"));\n            } else {\n                add(section, "p", Labels.t("releases.soak.noEvidence", "관측 미확인 · 관측원과 배포 SHA, 표본 시각을 확인하세요."));\n                for (JSONValue gap : values(report, "gaps")) add(section, "code", gap.isString().stringValue());\n            }\n            return;\n        }\n        String smoke = str(report, "authenticated_console_smoke");\n        if (!smoke.isEmpty()) field(section, Labels.t("releases.soak.smoke", "인증 콘솔 점검 · SHA/실행 ID"), smoke);\n        if (!str(report, "since").isEmpty()) field(section, Labels.t("releases.soak.since", "자체 배포 완료 (UTC)"), str(report, "since"));\n        field(section, Labels.t("releases.soak.instance", "인스턴스"), str(report, "instance") + " · " + str(report, "started"));\n        field(section, Labels.t("releases.soak.source", "근거"), str(report, "source"));\n        String unknown = Labels.t("releases.soak.unknown", "미확인");\n        String restarts = str(report, "restarts");\n        field(section, Labels.t("releases.soak.restarts", "배포 후 재시작"), restarts.isEmpty() ? unknown : restarts);\n        if (!str(report, "from").isEmpty()) {\n            field(section, "UTC", str(report, "from") + " → " + str(report, "to"));\n            field(section, Labels.t("releases.soak.samples", "RSS 표본 / 누락"), str(report, "samples") + " / " + str(report, "rss_missing"));\n            if (num(report, "samples") > 0) {\n                field(section, Labels.t("releases.soak.rss", "RSS 처음 / 마지막 / 최대 (MiB)"),\n                    mib(report, "rss_first_bytes") + " / " + mib(report, "rss_last_bytes") + " / " + mib(report, "rss_peak_bytes"));\n            }\n        }\n        if (obj(report, "ws") != null) {\n            add(section, "p", Labels.t("releases.soak.legend", "연결 표본 / 신규 / 활성 / 정상 종료 / 비정상 종료 / 전송 오류"));\n            for (String key : new String[]{"ws", "sse"}) {\n                JSONObject t = obj(report, key);\n                field(section, key.equals("ws") ? "WebSocket" : "SSE", num(t, "observed") == 0\n                    ? Labels.t("releases.soak.empty", "표본 없음")\n                    : counts(t, "observed", "opened", "active", "normal", "abnormal", "write_errors"));\n            }\n            field(section, Labels.t("releases.soak.tls", "TLS · 인증서 / 평문 / 시간 초과 / EOF / 기타"),\n                obj(report, "tls") == null ? Labels.t("releases.soak.noTLS", "이 프로세스에서 TLS 미관측") : counts(obj(report, "tls"), "certificate", "plain_http", "timeout", "eof", "other"));\n        }\n        for (JSONValue reason : values(report, "gaps")) {\n            String code = reason.isString().stringValue();\n            add(section, "p", Labels.t("releases.soak." + code, code)).className = "panel-sub";\n        }\n        add(section, "p", Labels.t("releases.soak.resume", str(report, "resume")));\n    }\n\n    private static String counts(JSONObject data, String... keys) {\n        List<String> parts = new ArrayList<>();\n        for (String key : keys) parts.add(str(data, key));\n        return String.join(" / ", parts);\n    }\n\n    private static String mib(JSONObject data, String key) {\n        return "" + Math.round(num(data, key) / 104857.6) / 10.0;\n    }\n\n    static String dueDateUrgencyTone(String dueDate, boolean done) {\n        if (done || dueDate == null || dueDate.length() < 10) return "is-normal";\n        String today = currentIsoDate();\n        int cmp = dueDate.substring(0, 10).compareTo(today);\n        if (cmp < 0) return "is-overdue";\n        if (cmp == 0) return "is-soon";\n        return "is-normal";\n    }\n\n    static native String basePathPrefix() /*-{\n        return ($wnd.__nervBase || "");\n    }-*/;\n\n    static native String currentIsoDate() /*-{\n        var d = new Date();\n        var y = d.getFullYear();\n        var m = String(d.getMonth() + 1); if (m.length < 2) m = "0" + m;\n        var day = String(d.getDate()); if (day.length < 2) day = "0" + day;\n        return y + "-" + m + "-" + day;\n    }-*/;\n\n    static boolean isMdChecked(Element el) {\n        if (el == null) return false;\n        Object v = jsinterop.base.Js.asPropertyMap(el).get("checked");\n        if (v instanceof Boolean) return (Boolean) v;\n        return el.hasAttribute("checked");\n    }\n\n    static void setMdChecked(Element el, boolean checked) {\n        if (el == null) return;\n        jsinterop.base.Js.asPropertyMap(el).set("checked", checked);\n        if (checked) el.setAttribute("checked", "");\n        else el.removeAttribute("checked");\n    }\n\n    static HTMLElement mdTextField(Element parent, String label, String placeholder, String value, String type, String extraClass, boolean disabled) {\n        HTMLElement tf = add(parent, "md-outlined-text-field", "");\n        if (extraClass != null && !extraClass.isEmpty()) tf.className = extraClass;\n        if (type != null && !type.isEmpty() && !"text".equals(type)) tf.setAttribute("type", type);\n        if (label != null && !label.isEmpty()) {\n            tf.setAttribute("label", label);\n            tf.setAttribute("aria-label", label);\n        } else if (placeholder != null && !placeholder.isEmpty()) {\n            tf.setAttribute("aria-label", placeholder);\n        }\n        if (placeholder != null && !placeholder.isEmpty()) tf.setAttribute("placeholder", placeholder);\n        if (disabled) tf.setAttribute("disabled", "");\n        if (value != null && !value.isEmpty()) {\n            tf.setAttribute("value", value);\n            setFieldValue(tf, value);\n        }\n        return tf;\n    }\n\n    static HTMLElement mdSelectOption(Element select, String value, String label, boolean selected) {\n        HTMLElement opt = add(select, "md-select-option", "");\n        opt.setAttribute("value", value == null ? "" : value);\n        if (selected) {\n            opt.setAttribute("selected", "");\n            jsinterop.base.Js.asPropertyMap(opt).set("selected", true);\n        }\n        add(opt, "div", label == null ? "" : label).setAttribute("slot", "headline");\n       `... 36737 more characters,
+    expected: /MilestoneKanban\.renderVerification\(subMeta, m\)/,
+    operator: 'match'
+  }

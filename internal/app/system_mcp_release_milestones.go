@@ -22,7 +22,7 @@ func verificationView(r delivery.Release) delivery.Release {
 		}
 		checks := slices.Clone(m.Checklist)
 		for j, item := range checks {
-			checks[j].Label = verificationLabel(m, item)
+			checks[j].Label = verificationLabel(r.Policy, m, item)
 		}
 		r.TestSchedule[i].Checklist = checks
 	}
@@ -135,7 +135,7 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 				ulbl := strings.TrimSpace(upd.Label)
 				if idx, ok := byID[uid]; ok && uid != "" {
 					existing[idx].Checked = upd.Checked
-					if ulbl != "" && ulbl != verificationLabel(original, existing[idx]) {
+					if ulbl != "" && ulbl != verificationLabel(rel.Policy, original, existing[idx]) {
 						existing[idx].Label = ulbl
 					}
 				} else if ulbl != "" || uid != "" {
