@@ -192,8 +192,18 @@ def drill(home, sha, version, pages_evidence=None, offline=None, evidence_dir=No
     if pages_evidence is not None:
         wait_for_pages(pages_evidence, sha, port, stopped)
 
+    # Simulate the manager inside the isolated home. Never inspect a live unit.
+    manager = home / ("launchctl" if platform.system() == "Darwin" else "systemctl")
+    manager.write_text("""#!/bin/sh
+case "$1 $2" in
+  "print "*) echo "$2 = {"; echo "program = $HOME/bin/nerv-web"; echo "}" ;;
+  "--user show") echo "Id=nerv.service"; echo "LoadState=loaded"; echo "ExecStart={ path=$HOME/bin/nerv-web ; }" ;;
+  *) exit 1 ;;
+esac
+""")
+    manager.chmod(0o700)
     receipt = home / "receipt.json"
-    deploy_env = dict(env, NERV_RELEASE_ID=run_id, NERV_MILESTONE_ID="out-of-band-deploy",
+    deploy_env = dict(env, PATH=str(home) + os.pathsep + env["PATH"], NERV_RELEASE_ID=run_id, NERV_MILESTONE_ID="out-of-band-deploy",
                       NERV_VERSION=version, NERV_CANDIDATE_SHA=sha, NERV_REPO_DIR=str(repo),
                       NERV_BIN_DIR=str(bins), NERV_SELF_DEPLOY_DIR=str(home / "deploy"),
                       NERV_RECEIPT_PATH=str(receipt), NERV_FORCE_UI_BUILD="1",
@@ -244,6 +254,10 @@ def drill(home, sha, version, pages_evidence=None, offline=None, evidence_dir=No
                         print(path.read_text(errors="replace")[-1800:], file=sys.stderr)
     # Exercise recovery only inside the disposable bin directory.
     check_down(port)
+    sp.run(["bash", "scripts/nerv-self-deploy.sh", "check-recovery"], cwd=repo,
+           env=dict(deploy_env, NERV_BACKUP_MANIFEST_SHA256=result["backup_manifest_sha256"]),
+           check=True, stdout=sp.DEVNULL)
+    record("backup_verified", backup_manifest_sha256=result["backup_manifest_sha256"])
     for binary in binaries:
         staged = binary.with_suffix(".restore")
         shutil.copy2(binary.with_suffix(".prev"), staged)

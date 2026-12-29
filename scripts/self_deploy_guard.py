@@ -1,0 +1,154 @@
+"""Service and binary pair checks for nerv-self-deploy.sh. No service mutations."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def service(web, label, unit):
+    mac = sys.platform == "darwin"
+    name = label if mac else unit
+    require(re.fullmatch(r"[\w@][\w@.-]*", name), "invalid service name")
+    target = f"gui/{os.getuid()}/{label}" if mac else f"user/{os.getuid()}/{unit}"
+    cmd = (["launchctl", "print", target] if mac else
+           ["systemctl", "--user", "show", "--property=Id,LoadState,ExecStart", unit])
+    try:
+        output = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError(f"cannot inspect {target}; check registration, user domain and permissions")
+    if mac:
+        require(output.splitlines()[:1] == [target + " = {"], "launchd domain/label mismatch")
+        paths = re.findall(r"^[ \t]*program = (.+)$", output, re.M)
+    else:
+        lines = output.splitlines()
+        require("Id=" + unit in lines and "LoadState=loaded" in lines, "systemd user unit mismatch")
+        paths = re.findall(r"\{\s*path=([^;]+?)\s*;", output)
+    require(paths == [str(web)], f"service executable mismatch for {target}; check --bin-dir")
+    return target
+
+
+def digest(path):
+    require(not path.is_symlink() and path.is_file(), f"missing or unsafe {path.name}")
+    require(os.access(path, os.R_OK | os.X_OK), f"check read/execute permissions on {path.name}")
+    sha = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def installed(paths):
+    pair = {}
+    for path in paths:
+        sha = digest(path)
+        version = subprocess.check_output([path, "--version"], text=True,
+                                          stderr=subprocess.DEVNULL, timeout=10).strip()
+        match = re.fullmatch(re.escape(path.name) + r" (\S+) \(([^,]+), .+\)", version)
+        require(match, f"cannot identify installed {path.name}")
+        pair[path.name] = dict(version=match[1], commit=match[2], sha256=sha)
+    require(len({(v["version"], v["commit"]) for v in pair.values()}) == 1,
+            "mixed installed CLI/web versions or commits")
+    return pair
+
+
+def verify(paths, pair):
+    # Never execute a backup to discover its version. Bind it by exact bytes.
+    hashes = [digest(path) for path in paths]
+    matches = [sha == pair[name]["sha256"] for sha, name in zip(hashes, ("nerv", "nerv-web"))]
+    require(any(matches), "stale or changed backup pair; check deployment receipt")
+    require(all(matches), "mixed CLI/web backup pair; recover both from the same deployment")
+
+
+def replace_pair(sources, destinations, pair):
+    with tempfile.TemporaryDirectory(dir=destinations[0].parent) as tmp:
+        staged = []
+        for src in sources:
+            staged.append(Path(shutil.copy2(src, tmp)))
+        verify(staged, pair)
+        for stage, dest in zip(staged, destinations):
+            stage.replace(dest)
+        verify(destinations, pair)
+
+
+def save_record(path, record):
+    raw = json.dumps(record, sort_keys=True).encode()
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / path.name
+        staged.write_bytes(raw)
+        staged.chmod(0o600)
+        staged.replace(path)
+    return hashlib.sha256(raw).hexdigest()
+
+
+def guard(action, binary, label, unit, release, candidate, expected):
+    cli = Path(binary)
+    require(cli.is_absolute() and cli.name == "nerv", "set absolute --bin-dir containing nerv")
+    paths = [cli, cli.with_name("nerv-web")]
+    backups = [p.with_suffix(".prev") for p in paths]
+    target = service(paths[1], label, unit)
+    if action == "service":
+        print(f"verified {target} -> {paths[1]}")
+        return
+    require(release and re.fullmatch("[0-9a-f]{40}", candidate),
+            "set NERV_RELEASE_ID and full NERV_CANDIDATE_SHA from deployment receipt")
+    receipt = cli.with_name("nerv.prev.json")
+    binding = dict(release_id=release, candidate_sha=candidate, service=target, binary=str(cli))
+    healthy = cli.with_name("nerv.last-healthy.json")
+    if action == "backup":
+        previous = None
+        if healthy.exists() or healthy.is_symlink():
+            require(healthy.is_file() and not healthy.is_symlink(), "unsafe previous deployment receipt")
+            previous = json.loads(healthy.read_bytes())
+            require(previous["service"] == target and previous["binary"] == str(cli)
+                    and previous["status"] == "passed", "previous deployment receipt mismatch")
+            require(previous["hashes"] == {p.name: digest(p) for p in paths},
+                    "installed pair differs from last healthy deployment; inspect previous receipt")
+        pair = installed(paths)
+        replacements = {p.name: digest(p.with_suffix(".new")) for p in paths}
+        record = dict(binding, previous=pair, replacements=replacements, previous_receipt=previous,
+                      captured_at=datetime.now(timezone.utc).isoformat())
+        replace_pair(paths, backups, pair)
+        verify(paths, pair)
+        print(save_record(receipt, record))
+        return
+    require(action in ("check", "restore", "healthy"), "unknown guard operation")
+    require(receipt.is_file() and not receipt.is_symlink(), "missing backup receipt nerv.prev.json")
+    raw = receipt.read_bytes()
+    require(expected and hashlib.sha256(raw).hexdigest() == expected,
+            "check NERV_BACKUP_MANIFEST_SHA256 against deployment receipt; stale or changed backup receipt")
+    record = json.loads(raw)
+    require(all(record[k] == v for k, v in binding.items()), "deployment or service receipt mismatch")
+    pair = record["previous"]
+    verify(backups, pair)
+    for path in paths:
+        allowed = {record["replacements"][path.name]}
+        if action == "restore":  # A failed second rename may leave the old web binary.
+            allowed.add(pair[path.name]["sha256"])
+        require(digest(path) in allowed, "installed files differ from deployment receipt")
+    if action == "healthy":
+        save_record(healthy, dict(binding, status="passed", hashes=record["replacements"],
+                                  backup_manifest_sha256=expected,
+                                  checked_at=datetime.now(timezone.utc).isoformat()))
+    if action == "restore":
+        replace_pair(backups, paths, pair)
+    print(f"{action}: verified {target} CLI/web {pair['nerv']['version']} for {release} {candidate}")
+
+
+if __name__ == "__main__":
+    try:
+        guard(*sys.argv[1:])
+    except ValueError as exc:
+        sys.exit(f"recovery blocked: {exc}")
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError):
+        sys.exit("recovery blocked: inspect binary permissions, version and backup receipt")
