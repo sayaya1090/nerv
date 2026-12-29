@@ -290,3 +290,27 @@ test('CASE-NERV-1208: running workload cards show normalized 2-line output previ
   assert.match(outBlock[0], /overflow:\s*hidden;/, '.workload-kcard-output must hide overflow');
   assert.ok(consoleCss.includes('.workload-kcard-output'), 'assembled console.css must include .workload-kcard-output');
 });
+
+test('CASE-NERV-1210: dashboard deck restores expand/collapse/restack animations with reduced-motion guard, removes expanded outer border, and preserves card gradients', () => {
+  const dashJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  assert.match(dashJs, /animatingExpandDecks/, '16-dashboard.js must track animatingExpandDecks');
+  assert.match(dashJs, /animatingRestackDecks/, '16-dashboard.js must track animatingRestackDecks');
+  assert.match(dashJs, /prefers-reduced-motion:\s*reduce/, '16-dashboard.js must respect prefers-reduced-motion: reduce');
+  assert.match(dashJs, /is-expanding/, '16-dashboard.js must apply .is-expanding on expand');
+  assert.match(dashJs, /is-collapsing/, '16-dashboard.js must apply .is-collapsing before collapse');
+  assert.match(dashJs, /is-restacked/, '16-dashboard.js must apply .is-restacked after collapse');
+
+  const expandedBlock = css.match(/\.workload-deck\.is-expanded\s*\{[^}]*\}/s);
+  assert.ok(expandedBlock, 'CSS must define .workload-deck.is-expanded');
+  assert.match(expandedBlock[0], /border:\s*none;/, '.workload-deck.is-expanded must remove outer border');
+  assert.match(expandedBlock[0], /background:\s*transparent;/, '.workload-deck.is-expanded must remove outer tray background');
+  assert.match(expandedBlock[0], /padding:\s*0;/, '.workload-deck.is-expanded must remove outer tray padding');
+
+  const hoverBlock = css.match(/\.workload-kcard:hover\s*\{[^}]*\}/s);
+  assert.ok(hoverBlock, 'CSS must define .workload-kcard:hover');
+  assert.doesNotMatch(hoverBlock[0], /background\s*:/, '.workload-kcard:hover must not flatten diagonal card gradient to solid background');
+  assert.match(consoleCss, /\.workload-deck\.is-expanded\s*\{[^}]*border:\s*none;/s, 'assembled console.css must include borderless .workload-deck.is-expanded');
+});
