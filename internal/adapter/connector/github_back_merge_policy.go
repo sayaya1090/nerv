@@ -22,7 +22,43 @@ type backTarget struct {
 	Method   string `json:"merge_method"`
 }
 
+// BackMergeCheckError categorizes preflight failures without exposing provider responses.
+type BackMergeCheckError struct {
+	Code    string
+	Field   string
+	message string
+}
+
+func (e *BackMergeCheckError) Error() string { return e.message }
+
 func (g *GitHubConnector) CheckBackMergePolicy(ctx context.Context, p delivery.BackMergePolicy) error {
+	return g.checkBackMergePolicy(ctx, p, g.doGETPage)
+}
+
+// NewBackMergePreflight shares authenticated GETs across stages in a single
+// sequential draft check. A new apply or release always reads fresh evidence.
+func (g *GitHubConnector) NewBackMergePreflight(ctx context.Context) func(delivery.BackMergePolicy) error {
+	type page struct {
+		data json.RawMessage
+		next string
+		err  error
+	}
+	pages := map[string]page{}
+	read := func(ctx context.Context, url string, out any) (string, error) {
+		v, ok := pages[url]
+		if !ok {
+			v.next, v.err = g.doGETPage(ctx, url, &v.data)
+			pages[url] = v
+		}
+		if v.err != nil {
+			return "", v.err
+		}
+		return v.next, json.Unmarshal(v.data, out)
+	}
+	return func(p delivery.BackMergePolicy) error { return g.checkBackMergePolicy(ctx, p, read) }
+}
+
+func (g *GitHubConnector) checkBackMergePolicy(ctx context.Context, p delivery.BackMergePolicy, read func(context.Context, string, any) (string, error)) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -30,14 +66,25 @@ func (g *GitHubConnector) CheckBackMergePolicy(ctx context.Context, p delivery.B
 		return nil
 	}
 	if !g.prof.AllowOutboundPush || p.Repo != g.prof.Repo || p.Connector != g.Name() || !delivery.ValidBackBranch(p.Base) || !delivery.ValidBackBranch(p.Branch) || p.Branch == p.Base {
-		return errors.New("승인된 저장소·브랜치와 커넥터 전송 권한을 확인하세요")
+		return &BackMergeCheckError{"connector_permission", "ci_connector", "승인된 저장소·브랜치와 커넥터 전송 권한을 확인하세요"}
 	}
 	root := g.prof.APIBaseURL + "/repos/" + p.Repo
+	var readErr error
 	unknown := func(name string) error {
-		return fmt.Errorf("%s 확인 불가 · GitHub 연결과 조회 권한을 확인하세요", name)
+		code := "provider_unavailable"
+		var block *githubRequestBlock
+		if errors.As(readErr, &block) {
+			if !block.until.IsZero() || block.status == 429 {
+				code = "rate_limited"
+			} else if block.status == 401 || block.permission {
+				code = "connector_permission"
+			}
+		}
+		return &BackMergeCheckError{code, "ci_connector", fmt.Sprintf("%s 확인 불가 · GitHub 연결과 조회 권한을 확인하세요", name)}
 	}
 	get := func(path string, out any) bool {
-		next, err := g.doGETPage(ctx, root+path, out)
+		next, err := read(ctx, root+path, out)
+		readErr = err
 		return err == nil && next == ""
 	}
 	var repo struct {
@@ -49,7 +96,7 @@ func (g *GitHubConnector) CheckBackMergePolicy(ctx context.Context, p delivery.B
 		return unknown("저장소 권한")
 	}
 	if !*repo.Merge || (p.BackMergeMode == "case" && !*repo.Permissions.Push) {
-		return errors.New("저장소 merge commit 허용과 커넥터 쓰기 권한을 확인하세요")
+		return &BackMergeCheckError{"connector_permission", "ci_connector", "저장소 merge commit 허용과 커넥터 쓰기 권한을 확인하세요"}
 	}
 	var branch struct {
 		Name       string
@@ -62,12 +109,13 @@ func (g *GitHubConnector) CheckBackMergePolicy(ctx context.Context, p delivery.B
 		return unknown("기준 브랜치")
 	}
 	if !*branch.Protected {
-		return errors.New("기준 브랜치 보호 규칙을 설정하세요")
+		return &BackMergeCheckError{"branch_unprotected", "default_branch", "기준 브랜치 보호 규칙을 설정하세요"}
 	}
 	var pulls []struct{ Number int }
 	// This endpoint also verifies that the connector can read PRs. Pagination
 	// is immaterial here because no conclusion depends on the returned list.
-	if _, err := g.doGETPage(ctx, root+"/pulls?per_page=1", &pulls); err != nil || pulls == nil {
+	if _, err := read(ctx, root+"/pulls?per_page=1", &pulls); err != nil || pulls == nil {
+		readErr = err
 		return unknown("PR 조회 권한")
 	}
 	if p.BackMergeMode == "case" {
@@ -77,7 +125,7 @@ func (g *GitHubConnector) CheckBackMergePolicy(ctx context.Context, p delivery.B
 		return unknown("필수 검사")
 	}
 	if !slices.Contains(branch.Protection.Checks.Contexts, p.BackMergeCheck) {
-		return errors.New("기준 브랜치 보호 규칙에 필수 검사를 등록하세요")
+		return &BackMergeCheckError{"required_check_missing", "back_merge_check", "기준 브랜치 보호 규칙에 필수 검사를 등록하세요"}
 	}
 	var list struct {
 		Total     *int `json:"total_count"`
@@ -90,7 +138,11 @@ func (g *GitHubConnector) CheckBackMergePolicy(ctx context.Context, p delivery.B
 		if !slices.ContainsFunc(list.Workflows, func(w struct{ Path, State string }) bool {
 			return w.Path == ".github/workflows/"+file && w.State == "active"
 		}) {
-			return fmt.Errorf("%s 워크플로 누락 또는 비활성 · 등록 후 활성화하세요", file)
+			field := "back_merge_workflow"
+			if file == p.BackMergeCI {
+				field = "back_merge_ci"
+			}
+			return &BackMergeCheckError{"workflow_unavailable", field, fmt.Sprintf("%s 워크플로 누락 또는 비활성 · 등록 후 활성화하세요", file)}
 		}
 	}
 	var variables struct {
@@ -107,16 +159,16 @@ func (g *GitHubConnector) CheckBackMergePolicy(ctx context.Context, p delivery.B
 	for _, v := range variables.Variables {
 		if v.Name == "NERV_BACK_MERGE_POLICY" {
 			if json.Unmarshal([]byte(v.Value), &approved) != nil {
-				return errors.New("NERV_BACK_MERGE_POLICY JSON 형식을 확인하세요")
+				return &BackMergeCheckError{"back_merge_policy_mismatch", "back_merge_mode", "NERV_BACK_MERGE_POLICY JSON 형식을 확인하세요"}
 			}
 			break
 		}
 	}
 	if approved.Prefix == "" {
-		return errors.New("NERV_BACK_MERGE_POLICY 및 branch_prefix 설정이 필요합니다")
+		return &BackMergeCheckError{"back_merge_policy_mismatch", "back_merge_mode", "NERV_BACK_MERGE_POLICY 및 branch_prefix 설정이 필요합니다"}
 	}
 	if approved.backTarget != (backTarget{p.Repo, p.Base, p.BackMergeWorkflow, p.BackMergeCI, p.BackMergeCheck, p.BackMergeMethod}) || !strings.HasSuffix(approved.Prefix, "/") || !strings.HasPrefix(p.Branch, approved.Prefix) {
-		return errors.New("NERV_BACK_MERGE_POLICY와 프로젝트·브랜치 설정을 일치시키세요")
+		return &BackMergeCheckError{"back_merge_policy_mismatch", "back_merge_mode", "NERV_BACK_MERGE_POLICY와 프로젝트·브랜치 설정을 일치시키세요"}
 	}
 	var names struct {
 		Total   *int `json:"total_count"`
@@ -130,5 +182,5 @@ func (g *GitHubConnector) CheckBackMergePolicy(ctx context.Context, p delivery.B
 			return nil
 		}
 	}
-	return errors.New("back-merge 환경에 BACK_MERGE_TOKEN 등록이 필요합니다")
+	return &BackMergeCheckError{"back_merge_token_missing", "ci_connector", "back-merge 환경에 BACK_MERGE_TOKEN 등록이 필요합니다"}
 }

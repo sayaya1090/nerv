@@ -93,6 +93,9 @@ func (s *Service) HasWorkspaces() bool {
 	return len(s.workspaces) > 0
 }
 
+// RepoMatchesTarget applies the release planner's repository matching rules to drafts.
+func RepoMatchesTarget(repoID, target string) bool { return repoMatchesTarget(repoID, target) }
+
 func repoMatchesTarget(repoID, target string) bool {
 	r := strings.ToLower(strings.TrimSpace(repoID))
 	t := strings.ToLower(strings.TrimSpace(target))

@@ -655,14 +655,17 @@ type provisionSeatSpec struct {
 }
 
 type provisionStageSpec struct {
-	ProjectID          string                     `json:"project_id"`
-	Name               string                     `json:"name"`
-	TargetRepoID       string                     `json:"target_repo_id"`
-	DefaultBranch      string                     `json:"default_branch,omitempty"`
-	DefaultEnvironment delivery.DeployEnvironment `json:"default_environment,omitempty"`
-	CIConnector        string                     `json:"ci_connector,omitempty"`
-	UpstreamTargets    []string                   `json:"upstream_targets,omitempty"`
-	Description        string                     `json:"description,omitempty"`
+	delivery.BackMergeSettings
+	Policy             *delivery.ReleasePolicy         `json:"release_policy,omitempty"`
+	Milestones         []delivery.ProjectMilestoneSpec `json:"milestones,omitempty"`
+	ProjectID          string                          `json:"project_id"`
+	Name               string                          `json:"name"`
+	TargetRepoID       string                          `json:"target_repo_id"`
+	DefaultBranch      string                          `json:"default_branch,omitempty"`
+	DefaultEnvironment delivery.DeployEnvironment      `json:"default_environment,omitempty"`
+	CIConnector        string                          `json:"ci_connector,omitempty"`
+	UpstreamTargets    []string                        `json:"upstream_targets,omitempty"`
+	Description        string                          `json:"description,omitempty"`
 }
 
 type provisionMemberSpec struct {
