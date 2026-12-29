@@ -13,6 +13,32 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+func provisionProposalWorkspaceTestSeats(t *testing.T, ctx context.Context, svc *Service) {
+	t.Helper()
+	prof := zone.EndpointProfile{Name: "corp-sec", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	svc.WithEndpoints([]zone.EndpointProfile{prof})
+	// Provision a non-workspace seat whose SeatID matches repoHint ("nerv") AND the actual workspace seat ("agy").
+	for _, spec := range []struct {
+		seatID   string
+		delegate string
+	}{
+		{seatID: "nerv", delegate: "codex"},
+		{seatID: "agy", delegate: "agy"},
+	} {
+		if err := svc.ProvisionSeat(ctx, archetype.Seat{
+			SeatID:            spec.seatID,
+			ArchetypeID:       archetype.BackendDev,
+			Delegate:          spec.delegate,
+			Zone:              zone.Secure,
+			RepoID:            "nerv",
+			EndpointProfile:   prof.Name,
+			AllowedNamespaces: []string{"services/nerv/**"},
+		}, prof); err != nil {
+			t.Fatalf("ProvisionSeat %s: %v", spec.seatID, err)
+		}
+	}
+}
+
 func TestProposeCaseForIssues_RestrictsSuggestedSeatToWorkspaceSeats(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -31,31 +57,7 @@ func TestProposeCaseForIssues_RestrictsSuggestedSeatToWorkspaceSeats(t *testing.
 		},
 	})
 
-	prof := zone.EndpointProfile{Name: "corp-sec", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
-	svc.WithEndpoints([]zone.EndpointProfile{prof})
-	// Provision a non-workspace seat whose SeatID matches repoHint ("nerv") AND the actual workspace seat ("agy").
-	if err := svc.ProvisionSeat(ctx, archetype.Seat{
-		SeatID:          "nerv",
-		ArchetypeID:     archetype.BackendDev,
-		Delegate:        "codex",
-		Zone:            zone.Secure,
-		RepoID:          "nerv",
-		EndpointProfile:   prof.Name,
-		AllowedNamespaces: []string{"services/nerv/**"},
-	}, prof); err != nil {
-		t.Fatalf("ProvisionSeat nerv: %v", err)
-	}
-	if err := svc.ProvisionSeat(ctx, archetype.Seat{
-		SeatID:          "agy",
-		ArchetypeID:     archetype.BackendDev,
-		Delegate:        "agy",
-		Zone:            zone.Secure,
-		RepoID:          "nerv",
-		EndpointProfile:   prof.Name,
-		AllowedNamespaces: []string{"services/nerv/**"},
-	}, prof); err != nil {
-		t.Fatalf("ProvisionSeat agy: %v", err)
-	}
+	provisionProposalWorkspaceTestSeats(t, ctx, svc)
 
 	if _, err := svc.IngestExternalItems(ctx, "github-nerv", zone.Secure, []port.ExternalIssueEnvelope{
 		{
@@ -123,30 +125,7 @@ func TestAdmitCase_FallsBackToWorkspaceSeatWhenProposalSeatRemoved(t *testing.T)
 		},
 	})
 
-	prof := zone.EndpointProfile{Name: "corp-sec", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
-	svc.WithEndpoints([]zone.EndpointProfile{prof})
-	if err := svc.ProvisionSeat(ctx, archetype.Seat{
-		SeatID:          "nerv",
-		ArchetypeID:     archetype.BackendDev,
-		Delegate:        "codex",
-		Zone:            zone.Secure,
-		RepoID:          "nerv",
-		EndpointProfile:   prof.Name,
-		AllowedNamespaces: []string{"services/nerv/**"},
-	}, prof); err != nil {
-		t.Fatalf("ProvisionSeat nerv: %v", err)
-	}
-	if err := svc.ProvisionSeat(ctx, archetype.Seat{
-		SeatID:          "agy",
-		ArchetypeID:     archetype.BackendDev,
-		Delegate:        "agy",
-		Zone:            zone.Secure,
-		RepoID:          "nerv",
-		EndpointProfile:   prof.Name,
-		AllowedNamespaces: []string{"services/nerv/**"},
-	}, prof); err != nil {
-		t.Fatalf("ProvisionSeat agy: %v", err)
-	}
+	provisionProposalWorkspaceTestSeats(t, ctx, svc)
 
 	if _, err := svc.IngestExternalItems(ctx, "github-nerv", zone.Secure, []port.ExternalIssueEnvelope{
 		{

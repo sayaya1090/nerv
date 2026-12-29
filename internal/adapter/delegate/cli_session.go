@@ -424,13 +424,6 @@ func findGitAncestor(dir string) string {
 	}
 }
 
-func detectGitToplevelOrDir(dir string) string {
-	if top := findGitAncestor(dir); top != "" {
-		return top
-	}
-	return evalOrAbs(dir)
-}
-
 // harnessQuestionText retains the question and choices from headless tool frames
 // even when the final assistant message contains only a status summary.
 
