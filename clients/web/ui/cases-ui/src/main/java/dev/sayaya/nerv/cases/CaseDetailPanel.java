@@ -147,11 +147,17 @@ final class CaseDetailPanel {
         HTMLElement lineageSlot = (HTMLElement) detailCard.querySelector(".case-lineage-slot");
         if (lineageSlot != null) {
             panelAt(lineageSlot, "case-lineage-bar", panelRoot -> renderCaseLineageBar(panelRoot, payload, row, id),
-                    id, state, str(row, "target_release_id"), row.get("pull_request"), row.get("pull_requests"),
-                    row.get("verification_target"), row.get("external_links"), row.get("forecast"), payload.get("active_releases"));
+                    id, state, str(row, "target_release_id"),
+                    stripVolatileTimestamps(row.get("pull_request")),
+                    stripVolatileTimestamps(row.get("pull_requests")),
+                    stripVolatileTimestamps(row.get("verification_target")),
+                    stripVolatileTimestamps(row.get("external_links")),
+                    stripVolatileTimestamps(row.get("forecast")),
+                    stripVolatileTimestamps(payload.get("active_releases")));
         }
         HTMLElement summary = (HTMLElement) detailCard.querySelector(".case-stage-summary");
-        panelAt(summary, "summary-links", panelRoot -> externalLinks(panelRoot, values(row, "external_links")), row.get("external_links"));
+        panelAt(summary, "summary-links", panelRoot -> externalLinks(panelRoot, values(row, "external_links")),
+                stripVolatileTimestamps(row.get("external_links")));
         List<CaseStepItem> parsedSteps = parseCaseSteps(row);
         if (parsedSteps.isEmpty()) {
             HTMLElement track = panelAt(summary, "summary-steps", panelRoot -> {
