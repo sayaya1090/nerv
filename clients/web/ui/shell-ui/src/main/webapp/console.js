@@ -13295,6 +13295,361 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  // CASE-NERV-1262: Pure Onboarding Capability Catalog, Dependency Guidance & Provider Selection Model (zero DOM).
+  // Consumes #1258/#1259/#1260/#1261 server capability contract without duplicating server dependency policy.
+  // Preserves #1202/#1221 v1 non-transmission rules on legacy servers.
+  const NervOnboardingCapabilities = (() => {
+    const CAPABILITY_CONTRACT_VERSION = 1;
+    const VALID_EFFECTIVE_STATES = new Set(["unknown", "enabled", "disabled", "blocked"]);
+    const CONDITION_GROUPS = Object.freeze(["pr_usage", "pr_automation", "backmerge", "ci"]);
+
+    function capabilityEndpoints(mode = "workspace", { zone = "secure", workspaceId = "", startMode = "standalone" } = {}) {
+      const effectiveMode = mode === "initial"
+        ? (startMode === "join_cluster" ? "join_cluster" : "initial")
+        : (startMode === "join_cluster" ? "join_cluster" : "workspace");
+      if (effectiveMode === "initial") {
+        return {
+          mode: "initial",
+          get: "/api/setup/capabilities?mode=initial",
+          preview: "/api/setup/capabilities/preview"
+        };
+      }
+      const q = new URLSearchParams();
+      if (zone) q.set("zone", String(zone));
+      if (workspaceId) q.set("workspace_id", String(workspaceId));
+      q.set("mode", effectiveMode);
+      const pq = new URLSearchParams();
+      if (zone) pq.set("zone", String(zone));
+      if (workspaceId) pq.set("workspace_id", String(workspaceId));
+      const pSuffix = pq.toString() ? `?${pq.toString()}` : "";
+      return {
+        mode: effectiveMode,
+        get: `/api/capabilities?${q.toString()}`,
+        preview: `/api/capabilities/preview${pSuffix}`
+      };
+    }
+
+    function normalizeCapRefList(raw) {
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter(item => item && typeof item === "object" && String(item.capability || "").trim())
+        .map(item => ({
+          capability: String(item.capability).trim(),
+          version: String(item.version || "").trim()
+        }));
+    }
+
+    function normalizeReason(raw) {
+      if (typeof raw === "string") {
+        const msg = raw.trim();
+        return msg ? { code: "", severity: "info", target_id: "", capability: "", message_key: "", message: msg, action_path: "" } : null;
+      }
+      if (!raw || typeof raw !== "object") return null;
+      const code = String(raw.code || "").trim();
+      const message = String(raw.message || raw.reason || "").trim();
+      const message_key = String(raw.message_key || "").trim();
+      if (!code && !message && !message_key) return null;
+      return {
+        code,
+        severity: String(raw.severity || "warn").trim().toLowerCase(),
+        target_id: String(raw.target_id || raw.feature_id || "").trim(),
+        capability: String(raw.capability || "").trim(),
+        message_key,
+        message,
+        action_path: String(raw.action_path || raw.later_path || "").trim()
+      };
+    }
+
+    function normalizeFeatureEvaluation(raw) {
+      if (!raw || typeof raw !== "object") return null;
+      const id = String(raw.id || "").trim();
+      if (!id) return null;
+      const effRaw = String(raw.effective_state || "unknown").trim().toLowerCase();
+      const effective_state = VALID_EFFECTIVE_STATES.has(effRaw) ? effRaw : "unknown";
+      const providers = Array.isArray(raw.providers)
+        ? raw.providers
+          .filter(p => p && typeof p === "object" && String(p.id || "").trim())
+          .flatMap(p => {
+            const caps = Array.isArray(p.capabilities) && p.capabilities.length > 0
+              ? p.capabilities.map(c => String(c || "").trim()).filter(Boolean)
+              : [String(p.capability || "").trim()];
+            return caps.map(cap => ({
+              id: String(p.id).trim(),
+              label: String(p.label || p.name || p.id).trim(),
+              capability: cap,
+              version: String(p.version || "").trim(),
+              featureId: id
+            }));
+          })
+        : [];
+      return {
+        ...raw,
+        id,
+        version: String(raw.version || "").trim(),
+        effective_state,
+        desired_state: raw.desired_state ? String(raw.desired_state).trim().toLowerCase() : "",
+        configurable: raw.configurable !== false,
+        provides: normalizeCapRefList(raw.provides),
+        requires: normalizeCapRefList(raw.requires),
+        optional: normalizeCapRefList(raw.optional),
+        conflicts: normalizeCapRefList(raw.conflicts),
+        conditional_requires: Array.isArray(raw.conditional_requires) ? raw.conditional_requires : [],
+        ui_extension_ids: Array.isArray(raw.ui_extension_ids)
+          ? raw.ui_extension_ids.map(s => String(s || "").trim()).filter(Boolean)
+          : [],
+        reasons: (Array.isArray(raw.reasons) ? raw.reasons : []).map(normalizeReason).filter(Boolean),
+        providers
+      };
+    }
+
+    function parseCapabilitiesEnvelope(raw) {
+      if (!raw || typeof raw !== "object" || Number(raw.contract_version) !== CAPABILITY_CONTRACT_VERSION || !Array.isArray(raw.features)) {
+        return {
+          supported: false,
+          contract_version: 0,
+          revision: "",
+          mode: "",
+          zone: "",
+          workspace_id: "",
+          features: [],
+          featureById: new Map(),
+          valid: true,
+          applied: false,
+          diagnostics: []
+        };
+      }
+      const features = raw.features.map(normalizeFeatureEvaluation).filter(Boolean);
+      const featureById = new Map(features.map(f => [f.id, f]));
+      const diagnostics = (Array.isArray(raw.diagnostics) ? raw.diagnostics : []).map(normalizeReason).filter(Boolean);
+      return {
+        supported: true,
+        contract_version: CAPABILITY_CONTRACT_VERSION,
+        revision: String(raw.revision || "").trim(),
+        mode: String(raw.mode || "").trim(),
+        zone: String(raw.zone || "").trim(),
+        workspace_id: String(raw.workspace_id || "").trim(),
+        features,
+        featureById,
+        valid: raw.valid !== undefined ? Boolean(raw.valid) : diagnostics.every(d => d.severity !== "error"),
+        applied: Boolean(raw.applied),
+        diagnostics
+      };
+    }
+
+    // Discovers capabilities supplied by multiple providers so UI prompts explicit user choice (never auto-select).
+    function resolveMultiProviderCapabilities(envelope, selectedModules = {}) {
+      if (!envelope || !envelope.supported) return [];
+      const byCapability = new Map();
+      const addProvider = (cap, provider) => {
+        if (!cap || !provider || !provider.id) return;
+        if (!byCapability.has(cap)) byCapability.set(cap, new Map());
+        const map = byCapability.get(cap);
+        if (!map.has(provider.id)) map.set(provider.id, provider);
+      };
+
+      for (const feat of envelope.features) {
+        if (feat.effective_state === "blocked") continue;
+        for (const p of feat.providers) {
+          addProvider(p.capability || feat.id, p);
+        }
+        for (const prov of feat.provides) {
+          addProvider(prov.capability, {
+            id: feat.id,
+            label: String(feat.label || feat.title || feat.id),
+            capability: prov.capability,
+            version: prov.version || feat.version,
+            featureId: feat.id
+          });
+        }
+      }
+
+      // Only require explicit choice for capabilities that are actually required/optional by an active selected feature
+      // OR explicitly exposed with multiple providers on a selected feature.
+      const neededCaps = new Set();
+      for (const feat of envelope.features) {
+        if (!selectedModules || !selectedModules[feat.id]) continue;
+        for (const r of feat.requires) neededCaps.add(r.capability);
+        for (const o of feat.optional) neededCaps.add(o.capability);
+        for (const p of feat.providers) neededCaps.add(p.capability || feat.id);
+      }
+
+      const result = [];
+      for (const [capability, map] of byCapability.entries()) {
+        const providers = [...map.values()];
+        if (providers.length < 2) continue;
+        if (!neededCaps.has(capability)) continue;
+        result.push({
+          capability,
+          providers,
+          requiresExplicitChoice: true
+        });
+      }
+      return result.sort((a, b) => a.capability.localeCompare(b.capability));
+    }
+
+    function missingExplicitProviders(multiProviders = [], providerChoices = {}) {
+      const missing = [];
+      for (const group of multiProviders) {
+        const chosen = String(providerChoices?.[group.capability] || "").trim();
+        if (!chosen || !group.providers.some(p => p.id === chosen)) {
+          missing.push(group.capability);
+        }
+      }
+      return missing;
+    }
+
+    // AC2: Generic stages are allowed without Git repo; software stages require existing or new repo (otherwise block save).
+    function evaluateStageRepositoryRequirement({
+      stagesSelected = false,
+      stageKind = "software",
+      repoSelected = false,
+      newRepos = [],
+      existingRepoIds = [],
+      selectedRepoId = ""
+    } = {}) {
+      if (!stagesSelected) {
+        return { allowed: true, blocked: false, kind: "none", reasonCode: "" };
+      }
+      const kind = String(stageKind || "software").trim().toLowerCase() === "generic" ? "generic" : "software";
+      if (kind === "generic") {
+        return { allowed: true, blocked: false, kind: "generic", reasonCode: "" };
+      }
+      const hasNewRepo = Boolean(repoSelected && Array.isArray(newRepos) && newRepos.some(r => r && String(r.id || r.repo_id || r.path || "").trim()));
+      const cleanExisting = Array.isArray(existingRepoIds) ? existingRepoIds.map(s => String(s || "").trim()).filter(Boolean) : [];
+      const chosenExisting = String(selectedRepoId || "").trim();
+      const hasChosenExisting = Boolean(chosenExisting && (cleanExisting.length === 0 || cleanExisting.includes(chosenExisting)));
+      if (hasNewRepo || hasChosenExisting || cleanExisting.length > 0) {
+        return {
+          allowed: true,
+          blocked: false,
+          kind: "software",
+          reasonCode: "",
+          repoSource: hasChosenExisting ? "existing" : (hasNewRepo ? "new" : "existing_default")
+        };
+      }
+      return {
+        allowed: false,
+        blocked: true,
+        kind: "software",
+        reasonCode: "connect_new_repo_required"
+      };
+    }
+
+    // AC3: Distinguish PR usage, PR automation, back-merge, and CI conditions (using server conditional_requires when present).
+    function summarizeStageConditions(stage = {}, serverStagesFeature = null) {
+      const prUsage = String(stage?.pr_usage || "").trim().toLowerCase();
+      const bmMode = String(stage?.back_merge_mode || "").trim().toLowerCase();
+      const hasCi = Boolean(String(stage?.ci_connector || "").trim() || String(stage?.back_merge_ci || "").trim());
+      const conds = Array.isArray(serverStagesFeature?.conditional_requires) ? serverStagesFeature.conditional_requires : [];
+      const findServerCond = (key) => conds.filter(c => {
+        const raw = JSON.stringify(c || "").toLowerCase();
+        return raw.includes(key);
+      });
+
+      return {
+        pr_usage: {
+          active: prUsage === "allowed",
+          configured: Boolean(prUsage),
+          value: prUsage || "unset",
+          serverConditions: findServerCond("pr_usage")
+        },
+        pr_automation: {
+          active: prUsage === "allowed" && Boolean(stage?.auto_pr || stage?.release_policy),
+          requiresPrUsage: true,
+          blockedByPrForbidden: prUsage === "forbidden",
+          serverConditions: findServerCond("pr_automation")
+        },
+        backmerge: {
+          active: prUsage === "allowed" && (bmMode === "case" || bmMode === "actions"),
+          mode: bmMode || "unset",
+          blockedByPrForbidden: prUsage === "forbidden",
+          requiresWorkflow: bmMode === "actions",
+          serverConditions: findServerCond("backmerge").concat(findServerCond("back_merge"))
+        },
+        ci: {
+          active: hasCi,
+          requiredForActionsBackmerge: bmMode === "actions",
+          serverConditions: findServerCond("ci")
+        }
+      };
+    }
+
+    function buildCapabilityPreviewPayload({
+      mode = "workspace",
+      startMode = "standalone",
+      selectedModules = {},
+      providerChoices = {},
+      stageKind = "software",
+      existingRepoId = "",
+      stages = []
+    } = {}) {
+      const effectiveMode = mode === "initial"
+        ? (startMode === "join_cluster" ? "join_cluster" : "initial")
+        : (startMode === "join_cluster" ? "join_cluster" : "workspace");
+      const selectedFeatures = Object.entries(selectedModules || {})
+        .filter(([, on]) => Boolean(on))
+        .map(([id]) => id)
+        .sort();
+      const cleanProviders = {};
+      for (const [cap, prov] of Object.entries(providerChoices || {})) {
+        const c = String(cap || "").trim();
+        const p = String(prov || "").trim();
+        if (c && p) cleanProviders[c] = p;
+      }
+      return {
+        contract_version: CAPABILITY_CONTRACT_VERSION,
+        mode: effectiveMode,
+        selected_features: selectedFeatures,
+        provider_choices: cleanProviders,
+        stage_kind: selectedModules?.stages ? (stageKind === "generic" ? "generic" : "software") : "",
+        existing_repo_id: String(existingRepoId || "").trim(),
+        stages_count: Array.isArray(stages) ? stages.length : 0
+      };
+    }
+
+    // AC4: Legacy servers NEVER receive unsupported capability/provider fields; v1 payload remains untouched.
+    function attachCapabilitiesToApplyPayload(baseV1Payload, {
+      serverSupported = false,
+      selectedModules = {},
+      providerChoices = {},
+      stageKind = "software"
+    } = {}) {
+      if (!serverSupported) {
+        return baseV1Payload;
+      }
+      const next = { ...baseV1Payload };
+      const cleanProviders = {};
+      for (const [cap, prov] of Object.entries(providerChoices || {})) {
+        const c = String(cap || "").trim();
+        const p = String(prov || "").trim();
+        if (c && p) cleanProviders[c] = p;
+      }
+      if (Object.keys(cleanProviders).length > 0) {
+        next.provider_choices = cleanProviders;
+      }
+      if (selectedModules?.stages && Array.isArray(next.stages) && next.stages.length > 0) {
+        next.stages = next.stages.map(st => ({
+          ...st,
+          stage_kind: stageKind === "generic" ? "generic" : "software"
+        }));
+      }
+      return next;
+    }
+
+    return Object.freeze({
+      CAPABILITY_CONTRACT_VERSION,
+      CONDITION_GROUPS,
+      capabilityEndpoints,
+      parseCapabilitiesEnvelope,
+      resolveMultiProviderCapabilities,
+      missingExplicitProviders,
+      evaluateStageRepositoryRequirement,
+      summarizeStageConditions,
+      buildCapabilityPreviewPayload,
+      attachCapabilitiesToApplyPayload
+    });
+  })();
+  if (typeof globalThis !== "undefined") globalThis.NervOnboardingCapabilities = NervOnboardingCapabilities;
   function openProvisioningModal(mode = "workspace", opts = {}) {
     const isInitial = mode === "initial";
     const existing = $("nerv-provision-overlay");
@@ -13336,18 +13691,31 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       featureCatalog,
       featureOpts
     );
+    const capApi = typeof NervOnboardingCapabilities !== "undefined" ? NervOnboardingCapabilities : null;
+    const capState = {
+      supported: false,
+      envelope: null,
+      preview: null,
+      providerChoices: Object.create(null),
+      stageKind: "software",
+      existingRepoIds: [],
+      loading: false,
+    };
     const provState = {
       selectedHarness: "",
       discoveredHarnesses: [],
       lastForkToggledId: "",
       parsedJoinNodeId: "",
       parsedJoinCert: "",
+      capState,
     };
     let reviewCtrl = null;
+    let stageCapCtrl = null;
     const activateSetupDockBridge = (...a) => reviewCtrl?.activateSetupDockBridge(...a);
     const syncWizardView = (...a) => reviewCtrl?.syncWizardView(...a);
     const runProvisionGuideTour = (...a) => reviewCtrl?.runProvisionGuideTour(...a);
     const loadDiscovery = (...a) => reviewCtrl?.loadDiscovery(...a);
+    const syncStageCapabilityUI = (...a) => stageCapCtrl?.syncStageCapabilityUI?.(...a);
 
     const overlay = document.createElement("div");
     overlay.id = "nerv-provision-overlay";
@@ -13619,6 +13987,44 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const checkAndShowStepErrors = (stepId) => {
       clearStepErrors(stepId);
+      if (stepId === "modules" && capApi && capState.supported) {
+        const selMap = selectedModulesFromToggles(toggles, featureCatalog, featureOpts);
+        const multiProvs = capApi.resolveMultiProviderCapabilities(capState.preview || capState.envelope, selMap);
+        const missingProvs = capApi.missingExplicitProviders(multiProvs, capState.providerChoices);
+        if (missingProvs.length > 0) {
+          const msg = t("setup.cap.provider.missingError", "복수 제공자가 있는 기능은 사용할 제공자를 직접 선택해야 합니다.");
+          const errBox = stepErrorBoxes[stepId];
+          if (errBox) {
+            errBox.textContent = msg;
+            errBox.hidden = false;
+          }
+          const firstKey = typeof missingProvs[0] === "string" ? missingProvs[0] : missingProvs[0]?.capability;
+          const selEl = firstKey ? overlay.querySelector(`[data-provider-cap="${CSS.escape(firstKey)}"]`) : null;
+          selEl?.focus?.();
+          return false;
+        }
+      }
+      if (stepId === "stages" && capApi && toggles.enableStages) {
+        const stageRepoReq = capApi.evaluateStageRepositoryRequirement({
+          stagesSelected: true,
+          stageKind: capState.stageKind,
+          repoSelected: Boolean(toggles.enableRepo),
+          newRepos: collectRepoRows(),
+          existingRepoIds: capState.existingRepoIds,
+          selectedRepoId: collectStageRows().map(s => s.target_repo_id).find(Boolean) || "",
+        });
+        if (stageRepoReq.blocked) {
+          const msg = t("setup.stage.repoBlocker.title", "소프트웨어 배포 스테이지를 저장하려면 연결된 저장소가 필요합니다.");
+          const errBox = stepErrorBoxes[stepId];
+          if (errBox) {
+            errBox.textContent = msg;
+            errBox.hidden = false;
+          }
+          syncStageCapabilityUI();
+          overlay.querySelector("#prov-stage-connect-repo-btn")?.focus?.();
+          return false;
+        }
+      }
       const res = validateProvisionStep(stepId, collectFieldValues(), toggles, isInitial);
       if (res.valid) return true;
       res.errors.forEach((e, idx) => {
@@ -13902,12 +14308,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         provState.lastForkToggledId = nextVal ? modId : "";
         syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts), optsMod.stayOnId || "");
         syncWizardView("none");
+        renderCapabilityGuidance();
+        refreshCapabilityPreview();
+        syncStageCapabilityUI();
       }
     };
 
     const syncSeatRepoOptions = () => {
       const validRepos = collectRepoRows().filter(r => r.id);
-      const opts = [
+      const seatOpts = [
         {value: "", label: t("setup.seat.repoNone", "저장소 미지정 (워크스페이스 기본)")},
         ...validRepos.map(r => ({value: r.id, label: r.path ? `${r.id} (${r.path})` : r.id})),
       ];
@@ -13917,16 +14326,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const nextDesired = (cur && validRepos.some(r => r.id === cur))
           ? cur
           : (validRepos.length === 1 ? validRepos[0].id : "");
-        syncSelectOptions(entry.repoField, opts, nextDesired);
+        syncSelectOptions(entry.repoField, seatOpts, nextDesired);
       }
+      const existingOnly = (capState.existingRepoIds || [])
+        .filter(id => id && !validRepos.some(r => r.id === id))
+        .map(id => ({value: id, label: `${id} (${t("setup.stage.existingRepoTag", "기존 저장소")})`}));
+      const stageRepoOpts = [
+        {value: "", label: t("setup.seat.repoNone", "저장소 미지정 (워크스페이스 기본)")},
+        ...validRepos.map(r => ({value: r.id, label: r.path ? `${r.id} (${r.path})` : r.id})),
+        ...existingOnly,
+      ];
+      const allStageRepoIds = new Set([...validRepos.map(r => r.id), ...(capState.existingRepoIds || [])]);
       for (const entry of stageEntries) {
         if (!entry.repoField) continue;
         const cur = String(entry.repoField.value || "").trim();
-        const nextDesired = (cur && validRepos.some(r => r.id === cur))
+        const nextDesired = (cur && allStageRepoIds.has(cur))
           ? cur
-          : (validRepos.length === 1 ? validRepos[0].id : "");
-        syncSelectOptions(entry.repoField, opts, nextDesired);
+          : (allStageRepoIds.size === 1 ? [...allStageRepoIds][0] : "");
+        syncSelectOptions(entry.repoField, stageRepoOpts, nextDesired);
       }
+      syncStageCapabilityUI();
     };
 
     const syncAllHarnessSelects = () => {
@@ -14325,6 +14744,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     modulesHead.append(modulesSummary);
     modulesContent.append(modulesHead);
 
+    const capBanner = document.createElement("div");
+    capBanner.id = "provision-cap-banner";
+    capBanner.className = "provision-cap-banner";
+    capBanner.hidden = true;
+    modulesContent.append(capBanner);
+
     const modulesGroupsWrap = document.createElement("div");
     modulesGroupsWrap.id = "provision-modules-grid";
     modulesGroupsWrap.className = "provision-module-groups";
@@ -14382,12 +14807,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
         const mTitleWrap = document.createElement("div");
         mTitleWrap.className = "provision-module-title-wrap";
+        const mTitleLine = document.createElement("div");
+        mTitleLine.className = "provision-module-title-line";
         const mTitle = document.createElement("strong");
         mTitle.textContent = t(mod.titleKey, mod.id);
+        const capBadge = document.createElement("span");
+        capBadge.className = "provision-cap-state-badge";
+        capBadge.hidden = true;
+        mTitleLine.append(mTitle, capBadge);
         const mSummary = document.createElement("span");
         mSummary.textContent = t(mod.summaryKey, "");
-        mTitleWrap.append(mTitle, mSummary);
+        mTitleWrap.append(mTitleLine, mSummary);
         mHead.append(cb, mTitleWrap);
+
+        const capReasons = document.createElement("div");
+        capReasons.className = "provision-cap-reasons";
+        capReasons.hidden = true;
 
         const mGuide = document.createElement("div");
         mGuide.className = "provision-module-guide";
@@ -14404,25 +14839,243 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         offP.append(offLbl, document.createTextNode(t(mod.offKey, "")));
         mGuide.append(onP, offP);
 
-        mCard.append(mHead, mGuide);
+        mCard.append(mHead, capReasons, mGuide);
         mCard.tabIndex = 0;
         mCard.addEventListener("keydown", (ev) => {
-          if (ev.target === cb) return;
+          if (ev.target === cb || ev.target.closest?.(".provision-cap-reason-action")) return;
           if (ev.key === "Enter" || ev.key === " ") {
             ev.preventDefault();
             setForkModuleSelected(mod.id, !toggles[mod.toggleKey], {stayOnId: "modules"});
           }
         });
-        mCard.addEventListener("click", () => {
+        mCard.addEventListener("click", (ev) => {
+          if (ev.target.closest?.(".provision-cap-reason-action")) return;
           setForkModuleSelected(mod.id, !toggles[mod.toggleKey], {stayOnId: "modules"});
         });
-        moduleCardControls[mod.id] = {card: mCard, checkbox: cb};
+        moduleCardControls[mod.id] = {card: mCard, checkbox: cb, capBadge, capReasons};
         gGrid.append(mCard);
       }
       grpSec.append(gGrid);
       modulesGroupsWrap.append(grpSec);
     }
     modulesContent.append(modulesGroupsWrap);
+
+    const providerChoicesBox = document.createElement("section");
+    providerChoicesBox.id = "provision-provider-choices";
+    providerChoicesBox.className = "provision-provider-choices";
+    providerChoicesBox.hidden = true;
+    modulesContent.append(providerChoicesBox);
+
+    const renderCapabilityGuidance = () => {
+      if (!capApi) return;
+      const env = capState.preview || capState.envelope;
+      if (!capState.supported || !env) {
+        capBanner.hidden = true;
+        providerChoicesBox.hidden = true;
+        providerChoicesBox.replaceChildren();
+        for (const modId of Object.keys(moduleCardControls)) {
+          const ctrl = moduleCardControls[modId];
+          if (ctrl.capBadge) ctrl.capBadge.hidden = true;
+          if (ctrl.capReasons) {
+            ctrl.capReasons.hidden = true;
+            ctrl.capReasons.replaceChildren();
+          }
+          ctrl.card?.classList.remove("is-cap-blocked", "is-cap-disabled");
+        }
+        return;
+      }
+
+      capBanner.hidden = false;
+      capBanner.className = `provision-cap-banner${env.valid === false ? " is-blocked" : " is-ready"}`;
+      capBanner.textContent = env.valid === false
+        ? t("setup.cap.bannerBlocked", "서버 기능 의존성 판정에서 확인이 필요한 항목이 있습니다. 아래 안내를 확인해 주세요.")
+        : t("setup.cap.bannerReady", "서버 기능 카탈로그 기준으로 선택 가능 여부와 의존성을 표시하고 있습니다.");
+
+      const featById = env.featureById;
+      for (const modId of Object.keys(moduleCardControls)) {
+        const ctrl = moduleCardControls[modId];
+        const feat = featById instanceof Map ? featById.get(modId) : featById?.[modId];
+        if (!feat) {
+          if (ctrl.capBadge) ctrl.capBadge.hidden = true;
+          if (ctrl.capReasons) {
+            ctrl.capReasons.hidden = true;
+            ctrl.capReasons.replaceChildren();
+          }
+          ctrl.card?.classList.remove("is-cap-blocked", "is-cap-disabled");
+          continue;
+        }
+        const st = feat.effective_state || "unknown";
+        if (ctrl.capBadge) {
+          ctrl.capBadge.hidden = false;
+          ctrl.capBadge.className = `provision-cap-state-badge is-${st}`;
+          ctrl.capBadge.dataset.capState = st;
+          ctrl.capBadge.textContent = t(`setup.cap.state.${st}`, st);
+        }
+        ctrl.card?.classList.toggle("is-cap-blocked", st === "blocked");
+        ctrl.card?.classList.toggle("is-cap-disabled", st === "disabled");
+
+        if (ctrl.capReasons) {
+          ctrl.capReasons.replaceChildren();
+          const reasons = Array.isArray(feat.reasons) ? feat.reasons : [];
+          if (reasons.length === 0) {
+            ctrl.capReasons.hidden = true;
+          } else {
+            ctrl.capReasons.hidden = false;
+            for (const r of reasons) {
+              const row = document.createElement("div");
+              row.className = `provision-cap-reason is-${st}`;
+              if (r.code) row.dataset.reasonCode = r.code;
+              const msg = document.createElement("span");
+              msg.className = "provision-cap-reason-text";
+              msg.textContent = r.message || r.code || "";
+              row.append(msg);
+              const guidance = r.remediation || "";
+              if (guidance) {
+                const rem = document.createElement("small");
+                rem.className = "provision-cap-reason-remediation";
+                rem.textContent = guidance;
+                row.append(rem);
+              }
+              const targetFeatureId = r.target_id || r.feature_id || "";
+              if (targetFeatureId && moduleCardControls[targetFeatureId]) {
+                const act = document.createElement("button");
+                act.type = "button";
+                act.className = "provision-cap-reason-action";
+                act.textContent = t("setup.cap.action.enableFeature", "{id} 함께 선택", {id: targetFeatureId});
+                act.onclick = (ev) => {
+                  ev.stopPropagation();
+                  setForkModuleSelected(targetFeatureId, true, {stayOnId: "modules"});
+                };
+                row.append(act);
+              } else if (r.action_path || feat.later_path) {
+                const targetPath = r.action_path || feat.later_path;
+                const pathHint = document.createElement("span");
+                pathHint.className = "provision-cap-reason-path";
+                pathHint.textContent = t("setup.cap.action.laterPath", "설정 경로: {path}", {path: targetPath});
+                row.append(pathHint);
+              }
+              ctrl.capReasons.append(row);
+            }
+          }
+        }
+      }
+
+      const selMap = selectedModulesFromToggles(toggles, featureCatalog, featureOpts);
+      const multiProvs = capApi.resolveMultiProviderCapabilities(env, selMap);
+      providerChoicesBox.replaceChildren();
+      if (multiProvs.length === 0) {
+        providerChoicesBox.hidden = true;
+      } else {
+        providerChoicesBox.hidden = false;
+        const pTitle = document.createElement("h5");
+        pTitle.textContent = t("setup.cap.provider.title", "제공자 명시 선택");
+        const pDesc = document.createElement("p");
+        pDesc.className = "panel-sub";
+        pDesc.textContent = t("setup.cap.provider.desc", "동일 기능을 제공하는 구성 요소가 여러 개입니다. 사용할 제공자를 직접 선택하세요(자동 선택하지 않습니다).");
+        providerChoicesBox.append(pTitle, pDesc);
+
+        const pGrid = document.createElement("div");
+        pGrid.className = "form-grid provision-provider-grid";
+        for (const mp of multiProvs) {
+          const capKey = mp.capability;
+          const curChoice = String(capState.providerChoices[capKey] || "").trim();
+          const sel = document.createElement("md-outlined-select");
+          sel.id = `prov-provider-${capKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+          sel.dataset.providerCap = capKey;
+          sel.setAttribute("label", `${capKey} *`);
+          sel.setAttribute("required", "");
+          const optList = [
+            {value: "", label: t("setup.cap.provider.placeholder", "제공자를 직접 선택하세요 (필수)")},
+            ...mp.providers.map(p => ({
+              value: p.id,
+              label: p.label && p.label !== p.id ? `${p.label} (${p.id})` : p.id,
+            })),
+          ];
+          syncSelectOptions(sel, optList, curChoice);
+          sel.addEventListener("change", () => {
+            capState.providerChoices[capKey] = String(sel.value || "").trim();
+            clearStepErrors("modules");
+            refreshCapabilityPreview();
+          });
+          pGrid.append(sel);
+        }
+        providerChoicesBox.append(pGrid);
+      }
+      syncStageCapabilityUI();
+    };
+
+    let capPreviewSeq = 0;
+    const refreshCapabilityPreview = async () => {
+      if (!capApi || !capState.supported) return;
+      const seq = ++capPreviewSeq;
+      const ep = capApi.capabilityEndpoints(wizard.mode, {
+        zone: typeof zone !== "undefined" ? zone : "secure",
+        workspaceId: typeof workspaceID !== "undefined" ? workspaceID : "",
+        startMode: wizard.startMode || "standalone",
+      });
+      const payload = capApi.buildCapabilityPreviewPayload({
+        mode: wizard.mode,
+        startMode: wizard.startMode || "standalone",
+        zone: typeof zone !== "undefined" ? zone : "secure",
+        workspaceId: typeof workspaceID !== "undefined" ? workspaceID : "",
+        selectedModules: selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
+        providerChoices: capState.providerChoices,
+        stageKind: capState.stageKind,
+      });
+      try {
+        const raw = await setupFetch(ep.preview, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(payload),
+        });
+        if (seq !== capPreviewSeq) return;
+        const parsed = capApi.parseCapabilitiesEnvelope(raw);
+        if (parsed.supported) {
+          capState.preview = parsed;
+          renderCapabilityGuidance();
+        }
+      } catch { /* preview endpoint optional on older servers */ }
+    };
+
+    const loadServerCapabilities = async () => {
+      if (!capApi) return;
+      capState.loading = true;
+      const ep = capApi.capabilityEndpoints(wizard.mode, {
+        zone: typeof zone !== "undefined" ? zone : "secure",
+        workspaceId: typeof workspaceID !== "undefined" ? workspaceID : "",
+        startMode: wizard.startMode || "standalone",
+      });
+      try {
+        const raw = await setupFetch(ep.get);
+        const parsed = capApi.parseCapabilitiesEnvelope(raw);
+        capState.supported = Boolean(parsed.supported);
+        capState.envelope = parsed.supported ? parsed : null;
+        capState.preview = null;
+      } catch {
+        capState.supported = false;
+        capState.envelope = null;
+        capState.preview = null;
+      } finally {
+        capState.loading = false;
+      }
+      if (!isInitial) {
+        try {
+          const z = typeof zone !== "undefined" && zone ? zone : "secure";
+          const st = await setupFetch(`/api/settings?zone=${encodeURIComponent(z)}`);
+          const reposMap = st?.repos || st?.config?.repos || {};
+          if (reposMap && typeof reposMap === "object" && !Array.isArray(reposMap)) {
+            capState.existingRepoIds = Object.keys(reposMap).filter(Boolean);
+          } else if (Array.isArray(reposMap)) {
+            capState.existingRepoIds = reposMap.map(r => String(r?.id || r || "").trim()).filter(Boolean);
+          }
+          syncSeatRepoOptions();
+        } catch { /* ignore if settings unavailable */ }
+      }
+      renderCapabilityGuidance();
+      if (capState.supported) {
+        await refreshCapabilityPreview();
+      }
+    };
 
     if (!isInitial) {
       const nodeExtNote = document.createElement("p");
@@ -14530,9 +15183,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     repoActions.append(addRepoBtn);
     repoContent.append(repoActions);
 
-    const { reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly } = buildProvisionIntegrationSteps({
+    stageCapCtrl = buildProvisionIntegrationSteps({
       isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, syncSelectOptions, fields, seatEntries, stageEntries, provState, harnessSelectOptions, syncSeatRepoOptions, clearFieldError,
+      capApi, capState, toggles, wizard, setForkModuleSelected, syncWizardView, collectRepoRows, collectStageRows, refreshCapabilityPreview, clearStepErrors,
     });
+    const { reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly } = stageCapCtrl;
 
     // Dynamic declarative step cards for non-builtin / extension features
     for (const mod of modeForkModules) {
@@ -14669,13 +15324,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
 
     reviewCtrl = initProvisionReviewAndLifecycle({
-      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
+      mode, isInitial, opts, toggles, wizard, provState, capApi, capState, loadServerCapabilities, refreshCapabilityPreview, renderCapabilityGuidance, syncStageCapabilityUI, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
     });
     return overlay;
   }
   function buildProvisionIntegrationSteps(ctx) {
     const {
-      isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, syncSelectOptions, fields, seatEntries, stageEntries, provState, harnessSelectOptions, syncSeatRepoOptions, clearFieldError
+      isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, syncSelectOptions, fields, seatEntries, stageEntries, provState, harnessSelectOptions, syncSeatRepoOptions, clearFieldError,
+      capApi, capState, toggles, wizard, setForkModuleSelected, syncWizardView, collectRepoRows, collectStageRows, refreshCapabilityPreview, clearStepErrors
     } = ctx;
 
     // --- Fork Step: seats (Dynamic Multi-Seat Team Cards) ---
@@ -14951,6 +15607,100 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     // --- Fork Step: stages (v1 Multi-Stage with explicit PR/Back-Merge policy, optional advanced release_policy & milestones, read-only approved runners) ---
     const stageContent = makeStepCard(stepById.stages, stepIndexOf("stages"));
+
+    const stageKindBox = document.createElement("div");
+    stageKindBox.id = "prov-stage-kind-box";
+    stageKindBox.className = "provision-stage-kind-box";
+    const stageKindGrid = document.createElement("div");
+    stageKindGrid.className = "form-grid";
+    const stageKindField = addSelect(
+      stageKindGrid,
+      "prov-stage-kind",
+      t("setup.stage.kind.label", "단계 유형"),
+      [
+        {value: "software", label: t("setup.stage.kind.software", "소프트웨어 배포 (Git 저장소 필요)")},
+        {value: "generic", label: t("setup.stage.kind.generic", "범용 단계 (Git 연결 없이 사용 가능)")},
+      ],
+      capState ? capState.stageKind : "software",
+      {spanFull: true}
+    );
+    const stageKindHint = document.createElement("p");
+    stageKindHint.id = "prov-stage-kind-hint";
+    stageKindHint.className = "panel-sub provision-stage-kind-hint";
+    stageKindBox.append(stageKindGrid, stageKindHint);
+    stageContent.append(stageKindBox);
+
+    const stageRepoBlocker = document.createElement("div");
+    stageRepoBlocker.id = "prov-stage-repo-blocker";
+    stageRepoBlocker.className = "provision-stage-repo-blocker";
+    stageRepoBlocker.setAttribute("role", "alert");
+    stageRepoBlocker.hidden = true;
+    const blockerTitle = document.createElement("strong");
+    blockerTitle.textContent = t("setup.stage.repoBlocker.title", "소프트웨어 배포 스테이지를 저장하려면 연결된 저장소가 필요합니다.");
+    const blockerDesc = document.createElement("p");
+    blockerDesc.textContent = t("setup.stage.repoBlocker.desc", "작업 저장소를 새로 연결하거나, Git 저장소가 필요 없는 범용 단계로 전환해 주세요.");
+    const blockerActions = document.createElement("div");
+    blockerActions.className = "provision-stage-repo-blocker-actions";
+    const connectRepoBtn = document.createElement("md-filled-tonal-button");
+    connectRepoBtn.id = "prov-stage-connect-repo-btn";
+    connectRepoBtn.type = "button";
+    connectRepoBtn.textContent = t("setup.stage.repoBlocker.connectBtn", "새 저장소 연결하기 →");
+    connectRepoBtn.onclick = () => {
+      if (typeof setForkModuleSelected === "function") {
+        setForkModuleSelected("repo", true, {stayOnId: "repo"});
+      }
+      if (wizard) {
+        stepProvisionWizard(wizard, "goto", "repo");
+        syncWizardView?.("back");
+      }
+    };
+    const switchGenericBtn = document.createElement("md-outlined-button");
+    switchGenericBtn.id = "prov-stage-switch-generic-btn";
+    switchGenericBtn.type = "button";
+    switchGenericBtn.textContent = t("setup.stage.repoBlocker.switchGenericBtn", "범용 단계로 전환");
+    switchGenericBtn.onclick = () => {
+      if (capState) capState.stageKind = "generic";
+      stageKindField.value = "generic";
+      stageKindField.setAttribute("value", "generic");
+      if (typeof clearStepErrors === "function") clearStepErrors("stages");
+      syncStageCapabilityUI();
+      if (typeof refreshCapabilityPreview === "function") refreshCapabilityPreview();
+    };
+    blockerActions.append(connectRepoBtn, switchGenericBtn);
+    stageRepoBlocker.append(blockerTitle, blockerDesc, blockerActions);
+    stageContent.append(stageRepoBlocker);
+
+    const stageCondGuide = document.createElement("section");
+    stageCondGuide.id = "prov-stage-conditions-guide";
+    stageCondGuide.className = "provision-stage-conditions-guide";
+    const condTitle = document.createElement("h5");
+    condTitle.textContent = t("setup.stage.cond.title", "PR · 자동화 · 역병합 · CI 조건 구분");
+    const condGrid = document.createElement("div");
+    condGrid.className = "provision-stage-conditions-grid";
+    const condSpecs = [
+      {id: "pr_usage", titleKey: "setup.stage.cond.prUsage.title", descKey: "setup.stage.cond.prUsage.desc"},
+      {id: "pr_automation", titleKey: "setup.stage.cond.prAutomation.title", descKey: "setup.stage.cond.prAutomation.desc"},
+      {id: "backmerge", titleKey: "setup.stage.cond.backmerge.title", descKey: "setup.stage.cond.backmerge.desc"},
+      {id: "ci", titleKey: "setup.stage.cond.ci.title", descKey: "setup.stage.cond.ci.desc"},
+    ];
+    const condCards = Object.create(null);
+    for (const cs of condSpecs) {
+      const card = document.createElement("div");
+      card.className = "provision-stage-cond-card";
+      card.dataset.condId = cs.id;
+      const h = document.createElement("strong");
+      h.textContent = t(cs.titleKey, cs.id);
+      const p = document.createElement("p");
+      p.textContent = t(cs.descKey, "");
+      const meta = document.createElement("small");
+      meta.className = "provision-stage-cond-meta";
+      card.append(h, p, meta);
+      condGrid.append(card);
+      condCards[cs.id] = {card, meta};
+    }
+    stageCondGuide.append(condTitle, condGrid);
+    stageContent.append(stageCondGuide);
+
     const stagesList = document.createElement("div");
     stagesList.id = "provision-stages-list";
     stagesList.className = "provision-dyn-list";
@@ -15194,8 +15944,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           clearFieldError(bmCheckField.id);
         }
       };
-      prField.addEventListener("change", syncPolicyVisibility);
-      bmModeField.addEventListener("change", syncPolicyVisibility);
+      prField.addEventListener("change", () => {
+        syncPolicyVisibility();
+        syncStageCapabilityUI();
+      });
+      bmModeField.addEventListener("change", () => {
+        syncPolicyVisibility();
+        syncStageCapabilityUI();
+      });
+      repoField.addEventListener("change", () => {
+        syncStageCapabilityUI();
+      });
       syncPolicyVisibility();
 
       // Optional Advanced Release Settings (release_policy + milestones + read-only approved runners)
@@ -15505,11 +16264,66 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     };
 
-    return { reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly };
+    const syncStageCapabilityUI = () => {
+      const kind = capState ? (capState.stageKind === "generic" ? "generic" : "software") : "software";
+      if (String(stageKindField.value || "") !== kind) {
+        stageKindField.value = kind;
+        stageKindField.setAttribute("value", kind);
+      }
+      stageKindHint.textContent = kind === "generic"
+        ? t("setup.stage.kind.genericHint", "Git 저장소를 연결하지 않아도 범용 검증·승인 단계를 구성하고 저장할 수 있습니다.")
+        : t("setup.stage.kind.softwareHint", "소프트웨어 배포는 기존 저장소를 선택하거나 새 저장소를 연결해야 저장할 수 있습니다.");
+
+      if (capApi) {
+        const stageRows = typeof collectStageRows === "function" ? collectStageRows() : [];
+        const newRepos = typeof collectRepoRows === "function" ? collectRepoRows() : [];
+        const repoReq = capApi.evaluateStageRepositoryRequirement({
+          stagesSelected: Boolean(toggles && toggles.enableStages),
+          stageKind: kind,
+          repoSelected: Boolean(toggles && toggles.enableRepo),
+          newRepos,
+          existingRepoIds: capState ? capState.existingRepoIds : [],
+          selectedRepoId: stageRows.map(s => s.target_repo_id).find(Boolean) || "",
+        });
+        stageRepoBlocker.hidden = !repoReq.blocked;
+        stageRepoBlocker.dataset.reason = repoReq.reasonCode || "";
+
+        const env = capState ? (capState.preview || capState.envelope) : null;
+        const serverStagesFeat = env?.featureById instanceof Map ? env.featureById.get("stages") : (env?.featureById?.stages || null);
+        const summary = capApi.summarizeStageConditions(stageRows[0] || {}, serverStagesFeat);
+        for (const condId of ["pr_usage", "pr_automation", "backmerge", "ci"]) {
+          const item = summary[condId];
+          const ref = condCards[condId];
+          if (!item || !ref) continue;
+          ref.card.dataset.active = item.active ? "true" : "false";
+          ref.card.classList.toggle("is-active", Boolean(item.active));
+          const reqLabels = (item.serverConditions || [])
+            .flatMap(sc => Array.isArray(sc?.requires) ? sc.requires.map(r => r?.capability) : [])
+            .filter(Boolean);
+          ref.meta.textContent = reqLabels.length > 0
+            ? `${t("setup.stage.cond.requiresLabel", "필요 기능")}: ${[...new Set(reqLabels)].join(", ")}`
+            : "";
+          ref.meta.hidden = reqLabels.length === 0;
+        }
+      } else {
+        stageRepoBlocker.hidden = true;
+      }
+    };
+
+    stageKindField.addEventListener("change", () => {
+      const nextKind = String(stageKindField.value || "software").trim().toLowerCase() === "generic" ? "generic" : "software";
+      if (capState) capState.stageKind = nextKind;
+      if (typeof clearStepErrors === "function") clearStepErrors("stages");
+      syncStageCapabilityUI();
+      if (typeof refreshCapabilityPreview === "function") refreshCapabilityPreview();
+    });
+    syncStageCapabilityUI();
+
+    return { reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, syncStageCapabilityUI };
   }
   function initProvisionReviewAndLifecycle(ctx) {
     const {
-      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn
+      mode, isInitial, opts, toggles, wizard, provState, capApi, capState, loadServerCapabilities, refreshCapabilityPreview, renderCapabilityGuidance, syncStageCapabilityUI, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn
     } = ctx;
     let selectedModel = "";
     let tourRunning = false;
@@ -15661,9 +16475,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             instructions: s.instructions,
           }))
         : [];
+      const isGenericStage = capState && capState.stageKind === "generic";
       const stages = (!isJoinMode && toggles.enableStages)
         ? collectStageRows()
-          .map(st => normalizeStageSpecV1(st, {target_repo_id: firstRepoId, ci_connector: connName}))
+          .map(st => normalizeStageSpecV1(st, {target_repo_id: isGenericStage ? "" : firstRepoId, ci_connector: connName}))
           .filter(Boolean)
         : [];
 
@@ -15711,14 +16526,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         seats,
         stages,
       };
-      return buildOnboardingApiPayload(
+      const selMods = selectedModulesFromToggles(toggles, featureCatalog, featureOpts);
+      const basePayload = buildOnboardingApiPayload(
         rawDraft,
-        selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
+        selMods,
         wizard.mode,
         wizard.startMode || "standalone",
         featureCatalog,
         featureOpts
       );
+      if (capApi && capState) {
+        return capApi.attachCapabilitiesToApplyPayload(basePayload, {
+          serverSupported: Boolean(capState.supported),
+          selectedModules: selMods,
+          providerChoices: capState.providerChoices,
+          stageKind: toggles.enableStages ? capState.stageKind : "",
+        });
+      }
+      return basePayload;
     };
 
     const renderReviewSummary = () => {
@@ -15775,8 +16600,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (id === "stages") {
           const stRows = collectStageRows();
           const stValid = validateMultiStages(stRows);
+          if (capApi && capState) {
+            const stageRepoReq = capApi.evaluateStageRepositoryRequirement({
+              stagesSelected: true,
+              stageKind: capState.stageKind,
+              repoSelected: Boolean(toggles.enableRepo),
+              newRepos: collectRepoRows(),
+              existingRepoIds: capState.existingRepoIds,
+              selectedRepoId: stRows.map(s => s.target_repo_id).find(Boolean) || "",
+            });
+            if (stageRepoReq.blocked) {
+              return t("setup.stage.repoBlocker.title", "소프트웨어 배포 스테이지를 저장하려면 연결된 저장소가 필요합니다.");
+            }
+          }
           if (!stValid.valid || !Array.isArray(plan.stages) || !plan.stages.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
-          return plan.stages.map(s => `${s.project_id} (PR:${s.pr_usage} · BM:${s.back_merge_mode})`).join(" → ");
+          const kindLabel = capState?.stageKind === "generic"
+            ? t("setup.stage.kind.genericShort", "범용")
+            : t("setup.stage.kind.softwareShort", "소프트웨어");
+          return `[${kindLabel}] ` + plan.stages.map(s => `${s.project_id} (PR:${s.pr_usage} · BM:${s.back_merge_mode})`).join(" → ");
         }
         return t("setup.ext.localPreviewNote", "이 확장 항목은 온보딩 미리보기 전용이며 서버 설정 요청에는 전송되지 않습니다.");
       };
@@ -15787,7 +16628,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (id === "endpoint") return !Array.isArray(plan.endpoints) || !plan.endpoints[0];
         if (id === "vault") return !Array.isArray(plan.vaults) || !plan.vaults[0];
         if (id === "seats") return !Array.isArray(plan.seats) || !plan.seats.length;
-        if (id === "stages") return !validateMultiStages(collectStageRows()).valid || !Array.isArray(plan.stages) || plan.stages.length === 0;
+        if (id === "stages") {
+          const stRows = collectStageRows();
+          if (capApi && capState) {
+            const stageRepoReq = capApi.evaluateStageRepositoryRequirement({
+              stagesSelected: true,
+              stageKind: capState.stageKind,
+              repoSelected: Boolean(toggles.enableRepo),
+              newRepos: collectRepoRows(),
+              existingRepoIds: capState.existingRepoIds,
+              selectedRepoId: stRows.map(s => s.target_repo_id).find(Boolean) || "",
+            });
+            if (stageRepoReq.blocked) return true;
+          }
+          return !validateMultiStages(stRows).valid || !Array.isArray(plan.stages) || plan.stages.length === 0;
+        }
         return false;
       };
 
@@ -15802,6 +16657,37 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           missing: isSel && modMissingOf(mod),
           selected: isSel,
         });
+      }
+
+      if (capApi && capState && capState.supported) {
+        const selMap = selectedModulesFromToggles(toggles, featureCatalog, featureOpts);
+        const capEnv = capState.preview || capState.envelope;
+        const multiProvs = capApi.resolveMultiProviderCapabilities(capEnv, selMap);
+        const missingProvs = capApi.missingExplicitProviders(multiProvs, capState.providerChoices);
+        if (multiProvs.length > 0) {
+          const chosenSummary = multiProvs
+            .map(mp => `${mp.capability}: ${capState.providerChoices[mp.capability] || t("setup.wizard.missingRequired", "필수 입력 필요")}`)
+            .join(", ");
+          rows.push({
+            stepId: "modules",
+            moduleId: "modules",
+            label: t("setup.cap.provider.title", "제공자 명시 선택"),
+            value: chosenSummary,
+            missing: missingProvs.length > 0,
+            selected: true,
+          });
+        }
+        if (capState.preview && capState.preview.valid === false) {
+          const diagTexts = (capState.preview.diagnostics || []).map(d => d.message || d.detail || d.code).filter(Boolean);
+          rows.push({
+            stepId: "modules",
+            moduleId: "modules",
+            label: t("setup.cap.previewBlockedLabel", "서버 기능 의존성 판정"),
+            value: diagTexts[0] || t("setup.cap.bannerBlocked", "서버 기능 의존성 판정에서 확인이 필요한 항목이 있습니다."),
+            missing: true,
+            selected: true,
+          });
+        }
       }
 
       let hasMissing = false;
@@ -16134,6 +17020,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         : (isInitial
           ? t("setup.applyInitialBtn", "구성 적용 및 NERV 시작")
           : t("setup.applyWorkspaceBtn", "워크스페이스 일괄 생성"));
+      if (cur.id === "modules" && typeof renderCapabilityGuidance === "function") {
+        renderCapabilityGuidance();
+      }
+      if (cur.id === "stages" && typeof syncStageCapabilityUI === "function") {
+        syncStageCapabilityUI();
+      }
       if (isLast) {
         runAutoReviewDryRun();
       }
@@ -16609,6 +17501,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
         }
       } catch { /* ignore discovery error on unauthenticated state */ }
+      if (typeof loadServerCapabilities === "function") {
+        await loadServerCapabilities();
+      }
     };
 
     syncWizardView();
