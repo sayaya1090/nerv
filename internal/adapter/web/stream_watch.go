@@ -316,6 +316,7 @@ type outputTail struct {
 	CacheUsage                     *port.CacheUsage `json:"cache_usage,omitempty"`
 	TokensUsed                     int              `json:"tokens_used,omitempty"`
 	RunID                          string           `json:"run_id"`
+	ArchiveBytes                   int64            `json:"archive_bytes,omitempty"`
 	LatestOutput                   string           `json:"latest_output"`
 	OutputHeadline                 string           `json:"output_headline"`
 	Compacting                     bool             `json:"compacting,omitempty"`
@@ -331,6 +332,7 @@ func runtimeFrame(z zone.Zone, old, next []app.ActiveRunInfo, historyChanged boo
 	var tails []outputTail
 	for i, run := range next {
 		prev := old[i]
+		prev.ArchiveBytes = run.ArchiveBytes
 		prev.LatestOutput, prev.OutputHeadline, prev.UpdatedAt = run.LatestOutput, run.OutputHeadline, run.UpdatedAt
 		prev.Compacting, prev.CompactionNote = run.Compacting, run.CompactionNote
 		prev.TokensUsed, prev.CacheUsage = run.TokensUsed, run.CacheUsage
@@ -339,10 +341,10 @@ func runtimeFrame(z zone.Zone, old, next []app.ActiveRunInfo, historyChanged boo
 		}
 		before := old[i]
 		sameUsage := before.CacheUsage == run.CacheUsage || (before.CacheUsage != nil && run.CacheUsage != nil && *before.CacheUsage == *run.CacheUsage)
-		if sameUsage && before.TokensUsed == run.TokensUsed && before.LatestOutput == run.LatestOutput && before.OutputHeadline == run.OutputHeadline && before.Compacting == run.Compacting && before.CompactionNote == run.CompactionNote && before.UpdatedAt == run.UpdatedAt {
+		if before.ArchiveBytes == run.ArchiveBytes && sameUsage && before.TokensUsed == run.TokensUsed && before.LatestOutput == run.LatestOutput && before.OutputHeadline == run.OutputHeadline && before.Compacting == run.Compacting && before.CompactionNote == run.CompactionNote && before.UpdatedAt == run.UpdatedAt {
 			continue
 		}
-		tails = append(tails, outputTail{RunID: run.RunID, CaseID: run.CaseID, LatestOutput: run.LatestOutput, OutputHeadline: run.OutputHeadline, Compacting: run.Compacting, CompactionNote: run.CompactionNote, UpdatedAt: run.UpdatedAt, workspaceID: run.WorkspaceID, seatID: run.SeatID, sessionID: run.SessionID, CacheUsage: run.CacheUsage, TokensUsed: run.TokensUsed})
+		tails = append(tails, outputTail{ArchiveBytes: run.ArchiveBytes, RunID: run.RunID, CaseID: run.CaseID, LatestOutput: run.LatestOutput, OutputHeadline: run.OutputHeadline, Compacting: run.Compacting, CompactionNote: run.CompactionNote, UpdatedAt: run.UpdatedAt, workspaceID: run.WorkspaceID, seatID: run.SeatID, sessionID: run.SessionID, CacheUsage: run.CacheUsage, TokensUsed: run.TokensUsed})
 	}
 	if len(tails) == 0 {
 		return nil
@@ -362,9 +364,9 @@ func (s *Server) activeOutputTails(z zone.Zone) []outputTail {
 	tails := make([]outputTail, 0, len(runs))
 	for _, run := range runs {
 		tails = append(tails, outputTail{
-			RunID:          run.RunID,
-			CaseID:         run.CaseID,
-			LatestOutput:   run.LatestOutput,
+			RunID:        run.RunID,
+			CaseID:       run.CaseID,
+			ArchiveBytes: run.ArchiveBytes, LatestOutput: run.LatestOutput,
 			OutputHeadline: run.OutputHeadline,
 			Compacting:     run.Compacting,
 			CompactionNote: run.CompactionNote,

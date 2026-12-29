@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -108,7 +109,7 @@ func setupCheckpointTestEnv(t *testing.T, del port.DelegateAdapter, judge port.J
 		t.Fatal(err)
 	}
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:11434/v1", FallbackModel: "m1", ApprovedForSecure: true}
-	svc := NewService(st, nil).
+	svc := NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).
 		WithDeploymentTier("hybrid-zones").
 		WithRepos(map[string]string{"default": repo}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).

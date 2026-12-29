@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
@@ -55,7 +56,7 @@ func TestRemoteHandoffWorkspaceScope_NonRepoSeatDiscoveryAndConsultFailClosed(t 
 		t.Fatalf("jsonl.New: %v", err)
 	}
 	folderDir := t.TempDir()
-	svc := NewService(st, declass.New()).
+	svc := NewService(st, declass.New()).WithRepositoryPorts(gitrepo.Local()).
 		WithEndpoints([]zone.EndpointProfile{{Name: "ep-sec", Zone: zone.Secure, ApprovedForSecure: true}}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
 	svc.WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{"codex": &stubConsultDelegate{}})

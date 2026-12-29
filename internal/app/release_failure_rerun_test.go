@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
@@ -291,7 +292,7 @@ func TestTriageCIAndScript(t *testing.T) {
 				conn.ciChecks = map[string][]delivery.CIWorkflowCheck{sha: {{CommitSHA: sha, Workflow: m.Workflow, Status: delivery.CIStatusFailed, RunID: "old", Repo: conn.target}}}
 			case "script":
 				dir := t.TempDir()
-				s.WithRepos(map[string]string{r.TargetRepoID: dir})
+				s.WithRepositoryPorts(gitrepo.Local()).WithRepos(map[string]string{r.TargetRepoID: dir})
 				m.Script = "check.sh"
 				if err := os.WriteFile(filepath.Join(dir, m.Script), []byte("#!/bin/sh\necho ok\n"), 0755); err != nil {
 					t.Fatal(err)

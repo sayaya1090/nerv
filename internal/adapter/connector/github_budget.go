@@ -80,10 +80,11 @@ func (g *GitHubConnector) sharedPage(ctx context.Context, endpoint string, dst a
 }
 
 type githubRequestBlock struct {
-	method string
-	status int
-	reason string
-	until  time.Time
+	permission bool
+	method     string
+	status     int
+	reason     string
+	until      time.Time
 }
 
 // A denied request requires action or a cooldown longer than the
@@ -153,6 +154,7 @@ func (g *GitHubConnector) doAPI(req *http.Request) (*http.Response, error) {
 	case status == 429:
 		problem.reason = "호출 제한 · 유형 미확인"
 	case strings.Contains(message, "resource not accessible") || strings.Contains(message, "permission") || strings.Contains(message, "must have") || strings.Contains(message, "not authorized"):
+		problem.permission = true
 		problem.reason = "권한 부족 · 커넥터 저장소 접근 및 작업 권한 확인"
 		return nil, &problem
 	default:

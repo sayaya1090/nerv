@@ -1,14 +1,12 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -156,7 +154,7 @@ func normalizeManifestRelPath(p string) string {
 	return s
 }
 
-func readRepoFileAtRef(ctx context.Context, repoPath, gitRef, relPath string) ([]byte, bool, error) {
+func readRepoFileAtRef(ctx context.Context, repo port.RepositoryFiles, repoPath, gitRef, relPath string) ([]byte, bool, error) {
 	cleanRel := normalizeManifestRelPath(relPath)
 	if cleanRel == "" || strings.HasPrefix(cleanRel, "../") || cleanRel == ".." {
 		return nil, false, fmt.Errorf("invalid relative path %q", relPath)
@@ -171,31 +169,25 @@ func readRepoFileAtRef(ctx context.Context, repoPath, gitRef, relPath string) ([
 		}
 		return b, true, nil
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", repoPath, "show", strings.TrimSpace(gitRef)+":"+cleanRel)
-	var out, errBuf bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errBuf
-	if err := cmd.Run(); err != nil {
-		stderr := strings.ToLower(errBuf.String())
-		if strings.Contains(stderr, "does not exist") || strings.Contains(stderr, "exists on disk, but not in") || strings.Contains(stderr, "invalid object name") {
-			return nil, false, nil
-		}
-		return nil, false, fmt.Errorf("git show %s:%s: %w (%s)", gitRef, cleanRel, err, strings.TrimSpace(errBuf.String()))
+	if repo == nil {
+		return nil, false, port.ErrRepositoryUnavailable
 	}
-	return out.Bytes(), true, nil
+	return repo.FileAt(ctx, repoPath, strings.TrimSpace(gitRef), cleanRel)
 }
 
-func gitChangedPathsBetween(ctx context.Context, repoPath, baseSHA, headSHA string) []string {
+func gitChangedPathsBetween(ctx context.Context, repo port.RepositoryFiles, repoPath, baseSHA, headSHA string) []string {
 	if strings.TrimSpace(repoPath) == "" || strings.TrimSpace(baseSHA) == "" || strings.TrimSpace(headSHA) == "" || baseSHA == headSHA {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", repoPath, "diff", "--name-only", baseSHA+".."+headSHA)
-	out, err := cmd.Output()
+	if repo == nil {
+		return nil
+	}
+	out, err := repo.ChangedPaths(ctx, repoPath, baseSHA, headSHA)
 	if err != nil {
 		return nil
 	}
 	var paths []string
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		if norm := normalizeManifestRelPath(line); norm != "" {
 			paths = append(paths, norm)
 		}
@@ -284,7 +276,7 @@ func (s *Service) syncRepoDocsAtRef(ctx context.Context, targetZone zone.Zone,
 		return res, err
 	}
 
-	rawManifest, found, err := readRepoFileAtRef(ctx, repoPath, gitRef, hubDocManifestRelPath)
+	rawManifest, found, err := readRepoFileAtRef(ctx, s.repository.Read, repoPath, gitRef, hubDocManifestRelPath)
 	if err != nil {
 		return res, err
 	}
@@ -351,7 +343,7 @@ func (s *Service) syncRepoDocsAtRef(ctx context.Context, targetZone zone.Zone,
 		if len(changedSet) > 0 && !changedSet[entry.Path] && !(canReview && changedSet[hubDocManifestRelPath]) {
 			continue
 		}
-		contentBytes, exists, rErr := readRepoFileAtRef(ctx, repoPath, gitRef, entry.Path)
+		contentBytes, exists, rErr := readRepoFileAtRef(ctx, s.repository.Read, repoPath, gitRef, entry.Path)
 		if rErr != nil {
 			return res, rErr
 		}

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,6 +20,15 @@ import (
 )
 
 const modulePrefix = "github.com/sayaya1090/nerv/"
+
+func importPath(t *testing.T, imp *ast.ImportSpec) string {
+	t.Helper()
+	pkg, err := strconv.Unquote(imp.Path.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pkg
+}
 
 // TestHexagonalLayering enforces compile-time-like architectural boundaries across all .go files:
 //   - internal/core and internal/port MUST NOT import internal/app or internal/adapter or external modules.
@@ -44,11 +54,11 @@ func TestHexagonalLayering(t *testing.T) {
 
 		for _, imp := range f.Imports {
 			importsChecked++
-			pkg := strings.Trim(imp.Path.Value, `"`)
+			pkg := importPath(t, imp)
 			switch {
 			case strings.HasPrefix(rel, "internal/core/"):
-				if strings.Contains(pkg, ".") && !strings.HasPrefix(pkg, modulePrefix+"internal/core/") {
-					t.Errorf("layer violation: %s imports non-core package %q", rel, pkg)
+				if !coreImportAllowed(pkg) {
+					t.Errorf("layer violation: %s:%d imports %q; depend on a Core contract and wire implementations outside Core", rel, fset.PositionFor(imp.Pos(), false).Line, pkg)
 				}
 			case strings.HasPrefix(rel, "internal/port/"):
 				if strings.Contains(pkg, ".") && !strings.HasPrefix(pkg, modulePrefix+"internal/core/") && !strings.HasPrefix(pkg, modulePrefix+"internal/port") {

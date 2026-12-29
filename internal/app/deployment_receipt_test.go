@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
@@ -121,7 +122,7 @@ func TestDeployRelease_RecordsImmutableReceiptAndBlocksMismatchAndReuse(t *testi
 	if len(reloaded["REL-RCPT-1"].DeploymentReceipts) != 1 || reloaded["REL-RCPT-1"].DeploymentReceipts[0].ReceiptID != rcpt.ReceiptID {
 		t.Fatalf("DeploymentReceipt did not persist across ledger replay: %+v", reloaded["REL-RCPT-1"].DeploymentReceipts)
 	}
-	md := delivery.RenderReleaseMarkdown(reloaded["REL-RCPT-1"], nil, nil)
+	md := delivery.RenderReleaseMarkdown(reloaded["REL-RCPT-1"], nil, nil, time.Now())
 	for _, want := range []string{"배포 실행 증적 (Deployment Receipts)", rcpt.ReceiptID, "nerv-server-v3.0.0", "sha256:abcdef123456", "dec_dep_rcpt_1", "alice"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("expected RenderReleaseMarkdown to contain %q, got:\n%s", want, md)

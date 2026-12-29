@@ -1,6 +1,6 @@
   function initProvisionReviewAndLifecycle(ctx) {
     const {
-      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, clearFieldError, collectRepoRows, collectSeatRows, checkAndShowStepErrors, repoEntries, seatEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, verifyBanner, verifyIcon, verifyTitle, verifyDesc, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn
+      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, checkAndShowStepErrors, repoEntries, seatEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, verifyBanner, verifyIcon, verifyTitle, verifyDesc, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn
     } = ctx;
     let selectedModel = "";
     let tourRunning = false;
@@ -149,7 +149,7 @@
       const stgStaging = (!isJoinMode && toggles.enableStages) ? String(fields["prov-stage-staging"]?.value || "").trim() : "";
       const stgProd = (!isJoinMode && toggles.enableStages) ? String(fields["prov-stage-prod"]?.value || "").trim() : "";
 
-      return {
+      const rawDraft = {
         dry_run: Boolean(dryRun),
         deployment_tier: isInitial ? (String(fields["prov-tier"]?.value || "").trim() || "hybrid-zones") : "",
         provisioning_harness: String(fields["prov-bootstrap-harness"]?.value || provState.selectedHarness || "").trim(),
@@ -210,6 +210,14 @@
           }] : []),
         ],
       };
+      return buildOnboardingApiPayload(
+        rawDraft,
+        selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
+        wizard.mode,
+        wizard.startMode || "standalone",
+        featureCatalog,
+        featureOpts
+      );
     };
 
     const renderReviewSummary = () => {
@@ -250,42 +258,42 @@
       ];
 
       const notIncludedText = t("setup.wizard.notIncludedLater", "미포함 (나중에 설정 가능)");
-      const modValueOf = (id) => {
+      const modValueOf = (mod) => {
+        const id = mod.id;
         if (id === "repo") {
-          if (!plan.repos.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
+          if (!Array.isArray(plan.repos) || !plan.repos.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
           return plan.repos.map(r => `${r.id} (${r.path})`).join(", ");
         }
-        if (id === "connector") return plan.integrations[0] ? `${plan.integrations[0].name} [${plan.integrations[0].provider}] (${plan.integrations[0].repo})` : t("setup.wizard.missingRequired", "필수 입력 필요");
-        if (id === "endpoint") return plan.endpoints[0] ? `${plan.endpoints[0].name} (${plan.endpoints[0].base_url})` : t("setup.wizard.missingRequired", "필수 입력 필요");
-        if (id === "vault") return plan.vaults[0] ? `${plan.vaults[0].name} (${plan.vaults[0].path})` : t("setup.wizard.missingRequired", "필수 입력 필요");
+        if (id === "connector") return plan.integrations?.[0] ? `${plan.integrations[0].name} [${plan.integrations[0].provider}] (${plan.integrations[0].repo})` : t("setup.wizard.missingRequired", "필수 입력 필요");
+        if (id === "endpoint") return plan.endpoints?.[0] ? `${plan.endpoints[0].name} (${plan.endpoints[0].base_url})` : t("setup.wizard.missingRequired", "필수 입력 필요");
+        if (id === "vault") return plan.vaults?.[0] ? `${plan.vaults[0].name} (${plan.vaults[0].path})` : t("setup.wizard.missingRequired", "필수 입력 필요");
         if (id === "seats") {
-          if (!plan.seats.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
+          if (!Array.isArray(plan.seats) || !plan.seats.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
           return plan.seats.map(s => `${s.seat_id} (${s.delegate})`).join(", ");
         }
-        if (id === "stages") return plan.stages.length > 0 ? plan.stages.map(s => s.project_id).join(" → ") : t("setup.wizard.missingRequired", "필수 입력 필요");
-        return "";
+        if (id === "stages") return (Array.isArray(plan.stages) && plan.stages.length > 0) ? plan.stages.map(s => s.project_id).join(" → ") : t("setup.wizard.missingRequired", "필수 입력 필요");
+        return t("setup.ext.localPreviewNote", "이 확장 항목은 온보딩 미리보기 전용이며 서버 설정 요청에는 전송되지 않습니다.");
       };
-      const modMissingOf = (id) => {
-        if (id === "repo") return !plan.repos.length;
-        if (id === "connector") return !plan.integrations[0];
-        if (id === "endpoint") return !plan.endpoints[0];
-        if (id === "vault") return !plan.vaults[0];
-        if (id === "seats") return !plan.seats.length;
-        if (id === "stages") return plan.stages.length === 0;
+      const modMissingOf = (mod) => {
+        const id = mod.id;
+        if (id === "repo") return !Array.isArray(plan.repos) || !plan.repos.length;
+        if (id === "connector") return !plan.integrations?.[0];
+        if (id === "endpoint") return !plan.endpoints?.[0];
+        if (id === "vault") return !plan.vaults?.[0];
+        if (id === "seats") return !Array.isArray(plan.seats) || !plan.seats.length;
+        if (id === "stages") return !Array.isArray(plan.stages) || plan.stages.length === 0;
         return false;
       };
 
-      const visibleMods = isJoinMode
-        ? getForkModulesForMode(wizard.mode).filter(m => m.id === "repo" || m.id === "seats")
-        : getForkModulesForMode(wizard.mode);
+      const visibleMods = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts);
       for (const mod of visibleMods) {
-        const isSel = Boolean(toggles[mod.toggleKey]);
+        const isSel = Boolean(toggles[mod.toggleKey] || toggles[mod.id]);
         rows.push({
-          stepId: mod.id,
+          stepId: mod.step_id || mod.id,
           moduleId: mod.id,
-          label: t(`setup.wizard.step.${mod.id}`, mod.id),
-          value: isSel ? modValueOf(mod.id) : notIncludedText,
-          missing: isSel && modMissingOf(mod.id),
+          label: t(mod.shortKey || `setup.wizard.step.${mod.id}`, t(mod.titleKey, mod.id)),
+          value: isSel ? modValueOf(mod) : notIncludedText,
+          missing: isSel && modMissingOf(mod),
           selected: isSel,
         });
       }
@@ -550,10 +558,19 @@
         ? t("setup.modules.selectedSummary", "{count}개 모듈 선택됨 — 선택한 항목만 순서대로 입력합니다.", {count: forkCount})
         : t("setup.modules.noneSelected", "선택된 추가 기능 없음 — 바로 최종 검토로 이동해 워크스페이스를 생성합니다.");
 
-      for (const mod of PROVISION_FORK_MODULES) {
-        const ctrl = moduleCardControls[mod.id];
+      const activeModeMods = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts);
+      const activeModIds = new Set(activeModeMods.map(m => m.id));
+      const activeGroupIds = new Set(activeModeMods.map(m => m.group));
+      for (const modId of Object.keys(moduleCardControls)) {
+        const ctrl = moduleCardControls[modId];
         if (ctrl?.card) {
-          ctrl.card.hidden = wizard.startMode === "join_cluster" && mod.id !== "repo" && mod.id !== "seats";
+          ctrl.card.hidden = !activeModIds.has(modId);
+        }
+      }
+      if (moduleGroupSections) {
+        for (const grpId of Object.keys(moduleGroupSections)) {
+          const grpEl = moduleGroupSections[grpId];
+          if (grpEl) grpEl.hidden = !activeGroupIds.has(grpId);
         }
       }
 
@@ -723,17 +740,17 @@
         if (draft.stages[0]) fields["prov-stage-staging"].value = draft.stages[0].project_id || "";
         if (draft.stages[1]) fields["prov-stage-prod"].value = draft.stages[1].project_id || "";
       }
-      syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles));
+      syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts));
       syncWizardView();
     };
 
     // Bridge for nerv_ui_guide(type: "fill") so agent-driven fills automatically include fork modules and switch steps.
     window.__nervProvisionBridge = {
       prepareForSelector: (selector) => {
-        const info = resolveProvisionModuleForSelector(selector);
+        const info = resolveProvisionModuleForSelector(selector, featureCatalog, featureOpts);
         if (!info.stepId) return;
         if (info.moduleId && info.autoEnable) {
-          const mod = getForkModulesForMode(wizard.mode).find(m => m.id === info.moduleId);
+          const mod = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts).find(m => m.id === info.moduleId);
           if (mod && !toggles[mod.toggleKey]) {
             setForkModuleSelected(info.moduleId, true, {stayOnId: info.stepId});
           }
@@ -747,7 +764,7 @@
         }
       },
       afterFill: () => {
-        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles));
+        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts));
         syncWizardView();
       },
     };
@@ -802,18 +819,42 @@
       statusMsg.textContent = "";
       try {
         const endpoint = isInitial ? "/api/setup/apply" : "/api/workspaces/provision";
+        const payload = collectPlan(dryRun);
         const fetchOpts = {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify(collectPlan(dryRun)),
+          body: JSON.stringify(payload),
         };
         if (abortCtrl) fetchOpts.signal = abortCtrl.signal;
         const res = await setupFetch(endpoint, fetchOpts);
         if (dryRun && (seq !== reviewDryRunSeq || (abortCtrl && abortCtrl.signal.aborted))) return;
         renderChecks(res.checks || [], res.workspace_meta || null);
         if (dryRun) {
+          const evalRes = evaluateOnboardingDryRunResponse(res, payload);
           lastReviewCheckMap = mapChecksToSteps(res.checks || []);
-          setVerifyBannerState(res.valid ? "ok" : "fail");
+          if (evalRes.stageResults.length > 0) {
+            for (const sr of evalRes.stageResults) {
+              for (const diag of sr.diagnostics || []) {
+                const row = document.createElement("div");
+                const isOk = diag.status === "pass" || diag.status === "skipped";
+                row.className = `provision-check-row ${isOk ? "is-ok" : "is-fail"}`;
+                row.dataset.readinessCode = diag.code || "";
+                row.textContent = `${isOk ? "✓" : "!"} [${sr.project_id || "stage"}] ${diag.detail || diag.code || ""}`;
+                checksBox.append(row);
+              }
+            }
+          }
+          if (evalRes.legacyBlocked) {
+            setVerifyBannerState("fail", t("setup.review.legacyServerDesc", "서버 응답에 onboarding_version=1이 없어 신규 배포·역병합 정책을 저장할 수 없습니다. 서버 업그레이드 후 다시 시도하거나 배포 스테이지 항목을 해제하세요."));
+            verifyTitle.textContent = t("setup.review.legacyServerTitle", "구 서버 호환 안내 — 신규 정책 저장 중단");
+          } else if (evalRes.canSave) {
+            const readinessNote = evalRes.isV1 && evalRes.readiness && evalRes.readiness !== "not_applicable"
+              ? t(`setup.review.readiness.${evalRes.readiness}`, "")
+              : "";
+            setVerifyBannerState("ok", readinessNote);
+          } else {
+            setVerifyBannerState("fail");
+          }
           renderReviewSummary();
           return;
         }

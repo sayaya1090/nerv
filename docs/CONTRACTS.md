@@ -870,6 +870,7 @@
 | `GET /api/open/hub` | 물리 분리된 `ledger/open/global.jsonl`만 읽어 공개/외부 산출물만 반환합니다 (`secure` 메타데이터 및 `declassified_from_uri` 비노출). |
 | `POST /api/declassify` | `secure` 관리자 전용 공개 요약본 결정론적 스캐너 검증 및 `declassify` 결정 카드 상정 엔드포인트입니다. |
 | `GET /api/seats?zone=secure\|open` | 열람 구역에서 조회 가능한 활성 담당 에이전트(`Seat`) 맵, 에이전트 지식(`dossiers`, `active_tokens`) 및 담당 에이전트별 멀티세션 질의응답 스레드를 반환합니다. |
+| `GET /api/seats?zone=secure&output_run={run_id}&offset=0` | 독에서 보이는 실행의 마스킹된 로그를 처음부터 읽습니다. `archive_bytes`는 64 KiB 초과 시 저장한 전체 바이트 수이며 미생성 시 생략하고 저장 실패 시 -1입니다. 응답 `{text, next, total}`의 UTF-8 본문은 최대 64 KiB입니다. 다음 요청은 `offset=next`와 첫 응답의 `total`을 전달하고 `next == total`이면 종료합니다. 매번 같은 워크스페이스·세션 권한을 검사합니다. 진행 중 새 출력은 다시 열면 조회됩니다. `report_truncated`는 별도 케이스 보고서가 발췌됐다는 표시입니다. |
 | `POST /api/seats` | `secure` 관리자 전용 신규 담당 에이전트(`Seat`) 등록 엔드포인트입니다 (`repo_id` 및 `model` 정합성 선검증). |
 | `POST /api/seats/{seatID}/ask` | `secure` 관리자 전용 대기 중인 담당 에이전트 대상 멀티세션(`session_id`) 읽기 전용 질문 엔드포인트입니다. |
 | `POST /api/seats/{seatID}/switch` | `secure` 관리자 전용 담당 에이전트 3축 라우팅(모델/모델 연결 프로필/에이전트 런타임) 무손실 전환 엔드포인트입니다. |
@@ -932,6 +933,27 @@
 업무 목록과 `/api/work`의 `items`는 보관한 케이스를 기본 제외합니다. `include_archived=1`을 지정하면 보관한 케이스도 `archived: true`로 표시하며 같은 범위에서 검색·건수·페이지를 계산합니다. 완료 여부와 보관 여부는 독립적입니다. 보관해도 권한이 있는 상세 조회와 실행 이력은 유지됩니다.
 
 파생 케이스는 조회 가능한 `source_routine_id`와 `source_routine_run_id`를 제공합니다. 루틴과 실행의 `derived_case_ids`에는 조회 가능한 케이스만 포함합니다. 기존 제안에 실행 근거가 없으면 루틴의 최근 실행을 연결하지 않습니다. 기존 통합 화면은 `/api/work`에서 정의와 실행을 함께 받을 수 있고 `history=0`으로 실행 조회를 생략할 수 있습니다.
+
+### 9.2 개인 컴패니언 표시 순서 v1
+
+`GET` 및 `PUT /api/me/companion-order?zone=secure&workspace_id=nerv`는 로그인한 사용자의 표시 우선순위를 다룹니다. 같은 노드에서 같은 계정으로 로그인한 기기는 이 설정을 공유합니다. 사용자 식별은 세션의 발급자와 주체를 사용합니다. 구역과 워크스페이스별로 분리하며 `workspace_id` 생략은 노드 전체 조회 권한이 필요한 별도 범위입니다. `X-Nerv-Workspace`를 함께 보내면 쿼리와 일치해야 합니다. PUT은 기존 Origin 검사를 적용합니다.
+
+| 요청 | HTTP | 응답 예시 |
+|---|---|---|
+| 최초 GET | 200 | `{"seat_ids":[],"revision":"initial","initialized":false}` |
+| PUT `{"seat_ids":["qa"],"revision":"initial"}` 후 같은 범위 GET도 동일 | 200 | `{"seat_ids":["qa","dev"],"revision":"r1","initialized":true}` |
+| 기본 순서 복원 PUT `{"seat_ids":[],"revision":"r1"}` | 200 | `{"seat_ids":[],"revision":"r2","initialized":true}` |
+| 이전 revision으로 PUT | 409 | `{"error":"companion order revision conflict"}` |
+| 중복 ID 또는 잘못된 배열 | 400 | `{"error":"invalid companion order"}` |
+| 미인증 | 401 | `{"error":"missing or invalid session token"}` |
+| 범위 밖 또는 존재하지 않는 ID | 403 | `{"error":"seat outside visible scope"}` |
+| 워크스페이스 권한 없음 | 403 | `{"error":"no access to workspace"}` |
+| 개인 식별 불가 공유 인증 | 403 | `{"error":"personal session required","code":"personal_scope_unavailable"}` |
+
+- `revision`은 불투명한 문자열입니다. 예시의 축약값을 하드코딩하지 않고 직전 응답값을 그대로 보냅니다. 409이면 다시 조회하고 사용자가 확인하기 전에는 덮어쓰지 않습니다.
+- 비어 있지 않은 우선순위에 누락된 표시 가능 항목은 `seat_id` 오름차순으로 뒤에 붙습니다. 이름을 변경해도 같은 ID는 순서를 유지합니다. 검색과 필터는 전체 순서를 유지한 채 일치하는 항목만 표시합니다.
+- 빈 배열은 기본 순서입니다. `initialized:true`이면 과거 브라우저 값을 다시 가져오지 않습니다. `personal_scope_unavailable`일 때에만 브라우저 전용으로 전환합니다. 일반 권한 오류에서는 이전 범위의 데이터를 표시하지 않습니다.
+- 서버는 노드 사용자 파일 옆에 범위별 개인 설정을 저장합니다. 배정·추천·스케줄링과 접근 권한에는 영향을 주지 않습니다.
 
 ---
 

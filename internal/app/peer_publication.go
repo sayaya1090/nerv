@@ -2,8 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -119,28 +119,31 @@ func (g *peerGroup) publishPeer(ctx context.Context, child *caseflow.Case, seat 
 		return err
 	}
 	defer s.cells.Cleanup(context.WithoutCancel(ctx), wc)
-	git := func(args ...string) (string, error) {
-		b, e := exec.CommandContext(ctx, "git", append([]string{"-C", wc.Path}, args...)...).Output()
-		return strings.TrimSpace(string(b)), e
-	}
-	if err = checkPeerCheckout(ctx, wc, r, p.Revision, start); err != nil {
+	repo := s.repository.Read
+	if err = s.checkPeerCheckout(ctx, wc, r, p.Revision, start); err != nil {
 		return err
 	}
-	if _, err = git("merge-base", "--is-ancestor", p.SHA, start); err != nil {
-		return fmt.Errorf("게시 예정 HEAD에 수정 누락")
+	if err = repo.CheckAncestor(ctx, wc.Path, p.SHA, start); err != nil {
+		return fmt.Errorf("게시 예정 HEAD에 수정 누락: %w", err)
 	}
-	if _, err = git("merge-base", "--is-ancestor", p.Revision, tip); err != nil {
-		return fmt.Errorf("원격 이력 변경 %s → %s", p.Revision, tip)
+	if err = repo.CheckAncestor(ctx, wc.Path, p.Revision, tip); err != nil {
+		return fmt.Errorf("원격 이력 변경 %s → %s: %w", p.Revision, tip, err)
 	}
 	// A missing local release branch is normal. Divergent local work remains
 	// protected, even though no publication ever writes to it.
-	local, err := git("for-each-ref", "--format=%(objectname)", "refs/heads/"+branch)
+	local, err := repo.LocalTip(ctx, wc.Path, branch)
 	if err != nil {
 		return err
 	}
 	if local != "" {
-		if _, err = git("merge-base", "--is-ancestor", local, tip); err != nil {
-			if _, err = git("merge-base", "--is-ancestor", tip, local); err != nil {
+		if err = repo.CheckAncestor(ctx, wc.Path, local, tip); err != nil {
+			if !errors.Is(err, port.ErrNotAncestor) {
+				return err
+			}
+			if err = repo.CheckAncestor(ctx, wc.Path, tip, local); err != nil {
+				if !errors.Is(err, port.ErrNotAncestor) {
+					return err
+				}
 				return fmt.Errorf("refs/heads/%s (%s) diverged from origin/%s (%s); reconcile local work before retry", branch, local, branch, tip)
 			}
 		}
@@ -161,12 +164,14 @@ func (g *peerGroup) publishPeer(ctx context.Context, child *caseflow.Case, seat 
 			return err
 		}
 		if prior != pr.HeadSHA {
-			if _, e := git("merge-base", "--is-ancestor", pr.HeadSHA, prior); e != nil {
-				return fmt.Errorf("부모 PR 이력 변경")
+			if e := repo.CheckAncestor(ctx, wc.Path, pr.HeadSHA, prior); e != nil {
+				return fmt.Errorf("부모 PR 이력 변경: %w", e)
 			}
 			prior = pr.HeadSHA
 		}
-		if _, e := git("merge-base", "--is-ancestor", p.SHA, prior); e == nil {
+		if e := repo.CheckAncestor(ctx, wc.Path, p.SHA, prior); e != nil && !errors.Is(e, port.ErrNotAncestor) {
+			return e
+		} else if e == nil {
 			pub.Head, pub.PR, pub.URL = prior, pr.Number, pr.URL
 			return nil
 		}
@@ -175,12 +180,18 @@ func (g *peerGroup) publishPeer(ctx context.Context, child *caseflow.Case, seat 
 		if base == "" || base == p.Revision {
 			continue
 		}
-		delta, e := git("cherry", base, p.SHA, p.Revision)
-		if e != nil || !strings.HasPrefix(delta, "+ ") || strings.Contains(delta, "\n- ") {
+		delta, e := repo.Cherry(ctx, wc.Path, base, p.SHA, p.Revision)
+		if e != nil {
+			return e
+		}
+		if !strings.HasPrefix(delta, "+ ") || strings.Contains(delta, "\n- ") {
 			return fmt.Errorf("이미 반영된 수정 또는 중복 확인 필요: %s", base)
 		}
-		if _, e = git("merge-base", "--is-ancestor", base, wc.HeadSHA); e == nil {
+		if e = repo.CheckAncestor(ctx, wc.Path, base, wc.HeadSHA); e == nil {
 			continue
+		}
+		if !errors.Is(e, port.ErrNotAncestor) {
+			return e
 		}
 		wc.HeadSHA, err = s.cells.MergeIntoIntegration(ctx, wc, base, "nerv: reconcile "+parent.ID+" "+p.ID)
 		if err != nil {

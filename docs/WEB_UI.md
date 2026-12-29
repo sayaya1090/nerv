@@ -6,6 +6,16 @@
 
 ---
 
+## 콘솔 도움말과 화면 동작 / Console help and actions
+
+`nerv_system_guide(topic="ui")`와 [화면별 안내](AGENT_GUIDE.md)는 [동작 대조표](guide-actions.json)를 공유한다. `42-ui-guide.js`의 화면 도움말은 현재 렌더링된 대상에 연결한다.
+
+- **대시보드 / Dashboard** (`/dashboard`)는 `topbar → workloads → overview → details` 순서다. 업무 데이터가 있는 기본 화면에서 `#companion-workloads-panel`이 첫 콘텐츠다. `/work/runs?flow=…`의 상세 목록에서는 생략된다.
+- **케이스 / Cases** (`/work/cases`)의 `.kanban-board.case-board`와 릴리즈의 `.milestone-board`는 세로로 쌓은 단계마다 가로 카드 캐러셀을 둔다. `LaneCarousel`은 빈 레일을 접고 실시간 갱신 시 가로 위치를 보존한다. 레일에 초점을 두면 좌우 방향키는 한 장씩, Home과 End는 양 끝으로 이동한다.
+- **보고서 발행 / Publish report**는 케이스 상세 하단 `.case-report-actions`에서 `wiki_targets`별 버튼을 만든다. 표시명은 `label → display_name → connector 또는 name → provider` 순으로 찾는다. 목록 없이 `can_publish_wiki`만 있으면 단일 대상 정보를 사용한다. 기본 `wiki`는 요청 시 `confluence`로 매핑된다. Obsidian 내보내기와 릴리즈 노트 발행은 별도 동작이다.
+- **운영 배포 후 역병합 / Post-deployment back-merge**는 `/releases/{id}`의 `.rel-backmerge-panel`에서 추적한다. 관문·역병합 상태나 실행 기록, 병합 미리보기 또는 PR 기준 브랜치 불일치 정보가 있을 때 표시된다. 배포 스테이지 설정은 `/releases/stages`다.
+- **에이전트 독 / Agent dock**의 `#dock-seat`는 다른 컴패니언의 미읽음 합계를 표시한다. 목록의 개별 배지와 합계는 99건을 넘으면 `99+`다. `.md-code-copy-btn`은 각 코드 블록에 붙는다.
+
 ## 0. 왜 `handbook` GWT 멀티모듈 프레임워크를 쓰는가
 
 NERV의 웹 콘솔은 채팅창이 아니라 **결정 수신함, 케이스 언덕 차트, 보안 반출 심사기, 산출물 계보 허브, 직군 보관함(`Role Dossier`)** 다섯 영역이 실시간 이벤트 원장 위에서 맞물려 돌아가는 운영 통제 화면입니다. 단일 SPA 번들로 짜면 화면 간 상태가 뒤엉키고, 외부 CDN이나 npm 런타임 의존성을 끌어오면 NERV의 `secure` 폐쇄망/로컬 운영 원칙과 충돌합니다.
@@ -267,7 +277,7 @@ flowchart LR
   - 사용자 탐색 시에는 좌측 레일 동위 이동(`lateral-next`/`lateral-prev`)과 상위 목록 ↔ 상세 드릴다운(`depth-down`/`depth-up`, View Transitions API 및 계층 브레드크럼 연동)을 구분해 무엇이 어떤 깊이로 전환되는지 시각적으로 전달합니다.
 - **업무 탐색**은 `/work`에서 시작한다. 케이스, 루틴, 실행 이력 탭은 각각 `/work/cases`, `/work/routines`, `/work/runs`를 사용한다. 컴패니언 상세의 업무 탭도 같은 목록에 담당자 조건을 적용한다. `/cases`와 `/routines?run=…` 링크는 [업무 조회와 실행 경계](ADR-916-work.md)에 따라 기존 대상을 유지한다.
 - **컴패니언 업무 현황**은 `AgentsWorkloadMatrix`에서 제공한다. 케이스 목록은 담당자와 배정 동작을 카드에 유지한다.
-- **단계별 칸반 보드, 모바일 스냅 캐러셀, 다중 이슈 트리아지/종결, 결정 전 실시간 스티어링 콕핏, 케이스 상세 세로형 `FlowGraph` DAG**: 케이스 목록을 4단계 칸반 레인으로 정렬하며(760px 이하 모바일에서는 단계 바로가기 알약, 이전/다음 탐색, 세로 전체 펼치기 토글을 갖춘 스냅 캐러셀로 전환됨), 카드 제목(`h2.card-link-title`)과 케이스 코드(`code.card-link-code`, 키보드 `Enter`/`Space` 지원) 또는 `상세 보기` 버튼을 누르면 즉시 케이스 상세(`/work/cases/<id>`)로 진입합니다.
+- **단계별 칸반 보드와 케이스 상세**. 데스크톱과 모바일 모두 대기 및 준비, 에이전트 자율 수행 중, 관리자 확인 및 조율, 완료 및 종결 순서로 레일을 세로 배치한다. 각 레일에서 카드를 가로로 탐색한다. 카드 제목(`h2.card-link-title`)과 케이스 코드(`code.card-link-code`, 키보드 `Enter`/`Space` 지원) 또는 `상세 보기` 버튼을 누르면 즉시 케이스 상세(`/work/cases/<id>`)로 진입합니다.
   - **다중 이슈 묶음 배정 및 에이전트 댓글 종결 (`details.issue-triage-panel`)**: `/work/cases` 상단 트리아지 패널에서 인입된 여러 이슈를 다중 선택해 새 케이스로 묶어 발행하거나 진행 중인 케이스에 일괄 배정(`POST /api/issues/triage`)할 수 있습니다. 케이스 없이 종결할 수 있는 중복/불필요 이슈나 검증이 완료된 이슈는 담당 좌석이 종결 댓글을 작성해 닫을 수 있으며(`POST /api/issues/{id}/close`, 외부 트래커 이슈 및 GitLab MR 닫기 연동 지원), 아직 조사 중인 미검증 이슈는 `completed` 종결이 차단되어 릴리즈 검증 조건 우회를 막습니다.
   - **결정 전 에이전트 수신 요청 및 최근 출력 열람과 개입/스티어링 동선 (`#case-steering-cockpit`, `#case-agent-output-feed`, `.case-output-preview`, `.agent-recent-output`)**: 관리자가 에이전트가 **무엇을 요청받았고(`받은 요청`: `request_summary`, `request_prompt`) 그에 대해 지금 무엇을 출력하고 있는지(`최근 출력`: `latest_output`, `excerpt`)** 함께 읽어야 이탈 여부를 판단해 간섭할 수 있으므로, 세 화면 모두에 요청-출력 쌍 뷰어와 직통 제어기를 배치했습니다. ① `/work/cases` 칸반 카드에는 `받은 요청` 한 줄과 `최근 출력` 핵심 줄 미리보기(`.case-output-preview`), **`개입 / 스티어링`** 바로가기 버튼(`.case-steer-shortcut-btn`)을 표시하고, ② `/work/cases/<id>` 최상단 **결정 전 실시간 개입 및 스티어링 콕핏** 상단에는 가동 프로세스 및 최근 조사/실행/중단 턴의 `받은 요청`(`전달된 요청 전문 펼치기` 포함)과 `최근 출력`(3~4줄 요약 + `최근 출력 전문 펼치기` `details.agent-output-expand`, `에이전트 출력 원문, 미검증` 배지)을 나란히 제시한 뒤 그 아래 이탈 교정 프리셋 칩 3종, 좌석/세션 선택, `Role Dossier` 상시 고정 체크박스(`#steer-pin-dossier`), 3가지 실행 모드(`방향 교정 지시 전달` `nudge`, `중단 후 방향 재설정` `interrupt_and_steer`, `즉시 일시중단` `interrupt` — `POST /api/cases/{id}/steer`, 독립 `steering` 락 사용)를 배치했으며, ③ `/agents` 런타임 카드에도 대의원별 `받은 요청`과 `최근 출력`(`.agent-recent-output`), **`방향 개입`**, **`즉시 중단`** 버튼을 함께 제공합니다. `secure` 케이스 또는 `secure` 좌석/태스크의 요청과 출력은 `open` 구역 열람자에게 절대 노출되지 않습니다.
   - **실행 제어, 한 줄 하단 액션 바 및 세로 의존성 그래프**: 상세 화면에서는 연결된 외부 이슈/PR 바로가기 링크, `secure` 관리자 전용 케이스 실행 제어 패널(읽기 전용 격리 원인 조사 `POST /api/cases/{id}/investigate`, `Pact` JSON 검증 및 비준 상정 `POST /api/cases/{id}/pact/submit`, 비준 확정 `POST /api/cases/{id}/pact/ratify`, `-enable-execution` 기동 시 격리 셀 실행 `POST /api/cases/{id}/run`), 위에서 아래로 진행되는 `Pact` 태스크/결정 세로 의존성 방향 그래프(`FlowGraph`), 태스크 실행 칸반 보드를 함께 렌더링합니다. 개요 탭 하단에는 `← 목록으로`, `수행 맡기기(#solve-case-btn)`, 보호 경로 상태 배지/요청 버튼(`.case-protected-pill` / `#request-protected-paths-btn` / `#pending-protected-paths-btn`)을 한 줄 액션 바(`.case-solve-actions`)로 정렬해 좁은 폭(우측 독 열림·모바일)에서도 깨지지 않게 표시합니다.

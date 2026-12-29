@@ -29,6 +29,9 @@ type BackMergePolicy struct {
 var backWorkflowFile = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.ya?ml$`)
 var backBranchName = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_./-]*$`)
 
+// ValidBackWorkflow checks one workflow filename for both draft and release validation.
+func ValidBackWorkflow(file string) bool { return backWorkflowFile.MatchString(file) }
+
 func ValidBackBranch(s string) bool {
 	if !backBranchName.MatchString(s) || strings.Contains(s, "..") {
 		return false
@@ -56,7 +59,7 @@ func (p BackMergeSettings) Validate() error {
 	if p.BackMergeMethod != "merge" {
 		return errors.New("후보 커밋 이력 보존을 위해 역병합 방식에 merge를 지정하세요")
 	}
-	if p.BackMergeMode == "actions" && (!backWorkflowFile.MatchString(p.BackMergeWorkflow) || !backWorkflowFile.MatchString(p.BackMergeCI) || p.BackMergeWorkflow == p.BackMergeCI || strings.TrimSpace(p.BackMergeCheck) == "" || strings.ContainsAny(p.BackMergeCheck, "\r\n")) {
+	if p.BackMergeMode == "actions" && (!ValidBackWorkflow(p.BackMergeWorkflow) || !ValidBackWorkflow(p.BackMergeCI) || p.BackMergeWorkflow == p.BackMergeCI || strings.TrimSpace(p.BackMergeCheck) == "" || strings.ContainsAny(p.BackMergeCheck, "\r\n")) {
 		return errors.New("역병합 실행·검증 워크플로 파일명과 필수 검사 이름을 확인하세요")
 	}
 	return nil

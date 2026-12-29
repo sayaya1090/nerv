@@ -9,7 +9,6 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -91,7 +90,7 @@ func (s *Service) seatHarnessProjectPath(st archetype.Seat) string {
 		return st.Folder
 	}
 	root := s.seatRepoRootPath(st)
-	path, err := archetype.ResolveStartDir(root, st.StartDir)
+	path, err := s.resolveStartDir(root, st.StartDir)
 	if err != nil {
 		return ""
 	}
@@ -130,7 +129,7 @@ func encodeWorkdirHyphen(workdir string) string {
 // across supported native harnesses (`magi`, `codex`, `claude`, `agy`, `opencode`), sorted newest-first.
 // SECURITY INVARIANT: strictly disabled for `open` zone seats or seats without a configured repository root.
 func (s *Service) DiscoverHarnessSessions(ctx context.Context, st archetype.Seat) []SeatSessionSummary {
-	if st.Zone != zone.Secure {
+	if st.Zone != zone.Secure || ctx.Err() != nil {
 		return nil
 	}
 	repoPath := s.seatHarnessProjectPath(st)
@@ -161,11 +160,14 @@ func (s *Service) DiscoverHarnessSessions(ctx context.Context, st archetype.Seat
 	case "claude":
 		discovered = s.discoverClaudeSessions(repoPath)
 	case "agy":
-		discovered = s.discoverAgySessions(ctx, repoPath)
+		discovered = s.discoverStoredSessions(ctx, del, s.agyDataDir(), repoPath)
 	case "opencode":
-		discovered = s.discoverOpenCodeSessions(ctx, repoPath)
+		discovered = s.discoverStoredSessions(ctx, del, s.opencodeDataDir(), repoPath)
 	}
 
+	if ctx.Err() != nil {
+		return nil
+	}
 	var sanitized []SeatSessionSummary
 	seen := make(map[string]bool, len(discovered))
 	for _, it := range discovered {
@@ -707,62 +709,38 @@ func workspaceURIsMatchRepo(rawURIs, repoPath string) bool {
 	return false
 }
 
-func querySQLiteJSON(parentCtx context.Context, dbPath, query string) ([]byte, error) {
-	if _, err := os.Stat(dbPath); err != nil {
-		return nil, err
-	}
-	sqliteBin, err := exec.LookPath("sqlite3")
-	if err != nil {
-		return nil, err
-	}
-	qCtx, cancel := context.WithTimeout(parentCtx, 1500*time.Millisecond)
-	defer cancel()
-	cmd := exec.CommandContext(qCtx, sqliteBin, "-readonly", "-json", dbPath, query)
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (s *Service) discoverAgySessions(ctx context.Context, repoPath string) []SeatSessionSummary {
-	root := s.agyDataDir()
-	if root == "" {
+// Native catalogs filter non-resumable records. Repository authorization
+// remains an application decision for every list, transcript and import.
+func (s *Service) discoverStoredSessions(ctx context.Context, harness, root, repoPath string) []SeatSessionSummary {
+	store := s.sessionStores[harness]
+	if store == nil || root == "" {
 		return nil
 	}
-	dbPath := filepath.Join(root, "conversation_summaries.db")
-	rawJSON, err := querySQLiteJSON(ctx, dbPath,
-		"SELECT conversation_id, title, preview, last_modified_time, workspace_uris FROM conversation_summaries WHERE parent_conversation_id = '' AND nesting_depth = 0 AND killed = 0 ORDER BY last_modified_time DESC LIMIT 500;")
-	if err != nil || len(strings.TrimSpace(string(rawJSON))) == 0 {
-		return nil
-	}
-	var rows []struct {
-		ConversationID   string `json:"conversation_id"`
-		Title            string `json:"title"`
-		Preview          string `json:"preview"`
-		LastModifiedTime string `json:"last_modified_time"`
-		WorkspaceURIs    string `json:"workspace_uris"`
-	}
-	if json.Unmarshal(rawJSON, &rows) != nil {
+	rows, err := store.List(ctx, root)
+	if err != nil {
 		return nil
 	}
 	var out []SeatSessionSummary
-	for _, r := range rows {
-		if !workspaceURIsMatchRepo(r.WorkspaceURIs, repoPath) {
+	for _, row := range rows {
+		if row.WorkspaceURIs != "" {
+			if !workspaceURIsMatchRepo(row.WorkspaceURIs, repoPath) {
+				continue
+			}
+		} else if canonicalRepoPath(row.Directory) != repoPath {
 			continue
 		}
-		title := strings.TrimSpace(r.Title)
-		if title == "" {
-			title = strings.TrimSpace(r.Preview)
-		}
-		out = append(out, SeatSessionSummary{
-			SessionID: strings.TrimSpace(r.ConversationID),
-			Title:     title,
-			UpdatedAt: strings.TrimSpace(r.LastModifiedTime),
-			Source:    "harness",
-		})
+		out = append(out, SeatSessionSummary{SessionID: row.ID, Title: row.Title, UpdatedAt: row.UpdatedAt, Source: "harness"})
 	}
 	return out
+}
+
+func (s *Service) scopedNativeSession(ctx context.Context, root, repoPath, id string) (port.SessionImporter, port.NativeSession, bool) {
+	store, ok := s.sessionStores["agy"].(port.SessionImporter)
+	if !ok || root == "" || id == "." || id == ".." || ctx.Err() != nil {
+		return nil, port.NativeSession{}, false
+	}
+	row, err := store.Lookup(ctx, root, id)
+	return store, row, err == nil && row.ID == id && workspaceURIsMatchRepo(row.WorkspaceURIs, repoPath)
 }
 
 func (s *Service) opencodeDataDir() string {
@@ -780,45 +758,4 @@ func (s *Service) opencodeDataDir() string {
 		return ""
 	}
 	return filepath.Join(home, ".local", "share", "opencode")
-}
-
-func (s *Service) discoverOpenCodeSessions(ctx context.Context, repoPath string) []SeatSessionSummary {
-	root := s.opencodeDataDir()
-	if root == "" {
-		return nil
-	}
-	dbPath := filepath.Join(root, "opencode.db")
-	rawJSON, err := querySQLiteJSON(ctx, dbPath,
-		"SELECT id, directory, title, time_updated FROM session WHERE (parent_id IS NULL OR parent_id = '') AND time_archived IS NULL ORDER BY time_updated DESC LIMIT 500;")
-	if err != nil || len(strings.TrimSpace(string(rawJSON))) == 0 {
-		return nil
-	}
-	var rows []struct {
-		ID          string `json:"id"`
-		Directory   string `json:"directory"`
-		Title       string `json:"title"`
-		TimeUpdated int64  `json:"time_updated"`
-	}
-	if json.Unmarshal(rawJSON, &rows) != nil {
-		return nil
-	}
-	var out []SeatSessionSummary
-	for _, r := range rows {
-		if canonicalRepoPath(r.Directory) != repoPath {
-			continue
-		}
-		var upd string
-		if r.TimeUpdated > 1_000_000_000_000 {
-			upd = time.UnixMilli(r.TimeUpdated).UTC().Format(time.RFC3339)
-		} else if r.TimeUpdated > 0 {
-			upd = time.Unix(r.TimeUpdated, 0).UTC().Format(time.RFC3339)
-		}
-		out = append(out, SeatSessionSummary{
-			SessionID: strings.TrimSpace(r.ID),
-			Title:     strings.TrimSpace(r.Title),
-			UpdatedAt: upd,
-			Source:    "harness",
-		})
-	}
-	return out
 }

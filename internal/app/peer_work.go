@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -745,7 +744,7 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 				wc, err = s.cells.CreateVerifyCell(ctx, port.Cell{ID: p.ID, Zone: st.Zone, RepoID: st.RepoID, RepoBacked: true, BaseSHA: sha, HeadSHA: sha})
 				release = func() { _ = s.cells.Cleanup(context.WithoutCancel(ctx), wc) }
 				if err == nil {
-					if e = checkPeerCheckout(ctx, wc, scope, sha, sha); e != nil {
+					if e = s.checkPeerCheckout(ctx, wc, scope, sha, sha); e != nil {
 						release()
 						return e
 					}
@@ -774,9 +773,9 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			return err
 		}
 		p.Revision = wc.HeadSHA
-		if p.Revision == "" && st.Zone == zone.Secure {
-			if raw, e := exec.CommandContext(ctx, "git", "-C", wc.Path, "rev-parse", "--verify", "HEAD").Output(); e == nil {
-				p.Revision = strings.TrimSpace(string(raw))
+		if p.Revision == "" && st.Zone == zone.Secure && s.repository.Read != nil {
+			if raw, e := s.repository.Read.Head(ctx, wc.Path); e == nil {
+				p.Revision = raw
 			}
 		}
 		if writable && wc.RepoBacked {
@@ -994,7 +993,7 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			if err := g.checkParent(ctx); err != nil {
 				return err
 			}
-			cleanEphemeralHarnessBookkeeping(wc.Path)
+			s.cleanEphemeralHarnessBookkeeping(ctx, wc.Path)
 			if p.Publication == nil {
 				if scope, e := s.worktreeRelease(ctx, fresh, st.RepoID); e != nil || scope.EffectiveReleaseBranch() != "" {
 					return errors.New("피어 실행 중 릴리즈 범위 변경")
@@ -1050,9 +1049,9 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			return errors.New("peer returned no result")
 		}
 		var diffStat string
-		if p.Revision != "" && p.SHA != "" && p.Revision != p.SHA && wc.RepoBacked && wc.Path != "" {
-			if rawDiff, dErr := exec.CommandContext(ctx, "git", "-C", wc.Path, "diff", "--stat", p.Revision+".."+p.SHA).Output(); dErr == nil {
-				diffStat = strings.TrimSpace(string(rawDiff))
+		if p.Revision != "" && p.SHA != "" && p.Revision != p.SHA && s.repository.Read != nil && wc.RepoBacked && wc.Path != "" {
+			if rawDiff, dErr := s.repository.Read.DiffStat(ctx, wc.Path, p.Revision, p.SHA); dErr == nil {
+				diffStat = rawDiff
 			}
 		}
 		todoMu.Lock()

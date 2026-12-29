@@ -642,6 +642,86 @@
     };
   }
 
+  // A reader owns its snapshot independently of the rapidly patched bubble.
+  function openDockOutput(runId) {
+    const current = epoch;
+    const dialog = document.createElement("dialog");
+    dialog.id = "dock-output-reader";
+    dialog.setAttribute("aria-label", t("dock.archiveOpen"));
+    const controls = document.createElement("div");
+    const status = document.createElement("span");
+    status.setAttribute("role", "status");
+    const text = document.createElement("pre");
+    text.tabIndex = 0;
+    const button = (key, action) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = t(key);
+      btn.onclick = action;
+      controls.append(btn);
+      return btn;
+    };
+    const offsets = [0];
+    let index = 0, total = 0;
+    const prev = button("dock.archivePrev", () => load(index - 1));
+    const next = button("dock.archiveNext", () => load(index + 1));
+    button("shell.close", () => dialog.close());
+    dialog.append(controls, status, text);
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+    async function load(page) {
+      prev.disabled = next.disabled = true;
+      const query = new URLSearchParams({zone, output_run:runId, offset:String(offsets[page])});
+      if (total) query.set("total", String(total));
+      try {
+        const data = await request("/api/seats?" + query, {skipEtag:true});
+        if (epoch !== current || !dialog.open) return dialog.remove();
+        if (typeof data.text !== "string" || !(data.next > offsets[page] && data.next <= data.total)) throw Error();
+        index = page;
+        total = data.total;
+        offsets[index + 1] = data.next;
+        status.textContent = (offsets[index] + 1) + "–" + data.next + " / " + total + " B";
+        text.textContent = data.text;
+        text.scrollTop = 0;
+        prev.disabled = index === 0;
+        next.disabled = data.next === total;
+      } catch {
+        if (epoch !== current || !dialog.open) return dialog.remove();
+        status.textContent = t("dock.archiveFailed");
+        prev.disabled = index === 0;
+        next.disabled = !total || offsets[index + 1] === total;
+      }
+    }
+    load(0);
+  }
+
+  function syncDockOutputNotice(item, msg) {
+    const archived = msg.archiveBytes || 0;
+    const excerpt = msg.reportTruncated && !msg.fullReportLoaded;
+    const prior = item.querySelector(":scope > .dock-output-notice");
+    if (!archived && !excerpt) {
+      prior?.remove();
+      return;
+    }
+    const state = [Math.sign(archived), !!excerpt, !!msg.pending].join("/");
+    if (prior?.dataset.state === state) return;
+    prior?.remove();
+    const notice = document.createElement("div");
+    notice.className = "dock-output-notice";
+    notice.dataset.state = state;
+    if (archived < 0) notice.textContent = t("dock.archiveFailed");
+    if (archived > 0) {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.textContent = t("dock.archiveOpen");
+      open.onclick = () => openDockOutput(msg.liveRunId || msg.completedRunId);
+      notice.append(t(msg.pending ? "dock.archiveTail" : "dock.archiveSaved"), " ", open);
+    }
+    if (excerpt) notice.append(" ", t("dock.reportExcerpt"));
+    item.prepend(notice);
+  }
+
   function buildDockMessageNode(msg) {
     const item = document.createElement("div");
     item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}${(msg.status === "cancelled" || msg.status === "interrupted") ? " cancelled" : ""}`;
@@ -802,7 +882,7 @@
               const data = await request("/api/cases?zone=" + encodeURIComponent(zone) + "&report_case=" + encodeURIComponent(msg.caseId));
               if (current !== epoch) return;
               const entry = data.cases?.find(c => c.case_id === msg.caseId)?.recent_outputs?.find(o => o.output_id === msg.outputId && o.seat_id === seat);
-              if (!entry) throw new Error(t("dock.reportMissing", "이 보고서를 불러올 수 없습니다."));
+              if (!entry || (msg.reportTruncated && !entry.report)) throw new Error(t("dock.reportMissing", "이 보고서를 불러올 수 없습니다."));
               msg.text = entry.report || entry.excerpt || msg.text;
               msg.fullReportLoaded = true;
               replaceDockMessage(seat, msg);
@@ -816,6 +896,7 @@
         head.append(actions);
       }
       item.append(head);
+      syncDockOutputNotice(item, msg);
 
       if (!msg._foldState || typeof msg._foldState !== "object") {
         msg._foldState = Object.create(null);
@@ -1055,6 +1136,7 @@
     const contentHost = item?.querySelector(":scope > .dock-live-content");
     if (!item || !contentHost) return false;
     if (Boolean(item.dataset.stopping === "1") !== Boolean(msg._stopping)) return false;
+    syncDockOutputNotice(item, msg);
     const turnbar = item.querySelector(":scope > .nerv-turnbar");
     if (turnbar) {
       patchTurnProgressBar(turnbar, msg.turnState || null);
@@ -1107,11 +1189,18 @@
     }
   }
 
-  function renderDockMessages() {
+  function renderDockMessages({forceBottom = false} = {}) {
     updateDockHeaderCounts();
     const box = $("dock-messages");
     const messages = getDockMessages();
     if (!box) return;
+    const seatChanged = dockRenderedSeatId !== dockSeatId;
+    dockRenderedSeatId = dockSeatId;
+    const shouldStickToBottom = forceBottom || seatChanged || dockPinnedToBottom;
+    const prevScrollTop = box.scrollTop;
+    if (shouldStickToBottom) {
+      dockPinnedToBottom = true;
+    }
     withDockScrollGuard(() => {
       box.replaceChildren();
       if (messages.length === 0) {
@@ -1124,8 +1213,18 @@
       for (const msg of messages) {
         box.append(buildDockMessageNode(msg));
       }
+      if (shouldStickToBottom) {
+        box.scrollTop = box.scrollHeight;
+      } else {
+        box.scrollTop = prevScrollTop;
+      }
     });
-    if (messages.length > 0) scrollDockToBottom(true);
+    if (shouldStickToBottom && messages.length > 0) {
+      scrollDockToBottom(true);
+    } else if (messages.length === 0) {
+      const btn = $("dock-scroll-bottom");
+      if (btn) btn.hidden = true;
+    }
     syncDockStopButton();
     syncDockSessionControlsBar();
     syncDockFactsBar();

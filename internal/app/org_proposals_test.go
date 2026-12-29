@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
@@ -37,7 +38,7 @@ func TestOrgProposals_LifecycleGuardsAndJudgeOptionality(t *testing.T) {
 	if err != nil {
 		t.Fatalf("jsonl.New: %v", err)
 	}
-	svc := NewService(st, declass.New()).
+	svc := NewService(st, declass.New()).WithRepositoryPorts(gitrepo.Local()).
 		WithRepos(map[string]string{"nerv": t.TempDir()}).
 		WithEndpoints([]zone.EndpointProfile{{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}})
 
@@ -234,7 +235,7 @@ func TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession(t *testing.T)
 	shaIDE3 := commitFilesInRepo(t, repoDir, "ide 3", map[string]string{"ide/integration/c.go": "package ide\n"})
 	shaCore1 := commitFilesInRepo(t, repoDir, "core 1", map[string]string{"internal/app/x.go": "package app\n"})
 
-	svc := NewService(st, declass.New()).
+	svc := NewService(st, declass.New()).WithRepositoryPorts(gitrepo.Local()).
 		WithRepos(map[string]string{"nerv": repoDir}).
 		WithRepoModuleBoundaries(map[string][]string{"nerv": {"ide/integration", "internal/app"}}).
 		WithOrgOptimizationPolicy(OrgOptimizationPolicy{WindowDays: 30, MinSamples: 3, DeferCooldownDays: 10}).
