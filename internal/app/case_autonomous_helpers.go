@@ -483,7 +483,18 @@ func (s *Service) completeAutonomousVerified(
 	spentMinutes int,
 	outputText, mergeSHA, prURL, reason string,
 ) (AutonomousSolveResult, error) {
-	checkpoint, seq, err := s.pendingCaseCheckpoint(ctx, c.ID)
+	events, err := s.store.ReadCase(ctx, c.ID, 0)
+	if err != nil {
+		return AutonomousSolveResult{}, err
+	}
+	if reason := pendingPeerEdit(CasePeerWork(events)); reason != "" {
+		return s.escalateAutonomousSolveFailure(ctx, c, archetype.Seat{SeatID: seatID}, sessID, spentMinutes, reason)
+	}
+	pending, seq, err := pendingCheckpointsFromEvents(events)
+	var checkpoint caseCheckpoint
+	if len(pending) > 0 {
+		checkpoint = pending[len(pending)-1]
+	}
 	if err != nil {
 		return AutonomousSolveResult{}, err
 	}

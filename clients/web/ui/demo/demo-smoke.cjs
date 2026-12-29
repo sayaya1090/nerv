@@ -98,6 +98,10 @@ async function run() {
       'case detail card must not show global agent runtime status badges');
     assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'depth-down');
     await manager.getByText('증거 확보', {exact: true}).waitFor();
+    const peer = manager.locator('.flow-panel').filter({hasText: '주문 조회 개선'});
+    await peer.getByText('수정 커밋 · ' + 'a'.repeat(40), {exact: false}).waitFor();
+    await peer.getByText('PR #311 · ' + 'c'.repeat(40) + ' · 릴리즈 반영 미확인').waitFor();
+    await peer.getByText('독립 검증 · qa-e2e · 실패').waitFor();
     await manager.locator('#case-release-options-box').waitFor();
     await manager.locator('#case-auto-merge-checkbox').click();
     await manager.locator('#case-release-options-save-btn').click();

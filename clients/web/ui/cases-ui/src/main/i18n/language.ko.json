@@ -1,4 +1,13 @@
 {
+  "cases.editCommit": "수정 커밋",
+  "cases.editCandidate": "기준 후보",
+  "cases.editRecover": "부모 PR 미확인. 저장소 관리자가 분기와 중복을 대조한 후 기존 부모 케이스에서 재개하세요.",
+  "cases.editUnknown": "릴리즈 반영 미확인",
+  "cases.editMerged": "원격 병합 기록",
+  "cases.editReview": "독립 검증",
+  "cases.editPass": "통과",
+  "cases.editFail": "실패",
+  "cases.editPending": "대기",
   "cases.stopRun": "중단",
   "cases.unknownDelegate": "미상",
   "cases.advanced": "고급 설정 (케이스 ID, 세션, 보안 구역, 이슈 참조, 시간/비용 한도)",

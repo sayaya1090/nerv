@@ -167,6 +167,9 @@
             depends_on: ["decision:dec_20261128_001", "decision:dec_20261128_002"]}
         ]},
       {case_id: "CASE-11", zone: "secure", pact_id: "pact_20261128_orders_p99",
+        peer_work: [{id: "peer-orders", child_case: "CASE-peer-orders", to: "orders-api", request: "주문 조회 개선", status: "delivered",
+          commit: "a".repeat(40), publication: {release_id: "REL-2026.12.01", repository: "demo/orders-service", base_branch: "release/v1.8.0",
+            candidate_sha: "b".repeat(40), pr_number: 311, head_sha: "c".repeat(40), verifier: "qa-e2e", verification: "failed"}}],
         goal: "주문 조회 p99 480ms 병목 해소 (목표 200ms 이하, 공개 API 불변)", state: "crest_review",
         repo_id: "orders-service", project_id: "orders-core",
         target_release_id: "REL-2026.12.01", auto_merge_on_verify: false, target_branch: "release/v1.8.0",

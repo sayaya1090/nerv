@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
@@ -144,6 +145,19 @@ func (s *Service) verifyRepair(ctx context.Context, c *caseflow.Case, source por
 	if !ok || s.delegates[qa.Delegate] == nil {
 		return errors.New("독립 검증자 설정을 확인하세요")
 	}
+	return s.verifyIsolatedChange(ctx, c, source, qa, "repair_verify", func() error {
+		fresh, events, e := s.LoadCaseWithEvents(ctx, c.ID)
+		if e != nil {
+			return e
+		}
+		if fresh.State != caseflow.CellRunning || fresh.Repair == nil || *fresh.Repair != *a || fresh.AssignedSeat != a.TargetSeat || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
+			return errors.New("검증 중 배정 또는 상태가 변경되었습니다. 현재 케이스를 확인하세요")
+		}
+		return s.checkRepair(ctx, fresh, a)
+	})
+}
+
+func (s *Service) verifyIsolatedChange(ctx context.Context, c *caseflow.Case, source port.Cell, qa archetype.Seat, task string, recheck func() error) error {
 	ep, err := s.resolveSeatEndpoint(c.Zone, qa.EndpointProfile)
 	if err != nil {
 		return err
@@ -164,7 +178,7 @@ func (s *Service) verifyRepair(ctx context.Context, c *caseflow.Case, source por
 	}
 	id := "repair-verify-" + rand.Text()
 	prompt := fmt.Sprintf("독립 검증 · 읽기 전용. 목표와 변경 사항을 대조하고 근거와 함께 JSON {passed:boolean,summary:string,citations:string[]}으로 응답하세요.\n목표: %s\n요구사항: %s\n기준: %s 후보: %s", c.Goal, c.Details, source.BaseSHA, source.HeadSHA)
-	vctx, finish := s.registerWorkTurn(ctx, qa, "", ActiveRunInfo{CaseID: c.ID, WorkspaceID: c.WorkspaceID, RunID: id, TaskID: "repair_verify", Mode: "verify", RequestSummary: source.HeadSHA, RequestPrompt: prompt})
+	vctx, finish := s.registerWorkTurn(ctx, qa, "", ActiveRunInfo{CaseID: c.ID, WorkspaceID: c.WorkspaceID, RunID: id, TaskID: task, Mode: "verify", RequestSummary: source.HeadSHA, RequestPrompt: prompt})
 	defer finish()
 	out, err := s.delegates[qa.Delegate].Verify(vctx, port.VerifyRequest{RunID: id, VerifyCellPath: vc.Path, Zone: c.Zone, SchemaPath: schema, Prompt: prompt, Endpoint: ep, Model: qa.Model})
 	err = s.caseTurnError(vctx, id, out, err)
@@ -172,15 +186,8 @@ func (s *Service) verifyRepair(ctx context.Context, c *caseflow.Case, source por
 		err = errors.New("독립 검증 미통과. 검증 결과를 확인하고 수정 담당자가 재시도하세요")
 	}
 	if err == nil {
-		fresh, events, e := s.LoadCaseWithEvents(ctx, c.ID)
-		if e != nil {
-			err = e
-		} else if fresh.State != caseflow.CellRunning || fresh.Repair == nil || *fresh.Repair != *a || fresh.AssignedSeat != a.TargetSeat || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
-			err = errors.New("검증 중 배정 또는 상태가 변경되었습니다. 현재 케이스를 확인하세요")
-		} else {
-			err = s.checkRepair(ctx, fresh, a)
-		}
+		err = recheck()
 	}
-	s.recordVerifierTurnOutput(c.Zone, c.ID, "repair_verify", qa.SeatID, qa.Delegate, c.Zone, id, source.HeadSHA, prompt, out, err, vctx.Err() != nil)
+	s.recordVerifierTurnOutput(c.Zone, c.ID, task, qa.SeatID, qa.Delegate, c.Zone, id, source.HeadSHA, prompt, out, err, vctx.Err() != nil)
 	return err
 }

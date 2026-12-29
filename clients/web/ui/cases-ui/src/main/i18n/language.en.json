@@ -1,4 +1,13 @@
 {
+  "cases.editCommit": "Edit commit",
+  "cases.editCandidate": "Base candidate",
+  "cases.editRecover": "Parent PR unconfirmed. Resume the original parent case after an administrator checks divergence and duplicates.",
+  "cases.editUnknown": "Release inclusion unconfirmed",
+  "cases.editMerged": "Remote merge recorded",
+  "cases.editReview": "Independent review",
+  "cases.editPass": "Passed",
+  "cases.editFail": "Failed",
+  "cases.editPending": "Pending",
   "cases.stopRun": "Stop",
   "cases.unknownDelegate": "Unknown",
   "cases.advanced": "Advanced settings (Case ID, session, zone, external ref, budget)",
