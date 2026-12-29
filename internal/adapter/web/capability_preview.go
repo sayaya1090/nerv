@@ -40,10 +40,16 @@ func (s *Server) capabilityResources(cat CapabilityCatalog) c.Snapshot {
 		if conn.Zone != zone.Secure || !slices.Contains(ws.Connectors, conn.Name) {
 			continue
 		}
-		if conn.CIStatus {
+		if conn.CIStatus || conn.PullRequestHost {
 			snap.Current["connector"] = c.Selection{Enabled: true}
 			snap.ResourceOwners["connector:"+conn.Name] = "connector"
-			snap.Resources["connector:"+conn.Name] = []c.Ref{{Capability: "ci.checks", Version: "1.0.0"}}
+			key := "connector:" + conn.Name
+			if conn.CIStatus {
+				snap.Resources[key] = append(snap.Resources[key], c.Ref{Capability: "ci.checks", Version: "1.0.0"})
+			}
+			if conn.PullRequestHost {
+				snap.Resources[key] = append(snap.Resources[key], c.Ref{Capability: "source_host.pull_request", Version: "1.0.0"})
+			}
 		}
 	}
 	// Distinct projects can already have different, equally valid targets.
@@ -144,7 +150,7 @@ func describeChange(cat CapabilityCatalog, resolved c.Resolution) CapabilityChan
 
 func validFeatureOptions(id string, options map[string]string) bool {
 	for key, val := range options {
-		if id != "stages" || !(key == "stage_kind" && val == "software" || (key == "ci_gate" || key == "pr_automation") && (val == "enabled" || val == "disabled")) {
+		if id != "stages" || !(key == "stage_kind" && (val == "software" || val == "generic") || (key == "ci_gate" || key == "pr_automation") && (val == "enabled" || val == "disabled")) {
 			return false
 		}
 	}

@@ -55,6 +55,10 @@ func TestCapabilityPreview(t *testing.T) {
 	if out := call("/api/setup/capabilities/preview?mode=workspace", draft, 200); out.Valid {
 		t.Fatal("no repository")
 	}
+	generic := strings.Replace(draft, `"enabled":true`, `"enabled":true,"options":{"stage_kind":"generic"}`, 1)
+	if !call(path, generic, 200).Valid {
+		t.Fatal("generic requires no repository")
+	}
 	none := call(path, draft, 200)
 	if none.Valid || len(none.Diagnostics) != 1 || none.Diagnostics[0].Field != "stage_kind" || none.Diagnostics[0].Message == "" || none.Features[3].EffectiveState != "blocked" {
 		t.Fatal(none)
@@ -64,7 +68,14 @@ func TestCapabilityPreview(t *testing.T) {
 	if !call(path, draft, 200).Valid {
 		t.Fatal("existing repository rejected")
 	}
+	pr := strings.Replace(draft, `"enabled":true`, `"enabled":true,"options":{"pr_automation":"enabled"}`, 1)
+	if out := call(path, pr, 200); out.Valid || len(out.Diagnostics) == 0 || out.Diagnostics[0].Capability != "source_host.pull_request" {
+		t.Fatal(out)
+	}
 	svc.WithProjects(map[string]delivery.Project{"stage": {WorkspaceID: "team", RepoID: "a", Zone: zone.Secure}})
+	if call(path, generic, 200).Valid {
+		t.Fatal("generic replaced software")
+	}
 	off := call(path, `{"contract_version":1,"changes":{"repo":{"enabled":false}}}`, 200)
 	if off.Valid || len(off.Affected) != 2 || off.Features[3].DesiredState != "enabled" || off.Features[3].EffectiveState != "blocked" {
 		t.Fatal(off)

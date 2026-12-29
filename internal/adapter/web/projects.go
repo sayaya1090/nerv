@@ -40,10 +40,18 @@ func (s *Server) handleUpsertProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) upsertProject(w http.ResponseWriter, r *http.Request, ws *workspace.Workspace) {
-	var req delivery.Project
-	if !decodeRequiredJSONBody(w, r, &req) {
+	var body struct {
+		delivery.Project
+		StageKind string `json:"stage_kind"`
+	}
+	if !decodeRequiredJSONBody(w, r, &body) {
 		return
 	}
+	if body.StageKind != "" && body.StageKind != "software" {
+		writeJSONError(w, 400, "software stage required")
+		return
+	}
+	req := body.Project
 	if pathID := strings.TrimSpace(r.PathValue("projectID")); pathID != "" {
 		req.ProjectID = pathID
 	}

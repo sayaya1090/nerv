@@ -8,7 +8,6 @@ import (
 	"slices"
 
 	c "github.com/sayaya1090/nerv/internal/core/capability"
-	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
@@ -139,24 +138,4 @@ func (tx *featureTransaction) Update(ctx context.Context, fn func(c.Snapshot) (m
 		tx.next = next
 	}
 	return err
-}
-
-func (s *Service) checkStoredStageLocked(p delivery.Project) error {
-	store, ok := s.store.(port.FeatureSettingsStore)
-	if !ok {
-		return nil
-	}
-	state, err := store.ReadFeatures(context.Background(), port.FeatureScope{Node: s.featureNode, Zone: p.Zone, Workspace: p.WorkspaceID})
-	if err != nil {
-		return ErrCapabilityDenied
-	}
-	for _, d := range s.capabilities.Catalog(c.Workspace, nil) {
-		if d.ID != "stages" && d.ID != "repo" {
-			continue
-		}
-		if saved, exists := state.Features[d.ID]; exists && (!saved.Selection.Enabled || saved.Version != d.Version) {
-			return ErrCapabilityDenied
-		}
-	}
-	return nil
 }

@@ -36,7 +36,7 @@
 |기존 프로젝트 여러 개|새 기본 제공자를 지정해도 각 프로젝트의 기존 대상 저장소를 모두 검사한다. 저장소를 명시적으로 끄면 기존 의존 스테이지가 blocked가 된다. 자동 해제하지 않는다.|
 |충돌·순환|conflict 또는 cycle을 반환한다. 필수 의존 경로를 따라 영향을 전파한다. 순환 경로에는 시작 ID를 끝에 다시 포함한다.|
 
-현재 stages에는 stage_kind=software가 적용된다. pr_automation=enabled는 pull_request.manage, ci_gate=enabled는 ci.checks를 추가로 요구한다. 예시 PR 제공자는 내장 등록 대상이 아니므로 별도 제공자가 없으면 자동화가 차단된다.
+stages의 기본값은 stage_kind=software다. [범용 단계](generic-stages.md)는 별도 계약으로 명시한다. pr_automation=enabled는 source_host.pull_request와 pull_request.manage, ci_gate=enabled는 ci.checks를 추가로 요구한다. 예시 PR 제공자는 내장 등록 대상이 아니므로 별도 제공자가 없으면 자동화가 차단된다.
 
 온보딩 v1은 settingsMu 안에서 준비 검사 후 설치 토큰 또는 관리자 권한, 대상 저장소와 등록소, 설정 파일 변경 여부를 저장 직전에 다시 확인한다. 파일 비교는 외부 프로세스와의 원자적 잠금을 보장하지 않는다. 프로젝트 수정은 cfgMu 안에서 검증하고 신규 배포는 실행 전 대상과 워크스페이스 접근을 재확인한다. 기존 실행 관측은 유지한다.
 

@@ -218,6 +218,9 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 				return "", err
 			}
 		}
+		if err := s.checkPlanStages(rel); err != nil {
+			return "", err
+		}
 		if err := s.checkNewPublication(ctx, rel, snap.releases); err != nil {
 			return "", err
 		}
@@ -719,6 +722,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			}
 		}
 		if err := delivery.ValidateRelease(cur); err != nil {
+			return delivery.Release{}, err
+		}
+		if err := s.checkPlanStages(cur); err != nil {
 			return delivery.Release{}, err
 		}
 		b, err := json.Marshal(cur)
