@@ -493,7 +493,7 @@ func (s *Service) solveCaseBySteps(
 			hasChanges := cellHasCommittedChanges(committedCell, changed)
 			if hasChanges && !waiting {
 				var checkErr error
-				check, checkErr = readPostMergeCheck(ctx, c, committedCell, stepUsePR)
+				check, checkErr = s.planPostMerge(ctx, c, committedCell, stepUsePR)
 				if checkErr != nil {
 					incompleteReason = checkErr.Error()
 				}

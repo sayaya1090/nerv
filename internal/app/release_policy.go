@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 )
@@ -30,6 +31,12 @@ func (s *Service) pinReleasePolicy(r *delivery.Release) error {
 		p := stage.Policy
 		if err := p.Validate(); err != nil {
 			return err
+		}
+		if v := p.PostMergeVerifier; v != "" {
+			if policy.PostMergeVerifier != "" {
+				return errors.New("ambiguous post-merge verifier")
+			}
+			policy.PostMergeVerifier = v
 		}
 		if p.Repo != "" {
 			if !repoMatchesTarget(r.TargetRepoID, p.Repo) || policy.Repo != "" && policy.Repo != p.Repo {
@@ -89,6 +96,10 @@ func (s *Service) pinReleasePolicy(r *delivery.Release) error {
 func bindStagePolicy(stage delivery.Project, schedule []delivery.TestMilestone) error {
 	p := stage.Policy
 	required := []string{p.SelfDeployID, p.SoakID}
+	ciID, ci := strings.CutPrefix(p.PostMergeVerifier, "ci:")
+	if ci {
+		required = append(required, ciID)
+	}
 	if p.Tag != nil {
 		required = append(required, p.Tag.MilestoneID)
 	}
@@ -111,6 +122,9 @@ func bindStagePolicy(stage delivery.Project, schedule []delivery.TestMilestone) 
 			m.Detached != spec.Detached || !slices.Equal(m.ScriptArgs, spec.ScriptArgs) || m.Trigger != spec.Trigger || !maps.Equal(m.WorkflowInputs, spec.WorkflowInputs) ||
 			len(m.Evidence) != 0 || m.VerificationCaseID != "" || m.Status != delivery.MilestonePending || m.VerifiedSHA != "" || m.WaiveDecisionID != "" || m.TargetRepo != "" && m.TargetRepo != stage.RepoID {
 			return fmt.Errorf("policy milestone %q must match the pending registered step", id)
+		}
+		if ci && id == ciID && (m.Mode != delivery.MilestoneModeCIAuto || m.Workflow == "" || m.Script != "") {
+			return errors.New("post-merge verification requires a registered CI workflow")
 		}
 		switch id {
 		case p.SelfDeployID:

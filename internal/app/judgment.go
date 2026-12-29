@@ -29,7 +29,7 @@ func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, requ
 	}
 	phase := ""
 	if wf.PostMerge != nil && wf.AutoPREnabled && changed {
-		phase = "Assess only implementation and local verification. NERV will record the Hub lineage readback after PR merge. Lack of live nerv-pr-sync evidence alone is not incomplete. Never defer missing implementation, local tests, permissions, approval, security or independent QA. "
+		phase = "Evaluate pre_merge requirements now. Only the exact verification_kind in post_merge_check can wait for NERV to verify on the merged candidate. If this alone causes an incomplete verdict, return just that verification_kind in ids. Never defer missing implementation, local tests, permissions, approval, security or independent QA. "
 	}
 	instruction := phase +
 		"Assess whether the requested deliverable is fulfilled. A follow-up offer does not require user input. " +
@@ -39,6 +39,7 @@ func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, requ
 		"Do not mark complete if required todos remain pending/in_progress or if the agent stopped on an unresolved blocker without requesting operator input via ask_operator. " +
 		"Use verdict complete, incomplete, or needs_input (only when the user must supply a decision or missing information). For incomplete, include unmet requirements and the specific evidence needed in reason. For needs_input, ask the concrete question."
 	input := map[string]any{
+		"phase":             "pre_merge",
 		"goal":              goal,
 		"request":           request,
 		"result":            report,
@@ -50,7 +51,7 @@ func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, requ
 	r, err := j.Judge(ctx, instruction, input)
 	// A judge may ask for the future readback even without a corresponding todo.
 	// Require a separate affirmative local verdict, never infer it from prose.
-	if err == nil && phase != "" && r.Verdict == "incomplete" && wf.PostMerge.deferred(CaseStep{Status: CaseStepPending, Title: r.Reason}) {
+	if err == nil && phase != "" && r.Verdict == "incomplete" && len(r.IDs) == 1 && r.IDs[0] != "" && r.IDs[0] == wf.PostMerge.verifier() && !preMergeOnly(r.Reason) {
 		input["previous_objection"] = r.Reason
 		r, err = j.Judge(ctx, instruction+" Reassess pre-merge requirements once. Require explicit local evidence. Only the listed readback can wait.", input)
 	}

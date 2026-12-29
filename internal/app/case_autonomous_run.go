@@ -716,7 +716,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			hasCommittedChanges = hasChanges
 			if hasChanges && !waiting {
 				var checkErr error
-				check, checkErr = readPostMergeCheck(ctx, c, committedCell, usePR)
+				check, checkErr = s.planPostMerge(ctx, c, committedCell, usePR)
 				if checkErr != nil {
 					incompleteReason = checkErr.Error()
 				}
