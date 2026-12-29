@@ -346,3 +346,102 @@ test('CASE-NERV-1276: disabling or unregistering all domain plugins keeps core s
   assert.equal(R.resolveEntityRoute('CASE-1276'), '/work/cases/CASE-1276');
   assert.deepEqual(Array.from(R.resolveSubtabs('seats', serverMenus).map(t => t.id)), ['seats', 'agents', 'cost']);
 });
+
+test('CASE-NERV-1276: each domain plugin individually disables/unregisters without impacting sibling plugins, core shell, agent-dock, or leaving residual listeners', () => {
+  const { registry: R } = loadExtensionRegistry();
+  const serverMenus = [
+    { id: 'dashboard', path: '/dashboard', title: '대시보드' },
+    { id: 'inbox', path: '/inbox', title: '결정 수신함', badge: 2 },
+    { id: 'cases', path: '/work', title: '업무' },
+    { id: 'releases', path: '/releases', title: '릴리즈 및 배포' },
+    { id: 'seats', path: '/companions', title: '컴패니언' },
+    { id: 'agents', path: '/agents', title: '런타임' },
+    { id: 'cost', path: '/cost', title: '비용' }
+  ];
+
+  const domainIds = ['inbox', 'releases', 'cases', 'seats'];
+  const routeById = { inbox: '/inbox', releases: '/releases', cases: '/work', seats: '/companions' };
+  const activeListeners = new Map();
+  const dockState = { caseBindings: new Map([['CASE-1', { seat: 's1' }]]), syncCount: 0, healthy: true };
+
+  // Simulate each plugin attaching its module + scoped listener
+  function mountPluginModule(id) {
+    let calls = 0;
+    const unsub = R.subscribe(() => { calls++; });
+    activeListeners.set(id, { unsub, getCalls: () => calls, reset: () => { calls = 0; } });
+    R.attachFeatureModule(id, {
+      drawer: id === 'inbox' ? { id: 'inbox-drawer', slot: 'toolbar', order: 10, sync: () => {}, close: () => {} } : null,
+      onDeactivate(ctx) {
+        activeListeners.get(id)?.unsub?.();
+        if (id === 'cases') {
+          ctx?.state?.setDockCaseBindings?.(new Map());
+          ctx?.state?.syncDockDestination?.();
+        }
+      }
+    });
+  }
+
+  for (const id of domainIds) mountPluginModule(id);
+
+  const mockCtx = {
+    state: {
+      setDockCaseBindings: v => { dockState.caseBindings = v; },
+      syncDockDestination: () => { dockState.syncCount++; }
+    }
+  };
+
+  // Individually disable -> unregister -> verify sibling plugins, core shell, agent-dock, and zero residual listeners -> re-register
+  for (const target of domainIds) {
+    const siblings = domainIds.filter(id => id !== target);
+    const snapshot = R.getPlugin(target);
+
+    // 1. Disable single plugin
+    assert.equal(R.setPluginEnabled(target, false), true);
+    R.invokeDeactivate(target, mockCtx);
+    assert.equal(R.matchRoute(routeById[target], serverMenus), null, `disabled ${target} must not match route`);
+    assert.equal(R.resolveMenus(serverMenus).some(m => m.id === target), false, `disabled ${target} must be hidden from menus`);
+
+    // Sibling plugins remain active and routable
+    for (const sib of siblings) {
+      assert.equal(R.isPluginEnabled(sib), true, `sibling ${sib} must stay enabled when ${target} is disabled`);
+      assert.equal(R.matchRoute(routeById[sib], serverMenus)?.id, sib, `sibling ${sib} route must stay intact when ${target} is disabled`);
+    }
+
+    // Core shell + agent-dock remain intact
+    assert.equal(R.matchRoute('/dashboard', serverMenus)?.id, 'dashboard');
+    assert.equal(R.matchRoute('/settings', serverMenus)?.id, 'settings');
+    assert.equal(R.matchRoute('/onboarding', serverMenus)?.id, 'onboarding');
+    assert.equal(dockState.healthy, true);
+    if (target === 'cases') {
+      assert.equal(dockState.caseBindings.size, 0, 'cases deactivation must clear dockCaseBindings');
+      assert.ok(dockState.syncCount >= 1, 'cases deactivation must sync agent-dock destination');
+    }
+
+    // 2. Unregister & detach single plugin -> verify zero residual listeners fire on subsequent registry events
+    const listenerHandle = activeListeners.get(target);
+    listenerHandle.reset();
+    assert.equal(R.unregisterPlugin(target), true);
+    assert.equal(R.detachFeatureModule(target), true);
+    R.setPluginEnabled('dashboard', true); // no-op or trigger event via temporary plugin
+    R.registerPlugin({ id: '__probe_' + target, route: { path: '/__probe' } });
+    R.unregisterPlugin('__probe_' + target);
+    assert.equal(listenerHandle.getCalls(), 0, `unregistered ${target} must leave zero residual listeners`);
+
+    // 3. Re-register cleanly and verify full restoration with zero duplicates
+    R.registerPlugin({
+      id: snapshot.id,
+      builtin: snapshot.builtin,
+      order: snapshot.order,
+      extension_points: snapshot.extension_points,
+      route: snapshot.route,
+      subtab: snapshot.subtab,
+      entityLinks: snapshot.entityLinks,
+      menu: snapshot.menu
+    });
+    mountPluginModule(target);
+    assert.equal(R.matchRoute(routeById[target], serverMenus)?.id, target, `re-registered ${target} must route cleanly`);
+    assert.equal(R.resolveMenus(serverMenus).filter(m => m.id === target).length, 1, `re-registered ${target} must not duplicate menus`);
+  }
+
+  for (const h of activeListeners.values()) h.unsub();
+});
