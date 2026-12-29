@@ -76,7 +76,7 @@ test("CASE-NERV-1144: publishCaseReport preserves Confluence backend compatibili
     encodeURIComponent,
     t: (_k, fb, vars) => fb.replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k]) || ""),
     postManagerAction: (p, body, opts) => {
-      calls.push({ p, body, notice: opts.doneNotice({ retro: { url: "https://wiki.example/p/1" } }) });
+      calls.push({ p, body: JSON.parse(JSON.stringify(body)), notice: opts.doneNotice({ retro: { url: "https://wiki.example/p/1" } }) });
       return Promise.resolve();
     }
   });

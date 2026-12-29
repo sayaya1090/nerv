@@ -34,6 +34,7 @@ async function runViewport(browser, viewport, label) {
         zone: "secure",
         workspace: { workspace_id: "nerv", name: "Nerv", role: "admin" },
         workspaces: [{ workspace_id: "nerv", name: "Nerv" }],
+        can_manage: true,
         can_operate: true,
         menus: [
           { id: "dashboard", title: "대시보드", path: "/dashboard" },
@@ -84,23 +85,33 @@ async function runViewport(browser, viewport, label) {
   const genericBtn = page.locator(".publish-wiki-report-btn").first();
   await genericBtn.waitFor({ state: "visible" });
   const genericText = (await genericBtn.innerText()).trim();
-  assert.match(genericText, /보고서 발행 \(위키\)/, `${label} fallback button should use neutral wiki label (got: ${genericText})`);
+  assert.match(genericText, /(보고서 발행 \(위키\)|Publish report \(Wiki\))/, `${label} fallback button should use neutral wiki label (got: ${genericText})`);
   assert.doesNotMatch(genericText, /Confluence/i, `${label} fallback button must not hardcode Confluence`);
   await genericBtn.click();
-  await page.waitForFunction(() => document.getElementById("notice")?.textContent?.includes("wiki.example.com") || true);
-  await page.waitForTimeout(250);
+  if (await page.locator("#confirm #apply").isVisible({ timeout: 600 }).catch(() => false)) {
+    await page.locator("#confirm #apply").click();
+  }
+  await page.waitForTimeout(300);
   assert.equal(retroPosts.length, 1, `${label} expected 1 retro POST for CASE-WIKI-1`);
   assert.equal(retroPosts[0].path, "/api/cases/CASE-WIKI-1/retro");
   assert.deepEqual(retroPosts[0].body, { provider: "confluence", connector: "" });
 
   // 2. Dynamic wiki_targets
   await page.goto(ORIGIN + "/work/cases/CASE-WIKI-2");
+  if (await page.locator("#token input").isVisible()) {
+    await page.locator("#token input").fill("test-token");
+    await page.locator("#token input").press("Enter");
+  }
+  await page.locator("#workspace:not([hidden])").waitFor();
   const dynamicBtn = page.locator('.publish-wiki-report-btn[data-wiki-connector="eng-wiki"]').first();
   await dynamicBtn.waitFor({ state: "visible" });
   const dynamicText = (await dynamicBtn.innerText()).trim();
-  assert.match(dynamicText, /보고서 발행 \(팀 위키\)/, `${label} dynamic button should use target label (got: ${dynamicText})`);
+  assert.match(dynamicText, /(보고서 발행 \(팀 위키\)|Publish report \(팀 위키\))/, `${label} dynamic button should use target label (got: ${dynamicText})`);
   await dynamicBtn.click();
-  await page.waitForTimeout(250);
+  if (await page.locator("#confirm #apply").isVisible({ timeout: 600 }).catch(() => false)) {
+    await page.locator("#confirm #apply").click();
+  }
+  await page.waitForTimeout(300);
   assert.equal(retroPosts.length, 2, `${label} expected 2nd retro POST for CASE-WIKI-2`);
   assert.equal(retroPosts[1].path, "/api/cases/CASE-WIKI-2/retro");
   assert.deepEqual(retroPosts[1].body, { provider: "confluence", connector: "eng-wiki" });
