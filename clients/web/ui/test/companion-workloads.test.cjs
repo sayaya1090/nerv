@@ -265,3 +265,28 @@ test('CASE-NERV-1075: MD3 unification for workload order controls, mobile 40px t
   assert.match(seatsJava, /add\(foot,\s*"md-text-button",\s*Labels\.t\("seats\.restart"/);
   assert.match(editorJava, /add\(act,\s*"md-text-button",\s*Labels\.t\("seats\.editCancel"/);
 });
+
+test('CASE-NERV-1208: running workload cards show normalized 2-line output preview with in-place partial updates', () => {
+  const dashJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+  const workloadJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'), 'utf8');
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  assert.match(dashJs, /function normalizeDashWorkloadOutputSnippet\(/, '16-dashboard.js must normalize markdown/log noise');
+  assert.match(dashJs, /function attachActiveRunOutputsToWorkloads\(/, '16-dashboard.js must join active_runs latest_output');
+  assert.match(dashJs, /function patchDashWorkloadCellOutputsInPlace\(/, '16-dashboard.js must patch live output in-place without recreating card DOM');
+  assert.match(dashJs, /cardMode === "running" \? resolveDashWorkloadItemOutput\(item\) : ""/, '16-dashboard.js must only render output on running cards');
+  assert.match(dashJs, /workload-kcard-output/, '16-dashboard.js must render .workload-kcard-output');
+
+  assert.match(workloadJava, /indexActiveRunOutputs\(/, 'AgentsWorkloadMatrix must index active_runs output');
+  assert.match(workloadJava, /normalizeWorkloadOutputSnippet\(/, 'AgentsWorkloadMatrix must normalize markdown/log noise');
+  assert.match(workloadJava, /patchWorkloadCellOutputsInPlace\(/, 'AgentsWorkloadMatrix must patch live output in-place');
+  assert.match(workloadJava, /WorkloadCol\.RUNNING\.matches\(cardMode\)\s*\?\s*resolveItemOutputSnippet/, 'AgentsWorkloadMatrix must only render output on running cards');
+
+  const outBlock = css.match(/\.workload-kcard-output\s*\{[^}]*\}/s);
+  assert.ok(outBlock, 'CSS must define .workload-kcard-output');
+  assert.match(outBlock[0], /-webkit-line-clamp:\s*2;/, '.workload-kcard-output must clamp to 2 lines');
+  assert.match(outBlock[0], /text-overflow:\s*ellipsis;/, '.workload-kcard-output must apply ellipsis');
+  assert.match(outBlock[0], /overflow:\s*hidden;/, '.workload-kcard-output must hide overflow');
+  assert.ok(consoleCss.includes('.workload-kcard-output'), 'assembled console.css must include .workload-kcard-output');
+});
