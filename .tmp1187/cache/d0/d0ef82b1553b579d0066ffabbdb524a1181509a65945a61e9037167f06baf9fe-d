@@ -1,9 +1,0 @@
-# test log
-getenv GOTMPDIR
-open /Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestRestartGapAndCandidate537654617/001/soak-starts.json
-open /Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestRestartGapAndCandidate537654617/001/.soak-2549530641
-stat /Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestRestartGapAndCandidate537654617/001/soak-starts.json
-open /Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestRestartGapAndCandidate537654617/001/soak-starts.json
-open /Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestRestartGapAndCandidate537654617/001/.soak-1905642011
-stat /Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187/TestRestartGapAndCandidate537654617/001/soak-starts.json
-open /Users/sayaya/.nerv/magi-nerv/cells/nerv/secure/work/CASE-NERV-1187-case_solve-13-NRDPOAY6SONZUMRBTK6C6PWWOF/.tmp1187

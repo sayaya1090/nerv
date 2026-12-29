@@ -1,8 +1,0 @@
-./history.go
-./monitor.go
-./transport.go
-./monitor_test.go
-./rss_test.go
-_cgo_gotypes.go
-rss_darwin.cgo1.go
-_cgo_import.go

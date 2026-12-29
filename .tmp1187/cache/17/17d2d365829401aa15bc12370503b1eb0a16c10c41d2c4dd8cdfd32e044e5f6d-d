@@ -1,8 +1,0 @@
-./a2a.go
-./catalog.go
-./handoff.go
-./pairing.go
-./probe.go
-./upgrade.go
-./upgrade_peer.go
-./workspace_meta.go
