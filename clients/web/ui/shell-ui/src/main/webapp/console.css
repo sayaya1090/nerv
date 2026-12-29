@@ -2,9 +2,13 @@
 
 @layer base {
 :root {
-  /* Offline & secure-zone compatible MD3 sans-serif & monospace stacks (zero external CDN requests) */
+  /* Offline & secure-zone compatible MD3 plain (sans), NERV brand (serif/Myungjo), & monospace stacks (zero external CDN requests) */
   --nerv-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Pretendard", "Roboto", "Noto Sans KR", "Apple SD Gothic Neo", "Segoe UI", "Malgun Gothic", sans-serif;
+  --nerv-font-display: "Hiragino Mincho ProN", "Yu Mincho", "AppleMyungjo", "Noto Serif CJK KR", "Noto Serif KR", "Batang", Georgia, "Times New Roman", serif;
   --nerv-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --nerv-display-weight: 700;
+  --nerv-display-tracking: -0.03em;
+  --nerv-hud-tracking: 0.12em;
 
   /* Material Design 3 — Complete Color Role System (Light) */
   --md-sys-color-primary: #146b52;
@@ -51,9 +55,10 @@
   --md-sys-shape-corner-extra-large: 24px;
   --md-sys-shape-corner-full: 9999px;
 
-  /* Material Design 3 — Complete 15-Role Typescale (size, line-height, weight, tracking) */
+  /* Material Design 3 — Complete 15-Role Typescale (size, line-height, weight, tracking)
+     MD3 Brand (--md-ref-typeface-brand -> NERV serif) vs Plain (--md-ref-typeface-plain -> sans) */
   --md-ref-typeface-plain: var(--nerv-font-sans);
-  --md-ref-typeface-brand: var(--nerv-font-sans);
+  --md-ref-typeface-brand: var(--nerv-font-display);
   --md-ref-typeface-weight-regular: 400;
   --md-ref-typeface-weight-medium: 500;
   --md-ref-typeface-weight-bold: 700;
@@ -203,8 +208,8 @@ h1 {
   font-family: var(--md-sys-typescale-headline-large-font);
   font-size: var(--md-sys-typescale-headline-large-size);
   line-height: var(--md-sys-typescale-headline-large-line-height);
-  font-weight: var(--md-sys-typescale-headline-large-weight);
-  letter-spacing: var(--md-sys-typescale-headline-large-tracking);
+  font-weight: var(--nerv-display-weight);
+  letter-spacing: var(--nerv-display-tracking);
   color: var(--md-sys-color-on-surface);
 }
 h2 {
@@ -227,7 +232,7 @@ code, pre, kbd, samp {
   font-family: var(--nerv-font-mono);
   font-variant-numeric: tabular-nums;
 }
-small, .wire {
+small {
   font-family: var(--md-sys-typescale-body-small-font);
   font-size: var(--md-sys-typescale-body-small-size);
   line-height: var(--md-sys-typescale-body-small-line-height);
@@ -240,19 +245,20 @@ code { overflow-wrap: anywhere; }
   align-items: center;
   gap: 6px;
   color: var(--md-sys-color-primary);
-  font-family: var(--md-sys-typescale-label-small-font);
+  font-family: var(--nerv-font-mono);
   font-size: var(--md-sys-typescale-label-small-size);
   line-height: var(--md-sys-typescale-label-small-line-height);
   font-weight: var(--md-sys-typescale-label-small-weight);
-  letter-spacing: var(--md-sys-typescale-label-small-tracking);
+  letter-spacing: var(--nerv-hud-tracking);
+  text-transform: uppercase;
   margin-bottom: 8px;
 }
 .wordmark {
   font-family: var(--md-ref-typeface-brand);
   font-size: var(--md-sys-typescale-headline-small-size);
   line-height: var(--md-sys-typescale-headline-small-line-height);
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  font-weight: var(--nerv-display-weight);
+  letter-spacing: var(--nerv-display-tracking);
 }
 
 .mast, .brand { display: flex; align-items: center; gap: 16px; }
@@ -811,8 +817,12 @@ md-dialog#confirm md-divider {
   padding: 6px 12px;
 }
 .wire {
+  font-family: var(--nerv-font-mono);
   font-size: var(--md-sys-typescale-label-medium-size);
   line-height: var(--md-sys-typescale-label-medium-line-height);
+  letter-spacing: var(--nerv-hud-tracking);
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
   color: var(--md-sys-color-on-surface-variant);
 }
 .wire::before {
@@ -4837,7 +4847,6 @@ md-outlined-card .inquiry-send {
   --nerv-red: #ff4d4d;
   --nerv-green: #5ee08c;
   --nerv-amber: #ffc240;
-  --nerv-font-display: "Hiragino Mincho ProN", "Yu Mincho", "AppleMyungjo", "Noto Serif CJK KR", "Noto Serif KR", "Batang", "Times New Roman", serif;
   --nerv-hazard: repeating-linear-gradient(-45deg, var(--nerv-orange) 0 10px, var(--nerv-black) 10px 20px);
   --nerv-hex: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 0l28 16v32L28 64 0 48V16zM28 64v33M0 16L-28 0M56 16L84 0' fill='none' stroke='%23ff7a1a' stroke-opacity='.16' stroke-width='1'/%3E%3C/svg%3E");
 
@@ -4958,15 +4967,17 @@ body {
   color: var(--md-sys-color-error);
 }
 
-/* 헤드라인 및 브랜드 워드마크: MD3 산세리프 타입스케일 정렬 */
-h1, md-outlined-card h2, .empty h2 {
-  font-family: var(--md-sys-typescale-headline-small-font);
-  font-weight: var(--md-sys-typescale-headline-small-weight);
-  letter-spacing: var(--md-sys-typescale-headline-small-tracking);
+/* 헤드라인 및 브랜드 워드마크: MD3 brand(NERV 명조·강조) + 전술 HUD(.eyebrow) 포인트 */
+h1, #heading, md-outlined-card h2, .empty h2 {
+  font-family: var(--md-ref-typeface-brand);
+  font-weight: var(--nerv-display-weight);
+  letter-spacing: var(--nerv-display-tracking);
 }
 .eyebrow {
   color: var(--nerv-red);
-  letter-spacing: var(--md-sys-typescale-label-small-tracking);
+  font-family: var(--nerv-font-mono);
+  letter-spacing: var(--nerv-hud-tracking);
+  text-transform: uppercase;
 }
 .eyebrow:not(:has(svg)):not(:empty)::before { content: "▲ "; display: inline-block; animation: nerv-beacon-blink 2.4s ease-in-out infinite; }
 .eyebrow svg.eyebrow-icon { animation: nerv-beacon-blink 2.4s ease-in-out infinite; }
@@ -4976,9 +4987,9 @@ h1, md-outlined-card h2, .empty h2 {
 }
 .wordmark {
   font-family: var(--md-ref-typeface-brand);
-  font-weight: 700;
+  font-weight: var(--nerv-display-weight);
   font-style: normal;
-  letter-spacing: 0.04em;
+  letter-spacing: var(--nerv-display-tracking);
   color: var(--nerv-orange);
 }
 
@@ -5049,7 +5060,12 @@ h1, md-outlined-card h2, .empty h2 {
 .toolbar::after { content: ""; position: absolute; left: 0; right: 0; bottom: -5px; height: 4px; background: var(--nerv-hazard); background-size: 28.28px 28.28px; animation: nerv-hazard-scroll 2.8s linear infinite; pointer-events: none; }
 :root[data-zone="open"] .toolbar::after,
 :root[data-zone="open"] .mast::after { display: none; }
-.wire { color: var(--nerv-amber); letter-spacing: var(--md-sys-typescale-label-medium-tracking); }
+.wire {
+  color: var(--nerv-amber);
+  font-family: var(--nerv-font-mono);
+  letter-spacing: var(--nerv-hud-tracking);
+  text-transform: uppercase;
+}
 .wire::before { background: var(--nerv-red); box-shadow: 0 0 8px var(--nerv-red); }
 .wire.live::before { background: var(--nerv-green); animation: nerv-radar-ping 1.8s ease-out infinite; }
 @keyframes nerv-radar-ping {
