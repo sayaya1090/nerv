@@ -9824,7 +9824,7 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   --dash-neutral-label: var(--md-sys-color-on-surface-variant, #3f4944);
   display:flex; flex-direction:column; gap:12px; width:100%; min-width:0; grid-column:1/-1; overflow-wrap:anywhere; padding-bottom:72px;
 }
-[data-theme="dark"] .dash {
+:root[color-theme="dark"] .dash {
   --dash-info-bg: #172420;
   --dash-info-fg: #8ddcc0;
   --dash-info-label: #b4cfc4;
@@ -9848,7 +9848,7 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   --dash-neutral-label: var(--md-sys-color-on-surface-variant, #bfc9c3);
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .dash {
+  :root:not([color-theme="light"]) .dash {
     --dash-info-bg: #172420;
     --dash-info-fg: #8ddcc0;
     --dash-info-label: #b4cfc4;
