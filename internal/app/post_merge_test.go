@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -160,7 +161,7 @@ func testPostMergeRestart(t *testing.T, service bool) {
 		t.Fatal(res, err)
 	}
 	root := s.stateRoot
-	s = NewService(s.store, nil).WithConnectors(map[string]port.ExternalConnector{"gh": ci})
+	s = NewService(s.store, nil).WithRepositoryPorts(gitrepo.Local()).WithConnectors(map[string]port.ExternalConnector{"gh": ci})
 	s.stateRoot = root
 	s.artifacts = &stubMCPArtifactStore{recs: recs}
 	visit := func() {
@@ -314,14 +315,14 @@ func TestPostMergeCommittedManifest(t *testing.T) {
 	cell := port.Cell{RepoID: "repo", RepoBacked: true, Path: dir, HeadSHA: runGitOrFail(t, dir, "rev-parse", "HEAD")}
 	c := &caseflow.Case{ID: "CASE-TEST", Zone: zone.Secure, WorkspaceID: "ws"}
 	rel := delivery.Release{Zone: c.Zone, WorkspaceID: c.WorkspaceID, TargetRepoID: "repo", Policy: &delivery.ReleasePolicy{PostMergeVerifier: "hub_lineage"}}
-	if check, err := resolvePostMerge(t.Context(), c, cell, rel); err != nil || check == nil {
+	if check, err := resolvePostMerge(t.Context(), gitrepo.Reader{}, c, cell, rel); err != nil || check == nil {
 		t.Fatal(check, err)
 	}
 	c.WorkspaceID = "wrong"
-	if _, err := resolvePostMerge(t.Context(), c, cell, rel); err == nil {
+	if _, err := resolvePostMerge(t.Context(), gitrepo.Reader{}, c, cell, rel); err == nil {
 		t.Fatal("accepted another workspace")
 	}
-	if check, err := resolvePostMerge(t.Context(), c, cell, delivery.Release{}); err != nil || check != nil {
+	if check, err := resolvePostMerge(t.Context(), gitrepo.Reader{}, c, cell, delivery.Release{}); err != nil || check != nil {
 		t.Fatal(check, err)
 	}
 }
@@ -421,11 +422,11 @@ func TestPostMergeManifestIsolation(t *testing.T) {
 	cell := port.Cell{RepoID: "repo", RepoBacked: true, Path: dir, HeadSHA: runGitOrFail(t, dir, "rev-parse", "HEAD")}
 	c := &caseflow.Case{ID: "case"}
 	r := delivery.Release{TargetRepoID: "repo", Policy: &delivery.ReleasePolicy{PostMergeVerifier: "ci:stage"}, TestSchedule: []delivery.TestMilestone{{MilestoneID: "stage", StageID: "staging", Workflow: "test.yml", Mode: delivery.MilestoneModeCIAuto}}}
-	if check, err := resolvePostMerge(t.Context(), c, cell, r); err != nil || check == nil {
+	if check, err := resolvePostMerge(t.Context(), gitrepo.Reader{}, c, cell, r); err != nil || check == nil {
 		t.Fatal(check, err)
 	}
 	r.Policy.PostMergeVerifier = "hub_lineage"
-	if _, err := resolvePostMerge(t.Context(), c, cell, r); err == nil {
+	if _, err := resolvePostMerge(t.Context(), gitrepo.Reader{}, c, cell, r); err == nil {
 		t.Fatal("malformed target accepted")
 	}
 	unrelated := []byte(`{"entries":[{"path":"../bad","lineage_review":{"case_id":"other"}}]}`)

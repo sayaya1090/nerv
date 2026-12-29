@@ -105,6 +105,7 @@ func (s *Service) AutoPromoteNonProdStages(ctx context.Context, releaseID string
 		var prRep *delivery.ReleasePRReport
 		prChecked := false
 		nextStage := ""
+		evaluatedAt := time.Now()
 		for _, stID := range stages {
 			if rel.StageStates != nil && rel.StageStates[stID] == delivery.ReleaseReleased {
 				continue
@@ -134,7 +135,7 @@ func (s *Service) AutoPromoteNonProdStages(ctx context.Context, releaseID string
 			if upBlocked {
 				continue
 			}
-			rep := rel.CheckStagePrerequisites(stID, stageEnv, issues, resolved)
+			rep := rel.CheckStagePrerequisites(stID, stageEnv, issues, resolved, evaluatedAt)
 			if !rep.Ready {
 				continue
 			}
@@ -441,9 +442,9 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 				if proj, ok := s.GetProject(targetStage, rel.Zone); ok && proj.DefaultEnvironment != "" {
 					stageEnv = proj.DefaultEnvironment
 				}
-				rep = rel.CheckStageReadiness(targetStage, stageEnv, effectiveIssues, snap.resolved)
+				rep = rel.CheckStageReadiness(targetStage, stageEnv, effectiveIssues, snap.resolved, time.Now())
 			} else {
-				rep = rel.CheckReadiness(effectiveIssues, snap.resolved)
+				rep = rel.CheckReadiness(effectiveIssues, snap.resolved, time.Now())
 			}
 			prRep := s.InspectReleasePRs(ctx, rel)
 			if prRep != nil {
@@ -878,7 +879,7 @@ func (s *Service) VerifyReleasePostDeploy(ctx context.Context, releaseID, stageI
 		if canRep == nil {
 			canRep, _ = s.InspectPlanCanary(ctx, rel, rel.Zone)
 		}
-		ver := delivery.EvaluatePostDeployVerification(rel, stageID, goRep, canRep)
+		ver := delivery.EvaluatePostDeployVerification(rel, stageID, goRep, canRep, time.Now())
 		if ver == nil {
 			return rel, nil, nil
 		}
@@ -1066,14 +1067,15 @@ func (s *Service) ExportReleaseDeliverable(ctx context.Context, releaseID, outPa
 		return delivery.ReadinessReport{}, err
 	}
 	effectiveIssues := s.EffectiveIssuesForReadiness(ctx, rel, issues)
-	md := delivery.RenderReleaseMarkdown(rel, effectiveIssues, resolved)
+	evaluatedAt := time.Now()
+	md := delivery.RenderReleaseMarkdown(rel, effectiveIssues, resolved, evaluatedAt)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
 		return delivery.ReadinessReport{}, err
 	}
 	if err := os.WriteFile(outPath, []byte(md), 0o600); err != nil {
 		return delivery.ReadinessReport{}, err
 	}
-	return rel.CheckReadiness(effectiveIssues, resolved), nil
+	return rel.CheckReadiness(effectiveIssues, resolved, evaluatedAt), nil
 }
 
 // Commit the retry record with the terminal release event. A crash before

@@ -343,14 +343,15 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			}
 		}
 		prRep := extSnap.PRReport
+		evaluatedAt := time.Now()
 		var readiness delivery.ReadinessReport
 		var stageReadiness map[string]delivery.ReadinessReport
 		if relArch.Archived && !rel.State.CanDeploy() {
-			readiness = rel.CheckReadiness(issues, nil)
+			readiness = rel.CheckReadiness(issues, nil, evaluatedAt)
 		} else {
 			effectiveIssues := s.svc.EffectiveIssuesForReadiness(r.Context(), rel, issues)
-			readiness = rel.CheckReadiness(effectiveIssues, resolved)
-			stageReadiness = s.computeStageReadiness(rel, effectiveIssues, resolved)
+			readiness = rel.CheckReadiness(effectiveIssues, resolved, evaluatedAt)
+			stageReadiness = s.computeStageReadiness(rel, effectiveIssues, resolved, evaluatedAt)
 		}
 		if msg := extSnap.TagBlocker; msg != "" && rel.State.CanDeploy() && z == zone.Secure && extSnap.Fingerprint == releaseExternalFingerprint(rel, relArch.Archived) {
 			readiness.Ready = false
@@ -376,7 +377,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		}
 		postDeployVer := rel.PostDeploy
 		if postDeployVer == nil && (rel.State == delivery.ReleaseReleased || len(rel.StageDeployedSHA) > 0) {
-			postDeployVer = delivery.EvaluatePostDeployVerification(rel, "", goRep, canRep)
+			postDeployVer = delivery.EvaluatePostDeployVerification(rel, "", goRep, canRep, evaluatedAt)
 		}
 		predGap := extSnap.PredecessorGap
 		var bm *caseflow.BackMergeProgress

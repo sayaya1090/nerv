@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
@@ -110,7 +111,7 @@ func TestRepairAssignment(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				next := NewService(disk, nil).WithDeploymentTier("hybrid-zones").
+				next := NewService(disk, nil).WithRepositoryPorts(gitrepo.Local()).WithDeploymentTier("hybrid-zones").
 					WithRepos(map[string]string{"default": repo}).
 					WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
 					WithEndpoints([]zone.EndpointProfile{*ep}).

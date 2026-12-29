@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func cmdRelease(dataDir string, args []string) int {
@@ -47,7 +48,7 @@ func cmdRelease(dataDir string, args []string) int {
 		fmt.Println(strings.Repeat("─", 96))
 		for _, k := range keys {
 			r := rels[k]
-			rep := r.CheckReadiness(issues, resolved)
+			rep := r.CheckReadiness(issues, resolved, time.Now())
 			fmt.Printf("%-16s %-10s %-16s %-12s %d/%-8d %s\n",
 				r.ReleaseID, r.Version, r.State, r.ReleaseDate, rep.MilestonesPassed, rep.MilestonesTotal, r.Title)
 		}

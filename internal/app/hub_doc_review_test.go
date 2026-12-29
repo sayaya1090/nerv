@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -25,7 +26,7 @@ func TestSyncRepoDocsToHubLineageReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := app.NewService(st, declass.New())
+	svc := app.NewService(st, declass.New()).WithRepositoryPorts(gitrepo.Local())
 	if err := os.Mkdir(filepath.Join(repo, "docs"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestSyncRepoDocsToHubLineageReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc = app.NewService(st, declass.New())
+	svc = app.NewService(st, declass.New()).WithRepositoryPorts(gitrepo.Local())
 	run(ref, owner)
 	records, err := st.ListVisible(ctx, zone.Secure)
 	if err != nil {

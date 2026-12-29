@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
@@ -114,7 +115,7 @@ func TestPostDeployVerification_VerifiedDriftDegradedGateAndRollback(t *testing.
 	if verDrift == nil || verDrift.Status != delivery.PostDeployDrifted || !verDrift.RollbackRecommended || verDrift.RollbackTarget != "v3.9.0" {
 		t.Fatalf("expected drifted verdict with rollback_target=v3.9.0, got %+v", verDrift)
 	}
-	if rep := driftedRel.CheckStageReadiness("st-prod", delivery.EnvStaging, nil, nil); rep.Ready {
+	if rep := driftedRel.CheckStageReadiness("st-prod", delivery.EnvStaging, nil, nil, time.Now()); rep.Ready {
 		t.Fatalf("expected st-prod readiness blocked on upstream drift, got ready=true")
 	}
 	if _, err := svc.DeployReleaseStage(ctx, "REL-PD-1", shaDeployed, "st-prod"); !errors.Is(err, delivery.ErrPostDeployUnhealthy) {
@@ -139,7 +140,7 @@ func TestPostDeployVerification_VerifiedDriftDegradedGateAndRollback(t *testing.
 	if verDeg == nil || verDeg.Status != delivery.PostDeployDegraded || !verDeg.RollbackRecommended {
 		t.Fatalf("expected degraded verdict on canary breach, got %+v", verDeg)
 	}
-	md := delivery.RenderReleaseMarkdown(degradedRel, nil, nil)
+	md := delivery.RenderReleaseMarkdown(degradedRel, nil, nil, time.Now())
 	for _, want := range []string{"배포 후 운영 상태 대조 검증 (Post-Deploy Verification)", "degraded", "롤백 권고", "v3.9.0"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("expected Markdown deliverable to contain %q, got:\n%s", want, md)

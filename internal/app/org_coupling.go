@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -752,12 +751,12 @@ func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (O
 			}
 			var files []string
 			if mergeSHA != "" && repoPath != "" {
-				files = gitCommitChangedFiles(repoPath, mergeSHA)
+				files = s.gitCommitChangedFiles(ctx, repoPath, mergeSHA)
 			}
 			if len(files) == 0 && prNum > 0 {
 				if detail, ok := lookupMergedPRDetail(ctx, connsCopy, connectorName, repoHint, prNum); ok && detail.Merged {
 					if detail.MergeSHA != "" && repoPath != "" {
-						files = gitCommitChangedFiles(repoPath, detail.MergeSHA)
+						files = s.gitCommitChangedFiles(ctx, repoPath, detail.MergeSHA)
 					}
 					if len(files) == 0 && len(detail.Files) > 0 {
 						for _, f := range detail.Files {
@@ -815,7 +814,7 @@ func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (O
 				if repoPath == "" {
 					continue
 				}
-				files := gitCommitChangedFiles(repoPath, sha)
+				files := s.gitCommitChangedFiles(ctx, repoPath, sha)
 				if len(files) > 0 {
 					resolvedSources++
 					for _, f := range files {
@@ -831,7 +830,7 @@ func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (O
 			domSet := make(map[string]bool)
 			if repoPath != "" {
 				for _, sha := range shas {
-					for _, f := range gitCommitChangedFiles(repoPath, sha) {
+					for _, f := range s.gitCommitChangedFiles(ctx, repoPath, sha) {
 						domSet[rid+":"+ClassifyRepoArea(f, boundsCopy[rid])] = true
 					}
 				}
@@ -860,13 +859,13 @@ func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (O
 				if repoPath == "" {
 					continue
 				}
-				shas := gitFindCommitsByCaseID(repoPath, cid)
+				shas := s.gitFindCommitsByCaseID(ctx, repoPath, cid)
 				if len(shas) == 0 {
 					continue
 				}
 				domSet := make(map[string]bool)
 				for _, sha := range shas {
-					for _, f := range gitCommitChangedFiles(repoPath, sha) {
+					for _, f := range s.gitCommitChangedFiles(ctx, repoPath, sha) {
 						domSet[rid+":"+ClassifyRepoArea(f, boundsCopy[rid])] = true
 					}
 				}
@@ -1174,9 +1173,11 @@ func resolveCaseRepoID(hint string, caseRepos []string, repos map[string]string)
 	return ""
 }
 
-func gitCommitChangedFiles(repoPath, sha string) []string {
-	cmd := exec.Command("git", "-C", repoPath, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-m", "--first-parent", sha)
-	out, err := cmd.Output()
+func (s *Service) gitCommitChangedFiles(ctx context.Context, repoPath, sha string) []string {
+	if s.repository.History == nil {
+		return nil
+	}
+	out, err := s.repository.History.CommitPaths(ctx, repoPath, sha)
 	if err != nil {
 		return nil
 	}
@@ -1191,9 +1192,11 @@ func gitCommitChangedFiles(repoPath, sha string) []string {
 	return sortedKeys(seen)
 }
 
-func gitFindCommitsByCaseID(repoPath, caseID string) []string {
-	cmd := exec.Command("git", "-C", repoPath, "log", "--format=%H", "--fixed-strings", "--grep="+caseID)
-	out, err := cmd.Output()
+func (s *Service) gitFindCommitsByCaseID(ctx context.Context, repoPath, caseID string) []string {
+	if s.repository.History == nil {
+		return nil
+	}
+	out, err := s.repository.History.CaseCommits(ctx, repoPath, caseID)
 	if err != nil {
 		return nil
 	}

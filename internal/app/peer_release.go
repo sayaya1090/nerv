@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -125,10 +124,10 @@ func (s *Service) recheckPeerRelease(ctx context.Context, c *caseflow.Case, repo
 	if err != nil {
 		return err
 	}
-	return checkPeerCheckout(ctx, cell, r, tip, cell.HeadSHA)
+	return s.checkPeerCheckout(ctx, cell, r, tip, cell.HeadSHA)
 }
 
-func checkPeerCheckout(ctx context.Context, cell port.Cell, r delivery.Release, tip, expected string) error {
+func (s *Service) checkPeerCheckout(ctx context.Context, cell port.Cell, r delivery.Release, tip, expected string) error {
 	branch := r.EffectiveReleaseBranch()
 	candidate := r.Deployment.CandidateSHA
 	fail := func(reason string) error {
@@ -137,12 +136,18 @@ func checkPeerCheckout(ctx context.Context, cell port.Cell, r delivery.Release, 
 	if !cell.RepoBacked || cell.Path == "" || !isHexCommitSHA(expected) || !isHexCommitSHA(tip) {
 		return fail("관리 작업트리 또는 SHA 확인 불가")
 	}
-	git := func(args ...string) (string, error) {
-		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", cell.Path}, args...)...).Output()
-		return strings.TrimSpace(string(out)), err
+	repo := s.repository.Read
+	if repo == nil {
+		return port.ErrRepositoryUnavailable
 	}
-	head, err := git("rev-parse", "--verify", "HEAD")
-	if err != nil || head != expected || cell.HeadSHA != head {
+	if cell.RepoID != "" && r.TargetRepoID != "" && cell.RepoID != r.TargetRepoID {
+		return fail("저장소 불일치")
+	}
+	head, err := repo.Head(ctx, cell.Path)
+	if err != nil {
+		return fmt.Errorf("%w: %w", fail("HEAD 조회 실패"), err)
+	}
+	if head != expected || cell.HeadSHA != head {
 		return fail(fmt.Sprintf("HEAD=%s 할당=%s 기대=%s", head, cell.HeadSHA, expected))
 	}
 	for _, pair := range [][2]string{{tip, head}, {candidate, tip}} {
@@ -152,12 +157,15 @@ func checkPeerCheckout(ctx context.Context, cell port.Cell, r delivery.Release, 
 		if !isHexCommitSHA(pair[0]) {
 			return fail("유효하지 않은 후보 SHA")
 		}
-		if _, err := git("merge-base", "--is-ancestor", pair[0], pair[1]); err != nil {
-			return fail(fmt.Sprintf("%s에 %s 포함 확인 실패", pair[1], pair[0]))
+		if err := repo.CheckAncestor(ctx, cell.Path, pair[0], pair[1]); err != nil {
+			return fmt.Errorf("%w: %w", fail(fmt.Sprintf("%s에 %s 포함 확인 실패", pair[1], pair[0])), err)
 		}
 	}
-	dir, err := git("rev-parse", "--absolute-git-dir")
-	if err != nil || dir == "" {
+	dir, err := repo.GitDir(ctx, cell.Path)
+	if err != nil {
+		return fmt.Errorf("%w: %w", fail("Git 메타데이터 경로 확인 실패"), err)
+	}
+	if dir == "" {
 		return fail("Git 메타데이터 경로 확인 실패")
 	}
 	// Check the harness identity without creating locks or widening the

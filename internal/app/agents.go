@@ -319,7 +319,7 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 			if seat.Zone != zone.Secure {
 				return errors.New("start_dir requires a repository-backed secure seat")
 			}
-			if _, err := archetype.ResolveStartDir(s.seatRepoRootPath(seat), cleanStartDir); err != nil {
+			if _, err := s.resolveStartDir(s.seatRepoRootPath(seat), cleanStartDir); err != nil {
 				return err
 			}
 			cleanStartDir = filepath.Clean(cleanStartDir)

@@ -136,7 +136,7 @@ func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zon
 		if seat.Zone != zone.Secure {
 			return errors.New("start_dir requires a repository-backed secure seat")
 		}
-		if _, err := archetype.ResolveStartDir(s.seatRepoRootPath(seat), seat.StartDir); err != nil {
+		if _, err := s.resolveStartDir(s.seatRepoRootPath(seat), seat.StartDir); err != nil {
 			return err
 		}
 		seat.StartDir = filepath.Clean(seat.StartDir)

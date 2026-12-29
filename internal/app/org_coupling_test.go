@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -135,7 +136,7 @@ func TestComputeOrgCoupling_AcceptanceCriteria(t *testing.T) {
 		"internal/app/other.go": "package app\n",
 	})
 
-	svc := NewService(st, declass.New()).
+	svc := NewService(st, declass.New()).WithRepositoryPorts(gitrepo.Local()).
 		WithRepos(map[string]string{"repoA": repoA, "repoB": repoB}).
 		WithRepoModuleBoundaries(map[string][]string{
 			"repoA": {"internal/app", "internal/adapter", "internal/adapter/web"},
@@ -358,7 +359,7 @@ func TestComputeOrgCoupling_ProductionLedgerMappingEmptyWorkspaceAndPartialCover
 	shaRelMerged := commitFilesInRepo(t, repoA, "release merged pr", map[string]string{"internal/adapter/web/rel.go": "package web\n"})
 	shaConnRetro := commitFilesInRepo(t, repoA, "retro connector pr", map[string]string{"internal/app/retro.go": "package app\n"})
 
-	svc := NewService(st, declass.New()).
+	svc := NewService(st, declass.New()).WithRepositoryPorts(gitrepo.Local()).
 		WithRepos(map[string]string{"repoA": repoA}).
 		WithRepoModuleBoundaries(map[string][]string{"repoA": {"internal/app", "internal/adapter/web"}}).
 		WithConnectors(map[string]port.ExternalConnector{

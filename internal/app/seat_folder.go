@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -44,21 +43,23 @@ func (s *Service) InspectSeatFolder(ctx context.Context, path string) (SeatFolde
 		return SeatFolder{}, errors.New("path is not a directory")
 	}
 	folder := SeatFolder{Path: path}
-	cmd := seatFolderGit(ctx, path, "--show-toplevel")
-	out, err := cmd.Output()
+	repo := s.repository.Read
+	if repo == nil {
+		return SeatFolder{}, port.ErrRepositoryUnavailable
+	}
+	out, err := repo.TopLevel(ctx, path)
 	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && strings.Contains(string(exit.Stderr), "not a git repository") {
+		if errors.Is(err, port.ErrNotRepository) {
 			return folder, nil
 		}
 		return SeatFolder{}, fmt.Errorf("could not inspect Git repository: %w", err)
 	}
-	folder.RepoRoot = canonicalRepoPath(strings.TrimSuffix(string(out), "\n"))
+	folder.RepoRoot = canonicalRepoPath(out)
 	// A linked worktree has a different checkout root but shares the registered repository.
 	var common string
 	if marker, err := os.Stat(filepath.Join(folder.RepoRoot, ".git")); err == nil && !marker.IsDir() {
-		if raw, err := seatFolderGit(ctx, path, "--path-format=absolute", "--git-common-dir").Output(); err == nil {
-			common = canonicalRepoPath(strings.TrimSuffix(string(raw), "\n"))
+		if raw, err := repo.CommonDir(ctx, path); err == nil {
+			common = canonicalRepoPath(raw)
 		}
 	}
 	s.cfgMu.RLock()
@@ -66,20 +67,14 @@ func (s *Service) InspectSeatFolder(ctx context.Context, path string) (SeatFolde
 	for id, root := range s.repos {
 		matches := canonicalRepoPath(root) == folder.RepoRoot
 		if !matches && common != "" {
-			raw, err := seatFolderGit(ctx, root, "--path-format=absolute", "--git-common-dir").Output()
-			matches = err == nil && canonicalRepoPath(strings.TrimSuffix(string(raw), "\n")) == common
+			raw, err := repo.CommonDir(ctx, root)
+			matches = err == nil && canonicalRepoPath(raw) == common
 		}
 		if matches && (folder.RepoID == "" || id < folder.RepoID) {
 			folder.RepoID = id
 		}
 	}
 	return folder, nil
-}
-
-func seatFolderGit(ctx context.Context, path string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", path, "rev-parse"}, args...)...)
-	cmd.Env = []string{"LC_ALL=C", "HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH")}
-	return cmd
 }
 
 // A user-owned working folder is never cleaned, auto-committed or merged as a managed cell.

@@ -752,7 +752,7 @@ func (s *Service) renderZoneSafeReleaseNotesMarkdown(ctx context.Context, rel de
 	b.WriteString("approved_knowledge: false\n")
 	fmt.Fprintf(&b, "tags:\n  - nerv/release-notes\n  - zone/%s\n", targetZone)
 	b.WriteString("---\n\n")
-	b.WriteString(delivery.RenderReleaseMarkdown(rel, issues, resolved))
+	b.WriteString(delivery.RenderReleaseMarkdown(rel, issues, resolved, time.Now()))
 	if len(rel.IncludedCases) > 0 {
 		var caseLinks []string
 		for _, cid := range rel.IncludedCases {

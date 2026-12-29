@@ -3,6 +3,7 @@ package delivery_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -96,7 +97,7 @@ func TestCandidateBinding_MultiRepoSnapshotAndArtifactInvalidation(t *testing.T)
 		},
 	}
 
-	rep := rel.CheckReadiness(nil, resolved)
+	rep := rel.CheckReadiness(nil, resolved, time.Unix(1700000000, 0))
 	if !rep.Ready || rep.MilestonesPassed != 2 {
 		t.Fatalf("expected multi-repo release ready with 2 passed milestones, got ready=%v passed=%d blockers=%v",
 			rep.Ready, rep.MilestonesPassed, rep.Blockers)
@@ -117,7 +118,7 @@ func TestCandidateBinding_MultiRepoSnapshotAndArtifactInvalidation(t *testing.T)
 		t.Fatalf("expected backend milestone invalidated with repo reason, got ok=%v reason=%q", ok, reason)
 	}
 
-	repAfter := rel.CheckReadiness(nil, resolved)
+	repAfter := rel.CheckReadiness(nil, resolved, time.Unix(1700000000, 0))
 	if repAfter.Ready {
 		t.Fatalf("expected readiness blocked after backend SHA change")
 	}

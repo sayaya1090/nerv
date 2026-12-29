@@ -707,7 +707,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			assessTurn(false)
 		}
 		if workCell.RepoBacked {
-			cleanEphemeralHarnessBookkeeping(workCell.Path)
+			s.cleanEphemeralHarnessBookkeeping(ctx, workCell.Path)
 			committedCell, changed, cErr := s.cells.CommitWorkCell(ctx, workCell, fmt.Sprintf("nerv(%s): %s", c.ID, compactOneLineTitle(c.Goal, 64)))
 			if cErr != nil {
 				return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))

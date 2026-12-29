@@ -167,7 +167,7 @@ func (s *Service) deliverCasePR(
 	} else if c.TargetReleaseID != "" || check != nil {
 		return port.CreatedPR{}, fmt.Errorf("release ledger unavailable")
 	}
-	if !validCaseBranch(baseBranch) {
+	if !s.validCaseBranch(ctx, baseBranch) {
 		return port.CreatedPR{}, fmt.Errorf("PR target branch not confirmed")
 	}
 	remoteBranch := casePRBranchName(c.ID)

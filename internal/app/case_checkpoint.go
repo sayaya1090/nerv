@@ -53,7 +53,7 @@ func (s *Service) checkpointDirtyWorkCell(
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
-	cleanEphemeralHarnessBookkeeping(workCell.Path)
+	s.cleanEphemeralHarnessBookkeeping(saveCtx, workCell.Path)
 	committedCell, changed, cErr := s.cells.CommitWorkCell(saveCtx, workCell, commitMsg)
 	if cErr != nil {
 		log.Printf("warn: checkpoint commit work cell for %s (%s): %v", c.ID, workCell.Path, cErr)
@@ -312,7 +312,7 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 		if err != nil {
 			return port.Cell{}, nil, k, fmt.Errorf("origin/%s 작업트리 생성 실패: NERV Git 메타데이터 권한 확인 후 재할당하세요: %w", branch, err)
 		}
-		if err = checkPeerCheckout(ctx, cell, r, tip, base); err != nil {
+		if err = s.checkPeerCheckout(ctx, cell, r, tip, base); err != nil {
 			release()
 			return port.Cell{}, nil, k, err
 		}

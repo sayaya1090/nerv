@@ -36,7 +36,7 @@ func (d *controllableConsultDelegate) Execute(ctx context.Context, req port.Exec
 
 func (d *controllableConsultDelegate) run(ctx context.Context, runID string, onOutput func(string)) (port.RunOutput, error) {
 	if onOutput != nil {
-		onOutput("실시간 응답 스트리밍 중...\n")
+		onOutput("first line\n" + strings.Repeat("가", 24000) + "실시간 응답 스트리밍 중...\n")
 	}
 	select {
 	case d.started <- runID:
@@ -179,6 +179,31 @@ func TestDockMultiSessionSync_ActiveRunQuestionHistoryFingerprintAndPrivateIsola
 		}
 	}
 
+	checkArchive := func() {
+		t.Helper()
+		for _, test := range []struct {
+			token, params string
+			want          int
+		}{{aliceToken, "offset=0", 200}, {bobToken, "offset=0", 404}, {aliceToken, "offset=-1", 400}} {
+			req := httptest.NewRequest(http.MethodGet, "https://localhost/api/seats?zone=secure&output_run="+runID+"&"+test.params, nil)
+			req.AddCookie(&http.Cookie{Name: "nerv_sso", Value: test.token})
+			req.Header.Set("X-Nerv-Workspace", "ws-one")
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, req)
+			if w.Code != test.want || strings.Contains(w.Body.String(), "first line") != (test.want == 200) {
+				t.Fatalf("archive status %d want %d", w.Code, test.want)
+			}
+		}
+	}
+	checkArchive()
+	before := *found
+	before.ArchiveBytes = 0
+	frameWithArchive := runtimeFrame(zone.Secure, []app.ActiveRunInfo{before}, []app.ActiveRunInfo{*found}, false)
+	tails, ok := frameWithArchive["tails"].([]outputTail)
+	if !ok || len(tails) != 1 || tails[0].ArchiveBytes <= 65536 || len(tails[0].LatestOutput) > 65536 {
+		t.Fatal("archive size missing in incremental frame")
+	}
+
 	// Release delegate so the turn completes and persists seat-inquiries.
 	close(del.release)
 	var askW *httptest.ResponseRecorder
@@ -191,6 +216,7 @@ func TestDockMultiSessionSync_ActiveRunQuestionHistoryFingerprintAndPrivateIsola
 		t.Fatalf("expected 200 from ask, got %d (%s)", askW.Code, askW.Body.String())
 	}
 
+	checkArchive()
 	// RuntimeHistoryFingerprint for secure must change when seat-inquiries is written, while open remains isolated.
 	afterSecureFP := svc.RuntimeHistoryFingerprint(ctx, zone.Secure)
 	afterOpenFP := svc.RuntimeHistoryFingerprint(ctx, zone.Open)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -59,7 +60,7 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 			}
 		}
 		effectiveIssues := s.EffectiveIssuesForReadiness(ctx, rel, issues)
-		readiness := rel.CheckReadiness(effectiveIssues, resolved)
+		readiness := rel.CheckReadiness(effectiveIssues, resolved, time.Now())
 		if z == zone.Secure {
 			if err := s.InspectProductionTag(ctx, rel); err != nil {
 				readiness.Ready = false
@@ -113,7 +114,7 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 			continue
 		}
 		effectiveIssues := s.EffectiveIssuesForReadiness(ctx, rel, issues)
-		rep := rel.CheckReadiness(effectiveIssues, resolved)
+		rep := rel.CheckReadiness(effectiveIssues, resolved, time.Now())
 		list = append(list, releaseSummary{
 			BackMergePolicy: rel.BackMergePolicy,
 			ReleaseID:       rel.ReleaseID,

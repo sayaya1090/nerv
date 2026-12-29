@@ -28,6 +28,7 @@
   }
 
   function resetAgentDock() {
+    $("dock-output-reader")?.remove();
     cancelDockLiveRefresh();
     if (dockSeatsRefreshCancel$) dockSeatsRefreshCancel$.next();
     if (dockRecoveryCancel$) dockRecoveryCancel$.next();
@@ -37,6 +38,9 @@
     if ($("dock-input")) $("dock-input").value = "";
     if ($("dock-send")) $("dock-send").disabled = false;
     dockSeatId = "";
+    dockRenderedSeatId = "";
+    dockPinnedToBottom = true;
+    dockForceScrollPending = false;
     dockSeats = [];
     dockMessagesBySeat = Object.create(null);
     dockSessionBySeat = Object.create(null);

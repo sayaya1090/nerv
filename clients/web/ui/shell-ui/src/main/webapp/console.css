@@ -17050,6 +17050,34 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 .dock-msg-row.assistant {
   justify-content: flex-start;
 }
+.dock-output-notice, #dock-output-reader > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--md-sys-typescale-body-medium-size);
+}
+.dock-output-notice button, #dock-output-reader button {
+  color: var(--md-sys-color-primary);
+  background: transparent;
+  border: 1px solid var(--md-sys-color-outline);
+  padding: 8px;
+  cursor: pointer;
+}
+#dock-output-reader button:disabled { opacity: 0.5; cursor: default; }
+#dock-output-reader {
+  width: min(80ch, 90vw);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  border: 1px solid var(--md-sys-color-outline);
+}
+#dock-output-reader pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 65dvh;
+  overflow: auto;
+  font-family: var(--nerv-font-mono);
+}
 .dock-msg {
   min-width: 0;
   max-width: min(86%, calc(100% - 56px));

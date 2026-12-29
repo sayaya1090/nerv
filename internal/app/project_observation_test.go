@@ -107,15 +107,15 @@ func TestPublicationGitPushPolicy(t *testing.T) {
 	job.CommitURL = "https://git.example.org/acme/release/commit/" + job.DemoCommit
 	job.JobURL = "https://git.example.org/acme/orders/actions/runs/123/job/456"
 	job.CommitMessage, job.Workflow, job.Branch, job.Labels, job.PublishStep = "publish "+sha, pub.Workflow, pub.Branch, pub.Labels, pub.PublishStep
-	if !m.ValidDeploymentProof(r) || job.Valid() || r.CheckReadiness(nil, nil).PublicationKind != "git_push" {
+	if !m.ValidDeploymentProof(r, time.Now()) || job.Valid(time.Now()) || r.CheckReadiness(nil, nil, time.Now()).PublicationKind != "git_push" {
 		t.Fatal("wrong contract")
 	}
 	approval := &delivery.PublicationScope{Kind: "pages", CandidateSHA: sha, ApprovedBy: "manager", ApprovedAt: time.Now().UTC(), Reason: "switch"}
-	if approval.ValidFor(sha, policy) {
+	if approval.ValidFor(sha, policy, time.Now()) {
 		t.Fatal("wrong publication type")
 	}
 	approval.Kind = "git_push"
-	if !approval.ValidFor(sha, policy) {
+	if !approval.ValidFor(sha, policy, time.Now()) {
 		t.Fatal("approved git_push rejected")
 	}
 	for _, mutate := range []func(*delivery.PagesProof){
@@ -130,7 +130,7 @@ func TestPublicationGitPushPolicy(t *testing.T) {
 	} {
 		bad := *job
 		mutate(&bad)
-		if bad.ValidFor(policy) {
+		if bad.ValidFor(policy, time.Now()) {
 			t.Fatal("accepted invalid proof")
 		}
 	}
@@ -152,12 +152,12 @@ func TestPublicationGitPushPolicy(t *testing.T) {
 	}
 	pub.EvidenceHost = "git.example.org"
 	pub.Method = "unsupported"
-	if policy.Validate() == nil || job.ValidFor(policy) {
+	if policy.Validate() == nil || job.ValidFor(policy, time.Now()) {
 		t.Fatal("unknown method")
 	}
 	pub.Method = "git_push"
 	pub.Verifier = "unsupported"
-	if policy.Validate() == nil || job.ValidFor(policy) {
+	if policy.Validate() == nil || job.ValidFor(policy, time.Now()) {
 		t.Fatal("unknown verifier")
 	}
 }

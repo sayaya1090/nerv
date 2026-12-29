@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -39,9 +40,9 @@ func EvaluateReleaseReadinessJSON(raw string) string {
 		if env == "" {
 			env = in.Release.Deployment.Environment
 		}
-		rep = in.Release.CheckStageReadiness(sid, env, in.Issues, in.ResolvedDecisions)
+		rep = in.Release.CheckStageReadiness(sid, env, in.Issues, in.ResolvedDecisions, time.Now())
 	} else {
-		rep = in.Release.CheckReadiness(in.Issues, in.ResolvedDecisions)
+		rep = in.Release.CheckReadiness(in.Issues, in.ResolvedDecisions, time.Now())
 	}
 	blockers := rep.Blockers
 	if blockers == nil {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -275,8 +274,8 @@ func (s *Service) ResolveDefaultBranchForRepo(repoID string) string {
 	return s.repoDefaultBranch(context.Background(), repoID, "", zone.Secure)
 }
 
-func validCaseBranch(branch string) bool {
-	return branch != "" && branch != "HEAD" && !strings.HasPrefix(branch, "-") && !strings.HasPrefix(branch, "refs/") && exec.Command("git", "check-ref-format", "refs/heads/"+branch).Run() == nil
+func (s *Service) validCaseBranch(ctx context.Context, branch string) bool {
+	return branch != "" && branch != "HEAD" && !strings.HasPrefix(branch, "-") && !strings.HasPrefix(branch, "refs/") && s.repository.Read != nil && s.repository.Read.ValidRef(ctx, "refs/heads/"+branch) == nil
 }
 
 func (s *Service) repoDefaultBranch(ctx context.Context, repoID, workspace string, z zone.Zone) string {
@@ -301,7 +300,7 @@ func (s *Service) repoDefaultBranch(ctx context.Context, repoID, workspace strin
 		}
 	}
 	if configured != "" {
-		if validCaseBranch(configured) {
+		if s.validCaseBranch(ctx, configured) {
 			return configured
 		}
 		return ""
@@ -323,7 +322,7 @@ func (s *Service) repoDefaultBranch(ctx context.Context, repoID, workspace strin
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
 			branch, err := reader.RepositoryDefaultBranch(ctx)
-			if err != nil || !validCaseBranch(branch) {
+			if err != nil || !s.validCaseBranch(ctx, branch) {
 				return ""
 			}
 			return branch
@@ -340,11 +339,11 @@ func (s *Service) repoDefaultBranch(ctx context.Context, repoID, workspace strin
 	if root == "" {
 		return ""
 	}
-	git := func(args ...string) (string, error) {
-		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...).Output()
-		return strings.TrimSpace(string(out)), err
+	repo := s.repository.Read
+	if repo == nil {
+		return ""
 	}
-	refs, err := git("for-each-ref", "--format=%(refname)%09%(symref)", "refs/remotes")
+	refs, err := repo.RemoteRefs(ctx, root)
 	if err != nil {
 		return ""
 	}
@@ -356,7 +355,7 @@ func (s *Service) repoDefaultBranch(ctx context.Context, repoID, workspace strin
 			continue
 		}
 		name, ok := strings.CutPrefix(target, prefix)
-		if !ok || !validCaseBranch(name) || branch != "" && branch != name {
+		if !ok || !s.validCaseBranch(ctx, name) || branch != "" && branch != name {
 			return ""
 		}
 		branch = name
@@ -365,14 +364,14 @@ func (s *Service) repoDefaultBranch(ctx context.Context, repoID, workspace strin
 		return branch
 	}
 	// An isolated repository with a single branch has no remote write target.
-	if remotes, err := git("remote"); err == nil && remotes == "" && refs == "" {
-		if local, err := git("for-each-ref", "--format=%(refname:strip=2)", "refs/heads"); err == nil {
+	if remotes, err := repo.Remotes(ctx, root); err == nil && remotes == "" && refs == "" {
+		if local, err := repo.LocalBranches(ctx, root); err == nil {
 			// Concurrent work cells add temporary branches while peers resolve their base.
 			for _, name := range strings.Split(local, "\n") {
 				if strings.HasPrefix(name, "nerv/work/") {
 					continue
 				}
-				if branch != "" || !validCaseBranch(name) {
+				if branch != "" || !s.validCaseBranch(ctx, name) {
 					return ""
 				}
 				branch = name
@@ -514,14 +513,17 @@ func (s *Service) ReconcileStalledAgentClarifyCases(ctx context.Context) error {
 // cleanEphemeralHarnessBookkeeping removes untracked harness-internal bookkeeping files (such as `.magi/experience/*`
 // and untracked `SESSION_SUMMARY.md` emitted automatically at Magi turn teardown) before `CommitWorkCell` so a pure
 // investigation/clarification turn never produces a phantom commit on the target branch or bypasses Inbox escalation.
-func cleanEphemeralHarnessBookkeeping(cellPath string) {
+func (s *Service) cleanEphemeralHarnessBookkeeping(ctx context.Context, cellPath string) {
+	if s.repository.Read == nil {
+		return
+	}
 	if strings.TrimSpace(cellPath) == "" {
 		return
 	}
-	if exec.Command("git", "-C", cellPath, "ls-files", "--error-unmatch", ".magi").Run() != nil {
+	if tracked, err := s.repository.Read.Tracked(ctx, cellPath, ".magi"); err == nil && !tracked {
 		_ = os.RemoveAll(filepath.Join(cellPath, ".magi"))
 	}
-	if exec.Command("git", "-C", cellPath, "ls-files", "--error-unmatch", "SESSION_SUMMARY.md").Run() != nil {
+	if tracked, err := s.repository.Read.Tracked(ctx, cellPath, "SESSION_SUMMARY.md"); err == nil && !tracked {
 		_ = os.Remove(filepath.Join(cellPath, "SESSION_SUMMARY.md"))
 	}
 }
