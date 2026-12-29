@@ -113,6 +113,7 @@ type Service struct {
 	deploymentTier        string
 	declass               port.Declassifier
 	repository            port.RepositoryPorts
+	sessionStores         map[string]port.SessionCatalog
 	workdirFS             port.WorkdirFS
 	cells                 port.CellProvider
 	consultCells          port.CellProvider
@@ -202,6 +203,12 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 	}
 	svc.scheduler = newScheduler(svc, SchedulerConfig{})
 	return svc
+}
+
+// WithSessionStores binds trusted native storage adapters at startup.
+func (s *Service) WithSessionStores(stores map[string]port.SessionCatalog) *Service {
+	s.sessionStores = maps.Clone(stores)
+	return s
 }
 
 // WithRepositoryPorts installs the host's repository capabilities before service use.

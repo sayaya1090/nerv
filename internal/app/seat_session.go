@@ -698,7 +698,7 @@ func (s *Service) SearchSeatSessions(ctx context.Context, readerZone zone.Zone, 
 		}
 		if readerZone == zone.Secure && st.Zone == zone.Secure && cand.SessionID != "default" && harnessTranscriptScans < 40 {
 			harnessTranscriptScans++
-			for _, ht := range s.LoadHarnessSessionTurns(st, cand.SessionID, 40) {
+			for _, ht := range s.loadHarnessSessionTurns(ctx, st, cand.SessionID, 40) {
 				turnTexts = append(turnTexts, ht.Question, ht.Answer)
 			}
 		}

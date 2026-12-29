@@ -18,6 +18,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/runner"
+	"github.com/sayaya1090/nerv/internal/adapter/sessionstore"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -209,7 +210,7 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := app.NewService(st, declass.New()).WithRepos(map[string]string{
+	svc := app.NewService(st, declass.New()).WithSessionStores(sessionstore.Local()).WithRepos(map[string]string{
 		"alpha":  realRepoA,
 		"beta":   realRepoB,
 		"portal": realRepoSpace,

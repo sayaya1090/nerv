@@ -223,7 +223,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	loadTurns := sync.OnceValue(func() []SeatInquiry {
 		var sessionTurns []SeatInquiry
 		if st.Zone == zone.Secure && sessID != "default" {
-			sessionTurns = append(sessionTurns, s.LoadHarnessSessionTurns(st, sessID, 6)...)
+			sessionTurns = append(sessionTurns, s.loadHarnessSessionTurns(ctx, st, sessID, 6)...)
 		}
 		priorTurns := s.seatHistory(st)
 		for _, turn := range priorTurns {

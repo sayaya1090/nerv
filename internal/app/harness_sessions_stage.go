@@ -12,7 +12,6 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -319,7 +318,7 @@ func (s *Service) invalidateHarnessSessionCaches(delegateName, repoPath string, 
 // StageExistingHarnessSession imports repository-scoped native sessions into the
 // seat home. JSONL sessions can publish a compatible suffix after a successful turn.
 func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.Seat, sessionID, workdir string) (bool, func()) {
-	if st.Zone != zone.Secure {
+	if st.Zone != zone.Secure || ctx.Err() != nil {
 		return false, nil
 	}
 	cleanSess := strings.TrimSpace(sessionID)
@@ -458,56 +457,11 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 		if root == "" {
 			return false, nil
 		}
-		dbPath := filepath.Join(root, "conversation_summaries.db")
-		escapedID := strings.ReplaceAll(cleanSess, "'", "''")
-		rawJSON, qErr := querySQLiteJSON(ctx, dbPath,
-			"SELECT workspace_uris, parent_conversation_id, nesting_depth, killed FROM conversation_summaries WHERE conversation_id = '"+escapedID+"' LIMIT 1;")
-		if qErr != nil || len(strings.TrimSpace(string(rawJSON))) == 0 {
-			return false, nil
-		}
-		var rows []struct {
-			WorkspaceURIs        string `json:"workspace_uris"`
-			ParentConversationID string `json:"parent_conversation_id"`
-			NestingDepth         int    `json:"nesting_depth"`
-			Killed               int    `json:"killed"`
-		}
-		if json.Unmarshal(rawJSON, &rows) != nil || len(rows) == 0 {
-			return false, nil
-		}
-		row := rows[0]
-		if strings.TrimSpace(row.ParentConversationID) != "" || row.NestingDepth != 0 || row.Killed != 0 || !workspaceURIsMatchRepo(row.WorkspaceURIs, repoPath) {
+		store, row, ok := s.scopedNativeSession(ctx, root, repoPath, cleanSess)
+		if !ok || store.ImportSnapshot(ctx, root, sessionHome, row) != nil || ctx.Err() != nil {
 			return false, nil
 		}
 		sbAgyRoot := filepath.Join(sessionHome, ".gemini", "antigravity-cli")
-		hostConvDB := filepath.Join(root, "conversations", cleanSess+".db")
-		sbConvDB := filepath.Join(sbAgyRoot, "conversations", cleanSess+".db")
-		isSQLiteConv := true
-		if _, stErr := os.Stat(hostConvDB); stErr != nil {
-			hostConvDB = filepath.Join(root, "conversations", cleanSess+".pb")
-			sbConvDB = filepath.Join(sbAgyRoot, "conversations", cleanSess+".pb")
-			isSQLiteConv = false
-		}
-		hConvInfo, hErr := os.Stat(hostConvDB)
-		if hErr != nil || !hConvInfo.Mode().IsRegular() {
-			return false, nil
-		}
-		// Native AGY databases can be edited concurrently by a terminal process.
-		// Keep the imported continuation in the seat home and never replace that live database.
-		if _, err := os.Stat(sbConvDB); os.IsNotExist(err) {
-			if isSQLiteConv {
-				if backupSQLiteConvDB(ctx, hostConvDB, sbConvDB, 0600) != nil {
-					return false, nil
-				}
-			} else if !importSessionFile(hostConvDB, sbConvDB) {
-				return false, nil
-			}
-		}
-		if isSQLiteConv {
-			summaries := filepath.Join(sbAgyRoot, "conversation_summaries.db")
-			if syncAgySummarySingleRow(ctx, dbPath, summaries, cleanSess, true) != nil {
-				return false, nil
-			}
-		}
 		for _, name := range []string{"transcript.jsonl", "transcript_full.jsonl"} {
 			rel := filepath.Join("brain", cleanSess, ".system_generated", "logs", name)
 			importSessionFile(filepath.Join(root, rel), filepath.Join(sbAgyRoot, rel))
@@ -515,48 +469,6 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 		return writeSessionHomeBinding(sessionHome, del, cleanSess, effWorkdir), nil
 	}
 	return false, nil
-}
-
-func backupSQLiteConvDB(ctx context.Context, srcDB, dstDB string, perm os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(dstDB), 0o700); err != nil {
-		return err
-	}
-	if sqliteBin, err := exec.LookPath("sqlite3"); err == nil {
-		escDst := strings.ReplaceAll(dstDB, "'", "''")
-		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(cctx, sqliteBin, "-cmd", ".timeout 3000", srcDB, ".backup '"+escDst+"'")
-		if cmd.Run() == nil {
-			if perm != 0 {
-				_ = os.Chmod(dstDB, perm)
-			}
-			return nil
-		}
-	}
-	return writeAtomicFileCopy(srcDB, dstDB, perm)
-}
-
-func syncAgySummarySingleRow(ctx context.Context, srcSummariesDB, dstSummariesDB, convID string, ensureSchema bool) error {
-	sqliteBin, err := exec.LookPath("sqlite3")
-	if err != nil {
-		return err
-	}
-	if _, sErr := os.Stat(srcSummariesDB); sErr != nil {
-		return sErr
-	}
-	if err := os.MkdirAll(filepath.Dir(dstSummariesDB), 0o700); err != nil {
-		return err
-	}
-	escSrc := strings.ReplaceAll(srcSummariesDB, "'", "''")
-	escID := strings.ReplaceAll(convID, "'", "''")
-	var sql strings.Builder
-	if ensureSchema {
-		sql.WriteString("CREATE TABLE IF NOT EXISTS `conversation_summaries` (`conversation_id` text,`title` text NOT NULL DEFAULT \"\",`preview` text NOT NULL DEFAULT \"\",`step_count` integer NOT NULL DEFAULT 0,`last_modified_time` datetime NOT NULL,`workspace_uris` text NOT NULL,`status` text NOT NULL DEFAULT \"\",`source` text NOT NULL DEFAULT \"\",`project_id` text NOT NULL DEFAULT \"\",`agent_name` text NOT NULL DEFAULT \"\",`parent_conversation_id` text NOT NULL DEFAULT \"\",`nesting_depth` integer NOT NULL DEFAULT 0,`battle_id` text NOT NULL DEFAULT \"\",`winning_conversation_id` text NOT NULL DEFAULT \"\",`not_fully_idle` numeric NOT NULL DEFAULT false,`killed` numeric NOT NULL DEFAULT false,`last_user_input_time` datetime NOT NULL,`last_user_input_step_index` integer NOT NULL DEFAULT -1,`app_data_dir` text NOT NULL DEFAULT \"\",`raw_summary` blob,`group_id` text NOT NULL DEFAULT \"\",PRIMARY KEY (`conversation_id`));")
-	}
-	fmt.Fprintf(&sql, "ATTACH DATABASE '%s' AS srcdb; INSERT OR REPLACE INTO main.conversation_summaries SELECT * FROM srcdb.conversation_summaries WHERE conversation_id = '%s'; DETACH DATABASE srcdb;", escSrc, escID)
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	return exec.CommandContext(cctx, sqliteBin, "-cmd", ".timeout 3000", dstSummariesDB, sql.String()).Run()
 }
 
 // LoadSeatSessionTranscript returns combined `/resume` harness turns + NERV SeatInquiry turns for `(seatID, sessionID)`.
@@ -597,7 +509,7 @@ func (s *Service) LoadSeatSessionTranscript(ctx context.Context, readerZone zone
 	}
 	var out []SeatInquiry
 	if st.Zone == zone.Secure && sessID != "default" {
-		harnessTurns := s.LoadHarnessSessionTurns(st, sessID, 25)
+		harnessTurns := s.loadHarnessSessionTurns(ctx, st, sessID, 25)
 		keep := make([]bool, len(harnessTurns))
 		for i := range keep {
 			keep[i] = true
