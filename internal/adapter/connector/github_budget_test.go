@@ -43,10 +43,15 @@ func TestGitHubBudgetPOST(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Date(2026, 12, 29, 3, 0, 0, 0, time.UTC)
 			reset := now.Add(120 * time.Second)
-			var hits atomic.Int32
+			var hits, posts atomic.Int32
 			g := budgetFixture(t, func(w http.ResponseWriter, r *http.Request) {
 				hits.Add(1)
 				if r.Method == "POST" {
+					if posts.Add(1) > 1 {
+						w.WriteHeader(201)
+						fmt.Fprint(w, `{"number":7,"html_url":"https://github.com/org/repo/pull/7","head":{"ref":"fix"},"base":{"ref":"main"}}`)
+						return
+					}
 					w.Header().Set("Retry-After", tc.retry)
 					w.Header().Set("X-RateLimit-Remaining", tc.remaining)
 					w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
@@ -61,25 +66,42 @@ func TestGitHubBudgetPOST(t *testing.T) {
 				}
 			})
 			g.nowFn = func() time.Time { return now }
-			_, err := g.CreatePullRequest(t.Context(), port.CreatePRRequest{HeadBranch: "fix", BaseBranch: "main", Title: "change"})
+			req := port.CreatePRRequest{HeadBranch: "fix", BaseBranch: "main", Title: "change"}
+			_, err := g.CreatePullRequest(t.Context(), req)
 			if err == nil || !strings.Contains(err.Error(), tc.reason) || strings.Contains(err.Error(), "SECRET") || hits.Load() != 2 {
 				t.Fatal(err, hits.Load())
 			}
+			if posts.Load() != 1 {
+				t.Fatal("unexpected POST retry")
+			}
+			t.Logf("first POST=%d retries=%d error=%v", tc.code, posts.Load()-1, err)
 			if tc.wait != 0 {
 				if !strings.Contains(err.Error(), now.Add(tc.wait).Format(time.RFC3339)) {
 					t.Fatal(err)
 				}
+				now = now.Add(tc.wait - time.Nanosecond)
 				if _, e := g.GetPullRequestSummary(t.Context(), 1); e == nil {
 					t.Fatal("GET during cooldown")
 				}
 				if e := g.doPOST(t.Context(), g.prof.APIBaseURL, nil); e == nil || hits.Load() != 2 {
 					t.Fatal(e, hits.Load())
 				}
-				now = now.Add(tc.wait)
+				t.Logf("wait=%s cooldown outbound=%d", tc.wait, hits.Load()-2)
+				now = now.Add(time.Nanosecond)
 			}
 			if _, e := g.GetPullRequestSummary(t.Context(), 1); e != nil || hits.Load() != 3 {
 				t.Fatal(e, hits.Load())
 			}
+			if tc.wait > 0 {
+				pr, e := g.CreatePullRequest(t.Context(), req)
+				if e != nil || pr.Number != 7 || posts.Load() != 2 || hits.Load() != 5 {
+					t.Fatal(pr, e, posts.Load(), hits.Load())
+				}
+				t.Logf("recovered at %s GET=200 POST=201 PR=#%d", now.Format(time.RFC3339), pr.Number)
+			} else if posts.Load() != 1 {
+				t.Fatal("permission failure triggered another POST")
+			}
+
 		})
 	}
 }
@@ -101,6 +123,7 @@ func TestGitHubBudgetRecovery(t *testing.T) {
 	g.nowFn = func() time.Time { return now }
 	for i, wait := range []time.Duration{time.Minute, 2 * time.Minute, 0, time.Minute} {
 		_, err := g.GetPullRequestSummary(t.Context(), 1)
+		t.Logf("attempt=%d wait=%s err=%v", i+1, wait, err)
 		if wait == 0 {
 			if err != nil {
 				t.Fatal(err)

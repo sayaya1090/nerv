@@ -13,6 +13,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/connector"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -20,9 +21,16 @@ import (
 // Two overlapping views plus one subsequent refresh. Two merged PRs, two
 // open on the same SHA. Running CI must prevent an actual merge.
 func TestGitHubReleaseOverlap(t *testing.T) {
+	prs, ci, refs, peak, merged, hits := measureReleaseOverlap(t)
+	if merged != 2 || prs > 8 || ci > 4 || refs != 3 || peak > 6 || hits != 2 {
+		t.Fatal("unexpected duplicate traffic or merged PR cache miss")
+	}
+}
+
+func measureReleaseOverlap(t *testing.T) (prs, ci, refs, peak, merged, hits int) {
 	s, _, rel := newBranchGuardFixture(t, 1, 2, 3, 4)
 	var mu sync.Mutex
-	var active, peak, prs, ci, refs, merged int
+	var active int
 	sha := strings.Repeat("b", 40)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -75,13 +83,22 @@ func TestGitHubReleaseOverlap(t *testing.T) {
 	if len(result.SkippedPRs) != 2 || result.MergedCount != 0 {
 		t.Fatalf("%+v", result)
 	}
+	// Both operations have returned. No in-flight request can serve this
+	// refresh. Only the two completed PRs are eligible for a stored hit.
+	mu.Lock()
+	beforeMerged, beforePR, beforeCI := merged, prs, ci
+	mu.Unlock()
 	inspect()
 	mu.Lock()
 	defer mu.Unlock()
-	t.Logf("PR GET=%d/12 CI GET=%d/6 branch GET=%d/3 peak=%d avoided=%d/18 merged reused=%d/6", prs, ci, refs, peak, 18-prs-ci, 6-merged)
-	if merged != 2 || prs > 8 || ci > 4 || refs != 3 || peak > 6 {
-		t.Fatal("duplicate release traffic")
+	hits = 2 - (merged - beforeMerged)
+	if prs-beforePR != 4-hits || ci == beforeCI {
+		t.Fatal("mutable PR or CI was not refreshed")
 	}
+	t.Logf("PR GET=%d/12 CI GET=%d/6 branch GET=%d/3 peak=%d avoided=%d/18", prs, ci, refs, peak, 18-prs-ci)
+	t.Logf("warm merged cache hits=%d/2 (%.1f%%), warm all PR hits=%d/4 (%.1f%%), warm CI GET=%d", hits, 100*float64(hits)/2, hits, 100*float64(hits)/4, ci-beforeCI)
+	return
+
 }
 
 // Auto-merge must not trust a prior inspection if the branch or CI moved.
@@ -146,5 +163,34 @@ func TestGitHubReleaseFinalGuard(t *testing.T) {
 				t.Fatalf("PR %d CI %d PUT %d result %+v", prs.Load(), ci.Load(), writes.Load(), result)
 			}
 		})
+	}
+}
+
+func TestGitHubPermissionNoReleaseRetry(t *testing.T) {
+	s, _, rel := newBranchGuardFixture(t)
+	var reads, writes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			reads.Add(1)
+			fmt.Fprint(w, `{"number":42,"state":"open"}`)
+		case http.MethodPatch:
+			writes.Add(1)
+			w.WriteHeader(403)
+			fmt.Fprint(w, `{"message":"Resource not accessible by integration"}`)
+		default:
+			t.Errorf("unexpected method %s", r.Method)
+		}
+	}))
+	defer srv.Close()
+	g, err := connector.NewGitHubConnector(config.IntegrationProfile{Name: "gh", Provider: "github", Zone: zone.Secure, Repo: "org/repo", APIBaseURL: srv.URL, AllowOutboundPush: true}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.WithConnectors(map[string]port.ExternalConnector{"gh": g})
+	reason, closed := s.closeExternalIssueOnRelease(t.Context(), rel, delivery.Issue{IssueID: "ISS-42", Zone: zone.Secure, ExternalRef: "github:org/repo#42", SourceConnector: "gh", Status: delivery.IssueReleased})
+	t.Logf("GET=%d PATCH=%d closed=%t reason=%s", reads.Load(), writes.Load(), closed, reason)
+	if closed || reads.Load() != 1 || writes.Load() != 1 || !strings.Contains(reason, "403") {
+		t.Fatal("permission failure retried or misclassified")
 	}
 }
