@@ -10,6 +10,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/capability"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
@@ -32,6 +33,7 @@ const sessionCookieName = "__nerv_session"
 
 // Config parameterizes the Go BFF + WebSocket server (`cmd/nerv-web`, docs/WEB_UI.md §5).
 type Config struct {
+	Capabilities            *capability.Registry
 	IdentityProvider        IdentityProvider
 	UserFile                string
 	OIDCFile                string
@@ -103,6 +105,7 @@ type caseIdemEntry struct {
 }
 
 type Server struct {
+	capabilities    *capability.Registry
 	quotas          providerQuotaCache
 	magiControls    delegate.MagiControlClient
 	sessionControls *delegate.SessionControlRegistry
@@ -226,6 +229,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		_ = svc.ReconcileStalledAgentClarifyCases(bgCtx)
 	}
 	s := &Server{
+		capabilities: cfg.Capabilities,
 		authState: authState{
 			oidcFile:             cfg.OIDCFile,
 			envOIDC:              cfg.EnvironmentOIDC,

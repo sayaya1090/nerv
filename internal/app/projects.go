@@ -168,6 +168,10 @@ func (s *Service) UpsertProject(ctx context.Context, p delivery.Project) (delive
 			}
 		}
 	}
+	if err := s.checkStageLocked(p); err != nil {
+		s.cfgMu.Unlock()
+		return delivery.Project{}, err
+	}
 	s.projects[p.ProjectID] = p
 	p.VerificationRunners = slices.Clone(p.VerificationRunners)
 	s.cfgMu.Unlock()
