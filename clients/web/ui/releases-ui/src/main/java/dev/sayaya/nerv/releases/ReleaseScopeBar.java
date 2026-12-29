@@ -255,9 +255,14 @@ final class ReleaseScopeBar {
         chip.className = "release-scope-chip";
         String dispLabel = ver.isEmpty() ? rid : ver;
         String stateLbl = Releases.releaseStateLabel(state);
-        chip.setAttribute("label", dispLabel);
+        boolean isBackMerging = "back_merging".equals(state);
+        String chipText = isBackMerging ? (dispLabel + " · " + stateLbl) : dispLabel;
+        chip.setAttribute("label", chipText);
         chip.setAttribute("aria-label", stateLbl.isEmpty() ? dispLabel : (dispLabel + " · " + stateLbl));
         chip.title = stateLbl.isEmpty() ? dispLabel : (dispLabel + " (" + stateLbl + ")");
+        if (isBackMerging) {
+            chip.setAttribute("data-state", "back_merging");
+        }
         String dotTone = "released".equals(state) ? "done"
                 : ("rolled_back".equals(state) || "failed".equals(state) || "deploy_failed".equals(state) || "rollback_failed".equals(state) ? "error" : "active");
         HTMLElement dot = add(chip, "span", "");
