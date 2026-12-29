@@ -223,7 +223,8 @@ def scope_for(overview, sha):
 def scripts(sha):
     return {name: digest(sp.check_output(["git", "--no-replace-objects", "show", sha + ":" + name],
                                         cwd=ROOT, env=dict(os.environ, GIT_NO_LAZY_FETCH="1")))
-            for name in ("scripts/nerv-self-deploy.sh", "clients/web/ui/demo/build-demo.mjs")} | {
+            for name in ("scripts/nerv-self-deploy.sh", "scripts/self_deploy_guard.py",
+                         "clients/web/ui/demo/build-demo.mjs")} | {
         name: digest((ROOT / name).read_bytes())
         for name in ("scripts/verify-out-of-band.py", "scripts/offline_publish.py")}
 

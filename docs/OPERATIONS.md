@@ -277,8 +277,31 @@ output_tokens = 4096
 
 ## 9. 자가배포(`script` 마일스톤) 및 셀프 호스티드 CI 러너 운영
 
-- **로컬 자가배포 (`scripts/nerv-self-deploy.sh`)**: `nerv-post-prod` 스테이지의 `script` 모드(`detached = true`) 관문은 머지된 `main` 브랜치를 로컬에 반영한 뒤 GWT 콘솔 변경 시 `assembleConsole`을 실행하고 `nerv`·`nerv-web` 바이너리를 임시 경로에 빌드해 `nerv.prev` 백업 후 원자적 교체·OS 서비스 매니저(`launchd`/`systemd`) 독립 재시작·`/healthz` 헬스체크를 수행합니다. 결과는 `NERV_RECEIPT_PATH` 영수증 파일로 기록되어 재시작 후 자동 정산됩니다.
+- **로컬 자가배포 (`scripts/nerv-self-deploy.sh`)**: `nerv-post-prod` 스테이지의 `script` 모드(`detached = true`) 관문은 머지된 `main` 브랜치를 로컬에 반영한 뒤 GWT 콘솔 변경 시 `assembleConsole`을 실행하고 `nerv`·`nerv-web` 바이너리를 임시 경로에 빌드해 `nerv.prev`·`nerv-web.prev` 백업 후 파일별 원자적 교체·OS 서비스 매니저(`launchd`/`systemd`) 독립 재시작·`/healthz` 헬스체크를 수행합니다. 결과는 `NERV_RECEIPT_PATH` 영수증 파일로 기록되어 재시작 후 자동 정산됩니다.
 - **셀프 호스티드 GitHub Actions 러너**: 비공개 저장소의 Actions 무료 분 한도와 무관하게 안정적으로 검증·배포하기 위해 `.github/workflows/*.yml`(`ci.yml`, `console-demo-pages.yml`, `release-notes.yml`, `release-tag.yml`)은 로컬 셀프 호스티드 러너에서 실행되며, 병렬 실행 충돌 방지를 위해 데모 스모크 서버는 임시(ephemeral) localhost 포트를 동적 할당합니다.
+
+**로컬 복구 사전 점검 (#1254)**
+
+서비스를 등록한 사용자로 아래 두 명령을 실행한다. 둘 다 읽기 전용이다. `run --dry-run`은 저장소 정렬과 영수증 쓰기를 수행하므로 이 점검에 사용하지 않는다.
+
+1. 서비스 관리자에서 확인한 실제 설치 디렉터리의 절대 경로를 `NERV_BIN_DIR`로 지정한다. macOS는 `NERV_SERVICE_LABEL`에 launchd 등록명, Linux는 `NERV_SYSTEMD_UNIT`에 사용자 서비스의 전체 unit 이름을 지정한다. 예전 기본 등록명이 현재 인스턴스와 같다고 가정하지 않는다. 자동 실행 환경에도 같은 값을 전달한다.
+2. 교체 전에 서비스만 확인한다. macOS는 `launchctl print gui/<uid>/<label>`의 도메인·등록명·program을, Linux는 `systemctl --user show`의 Id·LoadState·ExecStart를 대조한다. 직접 등록한 `$NERV_BIN_DIR/nerv-web` 하나만 허용한다. 래퍼, 별칭, 다른 로그인 세션, 권한 부족이면 해당 계정과 등록 정보를 관리자에게 확인한다. 이름 추측이나 임의 재시작으로 우회하지 않는다.
+
+```sh
+bash scripts/nerv-self-deploy.sh check-service --bin-dir "${NERV_BIN_DIR:?}"
+```
+
+3. 자가배포는 기존 CLI와 웹이 모두 있는 환경에서만 사용한다. 두 실행본의 `--version` 버전·커밋이 일치해야 한다. 사용자 지정 빌드도 `BINARY_NEW`와 `WEB_BINARY_NEW` 양쪽을 생성해야 한다. 교체 직전 `nerv.prev.json`에 시각·서비스·경로·릴리즈 ID·후보 SHA·기존 두 버전과 커밋·교체 전후 SHA256을 기록한다. 헬스체크와 쌍 검증 성공 시 로컬 성공 영수증 `nerv.last-healthy.json`을 남긴다. 다음 교체 시 서비스·경로·두 해시가 일치해야 이 영수증을 백업 기록에 포함한다. 기존 설치에 로컬 성공 영수증이 없으면 `previous_receipt`는 null이다. 이 경우 직전 정상 여부는 해당 버전의 성공 영수증과 상태 관측 기록으로 별도 확인한다.
+4. **복원 전** 현재 배포의 신뢰된 영수증에서 `release_id`, `candidate_sha`(40자리), `backup_manifest_sha256`을 각각 `NERV_RELEASE_ID`, `NERV_CANDIDATE_SHA`, `NERV_BACKUP_MANIFEST_SHA256`으로 전달한다. 정산 후 임시 영수증이 삭제되므로 배포 시 로그의 `Backup receipt` 행도 따로 보관한다. 검사 대상 파일에서 기대 해시를 다시 계산해 입력하지 않는다.
+
+```sh
+bash scripts/nerv-self-deploy.sh check-recovery --bin-dir "${NERV_BIN_DIR:?}"
+```
+
+5. 종료 코드 0은 등록 정보와 현재 설치본·백업 쌍의 일치만 뜻한다. `missing`은 누락·비정상 경로, `mixed`는 한쪽 불일치, `stale`은 두 백업 또는 기록의 불일치다. 기존 영수증이 없거나 현재 실행 파일이 변경된 경우에도 중단한다. 같은 배포의 검증된 원본 쌍과 독립적인 증빙을 확보한다. 백업 파일은 버전 조회를 위해 실행하지 않는다.
+6. 자동 복구 시에도 두 파일을 모두 임시 복사해 검증한 뒤 개별 교체하고 다시 검증한다. 두 번의 이름 변경 전체가 한 트랜잭션은 아니므로 중간 I/O 실패 시 재시작하지 않고 두 경로를 재점검한다. `rolled_back=true`는 파일 복원을 뜻한다. 실제 서비스 복귀는 재시작 결과와 헬스체크로 확인한다. 수동 운영 중단·복원은 별도 승인 대상이다.
+
+격리 회귀 검사는 `python3 -B -m unittest discover -s scripts -p 'test_self_deploy_guard.py' -v`로 실행한다.
 
 **운영 승격 전 독립 교체 훈련 (`out-of-band-deploy`)**
 
@@ -290,7 +313,7 @@ GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" \
   python3 scripts/verify-out-of-band.py "$candidate" v0.10.101 > drill.jsonl
 ```
 
-스크립트는 임시 로컬 복제본과 전용 HOME, 빈 상태 디렉터리, 루프백 포트를 사용한다. 동일 소스에 식별용 콘솔을 넣은 기준 서버를 종료하고 후보의 `nerv-self-deploy.sh run`으로 두 바이너리를 빌드·교체한다. OS 서비스 재시작 명령만 훈련용 신호로 대체한다. 서버 중단 중 백업과 두 바이너리의 버전·해시를 확인하고 정적 데모를 빌드한다. 별도 루프백 서버에 복사한 데모의 HTML, 모의 API, 콘솔 JS 응답을 원본과 대조한다. 새 서버의 헬스체크, 영수증, 내장 `console.js` 원본 대조를 거친 뒤 임시 환경을 삭제한다.
+스크립트는 임시 로컬 복제본과 전용 HOME, 빈 상태 디렉터리, 루프백 포트를 사용한다. 동일 소스에 식별용 콘솔을 넣은 기준 서버를 종료하고 후보의 `nerv-self-deploy.sh run`으로 두 바이너리를 빌드·교체한다. 서비스 관리자 조회는 임시 명령으로, 재시작은 훈련용 신호로 대체한다. 복원 직전에 훈련 영수증으로 check-recovery를 실행한다. 서버 중단 중 백업과 두 바이너리의 버전·해시를 확인하고 정적 데모를 빌드한다. 별도 루프백 서버에 복사한 데모의 HTML, 모의 API, 콘솔 JS 응답을 원본과 대조한다. 새 서버의 헬스체크, 영수증, 내장 `console.js` 원본 대조를 거친 뒤 임시 환경을 삭제한다.
 
 - 종료 코드 0과 `local_drill_passed`를 모두 확인한다. Release QA에 JSONL의 실행 ID, SHA, UTC 시각, 종료·교체·재기동 이벤트와 해시를 전달한다. 로컬 결과로 운영 배포 영수증을 작성하거나 마일스톤을 자동 통과시키지 않는다.
 - 후보 확인 후 임시 경로의 `nerv.prev`, `nerv-web.prev`를 복원하고 실행 권한과 해시, 기준 서버의 헬스체크와 콘솔 응답을 확인한다. `backup_restored`는 격리 환경의 결과다. 운영 백업 경로와 서비스 관리자 접근 권한은 별도로 확인한다.
