@@ -21,17 +21,32 @@
 
 | 경로 | 메뉴 | 역할 |
 |---|---|---|
-| `/dashboard` | 대시보드 | 내 조치 필요, 업무 흐름, 릴리즈 상태 확인 |
+| `/dashboard` | 대시보드 | 상단 도구 바로 아래 컴패니언 업무 현황, 이어서 업무 흐름과 릴리즈 상태 확인 |
 | `/inbox` | 결정 수신함 | 에이전트 질문, 원격 노드 핸드오프 승인, 릴리즈 배포/예외 승인 결정 카드 처리 (`.inbox-inline-preview` 인라인 근거 미리보기 지원) |
 | `/work` | 업무 | 전체 업무, 케이스, 루틴, 실행 이력 |
 | `/companions` | 컴패니언 | 상세의 업무 탭에서 담당 업무와 실행 이력 조회 |
 | `/releases` | 릴리즈 및 배포 | 릴리즈 파이프라인 보드(`/releases`, 상세 상단 `#release-primary-cta-bar` · 후보 SHA/브랜치 원클릭 복사 · `.card-meta-details`), 새 릴리즈 작성(`/releases/new`, 포함 케이스 PR 자동 Merge `#new-rel-auto-merge` · 실시간 진행 다이얼로그 및 충돌 자동 해소·재머지), 릴리즈 편집(`/releases/<REL-ID>/edit`), 배포 스테이지 관리(`/releases/stages`) |
-| `/agents` | 컴패니언 › 런타임 · 스케줄러 (`RUNTIMES`) | `#companion-subtabs` 하위 탭: 실행 중인 컴패니언 프로세스 모니터링(상태별 필터 칩 + 검색) 및 **통합 스케줄러 정본 화면**(`#scheduler-panel`, 시스템 잡 + 컴패니언 자율 루틴 CRUD `#scheduler-routines-section` · `#routine-editor-form`, `/agents?seat=<id>&new_routine=1` 딥링크 및 자동 스크롤 지원) |
+| `/agents` | 컴패니언 › 런타임 / Runtimes | `#companion-subtabs` 하위 탭: 실행 중인 컴패니언 프로세스 모니터링(상태별 필터 칩 + 검색) 및 **통합 스케줄러 정본 화면**(`#scheduler-panel`, 시스템 잡 + 컴패니언 자율 루틴 CRUD `#scheduler-routines-section` · `#routine-editor-form`, `/agents?seat=<id>&new_routine=1` 딥링크 및 자동 스크롤 지원) |
 | `/hub` | 산출물 허브 (`ARTIFACTS`) | 좌측 경로 트리(검색/상태 필터/버전 전환)와 우측 컨플루언스형 마크다운 문서 본문 열람, 비식별 반출 요청, 하단 파생 계보 그래프 |
-| `/cost` | 컴패니언 › 비용 · 품질 (`TELEMETRY`) | `#companion-subtabs` 하위 탭: 컴패니언(`COMPANION EFFICIENCY`)/하네스/케이스/릴리즈별 토큰 사용량 및 비용 통계 (기간 필터 칩: 전체/최근 7일/최근 30일 + 대상 검색) |
+| `/cost` | 컴패니언 › 비용 · 품질 / Cost & quality | `#companion-subtabs` 하위 탭: 컴패니언(`COMPANION EFFICIENCY`)/하네스/케이스/릴리즈별 토큰 사용량 및 비용 통계 (기간 필터 칩: 전체/최근 7일/최근 30일 + 대상 검색) |
 | `/settings` | 설정 및 진단 (`SETTINGS`) | 노드 관리 4개 위계 카테고리 탭(`노드 상태·핵심 정책` / `워크스페이스·운영 자원` / `클러스터·원격 협업` / `접근 제어·개인 환경`), 피어 실시간 상태·버전·클러스터 업데이트, 워크스페이스 스코프 설정(서버/워크스페이스 설정과 개인 브라우저 표시 설정 구분) |
 | `/workspaces/new` | 새 워크스페이스 통합 프로비저닝 (`PROVISION`) | 첫 단계 프로비저닝 방식 선택(새 로컬 워크스페이스 4개 모듈: 저장소·컴패니언·외부 커넥터·릴리즈 스테이지 / 기존 원격 클러스터 합류 `?mode=join` 2개 모듈: 저장소·컴패니언), 복수 저장소/컴패니언, 사전 검증(`다시 검증` 하단 푸터 통합) 및 대화형 가이드 |
 | `/setup` | 무설정 최초 실행 부트스트랩 (`SETUP`) | `nerv.toml` 미존재 시 1회성 토큰 잠금 해제 후 독립 노드(6개 모듈) 또는 기존 클러스터 합류(`join_cluster`, 2개 모듈) 온보딩 프로비저닝 (완료 즉시 비활성화) |
+
+### 화면별 안내 / Console walkthrough
+
+`/onboarding`은 **시작하기 · 온보딩 / Get started · Onboarding**이다. 환경 진단과 설정 진행 상황을 확인한다. **업무 / Work** 탭은 `/work/cases`(케이스 / Cases), `/work/routines`(루틴 / Routines), `/work/runs`(실행 이력 / Run history)로 연결된다. **릴리즈 및 배포 / Releases & deployments**에서 **배포 스테이지 / Deploy Stages**는 `/releases/stages`로 연다.
+
+| 화면과 action_id | 한국어 안내 | English guidance |
+|---|---|---|
+| `/dashboard` · `dashboard.workloads` | 데이터가 있으면 **컴패니언 업무 현황**에서 최근 활동과 수행 중·완료·예정 업무를 비교한다. | **Companion workloads** appears first below the toolbar when data is available. Compare recent activity, running, completed and upcoming work. |
+| `dashboard.reorder` · `dashboard.resetOrder` | **순서 편집**에서 드래그하거나 화살표를 사용한다. 편집 중에는 **편집 완료**가, 사용자 지정 순서가 있으면 **기본 순서**가 보인다. | Select **Reorder**, drag or use the arrows, then select **Done**. **Reset order** appears when a custom order exists. |
+| `/work/cases` · `case.kanban` | **진행 단계별 케이스 칸반**에서 위에서 아래로 단계를 찾고 각 레일 안에서 가로로 이동한다. **이전 카드**와 **다음 카드**로 한 화면씩 이동한다. | In **Case kanban by phase**, scan phases vertically. Scroll horizontally within a track or use **Previous cards** and **Next cards**. |
+| `/work/cases/{id}` | 케이스 상세 하단의 **보고서 발행 ({0})**에서 실제 위키 대상을 확인한다. 대상 표시명이 없는 기본 버튼은 **보고서 발행 (위키)**다. | Check the destination in **Publish report ({0})**. The generic button reads **Publish report (Wiki)**. Confirm the target before publishing. |
+| `/releases/{id}` · `release.backmerge` | **운영 배포 후 역병합**에서 **현재 상태**와 **다음 조치**, 시도 횟수, 다음 재조회 시각 및 제공된 링크를 확인한다. | In **Post-deployment back-merge**, check **Current status**, **Next action**, attempts, next check and available PR, CI, workflow, job or case links. |
+| 현재 화면 · `dock.companion` | **대화할 에이전트 선택** 목록의 배지는 컴패니언별 미읽음 수다. 선택기를 닫으면 다른 컴패니언의 합계가 보인다. **코드 복사**는 해당 블록만 복사한다. | **Select companion to chat with** shows unread counts per companion. The closed selector counts other companions. **Copy code** copies one block. |
+
+`nerv_ui_guide` 예시로 `{"commands":[{"type":"highlight","action_id":"release.backmerge","target_id":"REL-42"}]}`를 사용한다. 실제 릴리즈 ID로 교체하고 `stage_id`는 생략한다. 패널이 없으면 역병합 성공으로 판단하지 않는다. `queued` 이후 `command_id`별 결과와 현재 언어의 레이블을 확인한다. 위키 대상이나 코드 블록이 여러 개면 첫 버튼을 임의로 지정하지 않는다. 동적 대상은 확인 후 안내하고 발행은 사용자가 결정한다.
 
 ### 컴패니언의 새 세션 작업 선호
 

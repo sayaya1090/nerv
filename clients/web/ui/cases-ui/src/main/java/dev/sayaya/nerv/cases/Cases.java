@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.cases;
 
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.Live;
@@ -90,11 +91,11 @@ public class Cases implements EntryPoint {
 
         if (rows.isEmpty()) {
             if (canCreateCase) {
-                panel("create", () -> createForm.renderCreateCasePanel(payload, true), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats", "workspace_seats", "workspace_projects", "active_releases", "zone", "can_create_workspace_case"));
+                panel("create", () -> createForm.renderCreateCasePanel(payload, true), suggestNextCaseId(payload), stableFields(payload, "deployment_tier", "seats", "workspace_seats", "workspace_projects", "active_releases", "zone", "can_create_workspace_case"));
             }
             if (detail.isEmpty() && (Host.canManage() || bool(payload, "can_sync_workspace_issues") || !values(payload, "issues").isEmpty())) {
                 JSONArray targets = new JSONArray();
-                panel("triage", () -> issueTriagePanel.renderIssueTriagePanel(payload, rows), targets, fields(payload, "issues", "seats", "deployment_tier", "connectors", "can_sync_workspace_issues", "can_create_workspace_case", "issues_syncing", "issues_syncing_connectors"));
+                panel("triage", () -> issueTriagePanel.renderIssueTriagePanel(payload, rows), targets, stableFields(payload, "issues", "seats", "deployment_tier", "connectors", "can_sync_workspace_issues", "can_create_workspace_case", "issues_syncing", "issues_syncing_connectors"));
             }
             panel("empty", () -> empty(detail.isEmpty() ? Labels.t("cases.s001", "등록된 케이스가 없습니다.") : Labels.t("cases.s002", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
             return;
@@ -103,14 +104,14 @@ public class Cases implements EntryPoint {
         if (detail.isEmpty()) {
             renderOverview(payload, rows);
             if (canCreateCase) {
-                panel("create", () -> createForm.renderCreateCasePanel(payload, false), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats", "workspace_seats", "workspace_projects", "active_releases", "zone", "can_create_workspace_case"));
+                panel("create", () -> createForm.renderCreateCasePanel(payload, false), suggestNextCaseId(payload), stableFields(payload, "deployment_tier", "seats", "workspace_seats", "workspace_projects", "active_releases", "zone", "can_create_workspace_case"));
             }
             if (Host.canManage() || bool(payload, "can_sync_workspace_issues") || !values(payload, "issues").isEmpty()) {
                 JSONArray targets = new JSONArray();
                 for (JSONObject row : rows) {
                     if (!bool(row, "aborted")) targets.set(targets.size(), fields(row, "case_id", "zone", "goal"));
                 }
-                panel("triage", () -> issueTriagePanel.renderIssueTriagePanel(payload, rows), targets, fields(payload, "issues", "seats", "deployment_tier", "connectors", "can_sync_workspace_issues", "can_create_workspace_case", "issues_syncing", "issues_syncing_connectors"));
+                panel("triage", () -> issueTriagePanel.renderIssueTriagePanel(payload, rows), targets, stableFields(payload, "issues", "seats", "deployment_tier", "connectors", "can_sync_workspace_issues", "can_create_workspace_case", "issues_syncing", "issues_syncing_connectors"));
             }
         } else {
             detailPanel.renderDetail(rows.get(0), payload);
@@ -269,12 +270,13 @@ public class Cases implements EntryPoint {
 
                 HTMLElement targetLane = caseLanes[operationalLaneForRow(row)];
                 String resolvedCardSess = resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
-                JSONObject cardInputs = fields(row, "case_id", "goal", "state", "assigned_seat", "assigned_session", "steps", "external_links",
+                JSONObject cardInputs = stableFields(row, "case_id", "goal", "state", "assigned_seat", "assigned_session", "steps", "external_links",
                         "aborted", "can_archive", "archived", "queued", "queue_position", "gates_passed", "gates_total", "appetite", "forecast");
                 HTMLElement card = panelAt(targetLane, "card/" + id, () -> renderOverviewCard(payload, row),
                         cardInputs, seatDisplayName(payload, str(row, "assigned_seat")), resolvedCardSess, !activeRuns.isEmpty(), values(row, "steering_notes").size());
                 HTMLElement preview = (HTMLElement) card.querySelector(".case-output-slot");
-                panelAt(preview, "preview/" + id, panelRoot -> detailPanel.renderCaseCardOutputSnippet(panelRoot, activeRuns, recentOutputs), activeRuns, recentOutputs);
+                panelAt(preview, "preview/" + id, panelRoot -> detailPanel.renderCaseCardOutputSnippet(panelRoot, activeRuns, recentOutputs),
+                        stripVolatileTimestamps(row.get("active_runs")), stripVolatileTimestamps(row.get("recent_outputs")));
             }
         } else {
             panel("empty-active", () -> empty(Labels.t("cases.archiveEmpty", "현재 활성 칸반 보드의 케이스가 모두 아카이브되었습니다.")));
@@ -384,7 +386,11 @@ public class Cases implements EntryPoint {
                 main.className = "archived-case-main";
                 HTMLElement head = add(main, "div", "");
                 head.className = "archived-case-head";
-                add(head, "code", id);
+                if (!EntityLinks.routeFor(id).isEmpty()) {
+                    EntityLinks.link(head, id, id, "archived-entity-link", null);
+                } else {
+                    add(head, "code", id);
+                }
                 String badgeLbl = bool(row, "aborted") ? Labels.t("cases.s068", "중단됨") : stateLabel(state);
                 add(head, "small", badgeLbl).setAttribute("data-tone", bool(row, "aborted") ? "warn" : stateTone(state));
                 if (!seat.isEmpty()) {
@@ -467,8 +473,13 @@ public class Cases implements EntryPoint {
                 vtPill.className = "case-verify-target-pill";
                 vtPill.setAttribute("data-tone", "active");
                 Icons.inline(vtPill, Icons.SHIELD_CHECK);
-                String vtLabel = Labels.t("cases.verifyTargetBadge", "릴리즈 검증") + " · " + cardVerifyRel + (cardVerifyMs.isEmpty() ? "" : (" / " + cardVerifyMs));
-                add(vtPill, "span", vtLabel).className = "pill-text";
+                HTMLElement vtText = add(vtPill, "span", "");
+                vtText.className = "pill-text";
+                vtText.appendChild(DomGlobal.document.createTextNode(Labels.t("cases.verifyTargetBadge", "릴리즈 검증") + " · "));
+                EntityLinks.link(vtText, cardVerifyRel, cardVerifyRel, "", null);
+                if (!cardVerifyMs.isEmpty()) {
+                    vtText.appendChild(DomGlobal.document.createTextNode(" / " + cardVerifyMs));
+                }
             }
             if (!cardAssignedSeat.isEmpty()) {
                 HTMLElement assignPill = add(pills, "small", "");

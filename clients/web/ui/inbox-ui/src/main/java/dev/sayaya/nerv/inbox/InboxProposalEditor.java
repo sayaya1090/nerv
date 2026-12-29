@@ -149,19 +149,44 @@ final class InboxProposalEditor {
             seatSel.setAttribute("label", Labels.t("inbox.caseProp.seat", "컴패니언"));
             Icons.slot(seatSel, "leading-icon", Icons.USERS);
             Set<String> seatChoices = new LinkedHashSet<>();
-            if (!base.origSeat.isEmpty()) seatChoices.add(base.origSeat);
             for (JSONValue sv : values(payload, "available_seats")) {
                 if (sv != null && sv.isString() != null && !sv.isString().stringValue().trim().isEmpty()) {
                     seatChoices.add(sv.isString().stringValue().trim());
                 }
             }
             if (!curSeat.isEmpty()) seatChoices.add(curSeat);
+            String inboxZone = str(payload, "zone");
+            String inboxWs = str(payload, "workspace_id");
+            Host.loadCompanionOrder(inboxZone, inboxWs);
+            List<String> orderedChoices = new ArrayList<>();
+            if (!base.origSeat.isEmpty()) {
+                orderedChoices.add(base.origSeat);
+                seatChoices.remove(base.origSeat);
+            }
+            com.google.gwt.json.client.JSONArray availArr = new com.google.gwt.json.client.JSONArray();
+            for (String sId : seatChoices) {
+                availArr.set(availArr.size(), new com.google.gwt.json.client.JSONString(sId));
+            }
+            List<String> sortedRest = new ArrayList<>(seatChoices);
+            try {
+                String sortedRaw = Host.sortCompanionIds(inboxZone, inboxWs, availArr.toString());
+                JSONValue parsed = sortedRaw == null ? null : com.google.gwt.json.client.JSONParser.parseStrict(sortedRaw);
+                com.google.gwt.json.client.JSONArray sArr = parsed == null ? null : parsed.isArray();
+                if (sArr != null && sArr.size() > 0) {
+                    sortedRest = new ArrayList<>();
+                    for (int i = 0; i < sArr.size(); i++) {
+                        JSONValue v = sArr.get(i);
+                        if (v != null && v.isString() != null) sortedRest.add(v.isString().stringValue());
+                    }
+                }
+            } catch (Throwable ignored) {}
+            orderedChoices.addAll(sortedRest);
             HTMLElement autoOpt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
             autoOpt.setAttribute("value", "");
             if (curSeat.isEmpty()) autoOpt.setAttribute("selected", "");
             add(autoOpt, "div", Labels.t("inbox.caseProp.seatAuto", "자동 배정")).setAttribute("slot", "headline");
             seatSel.appendChild(autoOpt);
-            for (String sId : seatChoices) {
+            for (String sId : orderedChoices) {
                 HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
                 opt.setAttribute("value", sId);
                 if (sId.equals(curSeat)) opt.setAttribute("selected", "");

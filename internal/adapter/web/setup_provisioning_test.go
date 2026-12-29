@@ -723,6 +723,14 @@ func TestWorkspaceProvisionJoinPeerDryRunAndApply(t *testing.T) {
 		return w
 	}
 
+	// The versioned preview must also leave this same invite usable.
+	joinPlan["onboarding_version"] = 1
+	preview := postWorkspaceProvision(joinPlan)
+	if preview.Code != http.StatusOK || !strings.Contains(preview.Body.String(), `"readiness":"not_applicable"`) || !strings.Contains(preview.Body.String(), `"valid":true`) || strings.Contains(preview.Body.String(), invResp.InviteKey) {
+		t.Fatal("v1 join preview failed")
+	}
+	delete(joinPlan, "onboarding_version")
+
 	// 1. Dry-run must validate join_peer without consuming invite or pairing
 	dryW := postWorkspaceProvision(joinPlan)
 	if dryW.Code != http.StatusOK {

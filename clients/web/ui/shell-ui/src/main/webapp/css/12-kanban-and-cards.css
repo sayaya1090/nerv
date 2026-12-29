@@ -1289,13 +1289,18 @@ md-outlined-card .inquiry-send {
     max-width: 100%;
   }
   #railBar md-navigation-tab::part(label) {
+    font-family: var(--md-ref-typeface-brand);
     font-size: var(--md-sys-typescale-label-small-size);
+    font-weight: 600;
     line-height: 12px;
     letter-spacing: -0.01em;
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  #railBar md-navigation-tab[active]::part(label) {
+    font-weight: var(--nerv-display-weight);
   }
   #railFoot {
     flex: none;
@@ -1379,8 +1384,8 @@ md-outlined-card .inquiry-send {
   }
   .lanes,
   .kanban-board.case-board > .lanes {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     overflow-x: visible;
     overflow-y: visible;
@@ -1391,13 +1396,13 @@ md-outlined-card .inquiry-send {
   }
   .lane-body {
     max-height: none;
+    overflow-x: visible;
     overflow-y: visible;
     overscroll-behavior: auto;
   }
   .lane-body > *:not(.lane-empty) {
-    flex: 0 0 min(86%, 310px);
-    scroll-snap-align: start;
-    scroll-snap-stop: always;
+    width: 100%;
+    min-width: 0;
   }
   .doc-reader-body {
     max-height: none;

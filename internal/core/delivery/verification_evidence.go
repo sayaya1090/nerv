@@ -60,9 +60,9 @@ type PagesProof struct {
 	Basis             string     `json:"basis"`
 }
 
-func (p PagesProof) Valid() bool { return p.ValidFor(nil) }
+func (p PagesProof) Valid(at time.Time) bool { return p.ValidFor(nil, at) }
 
-func (p PagesProof) ValidFor(policy *ReleasePolicy) bool {
+func (p PagesProof) ValidFor(policy *ReleasePolicy, at time.Time) bool {
 	repo, target := policy.PublicationTarget()
 	if target == nil || (policy != nil || p.Branch != "") && p.Branch != target.Branch || policy.Validate() != nil || !commitPattern.MatchString(p.SourceSHA) {
 		return false
@@ -78,7 +78,7 @@ func (p PagesProof) ValidFor(policy *ReleasePolicy) bool {
 		p.CommitURL != "https://"+target.Host()+"/"+target.Target+"/commit/"+p.DemoCommit || p.CommitMessage != message || p.PublishConclusion != "success" ||
 		p.JobURL != "https://"+target.Host()+"/"+repo+"/actions/runs/"+p.RunID+"/job/"+p.JobID ||
 		p.Workflow != target.Workflow || p.PublishStep != target.PublishStep || p.Conclusion != "success" ||
-		strings.TrimSpace(p.Runner) == "" || strings.TrimSpace(p.Basis) == "" || p.OutageStart.IsZero() || !p.OutageStart.Before(p.OutageEnd) || p.OutageEnd.After(time.Now()) {
+		strings.TrimSpace(p.Runner) == "" || strings.TrimSpace(p.Basis) == "" || p.OutageStart.IsZero() || !p.OutageStart.Before(p.OutageEnd) || p.OutageEnd.After(at) {
 		return false
 	}
 	prev := p.OutageStart
@@ -116,9 +116,9 @@ func (m TestMilestone) IndependentDeployment() bool {
 	return m.MilestoneID == IndependentDeploymentID && m.Mode == MilestoneModeAgentAuto
 }
 
-func (m TestMilestone) ValidDeploymentProof(r Release) bool {
+func (m TestMilestone) ValidDeploymentProof(r Release, at time.Time) bool {
 	p := m.DeploymentProof
-	if !p.ValidDrill() || p.CandidateSHA != r.Deployment.CandidateSHA || !m.PublicationScope.ValidFor(p.CandidateSHA, r.Policy) {
+	if !p.ValidDrill() || p.CandidateSHA != r.Deployment.CandidateSHA || !m.PublicationScope.ValidFor(p.CandidateSHA, r.Policy, at) {
 		return false
 	}
 	for _, item := range m.Checklist {
@@ -133,9 +133,9 @@ func (m TestMilestone) ValidDeploymentProof(r Release) bool {
 			p.Pages == nil && p.Offline == nil && p.ReuseBasis == ""
 	}
 	if m.OfflinePublication() {
-		return m.ValidOfflineCallFor(r.Deployment.CandidateSHA, r.Policy)
+		return m.ValidOfflineCallFor(r.Deployment.CandidateSHA, r.Policy, at)
 	}
-	if p.Offline != nil || p.Pages == nil || !p.Pages.ValidFor(r.Policy) {
+	if p.Offline != nil || p.Pages == nil || !p.Pages.ValidFor(r.Policy, at) {
 		return false
 	}
 	if p.Pages.SourceSHA == p.CandidateSHA {

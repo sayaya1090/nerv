@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
@@ -276,27 +277,33 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 		}
 	}
 	seats := filterScopedSeats(allSeats, z, roles, allowedSeatIDs)
-	dossiers := s.loadScopedSeatDossiers(r.Context(), z, seats)
 	activeRuns := s.svc.ListActiveRuns(z)
 	allInquiries, _ := s.svc.SeatInquiriesForRuns(r.Context(), z, activeRuns)
 	if allInquiries == nil {
 		allInquiries = make(map[string][]app.SeatInquiry)
 	}
 
-	resp := map[string]any{
-		"zone":              z,
-		"deployment_tier":   s.svc.DeploymentTier(),
-		"templates":         archetype.All(),
-		"template_routes":   s.svc.TemplateRoutes(z),
-		"native_routes":     s.svc.NativeTemplateRoutes(z),
-		"runtime_providers": delegate.DiscoverRuntimeProviders(r.Context()),
-		"endpoints":         s.svc.ConfiguredEndpointNames(z),
-		"endpoint_profiles": s.svc.VisibleEndpointProfiles(z),
-		"seats":             seats,
-		"dossiers":          dossiers,
-	}
+	// Archive pages do not need runtime discovery or dossier loading.
+	seatResponse := func() map[string]any {
+		return map[string]any{
+			"zone":              z,
+			"deployment_tier":   s.svc.DeploymentTier(),
+			"templates":         archetype.All(),
+			"template_routes":   s.svc.TemplateRoutes(z),
+			"native_routes":     s.svc.NativeTemplateRoutes(z),
+			"runtime_providers": delegate.DiscoverRuntimeProviders(r.Context()),
+			"endpoints":         s.svc.ConfiguredEndpointNames(z),
+			"endpoint_profiles": s.svc.VisibleEndpointProfiles(z),
+			"seats":             seats,
+			"dossiers":          s.loadScopedSeatDossiers(r.Context(), z, seats),
+		}
 
+	}
 	if ws == nil || wc == nil {
+		if s.serveDockOutput(w, r, z, activeRuns, allInquiries) {
+			return
+		}
+		resp := seatResponse()
 		seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, allInquiries, activeRuns, nil, nil)
 		var remote []nodecatalog.Node
 		var localNode string
@@ -387,6 +394,10 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 		}
 	}
 
+	if s.serveDockOutput(w, r, z, visibleRuns, filteredInquiries) {
+		return
+	}
+	resp := seatResponse()
 	rawSessions, rawSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, filteredInquiries, visibleRuns, nil, nil)
 	seatSessions := make(map[string][]string, len(seats))
 	seatSessionMeta := make(map[string][]app.SeatSessionSummary, len(seats))
@@ -440,4 +451,52 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 	resp["inquiries"] = filteredInquiries
 	resp["routines"] = s.svc.ListCompanionRoutines(z, wc.current.ID, "")
 	writeETagJSON(w, r, resp)
+}
+
+// Resolve an archive through the same private-session, workspace and case
+// projection as GET /api/seats. Never resolve filesystem paths from query IDs.
+func (s *Server) serveDockOutput(w http.ResponseWriter, r *http.Request, z zone.Zone, runs []app.ActiveRunInfo, history map[string][]app.SeatInquiry) bool {
+	q := r.URL.Query()
+	if !q.Has("output_run") {
+		return false
+	}
+	id := q.Get("output_run")
+	offset, err := strconv.ParseInt(q.Get("offset"), 10, 64)
+	if err != nil || offset < 0 || id == "" {
+		writeJSONError(w, 400, "invalid output range")
+		return true
+	}
+	var total int64
+	if q.Has("total") {
+		total, err = strconv.ParseInt(q.Get("total"), 10, 64)
+		if err != nil || total <= offset {
+			writeJSONError(w, 400, "invalid output range")
+			return true
+		}
+	}
+	var selected app.ActiveRunInfo
+	for _, run := range runs {
+		if run.RunID == id {
+			selected = run
+			break
+		}
+	}
+	if selected.RunID == "" {
+	find:
+		for _, turns := range history {
+			for _, turn := range turns {
+				if turn.RunID == id && turn.ArchiveBytes > 0 {
+					selected = app.ActiveRunInfo{RunID: id, Zone: turn.Zone, SeatID: turn.SeatID, SessionID: turn.SessionID, WorkspaceID: turn.WorkspaceID, CaseID: turn.CaseID, ArchiveBytes: turn.ArchiveBytes}
+					break find
+				}
+			}
+		}
+	}
+	page, err := s.svc.ReadDockOutput(selected, z, offset, total)
+	if err != nil {
+		writeJSONError(w, 404, "output unavailable")
+		return true
+	}
+	writeNoStoreJSON(w, 200, page)
+	return true
 }

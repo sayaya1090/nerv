@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/sayaya1090/nerv/internal/adapter/workdir"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -41,7 +42,7 @@ func TestOrgProvisionHTTP_LedgerBackedRBACRemoteGuardAndTOMLPersistence(t *testi
 		t.Fatalf("SaveAtomic initial nerv.toml: %v", err)
 	}
 
-	svc := app.NewService(st, declass.New()).
+	svc := app.NewService(st, declass.New()).WithWorkdirFS(workdir.Local{}).
 		WithRepos(map[string]string{"nerv": repoDir}).
 		WithEndpoints([]zone.EndpointProfile{{Name: "local", Zone: zone.Secure, ApprovedForSecure: true, Harnesses: []string{"codex"}}}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
@@ -242,7 +243,7 @@ func TestOrgProvisionHTTP_WorkspaceIsolationMinimalInboxDTOAndWorkspaceRetryRout
 	if err != nil {
 		t.Fatalf("jsonl.New: %v", err)
 	}
-	svc := app.NewService(st, declass.New()).
+	svc := app.NewService(st, declass.New()).WithWorkdirFS(workdir.Local{}).
 		WithEndpoints([]zone.EndpointProfile{{Name: "local", Zone: zone.Secure, ApprovedForSecure: true, Harnesses: []string{"codex"}}}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
 	svc.WithWorkspaces(map[string]workspace.Workspace{

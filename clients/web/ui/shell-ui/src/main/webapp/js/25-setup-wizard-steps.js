@@ -21,6 +21,8 @@
       history.replaceState(null, "", buildAppURL("/setup"));
     }
 
+    const featureCatalog = Array.isArray(opts.featureCatalog) ? opts.featureCatalog : PROVISION_FORK_MODULES;
+    const featureOpts = (opts.featureOpts && typeof opts.featureOpts === "object") ? opts.featureOpts : {};
     const toggles = {
       enableAdmin: false,
       enableRepo: true,
@@ -32,8 +34,10 @@
     };
     const wizard = createProvisionWizardState(
       isInitial ? "initial" : "workspace",
-      selectedModulesFromToggles(toggles),
-      initialStartMode
+      selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
+      initialStartMode,
+      featureCatalog,
+      featureOpts
     );
     const provState = {
       selectedHarness: "",
@@ -214,8 +218,8 @@
       endpoint: () => t("setup.aside.tip.endpoint", "사내 LLM 게이트웨이나 자체 호스팅 모델 API를 쓸 때만 구성하세요. 준비되지 않았다면 하단에서 이번엔 제외하고 넘어갈 수 있습니다."),
       vault: () => t("setup.aside.tip.vault", "로컬 Obsidian Markdown Vault를 연결하면 설계 문서 참조와 완료 케이스·릴리즈 회고 자동 발행이 활성화됩니다."),
       seats: () => t("setup.aside.tip.seats", "R&R을 구체적으로 적을수록 새 이슈 할당 추천 정확도가 높아집니다. 행동 지침은 매 턴 에이전트 세션에 자동 주입됩니다."),
-      stages: () => t("setup.aside.tip.stages", "스테이징은 CI 통과 시 자동 승격되고, 운영 스테이지는 /inbox에 배포 승인 카드를 발행해 사람 검토 후 배포합니다."),
-      review: () => t("setup.aside.tip.review", "먼저 사전 검증(Dry-Run)으로 경로·커넥터·컴패니언 정합성을 확인한 뒤 적용하세요. 생성 후에도 /settings와 /seats에서 언제든 수정할 수 있습니다."),
+      stages: () => t("setup.aside.tip.stages", "스테이지마다 PR 사용 정책(allowed/forbidden)과 역병합 방식(disabled/case/actions)을 명시적으로 선택하세요. 게시·태그·관측·마일스톤은 고급 설정에서 선택적으로 구성할 수 있습니다."),
+      review: () => t("setup.aside.tip.review", "구성 저장 가능 여부(valid)와 릴리즈 준비 상태(readiness)를 분리해 진단합니다. 외부 준비가 차단·미확인이어도 구성이 유효하면 먼저 저장할 수 있습니다."),
     };
 
     const syncContextAside = (stepMeta) => {
@@ -273,7 +277,7 @@
     const clearStepErrors = (stepId) => {
       const card = stepCards[stepId];
       if (card) {
-        for (const el of card.querySelectorAll("md-outlined-text-field")) {
+        for (const el of card.querySelectorAll("md-outlined-text-field, md-outlined-select")) {
           if (el.id) clearFieldError(el.id);
         }
       }
@@ -304,6 +308,7 @@
       responsibility: String(e.respField?.value || "").trim(),
       instructions: String(e.instField?.value || "").trim(),
     }));
+    const collectStageRows = () => stageEntries.map(e => e.collect());
     const collectFieldValues = () => {
       const vals = Object.create(null);
       for (const k of Object.keys(fields)) {
@@ -311,6 +316,7 @@
       }
       vals.__repos = collectRepoRows();
       vals.__seats = collectSeatRows();
+      vals.__stages = collectStageRows();
       return vals;
     };
 
@@ -533,22 +539,58 @@
 
     const repoEntries = [];
     const seatEntries = [];
-    const allStepsCatalog = getProvisionSteps(isInitial ? "initial" : "workspace", {
-      repo: true, seats: true, connector: true, stages: true, endpoint: true, vault: true,
-    });
+    const stageEntries = [];
+    const allNormalizedFeatures = normalizeOnboardingFeatureCatalog(featureCatalog, featureOpts).features;
+    const allSelectedMap = Object.fromEntries(allNormalizedFeatures.map(f => [f.id, true]));
+    const allStepsCatalog = getProvisionSteps(isInitial ? "initial" : "workspace", allSelectedMap, "standalone", featureCatalog, featureOpts);
     const stepById = Object.fromEntries(allStepsCatalog.map(s => [s.id, s]));
-    const joinSteps = getProvisionSteps(isInitial ? "initial" : "workspace", {}, "join_cluster");
+    const joinSteps = getProvisionSteps(isInitial ? "initial" : "workspace", {}, "join_cluster", featureCatalog, featureOpts);
     const jc = joinSteps.find(s => s.id === "join_cluster");
     if (jc) stepById.join_cluster = jc;
     const stepIndexOf = (id) => Math.max(0, wizard.steps.findIndex(s => s.id === id));
 
     const setForkModuleSelected = (modId, checked, optsMod = {}) => {
-      const mod = getForkModulesForMode(wizard.mode).find(m => m.id === modId);
+      const modeMods = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts);
+      const mod = modeMods.find(m => m.id === modId);
       if (!mod) return;
       const nextVal = Boolean(checked);
       toggles[mod.toggleKey] = nextVal;
-      if (nextVal) delete wizard.skipped[modId];
-      else clearStepErrors(modId);
+      if (nextVal) {
+        delete wizard.skipped[mod.step_id || modId];
+        for (const depId of mod.depends_on || []) {
+          const depMod = modeMods.find(m => m.id === depId);
+          if (depMod && !toggles[depMod.toggleKey]) {
+            toggles[depMod.toggleKey] = true;
+            const depCtrl = moduleCardControls[depMod.id];
+            if (depCtrl) {
+              depCtrl.checkbox.checked = true;
+              depCtrl.card.classList.add("is-selected");
+            }
+          }
+        }
+      } else {
+        clearStepErrors(mod.step_id || modId);
+        let depCleared = true;
+        while (depCleared) {
+          depCleared = false;
+          for (const m of modeMods) {
+            if (!toggles[m.toggleKey]) continue;
+            if ((m.depends_on || []).some(depId => {
+              const dm = modeMods.find(x => x.id === depId);
+              return !dm || !toggles[dm.toggleKey];
+            })) {
+              toggles[m.toggleKey] = false;
+              clearStepErrors(m.step_id || m.id);
+              const depCtrl = moduleCardControls[m.id];
+              if (depCtrl) {
+                depCtrl.checkbox.checked = false;
+                depCtrl.card.classList.remove("is-selected");
+              }
+              depCleared = true;
+            }
+          }
+        }
+      }
       const ctrl = moduleCardControls[modId];
       if (ctrl) {
         ctrl.checkbox.checked = nextVal;
@@ -561,7 +603,7 @@
       }
       if (!optsMod.skipSync) {
         provState.lastForkToggledId = nextVal ? modId : "";
-        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles), optsMod.stayOnId || "");
+        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts), optsMod.stayOnId || "");
         syncWizardView("none");
       }
     };
@@ -573,6 +615,14 @@
         ...validRepos.map(r => ({value: r.id, label: r.path ? `${r.id} (${r.path})` : r.id})),
       ];
       for (const entry of seatEntries) {
+        if (!entry.repoField) continue;
+        const cur = String(entry.repoField.value || "").trim();
+        const nextDesired = (cur && validRepos.some(r => r.id === cur))
+          ? cur
+          : (validRepos.length === 1 ? validRepos[0].id : "");
+        syncSelectOptions(entry.repoField, opts, nextDesired);
+      }
+      for (const entry of stageEntries) {
         if (!entry.repoField) continue;
         const cur = String(entry.repoField.value || "").trim();
         const nextDesired = (cur && validRepos.some(r => r.id === cur))
@@ -719,7 +769,7 @@
       const applyStartMode = (nextMode) => {
         standaloneCard.classList.toggle("is-selected", nextMode === "standalone");
         joinCard.classList.toggle("is-selected", nextMode === "join_cluster");
-        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles), "node", nextMode);
+        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts), "node", nextMode);
         syncWizardView();
       };
       standaloneCard.onclick = () => applyStartMode("standalone");
@@ -777,7 +827,7 @@
         }
         syncProvisionWizardSteps(
           wizard,
-          selectedModulesFromToggles(toggles),
+          selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
           nextMode === "join_cluster" ? "join_cluster" : "workspace",
           nextMode
         );
@@ -982,14 +1032,22 @@
     modulesGroupsWrap.id = "provision-modules-grid";
     modulesGroupsWrap.className = "provision-module-groups";
 
-    const modeForkGroups = getForkGroupsForMode(wizard.mode);
-    const modeForkModules = getForkModulesForMode(wizard.mode);
+    const moduleGroupSections = Object.create(null);
+    const modeForkGroups = getForkGroupsForMode(wizard.mode, "standalone", featureCatalog, featureOpts);
+    const modeForkModules = getForkModulesForMode(wizard.mode, "standalone", featureCatalog, featureOpts);
+    if (modeForkModules.length === 0) {
+      const emptyNote = document.createElement("p");
+      emptyNote.className = "panel-sub provision-modules-empty";
+      emptyNote.textContent = t("setup.modules.emptyCatalog", "현재 모드에서 선택할 수 있는 추가 기능이 없습니다. 필수 설정만으로 최종 검토로 이동할 수 있습니다.");
+      modulesGroupsWrap.append(emptyNote);
+    }
     for (const grp of modeForkGroups) {
       const grpMods = modeForkModules.filter(m => m.group === grp.id);
       if (grpMods.length === 0) continue;
       const grpSec = document.createElement("div");
       grpSec.className = `provision-module-group is-${grp.id}`;
       grpSec.dataset.group = grp.id;
+      moduleGroupSections[grp.id] = grpSec;
 
       const gHead = document.createElement("div");
       gHead.className = "provision-module-group-head";
@@ -1050,6 +1108,14 @@
         mGuide.append(onP, offP);
 
         mCard.append(mHead, mGuide);
+        mCard.tabIndex = 0;
+        mCard.addEventListener("keydown", (ev) => {
+          if (ev.target === cb) return;
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            setForkModuleSelected(mod.id, !toggles[mod.toggleKey], {stayOnId: "modules"});
+          }
+        });
         mCard.addEventListener("click", () => {
           setForkModuleSelected(mod.id, !toggles[mod.toggleKey], {stayOnId: "modules"});
         });
@@ -1167,11 +1233,22 @@
     repoActions.append(addRepoBtn);
     repoContent.append(repoActions);
 
-    const { reindexSeatRows, addSeatRow } = buildProvisionIntegrationSteps({
-      isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, fields, seatEntries, provState, harnessSelectOptions, syncSeatRepoOptions,
+    const { reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly } = buildProvisionIntegrationSteps({
+      isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, syncSelectOptions, fields, seatEntries, stageEntries, provState, harnessSelectOptions, syncSeatRepoOptions, clearFieldError,
     });
 
-    // --- Join Step: review (Auto Dry-Run Banner + Inline Verification Badges) ---
+    // Dynamic declarative step cards for non-builtin / extension features
+    for (const mod of modeForkModules) {
+      const stepId = mod.step_id || mod.id;
+      if (stepCards[stepId] || !stepById[stepId]) continue;
+      const extContent = makeStepCard(stepById[stepId], stepIndexOf(stepId));
+      const extNote = document.createElement("p");
+      extNote.className = "panel-sub provision-ext-preview-note";
+      extNote.textContent = t("setup.ext.localPreviewNote", "이 확장 항목은 온보딩 미리보기 전용이며 서버 설정 요청에는 전송되지 않습니다.");
+      extContent.append(extNote);
+    }
+
+    // --- Join Step: review (Auto Dry-Run Banner + Readiness Diagnostics + Inline Verification Badges) ---
     const reviewContent = makeStepCard(stepById.review, stepIndexOf("review"));
     reviewContent.className = "provision-review-pane";
 
@@ -1193,6 +1270,11 @@
     verifyCopy.append(verifyTitle, verifyDesc);
     verifyBanner.append(verifyIcon, verifyCopy);
 
+    const readinessBox = document.createElement("div");
+    readinessBox.id = "provision-readiness-box";
+    readinessBox.className = "provision-readiness-box";
+    readinessBox.hidden = true;
+
     const reviewSummary = document.createElement("div");
     reviewSummary.id = "provision-review-summary";
     reviewSummary.className = "provision-review-summary";
@@ -1202,7 +1284,7 @@
     const statusMsg = document.createElement("p");
     statusMsg.id = "provision-status";
     statusMsg.className = "panel-sub";
-    reviewContent.append(verifyBanner, reviewSummary, checksBox, statusMsg);
+    reviewContent.append(verifyBanner, readinessBox, reviewSummary, checksBox, statusMsg);
 
     // --- Sticky Footer ---
     const footer = document.createElement("footer");
@@ -1232,7 +1314,8 @@
     skipBtn.onclick = () => {
       const cur = wizard.steps[wizard.index];
       if (!cur || cur.phase !== "fork") return;
-      const mod = PROVISION_FORK_MODULES.find(m => m.id === cur.id);
+      const mod = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts)
+        .find(m => m.id === (cur.featureId || cur.id));
       if (mod) {
         toggles[mod.toggleKey] = false;
         clearStepErrors(cur.id);
@@ -1243,6 +1326,16 @@
         }
       }
       stepProvisionWizard(wizard, "drop");
+      for (const m of getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts)) {
+        if (!wizard.selectedModules[m.id] && toggles[m.toggleKey]) {
+          toggles[m.toggleKey] = false;
+          const depCtrl = moduleCardControls[m.id];
+          if (depCtrl) {
+            depCtrl.checkbox.checked = false;
+            depCtrl.card.classList.remove("is-selected");
+          }
+        }
+      }
       syncWizardView("drop");
     };
 
@@ -1279,7 +1372,7 @@
 
 
     reviewCtrl = initProvisionReviewAndLifecycle({
-      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, clearFieldError, collectRepoRows, collectSeatRows, checkAndShowStepErrors, repoEntries, seatEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, verifyBanner, verifyIcon, verifyTitle, verifyDesc, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
+      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
     });
     return overlay;
   }

@@ -3,6 +3,7 @@ package dev.sayaya.nerv.releases;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import elemental2.dom.DomGlobal;
@@ -115,11 +116,7 @@ final class ReleasePRAndCIPanel {
             left.style.setProperty("flex-wrap", "wrap");
 
             if (!cid.isEmpty()) {
-                HTMLElement cidPill = add(left, "span", cid);
-                cidPill.className = "tone-info";
-                cidPill.style.setProperty("padding", "2px 6px");
-                cidPill.style.setProperty("border-radius", "6px");
-                cidPill.style.setProperty("font-weight", "600");
+                EntityLinks.link(left, cid, cid, "tone-info rel-pr-case-link", null);
             }
             if (!prUrl.isEmpty()) {
                 HTMLElement link = add(left, "a", prLabel);

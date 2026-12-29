@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
@@ -40,13 +41,13 @@ type fakePRConnector struct {
 	lastReq   port.CreatePRRequest
 }
 
-func (f *fakePRConnector) Name() string          { return f.name }
-func (f *fakePRConnector) Provider() string      { return "github" }
-func (f *fakePRConnector) Target() string        { return f.target }
-func (f *fakePRConnector) Zone() zone.Zone       { return zone.Secure }
-func (f *fakePRConnector) AutoPR() bool          { return f.autoPR }
+func (f *fakePRConnector) Name() string           { return f.name }
+func (f *fakePRConnector) Provider() string       { return "github" }
+func (f *fakePRConnector) Target() string         { return f.target }
+func (f *fakePRConnector) Zone() zone.Zone        { return zone.Secure }
+func (f *fakePRConnector) AutoPR() bool           { return f.autoPR }
 func (f *fakePRConnector) AllowsPublicPush() bool { return f.allowPush }
-func (f *fakePRConnector) PushAuthToken() string { return f.token }
+func (f *fakePRConnector) PushAuthToken() string  { return f.token }
 func (f *fakePRConnector) FetchOpenItems(_ context.Context) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {
 	return nil, nil, nil
 }
@@ -77,7 +78,8 @@ func TestFindPRConnectorAndDeliverCasePR(t *testing.T) {
 		token:     "tok_pr_secret",
 	}
 	svc := &Service{
-		cells: cellProv,
+		cells:      cellProv,
+		repository: gitrepo.Local(),
 		connectorState: connectorState{
 			connectors: map[string]port.ExternalConnector{
 				"github-nerv": prConn,

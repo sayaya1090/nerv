@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.releases;
 
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 
@@ -258,7 +259,16 @@ final class MilestoneDetailModal {
         HTMLElement subMeta = add(headLeft, "div", "");
         subMeta.className = "ms-modal-sub";
         if (!stageId.isEmpty()) add(subMeta, "span", stageId).className = "ms-stage-chip";
-        add(subMeta, "code", relId + " / " + msId);
+        HTMLElement modalIdCode = add(subMeta, "code", "");
+        if (!EntityLinks.routeFor(relId).isEmpty()) {
+            EntityLinks.link(modalIdCode, relId, relId, "", () -> {
+                dialog.setAttribute("data-silent-close", "1");
+                closeDialog.run();
+            });
+            modalIdCode.appendChild(DomGlobal.document.createTextNode(" / " + msId));
+        } else {
+            modalIdCode.textContent = relId + " / " + msId;
+        }
         add(subMeta, "span", badgeText).className = "badge " + badgeTone;
         if (MilestoneMode.AGENT_AUTO.matches(str(m, "mode"))) {
             MilestoneKanban.renderVerification(subMeta, m, mRel);

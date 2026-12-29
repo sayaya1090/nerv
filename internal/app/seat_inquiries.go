@@ -120,7 +120,7 @@ func (s *Service) SeatInquiriesForRuns(ctx context.Context, readerZone zone.Zone
 			}
 		}
 		for _, r := range s.CaseAgentOutputsForLoaded(c, readerZone, active) {
-			appendCaseTurn(SeatInquiry{WorkspaceID: c.WorkspaceID, OutputID: r.OutputID, CacheUsage: r.CacheUsage, CaseID: c.ID, RunID: r.RunID, Status: string(r.Status), InquiryID: "case_" + firstNonEmptyStr(r.RunID, r.OutputID), Zone: r.Zone, SeatID: r.SeatID, SessionID: r.SessionID, Delegate: r.Delegate, AskedAt: r.CreatedAt, Question: firstNonEmptyStr(r.RequestSummary, r.RequestPrompt), Answer: firstNonEmptyStr(r.Excerpt, r.Headline)})
+			appendCaseTurn(SeatInquiry{WorkspaceID: c.WorkspaceID, OutputID: r.OutputID, ArchiveBytes: r.ArchiveBytes, ReportTruncated: r.ReportTruncated, CacheUsage: r.CacheUsage, CaseID: c.ID, RunID: r.RunID, Status: string(r.Status), InquiryID: "case_" + firstNonEmptyStr(r.RunID, r.OutputID), Zone: r.Zone, SeatID: r.SeatID, SessionID: r.SessionID, Delegate: r.Delegate, AskedAt: r.CreatedAt, Question: firstNonEmptyStr(r.RequestSummary, r.RequestPrompt), Answer: firstNonEmptyStr(r.Excerpt, r.Headline)})
 		}
 	}
 	for _, r := range active {
@@ -229,16 +229,17 @@ func (s *Service) readSeatInquiriesForSeat(z zone.Zone, seatID string) []SeatInq
 	defer f.Close()
 
 	var out []SeatInquiry
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
+	// A full answer plus its stream blocks can exceed the former 1 MiB
+	// scanner limit. Keep malformed rows isolated from subsequent turns.
+	reader := bufio.NewReader(f)
+	for {
+		line, err := reader.ReadBytes('\n')
 		var item SeatInquiry
-		if json.Unmarshal([]byte(line), &item) == nil && item.SeatID == seatID && item.Zone == z {
+		if json.Unmarshal(line, &item) == nil && item.SeatID == seatID && item.Zone == z {
 			out = append(out, item)
+		}
+		if err != nil {
+			break
 		}
 	}
 	return out

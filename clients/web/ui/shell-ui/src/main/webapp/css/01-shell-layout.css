@@ -320,14 +320,31 @@ body[nav="open"] #railNav .dest.rail-group-start::before {
   content: attr(data-rail-group-label);
   display: block;
   padding: 0 12px 4px;
+  font-family: var(--nerv-font-mono);
   font-size: var(--md-sys-typescale-label-small-size);
   font-weight: var(--md-sys-typescale-title-small-weight);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   color: var(--md-sys-color-on-surface-variant);
   opacity: 0.78;
 }
+#railNav .dest::part(label),
+#railFoot .dest::part(label) {
+  font-family: var(--md-ref-typeface-brand);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+#railNav .dest[active]::part(label),
+#railFoot .dest[active]::part(label) {
+  font-weight: var(--nerv-display-weight);
+}
 #railNav .dest[expanded]::part(label),
-#railNav .dest[expanded]::part(supporting-text) {
+#railFoot .dest[expanded]::part(label) {
+  letter-spacing: -0.015em;
+}
+#railNav .dest[expanded]::part(label),
+#railNav .dest[expanded]::part(supporting-text),
+#railFoot .dest[expanded]::part(label),
+#railFoot .dest[expanded]::part(supporting-text) {
   display: block;
   min-width: 0;
   max-width: 100%;

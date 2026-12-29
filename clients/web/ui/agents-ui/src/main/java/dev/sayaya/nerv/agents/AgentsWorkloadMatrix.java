@@ -42,6 +42,9 @@ final class AgentsWorkloadMatrix {
     boolean orderEditMode = false;
     private String draggingSeatId = null;
     private String currentScopeKey = "";
+    private String currentZone = "secure";
+    private String currentWorkspaceId = "";
+    private List<String> allKnownSeatIds = new ArrayList<>();
     private List<String> customSeatOrder = new ArrayList<>();
     private List<String> lastRenderedSeatIds = new ArrayList<>();
 
@@ -50,8 +53,11 @@ final class AgentsWorkloadMatrix {
     final Set<String> animatingRestackDecks = new LinkedHashSet<>();
     final Map<String, String> lastCellSignatures = new HashMap<>();
     final Map<String, String> lastRenderedCellSignatures = new HashMap<>();
+    final Map<String, String> lastCellOutputSignatures = new HashMap<>();
     final Map<String, String> lastRowHeadSignatures = new HashMap<>();
     final Map<String, JSONObject> lastCellTopItem = new HashMap<>();
+    private final Map<String, String> activeRunOutputBySeatAndId = new HashMap<>();
+    private final Map<String, String> activeRunSingleOutputBySeat = new HashMap<>();
 
     AgentsWorkloadMatrix(Agents host) {
         this.host = host;
@@ -60,16 +66,28 @@ final class AgentsWorkloadMatrix {
     HTMLElement render(JSONObject payload) {
         List<JSONValue> items = values(payload, "companion_workloads");
         if (items.isEmpty()) return null;
+        indexActiveRunOutputs(values(payload, "active_runs"));
 
         String zone = str(payload, "zone");
         String workspaceId = str(payload, "workspace_id");
+        currentZone = zone.isEmpty() ? "secure" : zone;
+        currentWorkspaceId = workspaceId;
         String scopeKey = (zone.isEmpty() ? "default" : zone) + "." + (workspaceId.isEmpty() ? "default" : workspaceId);
         if (!scopeKey.equals(currentScopeKey)) {
             currentScopeKey = scopeKey;
             lastRowHeadSignatures.clear();
             lastRenderedCellSignatures.clear();
         }
-        customSeatOrder = loadCustomOrder(scopeKey);
+        allKnownSeatIds = new ArrayList<>();
+        for (JSONValue iv : items) {
+            JSONObject obj = iv.isObject();
+            if (obj != null) {
+                String sid = str(obj, "seat_id").trim();
+                if (!sid.isEmpty()) allKnownSeatIds.add(sid);
+            }
+        }
+        Host.loadCompanionOrder(currentZone, currentWorkspaceId);
+        customSeatOrder = loadOrderFromHost(currentZone, currentWorkspaceId, allKnownSeatIds);
 
         HTMLElement sec = panel("workloads", this::mountWorkloadShell, "v2");
         if (sec == null) return null;
@@ -78,6 +96,7 @@ final class AgentsWorkloadMatrix {
                 : (HTMLElement) sec.querySelector("#companion-workloads-panel");
         if (panelEl == null) return sec;
 
+        renderOrderStatusBanner(panelEl);
         reconcileWorkloadMatrix(panelEl, items);
         return sec;
     }
@@ -123,10 +142,11 @@ final class AgentsWorkloadMatrix {
         resetOrderBtn.setAttribute("hidden", "");
         resetOrderBtn.addEventListener("click", evt -> {
             evt.preventDefault();
-            clearCustomOrder(currentScopeKey);
+            Host.resetCompanionOrder(currentZone, currentWorkspaceId);
             customSeatOrder = new ArrayList<>();
             host.rerender();
         });
+        Host.onCompanionOrderChange(() -> host.rerender());
 
         HTMLElement rangeGroup = add(headControls, "md-chip-set", "");
         rangeGroup.className = "workload-range-toggle";
@@ -327,30 +347,29 @@ final class AgentsWorkloadMatrix {
 
     private void moveCompanionOrderTo(String seatId, String targetSeatId) {
         if (seatId == null || targetSeatId == null || seatId.equals(targetSeatId) || lastRenderedSeatIds.size() < 2) return;
-        int fromIdx = lastRenderedSeatIds.indexOf(seatId);
-        int toIdx = lastRenderedSeatIds.indexOf(targetSeatId);
-        if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) return;
-
-        List<String> updated = new ArrayList<>(lastRenderedSeatIds);
-        String moved = updated.remove(fromIdx);
-        updated.add(toIdx, moved);
+        String reorderedJson = Host.reorderCompanionIds(
+                currentZone, currentWorkspaceId,
+                toJsonArrayString(allKnownSeatIds),
+                toJsonArrayString(lastRenderedSeatIds),
+                seatId, targetSeatId);
+        List<String> updated = parseStringArray(reorderedJson);
+        if (updated.isEmpty()) return;
         customSeatOrder = updated;
-        saveCustomOrder(currentScopeKey, updated);
+        Host.saveCompanionOrder(currentZone, currentWorkspaceId, reorderedJson, toJsonArrayString(allKnownSeatIds));
         host.rerender();
     }
 
     private void moveCompanionOrder(String seatId, int delta) {
         if (seatId == null || seatId.isEmpty() || lastRenderedSeatIds.size() < 2) return;
-        int idx = lastRenderedSeatIds.indexOf(seatId);
-        if (idx < 0) return;
-        int target = idx + delta;
-        if (target < 0 || target >= lastRenderedSeatIds.size()) return;
-
-        List<String> updated = new ArrayList<>(lastRenderedSeatIds);
-        String moved = updated.remove(idx);
-        updated.add(target, moved);
+        String reorderedJson = Host.reorderCompanionIds(
+                currentZone, currentWorkspaceId,
+                toJsonArrayString(allKnownSeatIds),
+                toJsonArrayString(lastRenderedSeatIds),
+                seatId, String.valueOf(delta));
+        List<String> updated = parseStringArray(reorderedJson);
+        if (updated.isEmpty()) return;
         customSeatOrder = updated;
-        saveCustomOrder(currentScopeKey, updated);
+        Host.saveCompanionOrder(currentZone, currentWorkspaceId, reorderedJson, toJsonArrayString(allKnownSeatIds));
 
         String actionName = delta < 0 ? "up" : "down";
         host.rerender();
@@ -371,6 +390,115 @@ final class AgentsWorkloadMatrix {
         };
         restoreFocus.run();
         DomGlobal.requestAnimationFrame(ts -> restoreFocus.run());
+    }
+
+    private static String toJsonArrayString(List<String> items) {
+        JSONArray arr = new JSONArray();
+        if (items != null) {
+            for (int i = 0; i < items.size(); i++) {
+                arr.set(i, new JSONString(items.get(i)));
+            }
+        }
+        return arr.toString();
+    }
+
+    private static List<String> parseStringArray(String raw) {
+        List<String> out = new ArrayList<>();
+        if (raw == null || raw.trim().isEmpty()) return out;
+        try {
+            JSONValue parsed = JSONParser.parseStrict(raw);
+            JSONArray arr = parsed == null ? null : parsed.isArray();
+            if (arr == null) return out;
+            for (int i = 0; i < arr.size(); i++) {
+                JSONValue v = arr.get(i);
+                if (v != null && v.isString() != null) {
+                    String s = v.isString().stringValue().trim();
+                    if (!s.isEmpty()) out.add(s);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    private static List<String> loadOrderFromHost(String z, String ws, List<String> knownIds) {
+        try {
+            String raw = Host.getCompanionOrderState(z, ws, toJsonArrayString(knownIds));
+            JSONValue parsed = raw == null ? null : JSONParser.parseStrict(raw);
+            JSONObject obj = parsed == null ? null : parsed.isObject();
+            if (obj == null) return new ArrayList<>();
+            JSONValue arrVal = obj.get("seat_ids");
+            return arrVal == null ? new ArrayList<>() : parseStringArray(arrVal.toString());
+        } catch (Throwable ignored) {
+            return new ArrayList<>();
+        }
+    }
+
+    private void renderOrderStatusBanner(HTMLElement panelEl) {
+        Element existing = panelEl.querySelector(".companion-order-banner");
+        HTMLElement banner;
+        if (existing instanceof HTMLElement) {
+            banner = (HTMLElement) existing;
+        } else {
+            banner = (HTMLElement) DomGlobal.document.createElement("div");
+            banner.className = "companion-order-banner";
+            Element headEl = panelEl.querySelector(".workload-panel-head");
+            if (headEl != null && headEl.nextSibling != null) {
+                panelEl.insertBefore(banner, headEl.nextSibling);
+            } else {
+                panelEl.appendChild(banner);
+            }
+        }
+        JSONObject snap = null;
+        try {
+            String raw = Host.getCompanionOrderState(currentZone, currentWorkspaceId, toJsonArrayString(allKnownSeatIds));
+            JSONValue parsed = raw == null ? null : JSONParser.parseStrict(raw);
+            snap = parsed == null ? null : parsed.isObject();
+        } catch (Throwable ignored) {}
+        if (snap == null) {
+            banner.setAttribute("hidden", "");
+            return;
+        }
+        boolean hasLegacy = bool(snap, "has_legacy");
+        String mode = str(snap, "mode");
+        boolean showMode = "browser_only".equals(mode) || "conflict".equals(mode) || "error".equals(mode);
+        if (!hasLegacy && !showMode) {
+            banner.innerHTML = "";
+            banner.setAttribute("hidden", "");
+            return;
+        }
+        banner.removeAttribute("hidden");
+        banner.innerHTML = "";
+        banner.className = "companion-order-banner " + (hasLegacy ? "is-legacy" : "is-" + mode);
+        banner.setAttribute("data-order-banner-mode", hasLegacy ? "legacy_import" : mode);
+        if (hasLegacy) {
+            int cnt = values(snap, "legacy_ids").size();
+            add(banner, "span", Labels.t("companionOrder.legacyPrompt",
+                    "이 브라우저에 저장된 과거 컴패니언 순서({0}개)를 계정 설정으로 가져올까요?", String.valueOf(cnt)))
+                    .className = "companion-order-banner-text";
+            HTMLElement actions = add(banner, "div", "");
+            actions.className = "companion-order-banner-actions";
+            HTMLElement impBtn = add(actions, "md-filled-tonal-button", Labels.t("companionOrder.legacyImportBtn", "순서 가져오기"));
+            impBtn.className = "companion-order-import-btn";
+            impBtn.addEventListener("click", evt -> {
+                evt.preventDefault();
+                Host.importLegacyCompanionOrder(currentZone, currentWorkspaceId, toJsonArrayString(allKnownSeatIds));
+            });
+            HTMLElement disBtn = add(actions, "md-text-button", Labels.t("companionOrder.legacyDismissBtn", "무시"));
+            disBtn.className = "companion-order-dismiss-btn";
+            disBtn.addEventListener("click", evt -> {
+                evt.preventDefault();
+                Host.dismissLegacyCompanionOrder(currentZone, currentWorkspaceId);
+            });
+        } else if ("browser_only".equals(mode)) {
+            add(banner, "span", Labels.t("companionOrder.browserOnly",
+                    "공유 인증 환경입니다. 컴패니언 순서는 이 브라우저에만 저장됩니다.")).className = "companion-order-banner-text";
+        } else if ("conflict".equals(mode)) {
+            add(banner, "span", Labels.t("companionOrder.conflict",
+                    "다른 세션에서 순서가 변경되어 최신 순서를 다시 불러왔습니다. 확인 후 다시 조정하세요.")).className = "companion-order-banner-text";
+        } else {
+            add(banner, "span", Labels.t("companionOrder.saveError",
+                    "컴패니언 순서 저장에 실패했습니다: {0}", str(snap, "error"))).className = "companion-order-banner-text";
+        }
     }
 
     private static String cssEscapeAttr(String raw) {
@@ -859,7 +987,9 @@ final class AgentsWorkloadMatrix {
         td.setAttribute("data-workload-col-label", colLabelFor(colKey));
         final String deckKey = seatId + ":" + colKey;
         String renderSig = buildRenderedCellSignature(cellItems, totalCount, expandedWorkloadDecks.contains(deckKey), lang);
+        String outSig = buildCellOutputSignature(seatId, colKey, cellItems);
         lastRenderedCellSignatures.put(deckKey, renderSig);
+        lastCellOutputSignatures.put(deckKey, outSig);
         populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, false);
     }
 
@@ -873,10 +1003,16 @@ final class AgentsWorkloadMatrix {
         }
         final String deckKey = seatId + ":" + colKey;
         String renderSig = buildRenderedCellSignature(cellItems, totalCount, expandedWorkloadDecks.contains(deckKey), lang);
+        String outSig = buildCellOutputSignature(seatId, colKey, cellItems);
         if (renderSig.equals(lastRenderedCellSignatures.get(deckKey))) {
+            if (!outSig.equals(lastCellOutputSignatures.get(deckKey))) {
+                lastCellOutputSignatures.put(deckKey, outSig);
+                patchWorkloadCellOutputsInPlace(td, seatId, colKey, cellItems);
+            }
             return;
         }
         lastRenderedCellSignatures.put(deckKey, renderSig);
+        lastCellOutputSignatures.put(deckKey, outSig);
         populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, false);
     }
 
@@ -1110,6 +1246,20 @@ final class AgentsWorkloadMatrix {
             }
         }
 
+        String seatId = "";
+        Element rowEl = card.closest("tr[data-seat-workload]");
+        if (rowEl != null) {
+            String attr = rowEl.getAttribute("data-seat-workload");
+            if (attr != null) seatId = attr;
+        }
+        String outputSnippet = WorkloadCol.RUNNING.matches(cardMode) ? resolveItemOutputSnippet(seatId, item) : "";
+        card.setAttribute("data-has-output", outputSnippet.isEmpty() ? "false" : "true");
+        if (!outputSnippet.isEmpty()) {
+            HTMLElement outDiv = add(card, "div", outputSnippet);
+            outDiv.className = "workload-kcard-output";
+            outDiv.title = outputSnippet;
+        }
+
         String trail = "";
         if (!schedule.isEmpty()) {
             trail = schedule + (at.isEmpty() ? "" : (" · " + compactIsoStamp(at)));
@@ -1119,6 +1269,119 @@ final class AgentsWorkloadMatrix {
         if (!trail.isEmpty()) {
             add(card, "div", trail).className = "workload-kcard-meta";
         }
+    }
+
+    private void indexActiveRunOutputs(List<JSONValue> activeRuns) {
+        activeRunOutputBySeatAndId.clear();
+        activeRunSingleOutputBySeat.clear();
+        Map<String, Integer> seatCounts = new HashMap<>();
+        for (JSONValue rv : activeRuns) {
+            JSONObject run = rv.isObject();
+            if (run == null) continue;
+            String sid = str(run, "seat_id").trim();
+            String rawOut = str(run, "latest_output").trim();
+            if (rawOut.isEmpty()) rawOut = str(run, "output_headline").trim();
+            if (sid.isEmpty() || rawOut.isEmpty()) continue;
+            int cnt = seatCounts.containsKey(sid) ? seatCounts.get(sid) + 1 : 1;
+            seatCounts.put(sid, cnt);
+            if (cnt == 1) activeRunSingleOutputBySeat.put(sid, rawOut);
+            else activeRunSingleOutputBySeat.remove(sid);
+            String cid = str(run, "case_id").trim();
+            String tid = str(run, "task_id").trim();
+            String rid = str(run, "run_id").trim();
+            if (!cid.isEmpty()) activeRunOutputBySeatAndId.put(sid + "|" + cid, rawOut);
+            if (!tid.isEmpty()) {
+                activeRunOutputBySeatAndId.put(sid + "|" + tid, rawOut);
+                if (tid.startsWith("routine:")) {
+                    activeRunOutputBySeatAndId.put(sid + "|" + tid.substring("routine:".length()), rawOut);
+                }
+            }
+            if (!rid.isEmpty()) activeRunOutputBySeatAndId.put(sid + "|" + rid, rawOut);
+        }
+    }
+
+    private String resolveItemOutputSnippet(String seatId, JSONObject item) {
+        if (item == null) return "";
+        String raw = str(item, "latest_output").trim();
+        if (raw.isEmpty()) raw = str(item, "output_preview").trim();
+        if (raw.isEmpty()) raw = str(item, "output_headline").trim();
+        if (raw.isEmpty() && seatId != null && !seatId.isEmpty()) {
+            String id = str(item, "id").trim();
+            String matched = activeRunOutputBySeatAndId.get(seatId + "|" + id);
+            if (matched == null || matched.isEmpty()) matched = activeRunSingleOutputBySeat.get(seatId);
+            if (matched != null) raw = matched;
+        }
+        return normalizeWorkloadOutputSnippet(raw);
+    }
+
+    private String buildCellOutputSignature(String seatId, String colKey, List<JSONObject> cellItems) {
+        if (!WorkloadCol.RUNNING.matches(colKey) || cellItems == null || cellItems.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < cellItems.size(); i++) {
+            JSONObject it = cellItems.get(i);
+            if (i > 0) sb.append('|');
+            sb.append(str(it, "id")).append(':').append(resolveItemOutputSnippet(seatId, it));
+        }
+        return sb.toString();
+    }
+
+    private void patchWorkloadCellOutputsInPlace(HTMLElement td, String seatId, String colKey, List<JSONObject> cellItems) {
+        if (!WorkloadCol.RUNNING.matches(colKey) || td == null || cellItems == null || cellItems.isEmpty()) return;
+        NodeList<Element> cards = td.querySelectorAll(".workload-kcard");
+        for (int i = 0; i < cards.getLength() && i < cellItems.size(); i++) {
+            Element cardEl = cards.getAt(i);
+            if (!(cardEl instanceof HTMLElement)) continue;
+            HTMLElement card = (HTMLElement) cardEl;
+            String snippet = resolveItemOutputSnippet(seatId, cellItems.get(i));
+            Element existing = card.querySelector(".workload-kcard-output");
+            if (!snippet.isEmpty()) {
+                card.setAttribute("data-has-output", "true");
+                HTMLElement outEl;
+                if (existing instanceof HTMLElement) {
+                    outEl = (HTMLElement) existing;
+                } else {
+                    outEl = (HTMLElement) DomGlobal.document.createElement("div");
+                    outEl.className = "workload-kcard-output";
+                    Element anchor = card.querySelector(".workload-kcard-meta");
+                    if (anchor == null) anchor = card.querySelector(".workload-deck-footer");
+                    if (anchor != null && anchor.parentElement == card) card.insertBefore(outEl, anchor);
+                    else card.appendChild(outEl);
+                }
+                setTextIfChanged(outEl, snippet);
+                if (!snippet.equals(outEl.title)) outEl.title = snippet;
+            } else {
+                card.setAttribute("data-has-output", "false");
+                if (existing != null) existing.remove();
+            }
+        }
+    }
+
+    private static String normalizeWorkloadOutputSnippet(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String normalized = raw.replace("\r\n", "\n").replace('\r', '\n');
+        String[] parts = normalized.split("\n");
+        List<String> clean = new ArrayList<>();
+        for (String line : parts) {
+            String t = line.trim();
+            if (t.isEmpty() || t.startsWith("```") || t.matches("^---+$")) continue;
+            t = t.replaceFirst("^#{1,6}\\s+", "")
+                    .replaceFirst("^[>*+-]\\s+", "")
+                    .replace("`", "")
+                    .replace("**", "")
+                    .replace("__", "")
+                    .replaceAll("\\s+", " ")
+                    .trim();
+            if (!t.isEmpty()) clean.add(t);
+        }
+        if (clean.isEmpty()) return "";
+        int start = Math.max(0, clean.size() - 2);
+        StringBuilder sb = new StringBuilder();
+        for (int i = start; i < clean.size(); i++) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(clean.get(i));
+        }
+        String res = sb.toString().trim();
+        return res.length() > 180 ? (res.substring(0, 179).trim() + "…") : res;
     }
 
     private static String compactIsoStamp(String iso) {

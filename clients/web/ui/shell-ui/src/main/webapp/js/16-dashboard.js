@@ -26,7 +26,9 @@
           snapshot.external_refreshing = body.external_refreshing;
         }
         if (key === "agents") {
-          snapshot.companion_workloads = Array.isArray(body.companion_workloads) ? body.companion_workloads : [];
+          const rawWorkloads = Array.isArray(body.companion_workloads) ? body.companion_workloads : [];
+          const activeRuns = Array.isArray(body.active_runs) ? body.active_runs : [];
+          snapshot.companion_workloads = attachActiveRunOutputsToWorkloads(rawWorkloads, activeRuns);
           if (body.zone) snapshot.agentsZone = body.zone;
           if (body.workspace_id) snapshot.agentsWorkspaceId = body.workspace_id;
         }
@@ -50,8 +52,11 @@
     customOrder: [],
     lastSeatIds: [],
     expandedDecks: new Set(),
+    animatingExpandDecks: new Set(),
+    animatingRestackDecks: new Set(),
     rowHeadSigs: new Map(),
     cellSigs: new Map(),
+    cellOutputSigs: new Map(),
     lastWorkloads: [],
     lastSeatFilter: "",
     panelEl: null
@@ -165,6 +170,111 @@
       upcomingTotal: Math.max(upcomingItems.length, rawUpcomingTotal - removedUpcoming),
       recentTotal: Math.max(recentItems.length, rawRecentTotal - removedRecent)
     };
+  }
+
+  function normalizeDashWorkloadOutputSnippet(raw) {
+    if (raw == null) return "";
+    let s = String(raw).replace(/\r\n?/g, "\n");
+    // Strip fenced code block markers and markdown noise
+    const lines = s.split("\n")
+      .map(line => line.trim())
+      .filter(line => line && !/^```/.test(line) && !/^---+$/.test(line))
+      .map(line => line
+        .replace(/^#{1,6}\s+/, "")
+        .replace(/^[>*+-]\s+/, "")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/__([^_]+)__/g, "$1")
+        .replace(/\s+/g, " ")
+        .trim())
+      .filter(Boolean);
+    if (!lines.length) return "";
+    // Use the most recent 1-2 lines so live streaming progress is immediately visible
+    const tail = lines.slice(-2).join(" · ");
+    const compact = tail.replace(/\s+/g, " ").trim();
+    return compact.length > 180 ? (compact.slice(0, 179).trimEnd() + "…") : compact;
+  }
+
+  function resolveDashWorkloadItemOutput(item) {
+    if (!item || typeof item !== "object") return "";
+    return normalizeDashWorkloadOutputSnippet(
+      item.latest_output || item.output_preview || item.output_headline || ""
+    );
+  }
+
+  function attachActiveRunOutputsToWorkloads(workloads, activeRuns) {
+    if (!Array.isArray(workloads) || !workloads.length || !Array.isArray(activeRuns) || !activeRuns.length) {
+      return workloads;
+    }
+    const bySeatAndId = new Map();
+    const bySeatRuns = new Map();
+    for (const run of activeRuns) {
+      if (!run || typeof run !== "object") continue;
+      const sid = String(run.seat_id || "").trim();
+      const rawOut = String(run.latest_output || run.output_headline || "").trim();
+      if (!sid || !rawOut) continue;
+      if (!bySeatRuns.has(sid)) bySeatRuns.set(sid, []);
+      bySeatRuns.get(sid).push(rawOut);
+      const cid = String(run.case_id || "").trim();
+      const tid = String(run.task_id || "").trim();
+      const rid = String(run.run_id || "").trim();
+      if (cid) bySeatAndId.set(sid + "|" + cid, rawOut);
+      if (tid) {
+        bySeatAndId.set(sid + "|" + tid, rawOut);
+        if (tid.startsWith("routine:")) bySeatAndId.set(sid + "|" + tid.slice("routine:".length), rawOut);
+      }
+      if (rid) bySeatAndId.set(sid + "|" + rid, rawOut);
+    }
+    if (!bySeatRuns.size) return workloads;
+    return workloads.map(wl => {
+      if (!wl || !Array.isArray(wl.current_work) || !wl.current_work.length) return wl;
+      const sid = String(wl.seat_id || "").trim();
+      const seatRuns = bySeatRuns.get(sid) || [];
+      let changed = false;
+      const nextCurrent = wl.current_work.map(it => {
+        if (!it || it.latest_output || it.output_preview || it.output_headline) return it;
+        const id = String(it.id || "").trim();
+        const matched = bySeatAndId.get(sid + "|" + id) || (seatRuns.length === 1 ? seatRuns[0] : "");
+        if (!matched) return it;
+        changed = true;
+        return { ...it, latest_output: matched };
+      });
+      return changed ? { ...wl, current_work: nextCurrent } : wl;
+    });
+  }
+
+  function dashWorkloadOutputSig(colKey, cellItems) {
+    if (colKey !== "running" || !cellItems || !cellItems.length) return "";
+    return cellItems.map(it => `${it.id || ""}:${resolveDashWorkloadItemOutput(it)}`).join("|");
+  }
+
+  function patchDashWorkloadCellOutputsInPlace(td, colKey, cellItems) {
+    if (colKey !== "running" || !td || !cellItems || !cellItems.length) return;
+    const cards = Array.from(td.querySelectorAll(".workload-kcard"));
+    if (!cards.length) return;
+    for (let i = 0; i < cards.length && i < cellItems.length; i++) {
+      const card = cards[i];
+      const item = cellItems[i];
+      const snippet = resolveDashWorkloadItemOutput(item);
+      let outEl = card.querySelector(".workload-kcard-output");
+      if (snippet) {
+        card.setAttribute("data-has-output", "true");
+        if (!outEl) {
+          outEl = document.createElement("div");
+          outEl.className = "workload-kcard-output";
+          const meta = card.querySelector(".workload-kcard-meta");
+          const foot = card.querySelector(".workload-deck-footer");
+          const anchor = meta || foot || null;
+          if (anchor && anchor.parentElement === card) card.insertBefore(outEl, anchor);
+          else card.append(outEl);
+        }
+        dashSetTextIfChanged(outEl, snippet);
+        if (outEl.title !== snippet) outEl.title = snippet;
+      } else {
+        card.setAttribute("data-has-output", "false");
+        if (outEl) outEl.remove();
+      }
+    }
   }
 
   function dashWorkloadCellSig(cellItems) {
@@ -476,10 +586,26 @@
     resetOrderBtn.setAttribute("hidden", "");
     resetOrderBtn.addEventListener("click", evt => {
       evt.preventDefault();
-      clearDashCompanionOrder(dashWorkloadState.scopeKey);
-      dashWorkloadState.customOrder = [];
+      const {zone: z, workspaceId: ws} = dashWorkloadScopeParts();
+      if (typeof CompanionOrderStore !== "undefined") {
+        CompanionOrderStore.reset(z, ws).then(() => {
+          dashWorkloadState.customOrder = CompanionOrderStore.snapshot(z, ws).seat_ids;
+          if (sec.isConnected) reconcileDashWorkloadMatrix(sec, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+        });
+      } else {
+        clearDashCompanionOrder(dashWorkloadState.scopeKey);
+        dashWorkloadState.customOrder = [];
+      }
       reconcileDashWorkloadMatrix(sec, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
     });
+    if (typeof CompanionOrderStore !== "undefined") {
+      const unsubDashOrder = CompanionOrderStore.subscribe(() => {
+        if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
+          reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+        }
+      });
+      if (typeof onPageCleanup === "function") onPageCleanup(unsubDashOrder);
+    }
     orderToolbar.append(resetOrderBtn);
 
     const rangeGroup = document.createElement("md-chip-set");
@@ -729,6 +855,16 @@
       card.append(todoRow);
     }
 
+    const outputSnippet = cardMode === "running" ? resolveDashWorkloadItemOutput(item) : "";
+    card.setAttribute("data-has-output", outputSnippet ? "true" : "false");
+    if (outputSnippet) {
+      const outDiv = document.createElement("div");
+      outDiv.className = "workload-kcard-output";
+      outDiv.textContent = outputSnippet;
+      outDiv.title = outputSnippet;
+      card.append(outDiv);
+    }
+
     let trail = "";
     if (schedule) trail = schedule + (at ? " · " + dashCompactIsoStamp(at) : "");
     else if (at) trail = dashCompactIsoStamp(at);
@@ -763,6 +899,10 @@
     return card;
   }
 
+  function dashPrefersReducedMotion() {
+    return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
   function populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount) {
     td.innerHTML = "";
     td.setAttribute("data-empty", cellItems.length === 0 ? "true" : "false");
@@ -782,8 +922,19 @@
     }
 
     const expanded = dashWorkloadState.expandedDecks.has(deckKey);
+    const animateExpand = expanded && dashWorkloadState.animatingExpandDecks.delete(deckKey);
+    const animateRestack = !expanded && dashWorkloadState.animatingRestackDecks.delete(deckKey);
     const deck = document.createElement("div");
-    deck.className = "workload-deck" + (expanded ? " is-expanded" : " is-stacked");
+    let deckCls = "workload-deck" + (expanded ? " is-expanded" : " is-stacked");
+    if (animateExpand) deckCls += " is-expanding";
+    if (animateRestack) deckCls += " is-restacked";
+    deck.className = deckCls;
+    if (animateExpand) {
+      window.setTimeout(() => { if (deck.isConnected) deck.classList.remove("is-expanding"); }, 480);
+    }
+    if (animateRestack) {
+      window.setTimeout(() => { if (deck.isConnected) deck.classList.remove("is-restacked"); }, 240);
+    }
     const topItem = cellItems[0];
     const topMode = dashWorkloadCardMode(colKey, topItem);
     deck.setAttribute("data-deck-key", deckKey);
@@ -824,9 +975,14 @@
       trigger.append(front);
       trigger.addEventListener("click", () => {
         dashWorkloadState.expandedDecks.add(deckKey);
+        if (!dashPrefersReducedMotion()) {
+          dashWorkloadState.animatingExpandDecks.add(deckKey);
+        }
         const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=1|lang=" + lang;
         dashWorkloadState.cellSigs.set(deckKey, renderSig);
         populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+        const nextBtn = td.querySelector(".workload-deck-collapse");
+        if (nextBtn) nextBtn.focus();
       });
       deck.append(trigger);
     } else {
@@ -836,10 +992,29 @@
       collapseBtn.setAttribute("aria-expanded", "true");
       collapseBtn.textContent = t("agents.workloadDeckCollapse", "카드 덱 접기 ({0}건)", {0: displayTotal}) + " ▴";
       collapseBtn.addEventListener("click", () => {
-        dashWorkloadState.expandedDecks.delete(deckKey);
-        const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=0|lang=" + lang;
-        dashWorkloadState.cellSigs.set(deckKey, renderSig);
-        populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+        if (deck.classList.contains("is-collapsing")) return;
+        if (dashPrefersReducedMotion()) {
+          dashWorkloadState.expandedDecks.delete(deckKey);
+          const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=0|lang=" + lang;
+          dashWorkloadState.cellSigs.set(deckKey, renderSig);
+          populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+          const nextTrigger = td.querySelector(".workload-deck-trigger");
+          if (nextTrigger) nextTrigger.focus();
+          return;
+        }
+        collapseBtn.disabled = true;
+        deck.classList.remove("is-expanding");
+        deck.classList.add("is-collapsing");
+        window.setTimeout(() => {
+          if (!td.isConnected) return;
+          dashWorkloadState.expandedDecks.delete(deckKey);
+          dashWorkloadState.animatingRestackDecks.add(deckKey);
+          const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=0|lang=" + lang;
+          dashWorkloadState.cellSigs.set(deckKey, renderSig);
+          populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+          const nextTrigger = td.querySelector(".workload-deck-trigger");
+          if (nextTrigger) nextTrigger.focus();
+        }, 190);
       });
       deck.append(collapseBtn);
 
@@ -855,17 +1030,89 @@
     }
   }
 
+  function renderCompanionOrderBanner(container, z, ws, knownSeatIds, onMutated) {
+    if (!container || typeof CompanionOrderStore === "undefined") return;
+    const snap = CompanionOrderStore.snapshot(z, ws, knownSeatIds);
+    const showLegacy = snap.has_legacy;
+    const showMode = snap.mode === "browser_only" || snap.mode === "conflict" || snap.mode === "error";
+    if (!showLegacy && !showMode) {
+      container.replaceChildren();
+      container.setAttribute("hidden", "");
+      return;
+    }
+    container.removeAttribute("hidden");
+    container.replaceChildren();
+    container.className = "companion-order-banner" + (showLegacy ? " is-legacy" : " is-" + snap.mode);
+    container.setAttribute("data-order-banner-mode", showLegacy ? "legacy_import" : snap.mode);
+    const msg = document.createElement("span");
+    msg.className = "companion-order-banner-text";
+    if (showLegacy) {
+      msg.textContent = t("companionOrder.legacyPrompt", "이 브라우저에 저장된 과거 컴패니언 순서({count}개)를 계정 설정으로 가져올까요?", {count: snap.legacy_ids.length});
+      const actions = document.createElement("div");
+      actions.className = "companion-order-banner-actions";
+      const importBtn = document.createElement("md-filled-tonal-button");
+      importBtn.type = "button";
+      importBtn.className = "companion-order-import-btn";
+      importBtn.textContent = t("companionOrder.legacyImportBtn", "순서 가져오기");
+      importBtn.onclick = async () => {
+        importBtn.disabled = true;
+        await CompanionOrderStore.importLegacy(z, ws, knownSeatIds);
+        if (typeof onMutated === "function") onMutated();
+      };
+      const dismissBtn = document.createElement("md-text-button");
+      dismissBtn.type = "button";
+      dismissBtn.className = "companion-order-dismiss-btn";
+      dismissBtn.textContent = t("companionOrder.legacyDismissBtn", "무시");
+      dismissBtn.onclick = () => {
+        CompanionOrderStore.dismissLegacy(z, ws);
+        if (typeof onMutated === "function") onMutated();
+      };
+      actions.append(importBtn, dismissBtn);
+      container.append(msg, actions);
+    } else if (snap.mode === "browser_only") {
+      msg.textContent = t("companionOrder.browserOnly", "공유 인증 환경입니다. 컴패니언 순서는 이 브라우저에만 저장됩니다.");
+      container.append(msg);
+    } else if (snap.mode === "conflict") {
+      msg.textContent = t("companionOrder.conflict", "다른 세션에서 순서가 변경되어 최신 순서를 다시 불러왔습니다. 확인 후 다시 조정하세요.");
+      container.append(msg);
+    } else {
+      msg.textContent = t("companionOrder.saveError", "컴패니언 순서 저장에 실패했습니다: {err}", {err: snap.error || ""});
+      container.append(msg);
+    }
+  }
+
+  function dashWorkloadScopeParts() {
+    return {
+      zone: String(zone || "").trim() || "secure",
+      workspaceId: String(workspaceID || "").trim(),
+    };
+  }
+
   function moveDashCompanionOrderTo(seatId, targetSeatId) {
     const ids = dashWorkloadState.lastSeatIds;
     if (!seatId || !targetSeatId || seatId === targetSeatId || ids.length < 2) return;
-    const fromIdx = ids.indexOf(seatId);
-    const toIdx = ids.indexOf(targetSeatId);
-    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
-    const updated = [...ids];
-    const [moved] = updated.splice(fromIdx, 1);
-    updated.splice(toIdx, 0, moved);
+    const allKnown = dashWorkloadState.lastWorkloads.map(w => String(w?.seat_id || "")).filter(Boolean);
+    const {zone: z, workspaceId: ws} = dashWorkloadScopeParts();
+    const updated = typeof CompanionOrderStore !== "undefined"
+      ? CompanionOrderStore.reorderIds(z, ws, allKnown, ids, seatId, targetSeatId)
+      : (() => {
+        const fromIdx = ids.indexOf(seatId), toIdx = ids.indexOf(targetSeatId);
+        if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return ids.slice();
+        const copy = [...ids];
+        const [m] = copy.splice(fromIdx, 1);
+        copy.splice(toIdx, 0, m);
+        return copy;
+      })();
     dashWorkloadState.customOrder = updated;
-    saveDashCompanionOrder(dashWorkloadState.scopeKey, updated);
+    if (typeof CompanionOrderStore !== "undefined") {
+      CompanionOrderStore.save(z, ws, updated, allKnown).then(() => {
+        if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
+          reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+        }
+      });
+    } else {
+      saveDashCompanionOrder(dashWorkloadState.scopeKey, updated);
+    }
     if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
       reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
     }
@@ -874,26 +1121,40 @@
   function moveDashCompanionOrder(seatId, delta) {
     const ids = dashWorkloadState.lastSeatIds;
     if (!seatId || ids.length < 2) return;
-    const idx = ids.indexOf(seatId);
-    if (idx < 0) return;
-    const target = idx + delta;
-    if (target < 0 || target >= ids.length) return;
-    const updated = [...ids];
-    const [moved] = updated.splice(idx, 1);
-    updated.splice(target, 0, moved);
+    const allKnown = dashWorkloadState.lastWorkloads.map(w => String(w?.seat_id || "")).filter(Boolean);
+    const {zone: z, workspaceId: ws} = dashWorkloadScopeParts();
+    const updated = typeof CompanionOrderStore !== "undefined"
+      ? CompanionOrderStore.reorderIds(z, ws, allKnown, ids, seatId, delta)
+      : (() => {
+        const idx = ids.indexOf(seatId), target = idx + delta;
+        if (idx < 0 || target < 0 || target >= ids.length) return ids.slice();
+        const copy = [...ids];
+        const [m] = copy.splice(idx, 1);
+        copy.splice(target, 0, m);
+        return copy;
+      })();
     dashWorkloadState.customOrder = updated;
-    saveDashCompanionOrder(dashWorkloadState.scopeKey, updated);
     const actionName = delta < 0 ? "up" : "down";
+    const restoreFocus = () => {
+      const esc = dashCssEscapeAttr(seatId);
+      const btn = dashWorkloadState.panelEl?.querySelector(`tr[data-seat-workload="${esc}"] .workload-order-btn[data-order-action="${actionName}"]`);
+      if (btn && !btn.hasAttribute("disabled")) { btn.focus(); return; }
+      const altAction = actionName === "up" ? "down" : "up";
+      const alt = dashWorkloadState.panelEl?.querySelector(`tr[data-seat-workload="${esc}"] .workload-order-btn[data-order-action="${altAction}"]`);
+      if (alt) alt.focus();
+    };
+    if (typeof CompanionOrderStore !== "undefined") {
+      CompanionOrderStore.save(z, ws, updated, allKnown).then(() => {
+        if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
+          reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+          restoreFocus();
+        }
+      });
+    } else {
+      saveDashCompanionOrder(dashWorkloadState.scopeKey, updated);
+    }
     if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
       reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
-      const restoreFocus = () => {
-        const esc = dashCssEscapeAttr(seatId);
-        const btn = dashWorkloadState.panelEl?.querySelector(`tr[data-seat-workload="${esc}"] .workload-order-btn[data-order-action="${actionName}"]`);
-        if (btn && !btn.hasAttribute("disabled")) { btn.focus(); return; }
-        const altAction = actionName === "up" ? "down" : "up";
-        const alt = dashWorkloadState.panelEl?.querySelector(`tr[data-seat-workload="${esc}"] .workload-order-btn[data-order-action="${altAction}"]`);
-        if (alt) alt.focus();
-      };
       restoreFocus();
       requestAnimationFrame(restoreFocus);
     }
@@ -972,8 +1233,16 @@
     const deckKey = seatId + ":" + colKey;
     const displayTotal = Math.max(cellItems.length, totalCount);
     const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=" + (dashWorkloadState.expandedDecks.has(deckKey) ? "1" : "0") + "|lang=" + lang;
-    if (dashWorkloadState.cellSigs.get(deckKey) === renderSig) return;
+    const outSig = dashWorkloadOutputSig(colKey, cellItems);
+    if (dashWorkloadState.cellSigs.get(deckKey) === renderSig) {
+      if (dashWorkloadState.cellOutputSigs.get(deckKey) !== outSig) {
+        dashWorkloadState.cellOutputSigs.set(deckKey, outSig);
+        patchDashWorkloadCellOutputsInPlace(td, colKey, cellItems);
+      }
+      return;
+    }
     dashWorkloadState.cellSigs.set(deckKey, renderSig);
+    dashWorkloadState.cellOutputSigs.set(deckKey, outSig);
     populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
   }
 
@@ -1114,7 +1383,28 @@
       dashWorkloadState.rowHeadSigs.clear();
       dashWorkloadState.cellSigs.clear();
     }
-    dashWorkloadState.customOrder = loadDashCompanionOrder(scopeKey);
+    const {zone: ordZone, workspaceId: ordWs} = dashWorkloadScopeParts();
+    const allKnownIds = dashWorkloadState.lastWorkloads.map(w => String(w?.seat_id || "")).filter(Boolean);
+    if (typeof CompanionOrderStore !== "undefined") {
+      CompanionOrderStore.load(ordZone, ordWs).catch(() => {});
+      dashWorkloadState.customOrder = CompanionOrderStore.snapshot(ordZone, ordWs, allKnownIds).seat_ids;
+    } else {
+      dashWorkloadState.customOrder = loadDashCompanionOrder(scopeKey);
+    }
+    let orderBanner = sec.querySelector(".companion-order-banner");
+    if (!orderBanner) {
+      orderBanner = document.createElement("div");
+      orderBanner.className = "companion-order-banner";
+      orderBanner.setAttribute("hidden", "");
+      const headEl = sec.querySelector(".workload-panel-head");
+      if (headEl && headEl.nextSibling) sec.insertBefore(orderBanner, headEl.nextSibling);
+      else sec.append(orderBanner);
+    }
+    renderCompanionOrderBanner(orderBanner, ordZone, ordWs, allKnownIds, () => {
+      if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
+        reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+      }
+    });
 
     const filtered = dashWorkloadState.lastSeatFilter
       ? dashWorkloadState.lastWorkloads.filter(wl => String(wl?.seat_id || "") === dashWorkloadState.lastSeatFilter)
@@ -1539,10 +1829,16 @@
           const head = add(row, "div", "dash-head");
           const badge = add(head, "strong", item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge", item.label);
           badge.dataset.tone = tone;
-          add(head, "span", "dash-target", item.target);
+          if (typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(item.target)) {
+            head.append(createEntityLink(item.target, {className: "dash-target"}));
+          } else {
+            add(head, "span", "dash-target", item.target);
+          }
           const metaText = formatDashActionMeta(item);
           if (metaText) add(head, "small", "dash-action-meta", metaText);
-          add(row, "p", "dash-reason", item.reason);
+          const reasonEl = add(row, "p", "dash-reason", "");
+          if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(reasonEl, item.reason);
+          else reasonEl.textContent = item.reason || "";
           const actionLinks = add(row, "div", "dash-action-links");
           if (item.stage) link(actionLinks, label("upstream"), item.stage, "dash-action-link");
           link(actionLinks, item.next + " →", item.path, "dash-action-link is-primary");
@@ -1639,8 +1935,10 @@
                 mobileChip.dataset.tone = relTone === "failed" ? "failed" : "blocked";
                 const desktopList = add(row, "div", "dash-blocker-desktop-list");
                 for (const line of blockerSummary.visible) {
-                  const p = add(desktopList, "p", "dash-blocker-item", line);
+                  const p = add(desktopList, "p", "dash-blocker-item", "");
                   p.title = line;
+                  if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, line);
+                  else p.textContent = line;
                 }
                 if (blockerSummary.hiddenCount > 0) {
                   const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
@@ -1681,7 +1979,11 @@
             card.dataset.tone = row.status === "delayed" ? "warn" : "info";
             const head = add(card, "div", "dash-head");
             add(head, "strong", row.status === "delayed" ? "dash-alert" : "", label(row.status));
-            add(head, "span", "dash-target", row.id);
+            if (typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(row.id)) {
+              head.append(createEntityLink(row.id, {className: "dash-target"}));
+            } else {
+              add(head, "span", "dash-target", row.id);
+            }
             add(head, "small", "dash-action-meta", [label(row.type), seatName(row.owner) || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
             link(card, row.title || row.id, row.path);
             if (row.run) {

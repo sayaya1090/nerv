@@ -22,7 +22,32 @@ async function run() {
     await page.locator('#demo-banner').waitFor();
     return page;
   };
-  async function openCaseBoard(page) {
+  async function revealKanbanCard(page, matchText, selector = '') {
+  await page.waitForFunction(({text, sel}) => {
+    const cards = Array.from(document.querySelectorAll('#nerv-view .kanban-board .lane-body > *'));
+    const target = cards.find(c => (sel ? (c.matches(sel) || Boolean(c.querySelector(sel))) : (c.textContent || '').includes(text)));
+    return Boolean(target && target.closest('.lane')?.hasAttribute('data-carousel-total'));
+  }, {text: matchText, sel: selector}, {timeout: 15000});
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const state = await page.evaluate(({text, sel}) => {
+      const cards = Array.from(document.querySelectorAll('#nerv-view .kanban-board .lane-body > *'));
+      const target = cards.find(c => (sel ? (c.matches(sel) || Boolean(c.querySelector(sel))) : (c.textContent || '').includes(text)));
+      if (!target) return {found: false};
+      if (target.getAttribute('data-carousel-active') === 'true' && !target.hidden) return {found: true, visible: true};
+      const lane = target.closest('.lane');
+      const siblings = Array.from(target.parentElement.children).filter(c => !c.classList.contains('lane-empty'));
+      const targetIdx = siblings.indexOf(target);
+      const curIdx = Number(lane?.getAttribute('data-carousel-index') || 0);
+      const btn = lane?.querySelector(targetIdx > curIdx ? '.lane-carousel-next' : '.lane-carousel-prev');
+      if (btn && !btn.disabled && !btn.hidden) btn.click();
+      return {found: true, visible: false};
+    }, {text: matchText, sel: selector});
+    if (state.found && state.visible) return;
+    await page.waitForTimeout(80);
+  }
+}
+
+async function openCaseBoard(page) {
     await page.locator(`#railNav .dest[href="${base}/work"]`).click();
     const all = page.locator("#nerv-view .work-view[data-work-surface=all]");
     await all.locator(".work-tabs [data-work-tab=all][aria-current=page]").waitFor();
@@ -92,6 +117,7 @@ async function run() {
       'case cards must omit forecast stage row when no ETA is available');
     assert.equal(await manager.locator('.case-board md-outlined-card .agent-runtime-badge').count(), 0,
       'case board cards must not show global agent runtime status badges');
+    await revealKanbanCard(manager, 'CASE-11');
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-11'}).locator('h2.card-link-title').click();
     await manager.locator('.depth-crumb').waitFor();
     assert.equal(await manager.locator('[data-case-detail] .agent-runtime-badge').count(), 0,
@@ -323,6 +349,7 @@ async function run() {
     await manager.locator('#bundle-case-goal input').fill('유사 주문 타임아웃 및 풀 대기 이슈 통합 해결');
     await manager.locator('#submit-bundle-issues').click();
     await manager.getByText('선택한 이슈 2건으로 케이스(CASE-BUNDLE-58)를 만들었습니다.').first().waitFor();
+    await revealKanbanCard(manager, 'CASE-BUNDLE-58');
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-BUNDLE-58'}).first().waitFor();
     await manager.locator('#assign-target-case md-select-option[value="CASE-BUNDLE-58"]').waitFor({state: 'attached'});
 
@@ -343,6 +370,7 @@ async function run() {
     await manager.waitForTimeout(350);
 
     // Pre-decision mid-flight steering & interrupt from Case Board card -> Steering Cockpit (with recent agent output feed):
+    await revealKanbanCard(manager, 'CASE-BUNDLE-58');
     await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-BUNDLE-58"] .case-output-preview').waitFor();
     await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-BUNDLE-58"] .case-steer-shortcut-btn').click();
     await manager.locator('#case-steering-cockpit[open]').waitFor();
@@ -356,6 +384,7 @@ async function run() {
     await manager.locator('#case-steering-thread').getByText('실행 중단 후 새 지시 적용', {exact: true}).waitFor();
     await manager.locator('#case-steering-thread').getByText('운영 지침 고정됨', {exact: true}).waitFor();
     await openCaseBoard(manager);
+    await revealKanbanCard(manager, 'CASE-BUNDLE-58');
     await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-BUNDLE-58"]').getByText('추가 지시 1건 등록됨').waitFor();
 
     // End-to-end Case lifecycle from Web UI (Create -> Investigate -> Submit Pact -> Inbox Approve -> Ratify -> Run):
@@ -398,6 +427,7 @@ async function run() {
     await manager.locator('#apply').click();
     await manager.getByText('결정을 기록했습니다.').first().waitFor();
     await openCaseBoard(manager);
+    await revealKanbanCard(manager, 'CASE-WEB-01');
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-WEB-01'}).locator('h2.card-link-title').click();
     await manager.locator('[data-case-tab="resources"]').click();
     await manager.locator('#ratify-pact-btn').waitFor();
@@ -465,8 +495,10 @@ async function run() {
       await manager.locator('#dock-toggle').click();
     }
     await manager.locator('#submit-new-release').click();
+    await revealKanbanCard(manager, '롤백 리허설 검증');
     await manager.locator('.milestone-board').getByText('롤백 리허설 검증', {exact: true}).first().waitFor();
     for (const msId of ['step-1', 'step-2']) {
+      await revealKanbanCard(manager, '', `[data-milestone-key="REL-2026.12.20:${msId}"]`);
       await manager.locator(`[data-milestone-key="REL-2026.12.20:${msId}"] .ms-pass-btn`).click();
       await manager.getByText('검증 항목 상태를 갱신했습니다', {exact: false}).first().waitFor();
     }
@@ -492,10 +524,13 @@ async function run() {
     await manager.locator('#scheduler-manage-routines-btn').waitFor();
     assert.equal(await manager.locator('#scheduler-routines-grid').count(), 0,
       '/agents must not render duplicate #scheduler-routines-grid after #1074');
+    await revealKanbanCard(manager, '', '[data-agent-delegate="codex"]');
     await manager.locator('[data-agent-delegate="codex"] .agent-recent-output').waitFor();
+    await revealKanbanCard(manager, '', '[data-agent-delegate="opencode"]');
     await manager.locator('[data-agent-delegate="opencode"] .agent-recent-output .agent-request-block').getByText('최소 재현 테스트 확보', {exact: false}).first().waitFor();
     await manager.locator('[data-agent-delegate="opencode"] .agent-recent-output').getByText('GOGC=50', {exact: false}).first().waitFor();
     await manager.waitForTimeout(350);
+    await revealKanbanCard(manager, '', '[data-agent-delegate="codex"]');
     const codexHaltBtn = manager.locator('[data-agent-delegate="codex"] .agent-interrupt-btn');
     await codexHaltBtn.waitFor();
     await codexHaltBtn.click();
@@ -678,20 +713,26 @@ async function run() {
       const lanes = document.querySelector('.case-board .lanes');
       const laneEls = Array.from(document.querySelectorAll('.case-board .lanes > .lane'));
       const bodies = laneEls.map(el => el.querySelector('.lane-body')).filter(Boolean);
-      const controls = document.querySelectorAll('.case-board .lane-head .lane-carousel-controls').length;
+      const stages = document.querySelectorAll('.case-board .lane-carousel-stage').length;
+      const maxVisiblePerLane = bodies.reduce((m, b) => {
+        const vis = Array.from(b.children).filter(ch => !ch.classList.contains('lane-empty') && !ch.hidden).length;
+        return Math.max(m, vis);
+      }, 0);
       return {
         laneCount: laneEls.length,
-        controls,
+        stages,
+        maxVisiblePerLane,
         lanesNoHorizontalOverflow: lanes ? lanes.scrollWidth <= lanes.clientWidth + 2 : false,
         allBodiesNoVerticalScroll: bodies.length > 0 && bodies.every(b => b.scrollHeight <= b.clientHeight + 2),
-        allBodiesSnapX: bodies.length > 0 && bodies.every(b => getComputedStyle(b).scrollSnapType.includes('x')),
+        allBodiesNoHorizontalScroll: bodies.length > 0 && bodies.every(b => b.scrollWidth <= b.clientWidth + 2),
       };
     });
-    assert.equal(laneCarousel.laneCount, 4, `mobile case-board must render 4 vertical lanes: ${JSON.stringify(laneCarousel)}`);
-    assert.equal(laneCarousel.controls, 4, `each lane must render lane-carousel-controls: ${JSON.stringify(laneCarousel)}`);
-    assert.equal(laneCarousel.lanesNoHorizontalOverflow, true, 'stacked lane carousels must eliminate horizontal scroll on kanban board');
+    assert.equal(laneCarousel.laneCount, 4, `mobile case-board must render 4 lanes: ${JSON.stringify(laneCarousel)}`);
+    assert.equal(laneCarousel.stages, 4, `each lane must render lane-carousel-stage: ${JSON.stringify(laneCarousel)}`);
+    assert.ok(laneCarousel.maxVisiblePerLane <= 1, `each lane must show at most 1 active card: ${JSON.stringify(laneCarousel)}`);
+    assert.equal(laneCarousel.lanesNoHorizontalOverflow, true, 'single-card lane carousels must eliminate horizontal scroll on kanban board');
     assert.equal(laneCarousel.allBodiesNoVerticalScroll, true, 'lane bodies must not have nested vertical scroll');
-    assert.equal(laneCarousel.allBodiesSnapX, true, 'lane bodies must enable horizontal scroll-snap');
+    assert.equal(laneCarousel.allBodiesNoHorizontalScroll, true, 'lane bodies must not have nested horizontal scroll');
     await viewer.locator('#railBar md-navigation-tab[data-href$="/releases"]').click();
     await viewer.locator('svg.flow-svg.flow-vertical').first().waitFor();
     assert.equal(await viewer.evaluate(() => {

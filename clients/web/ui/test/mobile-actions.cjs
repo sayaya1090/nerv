@@ -45,12 +45,26 @@ async function group(page, ...selectors) {
   }
 }
 
+async function revealCaseCard(page, caseId) {
+  const card = page.locator(`[data-case-id="${caseId}"] h2.card-link-title`).first();
+  if (await card.isVisible()) return card;
+  const lane = page.locator(`.lane:has([data-case-id="${caseId}"])`).first();
+  const next = lane.locator('.lane-carousel-next');
+  for (let i = 0; i < 10 && !(await card.isVisible()); i++) {
+    await next.evaluate(el => el.scrollIntoView({block: 'center', behavior: 'instant'}));
+    await next.tap();
+  }
+  await card.waitFor({state: 'visible'});
+  return card;
+}
+
 async function mobile(browser, width) {
   const page = await open(browser, width);
   try {
     await group(page, '#cases-new-cta-btn', '#page-help-tour', '#refresh');
     await group(page, '#mobile-context-chip', '#inbox-drawer-toggle', '#mobile-settings');
-    await page.locator('[data-case-id="CASE-11"] h2.card-link-title').first().tap();
+    const caseCard = await revealCaseCard(page, 'CASE-11');
+    await caseCard.tap();
     await page.locator('[data-case-tab]').first().waitFor();
     await group(page, '#solve-case-btn', '#request-protected-paths-btn');
     await page.locator('#dock-toggle').tap();

@@ -18,6 +18,12 @@ function add(id, path, selector, key) {
 for (const [menu, route] of Object.entries({dashboard:"dashboard",inbox:"inbox",cases:"work",seats:"companions",releases:"releases",hub:"hub"}))
   add("menu."+menu, "/"+route, '[data-guide-menu="'+menu+'"]', "menu."+menu+".short");
 add("menu.settings","/settings","#open-settings, #mobile-settings","menu.settings.short");
+add("dashboard.workloads","/dashboard","#companion-workloads-panel [data-workload-title]","agents.workloadTitle");
+add("dashboard.reorder","/dashboard","#workload-order-edit-btn","agents.workloadOrderEdit");
+add("dashboard.resetOrder","/dashboard","#workload-order-reset-btn","agents.workloadOrderReset");
+add("dock.companion","","#dock-seat","dock.selectSeat");
+add("case.kanban","/work/cases",".kanban-board.case-board > .panel-head h3","cases.s003");
+add("release.backmerge","/releases/{id}",".rel-backmerge-panel .rel-bm-heading","releases.bm.title");
 add("inbox.drawer","","#inbox-drawer-toggle","shell.inboxDrawer.toggle");
 for (const id of ["all","cases","routines","runs"])
   add("work."+id, id==="all"?"/work":"/work/"+id, '[data-work-tab="'+id+'"]',"work."+id);

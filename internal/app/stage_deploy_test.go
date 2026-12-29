@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -277,7 +278,7 @@ func newStagedRelease(t *testing.T) (*Service, delivery.Release) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+	svc := NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).WithDeploymentTier("hybrid-zones")
 
 	if _, err := svc.UpsertProject(ctx, delivery.Project{
 		ProjectID: "st-stg", Name: "Staging", Zone: zone.Secure, RepoID: "repo-1",

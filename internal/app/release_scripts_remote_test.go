@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -118,7 +119,7 @@ echo "VERSION_FILE=$(cat version.txt)"
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones").WithRepos(map[string]string{"demo": cloneA})
+	svc := NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).WithDeploymentTier("hybrid-zones").WithRepos(map[string]string{"demo": cloneA})
 	svc.stateRoot = t.TempDir()
 
 	// Release with an already-passed milestone (must preserve existing evidence) + script milestone pinned to candidateSHA.

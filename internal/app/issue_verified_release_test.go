@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -104,11 +105,11 @@ func TestMarkLinkedIssuesVerified_LinksPRAndUnblocksReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rel.CheckReadiness(rawIssues, nil).Ready {
+	if rel.CheckReadiness(rawIssues, nil, time.Now()).Ready {
 		t.Fatal("raw in_case issue should still fail raw CheckReadiness before effective projection")
 	}
 	eff := svc.EffectiveIssuesForReadiness(ctx, rel, rawIssues)
-	if rep := rel.CheckReadiness(eff, nil); !rep.Ready {
+	if rep := rel.CheckReadiness(eff, nil, time.Now()); !rep.Ready {
 		t.Fatalf("expected EffectiveIssuesForReadiness to unblock verified linked case issue, blockers=%v", rep.Blockers)
 	}
 
@@ -522,7 +523,7 @@ func TestReleaseIssuePRAndRestart(t *testing.T) {
 	conn := &stubReleaseCloseConnector{name: "gh", zone: zone.Secure, failRemaining: 1, failErr: errors.New("HTTP 401 sensitive response")}
 	tracker := &releaseTracker{fakeReleasePRConnector: fakeReleasePRConnector{name: "gh", target: conn.Target(), allowPush: true, prs: map[int]port.GitHubPRDetail{123: {Number: 123, Merged: true, State: "closed", HeadRef: "nerv/case-pr-1", BaseRef: "main", HeadSHA: "abcdef1234567890", MergeSHA: strings.Repeat("a", 40)}}}, close: conn}
 	restart := func() *Service {
-		return NewService(store, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"gh": tracker})
+		return NewService(store, nil).WithRepositoryPorts(gitrepo.Local()).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"gh": tracker})
 	}
 	s := restart()
 	c, err := s.OpenCase(ctx, "CASE-PR-1", "fix layout", zone.Secure, 30, 2)

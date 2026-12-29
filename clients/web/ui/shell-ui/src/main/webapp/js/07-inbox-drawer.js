@@ -346,22 +346,44 @@
       }
       const items = Array.isArray(data?.items) ? data.items.filter(it => it && !it.resolved) : [];
       const snapshot = String(data?.snapshot_token || "");
+      body.dataset.inboxSnapshot = snapshot;
       const goals = data?.case_goals || {};
-      body.replaceChildren();
       if (!items.length) {
-        const emptyEl = document.createElement("p");
-        emptyEl.className = "inbox-drawer-empty";
-        emptyEl.textContent = t("shell.inboxDrawer.empty", "현재 대기 중인 결재 항목이 없습니다.");
-        body.append(emptyEl);
+        if (!body.querySelector(":scope > .inbox-drawer-empty") || body.children.length !== 1) {
+          body.replaceChildren();
+          const emptyEl = document.createElement("p");
+          emptyEl.className = "inbox-drawer-empty";
+          emptyEl.textContent = t("shell.inboxDrawer.empty", "현재 대기 중인 결재 항목이 없습니다.");
+          body.append(emptyEl);
+        }
         return;
       }
+      const existingByKey = new Map();
+      for (const el of Array.from(body.querySelectorAll(":scope > .inbox-drawer-card[data-drawer-decision-id]"))) {
+        existingByKey.set(el.dataset.drawerDecisionId, el);
+      }
+      for (const emptyEl of Array.from(body.querySelectorAll(":scope > .inbox-drawer-empty"))) {
+        emptyEl.remove();
+      }
+      const ordered = [];
       for (const item of items) {
         const decId = String(item.decision_id || "");
         const caseId = String(item.case_id || "");
         const refId = String(item.ref_id || "");
+        const headline = String(item.headline || goals[caseId] || decId);
+        const opts = Array.isArray(item.options) ? item.options : [];
+        const sig = JSON.stringify([decId, caseId, refId, String(item.kind || "decision"), headline, opts.slice(0, 3).map(o => [o?.option_id || "", o?.label || ""])]);
+        const prev = existingByKey.get(decId);
+        if (prev && prev.dataset.drawerSig === sig) {
+          existingByKey.delete(decId);
+          ordered.push(prev);
+          continue;
+        }
+        if (prev) existingByKey.delete(decId);
         const card = document.createElement("article");
         card.className = "inbox-drawer-card";
         card.dataset.drawerDecisionId = decId;
+        card.dataset.drawerSig = sig;
 
         const head = document.createElement("div");
         head.className = "inbox-drawer-card-head";
@@ -389,10 +411,9 @@
 
         const title = document.createElement("h4");
         title.className = "inbox-drawer-card-title";
-        title.textContent = String(item.headline || goals[caseId] || decId);
+        title.textContent = headline;
         card.append(title);
 
-        const opts = Array.isArray(item.options) ? item.options : [];
         const acts = document.createElement("div");
         acts.className = "inbox-drawer-actions";
         for (const opt of opts.slice(0, 3)) {
@@ -405,7 +426,8 @@
           btn.className = "inbox-drawer-act-btn" + (isApprove ? " is-primary" : "");
           btn.textContent = optLbl;
           btn.onclick = () => {
-            inspectEvidence(caseId, decId, tok => resolve(caseId, decId, optId, optLbl, snapshot, tok));
+            const curSnap = body.dataset.inboxSnapshot || snapshot;
+            inspectEvidence(caseId, decId, tok => resolve(caseId, decId, optId, optLbl, curSnap, tok));
           };
           acts.append(btn);
         }
@@ -418,7 +440,12 @@
         };
         acts.append(detailBtn);
         card.append(acts);
-        body.append(card);
+        ordered.push(card);
+      }
+      for (const stale of existingByKey.values()) stale.remove();
+      for (let i = 0; i < ordered.length; i++) {
+        const node = ordered[i];
+        if (body.childNodes[i] !== node) body.insertBefore(node, body.childNodes[i] || null);
       }
     } catch (err) {
       if (!DrawerStore.isInboxOpen()) return;

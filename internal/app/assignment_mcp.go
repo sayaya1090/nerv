@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -21,7 +20,7 @@ func (g *peerGroup) assignment(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, err := archetype.ResolveStartDir(g.cell.Path, g.owner.StartDir)
+	dir, err := g.svc.resolveStartDir(g.cell.Path, g.owner.StartDir)
 	if err != nil {
 		return nil, err
 	}

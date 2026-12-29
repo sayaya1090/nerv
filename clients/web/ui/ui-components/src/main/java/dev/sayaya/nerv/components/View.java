@@ -108,8 +108,83 @@ public class View {
 
     public static JSONObject fields(JSONObject source, String... keys) {
         JSONObject result = new JSONObject();
+        if (source == null) return result;
         for (String key : keys) if (source.get(key) != null) result.put(key, source.get(key));
         return result;
+    }
+
+    /**
+     * Returns true for volatile polling/heartbeat/cache timestamp keys that should not
+     * invalidate {@link #panel}/{@link #panelAt} DOM caches when visual content is unchanged.
+     */
+    public static boolean isVolatileTimestampKey(String key) {
+        if (key == null) return false;
+        switch (key) {
+            case "updated_at":
+            case "checked_at":
+            case "observed_at":
+            case "fetched_at":
+            case "last_checked_at":
+            case "refreshed_at":
+            case "last_heartbeat":
+            case "last_seen":
+            case "synced_at":
+            case "last_sync_at":
+            case "last_run_at":
+            case "at":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Recursively strips volatile timestamp fields from a JSON value so panel cache keys
+     * stay stable across periodic/SSE refreshes when rendered data has not changed.
+     */
+    public static JSONValue stripVolatileTimestamps(JSONValue value) {
+        return stripVolatileFields(value);
+    }
+
+    /**
+     * Recursively strips volatile timestamp fields plus any caller-specified extra keys.
+     */
+    public static JSONValue stripVolatileFields(JSONValue value, String... extraKeys) {
+        if (value == null) return JSONNull.getInstance();
+        JSONObject obj = value.isObject();
+        if (obj != null) {
+            JSONObject out = new JSONObject();
+            for (String k : obj.keySet()) {
+                if (isVolatileTimestampKey(k) || matchesExtraKey(k, extraKeys)) continue;
+                out.put(k, stripVolatileFields(obj.get(k), extraKeys));
+            }
+            return out;
+        }
+        JSONArray arr = value.isArray();
+        if (arr != null) {
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < arr.size(); i++) {
+                out.set(i, stripVolatileFields(arr.get(i), extraKeys));
+            }
+            return out;
+        }
+        return value;
+    }
+
+    private static boolean matchesExtraKey(String key, String[] extraKeys) {
+        if (key == null || extraKeys == null) return false;
+        for (String extra : extraKeys) {
+            if (key.equals(extra)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Picks the named fields from {@code source} and recursively strips volatile timestamp keys.
+     */
+    public static JSONObject stableFields(JSONObject source, String... keys) {
+        JSONValue stripped = stripVolatileTimestamps(fields(source, keys));
+        return stripped != null && stripped.isObject() != null ? stripped.isObject() : new JSONObject();
     }
 
     public static HTMLElement add(Element parent, String tag, String text) {
@@ -243,31 +318,34 @@ public class View {
         add(name, "span", title);
         HTMLElement count = add(headLeft, "b", "0");
         count.className = "lane-count";
-        HTMLElement emptyInline = add(headLeft, "span", Labels.t("view.s001", "해당 단계 항목 없음"));
-        emptyInline.className = "lane-empty-inline";
-        emptyInline.setAttribute("hidden", "");
 
-        HTMLElement controls = add(head, "div", "");
-        controls.className = "lane-carousel-controls";
-        controls.setAttribute("role", "group");
-        controls.setAttribute("aria-label", Labels.t("view.laneCarousel.controls", "카드 캐러셀 이동"));
-        controls.setAttribute("hidden", "");
-        HTMLElement range = add(controls, "span", "");
+        HTMLElement range = add(head, "span", "");
         range.className = "lane-carousel-range";
-        HTMLElement prev = add(controls, "button", "‹");
+        range.setAttribute("aria-live", "polite");
+        range.setAttribute("hidden", "");
+
+        HTMLElement stage = add(lane, "div", "");
+        stage.className = "lane-carousel-stage";
+        stage.setAttribute("role", "group");
+        stage.setAttribute("aria-label", Labels.t("view.laneCarousel.controls", "카드 캐러셀 이동"));
+
+        HTMLElement prev = add(stage, "button", "‹");
         prev.setAttribute("type", "button");
         prev.className = "lane-carousel-btn lane-carousel-prev";
         prev.setAttribute("aria-label", Labels.t("view.laneCarousel.prev", "이전 카드"));
-        HTMLElement next = add(controls, "button", "›");
-        next.setAttribute("type", "button");
-        next.className = "lane-carousel-btn lane-carousel-next";
-        next.setAttribute("aria-label", Labels.t("view.laneCarousel.next", "다음 카드"));
+        prev.setAttribute("hidden", "");
 
-        HTMLElement body = add(lane, "div", "");
+        HTMLElement body = add(stage, "div", "");
         body.className = "lane-body";
         body.setAttribute("role", "region");
         body.setAttribute("tabindex", "0");
         body.setAttribute("aria-label", title);
+
+        HTMLElement next = add(stage, "button", "›");
+        next.setAttribute("type", "button");
+        next.className = "lane-carousel-btn lane-carousel-next";
+        next.setAttribute("aria-label", Labels.t("view.laneCarousel.next", "다음 카드"));
+        next.setAttribute("hidden", "");
         return body;
     }
 
@@ -283,7 +361,7 @@ public class View {
         NodeList<Element> laneEls = lanesContainer.querySelectorAll(":scope > .lane");
         for (int i = 0; i < laneEls.getLength(); i++) {
             Element lane = laneEls.getAt(i);
-            Element body = lane.querySelector(":scope > .lane-body");
+            Element body = lane.querySelector(".lane-body");
             Element count = lane.querySelector(":scope > .lane-head .lane-count");
             if (body == null) continue;
             int n = counts == null ? body.childElementCount : counts[i];
@@ -291,16 +369,12 @@ public class View {
             lane.setAttribute("data-empty", n == 0 ? "true" : "false");
             if (n == 0) {
                 lane.classList.add("is-empty");
-                Element inlineEmpty = lane.querySelector(":scope > .lane-head .lane-empty-inline");
-                if (inlineEmpty != null) inlineEmpty.removeAttribute("hidden");
                 if (body.querySelector(".lane-empty") == null) {
                     HTMLElement empty = add(body, "p", Labels.t("view.s001", "해당 단계 항목 없음"));
                     empty.className = "lane-empty";
                 }
             } else {
                 lane.classList.remove("is-empty");
-                Element inlineEmpty = lane.querySelector(":scope > .lane-head .lane-empty-inline");
-                if (inlineEmpty != null) inlineEmpty.setAttribute("hidden", "");
             }
         }
         LaneCarousel.enhance(lanesContainer);
@@ -310,17 +384,12 @@ public class View {
         setTextIfChanged(board.querySelector(".panel-sub"), subtitle);
         for (int i = 0; i < counts.length; i++) {
             String count = String.valueOf(counts[i]);
-            Element laneEl = lanes[i].parentElement;
+            Element laneEl = lanes[i].closest(".lane");
             if (laneEl != null) {
                 setTextIfChanged(laneEl.querySelector(".lane-count"), count);
                 laneEl.setAttribute("data-empty", counts[i] == 0 ? "true" : "false");
                 if (counts[i] == 0) laneEl.classList.add("is-empty");
                 else laneEl.classList.remove("is-empty");
-                Element inlineEmpty = laneEl.querySelector(".lane-empty-inline");
-                if (inlineEmpty != null) {
-                    if (counts[i] == 0) inlineEmpty.removeAttribute("hidden");
-                    else inlineEmpty.setAttribute("hidden", "");
-                }
             }
             Element empty = lanes[i].querySelector(".lane-empty");
             if (counts[i] == 0 && empty == null) {

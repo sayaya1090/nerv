@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -371,7 +372,7 @@ func (s *Service) publishReleaseDeliverable(ctx context.Context, rel delivery.Re
 	if err != nil {
 		return "", err
 	}
-	md := delivery.RenderReleaseMarkdown(rel, issues, resolved)
+	md := delivery.RenderReleaseMarkdown(rel, issues, resolved, time.Now())
 	uri := "releases/" + rel.ReleaseID
 
 	// Compute monotonic version = max(existing) + 1 by letting Store.Publish assign Version when 0,

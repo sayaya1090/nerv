@@ -1278,6 +1278,254 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
 }
+.onboarding-check-item.is-unknown {
+  border-color: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-tertiary)) 55%, var(--md-sys-color-outline-variant));
+}
+.onboarding-check-item.is-unknown .onboarding-check-mark {
+  background: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-tertiary)) 18%, var(--md-sys-color-surface-container-high));
+  color: var(--nerv-amber, var(--md-sys-color-tertiary));
+}
+.onboarding-check-state-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: var(--md-sys-typescale-label-small-size);
+  font-weight: var(--md-sys-typescale-label-medium-weight);
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.onboarding-check-state-pill.is-done {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.onboarding-check-state-pill.is-unknown {
+  background: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-tertiary)) 18%, var(--md-sys-color-surface-container));
+  color: var(--md-sys-color-on-surface);
+}
+/* Onboarding v1: multi-stage policy, advanced release_policy/milestones & readiness diagnostics */
+.provision-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.provision-stage-policy-grid {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--md-sys-color-outline-variant);
+}
+.provision-stage-cond-wrap[hidden],
+.provision-stage-actions-grid[hidden] {
+  display: none;
+}
+.provision-stage-advanced {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-medium, 12px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+.provision-stage-advanced > summary {
+  cursor: pointer;
+  font-size: var(--md-sys-typescale-body-small-size);
+  font-weight: var(--md-sys-typescale-title-small-weight);
+  color: var(--md-sys-color-on-surface);
+}
+.provision-stage-adv-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+.provision-stage-subbox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-lowest);
+}
+.provision-stage-subbox > strong {
+  font-size: var(--md-sys-typescale-body-small-size);
+  color: var(--md-sys-color-on-surface);
+}
+.provision-stage-ms-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.provision-stage-ms-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+.provision-stage-runners {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-surface-container);
+  font-size: var(--md-sys-typescale-body-small-size);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.provision-stage-runners > strong {
+  color: var(--md-sys-color-on-surface);
+}
+.provision-readiness-box[hidden] {
+  display: none;
+}
+.provision-readiness-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--md-sys-shape-corner-large, 14px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+.provision-readiness-card.is-ready {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, var(--md-sys-color-outline-variant));
+}
+.provision-readiness-card.is-blocked {
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 55%, var(--md-sys-color-outline-variant));
+}
+.provision-readiness-card.is-unknown {
+  border-color: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-tertiary)) 55%, var(--md-sys-color-outline-variant));
+}
+.provision-readiness-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.provision-readiness-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.provision-readiness-copy strong {
+  font-size: var(--md-sys-typescale-title-small-size);
+  color: var(--md-sys-color-on-surface);
+}
+.provision-readiness-copy span {
+  font-size: var(--md-sys-typescale-body-small-size);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.provision-stage-results {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.provision-stage-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-medium, 10px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-lowest);
+}
+.provision-stage-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.provision-readiness-badge,
+.provision-diag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--md-sys-typescale-label-small-size);
+  font-weight: var(--md-sys-typescale-label-medium-weight);
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.provision-readiness-badge.is-ready,
+.provision-diag-pill.is-pass {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.provision-readiness-badge.is-blocked,
+.provision-diag-pill.is-fail {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}
+.provision-readiness-badge.is-unknown,
+.provision-diag-pill.is-unknown,
+.provision-diag-pill.is-unsupported {
+  background: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-tertiary)) 20%, var(--md-sys-color-surface-container));
+  color: var(--md-sys-color-on-surface);
+}
+.provision-stage-runners-readonly {
+  font-size: var(--md-sys-typescale-body-small-size);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.provision-diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.provision-diag-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-surface-container-low);
+  border-inline-start: 3px solid var(--md-sys-color-outline-variant);
+}
+.provision-diag-item.is-fail {
+  border-inline-start-color: var(--md-sys-color-error);
+}
+.provision-diag-item.is-pass {
+  border-inline-start-color: var(--md-sys-color-primary);
+}
+.provision-diag-item.is-unknown,
+.provision-diag-item.is-unsupported {
+  border-inline-start-color: var(--nerv-amber, var(--md-sys-color-tertiary));
+}
+.provision-diag-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.provision-diag-code,
+.provision-diag-field {
+  font-family: var(--nerv-font-mono);
+  font-size: var(--md-sys-typescale-label-small-size);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.provision-diag-detail,
+.provision-diag-action {
+  margin: 0;
+  font-size: var(--md-sys-typescale-body-small-size);
+  line-height: 1.45;
+  color: var(--md-sys-color-on-surface);
+}
+.provision-diag-action {
+  color: var(--md-sys-color-on-surface-variant);
+}
+.provision-diag-goto {
+  align-self: flex-start;
+}
+.provision-verify-banner.is-legacy_blocked {
+  border-color: var(--md-sys-color-error);
+  background: color-mix(in srgb, var(--md-sys-color-error) 10%, var(--md-sys-color-surface));
+}
 }
 @layer responsive {
 @media (max-width: 720px) {
@@ -1287,6 +1535,10 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   }
   .onboarding-check-item {
     flex-wrap: wrap;
+  }
+  .provision-readiness-head {
+    flex-direction: column;
+    align-items: stretch;
   }
 }
 }

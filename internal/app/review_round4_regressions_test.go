@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/config"
@@ -112,7 +113,7 @@ func TestReviewRound4_WebhookRetryAfterLedgerFailureAndReopenedIssueBlocksReleas
 	}
 	relsClosed, _ := svc.ListReleases(ctx, zone.Secure)
 	issuesClosed, _ := svc.ListIssues(ctx, zone.Secure)
-	readyClosed := relsClosed["REL-R4"].CheckReadiness(issuesClosed, nil)
+	readyClosed := relsClosed["REL-R4"].CheckReadiness(issuesClosed, nil, time.Now())
 	if !readyClosed.Ready {
 		t.Fatalf("expected release to be ready when external issue is closed, got %+v", readyClosed)
 	}
@@ -127,7 +128,7 @@ func TestReviewRound4_WebhookRetryAfterLedgerFailureAndReopenedIssueBlocksReleas
 	}
 	relsReopened, _ := svc.ListReleases(ctx, zone.Secure)
 	issuesReopened, _ := svc.ListIssues(ctx, zone.Secure)
-	readyReopened := relsReopened["REL-R4"].CheckReadiness(issuesReopened, nil)
+	readyReopened := relsReopened["REL-R4"].CheckReadiness(issuesReopened, nil, time.Now())
 	if readyReopened.Ready {
 		t.Fatalf("expected reopened external issue to revert verified status and block release readiness, got %+v", readyReopened)
 	}

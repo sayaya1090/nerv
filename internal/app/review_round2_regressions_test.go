@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/config"
@@ -267,7 +268,7 @@ func TestSecurityReviewRound2_PersistedTierContestTokenRollbackAuditAndProtected
 	if rbRel.Deployment.RollbackReason != "canary error rate > 5%" || rbRel.Deployment.RolledBackAt == "" {
 		t.Fatalf("expected RollbackReason and RolledBackAt on rolled-back release, got %+v", rbRel.Deployment)
 	}
-	md := delivery.RenderReleaseMarkdown(rbRel, nil, nil)
+	md := delivery.RenderReleaseMarkdown(rbRel, nil, nil, time.Now())
 	if !strings.Contains(md, "긴급 롤백됨 (Rolled Back)") || !strings.Contains(md, "canary error rate > 5%") {
 		t.Fatalf("expected RenderReleaseMarkdown to show Rolled Back badge and reason, got:\n%s", md)
 	}

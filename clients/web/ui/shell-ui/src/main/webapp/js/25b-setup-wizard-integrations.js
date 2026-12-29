@@ -1,6 +1,6 @@
   function buildProvisionIntegrationSteps(ctx) {
     const {
-      isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, fields, seatEntries, provState, harnessSelectOptions, syncSeatRepoOptions
+      isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, syncSelectOptions, fields, seatEntries, stageEntries, provState, harnessSelectOptions, syncSeatRepoOptions, clearFieldError
     } = ctx;
 
     // --- Fork Step: seats (Dynamic Multi-Seat Team Cards) ---
@@ -274,31 +274,561 @@
       );
     }
 
-    // --- Fork Step: stages ---
+    // --- Fork Step: stages (v1 Multi-Stage with explicit PR/Back-Merge policy, optional advanced release_policy & milestones, read-only approved runners) ---
     const stageContent = makeStepCard(stepById.stages, stepIndexOf("stages"));
-    const stageGrid = document.createElement("div");
-    stageGrid.className = "form-grid";
-    stageContent.append(stageGrid);
-    addText(
-      stageGrid,
-      "prov-stage-staging",
-      t("setup.field.stageStaging", "스테이징 스테이지 ID"),
-      "",
-      {
-        placeholder: "my-app-staging",
-        supportingText: t("setup.hint.stageStaging", "CI 통과 시 자동 승격되는 사전 검증 스테이지"),
-      }
-    );
-    addText(
-      stageGrid,
-      "prov-stage-prod",
-      t("setup.field.stageProd", "운영 스테이지 ID"),
-      "",
-      {
-        placeholder: "my-app-prod",
-        supportingText: t("setup.hint.stageProd", "/inbox 승인 후 배포되는 운영 스테이지"),
-      }
-    );
+    const stagesList = document.createElement("div");
+    stagesList.id = "provision-stages-list";
+    stagesList.className = "provision-dyn-list";
+    stageContent.append(stagesList);
 
-    return { reindexSeatRows, addSeatRow };
+    const reindexStageRows = () => {
+      stageEntries.forEach((entry, idx) => {
+        const idKey = idx === 0 ? "prov-stage-staging" : `prov-stage-id-${idx}`;
+        const nameKey = `prov-stage-name-${idx}`;
+        const repoKey = `prov-stage-repo-${idx}`;
+        const branchKey = `prov-stage-branch-${idx}`;
+        const envKey = `prov-stage-env-${idx}`;
+        const connKey = `prov-stage-conn-${idx}`;
+        const upstreamsKey = `prov-stage-upstreams-${idx}`;
+        const descKey = `prov-stage-desc-${idx}`;
+        const prKey = `prov-stage-pr-${idx}`;
+        const bmModeKey = `prov-stage-bm-mode-${idx}`;
+        const bmMethodKey = `prov-stage-bm-method-${idx}`;
+        const bmWfKey = `prov-stage-bm-wf-${idx}`;
+        const bmCiKey = `prov-stage-bm-ci-${idx}`;
+        const bmCheckKey = `prov-stage-bm-check-${idx}`;
+
+        entry.idField.id = idKey;
+        entry.nameField.id = nameKey;
+        entry.repoField.id = repoKey;
+        entry.branchField.id = branchKey;
+        entry.envField.id = envKey;
+        entry.connField.id = connKey;
+        entry.upstreamsField.id = upstreamsKey;
+        entry.descField.id = descKey;
+        entry.prField.id = prKey;
+        entry.bmModeField.id = bmModeKey;
+        entry.bmMethodField.id = bmMethodKey;
+        entry.bmWfField.id = bmWfKey;
+        entry.bmCiField.id = bmCiKey;
+        entry.bmCheckField.id = bmCheckKey;
+        entry.row.dataset.stageIndex = String(idx);
+
+        fields[idKey] = entry.idField;
+        fields[nameKey] = entry.nameField;
+        fields[repoKey] = entry.repoField;
+        fields[branchKey] = entry.branchField;
+        fields[envKey] = entry.envField;
+        fields[connKey] = entry.connField;
+        fields[upstreamsKey] = entry.upstreamsField;
+        fields[descKey] = entry.descField;
+        fields[prKey] = entry.prField;
+        fields[bmModeKey] = entry.bmModeField;
+        fields[bmMethodKey] = entry.bmMethodField;
+        fields[bmWfKey] = entry.bmWfField;
+        fields[bmCiKey] = entry.bmCiField;
+        fields[bmCheckKey] = entry.bmCheckField;
+
+        entry.titleEl.textContent = t("setup.stage.rowTitle", "배포 스테이지 #{num}", {num: idx + 1});
+        entry.upBtn.disabled = idx === 0;
+        entry.downBtn.disabled = idx === stageEntries.length - 1;
+        entry.removeBtn.hidden = stageEntries.length <= 1;
+      });
+      syncSeatRepoOptions();
+    };
+
+    const addStageRow = (initial = {}, animate = false) => {
+      const idx = stageEntries.length;
+      const row = document.createElement("div");
+      row.className = `provision-dyn-row provision-stage-row${animate ? " is-row-entering" : ""}`;
+      row.dataset.stageIndex = String(idx);
+
+      const rHead = document.createElement("div");
+      rHead.className = "provision-dyn-row-head";
+      const rTitle = document.createElement("span");
+      rTitle.className = "provision-dyn-row-title";
+      const rBtns = document.createElement("div");
+      rBtns.className = "provision-row-actions";
+      const upBtn = document.createElement("md-text-button");
+      upBtn.type = "button";
+      upBtn.className = "provision-row-move-up";
+      upBtn.textContent = t("setup.stage.moveUp", "위로");
+      const downBtn = document.createElement("md-text-button");
+      downBtn.type = "button";
+      downBtn.className = "provision-row-move-down";
+      downBtn.textContent = t("setup.stage.moveDown", "아래로");
+      const rmBtn = document.createElement("md-text-button");
+      rmBtn.type = "button";
+      rmBtn.className = "provision-row-remove";
+      rmBtn.textContent = t("setup.row.remove", "삭제");
+      rBtns.append(upBtn, downBtn, rmBtn);
+      rHead.append(rTitle, rBtns);
+
+      const grid = document.createElement("div");
+      grid.className = "form-grid";
+      const idKey = idx === 0 ? "prov-stage-staging" : `prov-stage-id-${idx}`;
+      const idField = addText(
+        grid,
+        idKey,
+        t("setup.stage.field.id", "스테이지 ID (project_id)"),
+        initial.project_id || "",
+        {required: true, placeholder: idx === 0 ? "staging" : "production"}
+      );
+      const nameField = addText(
+        grid,
+        `prov-stage-name-${idx}`,
+        t("setup.stage.field.name", "스테이지 표시 이름"),
+        initial.name || "",
+        {placeholder: idx === 0 ? "Staging" : "Production"}
+      );
+      const repoField = addSelect(
+        grid,
+        `prov-stage-repo-${idx}`,
+        t("setup.stage.field.repo", "대상 저장소"),
+        [{value: "", label: t("setup.seat.repoNone", "저장소 미지정 (워크스페이스 기본)")}],
+        initial.target_repo_id || "",
+        {}
+      );
+      const branchField = addText(
+        grid,
+        `prov-stage-branch-${idx}`,
+        t("setup.stage.field.branch", "기본 브랜치"),
+        initial.default_branch || "main",
+        {placeholder: "main"}
+      );
+      const envField = addSelect(
+        grid,
+        `prov-stage-env-${idx}`,
+        t("setup.stage.field.env", "배포 환경"),
+        [
+          {value: "staging", label: t("setup.stage.env.staging", "staging (스테이징)")},
+          {value: "production", label: t("setup.stage.env.production", "production (운영)")},
+          {value: "qa", label: t("setup.stage.env.qa", "qa (QA)")},
+          {value: "dev", label: t("setup.stage.env.dev", "dev (개발)")},
+        ],
+        initial.default_environment || (idx === 0 ? "staging" : "production"),
+        {}
+      );
+      const connField = addText(
+        grid,
+        `prov-stage-conn-${idx}`,
+        t("setup.stage.field.connector", "CI 커넥터"),
+        initial.ci_connector || "",
+        {placeholder: "github-my-app"}
+      );
+      const upstreamsField = addText(
+        grid,
+        `prov-stage-upstreams-${idx}`,
+        t("setup.stage.field.upstreams", "선행 스테이지 (쉼표 구분)"),
+        Array.isArray(initial.upstream_targets) ? initial.upstream_targets.join(", ") : String(initial.upstream_targets || ""),
+        {placeholder: idx > 0 ? "staging" : ""}
+      );
+      const descField = addText(
+        grid,
+        `prov-stage-desc-${idx}`,
+        t("setup.stage.field.desc", "스테이지 설명 (선택)"),
+        initial.description || "",
+        {}
+      );
+
+      // Required v1 PR usage & Back-merge mode (NO automatic default selection)
+      const policyGrid = document.createElement("div");
+      policyGrid.className = "form-grid provision-stage-policy-grid";
+      const prField = addSelect(
+        policyGrid,
+        `prov-stage-pr-${idx}`,
+        t("setup.stage.field.prUsage", "PR 사용 정책 (pr_usage)"),
+        [
+          {value: "", label: t("setup.stage.pr.selectPlaceholder", "PR 사용 정책을 선택하세요 (필수)")},
+          {value: "allowed", label: t("setup.stage.pr.allowed", "allowed (PR 사용)")},
+          {value: "forbidden", label: t("setup.stage.pr.forbidden", "forbidden (PR 금지 · 역병합 비활성만 가능)")},
+        ],
+        initial.pr_usage || "",
+        {required: true}
+      );
+      const bmModeOptions = (prVal) => [
+        {value: "", label: t("setup.stage.bm.selectPlaceholder", "역병합 방식을 선택하세요 (필수)")},
+        {value: "disabled", label: t("setup.stage.bm.disabled", "disabled (역병합 사용 안 함)")},
+        ...(prVal === "forbidden" ? [] : [
+          {value: "case", label: t("setup.stage.bm.case", "case (케이스 기반 역병합 PR)")},
+          {value: "actions", label: t("setup.stage.bm.actions", "actions (GitHub/CI 워크플로 자동 역병합)")},
+        ]),
+      ];
+      const bmModeField = addSelect(
+        policyGrid,
+        `prov-stage-bm-mode-${idx}`,
+        t("setup.stage.field.bmMode", "역병합 방식 (back_merge_mode)"),
+        bmModeOptions(initial.pr_usage || ""),
+        initial.back_merge_mode || "",
+        {required: true}
+      );
+
+      const bmMethodWrap = document.createElement("div");
+      bmMethodWrap.className = "provision-stage-cond-wrap form-span-full";
+      const bmMethodField = addText(
+        bmMethodWrap,
+        `prov-stage-bm-method-${idx}`,
+        t("setup.stage.field.bmMethod", "역병합 병합 방식 (back_merge_method)"),
+        "merge",
+        {spanFull: true}
+      );
+      bmMethodField.setAttribute("readonly", "");
+      bmMethodField.disabled = true;
+
+      const bmActionsGrid = document.createElement("div");
+      bmActionsGrid.className = "form-grid form-span-full provision-stage-actions-grid";
+      const bmWfField = addText(
+        bmActionsGrid,
+        `prov-stage-bm-wf-${idx}`,
+        t("setup.stage.field.bmWorkflow", "역병합 워크플로 (back_merge_workflow)"),
+        initial.back_merge_workflow || "",
+        {required: true, placeholder: "back-merge.yml"}
+      );
+      const bmCiField = addText(
+        bmActionsGrid,
+        `prov-stage-bm-ci-${idx}`,
+        t("setup.stage.field.bmCi", "검증 CI 워크플로 (back_merge_ci)"),
+        initial.back_merge_ci || "",
+        {required: true, placeholder: "ci.yml"}
+      );
+      const bmCheckField = addText(
+        bmActionsGrid,
+        `prov-stage-bm-check-${idx}`,
+        t("setup.stage.field.bmCheck", "필수 검사 이름 (back_merge_check)"),
+        initial.back_merge_check || "",
+        {required: true, placeholder: "pr-gate", spanFull: true}
+      );
+
+      policyGrid.append(bmMethodWrap, bmActionsGrid);
+
+      const syncPolicyVisibility = () => {
+        const prVal = String(prField.value || "").trim();
+        let bmVal = String(bmModeField.value || "").trim();
+        if (prVal === "forbidden" && bmVal && bmVal !== "disabled") {
+          bmVal = "";
+        }
+        syncSelectOptions(bmModeField, bmModeOptions(prVal), bmVal);
+        const effBm = String(bmModeField.value || "").trim();
+        const showMethod = effBm === "case" || effBm === "actions";
+        const showActions = effBm === "actions";
+        bmMethodWrap.hidden = !showMethod;
+        bmActionsGrid.hidden = !showActions;
+        if (!showActions && typeof clearFieldError === "function") {
+          clearFieldError(bmWfField.id);
+          clearFieldError(bmCiField.id);
+          clearFieldError(bmCheckField.id);
+        }
+      };
+      prField.addEventListener("change", syncPolicyVisibility);
+      bmModeField.addEventListener("change", syncPolicyVisibility);
+      syncPolicyVisibility();
+
+      // Optional Advanced Release Settings (release_policy + milestones + read-only approved runners)
+      const advDetails = document.createElement("details");
+      advDetails.className = "provision-stage-advanced";
+      const advSummary = document.createElement("summary");
+      advSummary.textContent = t("setup.stage.advSummary", "선택형 고급 설정 (게시·태그·관측·병합 후 검증·마일스톤)");
+      advDetails.append(advSummary);
+
+      const advBody = document.createElement("div");
+      advBody.className = "provision-stage-adv-body";
+      const rpInit = initial.release_policy && typeof initial.release_policy === "object" ? initial.release_policy : {};
+      const advGrid = document.createElement("div");
+      advGrid.className = "form-grid";
+      const branchPrefixField = addText(
+        advGrid,
+        "",
+        t("setup.stage.field.branchPrefix", "릴리즈 브랜치 접두사"),
+        rpInit.release_branch_prefix || "",
+        {placeholder: "release/"}
+      );
+      const obsField = addText(
+        advGrid,
+        "",
+        t("setup.stage.field.obsSource", "관측 소스 (observation_source)"),
+        rpInit.observation_source || "",
+        {placeholder: "prometheus"}
+      );
+      const pmvField = addSelect(
+        advGrid,
+        "",
+        t("setup.stage.field.postMergeVerifier", "병합 후 검증기 (post_merge_verifier)"),
+        [
+          {value: "", label: t("setup.stage.pmv.none", "미지정")},
+          {value: "hub_lineage", label: t("setup.stage.pmv.hubLineage", "hub_lineage (산출물 계보 검증)")},
+        ],
+        rpInit.post_merge_verifier || "",
+        {spanFull: true}
+      );
+      advBody.append(advGrid);
+
+      // Optional Tag Policy subsection
+      const tagInit = rpInit.tag && typeof rpInit.tag === "object" ? rpInit.tag : {};
+      const tagGroup = document.createElement("div");
+      tagGroup.className = "provision-stage-subbox";
+      const tagHeading = document.createElement("strong");
+      tagHeading.textContent = t("setup.stage.tagTitle", "태그 정책 (tag · 선택)");
+      const tagGrid = document.createElement("div");
+      tagGrid.className = "form-grid";
+      const tagMsField = addText(tagGrid, "", t("setup.stage.field.tagMilestone", "태그 마일스톤 ID"), tagInit.milestone_id || "", {placeholder: "release-tag"});
+      const tagWfField = addText(tagGrid, "", t("setup.stage.field.tagWorkflow", "태그 워크플로"), tagInit.workflow || "", {placeholder: "tag-release.yml"});
+      const tagVerField = addText(tagGrid, "", t("setup.stage.field.tagVersionInput", "버전 입력 파라미터"), tagInit.version_input || "", {placeholder: "version"});
+      const tagShaField = addText(tagGrid, "", t("setup.stage.field.tagShaInput", "SHA 입력 파라미터"), tagInit.sha_input || "", {placeholder: "sha"});
+      const tagPrefixField = addText(tagGrid, "", t("setup.stage.field.tagPrefix", "태그 접두사 (선택)"), tagInit.prefix || "", {placeholder: "v"});
+      tagGroup.append(tagHeading, tagGrid);
+      advBody.append(tagGroup);
+
+      // Optional Publication Policy subsection
+      const pubInit = rpInit.publication && typeof rpInit.publication === "object" ? rpInit.publication : {};
+      const pubGroup = document.createElement("div");
+      pubGroup.className = "provision-stage-subbox";
+      const pubHeading = document.createElement("strong");
+      pubHeading.textContent = t("setup.stage.pubTitle", "게시 정책 (publication · 선택)");
+      const pubGrid = document.createElement("div");
+      pubGrid.className = "form-grid";
+      const pubMethodField = addText(pubGrid, "", t("setup.stage.field.pubMethod", "게시 방식"), pubInit.method || "", {placeholder: "github_actions"});
+      const pubTargetField = addText(pubGrid, "", t("setup.stage.field.pubTarget", "게시 대상 (owner/repo 등)"), pubInit.target || "", {placeholder: "my-org/my-pages"});
+      const pubBranchField = addText(pubGrid, "", t("setup.stage.field.pubBranch", "게시 브랜치"), pubInit.branch || "", {placeholder: "gh-pages"});
+      const pubWfField = addText(pubGrid, "", t("setup.stage.field.pubWorkflow", "게시 워크플로"), pubInit.workflow || "", {placeholder: "publish.yml"});
+      const pubStepField = addText(pubGrid, "", t("setup.stage.field.pubStep", "게시 스텝 이름"), pubInit.publish_step || "", {placeholder: "deploy"});
+      const pubCommitField = addText(pubGrid, "", t("setup.stage.field.pubCommitFormat", "게시 커밋 형식"), pubInit.commit_format || "", {});
+      const pubHostField = addText(pubGrid, "", t("setup.stage.field.pubEvidenceHost", "증빙 호스트 (선택)"), pubInit.evidence_host || "", {});
+      const pubSshField = addText(pubGrid, "", t("setup.stage.field.pubSshHost", "SSH 호스트 (선택)"), pubInit.ssh_host || "", {});
+      pubGroup.append(pubHeading, pubGrid);
+      advBody.append(pubGroup);
+
+      // Optional Milestones list
+      const msEntries = [];
+      const msGroup = document.createElement("div");
+      msGroup.className = "provision-stage-subbox";
+      const msHead = document.createElement("div");
+      msHead.className = "provision-dyn-row-head";
+      const msHeading = document.createElement("strong");
+      msHeading.textContent = "Milestones";
+      const addMsBtn = document.createElement("md-outlined-button");
+      addMsBtn.type = "button";
+      addMsBtn.className = "provision-stage-add-ms-btn";
+      addMsBtn.textContent = t("setup.stage.ms.addBtn", "+ 마일스톤 추가");
+      msHead.append(msHeading, addMsBtn);
+      const msList = document.createElement("div");
+      msList.className = "provision-stage-ms-list";
+      const msEmpty = document.createElement("p");
+      msEmpty.className = "panel-sub";
+      msEmpty.textContent = t("setup.stage.ms.empty", "등록된 마일스톤 없음 (선택)");
+      msGroup.append(msHead, msEmpty, msList);
+      advBody.append(msGroup);
+
+      const syncPmvOptions = () => {
+        const cur = String(pmvField.value || "").trim();
+        const opts = [
+          {value: "", label: t("setup.stage.pmv.none", "미지정")},
+          {value: "hub_lineage", label: t("setup.stage.pmv.hubLineage", "hub_lineage (산출물 계보 검증)")},
+        ];
+        for (const m of msEntries) {
+          const mid = String(m.idField.value || "").trim();
+          if (mid) {
+            opts.push({
+              value: `ci:${mid}`,
+              label: t("setup.stage.pmv.ci", "ci:{id} (마일스톤 CI 검증)", {id: mid}),
+            });
+          }
+        }
+        if (cur && !opts.some(o => o.value === cur)) {
+          opts.push({value: cur, label: cur});
+        }
+        syncSelectOptions(pmvField, opts, cur);
+      };
+
+      const addMilestoneRow = (mInit = {}) => {
+        const mRow = document.createElement("div");
+        mRow.className = "provision-stage-ms-row";
+        const mGrid = document.createElement("div");
+        mGrid.className = "form-grid";
+        const mIdField = addText(mGrid, "", t("setup.stage.ms.id", "마일스톤 ID"), mInit.milestone_id || "", {placeholder: "smoke-test", onInput: syncPmvOptions});
+        const mTitleField = addText(mGrid, "", t("setup.stage.ms.title", "마일스톤 제목"), mInit.title || "", {placeholder: "Smoke Test"});
+        const mModeField = addSelect(
+          mGrid,
+          "",
+          t("setup.stage.ms.mode", "실행 모드"),
+          [
+            {value: "ci_auto", label: "ci_auto"},
+            {value: "manual", label: "manual"},
+            {value: "script", label: "script"},
+            {value: "agent_auto", label: "agent_auto"},
+          ],
+          mInit.mode || "ci_auto",
+          {}
+        );
+        const mTrigField = addSelect(
+          mGrid,
+          "",
+          t("setup.stage.ms.trigger", "트리거"),
+          [
+            {value: "observe", label: "observe"},
+            {value: "dispatch", label: "dispatch"},
+          ],
+          mInit.trigger || "observe",
+          {}
+        );
+        const mWfField = addText(mGrid, "", t("setup.stage.ms.workflow", "CI 워크플로"), mInit.workflow || "", {placeholder: "ci.yml"});
+        const mScriptField = addText(mGrid, "", t("setup.stage.ms.script", "스크립트 경로"), mInit.script || "", {placeholder: "scripts/verify.sh"});
+        const syncMsMode = () => {
+          const mv = String(mModeField.value || "ci_auto");
+          mWfField.hidden = mv !== "ci_auto";
+          mScriptField.hidden = mv !== "script";
+        };
+        mModeField.addEventListener("change", syncMsMode);
+        syncMsMode();
+
+        const mRm = document.createElement("md-text-button");
+        mRm.type = "button";
+        mRm.textContent = t("setup.row.remove", "삭제");
+        mRow.append(mGrid, mRm);
+        msList.append(mRow);
+        const mEntry = {row: mRow, idField: mIdField, titleField: mTitleField, modeField: mModeField, trigField: mTrigField, wfField: mWfField, scriptField: mScriptField};
+        msEntries.push(mEntry);
+        msEmpty.hidden = true;
+        mRm.onclick = () => {
+          const p = msEntries.indexOf(mEntry);
+          if (p >= 0) msEntries.splice(p, 1);
+          mRow.remove();
+          msEmpty.hidden = msEntries.length > 0;
+          syncPmvOptions();
+        };
+        syncPmvOptions();
+      };
+      addMsBtn.onclick = () => addMilestoneRow({});
+      if (Array.isArray(initial.milestones)) {
+        for (const m of initial.milestones) addMilestoneRow(m);
+      }
+
+      // Read-only Approved Verification Runners display (never editable or submitted)
+      const runnersBox = document.createElement("div");
+      runnersBox.className = "provision-stage-runners";
+      const runnersLabel = document.createElement("strong");
+      runnersLabel.textContent = t("setup.diag.approvedRunnersLabel", "승인된 검증 러너 (조회 전용)");
+      const runnersVal = document.createElement("span");
+      runnersVal.className = "provision-stage-runners-val";
+      runnersVal.textContent = t("setup.diag.approvedRunnersEmpty", "승인된 검증 러너 없음 (운영자 승인 설정 전용 · 조회 전용)");
+      const runnersNote = document.createElement("small");
+      runnersNote.textContent = t("setup.stage.runnersNote", "승인 검증 러너는 운영자 승인 설정으로만 관리되며 온보딩 입력으로 권한을 부여하지 않습니다.");
+      runnersBox.append(runnersLabel, runnersVal, runnersNote);
+      advBody.append(runnersBox);
+
+      advDetails.append(advBody);
+      row.append(rHead, grid, policyGrid, advDetails);
+      stagesList.append(row);
+
+      const collect = () => ({
+        project_id: String(idField.value || "").trim(),
+        name: String(nameField.value || "").trim(),
+        target_repo_id: String(repoField.value || "").trim(),
+        default_branch: String(branchField.value || "").trim() || "main",
+        default_environment: String(envField.value || "").trim() || "staging",
+        ci_connector: String(connField.value || "").trim(),
+        upstream_targets: String(upstreamsField.value || "").split(",").map(s => s.trim()).filter(Boolean),
+        description: String(descField.value || "").trim(),
+        pr_usage: String(prField.value || "").trim(),
+        back_merge_mode: String(bmModeField.value || "").trim(),
+        back_merge_workflow: String(bmWfField.value || "").trim(),
+        back_merge_ci: String(bmCiField.value || "").trim(),
+        back_merge_check: String(bmCheckField.value || "").trim(),
+        release_policy: {
+          release_branch_prefix: String(branchPrefixField.value || "").trim(),
+          post_merge_verifier: String(pmvField.value || "").trim(),
+          observation_source: String(obsField.value || "").trim(),
+          tag: {
+            milestone_id: String(tagMsField.value || "").trim(),
+            workflow: String(tagWfField.value || "").trim(),
+            version_input: String(tagVerField.value || "").trim(),
+            sha_input: String(tagShaField.value || "").trim(),
+            prefix: String(tagPrefixField.value || "").trim(),
+          },
+          publication: {
+            method: String(pubMethodField.value || "").trim(),
+            target: String(pubTargetField.value || "").trim(),
+            branch: String(pubBranchField.value || "").trim(),
+            workflow: String(pubWfField.value || "").trim(),
+            publish_step: String(pubStepField.value || "").trim(),
+            commit_format: String(pubCommitField.value || "").trim(),
+            evidence_host: String(pubHostField.value || "").trim(),
+            ssh_host: String(pubSshField.value || "").trim(),
+          },
+        },
+        milestones: msEntries.map(m => ({
+          milestone_id: String(m.idField.value || "").trim(),
+          title: String(m.titleField.value || "").trim(),
+          mode: String(m.modeField.value || "ci_auto").trim(),
+          trigger: String(m.trigField.value || "observe").trim(),
+          workflow: String(m.wfField.value || "").trim(),
+          script: String(m.scriptField.value || "").trim(),
+        })),
+      });
+
+      const entry = {
+        row, titleEl: rTitle, upBtn, downBtn, removeBtn: rmBtn,
+        idField, nameField, repoField, branchField, envField, connField, upstreamsField, descField,
+        prField, bmModeField, bmMethodField, bmWfField, bmCiField, bmCheckField,
+        advDetails, runnersVal, syncPolicyVisibility, collect,
+      };
+      stageEntries.push(entry);
+
+      upBtn.onclick = () => {
+        const pos = stageEntries.indexOf(entry);
+        if (pos <= 0) return;
+        stageEntries.splice(pos, 1);
+        stageEntries.splice(pos - 1, 0, entry);
+        stagesList.insertBefore(entry.row, stageEntries[pos].row);
+        reindexStageRows();
+      };
+      downBtn.onclick = () => {
+        const pos = stageEntries.indexOf(entry);
+        if (pos < 0 || pos >= stageEntries.length - 1) return;
+        stageEntries.splice(pos, 1);
+        stageEntries.splice(pos + 1, 0, entry);
+        stagesList.insertBefore(stageEntries[pos].row, entry.row);
+        reindexStageRows();
+      };
+      rmBtn.onclick = () => {
+        if (stageEntries.length <= 1) return;
+        const pos = stageEntries.indexOf(entry);
+        if (pos >= 0) stageEntries.splice(pos, 1);
+        row.remove();
+        reindexStageRows();
+      };
+
+      reindexStageRows();
+      if (initial.target_repo_id && repoField) repoField.value = initial.target_repo_id;
+      if (animate) idField.focus?.();
+      return entry;
+    };
+    addStageRow({}, false);
+
+    const stageActions = document.createElement("div");
+    stageActions.className = "provision-dyn-actions";
+    const addStageBtn = document.createElement("md-outlined-button");
+    addStageBtn.id = "provision-add-stage-btn";
+    addStageBtn.type = "button";
+    addStageBtn.textContent = t("setup.stage.addBtn", "+ 스테이지 추가");
+    addStageBtn.onclick = () => addStageRow({}, true);
+    stageActions.append(addStageBtn);
+    stageContent.append(stageActions);
+
+    const updateStageRunnersReadOnly = (stageResults = []) => {
+      const byId = new Map();
+      for (const sr of stageResults || []) {
+        if (sr && sr.project_id) byId.set(String(sr.project_id).trim(), Array.isArray(sr.approved_runner_ids) ? sr.approved_runner_ids : []);
+      }
+      for (const entry of stageEntries) {
+        const pid = String(entry.idField.value || "").trim();
+        const ids = byId.get(pid);
+        if (Array.isArray(ids) && ids.length > 0) {
+          entry.runnersVal.textContent = ids.join(", ");
+        } else {
+          entry.runnersVal.textContent = t("setup.diag.approvedRunnersEmpty", "승인된 검증 러너 없음 (운영자 승인 설정 전용 · 조회 전용)");
+        }
+      }
+    };
+
+    return { reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly };
   }

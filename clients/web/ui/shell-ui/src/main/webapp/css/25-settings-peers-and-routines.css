@@ -1141,36 +1141,35 @@ md-filter-chip.workload-range-btn {
 }
 .workload-kcard:hover {
   border-color: color-mix(in srgb, var(--md-sys-color-primary) 48%, var(--md-sys-color-outline-variant));
-  background: var(--md-sys-color-surface-container);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
 }
 .workload-kcard.is-running {
   border-color: color-mix(in srgb, var(--md-sys-color-primary) 42%, var(--md-sys-color-outline-variant));
   border-left-color: var(--md-sys-color-primary);
   background: linear-gradient(135deg,
-    color-mix(in srgb, var(--md-sys-color-primary) 9%, var(--md-sys-color-surface-container-low)),
-    color-mix(in srgb, var(--md-sys-color-primary) 3%, var(--md-sys-color-surface-container-low)));
+    color-mix(in srgb, var(--md-sys-color-primary) 14%, var(--md-sys-color-surface-container-low)),
+    color-mix(in srgb, var(--md-sys-color-primary) 4%, var(--md-sys-color-surface-container-low)));
 }
 .workload-kcard.is-queued {
   border-color: color-mix(in srgb, var(--nerv-amber, #d97706) 36%, var(--md-sys-color-outline-variant));
   border-left-color: var(--nerv-amber, #d97706);
   background: linear-gradient(135deg,
-    color-mix(in srgb, var(--nerv-amber, #d97706) 7%, var(--md-sys-color-surface-container-low)),
-    var(--md-sys-color-surface-container-low));
+    color-mix(in srgb, var(--nerv-amber, #d97706) 13%, var(--md-sys-color-surface-container-low)),
+    color-mix(in srgb, var(--nerv-amber, #d97706) 3%, var(--md-sys-color-surface-container-low)));
 }
 .workload-kcard.is-done {
   border-color: color-mix(in srgb, var(--nerv-green, #16a34a) 34%, var(--md-sys-color-outline-variant));
   border-left-color: var(--nerv-green, #16a34a);
   background: linear-gradient(135deg,
-    color-mix(in srgb, var(--nerv-green, #16a34a) 7%, var(--md-sys-color-surface-container-low)),
-    var(--md-sys-color-surface-container-low));
+    color-mix(in srgb, var(--nerv-green, #16a34a) 13%, var(--md-sys-color-surface-container-low)),
+    color-mix(in srgb, var(--nerv-green, #16a34a) 3%, var(--md-sys-color-surface-container-low)));
 }
 .workload-kcard.is-error {
   border-color: color-mix(in srgb, var(--md-sys-color-error) 46%, var(--md-sys-color-outline-variant));
   border-left-color: var(--md-sys-color-error);
   background: linear-gradient(135deg,
-    color-mix(in srgb, var(--md-sys-color-error) 9%, var(--md-sys-color-surface-container-low)),
-    var(--md-sys-color-surface-container-low));
+    color-mix(in srgb, var(--md-sys-color-error) 14%, var(--md-sys-color-surface-container-low)),
+    color-mix(in srgb, var(--md-sys-color-error) 4%, var(--md-sys-color-surface-container-low)));
 }
 .workload-kcard-top {
   display: flex;
@@ -1287,6 +1286,25 @@ md-filter-chip.workload-range-btn {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.workload-kcard-output {
+  font-size: var(--md-sys-typescale-body-small-size);
+  line-height: 1.38;
+  color: var(--md-sys-color-on-surface-variant);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 55%, transparent);
+  border-left: 2px solid color-mix(in srgb, var(--md-sys-color-primary) 55%, transparent);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-radius: 0 6px 6px 0;
+  padding: 0 7px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
 .workload-kcard-meta {
   font-family: var(--nerv-font-mono);
   font-size: var(--md-sys-typescale-label-small-size);
@@ -1306,10 +1324,10 @@ md-filter-chip.workload-range-btn {
   padding-bottom: 14px;
 }
 .workload-deck.is-expanded {
-  padding: 8px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 68%, transparent);
-  background: color-mix(in srgb, var(--md-sys-color-surface-container) 65%, transparent);
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
 }
 .workload-deck-trigger {
   appearance: none;
@@ -1623,5 +1641,75 @@ md-filter-chip.workload-range-btn {
   border-color: color-mix(in srgb, var(--md-sys-color-tertiary, #7c3aed) 32%, transparent);
   background: color-mix(in srgb, var(--md-sys-color-tertiary, #7c3aed) 13%, transparent);
   color: var(--md-sys-color-tertiary, #7c3aed);
+}
+/* CASE-NERV-1205: Unified companion order banner & /companions card reorder controls */
+.companion-order-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border-radius: var(--md-sys-shape-corner-medium, 12px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  font-size: var(--md-sys-typescale-body-small-size);
+  color: var(--md-sys-color-on-surface);
+}
+.companion-order-banner[hidden] {
+  display: none;
+}
+.companion-order-banner.is-legacy,
+.companion-order-banner.is-browser_only {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 45%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--md-sys-color-primary) 7%, var(--md-sys-color-surface-container-low));
+}
+.companion-order-banner.is-conflict {
+  border-color: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-tertiary)) 60%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-tertiary)) 10%, var(--md-sys-color-surface-container-low));
+}
+.companion-order-banner.is-error {
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 55%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--md-sys-color-error) 10%, var(--md-sys-color-surface-container-low));
+  color: var(--md-sys-color-error);
+}
+.companion-order-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.seats-order-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.seat-order-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-surface-container);
+  border: 1px dashed var(--md-sys-color-outline-variant);
+  touch-action: manipulation;
+}
+.seat-order-controls[hidden] {
+  display: none;
+}
+.seat-order-drag-handle {
+  cursor: grab;
+  user-select: none;
+  padding: 2px 4px;
+}
+[data-seat-card].is-dragging {
+  opacity: 0.55;
+}
+[data-seat-card].is-drag-over {
+  outline: 2px dashed var(--md-sys-color-primary);
+  outline-offset: 2px;
 }
 }

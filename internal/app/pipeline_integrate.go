@@ -276,7 +276,7 @@ func (s *Service) publishAndAdvancePactRepos(env *pactExecutionEnv, repoOrder []
 			if repoPath == "" {
 				continue
 			}
-			changed := gitChangedPathsBetween(ctx, repoPath, plan.baseSHA, plan.candidateSHA)
+			changed := gitChangedPathsBetween(ctx, s.repository.Read, repoPath, plan.baseSHA, plan.candidateSHA)
 			if len(changed) == 0 {
 				continue
 			}

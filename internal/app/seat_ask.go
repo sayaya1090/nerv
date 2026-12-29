@@ -223,7 +223,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	loadTurns := sync.OnceValue(func() []SeatInquiry {
 		var sessionTurns []SeatInquiry
 		if st.Zone == zone.Secure && sessID != "default" {
-			sessionTurns = append(sessionTurns, s.LoadHarnessSessionTurns(st, sessID, 6)...)
+			sessionTurns = append(sessionTurns, s.loadHarnessSessionTurns(ctx, st, sessID, 6)...)
 		}
 		priorTurns := s.seatHistory(st)
 		for _, turn := range priorTurns {
@@ -605,24 +605,24 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	streamBlocks := buildInquiryStreamBlocks(timelineLines, answer)
 	inq := SeatInquiry{
 		WorkspaceID: scope.WorkspaceID, RequestID: requestID, RunID: inqID,
-		Status:       inquiryStatus,
-		TokensUsed:   tokensUsed,
-		CacheUsage:   cacheUsage,
-		InquiryID:    inqID,
-		SeatID:       st.SeatID,
-		SessionID:    sessID,
-		Zone:         st.Zone,
-		Delegate:     recordedDelegate,
-		Question:     q,
-		Answer:       answer,
-		ToolCalls:    toolCalls,
-		Thinking:     thinkingText,
+		Status:           inquiryStatus,
+		TokensUsed:       tokensUsed,
+		CacheUsage:       cacheUsage,
+		InquiryID:        inqID,
+		SeatID:           st.SeatID,
+		SessionID:        sessID,
+		Zone:             st.Zone,
+		Delegate:         recordedDelegate,
+		Question:         q,
+		Answer:           answer,
+		ToolCalls:        toolCalls,
+		Thinking:         thinkingText,
 		StreamBlocks:     streamBlocks,
 		UICommands:       uiCommands,
 		ReplayUICommands: replayUICommands,
 		Source:           source,
-		Error:        consultErrStr,
-		AskedAt:      time.Now().Format(time.RFC3339),
+		Error:            consultErrStr,
+		AskedAt:          time.Now().Format(time.RFC3339),
 	}
 	if len(replayUICommands) > 0 {
 		inq.ReplayContextPath = dockContextPathFrom(ctx)
@@ -632,6 +632,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		inq.ChangeSummary = mcpChange.Summary
 		inq.ChangePath = mcpChange.Path
 	}
+	s.activeRunsMu.Lock()
+	inq.ArchiveBytes = s.activeRuns[inqID].info.ArchiveBytes
+	s.activeRunsMu.Unlock()
 	if err := s.appendSeatInquiryRecord(inq); err != nil {
 		if routine {
 			inq.routineFailure = errors.New("질의 이력 저장 실패 (inquiry_store)")

@@ -48,6 +48,48 @@
     "ko": "설정",
     "en": "Settings"
   },
+  "dashboard.workloads": {
+    "path": "/dashboard",
+    "selector": "#companion-workloads-panel [data-workload-title]",
+    "key": "agents.workloadTitle",
+    "ko": "컴패니언 업무 현황",
+    "en": "Companion workloads"
+  },
+  "dashboard.reorder": {
+    "path": "/dashboard",
+    "selector": "#workload-order-edit-btn",
+    "key": "agents.workloadOrderEdit",
+    "ko": "순서 편집",
+    "en": "Reorder"
+  },
+  "dashboard.resetOrder": {
+    "path": "/dashboard",
+    "selector": "#workload-order-reset-btn",
+    "key": "agents.workloadOrderReset",
+    "ko": "기본 순서",
+    "en": "Reset order"
+  },
+  "dock.companion": {
+    "path": "",
+    "selector": "#dock-seat",
+    "key": "dock.selectSeat",
+    "ko": "대화할 에이전트 선택",
+    "en": "Select companion to chat with"
+  },
+  "case.kanban": {
+    "path": "/work/cases",
+    "selector": ".kanban-board.case-board > .panel-head h3",
+    "key": "cases.s003",
+    "ko": "진행 단계별 케이스 칸반",
+    "en": "Case kanban by phase"
+  },
+  "release.backmerge": {
+    "path": "/releases/{id}",
+    "selector": ".rel-backmerge-panel .rel-bm-heading",
+    "key": "releases.bm.title",
+    "ko": "운영 배포 후 역병합",
+    "en": "Post-deployment back-merge"
+  },
   "inbox.drawer": {
     "path": "",
     "selector": "#inbox-drawer-toggle",

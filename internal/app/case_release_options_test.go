@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -336,7 +337,7 @@ func TestReleaseBranchIsolation_ConcurrentReleasesDoNotMixCommits(t *testing.T) 
 			503: {Number: 503, State: "open", Mergeable: &mTrue, HeadRef: "nerv/case-wrong", BaseRef: "release/v2.0", HeadSHA: "3333000033330000333300003333000033330000", URL: "https://github.com/sayaya1090/nerv/pull/503"},
 		},
 	}
-	svc := NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
+	svc := NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
 
 	if _, err := svc.PlanRelease(ctx, delivery.Release{
 		ReleaseID:     "REL-A",

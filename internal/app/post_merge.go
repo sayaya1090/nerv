@@ -41,10 +41,10 @@ func (s *Service) planPostMerge(ctx context.Context, c *caseflow.Case, cell port
 	if err != nil {
 		return nil, err
 	}
-	return resolvePostMerge(ctx, c, cell, rel)
+	return resolvePostMerge(ctx, s.repository.Read, c, cell, rel)
 }
 
-func resolvePostMerge(ctx context.Context, c *caseflow.Case, cell port.Cell, rel delivery.Release) (*postMergeCheck, error) {
+func resolvePostMerge(ctx context.Context, repo port.RepositoryFiles, c *caseflow.Case, cell port.Cell, rel delivery.Release) (*postMergeCheck, error) {
 	if rel.Policy == nil || rel.Policy.PostMergeVerifier == "" {
 		return nil, nil
 	}
@@ -54,7 +54,7 @@ func resolvePostMerge(ctx context.Context, c *caseflow.Case, cell port.Cell, rel
 	var check *postMergeCheck
 	var err error
 	if rel.Policy.PostMergeVerifier == "hub_lineage" {
-		check, err = readHubLineageCheck(ctx, c, cell)
+		check, err = readHubLineageCheck(ctx, repo, c, cell)
 	} else {
 		check, err = ciPostMergeCheck(rel)
 	}
@@ -90,11 +90,11 @@ func ciPostMergeCheck(rel delivery.Release) (*postMergeCheck, error) {
 	return check, nil
 }
 
-func readHubLineageCheck(ctx context.Context, c *caseflow.Case, cell port.Cell) (*postMergeCheck, error) {
+func readHubLineageCheck(ctx context.Context, repo port.RepositoryFiles, c *caseflow.Case, cell port.Cell) (*postMergeCheck, error) {
 	if !isHexCommitSHA(cell.HeadSHA) || cell.Path == "" {
 		return nil, fmt.Errorf("Hub 검증 커밋 확인 필요")
 	}
-	raw, ok, err := readRepoFileAtRef(ctx, cell.Path, cell.HeadSHA, hubDocManifestRelPath)
+	raw, ok, err := readRepoFileAtRef(ctx, repo, cell.Path, cell.HeadSHA, hubDocManifestRelPath)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +111,7 @@ func readHubLineageCheck(ctx context.Context, c *caseflow.Case, cell port.Cell) 
 		if r == nil || r.CaseID != c.ID {
 			continue
 		}
-		body, exists, e := readRepoFileAtRef(ctx, cell.Path, cell.HeadSHA, entry.Path)
+		body, exists, e := readRepoFileAtRef(ctx, repo, cell.Path, cell.HeadSHA, entry.Path)
 		if e != nil || !exists || r.WorkspaceID == "" || r.Zone != c.Zone || r.WorkspaceID != c.WorkspaceID || r.Version < 1 || r.SHA256 != sha256Hex(body) || len(r.UpstreamSHA256) == 0 || len(r.ResultSHA256) != 64 || !isHexCommitSHA(r.ResultSHA256) {
 			return nil, fmt.Errorf("%s 계보 검토 범위·본문·증빙을 확인하세요", entry.ArtifactURI)
 		}

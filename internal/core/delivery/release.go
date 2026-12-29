@@ -668,20 +668,20 @@ func (r Release) BlockingUpstream(stageID string) (string, bool) {
 // Release-wide TestPlanReview coverage is evaluated against the full release TestSchedule so
 // downstream stages (e.g. prod/post-release) are not falsely blocked when cases are covered
 // by upstream stage verification steps.
-func (r Release) CheckStageReadiness(stageID string, stageEnv DeployEnvironment, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) ReadinessReport {
-	return r.checkStageReadiness(stageID, stageEnv, issues, resolvedDecisions, true)
+func (r Release) CheckStageReadiness(stageID string, stageEnv DeployEnvironment, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision, at time.Time) ReadinessReport {
+	return r.checkStageReadiness(stageID, stageEnv, issues, resolvedDecisions, true, at)
 }
 
 // CheckStagePrerequisites is for requesting approval only. Keep production's
 // cross-stage checks and require approved waivers even before requesting deployment.
-func (r Release) CheckStagePrerequisites(stageID string, stageEnv DeployEnvironment, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) ReadinessReport {
-	return r.checkStageReadiness(stageID, stageEnv, issues, resolvedDecisions, false)
+func (r Release) CheckStagePrerequisites(stageID string, stageEnv DeployEnvironment, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision, at time.Time) ReadinessReport {
+	return r.checkStageReadiness(stageID, stageEnv, issues, resolvedDecisions, false, at)
 }
 
-func (r Release) checkStageReadiness(stageID string, stageEnv DeployEnvironment, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision, requireApproval bool) ReadinessReport {
+func (r Release) checkStageReadiness(stageID string, stageEnv DeployEnvironment, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision, requireApproval bool, at time.Time) ReadinessReport {
 	stageID = strings.TrimSpace(stageID)
 	if stageID == "" {
-		return r.checkReadiness(issues, resolvedDecisions, requireApproval)
+		return r.checkReadiness(issues, resolvedDecisions, requireApproval, at)
 	}
 	var reviewBlockers []string
 	if rev := r.TestPlanReview; rev != nil {
@@ -718,7 +718,7 @@ func (r Release) checkStageReadiness(stageID string, stageEnv DeployEnvironment,
 	if stageEnv != "" {
 		scoped.Deployment.Environment = stageEnv
 	}
-	rep := scoped.checkReadiness(issues, resolvedDecisions, requireApproval)
+	rep := scoped.checkReadiness(issues, resolvedDecisions, requireApproval, at)
 	if r.PostDeploy != nil && (r.PostDeploy.Status == PostDeployDrifted || r.PostDeploy.Status == PostDeployDegraded) {
 		if r.PostDeploy.StageID == "" || r.PostDeploy.StageID != stageID {
 			msg := fmt.Sprintf("배포 후 운영 상태 이상(%s)으로 후속 스테이지 승격 차단: %s", r.PostDeploy.Status, r.PostDeploy.AlertSummary)
@@ -827,11 +827,11 @@ func (r Release) MilestoneVerificationMatchesCandidate(m TestMilestone) (bool, s
 	return true, ""
 }
 
-func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) ReadinessReport {
-	return r.checkReadiness(issues, resolvedDecisions, true)
+func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision, at time.Time) ReadinessReport {
+	return r.checkReadiness(issues, resolvedDecisions, true, at)
 }
 
-func (r Release) checkReadiness(issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision, requireApproval bool) ReadinessReport {
+func (r Release) checkReadiness(issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision, requireApproval bool, at time.Time) ReadinessReport {
 	rep := ReadinessReport{
 		MilestonesTotal: len(r.TestSchedule),
 	}
@@ -872,7 +872,7 @@ func (r Release) checkReadiness(issues map[string]Issue, resolvedDecisions map[s
 			}
 		}
 		if m.Status == MilestonePassed {
-			if m.IndependentDeployment() && !m.ValidDeploymentProof(r) {
+			if m.IndependentDeployment() && !m.ValidDeploymentProof(r, at) {
 				rep.Blockers = append(rep.Blockers, "독립 배포 증빙 미확인: "+m.MilestoneID+" ("+rep.PublicationKind+")")
 				continue
 			}
@@ -950,8 +950,8 @@ func (r Release) checkReadiness(issues map[string]Issue, resolvedDecisions map[s
 }
 
 // RenderReleaseMarkdown produces a clean, human-readable Korean Markdown deliverable document.
-func RenderReleaseMarkdown(r Release, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) string {
-	readiness := r.CheckReadiness(issues, resolvedDecisions)
+func RenderReleaseMarkdown(r Release, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision, at time.Time) string {
+	readiness := r.CheckReadiness(issues, resolvedDecisions, at)
 	statusBadge := "승인 대기 / 점검 중"
 	switch {
 	case r.State == ReleaseBackMerging:

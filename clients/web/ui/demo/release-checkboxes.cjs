@@ -2,6 +2,26 @@
 
 const assert = require('node:assert/strict');
 
+async function revealMilestoneCardByText(page, text) {
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const ok = await page.evaluate((needle) => {
+      const cards = Array.from(document.querySelectorAll('.milestone-board .lane-body > *'));
+      const target = cards.find(c => (c.textContent || '').includes(needle));
+      if (!target) return true;
+      if (target.getAttribute('data-carousel-active') === 'true' && !target.hidden) return true;
+      const lane = target.closest('.lane');
+      const siblings = Array.from(target.parentElement.children).filter(c => !c.classList.contains('lane-empty'));
+      const targetIdx = siblings.indexOf(target);
+      const curIdx = Number(lane?.getAttribute('data-carousel-index') || 0);
+      const btn = lane?.querySelector(targetIdx > curIdx ? '.lane-carousel-next' : '.lane-carousel-prev');
+      if (btn && !btn.disabled && !btn.hidden) btn.click();
+      return false;
+    }, text);
+    if (ok) return;
+    await page.waitForTimeout(80);
+  }
+}
+
 async function checkKeyboardFocus(page, name) {
   const input = page.getByRole('checkbox', {name, exact: true});
   await input.focus();
@@ -104,13 +124,18 @@ module.exports = async function checkReleaseCheckboxes(browser, url) {
         assert.equal(names.length, 6);
         // Checklist labels are user content, independent of the console locale.
         // Test tab order before any saves can replace a sibling between key presses.
-        for (const name of names) await checkKeyboardFocus(page, name);
         for (const name of names) {
+          await revealMilestoneCardByText(page, name);
+          await checkKeyboardFocus(page, name);
+        }
+        for (const name of names) {
+          await revealMilestoneCardByText(page, name);
           const row = page.locator('.milestone-board .ms-chk-item').filter({hasText: name});
           const initial = await row.evaluate(el => el.classList.contains('is-checked'));
           await checkToggle(page, name, row.locator('.ms-chk-label'), initial);
         }
         // The board and dialog can show the same item at the same time.
+        await revealMilestoneCardByText(page, names[0]);
         const card = page.locator('.milestone-board [data-milestone-key]').filter({hasText: names[0]});
         await card.locator('.ms-detail-open-btn').click();
         const dialog = page.locator('#ms-detail-modal');

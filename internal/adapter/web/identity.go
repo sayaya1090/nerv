@@ -186,12 +186,21 @@ func (u *nodeUsers) replaceLocked(record storedUser, remove bool) error {
 	} else {
 		rows = append(rows, record)
 	}
-	f, err := os.CreateTemp(filepath.Dir(u.path), ".users-*")
+	if err := writeUserJSON(u.path, rows); err != nil {
+		return err
+	}
+	u.grants = rows
+	u.revokeLocked(g)
+	return nil
+}
+
+func writeUserJSON(path string, value any) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".users-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(rows)
+	err = json.NewEncoder(f).Encode(value)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -202,11 +211,9 @@ func (u *nodeUsers) replaceLocked(record storedUser, remove bool) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err = os.Rename(f.Name(), u.path); err != nil {
+	if err = os.Rename(f.Name(), path); err != nil {
 		return err
 	}
-	u.grants = rows
-	u.revokeLocked(g)
 	return nil
 }
 func (u *nodeUsers) revokeLocked(g userGrant) {

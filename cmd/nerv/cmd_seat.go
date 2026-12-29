@@ -7,6 +7,9 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/adapter/engine"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
+	"github.com/sayaya1090/nerv/internal/adapter/sessionstore"
+	"github.com/sayaya1090/nerv/internal/adapter/workdir"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/telemetry"
@@ -27,7 +30,7 @@ func cmdArchetypes(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	svc := app.NewService(nil, nil)
+	svc := app.NewService(nil, nil).WithWorkdirFS(workdir.Local{}).WithRepositoryPorts(gitrepo.Local()).WithSessionStores(sessionstore.Local())
 	if cfg != nil {
 		svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
 		svc.WithExecutionEngine(nil, nil, engine.BuildDelegates(engine.Options{}, cfg, "", nil))

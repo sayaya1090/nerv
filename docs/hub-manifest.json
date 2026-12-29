@@ -38,13 +38,13 @@
       "lineage_review": {
         "workspace_id": "nerv",
         "zone": "secure",
-        "version": 1,
+        "version": 2,
         "sha256": "268e49a792410d6bad810949c527795c0af918192a46603a6b61fe7869849cee",
         "upstream_sha256": {
-          "docs/contracts@v14": "e5dbc4599e9888ab9ec86729f8d2f1a5ba977a18763d613d2b20fade9a8e9fd4"
+          "docs/contracts@v16": "a8b7ddd498078852366323ea4f059ecb65e99e5fdbed3716cb06ba0ce233514a"
         },
-        "case_id": "CASE-STALE-BD4C99DA",
-        "result_sha256": "52395ff1a2c1a51ad9847217743eec6e1efa01215790768cefb0786c84835da4"
+        "case_id": "CASE-STALE-6730F445",
+        "result_sha256": "66ad1d93546f46f1d1f7def0b520428a5a7421ca8bb0e0ee70e839fe7c450a2b"
       }
     },
     {
@@ -151,6 +151,12 @@
       "artifact_uri": "docs/release-test-milestones",
       "title": "NERV 릴리즈 테스트 마일스톤 및 검증 게이트 명세",
       "derived_from": ["docs/release-projects"]
+    },
+    {
+      "path": "docs/ONBOARDING_API.md",
+      "artifact_uri": "docs/onboarding-api-v1",
+      "title": "선택형 온보딩 API v1",
+      "derived_from": ["docs/contracts", "docs/release-projects", "docs/release-test-milestones"]
     },
     {
       "path": "docs/RELEASE_BRANCH_RECOVERY.md",
