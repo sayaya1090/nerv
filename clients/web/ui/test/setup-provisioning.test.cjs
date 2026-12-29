@@ -696,3 +696,93 @@ test('CASE-NERV-390: provisioning overlay locks background scroll and prevents h
   assert.match(bundledCss, /body\.provision-open,\s*body\.provision-open #workspace\s*\{[^}]*overflow:\s*hidden;/s, 'assembled console.css must include provision-open scroll lock');
   assert.match(bundledCss, /\.provision-body\s*\{[^}]*overflow-y:\s*auto;\s*overflow-x:\s*hidden;/s, 'assembled console.css must include .provision-body overflow-x: hidden');
 });
+
+test('CASE-NERV-1203: v1 stage policy validation, inactive-field omission, diagnostic mapping, and classification', () => {
+  const src = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '25b-setup-wizard-integrations.js', '26-setup-wizard-review.js']
+    .map(f => read('shell-ui/src/main/webapp/js/' + f))
+    .join('\n');
+  const m = src.match(/const ONBOARDING_API_VERSION = 1;[\s\S]*?function classifyProvisionDiagnostic\(diag = \{\}\) \{[\s\S]*?\n  \}/);
+  assert.ok(m, 'v1 onboarding helpers must exist in 24-setup-wizard-model.js');
+
+  const ctx = vm.createContext({});
+  vm.runInContext(`${m[0]}\n__api = { ONBOARDING_API_VERSION, validateMultiStages, normalizeStageSpecV1, resolveDiagnosticFieldTarget, classifyProvisionDiagnostic };`, ctx);
+  const { ONBOARDING_API_VERSION, validateMultiStages, normalizeStageSpecV1, resolveDiagnosticFieldTarget, classifyProvisionDiagnostic } = ctx.__api;
+
+  assert.equal(ONBOARDING_API_VERSION, 1);
+
+  // 1. Explicit pr_usage and back_merge_mode required (no automatic default)
+  const missingPolicies = validateMultiStages([{ project_id: 'staging', pr_usage: '', back_merge_mode: '' }]);
+  assert.equal(missingPolicies.valid, false);
+  assert.ok(missingPolicies.errors.some(e => e.fieldId === 'prov-stage-pr-0' && e.msgKey === 'setup.val.stagePrUsageRequired'));
+  assert.ok(missingPolicies.errors.some(e => e.fieldId === 'prov-stage-bm-mode-0' && e.msgKey === 'setup.val.stageBmModeRequired'));
+
+  // 2. forbidden only allows disabled
+  const conflict = validateMultiStages([{ project_id: 'staging', pr_usage: 'forbidden', back_merge_mode: 'case' }]);
+  assert.equal(conflict.valid, false);
+  assert.ok(conflict.errors.some(e => e.msgKey === 'setup.val.stageForbiddenBackMerge'));
+  assert.equal(validateMultiStages([{ project_id: 'staging', pr_usage: 'forbidden', back_merge_mode: 'disabled' }]).valid, true);
+
+  // 3. actions requires workflow, ci, and check
+  const actionsMissing = validateMultiStages([{ project_id: 'staging', pr_usage: 'allowed', back_merge_mode: 'actions' }]);
+  assert.equal(actionsMissing.valid, false);
+  assert.equal(actionsMissing.errors.length, 3);
+  assert.equal(validateMultiStages([{
+    project_id: 'staging', pr_usage: 'allowed', back_merge_mode: 'actions',
+    back_merge_workflow: 'back-merge.yml', back_merge_ci: 'ci.yml', back_merge_check: 'pr-gate',
+  }]).valid, true);
+
+  // 4. Duplicate stage ID rejected
+  const dup = validateMultiStages([
+    { project_id: 'staging', pr_usage: 'allowed', back_merge_mode: 'disabled' },
+    { project_id: 'staging', pr_usage: 'allowed', back_merge_mode: 'disabled' },
+  ]);
+  assert.equal(dup.valid, false);
+  assert.ok(dup.errors.some(e => e.fieldId === 'prov-stage-id-1' && e.msgKey === 'setup.val.stageIdDuplicate'));
+
+  // 5. normalizeStageSpecV1 omits inactive fields and never emits verification_runners
+  const disabledSpec = normalizeStageSpecV1({
+    project_id: 'staging', pr_usage: 'forbidden', back_merge_mode: 'disabled',
+    back_merge_workflow: 'stale.yml', back_merge_ci: 'stale-ci.yml', back_merge_check: 'stale-check',
+    verification_runners: ['should-not-pass'],
+  }, { target_repo_id: 'catalog', ci_connector: 'github-catalog' });
+  assert.equal('back_merge_method' in disabledSpec, false);
+  assert.equal('back_merge_workflow' in disabledSpec, false);
+  assert.equal('back_merge_ci' in disabledSpec, false);
+  assert.equal('back_merge_check' in disabledSpec, false);
+  assert.equal('verification_runners' in disabledSpec, false);
+  assert.equal('release_policy' in disabledSpec, false);
+
+  const actionsSpec = normalizeStageSpecV1({
+    project_id: 'staging', name: 'Staging', default_branch: 'main', default_environment: 'staging',
+    pr_usage: 'allowed', back_merge_mode: 'actions',
+    back_merge_workflow: 'back-merge.yml', back_merge_ci: 'ci.yml', back_merge_check: 'pr-gate',
+    release_policy: { post_merge_verifier: 'hub_lineage', tag: { milestone_id: 'tag-ms', workflow: 'tag.yml', version_input: 'ver', sha_input: 'sha' } },
+    milestones: [{ milestone_id: 'smoke', title: 'Smoke', mode: 'ci_auto', workflow: 'ci.yml', script: 'ignored.sh' }],
+  }, { target_repo_id: 'catalog', ci_connector: 'github-catalog' });
+  assert.equal(actionsSpec.back_merge_method, 'merge');
+  assert.equal(actionsSpec.back_merge_workflow, 'back-merge.yml');
+  assert.equal(actionsSpec.release_policy.post_merge_verifier, 'hub_lineage');
+  assert.equal(actionsSpec.release_policy.tag.stage_id, 'staging');
+  assert.equal(actionsSpec.milestones.length, 1);
+  assert.equal(actionsSpec.milestones[0].workflow, 'ci.yml');
+  assert.equal('script' in actionsSpec.milestones[0], false);
+
+  // 6. Diagnostic field path mapping (0-based)
+  assert.deepEqual(JSON.parse(JSON.stringify(resolveDiagnosticFieldTarget('stages[0].back_merge_check'))), {
+    stepId: 'stages', fieldId: 'prov-stage-bm-check-0', openAdvancedIndex: -1,
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(resolveDiagnosticFieldTarget('stages[1].project_id'))), {
+    stepId: 'stages', fieldId: 'prov-stage-id-1', openAdvancedIndex: -1,
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(resolveDiagnosticFieldTarget('stages[1].release_policy.tag.workflow'))), {
+    stepId: 'stages', fieldId: 'prov-stage-id-1', openAdvancedIndex: 1,
+  });
+
+  // 7. Diagnostic classification distinguishes pass/fail/unknown/unsupported/skipped & unknown code never assumed pass
+  assert.equal(classifyProvisionDiagnostic({ code: 'unsupported_provider', status: 'unknown' }).statusKind, 'unsupported');
+  assert.equal(classifyProvisionDiagnostic({ code: 'required_check_missing', status: 'fail' }).statusKind, 'fail');
+  assert.equal(classifyProvisionDiagnostic({ code: 'provider_unavailable', status: 'unknown' }).statusKind, 'unknown');
+  assert.equal(classifyProvisionDiagnostic({ code: 'not_applicable', status: 'skipped' }).statusKind, 'skipped');
+  assert.equal(classifyProvisionDiagnostic({ code: 'ok', status: 'pass' }).statusKind, 'pass');
+  assert.equal(classifyProvisionDiagnostic({ code: 'future_unrecognized_code', status: 'pass' }).statusKind, 'unknown');
+});

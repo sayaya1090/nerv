@@ -92,6 +92,20 @@ async function verifyWizard(browser, {width, lang, capture}) {
     await page.click('.provision-module-card[data-module="seats"]');
     await page.click('#provision-next-btn'); // -> stages
     await page.locator('#prov-stage-staging input').fill('staging');
+    await page.evaluate(() => {
+      const pr = document.querySelector('#prov-stage-pr-0');
+      if (pr) {
+        pr.value = 'forbidden';
+        pr.setAttribute('value', 'forbidden');
+        pr.dispatchEvent(new Event('change', {bubbles: true}));
+      }
+      const bm = document.querySelector('#prov-stage-bm-mode-0');
+      if (bm) {
+        bm.value = 'disabled';
+        bm.setAttribute('value', 'disabled');
+        bm.dispatchEvent(new Event('change', {bubbles: true}));
+      }
+    });
     await page.click('#provision-prev-btn'); // back -> modules
     await page.waitForSelector('#provision-modules-grid', {timeout: 10000});
     assert.equal(await stagesCard.evaluate(el => el.classList.contains('is-selected')), true, 'back navigation must preserve selected stages module');
@@ -118,7 +132,7 @@ async function verifyWizard(browser, {width, lang, capture}) {
     // 3. Switch to legacy server response and re-verify -> apply must be blocked!
     await page.evaluate(() => { window.__provisionResponseMode = 'legacy'; });
     await page.click('#provision-dry-run-btn');
-    await page.waitForSelector('#provision-verify-banner.is-fail', {timeout: 10000});
+    await page.waitForSelector('#provision-verify-banner.is-fail, #provision-verify-banner.is-legacy_blocked', {timeout: 10000});
     assert.equal(await page.locator('#provision-apply-btn').evaluate(el => Boolean(el.disabled)), true, 'legacy server without onboarding_version=1 must block saving v1 stage policies');
 
     // 4. Join cluster mode (?mode=join) -> only 2 modules (repo, seats), automation group hidden
@@ -183,6 +197,20 @@ async function verifyWizard(browser, {width, lang, capture}) {
     }
     await page.click('#provision-next-btn'); // -> stages
     await page.locator('#prov-stage-staging input').fill('staging');
+    await page.evaluate(() => {
+      const pr = document.querySelector('#prov-stage-pr-0');
+      if (pr) {
+        pr.value = 'forbidden';
+        pr.setAttribute('value', 'forbidden');
+        pr.dispatchEvent(new Event('change', {bubbles: true}));
+      }
+      const bm = document.querySelector('#prov-stage-bm-mode-0');
+      if (bm) {
+        bm.value = 'disabled';
+        bm.setAttribute('value', 'disabled');
+        bm.dispatchEvent(new Event('change', {bubbles: true}));
+      }
+    });
     await page.click('#provision-next-btn'); // -> review
     await page.waitForSelector('#provision-verify-banner.is-ok', {timeout: 10000});
 
@@ -200,7 +228,7 @@ async function verifyWizard(browser, {width, lang, capture}) {
     // Legacy server response on /api/setup/apply must block saving v1 stage policies
     await page.evaluate(() => { window.__setupApplyResponseMode = 'legacy'; });
     await page.click('#provision-dry-run-btn');
-    await page.waitForSelector('#provision-verify-banner.is-fail', {timeout: 10000});
+    await page.waitForSelector('#provision-verify-banner.is-fail, #provision-verify-banner.is-legacy_blocked', {timeout: 10000});
     assert.equal(await page.locator('#provision-apply-btn').evaluate(el => Boolean(el.disabled)), true, 'legacy /api/setup/apply must block saving v1 stage policies');
 
     // Switch back to v1_ready -> re-verify -> save (dry_run=false)
