@@ -675,6 +675,24 @@ var httpRouteDefs = []routeDef{
 	// Seats, Team Roles & Judges
 	{
 		spec: RouteSpec{
+			Method: http.MethodGet, Path: companionOrderPath,
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).handleWorkspaceCompanionOrder,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleCompanionOrder },
+	},
+	{
+		spec: RouteSpec{
+			Method: http.MethodPut, Path: companionOrderPath,
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).handleWorkspaceCompanionOrder,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleCompanionOrder },
+	},
+	{
+		spec: RouteSpec{
 			Method: http.MethodGet, Path: "/api/seats",
 			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
 			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,

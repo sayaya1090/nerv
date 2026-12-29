@@ -86,6 +86,7 @@ type ActiveRunInfo struct {
 	Question        string                 `json:"question,omitempty"`
 	RequestPrompt   string                 `json:"request_prompt,omitempty"`
 	OutputHeadline  string                 `json:"output_headline,omitempty"`
+	ArchiveBytes    int64                  `json:"archive_bytes,omitempty"`
 	LatestOutput    string                 `json:"latest_output,omitempty"`
 	Compacting      bool                   `json:"compacting,omitempty"`
 	CompactionNote  string                 `json:"compaction_note,omitempty"`
@@ -153,6 +154,9 @@ func NormalizeOutputStatus(raw string) OutputStatus {
 // CaseAgentOutputEntry records bounded recent output (and the request sent to the agent) from an investigation,
 // execution, or verification turn on a Case so operators can inspect both request and output before steering.
 type CaseAgentOutputEntry struct {
+	ArchiveBytes    int64 `json:"archive_bytes,omitempty"`
+	ReportTruncated bool  `json:"report_truncated,omitempty"`
+
 	Trigger       string          `json:"trigger,omitempty"`
 	Attempt       work.Attempt    `json:"attempt,omitempty"`
 	PreviousRunID string          `json:"previous_run_id,omitempty"`
@@ -537,6 +541,7 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 	if info.CaseID != "" && s.store != nil {
 		if c, err := s.LoadCase(parent, info.CaseID); err == nil && c != nil {
 			info.WorkspaceID = c.WorkspaceID
+			info.Zone = effectiveVisibilityZone(c.Zone, info.Zone)
 			if info.SeatID != "" && info.Delegate != "" {
 				statuses, _ := s.ListDelegateStatusesWithOpenCases(parent, info.Zone, map[string]bool{info.CaseID: c.Zone == zone.Open})
 				for _, st := range statuses {
@@ -879,7 +884,7 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 		}
 		compactionDone = applyCompactionChunkState(&ent.info, chunk)
 		combined := zone.RedactSecrets(mergeCompactionProgressOutput(ent.info.LatestOutput, chunk), secrets...)
-		ent.info.LatestOutput = trimUTF8TailOnLineBoundary(combined, maxLiveRunOutputBytes)
+		s.updateDockOutput(&ent.info, combined)
 		if hl := extractLastNonEmptyLine(ent.info.LatestOutput, maxAgentOutputHeadlineRunes); hl != "" {
 			ent.info.OutputHeadline = hl
 		}
@@ -964,7 +969,7 @@ func (s *Service) UpdateActiveRunUsage(runID string, tokensUsed int, cache *port
 					ent.info.Compacting = false
 					ent.info.CompactionNote = note
 					line := "[compaction:done] " + note + "\n"
-					ent.info.LatestOutput = trimUTF8TailOnLineBoundary(ent.info.LatestOutput+line, maxLiveRunOutputBytes)
+					s.updateDockOutput(&ent.info, ent.info.LatestOutput+line)
 					compactionDone = true
 					compactedInfo = ent.info
 				}

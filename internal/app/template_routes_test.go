@@ -15,6 +15,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/runner"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
@@ -403,7 +404,7 @@ func TestExecutePactEnforcesResolvedDelegateFailoverAndFanOutVisionInputs(t *tes
 		caps: []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite, archetype.CapWebEgress},
 	}
 
-	svc := app.NewService(st, declass.New()).
+	svc := app.NewService(st, declass.New()).WithRepositoryPorts(gitrepo.Local()).
 		WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{
 			"codex":    makeVisionDel("codex", "openai-gpt"),
 			"opencode": makeVisionDel("opencode", "opencode-multi"),

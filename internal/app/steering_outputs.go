@@ -69,6 +69,7 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 		if len(live.artifacts) > 0 {
 			entry.Artifacts = live.artifacts
 		}
+		entry.ArchiveBytes = live.info.ArchiveBytes
 		entry.Model = live.info.Model
 		entry.StartedAt = live.info.StartedAt
 		entry.QuotaAtStart, entry.QuotaObservedAt = live.info.QuotaAtStart, live.info.QuotaObservedAt
@@ -140,6 +141,7 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 	}
 
 	if len(rawExcerpt) > maxAgentOutputExcerptBytes {
+		entry.ReportTruncated = true
 		if s.stateRoot == "" {
 			entry.fullReport = rawExcerpt
 		} else {

@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/adapter/workdir"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
@@ -140,7 +142,7 @@ func TestOrgOptimizationEndToEnd_ObserveDiagnoseApproveCrashRecoverAndSameAreaIm
 	localNode := localProvisionNodeID("")
 
 	newSvc := func(instanceID string) *Service {
-		s := NewService(store, nil)
+		s := NewService(store, nil).WithRepositoryPorts(gitrepo.Local()).WithWorkdirFS(workdir.Local{})
 		s.instanceID = instanceID
 		s.stateRoot = stateRoot
 		s.WithRepos(map[string]string{"nerv": repoDir})

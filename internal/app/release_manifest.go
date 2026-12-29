@@ -6,14 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os/exec"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 // Resolve the manifest from the candidate's Git tree, including when a different
@@ -29,7 +28,11 @@ func (s *Service) candidateTestPolicy(ctx context.Context, p delivery.Project, s
 	if dir == "" {
 		return p, errors.New("deployment target repository unavailable")
 	}
-	entry, err := exec.CommandContext(ctx, "git", "--literal-pathspecs", "-C", dir, "ls-tree", "-z", sha, "--", p.RepoMilestoneFile).Output()
+	repo := s.repository.Read
+	if repo == nil {
+		return p, port.ErrRepositoryUnavailable
+	}
+	entry, err := repo.TreeEntry(ctx, dir, sha, p.RepoMilestoneFile)
 	if err != nil {
 		return p, fmt.Errorf("read test policy tree: %w", err)
 	}
@@ -41,15 +44,14 @@ func (s *Service) candidateTestPolicy(ctx context.Context, p delivery.Project, s
 	if !ok || len(fields) != 3 || fields[0] != "100644" && fields[0] != "100755" || fields[1] != "blob" {
 		return p, errors.New("candidate test policy is missing or not a regular file")
 	}
-	rawSize, err := exec.CommandContext(ctx, "git", "-C", dir, "cat-file", "-s", fields[2]).Output()
+	size, err := repo.BlobSize(ctx, dir, fields[2])
 	if err != nil {
 		return p, err
 	}
-	size, err := strconv.Atoi(strings.TrimSpace(string(rawSize)))
-	if err != nil || size <= 0 || size > 1<<20 {
+	if size <= 0 || size > 1<<20 {
 		return p, errors.New("invalid candidate test policy size")
 	}
-	raw, err := exec.CommandContext(ctx, "git", "-C", dir, "cat-file", "blob", fields[2]).Output()
+	raw, err := repo.Blob(ctx, dir, fields[2])
 	if err != nil {
 		return p, err
 	}
@@ -58,10 +60,10 @@ func (s *Service) candidateTestPolicy(ctx context.Context, p delivery.Project, s
 		Repository, Connector string
 		Milestones            map[string]struct {
 			Title, Environment, Workflow, Trigger, Report string
-			TestKind       string            `toml:"test_kind"`
-			Required       []delivery.TestRequirement
-			Platforms      map[string]string
-			WorkflowInputs map[string]string `toml:"workflow_inputs"`
+			TestKind                                      string `toml:"test_kind"`
+			Required                                      []delivery.TestRequirement
+			Platforms                                     map[string]string
+			WorkflowInputs                                map[string]string `toml:"workflow_inputs"`
 		}
 	}
 	if err = toml.NewDecoder(bytes.NewReader(raw)).DisallowUnknownFields().Decode(&manifest); err != nil {

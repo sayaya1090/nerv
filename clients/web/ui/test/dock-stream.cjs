@@ -67,7 +67,7 @@ async function verifyDockResize(page) {
 }
 
 async function run() {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({executablePath:process.env.CHROME_PATH});
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
@@ -78,6 +78,9 @@ async function run() {
     const seat = "operator";
     const workspaces = ["one", "two"].map(id => ({workspace_id:id, name:id}));
     const base = {case_id:"case-a", run_id:"run-a", session_id:"case-session", seat_id:seat};
+    const first = "BEGIN <em>log</em> " + "가".repeat(21000);
+    const last = "나".repeat(4000) + " END";
+    const total = Buffer.byteLength(first + last);
     const old = {inquiry_id:"old", session_id:"session-one", question:"Earlier", answer:"Earlier answer"};
     const turn = { ...base, inquiry_id:"case_run-a", status:"running", question:"Review", answer:"Preview"};
     const steers = [];
@@ -101,6 +104,16 @@ async function run() {
         menus:[{id:"inbox", title:"Inbox", path:"/inbox"}]
       }});
       if (url.pathname === "/api/seats") {
+        if (url.searchParams.has("output_run")) {
+          assert.equal(url.searchParams.get("output_run"), base.run_id);
+          assert.equal(ws, "one");
+          const offset = Number(url.searchParams.get("offset"));
+          if (offset) {
+            assert.equal(offset, Buffer.byteLength(first));
+            assert.equal(Number(url.searchParams.get("total")), total);
+          }
+          return route.fulfill({json:{text:offset ? last : first, next:offset ? total : Buffer.byteLength(first), total}});
+        }
         reads++;
         return route.fulfill({json:{seats:{[seat]:{seat_id:seat}}, private_session:"private-"+ws, preferred_sessions:{[seat]:"session-"+ws},
           active_runs:ws === "one" ? runs : [], inquiries:{[seat]:ws === "one" ? history : []}}});
@@ -150,6 +163,23 @@ async function run() {
     await bubble("Progress").waitFor();
     await page.waitForTimeout(500);
     assert.equal(reads, baseline);
+    async function readArchive() {
+      await messages.locator(".dock-output-notice button").click();
+      const reader = page.locator("#dock-output-reader");
+      const content = reader.locator("pre");
+      await content.getByText("BEGIN").waitFor();
+      assert.equal(await content.textContent(), first);
+      assert.equal(await content.locator("em").count(), 0);
+      await reader.getByRole("button", {name:/Next section|다음 구간/}).click();
+      await content.getByText("END").waitFor();
+      assert.equal(await content.textContent(), last);
+      await reader.getByRole("button", {name:/Previous section|이전 구간/}).click();
+      await content.getByText("BEGIN").waitFor();
+      await page.keyboard.press("Escape");
+      await reader.waitFor({state:"hidden"});
+    }
+    socket.send(JSON.stringify({type:"stream.output",zone:"secure",tails:[{...base, latest_output:"Progress",archive_bytes:total}]}));
+    await readArchive();
     const input = page.locator("#dock-input");
     const destination = page.locator("#dock-destination");
     assert.equal(await destination.evaluate(el => el.value), "run-a");
@@ -160,9 +190,10 @@ async function run() {
     assert.equal(asks, 0);
     await input.fill("unfinished draft");
     runs = [];
-    history = [old, {...turn, status:"completed", output_id:"output-a", answer:"Final report"}];
+    history = [old, {...turn, status:"completed", output_id:"output-a", archive_bytes:total, report_truncated:true, answer:"Final report"}];
     socket.send(JSON.stringify({type:"stream.output", zone:"secure"}));
     await bubble("Final report").waitFor();
+    await readArchive();
     assert(await page.locator("#dock-send").isDisabled());
     assert.equal(await input.inputValue(), "unfinished draft");
     await input.press("Enter");
@@ -174,6 +205,16 @@ async function run() {
     assert.equal(await messages.locator(".dock-msg.assistant").count(), 2);
     assert.equal(await messages.locator(".pending").count(), 0);
     assert(await previous.evaluate(el => el.isConnected));
+    await page.reload();
+    await page.locator("#token input").fill("test");
+    await page.locator("#token input").press("Enter");
+    await page.locator("#dock-toggle").click();
+    await bubble("Final report").waitFor();
+    await readArchive();
+    if (await destination.evaluate(el => el.value) !== "chat") {
+      await destination.click();
+      await destination.locator('md-select-option[value="chat"]').click();
+    }
     await input.fill("Private question");
     await input.press("Enter");
     const request = await askReceived;

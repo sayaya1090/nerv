@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -107,7 +108,7 @@ func TestPeerPublicationRestart(t *testing.T) {
 	remote := &publicationRemote{branchGuardConnector: guard}
 	cells := &publicationCells{&autoPRCellProvider{MultiRepoProvider: provider, slug: "org/repo"}, remote}
 	restart := func() *peerGroup {
-		svc := NewService(s.store, nil).WithConnectors(map[string]port.ExternalConnector{"gh": remote})
+		svc := NewService(s.store, nil).WithRepositoryPorts(gitrepo.Local()).WithConnectors(map[string]port.ExternalConnector{"gh": remote})
 		svc.cells = cells
 		parent, e := svc.LoadCase(ctx, "CASE-TEST")
 		if e != nil {

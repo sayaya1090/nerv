@@ -18,6 +18,10 @@ import (
 // LoadHarnessSessionTurns extracts up to `maxTurns` recent user/assistant message pairs from a CLI harness's
 // on-disk session log (`magi`, `codex`, `claude`, `agy`) strictly within the Seat's assigned repository root.
 func (s *Service) LoadHarnessSessionTurns(st archetype.Seat, sessionID string, maxTurns int) []SeatInquiry {
+	return s.loadHarnessSessionTurns(context.Background(), st, sessionID, maxTurns)
+}
+
+func (s *Service) loadHarnessSessionTurns(ctx context.Context, st archetype.Seat, sessionID string, maxTurns int) []SeatInquiry {
 	if st.Zone != zone.Secure {
 		return nil
 	}
@@ -41,7 +45,7 @@ func (s *Service) LoadHarnessSessionTurns(st archetype.Seat, sessionID string, m
 	case "claude":
 		turns = s.loadClaudeSessionTurns(st, repoPath, cleanSess, maxTurns)
 	case "agy":
-		turns = s.loadAgySessionTurns(st, repoPath, cleanSess, maxTurns)
+		turns = s.loadAgySessionTurns(ctx, st, repoPath, cleanSess, maxTurns)
 	}
 	if len(turns) > maxTurns {
 		turns = turns[len(turns)-maxTurns:]
@@ -457,7 +461,7 @@ func extractAgyUserRequest(raw, source string) string {
 	return ""
 }
 
-func (s *Service) loadAgySessionTurns(st archetype.Seat, repoPath, sessionID string, maxTurns int) []SeatInquiry {
+func (s *Service) loadAgySessionTurns(ctx context.Context, st archetype.Seat, repoPath, sessionID string, maxTurns int) []SeatInquiry {
 	root := s.agyDataDir()
 	if root == "" || !validSessionIDPattern.MatchString(sessionID) {
 		return nil
@@ -465,28 +469,10 @@ func (s *Service) loadAgySessionTurns(st archetype.Seat, repoPath, sessionID str
 	if maxTurns <= 0 {
 		maxTurns = 12
 	}
-	dbPath := filepath.Join(root, "conversation_summaries.db")
-	escapedID := strings.ReplaceAll(sessionID, "'", "''")
-	rawJSON, err := querySQLiteJSON(context.Background(), dbPath,
-		"SELECT last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, killed FROM conversation_summaries WHERE conversation_id = '"+escapedID+"' LIMIT 1;")
-	if err != nil || len(strings.TrimSpace(string(rawJSON))) == 0 {
+	_, row, ok := s.scopedNativeSession(ctx, root, repoPath, sessionID)
+	if !ok {
 		return nil
 	}
-	var rows []struct {
-		LastModifiedTime     string `json:"last_modified_time"`
-		WorkspaceURIs        string `json:"workspace_uris"`
-		ParentConversationID string `json:"parent_conversation_id"`
-		NestingDepth         int    `json:"nesting_depth"`
-		Killed               int    `json:"killed"`
-	}
-	if json.Unmarshal(rawJSON, &rows) != nil || len(rows) == 0 {
-		return nil
-	}
-	row := rows[0]
-	if strings.TrimSpace(row.ParentConversationID) != "" || row.NestingDepth != 0 || row.Killed != 0 || !workspaceURIsMatchRepo(row.WorkspaceURIs, repoPath) {
-		return nil
-	}
-
 	logsDir := filepath.Join(root, "brain", sessionID, ".system_generated", "logs")
 	targetPath := filepath.Join(logsDir, "transcript_full.jsonl")
 	if _, statErr := os.Stat(targetPath); statErr != nil {
@@ -508,7 +494,7 @@ func (s *Service) loadAgySessionTurns(st archetype.Seat, repoPath, sessionID str
 			seq++
 			askedAt := curTS
 			if askedAt == "" {
-				askedAt = strings.TrimSpace(row.LastModifiedTime)
+				askedAt = strings.TrimSpace(row.UpdatedAt)
 			}
 			turns = appendBoundedTurn(turns, SeatInquiry{
 				InquiryID: fmt.Sprintf("resume_%s_%d", sessionID, seq),

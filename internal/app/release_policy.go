@@ -13,15 +13,49 @@ import (
 // Read the selected stages in a single configuration snapshot. Never merge
 // operator defaults into a previously planned release during replay.
 func (s *Service) pinReleasePolicy(r *delivery.Release) error {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return pinStagePolicies(r, s.projects)
+}
+
+// ValidateStagePolicies uses the planner's binding checks against an unsaved schedule.
+func ValidateStagePolicies(stages []delivery.Project) error {
+	if len(stages) == 0 {
+		return nil
+	}
+	first := stages[0]
+	r := delivery.Release{WorkspaceID: first.WorkspaceID, TargetRepoID: first.RepoID, Zone: first.Zone}
+	projects := make(map[string]delivery.Project)
+	for _, stage := range stages {
+		projects[stage.ProjectID] = stage
+		r.TargetIDs = append(r.TargetIDs, stage.ProjectID)
+		if stage.Policy != nil && stage.Policy.Tag != nil {
+			r.Deployment.Connector = stage.CIConnector
+		}
+		for _, m := range stage.Milestones {
+			r.TestSchedule = append(r.TestSchedule, delivery.TestMilestone{
+				StageID: stage.ProjectID, MilestoneID: m.MilestoneID, Mode: m.Mode, Status: delivery.MilestonePending,
+				Workflow: m.Workflow, WorkflowInputs: m.WorkflowInputs, Trigger: m.Trigger, Script: m.Script, ScriptArgs: m.ScriptArgs, Detached: m.Detached,
+			})
+		}
+	}
+	if err := pinStagePolicies(&r, projects); err != nil {
+		return err
+	}
+	if tag := r.Policy.Tag; tag != nil {
+		return tag.ValidateSchedule(r.TestSchedule)
+	}
+	return nil
+}
+
+func pinStagePolicies(r *delivery.Release, projects map[string]delivery.Project) error {
 	policy := &delivery.ReleasePolicy{}
 	ids := slices.Clone(r.TargetIDs)
 	if r.ProjectID != "" && !slices.Contains(ids, r.ProjectID) {
 		ids = append(ids, r.ProjectID)
 	}
-	s.cfgMu.RLock()
-	defer s.cfgMu.RUnlock()
 	for _, id := range ids {
-		stage, ok := s.projects[id]
+		stage, ok := projects[id]
 		if !ok || stage.Policy == nil {
 			continue
 		}

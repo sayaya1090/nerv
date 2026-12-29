@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -35,7 +36,7 @@ func TestSeatFolderBinding(t *testing.T) {
 	if err := os.Mkdir(sub, 0700); err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(state, nil).WithRepos(map[string]string{"project": repo})
+	svc := NewService(state, nil).WithRepositoryPorts(gitrepo.Local()).WithRepos(map[string]string{"project": repo})
 	cells, err := cell.NewMultiRepoProvider(map[string]string{"project": repo}, "project", t.TempDir())
 	if err != nil {
 		t.Fatal(err)

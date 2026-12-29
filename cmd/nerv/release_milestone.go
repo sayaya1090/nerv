@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/adapter/workdir"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/engine"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
+	"github.com/sayaya1090/nerv/internal/adapter/sessionstore"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -28,7 +31,7 @@ func openWaiverService(dataDir string, cfg *config.Config) (*app.Service, error)
 	if err != nil {
 		return nil, errors.New("check NERV_DATA_DIR (existing state required)")
 	}
-	svc := app.NewService(st, declass.New())
+	svc := app.NewService(st, declass.New()).WithWorkdirFS(workdir.Local{}).WithRepositoryPorts(gitrepo.Local()).WithSessionStores(sessionstore.Local())
 	saved := svc.PersistedDeploymentTier()
 	if saved == "" {
 		if _, err := os.Stat(filepath.Join(dataDir, "deployment-tier.json")); !os.IsNotExist(err) {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/runner"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
@@ -634,7 +635,7 @@ func TestVerifierFailoverPreservesProducerSeatAndSwitchesTaskVerifier(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := app.NewService(st, declass.New())
+	svc := app.NewService(st, declass.New()).WithRepositoryPorts(gitrepo.Local())
 	secEP := zone.EndpointProfile{Name: "local-ollama", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
 	if err := svc.ProvisionSeat(ctx, archetype.Seat{
 		SeatID: "orders-api", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,

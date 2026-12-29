@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.inbox;
 
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.RxBindings;
@@ -119,14 +120,15 @@ final class InboxDecisionContextRenderer {
         }
 
         if (relObj != null) {
+            String relId = str(relObj, "release_id").trim();
+            final String relTargetRoute = relId.isEmpty() ? "/releases" : ("/releases/" + URL.encodePathSegment(relId));
             HTMLElement relLink = add(hdr, "md-text-button", Labels.t("inbox.ctx.viewReleases", "릴리즈 보드 보기"));
             relLink.className = "inbox-ctx-rel-link";
             Icons.slot(relLink, "icon", Icons.ROCKET_SOLID);
-            relLink.addEventListener("click", evt -> Host.go("/releases"));
+            relLink.addEventListener("click", evt -> Host.go(relTargetRoute));
 
             HTMLElement relBox = add(brief, "div", "");
             relBox.className = "inbox-ctx-release";
-            String relId = str(relObj, "release_id").trim();
             String relVer = str(relObj, "version").trim();
             String relTitle = str(relObj, "title").trim();
             String candSha = str(relObj, "candidate_sha").trim();
@@ -145,7 +147,8 @@ final class InboxDecisionContextRenderer {
                 relLabel.append(relTitle);
             }
             if (relLabel.length() > 0) {
-                add(relMeta, "strong", relLabel.toString());
+                HTMLElement relStrong = add(relMeta, "strong", "");
+                EntityLinks.appendTextWithLinks(relStrong, relLabel.toString());
             }
             if (!candSha.isEmpty()) {
                 String shortSha = candSha.length() > 10 ? candSha.substring(0, 10) : candSha;
@@ -196,11 +199,7 @@ final class InboxDecisionContextRenderer {
                     String goal = str(inc, "goal").trim();
                     HTMLElement row = add(casesWrap, "div", "");
                     row.className = "inbox-ctx-case-row";
-                    HTMLElement codeLink = add(row, "code", cid);
-                    codeLink.className = "card-link-code";
-                    codeLink.setAttribute("role", "link");
-                    codeLink.setAttribute("tabindex", "0");
-                    codeLink.addEventListener("click", evt -> Host.go("/cases/" + URL.encodePathSegment(cid)));
+                    EntityLinks.link(row, cid, cid, "card-link-code", null);
                     if (!goal.isEmpty()) {
                         add(row, "span", goal).className = "inbox-ctx-case-goal";
                     }

@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.inbox;
 
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.RxBindings;
@@ -194,7 +195,9 @@ final class InboxDecisionCard {
                 hdrCode.setAttribute("tabindex", "0");
                 Icons.inline(hdrCode, Icons.FOLDER_OPEN);
                 hdrCode.appendChild(DomGlobal.document.createTextNode(origCode));
-                hdrCode.addEventListener("click", evt -> Host.go("/cases/" + URL.encodePathSegment(caseId)));
+                Runnable openCase = () -> Host.go("/cases/" + URL.encodePathSegment(caseId));
+                hdrCode.addEventListener("click", evt -> openCase.run());
+                EntityLinks.bindKeyboardLink(hdrCode, openCase);
             }
         } else if (!refId.isEmpty() && ("deploy_approve".equals(kind) || "milestone_waive".equals(kind) || "release_failure_triage".equals(kind))) {
             Element hdrCode = c.querySelector("header > code");
@@ -216,7 +219,9 @@ final class InboxDecisionCard {
                     targetRoute = "/releases/" + URL.encodePathSegment(refId);
                 }
                 final String relRoute = targetRoute;
-                hdrCode.addEventListener("click", evt -> Host.go(relRoute));
+                Runnable openRel = () -> Host.go(relRoute);
+                hdrCode.addEventListener("click", evt -> openRel.run());
+                EntityLinks.bindKeyboardLink(hdrCode, openRel);
             }
         }
         if (caseLinksMap != null && !caseId.isEmpty()) {
@@ -231,8 +236,9 @@ final class InboxDecisionCard {
             HTMLElement riskChip = add(chipRow, "span", riskTierLabel(riskTier));
             riskChip.className = highRisk ? "badge warn" : "badge neutral";
             if (!str(row, "ref_id").isEmpty()) {
-                HTMLElement refChip = add(chipRow, "span", str(row, "ref_id"));
+                HTMLElement refChip = add(chipRow, "span", "");
                 refChip.className = "badge neutral";
+                EntityLinks.appendTextWithLinks(refChip, str(row, "ref_id"));
             }
             drawerDetails = (HTMLDetailsElement) DomGlobal.document.createElement("details");
             drawerDetails.className = "inbox-drawer-details";
@@ -432,9 +438,6 @@ final class InboxDecisionCard {
             }
         }
 
-        String snapshot = str(payload, "snapshot_token");
-
-
         final boolean isEditableCaseProposal = kindEnum.isCaseProposal() && !alreadyResolved;
         final InboxProposalEditor.ProposalBaseline proposalBaseline = isEditableCaseProposal
                 ? proposalEditor.render(c, payload, row, id, caseId, cardKey)
@@ -472,7 +475,7 @@ final class InboxDecisionCard {
                 });
                 send.addEventListener("click",evt -> {
                     String answer=fieldValue(input).trim();
-                    if (!answer.isEmpty()) Host.resolveQuick(caseId,id,key,snapshot,answer);
+                    if (!answer.isEmpty()) Host.resolveQuick(caseId,id,key,host.currentSnapshotToken(),answer);
                 });
                 continue;
             }
@@ -533,9 +536,10 @@ final class InboxDecisionCard {
             boolean quickConfirm = (kindEnum.isCaseProposal() && ("admit_case".equals(key) || key.startsWith("merge_case:")))
                     || (kindEnum == DecisionKind.AGENT_CLARIFY && ("resume_autonomous".equals(key) || "complete_without_changes".equals(key)));
             btn.addEventListener("click", evt -> {
+                String snapshot = host.currentSnapshotToken();
                 if (highRisk && isApproval && !alreadyResolved) {
                     String confirmLabel = buildHighRiskConfirmLabel(label, str(row, "ref_id"), evItems);
-                    Runnable openConfirm = () -> Host.resolve(caseId, id, key, confirmLabel, snapshot, host.evidenceTokens.getOrDefault(cardKey, ""));
+                    Runnable openConfirm = () -> Host.resolve(caseId, id, key, confirmLabel, host.currentSnapshotToken(), host.evidenceTokens.getOrDefault(cardKey, ""));
                     if (!host.hasFreshToken(cardKey)) {
                         if (evGateHolder[0] != null) evGateHolder[0].open = true;
                         host.collapsedEvidenceGates.remove(cardKey);
@@ -569,7 +573,7 @@ final class InboxDecisionCard {
             for (JSONObject opt : clarifySecondary) {
                 String key = str(opt, "option_id");
                 String label = str(opt, "label");
-                actionWithIcon(controls, label, () -> Host.resolveQuick(caseId, id, key, snapshot, ""), false,
+                actionWithIcon(controls, label, () -> Host.resolveQuick(caseId, id, key, host.currentSnapshotToken(), ""), false,
                         "complete_without_changes".equals(key) ? Icons.CHECK : Icons.ARROW_RIGHT, false);
             }
             for (JSONValue item : sysActions) {
@@ -580,9 +584,9 @@ final class InboxDecisionCard {
                         ? (kindEnum.isCaseProposal() ? Labels.t("inbox.s061", "제안 기각") : Labels.t("inbox.s020", "케이스 중단"))
                         : key);
                 if ("defer".equals(key)) {
-                    actionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), false, Icons.CLOCK, false);
+                    actionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, host.currentSnapshotToken(), ""), false, Icons.CLOCK, false);
                 } else {
-                    actionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), false, "abort_case".equals(key) ? Icons.BAN : null, false);
+                    actionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, host.currentSnapshotToken(), ""), false, "abort_case".equals(key) ? Icons.BAN : null, false);
                 }
             }
         }

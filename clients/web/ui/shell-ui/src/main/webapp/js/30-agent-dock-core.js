@@ -233,7 +233,7 @@
         const nextReplayCount = Array.isArray(inq.replay_ui_commands) ? inq.replay_ui_commands.length : 0;
         const curReplayCount = Array.isArray(msg?.replayUiCommands) ? msg.replayUiCommands.length : 0;
         if (msg && !msg.pending && msg.inquiryId === inq.inquiry_id &&
-            msg.preview === (inq.error || inq.answer) && msg.status === inq.status &&
+            msg.archiveBytes === inq.archive_bytes && msg.preview === (inq.error || inq.answer) && msg.status === inq.status &&
             curReplayCount === nextReplayCount) continue;
         const fresh = !msg;
         const wasPending = Boolean(msg && msg.pending);
@@ -244,7 +244,7 @@
           text:inq.error || inq.answer, preview:inq.error || inq.answer, pending:false, liveRunId:"",
           createdAt:inq.completed_at || inq.answered_at || inq.updated_at || inq.created_at || msg.createdAt || new Date().toISOString(),
           _reconnecting:false, _reconnectMisses:0,
-          caseId:inq.case_id, outputId:inq.output_id, completedRunId:inq.run_id, thinking:inq.thinking || msg.thinking || "",
+          caseId:inq.case_id, outputId:inq.output_id, archiveBytes:inq.archive_bytes, reportTruncated:inq.report_truncated, completedRunId:inq.run_id, thinking:inq.thinking || msg.thinking || "",
           toolCalls:inq.tool_calls || msg.toolCalls || [],
           streamBlocks:Array.isArray(inq.stream_blocks) && inq.stream_blocks.length > 0 ? inq.stream_blocks : null,
           uiCommands:inq.ui_commands || [],
@@ -560,7 +560,7 @@
     const used = Number(run.tokens_used ?? msg.tokensUsed ?? 0);
     const compacting = Boolean(run.compacting);
     const compactionNote = run.compaction_note || "";
-    if (!fresh && msg.liveOutput === raw && msg.liveHeadline === run.output_headline &&
+    if (!fresh && msg.archiveBytes === run.archive_bytes && msg.liveOutput === raw && msg.liveHeadline === run.output_headline &&
         Number(msg.tokensUsed || 0) === used &&
         Boolean(msg.compacting) === compacting && (msg.compactionNote || "") === compactionNote &&
         msg.cacheUsage?.input_tokens === usage?.input_tokens && msg.cacheUsage?.read_tokens === usage?.read_tokens &&
@@ -568,7 +568,7 @@
         msg.cacheUsage?.last_input_tokens === usage?.last_input_tokens) return;
     const stream = parseLiveRunStream(raw);
     if (!msg.startedAt) msg.startedAt = run.started_at || new Date().toISOString();
-    Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline, tokensUsed:used, compacting, compactionNote,
+    Object.assign(msg, {archiveBytes:run.archive_bytes, liveOutput:raw, liveHeadline:run.output_headline, tokensUsed:used, compacting, compactionNote,
       text:stream.text || run.output_headline || (run.case_id ? t("dock.caseProcessing", "{id} 처리 중입니다...", {id: run.case_id}) : t("dock.preparingAnswer", "응답을 정리하는 중입니다...")),
       toolCalls:stream.toolCalls, thinking:stream.thinking, streamBlocks:stream.blocks, turnState:stream.turnState, cacheUsage:usage});
     if (fresh) appendDockMessage(seatId, msg);
@@ -1023,7 +1023,9 @@
   }
 
   let dockPinnedToBottom = true;
+  let dockRenderedSeatId = "";
   let dockScrollRaf = 0;
+  let dockForceScrollPending = false;
   let dockSuppressScrollSync = 0;
 
   function withDockScrollGuard(fn) {
@@ -1031,14 +1033,20 @@
     try {
       fn();
     } finally {
-      requestAnimationFrame(() => {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            dockSuppressScrollSync = Math.max(0, dockSuppressScrollSync - 1);
+          });
+        });
+      } else {
         dockSuppressScrollSync = Math.max(0, dockSuppressScrollSync - 1);
-      });
+      }
     }
   }
 
   function syncDockScrollButton() {
-    if (dockSuppressScrollSync > 0) return;
+    if (dockSuppressScrollSync > 0 || dockForceScrollPending) return;
     const box = $("dock-messages");
     const btn = $("dock-scroll-bottom");
     if (!box) return;
@@ -1052,8 +1060,9 @@
     if (!box) return;
     if (!force && !dockPinnedToBottom) return;
     dockPinnedToBottom = true;
+    if (force) dockForceScrollPending = true;
     const apply = () => {
-      if (!dockPinnedToBottom) return;
+      if (!dockForceScrollPending && !dockPinnedToBottom) return;
       withDockScrollGuard(() => {
         if (Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) > 1) {
           box.scrollTop = box.scrollHeight;
@@ -1062,14 +1071,17 @@
       const btn = $("dock-scroll-bottom");
       if (btn) btn.hidden = true;
     };
+    if (force) apply();
     if (typeof requestAnimationFrame !== "function") {
       apply();
+      dockForceScrollPending = false;
       return;
     }
     if (!dockScrollRaf) {
       dockScrollRaf = requestAnimationFrame(() => {
         dockScrollRaf = 0;
         apply();
+        dockForceScrollPending = false;
       });
     }
   }

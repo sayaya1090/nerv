@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,29 +71,22 @@ func (s *Service) resolveReleaseRepoID(rel delivery.Release, stageID string) str
 	return ""
 }
 
-func hasGitRemote(ctx context.Context, repoDir, remote string) bool {
-	out, err := exec.CommandContext(ctx, "git", "-C", repoDir, "remote", "get-url", remote).Output()
-	return err == nil && strings.TrimSpace(string(out)) != ""
-}
-
 func (s *Service) resolveReleaseDefaultBranch(ctx context.Context, rel delivery.Release, stageID, sourceRepo string) string {
 	if pinnedScriptStage(rel, stageID) {
 		return rel.BaseBranch
 	}
-	if repoID := s.resolveReleaseRepoID(rel, stageID); repoID != "" {
-		if branches := s.RepoDefaultBranches(rel.Zone); branches != nil {
-			if br := strings.TrimSpace(branches[repoID]); br != "" {
-				return br
-			}
-		}
-	}
-	if out, err := exec.CommandContext(ctx, "git", "-C", sourceRepo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").Output(); err == nil {
-		if br := strings.TrimPrefix(strings.TrimSpace(string(out)), "origin/"); br != "" && br != "HEAD" {
+	if repoID := s.resolveReleaseRepoID(rel, stageID); repoID != "" && rel.Zone == zone.Secure {
+		if br := s.repoDefaultBranch(ctx, repoID, "", rel.Zone); br != "" {
 			return br
 		}
 	}
-	if out, err := exec.CommandContext(ctx, "git", "-C", sourceRepo, "symbolic-ref", "--quiet", "--short", "HEAD").Output(); err == nil {
-		if br := strings.TrimSpace(string(out)); br != "" && br != "HEAD" {
+	if out, err := s.repository.Checkout.OriginBranch(ctx, sourceRepo); err == nil {
+		if br := strings.TrimPrefix(strings.TrimSpace(out), "origin/"); br != "" && br != "HEAD" {
+			return br
+		}
+	}
+	if out, err := s.repository.Checkout.CurrentBranch(ctx, sourceRepo); err == nil {
+		if br := strings.TrimSpace(out); br != "" && br != "HEAD" {
 			return br
 		}
 	}
@@ -110,38 +104,50 @@ func (s *Service) resolveReleaseTargetBranch(ctx context.Context, rel delivery.R
 // configured, it fetches the target branch into refs/remotes/origin/<branch> without modifying local
 // branches or working-tree files, then verifies that candidate is contained in origin/<branch> history.
 func (s *Service) resolveAndVerifyReleaseCandidate(ctx context.Context, rel delivery.Release, stageID, sourceRepo, candidate string) (string, error) {
-	remoteConfigured := hasGitRemote(ctx, sourceRepo, "origin")
+	repo := s.repository.Read
+	checkout := s.repository.Checkout
+	if repo == nil || checkout == nil {
+		return "", port.ErrRepositoryUnavailable
+	}
+	if rel.ReleaseBranch != "" {
+		if rel.ReleaseBranch != rel.EffectiveReleaseBranch() {
+			return "", fmt.Errorf("invalid release branch %q", rel.ReleaseBranch)
+		}
+		if err := rel.CheckBranchBinding(s.resolveReleaseRepoID(rel, stageID)); err != nil {
+			return "", err
+		}
+	}
+	remotes, err := repo.Remotes(ctx, sourceRepo)
+	if err != nil {
+		return "", err
+	}
+	remoteConfigured := slices.Contains(strings.Fields(remotes), "origin")
 	targetBranch := ""
 	if remoteConfigured {
 		targetBranch = s.resolveReleaseTargetBranch(ctx, rel, stageID, sourceRepo)
-		refspec := fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", targetBranch, targetBranch)
-		if out, err := exec.CommandContext(ctx, "git", "-C", sourceRepo, "fetch", "--no-tags", "origin", refspec).CombinedOutput(); err != nil {
-			outStr := strings.TrimSpace(string(out))
-			return "", fmt.Errorf("%w: git fetch origin %s: %v: %s", ErrReleaseRemoteFetchFailed, targetBranch, err, outStr)
+		if err := checkout.FetchOrigin(ctx, sourceRepo, targetBranch); err != nil {
+			return "", fmt.Errorf("%w: git fetch origin %s: %w", ErrReleaseRemoteFetchFailed, targetBranch, err)
 		}
 	}
-
-	resolved, err := exec.CommandContext(ctx, "git", "-C", sourceRepo, "rev-parse", "--verify", "--end-of-options", candidate+"^{commit}").Output()
+	commit, err := repo.ResolveCommit(ctx, sourceRepo, candidate)
 	if err != nil {
 		if remoteConfigured {
-			return "", fmt.Errorf("%w: candidate %s not found after fetching origin/%s: %v", ErrReleaseCandidateMismatch, candidate, targetBranch, err)
+			return "", fmt.Errorf("%w: candidate %s not found after fetching origin/%s: %w", ErrReleaseCandidateMismatch, candidate, targetBranch, err)
 		}
 		return "", fmt.Errorf("resolve candidate %s: %w", candidate, err)
 	}
-	commit := strings.TrimSpace(string(resolved))
+
 	if !delivery.ValidCommitRevision(commit) || !strings.HasPrefix(commit, strings.ToLower(candidate)) {
 		return "", fmt.Errorf("%w: candidate %s does not identify commit %s", ErrReleaseCandidateMismatch, candidate, commit)
 	}
 
 	if remoteConfigured {
 		remoteRef := "refs/remotes/origin/" + targetBranch
-		ancCmd := exec.CommandContext(ctx, "git", "-C", sourceRepo, "merge-base", "--is-ancestor", commit, remoteRef)
-		if out, err := ancCmd.CombinedOutput(); err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		if err := repo.CheckAncestor(ctx, sourceRepo, commit, remoteRef); err != nil {
+			if errors.Is(err, port.ErrNotAncestor) {
 				return "", fmt.Errorf("%w: commit %s is not contained in %s history", ErrReleaseCandidateMismatch, commit, remoteRef)
 			}
-			return "", fmt.Errorf("verify candidate %s ancestry in %s: %w: %s", commit, remoteRef, err, strings.TrimSpace(string(out)))
+			return "", fmt.Errorf("verify candidate %s ancestry in %s: %w", commit, remoteRef, err)
 		}
 	}
 	return commit, nil
@@ -317,19 +323,16 @@ func (s *Service) runReleaseScriptMilestone(ctx context.Context, releaseID, mile
 	if err != nil {
 		return delivery.Release{}, err
 	}
-	repoDir, err = os.MkdirTemp("", "nerv-release-test-*")
+	tree, err := s.repository.Checkout.CheckoutCandidate(ctx, sourceRepo, commit)
 	if err != nil {
-		return delivery.Release{}, err
+		return delivery.Release{}, fmt.Errorf("checkout candidate %s: %w", candidate, err)
 	}
-	if out, err := exec.CommandContext(ctx, "git", "-C", sourceRepo, "worktree", "add", "--detach", repoDir, commit).CombinedOutput(); err != nil {
-		os.RemoveAll(repoDir)
-		return delivery.Release{}, fmt.Errorf("checkout candidate %s: %w: %s", candidate, err, out)
-	}
+	repoDir = tree.Path()
 	cleanup := true
 	defer func() {
 		if cleanup {
-			if out, err := exec.Command("git", "-C", sourceRepo, "worktree", "remove", "--force", repoDir).CombinedOutput(); err != nil {
-				log.Printf("remove test worktree %s: %v: %s", repoDir, err, out)
+			if err := tree.Remove(context.WithoutCancel(ctx)); err != nil {
+				log.Printf("remove test worktree %s: %v", repoDir, err)
 			}
 		}
 	}()
@@ -392,7 +395,7 @@ func (s *Service) runReleaseScriptMilestone(ctx context.Context, releaseID, mile
 	if m.Detached {
 		child := makeCmd(nil)
 		// The wrapper owns cleanup even across a NERV restart.
-		args := []string{"-c", `source=$1; work=$2; shift 2; "$@"; rc=$?; cd /; git -C "$source" worktree remove --force "$work"; exit "$rc"`, "nerv-script", sourceRepo, repoDir}
+		args := tree.DetachedWrapper()
 		cmd := exec.Command("/bin/sh", append(args, child.Args...)...)
 		cmd.Dir, cmd.Env = child.Dir, child.Env
 		setDetachedProcAttr(cmd)

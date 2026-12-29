@@ -112,6 +112,9 @@ type Service struct {
 	cfgMu                 sync.RWMutex
 	deploymentTier        string
 	declass               port.Declassifier
+	repository            port.RepositoryPorts
+	sessionStores         map[string]port.SessionCatalog
+	workdirFS             port.WorkdirFS
 	cells                 port.CellProvider
 	consultCells          port.CellProvider
 	runners               port.RunnerExecutor
@@ -200,6 +203,28 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 	}
 	svc.scheduler = newScheduler(svc, SchedulerConfig{})
 	return svc
+}
+
+// WithSessionStores binds trusted native storage adapters at startup.
+func (s *Service) WithSessionStores(stores map[string]port.SessionCatalog) *Service {
+	s.sessionStores = maps.Clone(stores)
+	return s
+}
+
+// WithRepositoryPorts installs the host's repository capabilities before service use.
+func (s *Service) WithRepositoryPorts(ports port.RepositoryPorts) *Service {
+	s.repository = ports
+	return s
+}
+
+// WithWorkdirFS supplies checkout inspection for non-default start directories.
+func (s *Service) WithWorkdirFS(fs port.WorkdirFS) *Service {
+	s.workdirFS = fs
+	return s
+}
+
+func (s *Service) resolveStartDir(root, relative string) (string, error) {
+	return port.ResolveStartDir(s.workdirFS, root, relative)
 }
 
 // WithExecutionEngine attaches isolated CellProvider, allowlisted RunnerExecutor, and DelegateAdapters.

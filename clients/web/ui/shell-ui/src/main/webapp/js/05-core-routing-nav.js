@@ -436,6 +436,72 @@
     const qs = params.toString();
     return BASE + pathname + (qs ? "?" + qs : "") + hash;
   }
+  function entityKindForId(rawId) {
+    const id = String(rawId || "").trim();
+    if (/^CASE-[A-Za-z0-9._-]+$/.test(id)) return "case";
+    if (/^REL-[A-Za-z0-9._-]+$/.test(id)) return "release";
+    if (/^RRUN-[A-Za-z0-9._-]+$/.test(id)) return "run";
+    return "";
+  }
+  function entityRouteForId(rawId) {
+    const id = String(rawId || "").trim();
+    const kind = entityKindForId(id);
+    if (kind === "case") return "/work/cases/" + encodeURIComponent(id);
+    if (kind === "release") return "/releases/" + encodeURIComponent(id);
+    if (kind === "run") return "/work/runs/" + encodeURIComponent(id);
+    return "";
+  }
+  function createEntityLink(rawId, opts = {}) {
+    const id = String(rawId || "").trim();
+    const label = opts.label != null && String(opts.label).trim() ? String(opts.label).trim() : id;
+    const route = entityRouteForId(id);
+    if (!route) {
+      const span = document.createElement("span");
+      if (opts.className) span.className = opts.className;
+      span.textContent = label;
+      return span;
+    }
+    const a = document.createElement("a");
+    a.className = "nerv-entity-link" + (opts.className ? " " + opts.className : "");
+    a.href = buildAppURL(route);
+    a.textContent = label;
+    a.dataset.entityId = id;
+    a.dataset.entityKind = entityKindForId(id);
+    if (opts.title) a.title = opts.title;
+    a.addEventListener("mousedown", e => e.stopPropagation());
+    a.addEventListener("click", e => {
+      e.stopPropagation();
+      if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      go(route);
+    });
+    return a;
+  }
+  function appendLinkifiedEntityText(parent, rawText, opts = {}) {
+    if (!parent || rawText == null) return;
+    const text = String(rawText);
+    if (!text) return;
+    const insideAnchor = typeof parent.closest === "function" && Boolean(parent.closest("a"));
+    if (insideAnchor) {
+      parent.append(document.createTextNode(text));
+      return;
+    }
+    const re = /(CASE-[A-Za-z0-9._-]+|REL-[A-Za-z0-9._-]+|RRUN-[A-Za-z0-9._-]+)/g;
+    let cursor = 0;
+    let match;
+    while ((match = re.exec(text)) !== null) {
+      const idx = match.index;
+      const prev = idx > 0 ? text[idx - 1] : "";
+      if (prev && /[A-Za-z0-9_./-]/.test(prev)) continue;
+      let token = match[1];
+      while (token.length > 0 && /[._-]$/.test(token)) token = token.slice(0, -1);
+      if (!entityRouteForId(token)) continue;
+      if (idx > cursor) parent.append(document.createTextNode(text.slice(cursor, idx)));
+      parent.append(createEntityLink(token, opts));
+      cursor = idx + token.length;
+    }
+    if (cursor < text.length) parent.append(document.createTextNode(text.slice(cursor)));
+  }
   function syncWorkspaceURL(replace = true, targetPath = null) {
     const pathname = targetPath != null ? targetPath : appPath();
     const params = new URLSearchParams(targetPath != null ? "" : location.search);
@@ -945,13 +1011,13 @@
         const usage = tail.cache_usage ?? run.cache_usage;
         const compacting = Boolean(tail.compacting);
         const compactionNote = tail.compaction_note || "";
-        if (run.latest_output === tail.latest_output && run.output_headline === tail.output_headline &&
+        if (run.archive_bytes === tail.archive_bytes && run.latest_output === tail.latest_output && run.output_headline === tail.output_headline &&
             Boolean(run.compacting) === compacting && (run.compaction_note || "") === compactionNote &&
             run.tokens_used === used && run.cache_usage?.input_tokens === usage?.input_tokens &&
             run.cache_usage?.read_tokens === usage?.read_tokens &&
             run.cache_usage?.output_tokens === usage?.output_tokens &&
             run.cache_usage?.last_input_tokens === usage?.last_input_tokens) continue;
-        Object.assign(run, {latest_output:tail.latest_output, output_headline:tail.output_headline,
+        Object.assign(run, {archive_bytes:tail.archive_bytes, latest_output:tail.latest_output, output_headline:tail.output_headline,
           compacting, compaction_note:compactionNote,
           updated_at:tail.updated_at, tokens_used:used, cache_usage:usage});
         changed = true;

@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.cases;
 
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.Live;
@@ -384,7 +385,11 @@ public class Cases implements EntryPoint {
                 main.className = "archived-case-main";
                 HTMLElement head = add(main, "div", "");
                 head.className = "archived-case-head";
-                add(head, "code", id);
+                if (!EntityLinks.routeFor(id).isEmpty()) {
+                    EntityLinks.link(head, id, id, "archived-entity-link", null);
+                } else {
+                    add(head, "code", id);
+                }
                 String badgeLbl = bool(row, "aborted") ? Labels.t("cases.s068", "중단됨") : stateLabel(state);
                 add(head, "small", badgeLbl).setAttribute("data-tone", bool(row, "aborted") ? "warn" : stateTone(state));
                 if (!seat.isEmpty()) {
@@ -467,8 +472,13 @@ public class Cases implements EntryPoint {
                 vtPill.className = "case-verify-target-pill";
                 vtPill.setAttribute("data-tone", "active");
                 Icons.inline(vtPill, Icons.SHIELD_CHECK);
-                String vtLabel = Labels.t("cases.verifyTargetBadge", "릴리즈 검증") + " · " + cardVerifyRel + (cardVerifyMs.isEmpty() ? "" : (" / " + cardVerifyMs));
-                add(vtPill, "span", vtLabel).className = "pill-text";
+                HTMLElement vtText = add(vtPill, "span", "");
+                vtText.className = "pill-text";
+                vtText.appendChild(DomGlobal.document.createTextNode(Labels.t("cases.verifyTargetBadge", "릴리즈 검증") + " · "));
+                EntityLinks.link(vtText, cardVerifyRel, cardVerifyRel, "", null);
+                if (!cardVerifyMs.isEmpty()) {
+                    vtText.appendChild(DomGlobal.document.createTextNode(" / " + cardVerifyMs));
+                }
             }
             if (!cardAssignedSeat.isEmpty()) {
                 HTMLElement assignPill = add(pills, "small", "");

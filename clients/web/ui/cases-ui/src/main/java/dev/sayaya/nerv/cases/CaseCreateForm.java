@@ -121,20 +121,50 @@ final class CaseCreateForm {
         Runnable populateSeatsForZone = () -> {
             String curZone = fieldValue(zoneSelect).trim();
             if (curZone.isEmpty()) curZone = "secure";
-            seatSelect.textContent = "";
-            Icons.slot(seatSelect, "leading-icon", Icons.USERS);
-            appendSelectOption(seatSelect, "", Labels.t("cases.s197", "자동 추천 컴패니언 배속"), true);
+            String prevSelected = fieldValue(seatSelect).trim();
+            String wsId = str(payload, "workspace_id");
+            Host.loadCompanionOrder(curZone, wsId);
+            java.util.Map<String, JSONObject> byId = new java.util.LinkedHashMap<>();
+            com.google.gwt.json.client.JSONArray idsArr = new com.google.gwt.json.client.JSONArray();
             for (JSONValue sv : values(payload, "seats")) {
                 JSONObject st = sv.isObject();
                 if (st != null && curZone.equals(str(st, "zone"))) {
                     String sid = str(st, "seat_id");
-                    appendSelectOption(seatSelect, sid, seatDisplayName(st) + " (" + str(st, "delegate") + ")", false);
+                    if (!sid.isEmpty() && !byId.containsKey(sid)) {
+                        byId.put(sid, st);
+                        idsArr.set(idsArr.size(), new JSONString(sid));
+                    }
                 }
             }
+            List<String> orderedIds = new ArrayList<>(byId.keySet());
+            try {
+                String sortedRaw = Host.sortCompanionIds(curZone, wsId, idsArr.toString());
+                JSONValue parsed = sortedRaw == null ? null : com.google.gwt.json.client.JSONParser.parseStrict(sortedRaw);
+                com.google.gwt.json.client.JSONArray sArr = parsed == null ? null : parsed.isArray();
+                if (sArr != null && sArr.size() > 0) {
+                    orderedIds = new ArrayList<>();
+                    for (int i = 0; i < sArr.size(); i++) {
+                        JSONValue v = sArr.get(i);
+                        if (v != null && v.isString() != null) orderedIds.add(v.isString().stringValue());
+                    }
+                }
+            } catch (Throwable ignored) {}
+            boolean keepPrev = !prevSelected.isEmpty() && byId.containsKey(prevSelected);
+            seatSelect.textContent = "";
+            Icons.slot(seatSelect, "leading-icon", Icons.USERS);
+            appendSelectOption(seatSelect, "", Labels.t("cases.s197", "자동 추천 컴패니언 배속"), !keepPrev);
+            for (String sid : orderedIds) {
+                JSONObject st = byId.get(sid);
+                if (st != null) {
+                    appendSelectOption(seatSelect, sid, seatDisplayName(st) + " (" + str(st, "delegate") + ")", keepPrev && sid.equals(prevSelected));
+                }
+            }
+            if (keepPrev) setFieldValue(seatSelect, prevSelected);
             createSessTouched[0] = false;
             rebuildCreateSessions.run();
         };
         populateSeatsForZone.run();
+        Host.onCompanionOrderChange(() -> populateSeatsForZone.run());
         zoneSelect.addEventListener("change", evt -> populateSeatsForZone.run());
         grid.appendChild(seatSelect);
 

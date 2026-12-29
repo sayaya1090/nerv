@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.releases;
 
+import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 
@@ -345,6 +346,12 @@ final class MilestoneKanban {
             HTMLElement stagingHost = (HTMLElement) DomGlobal.document.createElement("div");
             HTMLElement card = subCardIn(stagingHost, owners.get(i) + " / " + msId,
                     str(m, "title"), badge, tone);
+            Element cardHeadCode = card.querySelector("header > code");
+            if (cardHeadCode != null && !EntityLinks.routeFor(relId).isEmpty()) {
+                cardHeadCode.textContent = "";
+                EntityLinks.link(cardHeadCode, relId, owners.get(i), "", null);
+                cardHeadCode.appendChild(DomGlobal.document.createTextNode(" / " + msId));
+            }
             card.setAttribute("data-milestone-key", cardKey);
             card.setAttribute("data-guide-release", relId);
             card.setAttribute("data-milestone-title", str(m, "title"));
@@ -601,7 +608,7 @@ final class MilestoneKanban {
                             if (host.isSafeHttpUrl(artUri)) {
                                 host.fieldExternalLink(card, "Run ID", "#" + runId, artUri);
                             } else {
-                                field(card, "Run ID", runId);
+                                EntityLinks.fieldWithLinks(card, "Run ID", runId);
                             }
                         }
                     }

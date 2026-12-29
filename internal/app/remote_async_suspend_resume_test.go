@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -81,7 +82,7 @@ func TestRemoteHandoffReleasesSeatLockForOtherCasesAndAutoResumesOnReply(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(store, nil)
+	svc := NewService(store, nil).WithRepositoryPorts(gitrepo.Local())
 	svc.stateRoot = t.TempDir()
 	svc.WithWorkspaces(map[string]workspace.Workspace{
 		"ws-nerv": {ID: "ws-nerv", Name: "NERV", Seats: []string{"owner"}},
@@ -274,7 +275,7 @@ func TestPollPendingRemoteHandoffsFallbackResumesCase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(store, nil)
+	svc := NewService(store, nil).WithRepositoryPorts(gitrepo.Local())
 	svc.stateRoot = t.TempDir()
 	svc.WithWorkspaces(map[string]workspace.Workspace{
 		"ws-nerv": {ID: "ws-nerv", Name: "NERV", Seats: []string{"owner"}},
@@ -371,7 +372,7 @@ func TestAsyncRemoteHandoffDeadlineLeavesClockSkewMargin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(store, nil)
+	svc := NewService(store, nil).WithRepositoryPorts(gitrepo.Local())
 	svc.stateRoot = t.TempDir()
 	svc.WithWorkspaces(map[string]workspace.Workspace{
 		"ws-nerv": {ID: "ws-nerv", Name: "NERV", Seats: []string{"owner"}},

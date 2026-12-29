@@ -334,7 +334,7 @@ func TestOfflineCallApprovalAndReadiness(t *testing.T) {
 	p := drillProof(sha)
 	pages := p.Pages
 	p.Pages = nil
-	now := time.Now().UTC().Add(-time.Minute)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	hash := strings.Repeat("d", 64)
 	call := delivery.OfflineCallProof{SourceSHA: sha, DrillRunID: p.DrillRunID, PublishSHA256: hash, Runner: "runner", Server: "server", NetworkNone: true, PrivatePID: true, NoHostMounts: true, NoCredentials: true,
 		Destination: "git@github.com:sayaya1090/nerv-demo.git", Branch: "gh-pages", SSHCommand: "git-receive-pack 'sayaya1090/nerv-demo.git'", PushAt: now.Add(time.Millisecond), SSHAt: now.Add(2 * time.Millisecond), DownSamples: []time.Time{now, now.Add(time.Second)}, Uninterrupted: true, RestoredAt: now.Add(2 * time.Second), BackupSHA256: hash, RestoredSHA256: hash, Basis: "hub/run"}
@@ -357,14 +357,19 @@ func TestOfflineCallApprovalAndReadiness(t *testing.T) {
 	custom := &delivery.ReleasePolicy{Repo: "acme/shop", Publication: &delivery.PublicationPolicy{Target: "acme/docs", Branch: "site", SSHHost: "ssh.example.com", Workflow: "ship", PublishStep: "upload", CommitFormat: "docs {sha}", Labels: []string{"builder"}}}
 	customGate := m
 	customGate.DeploymentProof = p
-	if customGate.ValidOfflineCallFor(sha, custom) {
+	if customGate.ValidOfflineCallFor(sha, custom, time.Now()) {
 		t.Fatal("accepted wrong SSH target")
 	}
+	historical := customGate
+	scope := *m.PublicationScope
+	scope.ApprovedAt = now
+	historical.PublicationScope = &scope
+	checkTimeBoundary(t, call.RestoredAt, func(at time.Time) bool { return historical.ValidOfflineCallFor(sha, r.Policy, at) })
 	originalCall := call
 	call.Destination = "git@ssh.example.com:acme/docs.git"
 	call.Branch = "site"
 	call.SSHCommand = "git-receive-pack 'acme/docs.git'"
-	if !customGate.ValidOfflineCallFor(sha, custom) || customGate.ValidOfflineCallFor(sha, r.Policy) {
+	if !customGate.ValidOfflineCallFor(sha, custom, time.Now()) || customGate.ValidOfflineCallFor(sha, r.Policy, time.Now()) {
 		t.Fatal("offline approval scope mismatch")
 	}
 	call = originalCall
@@ -403,18 +408,18 @@ func TestOfflineCallApprovalAndReadiness(t *testing.T) {
 		bad, x := *p, call
 		mutate(&x)
 		bad.Offline = &x
-		if _, err := deploymentSubmission(r, m, &bad); err == nil {
+		if _, err := deploymentSubmission(r, m, &bad, time.Now()); err == nil {
 			t.Errorf("accepted %s", name)
 		}
 	}
 	bad := *p
 	bad.Pages = pages
-	if _, err := deploymentSubmission(r, m, &bad); err == nil {
+	if _, err := deploymentSubmission(r, m, &bad, time.Now()); err == nil {
 		t.Fatal("mixed proof")
 	}
 	bad = *p
 	bad.Inputs.Workflow = hash
-	if _, err := deploymentSubmission(r, m, &bad); err == nil {
+	if _, err := deploymentSubmission(r, m, &bad, time.Now()); err == nil {
 		t.Fatal("wrong workflow")
 	}
 	st, err := jsonl.New(dir)
@@ -424,16 +429,16 @@ func TestOfflineCallApprovalAndReadiness(t *testing.T) {
 	restarted := NewService(st, nil)
 	restarted.stateRoot = s.stateRoot
 	m, err = submitDrill(ctx, restarted, c, "passed", p, "")
-	if err != nil || m.Status != delivery.MilestonePassed || !m.ValidDeploymentProof(r) {
+	if err != nil || m.Status != delivery.MilestonePassed || !m.ValidDeploymentProof(r, time.Now()) {
 		t.Fatalf("pass: %v %+v", err, m)
 	}
 	r.TestSchedule[0] = m
-	rep := r.CheckReadiness(nil, nil)
+	rep := r.CheckReadiness(nil, nil, time.Now())
 	if rep.PublicationKind != "offline_call" || len(rep.Unverified) != 4 || rep.MilestonesPassed != 1 {
 		t.Fatalf("readiness %+v", rep)
 	}
 	r.Deployment.CandidateSHA = strings.Repeat("e", 40)
-	if r.CheckReadiness(nil, nil).MilestonesPassed != 0 {
+	if r.CheckReadiness(nil, nil, time.Now()).MilestonesPassed != 0 {
 		t.Fatal("accepted stale candidate")
 	}
 	invalidateVerificationCase(nil, &m, "changed", true)
@@ -536,29 +541,29 @@ func TestRecoveryOnlyPlanAndReplay(t *testing.T) {
 	}
 	r := rels[target.ReleaseID]
 	m = r.TestSchedule[0]
-	rep := r.CheckReadiness(nil, nil)
-	if rep.PublicationKind != delivery.RecoveryOnly || rep.MilestonesPassed != 1 || !m.ValidDeploymentProof(r) || m.DeploymentProof.DrillRunID != p.DrillRunID || len(m.Comments) == 0 {
+	rep := r.CheckReadiness(nil, nil, time.Now())
+	if rep.PublicationKind != delivery.RecoveryOnly || rep.MilestonesPassed != 1 || !m.ValidDeploymentProof(r, time.Now()) || m.DeploymentProof.DrillRunID != p.DrillRunID || len(m.Comments) == 0 {
 		t.Fatalf("replay %+v %+v", rep, m)
 	}
 	legacy := m
 	legacy.TestKind = ""
 	legacy.RecoveryOnly = false
-	if legacy.ValidDeploymentProof(r) {
+	if legacy.ValidDeploymentProof(r, time.Now()) {
 		t.Fatal("legacy checklist deletion bypass")
 	}
 	foreign := m
 	foreign.StageID = "orders-live"
 	other := r
 	other.WorkspaceID, other.ProjectID, other.TargetIDs = "retail", "orders-live", []string{"orders-live"}
-	if !foreign.ValidDeploymentProof(other) {
+	if !foreign.ValidDeploymentProof(other, time.Now()) {
 		t.Fatal("proof depends on project name")
 	}
 	m.Checklist = m.Checklist[:1]
-	if m.ValidDeploymentProof(r) {
+	if m.ValidDeploymentProof(r, time.Now()) {
 		t.Fatal("deleted recovery check")
 	}
 	r.TestSchedule = append(r.TestSchedule, delivery.TestMilestone{StageID: "nerv-staging", MilestoneID: "demo-deploy", Mode: delivery.MilestoneModeCIAuto, Status: delivery.MilestoneFailed, Title: "demo-deploy"})
-	if x := r.CheckReadiness(nil, nil); x.Ready || !strings.Contains(strings.Join(x.Blockers, " "), "demo-deploy") {
+	if x := r.CheckReadiness(nil, nil, time.Now()); x.Ready || !strings.Contains(strings.Join(x.Blockers, " "), "demo-deploy") {
 		t.Fatal(x)
 	}
 	next := strings.Repeat("c", 40)
@@ -600,7 +605,7 @@ func TestPinnedPublicationAcrossRestart(t *testing.T) {
 	m := r.TestSchedule[0]
 	sha := r.Deployment.CandidateSHA
 	proof := drillProof(sha)
-	if _, err := deploymentSubmission(r, m, proof); err == nil {
+	if _, err := deploymentSubmission(r, m, proof, time.Now()); err == nil {
 		t.Fatal("accepted legacy target")
 	}
 	page := proof.Pages
@@ -623,15 +628,15 @@ func TestPinnedPublicationAcrossRestart(t *testing.T) {
 	} {
 		bad := *page
 		mutate(&bad)
-		if bad.ValidFor(r.Policy) {
+		if bad.ValidFor(r.Policy, time.Now()) {
 			t.Fatal("accepted altered target")
 		}
 	}
-	if page.ValidFor(&delivery.ReleasePolicy{}) {
+	if page.ValidFor(&delivery.ReleasePolicy{}, time.Now()) {
 		t.Fatal("accepted missing policy")
 	}
 	got, err := submitDrill(t.Context(), restarted, c, "passed", proof, "")
-	if err != nil || !got.ValidDeploymentProof(r) {
+	if err != nil || !got.ValidDeploymentProof(r, time.Now()) {
 		t.Fatal(err)
 	}
 }
@@ -666,4 +671,23 @@ func TestPolicyStageCannotBeSubstituted(t *testing.T) {
 	if err := svc.pinReleasePolicy(&r); err == nil {
 		t.Fatal("moved observation outside dependency")
 	}
+}
+
+// Revisit the earlier instant after a pass to catch accidental dependence on wall time or cached verdicts.
+func checkTimeBoundary(t *testing.T, end time.Time, valid func(time.Time) bool) {
+	t.Helper()
+	for _, delta := range []time.Duration{-time.Nanosecond, 0, time.Nanosecond, -time.Nanosecond} {
+		if got := valid(end.Add(delta)); got != (delta >= 0) {
+			t.Fatalf("evidence at %s, evaluation offset %v: valid=%v", end, delta, got)
+		}
+	}
+}
+
+func TestDeploymentProofHistoricalReadiness(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	p := drillProof(sha)
+	scope := &delivery.PublicationScope{CandidateSHA: sha, ApprovedBy: "manager", Reason: "drill", Kind: delivery.PagesPublication, ApprovedAt: p.Pages.OutageStart}
+	checkTimeBoundary(t, scope.ApprovedAt, func(at time.Time) bool { return scope.ValidFor(sha, nil, at) })
+	r := delivery.Release{Deployment: delivery.DeploymentPlan{CandidateSHA: sha}, TestSchedule: []delivery.TestMilestone{{MilestoneID: delivery.IndependentDeploymentID, Mode: delivery.MilestoneModeAgentAuto, Status: delivery.MilestonePassed, DeploymentProof: p, PublicationScope: scope}}}
+	checkTimeBoundary(t, p.Pages.OutageEnd, func(at time.Time) bool { return r.CheckReadiness(nil, nil, at).MilestonesPassed == 1 })
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/runner"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/adapter/web"
@@ -52,7 +53,7 @@ func TestRedTeamOpenZoneBypassAndStateAtomicity(t *testing.T) {
 		t.Fatal(err)
 	}
 	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
-	svc := app.NewService(st, declass.New()).WithExecutionEngine(singleCells, runners, map[string]port.DelegateAdapter{
+	svc := app.NewService(st, declass.New()).WithRepositoryPorts(gitrepo.Local()).WithExecutionEngine(singleCells, runners, map[string]port.DelegateAdapter{
 		"codex":  &scriptedDelegate{name: "codex", family: "openai-gpt"},
 		"claude": &scriptedDelegate{name: "claude", family: "anthropic-claude"},
 	})

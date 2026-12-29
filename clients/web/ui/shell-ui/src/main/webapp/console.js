@@ -744,11 +744,403 @@
     });
   })();
 
+  // ============================================================================
+  // CASE-NERV-1205: Shared Companion Display Order Store (API v1 + legacy opt-in import)
+  // ============================================================================
+  const COMPANION_ORDER_LEGACY_PREFIX = "nerv.companion_order.";
+  const COMPANION_ORDER_BROWSER_PREFIX = "nerv.companion_order.browser_only.";
+
+  function companionOrderScopeKey(z, ws) {
+    const zz = String(z || "").trim() || "default";
+    const ww = String(ws || "").trim();
+    return zz + "." + (ww || "__node__");
+  }
+
+  function companionOrderLegacyKey(z, ws) {
+    const zz = String(z || "").trim() || "default";
+    const ww = String(ws || "").trim() || "default";
+    return COMPANION_ORDER_LEGACY_PREFIX + zz + "." + ww;
+  }
+
+  function companionOrderApiPath(z, ws) {
+    const zz = String(z || "").trim() || "secure";
+    const ww = String(ws || "").trim();
+    const q = new URLSearchParams();
+    q.set("zone", zz);
+    if (ww) q.set("workspace_id", ww);
+    return "/api/me/companion-order?" + q.toString();
+  }
+
+  function normalizeSeatIdList(list) {
+    const out = [];
+    const seen = new Set();
+    if (!Array.isArray(list)) return out;
+    for (const item of list) {
+      if (typeof item !== "string") continue;
+      const s = item.trim();
+      if (s && !seen.has(s)) {
+        seen.add(s);
+        out.push(s);
+      }
+    }
+    return out;
+  }
+
+  function sortSeatIdsByOrder(seatIds, customOrder) {
+    const ids = normalizeSeatIdList(seatIds);
+    const rank = new Map();
+    if (Array.isArray(customOrder)) {
+      for (let i = 0; i < customOrder.length; i++) {
+        const sid = String(customOrder[i] || "").trim();
+        if (sid && !rank.has(sid)) rank.set(sid, i);
+      }
+    }
+    return ids.sort((a, b) => {
+      const ra = rank.has(a) ? rank.get(a) : Number.MAX_SAFE_INTEGER;
+      const rb = rank.has(b) ? rank.get(b) : Number.MAX_SAFE_INTEGER;
+      if (ra !== rb) return ra - rb;
+      return a < b ? -1 : (a > b ? 1 : 0);
+    });
+  }
+
+  function computeReorderedSeatIds(fullOrder, allKnownIds, visibleIds, movedId, targetIdOrDelta) {
+    const known = normalizeSeatIdList(allKnownIds);
+    const vis = normalizeSeatIdList(visibleIds && visibleIds.length ? visibleIds : known);
+    const merged = sortSeatIdsByOrder(known, fullOrder);
+    const moved = String(movedId || "").trim();
+    if (!moved || !merged.includes(moved)) return merged;
+
+    if (typeof targetIdOrDelta === "number" && Number.isFinite(targetIdOrDelta)) {
+      const visIdx = vis.indexOf(moved);
+      const swapIdx = visIdx + targetIdOrDelta;
+      if (visIdx < 0 || swapIdx < 0 || swapIdx >= vis.length) return merged;
+      const peerId = vis[swapIdx];
+      const posA = merged.indexOf(moved);
+      const posB = merged.indexOf(peerId);
+      if (posA < 0 || posB < 0 || posA === posB) return merged;
+      const next = merged.slice();
+      next[posA] = peerId;
+      next[posB] = moved;
+      return next;
+    }
+
+    const target = String(targetIdOrDelta || "").trim();
+    if (!target || target === moved || !merged.includes(target)) return merged;
+    const fromIdx = merged.indexOf(moved);
+    const toIdx = merged.indexOf(target);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return merged;
+    const next = merged.slice();
+    next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    return next;
+  }
+
+  const CompanionOrderStore = (() => {
+    const scopes = new Map();
+    const listeners = new Set();
+    let sessionEpoch = 0;
+
+    function readStorageList(key) {
+      try {
+        if (typeof localStorage === "undefined") return [];
+        const raw = localStorage.getItem(key);
+        if (!raw || !raw.trim()) return [];
+        return normalizeSeatIdList(JSON.parse(raw));
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function writeStorageList(key, ids) {
+      try {
+        if (typeof localStorage === "undefined") return;
+        localStorage.setItem(key, JSON.stringify(normalizeSeatIdList(ids)));
+      } catch (_) { /* ignore storage errors */ }
+    }
+
+    function removeStorageKey(key) {
+      try {
+        if (typeof localStorage === "undefined") return;
+        localStorage.removeItem(key);
+      } catch (_) { /* ignore storage errors */ }
+    }
+
+    function getScope(z, ws) {
+      const key = companionOrderScopeKey(z, ws);
+      let st = scopes.get(key);
+      if (!st) {
+        st = {
+          key,
+          zone: String(z || "").trim() || "secure",
+          workspaceId: String(ws || "").trim(),
+          seat_ids: [],
+          revision: "",
+          initialized: false,
+          mode: "idle", // idle | loading | synced | browser_only | conflict | error
+          errorMessage: "",
+          legacyDismissed: false,
+          loaded: false,
+          inFlight: false,
+          reqSeq: 0,
+        };
+        scopes.set(key, st);
+      }
+      return st;
+    }
+
+    function notify(st) {
+      for (const fn of Array.from(listeners)) {
+        try { fn(st); } catch (_) { /* ignore listener errors */ }
+      }
+    }
+
+    async function apiCall(method, path, bodyObj) {
+      const headers = {};
+      if (typeof token !== "undefined" && token) {
+        headers["Authorization"] = "Bearer " + token;
+      }
+      if (bodyObj !== undefined) {
+        headers["Content-Type"] = "application/json";
+      }
+      const url = typeof buildAppURL === "function" ? buildAppURL(path) : path;
+      const resp = await fetch(url, {
+        method,
+        headers,
+        body: bodyObj !== undefined ? JSON.stringify(bodyObj) : undefined,
+      });
+      let data = null;
+      try { data = await resp.json(); } catch (_) { data = null; }
+      return { status: resp.status, ok: resp.ok, data };
+    }
+
+    function getLegacyCandidate(z, ws, knownSeatIds) {
+      const st = getScope(z, ws);
+      if (!st.loaded || st.mode === "browser_only" || st.initialized || st.seat_ids.length > 0 || st.legacyDismissed) {
+        return [];
+      }
+      const legacy = readStorageList(companionOrderLegacyKey(st.zone, st.workspaceId));
+      if (!legacy.length) return [];
+      if (Array.isArray(knownSeatIds) && knownSeatIds.length > 0) {
+        const validSet = new Set(normalizeSeatIdList(knownSeatIds));
+        return legacy.filter(id => validSet.has(id));
+      }
+      return legacy;
+    }
+
+    async function load(z, ws, opts = {}) {
+      const st = getScope(z, ws);
+      if (st.loaded && !opts.force) return st;
+      const myEpoch = sessionEpoch;
+      const mySeq = ++st.reqSeq;
+      st.inFlight = true;
+      if (!opts.keepConflictNotice && st.mode !== "browser_only") {
+        st.mode = "loading";
+        st.errorMessage = "";
+      }
+      try {
+        const res = await apiCall("GET", companionOrderApiPath(st.zone, st.workspaceId));
+        if (myEpoch !== sessionEpoch || mySeq !== st.reqSeq) return st;
+        st.inFlight = false;
+        if (res.ok && res.data && typeof res.data === "object") {
+          st.seat_ids = normalizeSeatIdList(res.data.seat_ids);
+          st.revision = String(res.data.revision || "");
+          st.initialized = Boolean(res.data.initialized);
+          st.loaded = true;
+          if (!opts.keepConflictNotice) {
+            st.mode = "synced";
+            st.errorMessage = "";
+          }
+          notify(st);
+          return st;
+        }
+        if (res.status === 403 && res.data && res.data.code === "personal_scope_unavailable") {
+          st.mode = "browser_only";
+          st.loaded = true;
+          st.initialized = true;
+          st.errorMessage = "";
+          const browserIds = readStorageList(COMPANION_ORDER_BROWSER_PREFIX + st.key);
+          st.seat_ids = browserIds.length ? browserIds : readStorageList(companionOrderLegacyKey(st.zone, st.workspaceId));
+          notify(st);
+          return st;
+        }
+        st.mode = "error";
+        st.errorMessage = String((res.data && res.data.error) || ("HTTP " + res.status));
+        notify(st);
+        return st;
+      } catch (err) {
+        if (myEpoch !== sessionEpoch || mySeq !== st.reqSeq) return st;
+        st.inFlight = false;
+        st.mode = "error";
+        st.errorMessage = String(err?.message || err || "network error");
+        notify(st);
+        return st;
+      }
+    }
+
+    async function save(z, ws, nextSeatIds, knownSeatIds) {
+      const st = getScope(z, ws);
+      let clean = normalizeSeatIdList(nextSeatIds);
+      if (Array.isArray(knownSeatIds) && knownSeatIds.length > 0) {
+        const allowed = new Set(normalizeSeatIdList(knownSeatIds));
+        clean = clean.filter(id => allowed.has(id));
+      }
+      if (st.mode === "browser_only") {
+        st.seat_ids = clean;
+        st.initialized = true;
+        st.errorMessage = "";
+        writeStorageList(COMPANION_ORDER_BROWSER_PREFIX + st.key, clean);
+        notify(st);
+        return { ok: true, mode: "browser_only", seat_ids: clean };
+      }
+      const myEpoch = sessionEpoch;
+      const mySeq = ++st.reqSeq;
+      st.inFlight = true;
+      try {
+        const res = await apiCall("PUT", companionOrderApiPath(st.zone, st.workspaceId), {
+          seat_ids: clean,
+          revision: st.revision || "",
+        });
+        if (myEpoch !== sessionEpoch || mySeq !== st.reqSeq) return { ok: false, stale: true };
+        st.inFlight = false;
+        if (res.ok && res.data && typeof res.data === "object") {
+          st.seat_ids = normalizeSeatIdList(res.data.seat_ids);
+          st.revision = String(res.data.revision || "");
+          st.initialized = res.data.initialized !== false;
+          st.loaded = true;
+          st.mode = "synced";
+          st.errorMessage = "";
+          notify(st);
+          return { ok: true, mode: "synced", seat_ids: st.seat_ids, revision: st.revision };
+        }
+        if (res.status === 409) {
+          st.mode = "conflict";
+          st.errorMessage = String((res.data && res.data.error) || "conflict");
+          notify(st);
+          await load(st.zone, st.workspaceId, { force: true, keepConflictNotice: true });
+          return { ok: false, conflict: true, error: st.errorMessage };
+        }
+        if (res.status === 403 && res.data && res.data.code === "personal_scope_unavailable") {
+          st.mode = "browser_only";
+          st.seat_ids = clean;
+          st.initialized = true;
+          st.loaded = true;
+          st.errorMessage = "";
+          writeStorageList(COMPANION_ORDER_BROWSER_PREFIX + st.key, clean);
+          notify(st);
+          return { ok: true, mode: "browser_only", seat_ids: clean };
+        }
+        st.mode = "error";
+        st.errorMessage = String((res.data && res.data.error) || ("HTTP " + res.status));
+        notify(st);
+        return { ok: false, error: st.errorMessage };
+      } catch (err) {
+        if (myEpoch !== sessionEpoch || mySeq !== st.reqSeq) return { ok: false, stale: true };
+        st.inFlight = false;
+        st.mode = "error";
+        st.errorMessage = String(err?.message || err || "network error");
+        notify(st);
+        return { ok: false, error: st.errorMessage };
+      }
+    }
+
+    async function reset(z, ws) {
+      return save(z, ws, [], null);
+    }
+
+    async function importLegacy(z, ws, knownSeatIds) {
+      const st = getScope(z, ws);
+      const ids = getLegacyCandidate(st.zone, st.workspaceId, knownSeatIds);
+      if (!ids.length) {
+        st.legacyDismissed = true;
+        notify(st);
+        return { ok: false, empty: true };
+      }
+      const res = await save(st.zone, st.workspaceId, ids, knownSeatIds);
+      if (res && res.ok) {
+        removeStorageKey(companionOrderLegacyKey(st.zone, st.workspaceId));
+      }
+      return res;
+    }
+
+    function dismissLegacy(z, ws) {
+      const st = getScope(z, ws);
+      st.legacyDismissed = true;
+      notify(st);
+    }
+
+    function snapshot(z, ws, knownSeatIds) {
+      const st = getScope(z, ws);
+      const legacyIds = getLegacyCandidate(st.zone, st.workspaceId, knownSeatIds);
+      return {
+        zone: st.zone,
+        workspace_id: st.workspaceId,
+        seat_ids: st.seat_ids.slice(),
+        revision: st.revision,
+        initialized: st.initialized,
+        mode: st.mode,
+        error: st.errorMessage,
+        loaded: st.loaded,
+        has_legacy: legacyIds.length > 0,
+        legacy_ids: legacyIds,
+      };
+    }
+
+    function sortItems(z, ws, items, idGetter) {
+      const st = getScope(z, ws);
+      const rank = new Map();
+      for (let i = 0; i < st.seat_ids.length; i++) {
+        const sid = st.seat_ids[i];
+        if (sid && !rank.has(sid)) rank.set(sid, i);
+      }
+      return [...(items || [])].sort((a, b) => {
+        const sa = String(idGetter(a) || "");
+        const sb = String(idGetter(b) || "");
+        const ra = rank.has(sa) ? rank.get(sa) : Number.MAX_SAFE_INTEGER;
+        const rb = rank.has(sb) ? rank.get(sb) : Number.MAX_SAFE_INTEGER;
+        if (ra !== rb) return ra - rb;
+        return sa < sb ? -1 : (sa > sb ? 1 : 0);
+      });
+    }
+
+    function subscribe(fn) {
+      if (typeof fn !== "function") return () => {};
+      listeners.add(fn);
+      return () => { listeners.delete(fn); };
+    }
+
+    function resetAll() {
+      sessionEpoch++;
+      scopes.clear();
+      notify(null);
+    }
+
+    return Object.freeze({
+      getScope,
+      load,
+      save,
+      reset,
+      importLegacy,
+      dismissLegacy,
+      snapshot,
+      sortItems,
+      sortIds: (z, ws, ids) => sortSeatIdsByOrder(ids, getScope(z, ws).seat_ids),
+      reorderIds: (z, ws, allKnown, visible, movedId, targetOrDelta) =>
+        computeReorderedSeatIds(getScope(z, ws).seat_ids, allKnown, visible, movedId, targetOrDelta),
+      subscribe,
+      resetAll,
+    });
+  })();
+
+  if (typeof window !== "undefined") {
+    window.__nervCompanionOrder = CompanionOrderStore;
+  }
+
   const ShellStores = Object.freeze({
     nav: NavStore,
     dock: DockStore,
     drawer: DrawerStore,
     workspace: WorkspaceStore,
+    companionOrder: CompanionOrderStore,
   });
   const pageCleanups = [];
   let cleanupScope = pageCleanups;
@@ -1710,6 +2102,72 @@
     const qs = params.toString();
     return BASE + pathname + (qs ? "?" + qs : "") + hash;
   }
+  function entityKindForId(rawId) {
+    const id = String(rawId || "").trim();
+    if (/^CASE-[A-Za-z0-9._-]+$/.test(id)) return "case";
+    if (/^REL-[A-Za-z0-9._-]+$/.test(id)) return "release";
+    if (/^RRUN-[A-Za-z0-9._-]+$/.test(id)) return "run";
+    return "";
+  }
+  function entityRouteForId(rawId) {
+    const id = String(rawId || "").trim();
+    const kind = entityKindForId(id);
+    if (kind === "case") return "/work/cases/" + encodeURIComponent(id);
+    if (kind === "release") return "/releases/" + encodeURIComponent(id);
+    if (kind === "run") return "/work/runs/" + encodeURIComponent(id);
+    return "";
+  }
+  function createEntityLink(rawId, opts = {}) {
+    const id = String(rawId || "").trim();
+    const label = opts.label != null && String(opts.label).trim() ? String(opts.label).trim() : id;
+    const route = entityRouteForId(id);
+    if (!route) {
+      const span = document.createElement("span");
+      if (opts.className) span.className = opts.className;
+      span.textContent = label;
+      return span;
+    }
+    const a = document.createElement("a");
+    a.className = "nerv-entity-link" + (opts.className ? " " + opts.className : "");
+    a.href = buildAppURL(route);
+    a.textContent = label;
+    a.dataset.entityId = id;
+    a.dataset.entityKind = entityKindForId(id);
+    if (opts.title) a.title = opts.title;
+    a.addEventListener("mousedown", e => e.stopPropagation());
+    a.addEventListener("click", e => {
+      e.stopPropagation();
+      if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      go(route);
+    });
+    return a;
+  }
+  function appendLinkifiedEntityText(parent, rawText, opts = {}) {
+    if (!parent || rawText == null) return;
+    const text = String(rawText);
+    if (!text) return;
+    const insideAnchor = typeof parent.closest === "function" && Boolean(parent.closest("a"));
+    if (insideAnchor) {
+      parent.append(document.createTextNode(text));
+      return;
+    }
+    const re = /(CASE-[A-Za-z0-9._-]+|REL-[A-Za-z0-9._-]+|RRUN-[A-Za-z0-9._-]+)/g;
+    let cursor = 0;
+    let match;
+    while ((match = re.exec(text)) !== null) {
+      const idx = match.index;
+      const prev = idx > 0 ? text[idx - 1] : "";
+      if (prev && /[A-Za-z0-9_./-]/.test(prev)) continue;
+      let token = match[1];
+      while (token.length > 0 && /[._-]$/.test(token)) token = token.slice(0, -1);
+      if (!entityRouteForId(token)) continue;
+      if (idx > cursor) parent.append(document.createTextNode(text.slice(cursor, idx)));
+      parent.append(createEntityLink(token, opts));
+      cursor = idx + token.length;
+    }
+    if (cursor < text.length) parent.append(document.createTextNode(text.slice(cursor)));
+  }
   function syncWorkspaceURL(replace = true, targetPath = null) {
     const pathname = targetPath != null ? targetPath : appPath();
     const params = new URLSearchParams(targetPath != null ? "" : location.search);
@@ -2219,13 +2677,13 @@
         const usage = tail.cache_usage ?? run.cache_usage;
         const compacting = Boolean(tail.compacting);
         const compactionNote = tail.compaction_note || "";
-        if (run.latest_output === tail.latest_output && run.output_headline === tail.output_headline &&
+        if (run.archive_bytes === tail.archive_bytes && run.latest_output === tail.latest_output && run.output_headline === tail.output_headline &&
             Boolean(run.compacting) === compacting && (run.compaction_note || "") === compactionNote &&
             run.tokens_used === used && run.cache_usage?.input_tokens === usage?.input_tokens &&
             run.cache_usage?.read_tokens === usage?.read_tokens &&
             run.cache_usage?.output_tokens === usage?.output_tokens &&
             run.cache_usage?.last_input_tokens === usage?.last_input_tokens) continue;
-        Object.assign(run, {latest_output:tail.latest_output, output_headline:tail.output_headline,
+        Object.assign(run, {archive_bytes:tail.archive_bytes, latest_output:tail.latest_output, output_headline:tail.output_headline,
           compacting, compaction_note:compactionNote,
           updated_at:tail.updated_at, tokens_used:used, cache_usage:usage});
         changed = true;
@@ -3620,22 +4078,44 @@
       }
       const items = Array.isArray(data?.items) ? data.items.filter(it => it && !it.resolved) : [];
       const snapshot = String(data?.snapshot_token || "");
+      body.dataset.inboxSnapshot = snapshot;
       const goals = data?.case_goals || {};
-      body.replaceChildren();
       if (!items.length) {
-        const emptyEl = document.createElement("p");
-        emptyEl.className = "inbox-drawer-empty";
-        emptyEl.textContent = t("shell.inboxDrawer.empty", "현재 대기 중인 결재 항목이 없습니다.");
-        body.append(emptyEl);
+        if (!body.querySelector(":scope > .inbox-drawer-empty") || body.children.length !== 1) {
+          body.replaceChildren();
+          const emptyEl = document.createElement("p");
+          emptyEl.className = "inbox-drawer-empty";
+          emptyEl.textContent = t("shell.inboxDrawer.empty", "현재 대기 중인 결재 항목이 없습니다.");
+          body.append(emptyEl);
+        }
         return;
       }
+      const existingByKey = new Map();
+      for (const el of Array.from(body.querySelectorAll(":scope > .inbox-drawer-card[data-drawer-decision-id]"))) {
+        existingByKey.set(el.dataset.drawerDecisionId, el);
+      }
+      for (const emptyEl of Array.from(body.querySelectorAll(":scope > .inbox-drawer-empty"))) {
+        emptyEl.remove();
+      }
+      const ordered = [];
       for (const item of items) {
         const decId = String(item.decision_id || "");
         const caseId = String(item.case_id || "");
         const refId = String(item.ref_id || "");
+        const headline = String(item.headline || goals[caseId] || decId);
+        const opts = Array.isArray(item.options) ? item.options : [];
+        const sig = JSON.stringify([decId, caseId, refId, String(item.kind || "decision"), headline, opts.slice(0, 3).map(o => [o?.option_id || "", o?.label || ""])]);
+        const prev = existingByKey.get(decId);
+        if (prev && prev.dataset.drawerSig === sig) {
+          existingByKey.delete(decId);
+          ordered.push(prev);
+          continue;
+        }
+        if (prev) existingByKey.delete(decId);
         const card = document.createElement("article");
         card.className = "inbox-drawer-card";
         card.dataset.drawerDecisionId = decId;
+        card.dataset.drawerSig = sig;
 
         const head = document.createElement("div");
         head.className = "inbox-drawer-card-head";
@@ -3663,10 +4143,9 @@
 
         const title = document.createElement("h4");
         title.className = "inbox-drawer-card-title";
-        title.textContent = String(item.headline || goals[caseId] || decId);
+        title.textContent = headline;
         card.append(title);
 
-        const opts = Array.isArray(item.options) ? item.options : [];
         const acts = document.createElement("div");
         acts.className = "inbox-drawer-actions";
         for (const opt of opts.slice(0, 3)) {
@@ -3679,7 +4158,8 @@
           btn.className = "inbox-drawer-act-btn" + (isApprove ? " is-primary" : "");
           btn.textContent = optLbl;
           btn.onclick = () => {
-            inspectEvidence(caseId, decId, tok => resolve(caseId, decId, optId, optLbl, snapshot, tok));
+            const curSnap = body.dataset.inboxSnapshot || snapshot;
+            inspectEvidence(caseId, decId, tok => resolve(caseId, decId, optId, optLbl, curSnap, tok));
           };
           acts.append(btn);
         }
@@ -3692,7 +4172,12 @@
         };
         acts.append(detailBtn);
         card.append(acts);
-        body.append(card);
+        ordered.push(card);
+      }
+      for (const stale of existingByKey.values()) stale.remove();
+      for (let i = 0; i < ordered.length; i++) {
+        const node = ordered[i];
+        if (body.childNodes[i] !== node) body.insertBefore(node, body.childNodes[i] || null);
       }
     } catch (err) {
       if (!DrawerStore.isInboxOpen()) return;
@@ -5093,6 +5578,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       draft = {title: parsed.title.trim(), review:{candidate_sha:scope.candidate,baseline:scope.baseline}, covers:parsed.milestones.map(step=>(step.covers||[]).join(", ")), bindings:parsed.milestones.map(step=>String(step.verify_with||"")),steps: descriptions.map(step => step.replace(/\s+/g, " ")).join("\n")};
       if (sentEpoch === epoch) {
         if (pendingMsg) {
+          pendingMsg.completedRunId = response?.run_id || pendingMsg.liveRunId;
+          pendingMsg.archiveBytes = response?.archive_bytes ?? pendingMsg.archiveBytes;
           pendingMsg.liveRunId = "";
           pendingMsg.pending = false;
           pendingMsg.error = false;
@@ -7246,10 +7733,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     resetOrderBtn.setAttribute("hidden", "");
     resetOrderBtn.addEventListener("click", evt => {
       evt.preventDefault();
-      clearDashCompanionOrder(dashWorkloadState.scopeKey);
-      dashWorkloadState.customOrder = [];
+      const {zone: z, workspaceId: ws} = dashWorkloadScopeParts();
+      if (typeof CompanionOrderStore !== "undefined") {
+        CompanionOrderStore.reset(z, ws).then(() => {
+          dashWorkloadState.customOrder = CompanionOrderStore.snapshot(z, ws).seat_ids;
+          if (sec.isConnected) reconcileDashWorkloadMatrix(sec, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+        });
+      } else {
+        clearDashCompanionOrder(dashWorkloadState.scopeKey);
+        dashWorkloadState.customOrder = [];
+      }
       reconcileDashWorkloadMatrix(sec, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
     });
+    if (typeof CompanionOrderStore !== "undefined") {
+      const unsubDashOrder = CompanionOrderStore.subscribe(() => {
+        if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
+          reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+        }
+      });
+      if (typeof onPageCleanup === "function") onPageCleanup(unsubDashOrder);
+    }
     orderToolbar.append(resetOrderBtn);
 
     const rangeGroup = document.createElement("md-chip-set");
@@ -7625,17 +8128,89 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  function renderCompanionOrderBanner(container, z, ws, knownSeatIds, onMutated) {
+    if (!container || typeof CompanionOrderStore === "undefined") return;
+    const snap = CompanionOrderStore.snapshot(z, ws, knownSeatIds);
+    const showLegacy = snap.has_legacy;
+    const showMode = snap.mode === "browser_only" || snap.mode === "conflict" || snap.mode === "error";
+    if (!showLegacy && !showMode) {
+      container.replaceChildren();
+      container.setAttribute("hidden", "");
+      return;
+    }
+    container.removeAttribute("hidden");
+    container.replaceChildren();
+    container.className = "companion-order-banner" + (showLegacy ? " is-legacy" : " is-" + snap.mode);
+    container.setAttribute("data-order-banner-mode", showLegacy ? "legacy_import" : snap.mode);
+    const msg = document.createElement("span");
+    msg.className = "companion-order-banner-text";
+    if (showLegacy) {
+      msg.textContent = t("companionOrder.legacyPrompt", "이 브라우저에 저장된 과거 컴패니언 순서({count}개)를 계정 설정으로 가져올까요?", {count: snap.legacy_ids.length});
+      const actions = document.createElement("div");
+      actions.className = "companion-order-banner-actions";
+      const importBtn = document.createElement("md-filled-tonal-button");
+      importBtn.type = "button";
+      importBtn.className = "companion-order-import-btn";
+      importBtn.textContent = t("companionOrder.legacyImportBtn", "순서 가져오기");
+      importBtn.onclick = async () => {
+        importBtn.disabled = true;
+        await CompanionOrderStore.importLegacy(z, ws, knownSeatIds);
+        if (typeof onMutated === "function") onMutated();
+      };
+      const dismissBtn = document.createElement("md-text-button");
+      dismissBtn.type = "button";
+      dismissBtn.className = "companion-order-dismiss-btn";
+      dismissBtn.textContent = t("companionOrder.legacyDismissBtn", "무시");
+      dismissBtn.onclick = () => {
+        CompanionOrderStore.dismissLegacy(z, ws);
+        if (typeof onMutated === "function") onMutated();
+      };
+      actions.append(importBtn, dismissBtn);
+      container.append(msg, actions);
+    } else if (snap.mode === "browser_only") {
+      msg.textContent = t("companionOrder.browserOnly", "공유 인증 환경입니다. 컴패니언 순서는 이 브라우저에만 저장됩니다.");
+      container.append(msg);
+    } else if (snap.mode === "conflict") {
+      msg.textContent = t("companionOrder.conflict", "다른 세션에서 순서가 변경되어 최신 순서를 다시 불러왔습니다. 확인 후 다시 조정하세요.");
+      container.append(msg);
+    } else {
+      msg.textContent = t("companionOrder.saveError", "컴패니언 순서 저장에 실패했습니다: {err}", {err: snap.error || ""});
+      container.append(msg);
+    }
+  }
+
+  function dashWorkloadScopeParts() {
+    return {
+      zone: String(zone || "").trim() || "secure",
+      workspaceId: String(workspaceID || "").trim(),
+    };
+  }
+
   function moveDashCompanionOrderTo(seatId, targetSeatId) {
     const ids = dashWorkloadState.lastSeatIds;
     if (!seatId || !targetSeatId || seatId === targetSeatId || ids.length < 2) return;
-    const fromIdx = ids.indexOf(seatId);
-    const toIdx = ids.indexOf(targetSeatId);
-    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
-    const updated = [...ids];
-    const [moved] = updated.splice(fromIdx, 1);
-    updated.splice(toIdx, 0, moved);
+    const allKnown = dashWorkloadState.lastWorkloads.map(w => String(w?.seat_id || "")).filter(Boolean);
+    const {zone: z, workspaceId: ws} = dashWorkloadScopeParts();
+    const updated = typeof CompanionOrderStore !== "undefined"
+      ? CompanionOrderStore.reorderIds(z, ws, allKnown, ids, seatId, targetSeatId)
+      : (() => {
+        const fromIdx = ids.indexOf(seatId), toIdx = ids.indexOf(targetSeatId);
+        if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return ids.slice();
+        const copy = [...ids];
+        const [m] = copy.splice(fromIdx, 1);
+        copy.splice(toIdx, 0, m);
+        return copy;
+      })();
     dashWorkloadState.customOrder = updated;
-    saveDashCompanionOrder(dashWorkloadState.scopeKey, updated);
+    if (typeof CompanionOrderStore !== "undefined") {
+      CompanionOrderStore.save(z, ws, updated, allKnown).then(() => {
+        if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
+          reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+        }
+      });
+    } else {
+      saveDashCompanionOrder(dashWorkloadState.scopeKey, updated);
+    }
     if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
       reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
     }
@@ -7644,26 +8219,40 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function moveDashCompanionOrder(seatId, delta) {
     const ids = dashWorkloadState.lastSeatIds;
     if (!seatId || ids.length < 2) return;
-    const idx = ids.indexOf(seatId);
-    if (idx < 0) return;
-    const target = idx + delta;
-    if (target < 0 || target >= ids.length) return;
-    const updated = [...ids];
-    const [moved] = updated.splice(idx, 1);
-    updated.splice(target, 0, moved);
+    const allKnown = dashWorkloadState.lastWorkloads.map(w => String(w?.seat_id || "")).filter(Boolean);
+    const {zone: z, workspaceId: ws} = dashWorkloadScopeParts();
+    const updated = typeof CompanionOrderStore !== "undefined"
+      ? CompanionOrderStore.reorderIds(z, ws, allKnown, ids, seatId, delta)
+      : (() => {
+        const idx = ids.indexOf(seatId), target = idx + delta;
+        if (idx < 0 || target < 0 || target >= ids.length) return ids.slice();
+        const copy = [...ids];
+        const [m] = copy.splice(idx, 1);
+        copy.splice(target, 0, m);
+        return copy;
+      })();
     dashWorkloadState.customOrder = updated;
-    saveDashCompanionOrder(dashWorkloadState.scopeKey, updated);
     const actionName = delta < 0 ? "up" : "down";
+    const restoreFocus = () => {
+      const esc = dashCssEscapeAttr(seatId);
+      const btn = dashWorkloadState.panelEl?.querySelector(`tr[data-seat-workload="${esc}"] .workload-order-btn[data-order-action="${actionName}"]`);
+      if (btn && !btn.hasAttribute("disabled")) { btn.focus(); return; }
+      const altAction = actionName === "up" ? "down" : "up";
+      const alt = dashWorkloadState.panelEl?.querySelector(`tr[data-seat-workload="${esc}"] .workload-order-btn[data-order-action="${altAction}"]`);
+      if (alt) alt.focus();
+    };
+    if (typeof CompanionOrderStore !== "undefined") {
+      CompanionOrderStore.save(z, ws, updated, allKnown).then(() => {
+        if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
+          reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+          restoreFocus();
+        }
+      });
+    } else {
+      saveDashCompanionOrder(dashWorkloadState.scopeKey, updated);
+    }
     if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
       reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
-      const restoreFocus = () => {
-        const esc = dashCssEscapeAttr(seatId);
-        const btn = dashWorkloadState.panelEl?.querySelector(`tr[data-seat-workload="${esc}"] .workload-order-btn[data-order-action="${actionName}"]`);
-        if (btn && !btn.hasAttribute("disabled")) { btn.focus(); return; }
-        const altAction = actionName === "up" ? "down" : "up";
-        const alt = dashWorkloadState.panelEl?.querySelector(`tr[data-seat-workload="${esc}"] .workload-order-btn[data-order-action="${altAction}"]`);
-        if (alt) alt.focus();
-      };
       restoreFocus();
       requestAnimationFrame(restoreFocus);
     }
@@ -7884,7 +8473,28 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       dashWorkloadState.rowHeadSigs.clear();
       dashWorkloadState.cellSigs.clear();
     }
-    dashWorkloadState.customOrder = loadDashCompanionOrder(scopeKey);
+    const {zone: ordZone, workspaceId: ordWs} = dashWorkloadScopeParts();
+    const allKnownIds = dashWorkloadState.lastWorkloads.map(w => String(w?.seat_id || "")).filter(Boolean);
+    if (typeof CompanionOrderStore !== "undefined") {
+      CompanionOrderStore.load(ordZone, ordWs).catch(() => {});
+      dashWorkloadState.customOrder = CompanionOrderStore.snapshot(ordZone, ordWs, allKnownIds).seat_ids;
+    } else {
+      dashWorkloadState.customOrder = loadDashCompanionOrder(scopeKey);
+    }
+    let orderBanner = sec.querySelector(".companion-order-banner");
+    if (!orderBanner) {
+      orderBanner = document.createElement("div");
+      orderBanner.className = "companion-order-banner";
+      orderBanner.setAttribute("hidden", "");
+      const headEl = sec.querySelector(".workload-panel-head");
+      if (headEl && headEl.nextSibling) sec.insertBefore(orderBanner, headEl.nextSibling);
+      else sec.append(orderBanner);
+    }
+    renderCompanionOrderBanner(orderBanner, ordZone, ordWs, allKnownIds, () => {
+      if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
+        reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
+      }
+    });
 
     const filtered = dashWorkloadState.lastSeatFilter
       ? dashWorkloadState.lastWorkloads.filter(wl => String(wl?.seat_id || "") === dashWorkloadState.lastSeatFilter)
@@ -8309,10 +8919,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const head = add(row, "div", "dash-head");
           const badge = add(head, "strong", item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge", item.label);
           badge.dataset.tone = tone;
-          add(head, "span", "dash-target", item.target);
+          if (typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(item.target)) {
+            head.append(createEntityLink(item.target, {className: "dash-target"}));
+          } else {
+            add(head, "span", "dash-target", item.target);
+          }
           const metaText = formatDashActionMeta(item);
           if (metaText) add(head, "small", "dash-action-meta", metaText);
-          add(row, "p", "dash-reason", item.reason);
+          const reasonEl = add(row, "p", "dash-reason", "");
+          if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(reasonEl, item.reason);
+          else reasonEl.textContent = item.reason || "";
           const actionLinks = add(row, "div", "dash-action-links");
           if (item.stage) link(actionLinks, label("upstream"), item.stage, "dash-action-link");
           link(actionLinks, item.next + " →", item.path, "dash-action-link is-primary");
@@ -8409,8 +9025,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
                 mobileChip.dataset.tone = relTone === "failed" ? "failed" : "blocked";
                 const desktopList = add(row, "div", "dash-blocker-desktop-list");
                 for (const line of blockerSummary.visible) {
-                  const p = add(desktopList, "p", "dash-blocker-item", line);
+                  const p = add(desktopList, "p", "dash-blocker-item", "");
                   p.title = line;
+                  if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, line);
+                  else p.textContent = line;
                 }
                 if (blockerSummary.hiddenCount > 0) {
                   const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
@@ -8451,7 +9069,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             card.dataset.tone = row.status === "delayed" ? "warn" : "info";
             const head = add(card, "div", "dash-head");
             add(head, "strong", row.status === "delayed" ? "dash-alert" : "", label(row.status));
-            add(head, "span", "dash-target", row.id);
+            if (typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(row.id)) {
+              head.append(createEntityLink(row.id, {className: "dash-target"}));
+            } else {
+              add(head, "span", "dash-target", row.id);
+            }
             add(head, "small", "dash-action-meta", [label(row.type), seatName(row.owner) || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
             link(card, row.title || row.id, row.path);
             if (row.run) {
@@ -9932,7 +10554,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (identityParts.length) {
           const idGroup = add(facts, "div", "", "work-fact-group");
           idGroup.dataset.factGroup = "identity";
-          for (const [tag, val, cls] of identityParts) add(idGroup, tag, val, cls);
+          for (const [tag, val, cls] of identityParts) {
+            if (!id && cls === "work-fact-item work-fact-id" && typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(val)) {
+              idGroup.append(createEntityLink(val, {className: cls}));
+            } else {
+              add(idGroup, tag, val, cls);
+            }
+          }
         }
         if (runtimeParts.length) {
           const rtGroup = add(facts, "div", "", "work-fact-group");
@@ -9987,12 +10615,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           errRow.setAttribute("role", "note");
           errRow.title = errPreview;
           add(errRow, "span", text("runErrorLabel"), "work-run-error-badge");
-          add(errRow, "span", errPreview, "work-run-error-text");
+          const errTextEl = add(errRow, "span", "", "work-run-error-text");
+          if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(errTextEl, errPreview);
+          else errTextEl.textContent = errPreview;
         }
       }
       if (id) {
         for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {
-          if (value) add(card, "p", value);
+          if (!value) continue;
+          const p = add(card, "p", "");
+          if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, value);
+          else p.textContent = value;
         }
       }
       const links = add(card, "div", "", "work-links");
@@ -10423,6 +11056,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     {
       id: "core_exec",
       initialOnly: false,
+      modes: ["initial", "workspace", "join_cluster"],
       titleKey: "setup.modGroup.coreExec.title",
       descKey: "setup.modGroup.coreExec.desc",
       badgeKey: "setup.modGroup.coreExec.badge",
@@ -10430,6 +11064,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     {
       id: "automation",
       initialOnly: false,
+      modes: ["initial", "workspace"],
       titleKey: "setup.modGroup.automation.title",
       descKey: "setup.modGroup.automation.desc",
       badgeKey: "setup.modGroup.automation.badge",
@@ -10437,6 +11072,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     {
       id: "node_ext",
       initialOnly: true,
+      modes: ["initial"],
       titleKey: "setup.modGroup.nodeExt.title",
       descKey: "setup.modGroup.nodeExt.desc",
       badgeKey: "setup.modGroup.nodeExt.badge",
@@ -10445,8 +11081,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   const PROVISION_FORK_MODULES = [
     {
+      contract_version: 1,
       id: "repo",
       group: "core_exec",
+      modes: ["initial", "workspace", "join_cluster"],
+      order: 10,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.repo.title",
+        summary_key: "setup.mod.repo.summary",
+        on_key: "setup.mod.repo.whenOn",
+        off_key: "setup.mod.repo.whenOff",
+        short_key: "setup.wizard.step.repo",
+        what_key: "setup.sec.repo.what",
+        define_key: "setup.sec.repo.define",
+        workflow_key: "setup.sec.repo.workflow",
+      },
+      step_id: "repo",
+      extension_points: ["onboarding"],
+      later_path: "/settings",
       initialOnly: false,
       toggleKey: "enableRepo",
       checkboxId: "prov-mod-repo",
@@ -10458,8 +11113,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       offKey: "setup.mod.repo.whenOff",
     },
     {
+      contract_version: 1,
       id: "seats",
       group: "core_exec",
+      modes: ["initial", "workspace", "join_cluster"],
+      order: 20,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.seats.title",
+        summary_key: "setup.mod.seats.summary",
+        on_key: "setup.mod.seats.whenOn",
+        off_key: "setup.mod.seats.whenOff",
+        short_key: "setup.wizard.step.seats",
+        what_key: "setup.sec.seats.what",
+        define_key: "setup.sec.seats.define",
+        workflow_key: "setup.sec.seats.workflow",
+      },
+      step_id: "seats",
+      extension_points: ["onboarding"],
+      later_path: "/companions",
       initialOnly: false,
       toggleKey: "enableSeat",
       checkboxId: "prov-mod-seats",
@@ -10471,8 +11145,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       offKey: "setup.mod.seats.whenOff",
     },
     {
+      contract_version: 1,
       id: "connector",
       group: "automation",
+      modes: ["initial", "workspace"],
+      order: 30,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.connector.title",
+        summary_key: "setup.mod.connector.summary",
+        on_key: "setup.mod.connector.whenOn",
+        off_key: "setup.mod.connector.whenOff",
+        short_key: "setup.wizard.step.connector",
+        what_key: "setup.sec.connector.what",
+        define_key: "setup.sec.connector.define",
+        workflow_key: "setup.sec.connector.workflow",
+      },
+      step_id: "connector",
+      extension_points: ["onboarding"],
+      later_path: "/settings",
       initialOnly: false,
       toggleKey: "enableConnector",
       checkboxId: "prov-mod-connector",
@@ -10484,8 +11177,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       offKey: "setup.mod.connector.whenOff",
     },
     {
+      contract_version: 1,
       id: "stages",
       group: "automation",
+      modes: ["initial", "workspace"],
+      order: 40,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.stages.title",
+        summary_key: "setup.mod.stages.summary",
+        on_key: "setup.mod.stages.whenOn",
+        off_key: "setup.mod.stages.whenOff",
+        short_key: "setup.wizard.step.stages",
+        what_key: "setup.sec.stages.what",
+        define_key: "setup.sec.stages.define",
+        workflow_key: "setup.sec.stages.workflow",
+      },
+      step_id: "stages",
+      extension_points: ["onboarding"],
+      later_path: "/releases/stages",
       initialOnly: false,
       toggleKey: "enableStages",
       checkboxId: "prov-mod-stages",
@@ -10497,8 +11209,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       offKey: "setup.mod.stages.whenOff",
     },
     {
+      contract_version: 1,
       id: "endpoint",
       group: "node_ext",
+      modes: ["initial"],
+      order: 50,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.endpoint.title",
+        summary_key: "setup.mod.endpoint.summary",
+        on_key: "setup.mod.endpoint.whenOn",
+        off_key: "setup.mod.endpoint.whenOff",
+        short_key: "setup.wizard.step.endpoint",
+        what_key: "setup.sec.endpoint.what",
+        define_key: "setup.sec.endpoint.define",
+        workflow_key: "setup.sec.endpoint.workflow",
+      },
+      step_id: "endpoint",
+      extension_points: ["onboarding"],
+      later_path: "/settings",
       initialOnly: true,
       toggleKey: "enableEndpoint",
       checkboxId: "prov-mod-endpoint",
@@ -10510,8 +11241,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       offKey: "setup.mod.endpoint.whenOff",
     },
     {
+      contract_version: 1,
       id: "vault",
       group: "node_ext",
+      modes: ["initial"],
+      order: 60,
+      depends_on: [],
+      permissions: [],
+      config_schema: {type: "object"},
+      i18n: {
+        title_key: "setup.sec.vault.title",
+        summary_key: "setup.mod.vault.summary",
+        on_key: "setup.mod.vault.whenOn",
+        off_key: "setup.mod.vault.whenOff",
+        short_key: "setup.wizard.step.vault",
+        what_key: "setup.sec.vault.what",
+        define_key: "setup.sec.vault.define",
+        workflow_key: "setup.sec.vault.workflow",
+      },
+      step_id: "vault",
+      extension_points: ["onboarding"],
+      later_path: "/settings",
       initialOnly: true,
       toggleKey: "enableVault",
       checkboxId: "prov-mod-vault",
@@ -10524,14 +11274,241 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     },
   ];
 
-  function getForkModulesForMode(mode) {
-    const isInitial = mode === "initial";
-    return PROVISION_FORK_MODULES.filter(m => isInitial || !m.initialOnly);
+  const ONBOARDING_FEATURE_CONTRACT_VERSION = 1;
+  const ONBOARDING_SUPPORTED_MODES = ["initial", "workspace", "join_cluster"];
+  const ONBOARDING_SUPPORTED_MODE_SET = new Set(ONBOARDING_SUPPORTED_MODES);
+  const ONBOARDING_BUILTIN_API_KEYS = Object.freeze({
+    repo: "repos",
+    seats: "seats",
+    connector: "integrations",
+    stages: "stages",
+    endpoint: "endpoints",
+    vault: "vaults",
+  });
+  const ONBOARDING_EXTENSION_GROUP = Object.freeze({
+    id: "extensions",
+    initialOnly: false,
+    modes: ["initial", "workspace", "join_cluster"],
+    titleKey: "setup.modGroup.extensions.title",
+    descKey: "setup.modGroup.extensions.desc",
+    badgeKey: "setup.modGroup.extensions.badge",
+  });
+  const ONBOARDING_FEATURE_CATALOG = PROVISION_FORK_MODULES;
+
+  function resolveEffectiveOnboardingMode(mode, startMode = "standalone") {
+    if (startMode === "join_cluster") return "join_cluster";
+    return mode === "initial" ? "initial" : "workspace";
   }
 
-  function getForkGroupsForMode(mode) {
-    const isInitial = mode === "initial";
-    return PROVISION_FORK_GROUPS.filter(g => isInitial || !g.initialOnly);
+  function sanitizeFeatureDomToken(id) {
+    return String(id || "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "feature";
+  }
+
+  function normalizeOnboardingFeatureCatalog(rawCatalog = PROVISION_FORK_MODULES, opts = {}) {
+    const rejected = [];
+    if (!Array.isArray(rawCatalog) || rawCatalog.length === 0) {
+      return {features: [], rejected};
+    }
+    const grantedSet = Array.isArray(opts?.grantedPermissions)
+      ? new Set(opts.grantedPermissions.map(p => String(p || "").trim()).filter(Boolean))
+      : null;
+    const seenIds = new Set();
+    const preliminary = [];
+
+    rawCatalog.forEach((raw, declIdx) => {
+      if (!raw || typeof raw !== "object") {
+        rejected.push({index: declIdx, id: "", reason: "invalid_entry"});
+        return;
+      }
+      const id = String(raw.id || "").trim();
+      if (!id || /\s/.test(id)) {
+        rejected.push({index: declIdx, id, reason: "invalid_id"});
+        return;
+      }
+      if (seenIds.has(id)) {
+        rejected.push({index: declIdx, id, reason: "duplicate_id"});
+        return;
+      }
+      const contractVer = raw.contract_version === undefined ? ONBOARDING_FEATURE_CONTRACT_VERSION : Number(raw.contract_version);
+      if (contractVer !== ONBOARDING_FEATURE_CONTRACT_VERSION) {
+        rejected.push({index: declIdx, id, reason: "unsupported_contract_version"});
+        return;
+      }
+      const extPoints = Array.isArray(raw.extension_points) ? raw.extension_points.map(e => String(e || "").trim()) : ["onboarding"];
+      if (!extPoints.includes("onboarding")) {
+        rejected.push({index: declIdx, id, reason: "unsupported_extension_point"});
+        return;
+      }
+      let modes = [];
+      if (Array.isArray(raw.modes)) {
+        modes = raw.modes.map(m => String(m || "").trim()).filter(m => ONBOARDING_SUPPORTED_MODE_SET.has(m));
+      } else {
+        modes = raw.initialOnly ? ["initial"] : ["initial", "workspace"];
+      }
+      if (modes.length === 0) {
+        rejected.push({index: declIdx, id, reason: "unsupported_mode"});
+        return;
+      }
+      const permissions = Array.isArray(raw.permissions) ? raw.permissions.map(p => String(p || "").trim()).filter(Boolean) : [];
+      if (permissions.length > 0 && (!grantedSet || permissions.some(p => !grantedSet.has(p)))) {
+        rejected.push({index: declIdx, id, reason: "missing_permission"});
+        return;
+      }
+      const dependsOn = Array.isArray(raw.depends_on)
+        ? [...new Set(raw.depends_on.map(d => String(d || "").trim()).filter(Boolean))]
+        : [];
+      const order = Number.isFinite(Number(raw.order)) ? Number(raw.order) : ((declIdx + 1) * 100);
+      const domTok = sanitizeFeatureDomToken(id);
+      const i18n = (raw.i18n && typeof raw.i18n === "object") ? raw.i18n : {};
+      const titleKey = String(i18n.title_key || raw.titleKey || `setup.ext.${id}.title`);
+      const summaryKey = String(i18n.summary_key || raw.summaryKey || `setup.ext.${id}.summary`);
+      const onKey = String(i18n.on_key || raw.onKey || `setup.ext.${id}.whenOn`);
+      const offKey = String(i18n.off_key || raw.offKey || `setup.ext.${id}.whenOff`);
+      const shortKey = String(i18n.short_key || raw.shortKey || `setup.wizard.step.${id}`);
+      const whatKey = String(i18n.what_key || raw.whatKey || summaryKey);
+      const defineKey = String(i18n.define_key || raw.defineKey || onKey);
+      const workflowKey = String(i18n.workflow_key || raw.workflowKey || offKey);
+      const knownGroupIds = new Set(typeof PROVISION_FORK_GROUPS !== "undefined" ? PROVISION_FORK_GROUPS.map(g => g.id) : ["core_exec", "automation", "node_ext"]);
+      const rawGroup = String(raw.group || "").trim();
+      const group = knownGroupIds.has(rawGroup) ? rawGroup : "extensions";
+      const isBuiltin = Object.prototype.hasOwnProperty.call(ONBOARDING_BUILTIN_API_KEYS, id);
+
+      seenIds.add(id);
+      preliminary.push({
+        contract_version: ONBOARDING_FEATURE_CONTRACT_VERSION,
+        id,
+        group,
+        modes: [...new Set(modes)],
+        order,
+        depends_on: dependsOn,
+        permissions,
+        config_schema: (raw.config_schema && typeof raw.config_schema === "object") ? raw.config_schema : {type: "object"},
+        i18n: {
+          title_key: titleKey,
+          summary_key: summaryKey,
+          on_key: onKey,
+          off_key: offKey,
+          short_key: shortKey,
+          what_key: whatKey,
+          define_key: defineKey,
+          workflow_key: workflowKey,
+        },
+        step_id: String(raw.step_id || id).trim() || id,
+        extension_points: extPoints,
+        later_path: String(raw.later_path || raw.laterPath || "/settings"),
+        initialOnly: modes.length === 1 && modes[0] === "initial",
+        toggleKey: String(raw.toggleKey || `enableFeature_${domTok}`),
+        checkboxId: String(raw.checkboxId || `prov-mod-${domTok}`),
+        fieldPrefix: String(raw.fieldPrefix || `#prov-ext-${domTok}-`),
+        laterPath: String(raw.laterPath || raw.later_path || "/settings"),
+        titleKey,
+        summaryKey,
+        onKey,
+        offKey,
+        shortKey,
+        whatKey,
+        defineKey,
+        workflowKey,
+        isBuiltin,
+        apiKey: isBuiltin ? ONBOARDING_BUILTIN_API_KEYS[id] : "",
+        _declIdx: declIdx,
+      });
+    });
+
+    // Reject missing dependencies and cyclic dependencies while preserving valid features
+    const byId = new Map(preliminary.map(f => [f.id, f]));
+    const invalidIds = new Set();
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const f of preliminary) {
+        if (invalidIds.has(f.id)) continue;
+        for (const dep of f.depends_on) {
+          if (!byId.has(dep) || invalidIds.has(dep)) {
+            invalidIds.add(f.id);
+            rejected.push({index: f._declIdx, id: f.id, reason: "missing_dependency", dependency: dep});
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    const cyclicIds = new Set();
+    const visitState = new Map(); // 0=unvisited, 1=visiting, 2=done
+    const hasCycle = (id) => {
+      const st = visitState.get(id) || 0;
+      if (st === 1) return true;
+      if (st === 2) return false;
+      visitState.set(id, 1);
+      const f = byId.get(id);
+      if (f) {
+        for (const dep of f.depends_on) {
+          if (!invalidIds.has(dep) && hasCycle(dep)) {
+            visitState.set(id, 2);
+            return true;
+          }
+        }
+      }
+      visitState.set(id, 2);
+      return false;
+    };
+    for (const f of preliminary) {
+      if (invalidIds.has(f.id)) continue;
+      visitState.clear();
+      if (hasCycle(f.id)) {
+        cyclicIds.add(f.id);
+        rejected.push({index: f._declIdx, id: f.id, reason: "cyclic_dependency"});
+      }
+    }
+    for (const cid of cyclicIds) invalidIds.add(cid);
+    changed = true;
+    while (changed) {
+      changed = false;
+      for (const f of preliminary) {
+        if (invalidIds.has(f.id)) continue;
+        for (const dep of f.depends_on) {
+          if (!byId.has(dep) || invalidIds.has(dep)) {
+            invalidIds.add(f.id);
+            rejected.push({index: f._declIdx, id: f.id, reason: "missing_dependency", dependency: dep});
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+
+    const features = preliminary
+      .filter(f => !invalidIds.has(f.id))
+      .sort((a, b) => (a.order - b.order) || (a._declIdx - b._declIdx))
+      .map(({_declIdx, ...rest}) => rest);
+
+    return {features, rejected};
+  }
+
+  function getForkModulesForMode(mode, startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
+    const effectiveMode = resolveEffectiveOnboardingMode(mode, startMode);
+    const {features} = normalizeOnboardingFeatureCatalog(catalog, opts);
+    const modeFiltered = features.filter(m => m.modes.includes(effectiveMode));
+    const allowedIds = new Set(modeFiltered.map(m => m.id));
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const m of modeFiltered) {
+        if (!allowedIds.has(m.id)) continue;
+        if (m.depends_on.some(dep => !allowedIds.has(dep))) {
+          allowedIds.delete(m.id);
+          changed = true;
+        }
+      }
+    }
+    return modeFiltered.filter(m => allowedIds.has(m.id));
+  }
+
+  function getForkGroupsForMode(mode, startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
+    const activeMods = getForkModulesForMode(mode, startMode, catalog, opts);
+    const usedGroups = new Set(activeMods.map(m => m.group));
+    const allGroups = [...PROVISION_FORK_GROUPS, ONBOARDING_EXTENSION_GROUP];
+    return allGroups.filter(g => usedGroups.has(g.id));
   }
 
   function validateMultiRepos(rows = []) {
@@ -10952,10 +11929,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     },
   ];
 
-  function selectedModulesFromToggles(toggles = {}) {
+  function selectedModulesFromToggles(toggles = {}, catalog = PROVISION_FORK_MODULES, opts = {}) {
     const out = {};
-    for (const mod of PROVISION_FORK_MODULES) {
-      out[mod.id] = Boolean(toggles[mod.toggleKey]);
+    const {features} = normalizeOnboardingFeatureCatalog(catalog, opts);
+    for (const mod of features) {
+      out[mod.id] = Boolean(toggles[mod.toggleKey] || toggles[mod.id]);
     }
     return out;
   }
@@ -11016,7 +11994,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return "standalone";
   }
 
-  function getProvisionSteps(mode, selectedModules = {}, startMode = "standalone") {
+  function getProvisionSteps(mode, selectedModules = {}, startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
     const isInitial = mode === "initial";
     const isJoin = startMode === "join_cluster";
     const secById = Object.fromEntries(PROVISION_GUIDE_SECTIONS.map(s => [s.id, s]));
@@ -11054,23 +12032,36 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       workflowKey: hub.workflowKey,
     });
 
-    const allowedForkMods = isJoin
-      ? getForkModulesForMode(mode).filter(m => m.id === "repo" || m.id === "seats")
-      : getForkModulesForMode(mode);
-    const chosen = allowedForkMods.filter(m => Boolean(selectedModules && selectedModules[m.id]));
+    const allowedForkMods = getForkModulesForMode(mode, startMode, catalog, opts);
+    const selectedSet = new Set(allowedForkMods.filter(m => Boolean(selectedModules && selectedModules[m.id])).map(m => m.id));
+    // Ensure dependency consistency: if a feature's dependency is not selected, omit the dependent step
+    let depChanged = true;
+    while (depChanged) {
+      depChanged = false;
+      for (const m of allowedForkMods) {
+        if (!selectedSet.has(m.id)) continue;
+        if (m.depends_on.some(dep => !selectedSet.has(dep))) {
+          selectedSet.delete(m.id);
+          depChanged = true;
+        }
+      }
+    }
+    const chosen = allowedForkMods.filter(m => selectedSet.has(m.id));
     chosen.forEach((m, idx) => {
-      const sec = secById[m.id];
+      const sec = secById[m.step_id] || secById[m.id] || null;
       steps.push({
-        id: sec.id,
+        id: m.step_id || m.id,
+        featureId: m.id,
         phase: "fork",
         forkIndex: idx + 1,
         forkTotal: chosen.length,
         optional: true,
-        titleKey: sec.titleKey,
-        shortKey: `setup.wizard.step.${sec.id}`,
-        whatKey: sec.whatKey,
-        defineKey: sec.defineKey,
-        workflowKey: sec.workflowKey,
+        isBuiltin: Boolean(m.isBuiltin),
+        titleKey: sec ? sec.titleKey : m.titleKey,
+        shortKey: sec ? `setup.wizard.step.${sec.id}` : m.shortKey,
+        whatKey: sec ? sec.whatKey : m.whatKey,
+        defineKey: sec ? sec.defineKey : m.defineKey,
+        workflowKey: sec ? sec.workflowKey : m.workflowKey,
       });
     });
 
@@ -11087,17 +12078,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return steps;
   }
 
-  function createProvisionWizardState(mode, selectedModules = {}, startMode = "standalone") {
+  function createProvisionWizardState(mode, selectedModules = {}, startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
     const normalizedMode = mode === "initial" ? "initial" : "workspace";
     const normalizedStart = startMode === "join_cluster" ? "join_cluster" : "standalone";
     const sel = {};
-    for (const mod of getForkModulesForMode(normalizedMode)) {
+    for (const mod of getForkModulesForMode(normalizedMode, normalizedStart, catalog, opts)) {
       sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
     }
-    const steps = getProvisionSteps(normalizedMode, sel, normalizedStart);
+    const steps = getProvisionSteps(normalizedMode, sel, normalizedStart, catalog, opts);
     return {
       mode: normalizedMode,
       startMode: normalizedStart,
+      featureCatalog: catalog,
+      featureOpts: opts,
       selectedModules: sel,
       steps,
       index: 0,
@@ -11112,12 +12105,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (startMode) {
       state.startMode = startMode === "join_cluster" ? "join_cluster" : "standalone";
     }
+    const catalog = state.featureCatalog || PROVISION_FORK_MODULES;
+    const featureOpts = state.featureOpts || {};
     const sel = {};
-    for (const mod of getForkModulesForMode(state.mode)) {
+    for (const mod of getForkModulesForMode(state.mode, state.startMode || "standalone", catalog, featureOpts)) {
       sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
     }
     state.selectedModules = sel;
-    state.steps = getProvisionSteps(state.mode, sel, state.startMode || "standalone");
+    state.steps = getProvisionSteps(state.mode, sel, state.startMode || "standalone", catalog, featureOpts);
     const keepIdx = prevId ? state.steps.findIndex(s => s.id === prevId) : -1;
     if (keepIdx >= 0) {
       state.index = keepIdx;
@@ -11133,14 +12128,30 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!state || !Array.isArray(state.steps) || state.steps.length === 0) return state;
     const lastIdx = state.steps.length - 1;
     const cur = state.steps[state.index];
+    const catalog = state.featureCatalog || PROVISION_FORK_MODULES;
+    const featureOpts = state.featureOpts || {};
     if (action === "next" && state.index < lastIdx) {
       delete state.skipped[cur.id];
       state.index += 1;
     } else if ((action === "skip" || action === "drop") && cur && cur.phase === "fork") {
-      state.selectedModules[cur.id] = false;
+      const targetFeatureId = cur.featureId || cur.id;
+      state.selectedModules[targetFeatureId] = false;
       state.skipped[cur.id] = true;
+      const activeMods = getForkModulesForMode(state.mode, state.startMode || "standalone", catalog, featureOpts);
+      let depDrop = true;
+      while (depDrop) {
+        depDrop = false;
+        for (const m of activeMods) {
+          if (!state.selectedModules[m.id]) continue;
+          if (m.depends_on.some(dep => !state.selectedModules[dep])) {
+            state.selectedModules[m.id] = false;
+            state.skipped[m.step_id || m.id] = true;
+            depDrop = true;
+          }
+        }
+      }
       const curIdx = state.index;
-      state.steps = getProvisionSteps(state.mode, state.selectedModules, state.startMode || "standalone");
+      state.steps = getProvisionSteps(state.mode, state.selectedModules, state.startMode || "standalone", catalog, featureOpts);
       state.index = Math.min(curIdx, state.steps.length - 1);
     } else if (action === "prev" && state.index > 0) {
       state.index -= 1;
@@ -11157,15 +12168,117 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return state;
   }
 
-  function resolveProvisionModuleForSelector(selector) {
+  function buildOnboardingApiPayload(rawDraft = {}, selectedModules = {}, mode = "workspace", startMode = "standalone", catalog = PROVISION_FORK_MODULES, opts = {}) {
+    const isInitial = mode === "initial";
+    const isJoin = startMode === "join_cluster";
+    const activeBuiltins = new Set(
+      getForkModulesForMode(mode, startMode, catalog, opts)
+        .filter(m => m.isBuiltin && Boolean(selectedModules && selectedModules[m.id]))
+        .map(m => m.id)
+    );
+
+    const payload = {
+      onboarding_version: 1,
+      dry_run: Boolean(rawDraft.dry_run),
+      workspace: rawDraft.workspace || {workspace_id: "", name: ""},
+    };
+    if (isInitial) {
+      payload.deployment_tier = String(rawDraft.deployment_tier || "hybrid-zones");
+    }
+    if (rawDraft.provisioning_harness) {
+      payload.provisioning_harness = String(rawDraft.provisioning_harness);
+    }
+    if (rawDraft.provisioning_model) {
+      payload.provisioning_model = String(rawDraft.provisioning_model);
+    }
+    if (isInitial && rawDraft.admin_username) {
+      payload.admin_username = String(rawDraft.admin_username);
+      payload.admin_password = String(rawDraft.admin_password || "");
+    }
+    if (isJoin && rawDraft.join_peer) {
+      payload.join_peer = rawDraft.join_peer;
+    }
+
+    // Explicit built-in serializer allowlist: unselected features and non-builtin mock extensions are NEVER sent.
+    if (activeBuiltins.has("repo") && Array.isArray(rawDraft.repos) && rawDraft.repos.length > 0) {
+      payload.repos = rawDraft.repos;
+    }
+    if (activeBuiltins.has("connector") && Array.isArray(rawDraft.integrations) && rawDraft.integrations.length > 0) {
+      payload.integrations = rawDraft.integrations;
+    }
+    if (activeBuiltins.has("endpoint") && Array.isArray(rawDraft.endpoints) && rawDraft.endpoints.length > 0) {
+      payload.endpoints = rawDraft.endpoints;
+    }
+    if (activeBuiltins.has("vault") && Array.isArray(rawDraft.vaults) && rawDraft.vaults.length > 0) {
+      payload.vaults = rawDraft.vaults;
+    }
+    if (activeBuiltins.has("seats") && Array.isArray(rawDraft.seats) && rawDraft.seats.length > 0) {
+      payload.seats = rawDraft.seats;
+    }
+    if (!isJoin && activeBuiltins.has("stages") && Array.isArray(rawDraft.stages) && rawDraft.stages.length > 0) {
+      payload.stages = rawDraft.stages.map(st => {
+        const clean = {...st};
+        delete clean.verification_runners;
+        if (!clean.pr_usage) {
+          clean.pr_usage = clean.ci_connector ? "allowed" : "forbidden";
+        }
+        if (!clean.back_merge_mode) {
+          clean.back_merge_mode = "disabled";
+        }
+        if (clean.pr_usage === "forbidden") {
+          clean.back_merge_mode = "disabled";
+        }
+        return clean;
+      });
+    }
+    return payload;
+  }
+
+  function evaluateOnboardingDryRunResponse(res, payload = {}) {
+    const isV1 = Number(res?.onboarding_version) === 1;
+    const hasV1Policies = Array.isArray(payload?.stages) && payload.stages.some(st =>
+      Boolean(st && (st.pr_usage || st.back_merge_mode || st.release_policy || (Array.isArray(st.milestones) && st.milestones.length > 0)))
+    );
+    if (!isV1) {
+      if (hasV1Policies) {
+        return {
+          isV1: false,
+          compatible: false,
+          legacyBlocked: true,
+          canSave: false,
+          readiness: "unknown",
+          stageResults: [],
+        };
+      }
+      return {
+        isV1: false,
+        compatible: true,
+        legacyBlocked: false,
+        canSave: Boolean(res?.valid),
+        readiness: "not_applicable",
+        stageResults: [],
+      };
+    }
+    return {
+      isV1: true,
+      compatible: true,
+      legacyBlocked: false,
+      canSave: Boolean(res?.valid),
+      readiness: String(res?.readiness || "not_applicable"),
+      stageResults: Array.isArray(res?.stage_results) ? res.stage_results : [],
+    };
+  }
+
+  function resolveProvisionModuleForSelector(selector, catalog = PROVISION_FORK_MODULES, opts = {}) {
     const sel = String(selector || "").trim();
     if (!sel) return {stepId: "", moduleId: "", autoEnable: false};
-    for (const mod of PROVISION_FORK_MODULES) {
+    const {features} = normalizeOnboardingFeatureCatalog(catalog, opts);
+    for (const mod of features) {
       if (sel === "#" + mod.checkboxId) {
         return {stepId: "modules", moduleId: mod.id, autoEnable: false};
       }
       if (sel.startsWith(mod.fieldPrefix)) {
-        return {stepId: mod.id, moduleId: mod.id, autoEnable: true};
+        return {stepId: mod.step_id || mod.id, moduleId: mod.id, autoEnable: true};
       }
     }
     if (sel.startsWith("#prov-join-")) return {stepId: "join_cluster", moduleId: "", autoEnable: false};
@@ -11402,6 +12515,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       history.replaceState(null, "", buildAppURL("/setup"));
     }
 
+    const featureCatalog = Array.isArray(opts.featureCatalog) ? opts.featureCatalog : PROVISION_FORK_MODULES;
+    const featureOpts = (opts.featureOpts && typeof opts.featureOpts === "object") ? opts.featureOpts : {};
     const toggles = {
       enableAdmin: false,
       enableRepo: true,
@@ -11413,8 +12528,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
     const wizard = createProvisionWizardState(
       isInitial ? "initial" : "workspace",
-      selectedModulesFromToggles(toggles),
-      initialStartMode
+      selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
+      initialStartMode,
+      featureCatalog,
+      featureOpts
     );
     const provState = {
       selectedHarness: "",
@@ -11917,22 +13034,57 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const repoEntries = [];
     const seatEntries = [];
     const stageEntries = [];
-    const allStepsCatalog = getProvisionSteps(isInitial ? "initial" : "workspace", {
-      repo: true, seats: true, connector: true, stages: true, endpoint: true, vault: true,
-    });
+    const allNormalizedFeatures = normalizeOnboardingFeatureCatalog(featureCatalog, featureOpts).features;
+    const allSelectedMap = Object.fromEntries(allNormalizedFeatures.map(f => [f.id, true]));
+    const allStepsCatalog = getProvisionSteps(isInitial ? "initial" : "workspace", allSelectedMap, "standalone", featureCatalog, featureOpts);
     const stepById = Object.fromEntries(allStepsCatalog.map(s => [s.id, s]));
-    const joinSteps = getProvisionSteps(isInitial ? "initial" : "workspace", {}, "join_cluster");
+    const joinSteps = getProvisionSteps(isInitial ? "initial" : "workspace", {}, "join_cluster", featureCatalog, featureOpts);
     const jc = joinSteps.find(s => s.id === "join_cluster");
     if (jc) stepById.join_cluster = jc;
     const stepIndexOf = (id) => Math.max(0, wizard.steps.findIndex(s => s.id === id));
 
     const setForkModuleSelected = (modId, checked, optsMod = {}) => {
-      const mod = getForkModulesForMode(wizard.mode).find(m => m.id === modId);
+      const modeMods = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts);
+      const mod = modeMods.find(m => m.id === modId);
       if (!mod) return;
       const nextVal = Boolean(checked);
       toggles[mod.toggleKey] = nextVal;
-      if (nextVal) delete wizard.skipped[modId];
-      else clearStepErrors(modId);
+      if (nextVal) {
+        delete wizard.skipped[mod.step_id || modId];
+        for (const depId of mod.depends_on || []) {
+          const depMod = modeMods.find(m => m.id === depId);
+          if (depMod && !toggles[depMod.toggleKey]) {
+            toggles[depMod.toggleKey] = true;
+            const depCtrl = moduleCardControls[depMod.id];
+            if (depCtrl) {
+              depCtrl.checkbox.checked = true;
+              depCtrl.card.classList.add("is-selected");
+            }
+          }
+        }
+      } else {
+        clearStepErrors(mod.step_id || modId);
+        let depCleared = true;
+        while (depCleared) {
+          depCleared = false;
+          for (const m of modeMods) {
+            if (!toggles[m.toggleKey]) continue;
+            if ((m.depends_on || []).some(depId => {
+              const dm = modeMods.find(x => x.id === depId);
+              return !dm || !toggles[dm.toggleKey];
+            })) {
+              toggles[m.toggleKey] = false;
+              clearStepErrors(m.step_id || m.id);
+              const depCtrl = moduleCardControls[m.id];
+              if (depCtrl) {
+                depCtrl.checkbox.checked = false;
+                depCtrl.card.classList.remove("is-selected");
+              }
+              depCleared = true;
+            }
+          }
+        }
+      }
       const ctrl = moduleCardControls[modId];
       if (ctrl) {
         ctrl.checkbox.checked = nextVal;
@@ -11945,7 +13097,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       if (!optsMod.skipSync) {
         provState.lastForkToggledId = nextVal ? modId : "";
-        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles), optsMod.stayOnId || "");
+        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts), optsMod.stayOnId || "");
         syncWizardView("none");
       }
     };
@@ -12111,7 +13263,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const applyStartMode = (nextMode) => {
         standaloneCard.classList.toggle("is-selected", nextMode === "standalone");
         joinCard.classList.toggle("is-selected", nextMode === "join_cluster");
-        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles), "node", nextMode);
+        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts), "node", nextMode);
         syncWizardView();
       };
       standaloneCard.onclick = () => applyStartMode("standalone");
@@ -12169,7 +13321,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         syncProvisionWizardSteps(
           wizard,
-          selectedModulesFromToggles(toggles),
+          selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
           nextMode === "join_cluster" ? "join_cluster" : "workspace",
           nextMode
         );
@@ -12374,14 +13526,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     modulesGroupsWrap.id = "provision-modules-grid";
     modulesGroupsWrap.className = "provision-module-groups";
 
-    const modeForkGroups = getForkGroupsForMode(wizard.mode);
-    const modeForkModules = getForkModulesForMode(wizard.mode);
+    const moduleGroupSections = Object.create(null);
+    const modeForkGroups = getForkGroupsForMode(wizard.mode, "standalone", featureCatalog, featureOpts);
+    const modeForkModules = getForkModulesForMode(wizard.mode, "standalone", featureCatalog, featureOpts);
+    if (modeForkModules.length === 0) {
+      const emptyNote = document.createElement("p");
+      emptyNote.className = "panel-sub provision-modules-empty";
+      emptyNote.textContent = t("setup.modules.emptyCatalog", "현재 모드에서 선택할 수 있는 추가 기능이 없습니다. 필수 설정만으로 최종 검토로 이동할 수 있습니다.");
+      modulesGroupsWrap.append(emptyNote);
+    }
     for (const grp of modeForkGroups) {
       const grpMods = modeForkModules.filter(m => m.group === grp.id);
       if (grpMods.length === 0) continue;
       const grpSec = document.createElement("div");
       grpSec.className = `provision-module-group is-${grp.id}`;
       grpSec.dataset.group = grp.id;
+      moduleGroupSections[grp.id] = grpSec;
 
       const gHead = document.createElement("div");
       gHead.className = "provision-module-group-head";
@@ -12442,6 +13602,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         mGuide.append(onP, offP);
 
         mCard.append(mHead, mGuide);
+        mCard.tabIndex = 0;
+        mCard.addEventListener("keydown", (ev) => {
+          if (ev.target === cb) return;
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            setForkModuleSelected(mod.id, !toggles[mod.toggleKey], {stayOnId: "modules"});
+          }
+        });
         mCard.addEventListener("click", () => {
           setForkModuleSelected(mod.id, !toggles[mod.toggleKey], {stayOnId: "modules"});
         });
@@ -12563,6 +13731,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, syncSelectOptions, fields, seatEntries, stageEntries, provState, harnessSelectOptions, syncSeatRepoOptions, clearFieldError,
     });
 
+    // Dynamic declarative step cards for non-builtin / extension features
+    for (const mod of modeForkModules) {
+      const stepId = mod.step_id || mod.id;
+      if (stepCards[stepId] || !stepById[stepId]) continue;
+      const extContent = makeStepCard(stepById[stepId], stepIndexOf(stepId));
+      const extNote = document.createElement("p");
+      extNote.className = "panel-sub provision-ext-preview-note";
+      extNote.textContent = t("setup.ext.localPreviewNote", "이 확장 항목은 온보딩 미리보기 전용이며 서버 설정 요청에는 전송되지 않습니다.");
+      extContent.append(extNote);
+    }
+
     // --- Join Step: review (Auto Dry-Run Banner + Readiness Diagnostics + Inline Verification Badges) ---
     const reviewContent = makeStepCard(stepById.review, stepIndexOf("review"));
     reviewContent.className = "provision-review-pane";
@@ -12629,7 +13808,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     skipBtn.onclick = () => {
       const cur = wizard.steps[wizard.index];
       if (!cur || cur.phase !== "fork") return;
-      const mod = PROVISION_FORK_MODULES.find(m => m.id === cur.id);
+      const mod = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts)
+        .find(m => m.id === (cur.featureId || cur.id));
       if (mod) {
         toggles[mod.toggleKey] = false;
         clearStepErrors(cur.id);
@@ -12640,6 +13820,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
       stepProvisionWizard(wizard, "drop");
+      for (const m of getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts)) {
+        if (!wizard.selectedModules[m.id] && toggles[m.toggleKey]) {
+          toggles[m.toggleKey] = false;
+          const depCtrl = moduleCardControls[m.id];
+          if (depCtrl) {
+            depCtrl.checkbox.checked = false;
+            depCtrl.card.classList.remove("is-selected");
+          }
+        }
+      }
       syncWizardView("drop");
     };
 
@@ -12676,7 +13866,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
 
     reviewCtrl = initProvisionReviewAndLifecycle({
-      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
+      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
     });
     return overlay;
   }
@@ -13516,7 +14706,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
   function initProvisionReviewAndLifecycle(ctx) {
     const {
-      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn
+      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, moduleGroupSections, featureCatalog, featureOpts, clearFieldError, collectRepoRows, collectSeatRows, collectStageRows, checkAndShowStepErrors, repoEntries, seatEntries, stageEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, verifyBanner, verifyIcon, verifyTitle, verifyDesc, readinessBox, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn
     } = ctx;
     let selectedModel = "";
     let tourRunning = false;
@@ -13674,7 +14864,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           .filter(Boolean)
         : [];
 
-      const plan = {
+      const rawDraft = {
         onboarding_version: ONBOARDING_API_VERSION,
         dry_run: Boolean(dryRun),
         deployment_tier: isInitial ? (String(fields["prov-tier"]?.value || "").trim() || "hybrid-zones") : "",
@@ -13697,10 +14887,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           },
         } : {}),
         workspace: {workspace_id: wsId, name: wsName, ...(wsDesc ? {description: wsDesc} : {})},
-      };
-      if (toggles.enableRepo) plan.repos = repos;
-      if (!isJoinMode && toggles.enableConnector && connName && connRepo) {
-        plan.integrations = [{
+        repos,
+        integrations: (!isJoinMode && connName && connRepo) ? [{
           name: connName,
           provider: connProvider,
           zone: "secure",
@@ -13709,22 +14897,25 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           sync_mode: "envelope_only",
           allow_outbound_push: true,
           auto_pr: true,
-        }];
-      }
-      if (isInitial && !isJoinMode && toggles.enableEndpoint && epName && epUrl) {
-        plan.endpoints = [{
+        }] : [],
+        endpoints: (isInitial && !isJoinMode && epName && epUrl) ? [{
           name: epName,
           zone: "secure",
           base_url: epUrl,
           approved_for_secure: true,
-        }];
-      }
-      if (isInitial && !isJoinMode && toggles.enableVault && vName && vPath) {
-        plan.vaults = [{name: vName, zone: "secure", path: vPath}];
-      }
-      if (toggles.enableSeat) plan.seats = seats;
-      if (!isJoinMode && toggles.enableStages) plan.stages = stages;
-      return plan;
+        }] : [],
+        vaults: (isInitial && !isJoinMode && vName && vPath) ? [{name: vName, zone: "secure", path: vPath}] : [],
+        seats,
+        stages,
+      };
+      return buildOnboardingApiPayload(
+        rawDraft,
+        selectedModulesFromToggles(toggles, featureCatalog, featureOpts),
+        wizard.mode,
+        wizard.startMode || "standalone",
+        featureCatalog,
+        featureOpts
+      );
     };
 
     const renderReviewSummary = () => {
@@ -13765,7 +14956,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       ];
 
       const notIncludedText = t("setup.wizard.notIncludedLater", "미포함 (나중에 설정 가능)");
-      const modValueOf = (id) => {
+      const modValueOf = (mod) => {
+        const id = mod.id;
         if (id === "repo") {
           if (!Array.isArray(plan.repos) || !plan.repos.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
           return plan.repos.map(r => `${r.id} (${r.path})`).join(", ");
@@ -13783,9 +14975,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (!stValid.valid || !Array.isArray(plan.stages) || !plan.stages.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
           return plan.stages.map(s => `${s.project_id} (PR:${s.pr_usage} · BM:${s.back_merge_mode})`).join(" → ");
         }
-        return "";
+        return t("setup.ext.localPreviewNote", "이 확장 항목은 온보딩 미리보기 전용이며 서버 설정 요청에는 전송되지 않습니다.");
       };
-      const modMissingOf = (id) => {
+      const modMissingOf = (mod) => {
+        const id = mod.id;
         if (id === "repo") return !Array.isArray(plan.repos) || !plan.repos.length;
         if (id === "connector") return !Array.isArray(plan.integrations) || !plan.integrations[0];
         if (id === "endpoint") return !Array.isArray(plan.endpoints) || !plan.endpoints[0];
@@ -13795,17 +14988,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         return false;
       };
 
-      const visibleMods = isJoinMode
-        ? getForkModulesForMode(wizard.mode).filter(m => m.id === "repo" || m.id === "seats")
-        : getForkModulesForMode(wizard.mode);
+      const visibleMods = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts);
       for (const mod of visibleMods) {
-        const isSel = Boolean(toggles[mod.toggleKey]);
+        const isSel = Boolean(toggles[mod.toggleKey] || toggles[mod.id]);
         rows.push({
-          stepId: mod.id,
+          stepId: mod.step_id || mod.id,
           moduleId: mod.id,
-          label: t(`setup.wizard.step.${mod.id}`, mod.id),
-          value: isSel ? modValueOf(mod.id) : notIncludedText,
-          missing: isSel && modMissingOf(mod.id),
+          label: t(mod.shortKey || `setup.wizard.step.${mod.id}`, t(mod.titleKey, mod.id)),
+          value: isSel ? modValueOf(mod) : notIncludedText,
+          missing: isSel && modMissingOf(mod),
           selected: isSel,
         });
       }
@@ -14070,10 +15261,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         ? t("setup.modules.selectedSummary", "{count}개 모듈 선택됨 — 선택한 항목만 순서대로 입력합니다.", {count: forkCount})
         : t("setup.modules.noneSelected", "선택된 추가 기능 없음 — 바로 최종 검토로 이동해 워크스페이스를 생성합니다.");
 
-      for (const mod of PROVISION_FORK_MODULES) {
-        const ctrl = moduleCardControls[mod.id];
+      const activeModeMods = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts);
+      const activeModIds = new Set(activeModeMods.map(m => m.id));
+      const activeGroupIds = new Set(activeModeMods.map(m => m.group));
+      for (const modId of Object.keys(moduleCardControls)) {
+        const ctrl = moduleCardControls[modId];
         if (ctrl?.card) {
-          ctrl.card.hidden = wizard.startMode === "join_cluster" && mod.id !== "repo" && mod.id !== "seats";
+          ctrl.card.hidden = !activeModIds.has(modId);
+        }
+      }
+      if (moduleGroupSections) {
+        for (const grpId of Object.keys(moduleGroupSections)) {
+          const grpEl = moduleGroupSections[grpId];
+          if (grpEl) grpEl.hidden = !activeGroupIds.has(grpId);
         }
       }
 
@@ -14249,17 +15449,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         });
         reindexStageRows();
       }
-      syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles));
+      syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts));
       syncWizardView();
     };
 
     // Bridge for nerv_ui_guide(type: "fill") so agent-driven fills automatically include fork modules and switch steps.
     window.__nervProvisionBridge = {
       prepareForSelector: (selector) => {
-        const info = resolveProvisionModuleForSelector(selector);
+        const info = resolveProvisionModuleForSelector(selector, featureCatalog, featureOpts);
         if (!info.stepId) return;
         if (info.moduleId && info.autoEnable) {
-          const mod = getForkModulesForMode(wizard.mode).find(m => m.id === info.moduleId);
+          const mod = getForkModulesForMode(wizard.mode, wizard.startMode || "standalone", featureCatalog, featureOpts).find(m => m.id === info.moduleId);
           if (mod && !toggles[mod.toggleKey]) {
             setForkModuleSelected(info.moduleId, true, {stayOnId: info.stepId});
           }
@@ -14273,7 +15473,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       },
       afterFill: () => {
-        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles));
+        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles, featureCatalog, featureOpts));
         syncWizardView();
       },
     };
@@ -14493,10 +15693,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       statusMsg.textContent = "";
       try {
         const endpoint = isInitial ? "/api/setup/apply" : "/api/workspaces/provision";
+        const payload = collectPlan(dryRun);
         const fetchOpts = {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify(collectPlan(dryRun)),
+          body: JSON.stringify(payload),
         };
         if (abortCtrl) fetchOpts.signal = abortCtrl.signal;
         const res = await setupFetch(endpoint, fetchOpts);
@@ -14504,9 +15705,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const isLegacyServer = Number(res?.onboarding_version) !== ONBOARDING_API_VERSION;
         renderChecks(res.checks || [], res.workspace_meta || null);
         if (dryRun) {
+          const evalRes = evaluateOnboardingDryRunResponse(res, payload);
           lastReviewCheckMap = mapChecksToSteps(res.checks || []);
           const {legacyBlocked} = renderReadinessPanel(res, isLegacyServer);
-          if (legacyBlocked) {
+          if (legacyBlocked || evalRes.legacyBlocked) {
             setVerifyBannerState("legacy_blocked");
           } else {
             setVerifyBannerState(res.valid ? "ok" : "fail");
@@ -15137,7 +16339,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const nextReplayCount = Array.isArray(inq.replay_ui_commands) ? inq.replay_ui_commands.length : 0;
         const curReplayCount = Array.isArray(msg?.replayUiCommands) ? msg.replayUiCommands.length : 0;
         if (msg && !msg.pending && msg.inquiryId === inq.inquiry_id &&
-            msg.preview === (inq.error || inq.answer) && msg.status === inq.status &&
+            msg.archiveBytes === inq.archive_bytes && msg.preview === (inq.error || inq.answer) && msg.status === inq.status &&
             curReplayCount === nextReplayCount) continue;
         const fresh = !msg;
         const wasPending = Boolean(msg && msg.pending);
@@ -15148,7 +16350,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           text:inq.error || inq.answer, preview:inq.error || inq.answer, pending:false, liveRunId:"",
           createdAt:inq.completed_at || inq.answered_at || inq.updated_at || inq.created_at || msg.createdAt || new Date().toISOString(),
           _reconnecting:false, _reconnectMisses:0,
-          caseId:inq.case_id, outputId:inq.output_id, completedRunId:inq.run_id, thinking:inq.thinking || msg.thinking || "",
+          caseId:inq.case_id, outputId:inq.output_id, archiveBytes:inq.archive_bytes, reportTruncated:inq.report_truncated, completedRunId:inq.run_id, thinking:inq.thinking || msg.thinking || "",
           toolCalls:inq.tool_calls || msg.toolCalls || [],
           streamBlocks:Array.isArray(inq.stream_blocks) && inq.stream_blocks.length > 0 ? inq.stream_blocks : null,
           uiCommands:inq.ui_commands || [],
@@ -15464,7 +16666,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const used = Number(run.tokens_used ?? msg.tokensUsed ?? 0);
     const compacting = Boolean(run.compacting);
     const compactionNote = run.compaction_note || "";
-    if (!fresh && msg.liveOutput === raw && msg.liveHeadline === run.output_headline &&
+    if (!fresh && msg.archiveBytes === run.archive_bytes && msg.liveOutput === raw && msg.liveHeadline === run.output_headline &&
         Number(msg.tokensUsed || 0) === used &&
         Boolean(msg.compacting) === compacting && (msg.compactionNote || "") === compactionNote &&
         msg.cacheUsage?.input_tokens === usage?.input_tokens && msg.cacheUsage?.read_tokens === usage?.read_tokens &&
@@ -15472,7 +16674,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         msg.cacheUsage?.last_input_tokens === usage?.last_input_tokens) return;
     const stream = parseLiveRunStream(raw);
     if (!msg.startedAt) msg.startedAt = run.started_at || new Date().toISOString();
-    Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline, tokensUsed:used, compacting, compactionNote,
+    Object.assign(msg, {archiveBytes:run.archive_bytes, liveOutput:raw, liveHeadline:run.output_headline, tokensUsed:used, compacting, compactionNote,
       text:stream.text || run.output_headline || (run.case_id ? t("dock.caseProcessing", "{id} 처리 중입니다...", {id: run.case_id}) : t("dock.preparingAnswer", "응답을 정리하는 중입니다...")),
       toolCalls:stream.toolCalls, thinking:stream.thinking, streamBlocks:stream.blocks, turnState:stream.turnState, cacheUsage:usage});
     if (fresh) appendDockMessage(seatId, msg);
@@ -15927,7 +17129,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   let dockPinnedToBottom = true;
+  let dockRenderedSeatId = "";
   let dockScrollRaf = 0;
+  let dockForceScrollPending = false;
   let dockSuppressScrollSync = 0;
 
   function withDockScrollGuard(fn) {
@@ -15935,14 +17139,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     try {
       fn();
     } finally {
-      requestAnimationFrame(() => {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            dockSuppressScrollSync = Math.max(0, dockSuppressScrollSync - 1);
+          });
+        });
+      } else {
         dockSuppressScrollSync = Math.max(0, dockSuppressScrollSync - 1);
-      });
+      }
     }
   }
 
   function syncDockScrollButton() {
-    if (dockSuppressScrollSync > 0) return;
+    if (dockSuppressScrollSync > 0 || dockForceScrollPending) return;
     const box = $("dock-messages");
     const btn = $("dock-scroll-bottom");
     if (!box) return;
@@ -15956,8 +17166,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!box) return;
     if (!force && !dockPinnedToBottom) return;
     dockPinnedToBottom = true;
+    if (force) dockForceScrollPending = true;
     const apply = () => {
-      if (!dockPinnedToBottom) return;
+      if (!dockForceScrollPending && !dockPinnedToBottom) return;
       withDockScrollGuard(() => {
         if (Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) > 1) {
           box.scrollTop = box.scrollHeight;
@@ -15966,14 +17177,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const btn = $("dock-scroll-bottom");
       if (btn) btn.hidden = true;
     };
+    if (force) apply();
     if (typeof requestAnimationFrame !== "function") {
       apply();
+      dockForceScrollPending = false;
       return;
     }
     if (!dockScrollRaf) {
       dockScrollRaf = requestAnimationFrame(() => {
         dockScrollRaf = 0;
         apply();
+        dockForceScrollPending = false;
       });
     }
   }
@@ -16019,6 +17233,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function resetAgentDock() {
+    if (typeof CompanionOrderStore !== "undefined") CompanionOrderStore.resetAll();
+    $("dock-output-reader")?.remove();
     cancelDockLiveRefresh();
     if (dockSeatsRefreshCancel$) dockSeatsRefreshCancel$.next();
     if (dockRecoveryCancel$) dockRecoveryCancel$.next();
@@ -16028,6 +17244,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if ($("dock-input")) $("dock-input").value = "";
     if ($("dock-send")) $("dock-send").disabled = false;
     dockSeatId = "";
+    dockRenderedSeatId = "";
+    dockPinnedToBottom = true;
+    dockForceScrollPending = false;
     dockSeats = [];
     dockMessagesBySeat = Object.create(null);
     dockSessionBySeat = Object.create(null);
@@ -16196,6 +17415,28 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  let dockOrderWorkspaceId = "";
+  if (typeof CompanionOrderStore !== "undefined") {
+    CompanionOrderStore.subscribe(() => {
+      if (!zone || !Array.isArray(dockSeats) || dockSeats.length < 2) return;
+      const wsScope = String(dockOrderWorkspaceId || workspaceID || "").trim();
+      const reordered = CompanionOrderStore.sortItems(zone, wsScope, dockSeats, s => s?.seat_id);
+      const changed = reordered.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id);
+      if (!changed) return;
+      dockSeats = reordered;
+      const sel = $("dock-seat");
+      if (sel && typeof sel.replaceChildren === "function") {
+        sel.replaceChildren();
+        for (const s of dockSeats) {
+          const label = s.display_name || formatNamedId(s.name, s.seat_id);
+          sel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
+        }
+        if (dockSeatId) syncDockMdSelectValue(sel, dockSeatId);
+        if (typeof syncDockSeatUnreadBadges === "function") syncDockSeatUnreadBadges();
+      }
+    });
+  }
+
   function ensureDockSelectionSynced() {
     const seatSel = $("dock-seat");
     const hasSeatOptions = Boolean(
@@ -16246,9 +17487,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       } else if (Array.isArray(data)) {
         list = data;
       }
-      const nextSeats = list
-        .filter(s => s && s.seat_id)
-        .sort((a, b) => String(a.seat_id).localeCompare(String(b.seat_id)));
+      const filteredSeats = list.filter(s => s && s.seat_id);
+      dockOrderWorkspaceId = String(data?.workspace_id || workspaceID || "").trim();
+      let nextSeats;
+      if (typeof CompanionOrderStore !== "undefined") {
+        CompanionOrderStore.load(zone, dockOrderWorkspaceId).catch(() => {});
+        nextSeats = CompanionOrderStore.sortItems(zone, dockOrderWorkspaceId, filteredSeats, s => s.seat_id);
+      } else {
+        nextSeats = filteredSeats.sort((a, b) => String(a.seat_id).localeCompare(String(b.seat_id)));
+      }
       let seatsChanged = nextSeats.length !== dockSeats.length ||
         nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id || s.display_name !== dockSeats[i]?.display_name);
       dockSeats = nextSeats;
@@ -19313,53 +20560,67 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   // --- Shell-Wide Screen Help (?) Tour (CASE-NERV-343) ---
   function buildScreenHelpTourSteps(sectionId) {
-    const id = String(sectionId || "cases").trim().toLowerCase();
+    const path = typeof appPath === "function" ? appPath() : "";
+    const id = /^\/releases\/stages(?:\/|$)/.test(path) ? "projects"
+      : String(sectionId || "").trim().toLowerCase();
     const catalog = {
+      dashboard: [
+        {selector: "#nerv-view", overview: true, msgKey: path === "/work/runs" ? "shell.help.dashboard.flow" : "shell.help.dashboard.overview"},
+        {selector: "#companion-workloads-panel", msgKey: "shell.help.dashboard.workloads"},
+        {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
+      ],
+      onboarding: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.onboarding.overview"},
+        {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
+      ],
       inbox: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.inbox.overview"},
         {selector: "#zone", msgKey: "shell.help.common.zone"},
-        {selector: "#nerv-view .inbox-list, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.inbox.cards"},
+        {selector: "#nerv-view .inbox-card", msgKey: "shell.help.inbox.cards"},
       ],
       cases: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.cases.overview"},
-        {selector: "#new-case-goal, #cases-new-cta-btn, .work-tools", msgKey: "shell.help.cases.create"},
+        {selector: ".kanban-board.case-board", msgKey: "shell.help.cases.kanban"},
+        {selector: ".case-report-actions:has(.publish-wiki-report-btn)", msgKey: "shell.help.cases.wiki"},
+        {selector: "#new-case-goal, #cases-new-cta-btn", msgKey: "shell.help.cases.create"},
         {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
       ],
       releases: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.releases.overview"},
-        {selector: "#nerv-view .rel-tabs, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.releases.pipeline"},
+        {selector: "#nerv-view .rel-pipe-columns, #nerv-view .milestone-board", msgKey: "shell.help.releases.pipeline"},
+        {selector: ".rel-backmerge-panel", msgKey: "shell.help.releases.backmerge"},
         {selector: "#refresh", msgKey: "shell.help.common.refresh"},
       ],
       hub: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.hub.overview"},
         {selector: "#zone", msgKey: "shell.help.common.zone"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.hub.artifacts"},
+        {selector: "#nerv-view .hub-home-doc-list, #nerv-view .hub-wiki-topbar", msgKey: "shell.help.hub.artifacts"},
       ],
       seats: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.seats.overview"},
-        {selector: "#nerv-view .seat-card, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.seats.config"},
+        {selector: "#nerv-view [data-seat-card], #nerv-view .seat-edit-sections", msgKey: "shell.help.seats.config"},
         {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
       ],
       agents: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.agents.overview"},
         {selector: "#stream", msgKey: "shell.help.agents.stream"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.agents.runtimes"},
+        {selector: "#nerv-view .agent-board, #scheduler-panel", msgKey: "shell.help.agents.runtimes"},
       ],
       cost: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.cost.overview"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.cost.metrics"},
+        {selector: "#nerv-view .cost-kpi-panel", msgKey: "shell.help.cost.metrics"},
       ],
       settings: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.settings.overview"},
         {selector: "#open-workspace-provision-btn, #workspace-form, #nerv-view .workspace-config-panel", msgKey: "shell.help.settings.workspaces"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.settings.runtime"},
+        {selector: "#nerv-view .doctor-panel, #nerv-view .settings-runtime-resources", msgKey: "shell.help.settings.runtime"},
       ],
       projects: [
         {selector: "#nerv-view", overview: true, msgKey: "shell.help.projects.overview"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.projects.stages"},
+        {selector: "#nerv-view .proj-manager", msgKey: "shell.help.projects.stages"},
       ],
     };
-    return (catalog[id] || catalog.cases).slice();
+    return (catalog[id] || []).slice();
   }
 
   let screenHelpTourRunning = false;
@@ -19393,11 +20654,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     if (screenHelpTourRunning || typeof showGuideOverlay !== "function") return;
     const curMenu = typeof menuPath === "function" ? menuPath(appPath()) : null;
-    const steps = buildScreenHelpTourSteps(curMenu?.id || "cases");
+    const steps = buildScreenHelpTourSteps(curMenu?.id);
     const resolved = [];
     for (const item of steps) {
-      const el = document.querySelector(item.selector);
-      if (el && !el.hidden) {
+      const el = Array.from(document.querySelectorAll(item.selector)).find(node =>
+        !node.closest("[hidden]") && node.checkVisibility?.({visibilityProperty:true}) !== false);
+      if (el) {
         resolved.push({el, item});
       }
     }
@@ -20655,6 +21917,86 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
+  // A reader owns its snapshot independently of the rapidly patched bubble.
+  function openDockOutput(runId) {
+    const current = epoch;
+    const dialog = document.createElement("dialog");
+    dialog.id = "dock-output-reader";
+    dialog.setAttribute("aria-label", t("dock.archiveOpen"));
+    const controls = document.createElement("div");
+    const status = document.createElement("span");
+    status.setAttribute("role", "status");
+    const text = document.createElement("pre");
+    text.tabIndex = 0;
+    const button = (key, action) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = t(key);
+      btn.onclick = action;
+      controls.append(btn);
+      return btn;
+    };
+    const offsets = [0];
+    let index = 0, total = 0;
+    const prev = button("dock.archivePrev", () => load(index - 1));
+    const next = button("dock.archiveNext", () => load(index + 1));
+    button("shell.close", () => dialog.close());
+    dialog.append(controls, status, text);
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+    async function load(page) {
+      prev.disabled = next.disabled = true;
+      const query = new URLSearchParams({zone, output_run:runId, offset:String(offsets[page])});
+      if (total) query.set("total", String(total));
+      try {
+        const data = await request("/api/seats?" + query, {skipEtag:true});
+        if (epoch !== current || !dialog.open) return dialog.remove();
+        if (typeof data.text !== "string" || !(data.next > offsets[page] && data.next <= data.total)) throw Error();
+        index = page;
+        total = data.total;
+        offsets[index + 1] = data.next;
+        status.textContent = (offsets[index] + 1) + "–" + data.next + " / " + total + " B";
+        text.textContent = data.text;
+        text.scrollTop = 0;
+        prev.disabled = index === 0;
+        next.disabled = data.next === total;
+      } catch {
+        if (epoch !== current || !dialog.open) return dialog.remove();
+        status.textContent = t("dock.archiveFailed");
+        prev.disabled = index === 0;
+        next.disabled = !total || offsets[index + 1] === total;
+      }
+    }
+    load(0);
+  }
+
+  function syncDockOutputNotice(item, msg) {
+    const archived = msg.archiveBytes || 0;
+    const excerpt = msg.reportTruncated && !msg.fullReportLoaded;
+    const prior = item.querySelector(":scope > .dock-output-notice");
+    if (!archived && !excerpt) {
+      prior?.remove();
+      return;
+    }
+    const state = [Math.sign(archived), !!excerpt, !!msg.pending].join("/");
+    if (prior?.dataset.state === state) return;
+    prior?.remove();
+    const notice = document.createElement("div");
+    notice.className = "dock-output-notice";
+    notice.dataset.state = state;
+    if (archived < 0) notice.textContent = t("dock.archiveFailed");
+    if (archived > 0) {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.textContent = t("dock.archiveOpen");
+      open.onclick = () => openDockOutput(msg.liveRunId || msg.completedRunId);
+      notice.append(t(msg.pending ? "dock.archiveTail" : "dock.archiveSaved"), " ", open);
+    }
+    if (excerpt) notice.append(" ", t("dock.reportExcerpt"));
+    item.prepend(notice);
+  }
+
   function buildDockMessageNode(msg) {
     const item = document.createElement("div");
     item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}${(msg.status === "cancelled" || msg.status === "interrupted") ? " cancelled" : ""}`;
@@ -20815,7 +22157,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
               const data = await request("/api/cases?zone=" + encodeURIComponent(zone) + "&report_case=" + encodeURIComponent(msg.caseId));
               if (current !== epoch) return;
               const entry = data.cases?.find(c => c.case_id === msg.caseId)?.recent_outputs?.find(o => o.output_id === msg.outputId && o.seat_id === seat);
-              if (!entry) throw new Error(t("dock.reportMissing", "이 보고서를 불러올 수 없습니다."));
+              if (!entry || (msg.reportTruncated && !entry.report)) throw new Error(t("dock.reportMissing", "이 보고서를 불러올 수 없습니다."));
               msg.text = entry.report || entry.excerpt || msg.text;
               msg.fullReportLoaded = true;
               replaceDockMessage(seat, msg);
@@ -20829,6 +22171,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         head.append(actions);
       }
       item.append(head);
+      syncDockOutputNotice(item, msg);
 
       if (!msg._foldState || typeof msg._foldState !== "object") {
         msg._foldState = Object.create(null);
@@ -21068,6 +22411,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const contentHost = item?.querySelector(":scope > .dock-live-content");
     if (!item || !contentHost) return false;
     if (Boolean(item.dataset.stopping === "1") !== Boolean(msg._stopping)) return false;
+    syncDockOutputNotice(item, msg);
     const turnbar = item.querySelector(":scope > .nerv-turnbar");
     if (turnbar) {
       patchTurnProgressBar(turnbar, msg.turnState || null);
@@ -21120,11 +22464,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
-  function renderDockMessages() {
+  function renderDockMessages({forceBottom = false} = {}) {
     updateDockHeaderCounts();
     const box = $("dock-messages");
     const messages = getDockMessages();
     if (!box) return;
+    const seatChanged = dockRenderedSeatId !== dockSeatId;
+    dockRenderedSeatId = dockSeatId;
+    const shouldStickToBottom = forceBottom || seatChanged || dockPinnedToBottom;
+    const prevScrollTop = box.scrollTop;
+    if (shouldStickToBottom) {
+      dockPinnedToBottom = true;
+    }
     withDockScrollGuard(() => {
       box.replaceChildren();
       if (messages.length === 0) {
@@ -21137,8 +22488,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       for (const msg of messages) {
         box.append(buildDockMessageNode(msg));
       }
+      if (shouldStickToBottom) {
+        box.scrollTop = box.scrollHeight;
+      } else {
+        box.scrollTop = prevScrollTop;
+      }
     });
-    if (messages.length > 0) scrollDockToBottom(true);
+    if (shouldStickToBottom && messages.length > 0) {
+      scrollDockToBottom(true);
+    } else if (messages.length === 0) {
+      const btn = $("dock-scroll-bottom");
+      if (btn) btn.hidden = true;
+    }
     syncDockStopButton();
     syncDockSessionControlsBar();
     syncDockFactsBar();
@@ -22489,11 +23850,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       seatSel.addEventListener("change", () => {
         resetDockDestination();
         dockSeatId = seatSel.value;
+        dockPinnedToBottom = true;
         if (dockOpen) markDockSeatRead(dockSeatId);
         updateDockSeatTitle();
         emitDockTarget();
         emitDockBusy();
-        renderDockMessages();
+        renderDockMessages({forceBottom: true});
         restoreSeatDraft();
       });
     }
@@ -22625,6 +23987,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           pendingMsg._abortController = null;
           pendingMsg._stopping = false;
+          pendingMsg.completedRunId = res?.run_id || pendingMsg.liveRunId;
+          pendingMsg.archiveBytes = res?.archive_bytes ?? pendingMsg.archiveBytes;
           pendingMsg.liveRunId = "";
           pendingMsg.pending = false;
           pendingMsg.status = res?.status || "";
@@ -22847,7 +24211,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   window.NervConsole=Object.freeze({
     ENUMS: NERV_ENUMS,
     stores: ShellStores,
-    register, renderPanel, onPageCleanup, start, go, syncURL, decideHandoff, openHandoffCase, openHandoffDock, consumePreferredCaseTab, manageUsers:()=>queueMicrotask(()=>{openUserManagement();}), configureOIDC,
+    register, renderPanel, onPageCleanup, start, go, syncURL, buildAppURL, decideHandoff, openHandoffCase, openHandoffDock, consumePreferredCaseTab, manageUsers:()=>queueMicrotask(()=>{openUserManagement();}), configureOIDC,
     setContextFocus,
     goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),
     openNodeSettings: () => { workspaceID = ""; saveWorkspaceID(""); syncWorkspaceURL(false, "/settings"); evidenceInvalidated?.("*"); enter(zone); },
@@ -22906,7 +24270,49 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     runSchedulerJob, refreshAgentQuota, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
-    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream, patchStageStrip, setCaseTurnActive, requestStopRun, openStopTurnDialog
+    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream, patchStageStrip, setCaseTurnActive, requestStopRun, openStopTurnDialog,
+    getCompanionOrderState: (z, ws, knownJson) => {
+      let known = null;
+      try { known = knownJson ? JSON.parse(knownJson) : null; } catch (_) {}
+      return JSON.stringify(CompanionOrderStore.snapshot(z || zone, (ws == null || ws === "") ? workspaceID : ws, known));
+    },
+    loadCompanionOrder: (z, ws) => {
+      CompanionOrderStore.load(z || zone, (ws == null || ws === "") ? workspaceID : ws).catch(() => {});
+    },
+    saveCompanionOrder: (z, ws, idsJson, knownJson) => {
+      let ids = [], known = null;
+      try { ids = JSON.parse(idsJson || "[]"); } catch (_) {}
+      try { known = knownJson ? JSON.parse(knownJson) : null; } catch (_) {}
+      CompanionOrderStore.save(z || zone, (ws == null || ws === "") ? workspaceID : ws, ids, known).catch(() => {});
+    },
+    resetCompanionOrder: (z, ws) => {
+      CompanionOrderStore.reset(z || zone, (ws == null || ws === "") ? workspaceID : ws).catch(() => {});
+    },
+    importLegacyCompanionOrder: (z, ws, knownJson) => {
+      let known = null;
+      try { known = knownJson ? JSON.parse(knownJson) : null; } catch (_) {}
+      CompanionOrderStore.importLegacy(z || zone, (ws == null || ws === "") ? workspaceID : ws, known).catch(() => {});
+    },
+    dismissLegacyCompanionOrder: (z, ws) => {
+      CompanionOrderStore.dismissLegacy(z || zone, (ws == null || ws === "") ? workspaceID : ws);
+    },
+    sortCompanionIds: (z, ws, idsJson) => {
+      let ids = [];
+      try { ids = JSON.parse(idsJson || "[]"); } catch (_) {}
+      return JSON.stringify(CompanionOrderStore.sortIds(z || zone, (ws == null || ws === "") ? workspaceID : ws, ids));
+    },
+    reorderCompanionIds: (z, ws, allJson, visJson, movedId, targetOrDelta) => {
+      let all = [], vis = [];
+      try { all = JSON.parse(allJson || "[]"); } catch (_) {}
+      try { vis = JSON.parse(visJson || "[]"); } catch (_) {}
+      const parsedTarget = (targetOrDelta === "-1" || targetOrDelta === "1") ? Number(targetOrDelta) : String(targetOrDelta || "");
+      return JSON.stringify(CompanionOrderStore.reorderIds(z || zone, (ws == null || ws === "") ? workspaceID : ws, all, vis, movedId, parsedTarget));
+    },
+    onCompanionOrderChange: (cb) => {
+      if (typeof cb !== "function") return;
+      const unsub = CompanionOrderStore.subscribe(() => { try { cb(); } catch (_) {} });
+      if (typeof onPageCleanup === "function") onPageCleanup(unsub);
+    }
   });
   window.__nervRenderMarkdown = renderMarkdown;
 })();

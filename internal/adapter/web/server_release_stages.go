@@ -359,7 +359,7 @@ func (s *Server) handleGetMilestoneAttachment(w http.ResponseWriter, r *http.Req
 	http.ServeFile(w, r, filepath.Join(dir, foundName))
 }
 
-func (s *Server) computeStageReadiness(rel delivery.Release, issues map[string]delivery.Issue, resolved map[string]delivery.VerifiedDecision) map[string]delivery.ReadinessReport {
+func (s *Server) computeStageReadiness(rel delivery.Release, issues map[string]delivery.Issue, resolved map[string]delivery.VerifiedDecision, at time.Time) map[string]delivery.ReadinessReport {
 	stageTargets := rel.TargetIDs
 	if len(stageTargets) == 0 && strings.TrimSpace(rel.ProjectID) != "" {
 		stageTargets = []string{strings.TrimSpace(rel.ProjectID)}
@@ -373,7 +373,7 @@ func (s *Server) computeStageReadiness(rel delivery.Release, issues map[string]d
 		if proj, ok := s.svc.GetProject(stID, rel.Zone); ok && proj.DefaultEnvironment != "" {
 			stageEnv = proj.DefaultEnvironment
 		}
-		out[stID] = rel.CheckStageReadiness(stID, stageEnv, issues, resolved)
+		out[stID] = rel.CheckStageReadiness(stID, stageEnv, issues, resolved, at)
 	}
 	return out
 }

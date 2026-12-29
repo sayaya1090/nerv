@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/adapter/workdir"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -315,7 +316,7 @@ func (d *CLIDelegate) OSSandboxEnforced() bool {
 // SkipTreeHashWhenOSSandboxed is requested.
 func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
 	model := d.effectiveModel(req.Model)
-	cwd, err := archetype.ResolveStartDir(req.Workdir, req.StartDir)
+	cwd, err := port.ResolveStartDir(workdir.Local{}, req.Workdir, req.StartDir)
 	if err != nil {
 		return port.RunOutput{}, err
 	}
@@ -383,7 +384,7 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 		defer cancel()
 		minutes = 0 // per-turn deadline, independent of the native process lifetime
 	}
-	cwd, err := archetype.ResolveStartDir(req.CellPath, req.StartDir)
+	cwd, err := port.ResolveStartDir(workdir.Local{}, req.CellPath, req.StartDir)
 	if err != nil {
 		return port.RunOutput{}, err
 	}

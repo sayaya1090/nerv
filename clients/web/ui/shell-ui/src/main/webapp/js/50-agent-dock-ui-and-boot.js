@@ -735,11 +735,12 @@
       seatSel.addEventListener("change", () => {
         resetDockDestination();
         dockSeatId = seatSel.value;
+        dockPinnedToBottom = true;
         if (dockOpen) markDockSeatRead(dockSeatId);
         updateDockSeatTitle();
         emitDockTarget();
         emitDockBusy();
-        renderDockMessages();
+        renderDockMessages({forceBottom: true});
         restoreSeatDraft();
       });
     }
@@ -871,6 +872,8 @@
           }
           pendingMsg._abortController = null;
           pendingMsg._stopping = false;
+          pendingMsg.completedRunId = res?.run_id || pendingMsg.liveRunId;
+          pendingMsg.archiveBytes = res?.archive_bytes ?? pendingMsg.archiveBytes;
           pendingMsg.liveRunId = "";
           pendingMsg.pending = false;
           pendingMsg.status = res?.status || "";
@@ -1093,7 +1096,7 @@
   window.NervConsole=Object.freeze({
     ENUMS: NERV_ENUMS,
     stores: ShellStores,
-    register, renderPanel, onPageCleanup, start, go, syncURL, decideHandoff, openHandoffCase, openHandoffDock, consumePreferredCaseTab, manageUsers:()=>queueMicrotask(()=>{openUserManagement();}), configureOIDC,
+    register, renderPanel, onPageCleanup, start, go, syncURL, buildAppURL, decideHandoff, openHandoffCase, openHandoffDock, consumePreferredCaseTab, manageUsers:()=>queueMicrotask(()=>{openUserManagement();}), configureOIDC,
     setContextFocus,
     goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),
     openNodeSettings: () => { workspaceID = ""; saveWorkspaceID(""); syncWorkspaceURL(false, "/settings"); evidenceInvalidated?.("*"); enter(zone); },
@@ -1152,7 +1155,49 @@
     runSchedulerJob, refreshAgentQuota, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
-    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream, patchStageStrip, setCaseTurnActive, requestStopRun, openStopTurnDialog
+    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream, patchStageStrip, setCaseTurnActive, requestStopRun, openStopTurnDialog,
+    getCompanionOrderState: (z, ws, knownJson) => {
+      let known = null;
+      try { known = knownJson ? JSON.parse(knownJson) : null; } catch (_) {}
+      return JSON.stringify(CompanionOrderStore.snapshot(z || zone, (ws == null || ws === "") ? workspaceID : ws, known));
+    },
+    loadCompanionOrder: (z, ws) => {
+      CompanionOrderStore.load(z || zone, (ws == null || ws === "") ? workspaceID : ws).catch(() => {});
+    },
+    saveCompanionOrder: (z, ws, idsJson, knownJson) => {
+      let ids = [], known = null;
+      try { ids = JSON.parse(idsJson || "[]"); } catch (_) {}
+      try { known = knownJson ? JSON.parse(knownJson) : null; } catch (_) {}
+      CompanionOrderStore.save(z || zone, (ws == null || ws === "") ? workspaceID : ws, ids, known).catch(() => {});
+    },
+    resetCompanionOrder: (z, ws) => {
+      CompanionOrderStore.reset(z || zone, (ws == null || ws === "") ? workspaceID : ws).catch(() => {});
+    },
+    importLegacyCompanionOrder: (z, ws, knownJson) => {
+      let known = null;
+      try { known = knownJson ? JSON.parse(knownJson) : null; } catch (_) {}
+      CompanionOrderStore.importLegacy(z || zone, (ws == null || ws === "") ? workspaceID : ws, known).catch(() => {});
+    },
+    dismissLegacyCompanionOrder: (z, ws) => {
+      CompanionOrderStore.dismissLegacy(z || zone, (ws == null || ws === "") ? workspaceID : ws);
+    },
+    sortCompanionIds: (z, ws, idsJson) => {
+      let ids = [];
+      try { ids = JSON.parse(idsJson || "[]"); } catch (_) {}
+      return JSON.stringify(CompanionOrderStore.sortIds(z || zone, (ws == null || ws === "") ? workspaceID : ws, ids));
+    },
+    reorderCompanionIds: (z, ws, allJson, visJson, movedId, targetOrDelta) => {
+      let all = [], vis = [];
+      try { all = JSON.parse(allJson || "[]"); } catch (_) {}
+      try { vis = JSON.parse(visJson || "[]"); } catch (_) {}
+      const parsedTarget = (targetOrDelta === "-1" || targetOrDelta === "1") ? Number(targetOrDelta) : String(targetOrDelta || "");
+      return JSON.stringify(CompanionOrderStore.reorderIds(z || zone, (ws == null || ws === "") ? workspaceID : ws, all, vis, movedId, parsedTarget));
+    },
+    onCompanionOrderChange: (cb) => {
+      if (typeof cb !== "function") return;
+      const unsub = CompanionOrderStore.subscribe(() => { try { cb(); } catch (_) {} });
+      if (typeof onPageCleanup === "function") onPageCleanup(unsub);
+    }
   });
   window.__nervRenderMarkdown = renderMarkdown;
 })();

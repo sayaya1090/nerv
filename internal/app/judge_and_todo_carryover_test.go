@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -157,7 +158,7 @@ func TestSolveCaseAutonomously_JudgeReceivesAutoPRContextAndHarnessWorktree(t *t
 	}
 
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true, Harnesses: []string{"magi"}, BaseURL: "https://gw.local/v1", FallbackModel: "m1"}
-	svc := NewService(st, nil).
+	svc := NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).
 		WithDeploymentTier("hybrid-zones").
 		WithExecutionEngine(cp, nil, map[string]port.DelegateAdapter{"magi": del}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
@@ -255,7 +256,7 @@ func TestSolveCaseAutonomously_VerifiedCaseRerunPreservesTodoIDs(t *testing.T) {
 	}
 
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true, Harnesses: []string{"magi"}, BaseURL: "https://gw.local/v1", FallbackModel: "m1"}
-	svc := NewService(st, nil).
+	svc := NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).
 		WithExecutionEngine(cp, nil, map[string]port.DelegateAdapter{"magi": del}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
 	svc.WithEndpoints([]zone.EndpointProfile{ep})
