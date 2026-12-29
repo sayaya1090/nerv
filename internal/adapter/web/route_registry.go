@@ -210,6 +210,12 @@ var httpRouteDefs = []routeDef{
 		},
 	},
 	{
+		spec: RouteSpec{Method: http.MethodPut, Path: capabilitiesPath, ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin, WorkspaceHandler: (*Server).handleWorkspaceCapabilities},
+		bind: func(s *Server) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) { writeJSONError(w, 400, "workspace required") }
+		},
+	},
+	{
 		spec: RouteSpec{Method: http.MethodPost, Path: capabilityPreviewPath, ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin, WorkspaceHandler: (*Server).previewWorkspaceCapabilities},
 		bind: func(s *Server) http.HandlerFunc {
 			return func(w http.ResponseWriter, r *http.Request) { writeJSONError(w, 400, "workspace required") }

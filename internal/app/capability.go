@@ -15,7 +15,7 @@ var ErrCapabilityDenied = errors.New("capability unavailable")
 
 // CapabilityStore is bound to an authenticated principal and scope. Update
 // supplies fresh grants/resources under the write transaction and publishes
-// the complete replacement only on nil error. Persistence belongs to #1261.
+// the complete replacement only on nil error. The host uses a scope-bound compare-and-swap store.
 type CapabilityStore interface {
 	Update(context.Context, func(c.Snapshot) (map[string]c.Selection, error)) error
 }
@@ -85,15 +85,23 @@ func CheckStageCapabilities(registry *c.Registry, repo string, allowed bool) err
 }
 
 func (s *Service) WithCapabilities(r *c.Registry) {
+	s.WithNodeCapabilities(r, "local")
+}
+
+func (s *Service) WithNodeCapabilities(r *c.Registry, node string) {
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 	s.capabilities = r
+	s.featureNode = node
 }
 
 // Caller holds cfgMu during final validation and the project map update.
 func (s *Service) checkStageLocked(p delivery.Project) error {
 	if s.capabilities == nil || p.WorkspaceID == "" {
 		return nil
+	}
+	if err := s.checkStoredStageLocked(p); err != nil {
+		return err
 	}
 	ws, ok := s.workspaces[p.WorkspaceID]
 	return CheckStageCapabilities(s.capabilities, p.RepoID, ok && s.repos[p.RepoID] != "" && slices.Contains(ws.Repositories, p.RepoID))

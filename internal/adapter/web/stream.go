@@ -349,6 +349,9 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 				}
 				continue
 			}
+			if _, ok := frame.(CapabilityUpdated); ok {
+				continue
+			}
 			if ticket.priv != privSecureManager && s.svc.HasWorkspaces() {
 				return
 			}
@@ -377,6 +380,12 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 
 // Project only output for assigned seats and the ticket's case or private conversation.
 func (s *Server) workspaceStreamFrame(ctx context.Context, ticket streamTicket, frame any) any {
+	if hint, ok := frame.(CapabilityUpdated); ok {
+		if ticket.workspace == "" || ticket.workspace != hint.WorkspaceID || ticket.zone != zone.Secure || hint.Zone != string(ticket.zone) || ticket.life != nil && ticket.life.Err() != nil {
+			return nil
+		}
+		return hint
+	}
 	if event, ok := frame.(map[string]any); ok && event["type"] == "operation.progress" {
 		wsID, _ := event["workspace_id"].(string)
 		if wsID == "" || wsID != ticket.workspace {
@@ -665,4 +674,20 @@ func projectStreamEvent(subscriber zone.Zone, stream string, streamZone zone.Zon
 		}
 	}
 	return env, true
+}
+
+func (s *Server) notifyCapabilityUpdated(event CapabilityUpdated) {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	if s.stream == nil {
+		return
+	}
+	if feed := s.stream.feeds[zone.Secure]; feed != nil {
+		for ch := range feed.listeners {
+			select {
+			case ch <- event:
+			default:
+			}
+		}
+	}
 }

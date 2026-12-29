@@ -341,7 +341,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("invalid builtin feature catalog: %v", err)
 	}
-	svc.WithCapabilities(registry)
+	featureNode := "local"
+	if directory != nil && directory.LocalID() != "" {
+		featureNode = directory.LocalID()
+	}
+	svc.WithNodeCapabilities(registry, featureNode)
 	srv, err := web.NewServer(svc, st, web.Config{
 		Capabilities:            registry,
 		IdentityProvider:        provider,
