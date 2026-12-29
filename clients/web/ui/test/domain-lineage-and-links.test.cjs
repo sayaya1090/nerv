@@ -48,9 +48,9 @@ test('CASE-NERV-648: /agents and /companions provide bidirectional companion dee
 
   assert.match(agentsJava, /workload-row-name is-link/, 'Agents.java workload row name must be a clickable link');
   assert.match(agentsJava, /data-seat-link/, 'Agents.java must tag companion link with data-seat-link');
-  assert.match(agentsJava, /Host\.go\("\/companions\/"/, 'Agents.java must navigate to /companions/{seatId}');
+  assert.match(agentsJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\("\/companions\/"/, 'Agents.java must navigate to /companions/{seatId}');
 
   assert.match(seatsJava, /seat-live-activity-link/, 'Seats.java must style live runtime badge as clickable activity link');
   assert.match(seatsJava, /data-seat-activity-link/, 'Seats.java must tag live activity badge with data-seat-activity-link');
-  assert.match(seatsJava, /Host\.go\("\/agents"\)/, 'Seats.java live activity badge must navigate to /agents');
+  assert.match(seatsJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\("\/agents"\)/, 'Seats.java live activity badge must navigate to /agents');
 });

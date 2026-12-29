@@ -24,8 +24,8 @@ test("CASE-NERV-709: /inbox renders type filter chips (all/case_propose/deploy_a
   }
   assert.match(inboxJava, /approveBtn\.id = "inbox-batch-approve-btn";/);
   assert.match(inboxJava, /deferBtn\.id = "inbox-batch-defer-btn";/);
-  assert.match(inboxJava, /Host\.resolveBatch\(payloadJson, "approve"\)/);
-  assert.match(inboxJava, /Host\.resolveBatch\(payloadJson, "defer"\)/);
+  assert.match(inboxJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.resolveBatch\(payloadJson, "approve"\)/);
+  assert.match(inboxJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.resolveBatch\(payloadJson, "defer"\)/);
 
   assert.match(cardJava, /if \(!compactDrawer && isBatchApproveEligible\(row\)\)/, "only low-risk eligible cards on /inbox page get batch checkboxes");
   assert.match(cardJava, /selWrap\.className = "inbox-batch-select";/);

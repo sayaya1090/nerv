@@ -44,8 +44,13 @@ func (s *Server) genericStage(w http.ResponseWriter, r *http.Request, wc workspa
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	scope := port.FeatureScope{Node: s.settingsNode(), Zone: wc.zone, Workspace: ws}
-	if owner := s.packageOwners[genericStagesPath]; owner != "" {
-		if _, rev := s.packageAccessLocked(r, scope, owner); rev == "" || !wc.isAdmin() {
+	owner := s.packageOwners[genericStagesPath]
+	authorized := func() bool {
+		_, rev := s.packageAccessLocked(r, scope, owner)
+		return rev != "" && wc.isAdmin()
+	}
+	if owner != "" {
+		if r.Method == "GET" && !authorized() {
 			writeJSONError(w, 403, "package unavailable")
 			return
 		}
@@ -83,6 +88,8 @@ func (s *Server) genericStage(w http.ResponseWriter, r *http.Request, wc workspa
 			writeNoStoreJSON(w, 404, map[string]string{"error": "stage not found", "code": "generic_stage_not_found"})
 			return
 		}
+	} else if owner != "" {
+		state, err = s.svc.ChangePackageStage(r.Context(), ws, s.webActorID(r), cmd, authorized)
 	} else {
 		state, err = s.svc.ChangeGenericStage(r.Context(), ws, s.webActorID(r), cmd)
 	}

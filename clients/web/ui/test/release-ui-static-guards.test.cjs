@@ -15,6 +15,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readAllConsoleCss } = require("./read-all-css.cjs");
 const { readModuleJava } = require('./_java_module_reader.cjs');
 
 const uiRoot = path.resolve(__dirname, '..');
@@ -95,7 +96,7 @@ test('CASE-NERV-398: /releases provides one-click copy buttons for candidate SHA
   assert.match(relJava, /execCommand\("copy"\)/, 'copyToClipboard must include execCommand("copy") fallback');
   assert.match(relJava, /releases\.copied/, 'copy button must show localized copied feedback');
 
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(css, /\.rel-branch-copy/);
   assert.match(css, /\.rel-copy-chip\.is-copied/);
 
@@ -117,10 +118,10 @@ test('CASE-NERV-307: releases-ui removes deploy_case_id input (#new-rel-deploy-c
   assert.doesNotMatch(planForm, /deploy_case_id/);
   assert.doesNotMatch(releasesJava, /new-rel-deploy-case/);
   assert.doesNotMatch(releasesJava, /req-deploy-case/);
-  assert.match(releasesJava, /Host\.requestReleaseDeploy\(relId, "", defSha\)/);
+  assert.match(releasesJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.requestReleaseDeploy\(relId, "", defSha\)/);
   assert.doesNotMatch(kanbanJava, /releases\.s069/);
-  assert.match(kanbanJava, /Host\.requestMilestoneWaive\(relId, msId, "", rsn\)/);
-  assert.match(graphJava, /Host\.requestReleaseDeploy\(arId, "", reqSha\)/);
+  assert.match(kanbanJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.requestMilestoneWaive\(relId, msId, "", rsn\)/);
+  assert.match(graphJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.requestReleaseDeploy\(arId, "", reqSha\)/);
   assert.match(wsJs, /\.\.\.\(cleanCase \? \{case_id: cleanCase\} : \{\}\)/);
 });
 
@@ -130,11 +131,11 @@ test('CASE-NERV-307: Inbox.java renders release-scoped deploy_approve and milest
   assert.match(inboxJava, /String refId = str\(row, "ref_id"\)\.trim\(\)/);
   assert.match(inboxJava, /"deploy_approve"\.equals\(kind\) \|\| "milestone_waive"\.equals\(kind\)/);
   assert.match(inboxJava, /"\?milestone=" \+ URL\.encodeQueryString\(/);
-  assert.match(inboxJava, /Host\.go\(relRoute\)/);
+  assert.match(inboxJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\(relRoute\)/);
 });
 
 test('console.css switches release stage dependency graph to vertical column layout on mobile (<=768px)', () => {
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(
     css,
     /@media \(max-width: 768px\)\s*\{[\s\S]*?\.rel-pipe-wrap\s*\{[^}]*overflow-x:\s*visible;[\s\S]*?\.rel-pipe-columns\s*\{[^}]*flex-direction:\s*column;[\s\S]*?\.rel-pipe-col,\s*\.rel-pipe-plan-col\s*\{[^}]*width:\s*100%;/
@@ -190,7 +191,7 @@ test('CASE-NERV-793: ReleaseDetailCard and shell-ui wire predecessor_gap banner 
   assert.match(detailJava, /obj\(row,\s*"predecessor_gap"\)/, 'ReleaseDetailCard must read predecessor_gap from release row');
   assert.match(detailJava, /id\s*=\s*"release-predecessor-gap-banner"/, 'ReleaseDetailCard must render #release-predecessor-gap-banner');
   assert.match(detailJava, /id\s*=\s*"merge-predecessor-release-btn"/, 'ReleaseDetailCard must render #merge-predecessor-release-btn');
-  assert.match(detailJava, /Host\.mergePredecessorRelease\(/, 'ReleaseDetailCard button must invoke Host.mergePredecessorRelease');
+  assert.match(detailJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.mergePredecessorRelease\(/, 'ReleaseDetailCard button must invoke Host.mergePredecessorRelease');
   assert.match(hostJava, /void mergePredecessorRelease\(/, 'Host.java must declare mergePredecessorRelease bridge method');
   assert.match(actionsJs, /function mergePredecessorRelease\(/, '09-manager-actions.js must implement mergePredecessorRelease');
   assert.match(actionsJs, /\/merge-predecessor"/, 'mergePredecessorRelease must POST to /api/releases/{id}/merge-predecessor');

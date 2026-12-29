@@ -1,0 +1,308 @@
+  // CASE-NERV-1288: Package-manifest-driven lazy loader for per-feature JS, CSS, and i18n bundles.
+  // - Single-flight deduplication (0 duplicate requests on concurrent load / revisit)
+  // - Strict same-origin path enforcement (rejects external arbitrary URLs)
+  // - Permission & enabled gating (never loads unregistered, disabled, or unauthorized features)
+  // - Full lifecycle cleanup on disable / unregister / permission revocation
+  const NervPackageLoader = (() => {
+    const loadedFeatures = new Map(); // id -> { cssLoaded, jsLoaded, i18nLang, cleanups: Set<Function> }
+    const inFlight = new Map();       // key -> Promise
+    const metrics = {
+      loads: 0,
+      cssLoads: 0,
+      jsLoads: 0,
+      i18nLoads: 0,
+      deduped: 0,
+      skipped: 0,
+      failures: 0,
+      unloads: 0
+    };
+
+    function validateSameOriginPath(raw) {
+      if (typeof NervExtensionRegistry !== "undefined" && typeof NervExtensionRegistry.isSafeSameOriginPath === "function") {
+        return NervExtensionRegistry.isSafeSameOriginPath(raw);
+      }
+      const s = String(raw || "").trim();
+      if (!s || !s.startsWith("/") || s.startsWith("//")) return false;
+      if (/^(?:[a-z][a-z0-9+.-]*:)/i.test(s)) return false;
+      if (/(?:^|\/)\.\.(?:\/|$)/.test(s.split(/[?#]/)[0])) return false;
+      return true;
+    }
+
+    function canLoadFeature(id) {
+      const key = String(id || "").trim();
+      if (!key) return { ok: false, reason: "empty_id" };
+      if (typeof NervExtensionRegistry !== "undefined") {
+        if (NervExtensionRegistry.isPluginUnregistered(key)) return { ok: false, reason: "unregistered" };
+        if (!NervExtensionRegistry.isPluginEnabled(key)) return { ok: false, reason: "disabled" };
+        if (typeof NervExtensionRegistry.isHostAllowed === "function" && !NervExtensionRegistry.isHostAllowed(key)) {
+          return { ok: false, reason: "unauthorized" };
+        }
+      }
+      return { ok: true, reason: "" };
+    }
+
+    function withBase(relPath) {
+      const basePrefix = typeof BASE === "string" ? BASE : "";
+      return basePrefix + relPath;
+    }
+
+    function loadCssOnce(id, cssPath) {
+      if (!validateSameOriginPath(cssPath)) {
+        return Promise.reject(new Error(`Rejected external CSS path for ${id}: ${cssPath}`));
+      }
+      const existing = typeof document !== "undefined"
+        ? document.head?.querySelector(`link[data-nerv-pkg-css="${id}"]`)
+        : null;
+      if (existing && existing.dataset.loaded === "1") {
+        metrics.deduped++;
+        return Promise.resolve({ deduped: true });
+      }
+      const key = `css:${id}:${cssPath}`;
+      if (inFlight.has(key)) {
+        metrics.deduped++;
+        return inFlight.get(key);
+      }
+      if (typeof document === "undefined" || !document.head) {
+        return Promise.resolve({ skipped: true });
+      }
+      const p = new Promise((resolve, reject) => {
+        const link = existing || document.createElement("link");
+        link.rel = "stylesheet";
+        link.dataset.nervPkgCss = id;
+        link.href = withBase(cssPath);
+        link.onload = () => {
+          link.dataset.loaded = "1";
+          metrics.cssLoads++;
+          inFlight.delete(key);
+          resolve({ loaded: true });
+        };
+        link.onerror = () => {
+          link.remove();
+          metrics.failures++;
+          inFlight.delete(key);
+          reject(new Error(`Failed to load CSS package for ${id}: ${cssPath}`));
+        };
+        if (!existing) document.head.append(link);
+      });
+      inFlight.set(key, p);
+      return p;
+    }
+
+    function loadJsOnce(id, jsPath) {
+      if (!validateSameOriginPath(jsPath)) {
+        return Promise.reject(new Error(`Rejected external JS path for ${id}: ${jsPath}`));
+      }
+      const existing = typeof document !== "undefined"
+        ? document.head?.querySelector(`script[data-nerv-pkg-js="${id}"]`)
+        : null;
+      if (existing && existing.dataset.loaded === "1") {
+        metrics.deduped++;
+        return Promise.resolve({ deduped: true });
+      }
+      const key = `js:${id}:${jsPath}`;
+      if (inFlight.has(key)) {
+        metrics.deduped++;
+        return inFlight.get(key);
+      }
+      if (typeof document === "undefined" || !document.head) {
+        return Promise.resolve({ skipped: true });
+      }
+      const p = new Promise((resolve, reject) => {
+        const script = existing || document.createElement("script");
+        script.dataset.nervPkgJs = id;
+        script.src = withBase(jsPath);
+        script.onload = () => {
+          script.dataset.loaded = "1";
+          metrics.jsLoads++;
+          inFlight.delete(key);
+          resolve({ loaded: true });
+        };
+        script.onerror = () => {
+          script.remove();
+          metrics.failures++;
+          inFlight.delete(key);
+          reject(new Error(`Failed to load JS package for ${id}: ${jsPath}`));
+        };
+        if (!existing) document.head.append(script);
+      });
+      inFlight.set(key, p);
+      return p;
+    }
+
+    function loadI18nOnce(id, templatePath, locale) {
+      const targetLang = String(locale || (typeof lang === "string" ? lang : "ko") || "ko");
+      const i18nPath = String(templatePath || "").replace("{lang}", encodeURIComponent(targetLang));
+      if (!validateSameOriginPath(i18nPath)) {
+        return Promise.reject(new Error(`Rejected external i18n path for ${id}: ${i18nPath}`));
+      }
+      const st = loadedFeatures.get(id);
+      if (st && st.i18nLang === targetLang) {
+        metrics.deduped++;
+        return Promise.resolve({ deduped: true });
+      }
+      const key = `i18n:${id}:${targetLang}`;
+      if (inFlight.has(key)) {
+        metrics.deduped++;
+        return inFlight.get(key);
+      }
+      if (typeof fetch !== "function") {
+        return Promise.resolve({ skipped: true });
+      }
+      const p = fetch(withBase(i18nPath), { credentials: "omit", cache: "no-store" })
+        .then(res => {
+          if (res.status === 404) return null; // Legacy server without split i18n bundle
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+        .then(json => {
+          if (json && typeof json === "object") {
+            if (typeof labels !== "undefined" && labels && typeof labels === "object") {
+              Object.assign(labels, json);
+            }
+            if (typeof window !== "undefined") {
+              window.__nerv_labels = Object.freeze(Object.assign({}, window.__nerv_labels || {}, json));
+            }
+            metrics.i18nLoads++;
+          }
+          const cur = loadedFeatures.get(id) || { cssLoaded: false, jsLoaded: false, i18nLang: "", cleanups: new Set() };
+          cur.i18nLang = targetLang;
+          loadedFeatures.set(id, cur);
+          inFlight.delete(key);
+          return { loaded: Boolean(json) };
+        })
+        .catch(err => {
+          metrics.failures++;
+          inFlight.delete(key);
+          throw err;
+        });
+      inFlight.set(key, p);
+      return p;
+    }
+
+    async function ensureFeaturePackage(id, opts = {}) {
+      const key = String(id || "").trim();
+      const gate = canLoadFeature(key);
+      if (!gate.ok) {
+        metrics.skipped++;
+        return { skipped: true, reason: gate.reason };
+      }
+      const spec = opts.spec || (typeof NervExtensionRegistry !== "undefined" ? NervExtensionRegistry.getPackageSpec(key) : null);
+      if (!spec) return { skipped: true, reason: "no_package_spec" };
+
+      const targetLang = String(opts.lang || (typeof lang === "string" ? lang : "ko") || "ko");
+      const existingState = loadedFeatures.get(key);
+      const needsCss = Boolean(spec.css_path) && !(existingState && existingState.cssLoaded);
+      const needsJs = Boolean(spec.bundle_path) && !(existingState && existingState.jsLoaded);
+      const needsI18n = Boolean(spec.i18n_path) && !(existingState && existingState.i18nLang === targetLang);
+
+      if (!needsCss && !needsJs && !needsI18n) {
+        metrics.deduped++;
+        return { loaded: true, deduped: true };
+      }
+
+      const flightKey = `pkg:${key}:${targetLang}`;
+      if (inFlight.has(flightKey)) {
+        metrics.deduped++;
+        return inFlight.get(flightKey);
+      }
+
+      const run = (async () => {
+        const tasks = [];
+        if (needsCss) tasks.push(loadCssOnce(key, spec.css_path));
+        if (needsI18n) tasks.push(loadI18nOnce(key, spec.i18n_path, targetLang));
+        if (needsJs) tasks.push(loadJsOnce(key, spec.bundle_path));
+        await Promise.all(tasks);
+        const cur = loadedFeatures.get(key) || { cssLoaded: false, jsLoaded: false, i18nLang: "", cleanups: new Set() };
+        if (spec.css_path) cur.cssLoaded = true;
+        if (spec.bundle_path) cur.jsLoaded = true;
+        if (spec.i18n_path) cur.i18nLang = targetLang;
+        loadedFeatures.set(key, cur);
+        metrics.loads++;
+        return { loaded: true, deduped: false };
+      })().finally(() => {
+        inFlight.delete(flightKey);
+      });
+
+      inFlight.set(flightKey, run);
+      return run;
+    }
+
+    function registerCleanup(id, fn) {
+      const key = String(id || "").trim();
+      if (!key || typeof fn !== "function") return () => {};
+      const cur = loadedFeatures.get(key) || { cssLoaded: false, jsLoaded: false, i18nLang: "", cleanups: new Set() };
+      cur.cleanups.add(fn);
+      loadedFeatures.set(key, cur);
+      return () => cur.cleanups.delete(fn);
+    }
+
+    function unloadFeaturePackage(id) {
+      const key = String(id || "").trim();
+      if (!key) return false;
+      let cleaned = false;
+      if (typeof document !== "undefined" && document.head) {
+        const cssEl = document.head.querySelector(`link[data-nerv-pkg-css="${key}"]`);
+        if (cssEl) { cssEl.remove(); cleaned = true; }
+      }
+      const st = loadedFeatures.get(key);
+      if (st) {
+        for (const fn of st.cleanups) {
+          try { fn(); } catch (_) { /* isolate cleanup errors */ }
+        }
+        st.cleanups.clear();
+        loadedFeatures.delete(key);
+        cleaned = true;
+      }
+      for (const k of [...inFlight.keys()]) {
+        if (k.startsWith(`pkg:${key}:`) || k.startsWith(`css:${key}:`) || k.startsWith(`js:${key}:`) || k.startsWith(`i18n:${key}:`)) {
+          inFlight.delete(k);
+        }
+      }
+      if (cleaned) metrics.unloads++;
+      return cleaned;
+    }
+
+    async function reloadLoadedFeatureI18n(nextLang) {
+      const targetLang = String(nextLang || "ko");
+      const tasks = [];
+      for (const [id] of loadedFeatures.entries()) {
+        if (!canLoadFeature(id).ok) continue;
+        const spec = typeof NervExtensionRegistry !== "undefined" ? NervExtensionRegistry.getPackageSpec(id) : null;
+        if (spec && spec.i18n_path) {
+          tasks.push(loadI18nOnce(id, spec.i18n_path, targetLang).catch(() => null));
+        }
+      }
+      await Promise.all(tasks);
+    }
+
+    function getMetrics() {
+      return {
+        ...metrics,
+        loadedIds: [...loadedFeatures.keys()].sort(),
+        inFlightCount: inFlight.size
+      };
+    }
+
+    if (typeof NervExtensionRegistry !== "undefined" && typeof NervExtensionRegistry.subscribe === "function") {
+      NervExtensionRegistry.subscribe(ev => {
+        if (!ev) return;
+        if (ev.type === "unregister" || (ev.type === "toggle" && ev.enabled === false)) {
+          unloadFeaturePackage(ev.id);
+        } else if (ev.type === "manifest" && Array.isArray(ev.disabled)) {
+          for (const id of ev.disabled) unloadFeaturePackage(id);
+        }
+      });
+    }
+
+    return Object.freeze({
+      validateSameOriginPath,
+      canLoadFeature,
+      ensureFeaturePackage,
+      registerCleanup,
+      unloadFeaturePackage,
+      reloadLoadedFeatureI18n,
+      getMetrics
+    });
+  })();
+  if (typeof globalThis !== "undefined") globalThis.NervPackageLoader = NervPackageLoader;
+  if (typeof window !== "undefined") window.NervPackageLoader = NervPackageLoader;

@@ -527,3 +527,21 @@
       }
     }
   }
+
+  // CASE-NERV-1276: Register Releases & Peers as an independent Feature Plugin module
+  // receiving explicit Shell Plugin Context ports for snapshot & deactivation lifecycle.
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.attachFeatureModule("releases", {
+      onSnapshot({ body, draw, detail, zone: activeZone, ctx }) {
+        if (ctx?.state?.setMountedReleases) {
+          ctx.state.setMountedReleases({ body, draw, detail, zone: activeZone });
+        } else {
+          mountedReleases = { body, draw, detail, zone: activeZone };
+        }
+      },
+      onDeactivate(ctx) {
+        if (ctx?.state?.setMountedReleases) ctx.state.setMountedReleases(undefined);
+        else mountedReleases = undefined;
+      }
+    });
+  }

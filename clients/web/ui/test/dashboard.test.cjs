@@ -364,7 +364,7 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semant
   assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="warn"\]/);
   assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="error"\]/);
   assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="neutral"\]/);
-  assert.match(dashCss, /\[data-theme="dark"\] \.dash/);
+  assert.match(dashCss, /:root\[color-theme="dark"\] \.dash/);
   assert.match(dashCss, /\.dash-actions \.dash-row\[data-tone="error"\]/);
   assert.match(dashCss, /\.dash-release-state-badge\[data-tone="done"\]/);
   assert.match(dashCss, /\.dash-gate-progress \.dash-gate-bar\[data-tone="failed"\]/);
@@ -375,6 +375,53 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semant
   for (const key of ['dashboard.moreBlockers', 'dashboard.viewAllReleases', 'dashboard.blockersCount', 'dashboard.moreReleases', 'dashboard.moreStages']) {
     assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
     assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
+});
+
+test('CASE-NERV-1283: dashboard cards adopt NERV HUD sharp shape tokens, corner reticle, section header counts, and color-theme dark selectors', () => {
+  const dashCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/css/23-dashboard.css'), 'utf8');
+  const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+
+  // Must use MD3/NERV shape tokens (0px in NERV theme) instead of hardcoded rounded radii
+  assert.doesNotMatch(dashCss, /border-radius\s*:\s*(?:7|12|14|16|20|22)px/, '23-dashboard.css must not hardcode rounded px radii');
+  assert.doesNotMatch(dashCss, /--md-sys-shape-corner-full|9999px/, '23-dashboard.css must not use pill 9999px radii on NERV HUD badges');
+  assert.match(dashCss, /\.dash-box\s*\{[\s\S]*?border-radius:\s*var\(--md-sys-shape-corner-large,\s*0px\)/, '.dash-box must use shape-corner-large token');
+  assert.match(dashCss, /\.dash-box::before\s*\{[\s\S]*?border-top:\s*2px solid var\(--nerv-orange/, '.dash-box must render NERV tactical corner bracket');
+  assert.match(dashCss, /:root\[color-theme="dark"\] \.dash\s*\{/, 'dark theme must match color-theme="dark"');
+  assert.match(dashCss, /:root:not\(\[color-theme="light"\]\) \.dash\s*\{/, 'prefers-color-scheme dark must guard color-theme="light"');
+  assert.doesNotMatch(dashCss, /data-theme/, '23-dashboard.css must not use data-theme');
+  assert.match(dashJs, /dash-section-count/, '16-dashboard.js must render section count badges in dashboard-actions and dashboard-releases headers');
+
+  // IA & operator workflow improvements: eyebrow HUD headers, mobile priority order, filter reset, inbox shortcut, structured empty/error states
+  assert.match(dashJs, /add\(flowHead,\s*"p",\s*"eyebrow",\s*"WORK FLOW"\)/);
+  assert.match(dashJs, /add\(titleStack,\s*"p",\s*"eyebrow",\s*"ACTION REQUIRED"\)/);
+  assert.match(dashJs, /add\(titleStack,\s*"p",\s*"eyebrow",\s*"RELEASE PIPELINE"\)/);
+  assert.match(dashJs, /dash-filter-reset-btn/, 'active filters must expose one-click reset button');
+  assert.match(dashJs, /dashboard\.openInbox/, 'Action Required header must expose direct Decision Inbox shortcut');
+  assert.match(dashJs, /dash-empty-state/, 'empty sections must render structured tactical empty state');
+  assert.match(dashJs, /dash-error-state/, 'error sections must render structured error state with inline retry');
+  assert.match(dashCss, /@media\(max-width:880px\)[\s\S]*\.dash-grid\s*>\s*\.dash-actions\s*\{\s*order:\s*-1;\s*\}/, 'mobile must promote urgent Action Required above Work Flow & Releases');
+
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+  for (const key of ['dashboard.openInbox', 'dashboard.resetFilters', 'dashboard.retry', 'dashboard.urgentCount', 'dashboard.blockedSummary']) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
+});
+
+test('CASE-NERV-1279: dashboard and all shell CSS use color-theme attribute selectors with zero data-theme typos', () => {
+  const cssDir = path.join(__dirname, '../shell-ui/src/main/webapp/css');
+  const dashCss = fs.readFileSync(path.join(cssDir, '23-dashboard.css'), 'utf8');
+  const bundledCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  assert.match(dashCss, /:root\[color-theme="dark"\] \.dash\s*\{/, '23-dashboard.css must match :root[color-theme="dark"] .dash');
+  assert.match(dashCss, /@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[color-theme="light"\]\) \.dash\s*\{/, '23-dashboard.css must guard prefers-color-scheme with :root:not([color-theme="light"]) .dash');
+  assert.doesNotMatch(bundledCss, /data-theme/, 'assembled console.css must not contain data-theme selectors');
+
+  for (const file of fs.readdirSync(cssDir).filter(f => f.endsWith('.css'))) {
+    const src = fs.readFileSync(path.join(cssDir, file), 'utf8');
+    assert.doesNotMatch(src, /data-theme/, `${file} must use color-theme instead of data-theme`);
   }
 });
 

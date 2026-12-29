@@ -38,6 +38,17 @@ import java.util.function.Consumer;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Inbox implements EntryPoint {
+    final InboxGateway gateway;
+    static InboxGateway currentGateway = new HostInboxGateway();
+
+    public Inbox() {
+        this(new HostInboxGateway());
+    }
+
+    Inbox(InboxGateway gateway) {
+        this.gateway = gateway != null ? gateway : new HostInboxGateway();
+        currentGateway = this.gateway;
+    }
     enum InboxSurface {
         PAGE,
         DRAWER;
@@ -206,10 +217,10 @@ public class Inbox implements EntryPoint {
         if (inv$ != null) {
             inv$.subscribe(this::clearToken);
         } else {
-            Host.onEvidenceInvalidated(this::clearToken);
+            Inbox.currentGateway.onEvidenceInvalidated(this::clearToken);
         }
-        Host.register("inbox", this::render);
-        Host.register("inbox_drawer", this::renderDrawer);
+        Inbox.currentGateway.register("inbox", this::render);
+        Inbox.currentGateway.register("inbox_drawer", this::renderDrawer);
     }
 
     boolean hasFreshToken(String cardKey) {
@@ -595,7 +606,7 @@ public class Inbox implements EntryPoint {
                     selectedBatchKeys.removeAll(currentVisibleBatchKeys);
                     syncAllBatchCheckboxesInPlace();
                     syncBatchToolbar();
-                    Host.resolveBatch(payloadJson, "approve");
+                    Inbox.currentGateway.resolveBatch(payloadJson, "approve");
                 }
             });
 
@@ -605,7 +616,7 @@ public class Inbox implements EntryPoint {
                     selectedBatchKeys.removeAll(currentVisibleBatchKeys);
                     syncAllBatchCheckboxesInPlace();
                     syncBatchToolbar();
-                    Host.resolveBatch(payloadJson, "defer");
+                    Inbox.currentGateway.resolveBatch(payloadJson, "defer");
                 }
             });
         } else {

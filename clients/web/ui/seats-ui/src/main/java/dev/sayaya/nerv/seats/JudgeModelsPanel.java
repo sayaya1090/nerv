@@ -107,7 +107,7 @@ final class JudgeModelsPanel {
                 right.className = "ci-check-meta";
                 HTMLElement delBtn = add(right, "md-text-button", Labels.t("seats.judgeDelete", "제거"));
                 Icons.slot(delBtn, "icon", Icons.TRASH_CAN);
-                delBtn.addEventListener("click", evt -> Host.saveJudge(jz, "", "", "", true));
+                delBtn.addEventListener("click", evt -> Seats.currentGateway.saveJudge(jz, "", "", "", true));
             }
         }
 
@@ -194,7 +194,7 @@ final class JudgeModelsPanel {
                 delSelect.focus();
                 return;
             }
-            Host.saveJudge(curZone.isEmpty() ? "secure" : curZone, pickedDel, pickedModel, fieldValue(featInput), false);
+            Seats.currentGateway.saveJudge(curZone.isEmpty() ? "secure" : curZone, pickedDel, pickedModel, fieldValue(featInput), false);
         }, true, Icons.CHECK, false).id = "submit-judge-agent";
 
         HTMLElement diagSlot = add(panel, "div", "");
@@ -268,7 +268,7 @@ final class JudgeModelsPanel {
             if (curZone.isEmpty()) curZone = "secure";
             diagBtn.setAttribute("disabled", "");
             host.judgeOpen = true;
-            Host.diagnoseRoleGaps(curZone, json -> {
+            Seats.currentGateway.diagnoseRoleGaps(curZone, json -> {
                 diagBtn.removeAttribute("disabled");
                 JSONObject parsed = parse(json);
                 if (parsed != null && !str(parsed, "summary").isEmpty()) {
@@ -365,7 +365,7 @@ final class JudgeModelsPanel {
                 propBtn.className = "org-opt-propose-btn";
                 propBtn.addEventListener("click", ev -> {
                     propBtn.setAttribute("disabled", "");
-                    Host.submitOrgProposal(draft.toString(), resJson -> {
+                    Seats.currentGateway.submitOrgProposal(draft.toString(), resJson -> {
                         propBtn.removeAttribute("disabled");
                         JSONObject res = parse(resJson);
                         if (res != null && !str(res, "proposal_id").isEmpty()) {
@@ -384,7 +384,7 @@ final class JudgeModelsPanel {
             if (curZone.isEmpty()) curZone = "secure";
             orgOptBtn.setAttribute("disabled", "");
             host.judgeOpen = true;
-            Host.diagnoseOrgOptimization("{\"zone\":\"" + curZone + "\"}", json -> {
+            Seats.currentGateway.diagnoseOrgOptimization("{\"zone\":\"" + curZone + "\"}", json -> {
                 orgOptBtn.removeAttribute("disabled");
                 JSONObject parsed = parse(json);
                 if (parsed != null && !str(parsed, "snapshot_id").isEmpty()) {

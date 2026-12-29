@@ -26,7 +26,7 @@ final class AgentsSchedulerPanel {
     HTMLElement render(JSONObject payload, JSONObject sched) {
         if (sched == null) return null;
         List<JSONValue> routines = values(sched, "routines");
-        boolean canManage = Host.canManage()
+        boolean canManage = Agents.currentGateway.canManage()
                 || bool(payload, "can_manage_workspace_agents")
                 || (bool(payload, "node_admin") && "secure".equalsIgnoreCase(str(payload, "zone")));
         if (routines.isEmpty() && !canManage) return null;
@@ -112,7 +112,7 @@ final class AgentsSchedulerPanel {
             actions.className = "scheduler-summary-actions";
             HTMLElement manageBtn = actionWithIcon(actions,
                     Labels.t("agents.routinesManageLink", "업무 › 루틴에서 관리"),
-                    () -> Host.go("/work/routines"),
+                    () -> Agents.currentGateway.go("/work/routines"),
                     false, Icons.EXTERNAL_LINK, false);
             manageBtn.id = "scheduler-manage-routines-btn";
         }, fTotal, fActive, fPaused, fWarn, canManage);

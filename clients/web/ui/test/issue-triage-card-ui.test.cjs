@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readAllConsoleCss } = require("./read-all-css.cjs");
 
 const root = path.resolve(__dirname, '..', '..', '..', '..');
 const panelPath = path.join(root, 'clients/web/ui/cases-ui/src/main/java/dev/sayaya/nerv/cases/IssueTriagePanel.java');
@@ -31,12 +32,11 @@ test('CASE-244/247: IssueTriagePanel uses inline handling chips with MD3 primary
     assert.match(src, /cBody\.className = "close-issue-body";/);
     assert.match(src, /cFooter\.className = "close-issue-footer";/);
 
-    for (const file of [cssSourcePath, cssPath]) {
-        const css = fs.readFileSync(file, 'utf8');
+    for (const [label, css] of [[path.basename(cssSourcePath), fs.readFileSync(cssSourcePath, 'utf8')], ['console.css+packages', readAllConsoleCss(path.resolve(__dirname, '..'))]]) {
         assert.doesNotMatch(
             css,
             /var\(--(?:accent|border|muted|text|surface-2)\b/,
-            `${path.basename(file)} must not reference undefined CSS custom properties`
+            `${label} must not reference undefined CSS custom properties`
         );
         assert.match(css, /\.issue-triage-head \.ext-links\s*\{/);
         assert.match(css, /\.issue-triage-excerpt\.is-clamped\s*\{[^}]*calc\(1\.48em \* 7 \+ 8px\)[^}]*82%/s);

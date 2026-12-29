@@ -456,3 +456,36 @@
       body.append(errEl);
     }
   }
+
+  // CASE-NERV-1276: Register Decision Inbox as an independent Feature Plugin module
+  // using explicit Shell Plugin Context ports and declarative drawer extension point.
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.attachFeatureModule("inbox", {
+      drawer: {
+        id: "inbox-drawer",
+        slot: "toolbar",
+        order: 10,
+        sync({ menus: effectiveMenus, zone: activeZone }) {
+          const inboxMenu = Array.isArray(effectiveMenus) ? effectiveMenus.find(m => m.id === "inbox") : null;
+          syncInboxDrawerToggle(inboxMenu ? Number(inboxMenu.badge || 0) : 0, Boolean(inboxMenu) && activeZone === "secure");
+        },
+        close() {
+          closeInboxDrawer({ skipFocusRestore: true });
+          syncInboxDrawerToggle(0, false);
+        }
+      },
+      onSnapshot({ source, ctx }) {
+        const subject = ctx?.stores?.inbox$?.() || inboxState$;
+        subject?.next({ payloadText: source });
+      },
+      onDeactivate(ctx) {
+        closeInboxDrawer({ skipFocusRestore: true });
+        syncInboxDrawerToggle(0, false);
+        const body = ctx?.ui?.$("inbox-drawer-body") || $("inbox-drawer-body");
+        if (body) {
+          body.replaceChildren();
+          delete body.dataset.inboxSnapshot;
+        }
+      }
+    });
+  }

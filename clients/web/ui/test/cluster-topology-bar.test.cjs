@@ -29,7 +29,7 @@ test('CASE-NERV-650: /agents and /settings peer panel wire ClusterTopologyBar wi
 
   assert.match(agentsJava, /ClusterTopologyBar\.render/, 'Agents.java must render ClusterTopologyBar');
   assert.match(agentsJava, /"cluster_topology"/, 'Agents.java must read cluster_topology from /api/agents');
-  assert.match(agentsJava, /Host\.go\("\/inbox"\)/, 'Agents.java topology handoff badge must navigate to /inbox');
+  assert.match(agentsJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\("\/inbox"\)/, 'Agents.java topology handoff badge must navigate to /inbox');
 
   assert.match(peersJava, /ClusterTopologyBar\.render/, 'SettingsPeersPanel.java must render ClusterTopologyBar');
   assert.match(peersJava, /data-peer-card/, 'SettingsPeersPanel.java must tag peer cards with data-peer-card for scroll focus');

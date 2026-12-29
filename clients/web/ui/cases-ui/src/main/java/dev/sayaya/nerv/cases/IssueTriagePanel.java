@@ -122,7 +122,7 @@ final class IssueTriagePanel {
                         }
                     }
                 }
-                Host.syncWorkspaceIssues();
+                Cases.currentGateway.syncWorkspaceIssues();
             }, false, Icons.ARROWS_ROTATE, false);
             syncBtnRef[0] = syncBtn;
             syncBtn.id = "sync-issues-btn";
@@ -260,7 +260,7 @@ final class IssueTriagePanel {
                         host.triageOpen = true;
                         host.selectedIssueIds.remove(iid);
                         if (syncBulkRef[0] != null) syncBulkRef[0].run();
-                        Host.closeIssue(iid, body.toString());
+                        Cases.currentGateway.closeIssue(iid, body.toString());
                     });
                 }
 
@@ -366,7 +366,7 @@ final class IssueTriagePanel {
                         JSONArray ids = new JSONArray();
                         ids.set(0, new JSONString(iid));
                         body.put("issue_ids", ids);
-                        Host.triageIssues(body.toString());
+                        Cases.currentGateway.triageIssues(body.toString());
                     });
                 }
                 if (!finalized) {
@@ -446,7 +446,7 @@ final class IssueTriagePanel {
                         body.put("push_external", JSONBoolean.getInstance(pushExtCb != null && isChecked(pushExtCb)));
                         host.triageOpen = true;
                         host.selectedIssueIds.remove(iid);
-                        Host.closeIssue(iid, body.toString());
+                        Cases.currentGateway.closeIssue(iid, body.toString());
                     }, false, Icons.CIRCLE_CHECK_SOLID, false);
                     closeBtn.classList.add("submit-close-issue");
                     row.appendChild(closeBox);
@@ -457,7 +457,7 @@ final class IssueTriagePanel {
             });
         };
         renderRowsRef[0].run();
-        boolean canOperateTriage = Host.canManage() || bool(payload, "can_create_workspace_case");
+        boolean canOperateTriage = Cases.currentGateway.canManage() || bool(payload, "can_create_workspace_case");
         if (!canOperateTriage) {
             root().appendChild(panel);
             return;
@@ -508,7 +508,7 @@ final class IssueTriagePanel {
             body.put("issue_ids", idsArr);
             host.selectedIssueIds.clear();
             host.triageOpen = true;
-            Host.proposeIssues(body.toString());
+            Cases.currentGateway.proposeIssues(body.toString());
         }, true, Icons.LIGHTBULB, false);
         proposeBtn.id = "submit-propose-issues";
         proposeBtn.setAttribute("title", Labels.t("cases.s182", "체크한 이슈가 있으면 묶어서 한 건으로 제안하고, 없으면 미연결 이슈 전체를 결정 수신함에 제안합니다."));
@@ -580,7 +580,7 @@ final class IssueTriagePanel {
                 body.put("case_id", new JSONString(targetCid));
                 host.selectedIssueIds.clear();
                 host.triageOpen = true;
-                Host.triageIssues(body.toString());
+                Cases.currentGateway.triageIssues(body.toString());
             }, true, Icons.ARROW_RIGHT, false);
             assignBtn.id = "submit-assign-issues";
             assignBtnHolder[0] = assignBtn;
@@ -716,7 +716,7 @@ final class IssueTriagePanel {
             body.put("auto_investigate", JSONBoolean.getInstance(true));
             host.selectedIssueIds.clear();
             host.triageOpen = true;
-            Host.triageIssues(body.toString());
+            Cases.currentGateway.triageIssues(body.toString());
         }, true, Icons.PLUS, false);
         bundleBtn.id = "submit-bundle-issues";
 

@@ -314,7 +314,7 @@ final class ReleasePlanForm {
             host.hydratedEditReleaseId = "";
             host.clearReleaseDraftInputs();
             host.planOpen = false;
-            Host.go("/releases");
+            Releases.currentGateway.go("/releases");
         }, false, Icons.ARROW_LEFT, false).id = "rel-back-btn";
 
         HTMLElement panel = (HTMLElement) DomGlobal.document.createElement("section");
@@ -853,8 +853,8 @@ final class ReleasePlanForm {
                 if (proposal.hasReview()) proposal.addTo(patch);
                 appendCustomGatesToPayload(patch, previousPlan, null, fieldValue(dateInput).trim());
                 host.customPlanGates.clear();
-                Host.updateReleasePlan(targetEditId, patch.toString());
-                Host.go("/releases");
+                Releases.currentGateway.updateReleasePlan(targetEditId, patch.toString());
+                Releases.currentGateway.go("/releases");
             }, true, Icons.CIRCLE_CHECK_SOLID, false).id = "submit-new-release";
             action(actions, Labels.t("releases.plan.cancelEdit", "수정 취소"), () -> {
                 host.editingReleaseId = "";
@@ -863,7 +863,7 @@ final class ReleasePlanForm {
                 host.planOpen = false;
                 host.selectedCases.clear();
                 host.selectedRepo = "";
-                Host.go("/releases");
+                Releases.currentGateway.go("/releases");
             }, false);
         } else {
             final HTMLElement[] submitBtnRef = new HTMLElement[1];
@@ -951,15 +951,15 @@ final class ReleasePlanForm {
                 } else {
                     host.releaseScopeAll = true;
                 }
-                Host.planRelease(body.toString());
-                Host.go("/releases");
+                Releases.currentGateway.planRelease(body.toString());
+                Releases.currentGateway.go("/releases");
             }, true, Icons.PLUS, false);
             submitBtnRef[0].id = "submit-new-release";
             action(actions, Labels.t("releases.proj.cancel", "취소"), () -> {
                 clearFailedReleaseDraft();
                 host.clearReleaseDraftInputs();
                 host.planOpen = false;
-                Host.go("/releases");
+                Releases.currentGateway.go("/releases");
             }, false);
         }
 

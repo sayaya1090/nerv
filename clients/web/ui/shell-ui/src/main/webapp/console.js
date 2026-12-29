@@ -331,6 +331,9 @@
     labels = pack && typeof pack === "object" ? pack : {};
     lang = next;
     window.__nerv_labels = Object.freeze({...labels});
+    if (typeof NervPackageLoader !== "undefined" && typeof NervPackageLoader.reloadLoadedFeatureI18n === "function") {
+      await NervPackageLoader.reloadLoadedFeatureI18n(lang);
+    }
     document.documentElement.lang = lang;
     applyStaticLabels();
     if (!zone && typeof syncDocumentTitle === "function") syncDocumentTitle({signedOut: true});
@@ -448,10 +451,43 @@
     liveEvents.pipe(rx.filter(e => e && e.type === "capability.updated"))
       .subscribe(e => {
         etagCache.clear();
+        if (typeof syncHostCapabilitiesManifest === "function") {
+          syncHostCapabilitiesManifest({ force: true });
+        }
         if (typeof NervSettingsCapabilities !== "undefined") {
           NervSettingsCapabilities.handleCapabilityUpdatedEvent(e.data || e);
         }
       });
+  }
+
+  // CASE-NERV-1288: Explicit bridge for lazy-loaded feature JS bundles (same-origin /packages/*)
+  if (typeof window !== "undefined") {
+    window.__nervPackageBridge = Object.freeze({
+      request: (path, options) => request(path, options),
+      t: (key, fallback, params) => t(key, fallback, params),
+      showToast: (msg, opts) => (typeof showToast === "function" ? showToast(msg, opts) : undefined),
+      getZone: () => zone,
+      getWorkspaceId: () => workspaceID,
+      getLang: () => lang
+    });
+  }
+
+  let hostCapSyncKey = "";
+  async function syncHostCapabilitiesManifest(opts = {}) {
+    if (!zone || typeof NervExtensionRegistry === "undefined" || typeof NervExtensionRegistry.applyHostPackageManifest !== "function") return null;
+    const key = `${zone}|${workspaceID || ""}`;
+    if (!opts.force && hostCapSyncKey === key) return null;
+    hostCapSyncKey = key;
+    const qs = `?zone=${encodeURIComponent(zone)}` + (workspaceID ? `&workspace_id=${encodeURIComponent(workspaceID)}` : "");
+    try {
+      const data = await request("/api/capabilities" + qs, { skipEtag: Boolean(opts.force) });
+      if (data && typeof data === "object" && Array.isArray(data.features)) {
+        return NervExtensionRegistry.applyHostPackageManifest(data);
+      }
+    } catch (_) {
+      // Legacy servers without /api/capabilities stay compatible via /api/menus manifest.
+    }
+    return null;
   }
 
   const etagCache = new Map();
@@ -1150,12 +1186,14 @@
     workspace: WorkspaceStore,
     companionOrder: CompanionOrderStore,
   });
-  // CASE-NERV-1252: Declarative UI Extension Point Registry (zero DOM dependencies).
-  // Separates Core Shell (router/nav/slot host) from Feature Plugins (routes, menus, dashboard widgets, onboarding).
+  // CASE-NERV-1252 / CASE-NERV-1276: Declarative UI Extension Point Registry (zero DOM dependencies).
+  // Separates Core Shell (router/nav/slot host) from Feature Plugins (routes, menus, subtabs, drawers,
+  // action slots, dashboard widgets, entity links, onboarding, and lifecycle hooks).
   // Metadata fields (id, order, depends_on, permissions, extension_points) align with #1220 / #1221.
   const NervExtensionRegistry = (() => {
     const plugins = new Map();
     const unregistered = new Map();
+    const featureModules = new Map();
     const listeners = new Set();
 
     function safeDecode(value) {
@@ -1213,18 +1251,92 @@
       }
     }
 
+    function normalizeEntityLinks(raw) {
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter(e => e && typeof e === "object" && e.kind && e.prefix)
+        .map(e => ({
+          kind: String(e.kind).trim(),
+          prefix: String(e.prefix).trim(),
+          pattern: e.pattern instanceof RegExp ? e.pattern : new RegExp("^" + String(e.prefix).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[A-Za-z0-9._-]+$"),
+          routeForId: typeof e.routeForId === "function" ? e.routeForId : null
+        }));
+    }
+
+    function normalizeSubtab(raw, fallbackId, fallbackOrder) {
+      if (!raw || typeof raw !== "object" || !raw.group) return null;
+      return {
+        id: String(raw.id || fallbackId).trim(),
+        group: String(raw.group).trim(),
+        parentMenuId: String(raw.parentMenuId || fallbackId).trim(),
+        path: raw.path ? normalizePath(raw.path) : ("/" + fallbackId),
+        labelKey: raw.labelKey ? String(raw.labelKey) : "",
+        defaultLabel: String(raw.defaultLabel || raw.label || fallbackId),
+        icon: Array.isArray(raw.icon) ? raw.icon : null,
+        order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : fallbackOrder
+      };
+    }
+
+    function normalizeDrawer(raw, pluginId) {
+      if (!raw || typeof raw !== "object" || !raw.id) return null;
+      return {
+        id: String(raw.id).trim(),
+        pluginId,
+        slot: String(raw.slot || "toolbar"),
+        order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : 100,
+        sync: typeof raw.sync === "function" ? raw.sync : null,
+        close: typeof raw.close === "function" ? raw.close : null
+      };
+    }
+
+    function normalizeActionSlots(raw, pluginId) {
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter(a => a && typeof a === "object" && a.id)
+        .map(a => ({
+          id: String(a.id).trim(),
+          pluginId,
+          slot: String(a.slot || "toolbar"),
+          order: Number.isFinite(Number(a.order)) ? Number(a.order) : 100,
+          render: typeof a.render === "function" ? a.render : null
+        }));
+    }
+
     function normalizeDescriptor(desc) {
       if (!desc || typeof desc !== "object") throw new Error("Plugin descriptor must be an object");
       const id = String(desc.id || "").trim();
       if (!id) throw new Error("Plugin descriptor requires a non-empty id");
+      const order = Number.isFinite(Number(desc.order)) ? Number(desc.order) : 100;
       const extPoints = Array.isArray(desc.extension_points)
         ? desc.extension_points.map(s => String(s || "").trim()).filter(Boolean)
         : [];
       const route = desc.route && typeof desc.route === "object" ? {
         path: desc.route.path ? normalizePath(desc.route.path) : "",
         prefixes: Array.isArray(desc.route.prefixes) ? desc.route.prefixes.map(p => String(p || "")) : [],
+        acceptedPaths: Array.isArray(desc.route.acceptedPaths) ? desc.route.acceptedPaths.map(p => normalizePath(p)) : [],
+        canonicalPath: desc.route.canonicalPath ? normalizePath(desc.route.canonicalPath) : "",
+        endpoint: desc.route.endpoint != null ? String(desc.route.endpoint) : "",
+        zonePrefixedEndpoint: Boolean(desc.route.zonePrefixedEndpoint),
         match: typeof desc.route.match === "function" ? desc.route.match : null,
         detailExtractor: typeof desc.route.detailExtractor === "function" ? desc.route.detailExtractor : null,
+        titleDetail: typeof desc.route.titleDetail === "function" ? desc.route.titleDetail : null,
+        titleLabel: typeof desc.route.titleLabel === "function" ? desc.route.titleLabel : null,
+        canonicalize: typeof desc.route.canonicalize === "function" ? desc.route.canonicalize : null,
+        legacyRedirect: typeof desc.route.legacyRedirect === "function" ? desc.route.legacyRedirect : null,
+        resetPathOnWorkspaceSwitch: typeof desc.route.resetPathOnWorkspaceSwitch === "function" ? desc.route.resetPathOnWorkspaceSwitch : null,
+        buildQuery: typeof desc.route.buildQuery === "function" ? desc.route.buildQuery : null,
+        routeIdentityMode: desc.route.routeIdentityMode ? String(desc.route.routeIdentityMode) : "",
+        supportsDepthTransition: Boolean(desc.route.supportsDepthTransition),
+        focusAttrs: desc.route.focusAttrs && typeof desc.route.focusAttrs === "object"
+          ? { detailAttr: String(desc.route.focusAttrs.detailAttr || ""), cardAttr: String(desc.route.focusAttrs.cardAttr || "") }
+          : null,
+        selectQueryParam: desc.route.selectQueryParam && typeof desc.route.selectQueryParam === "object"
+          ? { param: String(desc.route.selectQueryParam.param || ""), attr: String(desc.route.selectQueryParam.attr || "") }
+          : null,
+        supportsOutputTail: Boolean(desc.route.supportsOutputTail),
+        mergeOutput: typeof desc.route.mergeOutput === "function" ? desc.route.mergeOutput : null,
+        canEditInView: typeof desc.route.canEditInView === "function" ? desc.route.canEditInView : null,
+        needsExternalRefreshPoll: Boolean(desc.route.needsExternalRefreshPoll),
         render: typeof desc.route.render === "function" ? desc.route.render : null,
         fallbackNotice: desc.route.fallbackNotice ? String(desc.route.fallbackNotice) : ""
       } : null;
@@ -1235,10 +1347,11 @@
         shortTitle: desc.menu.shortTitle ? String(desc.menu.shortTitle) : "",
         subTitle: desc.menu.subTitle ? String(desc.menu.subTitle) : "",
         railGroup: String(desc.menu.railGroup || "scope"),
+        railParent: desc.menu.railParent ? String(desc.menu.railParent).trim() : "",
         icon: Array.isArray(desc.menu.icon) ? desc.menu.icon : null,
         showInRail: desc.menu.showInRail !== false,
         injectIfMissing: Boolean(desc.menu.injectIfMissing),
-        order: Number.isFinite(Number(desc.menu.order)) ? Number(desc.menu.order) : (Number(desc.order) || 100)
+        order: Number.isFinite(Number(desc.menu.order)) ? Number(desc.menu.order) : order
       } : null;
       const dashboardWidgets = Array.isArray(desc.dashboardWidgets)
         ? desc.dashboardWidgets.filter(w => w && typeof w === "object" && w.id).map(w => ({
@@ -1249,18 +1362,34 @@
           render: typeof w.render === "function" ? w.render : null
         }))
         : [];
+      const subtab = normalizeSubtab(desc.subtab, id, order);
+      const drawer = normalizeDrawer(desc.drawer, id);
+      const actionSlots = normalizeActionSlots(desc.actionSlots, id);
+      const entityLinks = normalizeEntityLinks(desc.entityLinks);
+      const lifecycle = desc.lifecycle && typeof desc.lifecycle === "object" ? {
+        onActivate: typeof desc.lifecycle.onActivate === "function" ? desc.lifecycle.onActivate : null,
+        onDeactivate: typeof desc.lifecycle.onDeactivate === "function" ? desc.lifecycle.onDeactivate : null,
+        onSnapshot: typeof desc.lifecycle.onSnapshot === "function" ? desc.lifecycle.onSnapshot : null,
+        onStreamEvent: typeof desc.lifecycle.onStreamEvent === "function" ? desc.lifecycle.onStreamEvent : null,
+        onMenuSync: typeof desc.lifecycle.onMenuSync === "function" ? desc.lifecycle.onMenuSync : null
+      } : null;
       return {
         id,
         builtin: Boolean(desc.builtin),
         enabled: desc.enabled !== false,
-        order: Number.isFinite(Number(desc.order)) ? Number(desc.order) : 100,
+        order,
         depends_on: Array.isArray(desc.depends_on) ? desc.depends_on.map(String) : [],
         permissions: Array.isArray(desc.permissions) ? desc.permissions.map(String) : [],
         extension_points: extPoints,
         route,
         menu,
         package: normalizePackageSpec(desc.package, id),
+        subtab,
+        drawer,
+        actionSlots,
+        entityLinks,
         dashboardWidgets,
+        lifecycle,
         onboarding: desc.onboarding && typeof desc.onboarding === "object" ? desc.onboarding : null
       };
     }
@@ -1279,9 +1408,10 @@
     function unregisterPlugin(id) {
       const key = String(id || "").trim();
       if (!plugins.has(key)) return false;
-      unregistered.set(key, plugins.get(key));
+      const prev = plugins.get(key);
+      unregistered.set(key, prev);
       plugins.delete(key);
-      emitChange({ type: "unregister", id: key });
+      emitChange({ type: "unregister", id: key, plugin: prev });
       return true;
     }
 
@@ -1292,8 +1422,79 @@
       const next = Boolean(enabled);
       if (entry.enabled === next) return true;
       entry.enabled = next;
-      emitChange({ type: "toggle", id: key, enabled: next });
+      emitChange({ type: "toggle", id: key, enabled: next, plugin: entry });
       return true;
+    }
+
+    function attachFeatureModule(id, mod) {
+      const key = String(id || "").trim();
+      if (!key || !mod || typeof mod !== "object") return false;
+      const entry = plugins.get(key);
+      const normalizedMod = {
+        id: key,
+        drawer: mod.drawer ? normalizeDrawer(mod.drawer, key) : null,
+        actionSlots: Array.isArray(mod.actionSlots) ? normalizeActionSlots(mod.actionSlots, key) : [],
+        routeHooks: mod.routeHooks && typeof mod.routeHooks === "object" ? { ...mod.routeHooks } : null,
+        onActivate: typeof mod.onActivate === "function" ? mod.onActivate : null,
+        onDeactivate: typeof mod.onDeactivate === "function" ? mod.onDeactivate : null,
+        onSnapshot: typeof mod.onSnapshot === "function" ? mod.onSnapshot : null,
+        onStreamEvent: typeof mod.onStreamEvent === "function" ? mod.onStreamEvent : null,
+        onMenuSync: typeof mod.onMenuSync === "function" ? mod.onMenuSync : null,
+        resolveWorkRoute: typeof mod.resolveWorkRoute === "function" ? mod.resolveWorkRoute : null,
+        loadScreenWork: typeof mod.loadScreenWork === "function" ? mod.loadScreenWork : null,
+        wrapRenderer: typeof mod.wrapRenderer === "function" ? mod.wrapRenderer : null
+      };
+      featureModules.set(key, normalizedMod);
+      if (entry) {
+        if (normalizedMod.drawer) entry.drawer = normalizedMod.drawer;
+        if (normalizedMod.actionSlots.length > 0) entry.actionSlots = normalizedMod.actionSlots;
+        if (normalizedMod.routeHooks && entry.route) {
+          for (const [k, v] of Object.entries(normalizedMod.routeHooks)) {
+            if (v !== undefined) entry.route[k] = v;
+          }
+        }
+      }
+      emitChange({ type: "attach_module", id: key });
+      return true;
+    }
+
+    function detachFeatureModule(id) {
+      const key = String(id || "").trim();
+      if (!featureModules.has(key)) return false;
+      featureModules.delete(key);
+      emitChange({ type: "detach_module", id: key });
+      return true;
+    }
+
+    function getFeatureModule(id) {
+      const key = String(id || "").trim();
+      if (!isPluginEnabled(key)) return null;
+      return featureModules.get(key) || null;
+    }
+
+    function getRawFeatureModule(id) {
+      return featureModules.get(String(id || "").trim()) || null;
+    }
+
+    function listFeatureModules({ enabledOnly = true } = {}) {
+      const out = [];
+      for (const [id, mod] of featureModules.entries()) {
+        if (enabledOnly && !isPluginEnabled(id)) continue;
+        out.push(mod);
+      }
+      return out;
+    }
+
+    function invokeDeactivate(id, ctx) {
+      const key = String(id || "").trim();
+      const plugin = plugins.get(key) || unregistered.get(key);
+      const mod = featureModules.get(key);
+      try { plugin?.drawer?.close?.(ctx); } catch (_) { /* isolate */ }
+      try { plugin?.lifecycle?.onDeactivate?.(ctx); } catch (_) { /* isolate */ }
+      if (mod?.drawer && mod.drawer !== plugin?.drawer) {
+        try { mod.drawer.close?.(ctx); } catch (_) { /* isolate */ }
+      }
+      try { mod?.onDeactivate?.(ctx); } catch (_) { /* isolate */ }
     }
 
     function isPluginEnabled(id) {
@@ -1354,6 +1555,181 @@
       }
       extras.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
       return [...base, ...extras];
+    }
+
+    function filterAcceptedServerMenus(serverMenus, knownEndpoints) {
+      if (!Array.isArray(serverMenus)) return [];
+      const out = [];
+      for (const m of serverMenus) {
+        if (!m || !m.id) continue;
+        const p = plugins.get(m.id);
+        const hasEndpoint = Boolean(p?.route?.endpoint || (knownEndpoints && Object.prototype.hasOwnProperty.call(knownEndpoints, m.id)));
+        if (!hasEndpoint) continue;
+        const accepted = m.path === "/" + m.id
+          || Boolean(p?.route?.path && m.path === p.route.path)
+          || Boolean(p?.route?.acceptedPaths && p.route.acceptedPaths.includes(m.path));
+        if (!accepted) continue;
+        if (p?.route?.canonicalPath && m.path !== p.route.canonicalPath) {
+          out.push({ ...m, path: p.route.canonicalPath });
+        } else {
+          out.push(m);
+        }
+      }
+      return out;
+    }
+
+    function resolveEndpoint(menuId, zone, fallbackEndpoints) {
+      const key = String(menuId || "").trim();
+      const p = plugins.get(key);
+      if (p?.route?.endpoint) {
+        return p.route.zonePrefixedEndpoint ? (String(zone || "") + "/" + p.route.endpoint) : p.route.endpoint;
+      }
+      if (fallbackEndpoints && Object.prototype.hasOwnProperty.call(fallbackEndpoints, key)) {
+        return fallbackEndpoints[key];
+      }
+      return "";
+    }
+
+    function resolveRailParent(menuId) {
+      const p = plugins.get(String(menuId || "").trim());
+      if (p?.menu?.railParent) return p.menu.railParent;
+      if (p?.subtab?.parentMenuId) return p.subtab.parentMenuId;
+      return String(menuId || "").trim();
+    }
+
+    function isRailVisible(menuId) {
+      const p = plugins.get(String(menuId || "").trim());
+      if (!p || !p.menu) return true;
+      return p.menu.showInRail !== false;
+    }
+
+    function resolveSubtabs(currentId, serverMenus, translateFn = (_k, fb) => fb) {
+      const curKey = String(currentId || "").trim();
+      if (!curKey || !isPluginEnabled(curKey)) return [];
+      const curPlugin = plugins.get(curKey);
+      const group = curPlugin?.subtab?.group;
+      if (!group) return [];
+      const effectiveMenus = resolveMenus(serverMenus);
+      const avail = new Set(effectiveMenus.map(m => m.id));
+      const tabs = [];
+      for (const p of listPlugins({ enabledOnly: true })) {
+        if (!p.subtab || p.subtab.group !== group) continue;
+        if (!avail.has(p.id) && p.id !== curKey) continue;
+        tabs.push({
+          id: p.subtab.id,
+          path: p.subtab.path,
+          label: p.subtab.labelKey ? translateFn(p.subtab.labelKey, p.subtab.defaultLabel) : p.subtab.defaultLabel,
+          icon: p.subtab.icon,
+          order: p.subtab.order
+        });
+      }
+      return tabs.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+    }
+
+    function resolveDrawers() {
+      const out = [];
+      for (const p of listPlugins({ enabledOnly: true })) {
+        const mod = featureModules.get(p.id);
+        const drawer = mod?.drawer || p.drawer;
+        if (drawer) out.push(drawer);
+      }
+      return out.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+    }
+
+    function resolveActionSlots(slot = "toolbar") {
+      const target = String(slot || "toolbar");
+      const out = [];
+      for (const p of listPlugins({ enabledOnly: true })) {
+        const mod = featureModules.get(p.id);
+        const items = (mod?.actionSlots && mod.actionSlots.length > 0) ? mod.actionSlots : p.actionSlots;
+        for (const a of items || []) {
+          if (a.slot === target) out.push(a);
+        }
+      }
+      return out.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+    }
+
+    function resolveEntityKind(rawId) {
+      const id = String(rawId || "").trim();
+      if (!id) return "";
+      for (const p of listPlugins({ enabledOnly: true })) {
+        for (const spec of p.entityLinks || []) {
+          if (spec.pattern.test(id)) return spec.kind;
+        }
+      }
+      return "";
+    }
+
+    function resolveEntityRoute(rawId) {
+      const id = String(rawId || "").trim();
+      if (!id) return "";
+      for (const p of listPlugins({ enabledOnly: true })) {
+        for (const spec of p.entityLinks || []) {
+          if (spec.pattern.test(id) && spec.routeForId) return spec.routeForId(id);
+        }
+      }
+      return "";
+    }
+
+    function resolveEntityTokenRegex() {
+      const prefixes = [];
+      for (const p of listPlugins({ enabledOnly: true })) {
+        for (const spec of p.entityLinks || []) {
+          if (spec.prefix) prefixes.push(spec.prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[A-Za-z0-9._-]+");
+        }
+      }
+      if (!prefixes.length) return null;
+      return new RegExp("(" + prefixes.join("|") + ")", "g");
+    }
+
+    function canonicalizePath(rawPath) {
+      let cur = String(rawPath || "");
+      for (const p of listPlugins({ enabledOnly: true })) {
+        if (p.route?.canonicalize) {
+          const next = p.route.canonicalize(cur);
+          if (next) cur = next;
+        }
+      }
+      return cur;
+    }
+
+    function resolveLegacyRedirect(rawPath, serverMenus) {
+      for (const p of listPlugins({ enabledOnly: true })) {
+        if (p.route?.legacyRedirect) {
+          const next = p.route.legacyRedirect(rawPath, serverMenus);
+          if (next) return next;
+        }
+      }
+      return "";
+    }
+
+    function resolveWorkspaceSwitchReset(rawPath) {
+      const p = String(rawPath || "");
+      for (const plugin of listPlugins({ enabledOnly: true })) {
+        if (plugin.route?.resetPathOnWorkspaceSwitch) {
+          const target = plugin.route.resetPathOnWorkspaceSwitch(p);
+          if (target) return target;
+        }
+      }
+      return null;
+    }
+
+    function extractTitleDetail(menuId, curAppPath, detail, sanitizeFn) {
+      const p = plugins.get(String(menuId || "").trim());
+      if (p?.route?.titleDetail) {
+        return p.route.titleDetail(String(curAppPath || ""), detail, sanitizeFn, safeDecode) || "";
+      }
+      return "";
+    }
+
+    function resolveTitleLabel(menu, curAppPath, translateFn = (_k, fb) => fb) {
+      if (!menu) return "";
+      const p = plugins.get(String(menu.pluginId || menu.id || "").trim());
+      if (p?.route?.titleLabel) {
+        const custom = p.route.titleLabel(String(curAppPath || ""), translateFn);
+        if (custom) return custom;
+      }
+      return translateFn("menu." + menu.id, menu.title || menu.id);
     }
 
     function matchRoute(rawPath, serverMenus, queryStr = "", translateFn = (_k, fb) => fb) {
@@ -1450,81 +1826,167 @@
         {
           id: "dashboard", builtin: true, order: 10,
           extension_points: ["route", "menu", "dashboard_widget"],
-          route: { path: "/dashboard", prefixes: ["/dashboard"] },
+          route: {
+            path: "/dashboard", prefixes: ["/dashboard"], endpoint: "dashboard",
+            needsExternalRefreshPoll: true
+          },
           menu: { id: "dashboard", path: "/dashboard", title: "Dashboard", railGroup: "workflow", order: 10 }
         },
         {
           id: "inbox", builtin: true, order: 20,
-          extension_points: ["route", "menu"],
-          route: { path: "/inbox", prefixes: ["/inbox"] },
+          extension_points: ["route", "menu", "drawer"],
+          route: {
+            path: "/inbox", prefixes: ["/inbox"], endpoint: "inbox",
+            selectQueryParam: { param: "decision", attr: "data-decision-id" }
+          },
           menu: { id: "inbox", path: "/inbox", title: "Decision Inbox", railGroup: "workflow", order: 20 }
         },
         {
           id: "cases", builtin: true, order: 30,
-          extension_points: ["route", "menu"],
+          extension_points: ["route", "menu", "entity_link"],
           route: {
-            path: "/work",
-            prefixes: ["/work", "/cases"],
-            detailExtractor: (p, dec) => p.startsWith("/work/cases/") ? dec(p.slice(12)) : ""
+            path: "/work", prefixes: ["/work", "/cases"], acceptedPaths: ["/work", "/cases"], canonicalPath: "/work",
+            endpoint: "cases",
+            detailExtractor: (p, dec) => p.startsWith("/work/cases/") ? dec(p.slice(12)) : "",
+            titleDetail: (p, _d, san, dec) => {
+              if (p.startsWith("/work/cases/")) return san(dec(p.slice(12)));
+              if (p.startsWith("/work/routines/")) return san(dec(p.slice(15)));
+              if (p.startsWith("/work/runs/")) return san(dec(p.slice(11)));
+              return "";
+            },
+            titleLabel: (p, tr) => {
+              if (p === "/work/cases" || p.startsWith("/work/cases/")) return tr("work.cases", "Cases");
+              if (p === "/work/routines" || p.startsWith("/work/routines/")) return tr("work.routines", "Routines");
+              if (p === "/work/runs" || p.startsWith("/work/runs/")) return tr("work.runs", "Run history");
+              if (p === "/work") return tr("work.all", "All work");
+              return "";
+            },
+            resetPathOnWorkspaceSwitch: p => p.startsWith("/work/") ? "/work" : (p.startsWith("/cases/") ? "/cases" : null),
+            buildQuery: detail => detail ? ("&report_case=" + encodeURIComponent(detail)) : "",
+            routeIdentityMode: "cases",
+            supportsDepthTransition: true,
+            focusAttrs: { detailAttr: "data-case-detail", cardAttr: "data-case-id" },
+            selectQueryParam: { param: "run", attr: "data-case-run" },
+            supportsOutputTail: true
           },
+          entityLinks: [
+            { kind: "case", prefix: "CASE-", routeForId: id => "/work/cases/" + encodeURIComponent(id) },
+            { kind: "run", prefix: "RRUN-", routeForId: id => "/work/runs/" + encodeURIComponent(id) }
+          ],
           menu: { id: "cases", path: "/work", title: "Work", railGroup: "workflow", order: 30 }
         },
         {
           id: "releases", builtin: true, order: 40,
-          extension_points: ["route", "menu"],
+          extension_points: ["route", "menu", "entity_link"],
           route: {
-            path: "/releases",
-            prefixes: ["/releases"],
-            detailExtractor: p => p.startsWith("/releases/") ? p.slice(10) : ""
+            path: "/releases", prefixes: ["/releases"], endpoint: "releases",
+            detailExtractor: p => p.startsWith("/releases/") ? p.slice(10) : "",
+            titleDetail: (_p, detail, san, dec) => {
+              const d = String(detail || "").replace(/^\/+|\/+$/g, "");
+              if (!d || d === "stages" || d === "stages/new") return "";
+              if (d.startsWith("stages/")) return san(dec(d.slice(7).replace(/\/edit$/, "")));
+              return san(dec(d));
+            },
+            legacyRedirect: (rawPath, serverMenus) => {
+              const clean = String(rawPath || "").split(/[?#]/)[0].replace(/\/+$/, "");
+              if (!clean || (clean !== "/projects" && !clean.startsWith("/projects/"))) return "";
+              if (Array.isArray(serverMenus) && serverMenus.some(m => m.id === "projects")) return "";
+              const suffix = String(rawPath).match(/[?#].*$/)?.[0] || "";
+              if (clean === "/projects") return "/releases/stages" + suffix;
+              const rest = clean.slice(10);
+              if (!rest || rest === "new") return "/releases/stages/new" + suffix;
+              if (rest.endsWith("/edit")) {
+                const stageId = rest.slice(0, -5).replace(/\/+$/, "");
+                return (stageId ? ("/releases/stages/" + stageId) : "/releases/stages") + suffix;
+              }
+              return "/releases/stages/" + rest + suffix;
+            },
+            resetPathOnWorkspaceSwitch: p => p.startsWith("/releases/") ? "/releases" : null,
+            buildQuery: (_detail, opts) => opts?.forceExternalRefresh ? "&refresh=1" : "&async=1",
+            canEditInView: body => Boolean(body?.can_operate_workspace_release),
+            needsExternalRefreshPoll: true
           },
+          entityLinks: [
+            { kind: "release", prefix: "REL-", routeForId: id => "/releases/" + encodeURIComponent(id) }
+          ],
           menu: { id: "releases", path: "/releases", title: "Releases & Deployments", railGroup: "workflow", order: 40 }
         },
         {
           id: "hub", builtin: true, order: 50,
           extension_points: ["route", "menu"],
           route: {
-            path: "/hub",
-            prefixes: ["/hub"],
-            detailExtractor: (p, dec) => p.startsWith("/hub/") ? dec(p.slice(5)) : ""
+            path: "/hub", prefixes: ["/hub"], endpoint: "hub", zonePrefixedEndpoint: true,
+            detailExtractor: (p, dec) => p.startsWith("/hub/") ? dec(p.slice(5)) : "",
+            titleDetail: (_p, detail, san) => san(detail),
+            resetPathOnWorkspaceSwitch: p => p.startsWith("/hub/") ? "/hub" : null
           },
           menu: { id: "hub", path: "/hub", title: "Artifact Hub", railGroup: "workflow", order: 50 }
         },
         {
           id: "seats", builtin: true, order: 60,
-          extension_points: ["route", "menu"],
+          extension_points: ["route", "menu", "subtab"],
           route: {
-            path: "/companions",
-            prefixes: ["/companions", "/seats"],
-            detailExtractor: (p, dec) => p.startsWith("/companions/") ? dec(p.slice(12)) : (p.startsWith("/seats/") ? dec(p.slice(7)) : "")
+            path: "/companions", prefixes: ["/companions", "/seats"], acceptedPaths: ["/companions", "/seats"],
+            endpoint: "seats",
+            detailExtractor: (p, dec) => p.startsWith("/companions/") ? dec(p.slice(12)) : (p.startsWith("/seats/") ? dec(p.slice(7)) : ""),
+            titleDetail: (_p, detail, san) => {
+              const id = String(detail || "").replace(/\/edit$/, "");
+              return id === "new" ? "" : san(id);
+            },
+            resetPathOnWorkspaceSwitch: p => (p.startsWith("/companions/") || p.startsWith("/seats/")) ? "/companions" : null,
+            routeIdentityMode: "seats",
+            supportsDepthTransition: true,
+            focusAttrs: { detailAttr: "data-seat-detail", cardAttr: "data-seat-card" },
+            supportsOutputTail: true,
+            canEditInView: body => Boolean(body?.can_manage_workspace_seats)
+          },
+          subtab: {
+            id: "seats", group: "companions", parentMenuId: "seats", path: "/companions",
+            labelKey: "shell.companionTabs.seats", defaultLabel: "Companions", order: 10,
+            icon: ["0 0 640 512", "M384 128a64 64 0 1 0 -128 0 64 64 0 1 0 128 0zm-176 0a112 112 0 1 1 224 0 112 112 0 1 1 -224 0zm252.8 76c5.9 2.6 12.4 4 19.2 4 26.5 0 48-21.5 48-48s-21.5-48-48-48l-.8 0c-1.6-16.6-5.8-32.4-12.1-47.1 4.2-.6 8.6-.9 12.9-.9 53 0 96 43 96 96s-43 96-96 96c-17.7 0-34.3-4.8-48.6-13.2 11.7-11.3 21.6-24.4 29.4-38.8zM208.6 242.8c-14.2 8.4-30.8 13.2-48.6 13.2-53 0-96-43-96-96s43-96 96-96c4.4 0 8.7 .3 12.9 .9-6.3 14.7-10.5 30.6-12.1 47.1l-.8 0c-26.5 0-48 21.5-48 48s21.5 48 48 48c6.8 0 13.3-1.4 19.2-4 7.8 14.4 17.7 27.5 29.4 38.8zM432 288l69.8 192-51.1 0-52.4-144-156.8 0-52.4 144-51.1 0 69.8-192 224 0zM151.2 304l-17.3 48-36.3 0-46.5 128-51.1 0 64-176 87.2 0zm354.8 48l-17.3-48 87.2 0 64 176-51.1 0-46.5-128-36.3 0z"]
           },
           menu: { id: "seats", path: "/companions", title: "Companions", railGroup: "organization", order: 60 }
         },
         {
           id: "agents", builtin: true, order: 65,
-          extension_points: ["route"],
-          route: { path: "/agents", prefixes: ["/agents"] },
-          menu: { id: "agents", path: "/agents", title: "Runtimes & Scheduler", railGroup: "organization", showInRail: false, order: 65 }
+          extension_points: ["route", "subtab"],
+          route: { path: "/agents", prefixes: ["/agents"], endpoint: "agents", supportsOutputTail: true },
+          subtab: {
+            id: "agents", group: "companions", parentMenuId: "seats", path: "/agents",
+            labelKey: "shell.companionTabs.agents", defaultLabel: "Runtimes", order: 20,
+            icon: ["0 0 512 512", "M464 256a208 208 0 1 1 -416 0 208 208 0 1 1 416 0zM0 256a256 256 0 1 0 512 0 256 256 0 1 0 -512 0zM232 120l0 148.8 10.7 7.1 96 64 20 13.3 26.6-39.9c-2.4-1.6-37.5-25-105.3-70.2l0-147.2-48 0 0 24z"]
+          },
+          menu: { id: "agents", path: "/agents", title: "Runtimes & Scheduler", railGroup: "organization", railParent: "seats", showInRail: false, order: 65 }
         },
         {
           id: "cost", builtin: true, order: 70,
-          extension_points: ["route"],
-          route: { path: "/cost", prefixes: ["/cost"] },
-          menu: { id: "cost", path: "/cost", title: "Cost", railGroup: "organization", showInRail: false, order: 70 }
+          extension_points: ["route", "subtab"],
+          route: { path: "/cost", prefixes: ["/cost"], endpoint: "telemetry/usage" },
+          subtab: {
+            id: "cost", group: "companions", parentMenuId: "seats", path: "/cost",
+            labelKey: "shell.companionTabs.cost", defaultLabel: "Cost · Quality", order: 30,
+            icon: ["0 0 512 512", "M64 64c0-17.7-14.3-32-32-32S0 46.3 0 64V400c0 44.2 35.8 80 80 80H480c17.7 0 32-14.3 32-32s-14.3-32-32-32H80c-8.8 0-16-7.2-16-16V64zm406.6 86.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L320 210.7l-57.4-57.4c-12.5-12.5-32.8-12.5-45.3 0l-112 112c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L240 221.3l57.4 57.4c12.5 12.5 32.8 12.5 45.3 0l128-128z"]
+          },
+          menu: { id: "cost", path: "/cost", title: "Cost", railGroup: "organization", railParent: "seats", showInRail: false, order: 70 }
         },
         {
           id: "projects", builtin: true, order: 80,
           extension_points: ["route", "menu"],
           route: {
-            path: "/projects",
-            prefixes: ["/projects"],
-            detailExtractor: p => p.startsWith("/projects/") ? p.slice(10) : ""
+            path: "/projects", prefixes: ["/projects"], endpoint: "workspace/projects",
+            detailExtractor: p => p.startsWith("/projects/") ? p.slice(10) : "",
+            titleDetail: (_p, detail, san) => {
+              const id = String(detail || "").replace(/\/edit$/, "");
+              return id === "new" ? "" : san(id);
+            },
+            resetPathOnWorkspaceSwitch: p => p.startsWith("/projects/") ? "/projects" : null
           },
           menu: { id: "projects", path: "/projects", title: "Projects", railGroup: "scope", order: 80 }
         },
         {
           id: "settings", builtin: true, order: 90,
           extension_points: ["route"],
-          route: { path: "/settings", prefixes: ["/settings"] },
+          route: { path: "/settings", prefixes: ["/settings"], endpoint: "settings" },
           menu: { id: "settings", path: "/settings", title: "Settings & Diagnostics", railGroup: "scope", showInRail: false, order: 90 }
         },
         {
@@ -1624,6 +2086,9 @@
                     injectIfMissing: true,
                     order: Number.isFinite(Number(f.order)) ? Number(f.order) : 75
                   },
+                  dashboardWidgets: Array.isArray(f.dashboardWidgets)
+                    ? f.dashboardWidgets
+                    : (Array.isArray(f.package?.dashboard_widgets) ? f.package.dashboard_widgets : []),
                   package: pkgSpec
                 });
               } else if (plugins.has(extId)) {
@@ -1687,6 +2152,12 @@
       registerPlugin,
       unregisterPlugin,
       setPluginEnabled,
+      attachFeatureModule,
+      detachFeatureModule,
+      getFeatureModule,
+      getRawFeatureModule,
+      listFeatureModules,
+      invokeDeactivate,
       isPluginEnabled,
       isPluginUnregistered,
       isHostAllowed,
@@ -1697,6 +2168,21 @@
       getPlugin,
       listPlugins,
       resolveMenus,
+      filterAcceptedServerMenus,
+      resolveEndpoint,
+      resolveRailParent,
+      isRailVisible,
+      resolveSubtabs,
+      resolveDrawers,
+      resolveActionSlots,
+      resolveEntityKind,
+      resolveEntityRoute,
+      resolveEntityTokenRegex,
+      canonicalizePath,
+      resolveLegacyRedirect,
+      resolveWorkspaceSwitchReset,
+      extractTitleDetail,
+      resolveTitleLabel,
       matchRoute,
       findDisabledRoute,
       extractDetail,
@@ -1709,6 +2195,314 @@
   })();
   if (typeof globalThis !== "undefined") globalThis.NervExtensionRegistry = NervExtensionRegistry;
   if (typeof window !== "undefined") window.NervExtensions = NervExtensionRegistry;
+  // CASE-NERV-1288: Package-manifest-driven lazy loader for per-feature JS, CSS, and i18n bundles.
+  // - Single-flight deduplication (0 duplicate requests on concurrent load / revisit)
+  // - Strict same-origin path enforcement (rejects external arbitrary URLs)
+  // - Permission & enabled gating (never loads unregistered, disabled, or unauthorized features)
+  // - Full lifecycle cleanup on disable / unregister / permission revocation
+  const NervPackageLoader = (() => {
+    const loadedFeatures = new Map(); // id -> { cssLoaded, jsLoaded, i18nLang, cleanups: Set<Function> }
+    const inFlight = new Map();       // key -> Promise
+    const metrics = {
+      loads: 0,
+      cssLoads: 0,
+      jsLoads: 0,
+      i18nLoads: 0,
+      deduped: 0,
+      skipped: 0,
+      failures: 0,
+      unloads: 0
+    };
+
+    function validateSameOriginPath(raw) {
+      if (typeof NervExtensionRegistry !== "undefined" && typeof NervExtensionRegistry.isSafeSameOriginPath === "function") {
+        return NervExtensionRegistry.isSafeSameOriginPath(raw);
+      }
+      const s = String(raw || "").trim();
+      if (!s || !s.startsWith("/") || s.startsWith("//")) return false;
+      if (/^(?:[a-z][a-z0-9+.-]*:)/i.test(s)) return false;
+      if (/(?:^|\/)\.\.(?:\/|$)/.test(s.split(/[?#]/)[0])) return false;
+      return true;
+    }
+
+    function canLoadFeature(id) {
+      const key = String(id || "").trim();
+      if (!key) return { ok: false, reason: "empty_id" };
+      if (typeof NervExtensionRegistry !== "undefined") {
+        if (NervExtensionRegistry.isPluginUnregistered(key)) return { ok: false, reason: "unregistered" };
+        if (!NervExtensionRegistry.isPluginEnabled(key)) return { ok: false, reason: "disabled" };
+        if (typeof NervExtensionRegistry.isHostAllowed === "function" && !NervExtensionRegistry.isHostAllowed(key)) {
+          return { ok: false, reason: "unauthorized" };
+        }
+      }
+      return { ok: true, reason: "" };
+    }
+
+    function withBase(relPath) {
+      const basePrefix = typeof BASE === "string" ? BASE : "";
+      return basePrefix + relPath;
+    }
+
+    function loadCssOnce(id, cssPath) {
+      if (!validateSameOriginPath(cssPath)) {
+        return Promise.reject(new Error(`Rejected external CSS path for ${id}: ${cssPath}`));
+      }
+      const existing = typeof document !== "undefined"
+        ? document.head?.querySelector(`link[data-nerv-pkg-css="${id}"]`)
+        : null;
+      if (existing && existing.dataset.loaded === "1") {
+        metrics.deduped++;
+        return Promise.resolve({ deduped: true });
+      }
+      const key = `css:${id}:${cssPath}`;
+      if (inFlight.has(key)) {
+        metrics.deduped++;
+        return inFlight.get(key);
+      }
+      if (typeof document === "undefined" || !document.head) {
+        return Promise.resolve({ skipped: true });
+      }
+      const p = new Promise((resolve, reject) => {
+        const link = existing || document.createElement("link");
+        link.rel = "stylesheet";
+        link.dataset.nervPkgCss = id;
+        link.href = withBase(cssPath);
+        link.onload = () => {
+          link.dataset.loaded = "1";
+          metrics.cssLoads++;
+          inFlight.delete(key);
+          resolve({ loaded: true });
+        };
+        link.onerror = () => {
+          link.remove();
+          metrics.failures++;
+          inFlight.delete(key);
+          reject(new Error(`Failed to load CSS package for ${id}: ${cssPath}`));
+        };
+        if (!existing) document.head.append(link);
+      });
+      inFlight.set(key, p);
+      return p;
+    }
+
+    function loadJsOnce(id, jsPath) {
+      if (!validateSameOriginPath(jsPath)) {
+        return Promise.reject(new Error(`Rejected external JS path for ${id}: ${jsPath}`));
+      }
+      const existing = typeof document !== "undefined"
+        ? document.head?.querySelector(`script[data-nerv-pkg-js="${id}"]`)
+        : null;
+      if (existing && existing.dataset.loaded === "1") {
+        metrics.deduped++;
+        return Promise.resolve({ deduped: true });
+      }
+      const key = `js:${id}:${jsPath}`;
+      if (inFlight.has(key)) {
+        metrics.deduped++;
+        return inFlight.get(key);
+      }
+      if (typeof document === "undefined" || !document.head) {
+        return Promise.resolve({ skipped: true });
+      }
+      const p = new Promise((resolve, reject) => {
+        const script = existing || document.createElement("script");
+        script.dataset.nervPkgJs = id;
+        script.src = withBase(jsPath);
+        script.onload = () => {
+          script.dataset.loaded = "1";
+          metrics.jsLoads++;
+          inFlight.delete(key);
+          resolve({ loaded: true });
+        };
+        script.onerror = () => {
+          script.remove();
+          metrics.failures++;
+          inFlight.delete(key);
+          reject(new Error(`Failed to load JS package for ${id}: ${jsPath}`));
+        };
+        if (!existing) document.head.append(script);
+      });
+      inFlight.set(key, p);
+      return p;
+    }
+
+    function loadI18nOnce(id, templatePath, locale) {
+      const targetLang = String(locale || (typeof lang === "string" ? lang : "ko") || "ko");
+      const i18nPath = String(templatePath || "").replace("{lang}", encodeURIComponent(targetLang));
+      if (!validateSameOriginPath(i18nPath)) {
+        return Promise.reject(new Error(`Rejected external i18n path for ${id}: ${i18nPath}`));
+      }
+      const st = loadedFeatures.get(id);
+      if (st && st.i18nLang === targetLang) {
+        metrics.deduped++;
+        return Promise.resolve({ deduped: true });
+      }
+      const key = `i18n:${id}:${targetLang}`;
+      if (inFlight.has(key)) {
+        metrics.deduped++;
+        return inFlight.get(key);
+      }
+      if (typeof fetch !== "function") {
+        return Promise.resolve({ skipped: true });
+      }
+      const p = fetch(withBase(i18nPath), { credentials: "omit", cache: "no-store" })
+        .then(res => {
+          if (res.status === 404) return null; // Legacy server without split i18n bundle
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+        .then(json => {
+          if (json && typeof json === "object") {
+            if (typeof labels !== "undefined" && labels && typeof labels === "object") {
+              Object.assign(labels, json);
+            }
+            if (typeof window !== "undefined") {
+              window.__nerv_labels = Object.freeze(Object.assign({}, window.__nerv_labels || {}, json));
+            }
+            metrics.i18nLoads++;
+          }
+          const cur = loadedFeatures.get(id) || { cssLoaded: false, jsLoaded: false, i18nLang: "", cleanups: new Set() };
+          cur.i18nLang = targetLang;
+          loadedFeatures.set(id, cur);
+          inFlight.delete(key);
+          return { loaded: Boolean(json) };
+        })
+        .catch(err => {
+          metrics.failures++;
+          inFlight.delete(key);
+          throw err;
+        });
+      inFlight.set(key, p);
+      return p;
+    }
+
+    async function ensureFeaturePackage(id, opts = {}) {
+      const key = String(id || "").trim();
+      const gate = canLoadFeature(key);
+      if (!gate.ok) {
+        metrics.skipped++;
+        return { skipped: true, reason: gate.reason };
+      }
+      const spec = opts.spec || (typeof NervExtensionRegistry !== "undefined" ? NervExtensionRegistry.getPackageSpec(key) : null);
+      if (!spec) return { skipped: true, reason: "no_package_spec" };
+
+      const targetLang = String(opts.lang || (typeof lang === "string" ? lang : "ko") || "ko");
+      const existingState = loadedFeatures.get(key);
+      const needsCss = Boolean(spec.css_path) && !(existingState && existingState.cssLoaded);
+      const needsJs = Boolean(spec.bundle_path) && !(existingState && existingState.jsLoaded);
+      const needsI18n = Boolean(spec.i18n_path) && !(existingState && existingState.i18nLang === targetLang);
+
+      if (!needsCss && !needsJs && !needsI18n) {
+        metrics.deduped++;
+        return { loaded: true, deduped: true };
+      }
+
+      const flightKey = `pkg:${key}:${targetLang}`;
+      if (inFlight.has(flightKey)) {
+        metrics.deduped++;
+        return inFlight.get(flightKey);
+      }
+
+      const run = (async () => {
+        const tasks = [];
+        if (needsCss) tasks.push(loadCssOnce(key, spec.css_path));
+        if (needsI18n) tasks.push(loadI18nOnce(key, spec.i18n_path, targetLang));
+        if (needsJs) tasks.push(loadJsOnce(key, spec.bundle_path));
+        await Promise.all(tasks);
+        const cur = loadedFeatures.get(key) || { cssLoaded: false, jsLoaded: false, i18nLang: "", cleanups: new Set() };
+        if (spec.css_path) cur.cssLoaded = true;
+        if (spec.bundle_path) cur.jsLoaded = true;
+        if (spec.i18n_path) cur.i18nLang = targetLang;
+        loadedFeatures.set(key, cur);
+        metrics.loads++;
+        return { loaded: true, deduped: false };
+      })().finally(() => {
+        inFlight.delete(flightKey);
+      });
+
+      inFlight.set(flightKey, run);
+      return run;
+    }
+
+    function registerCleanup(id, fn) {
+      const key = String(id || "").trim();
+      if (!key || typeof fn !== "function") return () => {};
+      const cur = loadedFeatures.get(key) || { cssLoaded: false, jsLoaded: false, i18nLang: "", cleanups: new Set() };
+      cur.cleanups.add(fn);
+      loadedFeatures.set(key, cur);
+      return () => cur.cleanups.delete(fn);
+    }
+
+    function unloadFeaturePackage(id) {
+      const key = String(id || "").trim();
+      if (!key) return false;
+      let cleaned = false;
+      if (typeof document !== "undefined" && document.head) {
+        const cssEl = document.head.querySelector(`link[data-nerv-pkg-css="${key}"]`);
+        if (cssEl) { cssEl.remove(); cleaned = true; }
+      }
+      const st = loadedFeatures.get(key);
+      if (st) {
+        for (const fn of st.cleanups) {
+          try { fn(); } catch (_) { /* isolate cleanup errors */ }
+        }
+        st.cleanups.clear();
+        loadedFeatures.delete(key);
+        cleaned = true;
+      }
+      for (const k of [...inFlight.keys()]) {
+        if (k.startsWith(`pkg:${key}:`) || k.startsWith(`css:${key}:`) || k.startsWith(`js:${key}:`) || k.startsWith(`i18n:${key}:`)) {
+          inFlight.delete(k);
+        }
+      }
+      if (cleaned) metrics.unloads++;
+      return cleaned;
+    }
+
+    async function reloadLoadedFeatureI18n(nextLang) {
+      const targetLang = String(nextLang || "ko");
+      const tasks = [];
+      for (const [id] of loadedFeatures.entries()) {
+        if (!canLoadFeature(id).ok) continue;
+        const spec = typeof NervExtensionRegistry !== "undefined" ? NervExtensionRegistry.getPackageSpec(id) : null;
+        if (spec && spec.i18n_path) {
+          tasks.push(loadI18nOnce(id, spec.i18n_path, targetLang).catch(() => null));
+        }
+      }
+      await Promise.all(tasks);
+    }
+
+    function getMetrics() {
+      return {
+        ...metrics,
+        loadedIds: [...loadedFeatures.keys()].sort(),
+        inFlightCount: inFlight.size
+      };
+    }
+
+    if (typeof NervExtensionRegistry !== "undefined" && typeof NervExtensionRegistry.subscribe === "function") {
+      NervExtensionRegistry.subscribe(ev => {
+        if (!ev) return;
+        if (ev.type === "unregister" || (ev.type === "toggle" && ev.enabled === false)) {
+          unloadFeaturePackage(ev.id);
+        } else if (ev.type === "manifest" && Array.isArray(ev.disabled)) {
+          for (const id of ev.disabled) unloadFeaturePackage(id);
+        }
+      });
+    }
+
+    return Object.freeze({
+      validateSameOriginPath,
+      canLoadFeature,
+      ensureFeaturePackage,
+      registerCleanup,
+      unloadFeaturePackage,
+      reloadLoadedFeatureI18n,
+      getMetrics
+    });
+  })();
+  if (typeof globalThis !== "undefined") globalThis.NervPackageLoader = NervPackageLoader;
+  if (typeof window !== "undefined") window.NervPackageLoader = NervPackageLoader;
   // Trusted node-installed modules use the authenticated v1 catalog, independently
   // of the static asset manifest. Never import a URL supplied by a third party.
   const workspacePackages = (() => {
@@ -2322,6 +3116,9 @@
     return Boolean(menuData?.onboarding?.needs_onboarding) && !dismissed;
   }
   function resolveLegacyProjectsRedirect(rawPath) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveLegacyRedirect(rawPath, menus);
+    }
     const clean = String(rawPath || "").split(/[?#]/)[0].replace(/\/+$/, "");
     if (!clean || (clean !== "/projects" && !clean.startsWith("/projects/"))) return "";
     if (Array.isArray(menus) && menus.some(m => m.id === "projects")) return "";
@@ -2373,38 +3170,15 @@
     return clean;
   }
   function publicTitleDetailId(menuId, curAppPath, detail) {
-    const path = String(curAppPath || "");
-    if (menuId === "cases") {
-      if (path.startsWith("/work/cases/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(12)));
-      if (path.startsWith("/work/routines/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(15)));
-      if (path.startsWith("/work/runs/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(11)));
-      return "";
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.extractTitleDetail(menuId, curAppPath, detail, sanitizeTitleDetailId);
     }
-    if (menuId === "seats") {
-      const id = String(detail || "").replace(/\/edit$/, "");
-      return id === "new" ? "" : sanitizeTitleDetailId(id);
-    }
-    if (menuId === "releases") {
-      const d = String(detail || "").replace(/^\/+|\/+$/g, "");
-      if (!d || d === "stages" || d === "stages/new") return "";
-      if (d.startsWith("stages/")) return sanitizeTitleDetailId(safeDecodeURIComponent(d.slice(7).replace(/\/edit$/, "")));
-      return sanitizeTitleDetailId(safeDecodeURIComponent(d));
-    }
-    if (menuId === "hub") return sanitizeTitleDetailId(detail);
-    if (menuId === "projects") {
-      const id = String(detail || "").replace(/\/edit$/, "");
-      return id === "new" ? "" : sanitizeTitleDetailId(id);
-    }
-    return "";
+    return sanitizeTitleDetailId(detail);
   }
   function titleMenuLabel(menu, curAppPath) {
     if (!menu) return "";
-    if (menu.id === "cases") {
-      const path = String(curAppPath || "");
-      if (path === "/work/cases" || path.startsWith("/work/cases/")) return t("work.cases", "케이스");
-      if (path === "/work/routines" || path.startsWith("/work/routines/")) return t("work.routines", "루틴");
-      if (path === "/work/runs" || path.startsWith("/work/runs/")) return t("work.runs", "실행 이력");
-      if (path === "/work") return t("work.all", "전체 업무");
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveTitleLabel(menu, curAppPath, t);
     }
     return t("menu." + menu.id, menu.title || menu.id);
   }
@@ -2447,7 +3221,6 @@
     wrap.append(svg);
     return wrap;
   }
-  const COMPANION_SUBTAB_IDS = new Set(["seats", "agents", "cost"]);
   let nodeAdmin = false;
   let activeWorkspaceName = "";
 
@@ -2481,16 +3254,6 @@
     }
   }
 
-  const COMPANION_TAB_PATHS = {
-    seats: "/companions",
-    agents: "/agents",
-    cost: "/cost"
-  };
-  const COMPANION_TAB_ICONS = {
-    seats: ["0 0 640 512", "M384 128a64 64 0 1 0 -128 0 64 64 0 1 0 128 0zm-176 0a112 112 0 1 1 224 0 112 112 0 1 1 -224 0zm252.8 76c5.9 2.6 12.4 4 19.2 4 26.5 0 48-21.5 48-48s-21.5-48-48-48l-.8 0c-1.6-16.6-5.8-32.4-12.1-47.1 4.2-.6 8.6-.9 12.9-.9 53 0 96 43 96 96s-43 96-96 96c-17.7 0-34.3-4.8-48.6-13.2 11.7-11.3 21.6-24.4 29.4-38.8zM208.6 242.8c-14.2 8.4-30.8 13.2-48.6 13.2-53 0-96-43-96-96s43-96 96-96c4.4 0 8.7 .3 12.9 .9-6.3 14.7-10.5 30.6-12.1 47.1l-.8 0c-26.5 0-48 21.5-48 48s21.5 48 48 48c6.8 0 13.3-1.4 19.2-4 7.8 14.4 17.7 27.5 29.4 38.8zM432 288l69.8 192-51.1 0-52.4-144-156.8 0-52.4 144-51.1 0 69.8-192 224 0zM151.2 304l-17.3 48-36.3 0-46.5 128-51.1 0 64-176 87.2 0zm354.8 48l-17.3-48 87.2 0 64 176-51.1 0-46.5-128-36.3 0z"],
-    agents: ["0 0 512 512", "M464 256a208 208 0 1 1 -416 0 208 208 0 1 1 416 0zM0 256a256 256 0 1 0 512 0 256 256 0 1 0 -512 0zM232 120l0 148.8 10.7 7.1 96 64 20 13.3 26.6-39.9c-2.4-1.6-37.5-25-105.3-70.2l0-147.2-48 0 0 24z"],
-    cost: ["0 0 512 512", "M64 64c0-17.7-14.3-32-32-32S0 46.3 0 64V400c0 44.2 35.8 80 80 80H480c17.7 0 32-14.3 32-32s-14.3-32-32-32H80c-8.8 0-16-7.2-16-16V64zm406.6 86.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L320 210.7l-57.4-57.4c-12.5-12.5-32.8-12.5-45.3 0l-112 112c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L240 221.3l57.4 57.4c12.5 12.5 32.8 12.5 45.3 0l128-128z"]
-  };
   function makeTabIconSvg(spec) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("slot", "icon");
@@ -2505,31 +3268,27 @@
     return svg;
   }
 
+  // CASE-NERV-1276: Declarative subtab renderer driven by NervExtensionRegistry.resolveSubtabs.
   function drawCompanionSubtabs(currentId) {
     const bar = $("companion-subtabs");
     if (!bar) return;
-    const isEnabled = id => typeof NervExtensionRegistry === "undefined" || NervExtensionRegistry.isPluginEnabled(id);
-    if (!COMPANION_SUBTAB_IDS.has(currentId) || !isEnabled(currentId)) {
+    const tabs = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveSubtabs(currentId, menus, t)
+      : [];
+    if (tabs.length <= 1) {
       bar.hidden = true;
+      bar.dataset.tabsSig = "";
       return;
     }
-    const effectiveMenus = typeof NervExtensionRegistry !== "undefined"
-      ? NervExtensionRegistry.resolveMenus(menus)
-      : menus;
-    const avail = new Set(effectiveMenus.map(m => m.id));
-    const tabs = [
-      {id: "seats", path: "/companions", label: t("shell.companionTabs.seats", "컴패니언")},
-      {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임")},
-      {id: "cost", path: "/cost", label: t("shell.companionTabs.cost", "비용 · 품질")}
-    ].filter(tab => isEnabled(tab.id) && (avail.has(tab.id) || tab.id === currentId));
-    bar.hidden = tabs.length <= 1;
+    bar.hidden = false;
+    bar._nervSubtabPaths = new Map(tabs.map(tab => [tab.id, tab.path]));
     if (!bar._nervTabBound) {
       bar._nervTabBound = true;
       bar.addEventListener("change", () => {
         if (bar._nervSyncing) return;
         const active = bar.activeTab;
         const tabId = active && active.dataset ? active.dataset.companionTab : "";
-        const targetPath = COMPANION_TAB_PATHS[tabId];
+        const targetPath = bar._nervSubtabPaths?.get(tabId) || "";
         if (targetPath && (tabId !== menuPath()?.id || appPath() !== targetPath)) {
           go(targetPath);
         }
@@ -2544,8 +3303,7 @@
         el.setAttribute("inline-icon", "");
         el.className = "companion-subtab";
         el.dataset.companionTab = tab.id;
-        const iconSpec = COMPANION_TAB_ICONS[tab.id];
-        if (iconSpec) el.append(makeTabIconSvg(iconSpec));
+        if (tab.icon) el.append(makeTabIconSvg(tab.icon));
         el.append(document.createTextNode(tab.label));
         el.addEventListener("click", () => {
           if (tab.id === menuPath()?.id && appPath() !== tab.path) go(tab.path);
@@ -2575,22 +3333,38 @@
     }
   }
 
+  function syncRegisteredDrawers(effectiveMenus) {
+    if (typeof NervExtensionRegistry === "undefined") return;
+    const drawers = NervExtensionRegistry.resolveDrawers();
+    for (const drawer of drawers) {
+      if (typeof drawer.sync === "function") {
+        try {
+          const ctx = typeof createShellPluginContext === "function" ? createShellPluginContext(drawer.pluginId) : null;
+          drawer.sync({ menus: effectiveMenus, zone, ctx });
+        } catch (_) { /* isolate drawer plugin errors */ }
+      }
+    }
+  }
+
   function drawMenu() {
     const railNav = $("railNav"), railBar = $("railBar");
     if (!railNav) return;
     const toolbarEl = document.querySelector("header.toolbar");
     if (toolbarEl) toolbarEl.classList.toggle("is-open-zone", zone === "open");
     const currentId = menuPath()?.id;
-    const railActiveId = (currentId === "agents" || currentId === "cost") ? "seats" : currentId;
+    const railActiveId = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveRailParent(currentId)
+      : currentId;
     const effectiveMenus = typeof NervExtensionRegistry !== "undefined"
       ? NervExtensionRegistry.resolveMenus(menus)
       : menus;
-    const railMenus = effectiveMenus.filter(m => m.id !== "agents" && m.id !== "cost");
+    const railMenus = effectiveMenus.filter(m =>
+      typeof NervExtensionRegistry === "undefined" || NervExtensionRegistry.isRailVisible(m.id)
+    );
     drawCompanionSubtabs(currentId);
     syncScopeContextBadge();
     const layout = JSON.stringify([lang, zone, railActiveId, currentId, workspaceID, nodeAdmin, railMenus.map(m => [m.id, m.path, m.title])]);
-    const inboxMenu = effectiveMenus.find(m => m.id === "inbox");
-    syncInboxDrawerToggle(inboxMenu ? Number(inboxMenu.badge || 0) : 0, Boolean(inboxMenu) && zone === "secure");
+    syncRegisteredDrawers(effectiveMenus);
     if (layout === menuLayout) {
       const reduced = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
       railMenus.forEach((menu, idx) => {
@@ -2739,7 +3513,12 @@
     window.__nervRail?.syncExpanded?.();
   }
   if (typeof NervExtensionRegistry !== "undefined") {
-    NervExtensionRegistry.subscribe(() => {
+    NervExtensionRegistry.subscribe(ev => {
+      if (ev && (ev.type === "unregister" || (ev.type === "toggle" && ev.enabled === false))) {
+        const ctx = typeof createShellPluginContext === "function" ? createShellPluginContext(ev.id) : null;
+        NervExtensionRegistry.invokeDeactivate(ev.id, ctx);
+        if (mountedOutput?.menu === ev.id) mountedOutput = undefined;
+      }
       menuLayout = "";
       if (typeof zone === "string" && zone) {
         drawMenu();
@@ -2763,8 +3542,14 @@
       else localStorage.removeItem(WS_STORAGE_KEY);
     } catch {}
   }
+  function canonicalizeAppPath(path) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.canonicalizePath(path);
+    }
+    return typeof canonicalWorkPath === "function" ? canonicalWorkPath(path) : String(path || "");
+  }
   function buildAppURL(path, ws = workspaceID) {
-    const raw = canonicalWorkPath(String(path || "/"));
+    const raw = typeof canonicalizeAppPath === "function" ? canonicalizeAppPath(String(path || "/")) : canonicalWorkPath(String(path || "/"));
     const hashIdx = raw.indexOf("#");
     const hash = hashIdx >= 0 ? raw.slice(hashIdx) : "";
     const withoutHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
@@ -2777,6 +3562,9 @@
     return BASE + pathname + (qs ? "?" + qs : "") + hash;
   }
   function entityKindForId(rawId) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveEntityKind(rawId);
+    }
     const id = String(rawId || "").trim();
     if (/^CASE-[A-Za-z0-9._-]+$/.test(id)) return "case";
     if (/^REL-[A-Za-z0-9._-]+$/.test(id)) return "release";
@@ -2784,6 +3572,9 @@
     return "";
   }
   function entityRouteForId(rawId) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveEntityRoute(rawId);
+    }
     const id = String(rawId || "").trim();
     const kind = entityKindForId(id);
     if (kind === "case") return "/work/cases/" + encodeURIComponent(id);
@@ -2826,7 +3617,13 @@
       parent.append(document.createTextNode(text));
       return;
     }
-    const re = /(CASE-[A-Za-z0-9._-]+|REL-[A-Za-z0-9._-]+|RRUN-[A-Za-z0-9._-]+)/g;
+    const re = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveEntityTokenRegex()
+      : /(CASE-[A-Za-z0-9._-]+|REL-[A-Za-z0-9._-]+|RRUN-[A-Za-z0-9._-]+)/g;
+    if (!re) {
+      parent.append(document.createTextNode(text));
+      return;
+    }
     let cursor = 0;
     let match;
     while ((match = re.exec(text)) !== null) {
@@ -2925,8 +3722,15 @@
         return true;
       }
       if (typeof openProvisioningModal === "function") {
-        openProvisioningModal(mode, {fromRoute: true, search});
-        syncOnboardingLayout(rawPath);
+        const launch = () => {
+          openProvisioningModal(mode, {fromRoute: true, search});
+          syncOnboardingLayout(rawPath);
+        };
+        if (typeof NervPackageLoader !== "undefined") {
+          NervPackageLoader.ensureFeaturePackage("onboarding").then(launch, launch);
+        } else {
+          launch();
+        }
         return true;
       }
       syncOnboardingLayout(rawPath);
@@ -3203,7 +4007,7 @@
     if (!opts.guide && typeof cancelActiveGuide === "function") cancelActiveGuide("navigation");
     // Keep the first destination until the operator explicitly discards the draft.
     if (!opts.force && pending?.kind === "leave_dirty") return Promise.resolve();
-    const resolvedTarget = resolveLegacyProjectsRedirect(path) || canonicalWorkPath(path);
+    const resolvedTarget = resolveLegacyProjectsRedirect(path) || canonicalizeAppPath(path);
     if (!opts.force && hasActiveDirtyForm() && String(resolvedTarget || "") !== appPath() && !pending) {
       pending = {kind: "leave_dirty", targetPath: String(resolvedTarget || "")};
       $("confirm-body").textContent = t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다.");
@@ -3224,9 +4028,12 @@
     return render();
   }
   function routeIdentity(menu, detail) {
-    // Case sub-tabs update their URL in place. Keep the mounted editor on live refresh.
-    const path = menu === "cases" || menu === "seats" ? appPath() : "";
-    const includeQuery = menu === "seats" || (menu === "cases" && !detail);
+    // Sub-tabs update their URL in place. Keep the mounted editor on live refresh.
+    const mode = typeof NervExtensionRegistry !== "undefined"
+      ? (NervExtensionRegistry.getPlugin(menu)?.route?.routeIdentityMode || "")
+      : menu;
+    const path = (mode === "cases" || mode === "seats") ? appPath() : "";
+    const includeQuery = mode === "seats" || (mode === "cases" && !detail);
     return JSON.stringify([zone, lang, menu, detail, includeQuery ? path + location.search : path]);
   }
   function syncURL(path, replace = false) {
@@ -3267,7 +4074,10 @@
   }
   function computeMotion(nextId, nextIdx, nextDetail, silent) {
     if (silent) return "none";
-    if ((lastMenuId === "cases" || lastMenuId === "seats") && nextId === lastMenuId) {
+    const supportsDepth = typeof NervExtensionRegistry !== "undefined"
+      ? Boolean(NervExtensionRegistry.getPlugin(nextId)?.route?.supportsDepthTransition)
+      : (nextId === "cases" || nextId === "seats");
+    if (supportsDepth && nextId === lastMenuId) {
       if (!lastDetail && nextDetail) return "depth-down";
       if (lastDetail && !nextDetail) return "depth-up";
     }
@@ -3330,16 +4140,11 @@
   }
 
   function mergeOutput(menu, body, tails) {
-    if (menu === "seats") {
-      let changed = false;
-      for (const turns of Object.values(body.inquiries || {})) for (const turn of turns) {
-        const tail = tails.get(turn.run_id);
-        if (tail && turn.status === "running" && tail.latest_output && turn.answer !== tail.latest_output) {
-          turn.answer = tail.latest_output;
-          changed = true;
-        }
-      }
-      return changed;
+    const pluginMerge = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getPlugin(menu)?.route?.mergeOutput
+      : null;
+    if (typeof pluginMerge === "function") {
+      return Boolean(pluginMerge(body, tails));
     }
     const groups = menu === "agents" ? [body.active_runs] : (body.cases || []).map(c => c.active_runs);
     let changed = false;
@@ -3509,7 +4314,7 @@
     syncOnboardingLayout(appPath());
     if (!zone) return;
     const current = appPath() + location.search + location.hash;
-    const canonical = canonicalWorkPath(current);
+    const canonical = canonicalizeAppPath(current);
     if (canonical !== current) history.replaceState(history.state, "", BASE + canonical);
     const isAborted = () => Boolean(abortCtrl && abortCtrl.signal.aborted);
     const silent = Boolean(opts.silent) && !navInFlight;
@@ -3573,21 +4378,27 @@
     const customPlugin = typeof NervExtensionRegistry !== "undefined"
       ? NervExtensionRegistry.getPlugin(menu.pluginId || menu.id)
       : null;
-    if (customPlugin && !customPlugin.builtin && customPlugin.route?.render) {
+    if (customPlugin && !customPlugin.builtin && (customPlugin.route?.render || customPlugin.package?.bundle_path)) {
       hideProgress();
       runPageCleanups();
       mountedOutput = undefined;
       mountedReleases = undefined;
+      if (typeof NervPackageLoader !== "undefined") {
+        await NervPackageLoader.ensureFeaturePackage(customPlugin.id);
+      }
       const viewEl = $("nerv-view");
       viewEl.replaceChildren();
-      await customPlugin.route.render(viewEl, {
-        zone,
-        workspaceID,
-        lang,
-        path: curHeadingPath,
-        detail: curHeadingDetail,
-        navigate: p => go(p)
-      });
+      const latestPlugin = NervExtensionRegistry.getPlugin(customPlugin.id) || customPlugin;
+      if (typeof latestPlugin.route?.render === "function") {
+        await latestPlugin.route.render(viewEl, {
+          zone,
+          workspaceID,
+          lang,
+          path: curHeadingPath,
+          detail: curHeadingDetail,
+          navigate: p => go(p)
+        });
+      }
       mountedRoute = JSON.stringify([zone, lang, customPlugin.id, curHeadingDetail]);
       lastMenuId = menu.id;
       lastDetail = curHeadingDetail;
@@ -3600,6 +4411,9 @@
       runPageCleanups();
       mountedOutput = undefined;
       mountedReleases = undefined;
+      if (typeof NervPackageLoader !== "undefined") {
+        await NervPackageLoader.ensureFeaturePackage("onboarding");
+      }
       if (typeof renderOnboardingView === "function") {
         await renderOnboardingView($("nerv-view"), onboardingStatus, {
           zone,
@@ -3623,15 +4437,28 @@
       emitContextState({route: "/onboarding"});
       return;
     }
-    const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
+    const activePlugin = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getPlugin(menu.pluginId || menu.id)
+      : null;
+    const activeFeatureMod = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getFeatureModule(menu.pluginId || menu.id)
+      : null;
+    const workFeatureMod = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getFeatureModule("cases")
+      : null;
+    const route = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveEndpoint(menu.id, zone, endpoints)
+      : endpoints[menu.id];
     const curAppPath = appPath();
     const detail = detailOf(menu.id, curAppPath);
-    const work = workRoute(menu.id, curAppPath, detail);
+    const work = workFeatureMod?.resolveWorkRoute
+      ? workFeatureMod.resolveWorkRoute(menu.id, curAppPath, detail)
+      : (typeof workRoute === "function" ? workRoute(menu.id, curAppPath, detail) : null);
     const routeKey = routeIdentity(menu.id, detail);
     const sameRoute = mountedRoute === routeKey && mountedWorkspace === workspaceID;
     // Tab navigation uses the last authorized snapshot immediately. Keep the
     // normal cancellable request for fresh data, including history navigation.
-    const sameSeat = menu.id === "seats" && detail && mountedOutput?.menu === "seats" &&
+    const sameSeat = activePlugin?.route?.routeIdentityMode === "seats" && detail && mountedOutput?.menu === menu.id &&
       mountedWorkspace === workspaceID && mountedOutput.zone === zone &&
       mountedOutput.lang === lang &&
       detail.replace(/\/edit$/, "") === mountedOutput.detail.replace(/\/edit$/, "") &&
@@ -3639,8 +4466,10 @@
     if (sameSeat && !opts.refreshing) {
       // A cached work renderer closes over the previous tab and filters.
       // Rebind it before drawing so a late stream update cannot restore old content.
-      const seatDraw = modules.get("seats");
-      mountedOutput.draw = work ? workRenderer(work, seatDraw) : seatDraw;
+      const seatDraw = modules.get(menu.id);
+      mountedOutput.draw = (work && workFeatureMod?.wrapRenderer)
+        ? workFeatureMod.wrapRenderer(work, seatDraw)
+        : (work && typeof workRenderer === "function" ? workRenderer(work, seatDraw) : seatDraw);
       mountedOutput.detail = detail;
       mountedRoute = routeKey;
       drawSnapshot(mountedOutput.draw, JSON.stringify(mountedOutput.body), detail, false);
@@ -3682,27 +4511,33 @@
       }
     }
     try {
-      const outputView = menu.id === "seats" || menu.id === "agents" || menu.id === "cases";
+      const outputView = Boolean(activePlugin?.route?.supportsOutputTail);
       const pendingOutput = outputView ? {zone, tails:new Map()} : undefined;
       fetchingOutput = pendingOutput;
       const wsQuery = workspaceID ? "&workspace_id=" + encodeURIComponent(workspaceID) : "";
-      const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
-      const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
+      const extraQuery = activePlugin?.route?.buildQuery ? activePlugin.route.buildQuery(detail, opts) : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
       const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts)
-        : request("/api/" + route + scope + reportQuery + releaseQuery, reqOpts);
+        : request("/api/" + route + scope + extraQuery, reqOpts);
+      const loadBodyAndWork = workFeatureMod?.loadScreenWork
+        ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts)
+        : (work && typeof loadScreenWithWork === "function" ? loadScreenWithWork(bodyRequest, work, scope, reqOpts) : bodyRequest.then(b => [b, null]));
       const [nativeDraw, [body, workData]] = await Promise.all([
         screen(menu.id),
-        loadScreenWithWork(bodyRequest, work, scope, reqOpts)
+        loadBodyAndWork,
+        typeof NervPackageLoader !== "undefined" ? NervPackageLoader.ensureFeaturePackage(menu.id) : Promise.resolve()
       ]);
-      const draw = work ? workRenderer(work, nativeDraw) : nativeDraw;
+      const draw = (work && workFeatureMod?.wrapRenderer)
+        ? workFeatureMod.wrapRenderer(work, nativeDraw)
+        : (work && typeof workRenderer === "function" ? workRenderer(work, nativeDraw) : nativeDraw);
       if (page !== version || isAborted()) { clearRouteLeaveState(); return; }
       clearRouteLeaveState();
       hideProgress();
       const nextIdx = menus.findIndex(m => m.id === menu.id);
       const motion = computeMotion(menu.id, nextIdx, detail, silent || (opts.refreshing && sameRoute));
       const focusCase = motion === "depth-down" ? detail : (motion === "depth-up" ? lastDetail : "");
+      const needsPoll = Boolean(activePlugin?.route?.needsExternalRefreshPoll);
 
       if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
           (opts.silent && isGuideFormProtected())) {
@@ -3710,7 +4545,7 @@
         navInFlight = false;
         hideProgress();
         syncDockRouteContext();
-        if ((menu.id === "releases" || menu.id === "dashboard") && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
+        if (needsPoll && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
           queueRefresh(1500);
         }
       }
@@ -3726,15 +4561,6 @@
           return;
         }
         swapped = true;
-        if (menu.id === "cases") {
-          dockCaseBindings = new Map((body.cases || []).filter(c => c.assigned_seat && c.assigned_session).map(c => [c.case_id, c]));
-          const assigned = detail && dockCaseBindings.get(detail)?.assigned_seat;
-          if (!sameRoute && assigned && assigned !== dockSeatId && !$("dock-input").value && dockSeats.some(st => st.seat_id === assigned)) {
-            $("dock-seat").value = assigned;
-            $("dock-seat").dispatchEvent(new Event("change"));
-          }
-          syncDockDestination();
-        }
         if (pendingOutput) mergeOutput(menu.id, body, pendingOutput.tails);
         if (fetchingOutput === pendingOutput) fetchingOutput = undefined;
         if (sameSeat && hasActiveDirtyForm()) return;
@@ -3748,18 +4574,24 @@
           $("nerv-view").replaceChildren();
         }
         $("nerv-view").dataset.screen = menu.id;
-        $("nerv-view").dataset.guideEdit = String(Boolean((manager && zone === "secure") ||
-          (menu.id === "seats" && body.can_manage_workspace_seats) ||
-          (menu.id === "releases" && body.can_operate_workspace_release)));
+        const pluginCanEdit = activePlugin?.route?.canEditInView ? Boolean(activePlugin.route.canEditInView(body)) : false;
+        $("nerv-view").dataset.guideEdit = String(Boolean((manager && zone === "secure") || pluginCanEdit));
         drawSnapshot(draw, source, detail, update && opts.livePulse);
         replacingView = false;
-        if (menu.id === "inbox") inboxState$?.next({payloadText: source});
-        if (!opts.refreshing && (menu.id === "cases" || menu.id === "inbox")) {
-          const attr = menu.id === "cases" ? "data-case-run" : "data-decision-id";
-          const selected = new URLSearchParams(location.search).get(menu.id === "cases" ? "run" : "decision");
+        if (activeFeatureMod?.onSnapshot) {
+          try {
+            activeFeatureMod.onSnapshot({
+              body, source, detail, draw, zone, sameRoute, update,
+              ctx: typeof createShellPluginContext === "function" ? createShellPluginContext(menu.id) : null
+            });
+          } catch (_) { /* isolate plugin snapshot hook errors */ }
+        }
+        const selectSpec = activePlugin?.route?.selectQueryParam;
+        if (!opts.refreshing && selectSpec && selectSpec.param && selectSpec.attr) {
+          const selected = new URLSearchParams(location.search).get(selectSpec.param);
           if (selected) requestAnimationFrame(() => {
             if (version !== page) return;
-            const target = [...$("nerv-view").querySelectorAll("[" + attr + "]")].find(el => el.getAttribute(attr) === selected);
+            const target = [...$("nerv-view").querySelectorAll("[" + selectSpec.attr + "]")].find(el => el.getAttribute(selectSpec.attr) === selected);
             if (!target) return;
             target.tabIndex = -1;
             target.focus({preventScroll:true});
@@ -3770,24 +4602,28 @@
         mountedRoute = routeKey;
         mountedWorkspace = workspaceID;
         mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone, lang} : undefined;
-        mountedReleases = menu.id === "releases" ? {body, draw, detail, zone} : undefined;
+        if (!activeFeatureMod?.onSnapshot) {
+          mountedReleases = undefined;
+        }
         if (!silent && !opts.fromHistory && (menu.id !== lastMenuId || detail !== lastDetail)) {
           window.scrollTo(0, 0);
         }
-        const detailAttr = menu.id === "seats" ? "data-seat-detail" : "data-case-detail";
-        const cardAttr = menu.id === "seats" ? "data-seat-card" : "data-case-id";
-        if (motion === "depth-down") tagSharedCaseFocus(detailAttr, focusCase);
-        else if (motion === "depth-up") tagSharedCaseFocus(cardAttr, focusCase);
+        const focusAttrs = activePlugin?.route?.focusAttrs;
+        if (focusAttrs) {
+          if (motion === "depth-down" && focusAttrs.detailAttr) tagSharedCaseFocus(focusAttrs.detailAttr, focusCase);
+          else if (motion === "depth-up" && focusAttrs.cardAttr) tagSharedCaseFocus(focusAttrs.cardAttr, focusCase);
+        }
         applyHierarchyLayers(reduced ? "none" : motion);
       };
 
       document.documentElement.dataset.transition = motion;
       if (!reduced && motion !== "none" && motion !== "initial" && typeof document.startViewTransition === "function") {
         clearSharedCaseFocus();
-        const detailAttr = menu.id === "seats" ? "data-seat-detail" : "data-case-detail";
-        const cardAttr = menu.id === "seats" ? "data-seat-card" : "data-case-id";
-        if (motion === "depth-down") tagSharedCaseFocus(cardAttr, focusCase);
-        else if (motion === "depth-up") tagSharedCaseFocus(detailAttr, focusCase);
+        const focusAttrs = activePlugin?.route?.focusAttrs;
+        if (focusAttrs) {
+          if (motion === "depth-down" && focusAttrs.cardAttr) tagSharedCaseFocus(focusAttrs.cardAttr, focusCase);
+          else if (motion === "depth-up" && focusAttrs.detailAttr) tagSharedCaseFocus(focusAttrs.detailAttr, focusCase);
+        }
         const vt = document.startViewTransition(commitSwap);
         vt.ready.catch(() => {});
         vt.finished.catch(() => {}).finally(() => clearSharedCaseFocus());
@@ -3810,7 +4646,7 @@
         navInFlight = false;
         hideProgress();
         syncDockRouteContext();
-        if ((menu.id === "releases" || menu.id === "dashboard") && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
+        if (needsPoll && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
           queueRefresh(1500);
         }
       }
@@ -4200,6 +5036,9 @@
 
   function workspaceSwitchResetPath(curPath = appPath()) {
     const p = String(curPath || "");
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveWorkspaceSwitchReset(p);
+    }
     if (p.startsWith("/work/")) return "/work";
     if (p.startsWith("/cases/")) return "/cases";
     if (p.startsWith("/releases/")) return "/releases";
@@ -4284,8 +5123,15 @@
     }
     document.documentElement.setAttribute("data-zone", zone || "");
     onboardingStatus = data?.onboarding || null;
-    menus = (data.menus || []).filter(m => Object.hasOwn(endpoints, m.id) && (m.path === "/" + m.id || (m.id === "seats" && m.path === "/companions") || (m.id === "cases" && m.path === "/work")))
-      .map(m => m.id === "cases" ? {...m, path: "/work"} : m);
+    menus = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.filterAcceptedServerMenus(data.menus || [], endpoints)
+      : (data.menus || []).filter(m => Object.hasOwn(endpoints, m.id) && m.path === "/" + m.id);
+    if (typeof NervExtensionRegistry !== "undefined" && typeof NervExtensionRegistry.applyHostPackageManifest === "function") {
+      NervExtensionRegistry.applyHostPackageManifest({ menus, zone, workspace_id: workspaceID }, { strictRevoke: false });
+    }
+    if (typeof syncHostCapabilitiesManifest === "function") {
+      syncHostCapabilitiesManifest();
+    }
     NavStore.setMenus(menus);
     if ($("zone").value !== zone) $("zone").value = zone;
     manager = Boolean(data.can_manage);
@@ -4469,6 +5315,73 @@
         btn.disabled = !canSwitchZone;
       }
     }
+  }
+  // ============================================================================
+  // CASE-NERV-1276: Core Shell Plugin Host Context (Explicit Port Injection)
+  // Domain feature plugins (inbox, releases, companions/seats, work/cases) receive
+  // this scoped context instead of coupling directly to core shell global state.
+  // ============================================================================
+  function createShellPluginContext(pluginId) {
+    const id = String(pluginId || "").trim();
+    return Object.freeze({
+      pluginId: id,
+      registry: typeof NervExtensionRegistry !== "undefined" ? NervExtensionRegistry : null,
+      api: Object.freeze({
+        request: (url, opts) => request(url, opts),
+        postManagerAction: (path, body, opts) => typeof postManagerAction === "function" ? postManagerAction(path, body, opts) : Promise.resolve(),
+        fail: err => typeof fail === "function" ? fail(err) : undefined
+      }),
+      nav: Object.freeze({
+        go: (path, opts) => go(path, opts),
+        syncURL: (path, replace) => syncURL(path, replace),
+        appPath: () => appPath(),
+        buildAppURL: (path, ws) => buildAppURL(path, ws),
+        menuPath: () => menuPath(),
+        detailOf: (menuId, p) => detailOf(menuId, p)
+      }),
+      state: Object.freeze({
+        getZone: () => zone,
+        getWorkspaceId: () => workspaceID,
+        getWorkspaceRole: () => workspaceRole,
+        getLang: () => lang,
+        getEpoch: () => epoch,
+        isManager: () => manager,
+        canOperate: () => canOperate,
+        getMenus: () => (typeof NervExtensionRegistry !== "undefined" ? NervExtensionRegistry.resolveMenus(menus) : menus),
+        getRawMenus: () => menus,
+        getMountedOutput: () => mountedOutput,
+        setMountedOutput: v => { mountedOutput = v; },
+        getMountedReleases: () => mountedReleases,
+        setMountedReleases: v => { mountedReleases = v; },
+        getPanelsSize: () => panels.size,
+        setLastBody: v => { lastBody = v; },
+        getDockCaseBindings: () => (typeof dockCaseBindings !== "undefined" ? dockCaseBindings : null),
+        setDockCaseBindings: v => { if (typeof dockCaseBindings !== "undefined") dockCaseBindings = v; },
+        getDockSeatId: () => (typeof dockSeatId !== "undefined" ? dockSeatId : ""),
+        getDockSeats: () => (typeof dockSeats !== "undefined" ? dockSeats : []),
+        syncDockDestination: () => { if (typeof syncDockDestination === "function") syncDockDestination(); },
+        clearPendingAsyncCases: () => { if (typeof pendingAsyncCases !== "undefined" && pendingAsyncCases?.clear) pendingAsyncCases.clear(); }
+      }),
+      ui: Object.freeze({
+        $: elId => $(elId),
+        t: (key, fallback, params) => t(key, fallback, params),
+        showToast: (msg, opts) => showToast(msg, opts),
+        showNotice: msg => showNotice(msg),
+        openConfirm: (...args) => openConfirm(...args),
+        closeConfirm: () => closeConfirm(),
+        drawSnapshot: (draw, source, detail, preserveEdit) => drawSnapshot(draw, source, detail, preserveEdit),
+        registerCleanup: fn => { if (typeof registerPageCleanup === "function") registerPageCleanup(fn); }
+      }),
+      stores: Object.freeze({
+        workspace: typeof WorkspaceStore !== "undefined" ? WorkspaceStore : null,
+        nav: typeof NavStore !== "undefined" ? NavStore : null,
+        drawer: typeof DrawerStore !== "undefined" ? DrawerStore : null,
+        inbox$: () => (typeof inboxState$ !== "undefined" ? inboxState$ : null)
+      })
+    });
+  }
+  if (typeof window !== "undefined") {
+    window.NervShellContext = Object.freeze({ create: createShellPluginContext });
   }
   const inboxState$ = rx ? new rx.BehaviorSubject(null) : null;
   const INBOX_DRAWER_FOCUSABLE_SELECTOR = [
@@ -4927,6 +5840,39 @@
       errEl.textContent = String(err?.message || err || "Failed to load inbox");
       body.append(errEl);
     }
+  }
+
+  // CASE-NERV-1276: Register Decision Inbox as an independent Feature Plugin module
+  // using explicit Shell Plugin Context ports and declarative drawer extension point.
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.attachFeatureModule("inbox", {
+      drawer: {
+        id: "inbox-drawer",
+        slot: "toolbar",
+        order: 10,
+        sync({ menus: effectiveMenus, zone: activeZone }) {
+          const inboxMenu = Array.isArray(effectiveMenus) ? effectiveMenus.find(m => m.id === "inbox") : null;
+          syncInboxDrawerToggle(inboxMenu ? Number(inboxMenu.badge || 0) : 0, Boolean(inboxMenu) && activeZone === "secure");
+        },
+        close() {
+          closeInboxDrawer({ skipFocusRestore: true });
+          syncInboxDrawerToggle(0, false);
+        }
+      },
+      onSnapshot({ source, ctx }) {
+        const subject = ctx?.stores?.inbox$?.() || inboxState$;
+        subject?.next({ payloadText: source });
+      },
+      onDeactivate(ctx) {
+        closeInboxDrawer({ skipFocusRestore: true });
+        syncInboxDrawerToggle(0, false);
+        const body = ctx?.ui?.$("inbox-drawer-body") || $("inbox-drawer-body");
+        if (body) {
+          body.replaceChildren();
+          delete body.dataset.inboxSnapshot;
+        }
+      }
+    });
   }
   const BG_OP_DONE_TTL_MS = 60 * 1000;
   const backgroundOpsMap = new Map();
@@ -7022,6 +7968,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
   }
+
+  // CASE-NERV-1276: Register Releases & Peers as an independent Feature Plugin module
+  // receiving explicit Shell Plugin Context ports for snapshot & deactivation lifecycle.
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.attachFeatureModule("releases", {
+      onSnapshot({ body, draw, detail, zone: activeZone, ctx }) {
+        if (ctx?.state?.setMountedReleases) {
+          ctx.state.setMountedReleases({ body, draw, detail, zone: activeZone });
+        } else {
+          mountedReleases = { body, draw, detail, zone: activeZone };
+        }
+      },
+      onDeactivate(ctx) {
+        if (ctx?.state?.setMountedReleases) ctx.state.setMountedReleases(undefined);
+        else mountedReleases = undefined;
+      }
+    });
+  }
   async function inspectSeatFolder(path, callback) {
     try {
       const data = await request("/api/seat-folder?path=" + encodeURIComponent(path));
@@ -7923,6 +8887,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       :host(.dock-seat) #label {
         padding-inline-end: 8px !important;
       }
+      :host(.dock-seat.has-unread-others) #label {
+        padding-inline-end: 20px !important;
+      }
       md-menu {
         min-width: max(var(--__menu-min-width, 100%), min(max-content, 92vw)) !important;
         max-width: min(92vw, 760px) !important;
@@ -7995,6 +8962,31 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       await request("/api/remote-handoffs?zone="+encodeURIComponent(zone), {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({node,id,action,result})});
       await refresh({silent:true});
     } catch(err){fail(err);}
+  }
+
+  // CASE-NERV-1276: Register Companions (seats) as an independent Feature Plugin module
+  // owning seat inquiry live-tail merging and deactivation cleanup via explicit context.
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.attachFeatureModule("seats", {
+      routeHooks: {
+        mergeOutput(body, tails) {
+          let changed = false;
+          for (const turns of Object.values(body?.inquiries || {})) for (const turn of turns) {
+            const tail = tails.get(turn.run_id);
+            if (tail && turn.status === "running" && tail.latest_output && turn.answer !== tail.latest_output) {
+              turn.answer = tail.latest_output;
+              changed = true;
+            }
+          }
+          return changed;
+        }
+      },
+      onDeactivate(ctx) {
+        if (ctx?.state?.getMountedOutput?.()?.menu === "seats") {
+          ctx.state.setMountedOutput(undefined);
+        }
+      }
+    });
   }
   // CASE-NERV-1251: Pure Companion Workload domain model (zero DOM dependencies).
   // Single Source of Truth shared by /dashboard (16-dashboard.js) and /agents (AgentsWorkloadMatrix.java via WorkloadModel JsInterop).
@@ -9833,6 +10825,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const workloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
     const hasWorkloads = !list && workloads.length > 0;
     const hasWorkMenu = menus.some(m => m.path === "/work" || m.id === "cases");
+    const hasInboxMenu = menus.some(m => m.id === "inbox" || m.path === "/inbox");
     const hasReleasesMenu = menus.some(m => m.id === "releases" || m.path === "/releases");
     const allWorkPath = menus.some(m => m.path === "/work") ? "/work" : "/cases";
     const {
@@ -9937,7 +10930,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     renderPanel(grid, "dashboard-flow", flowSig, root => {
       const flow = add(root, "section", "dash-box dash-flow" + (list ? "" : " dash-span-full"));
-      add(flow, "h2", "", label("flow"));
+      const flowHead = add(flow, "div", "dash-flow-title-wrap");
+      add(flowHead, "p", "eyebrow", "WORK FLOW");
+      add(flowHead, "h2", "", label("flow"));
       flow.dataset.dashPriority = "primary";
       const bar = add(flow, "div", "dash-bar");
       function select(key, options) {
@@ -9963,7 +10958,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       select("type", ["case", "routine"]);
       select("seat_id", [...new Set([...model.owners, filters.seat_id].filter(Boolean))]);
       select("status", dashKinds);
-      if (incomplete) add(flow, "p", "dash-alert", label("partial"));
+      if (filters.type || filters.seat_id || filters.status) {
+        const resetBtn = add(bar, "md-outlined-button", "dash-filter-reset-btn", t("dashboard.resetFilters", "Reset filters"));
+        resetBtn.type = "button";
+        resetBtn.onclick = () => go(route({type: "", seat_id: "", status: ""}));
+      }
+      if (incomplete) {
+        const errBox = add(flow, "div", "dash-error-state");
+        errBox.setAttribute("role", "status");
+        add(errBox, "p", "dash-alert", label("partial"));
+        const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
+        retryBtn.type = "button";
+        retryBtn.onclick = () => render({refreshing: true});
+      }
       const metrics = add(flow, "div", "dash-metrics");
       for (const status of dashKinds.filter(k => !list || !filters.status || filters.status === k)) {
         const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
@@ -9995,10 +11002,38 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!list) {
       renderPanel(grid, "dashboard-actions", actionsSig, root => {
         const box = add(root, "section", "dash-box dash-actions");
-        add(box, "h2", "", label("actions"));
+        const headBar = add(box, "div", "dash-section-head");
+        const titleStack = add(headBar, "div", "dash-section-title-stack");
+        add(titleStack, "p", "eyebrow", "ACTION REQUIRED");
+        const titleGroup = add(titleStack, "div", "dash-section-title-group");
+        add(titleGroup, "h2", "", label("actions"));
+        if (model.actions.length > 0) {
+          add(titleGroup, "span", "dash-section-count", String(model.actions.length));
+          const urgentCount = model.actions.filter(it => it.rank <= 0).length;
+          if (urgentCount > 0) {
+            const urg = add(titleGroup, "span", "dash-section-count", t("dashboard.urgentCount", "Urgent {count}", {count: urgentCount}));
+            urg.dataset.tone = "error";
+          }
+        }
+        if (hasInboxMenu) {
+          link(headBar, t("dashboard.openInbox", "Decision inbox") + " →", "/inbox", "dash-section-more");
+        }
         box.dataset.dashPriority = "primary";
         const actionsBody = add(box, "div", "dash-actions-list");
-        if (!model.actions.length) add(actionsBody, "p", "", label(data.errors.length ? "partial" : "clear"));
+        if (!model.actions.length) {
+          if (data.errors.length) {
+            const errBox = add(actionsBody, "div", "dash-error-state");
+            errBox.setAttribute("role", "status");
+            add(errBox, "p", "dash-alert", label("partial"));
+            const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
+            retryBtn.type = "button";
+            retryBtn.onclick = () => render({refreshing: true});
+          } else {
+            const emptyBox = add(actionsBody, "div", "dash-empty-state");
+            add(emptyBox, "p", "", label("clear"));
+            if (hasWorkMenu) link(emptyBox, label("viewAllWork") + " →", allWorkPath, "dash-section-more");
+          }
+        }
         for (const item of model.actions) {
           const row = add(actionsBody, "article", "dash-row");
           const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
@@ -10026,20 +11061,30 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
       renderPanel(grid, "dashboard-releases", releasesSig, root => {
         const release = add(root, "section", "dash-box dash-releases");
-        add(release, "h2", "", label("releases"));
-        release.dataset.dashPriority = "core";
-        if (hasReleasesMenu) {
-          const relTitle = release.querySelector(":scope > h2");
-          if (relTitle) {
-            const headBar = document.createElement("div");
-            headBar.className = "dash-section-head";
-            relTitle.replaceWith(headBar);
-            headBar.append(relTitle);
-            link(headBar, label("viewAllReleases") + " →", "/releases", "dash-section-more");
+        const headBar = add(release, "div", "dash-section-head");
+        const titleStack = add(headBar, "div", "dash-section-title-stack");
+        add(titleStack, "p", "eyebrow", "RELEASE PIPELINE");
+        const titleGroup = add(titleStack, "div", "dash-section-title-group");
+        add(titleGroup, "h2", "", label("releases"));
+        if (orderedPipeline.length > 0) {
+          add(titleGroup, "span", "dash-section-count", String(orderedPipeline.length));
+          const blockedCandidates = orderedPipeline.filter(r => (r.blockers && r.blockers.length > 0) || ["failed", "blocked"].includes(r.back)).length;
+          if (blockedCandidates > 0) {
+            const blk = add(titleGroup, "span", "dash-section-count", t("dashboard.blockedSummary", "Blocked {count}", {count: blockedCandidates}));
+            blk.dataset.tone = "warn";
           }
         }
+        if (hasReleasesMenu) {
+          link(headBar, label("viewAllReleases") + " →", "/releases", "dash-section-more");
+        }
+        release.dataset.dashPriority = "core";
         if (data.errors.includes("releases")) {
-          add(release, "p", "dash-alert", label("unavailable"));
+          const errBox = add(release, "div", "dash-error-state");
+          errBox.setAttribute("role", "status");
+          add(errBox, "p", "dash-alert", label("unavailable"));
+          const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
+          retryBtn.type = "button";
+          retryBtn.onclick = () => render({refreshing: true});
         } else {
           const relBody = add(release, "div", "dash-releases-body");
           const liveGroup = add(relBody, "div", "dash-release-group");
@@ -10067,7 +11112,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           candGroup.dataset.releaseGroup = "candidates";
           add(candGroup, "h3", "", label("pipeline"));
           if (!orderedPipeline.length) {
-            add(candGroup, "p", "", label("empty"));
+            const emptyBox = add(candGroup, "div", "dash-empty-state");
+            add(emptyBox, "p", "", label("empty"));
           } else {
             const renderCandidateRow = (parent, r) => {
               const row = add(parent, "article", "dash-row");
@@ -11792,6 +12838,41 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       link(wrap, text("more"), appPath() + "?" + next);
     }
   }
+
+  // CASE-NERV-1276: Register Work (cases/routines/runs) as an independent Feature Plugin module
+  // injecting canonical path normalization, work sub-routing, dock case bindings, and cleanup.
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.attachFeatureModule("cases", {
+      routeHooks: {
+        canonicalize: canonicalWorkPath
+      },
+      resolveWorkRoute: workRoute,
+      loadScreenWork: loadScreenWithWork,
+      wrapRenderer: workRenderer,
+      onSnapshot({ body, detail, sameRoute, ctx }) {
+        const bindings = new Map((body?.cases || []).filter(c => c.assigned_seat && c.assigned_session).map(c => [c.case_id, c]));
+        if (ctx?.state?.setDockCaseBindings) ctx.state.setDockCaseBindings(bindings);
+        else dockCaseBindings = bindings;
+        const assigned = detail && bindings.get(detail)?.assigned_seat;
+        const activeDockSeat = ctx?.state?.getDockSeatId ? ctx.state.getDockSeatId() : dockSeatId;
+        const availableSeats = ctx?.state?.getDockSeats ? ctx.state.getDockSeats() : dockSeats;
+        const dockInput = ctx?.ui?.$("dock-input") || $("dock-input");
+        const dockSeatEl = ctx?.ui?.$("dock-seat") || $("dock-seat");
+        if (!sameRoute && assigned && assigned !== activeDockSeat && dockInput && !dockInput.value && availableSeats.some(st => st.seat_id === assigned) && dockSeatEl) {
+          dockSeatEl.value = assigned;
+          dockSeatEl.dispatchEvent(new Event("change"));
+        }
+        if (ctx?.state?.syncDockDestination) ctx.state.syncDockDestination();
+        else if (typeof syncDockDestination === "function") syncDockDestination();
+      },
+      onDeactivate(ctx) {
+        if (ctx?.state?.setDockCaseBindings) ctx.state.setDockCaseBindings(new Map());
+        else if (typeof dockCaseBindings !== "undefined") dockCaseBindings = new Map();
+        ctx?.state?.clearPendingAsyncCases?.();
+        ctx?.state?.syncDockDestination?.();
+      }
+    });
+  }
   async function configureOIDC() {
     const form=$("oidc-form"), panel=$("oidc-panel"), current=epoch;
     if(!form)return;
@@ -12155,822 +13236,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if(errTarget)errTarget.textContent=e.message;
       }
     };
-  }
-  // CASE-NERV-1263: Pure Settings Capability Management, Impact Preview & Extension Sync Model (zero DOM).
-  // Reuses #1258/#1259/#1261 contracts and shares display semantics with #1262 (NervOnboardingCapabilities) and #1252 (NervExtensionRegistry).
-  const NervSettingsCapabilitiesModel = (() => {
-    const CONTRACT_VERSION = 1;
-    const PROTECTED_UI_IDS = new Set(["settings", "onboarding", "dashboard"]);
-    const VALID_STATES = new Set(["unknown", "enabled", "disabled", "blocked"]);
-
-    function buildEndpoints({ zone = "secure", workspaceId = "", mode = "workspace" } = {}) {
-      const q = new URLSearchParams();
-      if (zone) q.set("zone", String(zone));
-      if (workspaceId) q.set("workspace_id", String(workspaceId));
-      if (mode) q.set("mode", String(mode));
-      const suffix = q.toString() ? `?${q.toString()}` : "";
-
-      const pq = new URLSearchParams();
-      if (zone) pq.set("zone", String(zone));
-      if (workspaceId) pq.set("workspace_id", String(workspaceId));
-      const pSuffix = pq.toString() ? `?${pq.toString()}` : "";
-      return {
-        catalog: `/api/capabilities${suffix}`,
-        preview: `/api/capabilities/preview${pSuffix}`,
-        apply: `/api/capabilities${pSuffix}`
-      };
-    }
-
-    function normalizeDiag(raw) {
-      if (!raw || typeof raw !== "object") return null;
-      const code = String(raw.code || "").trim();
-      const message = String(raw.message || raw.detail || "").trim();
-      if (!code && !message) return null;
-      return {
-        code,
-        severity: String(raw.severity || "error").trim().toLowerCase(),
-        feature_id: String(raw.feature_id || raw.target_id || "").trim(),
-        capability: String(raw.capability || "").trim(),
-        field: String(raw.field || "").trim(),
-        path: Array.isArray(raw.path) ? raw.path.map(String) : [],
-        candidates: Array.isArray(raw.candidates) ? raw.candidates.map(s => String(s || "").trim()).filter(Boolean) : [],
-        action_path: String(raw.action_path || "").trim(),
-        message,
-        message_key: String(raw.message_key || "").trim()
-      };
-    }
-
-    function normalizeFeature(raw) {
-      if (!raw || typeof raw !== "object") return null;
-      const id = String(raw.id || "").trim();
-      if (!id) return null;
-      const eff = String(raw.effective_state || "unknown").trim().toLowerCase();
-      const desired = String(raw.desired_state || "").trim().toLowerCase();
-      const i18n = raw.i18n && typeof raw.i18n === "object" ? raw.i18n : {};
-      const providers = Array.isArray(raw.providers)
-        ? raw.providers
-          .filter(p => p && typeof p === "object" && String(p.id || "").trim())
-          .flatMap(p => {
-            const caps = Array.isArray(p.capabilities) && p.capabilities.length > 0
-              ? p.capabilities.map(c => String(c || "").trim()).filter(Boolean)
-              : [String(p.capability || "").trim()];
-            return caps.map(cap => ({
-              id: String(p.id).trim(),
-              label: String(p.label || p.name || p.id).trim(),
-              capability: cap,
-              version: String(p.version || "").trim(),
-              selected: Boolean(p.selected)
-            }));
-          })
-        : [];
-      return {
-        id,
-        version: String(raw.version || "").trim(),
-        order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : 100,
-        configurable: raw.configurable !== false,
-        effective_state: VALID_STATES.has(eff) ? eff : "unknown",
-        desired_state: desired === "enabled" || desired === "disabled" ? desired : "",
-        permissions: Array.isArray(raw.permissions) ? raw.permissions.map(s => String(s || "").trim()).filter(Boolean) : [],
-        provides: Array.isArray(raw.provides) ? raw.provides : [],
-        requires: Array.isArray(raw.requires) ? raw.requires : [],
-        optional: Array.isArray(raw.optional) ? raw.optional : [],
-        conflicts: Array.isArray(raw.conflicts) ? raw.conflicts : [],
-        conditional_requires: Array.isArray(raw.conditional_requires) ? raw.conditional_requires : [],
-        ui_extension_ids: Array.isArray(raw.ui_extension_ids) ? raw.ui_extension_ids.map(s => String(s || "").trim()).filter(Boolean) : [],
-        later_path: String(raw.later_path || "").trim(),
-        title_key: String(i18n.title_key || raw.title_key || `setup.sec.${id}.title`).trim(),
-        summary_key: String(i18n.summary_key || raw.summary_key || `setup.mod.${id}.summary`).trim(),
-        reasons: (Array.isArray(raw.reasons) ? raw.reasons : []).map(normalizeDiag).filter(Boolean),
-        providers,
-        current_providers: raw.current_providers && typeof raw.current_providers === "object" ? { ...raw.current_providers } : {}
-      };
-    }
-
-    function parseCatalog(raw) {
-      if (!raw || typeof raw !== "object" || Number(raw.contract_version) !== CONTRACT_VERSION || !Array.isArray(raw.features)) {
-        return {
-          supported: false,
-          contract_version: 0,
-          revision: "",
-          zone: "",
-          workspace_id: "",
-          mode: "",
-          features: [],
-          featureById: new Map(),
-          granted_permissions: [],
-          valid: true,
-          applied: false,
-          affected: [],
-          diagnostics: []
-        };
-      }
-      const features = raw.features
-        .map(normalizeFeature)
-        .filter(Boolean)
-        .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-      const featureById = new Map(features.map(f => [f.id, f]));
-      const diagnostics = (Array.isArray(raw.diagnostics) ? raw.diagnostics : []).map(normalizeDiag).filter(Boolean);
-      const affected = Array.isArray(raw.affected) ? raw.affected.map(s => String(s || "").trim()).filter(Boolean) : [];
-      return {
-        supported: true,
-        contract_version: CONTRACT_VERSION,
-        revision: String(raw.revision || "").trim(),
-        zone: String(raw.zone || "").trim(),
-        workspace_id: String(raw.workspace_id || "").trim(),
-        mode: String(raw.mode || "workspace").trim(),
-        features,
-        featureById,
-        granted_permissions: Array.isArray(raw.granted_permissions) ? raw.granted_permissions.map(s => String(s || "").trim()).filter(Boolean) : [],
-        valid: raw.valid !== undefined ? Boolean(raw.valid) : diagnostics.every(d => d.severity !== "error"),
-        applied: Boolean(raw.applied),
-        affected,
-        diagnostics
-      };
-    }
-
-    function isFeatureEnabled(feat) {
-      if (!feat) return false;
-      if (feat.desired_state === "enabled") return true;
-      if (feat.desired_state === "disabled") return false;
-      return feat.effective_state === "enabled";
-    }
-
-    // Builds #1259 preview / #1261 apply request body.
-    // Never cascades other features automatically — only sends explicit user draft changes.
-    function buildChangePayload({ revision = "", draftChanges = {} } = {}) {
-      const changes = {};
-      for (const [id, patch] of Object.entries(draftChanges || {})) {
-        const key = String(id || "").trim();
-        if (!key || !patch || typeof patch !== "object" || typeof patch.enabled !== "boolean") continue;
-        const entry = { enabled: patch.enabled };
-        if (patch.options && typeof patch.options === "object" && Object.keys(patch.options).length > 0) {
-          entry.options = { ...patch.options };
-        }
-        if (patch.providers && typeof patch.providers === "object") {
-          const cleanProv = {};
-          for (const [cap, provId] of Object.entries(patch.providers)) {
-            const c = String(cap || "").trim();
-            const p = String(provId || "").trim();
-            if (c && p) cleanProv[c] = p;
-          }
-          if (Object.keys(cleanProv).length > 0) entry.providers = cleanProv;
-        }
-        changes[key] = entry;
-      }
-      const payload = {
-        contract_version: CONTRACT_VERSION,
-        changes
-      };
-      if (revision) payload.expected_revision = String(revision);
-      return payload;
-    }
-
-    // Computes provider groups for a feature from feature.providers + preview diagnostic candidates.
-    function providerGroupsForFeature(feat, diagnostics = []) {
-      const byCap = new Map();
-      const add = (cap, id, label) => {
-        if (!cap || !id) return;
-        if (!byCap.has(cap)) byCap.set(cap, new Map());
-        const m = byCap.get(cap);
-        if (!m.has(id)) m.set(id, { id, label: label || id });
-      };
-      for (const p of (feat?.providers || [])) {
-        add(p.capability || feat.id, p.id, p.label);
-      }
-      for (const d of (diagnostics || [])) {
-        if (d.feature_id && d.feature_id !== feat?.id) continue;
-        if (d.capability && Array.isArray(d.candidates) && d.candidates.length > 0) {
-          for (const cid of d.candidates) add(d.capability, cid, cid);
-        }
-      }
-      const groups = [];
-      for (const [capability, map] of byCap.entries()) {
-        const candidates = [...map.values()];
-        if (candidates.length >= 2) {
-          groups.push({ capability, candidates });
-        }
-      }
-      return groups.sort((a, b) => a.capability.localeCompare(b.capability));
-    }
-
-    // Computes #1252 NervExtensionRegistry toggle operations from committed catalog.
-    // Follows #1258 rule:
-    // - Never disable protected core routes (settings, onboarding, dashboard)
-    // - Never disable extensions owned by features still in `unknown` state
-    // - If multiple features own the same ui_extension_id, enable only when ALL owning features are `enabled`
-    function computeExtensionSyncPlan(catalog) {
-      if (!catalog || !catalog.supported) return [];
-      const owners = new Map(); // uiExtId -> Feature[]
-      for (const feat of catalog.features) {
-        for (const extId of feat.ui_extension_ids) {
-          if (!extId || PROTECTED_UI_IDS.has(extId)) continue;
-          if (!owners.has(extId)) owners.set(extId, []);
-          owners.get(extId).push(feat);
-        }
-      }
-      const plan = [];
-      for (const [extId, feats] of owners.entries()) {
-        // Do not alter menu/route/widget when ownership state is unevaluated (`unknown`)
-        if (feats.some(f => f.effective_state === "unknown")) continue;
-        const allEnabled = feats.every(f => f.effective_state === "enabled");
-        plan.push({ extensionId: extId, enabled: allEnabled });
-      }
-      return plan.sort((a, b) => a.extensionId.localeCompare(b.extensionId));
-    }
-
-    // Classifies HTTP/API error responses for safe recovery & re-fetch guidance.
-    function classifyError(err) {
-      const status = Number(err?.status || err?.statusCode || 0);
-      const code = String(err?.code || err?.body?.code || "").trim().toLowerCase();
-      const msg = String(err?.message || err || "");
-      if (status === 404 || status === 405 || status === 501 || /\b(404|405|501)\b/.test(msg)) {
-        return { kind: "unsupported", shouldRefetch: false, messageKey: "settings.cap.err.unsupported" };
-      }
-      if (status === 401 || /\b401\b/.test(msg)) {
-        return { kind: "unauthenticated", shouldRefetch: true, messageKey: "settings.cap.err.unauthenticated" };
-      }
-      if (status === 403 || /\b403\b/.test(msg)) {
-        return { kind: "forbidden", shouldRefetch: true, messageKey: "settings.cap.err.forbidden" };
-      }
-      if (status === 409 || code === "revision_conflict" || /\b409\b/.test(msg)) {
-        return { kind: "conflict", shouldRefetch: true, messageKey: "settings.cap.err.conflict" };
-      }
-      return { kind: "save_failed", shouldRefetch: true, messageKey: "settings.cap.err.saveFailed" };
-    }
-
-    return Object.freeze({
-      CONTRACT_VERSION,
-      PROTECTED_UI_IDS,
-      buildEndpoints,
-      parseCatalog,
-      isFeatureEnabled,
-      buildChangePayload,
-      providerGroupsForFeature,
-      computeExtensionSyncPlan,
-      classifyError
-    });
-  })();
-
-  if (typeof globalThis !== "undefined") {
-    globalThis.NervSettingsCapabilitiesModel = NervSettingsCapabilitiesModel;
-  }
-  // CASE-NERV-1263: Post-Install Settings Capability Management & Impact Preview View.
-  // Renders allowed features, effective states, required permissions, explicit provider choices,
-  // server impact preview before save/disable, and live #1252 NervExtensionRegistry refresh after apply.
-  const NervSettingsCapabilities = (() => {
-    let activeMount = null;
-
-    function syncRegistryFromCatalog(catalog) {
-      if (typeof NervSettingsCapabilitiesModel === "undefined" || typeof NervExtensionRegistry === "undefined") return [];
-      const plan = NervSettingsCapabilitiesModel.computeExtensionSyncPlan(catalog);
-      for (const item of plan) {
-        NervExtensionRegistry.setPluginEnabled(item.extensionId, item.enabled);
-      }
-      return plan;
-    }
-
-    function mount(container, opts = {}) {
-      if (!container || typeof NervSettingsCapabilitiesModel === "undefined") return null;
-      const model = NervSettingsCapabilitiesModel;
-      const scopeZone = String(opts.zone || (typeof zone !== "undefined" ? zone : "secure") || "secure").trim();
-      const scopeWs = String(opts.workspaceId || (typeof workspaceID !== "undefined" ? workspaceID : "") || "").trim();
-      const canManage = Boolean(opts.canManage);
-
-      const state = {
-        catalog: null,
-        preview: null,
-        draftChanges: Object.create(null), // featureId -> { enabled, providers?, options? }
-        loading: false,
-        previewing: false,
-        saving: false,
-        errorKind: "",
-        errorText: "",
-        noticeText: "",
-        previewSeq: 0,
-      };
-
-      const hasPendingDraft = () => Object.keys(state.draftChanges).length > 0;
-
-      const endpoints = () => model.buildEndpoints({ zone: scopeZone, workspaceId: scopeWs, mode: "workspace" });
-
-      const buildEffectivePatch = (feat, overrides = {}) => {
-        const existing = state.draftChanges[feat.id];
-        const baseEnabled = existing ? existing.enabled : model.isFeatureEnabled(feat);
-        const baseProviders = existing?.providers
-          ? { ...existing.providers }
-          : { ...(feat.current_providers || {}) };
-        return {
-          enabled: typeof overrides.enabled === "boolean" ? overrides.enabled : baseEnabled,
-          providers: overrides.providers ? { ...baseProviders, ...overrides.providers } : baseProviders,
-        };
-      };
-
-      const runPreview = async () => {
-        if (!state.catalog?.supported || !hasPendingDraft()) {
-          state.preview = null;
-          render();
-          return;
-        }
-        const seq = ++state.previewSeq;
-        state.previewing = true;
-        state.errorKind = "";
-        state.errorText = "";
-        render();
-        try {
-          const payload = model.buildChangePayload({
-            revision: state.catalog.revision,
-            draftChanges: state.draftChanges,
-          });
-          const raw = await request(endpoints().preview, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          if (seq !== state.previewSeq) return;
-          const parsed = model.parseCatalog(raw);
-          state.preview = parsed.supported ? parsed : null;
-        } catch (err) {
-          if (seq !== state.previewSeq) return;
-          const cls = model.classifyError(err);
-          state.errorKind = cls.kind;
-          state.errorText = t(cls.messageKey, err?.message || String(err));
-          if (cls.shouldRefetch) {
-            state.draftChanges = Object.create(null);
-            state.preview = null;
-            await loadCatalog({ preserveError: true });
-            return;
-          }
-        } finally {
-          if (seq === state.previewSeq) state.previewing = false;
-        }
-        render();
-      };
-
-      const applyDraft = async () => {
-        if (!canManage || !state.catalog?.supported || !hasPendingDraft() || state.saving) return;
-        if (state.preview && !state.preview.valid) return;
-        state.saving = true;
-        state.errorKind = "";
-        state.errorText = "";
-        state.noticeText = "";
-        render();
-        try {
-          const payload = model.buildChangePayload({
-            revision: state.catalog.revision,
-            draftChanges: state.draftChanges,
-          });
-          const raw = await request(endpoints().apply, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          const parsed = model.parseCatalog(raw);
-          if (parsed.supported && parsed.applied) {
-            state.draftChanges = Object.create(null);
-            state.preview = null;
-            state.noticeText = t("settings.cap.appliedNotice", "기능 구성을 저장하고 메뉴·라우트·위젯을 갱신했습니다.");
-            await loadCatalog({ preserveNotice: true, syncExtensions: true });
-            if (typeof showToast === "function") showToast(state.noticeText);
-            return;
-          }
-          // Server returned valid=false / applied=false -> show preview diagnostics, do not clear user visibility
-          state.preview = parsed.supported ? parsed : null;
-          state.errorKind = "validation";
-          state.errorText = t("settings.cap.err.blockedApply", "의존성 검증을 통과하지 못해 저장이 중단되었습니다.");
-        } catch (err) {
-          const cls = model.classifyError(err);
-          state.errorKind = cls.kind;
-          state.errorText = t(cls.messageKey, err?.message || String(err));
-          state.draftChanges = Object.create(null);
-          state.preview = null;
-          if (cls.shouldRefetch) {
-            await loadCatalog({ preserveError: true });
-            return;
-          }
-        } finally {
-          state.saving = false;
-        }
-        render();
-      };
-
-      const cancelDraft = async () => {
-        state.draftChanges = Object.create(null);
-        state.preview = null;
-        state.errorKind = "";
-        state.errorText = "";
-        state.noticeText = t("settings.cap.cancelledNotice", "변경 초안을 취소하고 서버 설정을 다시 불러왔습니다.");
-        await loadCatalog({ preserveNotice: true });
-      };
-
-      const loadCatalog = async ({ preserveError = false, preserveNotice = false, syncExtensions = false } = {}) => {
-        state.loading = true;
-        if (!preserveError) {
-          state.errorKind = "";
-          state.errorText = "";
-        }
-        if (!preserveNotice) state.noticeText = "";
-        render();
-        try {
-          const raw = await request(endpoints().catalog);
-          const parsed = model.parseCatalog(raw);
-          state.catalog = parsed;
-          if (!parsed.supported) {
-            state.errorKind = "unsupported";
-            state.errorText = t("settings.cap.err.unsupported", "현재 서버는 기능 카탈로그 계약을 지원하지 않습니다. 기존 설정 화면을 그대로 사용하세요.");
-          } else if (syncExtensions) {
-            syncRegistryFromCatalog(parsed);
-            if (typeof refreshMenus === "function") {
-              try { await refreshMenus(); } catch { /* ignore menu refresh error */ }
-            }
-          }
-        } catch (err) {
-          const cls = model.classifyError(err);
-          state.catalog = null;
-          state.errorKind = cls.kind;
-          state.errorText = t(cls.messageKey, err?.message || String(err));
-        } finally {
-          state.loading = false;
-        }
-        render();
-      };
-
-      const render = () => {
-        if (!container.isConnected) return;
-        container.replaceChildren();
-
-        const head = document.createElement("header");
-        head.className = "panel-head settings-cap-head";
-        const headCopy = document.createElement("div");
-        const eyebrow = document.createElement("p");
-        eyebrow.className = "eyebrow";
-        eyebrow.textContent = "CAPABILITIES";
-        const title = document.createElement("h3");
-        title.textContent = t("settings.cap.title", "선택 기능 · 의존성 및 제공자 관리");
-        headCopy.append(eyebrow, title);
-
-        const headActions = document.createElement("div");
-        headActions.className = "settings-cap-head-actions";
-        const reloadBtn = document.createElement("md-outlined-button");
-        reloadBtn.id = "settings-cap-reload-btn";
-        reloadBtn.type = "button";
-        reloadBtn.textContent = t("settings.cap.reloadBtn", "다시 조회");
-        reloadBtn.disabled = state.loading || state.saving;
-        reloadBtn.onclick = () => loadCatalog();
-        headActions.append(reloadBtn);
-        head.append(headCopy, headActions);
-        container.append(head);
-
-        const sub = document.createElement("p");
-        sub.className = "panel-sub";
-        sub.textContent = t("settings.cap.desc", "허용된 기능의 활성 상태, 필요 권한, 제공자 선택을 확인하고 비활성화·교체 전 영향 미리보기를 검증한 뒤 적용합니다.");
-        container.append(sub);
-
-        if (state.errorText) {
-          const errEl = document.createElement("div");
-          errEl.id = "settings-cap-error";
-          errEl.className = `settings-cap-alert is-${state.errorKind || "error"}`;
-          errEl.setAttribute("role", "alert");
-          errEl.textContent = state.errorText;
-          container.append(errEl);
-        }
-        if (state.noticeText) {
-          const noticeEl = document.createElement("div");
-          noticeEl.id = "settings-cap-notice";
-          noticeEl.className = "settings-cap-notice";
-          noticeEl.setAttribute("role", "status");
-          noticeEl.textContent = state.noticeText;
-          container.append(noticeEl);
-        }
-
-        if (state.loading && !state.catalog) {
-          const loadingP = document.createElement("p");
-          loadingP.className = "panel-sub";
-          loadingP.textContent = t("settings.cap.loading", "기능 카탈로그를 불러오는 중…");
-          container.append(loadingP);
-          return;
-        }
-
-        if (!state.catalog || !state.catalog.supported) {
-          return;
-        }
-
-        const grantedSet = new Set(state.catalog.granted_permissions || []);
-        const previewById = state.preview?.featureById || null;
-        const previewDiags = state.preview?.diagnostics || [];
-
-        const list = document.createElement("div");
-        list.id = "settings-cap-list";
-        list.className = "settings-cap-list";
-
-        if (state.catalog.features.length === 0) {
-          const emptyP = document.createElement("p");
-          emptyP.className = "panel-sub";
-          emptyP.textContent = t("settings.cap.empty", "현재 범위에서 표시할 허용된 기능이 없습니다.");
-          list.append(emptyP);
-        }
-
-        for (const feat of state.catalog.features) {
-          const previewFeat = previewById ? previewById.get(feat.id) : null;
-          const draft = state.draftChanges[feat.id];
-          const displayState = previewFeat ? previewFeat.effective_state : feat.effective_state;
-          const isChecked = draft ? draft.enabled : model.isFeatureEnabled(feat);
-
-          const card = document.createElement("article");
-          card.className = `settings-cap-card is-state-${displayState}${draft ? " is-dirty" : ""}`;
-          card.dataset.featureId = feat.id;
-          card.dataset.effectiveState = displayState;
-
-          const top = document.createElement("div");
-          top.className = "settings-cap-card-top";
-          const titleGroup = document.createElement("div");
-          titleGroup.className = "settings-cap-title-group";
-          const titleRow = document.createElement("div");
-          titleRow.className = "settings-cap-title-row";
-          const h4 = document.createElement("strong");
-          h4.textContent = t(feat.title_key, feat.id);
-          const idTag = document.createElement("code");
-          idTag.className = "settings-cap-id";
-          idTag.textContent = feat.version ? `${feat.id}@${feat.version}` : feat.id;
-          const badge = document.createElement("span");
-          badge.className = `provision-cap-state-badge is-${displayState}`;
-          badge.dataset.capState = displayState;
-          badge.textContent = t(`setup.cap.state.${displayState}`, displayState);
-          titleRow.append(h4, idTag, badge);
-
-          const summaryP = document.createElement("p");
-          summaryP.className = "settings-cap-summary";
-          summaryP.textContent = t(feat.summary_key, "");
-          titleGroup.append(titleRow, summaryP);
-
-          const toggleWrap = document.createElement("div");
-          toggleWrap.className = "settings-cap-toggle-wrap";
-          const sw = document.createElement("md-switch");
-          sw.id = `settings-cap-toggle-${feat.id}`;
-          sw.selected = isChecked;
-          sw.disabled = !canManage || !feat.configurable || state.saving;
-          sw.setAttribute("aria-label", t("settings.cap.toggleAria", "{id} 기능 전환", { id: feat.id }));
-          sw.addEventListener("change", () => {
-            const nextEnabled = Boolean(sw.selected);
-            const origEnabled = model.isFeatureEnabled(feat);
-            const nextPatch = buildEffectivePatch(feat, { enabled: nextEnabled });
-            const hasProvChange = JSON.stringify(nextPatch.providers || {}) !== JSON.stringify(feat.current_providers || {});
-            if (nextEnabled === origEnabled && !hasProvChange) {
-              delete state.draftChanges[feat.id];
-            } else {
-              state.draftChanges[feat.id] = nextPatch;
-            }
-            runPreview();
-          });
-          toggleWrap.append(sw);
-          top.append(titleGroup, toggleWrap);
-          card.append(top);
-
-          // Permissions chips
-          if (feat.permissions.length > 0) {
-            const permRow = document.createElement("div");
-            permRow.className = "settings-cap-perms";
-            const permLbl = document.createElement("span");
-            permLbl.className = "settings-cap-meta-label";
-            permLbl.textContent = t("settings.cap.permissionsLabel", "필요 권한");
-            permRow.append(permLbl);
-            for (const perm of feat.permissions) {
-              const chip = document.createElement("span");
-              const ok = grantedSet.has(perm);
-              chip.className = `settings-cap-perm-chip ${ok ? "is-granted" : "is-missing"}`;
-              chip.textContent = perm;
-              permRow.append(chip);
-            }
-            card.append(permRow);
-          }
-
-          // Multi-provider explicit selector (never auto-selected)
-          const provGroups = model.providerGroupsForFeature(feat, previewDiags);
-          if (provGroups.length > 0) {
-            const provBox = document.createElement("div");
-            provBox.className = "settings-cap-providers";
-            for (const pg of provGroups) {
-              const curProv = (draft?.providers && draft.providers[pg.capability]) || feat.current_providers?.[pg.capability] || "";
-              const sel = document.createElement("md-outlined-select");
-              sel.id = `settings-cap-provider-${feat.id}-${pg.capability.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
-              sel.dataset.featureId = feat.id;
-              sel.dataset.capability = pg.capability;
-              sel.setAttribute("label", `${t("settings.cap.providerLabel", "제공자")}: ${pg.capability}`);
-              sel.disabled = !canManage || state.saving;
-
-              const emptyOpt = document.createElement("md-select-option");
-              emptyOpt.value = "";
-              emptyOpt.setAttribute("value", "");
-              if (!curProv) { emptyOpt.selected = true; emptyOpt.setAttribute("selected", ""); }
-              const emptyHl = document.createElement("div");
-              emptyHl.slot = "headline";
-              emptyHl.textContent = t("setup.cap.provider.placeholder", "제공자를 직접 선택하세요 (필수)");
-              emptyOpt.append(emptyHl);
-              sel.append(emptyOpt);
-
-              for (const cand of pg.candidates) {
-                const o = document.createElement("md-select-option");
-                o.value = cand.id;
-                o.setAttribute("value", cand.id);
-                if (cand.id === curProv) { o.selected = true; o.setAttribute("selected", ""); }
-                const hl = document.createElement("div");
-                hl.slot = "headline";
-                hl.textContent = cand.label !== cand.id ? `${cand.label} (${cand.id})` : cand.id;
-                o.append(hl);
-                sel.append(o);
-              }
-              sel.value = curProv;
-              sel.setAttribute("value", curProv);
-              sel.addEventListener("change", () => {
-                const chosen = String(sel.value || "").trim();
-                const nextPatch = buildEffectivePatch(feat, { providers: { [pg.capability]: chosen } });
-                state.draftChanges[feat.id] = nextPatch;
-                runPreview();
-              });
-              provBox.append(sel);
-            }
-            card.append(provBox);
-          }
-
-          // Feature reasons
-          const reasons = previewFeat ? previewFeat.reasons : feat.reasons;
-          if (reasons && reasons.length > 0) {
-            const rBox = document.createElement("div");
-            rBox.className = "provision-cap-reasons";
-            for (const r of reasons) {
-              const rRow = document.createElement("div");
-              rRow.className = `provision-cap-reason is-${displayState}`;
-              if (r.code) rRow.dataset.reasonCode = r.code;
-              const txt = document.createElement("span");
-              txt.className = "provision-cap-reason-text";
-              txt.textContent = r.message || r.code;
-              rRow.append(txt);
-              rBox.append(rRow);
-            }
-            card.append(rBox);
-          }
-
-          list.append(card);
-        }
-        container.append(list);
-
-        // Impact preview & explicit confirmation bar (never auto-saves or auto-cascades)
-        if (hasPendingDraft()) {
-          const previewPanel = document.createElement("section");
-          previewPanel.id = "settings-cap-preview-panel";
-          previewPanel.className = `settings-cap-preview-panel${state.preview && !state.preview.valid ? " is-blocked" : " is-ready"}`;
-
-          const pHead = document.createElement("div");
-          pHead.className = "settings-cap-preview-head";
-          const pTitle = document.createElement("strong");
-          pTitle.textContent = state.previewing
-            ? t("settings.cap.previewLoading", "변경 영향 미리보기 계산 중…")
-            : (state.preview?.valid === false
-              ? t("settings.cap.previewBlockedTitle", "변경 영향 미리보기 — 저장 전 확인이 필요합니다")
-              : t("settings.cap.previewReadyTitle", "변경 영향 미리보기 — 확인 후 적용할 수 있습니다"));
-          pHead.append(pTitle);
-          previewPanel.append(pHead);
-
-          if (state.preview) {
-            if (state.preview.affected.length > 0) {
-              const affBox = document.createElement("div");
-              affBox.id = "settings-cap-affected";
-              affBox.className = "settings-cap-affected";
-              const affLbl = document.createElement("strong");
-              affLbl.textContent = t("settings.cap.affectedLabel", "영향받는 기능") + ": ";
-              affBox.append(affLbl, document.createTextNode(state.preview.affected.join(", ")));
-              previewPanel.append(affBox);
-            }
-
-            // Explicit generic-stage preservation note when Git (`repo`) is being disabled
-            if (state.draftChanges.repo && state.draftChanges.repo.enabled === false) {
-              const genNote = document.createElement("p");
-              genNote.id = "settings-cap-generic-preserved-note";
-              genNote.className = "settings-cap-generic-note";
-              genNote.textContent = t("settings.cap.genericPreservedNote", "Git 저장소 기능을 해제하면 PR·역병합 등 저장소 의존 기능은 영향을 받지만, Git을 사용하지 않는 범용 단계(generic stage)는 그대로 유지됩니다.");
-              previewPanel.append(genNote);
-            }
-
-            if (state.preview.diagnostics.length > 0) {
-              const dList = document.createElement("div");
-              dList.id = "settings-cap-preview-diags";
-              dList.className = "provision-diag-list";
-              for (const d of state.preview.diagnostics) {
-                const dRow = document.createElement("div");
-                dRow.className = `provision-diag-item is-${d.severity === "error" ? "fail" : "unknown"}`;
-                dRow.dataset.diagCode = d.code;
-                const dTop = document.createElement("div");
-                dTop.className = "provision-diag-top";
-                const codeEl = document.createElement("code");
-                codeEl.className = "provision-diag-code";
-                codeEl.textContent = d.feature_id ? `${d.feature_id} · ${d.code}` : d.code;
-                dTop.append(codeEl);
-                if (d.capability) {
-                  const capEl = document.createElement("code");
-                  capEl.className = "provision-diag-field";
-                  capEl.textContent = d.capability;
-                  dTop.append(capEl);
-                }
-                dRow.append(dTop);
-
-                if (d.message) {
-                  const msgEl = document.createElement("p");
-                  msgEl.className = "provision-diag-detail";
-                  msgEl.textContent = d.message;
-                  dRow.append(msgEl);
-                }
-
-                if (d.candidates.length > 0 && d.feature_id && d.capability && canManage) {
-                  const candRow = document.createElement("div");
-                  candRow.className = "settings-cap-candidates";
-                  const candLbl = document.createElement("span");
-                  candLbl.textContent = t("settings.cap.altProvidersLabel", "대체 제공자") + ": ";
-                  candRow.append(candLbl);
-                  for (const cid of d.candidates) {
-                    const btn = document.createElement("button");
-                    btn.type = "button";
-                    btn.className = "provision-cap-reason-action";
-                    btn.dataset.altProvider = cid;
-                    btn.textContent = cid;
-                    btn.onclick = () => {
-                      const targetFeat = state.catalog.featureById.get(d.feature_id);
-                      if (!targetFeat) return;
-                      state.draftChanges[d.feature_id] = buildEffectivePatch(targetFeat, {
-                        providers: { [d.capability]: cid },
-                      });
-                      runPreview();
-                    };
-                    candRow.append(btn);
-                  }
-                  dRow.append(candRow);
-                }
-                dList.append(dRow);
-              }
-              previewPanel.append(dList);
-            }
-          }
-
-          const actions = document.createElement("div");
-          actions.className = "settings-cap-preview-actions";
-          const cancelBtn = document.createElement("md-outlined-button");
-          cancelBtn.id = "settings-cap-cancel-btn";
-          cancelBtn.type = "button";
-          cancelBtn.textContent = t("settings.cap.cancelBtn", "변경 취소");
-          cancelBtn.disabled = state.saving;
-          cancelBtn.onclick = () => cancelDraft();
-
-          const applyBtn = document.createElement("md-filled-button");
-          applyBtn.id = "settings-cap-apply-btn";
-          applyBtn.type = "button";
-          applyBtn.textContent = state.saving
-            ? t("settings.cap.applyingBtn", "적용 중…")
-            : t("settings.cap.applyBtn", "영향 확인 후 적용");
-          applyBtn.disabled = !canManage || state.previewing || state.saving || !state.preview || !state.preview.valid;
-          applyBtn.onclick = () => applyDraft();
-
-          actions.append(cancelBtn, applyBtn);
-          previewPanel.append(actions);
-          container.append(previewPanel);
-        }
-      };
-
-      const ctrl = {
-        zone: scopeZone,
-        workspaceId: scopeWs,
-        reload: () => loadCatalog({ syncExtensions: true }),
-      };
-      activeMount = ctrl;
-      loadCatalog();
-      return ctrl;
-    }
-
-    function handleCapabilityUpdatedEvent(ev) {
-      if (!ev || typeof ev !== "object") return;
-      if (activeMount && (!ev.zone || ev.zone === activeMount.zone) && (!ev.workspace_id || ev.workspace_id === activeMount.workspaceId)) {
-        activeMount.reload();
-      } else if (typeof NervSettingsCapabilitiesModel !== "undefined" && typeof request === "function") {
-        const ep = NervSettingsCapabilitiesModel.buildEndpoints({
-          zone: ev.zone || (typeof zone !== "undefined" ? zone : "secure"),
-          workspaceId: ev.workspace_id || (typeof workspaceID !== "undefined" ? workspaceID : ""),
-          mode: "workspace",
-        });
-        request(ep.catalog)
-          .then(raw => {
-            const parsed = NervSettingsCapabilitiesModel.parseCatalog(raw);
-            if (parsed.supported) syncRegistryFromCatalog(parsed);
-          })
-          .catch(() => { /* ignore background sync error */ });
-      }
-    }
-
-    return Object.freeze({
-      mount,
-      syncRegistryFromCatalog,
-      handleCapabilityUpdatedEvent,
-    });
-  })();
-
-  if (typeof globalThis !== "undefined") {
-    globalThis.NervSettingsCapabilities = NervSettingsCapabilities;
   }
 
   // --- Setup & Workspace Provisioning Engine (CASE-NERV-321 / 330 / 333 / 352 / 359) ---
@@ -14421,361 +14686,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
-  // CASE-NERV-1262: Pure Onboarding Capability Catalog, Dependency Guidance & Provider Selection Model (zero DOM).
-  // Consumes #1258/#1259/#1260/#1261 server capability contract without duplicating server dependency policy.
-  // Preserves #1202/#1221 v1 non-transmission rules on legacy servers.
-  const NervOnboardingCapabilities = (() => {
-    const CAPABILITY_CONTRACT_VERSION = 1;
-    const VALID_EFFECTIVE_STATES = new Set(["unknown", "enabled", "disabled", "blocked"]);
-    const CONDITION_GROUPS = Object.freeze(["pr_usage", "pr_automation", "backmerge", "ci"]);
-
-    function capabilityEndpoints(mode = "workspace", { zone = "secure", workspaceId = "", startMode = "standalone" } = {}) {
-      const effectiveMode = mode === "initial"
-        ? (startMode === "join_cluster" ? "join_cluster" : "initial")
-        : (startMode === "join_cluster" ? "join_cluster" : "workspace");
-      if (effectiveMode === "initial") {
-        return {
-          mode: "initial",
-          get: "/api/setup/capabilities?mode=initial",
-          preview: "/api/setup/capabilities/preview"
-        };
-      }
-      const q = new URLSearchParams();
-      if (zone) q.set("zone", String(zone));
-      if (workspaceId) q.set("workspace_id", String(workspaceId));
-      q.set("mode", effectiveMode);
-      const pq = new URLSearchParams();
-      if (zone) pq.set("zone", String(zone));
-      if (workspaceId) pq.set("workspace_id", String(workspaceId));
-      const pSuffix = pq.toString() ? `?${pq.toString()}` : "";
-      return {
-        mode: effectiveMode,
-        get: `/api/capabilities?${q.toString()}`,
-        preview: `/api/capabilities/preview${pSuffix}`
-      };
-    }
-
-    function normalizeCapRefList(raw) {
-      if (!Array.isArray(raw)) return [];
-      return raw
-        .filter(item => item && typeof item === "object" && String(item.capability || "").trim())
-        .map(item => ({
-          capability: String(item.capability).trim(),
-          version: String(item.version || "").trim()
-        }));
-    }
-
-    function normalizeReason(raw) {
-      if (typeof raw === "string") {
-        const msg = raw.trim();
-        return msg ? { code: "", severity: "info", target_id: "", capability: "", message_key: "", message: msg, action_path: "" } : null;
-      }
-      if (!raw || typeof raw !== "object") return null;
-      const code = String(raw.code || "").trim();
-      const message = String(raw.message || raw.reason || "").trim();
-      const message_key = String(raw.message_key || "").trim();
-      if (!code && !message && !message_key) return null;
-      return {
-        code,
-        severity: String(raw.severity || "warn").trim().toLowerCase(),
-        target_id: String(raw.target_id || raw.feature_id || "").trim(),
-        capability: String(raw.capability || "").trim(),
-        message_key,
-        message,
-        action_path: String(raw.action_path || raw.later_path || "").trim()
-      };
-    }
-
-    function normalizeFeatureEvaluation(raw) {
-      if (!raw || typeof raw !== "object") return null;
-      const id = String(raw.id || "").trim();
-      if (!id) return null;
-      const effRaw = String(raw.effective_state || "unknown").trim().toLowerCase();
-      const effective_state = VALID_EFFECTIVE_STATES.has(effRaw) ? effRaw : "unknown";
-      const providers = Array.isArray(raw.providers)
-        ? raw.providers
-          .filter(p => p && typeof p === "object" && String(p.id || "").trim())
-          .flatMap(p => {
-            const caps = Array.isArray(p.capabilities) && p.capabilities.length > 0
-              ? p.capabilities.map(c => String(c || "").trim()).filter(Boolean)
-              : [String(p.capability || "").trim()];
-            return caps.map(cap => ({
-              id: String(p.id).trim(),
-              label: String(p.label || p.name || p.id).trim(),
-              capability: cap,
-              version: String(p.version || "").trim(),
-              featureId: id
-            }));
-          })
-        : [];
-      return {
-        ...raw,
-        id,
-        version: String(raw.version || "").trim(),
-        effective_state,
-        desired_state: raw.desired_state ? String(raw.desired_state).trim().toLowerCase() : "",
-        configurable: raw.configurable !== false,
-        provides: normalizeCapRefList(raw.provides),
-        requires: normalizeCapRefList(raw.requires),
-        optional: normalizeCapRefList(raw.optional),
-        conflicts: normalizeCapRefList(raw.conflicts),
-        conditional_requires: Array.isArray(raw.conditional_requires) ? raw.conditional_requires : [],
-        ui_extension_ids: Array.isArray(raw.ui_extension_ids)
-          ? raw.ui_extension_ids.map(s => String(s || "").trim()).filter(Boolean)
-          : [],
-        reasons: (Array.isArray(raw.reasons) ? raw.reasons : []).map(normalizeReason).filter(Boolean),
-        providers
-      };
-    }
-
-    function parseCapabilitiesEnvelope(raw) {
-      if (!raw || typeof raw !== "object" || Number(raw.contract_version) !== CAPABILITY_CONTRACT_VERSION || !Array.isArray(raw.features)) {
-        return {
-          supported: false,
-          contract_version: 0,
-          revision: "",
-          mode: "",
-          zone: "",
-          workspace_id: "",
-          features: [],
-          featureById: new Map(),
-          valid: true,
-          applied: false,
-          diagnostics: []
-        };
-      }
-      const features = raw.features.map(normalizeFeatureEvaluation).filter(Boolean);
-      const featureById = new Map(features.map(f => [f.id, f]));
-      const diagnostics = (Array.isArray(raw.diagnostics) ? raw.diagnostics : []).map(normalizeReason).filter(Boolean);
-      return {
-        supported: true,
-        contract_version: CAPABILITY_CONTRACT_VERSION,
-        revision: String(raw.revision || "").trim(),
-        mode: String(raw.mode || "").trim(),
-        zone: String(raw.zone || "").trim(),
-        workspace_id: String(raw.workspace_id || "").trim(),
-        features,
-        featureById,
-        valid: raw.valid !== undefined ? Boolean(raw.valid) : diagnostics.every(d => d.severity !== "error"),
-        applied: Boolean(raw.applied),
-        diagnostics
-      };
-    }
-
-    // Discovers capabilities supplied by multiple providers so UI prompts explicit user choice (never auto-select).
-    function resolveMultiProviderCapabilities(envelope, selectedModules = {}) {
-      if (!envelope || !envelope.supported) return [];
-      const byCapability = new Map();
-      const addProvider = (cap, provider) => {
-        if (!cap || !provider || !provider.id) return;
-        if (!byCapability.has(cap)) byCapability.set(cap, new Map());
-        const map = byCapability.get(cap);
-        if (!map.has(provider.id)) map.set(provider.id, provider);
-      };
-
-      for (const feat of envelope.features) {
-        if (feat.effective_state === "blocked") continue;
-        for (const p of feat.providers) {
-          addProvider(p.capability || feat.id, p);
-        }
-        for (const prov of feat.provides) {
-          addProvider(prov.capability, {
-            id: feat.id,
-            label: String(feat.label || feat.title || feat.id),
-            capability: prov.capability,
-            version: prov.version || feat.version,
-            featureId: feat.id
-          });
-        }
-      }
-
-      // Only require explicit choice for capabilities that are actually required/optional by an active selected feature
-      // OR explicitly exposed with multiple providers on a selected feature.
-      const neededCaps = new Set();
-      for (const feat of envelope.features) {
-        if (!selectedModules || !selectedModules[feat.id]) continue;
-        for (const r of feat.requires) neededCaps.add(r.capability);
-        for (const o of feat.optional) neededCaps.add(o.capability);
-        for (const p of feat.providers) neededCaps.add(p.capability || feat.id);
-      }
-
-      const result = [];
-      for (const [capability, map] of byCapability.entries()) {
-        const providers = [...map.values()];
-        if (providers.length < 2) continue;
-        if (!neededCaps.has(capability)) continue;
-        result.push({
-          capability,
-          providers,
-          requiresExplicitChoice: true
-        });
-      }
-      return result.sort((a, b) => a.capability.localeCompare(b.capability));
-    }
-
-    function missingExplicitProviders(multiProviders = [], providerChoices = {}) {
-      const missing = [];
-      for (const group of multiProviders) {
-        const chosen = String(providerChoices?.[group.capability] || "").trim();
-        if (!chosen || !group.providers.some(p => p.id === chosen)) {
-          missing.push(group.capability);
-        }
-      }
-      return missing;
-    }
-
-    // AC2: Generic stages are allowed without Git repo; software stages require existing or new repo (otherwise block save).
-    function evaluateStageRepositoryRequirement({
-      stagesSelected = false,
-      stageKind = "software",
-      repoSelected = false,
-      newRepos = [],
-      existingRepoIds = [],
-      selectedRepoId = ""
-    } = {}) {
-      if (!stagesSelected) {
-        return { allowed: true, blocked: false, kind: "none", reasonCode: "" };
-      }
-      const kind = String(stageKind || "software").trim().toLowerCase() === "generic" ? "generic" : "software";
-      if (kind === "generic") {
-        return { allowed: true, blocked: false, kind: "generic", reasonCode: "" };
-      }
-      const hasNewRepo = Boolean(repoSelected && Array.isArray(newRepos) && newRepos.some(r => r && String(r.id || r.repo_id || r.path || "").trim()));
-      const cleanExisting = Array.isArray(existingRepoIds) ? existingRepoIds.map(s => String(s || "").trim()).filter(Boolean) : [];
-      const chosenExisting = String(selectedRepoId || "").trim();
-      const hasChosenExisting = Boolean(chosenExisting && (cleanExisting.length === 0 || cleanExisting.includes(chosenExisting)));
-      if (hasNewRepo || hasChosenExisting || cleanExisting.length > 0) {
-        return {
-          allowed: true,
-          blocked: false,
-          kind: "software",
-          reasonCode: "",
-          repoSource: hasChosenExisting ? "existing" : (hasNewRepo ? "new" : "existing_default")
-        };
-      }
-      return {
-        allowed: false,
-        blocked: true,
-        kind: "software",
-        reasonCode: "connect_new_repo_required"
-      };
-    }
-
-    // AC3: Distinguish PR usage, PR automation, back-merge, and CI conditions (using server conditional_requires when present).
-    function summarizeStageConditions(stage = {}, serverStagesFeature = null) {
-      const prUsage = String(stage?.pr_usage || "").trim().toLowerCase();
-      const bmMode = String(stage?.back_merge_mode || "").trim().toLowerCase();
-      const hasCi = Boolean(String(stage?.ci_connector || "").trim() || String(stage?.back_merge_ci || "").trim());
-      const conds = Array.isArray(serverStagesFeature?.conditional_requires) ? serverStagesFeature.conditional_requires : [];
-      const findServerCond = (key) => conds.filter(c => {
-        const raw = JSON.stringify(c || "").toLowerCase();
-        return raw.includes(key);
-      });
-
-      return {
-        pr_usage: {
-          active: prUsage === "allowed",
-          configured: Boolean(prUsage),
-          value: prUsage || "unset",
-          serverConditions: findServerCond("pr_usage")
-        },
-        pr_automation: {
-          active: prUsage === "allowed" && Boolean(stage?.auto_pr || stage?.release_policy),
-          requiresPrUsage: true,
-          blockedByPrForbidden: prUsage === "forbidden",
-          serverConditions: findServerCond("pr_automation")
-        },
-        backmerge: {
-          active: prUsage === "allowed" && (bmMode === "case" || bmMode === "actions"),
-          mode: bmMode || "unset",
-          blockedByPrForbidden: prUsage === "forbidden",
-          requiresWorkflow: bmMode === "actions",
-          serverConditions: findServerCond("backmerge").concat(findServerCond("back_merge"))
-        },
-        ci: {
-          active: hasCi,
-          requiredForActionsBackmerge: bmMode === "actions",
-          serverConditions: findServerCond("ci")
-        }
-      };
-    }
-
-    function buildCapabilityPreviewPayload({
-      mode = "workspace",
-      startMode = "standalone",
-      selectedModules = {},
-      providerChoices = {},
-      stageKind = "software",
-      existingRepoId = "",
-      stages = []
-    } = {}) {
-      const effectiveMode = mode === "initial"
-        ? (startMode === "join_cluster" ? "join_cluster" : "initial")
-        : (startMode === "join_cluster" ? "join_cluster" : "workspace");
-      const selectedFeatures = Object.entries(selectedModules || {})
-        .filter(([, on]) => Boolean(on))
-        .map(([id]) => id)
-        .sort();
-      const cleanProviders = {};
-      for (const [cap, prov] of Object.entries(providerChoices || {})) {
-        const c = String(cap || "").trim();
-        const p = String(prov || "").trim();
-        if (c && p) cleanProviders[c] = p;
-      }
-      return {
-        contract_version: CAPABILITY_CONTRACT_VERSION,
-        mode: effectiveMode,
-        selected_features: selectedFeatures,
-        provider_choices: cleanProviders,
-        stage_kind: selectedModules?.stages ? (stageKind === "generic" ? "generic" : "software") : "",
-        existing_repo_id: String(existingRepoId || "").trim(),
-        stages_count: Array.isArray(stages) ? stages.length : 0
-      };
-    }
-
-    // AC4: Legacy servers NEVER receive unsupported capability/provider fields; v1 payload remains untouched.
-    function attachCapabilitiesToApplyPayload(baseV1Payload, {
-      serverSupported = false,
-      selectedModules = {},
-      providerChoices = {},
-      stageKind = "software"
-    } = {}) {
-      if (!serverSupported) {
-        return baseV1Payload;
-      }
-      const next = { ...baseV1Payload };
-      const cleanProviders = {};
-      for (const [cap, prov] of Object.entries(providerChoices || {})) {
-        const c = String(cap || "").trim();
-        const p = String(prov || "").trim();
-        if (c && p) cleanProviders[c] = p;
-      }
-      if (Object.keys(cleanProviders).length > 0) {
-        next.provider_choices = cleanProviders;
-      }
-      if (selectedModules?.stages && Array.isArray(next.stages) && next.stages.length > 0) {
-        next.stages = next.stages.map(st => ({
-          ...st,
-          stage_kind: stageKind === "generic" ? "generic" : "software"
-        }));
-      }
-      return next;
-    }
-
-    return Object.freeze({
-      CAPABILITY_CONTRACT_VERSION,
-      CONDITION_GROUPS,
-      capabilityEndpoints,
-      parseCapabilitiesEnvelope,
-      resolveMultiProviderCapabilities,
-      missingExplicitProviders,
-      evaluateStageRepositoryRequirement,
-      summarizeStageConditions,
-      buildCapabilityPreviewPayload,
-      attachCapabilitiesToApplyPayload
-    });
-  })();
-  if (typeof globalThis !== "undefined") globalThis.NervOnboardingCapabilities = NervOnboardingCapabilities;
   function openProvisioningModal(mode = "workspace", opts = {}) {
     const isInitial = mode === "initial";
     const existing = $("nerv-provision-overlay");
@@ -27041,6 +26951,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       $("external-login").hidden=!options.oidc;
       $("local-login").hidden=!options.local;
       if (options.setup_required && typeof openProvisioningModal === "function") {
+        if (typeof NervPackageLoader !== "undefined") {
+          await NervPackageLoader.ensureFeaturePackage("onboarding").catch(() => null);
+        }
         openProvisioningModal("initial");
       } else if ((options.oidc || options.local) && !token && !$("login").hidden) {
         externalLogin=true;
