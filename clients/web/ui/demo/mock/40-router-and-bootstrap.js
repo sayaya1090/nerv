@@ -57,6 +57,67 @@
       let body = {};
       try { if (init.body) body = JSON.parse(init.body); } catch { return json(400, {error: "invalid JSON body"}); }
 
+      if ((path === "/api/capabilities/preview" || path === "/api/setup/capabilities/preview") && method === "POST") {
+        const z = params.get("zone") || body.zone || "secure";
+        const wsId = params.get("workspace_id") || body.workspace_id || "nerv";
+        const modeVal = body.mode || (path.startsWith("/api/setup/") ? "initial" : "workspace");
+        const selected = Array.isArray(body.selected_features) ? body.selected_features : [];
+        const chosenProviders = (body.provider_choices && typeof body.provider_choices === "object") ? body.provider_choices : {};
+        const stageKind = String(body.stage_kind || "software").trim().toLowerCase();
+        const repoCfg = state.settings?.repos;
+        const hasExistingRepo = Array.isArray(repoCfg) ? repoCfg.length > 0 : Object.keys(repoCfg || {}).length > 0;
+        const hasRepo = selected.includes("repo") || hasExistingRepo;
+        const stagesBlocked = selected.includes("stages") && stageKind === "software" && !hasRepo;
+        const features = [
+          {
+            id: "repo", version: "1.0.0", modes: ["initial", "workspace", "join_cluster"], order: 10,
+            provides: [{capability: "git.repository", version: "1"}], requires: [], optional: [], conflicts: [],
+            effective_state: selected.includes("repo") ? "enabled" : "disabled", reasons: [], later_path: "/settings",
+          },
+          {
+            id: "seats", version: "1.0.0", modes: ["initial", "workspace", "join_cluster"], order: 20,
+            provides: [{capability: "companion.seats", version: "1"}], requires: [], optional: [], conflicts: [],
+            effective_state: selected.includes("seats") ? "enabled" : "disabled", reasons: [], later_path: "/companions",
+          },
+          {
+            id: "connector", version: "1.0.0", modes: ["initial", "workspace"], order: 30,
+            provides: [{capability: "pr.provider", version: "1"}, {capability: "ci.provider", version: "1"}],
+            requires: [], optional: [], conflicts: [],
+            providers: [
+              {id: "github-orders", label: "GitHub (acme/orders-service)", capabilities: ["pr.provider", "ci.provider"]},
+              {id: "gitlab-orders", label: "GitLab (acme/orders-service)", capabilities: ["pr.provider", "ci.provider"]},
+            ],
+            effective_state: selected.includes("connector") ? "enabled" : "disabled", reasons: [], later_path: "/settings",
+          },
+          {
+            id: "stages", version: "1.0.0", modes: ["initial", "workspace"], order: 40,
+            provides: [{capability: "release.stages", version: "1"}], requires: [], optional: [], conflicts: [],
+            conditional_requires: [
+              {when: "pr_automation", requires: [{capability: "pr.provider", version: "1"}]},
+              {when: "backmerge", requires: [{capability: "pr.provider", version: "1"}]},
+              {when: "ci", requires: [{capability: "ci.provider", version: "1"}]},
+            ],
+            effective_state: stagesBlocked ? "blocked" : (selected.includes("stages") ? "enabled" : "disabled"),
+            reasons: stagesBlocked ? [{code: "missing_repository", message: "Software delivery requires a connected repository.", feature_id: "repo", action_path: "/settings"}] : [],
+            later_path: "/releases/stages",
+          },
+        ];
+        const missingProvider = selected.includes("connector") && !chosenProviders["pr.provider"];
+        return json(200, {
+          contract_version: 1,
+          revision: "demo-cap-v1",
+          mode: modeVal,
+          zone: z,
+          workspace_id: wsId,
+          valid: !stagesBlocked && !missingProvider,
+          applied: false,
+          features,
+          diagnostics: stagesBlocked
+            ? [{code: "missing_repository", message: "Software delivery stage requires a Git repository."}]
+            : (missingProvider ? [{code: "provider_choice_required", message: "Explicitly choose a provider for pr.provider."}] : []),
+        });
+      }
+
       if (path === "/api/agents/quota/refresh" && method === "POST") {
         const zt = zoneFor(role, params);
         if (zt.error) return json(zt.status, {error: zt.error});
@@ -1420,6 +1481,49 @@
         });
       }
       case "/api/telemetry/usage": return json(200, usageFor(z));
+      case "/api/capabilities":
+      case "/api/setup/capabilities": {
+        const modeVal = params.get("mode") || (path.startsWith("/api/setup/") ? "initial" : "workspace");
+        return json(200, {
+          contract_version: 1,
+          revision: "demo-cap-v1",
+          mode: modeVal,
+          zone: z,
+          workspace_id: params.get("workspace_id") || "nerv",
+          features: [
+            {
+              id: "repo", version: "1.0.0", modes: ["initial", "workspace", "join_cluster"], order: 10,
+              provides: [{capability: "git.repository", version: "1"}], requires: [], optional: [], conflicts: [],
+              effective_state: "enabled", reasons: [], later_path: "/settings",
+            },
+            {
+              id: "seats", version: "1.0.0", modes: ["initial", "workspace", "join_cluster"], order: 20,
+              provides: [{capability: "companion.seats", version: "1"}], requires: [], optional: [], conflicts: [],
+              effective_state: "enabled", reasons: [], later_path: "/companions",
+            },
+            {
+              id: "connector", version: "1.0.0", modes: ["initial", "workspace"], order: 30,
+              provides: [{capability: "pr.provider", version: "1"}, {capability: "ci.provider", version: "1"}],
+              requires: [], optional: [], conflicts: [],
+              providers: [
+                {id: "github-orders", label: "GitHub (acme/orders-service)", capabilities: ["pr.provider", "ci.provider"]},
+                {id: "gitlab-orders", label: "GitLab (acme/orders-service)", capabilities: ["pr.provider", "ci.provider"]},
+              ],
+              effective_state: "disabled", reasons: [], later_path: "/settings",
+            },
+            {
+              id: "stages", version: "1.0.0", modes: ["initial", "workspace"], order: 40,
+              provides: [{capability: "release.stages", version: "1"}], requires: [], optional: [], conflicts: [],
+              conditional_requires: [
+                {when: "pr_automation", requires: [{capability: "pr.provider", version: "1"}]},
+                {when: "backmerge", requires: [{capability: "pr.provider", version: "1"}]},
+                {when: "ci", requires: [{capability: "ci.provider", version: "1"}]},
+              ],
+              effective_state: "disabled", reasons: [], later_path: "/releases/stages",
+            },
+          ],
+        });
+      }
       case "/api/settings": {
         if (role !== "manager" || z !== "secure") {
           return json(200, {

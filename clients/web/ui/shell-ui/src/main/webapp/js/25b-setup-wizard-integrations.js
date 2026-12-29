@@ -1,6 +1,7 @@
   function buildProvisionIntegrationSteps(ctx) {
     const {
-      isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, syncSelectOptions, fields, seatEntries, stageEntries, provState, harnessSelectOptions, syncSeatRepoOptions, clearFieldError
+      isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, syncSelectOptions, fields, seatEntries, stageEntries, provState, harnessSelectOptions, syncSeatRepoOptions, clearFieldError,
+      capApi, capState, toggles, wizard, setForkModuleSelected, syncWizardView, collectRepoRows, collectStageRows, refreshCapabilityPreview, clearStepErrors
     } = ctx;
 
     // --- Fork Step: seats (Dynamic Multi-Seat Team Cards) ---
@@ -276,6 +277,100 @@
 
     // --- Fork Step: stages (v1 Multi-Stage with explicit PR/Back-Merge policy, optional advanced release_policy & milestones, read-only approved runners) ---
     const stageContent = makeStepCard(stepById.stages, stepIndexOf("stages"));
+
+    const stageKindBox = document.createElement("div");
+    stageKindBox.id = "prov-stage-kind-box";
+    stageKindBox.className = "provision-stage-kind-box";
+    const stageKindGrid = document.createElement("div");
+    stageKindGrid.className = "form-grid";
+    const stageKindField = addSelect(
+      stageKindGrid,
+      "prov-stage-kind",
+      t("setup.stage.kind.label", "단계 유형"),
+      [
+        {value: "software", label: t("setup.stage.kind.software", "소프트웨어 배포 (Git 저장소 필요)")},
+        {value: "generic", label: t("setup.stage.kind.generic", "범용 단계 (Git 연결 없이 사용 가능)")},
+      ],
+      capState ? capState.stageKind : "software",
+      {spanFull: true}
+    );
+    const stageKindHint = document.createElement("p");
+    stageKindHint.id = "prov-stage-kind-hint";
+    stageKindHint.className = "panel-sub provision-stage-kind-hint";
+    stageKindBox.append(stageKindGrid, stageKindHint);
+    stageContent.append(stageKindBox);
+
+    const stageRepoBlocker = document.createElement("div");
+    stageRepoBlocker.id = "prov-stage-repo-blocker";
+    stageRepoBlocker.className = "provision-stage-repo-blocker";
+    stageRepoBlocker.setAttribute("role", "alert");
+    stageRepoBlocker.hidden = true;
+    const blockerTitle = document.createElement("strong");
+    blockerTitle.textContent = t("setup.stage.repoBlocker.title", "소프트웨어 배포 스테이지를 저장하려면 연결된 저장소가 필요합니다.");
+    const blockerDesc = document.createElement("p");
+    blockerDesc.textContent = t("setup.stage.repoBlocker.desc", "작업 저장소를 새로 연결하거나, Git 저장소가 필요 없는 범용 단계로 전환해 주세요.");
+    const blockerActions = document.createElement("div");
+    blockerActions.className = "provision-stage-repo-blocker-actions";
+    const connectRepoBtn = document.createElement("md-filled-tonal-button");
+    connectRepoBtn.id = "prov-stage-connect-repo-btn";
+    connectRepoBtn.type = "button";
+    connectRepoBtn.textContent = t("setup.stage.repoBlocker.connectBtn", "새 저장소 연결하기 →");
+    connectRepoBtn.onclick = () => {
+      if (typeof setForkModuleSelected === "function") {
+        setForkModuleSelected("repo", true, {stayOnId: "repo"});
+      }
+      if (wizard) {
+        stepProvisionWizard(wizard, "goto", "repo");
+        syncWizardView?.("back");
+      }
+    };
+    const switchGenericBtn = document.createElement("md-outlined-button");
+    switchGenericBtn.id = "prov-stage-switch-generic-btn";
+    switchGenericBtn.type = "button";
+    switchGenericBtn.textContent = t("setup.stage.repoBlocker.switchGenericBtn", "범용 단계로 전환");
+    switchGenericBtn.onclick = () => {
+      if (capState) capState.stageKind = "generic";
+      stageKindField.value = "generic";
+      stageKindField.setAttribute("value", "generic");
+      if (typeof clearStepErrors === "function") clearStepErrors("stages");
+      syncStageCapabilityUI();
+      if (typeof refreshCapabilityPreview === "function") refreshCapabilityPreview();
+    };
+    blockerActions.append(connectRepoBtn, switchGenericBtn);
+    stageRepoBlocker.append(blockerTitle, blockerDesc, blockerActions);
+    stageContent.append(stageRepoBlocker);
+
+    const stageCondGuide = document.createElement("section");
+    stageCondGuide.id = "prov-stage-conditions-guide";
+    stageCondGuide.className = "provision-stage-conditions-guide";
+    const condTitle = document.createElement("h5");
+    condTitle.textContent = t("setup.stage.cond.title", "PR · 자동화 · 역병합 · CI 조건 구분");
+    const condGrid = document.createElement("div");
+    condGrid.className = "provision-stage-conditions-grid";
+    const condSpecs = [
+      {id: "pr_usage", titleKey: "setup.stage.cond.prUsage.title", descKey: "setup.stage.cond.prUsage.desc"},
+      {id: "pr_automation", titleKey: "setup.stage.cond.prAutomation.title", descKey: "setup.stage.cond.prAutomation.desc"},
+      {id: "backmerge", titleKey: "setup.stage.cond.backmerge.title", descKey: "setup.stage.cond.backmerge.desc"},
+      {id: "ci", titleKey: "setup.stage.cond.ci.title", descKey: "setup.stage.cond.ci.desc"},
+    ];
+    const condCards = Object.create(null);
+    for (const cs of condSpecs) {
+      const card = document.createElement("div");
+      card.className = "provision-stage-cond-card";
+      card.dataset.condId = cs.id;
+      const h = document.createElement("strong");
+      h.textContent = t(cs.titleKey, cs.id);
+      const p = document.createElement("p");
+      p.textContent = t(cs.descKey, "");
+      const meta = document.createElement("small");
+      meta.className = "provision-stage-cond-meta";
+      card.append(h, p, meta);
+      condGrid.append(card);
+      condCards[cs.id] = {card, meta};
+    }
+    stageCondGuide.append(condTitle, condGrid);
+    stageContent.append(stageCondGuide);
+
     const stagesList = document.createElement("div");
     stagesList.id = "provision-stages-list";
     stagesList.className = "provision-dyn-list";
@@ -519,8 +614,17 @@
           clearFieldError(bmCheckField.id);
         }
       };
-      prField.addEventListener("change", syncPolicyVisibility);
-      bmModeField.addEventListener("change", syncPolicyVisibility);
+      prField.addEventListener("change", () => {
+        syncPolicyVisibility();
+        syncStageCapabilityUI();
+      });
+      bmModeField.addEventListener("change", () => {
+        syncPolicyVisibility();
+        syncStageCapabilityUI();
+      });
+      repoField.addEventListener("change", () => {
+        syncStageCapabilityUI();
+      });
       syncPolicyVisibility();
 
       // Optional Advanced Release Settings (release_policy + milestones + read-only approved runners)
@@ -830,5 +934,60 @@
       }
     };
 
-    return { reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly };
+    const syncStageCapabilityUI = () => {
+      const kind = capState ? (capState.stageKind === "generic" ? "generic" : "software") : "software";
+      if (String(stageKindField.value || "") !== kind) {
+        stageKindField.value = kind;
+        stageKindField.setAttribute("value", kind);
+      }
+      stageKindHint.textContent = kind === "generic"
+        ? t("setup.stage.kind.genericHint", "Git 저장소를 연결하지 않아도 범용 검증·승인 단계를 구성하고 저장할 수 있습니다.")
+        : t("setup.stage.kind.softwareHint", "소프트웨어 배포는 기존 저장소를 선택하거나 새 저장소를 연결해야 저장할 수 있습니다.");
+
+      if (capApi) {
+        const stageRows = typeof collectStageRows === "function" ? collectStageRows() : [];
+        const newRepos = typeof collectRepoRows === "function" ? collectRepoRows() : [];
+        const repoReq = capApi.evaluateStageRepositoryRequirement({
+          stagesSelected: Boolean(toggles && toggles.enableStages),
+          stageKind: kind,
+          repoSelected: Boolean(toggles && toggles.enableRepo),
+          newRepos,
+          existingRepoIds: capState ? capState.existingRepoIds : [],
+          selectedRepoId: stageRows.map(s => s.target_repo_id).find(Boolean) || "",
+        });
+        stageRepoBlocker.hidden = !repoReq.blocked;
+        stageRepoBlocker.dataset.reason = repoReq.reasonCode || "";
+
+        const env = capState ? (capState.preview || capState.envelope) : null;
+        const serverStagesFeat = env?.featureById instanceof Map ? env.featureById.get("stages") : (env?.featureById?.stages || null);
+        const summary = capApi.summarizeStageConditions(stageRows[0] || {}, serverStagesFeat);
+        for (const condId of ["pr_usage", "pr_automation", "backmerge", "ci"]) {
+          const item = summary[condId];
+          const ref = condCards[condId];
+          if (!item || !ref) continue;
+          ref.card.dataset.active = item.active ? "true" : "false";
+          ref.card.classList.toggle("is-active", Boolean(item.active));
+          const reqLabels = (item.serverConditions || [])
+            .flatMap(sc => Array.isArray(sc?.requires) ? sc.requires.map(r => r?.capability) : [])
+            .filter(Boolean);
+          ref.meta.textContent = reqLabels.length > 0
+            ? `${t("setup.stage.cond.requiresLabel", "필요 기능")}: ${[...new Set(reqLabels)].join(", ")}`
+            : "";
+          ref.meta.hidden = reqLabels.length === 0;
+        }
+      } else {
+        stageRepoBlocker.hidden = true;
+      }
+    };
+
+    stageKindField.addEventListener("change", () => {
+      const nextKind = String(stageKindField.value || "software").trim().toLowerCase() === "generic" ? "generic" : "software";
+      if (capState) capState.stageKind = nextKind;
+      if (typeof clearStepErrors === "function") clearStepErrors("stages");
+      syncStageCapabilityUI();
+      if (typeof refreshCapabilityPreview === "function") refreshCapabilityPreview();
+    });
+    syncStageCapabilityUI();
+
+    return { reindexSeatRows, addSeatRow, reindexStageRows, addStageRow, updateStageRunnersReadOnly, syncStageCapabilityUI };
   }

@@ -91,6 +91,14 @@ async function verifyWizard(browser, {width, lang, capture}) {
     await page.click('.provision-module-card[data-module="repo"]');
     await page.click('.provision-module-card[data-module="seats"]');
     await page.click('#provision-next-btn'); // -> stages
+    await page.evaluate(() => {
+      const kind = document.querySelector('#prov-stage-kind');
+      if (kind) {
+        kind.value = 'generic';
+        kind.setAttribute('value', 'generic');
+        kind.dispatchEvent(new Event('change', {bubbles: true}));
+      }
+    });
     await page.locator('#prov-stage-staging input').fill('staging');
     await page.evaluate(() => {
       const pr = document.querySelector('#prov-stage-pr-0');
@@ -196,6 +204,14 @@ async function verifyWizard(browser, {width, lang, capture}) {
       if (sel !== want) await card.click();
     }
     await page.click('#provision-next-btn'); // -> stages
+    await page.evaluate(() => {
+      const kind = document.querySelector('#prov-stage-kind');
+      if (kind) {
+        kind.value = 'generic';
+        kind.setAttribute('value', 'generic');
+        kind.dispatchEvent(new Event('change', {bubbles: true}));
+      }
+    });
     await page.locator('#prov-stage-staging input').fill('staging');
     await page.evaluate(() => {
       const pr = document.querySelector('#prov-stage-pr-0');
