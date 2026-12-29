@@ -440,3 +440,51 @@ test('CASE-NERV-1150: dashboard uses stable per-section signatures excluding dat
   assert.notEqual(s1.flowSig, sEn.flowSig, 'signatures must update when lang changes');
   assert.notEqual(s1.releasesSig, sEn.releasesSig, 'releasesSig must update when lang changes');
 });
+
+test('CASE-NERV-1211: dashboard flow KPI palette uses calm MD3 tonal surface tokens and 3px left semantic accent bar with AA contrast', () => {
+  const dashCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/css/23-dashboard.css'), 'utf8');
+
+  // Legacy high-saturation fills must be removed
+  for (const glaring of ['#dff3ec', '#fef3c7', '#0e3d30', '#3d2808']) {
+    assert.ok(!dashCss.includes(glaring), `glaring legacy KPI color ${glaring} must not remain in 23-dashboard.css`);
+  }
+
+  // Calm tonal surface tokens + left semantic accent bar
+  assert.match(dashCss, /--dash-info-bg:\s*#f1f6f4;/);
+  assert.match(dashCss, /--dash-warn-bg:\s*#f9f6f0;/);
+  assert.match(dashCss, /--dash-error-bg:\s*#faf2f2;/);
+  assert.match(dashCss, /--dash-info-accent:\s*#1e6b54;/);
+  assert.match(dashCss, /border-inline-start:\s*3px solid var\(--md-sys-color-outline-variant\);/);
+  assert.match(dashCss, /border-inline-start-color:\s*var\(--dash-info-accent\);/);
+  assert.match(dashCss, /border-inline-start-color:\s*var\(--dash-warn-accent\);/);
+  assert.match(dashCss, /border-inline-start-color:\s*var\(--dash-error-accent\);/);
+
+  // Programmatic WCAG AA (>= 4.5:1) verification on all defined light & dark hex pairs
+  const lum = (hex) => {
+    const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(c => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  };
+  const ratio = (a, b) => {
+    const la = lum(a), lb = lum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+  const pairs = [
+    ['light info fg', '#145945', '#f1f6f4'],
+    ['light info label', '#355349', '#f1f6f4'],
+    ['light warn fg', '#8a4b08', '#f9f6f0'],
+    ['light warn label', '#5c4628', '#f9f6f0'],
+    ['light error fg', '#9e2424', '#faf2f2'],
+    ['light error label', '#633535', '#faf2f2'],
+    ['dark info fg', '#8ddcc0', '#172420'],
+    ['dark info label', '#b4cfc4', '#172420'],
+    ['dark warn fg', '#f2c97d', '#231f18'],
+    ['dark warn label', '#d6c4a8', '#231f18'],
+    ['dark error fg', '#ffb4ab', '#261a1b'],
+    ['dark error label', '#dfc0be', '#261a1b']
+  ];
+  for (const [name, fg, bg] of pairs) {
+    const cr = ratio(fg, bg);
+    assert.ok(cr >= 4.5, `${name} (${fg} on ${bg}) contrast ${cr.toFixed(2)}:1 must be >= 4.5:1`);
+  }
+});

@@ -9751,58 +9751,74 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
 @layer components {
 /* Operations dashboard */
 .dash {
-  --dash-info-bg: #dff3ec;
-  --dash-info-fg: #0d523e;
-  --dash-info-border: #7dc4ab;
-  --dash-warn-bg: #fef3c7;
-  --dash-warn-fg: #7c4100;
-  --dash-warn-border: #d99026;
-  --dash-warn-accent: #b45309;
-  --dash-error-bg: var(--md-sys-color-error-container, #ffdad6);
-  --dash-error-fg: var(--md-sys-color-on-error-container, #410002);
-  --dash-error-accent: var(--md-sys-color-error, #ba1a1a);
-  --dash-success-bg: #dcfce7;
-  --dash-success-fg: #14532d;
-  --dash-success-accent: #15803d;
-  --dash-neutral-bg: var(--md-sys-color-surface-container-high, #e3eae5);
+  /* MD3 Tonal Surface palette: calm low-chroma surface tints + semantic left accent & >=4.5:1 AA contrast */
+  --dash-info-bg: #f1f6f4;
+  --dash-info-fg: #145945;
+  --dash-info-label: #355349;
+  --dash-info-border: #c5dad2;
+  --dash-info-accent: #1e6b54;
+  --dash-warn-bg: #f9f6f0;
+  --dash-warn-fg: #8a4b08;
+  --dash-warn-label: #5c4628;
+  --dash-warn-border: #e3d3b8;
+  --dash-warn-accent: #a15c07;
+  --dash-error-bg: #faf2f2;
+  --dash-error-fg: #9e2424;
+  --dash-error-label: #633535;
+  --dash-error-border: #e6c7c7;
+  --dash-error-accent: #b83232;
+  --dash-success-bg: #f1f7f3;
+  --dash-success-fg: #175c35;
+  --dash-success-accent: #1d7a46;
+  --dash-neutral-bg: var(--md-sys-color-surface-container-low, #f4f6f5);
   --dash-neutral-fg: var(--md-sys-color-on-surface, #171d1a);
   --dash-neutral-label: var(--md-sys-color-on-surface-variant, #3f4944);
   display:flex; flex-direction:column; gap:12px; width:100%; min-width:0; grid-column:1/-1; overflow-wrap:anywhere; padding-bottom:72px;
 }
 [data-theme="dark"] .dash {
-  --dash-info-bg: #0e3d30;
-  --dash-info-fg: #a3f2d3;
-  --dash-info-border: #2e7d64;
-  --dash-warn-bg: #3d2808;
-  --dash-warn-fg: #fde68a;
-  --dash-warn-border: #b45309;
-  --dash-warn-accent: #f59e0b;
-  --dash-error-bg: var(--md-sys-color-error-container, #93000a);
-  --dash-error-fg: var(--md-sys-color-on-error-container, #ffdad6);
-  --dash-error-accent: var(--md-sys-color-error, #ffb4ab);
-  --dash-success-bg: #0e3a24;
-  --dash-success-fg: #86efac;
-  --dash-success-accent: #4ade80;
-  --dash-neutral-bg: var(--md-sys-color-surface-container-high, #252b28);
+  --dash-info-bg: #172420;
+  --dash-info-fg: #8ddcc0;
+  --dash-info-label: #b4cfc4;
+  --dash-info-border: #2a453c;
+  --dash-info-accent: #6ec4a5;
+  --dash-warn-bg: #231f18;
+  --dash-warn-fg: #f2c97d;
+  --dash-warn-label: #d6c4a8;
+  --dash-warn-border: #473b27;
+  --dash-warn-accent: #dfa34e;
+  --dash-error-bg: #261a1b;
+  --dash-error-fg: #ffb4ab;
+  --dash-error-label: #dfc0be;
+  --dash-error-border: #4e2f31;
+  --dash-error-accent: #e58580;
+  --dash-success-bg: #16241c;
+  --dash-success-fg: #8ee3a8;
+  --dash-success-accent: #52c77b;
+  --dash-neutral-bg: var(--md-sys-color-surface-container, #1b211e);
   --dash-neutral-fg: var(--md-sys-color-on-surface, #dee4df);
   --dash-neutral-label: var(--md-sys-color-on-surface-variant, #bfc9c3);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .dash {
-    --dash-info-bg: #0e3d30;
-    --dash-info-fg: #a3f2d3;
-    --dash-info-border: #2e7d64;
-    --dash-warn-bg: #3d2808;
-    --dash-warn-fg: #fde68a;
-    --dash-warn-border: #b45309;
-    --dash-warn-accent: #f59e0b;
-    --dash-error-bg: var(--md-sys-color-error-container, #93000a);
-    --dash-error-fg: var(--md-sys-color-on-error-container, #ffdad6);
-    --dash-error-accent: var(--md-sys-color-error, #ffb4ab);
-    --dash-success-bg: #0e3a24;
-    --dash-success-fg: #86efac;
-    --dash-success-accent: #4ade80;
-    --dash-neutral-bg: var(--md-sys-color-surface-container-high, #252b28);
+    --dash-info-bg: #172420;
+    --dash-info-fg: #8ddcc0;
+    --dash-info-label: #b4cfc4;
+    --dash-info-border: #2a453c;
+    --dash-info-accent: #6ec4a5;
+    --dash-warn-bg: #231f18;
+    --dash-warn-fg: #f2c97d;
+    --dash-warn-label: #d6c4a8;
+    --dash-warn-border: #473b27;
+    --dash-warn-accent: #dfa34e;
+    --dash-error-bg: #261a1b;
+    --dash-error-fg: #ffb4ab;
+    --dash-error-label: #dfc0be;
+    --dash-error-border: #4e2f31;
+    --dash-error-accent: #e58580;
+    --dash-success-bg: #16241c;
+    --dash-success-fg: #8ee3a8;
+    --dash-success-accent: #52c77b;
+    --dash-neutral-bg: var(--md-sys-color-surface-container, #1b211e);
     --dash-neutral-fg: var(--md-sys-color-on-surface, #dee4df);
     --dash-neutral-label: var(--md-sys-color-on-surface-variant, #bfc9c3);
   }
@@ -9906,6 +9922,7 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   background:var(--dash-neutral-bg);
   color:var(--dash-neutral-fg);
   border:1px solid var(--md-sys-color-outline-variant);
+  border-inline-start:3px solid var(--md-sys-color-outline-variant);
   border-radius:12px;
   padding:8px 12px;
   min-height:40px;
@@ -9913,26 +9930,39 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   gap:8px;
   font-size: var(--md-sys-typescale-body-medium-size);
 }
-.dash .dash-metrics a.dash-kpi .dash-kpi-label { color:inherit; font-weight:600; }
+.dash .dash-metrics a.dash-kpi .dash-kpi-label { color:var(--dash-neutral-label); font-weight:600; }
 .dash .dash-metrics a.dash-kpi .dash-kpi-count { color:inherit; }
 .dash .dash-metrics a.dash-kpi[data-tone="info"] {
   background:var(--dash-info-bg);
   border-color:var(--dash-info-border);
+  border-inline-start-color:var(--dash-info-accent);
   color:var(--dash-info-fg);
+}
+.dash .dash-metrics a.dash-kpi[data-tone="info"] .dash-kpi-label {
+  color:var(--dash-info-label);
 }
 .dash .dash-metrics a.dash-kpi[data-tone="warn"] {
   background:var(--dash-warn-bg);
   border-color:var(--dash-warn-border);
+  border-inline-start-color:var(--dash-warn-accent);
   color:var(--dash-warn-fg);
+}
+.dash .dash-metrics a.dash-kpi[data-tone="warn"] .dash-kpi-label {
+  color:var(--dash-warn-label);
 }
 .dash .dash-metrics a.dash-kpi[data-tone="error"] {
   background:var(--dash-error-bg);
-  border-color:var(--dash-error-accent);
+  border-color:var(--dash-error-border);
+  border-inline-start-color:var(--dash-error-accent);
   color:var(--dash-error-fg);
+}
+.dash .dash-metrics a.dash-kpi[data-tone="error"] .dash-kpi-label {
+  color:var(--dash-error-label);
 }
 .dash .dash-metrics a.dash-kpi[data-tone="neutral"] {
   background:var(--dash-neutral-bg);
   border-color:var(--md-sys-color-outline-variant);
+  border-inline-start-color:var(--md-sys-color-outline-variant);
   color:var(--dash-neutral-fg);
 }
 .dash .dash-metrics a.dash-kpi[data-tone="neutral"] .dash-kpi-label {
