@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -108,8 +109,9 @@ type caseIdemEntry struct {
 type Server struct {
 	featureApprovals map[approvalKey]featureApproval
 	capabilities     *capability.Registry
-	packageOwners map[string]string
- packages         map[string]registeredPackage
+	bundleKey        string
+	packageOwners    map[string]string
+	packages         map[string]registeredPackage
 	quotas           providerQuotaCache
 	magiControls     delegate.MagiControlClient
 	sessionControls  *delegate.SessionControlRegistry
@@ -232,7 +234,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 	if svc != nil && svc.HasInvestigationEngine() {
 		_ = svc.ReconcileStalledAgentClarifyCases(bgCtx)
 	}
-	s := &Server{
+	s := &Server{bundleKey: rand.Text(),
 		capabilities: cfg.Capabilities,
 		authState: authState{
 			oidcFile:             cfg.OIDCFile,

@@ -340,6 +340,7 @@
     if (!LOCALES.includes(next) || next === lang) { applyStaticLabels(); return; }
     try { localStorage.setItem("nerv.lang", next); } catch { /* storage blocked */ }
     await loadLabels(next);
+    if (zone && typeof workspacePackages !== "undefined") await workspacePackages.sync();
     if (zone) { drawMenu(); await render({silent:true}); streamState($("stream").classList.contains("live")); }
   }
 
@@ -1179,6 +1180,33 @@
       return clean.length > 1 ? clean.replace(/\/+$/, "") : clean;
     }
 
+    // CASE-NERV-1288: Strictly reject external arbitrary URLs; allow same-origin root-relative paths only.
+    function isSafeSameOriginPath(raw) {
+      const s = String(raw || "").trim();
+      if (!s) return false;
+      if (!s.startsWith("/") || s.startsWith("//")) return false;
+      if (/^(?:[a-z][a-z0-9+.-]*:)/i.test(s)) return false;
+      if (/(?:^|\/)\.\.(?:\/|$)/.test(s.split(/[?#]/)[0])) return false;
+      return true;
+    }
+
+    function normalizePackageSpec(raw, id) {
+      if (!raw || typeof raw !== "object") return null;
+      const spec = { id: String(id || "").trim() };
+      for (const field of ["api_path", "bundle_path", "css_path", "i18n_path", "route"]) {
+        if (raw[field] != null && String(raw[field]).trim() !== "") {
+          const val = String(raw[field]).trim();
+          if (!isSafeSameOriginPath(val)) {
+            throw new Error(`Unsafe external or non-root-relative path for ${field}: ${val}`);
+          }
+          spec[field] = val;
+        }
+      }
+      if (Array.isArray(raw.scopes)) spec.scopes = raw.scopes.map(s => String(s || "").trim()).filter(Boolean);
+      if (raw.data_version != null) spec.data_version = String(raw.data_version);
+      return spec;
+    }
+
     function emitChange(event) {
       for (const fn of listeners) {
         try { fn(event); } catch (_) { /* isolate listener errors */ }
@@ -1231,6 +1259,7 @@
         extension_points: extPoints,
         route,
         menu,
+        package: normalizePackageSpec(desc.package, id),
         dashboardWidgets,
         onboarding: desc.onboarding && typeof desc.onboarding === "object" ? desc.onboarding : null
       };
@@ -1510,6 +1539,148 @@
       }
     }
 
+    // CASE-NERV-1288: Built-in split asset metadata map (no external URLs; same-origin /packages/* only)
+    const BUILTIN_SPLIT_ASSETS = Object.freeze({
+      agents: { i18n_path: "/packages/agents/i18n.{lang}.json" },
+      cases: { css_path: "/packages/cases/bundle.css", i18n_path: "/packages/cases/i18n.{lang}.json" },
+      cost: { i18n_path: "/packages/cost/i18n.{lang}.json" },
+      hub: { i18n_path: "/packages/hub/i18n.{lang}.json" },
+      inbox: { i18n_path: "/packages/inbox/i18n.{lang}.json" },
+      releases: { css_path: "/packages/releases/bundle.css", i18n_path: "/packages/releases/i18n.{lang}.json" },
+      seats: { i18n_path: "/packages/seats/i18n.{lang}.json" },
+      projects: { css_path: "/packages/projects/bundle.css" },
+      settings: { css_path: "/packages/settings/bundle.css", bundle_path: "/packages/settings/bundle.js", i18n_path: "/packages/settings/i18n.{lang}.json" },
+      onboarding: { css_path: "/packages/onboarding/bundle.css", bundle_path: "/packages/onboarding/bundle.js" }
+    });
+
+    const hostAllowedIds = new Set();
+    let hostManifestApplied = false;
+
+    function getPackageSpec(id) {
+      const key = String(id || "").trim();
+      const entry = plugins.get(key);
+      const base = BUILTIN_SPLIT_ASSETS[key] ? { ...BUILTIN_SPLIT_ASSETS[key] } : {};
+      const custom = entry?.package ? { ...entry.package } : {};
+      const merged = { id: key, ...base, ...custom };
+      return (merged.bundle_path || merged.css_path || merged.i18n_path || merged.api_path) ? merged : null;
+    }
+
+    function isHostAllowed(id) {
+      const key = String(id || "").trim();
+      if (!isPluginEnabled(key)) return false;
+      if (!hostManifestApplied) return true;
+      if (key === "settings" || key === "onboarding" || key === "dashboard") return isPluginEnabled(key);
+      return hostAllowedIds.has(key);
+    }
+
+    /**
+     * CASE-NERV-1288: Assemble/reconcile extensions from host-provided allowed package manifest
+     * (supports both #1286 GET /api/capabilities features[].package and legacy /api/menus payloads).
+     */
+    function applyHostPackageManifest(manifest, opts = {}) {
+      if (!manifest || typeof manifest !== "object") return { applied: false, enabled: [], disabled: [], rejected: [] };
+      const enabled = [];
+      const disabled = [];
+      const rejected = [];
+      const nextAllowed = new Set(["dashboard", "settings", "onboarding"]);
+
+      // 1. #1286 Capabilities v1 payload with features[] and optional features[].package
+      if (Array.isArray(manifest.features)) {
+        for (const f of manifest.features) {
+          if (!f || typeof f !== "object") continue;
+          const state = String(f.effective_state || "").toLowerCase();
+          const isAllowed = state === "enabled";
+          const extIds = Array.isArray(f.ui_extension_ids) && f.ui_extension_ids.length
+            ? f.ui_extension_ids.map(x => String(x || "").trim()).filter(Boolean)
+            : (f.id ? [String(f.id).trim()] : []);
+
+          // Authenticated ES modules publish their menu only after activate succeeds.
+          // Never send these URLs through the static script loader.
+          const authenticatedModule = f.package?.bundle_path === "/api/packages/" + f.id + "/bundle.js";
+          if (!authenticatedModule && f.package && typeof f.package === "object") {
+            let pkgSpec = null;
+            try {
+              pkgSpec = normalizePackageSpec(f.package, f.id);
+            } catch (err) {
+              rejected.push({ id: String(f.id || ""), reason: err.message });
+              continue;
+            }
+            for (const extId of extIds) {
+              if (!plugins.has(extId) && !unregistered.has(extId) && isAllowed && pkgSpec.route) {
+                registerPlugin({
+                  id: extId,
+                  builtin: false,
+                  enabled: true,
+                  order: Number.isFinite(Number(f.order)) ? Number(f.order) : 75,
+                  depends_on: Array.isArray(f.depends_on) ? f.depends_on : [],
+                  permissions: Array.isArray(f.permissions) ? f.permissions : [],
+                  extension_points: Array.isArray(f.extension_points) ? f.extension_points : ["route", "menu"],
+                  route: { path: pkgSpec.route, prefixes: [pkgSpec.route] },
+                  menu: {
+                    id: extId,
+                    path: pkgSpec.route,
+                    title: String(f.title || f.label || extId),
+                    railGroup: "workflow",
+                    injectIfMissing: true,
+                    order: Number.isFinite(Number(f.order)) ? Number(f.order) : 75
+                  },
+                  package: pkgSpec
+                });
+              } else if (plugins.has(extId)) {
+                plugins.get(extId).package = pkgSpec;
+              }
+            }
+          }
+
+          for (const extId of extIds) {
+            if (isAllowed) {
+              nextAllowed.add(extId);
+              if (plugins.has(extId) && !plugins.get(extId).enabled) {
+                setPluginEnabled(extId, true);
+              }
+              enabled.push(extId);
+            } else if (state === "disabled" || state === "blocked") {
+              if (plugins.has(extId) && plugins.get(extId).enabled) {
+                setPluginEnabled(extId, false);
+              }
+              disabled.push(extId);
+            }
+          }
+        }
+        // Revoke any non-builtin host packages that disappeared from the manifest
+        if (opts.strictRevoke !== false) {
+          for (const p of [...plugins.values()]) {
+            if (!p.builtin && !nextAllowed.has(p.id)) {
+              unregisterPlugin(p.id);
+              disabled.push(p.id);
+            }
+          }
+        }
+      }
+
+      // 2. Legacy /api/menus host list (existing installations without /api/capabilities)
+      if (Array.isArray(manifest.menus)) {
+        for (const m of manifest.menus) {
+          if (m && m.id && !unregistered.has(String(m.id).trim())) {
+            const mid = String(m.id).trim();
+            nextAllowed.add(mid);
+            if (!enabled.includes(mid)) enabled.push(mid);
+          }
+        }
+      }
+
+      hostAllowedIds.clear();
+      for (const id of nextAllowed) hostAllowedIds.add(id);
+      hostManifestApplied = true;
+      emitChange({ type: "manifest", enabled, disabled, rejected });
+      return { applied: true, enabled, disabled, rejected };
+    }
+
+    function resetHostManifest() {
+      hostAllowedIds.clear();
+      hostManifestApplied = false;
+    }
+
     registerBuiltinPlugins();
 
     return Object.freeze({
@@ -1518,6 +1689,11 @@
       setPluginEnabled,
       isPluginEnabled,
       isPluginUnregistered,
+      isHostAllowed,
+      isSafeSameOriginPath,
+      getPackageSpec,
+      applyHostPackageManifest,
+      resetHostManifest,
       getPlugin,
       listPlugins,
       resolveMenus,
@@ -1533,6 +1709,83 @@
   })();
   if (typeof globalThis !== "undefined") globalThis.NervExtensionRegistry = NervExtensionRegistry;
   if (typeof window !== "undefined") window.NervExtensions = NervExtensionRegistry;
+  // Trusted node-installed modules use the authenticated v1 catalog, independently
+  // of the static asset manifest. Never import a URL supplied by a third party.
+  const workspacePackages = (() => {
+    let generation = 0;
+    const cleanups = [];
+    function clear() {
+      generation++;
+      for (const dispose of cleanups.splice(0)) {
+        try { dispose(); } catch (_) { /* isolate cleanup failures */ }
+      }
+    }
+    async function sync() {
+      clear();
+      if (zone !== "secure" || !workspaceID) return;
+      const current = generation;
+      const ws = workspaceID;
+      const live = () => current === generation && zone === "secure" && workspaceID === ws;
+      const scope = "?zone=secure&workspace_id=" + encodeURIComponent(ws);
+      let catalog;
+      try {
+        catalog = await request("/api/capabilities" + scope, {skipEtag:true});
+      } catch (_) { return; }
+      if (!live() || catalog?.contract_version !== 1 || catalog.workspace_id !== ws ||
+          catalog.zone !== zone || !catalog.revision || !Array.isArray(catalog.features)) return;
+      const query = scope + "&v=" + encodeURIComponent(catalog.revision);
+      await Promise.all(catalog.features.map(async feature => {
+        const spec = feature.package;
+        if (!spec || feature.effective_state !== "enabled" || !/^[a-z][a-z0-9_.-]*$/.test(feature.id)) return;
+        const prefix = "/api/packages/" + feature.id + "/";
+        if (spec.bundle_path !== prefix + "bundle.js" || spec.api_path !== prefix + "read") return;
+        const registry = NervExtensionRegistry;
+        const owned = [];
+        try {
+          if (token) await request(prefix + "module-session" + query, {credentials:"same-origin", skipEtag:true});
+          if (!live()) return;
+          const module = await import(BASE + spec.bundle_path + query);
+          if (!live()) return;
+          // Track registrations even if activate throws after publishing the menu.
+          const dispose = module.activate({
+            registerPlugin(desc) {
+              if (!live() || !feature.ui_extension_ids.includes(desc.id) || desc.route?.path !== spec.route ||
+                  desc.menu?.path !== spec.route || desc.menu.id !== desc.id) throw new Error("Invalid package entry");
+              registry.registerPlugin(desc);
+              owned.push(desc.id);
+            },
+            unregisterPlugin(id) { if (owned.includes(id)) registry.unregisterPlugin(id); }
+          }, feature, {
+            workspaceID:ws, lang,
+            async request(path, options = {}) {
+              if (!live() || !/^\/api\/[a-z0-9._/-]+$/.test(path) || path.includes("..")) throw new Error("Invalid package request");
+              const read = path === spec.api_path && !options.method;
+              if (!read && (path !== spec.command_path || options.method !== "POST")) throw new Error("Undeclared package operation");
+              try {
+                return await request(path + (read ? query : scope), {...options, skipEtag:true});
+              } catch (err) {
+                if (live() && [401,403,404].includes(err.status)) {
+                  owned.forEach(id => registry.unregisterPlugin(id));
+                }
+                throw err;
+              }
+            }
+          });
+          if (typeof dispose !== "function" || !owned.length) throw new Error("Invalid package lifecycle");
+          cleanups.push(() => {
+            try { dispose(); } finally { owned.forEach(id => registry.unregisterPlugin(id)); }
+          });
+        } catch (_) {
+          owned.forEach(id => registry.unregisterPlugin(id));
+        }
+      }));
+    }
+    async function reload() {
+      await sync();
+      if (zone && appPath().startsWith("/plugins/")) render({silent:true});
+    }
+    return {sync, clear, reload};
+  })();
   const pageCleanups = [];
   let cleanupScope = pageCleanups;
   let mountedRoute = "", mountedWorkspace = "", lastBody = "";
@@ -3750,6 +4003,7 @@
         });
       }
       if (env.type === "stream.output" || /^(seat|peer)\./.test(env.type)) queueDockLiveRefresh();
+      if (env.type === "capability.updated" && typeof workspacePackages !== "undefined") workspacePackages.reload();
       if (liveEvents) liveEvents.next(env);
       else if (isRelevant(env)) queueRefresh();
     };
@@ -3790,6 +4044,7 @@
               queueDockLiveRefresh(0);
               queueRefresh();
               if (recovered) {
+                if (typeof workspacePackages !== "undefined") workspacePackages.reload();
                 showToast(t("shell.stream.recovered", "실시간 연결이 복구되어 최신 상태를 동기화했습니다."), {level: "success", timeout: 3000});
               }
               return;
@@ -3858,6 +4113,7 @@
   async function enter(selected) {
     const current=++epoch, prevZone=zone, prevMenus=menus;
     zone=""; menus=[]; $("refresh").disabled=true;
+    if (typeof workspacePackages !== "undefined") workspacePackages.clear();
     if (activeRenderAbort && !activeRenderAbort.signal.aborted) {
       try { activeRenderAbort.abort(); } catch { /* ignore */ }
     }
@@ -3886,7 +4142,13 @@
         }
       }
       if (current!==epoch) return;
-      applyMenu(data); refreshDockSeats(); $("refresh").disabled=false;
+      applyMenu(data);
+      if (typeof workspacePackages !== "undefined") {
+        const loading = workspacePackages.sync();
+        if (appPath().startsWith("/plugins/")) await loading;
+        if (current !== epoch) return;
+      }
+      refreshDockSeats(); $("refresh").disabled=false;
       const entryPath = appPath();
       if (entryPath==="/") {
         const defaultTarget = shouldRedirectToOnboarding(data, isOnboardingDismissed())
@@ -5265,6 +5527,7 @@
   }
   function endSession(message = "", opts = {}) {
     epoch++;
+    if (typeof workspacePackages !== "undefined") workspacePackages.clear();
     sessionEnd$?.next("endSession");
     managerActionQueue.length = 0;
     managerActionNeedsRefresh = false;

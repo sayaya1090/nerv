@@ -22,6 +22,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/documentapproval"
 	"github.com/sayaya1090/nerv/internal/adapter/engine"
 	"github.com/sayaya1090/nerv/internal/adapter/features"
 	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
@@ -32,6 +33,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/web"
 	"github.com/sayaya1090/nerv/internal/adapter/webcred"
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 	"github.com/sayaya1090/nerv/internal/soak"
 )
@@ -91,6 +93,7 @@ func main() {
 	enableExecution := flag.Bool("enable-execution", false, "opt-in to wire isolated Work/Verify/Integration Cell execution on nerv-web")
 	disableDelegates := flag.Bool("disable-delegates", false, "disable live read-only Consult delegates for /api/decisions/ask")
 	peerConfig := flag.String("node-catalog", "", "optional JSON configuration for the separate mutual-TLS node directory listener")
+	documents := flag.String("document-approval-workspaces", "", "comma-separated secure workspaces approved for the document package (requires separate activation)")
 	flag.Parse()
 
 	if *showVersion {
@@ -346,8 +349,13 @@ func main() {
 		featureNode = directory.LocalID()
 	}
 	svc.WithNodeCapabilities(registry, featureNode)
+	var packages []port.BuiltinPackage
+	if *documents != "" {
+		packages = append(packages, documentapproval.Package(svc.ListGenericStages))
+	}
 	srv, err := web.NewServer(svc, st, web.Config{
 		Capabilities:            registry,
+		Packages:                packages,
 		IdentityProvider:        provider,
 		OIDCFile:                oidcFile,
 		EnvironmentOIDC:         envOIDC,
@@ -369,6 +377,15 @@ func main() {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nerv-web: init server: %v\n", err)
 		os.Exit(1)
+	}
+	for _, pkg := range packages {
+		for _, ws := range strings.Split(*documents, ",") {
+			scope := port.FeatureScope{Node: featureNode, Zone: zone.Secure, Workspace: strings.TrimSpace(ws)}
+			if err := srv.SetFeatureApproval(scope, pkg.Feature.ID, pkg.Feature.Permissions...); err != nil {
+				srv.Close()
+				log.Fatalf("document package approval failed: %v", err)
+			}
+		}
 	}
 	if setupTok := srv.InitialSetupToken(); setupTok != "" {
 		fmt.Fprintln(os.Stderr, "============================================================")

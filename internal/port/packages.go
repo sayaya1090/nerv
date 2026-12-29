@@ -19,8 +19,8 @@ type PackageScopes struct {
 // BuiltinPackage binds trusted compiled code, never paths to load from a client.
 // Read receives only the authenticated scope. It must be read-only.
 type BuiltinPackage struct {
-	Feature capability.Descriptor
- CommandPath string
+	Feature       capability.Descriptor
+	CommandPath   string
 	Route         string
 	Scopes        PackageScopes
 	DataVersion   int

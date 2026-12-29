@@ -45,8 +45,23 @@ GET /api/capabilities?zone=secure&workspace_id=team 응답에서 승인된 패�
 ### #1288 브라우저 연동
 
 - 동일 출처의 인증 쿠키 세션에서 번들 URL에 `&v=<카탈로그 revision>`을 붙인다. HTTP no-store만으로는 이미 가져온 모듈을 브라우저가 같은 URL에서 재사용하는 일을 막을 수 없다. v는 선택 필드이며 data_version은 데이터 이관 버전이므로 캐시 키로 사용하지 않는다. 오래된 v는 409로 거부한다. 재조회 후 활성 상태를 다시 확인한다.
-- 번들 응답은 `text/javascript`, `nosniff`를 사용한다. 일반 모듈 가져오기는 X-Nerv-Token을 전달할 수 없다. 인증 쿠키가 없는 토큰 전용 환경에서는 헤더로 조회가 가능하지만 직접 모듈 로딩은 보류한다. URL 토큰 전달, 동적 문자열 실행, CSP 완화는 금지한다. 401이면 인증 상태를 확인하고 403·404이면 등록을 중단한다.
+- 번들 응답은 `text/javascript`, `nosniff`를 사용한다. 일반 모듈 가져오기는 X-Nerv-Token을 전달할 수 없다. 토큰 전용 관리자는 인증 헤더로 같은 쿼리의 GET `/api/packages/{id}/module-session`을 호출한다. 서버는 해당 번들 경로와 쿼리에만 유효한 15초 HttpOnly·SameSite=Strict 쿠키를 발급한다. 읽기·쓰기 API에는 이 쿠키를 사용할 수 없다. URL 토큰 전달, 동적 문자열 실행, CSP 완화는 금지한다. 401이면 인증 상태를 확인하고 403·404이면 등록을 중단한다.
 - 현재 셸은 00-core-api-cache.js에서 isRelevant와 별개로 RxJS의 capability.updated를 구독해 설정 카탈로그를 갱신한다. 이 경로에 패키지 정리를 연결하고 RxJS가 없는 경로와 재연결 후에도 재조회한다. 구역·워크스페이스 전환 전에 이전 등록을 해제하고 늦게 도착한 이전 범위 응답은 버린다.
+
+## 문서 승인 패키지 v1 · #1289
+
+[document-approval 1.0.0](../../internal/adapter/documentapproval/package.go)은 #1260 전이와 JSONL 원장을 그대로 사용한다. 등록 선언에 묶인 [한·영 화면](../../internal/adapter/documentapproval/bundle.mjs)은 `/plugins/document-approval`에서 동작한다. 인증이 필요한 ES 모듈은 정적 스크립트 로더를 거치지 않고 셸이 승인된 카탈로그 버전으로 가져온다. `activate(registry, feature, host)`의 host는 workspaceID, lang, 선언된 api_path 조회와 command_path POST 전용 request를 제공한다.
+
+- 기본 설치는 기존 범용 API의 viewer 조회와 admin 쓰기를 유지한다. 예를 들어 호스트 옵션 `-document-approval-workspaces=team`을 지정하면 노드의 범용 단계 API가 패키지 관리로 바뀐다. 이때 허용 목록 밖의 워크스페이스는 차단되므로 사용 중인 모든 대상 ID를 명시한다. 이 옵션은 기동 시 해당 범위에 workspace.read와 stage.write를 승인한다. 최초 활성화에는 secure 관리자의 별도 설정 저장이 필요하다.
+- GET `/api/capabilities?zone=secure&workspace_id=team`의 revision을 사용해 같은 주소에 PUT `{"contract_version":1,"expected_revision":"<revision>","changes":{"document-approval":{"enabled":true}}}`을 전송한다. #1202 요청은 변경하지 않는다.
+- 문서는 `/api/generic-stages`에서 생성하고 매 전이 후 패키지 read로 재조회한다. 검토 근거와 expected_revision이 필요하다. 승격은 문서 상태만 갱신한다.
+- 해제 후 같은 서버에서 기존 경로로 우회할 수 없다. 설정 저장 시 command_path를 함께 기록해 재기동 후 패키지가 빠진 경우에도 해당 워크스페이스의 기존 경로를 차단한다. 재등록은 승인 세대를 갱신하므로 호스트가 다시 승인해야 보존된 문서를 읽을 수 있다.
+
+[API 회귀](../../internal/adapter/web/document_package_test.go)는 임시 JSONL과 모의 Git·배포 포트를 쓴다. [브라우저 회귀](../../clients/web/ui/test/document-package.cjs)는 실제 API와 등록소·로더에 최소 HTML 셸을 붙인다. clients/web/ui/test의 Playwright와 Chrome이 설치된 환경에서 다음 명령으로 실행한다.
+
+```sh
+NERV_DOCUMENT_BROWSER=1 NERV_CHROME_CHANNEL=chrome go test ./internal/adapter/web -run '^TestDocumentPackage$' -count=1 -v
+```
 
 ## 실패와 보존
 
