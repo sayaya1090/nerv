@@ -7307,6 +7307,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     customOrder: [],
     lastSeatIds: [],
     expandedDecks: new Set(),
+    animatingExpandDecks: new Set(),
+    animatingRestackDecks: new Set(),
     rowHeadSigs: new Map(),
     cellSigs: new Map(),
     lastWorkloads: [],
@@ -8036,6 +8038,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return card;
   }
 
+  function dashPrefersReducedMotion() {
+    return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
   function populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount) {
     td.innerHTML = "";
     td.setAttribute("data-empty", cellItems.length === 0 ? "true" : "false");
@@ -8055,8 +8061,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
 
     const expanded = dashWorkloadState.expandedDecks.has(deckKey);
+    const animateExpand = expanded && dashWorkloadState.animatingExpandDecks.delete(deckKey);
+    const animateRestack = !expanded && dashWorkloadState.animatingRestackDecks.delete(deckKey);
     const deck = document.createElement("div");
-    deck.className = "workload-deck" + (expanded ? " is-expanded" : " is-stacked");
+    let deckCls = "workload-deck" + (expanded ? " is-expanded" : " is-stacked");
+    if (animateExpand) deckCls += " is-expanding";
+    if (animateRestack) deckCls += " is-restacked";
+    deck.className = deckCls;
+    if (animateExpand) {
+      window.setTimeout(() => { if (deck.isConnected) deck.classList.remove("is-expanding"); }, 480);
+    }
+    if (animateRestack) {
+      window.setTimeout(() => { if (deck.isConnected) deck.classList.remove("is-restacked"); }, 240);
+    }
     const topItem = cellItems[0];
     const topMode = dashWorkloadCardMode(colKey, topItem);
     deck.setAttribute("data-deck-key", deckKey);
@@ -8097,9 +8114,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       trigger.append(front);
       trigger.addEventListener("click", () => {
         dashWorkloadState.expandedDecks.add(deckKey);
+        if (!dashPrefersReducedMotion()) {
+          dashWorkloadState.animatingExpandDecks.add(deckKey);
+        }
         const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=1|lang=" + lang;
         dashWorkloadState.cellSigs.set(deckKey, renderSig);
         populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+        const nextBtn = td.querySelector(".workload-deck-collapse");
+        if (nextBtn) nextBtn.focus();
       });
       deck.append(trigger);
     } else {
@@ -8109,10 +8131,29 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       collapseBtn.setAttribute("aria-expanded", "true");
       collapseBtn.textContent = t("agents.workloadDeckCollapse", "카드 덱 접기 ({0}건)", {0: displayTotal}) + " ▴";
       collapseBtn.addEventListener("click", () => {
-        dashWorkloadState.expandedDecks.delete(deckKey);
-        const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=0|lang=" + lang;
-        dashWorkloadState.cellSigs.set(deckKey, renderSig);
-        populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+        if (deck.classList.contains("is-collapsing")) return;
+        if (dashPrefersReducedMotion()) {
+          dashWorkloadState.expandedDecks.delete(deckKey);
+          const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=0|lang=" + lang;
+          dashWorkloadState.cellSigs.set(deckKey, renderSig);
+          populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+          const nextTrigger = td.querySelector(".workload-deck-trigger");
+          if (nextTrigger) nextTrigger.focus();
+          return;
+        }
+        collapseBtn.disabled = true;
+        deck.classList.remove("is-expanding");
+        deck.classList.add("is-collapsing");
+        window.setTimeout(() => {
+          if (!td.isConnected) return;
+          dashWorkloadState.expandedDecks.delete(deckKey);
+          dashWorkloadState.animatingRestackDecks.add(deckKey);
+          const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=0|lang=" + lang;
+          dashWorkloadState.cellSigs.set(deckKey, renderSig);
+          populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+          const nextTrigger = td.querySelector(".workload-deck-trigger");
+          if (nextTrigger) nextTrigger.focus();
+        }, 190);
       });
       deck.append(collapseBtn);
 
