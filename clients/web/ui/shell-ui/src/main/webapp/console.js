@@ -14915,7 +14915,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   let dockPinnedToBottom = true;
+  let dockRenderedSeatId = "";
   let dockScrollRaf = 0;
+  let dockForceScrollPending = false;
   let dockSuppressScrollSync = 0;
 
   function withDockScrollGuard(fn) {
@@ -14923,14 +14925,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     try {
       fn();
     } finally {
-      requestAnimationFrame(() => {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            dockSuppressScrollSync = Math.max(0, dockSuppressScrollSync - 1);
+          });
+        });
+      } else {
         dockSuppressScrollSync = Math.max(0, dockSuppressScrollSync - 1);
-      });
+      }
     }
   }
 
   function syncDockScrollButton() {
-    if (dockSuppressScrollSync > 0) return;
+    if (dockSuppressScrollSync > 0 || dockForceScrollPending) return;
     const box = $("dock-messages");
     const btn = $("dock-scroll-bottom");
     if (!box) return;
@@ -14944,8 +14952,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!box) return;
     if (!force && !dockPinnedToBottom) return;
     dockPinnedToBottom = true;
+    if (force) dockForceScrollPending = true;
     const apply = () => {
-      if (!dockPinnedToBottom) return;
+      if (!dockForceScrollPending && !dockPinnedToBottom) return;
       withDockScrollGuard(() => {
         if (Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) > 1) {
           box.scrollTop = box.scrollHeight;
@@ -14954,14 +14963,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const btn = $("dock-scroll-bottom");
       if (btn) btn.hidden = true;
     };
+    if (force) apply();
     if (typeof requestAnimationFrame !== "function") {
       apply();
+      dockForceScrollPending = false;
       return;
     }
     if (!dockScrollRaf) {
       dockScrollRaf = requestAnimationFrame(() => {
         dockScrollRaf = 0;
         apply();
+        dockForceScrollPending = false;
       });
     }
   }
@@ -15017,6 +15029,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if ($("dock-input")) $("dock-input").value = "";
     if ($("dock-send")) $("dock-send").disabled = false;
     dockSeatId = "";
+    dockRenderedSeatId = "";
+    dockPinnedToBottom = true;
+    dockForceScrollPending = false;
     dockSeats = [];
     dockMessagesBySeat = Object.create(null);
     dockSessionBySeat = Object.create(null);
@@ -20206,11 +20221,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
-  function renderDockMessages() {
+  function renderDockMessages({forceBottom = false} = {}) {
     updateDockHeaderCounts();
     const box = $("dock-messages");
     const messages = getDockMessages();
     if (!box) return;
+    const seatChanged = dockRenderedSeatId !== dockSeatId;
+    dockRenderedSeatId = dockSeatId;
+    const shouldStickToBottom = forceBottom || seatChanged || dockPinnedToBottom;
+    const prevScrollTop = box.scrollTop;
+    if (shouldStickToBottom) {
+      dockPinnedToBottom = true;
+    }
     withDockScrollGuard(() => {
       box.replaceChildren();
       if (messages.length === 0) {
@@ -20223,8 +20245,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       for (const msg of messages) {
         box.append(buildDockMessageNode(msg));
       }
+      if (shouldStickToBottom) {
+        box.scrollTop = box.scrollHeight;
+      } else {
+        box.scrollTop = prevScrollTop;
+      }
     });
-    if (messages.length > 0) scrollDockToBottom(true);
+    if (shouldStickToBottom && messages.length > 0) {
+      scrollDockToBottom(true);
+    } else if (messages.length === 0) {
+      const btn = $("dock-scroll-bottom");
+      if (btn) btn.hidden = true;
+    }
     syncDockStopButton();
     syncDockSessionControlsBar();
     syncDockFactsBar();
@@ -21575,11 +21607,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       seatSel.addEventListener("change", () => {
         resetDockDestination();
         dockSeatId = seatSel.value;
+        dockPinnedToBottom = true;
         if (dockOpen) markDockSeatRead(dockSeatId);
         updateDockSeatTitle();
         emitDockTarget();
         emitDockBusy();
-        renderDockMessages();
+        renderDockMessages({forceBottom: true});
         restoreSeatDraft();
       });
     }
