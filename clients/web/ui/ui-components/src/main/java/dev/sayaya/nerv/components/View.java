@@ -222,19 +222,6 @@ public class View {
         }
         HTMLElement lanes = add(section, "div", "");
         lanes.className = "lanes";
-        lanes.addEventListener("wheel", evt -> {
-            WheelEvent we = Js.uncheckedCast(evt);
-            if (we.deltaX != 0 || we.deltaY == 0) return;
-            if (lanes.scrollWidth <= lanes.clientWidth) return;
-            if (!we.shiftKey && evt.target instanceof Element) {
-                Element laneBody = ((Element) evt.target).closest(".lane-body");
-                if (laneBody != null && laneBody.scrollHeight > laneBody.clientHeight + 1) {
-                    return;
-                }
-            }
-            lanes.scrollLeft += we.deltaY;
-            evt.preventDefault();
-        });
         return lanes;
     }
 
@@ -248,14 +235,39 @@ public class View {
         if (tone != null && !tone.isEmpty()) lane.setAttribute("data-tone", tone);
         HTMLElement head = add(lane, "div", "");
         head.className = "lane-head";
-        HTMLElement name = add(head, "span", "");
+        HTMLElement headLeft = add(head, "div", "");
+        headLeft.className = "lane-head-left";
+        HTMLElement name = add(headLeft, "span", "");
         name.className = "lane-title";
         if (icon != null) Icons.inline(name, icon);
         add(name, "span", title);
-        HTMLElement count = add(head, "b", "0");
+        HTMLElement count = add(headLeft, "b", "0");
         count.className = "lane-count";
+        HTMLElement emptyInline = add(headLeft, "span", Labels.t("view.s001", "해당 단계 항목 없음"));
+        emptyInline.className = "lane-empty-inline";
+        emptyInline.setAttribute("hidden", "");
+
+        HTMLElement controls = add(head, "div", "");
+        controls.className = "lane-carousel-controls";
+        controls.setAttribute("role", "group");
+        controls.setAttribute("aria-label", Labels.t("view.laneCarousel.controls", "카드 캐러셀 이동"));
+        controls.setAttribute("hidden", "");
+        HTMLElement range = add(controls, "span", "");
+        range.className = "lane-carousel-range";
+        HTMLElement prev = add(controls, "button", "‹");
+        prev.setAttribute("type", "button");
+        prev.className = "lane-carousel-btn lane-carousel-prev";
+        prev.setAttribute("aria-label", Labels.t("view.laneCarousel.prev", "이전 카드"));
+        HTMLElement next = add(controls, "button", "›");
+        next.setAttribute("type", "button");
+        next.className = "lane-carousel-btn lane-carousel-next";
+        next.setAttribute("aria-label", Labels.t("view.laneCarousel.next", "다음 카드"));
+
         HTMLElement body = add(lane, "div", "");
         body.className = "lane-body";
+        body.setAttribute("role", "region");
+        body.setAttribute("tabindex", "0");
+        body.setAttribute("aria-label", title);
         return body;
     }
 
@@ -268,36 +280,48 @@ public class View {
     }
 
     public static void finishKanban(HTMLElement lanesContainer, int[] counts, int defaultLaneIndex) {
-        NodeList<Element> laneEls = lanesContainer.querySelectorAll(".lane");
-        List<Carousel.SlideSpec> specs = new ArrayList<>();
+        NodeList<Element> laneEls = lanesContainer.querySelectorAll(":scope > .lane");
         for (int i = 0; i < laneEls.getLength(); i++) {
             Element lane = laneEls.getAt(i);
-            Element body = lane.querySelector(".lane-body");
-            Element count = lane.querySelector(".lane-count");
-            Element titleEl = lane.querySelector(".lane-title span:last-child");
+            Element body = lane.querySelector(":scope > .lane-body");
+            Element count = lane.querySelector(":scope > .lane-head .lane-count");
             if (body == null) continue;
             int n = counts == null ? body.childElementCount : counts[i];
             if (count != null) count.textContent = String.valueOf(n);
+            lane.setAttribute("data-empty", n == 0 ? "true" : "false");
             if (n == 0) {
-                HTMLElement empty = add(body, "p", Labels.t("view.s001", "해당 단계 항목 없음"));
-                empty.className = "lane-empty";
+                lane.classList.add("is-empty");
+                Element inlineEmpty = lane.querySelector(":scope > .lane-head .lane-empty-inline");
+                if (inlineEmpty != null) inlineEmpty.removeAttribute("hidden");
+                if (body.querySelector(".lane-empty") == null) {
+                    HTMLElement empty = add(body, "p", Labels.t("view.s001", "해당 단계 항목 없음"));
+                    empty.className = "lane-empty";
+                }
+            } else {
+                lane.classList.remove("is-empty");
+                Element inlineEmpty = lane.querySelector(":scope > .lane-head .lane-empty-inline");
+                if (inlineEmpty != null) inlineEmpty.setAttribute("hidden", "");
             }
-            String title = titleEl != null ? titleEl.textContent : (Labels.t("flow.s002", "단계 ") + (i + 1));
-            String tone = lane.getAttribute("data-tone");
-            specs.add(new Carousel.SlideSpec(title, String.valueOf(n), tone, n > 0));
         }
-        if (lanesContainer.parentElement instanceof HTMLElement) {
-            Carousel.enhance((HTMLElement) lanesContainer.parentElement, lanesContainer, ".lane", specs, defaultLaneIndex);
-        }
+        LaneCarousel.enhance(lanesContainer);
     }
 
     public static void updateBoardCounts(HTMLElement board, HTMLElement[] lanes, int[] counts, String subtitle) {
         setTextIfChanged(board.querySelector(".panel-sub"), subtitle);
-        NodeList<Element> badges = board.querySelectorAll(".carousel-pill-count");
         for (int i = 0; i < counts.length; i++) {
             String count = String.valueOf(counts[i]);
-            setTextIfChanged(lanes[i].parentElement.querySelector(".lane-count"), count);
-            if (i < badges.getLength()) setTextIfChanged(badges.getAt(i), count);
+            Element laneEl = lanes[i].parentElement;
+            if (laneEl != null) {
+                setTextIfChanged(laneEl.querySelector(".lane-count"), count);
+                laneEl.setAttribute("data-empty", counts[i] == 0 ? "true" : "false");
+                if (counts[i] == 0) laneEl.classList.add("is-empty");
+                else laneEl.classList.remove("is-empty");
+                Element inlineEmpty = laneEl.querySelector(".lane-empty-inline");
+                if (inlineEmpty != null) {
+                    if (counts[i] == 0) inlineEmpty.removeAttribute("hidden");
+                    else inlineEmpty.setAttribute("hidden", "");
+                }
+            }
             Element empty = lanes[i].querySelector(".lane-empty");
             if (counts[i] == 0 && empty == null) {
                 HTMLElement emptyEl = add(lanes[i], "p", Labels.t("view.s001", "해당 단계 항목 없음"));
@@ -306,6 +330,10 @@ public class View {
             }
             if (counts[i] > 0 && empty != null) lanes[i].removeChild(empty);
         }
+        Element lanesContainer = board.querySelector(":scope > .lanes");
+        if (lanesContainer instanceof HTMLElement) {
+            LaneCarousel.syncAll((HTMLElement) lanesContainer);
+        }
     }
 
     public static void setTextIfChanged(Element element, String text) {
@@ -313,13 +341,8 @@ public class View {
     }
 
     public static void syncKanbanCarousel(HTMLElement lanesContainer) {
-        if (lanesContainer == null || !(lanesContainer.parentElement instanceof HTMLElement)) return;
-        NodeList<Element> counts = lanesContainer.querySelectorAll(".lane .lane-count");
-        List<String> vals = new ArrayList<>(counts.getLength());
-        for (int i = 0; i < counts.getLength(); i++) {
-            vals.add(counts.getAt(i).textContent);
-        }
-        Carousel.syncCounts((HTMLElement) lanesContainer.parentElement, vals);
+        if (lanesContainer == null) return;
+        LaneCarousel.syncAll(lanesContainer);
     }
 
     public static void makeCardTitleClickable(HTMLElement cardEl, Runnable onOpen) {
