@@ -366,9 +366,13 @@ async function auditCase(browser, { width, height, theme, lang, screenPath, tag,
     ];
     const matrix = [
       { width: 1440, height: 900, theme: "light", lang: "ko" },
+      { width: 1440, height: 900, theme: "light", lang: "en" },
+      { width: 1440, height: 900, theme: "dark",  lang: "ko" },
       { width: 1440, height: 900, theme: "dark",  lang: "en" },
+      { width: 390,  height: 844, theme: "light", lang: "ko" },
       { width: 390,  height: 844, theme: "light", lang: "en" },
-      { width: 390,  height: 844, theme: "dark",  lang: "ko" }
+      { width: 390,  height: 844, theme: "dark",  lang: "ko" },
+      { width: 390,  height: 844, theme: "dark",  lang: "en" }
     ];
     const cases = [];
     for (const s of screens) {
@@ -381,7 +385,7 @@ async function auditCase(browser, { width, height, theme, lang, screenPath, tag,
         });
       }
     }
-    const CONCURRENCY = 4;
+    const CONCURRENCY = 6;
     let cursor = 0;
     const workers = Array.from({ length: CONCURRENCY }, async () => {
       while (cursor < cases.length) {
