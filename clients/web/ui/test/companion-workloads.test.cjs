@@ -115,10 +115,11 @@ test('CASE-NERV-605: Agents.java uses payload companion_workloads cache key + se
   assert.match(agentsJava, /reconcileWorkloadMatrix\(panelEl,\s*items\)/, 'CASE-NERV-1037: AgentsWorkloadMatrix must reconcile rows and cells in-place');
   assert.match(agentsJava, /lastRenderedCellSignatures/, 'CASE-NERV-1037: AgentsWorkloadMatrix must skip DOM mutation for unchanged cells');
   assert.match(agentsJava, /lastRowHeadSignatures/, 'CASE-NERV-1037: AgentsWorkloadMatrix must skip DOM mutation for unchanged row headers');
+  const workloadModelJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/15b-companion-workload-model.js'), 'utf8');
   assert.match(agentsJava, /ORDER_STORAGE_PREFIX = "nerv\.companion_order\."/, 'CASE-NERV-1037: AgentsWorkloadMatrix must persist companion display order in localStorage');
   assert.match(agentsJava, /moveCompanionOrder/, 'CASE-NERV-1037: AgentsWorkloadMatrix must provide companion row reorder controls');
-  assert.match(agentsJava, /num\(wl,\s*"upcoming_total"\)/, 'Agents.java must read upcoming_total for deck and header counts');
-  assert.match(agentsJava, /num\(wl,\s*"recent_total"\)/, 'Agents.java must read recent_total for deck and header counts');
+  assert.match(agentsJava + '\n' + workloadModelJs, /(?:num\(wl,\s*"upcoming_total"\)|wl\?\.upcoming_total)/, 'Workload model must read upcoming_total for deck and header counts');
+  assert.match(agentsJava + '\n' + workloadModelJs, /(?:num\(wl,\s*"recent_total"\)|wl\?\.recent_total)/, 'Workload model must read recent_total for deck and header counts');
   assert.match(apiCacheJs, /agents:\s*\/\^\(delegate\|seat\|cell\|gate\|hill\|case\|scheduler\|routine\|issue\|release\)\\\.\|\^stream\\\.output\$\//, 'relevantTo.agents must include scheduler/routine/issue/release events');
   assert.match(consoleJs, /agents:\s*\/\^\(delegate\|seat\|cell\|gate\|hill\|case\|scheduler\|routine\|issue\|release\)\\\.\|\^stream\\\.output\$\//, 'assembled console.js must include updated relevantTo.agents');
 });

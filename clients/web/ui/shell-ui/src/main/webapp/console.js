@@ -7906,7 +7906,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     panelEl: null
   };
 
-  const dashWorkloadScopeKey = (z, ws) => NervWorkloadModel.scopeKey(z, ws);
+  function dashWorkloadScopeKey(z, ws) {
+    return NervWorkloadModel.scopeKey(z, ws);
+  }
 
   function loadDashCompanionOrder(scopeKey) {
     const out = [];

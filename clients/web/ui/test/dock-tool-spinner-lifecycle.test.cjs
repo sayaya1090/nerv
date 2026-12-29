@@ -113,6 +113,7 @@ function loadDockSpinnerHelpers() {
   };
 
   const code = [
+    modelSrc,
     extractFn(coreSrc, "parseLiveRunStream"),
     extractFn(fmtSrc, "parseToolCallLine"),
     extractFn(fmtSrc, "createDockFold"),

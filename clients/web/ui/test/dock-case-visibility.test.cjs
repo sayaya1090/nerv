@@ -103,7 +103,8 @@ function loadVisibilityRuntime(overrides = {}) {
   }, overrides);
 
   vm.runInNewContext(
-    `${src.slice(start, end)}
+    `${modelSrc}
+    ${src.slice(start, end)}
     this.patchStageStrip = patchStageStrip;
     this.syncDockFactsBar = syncDockFactsBar;
     this.syncGlobalTurnbar = syncGlobalTurnbar;

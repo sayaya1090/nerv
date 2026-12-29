@@ -62,7 +62,9 @@
     panelEl: null
   };
 
-  const dashWorkloadScopeKey = (z, ws) => NervWorkloadModel.scopeKey(z, ws);
+  function dashWorkloadScopeKey(z, ws) {
+    return NervWorkloadModel.scopeKey(z, ws);
+  }
 
   function loadDashCompanionOrder(scopeKey) {
     const out = [];
