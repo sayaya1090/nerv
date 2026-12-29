@@ -122,7 +122,7 @@ final class HubTreePanel {
             List<JSONObject> visibleRows,
             Map<String, Integer> maxVerByKey,
             java.util.function.Consumer<String> onSelectKey) {
-        Host.setContextFocus("", "", "");
+        host.gateway.setContextFocus("", "", "");
         // panelAt returns the mounted home section itself. Only refresh its contents.
         if (homeRoot == null) return;
         HTMLElement homeSearch = (HTMLElement) homeRoot.querySelector("#hub-home-search");

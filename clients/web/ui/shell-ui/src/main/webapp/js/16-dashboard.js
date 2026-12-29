@@ -1681,12 +1681,14 @@
       add(shell, "div", "dash-slot").dataset.dashSlot = "workloads";
       add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
       add(shell, "div", "dash-slot").dataset.dashSlot = "details";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "extensions";
     });
     const dashShell = $("nerv-view")?.querySelector(":scope > .dash");
     const topbarSlot = dashShell?.querySelector('[data-dash-slot="topbar"]') || $("nerv-view");
     const workloadsSlot = dashShell?.querySelector('[data-dash-slot="workloads"]') || $("nerv-view");
     const overviewSlot = dashShell?.querySelector('[data-dash-slot="overview"]') || $("nerv-view");
     const detailsSlot = dashShell?.querySelector('[data-dash-slot="details"]') || $("nerv-view");
+    const extensionsSlot = dashShell?.querySelector('[data-dash-slot="extensions"]') || null;
 
     // Mount topbar shell once and patch volatile sync timestamp / alerts in-place
     renderPanel(topbarSlot, "dashboard-topbar", "v1", root => {
@@ -1995,6 +1997,30 @@
           link(activeBox, label("viewAllWork") + " →", allWorkPath, "dash-view-all-work");
         }
       });
+    }
+
+    if (extensionsSlot) {
+      const extWidgets = typeof NervExtensionRegistry !== "undefined"
+        ? NervExtensionRegistry.resolveDashboardWidgets("extensions")
+        : [];
+      if (!extWidgets.length) {
+        extensionsSlot.replaceChildren();
+      } else {
+        const extSig = JSON.stringify([lang, zone, workspaceID, extWidgets.map(w => [w.pluginId, w.id, w.order])]);
+        renderPanel(extensionsSlot, "dashboard-extensions", extSig, root => {
+          const grid = add(root, "div", "dash-details-grid");
+          for (const w of extWidgets) {
+            const box = add(grid, "section", "dash-box dash-plugin-widget");
+            box.dataset.pluginId = w.pluginId;
+            box.dataset.widgetId = w.id;
+            try {
+              if (typeof w.render === "function") {
+                w.render(box, { zone, workspaceID, lang, navigate: p => go(p), data, model });
+              }
+            } catch (_) { /* isolate plugin widget errors */ }
+          }
+        });
+      }
     }
 
     if (prevWinY > 0 && typeof window !== "undefined" && Math.abs((window.scrollY || 0) - prevWinY) > 1) {

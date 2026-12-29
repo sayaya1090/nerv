@@ -1142,6 +1142,360 @@
     workspace: WorkspaceStore,
     companionOrder: CompanionOrderStore,
   });
+  // CASE-NERV-1252: Declarative UI Extension Point Registry (zero DOM dependencies).
+  // Separates Core Shell (router/nav/slot host) from Feature Plugins (routes, menus, dashboard widgets, onboarding).
+  // Metadata fields (id, order, depends_on, permissions, extension_points) align with #1220 / #1221.
+  const NervExtensionRegistry = (() => {
+    const plugins = new Map();
+    const listeners = new Set();
+
+    function safeDecode(value) {
+      try { return decodeURIComponent(value); } catch { return value; }
+    }
+
+    function normalizePath(raw) {
+      const clean = String(raw || "").split(/[?#]/)[0].trim();
+      if (!clean) return "/";
+      return clean.length > 1 ? clean.replace(/\/+$/, "") : clean;
+    }
+
+    function emitChange(event) {
+      for (const fn of listeners) {
+        try { fn(event); } catch (_) { /* isolate listener errors */ }
+      }
+    }
+
+    function normalizeDescriptor(desc) {
+      if (!desc || typeof desc !== "object") throw new Error("Plugin descriptor must be an object");
+      const id = String(desc.id || "").trim();
+      if (!id) throw new Error("Plugin descriptor requires a non-empty id");
+      const extPoints = Array.isArray(desc.extension_points)
+        ? desc.extension_points.map(s => String(s || "").trim()).filter(Boolean)
+        : [];
+      const route = desc.route && typeof desc.route === "object" ? {
+        path: desc.route.path ? normalizePath(desc.route.path) : "",
+        prefixes: Array.isArray(desc.route.prefixes) ? desc.route.prefixes.map(p => String(p || "")) : [],
+        match: typeof desc.route.match === "function" ? desc.route.match : null,
+        detailExtractor: typeof desc.route.detailExtractor === "function" ? desc.route.detailExtractor : null,
+        render: typeof desc.route.render === "function" ? desc.route.render : null,
+        fallbackNotice: desc.route.fallbackNotice ? String(desc.route.fallbackNotice) : ""
+      } : null;
+      const menu = desc.menu && typeof desc.menu === "object" ? {
+        id: String(desc.menu.id || id).trim(),
+        path: desc.menu.path ? normalizePath(desc.menu.path) : (route?.path || "/" + id),
+        title: String(desc.menu.title || id),
+        shortTitle: desc.menu.shortTitle ? String(desc.menu.shortTitle) : "",
+        subTitle: desc.menu.subTitle ? String(desc.menu.subTitle) : "",
+        railGroup: String(desc.menu.railGroup || "scope"),
+        icon: Array.isArray(desc.menu.icon) ? desc.menu.icon : null,
+        showInRail: desc.menu.showInRail !== false,
+        injectIfMissing: Boolean(desc.menu.injectIfMissing),
+        order: Number.isFinite(Number(desc.menu.order)) ? Number(desc.menu.order) : (Number(desc.order) || 100)
+      } : null;
+      const dashboardWidgets = Array.isArray(desc.dashboardWidgets)
+        ? desc.dashboardWidgets.filter(w => w && typeof w === "object" && w.id).map(w => ({
+          id: String(w.id),
+          pluginId: id,
+          slot: String(w.slot || "extensions"),
+          order: Number.isFinite(Number(w.order)) ? Number(w.order) : 100,
+          render: typeof w.render === "function" ? w.render : null
+        }))
+        : [];
+      return {
+        id,
+        builtin: Boolean(desc.builtin),
+        enabled: desc.enabled !== false,
+        order: Number.isFinite(Number(desc.order)) ? Number(desc.order) : 100,
+        depends_on: Array.isArray(desc.depends_on) ? desc.depends_on.map(String) : [],
+        permissions: Array.isArray(desc.permissions) ? desc.permissions.map(String) : [],
+        extension_points: extPoints,
+        route,
+        menu,
+        dashboardWidgets,
+        onboarding: desc.onboarding && typeof desc.onboarding === "object" ? desc.onboarding : null
+      };
+    }
+
+    function registerPlugin(desc) {
+      const normalized = normalizeDescriptor(desc);
+      plugins.set(normalized.id, normalized);
+      emitChange({ type: "register", id: normalized.id });
+      return normalized;
+    }
+
+    function unregisterPlugin(id) {
+      const key = String(id || "").trim();
+      if (!plugins.has(key)) return false;
+      plugins.delete(key);
+      emitChange({ type: "unregister", id: key });
+      return true;
+    }
+
+    function setPluginEnabled(id, enabled) {
+      const key = String(id || "").trim();
+      const entry = plugins.get(key);
+      if (!entry) return false;
+      const next = Boolean(enabled);
+      if (entry.enabled === next) return true;
+      entry.enabled = next;
+      emitChange({ type: "toggle", id: key, enabled: next });
+      return true;
+    }
+
+    function isPluginEnabled(id) {
+      const entry = plugins.get(String(id || "").trim());
+      if (!entry) return true; // Unknown/server-only menu defaults to enabled
+      return entry.enabled;
+    }
+
+    function getPlugin(id) {
+      return plugins.get(String(id || "").trim()) || null;
+    }
+
+    function listPlugins({ enabledOnly = false } = {}) {
+      return [...plugins.values()]
+        .filter(p => !enabledOnly || p.enabled)
+        .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+    }
+
+    function matchesPluginRoute(plugin, path, queryStr) {
+      const rt = plugin?.route;
+      if (!rt) return false;
+      if (rt.match && rt.match(path, queryStr)) return true;
+      if (rt.path && path === rt.path) return true;
+      for (const prefix of rt.prefixes) {
+        if (!prefix) continue;
+        if (prefix.endsWith("/")) {
+          if (path.startsWith(prefix)) return true;
+        } else if (path === prefix || path.startsWith(prefix + "/")) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function resolveMenus(serverMenus) {
+      const base = Array.isArray(serverMenus) ? serverMenus.filter(m => m && isPluginEnabled(m.id)) : [];
+      const existingIds = new Set(base.map(m => m.id));
+      const extras = [];
+      for (const p of listPlugins({ enabledOnly: true })) {
+        if (!p.menu || !p.menu.injectIfMissing) continue;
+        if (existingIds.has(p.menu.id)) continue;
+        extras.push({
+          id: p.menu.id,
+          path: p.menu.path,
+          title: p.menu.title,
+          shortTitle: p.menu.shortTitle,
+          subTitle: p.menu.subTitle,
+          badge: 0,
+          pluginId: p.id,
+          order: p.menu.order
+        });
+      }
+      extras.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+      return [...base, ...extras];
+    }
+
+    function matchRoute(rawPath, serverMenus, queryStr = "", translateFn = (_k, fb) => fb) {
+      const path = normalizePath(rawPath);
+      const effectiveMenus = resolveMenus(serverMenus);
+      const search = String(queryStr || "");
+
+      // 1. Special built-in dashboard flow query route
+      if (path === "/work/runs" && search.includes("flow=") && effectiveMenus.some(m => m.id === "dashboard")) {
+        return { id: "dashboard", title: translateFn("dashboard.flow", "Work flow"), path };
+      }
+
+      // 2. Standalone shell routes (settings, onboarding) when enabled
+      if (path === "/settings" && isPluginEnabled("settings")) {
+        return { id: "settings", title: translateFn("menu.settings", "Settings & Diagnostics"), path: "/settings" };
+      }
+      if (path === "/onboarding" && isPluginEnabled("onboarding")) {
+        return { id: "onboarding", title: translateFn("menu.onboarding", "Get Started · Onboarding"), path: "/onboarding" };
+      }
+
+      // 3. Match against effective menus using declarative plugin route descriptors
+      for (const m of effectiveMenus) {
+        if (m.path === path) return m;
+        const p = plugins.get(m.pluginId || m.id);
+        if (p && p.enabled && matchesPluginRoute(p, path, search)) return m;
+      }
+
+      // 4. Match against enabled non-menu custom plugins that own a declarative route
+      for (const p of listPlugins({ enabledOnly: true })) {
+        if (!p.builtin && matchesPluginRoute(p, path, search)) {
+          return {
+            id: p.menu?.id || p.id,
+            title: p.menu?.title || p.id,
+            path: p.route.path || path,
+            pluginId: p.id
+          };
+        }
+      }
+      return null;
+    }
+
+    function findDisabledRoute(rawPath, queryStr = "") {
+      const path = normalizePath(rawPath);
+      for (const p of plugins.values()) {
+        if (p.enabled) continue;
+        if (matchesPluginRoute(p, path, queryStr)) return p;
+      }
+      return null;
+    }
+
+    function extractDetail(menuId, curAppPath) {
+      const p = plugins.get(String(menuId || "").trim());
+      if (p?.route?.detailExtractor) {
+        const extracted = p.route.detailExtractor(String(curAppPath || ""), safeDecode);
+        if (extracted) return extracted;
+      }
+      return "";
+    }
+
+    function railGroupForMenu(menuId) {
+      const p = plugins.get(String(menuId || "").trim());
+      if (p?.menu?.railGroup) return p.menu.railGroup;
+      return "scope";
+    }
+
+    function iconForMenu(menuId, builtinIcons) {
+      const p = plugins.get(String(menuId || "").trim());
+      if (p?.menu?.icon) return p.menu.icon;
+      return builtinIcons ? builtinIcons[menuId] : null;
+    }
+
+    function resolveDashboardWidgets(slot = "extensions") {
+      const target = String(slot || "extensions");
+      const list = [];
+      for (const p of listPlugins({ enabledOnly: true })) {
+        for (const w of p.dashboardWidgets) {
+          if (w.slot === target) list.push(w);
+        }
+      }
+      return list.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+    }
+
+    function subscribe(fn) {
+      if (typeof fn !== "function") return () => {};
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    }
+
+    function registerBuiltinPlugins() {
+      const builtins = [
+        {
+          id: "dashboard", builtin: true, order: 10,
+          extension_points: ["route", "menu", "dashboard_widget"],
+          route: { path: "/dashboard", prefixes: ["/dashboard"] },
+          menu: { id: "dashboard", path: "/dashboard", title: "Dashboard", railGroup: "workflow", order: 10 }
+        },
+        {
+          id: "inbox", builtin: true, order: 20,
+          extension_points: ["route", "menu"],
+          route: { path: "/inbox", prefixes: ["/inbox"] },
+          menu: { id: "inbox", path: "/inbox", title: "Decision Inbox", railGroup: "workflow", order: 20 }
+        },
+        {
+          id: "cases", builtin: true, order: 30,
+          extension_points: ["route", "menu"],
+          route: {
+            path: "/work",
+            prefixes: ["/work", "/cases"],
+            detailExtractor: (p, dec) => p.startsWith("/work/cases/") ? dec(p.slice(12)) : ""
+          },
+          menu: { id: "cases", path: "/work", title: "Work", railGroup: "workflow", order: 30 }
+        },
+        {
+          id: "releases", builtin: true, order: 40,
+          extension_points: ["route", "menu"],
+          route: {
+            path: "/releases",
+            prefixes: ["/releases"],
+            detailExtractor: p => p.startsWith("/releases/") ? p.slice(10) : ""
+          },
+          menu: { id: "releases", path: "/releases", title: "Releases & Deployments", railGroup: "workflow", order: 40 }
+        },
+        {
+          id: "hub", builtin: true, order: 50,
+          extension_points: ["route", "menu"],
+          route: {
+            path: "/hub",
+            prefixes: ["/hub"],
+            detailExtractor: (p, dec) => p.startsWith("/hub/") ? dec(p.slice(5)) : ""
+          },
+          menu: { id: "hub", path: "/hub", title: "Artifact Hub", railGroup: "workflow", order: 50 }
+        },
+        {
+          id: "seats", builtin: true, order: 60,
+          extension_points: ["route", "menu"],
+          route: {
+            path: "/companions",
+            prefixes: ["/companions", "/seats"],
+            detailExtractor: (p, dec) => p.startsWith("/companions/") ? dec(p.slice(12)) : (p.startsWith("/seats/") ? dec(p.slice(7)) : "")
+          },
+          menu: { id: "seats", path: "/companions", title: "Companions", railGroup: "organization", order: 60 }
+        },
+        {
+          id: "agents", builtin: true, order: 65,
+          extension_points: ["route"],
+          route: { path: "/agents", prefixes: ["/agents"] },
+          menu: { id: "agents", path: "/agents", title: "Runtimes & Scheduler", railGroup: "organization", showInRail: false, order: 65 }
+        },
+        {
+          id: "cost", builtin: true, order: 70,
+          extension_points: ["route"],
+          route: { path: "/cost", prefixes: ["/cost"] },
+          menu: { id: "cost", path: "/cost", title: "Cost", railGroup: "organization", showInRail: false, order: 70 }
+        },
+        {
+          id: "projects", builtin: true, order: 80,
+          extension_points: ["route", "menu"],
+          route: {
+            path: "/projects",
+            prefixes: ["/projects"],
+            detailExtractor: p => p.startsWith("/projects/") ? p.slice(10) : ""
+          },
+          menu: { id: "projects", path: "/projects", title: "Projects", railGroup: "scope", order: 80 }
+        },
+        {
+          id: "settings", builtin: true, order: 90,
+          extension_points: ["route"],
+          route: { path: "/settings", prefixes: ["/settings"] },
+          menu: { id: "settings", path: "/settings", title: "Settings & Diagnostics", railGroup: "scope", showInRail: false, order: 90 }
+        },
+        {
+          id: "onboarding", builtin: true, order: 95,
+          extension_points: ["route", "onboarding"],
+          route: { path: "/onboarding", prefixes: ["/onboarding"] },
+          menu: { id: "onboarding", path: "/onboarding", title: "Get Started · Onboarding", railGroup: "scope", showInRail: false, order: 95 }
+        }
+      ];
+      for (const b of builtins) registerPlugin(b);
+    }
+
+    registerBuiltinPlugins();
+
+    return Object.freeze({
+      registerPlugin,
+      unregisterPlugin,
+      setPluginEnabled,
+      isPluginEnabled,
+      getPlugin,
+      listPlugins,
+      resolveMenus,
+      matchRoute,
+      findDisabledRoute,
+      extractDetail,
+      railGroupForMenu,
+      iconForMenu,
+      resolveDashboardWidgets,
+      subscribe,
+      registerBuiltinPlugins
+    });
+  })();
+  if (typeof globalThis !== "undefined") globalThis.NervExtensionRegistry = NervExtensionRegistry;
+  if (typeof window !== "undefined") window.NervExtensions = NervExtensionRegistry;
   const pageCleanups = [];
   let cleanupScope = pageCleanups;
   let mountedRoute = "", mountedWorkspace = "", lastBody = "";
@@ -1693,6 +2047,9 @@
   }
   function menuPath() {
     const path = appPath();
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.matchRoute(path, menus, location.search, t);
+    }
     if (path === "/work/runs" && new URLSearchParams(location.search).has("flow") && menus.some(m => m.id === "dashboard")) return {id:"dashboard", title:t("dashboard.flow","업무 흐름"), path};
     if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
     if (path === "/onboarding") return {id: "onboarding", title: t("menu.onboarding", "시작하기 · 온보딩"), path: "/onboarding"};
@@ -1707,6 +2064,9 @@
     try { return decodeURIComponent(value); } catch { return value; }
   }
   function detailOf(menuId, curAppPath) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.extractDetail(menuId, curAppPath);
+    }
     if (menuId === "cases" && curAppPath.startsWith("/work/cases/")) return safeDecodeURIComponent(curAppPath.slice(12));
     if (menuId === "seats" && curAppPath.startsWith("/companions/")) return safeDecodeURIComponent(curAppPath.slice(12));
     if (menuId === "seats" && curAppPath.startsWith("/seats/")) return safeDecodeURIComponent(curAppPath.slice(7));
@@ -1928,11 +2288,14 @@
     if (toolbarEl) toolbarEl.classList.toggle("is-open-zone", zone === "open");
     const currentId = menuPath()?.id;
     const railActiveId = (currentId === "agents" || currentId === "cost") ? "seats" : currentId;
-    const railMenus = menus.filter(m => m.id !== "agents" && m.id !== "cost");
+    const effectiveMenus = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveMenus(menus)
+      : menus;
+    const railMenus = effectiveMenus.filter(m => m.id !== "agents" && m.id !== "cost");
     drawCompanionSubtabs(currentId);
     syncScopeContextBadge();
     const layout = JSON.stringify([lang, zone, railActiveId, currentId, workspaceID, nodeAdmin, railMenus.map(m => [m.id, m.path, m.title])]);
-    const inboxMenu = menus.find(m => m.id === "inbox");
+    const inboxMenu = effectiveMenus.find(m => m.id === "inbox");
     syncInboxDrawerToggle(inboxMenu ? Number(inboxMenu.badge || 0) : 0, Boolean(inboxMenu) && zone === "secure");
     if (layout === menuLayout) {
       const reduced = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -1976,6 +2339,9 @@
       if (railBar) railBar.activeIndex = activeIdx;
     };
     const railGroupForMenu = id => {
+      if (typeof NervExtensionRegistry !== "undefined") {
+        return NervExtensionRegistry.railGroupForMenu(id);
+      }
       if (id === "dashboard" || id === "inbox" || id === "cases" || id === "releases" || id === "hub") return "workflow";
       if (id === "seats" || id === "agents" || id === "cost") return "organization";
       return "scope";
@@ -1991,8 +2357,8 @@
       if (isCurrent) activeIdx = idx;
       const group = railGroupForMenu(menu.id);
       const fullTitle = t("menu." + menu.id, menu.title);
-      const shortTitle = t("menu." + menu.id + ".short", fullTitle);
-      const subTitle = t("menu." + menu.id + ".sub", fullTitle);
+      const shortTitle = menu.shortTitle || t("menu." + menu.id + ".short", fullTitle);
+      const subTitle = menu.subTitle || t("menu." + menu.id + ".sub", fullTitle);
       const a = document.createElement("md-navigation-rail-item");
       a.className = "dest";
       a.dataset.guideMenu = menu.id;
@@ -2009,7 +2375,9 @@
       a.label = shortTitle; a.setAttribute("label", shortTitle);
       a.fullWidthIndicator = true;
       a.title = fullTitle;
-      const icons = MENU_ICONS[menu.id];
+      const icons = typeof NervExtensionRegistry !== "undefined"
+        ? NervExtensionRegistry.iconForMenu(menu.id, MENU_ICONS)
+        : MENU_ICONS[menu.id];
       if (icons) {
         a.append(makeRailIconSlot("inactive-icon", icons[0], icons[1]));
         a.append(makeRailIconSlot("active-icon", icons[0], icons[2]));
@@ -2075,6 +2443,17 @@
     });
     syncActive();
     window.__nervRail?.syncExpanded?.();
+  }
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.subscribe(() => {
+      menuLayout = "";
+      if (typeof zone === "string" && zone) {
+        drawMenu();
+        if (lastMenuId === "dashboard" || !menuPath()) {
+          render({ silent: true, refreshing: true });
+        }
+      }
+    });
   }
   const WS_STORAGE_KEY = "nerv.workspace";
   function urlWorkspaceID() {
@@ -2853,7 +3232,34 @@
       }
       navInFlight = false;
       runPageCleanups();
-      $("nerv-view").replaceChildren();
+      const viewEl = $("nerv-view");
+      viewEl.replaceChildren();
+      const disabledPlugin = typeof NervExtensionRegistry !== "undefined"
+        ? NervExtensionRegistry.findDisabledRoute(appPath(), location.search)
+        : null;
+      if (disabledPlugin) {
+        const titleText = t("shell.plugin.disabledTitle", "비활성화된 기능입니다");
+        $("heading").textContent = titleText;
+        syncDocumentTitle({section: titleText});
+        const card = document.createElement("section");
+        card.className = "empty plugin-disabled-fallback";
+        card.dataset.pluginDisabledFallback = disabledPlugin.id;
+        card.setAttribute("role", "status");
+        const h2 = document.createElement("h2");
+        h2.textContent = titleText;
+        const p = document.createElement("p");
+        p.textContent = disabledPlugin.route?.fallbackNotice || t(
+          "shell.plugin.disabledBody",
+          "이 기능 플러그인({id})은 현재 비활성화되어 있습니다. 대시보드에서 활성화된 메뉴를 이용해 주세요.",
+          {id: disabledPlugin.id}
+        );
+        const btn = document.createElement("md-outlined-button");
+        btn.textContent = t("shell.plugin.backDashboard", "대시보드로 돌아가기");
+        btn.onclick = () => go("/dashboard");
+        card.append(h2, p, btn);
+        viewEl.append(card);
+        return;
+      }
       $("heading").textContent=t("shell.page.not_found","페이지를 찾을 수 없습니다");
       syncDocumentTitle({section: t("shell.page.not_found", "페이지를 찾을 수 없습니다")});
       return;
@@ -2864,6 +3270,31 @@
       $("heading").textContent=t("menu."+menu.id, menu.title);
     }
     syncDocumentTitle({menu, path: curHeadingPath, detail: curHeadingDetail});
+    const customPlugin = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getPlugin(menu.pluginId || menu.id)
+      : null;
+    if (customPlugin && !customPlugin.builtin && customPlugin.route?.render) {
+      hideProgress();
+      runPageCleanups();
+      mountedOutput = undefined;
+      mountedReleases = undefined;
+      const viewEl = $("nerv-view");
+      viewEl.replaceChildren();
+      await customPlugin.route.render(viewEl, {
+        zone,
+        workspaceID,
+        lang,
+        path: curHeadingPath,
+        detail: curHeadingDetail,
+        navigate: p => go(p)
+      });
+      mountedRoute = JSON.stringify([zone, lang, customPlugin.id, curHeadingDetail]);
+      lastMenuId = menu.id;
+      lastDetail = curHeadingDetail;
+      navInFlight = false;
+      emitContextState({route: curHeadingPath});
+      return;
+    }
     if (menu.id === "onboarding") {
       hideProgress();
       runPageCleanups();
@@ -8938,12 +9369,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       add(shell, "div", "dash-slot").dataset.dashSlot = "workloads";
       add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
       add(shell, "div", "dash-slot").dataset.dashSlot = "details";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "extensions";
     });
     const dashShell = $("nerv-view")?.querySelector(":scope > .dash");
     const topbarSlot = dashShell?.querySelector('[data-dash-slot="topbar"]') || $("nerv-view");
     const workloadsSlot = dashShell?.querySelector('[data-dash-slot="workloads"]') || $("nerv-view");
     const overviewSlot = dashShell?.querySelector('[data-dash-slot="overview"]') || $("nerv-view");
     const detailsSlot = dashShell?.querySelector('[data-dash-slot="details"]') || $("nerv-view");
+    const extensionsSlot = dashShell?.querySelector('[data-dash-slot="extensions"]') || null;
 
     // Mount topbar shell once and patch volatile sync timestamp / alerts in-place
     renderPanel(topbarSlot, "dashboard-topbar", "v1", root => {
@@ -9252,6 +9685,30 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           link(activeBox, label("viewAllWork") + " →", allWorkPath, "dash-view-all-work");
         }
       });
+    }
+
+    if (extensionsSlot) {
+      const extWidgets = typeof NervExtensionRegistry !== "undefined"
+        ? NervExtensionRegistry.resolveDashboardWidgets("extensions")
+        : [];
+      if (!extWidgets.length) {
+        extensionsSlot.replaceChildren();
+      } else {
+        const extSig = JSON.stringify([lang, zone, workspaceID, extWidgets.map(w => [w.pluginId, w.id, w.order])]);
+        renderPanel(extensionsSlot, "dashboard-extensions", extSig, root => {
+          const grid = add(root, "div", "dash-details-grid");
+          for (const w of extWidgets) {
+            const box = add(grid, "section", "dash-box dash-plugin-widget");
+            box.dataset.pluginId = w.pluginId;
+            box.dataset.widgetId = w.id;
+            try {
+              if (typeof w.render === "function") {
+                w.render(box, { zone, workspaceID, lang, navigate: p => go(p), data, model });
+              }
+            } catch (_) { /* isolate plugin widget errors */ }
+          }
+        });
+      }
     }
 
     if (prevWinY > 0 && typeof window !== "undefined" && Math.abs((window.scrollY || 0) - prevWinY) > 1) {
