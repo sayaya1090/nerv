@@ -129,13 +129,17 @@ async function check(browser, width) {
     assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="failed"]').getAttribute('data-tone'), 'neutral');
     assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="scheduled"]').getAttribute('data-tone'), 'neutral');
     assert.equal(await board.locator('.dash-active-work').count(), 0, 'duplicate activeWork must be omitted when companion_workloads is present');
-    const topOrderOk = await page.evaluate(() => {
+    const topOrderOk = await page.evaluate((vw) => {
       const w = document.querySelector('#companion-workloads-panel')?.getBoundingClientRect();
       const f = document.querySelector('.dash-flow')?.getBoundingClientRect();
       const a = document.querySelector('.dash-actions')?.getBoundingClientRect();
       const r = document.querySelector('.dash-releases')?.getBoundingClientRect();
-      return Boolean(w && f && a && r && w.top < f.top && f.top < a.top && f.top < r.top);
-    });
+      if (!w || !f || !a || !r) return false;
+      // CASE-NERV-1283: Mobile promotes urgent Action Required above Work Flow & Releases; Desktop keeps Work Flow span above Actions/Releases.
+      return vw <= 880
+        ? (w.top < a.top && a.top < f.top && f.top < r.top)
+        : (w.top < f.top && f.top < a.top && f.top < r.top);
+    }, width);
     assert.equal(topOrderOk, true, 'companion workloads must appear above flow, actions, and releases');
     assert.equal(await page.locator('.dash-actions article').count(),4);
     assert.match(await page.locator('.dash-actions article').first().innerText(),/conflict/);
