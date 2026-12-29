@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -58,6 +59,7 @@ type ProjectMilestoneSpec struct {
 type Project struct {
 	Policy *ReleasePolicy `json:"release_policy,omitempty"`
 	BackMergeSettings
+	VerificationRunners      []string               `json:"verification_runners,omitempty"`
 	VerificationInstructions string                 `json:"verification_instructions,omitempty"`
 	DeploymentMode           DeploymentMode         `json:"deployment_mode,omitempty"`
 	WorkspaceID              string                 `json:"workspace_id,omitempty"`
@@ -93,6 +95,7 @@ var projectIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 // NormalizeProject trims fields and applies safe defaults without mutating secrets.
 func NormalizeProject(p Project) Project {
+	p.VerificationRunners = slices.Clone(p.VerificationRunners)
 	p.ProjectID = strings.TrimSpace(p.ProjectID)
 	p.Name = strings.TrimSpace(p.Name)
 	if p.Name == "" {
@@ -233,8 +236,22 @@ func NormalizeProject(p Project) Project {
 	return p
 }
 
+// IsTestRunner restricts step verification to built-in, argument-free test profiles.
+func IsTestRunner(id string) bool {
+	switch id {
+	case "go-test", "gradle-test", "cargo-test":
+		return true
+	}
+	return false
+}
+
 // ValidateProject enforces structural invariants for a release Project profile.
 func ValidateProject(p Project) error {
+	for _, id := range p.VerificationRunners {
+		if !IsTestRunner(id) || strings.TrimSpace(p.RepoID) == "" {
+			return fmt.Errorf("invalid verification_runners entry %q or missing repo_id", id)
+		}
+	}
 	if err := p.Policy.Validate(); err != nil {
 		return err
 	}

@@ -337,6 +337,18 @@ final class CaseDetailPanel {
         panel("graph", () -> {
             HTMLElement graph = host.stageGraph.renderDynamicCaseStageGraph(id, state, parseCaseSteps(row), values(row,"peer_work"), !finalized && Host.canOperate());
             graph.classList.add("case-stage-panel");
+            JSONObject options = obj(row, "verification_runners");
+            if (!finalized && Host.canOperate() && options != null) {
+                for (String seat : options.keySet()) {
+                    StringBuilder ids = new StringBuilder();
+                    for (JSONValue value : values(options, seat)) {
+                        if (value.isString() == null) continue;
+                        if (ids.length() > 0) ids.append(", ");
+                        ids.append(value.isString().stringValue());
+                    }
+                    if (ids.length() > 0) add(graph, "p", "@" + seat + " · " + Labels.t("cases.approvedRunners", "승인 테스트 러너") + " · " + ids).className = "panel-sub";
+                }
+            }
             List<JSONValue> removed = values(row, "removed_steps");
             if (!removed.isEmpty()) {
                 HTMLElement history = add(graph, "details", "");
@@ -347,7 +359,7 @@ final class CaseDetailPanel {
                 }
             }
             if (!values(row, "dag_nodes").isEmpty()) graph.setAttribute("data-has-dag", "true");
-        }, state, finalized, row.get("steps"), row.get("removed_steps"), row.get("peer_work"), !values(row, "dag_nodes").isEmpty());
+        }, state, finalized, row.get("steps"), row.get("verification_runners"), row.get("removed_steps"), row.get("peer_work"), !values(row, "dag_nodes").isEmpty());
         panel("dag", () -> {
             List<JSONValue> nodes = values(row, "dag_nodes");
             if (!nodes.isEmpty()) host.advancedOpsPanel.renderPactDagAndKanban(id, str(row, "pact_id"), nodes);

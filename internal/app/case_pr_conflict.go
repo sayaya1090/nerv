@@ -653,7 +653,7 @@ func (s *Service) ensureReleaseBranchConflictCase(
 	})
 }
 
-func (s *Service) pushBackMergeResolution(ctx context.Context, c *caseflow.Case, seat archetype.Seat, cell port.Cell, step string) error {
+func (s *Service) pushBackMergeResolution(ctx context.Context, c *caseflow.Case, seat archetype.Seat, cell port.Cell, step, condition string) error {
 	p := c.BackMerge
 	rels, err := s.ListReleases(ctx, c.Zone)
 	if err != nil {
@@ -675,7 +675,10 @@ func (s *Service) pushBackMergeResolution(ctx context.Context, c *caseflow.Case,
 	if !ok {
 		return errors.New("release PR operations unavailable")
 	}
-	if err = s.checkStepTests(ctx, cell, step); err != nil {
+	if stepRunner(condition) == "" {
+		condition = "go-test"
+	}
+	if err = s.checkStepTests(ctx, c, seat, cell, step, condition); err != nil {
 		return err
 	}
 	pr, err := ops.GetPullRequestDetail(ctx, p.PRNumber)

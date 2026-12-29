@@ -1365,22 +1365,29 @@ func (f *multiSeatStepFakeDelegate) TemplateCapabilities() []archetype.Capabilit
 func (f *multiSeatStepFakeDelegate) SupportsResidentExecution() bool { return true }
 
 type stepTestRunner struct {
+	id    string
 	pass  bool
 	calls int
 }
 
 func (r *stepTestRunner) RunTaskChecks(_ context.Context, dir string, task pact.Task) ([]port.RunnerResult, error) {
-	if task.VerifyCmds[0].RunnerID != "go-test" {
+	if len(task.VerifyCmds) != 1 || task.VerifyCmds[0].RunnerID != r.id || task.VerifyCmds[0].Cwd != "." || len(task.VerifyCmds[0].Args) != 0 {
 		return nil, fmt.Errorf("unexpected runner")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "partial.txt")); err != nil {
 		return nil, err
 	}
 	r.calls++
-	return []port.RunnerResult{{RunnerID: "go-test", Passed: r.pass}}, nil
+	return []port.RunnerResult{{RunnerID: r.id, Passed: r.pass}}, nil
 }
 
 func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
+	for _, id := range []string{"go-test", "gradle-test"} {
+		t.Run(id, func(t *testing.T) { testMultiSeatRunner(t, id) })
+	}
+}
+
+func testMultiSeatRunner(t *testing.T, id string) {
 	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
@@ -1394,7 +1401,20 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runners := &stepTestRunner{}
+	var provider port.CellProvider = cells
+	repoID := ""
+	if id != "go-test" {
+		repoID = "default"
+		provider, err = cell.NewMultiRepoProvider(map[string]string{"default": repoDir}, "default", t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	runners := &stepTestRunner{id: id}
+	condition := "change+go-test"
+	if id != "go-test" {
+		condition = "change+test:" + id
+	}
 	svc := app.NewService(st, declass.New()).
 		WithRepos(map[string]string{"default": repoDir}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
@@ -1404,6 +1424,9 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 	}
 	svc.WithEndpoints([]zone.EndpointProfile{ep})
 
+	if id != "go-test" {
+		svc.WithProjects(map[string]delivery.Project{"java": {RepoID: "default", Zone: zone.Secure, VerificationRunners: []string{id}}})
+	}
 	var backendRuns int
 	var qaRuns int
 	var qaSawStep1File bool
@@ -1418,11 +1441,14 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 		delegate: "codex",
 		fn: func(req port.ExecuteRequest) (port.RunOutput, error) {
 			if strings.Contains(req.DirectPrompt, "실행 단계(Todo) 초안") {
+				if id == "gradle-test" && !strings.Contains(req.DirectPrompt, "승인 테스트 ID: gradle-test") {
+					t.Fatal("missing approved runner hint")
+				}
 				if invalidDraft {
 					return port.RunOutput{Text: "계획을 세우겠습니다."}, nil
 				}
 				return port.RunOutput{
-					Text: "투두 초안:\n- [ ] @seat-backend [change] 백엔드 핸들러 구현\n- [ ] @seat-qa [change+go-test] 통합 테스트 작성",
+					Text: "투두 초안:\n- [ ] @seat-backend [change] 백엔드 핸들러 구현\n- [ ] @seat-qa [" + condition + "] 통합 테스트 작성",
 				}, nil
 			}
 			backendRuns++
@@ -1435,6 +1461,9 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 	magiDel := &multiSeatStepFakeDelegate{
 		delegate: "magi",
 		fn: func(req port.ExecuteRequest) (port.RunOutput, error) {
+			if req.Task.TaskID == "only-test" {
+				return port.RunOutput{Text: "테스트 준비 완료"}, nil
+			}
 			qaRuns++
 			if qaSession == "" {
 				qaSession = req.Task.SessionID
@@ -1499,7 +1528,7 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 		},
 	}
 
-	svc.WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{
+	svc.WithExecutionEngine(provider, runners, map[string]port.DelegateAdapter{
 		"codex": codexDel,
 		"magi":  magiDel,
 	})
@@ -1510,7 +1539,7 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := svc.ProvisionSeat(ctx, archetype.Seat{
-		SeatID: "seat-qa", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, Delegate: "magi",
+		SeatID: "seat-qa", RepoID: repoID, ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, Delegate: "magi",
 		EndpointProfile: "corp-gw", Model: "m1", AllowedNamespaces: []string{"services/**"},
 	}, ep); err != nil {
 		t.Fatal(err)
@@ -1540,7 +1569,7 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 		t.Fatal("malformed draft replaced existing plan")
 	}
 	held := svc.ListCaseSteps("CASE-MULTI-1", zone.Secure, zone.Secure)
-	if len(held) != 2 || held[1].Completion != "change+go-test" || held[1].AssignedSession == "" {
+	if len(held) != 2 || held[1].Completion != condition || held[1].AssignedSession == "" {
 		t.Fatalf("lost execution plan: %+v", held)
 	}
 	unfinished, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: "CASE-MULTI-1", TargetBranch: "main"})
@@ -1595,6 +1624,20 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 	if err != nil || res2.ResultingHillState != caseflow.Verified || res2.MergeCommitSHA == "" {
 		t.Fatalf("expected resumed multi-seat solve to finish Verified with MergeCommitSHA, got %+v (err=%v)", res2, err)
 	}
+	entries, err := svc.ListCaseAgentOutputs(ctx, "CASE-MULTI-1", zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failed, passed bool
+	for _, entry := range entries {
+		if entry.Mode == "step_test" && entry.TaskID == qaTaskID && strings.Contains(entry.Excerpt, "runner="+id+" ") {
+			failed = failed || entry.Status == app.OutputStatusFailed
+			passed = passed || entry.Status == app.OutputStatusCompleted && strings.Contains(entry.Excerpt, "revision="+res2.MergeCommitSHA)
+		}
+	}
+	if !failed || !passed {
+		t.Fatalf("runner evidence failed=%v passed=%v", failed, passed)
+	}
 	if !deliverChange || backendRuns != 1 || qaRuns != 4 || runners.calls != 2 {
 		t.Fatalf("unexpected final dispatch counts or answer: backend=%d qa=%d checks=%d received=%v", backendRuns, qaRuns, runners.calls, deliverChange)
 	}
@@ -1606,6 +1649,17 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 		if out, err := exec.Command("git", "-C", repoDir, "show", "main:"+rel).CombinedOutput(); err != nil {
 			t.Fatalf("expected %s on main branch, err=%v (%s)", rel, err, string(out))
 		}
+	}
+
+	if _, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{ID: "CASE-TEST-ONLY", Goal: "run tests", AssignedSeat: "seat-qa", Zone: zone.Secure, MaxMinutes: 20, MaxCostUSD: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveCaseSteps("CASE-TEST-ONLY", zone.Secure, []app.CaseStep{{StepID: "only-test", Title: "verify", AssignedSeat: "seat-qa", Completion: strings.TrimPrefix(condition, "change+")}}); err != nil {
+		t.Fatal(err)
+	}
+	only, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: "CASE-TEST-ONLY", TargetBranch: "main"})
+	if err != nil || only.ResultingHillState != caseflow.Verified || runners.calls != 3 || only.MergeCommitSHA != "" {
+		t.Fatalf("test only: calls=%d state=%v merge=%q err=%v", runners.calls, only.ResultingHillState, only.MergeCommitSHA, err)
 	}
 }
 
