@@ -33,34 +33,37 @@ type InquiryStreamBlock struct {
 
 // SeatInquiry records a direct free-form consultation turn between an operator and a provisioned Seat.
 type SeatInquiry struct {
-	routineFailure error                // Safe scheduler diagnostic, never serialized.
-	TokensUsed     int                  `json:"tokens_used,omitempty"`
-	OutputID       string               `json:"output_id,omitempty"`
-	WorkspaceID    string               `json:"workspace_id,omitempty"`
-	RequestID      string               `json:"request_id,omitempty"`
-	CaseID         string               `json:"case_id,omitempty"`
-	RunID          string               `json:"run_id,omitempty"`
-	Status         string               `json:"status,omitempty"`
-	CacheUsage     *port.CacheUsage     `json:"cache_usage,omitempty"`
-	InquiryID      string               `json:"inquiry_id"`
-	SeatID         string               `json:"seat_id"`
-	SessionID      string               `json:"session_id"`
-	Zone           zone.Zone            `json:"zone"`
-	Delegate       string               `json:"delegate"`
-	Question       string               `json:"question"`
-	Answer         string               `json:"answer"`
-	ToolCalls      []string             `json:"tool_calls,omitempty"`
-	Thinking       string               `json:"thinking,omitempty"`
+	ArchiveBytes    int64 `json:"archive_bytes,omitempty"`
+	ReportTruncated bool  `json:"report_truncated,omitempty"`
+
+	routineFailure    error                // Safe scheduler diagnostic, never serialized.
+	TokensUsed        int                  `json:"tokens_used,omitempty"`
+	OutputID          string               `json:"output_id,omitempty"`
+	WorkspaceID       string               `json:"workspace_id,omitempty"`
+	RequestID         string               `json:"request_id,omitempty"`
+	CaseID            string               `json:"case_id,omitempty"`
+	RunID             string               `json:"run_id,omitempty"`
+	Status            string               `json:"status,omitempty"`
+	CacheUsage        *port.CacheUsage     `json:"cache_usage,omitempty"`
+	InquiryID         string               `json:"inquiry_id"`
+	SeatID            string               `json:"seat_id"`
+	SessionID         string               `json:"session_id"`
+	Zone              zone.Zone            `json:"zone"`
+	Delegate          string               `json:"delegate"`
+	Question          string               `json:"question"`
+	Answer            string               `json:"answer"`
+	ToolCalls         []string             `json:"tool_calls,omitempty"`
+	Thinking          string               `json:"thinking,omitempty"`
 	StreamBlocks      []InquiryStreamBlock `json:"stream_blocks,omitempty"`
 	UICommands        []UICommand          `json:"ui_commands,omitempty"`
 	ReplayUICommands  []UICommand          `json:"replay_ui_commands,omitempty"`
 	ReplayContextPath string               `json:"replay_context_path,omitempty"`
 	ChangeTarget      string               `json:"change_target,omitempty"`
-	ChangeSummary  string               `json:"change_summary,omitempty"`
-	ChangePath     string               `json:"change_path,omitempty"`
-	Source         string               `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source
-	Error          string               `json:"error,omitempty"`
-	AskedAt        string               `json:"asked_at"`
+	ChangeSummary     string               `json:"change_summary,omitempty"`
+	ChangePath        string               `json:"change_path,omitempty"`
+	Source            string               `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source
+	Error             string               `json:"error,omitempty"`
+	AskedAt           string               `json:"asked_at"`
 
 	SteeringStatus string `json:"steering_status,omitempty"`
 }

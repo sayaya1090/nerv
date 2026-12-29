@@ -28,6 +28,7 @@
   }
 
   function resetAgentDock() {
+    $("dock-output-reader")?.remove();
     cancelDockLiveRefresh();
     if (dockSeatsRefreshCancel$) dockSeatsRefreshCancel$.next();
     if (dockRecoveryCancel$) dockRecoveryCancel$.next();

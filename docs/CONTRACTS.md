@@ -870,6 +870,7 @@
 | `GET /api/open/hub` | 물리 분리된 `ledger/open/global.jsonl`만 읽어 공개/외부 산출물만 반환합니다 (`secure` 메타데이터 및 `declassified_from_uri` 비노출). |
 | `POST /api/declassify` | `secure` 관리자 전용 공개 요약본 결정론적 스캐너 검증 및 `declassify` 결정 카드 상정 엔드포인트입니다. |
 | `GET /api/seats?zone=secure\|open` | 열람 구역에서 조회 가능한 활성 담당 에이전트(`Seat`) 맵, 에이전트 지식(`dossiers`, `active_tokens`) 및 담당 에이전트별 멀티세션 질의응답 스레드를 반환합니다. |
+| `GET /api/seats?zone=secure&output_run={run_id}&offset=0` | 독에서 보이는 실행의 마스킹된 로그를 처음부터 읽습니다. `archive_bytes`는 64 KiB 초과 시 저장한 전체 바이트 수이며 미생성 시 생략하고 저장 실패 시 -1입니다. 응답 `{text, next, total}`의 UTF-8 본문은 최대 64 KiB입니다. 다음 요청은 `offset=next`와 첫 응답의 `total`을 전달하고 `next == total`이면 종료합니다. 매번 같은 워크스페이스·세션 권한을 검사합니다. 진행 중 새 출력은 다시 열면 조회됩니다. `report_truncated`는 별도 케이스 보고서가 발췌됐다는 표시입니다. |
 | `POST /api/seats` | `secure` 관리자 전용 신규 담당 에이전트(`Seat`) 등록 엔드포인트입니다 (`repo_id` 및 `model` 정합성 선검증). |
 | `POST /api/seats/{seatID}/ask` | `secure` 관리자 전용 대기 중인 담당 에이전트 대상 멀티세션(`session_id`) 읽기 전용 질문 엔드포인트입니다. |
 | `POST /api/seats/{seatID}/switch` | `secure` 관리자 전용 담당 에이전트 3축 라우팅(모델/모델 연결 프로필/에이전트 런타임) 무손실 전환 엔드포인트입니다. |

@@ -2219,13 +2219,13 @@
         const usage = tail.cache_usage ?? run.cache_usage;
         const compacting = Boolean(tail.compacting);
         const compactionNote = tail.compaction_note || "";
-        if (run.latest_output === tail.latest_output && run.output_headline === tail.output_headline &&
+        if (run.archive_bytes === tail.archive_bytes && run.latest_output === tail.latest_output && run.output_headline === tail.output_headline &&
             Boolean(run.compacting) === compacting && (run.compaction_note || "") === compactionNote &&
             run.tokens_used === used && run.cache_usage?.input_tokens === usage?.input_tokens &&
             run.cache_usage?.read_tokens === usage?.read_tokens &&
             run.cache_usage?.output_tokens === usage?.output_tokens &&
             run.cache_usage?.last_input_tokens === usage?.last_input_tokens) continue;
-        Object.assign(run, {latest_output:tail.latest_output, output_headline:tail.output_headline,
+        Object.assign(run, {archive_bytes:tail.archive_bytes, latest_output:tail.latest_output, output_headline:tail.output_headline,
           compacting, compaction_note:compactionNote,
           updated_at:tail.updated_at, tokens_used:used, cache_usage:usage});
         changed = true;
@@ -5093,6 +5093,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       draft = {title: parsed.title.trim(), review:{candidate_sha:scope.candidate,baseline:scope.baseline}, covers:parsed.milestones.map(step=>(step.covers||[]).join(", ")), bindings:parsed.milestones.map(step=>String(step.verify_with||"")),steps: descriptions.map(step => step.replace(/\s+/g, " ")).join("\n")};
       if (sentEpoch === epoch) {
         if (pendingMsg) {
+          pendingMsg.completedRunId = response?.run_id || pendingMsg.liveRunId;
+          pendingMsg.archiveBytes = response?.archive_bytes ?? pendingMsg.archiveBytes;
           pendingMsg.liveRunId = "";
           pendingMsg.pending = false;
           pendingMsg.error = false;
@@ -14123,7 +14125,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const nextReplayCount = Array.isArray(inq.replay_ui_commands) ? inq.replay_ui_commands.length : 0;
         const curReplayCount = Array.isArray(msg?.replayUiCommands) ? msg.replayUiCommands.length : 0;
         if (msg && !msg.pending && msg.inquiryId === inq.inquiry_id &&
-            msg.preview === (inq.error || inq.answer) && msg.status === inq.status &&
+            msg.archiveBytes === inq.archive_bytes && msg.preview === (inq.error || inq.answer) && msg.status === inq.status &&
             curReplayCount === nextReplayCount) continue;
         const fresh = !msg;
         const wasPending = Boolean(msg && msg.pending);
@@ -14134,7 +14136,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           text:inq.error || inq.answer, preview:inq.error || inq.answer, pending:false, liveRunId:"",
           createdAt:inq.completed_at || inq.answered_at || inq.updated_at || inq.created_at || msg.createdAt || new Date().toISOString(),
           _reconnecting:false, _reconnectMisses:0,
-          caseId:inq.case_id, outputId:inq.output_id, completedRunId:inq.run_id, thinking:inq.thinking || msg.thinking || "",
+          caseId:inq.case_id, outputId:inq.output_id, archiveBytes:inq.archive_bytes, reportTruncated:inq.report_truncated, completedRunId:inq.run_id, thinking:inq.thinking || msg.thinking || "",
           toolCalls:inq.tool_calls || msg.toolCalls || [],
           streamBlocks:Array.isArray(inq.stream_blocks) && inq.stream_blocks.length > 0 ? inq.stream_blocks : null,
           uiCommands:inq.ui_commands || [],
@@ -14450,7 +14452,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const used = Number(run.tokens_used ?? msg.tokensUsed ?? 0);
     const compacting = Boolean(run.compacting);
     const compactionNote = run.compaction_note || "";
-    if (!fresh && msg.liveOutput === raw && msg.liveHeadline === run.output_headline &&
+    if (!fresh && msg.archiveBytes === run.archive_bytes && msg.liveOutput === raw && msg.liveHeadline === run.output_headline &&
         Number(msg.tokensUsed || 0) === used &&
         Boolean(msg.compacting) === compacting && (msg.compactionNote || "") === compactionNote &&
         msg.cacheUsage?.input_tokens === usage?.input_tokens && msg.cacheUsage?.read_tokens === usage?.read_tokens &&
@@ -14458,7 +14460,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         msg.cacheUsage?.last_input_tokens === usage?.last_input_tokens) return;
     const stream = parseLiveRunStream(raw);
     if (!msg.startedAt) msg.startedAt = run.started_at || new Date().toISOString();
-    Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline, tokensUsed:used, compacting, compactionNote,
+    Object.assign(msg, {archiveBytes:run.archive_bytes, liveOutput:raw, liveHeadline:run.output_headline, tokensUsed:used, compacting, compactionNote,
       text:stream.text || run.output_headline || (run.case_id ? t("dock.caseProcessing", "{id} 처리 중입니다...", {id: run.case_id}) : t("dock.preparingAnswer", "응답을 정리하는 중입니다...")),
       toolCalls:stream.toolCalls, thinking:stream.thinking, streamBlocks:stream.blocks, turnState:stream.turnState, cacheUsage:usage});
     if (fresh) appendDockMessage(seatId, msg);
@@ -15005,6 +15007,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function resetAgentDock() {
+    $("dock-output-reader")?.remove();
     cancelDockLiveRefresh();
     if (dockSeatsRefreshCancel$) dockSeatsRefreshCancel$.next();
     if (dockRecoveryCancel$) dockRecoveryCancel$.next();
@@ -19656,6 +19659,86 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
+  // A reader owns its snapshot independently of the rapidly patched bubble.
+  function openDockOutput(runId) {
+    const current = epoch;
+    const dialog = document.createElement("dialog");
+    dialog.id = "dock-output-reader";
+    dialog.setAttribute("aria-label", t("dock.archiveOpen"));
+    const controls = document.createElement("div");
+    const status = document.createElement("span");
+    status.setAttribute("role", "status");
+    const text = document.createElement("pre");
+    text.tabIndex = 0;
+    const button = (key, action) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = t(key);
+      btn.onclick = action;
+      controls.append(btn);
+      return btn;
+    };
+    const offsets = [0];
+    let index = 0, total = 0;
+    const prev = button("dock.archivePrev", () => load(index - 1));
+    const next = button("dock.archiveNext", () => load(index + 1));
+    button("shell.close", () => dialog.close());
+    dialog.append(controls, status, text);
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+    async function load(page) {
+      prev.disabled = next.disabled = true;
+      const query = new URLSearchParams({zone, output_run:runId, offset:String(offsets[page])});
+      if (total) query.set("total", String(total));
+      try {
+        const data = await request("/api/seats?" + query, {skipEtag:true});
+        if (epoch !== current || !dialog.open) return dialog.remove();
+        if (typeof data.text !== "string" || !(data.next > offsets[page] && data.next <= data.total)) throw Error();
+        index = page;
+        total = data.total;
+        offsets[index + 1] = data.next;
+        status.textContent = (offsets[index] + 1) + "–" + data.next + " / " + total + " B";
+        text.textContent = data.text;
+        text.scrollTop = 0;
+        prev.disabled = index === 0;
+        next.disabled = data.next === total;
+      } catch {
+        if (epoch !== current || !dialog.open) return dialog.remove();
+        status.textContent = t("dock.archiveFailed");
+        prev.disabled = index === 0;
+        next.disabled = !total || offsets[index + 1] === total;
+      }
+    }
+    load(0);
+  }
+
+  function syncDockOutputNotice(item, msg) {
+    const archived = msg.archiveBytes || 0;
+    const excerpt = msg.reportTruncated && !msg.fullReportLoaded;
+    const prior = item.querySelector(":scope > .dock-output-notice");
+    if (!archived && !excerpt) {
+      prior?.remove();
+      return;
+    }
+    const state = [Math.sign(archived), !!excerpt, !!msg.pending].join("/");
+    if (prior?.dataset.state === state) return;
+    prior?.remove();
+    const notice = document.createElement("div");
+    notice.className = "dock-output-notice";
+    notice.dataset.state = state;
+    if (archived < 0) notice.textContent = t("dock.archiveFailed");
+    if (archived > 0) {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.textContent = t("dock.archiveOpen");
+      open.onclick = () => openDockOutput(msg.liveRunId || msg.completedRunId);
+      notice.append(t(msg.pending ? "dock.archiveTail" : "dock.archiveSaved"), " ", open);
+    }
+    if (excerpt) notice.append(" ", t("dock.reportExcerpt"));
+    item.prepend(notice);
+  }
+
   function buildDockMessageNode(msg) {
     const item = document.createElement("div");
     item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}${(msg.status === "cancelled" || msg.status === "interrupted") ? " cancelled" : ""}`;
@@ -19816,7 +19899,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
               const data = await request("/api/cases?zone=" + encodeURIComponent(zone) + "&report_case=" + encodeURIComponent(msg.caseId));
               if (current !== epoch) return;
               const entry = data.cases?.find(c => c.case_id === msg.caseId)?.recent_outputs?.find(o => o.output_id === msg.outputId && o.seat_id === seat);
-              if (!entry) throw new Error(t("dock.reportMissing", "이 보고서를 불러올 수 없습니다."));
+              if (!entry || (msg.reportTruncated && !entry.report)) throw new Error(t("dock.reportMissing", "이 보고서를 불러올 수 없습니다."));
               msg.text = entry.report || entry.excerpt || msg.text;
               msg.fullReportLoaded = true;
               replaceDockMessage(seat, msg);
@@ -19830,6 +19913,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         head.append(actions);
       }
       item.append(head);
+      syncDockOutputNotice(item, msg);
 
       if (!msg._foldState || typeof msg._foldState !== "object") {
         msg._foldState = Object.create(null);
@@ -20069,6 +20153,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const contentHost = item?.querySelector(":scope > .dock-live-content");
     if (!item || !contentHost) return false;
     if (Boolean(item.dataset.stopping === "1") !== Boolean(msg._stopping)) return false;
+    syncDockOutputNotice(item, msg);
     const turnbar = item.querySelector(":scope > .nerv-turnbar");
     if (turnbar) {
       patchTurnProgressBar(turnbar, msg.turnState || null);
@@ -21626,6 +21711,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           pendingMsg._abortController = null;
           pendingMsg._stopping = false;
+          pendingMsg.completedRunId = res?.run_id || pendingMsg.liveRunId;
+          pendingMsg.archiveBytes = res?.archive_bytes ?? pendingMsg.archiveBytes;
           pendingMsg.liveRunId = "";
           pendingMsg.pending = false;
           pendingMsg.status = res?.status || "";
