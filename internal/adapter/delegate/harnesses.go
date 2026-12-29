@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
@@ -51,13 +52,17 @@ func PrepareCodexRuntime(
 			}
 		}
 	}
+	root, err := os.OpenRoot(sandboxHome)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	if err := root.MkdirAll(".codex", 0700); err != nil {
+		return nil, nil, err
+	}
 	baseURL := strings.TrimSpace(allowedLocalURL)
 	if baseURL == "" {
 		return adjustedArgv, adjustedEnv, nil
-	}
-	codexDir := filepath.Join(sandboxHome, ".codex")
-	if err := os.MkdirAll(codexDir, 0o700); err != nil {
-		return nil, nil, err
 	}
 	apiKeyVal := "nerv-local"
 	switch {
@@ -69,7 +74,7 @@ func PrepareCodexRuntime(
 		}
 	}
 	cfgTOML := fmt.Sprintf("model_provider = \"nerv\"\n\n[model_providers.nerv]\nname = \"openai\"\nbase_url = %q\nwire_api = \"responses\"\nenv_key = \"NERV_CODEX_API_KEY\"\n", baseURL)
-	if err := os.WriteFile(filepath.Join(codexDir, "config.toml"), []byte(cfgTOML), 0o600); err != nil {
+	if err := root.WriteFile(".codex/config.toml", []byte(cfgTOML), 0o600); err != nil {
 		return nil, nil, err
 	}
 	adjustedEnv = append(adjustedEnv, "NERV_CODEX_API_KEY="+apiKeyVal)
@@ -348,3 +353,33 @@ func writeEphemeralClaudeKeychainSecret(hostHome, sandboxHome, secret string) er
 
 // NormalizeHarnessOutput extracts clean assistant text and token counts from each native CLI's
 // JSON / JSONL wire output, falling back unchanged to trimmed stdout when plain text or raw schema JSON.
+
+func checkOpenCodexEndpoint(ep zone.EndpointProfile) error {
+	if ep.AuthMode != "" && ep.AuthMode != zone.AuthModeNone {
+		return fmt.Errorf("codex_auth_unsupported: open에서는 호스트 OAuth 대신 명시적 auth_env를 사용하세요")
+	}
+	name := strings.TrimSpace(ep.AuthEnv)
+	if name != "" && strings.TrimSpace(os.Getenv(name)) == "" {
+		return fmt.Errorf("codex_auth_missing: open 엔드포인트의 auth_env를 설정하세요")
+	}
+	if strings.TrimSpace(ep.BaseURL) == "" {
+		if len(ep.AllowedDomains) == 0 && name == "" {
+			return fmt.Errorf("codex_endpoint_missing: open용 Responses 엔드포인트와 인증을 지정하세요")
+		}
+		if len(ep.AllowedDomains) > 0 && ValidateOpenEgressTarget("https://api.openai.com", ep.AllowedDomains) != nil {
+			return fmt.Errorf("codex_endpoint_invalid: 기본 제공자가 허용된 도메인에 없습니다")
+		}
+		if name != "OPENAI_API_KEY" {
+			return fmt.Errorf("codex_auth_missing: 기본 제공자 사용 시 open 엔드포인트 auth_env에 OPENAI_API_KEY를 지정하세요")
+		}
+	} else {
+		u, err := url.Parse(ep.BaseURL)
+		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || len(ep.AllowedDomains) > 0 && ValidateOpenEgressTarget(ep.BaseURL, ep.AllowedDomains) != nil {
+			return fmt.Errorf("codex_endpoint_invalid: open용 Responses URL과 허용 도메인을 확인하세요")
+		}
+		if strings.EqualFold(u.Hostname(), "api.openai.com") && name == "" {
+			return fmt.Errorf("codex_auth_missing: open 엔드포인트의 auth_env를 설정하세요")
+		}
+	}
+	return nil
+}

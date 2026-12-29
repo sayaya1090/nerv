@@ -33,8 +33,9 @@ type InquiryStreamBlock struct {
 
 // SeatInquiry records a direct free-form consultation turn between an operator and a provisioned Seat.
 type SeatInquiry struct {
-	ArchiveBytes    int64 `json:"archive_bytes,omitempty"`
-	ReportTruncated bool  `json:"report_truncated,omitempty"`
+	Diagnostic      *RoutineDiagnostic `json:"diagnostic,omitempty"`
+	ArchiveBytes    int64              `json:"archive_bytes,omitempty"`
+	ReportTruncated bool               `json:"report_truncated,omitempty"`
 
 	routineFailure    error                // Safe scheduler diagnostic, never serialized.
 	TokensUsed        int                  `json:"tokens_used,omitempty"`

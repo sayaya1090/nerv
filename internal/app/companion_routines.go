@@ -106,6 +106,7 @@ type RoutineExecutionRequest struct {
 
 // RoutineExecutionResult captures the outcome of running a CompanionRoutine.
 type RoutineExecutionResult struct {
+	diagnostic      *RoutineDiagnostic
 	Reason          string
 	Summary         string
 	ArtifactURI     string
@@ -781,6 +782,7 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	}
 	rtSnap := *rt
 	execFn := sc.routineExec
+	defaultExecutor := execFn == nil
 	record := RoutineRunRecord{
 		Attempt: attempt, PreviousRunID: previous,
 		RunID:        runID,
@@ -803,6 +805,7 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	}()
 
 	rc := &routineRunContext{
+		retryCount:  rtSnap.ConsecutiveErrors,
 		RoutineID:   rtSnap.ID,
 		RunID:       runID,
 		WorkspaceID: rtSnap.WorkspaceID,
@@ -823,7 +826,6 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 			sc.upsertRoutineRunLocked(record)
 			sc.mu.Unlock()
 		}
-		defaultExecutor := execFn == nil
 		if defaultExecutor {
 			// askSeat re-reads the seat. Capture
 			// that selection before dispatch, even if the delegate returns no text.
@@ -857,12 +859,24 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	// Check whether a new version of ArtifactURI was published in seat.Zone.
 	if err == nil && rtSnap.ArtifactURI != "" && sc.svc.artifacts != nil && execRes.ArtifactVersion == 0 {
 		if latest, found, lErr := sc.svc.artifacts.Lookup(execCtx, execReq.Seat.Zone, rtSnap.ArtifactURI); lErr == nil && found {
-			if latest.Version > execReq.PriorArtifactVer {
+			if latest.Version > execReq.PriorArtifactVer && (latest.SourceRoutineRunID == runID || !defaultExecutor && latest.SourceRoutineRunID == "") {
 				execRes.ArtifactURI = latest.ArtifactURI
 				execRes.ArtifactVersion = latest.Version
 				rc.recordArtifact(latest.ArtifactURI, latest.Version, latest.Title)
 			}
 		}
+	}
+	if err == nil && rtSnap.ArtifactURI != "" && (execRes.ArtifactURI != rtSnap.ArtifactURI || execRes.ArtifactVersion <= execReq.PriorArtifactVer) {
+		execRes.Reason = "artifact_missing"
+		execRes.diagnostic = &RoutineDiagnostic{Stage: "publish", Code: "artifact_missing", Message: "지정 산출물 새 버전 미발행", Action: "발행 경로와 쓰기 권한을 확인하세요"}
+	}
+	if err != nil && !defaultExecutor && !workInterrupted(ctx, err) && !errors.Is(err, errWorkQuota) {
+		execRes.diagnostic = diagnoseRoutine(err.Error())
+	}
+	if execRes.diagnostic != nil && execRes.diagnostic.RunID == "" {
+		d := execRes.diagnostic
+		d.Runtime, d.Model, d.RunID, d.InquiryID, d.RetryCount = record.Delegate, record.Model, runID, record.InquiryID, rc.retryCount
+		err = d
 	}
 	publishedArtifacts := rc.snapshotArtifacts()
 	if execRes.ArtifactURI == "" && len(publishedArtifacts) > 0 {
@@ -964,6 +978,7 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	if execRes.Reason != "" {
 		record.Reason = execRes.Reason
 	}
+	record.Diagnostic = execRes.diagnostic
 	record.Summary, record.Error = live.LastSummary, live.LastError
 	record.TokensUsed, record.CostUSD = execRes.TokensUsed, execRes.CostUSD
 	record.Artifacts = publishedArtifacts
@@ -974,7 +989,7 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	sc.mu.Unlock()
 
 	if !detached && err != nil && !workInterrupted(ctx, err) && snap.ShouldProposeCaseOnError() && sc.svc != nil {
-		_, _, _ = sc.svc.ProposeCaseForRoutineError(ctx, snap, err.Error(), execRes.Summary)
+		_, _, _ = sc.svc.proposeRoutineFailure(ctx, snap, record)
 	}
 
 	if notify != nil {
@@ -1080,7 +1095,10 @@ func (s *Service) defaultRoutineExecutor(ctx context.Context, req RoutineExecuti
 		if errors.Is(failure, errWorkQuota) {
 			reason = "quota_exhausted"
 		}
-		return RoutineExecutionResult{Reason: reason, TokensUsed: inq.TokensUsed}, failure
+		if inq.Diagnostic != nil && inq.Diagnostic.Code != "runtime_error" && inq.Diagnostic.Code != "empty_response" {
+			reason = inq.Diagnostic.Code
+		}
+		return RoutineExecutionResult{diagnostic: inq.Diagnostic, Reason: reason, TokensUsed: inq.TokensUsed}, failure
 	}
 	summary := strings.TrimSpace(inq.Answer)
 	if idx := strings.IndexByte(summary, '\n'); idx > 0 {

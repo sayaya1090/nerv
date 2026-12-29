@@ -112,14 +112,40 @@ func TestResidentLocalProvider(t *testing.T) {
 				if runtime.GOOS != "darwin" {
 					t.Skip("requires macOS Seatbelt")
 				}
-				d := NewCLIDelegate(Config{Harness: h, Zone: zone.Open, StateRoot: t.TempDir(), WorkerContext: ctx})
-				defer d.CloseWorkers()
-				ep := zone.EndpointProfile{Name: "fixture", Zone: zone.Open, BaseURL: srv.URL + "/v1", FallbackModel: "fixture"}
-				out, err := d.Consult(ctx, port.ConsultRequest{RunID: "open", SeatID: "seat", SessionID: "first", Workdir: wd, Zone: zone.Open, Endpoint: &ep, Model: "fixture", Prompt: "Reply PONG"})
-				if err != nil || !codexResponseRequested.Load() || !strings.Contains(out.Text, "PONG") {
-					t.Fatalf("open Codex first turn: local responses request=%t, PONG=%t, err=%v", codexResponseRequested.Load(), strings.Contains(out.Text, "PONG"), err)
+				for _, layout := range []string{"temporary", "host-home"} {
+					t.Run(layout, func(t *testing.T) {
+						root := t.TempDir()
+						if layout == "host-home" {
+							host, err := os.UserHomeDir()
+							if err != nil {
+								t.Fatal(err)
+							}
+							base, err := os.MkdirTemp(host, "nerv-probe-")
+							if err != nil {
+								t.Fatal(err)
+							}
+							defer os.RemoveAll(base)
+							root = filepath.Join(base, "node", "state")
+						}
+						observed.Store(false)
+						recalled.Store(false)
+						leaked.Store(false)
+						prompts := []string{recallMarker, "followup-8368", "other-scope-384"}
+						for n, session := range []string{"first", "first", "other"} {
+							codexResponseRequested.Store(false)
+							d := NewCLIDelegate(Config{Harness: h, Zone: zone.Open, StateRoot: root, WorkerContext: ctx})
+							ep := zone.EndpointProfile{Name: "fixture", Zone: zone.Open, BaseURL: srv.URL + "/v1", FallbackModel: "fixture"}
+							out, err := d.Consult(ctx, port.ConsultRequest{RunID: fmt.Sprintf("open-%d", n), SeatID: "seat", SessionID: session, Workdir: wd, Zone: zone.Open, Endpoint: &ep, Model: "fixture", Prompt: prompts[n] + " Reply PONG"})
+							d.CloseWorkers()
+							if err != nil || !codexResponseRequested.Load() || !strings.Contains(out.Text, "PONG") {
+								t.Fatalf("open Codex turn: local responses request=%t, PONG=%t, err=%v", codexResponseRequested.Load(), strings.Contains(out.Text, "PONG"), err)
+							}
+						}
+						if !observed.Load() || leaked.Load() || !recalled.Load() {
+							t.Fatalf("restart recall=%v other session observed=%v leak=%v", recalled.Load(), observed.Load(), leaked.Load())
+						}
+					})
 				}
-				t.Log("open Codex returned PONG from local Responses fixture")
 				return
 			}
 			d := NewCLIDelegate(Config{Harness: h, Zone: zone.Secure, RepoRoot: wd, StateRoot: t.TempDir(), WorkerContext: ctx, WorkerChanged: func(_ zone.Zone, _, _ string, on bool) {

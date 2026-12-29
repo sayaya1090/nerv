@@ -151,3 +151,43 @@ func TestCodexSeatbeltDiagnostic(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexSeatbeltSessionAncestors(t *testing.T) {
+	host := evalOrAbs(t.TempDir())
+	t.Setenv("HOME", host)
+	for _, base := range []string{host, evalOrAbs(t.TempDir())} {
+		state := filepath.Join(base, "node", "state")
+		home := filepath.Join(state, "session-homes/open/codex/current")
+		sibling := filepath.Join(filepath.Dir(home), "other/private")
+		secure := filepath.Join(state, "ledger/secure/private")
+		for _, p := range []string{sibling, secure, filepath.Join(home, "own")} {
+			seedMemory(t, p, "fixture")
+		}
+		spec := SandboxSpec{Zone: zone.Open, SandboxHome: home, SandboxTmp: t.TempDir(), Workdir: t.TempDir(), DeniedReadPaths: EffectiveDeniedReadPaths("", zone.Open, state, "", nil, nil)}
+		exe, args, err := WrapWithOSSandbox("/bin/sh", []string{"-c", `cat "$HOME/own" >/dev/null || exit 1
+for path do
+ if cat "$path" >/dev/null 2>&1; then exit 2; fi
+done
+exit 0`, "probe", sibling, secure}, spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile := args[1]
+		for dir := filepath.Dir(home); dir != base; dir = filepath.Dir(dir) {
+			if strings.Contains(profile, fmt.Sprintf("(allow file-read* (subpath %q))", dir)) {
+				t.Fatalf("broad grant %s", dir)
+			}
+			if base == host && !strings.Contains(profile, fmt.Sprintf("(allow file-read-metadata (literal %q))", dir)) {
+				t.Fatalf("missing metadata %s", dir)
+			}
+		}
+		if os.Getenv("NERV_TEST_RESIDENT_CLI") == "1" {
+			cmd := exec.Command(exe, args...)
+			cmd.Dir = spec.Workdir
+			cmd.Env = []string{"HOME=" + home, "PATH=/bin:/usr/bin"}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("isolation: %v %s", err, out)
+			}
+		}
+	}
+}

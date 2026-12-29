@@ -38,6 +38,7 @@ type RoutineRunArtifactRef = work.Artifact
 // RoutineRunRecord persists a single autonomous CompanionRoutine execution with
 // its unique RRUN ID, timing, outcome, cost, and published /hub artifacts.
 type RoutineRunRecord struct {
+	Diagnostic    *RoutineDiagnostic      `json:"diagnostic,omitempty"`
 	SessionID     string                  `json:"session_id,omitempty"`
 	InquiryID     string                  `json:"inquiry_id,omitempty"`
 	Attempt       work.Attempt            `json:"attempt,omitempty"`
@@ -88,6 +89,7 @@ type routineRunContextKey struct{}
 // so MCP tools (e.g. nerv_hub_publish_artifact) automatically stamp source_routine_id
 // and source_routine_run_id and register published artifacts back onto the run record.
 type routineRunContext struct {
+	retryCount int
 	// Bound by the scheduler only for the default seat executor.
 	captureOnce sync.Once
 	captureSeat func(inquiryID, sessionID, delegate, model string)
