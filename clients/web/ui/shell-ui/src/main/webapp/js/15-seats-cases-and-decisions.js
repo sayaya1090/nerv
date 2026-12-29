@@ -853,6 +853,11 @@
       else customElements.whenDefined(tagName).then(apply);
     };
     const selectCSS = `
+      :host,
+      .select,
+      .field {
+        resize: none !important;
+      }
       :host(.dock-seat),
       :host(.workspace-picker) {
         min-width: 0 !important;
@@ -951,6 +956,15 @@
     `;
     attachShadowRule("md-outlined-field", fieldLabelCSS);
     attachShadowRule("md-filled-field", fieldLabelCSS);
+    const textFieldResizeCSS = `
+      :host(:not([type="textarea"])),
+      :host(:not([type="textarea"])) .text-field,
+      :host(:not([type="textarea"])) .field {
+        resize: none !important;
+      }
+    `;
+    attachShadowRule("md-outlined-text-field", textFieldResizeCSS);
+    attachShadowRule("md-filled-text-field", textFieldResizeCSS);
   }
   async function decideHandoff(node,id,action,result) {
     try {

@@ -258,3 +258,21 @@ test('CASE-NERV-1148: #dock-seat options render per-seat unread badges (slot="en
   assert.equal(seatSel.classList.contains('has-unread-others'), false);
   assert.equal(seatSel.getAttribute('data-other-unread'), null);
 });
+
+test('CASE-NERV-1149: md-outlined-select and non-textarea md-outlined-text-field disable resize grip in shadow DOM and global CSS while preserving textarea resize', () => {
+  const guardJs = read('shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js');
+  const layoutCss = read('shell-ui/src/main/webapp/css/01-shell-layout.css');
+  const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
+  const bundleJs = read('shell-ui/src/main/webapp/console.js');
+  const bundleCss = read('shell-ui/src/main/webapp/console.css');
+
+  assert.match(guardJs, /:host,\s*\.select,\s*\.field\s*\{[^}]*resize:\s*none\s*!important;/s, 'selectCSS must force resize: none on :host, .select, and .field');
+  assert.match(guardJs, /:host\(:not\(\[type="textarea"\]\)\),\s*:host\(:not\(\[type="textarea"\]\)\)\s+\.text-field,\s*:host\(:not\(\[type="textarea"\]\)\)\s+\.field\s*\{[^}]*resize:\s*none\s*!important;/s, 'textFieldResizeCSS must disable resize on non-textarea text fields only');
+  assert.match(guardJs, /attachShadowRule\("md-outlined-text-field",\s*textFieldResizeCSS\)/);
+  assert.match(guardJs, /attachShadowRule\("md-filled-text-field",\s*textFieldResizeCSS\)/);
+  assert.match(layoutCss, /md-outlined-text-field:not\(\[type="textarea"\]\),\s*md-filled-text-field:not\(\[type="textarea"\]\)\s*\{[^}]*resize:\s*none;/s);
+  assert.match(layoutCss, /md-outlined-select\s*\{[^}]*resize:\s*none;/s);
+  assert.match(dockCss, /md-outlined-select\.dock-seat,\s*\.dock-seat\s*\{[^}]*resize:\s*none;/s);
+  assert.ok(bundleJs.includes('attachShadowRule("md-outlined-text-field", textFieldResizeCSS)'), 'assembled console.js must include textFieldResizeCSS');
+  assert.ok(bundleCss.includes('md-outlined-text-field:not([type="textarea"])'), 'assembled console.css must include non-textarea resize guard');
+});
