@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/capability"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
@@ -95,6 +96,8 @@ type RuntimeConfigBundle struct {
 // Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
+	capabilities *capability.Registry
+
 	casePRPublishing sync.Map // case ID -> active PR writer
 	seatMemoryMu sync.Mutex
 	peerRuntimeState
