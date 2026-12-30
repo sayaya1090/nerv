@@ -204,6 +204,8 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 	}
 	defer g.mu.Unlock()
 	switch method {
+	case "case_project_settings":
+		return g.caseProjectSettings(ctx, args)
 	case "get_assignment":
 		return g.assignment(ctx)
 	case "list_handoffs":

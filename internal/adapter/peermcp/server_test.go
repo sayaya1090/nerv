@@ -15,7 +15,8 @@ import (
 )
 
 func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "nm")
+	// Respect the host's private temp root where /tmp is not writable.
+	dir, err := os.MkdirTemp("", "nm")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,12 +50,13 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 	initRes := request("initialize", 1)
 	instr, _ := initRes["instructions"].(string)
 	toolsRes := request("tools/list", 2)["tools"].([]any)
-	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "handoff") || !strings.Contains(instr, "get_assignment") || len(toolsRes) != 39 {
+	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "handoff") || !strings.Contains(instr, "get_assignment") || len(toolsRes) != len(toolsList()) {
 		t.Fatalf("missing discovery or handoff instructions: init=%+v tools=%d", initRes, len(toolsRes))
 	}
 	newTools := map[string]bool{
-		"get_assignment": false,
-		"list_handoffs":  false, "ask_operator": false, "reply_operator": false, "request_protected_paths": false, "submit_result": false,
+		"case_project_settings": false,
+		"get_assignment":        false,
+		"list_handoffs":         false, "ask_operator": false, "reply_operator": false, "request_protected_paths": false, "submit_result": false,
 		"nerv_system_guide": false, "nerv_workspace_overview": false, "nerv_runtime_overview": false,
 		"nerv_case_overview": false, "nerv_release_overview": false, "nerv_hub_overview": false,
 		"nerv_release_update_plan": false, "nerv_release_update_milestone": false,
@@ -119,8 +121,8 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 
 func TestToolsList_IncludesHighRiskApprovalTools(t *testing.T) {
 	tools := toolsList()
-	if len(tools) != 39 {
-		t.Fatalf("expected 39 MCP tools, got %d", len(tools))
+	if len(tools) != 40 {
+		t.Fatalf("expected 40 MCP tools, got %d", len(tools))
 	}
 	want := map[string]bool{
 		"request_protected_paths":     false,
@@ -167,6 +169,7 @@ func TestToolsList_ReadOnlyHintAnnotations(t *testing.T) {
 		"nerv_prometheus_query":   true,
 
 		// Mutating, approval-requesting, or UI side-effect tools must NOT declare readOnlyHint: true
+		"case_project_settings":         false,
 		"ask_operator":                  false,
 		"reply_operator":                false,
 		"request_protected_paths":       false,

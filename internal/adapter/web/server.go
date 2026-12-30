@@ -294,6 +294,9 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 	if len(s.operations) > 0 {
 		svc.BindPackageExecution(s.executionAllowed)
 	}
+	if svc != nil {
+		svc.BindProjectSettings(&s.settingsMu, s.saveCaseSettings)
+	}
 	s.registerRoutes()
 	if svc != nil && (svc.HasInvestigationEngine() || svc.HasBackMergeActions()) {
 		go s.watchBackMerges()

@@ -140,6 +140,14 @@ func toolsList() []any {
 		return map[string]any{"readOnlyHint": true}
 	}
 	return []any{
+		map[string]any{"name": "case_project_settings", "description": "Read this case's project stages. Use get then validate or preview the full ordered stages with expected_revision and reason. Apply only the returned proposal_id against the latest revision after any required manager approval. Restore previews a previous apply by proposal_id. No deployment, dispatch, waiver or credential changes.", "inputSchema": schema(map[string]any{
+			"action":            map[string]any{"type": "string", "enum": []string{"get", "preview", "validate", "apply", "restore"}},
+			"expected_revision": text, "reason": text, "proposal_id": text,
+			"stages": map[string]any{"type": "array", "items": schema(map[string]any{
+				"id": text, "name": text, "repo_id": text, "release_branch_prefix": text, "back_merge_mode": text, "upstream_targets": strArrayField("Preceding stage IDs"),
+				"milestones": map[string]any{"type": "array", "items": schema(map[string]any{"milestone_id": text, "title": text, "mode": text, "script": text, "workflow": text}, []string{"milestone_id", "title", "mode"})},
+			}, []string{"id", "name", "repo_id", "upstream_targets", "milestones"})},
+		}, []string{"action"})},
 		map[string]any{"name": "get_assignment", "description": "Read the goal, request, assigned working directory (worktree, branch, base), current step, completion condition and steering for this case assignment.", "inputSchema": schema(map[string]any{}, []string{}), "annotations": readOnly()},
 		map[string]any{"name": "list_handoffs", "description": "Read this case’s persisted outgoing peer requests, linked Todo and child case IDs, status and returned results.", "inputSchema": schema(map[string]any{}, []string{}), "annotations": readOnly()},
 		map[string]any{"name": "ask_operator", "description": "Plain options only reply and never assign work. For a repair handoff from investigation, supply repair_seat (exact writable seat ID) and question only. This posts an approval, returns immediately and requires ending this turn. You independently verify the resulting change.", "inputSchema": schema(map[string]any{"question": text, "repair_seat": text, "options": map[string]any{"type": "array", "items": text}}, []string{"question"})},
