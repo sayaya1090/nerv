@@ -221,6 +221,16 @@ esac
         entry = wrapper
         deploy_env.update(NERV_SERVICE_LABEL="io.nerv.magi-nerv-web",
                           NERV_LAUNCHD_WRAPPER_SHA256=digest(wrapper))
+    # Trust only the pair built and health-checked above, before the deployment.
+    guard = ["bash", "scripts/nerv-self-deploy.sh"]
+    capture = sp.check_output(guard + ["prepare-baseline"], cwd=repo, text=True,
+                              env=dict(deploy_env, NERV_INSTALLED_CLI_SHA256=before["nerv"],
+                                       NERV_INSTALLED_WEB_SHA256=before["nerv-web"]))
+    manifest = capture.strip().split("backup_manifest_sha256=")[-1]
+    require(re.fullmatch("[a-f0-9]{64}", manifest), "missing baseline receipt")
+    sp.run(guard + ["check-baseline"], cwd=repo, check=True, stdout=sp.DEVNULL,
+           env=dict(deploy_env, NERV_BACKUP_MANIFEST_SHA256=manifest))
+    record("baseline_verified", backup_manifest_sha256=manifest)
     ui = repo / "clients/web/ui"
     with (home / "deploy.log").open("w") as log:
         deploy = sp.Popen(["bash", "scripts/nerv-self-deploy.sh", "run"], cwd=repo,

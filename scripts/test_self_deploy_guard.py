@@ -171,6 +171,48 @@ esac
         self.assertEqual(env["NERV_LAUNCHD_WRAPPER_SHA256"], "a"*64)
         self.assertNotIn("NERV_ARCHIVE_LEGACY_BACKUP", env)
 
+    def test_verified_baseline_preserves_legacy_and_cannot_replace_deployment_receipt(self):
+        for path in self.previous:
+            path.write_bytes(b"untrusted")
+        self.env.update(NERV_INSTALLED_CLI_SHA256=guard.digest(self.cli),
+                        NERV_INSTALLED_WEB_SHA256=guard.digest(self.web))
+        result = self.invoke("prepare-baseline")
+        self.env["NERV_BACKUP_MANIFEST_SHA256"] = result.split("backup_manifest_sha256=")[1].strip()
+        saved = self.bin / ("nerv.baseline-" + SHA)
+        self.assertEqual(tuple((saved / p.name).read_bytes() for p in self.previous), self.original)
+        self.assertEqual([p.read_bytes() for p in self.previous], [b"untrusted"] * 2)
+        self.assertIn("verified pre-deployment", self.invoke("check-baseline"))
+        self.invoke("prepare-baseline", False)
+        self.invoke("check-baseline", False, NERV_RELEASE_ID="other")
+        self.invoke("check-baseline", False, NERV_BACKUP_MANIFEST_SHA256="0"*64)
+        self.assertIn("missing backup receipt", self.invoke("check-recovery", False))
+        (self.bin / "nerv.prev.json").write_bytes((saved / "nerv.prev.json").read_bytes())
+        self.assertIn("expected deployment receipt", self.invoke("check-recovery", False))
+        (saved / "nerv-web.prev").write_bytes(b"changed")
+        self.assertIn("mixed", self.invoke("check-baseline", False))
+        self.assertEqual(self.current(), self.original)
+        self.assertFalse(self.marker.exists())
+
+    def test_baseline_rejects_unattested_or_mixed_install(self):
+        self.invoke("prepare-baseline", False)
+        self.env.update(NERV_INSTALLED_CLI_SHA256=guard.digest(self.cli),
+                        NERV_INSTALLED_WEB_SHA256="0"*64)
+        self.assertIn("approved hashes", self.invoke("prepare-baseline", False))
+        self.executable(self.web, 'echo "nerv-web v0 (older, yesterday)"')
+        self.env["NERV_INSTALLED_WEB_SHA256"] = guard.digest(self.web)
+        self.assertIn("mixed installed", self.invoke("prepare-baseline", False))
+        self.assertEqual(set(self.bin.iterdir()), {self.cli, self.web})
+        self.assertFalse(self.marker.exists())
+
+    def test_failed_baseline_receipt_write_publishes_nothing(self):
+        with patch.dict(os.environ, NERV_INSTALLED_CLI_SHA256=guard.digest(self.cli),
+                        NERV_INSTALLED_WEB_SHA256=guard.digest(self.web)), \
+                patch.object(guard, "save_record", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                guard.baseline("prepare-baseline", [self.cli, self.web], dict(candidate_sha=SHA), "")
+        self.assertEqual(set(self.bin.iterdir()), {self.cli, self.web})
+        self.assertEqual(self.current(), self.original)
+
     def test_legacy_archive_before_fresh_backup(self):
         for path in self.previous:
             self.executable(path, 'touch "$HOME/unsafe"')

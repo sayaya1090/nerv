@@ -139,6 +139,45 @@ def preserve_legacy(backups, receipt):
         copy.chmod(0o600)
 
 
+def baseline(action, paths, binding, expected):
+    """Capture the independently attested installation, never adopt legacy .prev files."""
+    root = paths[0].parent
+    destination = root / ("nerv.baseline-" + binding["candidate_sha"])
+    binding = dict(binding, kind="pre-deployment")
+    if action == "prepare-baseline":
+        require(not destination.exists() and not destination.is_symlink(), "baseline already exists")
+        pins = [os.environ.get(key, "") for key in
+                ("NERV_INSTALLED_CLI_SHA256", "NERV_INSTALLED_WEB_SHA256")]
+        require(all(re.fullmatch("[0-9a-f]{64}", pin) for pin in pins),
+                "supply independently approved installed CLI/web SHA256 values")
+        require([digest(p) for p in paths] == pins, "installed pair differs from approved hashes")
+        pair = installed(paths)
+        require([pair[p.name]["sha256"] for p in paths] == pins, "installed pair changed")
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            stage = Path(tmp) / "baseline"
+            stage.mkdir(mode=0o700)
+            copies = [Path(shutil.copy2(p, stage / (p.name + ".prev"))) for p in paths]
+            verify(copies, pair)
+            record = dict(binding, previous=pair, captured_at=datetime.now(timezone.utc).isoformat())
+            receipt = stage / "nerv.prev.json"
+            sha = save_record(receipt, record)
+            require(hashlib.sha256(receipt.read_bytes()).hexdigest() == sha, "baseline receipt mismatch")
+            verify(paths, pair)
+            stage.rename(destination)
+        print(f"baseline={destination} backup_manifest_sha256={sha}")
+        return
+    require(destination.is_dir() and not destination.is_symlink(), "missing or unsafe baseline")
+    receipt = destination / "nerv.prev.json"
+    require(receipt.is_file() and not receipt.is_symlink(), "missing or unsafe baseline receipt")
+    raw = receipt.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == expected, "baseline receipt digest mismatch")
+    record = json.loads(raw)
+    require(all(record[k] == v for k, v in binding.items()), "baseline binding mismatch")
+    verify([destination / (p.name + ".prev") for p in paths], record["previous"])
+    verify(paths, record["previous"])
+    print(f"verified pre-deployment baseline {destination} for {binding['release_id']}")
+
+
 def guard(action, binary, label, unit, release, candidate, expected):
     cli = Path(binary)
     require(cli.is_absolute() and cli.name == "nerv", "set absolute --bin-dir containing nerv")
@@ -152,6 +191,8 @@ def guard(action, binary, label, unit, release, candidate, expected):
             "set NERV_RELEASE_ID and full NERV_CANDIDATE_SHA from deployment receipt")
     receipt = cli.with_name("nerv.prev.json")
     binding = dict(release_id=release, candidate_sha=candidate, service=target, binary=str(cli))
+    if action in ("prepare-baseline", "check-baseline"):
+        return baseline(action, paths, binding, expected)
     healthy = cli.with_name("nerv.last-healthy.json")
     if action == "backup":
         previous = None
@@ -177,6 +218,7 @@ def guard(action, binary, label, unit, release, candidate, expected):
     require(expected and hashlib.sha256(raw).hexdigest() == expected,
             "check NERV_BACKUP_MANIFEST_SHA256 against deployment receipt; stale or changed backup receipt")
     record = json.loads(raw)
+    require("kind" not in record, "expected deployment receipt, not a baseline")
     require(all(record[k] == v for k, v in binding.items()), "deployment or service receipt mismatch")
     pair = record["previous"]
     verify(backups, pair)
