@@ -955,6 +955,9 @@ func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (
 	if err != nil {
 		return PlanCaseStepsResult{}, err
 	}
+	if s.DependencyRemaining(ctx, c) > 0 {
+		return PlanCaseStepsResult{}, ErrDependenciesPending
+	}
 	seats, err := s.caseSeats(ctx, c)
 	if err != nil || len(seats) == 0 {
 		return PlanCaseStepsResult{}, errors.New("no provisioned seats available for planning")

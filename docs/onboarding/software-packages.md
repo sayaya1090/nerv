@@ -27,7 +27,7 @@
 
 - `TestSoftwareModules`는 실제 JSONL 저장소, 기존 설정 프로필, 두 워크스페이스의 릴리즈, 모의 커넥터로 범위 격리와 승인 전후 호출 횟수, 제거·재설치·재시작, 미지원 스키마 차단과 원본 보존을 검사한다.
 - `TestOnboardingV1`과 `TestOnboardingV1Managed`는 동일한 요청을 관리 기능 유무에 따라 각각 검사한다.
-- `scripts/verify-package-isolation.py`는 빈 구성의 기동과 재시작을 검사한다. `scripts/verify-document-package.py`는 문서 패키지 호환성을 검사한다.
+- `scripts/verify-package-isolation.py`는 빈 구성의 기동과 재시작, [ext-notes 독립 플러그인](../../examples/ext-notes/README.md)의 버전 전환과 호스트·셸 해시 불변성을 검사한다. `scripts/verify-document-package.py`는 문서 패키지 호환성을 검사한다.
 
 ### 후보별 독립 빌드와 전환 검사 · #1310
 

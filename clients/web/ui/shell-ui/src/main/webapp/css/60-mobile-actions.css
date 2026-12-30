@@ -19,15 +19,34 @@
     min-width: var(--nerv-touch-size);
   }
 
+  /* Primary shell & dock icon buttons: standardized 44x44px touch target (CASE-NERV-1332) */
   #mobile-settings, #refresh.page-icon-btn, #page-help-tour, #inbox-drawer-close,
-  .carousel-arrow, .delete-seat-btn, #dock-toggle, #dock-clear, #dock-collapse,
-  #dock-send, #dock-stop, #dock-context-clear, .dock-mini-btn.dock-stop-btn {
+  .carousel-arrow, .delete-seat-btn,
+  .dock-icon-btn, .dock-toggle, .dock-send, .dock-stop, #dock-scroll-bottom, #dock-context-clear {
     width: var(--nerv-touch-size);
     min-width: var(--nerv-touch-size);
     height: var(--nerv-touch-size);
     min-height: var(--nerv-touch-size);
     --md-icon-button-state-layer-width: var(--nerv-touch-size);
     --md-icon-button-state-layer-height: var(--nerv-touch-size);
+    --md-icon-button-icon-size: 18px;
+  }
+
+  /* Message mini icon buttons (both native button & md-icon-button, incl. stop): unified 40x40px */
+  .dock-mini-btn.is-icon-only,
+  md-icon-button.dock-mini-btn {
+    width: var(--nerv-ctrl-lg, 40px);
+    min-width: var(--nerv-ctrl-lg, 40px);
+    height: var(--nerv-ctrl-lg, 40px);
+    min-height: var(--nerv-ctrl-lg, 40px);
+    --md-icon-button-state-layer-width: var(--nerv-ctrl-lg, 40px);
+    --md-icon-button-state-layer-height: var(--nerv-ctrl-lg, 40px);
+    --md-icon-button-icon-size: 16px;
+  }
+
+  .dock-session-controls .session-ctrl-btn,
+  .case-session-controls .session-ctrl-btn {
+    min-height: var(--nerv-touch-size);
   }
 
   .dock-context {

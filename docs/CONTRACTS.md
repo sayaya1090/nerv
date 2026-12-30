@@ -60,6 +60,7 @@
 | | `release.deployed` | 해당 구역 원장 (`release_id`, `version`, `candidate_sha`, `deploy_decision_id`) |
 | | `release.rolled_back` | 해당 구역 원장 (`release_id`, `rolled_back_to_ref`, `rolled_back_at`, `reason`, `actor`) |
 | | `release.doc_published` | 대상 문서 구역 원장 (`entity_kind: "release"`, `entity_id`, `provider`: `obsidian`\|`confluence`, `source_name`, `doc_id`, `version`, `url`, `rel_path`, `sha256`, `authority: "release_notes_draft"`, `preserved_existing`) |
+| | `case.dependencies.updated` | `case_id`, `workspace_id`, `prerequisite_cases` 전체 교체. 구역 원장 순번으로 동시 변경을 거부한다. 스트림 구독자는 그래프를 재조회한다. |
 | | `release.pr_merged` | `release_id`, `case_id`, `connector`, `repo`, `pr_number`, `pr_url`, `merge_method`, `merge_sha`, `merged` (릴리즈 준비 단계에서 포함 케이스 PR을 머지하고 감사 기록을 남김) |
 | **런타임 구성 감사** | `runtime.configured` | **`secure` 전역 원장** (`deployment_tier`, `config_sha256`, `scheduler_enabled`, `changed_sections[]` — 웹 설정 저장 감사 기록) |
 | **에이전트 조직 최적화 제안** | `org.proposal.created` | 해당 구역 전역 원장 (`proposal_id`, `version: 1`, `scope`, `snapshot_id`, `action_kind`, `alternatives[]`, `proposed_config`, `config_hash`, `target_node`) |
@@ -957,6 +958,16 @@
 - 서버는 노드 사용자 파일 옆에 범위별 개인 설정을 저장합니다. 배정·추천·스케줄링과 접근 권한에는 영향을 주지 않습니다.
 
 ---
+
+### 일반 케이스 선행 관계 (#1317, #1318)
+
+- `GET /api/cases/{caseID}/dependencies?zone=secure&workspace_id=...`는 같은 구역·워크스페이스의 그래프와 편집 이력을 반환한다. 케이스 검색은 기존 `GET /api/cases`를 사용하며 각 행에 `dependency_waiting`, `dependency_remaining`이 있다.
+- 같은 경로에 운영자가 `POST`로 `{"prerequisite_cases":["CASE-NERV-1312","CASE-NERV-1313"],"expected_revision":"GET에서 받은 revision","preview":true}`를 보내 영향을 확인한다. 저장할 때 같은 revision으로 `preview:false`를 보낸다. 배열은 직접 선행 전체를 교체하고 빈 배열은 모두 해제한다. 이슈 본문과 Pact의 선행 조건은 독립적이다. 최초 실행 전에 편집하려면 생성 시 `auto_investigate:false`를 사용한다.
+- `case_id`, `revision`, `prerequisite_cases`, `history`, `affected_cases`와 함께 `nodes[].{id,title,state,satisfied,reason,prs}`, `prs[].{number,url,target_branch,merged}`, `edges[].{from,to}`를 반환한다. 간선 방향은 선행에서 후속이다. `remaining`은 직간접 미충족 선행 수, `waiting`은 차단 여부, `auto_resume`은 자동 재개를 기다리는 실행 요청이 있는지 나타낸다.
+- `GET /api/releases/{releaseID}/dependencies`는 포함 케이스에서 선행 방향으로 탐색한다. `in_release`로 포함 여부를 구분하고 `blocking_paths[].{case_ids,reason}`는 미충족 선행부터 포함 케이스까지 한 쌍당 최단 경로 하나를 제시한다. 접근할 수 없는 대상의 ID·내용은 제외한다.
+- 자기 참조·순환은 400 `cycle`과 시작점으로 돌아오는 경로 `cycle[]`, 중복은 400 `duplicate`, 경합은 409 `revision_conflict`를 반환한다. 권한 부족은 403 또는 404다. 스트림의 `case.dependencies.updated`, `case.dispatch`, `hill.moved`, `release.pr_merged` 수신 시 조회를 갱신한다.
+- 선행은 `verified`여야 한다. 모든 연결 PR의 실시간 병합 여부, 대상 브랜치, 고정한 head 및 병합 커밋의 브랜치 포함을 확인한다. PR이 없으면 현재 담당이 확인된 읽기 전용 좌석이고 기본·추가 도구 모두 쓰기 권한이 없는 경우만 인정한다. 종료·중단·보류·확인 불가 상태는 계속 차단한다.
+- 기본 `POST /api/cases/{caseID}/solve`는 선행 조건이 남으면 202 `dependency_wait`로 응답한다. 대기 중 실행 슬롯은 사용하지 않는다. 재기동 및 10초 주기 재평가에서 실행 가능한 요청만 대기 원장 순번으로 한 번 인수한다. 보류·승인 관문은 자동 해제하지 않는다. 일회성 지시·별도 대상·초기화 및 명시적 조사·Pact 실행은 대기 시 409로 거부하며 원래 입력으로 다시 요청해야 한다.
 
 ## 10. 승인 대상 고정, 일회성 소비, 중단 복구 및 경합 수용 기준
 

@@ -78,7 +78,7 @@
 }
 .dash-slot { min-width:0; width:100%; }
 .dash-slot:empty { display:none; }
-.dash-grid { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:12px; align-items:start; }
+.dash-grid { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:12px; align-items:stretch; }
 .dash-details-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; align-items:start; }
 @media (min-width: 1100px) {
   .dash-details-grid { grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); }
@@ -263,9 +263,21 @@
 .dash-row:first-child { border-top:none; padding-top:2px; }
 .dash-row small { display:block; }
 .dash .dash-alert { color:var(--md-sys-color-error); }
-.dash > .dash-slot:not([data-dash-slot="workloads"]) a,.dash > .dash-slot:not([data-dash-slot="workloads"]) button,.dash > .dash-slot:not([data-dash-slot="workloads"]) select { box-sizing:border-box; min-height:44px; max-width:100%; color:var(--md-sys-color-primary); cursor:pointer; font:inherit; }
+.dash > .dash-slot:not([data-dash-slot="workloads"]) a,.dash > .dash-slot:not([data-dash-slot="workloads"]) button,.dash > .dash-slot:not([data-dash-slot="workloads"]) select { box-sizing:border-box; min-height:var(--nerv-ctrl-touch, 44px); max-width:100%; color:var(--md-sys-color-primary); cursor:pointer; font:inherit; }
 @media (min-width: 881px) {
-  .dash > .dash-slot:not([data-dash-slot="workloads"]) a { min-height:32px; }
+  .dash > .dash-slot:not([data-dash-slot="workloads"]) a,
+  .dash > .dash-slot:not([data-dash-slot="workloads"]) button,
+  .dash > .dash-slot:not([data-dash-slot="workloads"]) select {
+    min-height: var(--nerv-ctrl-md, 36px);
+  }
+  .dash > .dash-slot:not([data-dash-slot="workloads"]) button,
+  .dash > .dash-slot:not([data-dash-slot="workloads"]) select {
+    height: var(--nerv-ctrl-md, 36px);
+  }
+  .dash-top .dash-section-more {
+    height: var(--nerv-ctrl-md, 36px);
+    min-height: var(--nerv-ctrl-md, 36px);
+  }
   .dash-actions-list,
   .dash-releases-body {
     max-height: 308px;
@@ -283,7 +295,12 @@
 }
 .dash-refresh-btn {
   flex: 0 0 auto;
-  --md-outlined-button-container-height: 40px;
+  --md-outlined-button-container-height: var(--nerv-ctrl-md, 36px);
+}
+@media (max-width: 999px) {
+  .dash-refresh-btn {
+    --md-outlined-button-container-height: var(--nerv-ctrl-touch, 44px);
+  }
 }
 .dash-filter-select {
   flex: 1 1 150px;

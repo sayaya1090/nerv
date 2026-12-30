@@ -682,12 +682,17 @@ md-icon-button.chat-retry-btn {
   min-width: 0;
   --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
 }
+.prefs-controls-row .inbox-summary-cell {
+  min-height: var(--nerv-ctrl-field, 56px);
+  justify-content: center;
+  box-sizing: border-box;
+}
 .theme-control-box {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 8px 14px;
-  min-height: 56px;
+  min-height: var(--nerv-ctrl-field, 56px);
   box-sizing: border-box;
   background: var(--md-sys-color-surface-container);
   border: none;
