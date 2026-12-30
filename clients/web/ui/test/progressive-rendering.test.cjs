@@ -304,6 +304,13 @@ test('CASE-NERV-1376 (Browser): dashboard mounts shell immediately, renders fast
         await page.screenshot({ path: path.join(captureDir, `prog-1376-final-${tag}.png`) });
       }
     } finally {
+      releaseWorkCases?.();
+      releaseWorkHistory?.();
+      releaseSlowReleases?.();
+      releaseSlowSeats?.();
+      releaseSlowInbox?.();
+      releaseWsAAgents?.();
+      await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
       await context.close();
     }
   }
@@ -400,7 +407,8 @@ test('CASE-NERV-1376 (Browser): /work progressive streaming, /releases·/compani
         });
       }
       if (u.pathname === '/api/cases') {
-        if (workCasesGate) await workCasesGate;
+        const g = workCasesGate; workCasesGate = null;
+        if (g) await g;
         const nowIso = new Date().toISOString();
         return send({
           zone: 'secure',
@@ -419,7 +427,8 @@ test('CASE-NERV-1376 (Browser): /work progressive streaming, /releases·/compani
         });
       }
       if (u.pathname === '/api/work') {
-        if (workHistoryGate) await workHistoryGate;
+        const g = workHistoryGate; workHistoryGate = null;
+        if (g) await g;
         const nowIso = new Date().toISOString();
         const nextIso = new Date(Date.now() + 3600000).toISOString();
         return send({
@@ -443,19 +452,25 @@ test('CASE-NERV-1376 (Browser): /work progressive streaming, /releases·/compani
         });
       }
       if (u.pathname === '/api/releases') {
-        if (slowReleasesGate) await slowReleasesGate;
+        const g = slowReleasesGate; slowReleasesGate = null;
+        if (g) await g;
         return send({ zone: 'secure', workspace_id: wsParam, releases: [] });
       }
       if (u.pathname === '/api/seats') {
-        if (slowSeatsGate) await slowSeatsGate;
+        const g = slowSeatsGate; slowSeatsGate = null;
+        if (g) await g;
         return send({ zone: 'secure', workspace_id: wsParam, seats: [], active_runs: [] });
       }
       if (u.pathname === '/api/inbox') {
-        if (slowInboxGate) await slowInboxGate;
+        const g = slowInboxGate; slowInboxGate = null;
+        if (g) await g;
         return send({ zone: 'secure', workspace_id: wsParam, items: [] });
       }
       if (u.pathname === '/api/agents') {
-        if (wsParam === 'ws-a' && wsAAgentsGate) await wsAAgentsGate;
+        if (wsParam === 'ws-a' && wsAAgentsGate) {
+          const g = wsAAgentsGate; wsAAgentsGate = null;
+          await g;
+        }
         const sid = wsParam === 'ws-b' ? 'dev-fresh-ws-b' : 'dev-stale-ws-a';
         return send({
           zone: 'secure',
@@ -591,6 +606,13 @@ test('CASE-NERV-1376 (Browser): /work progressive streaming, /releases·/compani
       assert.equal(afterWsSwitch.hasStaleWsA, false, `[${tag}] stale ws-a response must never overwrite ws-b`);
       assert.ok(afterWsSwitch.overflowPx <= 1, `[${tag}] horizontal overflow detected: ${afterWsSwitch.overflowPx}px`);
     } finally {
+      releaseWorkCases?.();
+      releaseWorkHistory?.();
+      releaseSlowReleases?.();
+      releaseSlowSeats?.();
+      releaseSlowInbox?.();
+      releaseWsAAgents?.();
+      await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
       await context.close();
     }
   }
