@@ -111,6 +111,8 @@ test('CASE-NERV-1401: Font Awesome Sharp icons are wired through single registry
   assert.match(nodeCfgJava, /Icons\.inline\(epHead,\s*Icons\.SERVER\)/);
   assert.match(nodeCfgJava, /Icons\.inline\(delHead,\s*Icons\.CUBES\)/);
   assert.match(nodeCfgJava, /Icons\.slot\(pOpt,\s*"start",\s*Icons\.forProvider\(p\)\)/);
+  const doctorJava = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsDoctorPanel.java'), 'utf8');
+  assert.match(doctorJava, /actionWithIcon\(head,\s*Labels\.t\("settings\.s014",\s*"진단 실행"\),\s*runProbe,\s*false,\s*Icons\.WAVE_PULSE,\s*false\)/);
 
   // Onboarding GitHub/GitLab brand options (existing supported providers) & Agent Dock shared registry mapping
   const onboardingIntJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/25b-setup-wizard-integrations.js'), 'utf8');
