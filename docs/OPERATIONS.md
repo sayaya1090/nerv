@@ -280,6 +280,26 @@ output_tokens = 4096
 - **로컬 자가배포 (`scripts/nerv-self-deploy.sh`)**: `nerv-post-prod` 스테이지의 `script` 모드(`detached = true`) 관문은 머지된 `main` 브랜치를 로컬에 반영한 뒤 GWT 콘솔 변경 시 `assembleConsole`을 실행하고 `nerv`·`nerv-web` 바이너리를 임시 경로에 빌드해 `nerv.prev`·`nerv-web.prev` 백업 후 파일별 원자적 교체·OS 서비스 매니저(`launchd`/`systemd`) 독립 재시작·`/healthz` 헬스체크를 수행합니다. 결과는 `NERV_RECEIPT_PATH` 영수증 파일로 기록되어 재시작 후 자동 정산됩니다.
 - **셀프 호스티드 GitHub Actions 러너**: 비공개 저장소의 Actions 무료 분 한도와 무관하게 안정적으로 검증·배포하기 위해 `.github/workflows/*.yml`(`ci.yml`, `console-demo-pages.yml`, `release-notes.yml`, `release-tag.yml`)은 로컬 셀프 호스티드 러너에서 실행되며, 병렬 실행 충돌 방지를 위해 데모 스모크 서버는 임시(ephemeral) localhost 포트를 동적 할당합니다.
 
+### 데모 게시 전 용량 확인과 게시 후 기록 실패 (#1393)
+
+2026-12-30 CASE-489의 [첫 실행](https://github.com/sayaya1090/nerv/actions/runs/52779397110)은 게시 후 결과 기록 중 `No space left on device`로 실패했다. [같은 후보의 후속 실행](https://github.com/sayaya1090/nerv/actions/runs/52781027676)은 별도 결과다. 게시 여부와 Actions 성공 여부를 분리해 기록한다.
+
+- `console-demo-pages`의 체크아웃 직후와 게시 직전(선택적 Chromium 스모크 이후)에 [검사기](../clients/web/ui/demo/runner-space.cjs)가 러너 계정의 가용 공간을 확인한다. 게시 단계가 실패하면 러너가 계속 실행 가능한 경우에 한해 같은 검사를 다시 수행한다. Node.js 18.15 이상에서 제공하는 `fs.statfsSync`가 필요하다.
+- 작업 디렉터리(`GITHUB_WORKSPACE`), 결과 명령 파일이 있는 `RUNNER_TEMP`, 러너 로그 디렉터리(기본 `RUNNER_TEMP/../../_diag`)를 각각 검사한다. 작업 루트를 별도로 지정한 러너는 실제 진단 로그 위치를 러너 프로세스 환경변수 `NERV_RUNNER_DIAG_DIR`에 절대 경로로 지정한다. 별도 마운트나 심볼릭 링크가 있으면 실제 파일시스템을 확인한다.
+- 각 경로에서 4 GiB 미만이면 Actions 경고를 남긴다. 2 GiB 미만이거나 측정할 수 없으면 게시 전에 실패한다. 이 값은 초기 운영 기준으로 동시 작업이 사용할 공간을 예약하지 않는다. 경고 시 러너 담당자가 볼륨별 여유와 동시 작업의 증가량을 확인한다. 중단 시 신규 작업 배정을 보류하고 경로·접근 권한·할당량·용량을 점검한다. 담당자가 용량 증설이나 승인된 보존 정책을 적용한 뒤 같은 러너 환경에서 저장소 루트의 `node clients/web/ui/demo/runner-space.cjs`로 재점검한다. 자동 삭제나 자동 재게시를 하지 않는다.
+
+**게시 직후 실패한 경우**
+
+1. 재실행 전에 실행 ID·시도 번호·UTC·전체 후보 SHA와 게시 단계의 `Publish intent` 줄을 보존한다. 이 줄은 게시 예정 정보다. `Push returned success`는 푸시 성공을 뜻하며 이후 실행 요약 기록은 별도로 실패할 수 있다. 결과 로그가 끊겼다면 Actions 실행 메타데이터와 러너의 해당 시간대 `_diag/Runner_*`, `_diag/Worker_*`를 함께 대조한다. 비밀값·환경 덤프를 제외한 오류와 용량 수치, 대조 결과를 접근 제한된 장애 기록으로 최소 30일간 보존하고 미해결 건은 종료까지 연장한다.
+2. 공개 저장소 [nerv-demo의 gh-pages](https://github.com/sayaya1090/nerv-demo/commits/gh-pages/)에서 해당 시간의 게시 커밋을 찾는다. 메시지 `Deploy console demo from sayaya1090/nerv@<후보 앞 7자리>`와 실행 시각을 대조한다. 게시 커밋 SHA와 소스 후보 SHA는 다르다. 게시 예정 로그의 `gh-pages=` 전체 SHA를 PAGES_COMMIT으로 지정한다. 공개 저장소의 로컬 사본에서 원격 브랜치의 SHA와 해당 커밋을 아래처럼 대조한다.
+
+   ```bash
+   git log -1 --format='%H %cI %s' "$PAGES_COMMIT"
+   git ls-remote https://github.com/sayaya1090/nerv-demo.git refs/heads/gh-pages
+   ```
+
+3. 강제 푸시로 브랜치가 이동했다면 당시 게시 이벤트·Pages 배포 이력에서 커밋을 확인한다. 후보와 게시물 연결이 불확실하거나 로그가 없으면 미확인으로 남긴다. 해시가 일치해도 전체 사이트 제공 여부는 별도 스모크로 확인한다. 원 실행 실패를 유지하고 중복 게시 가능성을 운영자에게 보고한다. 재실행은 용량 복구와 게시 여부 검토 후 운영자가 결정한다.
+
 ### CASE-449에서 확인한 중단 기준
 
 등록된 launchd 프로그램이 래퍼인데 직접 실행 파일 `nerv-web`과 비교해 사전 점검이 실패했다. 이때 설치 파일을 바꾸거나 가드를 끄지 않는다. 서비스 계정, 등록 라벨, 디렉터리, 실행 인자와 독립 검토한 래퍼 해시를 아래 순서로 대조한다.

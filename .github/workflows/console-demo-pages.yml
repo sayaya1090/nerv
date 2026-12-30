@@ -47,6 +47,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check runner space before build
+        run: node demo/runner-space.cjs
+
       - name: Build console (GWT)
         run: |
           java -version
@@ -61,18 +64,35 @@ jobs:
         if: ${{ inputs.run_smoke == true }}
         run: python3 demo/ci-smoke.py
 
+      - name: Check runner space before publish
+        run: node demo/runner-space.cjs
+
       - name: Publish to ${{ env.DEMO_REPO }} (gh-pages)
+        id: publish
         env:
           DEPLOY_KEY: ${{ secrets.NERV_DEMO_DEPLOY_KEY }}
         run: |
           test -n "$DEPLOY_KEY" || { echo "::error::NERV_DEMO_DEPLOY_KEY secret is missing"; exit 1; }
-          keydir="$(mktemp -d)"
+          keydir="$(mktemp -d "$RUNNER_TEMP/demo-key.XXXXXXXX")"
+          trap 'rm -rf "$keydir"' EXIT
           printf '%s\n' "$DEPLOY_KEY" > "$keydir/key" && chmod 600 "$keydir/key"
           ssh-keyscan -t ed25519 github.com > "$keydir/known_hosts" 2>/dev/null
-          export GIT_SSH_COMMAND="ssh -i $keydir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$keydir/known_hosts"
+          printf -v GIT_SSH_COMMAND 'ssh -i %q -o IdentitiesOnly=yes -o UserKnownHostsFile=%q' "$keydir/key" "$keydir/known_hosts"
+          export GIT_SSH_COMMAND
           cd build/demo
           git init -q -b gh-pages
           git -c user.name="nerv-demo-bot" -c user.email="nerv-demo-bot@users.noreply.github.com" add -A
           git -c user.name="nerv-demo-bot" -c user.email="nerv-demo-bot@users.noreply.github.com" commit -q -m "Deploy console demo from ${GITHUB_REPOSITORY}@${GITHUB_SHA::7}"
+          deploy_sha="$(git rev-parse HEAD)"
+          echo "Publish intent: candidate=$GITHUB_SHA gh-pages=$deploy_sha run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+          echo "If logging fails, compare remote gh-pages before retrying (docs/OPERATIONS.md §9)."
           git push -q --force "git@github.com:${DEMO_REPO}.git" gh-pages
-          rm -rf "$keydir" .git
+          echo "Push returned success: gh-pages=$deploy_sha candidate=$GITHUB_SHA"
+          rm -rf .git
+          echo "Demo push: candidate=$GITHUB_SHA gh-pages=$deploy_sha" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Diagnose publication failure
+        if: ${{ failure() && steps.publish.outcome == 'failure' }}
+        run: |
+          echo "::error::Preserve runner logs. Compare remote gh-pages with the publish intent for $GITHUB_SHA before retrying (docs/OPERATIONS.md §9)."
+          node demo/runner-space.cjs
