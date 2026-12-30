@@ -46,6 +46,9 @@ const FEATURE_PACKAGES = {
   }
 };
 
+// CASE-NERV-1309: Optional built-in feature ESM packages (repo, connector, releases, stages).
+const OPTIONAL_ESM_PACKAGES = ["repo", "connector", "releases", "stages"];
+
 const SPLIT_JS_SET = new Set(Object.values(FEATURE_PACKAGES).flatMap((p) => p.js));
 const SPLIT_CSS_SET = new Set(Object.values(FEATURE_PACKAGES).flatMap((p) => p.css));
 
@@ -128,6 +131,20 @@ function assembleFeaturePackages() {
       totalJsBytes += info.bytes;
     }
     manifest.packages[id] = entry;
+  }
+  const optionalPkgRoot = path.join(__dirname, "..", "packages");
+  for (const id of OPTIONAL_ESM_PACKAGES) {
+    const srcPath = path.join(optionalPkgRoot, id, "bundle.mjs");
+    if (!fs.existsSync(srcPath)) continue;
+    const esmContent = fs.readFileSync(srcPath, "utf8");
+    const outPath = path.join(packagesDir, id, "bundle.mjs");
+    const info = writeOrCheck(outPath, esmContent, `packages/${id}/bundle.mjs`);
+    manifest.packages[id] = {
+      ...(manifest.packages[id] || {}),
+      esm_path: `/packages/${id}/bundle.mjs`,
+      esm_hash: sha256Short(esmContent),
+      esm_bytes: info.bytes
+    };
   }
   const manifestJson = JSON.stringify(manifest, null, 2) + "\n";
   writeOrCheck(path.join(packagesDir, "manifest.json"), manifestJson, "packages/manifest.json");

@@ -1313,6 +1313,9 @@
       const route = desc.route && typeof desc.route === "object" ? {
         path: desc.route.path ? normalizePath(desc.route.path) : "",
         prefixes: Array.isArray(desc.route.prefixes) ? desc.route.prefixes.map(p => String(p || "")) : [],
+        legacyPrefixes: Array.isArray(desc.route.legacyPrefixes)
+          ? desc.route.legacyPrefixes.map(p => normalizePath(p)).filter(p => isSafeSameOriginPath(p))
+          : [],
         acceptedPaths: Array.isArray(desc.route.acceptedPaths) ? desc.route.acceptedPaths.map(p => normalizePath(p)) : [],
         canonicalPath: desc.route.canonicalPath ? normalizePath(desc.route.canonicalPath) : "",
         endpoint: desc.route.endpoint != null ? String(desc.route.endpoint) : "",
@@ -1744,10 +1747,57 @@
       return translateFn("menu." + menu.id, menu.title || menu.id);
     }
 
+    function matchesLegacyPrefix(prefix, path) {
+      if (!prefix) return false;
+      return path === prefix || path.startsWith(prefix + "/");
+    }
+
+    function bestLegacyMatch(pluginList, path) {
+      let best = null;
+      let bestLen = -1;
+      for (const p of pluginList) {
+        if (!p || p.builtin || !Array.isArray(p.route?.legacyPrefixes)) continue;
+        for (const pref of p.route.legacyPrefixes) {
+          if (matchesLegacyPrefix(pref, path) && pref.length > bestLen) {
+            best = p;
+            bestLen = pref.length;
+          }
+        }
+      }
+      return best ? { plugin: best, len: bestLen } : null;
+    }
+
+    function isPackageOwnedPath(rawPath) {
+      const path = normalizePath(rawPath);
+      if (path.startsWith("/plugins/")) return true;
+      const all = [...plugins.values(), ...unregistered.values()];
+      return Boolean(bestLegacyMatch(all, path));
+    }
+
     function matchRoute(rawPath, serverMenus, queryStr = "", translateFn = (_k, fb) => fb) {
       const path = normalizePath(rawPath);
       const effectiveMenus = resolveMenus(serverMenus);
       const search = String(queryStr || "");
+
+      // 0. CASE-NERV-1309: Package-owned legacy links (longest-prefix match) take precedence over builtin routes;
+      // if a package previously owned this legacy prefix and is now disabled/unregistered, block fallback cleanly.
+      const activeLegacy = bestLegacyMatch(listPlugins({ enabledOnly: true }), path);
+      const blockedLegacy = bestLegacyMatch(
+        [...[...plugins.values()].filter(p => !p.enabled), ...unregistered.values()],
+        path
+      );
+      if (blockedLegacy && (!activeLegacy || blockedLegacy.len >= activeLegacy.len)) {
+        return null;
+      }
+      if (activeLegacy) {
+        const p = activeLegacy.plugin;
+        return {
+          id: p.menu?.id || p.id,
+          title: p.menu?.title || p.id,
+          path: p.route.path || path,
+          pluginId: p.id
+        };
+      }
 
       // 1. Special built-in dashboard flow query route (?flow or ?flow=abc -> dashboard; ?workflow=abc -> cases)
       if (path === "/work/runs" && hasQueryParam(search, "flow") && effectiveMenus.some(m => m.id === "dashboard")) {
@@ -1785,6 +1835,10 @@
 
     function findDisabledRoute(rawPath, queryStr = "") {
       const path = normalizePath(rawPath);
+      const disabledLegacy = bestLegacyMatch([...plugins.values()].filter(p => !p.enabled), path);
+      if (disabledLegacy) return { ...disabledLegacy.plugin, state: "disabled" };
+      const unregLegacy = bestLegacyMatch([...unregistered.values()], path);
+      if (unregLegacy) return { ...unregLegacy.plugin, state: "unregistered" };
       for (const p of plugins.values()) {
         if (p.enabled) continue;
         if (matchesPluginRoute(p, path, queryStr)) return { ...p, state: "disabled" };
@@ -2197,6 +2251,7 @@
       resolveTitleLabel,
       matchRoute,
       findDisabledRoute,
+      isPackageOwnedPath,
       extractDetail,
       railGroupForMenu,
       iconForMenu,
@@ -2547,22 +2602,40 @@
         if (spec.bundle_path !== prefix + "bundle.js" || spec.api_path !== prefix + "read") return;
         const registry = NervExtensionRegistry;
         const owned = [];
+        const localCleanups = [];
+        const rollback = () => {
+          for (const fn of localCleanups.splice(0)) {
+            try { fn(); } catch (_) { /* isolate cleanup failures */ }
+          }
+          if (typeof document !== "undefined" && document.head) {
+            document.head.querySelector(`style[data-nerv-pkg-style="${feature.id}"]`)?.remove();
+          }
+          owned.splice(0).forEach(id => registry.unregisterPlugin(id));
+        };
         try {
           if (token) await request(prefix + "module-session" + query, {credentials:"same-origin", skipEtag:true});
           if (!live()) return;
           const module = await import(BASE + spec.bundle_path + query);
           if (!live()) return;
-          // Track registrations even if activate throws after publishing the menu.
+          // Track registrations and subscriptions even if activate throws after publishing the menu.
           const dispose = module.activate({
             registerPlugin(desc) {
               if (!live() || !feature.ui_extension_ids.includes(desc.id) || desc.route?.path !== spec.route ||
                   desc.menu?.path !== spec.route || desc.menu.id !== desc.id) throw new Error("Invalid package entry");
+              if (Array.isArray(desc.route?.legacyPrefixes)) {
+                for (const lp of desc.route.legacyPrefixes) {
+                  if (!registry.isSafeSameOriginPath(lp)) throw new Error("Invalid legacy prefix");
+                }
+              }
               registry.registerPlugin(desc);
               owned.push(desc.id);
             },
             unregisterPlugin(id) { if (owned.includes(id)) registry.unregisterPlugin(id); }
           }, feature, {
             workspaceID:ws, lang,
+            onCleanup(fn) {
+              if (typeof fn === "function") localCleanups.push(fn);
+            },
             async request(path, options = {}) {
               if (!live() || !/^\/api\/[a-z0-9._/-]+$/.test(path) || path.includes("..")) throw new Error("Invalid package request");
               const read = path === spec.api_path && !options.method;
@@ -2571,7 +2644,7 @@
                 return await request(path + (read ? query : scope), {...options, skipEtag:true});
               } catch (err) {
                 if (live() && [401,403,404].includes(err.status)) {
-                  owned.forEach(id => registry.unregisterPlugin(id));
+                  rollback();
                 }
                 throw err;
               }
@@ -2579,16 +2652,19 @@
           });
           if (typeof dispose !== "function" || !owned.length) throw new Error("Invalid package lifecycle");
           cleanups.push(() => {
-            try { dispose(); } finally { owned.forEach(id => registry.unregisterPlugin(id)); }
+            try { dispose(); } finally { rollback(); }
           });
         } catch (_) {
-          owned.forEach(id => registry.unregisterPlugin(id));
+          rollback();
         }
       }));
     }
     async function reload() {
       await sync();
-      if (zone && appPath().startsWith("/plugins/")) render({silent:true});
+      if (zone && (appPath().startsWith("/plugins/") ||
+          (typeof NervExtensionRegistry !== "undefined" && NervExtensionRegistry.isPackageOwnedPath?.(appPath())))) {
+        render({silent:true});
+      }
     }
     return {sync, clear, reload};
   })();
@@ -4408,6 +4484,7 @@
           lang,
           path: curHeadingPath,
           detail: curHeadingDetail,
+          query: location.search,
           navigate: p => go(p)
         });
       }
@@ -5012,7 +5089,10 @@
       applyMenu(data);
       if (typeof workspacePackages !== "undefined") {
         const loading = workspacePackages.sync();
-        if (appPath().startsWith("/plugins/")) await loading;
+        if (appPath().startsWith("/plugins/") ||
+            (typeof NervExtensionRegistry !== "undefined" && NervExtensionRegistry.isPackageOwnedPath?.(appPath()))) {
+          await loading;
+        }
         if (current !== epoch) return;
       }
       refreshDockSeats(); $("refresh").disabled=false;

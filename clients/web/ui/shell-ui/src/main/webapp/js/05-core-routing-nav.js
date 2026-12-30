@@ -1292,6 +1292,7 @@
           lang,
           path: curHeadingPath,
           detail: curHeadingDetail,
+          query: location.search,
           navigate: p => go(p)
         });
       }
@@ -1896,7 +1897,10 @@
       applyMenu(data);
       if (typeof workspacePackages !== "undefined") {
         const loading = workspacePackages.sync();
-        if (appPath().startsWith("/plugins/")) await loading;
+        if (appPath().startsWith("/plugins/") ||
+            (typeof NervExtensionRegistry !== "undefined" && NervExtensionRegistry.isPackageOwnedPath?.(appPath()))) {
+          await loading;
+        }
         if (current !== epoch) return;
       }
       refreshDockSeats(); $("refresh").disabled=false;

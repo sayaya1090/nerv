@@ -125,6 +125,9 @@
       const route = desc.route && typeof desc.route === "object" ? {
         path: desc.route.path ? normalizePath(desc.route.path) : "",
         prefixes: Array.isArray(desc.route.prefixes) ? desc.route.prefixes.map(p => String(p || "")) : [],
+        legacyPrefixes: Array.isArray(desc.route.legacyPrefixes)
+          ? desc.route.legacyPrefixes.map(p => normalizePath(p)).filter(p => isSafeSameOriginPath(p))
+          : [],
         acceptedPaths: Array.isArray(desc.route.acceptedPaths) ? desc.route.acceptedPaths.map(p => normalizePath(p)) : [],
         canonicalPath: desc.route.canonicalPath ? normalizePath(desc.route.canonicalPath) : "",
         endpoint: desc.route.endpoint != null ? String(desc.route.endpoint) : "",
@@ -556,10 +559,57 @@
       return translateFn("menu." + menu.id, menu.title || menu.id);
     }
 
+    function matchesLegacyPrefix(prefix, path) {
+      if (!prefix) return false;
+      return path === prefix || path.startsWith(prefix + "/");
+    }
+
+    function bestLegacyMatch(pluginList, path) {
+      let best = null;
+      let bestLen = -1;
+      for (const p of pluginList) {
+        if (!p || p.builtin || !Array.isArray(p.route?.legacyPrefixes)) continue;
+        for (const pref of p.route.legacyPrefixes) {
+          if (matchesLegacyPrefix(pref, path) && pref.length > bestLen) {
+            best = p;
+            bestLen = pref.length;
+          }
+        }
+      }
+      return best ? { plugin: best, len: bestLen } : null;
+    }
+
+    function isPackageOwnedPath(rawPath) {
+      const path = normalizePath(rawPath);
+      if (path.startsWith("/plugins/")) return true;
+      const all = [...plugins.values(), ...unregistered.values()];
+      return Boolean(bestLegacyMatch(all, path));
+    }
+
     function matchRoute(rawPath, serverMenus, queryStr = "", translateFn = (_k, fb) => fb) {
       const path = normalizePath(rawPath);
       const effectiveMenus = resolveMenus(serverMenus);
       const search = String(queryStr || "");
+
+      // 0. CASE-NERV-1309: Package-owned legacy links (longest-prefix match) take precedence over builtin routes;
+      // if a package previously owned this legacy prefix and is now disabled/unregistered, block fallback cleanly.
+      const activeLegacy = bestLegacyMatch(listPlugins({ enabledOnly: true }), path);
+      const blockedLegacy = bestLegacyMatch(
+        [...[...plugins.values()].filter(p => !p.enabled), ...unregistered.values()],
+        path
+      );
+      if (blockedLegacy && (!activeLegacy || blockedLegacy.len >= activeLegacy.len)) {
+        return null;
+      }
+      if (activeLegacy) {
+        const p = activeLegacy.plugin;
+        return {
+          id: p.menu?.id || p.id,
+          title: p.menu?.title || p.id,
+          path: p.route.path || path,
+          pluginId: p.id
+        };
+      }
 
       // 1. Special built-in dashboard flow query route (?flow or ?flow=abc -> dashboard; ?workflow=abc -> cases)
       if (path === "/work/runs" && hasQueryParam(search, "flow") && effectiveMenus.some(m => m.id === "dashboard")) {
@@ -597,6 +647,10 @@
 
     function findDisabledRoute(rawPath, queryStr = "") {
       const path = normalizePath(rawPath);
+      const disabledLegacy = bestLegacyMatch([...plugins.values()].filter(p => !p.enabled), path);
+      if (disabledLegacy) return { ...disabledLegacy.plugin, state: "disabled" };
+      const unregLegacy = bestLegacyMatch([...unregistered.values()], path);
+      if (unregLegacy) return { ...unregLegacy.plugin, state: "unregistered" };
       for (const p of plugins.values()) {
         if (p.enabled) continue;
         if (matchesPluginRoute(p, path, queryStr)) return { ...p, state: "disabled" };
@@ -1009,6 +1063,7 @@
       resolveTitleLabel,
       matchRoute,
       findDisabledRoute,
+      isPackageOwnedPath,
       extractDetail,
       railGroupForMenu,
       iconForMenu,
