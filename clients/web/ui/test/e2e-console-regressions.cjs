@@ -402,6 +402,10 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   let mergePredecessorReq = null;
   let waiverMode = 'reject', savedWaivers = 0;
   const waiverPosts = [];
+  // A background GET issued before the POST commits can arrive afterwards.
+  // Correlate by request identity and the completed POST, never by expected status.
+  const readbackGeneration = new WeakMap();
+  let completedWaiverPost = 0;
   let decision;
   const waiverStages = [];
   let releaseWaiverPost;
@@ -479,9 +483,11 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
           completion_reason:body.add_comment, waive_decision_id:body.waive_decision_id});
         delete releases[0].approved_waive_decisions;
       }
+      completedWaiverPost = waiverPosts.length;
       return route.fulfill({json:{updated:true,release:releases[0].release}});
     }
     if (url.pathname === '/api/releases' && req.method() === 'GET') {
+      readbackGeneration.set(req, completedWaiverPost);
       if (savedWaivers) await pendingReadback;
       return route.fulfill({
         json: {
@@ -765,7 +771,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
     console.log('1090 card=pending action=apply scenario=' + mode);
     const posts = waiverPosts.length;
     const readback = mode === 'save' || mode === 'stale'
-      ? page.waitForResponse(r => waiverPosts.length > posts && r.request().method() === 'GET' &&
+      ? page.waitForResponse(r => readbackGeneration.get(r.request()) === posts + 1 && r.request().method() === 'GET' &&
           new URL(r.url()).pathname === '/api/releases')
       : null;
     page.once('dialog', dialog => dialog.accept('  ' + reason + '  '));
