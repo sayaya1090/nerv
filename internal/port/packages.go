@@ -8,7 +8,7 @@ import (
 )
 
 // PackageScopes keeps installation independent of execution and ownership.
-// Only node-installed, workspace-isolated bindings are served by this host.
+// A node-only binding never receives a workspace selector.
 type PackageScopes struct {
 	Installation string `json:"installation"`
 	Execution    string `json:"execution"`
@@ -19,6 +19,8 @@ type PackageScopes struct {
 // BuiltinPackage binds trusted compiled code, never paths to load from a client.
 // Read receives only the authenticated scope. It must be read-only.
 type BuiltinPackage struct {
+	Provider      string // bound by the host, never taken from request parameters
+	Managed       bool   // explicit lifecycle management, independent of legacy host grants
 	Feature       capability.Descriptor
 	CommandPath   string
 	Route         string

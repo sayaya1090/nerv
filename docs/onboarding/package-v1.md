@@ -34,7 +34,7 @@ GET /api/capabilities?zone=secure&workspace_id=team 응답에서 승인된 패�
 }
 ```
 
-#1292를 위해 설치·실행·설정·데이터 범위를 독립 선언한다. 이 호스트는 위 조합만 허용한다. 전역 단일 실행과 워크스페이스별 설치는 관리 정책이 도입될 때까지 거부한다. 노드 설치 자체는 접근 권한을 부여하지 않는다.
+위 예제는 노드에 설치하고 워크스페이스별로 실행한다. 관리형 패키지의 범위 조합과 인가 절차는 아래 #1292 계약을 따른다. 다음 SetFeatureApproval 절차는 기존 비관리형 패키지에 적용한다.
 
 경로에는 배포 접두사가 없다. 하위 경로 배포 시 UI는 BASE를 한 번만 붙인다. 번들 모듈의 activate(registry, feature)는 선언된 확장 ID로 registerPlugin을 호출하고 해제 함수를 반환한다. 셸은 범위 변경·비활성화 시 이 함수를 호출해 unregisterPlugin과 리스너·DOM 정리를 수행한다. 번역 키가 없으면 fallback_title을 텍스트로 표시한다. 선언에서 생략하면 기능 ID가 기본값이다. 권한에 따라 달라지는 리소스에는 ETag 재사용 대신 매번 인가를 적용한다.
 
@@ -74,3 +74,64 @@ go test ./internal/core/capability ./internal/adapter/web -run 'Test(Package|Cap
 node docs/onboarding/check-package.mjs
 node docs/onboarding/check-examples.cjs <clients/web/ui/shell-ui/src/main/webapp/js/24-setup-wizard-model.js
 ```
+
+## 전역·워크스페이스 관리 v1 · #1292
+
+호스트가 `Managed=true`로 선언한 내장 패키지만 관리한다. 기본값은 기존 동작을 유지한다. 문서 승인 예제는 `-manage-packages`로 선택하며 `-document-approval-workspaces`와 동시에 지정할 수 없다. 관리형으로 전환하면 기존 문서는 보존되고 모든 워크스페이스에서 새 승인이 필요하다.
+
+| 설치 | 실행 | 설정 | 데이터 | 관리 |
+|---|---|---|---|---|
+| node | node | node | node | 노드 관리자 단일 인스턴스 |
+| workspace | workspace | workspace | workspace | 노드 허용 후 각 관리자가 개별 설치·업데이트·제거 및 활성화 |
+| node | workspace | workspace | workspace | 노드 관리자 공통 설치 후 각 관리자가 별도 활성화 |
+
+다른 조합은 거부한다. 동일 ID는 한 선언만 소유하며 같은 워크스페이스 전용 선언의 설치 버전과 승인만 영역별로 따로 기록한다. 기존 소유 범위·제공자·명령 경로 교체와 비관리형 재등록을 차단한다. 업데이트는 호스트에 포함된 버전으로만 가능하다. 다른 버전을 선택한 영역은 해당 코드가 없으면 update_required로 차단한다. 데이터 버전이 바뀌면 migration_required로 중단하며 자동 삭제나 이관을 수행하지 않는다.
+
+### 관리 API
+
+노드 관리자는 `/api/package-management?zone=secure`, 워크스페이스 관리자는 같은 주소에 `&workspace_id=team`을 추가한다. open은 거부한다. GET은 contract_version 1, revision, packages를 반환한다. 각 행의 scopes, manager, installed_version, installed, active, reason, actions로 설치 위치와 현재 관리 주체, 가능한 조작을 판별한다. 노드의 allow와 deny가 최우선이다. install은 데이터 권한을 주지 않는다. enable은 해당 실행 범위에서 명시적으로 승인하며 disable은 이를 회수한다.
+
+POST로 전역 제거 영향을 먼저 조회한다.
+
+```json
+{"id":"document-approval","action":"remove","expected_revision":"<GET revision>","preview":true}
+```
+
+미리보기는 revision을 변경하지 않는다. impact는 workspace_id와 선택 항목 workspace_name, 카탈로그 기능 ID로 구성한 features 배열을 포함한다. 이름이 있어도 ID를 함께 표시한다. 의존 기능이 남으면 valid=false, blocked=true, reason_code=dependent_features로 반환한다. 필요한 기능을 관리자가 직접 해제한 후 다시 조회한다. update와 remove는 같은 요청에 preview=false와 응답의 confirmation을 넣어 확정한다. 서버에서 영향을 다시 계산하며 불일치하면 409로 거부한다. 권한 밖의 대상은 403으로 거부한다. UI는 401·403에서 기존 조작을 지우고 재인증·권한 확인을 안내한다. 404는 미지원으로 처리해 관리 영역을 숨긴다. 변경 중 409가 발생하면 확인 화면을 닫고 목록만 다시 읽는다. 이전 변경을 자동으로 재전송하지 않는다. deny는 즉시 모든 승인을 폐기하며 다시 allow해도 승인되지 않는다.
+
+정책은 노드의 secure 전용 설정에 원자적으로 저장한다. 실행 시 [PackageNamespace](../../internal/port/package_namespace.go)는 노드·구역·워크스페이스·기능·제공자를 묶고 설정·비밀·데이터 키를 분리한다. 패키지에 원문 자격 증명이나 공용 저장소를 전달하지 않는다. 재기동·재등록·업데이트 뒤에는 다시 승인해야 한다. 해제 시 설정과 문서는 남는다. capability.updated를 받으면 카탈로그를 다시 읽고 해제된 화면을 정리한다. #1202 요청은 변경하지 않는다.
+
+[관리 API 회귀](../../internal/adapter/web/package_management_test.go)와 [Chrome 회귀](../../clients/web/ui/test/package-management.cjs)를 #1290의 단독·조합 검사와 함께 실행한다.
+
+```sh
+NERV_CHROME_CHANNEL=chrome python3 scripts/verify-document-package.py
+```
+
+### #1292 호스트 검사와 #1290 회귀 증빙
+
+2026-12-30 KST 기준. 릴리즈 `3ec07558`에서 #1292의 `b80998ee`와 #1289의 `c2c7327f`를 통합했다. [독립 API 검사](../../internal/arch/testdata/document_matrix_test.go.txt)와 [Chrome 검사](../../clients/web/ui/test/package-access.cjs)는 #1290 `4119b336`과 같은 파일이다. #1287의 기능별 자원 조회와 옵션 검증을 유지하고 관리형 승인은 요청별 복사본에만 반영한다. 기존 범용 명령은 저장 직전 단계 정책을 검사한다. #1288의 정적 번들과 인증 모듈은 별도로 등록한다.
+
+전역 금지 이벤트가 secure의 두 워크스페이스에 전달되고 open에서는 차단됨을 확인했다. 이전 영향 확인값으로 변경된 의존 관계를 확정하면 409가 반환되고 기존 문서는 계속 조회됐다. 관리 화면과 활성 모듈은 이벤트 수신 시 각각 상태를 다시 조회한다.
+
+| 구현 위치 | 검사와 관측 |
+|---|---|
+| [PackageScopes](../../internal/port/packages.go), [validScopes](../../internal/adapter/web/package_management.go), [RegisterPackages](../../internal/adapter/web/packages.go) | HostScopes가 4개 필드에 node·workspace를 넣어 16개 조합을 등록했다. 표의 3개만 성공하고 나머지 13개는 거부됐다. 다른 경로와 설치 위치로 같은 ID를 등록해도 기존 소유권이 유지됐다. 해제 후에도 저장된 설치 범위·제공자·관리 방식 변경을 거부했다. |
+| [row, managePackages, impact](../../internal/adapter/web/package_management.go) | 문서 패키지를 한 번 설치한 뒤 one만 승인하면 two의 조회·번들·실행은 403이었다. 두 영역 승인 후 전역 deny로 양쪽을 차단했다. 같은 저장소에서 재기동해도 node_denied와 빈 actions가 유지됐고 개별 enable은 403이었다. allow만으로 접근이 복구되지 않았다. |
+| [matchesPackageScope, projectPackages](../../internal/adapter/web/package_management.go), [packageAccessLocked](../../internal/adapter/web/packages.go), [genericStage](../../internal/adapter/web/generic_stage.go) | 실행 직전 로컬 노드와 secure, 노드 예약 키 또는 유효한 워크스페이스 ID, 현재 승인 세대와 의존성을 확인한다. secure 승인 후 open 관리·조회·번들·쓰기 모두 403이었다. singleton은 노드 조회만 200이고 콜백에 워크스페이스를 전달하지 않았다. |
+| [PackageNamespace](../../internal/port/package_namespace.go), [키 회귀](../../internal/port/package_namespace_test.go), [설정 회귀](../../internal/adapter/web/feature_settings_test.go) | 7개 범위에 설정·비밀 참조·데이터 키 21개가 모두 달랐다. local 모의 제공자가 호스트 컨텍스트로 자기 영역의 테스트 자격 증명을 확인하고 해당 프로필과 레코드만 반환했다. one 관리자는 two의 viewer로서 활성 패키지의 조회·번들 모두 403이었다. 실제 설정 저장소의 제공자별 버전과 로그 마스킹도 검사했다. |
+| [CommitFeatures](../../internal/adapter/store/jsonl/features.go), [관리 회귀](../../internal/adapter/web/package_management_test.go) | 의존 기능이 있는 전역 제거는 두 영역의 영향을 표시하고 409로 거부했다. 정책 저장 충돌을 주입해 409 전후 전체 설정 스냅샷과 문서 응답이 일치함을 확인했다. 데이터 이관이 필요한 전역 업데이트는 one만 영향 대상으로 표시하고 409로 거부했다. 원래 버전 재등록·재승인 후 문서가 동일했다. |
+| [관리 화면](../../clients/web/ui/test/package-management.cjs), [이벤트](../../internal/adapter/web/stream.go) | 전역 금지와 재승인 시 카탈로그 revision이 바뀌었다. 노드 승인 회수 이벤트는 내부 예약 키 대신 빈 workspace_id를 사용한다. Chrome에서 미리보기·취소·전역 금지·재승인·회수 및 오류별 표시를 검사했다. |
+| [#1290 실행기](../../scripts/verify-document-package.py) | local의 one 제거 후 two 조회는 200이었다. 재기동 후 two만 1.1.0으로 업데이트하고 재승인했다. #1289 단독 및 내장 기능 혼합 모두 두 영역의 기존 v1 문서와 신규 근거가 분리됐고 생성·검토·승인·승격, 해제·재인가, 중복·계약·버전·부분 등록 실패 시 API와 화면 차단을 확인했다. #1202 setup/apply와 workspaces/provision도 통과했다. |
+
+실행 명령은 다음과 같다.
+
+```sh
+(cd clients/web/ui/test && npm ci --ignore-scripts --no-audit --no-fund)
+NERV_CHROME_CHANNEL=chrome python3 scripts/verify-document-package.py
+go test -race ./internal/adapter/web ./internal/port ./internal/adapter/store/jsonl -run '^Test(Package|DocumentPackage|GenericStage|FeatureSettings|Capability|OnboardingV1)' -count=1
+go test ./internal/arch -count=1
+node --test clients/web/ui/test/*.test.cjs
+(cd clients/web/ui && node shell-ui/assemble-assets.mjs --check && JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=${TMPDIR:-/tmp}" ./gradlew assembleConsole --no-daemon --build-cache)
+```
+
+검증은 임시 JSONL 저장소와 최소 HTML에서 실행했다. 비밀정보는 호스트가 바인딩한 조회 키와 모의 제공자로 검사했다. 외부 비밀 저장소, 운영 데이터 이관, 선행 PR 전체 병합본의 원격 CI는 검증 범위 밖이다.

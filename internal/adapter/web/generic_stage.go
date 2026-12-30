@@ -55,6 +55,17 @@ func (s *Server) genericStage(w http.ResponseWriter, r *http.Request, wc workspa
 			return
 		}
 	} else if store, ok := s.store.(port.FeatureSettingsStore); ok {
+		_, policy, policyErr := s.readPolicy(r.Context())
+		if policyErr != nil {
+			settingsError(w, policyErr)
+			return
+		}
+		for _, entry := range policy {
+			if entry.CommandPath == genericStagesPath {
+				writeJSONError(w, 403, "package unavailable")
+				return
+			}
+		}
 		// A restart without the module must not expose managed records through v1.
 		saved, err := store.ReadFeatures(r.Context(), scope)
 		if err != nil {

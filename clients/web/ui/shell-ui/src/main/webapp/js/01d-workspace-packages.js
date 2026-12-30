@@ -11,14 +11,14 @@
     }
     async function sync() {
       clear();
-      if (zone !== "secure" || !workspaceID) return;
+      if (zone !== "secure" || (!workspaceID && !nodeAdmin)) return;
       const current = generation;
       const ws = workspaceID;
       const live = () => current === generation && zone === "secure" && workspaceID === ws;
-      const scope = "?zone=secure&workspace_id=" + encodeURIComponent(ws);
+      const scope = "?zone=secure" + (ws ? "&workspace_id=" + encodeURIComponent(ws) : "");
       let catalog;
       try {
-        catalog = await request("/api/capabilities" + scope, {skipEtag:true});
+        catalog = await request((ws ? "/api/capabilities" : "/api/package-management") + scope, {skipEtag:true});
       } catch (_) { return; }
       if (!live() || catalog?.contract_version !== 1 || catalog.workspace_id !== ws ||
           catalog.zone !== zone || !catalog.revision || !Array.isArray(catalog.features)) return;

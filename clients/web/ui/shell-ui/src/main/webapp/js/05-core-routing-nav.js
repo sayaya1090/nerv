@@ -1751,7 +1751,10 @@
         });
       }
       if (env.type === "stream.output" || /^(seat|peer)\./.test(env.type)) queueDockLiveRefresh();
-      if (env.type === "capability.updated" && typeof workspacePackages !== "undefined") workspacePackages.reload();
+      if (env.type === "capability.updated") {
+        if (typeof workspacePackages !== "undefined") workspacePackages.reload();
+        window.NervPackageManagement?.refresh();
+      }
       if (liveEvents) liveEvents.next(env);
       else if (isRelevant(env)) queueRefresh();
     };

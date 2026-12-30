@@ -22,7 +22,6 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
-	"github.com/sayaya1090/nerv/internal/adapter/documentapproval"
 	"github.com/sayaya1090/nerv/internal/adapter/engine"
 	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
@@ -92,6 +91,7 @@ func main() {
 	enableExecution := flag.Bool("enable-execution", false, "opt-in to wire isolated Work/Verify/Integration Cell execution on nerv-web")
 	disableDelegates := flag.Bool("disable-delegates", false, "disable live read-only Consult delegates for /api/decisions/ask")
 	peerConfig := flag.String("node-catalog", "", "optional JSON configuration for the separate mutual-TLS node directory listener")
+	managePackages := flag.Bool("manage-packages", false, "offer built-in packages for scoped administrator installation")
 	documents := flag.String("document-approval-workspaces", "", "comma-separated secure workspaces approved for the document package (requires separate activation)")
 	flag.Parse()
 
@@ -348,9 +348,9 @@ func main() {
 		featureNode = directory.LocalID()
 	}
 	svc.WithNodeCapabilities(registry, featureNode)
-	var packages []port.BuiltinPackage
-	if *documents != "" {
-		packages = append(packages, documentapproval.Package(svc.ListGenericStages))
+	packages, err := hostPackages(svc, *managePackages, *documents)
+	if err != nil {
+		log.Fatal(err)
 	}
 	srv, err := web.NewServer(svc, st, web.Config{
 		Capabilities:            registry,
@@ -378,6 +378,9 @@ func main() {
 		os.Exit(1)
 	}
 	for _, pkg := range packages {
+		if pkg.Managed {
+			continue
+		}
 		for _, ws := range strings.Split(*documents, ",") {
 			scope := port.FeatureScope{Node: featureNode, Zone: zone.Secure, Workspace: strings.TrimSpace(ws)}
 			if err := srv.SetFeatureApproval(scope, pkg.Feature.ID, pkg.Feature.Permissions...); err != nil {

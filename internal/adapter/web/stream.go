@@ -349,7 +349,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 				}
 				continue
 			}
-			if _, ok := frame.(CapabilityUpdated); ok {
+			if hint, ok := frame.(CapabilityUpdated); ok && (hint.WorkspaceID != "" || ticket.priv != privSecureManager || ticket.zone != zone.Secure || hint.Zone != "secure") {
 				continue
 			}
 			if ticket.priv != privSecureManager && s.svc.HasWorkspaces() {
@@ -381,7 +381,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 // Project only output for assigned seats and the ticket's case or private conversation.
 func (s *Server) workspaceStreamFrame(ctx context.Context, ticket streamTicket, frame any) any {
 	if hint, ok := frame.(CapabilityUpdated); ok {
-		if ticket.workspace == "" || ticket.workspace != hint.WorkspaceID || ticket.zone != zone.Secure || hint.Zone != string(ticket.zone) || ticket.life != nil && ticket.life.Err() != nil {
+		if ticket.workspace == "" || (ticket.workspace != hint.WorkspaceID && hint.WorkspaceID != "") || ticket.zone != zone.Secure || hint.Zone != string(ticket.zone) || ticket.life != nil && ticket.life.Err() != nil {
 			return nil
 		}
 		return hint
