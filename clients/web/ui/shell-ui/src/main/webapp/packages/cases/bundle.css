@@ -2326,7 +2326,6 @@ details.nerv-details-opening[open] > :not(summary) {
   font-family: var(--nerv-font-mono);
   font-size: var(--md-sys-typescale-label-small-size);
   letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--md-sys-color-on-surface-variant);
 }
 .case-sidebar-state-badge {
