@@ -1216,7 +1216,7 @@
     const silent = Boolean(opts.silent) && !navInFlight;
     if (!opts.livePulse) cancelQueuedRefresh();
     if (!silent) navInFlight = true;
-    const version = ++page, menu = menuPath();
+    const version = ++page, renderEpoch = epoch, menu = menuPath();
     drawMenu();
     if (!menu) {
       const legacyTarget = resolveLegacyProjectsRedirect(appPath());
@@ -1389,21 +1389,9 @@
       if (!sameRoute && !sameSeat) {
         const curView = $("nerv-view");
         if (curView) {
-          const hasExisting = Boolean(curView.firstElementChild) && !curView.querySelector(".nerv-skeleton-grid");
-          if (hasExisting && !reduced) {
-            curView.classList.add("nerv-view-leaving");
-            leaveSkeletonTimer = setTimeout(() => {
-              leaveSkeletonTimer = null;
-              if (page !== version || swapped || isAborted()) return;
-              runPageCleanups();
-              curView.classList.remove("nerv-view-leaving");
-              renderRouteSkeleton(curView, menu.id);
-            }, ROUTE_LEAVE_MS);
-          } else {
-            runPageCleanups();
-            curView.classList.remove("nerv-view-leaving");
-            renderViewSkeleton(curView, menu.id);
-          }
+          runPageCleanups();
+          curView.classList.remove("nerv-view-leaving");
+          renderRouteSkeleton(curView, menu.id, detail);
         }
       }
     }
@@ -1415,12 +1403,13 @@
       const extraQuery = activePlugin?.route?.buildQuery ? activePlugin.route.buildQuery(detail, opts) : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
+      const isStaleRender = () => page !== version || renderEpoch !== epoch || isAborted();
       let progressiveDashboardDraw = null;
       let progressiveDashboardMounted = false;
       const onDashboardProgress = (menu.id === "dashboard" && !silent) ? (partialSnapshot) => {
-        if (page !== version || isAborted()) return;
+        if (isStaleRender()) return;
         const applyPartial = (dashDraw) => {
-          if (page !== version || isAborted() || typeof dashDraw !== "function") return;
+          if (isStaleRender() || typeof dashDraw !== "function") return;
           clearRouteLeaveState();
           swapped = true;
           const partialSource = JSON.stringify(partialSnapshot);
@@ -1451,11 +1440,51 @@
           }).catch(() => {});
         }
       } : null;
+
+      let progressiveWorkDraw = null;
+      let progressiveWorkMounted = false;
+      const onWorkProgress = (work && !work.owner && !work.id && !silent) ? (partialBody, partialWorkData) => {
+        if (isStaleRender()) return;
+        const applyWorkPartial = (wDraw) => {
+          if (isStaleRender() || typeof wDraw !== "function") return;
+          clearRouteLeaveState();
+          swapped = true;
+          const payload = { ...(partialBody || {}), workData: partialWorkData };
+          const partialSource = JSON.stringify(payload);
+          if (!progressiveWorkMounted) {
+            const keepExisting = sameRoute && panels.size > 0 && $("nerv-view")?.dataset?.screen === menu.id;
+            if (!keepExisting) {
+              runPageCleanups();
+              replacingView = true;
+              $("nerv-view").replaceChildren();
+            }
+            $("nerv-view").dataset.screen = menu.id;
+            $("nerv-view").dataset.guideEdit = String(Boolean(manager && zone === "secure"));
+            progressiveWorkMounted = true;
+            drawSnapshot(wDraw, partialSource, detail, keepExisting);
+            replacingView = false;
+            mountedRoute = routeKey;
+            mountedWorkspace = workspaceID;
+          } else {
+            drawSnapshot(wDraw, partialSource, detail, true);
+          }
+        };
+        if (progressiveWorkDraw) {
+          applyWorkPartial(progressiveWorkDraw);
+        } else {
+          const wrapFn = workFeatureMod?.wrapRenderer || (typeof workRenderer === "function" ? workRenderer : null);
+          if (typeof wrapFn === "function") {
+            progressiveWorkDraw = wrapFn(work, () => {});
+            applyWorkPartial(progressiveWorkDraw);
+          }
+        }
+      } : null;
+
       const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts, onDashboardProgress)
         : request("/api/" + route + scope + extraQuery, reqOpts);
       const loadBodyAndWork = workFeatureMod?.loadScreenWork
-        ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts)
-        : (work && typeof loadScreenWithWork === "function" ? loadScreenWithWork(bodyRequest, work, scope, reqOpts) : bodyRequest.then(b => [b, null]));
+        ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts, onWorkProgress)
+        : (work && typeof loadScreenWithWork === "function" ? loadScreenWithWork(bodyRequest, work, scope, reqOpts, onWorkProgress) : bodyRequest.then(b => [b, null]));
       const [nativeDraw, [body, workData]] = await Promise.all([
         screen(menu.id),
         loadBodyAndWork,
@@ -1464,7 +1493,7 @@
       const draw = (work && workFeatureMod?.wrapRenderer)
         ? workFeatureMod.wrapRenderer(work, nativeDraw)
         : (work && typeof workRenderer === "function" ? workRenderer(work, nativeDraw) : nativeDraw);
-      if (page !== version || isAborted()) { clearRouteLeaveState(); return; }
+      if (isStaleRender()) { clearRouteLeaveState(); return; }
       clearRouteLeaveState();
       hideProgress();
       const nextIdx = menus.findIndex(m => m.id === menu.id);
@@ -1502,7 +1531,7 @@
       }
 
       const commitSwap = () => {
-        if (page !== version || isAborted()) return;
+        if (isStaleRender()) return;
         if (isStaleNonBlocking()) return;
         if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
             (opts.silent && isGuideFormProtected())) {
@@ -1515,7 +1544,7 @@
         if (sameSeat && hasActiveDirtyForm()) return;
         if (workData?.history) body.workData = workData;
         const source = JSON.stringify(body);
-        const update = (progressiveDashboardMounted || sameSeat || (opts.refreshing && sameRoute)) && panels.size > 0;
+        const update = (progressiveDashboardMounted || progressiveWorkMounted || sameSeat || (opts.refreshing && sameRoute)) && panels.size > 0;
         if (update && lastBody === source) return;
         if (!update) {
           runPageCleanups();

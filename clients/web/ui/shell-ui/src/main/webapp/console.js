@@ -3245,8 +3245,59 @@
     grid.className = "nerv-skeleton-grid nerv-skeleton-enter is-" + variant;
     grid.setAttribute("data-skeleton-screen", String(menuId || ""));
     grid.setAttribute("data-skeleton-variant", variant);
+    grid.setAttribute("data-progressive-shell", String(menuId || ""));
     grid.setAttribute("aria-busy", "true");
     grid.setAttribute("role", "status");
+
+    const makeProgressiveRegion = (regionKey, eyebrowText, headingText, lines) => {
+      const sec = document.createElement("section");
+      sec.className = "nerv-skeleton-card dash-box";
+      sec.setAttribute("data-shell-region", regionKey);
+      sec.setAttribute("data-dash-loading", "true");
+      sec.setAttribute("aria-busy", "true");
+      if (eyebrowText) {
+        const eb = document.createElement("p");
+        eb.className = "eyebrow";
+        eb.textContent = eyebrowText;
+        sec.appendChild(eb);
+      }
+      if (headingText) {
+        const h2 = document.createElement("h2");
+        h2.textContent = headingText;
+        sec.appendChild(h2);
+      }
+      const sk = document.createElement("div");
+      sk.className = "dash-section-skeleton";
+      for (const line of lines) sk.appendChild(makeSkeletonLine(line));
+      sec.appendChild(sk);
+      return sec;
+    };
+
+    const routeId = String(menuId || "");
+    if (!resolvedDetail && routeId === "releases") {
+      grid.append(
+        makeProgressiveRegion("releases-live", "RELEASE PIPELINE", t("menu.releases", "Releases & Deployments"), ["is-wide", "is-short"]),
+        makeProgressiveRegion("releases-pipeline", "CANDIDATES", t("dashboard.pipeline", "Release candidates"), ["is-wide", "is-wide", "is-short"])
+      );
+      viewEl.replaceChildren(grid);
+      return;
+    }
+    if (!resolvedDetail && (routeId === "seats" || routeId === "agents" || routeId === "companions")) {
+      grid.append(
+        makeProgressiveRegion("companions-workloads", "COMPANION WORKLOADS", t("agents.workloadTitle", "Companion Workload"), ["is-wide", "is-wide", "is-short"]),
+        makeProgressiveRegion("companions-list", "COMPANIONS", t("menu.seats", "Companions"), ["is-wide", "is-short"])
+      );
+      viewEl.replaceChildren(grid);
+      return;
+    }
+    if (!resolvedDetail && routeId === "inbox") {
+      grid.append(
+        makeProgressiveRegion("inbox-summary", "ACTION REQUIRED", t("menu.inbox", "Decision Inbox"), ["is-wide", "is-short"]),
+        makeProgressiveRegion("inbox-list", "PENDING DECISIONS", t("dashboard.actions", "Action Required"), ["is-wide", "is-wide", "is-short"])
+      );
+      viewEl.replaceChildren(grid);
+      return;
+    }
 
     if (variant === "detail") {
       const crumb = document.createElement("div");
@@ -4605,7 +4656,7 @@
     const silent = Boolean(opts.silent) && !navInFlight;
     if (!opts.livePulse) cancelQueuedRefresh();
     if (!silent) navInFlight = true;
-    const version = ++page, menu = menuPath();
+    const version = ++page, renderEpoch = epoch, menu = menuPath();
     drawMenu();
     if (!menu) {
       const legacyTarget = resolveLegacyProjectsRedirect(appPath());
@@ -4778,21 +4829,9 @@
       if (!sameRoute && !sameSeat) {
         const curView = $("nerv-view");
         if (curView) {
-          const hasExisting = Boolean(curView.firstElementChild) && !curView.querySelector(".nerv-skeleton-grid");
-          if (hasExisting && !reduced) {
-            curView.classList.add("nerv-view-leaving");
-            leaveSkeletonTimer = setTimeout(() => {
-              leaveSkeletonTimer = null;
-              if (page !== version || swapped || isAborted()) return;
-              runPageCleanups();
-              curView.classList.remove("nerv-view-leaving");
-              renderRouteSkeleton(curView, menu.id);
-            }, ROUTE_LEAVE_MS);
-          } else {
-            runPageCleanups();
-            curView.classList.remove("nerv-view-leaving");
-            renderViewSkeleton(curView, menu.id);
-          }
+          runPageCleanups();
+          curView.classList.remove("nerv-view-leaving");
+          renderRouteSkeleton(curView, menu.id, detail);
         }
       }
     }
@@ -4804,12 +4843,13 @@
       const extraQuery = activePlugin?.route?.buildQuery ? activePlugin.route.buildQuery(detail, opts) : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
+      const isStaleRender = () => page !== version || renderEpoch !== epoch || isAborted();
       let progressiveDashboardDraw = null;
       let progressiveDashboardMounted = false;
       const onDashboardProgress = (menu.id === "dashboard" && !silent) ? (partialSnapshot) => {
-        if (page !== version || isAborted()) return;
+        if (isStaleRender()) return;
         const applyPartial = (dashDraw) => {
-          if (page !== version || isAborted() || typeof dashDraw !== "function") return;
+          if (isStaleRender() || typeof dashDraw !== "function") return;
           clearRouteLeaveState();
           swapped = true;
           const partialSource = JSON.stringify(partialSnapshot);
@@ -4840,11 +4880,51 @@
           }).catch(() => {});
         }
       } : null;
+
+      let progressiveWorkDraw = null;
+      let progressiveWorkMounted = false;
+      const onWorkProgress = (work && !work.owner && !work.id && !silent) ? (partialBody, partialWorkData) => {
+        if (isStaleRender()) return;
+        const applyWorkPartial = (wDraw) => {
+          if (isStaleRender() || typeof wDraw !== "function") return;
+          clearRouteLeaveState();
+          swapped = true;
+          const payload = { ...(partialBody || {}), workData: partialWorkData };
+          const partialSource = JSON.stringify(payload);
+          if (!progressiveWorkMounted) {
+            const keepExisting = sameRoute && panels.size > 0 && $("nerv-view")?.dataset?.screen === menu.id;
+            if (!keepExisting) {
+              runPageCleanups();
+              replacingView = true;
+              $("nerv-view").replaceChildren();
+            }
+            $("nerv-view").dataset.screen = menu.id;
+            $("nerv-view").dataset.guideEdit = String(Boolean(manager && zone === "secure"));
+            progressiveWorkMounted = true;
+            drawSnapshot(wDraw, partialSource, detail, keepExisting);
+            replacingView = false;
+            mountedRoute = routeKey;
+            mountedWorkspace = workspaceID;
+          } else {
+            drawSnapshot(wDraw, partialSource, detail, true);
+          }
+        };
+        if (progressiveWorkDraw) {
+          applyWorkPartial(progressiveWorkDraw);
+        } else {
+          const wrapFn = workFeatureMod?.wrapRenderer || (typeof workRenderer === "function" ? workRenderer : null);
+          if (typeof wrapFn === "function") {
+            progressiveWorkDraw = wrapFn(work, () => {});
+            applyWorkPartial(progressiveWorkDraw);
+          }
+        }
+      } : null;
+
       const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts, onDashboardProgress)
         : request("/api/" + route + scope + extraQuery, reqOpts);
       const loadBodyAndWork = workFeatureMod?.loadScreenWork
-        ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts)
-        : (work && typeof loadScreenWithWork === "function" ? loadScreenWithWork(bodyRequest, work, scope, reqOpts) : bodyRequest.then(b => [b, null]));
+        ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts, onWorkProgress)
+        : (work && typeof loadScreenWithWork === "function" ? loadScreenWithWork(bodyRequest, work, scope, reqOpts, onWorkProgress) : bodyRequest.then(b => [b, null]));
       const [nativeDraw, [body, workData]] = await Promise.all([
         screen(menu.id),
         loadBodyAndWork,
@@ -4853,7 +4933,7 @@
       const draw = (work && workFeatureMod?.wrapRenderer)
         ? workFeatureMod.wrapRenderer(work, nativeDraw)
         : (work && typeof workRenderer === "function" ? workRenderer(work, nativeDraw) : nativeDraw);
-      if (page !== version || isAborted()) { clearRouteLeaveState(); return; }
+      if (isStaleRender()) { clearRouteLeaveState(); return; }
       clearRouteLeaveState();
       hideProgress();
       const nextIdx = menus.findIndex(m => m.id === menu.id);
@@ -4891,7 +4971,7 @@
       }
 
       const commitSwap = () => {
-        if (page !== version || isAborted()) return;
+        if (isStaleRender()) return;
         if (isStaleNonBlocking()) return;
         if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
             (opts.silent && isGuideFormProtected())) {
@@ -4904,7 +4984,7 @@
         if (sameSeat && hasActiveDirtyForm()) return;
         if (workData?.history) body.workData = workData;
         const source = JSON.stringify(body);
-        const update = (progressiveDashboardMounted || sameSeat || (opts.refreshing && sameRoute)) && panels.size > 0;
+        const update = (progressiveDashboardMounted || progressiveWorkMounted || sameSeat || (opts.refreshing && sameRoute)) && panels.size > 0;
         if (update && lastBody === source) return;
         if (!update) {
           runPageCleanups();
@@ -11825,8 +11905,46 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   // Only the combined list can be useful with one projection unavailable.
-  async function loadScreenWithWork(bodyRequest, work, scope, opts) {
-    const sources = [bodyRequest, work && loadWork(work, scope, opts)];
+  // CASE-NERV-1376: Progressive rendering — emits shell-first and per-projection partial snapshots via onProgress.
+  async function loadScreenWithWork(bodyRequest, work, scope, opts, onProgress) {
+    const workPromise = work && loadWork(work, scope, opts);
+    const sources = [bodyRequest, workPromise];
+    const canStream = typeof onProgress === "function" && Boolean(work) && !work.owner && !work.id;
+    if (canStream) {
+      const pending = new Set(["cases"]);
+      if (workPromise && work.tab !== "cases") pending.add("work");
+      let curBody = { cases: [], seats: {} };
+      let curWork = { history: { _progressivePending: Array.from(pending) } };
+      const isAborted = () => Boolean(opts?.signal?.aborted);
+      const emit = () => {
+        if (isAborted()) return;
+        const pList = Array.from(pending);
+        const hist = curWork && curWork.history ? { ...curWork.history } : {};
+        if (pList.length > 0) hist._progressivePending = pList;
+        else delete hist._progressivePending;
+        try { onProgress(curBody, { ...(curWork || {}), history: hist }, pList); } catch (_) {}
+      };
+      // Mount /work shell immediately before either projection settles
+      emit();
+      bodyRequest.then(val => {
+        curBody = val || {};
+        pending.delete("cases");
+        emit();
+      }, () => {
+        pending.delete("cases");
+        emit();
+      });
+      if (workPromise && work.tab !== "cases") {
+        workPromise.then(val => {
+          curWork = val || {};
+          pending.delete("work");
+          emit();
+        }, () => {
+          pending.delete("work");
+          emit();
+        });
+      }
+    }
     if (!work || work.owner || work.tab || work.id) return Promise.all(sources);
     const [body, combined] = await Promise.all(sources.map(source => source.then(value => ({value}), error => {
       if (!opts.signal?.aborted && (error.status >= 500 || error instanceof TypeError)) return {error};
@@ -12480,7 +12598,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         div.className = "work-view-host";
         root.append(div);
       });
-      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]);
+      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]) + JSON.stringify(history._progressivePending || null);
       if (host && host.__workVisualSig !== visualSig) {
         const staging = document.createElement("div");
         renderWork(staging, {...route, seatName, seatNames: names, workspaceId: activeWorkspace}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
@@ -12949,6 +13067,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       summary.textContent = activeFilters.length
         ? text("filteredCount") + " " + visible.length
         : text("resultCount").replace("{count}", String(visible.length));
+      const workPending = Array.isArray(history._progressivePending) && history._progressivePending.length > 0;
+      if (workPending) {
+        const pBadge = add(summaryMeta, "span", t("dashboard.loading", "Loading…"), "work-role-cue");
+        pBadge.dataset.workLoadingPartial = "true";
+        pBadge.setAttribute("aria-busy", "true");
+      }
       if (!owner && (!tab || tab === "runs")) {
         const roleCue = add(summaryMeta, "span", text(tab === "runs" ? "runsRoleHint" : "allRoleHint"), "work-role-cue");
         roleCue.dataset.roleSurface = tab === "runs" ? "runs" : "all";
@@ -13083,7 +13207,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (pages > 1) add(nav, "span", page + " / " + pages);
       if (page < pages) pageLink("next", page + 1);
     }
-    if (!visible.length && !history.partial) {
+    const isWorkPending = Array.isArray(history._progressivePending) && history._progressivePending.length > 0;
+    if (!visible.length && isWorkPending) {
+      const sk = add(list, "div", "", "dash-section-skeleton");
+      sk.dataset.workLoading = "true";
+      sk.setAttribute("aria-busy", "true");
+      sk.setAttribute("role", "status");
+      for (let i = 0; i < 3; i++) add(sk, "div", "", "dash-skeleton-row");
+    } else if (!visible.length && !history.partial) {
       const emptyBox = add(list, "div", "", "work-empty-state");
       emptyBox.dataset.emptyKind = activeFilters.length ? "filtered" : "initial";
       add(emptyBox, "p", activeFilters.length ? text("emptyFiltered") : text("empty"));

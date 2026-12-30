@@ -315,3 +315,290 @@ test('CASE-NERV-1376 (Browser): dashboard mounts shell immediately, renders fast
     await browser.close();
   }
 });
+
+test('CASE-NERV-1376 (Browser): /work progressive streaming, /releases·/companions·/inbox shell-first mount, fast route switch & workspace switch race guards (desktop & mobile)', async (t) => {
+  const pw = resolvePlaywright();
+  if (!pw) {
+    t.skip('playwright not installed in this environment');
+    return;
+  }
+  const chromePath = resolveChrome();
+  const browser = await pw.chromium.launch({
+    headless: true,
+    ...(chromePath ? { executablePath: chromePath } : {}),
+  });
+
+  const origin = 'http://127.0.0.1:19377';
+
+  async function runOtherScreensAndRace({ width, height, tag }) {
+    const context = await browser.newContext({
+      locale: 'ko-KR',
+      viewport: { width, height },
+      hasTouch: width <= 720,
+      reducedMotion: 'reduce',
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+
+    await page.addInitScript(() => {
+      localStorage.setItem('nerv.theme', 'light');
+      localStorage.setItem('nerv.lang', 'ko');
+    });
+
+    await page.routeWebSocket('**/api/stream?*', (ws) => {
+      ws.onMessage(() => {
+        ws.send(JSON.stringify({ type: 'stream.ready', zone: 'secure', cursors: {} }));
+      });
+    });
+
+    let workCasesGate = null;
+    let releaseWorkCases = null;
+    let workHistoryGate = null;
+    let releaseWorkHistory = null;
+    let slowReleasesGate = null;
+    let releaseSlowReleases = null;
+    let slowSeatsGate = null;
+    let releaseSlowSeats = null;
+    let slowInboxGate = null;
+    let releaseSlowInbox = null;
+    let wsAAgentsGate = null;
+    let releaseWsAAgents = null;
+
+    const resetWorkGates = () => {
+      workCasesGate = new Promise(r => { releaseWorkCases = r; });
+      workHistoryGate = new Promise(r => { releaseWorkHistory = r; });
+    };
+    resetWorkGates();
+
+    await page.route('**/*', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.origin !== origin) return route.abort();
+      const send = (json, status = 200) => route.fulfill({ status, json });
+      const wsParam = u.searchParams.get('workspace_id') || 'ws-a';
+
+      if (u.pathname === '/auth/options') return send({});
+      if (u.pathname === '/api/stream/ticket') return send({ ticket: 'tok-1376-2' });
+      if (u.pathname === '/api/menus') {
+        return send({
+          zone: 'secure',
+          role: 'admin',
+          manager: true,
+          can_operate: true,
+          workspace: { workspace_id: wsParam, name: wsParam, role: 'admin' },
+          workspaces: [
+            { workspace_id: 'ws-a', name: 'ws-a' },
+            { workspace_id: 'ws-b', name: 'ws-b' },
+          ],
+          menus: [
+            { id: 'dashboard', path: '/dashboard', title: '대시보드' },
+            { id: 'cases', path: '/work', title: '업무' },
+            { id: 'releases', path: '/releases', title: '릴리즈' },
+            { id: 'seats', path: '/companions', title: '컴패니언' },
+            { id: 'inbox', path: '/inbox', title: '결정 수신함' },
+            { id: 'agents', path: '/agents', title: '에이전트' },
+          ],
+        });
+      }
+      if (u.pathname === '/api/cases') {
+        if (workCasesGate) await workCasesGate;
+        const nowIso = new Date().toISOString();
+        return send({
+          zone: 'secure',
+          workspace_id: wsParam,
+          cases: [{
+            case_id: 'CASE-W1',
+            goal: '선도착 업무 케이스',
+            state: 'cell_running',
+            zone: 'secure',
+            workspace_id: wsParam,
+            assigned_seat: 'dev-1',
+            created_at: nowIso,
+            updated_at: nowIso,
+          }],
+          seats: { 'dev-1': { seat_id: 'dev-1', display_name: 'Dev 1' } },
+        });
+      }
+      if (u.pathname === '/api/work') {
+        if (workHistoryGate) await workHistoryGate;
+        const nowIso = new Date().toISOString();
+        const nextIso = new Date(Date.now() + 3600000).toISOString();
+        return send({
+          zone: 'secure',
+          workspace_id: wsParam,
+          items: [
+            { type: 'case', id: 'CASE-W1', title: '선도착 업무 케이스', seat_id: 'dev-1', status: 'cell_running', created_at: nowIso },
+            { type: 'routine', id: 'RT-SLOW-1', title: '후도착 정기 루틴', seat_id: 'dev-1', status: 'scheduled', next_run_at: nextIso },
+          ],
+          routines: [{
+            id: 'RT-SLOW-1',
+            routine_id: 'RT-SLOW-1',
+            title: '후도착 정기 루틴',
+            seat_id: 'dev-1',
+            enabled: true,
+            last_status: 'idle',
+            next_run_at: nextIso,
+          }],
+          runs: [],
+          seat_names: { 'dev-1': 'Dev 1' },
+        });
+      }
+      if (u.pathname === '/api/releases') {
+        if (slowReleasesGate) await slowReleasesGate;
+        return send({ zone: 'secure', workspace_id: wsParam, releases: [] });
+      }
+      if (u.pathname === '/api/seats') {
+        if (slowSeatsGate) await slowSeatsGate;
+        return send({ zone: 'secure', workspace_id: wsParam, seats: [], active_runs: [] });
+      }
+      if (u.pathname === '/api/inbox') {
+        if (slowInboxGate) await slowInboxGate;
+        return send({ zone: 'secure', workspace_id: wsParam, items: [] });
+      }
+      if (u.pathname === '/api/agents') {
+        if (wsParam === 'ws-a' && wsAAgentsGate) await wsAAgentsGate;
+        const sid = wsParam === 'ws-b' ? 'dev-fresh-ws-b' : 'dev-stale-ws-a';
+        return send({
+          zone: 'secure',
+          workspace_id: wsParam,
+          agents: [],
+          active_runs: [],
+          companion_workloads: [{
+            seat_id: sid,
+            display_name: sid,
+            delegate: 'codex',
+            model: 'gpt-5',
+            status: 'idle',
+            current_work: [],
+            recent_work: [],
+            upcoming_work: [],
+          }],
+        });
+      }
+      if (u.pathname === '/api/routines/runs') return send({ routines: [], runs: [], seats: [] });
+      if (u.pathname.startsWith('/api/')) return send({});
+      if (u.pathname.startsWith('/i18n/')) {
+        const f = path.join(i18nDir, path.basename(u.pathname));
+        if (fs.existsSync(f)) return route.fulfill({ path: f });
+      }
+      if (u.pathname === '/shell/shell.nocache.js') {
+        return route.fulfill({
+          contentType: 'application/javascript',
+          body: [
+            'window.NervConsole && window.NervConsole.register("cases", function(){});',
+            'window.NervConsole && window.NervConsole.register("releases", function(){ const v=document.getElementById("nerv-view"); if(v) v.innerHTML="<section data-rendered=\\"releases\\">Releases Ready</section>"; });',
+            'window.NervConsole && window.NervConsole.register("seats", function(){ const v=document.getElementById("nerv-view"); if(v) v.innerHTML="<section data-rendered=\\"seats\\">Companions Ready</section>"; });',
+            'window.NervConsole && window.NervConsole.register("inbox", function(){ const v=document.getElementById("nerv-view"); if(v) v.innerHTML="<section data-rendered=\\"inbox\\">Inbox Ready</section>"; });',
+            'window.NervConsole && window.NervConsole.start();'
+          ].join('\n'),
+        });
+      }
+      const file = path.join(webappDir, u.pathname);
+      if (u.pathname !== '/' && fs.existsSync(file) && fs.statSync(file).isFile()) {
+        return route.fulfill({ path: file });
+      }
+      if (/\.(?:js|mjs|css|json|svg|png|ico|woff2?)$/i.test(u.pathname)) {
+        return route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
+      }
+      return route.fulfill({ path: path.join(webappDir, 'index.html') });
+    });
+
+    try {
+      // Login directly on /work so /work progressive streaming runs on entry
+      await page.goto(origin + '/work', { waitUntil: 'load' });
+      await page.waitForFunction(() => {
+        const b = document.getElementById('connect');
+        return Boolean(b && !b.disabled && window.NervConsole);
+      }, { timeout: 8000 });
+      await page.evaluate(() => {
+        const tok = document.getElementById('token');
+        if (tok) { tok.value = 'dev-token'; tok.dispatchEvent(new Event('input', { bubbles: true })); }
+        document.getElementById('login-form')?.requestSubmit();
+      });
+
+      // 1. /work shell-first mount BEFORE either /api/cases or /api/work resolves
+      await page.waitForSelector('.work-view-host [data-work-loading="true"]', { timeout: 8000 });
+      // Release /api/cases first -> case row must render WHILE /api/work is still pending
+      releaseWorkCases();
+      await page.waitForSelector('.work-card[data-work-card-key="case:CASE-W1"]', { timeout: 8000 });
+      const workMid = await page.evaluate(() => ({
+        hasCase: Boolean(document.querySelector('.work-card[data-work-card-key="case:CASE-W1"]')),
+        stillPartialLoading: Boolean(document.querySelector('[data-work-loading-partial="true"]')),
+      }));
+      assert.equal(workMid.hasCase, true, `[${tag}] /work must render arrived cases before /api/work finishes`);
+      assert.equal(workMid.stillPartialLoading, true, `[${tag}] /work must show partial loading indicator while /api/work is pending`);
+
+      // Release /api/work -> routine appears and partial loading clears
+      releaseWorkHistory();
+      await page.waitForSelector('.work-card[data-work-card-key="routine:RT-SLOW-1"]', { timeout: 8000 });
+      await page.waitForFunction(() => !document.querySelector('[data-work-loading-partial="true"]'), { timeout: 5000 });
+      workCasesGate = null;
+      workHistoryGate = null;
+
+      // 2. /releases, /companions, /inbox shell-first immediate mount while API is delayed
+      slowReleasesGate = new Promise(r => { releaseSlowReleases = r; });
+      await page.evaluate(() => window.NervConsole.go('/releases'));
+      await page.waitForSelector('[data-progressive-shell="releases"] [data-shell-region="releases-pipeline"]', { timeout: 5000 });
+      releaseSlowReleases();
+      await page.waitForSelector('[data-rendered="releases"]', { timeout: 8000 });
+      slowReleasesGate = null;
+
+      slowSeatsGate = new Promise(r => { releaseSlowSeats = r; });
+      await page.evaluate(() => window.NervConsole.go('/companions'));
+      await page.waitForSelector('[data-progressive-shell="seats"] [data-shell-region="companions-workloads"]', { timeout: 5000 });
+      releaseSlowSeats();
+      await page.waitForSelector('[data-rendered="seats"]', { timeout: 8000 });
+      slowSeatsGate = null;
+
+      slowInboxGate = new Promise(r => { releaseSlowInbox = r; });
+      await page.evaluate(() => window.NervConsole.go('/inbox'));
+      await page.waitForSelector('[data-progressive-shell="inbox"] [data-shell-region="inbox-list"]', { timeout: 5000 });
+      releaseSlowInbox();
+      await page.waitForSelector('[data-rendered="inbox"]', { timeout: 8000 });
+      slowInboxGate = null;
+
+      // 3. Fast route switch race guard: start slow /dashboard -> switch to /work -> late /dashboard settles -> must NOT overwrite /work
+      wsAAgentsGate = new Promise(r => { releaseWsAAgents = r; });
+      await page.evaluate(() => window.NervConsole.go('/dashboard'));
+      await page.waitForSelector('.dash', { timeout: 5000 });
+      await page.evaluate(() => window.NervConsole.go('/work'));
+      await page.waitForSelector('.work-card[data-work-card-key="case:CASE-W1"]', { timeout: 8000 });
+      // Now resolve the stale /dashboard /api/agents response!
+      releaseWsAAgents();
+      await page.waitForTimeout(250);
+      const afterFastSwitch = await page.evaluate(() => ({
+        screen: document.getElementById('nerv-view')?.dataset?.screen || '',
+        hasWorkCard: Boolean(document.querySelector('.work-card[data-work-card-key="case:CASE-W1"]')),
+        hasDash: Boolean(document.querySelector('.dash')),
+      }));
+      assert.equal(afterFastSwitch.hasWorkCard, true, `[${tag}] stale /dashboard response must not overwrite /work`);
+      assert.equal(afterFastSwitch.hasDash, false, `[${tag}] stale /dashboard DOM must not appear on /work`);
+
+      // 4. Workspace switch (epoch) race guard: slow ws-a /dashboard -> switch to ws-b -> late ws-a settles -> ws-b stays intact
+      wsAAgentsGate = new Promise(r => { releaseWsAAgents = r; });
+      await page.evaluate(() => window.NervConsole.go('/dashboard?workspace=ws-a'));
+      await page.waitForSelector('.dash', { timeout: 5000 });
+      await page.evaluate(() => window.NervConsole.go('/dashboard?workspace=ws-b'));
+      await page.waitForSelector('tr[data-seat-workload="dev-fresh-ws-b"]', { timeout: 8000 });
+      // Resolve stale ws-a /api/agents late
+      releaseWsAAgents();
+      await page.waitForTimeout(250);
+      const afterWsSwitch = await page.evaluate(() => ({
+        hasFreshWsB: Boolean(document.querySelector('tr[data-seat-workload="dev-fresh-ws-b"]')),
+        hasStaleWsA: Boolean(document.querySelector('tr[data-seat-workload="dev-stale-ws-a"]')),
+        overflowPx: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+      }));
+      assert.equal(afterWsSwitch.hasFreshWsB, true, `[${tag}] ws-b workload must remain rendered`);
+      assert.equal(afterWsSwitch.hasStaleWsA, false, `[${tag}] stale ws-a response must never overwrite ws-b`);
+      assert.ok(afterWsSwitch.overflowPx <= 1, `[${tag}] horizontal overflow detected: ${afterWsSwitch.overflowPx}px`);
+    } finally {
+      await context.close();
+    }
+  }
+
+  try {
+    await runOtherScreensAndRace({ width: 1440, height: 900, tag: 'desktop-1440' });
+    await runOtherScreensAndRace({ width: 390, height: 844, tag: 'mobile-390' });
+  } finally {
+    await browser.close();
+  }
+});

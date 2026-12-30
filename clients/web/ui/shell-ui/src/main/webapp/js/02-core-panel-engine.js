@@ -378,8 +378,59 @@
     grid.className = "nerv-skeleton-grid nerv-skeleton-enter is-" + variant;
     grid.setAttribute("data-skeleton-screen", String(menuId || ""));
     grid.setAttribute("data-skeleton-variant", variant);
+    grid.setAttribute("data-progressive-shell", String(menuId || ""));
     grid.setAttribute("aria-busy", "true");
     grid.setAttribute("role", "status");
+
+    const makeProgressiveRegion = (regionKey, eyebrowText, headingText, lines) => {
+      const sec = document.createElement("section");
+      sec.className = "nerv-skeleton-card dash-box";
+      sec.setAttribute("data-shell-region", regionKey);
+      sec.setAttribute("data-dash-loading", "true");
+      sec.setAttribute("aria-busy", "true");
+      if (eyebrowText) {
+        const eb = document.createElement("p");
+        eb.className = "eyebrow";
+        eb.textContent = eyebrowText;
+        sec.appendChild(eb);
+      }
+      if (headingText) {
+        const h2 = document.createElement("h2");
+        h2.textContent = headingText;
+        sec.appendChild(h2);
+      }
+      const sk = document.createElement("div");
+      sk.className = "dash-section-skeleton";
+      for (const line of lines) sk.appendChild(makeSkeletonLine(line));
+      sec.appendChild(sk);
+      return sec;
+    };
+
+    const routeId = String(menuId || "");
+    if (!resolvedDetail && routeId === "releases") {
+      grid.append(
+        makeProgressiveRegion("releases-live", "RELEASE PIPELINE", t("menu.releases", "Releases & Deployments"), ["is-wide", "is-short"]),
+        makeProgressiveRegion("releases-pipeline", "CANDIDATES", t("dashboard.pipeline", "Release candidates"), ["is-wide", "is-wide", "is-short"])
+      );
+      viewEl.replaceChildren(grid);
+      return;
+    }
+    if (!resolvedDetail && (routeId === "seats" || routeId === "agents" || routeId === "companions")) {
+      grid.append(
+        makeProgressiveRegion("companions-workloads", "COMPANION WORKLOADS", t("agents.workloadTitle", "Companion Workload"), ["is-wide", "is-wide", "is-short"]),
+        makeProgressiveRegion("companions-list", "COMPANIONS", t("menu.seats", "Companions"), ["is-wide", "is-short"])
+      );
+      viewEl.replaceChildren(grid);
+      return;
+    }
+    if (!resolvedDetail && routeId === "inbox") {
+      grid.append(
+        makeProgressiveRegion("inbox-summary", "ACTION REQUIRED", t("menu.inbox", "Decision Inbox"), ["is-wide", "is-short"]),
+        makeProgressiveRegion("inbox-list", "PENDING DECISIONS", t("dashboard.actions", "Action Required"), ["is-wide", "is-wide", "is-short"])
+      );
+      viewEl.replaceChildren(grid);
+      return;
+    }
 
     if (variant === "detail") {
       const crumb = document.createElement("div");
