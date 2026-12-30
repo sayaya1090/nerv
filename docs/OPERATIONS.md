@@ -347,8 +347,13 @@ Git, Python 3.9+, Go, JDK, Node.js, curl과 콘솔 빌드 의존성을 갖춘 �
 ```sh
 candidate=$(git rev-parse HEAD)  # 릴리즈 계획의 후보 SHA와 대조
 GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" \
-  python3 scripts/verify-out-of-band.py "$candidate" v0.10.101 > drill.jsonl
+  python3 scripts/verify-out-of-band.py "$candidate" v0.10.101 \
+    --chrome-bin "${reviewed_chromium:?}" --tmp-root "${private_tmp_root:?}" > drill.jsonl
 ```
+
+`reviewed_chromium`에는 검토한 Chromium 또는 headless shell의 실행 파일 절대 경로를, `private_tmp_root`에는 쓰기 가능한 짧은 격리 디렉터리를 지정한다. 옵션을 생략하면 표준 설치 경로와 시스템 임시 디렉터리를 사용한다. macOS에서는 소켓용 하위 디렉터리까지 60바이트 이내로 제한한다. Node.js 22.4 이상과 초기화 스크립트·인증정보가 없는 훈련 전용 Gradle 환경을 사용한다.
+
+복제 전에 전용 프로필로 DevTools에 연결해 `Browser.getVersion` 응답을 확인한다. `devtools_ready` 이후에도 기존 UI 테스트를 전부 실행한다. 브라우저 실행 실패·시간 초과 시 경로, 실행 권한과 소켓 생성 가능 여부를 점검한다. 운영 환경변수 복사나 임시 Gradle init으로 우회하지 않는다.
 
 스크립트는 임시 로컬 복제본과 전용 HOME, 빈 상태 디렉터리, 루프백 포트를 사용한다. 동일 소스에 식별용 콘솔을 넣은 기준 서버를 종료하고 후보의 `nerv-self-deploy.sh run`으로 두 바이너리를 빌드·교체한다. 서비스 관리자 조회는 임시 명령으로, 재시작은 훈련용 신호로 대체한다. 복원 직전에 훈련 영수증으로 check-recovery를 실행한다. 서버 중단 중 백업과 두 바이너리의 버전·해시를 확인하고 정적 데모를 빌드한다. 별도 루프백 서버에 복사한 데모의 HTML, 모의 API, 콘솔 JS 응답을 원본과 대조한다. 새 서버의 헬스체크, 영수증, 내장 `console.js` 원본 대조를 거친 뒤 임시 환경을 삭제한다.
 
