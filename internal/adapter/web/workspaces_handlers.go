@@ -465,7 +465,7 @@ func (s *Server) serveWorkspaceSyncIssues(w http.ResponseWriter, r *http.Request
 		case "confluence", "argocd", "prometheus", "slack", "webhook":
 			continue
 		}
-		sum, pErr := s.svc.PullExternalConnector(r.Context(), c.Name)
+		sum, pErr := s.svc.PullWorkspaceConnector(r.Context(), ws.ID, c.Name)
 		if pErr != nil {
 			syncErrs = append(syncErrs, c.Name+": "+pErr.Error())
 			continue

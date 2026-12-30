@@ -185,10 +185,13 @@ func (s *Service) DeleteProject(ctx context.Context, projectID string) error {
 		return ErrProjectNotFound
 	}
 	s.cfgMu.RLock()
-	_, exists := s.projects[id]
+	project, exists := s.projects[id]
 	s.cfgMu.RUnlock()
 	if !exists {
 		return ErrProjectNotFound
+	}
+	if !s.permits(project.Zone, project.WorkspaceID, port.StageExecution) {
+		return ErrCapabilityDenied
 	}
 	if s.store != nil {
 		rels, err := s.ListReleases(ctx, zone.Secure)
@@ -212,6 +215,9 @@ func (s *Service) ValidateProject(ctx context.Context, projectID string) (Projec
 	p, ok := s.GetProject(projectID, zone.Secure)
 	if !ok {
 		return ProjectValidationReport{}, ErrProjectNotFound
+	}
+	if !s.permits(p.Zone, p.WorkspaceID, port.StageExecution, port.RepositoryAccess) || (p.CIConnector != "" || p.GitOpsConnector != "" || p.CanaryConnector != "") && !s.permits(p.Zone, p.WorkspaceID, port.ConnectorAccess) {
+		return ProjectValidationReport{}, ErrCapabilityDenied
 	}
 	rep := ProjectValidationReport{ProjectID: p.ProjectID, OK: true}
 	addCheck := func(name, status, msg string) {

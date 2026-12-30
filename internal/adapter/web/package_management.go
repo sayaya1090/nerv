@@ -24,7 +24,7 @@ const managementPath = "/api/package-management"
 // Reserved outside the workspace ID grammar. The policy CAS is separate from
 // per-workspace settings and never contains credentials or document data.
 const nodeScope = "@node"
-const policyScope = "@package-policy"
+const policyScope = port.PackagePolicyScope
 
 func validScopes(p port.BuiltinPackage) bool {
 	sc := p.Scopes
@@ -38,12 +38,14 @@ func validScopes(p port.BuiltinPackage) bool {
 }
 
 type installation struct {
-	Provider    string
-	Scopes      port.PackageScopes
-	CommandPath string
-	Allowed     bool
-	Versions    map[string]string
-	DataVersion int
+	LegacyRoutes []string              `json:"legacy_routes,omitempty"`
+	Operation    port.PackageOperation `json:"operation,omitempty"`
+	Provider     string
+	Scopes       port.PackageScopes
+	CommandPath  string
+	Allowed      bool
+	Versions     map[string]string
+	DataVersion  int
 	// Random approval identities must also have a live host grant.
 	Requests map[string]string
 }
@@ -109,7 +111,7 @@ func (s *Server) row(id, ws string, p registeredPackage, e installation) package
 	sc := p.info.Scopes
 	v := e.Versions[p.location(ws)]
 	row := packageRow{ID: id, Version: p.descriptor.Version, InstalledVersion: v, Installed: v != "", Manager: sc.Installation, Scopes: sc, Actions: []string{}}
-	if e.Scopes.Installation != "" && (e.Scopes != sc || e.CommandPath != p.info.CommandPath || e.Provider != p.provider) {
+	if e.Scopes.Installation != "" && (e.Operation != p.operation || !slices.Equal(e.LegacyRoutes, p.legacyRoutes) || e.Scopes != sc || e.CommandPath != p.info.CommandPath || e.Provider != p.provider) {
 		row.Reason = "scope_conflict"
 		return row
 	}
@@ -184,8 +186,20 @@ func (s *Server) projectPackages(ctx context.Context, scope port.FeatureScope, s
 				return err
 			}
 		}
+		old := state.Features[id]
 		delete(state.Features, id)
 		if !s.matchesPackageScope(scope, p) || !s.row(id, scope.Workspace, p, entries[id]).Active {
+			continue
+		}
+		if p.project != nil {
+			if entries[id].DataVersion != p.info.DataVersion {
+				continue
+			}
+			projected, err := p.project(p.descriptor, p.info.DataVersion, old)
+			if err != nil {
+				continue
+			}
+			state.Features[id] = projected
 			continue
 		}
 		state.Features[id] = port.FeatureSettings{Version: p.descriptor.Version, DataVersion: p.info.DataVersion, CommandPath: p.info.CommandPath, Selection: c.Selection{Enabled: true}}
@@ -253,7 +267,7 @@ func (s *Server) managePackages(w http.ResponseWriter, r *http.Request, ws strin
 		return
 	}
 	if e.Scopes.Installation == "" {
-		e = installation{Provider: p.provider, Scopes: p.info.Scopes, CommandPath: p.info.CommandPath, Versions: map[string]string{}, Requests: map[string]string{}, DataVersion: p.info.DataVersion}
+		e = installation{LegacyRoutes: p.legacyRoutes, Operation: p.operation, Provider: p.provider, Scopes: p.info.Scopes, CommandPath: p.info.CommandPath, Versions: map[string]string{}, Requests: map[string]string{}, DataVersion: p.info.DataVersion}
 	}
 	if e.Versions == nil || e.Requests == nil {
 		writeJSONError(w, 503, "invalid policy")
@@ -337,6 +351,7 @@ func (s *Server) managePackages(w http.ResponseWriter, r *http.Request, ws strin
 	}
 	for a := range s.featureApprovals {
 		if a.ID == id && e.Requests[a.Scope.Workspace] == "" {
+			s.executionGrants.Delete(a)
 			delete(s.featureApprovals, a)
 		}
 	}
@@ -349,6 +364,9 @@ func (s *Server) managePackages(w http.ResponseWriter, r *http.Request, ws strin
 			perms[permission] = true
 		}
 		s.featureApprovals[k] = featureApproval{p.generation, e.Requests[ws], perms}
+		if p.project != nil {
+			s.executionGrants.Store(k, executionGrant{epoch: e.Requests[ws], version: p.descriptor.Version, provider: p.provider, schema: p.info.DataVersion, scopes: p.info.Scopes})
+		}
 	}
 	s.notifyCapabilityUpdated(CapabilityUpdated{"capability.updated", 1, "secure", q.Get("workspace_id"), ""})
 	result = s.management(ws, state, entries)
@@ -396,6 +414,7 @@ func (s *Server) management(ws string, state port.SettingsSnapshot, entries poli
 func (s *Server) canActivate(ctx context.Context, ws string, p registeredPackage) bool {
 	scope := port.FeatureScope{Node: s.settingsNode(), Zone: zone.Secure, Workspace: ws}
 	saved, err := s.store.(port.FeatureSettingsStore).ReadFeatures(ctx, scope)
+	original := saved.Features[p.descriptor.ID]
 	if err != nil || s.projectPackages(ctx, scope, &saved) != nil {
 		return false
 	}
@@ -410,7 +429,20 @@ func (s *Server) canActivate(ctx context.Context, ws string, p registeredPackage
 		for _, permission := range p.descriptor.Permissions {
 			view.snap.Grants[permission] = true
 		}
-		valid = app.ResolveCapabilities(view.snap, map[string]c.Selection{p.descriptor.ID: {Enabled: true}}).Valid()
+		selection := c.Selection{Enabled: true}
+		if p.project != nil {
+			profile, err := p.project(p.descriptor, p.info.DataVersion, original)
+			if err != nil {
+				return
+			}
+			selection = profile.Selection
+			// Rebuild bindings with the proposed owner present. Otherwise a suspended
+			// dependent cannot see its existing repository when it is reapproved.
+			current := view.snap.Current
+			app.BindFeatureResources(&view.snap, snap)
+			maps.Copy(view.snap.Current, current)
+		}
+		valid = app.ResolveCapabilities(view.snap, map[string]c.Selection{p.descriptor.ID: selection}).Valid()
 	})
 	return valid
 }

@@ -31,7 +31,7 @@ type ResourcePolicy interface {
 type StagePolicy interface {
 	CheckTarget(capability.Snapshot) bool
 	CheckGeneric(capability.Snapshot) bool
-	CheckSettings(capability.Snapshot, map[string]FeatureSettings, delivery.Project, bool) bool
+	CheckSettings(capability.Snapshot, map[string]FeatureSettings, delivery.Project, bool, bool) bool
 	CheckCI(delivery.Project, workspace.Workspace, ExternalConnector) bool
 	CheckGates(delivery.Project, workspace.Workspace, ExternalConnector, bool) bool
 	Pinned(delivery.Release, string, delivery.Project) (delivery.Project, bool, bool)

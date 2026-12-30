@@ -1,5 +1,7 @@
 # 선택 기능의 호스트 조립과 이전 순서 · #1307
 
+후속 구현의 관리 모드 전환 조건과 데이터 보존 방법은 [소프트웨어 내장 패키지 v1](software-packages.md)에 기록했다.
+
 ## UI/UX 합의와 호환 범위
 
 UI/UX 협의 CASE-peer-41e8d40bf86569c97b370ded20862ccd에 따라 [패키지 v1](package-v1.md)과 [Capability v1](capability-v1.md)을 유지한다. 인증, 구역·워크스페이스 판정, 기본 업무, 원장 복구와 공통 셸은 패키지 없이 기동한다.

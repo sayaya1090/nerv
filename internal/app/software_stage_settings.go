@@ -14,6 +14,12 @@ import (
 // Caller holds cfgMu. A single catalog snapshot supplies the policy, target
 // and provider checks. Never replace a release's pinned gates with new defaults.
 func (s *Service) authorizeStageLocked(p delivery.Project, ws workspace.Workspace, rel *delivery.Release, id string) error {
+	if !s.permitsLocked(p.Zone, p.WorkspaceID, port.StageExecution, port.RepositoryAccess) {
+		return ErrCapabilityDenied
+	}
+	if rel != nil && !s.permitsLocked(rel.Zone, rel.WorkspaceID, port.ReleaseExecution) {
+		return ErrCapabilityDenied
+	}
 	catalog := s.capabilities.Catalog(c.Workspace, nil)
 	policy, ok := stagePolicy(catalog)
 	if !ok || !slices.Contains(ws.Repositories, p.RepoID) || strings.TrimSpace(s.repos[p.RepoID]) == "" {
@@ -49,7 +55,7 @@ func (s *Service) authorizeStageLocked(p delivery.Project, ws workspace.Workspac
 		}
 		settings = state.Features
 	}
-	if !policy.CheckSettings(snap, settings, p, autoMerge) || !policy.CheckGates(p, ws, s.connectors[p.CIConnector], autoMerge) {
+	if !policy.CheckSettings(snap, settings, p, autoMerge, s.permitsLocked(p.Zone, p.WorkspaceID, port.ConnectorAccess)) || !policy.CheckGates(p, ws, s.connectors[p.CIConnector], autoMerge) {
 		return ErrCapabilityDenied
 	}
 	return nil

@@ -107,6 +107,10 @@ type caseIdemEntry struct {
 }
 
 type Server struct {
+	onboarding       *capability.Registry
+	operations       map[port.PackageOperation]string
+	legacyRoutes     map[string]string
+	executionGrants  sync.Map
 	featureApprovals map[approvalKey]featureApproval
 	capabilities     *capability.Registry
 	bundleKey        string
@@ -278,9 +282,16 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 	if err := s.initSetupBootstrap(cfg); err != nil {
 		return nil, err
 	}
+	if err := s.prepareModules(cfg.Packages); err != nil {
+		s.Close()
+		return nil, err
+	}
 	if err := s.RegisterPackages(cfg.Packages...); err != nil {
 		s.Close()
 		return nil, err
+	}
+	if len(s.operations) > 0 {
+		svc.BindPackageExecution(s.executionAllowed)
 	}
 	s.registerRoutes()
 	if svc != nil && (svc.HasInvestigationEngine() || svc.HasBackMergeActions()) {

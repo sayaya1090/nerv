@@ -30,13 +30,16 @@ type PackageInfo struct {
 }
 
 type registeredPackage struct {
-	provider   string
-	managed    bool
-	descriptor c.Descriptor
-	generation uint64
-	info       PackageInfo
-	bundle     string
-	read       func(context.Context, port.FeatureScope) (json.RawMessage, error)
+	legacyRoutes []string
+	operation    port.PackageOperation
+	project      func(c.Descriptor, int, port.FeatureSettings) (port.FeatureSettings, error)
+	provider     string
+	managed      bool
+	descriptor   c.Descriptor
+	generation   uint64
+	info         PackageInfo
+	bundle       string
+	read         func(context.Context, port.FeatureScope) (json.RawMessage, error)
 }
 
 // RegisterPackages stages all resources before the registry commit. settingsMu
@@ -66,11 +69,19 @@ func (s *Server) RegisterPackages(ps ...port.BuiltinPackage) error {
 	ds := make([]c.Descriptor, 0, len(ps))
 	for _, p := range ps {
 		d := p.Feature
+		if p.Operation != "" && (s.operations[p.Operation] != d.ID || p.Scopes.Installation != "node" || p.Scopes.Execution != "workspace") {
+			return c.ErrInvalid
+		}
+		for op, owner := range s.operations {
+			if owner == d.ID && (p.Operation != op || !p.Managed || p.ProjectSettings == nil) {
+				return c.ErrInvalid
+			}
+		}
 		// A persisted owner cannot be replaced by switching to legacy grants or
 		// by assigning the same command to a different package after restart.
 		for id, entry := range policy {
 			if id == d.ID {
-				if !p.Managed || entry.Scopes != p.Scopes || entry.Provider != p.Provider || entry.CommandPath != p.CommandPath {
+				if !p.Managed || entry.Operation != p.Operation || !slices.Equal(entry.LegacyRoutes, p.LegacyRoutes) || entry.Scopes != p.Scopes || entry.Provider != p.Provider || entry.CommandPath != p.CommandPath {
 					return c.ErrInvalid
 				}
 			} else if p.CommandPath != "" && entry.CommandPath == p.CommandPath {
@@ -138,7 +149,7 @@ func (s *Server) RegisterPackages(ps ...port.BuiltinPackage) error {
 			title = id
 		}
 		info := PackageInfo{CommandPath: p.CommandPath, FallbackTitle: title, APIPath: prefix + "read", BundlePath: prefix + "bundle.js", Route: p.Route, Scopes: p.Scopes, DataVersion: p.DataVersion}
-		s.packages[id] = registeredPackage{provider: p.Provider, managed: p.Managed, descriptor: p.Feature.Clone(), generation: epochs[id], info: info, bundle: p.BundleJS, read: p.Read}
+		s.packages[id] = registeredPackage{legacyRoutes: slices.Clone(p.LegacyRoutes), operation: p.Operation, project: p.ProjectSettings, provider: p.Provider, managed: p.Managed, descriptor: p.Feature.Clone(), generation: epochs[id], info: info, bundle: p.BundleJS, read: p.Read}
 	}
 	return nil
 }
@@ -158,6 +169,7 @@ func (s *Server) unregisterPackageLocked(id string) bool {
 	delete(s.packages, id)
 	for k, a := range s.featureApprovals {
 		if k.ID == id && a.registration == p.generation {
+			s.executionGrants.Delete(k)
 			delete(s.featureApprovals, k)
 			ws := k.Scope.Workspace
 			if ws == nodeScope {

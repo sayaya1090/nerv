@@ -47,6 +47,7 @@ func (s *Server) SetFeatureApproval(scope port.FeatureScope, id string, permissi
 			}
 		}()
 	}
+	s.executionGrants.Delete(key)
 	delete(s.featureApprovals, key)
 	if len(permissions) == 0 {
 		return nil
@@ -100,7 +101,7 @@ func (s *Server) featureView(scope port.FeatureScope, mode string, admin bool, d
 	approvals := map[string]string{}
 	grants := map[string]bool{}
 	for _, d := range ds {
-		if pkg := s.packages[d.ID]; pkg.managed && !saved.Features[d.ID].Selection.Enabled {
+		if pkg := s.packages[d.ID]; scope.Workspace != "" && pkg.managed && !saved.Features[d.ID].Selection.Enabled {
 			continue
 		}
 		approval := s.featureApprovals[approvalKey{scope, d.ID}]
@@ -115,11 +116,11 @@ func (s *Server) featureView(scope port.FeatureScope, mode string, admin bool, d
 			approvals[d.ID] = approval.epoch
 		}
 		var info *PackageInfo
-		if pkg, ok := s.packages[d.ID]; ok && pkg.generation == epochs[d.ID] {
+		if pkg, ok := s.packages[d.ID]; scope.Workspace != "" && ok && pkg.generation == epochs[d.ID] {
 			copyInfo := pkg.info
 			info = &copyInfo
 		}
-		cat.Features = append(cat.Features, CapabilityFeature{Package: info, Descriptor: d, Configurable: admin && !s.packages[d.ID].managed, EffectiveState: "unknown", Reasons: []CapabilityDiagnostic{{Code: "not_evaluated", Message: "Activation has not been evaluated."}}})
+		cat.Features = append(cat.Features, CapabilityFeature{Package: info, Descriptor: d, Configurable: admin && (scope.Workspace == "" || !s.packages[d.ID].managed), EffectiveState: "unknown", Reasons: []CapabilityDiagnostic{{Code: "not_evaluated", Message: "Activation has not been evaluated."}}})
 	}
 	cat.GrantedPermissions = append(cat.GrantedPermissions, slices.Sorted(maps.Keys(grants))...)
 	snap := c.Snapshot{}
@@ -215,7 +216,11 @@ func (s *Server) resolveFeatureRequest(w http.ResponseWriter, r *http.Request, s
 			return
 		}
 	}
-	s.capabilities.WithRegistrations(mode, func(ds []c.Descriptor, epochs map[string]uint64) {
+	registry := s.capabilities
+	if scope.Workspace == "" {
+		registry = s.setupRegistry()
+	}
+	registry.WithRegistrations(mode, func(ds []c.Descriptor, epochs map[string]uint64) {
 		view := s.featureView(scope, mode, admin, ds, epochs, saved, resources)
 		if body == nil {
 			cat := view.cat

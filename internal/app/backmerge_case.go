@@ -62,6 +62,9 @@ func (s *Service) BackMergeReleasedBranchToMain(ctx context.Context, r delivery.
 }
 
 func (s *Service) runBackMerge(ctx context.Context, r delivery.Release, resume bool) (out ReleaseBackMergeResult) {
+	if !s.permits(r.Zone, r.WorkspaceID, port.ReleaseExecution, port.RepositoryAccess, port.ConnectorAccess) {
+		return ReleaseBackMergeResult{ReleaseID: r.ReleaseID, SkippedReason: "package unavailable"}
+	}
 	if r.BackMergeDisabled() {
 		return ReleaseBackMergeResult{ReleaseID: r.ReleaseID, SkippedReason: "disabled"}
 	}

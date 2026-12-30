@@ -10,7 +10,7 @@ import (
 
 // Saved settings can add gates but cannot replace release snapshots.
 // Resolve even a manual stage: saved provider pins can lose access too.
-func (policy Policy) CheckSettings(snap c.Snapshot, saved map[string]port.FeatureSettings, p delivery.Project, autoMerge bool) bool {
+func (policy Policy) CheckSettings(snap c.Snapshot, saved map[string]port.FeatureSettings, p delivery.Project, autoMerge, connectorAllowed bool) bool {
 	active := func(id string) bool {
 		f, exists := saved[id]
 		return slices.ContainsFunc(snap.Features, func(d c.Descriptor) bool {
@@ -35,7 +35,10 @@ func (policy Policy) CheckSettings(snap c.Snapshot, saved map[string]port.Featur
 	}
 	ci := opts["ci_gate"] == "enabled" || slices.ContainsFunc(p.Milestones, func(m delivery.ProjectMilestoneSpec) bool { return m.Mode == delivery.MilestoneModeCIAuto })
 	back := p.BackMergeMode == "case" || p.BackMergeMode == "actions"
-	if (ci || pr || back || autoMerge) && !active("connector") {
+	if !connectorAllowed && (p.CIConnector != "" || p.GitOpsConnector != "" || p.CanaryConnector != "") {
+		return false
+	}
+	if (ci || pr || back || autoMerge) && (!connectorAllowed || !active("connector")) {
 		return false
 	}
 	if pr {
