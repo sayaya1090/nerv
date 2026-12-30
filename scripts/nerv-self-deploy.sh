@@ -35,6 +35,11 @@ usage() {
   cat <<EOF
 Usage:
   $(basename "$0") check-service --bin-dir DIR [--service-label LABEL] [--systemd-unit UNIT]
+  $(basename "$0") prepare-baseline --bin-dir DIR [--service-label LABEL] [--systemd-unit UNIT]
+    Writes a separate pre-deployment backup. Requires NERV_RELEASE_ID, NERV_CANDIDATE_SHA,
+    NERV_INSTALLED_CLI_SHA256 and NERV_INSTALLED_WEB_SHA256 from trusted records.
+  $(basename "$0") check-baseline --bin-dir DIR [--service-label LABEL] [--systemd-unit UNIT]
+    Requires the same release and candidate plus NERV_BACKUP_MANIFEST_SHA256 from prepare-baseline.
   $(basename "$0") check-recovery --bin-dir DIR [--service-label LABEL] [--systemd-unit UNIT]
     Requires NERV_RELEASE_ID, NERV_CANDIDATE_SHA and NERV_BACKUP_MANIFEST_SHA256 from deployment evidence.
   $(basename "$0") run [--dry-run] [--state-dir DIR] [--service-label LABEL] [--systemd-unit UNIT] [--bin-dir DIR] [--health-url URL] [--env-file FILE]
@@ -608,10 +613,13 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$cmd" in
-  check-service|check-recovery)
+  check-service|check-recovery|prepare-baseline|check-baseline)
     [[ -n "$NERV_BIN_DIR" ]] || { echo "set --bin-dir explicitly" >&2; exit 1; }
     if [[ "$cmd" == "check-service" ]]; then
       guard_pair service "${NERV_BIN_DIR%/}/nerv" "" "" ""
+    elif [[ "$cmd" == "prepare-baseline" || "$cmd" == "check-baseline" ]]; then
+      [[ "$dry_run" == 0 ]] || { echo "unsupported --dry-run" >&2; exit 1; }
+      guard_pair "$cmd" "${NERV_BIN_DIR%/}/nerv" "${NERV_RELEASE_ID:-}" "${NERV_CANDIDATE_SHA:-}" "${NERV_BACKUP_MANIFEST_SHA256:-}"
     else
       guard_pair check "${NERV_BIN_DIR%/}/nerv" "${NERV_RELEASE_ID:-}" "${NERV_CANDIDATE_SHA:-}" "${NERV_BACKUP_MANIFEST_SHA256:-}"
     fi

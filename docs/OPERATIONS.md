@@ -303,6 +303,21 @@ bash scripts/nerv-self-deploy.sh check-recovery --bin-dir "${NERV_BIN_DIR:?}"
 
 기존 `.prev`에 `nerv.prev.json`이 없으면 복구 불가로 취급하며 다음 교체도 기본 중단한다. 직전 성공 기록과 현 설치 쌍을 독립 확인한 뒤 승인된 다음 배포 한 번에만 `NERV_ARCHIVE_LEGACY_BACKUP=1`을 전달한다. 기존 파일은 설치 디렉터리의 `unverified-*` 아래 실행 권한 없이 보존한다. 보존이나 새 백업 검증·영수증 기록 실패 시 교체 및 재시작을 중단하고 파일 상태를 재점검한다. 기존 백업에 영수증을 소급 발급하지 않는다. 검증한 현 설치본에서 새 백업을 생성하고 교체 성공 후 위 절차로 재확인한다.
 
+**영수증 없는 설치의 배포 전 백업 (#1321)**
+
+1. 운영 파일 쓰기 승인과 별개로 직전 정상 배포 기록에서 같은 빌드의 CLI·웹 SHA256을 확보하고 서비스 상태를 확인한다. 현 파일에서 계산한 값을 그대로 승인값으로 삼지 않는다. 독립 기록이 없으면 중단한다. 배포·복원과 동시에 실행하지 않는다.
+2. 위 서비스 등록값과 점검할 릴리즈의 `NERV_RELEASE_ID`, `NERV_CANDIDATE_SHA`를 설정한다. 승인된 설치본 해시를 각각 `NERV_INSTALLED_CLI_SHA256`, `NERV_INSTALLED_WEB_SHA256`으로 전달한다. 아래 첫 명령은 별도 쓰기 승인 후 한 번만 실행한다. 두 번째 명령은 읽기 전용이다.
+
+```sh
+bash scripts/nerv-self-deploy.sh prepare-baseline --bin-dir "${NERV_BIN_DIR:?}"
+# 출력의 backup_manifest_sha256을 후보 SHA와 함께 별도 기록한 뒤 그 값으로 검증
+NERV_BACKUP_MANIFEST_SHA256="${approved_baseline_manifest:?}" \
+  bash scripts/nerv-self-deploy.sh check-baseline --bin-dir "${NERV_BIN_DIR:?}"
+```
+
+3. 해시를 먼저 대조한 뒤 설치본의 버전·커밋 일치, 복사본 해시와 영수증 저장을 검증한다. 성공 시에만 설치 디렉터리의 `nerv.baseline-<후보 SHA>/`에 두 파일과 `nerv.prev.json`을 함께 공개한다. 같은 후보의 기존 디렉터리는 덮어쓰지 않는다. 오류 시 진행을 중단하고 승인 기록과 경로·용량을 점검한다. 기존 설치본과 레거시 백업은 변경하지 않으며 재시작하지 않는다.
+4. 이 기록은 교체 전 설치본 보존 증빙이다. 배포 복구 영수증으로 사용하거나 기존 파일 위에 복사하지 않는다. 기존 `check-recovery` 실패는 그대로 보고한다. 승인된 배포에서 생성한 별도 영수증으로만 교체 후 복구 검사를 수행한다.
+
 격리 회귀 검사는 `python3 -B -m unittest discover -s scripts -p 'test_self_deploy_guard.py' -v`로 실행한다.
 
 **운영 승격 전 독립 교체 훈련 (`out-of-band-deploy`)**
