@@ -157,7 +157,34 @@ def wait_for_pages(directory, sha, port, stopped):
     verify_pages(job, commit, sha, stopped, datetime.now(timezone.utc))
 
 
-def drill(home, sha, version, pages_evidence=None, offline=None, evidence_dir=None):
+def browser_preflight(env, home, chrome_bin):
+    if chrome_bin is None:
+        chrome_bin = next((Path(name) for name in (
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"
+        ) if Path(name).is_file()), None)
+    require(chrome_bin and chrome_bin.is_absolute() and chrome_bin.is_file()
+            and os.access(chrome_bin, os.X_OK), "expected a reviewed Chromium executable (--chrome-bin)")
+    tmp = home / "c"
+    if platform.system() == "Darwin":
+        # Leave space for Chromium's random subdirectory and SingletonSocket.
+        require(len(os.fsencode(tmp)) <= 60, "use a shorter private --tmp-root for Chromium sockets")
+    tmp.mkdir(mode=0o700)
+    env.update(CHROME_BIN=str(chrome_bin), NERV_CHROME_PATH=str(chrome_bin),
+               MAC_CHROMIUM_TMPDIR=str(tmp))
+    try:
+        result = sp.run(["node", ROOT / "clients/web/ui/test/drill-chromium.cjs"],
+                        cwd=home, env=env, timeout=25, capture_output=True, text=True)
+    except sp.TimeoutExpired:
+        raise RuntimeError("Chromium preflight timed out") from None
+    if result.returncode:
+        reason = next((line for line in result.stderr.splitlines()
+                       if re.fullmatch(r"Chrome [a-zA-Z ()0-9]+", line)), "Chromium unavailable")
+        raise RuntimeError("DevTools preflight failed: " + reason)
+    record("devtools_ready")
+
+
+def drill(home, sha, version, pages_evidence=None, offline=None, evidence_dir=None, chrome_bin=None):
     run_id = "drill-" + uuid.uuid4().hex
     record("start", run_id=run_id, sha=sha, version=version, host=platform.platform(),
            scope="isolated-local", github_publish=False)
@@ -169,6 +196,7 @@ def drill(home, sha, version, pages_evidence=None, offline=None, evidence_dir=No
     env.update(HOME=str(home), TMPDIR=str(home),
                JAVA_TOOL_OPTIONS=f'"-Djava.io.tmpdir={home}" -Dorg.gradle.caching=true',
                GIT_CONFIG_NOSYSTEM="1", NO_PROXY="127.0.0.1")
+    browser_preflight(env, home, chrome_bin)
     sp.run(["git", "clone", "-q", "--shared", "--no-checkout", ROOT, repo], env=env, check=True)
     opts = dict(cwd=repo, env=env)
     sp.run(["git", "checkout", "-q", "--detach", sha], check=True, **opts)
@@ -300,6 +328,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sha", help="full SHA of a trusted local commit")
     parser.add_argument("version")
+    parser.add_argument("--chrome-bin", type=Path, help="absolute path to reviewed Chromium executable")
+    parser.add_argument("--tmp-root", type=Path, help="short private parent for the isolated drill")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--pages-evidence", type=Path,
                         help="wait up to 30 min while stopped for exported job.json and commit.json")
@@ -331,5 +361,5 @@ if __name__ == "__main__":
             sys.exit(0)
     elif args.runner_image or args.replay or args.evidence_dir:
         parser.error("offline arguments require --offline-overview")
-    with tempfile.TemporaryDirectory(prefix="oob-") as tmp:
-        drill(Path(tmp).resolve(), args.sha, args.version, args.pages_evidence, offline, args.evidence_dir)
+    with tempfile.TemporaryDirectory(prefix="oob-", dir=args.tmp_root) as tmp:
+        drill(Path(tmp).resolve(), args.sha, args.version, args.pages_evidence, offline, args.evidence_dir, args.chrome_bin)

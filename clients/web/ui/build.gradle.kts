@@ -105,6 +105,7 @@ val uiUnitTest = tasks.register<Exec>("uiUnitTest") {
     val testFiles = fileTree("test") { include("*.test.*") }.files.sortedBy { it.name }
     check(testFiles.isNotEmpty()) { "No UI tests matched test/*.test.*" }
     inputs.files(testFiles)
+    inputs.file("test/drill-chromium.cjs")
     inputs.files(fileTree("test") { include("i18n-hardcoded-baseline.json") })
     inputs.files(fileTree("shell-ui/src/main/webapp") { include("console.js", "console.css", "js/*.js", "css/*.css", "packages/**") })
     inputs.files(i18nDirs.filter { it.isDirectory })
