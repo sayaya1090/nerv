@@ -51,13 +51,37 @@ final class IssueTriagePanel {
         return !str(iss, "resolution_kind").trim().isEmpty();
     }
 
+    private static String linkedIssue() {
+        String search = DomGlobal.window.location.search;
+        if (search == null || search.length() < 2) return "";
+        for (String part : search.substring(1).split("&")) {
+            if (!part.startsWith("issue=")) continue;
+            try {
+                return com.google.gwt.http.client.URL.decodeQueryString(part.substring(6));
+            } catch (IllegalArgumentException ignored) {
+                return "";
+            }
+        }
+        return "";
+    }
+
     void renderIssueTriagePanel(JSONObject payload, List<JSONObject> caseRows) {
+        String focus = linkedIssue();
         List<JSONObject> issues = new ArrayList<>();
         int activeIssues = 0;
         Set<String> presentAssignable = new LinkedHashSet<>();
         for (JSONValue v : values(payload, "issues")) {
             JSONObject iss = v.isObject();
-            if (iss == null || bool(iss, "archived")) continue;
+            if (iss == null) continue;
+            if (bool(iss, "archived")) continue;
+            if (!focus.isEmpty() && focus.equals(str(iss, "issue_id"))) {
+                host.issueFilters.clearSelection();
+                host.triageOpen = true;
+                host.issueUnassignedOnly = false;
+                host.issuePage = 0;
+                host.showClosedIssues = true;
+                host.issueSearchQuery = focus;
+            }
             issues.add(iss);
             String iid = str(iss, "issue_id");
             boolean finalized = isFinalizedIssueStatus(iss);
@@ -828,6 +852,9 @@ final class IssueTriagePanel {
         syncBulkRef[0] = syncBulkSelectionState;
 
         root().appendChild(panel);
+        if (!focus.isEmpty() && issueRows.containsKey(focus)) {
+            DomGlobal.requestAnimationFrame(ts -> panel.scrollIntoView());
+        }
     }
 
 
