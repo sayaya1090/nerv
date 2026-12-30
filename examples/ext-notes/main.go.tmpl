@@ -1,0 +1,40 @@
+// Copy into the standalone project created by nerv-plugin init.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+
+	"example.org/plugin/sdk"
+)
+
+var release plugin.Plugin
+
+func init() { release = plugin.Release(read, command) }
+
+type note struct {
+	Text string `json:"note"`
+}
+
+func read(host *plugin.Host, _ json.RawMessage) (any, error) {
+	return map[string]string{"workspace": host.Workspace().ID, "version": release.Version}, nil
+}
+
+func command(host *plugin.Host, payload json.RawMessage) (any, error) {
+	var value note
+	if json.Unmarshal(payload, &value) != nil || len(value.Text) > 256 || strings.TrimSpace(value.Text) == "" {
+		return nil, errors.New("invalid note")
+	}
+	if release.Version == "2.0.0" {
+		value.Text = strings.TrimSpace(value.Text)
+	}
+	return value, host.Put("note", value.Text)
+}
+
+func main() {
+	if release.Serve(os.Stdin, os.Stdout) != nil {
+		os.Exit(1)
+	}
+}
