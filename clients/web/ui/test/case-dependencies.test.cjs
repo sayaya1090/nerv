@@ -307,7 +307,13 @@ test('E2E browser regression (#1312·#1313 -> #1314 -> #1315 -> #1316): waiting,
       api.renderReleaseDepBadge(document.getElementById('case-list-badges'), { dependency_blocked: true, dependency_blocker_count: 1 });
       api.mountCaseDependencies(document.getElementById('case-dep-root'), 'CASE-NERV-1314');
       api.mountReleaseDependencies(document.getElementById('rel-dep-root'), 'REL-2026.12.30-v0.10.109');
-      await new Promise(r => setTimeout(r, 250));
+      // Both mounts fetch asynchronously and can take longer under parallel browser load.
+      const deadline = performance.now() + 5000;
+      while (!document.querySelector('#case-dep-root .dep-summary-bar') ||
+             !document.querySelector('#rel-dep-root .dep-blocking-path-row')) {
+        if (performance.now() >= deadline) throw new Error('Dependency panels did not render within 5s');
+        await new Promise(r => setTimeout(r, 25));
+      }
       return {
         listBadges: document.getElementById('case-list-badges').textContent,
         summary: document.querySelector('#case-dep-root .dep-summary-bar')?.textContent,

@@ -212,6 +212,12 @@ body.dock-side-right:not(.dock-collapsed) .lanes {
 .kanban-board.milestone-board > .lanes {
   gap: 12px;
 }
+/* Reserve room for localized milestone actions, including card and lane padding. */
+@media (min-width: 681px) {
+  .kanban-board.milestone-board > .lanes {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  }
+}
 .milestone-board md-filled-card.subcard {
   display: flex;
   flex-direction: column;

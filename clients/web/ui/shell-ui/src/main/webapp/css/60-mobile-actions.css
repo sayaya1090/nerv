@@ -67,6 +67,8 @@
   /* Selection is independent of the two commands. Keep both labels readable. */
   .inbox-batch-bar {
     display: grid;
+    grid-auto-rows: 1fr;
+    align-items: stretch;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
     gap: 8px;
   }

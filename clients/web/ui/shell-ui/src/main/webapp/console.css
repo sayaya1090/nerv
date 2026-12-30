@@ -2661,6 +2661,12 @@ body.dock-side-right:not(.dock-collapsed) .lanes {
 .kanban-board.milestone-board > .lanes {
   gap: 12px;
 }
+/* Reserve room for localized milestone actions, including card and lane padding. */
+@media (min-width: 681px) {
+  .kanban-board.milestone-board > .lanes {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  }
+}
 .milestone-board md-filled-card.subcard {
   display: flex;
   flex-direction: column;
@@ -14993,6 +14999,8 @@ md-text-button.inbox-drawer-link-btn {
   /* Selection is independent of the two commands. Keep both labels readable. */
   .inbox-batch-bar {
     display: grid;
+    grid-auto-rows: 1fr;
+    align-items: stretch;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
     gap: 8px;
   }
