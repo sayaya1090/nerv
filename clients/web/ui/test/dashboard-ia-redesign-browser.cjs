@@ -35,6 +35,10 @@ const FIXTURE = {
   ],
   cases: [
     {
+      case_id: 'CASE-BLK', goal: '결제 정산 워커 타임아웃 해소', state: 'blocked', zone: 'secure', workspace_id: 'ws-nerv', assigned_seat: 'orders-api',
+      retry_blocker: '검증 환경 준비 실패', dashboard: { checked: 1, last_at: '2026-12-26T09:10:00Z' }
+    },
+    {
       case_id: 'CASE-DELAY', goal: '장기 응답 지연 케이스', state: 'cell_running', zone: 'secure', workspace_id: 'ws-nerv', assigned_seat: 'orders-api',
       active_runs: [{ case_id: 'CASE-DELAY', run_id: 'RUN-D1', seat_id: 'orders-api', updated_at: '2026-12-20T00:00:00Z' }]
     }
@@ -83,7 +87,7 @@ const FIXTURE = {
   ]
 };
 
-async function openDashboard(browser, { width, height, theme = 'dark', lang = 'ko', mode = 'normal' }) {
+async function openDashboard(browser, { width, height, theme = 'dark', lang = 'ko', mode = 'normal', solveCalls = null }) {
   const context = await browser.newContext({
     locale: lang === 'en' ? 'en-US' : 'ko-KR',
     viewport: { width, height },
@@ -124,6 +128,15 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
           { id: 'agents', path: '/agents', title: lang === 'en' ? 'Runtime' : '런타임' }
         ]
       });
+    }
+    if (u.pathname.startsWith('/api/cases/') && u.pathname.endsWith('/solve') && route.request().method() === 'POST') {
+      if (Array.isArray(solveCalls)) {
+        solveCalls.push({ path: u.pathname, body: route.request().postDataJSON?.() || {} });
+      }
+      return send({ ok: true, async: true, case_id: 'CASE-BLK' });
+    }
+    if (mode === 'loading' && ['/api/inbox', '/api/cases', '/api/routines/runs', '/api/releases', '/api/agents'].includes(u.pathname)) {
+      await new Promise(r => setTimeout(r, 1400));
     }
     if (u.pathname === '/api/inbox') {
       if (mode === 'error') return send({ error: 'inbox unavailable' }, 500);
@@ -174,7 +187,7 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     if (form) form.requestSubmit();
   });
   await page.waitForSelector('.dash-signal-strip .dash-signal-item', { timeout: 12000 });
-  await page.waitForTimeout(300);
+  if (mode !== 'loading') await page.waitForTimeout(300);
   return { context, page };
 }
 
@@ -182,7 +195,8 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
   const browser = await chromium.launch({ headless: true });
   try {
     // 1. Desktop Dark (1440x900, KO)
-    const desk = await openDashboard(browser, { width: 1440, height: 900, theme: 'dark', lang: 'ko' });
+    const solveCalls = [];
+    const desk = await openDashboard(browser, { width: 1440, height: 900, theme: 'dark', lang: 'ko', solveCalls });
     const d = await desk.page.evaluate(() => {
       const strip = document.querySelector('.dash-signal-strip');
       const wl = document.querySelector('#companion-workloads-panel');
@@ -209,7 +223,9 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
         releasesOverflowY: relBody ? getComputedStyle(relBody).overflowY : '',
         liveBadgesCount: document.querySelectorAll('.dash-release-live-badges .dash-release-live-badge').length,
         visibleBlockersCount: document.querySelectorAll('.dash-releases .dash-blocker-item').length,
-        hasMoreBlockers: !!document.querySelector('.dash-releases .dash-blocker-more')
+        hasMoreBlockers: !!document.querySelector('.dash-releases .dash-blocker-more'),
+        blockedHasRetryBtn: !!document.querySelector('.dash-row[data-action-kind="blocked"] .dash-action-retry-btn[data-retry-case-id="CASE-BLK"]'),
+        blockedHasInspectLink: !!document.querySelector('.dash-row[data-action-kind="blocked"] .dash-action-link.is-secondary')
       };
     });
 
@@ -217,12 +233,18 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     assert.equal(d.stripAboveFold, true, 'Signal strip must be visible above the fold');
     assert.equal(d.stripAboveWorkloads, true, 'Signal strip must appear above Companion Workloads');
     assert.equal(d.flowSelectCount, 0, 'Heavy 3-dropdown Work Flow bar must not appear on /dashboard');
-    assert.equal(d.signals.actions.count, '6');
+    assert.equal(d.signals.actions.count, '7');
+    assert.match(d.signals.actions.href, /\/inbox(\?|$)/);
     assert.equal(d.signals.releaseBlocked.count, '1');
+    assert.match(d.signals.releaseBlocked.href, /\/releases\/REL-180(\?|$)/);
     assert.equal(d.signals.delayed.count, '1');
+    assert.match(d.signals.delayed.href, /\/work\/runs\?flow=1&status=delayed(&|$)/);
     assert.equal(d.signals.running.count, '2', 'Signal strip running count must match Companion Workloads (2)');
+    assert.match(d.signals.running.href, /\/work\/runs\?flow=1&status=running(&|$)/);
     assert.equal(d.signals.failed.count, '0');
+    assert.match(d.signals.failed.href, /\/work\/runs\?flow=1&status=failed(&|$)/);
     assert.equal(d.signals.failed.zero, 'true');
+    assert.match(d.signals.scheduled.href, /\/work\/runs\?flow=1&status=scheduled(&|$)/);
     assert.equal(d.visibleActionRows, 5, 'Action Required must display top 5 items without internal scroll');
     assert.equal(d.hasOverflowLink, true, 'Action Required must show overflow link when >5 actions');
     assert.notEqual(d.actionsOverflowY, 'auto', 'Action Required must not clip inside scrollable box');
@@ -230,6 +252,8 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     assert.equal(d.liveBadgesCount, 1, 'Releases must show live deployment as compact header badge');
     assert.equal(d.visibleBlockersCount, 2, 'Releases must show top 2 blocker lines');
     assert.equal(d.hasMoreBlockers, true, 'Releases must show +N more link for remaining blockers');
+    assert.equal(d.blockedHasRetryBtn, true, 'Blocked action must expose inline retry button');
+    assert.equal(d.blockedHasInspectLink, true, 'Blocked action must expose inspect cause link');
 
     if (CAPTURE_DIR) {
       await desk.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1398-after-desktop-top.png') });
@@ -241,6 +265,14 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     if (CAPTURE_DIR) {
       await desk.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1398-after-desktop-lower.png') });
     }
+
+    // Click inline retry on blocked case -> must POST /api/cases/CASE-BLK/solve
+    const retryBtn = desk.page.locator('.dash-action-retry-btn[data-retry-case-id="CASE-BLK"]').first();
+    await retryBtn.click();
+    await desk.page.waitForTimeout(250);
+    assert.equal(solveCalls.length >= 1, true, 'Clicking retry on blocked item must call POST /api/cases/CASE-BLK/solve');
+    assert.equal(solveCalls[0].path, '/api/cases/CASE-BLK/solve');
+    assert.equal(solveCalls[0].body.seat_id, 'orders-api');
 
     // Click quick review button on first approval item -> must open #inbox-drawer inline!
     const quickBtn = desk.page.locator('.dash-action-quick-btn').first();
@@ -260,6 +292,20 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     if (CAPTURE_DIR) {
       await desk.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1398-after-desktop-drawer.png') });
     }
+
+    // Close drawer and verify signal click navigates to filtered /work/runs?flow=1&status=delayed
+    await desk.page.keyboard.press('Escape');
+    await desk.page.waitForTimeout(150);
+    await desk.page.locator('.dash-signal-item[data-signal="delayed"]').click();
+    await desk.page.waitForFunction(() => location.pathname.endsWith('/work/runs') && new URLSearchParams(location.search).get('status') === 'delayed', { timeout: 8000 });
+    await desk.page.waitForSelector('.dash-flow .dash-row', { timeout: 8000 });
+    const filteredNav = await desk.page.evaluate(() => ({
+      search: location.search,
+      statusVal: document.querySelector('.dash-flow md-outlined-select[name="status"]')?.value || '',
+      rowsText: [...document.querySelectorAll('.dash-flow .dash-row')].map(el => el.textContent.trim()).join(' | ')
+    }));
+    assert.equal(filteredNav.statusVal, 'delayed', 'Clicking delayed signal must filter flow view to status=delayed');
+    assert.match(filteredNav.rowsText, /CASE-DELAY/, 'Filtered delayed flow view must list CASE-DELAY');
     await desk.context.close();
 
     // 2. Desktop Light (1440x900, EN)
@@ -290,7 +336,33 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     }
     await mob.context.close();
 
-    // 4. Empty & Error states verification
+    // 4. Mobile Light (390x844, EN)
+    const mobLightEn = await openDashboard(browser, { width: 390, height: 844, theme: 'light', lang: 'en' });
+    const ml = await mobLightEn.page.evaluate(() => ({
+      overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+      labels: [...document.querySelectorAll('.dash-signal-label')].map(e => e.textContent.trim()),
+      blockersVisible: [...document.querySelectorAll('.dash-releases .dash-blocker-item')].filter(el => getComputedStyle(el).display !== 'none').length
+    }));
+    assert.equal(ml.overflowX, false, 'Mobile light EN dashboard must not overflow horizontally');
+    assert.ok(ml.labels.includes('Release blocked'), 'Mobile light EN must render Release blocked label');
+    assert.equal(ml.blockersVisible, 2, 'Mobile light EN release blockers must be visible');
+    if (CAPTURE_DIR) {
+      await mobLightEn.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1398-after-mobile-light-en.png') });
+    }
+    await mobLightEn.context.close();
+
+    // 5. Loading, Empty & Error states verification
+    const loadCtx = await openDashboard(browser, { width: 1440, height: 900, theme: 'dark', lang: 'ko', mode: 'loading' });
+    const loadState = await loadCtx.page.evaluate(() => ({
+      stripBusy: document.querySelector('.dash-signal-strip')?.getAttribute('aria-busy') === 'true',
+      skeletonCount: document.querySelectorAll('.dash-section-skeleton[aria-busy="true"]').length,
+      signalHasEllipsis: [...document.querySelectorAll('.dash-signal-count')].some(el => el.textContent.trim() === '…')
+    }));
+    assert.equal(loadState.stripBusy, true, 'Loading state must mark signal strip aria-busy=true');
+    assert.ok(loadState.skeletonCount >= 1, 'Loading state must render section skeletons');
+    assert.equal(loadState.signalHasEllipsis, true, 'Loading state must show ellipsis while pending');
+    await loadCtx.context.close();
+
     const emptyCtx = await openDashboard(browser, { width: 1440, height: 900, theme: 'dark', lang: 'ko', mode: 'empty' });
     const emptyOk = await emptyCtx.page.evaluate(() => document.querySelectorAll('.dash-empty-state').length >= 2);
     assert.equal(emptyOk, true, 'Empty state must render structured .dash-empty-state in Actions & Releases');
@@ -301,7 +373,7 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     assert.equal(errOk, true, 'Error state must render structured .dash-error-state with inline Retry button');
     await errCtx.context.close();
 
-    console.log('CASE-NERV-1398 browser E2E PASSED (desktop dark/light KO/EN + mobile 390x844 + inline #inbox-drawer + empty/error states)');
+    console.log('CASE-NERV-1398 browser E2E PASSED (desktop dark/light KO/EN + mobile dark/light KO/EN + signal filter nav + blocked retry + inline #inbox-drawer + loading/empty/error states)');
   } finally {
     await browser.close();
   }

@@ -1609,6 +1609,17 @@
             quickBtn.dataset.openInboxDrawer = item.decisionId;
             quickBtn.onclick = () => openInboxDrawer(item.decisionId);
             link(actionLinks, item.next, item.path, "dash-action-link is-secondary");
+          } else if ((item.actionKind === "blocked" || item.actionKind === "failed") && item.caseId && canOperate && typeof solveCase === "function") {
+            const retryBtn = add(actionLinks, "button", "dash-action-link is-primary dash-action-retry-btn", t("dashboard.retry", "다시 시도"));
+            retryBtn.type = "button";
+            retryBtn.dataset.retryCaseId = item.caseId;
+            retryBtn.onclick = () => {
+              retryBtn.disabled = true;
+              Promise.resolve(solveCase(item.caseId, item.seatId || "")).finally(() => {
+                if (retryBtn.isConnected) retryBtn.disabled = false;
+              });
+            };
+            link(actionLinks, item.next + " →", item.path, "dash-action-link is-secondary");
           } else {
             link(actionLinks, item.next + " →", item.path, "dash-action-link is-primary");
           }

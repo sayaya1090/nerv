@@ -10072,11 +10072,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           prev.rank = Math.min(prev.rank, rank);
           if (!prev.decisionId && extra.decisionId) prev.decisionId = extra.decisionId;
           if (!prev.actionKind && extra.actionKind) prev.actionKind = extra.actionKind;
+          if (!prev.caseId && extra.caseId) prev.caseId = extra.caseId;
+          if (!prev.seatId && extra.seatId) prev.seatId = extra.seatId;
         } else {
           actions.set(key, {
             target, rank, label, reason, next, path, first, last, count, stage, timeKind,
             decisionId: extra.decisionId || "",
-            actionKind: extra.actionKind || ""
+            actionKind: extra.actionKind || "",
+            caseId: extra.caseId || "",
+            seatId: extra.seatId || ""
           });
         }
       }
@@ -10128,7 +10132,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const next = progress.next || [upstream && txt("finishStage"), meta.held ? txt("resume") : txt("inspect")].filter(Boolean).join(" · ");
           action(id, "blocked", meta.checked ? 1 : 2, txt("blocked"), reason, next, dashCase(id) + (target ? "?tab=runs" : ""),
             parseTime(meta.first_at || meta.last_at) || at, parseTime(meta.last_at) || at, meta.attempts || 1,
-            upstream ? "/releases/stages/" + encodeURIComponent(upstream) : "", "occurred", { actionKind: "blocked" });
+            upstream ? "/releases/stages/" + encodeURIComponent(upstream) : "", "occurred", {
+              actionKind: "blocked",
+              caseId: id,
+              seatId: c.assigned_seat || ""
+            });
         } else if (open && !active && failed && !["waiting", "queued", "ready", "decision"].includes(progress.state)) {
           const cause = recent.runtime_error || recent.headline || recent.status;
           const streak = [];
@@ -10138,7 +10146,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           action(id, cause, 2, txt("executionFailed"), cause, recent.run_id ? txt("history") : txt("inspect"),
             recent.run_id ? dashRun("case", dashCase(id), recent.run_id) : dashCase(id),
-            parseTime(streak.at(-1).created_at), at, streak.length, "", "occurred", { actionKind: "failed" });
+            parseTime(streak.at(-1).created_at), at, streak.length, "", "occurred", {
+              actionKind: "failed",
+              caseId: id,
+              seatId: c.assigned_seat || ""
+            });
         }
         const running = active;
         const status = running ? delayed(at) ? "delayed" : "running" : open && c.queued ? "scheduled" :
@@ -10278,11 +10290,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const work = Array.isArray(model?.work) ? model.work : [];
       const pipeline = Array.isArray(model?.pipeline) ? model.pipeline : [];
       const urgentActions = actions.filter(it => it.rank <= 0).length;
-      const blockedReleases = pipeline.filter(r => {
+      const blockedReleases = prioritizeReleases(pipeline.filter(r => {
         const tone = releaseStateTone(r);
         return tone === "failed" || tone === "blocked";
-      });
+      }));
       const failedReleases = blockedReleases.filter(r => releaseStateTone(r) === "failed").length;
+      const topBlockedReleasePath = blockedReleases[0]?.path || "/releases";
       const flowRunning = work.filter(w => w.status === "running").length;
       const wlRunning = countWorkloadsRunning(workloads);
       const runningCount = wlRunning > 0 ? Math.max(flowRunning, wlRunning) : flowRunning;
@@ -10304,7 +10317,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           count: blockedReleases.length,
           tone: blockedReleases.length > 0 ? (failedReleases > 0 ? "error" : "warn") : "neutral",
           zero: blockedReleases.length === 0,
-          path: hasReleasesMenu ? "/releases" : fallbackWork
+          path: hasReleasesMenu ? topBlockedReleasePath : fallbackWork
         },
         {
           key: "delayed",
@@ -10394,7 +10407,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           item.next,
           item.path,
           item.decisionId || "",
-          item.actionKind || ""
+          item.actionKind || "",
+          item.caseId || "",
+          item.seatId || ""
         ])
       });
 
@@ -12086,6 +12101,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             quickBtn.dataset.openInboxDrawer = item.decisionId;
             quickBtn.onclick = () => openInboxDrawer(item.decisionId);
             link(actionLinks, item.next, item.path, "dash-action-link is-secondary");
+          } else if ((item.actionKind === "blocked" || item.actionKind === "failed") && item.caseId && canOperate && typeof solveCase === "function") {
+            const retryBtn = add(actionLinks, "button", "dash-action-link is-primary dash-action-retry-btn", t("dashboard.retry", "다시 시도"));
+            retryBtn.type = "button";
+            retryBtn.dataset.retryCaseId = item.caseId;
+            retryBtn.onclick = () => {
+              retryBtn.disabled = true;
+              Promise.resolve(solveCase(item.caseId, item.seatId || "")).finally(() => {
+                if (retryBtn.isConnected) retryBtn.disabled = false;
+              });
+            };
+            link(actionLinks, item.next + " →", item.path, "dash-action-link is-secondary");
           } else {
             link(actionLinks, item.next + " →", item.path, "dash-action-link is-primary");
           }

@@ -552,7 +552,9 @@ test('CASE-NERV-1398: top operational signal strip aligns running count with wor
   // 1. Signal strip aligns running count with companion_workloads current_work even when flow work has 0 running
   const d = {
     at,
-    cases: [],
+    cases: [
+      { case_id: 'CASE-BLK', goal: 'Fix staging gate', state: 'blocked', zone: 'secure', assigned_seat: 'orders-api', retry_blocker: 'staging check failed', dashboard: { checked: 1 } }
+    ],
     routines: [],
     runs: [],
     inbox: [{ decision_id: 'DEC-1', case_id: 'CASE-18', kind: 'review', headline: 'Approve export', zone: 'secure', risk_tier: 'high' }],
@@ -566,8 +568,11 @@ test('CASE-NERV-1398: top operational signal strip aligns running count with wor
     ]
   };
   const m = model(d);
-  assert.equal(m.actions[0].decisionId, 'DEC-1', 'approval action must carry decisionId for inline inbox drawer');
-  assert.equal(m.actions[0].actionKind, 'approval');
+  const approvalAct = m.actions.find(a => a.actionKind === 'approval');
+  const blockedAct = m.actions.find(a => a.actionKind === 'blocked');
+  assert.equal(approvalAct?.decisionId, 'DEC-1', 'approval action must carry decisionId for inline inbox drawer');
+  assert.equal(blockedAct?.caseId, 'CASE-BLK', 'blocked action must carry caseId for inline retry');
+  assert.equal(blockedAct?.seatId, 'orders-api', 'blocked action must carry seatId for retry');
 
   const signals = context.NervDashboardModel.buildSignalStripItems({
     model: m,
@@ -579,19 +584,25 @@ test('CASE-NERV-1398: top operational signal strip aligns running count with wor
     hasWorkMenu: true
   });
   const byKey = Object.fromEntries(signals.map(s => [s.key, s]));
-  assert.equal(byKey.actions.count, 1);
+  assert.equal(byKey.actions.count, 2);
   assert.equal(byKey.actions.path, '/inbox');
   assert.equal(byKey.releaseBlocked.count, 1);
-  assert.equal(byKey.releaseBlocked.path, '/releases');
+  assert.equal(byKey.releaseBlocked.path, '/releases/REL-1', 'releaseBlocked signal must navigate directly to top blocked release');
+  assert.equal(byKey.delayed.path, '/work/runs?flow=1&status=delayed');
   assert.equal(byKey.running.count, 2, 'signal strip running count must align with companion_workloads current_work');
+  assert.equal(byKey.running.path, '/work/runs?flow=1&status=running');
   assert.equal(byKey.running.tone, 'info');
   assert.equal(byKey.failed.count, 0);
+  assert.equal(byKey.failed.path, '/work/runs?flow=1&status=failed');
   assert.equal(byKey.failed.zero, true);
   assert.equal(byKey.failed.tone, 'neutral');
+  assert.equal(byKey.scheduled.path, '/work/runs?flow=1&status=scheduled');
 
   // 2. Renderer & CSS contracts
   assert.match(dashJs, /renderPanel\(signalsSlot,\s*"dashboard-signals",\s*signalsSig/);
   assert.match(dashJs, /dash-action-quick-btn/);
+  assert.match(dashJs, /dash-action-retry-btn/);
+  assert.match(dashJs, /solveCase\(item\.caseId/);
   assert.match(dashJs, /openInboxDrawer\(item\.decisionId\)/);
   assert.match(dashJs, /dash-release-live-badges/);
   assert.match(dashCss, /\.dash-signal-grid\s*\{[^}]*grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\)/);
