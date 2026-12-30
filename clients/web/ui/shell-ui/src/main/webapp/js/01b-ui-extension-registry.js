@@ -347,6 +347,13 @@
       return false;
     }
 
+    const RAIL_GROUP_ORDER = Object.freeze({ workflow: 0, organization: 1, scope: 2 });
+
+    function railGroupRank(menuId) {
+      const g = railGroupForMenu(menuId);
+      return Object.prototype.hasOwnProperty.call(RAIL_GROUP_ORDER, g) ? RAIL_GROUP_ORDER[g] : 99;
+    }
+
     function resolveMenus(serverMenus) {
       const base = Array.isArray(serverMenus) ? serverMenus.filter(m => m && isPluginEnabled(m.id)) : [];
       const existingIds = new Set(base.map(m => m.id));
@@ -366,7 +373,12 @@
         });
       }
       extras.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-      return [...base, ...extras];
+      // CASE-NERV-1304: Stable-group by railGroup (workflow -> organization -> scope) so dynamically
+      // injected workflow packages stay inside the workflow section without duplicating group headers.
+      return [...base, ...extras]
+        .map((m, idx) => ({ m, idx, rank: railGroupRank(m.pluginId || m.id) }))
+        .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
+        .map(x => x.m);
     }
 
     function filterAcceptedServerMenus(serverMenus, knownEndpoints) {

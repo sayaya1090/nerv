@@ -71,16 +71,20 @@ test("CASE-NERV-1183: NERV brand headings & HUD accents (.eyebrow/.wire) coexist
   }
 });
 
-test("CASE-NERV-1213: #railNav, #railFoot, and #railBar navigation labels use --md-ref-typeface-brand serif font with tactical HUD group header contrast", () => {
+test("CASE-NERV-1213 / CASE-NERV-1304: #railNav, #railFoot, and #railBar navigation labels, supporting text, and rail group headers use --md-ref-typeface-brand serif font", () => {
   const kanbanCss = fs.readFileSync(path.join(CSS_DIR, "12-kanban-and-cards.css"), "utf8");
   const consoleCss = fs.readFileSync(path.join(WEBAPP_DIR, "console.css"), "utf8");
 
   assert.match(LAYOUT_CSS, /#railNav \.dest::part\(label\),\s*#railFoot \.dest::part\(label\)\s*\{[\s\S]*font-family:\s*var\(--md-ref-typeface-brand\);[\s\S]*font-weight:\s*600;/);
   assert.match(LAYOUT_CSS, /#railNav \.dest\[active\]::part\(label\),\s*#railFoot \.dest\[active\]::part\(label\)\s*\{[\s\S]*font-weight:\s*var\(--nerv-display-weight\);/);
-  assert.match(LAYOUT_CSS, /data-rail-group-label[\s\S]*font-family:\s*var\(--nerv-font-mono\);/);
+  assert.match(LAYOUT_CSS, /data-rail-group-label[\s\S]*font-family:\s*var\(--md-ref-typeface-brand\);/);
+  assert.match(LAYOUT_CSS, /#railNav \.dest::part\(supporting-text\),\s*#railFoot \.dest::part\(supporting-text\)[\s\S]*font-family:\s*var\(--md-ref-typeface-brand\);/);
+  assert.match(LAYOUT_CSS, /body\[nav="open"\] #rail \.sub\s*\{[\s\S]*font-family:\s*var\(--md-ref-typeface-brand\);/);
   assert.match(kanbanCss, /#railBar md-navigation-tab::part\(label\)\s*\{[\s\S]*font-family:\s*var\(--md-ref-typeface-brand\);[\s\S]*font-weight:\s*600;[\s\S]*text-overflow:\s*ellipsis;/);
   assert.match(kanbanCss, /#railBar md-navigation-tab\[active\]::part\(label\)\s*\{[\s\S]*font-weight:\s*var\(--nerv-display-weight\);/);
 
   assert.match(consoleCss, /#railNav \.dest::part\(label\),\s*#railFoot \.dest::part\(label\)\s*\{[\s\S]*font-family:\s*var\(--md-ref-typeface-brand\);/);
+  assert.match(consoleCss, /data-rail-group-label[\s\S]*font-family:\s*var\(--md-ref-typeface-brand\);/);
+  assert.match(consoleCss, /body\[nav="open"\] #rail \.sub\s*\{[\s\S]*font-family:\s*var\(--md-ref-typeface-brand\);/);
   assert.match(consoleCss, /#railBar md-navigation-tab::part\(label\)\s*\{[\s\S]*font-family:\s*var\(--md-ref-typeface-brand\);/);
 });

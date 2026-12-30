@@ -509,10 +509,10 @@ body[nav="open"] #railNav .dest.rail-group-start::before {
   content: attr(data-rail-group-label);
   display: block;
   padding: 0 12px 4px;
-  font-family: var(--nerv-font-mono);
+  font-family: var(--md-ref-typeface-brand);
   font-size: var(--md-sys-typescale-label-small-size);
   font-weight: var(--md-sys-typescale-title-small-weight);
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
   color: var(--md-sys-color-on-surface-variant);
   opacity: 0.78;
 }
@@ -529,6 +529,12 @@ body[nav="open"] #railNav .dest.rail-group-start::before {
 #railNav .dest[expanded]::part(label),
 #railFoot .dest[expanded]::part(label) {
   letter-spacing: -0.015em;
+}
+#railNav .dest::part(supporting-text),
+#railFoot .dest::part(supporting-text),
+#railNav .dest [slot="supporting-text"],
+#railFoot .dest [slot="supporting-text"] {
+  font-family: var(--md-ref-typeface-brand);
 }
 #railNav .dest[expanded]::part(label),
 #railNav .dest[expanded]::part(supporting-text),
@@ -548,7 +554,7 @@ body[nav="open"] #rail .sub {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-family: var(--nerv-font-mono);
+  font-family: var(--md-ref-typeface-brand);
   font-size: var(--md-sys-typescale-label-small-size);
   line-height: 1.35;
   color: var(--md-sys-color-on-surface-variant);
