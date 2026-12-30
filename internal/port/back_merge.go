@@ -20,6 +20,12 @@ type BackMergeActions interface {
 	ObserveBackMerge(context.Context, delivery.BackMergeMilestone) (delivery.BackMergeMilestone, error)
 }
 
+// BackMergeCIVerifier verifies the latest PR workflow and required job on an
+// exact head/base pair. Callers must recheck that pair before merging.
+type BackMergeCIVerifier interface {
+	VerifyBackMergeCI(context.Context, delivery.BackMergePolicy, GitHubPRDetail) error
+}
+
 // BackMergeReader returns only observed facts, never a replacement intent or execution receipt.
 type BackMergeReader interface {
 	InspectBackMerge(context.Context, string, delivery.BackMergeMilestone) (BackMergeObservation, error)

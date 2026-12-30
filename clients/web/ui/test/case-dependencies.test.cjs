@@ -8,7 +8,10 @@ const { spawn } = require('node:child_process');
 
 const repoRoot = path.resolve(__dirname, '../../../..');
 const webappDir = path.join(repoRoot, 'clients/web/ui/shell-ui/src/main/webapp');
+const i18nDir = path.join(repoRoot, 'clients/web/ui/shell-ui/src/main/i18n');
 const depModuleSrc = fs.readFileSync(path.join(webappDir, 'js/16b-case-dependencies.js'), 'utf8');
+const i18nKo = JSON.parse(fs.readFileSync(path.join(i18nDir, 'language.ko.json'), 'utf8'));
+const i18nEn = JSON.parse(fs.readFileSync(path.join(i18nDir, 'language.en.json'), 'utf8'));
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_BIN,
@@ -179,6 +182,14 @@ function makeContractServer() {
   <link rel="stylesheet" href="/console.css" />
   <script>
     (function() {
+      const __packs = { ko: ${JSON.stringify(i18nKo)}, en: ${JSON.stringify(i18nEn)} };
+      function t(key, fallback, vars) {
+        const l = String(document.documentElement.lang || 'ko').toLowerCase().startsWith('en') ? 'en' : 'ko';
+        const pack = __packs[l] || __packs.ko;
+        let text = Object.hasOwn(pack, key) ? String(pack[key]) : fallback;
+        if (vars) for (const [k, v] of Object.entries(vars)) text = text.split('{' + k + '}').join(String(v));
+        return text;
+      }
       ${depModuleSrc}
     })();
   </script>

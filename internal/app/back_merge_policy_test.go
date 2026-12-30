@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -41,12 +42,16 @@ type widgetActions struct {
 	actionFake
 	checks    int
 	automatic bool
+	revoked   bool
 }
 
 func (f *widgetActions) AllowsPublicPush() bool { return f.allowPush }
 func (f *widgetActions) AutoPR() bool           { return f.automatic }
 func (f *widgetActions) CheckBackMergePolicy(context.Context, delivery.BackMergePolicy) error {
 	f.checks++
+	if f.revoked {
+		return errors.New("policy unavailable")
+	}
 	return nil
 }
 func (f *widgetActions) GetPullRequestDetail(ctx context.Context, n int) (port.GitHubPRDetail, error) {
@@ -65,9 +70,12 @@ func TestProjectBackMergePolicy(t *testing.T) {
 		{"disabled", "forbidden", false, false, false}, {"disabled", "allowed", true, false, false},
 		{"case", "allowed", false, false, false}, {"actions", "allowed", false, false, false},
 		{"actions", "forbidden", true, false, true}, {"case", "forbidden", false, false, true},
+		{"case-ci", "allowed", false, false, false}, {"actions-ci", "allowed", false, false, false},
 		{"actions", "allowed", false, true, true}, {"", "allowed", true, false, true},
 	} {
 		t.Run(tc.mode+"-"+tc.usage, func(t *testing.T) {
+			strict := strings.HasSuffix(tc.mode, "-ci")
+			tc.mode = strings.TrimSuffix(tc.mode, "-ci")
 			ctx := t.Context()
 			store, e := jsonl.New(t.TempDir())
 			if e != nil {
@@ -75,15 +83,25 @@ func TestProjectBackMergePolicy(t *testing.T) {
 			}
 			f := &widgetActions{automatic: tc.auto}
 			f.name, f.target, f.allowPush, f.head = "gh", "example/widget", !tc.denied, strings.Repeat("a", 40)
+			verified := &verifiedCase{widgetCase: &widgetCase{f}}
 			restart := func() *Service {
 				var connector port.ExternalConnector = f
 				if tc.mode == "case" {
 					connector = &widgetCase{f}
+					if strict {
+						connector = verified
+					}
 				}
 				return NewService(store, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"gh": connector})
 			}
 			s := restart()
 			p := delivery.Project{Policy: &delivery.ReleasePolicy{ReleaseBranchPrefix: "ship/"}, ProjectID: "widget", RepoID: "widget", Zone: zone.Secure, CIConnector: "gh", DefaultBranch: "develop", BackMergeSettings: delivery.BackMergeSettings{BackMergeMode: tc.mode, PRUsage: tc.usage, BackMergeMethod: "merge", BackMergeWorkflow: "sync.yml", BackMergeCI: "verify.yml", BackMergeCheck: "quality-check"}}
+			if strict {
+				p.BackMergeVerification = delivery.BackMergeNervCI
+				if tc.mode == "case" {
+					p.BackMergeWorkflow = ""
+				}
+			}
 			s.WithProjects(map[string]delivery.Project{"widget": p})
 			r := delivery.Release{ProjectID: "widget", ReleaseID: "REL-2026.12.28-v2", Version: "v2.0.0", Title: "widget", Zone: zone.Secure, TargetRepoID: "widget", BaseBranch: "develop", ReleaseBranch: "ship/v2", TestSchedule: []delivery.TestMilestone{{MilestoneID: "gate", Title: "CI", Status: delivery.MilestonePassed, VerifiedSHA: f.head}}, Deployment: delivery.DeploymentPlan{Connector: "gh", Environment: delivery.EnvStaging, CandidateSHA: f.head, RollbackRef: "v1"}}
 			_, err := s.PlanRelease(ctx, r)
@@ -105,8 +123,27 @@ func TestProjectBackMergePolicy(t *testing.T) {
 					t.Fatal("case routing")
 				}
 				f.mergeSHA = strings.Repeat("c", 40)
+				f.revoked = true
+				if result := restart().BackMergeReleasedBranchToMain(ctx, current); result.Error == "" || len(f.createdPRs) != 0 {
+					t.Fatal("policy drift", result)
+				}
+				f.revoked = false
+				if strict {
+					for _, failure := range []string{"ci_running", "ci_failed", "ci_unknown", "head", "base", "tip"} {
+						verified.failure = failure
+						result := restart().runBackMerge(ctx, current, true)
+						if result.Merged || result.SkippedReason != "waiting" || len(f.mergedLog) != 0 || len(f.createdPRs) != 1 {
+							t.Fatal(failure, result)
+						}
+						pr := f.prs[result.PRNumber]
+						pr.HeadSHA = f.head
+						pr.BaseSHA = strings.Repeat("b", 40)
+						f.prs[result.PRNumber] = pr
+					}
+					verified.failure = ""
+				}
 				for range 2 {
-					result := restart().BackMergeReleasedBranchToMain(ctx, current)
+					result := restart().runBackMerge(ctx, current, true)
 					if !result.Merged || len(f.createdPRs) != 1 || len(f.mergedLog) != 1 || f.dispatch != 0 {
 						t.Fatal(result, len(f.createdPRs), len(f.mergedLog))
 					}
@@ -128,6 +165,16 @@ func TestProjectBackMergePolicy(t *testing.T) {
 				t.Fatal(got.BackMerge)
 			}
 			forged := *got.BackMerge
+			if strict {
+				if forged.Verification != delivery.BackMergeNervCI {
+					t.Fatal("verification lost")
+				}
+				forged.Verification = ""
+				if gateMatches(got, forged) {
+					t.Fatal("verification drift")
+				}
+				forged = *got.BackMerge
+			}
 			forged.Repo = "other/widget"
 			if gateMatches(got, forged) {
 				t.Fatal("repository drift")
@@ -140,6 +187,12 @@ func TestProjectBackMergePolicy(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			f.revoked = true
+			step("")
+			if f.dispatch != 0 || readBackMergeRelease(t, s, r).BackMerge.Status != "policy_unavailable" {
+				t.Fatal("dispatch despite policy drift")
+			}
+			f.revoked = false
 			step("")
 			step("ci_running")
 			step("approval")
@@ -159,4 +212,33 @@ func TestProjectBackMergePolicy(t *testing.T) {
 			}
 		})
 	}
+}
+
+type verifiedCase struct {
+	*widgetCase
+	failure string
+}
+
+func (f *verifiedCase) BranchHead(ctx context.Context, branch string) (string, error) {
+	if branch == "develop" && f.failure != "tip" {
+		return strings.Repeat("b", 40), nil
+	}
+	return f.head, nil
+}
+func (f *verifiedCase) VerifyBackMergeCI(ctx context.Context, p delivery.BackMergePolicy, pr port.GitHubPRDetail) error {
+	if p.BackMergeCI != "verify.yml" || p.BackMergeCheck != "quality-check" || pr.HeadSHA != f.head {
+		return errors.New("binding_error")
+	}
+	switch f.failure {
+	case "head":
+		pr.HeadSHA = strings.Repeat("e", 40)
+	case "base":
+		pr.BaseSHA = strings.Repeat("f", 40)
+	case "", "tip":
+		return nil
+	default:
+		return errors.New(f.failure)
+	}
+	f.prs[pr.Number] = pr
+	return nil
 }

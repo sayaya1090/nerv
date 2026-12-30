@@ -539,6 +539,10 @@
     "scope_mismatch",
     "connector_permission",
     "branch_unprotected",
+    "branch_protected",
+    "back_merge_environment_unavailable",
+    "nerv_ci_private_required",
+    "nerv_ci_check_missing",
     "required_check_missing",
     "workflow_unavailable",
     "back_merge_policy_mismatch",
@@ -587,8 +591,8 @@
       if (prUsage === "forbidden" && bmMode && bmMode !== "disabled") {
         errs.push({fieldId: bmModeKey, msgKey: "setup.val.stageForbiddenBackMerge"});
       }
-      if (bmMode === "actions") {
-        if (!bmWf) errs.push({fieldId: bmWfKey, msgKey: "setup.val.stageBmWorkflowRequired"});
+      if (bmMode === "actions" || (bmMode === "case" && r.back_merge_verification === "nerv_ci")) {
+        if (bmMode === "actions" && !bmWf) errs.push({fieldId: bmWfKey, msgKey: "setup.val.stageBmWorkflowRequired"});
         if (!bmCi) errs.push({fieldId: bmCiKey, msgKey: "setup.val.stageBmCiRequired"});
         if (!bmCheck) errs.push({fieldId: bmCheckKey, msgKey: "setup.val.stageBmCheckRequired"});
       }
@@ -629,12 +633,13 @@
     };
     if (bmMode === "case" || bmMode === "actions") {
       stage.back_merge_method = "merge";
+      if (row.back_merge_verification) stage.back_merge_verification = row.back_merge_verification;
     }
-    if (bmMode === "actions") {
+    if (bmMode === "actions" || stage.back_merge_verification === "nerv_ci") {
       const bmWf = String(row.back_merge_workflow ?? "").trim();
       const bmCi = String(row.back_merge_ci ?? "").trim();
       const bmCheck = String(row.back_merge_check ?? "").trim();
-      if (bmWf) stage.back_merge_workflow = bmWf;
+      if (bmMode === "actions" && bmWf) stage.back_merge_workflow = bmWf;
       if (bmCi) stage.back_merge_ci = bmCi;
       if (bmCheck) stage.back_merge_check = bmCheck;
     }
@@ -725,6 +730,7 @@
       if (rest === "upstream_targets") return {stepId: "stages", fieldId: `prov-stage-upstreams-${idx}`, openAdvancedIndex: -1};
       if (rest === "pr_usage") return {stepId: "stages", fieldId: `prov-stage-pr-${idx}`, openAdvancedIndex: -1};
       if (rest === "back_merge_mode" || rest === "back_merge_method") return {stepId: "stages", fieldId: `prov-stage-bm-mode-${idx}`, openAdvancedIndex: -1};
+      if (rest === "back_merge_verification") return {stepId: "stages", fieldId: `prov-stage-bm-verification-${idx}`, openAdvancedIndex: -1};
       if (rest === "back_merge_workflow") return {stepId: "stages", fieldId: `prov-stage-bm-wf-${idx}`, openAdvancedIndex: -1};
       if (rest === "back_merge_ci") return {stepId: "stages", fieldId: `prov-stage-bm-ci-${idx}`, openAdvancedIndex: -1};
       if (rest === "back_merge_check") return {stepId: "stages", fieldId: `prov-stage-bm-check-${idx}`, openAdvancedIndex: -1};

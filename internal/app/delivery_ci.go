@@ -205,20 +205,24 @@ func (s *Service) collectCaseResolvedDecisions(ctx context.Context) (map[string]
 		if c.Zone == zone.Open {
 			openCaseIDs[c.ID] = true
 		}
-		for decID, d := range c.Decisions {
-			if d.Resolved && d.SelectedOption != "" {
-				resolved[decID] = delivery.VerifiedDecision{
-					DecisionID:     decID,
-					CaseID:         cid,
-					Kind:           string(d.Kind),
-					RefID:          d.RefID,
-					TargetSHA:      strings.TrimSpace(d.TargetSHA256),
-					SelectedOption: d.SelectedOption,
-				}
+		addCaseDecisions(resolved, cid, c)
+	}
+	return resolved, openCaseIDs, nil
+}
+
+func addCaseDecisions(resolved map[string]delivery.VerifiedDecision, cid string, c *caseflow.Case) {
+	for decID, d := range c.Decisions {
+		if d.Resolved && d.SelectedOption != "" {
+			resolved[decID] = delivery.VerifiedDecision{
+				DecisionID:     decID,
+				CaseID:         cid,
+				Kind:           string(d.Kind),
+				RefID:          d.RefID,
+				TargetSHA:      strings.TrimSpace(d.TargetSHA256),
+				SelectedOption: d.SelectedOption,
 			}
 		}
 	}
-	return resolved, openCaseIDs, nil
 }
 
 // applyReleaseDecisionReplay updates single-use consumption/revocation state on resolved decisions
@@ -268,11 +272,14 @@ func (s *Service) applyReleaseDecisionReplay(evType ledger.Type, r delivery.Rele
 	}
 }
 
-func applyGlobalDecisionReplay(ev ledger.Event, pending map[string]caseflow.DecisionItem, resolved map[string]delivery.VerifiedDecision) {
+func applyGlobalDecisionReplay(ev ledger.Event, pending map[string]caseflow.DecisionItem, resolved map[string]delivery.VerifiedDecision) error {
 	switch ev.Type {
 	case ledger.DecisionRequested:
 		var d caseflow.DecisionItem
-		if json.Unmarshal(ev.Data, &d) == nil && d.DecisionID != "" {
+		if err := json.Unmarshal(ev.Data, &d); err != nil {
+			return err
+		}
+		if d.DecisionID != "" {
 			if d.Zone == "" {
 				d.Zone = ev.Zone
 			}
@@ -280,7 +287,10 @@ func applyGlobalDecisionReplay(ev ledger.Event, pending map[string]caseflow.Deci
 		}
 	case ledger.DecisionResolved:
 		var p decisionResolvedPayload
-		if json.Unmarshal(ev.Data, &p) == nil && p.DecisionID != "" {
+		if err := json.Unmarshal(ev.Data, &p); err != nil {
+			return err
+		}
+		if p.DecisionID != "" {
 			if d, ok := pending[p.DecisionID]; ok {
 				d.Resolved = true
 				d.SelectedOption = p.Action
@@ -296,43 +306,14 @@ func applyGlobalDecisionReplay(ev ledger.Event, pending map[string]caseflow.Deci
 			}
 		}
 	}
+	return nil
 }
 
 // AllResolvedDecisions collects target-bound VerifiedDecisions (including Kind, RefID, CaseID,
 // SelectedOption, and single-use consumption tracking across global release events) so an approval
 // can NEVER be replayed across Releases, Milestones, or wrong DecisionKinds!
 func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]delivery.VerifiedDecision, error) {
-	resolved, _, err := s.collectCaseResolvedDecisions(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	// Scan global ledgers to replay global release decisions and mark decisions already consumed
-	// by deployed/rolled-back releases or waived milestones.
-	// If a milestone that previously consumed a waive decision later transitions away from `waived`
-	// (e.g. `waived -> failed`), permanently revoke that waive decision so it can NEVER be reused!
-	activeWaiveByTarget := make(map[string]string)
-	globalPending := make(map[string]caseflow.DecisionItem)
-	for _, z := range []zone.Zone{zone.Open, zone.Secure} {
-		evs, err := s.store.ReadGlobal(ctx, zone.Secure, z, 0)
-		if err != nil {
-			return nil, err
-		}
-		for _, ev := range evs {
-			switch ev.Type {
-			case ledger.DecisionRequested, ledger.DecisionResolved:
-				if z == zone.Secure {
-					applyGlobalDecisionReplay(ev, globalPending, resolved)
-				}
-			case ledger.ReleaseTestUpdated, ledger.ReleasePlanned, ledger.ReleaseDeployed, ledger.ReleaseRolledBack:
-				var r delivery.Release
-				if json.Unmarshal(ev.Data, &r) == nil {
-					s.applyReleaseDecisionReplay(ev.Type, r, resolved, activeWaiveByTarget)
-				}
-			}
-		}
-	}
-	return resolved, nil
+	return s.projCache.decisions.read(ctx, s)
 }
 
 // OrderedInbox returns pending DecisionItems sorted deterministically alongside a 6-hex snapshot token
@@ -460,7 +441,9 @@ func (s *Service) loadReleaseGlobalSnapshot(ctx context.Context) (consistentDeli
 				}
 			case ledger.DecisionRequested, ledger.DecisionResolved:
 				if z == zone.Secure {
-					applyGlobalDecisionReplay(ev, snap.globalDecs, snap.resolved)
+					if err := applyGlobalDecisionReplay(ev, snap.globalDecs, snap.resolved); err != nil {
+						return snap, err
+					}
 				}
 			case ledger.ReleasePlanned, ledger.ReleaseTestUpdated, ledger.ReleaseDeployed, ledger.ReleaseRolledBack:
 				var r delivery.Release
@@ -527,7 +510,9 @@ func (s *Service) loadConsistentDeliverySnapshot(ctx context.Context) (consisten
 			switch ev.Type {
 			case ledger.DecisionRequested, ledger.DecisionResolved:
 				if z == zone.Secure {
-					applyGlobalDecisionReplay(ev, globalPending, snap.resolved)
+					if err := applyGlobalDecisionReplay(ev, globalPending, snap.resolved); err != nil {
+						return snap, err
+					}
 				}
 			case ledger.IssueHandlingSet:
 				var change issueHandlingChange
