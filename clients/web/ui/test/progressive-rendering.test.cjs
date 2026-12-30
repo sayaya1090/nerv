@@ -107,6 +107,7 @@ test('CASE-NERV-1376 (Browser): dashboard mounts shell immediately, renders fast
     headless: true,
     ...(chromePath ? { executablePath: chromePath } : {}),
   });
+  t.signal?.addEventListener('abort', () => { browser.close().catch(() => {}); });
 
   const origin = 'http://127.0.0.1:19376';
   const captureDir = process.env.CAPTURE_DIR || '';
@@ -331,6 +332,7 @@ test('CASE-NERV-1376 (Browser): /work progressive streaming, /releases·/compani
     headless: true,
     ...(chromePath ? { executablePath: chromePath } : {}),
   });
+  t.signal?.addEventListener('abort', () => { browser.close().catch(() => {}); });
 
   const origin = 'http://127.0.0.1:19377';
 
@@ -585,11 +587,17 @@ test('CASE-NERV-1376 (Browser): /work progressive streaming, /releases·/compani
       assert.equal(afterFastSwitch.hasWorkCard, true, `[${tag}] stale /dashboard response must not overwrite /work`);
       assert.equal(afterFastSwitch.hasDash, false, `[${tag}] stale /dashboard DOM must not appear on /work`);
 
-      // 4. Workspace switch (epoch) race guard: slow ws-a /dashboard -> switch to ws-b -> late ws-a settles -> ws-b stays intact
+      // 4. Workspace switch (epoch) race guard: slow ws-a /dashboard -> switch #active-workspace to ws-b -> late ws-a settles -> ws-b stays intact
       wsAAgentsGate = new Promise(r => { releaseWsAAgents = r; });
-      await page.evaluate(() => window.NervConsole.go('/dashboard?workspace=ws-a'));
+      await page.evaluate(() => window.NervConsole.go('/dashboard'));
       await page.waitForSelector('.dash', { timeout: 5000 });
-      await page.evaluate(() => window.NervConsole.go('/dashboard?workspace=ws-b'));
+      await page.evaluate(() => {
+        const sel = document.getElementById('active-workspace');
+        if (sel) {
+          sel.value = 'ws-b';
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      });
       await page.waitForSelector('tr[data-seat-workload="dev-fresh-ws-b"]', { timeout: 8000 });
       // Resolve stale ws-a /api/agents late
       releaseWsAAgents();
