@@ -4,7 +4,10 @@
     "releases": {
       "css_path": "/packages/releases/bundle.css",
       "css_hash": "e44d082f58a3",
-      "css_bytes": 40739
+      "css_bytes": 40739,
+      "esm_path": "/packages/releases/bundle.mjs",
+      "esm_hash": "858970383e88",
+      "esm_bytes": 8514
     },
     "cases": {
       "css_path": "/packages/cases/bundle.css",
@@ -31,6 +34,21 @@
       "bundle_path": "/packages/onboarding/bundle.js",
       "js_hash": "e5385c50086a",
       "js_bytes": 15529
+    },
+    "repo": {
+      "esm_path": "/packages/repo/bundle.mjs",
+      "esm_hash": "ab33059295f8",
+      "esm_bytes": 7299
+    },
+    "connector": {
+      "esm_path": "/packages/connector/bundle.mjs",
+      "esm_hash": "90b701bb4dba",
+      "esm_bytes": 7074
+    },
+    "stages": {
+      "esm_path": "/packages/stages/bundle.mjs",
+      "esm_hash": "004c2e5f5959",
+      "esm_bytes": 8393
     }
   }
 }
