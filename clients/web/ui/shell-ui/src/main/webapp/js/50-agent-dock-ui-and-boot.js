@@ -65,7 +65,9 @@
     const caseTarget = shared && bound?.assigned_seat === dockSeatId ? "case:" + bound.case_id : "";
     let value = dockDestination;
     if (value === null || (value === "" && !$("dock-input").value)) {
-      if (dockPrivateSelected) value = "chat";
+      if (dockPinnedDestination === "workspace" && shared) value = "workspace";
+      else if (dockPinnedDestination === "chat" || dockPrivateSelected) value = "chat";
+      else if (typeof dockPinnedDestination === "string" && dockPinnedDestination.startsWith("case:") && dockPinnedDestination === caseTarget) value = caseTarget;
       else if (focused.length === 1) value = focused[0].run_id;
       else if (!focused.length && caseTarget) value = caseTarget;
       else value = runs.length ? "" : shared ? "workspace" : "chat";
@@ -318,8 +320,11 @@
   function selectDockDestination(value) {
     if (dockSteerSubmission) return;
     dockDestination = value;
-    syncDockSessionControlsBar();
     dockPrivateSelected = Boolean(dockPrivateSession && value === "chat");
+    dockPinnedDestination = (value === "workspace" || value === "chat" || (typeof value === "string" && value.startsWith("case:")))
+      ? value
+      : null;
+    syncDockSessionControlsBar();
     syncDockDestination();
     emitDockTarget();
     const input = $("dock-input");
@@ -333,6 +338,7 @@
 
   function resetDockDestination() {
     dockPrivateSelected = false;
+    dockPinnedDestination = null;
     dockDestination = null;
     dockSteerSubmission = null;
   }
@@ -509,6 +515,7 @@
       if (input.value) {
         dockDestination = "chat";
         dockPrivateSelected = Boolean(dockPrivateSession);
+        dockPinnedDestination = "chat";
       }
       syncDockDestination();
       autoSizeInput();

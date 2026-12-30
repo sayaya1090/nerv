@@ -2185,7 +2185,10 @@
           // Authenticated ES modules publish their menu only after activate succeeds.
           // Never send these URLs through the static script loader.
           const authenticatedModule = f.package?.bundle_path === "/api/packages/" + f.id + "/bundle.js";
-          if (!authenticatedModule && f.package && typeof f.package === "object") {
+          // The workspace loader owns isolated routes. A placeholder here
+          // would claim the ID before the authenticated frame can mount.
+          const isolated = f.kind === "external" || f.package?.kind === "external" || f.package?.isolation === "iframe";
+          if (!authenticatedModule && !isolated && f.package && typeof f.package === "object") {
             let pkgSpec = null;
             try {
               pkgSpec = normalizePackageSpec(f.package, f.id);
@@ -2787,7 +2790,7 @@
             const desc = {
               id: extId,
               route: { path: spec.route, render: mountIsolated },
-              menu: { id: extId, path: spec.route, label: labelText, group: "workflow" }
+              menu: { id: extId, path: spec.route, title: labelText, railGroup: "scope", injectIfMissing: true }
             };
             if (Array.isArray(spec.legacy_prefixes)) {
               for (const lp of spec.legacy_prefixes) {
@@ -19558,6 +19561,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   let dockLastChange = null;
   let dockCaseRuns = [];
   let dockDestination = null;
+  let dockPinnedDestination = null;
   let dockSteerSubmission = null;
 
   // CASE-NERV-631: Unified RxJS state streams for Agent Dock (open, target seat/session/conversation, busy)
@@ -19584,9 +19588,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function currentDockConversation() {
-    if (typeof dockDestination === "string" && dockDestination.startsWith("case:")) return "case";
-    if (dockDestination === "workspace") return "workspace";
-    if (dockPrivateSelected) return "private";
+    const active = dockDestination ?? dockPinnedDestination;
+    if (typeof active === "string" && active.startsWith("case:")) return "case";
+    if (active === "workspace") return "workspace";
+    if (dockPrivateSelected || active === "chat") return "private";
     return dockPrivateSession ? "private" : "workspace";
   }
 
@@ -26704,7 +26709,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const caseTarget = shared && bound?.assigned_seat === dockSeatId ? "case:" + bound.case_id : "";
     let value = dockDestination;
     if (value === null || (value === "" && !$("dock-input").value)) {
-      if (dockPrivateSelected) value = "chat";
+      if (dockPinnedDestination === "workspace" && shared) value = "workspace";
+      else if (dockPinnedDestination === "chat" || dockPrivateSelected) value = "chat";
+      else if (typeof dockPinnedDestination === "string" && dockPinnedDestination.startsWith("case:") && dockPinnedDestination === caseTarget) value = caseTarget;
       else if (focused.length === 1) value = focused[0].run_id;
       else if (!focused.length && caseTarget) value = caseTarget;
       else value = runs.length ? "" : shared ? "workspace" : "chat";
@@ -26957,8 +26964,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function selectDockDestination(value) {
     if (dockSteerSubmission) return;
     dockDestination = value;
-    syncDockSessionControlsBar();
     dockPrivateSelected = Boolean(dockPrivateSession && value === "chat");
+    dockPinnedDestination = (value === "workspace" || value === "chat" || (typeof value === "string" && value.startsWith("case:")))
+      ? value
+      : null;
+    syncDockSessionControlsBar();
     syncDockDestination();
     emitDockTarget();
     const input = $("dock-input");
@@ -26972,6 +26982,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function resetDockDestination() {
     dockPrivateSelected = false;
+    dockPinnedDestination = null;
     dockDestination = null;
     dockSteerSubmission = null;
   }
@@ -27148,6 +27159,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (input.value) {
         dockDestination = "chat";
         dockPrivateSelected = Boolean(dockPrivateSession);
+        dockPinnedDestination = "chat";
       }
       syncDockDestination();
       autoSizeInput();

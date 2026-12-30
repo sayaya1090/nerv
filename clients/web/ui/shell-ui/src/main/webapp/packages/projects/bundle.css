@@ -37,7 +37,8 @@
 }
 .wp-search-input {
   width: 100%;
-  min-height: 40px;
+  height: var(--nerv-ctrl-lg, 40px);
+  min-height: var(--nerv-ctrl-lg, 40px);
   padding: 8px 12px 8px 34px;
   border-radius: var(--md-sys-shape-corner-full);
   border: 1px solid var(--md-sys-color-outline-variant);
@@ -140,7 +141,8 @@
 .wp-input {
   width: 100%;
   min-width: 0;
-  min-height: 40px;
+  height: var(--nerv-ctrl-lg, 40px);
+  min-height: var(--nerv-ctrl-lg, 40px);
   padding: 8px 12px;
   font: inherit;
   font-size: var(--md-sys-typescale-body-medium-size);

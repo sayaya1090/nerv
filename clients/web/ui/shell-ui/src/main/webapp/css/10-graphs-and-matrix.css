@@ -360,13 +360,27 @@ body.dock-side-right:not(.dock-collapsed) .lanes {
 .ms-card-footer md-text-button,
 .ms-card-footer md-outlined-button,
 .ms-card-footer md-filled-tonal-button {
-  --md-text-button-container-height: 32px;
+  --md-text-button-container-height: var(--nerv-ctrl-sm, 32px);
   --md-text-button-label-text-size: 0.78rem;
   --md-text-button-leading-space: 8px;
   --md-text-button-trailing-space: 8px;
   --md-text-button-with-leading-icon-leading-space: 6px;
   --md-text-button-with-leading-icon-trailing-space: 10px;
   --md-text-button-icon-size: 15px;
+  --md-outlined-button-container-height: var(--nerv-ctrl-sm, 32px);
+  --md-outlined-button-label-text-size: 0.78rem;
+  --md-outlined-button-leading-space: 8px;
+  --md-outlined-button-trailing-space: 8px;
+  --md-outlined-button-with-leading-icon-leading-space: 6px;
+  --md-outlined-button-with-leading-icon-trailing-space: 10px;
+  --md-outlined-button-icon-size: 15px;
+  --md-filled-tonal-button-container-height: var(--nerv-ctrl-sm, 32px);
+  --md-filled-tonal-button-label-text-size: 0.78rem;
+  --md-filled-tonal-button-leading-space: 8px;
+  --md-filled-tonal-button-trailing-space: 8px;
+  --md-filled-tonal-button-with-leading-icon-leading-space: 6px;
+  --md-filled-tonal-button-with-leading-icon-trailing-space: 10px;
+  --md-filled-tonal-button-icon-size: 15px;
   flex: 0 0 auto;
 }
 .ms-card-footer .ms-pass-btn {

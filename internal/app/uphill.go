@@ -69,6 +69,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if err := authorizeWork(ctx, c.WorkspaceID, c.ID); err != nil {
 		return InvestigateResult{}, err
 	}
+	if s.DependencyRemaining(ctx, c) > 0 {
+		return InvestigateResult{}, ErrDependenciesPending
+	}
 	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
 		return InvestigateResult{}, err
 	}
