@@ -553,10 +553,14 @@ public class Inbox implements EntryPoint {
             selectAllBtn.id = "inbox-batch-select-all";
             selectAllBtn.setAttribute("type", "button");
 
+            Icons.slot(selectAllBtn, "icon", Icons.SHIELD_CHECK);
+            HTMLElement selectAllLbl = add(selectAllBtn, "span", "");
+
             HTMLElement approveBtn = add(batchBar, "md-filled-tonal-button", "");
             approveBtn.id = "inbox-batch-approve-btn";
             approveBtn.setAttribute("type", "button");
-            Icons.slot(approveBtn, "icon", Icons.CHECK);
+            Icons.slot(approveBtn, "icon", Icons.CIRCLE_CHECK);
+            HTMLElement approveLbl = add(approveBtn, "span", "");
 
             HTMLElement deferBtn = add(batchBar, "md-outlined-button", Labels.t("inbox.batch.deferSelected", "선택 일괄 보류"));
             deferBtn.id = "inbox-batch-defer-btn";
@@ -570,10 +574,10 @@ public class Inbox implements EntryPoint {
                     if (selectedBatchKeys.contains(k)) selectedVisible++;
                 }
                 boolean allSelected = selectedVisible == visKeys.size() && selectedVisible > 0;
-                selectAllBtn.textContent = allSelected
+                selectAllLbl.textContent = allSelected
                         ? Labels.t("inbox.batch.clearSelection", "선택 해제")
                         : Labels.t("inbox.batch.selectAllLowRisk", "저위험 전체 선택") + " (" + visKeys.size() + ")";
-                approveBtn.textContent = Labels.t("inbox.batch.approveSelected", "선택 일괄 승인") + " (" + selectedVisible + ")";
+                approveLbl.textContent = Labels.t("inbox.batch.approveSelected", "선택 일괄 승인") + " (" + selectedVisible + ")";
                 if (selectedVisible == 0) {
                     approveBtn.setAttribute("disabled", "");
                     deferBtn.setAttribute("disabled", "");

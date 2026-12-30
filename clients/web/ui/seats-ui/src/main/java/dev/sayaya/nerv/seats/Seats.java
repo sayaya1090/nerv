@@ -852,7 +852,10 @@ public class Seats implements EntryPoint {
         if (!inDetail) {
             seatMetaDetails = (HTMLDetailsElement) DomGlobal.document.createElement("details");
             seatMetaDetails.className = "card-meta-details";
-            add(seatMetaDetails, "summary", Labels.t("seats.metaDetails", "세부 설정 보기"));
+            HTMLElement metaSum = add(seatMetaDetails, "summary", "");
+            metaSum.className = "has-fa-icon";
+            Icons.inline(metaSum, Icons.GEARS, "xs");
+            add(metaSum, "span", Labels.t("seats.metaDetails", "세부 설정 보기"));
             secondaryMetaTarget = add(seatMetaDetails, "div", "");
             secondaryMetaTarget.className = "card-meta-details-body";
         }

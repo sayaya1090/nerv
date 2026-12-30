@@ -327,6 +327,7 @@
       btn.className = "workload-range-btn" + (isSel ? " is-active" : "");
       btn.setAttribute("data-workload-range", rKey);
       btn.setAttribute("aria-pressed", isSel ? "true" : "false");
+      if (typeof slotNervIcon === "function") slotNervIcon(btn, "icon", "clock", { size: "xs" });
       if (isSel) {
         btn.selected = true;
         btn.setAttribute("selected", "");
@@ -397,10 +398,10 @@
     corner.append(cornerSpan);
     headRow.append(corner);
 
-    for (const [colKey, colLbl, tone] of [
-      ["queued", t("agents.workloadColQueued", "대기"), "warn"],
-      ["running", t("agents.workloadColRunning", "진행 중"), "active"],
-      ["done", t("agents.workloadColDone", "완료"), "done"]
+    for (const [colKey, colLbl, tone, colIcon] of [
+      ["queued", t("agents.workloadColQueued", "대기"), "warn", "clock"],
+      ["running", t("agents.workloadColRunning", "진행 중"), "active", "bolt"],
+      ["done", t("agents.workloadColDone", "완료"), "done", "circle-check"]
     ]) {
       const th = document.createElement("th");
       th.className = "workload-col-head";
@@ -408,6 +409,7 @@
       th.setAttribute("data-workload-col", colKey);
       const wrap = document.createElement("div");
       wrap.className = "workload-col-head-inner";
+      const ic = typeof nervIcon === "function" ? nervIcon(colIcon, { size: "sm" }) : null;
       const titleSpan = document.createElement("span");
       titleSpan.className = "workload-col-title";
       titleSpan.textContent = colLbl;
@@ -415,6 +417,7 @@
       badge.className = "workload-col-count";
       badge.setAttribute("data-tone", tone);
       badge.textContent = "0";
+      if (ic) wrap.append(ic);
       wrap.append(titleSpan, badge);
       th.append(wrap);
       headRow.append(th);
@@ -484,12 +487,16 @@
     const idCluster = document.createElement("span");
     idCluster.className = "workload-kcard-id-cluster";
     const kindBadge = document.createElement("span");
-    kindBadge.className = "workload-kind-tag";
+    kindBadge.className = "workload-kind-tag has-fa-icon";
     kindBadge.setAttribute("data-work-kind", kind);
     kindBadge.setAttribute("data-tone", cardMode === "running" ? "active" : (cardMode === "error" ? "error" : (kind === "routine" ? "done" : "neutral")));
-    kindBadge.textContent = kind === "routine"
+    const kindIc = typeof nervIcon === "function" ? nervIcon(kind === "routine" ? "arrows-rotate" : "folder-open", { size: "xs" }) : null;
+    if (kindIc) kindBadge.append(kindIc);
+    const kindLbl = document.createElement("span");
+    kindLbl.textContent = kind === "routine"
       ? t("agents.workloadKindRoutine", "루틴")
       : t("agents.workloadKindCase", "케이스");
+    kindBadge.append(kindLbl);
     idCluster.append(kindBadge);
     if (id) {
       const code = document.createElement("code");
@@ -499,25 +506,33 @@
     }
     topRow.append(idCluster);
 
-    let stateLabel, stateTone;
+    let stateLabel, stateTone, stateIcon;
     if (cardMode === "running") {
       stateLabel = t("agents.workloadStatusRunning", "실행 중");
       stateTone = "active";
+      stateIcon = "bolt";
     } else if (cardMode === "error") {
       stateLabel = t("agents.workloadOutcomeError", "오류");
       stateTone = "error";
+      stateIcon = "triangle-exclamation";
     } else if (cardMode === "queued") {
       stateLabel = item.queue_position > 0 ? t("agents.workloadOutcomeQueued", "대기") + " #" + item.queue_position :
         item.progress?.state ? t("cases.progress." + item.progress.state, item.progress.state) : t("agents.workloadOutcomeQueued", "대기");
       stateTone = "warn";
+      stateIcon = "clock";
     } else {
       stateLabel = t("agents.workloadOutcomeDone", "완료");
       stateTone = "done";
+      stateIcon = "circle-check";
     }
     const stTag = document.createElement("span");
-    stTag.className = "workload-kcard-state";
+    stTag.className = "workload-kcard-state has-fa-icon";
     stTag.setAttribute("data-tone", stateTone);
-    stTag.textContent = stateLabel;
+    const stIc = typeof nervIcon === "function" ? nervIcon(stateIcon, { size: "xs" }) : null;
+    if (stIc) stTag.append(stIc);
+    const stTxt = document.createElement("span");
+    stTxt.textContent = stateLabel;
+    stTag.append(stTxt);
     topRow.append(stTag);
     card.append(topRow);
 
@@ -886,10 +901,24 @@
     const statusText = status === "running"
       ? t("agents.workloadStatusRunning", "실행 중")
       : (status === "scheduled" ? t("agents.workloadStatusScheduled", "예약 있음") : t("agents.workloadStatusIdle", "유휴"));
+    const statusIcon = status === "running" ? "bolt" : (status === "scheduled" ? "clock" : "moon");
     const stBadge = tr.querySelector(".workload-status-badge");
     if (stBadge) {
-      dashSetTextIfChanged(stBadge, statusText);
+      stBadge.classList.add("has-fa-icon");
       stBadge.setAttribute("data-tone", statusTone);
+      const ic = typeof nervIcon === "function" ? nervIcon(statusIcon, { size: "xs" }) : null;
+      const curSpan = stBadge.querySelector(".workload-status-text");
+      if (curSpan && stBadge.getAttribute("data-status-icon") === statusIcon) {
+        dashSetTextIfChanged(curSpan, statusText);
+      } else {
+        stBadge.replaceChildren();
+        stBadge.setAttribute("data-status-icon", statusIcon);
+        if (ic) stBadge.append(ic);
+        const sp = document.createElement("span");
+        sp.className = "workload-status-text";
+        sp.textContent = statusText;
+        stBadge.append(sp);
+      }
     }
     const upBtn = tr.querySelector('.workload-order-btn[data-order-action="up"]');
     if (upBtn) {
@@ -989,9 +1018,11 @@
 
     const seatBtn = document.createElement("button");
     seatBtn.type = "button";
-    seatBtn.className = "workload-row-name is-link";
+    seatBtn.className = "workload-row-name is-link has-fa-icon";
     seatBtn.setAttribute("data-seat-link", seatId);
     seatBtn.setAttribute("title", t("agents.openCompanionDetail", "컴패니언 설정 및 기억 보기"));
+    const seatIc = typeof nervIcon === "function" ? nervIcon("users", { size: "sm" }) : null;
+    if (seatIc) seatBtn.append(seatIc);
     const nameSpan = document.createElement("span");
     nameSpan.className = "workload-seat-name";
     seatBtn.append(nameSpan);
@@ -1334,6 +1365,8 @@
       const allWorkLink = link(top, "", allWorkPath, "dash-section-more");
       allWorkLink.dataset.dashTopLink = "work";
       const refreshBtn = add(top, "md-outlined-button", "dash-refresh-btn", "");
+      if (typeof slotNervIcon === "function") slotNervIcon(refreshBtn, "icon", "arrows-rotate", { size: "sm" });
+      const refreshLbl = add(refreshBtn, "span", "dash-refresh-label", "");
       refreshBtn.onclick = () => render({refreshing:true});
       const alertEl = add(root, "p", "dash-alert", "");
       alertEl.dataset.dashTopAlert = "1";
@@ -1370,7 +1403,12 @@
     const topRefreshBtn = topbarSlot?.querySelector(".dash-refresh-btn");
     if (topRefreshBtn) {
       const nextRefreshText = label("refresh");
-      if (topRefreshBtn.textContent !== nextRefreshText) topRefreshBtn.textContent = nextRefreshText;
+      const lblEl = topRefreshBtn.querySelector(".dash-refresh-label");
+      if (lblEl) {
+        if (lblEl.textContent !== nextRefreshText) lblEl.textContent = nextRefreshText;
+      } else if (topRefreshBtn.textContent !== nextRefreshText) {
+        topRefreshBtn.textContent = nextRefreshText;
+      }
     }
     const topAlertEl = topbarSlot?.querySelector('[data-dash-top-alert="1"]');
     if (topAlertEl) {
@@ -1471,6 +1509,7 @@
         flow.dataset.dashLoading = "true";
         flow.setAttribute("aria-busy", "true");
       }
+      const kpiIcons = { running: "bolt", delayed: "clock", failed: "triangle-exclamation", scheduled: "arrows-rotate" };
       for (const status of dashKinds.filter(k => !list || !filters.status || filters.status === k)) {
         const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
         const count = (incomplete || flowLoading) ? 0 : rows.length;
@@ -1479,7 +1518,10 @@
         metric.dataset.flow = status;
         metric.dataset.tone = tone;
         metric.dataset.zero = !incomplete && !flowLoading && rows.length === 0 ? "true" : "false";
-        add(metric, "span", "dash-kpi-label", label(status));
+        const lblWrap = add(metric, "span", "dash-kpi-label has-fa-icon", "");
+        const kic = typeof nervIcon === "function" ? nervIcon(kpiIcons[status] || "clock", { size: "sm" }) : null;
+        if (kic) lblWrap.append(kic);
+        add(lblWrap, "span", "", label(status));
         add(metric, "strong", "dash-kpi-count", flowLoading ? "…" : (incomplete ? "—" : rows.length));
         if (!list) continue;
         if (!rows.length && !incomplete && filters.status) add(flow, "p", "", label("empty"));
@@ -1546,8 +1588,13 @@
           row.dataset.priority = prio;
           row.dataset.tone = tone;
           const head = add(row, "div", "dash-head");
-          const badge = add(head, "strong", item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge", item.label);
+          const badge = add(head, "strong", (item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge") + " has-fa-icon", "");
           badge.dataset.tone = tone;
+          const badgeIcon = item.label === label("approval") ? "bell-exclamation"
+            : (item.label === label("blocked") ? "ban" : "triangle-exclamation");
+          const bic = typeof nervIcon === "function" ? nervIcon(badgeIcon, { size: "xs" }) : null;
+          if (bic) badge.append(bic);
+          add(badge, "span", "", item.label);
           if (typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(item.target)) {
             head.append(createEntityLink(item.target, {className: "dash-target"}));
           } else {
@@ -1560,7 +1607,11 @@
           else reasonEl.textContent = item.reason || "";
           const actionLinks = add(row, "div", "dash-action-links");
           if (item.stage) link(actionLinks, label("upstream"), item.stage, "dash-action-link");
-          link(actionLinks, item.next + " →", item.path, "dash-action-link is-primary");
+          const actLink = link(actionLinks, "", item.path, "dash-action-link is-primary has-fa-icon");
+          const actIcon = String(item.path || "").startsWith("/inbox") ? "inbox" : "rotate-left";
+          const aic = typeof nervIcon === "function" ? nervIcon(actIcon, { size: "xs" }) : null;
+          if (aic) actLink.append(aic);
+          add(actLink, "span", "", item.next + " →");
         }
       });
 
@@ -1598,7 +1649,10 @@
           const relBody = add(release, "div", "dash-releases-body");
           const liveGroup = add(relBody, "div", "dash-release-group");
           liveGroup.dataset.releaseGroup = "live";
-          add(liveGroup, "h3", "", label("live"));
+          const liveH3 = add(liveGroup, "h3", "has-fa-icon", "");
+          const liveIc = typeof nervIcon === "function" ? nervIcon("server", { size: "xs" }) : null;
+          if (liveIc) liveH3.append(liveIc);
+          add(liveH3, "span", "", label("live"));
           if (!sortedLive.length) {
             add(liveGroup, "p", "", label("noReceipt"));
           } else {
@@ -1619,7 +1673,10 @@
           }
           const candGroup = add(relBody, "div", "dash-release-group");
           candGroup.dataset.releaseGroup = "candidates";
-          add(candGroup, "h3", "", label("pipeline"));
+          const candH3 = add(candGroup, "h3", "has-fa-icon", "");
+          const candIc = typeof nervIcon === "function" ? nervIcon("rocket", { size: "xs" }) : null;
+          if (candIc) candH3.append(candIc);
+          add(candH3, "span", "", label("pipeline"));
           if (!orderedPipeline.length) {
             const emptyBox = add(candGroup, "div", "dash-empty-state");
             add(emptyBox, "p", "", label("empty"));

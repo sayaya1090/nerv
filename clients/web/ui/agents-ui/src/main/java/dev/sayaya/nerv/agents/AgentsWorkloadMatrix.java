@@ -633,6 +633,9 @@ final class AgentsWorkloadMatrix {
         th.setAttribute("data-workload-col", colKey);
         HTMLElement wrap = add(th, "div", "");
         wrap.className = "workload-col-head-inner";
+        Icons.Icon colIcon = WorkloadCol.RUNNING.matches(colKey) ? Icons.BOLT
+                : (WorkloadCol.QUEUED.matches(colKey) ? Icons.CLOCK : Icons.CIRCLE_CHECK);
+        Icons.inline(wrap, colIcon, "sm");
         add(wrap, "span", label).className = "workload-col-title";
         HTMLElement badge = add(wrap, "span", String.valueOf(count));
         badge.className = "workload-col-count";
@@ -1154,32 +1157,41 @@ final class AgentsWorkloadMatrix {
         String kindLabel = workKind == WorkKind.ROUTINE
                 ? Labels.t("agents.workloadKindRoutine", "루틴")
                 : Labels.t("agents.workloadKindCase", "케이스");
-        HTMLElement kindBadge = add(idCluster, "span", kindLabel);
-        kindBadge.className = "workload-kind-tag";
+        HTMLElement kindBadge = add(idCluster, "span", "");
+        kindBadge.className = "workload-kind-tag has-fa-icon";
         kindBadge.setAttribute("data-work-kind", workKind.wire());
         kindBadge.setAttribute("data-tone", WorkloadCol.RUNNING.matches(cardMode) ? "active" : ("error".equals(cardMode) ? "error" : (workKind == WorkKind.ROUTINE ? "done" : "neutral")));
+        Icons.inline(kindBadge, workKind == WorkKind.ROUTINE ? Icons.ARROWS_ROTATE : Icons.FOLDER_OPEN, "xs");
+        add(kindBadge, "span", kindLabel);
         if (!id.isEmpty()) {
             add(idCluster, "code", id).className = "workload-kcard-id";
         }
 
         String stateLabel;
         String stateTone;
+        Icons.Icon stateIcon;
         if (WorkloadCol.RUNNING.matches(cardMode)) {
             stateLabel = Labels.t("agents.workloadStatusRunning", "실행 중");
             stateTone = "active";
+            stateIcon = Icons.BOLT;
         } else if ("error".equals(cardMode)) {
             stateLabel = Labels.t("agents.workloadOutcomeError", "오류");
             stateTone = "error";
+            stateIcon = Icons.TRIANGLE_EXCLAMATION;
         } else if (WorkloadCol.QUEUED.matches(cardMode)) {
             stateLabel = Labels.t("agents.workloadOutcomeQueued", "대기");
             stateTone = "warn";
+            stateIcon = Icons.CLOCK;
         } else {
             stateLabel = Labels.t("agents.workloadOutcomeDone", "완료");
             stateTone = "done";
+            stateIcon = Icons.CIRCLE_CHECK;
         }
-        HTMLElement stTag = add(topRow, "span", stateLabel);
-        stTag.className = "workload-kcard-state";
+        HTMLElement stTag = add(topRow, "span", "");
+        stTag.className = "workload-kcard-state has-fa-icon";
         stTag.setAttribute("data-tone", stateTone);
+        Icons.inline(stTag, stateIcon, "xs");
+        add(stTag, "span", stateLabel);
 
         add(card, "div", title.isEmpty() ? id : title).className = "workload-kcard-title";
 

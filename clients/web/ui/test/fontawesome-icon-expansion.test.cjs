@@ -1,0 +1,66 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const uiRoot = path.resolve(__dirname, '..');
+
+test('CASE-NERV-1401: Font Awesome Sharp icons are wired through single registry across Dashboard, Work, Inbox, Releases, Companions, Cost, Hub, Settings, Login, and Notice', () => {
+  const apiCache = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/00-core-api-cache.js'), 'utf8');
+  const dashJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+  const workJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-work.js'), 'utf8');
+  const settingsCapJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/20c-settings-capabilities-view.js'), 'utf8');
+  const demoBootJs = fs.readFileSync(path.join(uiRoot, 'demo/mock/40-router-and-bootstrap.js'), 'utf8');
+  const iconsJava = fs.readFileSync(path.join(uiRoot, 'ui-components/src/main/java/dev/sayaya/nerv/components/Icons.java'), 'utf8');
+  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'), 'utf8');
+  const inboxJava = fs.readFileSync(path.join(uiRoot, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java'), 'utf8');
+  const milestoneJava = fs.readFileSync(path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneKanban.java'), 'utf8');
+  const costJava = fs.readFileSync(path.join(uiRoot, 'cost-ui/src/main/java/dev/sayaya/nerv/cost/Cost.java'), 'utf8');
+  const seatsJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java'), 'utf8');
+  const hubJava = fs.readFileSync(path.join(uiRoot, 'hub-ui/src/main/java/dev/sayaya/nerv/hub/HubTreePanel.java'), 'utf8');
+  const layoutCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/01-shell-layout.css'), 'utf8');
+
+  // Shared registry helpers & notice icons
+  assert.match(apiCache, /function nervIcon\(/);
+  assert.match(apiCache, /function slotNervIcon\(/);
+  assert.match(apiCache, /function noticeIconName\(/);
+
+  // Icons.java additions
+  assert.match(iconsJava, /public static final Icon MOON/);
+  assert.match(iconsJava, /public static final Icon SHIELD_HALVED/);
+  assert.match(iconsJava, /public static Element inline\(Element host, Icon icon, String size\)/);
+
+  // Dashboard & Agents parity
+  for (const icon of ['arrows-rotate', 'clock', 'bolt', 'circle-check', 'folder-open', 'users', 'moon', 'bell-exclamation', 'ban', 'server', 'rocket']) {
+    assert.ok(dashJs.includes(`"${icon}"`), `16-dashboard.js must wire Sharp icon ${icon}`);
+  }
+  assert.match(agentsJava, /Icons\.BOLT/);
+  assert.match(agentsJava, /Icons\.FOLDER_OPEN/);
+  assert.match(agentsJava, /Icons\.ARROWS_ROTATE/);
+
+  // Work toolbar
+  for (const icon of ['magnifying-glass', 'box-archive', 'plus', 'folder-open', 'arrows-rotate']) {
+    assert.ok(workJs.includes(`"${icon}"`), `16-work.js must wire Sharp icon ${icon}`);
+  }
+
+  // Inbox batch toolbar preserves icons via child span
+  assert.match(inboxJava, /Icons\.slot\(selectAllBtn,\s*"icon",\s*Icons\.SHIELD_CHECK\)/);
+  assert.match(inboxJava, /Icons\.slot\(approveBtn,\s*"icon",\s*Icons\.CIRCLE_CHECK\)/);
+
+  // Releases, Cost, Companions, Hub, Settings, Login
+  assert.match(milestoneJava, /Icons\.COMPASS_DRAFTING/);
+  assert.match(milestoneJava, /Icons\.THUMBTACK/);
+  assert.match(milestoneJava, /Icons\.BUG/);
+  assert.match(costJava, /Icons\.slot\(refreshBtn,\s*"icon",\s*Icons\.ARROWS_ROTATE\)/);
+  assert.match(seatsJava, /Icons\.inline\(metaSum,\s*Icons\.GEARS/);
+  assert.match(hubJava, /Icons\.inline\(derivedChip,\s*Icons\.CODE_BRANCH/);
+  assert.match(settingsCapJs, /arrows-rotate/);
+  assert.match(settingsCapJs, /gitlab/);
+  assert.match(settingsCapJs, /jira/);
+  assert.match(settingsCapJs, /slack/);
+  assert.match(demoBootJs, /shield-halved/);
+  assert.match(demoBootJs, /"users"/);
+
+  // CSS .has-fa-icon alignment utility
+  assert.match(layoutCss, /\.has-fa-icon\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;/s);
+});

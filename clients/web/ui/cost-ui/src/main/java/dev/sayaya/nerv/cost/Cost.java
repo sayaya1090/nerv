@@ -529,7 +529,9 @@ public class Cost implements EntryPoint {
         body.className = "cost-org-impact-body";
         orgImpactBody = body;
 
-        HTMLElement refreshBtn = add(head, "md-outlined-button", Labels.t("cost.orgImpactRefresh", "재평가"));
+        HTMLElement refreshBtn = add(head, "md-outlined-button", "");
+        Icons.slot(refreshBtn, "icon", Icons.ARROWS_ROTATE);
+        add(refreshBtn, "span", Labels.t("cost.orgImpactRefresh", "재평가"));
         refreshBtn.className = "cost-org-impact-refresh-btn";
         refreshBtn.addEventListener("click", e -> {
             int windowDays = "7d".equals(activeWindow) ? 7 : 30;

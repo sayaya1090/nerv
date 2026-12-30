@@ -935,6 +935,7 @@
       query.setAttribute("label", text("searchPlaceholder"));
       query.setAttribute("placeholder", text("searchPlaceholder"));
       query.setAttribute("aria-label", text("searchPlaceholder"));
+      if (typeof slotNervIcon === "function") slotNervIcon(query, "leading-icon", "magnifying-glass", { size: "sm" });
       query.value = params.get("q") || "";
       const selectFields = [];
       let archiveToggle = null;
@@ -1007,18 +1008,31 @@
         if (typeof toggle.addEventListener === "function") toggle.addEventListener("change", onToggleChange);
         else toggle.onchange = onToggleChange;
         archiveToggle = toggle;
+        const archIc = typeof nervIcon === "function" ? nervIcon("box-archive", { size: "xs" }) : null;
+        if (archIc) label.append(archIc);
         add(label, "span", text("includeArchived"));
       }
-      const searchBtn = add(search, "md-filled-tonal-button", text("search"), "work-search-btn");
+      const searchBtn = add(search, "md-filled-tonal-button", "", "work-search-btn");
+      if (typeof slotNervIcon === "function") slotNervIcon(searchBtn, "icon", "magnifying-glass", { size: "sm" });
+      add(searchBtn, "span", text("search"));
       searchBtn.setAttribute("type", "submit");
       searchBtn.onclick = e => submitWorkFilters(e);
       bar.onsubmit = submitWorkFilters;
       if (canCreateCase || canCreateRoutine) {
         const createMenu = add(bar, "details", "", "work-create-menu");
-        const trigger = add(createMenu, "summary", text("createMenu"));
+        const trigger = add(createMenu, "summary", "", "has-fa-icon");
+        const plusIc = typeof nervIcon === "function" ? nervIcon("plus", { size: "sm" }) : null;
+        if (plusIc) trigger.append(plusIc);
+        add(trigger, "span", text("createMenu"));
         const choices = add(createMenu, "div", "", "work-create-choices");
-        if (canCreateCase) link(choices, text("newCase"), "/work/cases?create=1", "work-create-link");
-        if (canCreateRoutine) link(choices, text("newRoutine"), "/work/routines?new_routine=1" + (owner ? "&seat=" + enc(owner) : ""), "work-create-link");
+        if (canCreateCase) {
+          const nc = link(choices, text("newCase"), "/work/cases?create=1", "work-create-link");
+          if (typeof prependNervIcon === "function") prependNervIcon(nc, "folder-open", { size: "sm" });
+        }
+        if (canCreateRoutine) {
+          const nr = link(choices, text("newRoutine"), "/work/routines?new_routine=1" + (owner ? "&seat=" + enc(owner) : ""), "work-create-link");
+          if (typeof prependNervIcon === "function") prependNervIcon(nr, "arrows-rotate", { size: "sm" });
+        }
         createMenu.onkeydown = event => {
           if (event.key !== "Escape" || !createMenu.open) return;
           event.stopPropagation();

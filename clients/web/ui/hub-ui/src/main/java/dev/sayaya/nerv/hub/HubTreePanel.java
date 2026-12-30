@@ -318,7 +318,10 @@ final class HubTreePanel {
             HTMLElement right = add(rowBtn, "span", "");
             right.className = "hub-home-doc-right";
             if (derivedCnt > 0) {
-                add(right, "span", Labels.t("hub.wikiDerivedCount", "파생") + " " + derivedCnt).className = "hub-home-derived-chip";
+                HTMLElement derivedChip = add(right, "span", "");
+                derivedChip.className = "hub-home-derived-chip has-fa-icon";
+                Icons.inline(derivedChip, Icons.CODE_BRANCH, "xs");
+                add(derivedChip, "span", Labels.t("hub.wikiDerivedCount", "파생") + " " + derivedCnt);
             }
             add(right, "span", "v" + ver).className = "hub-wiki-item-ver";
 
