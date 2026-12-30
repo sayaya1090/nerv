@@ -55,6 +55,7 @@ const (
 
 // Case ledger fact event vocabulary (must match docs/CONTRACTS.md §1.2).
 const (
+	IssueDependenciesUpdated  Type = "issue.dependencies.updated"
 	CaseDependenciesUpdated   Type = "case.dependencies.updated"
 	CaseDispatch              Type = "case.dispatch"
 	SeatRecommended           Type = "case.seat_recommended"
@@ -85,7 +86,7 @@ const (
 // GlobalFactTypes returns the canonical global ledger vocabulary.
 func GlobalFactTypes() []Type {
 	return []Type{
-		CaseDependenciesUpdated, GenericStageChanged, SeatProposed, SeatProvisioned, SeatDelegateSwitched, SeatRetired,
+		IssueDependenciesUpdated, CaseDependenciesUpdated, GenericStageChanged, SeatProposed, SeatProvisioned, SeatDelegateSwitched, SeatRetired,
 		DelegateStatusChanged,
 		ReflectionRecorded, DreamConsolidated, DossierPruned,
 		ArtifactPublished, ArtifactDeclassified, ArtifactDeclassRejected,

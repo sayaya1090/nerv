@@ -52,6 +52,7 @@
 | **피드백/이슈/릴리즈** | `feedback.recorded` | 출처 구역 원장 (`feedback_id`, `channel`, `origin_zone`, `external_sourced`, `external_ref`, `external_url`, `summary`, `linked_issue_id`) |
 | | `issue.opened` | 해당 구역 원장 (`issue_id`, `external_ref`, `external_url`, `external_pr_refs[]`, `external_pr_urls[]`, `title`, `kind`, `severity`, `status`, `feedback_ids[]`, `target_release_id`) |
 | | `issue.handling_set` | 운영자가 지정한 처리 유형. 빈 값이면 자동 분류로 복귀 (`issue_id`, `handling`) |
+| | `issue.dependencies.updated` | GitHub 정방향·역방향 관계 스냅샷과 조회 실패 상태. 이슈 키는 커넥터와 저장소를 포함한 참조의 해시다. |
 | | `issue.updated` | 해당 구역 원장 (`issue_id`, `status`, `active_case_id`, `target_release_id`) |
 | | `stage.generic_changed` | secure 전역 원장. workspace_id와 id별 문서 검토·승인·승격 명령, expected_revision과 인증된 actor. 릴리즈 상태 변경 없음 |
 | | `release.planned` | 해당 구역 원장 (`release_id`, `version`, `freeze_date`, `release_date`, `test_schedule[]`, `deployment`) |
@@ -965,6 +966,10 @@
 - 같은 경로에 운영자가 `POST`로 `{"prerequisite_cases":["CASE-NERV-1312","CASE-NERV-1313"],"expected_revision":"GET에서 받은 revision","preview":true}`를 보내 영향을 확인한다. 저장할 때 같은 revision으로 `preview:false`를 보낸다. 배열은 직접 선행 전체를 교체하고 빈 배열은 모두 해제한다. 이슈 본문과 Pact의 선행 조건은 독립적이다. 최초 실행 전에 편집하려면 생성 시 `auto_investigate:false`를 사용한다.
 - `case_id`, `revision`, `prerequisite_cases`, `history`, `affected_cases`와 함께 `nodes[].{id,title,state,satisfied,reason,prs}`, `prs[].{number,url,target_branch,merged}`, `edges[].{from,to}`를 반환한다. 간선 방향은 선행에서 후속이다. `remaining`은 직간접 미충족 선행 수, `waiting`은 차단 여부, `auto_resume`은 자동 재개를 기다리는 실행 요청이 있는지 나타낸다.
 - `GET /api/releases/{releaseID}/dependencies`는 포함 케이스에서 선행 방향으로 탐색한다. `in_release`로 포함 여부를 구분하고 `blocking_paths[].{case_ids,reason}`는 미충족 선행부터 포함 케이스까지 한 쌍당 최단 경로 하나를 제시한다. 접근할 수 없는 대상의 ID·내용은 제외한다.
+- GitHub의 `blocked_by`와 `blocking`을 선행 → 후속 방향으로 합친다. 본문과 댓글은 관계의 근거가 아니다. `edges[].sources`는 `["manual"]`, `["github"]` 또는 `["manual","github"]`다. GET·POST의 `prerequisite_cases`는 수동 목록만 나타낸다. 외부 관계 편집은 GitHub에서 한다.
+- 그래프 노드와 목록의 `dependency_sync`는 `synced` 또는 `unknown`이며 해당 사항이 없으면 생략한다. `dependency_unlinked`는 연결할 수 없는 선행 수다. `dependency_reason`의 `github_unlinked`, `github_unknown`, `cycle`은 각각 케이스 미연결, 조회 미확인, 순환 차단이다. 비인가 대상의 식별자와 URL은 전달하지 않는다. 관계 변경 시 스트림에서 `case.dependencies.updated` 또는 워크스페이스의 `stream.resync`를 받으면 다시 조회한다.
+- GitHub 이슈와 케이스 연결 시 `case.dependencies.updated` 재조회 신호에는 스트림 순번과 대상 정보가 없다. 뒤이어 오는 이슈 이벤트의 순번으로 재연결 위치를 갱신한다. 관계 자체의 변경은 해당 원장 이벤트 순번을 사용한다. 같은 케이스 쌍의 두 출처 중 하나를 제거하면 나머지 출처의 조건이 계속 적용된다.
+- 본문 변경 없이도 커넥터별 기존 이슈를 한 번에 최대 20개씩 순환 조회하고 수집한 이슈도 검사한다. 한 방향이라도 조회에 실패하면 마지막 관계를 보존하고 재조회까지 대기한다. 양쪽에서 관측한 관계는 양쪽에서 사라진 뒤 해제된다. 다른 커넥터나 구역으로 연결하지 않는다. GitHub 종료 여부와 별개로 기존 완료 및 대상 브랜치 병합 기준을 적용한다.
 - 자기 참조·순환은 400 `cycle`과 시작점으로 돌아오는 경로 `cycle[]`, 중복은 400 `duplicate`, 경합은 409 `revision_conflict`를 반환한다. 권한 부족은 403 또는 404다. 스트림의 `case.dependencies.updated`, `case.dispatch`, `hill.moved`, `release.pr_merged` 수신 시 조회를 갱신한다.
 - 선행은 `verified`여야 한다. 모든 연결 PR의 실시간 병합 여부, 대상 브랜치, 고정한 head 및 병합 커밋의 브랜치 포함을 확인한다. PR이 없으면 현재 담당이 확인된 읽기 전용 좌석이고 기본·추가 도구 모두 쓰기 권한이 없는 경우만 인정한다. 종료·중단·보류·확인 불가 상태는 계속 차단한다.
 - 기본 `POST /api/cases/{caseID}/solve`는 선행 조건이 남으면 202 `dependency_wait`로 응답한다. 대기 중 실행 슬롯은 사용하지 않는다. 재기동 및 10초 주기 재평가에서 실행 가능한 요청만 대기 원장 순번으로 한 번 인수한다. 보류·승인 관문은 자동 해제하지 않는다. 일회성 지시·별도 대상·초기화 및 명시적 조사·Pact 실행은 대기 시 409로 거부하며 원래 입력으로 다시 요청해야 한다.

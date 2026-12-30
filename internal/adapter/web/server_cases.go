@@ -50,6 +50,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		DependsOn []string  `json:"depends_on,omitempty"`
 	}
 	type caseView struct {
+		app.DependencyStatus
 		DependencyWaiting   bool                `json:"dependency_waiting"`
 		DependencyRemaining int                 `json:"dependency_remaining"`
 		RunnerOptions       map[string][]string `json:"verification_runners,omitempty"`
@@ -152,6 +153,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		}
 		return false
 	}
+	dependencySummary := s.svc.DependencyListSummary(r.Context())
 	var cases []caseView
 	var loadedForMatrix []loadedCaseForMatrix
 	var allSteeringNotes []app.CaseSteeringEntry
@@ -196,8 +198,8 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		if archMeta.Archived && reportCaseID != c.ID {
 			isClosedCase := cCopy.State == caseflow.Verified || cCopy.State == caseflow.Closed
 			ownActiveRuns := activeRunsByCase[cCopy.ID]
-			remaining := s.svc.DependencyRemaining(r.Context(), c)
-			cases = append(cases, caseView{DependencyWaiting: remaining > 0, DependencyRemaining: remaining,
+			remaining, dependencyStatus := dependencySummary(c)
+			cases = append(cases, caseView{DependencyStatus: dependencyStatus, DependencyWaiting: remaining > 0, DependencyRemaining: remaining,
 				Case:                  &cCopy,
 				MaxRetries:            2,
 				Forecast:              forecast.Compute(&cCopy, nil, nil, nil, nil, 1),
@@ -476,11 +478,11 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		if runs := activeRunsByCase[c.ID]; len(runs) > 0 {
 			progress = app.CaseProgress{State: "running", Owner: runs[0].SeatID, Target: runs[0].RunID}
 		}
-		remaining := s.svc.DependencyRemaining(r.Context(), c)
+		remaining, dependencyStatus := dependencySummary(c)
 		if remaining > 0 && (c.State == caseflow.Investigating || c.State == caseflow.Coordinating) && (progress.State == "review" || progress.State == "assigned") {
 			progress = app.CaseProgress{State: "waiting", Reason: "선행 케이스 완료 및 PR 병합 대기", Owner: c.AssignedSeat}
 		}
-		cases = append(cases, caseView{DependencyWaiting: remaining > 0, DependencyRemaining: remaining,
+		cases = append(cases, caseView{DependencyStatus: dependencyStatus, DependencyWaiting: remaining > 0, DependencyRemaining: remaining,
 			DispatchHistory:       app.DispatchHistory(evs),
 			Progress:              progress,
 			Case:                  &cCopy,
