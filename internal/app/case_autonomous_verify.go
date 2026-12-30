@@ -429,7 +429,7 @@ func (s *Service) solveCaseBySteps(
 			}
 			if hadLiveChat && !out.NeedsUserInput && stepLiveChatResumes < maxStepLiveChatResumeTurns {
 				stepWaiting, stepIncomplete := s.assessCaseTurn(ctx, c, stepPrompt, excerptText, workingSteps[i:i+1], false, completionWorkflowContext{
-					AutoPREnabled: stepUsePR,
+					AutoPREnabled: stepUsePR, turn: completionTurn{stepSeatID, stepSessID, workingSteps[i].StepID, workCell},
 				}, &out)
 				if !stepWaiting && stepIncomplete == "" {
 					stepIncomplete = unfinishedTodoReason(workingSteps[i].Todos)
@@ -452,6 +452,7 @@ func (s *Service) solveCaseBySteps(
 		waiting := out.NeedsUserInput
 		var incompleteReason string
 		var check *postMergeCheck
+		assessmentCell := workCell
 		assessTurn := func(changed bool) {
 			if !waiting {
 				step := workingSteps[i]
@@ -465,7 +466,7 @@ func (s *Service) solveCaseBySteps(
 					}
 				}
 				waiting, incompleteReason = s.assessCaseTurn(ctx, c, stepPrompt, excerptText, local, changed, completionWorkflowContext{
-					AutoPREnabled: stepUsePR, PostMerge: check,
+					AutoPREnabled: stepUsePR, turn: completionTurn{stepSeatID, stepSessID, workingSteps[i].StepID, assessmentCell}, PostMerge: check,
 				}, &out)
 				if !waiting && incompleteReason == "" {
 					incompleteReason = unfinishedTodoReason(local[0].Todos)
@@ -501,6 +502,7 @@ func (s *Service) solveCaseBySteps(
 				_, _ = saveProgress()
 				return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
 			}
+			assessmentCell = committedCell
 			hasChanges := cellHasCommittedChanges(committedCell, changed)
 			if hasChanges && !waiting {
 				var checkErr error
@@ -791,12 +793,13 @@ func (s *Service) incompleteCaseTurn(ctx context.Context, c *caseflow.Case, seat
 			break
 		}
 	}
-	if err := s.EscalateCaseForAgentClarify(ctx, c.ID, seat, session, minutes, reason, caseflow.NativeQuestionRef{
+	nextState, err := s.requestTurnClarification(ctx, c.ID, seat, session, minutes, reason, caseflow.NativeQuestionRef{
 		Incomplete: strings.TrimSpace(reason) != "",
 		NextTurn:   true,
 		SessionID:  session,
 		StepID:     stepID,
-	}); err != nil {
+	})
+	if err != nil {
 		return AutonomousSolveResult{}, err
 	}
 	return AutonomousSolveResult{
@@ -806,7 +809,7 @@ func (s *Service) incompleteCaseTurn(ctx context.Context, c *caseflow.Case, seat
 		Mode:               "execute",
 		Output:             output,
 		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
-		ResultingHillState: caseflow.BlockedOnDecision,
+		ResultingHillState: nextState,
 	}, nil
 }
 
