@@ -130,6 +130,7 @@
   "menu.dashboard.sub": "Actions, work and releases",
   "dashboard.home": "Dashboard",
   "dashboard.loading": "Refreshing…",
+  "dashboard.loadingProgress": "Loading… ({done}/{total})",
   "dashboard.updated": "As of",
   "dashboard.refresh": "Refresh",
   "dashboard.partial": "Partial results",

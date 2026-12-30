@@ -130,6 +130,7 @@
   "menu.dashboard.sub": "조치 필요 · 업무 흐름 · 릴리즈",
   "dashboard.home": "대시보드로",
   "dashboard.loading": "갱신 중",
+  "dashboard.loadingProgress": "불러오는 중… ({done}/{total})",
   "dashboard.updated": "조회 기준",
   "dashboard.refresh": "새로고침",
   "dashboard.partial": "일부 데이터만 조회됨",

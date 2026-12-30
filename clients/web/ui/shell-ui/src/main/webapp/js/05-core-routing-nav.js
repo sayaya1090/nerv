@@ -1415,7 +1415,43 @@
       const extraQuery = activePlugin?.route?.buildQuery ? activePlugin.route.buildQuery(detail, opts) : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
-      const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts)
+      let progressiveDashboardDraw = null;
+      let progressiveDashboardMounted = false;
+      const onDashboardProgress = (menu.id === "dashboard" && !silent) ? (partialSnapshot) => {
+        if (page !== version || isAborted()) return;
+        const applyPartial = (dashDraw) => {
+          if (page !== version || isAborted() || typeof dashDraw !== "function") return;
+          clearRouteLeaveState();
+          swapped = true;
+          const partialSource = JSON.stringify(partialSnapshot);
+          if (!progressiveDashboardMounted) {
+            const keepExisting = sameRoute && panels.size > 0 && $("nerv-view")?.dataset?.screen === "dashboard";
+            if (!keepExisting) {
+              runPageCleanups();
+              replacingView = true;
+              $("nerv-view").replaceChildren();
+            }
+            $("nerv-view").dataset.screen = "dashboard";
+            $("nerv-view").dataset.guideEdit = String(Boolean(manager && zone === "secure"));
+            progressiveDashboardMounted = true;
+            drawSnapshot(dashDraw, partialSource, detail, keepExisting);
+            replacingView = false;
+            mountedRoute = routeKey;
+            mountedWorkspace = workspaceID;
+          } else {
+            drawSnapshot(dashDraw, partialSource, detail, true);
+          }
+        };
+        if (progressiveDashboardDraw) {
+          applyPartial(progressiveDashboardDraw);
+        } else {
+          screen("dashboard").then(dashDraw => {
+            progressiveDashboardDraw = dashDraw;
+            applyPartial(dashDraw);
+          }).catch(() => {});
+        }
+      } : null;
+      const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts, onDashboardProgress)
         : request("/api/" + route + scope + extraQuery, reqOpts);
       const loadBodyAndWork = workFeatureMod?.loadScreenWork
         ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts)
@@ -1479,7 +1515,7 @@
         if (sameSeat && hasActiveDirtyForm()) return;
         if (workData?.history) body.workData = workData;
         const source = JSON.stringify(body);
-        const update = (sameSeat || (opts.refreshing && sameRoute)) && panels.size > 0;
+        const update = (progressiveDashboardMounted || sameSeat || (opts.refreshing && sameRoute)) && panels.size > 0;
         if (update && lastBody === source) return;
         if (!update) {
           runPageCleanups();

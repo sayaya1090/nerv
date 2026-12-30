@@ -9707,6 +9707,36 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   border-color: var(--dash-error-accent);
 }
 
+/* CASE-NERV-1376: Progressive rendering per-section skeletons (CLS-safe min-height + reduced-motion) */
+.dash-workloads-placeholder {
+  min-height: 156px;
+}
+.dash-section-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 0;
+}
+.dash-skeleton-row {
+  height: 18px;
+  border-radius: var(--md-sys-shape-corner-extra-small, 4px);
+  background: linear-gradient(90deg, var(--md-sys-color-surface-container-high) 25%, var(--md-sys-color-surface-container-highest) 50%, var(--md-sys-color-surface-container-high) 75%);
+  background-size: 200% 100%;
+  animation: dashSkeletonPulse 1.4s ease-in-out infinite;
+}
+.dash-skeleton-row:nth-child(2) { width: 82%; }
+.dash-skeleton-row:nth-child(3) { width: 64%; }
+@keyframes dashSkeletonPulse {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash-skeleton-row {
+    animation: none;
+    background: var(--md-sys-color-surface-container-high);
+  }
+}
+
 @media(max-width:880px) {
   .dash-grid { grid-template-columns:minmax(0,1fr); gap:12px; }
   /* Mobile operator priority: surface urgent Action Required queue above Work Flow & Releases */

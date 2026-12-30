@@ -4804,7 +4804,43 @@
       const extraQuery = activePlugin?.route?.buildQuery ? activePlugin.route.buildQuery(detail, opts) : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
-      const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts)
+      let progressiveDashboardDraw = null;
+      let progressiveDashboardMounted = false;
+      const onDashboardProgress = (menu.id === "dashboard" && !silent) ? (partialSnapshot) => {
+        if (page !== version || isAborted()) return;
+        const applyPartial = (dashDraw) => {
+          if (page !== version || isAborted() || typeof dashDraw !== "function") return;
+          clearRouteLeaveState();
+          swapped = true;
+          const partialSource = JSON.stringify(partialSnapshot);
+          if (!progressiveDashboardMounted) {
+            const keepExisting = sameRoute && panels.size > 0 && $("nerv-view")?.dataset?.screen === "dashboard";
+            if (!keepExisting) {
+              runPageCleanups();
+              replacingView = true;
+              $("nerv-view").replaceChildren();
+            }
+            $("nerv-view").dataset.screen = "dashboard";
+            $("nerv-view").dataset.guideEdit = String(Boolean(manager && zone === "secure"));
+            progressiveDashboardMounted = true;
+            drawSnapshot(dashDraw, partialSource, detail, keepExisting);
+            replacingView = false;
+            mountedRoute = routeKey;
+            mountedWorkspace = workspaceID;
+          } else {
+            drawSnapshot(dashDraw, partialSource, detail, true);
+          }
+        };
+        if (progressiveDashboardDraw) {
+          applyPartial(progressiveDashboardDraw);
+        } else {
+          screen("dashboard").then(dashDraw => {
+            progressiveDashboardDraw = dashDraw;
+            applyPartial(dashDraw);
+          }).catch(() => {});
+        }
+      } : null;
+      const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts, onDashboardProgress)
         : request("/api/" + route + scope + extraQuery, reqOpts);
       const loadBodyAndWork = workFeatureMod?.loadScreenWork
         ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts)
@@ -4868,7 +4904,7 @@
         if (sameSeat && hasActiveDirtyForm()) return;
         if (workData?.history) body.workData = workData;
         const source = JSON.stringify(body);
-        const update = (sameSeat || (opts.refreshing && sameRoute)) && panels.size > 0;
+        const update = (progressiveDashboardMounted || sameSeat || (opts.refreshing && sameRoute)) && panels.size > 0;
         if (update && lastBody === source) return;
         if (!update) {
           runPageCleanups();
@@ -9840,6 +9876,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     function buildSectionSignatures({ model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang, dashStamp, formatMeta }) {
       const stampFn = typeof dashStamp === "function" ? dashStamp : (v => (v ? String(v) : "—"));
       const metaFn = typeof formatMeta === "function" ? formatMeta : (item => formatActionMeta(item, { dashStamp: stampFn }));
+      const pendingSet = new Set(Array.isArray(data.pending) ? data.pending : []);
+      const workloadsLoading = pendingSet.has("agents");
+      const flowLoading = pendingSet.has("cases") || pendingSet.has("routines");
+      const actionsLoading = pendingSet.has("cases") || pendingSet.has("inbox") || pendingSet.has("releases") || pendingSet.has("routines");
+      const releasesLoading = pendingSet.has("releases");
       const flowBuckets = DASH_KINDS
         .filter(k => !list || !filters.status || filters.status === k)
         .map(status => {
@@ -9852,10 +9893,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         });
       const flowOwners = [...new Set([...(model.owners || []), filters.seat_id].filter(Boolean))]
         .map(id => [id, seatName(id)]);
-      const flowSig = JSON.stringify({ lang, list, filters, incomplete, flowOwners, flowBuckets });
+      const flowSig = JSON.stringify({ lang, list, filters, incomplete, flowLoading, flowOwners, flowBuckets });
 
       const actionsSig = JSON.stringify({
         lang,
+        actionsLoading,
         hasErrors: Array.isArray(data.errors) && data.errors.length > 0,
         items: (model.actions || []).map(item => [
           item.rank,
@@ -9873,6 +9915,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const orderedPipeline = prioritizeReleases(model.pipeline);
       const releasesSig = JSON.stringify({
         lang,
+        releasesLoading,
         hasReleasesMenu,
         relErr: Array.isArray(data.errors) && data.errors.includes("releases"),
         live: sortedLive.map(d => [d.stage, d.version || "", Boolean(d.rollback), d.at ? stampFn(d.at) : "", d.path]),
@@ -9894,6 +9937,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         .sort((a, b) => (a.status === "delayed" ? -1 : 1) - (b.status === "delayed" ? -1 : 1) || b.at - a.at);
       const detailsSig = JSON.stringify({
         lang,
+        flowLoading,
         hasWorkloads,
         incomplete,
         hasWorkMenu,
@@ -9910,7 +9954,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         ])
       });
 
-      return { flowSig, actionsSig, releasesSig, detailsSig, sortedLive, orderedPipeline, activeWorkRows };
+      return {
+        flowSig,
+        actionsSig,
+        releasesSig,
+        detailsSig,
+        sortedLive,
+        orderedPipeline,
+        activeWorkRows,
+        workloadsLoading,
+        flowLoading,
+        actionsLoading,
+        releasesLoading
+      };
     }
 
     return Object.freeze({
@@ -9928,14 +9984,38 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   })();
   if (typeof globalThis !== "undefined") globalThis.NervDashboardModel = NervDashboardModel;
   // Dashboard reads use the same authorization, ETags and cancellation as the detail screens.
-  async function loadDashboard(scope, options) {
+  // CASE-NERV-1376: Progressive rendering — emits partial snapshots as each endpoint settles via onProgress.
+  async function loadDashboard(scope, options, onProgress) {
     const reads = {cases: "cases" + scope + "&dashboard=1", routines: "routines/runs" + scope + "&range=7d&limit=100",
       releases: "releases" + scope + "&async=1&dashboard=1"};
     if (menus.some(m => m.id === "inbox")) reads.inbox = "inbox" + scope;
     if (!menus.length || menus.some(m => m.id === "agents")) reads.agents = "agents" + scope;
-    const snapshot = {errors: []};
+    const readKeys = Object.keys(reads);
+    const pendingSet = new Set(readKeys);
+    const snapshot = {
+      cases: [],
+      routines: [],
+      runs: [],
+      seats: [],
+      releases: [],
+      inbox: [],
+      companion_workloads: [],
+      errors: [],
+      pending: Array.from(pendingSet),
+      totalReads: readKeys.length,
+      at: Date.now()
+    };
+    const isAborted = () => Boolean(options?.signal?.aborted);
+    const emitProgress = (settledKey) => {
+      if (typeof onProgress !== "function" || isAborted()) return;
+      snapshot.pending = Array.from(pendingSet);
+      snapshot.at = Date.now();
+      try { onProgress(snapshot, settledKey); } catch (_) { /* isolate render listener errors */ }
+    };
     const indicator = document.getElementById("dash-sync");
     if (indicator) indicator.textContent = t("dashboard.loading", "Refreshing…");
+    // Mount dashboard shell immediately with per-section skeletons before any API returns
+    emitProgress(null);
     await Promise.all(Object.entries(reads).map(async ([key, path]) => {
       try {
         const body = await request("/api/" + path, options);
@@ -9964,8 +10044,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       } catch (err) {
         if (err?.status === 401 || err?.name === "AbortError") throw err;
         snapshot.errors.push(key);
+      } finally {
+        pendingSet.delete(key);
+        emitProgress(key);
       }
     }));
+    snapshot.pending = [];
     snapshot.at = Date.now();
     return snapshot;
   }
@@ -11187,10 +11271,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       detailsSig,
       sortedLive,
       orderedPipeline,
-      activeWorkRows
+      activeWorkRows,
+      workloadsLoading,
+      flowLoading,
+      actionsLoading,
+      releasesLoading
     } = buildDashboardSectionSignatures({
       model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang
     });
+    const pendingList = Array.isArray(data.pending) ? data.pending : [];
+    const totalReads = Number(data.totalReads) || 0;
+    const renderSectionSkeleton = (parent, count = 3) => {
+      const sk = add(parent, "div", "dash-section-skeleton");
+      sk.setAttribute("aria-busy", "true");
+      sk.setAttribute("role", "status");
+      sk.dataset.dashSkeleton = "true";
+      for (let i = 0; i < count; i++) add(sk, "div", "dash-skeleton-row");
+      return sk;
+    };
 
     const prevWinX = typeof window !== "undefined" ? (window.scrollX || 0) : 0;
     const prevWinY = typeof window !== "undefined" ? (window.scrollY || 0) : 0;
@@ -11229,7 +11327,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
     const syncEl = topbarSlot?.querySelector("#dash-sync");
     if (syncEl) {
-      const nextSyncText = [label(data.external_refreshing ? "loading" : data.errors.length ? "partial" : "updated"), dashStamp(data.at)].join(" · ");
+      let nextSyncText;
+      if (pendingList.length > 0 && totalReads > 0) {
+        const doneCount = Math.max(0, totalReads - pendingList.length);
+        nextSyncText = t("dashboard.loadingProgress", "Loading… ({done}/{total})", { done: doneCount, total: totalReads });
+      } else {
+        nextSyncText = [label(data.external_refreshing ? "loading" : data.errors.length ? "partial" : "updated"), dashStamp(data.at)].join(" · ");
+      }
       if (syncEl.textContent !== nextSyncText) syncEl.textContent = nextSyncText;
     }
     const topWorkLink = topbarSlot?.querySelector('[data-dash-top-link="work"]');
@@ -11268,8 +11372,32 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         panelEl.dataset.dashPriority = "primary";
       });
       const wlPanel = workloadsSlot?.querySelector("#companion-workloads-panel") || dashWorkloadState.panelEl;
-      if (wlPanel) wlPanel.dataset.dashPriority = "primary";
+      if (wlPanel) {
+        wlPanel.dataset.dashPriority = "primary";
+        wlPanel.removeAttribute("aria-busy");
+      }
       reconcileDashWorkloadMatrix(wlPanel, workloads, wlScopeKey, filters.seat_id);
+    } else if (!list && workloadsLoading) {
+      renderPanel(workloadsSlot, "dashboard-workloads-loading", "loading:" + lang, root => {
+        const box = add(root, "section", "dash-box dash-workloads-placeholder");
+        box.dataset.dashPriority = "primary";
+        box.dataset.dashLoading = "true";
+        box.setAttribute("aria-busy", "true");
+        add(box, "h2", "", t("agents.workloadTitle", "Companion Workload"));
+        renderSectionSkeleton(box, 3);
+      });
+    } else if (!list && data.errors.includes("agents")) {
+      renderPanel(workloadsSlot, "dashboard-workloads-error", "err:" + lang, root => {
+        const box = add(root, "section", "dash-box dash-workloads-placeholder");
+        box.dataset.dashPriority = "primary";
+        add(box, "h2", "", t("agents.workloadTitle", "Companion Workload"));
+        const errBox = add(box, "div", "dash-error-state");
+        errBox.setAttribute("role", "alert");
+        add(errBox, "p", "dash-alert", label("unavailable"));
+        const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
+        retryBtn.type = "button";
+        retryBtn.onclick = () => render({refreshing: true});
+      });
     } else if (workloadsSlot) {
       workloadsSlot.replaceChildren();
     }
@@ -11324,16 +11452,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         retryBtn.onclick = () => render({refreshing: true});
       }
       const metrics = add(flow, "div", "dash-metrics");
+      if (flowLoading) {
+        flow.dataset.dashLoading = "true";
+        flow.setAttribute("aria-busy", "true");
+      }
       for (const status of dashKinds.filter(k => !list || !filters.status || filters.status === k)) {
         const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
-        const count = incomplete ? 0 : rows.length;
+        const count = (incomplete || flowLoading) ? 0 : rows.length;
         const tone = dashFlowKpiTone(status, count);
         const metric = link(metrics, "", route({status}, true), "dash-kpi");
         metric.dataset.flow = status;
         metric.dataset.tone = tone;
-        metric.dataset.zero = !incomplete && rows.length === 0 ? "true" : "false";
+        metric.dataset.zero = !incomplete && !flowLoading && rows.length === 0 ? "true" : "false";
         add(metric, "span", "dash-kpi-label", label(status));
-        add(metric, "strong", "dash-kpi-count", incomplete ? "—" : rows.length);
+        add(metric, "strong", "dash-kpi-count", flowLoading ? "…" : (incomplete ? "—" : rows.length));
         if (!list) continue;
         if (!rows.length && !incomplete && filters.status) add(flow, "p", "", label("empty"));
         for (const row of rows) {
@@ -11372,8 +11504,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         box.dataset.dashPriority = "primary";
         const actionsBody = add(box, "div", "dash-actions-list");
+        if (actionsLoading) {
+          box.dataset.dashLoading = "true";
+          box.setAttribute("aria-busy", "true");
+        }
         if (!model.actions.length) {
-          if (data.errors.length) {
+          if (actionsLoading) {
+            renderSectionSkeleton(actionsBody, 3);
+          } else if (data.errors.length) {
             const errBox = add(actionsBody, "div", "dash-error-state");
             errBox.setAttribute("role", "status");
             add(errBox, "p", "dash-alert", label("partial"));
@@ -11430,7 +11568,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           link(headBar, label("viewAllReleases") + " →", "/releases", "dash-section-more");
         }
         release.dataset.dashPriority = "core";
-        if (data.errors.includes("releases")) {
+        if (releasesLoading) {
+          release.dataset.dashLoading = "true";
+          release.setAttribute("aria-busy", "true");
+          renderSectionSkeleton(release, 3);
+        } else if (data.errors.includes("releases")) {
           const errBox = add(release, "div", "dash-error-state");
           errBox.setAttribute("role", "status");
           add(errBox, "p", "dash-alert", label("unavailable"));
