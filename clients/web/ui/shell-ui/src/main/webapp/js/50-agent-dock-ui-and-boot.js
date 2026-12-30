@@ -575,6 +575,9 @@
     }
     if (msgBox && scrollBottomBtn) {
       msgBox.addEventListener("scroll", syncDockScrollButton, {passive: true});
+      msgBox.addEventListener("scroll", () => {
+        if (dockOpen && msgBox.scrollTop <= 32 && !dockPinnedToBottom) loadDockPage(true);
+      }, {passive:true});
       if (typeof ResizeObserver !== "undefined") {
         new ResizeObserver(() => {
           if (dockPinnedToBottom) {
@@ -895,7 +898,8 @@
             ? res.stream_blocks
             : null;
           if (res?.cache_usage) pendingMsg.cacheUsage = res.cache_usage;
-          if (!dockOpen || dockSeatId !== targetSeatId) {
+          pendingMsg._delivered = dockOpen && dockSeatId === targetSeatId;
+          if (!pendingMsg._delivered && !dockPages.has(targetSeatId)) {
             dockUnreadBySeat[targetSeatId] = (dockUnreadBySeat[targetSeatId] || 0) + 1;
           }
           if (Array.isArray(res?.ui_commands) && res.ui_commands.length > 0) {

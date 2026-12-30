@@ -872,6 +872,8 @@
 | `GET /api/open/hub` | 물리 분리된 `ledger/open/global.jsonl`만 읽어 공개/외부 산출물만 반환합니다 (`secure` 메타데이터 및 `declassified_from_uri` 비노출). |
 | `POST /api/declassify` | `secure` 관리자 전용 공개 요약본 결정론적 스캐너 검증 및 `declassify` 결정 카드 상정 엔드포인트입니다. |
 | `GET /api/seats?zone=secure\|open` | 열람 구역에서 조회 가능한 활성 담당 에이전트(`Seat`) 맵, 에이전트 지식(`dossiers`, `active_tokens`) 및 담당 에이전트별 멀티세션 질의응답 스레드를 반환합니다. |
+| `GET /api/seats?zone=secure&dock=summary` | 독 전용 선택 조회. 기존 `active_runs`, `other_workspace_runs`, `preferred_sessions`와 좌석별 `dock_index`를 반환합니다. 본문 없이 메시지 순서대로 `k`(질문 q 또는 확정된 답변·오류 a로 시작하는 범위별 키), `v`(변경 판별값), 선택적 `r`(응답 요청 ID)을 제공합니다. 최초 스냅샷은 읽음으로 두고 곧바로 이어지는 요약 조회로 요청 중 도착한 응답을 확인합니다. 같은 접속에서 스트림 갱신·재연결 시 처음 보는 답변 키만 한 번 집계합니다. |
+| `GET /api/seats?zone=secure&dock=history&seat_id={seat}&session_id={preferred}` | 해당 좌석의 공유 대화, 본인의 개인 대화와 열람 가능한 케이스를 합쳐 최근 메시지 10개를 시간순으로 반환합니다. `session_id` 생략 시 서버가 해당 좌석의 선호 세션을 적용합니다. 질문·응답은 각각 1개이며 `messages[].role`은 `user` 또는 `assistant`입니다. `messages[].inquiry`는 해당 메시지 본문만 담습니다. `has_more`이면 `before={next_before}`로 직전 20개를 조회합니다. `before` 대신 `keys`에 쉼표로 구분한 키 20개까지 지정할 수 있습니다. 매번 구역·워크스페이스·사용자 권한을 검사하며 잘못된 좌석·세션은 404, 만료된 커서는 409입니다. |
 | `GET /api/seats?zone=secure&output_run={run_id}&offset=0` | 독에서 보이는 실행의 마스킹된 로그를 처음부터 읽습니다. `archive_bytes`는 64 KiB 초과 시 저장한 전체 바이트 수이며 미생성 시 생략하고 저장 실패 시 -1입니다. 응답 `{text, next, total}`의 UTF-8 본문은 최대 64 KiB입니다. 다음 요청은 `offset=next`와 첫 응답의 `total`을 전달하고 `next == total`이면 종료합니다. 매번 같은 워크스페이스·세션 권한을 검사합니다. 진행 중 새 출력은 다시 열면 조회됩니다. `report_truncated`는 별도 케이스 보고서가 발췌됐다는 표시입니다. |
 | `POST /api/seats` | `secure` 관리자 전용 신규 담당 에이전트(`Seat`) 등록 엔드포인트입니다 (`repo_id` 및 `model` 정합성 선검증). |
 | `POST /api/seats/{seatID}/ask` | `secure` 관리자 전용 대기 중인 담당 에이전트 대상 멀티세션(`session_id`) 읽기 전용 질문 엔드포인트입니다. |

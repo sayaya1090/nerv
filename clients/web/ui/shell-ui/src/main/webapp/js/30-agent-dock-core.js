@@ -187,22 +187,26 @@
     return {text: body || text, contextLabel};
   }
 
-  function hydrateDockSeatHistory(inquiriesMap, preferredSessions, incremental = false) {
+  function hydrateDockSeatHistory(inquiriesMap, preferredSessions, incremental = false, paged = false) {
     if (!inquiriesMap || typeof inquiriesMap !== "object") return;
     let unreadChanged = false;
     for (const s of dockSeats) {
       const id = s.seat_id;
       const thread = getDockMessages(id);
       const targetSession = dockSessionBySeat[id] || preferredSessions?.[id];
-      const items = (inquiriesMap[id] || []).filter(it => it && (it.case_id || (targetSession && it.session_id === targetSession) || (dockPrivateSession && it.session_id === dockPrivateSession) || (it.request_id && it.session_id?.startsWith(targetSession + "-"))));
+      const items = paged ? (inquiriesMap[id] || []) : (inquiriesMap[id] || []).filter(it => it && (it.case_id || (targetSession && it.session_id === targetSession) || (dockPrivateSession && it.session_id === dockPrivateSession) || (it.request_id && it.session_id?.startsWith(targetSession + "-"))));
       for (const inq of items.slice(-20)) {
         if (!inq.inquiry_id) continue;
         const isMidTurnReply = inq.source === "reply_operator" || inq.source === "in_flight_chat" || inq.source === "steering_queued";
-        const matches = m => m.inquiryId === inq.inquiry_id ||
+        const matches = m => paged && m.historyKey ? m.historyKey === inq.historyKey : m.inquiryId === inq.inquiry_id ||
           (inq.request_id && m.requestId === inq.request_id) ||
           (!isMidTurnReply && inq.run_id && m.liveRunId === inq.run_id);
-        const user = thread.find(m => m.role === "user" && matches(m));
+        const user = paged && !inq.question ? null : thread.find(m => m.role === "user" && matches(m));
         if (user) {
+          if (paged) {
+            user.historyKey = inq.historyKey;
+            user.completedRunId = inq.run_id;
+          }
           if (!user.inquiryId) user.inquiryId = inq.inquiry_id;
           if (!user.createdAt && (inq.created_at || inq.asked_at)) {
             user.createdAt = inq.created_at || inq.asked_at;
@@ -215,9 +219,13 @@
         }
         const audience = dockPrivateSession && !inq.case_id ? (inq.session_id === dockPrivateSession ? t("dock.privateMode","개인 대화") : t("dock.shared","워크스페이스 대화")) : "";
         const question = inq.case_id ? {text:inq.question} : parseStoredDockQuestion(inq.question);
+        if (paged && user && question.text && question.text !== user.text) {
+          user.text = question.text;
+          user._historyDirty = true;
+        }
         if (!user && question.text) {
           const msg = {
-            role:"user",
+            role:"user", historyKey:inq.historyKey, completedRunId:inq.run_id,
             inquiryId:inq.inquiry_id,
             steeringStatus:inq.steering_status,
             text:question.text,
@@ -227,21 +235,22 @@
           const response = thread.find(m => m.role === "assistant" && matches(m));
           if (response) thread.splice(thread.indexOf(response), 0, msg);
           else thread.push(msg);
-          appendDockMessage(id, msg, response);
+          if (!paged) appendDockMessage(id, msg, response);
         }
         // Live output belongs to active_runs. Its matching history entry can precede the final answer.
         if (inq.status === "running" || !(inq.answer || inq.error)) continue;
         let msg = thread.find(m => m.role === "assistant" && matches(m));
+        if (paged && msg) msg.historyKey = inq.historyKey;
         const nextReplayCount = Array.isArray(inq.replay_ui_commands) ? inq.replay_ui_commands.length : 0;
         const curReplayCount = Array.isArray(msg?.replayUiCommands) ? msg.replayUiCommands.length : 0;
-        if (msg && !msg.pending && msg.inquiryId === inq.inquiry_id &&
+        if (!paged && msg && !msg.pending && msg.inquiryId === inq.inquiry_id &&
             msg.archiveBytes === inq.archive_bytes && msg.preview === (inq.error || inq.answer) && msg.status === inq.status &&
             curReplayCount === nextReplayCount) continue;
         const fresh = !msg;
         const wasPending = Boolean(msg && msg.pending);
         if (fresh) { msg = {role:"assistant"}; thread.push(msg); }
         Object.assign(msg, {
-          seatId:id, seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
+          seatId:id, seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, historyKey:inq.historyKey, status:inq.status,
           zone:inq.zone || s.zone || "", workspaceId:inq.workspace_id || "",
           text:inq.error || inq.answer, preview:inq.error || inq.answer, pending:false, liveRunId:"",
           createdAt:inq.completed_at || inq.answered_at || inq.updated_at || inq.created_at || msg.createdAt || new Date().toISOString(),
@@ -255,12 +264,13 @@
           changeSummary:inq.change_summary || "", changeTarget:inq.change_target || "", changePath:inq.change_path || "",
           cacheUsage:inq.cache_usage || msg.cacheUsage, error:Boolean(inq.error)
         });
-        if (fresh) appendDockMessage(id, msg);
+        if (paged) msg._historyDirty = true;
+        else if (fresh) appendDockMessage(id, msg);
         else replaceDockMessage(id, msg);
         if (incremental && wasPending && dockSeatId === id && Array.isArray(msg.uiCommands) && msg.uiCommands.length > 0) {
           maybeExecuteDockUICommands(msg, "");
         }
-        if (incremental && !msg.requestId && (!dockOpen || dockSeatId !== id)) {
+        if (!paged && incremental && !msg.requestId && (!dockOpen || dockSeatId !== id)) {
           dockUnreadBySeat[id] = (dockUnreadBySeat[id] || 0) + 1;
           unreadChanged = true;
         }
@@ -659,7 +669,7 @@
         const rawQuestion = String(run.question || "").trim();
         if (rawQuestion) {
           const hasUser = thread.some(m => m.role === "user" &&
-            (m.liveRunId === run.run_id || (run.request_id && m.requestId === run.request_id)));
+            (m.liveRunId === run.run_id || m.completedRunId === run.run_id || (run.request_id && m.requestId === run.request_id)));
           if (!hasUser) {
             const audience = dockPrivateSession && !run.case_id
               ? (run.session_id === dockPrivateSession ? t("dock.privateMode", "개인 대화") : t("dock.shared", "워크스페이스 대화"))
@@ -918,6 +928,9 @@
     const wasVisible = Boolean(drawer && !drawer.hidden && !drawer.classList.contains("is-closing"));
 
     dockOpen = nextOpen;
+    if (dockOpen && typeof loadDockPage === "function" && dockPages.has(dockSeatId)) {
+      renderDockMessages({forceBottom:true});
+    }
     if (typeof DockStore !== "undefined") DockStore.setOpen(nextOpen);
     const dockStateAttr = dockOpen ? NERV_ENUMS.DOCK_STATE.OPEN : NERV_ENUMS.DOCK_STATE.CLOSED;
     if (dock) dock.setAttribute("data-dock-state", dockStateAttr);
