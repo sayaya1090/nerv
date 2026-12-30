@@ -282,6 +282,14 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 	} else if k.Head == "" {
 		base = s.syncAutoPRBaseRef(ctx, c.WorkspaceID, seat.RepoID, base)
 	}
+	logSnapshot, gateErr := s.dependencyLog(ctx, c.Zone)
+	if gateErr != nil {
+		return port.Cell{}, nil, k, gateErr
+	}
+	deps, _ := logSnapshot.scope(c.WorkspaceID)
+	if len(deps[c.ID]) > 0 && (seat.Folder != "" || k.Head != "" || !isHexCommitSHA(base)) {
+		return port.Cell{}, nil, k, fmt.Errorf("dependency_base_unconfirmed: %s", branch)
+	}
 	tip := base
 	if k.Head != "" {
 		base = k.Head
@@ -316,6 +324,10 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 			release()
 			return port.Cell{}, nil, k, err
 		}
+	}
+	if err == nil && len(deps[c.ID]) > 0 && (!cell.RepoBacked || cell.HeadSHA != base) {
+		release()
+		return port.Cell{}, nil, k, fmt.Errorf("dependency_checkout_mismatch: %s", branch)
 	}
 	if k.Head != "" && err == nil {
 		cell.BaseSHA = k.Base
