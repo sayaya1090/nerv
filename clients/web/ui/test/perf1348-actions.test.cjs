@@ -48,6 +48,20 @@ const listReads = {
   agents: ['agents']
 };
 
+for (const [path, body] of [
+  ['/api/cases/CASE-1/archive', {archived: true}],
+  ['/api/cases/CASE-1/archive', {archived: false}],
+  ['/api/cases/archive-completed', {zone: 'secure'}],
+  ['/api/releases/REL-1/archive', {archived: true}]
+]) {
+  test('488 refreshes menu counts without a dock read: ' + path + ' ' + JSON.stringify(body), async () => {
+    const {scope, calls} = mounted('cases', listReads.work);
+    await scope.postManagerAction(path, body);
+    assert.deepEqual(calls, ['POST ' + path, 'GET /api/menus?zone=secure',
+      'GET /api/cases?zone=secure', 'GET /api/work?zone=secure']);
+  });
+}
+
 for (const [screen, lists] of Object.entries(listReads)) {
   test('1348 scoped case mutation on /' + screen + ' skips menu and dock', async t => {
     const {scope, calls} = mounted(screen === 'work' ? 'cases' : screen, lists);
@@ -81,4 +95,10 @@ test('1348 case detail uses returned steps without additional GET requests', asy
   await scope.postManagerAction('/api/cases/CASE-1/steps', {steps: savedSteps.steps});
   assert.deepEqual(calls, ['POST /api/cases/CASE-1/steps']);
   assert.deepEqual(snapshots, [{...savedSteps, goal: 'unchanged'}]);
+});
+
+test('488 waiver waits for the scoped readback before updating the gate', async () => {
+  const {scope, draw} = mounted('releases', listReads.releases);
+  await scope.postManagerAction('/api/releases/REL-1/milestones/qa', {status: 'waived', waive_decision_id: 'D1'});
+  assert.deepEqual(draw, ['fresh']);
 });

@@ -486,7 +486,8 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
       completedWaiverPost = waiverPosts.length;
       return route.fulfill({json:{updated:true,release:releases[0].release}});
     }
-    if (url.pathname === '/api/releases' && req.method() === 'GET') {
+    const rows = releaseRows.filter(row => url.pathname === '/api/releases/' + row.release.release_id);
+    if ((url.pathname === '/api/releases' || rows.length) && req.method() === 'GET') {
       readbackGeneration.set(req, completedWaiverPost);
       if (savedWaivers) await pendingReadback;
       return route.fulfill({
@@ -499,7 +500,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
             {seat_id: 'outside', zone: 'secure', workspace_ids: ['other']},
             {seat_id: 'public', zone: 'open', workspace_ids: ['nerv']},
           ],
-          releases: releaseRows,
+          releases: rows.length ? rows : releaseRows,
           connector_ci: releaseRows.map(({release}) => ({
             connector: release.release_id, repo: 'nerv', branch: release.release_branch,
             candidate_sha: release.deployment.candidate_sha, overall_status: 'passed',
@@ -565,13 +566,16 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   const firstId = releases[0].release.release_id;
   const chip = id => page.locator('#release-scope-bar [data-release-scope="' + id + '"]');
   async function checkScope(id) {
+    await page.waitForURL(url => url.pathname === '/releases/' + id);
     await page.locator('.rel-pipe-detail-card-host', {hasText: id}).waitFor();
+    await page.locator('[data-gate-release]:not([data-gate-release="' + id + '"])').first().waitFor({state:'detached'});
     assert.equal(await page.locator('.rel-pipe-cand-strip, .rel-pipe-cand-pill, .rel-pipe-history-select').count(), 0);
     assert.equal(await page.locator('[data-gate-release]:not([data-gate-release="' + id + '"])').count(), 0);
     await page.locator('[data-milestone-key^="' + id + ':"]').first().waitFor({state: 'attached'});
     assert.equal(await page.locator('[data-milestone-key]:not([data-milestone-key^="' + id + ':"])').count(), 0);
     await page.locator('.trace-graph [data-node-id="rel:' + id + '"]').first().waitFor({state: 'attached'});
     assert.equal(await page.locator('.trace-graph [data-node-id^="rel:"]').count(), 1);
+    await page.locator('.is-release-scope-match').waitFor({state:'attached'});
     assert.equal(await page.locator('.is-release-scope-match').count(), 1);
     assert.ok((await page.locator('.is-release-scope-match').textContent()).includes(id));
   }
@@ -597,9 +601,9 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
       }
       await loginTo(page, '/releases/' + firstId);
       await checkScope(firstId);
-      assert.equal(await page.locator('#release-scope-bar [data-release-scope]').count(), count + 1);
       await chip('all').click();
       await page.locator('md-filter-chip[data-release-scope="all"][selected]').waitFor();
+      assert.equal(await page.locator('#release-scope-bar [data-release-scope]').count(), count + 1);
       assert.equal(await page.locator('.trace-graph [data-node-id^="rel:"]').count(), count);
       assert.equal(await page.locator('.is-release-scope-match').count(), 0);
       await chip(lastId).click();
@@ -620,6 +624,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
       await page.locator('[data-archive-quick-id="REL-archive"]').click();
       await page.locator('#release-scope-archived-banner').waitFor();
       await checkScope('REL-archive');
+      await chip('all').click();
       await chip(firstId).click();
       await checkScope(firstId);
       assert.equal(await page.locator('#release-scope-archived-banner').count(), 0);
@@ -690,7 +695,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   // Inspect the browser's wire response independently of the mock's state.
   // Never log headers, receipts, snapshot tokens or raw response bodies.
   const releasesGET = () => page.waitForResponse(r =>
-    r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/releases');
+    r.request().method() === 'GET' && ['/api/releases', '/api/releases/' + firstId].includes(new URL(r.url()).pathname));
   async function verifyRead(response, status, approval, savedReason, savedDecision) {
     assert.equal(response.status(), 200);
     const row = (await response.json()).releases.find(row => row.release.release_id === firstId);
@@ -772,7 +777,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
     const posts = waiverPosts.length;
     const readback = mode === 'save' || mode === 'stale'
       ? page.waitForResponse(r => readbackGeneration.get(r.request()) === posts + 1 && r.request().method() === 'GET' &&
-          new URL(r.url()).pathname === '/api/releases')
+          ['/api/releases', '/api/releases/' + firstId].includes(new URL(r.url()).pathname))
       : null;
     page.once('dialog', dialog => dialog.accept('  ' + reason + '  '));
     const sent = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/milestones/out-of-band-deploy'));
@@ -1103,7 +1108,7 @@ async function testMobileResponsiveAndSwimboard(browser) {
         },
       });
     }
-    if (url.pathname === '/api/cases') {
+    if (url.pathname === '/api/cases' || url.pathname === '/api/cases/CASE-M2') {
       return route.fulfill({
         json: {
           zone: currentZone,
@@ -1115,7 +1120,7 @@ async function testMobileResponsiveAndSwimboard(browser) {
                 {run_id: 'legacy', status: 'interrupted'},
                 {run_id: 'new', delegate: 'codex', status: 'failed'},
               ].map(run => ({...run, seat_id: 'operator', output_id: run.run_id, excerpt: run.run_id}))},
-          ],
+          ].filter(c => url.pathname === '/api/cases' || c.case_id === 'CASE-M2'),
           issues: [],
         },
       });

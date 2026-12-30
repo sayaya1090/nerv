@@ -16,7 +16,7 @@ module.exports = async function checkSeatMemory(browser, url) {
         window.fetch = async (input, init) => {
           const res = await original(input, init);
           const path = new URL(input.url || input, location.href).pathname;
-          if (!path.endsWith('/api/seats') || !res.ok) return res;
+          if (!path.endsWith('/api/seats/orders-api') || !res.ok) return res;
           const data = await res.json();
           data.can_manage_workspace_seats = true;
           data.seat_memory = {'orders-api': {provider, runtime, enabled:true,

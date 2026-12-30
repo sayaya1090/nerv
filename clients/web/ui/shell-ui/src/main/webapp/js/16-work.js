@@ -746,7 +746,7 @@
           if (form && !form.open) $("cases-new-cta-btn")?.click();
         });
       } else if (!owner) $("cases-new-cta-btn")?.remove();
-      if (!isLiveRefresh && workPendingFocus) {
+      if (!isLiveRefresh && workPendingFocus && !history._progressivePending?.length) {
         scheduleWorkFocus(parent, route, currentListUrl);
       }
     };

@@ -314,8 +314,8 @@ async function verifySeatTabs(page, width) {
   // Hold one response while newer selections complete.
   let release;
   const waiting = new Promise(resolve => { release = resolve; });
-  const started = page.waitForRequest('**/api/seats?*');
-  await page.route('**/api/seats?*', async route => {
+  const started = page.waitForRequest('**/api/seats/operator?*');
+  await page.route('**/api/seats/operator?*', async route => {
     await waiting;
     await route.fallback();
   }, {times: 1});
@@ -345,7 +345,7 @@ async function verifySeatDraft(page, width, refresh) {
   const responses = [];
   const record = res => {
     const path = new URL(res.url()).pathname;
-    if (path === '/api/seats' || path === '/api/menus') responses.push(path);
+    if (path === '/api/seats/operator' || path === '/api/menus') responses.push(path);
   };
   page.on('response', record);
   const enter = () => page.evaluate(() => window.NervConsole.go('/companions/operator/edit'));
@@ -371,7 +371,7 @@ async function verifySeatDraft(page, width, refresh) {
     }
     // Edit the cached snapshot while the fresh request is blocked. Observe
     // both promises immediately and unblock the route even on assertion failure.
-    const seats = '**/api/seats?*';
+    const seats = '**/api/seats/operator?*';
     let release;
     const gate = new Promise(resolve => { release = resolve; });
     await page.route(seats, async route => {
@@ -409,7 +409,7 @@ async function verifySeatDraft(page, width, refresh) {
   if (refresh) {
     // Resync also refreshes the dock. Wait for the view request after /menus.
     const refreshed = page.waitForResponse(res =>
-      responses.includes('/api/menus') && new URL(res.url()).pathname === '/api/seats');
+      responses.includes('/api/menus') && new URL(res.url()).pathname === '/api/seats/operator');
     refresh();
     await refreshed;
     await page.waitForLoadState('networkidle');
@@ -452,7 +452,7 @@ async function verifyCompanionList(page, width, count) {
     active_runs: count ? [1, 2].map(n => ({seat_id:'orders-api', run_id:'run-' + n})) : [],
     routines: count ? [{seat_id:'orders-api', id:'daily'}] : [],
   };
-  const api = '**/api/seats?*';
+  const api = /\/api\/seats(\/orders-api)?\?/;
   const respond = route => route.fulfill({json:payload});
   await page.route(api, respond);
   await page.setViewportSize({width, height:850});
@@ -519,7 +519,7 @@ async function testCompanionsHubAndCost(browser) {
         },
       });
     }
-    if (url.pathname === '/api/seats') {
+    if (url.pathname === '/api/seats' || url.pathname === '/api/seats/operator') {
       return route.fulfill({
         json: {
           zone: 'secure',
@@ -787,7 +787,7 @@ async function testCaseDetailDirtyGuardErrorsAuthAndEscape(browser) {
         },
       });
     }
-    if (url.pathname === '/api/cases' && req.method() === 'GET') {
+    if (['/api/cases', '/api/cases/CASE-862'].includes(url.pathname) && req.method() === 'GET') {
       if (failCases500) {
         await new Promise(r => setTimeout(r, 160));
         return route.fulfill({status: 500, json: {error: 'simulated backend 500 failure'}});
@@ -825,7 +825,7 @@ async function testCaseDetailDirtyGuardErrorsAuthAndEscape(browser) {
   });
 
   // 1. /cases/CASE-862 3-tab switch + popstate restore
-  await loginTo(page, '/cases/CASE-862');
+  await loginTo(page, '/cases/CASE-862?tab=overview');
   const caseTabs = page.locator('#nerv-view md-tabs.case-detail-tabs md-primary-tab');
   await caseTabs.first().waitFor({state: 'visible'});
   assert.equal(await caseTabs.count(), 3, 'expected 3 tabs on /cases/CASE-862 detail');
