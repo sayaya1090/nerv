@@ -31,6 +31,10 @@
 
 화면은 `/plugins/{id}`에서 sandbox allow-scripts iframe으로만 마운트한다. frame.html에는 카탈로그 리비전과 iframe 요청이 필요하다. 모듈 쿠키는 정확한 경로와 쿼리에 15초 동안만 유효하다. CSP는 직접 fetch를 차단한다. 셸은 전용 MessagePort로 승인된 read·command만 중계하고 capability.updated에 따라 화면과 채널을 정리한다.
 
+회수 후 서버는 이전 리비전으로 요청해도 read, command, frame.html, module-session을 모두 403으로 거절한다. 셸은 카탈로그를 다시 읽기 전에 진행 중인 요청을 취소하고 포트 수신기·포트·iframe·메뉴·라우트를 정리한다. 같은 화면을 다시 그릴 때도 이전 프레임의 구독을 먼저 종료한다.
+
+서버 초기화에 실패한 교체본은 카탈로그에 등록되지 않는다. 정상본을 다시 등록해도 운영자가 다시 승인해야 한다. 브라우저에서만 SDK의 mount가 실패하면 해당 화면이 셸에 실패를 알리고 등록을 정리한다. 이 신호는 서버의 워크스페이스 승인 상태를 변경하지 않는다.
+
 ## 회귀 검사
 
 `go test -count=1 ./internal/adapter/pluginruntime ./cmd/nerv-web ./internal/adapter/web -run 'Test(WorkerIsolation|ExternalCatalog|ExternalPlugin)$'`으로 확인한다. Go와 Node.js가 필요하다. UI 테스트 의존성과 Playwright Chromium을 준비하면 `NERV_PLUGIN_BROWSER=1`로 실제 프레임 검사도 실행한다. 기존 패키지 격리 CI의 --matrix 단계는 이 검사를 포함한다.

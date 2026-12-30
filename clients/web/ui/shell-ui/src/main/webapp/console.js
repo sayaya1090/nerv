@@ -2612,7 +2612,8 @@
         const owned = [];
         const localCleanups = [];
         const activeControllers = new Set();
-        const rollback = () => {
+        let retired = false;
+        const disposeView = () => {
           for (const ctrl of activeControllers) {
             try { ctrl.abort(); } catch (_) {}
           }
@@ -2620,6 +2621,11 @@
           for (const fn of localCleanups.splice(0)) {
             try { fn(); } catch (_) { /* isolate cleanup failures */ }
           }
+        };
+        const rollback = () => {
+          if (retired) return;
+          retired = true;
+          disposeView();
           if (typeof document !== "undefined" && document.head) {
             document.head.querySelector(`style[data-nerv-pkg-style="${feature.id}"]`)?.remove();
           }
@@ -2640,7 +2646,8 @@
             if (!live()) return;
             const labelText = feature.title || feature.name || feature.id;
             const mountIsolated = (hostEl) => {
-              if (!live() || !hostEl) return;
+              if (retired || !live() || !hostEl) return;
+              disposeView();
               hostEl.replaceChildren();
               const frame = document.createElement("iframe");
               frame.className = "pkg-isolated-frame";
@@ -2663,7 +2670,11 @@
               };
               localCleanups.push(teardownFrame);
               frame.addEventListener("load", () => {
-                if (disposed || !live() || typeof MessageChannel === "undefined" || !frame.contentWindow) return;
+                if (disposed || !live()) return;
+                if (channel || typeof MessageChannel === "undefined" || !frame.contentWindow) {
+                  rollback();
+                  return;
+                }
                 channel = new MessageChannel();
                 channel.port1.onmessage = async (ev) => {
                   const msg = ev.data;
@@ -2673,6 +2684,10 @@
                       try { channel.port1.postMessage({ id: msg.id, ...payload }); } catch (_) {}
                     }
                   };
+                  if (msg.type === "nerv:mount-failed") {
+                    rollback();
+                    return;
+                  }
                   if (msg.type !== "nerv:request") return;
                   const reqPath = String(msg.path || "");
                   const method = msg.method ? String(msg.method).toUpperCase() : "";
@@ -2700,7 +2715,7 @@
                     if (!live()) { teardownFrame(); return; }
                     reply({ ok: true, data });
                   } catch (err) {
-                    if (live() && [401, 403, 404].includes(err.status)) {
+                    if (!disposed && live() && [401, 403, 404, 503].includes(err.status)) {
                       rollback();
                       if (typeof render === "function") render({ silent: true });
                     }
@@ -2718,7 +2733,7 @@
                     revision: catalog.revision
                   }, "*", [channel.port2]);
                 } catch (_) {
-                  teardownFrame();
+                  rollback();
                 }
               });
               frame.src = BASE + framePath + query;
@@ -2728,7 +2743,7 @@
             const desc = {
               id: extId,
               route: { path: spec.route, render: mountIsolated },
-              menu: { id: extId, path: spec.route, label: labelText, group: "workflow" }
+              menu: { id: extId, path: spec.route, title: labelText, railGroup: "workflow", injectIfMissing: true }
             };
             if (Array.isArray(spec.legacy_prefixes)) {
               for (const lp of spec.legacy_prefixes) {
