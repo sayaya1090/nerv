@@ -21,6 +21,13 @@ SPLIT = {
 }
 
 
+def remove_wiring(path, declaration, replacement=""):
+    source = path.read_text()
+    if source.count(declaration) != 1:
+        raise RuntimeError(f"unexpected composition in {path.name}")
+    path.write_text(source.replace(declaration, replacement))
+
+
 def build(root):
     def copy(rel):
         dst = root / rel
@@ -48,6 +55,18 @@ def build(root):
                 copy(src.relative_to(ROOT))
     ui = root / UI
     webapp = ui / "shell-ui/src/main/webapp"
+    # Drop only the optional host registration. Other references must still fail to build.
+    host = root / "cmd/nerv-web/main.go"
+    if "documentapproval" in host.read_text():
+        remove_wiring(host, '\t"github.com/sayaya1090/nerv/internal/adapter/documentapproval"\n')
+        remove_wiring(host, '\tif *documents != "" {\n'
+                           '\t\tpackages = append(packages, documentapproval.Package(svc.ListGenericStages))\n'
+                           '\t}\n')
+    assembler = ui / "shell-ui/assemble-assets.mjs"
+    remove_wiring(assembler, 'import "./guide-actions.mjs";')
+    if "assembleFeaturePackages" in assembler.read_text():
+        remove_wiring(assembler, 'const pkgInfo = assembleFeaturePackages();',
+                      'const pkgInfo = {count:0,totalCssBytes:0,totalJsBytes:0};')
     subprocess.run(["node", "shell-ui/assemble-assets.mjs", "--shell-only"], cwd=ui, check=True)
     subprocess.run(["./gradlew", "-PshellOnly", ":shell-ui:gwtCompile", "mergeI18n",
                     "--no-build-cache", "--rerun-tasks", "--no-daemon", "--console=plain"], cwd=ui, check=True,

@@ -1,5 +1,5 @@
-"""Rebuild the historical QA tree in a new directory. Never used by release CI."""
-import hashlib
+"""Materialize a pinned integration tree without modifying refs or the checkout."""
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -7,79 +7,77 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = "be9bb14f50c978d63956e2d4d51d4d73c337ff16"
-HOST = "f2f0600dccf8cbf2415e0fc6a0faa0ff27d0fb1d"  # includes document module and standalone fix
-POLICY = "f48a2609f79493957fd97dce75dee26b8ec4fb46"
-UI = "4235ab0acf40d37501892110d4ad9e409704de5e"
+RELEASE = "3ec07558538dad1a060c7668bf78485dfa5651fb"
+DOCUMENT = "c2c7327f0b48c195b0093baa0e731809d13c9818"
+UI = "clients/web/ui"
 
 
-def git(*args):
-    return subprocess.check_output(["git", *args], cwd=ROOT)
+def git(*args, **kwargs):
+    return subprocess.check_output(["git", *args], cwd=ROOT, **kwargs)
 
 
-def edit(path, old, new):
-    text = path.read_text()
-    if text.count(old) != 1:
-        raise ValueError(f"unexpected input in {path}: {old}")
-    path.write_text(text.replace(old, new))
-
-
-def compose(dest):
-    dest.mkdir()
-    archive = git("archive", HOST, "go.mod", "go.sum", "internal", "cmd", "docs", "clients/web/ui", "scripts")
-    subprocess.run(["tar", "-xf", "-", "-C", dest], input=archive, check=True)
-    host_changes = set(git("diff", "--name-only", BASE, HOST).decode().splitlines())
-    for rev in (POLICY, UI):
-        for name in git("diff", "--name-only", BASE, rev).decode().splitlines():
-            path = dest / name
-            if path.name in ("console.js", "console.css"):
-                continue
-            data = git("show", rev + ":" + name)
-            if name in host_changes and path.name != "01b-ui-extension-registry.js":
-                # Keep host ownership and schema checks at the two conflicting hunks.
-                with tempfile.TemporaryDirectory() as tmp:
-                    base, other = Path(tmp)/"base", Path(tmp)/"other"
-                    base.write_bytes(git("show", BASE + ":" + name))
-                    other.write_bytes(data)
-                    data = git("merge-file", "-p", "--ours", path, base, other)
-            path.parent.mkdir(exist_ok=True, parents=True)
-            path.write_bytes(data)
-
-    settings = dest / "internal/adapter/web/feature_settings.go"
-    edit(settings, "validFeatureOptions(f.ID, v.Selection.Options)", "f.ValidOptions(v.Selection.Options)")
-    edit(settings, "store, saved, resources)", "store, saved, legacy, resources)")
-    edit(settings, "saved port.SettingsSnapshot, resources port.FeatureInventory",
-         "saved port.SettingsSnapshot, legacy map[string]port.FeatureSettings, resources port.FeatureInventory")
-    edit(dest / "internal/app/generic_stage.go",
-         '!ResolveCapabilities(snap, map[string]c.Selection{"stages": {Enabled: true, Options: map[string]string{"stage_kind": "generic"}}}).Valid()',
-         "policy, ok := stagePolicy(snap.Features); !ok || !policy.CheckGeneric(snap)")
-    shell = dest / "clients/web/ui/shell-ui"
-    edit(shell / "src/main/webapp/js/01b-ui-extension-registry.js",
-         'if (f.package && typeof f.package === "object") {',
-         'const authenticatedModule = f.package?.bundle_path === "/api/packages/" + f.id + "/bundle.js";\n'
-         '          if (!authenticatedModule && f.package && typeof f.package === "object") {')
-    assembler = shell / "assemble-assets.mjs"
-    edit(assembler, 'import "./guide-actions.mjs";',
-         'if (!process.argv.includes("--shell-only")) await import("./guide-actions.mjs");')
-    edit(assembler, "const pkgInfo = assembleFeaturePackages();",
-         'const pkgInfo = process.argv.includes("--shell-only") ? {count:0,totalCssBytes:0,totalJsBytes:0} : assembleFeaturePackages();')
+def compose(dest, tmp):
+    dest.mkdir(parents=True)
+    objects = tmp / "objects"
+    objects.mkdir()
+    env = dict(os.environ, GIT_OBJECT_DIRECTORY=str(objects),
+               GIT_ALTERNATE_OBJECT_DIRECTORIES=git("rev-parse", "--path-format=absolute",
+                                                     "--git-path", "objects").decode().strip(),
+               GIT_INDEX_FILE=str(tmp / "index"))
+    # Both changes are required in each of these two overlapping hunks.
+    fixes = {
+        "internal/adapter/web/feature_settings.go": (
+            "!validFeatureOptions(f.ID, v.Selection.Options)", "!f.ValidOptions(v.Selection.Options)"),
+        "internal/app/generic_stage.go": (
+            '!ResolveCapabilities(snap, map[string]c.Selection{"stages": {Enabled: true, Options: map[string]string{"stage_kind": "generic"}}}).Valid()',
+            "policy, ok := stagePolicy(snap.Features); !ok || !policy.CheckGeneric(snap)"),
+    }
+    merged = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", RELEASE, DOCUMENT],
+                            cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
+    tree, *paths = merged.stdout.split("\n\n")[0].splitlines()
+    if merged.returncode != 1 or set(paths) != set(fixes):
+        raise RuntimeError("unexpected merge result: " + merged.stdout)
+    archive = tmp / "input.tar"
+    git("archive", "-o", archive, tree, env=env)
+    subprocess.run(["tar", "-xf", archive, "-C", dest], check=True)
+    for name, (before, after) in fixes.items():
+        source = git("show", DOCUMENT + ":" + name).decode()
+        # Use the merged file outside conflict markers, preserving both parents.
+        path = dest / name
+        head, conflict = path.read_text().split("<<<<<<< " + RELEASE + "\n")
+        _, right = conflict.split("=======\n")
+        body, tail = right.split(">>>>>>> " + DOCUMENT + "\n")
+        if body.count(before) != 1 or body not in source:
+            raise RuntimeError(name)
+        path.write_text(head + body.replace(before, after) + tail)
     for name in (
         "clients/web/ui/demo/ci-smoke.py", "clients/web/ui/settings.gradle.kts",
-        "clients/web/ui/test/ci-smoke.test.cjs", "clients/web/ui/test/minimal-host.cjs", "clients/web/ui/test/package-access.cjs",
-        "internal/arch/package_boundary_test.go", "internal/arch/testdata/document_matrix_test.go.txt",
+        "clients/web/ui/test/e2e-console-regressions.cjs",
+        "clients/web/ui/test/ci-smoke.test.cjs", "clients/web/ui/test/minimal-host.cjs",
+        "clients/web/ui/test/package-access.cjs", "cmd/nerv-web/catalog_builtin.go",
+        "cmd/nerv-web/catalog_minimal.go", "internal/arch/package_boundary_test.go",
+        "internal/arch/testdata/document_matrix_test.go.txt",
         "scripts/verify-package-isolation.py", "scripts/verify-document-package.py",
     ):
+        (dest / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, dest / name)
-    subprocess.run(["node", assembler], cwd=dest, check=True)
-    digest = hashlib.sha256()
-    for path in sorted(dest.rglob("*")):
-        if path.is_file():
-            digest.update(path.relative_to(dest).as_posix().encode() + b"\0")
-            digest.update(hashlib.sha256(path.read_bytes()).digest())
-    print("QA input SHA-256", digest.hexdigest())
-    (dest / ".github").symlink_to(ROOT / ".github", target_is_directory=True)
-    (dest / "clients/web/ui/test/node_modules").symlink_to(ROOT / "clients/web/ui/test/node_modules", target_is_directory=True)
+    # Pin the host patch too, even when replaying from a later merge checkout.
+    name = "cmd/nerv-web/main.go"
+    base, host = tmp / "base", tmp / "host"
+    base.write_bytes(git("show", "be9bb14f50c978d63956e2d4d51d4d73c337ff16:" + name))
+    host.write_bytes(git("show", "97e5a530ad0bf168b38865c0c77c947254b9f726:" + name))
+    subprocess.run(["git", "merge-file", dest / name, base, host], check=True)
+    # A Git tree SHA identifies the entire input, including QA, before any builds.
+    git("read-tree", tree, env=env)
+    git("--work-tree=" + str(dest), "add", "-f", "--", ".", env=env)
+    candidate = git("write-tree", env=env).decode().strip()
+    print("Integrated Git tree", candidate, flush=True)
+    if candidate != "5ddd644181a5bda9463aad6269a9aee1213f717f":
+        raise RuntimeError("QA inputs changed; do not reuse the recorded result")
+    subprocess.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--prefer-offline"],
+                   cwd=dest / UI / "test", check=True)
 
 
 if __name__ == "__main__":
-    compose(Path(sys.argv[1]).resolve())
+    with tempfile.TemporaryDirectory() as directory:
+        compose(Path(sys.argv[1]).resolve(), Path(directory))
