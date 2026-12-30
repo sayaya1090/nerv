@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sayaya1090/nerv/internal/adapter/features"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -31,7 +30,7 @@ func cmdRelease(dataDir string, args []string) int {
 	// Configured CLI deployments must use the same stage gates as the web host.
 	// Preserve the original ledger-only workflow for installations without stages.
 	if len(args) > 0 && args[0] == "deploy" && (svc.HasWorkspaces() || len(svc.ListProjects(zone.Secure)) > 0) {
-		registry, err := features.Builtins()
+		registry, err := hostCapabilities()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1

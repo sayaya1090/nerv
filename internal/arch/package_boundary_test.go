@@ -38,9 +38,11 @@ func owner(path string) string {
 
 func violations(path string, src []byte) ([]string, error) {
 	from := owner(path)
-	core := strings.HasPrefix(path, "internal/core/")
+	common := strings.HasPrefix(path, "internal/core/") || strings.HasPrefix(path, "internal/app/") ||
+		strings.HasPrefix(path, "internal/adapter/web/") || strings.HasPrefix(path, "internal/port/") ||
+		strings.HasPrefix(path, "cmd/nerv-web/") || strings.HasPrefix(path, "cmd/nerv/")
 	shell := strings.HasPrefix(path, shellRoot+"js/")
-	if !core && !shell && from == "" {
+	if path == "cmd/nerv-web/catalog_builtin.go" || path == "cmd/nerv/catalog_builtin.go" || (!common && !shell && from == "") {
 		return nil, nil
 	}
 	var bad []string
@@ -59,7 +61,7 @@ func violations(path string, src []byte) ([]string, error) {
 				bad = append(bad, dep)
 			}
 		}
-		if core {
+		if common {
 			ast.Inspect(f, func(n ast.Node) bool {
 				if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && (strings.Contains(lit.Value, "document-approval") || packageRefs.MatchString(lit.Value)) {
 					bad = append(bad, lit.Value)
@@ -90,6 +92,10 @@ func violations(path string, src []byte) ([]string, error) {
 
 func TestPackageBoundaries(t *testing.T) {
 	for _, tc := range []struct{ path, source string }{
+		{"internal/app/bad.go", "package app\nimport _ \"" + modulePrefix + "internal/adapter/features\""},
+		{"internal/adapter/web/bad.go", `package web; const path = "/api/packages/audit/read"`},
+		{"cmd/nerv-web/main.go", `package main; const flag = "document-approval-workspaces"`},
+		{"cmd/nerv/cmd_release.go", "package main\nimport _ \"" + modulePrefix + "internal/adapter/features\""},
 		{"internal/core/capability/bad.go", "package capability\nimport _ \"" + modulePrefix + "internal/adapter/documentapproval\""},
 		{"internal/adapter/features/stages/bad.go", "package stages\nimport _ \"" + modulePrefix + "internal/adapter/features/connector\""},
 		{shellRoot + "js/bad.js", "if (id === 'document-approval') open()"},
@@ -101,7 +107,7 @@ func TestPackageBoundaries(t *testing.T) {
 		}
 	}
 	root := "../.."
-	for _, dir := range []string{"internal/core", "internal/adapter", shellRoot} {
+	for _, dir := range []string{"internal/core", "internal/app", "internal/port", "internal/adapter", "cmd/nerv", "cmd/nerv-web", shellRoot} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -111,7 +117,7 @@ func TestPackageBoundaries(t *testing.T) {
 				return err
 			}
 			rel = filepath.ToSlash(rel)
-			if d.IsDir() || strings.HasSuffix(path, "_test.go") || (owner(rel) == "" && !strings.HasPrefix(rel, "internal/core/") && !strings.HasPrefix(rel, shellRoot+"js/")) {
+			if d.IsDir() || strings.HasSuffix(path, "_test.go") || (!strings.HasSuffix(rel, ".go") && owner(rel) == "" && !strings.HasPrefix(rel, shellRoot+"js/")) {
 				return nil
 			}
 			data, err := os.ReadFile(path)

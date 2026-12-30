@@ -3,7 +3,8 @@
 package main
 
 import (
-	"errors"
+	"flag"
+
 	"github.com/sayaya1090/nerv/internal/adapter/documentapproval"
 	"github.com/sayaya1090/nerv/internal/adapter/features"
 	"github.com/sayaya1090/nerv/internal/app"
@@ -15,14 +16,11 @@ func hostCapabilities() (*capability.Registry, error) {
 	return features.Builtins()
 }
 
-func hostPackages(svc *app.Service, managed bool, documents string) ([]port.BuiltinPackage, error) {
-	if !managed && documents == "" {
-		return nil, nil
-	}
-	if managed && documents != "" {
-		return nil, errors.New("conflicting package installation modes")
-	}
-	p := documentapproval.Package(svc.ListGenericStages)
-	p.Managed = managed
-	return []port.BuiltinPackage{p}, nil
+func hostPackageSources(flags *flag.FlagSet) []packageSource {
+	return []packageSource{{
+		build: func(svc *app.Service) port.BuiltinPackage {
+			return documentapproval.Package(svc.ListGenericStages)
+		},
+		legacyWorkspaces: flags.String("document-approval-workspaces", "", "comma-separated secure workspaces approved for the document package (requires separate activation)"),
+	}}
 }
