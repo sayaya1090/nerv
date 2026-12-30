@@ -13,7 +13,7 @@ const ORIGIN = 'http://127.0.0.1:19066';
 const BUILD_ROOT = path.resolve(__dirname, '../build/console');
 const SHELL_ROOT = path.resolve(__dirname, '../shell-ui/src/main/webapp');
 const WEB_ROOT = fs.existsSync(path.join(BUILD_ROOT, 'index.html')) ? BUILD_ROOT : SHELL_ROOT;
-const DEMO_MOCK = path.resolve(__dirname, '../demo/demo-mock.js');
+const I18N_DIR = path.resolve(__dirname, '../shell-ui/src/main/i18n');
 
 const SCRAMBLED_WORKLOADS = [{
   seat_id: 'dev-alpha',
@@ -38,62 +38,103 @@ const SCRAMBLED_WORKLOADS = [{
 }];
 
 async function openDashboard(browser, { width, height }) {
-  const page = await browser.newPage({
-    viewport: { width, height },
+  const context = await browser.newContext({
     locale: 'ko-KR',
+    viewport: { width, height },
     hasTouch: width <= 720,
     reducedMotion: 'reduce',
   });
+  const page = await context.newPage();
   page.setDefaultTimeout(12000);
 
-  await page.route('**/*', route => {
-    const url = new URL(route.request().url());
-    if (url.origin !== ORIGIN) return route.abort();
-    if (url.pathname === '/demo-mock.js') return route.fulfill({ path: DEMO_MOCK });
-    const file = path.join(WEB_ROOT, url.pathname);
-    if (url.pathname !== '/' && fs.existsSync(file) && fs.statSync(file).isFile()) {
-      return route.fulfill({ path: file });
-    }
-    const body = fs.readFileSync(path.join(WEB_ROOT, 'index.html'), 'utf8')
-      .replace('<script defer src="/console.js">', '<script src="/demo-mock.js"></script>$&');
-    return route.fulfill({ contentType: 'text/html', body });
+  await page.addInitScript(() => {
+    localStorage.setItem('nerv.theme', 'light');
+    localStorage.setItem('nerv.lang', 'ko');
   });
 
-  await page.goto(ORIGIN + '/dashboard');
-  await page.getByText('관리자로 체험', { exact: true }).click();
-  await page.waitForSelector('.workload-matrix-table', { timeout: 10000 });
-  // Wrap window.fetch AFTER demo-mock.js has installed its mock fetch so we override /api/agents
-  await page.evaluate((scrambled) => {
-    const banner = document.getElementById('demo-banner');
-    if (banner) banner.remove();
-    const origFetch = window.fetch.bind(window);
-    window.fetch = async (input, init) => {
-      const url = typeof input === 'string' ? input : (input && input.url) || '';
-      const res = await origFetch(input, init);
-      if (url.includes('/api/agents')) {
-        try {
-          const data = await res.clone().json();
-          data.companion_workloads = scrambled;
-          return new Response(JSON.stringify(data), {
-            status: res.status,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        } catch (_) {}
-      }
-      return res;
-    };
-  }, SCRAMBLED_WORKLOADS);
+  await page.routeWebSocket('**/api/stream?*', (ws) => {
+    ws.onMessage(() => {
+      ws.send(JSON.stringify({ type: 'stream.ready', zone: 'secure', cursors: {} }));
+    });
+  });
+
+  await page.route('**/*', async (route) => {
+    const u = new URL(route.request().url());
+    if (u.origin !== ORIGIN) return route.abort();
+    const send = (json, status = 200) => route.fulfill({ status, json });
+
+    if (u.pathname === '/auth/options') return send({});
+    if (u.pathname === '/api/stream/ticket') return send({ ticket: 'tok-1366' });
+    if (u.pathname === '/api/menus') {
+      return send({
+        zone: 'secure',
+        role: 'admin',
+        manager: true,
+        can_operate: true,
+        workspace: { workspace_id: 'ws-nerv', name: 'nerv', role: 'admin' },
+        workspaces: [{ workspace_id: 'ws-nerv', name: 'nerv' }],
+        menus: [
+          { id: 'dashboard', path: '/dashboard', title: '대시보드' },
+          { id: 'agents', path: '/agents', title: '에이전트' },
+          { id: 'seats', path: '/companions', title: '컴패니언' },
+          { id: 'work', path: '/work', title: '업무' },
+          { id: 'releases', path: '/releases', title: '릴리즈' },
+        ],
+      });
+    }
+    if (u.pathname === '/api/cases') return send({ cases: [], seats: {} });
+    if (u.pathname === '/api/routines/runs') return send({ routines: [], runs: [], seats: [] });
+    if (u.pathname === '/api/releases') return send({ releases: [] });
+    if (u.pathname === '/api/seats') return send({ seats: [], active_runs: [] });
+    if (u.pathname === '/api/agents') {
+      return send({
+        zone: 'secure',
+        workspace_id: 'ws-nerv',
+        agents: [],
+        active_runs: [],
+        companion_workloads: SCRAMBLED_WORKLOADS,
+      });
+    }
+    if (u.pathname.startsWith('/api/')) return send({});
+    if (u.pathname.startsWith('/i18n/')) {
+      const f = path.join(I18N_DIR, path.basename(u.pathname));
+      if (fs.existsSync(f)) return route.fulfill({ path: f });
+    }
+    if (u.pathname === '/shell/shell.nocache.js') {
+      const built = path.join(WEB_ROOT, u.pathname);
+      if (fs.existsSync(built) && fs.statSync(built).isFile()) return route.fulfill({ path: built });
+      return route.fulfill({ contentType: 'application/javascript', body: 'window.NervConsole && window.NervConsole.start();' });
+    }
+    const file = path.join(WEB_ROOT, u.pathname);
+    if (u.pathname !== '/' && fs.existsSync(file) && fs.statSync(file).isFile()) {
+      return route.fulfill({ path: file });
+    }
+    if (/\.(?:js|mjs|css|json|svg|png|ico|woff2?)$/i.test(u.pathname)) {
+      return route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
+    }
+    return route.fulfill({ path: path.join(WEB_ROOT, 'index.html') });
+  });
+
+  await page.goto(ORIGIN + '/dashboard', { waitUntil: 'load' });
+  await page.waitForFunction(() => {
+    const b = document.getElementById('connect');
+    return Boolean(b && !b.disabled && window.NervWorkloadModel);
+  }, { timeout: 8000 });
   await page.evaluate(() => {
-    const btn = document.getElementById('refresh');
-    if (btn) btn.click();
-    else if (window.NervConsole && typeof window.NervConsole.go === 'function') window.NervConsole.go('/dashboard');
+    const tok = document.getElementById('token');
+    if (tok) {
+      tok.value = 'dev-token';
+      tok.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    const form = document.getElementById('login-form');
+    if (form) form.requestSubmit();
   });
   await page.waitForSelector('tr[data-seat-workload="dev-alpha"]', { timeout: 12000 });
-  return page;
+  return { context, page };
 }
 
 async function verifyViewport(browser, { width, height, tag }) {
-  const page = await openDashboard(browser, { width, height });
+  const { context, page } = await openDashboard(browser, { width, height });
   try {
     if (width <= 720) {
       const qTab = page.locator('.workload-mobile-chip[data-mobile-tab="queued"], [data-workload-mobile-status="queued"]').first();
@@ -120,7 +161,7 @@ async function verifyViewport(browser, { width, height, tag }) {
     await trigger.focus();
     await page.keyboard.press('Enter');
     await page.waitForSelector('tr[data-seat-workload="dev-alpha"] .workload-deck.is-expanded .workload-deck-list .workload-kcard', { timeout: 5000 });
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(200);
 
     const expanded = await page.evaluate(() => {
       const row = document.querySelector('tr[data-seat-workload="dev-alpha"]');
@@ -145,7 +186,7 @@ async function verifyViewport(browser, { width, height, tag }) {
       await page.screenshot({ path: path.join(CAPTURE_DIR, `deck-1366-after-${tag}.png`) });
     }
   } finally {
-    await page.close();
+    await context.close();
   }
 }
 
