@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -232,6 +233,90 @@ mv -f "$tmp" "$NERV_RECEIPT_PATH"`)
 	if finalDet.TestSchedule[1].Status != delivery.MilestonePassed || finalDet.TestSchedule[1].VerifiedSHA != sha {
 		t.Fatalf("expected detached script receipt reconciled to passed, ms=%+v", finalDet.TestSchedule[1])
 	}
+}
+
+// Opt-in, read-only inspection of the real user launchd domain through the
+// detached milestone runner. Never run a deployment or read the installed wrapper as a trust source.
+func TestDetachedLaunchdServicePreflight(t *testing.T) {
+	pin := os.Getenv("NERV_TEST_APPROVED_WRAPPER_SHA256")
+	if runtime.GOOS != "darwin" || pin == "" {
+		t.Skip("requires Darwin and an independently reviewed test pin")
+	}
+	bin := os.Getenv("NERV_TEST_SERVICE_BIN_DIR")
+	if !filepath.IsAbs(bin) {
+		t.Fatal("set NERV_TEST_SERVICE_BIN_DIR")
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("NERV_LAUNCHD_WRAPPER_SHA256", "")
+	t.Setenv("NERV_TEST_APPROVED_WRAPPER_SHA256", "")
+	if err := os.Mkdir(filepath.Join(home, ".nerv"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".nerv/io.nerv.magi-nerv-web.sha256"), []byte(pin), 0600); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, "scripts"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"nerv-self-deploy.sh", "self_deploy_guard.py"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "scripts", name), data, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Detached children have no wait handle. Record the unmodified script's exit status.
+	const probe = "#!/bin/sh\n[ -z \"$NERV_LAUNCHD_WRAPPER_SHA256\" ] || exit 2\nscripts/nerv-self-deploy.sh check-service \"$@\"\nrc=$?\necho check-service exit=$rc\nexit $rc\n"
+	if err := os.WriteFile(filepath.Join(repo, "scripts/probe.sh"), []byte(probe), 0755); err != nil {
+		t.Fatal(err)
+	}
+	var sha string
+	for _, args := range [][]string{{"init", "-q"}, {"add", "scripts"}, {"-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "preflight fixture"}, {"rev-parse", "HEAD"}} {
+		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+		sha = strings.TrimSpace(string(out))
+	}
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil).WithRepositoryPorts(gitrepo.Local()).WithDeploymentTier("hybrid-zones").WithRepos(map[string]string{"demo": repo})
+	svc.stateRoot = t.TempDir()
+	ctx := context.Background()
+	const id, ms = "REL-PREFLIGHT", "post-prod-self-deploy"
+	rel := delivery.Release{ReleaseID: id, TargetRepoID: "demo", Version: "v1.2.3", Zone: zone.Secure,
+		Title: "Detached preflight", FreezeDate: "2026-12-07", ReleaseDate: "2026-12-08",
+		Deployment: delivery.DeploymentPlan{Environment: delivery.EnvStaging, Strategy: delivery.StrategyRolling, CandidateSHA: sha, RollbackRef: "v1.2.2"},
+		TestSchedule: []delivery.TestMilestone{{MilestoneID: ms, Title: "Preflight", Script: "scripts/probe.sh",
+			ScriptArgs: []string{"--service-label", "io.nerv.magi-nerv-web", "--bin-dir", bin},
+			Detached:   true, PlannedDate: "2026-12-07", Status: delivery.MilestonePending}}}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunReleaseScriptMilestone(ctx, id, ms, true); err != nil {
+		t.Fatal(err)
+	}
+	logPath := svc.scriptReceiptPath(id, ms) + ".log"
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
+		data, _ := os.ReadFile(logPath)
+		if strings.Contains(string(data), "verified gui/") && strings.Contains(string(data), "via magi-nerv-web@"+pin+" -> "+filepath.Join(bin, "nerv-web")) &&
+			strings.Contains(string(data), "check-service exit=0\n") {
+			t.Log(strings.TrimSpace(string(data)))
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	data, _ := os.ReadFile(logPath)
+	t.Fatalf("detached check-service did not verify: %s", data)
 }
 
 func TestReconcileAllScriptReceiptsAndAutoPromote(t *testing.T) {

@@ -24,9 +24,17 @@ NERV_BIN_DIR="${NERV_BIN_DIR:-}"
 NERV_HEALTH_URL_OPT="${NERV_HEALTH_URL:-}"
 NERV_ENV_FILE="${NERV_ENV_FILE:-}"
 BACKUP_SHA256=""
-guard_pair() {
+guard_pair() (
+  # Scope the approved value to the guard. Never source web.env or pass it to builds.
+  if [[ "$NERV_SERVICE_LABEL" == io.nerv.magi-nerv-web && "$(uname -s)" == Darwin ]]; then
+    local pin
+    pin="$(python3 -I "${SELF_SCRIPT%/*}/self_deploy_guard.py" wrapper-pin)" || return 1
+    if [[ -n "$pin" ]]; then
+      export NERV_LAUNCHD_WRAPPER_SHA256="$pin"
+    fi
+  fi
   python3 -I "${SELF_SCRIPT%/*}/self_deploy_guard.py" "$1" "$2" "$NERV_SERVICE_LABEL" "$NERV_SYSTEMD_UNIT" "$3" "$4" "$5"
-}
+)
 
 CLEANUP_LOCK_DIR=""
 CLEANUP_RUNNING_FILE=""

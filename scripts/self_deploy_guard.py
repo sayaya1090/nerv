@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,37 @@ from datetime import datetime, timezone
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def approved_wrapper_pin():
+    """Read a data-only, per-user approval outside the candidate and web.env."""
+    home = Path.home()
+    directory = home / ".nerv"
+    path = directory / "io.nerv.magi-nerv-web.sha256"
+    inherited = os.environ.get("NERV_LAUNCHD_WRAPPER_SHA256", "")
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return ""
+    require(home.is_absolute() and directory.resolve(strict=True) == directory,
+            "unsafe wrapper approval directory")
+    for parent in (home, directory):
+        info = parent.stat()
+        require(info.st_uid in (0, os.getuid()) and not info.st_mode & 0o022,
+                "unsafe wrapper approval directory permissions")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid in (0, os.getuid())
+                and info.st_nlink == 1 and not info.st_mode & 0o077,
+                "unsafe wrapper approval file")
+        raw = os.read(fd, 66)
+    finally:
+        os.close(fd)
+    require(re.fullmatch(rb"[0-9a-f]{64}\n?", raw), "invalid wrapper approval file")
+    pin = raw.decode("ascii").rstrip("\n")
+    require(not inherited or inherited == pin, "conflicting wrapper approvals")
+    return pin
 
 
 def launchd_wrapper(web, label, output, pin):
@@ -240,7 +272,10 @@ def guard(action, binary, label, unit, release, candidate, expected):
 
 if __name__ == "__main__":
     try:
-        guard(*sys.argv[1:])
+        if sys.argv[1:] == ["wrapper-pin"]:
+            print(approved_wrapper_pin())
+        else:
+            guard(*sys.argv[1:])
     except ValueError as exc:
         sys.exit(f"recovery blocked: {exc}")
     except (OSError, subprocess.SubprocessError, KeyError, TypeError):
