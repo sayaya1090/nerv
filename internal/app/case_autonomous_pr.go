@@ -191,11 +191,16 @@ func (s *Service) requestTurnClarification(
 	}
 	turn := completionTurn{seat: seatID, session: ref.SessionID, step: ref.StepID}
 	h := completionHistory{Answers: s.operatorAnswers(c, events, turn)}
-	if id := h.duplicate(excerpt, ""); id != "" && !slices.ContainsFunc(h.Answers, func(a operatorAnswer) bool { return a.ID==id && a.ResumeOnly }) {
-		return caseflow.BlockedOnDecision, s.requestAssessmentRetry(ctx, c, events, turn, spentMin, "기존 결정 "+id+"에 이미 답변했습니다. 기존 답변을 반영한 결과와 검증 근거가 필요합니다.")
-	}
-	if ref.Incomplete && repeatedAssessment(events, turn, excerpt) {
-		return caseflow.BlockedOnDecision, s.requestAssessmentRetry(ctx, c, events, turn, spentMin, "완료 증빙 보완 필요 · "+excerpt)
+	duplicate := h.duplicate(excerpt, "")
+	if duplicate != "" || (ref.Incomplete && repeatedAssessment(events, turn, excerpt)) {
+		reason := "완료 증빙 보완 필요 · " + excerpt
+		for _, answer := range h.Answers {
+			if answer.ID == duplicate && !answer.ResumeOnly {
+				reason = "기존 결정 " + duplicate + "에 이미 답변했습니다. 기존 답변을 반영한 결과와 검증 근거가 필요합니다."
+				break
+			}
+		}
+		return caseflow.BlockedOnDecision, s.requestAssessmentRetry(ctx, c, events, turn, spentMin, reason)
 	}
 	var opts []caseflow.DecisionOption
 	var approveOpts []string

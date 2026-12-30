@@ -306,10 +306,11 @@ func TestAssessmentHoldRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			reason := "완료 증빙 보완 필요 · GWT 재빌드 및 실제 폼 측정"
-			audit, _ := json.Marshal(retryUpdate{Completion:&completionAudit{Seat:"magi", Session:"sess", Step:"case_solve", Verdict:"incomplete",Reason:reason}})
+			audit, _ := json.Marshal(retryUpdate{Completion: &completionAudit{Seat: "magi", Session: "sess", Step: "case_solve", Verdict: "incomplete", Reason: reason}})
 			data, _ := json.Marshal(retryUpdate{AssessmentHold: reason})
 			_, err = s.store.AppendCase(ctx, id,
 				ledger.Event{Type: ledger.CaseRetryUpdated, CaseID: id, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "completion"}, Data: audit},
+				ledger.Event{Type: ledger.CellCheckpoint, CaseID: id, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: json.RawMessage(`{"seat":"magi","session":"sess","step":"case_solve","head":"checkpoint"}`)},
 				ledger.Event{Type: ledger.CaseRetryUpdated, CaseID: id, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "completion"}, Data: data},
 				hillMoveEvent(c, c.State, caseflow.Coordinating, 2, "magi", "sess", reason))
 			if err != nil {
@@ -361,7 +362,7 @@ func TestAssessmentHoldRecovery(t *testing.T) {
 				return
 			}
 			retry := onlyAssessmentRetry(t, replay, id)
-			if fresh.State != caseflow.BlockedOnDecision || replay.CaseProgress(ctx, fresh, history).State != "decision" || retry.TriedAndEvidence[0] != reason || retry.NativeQuestion.StepID!="case_solve" {
+			if fresh.State != caseflow.BlockedOnDecision || replay.CaseProgress(ctx, fresh, history).State != "decision" || retry.TriedAndEvidence[0] != reason || retry.NativeQuestion.StepID != "case_solve" {
 				t.Fatal(fresh, retry)
 			}
 			if err := s.requestAssessmentRetry(ctx, c, events, completionTurn{seat: "magi", session: "sess"}, 0, reason); err == nil {

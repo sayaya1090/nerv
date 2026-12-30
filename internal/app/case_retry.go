@@ -131,19 +131,23 @@ func legacyAssessmentHold(c *caseflow.Case, events []ledger.Event) (completionTu
 				m.AssignedSeat != c.AssignedSeat || m.AssignedSession != c.AssignedSession || operatorHold(c, events[:i-1]) != "" {
 				return completionTurn{}, ""
 			}
-			turn := completionTurn{seat:c.AssignedSeat, session:c.AssignedSession}
+			turn := completionTurn{seat: c.AssignedSeat, session: c.AssignedSession}
 			// The old hold did not carry a step. Recover it only from the
 			// same turn's completion audit, never from another assignment.
-			if i >= 2 {
-				audit := events[i-2]
+			for j := i - 2; j >= 0; j-- {
+				audit := events[j]
+				if audit.Type == ledger.CellCheckpoint {
+					continue
+				}
 				var record retryUpdate
-				if audit.Type == ledger.CaseRetryUpdated && audit.Actor.Kind=="coordinator" && audit.Actor.ID=="completion" && json.Unmarshal(audit.Data,&record)==nil {
-					if a:=record.Completion; a!=nil && a.Seat==turn.seat && a.Session==turn.session && a.Verdict=="incomplete" {
-						turn.step=a.Step
+				if audit.Type == ledger.CaseRetryUpdated && audit.Actor.Kind == "coordinator" && audit.Actor.ID == "completion" && json.Unmarshal(audit.Data, &record) == nil {
+					if a := record.Completion; a != nil && a.Seat == turn.seat && a.Session == turn.session && a.Verdict == "incomplete" {
+						turn.step = a.Step
 					}
 				}
+				break
 			}
-			return turn,u.AssessmentHold
+			return turn, u.AssessmentHold
 		}
 	}
 	return completionTurn{}, ""
