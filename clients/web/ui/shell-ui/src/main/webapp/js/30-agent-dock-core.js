@@ -13,6 +13,7 @@
   let dockLastChange = null;
   let dockCaseRuns = [];
   let dockDestination = null;
+  let dockPinnedDestination = null;
   let dockSteerSubmission = null;
 
   // CASE-NERV-631: Unified RxJS state streams for Agent Dock (open, target seat/session/conversation, busy)
@@ -39,9 +40,10 @@
   }
 
   function currentDockConversation() {
-    if (typeof dockDestination === "string" && dockDestination.startsWith("case:")) return "case";
-    if (dockDestination === "workspace") return "workspace";
-    if (dockPrivateSelected) return "private";
+    const active = dockDestination ?? dockPinnedDestination;
+    if (typeof active === "string" && active.startsWith("case:")) return "case";
+    if (active === "workspace") return "workspace";
+    if (dockPrivateSelected || active === "chat") return "private";
     return dockPrivateSession ? "private" : "workspace";
   }
 
