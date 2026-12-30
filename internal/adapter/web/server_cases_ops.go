@@ -46,6 +46,9 @@ func (s *Server) startAutoInvestigationWithTarget(caseID, targetSeat, targetSess
 	if err != nil || c == nil || (c.State != caseflow.Investigating && c.State != caseflow.Coordinating) || s.svc.CaseRetryBlocker(s.bgCtx, c, events) != "" {
 		return "", false
 	}
+	if err := s.svc.WaitForDependencies(s.bgCtx, c); err != nil {
+		return "", false
+	}
 	seatID := strings.TrimSpace(targetSeat)
 	if seatID == "" {
 		seatID = strings.TrimSpace(c.AssignedSeat)
@@ -131,6 +134,9 @@ func (s *Server) resolveSolveSeatKey(c *caseflow.Case, req app.AutonomousSolveRe
 }
 
 func (s *Server) enqueueOrDispatchSolve(c *caseflow.Case, req app.AutonomousSolveRequest) (requestID string, queued bool, queuePos int, accepted bool) {
+	if s.svc != nil && s.bgCtx != nil && s.svc.WaitForDependencies(s.bgCtx, c) != nil {
+		return "", false, 0, false
+	}
 	seatKey := s.resolveSolveSeatKey(c, req)
 	activeSeats := s.activeSeatSet()
 	s.caseExecMu.Lock()
@@ -409,6 +415,22 @@ func (s *Server) ResumeConsultations(ctx context.Context) {
 	if s.svc == nil || !s.svc.HasInvestigationEngine() {
 		return
 	}
+	s.svc.VisitDependencyResumes(ctx, func(c *caseflow.Case, seq int64) {
+		for _, r := range s.svc.ListActiveRuns(c.Zone) {
+			if r.CaseID == c.ID {
+				return
+			}
+		}
+		seat, session := c.AssignedSeat, c.AssignedSession
+		if seat == "" {
+			var err error
+			seat, session, err = s.svc.RecommendSeatForCase(ctx, c)
+			if err != nil || seat == "" {
+				return
+			}
+		}
+		s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: seat, SessionID: session, Dispatch: app.CaseDispatch{Source: "dependencies", DependencySeq: seq}})
+	})
 	if err := s.svc.VisitConsultResumes(ctx, func(c *caseflow.Case, seq int64) {
 		for _, r := range s.svc.ListActiveRuns(c.Zone) {
 			if r.CaseID == c.ID {
@@ -532,6 +554,23 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		}
 		s.broadcastSSE(zone.Secure)
 		writeNoStoreJSON(w, http.StatusOK, res)
+		return
+	}
+	// Never replay a one-off override as an ordinary automatic solve.
+	custom := solveReq.ResetFresh || solveReq.Prompt != "" || solveReq.TargetBranch != "" ||
+		(solveReq.SeatID != "" && solveReq.SeatID != cLoaded.AssignedSeat) ||
+		(solveReq.SessionID != "" && solveReq.SessionID != cLoaded.AssignedSession)
+	if custom && s.svc.DependencyRemaining(r.Context(), cLoaded) > 0 {
+		writeNoStoreJSON(w, 409, map[string]string{"code": "dependencies_pending", "error": "dependencies_pending"})
+		return
+	}
+	if err := s.svc.WaitForDependencies(r.Context(), cLoaded); err != nil {
+		if errors.Is(err, app.ErrDependenciesPending) {
+			s.broadcastSSE(cLoaded.Zone)
+			writeNoStoreJSON(w, 202, map[string]any{"status": "dependency_wait", "case_id": caseID})
+			return
+		}
+		writeJSONError(w, 409, "dependency check failed")
 		return
 	}
 	s.svc.BindManualConsultResume(r.Context(), cLoaded, events, &solveReq)
@@ -879,6 +918,10 @@ func (s *Server) handleInvestigateCase(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "웹 실행 엔진이 비활성 상태입니다 (nerv-web -enable-execution 옵션으로 기동하거나 nerv case investigate를 사용하세요)")
 		return
 	}
+	if err := s.svc.CheckDependencies(r.Context(), caseID); err != nil {
+		writeJSONError(w, 409, "dependencies_pending")
+		return
+	}
 	if !s.acquireCaseExecutionSlot(caseID) {
 		writeJSONError(w, http.StatusConflict, "해당 케이스에서 다른 조사 또는 실행 작업이 이미 진행 중입니다")
 		return
@@ -1007,6 +1050,10 @@ func (s *Server) handleRunCase(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.svc.HasExecutionEngine() {
 		writeJSONError(w, http.StatusServiceUnavailable, "웹 실행 엔진이 비활성 상태입니다 (nerv-web -enable-execution 옵션으로 기동하거나 nerv case run을 사용하세요)")
+		return
+	}
+	if err := s.svc.CheckDependencies(r.Context(), caseID); err != nil {
+		writeJSONError(w, 409, "dependencies_pending")
 		return
 	}
 	if !s.acquireCaseExecutionSlot(caseID) {
