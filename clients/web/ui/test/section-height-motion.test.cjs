@@ -64,4 +64,10 @@ test('CASE-NERV-1399: panel engine implements smooth section height controller, 
   assert.match(css, /\.nerv-height-animating\s*\{/);
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.nerv-item-entering[\s\S]*animation:\s*none\s*!important/);
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.nerv-item-leaving[\s\S]*\.nerv-height-animating[\s\S]*transition:\s*none\s*!important/);
+
+  // 5. CASE-496: <details> click listener runs in bubble phase and ignores defaultPrevented / interactive children inside <summary>
+  assert.match(engine, /if\s*\(evt\.defaultPrevented\s*\|\|\s*isReducedMotion\(\)\)\s*return;/);
+  assert.match(engine, /\.form-summary-actions/);
+  assert.match(engine, /if\s*\(interactive\s*&&\s*summary\.contains\(interactive\)\)\s*return;/);
+  assert.doesNotMatch(engine, /details\.open\s*=\s*false;[\s\S]{0,120}\}\s*,\s*true\s*\);/);
 });
