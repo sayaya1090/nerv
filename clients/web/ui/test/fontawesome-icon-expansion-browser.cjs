@@ -50,13 +50,13 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
     if (u.pathname === '/api/stream/ticket') return send({ ticket: 'tok-1401' });
     if (u.pathname === '/api/menus') {
       return send({
-        zone: 'secure', role: 'admin', manager: true, can_operate: true,
+        zone: 'secure', role: 'admin', manager: true, can_manage: true, can_operate: true,
         workspace: { workspace_id: 'ws-nerv', name: 'nerv', role: 'admin' },
         workspaces: [{ workspace_id: 'ws-nerv', name: 'nerv' }],
         menus: [
           { id: 'dashboard', path: '/dashboard', title: lang === 'en' ? 'Dashboard' : '대시보드' },
           { id: 'inbox', path: '/inbox', title: lang === 'en' ? 'Inbox' : '수신함' },
-          { id: 'work', path: '/work', title: lang === 'en' ? 'Work' : '업무' },
+          { id: 'cases', path: '/work', title: lang === 'en' ? 'Work' : '업무' },
           { id: 'releases', path: '/releases', title: lang === 'en' ? 'Releases' : '릴리즈' },
           { id: 'agents', path: '/agents', title: lang === 'en' ? 'Runtime' : '런타임' }
         ]
@@ -68,9 +68,22 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
         items: [{ decision_id: 'DEC-1', case_id: 'CASE-18', kind: 'review', risk_tier: 'high', headline: '반출 승인 요청', requested_at: '2026-12-26T09:00:00Z', zone: 'secure', workspace_id: 'ws-nerv' }]
       });
     }
-    if (u.pathname === '/api/work') return send({ zone: 'secure', workspace_id: 'ws-nerv', cases: [], routines: [], runs: [], seats: [] });
+    if (u.pathname === '/api/work') {
+      return send({
+        zone: 'secure', workspace_id: 'ws-nerv',
+        items: [{ type: 'routine', id: 'RT-01', title: '일일 보안 점검', status: 'idle', seat_id: 'orders-api' }],
+        routines: [{ id: 'RT-01', title: '일일 보안 점검', schedule: '0 9 * * *', enabled: true, seat_id: 'orders-api', zone: 'secure', workspace_id: 'ws-nerv', next_run_at: '2026-12-31T09:00:00Z', published_docs: [{ title: '보안 리포트', url: 'https://example.com/report' }] }],
+        runs: [], seat_names: {}
+      });
+    }
     if (u.pathname === '/api/cases') return send({ zone: 'secure', workspace_id: 'ws-nerv', cases: [], seats: {} });
-    if (u.pathname === '/api/routines/runs') return send({ zone: 'secure', workspace_id: 'ws-nerv', routines: [], runs: [], seats: [] });
+    if (u.pathname === '/api/routines/runs') {
+      return send({
+        zone: 'secure', workspace_id: 'ws-nerv',
+        routines: [{ id: 'RT-01', title: '일일 보안 점검', schedule: '0 9 * * *', enabled: true, seat_id: 'orders-api', zone: 'secure', workspace_id: 'ws-nerv', next_run_at: '2026-12-31T09:00:00Z', published_docs: [{ title: '보안 리포트', url: 'https://example.com/report' }] }],
+        runs: [], seats: []
+      });
+    }
     if (u.pathname === '/api/releases') {
       return send({
         zone: 'secure', workspace_id: 'ws-nerv',
@@ -96,6 +109,11 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
     if (u.pathname.startsWith('/api/')) return send({});
     if (u.pathname === '/i18n/language.ko.json') return send(loadMergedI18n('ko'));
     if (u.pathname === '/i18n/language.en.json') return send(loadMergedI18n('en'));
+    if (u.pathname === '/cases/cases.nocache.js') {
+      const built = path.join(WEB_ROOT, u.pathname);
+      if (fs.existsSync(built) && fs.statSync(built).isFile()) return route.fulfill({ path: built });
+      return route.fulfill({ contentType: 'application/javascript', body: 'window.NervConsole && window.NervConsole.register && window.NervConsole.register("cases", function(){});' });
+    }
     if (u.pathname === '/shell/shell.nocache.js') {
       const built = path.join(WEB_ROOT, u.pathname);
       if (fs.existsSync(built) && fs.statSync(built).isFile()) return route.fulfill({ path: built });
@@ -152,6 +170,10 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
       const { context, page } = await openScreen(browser, cfg);
       try {
         const res = await page.evaluate((vw) => {
+          const rootCs = getComputedStyle(document.documentElement);
+          const tokXs = rootCs.getPropertyValue('--nerv-icon-xs').trim();
+          const tokSm = rootCs.getPropertyValue('--nerv-icon-sm').trim();
+          const tokMd = rootCs.getPropertyValue('--nerv-icon-md').trim();
           const icons = [...document.querySelectorAll('#nerv-view svg.fa-icon')];
           const nonHiddenWithoutLabel = icons.filter(s => s.getAttribute('aria-hidden') !== 'true' && !s.getAttribute('aria-label'));
           const visibleIcons = icons.filter(s => {
@@ -159,25 +181,41 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
             return r.width > 0 && r.height > 0;
           });
           const clipped = visibleIcons.filter(s => s.getBoundingClientRect().right > vw + 1);
-          const badSize = visibleIcons.filter(s => {
-            const r = s.getBoundingClientRect();
-            return r.width < 10 || r.width > 28 || r.height < 10 || r.height > 28;
-          });
+          const badTokenSizes = [];
+          for (const s of visibleIcons) {
+            const w = Math.round(s.getBoundingClientRect().width);
+            if (s.classList.contains('fa-icon--xs') && w !== 12) badTokenSizes.push(`xs:${w}`);
+            else if (s.classList.contains('fa-icon--sm') && w !== 14) badTokenSizes.push(`sm:${w}`);
+            else if (s.classList.contains('fa-icon--md') && w !== 16) badTokenSizes.push(`md:${w}`);
+          }
+          const badAlign = [];
+          for (const c of document.querySelectorAll('#nerv-view .has-fa-icon, #nerv-view .nerv-icon-inline')) {
+            const cs = getComputedStyle(c);
+            if (cs.display.includes('flex') && cs.alignItems !== 'center') {
+              badAlign.push(`${c.className}:${cs.alignItems}`);
+            }
+          }
           return {
             overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+            tokXs, tokSm, tokMd,
             iconCount: icons.length,
             visibleCount: visibleIcons.length,
             missingAria: nonHiddenWithoutLabel.length,
             clippedCount: clipped.length,
-            badSizeCount: badSize.length,
+            badTokenSizes,
+            badAlign,
             iconNames: [...new Set(icons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))]
           };
         }, cfg.width);
         assert.equal(res.overflowX, false, `[${cfg.tag}] must not overflow horizontally`);
+        assert.equal(res.tokXs, '12px', `[${cfg.tag}] --nerv-icon-xs must be 12px`);
+        assert.equal(res.tokSm, '14px', `[${cfg.tag}] --nerv-icon-sm must be 14px`);
+        assert.equal(res.tokMd, '16px', `[${cfg.tag}] --nerv-icon-md must be 16px`);
         assert.ok(res.iconCount >= 3, `[${cfg.tag}] expected >=3 Sharp icons in #nerv-view, got ${res.iconCount}`);
         assert.equal(res.missingAria, 0, `[${cfg.tag}] decorative icons must set aria-hidden="true"`);
         assert.equal(res.clippedCount, 0, `[${cfg.tag}] icons must not clip past viewport edge`);
-        assert.equal(res.badSizeCount, 0, `[${cfg.tag}] icon sizes must stay within 10..28px token bounds`);
+        assert.deepEqual(res.badTokenSizes, [], `[${cfg.tag}] token icon sizes must match 12/14/16px exactly`);
+        assert.deepEqual(res.badAlign, [], `[${cfg.tag}] icon flex containers must use align-items: center`);
         if (CAPTURE_DIR) {
           await page.screenshot({ path: path.join(CAPTURE_DIR, `case-1401-after-${cfg.tag}.png`) });
         }
@@ -185,7 +223,34 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
         await context.close();
       }
     }
-    console.log('CASE-NERV-1401 browser E2E PASSED (all 8 combos: desktop 1440 & mobile 390 x dark/light x KO/EN + size/clipping/aria-hidden/zero-overflow)');
+
+    // Additional screen verification: /work/routines (routine card actions + external link icons) on desktop & mobile
+    for (const rCfg of [
+      { routePath: '/work/routines', width: 1440, height: 900, theme: 'dark', lang: 'ko', tag: 'routines-desktop-1440-dark-ko' },
+      { routePath: '/work/routines', width: 390, height: 844, theme: 'light', lang: 'en', tag: 'routines-mobile-390-light-en' }
+    ]) {
+      const { context, page } = await openScreen(browser, rCfg);
+      try {
+        await page.waitForSelector('.work-links svg.fa-icon', { timeout: 8000 });
+        const rr = await page.evaluate((vw) => {
+          const icons = [...document.querySelectorAll('#nerv-view svg.fa-icon')];
+          const names = [...new Set(icons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))];
+          const clipped = icons.filter(s => s.getBoundingClientRect().width > 0 && s.getBoundingClientRect().right > vw + 1).length;
+          return { overflowX: document.documentElement.scrollWidth > window.innerWidth + 1, names, clipped };
+        }, rCfg.width);
+        assert.equal(rr.overflowX, false, `[${rCfg.tag}] must not overflow horizontally`);
+        assert.equal(rr.clipped, 0, `[${rCfg.tag}] icons must not clip`);
+        for (const expected of ['compass-drafting', 'bolt', 'clock', 'trash-can', 'arrow-up-right-from-square']) {
+          assert.ok(rr.names.some(n => n.includes(expected)), `[${rCfg.tag}] /work/routines must render ${expected} icon, got ${rr.names.join(', ')}`);
+        }
+        if (CAPTURE_DIR) {
+          await page.screenshot({ path: path.join(CAPTURE_DIR, `case-1401-after-${rCfg.tag}.png`) });
+        }
+      } finally {
+        await context.close();
+      }
+    }
+    console.log('CASE-NERV-1401 browser E2E PASSED (8 combos + /work/routines desktop/mobile + exact 12/14/16px token sizes + align-items:center + clipping=0 + aria-hidden + zero-overflow)');
   } finally {
     await browser.close();
   }

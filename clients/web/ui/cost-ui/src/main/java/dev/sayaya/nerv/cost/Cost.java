@@ -84,7 +84,7 @@ public class Cost implements EntryPoint {
 
         if (summary.isEmpty()) {
             resultsHost = null;
-            panel("empty", () -> empty(Labels.t("cost.s001", "집계된 실행 비용 및 토큰 기록이 없습니다.")));
+            panel("empty", () -> empty(Labels.t("cost.s001", "집계된 실행 비용 및 토큰 기록이 없습니다."), Icons.CHART_COLUMN));
             return;
         }
 

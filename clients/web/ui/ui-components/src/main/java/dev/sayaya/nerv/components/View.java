@@ -576,11 +576,15 @@ public class View {
     }
 
     public static void empty(String message) {
+        empty(message, Icons.INBOX);
+    }
+
+    public static void empty(String message, Icons.Icon icon) {
         HTMLElement c = add(root(), "div", "");
         c.className = "empty";
         HTMLElement h = add(c, "h2", "");
         h.className = "nerv-icon-inline";
-        Icons.inline(h, Icons.INBOX, "md");
+        Icons.inline(h, icon != null ? icon : Icons.INBOX, "md");
         add(h, "span", message);
     }
 

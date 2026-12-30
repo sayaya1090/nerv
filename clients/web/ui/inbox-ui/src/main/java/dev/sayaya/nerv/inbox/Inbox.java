@@ -506,7 +506,7 @@ public class Inbox implements EntryPoint {
                 HTMLElement emptyEl = add(drawerContainer, "p", Labels.t("shell.inboxDrawer.empty", "현재 대기 중인 결재 항목이 없습니다."));
                 emptyEl.className = "inbox-drawer-empty";
             } else {
-                panel("empty", () -> empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
+                panel("empty", () -> empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다."), Icons.INBOX));
             }
         }
     }

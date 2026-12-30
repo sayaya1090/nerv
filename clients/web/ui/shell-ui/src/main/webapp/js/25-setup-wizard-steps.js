@@ -237,7 +237,23 @@
 
     const syncContextAside = (stepMeta) => {
       if (!stepMeta) return;
-      asideStepTitle.textContent = t(stepMeta.titleKey, stepMeta.id);
+      asideStepTitle.replaceChildren();
+      asideStepTitle.classList.add("nerv-icon-inline");
+      if (typeof nervIcon === "function") {
+        const sid = String(stepMeta.id || "").toLowerCase();
+        const stepIconName = sid.includes("workspace") ? "cubes"
+          : sid.includes("repo") ? "code-branch"
+          : sid.includes("connector") || sid.includes("integration") ? "globe"
+          : sid.includes("seat") || sid.includes("companion") || sid.includes("agent") ? "users"
+          : sid.includes("stage") || sid.includes("project") || sid.includes("release") ? "rocket"
+          : sid.includes("review") || sid.includes("done") || sid.includes("finish") ? "circle-check"
+          : "gears";
+        const stIc = nervIcon(stepIconName, { size: "md" });
+        if (stIc) asideStepTitle.append(stIc);
+      }
+      const stTxt = document.createElement("span");
+      stTxt.textContent = t(stepMeta.titleKey, stepMeta.id);
+      asideStepTitle.append(stTxt);
       asideStepBody.replaceChildren();
       const rows = [
         [t("setup.guide.defineLabel", "무엇을 정의해야 하나요?"), stepMeta.defineKey ? t(stepMeta.defineKey, "") : ""],

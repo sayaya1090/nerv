@@ -489,7 +489,7 @@ public class Releases implements EntryPoint {
             }
             planOpen = true;
             if (!canPlan) {
-                panel("plan-denied", () -> empty(Labels.t("releases.planDenied", "릴리즈 계획을 작성하거나 수정할 권한이 없습니다.")));
+                panel("plan-denied", () -> empty(Labels.t("releases.planDenied", "릴리즈 계획을 작성하거나 수정할 권한이 없습니다."), Icons.LOCK));
                 return;
             }
             panel("plan", () -> planForm.renderPlanReleasePanel(payload, cases, issues, projects),
@@ -511,7 +511,7 @@ public class Releases implements EntryPoint {
 
         if (releases.isEmpty() && projects.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()
                 && connectorCI.isEmpty() && !hasConnectorCI) {
-            panel("empty", () -> empty(Labels.t("releases.s001", "등록된 릴리즈가 없습니다.")));
+            panel("empty", () -> empty(Labels.t("releases.s001", "등록된 릴리즈가 없습니다."), Icons.ROCKET_SOLID));
             return;
         }
 

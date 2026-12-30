@@ -107,7 +107,7 @@ public class Seats implements EntryPoint {
                 }
             }
             if (targetRow == null) {
-                panel("empty", () -> empty(Labels.t("seats.s017", "이 보안 구역에서 해당 항목을 찾을 수 없습니다.")), scopeKey);
+                panel("empty", () -> empty(Labels.t("seats.s017", "이 보안 구역에서 해당 항목을 찾을 수 없습니다."), Icons.USERS), scopeKey);
                 return;
             }
             final JSONObject seatRow = targetRow;
@@ -281,7 +281,7 @@ public class Seats implements EntryPoint {
             }
         }
         if (totalSeats == 0 && values(payload, "remote_nodes").isEmpty()) {
-            panel("empty", () -> empty(Labels.t("seats.s016", "등록된 컴패니언이 없습니다.")), scopeKey);
+            panel("empty", () -> empty(Labels.t("seats.s016", "등록된 컴패니언이 없습니다."), Icons.USERS), scopeKey);
         }
     }
 
