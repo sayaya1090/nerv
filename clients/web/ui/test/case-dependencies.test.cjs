@@ -213,7 +213,7 @@ function makeContractServer() {
       return json(200, buildCase1314Graph());
     }
 
-    if (clean === '/api/cases/CASE-NERV-1314/dependencies/candidates' && req.method === 'GET') {
+    if ((clean === '/api/cases' || clean === '/api/cases/CASE-NERV-1314/dependencies/candidates') && req.method === 'GET') {
       const q = (u.searchParams.get('q') || '').toLowerCase();
       const all = [
         { case_id: 'CASE-NERV-1316', title: '릴리즈 통합 검증 (순환 유발)', state: 'queued', selectable: true },

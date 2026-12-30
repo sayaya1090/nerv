@@ -474,8 +474,24 @@
     container.appendChild(panel);
 
     function currentDirectPreds() {
+      if (state.graph && Array.isArray(state.graph.prerequisite_cases)) {
+        return state.graph.prerequisite_cases.slice();
+      }
       if (!state.graph || !Array.isArray(state.graph.edges)) return [];
       return state.graph.edges.filter(e => e.to === cid).map(e => e.from);
+    }
+
+    function nextPrerequisiteCases() {
+      const set = new Set(currentDirectPreds());
+      for (const r of state.stagedRemove) set.delete(r);
+      for (const a of state.stagedAdd) set.add(a);
+      return Array.from(set);
+    }
+
+    function depScopeQuery(scope) {
+      let q = `zone=${encodeURIComponent(scope.zone)}`;
+      if (scope.workspaceId) q += `&workspace_id=${encodeURIComponent(scope.workspaceId)}`;
+      return q;
     }
 
     function clearPreview() {
@@ -494,7 +510,7 @@
       state.error = null;
       render();
       try {
-        const url = `/api/cases/${encodeURIComponent(cid)}/dependencies?zone=${encodeURIComponent(scope.zone)}`;
+        const url = `/api/cases/${encodeURIComponent(cid)}/dependencies?${depScopeQuery(scope)}`;
         const data = await depApiFetch(url, { scope, fetcher: o.fetcher });
         if (reqId !== localReqSeq || scopeEpoch !== depScopeEpoch || state.scope.key !== (o.scope || depCurrentScope()).key) return;
         state.graph = data;
@@ -520,9 +536,17 @@
       renderEditorOnly();
       const scope = state.scope;
       try {
-        const url = `/api/cases/${encodeURIComponent(cid)}/dependencies/candidates?zone=${encodeURIComponent(scope.zone)}&q=${encodeURIComponent(q)}&limit=20`;
+        const needle = String(q || "").trim().toLowerCase();
+        const url = `/api/cases?${depScopeQuery(scope)}${needle ? `&q=${encodeURIComponent(needle)}` : ""}&limit=20`;
         const data = await depApiFetch(url, { scope, fetcher: o.fetcher });
-        state.candidates = Array.isArray(data.items) ? data.items : [];
+        const raw = Array.isArray(data?.items) ? data.items : (Array.isArray(data?.cases) ? data.cases : (Array.isArray(data) ? data : []));
+        state.candidates = raw
+          .map(c => ({
+            case_id: c.case_id || c.id || "",
+            title: c.title || c.goal || "",
+            state: c.state || ""
+          }))
+          .filter(c => c.case_id && c.case_id !== cid && (!needle || c.case_id.toLowerCase().includes(needle) || c.title.toLowerCase().includes(needle)));
       } catch (err) {
         state.candidates = [];
         state.editorError = depReasonLabel(err.reason_code);
@@ -541,12 +565,13 @@
       state.cyclePath = null;
       render();
       try {
-        const url = `/api/cases/${encodeURIComponent(cid)}/dependencies?zone=${encodeURIComponent(state.scope.zone)}`;
+        const url = `/api/cases/${encodeURIComponent(cid)}/dependencies?${depScopeQuery(state.scope)}`;
         const res = await depApiFetch(url, {
           method: "POST",
           scope: state.scope,
           fetcher: o.fetcher,
           body: JSON.stringify({
+            prerequisite_cases: nextPrerequisiteCases(),
             expected_revision: state.graph.revision || "",
             add: Array.from(state.stagedAdd),
             remove: Array.from(state.stagedRemove),
@@ -563,25 +588,27 @@
     }
 
     async function runCommit() {
-      if (!state.graph || !state.preview || !state.preview.confirmation || state.busy) return;
+      if (!state.graph || !state.preview || state.busy) return;
       state.busy = true;
       state.editorError = null;
       state.editorErrorCode = "";
       state.cyclePath = null;
       render();
       try {
-        const url = `/api/cases/${encodeURIComponent(cid)}/dependencies?zone=${encodeURIComponent(state.scope.zone)}`;
+        const url = `/api/cases/${encodeURIComponent(cid)}/dependencies?${depScopeQuery(state.scope)}`;
+        const payload = {
+          prerequisite_cases: nextPrerequisiteCases(),
+          expected_revision: state.graph.revision || "",
+          add: Array.from(state.stagedAdd),
+          remove: Array.from(state.stagedRemove),
+          preview: false
+        };
+        if (state.preview.confirmation) payload.confirmation = state.preview.confirmation;
         const updated = await depApiFetch(url, {
           method: "POST",
           scope: state.scope,
           fetcher: o.fetcher,
-          body: JSON.stringify({
-            expected_revision: state.graph.revision || "",
-            add: Array.from(state.stagedAdd),
-            remove: Array.from(state.stagedRemove),
-            preview: false,
-            confirmation: state.preview.confirmation
-          })
+          body: JSON.stringify(payload)
         });
         state.graph = updated;
         state.stagedAdd.clear();
@@ -596,9 +623,9 @@
     }
 
     function handleEditError(err) {
-      const code = String(err?.reason_code || err?.payload?.reason_code || "");
+      const code = String(err?.reason_code || err?.payload?.reason_code || err?.payload?.code || "");
       state.editorErrorCode = code;
-      if (err?.status === 422 || code === "cycle") {
+      if (err?.status === 422 || (err?.status === 400 && code === "cycle") || code === "cycle") {
         state.editorError = depReasonLabel("cycle");
         state.cyclePath = Array.isArray(err?.payload?.cycle) ? err.payload.cycle : null;
         state.preview = null;
@@ -734,9 +761,10 @@
       statusPill.appendChild(depIconSvg(sumState));
       const stLabel = document.createElement("span");
       if (g.waiting) {
-        stLabel.textContent = g.remaining_count === null
+        const remCount = g.remaining !== undefined ? g.remaining : g.remaining_count;
+        stLabel.textContent = remCount === null || remCount === undefined
           ? depT("dep.summary.waitingRestricted", "선행 대기 중 (제한된 조건 포함)", "Waiting (restricted conditions)")
-          : depT("dep.summary.waitingCount", "선행 대기 중 · 남은 조건 {n}건", "Waiting · {n} remaining", { n: g.remaining_count });
+          : depT("dep.summary.waitingCount", "선행 대기 중 · 남은 조건 {n}건", "Waiting · {n} remaining", { n: remCount });
       } else {
         stLabel.textContent = depT("dep.summary.ready", "선행 조건 충족", "All predecessors satisfied");
       }
@@ -751,10 +779,11 @@
         : depT("dep.autoResume.off", "자동 재개 비활성 (보류/승인 필요)", "Auto-resume off (manual/held)");
       summary.appendChild(autoBadge);
 
-      if (Array.isArray(g.affected_successors) && g.affected_successors.length) {
+      const affectedList = Array.isArray(g.affected_cases) ? g.affected_cases : (Array.isArray(g.affected_successors) ? g.affected_successors : []);
+      if (affectedList.length) {
         const aff = document.createElement("span");
         aff.className = "dep-meta-chip";
-        aff.textContent = depT("dep.summary.successors", "영향받는 후속 {n}건", "{n} affected successors", { n: g.affected_successors.length });
+        aff.textContent = depT("dep.summary.successors", "영향받는 후속 {n}건", "{n} affected successors", { n: affectedList.length });
         summary.appendChild(aff);
       }
       panel.appendChild(summary);
@@ -985,7 +1014,7 @@
       state.error = null;
       render();
       try {
-        const url = `/api/releases/${encodeURIComponent(rid)}/dependencies?zone=${encodeURIComponent(scope.zone)}`;
+        const url = `/api/releases/${encodeURIComponent(rid)}/dependencies?zone=${encodeURIComponent(scope.zone)}${scope.workspaceId ? `&workspace_id=${encodeURIComponent(scope.workspaceId)}` : ""}`;
         const data = await depApiFetch(url, { scope, fetcher: o.fetcher });
         if (reqId !== localReqSeq || scopeEpoch !== depScopeEpoch || state.scope.key !== (o.scope || depCurrentScope()).key) return;
         state.data = data;
@@ -1114,7 +1143,7 @@
     const rCode = String(rowData.dependency_reason_code || "waiting").toLowerCase();
     badge.dataset.depState = DEP_ICONS[rCode] ? rCode : "waiting";
     badge.appendChild(depIconSvg(badge.dataset.depState));
-    const rem = rowData.dependency_remaining_count;
+    const rem = rowData.dependency_remaining !== undefined ? rowData.dependency_remaining : rowData.dependency_remaining_count;
     const label = document.createElement("span");
     label.textContent = rem === null || rem === undefined
       ? depT("dep.listBadge.waitingRestricted", "선행 대기", "Waiting")
