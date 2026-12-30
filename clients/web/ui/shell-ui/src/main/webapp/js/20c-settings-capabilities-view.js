@@ -289,12 +289,17 @@
           const toggleWrap = document.createElement("div");
           toggleWrap.className = "settings-cap-toggle-wrap";
           const sw = document.createElement("md-switch");
+          const checked = Boolean(isChecked);
+          const isDisabled = !canManage || !feat.configurable || state.saving;
           sw.id = `settings-cap-toggle-${feat.id}`;
-          sw.selected = isChecked;
-          sw.disabled = !canManage || !feat.configurable || state.saving;
+          sw.toggleAttribute("selected", checked);
+          sw.selected = checked;
+          sw.toggleAttribute("disabled", isDisabled);
+          sw.disabled = isDisabled;
           sw.setAttribute("aria-label", t("settings.cap.toggleAria", "{id} 기능 전환", { id: feat.id }));
           sw.addEventListener("change", () => {
             const nextEnabled = Boolean(sw.selected);
+            sw.toggleAttribute("selected", nextEnabled);
             const origEnabled = model.isFeatureEnabled(feat);
             const nextPatch = buildEffectivePatch(feat, { enabled: nextEnabled });
             const hasProvChange = JSON.stringify(nextPatch.providers || {}) !== JSON.stringify(feat.current_providers || {});

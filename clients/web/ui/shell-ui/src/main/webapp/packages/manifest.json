@@ -16,11 +16,11 @@
     },
     "settings": {
       "css_path": "/packages/settings/bundle.css",
-      "css_hash": "a49a5b44ba6d",
-      "css_bytes": 25808,
+      "css_hash": "2b3b7989cb5a",
+      "css_bytes": 31830,
       "bundle_path": "/packages/settings/bundle.js",
-      "js_hash": "5bc1564ea4e0",
-      "js_bytes": 38314
+      "js_hash": "51f666641b31",
+      "js_bytes": 38561
     },
     "projects": {
       "css_path": "/packages/projects/bundle.css",
@@ -29,8 +29,8 @@
     },
     "onboarding": {
       "css_path": "/packages/onboarding/bundle.css",
-      "css_hash": "710254a0615c",
-      "css_bytes": 54152,
+      "css_hash": "1417935c8caa",
+      "css_bytes": 49875,
       "bundle_path": "/packages/onboarding/bundle.js",
       "js_hash": "e5385c50086a",
       "js_bytes": 15529
