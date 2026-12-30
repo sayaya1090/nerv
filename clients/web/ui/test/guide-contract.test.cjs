@@ -98,3 +98,14 @@ test("guide actions use rendered workload, dock, kanban and back-merge anchors",
   assert.ok(java("releases","ReleaseBackmergePanel").includes('"rel-bm-heading"'));
   assert.ok(java("releases","ReleaseDetailCard").includes('c.setAttribute("data-guide-release", relId)'));
 });
+
+test("package guide targets the scoped administrator heading", () => {
+  const action = actions["settings.packages"];
+  assert.equal(action.path, "/settings");
+  assert.equal(action.selector, "#settings-capabilities-panel > section:first-child > h3");
+  const settings = read("settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
+  assert.match(settings, /section.id = "settings-capabilities-panel"/);
+  assert.match(settings, /canManage && "secure".equals\(zoneStr\)[\s\S]*?add\(section, "section", ""\)[\s\S]*?mountPackages/);
+  const panel = read("shell-ui/src/main/webapp/js/20d-package-management.js");
+  assert.ok(panel.includes('el("h3", label("title")') && panel.includes("root.append(heading)"));
+});

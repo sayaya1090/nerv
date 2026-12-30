@@ -223,6 +223,13 @@
     "ko": "접근·환경",
     "en": "Access"
   },
+  "settings.packages": {
+    "path": "/settings",
+    "selector": "#settings-capabilities-panel > section:first-child > h3",
+    "key": "packageAdmin.title",
+    "ko": "플러그인 관리",
+    "en": "Package management"
+  },
   "release.board": {
     "path": "/releases",
     "selector": "#rel-tab-board",
