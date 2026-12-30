@@ -98,6 +98,19 @@ test('CASE-NERV-1401: Font Awesome Sharp icons are wired through single registry
   assert.match(demoBootJs, /shield-halved/);
   assert.match(demoBootJs, /"users"/);
 
+  // Stage edit form & settings sub-tab section headers
+  const stageFormJava = fs.readFileSync(path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseStageForm.java'), 'utf8');
+  const nodeCfgJava = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsNodeConfigPanel.java'), 'utf8');
+  assert.match(stageFormJava, /Icons\.inline\(advSummaryEl,\s*Icons\.GEARS\)/);
+  assert.match(stageFormJava, /Icons\.inline\(secDeployTitle,\s*Icons\.CODE_BRANCH\)/);
+  assert.match(stageFormJava, /Icons\.inline\(secPipeTitle,\s*Icons\.WAVE_PULSE\)/);
+  assert.match(stageFormJava, /Icons\.inline\(secMsTitle,\s*Icons\.SHIELD_CHECK\)/);
+  assert.match(nodeCfgJava, /Icons\.inline\(reposHead,\s*Icons\.CODE_BRANCH\)/);
+  assert.match(nodeCfgJava, /Icons\.inline\(vaultsHead,\s*Icons\.KEY\)/);
+  assert.match(nodeCfgJava, /Icons\.inline\(intHead,\s*Icons\.GLOBE\)/);
+  assert.match(nodeCfgJava, /Icons\.inline\(epHead,\s*Icons\.SERVER\)/);
+  assert.match(nodeCfgJava, /Icons\.inline\(delHead,\s*Icons\.CUBES\)/);
+
   // CSS .has-fa-icon alignment utility
   assert.match(layoutCss, /\.has-fa-icon\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;/s);
 });
