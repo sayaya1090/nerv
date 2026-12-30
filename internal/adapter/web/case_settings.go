@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"os"
@@ -24,7 +25,7 @@ func (s *Server) handleCaseSettings(w http.ResponseWriter, r *http.Request) {
 	if session := requestSession(r); session != nil && session.grant.Scope == zone.Secure && session.grant.WorkspaceRoles[ws] == "admin" && header == ws {
 		admin = true
 	}
-	if !admin || r.URL.Query().Get("zone") != "secure" || ws == "" || header != "" && header != ws {
+	if !admin || !sessionActive(r) || r.URL.Query().Get("zone") != "secure" || ws == "" || header != "" && header != ws {
 		writeJSONError(w, 403, "project_settings_denied")
 		return
 	}
@@ -40,7 +41,14 @@ func (s *Server) handleCaseSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	v, err := s.svc.ManagerProjectSettings(r.Context(), id, ws, s.webActorID(r), cmd)
+	ctx := r.Context()
+	if session := requestSession(r); session != nil && session.life != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(session.life, cancel)()
+	}
+	v, err := s.svc.ManagerProjectSettings(ctx, id, ws, s.webActorID(r), cmd)
 	if err != nil {
 		status := 400
 		switch {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -230,6 +231,75 @@ func TestCaseSettingsConcurrentApply(t *testing.T) {
 	current, err := call(SettingsCommand{Action: "get"})
 	if err != nil || current.Stages[0].ID != "test" || len(current.History) != 3 {
 		t.Fatal(err, current)
+	}
+}
+
+// Pause the first caller before it acquires the shared settings lock. The
+// operator can then revoke a grant while apply is waiting to enter.
+type delayedSettingsLock struct {
+	sync.Mutex
+	waiting chan struct{}
+	resume  chan struct{}
+}
+
+func (l *delayedSettingsLock) Lock() {
+	select {
+	case <-l.waiting:
+	default:
+		close(l.waiting)
+		<-l.resume
+	}
+	l.Mutex.Lock()
+}
+
+func TestCaseSettingsWaitingApply(t *testing.T) {
+	for _, action := range []string{"revoke", "cancel"} {
+		t.Run(action, func(t *testing.T) {
+			s, g := settingsFixture(t)
+			ctx := t.Context()
+			call := func(cmd SettingsCommand) SettingsView {
+				t.Helper()
+				v, err := s.ManagerProjectSettings(ctx, g.c.ID, g.c.WorkspaceID, "admin", cmd)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return v
+			}
+			v := call(SettingsCommand{Action: "get"})
+			v = call(SettingsCommand{Action: "grant", Fields: []string{"order"}, Revision: v.Revision, Reason: "order"})
+			slices.Reverse(v.Stages)
+			v = call(SettingsCommand{Action: "preview", Stages: v.Stages, Revision: v.Revision, Reason: "reverse"})
+			lock := &delayedSettingsLock{waiting: make(chan struct{}), resume: make(chan struct{})}
+			s.BindProjectSettings(lock, func(_, _ SettingsCatalog, record func() error) error { return record() })
+			request, cancel := context.WithCancel(ctx)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				raw, _ := json.Marshal(SettingsCommand{Action: "apply", Revision: v.Revision, Proposal: v.Pending.ID, Reason: "apply"})
+				_, err := g.tool(request, "case_project_settings", raw)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				t.Fatalf("apply returned before lock: %v", err)
+			case <-lock.waiting:
+			}
+			want := ErrSettingsDenied
+			if action == "revoke" {
+				call(SettingsCommand{Action: "revoke", Revision: v.Revision, Reason: "revoked"})
+				want = ErrSettingsStale
+			} else {
+				cancel()
+			}
+			close(lock.resume)
+			if err := <-done; !errors.Is(err, want) {
+				t.Fatal(err)
+			}
+			current := call(SettingsCommand{Action: "get"})
+			if current.Stages[0].ID != "build" || action == "revoke" && (len(current.Fields) > 0 || current.Pending != nil) {
+				t.Fatal(current)
+			}
+		})
 	}
 }
 

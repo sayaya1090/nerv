@@ -158,6 +158,9 @@ func (s *Service) projectSettings(ctx context.Context, id, ws, project, actor, s
 	}
 	lock.Lock()
 	defer lock.Unlock()
+	if ctx.Err() != nil {
+		return empty, ErrSettingsDenied
+	}
 	c, events, err := s.LoadCaseWithEvents(ctx, id)
 	if err != nil || c == nil || len(events) == 0 || c.Zone != zone.Secure || c.WorkspaceID != ws || c.ProjectID == "" || c.Aborted || s.GetCaseArchive(id, c.Zone, c.Zone).Archived || c.State == caseflow.Closed || c.State == caseflow.Verified || c.ParentCase != "" || c.RemoteHandoff != nil || c.VerificationTarget != nil {
 		return empty, ErrSettingsDenied
@@ -329,6 +332,9 @@ func (s *Service) projectSettings(ctx context.Context, id, ws, project, actor, s
 		kind = "manager"
 	}
 	record := func() error {
+		if ctx.Err() != nil {
+			return ErrSettingsDenied
+		}
 		return s.appendCaseIfSeq(ctx, id, events[len(events)-1].Seq, ledger.Event{CaseID: id, Zone: c.Zone, Type: ledger.CaseProjectSettings, Actor: ledger.Actor{Kind: kind, ID: actor}, Data: data})
 	}
 	if next != nil {
