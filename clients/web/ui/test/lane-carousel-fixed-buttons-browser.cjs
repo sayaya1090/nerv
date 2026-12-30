@@ -17,6 +17,7 @@ const WEB_ROOT = fs.existsSync(path.join(BUILD_ROOT, 'index.html')) ? BUILD_ROOT
 const CSS_PATH = path.resolve(__dirname, '../shell-ui/src/main/webapp/console.css');
 const I18N_SHELL_DIR = path.resolve(__dirname, '../shell-ui/src/main/i18n');
 const I18N_RELEASES_DIR = path.resolve(__dirname, '../releases-ui/src/main/i18n');
+const I18N_CASES_DIR = path.resolve(__dirname, '../cases-ui/src/main/i18n');
 const ORIGIN = 'http://127.0.0.1:19400';
 
 function buildFixtureHtml() {
@@ -287,8 +288,12 @@ async function verifyCompiledReleasesBoardSwipe(browser) {
 
     // Wait for running lane (index 1) with 3 cards in compiled LaneCarousel
     await page.waitForSelector('.milestone-board .lane[data-lane-index="1"] .lane-carousel-range', { timeout: 12000 });
-    await page.locator('.milestone-board .lane[data-lane-index="1"]').scrollIntoViewIfNeeded();
-    await page.waitForTimeout(200);
+    await page.evaluate(async () => {
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      const lane = document.querySelector('.milestone-board .lane[data-lane-index="1"]');
+      if (lane) lane.scrollIntoView({ block: 'start', behavior: 'instant' });
+    });
+    await page.waitForTimeout(350);
 
     const measureReal = () => page.evaluate(() => {
       const lane = document.querySelector('.milestone-board .lane[data-lane-index="1"]');
@@ -299,8 +304,8 @@ async function verifyCompiledReleasesBoardSwipe(browser) {
       const activeH = Math.round(lane.querySelector('[data-carousel-active="true"]')?.getBoundingClientRect().height || 0);
       return {
         overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
-        prevTop: Math.round(prev.top), prevW: prev.width, prevH: prev.height,
-        nextTop: Math.round(next.top), nextW: next.width, nextH: next.height,
+        prevTop: prev.top, prevW: prev.width, prevH: prev.height,
+        nextTop: next.top, nextW: next.width, nextH: next.height,
         range, activeKey, activeH
       };
     });
@@ -311,34 +316,155 @@ async function verifyCompiledReleasesBoardSwipe(browser) {
     assert.ok(r1.prevW >= 40 && r1.prevH >= 40, `[real /releases mobile] prev button must be >=40x40 (got ${r1.prevW}x${r1.prevH})`);
     assert.ok(r1.nextW >= 40 && r1.nextH >= 40, `[real /releases mobile] next button must be >=40x40 (got ${r1.nextW}x${r1.nextH})`);
 
-    // Real GWT LaneCarousel mobile LEFT swipe -> 2 / 3 (tall card), Y delta === 0
+    // Real GWT LaneCarousel mobile LEFT swipe -> 2 / 3 (tall card), raw getBoundingClientRect().top delta === 0
     await dispatchHorizontalSwipe(page, '.milestone-board .lane[data-lane-index="1"] .lane-carousel-stage', 'left');
     await page.waitForTimeout(100);
     const r2 = await measureReal();
     assert.equal(r2.range, '2 / 3', '[real /releases mobile] left swipe must switch to 2 / 3');
     assert.notEqual(r2.activeKey, r1.activeKey, '[real /releases mobile] active card must change on left swipe');
-    assert.equal(Math.abs(r2.prevTop - r1.prevTop), 0, `[real /releases mobile] prev button Y delta must be 0 after left swipe (got ${r2.prevTop - r1.prevTop})`);
-    assert.equal(Math.abs(r2.nextTop - r1.nextTop), 0, `[real /releases mobile] next button Y delta must be 0 after left swipe (got ${r2.nextTop - r1.nextTop})`);
+    assert.notEqual(r2.activeH, r1.activeH, `[real /releases mobile] card heights must differ (${r1.activeH} vs ${r2.activeH})`);
+    assert.strictEqual(r2.prevTop - r1.prevTop, 0, `[real /releases mobile] raw prev button Y delta must be 0 after left swipe (got ${r2.prevTop - r1.prevTop})`);
+    assert.strictEqual(r2.nextTop - r1.nextTop, 0, `[real /releases mobile] raw next button Y delta must be 0 after left swipe (got ${r2.nextTop - r1.nextTop})`);
 
-    // Real GWT LaneCarousel mobile LEFT swipe -> 3 / 3, Y delta === 0
+    // Real GWT LaneCarousel mobile LEFT swipe -> 3 / 3, raw delta === 0
     await dispatchHorizontalSwipe(page, '.milestone-board .lane[data-lane-index="1"] .lane-carousel-stage', 'left');
     await page.waitForTimeout(100);
     const r3 = await measureReal();
     assert.equal(r3.range, '3 / 3', '[real /releases mobile] second left swipe must switch to 3 / 3');
-    assert.equal(Math.abs(r3.prevTop - r1.prevTop), 0);
-    assert.equal(Math.abs(r3.nextTop - r1.nextTop), 0);
+    assert.strictEqual(r3.prevTop - r1.prevTop, 0, `[real /releases mobile] raw prev Y delta must be 0 on 3/3 (got ${r3.prevTop - r1.prevTop})`);
+    assert.strictEqual(r3.nextTop - r1.nextTop, 0, `[real /releases mobile] raw next Y delta must be 0 on 3/3 (got ${r3.nextTop - r1.nextTop})`);
 
-    // Real GWT LaneCarousel mobile RIGHT swipe -> back to 2 / 3, Y delta === 0
+    // Real GWT LaneCarousel mobile RIGHT swipe -> back to 2 / 3, raw delta === 0
     await dispatchHorizontalSwipe(page, '.milestone-board .lane[data-lane-index="1"] .lane-carousel-stage', 'right');
     await page.waitForTimeout(100);
     const r4 = await measureReal();
     assert.equal(r4.range, '2 / 3', '[real /releases mobile] right swipe must return to 2 / 3');
-    assert.equal(Math.abs(r4.prevTop - r1.prevTop), 0, `[real /releases mobile] prev button Y delta must be 0 after right swipe (got ${r4.prevTop - r1.prevTop})`);
-    assert.equal(Math.abs(r4.nextTop - r1.nextTop), 0, `[real /releases mobile] next button Y delta must be 0 after right swipe (got ${r4.nextTop - r1.nextTop})`);
+    assert.strictEqual(r4.prevTop - r1.prevTop, 0, `[real /releases mobile] raw prev button Y delta must be 0 after right swipe (got ${r4.prevTop - r1.prevTop})`);
+    assert.strictEqual(r4.nextTop - r1.nextTop, 0, `[real /releases mobile] raw next button Y delta must be 0 after right swipe (got ${r4.nextTop - r1.nextTop})`);
 
     if (CAPTURE_DIR) {
       await page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1400-real-releases-mobile-swipe.png') });
     }
+  } finally {
+    await context.close();
+  }
+}
+
+async function verifyCompiledCasesBoard(browser) {
+  if (!fs.existsSync(path.join(WEB_ROOT, 'cases', 'cases.nocache.js'))) {
+    throw new Error('Compiled cases GWT bundle is required for /work/cases LaneCarousel verification');
+  }
+  const ko = {
+    ...JSON.parse(fs.readFileSync(path.join(I18N_SHELL_DIR, 'language.ko.json'), 'utf8')),
+    ...JSON.parse(fs.readFileSync(path.join(I18N_CASES_DIR, 'language.ko.json'), 'utf8'))
+  };
+  const context = await browser.newContext({
+    locale: 'ko-KR',
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    reducedMotion: 'reduce'
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem('nerv.theme', 'dark');
+      localStorage.setItem('nerv.lang', 'ko');
+    });
+    await page.routeWebSocket('**/api/stream?*', (ws) => {
+      ws.onMessage(() => ws.send(JSON.stringify({ type: 'stream.ready', zone: 'secure', cursors: {} })));
+    });
+    await page.route('**/*', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.origin !== ORIGIN) return route.abort();
+      const send = (json, status = 200) => route.fulfill({ status, json });
+      if (u.pathname === '/auth/options') return send({});
+      if (u.pathname === '/api/stream/ticket') return send({ ticket: 'tok-1400' });
+      if (u.pathname === '/api/menus') {
+        return send({
+          zone: 'secure', role: 'admin', manager: true, can_operate: true,
+          workspace: { workspace_id: 'ws-nerv', name: 'nerv', role: 'admin' },
+          workspaces: [{ workspace_id: 'ws-nerv', name: 'nerv' }],
+          menus: [
+            { id: 'dashboard', path: '/dashboard', title: '대시보드' },
+            { id: 'cases', path: '/work', title: '업무' }
+          ]
+        });
+      }
+      if (u.pathname === '/api/cases') {
+        const now = new Date().toISOString();
+        return send({
+          zone: 'secure', workspace_id: 'ws-nerv',
+          seats: { 'orders-api': { seat_id: 'orders-api', display_name: 'orders-api' } },
+          active_releases: [],
+          cases: [
+            { case_id: 'CASE-SHORT', goal: '짧은 케이스 제목', state: 'cell_running', zone: 'secure', workspace_id: 'ws-nerv', assigned_seat: 'orders-api', created_at: now, updated_at: now },
+            { case_id: 'CASE-TALL', goal: '매우 긴 케이스 목표 설명 — 주문 생성과 결제 정산 동시성 경합 해소 및 카나리 배포 롤백 안전성 검증과 회귀 테스트 전체 보강 작업 포함', state: 'cell_running', zone: 'secure', workspace_id: 'ws-nerv', assigned_seat: 'orders-api', retry_blocker: '검증 환경 준비 대기 중', created_at: now, updated_at: now, labels: ['p0', 'backend', 'security'] },
+            { case_id: 'CASE-MID', goal: '중간 길이 케이스 제목과 API 호환성 점검', state: 'cell_running', zone: 'secure', workspace_id: 'ws-nerv', assigned_seat: 'orders-api', created_at: now, updated_at: now }
+          ]
+        });
+      }
+      if (u.pathname.startsWith('/api/')) return send({});
+      if (u.pathname === '/i18n/language.ko.json') return send(ko);
+      const filePath = path.join(WEB_ROOT, u.pathname);
+      if (u.pathname !== '/' && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+        return route.fulfill({ path: filePath });
+      }
+      if (/\.(?:js|mjs|css|json|svg|png|ico|woff2?)$/i.test(u.pathname)) {
+        return route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
+      }
+      return route.fulfill({ path: path.join(WEB_ROOT, 'index.html') });
+    });
+
+    await page.goto(`${ORIGIN}/work/cases`, { waitUntil: 'load' });
+    await page.waitForFunction(() => Boolean(document.getElementById('connect') && !document.getElementById('connect').disabled), { timeout: 10000 });
+    await page.evaluate(() => {
+      const tok = document.getElementById('token');
+      if (tok) { tok.value = 'dev-token'; tok.dispatchEvent(new Event('input', { bubbles: true })); }
+      document.getElementById('login-form')?.requestSubmit();
+    });
+
+    // Wait for running lane in /work/cases board with 3 cards
+    await page.waitForSelector('.case-board .lane[data-lane-index="1"] .lane-carousel-range', { timeout: 12000 });
+    await page.evaluate(async () => {
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      const lane = document.querySelector('.case-board .lane[data-lane-index="1"]');
+      if (lane) lane.scrollIntoView({ block: 'start', behavior: 'instant' });
+    });
+    await page.waitForTimeout(350);
+
+    const measureCases = () => page.evaluate(() => {
+      const lane = document.querySelector('.case-board .lane[data-lane-index="1"]');
+      const prev = lane.querySelector('.lane-carousel-prev').getBoundingClientRect();
+      const next = lane.querySelector('.lane-carousel-next').getBoundingClientRect();
+      const range = lane.querySelector('.lane-carousel-range').textContent.trim();
+      const activeH = Math.round(lane.querySelector('[data-carousel-active="true"]')?.getBoundingClientRect().height || 0);
+      return {
+        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+        prevTop: prev.top, nextTop: next.top, range, activeH
+      };
+    });
+
+    const c1 = await measureCases();
+    assert.equal(c1.overflowX, false, '[real /work/cases mobile] must not overflow horizontally');
+    assert.equal(c1.range, '1 / 3', '[real /work/cases mobile] initial range must be 1 / 3');
+
+    // Left swipe -> 2 / 3 (tall case card), raw top delta === 0
+    await dispatchHorizontalSwipe(page, '.case-board .lane[data-lane-index="1"] .lane-carousel-stage', 'left');
+    await page.waitForTimeout(100);
+    const c2 = await measureCases();
+    assert.equal(c2.range, '2 / 3');
+    assert.notEqual(c2.activeH, c1.activeH, `[real /work/cases mobile] card heights must differ (${c1.activeH} vs ${c2.activeH})`);
+    assert.strictEqual(c2.prevTop - c1.prevTop, 0, `[real /work/cases mobile] raw prev Y delta must be 0 (got ${c2.prevTop - c1.prevTop})`);
+    assert.strictEqual(c2.nextTop - c1.nextTop, 0, `[real /work/cases mobile] raw next Y delta must be 0 (got ${c2.nextTop - c1.nextTop})`);
+
+    // Right swipe -> back to 1 / 3, raw top delta === 0
+    await dispatchHorizontalSwipe(page, '.case-board .lane[data-lane-index="1"] .lane-carousel-stage', 'right');
+    await page.waitForTimeout(100);
+    const c3 = await measureCases();
+    assert.equal(c3.range, '1 / 3');
+    assert.strictEqual(c3.prevTop - c1.prevTop, 0);
+    assert.strictEqual(c3.nextTop - c1.nextTop, 0);
   } finally {
     await context.close();
   }
@@ -350,7 +476,8 @@ async function verifyCompiledReleasesBoardSwipe(browser) {
     await verifyFixtureViewport(browser, { width: 1440, height: 900, tag: 'desktop-1440' });
     await verifyFixtureViewport(browser, { width: 390, height: 844, tag: 'mobile-390' });
     await verifyCompiledReleasesBoardSwipe(browser);
-    console.log('CASE-NERV-1400 browser E2E PASSED (desktop 1440 + mobile 390 + real GWT /releases LaneCarousel left/right swipe + delta===0 Y stability + 40px touch target + keyboard nav)');
+    await verifyCompiledCasesBoard(browser);
+    console.log('CASE-NERV-1400 browser E2E PASSED (desktop 1440 + mobile 390 + real GWT /releases & /work/cases LaneCarousel left/right swipe + raw getBoundingClientRect().top delta===0 + 40px touch target + keyboard nav)');
   } finally {
     await browser.close();
   }

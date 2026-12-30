@@ -1031,6 +1031,11 @@ span.ms-label-chip.tone-teal {
 .lane-carousel-range[hidden] {
   display: none !important;
 }
+.lanes,
+.lane,
+.lane-carousel-stage {
+  overflow-anchor: none;
+}
 .lane-carousel-stage {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
