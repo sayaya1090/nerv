@@ -90,10 +90,37 @@ final class ReleaseScopeBar {
                 + " (" + activeRows.size() + ")";
         allBtn.setAttribute("label", allLabel);
         allBtn.setAttribute("aria-label", allLabel);
-        bindScope(allBtn, host, "", host.releaseScopeAll);
+        bindScope(allBtn, host, "", host.releaseScopeAll && !host.releaseFilterBlocked);
 
-        // Active release chips (newest / primary first)
+        // "Blocked" MD3 filter chip (CASE-NERV-1398: supports /releases?filter=blocked)
+        List<JSONObject> blockedActiveRows = new ArrayList<>();
         for (JSONObject row : activeRows) {
+            if (Releases.isReleaseBlocked(row)) blockedActiveRows.add(row);
+        }
+        if (!blockedActiveRows.isEmpty() || host.releaseFilterBlocked) {
+            HTMLElement blkBtn = add(chips, "md-filter-chip", "");
+            blkBtn.setAttribute("data-release-filter", "blocked");
+            blkBtn.className = "release-scope-chip release-scope-chip-blocked";
+            String blkLabel = Labels.t("releases.scope.blockedOnly", "차단됨")
+                    + " (" + blockedActiveRows.size() + ")";
+            blkBtn.setAttribute("label", blkLabel);
+            blkBtn.setAttribute("aria-label", blkLabel);
+            if (host.releaseFilterBlocked) {
+                blkBtn.setAttribute("selected", "");
+                blkBtn.setAttribute("aria-pressed", "true");
+            } else {
+                blkBtn.removeAttribute("selected");
+                blkBtn.setAttribute("aria-pressed", "false");
+            }
+            blkBtn.addEventListener("click", evt -> {
+                evt.preventDefault();
+                host.setReleaseBlockedFilter(!host.releaseFilterBlocked, true);
+            });
+        }
+
+        // Active release chips (filtered to blocked-only when releaseFilterBlocked is active)
+        List<JSONObject> visibleActiveRows = host.releaseFilterBlocked ? blockedActiveRows : activeRows;
+        for (JSONObject row : visibleActiveRows) {
             JSONObject r = obj(row, "release");
             String rid = str(r, "release_id").trim();
             String ver = str(r, "version").trim();

@@ -383,6 +383,21 @@ public class Inbox implements EntryPoint {
         int totalAll = decisionRows.size() + countHandoff + orgProposals.size() + incompleteProvisions.size();
 
         if (!effSurface.isDrawer()) {
+            String search = DomGlobal.window.location.search;
+            if (search != null && search.contains("filter=")) {
+                String raw = search.startsWith("?") ? search.substring(1) : search;
+                for (String pair : raw.split("&")) {
+                    int eq = pair.indexOf('=');
+                    if (eq > 0 && "filter".equals(pair.substring(0, eq))) {
+                        String qf = pair.substring(eq + 1).trim();
+                        if ("all".equals(qf) || "case_propose".equals(qf) || "deploy_approve".equals(qf)
+                                || "handoff".equals(qf) || "protected_paths".equals(qf) || "other".equals(qf)) {
+                            activeFilter = qf;
+                        }
+                        break;
+                    }
+                }
+            }
             selectedBatchKeys.retainAll(allBatchEligibleKeys);
             if ("case_propose".equals(activeFilter) && countCasePropose == 0) activeFilter = "all";
             else if ("deploy_approve".equals(activeFilter) && countDeployApprove == 0) activeFilter = "all";

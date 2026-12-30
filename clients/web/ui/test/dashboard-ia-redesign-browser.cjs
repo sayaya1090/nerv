@@ -21,8 +21,12 @@ const AGENTS_I18N_DIR = path.resolve(__dirname, '../agents-ui/src/main/i18n');
 function loadMergedI18n(lang) {
   const base = JSON.parse(fs.readFileSync(path.join(I18N_DIR, `language.${lang}.json`), 'utf8'));
   const agents = JSON.parse(fs.readFileSync(path.join(AGENTS_I18N_DIR, `language.${lang}.json`), 'utf8'));
-  return { ...base, ...agents };
+  const inbox = JSON.parse(fs.readFileSync(path.resolve(__dirname, `../inbox-ui/src/main/i18n/language.${lang}.json`), 'utf8'));
+  const releases = JSON.parse(fs.readFileSync(path.resolve(__dirname, `../releases-ui/src/main/i18n/language.${lang}.json`), 'utf8'));
+  return { ...base, ...agents, ...inbox, ...releases };
 }
+
+const NOW_ISO = new Date().toISOString();
 
 const FIXTURE = {
   inbox: [
@@ -41,6 +45,14 @@ const FIXTURE = {
     {
       case_id: 'CASE-DELAY', goal: '장기 응답 지연 케이스', state: 'cell_running', zone: 'secure', workspace_id: 'ws-nerv', assigned_seat: 'orders-api',
       active_runs: [{ case_id: 'CASE-DELAY', run_id: 'RUN-D1', seat_id: 'orders-api', updated_at: '2026-12-20T00:00:00Z' }]
+    },
+    {
+      case_id: 'CASE-RUN', goal: '실시간 결제 처리 실행 중 케이스', state: 'cell_running', zone: 'secure', workspace_id: 'ws-nerv', assigned_seat: 'orders-api',
+      active_runs: [{ case_id: 'CASE-RUN', run_id: 'RUN-R1', seat_id: 'orders-api', updated_at: NOW_ISO }]
+    },
+    {
+      case_id: 'CASE-FAIL', goal: '최근 실행 실패 테스트 케이스', state: 'open', zone: 'secure', workspace_id: 'ws-nerv', assigned_seat: 'orders-api',
+      output_statuses: [{ case_id: 'CASE-FAIL', run_id: 'RUN-F1', status: 'failed', headline: 'smoke test failed', created_at: NOW_ISO, zone: 'secure', workspace_id: 'ws-nerv' }]
     }
   ],
   routines: [
@@ -66,6 +78,19 @@ const FIXTURE = {
           '테스트 일정 미통과: 운영 승격 스모크 및 롤백 검증 (pending, 담당: release-coordinator)',
           '보안 스캔 최종 서명 대기 중'
         ]
+      }
+    },
+    {
+      release: {
+        release_id: 'REL-181', version: 'v1.8.1', state: 'testing', zone: 'secure', workspace_id: 'ws-nerv',
+        target_repo_id: 'orders',
+        deployment: { candidate_sha: 'aabbccdd11223344' },
+        stage_states: { 'orders-staging': 'testing' }
+      },
+      readiness: {
+        milestones_passed: 1,
+        milestones_total: 2,
+        blockers: []
       }
     }
   ],
@@ -233,17 +258,17 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     assert.equal(d.stripAboveFold, true, 'Signal strip must be visible above the fold');
     assert.equal(d.stripAboveWorkloads, true, 'Signal strip must appear above Companion Workloads');
     assert.equal(d.flowSelectCount, 0, 'Heavy 3-dropdown Work Flow bar must not appear on /dashboard');
-    assert.equal(d.signals.actions.count, '7');
-    assert.match(d.signals.actions.href, /\/inbox(\?|$)/);
+    assert.equal(d.signals.actions.count, '8');
+    assert.match(d.signals.actions.href, /\/inbox\?filter=all(&|$)/);
     assert.equal(d.signals.releaseBlocked.count, '1');
-    assert.match(d.signals.releaseBlocked.href, /\/releases\/REL-180(\?|$)/);
+    assert.match(d.signals.releaseBlocked.href, /\/releases\?filter=blocked(&|$)/);
     assert.equal(d.signals.delayed.count, '1');
     assert.match(d.signals.delayed.href, /\/work\/runs\?flow=1&status=delayed(&|$)/);
     assert.equal(d.signals.running.count, '2', 'Signal strip running count must match Companion Workloads (2)');
     assert.match(d.signals.running.href, /\/work\/runs\?flow=1&status=running(&|$)/);
-    assert.equal(d.signals.failed.count, '0');
+    assert.equal(d.signals.failed.count, '1');
     assert.match(d.signals.failed.href, /\/work\/runs\?flow=1&status=failed(&|$)/);
-    assert.equal(d.signals.failed.zero, 'true');
+    assert.equal(d.signals.failed.zero, 'false');
     assert.match(d.signals.scheduled.href, /\/work\/runs\?flow=1&status=scheduled(&|$)/);
     assert.equal(d.visibleActionRows, 5, 'Action Required must display top 5 items without internal scroll');
     assert.equal(d.hasOverflowLink, true, 'Action Required must show overflow link when >5 actions');
@@ -293,19 +318,99 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
       await desk.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1398-after-desktop-drawer.png') });
     }
 
-    // Close drawer and verify signal click navigates to filtered /work/runs?flow=1&status=delayed
+    // Close drawer and verify ALL 6 signal clicks navigate to their filtered target screens & display matching results
     await desk.page.keyboard.press('Escape');
     await desk.page.waitForTimeout(150);
+
+    const goBackToDashboard = async () => {
+      await desk.page.locator('nav a[href*="/dashboard"], .nav-rail a[href*="/dashboard"], a[data-menu="dashboard"]').first().click();
+      await desk.page.waitForSelector('.dash-signal-strip .dash-signal-item', { timeout: 8000 });
+      await desk.page.waitForTimeout(150);
+    };
+
+    // 1) delayed -> /work/runs?flow=1&status=delayed
     await desk.page.locator('.dash-signal-item[data-signal="delayed"]').click();
     await desk.page.waitForFunction(() => location.pathname.endsWith('/work/runs') && new URLSearchParams(location.search).get('status') === 'delayed', { timeout: 8000 });
     await desk.page.waitForSelector('.dash-flow .dash-row', { timeout: 8000 });
-    const filteredNav = await desk.page.evaluate(() => ({
-      search: location.search,
+    let flowNav = await desk.page.evaluate(() => ({
       statusVal: document.querySelector('.dash-flow md-outlined-select[name="status"]')?.value || '',
       rowsText: [...document.querySelectorAll('.dash-flow .dash-row')].map(el => el.textContent.trim()).join(' | ')
     }));
-    assert.equal(filteredNav.statusVal, 'delayed', 'Clicking delayed signal must filter flow view to status=delayed');
-    assert.match(filteredNav.rowsText, /CASE-DELAY/, 'Filtered delayed flow view must list CASE-DELAY');
+    assert.equal(flowNav.statusVal, 'delayed');
+    assert.match(flowNav.rowsText, /CASE-DELAY/);
+
+    // 2) running -> /work/runs?flow=1&status=running
+    await goBackToDashboard();
+    await desk.page.locator('.dash-signal-item[data-signal="running"]').click();
+    await desk.page.waitForFunction(() => location.pathname.endsWith('/work/runs') && new URLSearchParams(location.search).get('status') === 'running', { timeout: 8000 });
+    await desk.page.waitForSelector('.dash-flow .dash-row', { timeout: 8000 });
+    flowNav = await desk.page.evaluate(() => ({
+      statusVal: document.querySelector('.dash-flow md-outlined-select[name="status"]')?.value || '',
+      rowsText: [...document.querySelectorAll('.dash-flow .dash-row')].map(el => el.textContent.trim()).join(' | ')
+    }));
+    assert.equal(flowNav.statusVal, 'running');
+    assert.match(flowNav.rowsText, /CASE-RUN/);
+
+    // 3) failed -> /work/runs?flow=1&status=failed
+    await goBackToDashboard();
+    await desk.page.locator('.dash-signal-item[data-signal="failed"]').click();
+    await desk.page.waitForFunction(() => location.pathname.endsWith('/work/runs') && new URLSearchParams(location.search).get('status') === 'failed', { timeout: 8000 });
+    await desk.page.waitForSelector('.dash-flow .dash-row', { timeout: 8000 });
+    flowNav = await desk.page.evaluate(() => ({
+      statusVal: document.querySelector('.dash-flow md-outlined-select[name="status"]')?.value || '',
+      rowsText: [...document.querySelectorAll('.dash-flow .dash-row')].map(el => el.textContent.trim()).join(' | ')
+    }));
+    assert.equal(flowNav.statusVal, 'failed');
+    assert.match(flowNav.rowsText, /CASE-FAIL/);
+
+    // 4) scheduled -> /work/runs?flow=1&status=scheduled
+    await goBackToDashboard();
+    await desk.page.locator('.dash-signal-item[data-signal="scheduled"]').click();
+    await desk.page.waitForFunction(() => location.pathname.endsWith('/work/runs') && new URLSearchParams(location.search).get('status') === 'scheduled', { timeout: 8000 });
+    await desk.page.waitForSelector('.dash-flow .dash-row', { timeout: 8000 });
+    flowNav = await desk.page.evaluate(() => ({
+      statusVal: document.querySelector('.dash-flow md-outlined-select[name="status"]')?.value || '',
+      rowsText: [...document.querySelectorAll('.dash-flow .dash-row')].map(el => el.textContent.trim()).join(' | ')
+    }));
+    assert.equal(flowNav.statusVal, 'scheduled');
+    assert.match(flowNav.rowsText, /RT-1/);
+
+    // 5) actions -> /inbox?filter=all (verified when inbox GWT bundle is compiled)
+    const hasInboxGwt = fs.existsSync(path.join(WEB_ROOT, 'inbox', 'inbox.nocache.js'));
+    if (hasInboxGwt) {
+      await goBackToDashboard();
+      await desk.page.locator('.dash-signal-item[data-signal="actions"]').click();
+      await desk.page.waitForFunction(() => location.pathname.endsWith('/inbox') && new URLSearchParams(location.search).get('filter') === 'all', { timeout: 8000 });
+      await desk.page.waitForSelector('.inbox-filter-chips md-filter-chip[data-inbox-filter="all"]', { timeout: 10000 });
+      const inboxNav = await desk.page.evaluate(() => ({
+        allSelected: document.querySelector('.inbox-filter-chips md-filter-chip[data-inbox-filter="all"]')?.hasAttribute('selected') || false,
+        hasDec18: (document.getElementById('nerv-view')?.textContent || '').includes('DEC-18') || (document.getElementById('nerv-view')?.textContent || '').includes('team-plan-features')
+      }));
+      assert.equal(inboxNav.allSelected, true, 'Clicking actions signal must activate all filter chip on /inbox');
+      assert.equal(inboxNav.hasDec18, true, 'Filtered /inbox must render pending decision items');
+    }
+
+    // 6) releaseBlocked -> /releases?filter=blocked (verified when releases GWT bundle is compiled)
+    const hasReleasesGwt = fs.existsSync(path.join(WEB_ROOT, 'releases', 'releases.nocache.js'));
+    if (hasReleasesGwt) {
+      await goBackToDashboard();
+      await desk.page.locator('.dash-signal-item[data-signal="releaseBlocked"]').click();
+      await desk.page.waitForFunction(() => location.pathname.endsWith('/releases') && new URLSearchParams(location.search).get('filter') === 'blocked', { timeout: 8000 });
+      await desk.page.waitForSelector('#release-scope-bar md-filter-chip[data-release-filter="blocked"]', { timeout: 10000 });
+      const relNav = await desk.page.evaluate(() => {
+        const blkChip = document.querySelector('#release-scope-bar md-filter-chip[data-release-filter="blocked"]');
+        const relChips = [...document.querySelectorAll('#release-scope-bar md-filter-chip[data-release-scope]')].map(el => el.getAttribute('data-release-scope'));
+        return {
+          blockedSelected: Boolean(blkChip && blkChip.hasAttribute('selected')),
+          relChips,
+          hasRel180: relChips.includes('REL-180'),
+          hasRel181: relChips.includes('REL-181')
+        };
+      });
+      assert.equal(relNav.blockedSelected, true, 'Clicking releaseBlocked signal must activate blocked filter chip on /releases');
+      assert.equal(relNav.hasRel180, true, 'Filtered /releases?filter=blocked must display blocked release REL-180');
+      assert.equal(relNav.hasRel181, false, 'Filtered /releases?filter=blocked must exclude non-blocked release REL-181');
+    }
     await desk.context.close();
 
     // 2. Desktop Light (1440x900, EN)

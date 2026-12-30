@@ -96,7 +96,45 @@ public class Releases implements EntryPoint {
     String archiveReleaseQuery = "";
     String scopeArchiveQuery = "";
     boolean releaseScopeAll = false;
+    boolean releaseFilterBlocked = false;
     String pendingCreatedReleaseId = "";
+
+    static boolean isReleaseBlocked(JSONObject row) {
+        if (row == null) return false;
+        JSONObject r = obj(row, "release");
+        if (r == null) return false;
+        String st = str(r, "state").trim().toLowerCase();
+        if ("deploy_failed".equals(st) || "rollback_failed".equals(st) || "failed".equals(st)
+                || "blocked".equals(st) || "rolled_back".equals(st)) {
+            return true;
+        }
+        JSONObject bm = obj(row, "back_merge");
+        if (bm == null) bm = obj(r, "back_merge");
+        if (bm != null) {
+            String bmSt = str(bm, "status").trim().toLowerCase();
+            if ("blocked".equals(bmSt) || "failed".equals(bmSt)) return true;
+        }
+        JSONObject readiness = obj(row, "readiness");
+        if (readiness != null && !values(readiness, "blockers").isEmpty()) return true;
+        JSONObject upstreams = obj(row, "blocking_upstreams");
+        if (upstreams != null && !upstreams.keySet().isEmpty()) return true;
+        for (JSONObject m : objects(r, "test_schedule")) {
+            String ms = str(m, "status").trim().toLowerCase();
+            if ("failed".equals(ms) || "blocked".equals(ms)) return true;
+        }
+        return false;
+    }
+
+    void setReleaseBlockedFilter(boolean blocked, boolean syncUrl) {
+        releaseFilterBlocked = blocked;
+        releaseScopeAll = false;
+        handledDeepLinkReleaseId = "";
+        if (syncUrl) {
+            Releases.currentGateway.go(blocked ? "/releases?filter=blocked" : "/releases?scope=all");
+            return;
+        }
+        if (!lastSource.isEmpty()) render(lastSource, "");
+    }
 
     String activeScopedReleaseId() {
         return releaseScopeAll ? "" : (selectedGraphReleaseId == null ? "" : selectedGraphReleaseId.trim());
@@ -525,7 +563,7 @@ public class Releases implements EntryPoint {
         boolean canUnarchive = Releases.currentGateway.canManage() || canPlan;
         if (!releases.isEmpty()) {
             panel("release-scope", () -> ReleaseScopeBar.render(this, releases, archivedRelIds, canUnarchive),
-                    releaseScopeAll, scopedRelId, releaseGraphSignature(releases), new ArrayList<>(archivedRelIds), canUnarchive);
+                    releaseScopeAll, releaseFilterBlocked, scopedRelId, releaseGraphSignature(releases), new ArrayList<>(archivedRelIds), canUnarchive);
         }
         if (!releases.isEmpty() || !projects.isEmpty()) {
             pipelineGraph.renderReleaseGraph(payload, projects, releases, cases, Releases.currentGateway.canManage() || workspaceTests, Releases.currentGateway.canManage() || bool(payload, "can_rollback_workspace_release"));
@@ -1251,10 +1289,36 @@ public class Releases implements EntryPoint {
                 pendingCreatedReleaseId = "";
                 return;
             }
-            releaseScopeAll = "all".equals(readQueryParam("scope"));
+            releaseFilterBlocked = "blocked".equals(readQueryParam("filter"));
+            releaseScopeAll = !releaseFilterBlocked && "all".equals(readQueryParam("scope"));
             if (releaseScopeAll) {
                 selectGraphRelease("");
                 showArchivedReleases = false;
+                return;
+            }
+            if (releaseFilterBlocked) {
+                JSONObject curRow = findReleaseRowById(releases, selectedGraphReleaseId);
+                if (curRow == null || !isReleaseBlocked(curRow)) {
+                    Set<String> archivedIds = loadArchivedReleases();
+                    JSONObject firstBlocked = null;
+                    for (JSONObject row : releases) {
+                        JSONObject r = obj(row, "release");
+                        if (r == null) continue;
+                        String rid = str(r, "release_id").trim();
+                        if (archivedIds.contains(rid)) continue;
+                        if (isReleaseBlocked(row)) {
+                            firstBlocked = row;
+                            break;
+                        }
+                    }
+                    if (firstBlocked != null) {
+                        JSONObject rel = obj(firstBlocked, "release");
+                        selectGraphRelease(str(rel, "release_id").trim());
+                        selectGraphStage(firstActiveStageForRelease(rel));
+                    } else {
+                        selectGraphRelease("");
+                    }
+                }
                 return;
             }
             if (findReleaseRowById(releases, selectedGraphReleaseId) == null) {

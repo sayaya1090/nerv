@@ -585,9 +585,9 @@ test('CASE-NERV-1398: top operational signal strip aligns running count with wor
   });
   const byKey = Object.fromEntries(signals.map(s => [s.key, s]));
   assert.equal(byKey.actions.count, 2);
-  assert.equal(byKey.actions.path, '/inbox');
+  assert.equal(byKey.actions.path, '/inbox?filter=all');
   assert.equal(byKey.releaseBlocked.count, 1);
-  assert.equal(byKey.releaseBlocked.path, '/releases/REL-1', 'releaseBlocked signal must navigate directly to top blocked release');
+  assert.equal(byKey.releaseBlocked.path, '/releases?filter=blocked', 'releaseBlocked signal must navigate to filtered /releases?filter=blocked');
   assert.equal(byKey.delayed.path, '/work/runs?flow=1&status=delayed');
   assert.equal(byKey.running.count, 2, 'signal strip running count must align with companion_workloads current_work');
   assert.equal(byKey.running.path, '/work/runs?flow=1&status=running');

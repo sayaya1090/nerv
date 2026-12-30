@@ -10295,7 +10295,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         return tone === "failed" || tone === "blocked";
       }));
       const failedReleases = blockedReleases.filter(r => releaseStateTone(r) === "failed").length;
-      const topBlockedReleasePath = blockedReleases[0]?.path || "/releases";
       const flowRunning = work.filter(w => w.status === "running").length;
       const wlRunning = countWorkloadsRunning(workloads);
       const runningCount = wlRunning > 0 ? Math.max(flowRunning, wlRunning) : flowRunning;
@@ -10310,14 +10309,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           count: actions.length,
           tone: actions.length > 0 ? (urgentActions > 0 ? "error" : "warn") : "neutral",
           zero: actions.length === 0,
-          path: hasInboxMenu ? "/inbox" : fallbackWork
+          path: hasInboxMenu ? "/inbox?filter=all" : fallbackWork
         },
         {
           key: "releaseBlocked",
           count: blockedReleases.length,
           tone: blockedReleases.length > 0 ? (failedReleases > 0 ? "error" : "warn") : "neutral",
           zero: blockedReleases.length === 0,
-          path: hasReleasesMenu ? topBlockedReleasePath : fallbackWork
+          path: hasReleasesMenu ? "/releases?filter=blocked" : fallbackWork
         },
         {
           key: "delayed",
