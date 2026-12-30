@@ -56,10 +56,19 @@ def smoke():
 
 def package_checks():
     root = UI.parents[2]
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        commit, tree = subprocess.check_output(
+            ["git", "rev-parse", "HEAD", "HEAD^{tree}"], cwd=root, text=True
+        ).splitlines()
+        if commit != os.environ["GITHUB_SHA"]:
+            sys.exit("Package QA checkout does not match GITHUB_SHA")
+        run = "{GITHUB_SERVER_URL}/{GITHUB_REPOSITORY}/actions/runs/{GITHUB_RUN_ID}/attempts/{GITHUB_RUN_ATTEMPT}".format_map(os.environ)
+        print(f"Package QA checkout commit={commit} tree={tree} run={run}", flush=True)
     subprocess.run(["go", "test", "./internal/arch", "-run", "^TestPackageBoundaries$", "-count=1", "-v"],
                    cwd=root, check=True)
     subprocess.run([sys.executable, "scripts/verify-package-isolation.py"], cwd=root, check=True)
     subprocess.run([sys.executable, "scripts/verify-document-package.py"], cwd=root, check=True)
+    print("PASS package QA: boundaries, zero packages, document alone and combined, v1", flush=True)
 
 
 def cancelled(signum, frame):

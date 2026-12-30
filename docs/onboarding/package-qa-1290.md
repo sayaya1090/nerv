@@ -8,7 +8,19 @@
 
 - [릴리즈 기준 3ec07558](https://github.com/sayaya1090/nerv/commit/3ec07558538dad1a060c7668bf78485dfa5651fb)에 #1286, #1288, #1287과 콘솔 스모크 수정 #1301이 포함된다. [GitHub Actions ci 52639672800](https://github.com/sayaya1090/nerv/actions/runs/52639672800)은 성공했다. 이 원격 실행에는 #1289 및 #1290 검사가 포함되지 않았다.
 - [#1289 PR #1296](https://github.com/sayaya1090/nerv/pull/1296)의 `c2c7327f0b48c195b0093baa0e731809d13c9818`은 조회 시 미병합 상태였다. [등록소 계약 테스트](https://github.com/sayaya1090/nerv/blob/c2c7327f0b48c195b0093baa0e731809d13c9818/clients/web/ui/test/extension-registry-and-ports.test.cjs#L315-L349)는 정적 경로 `/packages/`와 인증 경로 `/api/packages/`를 분리한다. 정적 번들은 매니페스트로 등록되고 인증 모듈은 activate 성공 전까지 경로와 메뉴를 점유하지 않는다. 이전 실패 1건을 포함해 488건이 통과했다.
-- [재현 도구](replay-package-1290.py)는 별도 Git 객체 디렉터리와 인덱스에서 두 입력을 병합한다. 설정 복원 시 #1289의 CommandPath 비교와 #1287의 ValidOptions를 함께 적용한다. 범용 단계는 패키지 인가를 통과한 명령에 한해 독립 실행하고 기존 경로는 stagePolicy.CheckGeneric을 유지한다. #1290의 호스트 변경은 `97e5a530ad0bf168b38865c0c77c947254b9f726` 기준이며 QA 파일은 이 작업트리에서 가져온다. 예상 충돌이나 최종 트리 SHA가 달라지면 중단한다. 원격 브랜치는 변경하지 않는다.
+- [재현 도구](replay-package-1290.py)는 별도 Git 객체 디렉터리와 인덱스에서 두 입력을 병합한다. 설정 복원 시 #1289의 CommandPath 비교와 #1287의 ValidOptions를 함께 적용한다. 범용 단계는 패키지 인가를 통과한 명령에 한해 독립 실행하고 기존 경로는 stagePolicy.CheckGeneric을 유지한다. #1290의 호스트 변경은 `97e5a530ad0bf168b38865c0c77c947254b9f726` 기준이며 QA 파일은 커밋 `4119b3362dc4a0e0e5c10cb60209f1737e37a1dc`에서 가져온다. 예상 충돌이나 최종 트리 SHA가 달라지면 중단한다. 원격 브랜치는 변경하지 않는다.
+
+## 원격 CI 판정
+
+운영자 결정에 따라 자동 PR 이후 통합 후보의 원격 결과를 별도로 확인한다. 재조회 시 #1296은 열려 있었고 GitHub에 `nerv/case-nerv-1290` 브랜치가 없었다. #1296 head와 QA 입력 커밋에서 각각 `pull_request`, `workflow_dispatch` 실행이 조회되지 않았다. 위 로컬 트리의 원격 성공 증빙은 아직 없다.
+
+이번에 추가한 [CI 로그](../../clients/web/ui/demo/ci-smoke.py)는 GitHub Actions에서 실제 체크아웃한 HEAD와 GITHUB_SHA가 다르면 중단한다. PR의 경우 병합 결과 커밋이 소스 브랜치 HEAD와 다를 수 있다. 다음 세 항목을 같은 실행에서 확인한다.
+
+1. `Package QA checkout`의 commit, tree, run 링크를 기록한다. 트리가 위 로컬 SHA와 다르면 새 후보로 기록한다.
+2. 같은 시도의 로그에서 빈 호스트 기동·재기동, 문서 단독·혼합 UI 및 v1 통과와 마지막 `PASS package QA`를 확인한다.
+3. 해당 실행의 전체 `ci` 결론이 `success`인지 확인한다. 패키지 단계 통과만으로 전체 성공을 판정하지 않는다.
+
+로컬에서 `node --test clients/web/ui/test/ci-smoke.test.cjs` 2건이 통과했다. 모의 체크아웃 불일치 시 종료 1, 문서 검사 실패 시 종료 23과 성공 문구 미출력, 성공 시 커밋·트리·실행 시도 링크 출력을 검증했다.
 
 ## 기대값과 관측 결과
 
@@ -60,7 +72,7 @@ Git 2.54, Go 1.26, JDK 25, Node 24, Python 3과 위 Git 객체가 필요하다. 
 
 ```sh
 set -e
-qa=$(mktemp -d)
+qa=$(mktemp -d "${TMPDIR:-/tmp}/qa1290.XXXXXX")
 python3 docs/onboarding/replay-package-1290.py "$qa/input"
 cd "$qa/input"
 go build ./cmd/nerv-web ./cmd/nerv

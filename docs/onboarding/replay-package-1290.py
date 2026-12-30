@@ -1,7 +1,6 @@
 """Materialize a pinned integration tree without modifying refs or the checkout."""
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,6 +8,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 RELEASE = "3ec07558538dad1a060c7668bf78485dfa5651fb"
 DOCUMENT = "c2c7327f0b48c195b0093baa0e731809d13c9818"
+QA = "4119b3362dc4a0e0e5c10cb60209f1737e37a1dc"
 UI = "clients/web/ui"
 
 
@@ -60,7 +60,7 @@ def compose(dest, tmp):
         "scripts/verify-package-isolation.py", "scripts/verify-document-package.py",
     ):
         (dest / name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / name, dest / name)
+        (dest / name).write_bytes(git("show", QA + ":" + name))
     # Pin the host patch too, even when replaying from a later merge checkout.
     name = "cmd/nerv-web/main.go"
     base, host = tmp / "base", tmp / "host"
