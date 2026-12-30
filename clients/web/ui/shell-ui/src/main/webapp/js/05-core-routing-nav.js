@@ -1480,6 +1480,43 @@
         }
       } : null;
 
+      const progressiveRouteCtrl = (
+        !silent && !detail && !work &&
+        (menu.id === "releases" || menu.id === "seats" || menu.id === "inbox") &&
+        typeof createProgressiveRouteController === "function"
+      ) ? createProgressiveRouteController($("nerv-view"), menu.id, scope, reqOpts, isStaleRender) : null;
+
+      if (progressiveRouteCtrl) {
+        swapped = true;
+        mountedRoute = routeKey;
+        mountedWorkspace = workspaceID;
+        const [nativeDraw, settled] = await Promise.all([
+          screen(menu.id).catch(() => null),
+          progressiveRouteCtrl.settled,
+          typeof NervPackageLoader !== "undefined" ? NervPackageLoader.ensureFeaturePackage(menu.id) : Promise.resolve()
+        ]);
+        if (isStaleRender()) { clearRouteLeaveState(); return; }
+        clearRouteLeaveState();
+        hideProgress();
+        lastMenuId = menu.id;
+        lastDetail = detail;
+        navInFlight = false;
+        syncDockRouteContext();
+        // If any region failed, keep the multi-region progressive shell mounted so the failed
+        // region displays its isolated inline error + individual Retry button without wiping
+        // the already-rendered sibling region.
+        if (settled.hasErrors || !settled.primaryBody || typeof nativeDraw !== "function") {
+          return;
+        }
+        // When all regions succeeded and a native GWT renderer is registered, hand off seamlessly
+        // unless the host is in progressive-only mode.
+        const fullSource = JSON.stringify(settled.primaryBody);
+        if (lastBody !== fullSource) {
+          drawSnapshot(nativeDraw, fullSource, detail, false);
+        }
+        return;
+      }
+
       const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts, onDashboardProgress)
         : request("/api/" + route + scope + extraQuery, reqOpts);
       const loadBodyAndWork = workFeatureMod?.loadScreenWork

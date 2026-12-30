@@ -551,7 +551,7 @@ test('CASE-NERV-1376 (Browser): /work progressive streaming, /releases·/compani
       // 2. /releases, /companions, /inbox shell-first immediate mount while API is delayed
       slowReleasesGate = new Promise(r => { releaseSlowReleases = r; });
       await page.evaluate(() => { window.NervConsole.go('/releases'); });
-      await page.waitForSelector('[data-progressive-shell="releases"] [data-shell-region="releases-pipeline"]', { timeout: 5000 });
+      await page.waitForSelector('[data-progressive-shell="releases"] [data-shell-region="releases-list"]', { timeout: 5000 });
       releaseSlowReleases();
       await page.waitForSelector('[data-rendered="releases"]', { timeout: 5000 });
       slowReleasesGate = null;
@@ -565,7 +565,7 @@ test('CASE-NERV-1376 (Browser): /work progressive streaming, /releases·/compani
 
       slowInboxGate = new Promise(r => { releaseSlowInbox = r; });
       await page.evaluate(() => { window.NervConsole.go('/inbox'); });
-      await page.waitForSelector('[data-progressive-shell="inbox"] [data-shell-region="inbox-list"]', { timeout: 5000 });
+      await page.waitForSelector('[data-progressive-shell="inbox"] [data-shell-region="inbox-decisions"]', { timeout: 5000 });
       releaseSlowInbox();
       await page.waitForSelector('[data-rendered="inbox"]', { timeout: 5000 });
       slowInboxGate = null;
@@ -622,6 +622,227 @@ test('CASE-NERV-1376 (Browser): /work progressive streaming, /releases·/compani
   try {
     await runOtherScreensAndRace({ width: 1440, height: 900, tag: 'desktop-1440' });
     await runOtherScreensAndRace({ width: 390, height: 844, tag: 'mobile-390' });
+  } finally {
+    await browser.close();
+  }
+});
+
+test('CASE-NERV-1376 (Browser): /releases, /companions, /inbox independent per-region updates, isolated 500 errors, and individual Retry (desktop 1440px & mobile 390px)', async (t) => {
+  const pw = resolvePlaywright();
+  if (!pw) {
+    t.skip('playwright not installed in this environment');
+    return;
+  }
+  const chromePath = resolveChrome();
+  const browser = await pw.chromium.launch({
+    headless: true,
+    ...(chromePath ? { executablePath: chromePath } : {}),
+  });
+  t.signal?.addEventListener('abort', () => { browser.close().catch(() => {}); });
+
+  const origin = 'http://127.0.0.1:19378';
+
+  async function verifyThreeRoutes({ width, height, tag }) {
+    const context = await browser.newContext({
+      locale: 'ko-KR',
+      viewport: { width, height },
+      hasTouch: width <= 720,
+      reducedMotion: 'reduce',
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+
+    await page.addInitScript(() => {
+      localStorage.setItem('nerv.theme', 'light');
+      localStorage.setItem('nerv.lang', 'ko');
+    });
+    await page.routeWebSocket('**/api/stream?*', (ws) => {
+      ws.onMessage(() => {
+        ws.send(JSON.stringify({ type: 'stream.ready', zone: 'secure', cursors: {} }));
+      });
+    });
+
+    const counts = { releases: 0, cases: 0, seats: 0, agents: 0, inbox: 0 };
+    let failCasesOnce = false;
+    let failAgentsOnce = false;
+    let casesGate = null, releaseCases = null;
+    let agentsGate = null, releaseAgents = null;
+
+    await page.route('**/*', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.origin !== origin) return route.abort().catch(() => {});
+      const send = (json, status = 200) => route.fulfill({ status, json }).catch(() => {});
+
+      if (u.pathname === '/auth/options') return send({});
+      if (u.pathname === '/api/stream/ticket') return send({ ticket: 'tok-1376-3' });
+      if (u.pathname === '/api/menus') {
+        return send({
+          zone: 'secure', role: 'admin', manager: true, can_operate: true,
+          workspace: { workspace_id: 'ws-nerv', name: 'nerv', role: 'admin' },
+          workspaces: [{ workspace_id: 'ws-nerv', name: 'nerv' }],
+          menus: [
+            { id: 'dashboard', path: '/dashboard', title: '대시보드' },
+            { id: 'releases', path: '/releases', title: '릴리즈' },
+            { id: 'seats', path: '/companions', title: '컴패니언' },
+            { id: 'inbox', path: '/inbox', title: '결정 수신함' },
+            { id: 'cases', path: '/work', title: '업무' },
+          ],
+        });
+      }
+      if (u.pathname === '/api/releases') {
+        counts.releases++;
+        return send({
+          zone: 'secure', workspace_id: 'ws-nerv',
+          releases: [{ release: { release_id: 'REL-FAST-1', version: 'v0.10.109', state: 'testing' } }],
+        });
+      }
+      if (u.pathname === '/api/cases') {
+        counts.cases++;
+        const g = casesGate; casesGate = null;
+        if (g) await g;
+        if (failCasesOnce) {
+          failCasesOnce = false;
+          return send({ error: 'cases_500' }, 500);
+        }
+        return send({
+          zone: 'secure', workspace_id: 'ws-nerv',
+          cases: [{ case_id: 'CASE-RET-1', goal: '재시도로 복구된 케이스', state: 'cell_running' }],
+          seats: {},
+        });
+      }
+      if (u.pathname === '/api/seats') {
+        counts.seats++;
+        return send({
+          zone: 'secure', workspace_id: 'ws-nerv',
+          seats: [{ seat_id: 'dev-fast-1', display_name: 'Fast Companion', delegate: 'codex' }],
+          active_runs: [],
+        });
+      }
+      if (u.pathname === '/api/agents') {
+        counts.agents++;
+        const g = agentsGate; agentsGate = null;
+        if (g) await g;
+        if (failAgentsOnce) {
+          failAgentsOnce = false;
+          return send({ error: 'agents_500' }, 500);
+        }
+        return send({
+          zone: 'secure', workspace_id: 'ws-nerv',
+          agents: [], active_runs: [],
+          companion_workloads: [{ seat_id: 'dev-fast-1', display_name: 'Fast Companion', status: 'running' }],
+        });
+      }
+      if (u.pathname === '/api/inbox') {
+        counts.inbox++;
+        return send({
+          zone: 'secure', workspace_id: 'ws-nerv',
+          items: [{ decision_id: 'DEC-FAST-1', case_id: 'CASE-RET-1', headline: '빠르게 도착한 승인 요청' }],
+        });
+      }
+      if (u.pathname.startsWith('/api/')) return send({});
+      if (u.pathname.startsWith('/i18n/')) {
+        const f = path.join(i18nDir, path.basename(u.pathname));
+        if (fs.existsSync(f)) return route.fulfill({ path: f }).catch(() => {});
+      }
+      if (u.pathname === '/shell/shell.nocache.js') {
+        return route.fulfill({
+          contentType: 'application/javascript',
+          body: 'window.NervConsole && window.NervConsole.start();',
+        }).catch(() => {});
+      }
+      const file = path.join(webappDir, u.pathname);
+      if (u.pathname !== '/' && fs.existsSync(file) && fs.statSync(file).isFile()) {
+        return route.fulfill({ path: file }).catch(() => {});
+      }
+      if (/\.(?:js|mjs|css|json|svg|png|ico|woff2?)$/i.test(u.pathname)) {
+        return route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' }).catch(() => {});
+      }
+      return route.fulfill({ path: path.join(webappDir, 'index.html') }).catch(() => {});
+    });
+
+    try {
+      await page.goto(origin + '/dashboard', { waitUntil: 'load' });
+      await page.waitForFunction(() => {
+        const b = document.getElementById('connect');
+        return Boolean(b && !b.disabled && window.NervConsole);
+      }, { timeout: 8000 });
+      await page.evaluate(() => {
+        const tok = document.getElementById('token');
+        if (tok) { tok.value = 'dev-token'; tok.dispatchEvent(new Event('input', { bubbles: true })); }
+        document.getElementById('login-form')?.requestSubmit();
+      });
+      await page.waitForSelector('.dash', { timeout: 8000 });
+
+      // A) /releases: fast releases-list renders while slow releases-dependencies is loading -> fails 500 -> individual retry recovers ONLY releases-dependencies
+      failCasesOnce = true;
+      casesGate = new Promise(r => { releaseCases = r; });
+      const relBefore = counts.releases;
+      await page.evaluate(() => { window.NervConsole.go('/releases'); });
+      await page.waitForSelector('[data-shell-region="releases-list"] [data-prog-item-id="REL-FAST-1"]', { timeout: 5000 });
+      const relMid = await page.evaluate(() => ({
+        listReady: document.querySelector('[data-shell-region="releases-list"]')?.dataset?.regionState,
+        depLoading: document.querySelector('[data-shell-region="releases-dependencies"]')?.dataset?.dashLoading,
+        relHref: document.querySelector('[data-shell-region="releases-list"] [data-prog-item-id="REL-FAST-1"]')?.getAttribute('href'),
+      }));
+      assert.equal(relMid.listReady, 'ready', `[${tag}] /releases fast region must be ready before slow region`);
+      assert.equal(relMid.depLoading, 'true', `[${tag}] /releases slow region must remain loading`);
+      assert.match(relMid.relHref || '', /\/releases\/REL-FAST-1/, `[${tag}] /releases fast item link must be interactive`);
+      releaseCases();
+      await page.waitForSelector('[data-region-retry="releases-dependencies"]', { timeout: 5000 });
+      assert.equal(await page.locator('[data-shell-region="releases-list"] [data-prog-item-id="REL-FAST-1"]').count(), 1, `[${tag}] fast region must remain intact on sibling 500`);
+      const relCountBeforeRetry = counts.releases;
+      await page.locator('[data-region-retry="releases-dependencies"]').click();
+      await page.waitForSelector('[data-shell-region="releases-dependencies"] [data-prog-item-id="CASE-RET-1"]', { timeout: 5000 });
+      assert.equal(counts.releases, relCountBeforeRetry, `[${tag}] retrying releases-dependencies must NOT re-fetch releases-list`);
+      assert.ok(counts.releases > relBefore);
+
+      // B) /companions: fast companions-list renders while slow companions-workloads fails 500 -> individual retry recovers ONLY companions-workloads
+      failAgentsOnce = true;
+      agentsGate = new Promise(r => { releaseAgents = r; });
+      await page.evaluate(() => { window.NervConsole.go('/companions'); });
+      await page.waitForSelector('[data-shell-region="companions-list"] [data-prog-item-id="dev-fast-1"]', { timeout: 5000 });
+      assert.equal(
+        await page.evaluate(() => document.querySelector('[data-shell-region="companions-workloads"]')?.dataset?.dashLoading),
+        'true',
+        `[${tag}] /companions workloads region must still be loading while list is ready`
+      );
+      releaseAgents();
+      await page.waitForSelector('[data-region-retry="companions-workloads"]', { timeout: 5000 });
+      const seatsBeforeRetry = counts.seats;
+      await page.locator('[data-region-retry="companions-workloads"]').click();
+      await page.waitForSelector('[data-shell-region="companions-workloads"] [data-prog-item-id="wl:dev-fast-1"]', { timeout: 5000 });
+      assert.equal(counts.seats, seatsBeforeRetry, `[${tag}] retrying companions-workloads must NOT re-fetch companions-list`);
+
+      // C) /inbox: fast inbox-decisions renders while slow inbox-cases fails 500 -> individual retry recovers ONLY inbox-cases
+      failCasesOnce = true;
+      casesGate = new Promise(r => { releaseCases = r; });
+      await page.evaluate(() => { window.NervConsole.go('/inbox'); });
+      await page.waitForSelector('[data-shell-region="inbox-decisions"] [data-prog-item-id="DEC-FAST-1"]', { timeout: 5000 });
+      assert.equal(
+        await page.evaluate(() => document.querySelector('[data-shell-region="inbox-cases"]')?.dataset?.dashLoading),
+        'true',
+        `[${tag}] /inbox cases region must still be loading while decisions is ready`
+      );
+      releaseCases();
+      await page.waitForSelector('[data-region-retry="inbox-cases"]', { timeout: 5000 });
+      const inboxBeforeRetry = counts.inbox;
+      await page.locator('[data-region-retry="inbox-cases"]').click();
+      await page.waitForSelector('[data-shell-region="inbox-cases"] [data-prog-item-id="CASE-RET-1"]', { timeout: 5000 });
+      assert.equal(counts.inbox, inboxBeforeRetry, `[${tag}] retrying inbox-cases must NOT re-fetch inbox-decisions`);
+
+      const overflowPx = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+      assert.ok(overflowPx <= 1, `[${tag}] horizontal overflow detected: ${overflowPx}px`);
+    } finally {
+      releaseCases?.();
+      releaseAgents?.();
+      await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
+      await context.close();
+    }
+  }
+
+  try {
+    await verifyThreeRoutes({ width: 1440, height: 900, tag: 'desktop-1440' });
+    await verifyThreeRoutes({ width: 390, height: 844, tag: 'mobile-390' });
   } finally {
     await browser.close();
   }

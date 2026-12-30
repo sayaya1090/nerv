@@ -561,6 +561,21 @@
 .dash-workloads-placeholder {
   min-height: 156px;
 }
+.prog-region-box {
+  min-height: 148px;
+}
+.prog-region-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.prog-region-item {
+  display: block;
+  text-decoration: none;
+  color: var(--md-sys-color-on-surface);
+  overflow-wrap: anywhere;
+}
 .dash-section-skeleton {
   display: flex;
   flex-direction: column;
