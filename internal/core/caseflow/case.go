@@ -149,11 +149,12 @@ type DeclassifySpec struct {
 // CaseProposalSpec binds inbound Issue IDs and suggested Seat metadata onto a KindCasePropose DecisionItem
 // so the manager can confirm, merge into an active Case, or dismiss with a single click.
 type CaseProposalSpec struct {
-	IssueIDs           []string `json:"issue_ids"`
-	SuggestedSeat      string   `json:"suggested_seat,omitempty"`
-	SourceRoutineID    string   `json:"source_routine_id,omitempty"`
-	SourceRoutineRunID string   `json:"source_routine_run_id,omitempty"`
-	SourceRoutineTitle string   `json:"source_routine_title,omitempty"`
+	LatestRoutineFailure string   `json:"latest_routine_failure,omitempty"`
+	IssueIDs             []string `json:"issue_ids"`
+	SuggestedSeat        string   `json:"suggested_seat,omitempty"`
+	SourceRoutineID      string   `json:"source_routine_id,omitempty"`
+	SourceRoutineRunID   string   `json:"source_routine_run_id,omitempty"`
+	SourceRoutineTitle   string   `json:"source_routine_title,omitempty"`
 }
 
 type NativeQuestionRef struct {

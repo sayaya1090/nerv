@@ -228,6 +228,13 @@ func (d *CLIDelegate) runProcessInternal(
 		}
 	}
 
+	nativeHarnessBin := d.isNativeHarnessBinary(binPath)
+	if nativeHarnessBin && d.cfg.Harness == "codex" && effectiveZone == zone.Open {
+		if err := checkOpenCodexEndpoint(effectiveEP); err != nil {
+			return port.RunOutput{}, err
+		}
+	}
+
 	// Create isolated disposable HOME and TMPDIR per run so CLI state/temp writes never touch host ~,
 	// global /tmp, sibling runs, or read-only Consult/Verify schemas!
 	rtRoot, err := NervRuntimeTempRoot()
@@ -294,7 +301,6 @@ func (d *CLIDelegate) runProcessInternal(
 	allowedLocalURL := effectiveEP.BaseURL
 	enforceOpenProxy := effectiveZone == zone.Open && len(effectiveEP.AllowedDomains) > 0
 	bridgeOpenEndpoint := runtime.GOOS == "linux" && !d.cfg.DisableOSSandbox && effectiveZone == zone.Open && isLoopbackHost(allowedLocalURL)
-	nativeHarnessBin := d.isNativeHarnessBinary(binPath)
 	effectiveDenied := d.effectiveDeniedReadPaths(workdir, effectiveZone)
 	if enforceOpenProxy {
 		proxy, err = StartOpenDomainAllowlistProxy(effectiveEP)
