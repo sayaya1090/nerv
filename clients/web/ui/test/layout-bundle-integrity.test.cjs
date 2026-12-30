@@ -273,3 +273,37 @@ test('CASE-NERV-1395 (Browser): cold-load .form-grid, release milestone fields, 
     try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
   }
 });
+
+test('CASE-NERV-1395: 5 lazy feature packages cross-reference audit & console-wide MD3 initial value binding guards', () => {
+  const assembleSrc = fs.readFileSync(path.join(uiRoot, 'shell-ui/assemble-assets.mjs'), 'utf8');
+  const manifest = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/manifest.json'), 'utf8'));
+  const coreCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+  const casesBundle = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/cases/bundle.css'), 'utf8');
+  const settingsBundle = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/settings/bundle.css'), 'utf8');
+  const releasesBundle = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/releases/bundle.css'), 'utf8');
+  const viewJava = fs.readFileSync(path.join(uiRoot, 'ui-components/src/main/java/dev/sayaya/nerv/components/View.java'), 'utf8');
+  const settingsJava = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java'), 'utf8');
+  const modalJava = fs.readFileSync(path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneDetailModal.java'), 'utf8');
+  const panelEngine = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/02-core-panel-engine.js'), 'utf8');
+
+  // 1. All 5 lazy feature packages exist in assemble-assets.mjs and manifest.json
+  for (const pkg of ['releases', 'cases', 'settings', 'projects', 'onboarding']) {
+    assert.ok(assembleSrc.includes(pkg), `assemble-assets.mjs must declare package ${pkg}`);
+    assert.ok(manifest.packages && manifest.packages[pkg], `packages/manifest.json must declare ${pkg}`);
+  }
+
+  // 2. Shared form-grid is in core console.css (not isolated in settings) and release/stage form rules are in releases bundle (not isolated in cases)
+  assert.match(coreCss, /\.form-grid\s*\{[^}]*display:\s*grid;/s, 'core console.css must provide shared .form-grid');
+  assert.doesNotMatch(settingsBundle, /^\.form-grid\s*\{/m, 'settings lazy bundle must not trap shared .form-grid');
+  assert.match(releasesBundle, /\.proj-form-grid\s*\{[^}]*display:\s*grid;/s, 'releases bundle must provide .proj-form-grid');
+  assert.match(releasesBundle, /md-outlined-text-field\.ms-owner-input/, 'releases bundle must provide MD3 ms-owner-input override');
+  assert.doesNotMatch(casesBundle, /^\.proj-form-grid\s*\{/m, 'cases lazy bundle must not trap .proj-form-grid');
+  assert.doesNotMatch(casesBundle, /md-outlined-text-field\.ms-owner-input/, 'cases lazy bundle must not trap ms-owner-input override');
+
+  // 3. Console-wide MD3 initial value binding guards (Java View + Settings + MilestoneDetailModal + JS panel engine)
+  assert.match(viewJava, /field\.setAttribute\("value",\s*safe\)/, 'View.setFieldValue must sync both JS property and HTML attribute');
+  assert.match(viewJava, /"MD-SWITCH"\.equalsIgnoreCase\(el\.tagName\)/, 'View.setChecked must sync selected property/attribute on md-switch');
+  assert.match(settingsJava, /if\s*\(selected\)\s*setFieldValue\(select,\s*val\)/, 'Settings.appendOption must sync selected initial value');
+  assert.match(modalJava, /setFieldValue\(stSel,\s*stageId/, 'MilestoneDetailModal must bind stSel initial stageId');
+  assert.match(panelEngine, /function syncMd3InitialValues\(/, '02-core-panel-engine.js must run syncMd3InitialValues on commitPanels');
+});

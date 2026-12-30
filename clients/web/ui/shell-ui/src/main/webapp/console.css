@@ -3761,6 +3761,20 @@ md-outlined-card.kcard h2 {
 }
 }
 @layer components {
+/* CASE-NERV-1395: Mobile touch targets & single-row alignment for Hub, Inbox, Cost, Companions */
+@media (max-width: 720px) {
+  .hub-wiki-mobile-toggle,
+  .hub-home-doc-row,
+  .hub-wiki-item {
+    min-height: 40px;
+  }
+  .inbox-card a.entity-link,
+  .inbox-card .inbox-ref-link {
+    width: auto;
+    max-width: 100%;
+    display: inline-flex;
+  }
+}
 /* Chips, Dossier M3 List, and Hub Document Reader */
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .lineage-chip {
@@ -4316,6 +4330,7 @@ button.hub-wiki-space-title:hover {
 }
 }
 @layer components {
+
 .hub-search-results {
   display: flex;
   flex-direction: column;
@@ -4608,6 +4623,7 @@ button.hub-wiki-space-title:hover {
 }
 }
 @layer components {
+
 .dossier-list {
   margin-top: 10px;
   display: flex;
@@ -14573,11 +14589,17 @@ md-outlined-select.dock-seat[hidden],
 }
 @layer responsive {
 
+@media (min-width: 761px) {
+  body:not(.dock-side-right):not(.dock-collapsed) .desk {
+    padding-bottom: calc(var(--nerv-dock-clearance, 96px) + env(safe-area-inset-bottom));
+  }
+}
 @media (max-width: 760px) {
   html {
     scroll-padding-bottom: calc(var(--nerv-dock-clearance, 152px) + env(safe-area-inset-bottom));
   }
-  .desk {
+  .desk,
+  #nerv-view {
     padding-bottom: calc(var(--nerv-dock-clearance, 152px) + env(safe-area-inset-bottom));
   }
   md-outlined-select.workspace-picker {

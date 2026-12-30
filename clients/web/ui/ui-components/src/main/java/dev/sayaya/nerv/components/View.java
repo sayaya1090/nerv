@@ -556,7 +556,10 @@ public class View {
     }
 
     public static void setFieldValue(Element field, String value) {
-        Js.asPropertyMap(field).set("value", value == null ? "" : value);
+        if (field == null) return;
+        String safe = value == null ? "" : value;
+        Js.asPropertyMap(field).set("value", safe);
+        field.setAttribute("value", safe);
     }
 
     public static boolean isChecked(Element el) {
@@ -570,6 +573,11 @@ public class View {
 
     public static void setChecked(Element el, boolean checked) {
         if (el == null) return;
+        if ("MD-SWITCH".equalsIgnoreCase(el.tagName)) {
+            Js.asPropertyMap(el).set("selected", checked);
+            if (checked) el.setAttribute("selected", "");
+            else el.removeAttribute("selected");
+        }
         Js.asPropertyMap(el).set("checked", checked);
         if (checked) el.setAttribute("checked", "");
         else el.removeAttribute("checked");

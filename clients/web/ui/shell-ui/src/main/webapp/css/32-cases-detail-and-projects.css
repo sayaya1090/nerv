@@ -1,4 +1,30 @@
 @layer components {
+/* CASE-NERV-1395: Suppress duplicate inner case-detail breadcrumb when hosted inside /work detail bar */
+.work-view-host .case-detail-crumb,
+#nerv-view:has(.work-detail-crumb) .case-detail-crumb {
+  display: none;
+}
+/* CASE-NERV-1395: Prevent case detail lineage bar and solve-reset chip horizontal overflow on 390px mobile */
+.case-lineage-bar,
+.lineage-bar {
+  max-width: 100%;
+  box-sizing: border-box;
+  flex-wrap: wrap;
+}
+#solve-reset-fresh,
+.solve-reset-chip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .case-detail-grid,
+  .case-detail-main,
+  .case-detail-side {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
 /* Clickable agent pill in Case detail */
 .clickable-pill {
   cursor: pointer;
@@ -508,6 +534,7 @@ details[open] > .doc-reader-summary,
 }
 }
 @layer components {
+
 
 /* Release Tabs & Project Management UX (MD3 md-tabs) */
 .rel-tabs-bar {

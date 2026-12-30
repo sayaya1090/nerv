@@ -1,4 +1,13 @@
 @layer components {
+/* CASE-NERV-1395: Consistent control heights & mobile touch targets on /releases */
+@media (max-width: 720px) {
+  .rel-copy-chip,
+  .rel-jump-btn,
+  .rel-ext-jump {
+    min-height: 40px;
+    padding-inline: 10px;
+  }
+}
 /* Release creation UX: visual case picker, version/commit chips, advanced settings & graph checkboxes (Material Design 3 spacing rhythm) */
 .rel-case-picker {
   margin: 16px 0 20px;
@@ -240,6 +249,7 @@
 }
 }
 @layer components {
+
 .rel-version-group, .rel-sha-group {
   display: flex;
   flex-direction: column;
@@ -1464,6 +1474,7 @@ md-outlined-text-field.proj-desc-textarea {
 }
 }
 @layer components {
+
 /* CASE-NERV-1395: Release stage form & milestone modal/inline MD3 overrides (relocated from 32-cases-detail-and-projects.css so /releases loads them on cold entry) */
 .proj-form-grid {
   display: grid;
