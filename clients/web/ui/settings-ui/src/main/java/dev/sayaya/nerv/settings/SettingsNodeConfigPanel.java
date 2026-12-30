@@ -584,6 +584,7 @@ final class SettingsNodeConfigPanel {
         add(panel, "h3", Labels.t("settings.s047", "모델 엔드포인트 프로필")).className = "settings-subhead";
         add(panel, "p", Labels.t("settings.s059",
                 "LLM 모델 엔드포인트 주소, 보안 구역, 인증 방식 및 허용 하네스를 추가·편집·삭제합니다. 저장 시 nerv.toml에 즉시 반영됩니다.")).className = "panel-sub";
+        add(panel, "p", Labels.t("settings.epOpenCodex", "open_codex_chatgpt는 open 구역의 codex 전용입니다. 별도 인증 서비스에서 컴패니언을 연결하고 chatgpt.com을 허용하세요. 기본 URL과 인증 환경변수는 비우고 보안 구역 승인은 끄세요. 연결이 없으면 별도 Responses 프로필을 사용하세요.")).className = "panel-sub";
         HTMLElement epListEl = add(panel, "div", "");
         epListEl.className = "settings-item-list";
 
@@ -595,7 +596,7 @@ final class SettingsNodeConfigPanel {
         eAuthMode.id = "add-ep-auth-mode";
         eAuthMode.setAttribute("label", Labels.t("settings.epAuthMode", "인증 방식 (auth_mode)"));
         Icons.slot(eAuthMode, "leading-icon", Icons.KEY);
-        for (String am : new String[]{"", "api_key", "none", "gemini_oauth", "claude_oauth", "codex_oauth"}) {
+        for (String am : new String[]{"", "api_key", "none", "gemini_oauth", "claude_oauth", "codex_oauth", "open_codex_chatgpt"}) {
             appendOption(eAuthMode, am, am.isEmpty() ? "default (api_key / none)" : am, am.isEmpty());
         }
         addEpGrid.appendChild(eAuthMode);
@@ -604,6 +605,7 @@ final class SettingsNodeConfigPanel {
                 Labels.t("settings.epAuthPlaceholder", "OPENAI_API_KEY (선택)"), Icons.KEY);
         HTMLElement eModel = inputField(addEpGrid, "add-ep-model", Labels.t("settings.s056", "기본 모델 (fallback_model)"), "",
                 Labels.t("settings.epModelPlaceholder", "예: gpt-5"), Icons.LIGHTBULB);
+        HTMLElement eDomains = inputField(addEpGrid, "add-ep-domains", Labels.t("settings.epDomains", "허용 도메인 (쉼표 구분)"), "", "chatgpt.com", Icons.GLOBE);
         HTMLElement eHarnesses = inputField(addEpGrid, "add-ep-harnesses", Labels.t("settings.epHarnesses", "허용 하네스 (쉼표 구분)"), "", "agy, claude, codex, magi, opencode", Icons.GEARS);
         HTMLElement eApproved = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         eApproved.id = "add-ep-approved-secure";
@@ -642,6 +644,11 @@ final class SettingsNodeConfigPanel {
                     setFieldValue(eUrl, str(ep, "base_url"));
                     setFieldValue(eAuthEnv, str(ep, "auth_env"));
                     setFieldValue(eModel, str(ep, "fallback_model"));
+                    List<String> domains = new ArrayList<>();
+                    for (JSONValue domain : values(ep, "allowed_domains")) {
+                        if (domain != null && domain.isString() != null) domains.add(domain.isString().stringValue());
+                    }
+                    setFieldValue(eDomains, String.join(", ", domains));
                     List<String> hs = new ArrayList<>();
                     for (JSONValue hv : values(ep, "harnesses")) {
                         if (hv != null && hv.isString() != null && !hv.isString().stringValue().trim().isEmpty()) {
@@ -687,6 +694,14 @@ final class SettingsNodeConfigPanel {
             String fm = fieldValue(eModel).trim();
             if (!fm.isEmpty()) ne.put("fallback_model", new JSONString(fm));
             else ne.put("fallback_model", null);
+            String rawDomains = fieldValue(eDomains).trim();
+            if (!rawDomains.isEmpty()) {
+                JSONArray domains = new JSONArray();
+                for (String part : rawDomains.split(",")) {
+                    if (!part.trim().isEmpty()) domains.set(domains.size(), new JSONString(part.trim()));
+                }
+                if (domains.size() > 0) ne.put("allowed_domains", domains);
+            }
             String rawH = fieldValue(eHarnesses).trim();
             if (!rawH.isEmpty()) {
                 JSONArray ha = new JSONArray();
@@ -703,6 +718,7 @@ final class SettingsNodeConfigPanel {
             setFieldValue(eUrl, "");
             setFieldValue(eAuthEnv, "");
             setFieldValue(eModel, "");
+            setFieldValue(eDomains, "");
             setFieldValue(eHarnesses, "");
             redrawEps[0].run();
         };

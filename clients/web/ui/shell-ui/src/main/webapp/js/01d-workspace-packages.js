@@ -170,7 +170,7 @@
             const desc = {
               id: extId,
               route: { path: spec.route, render: mountIsolated },
-              menu: { id: extId, path: spec.route, title: labelText, railGroup: "workflow", injectIfMissing: true }
+              menu: { id: extId, path: spec.route, title: labelText, railGroup: "scope", injectIfMissing: true }
             };
             if (Array.isArray(spec.legacy_prefixes)) {
               for (const lp of spec.legacy_prefixes) {

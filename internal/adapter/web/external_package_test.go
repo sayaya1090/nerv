@@ -2,15 +2,18 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,6 +33,50 @@ func TestMain(m *testing.M) {
 		os.Exit(pluginruntime.Worker())
 	}
 	os.Exit(m.Run())
+}
+
+type pluginFaultStore struct {
+	*jsonl.Store
+	rejectPolicy  atomic.Bool
+	corruptBackup atomic.Bool
+}
+
+func (f *pluginFaultStore) CommitFeatures(ctx context.Context, state port.SettingsSnapshot) error {
+	if f.rejectPolicy.Load() && state.Scope.Workspace == policyScope {
+		return port.ErrSettingsConflict
+	}
+	return f.Store.CommitFeatures(ctx, state)
+}
+func (f *pluginFaultStore) ReadFeatures(ctx context.Context, scope port.FeatureScope) (port.SettingsSnapshot, error) {
+	state, err := f.Store.ReadFeatures(ctx, scope)
+	if f.corruptBackup.Load() && strings.HasPrefix(scope.Workspace, "@package/data/") && strings.Count(scope.Workspace, "/") == 2 {
+		state.PluginData = []byte(`{"unexpected":1}`)
+	}
+	return state, err
+}
+
+func TestExternalConfirmation(t *testing.T) {
+	s := &Server{bundleKey: "test-only"}
+	r := httptest.NewRequest("POST", managementPath, nil)
+	cmd := packageCommand{ID: "ext-test", Action: "update", Preview: true}
+	res := managementResult{Revision: "v1"}
+	sign := func(req *http.Request) string { return s.confirmPlugin(req, cmd, "one", res, "digest", nil) }
+	cmd.Confirmation = sign(r)
+	cmd.Preview = false
+	if sign(r) != cmd.Confirmation {
+		t.Fatal("invalid confirmation")
+	}
+	other := r.WithContext(context.WithValue(r.Context(), identityKey{}, &loginSession{grant: userGrant{Subject: "another"}}))
+	if sign(other) == cmd.Confirmation {
+		t.Fatal("actor mismatch accepted")
+	}
+	cmd.Confirmation = "1.expired"
+	if sign(r) != "" {
+		t.Fatal("expired confirmation accepted")
+	}
+	if !newerRelease("1.10.0", "1.9.1") || newerRelease("1.9.1", "1.10.0") {
+		t.Fatal("numeric semver")
+	}
 }
 
 func TestExternalPlugin(t *testing.T) {
@@ -104,7 +151,8 @@ func command(h *plugin.Host, body json.RawMessage)(any,error){
 	svc := app.NewService(st, nil)
 	svc.WithCapabilities(reg)
 	svc.WithWorkspaces(map[string]workspace.Workspace{"one": {ID: "one", Name: "First"}, "two": {ID: "two"}, "crash": {ID: "crash", Name: "Crash"}, "slow": {ID: "slow", Name: "Slow"}})
-	s, err := NewServer(svc, st, Config{Capabilities: reg, SessionToken: "mgr"})
+	faults := &pluginFaultStore{Store: st}
+	s, err := NewServer(svc, faults, Config{Capabilities: reg, SessionToken: "mgr"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +206,7 @@ func command(h *plugin.Host, body json.RawMessage)(any,error){
 			t.Fatal(err)
 		}
 		change := map[string]any{"id": id, "expected_revision": state.Revision, "action": action}
-		if action == "install" || action == "remove" {
+		if action == "install" || action == "update" || action == "remove" || action == "rollback" {
 			direct, _ := json.Marshal(change)
 			call(ws, managementPath, string(direct), 409)
 			change["preview"] = true
@@ -262,7 +310,7 @@ func command(h *plugin.Host, body json.RawMessage)(any,error){
 			t.Fatal("worker still active")
 		}
 	}
-	blocked := func(ws string, absent bool) {
+	assertRevoked := func(ws string, absent bool) {
 		t.Helper()
 		call(ws, prefix+"read", "", 403)
 		call(ws, prefix+"command", "{}", 403)
@@ -286,7 +334,7 @@ func command(h *plugin.Host, body json.RawMessage)(any,error){
 			t.Fatal("stale grant", ws)
 		}
 	}
-	blocked("one", false)
+	assertRevoked("one", false)
 	call("two", prefix+"read", "", 200)
 	// Load an independent SDK release into the same host before forcing failures.
 	project = filepath.Join(dir, "other")
@@ -308,39 +356,222 @@ func command(h *plugin.Host, body json.RawMessage)(any,error){
 		act(ws, "install")
 		act(ws, "enable")
 		expectRefresh(ws, func() { call(ws, prefix+"read", "", 503) })
-		blocked(ws, false)
+		assertRevoked(ws, false)
 		call("two", prefix+"read", "", 200)
 		call("two", "/api/packages/ext-other/read", "", 200)
 	}
 	expectRefresh("", func() { act("", "deny") })
-	blocked("two", false)
+	assertRevoked("two", false)
 	act("", "allow")
-	blocked("two", false)
+	assertRevoked("two", false)
 	act("one", "enable")
 	expectRefresh("one", func() { act("one", "remove") })
-	blocked("one", false)
+	assertRevoked("one", false)
 	act("one", "install")
-	blocked("one", false)
+	assertRevoked("one", false)
 	act("one", "enable")
 	expectRefresh("one", func() {
 		if !s.UnregisterPackage(m.ID) {
 			t.Fatal("unregister")
 		}
 	})
-	blocked("one", true)
+	assertRevoked("one", true)
 	// Match the watcher's revoke-before-replace sequence.
 	if err := s.LoadExternal(t.Context(), pin, m.Version, b, ed25519.Sign(priv, b), broken); err != pluginruntime.ErrFailed {
 		t.Fatal("expected replacement to fail in the worker", err)
 	}
-	blocked("one", true)
+	assertRevoked("one", true)
 	call("two", "/api/packages/ext-other/read", "", 200)
 	if err = load(); err != nil {
 		t.Fatal(err)
 	}
-	blocked("one", false)
+	assertRevoked("one", false)
 	act("one", "enable")
 	call("one", prefix+"read", "", 200)
+	// Prepare independent signed releases with a real SDK backend. An
+	// unpublished or failed update must never disturb the installed version.
+	publish := func(version string, schema int, crash bool) func() error {
+		t.Helper()
+		project = filepath.Join(dir, "release-"+version)
+		run("init", project, m.ID)
+		code := main
+		if crash {
+			code = strings.Replace(code, "Crash", "Preflight", 1)
+		}
+		next := m
+		next.Version = version
+		next.Permissions = append([]string{"case.read"}, m.Permissions...)
+		next.DataVersion = schema
+		desc, _ := json.Marshal(next)
+		for name, data := range map[string][]byte{"manifest.json": desc, "main.go": []byte(code)} {
+			if err := os.WriteFile(filepath.Join(project, name), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		run("pack", project)
+		raw, artifact := file("dist/manifest.json"), file("dist/artifact.bin")
+		signature := ed25519.Sign(priv, raw)
+		return func() error { return s.LoadExternal(t.Context(), pin, version, raw, signature, artifact) }
+	}
+	change := func(action string) (managementResult, string) {
+		t.Helper()
+		var state managementResult
+		if err := json.Unmarshal(call("one", managementPath, "", 200).Body.Bytes(), &state); err != nil {
+			t.Fatal(err)
+		}
+		payload := map[string]any{"expected_revision": state.Revision, "id": m.ID, "action": action, "preview": true}
+		b, _ := json.Marshal(payload)
+		raw := call("one", managementPath, string(b), 200).Body.Bytes()
+		var preview managementResult
+		if err := json.Unmarshal(raw, &preview); err != nil {
+			t.Fatal(err)
+		}
+		// A missing boolean decodes to false in Go. Check the actual wire fields.
+		var flags struct {
+			Valid   *bool `json:"valid"`
+			Blocked *bool `json:"blocked"`
+		}
+		if err := json.Unmarshal(raw, &flags); err != nil || flags.Valid == nil || flags.Blocked == nil || *flags.Valid == *flags.Blocked {
+			t.Fatalf("%s preview must explicitly report valid and blocked", action)
+		}
+		payload["preview"] = false
+		payload["confirmation"] = preview.Confirmation
+		b, _ = json.Marshal(payload)
+		return preview, string(b)
+	}
+	if err := publish("1.1.0", 2, false)(); err != nil {
+		t.Fatal(err)
+	}
+	blocked, body := change("update")
+	if !blocked.Blocked || !blocked.Migration || blocked.Valid || blocked.ReasonCode != "migration_required" {
+		t.Fatal(blocked)
+	}
+	call("one", managementPath, body, 409)
+	call("one", prefix+"read", "", 200)
+	s.UnloadExternal(m.ID, "1.1.0")
+	if err := publish("1.2.0", 1, true)(); err != nil {
+		t.Fatal(err)
+	}
+	_, body = change("update")
+	if !strings.Contains(call("one", managementPath, body, 503).Body.String(), "activation_failed") {
+		t.Fatal("bad probe accepted")
+	}
+	call("one", prefix+"read", "", 200)
+	s.UnloadExternal(m.ID, "1.2.0")
+	reload := publish("1.10.0", 1, false)
+	if err := reload(); err != nil {
+		t.Fatal(err)
+	}
+	act("two", "enable")
+	// Even a registered candidate must pass verification immediately before install.
+	candidate := s.packages[m.ID].external
+	candidate.signature[0] ^= 1
+	var catalog managementResult
+	if err := json.Unmarshal(call("one", managementPath, "", 200).Body.Bytes(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(map[string]any{"id": m.ID, "expected_revision": catalog.Revision, "action": "update", "preview": true})
+	if !strings.Contains(call("one", managementPath, string(payload), 422).Body.String(), "signature_invalid") {
+		t.Fatal("invalid signature accepted")
+	}
+	candidate.signature[0] ^= 1
+	preview, body := change("update")
+	if preview.Target != "1.10.0" || len(preview.Diff.Added) != 1 || preview.Diff.Added[0] != "case.read" || preview.Confirmation == "" {
+		t.Fatal(preview)
+	}
+	call("one", prefix+"command", `{"before":"snapshot"}`, 200)
+	call("one", managementPath, body, 409)
+	_, body = change("update")
+	faults.rejectPolicy.Store(true)
+	conflict := call("one", managementPath, body, 409)
+	faults.rejectPolicy.Store(false)
+	var reason struct {
+		Code   string `json:"code"`
+		Reason string `json:"reason_code"`
+	}
+	if err := json.Unmarshal(conflict.Body.Bytes(), &reason); err != nil || reason.Code != "revision_conflict" || reason.Reason != reason.Code {
+		t.Fatalf("policy conflict response: %s", conflict.Body)
+	}
+	call("one", prefix+"read", "", 200)
+	_, body = change("update")
+	call("one", managementPath, body, 200)
+	call("one", managementPath, body, 409)
+	call("one", prefix+"read", "", 403)
+	call("two", prefix+"read", "", 200)
+	act("one", "enable")
+	call("one", prefix+"command", `{"after":"snapshot"}`, 200)
+	checkData := func(version, contains string) {
+		t.Helper()
+		_, entries, err := s.readPolicy(t.Context())
+		e := entries[m.ID]
+		if err != nil || e.Versions["one"] != version || e.Versions["two"] != "1.0.0" {
+			t.Fatal(err, e.Versions)
+		}
+		dataScope.Workspace = dataLocation(ns, e.DataRoots["one"])
+		state, err := st.ReadFeatures(t.Context(), dataScope)
+		if err != nil || !bytes.Contains(state.PluginData, []byte(contains)) {
+			t.Fatal(err, string(state.PluginData))
+		}
+		log, _ := json.Marshal(e.Audit)
+		if len(e.Audit) == 0 || bytes.Contains(log, []byte("mgr")) || bytes.Contains(log, []byte("snapshot")) {
+			t.Fatal("unsafe audit")
+		}
+	}
+	checkData("1.10.0", "after")
+	// Recreate the host, register in reverse order, and require fresh approval.
+	s.Close()
+	reg, err = features.Builtins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.WithCapabilities(reg)
+	s, err = NewServer(svc, faults, Config{Capabilities: reg, SessionToken: "mgr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := reload(); err != nil {
+		t.Fatal(err)
+	}
+	if err := load(); err != nil {
+		t.Fatal(err)
+	}
+	call("one", prefix+"read", "", 403)
+	checkData("1.10.0", "after")
+	act("one", "enable")
+	preview, body = change("rollback")
+	if !preview.Restore || preview.Target != "1.0.0" || len(preview.Diff.Removed) != 1 {
+		t.Fatal(preview)
+	}
+	faults.corruptBackup.Store(true)
+	if !strings.Contains(call("one", managementPath, body, 503).Body.String(), "rollback_failed") {
+		t.Fatal("corrupt rollback")
+	}
+	faults.corruptBackup.Store(false)
+	checkData("1.10.0", "after")
+	s.UnloadExternal(m.ID, "1.0.0")
+	call("one", managementPath, body, 409)
+	checkData("1.10.0", "after")
+	if err := load(); err != nil {
+		t.Fatal(err)
+	}
+	act("one", "rollback")
+	checkData("1.0.0", "before")
+	call("one", prefix+"read", "", 403)
+	act("one", "enable")
+	call("one", prefix+"read", "", 200)
+	s.UnloadExternal(m.ID, "1.10.0")
+	act("one", "remove")
+	call("one", prefix+"read", "", 403)
+	act("one", "install")
+	call("one", prefix+"read", "", 403)
+	act("one", "enable")
+	checkData("1.0.0", "before")
+	t.Log("PASS migration and startup failure preservation, preview invalidation, two versions, restart, rollback, reinstall and audit")
 	if os.Getenv("NERV_PLUGIN_BROWSER") == "1" {
+		if err := reload(); err != nil {
+			t.Fatal(err)
+		}
 		server := httptest.NewServer(s)
 		defer server.Close()
 		cmd := exec.Command("node", "../../../clients/web/ui/test/plugin-runtime.cjs", server.URL)

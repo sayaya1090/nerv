@@ -38,8 +38,12 @@ func validScopes(p port.BuiltinPackage) bool {
 }
 
 type installation struct {
-	LegacyRoutes []string              `json:"legacy_routes,omitempty"`
-	Operation    port.PackageOperation `json:"operation,omitempty"`
+	Previous     map[string]pluginSnapshot `json:"previous,omitempty"`
+	DataRoots    map[string]string         `json:"data_roots,omitempty"`
+	Schemas      map[string]int            `json:"schemas,omitempty"`
+	Audit        []pluginAudit             `json:"audit,omitempty"`
+	LegacyRoutes []string                  `json:"legacy_routes,omitempty"`
+	Operation    port.PackageOperation     `json:"operation,omitempty"`
 	Provider     string
 	Scopes       port.PackageScopes
 	CommandPath  string
@@ -53,6 +57,9 @@ type installation struct {
 type policyMap map[string]installation
 
 type packageRow struct {
+	RollbackVersion  string             `json:"rollback_version,omitempty"`
+	Runtime          string             `json:"runtime_status,omitempty"`
+	Granted          []string           `json:"granted_permissions,omitempty"`
 	Kind             string             `json:"kind,omitempty"`
 	Source           string             `json:"source,omitempty"`
 	Digest           string             `json:"artifact_sha256,omitempty"`
@@ -74,6 +81,7 @@ type packageImpact struct {
 	Features      []string `json:"features"`
 }
 type managementResult struct {
+	*PluginPreview
 	ContractVersion int                 `json:"contract_version"`
 	Zone            string              `json:"zone"`
 	Workspace       string              `json:"workspace_id"`
@@ -84,7 +92,7 @@ type managementResult struct {
 	Confirmation    string              `json:"confirmation,omitempty"`
 	Valid           bool                `json:"valid"`
 	ReasonCode      string              `json:"reason_code,omitempty"`
-	Blocked         bool                `json:"blocked,omitempty"`
+	Blocked         bool                `json:"blocked"`
 }
 type packageCommand struct {
 	ID           string `json:"id"`
@@ -117,18 +125,37 @@ func (s *Server) row(id, ws string, p registeredPackage, e installation) package
 	sc := p.info.Scopes
 	v := e.Versions[p.location(ws)]
 	row := packageRow{ID: id, Version: p.descriptor.Version, InstalledVersion: v, Installed: v != "", Manager: sc.Installation, Scopes: sc, Actions: []string{}}
+	key := p.location(ws)
+	installed := p
 	if p.external != nil {
+		row.Runtime = "stopped"
+		installed = p.releases[v]
+		prev := e.Previous[key]
+		if prior := p.releases[prev.Version]; prior.external != nil && prior.external.manifestHash == prev.Digest {
+			row.RollbackVersion = prev.Version
+		}
 		row.Kind = "external"
 		row.Source = p.provider
 		row.Signature = "verified"
 		row.Digest = p.external.manifest.SHA256
 		row.Requested = p.descriptor.Permissions
-		if v == row.Version && e.Digests[p.location(ws)] != p.external.manifestHash {
+		if installed.external != nil {
+			// Enable always applies to the installed version, even when an update exists.
+			row.Requested = installed.descriptor.Permissions
+		}
+		if v != "" && (installed.external == nil || installed.external.manifestHash != e.Digests[key]) {
+			row.Runtime = "blocked"
 			row.Reason = "integrity_mismatch"
+			if node && e.Allowed {
+				row.Actions = append(row.Actions, "deny")
+			}
+			if (node && sc.Installation == "node") || (!node && sc.Installation == "workspace" && e.Allowed) {
+				row.Actions = append(row.Actions, "remove")
+			}
 			return row
 		}
 	}
-	if e.Scopes.Installation != "" && (e.Operation != p.operation || !slices.Equal(e.LegacyRoutes, p.legacyRoutes) || e.Scopes != sc || e.CommandPath != p.info.CommandPath || e.Provider != p.provider) {
+	if e.Scopes.Installation != "" && (e.Operation != p.operation || !slices.Equal(e.LegacyRoutes, p.legacyRoutes) || e.Scopes != sc || (p.external == nil && e.CommandPath != p.info.CommandPath) || e.Provider != p.provider) {
 		row.Reason = "scope_conflict"
 		return row
 	}
@@ -139,12 +166,15 @@ func (s *Server) row(id, ws string, p registeredPackage, e installation) package
 			row.Actions = append(row.Actions, "allow")
 		}
 	}
-	if (node && sc.Installation == "node") || (!node && sc.Installation == "workspace" && e.Allowed) {
+	if (node && sc.Installation == "node" && (p.external == nil || e.Allowed)) || (!node && sc.Installation == "workspace" && e.Allowed) {
 		if !row.Installed {
 			row.Actions = append(row.Actions, "install")
 		} else {
 			row.Actions = append(row.Actions, "remove")
-			if v != row.Version {
+			if row.RollbackVersion != "" {
+				row.Actions = append(row.Actions, "rollback")
+			}
+			if v != row.Version && (p.external == nil || newerRelease(row.Version, v)) {
 				row.Actions = append(row.Actions, "update")
 			}
 		}
@@ -156,7 +186,7 @@ func (s *Server) row(id, ws string, p registeredPackage, e installation) package
 		row.Reason = "workspace_managed"
 	case v == "":
 		row.Reason = "not_installed"
-	case v != row.Version || e.DataVersion != p.info.DataVersion:
+	case v != installed.descriptor.Version || e.schema(key) != installed.info.DataVersion:
 		row.Reason = "update_required"
 	case node && sc.Execution == "workspace":
 		row.Reason = "workspace_activation"
@@ -173,6 +203,15 @@ func (s *Server) row(id, ws string, p registeredPackage, e installation) package
 			if e.Requests[ws] != "" {
 				row.Actions = append(row.Actions, "disable")
 			}
+		}
+	}
+	if p.external != nil {
+		if row.Active {
+			row.Runtime = "running"
+			row.Granted = installed.descriptor.Permissions
+		}
+		if !e.Allowed {
+			row.Runtime = "blocked"
 		}
 	}
 	return row
@@ -207,6 +246,9 @@ func (s *Server) projectPackages(ctx context.Context, scope port.FeatureScope, s
 		delete(state.Features, id)
 		if !s.matchesPackageScope(scope, p) || !s.row(id, scope.Workspace, p, entries[id]).Active {
 			continue
+		}
+		if p.external != nil {
+			p = p.releases[entries[id].Versions[p.location(scope.Workspace)]]
 		}
 		if p.project != nil {
 			if entries[id].DataVersion != p.info.DataVersion {
@@ -273,7 +315,7 @@ func (s *Server) managePackages(w http.ResponseWriter, r *http.Request, ws strin
 		return
 	}
 	if cmd.Expected != result.Revision {
-		writeJSONError(w, 409, "revision_conflict")
+		pluginError(w, 409, "revision_conflict")
 		return
 	}
 	id := cmd.ID
@@ -291,7 +333,15 @@ func (s *Server) managePackages(w http.ResponseWriter, r *http.Request, ws strin
 		return
 	}
 	key := p.location(ws)
-	destructive := cmd.Action == "remove" || cmd.Action == "update"
+	from := e.Versions[key]
+	if p.external != nil && cmd.Action == "enable" {
+		p = p.releases[from]
+		if err := p.external.verify(); err != nil {
+			pluginError(w, 422, err.Error())
+			return
+		}
+	}
+	destructive := cmd.Action == "remove" || cmd.Action == "update" || cmd.Action == "rollback"
 	requiresConfirmation := destructive || (cmd.Action == "install" && p.external != nil)
 	if requiresConfirmation || cmd.Action == "disable" {
 		result.Impact, err = s.impact(r.Context(), ws, id, p, entries, destructive)
@@ -306,22 +356,26 @@ func (s *Server) managePackages(w http.ResponseWriter, r *http.Request, ws strin
 				result.ReasonCode = "dependent_features"
 			}
 		}
-		if requiresConfirmation {
+		if requiresConfirmation && p.external != nil {
+			if !s.prepareRelease(w, r, ws, cmd, p, &e, &result) {
+				return
+			}
+		} else if requiresConfirmation {
 			raw, _ := json.Marshal([]any{ws, id, cmd.Action, result.Revision, result.Impact})
 			result.Confirmation = s.moduleSignature(managementPath, string(raw), "preview")
 		}
 		if !cmd.Preview && (result.Blocked || requiresConfirmation && cmd.Confirmation != result.Confirmation) {
-			writeJSONError(w, 409, "impact_confirmation_required")
+			pluginError(w, 409, "impact_confirmation_required")
 			return
 		}
 	}
 	if cmd.Action == "enable" && !s.canActivate(r.Context(), ws, p) {
-		writeJSONError(w, 409, "dependency_blocked")
+		pluginError(w, 409, "dependency_blocked")
 		return
 	}
-	if (cmd.Action == "install" || cmd.Action == "update") && e.DataVersion != p.info.DataVersion {
+	if p.external == nil && (cmd.Action == "install" || cmd.Action == "update") && e.DataVersion != p.info.DataVersion {
 		if !cmd.Preview {
-			writeJSONError(w, 409, "migration_required")
+			pluginError(w, 409, "migration_required")
 			return
 		}
 		result.Valid = false
@@ -340,13 +394,9 @@ func (s *Server) managePackages(w http.ResponseWriter, r *http.Request, ws strin
 	case "deny":
 		e.Allowed = false
 		clear(e.Requests)
-	case "install", "update":
-		e.Versions[key] = p.descriptor.Version
-		if p.external != nil {
-			if e.Digests == nil {
-				e.Digests = map[string]string{}
-			}
-			e.Digests[key] = p.external.manifestHash
+	case "install", "update", "rollback":
+		if p.external == nil {
+			e.Versions[key] = p.descriptor.Version
 		}
 	case "remove":
 		delete(e.Versions, key)
@@ -360,6 +410,12 @@ func (s *Server) managePackages(w http.ResponseWriter, r *http.Request, ws strin
 			clear(e.Requests)
 		} else {
 			delete(e.Requests, ws)
+		}
+	}
+	if p.external != nil {
+		e.Audit = append(e.Audit, auditChange(r, ws, cmd, from, e.Versions[key], "committed"))
+		if len(e.Audit) > 128 {
+			e.Audit = e.Audit[len(e.Audit)-128:]
 		}
 	}
 	entries[id] = e
@@ -407,6 +463,10 @@ func (s *Server) effectiveRows(r *http.Request, ws string, result *managementRes
 		if _, rev := s.packageAccessLocked(r, scope, row.ID); rev == "" {
 			row.Active = false
 			row.Reason = "dependency_blocked"
+			if row.Kind == "external" {
+				row.Runtime = "blocked"
+				row.Granted = nil
+			}
 			result.Features = slices.DeleteFunc(result.Features, func(f CapabilityFeature) bool { return f.ID == row.ID })
 		}
 	}
@@ -425,7 +485,9 @@ func (s *Server) management(ws string, state port.SettingsSnapshot, entries poli
 			continue
 		}
 		if p.external != nil {
-			registrations = append(registrations, id, p.generation, p.external.manifestHash)
+			for _, version := range slices.Sorted(maps.Keys(p.releases)) {
+				registrations = append(registrations, id, p.generation, p.releases[version].external.manifestHash, p.releases[version].external.registration)
+			}
 		}
 		row := s.row(id, ws, p, entries[id])
 		result.Packages = append(result.Packages, row)
@@ -520,7 +582,7 @@ func (s *Server) impact(ctx context.Context, ws, id string, p registeredPackage,
 				}
 			}
 		}
-		if len(affected) == 1 && entries[id].Requests[target] == "" && destructive && ws == nodeScope && target != nodeScope {
+		if p.external == nil && len(affected) == 1 && entries[id].Requests[target] == "" && destructive && ws == nodeScope && target != nodeScope {
 			continue
 		}
 		item := packageImpact{Features: affected}

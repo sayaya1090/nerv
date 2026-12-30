@@ -38,8 +38,46 @@
   }
 
   // Only the combined list can be useful with one projection unavailable.
-  async function loadScreenWithWork(bodyRequest, work, scope, opts) {
-    const sources = [bodyRequest, work && loadWork(work, scope, opts)];
+  // CASE-NERV-1376: Progressive rendering — emits shell-first and per-projection partial snapshots via onProgress.
+  async function loadScreenWithWork(bodyRequest, work, scope, opts, onProgress) {
+    const workPromise = work && loadWork(work, scope, opts);
+    const sources = [bodyRequest, workPromise];
+    const canStream = typeof onProgress === "function" && Boolean(work) && !work.owner && !work.id;
+    if (canStream) {
+      const pending = new Set(["cases"]);
+      if (workPromise && work.tab !== "cases") pending.add("work");
+      let curBody = { cases: [], seats: {} };
+      let curWork = { history: { _progressivePending: Array.from(pending) } };
+      const isAborted = () => Boolean(opts?.signal?.aborted);
+      const emit = () => {
+        if (isAborted()) return;
+        const pList = Array.from(pending);
+        const hist = curWork && curWork.history ? { ...curWork.history } : {};
+        if (pList.length > 0) hist._progressivePending = pList;
+        else delete hist._progressivePending;
+        try { onProgress(curBody, { ...(curWork || {}), history: hist }, pList); } catch (_) {}
+      };
+      // Mount /work shell immediately before either projection settles
+      emit();
+      bodyRequest.then(val => {
+        curBody = val || {};
+        pending.delete("cases");
+        emit();
+      }, () => {
+        pending.delete("cases");
+        emit();
+      });
+      if (workPromise && work.tab !== "cases") {
+        workPromise.then(val => {
+          curWork = val || {};
+          pending.delete("work");
+          emit();
+        }, () => {
+          pending.delete("work");
+          emit();
+        });
+      }
+    }
     if (!work || work.owner || work.tab || work.id) return Promise.all(sources);
     const [body, combined] = await Promise.all(sources.map(source => source.then(value => ({value}), error => {
       if (!opts.signal?.aborted && (error.status >= 500 || error instanceof TypeError)) return {error};
@@ -693,7 +731,7 @@
         div.className = "work-view-host";
         root.append(div);
       });
-      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]);
+      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]) + JSON.stringify(history._progressivePending || null);
       if (host && host.__workVisualSig !== visualSig) {
         const staging = document.createElement("div");
         renderWork(staging, {...route, seatName, seatNames: names, workspaceId: activeWorkspace}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
@@ -1162,6 +1200,12 @@
       summary.textContent = activeFilters.length
         ? text("filteredCount") + " " + visible.length
         : text("resultCount").replace("{count}", String(visible.length));
+      const workPending = Array.isArray(history._progressivePending) && history._progressivePending.length > 0;
+      if (workPending) {
+        const pBadge = add(summaryMeta, "span", t("dashboard.loading", "Loading…"), "work-role-cue");
+        pBadge.dataset.workLoadingPartial = "true";
+        pBadge.setAttribute("aria-busy", "true");
+      }
       if (!owner && (!tab || tab === "runs")) {
         const roleCue = add(summaryMeta, "span", text(tab === "runs" ? "runsRoleHint" : "allRoleHint"), "work-role-cue");
         roleCue.dataset.roleSurface = tab === "runs" ? "runs" : "all";
@@ -1296,7 +1340,14 @@
       if (pages > 1) add(nav, "span", page + " / " + pages);
       if (page < pages) pageLink("next", page + 1);
     }
-    if (!visible.length && !history.partial) {
+    const isWorkPending = Array.isArray(history._progressivePending) && history._progressivePending.length > 0;
+    if (!visible.length && isWorkPending) {
+      const sk = add(list, "div", "", "dash-section-skeleton");
+      sk.dataset.workLoading = "true";
+      sk.setAttribute("aria-busy", "true");
+      sk.setAttribute("role", "status");
+      for (let i = 0; i < 3; i++) add(sk, "div", "", "dash-skeleton-row");
+    } else if (!visible.length && !history.partial) {
       const emptyBox = add(list, "div", "", "work-empty-state");
       emptyBox.dataset.emptyKind = activeFilters.length ? "filtered" : "initial";
       add(emptyBox, "p", activeFilters.length ? text("emptyFiltered") : text("empty"));
@@ -1348,6 +1399,7 @@
         const statusCell = add(card, "div", "", "work-cell-status");
         const badge = add(statusCell, "span", workStatusLabel(status), "work-status-badge");
         badge.dataset.tone = workStatusTone(status);
+        if (type === "case" && typeof renderCaseDepBadge === "function") renderCaseDepBadge(statusCell, r);
         if (type === "case" && archived) add(statusCell, "span", text("archived"), "work-archived-badge");
 
         const ownerCell = add(card, "div", "", "work-cell-owner work-meta");
@@ -1383,6 +1435,7 @@
       add(info, "strong", text(type + "s"));
       const badge = add(info, "span", workStatusLabel(status), "work-status-badge");
       badge.dataset.tone = workStatusTone(status);
+      if (type === "case" && typeof renderCaseDepBadge === "function") renderCaseDepBadge(info, r);
       if (type === "case" && archived) add(info, "span", text("archived"), "work-archived-badge");
       if (seat) link(info, seatName(seat), "/companions/" + enc(seat) + "?tab=work");
       if (id) {
@@ -1492,6 +1545,10 @@
           const p = add(card, "p", "");
           if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, value);
           else p.textContent = value;
+        }
+        if (type === "case") {
+          const depSlot = add(card, "div", "", "work-dep-slot");
+          mountCaseDependencies(depSlot, key);
         }
       }
       const links = add(card, "div", "", "work-links");

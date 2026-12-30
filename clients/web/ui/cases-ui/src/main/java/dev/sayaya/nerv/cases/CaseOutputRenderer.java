@@ -45,6 +45,8 @@ final class CaseOutputRenderer {
 
     private final Cases host;
     private final CaseDetailPanel detail;
+    private String logFilter = "all"; // "all" | "errors"
+    private boolean followLive = true;
 
     CaseOutputRenderer(Cases host, CaseDetailPanel detail) {
         this.host = host;
@@ -148,6 +150,49 @@ final class CaseOutputRenderer {
             add(title, "span", Labels.t("cases.s157", "실행 상세 (받은 요청 / 현재 작업 / 최근 출력)"));
             add(head, "small", Labels.t("cases.s158", "에이전트 출력 원문, 미검증")).setAttribute("data-tone", "warn");
 
+            HTMLElement tools = add(head, "div", "");
+            tools.className = "agent-output-feed-tools";
+            HTMLElement filterAllBtn = add(tools, "button", Labels.t("cases.logFilter.all", "전체"));
+            filterAllBtn.setAttribute("type", "button");
+            filterAllBtn.className = "case-log-tool-btn is-active";
+            filterAllBtn.setAttribute("data-log-filter", "all");
+            filterAllBtn.setAttribute("aria-pressed", "true");
+
+            HTMLElement filterErrBtn = add(tools, "button", Labels.t("cases.logFilter.errors", "오류·결론만"));
+            filterErrBtn.setAttribute("type", "button");
+            filterErrBtn.className = "case-log-tool-btn";
+            filterErrBtn.setAttribute("data-log-filter", "errors");
+            filterErrBtn.setAttribute("aria-pressed", "false");
+
+            HTMLElement followBtn = add(tools, "button", Labels.t("cases.logFollow", "Follow"));
+            followBtn.setAttribute("type", "button");
+            followBtn.className = "case-log-tool-btn is-active";
+            followBtn.setAttribute("data-log-follow", "true");
+            followBtn.setAttribute("aria-pressed", "true");
+
+            filterAllBtn.addEventListener("click", evt -> {
+                logFilter = "all";
+                filterAllBtn.classList.add("is-active");
+                filterAllBtn.setAttribute("aria-pressed", "true");
+                filterErrBtn.classList.remove("is-active");
+                filterErrBtn.setAttribute("aria-pressed", "false");
+                applyLogFilter();
+            });
+            filterErrBtn.addEventListener("click", evt -> {
+                logFilter = "errors";
+                filterErrBtn.classList.add("is-active");
+                filterErrBtn.setAttribute("aria-pressed", "true");
+                filterAllBtn.classList.remove("is-active");
+                filterAllBtn.setAttribute("aria-pressed", "false");
+                applyLogFilter();
+            });
+            followBtn.addEventListener("click", evt -> {
+                followLive = !followLive;
+                followBtn.classList.toggle("is-active", followLive);
+                followBtn.setAttribute("data-log-follow", followLive ? "true" : "false");
+                followBtn.setAttribute("aria-pressed", followLive ? "true" : "false");
+            });
+
             outputList = add(feed, "div", "");
             outputList.className = "agent-output-list";
         });
@@ -181,14 +226,36 @@ final class CaseOutputRenderer {
             displayed++;
             shown++;
             final String text = excerpt;
+            final boolean isLatestHistory = shown == 1 && activeRuns.isEmpty();
             String key = str(ro, "output_id");
             String roSessTitle = host.resolveCaseSessionTitle(str(ro, "seat_id"), str(ro, "session_id"), "");
-            panelAt(outputList, "history/" + (key.isEmpty() ? i : key), () -> renderOutputHistory(ro, text, reqSum, reqFull), ro, roSessTitle);
+            panelAt(outputList, "history/" + (key.isEmpty() ? i : key), () -> renderOutputHistory(ro, text, reqSum, reqFull, isLatestHistory), ro, roSessTitle, isLatestHistory);
         }
 
         if (displayed == 0) panelAt(outputList, "empty-feed", () ->
                 add(root(), "p", Labels.t("cases.s164", "아직 기록된 에이전트 요청 및 출력이 없습니다. 원인 조사 또는 셀 실행이 시작되면 전달된 요청과 최근 출력이 여기에 실시간 표시됩니다."))
                         .className = "agent-output-empty");
+        applyLogFilter();
+    }
+
+    private void applyLogFilter() {
+        if (outputList == null) return;
+        boolean errorsOnly = "errors".equals(logFilter);
+        elemental2.dom.NodeList<elemental2.dom.Element> items = outputList.querySelectorAll(".agent-output-item");
+        for (int i = 0; i < items.getLength(); i++) {
+            HTMLElement item = (HTMLElement) items.getAt(i);
+            if (!errorsOnly) {
+                CaseDetailPanel.setElementVisible(item, true);
+                continue;
+            }
+            boolean isLive = "true".equals(item.getAttribute("data-live-run"));
+            String st = item.getAttribute("data-output-status");
+            String kind = item.getAttribute("data-output-kind");
+            boolean keep = isLive
+                    || "failed".equals(st) || "interrupted".equals(st) || "incomplete".equals(st)
+                    || "assessment".equals(kind) || "auto_pr".equals(kind);
+            CaseDetailPanel.setElementVisible(item, keep);
+        }
     }
 
     HTMLElement outputList;
@@ -254,6 +321,9 @@ final class CaseOutputRenderer {
             if (prev == null || !prev.equals(clean)) {
                 liveEl.setAttribute("data-live-raw", clean);
                 Cases.currentGateway.renderLiveActivity(liveEl, clean, true, startedAtIso == null ? "" : startedAtIso);
+                if (followLive && item.isConnected) {
+                    liveEl.scrollIntoView(false);
+                }
             }
             CaseDetailPanel.setElementVisible(liveEl, true);
             CaseDetailPanel.setElementVisible(tailEl, false);
@@ -274,6 +344,10 @@ final class CaseOutputRenderer {
     }
 
     void renderOutputHistory(JSONObject ro, String text, String reqSum, String reqFull) {
+        renderOutputHistory(ro, text, reqSum, reqFull, false);
+    }
+
+    void renderOutputHistory(JSONObject ro, String text, String reqSum, String reqFull, boolean autoExpandLatest) {
         HTMLElement item = add(root(), "div", "");
         item.className = "agent-output-item";
         String status = str(ro, "status");
@@ -318,6 +392,16 @@ final class CaseOutputRenderer {
             if ("incomplete".equals(status)) { badgeText = Labels.t("cases.reviewIncomplete", "보완 필요"); badgeTone = "warn"; }
         }
         add(meta, "small", badgeText).setAttribute("data-tone", badgeTone);
+        double durSec = num(ro, "duration_sec");
+        if (durSec <= 0) durSec = num(ro, "duration_ms") / 1000.0;
+        if (durSec > 0) {
+            String durStr = durSec >= 60 ? (Math.round(durSec / 60.0) + "m") : (Math.round(durSec) + "s");
+            add(meta, "span", durStr).className = "agent-output-duration";
+        }
+        String summaryHeadline = str(ro, "headline").trim();
+        if (!summaryHeadline.isEmpty()) {
+            add(meta, "span", summaryHeadline).className = "agent-output-summary-line";
+        }
 
         if (!isAutoPR && !isAssessment) {
             renderRequestBlock(item, reqSum, reqFull);
@@ -335,6 +419,7 @@ final class CaseOutputRenderer {
             if (isExpandedOutputNeeded(clean, tail)) {
                 HTMLDetailsElement exp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
                 exp.className = "agent-output-expand agent-response-expand";
+                if (autoExpandLatest) exp.open = true;
                 add(exp, "summary", Labels.t("cases.s163", "최근 출력 전문 펼치기"));
                 HTMLElement fullEl = add(exp, "div", "");
                 fullEl.className = "agent-output-full";

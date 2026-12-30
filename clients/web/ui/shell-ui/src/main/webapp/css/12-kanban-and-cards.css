@@ -331,7 +331,7 @@ button.hub-wiki-space-title:hover {
   color: var(--md-sys-color-primary);
 }
 #hub-back-home-btn {
-  --md-text-button-container-height: 30px;
+  --md-text-button-container-height: var(--nerv-ctrl-sm, 32px);
 }
 .hub-wiki-home {
   display: flex;
@@ -682,7 +682,7 @@ button.hub-wiki-space-title:hover {
   gap: 8px;
 }
 .hub-lineage-scope-btn {
-  --md-outlined-button-container-height: 32px;
+  --md-outlined-button-container-height: var(--nerv-ctrl-sm, 32px);
   --md-outlined-button-label-text-size: 0.78rem;
   --md-outlined-button-leading-space: 12px;
   --md-outlined-button-trailing-space: 12px;

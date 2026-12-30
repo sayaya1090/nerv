@@ -57,6 +57,8 @@ func newBackMerge(r delivery.Release) *delivery.BackMergeMilestone {
 }
 
 var backStages = map[string][2]string{
+	"pending":         {"운영 배포 완료 · PR 생성 또는 재사용 대기", "Actions 실행 예정"},
+	"waiting":         {"역병합 대기", "GitHub 상태 재확인"},
 	"actor_expired":   {"실행 요청 만료", "러너와 환경 승인 대기 확인 후 관리자 재시도"},
 	"actor_missing":   {"저장소 실행자 설정 누락", "NERV_DISPATCH_ACTOR 등록 후 관리자 재시도"},
 	"actor_invalid":   {"실행자 목록 형식 오류", "전용 로그인만 쉼표로 구분한 뒤 관리자 재시도"},
@@ -180,6 +182,19 @@ func actorBlocked(status string) bool {
 // RetryBackMerge is called only after the secure manager and workspace checks.
 // The caller supplies the last observed identity, never a replacement target.
 func (s *Service) RetryBackMerge(ctx context.Context, id, workspace, intent, candidate string, attempt int, requester string) (delivery.BackMergeMilestone, error) {
+	return s.manualBackMerge(ctx, id, workspace, intent, candidate, attempt, requester, false)
+}
+
+const backMergeObserveCooldown = 8 * time.Second
+
+var ErrBackMergeCooldown = errors.New("역병합 상태 확인 대기 중")
+
+// ObserveBackMerge bypasses the poll timer but cannot dispatch a workflow.
+func (s *Service) ObserveBackMerge(ctx context.Context, id, workspace, intent, candidate string, attempt int, requester string) (delivery.BackMergeMilestone, error) {
+	return s.manualBackMerge(ctx, id, workspace, intent, candidate, attempt, requester, true)
+}
+
+func (s *Service) manualBackMerge(ctx context.Context, id, workspace, intent, candidate string, attempt int, requester string, observeOnly bool) (delivery.BackMergeMilestone, error) {
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil {
 		return delivery.BackMergeMilestone{}, err
@@ -187,12 +202,16 @@ func (s *Service) RetryBackMerge(ctx context.Context, id, workspace, intent, can
 	r := rels[id]
 	m := r.BackMerge
 	if requester == "" || r.Zone != zone.Secure || r.State != delivery.ReleaseBackMerging || r.WorkspaceID != workspace ||
-		m == nil || m.Pending || m.Intent != intent || intent == "" || candidate != m.Candidate || attempt != m.Attempt ||
-		!(actorBlocked(m.Status) || m.Status == "run_failed" || m.Status == "dispatch_absent") ||
+		m == nil || m.Intent != intent || intent == "" || candidate != m.Candidate || attempt != m.Attempt ||
 		s.GetReleaseArchive(id, zone.Secure, zone.Secure).Archived {
 		return delivery.BackMergeMilestone{}, ErrInvalidReleaseState
 	}
-	if err := s.stepBackMergeBy(ctx, r, true, requester); err != nil {
+	// Only one action is valid for a given snapshot.
+	retryable := !m.Pending && (actorBlocked(m.Status) || m.Status == "run_failed" || m.Status == "dispatch_absent")
+	if retryable == observeOnly || m.Status == "merged" || m.Status == "contained" || m.Status == "paused" {
+		return delivery.BackMergeMilestone{}, ErrInvalidReleaseState
+	}
+	if err := s.stepBackMergeBy(ctx, r, true, requester, observeOnly); err != nil {
 		return *m, err
 	}
 	rels, err = s.ListReleases(ctx, zone.Secure)
@@ -206,10 +225,10 @@ func (s *Service) RetryBackMerge(ctx context.Context, id, workspace, intent, can
 }
 
 func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force bool) error {
-	return s.stepBackMergeBy(ctx, r, force, "")
+	return s.stepBackMergeBy(ctx, r, force, "", false)
 }
 
-func (s *Service) stepBackMergeBy(ctx context.Context, r delivery.Release, force bool, requester string) error {
+func (s *Service) stepBackMergeBy(ctx context.Context, r delivery.Release, force bool, requester string, observeOnly bool) error {
 	if !s.permits(r.Zone, r.WorkspaceID, port.ReleaseExecution, port.RepositoryAccess, port.ConnectorAccess) {
 		return ErrCapabilityDenied
 	}
@@ -236,6 +255,12 @@ func (s *Service) stepBackMergeBy(ctx context.Context, r delivery.Release, force
 		return nil
 	}
 	defer s.backMergeActive.Delete(m.Intent)
+	if observeOnly {
+		if m.ObserveAfter > now {
+			return ErrBackMergeCooldown
+		}
+		m.ObserveAfter = now + int64(backMergeObserveCooldown/time.Second)
+	}
 	// Never start another action while exception work is held. Still observe
 	// an already dispatched run, including its independent main readback.
 	if id := r.BackMergeCaseID; id != "" && !m.Pending {
@@ -287,6 +312,13 @@ func (s *Service) stepBackMergeBy(ctx context.Context, r delivery.Release, force
 		if backConfirmed(ctx, conn, proof) {
 			m.Status, m.Pending = "merged", false
 		}
+	} else if observeOnly && !m.Pending {
+		// Even before dispatch, inspect for a reusable PR. Do not assign a retry
+		// actor or turn a ready result into a new Actions request.
+		observeBackPR(ctx, conn, r.ReleaseID, &m)
+		if m.Status == "pr_absent" {
+			m.Status = "pending"
+		}
 	} else if !m.Pending {
 		// A completed preparation or merge attempt never authorizes another
 		// workflow by itself. Re-read the bound PR even for a persisted ready.
@@ -333,7 +365,7 @@ func (s *Service) stepBackMergeBy(ctx context.Context, r delivery.Release, force
 			m.Status = "queued"
 		}
 		m.Reason, m.NextAction = backStages[m.Status][0], backStages[m.Status][1]
-		m.RetryAt = now + 60
+		m.RetryAt = now + 15
 		reserved, err := s.storeBackGate(ctx, r, m, false)
 		if err != nil {
 			return err
@@ -355,7 +387,16 @@ func (s *Service) stepBackMergeBy(ctx context.Context, r delivery.Release, force
 			// the durable run-name first, then allow a serialized idempotent retry.
 			if m.RunID == 0 && errors.Is(err, port.ErrBackMergeRunAbsent) {
 				m.Absent++
-				if m.Absent >= 4 && now-r.BackMerge.Updated >= 60 {
+				// Polling updates the gate timestamp. Measure the grace period
+				// from the durable dispatch reservation instead.
+				requested := r.BackMerge.Updated
+				if n := len(r.BackMergeRuns); n > 0 {
+					last := r.BackMergeRuns[n-1]
+					if last.Attempt == m.Attempt && last.Requested > 0 {
+						requested = last.Requested
+					}
+				}
+				if m.Absent >= 4 && now-requested >= 60 {
 					m.Pending = false
 					m.Status = "dispatch_absent"
 				}
@@ -363,6 +404,7 @@ func (s *Service) stepBackMergeBy(ctx context.Context, r delivery.Release, force
 				m.Absent = 0
 			}
 		} else {
+			observed.ObserveAfter = m.ObserveAfter // Only the coordinator sets the manual cooldown.
 			m = observed
 			m.Absent = 0
 			if !m.Pending && m.Status == "verifying" && m.PRNumber > 0 && delivery.ValidCommitRevision(m.MergeSHA) {
@@ -374,7 +416,7 @@ func (s *Service) stepBackMergeBy(ctx context.Context, r delivery.Release, force
 				checking := m
 				checking.Status = "verifying"
 				checking.Reason, checking.NextAction = backStages["verifying"][0], backStages["verifying"][1]
-				checking.RetryAt = now + 60
+				checking.RetryAt = now + 15
 				checking.Pending = true
 				r, err = s.storeBackGate(ctx, r, checking, false)
 				if err != nil {
@@ -410,7 +452,7 @@ func (s *Service) finishBackStep(ctx context.Context, r delivery.Release, m deli
 	if m.PRNumber > 0 && !m.Pending && m.Status != "merged" && m.Status != "run_failed" && m.Status != "dispatch_absent" {
 		m.NextAction += " · NERV 자동 재조회"
 	}
-	m.RetryAt = now + 60
+	m.RetryAt = now + 15
 	if m.Status == "run_failed" || m.Status == "dispatch_absent" {
 		m.Failures++
 		m.RetryAt = now + 300
@@ -422,14 +464,23 @@ func (s *Service) finishBackStep(ctx context.Context, r delivery.Release, m deli
 	} else {
 		m.ReadErrors = 0
 	}
-	waiting := !m.Pending && m.PRNumber > 0 && m.Status != "merged" && m.Status != "ready" && m.Status != "run_failed" && m.Status != "dispatch_absent"
+	waiting := m.Pending || m.Status == "waiting" || m.Status == "pending" ||
+		(m.PRNumber > 0 && m.Status != "merged" && m.Status != "ready" && m.Status != "run_failed" && m.Status != "dispatch_absent")
 	if waiting || m.ReadErrors > 0 {
-		if m.Status == r.BackMerge.Status {
-			m.Polls = min(m.Polls+1, 3)
+		if m.Status == r.BackMerge.Status && m.RunID == r.BackMerge.RunID {
+			m.Polls = min(m.Polls+1, 2)
 		} else {
 			m.Polls = 0
 		}
-		m.RetryAt = now + min(int64(60)<<m.Polls, 300)
+		m.RetryAt = now + (15 << m.Polls)
+	} else {
+		m.Polls = 0
+	}
+	if m.Status == "merged" {
+		m.RetryAt = 0
+	} else if m.ObserveAfter != r.BackMerge.ObserveAfter && (m.Status == "ready" || m.Status == "pending") {
+		// Repeated checks must not postpone a due scheduler dispatch.
+		m.RetryAt = min(m.RetryAt, r.BackMerge.RetryAt)
 	}
 	if now-m.Started >= 1800 && m.Status != "merged" {
 		m.Reason = "장기 대기 · " + m.Reason
@@ -500,7 +551,8 @@ func (s *Service) backException(ctx context.Context, r delivery.Release) error {
 func (s *Service) wakeBackMerge(ctx context.Context, name, event string, body []byte) {
 	type pull struct {
 		Number int
-		Head   struct{ SHA string }
+		Merged bool
+		Head   struct{ SHA, Ref string }
 		Base   struct{ Ref string }
 	}
 	var payload struct {
@@ -531,8 +583,11 @@ func (s *Service) wakeBackMerge(ctx context.Context, name, event string, body []
 		if m == nil || r.State != delivery.ReleaseBackMerging || !gateMatches(r, *m) || m.Connector != name || m.Repo != payload.Repository.FullName {
 			continue
 		}
+		bound := func(p pull) bool {
+			return m.PRNumber > 0 && p.Number == m.PRNumber && p.Base.Ref == m.Base() && (p.Head.Ref == "" || p.Head.Ref == m.Branch)
+		}
 		match := func(p pull) bool {
-			return m.PRNumber > 0 && p.Number == m.PRNumber && p.Base.Ref == m.Base() && p.Head.SHA != "" && p.Head.SHA == m.HeadSHA
+			return bound(p) && p.Head.SHA != "" && p.Head.SHA == m.HeadSHA
 		}
 		wake := false
 		switch event {
@@ -543,9 +598,11 @@ func (s *Service) wakeBackMerge(ctx context.Context, name, event string, body []
 			if payload.Run.Path == ".github/workflows/"+m.ActionFile() {
 				wake = m.Pending && m.RunID > 0 && payload.Run.ID == m.RunID
 			}
-			if payload.Run.Path == ".github/workflows/"+m.CIFile() && payload.Run.SHA == m.HeadSHA {
+			if payload.Run.Path == ".github/workflows/"+m.CIFile() && delivery.ValidCommitRevision(payload.Run.SHA) {
 				for _, p := range payload.Run.PRs {
-					if match(p) {
+					// The payload is only a wake hint. Re-read the bound PR even
+					// when the release branch moved since our last observation.
+					if bound(p) && p.Head.SHA == payload.Run.SHA {
 						wake = true
 					}
 				}
@@ -553,7 +610,7 @@ func (s *Service) wakeBackMerge(ctx context.Context, name, event string, body []
 		case "pull_request_review":
 			wake = match(payload.PR)
 		case "pull_request":
-			wake = payload.Action == "synchronize" && payload.PR.Number == m.PRNumber && m.PRNumber > 0 && payload.PR.Base.Ref == m.Base()
+			wake = bound(payload.PR) && (payload.Action == "synchronize" || payload.Action == "closed" && payload.PR.Merged)
 		}
 		if wake && !((m.Status == "run_failed" || m.Status == "dispatch_absent") && m.RetryAt > time.Now().Unix()) {
 			_ = s.stepBackMerge(ctx, r, true)

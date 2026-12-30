@@ -177,6 +177,9 @@ func (d *A2ADelegate) Probe(ctx context.Context) (port.ProbeResult, error) {
 }
 
 func (d *A2ADelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+	if req.Endpoint != nil && req.Endpoint.AuthMode == zone.AuthModeOpenCodex {
+		return port.RunOutput{}, errLoginUnsupported
+	}
 	meta := map[string]any{
 		"mode":        "consult",
 		"run_id":      req.RunID,
@@ -192,6 +195,9 @@ func (d *A2ADelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 }
 
 func (d *A2ADelegate) Execute(ctx context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	if req.Endpoint != nil && req.Endpoint.AuthMode == zone.AuthModeOpenCodex {
+		return port.RunOutput{}, errLoginUnsupported
+	}
 	prompt := strings.TrimSpace(req.DirectPrompt)
 	if prompt == "" {
 		prompt = req.Task.TaskID
@@ -212,6 +218,9 @@ func (d *A2ADelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 }
 
 func (d *A2ADelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.RunOutput, error) {
+	if req.Endpoint != nil && req.Endpoint.AuthMode == zone.AuthModeOpenCodex {
+		return port.RunOutput{}, errLoginUnsupported
+	}
 	meta := map[string]any{
 		"mode":             "verify",
 		"run_id":           req.RunID,

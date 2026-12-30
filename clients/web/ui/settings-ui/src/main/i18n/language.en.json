@@ -99,6 +99,8 @@
   "settings.epApprovedNo": "Not approved (open only)",
   "settings.epApprovedSecure": "Approved for secure zone (approved_for_secure)",
   "settings.epApprovedYes": "Approved (allow secure)",
+  "settings.epOpenCodex": "For open_codex_chatgpt, use only codex in open. Link the Companion through a separate identity broker and allow chatgpt.com. Leave the base URL and auth variable empty and disable secure approval. Without a broker, configure a separate Responses profile.",
+  "settings.epDomains": "Allowed domains (comma-separated)",
   "settings.epAuthMode": "Auth mode (auth_mode)",
   "settings.epAuthPlaceholder": "OPENAI_API_KEY (optional)",
   "settings.epHarnesses": "Allowed harnesses (comma-separated)",

@@ -61,6 +61,17 @@ func (s *Service) nativeCaseQuestion(c *caseflow.Case, seat, session, step, run 
 		id := "dec_question_" + sha256Hex([]byte(run+"\x00"+callID))
 		q := &liveQuestion{caseID: c.ID, runID: run, choices: make(map[string]string), answer: answer}
 		headline := s.redactObservabilityText(question)
+		events, err := s.store.ReadCase(context.Background(), c.ID, 0)
+		if err != nil {
+			return nil, err
+		}
+		if len(events) == 0 {
+			return nil, fmt.Errorf("case no longer exists")
+		}
+		h := completionHistory{Answers: s.operatorAnswers(c, events, completionTurn{seat: seat, step: step, session: session})}
+		if id := h.duplicate(headline, run); id != "" {
+			return nil, fmt.Errorf("이미 답한 결정 %s입니다. 변경점이 있을 때만 남은 질문을 제시하세요", id)
+		}
 		card := caseflow.DecisionItem{
 			DecisionID: id, Kind: caseflow.KindAgentClarify, CaseID: c.ID, Zone: c.Zone, RefID: seat,
 			RiskTier: caseflow.RiskLow, BlockingCase: true,
@@ -83,7 +94,7 @@ func (s *Service) nativeCaseQuestion(c *caseflow.Case, seat, session, step, run 
 		data, _ := json.Marshal(card)
 		move, _ := json.Marshal(hillMovedPayload{From: caseflow.CellRunning, To: caseflow.BlockedOnDecision, ResumeTarget: caseflow.Coordinating, AssignedSeat: seat, AssignedSession: session, Reason: "native question"})
 		actor := ledger.Actor{Kind: "coordinator", ID: "nerv"}
-		if _, err := s.store.AppendCase(context.Background(), c.ID, ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: data}, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: move}); err != nil {
+		if err := s.appendCaseIfSeq(context.Background(), c.ID, events[len(events)-1].Seq, ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: data}, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: move}); err != nil {
 			s.liveQuestions.Delete(id)
 			return nil, err
 		}
@@ -141,7 +152,7 @@ func (s *Service) pendingTurnAnswer(ctx context.Context, c *caseflow.Case, seat,
 			if err := json.Unmarshal(evs[i].Data, &d); err != nil {
 				return turnReply{}, err
 			}
-			if d.Action != "defer" {
+			if d.Action != "defer" && evs[i].Actor.Kind == "manager" && d.SourceZone == c.Zone {
 				resolved[d.DecisionID] = d
 			}
 		case ledger.DecisionRequested:
@@ -154,12 +165,12 @@ func (s *Service) pendingTurnAnswer(ctx context.Context, c *caseflow.Case, seat,
 			}
 			ref := card.NativeQuestion
 			d := resolved[card.DecisionID]
-			if card.CaseID != c.ID || ref == nil || ref.StepID != step || card.RefID != seat || ref.SessionID != session {
+			if evs[i].Actor.Kind != "coordinator" || card.Zone != c.Zone || card.CaseID != c.ID || ref == nil || ref.StepID != step || card.RefID != seat || ref.SessionID != session {
 				return turnReply{}, nil
 			}
 			var reply turnReply
 			if strings.HasPrefix(d.Action, "answer_") {
-				reply.answer = s.redactObservabilityText(strings.TrimSpace(d.CorrectionNote))
+				reply.answer = s.redactObservabilityText(directiveText(d.CorrectionNote))
 			} else if d.Action != "resume_autonomous" {
 				return turnReply{}, nil
 			}

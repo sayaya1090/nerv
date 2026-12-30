@@ -86,7 +86,13 @@
   gap: 10px;
 }
 .rel-step-stage {
-  height: 36px;
+  box-sizing: border-box;
+  height: var(--nerv-ctrl-md, 36px);
+  min-height: var(--nerv-ctrl-md, 36px);
+  --md-outlined-select-text-field-top-space: 6px;
+  --md-outlined-select-text-field-bottom-space: 6px;
+  --md-outlined-field-top-space: 6px;
+  --md-outlined-field-bottom-space: 6px;
   padding: 0 10px;
   border-radius: 8px;
   border: 1px solid var(--md-sys-color-outline-variant);
@@ -109,10 +115,18 @@
   font-weight: var(--md-sys-typescale-title-small-weight);
   flex: 0 0 auto;
 }
-.rel-step-input {
+.rel-step-input,
+.rel-step-meta-input {
+  box-sizing: border-box;
   flex: 1 1 auto;
   min-width: 0;
-  padding: 8px 12px;
+  height: var(--nerv-ctrl-md, 36px);
+  min-height: var(--nerv-ctrl-md, 36px);
+  --md-outlined-text-field-top-space: 6px;
+  --md-outlined-text-field-bottom-space: 6px;
+  --md-outlined-field-top-space: 6px;
+  --md-outlined-field-bottom-space: 6px;
+  padding: 0 12px;
   border-radius: var(--md-sys-shape-corner-small, 8px);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface);
@@ -120,13 +134,21 @@
   font: inherit;
   font-size: var(--md-sys-typescale-body-medium-size);
 }
-.rel-step-input:focus {
+.rel-step-input:focus,
+.rel-step-meta-input:focus {
   outline: 2px solid var(--md-sys-color-primary);
   border-color: var(--md-sys-color-primary);
 }
 .rel-step-del {
-  width: 32px;
-  height: 32px;
+  box-sizing: border-box;
+  width: var(--nerv-ctrl-md, 36px);
+  height: var(--nerv-ctrl-md, 36px);
+  min-width: var(--nerv-ctrl-md, 36px);
+  min-height: var(--nerv-ctrl-md, 36px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border-radius: 999px;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: transparent;
@@ -146,11 +168,19 @@
   align-items: center;
   gap: 10px;
 }
+.rel-steps-add-row > .rel-step-stage {
+  height: var(--nerv-ctrl-field, 56px);
+  min-height: var(--nerv-ctrl-field, 56px);
+  --md-outlined-select-text-field-top-space: 16px;
+  --md-outlined-select-text-field-bottom-space: 16px;
+  --md-outlined-field-top-space: 16px;
+  --md-outlined-field-bottom-space: 16px;
+}
 .rel-steps-add-row > md-outlined-text-field {
   flex: 1 1 220px;
 }
 .rel-steps-add-row > md-outlined-button {
-  min-height: 56px;
+  min-height: var(--nerv-ctrl-field, 56px);
 }
 .rel-case-chips {
   display: flex;
@@ -222,10 +252,14 @@
 }
 .rel-version-group .rel-bump-row md-outlined-button,
 .rel-version-group .rel-bump-row md-filled-tonal-button {
-  --md-outlined-button-container-height: 28px;
+  --md-outlined-button-container-height: var(--nerv-ctrl-xs, 28px);
   --md-outlined-button-leading-space: 10px;
   --md-outlined-button-trailing-space: 10px;
   --md-outlined-button-label-text-size: 12px;
+  --md-filled-tonal-button-container-height: var(--nerv-ctrl-xs, 28px);
+  --md-filled-tonal-button-leading-space: 10px;
+  --md-filled-tonal-button-trailing-space: 10px;
+  --md-filled-tonal-button-label-text-size: 12px;
 }
 
 /* Release pipeline Promotion Pipeline Graph */
@@ -1139,6 +1173,45 @@ md-outlined-text-field.proj-desc-textarea {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+.rel-bm-controls:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-body-small-size);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.rel-bm-controls [data-bm-slot="wait"] { flex: 1 1 220px; }
+.rel-bm-controls [data-bm-slot="action-status"] { flex-basis: 100%; }
+.rel-bm-controls span:empty { display: none; }
+.rel-bm-controls [role="alert"] { color: var(--md-sys-color-error); }
+.rel-bm-controls button {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 18px;
+  border-radius: 24px;
+  border: 1px solid transparent;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-size: var(--md-sys-typescale-label-large-size);
+  font-weight: 600;
+  cursor: pointer;
+}
+.rel-bm-controls button:focus-visible {
+  outline: 3px solid var(--md-sys-color-primary);
+  outline-offset: 3px;
+}
+.rel-bm-controls button:disabled {
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: not-allowed;
+}
+.rel-bm-controls button[aria-busy="true"] { cursor: progress; }
+@media (max-width: 600px) {
+  .rel-bm-controls button { width: 100%; }
 }
 .rel-bm-link-chip {
   display: inline-flex;

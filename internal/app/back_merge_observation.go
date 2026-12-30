@@ -78,6 +78,12 @@ func observeBackPR(ctx context.Context, conn port.ExternalConnector, id string, 
 		if delivery.ValidCommitRevision(o.MergeSHA) {
 			m.MergeSHA = o.MergeSHA
 			m.Status, m.Pending = "verifying", true
+			// A closed event alone is never proof of inclusion on the base.
+			proof := *m
+			proof.Status = "merged"
+			if backConfirmed(ctx, conn, proof) {
+				m.Status, m.Pending = "merged", false
+			}
 		}
 	case "ready":
 		if changed {

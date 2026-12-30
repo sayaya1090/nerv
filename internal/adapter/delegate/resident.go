@@ -39,6 +39,7 @@ type turnResult struct {
 	err error
 }
 type consultWorker struct {
+	openLogin         *openCodexLogin
 	seatID, sessionID string
 	zone              zone.Zone
 	peers             peerMCP

@@ -29,6 +29,63 @@ type PeerPublication struct {
 	URL          string `json:"pr_url,omitempty"`
 }
 
+// A candidate may advance after a peer PR merges. Match the case link to the
+// provider's final PR head (which later peers may have extended), and prove the
+// merge is in the new candidate and the candidate in the outgoing work.
+func (s *Service) mergedPeerIncluded(ctx context.Context, c *caseflow.Case, conn port.ExternalConnector, p PeerWork, candidate, outgoing string) bool {
+	pub := p.Publication
+	if pub.PR <= 0 || candidate == outgoing {
+		return false
+	}
+	head := casePRBranchName(c.ID)
+	var linkedHead, linkedMerge string
+	for _, link := range c.PullRequests {
+		if link.Number == pub.PR && link.Connector == pub.Connector && strings.EqualFold(link.Repo, pub.Repository) && link.HeadBranch == head && link.BaseBranch == pub.Branch {
+			linkedHead, linkedMerge = link.HeadSHA, link.MergeSHA
+			break
+		}
+	}
+	reader, ok := conn.(interface {
+		GetPullRequestDetail(context.Context, int) (port.GitHubPRDetail, error)
+	})
+	if !ok || !isHexCommitSHA(linkedHead) {
+		return false
+	}
+	get := reader.GetPullRequestDetail
+	if live, ok := conn.(interface {
+		GetLivePullRequestSummary(context.Context, int) (port.GitHubPRDetail, error)
+	}); ok {
+		get = live.GetLivePullRequestSummary
+	}
+	pr, err := get(ctx, pub.PR)
+	if err != nil || !pr.Merged || pr.Number != pub.PR || !strings.EqualFold(pr.HeadRepo, pub.Repository) ||
+		pr.HeadRef != head || pr.BaseRef != pub.Branch || pr.HeadSHA != linkedHead || (linkedMerge != "" && linkedMerge != pr.MergeSHA) {
+		return false
+	}
+	git, ok := s.cells.(interface {
+		IsAncestor(context.Context, string, string, string) (bool, error)
+	})
+	if !ok {
+		return false
+	}
+	// Squash merges preserve the merge SHA but need not retain the PR commits.
+	for _, pair := range [][2]string{
+		{p.SHA, pub.Head}, {pub.Head, linkedHead},
+		{pub.Candidate, pr.MergeSHA}, {pr.MergeSHA, candidate}, {candidate, outgoing},
+	} {
+		if !isHexCommitSHA(pair[0]) || !isHexCommitSHA(pair[1]) {
+			return false
+		}
+		if pair[0] == pair[1] {
+			continue
+		}
+		if included, err := git.IsAncestor(ctx, p.Repo, pair[0], pair[1]); err != nil || !included {
+			return false
+		}
+	}
+	return true
+}
+
 func verifyPeerPR(ctx context.Context, conn port.ExternalConnector, n int, head, base, sha string) error {
 	reader, ok := conn.(interface {
 		GetPullRequestDetail(context.Context, int) (port.GitHubPRDetail, error)

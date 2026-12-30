@@ -292,6 +292,11 @@ func buildLinuxBwrapCommand(
 	// Keep the credential vault hidden even when a workdir bind exposes part of /tmp or ~.
 	wrapped = append(wrapped, "--perms", "0000", "--tmpfs", webcred.Directory())
 
+	// A network namespace does not block filesystem Unix sockets.
+	if socket := os.Getenv("NERV_OPEN_CODEX_BROKER_SOCKET"); filepath.IsAbs(socket) && filepath.Dir(socket) != "/" {
+		wrapped = append(wrapped, "--perms", "0000", "--tmpfs", filepath.Dir(socket))
+	}
+
 	// Linux network namespace isolation (`--unshare-net`) applies when `IsolateSecureNetwork` (airgapped / vpc-private)
 	// or `EnforceOpenProxy` (open zone with `allowed_domains`) is active; in hybrid-zones default mode, public outbound
 	// research/package/GitHub queries work directly while host credentials and vaults remain hidden.

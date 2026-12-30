@@ -318,7 +318,11 @@
     const labelText = active
       ? t("dock.compacting", "컨텍스트 압축 중")
       : t("dock.compacted", "컨텍스트 압축 완료");
-    title.append(document.createTextNode(active ? labelText : "✓ " + labelText));
+    if (!active && window.__nervIcons) {
+      const checkSvg = window.__nervIcons.svg("circle-check", { style: "solid", size: "xs" });
+      if (checkSvg) title.append(checkSvg);
+    }
+    title.append(document.createTextNode(labelText));
     head.append(title);
 
     const cleanDetail = String(detail || "").trim();
@@ -582,9 +586,11 @@
           compactBadge.className = "dock-compacting-badge";
           const compactLabel = t("dock.compacting", "컨텍스트 압축 중");
           const partMatch = /part\s+(\d+\/\d+)/i.exec(msg.compactionNote || "");
-          compactBadge.textContent = partMatch
-            ? "↯ " + compactLabel + " " + partMatch[1]
-            : "↯ " + compactLabel;
+          if (window.__nervIcons) {
+            const boltSvg = window.__nervIcons.svg("bolt", { style: "solid", size: "xs" });
+            if (boltSvg) compactBadge.append(boltSvg);
+          }
+          compactBadge.append(document.createTextNode(partMatch ? (compactLabel + " " + partMatch[1]) : compactLabel));
           if (msg.compactionNote) compactBadge.title = msg.compactionNote;
           head.append(compactBadge);
         }
@@ -790,7 +796,7 @@
 
   function appendDockMessage(seatId, msg, before) {
     updateDockHeaderCounts();
-    if (seatId !== dockSeatId) return;
+    if (seatId !== dockSeatId || (!dockOpen && typeof dockPages !== "undefined" && dockPages.has(seatId))) return;
     const box = $("dock-messages");
     if (!box) return;
     const wasPinned = dockPinnedToBottom;
@@ -931,7 +937,7 @@
 
   function replaceDockMessage(seatId, msg) {
     updateDockHeaderCounts();
-    if (seatId !== dockSeatId) return;
+    if (seatId !== dockSeatId || (!dockOpen && typeof dockPages !== "undefined" && dockPages.has(seatId))) return;
     const box = $("dock-messages");
     if (!box) return;
     const wasPinned = dockPinnedToBottom;
@@ -972,6 +978,9 @@
     const box = $("dock-messages");
     const messages = getDockMessages();
     if (!box) return;
+    const paged = typeof dockPages !== "undefined" && dockPages.has(dockSeatId);
+    if (paged && !dockOpen) return;
+    if (paged) loadDockPage();
     const seatChanged = dockRenderedSeatId !== dockSeatId;
     dockRenderedSeatId = dockSeatId;
     const shouldStickToBottom = forceBottom || seatChanged || dockPinnedToBottom;
@@ -989,7 +998,7 @@
         return;
       }
       for (const msg of messages) {
-        box.append(buildDockMessageNode(msg));
+        box.append(paged && msg._el && !msg.pending ? msg._el : buildDockMessageNode(msg));
       }
       if (shouldStickToBottom) {
         box.scrollTop = box.scrollHeight;

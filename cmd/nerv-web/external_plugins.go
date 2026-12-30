@@ -86,10 +86,11 @@ func readPins(path string) (releaseSet, error) {
 	}
 	pins := releaseSet{}
 	for _, p := range list {
-		if _, ok := pins[p.ID]; ok || p.ID == "" {
+		key := p.ID + "@" + p.Version
+		if _, ok := pins[key]; ok || p.ID == "" || p.Version == "" {
 			return nil, errors.New("invalid or duplicate pin")
 		}
-		pins[p.ID] = p
+		pins[key] = p
 	}
 	return pins, nil
 }
@@ -100,7 +101,7 @@ func (loaded releaseSet) sync(ctx context.Context, s *web.Server, want releaseSe
 	for id, old := range loaded {
 		p, ok := want[id]
 		if !ok || p.ManifestHash != old.ManifestHash || p.Version != old.Version || p.Source != old.Source || p.KeyID != old.KeyID || !bytes.Equal(p.PublicKey, old.PublicKey) || p.Directory != old.Directory {
-			s.UnregisterPackage(id)
+			s.UnloadExternal(old.ID, old.Version)
 			delete(loaded, id)
 		}
 	}

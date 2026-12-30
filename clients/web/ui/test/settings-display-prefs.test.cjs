@@ -11,7 +11,7 @@ test('console.css removes legacy checkbox .scanline-switch::after dot and aligns
   const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.doesNotMatch(css, /\.scanline-switch::after/, 'legacy .scanline-switch::after dot must be removed');
   assert.doesNotMatch(css, /\.scanline-switch:checked/, 'legacy .scanline-switch:checked rules must be removed');
-  assert.match(css, /\.theme-control-box\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*min-height:\s*56px;/s);
+  assert.match(css, /\.theme-control-box\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*min-height:\s*(?:56px|var\(--nerv-ctrl-field,\s*56px\));/s);
 });
 
 test('Settings.java and shell-ui sync #theme icon after panel mounts into live DOM', () => {

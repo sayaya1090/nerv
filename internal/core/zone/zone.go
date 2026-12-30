@@ -42,7 +42,7 @@ type EndpointProfile struct {
 	BaseURL           string          `json:"base_url"`
 	ApprovedForSecure bool            `json:"approved_for_secure"`
 	AuthEnv           string          `json:"auth_env,omitempty"`        // operator-configured env var holding endpoint token
-	AuthMode          string          `json:"auth_mode,omitempty"`       // explicit host OAuth mode: "none" (default) | "codex_oauth" | "gemini_oauth"
+	AuthMode          string          `json:"auth_mode,omitempty"`       // open Codex subscriptions never use host OAuth
 	FallbackModel     string          `json:"fallback_model,omitempty"`  // optional default/fallback model on this endpoint
 	AllowedDomains    []string        `json:"allowed_domains,omitempty"` // optional domain allowlist for egress
 }
@@ -169,6 +169,7 @@ func (ep EndpointProfile) ResolveModel(modelName string) (EndpointModel, bool) {
 const (
 	AuthModeNone        = "none"
 	AuthModeCodexOAuth  = "codex_oauth"
+	AuthModeOpenCodex   = "open_codex_chatgpt"
 	AuthModeGeminiOAuth = "gemini_oauth"
 
 	UntaintStrictExtractPrefix = "strict_extract:"
@@ -186,6 +187,9 @@ var (
 // ValidateSeatBinding ensures a Seat's security zone matches its EndpointProfile zone
 // and that a Seat in the secure zone never binds to an unapproved model endpoint.
 func ValidateSeatBinding(seatZone Zone, profile EndpointProfile) error {
+	if err := profile.ValidateOpenCodex(); err != nil {
+		return err
+	}
 	if !seatZone.Valid() || !profile.Zone.Valid() {
 		return ErrInvalidZone
 	}

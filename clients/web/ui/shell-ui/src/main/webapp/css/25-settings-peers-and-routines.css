@@ -114,13 +114,15 @@
   .form-grid,
   .team-role-row,
   .team-role-add-row,
+  .rel-proposal-row,
+  .rel-steps-add-row,
   .mast
 ):has(> md-outlined-text-field:not([type="textarea"]), > md-outlined-select, > .session-suggest)
   > :is(md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button) {
-  --md-filled-button-container-height: 56px;
-  --md-filled-tonal-button-container-height: 56px;
-  --md-outlined-button-container-height: 56px;
-  --md-text-button-container-height: 56px;
+  --md-filled-button-container-height: var(--nerv-ctrl-field, 56px);
+  --md-filled-tonal-button-container-height: var(--nerv-ctrl-field, 56px);
+  --md-outlined-button-container-height: var(--nerv-ctrl-field, 56px);
+  --md-text-button-container-height: var(--nerv-ctrl-field, 56px);
 }
 .form-grid:has(> md-outlined-text-field:not([type="textarea"]), > md-outlined-select, > .session-suggest)
   > :is(md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button) {
