@@ -412,6 +412,14 @@ final class ReleasePlanForm {
                     : Labels.t("releases.proj.selectStages", "배포 스테이지 선택 (노드를 클릭해 이번 릴리즈에 포함할 스테이지를 선택)");
             add(projHead, "span", Labels.t("releases.plan.targetsSelected", "{0} ({1}개 선택)", pickerTitle, host.selectedTargetIds.size())).className = "rel-picker-label";
 
+            JSONObject snapshotPolicy = isEditing ? obj(editingRel, "back_merge_policy") : null;
+            String verification = ReleaseBackmergePanel.verificationSummary(snapshotPolicy == null ? selectedProj : snapshotPolicy);
+            if (!verification.isEmpty()) {
+                HTMLElement hint = add(projBar, "p", Labels.t("releases.bm.verification", "역병합 검증 방식") + " · " + verification);
+                hint.id = "release-back-merge-verification";
+                hint.className = "proj-form-hint";
+            }
+
             // Build topological depth & edges for interactive plan preview graph
             Map<String, Integer> planDepth = new LinkedHashMap<>();
             int maxPlanDepth = 1;

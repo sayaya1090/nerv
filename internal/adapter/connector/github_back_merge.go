@@ -76,6 +76,9 @@ func (g *GitHubConnector) BackMergeActor(ctx context.Context) (string, string) {
 }
 
 func (g *GitHubConnector) DispatchBackMerge(ctx context.Context, id string, m delivery.BackMergeMilestone) (int64, error) {
+	if m.Verification != "" && (m.MergeMethod != "merge" || m.Verification != delivery.BackMergeGitHub && m.Verification != delivery.BackMergeNervCI) {
+		return 0, errors.New("invalid back-merge verification")
+	}
 	policy := m.ActionPolicy()
 	if policy.Validate() != nil || policy.Repo != m.Repo || m.Updated <= 0 || !backLogin.MatchString(m.DispatchActor) || !m.Pending || m.Attempt < 1 || !g.prof.AllowOutboundPush || m.Repo != g.prof.Repo || m.Connector != g.Name() {
 		return 0, errors.New("invalid back-merge connector")
@@ -85,7 +88,10 @@ func (g *GitHubConnector) DispatchBackMerge(ctx context.Context, id string, m de
 	}
 	inputs := map[string]string{"release": id, "intent": m.Intent, "attempt": strconv.Itoa(m.Attempt), "candidate": m.Candidate, "branch": m.Branch, "pr": strconv.Itoa(m.PRNumber)}
 	if m.MergeMethod != "" {
-		target, err := json.Marshal(backTarget{m.Repo, m.Base(), m.Workflow, m.CIWorkflow, m.RequiredCheck, m.MergeMethod})
+		target, err := json.Marshal(struct {
+			backTarget
+			Verification string `json:"verification,omitempty"`
+		}{backTarget{m.Repo, m.Base(), m.Workflow, m.CIWorkflow, m.RequiredCheck, m.MergeMethod}, m.Verification})
 		if err != nil {
 			return 0, err
 		}

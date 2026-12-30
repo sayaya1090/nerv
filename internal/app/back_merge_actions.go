@@ -43,6 +43,7 @@ func newBackMerge(r delivery.Release) *delivery.BackMergeMilestone {
 	now := time.Now().Unix()
 	m := &delivery.BackMergeMilestone{ID: "back-merge", Intent: hex.EncodeToString(id[:]), Connector: r.Deployment.Connector, Repo: delivery.LegacyBackMergePolicy(r.Deployment.Connector).Repo, Branch: r.EffectiveReleaseBranch(), Candidate: r.Deployment.CandidateSHA, Started: now, Updated: now, Status: "pending", Reason: "운영 배포 완료 · PR 생성 또는 재사용 대기", NextAction: "Actions 실행 예정"}
 	if p := r.BackMergePolicy; p != nil {
+		m.Verification = p.BackMergeVerification
 		m.Repo = p.Repo
 		m.BaseBranch = p.Base
 		m.Workflow = p.BackMergeWorkflow
@@ -57,15 +58,16 @@ func newBackMerge(r delivery.Release) *delivery.BackMergeMilestone {
 }
 
 var backStages = map[string][2]string{
-	"actor_expired":   {"실행 요청 만료", "러너와 환경 승인 대기 확인 후 관리자 재시도"},
-	"actor_missing":   {"저장소 실행자 설정 누락", "NERV_DISPATCH_ACTOR 등록 후 관리자 재시도"},
-	"actor_invalid":   {"실행자 목록 형식 오류", "전용 로그인만 쉼표로 구분한 뒤 관리자 재시도"},
-	"actor_unknown":   {"실행자 또는 설정 확인 불가", "커넥터 인증 및 Variables 읽기 권한 확인 후 관리자 재시도"},
-	"actor_mismatch":  {"커넥터와 허용 실행자 불일치", "전용 로그인과 저장소 정책 확인 후 관리자 재시도"},
-	"actor_denied":    {"GitHub 직접 재실행 또는 실행자 변경 거부", "NERV 관리자 재시도로 새 시도 요청"},
-	"sync_skipped":    {"sync 조건 불충족으로 건너뜀", "기준 브랜치 워크플로 및 실행자 정책 확인 후 관리자 재시도"},
-	"report_skipped":  {"sync 성공 후 report 건너뜀", "결과를 확인할 수 없어 중단 · 작업 로그 확인 후 관리자 재시도"},
-	"dispatch_absent": {"실행 요청 미발견", "실행 이력을 대조한 뒤 재시도"},
+	"policy_unavailable": {"역병합 사전 점검 실패", "저장소 권한·브랜치 보호·CI 및 Actions 환경 확인"},
+	"actor_expired":      {"실행 요청 만료", "러너와 환경 승인 대기 확인 후 관리자 재시도"},
+	"actor_missing":      {"저장소 실행자 설정 누락", "NERV_DISPATCH_ACTOR 등록 후 관리자 재시도"},
+	"actor_invalid":      {"실행자 목록 형식 오류", "전용 로그인만 쉼표로 구분한 뒤 관리자 재시도"},
+	"actor_unknown":      {"실행자 또는 설정 확인 불가", "커넥터 인증 및 Variables 읽기 권한 확인 후 관리자 재시도"},
+	"actor_mismatch":     {"커넥터와 허용 실행자 불일치", "전용 로그인과 저장소 정책 확인 후 관리자 재시도"},
+	"actor_denied":       {"GitHub 직접 재실행 또는 실행자 변경 거부", "NERV 관리자 재시도로 새 시도 요청"},
+	"sync_skipped":       {"sync 조건 불충족으로 건너뜀", "기준 브랜치 워크플로 및 실행자 정책 확인 후 관리자 재시도"},
+	"report_skipped":     {"sync 성공 후 report 건너뜀", "결과를 확인할 수 없어 중단 · 작업 로그 확인 후 관리자 재시도"},
+	"dispatch_absent":    {"실행 요청 미발견", "실행 이력을 대조한 뒤 재시도"},
 
 	"ready":             {"검사·승인 충족", "현재 head와 base에 고정해 병합 실행 예정"},
 	"merging":           {"병합 실행 중", "필수 검사·승인·후보 및 최신 SHA 재확인"},
@@ -302,6 +304,13 @@ func (s *Service) stepBackMergeBy(ctx context.Context, r delivery.Release, force
 		if m.PRNumber > 0 || m.Attempt > 0 {
 			observeBackPR(ctx, conn, r.ReleaseID, &m)
 			if m.Status != "ready" && m.Status != "pr_absent" {
+				return s.finishBackStep(ctx, r, m, now)
+			}
+		}
+		if r.BackMergePolicy != nil {
+			checker, ok := conn.(backMergePolicyChecker)
+			if !ok || checker.CheckBackMergePolicy(ctx, *r.BackMergePolicy) != nil {
+				m.Status = "policy_unavailable"
 				return s.finishBackStep(ctx, r, m, now)
 			}
 		}

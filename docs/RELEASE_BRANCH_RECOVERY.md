@@ -38,12 +38,31 @@ git diff --stat origin/release/v0.10.97...origin/nerv/case-349
 | 역병합 방식 | 프로젝트 PR 사용 | 배포 완료 시 동작 |
 | --- | --- | --- |
 | 사용 안 함 (`disabled`) | 허용 또는 금지 | 모든 단계가 끝나면 종료한다. 역병합 점검, PR, 케이스, Actions 요청이 없다. |
-| 케이스 기반 (`case`) | 허용 (`allowed`) | 보호된 기준 브랜치 대상으로 케이스와 PR을 연결한다. 커넥터에 PR 생성과 병합 권한이 필요하다. |
+| 케이스 기반 (`case`) | 허용 (`allowed`) | 지정한 기준 브랜치 대상으로 케이스와 PR을 연결한다. 커넥터에 PR 생성과 병합 권한이 필요하다. |
 | GitHub Actions (`actions`) | 허용 (`allowed`) | 전용 환경에서 PR 준비와 병합을 수행한다. 대기 중에는 커넥터가 CI와 리뷰를 조회한다. |
 
 `pr_usage = "forbidden"`은 두 PR 기반 방식 및 고정 PR과 충돌한다. PR을 사용하지 않는 프로젝트에는 `disabled`를 지정한다. 커넥터의 `auto_pr`는 케이스 PR 자동 생성, 케이스별 `auto_merge_on_verify`는 검증 후 병합, 계획의 `auto_merge_prs`는 등록 시 포함 PR 병합을 제어한다. 세 값으로 역병합을 추론하지 않는다. 수동 PR과 자동 역병합을 조합할 때는 승인된 릴리즈 브랜치를 미리 준비한다.
 
-### 설정 예시
+### 비공개 저장소에서 NERV 자체 CI 사용
+
+프로젝트 관리자가 `back_merge_verification`을 생략하거나 `github`로 설정하면 기존 GitHub 보호 규칙이 필요하다. 기준 브랜치가 보호되지 않은 비공개 저장소에서만 `nerv_ci`를 명시할 수 있다. 조회 실패나 권한 부족 시 자동으로 전환하지 않는다. 환경 시크릿을 사용할 수 없는 GitHub Free 비공개 저장소에서는 다음처럼 케이스 방식을 선택한다.
+
+```toml
+pr_usage = "allowed"
+back_merge_mode = "case"
+back_merge_verification = "nerv_ci"
+back_merge_method = "merge"
+back_merge_ci = "ci.yml"
+back_merge_check = "pr-gate"
+```
+
+- 실행 워크플로 필드(`back_merge_workflow`)는 비운다. secure 커넥터에 해당 저장소의 PR·콘텐츠 읽기와 쓰기, Actions 조회 권한이 필요하다. 저장소에서 merge commit 및 Actions 실행을 허용한다. PR 이벤트를 발생시킬 수 있는 자격 증명을 사용한다.
+- 기준 브랜치의 활성 CI 파일에 `pull_request` 트리거와 고유한 정적 작업 이름(생략 시 작업 ID)이 있어야 한다. 사전 점검은 일반 블록 형식을 지원한다. 동적 이름이나 매트릭스, 재사용 워크플로를 직접 필수 작업으로 지정하지 말고 결과를 확인하는 고정 작업을 둔다.
+- Actions 방식은 실행 워크플로 파일명과 아래 환경·시크릿·실행자 설정도 필요하다. 기준 브랜치에 이 검증 방식을 지원하는 스크립트를 설치하고 저장소 변수 `NERV_BACK_MERGE_POLICY`에 `"verification":"nerv_ci"`를 추가한다. 환경이나 토큰 이름 목록을 조회할 수 없으면 권한을 확인하거나 프로젝트에서 케이스 방식을 선택하고 새 계획을 만든다.
+- 두 방식 모두 같은 PR의 최신 head와 base, 기준과 동일한 CI 파일, 최신 PR 실행 및 해당 시도의 필수 작업 성공을 확인한다. CI 파일 자체가 다르면 먼저 별도 검토를 거쳐 기준 브랜치와 일치시킨다. 기준 브랜치가 전진하면 PR을 최신화하고 새 CI 결과를 확인한다. 조회 실패, 결과 누락, 충돌 시 병합하지 않는다.
+- **통제 범위**는 NERV의 자동 역병합이다. 외부 직접 push·강제 push·수동 병합은 차단할 수 없다. GitHub 병합 API는 head SHA만 조건으로 받으므로 최종 조회와 병합 사이의 base 변경을 원자적으로 차단할 수 없다. 기준 브랜치 쓰기 권한을 제한하고 병행 변경을 피한다.
+
+### GitHub 브랜치 보호 설정 예시
 
 `example/widget`에 연결된 프로젝트의 TOML 항목에 아래 값을 넣고 계획의 릴리즈 브랜치를 `ship/v2`로 지정한다. 케이스 방식도 후보 이력을 보존하는 `merge`만 지원한다. 워크플로 두 개와 검사 이름은 Actions 방식에서 사용한다.
 
