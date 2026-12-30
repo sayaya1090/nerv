@@ -116,6 +116,7 @@ type Server struct {
 	bundleKey        string
 	packageOwners    map[string]string
 	packages         map[string]registeredPackage
+	externalClosed   bool
 	quotas           providerQuotaCache
 	magiControls     delegate.MagiControlClient
 	sessionControls  *delegate.SessionControlRegistry
@@ -317,6 +318,7 @@ func (s *Server) OpenToken() string {
 // Close cancels background auto-investigation tasks and waits for clean shutdown.
 func (s *Server) Close() {
 	s.settingsMu.Lock()
+	s.externalClosed = true
 	for id := range s.packages {
 		s.unregisterPackageLocked(id)
 	}

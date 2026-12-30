@@ -85,7 +85,7 @@ def build(root, shared, selected):
             folder = "repository" if name == "repo" else name
             excluded.update((f"internal/adapter/features/{folder}",
                              f"internal/adapter/features/assemble_{name}.go"))
-    for base in ("internal", "cmd/nerv-web", "cmd/nerv"):
+    for base in ("internal", "cmd/nerv-web", "cmd/nerv", "sdk/pluginmanifest", "sdk/pluginbundle"):
         for src in (ROOT / base).rglob("*.go"):
             rel = src.relative_to(ROOT)
             if (src.name.endswith("_test.go") or "testdata" in rel.parts or
@@ -273,11 +273,12 @@ name = "Other"
 def regressions():
     tests = {"TestSoftwareModules", "TestHostPackageModes", "TestHostPackageMenus",
              "TestHostPackageComposition", "TestHexagonalLayering", "TestCapabilityBuiltinLifecycle",
-             "TestOnboardingV1Managed", "TestOnboardingV1"}
+             "TestOnboardingV1Managed", "TestOnboardingV1", "TestWorkerIsolation",
+             "TestExternalPlugin", "TestExternalCatalog"}
     result = subprocess.run(["go", "test", "-json", "-count=1", "./cmd/nerv-web", "./internal/arch",
-                             "./internal/adapter/features", "./internal/adapter/web",
+                             "./internal/adapter/features", "./internal/adapter/web", "./internal/adapter/pluginruntime",
                              "-run", "^(" + "|".join(sorted(tests)) + ")$"],
-                            cwd=ROOT, capture_output=True, text=True)
+                            cwd=ROOT, env=dict(os.environ, NERV_PLUGIN_BROWSER="1"), capture_output=True, text=True)
     passed = set()
     for line in result.stdout.splitlines():
         event = json.loads(line)
