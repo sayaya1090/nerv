@@ -9,6 +9,8 @@ const { spawn } = require('node:child_process');
 const repoRoot = path.resolve(__dirname, '../../../..');
 const webappDir = path.join(repoRoot, 'clients/web/ui/shell-ui/src/main/webapp');
 const cssDir = path.join(webappDir, 'css');
+const assembledConsoleDir = path.join(repoRoot, 'clients/web/ui/build/console');
+const demoDir = path.join(repoRoot, 'clients/web/ui/demo');
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_BIN,
@@ -25,6 +27,65 @@ function findChrome() {
   return null;
 }
 
+async function launchChromeCdp(chromeBin) {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nerv-align-test-'));
+  const chrome = spawn(
+    chromeBin,
+    [
+      '--headless=new',
+      '--no-sandbox',
+      '--disable-gpu',
+      '--disable-crash-reporter',
+      '--remote-debugging-port=0',
+      '--remote-allow-origins=*',
+      `--user-data-dir=${userDataDir}`,
+      'about:blank',
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+
+  let wsUrl = null;
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Chrome DevTools timeout')), 12000);
+    chrome.stderr.on('data', (chunk) => {
+      const m = String(chunk).match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (m) { wsUrl = m[1]; clearTimeout(timer); resolve(); }
+    });
+  });
+
+  const ws = new WebSocket(wsUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', reject, { once: true });
+  });
+
+  let seq = 0;
+  const pend = new Map();
+  ws.addEventListener('message', (ev) => {
+    const m = JSON.parse(String(ev.data));
+    if (m.id && pend.has(m.id)) {
+      const { resolve, reject } = pend.get(m.id);
+      pend.delete(m.id);
+      if (m.error) reject(new Error(m.error.message));
+      else resolve(m.result);
+    }
+  });
+  const send = (method, params = {}, sessionId) =>
+    new Promise((resolve, reject) => {
+      const id = ++seq;
+      pend.set(id, { resolve, reject });
+      ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
+    });
+
+  const close = async () => {
+    ws.close();
+    chrome.kill('SIGKILL');
+    await new Promise((r) => chrome.once('exit', r));
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+  };
+  return { send, close };
+}
+
 test('control height tokens defined and MD3 multi-button token omissions fixed', () => {
   const tokens = fs.readFileSync(path.join(cssDir, '00-tokens.css'), 'utf8');
   for (const tok of ['--nerv-ctrl-xs', '--nerv-ctrl-sm', '--nerv-ctrl-md', '--nerv-ctrl-lg', '--nerv-ctrl-touch', '--nerv-ctrl-field']) {
@@ -35,22 +96,19 @@ test('control height tokens defined and MD3 multi-button token omissions fixed',
   assert.ok(!shellLayout.includes('height: 48px;'), '01-shell-layout.css must not hardcode global input height: 48px');
 
   const graphs = fs.readFileSync(path.join(cssDir, '10-graphs-and-matrix.css'), 'utf8');
-  assert.ok(graphs.includes('--md-outlined-button-container-height: var(--nerv-ctrl-sm'), '.ms-card-footer must align outlined button height');
-  assert.ok(graphs.includes('--md-filled-tonal-button-container-height: var(--nerv-ctrl-sm'), '.ms-card-footer must align tonal button height');
+  assert.ok(graphs.includes('--md-outlined-button-container-height: var(--nerv-ctrl-sm'));
+  assert.ok(graphs.includes('--md-filled-tonal-button-container-height: var(--nerv-ctrl-sm'));
 
   const releases = fs.readFileSync(path.join(cssDir, '30-releases.css'), 'utf8');
-  assert.ok(releases.includes('--md-filled-tonal-button-container-height: var(--nerv-ctrl-xs'), '.rel-bump-row must align tonal button height');
+  assert.ok(releases.includes('--md-filled-tonal-button-container-height: var(--nerv-ctrl-xs'));
 
   const dock = fs.readFileSync(path.join(cssDir, '40-agent-dock.css'), 'utf8');
-  assert.ok(!dock.includes('#refresh {\n    width: 40px;'), '40-agent-dock.css must not override #refresh alone at <= 720px');
+  assert.ok(!dock.includes('#refresh {\n    width: 40px;'));
 });
 
-test('browser regression (1440px, 700px, 390px, dark/light): same-row control height and vertical alignment <= 1px', async (t) => {
+test('browser regression (1440px, 700px, 390px × dark/light × KO/EN + keyboard focus): same-row control height <= 1px', async (t) => {
   const chromeBin = findChrome();
-  if (!chromeBin) {
-    t.skip('Chrome binary not available in test environment');
-    return;
-  }
+  if (!chromeBin) { t.skip('Chrome binary not available'); return; }
 
   const harnessHtml = `<!doctype html>
 <html lang="ko">
@@ -68,7 +126,7 @@ test('browser regression (1440px, 700px, 390px, dark/light): same-row control he
     <button id="refresh" class="page-icon-btn" type="button" aria-label="새로고침">R</button>
   </div>
 
-  <div class="work-tools" style="display:flex;align-items:center;gap:8px;margin-top:12px;">
+  <div class="work-tools" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;">
     <input id="wt-search" type="search" placeholder="검색" />
     <select id="wt-select"><option>전체</option></select>
     <button id="wt-btn" type="button">초기화</button>
@@ -82,9 +140,9 @@ test('browser regression (1440px, 700px, 390px, dark/light): same-row control he
     <button id="rs-del" class="rel-step-del" type="button">×</button>
   </div>
 
-  <div style="display:flex;align-items:center;gap:8px;margin-top:12px;">
-    <input id="wp-search" class="wp-search-input" type="search" placeholder="프로젝트 검색" style="width:200px;" />
-    <input id="wp-in" class="wp-input" type="text" value="repo-a" style="width:200px;" />
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;">
+    <input id="wp-search" class="wp-search-input" type="search" placeholder="프로젝트 검색" style="max-width:200px;" />
+    <input id="wp-in" class="wp-input" type="text" value="repo-a" style="max-width:200px;" />
   </div>
 
   <div class="dash" style="margin-top:12px;">
@@ -140,83 +198,39 @@ test('browser regression (1440px, 700px, 390px, dark/light): same-row control he
 
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nerv-align-test-'));
-  const chrome = spawn(
-    chromeBin,
-    [
-      '--headless=new',
-      '--no-sandbox',
-      '--disable-gpu',
-      '--disable-crash-reporter',
-      '--remote-debugging-port=0',
-      '--remote-allow-origins=*',
-      `--user-data-dir=${userDataDir}`,
-      'about:blank',
-    ],
-    { stdio: ['ignore', 'pipe', 'pipe'] }
-  );
-
-  let wsUrl = null;
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Chrome DevTools timeout')), 10000);
-    chrome.stderr.on('data', (chunk) => {
-      const m = String(chunk).match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) {
-        wsUrl = m[1];
-        clearTimeout(timer);
-        resolve();
-      }
-    });
-  });
-
-  const ws = new WebSocket(wsUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener('open', resolve, { once: true });
-    ws.addEventListener('error', reject, { once: true });
-  });
-
-  let seq = 0;
-  const pend = new Map();
-  ws.addEventListener('message', (ev) => {
-    const m = JSON.parse(String(ev.data));
-    if (m.id && pend.has(m.id)) {
-      const { resolve, reject } = pend.get(m.id);
-      pend.delete(m.id);
-      if (m.error) reject(new Error(m.error.message));
-      else resolve(m.result);
-    }
-  });
-  const send = (method, params = {}, sessionId) =>
-    new Promise((resolve, reject) => {
-      const id = ++seq;
-      pend.set(id, { resolve, reject });
-      ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
-    });
+  const cdp = await launchChromeCdp(chromeBin);
 
   try {
-    const { targetId } = await send('Target.createTarget', { url: `http://127.0.0.1:${port}/__align-test.html` });
-    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-    await send('Page.enable', {}, sessionId);
-    await send('Runtime.enable', {}, sessionId);
-    await new Promise((r) => setTimeout(r, 400));
+    const { targetId } = await cdp.send('Target.createTarget', { url: `http://127.0.0.1:${port}/__align-test.html` });
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    await cdp.send('Page.enable', {}, sessionId);
+    await cdp.send('Runtime.enable', {}, sessionId);
+    await new Promise((r) => setTimeout(r, 350));
 
     for (const vp of [
-      { name: 'desktop-dark', w: 1440, h: 900, scheme: 'dark', mobile: false },
-      { name: 'desktop-light', w: 1440, h: 900, scheme: 'light', mobile: false },
-      { name: 'tablet-700', w: 700, h: 900, scheme: 'dark', mobile: true },
-      { name: 'mobile-390', w: 390, h: 844, scheme: 'dark', mobile: true },
+      { name: 'desktop-dark-ko', w: 1440, h: 900, scheme: 'dark', mobile: false, lang: 'ko' },
+      { name: 'desktop-light-en', w: 1440, h: 900, scheme: 'light', mobile: false, lang: 'en' },
+      { name: 'tablet-700-ko', w: 700, h: 900, scheme: 'dark', mobile: true, lang: 'ko' },
+      { name: 'mobile-390-dark-ko', w: 390, h: 844, scheme: 'dark', mobile: true, lang: 'ko' },
+      { name: 'mobile-390-light-en', w: 390, h: 844, scheme: 'light', mobile: true, lang: 'en' },
     ]) {
-      await send('Emulation.setDeviceMetricsOverride', { width: vp.w, height: vp.h, deviceScaleFactor: 2, mobile: vp.mobile }, sessionId);
-      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: vp.scheme }] }, sessionId);
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: vp.w, height: vp.h, deviceScaleFactor: 2, mobile: vp.mobile }, sessionId);
+      await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: vp.scheme }] }, sessionId);
       await new Promise((r) => setTimeout(r, 120));
 
-      const evalRes = await send('Runtime.evaluate', {
+      const evalRes = await cdp.send('Runtime.evaluate', {
         returnByValue: true,
         expression: `(() => {
+          document.documentElement.lang = ${JSON.stringify(vp.lang)};
           const m = (id) => {
             const r = document.getElementById(id).getBoundingClientRect();
             return { w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top), bottom: Math.round(r.bottom), cy: Math.round((r.top + r.bottom) / 2) };
           };
+          const focusOk = ['page-help-tour', 'wt-search', 'rs-input', 'dock-toggle'].every((id) => {
+            const el = document.getElementById(id);
+            el.focus();
+            return document.activeElement === el;
+          });
           const inp = document.getElementById('dock-input');
           inp.style.height = '36px';
           const dock1 = { toggle: m('dock-toggle'), seat: m('dock-seat'), ctx: m('dock-context'), send: m('dock-send'), stop: m('dock-stop') };
@@ -224,6 +238,8 @@ test('browser regression (1440px, 700px, 390px, dark/light): same-row control he
           const dock3 = { toggle: m('dock-toggle'), seat: m('dock-seat'), ctx: m('dock-context'), send: m('dock-send'), stop: m('dock-stop') };
           inp.style.height = '';
           return {
+            focusOk,
+            overflow: document.documentElement.scrollWidth - window.innerWidth,
             help: m('page-help-tour'),
             refresh: m('refresh'),
             wt: [m('wt-search'), m('wt-select'), m('wt-btn'), m('wt-link')],
@@ -242,60 +258,127 @@ test('browser regression (1440px, 700px, 390px, dark/light): same-row control he
       }, sessionId);
 
       const d = evalRes.result.value;
+      assert.equal(d.focusOk, true, `${vp.name}: keyboard focus navigation`);
+      assert.ok(d.overflow <= 1, `${vp.name}: horizontal overflow <= 1px (got ${d.overflow})`);
 
-      // 1. Page header help vs refresh (mobile/tablet <= 720px: 44x44)
       if (vp.w <= 720) {
-        assert.equal(d.help.w, 44, `${vp.name}: #page-help-tour width 44`);
-        assert.equal(d.refresh.w, 44, `${vp.name}: #refresh width 44`);
-        assert.equal(d.help.h, d.refresh.h, `${vp.name}: header icon height delta 0`);
+        assert.equal(d.help.w, 44);
+        assert.equal(d.refresh.w, 44);
+        assert.equal(d.help.h, d.refresh.h);
       }
-
-      // 2. Work filter bar (.work-tools): all 44px
-      for (const item of d.wt) {
-        assert.equal(item.h, 44, `${vp.name}: .work-tools item height 44`);
-      }
-
-      // 3. Release step row (.rel-step-row): all 36px & aligned center
+      for (const item of d.wt) assert.equal(item.h, 44, `${vp.name}: .work-tools 44px`);
       for (const item of d.rs) {
-        assert.equal(item.h, 36, `${vp.name}: .rel-step-row control height 36`);
-        assert.ok(Math.abs(item.cy - d.rs[0].cy) <= 1, `${vp.name}: .rel-step-row vertical center aligned`);
+        assert.equal(item.h, 36, `${vp.name}: .rel-step-row 36px`);
+        assert.ok(Math.abs(item.cy - d.rs[0].cy) <= 1);
       }
-
-      // 4. Workspace project inputs: 40px (not 48px!)
-      assert.equal(d.wp[0].h, 40, `${vp.name}: .wp-search-input height 40`);
-      assert.equal(d.wp[1].h, 40, `${vp.name}: .wp-input height 40`);
-
-      // 5. Dashboard cards stretched equal height on desktop
+      assert.equal(d.wp[0].h, 40);
+      assert.equal(d.wp[1].h, 40);
       if (vp.w >= 1000) {
-        assert.equal(d.dashLeft.h, d.dashRight.h, `${vp.name}: .dash-grid cards equal height`);
-        assert.equal(d.dashMore.h, d.dashBtn.h, `${vp.name}: .dash-top link & button equal height (36px)`);
-      }
-
-      // 6. Agent dock bar 1-line & 3-line expanded bottom alignment (desktop)
-      if (vp.w >= 1000) {
+        assert.equal(d.dashLeft.h, d.dashRight.h);
+        assert.equal(d.dashMore.h, d.dashBtn.h);
         for (const k of ['toggle', 'seat', 'ctx', 'send', 'stop']) {
-          assert.equal(d.dock1[k].h, 36, `${vp.name}: dock1 ${k} height 36`);
-          assert.ok(Math.abs(d.dock3[k].bottom - d.dock3.send.bottom) <= 1, `${vp.name}: dock3 ${k} bottom aligned with send`);
+          assert.equal(d.dock1[k].h, 36);
+          assert.ok(Math.abs(d.dock3[k].bottom - d.dock3.send.bottom) <= 1);
         }
       }
-
-      // 7. Mobile dock icon buttons standardized
       if (vp.w <= 720) {
-        for (const icon of d.dockIcons) {
-          assert.equal(icon.w, 44, `${vp.name}: primary dock icon width 44`);
-          assert.equal(icon.h, 44, `${vp.name}: primary dock icon height 44`);
-        }
-        for (const mini of d.dockMinis) {
-          assert.equal(mini.w, 40, `${vp.name}: mini dock icon width 40`);
-          assert.equal(mini.h, 40, `${vp.name}: mini dock icon height 40`);
-        }
+        for (const icon of d.dockIcons) assert.deepEqual({ w: icon.w, h: icon.h }, { w: 44, h: 44 });
+        for (const mini of d.dockMinis) assert.deepEqual({ w: mini.w, h: mini.h }, { w: 40, h: 40 });
       }
     }
   } finally {
-    ws.close();
-    chrome.kill('SIGKILL');
-    await new Promise((r) => chrome.once('exit', r));
+    await cdp.close();
     server.close();
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test('full-app assembleConsole regression (GWT + demo-mock): dashboard, work, releases, inbox, settings in KO/EN & desktop/mobile', async (t) => {
+  const chromeBin = findChrome();
+  if (!chromeBin) { t.skip('Chrome binary not available'); return; }
+  if (!fs.existsSync(path.join(assembledConsoleDir, 'index.html'))) {
+    t.skip('assembleConsole output not present (run ./gradlew assembleConsole first)');
+    return;
+  }
+
+  const demoMockPath = path.join(demoDir, 'demo-mock.js');
+  const mime = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.mjs': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml' };
+  const server = http.createServer((req, res) => {
+    const clean = decodeURIComponent((req.url || '/').split('?')[0]);
+    if (clean === '/demo-mock.js') {
+      res.writeHead(200, { 'Content-Type': mime['.js'] });
+      fs.createReadStream(demoMockPath).pipe(res);
+      return;
+    }
+    const rel = clean === '/' ? 'index.html' : clean.replace(/^\/+/, '');
+    let f = path.join(assembledConsoleDir, rel);
+    if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) {
+      f = path.join(assembledConsoleDir, 'index.html');
+    }
+    if (f.endsWith('index.html')) {
+      let html = fs.readFileSync(f, 'utf8');
+      html = html.replace('<script src="console.js"', '<script src="/demo-mock.js"></script><script src="console.js"');
+      res.writeHead(200, { 'Content-Type': mime['.html'] });
+      res.end(html);
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': mime[path.extname(f)] || 'application/octet-stream' });
+    fs.createReadStream(f).pipe(res);
+  });
+
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const cdp = await launchChromeCdp(chromeBin);
+
+  try {
+    const { targetId } = await cdp.send('Target.createTarget', { url: `http://127.0.0.1:${port}/dashboard` });
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    await cdp.send('Page.enable', {}, sessionId);
+    await cdp.send('Runtime.enable', {}, sessionId);
+
+    for (const vp of [
+      { name: 'full-1440-dark-ko', w: 1440, h: 900, scheme: 'dark', mobile: false, lang: 'ko' },
+      { name: 'full-1440-light-en', w: 1440, h: 900, scheme: 'light', mobile: false, lang: 'en' },
+      { name: 'full-390-dark-ko', w: 390, h: 844, scheme: 'dark', mobile: true, lang: 'ko' },
+      { name: 'full-390-light-en', w: 390, h: 844, scheme: 'light', mobile: true, lang: 'en' },
+    ]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: vp.w, height: vp.h, deviceScaleFactor: 2, mobile: vp.mobile }, sessionId);
+      await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: vp.scheme }] }, sessionId);
+      await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/dashboard` }, sessionId);
+      await new Promise((r) => setTimeout(r, 900));
+
+      for (const route of ['/dashboard', '/work', '/releases', '/inbox', '/settings']) {
+        const res = await cdp.send('Runtime.evaluate', {
+          returnByValue: true,
+          awaitPromise: true,
+          expression: `(async () => {
+            document.documentElement.lang = ${JSON.stringify(vp.lang)};
+            if (window.NervConsole?.go) window.NervConsole.go(${JSON.stringify(route)});
+            else { history.pushState({}, '', ${JSON.stringify(route)}); window.dispatchEvent(new PopStateEvent('popstate')); }
+            await new Promise(r => setTimeout(r, 450));
+            const help = document.getElementById('page-help-tour');
+            const ref = document.getElementById('refresh');
+            const hr = help ? help.getBoundingClientRect() : null;
+            const rr = ref ? ref.getBoundingClientRect() : null;
+            const dockToggle = document.getElementById('dock-toggle');
+            const dockSend = document.getElementById('dock-send');
+            const dt = dockToggle ? dockToggle.getBoundingClientRect() : null;
+            const ds = dockSend ? dockSend.getBoundingClientRect() : null;
+            return {
+              route: location.pathname,
+              overflow: document.documentElement.scrollWidth - window.innerWidth,
+              headerDelta: (hr && rr && hr.width > 0 && rr.width > 0) ? Math.abs(Math.round(hr.height) - Math.round(rr.height)) : 0,
+              dockDelta: (dt && ds && dt.width > 0 && ds.width > 0) ? Math.abs(Math.round(dt.height) - Math.round(ds.height)) : 0,
+            };
+          })()`,
+        }, sessionId);
+        const d = res.result.value;
+        assert.ok(d.overflow <= 1, `${vp.name} ${route}: overflow <= 1px (got ${d.overflow})`);
+        assert.ok(d.headerDelta <= 1, `${vp.name} ${route}: header icon delta <= 1px (got ${d.headerDelta})`);
+        assert.ok(d.dockDelta <= 1, `${vp.name} ${route}: dock button delta <= 1px (got ${d.dockDelta})`);
+      }
+    }
+  } finally {
+    await cdp.close();
+    server.close();
   }
 });
