@@ -14,6 +14,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -66,11 +67,11 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 			if !exists {
 				return nil, nil, fmt.Errorf("%w: %q", ErrIssueNotFound, id)
 			}
-			if iss.Status == delivery.IssueReleased || iss.Status == delivery.IssueWontFix {
-				return nil, nil, fmt.Errorf("%w: %s (status=%s)", ErrIssueAlreadyFinalized, iss.IssueID, iss.Status)
-			}
 			if strings.TrimSpace(iss.ActiveCaseID) != "" {
 				return nil, nil, fmt.Errorf("%w: %s is already linked to case %s", ErrIssueAlreadyAssigned, iss.IssueID, iss.ActiveCaseID)
+			}
+			if !issueEligibleForProposal(iss) {
+				return nil, nil, fmt.Errorf("%w: %s (status=%s)", ErrIssueAlreadyFinalized, iss.IssueID, iss.Status)
 			}
 			if iss.Zone == zone.Secure {
 				hasSecureIssue = true
@@ -349,7 +350,7 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := s.appendCaseIfSeq(ctx, caseID, 0,
+		if err := s.commitIssueProposal(ctx, cleanIDs, caseID,
 			caseOpenedEvent(c, ledger.Actor{Kind: "coordinator", ID: "nerv"}, openData),
 			ledger.Event{Type: ledger.DecisionRequested, CaseID: caseID, Zone: targetZone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decData},
 		); err != nil {
@@ -364,29 +365,63 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 	return nil, nil, fmt.Errorf("%w: concurrent case proposal allocation exhausted retries", port.ErrLedgerSeqConflict)
 }
 
+// Recheck after recommendation/judging, which can overlap a connector sync.
+func (s *Service) commitIssueProposal(ctx context.Context, ids []string, caseID string, events ...ledger.Event) error {
+	s.issueProposalMu.Lock()
+	defer s.issueProposalMu.Unlock()
+	issues, err := s.ListIssues(ctx, zone.Secure)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if !issueEligibleForProposal(issues[id]) {
+			return fmt.Errorf("%w: %s", ErrIssueAlreadyFinalized, id)
+		}
+	}
+	return s.appendCaseIfSeq(ctx, caseID, 0, events...)
+}
+
+// issueEligibleForProposal distinguishes an issue with linked PRs from the
+// tracking record whose own external identity is a PR.
+func issueEligibleForProposal(iss delivery.Issue) bool {
+	return strings.TrimSpace(iss.ActiveCaseID) == "" &&
+		(iss.Status == delivery.IssueOpen || iss.Status == delivery.IssueTriaged) &&
+		!isStandalonePREnvelope(iss)
+}
+
+// A routine proposal or a partially completed admission may already own its issue.
+func proposalAssignableTo(iss delivery.Issue, target string) bool {
+	return issueEligibleForProposal(iss) || (target != "" && iss.ActiveCaseID == target &&
+		iss.Status == delivery.IssueInCase && !isStandalonePREnvelope(iss))
+}
+
 // ProposeCasesForUnlinkedIssues scans all open/triaged Issues without an ActiveCaseID and generates
 // individual Case Proposals (`KindCasePropose`) for any Issue that has not yet had a proposal requested.
 func (s *Service) ProposeCasesForUnlinkedIssues(ctx context.Context) ([]string, error) {
+	return s.proposeUnlinkedIssues(ctx, zone.Secure, nil)
+}
+
+// ProposeWorkspaceIssues applies the same duplicate and eligibility rules as scheduled sync.
+func (s *Service) ProposeWorkspaceIssues(ctx context.Context, z zone.Zone, ws workspace.Workspace) ([]string, error) {
+	return s.proposeUnlinkedIssues(ctx, z, &ws)
+}
+
+func (s *Service) proposeUnlinkedIssues(ctx context.Context, z zone.Zone, ws *workspace.Workspace) ([]string, error) {
 	alreadyProposed, err := s.proposedIssueIDSet(ctx)
 	if err != nil {
 		return nil, err
 	}
-	allIssues, err := s.ListIssues(ctx, zone.Secure)
+	allIssues, err := s.ListIssues(ctx, z)
 	if err != nil {
 		return nil, err
 	}
+	var workspaceID string
+	if ws != nil {
+		workspaceID = ws.ID
+	}
 	ids := make([]string, 0, len(allIssues))
 	for id, iss := range allIssues {
-		if strings.TrimSpace(iss.ActiveCaseID) != "" {
-			continue
-		}
-		if iss.Status != delivery.IssueOpen && iss.Status != delivery.IssueTriaged {
-			continue
-		}
-		if isStandalonePREnvelope(iss) {
-			continue
-		}
-		if alreadyProposed[id] {
+		if !issueEligibleForProposal(iss) || alreadyProposed[id] || (ws != nil && !s.IssueBelongsToWorkspace(iss, *ws)) {
 			continue
 		}
 		ids = append(ids, id)
@@ -396,7 +431,7 @@ func (s *Service) ProposeCasesForUnlinkedIssues(ctx context.Context) ([]string, 
 	var createdCaseIDs []string
 	var firstErr error
 	for _, id := range ids {
-		c, _, pErr := s.ProposeCaseForIssues(ctx, []string{id})
+		c, _, pErr := s.ProposeCaseForIssuesInWorkspace(ctx, []string{id}, workspaceID)
 		if pErr != nil {
 			if firstErr == nil {
 				firstErr = pErr
@@ -408,6 +443,59 @@ func (s *Service) ProposeCasesForUnlinkedIssues(ctx context.Context) ([]string, 
 		}
 	}
 	return createdCaseIDs, firstErr
+}
+
+// Retire only untouched proposal shells. Never abort an accepted, archived,
+// or otherwise active case, and never mark the source issue as wontfix.
+func (s *Service) invalidateSyncedProposals(ctx context.Context, issues map[string]delivery.Issue, connector string, z zone.Zone) error {
+	stale := make(map[string]bool)
+	for id, iss := range issues {
+		if iss.Zone == z && iss.SourceConnector == connector && iss.ActiveCaseID == "" && !issueEligibleForProposal(iss) {
+			stale[id] = true
+		}
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	ids, err := s.store.ListCases(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		c, err := s.LoadCase(ctx, id)
+		if err != nil {
+			return err
+		}
+		if c.State != caseflow.Triage || c.Aborted || len(c.Decisions) != 1 {
+			continue
+		}
+		for _, d := range c.Decisions {
+			if d.Resolved || d.Kind != caseflow.KindCasePropose || d.CaseProposal == nil ||
+				!slices.ContainsFunc(d.CaseProposal.IssueIDs, func(i string) bool { return stale[i] }) ||
+				s.GetCaseArchive(id, zone.Secure, c.Zone).Archived {
+				continue
+			}
+			current, events, err := s.LoadCaseWithEvents(ctx, id)
+			if err != nil {
+				return err
+			}
+			latest, ok := current.Decisions[d.DecisionID]
+			if len(events) == 0 || current.State != caseflow.Triage || current.Aborted || len(current.Decisions) != 1 || !ok || latest.Resolved {
+				continue
+			}
+			data, err := json.Marshal(decisionResolvedPayload{DecisionID: d.DecisionID, Action: "abort_case", SourceZone: c.Zone, CorrectionNote: "external source no longer eligible for case proposal"})
+			if err != nil {
+				return err
+			}
+			if err := s.appendCaseIfSeq(ctx, id, events[len(events)-1].Seq, ledger.Event{
+				Type: ledger.DecisionResolved, CaseID: id, Zone: c.Zone,
+				Actor: ledger.Actor{Kind: "coordinator", ID: "issue-sync"}, Data: data,
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func isStandalonePREnvelope(iss delivery.Issue) bool {
@@ -431,7 +519,7 @@ func (s *Service) autoProposeIssueIfEligible(ctx context.Context, issueID string
 		return
 	}
 	iss, ok := allIssues[clean]
-	if !ok || isStandalonePREnvelope(iss) {
+	if !ok || !issueEligibleForProposal(iss) {
 		return
 	}
 	alreadyProposed, err := s.proposedIssueIDSet(ctx)
@@ -659,15 +747,15 @@ func (s *Service) validateCaseProposalIssuesAssignable(ctx context.Context, decI
 		if !exists {
 			return nil, fmt.Errorf("%w: %q", ErrIssueNotFound, id)
 		}
-		if iss.Status == delivery.IssueReleased || iss.Status == delivery.IssueWontFix {
-			continue
-		}
 		if !zone.CanFlowDirect(iss.Zone, targetZone) {
 			return nil, fmt.Errorf("%w: cannot assign %s issue %s to %s case %s",
 				zone.ErrZoneWriteDownDenied, iss.Zone, iss.IssueID, targetZone, targetCaseID)
 		}
 		if active := strings.TrimSpace(iss.ActiveCaseID); active != "" && active != targetCaseID {
 			return nil, fmt.Errorf("%w: %s is already assigned to case %s", ErrIssueAlreadyAssigned, iss.IssueID, active)
+		}
+		if !proposalAssignableTo(iss, targetCaseID) {
+			return nil, fmt.Errorf("%w: %s (status=%s)", ErrIssueAlreadyFinalized, id, iss.Status)
 		}
 		assignable = append(assignable, id)
 	}
@@ -786,7 +874,8 @@ func (s *Service) IncompleteCaseProposalRetries(ctx context.Context) ([]caseflow
 				}
 				for _, rawID := range card.CaseProposal.IssueIDs {
 					iss, exists := allIssues[strings.TrimSpace(rawID)]
-					if !exists || iss.Status == delivery.IssueReleased || iss.Status == delivery.IssueWontFix {
+					if !exists || !proposalAssignableTo(iss, targetCaseID) {
+						hasConflict = true
 						continue
 					}
 					active := strings.TrimSpace(iss.ActiveCaseID)

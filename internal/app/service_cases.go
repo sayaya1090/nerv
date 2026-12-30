@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/forecast"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
@@ -829,6 +830,7 @@ func (s *Service) Dashboard(ctx context.Context) ([]DashboardRow, []caseflow.Dec
 		return nil, nil, err
 	}
 	rows := make([]DashboardRow, 0, len(ids))
+	var proposalIssues map[string]delivery.Issue
 	var inbox []caseflow.DecisionItem
 	for _, id := range ids {
 		c, err := s.LoadCase(ctx, id)
@@ -842,6 +844,20 @@ func (s *Service) Dashboard(ctx context.Context) ([]DashboardRow, []caseflow.Dec
 		rows = append(rows, DashboardRow{Case: c, Forecast: fv})
 		for _, d := range c.Decisions {
 			if !d.Resolved {
+				// Also hide stale legacy proposals before the next connector pull.
+				if d.Kind == caseflow.KindCasePropose && d.CaseProposal != nil && len(d.CaseProposal.IssueIDs) > 0 {
+					if proposalIssues == nil {
+						proposalIssues, err = s.ListIssues(ctx, zone.Secure)
+						if err != nil {
+							return nil, nil, err
+						}
+					}
+					if slices.ContainsFunc(d.CaseProposal.IssueIDs, func(i string) bool {
+						return !proposalAssignableTo(proposalIssues[strings.TrimSpace(i)], c.ID)
+					}) {
+						continue
+					}
+				}
 				inbox = append(inbox, d)
 			}
 		}
