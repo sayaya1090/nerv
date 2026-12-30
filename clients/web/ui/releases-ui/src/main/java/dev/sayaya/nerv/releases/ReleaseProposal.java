@@ -257,6 +257,11 @@ final class ReleaseProposal {
 
     boolean hasReview() { return review != null; }
 
+    void onRepoChange(String initial, java.util.function.Consumer<String> changed) {
+        if (!initial.isEmpty()) setFieldValue(target, initial);
+        target.addEventListener("change", evt -> changed.accept(fieldValue(target).trim()));
+    }
+
     void selectRepo(String repo) {
         fixedRepo = true;
         target.setAttribute("disabled", "");

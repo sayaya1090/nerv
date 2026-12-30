@@ -560,13 +560,13 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		})
 	}
 
-	todayStr := time.Now().Format("2006-01-02")
-	baseRelID := "REL-" + time.Now().Format("2006.01.02")
-	nextRelID := baseRelID
-	for seq := 2; rels[nextRelID].ReleaseID != ""; seq++ {
-		nextRelID = fmt.Sprintf("%s-%d", baseRelID, seq)
+	now := time.Now()
+	repo := strings.TrimSpace(r.URL.Query().Get("repo_id"))
+	if repo == "" && isWS && len(ws.Repositories) > 0 {
+		repo = ws.Repositories[0]
 	}
-	nextVersion := suggestNextReleaseVersion(rels)
+	baseID := "REL-" + now.Format("2006.01.02")
+	next, byRepo := releaseSuggestions(visibleRelMap, repo, baseID)
 
 	var suggestedBase *app.SuggestedBaseBranch
 	if !summary && !asyncMode && !extRefreshing && len(out) > 0 {
@@ -580,9 +580,11 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		"issues":                      issViews,
 		"feedbacks":                   fbViews,
 		"cases":                       caseList,
-		"today":                       todayStr,
-		"next_release_id":             nextRelID,
-		"next_version":                nextVersion,
+		"today":                       now.Format("2006-01-02"),
+		"next_release_id":             next.ID,
+		"next_version":                next.Version,
+		"release_suggestions":         byRepo,
+		"empty_release_suggestion":    nextReleaseSuggestion(nil, baseID),
 		"has_connector_ci":            s.svc.HasLatestWorkflowConnectors(z),
 		"external_refreshing":         extRefreshing,
 		"suggested_base_branch":       suggestedBase,
