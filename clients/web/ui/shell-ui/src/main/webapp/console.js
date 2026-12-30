@@ -4859,6 +4859,7 @@
     const ROUTE_LEAVE_MS = 110;
     let swapped = false;
     let replacingView = false;
+    let progressiveWorkMounted = false;
     let leaveSkeletonTimer = null;
     const clearRouteLeaveState = () => {
       if (leaveSkeletonTimer) { clearTimeout(leaveSkeletonTimer); leaveSkeletonTimer = null; }
@@ -4941,7 +4942,6 @@
       } : null;
 
       let progressiveWorkDraw = null;
-      let progressiveWorkMounted = false;
       const onWorkProgress = (work && !work.owner && !work.id && !silent) ? (partialBody, partialWorkData) => {
         if (isStaleRender()) return;
         const applyWorkPartial = (wDraw) => {
@@ -4985,7 +4985,26 @@
         typeof createProgressiveRouteController === "function"
       ) ? createProgressiveRouteController($("nerv-view"), menu.id, scope, reqOpts, isStaleRender) : null;
 
+      function mountSnapshot(body, source, draw, update) {
+        $("nerv-view").dataset.screen = menu.id;
+        const pluginCanEdit = activePlugin?.route?.canEditInView ? Boolean(activePlugin.route.canEditInView(body)) : false;
+        $("nerv-view").dataset.guideEdit = String(Boolean((manager && zone === "secure") || pluginCanEdit));
+        drawSnapshot(draw, source, detail, update && opts.livePulse);
+        replacingView = false;
+        if (activeFeatureMod?.onSnapshot) {
+          try {
+            activeFeatureMod.onSnapshot({
+              body, source, detail, draw, zone, sameRoute, update,
+              ctx: typeof createShellPluginContext === "function" ? createShellPluginContext(menu.id) : null
+            });
+          } catch (_) { /* isolate plugin snapshot hook errors */ }
+        }
+      }
+
       if (progressiveRouteCtrl) {
+        // The shell replaced the native view, even on same-route navigation.
+        // An identical response still needs to mount the native controls.
+        runPageCleanups();
         swapped = true;
         mountedRoute = routeKey;
         mountedWorkspace = workspaceID;
@@ -5007,12 +5026,9 @@
         if (settled.hasErrors || !settled.primaryBody || typeof nativeDraw !== "function") {
           return;
         }
-        // When all regions succeeded and a native GWT renderer is registered, hand off seamlessly
-        // unless the host is in progressive-only mode.
-        const fullSource = JSON.stringify(settled.primaryBody);
-        if (lastBody !== fullSource) {
-          drawSnapshot(nativeDraw, fullSource, detail, false);
-        }
+        replacingView = true;
+        $("nerv-view").replaceChildren();
+        mountSnapshot(settled.primaryBody, JSON.stringify(settled.primaryBody), nativeDraw, false);
         return;
       }
 
@@ -5088,19 +5104,7 @@
           replacingView = true;
           $("nerv-view").replaceChildren();
         }
-        $("nerv-view").dataset.screen = menu.id;
-        const pluginCanEdit = activePlugin?.route?.canEditInView ? Boolean(activePlugin.route.canEditInView(body)) : false;
-        $("nerv-view").dataset.guideEdit = String(Boolean((manager && zone === "secure") || pluginCanEdit));
-        drawSnapshot(draw, source, detail, update && opts.livePulse);
-        replacingView = false;
-        if (activeFeatureMod?.onSnapshot) {
-          try {
-            activeFeatureMod.onSnapshot({
-              body, source, detail, draw, zone, sameRoute, update,
-              ctx: typeof createShellPluginContext === "function" ? createShellPluginContext(menu.id) : null
-            });
-          } catch (_) { /* isolate plugin snapshot hook errors */ }
-        }
+        mountSnapshot(body, source, draw, update);
         const selectSpec = activePlugin?.route?.selectQueryParam;
         if (!opts.refreshing && selectSpec && selectSpec.param && selectSpec.attr) {
           const selected = new URLSearchParams(location.search).get(selectSpec.param);
@@ -5185,7 +5189,7 @@
           syncDocumentTitle({section: t("shell.page.error", "화면을 불러올 수 없습니다")});
         }
         const curView = $("nerv-view");
-        if (curView && (replacingView || curView.querySelector?.(".nerv-skeleton-grid"))) {
+        if (curView && (replacingView || progressiveWorkMounted || curView.querySelector?.(".nerv-skeleton-grid"))) {
           renderRouteErrorState(curView, err, () => render({forceExternalRefresh: opts.forceExternalRefresh}));
         }
         fail(err);
@@ -7436,7 +7440,7 @@
   let activeManagerActionKey = "";
   let managerActionNeedsRefresh = false;
   let managerActionSeq = 0;
-  async function refreshManagerResult(path, result, opts) {
+  async function refreshManagerResult(path, result, opts, mutation) {
     const steps = /^\/api\/cases\/([^/]+)\/steps$/.exec(path);
     if (steps && result?.case_id === decodeURIComponent(steps[1]) &&
         Array.isArray(result.steps) && "removed_steps" in result &&
@@ -7452,6 +7456,10 @@
         drawSnapshot(current.draw, JSON.stringify(current.body), current.detail, true);
         return;
       }
+    }
+    // Archiving and restoring change the active counts supplied by /api/menus.
+    if (/^\/api\/(?:cases\/archive-completed|(?:cases|releases)\/[^/]+\/archive)$/.test(path)) {
+      return refresh({...opts, skipDock: true});
     }
     const scoped = /^\/api\/(cases|releases|seats)\//.test(path);
     const match = /^\/api\/releases\/([^/]+)\/milestones\/[^/]+$/.exec(path);
@@ -7473,7 +7481,8 @@
       drawSnapshot(view.draw, JSON.stringify(view.body), view.detail, true);
     };
     try {
-      if (result?.release?.release_id === id && valid()) {
+      // A waiver is confirmed only by the scoped readback after the write.
+      if (mutation?.status !== "waived" && result?.release?.release_id === id && valid()) {
         patch({...view.body.releases[index], release: result.release});
       }
       // Readiness and CI are computed outside the mutation's release object.
@@ -7553,7 +7562,7 @@
             managerActionNeedsRefresh = false;
             return refresh(options);
           }
-          return refreshManagerResult(path, res, options);
+          return refreshManagerResult(path, res, options, body);
         };
         if (opts.nonBlockingRefresh) {
           if (managerActionQueue.length === 0) {
@@ -8679,7 +8688,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           mountedReleases = { body, draw, detail, zone: activeZone };
         }
         const host = typeof $ === "function" ? $("nerv-view") : null;
-        if (host && detail) {
+        if (host && detail && detail !== "stages" && detail !== "new" && !detail.includes("/")) {
           let slot = host.querySelector(".rel-dep-slot");
           if (!slot) {
             slot = document.createElement("div");
@@ -12881,7 +12890,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (form && !form.open) $("cases-new-cta-btn")?.click();
         });
       } else if (!owner) $("cases-new-cta-btn")?.remove();
-      if (!isLiveRefresh && workPendingFocus) {
+      if (!isLiveRefresh && workPendingFocus && !history._progressivePending?.length) {
         scheduleWorkFocus(parent, route, currentListUrl);
       }
     };

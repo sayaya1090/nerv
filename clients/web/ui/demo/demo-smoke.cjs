@@ -189,6 +189,10 @@ async function openCaseBoard(page) {
     assert.equal(await manager.locator('.case-board md-outlined-card[data-case-id="CASE-07"]').count(), 0, 'archived case must disappear from active Kanban board');
     const casesBadgeAfterArch = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/work`);
     assert.equal(casesBadgeAfterArch, casesBadgeBeforeArch - 1, 'archiving a case must decrement the Cases menu badge count');
+    // The board fetches archived rows only when explicitly requested.
+    await manager.locator('.work-view [name=include_archived]').click();
+    await manager.waitForURL(/include_archived=1/);
+    await manager.locator('#archived-cases-panel [data-archived-case="CASE-07"]').waitFor({state: 'attached'});
     await manager.locator('#archived-cases-panel > summary').click();
     const archivedCaseOrder = await manager.locator('#archived-cases-panel [data-archived-case]').evaluateAll(els => els.map(el => el.getAttribute('data-archived-case')));
     assert.deepEqual(archivedCaseOrder.slice(0, 3), ['CASE-07', 'CASE-05', 'CASE-03'],
@@ -468,6 +472,11 @@ async function openCaseBoard(page) {
     await manager.locator('.ci-status-panel').first().waitFor();
     await manager.locator('.connector-workflows-panel').first().waitFor();
     await manager.locator('.gitops-panel').first().waitFor();
+    // Verify the archive on the list before navigating to a single release.
+    await manager.locator('#archived-releases-panel > summary').click();
+    const archivedRelOrder = await manager.locator('#archived-releases-panel [data-archived-release]').evaluateAll(els => els.map(el => el.getAttribute('data-archived-release')));
+    assert.deepEqual(archivedRelOrder.slice(0, 2), ['REL-2026.11.10', 'REL-2026.10.28'],
+      'archived releases must be sorted by archived_at descending: ' + JSON.stringify(archivedRelOrder));
     await manager.locator('#release-scope-bar [data-release-scope="REL-2026.11.25"]').click();
     await manager.locator('.canary-panel').first().waitFor();
     await manager.locator('.published-docs-panel').first().waitFor();
@@ -509,10 +518,6 @@ async function openCaseBoard(page) {
     await manager.getByText('배포 승인을 요청했습니다', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.milestone-board .lane').count(), 4);
     assert.ok(await manager.locator('.rel-pipe-wrap .rel-pipe-stage').count() >= 1);
-    await manager.locator('#archived-releases-panel > summary').click();
-    const archivedRelOrder = await manager.locator('#archived-releases-panel [data-archived-release]').evaluateAll(els => els.map(el => el.getAttribute('data-archived-release')));
-    assert.deepEqual(archivedRelOrder.slice(0, 2), ['REL-2026.11.10', 'REL-2026.10.28'],
-      'archived releases must be sorted by archived_at descending: ' + JSON.stringify(archivedRelOrder));
 
     // Runtimes & Autonomous Routines (accessed via Companion sub-tabs):
     await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
@@ -709,6 +714,10 @@ async function openCaseBoard(page) {
     assert(await viewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await viewer.locator('.case-board .lanes .lane').first().waitFor();
     assert.equal(await viewer.locator('.stage-pipeline').count(), 0);
+    // Measure settled card sizes after the viewport change and entrance animation.
+    await viewer.locator(".case-board").evaluate(board => Promise.all(board.getAnimations({subtree: true})
+      .filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime))
+      .map(a => a.finished.catch(() => {}))));
     const laneCarousel = await viewer.evaluate(() => {
       const lanes = document.querySelector('.case-board .lanes');
       const laneEls = Array.from(document.querySelectorAll('.case-board .lanes > .lane'));

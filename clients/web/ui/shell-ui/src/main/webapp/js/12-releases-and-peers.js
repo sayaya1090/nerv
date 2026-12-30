@@ -544,7 +544,7 @@
           mountedReleases = { body, draw, detail, zone: activeZone };
         }
         const host = typeof $ === "function" ? $("nerv-view") : null;
-        if (host && detail) {
+        if (host && detail && detail !== "stages" && detail !== "new" && !detail.includes("/")) {
           let slot = host.querySelector(".rel-dep-slot");
           if (!slot) {
             slot = document.createElement("div");
