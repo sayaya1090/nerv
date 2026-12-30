@@ -523,6 +523,8 @@ final class ReleaseBackmergePanel {
                 if (!relBranch.isEmpty() && !baseBranch.isEmpty()) {
                     summary += " · " + relBranch + " → " + baseBranch;
                 }
+                String verification = verificationSummary(policy);
+                if (!verification.isEmpty()) summary += " · " + verification;
                 setTextIfChanged(policyText, summary);
             } else {
                 policyFoot.setAttribute("hidden", "");
@@ -801,10 +803,39 @@ final class ReleaseBackmergePanel {
         return panel;
     }
 
+    static String verificationLabel(String verification) {
+        return "nerv_ci".equals(verification) ? Labels.t("releases.bm.nerv", "NERV 자체 CI 검증")
+                : Labels.t("releases.bm.github", "GitHub 브랜치 보호");
+    }
+
+    static String verificationWarning() {
+        return Labels.t("releases.bm.warning", "브랜치 보호가 없는 비공개 저장소 전용입니다. 최신 PR 커밋의 지정 워크플로 최신 실행과 필수 검사가 모두 성공해야 합니다. NERV 밖의 직접 push, 강제 push, 수동 병합은 통제할 수 없습니다.");
+    }
+
+    static String missingVerificationSettings() {
+        return Labels.t("releases.bm.missing", "검증 CI 워크플로 파일명과 필수 검사 이름을 입력하세요.");
+    }
+
+    static String verificationSummary(JSONObject policy) {
+        String mode = str(policy, "back_merge_mode");
+        if (!"case".equals(mode) && !"actions".equals(mode)) return "";
+        String verification = str(policy, "back_merge_verification");
+        String summary = verificationLabel(verification);
+        if ("nerv_ci".equals(verification)) {
+            String ci = str(policy, "back_merge_ci").trim();
+            String check = str(policy, "back_merge_check").trim();
+            summary += " · " + (ci.isEmpty() || check.isEmpty() ? missingVerificationSettings() : ci + " / " + check);
+            summary += " · " + verificationWarning();
+        }
+        return summary;
+    }
+
     static void renderPolicyMeta(HTMLElement container, JSONObject release) {
         if (release == null) return;
         JSONObject policy = obj(release, "back_merge_policy");
         if (policy == null) return;
+        String verification = verificationSummary(policy);
+        if (!verification.isEmpty()) field(container, Labels.t("releases.bm.verification", "역병합 검증 방식"), verification);
         field(container, Labels.t("releases.bm.back_merge_mode", "역병합 방식"),
                 str(policy, "back_merge_mode") + " · PR " + str(policy, "pr_usage")
                         + (str(policy, "reason").isEmpty() ? "" : (" · " + str(policy, "reason"))));

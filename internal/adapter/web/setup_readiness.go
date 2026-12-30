@@ -108,6 +108,10 @@ func stageConfigCheck(p delivery.Project, cfg *config.Config, join, duplicate bo
 	if p.PRUsage == "" {
 		return "missing_field", "pr_usage"
 	}
+	nervCI := p.BackMergeVerification == delivery.BackMergeNervCI
+	if (nervCI && p.BackMergeMode == "disabled") || (!nervCI && p.BackMergeVerification != "" && p.BackMergeVerification != delivery.BackMergeGitHub) {
+		return "policy_conflict", "back_merge_verification"
+	}
 	if p.BackMergeMode == "" {
 		return "missing_field", "back_merge_mode"
 	}
@@ -126,15 +130,16 @@ func stageConfigCheck(p delivery.Project, cfg *config.Config, join, duplicate bo
 	for _, f := range []struct{ field, value string }{
 		{"back_merge_workflow", p.BackMergeWorkflow}, {"back_merge_ci", p.BackMergeCI}, {"back_merge_check", p.BackMergeCheck},
 	} {
-		if p.BackMergeMode == "actions" && strings.TrimSpace(f.value) == "" {
+		needed := p.BackMergeMode == "actions" || nervCI && f.field != "back_merge_workflow"
+		if needed && strings.TrimSpace(f.value) == "" {
 			return "missing_field", f.field
 		}
-		if p.BackMergeMode != "actions" && f.value != "" {
+		if !needed && f.value != "" {
 			return "policy_conflict", f.field
 		}
 	}
-	if p.BackMergeMode == "actions" {
-		if strings.ContainsAny(p.BackMergeCheck, "\r\n") {
+	if p.BackMergeMode == "actions" || nervCI {
+		if strings.ContainsAny(p.BackMergeCheck, "\r\n\x00") || strings.TrimSpace(p.BackMergeCheck) != p.BackMergeCheck {
 			return "policy_conflict", "back_merge_check"
 		}
 		if p.BackMergeCI == p.BackMergeWorkflow || !delivery.ValidBackWorkflow(p.BackMergeCI) {
@@ -278,7 +283,7 @@ func backMergeDiagnostic(err error) stageDiagnostic {
 	}
 	status := "fail"
 	switch check.Code {
-	case "rate_limited", "provider_unavailable", "connector_permission":
+	case "rate_limited", "provider_unavailable", "connector_permission", "back_merge_environment_unavailable":
 		status = "unknown"
 	}
 	return stageDiagnostic{check.Code, status, check.Field, check.Error()}

@@ -256,7 +256,7 @@ func TestReleasePolicyRoundTrip(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "nerv.toml")
 	stage := delivery.Project{
 		VerificationInstructions: "Run smoke checks",
-		BackMergeSettings:        delivery.BackMergeSettings{BackMergeMode: "actions", PRUsage: "allowed", BackMergeMethod: "merge", BackMergeWorkflow: "sync.yml", BackMergeCI: "verify.yml", BackMergeCheck: "quality-check"},
+		BackMergeSettings:        delivery.BackMergeSettings{BackMergeVerification: "nerv_ci", BackMergeMode: "actions", PRUsage: "allowed", BackMergeMethod: "merge", BackMergeWorkflow: "sync.yml", BackMergeCI: "verify.yml", BackMergeCheck: "quality-check"},
 		ProjectID:                "live", RepoID: "shop", DeploymentMode: "record", Policy: &delivery.ReleasePolicy{Repo: "acme/shop", Publication: &delivery.PublicationPolicy{
 			Method: "git_push", Verifier: "actions_commit", EvidenceHost: "git.example.org", Guidance: "Check origin", Target: "acme/site", SSHHost: "github.com", Branch: "www", Workflow: "pages", PublishStep: "게시", Labels: []string{"runner"}, CommitFormat: "site {sha}",
 		}}, Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: delivery.IndependentDeploymentID, Mode: "agent_auto"}}}

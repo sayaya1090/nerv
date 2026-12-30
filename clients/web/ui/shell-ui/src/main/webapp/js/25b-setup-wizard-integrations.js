@@ -403,6 +403,7 @@
         entry.descField.id = descKey;
         entry.prField.id = prKey;
         entry.bmModeField.id = bmModeKey;
+        entry.verificationField.id = `prov-stage-bm-verification-${idx}`;
         entry.bmMethodField.id = bmMethodKey;
         entry.bmWfField.id = bmWfKey;
         entry.bmCiField.id = bmCiKey;
@@ -419,6 +420,7 @@
         fields[descKey] = entry.descField;
         fields[prKey] = entry.prField;
         fields[bmModeKey] = entry.bmModeField;
+        fields[entry.verificationField.id] = entry.verificationField;
         fields[bmMethodKey] = entry.bmMethodField;
         fields[bmWfKey] = entry.bmWfField;
         fields[bmCiKey] = entry.bmCiField;
@@ -558,6 +560,19 @@
         {required: true}
       );
 
+      const verificationField = addSelect(
+        policyGrid, `prov-stage-bm-verification-${idx}`,
+        t("setup.bm.verification", "역병합 검증 방식"),
+        [
+          {value: "github", label: t("setup.bm.github", "GitHub 브랜치 보호")},
+          {value: "nerv_ci", label: t("setup.bm.nerv", "NERV 자체 CI 검증")},
+        ],
+        initial.back_merge_verification || "github", {}
+      );
+      const policyHint = document.createElement("p");
+      policyHint.className = "form-span-full";
+      policyHint.setAttribute("role", "status");
+      policyGrid.append(policyHint);
       const bmMethodWrap = document.createElement("div");
       bmMethodWrap.className = "provision-stage-cond-wrap form-span-full";
       const bmMethodField = addText(
@@ -607,9 +622,18 @@
         const showMethod = effBm === "case" || effBm === "actions";
         const showActions = effBm === "actions";
         bmMethodWrap.hidden = !showMethod;
-        bmActionsGrid.hidden = !showActions;
-        if (!showActions && typeof clearFieldError === "function") {
-          clearFieldError(bmWfField.id);
+        verificationField.disabled = !showMethod;
+        const nerv = showMethod && verificationField.value === "nerv_ci";
+        policyHint.textContent = [
+          nerv && t("setup.bm.warning", "브랜치 보호가 없는 비공개 저장소 전용입니다. 최신 PR 커밋의 지정 워크플로 최신 실행과 필수 검사가 모두 성공해야 합니다. NERV 밖의 직접 push, 강제 push, 수동 병합은 통제할 수 없습니다."),
+          showActions && t("setup.bm.dependencies", "Actions에는 back-merge 환경과 BACK_MERGE_TOKEN 시크릿이 필요합니다. 환경을 사용할 수 없으면 케이스 방식을 선택하세요."),
+          showActions && nerv && t("setup.bm.variable", "NERV_BACK_MERGE_POLICY에서 verification을 nerv_ci로 설정하세요.")
+        ].filter(Boolean).join(" ");
+        policyHint.hidden = !policyHint.textContent;
+        bmWfField.hidden = !showActions;
+        bmActionsGrid.hidden = !(showActions || nerv);
+        if (!showActions && typeof clearFieldError === "function") clearFieldError(bmWfField.id);
+        if (bmActionsGrid.hidden && typeof clearFieldError === "function") {
           clearFieldError(bmCiField.id);
           clearFieldError(bmCheckField.id);
         }
@@ -618,6 +642,7 @@
         syncPolicyVisibility();
         syncStageCapabilityUI();
       });
+      verificationField.addEventListener("change", syncPolicyVisibility);
       bmModeField.addEventListener("change", () => {
         syncPolicyVisibility();
         syncStageCapabilityUI();
@@ -834,6 +859,7 @@
         description: String(descField.value || "").trim(),
         pr_usage: String(prField.value || "").trim(),
         back_merge_mode: String(bmModeField.value || "").trim(),
+        back_merge_verification: verificationField.value,
         back_merge_workflow: String(bmWfField.value || "").trim(),
         back_merge_ci: String(bmCiField.value || "").trim(),
         back_merge_check: String(bmCheckField.value || "").trim(),
@@ -872,7 +898,7 @@
       const entry = {
         row, titleEl: rTitle, upBtn, downBtn, removeBtn: rmBtn,
         idField, nameField, repoField, branchField, envField, connField, upstreamsField, descField,
-        prField, bmModeField, bmMethodField, bmWfField, bmCiField, bmCheckField,
+        prField, bmModeField, verificationField, bmMethodField, bmWfField, bmCiField, bmCheckField,
         advDetails, runnersVal, syncPolicyVisibility, collect,
       };
       stageEntries.push(entry);

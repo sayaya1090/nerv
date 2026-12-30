@@ -301,7 +301,7 @@
           const kindLabel = capState?.stageKind === "generic"
             ? t("setup.stage.kind.genericShort", "범용")
             : t("setup.stage.kind.softwareShort", "소프트웨어");
-          return `[${kindLabel}] ` + plan.stages.map(s => `${s.project_id} (PR:${s.pr_usage} · BM:${s.back_merge_mode})`).join(" → ");
+          return `[${kindLabel}] ` + plan.stages.map(s => `${s.project_id} (PR:${s.pr_usage} · BM:${s.back_merge_mode}${s.back_merge_mode === "disabled" ? "" : " · " + (s.back_merge_verification === "nerv_ci" ? t("setup.bm.nerv", "NERV 자체 CI 검증") : t("setup.bm.github", "GitHub 브랜치 보호"))})`).join(" → ");
         }
         return t("setup.ext.localPreviewNote", "이 확장 항목은 온보딩 미리보기 전용이며 서버 설정 요청에는 전송되지 않습니다.");
       };

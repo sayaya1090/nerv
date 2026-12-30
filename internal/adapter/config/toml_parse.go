@@ -444,6 +444,8 @@ func (p *tomlParser) applyProjectField(key, val string, lineNo int) error {
 		pr.Zone = zone.Zone(strings.TrimSpace(s))
 	case "repo_id":
 		pr.RepoID = strings.TrimSpace(s)
+	case "back_merge_verification":
+		pr.BackMergeVerification = strings.TrimSpace(s)
 	case "back_merge_mode":
 		pr.BackMergeMode = strings.TrimSpace(s)
 	case "pr_usage":
