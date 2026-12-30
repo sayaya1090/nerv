@@ -60,10 +60,14 @@ function connectPlugin(win, root, release, messages, mount) {
     }
     const view = root.ownerDocument.createElement("section");
     root.replaceChildren(view);
+    function mountFailed() {
+      if (!live) return;
+      try { port.postMessage({type:"nerv:mount-failed"}); } finally { close(); }
+    }
     try {
       Promise.resolve(mount(view, {read:() => request("read"), command:body => request("command",body),
-        lang, t, onCleanup})).then(fn => { if (fn) onCleanup(fn); }).catch(close);
-    } catch { close(); }
+        lang, t, onCleanup})).then(fn => { if (fn) onCleanup(fn); }).catch(mountFailed);
+    } catch { mountFailed(); }
   }
   win.addEventListener("message", init);
   const stop = () => {

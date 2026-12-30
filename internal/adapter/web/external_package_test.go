@@ -100,6 +100,12 @@ func TestExternalPlugin(t *testing.T) {
 		return b
 	}
 	main := strings.Replace(string(file("main.go")), "read, nil", "read, command", 1)
+	// Exercise a rejected SDK mount in the same signed browser fixture.
+	ui := strings.Replace(string(file("ui.js")), "let active = true;", `if (t("title") === messages.ko.title) throw Error("mount failed");
+  let active = true;`, 1)
+	if err := os.WriteFile(filepath.Join(project, "ui.js"), []byte(ui), 0600); err != nil {
+		t.Fatal(err)
+	}
 	main = strings.Replace(main, "return host.Workspace(), nil", `
  if host.Workspace().Name=="Crash" {panic("test")}
  if host.Workspace().Name=="Slow" {for{}}
@@ -163,7 +169,7 @@ func command(h *plugin.Host, body json.RawMessage)(any,error){
 	}
 	m.SHA256 = fmt.Sprintf("%x", sha256.Sum256(broken))
 	b, _ = json.Marshal(m)
-	if err = s.LoadExternal(t.Context(), pin, m.Version, b, ed25519.Sign(priv, b), broken); err == nil || len(s.packages) != 0 {
+	if err = s.LoadExternal(t.Context(), pin, m.Version, b, ed25519.Sign(priv, b), broken); err != pluginruntime.ErrFailed || len(s.packages) != 0 {
 		t.Fatal("partial registration", err)
 	}
 	if err = load(); err != nil {
@@ -277,7 +283,23 @@ func command(h *plugin.Host, body json.RawMessage)(any,error){
 		time.Sleep(time.Millisecond)
 	}
 	call("one", prefix+"read", "", 429)
-	act("one", "disable")
+	expectRefresh := func(ws string, change func()) {
+		t.Helper()
+		frames := make(chan any, 1)
+		s.stream.feeds[zone.Secure] = &zoneFeed{listeners: map[chan any]struct{}{frames: {}}}
+		defer delete(s.stream.feeds, zone.Secure)
+		change()
+		select {
+		case frame := <-frames:
+			hint, ok := frame.(CapabilityUpdated)
+			if !ok || hint.Type != "capability.updated" || hint.WorkspaceID != ws || hint.Zone != "secure" {
+				t.Fatal(frame)
+			}
+		default:
+			t.Fatal("missing capability refresh", ws)
+		}
+	}
+	expectRefresh("one", func() { act("one", "disable") })
 	for range 2 {
 		select {
 		case code := <-done:
@@ -288,7 +310,31 @@ func command(h *plugin.Host, body json.RawMessage)(any,error){
 			t.Fatal("worker still active")
 		}
 	}
-	call("one", prefix+"read", "", 403)
+	assertRevoked := func(ws string, absent bool) {
+		t.Helper()
+		call(ws, prefix+"read", "", 403)
+		call(ws, prefix+"command", "{}", 403)
+		for _, resource := range []string{"frame.html", "module-session"} {
+			call(ws, prefix+resource+"?zone=secure&v="+cat.Revision, "", 403)
+		}
+		var snapshot CapabilityCatalog
+		if err := json.Unmarshal(call(ws, capabilitiesPath, "", 200).Body.Bytes(), &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range snapshot.Features {
+			if f.ID == m.ID && (absent || f.EffectiveState == "enabled") {
+				t.Fatalf("%s: stale capability %s", ws, f.EffectiveState)
+			}
+		}
+		key := approvalKey{port.FeatureScope{Node: "local", Zone: zone.Secure, Workspace: ws}, m.ID}
+		if _, ok := s.featureApprovals[key]; ok {
+			t.Fatal("stale approval", ws)
+		}
+		if _, ok := s.executionGrants.Load(key); ok {
+			t.Fatal("stale grant", ws)
+		}
+	}
+	assertRevoked("one", false)
 	call("two", prefix+"read", "", 200)
 	// Load an independent SDK release into the same host before forcing failures.
 	project = filepath.Join(dir, "other")
@@ -309,21 +355,37 @@ func command(h *plugin.Host, body json.RawMessage)(any,error){
 	for _, ws := range []string{"crash", "slow"} {
 		act(ws, "install")
 		act(ws, "enable")
-		call(ws, prefix+"read", "", 503)
-		call(ws, prefix+"read", "", 403)
+		expectRefresh(ws, func() { call(ws, prefix+"read", "", 503) })
+		assertRevoked(ws, false)
 		call("two", prefix+"read", "", 200)
 		call("two", "/api/packages/ext-other/read", "", 200)
 	}
-	act("", "deny")
-	call("two", prefix+"read", "", 403)
+	expectRefresh("", func() { act("", "deny") })
+	assertRevoked("two", false)
 	act("", "allow")
+	assertRevoked("two", false)
 	act("one", "enable")
-	s.UnregisterPackage(m.ID)
-	call("one", prefix+"read", "", 403)
+	expectRefresh("one", func() { act("one", "remove") })
+	assertRevoked("one", false)
+	act("one", "install")
+	assertRevoked("one", false)
+	act("one", "enable")
+	expectRefresh("one", func() {
+		if !s.UnregisterPackage(m.ID) {
+			t.Fatal("unregister")
+		}
+	})
+	assertRevoked("one", true)
+	// Match the watcher's revoke-before-replace sequence.
+	if err := s.LoadExternal(t.Context(), pin, m.Version, b, ed25519.Sign(priv, b), broken); err != pluginruntime.ErrFailed {
+		t.Fatal("expected replacement to fail in the worker", err)
+	}
+	assertRevoked("one", true)
+	call("two", "/api/packages/ext-other/read", "", 200)
 	if err = load(); err != nil {
 		t.Fatal(err)
 	}
-	call("one", prefix+"read", "", 403)
+	assertRevoked("one", false)
 	act("one", "enable")
 	call("one", prefix+"read", "", 200)
 	// Prepare independent signed releases with a real SDK backend. An
