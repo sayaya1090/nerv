@@ -5,6 +5,26 @@ const os = require("node:os");
 const path = require("node:path");
 const {spawnSync} = require("node:child_process");
 
+test("integrated QA rejects missing and partial document packages before running Go", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "package-candidate-"));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  const script = "scripts/verify-document-package.py";
+  fs.mkdirSync(path.join(root, "scripts"));
+  fs.copyFileSync(path.resolve(__dirname, "../../../..", script), path.join(root, script));
+  const pkg = path.join(root, "internal/adapter/documentapproval");
+  fs.mkdirSync(pkg, {recursive: true});
+  for (const partial of [false, true]) {
+    if (partial) fs.writeFileSync(path.join(pkg, "package.go"), "package documentapproval");
+    const result = spawnSync("python3", [script], {cwd: root, encoding: "utf8"});
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /BLOCKED: document-approval package missing from candidate/);
+    assert.equal(result.stderr.includes("documentapproval/package.go"), !partial);
+    assert.match(result.stderr, /documentapproval\/bundle\.mjs/);
+    assert.match(result.stderr, /document_package_test\.go/);
+    assert.match(result.stderr, /document-package\.cjs/);
+  }
+});
+
 test("CI demo smoke serves the selected base, preserves failures and closes the server", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "smoke-fixture-"));
   const dir = path.join(root, "clients/web/ui");
