@@ -109,7 +109,7 @@ function loadMergedI18n(lang) {
   return { ...base, ...agents };
 }
 
-async function openDashboard(browser, { width, height, theme = 'dark', lang = 'ko' }) {
+async function openScreen(browser, { routePath = '/dashboard', width, height, theme = 'dark', lang = 'ko' }) {
   const context = await browser.newContext({
     locale: lang === 'en' ? 'en-US' : 'ko-KR',
     viewport: { width, height },
@@ -184,7 +184,7 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     return route.fulfill({ path: path.join(WEB_ROOT, 'index.html') });
   });
 
-  await page.goto(`${ORIGIN}/dashboard`, { waitUntil: 'load' });
+  await page.goto(`${ORIGIN}${routePath}`, { waitUntil: 'load' });
   await page.waitForFunction(() => {
     const b = document.getElementById('connect');
     return Boolean(b && !b.disabled && window.NervWorkloadModel);
@@ -203,111 +203,127 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
   return { context, page };
 }
 
+async function verifyScreen(browser, screenName, routePath) {
+  // 1. Desktop Dark (KO) — verify all 4 ratio states & descriptions
+  const deskDark = await openScreen(browser, { routePath, width: 1440, height: 900, theme: 'dark', lang: 'ko' });
+  const deskMetrics = await deskDark.page.evaluate(() => {
+    const getRow = (id) => {
+      const tr = document.querySelector(`.workload-matrix-row[data-seat-workload="${id}"]`);
+      return {
+        desc: tr?.querySelector('.workload-role-desc')?.textContent?.trim() || '',
+        ratioState: tr?.querySelector('.workload-ratio-block')?.getAttribute('data-ratio-state') || '',
+        ratioTitle: tr?.querySelector('.workload-ratio-title')?.textContent?.trim() || '',
+        ratioMinutes: tr?.querySelector('.workload-ratio-minutes')?.textContent?.trim() || '',
+        minutesHidden: tr?.querySelector('.workload-ratio-minutes')?.hasAttribute('hidden') || false,
+        barAria: tr?.querySelector('.workload-bar')?.getAttribute('aria-label') || '',
+        caseWidth: tr?.querySelector('.workload-bar-cases')?.style?.width || '',
+        routineWidth: tr?.querySelector('.workload-bar-routines')?.style?.width || '',
+        caseText: tr?.querySelector('.workload-ratio-item[data-kind="case"] .workload-ratio-text')?.textContent?.trim() || '',
+        routineText: tr?.querySelector('.workload-ratio-item[data-kind="routine"] .workload-ratio-text')?.textContent?.trim() || '',
+        legendHidden: tr?.querySelector('.workload-ratio-legend')?.hasAttribute('hidden') || false,
+        emptyHidden: tr?.querySelector('.workload-ratio-empty')?.hasAttribute('hidden') || false,
+        emptyText: tr?.querySelector('.workload-ratio-empty')?.textContent?.trim() || ''
+      };
+    };
+    return {
+      overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+      mixed: getRow('orders-api'),
+      casesOnly: getRow('cases-only-seat'),
+      routinesOnly: getRow('routines-only-seat'),
+      empty: getRow('empty-idle-seat')
+    };
+  });
+
+  assert.equal(deskMetrics.overflowX, false, `[${screenName}] Desktop must not overflow horizontally`);
+  assert.equal(deskMetrics.mixed.desc, '주문 생성·결제 연동·정산 API 구현 및 장애 대응');
+  assert.equal(deskMetrics.mixed.ratioState, 'mixed');
+  assert.equal(deskMetrics.mixed.caseWidth, '75%');
+  assert.equal(deskMetrics.mixed.routineWidth, '25%');
+  assert.match(deskMetrics.mixed.caseText, /6건.*75%/);
+  assert.match(deskMetrics.mixed.routineText, /2건.*25%/);
+  assert.match(deskMetrics.mixed.ratioMinutes, /215분/);
+
+  assert.match(deskMetrics.casesOnly.desc, /수행 중:.*스트림 재연결 커서 복구 검증/);
+  assert.equal(deskMetrics.casesOnly.ratioState, 'cases-only');
+  assert.equal(deskMetrics.casesOnly.caseWidth, '100%');
+  assert.equal(deskMetrics.casesOnly.routineWidth, '0%');
+
+  assert.match(deskMetrics.routinesOnly.desc, /활성 루틴 3건 담당/);
+  assert.equal(deskMetrics.routinesOnly.ratioState, 'routines-only');
+  assert.equal(deskMetrics.routinesOnly.caseWidth, '0%');
+  assert.equal(deskMetrics.routinesOnly.routineWidth, '100%');
+
+  assert.match(deskMetrics.empty.desc, /담당 역할: qa-verifier/);
+  assert.equal(deskMetrics.empty.ratioState, 'empty');
+  assert.equal(deskMetrics.empty.legendHidden, true);
+  assert.equal(deskMetrics.empty.emptyHidden, false);
+  assert.equal(deskMetrics.empty.minutesHidden, true);
+  assert.match(deskMetrics.empty.emptyText, /선택 기간 내 활동 없음/);
+
+  if (CAPTURE_DIR) {
+    await deskDark.page.screenshot({ path: path.join(CAPTURE_DIR, `case-1396-${screenName}-desktop-dark-ko.png`) });
+  }
+  await deskDark.context.close();
+
+  // 2. Desktop Light (EN) — verify English i18n & light theme
+  const deskLightEn = await openScreen(browser, { routePath, width: 1440, height: 900, theme: 'light', lang: 'en' });
+  const enCheck = await deskLightEn.page.evaluate(() => ({
+    ratioTitle: document.querySelector('.workload-matrix-row[data-seat-workload="orders-api"] .workload-ratio-title')?.textContent?.trim() || '',
+    emptyText: document.querySelector('.workload-matrix-row[data-seat-workload="empty-idle-seat"] .workload-ratio-empty')?.textContent?.trim() || '',
+    fallbackDesc: document.querySelector('.workload-matrix-row[data-seat-workload="routines-only-seat"] .workload-role-desc')?.textContent?.trim() || ''
+  }));
+  assert.equal(enCheck.ratioTitle, 'Case · Routine mix');
+  assert.equal(enCheck.emptyText, 'No activity in selected period');
+  assert.match(enCheck.fallbackDesc, /Owns 3 active routines/);
+  if (CAPTURE_DIR) {
+    await deskLightEn.page.screenshot({ path: path.join(CAPTURE_DIR, `case-1396-${screenName}-desktop-light-en.png`) });
+  }
+  await deskLightEn.context.close();
+
+  // 3. Mobile Dark (390x844, KO) — verify mobile card layout & zero horizontal overflow
+  const mobDark = await openScreen(browser, { routePath, width: 390, height: 844, theme: 'dark', lang: 'ko' });
+  const mobMetrics = await mobDark.page.evaluate(() => {
+    const head = document.querySelector('.workload-matrix-row[data-seat-workload="orders-api"] th.workload-row-head');
+    const desc = head?.querySelector('.workload-role-desc');
+    const ratio = head?.querySelector('.workload-ratio-block');
+    const hr = head?.getBoundingClientRect();
+    const dr = desc?.getBoundingClientRect();
+    const rr = ratio?.getBoundingClientRect();
+    return {
+      overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+      descVisible: (dr?.height || 0) > 10,
+      ratioVisible: (rr?.height || 0) > 20,
+      ratioInsideHead: !!(hr && rr && rr.right <= hr.right + 1)
+    };
+  });
+  assert.equal(mobMetrics.overflowX, false, `[${screenName}] Mobile must not overflow horizontally`);
+  assert.equal(mobMetrics.descVisible, true, `[${screenName}] Mobile companion description must be visible`);
+  assert.equal(mobMetrics.ratioVisible, true, `[${screenName}] Mobile ratio block must be visible`);
+  assert.equal(mobMetrics.ratioInsideHead, true, `[${screenName}] Mobile ratio block must fit within row head`);
+  if (CAPTURE_DIR) {
+    await mobDark.page.screenshot({ path: path.join(CAPTURE_DIR, `case-1396-${screenName}-mobile-dark-ko.png`) });
+  }
+  await mobDark.context.close();
+
+  // 4. Mobile Light (390x844, EN)
+  const mobLightEn = await openScreen(browser, { routePath, width: 390, height: 844, theme: 'light', lang: 'en' });
+  const mobLightOk = await mobLightEn.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+  assert.equal(mobLightOk, true, `[${screenName}] Mobile light EN must not overflow horizontally`);
+  if (CAPTURE_DIR) {
+    await mobLightEn.page.screenshot({ path: path.join(CAPTURE_DIR, `case-1396-${screenName}-mobile-light-en.png`) });
+  }
+  await mobLightEn.context.close();
+}
+
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
-    // 1. Desktop Dark (KO) — verify all 4 ratio states & descriptions
-    const deskDark = await openDashboard(browser, { width: 1440, height: 900, theme: 'dark', lang: 'ko' });
-    const deskMetrics = await deskDark.page.evaluate(() => {
-      const getRow = (id) => {
-        const tr = document.querySelector(`.workload-matrix-row[data-seat-workload="${id}"]`);
-        return {
-          desc: tr?.querySelector('.workload-role-desc')?.textContent?.trim() || '',
-          ratioState: tr?.querySelector('.workload-ratio-block')?.getAttribute('data-ratio-state') || '',
-          ratioTitle: tr?.querySelector('.workload-ratio-title')?.textContent?.trim() || '',
-          ratioMinutes: tr?.querySelector('.workload-ratio-minutes')?.textContent?.trim() || '',
-          minutesHidden: tr?.querySelector('.workload-ratio-minutes')?.hasAttribute('hidden') || false,
-          barAria: tr?.querySelector('.workload-bar')?.getAttribute('aria-label') || '',
-          caseWidth: tr?.querySelector('.workload-bar-cases')?.style?.width || '',
-          routineWidth: tr?.querySelector('.workload-bar-routines')?.style?.width || '',
-          caseText: tr?.querySelector('.workload-ratio-item[data-kind="case"] .workload-ratio-text')?.textContent?.trim() || '',
-          routineText: tr?.querySelector('.workload-ratio-item[data-kind="routine"] .workload-ratio-text')?.textContent?.trim() || '',
-          legendHidden: tr?.querySelector('.workload-ratio-legend')?.hasAttribute('hidden') || false,
-          emptyHidden: tr?.querySelector('.workload-ratio-empty')?.hasAttribute('hidden') || false,
-          emptyText: tr?.querySelector('.workload-ratio-empty')?.textContent?.trim() || ''
-        };
-      };
-      return {
-        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
-        mixed: getRow('orders-api'),
-        casesOnly: getRow('cases-only-seat'),
-        routinesOnly: getRow('routines-only-seat'),
-        empty: getRow('empty-idle-seat')
-      };
-    });
-
-    assert.equal(deskMetrics.overflowX, false, 'Desktop must not overflow horizontally');
-    assert.equal(deskMetrics.mixed.desc, '주문 생성·결제 연동·정산 API 구현 및 장애 대응');
-    assert.equal(deskMetrics.mixed.ratioState, 'mixed');
-    assert.equal(deskMetrics.mixed.caseWidth, '75%');
-    assert.equal(deskMetrics.mixed.routineWidth, '25%');
-    assert.match(deskMetrics.mixed.caseText, /6건.*75%/);
-    assert.match(deskMetrics.mixed.routineText, /2건.*25%/);
-    assert.match(deskMetrics.mixed.ratioMinutes, /215분/);
-
-    assert.match(deskMetrics.casesOnly.desc, /수행 중:.*스트림 재연결 커서 복구 검증/);
-    assert.equal(deskMetrics.casesOnly.ratioState, 'cases-only');
-    assert.equal(deskMetrics.casesOnly.caseWidth, '100%');
-    assert.equal(deskMetrics.casesOnly.routineWidth, '0%');
-
-    assert.match(deskMetrics.routinesOnly.desc, /활성 루틴 3건 담당/);
-    assert.equal(deskMetrics.routinesOnly.ratioState, 'routines-only');
-    assert.equal(deskMetrics.routinesOnly.caseWidth, '0%');
-    assert.equal(deskMetrics.routinesOnly.routineWidth, '100%');
-
-    assert.match(deskMetrics.empty.desc, /담당 역할: qa-verifier/);
-    assert.equal(deskMetrics.empty.ratioState, 'empty');
-    assert.equal(deskMetrics.empty.legendHidden, true);
-    assert.equal(deskMetrics.empty.emptyHidden, false);
-    assert.equal(deskMetrics.empty.minutesHidden, true);
-    assert.match(deskMetrics.empty.emptyText, /선택 기간 내 활동 없음/);
-
-    if (CAPTURE_DIR) {
-      await deskDark.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1396-after-desktop-1440.png') });
+    await verifyScreen(browser, 'dashboard', '/dashboard');
+    const hasCompiledAgents = fs.existsSync(path.join(WEB_ROOT, 'agents', 'agents.nocache.js'));
+    if (hasCompiledAgents) {
+      await verifyScreen(browser, 'agents', '/agents');
     }
-    await deskDark.context.close();
-
-    // 2. Desktop Light (EN) — verify English i18n & light theme
-    const deskLightEn = await openDashboard(browser, { width: 1440, height: 900, theme: 'light', lang: 'en' });
-    const enCheck = await deskLightEn.page.evaluate(() => ({
-      ratioTitle: document.querySelector('.workload-matrix-row[data-seat-workload="orders-api"] .workload-ratio-title')?.textContent?.trim() || '',
-      emptyText: document.querySelector('.workload-matrix-row[data-seat-workload="empty-idle-seat"] .workload-ratio-empty')?.textContent?.trim() || '',
-      fallbackDesc: document.querySelector('.workload-matrix-row[data-seat-workload="routines-only-seat"] .workload-role-desc')?.textContent?.trim() || ''
-    }));
-    assert.equal(enCheck.ratioTitle, 'Case · Routine mix');
-    assert.equal(enCheck.emptyText, 'No activity in selected period');
-    assert.match(enCheck.fallbackDesc, /Owns 3 active routines/);
-    if (CAPTURE_DIR) {
-      await deskLightEn.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1396-after-desktop-light-en.png') });
-    }
-    await deskLightEn.context.close();
-
-    // 3. Mobile Dark (390x844, KO) — verify mobile card layout & zero horizontal overflow
-    const mobDark = await openDashboard(browser, { width: 390, height: 844, theme: 'dark', lang: 'ko' });
-    const mobMetrics = await mobDark.page.evaluate(() => {
-      const head = document.querySelector('.workload-matrix-row[data-seat-workload="orders-api"] th.workload-row-head');
-      const desc = head?.querySelector('.workload-role-desc');
-      const ratio = head?.querySelector('.workload-ratio-block');
-      const hr = head?.getBoundingClientRect();
-      const dr = desc?.getBoundingClientRect();
-      const rr = ratio?.getBoundingClientRect();
-      return {
-        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
-        descVisible: (dr?.height || 0) > 10,
-        ratioVisible: (rr?.height || 0) > 20,
-        ratioInsideHead: !!(hr && rr && rr.right <= hr.right + 1)
-      };
-    });
-    assert.equal(mobMetrics.overflowX, false, 'Mobile dashboard must not overflow horizontally');
-    assert.equal(mobMetrics.descVisible, true, 'Mobile companion description must be visible');
-    assert.equal(mobMetrics.ratioVisible, true, 'Mobile ratio block must be visible');
-    assert.equal(mobMetrics.ratioInsideHead, true, 'Mobile ratio block must fit within row head');
-    if (CAPTURE_DIR) {
-      await mobDark.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1396-after-mobile-390.png') });
-    }
-    await mobDark.context.close();
-
-    console.log('CASE-NERV-1396 browser regression PASSED (desktop dark/light KO/EN + mobile 390x844 + 4 ratio states)');
+    console.log(`CASE-NERV-1396 browser regression PASSED (screens: dashboard${hasCompiledAgents ? '+agents' : ''}, desktop/mobile, dark/light, KO/EN, 4 ratio states)`);
   } finally {
     await browser.close();
   }
