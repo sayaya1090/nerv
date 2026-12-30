@@ -52,6 +52,7 @@
 | **피드백/이슈/릴리즈** | `feedback.recorded` | 출처 구역 원장 (`feedback_id`, `channel`, `origin_zone`, `external_sourced`, `external_ref`, `external_url`, `summary`, `linked_issue_id`) |
 | | `issue.opened` | 해당 구역 원장 (`issue_id`, `external_ref`, `external_url`, `external_pr_refs[]`, `external_pr_urls[]`, `title`, `kind`, `severity`, `status`, `feedback_ids[]`, `target_release_id`) |
 | | `issue.handling_set` | 운영자가 지정한 처리 유형. 빈 값이면 자동 분류로 복귀 (`issue_id`, `handling`) |
+| | `issue.dependencies.updated` | GitHub 정방향·역방향 관계 스냅샷과 조회 실패 상태. 이슈 키는 커넥터와 저장소를 포함한 참조의 해시다. |
 | | `issue.updated` | 해당 구역 원장 (`issue_id`, `status`, `active_case_id`, `target_release_id`) |
 | | `stage.generic_changed` | secure 전역 원장. workspace_id와 id별 문서 검토·승인·승격 명령, expected_revision과 인증된 actor. 릴리즈 상태 변경 없음 |
 | | `release.planned` | 해당 구역 원장 (`release_id`, `version`, `freeze_date`, `release_date`, `test_schedule[]`, `deployment`) |
@@ -60,6 +61,7 @@
 | | `release.deployed` | 해당 구역 원장 (`release_id`, `version`, `candidate_sha`, `deploy_decision_id`) |
 | | `release.rolled_back` | 해당 구역 원장 (`release_id`, `rolled_back_to_ref`, `rolled_back_at`, `reason`, `actor`) |
 | | `release.doc_published` | 대상 문서 구역 원장 (`entity_kind: "release"`, `entity_id`, `provider`: `obsidian`\|`confluence`, `source_name`, `doc_id`, `version`, `url`, `rel_path`, `sha256`, `authority: "release_notes_draft"`, `preserved_existing`) |
+| | `case.dependencies.updated` | `case_id`, `workspace_id`, `prerequisite_cases` 전체 교체. 구역 원장 순번으로 동시 변경을 거부한다. 스트림 구독자는 그래프를 재조회한다. |
 | | `release.pr_merged` | `release_id`, `case_id`, `connector`, `repo`, `pr_number`, `pr_url`, `merge_method`, `merge_sha`, `merged` (릴리즈 준비 단계에서 포함 케이스 PR을 머지하고 감사 기록을 남김) |
 | **런타임 구성 감사** | `runtime.configured` | **`secure` 전역 원장** (`deployment_tier`, `config_sha256`, `scheduler_enabled`, `changed_sections[]` — 웹 설정 저장 감사 기록) |
 | **에이전트 조직 최적화 제안** | `org.proposal.created` | 해당 구역 전역 원장 (`proposal_id`, `version: 1`, `scope`, `snapshot_id`, `action_kind`, `alternatives[]`, `proposed_config`, `config_hash`, `target_node`) |
@@ -871,6 +873,8 @@
 | `GET /api/open/hub` | 물리 분리된 `ledger/open/global.jsonl`만 읽어 공개/외부 산출물만 반환합니다 (`secure` 메타데이터 및 `declassified_from_uri` 비노출). |
 | `POST /api/declassify` | `secure` 관리자 전용 공개 요약본 결정론적 스캐너 검증 및 `declassify` 결정 카드 상정 엔드포인트입니다. |
 | `GET /api/seats?zone=secure\|open` | 열람 구역에서 조회 가능한 활성 담당 에이전트(`Seat`) 맵, 에이전트 지식(`dossiers`, `active_tokens`) 및 담당 에이전트별 멀티세션 질의응답 스레드를 반환합니다. |
+| `GET /api/seats?zone=secure&dock=summary` | 독 전용 선택 조회. 기존 `active_runs`, `other_workspace_runs`, `preferred_sessions`와 좌석별 `dock_index`를 반환합니다. 본문 없이 메시지 순서대로 `k`(질문 q 또는 확정된 답변·오류 a로 시작하는 범위별 키), `v`(변경 판별값), 선택적 `r`(응답 요청 ID)을 제공합니다. 최초 스냅샷은 읽음으로 두고 곧바로 이어지는 요약 조회로 요청 중 도착한 응답을 확인합니다. 같은 접속에서 스트림 갱신·재연결 시 처음 보는 답변 키만 한 번 집계합니다. |
+| `GET /api/seats?zone=secure&dock=history&seat_id={seat}&session_id={preferred}` | 해당 좌석의 공유 대화, 본인의 개인 대화와 열람 가능한 케이스를 합쳐 최근 메시지 10개를 시간순으로 반환합니다. `session_id` 생략 시 서버가 해당 좌석의 선호 세션을 적용합니다. 질문·응답은 각각 1개이며 `messages[].role`은 `user` 또는 `assistant`입니다. `messages[].inquiry`는 해당 메시지 본문만 담습니다. `has_more`이면 `before={next_before}`로 직전 20개를 조회합니다. `before` 대신 `keys`에 쉼표로 구분한 키 20개까지 지정할 수 있습니다. 매번 구역·워크스페이스·사용자 권한을 검사하며 잘못된 좌석·세션은 404, 만료된 커서는 409입니다. |
 | `GET /api/seats?zone=secure&output_run={run_id}&offset=0` | 독에서 보이는 실행의 마스킹된 로그를 처음부터 읽습니다. `archive_bytes`는 64 KiB 초과 시 저장한 전체 바이트 수이며 미생성 시 생략하고 저장 실패 시 -1입니다. 응답 `{text, next, total}`의 UTF-8 본문은 최대 64 KiB입니다. 다음 요청은 `offset=next`와 첫 응답의 `total`을 전달하고 `next == total`이면 종료합니다. 매번 같은 워크스페이스·세션 권한을 검사합니다. 진행 중 새 출력은 다시 열면 조회됩니다. `report_truncated`는 별도 케이스 보고서가 발췌됐다는 표시입니다. |
 | `POST /api/seats` | `secure` 관리자 전용 신규 담당 에이전트(`Seat`) 등록 엔드포인트입니다 (`repo_id` 및 `model` 정합성 선검증). |
 | `POST /api/seats/{seatID}/ask` | `secure` 관리자 전용 대기 중인 담당 에이전트 대상 멀티세션(`session_id`) 읽기 전용 질문 엔드포인트입니다. |
@@ -957,6 +961,20 @@
 - 서버는 노드 사용자 파일 옆에 범위별 개인 설정을 저장합니다. 배정·추천·스케줄링과 접근 권한에는 영향을 주지 않습니다.
 
 ---
+
+### 일반 케이스 선행 관계 (#1317, #1318)
+
+- `GET /api/cases/{caseID}/dependencies?zone=secure&workspace_id=...`는 같은 구역·워크스페이스의 그래프와 편집 이력을 반환한다. 케이스 검색은 기존 `GET /api/cases`를 사용하며 각 행에 `dependency_waiting`, `dependency_remaining`이 있다.
+- 같은 경로에 운영자가 `POST`로 `{"prerequisite_cases":["CASE-NERV-1312","CASE-NERV-1313"],"expected_revision":"GET에서 받은 revision","preview":true}`를 보내 영향을 확인한다. 저장할 때 같은 revision으로 `preview:false`를 보낸다. 배열은 직접 선행 전체를 교체하고 빈 배열은 모두 해제한다. 이슈 본문과 Pact의 선행 조건은 독립적이다. 최초 실행 전에 편집하려면 생성 시 `auto_investigate:false`를 사용한다.
+- `case_id`, `revision`, `prerequisite_cases`, `history`, `affected_cases`와 함께 `nodes[].{id,title,state,satisfied,reason,prs}`, `prs[].{number,url,target_branch,merged}`, `edges[].{from,to}`를 반환한다. 간선 방향은 선행에서 후속이다. `remaining`은 직간접 미충족 선행 수, `waiting`은 차단 여부, `auto_resume`은 자동 재개를 기다리는 실행 요청이 있는지 나타낸다.
+- `GET /api/releases/{releaseID}/dependencies`는 포함 케이스에서 선행 방향으로 탐색한다. `in_release`로 포함 여부를 구분하고 `blocking_paths[].{case_ids,reason}`는 미충족 선행부터 포함 케이스까지 한 쌍당 최단 경로 하나를 제시한다. 접근할 수 없는 대상의 ID·내용은 제외한다.
+- GitHub의 `blocked_by`와 `blocking`을 선행 → 후속 방향으로 합친다. 본문과 댓글은 관계의 근거가 아니다. `edges[].sources`는 `["manual"]`, `["github"]` 또는 `["manual","github"]`다. GET·POST의 `prerequisite_cases`는 수동 목록만 나타낸다. 외부 관계 편집은 GitHub에서 한다.
+- 그래프 노드와 목록의 `dependency_sync`는 `synced` 또는 `unknown`이며 해당 사항이 없으면 생략한다. `dependency_unlinked`는 연결할 수 없는 선행 수다. `dependency_reason`의 `github_unlinked`, `github_unknown`, `cycle`은 각각 케이스 미연결, 조회 미확인, 순환 차단이다. 비인가 대상의 식별자와 URL은 전달하지 않는다. 관계 변경 시 스트림에서 `case.dependencies.updated` 또는 워크스페이스의 `stream.resync`를 받으면 다시 조회한다.
+- GitHub 이슈와 케이스 연결 시 `case.dependencies.updated` 재조회 신호에는 스트림 순번과 대상 정보가 없다. 뒤이어 오는 이슈 이벤트의 순번으로 재연결 위치를 갱신한다. 관계 자체의 변경은 해당 원장 이벤트 순번을 사용한다. 같은 케이스 쌍의 두 출처 중 하나를 제거하면 나머지 출처의 조건이 계속 적용된다.
+- 본문 변경 없이도 커넥터별 기존 이슈를 한 번에 최대 20개씩 순환 조회하고 수집한 이슈도 검사한다. 한 방향이라도 조회에 실패하면 마지막 관계를 보존하고 재조회까지 대기한다. 양쪽에서 관측한 관계는 양쪽에서 사라진 뒤 해제된다. 다른 커넥터나 구역으로 연결하지 않는다. GitHub 종료 여부와 별개로 기존 완료 및 대상 브랜치 병합 기준을 적용한다.
+- 자기 참조·순환은 400 `cycle`과 시작점으로 돌아오는 경로 `cycle[]`, 중복은 400 `duplicate`, 경합은 409 `revision_conflict`를 반환한다. 권한 부족은 403 또는 404다. 스트림의 `case.dependencies.updated`, `case.dispatch`, `hill.moved`, `release.pr_merged` 수신 시 조회를 갱신한다.
+- 선행은 `verified`여야 한다. 모든 연결 PR의 실시간 병합 여부, 대상 브랜치, 고정한 head 및 병합 커밋의 브랜치 포함을 확인한다. PR이 없으면 현재 담당이 확인된 읽기 전용 좌석이고 기본·추가 도구 모두 쓰기 권한이 없는 경우만 인정한다. 종료·중단·보류·확인 불가 상태는 계속 차단한다.
+- 기본 `POST /api/cases/{caseID}/solve`는 선행 조건이 남으면 202 `dependency_wait`로 응답한다. 대기 중 실행 슬롯은 사용하지 않는다. 재기동 및 10초 주기 재평가에서 실행 가능한 요청만 대기 원장 순번으로 한 번 인수한다. 보류·승인 관문은 자동 해제하지 않는다. 일회성 지시·별도 대상·초기화 및 명시적 조사·Pact 실행은 대기 시 409로 거부하며 원래 입력으로 다시 요청해야 한다.
 
 ## 10. 승인 대상 고정, 일회성 소비, 중단 복구 및 경합 수용 기준
 

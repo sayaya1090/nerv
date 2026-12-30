@@ -92,6 +92,9 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
 		return nil, err
 	}
+	if err := s.WaitForDependencies(ctx, c); err != nil {
+		return nil, err
+	}
 	if req.Dispatch.ResumeSeq != 0 && (c.Interrupted || c.Aborted || c.State != caseflow.Coordinating || c.AssignedSeat != req.SeatID || c.AssignedSession != req.SessionID || hasUnresolvedBlockingDecision(c) || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived) {
 		return nil, errResumeChanged
 	}
@@ -112,7 +115,7 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 			return nil, errors.New("수정 배정 또는 상태가 변경되었습니다. 담당자와 수신함을 확인하세요")
 		}
 	}
-	if req.Dispatch.ResumeSeq == 0 && c.State != caseflow.Verified && req.Prompt == "" && !req.ResetFresh && req.ConflictHeadBranch == "" && req.TargetBranch == "" && (req.SeatID == "" || req.SeatID == c.AssignedSeat) {
+	if operatorHold(c, events) == "" && req.Dispatch.ResumeSeq == 0 && c.State != caseflow.Verified && req.Prompt == "" && !req.ResetFresh && req.ConflictHeadBranch == "" && req.TargetBranch == "" && (req.SeatID == "" || req.SeatID == c.AssignedSeat) {
 		result, err := s.reconcileCheckpoint(ctx, c, events, false, 0)
 		if err != nil {
 			return nil, err
@@ -468,12 +471,13 @@ func (s *Service) escalateAutonomousClarify(
 	if out.QuestionText != "" {
 		clarifyText = out.QuestionText
 	}
-	if err := s.EscalateCaseForAgentClarify(ctx, c.ID, seatID, sessID, spentMinutes, clarifyText, caseflow.NativeQuestionRef{
+	nextState, err := s.requestTurnClarification(ctx, c.ID, seatID, sessID, spentMinutes, clarifyText, caseflow.NativeQuestionRef{
 		NextTurn:  true,
 		SessionID: sessID,
 		RunID:     runID,
 		StepID:    stepID,
-	}); err != nil {
+	})
+	if err != nil {
 		return AutonomousSolveResult{}, err
 	}
 	return AutonomousSolveResult{
@@ -483,7 +487,7 @@ func (s *Service) escalateAutonomousClarify(
 		Mode:               "execute",
 		Output:             out.Text,
 		MergeCommitSHA:     mergeSHA,
-		ResultingHillState: caseflow.BlockedOnDecision,
+		ResultingHillState: nextState,
 		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
 	}, nil
 }

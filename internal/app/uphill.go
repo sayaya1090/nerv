@@ -39,6 +39,7 @@ type InvestigateRequest struct {
 
 // InvestigateResult reports the outcome, recalled memory tokens, and resulting HillState of an Uphill turn.
 type InvestigateResult struct {
+	cell               port.Cell
 	liveChat           bool
 	NeedsUserInput     bool               `json:"needs_user_input,omitempty"`
 	AwaitingRemotePeer bool               `json:"awaiting_remote_peer,omitempty"`
@@ -68,6 +69,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	}
 	if err := authorizeWork(ctx, c.WorkspaceID, c.ID); err != nil {
 		return InvestigateResult{}, err
+	}
+	if s.DependencyRemaining(ctx, c) > 0 {
+		return InvestigateResult{}, ErrDependenciesPending
 	}
 	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
 		return InvestigateResult{}, err
@@ -310,7 +314,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		return InvestigateResult{}, err
 	}
 
-	return InvestigateResult{liveChat: liveChat, RunID: runID, QuestionText: out.QuestionText,
+	return InvestigateResult{cell: workCell, liveChat: liveChat, RunID: runID, QuestionText: out.QuestionText,
 		CaseID:    c.ID,
 		SeatID:    seat.SeatID,
 		SessionID: sessID,

@@ -3,29 +3,29 @@
   "packages": {
     "releases": {
       "css_path": "/packages/releases/bundle.css",
-      "css_hash": "e44d082f58a3",
-      "css_bytes": 40739,
+      "css_hash": "623566f60afb",
+      "css_bytes": 42141,
       "esm_path": "/packages/releases/bundle.mjs",
       "esm_hash": "4c1baf773cc7",
       "esm_bytes": 8983
     },
     "cases": {
       "css_path": "/packages/cases/bundle.css",
-      "css_hash": "dcf6f6dd006d",
-      "css_bytes": 82972
+      "css_hash": "18e56df7aded",
+      "css_bytes": 83535
     },
     "settings": {
       "css_path": "/packages/settings/bundle.css",
-      "css_hash": "62c9fdca48ed",
-      "css_bytes": 25779,
+      "css_hash": "ec6e9e3d8532",
+      "css_bytes": 25944,
       "bundle_path": "/packages/settings/bundle.js",
       "js_hash": "5bc1564ea4e0",
       "js_bytes": 38314
     },
     "projects": {
       "css_path": "/packages/projects/bundle.css",
-      "css_hash": "ade136320706",
-      "css_bytes": 12152
+      "css_hash": "cb9a76f5639b",
+      "css_bytes": 12268
     },
     "onboarding": {
       "css_path": "/packages/onboarding/bundle.css",

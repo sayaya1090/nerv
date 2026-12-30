@@ -14,9 +14,11 @@ import (
 var errOperatorHold = errors.New("운영자 보류 중입니다. 케이스에서 명시적으로 재개하세요")
 
 type retryUpdate struct {
-	Verification *verificationAttempt `json:"verification,omitempty"`
-	Resume       bool                 `json:"resume,omitempty"`
-	Pending      *verificationSave    `json:"pending,omitempty"`
+	Completion     *completionAudit     `json:"completion,omitempty"`
+	AssessmentHold string               `json:"assessment_hold,omitempty"`
+	Verification   *verificationAttempt `json:"verification,omitempty"`
+	Resume         bool                 `json:"resume,omitempty"`
+	Pending        *verificationSave    `json:"pending,omitempty"`
 }
 
 // Decisions are ordered by ledger sequence, not by map iteration or model output.
@@ -27,8 +29,13 @@ func operatorHold(c *caseflow.Case, events []ledger.Event) string {
 		switch ev.Type {
 		case ledger.CaseRetryUpdated:
 			var update retryUpdate
-			if json.Unmarshal(ev.Data, &update) == nil && update.Resume {
-				return ""
+			if json.Unmarshal(ev.Data, &update) == nil {
+				if update.Resume {
+					return ""
+				}
+				if update.AssessmentHold != "" {
+					return update.AssessmentHold
+				}
 			}
 		case ledger.DecisionResolved:
 			var p decisionResolvedPayload

@@ -31,13 +31,14 @@ type CaseProgress struct {
 }
 
 type CaseDispatch struct {
-	Request   string `json:"request_id"`
-	Source    string `json:"source"`
-	Seat      string `json:"seat_id"`
-	Phase     string `json:"phase"`
-	Position  int    `json:"position,omitempty"`
-	Run       string `json:"run_id,omitempty"`
-	ResumeSeq int64  `json:"resume_seq,omitempty"`
+	DependencySeq int64  `json:"dependency_seq,omitempty"`
+	Request       string `json:"request_id"`
+	Source        string `json:"source"`
+	Seat          string `json:"seat_id"`
+	Phase         string `json:"phase"`
+	Position      int    `json:"position,omitempty"`
+	Run           string `json:"run_id,omitempty"`
+	ResumeSeq     int64  `json:"resume_seq,omitempty"`
 }
 type DispatchEntry struct {
 	CaseDispatch
@@ -243,6 +244,12 @@ func (s *Service) ClaimDispatch(ctx context.Context, c *caseflow.Case, d CaseDis
 	}
 	if len(events) == 0 || fresh.Zone != c.Zone || fresh.WorkspaceID != c.WorkspaceID || fresh.AssignedSeat != c.AssignedSeat || fresh.AssignedSession != c.AssignedSession || fresh.State != c.State || fresh.Aborted != c.Aborted || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived {
 		return errResumeChanged
+	}
+	if d.DependencySeq != 0 && (dependencyWait(events) != d.DependencySeq || !s.resumableDependency(ctx, fresh, events)) {
+		return errResumeChanged
+	}
+	if err := s.WaitForDependencies(ctx, fresh); err != nil {
+		return err
 	}
 	if d.ResumeSeq != 0 {
 		if _, seq := s.consultationProgress(ctx, fresh, events); seq != d.ResumeSeq || d.Seat != fresh.AssignedSeat {

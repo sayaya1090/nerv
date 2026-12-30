@@ -141,6 +141,12 @@
   /* Shell layout & toast geometry tokens */
   --nerv-rail-w: 96px;
   --nerv-ease-emphasized: cubic-bezier(0.3, 0, 0, 1);
+  --nerv-ctrl-xs: 28px;
+  --nerv-ctrl-sm: 32px;
+  --nerv-ctrl-md: 36px;
+  --nerv-ctrl-lg: 40px;
+  --nerv-ctrl-touch: 44px;
+  --nerv-ctrl-field: 56px;
   --nerv-icon-xs: 12px;
   --nerv-icon-sm: 14px;
   --nerv-icon-md: 16px;
