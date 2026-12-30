@@ -1348,6 +1348,7 @@
         const statusCell = add(card, "div", "", "work-cell-status");
         const badge = add(statusCell, "span", workStatusLabel(status), "work-status-badge");
         badge.dataset.tone = workStatusTone(status);
+        if (type === "case") renderCaseDepBadge(statusCell, r);
         if (type === "case" && archived) add(statusCell, "span", text("archived"), "work-archived-badge");
 
         const ownerCell = add(card, "div", "", "work-cell-owner work-meta");
@@ -1383,6 +1384,7 @@
       add(info, "strong", text(type + "s"));
       const badge = add(info, "span", workStatusLabel(status), "work-status-badge");
       badge.dataset.tone = workStatusTone(status);
+      if (type === "case") renderCaseDepBadge(info, r);
       if (type === "case" && archived) add(info, "span", text("archived"), "work-archived-badge");
       if (seat) link(info, seatName(seat), "/companions/" + enc(seat) + "?tab=work");
       if (id) {
@@ -1492,6 +1494,10 @@
           const p = add(card, "p", "");
           if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, value);
           else p.textContent = value;
+        }
+        if (type === "case") {
+          const depSlot = add(card, "div", "", "work-dep-slot");
+          mountCaseDependencies(depSlot, key);
         }
       }
       const links = add(card, "div", "", "work-links");
