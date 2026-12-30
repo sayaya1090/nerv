@@ -3253,8 +3253,59 @@
     grid.className = "nerv-skeleton-grid nerv-skeleton-enter is-" + variant;
     grid.setAttribute("data-skeleton-screen", String(menuId || ""));
     grid.setAttribute("data-skeleton-variant", variant);
+    grid.setAttribute("data-progressive-shell", String(menuId || ""));
     grid.setAttribute("aria-busy", "true");
     grid.setAttribute("role", "status");
+
+    const makeProgressiveRegion = (regionKey, eyebrowText, headingText, lines) => {
+      const sec = document.createElement("section");
+      sec.className = "nerv-skeleton-card dash-box";
+      sec.setAttribute("data-shell-region", regionKey);
+      sec.setAttribute("data-dash-loading", "true");
+      sec.setAttribute("aria-busy", "true");
+      if (eyebrowText) {
+        const eb = document.createElement("p");
+        eb.className = "eyebrow";
+        eb.textContent = eyebrowText;
+        sec.appendChild(eb);
+      }
+      if (headingText) {
+        const h2 = document.createElement("h2");
+        h2.textContent = headingText;
+        sec.appendChild(h2);
+      }
+      const sk = document.createElement("div");
+      sk.className = "dash-section-skeleton";
+      for (const line of lines) sk.appendChild(makeSkeletonLine(line));
+      sec.appendChild(sk);
+      return sec;
+    };
+
+    const routeId = String(menuId || "");
+    if (!resolvedDetail && routeId === "releases") {
+      grid.append(
+        makeProgressiveRegion("releases-live", "RELEASE PIPELINE", t("menu.releases", "Releases & Deployments"), ["is-wide", "is-short"]),
+        makeProgressiveRegion("releases-pipeline", "CANDIDATES", t("dashboard.pipeline", "Release candidates"), ["is-wide", "is-wide", "is-short"])
+      );
+      viewEl.replaceChildren(grid);
+      return;
+    }
+    if (!resolvedDetail && (routeId === "seats" || routeId === "agents" || routeId === "companions")) {
+      grid.append(
+        makeProgressiveRegion("companions-workloads", "COMPANION WORKLOADS", t("agents.workloadTitle", "Companion Workload"), ["is-wide", "is-wide", "is-short"]),
+        makeProgressiveRegion("companions-list", "COMPANIONS", t("menu.seats", "Companions"), ["is-wide", "is-short"])
+      );
+      viewEl.replaceChildren(grid);
+      return;
+    }
+    if (!resolvedDetail && routeId === "inbox") {
+      grid.append(
+        makeProgressiveRegion("inbox-summary", "ACTION REQUIRED", t("menu.inbox", "Decision Inbox"), ["is-wide", "is-short"]),
+        makeProgressiveRegion("inbox-list", "PENDING DECISIONS", t("dashboard.actions", "Action Required"), ["is-wide", "is-wide", "is-short"])
+      );
+      viewEl.replaceChildren(grid);
+      return;
+    }
 
     if (variant === "detail") {
       const crumb = document.createElement("div");
@@ -4613,7 +4664,7 @@
     const silent = Boolean(opts.silent) && !navInFlight;
     if (!opts.livePulse) cancelQueuedRefresh();
     if (!silent) navInFlight = true;
-    const version = ++page, menu = menuPath();
+    const version = ++page, renderEpoch = epoch, menu = menuPath();
     drawMenu();
     if (!menu) {
       const legacyTarget = resolveLegacyProjectsRedirect(appPath());
@@ -4786,21 +4837,9 @@
       if (!sameRoute && !sameSeat) {
         const curView = $("nerv-view");
         if (curView) {
-          const hasExisting = Boolean(curView.firstElementChild) && !curView.querySelector(".nerv-skeleton-grid");
-          if (hasExisting && !reduced) {
-            curView.classList.add("nerv-view-leaving");
-            leaveSkeletonTimer = setTimeout(() => {
-              leaveSkeletonTimer = null;
-              if (page !== version || swapped || isAborted()) return;
-              runPageCleanups();
-              curView.classList.remove("nerv-view-leaving");
-              renderRouteSkeleton(curView, menu.id);
-            }, ROUTE_LEAVE_MS);
-          } else {
-            runPageCleanups();
-            curView.classList.remove("nerv-view-leaving");
-            renderViewSkeleton(curView, menu.id);
-          }
+          runPageCleanups();
+          curView.classList.remove("nerv-view-leaving");
+          renderRouteSkeleton(curView, menu.id, detail);
         }
       }
     }
@@ -4812,11 +4851,125 @@
       const extraQuery = activePlugin?.route?.buildQuery ? activePlugin.route.buildQuery(detail, opts) : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
-      const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts)
+      const isStaleRender = () => page !== version || renderEpoch !== epoch || isAborted();
+      let progressiveDashboardDraw = null;
+      let progressiveDashboardMounted = false;
+      const onDashboardProgress = (menu.id === "dashboard" && !silent) ? (partialSnapshot) => {
+        if (isStaleRender()) return;
+        const applyPartial = (dashDraw) => {
+          if (isStaleRender() || typeof dashDraw !== "function") return;
+          clearRouteLeaveState();
+          swapped = true;
+          const partialSource = JSON.stringify(partialSnapshot);
+          if (!progressiveDashboardMounted) {
+            const keepExisting = sameRoute && panels.size > 0 && $("nerv-view")?.dataset?.screen === "dashboard";
+            if (!keepExisting) {
+              runPageCleanups();
+              replacingView = true;
+              $("nerv-view").replaceChildren();
+            }
+            $("nerv-view").dataset.screen = "dashboard";
+            $("nerv-view").dataset.guideEdit = String(Boolean(manager && zone === "secure"));
+            progressiveDashboardMounted = true;
+            drawSnapshot(dashDraw, partialSource, detail, keepExisting);
+            replacingView = false;
+            mountedRoute = routeKey;
+            mountedWorkspace = workspaceID;
+          } else {
+            drawSnapshot(dashDraw, partialSource, detail, true);
+          }
+        };
+        if (progressiveDashboardDraw) {
+          applyPartial(progressiveDashboardDraw);
+        } else {
+          screen("dashboard").then(dashDraw => {
+            progressiveDashboardDraw = dashDraw;
+            applyPartial(dashDraw);
+          }).catch(() => {});
+        }
+      } : null;
+
+      let progressiveWorkDraw = null;
+      let progressiveWorkMounted = false;
+      const onWorkProgress = (work && !work.owner && !work.id && !silent) ? (partialBody, partialWorkData) => {
+        if (isStaleRender()) return;
+        const applyWorkPartial = (wDraw) => {
+          if (isStaleRender() || typeof wDraw !== "function") return;
+          clearRouteLeaveState();
+          swapped = true;
+          const payload = { ...(partialBody || {}), workData: partialWorkData };
+          const partialSource = JSON.stringify(payload);
+          if (!progressiveWorkMounted) {
+            const keepExisting = sameRoute && panels.size > 0 && $("nerv-view")?.dataset?.screen === menu.id;
+            if (!keepExisting) {
+              runPageCleanups();
+              replacingView = true;
+              $("nerv-view").replaceChildren();
+            }
+            $("nerv-view").dataset.screen = menu.id;
+            $("nerv-view").dataset.guideEdit = String(Boolean(manager && zone === "secure"));
+            progressiveWorkMounted = true;
+            drawSnapshot(wDraw, partialSource, detail, keepExisting);
+            replacingView = false;
+            mountedRoute = routeKey;
+            mountedWorkspace = workspaceID;
+          } else {
+            drawSnapshot(wDraw, partialSource, detail, true);
+          }
+        };
+        if (progressiveWorkDraw) {
+          applyWorkPartial(progressiveWorkDraw);
+        } else {
+          const wrapFn = workFeatureMod?.wrapRenderer || (typeof workRenderer === "function" ? workRenderer : null);
+          if (typeof wrapFn === "function") {
+            progressiveWorkDraw = wrapFn(work, () => {});
+            applyWorkPartial(progressiveWorkDraw);
+          }
+        }
+      } : null;
+
+      const progressiveRouteCtrl = (
+        !silent && !detail && !work &&
+        (menu.id === "releases" || menu.id === "seats" || menu.id === "inbox") &&
+        typeof createProgressiveRouteController === "function"
+      ) ? createProgressiveRouteController($("nerv-view"), menu.id, scope, reqOpts, isStaleRender) : null;
+
+      if (progressiveRouteCtrl) {
+        swapped = true;
+        mountedRoute = routeKey;
+        mountedWorkspace = workspaceID;
+        const [nativeDraw, settled] = await Promise.all([
+          screen(menu.id).catch(() => null),
+          progressiveRouteCtrl.settled,
+          typeof NervPackageLoader !== "undefined" ? NervPackageLoader.ensureFeaturePackage(menu.id) : Promise.resolve()
+        ]);
+        if (isStaleRender()) { clearRouteLeaveState(); return; }
+        clearRouteLeaveState();
+        hideProgress();
+        lastMenuId = menu.id;
+        lastDetail = detail;
+        navInFlight = false;
+        syncDockRouteContext();
+        // If any region failed, keep the multi-region progressive shell mounted so the failed
+        // region displays its isolated inline error + individual Retry button without wiping
+        // the already-rendered sibling region.
+        if (settled.hasErrors || !settled.primaryBody || typeof nativeDraw !== "function") {
+          return;
+        }
+        // When all regions succeeded and a native GWT renderer is registered, hand off seamlessly
+        // unless the host is in progressive-only mode.
+        const fullSource = JSON.stringify(settled.primaryBody);
+        if (lastBody !== fullSource) {
+          drawSnapshot(nativeDraw, fullSource, detail, false);
+        }
+        return;
+      }
+
+      const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts, onDashboardProgress)
         : request("/api/" + route + scope + extraQuery, reqOpts);
       const loadBodyAndWork = workFeatureMod?.loadScreenWork
-        ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts)
-        : (work && typeof loadScreenWithWork === "function" ? loadScreenWithWork(bodyRequest, work, scope, reqOpts) : bodyRequest.then(b => [b, null]));
+        ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts, onWorkProgress)
+        : (work && typeof loadScreenWithWork === "function" ? loadScreenWithWork(bodyRequest, work, scope, reqOpts, onWorkProgress) : bodyRequest.then(b => [b, null]));
       const [nativeDraw, [body, workData]] = await Promise.all([
         screen(menu.id),
         loadBodyAndWork,
@@ -4825,7 +4978,7 @@
       const draw = (work && workFeatureMod?.wrapRenderer)
         ? workFeatureMod.wrapRenderer(work, nativeDraw)
         : (work && typeof workRenderer === "function" ? workRenderer(work, nativeDraw) : nativeDraw);
-      if (page !== version || isAborted()) { clearRouteLeaveState(); return; }
+      if (isStaleRender()) { clearRouteLeaveState(); return; }
       clearRouteLeaveState();
       hideProgress();
       const nextIdx = menus.findIndex(m => m.id === menu.id);
@@ -4863,7 +5016,7 @@
       }
 
       const commitSwap = () => {
-        if (page !== version || isAborted()) return;
+        if (isStaleRender()) return;
         if (isStaleNonBlocking()) return;
         if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
             (opts.silent && isGuideFormProtected())) {
@@ -4876,7 +5029,7 @@
         if (sameSeat && hasActiveDirtyForm()) return;
         if (workData?.history) body.workData = workData;
         const source = JSON.stringify(body);
-        const update = (sameSeat || (opts.refreshing && sameRoute)) && panels.size > 0;
+        const update = (progressiveDashboardMounted || progressiveWorkMounted || sameSeat || (opts.refreshing && sameRoute)) && panels.size > 0;
         if (update && lastBody === source) return;
         if (!update) {
           runPageCleanups();
@@ -9903,6 +10056,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     function buildSectionSignatures({ model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang, dashStamp, formatMeta }) {
       const stampFn = typeof dashStamp === "function" ? dashStamp : (v => (v ? String(v) : "—"));
       const metaFn = typeof formatMeta === "function" ? formatMeta : (item => formatActionMeta(item, { dashStamp: stampFn }));
+      const pendingSet = new Set(Array.isArray(data.pending) ? data.pending : []);
+      const workloadsLoading = pendingSet.has("agents");
+      const flowLoading = pendingSet.has("cases") || pendingSet.has("routines");
+      const actionsLoading = pendingSet.has("cases") || pendingSet.has("inbox") || pendingSet.has("releases") || pendingSet.has("routines");
+      const releasesLoading = pendingSet.has("releases");
       const flowBuckets = DASH_KINDS
         .filter(k => !list || !filters.status || filters.status === k)
         .map(status => {
@@ -9915,10 +10073,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         });
       const flowOwners = [...new Set([...(model.owners || []), filters.seat_id].filter(Boolean))]
         .map(id => [id, seatName(id)]);
-      const flowSig = JSON.stringify({ lang, list, filters, incomplete, flowOwners, flowBuckets });
+      const flowSig = JSON.stringify({ lang, list, filters, incomplete, flowLoading, flowOwners, flowBuckets });
 
       const actionsSig = JSON.stringify({
         lang,
+        actionsLoading,
         hasErrors: Array.isArray(data.errors) && data.errors.length > 0,
         items: (model.actions || []).map(item => [
           item.rank,
@@ -9936,6 +10095,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const orderedPipeline = prioritizeReleases(model.pipeline);
       const releasesSig = JSON.stringify({
         lang,
+        releasesLoading,
         hasReleasesMenu,
         relErr: Array.isArray(data.errors) && data.errors.includes("releases"),
         live: sortedLive.map(d => [d.stage, d.version || "", Boolean(d.rollback), d.at ? stampFn(d.at) : "", d.path]),
@@ -9957,6 +10117,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         .sort((a, b) => (a.status === "delayed" ? -1 : 1) - (b.status === "delayed" ? -1 : 1) || b.at - a.at);
       const detailsSig = JSON.stringify({
         lang,
+        flowLoading,
         hasWorkloads,
         incomplete,
         hasWorkMenu,
@@ -9973,7 +10134,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         ])
       });
 
-      return { flowSig, actionsSig, releasesSig, detailsSig, sortedLive, orderedPipeline, activeWorkRows };
+      return {
+        flowSig,
+        actionsSig,
+        releasesSig,
+        detailsSig,
+        sortedLive,
+        orderedPipeline,
+        activeWorkRows,
+        workloadsLoading,
+        flowLoading,
+        actionsLoading,
+        releasesLoading
+      };
     }
 
     return Object.freeze({
@@ -9991,14 +10164,38 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   })();
   if (typeof globalThis !== "undefined") globalThis.NervDashboardModel = NervDashboardModel;
   // Dashboard reads use the same authorization, ETags and cancellation as the detail screens.
-  async function loadDashboard(scope, options) {
+  // CASE-NERV-1376: Progressive rendering — emits partial snapshots as each endpoint settles via onProgress.
+  async function loadDashboard(scope, options, onProgress) {
     const reads = {cases: "cases" + scope + "&dashboard=1", routines: "routines/runs" + scope + "&range=7d&limit=100",
       releases: "releases" + scope + "&async=1&dashboard=1"};
     if (menus.some(m => m.id === "inbox")) reads.inbox = "inbox" + scope;
     if (!menus.length || menus.some(m => m.id === "agents")) reads.agents = "agents" + scope;
-    const snapshot = {errors: []};
+    const readKeys = Object.keys(reads);
+    const pendingSet = new Set(readKeys);
+    const snapshot = {
+      cases: [],
+      routines: [],
+      runs: [],
+      seats: [],
+      releases: [],
+      inbox: [],
+      companion_workloads: [],
+      errors: [],
+      pending: Array.from(pendingSet),
+      totalReads: readKeys.length,
+      at: Date.now()
+    };
+    const isAborted = () => Boolean(options?.signal?.aborted);
+    const emitProgress = (settledKey) => {
+      if (typeof onProgress !== "function" || isAborted()) return;
+      snapshot.pending = Array.from(pendingSet);
+      snapshot.at = Date.now();
+      try { onProgress(snapshot, settledKey); } catch (_) { /* isolate render listener errors */ }
+    };
     const indicator = document.getElementById("dash-sync");
     if (indicator) indicator.textContent = t("dashboard.loading", "Refreshing…");
+    // Mount dashboard shell immediately with per-section skeletons before any API returns
+    emitProgress(null);
     await Promise.all(Object.entries(reads).map(async ([key, path]) => {
       try {
         const body = await request("/api/" + path, options);
@@ -10027,8 +10224,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       } catch (err) {
         if (err?.status === 401 || err?.name === "AbortError") throw err;
         snapshot.errors.push(key);
+      } finally {
+        pendingSet.delete(key);
+        emitProgress(key);
       }
     }));
+    snapshot.pending = [];
     snapshot.at = Date.now();
     return snapshot;
   }
@@ -11250,10 +11451,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       detailsSig,
       sortedLive,
       orderedPipeline,
-      activeWorkRows
+      activeWorkRows,
+      workloadsLoading,
+      flowLoading,
+      actionsLoading,
+      releasesLoading
     } = buildDashboardSectionSignatures({
       model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang
     });
+    const pendingList = Array.isArray(data.pending) ? data.pending : [];
+    const totalReads = Number(data.totalReads) || 0;
+    const renderSectionSkeleton = (parent, count = 3) => {
+      const sk = add(parent, "div", "dash-section-skeleton");
+      sk.setAttribute("aria-busy", "true");
+      sk.setAttribute("role", "status");
+      sk.dataset.dashSkeleton = "true";
+      for (let i = 0; i < count; i++) add(sk, "div", "dash-skeleton-row");
+      return sk;
+    };
 
     const prevWinX = typeof window !== "undefined" ? (window.scrollX || 0) : 0;
     const prevWinY = typeof window !== "undefined" ? (window.scrollY || 0) : 0;
@@ -11292,7 +11507,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
     const syncEl = topbarSlot?.querySelector("#dash-sync");
     if (syncEl) {
-      const nextSyncText = [label(data.external_refreshing ? "loading" : data.errors.length ? "partial" : "updated"), dashStamp(data.at)].join(" · ");
+      let nextSyncText;
+      if (pendingList.length > 0 && totalReads > 0) {
+        const doneCount = Math.max(0, totalReads - pendingList.length);
+        nextSyncText = t("dashboard.loadingProgress", "Loading… ({done}/{total})", { done: doneCount, total: totalReads });
+      } else {
+        nextSyncText = [label(data.external_refreshing ? "loading" : data.errors.length ? "partial" : "updated"), dashStamp(data.at)].join(" · ");
+      }
       if (syncEl.textContent !== nextSyncText) syncEl.textContent = nextSyncText;
     }
     const topWorkLink = topbarSlot?.querySelector('[data-dash-top-link="work"]');
@@ -11331,8 +11552,32 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         panelEl.dataset.dashPriority = "primary";
       });
       const wlPanel = workloadsSlot?.querySelector("#companion-workloads-panel") || dashWorkloadState.panelEl;
-      if (wlPanel) wlPanel.dataset.dashPriority = "primary";
+      if (wlPanel) {
+        wlPanel.dataset.dashPriority = "primary";
+        wlPanel.removeAttribute("aria-busy");
+      }
       reconcileDashWorkloadMatrix(wlPanel, workloads, wlScopeKey, filters.seat_id);
+    } else if (!list && workloadsLoading) {
+      renderPanel(workloadsSlot, "dashboard-workloads-loading", "loading:" + lang, root => {
+        const box = add(root, "section", "dash-box dash-workloads-placeholder");
+        box.dataset.dashPriority = "primary";
+        box.dataset.dashLoading = "true";
+        box.setAttribute("aria-busy", "true");
+        add(box, "h2", "", t("agents.workloadTitle", "Companion Workload"));
+        renderSectionSkeleton(box, 3);
+      });
+    } else if (!list && data.errors.includes("agents")) {
+      renderPanel(workloadsSlot, "dashboard-workloads-error", "err:" + lang, root => {
+        const box = add(root, "section", "dash-box dash-workloads-placeholder");
+        box.dataset.dashPriority = "primary";
+        add(box, "h2", "", t("agents.workloadTitle", "Companion Workload"));
+        const errBox = add(box, "div", "dash-error-state");
+        errBox.setAttribute("role", "alert");
+        add(errBox, "p", "dash-alert", label("unavailable"));
+        const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
+        retryBtn.type = "button";
+        retryBtn.onclick = () => render({refreshing: true});
+      });
     } else if (workloadsSlot) {
       workloadsSlot.replaceChildren();
     }
@@ -11387,16 +11632,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         retryBtn.onclick = () => render({refreshing: true});
       }
       const metrics = add(flow, "div", "dash-metrics");
+      if (flowLoading) {
+        flow.dataset.dashLoading = "true";
+        flow.setAttribute("aria-busy", "true");
+      }
       for (const status of dashKinds.filter(k => !list || !filters.status || filters.status === k)) {
         const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
-        const count = incomplete ? 0 : rows.length;
+        const count = (incomplete || flowLoading) ? 0 : rows.length;
         const tone = dashFlowKpiTone(status, count);
         const metric = link(metrics, "", route({status}, true), "dash-kpi");
         metric.dataset.flow = status;
         metric.dataset.tone = tone;
-        metric.dataset.zero = !incomplete && rows.length === 0 ? "true" : "false";
+        metric.dataset.zero = !incomplete && !flowLoading && rows.length === 0 ? "true" : "false";
         add(metric, "span", "dash-kpi-label", label(status));
-        add(metric, "strong", "dash-kpi-count", incomplete ? "—" : rows.length);
+        add(metric, "strong", "dash-kpi-count", flowLoading ? "…" : (incomplete ? "—" : rows.length));
         if (!list) continue;
         if (!rows.length && !incomplete && filters.status) add(flow, "p", "", label("empty"));
         for (const row of rows) {
@@ -11435,8 +11684,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         box.dataset.dashPriority = "primary";
         const actionsBody = add(box, "div", "dash-actions-list");
+        if (actionsLoading) {
+          box.dataset.dashLoading = "true";
+          box.setAttribute("aria-busy", "true");
+        }
         if (!model.actions.length) {
-          if (data.errors.length) {
+          if (actionsLoading) {
+            renderSectionSkeleton(actionsBody, 3);
+          } else if (data.errors.length) {
             const errBox = add(actionsBody, "div", "dash-error-state");
             errBox.setAttribute("role", "status");
             add(errBox, "p", "dash-alert", label("partial"));
@@ -11493,7 +11748,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           link(headBar, label("viewAllReleases") + " →", "/releases", "dash-section-more");
         }
         release.dataset.dashPriority = "core";
-        if (data.errors.includes("releases")) {
+        if (releasesLoading) {
+          release.dataset.dashLoading = "true";
+          release.setAttribute("aria-busy", "true");
+          renderSectionSkeleton(release, 3);
+        } else if (data.errors.includes("releases")) {
           const errBox = add(release, "div", "dash-error-state");
           errBox.setAttribute("role", "status");
           add(errBox, "p", "dash-alert", label("unavailable"));
@@ -11746,8 +12005,46 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   // Only the combined list can be useful with one projection unavailable.
-  async function loadScreenWithWork(bodyRequest, work, scope, opts) {
-    const sources = [bodyRequest, work && loadWork(work, scope, opts)];
+  // CASE-NERV-1376: Progressive rendering — emits shell-first and per-projection partial snapshots via onProgress.
+  async function loadScreenWithWork(bodyRequest, work, scope, opts, onProgress) {
+    const workPromise = work && loadWork(work, scope, opts);
+    const sources = [bodyRequest, workPromise];
+    const canStream = typeof onProgress === "function" && Boolean(work) && !work.owner && !work.id;
+    if (canStream) {
+      const pending = new Set(["cases"]);
+      if (workPromise && work.tab !== "cases") pending.add("work");
+      let curBody = { cases: [], seats: {} };
+      let curWork = { history: { _progressivePending: Array.from(pending) } };
+      const isAborted = () => Boolean(opts?.signal?.aborted);
+      const emit = () => {
+        if (isAborted()) return;
+        const pList = Array.from(pending);
+        const hist = curWork && curWork.history ? { ...curWork.history } : {};
+        if (pList.length > 0) hist._progressivePending = pList;
+        else delete hist._progressivePending;
+        try { onProgress(curBody, { ...(curWork || {}), history: hist }, pList); } catch (_) {}
+      };
+      // Mount /work shell immediately before either projection settles
+      emit();
+      bodyRequest.then(val => {
+        curBody = val || {};
+        pending.delete("cases");
+        emit();
+      }, () => {
+        pending.delete("cases");
+        emit();
+      });
+      if (workPromise && work.tab !== "cases") {
+        workPromise.then(val => {
+          curWork = val || {};
+          pending.delete("work");
+          emit();
+        }, () => {
+          pending.delete("work");
+          emit();
+        });
+      }
+    }
     if (!work || work.owner || work.tab || work.id) return Promise.all(sources);
     const [body, combined] = await Promise.all(sources.map(source => source.then(value => ({value}), error => {
       if (!opts.signal?.aborted && (error.status >= 500 || error instanceof TypeError)) return {error};
@@ -12401,7 +12698,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         div.className = "work-view-host";
         root.append(div);
       });
-      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]);
+      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]) + JSON.stringify(history._progressivePending || null);
       if (host && host.__workVisualSig !== visualSig) {
         const staging = document.createElement("div");
         renderWork(staging, {...route, seatName, seatNames: names, workspaceId: activeWorkspace}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
@@ -12870,6 +13167,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       summary.textContent = activeFilters.length
         ? text("filteredCount") + " " + visible.length
         : text("resultCount").replace("{count}", String(visible.length));
+      const workPending = Array.isArray(history._progressivePending) && history._progressivePending.length > 0;
+      if (workPending) {
+        const pBadge = add(summaryMeta, "span", t("dashboard.loading", "Loading…"), "work-role-cue");
+        pBadge.dataset.workLoadingPartial = "true";
+        pBadge.setAttribute("aria-busy", "true");
+      }
       if (!owner && (!tab || tab === "runs")) {
         const roleCue = add(summaryMeta, "span", text(tab === "runs" ? "runsRoleHint" : "allRoleHint"), "work-role-cue");
         roleCue.dataset.roleSurface = tab === "runs" ? "runs" : "all";
@@ -13004,7 +13307,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (pages > 1) add(nav, "span", page + " / " + pages);
       if (page < pages) pageLink("next", page + 1);
     }
-    if (!visible.length && !history.partial) {
+    const isWorkPending = Array.isArray(history._progressivePending) && history._progressivePending.length > 0;
+    if (!visible.length && isWorkPending) {
+      const sk = add(list, "div", "", "dash-section-skeleton");
+      sk.dataset.workLoading = "true";
+      sk.setAttribute("aria-busy", "true");
+      sk.setAttribute("role", "status");
+      for (let i = 0; i < 3; i++) add(sk, "div", "", "dash-skeleton-row");
+    } else if (!visible.length && !history.partial) {
       const emptyBox = add(list, "div", "", "work-empty-state");
       emptyBox.dataset.emptyKind = activeFilters.length ? "filtered" : "initial";
       add(emptyBox, "p", activeFilters.length ? text("emptyFiltered") : text("empty"));
@@ -14613,6 +14923,326 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   });
   if (typeof window !== "undefined") window.__nervCaseDeps = caseDependenciesApi;
   if (typeof globalThis !== "undefined") globalThis.__nervCaseDeps = caseDependenciesApi;
+  // CASE-NERV-1376: Multi-region shell-first progressive rendering with isolated per-region
+  // loading skeletons, independent partial updates, and individual retry for /releases, /companions, /inbox.
+  function createProgressiveRouteController(viewEl, menuId, scope, reqOpts, isStale) {
+    const ROUTE_REGIONS = {
+      releases: [
+        {
+          id: "releases-list",
+          eyebrow: "RELEASE PIPELINE",
+          titleKey: "menu.releases",
+          titleFallback: "Releases & Deployments",
+          buildPath: (sc) => "/api/releases" + sc + "&async=1",
+          renderBody: (body, root) => {
+            const raw = body?.releases;
+            const list = Array.isArray(raw) ? raw : (raw && typeof raw === "object" ? Object.values(raw) : []);
+            if (!list.length) {
+              const p = document.createElement("p");
+              p.className = "dash-empty-state";
+              p.textContent = t("dashboard.empty", "No items");
+              root.append(p);
+              return;
+            }
+            const ul = document.createElement("div");
+            ul.className = "prog-region-list";
+            for (const item of list.slice(0, 12)) {
+              const rel = item?.release || item || {};
+              const rid = String(rel.release_id || rel.id || "");
+              const label = [rel.version || rid, rel.state].filter(Boolean).join(" · ");
+              const a = document.createElement("a");
+              a.className = "dash-row prog-region-item";
+              a.dataset.progItemId = rid;
+              a.href = typeof buildAppURL === "function" ? buildAppURL("/releases/" + encodeURIComponent(rid)) : ("/releases/" + encodeURIComponent(rid));
+              a.textContent = label || rid;
+              a.onclick = (e) => {
+                if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                if (typeof go === "function") go("/releases/" + encodeURIComponent(rid));
+              };
+              ul.append(a);
+            }
+            root.append(ul);
+          }
+        },
+        {
+          id: "releases-dependencies",
+          eyebrow: "DEPENDENCY CONTEXT",
+          titleKey: "dashboard.flow",
+          titleFallback: "Included Case Status",
+          buildPath: (sc) => "/api/cases" + sc + "&dashboard=1",
+          renderBody: (body, root) => {
+            const list = Array.isArray(body?.cases) ? body.cases : [];
+            if (!list.length) {
+              const p = document.createElement("p");
+              p.className = "dash-empty-state";
+              p.textContent = t("dashboard.empty", "No items");
+              root.append(p);
+              return;
+            }
+            const ul = document.createElement("div");
+            ul.className = "prog-region-list";
+            for (const c of list.slice(0, 8)) {
+              const cid = String(c.case_id || c.id || "");
+              const a = document.createElement("a");
+              a.className = "dash-row prog-region-item";
+              a.dataset.progItemId = cid;
+              a.href = typeof buildAppURL === "function" ? buildAppURL("/work/cases/" + encodeURIComponent(cid)) : ("/work/cases/" + encodeURIComponent(cid));
+              a.textContent = [cid, c.goal || c.title || ""].filter(Boolean).join(" · ");
+              a.onclick = (e) => {
+                if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                if (typeof go === "function") go("/work/cases/" + encodeURIComponent(cid));
+              };
+              ul.append(a);
+            }
+            root.append(ul);
+          }
+        }
+      ],
+      seats: [
+        {
+          id: "companions-list",
+          eyebrow: "COMPANIONS",
+          titleKey: "menu.seats",
+          titleFallback: "Companions",
+          buildPath: (sc) => "/api/seats" + sc,
+          renderBody: (body, root) => {
+            const raw = body?.seats;
+            const list = Array.isArray(raw) ? raw : (raw && typeof raw === "object" ? Object.values(raw) : []);
+            if (!list.length) {
+              const p = document.createElement("p");
+              p.className = "dash-empty-state";
+              p.textContent = t("dashboard.empty", "No items");
+              root.append(p);
+              return;
+            }
+            const ul = document.createElement("div");
+            ul.className = "prog-region-list";
+            for (const s of list.slice(0, 12)) {
+              const sid = String(s.seat_id || s.id || "");
+              const a = document.createElement("a");
+              a.className = "dash-row prog-region-item";
+              a.dataset.progItemId = sid;
+              a.href = typeof buildAppURL === "function" ? buildAppURL("/companions/" + encodeURIComponent(sid)) : ("/companions/" + encodeURIComponent(sid));
+              a.textContent = [s.display_name || sid, s.delegate || ""].filter(Boolean).join(" · ");
+              a.onclick = (e) => {
+                if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                if (typeof go === "function") go("/companions/" + encodeURIComponent(sid));
+              };
+              ul.append(a);
+            }
+            root.append(ul);
+          }
+        },
+        {
+          id: "companions-workloads",
+          eyebrow: "COMPANION WORKLOADS",
+          titleKey: "agents.workloadTitle",
+          titleFallback: "Companion Workload",
+          buildPath: (sc) => "/api/agents" + sc,
+          renderBody: (body, root) => {
+            const list = Array.isArray(body?.companion_workloads) ? body.companion_workloads : [];
+            if (!list.length) {
+              const p = document.createElement("p");
+              p.className = "dash-empty-state";
+              p.textContent = t("dashboard.empty", "No items");
+              root.append(p);
+              return;
+            }
+            const ul = document.createElement("div");
+            ul.className = "prog-region-list";
+            for (const wl of list.slice(0, 12)) {
+              const sid = String(wl.seat_id || "");
+              const row = document.createElement("div");
+              row.className = "dash-row prog-region-item";
+              row.dataset.progItemId = "wl:" + sid;
+              row.textContent = [wl.display_name || sid, wl.status || "idle"].filter(Boolean).join(" · ");
+              ul.append(row);
+            }
+            root.append(ul);
+          }
+        }
+      ],
+      inbox: [
+        {
+          id: "inbox-decisions",
+          eyebrow: "ACTION REQUIRED",
+          titleKey: "menu.inbox",
+          titleFallback: "Decision Inbox",
+          buildPath: (sc) => "/api/inbox" + sc,
+          renderBody: (body, root) => {
+            const list = Array.isArray(body?.items) ? body.items : (Array.isArray(body?.pending) ? body.pending : []);
+            if (!list.length) {
+              const p = document.createElement("p");
+              p.className = "dash-empty-state";
+              p.textContent = t("dashboard.clear", "All clear");
+              root.append(p);
+              return;
+            }
+            const ul = document.createElement("div");
+            ul.className = "prog-region-list";
+            for (const item of list.slice(0, 12)) {
+              const did = String(item.decision_id || item.id || "");
+              const cid = String(item.case_id || "");
+              const a = document.createElement("a");
+              a.className = "dash-row prog-region-item";
+              a.dataset.progItemId = did;
+              const target = cid ? ("/work/cases/" + encodeURIComponent(cid)) : "/inbox";
+              a.href = typeof buildAppURL === "function" ? buildAppURL(target) : target;
+              a.textContent = [did, item.headline || item.title || ""].filter(Boolean).join(" · ");
+              a.onclick = (e) => {
+                if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                if (typeof go === "function") go(target);
+              };
+              ul.append(a);
+            }
+            root.append(ul);
+          }
+        },
+        {
+          id: "inbox-cases",
+          eyebrow: "RELATED CASES",
+          titleKey: "dashboard.flow",
+          titleFallback: "Related Cases",
+          buildPath: (sc) => "/api/cases" + sc + "&dashboard=1",
+          renderBody: (body, root) => {
+            const list = Array.isArray(body?.cases) ? body.cases : [];
+            if (!list.length) {
+              const p = document.createElement("p");
+              p.className = "dash-empty-state";
+              p.textContent = t("dashboard.empty", "No items");
+              root.append(p);
+              return;
+            }
+            const ul = document.createElement("div");
+            ul.className = "prog-region-list";
+            for (const c of list.slice(0, 8)) {
+              const cid = String(c.case_id || c.id || "");
+              const a = document.createElement("a");
+              a.className = "dash-row prog-region-item";
+              a.dataset.progItemId = cid;
+              a.href = typeof buildAppURL === "function" ? buildAppURL("/work/cases/" + encodeURIComponent(cid)) : ("/work/cases/" + encodeURIComponent(cid));
+              a.textContent = [cid, c.goal || c.title || ""].filter(Boolean).join(" · ");
+              a.onclick = (e) => {
+                if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                if (typeof go === "function") go("/work/cases/" + encodeURIComponent(cid));
+              };
+              ul.append(a);
+            }
+            root.append(ul);
+          }
+        }
+      ]
+    };
+
+    const specs = ROUTE_REGIONS[menuId];
+    if (!specs || !viewEl) return null;
+
+    const shell = document.createElement("div");
+    shell.className = "dash-grid prog-route-shell";
+    shell.setAttribute("data-progressive-shell", menuId);
+    shell.setAttribute("data-skeleton-screen", menuId);
+
+    const regionEls = new Map();
+    const regionResults = new Map();
+    const regionErrors = new Map();
+
+    const renderRegionSkeleton = (bodyEl) => {
+      bodyEl.replaceChildren();
+      const sk = document.createElement("div");
+      sk.className = "dash-section-skeleton";
+      sk.setAttribute("aria-busy", "true");
+      sk.setAttribute("role", "status");
+      for (let i = 0; i < 3; i++) {
+        const r = document.createElement("div");
+        r.className = "dash-skeleton-row";
+        sk.append(r);
+      }
+      bodyEl.append(sk);
+    };
+
+    const loadRegion = async (spec, isManualRetry = false) => {
+      const refs = regionEls.get(spec.id);
+      if (!refs || (!isManualRetry && isStale()) || !shell.isConnected) return null;
+      refs.sec.dataset.dashLoading = "true";
+      refs.sec.setAttribute("aria-busy", "true");
+      refs.sec.removeAttribute("data-region-error");
+      renderRegionSkeleton(refs.body);
+      try {
+        const data = await request(spec.buildPath(scope), isManualRetry ? {} : reqOpts);
+        if ((!isManualRetry && isStale()) || !shell.isConnected) return null;
+        regionResults.set(spec.id, data);
+        regionErrors.delete(spec.id);
+        refs.sec.dataset.dashLoading = "false";
+        refs.sec.setAttribute("aria-busy", "false");
+        refs.sec.dataset.regionState = "ready";
+        refs.body.replaceChildren();
+        spec.renderBody(data, refs.body);
+        return data;
+      } catch (err) {
+        if (err?.status === 401 || err?.name === "AbortError" || isStale()) return null;
+        regionErrors.set(spec.id, err);
+        refs.sec.dataset.dashLoading = "false";
+        refs.sec.setAttribute("aria-busy", "false");
+        refs.sec.dataset.regionState = "error";
+        refs.sec.dataset.regionError = spec.id;
+        refs.body.replaceChildren();
+        const errBox = document.createElement("div");
+        errBox.className = "dash-error-state";
+        errBox.setAttribute("role", "alert");
+        const msg = document.createElement("p");
+        msg.className = "dash-alert";
+        msg.textContent = t("dashboard.unavailable", "Unavailable");
+        const retryBtn = document.createElement("md-outlined-button");
+        retryBtn.type = "button";
+        retryBtn.className = "dash-inline-retry";
+        retryBtn.textContent = t("dashboard.retry", "Retry");
+        retryBtn.setAttribute("data-region-retry", spec.id);
+        retryBtn.onclick = () => { loadRegion(spec, true); };
+        errBox.append(msg, retryBtn);
+        refs.body.append(errBox);
+        return null;
+      }
+    };
+
+    for (const spec of specs) {
+      const sec = document.createElement("section");
+      sec.className = "dash-box prog-region-box";
+      sec.setAttribute("data-shell-region", spec.id);
+      sec.setAttribute("data-dash-loading", "true");
+      sec.setAttribute("aria-busy", "true");
+      const eb = document.createElement("p");
+      eb.className = "eyebrow";
+      eb.textContent = spec.eyebrow;
+      const h2 = document.createElement("h2");
+      h2.textContent = t(spec.titleKey, spec.titleFallback);
+      const bodyEl = document.createElement("div");
+      bodyEl.className = "prog-region-body";
+      sec.append(eb, h2, bodyEl);
+      shell.append(sec);
+      regionEls.set(spec.id, { sec, body: bodyEl });
+    }
+
+    viewEl.replaceChildren(shell);
+    viewEl.dataset.screen = menuId;
+
+    const promises = specs.map(spec => loadRegion(spec));
+    const settled = Promise.all(promises).then(() => ({
+      primaryBody: regionResults.get(specs[0].id) || null,
+      hasErrors: regionErrors.size > 0
+    }));
+
+    return {
+      shell,
+      settled,
+      hasErrors: () => regionErrors.size > 0,
+      primaryBody: () => regionResults.get(specs[0].id) || null
+    };
+  }
   async function configureOIDC() {
     const form=$("oidc-form"), panel=$("oidc-panel"), current=epoch;
     if(!form)return;
