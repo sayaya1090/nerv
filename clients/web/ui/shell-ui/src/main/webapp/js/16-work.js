@@ -892,6 +892,10 @@
         if (c.parent_case) link(right, c.parent_case, "/work/cases/" + enc(c.parent_case));
         for (const child of related) link(right, child.case_id, "/work/cases/" + enc(child.case_id));
       });
+      if (manage && workspaceId && typeof mountCaseProjectSettings === "function") {
+        const slot = add(wrap, "div", "", "work-project-settings-slot");
+        mountCaseProjectSettings(slot, id, { zone, workspaceId, canManage: true });
+      }
       return;
     }
     if (id && (tab === "routines" || tab === "runs")) {

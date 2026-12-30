@@ -96,8 +96,10 @@ type RuntimeConfigBundle struct {
 // Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
-	dependencies     dependencyCache
-	packageExecution func(zone.Zone, string, port.PackageOperation) bool
+	projectSettingsLock sync.Locker
+	saveProjectSettings ProjectSettingsSave
+	dependencies        dependencyCache
+	packageExecution    func(zone.Zone, string, port.PackageOperation) bool
 
 	capabilities *capability.Registry
 	featureNode  string

@@ -101,6 +101,7 @@
 | | `case.workspace_assigned` | `workspace_id`, `prev_workspace_id`, `assigned_session` (워크스페이스 미지정 케이스에 사후 워크스페이스 귀속 및 세션 정합성 반영) |
 | | `case.dispatch` | 조사 요청 출처·요청 ID·좌석과 큐 진입 위치, 인계 및 실제 호출 ID. 미완료 조사 재개는 hill 이동의 follow_up을 원장 순번으로 1회 인수한다. |
 | | `case.seat_recommended` | 재추천 결과가 바뀔 때 `required` (cell_write / repo_read / unknown), `path` (judge / fallback / single / blocked), `selected`, `reason`, `candidates[]` (seat_id, eligible, reason)를 기록한다. 최초 추천과 승인 시 재판정은 각각 `case.opened`와 `hill.moved`의 `seat_recommendation`에 같은 형식으로 기록한다. 재추천 자체는 담당자 변경이나 작업 증빙으로 집계하지 않는다. |
+| | `case.project_settings` | 케이스별 프로젝트 설정 권한 부여·회수, 변경안과 승인·거절·복구, 적용 전후의 허용 필드, 담당자·시각·사유를 기록한다. |
 | | `case.retry_updated` | 명시적 재개 또는 선행 배포 대기 중인 검증 결과와 검증 범위 식별값. 운영자 보류는 결재 원장에서 복원한다. |
 | | `case.release_options_updated` | `target_release_id`, `auto_merge_on_verify` (케이스의 대상 릴리즈 자동 편입 및 검증 완료 시 PR 자동 Merge 옵션 변경) |
 
@@ -692,6 +693,17 @@
 > `Issue`와 `Release`는 범용 이슈 트래커를 대체하는 무거운 문서 저장소가 아니라 **오염(`tainted`) 전파, 케이스 연결, 일회성 배포 승인 CAS를 강제하는 얇은 통제 봉투(`Thin Governance Envelope`)**입니다. GitHub Issues/PR(`#N`), GitLab Issues/MR(`!N`), Jira, Linear, Sentry 등을 사용하는 환경에서는 `external_ref`, `external_url`과 `external_pr_refs[]`, `external_pr_urls[]`를 매핑하며, 서버(`ResolveExternalLinks`)가 `http://`/`https://` 스킴/호스트 검증 및 자격 증명 제거(`SanitizeExternalHTTPURL`)를 거친 클릭 가능한 링크 배열(`external_links: [{label, url, kind, provider}]`)만 웹 UI로 내려보냅니다.
 > - **교차 구역(`open → secure`) 케이스 연결 비노출 불변식**: `open` 이슈를 `secure` 케이스에 배정할 때 `ledger/open/global.jsonl`에는 `active_case_id`를 비워 두고 `ledger/secure/cross-zone-issue-cases.json`에만 연결을 보관합니다. 따라서 `open` 열람자 화면뿐 아니라 `open` 릴리즈 마크다운 산출물(`RenderReleaseMarkdown`)에도 비공개 `secure` 케이스 ID가 노출되지 않습니다.
 > - **종결 자격 검증 불변식 (`ErrIssueVerificationRequired`)**: `not_needed` / `duplicate` 종결은 `wontfix`로 기록되며, 릴리즈 준비도를 통과하는 `completed` 종결(`status: "verified"`)은 연결된 케이스가 `verified`/`closed`(중단 제외)이거나 외부 PR 병합 검증(`externally_verified == true`)이 확인된 경우에만 허용됩니다. 폐쇄망(`airgapped`)에서는 외부 API 없이 동일 스키마로 완결 동작합니다.
+
+### 케이스별 프로젝트 설정 위임
+
+보안 구역 관리자와 해당 워크스페이스 관리자는 케이스 상세에서 위임 범위와 사유를 지정한다. 관리 API는 `GET` 및 `POST /api/cases/{caseID}/project-settings?zone=secure&workspace_id={workspace}`이다. 워크스페이스 세션은 같은 값을 `X-Nerv-Workspace`에 보낸다. `case_project_settings` MCP는 배정된 케이스와 좌석·세션에서 대상을 결정한다. 다른 케이스 ID나 프로젝트 ID는 입력받지 않는다.
+
+1. `get` 또는 GET으로 현재 `revision`, 위임한 `fields`, 설정 가능한 `allowed_fields`, 순서대로 정렬된 `stages`, 진행 중인 `active_releases` 및 `history`를 읽는다. 현재 릴리즈의 고정된 검증과 정책은 유지하고 새 설정은 다음 계획부터 사용한다.
+2. 관리자는 POST에서 `action=grant`와 `fields`로 권한을 교체하거나 `revoke`로 모두 회수한다. 새 위임과 회수는 이전 변경안과 승인을 무효화한다. 완료·중단으로 종료한 케이스와 피어 케이스에는 위임을 이어주지 않는다.
+3. `validate`는 저장 없이 검사하고 `preview`는 전체 단계 배열을 검사해 `pending.id`, `before`, `after`, `approval_required`를 기록한다. 앞 단계만 `upstream_targets`로 지정한다. 단계 추가에는 `stages`와 `milestones` 및 최소 한 개의 검증이 필요하다. 기존 단계의 순서와 의존성은 각각 `order`, `dependencies`로 위임한다.
+4. `milestones`로 프로젝트 설정 기반 검증의 제목을 바꾸거나 검증을 추가할 수 있다. 기존 검증의 삭제·실행 방식 교체는 거부한다. `scripts`는 해당 단계에 등록된 인자 없는 동기 검증 스크립트만 재사용하며 별도 승인이 필요하다. `workflows`는 기존 CI 연결에서 결과만 관찰한다. 실행 요청, 운영 작업, 검증 면제, 토큰·접근 권한 변경은 지원하지 않는다.
+5. `release_policy`의 브랜치 접두사와 `back_merge`의 역병합 방식 변경은 매번 관리자가 `approve` 또는 `reject`로 결정한다. `apply`는 해당 변경안만 적용한다. `restore`에 이전 적용의 `proposal_id`를 전달하면 당시 적용 결과와 현재 설정이 일치할 때만 역변경안을 만들며 같은 권한·승인 검사를 거친다.
+6. 변경 요청에는 최근 `expected_revision`과 `reason`이 필요하고 승인·거절·적용·복구에는 `proposal_id`도 필요하다. 충돌(409) 시 다시 조회해 비교한다. 검증 실패(400), 권한 없음(403), 저장 실패(503)는 성공으로 간주하지 않는다.
 
 ### 7.2 릴리즈, 테스트 일정, 배포 게이트 (`Release`)
 
