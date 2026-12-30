@@ -1,9 +1,14 @@
 'use strict';
 
 // CASE-NERV-1318: Live Go (#1317) + Headless Chrome E2E browser verification
-// Exercises real GET/POST /api/cases/{id}/dependencies, GET /api/releases/{id}/dependencies,
-// GET /api/cases, SSE/event resync, cycle rejection (400), concurrent revision conflict (409),
-// partial merge wait -> full merge auto-resume, out-of-scope release blocking paths, KO/EN & mobile.
+// Verifies:
+// 1. Real PR merge state (PR #1312 & PR #1313 unmerged -> pr_pending + PR links)
+// 2. Partial PR merge (only PR #1312 merged -> CASE-1314 stays waiting, remaining=1, no auto-resume)
+// 3. Releases/Deploy screen (/releases via packages/releases/bundle.mjs):
+//    included cases dependency graph + blocking paths + out-of-scope predecessor (CASE-1313, is-external) + PR link
+// 4. Cycle rejection (400 cycle) & concurrent edit conflict (409 revision_conflict)
+// 5. Full PR merge (PR #1313 merged -> CASE-1314 auto-resume + SSE sync clears both case wait and release blocking path)
+// 6. Desktop (1440px) & Mobile (390px), KO/EN, zero horizontal overflow
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -85,38 +90,58 @@ async function run() {
     await send('Page.navigate', { url: `${baseUrl}/__live-dep.html` });
     await sleep(600);
 
-    // 1. Mount CASE-1314 (predecessors: CASE-1312, CASE-1313 -> join; successors: CASE-1315 -> CASE-1316)
-    await evalJS(`(() => {
+    // 1. Mount CASE-1314 detail, CASE-1315 editor target (for cycle/conflict), and REAL releases/deploy screen (packages/releases/bundle.mjs)
+    await evalJS(`(async () => {
       window.__ctrl1314 = window.__nervCaseDeps.mountCaseDependencies(document.getElementById('case-host'), 'CASE-1314');
-      window.__ctrl1313 = window.__nervCaseDeps.mountCaseDependencies(document.getElementById('case-1312-host'), 'CASE-1313');
-      window.__ctrlRel = window.__nervCaseDeps.mountReleaseDependencies(document.getElementById('rel-host'), 'REL-1318');
+      window.__ctrl1315 = window.__nervCaseDeps.mountCaseDependencies(document.getElementById('case-edit-host'), 'CASE-1315');
+      const mod = await import('/__ui/packages/releases/bundle.mjs');
+      let registered = null;
+      const registry = { registerPlugin(p) { registered = p; }, unregisterPlugin() {} };
+      const feature = { id: 'releases', version: '1.0.0', ui_extension_ids: ['releases'], package: { route: '/releases', api_path: '/api/releases?zone=secure' } };
+      mod.activate(registry, feature, {
+        lang: 'ko',
+        workspaceID: '',
+        async request(url) {
+          const r = await fetch(url, { headers: { Authorization: 'Bearer mgr-tok' } });
+          return r.json();
+        }
+      });
+      await registered.route.render(document.getElementById('rel-screen-host'), { path: '/releases/REL-1318', detail: 'REL-1318', zone: 'secure', lang: 'ko', workspaceID: '' });
     })()`);
-    await sleep(500);
+    await sleep(600);
 
-    // Verify initial state: CASE-1314 waiting with remaining=2, auto_resume=true, join badge, out-of-scope release blocking path
+    // Verify initial PR-unmerged state: CASE-1312 & CASE-1313 are verified but PR #1312 & #1313 are UNMERGED -> pr_pending + PR links!
     const initial = await evalJS(`(() => {
       const host = document.getElementById('case-host');
-      const relHost = document.getElementById('rel-host');
+      const relScreen = document.getElementById('rel-screen-host');
       return {
         summaryText: host.querySelector('.dep-summary-bar')?.textContent || '',
         autoResume: host.querySelector('.dep-auto-badge')?.dataset?.autoResume || '',
-        nodeIds: [...host.querySelectorAll('.dep-node')].map(n => n.dataset.caseId),
+        state1312: host.querySelector('.dep-node[data-case-id="CASE-1312"]')?.dataset?.depState || '',
+        state1313: host.querySelector('.dep-node[data-case-id="CASE-1313"]')?.dataset?.depState || '',
+        prLinks: [...host.querySelectorAll('.dep-pr-link')].map(a => a.textContent.trim()),
         joinCount: host.querySelectorAll('.dep-node[data-case-id="CASE-1314"] .dep-meta-chip.is-topo').length,
-        relSummary: relHost.querySelector('.dep-summary-bar')?.textContent || '',
-        relBlockingRows: relHost.querySelectorAll('.dep-blocking-path-row').length,
-        relExternalNodes: [...relHost.querySelectorAll('.dep-node.is-external')].map(n => n.dataset.caseId),
+        relCards: relScreen.querySelectorAll('.nerv-pkg-releases-card').length,
+        relSummary: relScreen.querySelector('.rel-dep-slot .dep-summary-bar')?.textContent || '',
+        relBlockingRows: [...relScreen.querySelectorAll('.rel-dep-slot .dep-blocking-path-row')].map(r => r.textContent.trim()),
+        relExternalNodes: [...relScreen.querySelectorAll('.rel-dep-slot .dep-node.is-external')].map(n => n.dataset.caseId),
+        relExternalChips: [...relScreen.querySelectorAll('.rel-dep-slot .dep-meta-chip.is-external')].map(c => c.textContent.trim()),
         overflow: document.documentElement.scrollWidth - window.innerWidth,
       };
     })()`);
-    assert.ok(initial.summaryText.includes('2'), `expected remaining 2 in CASE-1314 summary, got: ${initial.summaryText}`);
+    assert.ok(initial.summaryText.includes('2'), `expected remaining 2 while both PRs unmerged, got: ${initial.summaryText}`);
     assert.equal(initial.autoResume, 'true', 'CASE-1314 must show auto_resume=true');
-    assert.ok(initial.nodeIds.includes('CASE-1312') && initial.nodeIds.includes('CASE-1313') && initial.nodeIds.includes('CASE-1316'), `missing graph nodes: ${initial.nodeIds}`);
+    assert.equal(initial.state1312, 'pr_pending', `CASE-1312 with unmerged PR #1312 must be pr_pending (got ${initial.state1312})`);
+    assert.equal(initial.state1313, 'pr_pending', `CASE-1313 with unmerged PR #1313 must be pr_pending (got ${initial.state1313})`);
+    assert.ok(initial.prLinks.some(t => t.includes('#1312')) && initial.prLinks.some(t => t.includes('#1313')), `missing PR links: ${initial.prLinks}`);
     assert.ok(initial.joinCount >= 1, 'CASE-1314 must display join topology badge');
-    assert.ok(initial.relBlockingRows >= 1, 'REL-1318 must display release blocking paths');
-    assert.ok(initial.relExternalNodes.includes('CASE-1312') && initial.relExternalNodes.includes('CASE-1313'), `REL-1318 must mark out-of-scope predecessors: ${initial.relExternalNodes}`);
+    assert.ok(initial.relCards >= 1, 'Releases/Deploy screen must render release card');
+    assert.ok(initial.relBlockingRows.length >= 2, `Releases/Deploy screen must render blocking paths for both unmerged PR predecessors: ${JSON.stringify(initial.relBlockingRows)}`);
+    assert.ok(initial.relExternalNodes.includes('CASE-1312') && initial.relExternalNodes.includes('CASE-1313'), `Releases/Deploy screen must mark out-of-scope predecessors: ${initial.relExternalNodes}`);
+    assert.ok(initial.relExternalChips.some(t => t.includes('범위 밖')), `Releases/Deploy screen must display out-of-scope label: ${initial.relExternalChips}`);
     assert.ok(initial.overflow <= 1, `desktop overflow <= 1px (got ${initial.overflow})`);
 
-    // 2. Verify case list badge via real GET /api/cases (dependency_waiting + dependency_remaining)
+    // 2. Verify case list badge via real GET /api/cases
     const listBadge = await evalJS(`(async () => {
       const resp = await fetch('/api/cases?zone=secure', { headers: { Authorization: 'Bearer mgr-tok' } });
       const data = await resp.json();
@@ -125,37 +150,41 @@ async function run() {
       const host = document.getElementById('list-badge-host');
       host.innerHTML = '';
       window.__nervCaseDeps.renderCaseDepBadge(host, c1314);
+      return { waiting: Boolean(c1314?.dependency_waiting), remaining: c1314?.dependency_remaining, badgeText: host.textContent || '' };
+    })()`);
+    assert.equal(listBadge.waiting, true);
+    assert.equal(listBadge.remaining, 2);
+    assert.ok(listBadge.badgeText.includes('2'));
+
+    // 3. Partial PR merge: merge ONLY PR #1312 (keep PR #1313 open/unmerged) -> CASE-1314 MUST stay waiting (remaining=1) & NOT auto-resume!
+    const m1 = await (await fetch(`${baseUrl}/__test/merge-pr/1312`)).json();
+    assert.equal(m1.ok, true);
+    const partialStarted = await (await fetch(`${baseUrl}/__test/started`)).json();
+    assert.equal(partialStarted.started, false, 'CASE-1314 must NOT auto-resume when only PR #1312 is merged');
+
+    // SSE sync updates BOTH case detail AND releases/deploy blocking screen!
+    await evalJS(`(() => { window.__nervCaseDeps.handleStreamEvent({ type: 'case.dependencies.updated', case_id: 'CASE-1314' }); })()`);
+    await sleep(500);
+    const afterPartial = await evalJS(`(() => {
+      const host = document.getElementById('case-host');
+      const relScreen = document.getElementById('rel-screen-host');
       return {
-        waiting: Boolean(c1314?.dependency_waiting),
-        remaining: c1314?.dependency_remaining,
-        badgeText: host.textContent || '',
+        summaryText: host.querySelector('.dep-summary-bar')?.textContent || '',
+        state1312: host.querySelector('.dep-node[data-case-id="CASE-1312"]')?.dataset?.depState || '',
+        state1313: host.querySelector('.dep-node[data-case-id="CASE-1313"]')?.dataset?.depState || '',
+        pr1312Text: host.querySelector('.dep-node[data-case-id="CASE-1312"] .dep-pr-link')?.textContent?.trim() || '',
+        relBlockingRows: [...relScreen.querySelectorAll('.rel-dep-slot .dep-blocking-path-row')].map(r => r.textContent.trim()),
       };
     })()`);
-    assert.equal(listBadge.waiting, true, 'GET /api/cases must mark CASE-1314 dependency_waiting=true');
-    assert.equal(listBadge.remaining, 2, 'GET /api/cases must report dependency_remaining=2');
-    assert.ok(listBadge.badgeText.includes('2'), `list badge must render remaining 2: ${listBadge.badgeText}`);
+    assert.ok(afterPartial.summaryText.includes('1'), `after merging only PR #1312, remaining must be 1: ${afterPartial.summaryText}`);
+    assert.equal(afterPartial.state1312, 'satisfied', 'CASE-1312 must become satisfied once PR #1312 is merged');
+    assert.ok(afterPartial.pr1312Text.includes('✓'), `PR #1312 link must show merged mark: ${afterPartial.pr1312Text}`);
+    assert.equal(afterPartial.state1313, 'pr_pending', 'CASE-1313 must remain pr_pending while PR #1313 is unmerged');
+    assert.ok(afterPartial.relBlockingRows.some(t => t.includes('CASE-1313')), `Releases/Deploy screen must still show CASE-1313 blocking path: ${JSON.stringify(afterPartial.relBlockingRows)}`);
 
-    // 3. Partial completion: verify ONLY CASE-1312 -> CASE-1314 MUST remain waiting (remaining=1) and NOT auto-resume!
-    const v1 = await (await fetch(`${baseUrl}/__test/verify/CASE-1312`)).json();
-    assert.equal(v1.ok, true);
-    const partialStarted = await (await fetch(`${baseUrl}/__test/started`)).json();
-    assert.equal(partialStarted.started, false, 'CASE-1314 must NOT auto-resume when only CASE-1312 is satisfied');
-
-    // Trigger SSE state sync event in UI
-    await evalJS(`(() => { window.__nervCaseDeps.handleStreamEvent({ type: 'case.dependencies.updated', case_id: 'CASE-1314' }); })()`);
-    await sleep(450);
-    const afterPartial = await evalJS(`(() => ({
-      summaryText: document.getElementById('case-host').querySelector('.dep-summary-bar')?.textContent || '',
-      state1312: document.getElementById('case-host').querySelector('.dep-node[data-case-id="CASE-1312"]')?.dataset?.depState || '',
-      state1313: document.getElementById('case-host').querySelector('.dep-node[data-case-id="CASE-1313"]')?.dataset?.depState || '',
-    }))()`);
-    assert.ok(afterPartial.summaryText.includes('1'), `after partial merge, remaining must drop to 1: ${afterPartial.summaryText}`);
-    assert.equal(afterPartial.state1312, 'satisfied', 'CASE-1312 node must show satisfied');
-    assert.notEqual(afterPartial.state1313, 'satisfied', 'CASE-1313 node must still be unmet');
-
-    // 4. Cycle rejection via REAL Go API: in CASE-1312 editor, search & add CASE-1316 -> Preview -> 400 cycle!
+    // 4. Cycle rejection (400 cycle) via REAL Go API on CASE-1315 (add CASE-1316 -> cycle CASE-1315 -> CASE-1316 -> CASE-1315)
     const cycleRes = await evalJS(`(async () => {
-      const host = document.getElementById('case-1312-host');
+      const host = document.getElementById('case-edit-host');
       const inp = host.querySelector('.dep-search-input');
       inp.value = 'CASE-1316';
       host.querySelector('.dep-search-row button').click();
@@ -171,13 +200,13 @@ async function run() {
         cycleText: host.querySelector('.dep-cycle-path')?.textContent || '',
       };
     })()`);
-    assert.equal(cycleRes.errorCode, 'cycle', `real Go backend must reject cycle with code=cycle (got ${JSON.stringify(cycleRes)})`);
-    assert.ok(cycleRes.cycleText.includes('CASE-1313') && cycleRes.cycleText.includes('CASE-1316'), `cycle path must render: ${cycleRes.cycleText}`);
+    assert.equal(cycleRes.errorCode, 'cycle', `real Go backend must reject cycle (got ${JSON.stringify(cycleRes)})`);
+    assert.ok(cycleRes.cycleText.includes('CASE-1315') && cycleRes.cycleText.includes('CASE-1316'), `cycle path must render: ${cycleRes.cycleText}`);
 
     // 5. Concurrent edit conflict (409 revision_conflict) via REAL Go API
     await fetch(`${baseUrl}/__test/bump-rev`);
     const conflictRes = await evalJS(`(async () => {
-      const host = document.getElementById('case-1312-host');
+      const host = document.getElementById('case-edit-host');
       const inp = host.querySelector('.dep-search-input');
       inp.value = 'CASE-1312';
       host.querySelector('.dep-search-row button').click();
@@ -196,24 +225,31 @@ async function run() {
       };
     })()`);
     assert.equal(conflictRes.errorCode, 'revision_conflict', `stale revision must return 409 revision_conflict (got ${JSON.stringify(conflictRes)})`);
-    assert.equal(conflictRes.hasReloadBtn, true, '409 conflict alert must render reload button');
+    assert.equal(conflictRes.hasReloadBtn, true);
 
-    // 6. Full satisfaction: verify CASE-1313 -> CASE-1314 MUST auto-resume and UI syncs via SSE event!
-    const v2 = await (await fetch(`${baseUrl}/__test/verify/CASE-1313`)).json();
-    assert.equal(v2.ok, true);
+    // 6. Full PR merge: merge PR #1313 -> CASE-1314 MUST auto-resume + SSE sync updates case detail AND releases/deploy screen!
+    const m2 = await (await fetch(`${baseUrl}/__test/merge-pr/1313`)).json();
+    assert.equal(m2.ok, true);
     const fullStarted = await (await fetch(`${baseUrl}/__test/started`)).json();
-    assert.equal(fullStarted.started, true, 'CASE-1314 MUST auto-resume once both CASE-1312 and CASE-1313 are satisfied');
+    assert.equal(fullStarted.started, true, 'CASE-1314 MUST auto-resume once both PR #1312 and PR #1313 are merged');
     assert.ok(String(fullStarted.id || '').includes('CASE-1314'), `expected CASE-1314 auto-resume, got ${fullStarted.id}`);
 
     await evalJS(`(() => { window.__nervCaseDeps.handleStreamEvent({ type: 'case.dependencies.updated', case_id: 'CASE-1314' }); })()`);
-    await sleep(450);
-    const afterFull = await evalJS(`(() => ({
-      summaryState: document.getElementById('case-host').querySelector('.dep-summary-bar .dep-state-pill')?.dataset?.depState || '',
-      summaryText: document.getElementById('case-host').querySelector('.dep-summary-bar')?.textContent || '',
-    }))()`);
-    assert.equal(afterFull.summaryState, 'satisfied', `CASE-1314 must show satisfied after full merge: ${afterFull.summaryText}`);
+    await sleep(500);
+    const afterFull = await evalJS(`(() => {
+      const host = document.getElementById('case-host');
+      const relScreen = document.getElementById('rel-screen-host');
+      return {
+        caseState: host.querySelector('.dep-summary-bar .dep-state-pill')?.dataset?.depState || '',
+        state1313: host.querySelector('.dep-node[data-case-id="CASE-1313"]')?.dataset?.depState || '',
+        relBlockingRows: [...relScreen.querySelectorAll('.rel-dep-slot .dep-blocking-path-row')].map(r => r.textContent.trim()),
+      };
+    })()`);
+    assert.equal(afterFull.caseState, 'satisfied', 'CASE-1314 must show satisfied after both PRs merged');
+    assert.equal(afterFull.state1313, 'satisfied', 'CASE-1313 must show satisfied after PR #1313 merged');
+    assert.ok(!afterFull.relBlockingRows.some(t => t.includes('CASE-1313')), `CASE-1313 must no longer block release once PR #1313 is merged: ${JSON.stringify(afterFull.relBlockingRows)}`);
 
-    // 7. Mobile (390×844) + EN locale check
+    // 7. Mobile (390×844) + EN locale check (both case detail and releases/deploy screen)
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await sleep(200);
     const mob = await evalJS(`(() => {
@@ -224,7 +260,7 @@ async function run() {
     })()`);
     assert.ok(mob.overflow <= 1, `mobile 390px overflow <= 1px (got ${mob.overflow})`);
 
-    console.log('PASS live Go (#1317) + Chrome E2E: partial merge wait, full merge auto-resume, SSE sync, 400 cycle, 409 conflict, out-of-scope release blocking path, mobile 390px');
+    console.log('PASS live Go (#1317) PR-merge + Releases/Deploy screen Chrome E2E: unmerged PR pr_pending, partial PR merge wait, out-of-scope release blocking path, 400 cycle, 409 conflict, full PR merge auto-resume, SSE sync, mobile 390px');
     ws.close();
   } finally {
     chrome.kill('SIGKILL');
