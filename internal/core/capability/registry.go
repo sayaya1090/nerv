@@ -54,6 +54,8 @@ type I18n struct {
 }
 
 type Descriptor struct {
+	Policy              Policy        `json:"-"`
+	ResourceOnly        bool          `json:"-"`
 	ID                  string        `json:"id"`
 	Version             string        `json:"version"`
 	ContractVersion     int           `json:"contract_version"`

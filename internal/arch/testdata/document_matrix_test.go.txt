@@ -1,0 +1,234 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/sayaya1090/nerv/internal/adapter/documentapproval"
+	"github.com/sayaya1090/nerv/internal/adapter/features"
+	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/capability"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+// Independent HTTP assertions. No production provider, repository or deployer.
+func TestReleasePackageMatrix(t *testing.T) {
+	for _, mode := range []string{"alone", "combined"} {
+		t.Run(mode, func(t *testing.T) {
+			st, err := jsonl.New(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Existing v1 documents must remain isolated even if the new write path fails.
+			for _, ws := range []string{"one", "two"} {
+				raw, err := json.Marshal(map[string]any{"contract_version": 1, "workspace_id": ws, "stage_kind": "generic", "id": "legacy", "action": "create", "document_ref": "legacy-" + ws})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.AppendGlobal(t.Context(), zone.Secure, ledger.Event{Type: ledger.GenericStageChanged, Zone: zone.Secure, Actor: ledger.Actor{Kind: "manager", ID: "qa"}, Data: raw}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reg := new(capability.Registry)
+			if mode == "combined" {
+				reg, err = features.Builtins()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			svc := app.NewService(st, nil)
+			svc.WithCapabilities(reg)
+			svc.WithWorkspaces(map[string]workspace.Workspace{"one": {ID: "one"}, "two": {ID: "two"}})
+			p := documentapproval.Package(svc.ListGenericStages)
+			s, err := NewServer(svc, st, Config{Capabilities: reg, SessionToken: "qa"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			const id = documentapproval.ID
+			const cat = "/api/capabilities"
+			const api = "/api/generic-stages"
+			const bundle = "/api/packages/" + id + "/bundle.js"
+			const read = "/api/packages/" + id + "/read"
+			call := func(ws, method, path, body string, status int) string {
+				t.Helper()
+				req := httptest.NewRequest(method, "http://localhost"+path+"?zone=secure&workspace_id="+ws, strings.NewReader(body))
+				req.Header.Set("X-Nerv-Token", "qa")
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Origin", "http://localhost")
+				w := httptest.NewRecorder()
+				s.ServeHTTP(w, req)
+				if w.Code != status {
+					t.Errorf("%s %s %s want %d got %d %s", ws, method, path, status, w.Code, w.Body.String())
+				}
+				return w.Body.String()
+			}
+			scope := func(ws string) port.FeatureScope {
+				return port.FeatureScope{Node: "local", Zone: zone.Secure, Workspace: ws}
+			}
+			grant := func(ws string, permissions ...string) {
+				t.Helper()
+				if err := s.SetFeatureApproval(scope(ws), id, permissions...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const create = `{"contract_version":1,"stage_kind":"generic","id":"same","action":"create","document_ref":"private-one"}`
+			hidden := func() {
+				t.Helper()
+				if strings.Contains(call("one", "GET", cat, "", 200), id) {
+					t.Error("package visible")
+				}
+				call("one", "GET", bundle, "", 403)
+				call("one", "GET", read, "", 403)
+				call("one", "GET", api, "", 403)
+				call("one", "POST", api, create, 403)
+			}
+			if err := s.RegisterPackages(p); err != nil {
+				t.Fatal(err)
+			}
+			hidden()
+			for _, ws := range []string{"one", "two"} {
+				grant(ws, p.Feature.Permissions...)
+				var catalog CapabilityCatalog
+				if err := json.Unmarshal([]byte(call(ws, "GET", cat, "", 200)), &catalog); err != nil {
+					t.Fatal(err)
+				}
+				body := fmt.Sprintf(`{"contract_version":1,"expected_revision":%q,"changes":{"document-approval":{"enabled":true}}}`, catalog.Revision)
+				for _, op := range []struct{ method, path string }{{"POST", cat + "/preview"}, {"PUT", cat}} {
+					var result CapabilityChange
+					if err := json.Unmarshal([]byte(call(ws, op.method, op.path, body, 200)), &result); err != nil || !result.Valid || result.Applied != (op.method == "PUT") {
+						t.Fatalf("unexpected %s response %v %v", op.method, result.Diagnostics, err)
+					}
+				}
+				call(ws, "GET", bundle, "", 200)
+				created := call(ws, "POST", api, strings.ReplaceAll(create, "private-one", "private-"+ws), 200)
+				if !strings.Contains(created, "private-"+ws) || !strings.Contains(call(ws, "GET", read, "", 200), "private-"+ws) {
+					t.Errorf("%s: new document not durable", ws)
+					continue
+				}
+				const cmd = `{"contract_version":1,"stage_kind":"generic","id":"same","action":`
+				call(ws, "POST", api, cmd+`"review","expected_revision":1}`, 400)
+				call(ws, "POST", api, cmd+`"review","expected_revision":1,"evidence":"proof-`+ws+`"}`, 200)
+				call(ws, "POST", api, cmd+`"approve","expected_revision":2}`, 200)
+				call(ws, "POST", api, cmd+`"promote","expected_revision":3}`, 200)
+				t.Logf("%s: created, rejected empty proof, reviewed, approved, promoted", ws)
+			}
+			check := func(ws, other string) {
+				t.Helper()
+				body := call(ws, "GET", read, "", 200)
+				if !strings.Contains(body, "private-"+ws) || !strings.Contains(body, "promoted") ||
+					!strings.Contains(body, "proof-"+ws) || strings.Contains(body, "proof-"+other) ||
+					!strings.Contains(body, "legacy-"+ws) || strings.Contains(body, "legacy-"+other) || strings.Contains(body, "private-"+other) {
+					t.Errorf("scope %s: %s", ws, body)
+				}
+			}
+			check("one", "two")
+			grant("one")
+			hidden()
+			check("two", "one")
+			grant("one", p.Feature.Permissions...)
+			if err := s.RegisterPackages(p); err == nil {
+				t.Fatal("duplicate accepted")
+			}
+			check("one", "two")
+			if !s.UnregisterPackage(id) {
+				t.Fatal("unregister failed")
+			}
+			hidden()
+			for _, kind := range []string{"duplicate", "version", "contract", "entry"} {
+				invalid := p
+				switch kind {
+				case "version":
+					invalid.BundleVersion = "9.0.0"
+				case "contract":
+					invalid.Feature.ContractVersion = 99
+				case "entry":
+					invalid = examplePackage("invalid")
+					invalid.Read = nil
+				}
+				batch := []port.BuiltinPackage{invalid}
+				if kind == "duplicate" {
+					batch = append(batch, p)
+				}
+				if kind == "entry" {
+					batch = []port.BuiltinPackage{p, invalid}
+				}
+				if err := s.RegisterPackages(batch...); err == nil {
+					t.Fatalf("accepted %s", kind)
+				}
+				hidden()
+				t.Logf("%s rejected, catalog hidden and bundle/read/command denied", kind)
+			}
+			if err := s.RegisterPackages(p); err != nil {
+				t.Fatal(err)
+			}
+			hidden()
+			grant("one", p.Feature.Permissions...)
+			check("one", "two")
+			call("two", "GET", read, "", 403)
+			t.Run("UI", func(t *testing.T) {
+				mux := http.NewServeMux()
+				mux.Handle("/", s)
+				mux.HandleFunc("POST /qa/{step}", func(w http.ResponseWriter, r *http.Request) {
+					var err error
+					bad := p
+					switch r.PathValue("step") {
+					case "active":
+					case "revoke":
+						err = s.SetFeatureApproval(scope("one"), id)
+					case "approve":
+						err = s.SetFeatureApproval(scope("one"), id, p.Feature.Permissions...)
+					case "remove":
+						if !s.UnregisterPackage(id) {
+							t.Error("removal failed")
+						}
+					case "duplicate":
+						if s.RegisterPackages(p, p) == nil {
+							t.Error("duplicate accepted")
+						}
+					case "version":
+						bad.BundleVersion = "0.0.0"
+						if s.RegisterPackages(bad) == nil {
+							t.Error("version accepted")
+						}
+					case "contract":
+						bad.Feature.ContractVersion = 99
+						if s.RegisterPackages(bad) == nil {
+							t.Error("contract accepted")
+						}
+					case "partial":
+						bad = examplePackage("invalid")
+						bad.Read = nil
+						if s.RegisterPackages(p, bad) == nil {
+							t.Error("partial registration")
+						}
+					case "register":
+						err = s.RegisterPackages(p)
+					default:
+						http.NotFound(w, r)
+					}
+					if err != nil {
+						t.Error(err)
+					}
+				})
+				server := httptest.NewServer(mux)
+				defer server.Close()
+				out, err := exec.CommandContext(t.Context(), "node", os.Getenv("NERV_MATRIX_UI"), server.URL).CombinedOutput()
+				t.Log(string(out))
+				if err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}

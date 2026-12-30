@@ -26,7 +26,7 @@ func TestFeatureSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mock := reg.Catalog(c.Workspace, nil)[0]
+	mock := reg.Catalog(c.Workspace, nil)[0].Wire()
 	mock.ID = "example.audit"
 	mock.Order = 70
 	mock.StepID = mock.ID

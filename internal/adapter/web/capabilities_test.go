@@ -148,7 +148,7 @@ func TestCapabilityWireExamples(t *testing.T) {
 				if change.Valid != (name != "blocked") || change.Applied != (name == "save") || (len(change.Diagnostics) > 0) != (name == "blocked") {
 					t.Fatal(name)
 				}
-			} else if got := dst.(*CapabilityCatalog); !reflect.DeepEqual(got.Features[0].Descriptor, registry.Catalog("workspace", nil)[0]) {
+			} else if got := dst.(*CapabilityCatalog); !reflect.DeepEqual(got.Features[0].Descriptor, registry.Catalog("workspace", nil)[0].Wire()) {
 				t.Fatal("repo example drift")
 			}
 			encoded, err := json.Marshal(dst)

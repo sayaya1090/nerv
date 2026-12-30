@@ -87,7 +87,7 @@ type settingsView struct {
 	snap c.Snapshot
 }
 
-func (s *Server) featureView(scope port.FeatureScope, mode string, admin bool, ds []c.Descriptor, epochs map[string]uint64, saved port.SettingsSnapshot, snap c.Snapshot) settingsView {
+func (s *Server) featureView(scope port.FeatureScope, mode string, admin bool, ds []c.Descriptor, epochs map[string]uint64, saved port.SettingsSnapshot, inventory port.FeatureInventory) settingsView {
 	cat := CapabilityCatalog{ContractVersion: 1, Zone: string(scope.Zone), WorkspaceID: scope.Workspace, Mode: mode, Features: []CapabilityFeature{}, GrantedPermissions: []string{}}
 	visible := map[string]uint64{}
 	approvals := map[string]string{}
@@ -112,16 +112,12 @@ func (s *Server) featureView(scope port.FeatureScope, mode string, admin bool, d
 		cat.Features = append(cat.Features, CapabilityFeature{Package: info, Descriptor: d, Configurable: admin, EffectiveState: "unknown", Reasons: []CapabilityDiagnostic{{Code: "not_evaluated", Message: "Activation has not been evaluated."}}})
 	}
 	cat.GrantedPermissions = append(cat.GrantedPermissions, slices.Sorted(maps.Keys(grants))...)
-	snap.Current = maps.Clone(snap.Current)
+	snap := c.Snapshot{}
 	for _, f := range cat.Features {
 		snap.Features = append(snap.Features, f.Descriptor)
 	}
 	snap.Grants = grants
-	for id := range snap.Current {
-		if visible[id] == 0 {
-			delete(snap.Current, id)
-		}
-	}
+	app.BindFeatureResources(&snap, inventory)
 	for i := range cat.Features {
 		f := &cat.Features[i]
 		v, ok := saved.Features[f.ID]
@@ -134,7 +130,7 @@ func (s *Server) featureView(scope port.FeatureScope, mode string, admin bool, d
 			commandPath = f.Package.CommandPath
 			dataVersion = f.Package.DataVersion
 		}
-		if v.CommandPath != commandPath || v.DataVersion != dataVersion || v.Version != f.Version || !validFeatureOptions(f.ID, v.Selection.Options) {
+		if v.CommandPath != commandPath || v.DataVersion != dataVersion || v.Version != f.Version || !f.ValidOptions(v.Selection.Options) {
 			f.Configurable = false
 			f.EffectiveState = "blocked"
 			f.Reasons = []CapabilityDiagnostic{{Code: "migration_required", Message: "Configuration migration required."}}
@@ -187,7 +183,20 @@ func (s *Server) serveFeatureSettings(w http.ResponseWriter, r *http.Request, sc
 	}
 	// Never acquire Service.cfgMu inside the registry lock. Project updates
 	// take these locks in the opposite order.
-	resources := s.capabilityResources(CapabilityCatalog{WorkspaceID: scope.Workspace, Zone: string(scope.Zone)})
+	withInventory := func(resources port.FeatureInventory) {
+		s.resolveFeatureRequest(w, r, scope, mode, admin, body, store, saved, resources)
+	}
+	if save {
+		if !s.svc.WithFeatureInventory(scope.Workspace, withInventory) {
+			settingsError(w, app.ErrCapabilityDenied)
+		}
+		return
+	}
+	withInventory(s.capabilityResources(CapabilityCatalog{WorkspaceID: scope.Workspace, Zone: string(scope.Zone)}))
+}
+
+func (s *Server) resolveFeatureRequest(w http.ResponseWriter, r *http.Request, scope port.FeatureScope, mode string, admin bool, body *capabilityRequest, store port.FeatureSettingsStore, saved port.SettingsSnapshot, resources port.FeatureInventory) {
+	save := r.Method == http.MethodPut
 	s.capabilities.WithRegistrations(mode, func(ds []c.Descriptor, epochs map[string]uint64) {
 		view := s.featureView(scope, mode, admin, ds, epochs, saved, resources)
 		if body == nil {
@@ -202,7 +211,7 @@ func (s *Server) serveFeatureSettings(w http.ResponseWriter, r *http.Request, sc
 			settingsError(w, app.ErrCapabilityConflict)
 			return
 		}
-		changes, ok := body.selections(w)
+		changes, ok := body.selections(w, view.snap.Features)
 		if !ok {
 			return
 		}

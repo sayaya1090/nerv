@@ -24,7 +24,6 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/documentapproval"
 	"github.com/sayaya1090/nerv/internal/adapter/engine"
-	"github.com/sayaya1090/nerv/internal/adapter/features"
 	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/adapter/peermcp"
@@ -340,7 +339,7 @@ func main() {
 			}
 		}
 	}
-	registry, err := features.Builtins()
+	registry, err := hostCapabilities()
 	if err != nil {
 		log.Fatalf("invalid builtin feature catalog: %v", err)
 	}

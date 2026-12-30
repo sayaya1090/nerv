@@ -27,6 +27,7 @@ func (s stageSettingsStore) ReadFeatures(_ context.Context, scope port.FeatureSc
 	}
 	return s.state, nil
 }
+
 func (stageSettingsStore) CommitFeatures(context.Context, port.SettingsSnapshot) error {
 	panic("deployment must not rewrite settings")
 }
@@ -150,5 +151,39 @@ func TestSoftwareStageSettingsIsolation(t *testing.T) {
 	check(false)
 	options["ci_gate"] = "disabled"
 	options["pr_automation"] = "enabled"
+	check(false)
+	// A stale target pin must fail even when no automated gate is selected.
+	stored := store.state.Features["stages"]
+	stored.Selection.Options = nil
+	stored.Selection.Providers = map[string]string{"repository.git": "repo:other"}
+	store.state.Features["stages"] = stored
+	check(false)
+	stored.Selection.Providers["repository.git"] = "repo:repo"
+	check(true)
+	stored.Selection.Options = map[string]string{"ci_gate": "enabled"}
+	stored.Selection.Providers["ci.checks"] = "connector:host"
+	store.state.Features["stages"] = stored
+	check(true)
+	svc.WithConnectors(map[string]port.ExternalConnector{"host": stageHost{}})
+	check(false)
+	svc.WithConnectors(map[string]port.ExternalConnector{"host": stageCI{}})
+	check(true)
+	if !reg.Unregister("connector") {
+		t.Fatal("missing connector declaration")
+	}
+	check(false)
+	delete(store.state.Features, "stages")
+	check(true)
+	// A wire-only descriptor cannot provide the missing execution policy.
+	for _, d := range reg.Catalog(c.Workspace, nil) {
+		if d.ID == "stages" {
+			reg.Unregister(d.ID)
+			if err := reg.Register(d.Wire()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check(false)
+	svc.WithCapabilities(nil)
 	check(false)
 }

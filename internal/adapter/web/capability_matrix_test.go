@@ -32,7 +32,8 @@ func TestCapabilityMatrix1264(t *testing.T) {
 	}
 	const host = "source_host.pull_request"
 	register := func(id, ability string) {
-		d := reg.Catalog(c.Workspace, nil)[0]
+		// Mock providers must not inherit repository policy or ResourceOnly.
+		d := reg.Catalog(c.Workspace, nil)[0].Wire()
 		d.ID = id
 		d.StepID = id
 		d.Order = 80

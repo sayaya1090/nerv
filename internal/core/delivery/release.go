@@ -3,10 +3,12 @@ package delivery
 import (
 	"errors"
 	"fmt"
-	"github.com/sayaya1090/nerv/internal/core/zone"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/sayaya1090/nerv/internal/core/releasecontract"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
 // MilestoneStatus tracks each scheduled test phase of a Release.
@@ -310,15 +312,7 @@ type Release struct {
 }
 
 // NormalizeReleaseBranch trims and validates a git branch name for release isolation.
-func NormalizeReleaseBranch(raw string) string {
-	b := strings.TrimSpace(raw)
-	b = strings.TrimPrefix(b, "refs/heads/")
-	b = strings.Trim(b, "/")
-	if b == "" || strings.Contains(b, "..") || strings.ContainsAny(b, " \t\r\n~^:?*[\\") {
-		return ""
-	}
-	return b
-}
+func NormalizeReleaseBranch(raw string) string { return releasecontract.NormalizeReleaseBranch(raw) }
 
 // DefaultReleaseBranch derives a deterministic isolated release branch name (e.g. "release/v0.10.74").
 func DefaultReleaseBranch(version, releaseID string) string {

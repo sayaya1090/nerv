@@ -96,7 +96,7 @@ func (s *Service) appendGenericStage(ctx context.Context, ws, actor string, cmd 
 	}
 	if !packageAuthorized {
 		snap := c.Snapshot{Features: s.capabilities.Catalog(c.Workspace, nil)}
-		if !ResolveCapabilities(snap, map[string]c.Selection{"stages": {Enabled: true, Options: map[string]string{"stage_kind": "generic"}}}).Valid() {
+		if policy, ok := stagePolicy(snap.Features); !ok || !policy.CheckGeneric(snap) {
 			return state, ErrCapabilityDenied
 		}
 	}
