@@ -213,6 +213,14 @@ func (s *Service) VisitConsultResumes(ctx context.Context, visit func(*caseflow.
 			s.finishPostMerge(ctx, c, events, l)
 			continue
 		}
+		if turn, reason := legacyAssessmentHold(c, events); reason != "" {
+			if authorizeWork(ctx, c.WorkspaceID, id) == nil && !s.GetCaseArchive(id, c.Zone, c.Zone).Archived {
+				if err := s.requestAssessmentRetry(ctx, c, events, turn, 0, s.redactObservabilityText(reason)); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if _, seq := s.consultationProgress(ctx, c, events); seq != 0 {
 			visit(c, seq)
 		}

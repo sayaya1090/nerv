@@ -108,8 +108,8 @@ func TestInboxDecisionContexts_PopulatesCaseAndReleaseBriefAndEnforcesZone(t *te
 
 	var payload struct {
 		DecisionContexts map[string]struct {
-			CaseDetails  string `json:"case_details"`
-			Todos        []struct {
+			CaseDetails string `json:"case_details"`
+			Todos       []struct {
 				Title  string `json:"title"`
 				Status string `json:"status"`
 			} `json:"todos"`
@@ -165,5 +165,57 @@ func TestInboxDecisionContexts_PopulatesCaseAndReleaseBriefAndEnforcesZone(t *te
 	srv.ServeHTTP(openRec, openReq)
 	if openRec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for open token on /api/inbox, got %d", openRec.Code)
+	}
+}
+
+func TestAssessmentHoldRecoveredInInbox(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+	c, err := svc.OpenCase(ctx, "CASE-1418", "검증 보완", zone.Secure, 30, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const reason = "완료 증빙 보완 필요 · GWT 재빌드"
+	hold, _ := json.Marshal(map[string]string{"assessment_hold": reason})
+	move, _ := json.Marshal(map[string]string{"from": "cell_running", "to": "coordinating", "assigned_seat": "ui", "assigned_session": "sess", "reason": reason})
+	if _, err = st.AppendCase(ctx, c.ID,
+		ledger.Event{Type: ledger.CaseRetryUpdated, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "completion"}, Data: hold},
+		ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: move}); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "mgr-tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	read := func(path string) []caseflow.DecisionItem {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:18180/api/inbox"+path, nil)
+		req.Header.Set("Authorization", "Bearer "+srv.Token())
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		var payload struct{ Items []caseflow.DecisionItem }
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &payload) != nil {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		return payload.Items
+	}
+	if got := read(""); len(got) != 0 {
+		t.Fatal(got)
+	}
+	if err := svc.VisitConsultResumes(ctx, func(*caseflow.Case, int64) { t.Fatal("unexpected dispatch") }); err != nil {
+		t.Fatal(err)
+	}
+	items := read("?view=summary")
+	if len(items) != 1 || items[0].CaseID != c.ID || items[0].Kind != caseflow.KindRetriesExhausted {
+		t.Fatal(items)
+	}
+	detail := read("/" + items[0].DecisionID + "?case_id=" + c.ID)
+	if len(detail) != 1 || len(detail[0].Options) != 1 || detail[0].Options[0].OptionID != "retry_autonomous" || len(detail[0].TriedAndEvidence) != 1 || detail[0].TriedAndEvidence[0] != reason {
+		t.Fatal(detail)
 	}
 }

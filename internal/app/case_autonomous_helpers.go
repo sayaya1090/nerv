@@ -115,6 +115,11 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 			return nil, errors.New("수정 배정 또는 상태가 변경되었습니다. 담당자와 수신함을 확인하세요")
 		}
 	}
+	for _, d := range c.Decisions {
+		if !d.Resolved && assessmentRetry(d) && !req.OperatorResume {
+			return nil, fmt.Errorf("case %s awaits evidence retry decision %s", c.ID, d.DecisionID)
+		}
+	}
 	if operatorHold(c, events) == "" && req.Dispatch.ResumeSeq == 0 && c.State != caseflow.Verified && req.Prompt == "" && !req.ResetFresh && req.ConflictHeadBranch == "" && req.TargetBranch == "" && (req.SeatID == "" || req.SeatID == c.AssignedSeat) {
 		result, err := s.reconcileCheckpoint(ctx, c, events, false, 0)
 		if err != nil {
