@@ -46,11 +46,12 @@ func TestCaseSettingsLifecycle(t *testing.T) {
 	s, g := settingsFixture(t)
 	ctx := t.Context()
 	var v SettingsView
+	grantFields := settingsFields
 	call := func(manager bool, action string, stages []StageSetting, id string, want error) {
 		t.Helper()
 		cmd := SettingsCommand{Action: action, Revision: v.Revision, Stages: stages, Reason: "update API_KEY=privateMarker", Proposal: id}
 		if action == "grant" {
-			cmd.Fields = settingsFields
+			cmd.Fields = grantFields
 		}
 		var out SettingsView
 		var err error
@@ -97,8 +98,29 @@ func TestCaseSettingsLifecycle(t *testing.T) {
 	if p.Policy == nil || p.Policy.ReleaseBranchPrefix != "candidate/" || len(p.UpstreamTargets) != 1 {
 		t.Fatal(p)
 	}
+	// A past apply cannot lend its release-policy permission to a restore.
+	grantFields = []string{"dependencies"}
+	call(true, "grant", nil, "", nil)
+	call(false, "restore", nil, id, ErrSettingsDenied)
+	call(false, "get", nil, "", nil)
+	if v.Pending != nil || v.Stages[1].Prefix != "candidate/" || !slices.Equal(v.Stages[1].Upstream, []string{"build"}) {
+		t.Fatal("denied restore changed settings or left a proposal")
+	}
+	grantFields = []string{"dependencies", "release_policy"}
+	call(true, "grant", nil, "", nil)
 	call(false, "restore", nil, id, nil)
 	restored := v.Pending.ID
+	call(false, "apply", nil, restored, ErrSettingsDenied)
+	call(true, "approve", nil, restored, nil)
+	// Regranting even the same fields must invalidate the approved restore.
+	call(true, "revoke", nil, "", nil)
+	call(true, "grant", nil, "", nil)
+	call(false, "apply", nil, restored, ErrSettingsStale)
+	call(false, "restore", nil, id, nil)
+	if v.Pending.ID == restored || v.Pending.Approver != "" || !v.Pending.Approval {
+		t.Fatal("restore reused approval across grants")
+	}
+	restored = v.Pending.ID
 	call(false, "apply", nil, restored, ErrSettingsDenied)
 	call(true, "approve", nil, restored, nil)
 	call(false, "apply", nil, restored, nil)
