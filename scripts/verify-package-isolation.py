@@ -38,7 +38,7 @@ def build(root):
         copy(doc.relative_to(ROOT))
     for name in ("go.mod", "go.sum", "docs/embed.go", "docs/guide-actions.json"):
         copy(name)
-    for base in ("internal", "cmd/nerv-web"):
+    for base in ("internal", "cmd/nerv-web", "cmd/nerv"):
         for src in (ROOT / base).rglob("*.go"):
             rel = src.relative_to(ROOT)
             if (src.name.endswith("_test.go") or "testdata" in rel.parts or
@@ -55,13 +55,7 @@ def build(root):
                 copy(src.relative_to(ROOT))
     ui = root / UI
     webapp = ui / "shell-ui/src/main/webapp"
-    # Drop only the optional host registration. Other references must still fail to build.
-    host = root / "cmd/nerv-web/main.go"
-    if "documentapproval" in host.read_text():
-        remove_wiring(host, '\t"github.com/sayaya1090/nerv/internal/adapter/documentapproval"\n')
-        remove_wiring(host, '\tif *documents != "" {\n'
-                           '\t\tpackages = append(packages, documentapproval.Package(svc.ListGenericStages))\n'
-                           '\t}\n')
+    # Both hosts must compile without rewriting any common production source.
     assembler = ui / "shell-ui/assemble-assets.mjs"
     remove_wiring(assembler, 'import "./guide-actions.mjs";')
     if "assembleFeaturePackages" in assembler.read_text():
@@ -78,8 +72,9 @@ def build(root):
     if (console / "packages").exists() or b"document-approval" in (console / "console.js").read_bytes():
         raise RuntimeError("optional assets leaked into shell")
     env = dict(os.environ, GOWORK="off", GOFLAGS="", GOCACHE=str(root / "go-cache"))
-    subprocess.run(["go", "build", "-mod=readonly", "-tags=nerv_minimal", "-o", "nerv-web",
-                    "./cmd/nerv-web"], cwd=root, env=env, check=True)
+    for binary in ("nerv", "nerv-web"):
+        subprocess.run(["go", "build", "-mod=readonly", "-tags=nerv_minimal", "-o", binary,
+                        "./cmd/" + binary], cwd=root, env=env, check=True)
 
 
 def smoke(root):
@@ -125,6 +120,11 @@ def smoke(root):
                 raise RuntimeError("host not ready")
             if api("/api/capabilities?zone=secure&workspace_id=qa")["features"] != []:
                 raise RuntimeError("nonempty catalog")
+            menus = api("/api/menus?zone=secure")["menus"]
+            if not any(m["id"] == "cases" for m in menus) or any(
+                m["id"] == "releases" or m["path"].startswith(("/plugins/", "/releases")) for m in menus
+            ):
+                raise RuntimeError(f"unexpected minimal navigation: {menus}")
             if not restart:
                 api("/api/cases?zone=secure", {"goal":"QA durable case", "auto_investigate":False}, expected=201)
             if "QA durable case" not in json.dumps(api("/api/cases?zone=secure")):

@@ -3,14 +3,16 @@ package web
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/sayaya1090/nerv/internal/core/capability"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
 // countScopedMenuBadges computes active case and deployable release badge counts
 // for either the node-global scope (wsID == "") or a single workspace.
-func (s *Server) countScopedMenuBadges(ctx context.Context, z zone.Zone, wsID string) (visibleCases int, activeReleases int) {
+func (s *Server) countScopedMenuBadges(ctx context.Context, z zone.Zone, wsID string, includeReleases bool) (visibleCases int, activeReleases int) {
 	wsFilter := strings.TrimSpace(wsID)
 	if caseIDs, err := s.store.ListCases(ctx); err == nil {
 		for _, cid := range caseIDs {
@@ -26,6 +28,9 @@ func (s *Server) countScopedMenuBadges(ctx context.Context, z zone.Zone, wsID st
 			}
 		}
 	}
+	if !includeReleases {
+		return visibleCases, 0
+	}
 	if rels, err := s.svc.ListReleases(ctx, z); err == nil {
 		for _, rel := range rels {
 			if wsFilter != "" && rel.WorkspaceID != wsFilter {
@@ -39,6 +44,20 @@ func (s *Server) countScopedMenuBadges(ctx context.Context, z zone.Zone, wsID st
 	return visibleCases, activeReleases
 }
 
+// Legacy hosts without a registry retain their original navigation. An
+// explicit empty registry means no optional extension is linked.
+func (s *Server) hasMenuExtension(id string) bool {
+	if s.capabilities == nil {
+		return true
+	}
+	for _, d := range s.capabilities.Catalog(capability.Workspace, nil) {
+		if slices.Contains(d.UIExtensionIDs, id) {
+			return true
+		}
+	}
+	return false
+}
+
 // serveScopedMenus unifies node-level (`wc == nil`) and workspace-scoped (`wc != nil`)
 // `GET /api/menus` responses on a single badge-counting and ETag response pipeline.
 func (s *Server) serveScopedMenus(w http.ResponseWriter, r *http.Request, z zone.Zone, wc *workspaceRequestContext) {
@@ -46,7 +65,17 @@ func (s *Server) serveScopedMenus(w http.ResponseWriter, r *http.Request, z zone
 	if wc != nil {
 		wsID = wc.current.ID
 	}
-	visibleCases, activeReleases := s.countScopedMenuBadges(r.Context(), z, wsID)
+	releaseMenu := MenuEntry{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases"}
+	showReleases := s.hasMenuExtension(releaseMenu.ID)
+	visibleCases, activeReleases := s.countScopedMenuBadges(r.Context(), z, wsID, showReleases)
+	releaseMenu.Badge = activeReleases
+	appendWork := func(menus []MenuEntry) []MenuEntry {
+		menus = append(menus, MenuEntry{ID: "cases", Title: "업무", Path: "/work", Badge: visibleCases})
+		if showReleases {
+			menus = append(menus, releaseMenu)
+		}
+		return menus
+	}
 
 	dashboard := MenuEntry{ID: "dashboard", Title: "대시보드", Path: "/dashboard"}
 	menus := []MenuEntry{dashboard}
@@ -59,15 +88,13 @@ func (s *Server) serveScopedMenus(w http.ResponseWriter, r *http.Request, z zone
 				}
 			}
 		}
-		menus = []MenuEntry{dashboard,
-			{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: inboxBadge},
-			{ID: "cases", Title: "업무", Path: "/work", Badge: visibleCases},
-			{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases", Badge: activeReleases},
-			{ID: "seats", Title: "컴패니언", Path: "/companions"},
-			{ID: "agents", Title: "런타임 및 활동", Path: "/agents"},
-			{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
-			{ID: "cost", Title: "비용 및 승인 품질", Path: "/cost"},
-		}
+		menus = append(menus, MenuEntry{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: inboxBadge})
+		menus = append(appendWork(menus),
+			MenuEntry{ID: "seats", Title: "컴패니언", Path: "/companions"},
+			MenuEntry{ID: "agents", Title: "런타임 및 활동", Path: "/agents"},
+			MenuEntry{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
+			MenuEntry{ID: "cost", Title: "비용 및 승인 품질", Path: "/cost"},
+		)
 		writeETagJSON(w, r, map[string]any{
 			"zone":            z,
 			"can_operate":     wc.canOperate(),
@@ -89,9 +116,7 @@ func (s *Server) serveScopedMenus(w http.ResponseWriter, r *http.Request, z zone
 	} else if s.canManageHandoffs(r, z) {
 		menus = append(menus, MenuEntry{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: remoteCount})
 	}
-	menus = append(menus,
-		MenuEntry{ID: "cases", Title: "업무", Path: "/work", Badge: visibleCases},
-		MenuEntry{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases", Badge: activeReleases},
+	menus = append(appendWork(menus),
 		MenuEntry{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
 		MenuEntry{ID: "seats", Title: "컴패니언", Path: "/companions"},
 		MenuEntry{ID: "agents", Title: "런타임 상태", Path: "/agents"},
