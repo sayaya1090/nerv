@@ -38,10 +38,34 @@ test('CASE-NERV-1401: Font Awesome Sharp icons are wired through single registry
   assert.match(agentsJava, /Icons\.FOLDER_OPEN/);
   assert.match(agentsJava, /Icons\.ARROWS_ROTATE/);
 
-  // Work toolbar
-  for (const icon of ['magnifying-glass', 'box-archive', 'plus', 'folder-open', 'arrows-rotate']) {
+  // Work toolbar & routine card actions & external links
+  for (const icon of ['magnifying-glass', 'box-archive', 'plus', 'folder-open', 'arrows-rotate', 'compass-drafting', 'bolt', 'clock', 'trash-can', 'wave-pulse', 'arrow-up-right-from-square']) {
     assert.ok(workJs.includes(`"${icon}"`), `16-work.js must wire Sharp icon ${icon}`);
   }
+
+  // Case Detail sidebar, Empty state, Onboarding, Agent Dock, Release Modal
+  const caseDetailJava = fs.readFileSync(path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java'), 'utf8');
+  const viewJava = fs.readFileSync(path.join(uiRoot, 'ui-components/src/main/java/dev/sayaya/nerv/components/View.java'), 'utf8');
+  const modalJava = fs.readFileSync(path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneDetailModal.java'), 'utf8');
+  const onboardingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/25-setup-wizard-steps.js'), 'utf8');
+  const dockSyncJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/31-agent-dock-sync.js'), 'utf8');
+
+  assert.match(caseDetailJava, /Icons\.CLOCK/);
+  assert.match(caseDetailJava, /Icons\.CHART_COLUMN/);
+  assert.match(caseDetailJava, /Icons\.PLUS/);
+  assert.match(caseDetailJava, /Icons\.ROCKET_SOLID/);
+  assert.match(viewJava, /Icons\.inline\(h,\s*Icons\.INBOX/);
+  assert.match(viewJava, /Icons\.forProvider\(provider\)/);
+  assert.match(modalJava, /Icons\.slot\(ownerIn,\s*"leading-icon",\s*Icons\.USERS\)/);
+  assert.match(modalJava, /Icons\.slot\(dueIn,\s*"leading-icon",\s*Icons\.CLOCK\)/);
+  assert.match(modalJava, /Icons\.slot\(stSel,\s*"leading-icon",\s*Icons\.DIAGRAM_PROJECT\)/);
+  assert.match(modalJava, /Icons\.inline\(failH,\s*Icons\.BUG/);
+  assert.match(modalJava, /Icons\.inline\(lblH,\s*Icons\.THUMBTACK/);
+  assert.match(onboardingJs, /nervIcon\("arrow-left"/);
+  assert.match(onboardingJs, /nervIcon\("arrow-right"/);
+  assert.match(dockSyncJs, /"cubes"/);
+  assert.match(dockSyncJs, /"comment-question"/);
+  assert.match(dockSyncJs, /"folder-open"/);
 
   // Inbox batch toolbar preserves icons via child span
   assert.match(inboxJava, /Icons\.slot\(selectAllBtn,\s*"icon",\s*Icons\.SHIELD_CHECK\)/);

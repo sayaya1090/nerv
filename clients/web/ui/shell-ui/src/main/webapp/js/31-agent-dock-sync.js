@@ -321,6 +321,13 @@
     headline.className = "dock-select-headline";
     headline.textContent = cleanLabel;
     opt.append(headline);
+    if (typeof nervIcon === "function" && value) {
+      const optIconName = value === "workspace" ? "cubes"
+        : value === "chat" ? "comment-question"
+        : "folder-open";
+      const optIc = nervIcon(optIconName, { size: "xs" });
+      if (optIc) { optIc.setAttribute("slot", "start"); opt.prepend(optIc); }
+    }
     if (supportingText) {
       const sup = document.createElement("div");
       sup.setAttribute("slot", "supporting-text");

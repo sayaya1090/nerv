@@ -130,26 +130,54 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
-    for (const cfg of [
-      { routePath: '/dashboard', width: 1440, height: 900, theme: 'dark', lang: 'ko', tag: 'dash-desktop-1440' },
-      { routePath: '/dashboard', width: 1440, height: 900, theme: 'light', lang: 'en', tag: 'dash-desktop-light-en' },
-      { routePath: '/dashboard', width: 390, height: 844, theme: 'dark', lang: 'ko', tag: 'dash-mobile-390' }
+    const combos = [];
+    for (const vp of [
+      { width: 1440, height: 900, vpTag: 'desktop-1440' },
+      { width: 390, height: 844, vpTag: 'mobile-390' }
     ]) {
+      for (const theme of ['dark', 'light']) {
+        for (const lang of ['ko', 'en']) {
+          combos.push({
+            routePath: '/dashboard',
+            width: vp.width,
+            height: vp.height,
+            theme,
+            lang,
+            tag: `dash-${vp.vpTag}-${theme}-${lang}`
+          });
+        }
+      }
+    }
+    for (const cfg of combos) {
       const { context, page } = await openScreen(browser, cfg);
       try {
-        const res = await page.evaluate(() => {
+        const res = await page.evaluate((vw) => {
           const icons = [...document.querySelectorAll('#nerv-view svg.fa-icon')];
           const nonHiddenWithoutLabel = icons.filter(s => s.getAttribute('aria-hidden') !== 'true' && !s.getAttribute('aria-label'));
+          const visibleIcons = icons.filter(s => {
+            const r = s.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+          });
+          const clipped = visibleIcons.filter(s => s.getBoundingClientRect().right > vw + 1);
+          const badSize = visibleIcons.filter(s => {
+            const r = s.getBoundingClientRect();
+            return r.width < 10 || r.width > 28 || r.height < 10 || r.height > 28;
+          });
           return {
             overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
             iconCount: icons.length,
+            visibleCount: visibleIcons.length,
             missingAria: nonHiddenWithoutLabel.length,
+            clippedCount: clipped.length,
+            badSizeCount: badSize.length,
             iconNames: [...new Set(icons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))]
           };
-        });
+        }, cfg.width);
         assert.equal(res.overflowX, false, `[${cfg.tag}] must not overflow horizontally`);
         assert.ok(res.iconCount >= 3, `[${cfg.tag}] expected >=3 Sharp icons in #nerv-view, got ${res.iconCount}`);
         assert.equal(res.missingAria, 0, `[${cfg.tag}] decorative icons must set aria-hidden="true"`);
+        assert.equal(res.clippedCount, 0, `[${cfg.tag}] icons must not clip past viewport edge`);
+        assert.equal(res.badSizeCount, 0, `[${cfg.tag}] icon sizes must stay within 10..28px token bounds`);
         if (CAPTURE_DIR) {
           await page.screenshot({ path: path.join(CAPTURE_DIR, `case-1401-after-${cfg.tag}.png`) });
         }
@@ -157,7 +185,7 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
         await context.close();
       }
     }
-    console.log('CASE-NERV-1401 browser E2E PASSED (desktop dark/light KO/EN + mobile 390 + /dashboard & /work Sharp icons + aria-hidden + zero overflow)');
+    console.log('CASE-NERV-1401 browser E2E PASSED (all 8 combos: desktop 1440 & mobile 390 x dark/light x KO/EN + size/clipping/aria-hidden/zero-overflow)');
   } finally {
     await browser.close();
   }

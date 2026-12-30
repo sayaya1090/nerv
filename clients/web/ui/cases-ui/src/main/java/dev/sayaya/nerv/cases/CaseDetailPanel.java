@@ -558,17 +558,19 @@ final class CaseDetailPanel {
                 budgetBox.className = "case-sidebar-budget";
                 if (maxMin > 0) {
                     appendBudgetMeter(budgetBox, Labels.t("cases.sidebar.timeBudget", "시간 예산"),
-                            Math.round(usedMin) + " / " + Math.round(maxMin) + "m", Math.min(100.0, (usedMin / maxMin) * 100.0));
+                            Math.round(usedMin) + " / " + Math.round(maxMin) + "m", Math.min(100.0, (usedMin / maxMin) * 100.0), Icons.CLOCK);
                 }
                 if (maxCost > 0) {
                     appendBudgetMeter(budgetBox, Labels.t("cases.sidebar.costBudget", "비용 예산"),
                             "$" + (Math.round(usedCost * 100.0) / 100.0) + " / $" + (Math.round(maxCost * 100.0) / 100.0),
-                            Math.min(100.0, (usedCost / maxCost) * 100.0));
+                            Math.min(100.0, (usedCost / maxCost) * 100.0), Icons.CHART_COLUMN);
                 }
                 if ((Cases.currentGateway.canOperate() || Cases.currentGateway.canManage()) && !bool(row, "aborted") && !"verified".equals(state) && !"closed".equals(state)) {
-                    HTMLElement extBtn = add(budgetBox, "button", Labels.t("cases.sidebar.extend15m", "+15분 연장"));
+                    HTMLElement extBtn = add(budgetBox, "button", "");
                     extBtn.setAttribute("type", "button");
-                    extBtn.className = "case-sidebar-extend-btn";
+                    extBtn.className = "case-sidebar-extend-btn nerv-icon-inline";
+                    Icons.inline(extBtn, Icons.PLUS, "xs");
+                    add(extBtn, "span", Labels.t("cases.sidebar.extend15m", "+15분 연장"));
                     extBtn.addEventListener("click", evt -> Cases.currentGateway.extendCaseBudget(caseId, 15));
                 }
             }
@@ -579,7 +581,10 @@ final class CaseDetailPanel {
         if (!relId.isEmpty() || autoMerge) {
             HTMLElement relLine = add(box, "div", "");
             relLine.className = "case-sidebar-row";
-            add(relLine, "span", Labels.t("cases.targetReleaseBadge", "릴리즈·자동 Merge")).className = "case-sidebar-k";
+            HTMLElement relK = add(relLine, "span", "");
+            relK.className = "case-sidebar-k nerv-icon-inline";
+            Icons.inline(relK, Icons.ROCKET_SOLID, "xs");
+            add(relK, "span", Labels.t("cases.targetReleaseBadge", "릴리즈·자동 Merge"));
             HTMLElement relWrap = add(relLine, "div", "");
             relWrap.className = "case-sidebar-chips";
             if (!relId.isEmpty()) {
@@ -594,12 +599,15 @@ final class CaseDetailPanel {
         }
     }
 
-    private static void appendBudgetMeter(HTMLElement parent, String label, String valueText, double pct) {
+    private static void appendBudgetMeter(HTMLElement parent, String label, String valueText, double pct, Icons.Icon icon) {
         HTMLElement item = add(parent, "div", "");
         item.className = "case-budget-meter";
         HTMLElement row = add(item, "div", "");
         row.className = "case-budget-meter-head";
-        add(row, "span", label);
+        HTMLElement lblWrap = add(row, "span", "");
+        lblWrap.className = "nerv-icon-inline";
+        if (icon != null) Icons.inline(lblWrap, icon, "xs");
+        add(lblWrap, "span", label);
         add(row, "strong", valueText);
         HTMLElement track = add(item, "div", "");
         track.className = "case-budget-track";

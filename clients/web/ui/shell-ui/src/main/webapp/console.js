@@ -13825,37 +13825,54 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       if (type === "run" && r.case_id) link(links, r.case_id, "/work/cases/" + enc(r.case_id));
       if (r.source_routine_id) link(links, r.source_routine_id, "/work/routines/" + enc(r.source_routine_id));
+      const attachWorkBtnIcon = (btn, iconName) => {
+        if (!btn || typeof nervIcon !== "function") return btn;
+        const ic = nervIcon(iconName, { size: "sm" });
+        if (ic) { ic.setAttribute("slot", "icon"); btn.prepend(ic); }
+        return btn;
+      };
+      const attachWorkLinkIcon = (el, iconName, append = false) => {
+        if (!el || typeof nervIcon !== "function") return el;
+        const ic = nervIcon(iconName, { size: "xs" });
+        if (ic) {
+          el.classList.add("nerv-icon-inline");
+          if (append) el.append(ic);
+          else el.prepend(ic);
+        }
+        return el;
+      };
       for (const art of r.artifacts || r.published_docs || []) {
         if (art.uri) link(links, art.uri, buildRoutineHubLink(art), "routine-artifact-link");
         else if (/^https?:\/\//i.test(art.url || "")) {
-          const doc = add(links, "a", art.title || art.url);
+          const doc = add(links, "a", art.title || art.url, "ext-link");
           doc.href = art.url;
           doc.rel = "noopener noreferrer";
           doc.target = "_blank";
+          attachWorkLinkIcon(doc, "arrow-up-right-from-square", true);
         }
       }
       if (type === "routine" && !id && manage) {
-        link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : ""));
+        attachWorkLinkIcon(link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : "")), "compass-drafting");
         if (manager) {
-          const runBtn = add(links, "md-outlined-button", text("run"));
+          const runBtn = attachWorkBtnIcon(add(links, "md-outlined-button", text("run")), "bolt");
           runBtn.onclick = () => runSchedulerRoutine(key);
-          const toggleBtn = add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume"));
+          const toggleBtn = attachWorkBtnIcon(add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")), "clock");
           toggleBtn.onclick = () => toggleSchedulerRoutine(key, !r.enabled);
-          const delBtn = add(links, "md-outlined-button", t("agents.routineDelete", "삭제"));
+          const delBtn = attachWorkBtnIcon(add(links, "md-outlined-button", t("agents.routineDelete", "삭제")), "trash-can");
           delBtn.onclick = () => deleteSchedulerRoutine(key);
         }
       }
       if (type === "routine" && id) {
         for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
-        link(links, text("routineRuns"), "/work/runs?routine_id=" + enc(key));
+        attachWorkLinkIcon(link(links, text("routineRuns"), "/work/runs?routine_id=" + enc(key)), "wave-pulse");
         if (r.last_run_id) link(links, r.last_run_id, "/work/runs/" + enc(r.last_run_id));
         const uri = r.last_artifact_uri || r.artifact_uri;
         if (uri) link(links, uri, buildRoutineHubLink({uri, version: r.last_artifact_version}));
-        if (manage) link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : ""));
+        if (manage) attachWorkLinkIcon(link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : "")), "compass-drafting");
         if (manage && manager) {
-          add(links, "md-outlined-button", text("run")).onclick = () => runSchedulerRoutine(key);
-          add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")).onclick = () => toggleSchedulerRoutine(key, !r.enabled);
-          add(links, "md-outlined-button", t("agents.routineDelete", "삭제")).onclick = () => deleteSchedulerRoutine(key, () => go("/work/routines"));
+          attachWorkBtnIcon(add(links, "md-outlined-button", text("run")), "bolt").onclick = () => runSchedulerRoutine(key);
+          attachWorkBtnIcon(add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")), "clock").onclick = () => toggleSchedulerRoutine(key, !r.enabled);
+          attachWorkBtnIcon(add(links, "md-outlined-button", t("agents.routineDelete", "삭제")), "trash-can").onclick = () => deleteSchedulerRoutine(key, () => go("/work/routines"));
         }
       }
     }
@@ -20205,6 +20222,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     prevBtn.id = "provision-prev-btn";
     prevBtn.type = "button";
     prevBtn.textContent = t("setup.wizard.prev", "← 이전");
+    if (typeof nervIcon === "function") {
+      const prevIc = nervIcon("arrow-left", { size: "sm" });
+      if (prevIc) { prevIc.setAttribute("slot", "icon"); prevBtn.prepend(prevIc); }
+    }
     prevBtn.onclick = () => {
       stepProvisionWizard(wizard, "prev");
       syncWizardView("back");
@@ -20253,6 +20274,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     nextBtn.id = "provision-next-btn";
     nextBtn.type = "button";
     nextBtn.textContent = t("setup.wizard.next", "다음 →");
+    if (typeof nervIcon === "function") {
+      const nextIc = nervIcon("arrow-right", { size: "sm" });
+      if (nextIc) { nextIc.setAttribute("slot", "icon"); nextBtn.setAttribute("trailing-icon", ""); nextBtn.append(nextIc); }
+    }
     nextBtn.onclick = () => {
       const cur = wizard.steps[wizard.index];
       if (!checkAndShowStepErrors(cur.id)) return;
@@ -24240,6 +24265,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     headline.className = "dock-select-headline";
     headline.textContent = cleanLabel;
     opt.append(headline);
+    if (typeof nervIcon === "function" && value) {
+      const optIconName = value === "workspace" ? "cubes"
+        : value === "chat" ? "comment-question"
+        : "folder-open";
+      const optIc = nervIcon(optIconName, { size: "xs" });
+      if (optIc) { optIc.setAttribute("slot", "start"); opt.prepend(optIc); }
+    }
     if (supportingText) {
       const sup = document.createElement("div");
       sup.setAttribute("slot", "supporting-text");

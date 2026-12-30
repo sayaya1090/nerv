@@ -1596,6 +1596,10 @@
     prevBtn.id = "provision-prev-btn";
     prevBtn.type = "button";
     prevBtn.textContent = t("setup.wizard.prev", "← 이전");
+    if (typeof nervIcon === "function") {
+      const prevIc = nervIcon("arrow-left", { size: "sm" });
+      if (prevIc) { prevIc.setAttribute("slot", "icon"); prevBtn.prepend(prevIc); }
+    }
     prevBtn.onclick = () => {
       stepProvisionWizard(wizard, "prev");
       syncWizardView("back");
@@ -1644,6 +1648,10 @@
     nextBtn.id = "provision-next-btn";
     nextBtn.type = "button";
     nextBtn.textContent = t("setup.wizard.next", "다음 →");
+    if (typeof nervIcon === "function") {
+      const nextIc = nervIcon("arrow-right", { size: "sm" });
+      if (nextIc) { nextIc.setAttribute("slot", "icon"); nextBtn.setAttribute("trailing-icon", ""); nextBtn.append(nextIc); }
+    }
     nextBtn.onclick = () => {
       const cur = wizard.steps[wizard.index];
       if (!checkAndShowStepErrors(cur.id)) return;
