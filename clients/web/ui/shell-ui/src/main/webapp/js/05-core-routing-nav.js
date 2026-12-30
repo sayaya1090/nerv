@@ -1755,6 +1755,7 @@
       if (env.type === "capability.updated") {
         if (typeof workspacePackages !== "undefined") workspacePackages.reload();
         window.NervPackageManagement?.refresh();
+        reloadAllDependenciesOnScopeChange();
       }
       if (liveEvents) liveEvents.next(env);
       else if (isRelevant(env)) queueRefresh();
@@ -1797,11 +1798,12 @@
               queueRefresh();
               if (recovered) {
                 if (typeof workspacePackages !== "undefined") workspacePackages.reload();
+                reloadAllDependenciesOnScopeChange();
                 showToast(t("shell.stream.recovered", "실시간 연결이 복구되어 최신 상태를 동기화했습니다."), {level: "success", timeout: 3000});
               }
               return;
             }
-            if (m.type === "stream.resync") { streamStatus?.next({state:"resyncing", zone:streamZone}); queueDockLiveRefresh(0); queueRefresh(); return; }
+            if (m.type === "stream.resync") { streamStatus?.next({state:"resyncing", zone:streamZone}); queueDockLiveRefresh(0); queueRefresh(); handleDependencyStreamEvent(m); return; }
             if (m.stream && typeof m.seq === "number") {
               if (cursors[m.stream] >= m.seq) return;
               cursors[m.stream] = m.seq;
@@ -1817,6 +1819,10 @@
             if (m.type === "stream.output" && Array.isArray(m.tails)) {
               receiveOutput(m);
               return;
+            }
+            if (typeof m.type === "string" && (m.type.startsWith("case.dependencies.") || m.type === "release.dependencies.updated")) {
+              handleDependencyStreamEvent(m);
+              queueRefresh();
             }
             publish(m);
           };

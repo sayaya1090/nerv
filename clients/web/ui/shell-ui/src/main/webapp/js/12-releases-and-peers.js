@@ -538,6 +538,16 @@
         } else {
           mountedReleases = { body, draw, detail, zone: activeZone };
         }
+        const host = typeof $ === "function" ? $("nerv-view") : null;
+        if (host && detail) {
+          let slot = host.querySelector(".rel-dep-slot");
+          if (!slot) {
+            slot = document.createElement("div");
+            slot.className = "rel-dep-slot";
+            host.appendChild(slot);
+          }
+          mountReleaseDependencies(slot, detail);
+        }
       },
       onDeactivate(ctx) {
         if (ctx?.state?.setMountedReleases) ctx.state.setMountedReleases(undefined);

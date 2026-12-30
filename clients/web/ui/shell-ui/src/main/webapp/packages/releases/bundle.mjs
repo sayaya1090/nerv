@@ -145,7 +145,12 @@ export function activate(registry, feature, host) {
     const status = el("p");
     status.setAttribute("role", "status");
     const list = el("div", undefined, "nerv-pkg-releases-list");
-    root.append(status, list);
+    const depSlot = el("div", undefined, "rel-dep-slot");
+    root.append(status, list, depSlot);
+
+    if (detailId && typeof globalThis !== "undefined" && globalThis.__nervCaseDeps?.mountReleaseDependencies) {
+      globalThis.__nervCaseDeps.mountReleaseDependencies(depSlot, detailId);
+    }
 
     let loading = false;
     async function load() {
@@ -155,25 +160,42 @@ export function activate(registry, feature, host) {
       try {
         const data = await host.request(feature.package.api_path);
         if (!active || mountedRoot !== root || (data?.workspace_id && data.workspace_id !== ctx.workspaceID)) return;
-        const rows = Array.isArray(data?.releases) ? data.releases : (Array.isArray(data?.items) ? data.items : []);
+        const rows = Array.isArray(data?.releases) ? data.releases
+          : (data?.releases && typeof data.releases === "object" ? Object.values(data.releases)
+          : (Array.isArray(data?.items) ? data.items
+          : (Array.isArray(data) ? data
+          : (data && typeof data === "object" ? Object.values(data).filter(v => v && typeof v === "object" && (v.release_id || v.id || v.release)) : []))));
         status.textContent = "";
         list.replaceChildren();
         if (!rows.length) {
           list.append(el("p", t.empty));
           return;
         }
+        let activeDepId = detailId;
         for (const item of rows) {
           const rel = item.release || item;
           const relId = String(rel.id || rel.release_id || "");
-          const card = el("article", undefined, "nerv-pkg-releases-card" + (detailId && relId === detailId ? " is-selected" : ""));
+          if (!activeDepId && relId) activeDepId = relId;
+          const card = el("article", undefined, "nerv-pkg-releases-card" + (activeDepId && relId === activeDepId ? " is-selected" : ""));
           card.dataset.releaseId = relId;
           card.append(el("strong", relId || String(rel.version || "")));
           const meta = el("div", undefined, "nerv-pkg-releases-meta");
           if (rel.version) meta.append(el("span", `${t.version}: ${rel.version}`));
           if (rel.stage || rel.current_stage) meta.append(el("span", `${t.stage}: ${rel.stage || rel.current_stage}`));
           if (rel.state || rel.status) meta.append(el("span", `${t.state}: ${rel.state || rel.status}`));
+          if (typeof globalThis !== "undefined" && globalThis.__nervCaseDeps?.renderReleaseDepBadge) {
+            globalThis.__nervCaseDeps.renderReleaseDepBadge(meta, rel);
+          }
           card.append(meta);
+          card.onclick = () => {
+            if (!relId || typeof globalThis === "undefined" || !globalThis.__nervCaseDeps?.mountReleaseDependencies) return;
+            for (const c of list.querySelectorAll(".nerv-pkg-releases-card")) c.classList.toggle("is-selected", c.dataset.releaseId === relId);
+            globalThis.__nervCaseDeps.mountReleaseDependencies(depSlot, relId);
+          };
           list.append(card);
+        }
+        if (!detailId && activeDepId && typeof globalThis !== "undefined" && globalThis.__nervCaseDeps?.mountReleaseDependencies) {
+          globalThis.__nervCaseDeps.mountReleaseDependencies(depSlot, activeDepId);
         }
       } catch (_) {
         if (!active || mountedRoot !== root) return;

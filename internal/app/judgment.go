@@ -19,8 +19,11 @@ func (s *Service) judgeFor(z zone.Zone) port.JudgmentProvider {
 }
 
 type completionWorkflowContext struct {
-	AutoPREnabled bool
-	PostMerge     *postMergeCheck
+	repairEvidence *bool
+	turn           completionTurn
+	history        *completionHistory
+	AutoPREnabled  bool
+	PostMerge      *postMergeCheck
 }
 
 func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, request, report string, todos []CaseStep, changed bool, wf completionWorkflowContext) (port.Judgment, error) {
@@ -47,6 +50,10 @@ func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, requ
 		"repository_change": changed,
 		"auto_pr":           wf.AutoPREnabled,
 		"post_merge_check":  wf.PostMerge,
+	}
+	if wf.history != nil {
+		input["case_history"] = wf.history
+		instruction += " " + historyRules + " Compare changed_paths with the specifically authorized feature. Out-of-scope changes are incomplete. Evaluate each criterion against the latest valid evidence. Cite decision and result IDs in reason. Only use needs_input for a new unresolved choice, revocation or conflict. State what changed and ask only the remaining question. For needs_input set ids to exactly one of new_decision, scope_change, revoked, conflict. Never request confirmation for evidence the agent can retrieve. Use incomplete for work the agent can do itself."
 	}
 	r, err := j.Judge(ctx, instruction, input)
 	// A judge may ask for the future readback even without a corresponding todo.
@@ -184,8 +191,11 @@ func (s *Service) DiagnoseTeamRoleGaps(ctx context.Context, z zone.Zone) (RoleGa
 }
 
 func (s *Service) assessCaseTurn(ctx context.Context, c *caseflow.Case, request, report string, steps []CaseStep, changed bool, wf completionWorkflowContext, out *port.RunOutput) (bool, string) {
-	v, err := evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, request, report, steps, changed, wf)
+	v, err := s.judgeCaseCompletion(ctx, c, request, report, steps, changed, wf)
 	if err != nil {
+		if errors.Is(err, errCompletionHistory) {
+			return false, err.Error()
+		}
 		if wf.PostMerge != nil {
 			return false, "병합 전 완료 평가 실패"
 		}
@@ -194,7 +204,7 @@ func (s *Service) assessCaseTurn(ctx context.Context, c *caseflow.Case, request,
 	}
 	switch v.Verdict {
 	case "incomplete":
-		return false, v.Reason
+		return false, firstNonEmptyString(strings.TrimSpace(v.Reason), "완료 증빙 부족")
 	case "needs_input":
 		out.QuestionText = v.Reason
 		return true, ""

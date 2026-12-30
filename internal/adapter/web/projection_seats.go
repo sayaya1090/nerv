@@ -278,7 +278,13 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 	}
 	seats := filterScopedSeats(allSeats, z, roles, allowedSeatIDs)
 	activeRuns := s.svc.ListActiveRuns(z)
-	allInquiries, _ := s.svc.SeatInquiriesForRuns(r.Context(), z, activeRuns)
+	dock := r.URL.Query().Get("dock")
+	compact := dock == "summary" || dock == "history"
+	allInquiries, historyErr := s.svc.SeatInquiriesForRuns(r.Context(), z, activeRuns)
+	if compact && historyErr != nil {
+		writeJSONError(w, 503, "history unavailable")
+		return
+	}
 	if allInquiries == nil {
 		allInquiries = make(map[string][]app.SeatInquiry)
 	}
@@ -303,8 +309,18 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 		if s.serveDockOutput(w, r, z, activeRuns, allInquiries) {
 			return
 		}
-		resp := seatResponse()
 		seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, allInquiries, activeRuns, nil, nil)
+		if compact {
+			preferred := s.svc.PreferredSessions(z, seatSessionMeta)
+			for id := range seats {
+				if preferred[id] == "" || strings.HasPrefix(preferred[id], "dock-u-") {
+					preferred[id] = "default"
+				}
+			}
+			serveDockHistory(w, r, z, "", seats, preferred, allInquiries, activeRuns, nil)
+			return
+		}
+		resp := seatResponse()
 		var remote []nodecatalog.Node
 		var localNode string
 		var configuredPeers []nodecatalog.Peer
@@ -395,6 +411,10 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 	}
 
 	if s.serveDockOutput(w, r, z, visibleRuns, filteredInquiries) {
+		return
+	}
+	if compact {
+		serveDockHistory(w, r, z, wc.current.ID, seats, preferred, filteredInquiries, visibleRuns, otherWorkspaceRuns)
 		return
 	}
 	resp := seatResponse()

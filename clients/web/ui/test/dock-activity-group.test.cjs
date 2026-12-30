@@ -118,13 +118,14 @@ test("CASE-NERV-759: activity group renders running spinner -> done checkmark ->
   assert.equal(doneGrp.dataset.status, "done");
   assert.equal(doneGrp.open, true, "re-render must preserve user-expanded state");
   const okMk = findAll(doneGrp, el => el.classList.contains("dock-mk") && el.classList.contains("ok"))[0];
-  assert.ok(okMk && (okMk.textContent === "+" || okMk.textContent === "✓" || okMk.children.length > 0));
+  assert.ok(okMk, "done group must render .dock-mk.ok marker");
+  assert.equal(okMk.textContent, "+");
   const doneTitle = findAll(doneGrp, el => el.classList.contains("dock-activity-title"))[0];
   assert.match(doneTitle.textContent, /도구 2회/);
   assert.match(doneTitle.textContent, /생각 1회/);
   assert.match(doneTitle.textContent, /개입 1회/);
 
-  // 3) Failed state: fresh foldState is collapsed by default and shows ✕ + failure count
+  // 3) Failed state: fresh foldState is collapsed by default and shows fail marker + failure count
   const failGrp = createDockActivityGroup({
     entries: [
       { kind: "tool", line: "[tool:fail] run_command | {\"cmd\":\"go test\"} => exit 1" },
@@ -136,7 +137,8 @@ test("CASE-NERV-759: activity group renders running spinner -> done checkmark ->
   assert.equal(failGrp.dataset.status, "failed");
   assert.equal(failGrp.open, false);
   const failMk = findAll(failGrp, el => el.classList.contains("dock-mk") && el.classList.contains("fail"))[0];
-  assert.ok(failMk && (failMk.textContent === "!" || failMk.textContent === "✕" || failMk.children.length > 0));
+  assert.ok(failMk, "failed group must render .dock-mk.fail marker");
+  assert.equal(failMk.textContent, "!");
   const failTitle = findAll(failGrp, el => el.classList.contains("dock-activity-title"))[0];
   assert.match(failTitle.textContent, /실패 1/);
 });

@@ -7,12 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sayaya1090/nerv/internal/core/zone"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -215,77 +212,6 @@ func stripPersistentSessionInhibitors(harness string, argv []string) []string {
 	default:
 		return argv
 	}
-}
-
-func hashDirectoryIncludingGit(dir string, skipRelPaths ...string) (string, error) {
-	var cleanSkips []string
-	for _, sp := range skipRelPaths {
-		if s := strings.Trim(strings.TrimSpace(filepath.ToSlash(sp)), "/"); s != "" {
-			cleanSkips = append(cleanSkips, s)
-		}
-	}
-	isSkipped := func(relSlash string) bool {
-		for _, skip := range cleanSkips {
-			if relSlash == skip || strings.HasPrefix(relSlash, skip+"/") {
-				return true
-			}
-		}
-		return false
-	}
-	var rels []string
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return err
-		}
-		relSlash := filepath.ToSlash(rel)
-		if relSlash != "." && isSkipped(relSlash) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if d.IsDir() {
-			return nil
-		}
-		rels = append(rels, relSlash)
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	sort.Strings(rels)
-
-	h := sha256.New()
-	for _, rel := range rels {
-		full := filepath.Join(dir, filepath.FromSlash(rel))
-		info, err := os.Lstat(full)
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(h, "%s:%o\n", rel, info.Mode()&fs.ModePerm)
-		if info.Mode()&os.ModeSymlink != 0 {
-			link, err := os.Readlink(full)
-			if err != nil {
-				return "", err
-			}
-			fmt.Fprintf(h, "->%s\n", link)
-			continue
-		}
-		f, err := os.Open(full)
-		if err != nil {
-			return "", err
-		}
-		if _, err := io.Copy(h, f); err != nil {
-			f.Close()
-			return "", err
-		}
-		f.Close()
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // effectiveDeniedReadPaths automatically blocks internal repositories, nerv.toml, and secure ledger/hub/case

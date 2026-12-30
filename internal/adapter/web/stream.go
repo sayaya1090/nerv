@@ -579,6 +579,19 @@ func (s *Server) emit(ctx context.Context, z zone.Zone, stream string, streamZon
 		if !ok {
 			continue
 		}
+		if ev.Type == ledger.IssueUpdated || ev.Type == ledger.IssueOpened {
+			var binding struct {
+				Ref  string `json:"external_ref"`
+				Case string `json:"active_case_id"`
+			}
+			if json.Unmarshal(ev.Data, &binding) == nil && binding.Case != "" && strings.HasPrefix(binding.Ref, "github:") {
+				// Send a cursor-free invalidation before advancing the issue cursor.
+				// Both the socket and the shell discard repeated stream/seq pairs.
+				if err := send(map[string]string{"type": string(ledger.CaseDependenciesUpdated)}); err != nil {
+					return err
+				}
+			}
+		}
 		if err := send(env); err != nil {
 			return err
 		}
@@ -655,6 +668,11 @@ func projectStreamEvent(subscriber zone.Zone, stream string, streamZone zone.Zon
 		}
 	}
 	env := StreamEnvelope{Stream: stream, Seq: ev.Seq, Type: t, Zone: streamZone, CaseID: ev.CaseID}
+	if ev.Type == ledger.IssueDependenciesUpdated {
+		// Re-fetch through scoped REST. Never stream provider metadata.
+		env.Type = string(ledger.CaseDependenciesUpdated)
+		return env, true
+	}
 	if strings.HasPrefix(stream, "case:") && env.CaseID == "" {
 		env.CaseID = strings.TrimPrefix(stream, "case:")
 	}
