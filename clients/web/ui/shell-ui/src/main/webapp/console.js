@@ -3257,9 +3257,10 @@
     grid.setAttribute("aria-busy", "true");
     grid.setAttribute("role", "status");
 
-    const makeProgressiveRegion = (regionKey, eyebrowText, headingText, lines) => {
+    const tr = (k, fb) => (typeof t === "function" ? t(k, fb) : fb);
+    const makeProgressiveRegion = (regionKey, eyebrowText, headingText, lines, extraClass = "") => {
       const sec = document.createElement("section");
-      sec.className = "nerv-skeleton-card dash-box";
+      sec.className = extraClass ? ("nerv-skeleton-card dash-box " + extraClass) : "nerv-skeleton-card dash-box";
       sec.setAttribute("data-shell-region", regionKey);
       sec.setAttribute("data-dash-loading", "true");
       sec.setAttribute("aria-busy", "true");
@@ -3284,24 +3285,24 @@
     const routeId = String(menuId || "");
     if (!resolvedDetail && routeId === "releases") {
       grid.append(
-        makeProgressiveRegion("releases-live", "RELEASE PIPELINE", t("menu.releases", "Releases & Deployments"), ["is-wide", "is-short"]),
-        makeProgressiveRegion("releases-pipeline", "CANDIDATES", t("dashboard.pipeline", "Release candidates"), ["is-wide", "is-wide", "is-short"])
+        makeProgressiveRegion("releases-live", "RELEASE PIPELINE", tr("menu.releases", "Releases & Deployments"), ["is-wide", "is-short"], "is-bar"),
+        makeProgressiveRegion("releases-pipeline", "CANDIDATES", tr("dashboard.pipeline", "Release candidates"), ["is-wide", "is-wide", "is-short"])
       );
       viewEl.replaceChildren(grid);
       return;
     }
     if (!resolvedDetail && (routeId === "seats" || routeId === "agents" || routeId === "companions")) {
       grid.append(
-        makeProgressiveRegion("companions-workloads", "COMPANION WORKLOADS", t("agents.workloadTitle", "Companion Workload"), ["is-wide", "is-wide", "is-short"]),
-        makeProgressiveRegion("companions-list", "COMPANIONS", t("menu.seats", "Companions"), ["is-wide", "is-short"])
+        makeProgressiveRegion("companions-workloads", "COMPANION WORKLOADS", tr("agents.workloadTitle", "Companion Workload"), ["is-wide", "is-wide", "is-short"]),
+        makeProgressiveRegion("companions-list", "COMPANIONS", tr("menu.seats", "Companions"), ["is-wide", "is-short"])
       );
       viewEl.replaceChildren(grid);
       return;
     }
     if (!resolvedDetail && routeId === "inbox") {
       grid.append(
-        makeProgressiveRegion("inbox-summary", "ACTION REQUIRED", t("menu.inbox", "Decision Inbox"), ["is-wide", "is-short"]),
-        makeProgressiveRegion("inbox-list", "PENDING DECISIONS", t("dashboard.actions", "Action Required"), ["is-wide", "is-wide", "is-short"])
+        makeProgressiveRegion("inbox-summary", "ACTION REQUIRED", tr("menu.inbox", "Decision Inbox"), ["is-wide", "is-short"]),
+        makeProgressiveRegion("inbox-list", "PENDING DECISIONS", tr("dashboard.actions", "Action Required"), ["is-wide", "is-wide", "is-short"])
       );
       viewEl.replaceChildren(grid);
       return;
@@ -4837,9 +4838,24 @@
       if (!sameRoute && !sameSeat) {
         const curView = $("nerv-view");
         if (curView) {
-          runPageCleanups();
-          curView.classList.remove("nerv-view-leaving");
-          renderRouteSkeleton(curView, menu.id, detail);
+          const isProgressiveRoute = !detail && (
+            menu.id === "dashboard" || menu.id === "work" || menu.id === "releases" || menu.id === "seats" || menu.id === "inbox"
+          );
+          const hasExisting = Boolean(curView.firstElementChild) && !curView.querySelector(".nerv-skeleton-grid");
+          if (hasExisting && !reduced && !isProgressiveRoute) {
+            curView.classList.add("nerv-view-leaving");
+            leaveSkeletonTimer = setTimeout(() => {
+              leaveSkeletonTimer = null;
+              if (page !== version || swapped || isAborted()) return;
+              runPageCleanups();
+              curView.classList.remove("nerv-view-leaving");
+              renderRouteSkeleton(curView, menu.id);
+            }, ROUTE_LEAVE_MS);
+          } else {
+            runPageCleanups();
+            curView.classList.remove("nerv-view-leaving");
+            renderViewSkeleton(curView, menu.id);
+          }
         }
       }
     }
