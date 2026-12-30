@@ -66,9 +66,9 @@ def package_checks():
         print(f"Package QA checkout commit={commit} tree={tree} run={run}", flush=True)
     subprocess.run(["go", "test", "./internal/arch", "-run", "^TestPackageBoundaries$", "-count=1", "-v"],
                    cwd=root, check=True)
-    subprocess.run([sys.executable, "scripts/verify-package-isolation.py"], cwd=root, check=True)
+    subprocess.run([sys.executable, "scripts/verify-package-isolation.py", "--matrix"], cwd=root, check=True)
     subprocess.run([sys.executable, "scripts/verify-document-package.py"], cwd=root, check=True)
-    print("PASS package QA: boundaries, zero packages, document alone and combined, v1", flush=True)
+    print("PASS package QA: boundaries, isolated builds, browser, upgrade and restore, document alone and combined, v1", flush=True)
 
 
 def cancelled(signum, frame):

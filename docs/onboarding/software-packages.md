@@ -28,3 +28,21 @@
 - `TestSoftwareModules`는 실제 JSONL 저장소, 기존 설정 프로필, 두 워크스페이스의 릴리즈, 모의 커넥터로 범위 격리와 승인 전후 호출 횟수, 제거·재설치·재시작, 미지원 스키마 차단과 원본 보존을 검사한다.
 - `TestOnboardingV1`과 `TestOnboardingV1Managed`는 동일한 요청을 관리 기능 유무에 따라 각각 검사한다.
 - `scripts/verify-package-isolation.py`는 빈 구성의 기동과 재시작을 검사한다. `scripts/verify-document-package.py`는 문서 패키지 호환성을 검사한다.
+
+### 후보별 독립 빌드와 전환 검사 · #1310
+
+저장소 루트에서 실행한다. CI는 `demo/ci-smoke.py`에서 Playwright와 Chromium을 준비한다. 로컬에서 설치한 Chrome을 사용하려면 `NERV_CHROME_CHANNEL=chrome`을 지정한다.
+
+```sh
+go test -count=1 ./internal/arch -run '^TestPackageBoundaries$'
+python3 scripts/verify-package-isolation.py --matrix
+python3 scripts/verify-document-package.py
+```
+
+- repo, connector, releases, stages, document-approval을 대상으로 빈 구성 1개, 단독 5개, repo와 stages 혼합 1개, 하나씩 제외한 5개, 전체 1개를 빌드한다. 새 패키지는 조립 파일, 임베드 입력과 함께 검증 목록에도 추가한다.
+- 실행마다 빈 Go 빌드 캐시를 사용한다. Gradle은 빌드 캐시를 끄고 공통 GWT 셸과 번역을 한 번 컴파일한다. 각 조합은 별도 디렉터리에 원본 소스와 해당 조립 파일만 복사한다. 기존 console.js, CSS 출력 및 packages 출력은 가져오지 않는다. 소스, 생성된 ESM, 매니페스트 크기·해시, 실행 파일에 내장된 번들, 인가 후 응답 바이트를 대조한다. 문서 모듈은 Go에서 직접 내장한다.
+- 각 서버에서 미인증 401, 인증된 대시보드, 업무 생성과 재기동 후 조회를 확인한다. qa에서 활성화해도 other와 open에서는 읽기와 번들 접근이 거부되어야 한다. repo 없는 소프트웨어 stages는 빌드에 성공하고 활성화는 409 dependency_blocked로 거부되어야 한다.
+- 전체 구성에서 같은 원장으로 기존 모드 → 관리 모드 → 재기동 → 기존 모드 복귀를 검사한다. 같은 후보의 모드 전환 검사다. 별도 Go 회귀는 네 패키지에 호환되지 않는 데이터 버전을 제시하고 409 migration_required, 기존 버전 재인가와 데이터 보존을 확인한다. #1309 브라우저 검사는 모의 API에서 화면과 직접 링크, 권한 회수, 등록 실패 시 정리를 검사한다.
+- 금지된 import·경로 예시는 경계 검사에서 검출되어야 한다. repo 단독 빌드 후 임시 복사본에서 번들을 삭제하면 Go 임베드가 실패해야 한다.
+
+CI의 UI 변경 PR과 수동 후보 검증에서 `Package QA checkout`의 commit, tree, run을 같은 시도의 `PASS 13 isolated CLI/web builds`, `PASS package QA`와 대조한다. run은 재시도 번호가 포함된 Actions URL이다. 체크아웃 SHA가 GITHUB_SHA와 다르거나 필수 브라우저 검사가 생략되면 실패한다. 병합 후 Release QA는 통합 후보에서 독립 확인한다.

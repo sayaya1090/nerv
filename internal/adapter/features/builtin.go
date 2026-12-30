@@ -3,12 +3,8 @@ package features
 
 import (
 	"context"
+	"slices"
 
-	bundles "github.com/sayaya1090/nerv/clients/web/ui/packages"
-	"github.com/sayaya1090/nerv/internal/adapter/features/connector"
-	"github.com/sayaya1090/nerv/internal/adapter/features/releases"
-	"github.com/sayaya1090/nerv/internal/adapter/features/repository"
-	"github.com/sayaya1090/nerv/internal/adapter/features/stages"
 	c "github.com/sayaya1090/nerv/internal/core/capability"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -22,36 +18,41 @@ type ReadModels interface {
 	ListReleases(context.Context, zone.Zone) (map[string]delivery.Release, error)
 }
 
+// Each linked assembly unit contributes a factory and, where applicable,
+// an onboarding descriptor. Keep the v1 order independent of file order.
+type module struct {
+	order int
+	build func(ReadModels) port.BuiltinPackage
+	setup func() c.Descriptor
+}
+
+var linked []module
+
 func ModuleFactories() []func(ReadModels) port.BuiltinPackage {
-	return []func(ReadModels) port.BuiltinPackage{
-		func(m ReadModels) port.BuiltinPackage {
-			return repository.Package(m.FeatureInventory, bundles.Repository)
-		},
-		func(m ReadModels) port.BuiltinPackage {
-			return connector.Package(m.FeatureInventory, bundles.Connector)
-		},
-		func(m ReadModels) port.BuiltinPackage { return stages.Package(m.ListProjects, bundles.Stages) },
-		func(m ReadModels) port.BuiltinPackage { return releases.Package(m.ListReleases, bundles.Releases) },
+	modules := slices.Clone(linked)
+	slices.SortFunc(modules, func(a, b module) int { return a.order - b.order })
+	var factories []func(ReadModels) port.BuiltinPackage
+	for _, m := range modules {
+		factories = append(factories, m.build)
 	}
+	return factories
 }
 
 // Builtins is the composition root shared by the CLI and web entry points.
-// Keep the v1 wire order explicit even when another provider is omitted.
 func Builtins() (*c.Registry, error) {
-	repo := onboarding(10, "repo", "core_exec", "/settings", "repository.git", "", c.Initial, c.Workspace, c.Join)
-	repo.Policy, repo.ResourceOnly = repository.Policy{}, true
-	conn := onboarding(30, "connector", "automation", "/settings", "connector.configure", "", c.Initial, c.Workspace)
-	conn.Policy = connector.Policy{}
-	stage := onboarding(40, "stages", "automation", "/releases/stages", "stage.manage", "releases", c.Initial, c.Workspace)
-	stages.Bind(&stage)
-	r := new(c.Registry)
-	_, err := r.RegisterBatch([]c.Descriptor{
-		repo,
+	ds := []c.Descriptor{
 		onboarding(20, "seats", "core_exec", "/companions", "companion.manage", "seats", c.Initial, c.Workspace, c.Join),
-		conn, stage,
 		onboarding(50, "endpoint", "node_ext", "/settings", "endpoint.configure", "", c.Initial),
 		onboarding(60, "vault", "node_ext", "/settings", "vault.manage", "", c.Initial),
-	})
+	}
+	for _, m := range linked {
+		if m.setup != nil {
+			ds = append(ds, m.setup())
+		}
+	}
+	slices.SortFunc(ds, func(a, b c.Descriptor) int { return a.Order - b.Order })
+	r := new(c.Registry)
+	_, err := r.RegisterBatch(ds)
 	if err != nil {
 		return nil, err
 	}

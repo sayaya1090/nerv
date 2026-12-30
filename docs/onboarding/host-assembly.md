@@ -15,8 +15,8 @@ UI/UX 협의 CASE-peer-41e8d40bf86569c97b370ded20862ccd에 따라 [패키지 v1]
 
 ## 조립 진입점
 
-- CLI와 웹의 `cmd/{nerv,nerv-web}/catalog_builtin.go`가 공유 조립 함수 `internal/adapter/features.Builtins`를 호출한다. 이 함수가 정책을 직접 연결하고 한 번에 등록한다. 기존 순서는 repo → seats → connector → stages → endpoint → vault이며 initial 6개, workspace 4개, join 2개다.
-- 웹의 `hostPackageSources`에만 개별 팩토리와 필요한 기존 옵션을 연결한다. 문서 승인 패키지에는 `svc.ListGenericStages`를 주입한다. 기본값은 미등록이다. 관리 모드는 연결된 패키지를 등록하고 시작 시 승인하지 않는다. 기존 `-document-approval-workspaces`는 해당 패키지에만 secure 승인을 적용한다. 두 모드를 함께 지정하거나 빈 워크스페이스를 섞으면 기동을 거부한다.
+- CLI와 웹의 `cmd/{nerv,nerv-web}/catalog_builtin.go`가 공유 조립 함수 `internal/adapter/features.Builtins`를 호출한다. `internal/adapter/features/assemble_<id>.go`가 각 팩토리와 온보딩 정책을 제공하고 `Builtins`는 정렬한 선언을 한 번에 등록한다. 기존 순서는 repo → seats → connector → stages → endpoint → vault이며 initial 6개, workspace 4개, join 2개다.
+- 웹의 `hostPackageSources`는 연결된 팩토리를 수집한다. `cmd/nerv-web/catalog_document.go`가 문서 전용 옵션을 등록한다. 문서 승인 패키지에는 `svc.ListGenericStages`를 주입한다. 기본값은 미등록이다. 관리 모드는 연결된 패키지를 등록하고 시작 시 승인하지 않는다. 기존 `-document-approval-workspaces`는 해당 패키지에만 secure 승인을 적용한다. 두 모드를 함께 지정하거나 빈 워크스페이스를 섞으면 기동을 거부한다.
 - 새 패키지는 자기 어댑터에서 `port.BuiltinPackage`를 만들고 웹 조립 목록에 팩토리를 추가한다. 기존 옵션을 공유하지 않는다. 공통 `cmd/nerv-web/packages.go`는 서버의 일괄 등록 성공 후에만 각 팩토리의 승인 계획을 적용한다. 런타임 등록·해제는 `RegisterPackages`와 `UnregisterPackage`를 사용한다. 최소 빌드는 두 호스트 모두 빈 레지스트리를 사용하며 문서 전용 옵션을 등록하지 않는다.
 
 ## 잔여 참조와 이전 순서
@@ -37,5 +37,5 @@ UI/UX 협의 CASE-peer-41e8d40bf86569c97b370ded20862ccd에 따라 [패키지 v1]
 ## 회귀 확인
 
 - `go test ./cmd/nerv-web -run TestHostPackage`는 모의 audit·review를 서로 다른 워크스페이스에 연결하고 승인 격리, 해제, 재등록을 검사한다. `go test ./internal/arch`는 공통 Go 코드와 셸의 구체 패키지 참조를 검사한다.
-- `NERV_CHROME_CHANNEL=chrome python3 scripts/verify-package-isolation.py`는 선택 구현과 내장 카탈로그를 제외한 복사본에서 Go 소스 수정 없이 CLI와 웹을 빌드한다. 셸은 임시 조립 스크립트에서 선택 자산 연결을 제거한다. 빈 카탈로그, 인증, 기본 업무와 재시작을 확인한다.
+- `NERV_CHROME_CHANNEL=chrome python3 scripts/verify-package-isolation.py`는 선택 구현과 내장 카탈로그를 제외한 복사본에서 Go 소스 수정 없이 CLI와 웹을 빌드한다. 셸은 같은 조립기의 `--shell-only` 모드로 공통 자산과 선택한 ESM만 조립한다. 빈 카탈로그, 인증, 기본 업무와 재시작을 확인한다. `--matrix`를 추가하면 [전체 구성 및 전환 검사](software-packages.md)를 수행한다.
 - `NERV_CHROME_CHANNEL=chrome python3 scripts/verify-document-package.py`는 문서 패키지 단독·혼합 설치와 #1202 호환을 검사한다. 통합 후보는 병합 후 Release QA가 독립 확인한다.
