@@ -190,13 +190,13 @@
       "lineage_review": {
         "workspace_id": "nerv",
         "zone": "secure",
-        "version": 7,
-        "sha256": "b2ea575988816a86f5592fc1d83d4ce1f01572ef7eaadd1f3c09aa2ce658297c",
+        "version": 11,
+        "sha256": "88b3398aea2522e4556d846333386568fd9c4e8446dc095d006fbb86c1516346",
         "upstream_sha256": {
-          "docs/release-projects@v14": "76ced5682cb66ac57b3a79b2d6b9685c5ac204c1a70f343447413822cd541f14"
+          "docs/release-projects@v15": "f19417936267061c9ce299959ad7545431a95b2d65eee436ef3d9aac81bc1ff2"
         },
-        "case_id": "CASE-STALE-9F040EE6",
-        "result_sha256": "85ce5d8bec63a27e531d8aeb255cf822d54b70c2cb20b12aeb3484e6e7f42104"
+        "case_id": "CASE-STALE-4575AE70",
+        "result_sha256": "3abab0d2e247d1d8b37b8c0420664e6f1c640da24f5b8dc1c30fe7fc26925d33"
       }
     },
     {
