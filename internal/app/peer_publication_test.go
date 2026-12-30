@@ -383,3 +383,141 @@ func TestPeerPublicationRestart(t *testing.T) {
 		}
 	})
 }
+
+// followupRemote allocates a new PR number after the first PR is merged.
+type followupRemote struct{ *publicationRemote }
+
+func (r *followupRemote) GetLivePullRequestSummary(ctx context.Context, number int) (port.GitHubPRDetail, error) {
+	return r.GetPullRequestDetail(ctx, number)
+}
+
+func (r *followupRemote) CreatePullRequest(_ context.Context, q port.CreatePRRequest) (port.CreatedPR, error) {
+	r.creates++
+	n := 1324 + r.creates
+	r.prs[n] = port.GitHubPRDetail{Number: n, HeadRepo: r.target, HeadRef: q.HeadBranch, BaseRef: q.BaseBranch, HeadSHA: r.head, State: "open"}
+	return port.CreatedPR{Number: n, URL: fmt.Sprintf("https://github.com/org/repo/pull/%d", n), HeadRef: q.HeadBranch, BaseRef: q.BaseBranch}, nil
+}
+
+func TestPeerPublicationFollowupAfterMerge(t *testing.T) {
+	ctx := t.Context()
+	s, guard, r := newBranchGuardFixture(t)
+	repo := initTempGitRepo(t, t.TempDir())
+	git := func(args ...string) string {
+		t.Helper()
+		b, err := exec.CommandContext(ctx, "git", append([]string{"-C", repo, "-c", "user.name=test", "-c", "user.email=test@example.com"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatal(err, string(b))
+		}
+		return strings.TrimSpace(string(b))
+	}
+	commit := func(msg string) string {
+		git("commit", "--allow-empty", "-m", msg)
+		return git("rev-parse", "HEAD")
+	}
+	setCandidate := func(sha string) {
+		guard.mergeSHA = sha
+		if _, err := s.UpdateReleasePlan(ctx, r.ReleaseID, ReleasePlanPatch{CandidateSHA: &sha}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	candidate := git("rev-parse", "HEAD")
+	setCandidate(candidate)
+	provider, err := cell.NewMultiRepoProvider(map[string]string{"repo": repo}, "repo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := &followupRemote{&publicationRemote{branchGuardConnector: guard}}
+	s.cells = &publicationCells{&autoPRCellProvider{MultiRepoProvider: provider, slug: "org/repo"}, remote.publicationRemote}
+	s.WithConnectors(map[string]port.ExternalConnector{"gh": remote})
+	parent, err := s.LoadCase(ctx, "CASE-TEST")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &peerGroup{svc: s, c: parent}
+	seat := archetype.Seat{Zone: zone.Secure, SeatID: "ui", RepoID: "repo"}
+	deliver := func(sha string) (port.CreatedPR, error) {
+		return s.deliverCasePR(ctx, parent, seat, "sess", "case_solve", port.Cell{RepoID: "repo", RepoBacked: true, Path: repo, HeadSHA: sha}, testDedicatedBranch, "repair", remote, remote)
+	}
+	edit := commit("peer")
+	pub := PeerPublication{Connector: "gh", Repository: "org/repo", Release: r.ReleaseID, Branch: testDedicatedBranch, Candidate: candidate, Head: edit}
+	p := PeerWork{ID: "peer-first", Repo: "repo", SHA: edit, Revision: candidate, From: "qa", To: "ui", Status: "running", Publication: &pub}
+	record := func(prior string) {
+		if _, ok, err := g.record(ctx, p, prior); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	record("")
+	first, err := deliver(edit)
+	if err != nil || first.Number != 1325 {
+		t.Fatal(first, err)
+	}
+	pub.PR, pub.URL, pub.Verification = first.Number, first.URL, "passed"
+	p.Status = "delivered"
+	record("running")
+	git("checkout", "-b", testDedicatedBranch, candidate)
+	git("merge", "--no-ff", "-m", "merge peer", edit)
+	merged := git("rev-parse", "HEAD")
+	setCandidate(merged)
+	followup := commit("review fixes")
+	pr := guard.prs[first.Number]
+	blocked := func(t *testing.T, sha string) {
+		t.Helper()
+		if _, err := deliver(sha); err == nil || !strings.Contains(err.Error(), "피어 PR 게시 범위 변경") || remote.pushes != 1 || remote.creates != 1 {
+			t.Fatalf("expected refusal before push, got %v (%d/%d)", err, remote.pushes, remote.creates)
+		}
+	}
+	blocked(t, followup) // The commit is present, but the PR is still open.
+	pr.State = "closed"
+	guard.prs[first.Number] = pr
+	blocked(t, followup)
+	delete(guard.prs, first.Number)
+	blocked(t, followup)
+	pr.Merged, pr.MergeSHA = true, merged
+	guard.prs[first.Number] = pr
+	blocked(t, edit)
+	for name, mutate := range map[string]func(*port.GitHubPRDetail){
+		"wrong repository":       func(v *port.GitHubPRDetail) { v.HeadRepo = "org/fork" },
+		"wrong base":             func(v *port.GitHubPRDetail) { v.BaseRef = "main" },
+		"wrong head":             func(v *port.GitHubPRDetail) { v.HeadSHA = candidate },
+		"merge beyond candidate": func(v *port.GitHubPRDetail) { v.MergeSHA = followup },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := pr
+			mutate(&bad)
+			guard.prs[first.Number] = bad
+			blocked(t, followup)
+		})
+	}
+	guard.prs[first.Number] = pr
+	pub.PR = 0
+	record(p.Status)
+	blocked(t, followup)
+	pub.PR = first.Number
+	pub.Release = "REL-OTHER"
+	record(p.Status)
+	blocked(t, followup)
+	pub.Release = r.ReleaseID
+	record(p.Status)
+	// A second peer without a published PR must still block a stale candidate.
+	p.ID = "peer-second"
+	pub.PR = 0
+	record("")
+	blocked(t, followup)
+	pub.PR = first.Number
+	record(p.Status)
+	next, err := deliver(followup)
+	if err != nil || next.Number != 1326 || remote.creates != 2 || remote.pushes != 2 || guard.prs[next.Number].HeadSHA != followup {
+		t.Fatal(next, err, remote.creates, remote.pushes)
+	}
+	// Batch merges may advance the candidate beyond this peer's merge.
+	git("checkout", "-b", "batch", merged)
+	setCandidate(commit("another merge"))
+	followup = commit("final review")
+	current, err := s.LoadCase(ctx, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.mergedPeerIncluded(ctx, current, remote, p, guard.mergeSHA, followup) {
+		t.Fatal("merged peer missing from advanced candidate")
+	}
+}

@@ -106,7 +106,11 @@ select:disabled, input:not([type="checkbox"]):not([type="radio"]):disabled {
   border-color: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
   color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
 }
-input:not([type="checkbox"]):not([type="radio"]) { width: 100%; height: 48px; }
+input:not([type="checkbox"]):not([type="radio"]) {
+  width: 100%;
+  min-height: var(--nerv-ctrl-lg, 40px);
+  height: auto;
+}
 input[type="checkbox"],
 input[type="radio"] {
   width: 16px;
