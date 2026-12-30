@@ -863,6 +863,29 @@
     }
   }
 
+  function buildDashWorkloadDescription(wl) {
+    const resp = String(wl?.responsibility || wl?.description || "").trim();
+    if (resp) return resp;
+    const current = Array.isArray(wl?.current_work) ? wl.current_work : [];
+    const currentTitle = String(current[0]?.title || "").trim();
+    if (currentTitle) {
+      return t("agents.workloadContextRunning", "수행 중: {0}", {0: currentTitle});
+    }
+    const activeRoutines = Number(wl?.active_routines_count) || 0;
+    if (activeRoutines > 0) {
+      return t("agents.workloadContextRoutines", "활성 루틴 {0}건 담당", {0: activeRoutines});
+    }
+    const upcomingCount = Number(wl?.upcoming_total) || (Array.isArray(wl?.upcoming_work) ? wl.upcoming_work.length : 0);
+    if (upcomingCount > 0) {
+      return t("agents.workloadContextScheduled", "예정된 작업 {0}건 대기 중", {0: upcomingCount});
+    }
+    const archetype = String(wl?.archetype_id || "").trim();
+    if (archetype) {
+      return t("agents.workloadContextRole", "담당 역할: {0}", {0: archetype});
+    }
+    return t("agents.workloadContextIdle", "대기 중인 작업 없음");
+  }
+
   function updateDashWorkloadRowHead(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, force = false) {
     const delegateName = String(wl?.delegate || "");
     const modelName = String(wl?.model || "");
@@ -871,7 +894,8 @@
     const routinesCount = Number(wl?.[is24h ? "routines_count_24h" : "routines_count_7d"]) || 0;
     const activeMinutes = Number(wl?.[is24h ? "active_minutes_24h" : "active_minutes_7d"]) || 0;
     const displayName = String(wl?.display_name || "").trim() || seatId;
-    const headSig = [displayName, status, delegateName, modelName, casesCount, routinesCount, activeMinutes, rankIndex, dashWorkloadState.orderEditMode, canMoveUp, canMoveDown, lang].join("|");
+    const roleDesc = buildDashWorkloadDescription(wl);
+    const headSig = [displayName, status, delegateName, modelName, roleDesc, casesCount, routinesCount, activeMinutes, rankIndex, dashWorkloadState.orderEditMode, canMoveUp, canMoveDown, lang].join("|");
     if (!force && dashWorkloadState.rowHeadSigs.get(seatId) === headSig) return;
     dashWorkloadState.rowHeadSigs.set(seatId, headSig);
 
@@ -916,16 +940,68 @@
       if (!metaText) metaEl.setAttribute("hidden", "");
       else metaEl.removeAttribute("hidden");
     }
-    let summaryLine = t("agents.workloadMetricsSummary", "케이스 {0}건 · 루틴 {1}건", {0: casesCount, 1: routinesCount});
-    if (activeMinutes > 0) summaryLine += " · " + t("agents.workloadMinutes", "누적 {0}분", {0: activeMinutes});
-    dashSetTextIfChanged(tr.querySelector(".workload-metrics-text"), summaryLine);
+    const descEl = tr.querySelector(".workload-role-desc");
+    if (descEl) {
+      dashSetTextIfChanged(descEl, roleDesc);
+      descEl.setAttribute("title", roleDesc);
+      if (!roleDesc) descEl.setAttribute("hidden", "");
+      else descEl.removeAttribute("hidden");
+    }
     const totalCount = casesCount + routinesCount;
     const casePct = totalCount > 0 ? Math.round((casesCount * 100) / totalCount) : 0;
     const routinePct = totalCount > 0 ? (100 - casePct) : 0;
+    const ratioState = totalCount === 0
+      ? "empty"
+      : (routinesCount === 0 ? "cases-only" : (casesCount === 0 ? "routines-only" : "mixed"));
+
+    const ratioBlock = tr.querySelector(".workload-ratio-block");
+    if (ratioBlock) ratioBlock.setAttribute("data-ratio-state", ratioState);
+    dashSetTextIfChanged(tr.querySelector(".workload-ratio-title"), t("agents.workloadRatioLabel", "케이스 · 루틴 비율"));
+    const minutesEl = tr.querySelector(".workload-ratio-minutes");
+    if (minutesEl) {
+      if (activeMinutes > 0) {
+        dashSetTextIfChanged(minutesEl, t("agents.workloadMinutes", "누적 {0}분", {0: activeMinutes}));
+        minutesEl.removeAttribute("hidden");
+      } else {
+        dashSetTextIfChanged(minutesEl, "");
+        minutesEl.setAttribute("hidden", "");
+      }
+    }
+    const barEl = tr.querySelector(".workload-bar");
+    if (barEl) {
+      barEl.setAttribute("data-ratio-state", ratioState);
+      barEl.setAttribute(
+        "aria-label",
+        totalCount > 0
+          ? t("agents.workloadRatioAria", "케이스 {0}건({1}%), 루틴 {2}건({3}%)", {0: casesCount, 1: casePct, 2: routinesCount, 3: routinePct})
+          : t("agents.workloadRatioEmpty", "선택 기간 내 활동 없음")
+      );
+    }
     const segC = tr.querySelector(".workload-bar-cases");
     if (segC) segC.style.width = casePct + "%";
     const segR = tr.querySelector(".workload-bar-routines");
     if (segR) segR.style.width = routinePct + "%";
+
+    const legendEl = tr.querySelector(".workload-ratio-legend");
+    const emptyEl = tr.querySelector(".workload-ratio-empty");
+    if (totalCount > 0) {
+      if (legendEl) legendEl.removeAttribute("hidden");
+      if (emptyEl) emptyEl.setAttribute("hidden", "");
+      dashSetTextIfChanged(
+        tr.querySelector('.workload-ratio-item[data-kind="case"] .workload-ratio-text'),
+        t("agents.workloadRatioCaseItem", "케이스 {0}건 ({1}%)", {0: casesCount, 1: casePct})
+      );
+      dashSetTextIfChanged(
+        tr.querySelector('.workload-ratio-item[data-kind="routine"] .workload-ratio-text'),
+        t("agents.workloadRatioRoutineItem", "루틴 {0}건 ({1}%)", {0: routinesCount, 1: routinePct})
+      );
+    } else {
+      if (legendEl) legendEl.setAttribute("hidden", "");
+      if (emptyEl) {
+        dashSetTextIfChanged(emptyEl, t("agents.workloadRatioEmpty", "선택 기간 내 활동 없음"));
+        emptyEl.removeAttribute("hidden");
+      }
+    }
   }
 
   function updateDashWorkloadCellInPlace(tr, seatId, colKey, cellItems, totalCount) {
@@ -1046,17 +1122,58 @@
 
     const metaEl = document.createElement("div");
     metaEl.className = "workload-card-meta";
-    const metricsEl = document.createElement("div");
-    metricsEl.className = "workload-metrics-text";
+    const descEl = document.createElement("p");
+    descEl.className = "workload-role-desc";
+
+    const ratioBlock = document.createElement("div");
+    ratioBlock.className = "workload-ratio-block";
+
+    const ratioHead = document.createElement("div");
+    ratioHead.className = "workload-ratio-head";
+    const ratioTitle = document.createElement("span");
+    ratioTitle.className = "workload-ratio-title";
+    const ratioMinutes = document.createElement("span");
+    ratioMinutes.className = "workload-ratio-minutes";
+    ratioHead.append(ratioTitle, ratioMinutes);
+
     const bar = document.createElement("div");
     bar.className = "workload-bar";
-    bar.setAttribute("aria-hidden", "true");
+    bar.setAttribute("role", "img");
     const segC = document.createElement("span");
     segC.className = "workload-bar-cases";
     const segR = document.createElement("span");
     segR.className = "workload-bar-routines";
     bar.append(segC, segR);
-    rowHead.append(orderBar, metaEl, metricsEl, bar);
+
+    const ratioLegend = document.createElement("div");
+    ratioLegend.className = "workload-ratio-legend";
+    const caseItem = document.createElement("span");
+    caseItem.className = "workload-ratio-item";
+    caseItem.setAttribute("data-kind", "case");
+    const caseDot = document.createElement("span");
+    caseDot.className = "workload-ratio-dot is-case";
+    caseDot.setAttribute("aria-hidden", "true");
+    const caseText = document.createElement("span");
+    caseText.className = "workload-ratio-text";
+    caseItem.append(caseDot, caseText);
+
+    const routineItem = document.createElement("span");
+    routineItem.className = "workload-ratio-item";
+    routineItem.setAttribute("data-kind", "routine");
+    const routineDot = document.createElement("span");
+    routineDot.className = "workload-ratio-dot is-routine";
+    routineDot.setAttribute("aria-hidden", "true");
+    const routineText = document.createElement("span");
+    routineText.className = "workload-ratio-text";
+    routineItem.append(routineDot, routineText);
+    ratioLegend.append(caseItem, routineItem);
+
+    const ratioEmpty = document.createElement("div");
+    ratioEmpty.className = "workload-ratio-empty";
+    ratioEmpty.setAttribute("hidden", "");
+
+    ratioBlock.append(ratioHead, bar, ratioLegend, ratioEmpty);
+    rowHead.append(orderBar, metaEl, descEl, ratioBlock);
 
     updateDashWorkloadRowHead(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, true);
 
