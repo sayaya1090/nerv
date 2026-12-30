@@ -1,0 +1,309 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/adapter/pluginruntime"
+	c "github.com/sayaya1090/nerv/internal/core/capability"
+	"github.com/sayaya1090/nerv/internal/port"
+	"github.com/sayaya1090/nerv/sdk/pluginbundle"
+	"github.com/sayaya1090/nerv/sdk/pluginmanifest"
+)
+
+type externalModule struct {
+	registration          string
+	raw, signature        []byte
+	publicKey             ed25519.PublicKey
+	serverHash, frameHash [32]byte
+	manifest              pluginmanifest.Manifest
+	manifestHash          string
+	wasm, frame           []byte
+	// Guarded by settingsMu. A scope revoke never cancels another workspace.
+	calls map[string]map[string]context.CancelFunc
+}
+
+func (e *externalModule) verify() error {
+	if len(e.publicKey) != ed25519.PublicKeySize || !ed25519.Verify(e.publicKey, e.raw, e.signature) {
+		return pluginmanifest.ErrSignature
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(e.raw)) != e.manifestHash || sha256.Sum256(e.wasm) != e.serverHash || sha256.Sum256(e.frame) != e.frameHash {
+		return pluginmanifest.ErrIntegrity
+	}
+	return nil
+}
+
+func (e *externalModule) cancel(ws string) {
+	if e == nil {
+		return
+	}
+	for _, cancel := range e.calls[ws] {
+		cancel()
+	}
+	delete(e.calls, ws)
+}
+
+// LoadExternal accepts a host-selected pin and immutable release. It does not
+// install or grant any permission. No guest is converted to a built-in callback.
+func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, version string, raw, signature, artifact []byte) error {
+	m, err := pluginmanifest.Verify(raw, signature, bytes.NewReader(artifact), pin, version)
+	if err != nil {
+		return err
+	}
+	files, err := pluginbundle.Inspect(m, artifact)
+	if err != nil {
+		return err
+	}
+	ext := &externalModule{manifest: m, manifestHash: fmt.Sprintf("%x", sha256.Sum256(raw)), wasm: files["server.wasm"], frame: files["frame.html"], calls: make(map[string]map[string]context.CancelFunc)}
+	if _, err = pluginruntime.Invoke(ctx, ext.wasm, nil); err != nil {
+		return err
+	}
+	// Seal the inspected slices without retaining a second 16 MiB archive.
+	ext.raw, ext.signature, ext.publicKey = bytes.Clone(raw), bytes.Clone(signature), bytes.Clone(pin.PublicKey)
+	ext.serverHash, ext.frameHash = sha256.Sum256(ext.wasm), sha256.Sum256(ext.frame)
+	ext.registration = rand.Text()
+	id := m.ID
+	prefix := packagePrefix + id + "/"
+	info := PackageInfo{Kind: "external", FallbackTitle: id, APIPath: prefix + "read", DataVersion: m.DataVersion,
+		Scopes: port.PackageScopes{Installation: m.Installation, Execution: "workspace", Settings: "workspace", Data: "workspace"}}
+	d := c.Descriptor{ID: id, StepID: id, Version: version, ContractVersion: 1, Group: "external", LaterPath: "/settings", Modes: []string{c.Workspace}, Permissions: m.Permissions, Provides: []c.Ref{{Capability: id + ".view", Version: version}}, ConfigSchema: c.Schema{Type: "object"}, ExtensionPoints: []string{"settings"},
+		I18n: c.I18n{Title: id + ".title", Summary: id + ".summary", On: id + ".on", Off: id + ".off", Short: id + ".short", What: id + ".what", Define: id + ".define", Workflow: id + ".workflow"}}
+	if len(ext.frame) > 0 {
+		info.Isolation = "iframe"
+		info.Route = "/plugins/" + id
+		info.FramePath = prefix + "frame.html"
+		d.UIExtensionIDs = []string{id + "-ui"}
+		d.ExtensionPoints = []string{"route", "menu"}
+	}
+	if slices.Contains(m.Extensions, "api.command") {
+		info.CommandPath = prefix + "command"
+	}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if s.capabilities == nil || s.externalClosed {
+		return c.ErrInvalid
+	}
+	if _, ok := s.store.(port.FeatureSettingsStore); !ok {
+		return port.ErrSettingsUnavailable
+	}
+	_, entries, err := s.readPolicy(ctx)
+	if err != nil {
+		return err
+	}
+	if owner, exists := entries[id]; exists && (owner.Provider != m.Source || owner.Scopes != info.Scopes || owner.Operation != "" || len(owner.LegacyRoutes) > 0) {
+		return c.ErrInvalid
+	}
+	if err := d.Validate(); err != nil {
+		return err
+	}
+	release := registeredPackage{external: ext, managed: true, descriptor: d, provider: m.Source, info: info}
+	if current, exists := s.packages[id]; exists {
+		if current.external == nil || current.provider != m.Source || current.info.Scopes != info.Scopes || current.releases[version].external != nil {
+			return c.ErrDuplicate
+		}
+		release.generation = current.generation
+		ext.calls = current.external.calls
+		current.releases[version] = release
+		s.packages[id] = latestRelease(current.releases)
+		s.notifyCapabilityUpdated(CapabilityUpdated{"capability.updated", 1, "secure", "", ""})
+		return nil
+	}
+	for key, p := range s.packages {
+		if key == id || info.Route != "" && info.Route == p.info.Route {
+			return c.ErrDuplicate
+		}
+	}
+	epochs, err := s.capabilities.RegisterBatch([]c.Descriptor{d})
+	if err != nil {
+		return err
+	}
+	if s.packages == nil {
+		s.packages = map[string]registeredPackage{}
+	}
+	release.generation = epochs[id]
+	s.packages[id] = latestRelease(map[string]registeredPackage{version: release})
+	s.notifyCapabilityUpdated(CapabilityUpdated{"capability.updated", 1, "secure", "", ""})
+	return nil
+}
+
+func serveFrame(w http.ResponseWriter, r *http.Request, p registeredPackage, version string) {
+	if p.external == nil || p.info.FramePath == "" || version == "" || r.Header.Get("Sec-Fetch-Dest") != "iframe" {
+		writeJSONError(w, 403, "frame unavailable")
+		return
+	}
+	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(p.external.frame)
+}
+
+type guestResponse struct {
+	Contract  int                        `json:"contract_version"`
+	RequestID string                     `json:"request_id"`
+	Data      json.RawMessage            `json:"data"`
+	Writes    map[string]json.RawMessage `json:"writes"`
+}
+
+func (s *Server) invokeExternal(w http.ResponseWriter, r *http.Request, scope port.FeatureScope, p registeredPackage, revision, op string) {
+	e := p.external
+	m := e.manifest
+	ws, ok := s.svc.Workspace(scope.Workspace)
+	if !ok || ws.ID != scope.Workspace || m.Source != p.provider || m.ID != p.descriptor.ID ||
+		(op == "command" && (p.info.CommandPath == "" || r.Method != "POST")) {
+		writeJSONError(w, 403, "plugin unavailable")
+		return
+	}
+	req := map[string]any{"contract_version": 1, "id": m.ID, "version": m.Version, "operation": op, "grants": m.Permissions, "workspace": map[string]string{"id": ws.ID, "name": ws.Name}}
+	requestID := ""
+	if op == "command" {
+		payload, err := io.ReadAll(http.MaxBytesReader(w, r.Body, pluginruntime.MaxMessage))
+		if err != nil || !json.Valid(payload) {
+			writeJSONError(w, 400, "invalid command")
+			return
+		}
+		requestID = rand.Text()
+		req["request_id"] = requestID
+		req["payload"] = json.RawMessage(payload)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if sess := requestSession(r); sess != nil && sess.life != nil {
+		defer context.AfterFunc(sess.life, cancel)()
+	}
+	s.settingsMu.Lock()
+	current, rev := s.packageAccessLocked(r, scope, m.ID)
+	if current.external != e || rev != revision {
+		s.settingsMu.Unlock()
+		writeJSONError(w, 403, "plugin changed")
+		return
+	}
+	calls := e.calls[ws.ID]
+	if len(calls) >= 2 {
+		s.settingsMu.Unlock()
+		writeJSONError(w, 429, "plugin busy")
+		return
+	}
+	if calls == nil {
+		calls = map[string]context.CancelFunc{}
+		e.calls[ws.ID] = calls
+	}
+	key := rand.Text()
+	calls[key] = cancel
+	s.settingsMu.Unlock()
+	defer func() { s.settingsMu.Lock(); delete(calls, key); s.settingsMu.Unlock() }()
+	if slices.Contains(m.Permissions, "case.read") {
+		ids, err := s.store.ListCases(ctx)
+		if err != nil {
+			writeJSONError(w, 503, "projection unavailable")
+			return
+		}
+		rows := []map[string]string{}
+		projectionBytes := 0
+		for _, id := range ids {
+			if ctx.Err() != nil {
+				writeJSONError(w, 503, "projection cancelled")
+				return
+			}
+			item, _, err := s.svc.LoadCaseWithEvents(ctx, id)
+			if err == nil && item != nil && item.WorkspaceID == ws.ID && item.Zone == scope.Zone && !item.IsDismissedProposal() {
+				projectionBytes += len(item.ID) + len(item.Goal) + len(item.State) + 40
+				if projectionBytes > pluginruntime.MaxMessage {
+					writeJSONError(w, 413, "projection too large")
+					return
+				}
+				rows = append(rows, map[string]string{"case_id": item.ID, "title": item.Goal, "state": string(item.State)})
+			}
+		}
+		req["cases"] = rows
+	}
+	input, err := json.Marshal(req)
+	if err != nil || len(input) > pluginruntime.MaxMessage {
+		writeJSONError(w, 413, "projection too large")
+		return
+	}
+	output, err := pluginruntime.Invoke(ctx, e.wasm, input)
+	var result guestResponse
+	valid := err == nil && json.Unmarshal(output, &result) == nil && result.Contract == 1 && result.RequestID == requestID && len(result.Data) > 0 && (len(result.Writes) == 0 || op == "command" && slices.Contains(m.Permissions, "plugin.data.write"))
+	status, message := func() (int, string) {
+		s.settingsMu.Lock()
+		defer s.settingsMu.Unlock()
+		current, rev = s.packageAccessLocked(r, scope, m.ID)
+		if current.external != e || rev != revision || r.Context().Err() != nil {
+			return 403, "plugin changed"
+		}
+		if errors.Is(err, pluginruntime.ErrBusy) {
+			return 429, "plugin busy"
+		}
+		if !valid || ctx.Err() != nil {
+			s.revokePackage(approvalKey{scope, m.ID})
+			s.notifyCapabilityUpdated(CapabilityUpdated{"capability.updated", 1, "secure", ws.ID, ""})
+			return 503, "plugin execution failed"
+		}
+		if len(result.Writes) > 0 {
+			ns := port.PackageNamespace{FeatureScope: scope, Feature: m.ID, Provider: m.Source}
+			if err := s.commitGuest(ctx, ns, result.Writes); err != nil {
+				return 409, "plugin write rejected"
+			}
+		}
+		return 200, ""
+	}()
+	if status != 200 {
+		writeJSONError(w, status, message)
+		return
+	}
+	writeNoStoreJSON(w, 200, result.Data)
+}
+
+// Store guest records in a reserved scope outside workspace ID grammar.
+// Only host-derived namespace keys reach the settings store.
+func (s *Server) commitGuest(ctx context.Context, ns port.PackageNamespace, writes map[string]json.RawMessage) error {
+	store := s.store.(port.FeatureSettingsStore)
+	scope := ns.FeatureScope
+	_, policy, err := s.readPolicy(ctx)
+	if err != nil {
+		return err
+	}
+	entry := policy[ns.Feature]
+	key := s.packages[ns.Feature].location(scope.Workspace)
+	scope.Workspace = dataLocation(ns, entry.DataRoots[key])
+	state, err := store.ReadFeatures(ctx, scope)
+	if err != nil {
+		return err
+	}
+	values := map[string]json.RawMessage{}
+	if len(state.PluginData) > 0 && (json.Unmarshal(state.PluginData, &values) != nil || values == nil) {
+		return port.ErrSettingsUnavailable
+	}
+	for k, v := range writes {
+		if len(k) > 64 || strings.TrimSpace(k) == "" {
+			return c.ErrInvalid
+		}
+		values[k] = v
+	}
+	state.PluginData, err = json.Marshal(values)
+	if err != nil || len(state.PluginData) > 1<<20 {
+		return c.ErrInvalid
+	}
+	state.Generation++
+	return store.CommitFeatures(ctx, state)
+}
+
+func (s *Server) revokePackage(k approvalKey) {
+	s.packages[k.ID].external.cancel(k.Scope.Workspace)
+	s.executionGrants.Delete(k)
+	delete(s.featureApprovals, k)
+}
