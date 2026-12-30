@@ -1389,9 +1389,24 @@
       if (!sameRoute && !sameSeat) {
         const curView = $("nerv-view");
         if (curView) {
-          runPageCleanups();
-          curView.classList.remove("nerv-view-leaving");
-          renderRouteSkeleton(curView, menu.id, detail);
+          const isProgressiveRoute = !detail && (
+            menu.id === "dashboard" || menu.id === "work" || menu.id === "releases" || menu.id === "seats" || menu.id === "inbox"
+          );
+          const hasExisting = Boolean(curView.firstElementChild) && !curView.querySelector(".nerv-skeleton-grid");
+          if (hasExisting && !reduced && !isProgressiveRoute) {
+            curView.classList.add("nerv-view-leaving");
+            leaveSkeletonTimer = setTimeout(() => {
+              leaveSkeletonTimer = null;
+              if (page !== version || swapped || isAborted()) return;
+              runPageCleanups();
+              curView.classList.remove("nerv-view-leaving");
+              renderRouteSkeleton(curView, menu.id);
+            }, ROUTE_LEAVE_MS);
+          } else {
+            runPageCleanups();
+            curView.classList.remove("nerv-view-leaving");
+            renderViewSkeleton(curView, menu.id);
+          }
         }
       }
     }
