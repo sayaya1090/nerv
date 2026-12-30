@@ -23,7 +23,7 @@ function loadMergedI18n(lang) {
   return { ...base, ...agents };
 }
 
-async function openScreen(browser, { routePath = '/dashboard', width, height, theme = 'dark', lang = 'ko' }) {
+async function openScreen(browser, { routePath = '/dashboard', width, height, theme = 'dark', lang = 'ko', initialSetup = false }) {
   const context = await browser.newContext({
     locale: lang === 'en' ? 'en-US' : 'ko-KR',
     viewport: { width, height },
@@ -53,8 +53,9 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
     if (u.pathname === '/api/menus') {
       return send({
         zone: 'secure', role: 'admin', manager: true, can_manage: true, can_operate: true,
-        workspace: { workspace_id: 'ws-nerv', name: 'nerv', role: 'admin' },
-        workspaces: [{ workspace_id: 'ws-nerv', name: 'nerv' }],
+        onboarding: initialSetup ? { needs_onboarding: true, mode: 'initial', steps: [] } : { needs_onboarding: false },
+        workspace: initialSetup ? null : { workspace_id: 'ws-nerv', name: 'nerv', role: 'admin' },
+        workspaces: initialSetup ? [] : [{ workspace_id: 'ws-nerv', name: 'nerv' }],
         menus: [
           { id: 'dashboard', path: '/dashboard', title: lang === 'en' ? 'Dashboard' : '대시보드' },
           { id: 'inbox', path: '/inbox', title: lang === 'en' ? 'Inbox' : '수신함' },
@@ -63,6 +64,12 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
           { id: 'agents', path: '/agents', title: lang === 'en' ? 'Runtime' : '런타임' }
         ]
       });
+    }
+    if (u.pathname === '/api/setup/status' || u.pathname === '/api/onboarding/status') {
+      return send({ needs_onboarding: initialSetup, initialized: !initialSetup, harnesses: [{ id: 'codex', installed: true, label: 'Codex' }] });
+    }
+    if (u.pathname === '/api/harnesses' || u.pathname === '/api/provision/harnesses') {
+      return send({ harnesses: [{ id: 'codex', installed: true, label: 'Codex' }] });
     }
     if (u.pathname === '/api/inbox') {
       return send({
@@ -142,8 +149,11 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
     const form = document.getElementById('login-form');
     if (form) form.requestSubmit();
   });
-  await page.waitForSelector('#nerv-view .dash-box, #nerv-view .work-tools', { timeout: 12000 });
-  await page.waitForTimeout(250);
+  await page.waitForSelector(
+    initialSetup ? '#nerv-provision-overlay' : '#nerv-view .dash-box, #nerv-view .work-tools',
+    { timeout: 12000 }
+  );
+  await page.waitForTimeout(300);
   return { context, page };
 }
 
@@ -490,7 +500,92 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
         srv.server.close();
       }
     }
-    console.log(`CASE-NERV-1401 browser E2E PASSED (8 combos + /work/routines desktop/mobile + ${fullScreenCount} demo screens + exact 12/14/16px token sizes + align-items:center + clipping=0 + aria-hidden + zero-overflow)`);
+
+    // Initial unconfigured onboarding (/setup) 8-combo real browser verification (Desktop 1440 & Mobile 390 x dark/light x KO/EN)
+    const onboardingResults = [];
+    for (const vp of [
+      { name: 'desktop', width: 1440, height: 900 },
+      { name: 'mobile', width: 390, height: 844 }
+    ]) {
+      for (const theme of ['dark', 'light']) {
+        for (const lang of ['ko', 'en']) {
+          const tag = `setup-${vp.name}-${theme}-${lang}`;
+          const { context, page } = await openScreen(browser, {
+            routePath: '/setup',
+            width: vp.width,
+            height: vp.height,
+            theme,
+            lang,
+            initialSetup: true
+          });
+          try {
+            // Unlock initial setup token gate so the actual multi-step wizard body & step icons render visibly
+            await page.evaluate(() => {
+              const ov = document.getElementById('nerv-provision-overlay');
+              const tf = ov?.querySelector('md-outlined-text-field, input');
+              if (tf) {
+                tf.value = 'init-setup-token-1401';
+                tf.dispatchEvent(new Event('input', { bubbles: true }));
+              }
+              const unlockBtn = ov?.querySelector('md-filled-button, button[type="submit"]');
+              if (unlockBtn) unlockBtn.click();
+            });
+            await page.waitForTimeout(450);
+            const ob = await page.evaluate((vw) => {
+              const overlay = document.getElementById('nerv-provision-overlay');
+              const icons = [...(overlay?.querySelectorAll('svg.fa-icon') || [])];
+              const visible = icons.filter(s => { const r = s.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+              const missingAria = icons.filter(s => s.getAttribute('aria-hidden') !== 'true' && !s.getAttribute('aria-label')).length;
+              const clipped = visible.filter(s => s.getBoundingClientRect().right > vw + 1).length;
+              const badSizes = [];
+              for (const s of visible) {
+                const w = Math.round(s.getBoundingClientRect().width);
+                if (s.classList.contains('fa-icon--xs') && w !== 12) badSizes.push(`xs:${w}`);
+                else if (s.classList.contains('fa-icon--sm') && w !== 14) badSizes.push(`sm:${w}`);
+                else if (s.classList.contains('fa-icon--md') && w !== 16) badSizes.push(`md:${w}`);
+              }
+              const badAlign = [];
+              for (const c of overlay?.querySelectorAll('.has-fa-icon, .nerv-icon-inline') || []) {
+                const cs = getComputedStyle(c);
+                if (cs.display.includes('flex') && cs.alignItems !== 'center') badAlign.push(c.className);
+              }
+              const names = [...new Set(icons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))];
+              return {
+                hasOverlay: Boolean(overlay),
+                overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+                iconCount: icons.length,
+                visibleCount: visible.length,
+                missingAria,
+                clipped,
+                badSizes,
+                badAlign,
+                names
+              };
+            }, vp.width);
+            assert.equal(ob.hasOverlay, true, `[${tag}] #nerv-provision-overlay must mount`);
+            assert.equal(ob.overflowX, false, `[${tag}] onboarding must not overflow horizontally`);
+            assert.equal(ob.missingAria, 0, `[${tag}] onboarding decorative icons must set aria-hidden="true"`);
+            assert.equal(ob.clipped, 0, `[${tag}] onboarding icons must not clip`);
+            assert.ok(ob.visibleCount >= 2, `[${tag}] unlocked onboarding wizard must visibly render >=2 Sharp icons (got ${ob.visibleCount})`);
+            assert.deepEqual(ob.badSizes, [], `[${tag}] onboarding icon token sizes must match 12/14/16px`);
+            assert.deepEqual(ob.badAlign, [], `[${tag}] onboarding icon containers must align-items:center`);
+            for (const reqIcon of ['arrow-left', 'arrow-right', 'brands:github', 'brands:gitlab']) {
+              assert.ok(ob.names.some(n => n.includes(reqIcon)), `[${tag}] onboarding must render ${reqIcon}, got ${ob.names.join(', ')}`);
+            }
+            onboardingResults.push({ tag, ...ob });
+            if (CAPTURE_DIR) {
+              await page.screenshot({ path: path.join(CAPTURE_DIR, `case-1401-after-${tag}.png`) });
+            }
+          } finally {
+            await context.close();
+          }
+        }
+      }
+    }
+    if (CAPTURE_DIR) {
+      fs.writeFileSync(path.join(CAPTURE_DIR, 'onboarding-8combos-report.json'), JSON.stringify(onboardingResults, null, 2));
+    }
+    console.log(`CASE-NERV-1401 browser E2E PASSED (8 dash combos + /work/routines desktop/mobile + ${fullScreenCount} demo screens + ${onboardingResults.length} real initial-setup onboarding combos + exact 12/14/16px token sizes + align-items:center + clipping=0 + aria-hidden + zero-overflow)`);
   } finally {
     await browser.close();
   }

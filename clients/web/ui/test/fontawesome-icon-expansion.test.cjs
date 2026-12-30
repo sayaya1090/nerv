@@ -112,12 +112,12 @@ test('CASE-NERV-1401: Font Awesome Sharp icons are wired through single registry
   assert.match(nodeCfgJava, /Icons\.inline\(delHead,\s*Icons\.CUBES\)/);
   assert.match(nodeCfgJava, /Icons\.slot\(pOpt,\s*"start",\s*Icons\.forProvider\(p\)\)/);
 
-  // Onboarding Jira/Slack brand options & Agent Dock shared registry mapping
+  // Onboarding GitHub/GitLab brand options (existing supported providers) & Agent Dock shared registry mapping
   const onboardingIntJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/25b-setup-wizard-integrations.js'), 'utf8');
   const dockCoreJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/30-agent-dock-core.js'), 'utf8');
-  assert.match(onboardingIntJs, /value:\s*"jira"/);
-  assert.match(onboardingIntJs, /value:\s*"slack"/);
-  assert.match(onboardingIntJs, /pv === "jira" \|\| pv === "slack"/);
+  assert.match(onboardingIntJs, /value:\s*"github"/);
+  assert.match(onboardingIntJs, /value:\s*"gitlab"/);
+  assert.match(onboardingIntJs, /pv === "github" \|\| pv === "gitlab"/);
   assert.match(dockCoreJs, /const DOCK_FA_MAP\s*=/);
   assert.match(dockCoreJs, /window\.__nervIcons\.svg\(fa\[0\]/);
 

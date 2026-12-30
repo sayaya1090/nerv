@@ -161,8 +161,6 @@
       [
         {value: "github", label: "GitHub"},
         {value: "gitlab", label: "GitLab"},
-        {value: "jira", label: "Jira"},
-        {value: "slack", label: "Slack"},
       ],
       "github",
       {
@@ -174,7 +172,7 @@
     if (connProviderField && typeof nervIcon === "function") {
       for (const opt of connProviderField.querySelectorAll("md-select-option")) {
         const pv = opt.getAttribute("value");
-        if (pv === "github" || pv === "gitlab" || pv === "jira" || pv === "slack") {
+        if (pv === "github" || pv === "gitlab") {
           const ic = nervIcon(pv, { style: "brands", size: "sm" });
           if (ic) { ic.setAttribute("slot", "start"); opt.prepend(ic); }
         }
