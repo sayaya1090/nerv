@@ -7114,7 +7114,11 @@
     } catch(err) {
       if (current===epoch) {
         if (typeof onToken==="function") onToken("");
-        fail(err);
+        if (err.status === 400 || err.status === 409) {
+          invalidateInboxRead();
+          await refresh({skipDock: true});
+        }
+        if (current === epoch) fail(err);
       }
     }
   }
@@ -7238,6 +7242,12 @@
     const cleanDir=String(directive||"").trim();
     submitting=true;
     try {
+      if (!String(snapshot || "").trim()) {
+        invalidateInboxRead();
+        await refresh({skipDock: true});
+        if (current===epoch) showNotice(inboxConflictNotice(opt), true, true);
+        return;
+      }
       const res = await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({
           case_id:caseId,
@@ -7295,7 +7305,7 @@
         }
       }
     } catch(err) {
-      if (current===epoch && err.status===409) {
+      if (current===epoch && (err.status===409 || (err.status===400 && /snapshot_token/i.test(err.message)))) {
         invalidateInboxRead();
         await refresh({skipDock: true});
         if (current===epoch) showNotice(inboxConflictNotice(opt), true, true);
@@ -9500,7 +9510,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         err = Object.assign(new Error(waiverNotice(key)), {status: err.status});
       }
       bgOpErrMsg = String(err?.message || err || "");
-      if (current===epoch && err.status===409 && action.kind==="decision") {
+      if (current===epoch && (err.status===409 || (err.status===400 && /snapshot_token/i.test(err.message))) && action.kind==="decision") {
+        invalidateInboxRead();
         await refresh();
         if (current===epoch) showNotice(inboxConflictNotice(action.body.option), true, true);
       }

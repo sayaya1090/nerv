@@ -262,8 +262,9 @@ final class CaseDetailPanel {
             }
         }
         if (inlineDecisionSlot != null) {
-            panelAt(inlineDecisionSlot, "inline-decisions", panelRoot -> renderInlineDecisions(panelRoot, id, openDecisions),
-                    id, state, stripVolatileTimestamps(row.get("decisions")), Cases.currentGateway.canOperate(), Cases.currentGateway.canManage());
+            JSONObject snapshots = obj(row, "decision_snapshots");
+            panelAt(inlineDecisionSlot, "inline-decisions", panelRoot -> renderInlineDecisions(panelRoot, id, openDecisions, snapshots),
+                    id, state, snapshots, stripVolatileTimestamps(row.get("decisions")), Cases.currentGateway.canOperate(), Cases.currentGateway.canManage());
         }
         HTMLElement ctaBarHost = (HTMLElement) detailCard.querySelector("#case-primary-cta-bar");
         if (ctaBarHost != null) {
@@ -456,7 +457,7 @@ final class CaseDetailPanel {
         return "overview";
     }
 
-    private void renderInlineDecisions(HTMLElement holder, String caseId, List<JSONObject> openDecisions) {
+    private void renderInlineDecisions(HTMLElement holder, String caseId, List<JSONObject> openDecisions, JSONObject snapshots) {
         if (openDecisions == null || openDecisions.isEmpty()) return;
         boolean canDecide = Cases.currentGateway.canOperate() || Cases.currentGateway.canManage();
         HTMLElement panel = add(holder, "section", "");
@@ -476,7 +477,7 @@ final class CaseDetailPanel {
             String decId = str(dec, "decision_id");
             String headline = str(dec, "headline");
             String context = str(dec, "context");
-            String snapshot = str(dec, "snapshot_token");
+            String snapshot = snapshots == null ? "" : str(snapshots, decId).trim();
             HTMLElement rowEl = add(panel, "div", "");
             rowEl.className = "case-inline-decision-item";
             rowEl.setAttribute("data-decision-id", decId);
@@ -501,8 +502,18 @@ final class CaseDetailPanel {
                     if (optLabel.isEmpty()) optLabel = optId;
                     final String chosenOpt = optId;
                     final String chosenLabel = optLabel;
+                    boolean approval = "high".equals(str(dec, "risk_tier")) && values(dec, "approve_options").stream()
+                            .anyMatch(v -> v.isString() != null && chosenOpt.equals(v.isString().stringValue()));
                     HTMLElement btn = actionWithIcon(optRow, chosenLabel, () -> {
-                        Cases.currentGateway.resolveQuick(caseId, decId, chosenOpt, snapshot, "");
+                        if (approval && !snapshot.isEmpty()) {
+                            StringBuilder review = new StringBuilder(chosenLabel);
+                            for (JSONValue item : values(dec, "tried_and_evidence")) {
+                                if (item.isString() != null) review.append("\n").append(item.isString().stringValue());
+                            }
+                            Cases.currentGateway.confirmApproval(caseId, decId, chosenOpt, review.toString(), snapshot);
+                        } else {
+                            Cases.currentGateway.resolveQuick(caseId, decId, chosenOpt, snapshot, "");
+                        }
                     }, first, first ? Icons.CHECK : Icons.ARROW_RIGHT, false);
                     btn.setAttribute("data-inline-decision-option", chosenOpt);
                     first = false;

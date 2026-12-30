@@ -36,6 +36,11 @@ public final class HostCasesGateway implements CasesGateway {
     @Override public void requestProtectedPaths(String caseId, String reason) { Host.requestProtectedPaths(caseId, reason); }
     @Override public void requestStopRun(String runId, String caseId, String seatId, String seatLabel, String phase, String startedAtIso) { Host.requestStopRun(runId, caseId, seatId, seatLabel, phase, startedAtIso); }
     @Override public void resolve(String caseId, String decisionId, String option, String label, String snapshot, String evidenceToken) { Host.resolve(caseId, decisionId, option, label, snapshot, evidenceToken); }
+    @Override public void confirmApproval(String caseId, String decisionId, String option, String label, String snapshot) {
+        Host.inspectEvidence(caseId, decisionId, token -> {
+            if (token != null && !token.isEmpty()) Host.resolve(caseId, decisionId, option, label, snapshot, token);
+        });
+    }
     @Override public void resolveQuick(String caseId, String decisionId, String option, String snapshot, String answer) { Host.resolveQuick(caseId, decisionId, option, snapshot, answer); }
     @Override public void runCase(String caseId, String targetBranch, String sessionId, Host.JsonCallback onResult) { Host.runCase(caseId, targetBranch, sessionId, onResult); }
     @Override public void setCaseTurnActive(boolean active) { Host.setCaseTurnActive(active); }
