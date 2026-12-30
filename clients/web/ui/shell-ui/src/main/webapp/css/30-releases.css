@@ -86,7 +86,9 @@
   gap: 10px;
 }
 .rel-step-stage {
-  height: 36px;
+  box-sizing: border-box;
+  height: var(--nerv-ctrl-md, 36px);
+  min-height: var(--nerv-ctrl-md, 36px);
   padding: 0 10px;
   border-radius: 8px;
   border: 1px solid var(--md-sys-color-outline-variant);
@@ -110,9 +112,12 @@
   flex: 0 0 auto;
 }
 .rel-step-input {
+  box-sizing: border-box;
   flex: 1 1 auto;
   min-width: 0;
-  padding: 8px 12px;
+  height: var(--nerv-ctrl-md, 36px);
+  min-height: var(--nerv-ctrl-md, 36px);
+  padding: 0 12px;
   border-radius: var(--md-sys-shape-corner-small, 8px);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface);
@@ -125,8 +130,15 @@
   border-color: var(--md-sys-color-primary);
 }
 .rel-step-del {
-  width: 32px;
-  height: 32px;
+  box-sizing: border-box;
+  width: var(--nerv-ctrl-md, 36px);
+  height: var(--nerv-ctrl-md, 36px);
+  min-width: var(--nerv-ctrl-md, 36px);
+  min-height: var(--nerv-ctrl-md, 36px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border-radius: 999px;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: transparent;
@@ -222,10 +234,14 @@
 }
 .rel-version-group .rel-bump-row md-outlined-button,
 .rel-version-group .rel-bump-row md-filled-tonal-button {
-  --md-outlined-button-container-height: 28px;
+  --md-outlined-button-container-height: var(--nerv-ctrl-xs, 28px);
   --md-outlined-button-leading-space: 10px;
   --md-outlined-button-trailing-space: 10px;
   --md-outlined-button-label-text-size: 12px;
+  --md-filled-tonal-button-container-height: var(--nerv-ctrl-xs, 28px);
+  --md-filled-tonal-button-leading-space: 10px;
+  --md-filled-tonal-button-trailing-space: 10px;
+  --md-filled-tonal-button-label-text-size: 12px;
 }
 
 /* Release pipeline Promotion Pipeline Graph */

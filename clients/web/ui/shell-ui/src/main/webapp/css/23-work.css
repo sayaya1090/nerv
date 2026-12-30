@@ -249,17 +249,24 @@
   box-shadow: 0 4px 12px rgb(0 0 0 / 15%);
 }
 .work-tools input[type=search], .work-tools select, .work-tools button, .work-tools a {
+  box-sizing: border-box;
   border: 1px solid var(--md-sys-color-outline);
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
   border-radius: var(--md-sys-shape-corner-medium, 12px);
   padding: 0 12px;
-  min-height: 44px;
+  height: var(--nerv-ctrl-touch, 44px);
+  min-height: var(--nerv-ctrl-touch, 44px);
   min-width: 0;
   max-width: 100%;
   font: inherit;
 }
-.work-archive { display: inline-flex; align-items: center; min-height: 44px; gap: 6px; cursor: pointer; font-size: var(--md-sys-typescale-body-medium-size); color: var(--md-sys-color-on-surface-variant); }
+.work-tools button, .work-tools a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.work-archive { display: inline-flex; align-items: center; min-height: var(--nerv-ctrl-touch, 44px); gap: 6px; cursor: pointer; font-size: var(--md-sys-typescale-body-medium-size); color: var(--md-sys-color-on-surface-variant); }
 .work-archive input { width: 18px; height: 18px; accent-color: var(--md-sys-color-primary); }
 .work-tools input[type=search] { flex: 1 1 180px; }
 .work-tools button, .work-tools a { cursor: pointer; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); border-color: transparent; }
