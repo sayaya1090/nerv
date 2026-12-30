@@ -2334,6 +2334,10 @@ details.nerv-details-opening[open] > :not(summary) {
     background: color-mix(in srgb, var(--md-sys-color-surface-container) 96%, transparent);
     backdrop-filter: blur(10px);
   }
+  .case-mobile-sticky-bar[hidden],
+  .case-mobile-sticky-bar:empty {
+    display: none;
+  }
   .case-mobile-sticky-bar > * {
     flex: 1 1 0;
   }

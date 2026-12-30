@@ -306,4 +306,38 @@ test('CASE-NERV-1395: 5 lazy feature packages cross-reference audit & console-wi
   assert.match(settingsJava, /if\s*\(selected\)\s*setFieldValue\(select,\s*val\)/, 'Settings.appendOption must sync selected initial value');
   assert.match(modalJava, /setFieldValue\(stSel,\s*stageId/, 'MilestoneDetailModal must bind stSel initial stageId');
   assert.match(panelEngine, /function syncMd3InitialValues\(/, '02-core-panel-engine.js must run syncMd3InitialValues on commitPanels');
+
+  // 4. Exhaustive 5-lazy-bundle CSS class cross-reference audit
+  // Extract every class defined in each lazy bundle and verify no core shared layout/form class
+  // (used across >=2 distinct UI modules) is trapped exclusively inside a single lazy bundle.
+  const coreClasses = new Set([...coreCss.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)].map(m => m[1]));
+  const moduleSources = {};
+  for (const mod of ['cases-ui', 'releases-ui', 'settings-ui', 'seats-ui', 'hub-ui', 'inbox-ui', 'cost-ui', 'agents-ui']) {
+    const modDir = path.join(uiRoot, mod, 'src/main/java');
+    if (!fs.existsSync(modDir)) continue;
+    const walk = (d, out = []) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) walk(p, out);
+        else if (e.name.endsWith('.java')) out.push(fs.readFileSync(p, 'utf8'));
+      }
+      return out;
+    };
+    moduleSources[mod] = walk(modDir).join('\n');
+  }
+  const sharedFormPrimitives = ['form-grid', 'form-span-full', 'form-span-2', 'proj-form-grid', 'ms-modal-dialog', 'ms-owner-input', 'ms-chk-add', 'proj-chk-edit', 'rel-step-input', 'rel-step-stage'];
+  for (const pkg of ['releases', 'cases', 'settings', 'projects', 'onboarding']) {
+    const cssFile = path.join(uiRoot, 'shell-ui/src/main/webapp/packages', pkg, 'bundle.css');
+    if (!fs.existsSync(cssFile)) continue;
+    const pkgCss = fs.readFileSync(cssFile, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const pkgClasses = new Set([...pkgCss.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)].map(m => m[1]));
+    for (const cls of sharedFormPrimitives) {
+      if (pkgClasses.has(cls) && !coreClasses.has(cls)) {
+        // Allowed ONLY in releases bundle for release-only classes (proj-form-grid, ms-*, rel-step-*)
+        if (pkg !== 'releases' || cls.startsWith('form-')) {
+          assert.fail(`Shared layout/form class .${cls} must not be trapped solely in lazy bundle "${pkg}"`);
+        }
+      }
+    }
+  }
 });

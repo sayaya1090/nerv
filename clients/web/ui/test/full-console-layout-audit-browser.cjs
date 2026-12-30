@@ -145,7 +145,15 @@ async function loginDemo(page, origin) {
         await page.waitForTimeout(700);
         const m = await page.evaluate((scId) => {
           const overflowX = document.documentElement.scrollWidth - window.innerWidth;
-          const extra = {};
+          const desk = document.querySelector('.desk');
+          const dockClearancePx = desk ? Math.round(parseFloat(getComputedStyle(desk).paddingBottom) || 0) : 0;
+          const tbCtrls = [...document.querySelectorAll('header.toolbar button, header.toolbar md-outlined-select, header.toolbar md-icon-button')]
+            .filter(el => el.getBoundingClientRect().height > 0 && !el.hidden)
+            .map(el => {
+              const r = el.getBoundingClientRect();
+              return { tag: el.tagName.toLowerCase(), id: el.id || '', h: Math.round(r.height), cy: Math.round(r.top + r.height / 2) };
+            });
+          const extra = { dockClearancePx, toolbarControlsCount: tbCtrls.length };
           if (scId === '13-settings') {
             const switches = [...document.querySelectorAll('.settings-cap-card md-switch')];
             extra.switchesCount = switches.length;
@@ -156,16 +164,27 @@ async function loginDemo(page, origin) {
             extra.visibleCrumbs = crumbs.length;
             const resetChip = document.getElementById('solve-reset-fresh');
             if (resetChip) extra.resetChipRight = Math.round(resetChip.getBoundingClientRect().right);
+            const stickyBar = document.querySelector('.case-mobile-sticky-bar');
+            extra.stickyBarHidden = !stickyBar || stickyBar.hidden || getComputedStyle(stickyBar).display === 'none';
+            const graphNodes = [...document.querySelectorAll('.stage-graph .flow-node, .flow-node')];
+            extra.emptyGraphNodes = graphNodes.filter(n => !(n.textContent || '').trim()).length;
           }
           return { overflowX, ...extra };
         }, sc.id);
         report.screens.push({ id: sc.id, viewport: vp.name, ...m });
         assert.ok(m.overflowX <= 1, `[${sc.id} ${vp.name}] overflowX=${m.overflowX} > 1`);
+        if (vp.mobile) {
+          assert.ok(m.dockClearancePx >= 120, `[${sc.id} mobile] dock bottom clearance must be >=120px (got ${m.dockClearancePx}px)`);
+        } else {
+          assert.ok(m.dockClearancePx >= 80, `[${sc.id} desktop] dock bottom clearance must be >=80px (got ${m.dockClearancePx}px)`);
+        }
         if (sc.id === '13-settings' && vp.mobile && m.switchesCount > 0) {
           assert.ok(m.maxSwitchRight <= 390, `[13-settings mobile] md-switch clipped off-screen (right=${m.maxSwitchRight})`);
         }
         if (sc.id === '05-case-detail') {
           assert.ok((m.visibleCrumbs || 0) <= 1, `[05-case-detail ${vp.name}] duplicate breadcrumbs visible (${m.visibleCrumbs})`);
+          assert.equal(m.emptyGraphNodes, 0, `[05-case-detail ${vp.name}] must not render empty graph nodes`);
+          if (vp.mobile) assert.equal(m.stickyBarHidden, true, '[05-case-detail mobile] duplicate sticky decide CTA must be hidden');
         }
         if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, `${sc.id}-${vp.name}.png`) });
       }
@@ -203,33 +222,89 @@ async function loginDemo(page, origin) {
       assert.equal(coldMetrics.fgDisplay, 'grid', `[cold-load ${urlPath}] .form-grid must be display:grid`);
       assert.ok(coldMetrics.overflowX <= 1, `[cold-load ${urlPath}] overflowX=${coldMetrics.overflowX}`);
 
-      // On /releases cold-load, verify Gate Board & Gate Detail Modal initial values & heights >= 36px
+      // On /releases cold-load, verify Gate Board, Gate Detail Modal, AND Stage Edit Form initial values & heights >= 34px
       if (urlPath === '/releases') {
+        // A. Open Verification Gate Board (or scroll to it inside /releases)
+        const relCardBtn = page.locator('a[href*="/releases/REL-"], button:has-text("REL-"), .rel-card a').first();
+        if (await relCardBtn.count() > 0 && await page.locator('.ms-detail-open-btn').count() === 0) {
+          await relCardBtn.click();
+          await page.waitForTimeout(700);
+        }
         const ownerInputs = await page.evaluate(() => {
-          return [...document.querySelectorAll('md-outlined-text-field.ms-owner-input, md-outlined-text-field.ms-chk-add')].map(el => ({
-            cls: el.className,
-            val: el.value || el.getAttribute('value') || '',
-            h: Math.round(el.getBoundingClientRect().height)
-          }));
+          return [...document.querySelectorAll('md-outlined-text-field.ms-owner-input, md-outlined-text-field.ms-chk-add')].map(el => {
+            const inner = el.shadowRoot?.querySelector('input');
+            return {
+              cls: el.className,
+              val: String(el.value || el.getAttribute('value') || ''),
+              shadowVal: inner ? String(inner.value || '') : '',
+              h: Math.round(el.getBoundingClientRect().height)
+            };
+          });
         });
+        if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'releases-gate-board-after.png') });
+
+        // B. Open Gate Detail Modal and verify initial values (companion, due date, stage select)
         const openModalBtn = page.locator('.ms-detail-open-btn').first();
         let modalCheck = null;
         if (await openModalBtn.count() > 0) {
           await openModalBtn.click();
-          await page.waitForTimeout(400);
+          await page.waitForTimeout(500);
           modalCheck = await page.evaluate(() => {
             const dlg = document.querySelector('md-dialog.ms-modal-dialog[open], .ms-modal-dialog[open]');
             const stSel = dlg?.querySelector('md-outlined-select.ms-owner-input');
-            const fields = [...(dlg?.querySelectorAll('md-outlined-text-field.ms-owner-input, md-outlined-select.ms-owner-input') || [])].map(el => ({
-              tag: el.tagName.toLowerCase(),
-              val: el.value || el.getAttribute('value') || '',
-              h: Math.round(el.getBoundingClientRect().height)
-            }));
-            return { open: Boolean(dlg), stSelVal: stSel?.value || stSel?.getAttribute('value') || '', fields };
+            const fields = [...(dlg?.querySelectorAll('md-outlined-text-field.ms-owner-input, md-outlined-select.ms-owner-input') || [])].map(el => {
+              const inner = el.shadowRoot?.querySelector('input');
+              return {
+                tag: el.tagName.toLowerCase(),
+                label: el.getAttribute('label') || '',
+                val: String(el.value || el.getAttribute('value') || ''),
+                shadowVal: inner ? String(inner.value || '') : '',
+                h: Math.round(el.getBoundingClientRect().height)
+              };
+            });
+            return { open: Boolean(dlg), stSelVal: String(stSel?.value || stSel?.getAttribute('value') || ''), fields };
           });
           if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'releases-gate-modal-after.png') });
+          await page.keyboard.press('Escape');
+          await page.waitForTimeout(250);
         }
-        report.releaseInitValues = { ownerInputs, modalCheck };
+
+        // C. Open 배포 스테이지 tab & Stage Edit Form -> verify .proj-form-grid display:grid & initial values
+        let stageEditCheck = null;
+        await page.evaluate(() => { if (typeof window.go === 'function') window.go('/releases'); });
+        await page.waitForTimeout(500);
+        const stagesTab = page.locator('md-primary-tab:has-text("배포 스테이지"), [data-tab="stages"]').first();
+        if (await stagesTab.count() > 0) {
+          await stagesTab.click();
+          await page.waitForTimeout(500);
+          const editBtn = page.locator('button:has-text("편집"), md-outlined-button:has-text("편집"), md-text-button:has-text("편집")').first();
+          if (await editBtn.count() > 0) {
+            await editBtn.click();
+            await page.waitForTimeout(500);
+            stageEditCheck = await page.evaluate(() => {
+              const grids = [...document.querySelectorAll('.proj-form-grid')].map(g => {
+                const kids = [...g.children].filter(c => c.getBoundingClientRect().height > 0);
+                return {
+                  display: getComputedStyle(g).display,
+                  cols: getComputedStyle(g).gridTemplateColumns.split(' ').length,
+                  sameRowTopDelta: kids.length >= 2 ? Math.abs(Math.round(kids[0].getBoundingClientRect().top - kids[1].getBoundingClientRect().top)) : 0
+                };
+              });
+              const fields = [...document.querySelectorAll('.proj-form-grid md-outlined-text-field, .proj-form-grid md-outlined-select')]
+                .filter(el => el.getBoundingClientRect().height > 0)
+                .map(el => ({
+                  tag: el.tagName.toLowerCase(),
+                  label: el.getAttribute('label') || '',
+                  val: String(el.value || el.getAttribute('value') || ''),
+                  h: Math.round(el.getBoundingClientRect().height)
+                }));
+              return { grids, nonEmptyCount: fields.filter(f => f.val.length > 0).length, totalFields: fields.length, minFieldH: fields.reduce((mn, f) => Math.min(mn, f.h), 999) };
+            });
+            if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'releases-stage-edit-after.png') });
+          }
+        }
+
+        report.releaseInitValues = { ownerInputs, modalCheck, stageEditCheck };
         for (const inp of ownerInputs) {
           if (inp.h > 0) assert.ok(inp.h >= 34, `Release board field ${inp.cls} must not be squashed to 24-26px (got ${inp.h}px)`);
         }
@@ -237,6 +312,12 @@ async function loginDemo(page, origin) {
           for (const f of modalCheck.fields) {
             if (f.h > 0) assert.ok(f.h >= 34, `Release modal ${f.tag} must not be squashed (got ${f.h}px)`);
           }
+          assert.ok(modalCheck.fields.some(f => f.val.length > 0), 'Release modal must display visible non-empty initial field values');
+        }
+        if (stageEditCheck && stageEditCheck.grids.length > 0) {
+          assert.equal(stageEditCheck.grids[0].display, 'grid', 'Stage edit .proj-form-grid must render as CSS grid');
+          assert.ok(stageEditCheck.nonEmptyCount > 0, 'Stage edit form must display non-empty initial values');
+          assert.ok(stageEditCheck.minFieldH >= 34, `Stage edit fields must not be squashed (min=${stageEditCheck.minFieldH}px)`);
         }
       }
       await ctx.close();
