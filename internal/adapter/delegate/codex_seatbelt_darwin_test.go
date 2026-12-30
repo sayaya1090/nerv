@@ -160,7 +160,8 @@ func TestCodexSeatbeltSessionAncestors(t *testing.T) {
 		home := filepath.Join(state, "session-homes/open/codex/current")
 		sibling := filepath.Join(filepath.Dir(home), "other/private")
 		secure := filepath.Join(state, "ledger/secure/private")
-		for _, p := range []string{sibling, secure, filepath.Join(home, "own")} {
+		secret := filepath.Join(host, "private-marker")
+		for _, p := range []string{sibling, secure, secret, filepath.Join(home, "own")} {
 			seedMemory(t, p, "fixture")
 		}
 		spec := SandboxSpec{Zone: zone.Open, SandboxHome: home, SandboxTmp: t.TempDir(), Workdir: t.TempDir(), DeniedReadPaths: EffectiveDeniedReadPaths("", zone.Open, state, "", nil, nil)}
@@ -168,7 +169,10 @@ func TestCodexSeatbeltSessionAncestors(t *testing.T) {
 for path do
  if cat "$path" >/dev/null 2>&1; then exit 2; fi
 done
-exit 0`, "probe", sibling, secure}, spec)
+if ls "$HOME/.." >/dev/null 2>&1; then exit 3; fi
+mkdir -p "$HOME/.codex" || exit 4
+/usr/bin/sqlite3 -init /dev/null "$HOME/.codex/state_fixture.sqlite" 'CREATE TABLE probe(n); INSERT INTO probe VALUES(1);' || exit 5
+/usr/bin/sqlite3 -init /dev/null "$HOME/.codex/state_fixture.sqlite" 'SELECT n FROM probe;' || exit 6`, "probe", sibling, secure, secret}, spec)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -185,8 +189,11 @@ exit 0`, "probe", sibling, secure}, spec)
 			cmd := exec.Command(exe, args...)
 			cmd.Dir = spec.Workdir
 			cmd.Env = []string{"HOME=" + home, "PATH=/bin:/usr/bin"}
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Errorf("isolation: %v %s", err, out)
+			out, err := cmd.CombinedOutput()
+			if err != nil || strings.TrimSpace(string(out)) != "1" {
+				t.Errorf("host layout=%t: SQLite reopen or confinement failed (%v, sandbox_apply=%t)", base == host, err, strings.Contains(string(out), "sandbox_apply"))
+			} else {
+				t.Logf("host layout=%t: SQLite create/reopen OK, sibling, secure, host marker and parent listing denied", base == host)
 			}
 		}
 	}

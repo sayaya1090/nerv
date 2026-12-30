@@ -33,7 +33,7 @@ func TestResidentLocalProvider(t *testing.T) {
 	for _, name := range []string{"codex", "codex-open", "opencode", "agy", "claude", "magi"} {
 		t.Run(name, func(t *testing.T) {
 			h := strings.TrimSuffix(name, "-open")
-			var observed, codexResponseRequested atomic.Bool
+			var observed, codexResponseRequested, fixtureModel atomic.Bool
 			var block, recalled, personal, project, leaked, caseRecall atomic.Bool
 			entered := make(chan struct{}, 1)
 			release := make(chan struct{})
@@ -91,6 +91,10 @@ func TestResidentLocalProvider(t *testing.T) {
 					}
 				} else if strings.HasSuffix(r.URL.Path, "/responses") {
 					codexResponseRequested.Store(true)
+					var request struct{ Model string }
+					if json.Unmarshal(body, &request) == nil && request.Model == "fixture" {
+						fixtureModel.Store(true)
+					}
 					for _, ev := range []string{
 						`{"type":"response.created","response":{"id":"resp_local","object":"response","status":"in_progress","output":[]}}`,
 						`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"PONG","annotations":[]}]}}`,
@@ -130,16 +134,45 @@ func TestResidentLocalProvider(t *testing.T) {
 						observed.Store(false)
 						recalled.Store(false)
 						leaked.Store(false)
+						var firstBinding string
 						prompts := []string{recallMarker, "followup-8368", "other-scope-384"}
 						for n, session := range []string{"first", "first", "other"} {
 							codexResponseRequested.Store(false)
+							fixtureModel.Store(false)
 							d := NewCLIDelegate(Config{Harness: h, Zone: zone.Open, StateRoot: root, WorkerContext: ctx})
 							ep := zone.EndpointProfile{Name: "fixture", Zone: zone.Open, BaseURL: srv.URL + "/v1", FallbackModel: "fixture"}
 							out, err := d.Consult(ctx, port.ConsultRequest{RunID: fmt.Sprintf("open-%d", n), SeatID: "seat", SessionID: session, Workdir: wd, Zone: zone.Open, Endpoint: &ep, Model: "fixture", Prompt: prompts[n] + " Reply PONG"})
 							d.CloseWorkers()
-							if err != nil || !codexResponseRequested.Load() || !strings.Contains(out.Text, "PONG") {
-								t.Fatalf("open Codex turn: local responses request=%t, PONG=%t, err=%v", codexResponseRequested.Load(), strings.Contains(out.Text, "PONG"), err)
+							phase := []string{"first", "restart", "other"}[n]
+							if err != nil || !codexResponseRequested.Load() || !fixtureModel.Load() || !strings.Contains(out.Text, "PONG") {
+								t.Fatalf("%s: responses=%t model=%t PONG=%t cause=%s", phase, codexResponseRequested.Load(), fixtureModel.Load(), strings.Contains(out.Text, "PONG"), openProbeCause(err))
 							}
+							home := d.resolvePersistentSessionHome(zone.Open, "seat", session)
+							if home == "" {
+								t.Fatal("persistent session home missing")
+							}
+							files, err := filepath.Glob(filepath.Join(home, ".codex", "state_*.sqlite"))
+							if err != nil || len(files) != 1 {
+								t.Fatalf("%s: expected a single fresh state DB, got %d", phase, len(files))
+							}
+							db, err := os.Open(files[0])
+							if err != nil {
+								t.Fatalf("%s: state DB unavailable", phase)
+							}
+							var header [16]byte
+							_, err = io.ReadFull(db, header[:])
+							db.Close()
+							if err != nil || string(header[:]) != "SQLite format 3\x00" {
+								t.Fatalf("%s: invalid state DB", phase)
+							}
+							binding := readPersistedNativeSessionID(home, h)
+							if binding == "" || n == 1 && binding != firstBinding || n == 2 && binding == firstBinding {
+								t.Fatalf("%s: wrong native session binding", phase)
+							}
+							if n == 0 {
+								firstBinding = binding
+							}
+							t.Logf("%s: SQLite header valid, native binding verified, model=fixture PONG", phase)
 						}
 						if !observed.Load() || leaked.Load() || !recalled.Load() {
 							t.Fatalf("restart recall=%v other session observed=%v leak=%v", recalled.Load(), observed.Load(), leaked.Load())
@@ -319,5 +352,25 @@ func TestSessionMemorySurvivesCredentialCleanup(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Keep the opt-in probe report shareable without exposing raw stderr or paths.
+func openProbeCause(err error) string {
+	if err == nil {
+		return "unexpected_response"
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "create darwin sandbox temp"):
+		return "sandbox_temp_failed"
+	case strings.Contains(msg, "sandbox_apply"):
+		return "sandbox_apply_failed"
+	case strings.Contains(msg, "sqlite"):
+		return "sqlite_init_failed"
+	case strings.Contains(msg, "unexpected eof"):
+		return "rpc_eof"
+	default:
+		return "runtime_error"
 	}
 }
