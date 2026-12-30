@@ -6187,9 +6187,11 @@
   }
 
   function openInboxDrawer() {
+    const focusDecisionId = arguments.length > 0 ? arguments[0] : "";
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
     if (!drawer) return;
+    openInboxDrawer._focusDecisionId = focusDecisionId ? String(focusDecisionId) : "";
     const activeEl = typeof document !== "undefined" ? document.activeElement : null;
     if (activeEl && activeEl !== document.body && (!drawer.contains || !drawer.contains(activeEl))) {
       openInboxDrawer._returnFocusEl = activeEl;
@@ -6414,6 +6416,22 @@
       for (let i = 0; i < ordered.length; i++) {
         const node = ordered[i];
         if (body.childNodes[i] !== node) body.insertBefore(node, body.childNodes[i] || null);
+      }
+      if (openInboxDrawer._focusDecisionId) {
+        const targetId = openInboxDrawer._focusDecisionId;
+        openInboxDrawer._focusDecisionId = "";
+        const targetCard = ordered.find(el => el.getAttribute("data-drawer-decision-id") === targetId);
+        if (targetCard) {
+          for (const c of ordered) c.classList.remove("is-focused");
+          targetCard.classList.add("is-focused");
+          if (typeof targetCard.scrollIntoView === "function") {
+            try { targetCard.scrollIntoView({ block: "nearest" }); } catch (_) {}
+          }
+          const primaryBtn = targetCard.querySelector(".inbox-drawer-act-btn.is-primary") || targetCard.querySelector("button, a");
+          if (primaryBtn && typeof primaryBtn.focus === "function") {
+            try { primaryBtn.focus({ preventScroll: true }); } catch (_) { try { primaryBtn.focus(); } catch (_) {} }
+          }
+        }
       }
     } catch (err) {
       if (err.name === "AbortError" || version !== inboxDrawerVersion || current !== epoch || !DrawerStore.isInboxOpen()) return;
@@ -10055,7 +10073,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const owners = new Set();
       const delayed = at => at && data.at - at >= 15 * 60000;
 
-      function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "", timeKind = "occurred") {
+      function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "", timeKind = "occurred", extra = {}) {
         const key = JSON.stringify([target, cause]);
         const prev = actions.get(key);
         if (prev) {
@@ -10063,7 +10081,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (first && (!prev.first || first < prev.first)) prev.first = first;
           prev.last = Math.max(prev.last, last);
           prev.rank = Math.min(prev.rank, rank);
-        } else actions.set(key, { target, rank, label, reason, next, path, first, last, count, stage, timeKind });
+          if (!prev.decisionId && extra.decisionId) prev.decisionId = extra.decisionId;
+          if (!prev.actionKind && extra.actionKind) prev.actionKind = extra.actionKind;
+          if (!prev.caseId && extra.caseId) prev.caseId = extra.caseId;
+          if (!prev.seatId && extra.seatId) prev.seatId = extra.seatId;
+        } else {
+          actions.set(key, {
+            target, rank, label, reason, next, path, first, last, count, stage, timeKind,
+            decisionId: extra.decisionId || "",
+            actionKind: extra.actionKind || "",
+            caseId: extra.caseId || "",
+            seatId: extra.seatId || ""
+          });
+        }
       }
       function flow(type, id, title, owner, status, at, path, run) {
         if (owner) owners.add(owner);
@@ -10085,7 +10115,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const cause = [d.kind, d.headline, d.blocking_impact].join("/");
         action(id, cause, d.risk_tier === "high" ? 1 : d.blocking_case ? 2 : 3,
           txt("approval"), [d.headline, d.blocking_impact].filter(Boolean).join(" · ") || d.kind,
-          txt("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at, at, 1, "", "requested");
+          txt("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at, at, 1, "", "requested",
+          { decisionId: d.decision_id, actionKind: "approval" });
       }
 
       for (const [id, c] of cases) {
@@ -10112,7 +10143,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const next = progress.next || [upstream && txt("finishStage"), meta.held ? txt("resume") : txt("inspect")].filter(Boolean).join(" · ");
           action(id, "blocked", meta.checked ? 1 : 2, txt("blocked"), reason, next, dashCase(id) + (target ? "?tab=runs" : ""),
             parseTime(meta.first_at || meta.last_at) || at, parseTime(meta.last_at) || at, meta.attempts || 1,
-            upstream ? "/releases/stages/" + encodeURIComponent(upstream) : "");
+            upstream ? "/releases/stages/" + encodeURIComponent(upstream) : "", "occurred", {
+              actionKind: "blocked",
+              caseId: id,
+              seatId: c.assigned_seat || ""
+            });
         } else if (open && !active && failed && !["waiting", "queued", "ready", "decision"].includes(progress.state)) {
           const cause = recent.runtime_error || recent.headline || recent.status;
           const streak = [];
@@ -10122,7 +10157,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           action(id, cause, 2, txt("executionFailed"), cause, recent.run_id ? txt("history") : txt("inspect"),
             recent.run_id ? dashRun("case", dashCase(id), recent.run_id) : dashCase(id),
-            parseTime(streak.at(-1).created_at), at, streak.length);
+            parseTime(streak.at(-1).created_at), at, streak.length, "", "occurred", {
+              actionKind: "failed",
+              caseId: id,
+              seatId: c.assigned_seat || ""
+            });
         }
         const running = active;
         const status = running ? delayed(at) ? "delayed" : "running" : open && c.queued ? "scheduled" :
@@ -10149,7 +10188,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             txt("executionFailed"), rt.title + " · " + (rt.last_error || rt.last_status),
             rt.auto_paused ? txt("resume") : run ? txt("history") : txt("inspect"),
             !rt.auto_paused && run ? dashRun("routine", path, run.run_id) : path,
-            parseTime(streak.at(-1)?.started_at) || at, at, streak.length || 1);
+            parseTime(streak.at(-1)?.started_at) || at, at, streak.length || 1, "", "occurred", { actionKind: "failed" });
         }
         const status = running ? delayed(at) ? "delayed" : "running" :
           failure && data.at - at < 7 * 86400000 ? "failed" : rt.enabled && !rt.auto_paused && rt.next_run_at ? "scheduled" : "";
@@ -10192,7 +10231,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const at = parseTime(r.updated_at || r.deployment?.rolled_back_at || r.deployment?.rollout?.requested_at || r.deployment?.deployed_at);
         if (failed || blocked) action(id, failed ? r.state : back, 0, failed ? txt("deployFailed") : txt("mergeFailed"),
           failed ? r.deployment?.rollout?.error || r.deployment?.rollback_reason || blockers.join(" · ") || r.state : bm.reason || back,
-          bm?.next_action || txt("inspectRelease"), blocked && bm.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm.attempts || 1 : 1);
+          bm?.next_action || txt("inspectRelease"), blocked && bm.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm.attempts || 1 : 1,
+          "", "occurred", { actionKind: "release" });
         if (r.state !== "released" || back || failed) {
           pipeline.push({
             id, path, version: r.version, state: r.state, sha: r.deployment?.candidate_sha,
@@ -10241,7 +10281,89 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return [...(pipeline || [])].sort((a, b) => rank(a) - rank(b));
     }
 
-    function buildSectionSignatures({ model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang, dashStamp, formatMeta }) {
+    function countWorkloadsRunning(workloads) {
+      if (!Array.isArray(workloads) || !workloads.length) return 0;
+      let total = 0;
+      const wlModel = typeof globalThis !== "undefined" ? globalThis.NervWorkloadModel : null;
+      for (const wl of workloads) {
+        if (!wl) continue;
+        if (wlModel && typeof wlModel.deduplicateBuckets === "function") {
+          total += wlModel.deduplicateBuckets(wl).currentItems.length;
+        } else {
+          total += Array.isArray(wl.current_work) ? wl.current_work.length : 0;
+        }
+      }
+      return total;
+    }
+
+    function buildSignalStripItems({ model, workloads, incomplete, loading, hasInboxMenu, hasReleasesMenu, hasWorkMenu, workPath }) {
+      const actions = Array.isArray(model?.actions) ? model.actions : [];
+      const work = Array.isArray(model?.work) ? model.work : [];
+      const pipeline = Array.isArray(model?.pipeline) ? model.pipeline : [];
+      const urgentActions = actions.filter(it => it.rank <= 0).length;
+      const blockedReleases = prioritizeReleases(pipeline.filter(r => {
+        const tone = releaseStateTone(r);
+        return tone === "failed" || tone === "blocked";
+      }));
+      const failedReleases = blockedReleases.filter(r => releaseStateTone(r) === "failed").length;
+      const flowRunning = work.filter(w => w.status === "running").length;
+      const wlRunning = countWorkloadsRunning(workloads);
+      const runningCount = wlRunning > 0 ? Math.max(flowRunning, wlRunning) : flowRunning;
+      const delayedCount = work.filter(w => w.status === "delayed").length;
+      const failedCount = work.filter(w => w.status === "failed").length;
+      const scheduledCount = work.filter(w => w.status === "scheduled").length;
+      const fallbackWork = workPath || (hasWorkMenu ? "/work" : "/dashboard");
+
+      return [
+        {
+          key: "actions",
+          count: actions.length,
+          tone: actions.length > 0 ? (urgentActions > 0 ? "error" : "warn") : "neutral",
+          zero: actions.length === 0,
+          path: hasInboxMenu ? "/inbox?filter=all" : fallbackWork
+        },
+        {
+          key: "releaseBlocked",
+          count: blockedReleases.length,
+          tone: blockedReleases.length > 0 ? (failedReleases > 0 ? "error" : "warn") : "neutral",
+          zero: blockedReleases.length === 0,
+          path: hasReleasesMenu ? "/releases?filter=blocked" : fallbackWork
+        },
+        {
+          key: "delayed",
+          count: incomplete ? null : delayedCount,
+          tone: !incomplete && delayedCount > 0 ? "warn" : "neutral",
+          zero: !incomplete && delayedCount === 0,
+          path: "/work/runs?flow=1&status=delayed"
+        },
+        {
+          key: "running",
+          count: incomplete && wlRunning === 0 ? null : runningCount,
+          tone: runningCount > 0 ? "info" : "neutral",
+          zero: !(incomplete && wlRunning === 0) && runningCount === 0,
+          path: "/work/runs?flow=1&status=running"
+        },
+        {
+          key: "failed",
+          count: incomplete ? null : failedCount,
+          tone: !incomplete && failedCount > 0 ? "error" : "neutral",
+          zero: !incomplete && failedCount === 0,
+          path: "/work/runs?flow=1&status=failed"
+        },
+        {
+          key: "scheduled",
+          count: incomplete ? null : scheduledCount,
+          tone: "neutral",
+          zero: !incomplete && scheduledCount === 0,
+          path: "/work/runs?flow=1&status=scheduled"
+        }
+      ].map(item => ({
+        ...item,
+        loading: Boolean(loading)
+      }));
+    }
+
+    function buildSectionSignatures({ model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasInboxMenu, hasReleasesMenu, label, lang, dashStamp, formatMeta }) {
       const stampFn = typeof dashStamp === "function" ? dashStamp : (v => (v ? String(v) : "—"));
       const metaFn = typeof formatMeta === "function" ? formatMeta : (item => formatActionMeta(item, { dashStamp: stampFn }));
       const pendingSet = new Set(Array.isArray(data.pending) ? data.pending : []);
@@ -10249,6 +10371,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const flowLoading = pendingSet.has("cases") || pendingSet.has("routines");
       const actionsLoading = pendingSet.has("cases") || pendingSet.has("inbox") || pendingSet.has("releases") || pendingSet.has("routines");
       const releasesLoading = pendingSet.has("releases");
+      const signalsLoading = pendingSet.size > 0;
+      const workloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
+      const signalItems = buildSignalStripItems({
+        model,
+        workloads,
+        incomplete,
+        loading: signalsLoading,
+        hasInboxMenu: Boolean(hasInboxMenu),
+        hasReleasesMenu: Boolean(hasReleasesMenu),
+        hasWorkMenu: Boolean(hasWorkMenu)
+      });
+      const signalsSig = JSON.stringify({
+        lang,
+        list,
+        signalsLoading,
+        incomplete,
+        items: signalItems.map(it => [it.key, it.count, it.tone, it.zero, it.path])
+      });
       const flowBuckets = DASH_KINDS
         .filter(k => !list || !filters.status || filters.status === k)
         .map(status => {
@@ -10275,7 +10415,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           item.reason,
           item.stage || "",
           item.next,
-          item.path
+          item.path,
+          item.decisionId || "",
+          item.actionKind || "",
+          item.caseId || "",
+          item.seatId || ""
         ])
       });
 
@@ -10323,6 +10467,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       });
 
       return {
+        signalsSig,
+        signalItems,
+        signalsLoading,
         flowSig,
         actionsSig,
         releasesSig,
@@ -10344,6 +10491,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       formatActionMeta,
       buildReleaseStages,
       buildDashboardModel,
+      countWorkloadsRunning,
+      buildSignalStripItems,
       flowKpiTone,
       releaseStateTone,
       prioritizeReleases,
@@ -11750,6 +11899,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const hasReleasesMenu = menus.some(m => m.id === "releases" || m.path === "/releases");
     const allWorkPath = menus.some(m => m.path === "/work") ? "/work" : "/cases";
     const {
+      signalsSig,
+      signalItems,
+      signalsLoading,
       flowSig,
       actionsSig,
       releasesSig,
@@ -11762,7 +11914,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       actionsLoading,
       releasesLoading
     } = buildDashboardSectionSignatures({
-      model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang
+      model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasInboxMenu, hasReleasesMenu, label, lang
     });
     const pendingList = Array.isArray(data.pending) ? data.pending : [];
     const totalReads = Number(data.totalReads) || 0;
@@ -11783,6 +11935,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     renderPanel($("nerv-view"), "dashboard-shell", "v1", root => {
       const shell = add(root, "div", "dash");
       add(shell, "div", "dash-slot").dataset.dashSlot = "topbar";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "signals";
       add(shell, "div", "dash-slot").dataset.dashSlot = "workloads";
       add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
       add(shell, "div", "dash-slot").dataset.dashSlot = "details";
@@ -11790,6 +11943,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
     const dashShell = $("nerv-view")?.querySelector(":scope > .dash");
     const topbarSlot = dashShell?.querySelector('[data-dash-slot="topbar"]') || $("nerv-view");
+    const signalsSlot = dashShell?.querySelector('[data-dash-slot="signals"]') || null;
     const workloadsSlot = dashShell?.querySelector('[data-dash-slot="workloads"]') || $("nerv-view");
     const overviewSlot = dashShell?.querySelector('[data-dash-slot="overview"]') || $("nerv-view");
     const detailsSlot = dashShell?.querySelector('[data-dash-slot="details"]') || $("nerv-view");
@@ -11850,6 +12004,40 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (topAlertEl.textContent !== nextErrText) topAlertEl.textContent = nextErrText;
     }
 
+    if (signalsSlot) {
+      if (list) {
+        signalsSlot.replaceChildren();
+      } else {
+        renderPanel(signalsSlot, "dashboard-signals", signalsSig, root => {
+          const strip = add(root, "section", "dash-signal-strip");
+          strip.setAttribute("aria-label", t("dashboard.signalStripAria", "운영 시그널 요약"));
+          strip.dataset.dashPriority = "primary";
+          if (signalsLoading) {
+            strip.dataset.dashLoading = "true";
+            strip.setAttribute("aria-busy", "true");
+          }
+          const signalLabels = {
+            actions: label("actions"),
+            releaseBlocked: t("dashboard.signalReleaseBlocked", "릴리즈 차단"),
+            delayed: t("dashboard.signalDelayed", "응답 지연"),
+            running: label("running"),
+            failed: t("dashboard.signalFailed", "최근 실패"),
+            scheduled: label("scheduled")
+          };
+          const row = add(strip, "div", "dash-signal-grid");
+          for (const sig of signalItems || []) {
+            const tile = link(row, "", sig.path, "dash-signal-item");
+            tile.dataset.signal = sig.key;
+            tile.dataset.tone = sig.tone;
+            tile.dataset.zero = sig.zero ? "true" : "false";
+            add(tile, "span", "dash-signal-label", signalLabels[sig.key] || sig.key);
+            const valText = sig.loading ? "…" : (sig.count == null ? "—" : String(sig.count));
+            add(tile, "strong", "dash-signal-count", valText);
+          }
+        });
+      }
+    }
+
     if (hasWorkloads) {
       const wlScopeKey = dashWorkloadScopeKey(data.agentsZone || zone, data.agentsWorkspaceId || workspaceID);
       renderPanel(workloadsSlot, "dashboard-workloads", "v1", root => {
@@ -11893,80 +12081,82 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
     const grid = overviewSlot?.querySelector(":scope > .dash-grid") || overviewSlot;
 
-    renderPanel(grid, "dashboard-flow", flowSig, root => {
-      const flow = add(root, "section", "dash-box dash-flow" + (list ? "" : " dash-span-full"));
-      const flowHead = add(flow, "div", "dash-flow-title-wrap");
-      add(flowHead, "p", "eyebrow", "WORK FLOW");
-      add(flowHead, "h2", "", label("flow"));
-      flow.dataset.dashPriority = "primary";
-      const bar = add(flow, "div", "dash-bar");
-      function select(key, options) {
-        const input = add(bar, "md-outlined-select", "dash-filter-select");
-        input.setAttribute("name", key);
-        input.setAttribute("label", label(key));
-        input.setAttribute("aria-label", label(key));
-        const curVal = filters[key] || "";
-        const appendOpt = (caption, val) => {
-          const opt = add(input, "md-select-option", "");
-          opt.setAttribute("value", val);
-          if (val === curVal) opt.setAttribute("selected", "");
-          const hl = add(opt, "div", "", caption);
-          hl.setAttribute("slot", "headline");
-        };
-        appendOpt(label(key), "");
-        for (const v of options) appendOpt(key === "seat_id" ? seatName(v) : label(v), v);
-        input.value = curVal;
-        const onSelectChange = () => go(route({[key]: input.value}));
-        if (typeof input.addEventListener === "function") input.addEventListener("change", onSelectChange);
-        else input.onchange = onSelectChange;
-      }
-      select("type", ["case", "routine"]);
-      select("seat_id", [...new Set([...model.owners, filters.seat_id].filter(Boolean))]);
-      select("status", dashKinds);
-      if (filters.type || filters.seat_id || filters.status) {
-        const resetBtn = add(bar, "md-outlined-button", "dash-filter-reset-btn", t("dashboard.resetFilters", "Reset filters"));
-        resetBtn.type = "button";
-        resetBtn.onclick = () => go(route({type: "", seat_id: "", status: ""}));
-      }
-      if (incomplete) {
-        const errBox = add(flow, "div", "dash-error-state");
-        errBox.setAttribute("role", "status");
-        add(errBox, "p", "dash-alert", label("partial"));
-        const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
-        retryBtn.type = "button";
-        retryBtn.onclick = () => render({refreshing: true});
-      }
-      const metrics = add(flow, "div", "dash-metrics");
-      if (flowLoading) {
-        flow.dataset.dashLoading = "true";
-        flow.setAttribute("aria-busy", "true");
-      }
-      for (const status of dashKinds.filter(k => !list || !filters.status || filters.status === k)) {
-        const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
-        const count = (incomplete || flowLoading) ? 0 : rows.length;
-        const tone = dashFlowKpiTone(status, count);
-        const metric = link(metrics, "", route({status}, true), "dash-kpi");
-        metric.dataset.flow = status;
-        metric.dataset.tone = tone;
-        metric.dataset.zero = !incomplete && !flowLoading && rows.length === 0 ? "true" : "false";
-        add(metric, "span", "dash-kpi-label", label(status));
-        add(metric, "strong", "dash-kpi-count", flowLoading ? "…" : (incomplete ? "—" : rows.length));
-        if (!list) continue;
-        if (!rows.length && !incomplete && filters.status) add(flow, "p", "", label("empty"));
-        for (const row of rows) {
-          const line = add(flow, "article", "dash-row");
-          add(line, "small", "", [label(row.type), label(status), seatName(row.owner), dashStamp(row.at)].filter(Boolean).join(" · "));
-          link(line, row.id + " · " + row.title, row.path);
-          if (row.run) {
-            link(line, label("history") + " →", dashRun(row.type, row.path, row.run));
+    if (list) {
+      renderPanel(grid, "dashboard-flow", flowSig, root => {
+        const flow = add(root, "section", "dash-box dash-flow");
+        const flowHead = add(flow, "div", "dash-flow-title-wrap");
+        add(flowHead, "p", "eyebrow", "WORK FLOW");
+        add(flowHead, "h2", "", label("flow"));
+        flow.dataset.dashPriority = "primary";
+        const bar = add(flow, "div", "dash-bar");
+        function select(key, options) {
+          const input = add(bar, "md-outlined-select", "dash-filter-select");
+          input.setAttribute("name", key);
+          input.setAttribute("label", label(key));
+          input.setAttribute("aria-label", label(key));
+          const curVal = filters[key] || "";
+          const appendOpt = (caption, val) => {
+            const opt = add(input, "md-select-option", "");
+            opt.setAttribute("value", val);
+            if (val === curVal) opt.setAttribute("selected", "");
+            const hl = add(opt, "div", "", caption);
+            hl.setAttribute("slot", "headline");
+          };
+          appendOpt(label(key), "");
+          for (const v of options) appendOpt(key === "seat_id" ? seatName(v) : label(v), v);
+          input.value = curVal;
+          const onSelectChange = () => go(route({[key]: input.value}));
+          if (typeof input.addEventListener === "function") input.addEventListener("change", onSelectChange);
+          else input.onchange = onSelectChange;
+        }
+        select("type", ["case", "routine"]);
+        select("seat_id", [...new Set([...model.owners, filters.seat_id].filter(Boolean))]);
+        select("status", dashKinds);
+        if (filters.type || filters.seat_id || filters.status) {
+          const resetBtn = add(bar, "md-outlined-button", "dash-filter-reset-btn", t("dashboard.resetFilters", "Reset filters"));
+          resetBtn.type = "button";
+          resetBtn.onclick = () => go(route({type: "", seat_id: "", status: ""}));
+        }
+        if (incomplete) {
+          const errBox = add(flow, "div", "dash-error-state");
+          errBox.setAttribute("role", "status");
+          add(errBox, "p", "dash-alert", label("partial"));
+          const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
+          retryBtn.type = "button";
+          retryBtn.onclick = () => render({refreshing: true});
+        }
+        const metrics = add(flow, "div", "dash-metrics");
+        if (flowLoading) {
+          flow.dataset.dashLoading = "true";
+          flow.setAttribute("aria-busy", "true");
+        }
+        for (const status of dashKinds.filter(k => !list || !filters.status || filters.status === k)) {
+          const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
+          const count = (incomplete || flowLoading) ? 0 : rows.length;
+          const tone = dashFlowKpiTone(status, count);
+          const metric = link(metrics, "", route({status}, true), "dash-kpi");
+          metric.dataset.flow = status;
+          metric.dataset.tone = tone;
+          metric.dataset.zero = !incomplete && !flowLoading && rows.length === 0 ? "true" : "false";
+          add(metric, "span", "dash-kpi-label", label(status));
+          add(metric, "strong", "dash-kpi-count", flowLoading ? "…" : (incomplete ? "—" : rows.length));
+          if (!rows.length && !incomplete && filters.status) add(flow, "p", "", label("empty"));
+          for (const row of rows) {
+            const line = add(flow, "article", "dash-row");
+            add(line, "small", "", [label(row.type), label(status), seatName(row.owner), dashStamp(row.at)].filter(Boolean).join(" · "));
+            link(line, row.id + " · " + row.title, row.path);
+            if (row.run) {
+              link(line, label("history") + " →", dashRun(row.type, row.path, row.run));
+            }
           }
         }
-      }
-      if (list) {
         if (!filters.status && !model.work.length && !incomplete) add(flow, "p", "", label("empty"));
         link(flow, label("home"), route({}, false));
-      }
-    });
+      });
+    } else if (grid) {
+      const staleFlow = grid.querySelector('[data-panel-id="dashboard-flow"]');
+      if (staleFlow) staleFlow.remove();
+    }
 
     if (!list) {
       renderPanel(grid, "dashboard-actions", actionsSig, root => {
@@ -12009,12 +12199,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             if (hasWorkMenu) link(emptyBox, label("viewAllWork") + " →", allWorkPath, "dash-section-more");
           }
         }
-        for (const item of model.actions) {
+        const MAX_VISIBLE_ACTIONS = 5;
+        for (const item of model.actions.slice(0, MAX_VISIBLE_ACTIONS)) {
           const row = add(actionsBody, "article", "dash-row");
           const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
           const tone = item.rank <= 0 ? "error" : (item.rank === 1 ? "warn" : "info");
           row.dataset.priority = prio;
           row.dataset.tone = tone;
+          if (item.actionKind) row.dataset.actionKind = item.actionKind;
           const head = add(row, "div", "dash-head");
           const badge = add(head, "strong", item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge", item.label);
           badge.dataset.tone = tone;
@@ -12030,7 +12222,35 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           else reasonEl.textContent = item.reason || "";
           const actionLinks = add(row, "div", "dash-action-links");
           if (item.stage) link(actionLinks, label("upstream"), item.stage, "dash-action-link");
-          link(actionLinks, item.next + " →", item.path, "dash-action-link is-primary");
+          if (item.decisionId && typeof openInboxDrawer === "function" && $("inbox-drawer")) {
+            const quickBtn = add(actionLinks, "button", "dash-action-link is-primary dash-action-quick-btn", t("dashboard.quickReview", "빠른 검토") + " →");
+            quickBtn.type = "button";
+            quickBtn.dataset.openInboxDrawer = item.decisionId;
+            quickBtn.onclick = () => openInboxDrawer(item.decisionId);
+            link(actionLinks, item.next, item.path, "dash-action-link is-secondary");
+          } else if ((item.actionKind === "blocked" || item.actionKind === "failed") && item.caseId && canOperate && typeof solveCase === "function") {
+            const retryBtn = add(actionLinks, "button", "dash-action-link is-primary dash-action-retry-btn", t("dashboard.retry", "다시 시도"));
+            retryBtn.type = "button";
+            retryBtn.dataset.retryCaseId = item.caseId;
+            retryBtn.onclick = () => {
+              retryBtn.disabled = true;
+              Promise.resolve(solveCase(item.caseId, item.seatId || "")).finally(() => {
+                if (retryBtn.isConnected) retryBtn.disabled = false;
+              });
+            };
+            link(actionLinks, item.next + " →", item.path, "dash-action-link is-secondary");
+          } else {
+            link(actionLinks, item.next + " →", item.path, "dash-action-link is-primary");
+          }
+        }
+        if (model.actions.length > MAX_VISIBLE_ACTIONS) {
+          const overflowCount = model.actions.length - MAX_VISIBLE_ACTIONS;
+          link(
+            actionsBody,
+            t("dashboard.moreActions", "+{count}건 전체 보기", { count: overflowCount }) + " →",
+            hasInboxMenu ? "/inbox" : allWorkPath,
+            "dash-actions-overflow-link"
+          );
         }
       });
 
@@ -12052,6 +12272,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (hasReleasesMenu) {
           link(headBar, label("viewAllReleases") + " →", "/releases", "dash-section-more");
         }
+        if (!releasesLoading && !data.errors.includes("releases")) {
+          const liveStrip = add(release, "div", "dash-release-live-badges");
+          liveStrip.dataset.releaseGroup = "live";
+          add(liveStrip, "span", "dash-release-live-label", label("live"));
+          if (!sortedLive.length) {
+            add(liveStrip, "span", "dash-release-live-empty", label("noReceipt"));
+          } else {
+            const MAX_LIVE_BADGES = 2;
+            for (const d of sortedLive.slice(0, MAX_LIVE_BADGES)) {
+              const badgeLink = link(liveStrip, "", d.path, "dash-release-live-badge");
+              badgeLink.dataset.tone = d.rollback ? "blocked" : "done";
+              badgeLink.title = [d.stage, (d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")), dashStamp(d.at)].filter(Boolean).join(" · ");
+              add(badgeLink, "span", "dash-release-live-stage", d.stage);
+              add(badgeLink, "strong", "dash-release-ver", (d.rollback ? label("rollback") + " " : "") + (d.version || label("unknown")));
+            }
+            if (sortedLive.length > MAX_LIVE_BADGES) {
+              link(liveStrip, label("moreStages").replace("{count}", String(sortedLive.length - MAX_LIVE_BADGES)), "/releases", "dash-release-live-more");
+            }
+          }
+        }
         release.dataset.dashPriority = "core";
         if (releasesLoading) {
           release.dataset.dashLoading = "true";
@@ -12066,27 +12306,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           retryBtn.onclick = () => render({refreshing: true});
         } else {
           const relBody = add(release, "div", "dash-releases-body");
-          const liveGroup = add(relBody, "div", "dash-release-group");
-          liveGroup.dataset.releaseGroup = "live";
-          add(liveGroup, "h3", "", label("live"));
-          if (!sortedLive.length) {
-            add(liveGroup, "p", "", label("noReceipt"));
-          } else {
-            const renderLiveRow = (parent, d) => {
-              const a = link(parent, "", d.path, "dash-head dash-release-live-row");
-              add(a, "strong", "", d.stage);
-              const verBadge = add(a, "span", "dash-release-ver dash-release-state-badge", (d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")));
-              verBadge.dataset.tone = d.rollback ? "blocked" : "done";
-              add(a, "small", "", dashStamp(d.at));
-            };
-            renderLiveRow(liveGroup, sortedLive[0]);
-            if (sortedLive.length > 1) {
-              const liveFold = add(liveGroup, "details", "dash-release-more-fold");
-              liveFold.id = "dash-release-live-more";
-              add(liveFold, "summary", "", label("moreStages").replace("{count}", String(sortedLive.length - 1)));
-              for (const d of sortedLive.slice(1)) renderLiveRow(liveFold, d);
-            }
-          }
           const candGroup = add(relBody, "div", "dash-release-group");
           candGroup.dataset.releaseGroup = "candidates";
           add(candGroup, "h3", "", label("pipeline"));

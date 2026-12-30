@@ -1397,6 +1397,9 @@
     const hasReleasesMenu = menus.some(m => m.id === "releases" || m.path === "/releases");
     const allWorkPath = menus.some(m => m.path === "/work") ? "/work" : "/cases";
     const {
+      signalsSig,
+      signalItems,
+      signalsLoading,
       flowSig,
       actionsSig,
       releasesSig,
@@ -1409,7 +1412,7 @@
       actionsLoading,
       releasesLoading
     } = buildDashboardSectionSignatures({
-      model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang
+      model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasInboxMenu, hasReleasesMenu, label, lang
     });
     const pendingList = Array.isArray(data.pending) ? data.pending : [];
     const totalReads = Number(data.totalReads) || 0;
@@ -1430,6 +1433,7 @@
     renderPanel($("nerv-view"), "dashboard-shell", "v1", root => {
       const shell = add(root, "div", "dash");
       add(shell, "div", "dash-slot").dataset.dashSlot = "topbar";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "signals";
       add(shell, "div", "dash-slot").dataset.dashSlot = "workloads";
       add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
       add(shell, "div", "dash-slot").dataset.dashSlot = "details";
@@ -1437,6 +1441,7 @@
     });
     const dashShell = $("nerv-view")?.querySelector(":scope > .dash");
     const topbarSlot = dashShell?.querySelector('[data-dash-slot="topbar"]') || $("nerv-view");
+    const signalsSlot = dashShell?.querySelector('[data-dash-slot="signals"]') || null;
     const workloadsSlot = dashShell?.querySelector('[data-dash-slot="workloads"]') || $("nerv-view");
     const overviewSlot = dashShell?.querySelector('[data-dash-slot="overview"]') || $("nerv-view");
     const detailsSlot = dashShell?.querySelector('[data-dash-slot="details"]') || $("nerv-view");
@@ -1497,6 +1502,40 @@
       if (topAlertEl.textContent !== nextErrText) topAlertEl.textContent = nextErrText;
     }
 
+    if (signalsSlot) {
+      if (list) {
+        signalsSlot.replaceChildren();
+      } else {
+        renderPanel(signalsSlot, "dashboard-signals", signalsSig, root => {
+          const strip = add(root, "section", "dash-signal-strip");
+          strip.setAttribute("aria-label", t("dashboard.signalStripAria", "운영 시그널 요약"));
+          strip.dataset.dashPriority = "primary";
+          if (signalsLoading) {
+            strip.dataset.dashLoading = "true";
+            strip.setAttribute("aria-busy", "true");
+          }
+          const signalLabels = {
+            actions: label("actions"),
+            releaseBlocked: t("dashboard.signalReleaseBlocked", "릴리즈 차단"),
+            delayed: t("dashboard.signalDelayed", "응답 지연"),
+            running: label("running"),
+            failed: t("dashboard.signalFailed", "최근 실패"),
+            scheduled: label("scheduled")
+          };
+          const row = add(strip, "div", "dash-signal-grid");
+          for (const sig of signalItems || []) {
+            const tile = link(row, "", sig.path, "dash-signal-item");
+            tile.dataset.signal = sig.key;
+            tile.dataset.tone = sig.tone;
+            tile.dataset.zero = sig.zero ? "true" : "false";
+            add(tile, "span", "dash-signal-label", signalLabels[sig.key] || sig.key);
+            const valText = sig.loading ? "…" : (sig.count == null ? "—" : String(sig.count));
+            add(tile, "strong", "dash-signal-count", valText);
+          }
+        });
+      }
+    }
+
     if (hasWorkloads) {
       const wlScopeKey = dashWorkloadScopeKey(data.agentsZone || zone, data.agentsWorkspaceId || workspaceID);
       renderPanel(workloadsSlot, "dashboard-workloads", "v1", root => {
@@ -1540,80 +1579,82 @@
     });
     const grid = overviewSlot?.querySelector(":scope > .dash-grid") || overviewSlot;
 
-    renderPanel(grid, "dashboard-flow", flowSig, root => {
-      const flow = add(root, "section", "dash-box dash-flow" + (list ? "" : " dash-span-full"));
-      const flowHead = add(flow, "div", "dash-flow-title-wrap");
-      add(flowHead, "p", "eyebrow", "WORK FLOW");
-      add(flowHead, "h2", "", label("flow"));
-      flow.dataset.dashPriority = "primary";
-      const bar = add(flow, "div", "dash-bar");
-      function select(key, options) {
-        const input = add(bar, "md-outlined-select", "dash-filter-select");
-        input.setAttribute("name", key);
-        input.setAttribute("label", label(key));
-        input.setAttribute("aria-label", label(key));
-        const curVal = filters[key] || "";
-        const appendOpt = (caption, val) => {
-          const opt = add(input, "md-select-option", "");
-          opt.setAttribute("value", val);
-          if (val === curVal) opt.setAttribute("selected", "");
-          const hl = add(opt, "div", "", caption);
-          hl.setAttribute("slot", "headline");
-        };
-        appendOpt(label(key), "");
-        for (const v of options) appendOpt(key === "seat_id" ? seatName(v) : label(v), v);
-        input.value = curVal;
-        const onSelectChange = () => go(route({[key]: input.value}));
-        if (typeof input.addEventListener === "function") input.addEventListener("change", onSelectChange);
-        else input.onchange = onSelectChange;
-      }
-      select("type", ["case", "routine"]);
-      select("seat_id", [...new Set([...model.owners, filters.seat_id].filter(Boolean))]);
-      select("status", dashKinds);
-      if (filters.type || filters.seat_id || filters.status) {
-        const resetBtn = add(bar, "md-outlined-button", "dash-filter-reset-btn", t("dashboard.resetFilters", "Reset filters"));
-        resetBtn.type = "button";
-        resetBtn.onclick = () => go(route({type: "", seat_id: "", status: ""}));
-      }
-      if (incomplete) {
-        const errBox = add(flow, "div", "dash-error-state");
-        errBox.setAttribute("role", "status");
-        add(errBox, "p", "dash-alert", label("partial"));
-        const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
-        retryBtn.type = "button";
-        retryBtn.onclick = () => render({refreshing: true});
-      }
-      const metrics = add(flow, "div", "dash-metrics");
-      if (flowLoading) {
-        flow.dataset.dashLoading = "true";
-        flow.setAttribute("aria-busy", "true");
-      }
-      for (const status of dashKinds.filter(k => !list || !filters.status || filters.status === k)) {
-        const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
-        const count = (incomplete || flowLoading) ? 0 : rows.length;
-        const tone = dashFlowKpiTone(status, count);
-        const metric = link(metrics, "", route({status}, true), "dash-kpi");
-        metric.dataset.flow = status;
-        metric.dataset.tone = tone;
-        metric.dataset.zero = !incomplete && !flowLoading && rows.length === 0 ? "true" : "false";
-        add(metric, "span", "dash-kpi-label", label(status));
-        add(metric, "strong", "dash-kpi-count", flowLoading ? "…" : (incomplete ? "—" : rows.length));
-        if (!list) continue;
-        if (!rows.length && !incomplete && filters.status) add(flow, "p", "", label("empty"));
-        for (const row of rows) {
-          const line = add(flow, "article", "dash-row");
-          add(line, "small", "", [label(row.type), label(status), seatName(row.owner), dashStamp(row.at)].filter(Boolean).join(" · "));
-          link(line, row.id + " · " + row.title, row.path);
-          if (row.run) {
-            link(line, label("history") + " →", dashRun(row.type, row.path, row.run));
+    if (list) {
+      renderPanel(grid, "dashboard-flow", flowSig, root => {
+        const flow = add(root, "section", "dash-box dash-flow");
+        const flowHead = add(flow, "div", "dash-flow-title-wrap");
+        add(flowHead, "p", "eyebrow", "WORK FLOW");
+        add(flowHead, "h2", "", label("flow"));
+        flow.dataset.dashPriority = "primary";
+        const bar = add(flow, "div", "dash-bar");
+        function select(key, options) {
+          const input = add(bar, "md-outlined-select", "dash-filter-select");
+          input.setAttribute("name", key);
+          input.setAttribute("label", label(key));
+          input.setAttribute("aria-label", label(key));
+          const curVal = filters[key] || "";
+          const appendOpt = (caption, val) => {
+            const opt = add(input, "md-select-option", "");
+            opt.setAttribute("value", val);
+            if (val === curVal) opt.setAttribute("selected", "");
+            const hl = add(opt, "div", "", caption);
+            hl.setAttribute("slot", "headline");
+          };
+          appendOpt(label(key), "");
+          for (const v of options) appendOpt(key === "seat_id" ? seatName(v) : label(v), v);
+          input.value = curVal;
+          const onSelectChange = () => go(route({[key]: input.value}));
+          if (typeof input.addEventListener === "function") input.addEventListener("change", onSelectChange);
+          else input.onchange = onSelectChange;
+        }
+        select("type", ["case", "routine"]);
+        select("seat_id", [...new Set([...model.owners, filters.seat_id].filter(Boolean))]);
+        select("status", dashKinds);
+        if (filters.type || filters.seat_id || filters.status) {
+          const resetBtn = add(bar, "md-outlined-button", "dash-filter-reset-btn", t("dashboard.resetFilters", "Reset filters"));
+          resetBtn.type = "button";
+          resetBtn.onclick = () => go(route({type: "", seat_id: "", status: ""}));
+        }
+        if (incomplete) {
+          const errBox = add(flow, "div", "dash-error-state");
+          errBox.setAttribute("role", "status");
+          add(errBox, "p", "dash-alert", label("partial"));
+          const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
+          retryBtn.type = "button";
+          retryBtn.onclick = () => render({refreshing: true});
+        }
+        const metrics = add(flow, "div", "dash-metrics");
+        if (flowLoading) {
+          flow.dataset.dashLoading = "true";
+          flow.setAttribute("aria-busy", "true");
+        }
+        for (const status of dashKinds.filter(k => !list || !filters.status || filters.status === k)) {
+          const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
+          const count = (incomplete || flowLoading) ? 0 : rows.length;
+          const tone = dashFlowKpiTone(status, count);
+          const metric = link(metrics, "", route({status}, true), "dash-kpi");
+          metric.dataset.flow = status;
+          metric.dataset.tone = tone;
+          metric.dataset.zero = !incomplete && !flowLoading && rows.length === 0 ? "true" : "false";
+          add(metric, "span", "dash-kpi-label", label(status));
+          add(metric, "strong", "dash-kpi-count", flowLoading ? "…" : (incomplete ? "—" : rows.length));
+          if (!rows.length && !incomplete && filters.status) add(flow, "p", "", label("empty"));
+          for (const row of rows) {
+            const line = add(flow, "article", "dash-row");
+            add(line, "small", "", [label(row.type), label(status), seatName(row.owner), dashStamp(row.at)].filter(Boolean).join(" · "));
+            link(line, row.id + " · " + row.title, row.path);
+            if (row.run) {
+              link(line, label("history") + " →", dashRun(row.type, row.path, row.run));
+            }
           }
         }
-      }
-      if (list) {
         if (!filters.status && !model.work.length && !incomplete) add(flow, "p", "", label("empty"));
         link(flow, label("home"), route({}, false));
-      }
-    });
+      });
+    } else if (grid) {
+      const staleFlow = grid.querySelector('[data-panel-id="dashboard-flow"]');
+      if (staleFlow) staleFlow.remove();
+    }
 
     if (!list) {
       renderPanel(grid, "dashboard-actions", actionsSig, root => {
@@ -1656,12 +1697,14 @@
             if (hasWorkMenu) link(emptyBox, label("viewAllWork") + " →", allWorkPath, "dash-section-more");
           }
         }
-        for (const item of model.actions) {
+        const MAX_VISIBLE_ACTIONS = 5;
+        for (const item of model.actions.slice(0, MAX_VISIBLE_ACTIONS)) {
           const row = add(actionsBody, "article", "dash-row");
           const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
           const tone = item.rank <= 0 ? "error" : (item.rank === 1 ? "warn" : "info");
           row.dataset.priority = prio;
           row.dataset.tone = tone;
+          if (item.actionKind) row.dataset.actionKind = item.actionKind;
           const head = add(row, "div", "dash-head");
           const badge = add(head, "strong", item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge", item.label);
           badge.dataset.tone = tone;
@@ -1677,7 +1720,35 @@
           else reasonEl.textContent = item.reason || "";
           const actionLinks = add(row, "div", "dash-action-links");
           if (item.stage) link(actionLinks, label("upstream"), item.stage, "dash-action-link");
-          link(actionLinks, item.next + " →", item.path, "dash-action-link is-primary");
+          if (item.decisionId && typeof openInboxDrawer === "function" && $("inbox-drawer")) {
+            const quickBtn = add(actionLinks, "button", "dash-action-link is-primary dash-action-quick-btn", t("dashboard.quickReview", "빠른 검토") + " →");
+            quickBtn.type = "button";
+            quickBtn.dataset.openInboxDrawer = item.decisionId;
+            quickBtn.onclick = () => openInboxDrawer(item.decisionId);
+            link(actionLinks, item.next, item.path, "dash-action-link is-secondary");
+          } else if ((item.actionKind === "blocked" || item.actionKind === "failed") && item.caseId && canOperate && typeof solveCase === "function") {
+            const retryBtn = add(actionLinks, "button", "dash-action-link is-primary dash-action-retry-btn", t("dashboard.retry", "다시 시도"));
+            retryBtn.type = "button";
+            retryBtn.dataset.retryCaseId = item.caseId;
+            retryBtn.onclick = () => {
+              retryBtn.disabled = true;
+              Promise.resolve(solveCase(item.caseId, item.seatId || "")).finally(() => {
+                if (retryBtn.isConnected) retryBtn.disabled = false;
+              });
+            };
+            link(actionLinks, item.next + " →", item.path, "dash-action-link is-secondary");
+          } else {
+            link(actionLinks, item.next + " →", item.path, "dash-action-link is-primary");
+          }
+        }
+        if (model.actions.length > MAX_VISIBLE_ACTIONS) {
+          const overflowCount = model.actions.length - MAX_VISIBLE_ACTIONS;
+          link(
+            actionsBody,
+            t("dashboard.moreActions", "+{count}건 전체 보기", { count: overflowCount }) + " →",
+            hasInboxMenu ? "/inbox" : allWorkPath,
+            "dash-actions-overflow-link"
+          );
         }
       });
 
@@ -1699,6 +1770,26 @@
         if (hasReleasesMenu) {
           link(headBar, label("viewAllReleases") + " →", "/releases", "dash-section-more");
         }
+        if (!releasesLoading && !data.errors.includes("releases")) {
+          const liveStrip = add(release, "div", "dash-release-live-badges");
+          liveStrip.dataset.releaseGroup = "live";
+          add(liveStrip, "span", "dash-release-live-label", label("live"));
+          if (!sortedLive.length) {
+            add(liveStrip, "span", "dash-release-live-empty", label("noReceipt"));
+          } else {
+            const MAX_LIVE_BADGES = 2;
+            for (const d of sortedLive.slice(0, MAX_LIVE_BADGES)) {
+              const badgeLink = link(liveStrip, "", d.path, "dash-release-live-badge");
+              badgeLink.dataset.tone = d.rollback ? "blocked" : "done";
+              badgeLink.title = [d.stage, (d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")), dashStamp(d.at)].filter(Boolean).join(" · ");
+              add(badgeLink, "span", "dash-release-live-stage", d.stage);
+              add(badgeLink, "strong", "dash-release-ver", (d.rollback ? label("rollback") + " " : "") + (d.version || label("unknown")));
+            }
+            if (sortedLive.length > MAX_LIVE_BADGES) {
+              link(liveStrip, label("moreStages").replace("{count}", String(sortedLive.length - MAX_LIVE_BADGES)), "/releases", "dash-release-live-more");
+            }
+          }
+        }
         release.dataset.dashPriority = "core";
         if (releasesLoading) {
           release.dataset.dashLoading = "true";
@@ -1713,27 +1804,6 @@
           retryBtn.onclick = () => render({refreshing: true});
         } else {
           const relBody = add(release, "div", "dash-releases-body");
-          const liveGroup = add(relBody, "div", "dash-release-group");
-          liveGroup.dataset.releaseGroup = "live";
-          add(liveGroup, "h3", "", label("live"));
-          if (!sortedLive.length) {
-            add(liveGroup, "p", "", label("noReceipt"));
-          } else {
-            const renderLiveRow = (parent, d) => {
-              const a = link(parent, "", d.path, "dash-head dash-release-live-row");
-              add(a, "strong", "", d.stage);
-              const verBadge = add(a, "span", "dash-release-ver dash-release-state-badge", (d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")));
-              verBadge.dataset.tone = d.rollback ? "blocked" : "done";
-              add(a, "small", "", dashStamp(d.at));
-            };
-            renderLiveRow(liveGroup, sortedLive[0]);
-            if (sortedLive.length > 1) {
-              const liveFold = add(liveGroup, "details", "dash-release-more-fold");
-              liveFold.id = "dash-release-live-more";
-              add(liveFold, "summary", "", label("moreStages").replace("{count}", String(sortedLive.length - 1)));
-              for (const d of sortedLive.slice(1)) renderLiveRow(liveFold, d);
-            }
-          }
           const candGroup = add(relBody, "div", "dash-release-group");
           candGroup.dataset.releaseGroup = "candidates";
           add(candGroup, "h3", "", label("pipeline"));
