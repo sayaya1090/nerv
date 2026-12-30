@@ -13,6 +13,7 @@ import (
 	"testing"
 )
 
+const bundleRoot = "clients/web/ui/packages/"
 const shellRoot = "clients/web/ui/shell-ui/src/main/webapp/"
 
 var legacyAsset = regexp.MustCompile(`^/packages/(agents|cases|cost|hub|inbox|releases|seats|projects|settings|onboarding)/$`)
@@ -22,7 +23,7 @@ var packageRefs = regexp.MustCompile(`(?:pkg\.|/plugins/|/api/packages/|/package
 // Built-in feature policy subpackages and self-contained adapters are siblings.
 // Only the composition root may import more than one.
 func owner(path string) string {
-	for _, base := range []string{"internal/adapter/features/", "internal/adapter/packages/", "internal/adapter/plugins/", shellRoot + "packages/"} {
+	for _, base := range []string{"internal/adapter/features/", "internal/adapter/packages/", "internal/adapter/plugins/", shellRoot + "packages/", bundleRoot} {
 		if rest, ok := strings.CutPrefix(path, base); ok {
 			id, _, _ := strings.Cut(rest, "/")
 			if !strings.Contains(id, ".") {
@@ -42,7 +43,7 @@ func violations(path string, src []byte) ([]string, error) {
 		strings.HasPrefix(path, "internal/adapter/web/") || strings.HasPrefix(path, "internal/port/") ||
 		strings.HasPrefix(path, "cmd/nerv-web/") || strings.HasPrefix(path, "cmd/nerv/")
 	shell := strings.HasPrefix(path, shellRoot+"js/")
-	if path == "cmd/nerv-web/catalog_builtin.go" || path == "cmd/nerv/catalog_builtin.go" || (!common && !shell && from == "") {
+	if path == "cmd/nerv-web/catalog_document.go" || path == "cmd/nerv-web/catalog_builtin.go" || path == "cmd/nerv/catalog_builtin.go" || (!common && !shell && from == "") {
 		return nil, nil
 	}
 	var bad []string
@@ -57,7 +58,7 @@ func violations(path string, src []byte) ([]string, error) {
 				return nil, err
 			}
 			rel := strings.TrimPrefix(dep, modulePrefix)
-			if to := owner(rel); to != "" && to != from || rel == "internal/adapter/features" {
+			if to := owner(rel); to != "" && to != from || rel == "internal/adapter/features" || rel == strings.TrimSuffix(bundleRoot, "/") {
 				bad = append(bad, dep)
 			}
 		}
@@ -92,6 +93,8 @@ func violations(path string, src []byte) ([]string, error) {
 
 func TestPackageBoundaries(t *testing.T) {
 	for _, tc := range []struct{ path, source string }{
+		{bundleRoot + "repo/bundle.mjs", "import '../connector/bundle.mjs'"},
+		{"internal/adapter/web/bad.go", "package web\nimport _ \"" + modulePrefix + "clients/web/ui/packages\""},
 		{"internal/app/bad.go", "package app\nimport _ \"" + modulePrefix + "internal/adapter/features\""},
 		{"internal/adapter/web/bad.go", `package web; const path = "/api/packages/audit/read"`},
 		{"cmd/nerv-web/main.go", `package main; const flag = "document-approval-workspaces"`},
@@ -107,7 +110,7 @@ func TestPackageBoundaries(t *testing.T) {
 		}
 	}
 	root := "../.."
-	for _, dir := range []string{"internal/core", "internal/app", "internal/port", "internal/adapter", "cmd/nerv", "cmd/nerv-web", shellRoot} {
+	for _, dir := range []string{"internal/core", "internal/app", "internal/port", "internal/adapter", "cmd/nerv", "cmd/nerv-web", shellRoot, bundleRoot} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err

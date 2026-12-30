@@ -9,7 +9,8 @@
  *   node assemble-assets.mjs          # rebuild console.js, console.css, and packages/*
  *   node assemble-assets.mjs --check  # verify all assembled outputs match modular sources
  */
-import "./guide-actions.mjs";
+const shellOnly = process.argv.includes("--shell-only");
+if (!shellOnly) await import("./guide-actions.mjs");
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -105,7 +106,7 @@ function assembleFeaturePackages() {
   const manifest = { contract_version: 1, packages: {} };
   let totalCssBytes = 0;
   let totalJsBytes = 0;
-  for (const [id, spec] of Object.entries(FEATURE_PACKAGES)) {
+  for (const [id, spec] of Object.entries(shellOnly ? {} : FEATURE_PACKAGES)) {
     const entry = {};
     if (spec.css.length > 0) {
       const cssContent = spec.css
@@ -135,7 +136,7 @@ function assembleFeaturePackages() {
   const optionalPkgRoot = path.join(__dirname, "..", "packages");
   for (const id of OPTIONAL_ESM_PACKAGES) {
     const srcPath = path.join(optionalPkgRoot, id, "bundle.mjs");
-    if (!fs.existsSync(srcPath)) continue;
+    if (shellOnly && !fs.existsSync(srcPath)) continue;
     const esmContent = fs.readFileSync(srcPath, "utf8");
     const outPath = path.join(packagesDir, id, "bundle.mjs");
     const info = writeOrCheck(outPath, esmContent, `packages/${id}/bundle.mjs`);
@@ -146,9 +147,10 @@ function assembleFeaturePackages() {
       esm_bytes: info.bytes
     };
   }
+  if (shellOnly && !Object.keys(manifest.packages).length) return { count: 0, totalCssBytes, totalJsBytes };
   const manifestJson = JSON.stringify(manifest, null, 2) + "\n";
   writeOrCheck(path.join(packagesDir, "manifest.json"), manifestJson, "packages/manifest.json");
-  return { count: Object.keys(FEATURE_PACKAGES).length, totalCssBytes, totalJsBytes };
+  return { count: Object.keys(manifest.packages).length, totalCssBytes, totalJsBytes };
 }
 
 const jsInfo = assembleDir(path.join(webappDir, "js"), ".js", path.join(webappDir, "console.js"), "console.js", SPLIT_JS_SET);

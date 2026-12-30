@@ -61,7 +61,7 @@ func TestSoftwareModules(t *testing.T) {
 		"two": {ID: "two", Repositories: []string{"secret"}},
 	})
 	svc.WithProjects(map[string]delivery.Project{"dev": {ProjectID: "dev", WorkspaceID: "one", Zone: zone.Secure, RepoID: "existing"}, "other": {WorkspaceID: "two", Zone: zone.Secure, RepoID: "secret"}})
-	start := func() *web.Server {
+	start := func(upgrade bool) *web.Server {
 		registry, err := hostCapabilities()
 		if err != nil {
 			t.Fatal(err)
@@ -70,6 +70,14 @@ func TestSoftwareModules(t *testing.T) {
 		plan, err := composePackages(svc, true, hostPackageSources(flag.NewFlagSet("test", flag.ContinueOnError)))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if upgrade {
+			for i := range plan.packages {
+				pkg := &plan.packages[i]
+				pkg.Feature.Version = "1.1.0"
+				pkg.BundleVersion = pkg.Feature.Version
+				pkg.DataVersion++
+			}
 		}
 		srv, err := web.NewServer(svc, st, web.Config{Capabilities: registry, Packages: plan.packages, SessionToken: "mgr"})
 		if err != nil {
@@ -91,7 +99,7 @@ func TestSoftwareModules(t *testing.T) {
 	if err := st.CommitFeatures(t.Context(), original); err != nil {
 		t.Fatal(err)
 	}
-	srv := start()
+	srv := start(false)
 	badScope := port.FeatureScope{Node: "local", Workspace: "two", Zone: zone.Secure}
 	bad, err := st.ReadFeatures(t.Context(), badScope)
 	if err != nil {
@@ -284,6 +292,41 @@ func TestSoftwareModules(t *testing.T) {
 	call("one", "/api/packages/stages/read", "secure", "", 403)
 	act("one", "stages", "enable")
 	check("stages", "stages")
+	// Present incompatible replacements against the existing installation.
+	// A rejected update must leave the original versions usable after restart.
+	for i := len(ids) - 1; i >= 0; i-- {
+		act("one", ids[i], "disable")
+	}
+	srv.Close()
+	srv = start(true)
+	for _, id := range ids {
+		var result struct {
+			Revision, Confirmation string
+			Reason                 string `json:"reason_code"`
+			Valid, Blocked         bool
+		}
+		if err := json.Unmarshal([]byte(call("", management, "secure", "", 200)), &result); err != nil {
+			t.Fatal(err)
+		}
+		update := func(dry bool, status int) string {
+			data, _ := json.Marshal(map[string]any{"action": "update", "id": id, "preview": dry, "expected_revision": result.Revision, "confirmation": result.Confirmation})
+			return call("", management, "secure", string(data), status)
+		}
+		if err := json.Unmarshal([]byte(update(true, 200)), &result); err != nil || result.Valid || !result.Blocked || result.Reason != "migration_required" || result.Confirmation == "" {
+			t.Fatal(id, result, err)
+		}
+		if !strings.Contains(update(false, 409), "migration_required") {
+			t.Fatalf("%s: unexpected update rejection", id)
+		}
+		call("one", "/api/packages/"+id+"/read", "secure", "", 403)
+	}
+	srv.Close()
+	srv = start(false)
+	for i, id := range ids {
+		call("one", "/api/packages/"+id+"/read", "secure", "", 403)
+		act("one", id, "enable")
+		check(id, keys[i])
+	}
 	if !srv.UnregisterPackage("releases") {
 		t.Fatal("unregister")
 	}
@@ -306,7 +349,7 @@ func TestSoftwareModules(t *testing.T) {
 	}
 	call("", "/api/releases", "secure", "", 403)
 	srv.Close()
-	srv = start()
+	srv = start(false)
 	for i, id := range ids {
 		call("one", "/api/packages/"+id+"/read", "secure", "", 403)
 		act("one", id, "enable")

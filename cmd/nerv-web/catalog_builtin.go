@@ -5,7 +5,6 @@ package main
 import (
 	"flag"
 
-	"github.com/sayaya1090/nerv/internal/adapter/documentapproval"
 	"github.com/sayaya1090/nerv/internal/adapter/features"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/capability"
@@ -16,13 +15,13 @@ func hostCapabilities() (*capability.Registry, error) {
 	return features.Builtins()
 }
 
+var documentSource func(*flag.FlagSet) packageSource
+
 func hostPackageSources(flags *flag.FlagSet) []packageSource {
-	sources := []packageSource{{
-		build: func(svc *app.Service) port.BuiltinPackage {
-			return documentapproval.Package(svc.ListGenericStages)
-		},
-		legacyWorkspaces: flags.String("document-approval-workspaces", "", "comma-separated secure workspaces approved for the document package (requires separate activation)"),
-	}}
+	var sources []packageSource
+	if documentSource != nil {
+		sources = append(sources, documentSource(flags))
+	}
 	for _, factory := range features.ModuleFactories() {
 		sources = append(sources, packageSource{build: func(svc *app.Service) port.BuiltinPackage {
 			return factory(svc)
