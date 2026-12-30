@@ -395,11 +395,15 @@ test('full-app assembleConsole regression (GWT + demo-mock): dashboard, work, re
 
     for (const vp of [
       { name: 'full-1440-dark-ko', w: 1440, h: 900, scheme: 'dark', mobile: false, lang: 'ko' },
+      { name: 'full-1440-dark-en', w: 1440, h: 900, scheme: 'dark', mobile: false, lang: 'en' },
       { name: 'full-390-light-en', w: 390, h: 844, scheme: 'light', mobile: true, lang: 'en' },
     ]) {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: vp.w, height: vp.h, deviceScaleFactor: 2, mobile: vp.mobile }, sessionId);
       await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: vp.scheme }] }, sessionId);
-      await evalJS(`document.documentElement.lang = ${JSON.stringify(vp.lang)}`);
+      await evalJS(`NervConsole.setLang(${JSON.stringify(vp.lang)})`);
+      assert.equal(await evalJS('NervConsole.getLang()'), vp.lang);
+      if (await evalJS('NervConsole.getTheme()') !== vp.scheme) await evalJS('NervConsole.toggleTheme()');
+      assert.equal(await evalJS('NervConsole.getTheme()'), vp.scheme);
 
       const dumpSel = `const dump = (sel) => [...document.querySelectorAll(sel)]
         .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
@@ -458,7 +462,7 @@ test('full-app assembleConsole regression (GWT + demo-mock): dashboard, work, re
         };
       })()`);
       assert.ok(rel.overflow <= 1, `${vp.name} /releases overflow ${rel.overflow}`);
-      if (rel.msFooter.length >= 2) assertSameRow(rel.msFooter, `${vp.name} /releases .ms-card-footer`, { checkCy: !vp.mobile, expectedH: vp.mobile ? null : 32 });
+      assertSameRow(rel.msFooter, `${vp.name} /releases .ms-card-footer`, { checkCy: !vp.mobile, expectedH: vp.mobile ? null : 32 });
       if (rel.bumpBtns.length >= 2) assertSameRow(rel.bumpBtns, `${vp.name} /releases .rel-bump-row`, { checkCy: !vp.mobile, expectedH: vp.mobile ? null : 28 });
 
       // 3b. /releases/new — add a real manual step and verify .rel-step-row & .rel-steps-add-row

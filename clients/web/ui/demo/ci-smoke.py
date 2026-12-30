@@ -28,6 +28,29 @@ def prepare():
         subprocess.run(["npx", "playwright", "install", "chromium"], cwd=TEST, check=True)
 
 
+def browser_checks():
+    # The package isolation matrix separately runs optional-feature-packages.test.cjs.
+    files = (TEST / "ci-browser-files.txt").read_text().splitlines()
+    if not files or len(files) != len(set(files)):
+        sys.exit("Missing or duplicate browser test files")
+    chrome = os.getenv("CHROME_BIN") or os.getenv("NERV_CHROME_PATH") or subprocess.check_output(
+        ["node", "-p", "require('playwright').chromium.executablePath()"], cwd=TEST, text=True
+    ).strip()
+    if not Path(chrome).is_file():
+        sys.exit("Missing Chromium executable")
+    env = dict(os.environ, CHROME_BIN=chrome, NERV_CHROME_PATH=chrome)
+    result = subprocess.run(["node", "--test", "--test-timeout=120000", "--test-reporter=tap", *files],
+                            cwd=TEST, env=env, stdout=subprocess.PIPE, text=True)
+    print(result.stdout, flush=True)
+    result.check_returncode()
+    lines = result.stdout.splitlines()
+    required = ("full-app assembleConsole regression", "CASE-NERV-1336 (Browser)")
+    passed = [line for line in lines if line.startswith("ok ")]
+    if ("# skipped 0" not in lines or "# todo 0" not in lines or
+            any(not any(name in line for line in passed) for name in required)):
+        sys.exit("Required post-build browser regression missing or skipped")
+
+
 def smoke():
     base = os.environ["DEMO_BASE"]
     if not re.fullmatch(r"/[a-zA-Z0-9_-][a-zA-Z0-9._-]*", base):
@@ -36,6 +59,8 @@ def smoke():
     if not (demo / "index.html").is_file():
         sys.exit("Missing build/demo/index.html. Build the static demo first.")
     prepare()
+    if os.environ.get("GITHUB_WORKFLOW") == "ci":
+        browser_checks()
     with tempfile.TemporaryDirectory(prefix="nerv-demo-") as site:
         (Path(site) / base[1:]).symlink_to(demo, target_is_directory=True)
         handler = functools.partial(SimpleHTTPRequestHandler, directory=site)

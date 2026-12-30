@@ -45,12 +45,12 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          CHANGED="$(git diff --name-only "${BASE_SHA}...HEAD" || true)"
+          CHANGED="$(git diff --name-only --no-renames "${BASE_SHA}...HEAD")"
           echo "Changed files:"
           printf '%s\n' "$CHANGED"
 
           GO_CHANGED="false"
-          GO_MOD_CHANGED="false"
+          GO_FULL="false"
           UI_CHANGED="false"
           GO_DIRS=""
 
@@ -59,18 +59,21 @@ jobs:
             case "$f" in
               go.mod|go.sum)
                 GO_CHANGED="true"
-                GO_MOD_CHANGED="true"
+                GO_FULL="true"
                 ;;
               internal/*|cmd/*|*.go)
                 GO_CHANGED="true"
-                dir="$(dirname "$f")"
-                if [ -d "$dir" ] && ls "$dir"/*.go >/dev/null 2>&1; then
+                dir="${f%/*}"
+                if [ "$dir" = "$f" ]; then dir=.; fi
+                if [[ ! "$dir" =~ ^[a-zA-Z0-9_./-]+$ ]]; then
+                  GO_FULL="true"
+                elif [[ " $GO_DIRS " != *" ./${dir} "* ]] && compgen -G "$dir/*.go" >/dev/null; then
                   GO_DIRS="${GO_DIRS} ./${dir}"
                 fi
                 ;;
             esac
             case "$f" in
-              clients/web/ui/*)
+              clients/web/ui/*|scripts/verify-package-isolation.py|scripts/verify-document-package.py|.github/workflows/ci.yml)
                 UI_CHANGED="true"
                 ;;
             esac
@@ -78,10 +81,10 @@ jobs:
 
           GO_PKGS=""
           if [ "$GO_CHANGED" = "true" ]; then
-            if [ "$GO_MOD_CHANGED" = "true" ]; then
+            if [ "$GO_FULL" = "true" ]; then
               GO_PKGS="./..."
             else
-              GO_PKGS="$(printf '%s\n' $GO_DIRS | sort -u | tr '\n' ' ' | xargs)"
+              GO_PKGS="${GO_DIRS# }"
               if [ -z "$GO_PKGS" ]; then
                 GO_PKGS="./cmd/... ./internal/..."
               fi
@@ -112,7 +115,8 @@ jobs:
         run: |
           go version
           echo "Testing changed Go packages: ${GO_PACKAGES}"
-          go test -race -p 1 -parallel 1 -timeout 20m ${GO_PACKAGES}
+          read -r -a packages <<< "$GO_PACKAGES"
+          time go test -race -p 1 -parallel 1 -timeout 20m "${packages[@]}"
 
   pr-ui-test:
     if: github.event_name == 'pull_request' && needs.changes.outputs.ui == 'true'
@@ -132,7 +136,7 @@ jobs:
       - name: Build console (GWT)
         run: |
           java -version
-          ./gradlew assembleConsole --no-daemon --build-cache --console=plain
+          ./gradlew assembleConsole -PciPostBuildChecks --no-daemon --build-cache --console=plain
 
       - name: Build static demo
         run: node demo/build-demo.mjs build/console build/demo "$DEMO_BASE"
@@ -152,6 +156,8 @@ jobs:
       - name: Verify PR verification gate
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
+          GO_REQUIRED: ${{ needs.changes.outputs.go }}
+          UI_REQUIRED: ${{ needs.changes.outputs.ui }}
           GO_RESULT: ${{ needs.pr-go-test.result }}
           UI_RESULT: ${{ needs.pr-ui-test.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
@@ -161,15 +167,15 @@ jobs:
             echo "::error::PR path-filter job failed (${CHANGES_RESULT})"
             exit 1
           fi
-          case "$GO_RESULT" in
-            success|skipped) ;;
+          case "$GO_REQUIRED:$GO_RESULT" in
+            true:success|false:skipped|false:success) ;;
             *)
               echo "::error::pr-go-test did not pass (${GO_RESULT})"
               exit 1
               ;;
           esac
-          case "$UI_RESULT" in
-            success|skipped) ;;
+          case "$UI_REQUIRED:$UI_RESULT" in
+            true:success|false:skipped|false:success) ;;
             *)
               echo "::error::pr-ui-test did not pass (${UI_RESULT})"
               exit 1
@@ -218,7 +224,7 @@ jobs:
       - name: Build console (GWT)
         run: |
           java -version
-          ./gradlew assembleConsole --no-daemon --build-cache --console=plain
+          ./gradlew assembleConsole -PciPostBuildChecks --no-daemon --build-cache --console=plain
 
       - name: Build static demo
         run: node demo/build-demo.mjs build/console build/demo "$DEMO_BASE"
