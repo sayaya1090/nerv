@@ -168,4 +168,42 @@ public final class Icons {
             default: return EXTERNAL_LINK;
         }
     }
+
+    /** Semantic status icon mapping (Regular for default, Solid for active/emphasis). */
+    public static Icon forStatus(String status, boolean active) {
+        if (status == null) return CLOCK;
+        switch (status.toLowerCase()) {
+            case "running": return BOLT;
+            case "active":
+            case "live": return WAVE_PULSE;
+            case "waiting":
+            case "blocked_on_decision": return BELL_EXCLAMATION;
+            case "blocked": return BAN;
+            case "denied":
+            case "locked": return LOCK;
+            case "passed":
+            case "verified": return active ? SHIELD_CHECK_SOLID : SHIELD_CHECK;
+            case "done":
+            case "completed": return active ? CIRCLE_CHECK_SOLID : CIRCLE_CHECK;
+            case "failed":
+            case "error":
+            case "warn": return active ? TRIANGLE_EXCLAMATION_SOLID : TRIANGLE_EXCLAMATION;
+            default: return CLOCK;
+        }
+    }
+
+    /** Lookup any of the 60 vendored Sharp/Brands icons from the shared JS window.__nervIcons registry. */
+    public static Element createFromRegistry(String name, String style) {
+        Object reg = jsinterop.base.Js.asPropertyMap(DomGlobal.window).get("__nervIcons");
+        if (reg != null) {
+            Object fn = jsinterop.base.Js.asPropertyMap(reg).get("svg");
+            if (fn != null) {
+                jsinterop.base.JsPropertyMap<Object> opts = jsinterop.base.JsPropertyMap.of();
+                if (style != null && !style.isEmpty()) opts.set("style", style);
+                Object el = ((elemental2.core.Function) fn).call(reg, name, opts);
+                if (el instanceof Element) return (Element) el;
+            }
+        }
+        return create(CUBES);
+    }
 }

@@ -318,7 +318,11 @@
     const labelText = active
       ? t("dock.compacting", "컨텍스트 압축 중")
       : t("dock.compacted", "컨텍스트 압축 완료");
-    title.append(document.createTextNode(active ? labelText : "✓ " + labelText));
+    if (!active && window.__nervIcons) {
+      const checkSvg = window.__nervIcons.svg("circle-check", { style: "solid", size: "xs" });
+      if (checkSvg) title.append(checkSvg);
+    }
+    title.append(document.createTextNode(labelText));
     head.append(title);
 
     const cleanDetail = String(detail || "").trim();
@@ -582,9 +586,11 @@
           compactBadge.className = "dock-compacting-badge";
           const compactLabel = t("dock.compacting", "컨텍스트 압축 중");
           const partMatch = /part\s+(\d+\/\d+)/i.exec(msg.compactionNote || "");
-          compactBadge.textContent = partMatch
-            ? "↯ " + compactLabel + " " + partMatch[1]
-            : "↯ " + compactLabel;
+          if (window.__nervIcons) {
+            const boltSvg = window.__nervIcons.svg("bolt", { style: "solid", size: "xs" });
+            if (boltSvg) compactBadge.append(boltSvg);
+          }
+          compactBadge.append(document.createTextNode(partMatch ? (compactLabel + " " + partMatch[1]) : compactLabel));
           if (msg.compactionNote) compactBadge.title = msg.compactionNote;
           head.append(compactBadge);
         }
