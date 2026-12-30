@@ -2185,7 +2185,10 @@
           // Authenticated ES modules publish their menu only after activate succeeds.
           // Never send these URLs through the static script loader.
           const authenticatedModule = f.package?.bundle_path === "/api/packages/" + f.id + "/bundle.js";
-          if (!authenticatedModule && f.package && typeof f.package === "object") {
+          // The workspace loader owns isolated routes. A placeholder here
+          // would claim the ID before the authenticated frame can mount.
+          const isolated = f.kind === "external" || f.package?.kind === "external" || f.package?.isolation === "iframe";
+          if (!authenticatedModule && !isolated && f.package && typeof f.package === "object") {
             let pkgSpec = null;
             try {
               pkgSpec = normalizePackageSpec(f.package, f.id);
@@ -2787,7 +2790,7 @@
             const desc = {
               id: extId,
               route: { path: spec.route, render: mountIsolated },
-              menu: { id: extId, path: spec.route, label: labelText, group: "workflow" }
+              menu: { id: extId, path: spec.route, title: labelText, railGroup: "scope", injectIfMissing: true }
             };
             if (Array.isArray(spec.legacy_prefixes)) {
               for (const lp of spec.legacy_prefixes) {
