@@ -35,10 +35,26 @@ test('CASE-NERV-1399: panel engine implements smooth section height controller, 
   assert.match(engine, /!prevItems\.has\(itemKey\)/, 'must only fade-in newly added keys so live updates never flicker unchanged items');
   assert.match(engine, /cancelItemLeave\(fullKey\)/, 'must cancel in-flight leave if same key re-appears');
 
-  // 3. Progressive route regions & inbox drawer integration
+  // 3. Progressive route regions, inbox drawer, /work, /dashboard (.workload-deck), /inbox, /releases integration
+  const workJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-work.js'), 'utf8');
+  const dashJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+  const inboxCardJava = fs.readFileSync(path.join(uiRoot, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java'), 'utf8');
+  const msKanbanJava = fs.readFileSync(path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneKanban.java'), 'utf8');
+
   assert.match(prog, /NervSectionMotion\.animateHeightChange\(refs\.sec/);
   assert.match(drawer, /NervSectionMotion\.animateItemLeave\(/);
   assert.match(drawer, /NervSectionMotion\.animateItemEnter\(/);
+  assert.match(workJs, /motion\.animateItemEnter\(added\)/, '/work must fade-in newly added keyed items');
+  assert.match(workJs, /motion\.animateItemLeave\(child,\s*\{\s*key:\s*"work::"\s*\+\s*key/, '/work must fade-out removed keyed items');
+  assert.match(workJs, /motion\.cancelItemLeave\("work::"\s*\+\s*key\)/, '/work must cancel mid-leave on re-appearance');
+  assert.match(workJs, /motion\.animateHeight\(curList,\s*fromH,\s*toH\)/, '/work must animate list height on filter/item changes');
+  assert.match(dashJs, /data-motion-key.*action:/, '/dashboard actions rows must carry explicit data-motion-key');
+  assert.match(dashJs, /data-motion-key.*rel:/, '/dashboard releases rows must carry explicit data-motion-key');
+  assert.match(dashJs, /NervSectionMotion\.animateHeight\(nextDeck,\s*prevDeckH,\s*nextDeckH/, '/dashboard .workload-deck expand/collapse must animate height');
+  assert.match(inboxCardJava, /data-decision-id/, '/inbox decision cards must carry data-decision-id for keyed panel transitions');
+  assert.match(msKanbanJava, /data-milestone-key/, '/releases milestone cards must carry data-milestone-key');
+  assert.match(msKanbanJava, /nerv-card-entering/, '/releases milestone cards must animate entering items');
+  assert.match(msKanbanJava, /nerv-card-leaving/, '/releases milestone cards must animate leaving items');
 
   // 4. CSS motion rules & reduced-motion guard
   assert.match(css, /@supports\s*\(interpolate-size:\s*allow-keywords\)/);

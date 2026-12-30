@@ -223,7 +223,8 @@
     if (!el || el.nodeType !== 1) return "";
     if (el.classList && el.classList.contains("nerv-item-leaving")) return "";
     const attrs = [
-      "data-motion-key", "data-item-key", "data-case-id", "data-release-id",
+      "data-motion-key", "data-item-key", "data-work-card-key", "data-milestone-key",
+      "data-case-id", "data-release-id",
       "data-decision-id", "data-drawer-decision-id", "data-seat-workload",
       "data-seat-id", "data-run-id", "data-routine-id", "data-work-id",
       "data-prog-item-id", "id"
@@ -514,6 +515,9 @@
       ? prevPrimaryEl.getBoundingClientRect().height
       : 0;
     const prevKeyedItems = prevPrimaryEl ? collectKeyedItems(prevPrimaryEl) : null;
+    const effectivePrevKeys = (prevKeyedItems && prevKeyedItems.size > 0)
+      ? prevKeyedItems
+      : (panel && panel.lastKeyedItems && panel.lastKeyedItems.size > 0 ? panel.lastKeyedItems : null);
     const staging = document.createElement("div");
     const cleanups = [];
     cleanupScope = cleanups;
@@ -547,8 +551,9 @@
       parent.insertBefore(frag, null);
     }
     if (uiSnap) restorePanelUiState(nodes, uiSnap);
-    if (prevPrimaryEl && primaryEl && prevKeyedItems && prevKeyedItems.size > 0) {
-      reconcileKeyedItemsTransition(prevKeyedItems, primaryEl, String(key || ""));
+    const isNextLoading = Boolean(primaryEl && primaryEl.dataset && primaryEl.dataset.dashLoading === "true");
+    if (prevPrimaryEl && primaryEl && effectivePrevKeys && effectivePrevKeys.size > 0 && !isNextLoading) {
+      reconcileKeyedItemsTransition(effectivePrevKeys, primaryEl, String(key || ""));
     }
     if (prevSectionH > 0 && primaryEl && isHeightAnimatableSection(primaryEl) && primaryEl.isConnected && typeof primaryEl.getBoundingClientRect === "function") {
       const nextSectionH = primaryEl.getBoundingClientRect().height;
@@ -557,7 +562,11 @@
     if (livePanelMotion && prevWinY > 0 && typeof window !== "undefined" && Math.abs((window.scrollY || 0) - prevWinY) > 2) {
       window.scrollTo(window.scrollX || 0, prevWinY);
     }
-    panels.set(key, {parent, inputs, nodes, cleanups});
+    const nextKeyedItems = (!isNextLoading && primaryEl) ? collectKeyedItems(primaryEl) : null;
+    const retainedKeyedItems = (nextKeyedItems && nextKeyedItems.size > 0)
+      ? nextKeyedItems
+      : (isNextLoading && panel && panel.lastKeyedItems ? panel.lastKeyedItems : null);
+    panels.set(key, {parent, inputs, nodes, cleanups, lastKeyedItems: retainedKeyedItems});
     return nodes[0] || null;
   }
   function dispose(cleanups) {

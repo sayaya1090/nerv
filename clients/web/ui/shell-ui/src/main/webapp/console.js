@@ -3113,7 +3113,8 @@
     if (!el || el.nodeType !== 1) return "";
     if (el.classList && el.classList.contains("nerv-item-leaving")) return "";
     const attrs = [
-      "data-motion-key", "data-item-key", "data-case-id", "data-release-id",
+      "data-motion-key", "data-item-key", "data-work-card-key", "data-milestone-key",
+      "data-case-id", "data-release-id",
       "data-decision-id", "data-drawer-decision-id", "data-seat-workload",
       "data-seat-id", "data-run-id", "data-routine-id", "data-work-id",
       "data-prog-item-id", "id"
@@ -3404,6 +3405,9 @@
       ? prevPrimaryEl.getBoundingClientRect().height
       : 0;
     const prevKeyedItems = prevPrimaryEl ? collectKeyedItems(prevPrimaryEl) : null;
+    const effectivePrevKeys = (prevKeyedItems && prevKeyedItems.size > 0)
+      ? prevKeyedItems
+      : (panel && panel.lastKeyedItems && panel.lastKeyedItems.size > 0 ? panel.lastKeyedItems : null);
     const staging = document.createElement("div");
     const cleanups = [];
     cleanupScope = cleanups;
@@ -3437,8 +3441,9 @@
       parent.insertBefore(frag, null);
     }
     if (uiSnap) restorePanelUiState(nodes, uiSnap);
-    if (prevPrimaryEl && primaryEl && prevKeyedItems && prevKeyedItems.size > 0) {
-      reconcileKeyedItemsTransition(prevKeyedItems, primaryEl, String(key || ""));
+    const isNextLoading = Boolean(primaryEl && primaryEl.dataset && primaryEl.dataset.dashLoading === "true");
+    if (prevPrimaryEl && primaryEl && effectivePrevKeys && effectivePrevKeys.size > 0 && !isNextLoading) {
+      reconcileKeyedItemsTransition(effectivePrevKeys, primaryEl, String(key || ""));
     }
     if (prevSectionH > 0 && primaryEl && isHeightAnimatableSection(primaryEl) && primaryEl.isConnected && typeof primaryEl.getBoundingClientRect === "function") {
       const nextSectionH = primaryEl.getBoundingClientRect().height;
@@ -3447,7 +3452,11 @@
     if (livePanelMotion && prevWinY > 0 && typeof window !== "undefined" && Math.abs((window.scrollY || 0) - prevWinY) > 2) {
       window.scrollTo(window.scrollX || 0, prevWinY);
     }
-    panels.set(key, {parent, inputs, nodes, cleanups});
+    const nextKeyedItems = (!isNextLoading && primaryEl) ? collectKeyedItems(primaryEl) : null;
+    const retainedKeyedItems = (nextKeyedItems && nextKeyedItems.size > 0)
+      ? nextKeyedItems
+      : (isNextLoading && panel && panel.lastKeyedItems ? panel.lastKeyedItems : null);
+    panels.set(key, {parent, inputs, nodes, cleanups, lastKeyedItems: retainedKeyedItems});
     return nodes[0] || null;
   }
   function dispose(cleanups) {
@@ -11353,6 +11362,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       front.append(deckFoot);
       trigger.append(front);
       trigger.addEventListener("click", () => {
+        const prevDeckH = typeof deck.getBoundingClientRect === "function" ? deck.getBoundingClientRect().height : 0;
         dashWorkloadState.expandedDecks.add(deckKey);
         if (!dashPrefersReducedMotion()) {
           dashWorkloadState.animatingExpandDecks.add(deckKey);
@@ -11360,6 +11370,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=1|lang=" + lang;
         dashWorkloadState.cellSigs.set(deckKey, renderSig);
         populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+        const nextDeck = td.querySelector(".workload-deck");
+        if (nextDeck && prevDeckH > 0 && typeof NervSectionMotion !== "undefined") {
+          const nextDeckH = typeof nextDeck.getBoundingClientRect === "function" ? nextDeck.getBoundingClientRect().height : 0;
+          if (nextDeckH > 0) NervSectionMotion.animateHeight(nextDeck, prevDeckH, nextDeckH, { durationMs: 220, allowDuringFormEdit: true });
+        }
         const nextBtn = td.querySelector(".workload-deck-collapse");
         if (nextBtn) nextBtn.focus();
       });
@@ -11381,6 +11396,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (nextTrigger) nextTrigger.focus();
           return;
         }
+        const prevDeckH = typeof deck.getBoundingClientRect === "function" ? deck.getBoundingClientRect().height : 0;
         collapseBtn.disabled = true;
         deck.classList.remove("is-expanding");
         deck.classList.add("is-collapsing");
@@ -11391,6 +11407,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=0|lang=" + lang;
           dashWorkloadState.cellSigs.set(deckKey, renderSig);
           populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+          const nextDeck = td.querySelector(".workload-deck");
+          if (nextDeck && prevDeckH > 0 && typeof NervSectionMotion !== "undefined") {
+            const nextDeckH = typeof nextDeck.getBoundingClientRect === "function" ? nextDeck.getBoundingClientRect().height : 0;
+            if (nextDeckH > 0) NervSectionMotion.animateHeight(nextDeck, prevDeckH, nextDeckH, { durationMs: 220, allowDuringFormEdit: true });
+          }
           const nextTrigger = td.querySelector(".workload-deck-trigger");
           if (nextTrigger) nextTrigger.focus();
         }, 190);
@@ -12217,6 +12238,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         for (const item of model.actions) {
           const row = add(actionsBody, "article", "dash-row");
+          row.setAttribute("data-motion-key", "action:" + item.target + ":" + (item.path || item.label || ""));
           const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
           const tone = item.rank <= 0 ? "error" : (item.rank === 1 ? "warn" : "info");
           row.dataset.priority = prio;
@@ -12302,6 +12324,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           } else {
             const renderCandidateRow = (parent, r) => {
               const row = add(parent, "article", "dash-row");
+              row.setAttribute("data-motion-key", "rel:" + (r.id || r.version || ""));
               const relTone = dashReleaseStateTone(r);
               row.dataset.tone = relTone;
               if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
@@ -12997,8 +13020,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     ]);
   }
 
+  const workLastKeySets = new WeakMap();
+
   function reconcileWorkChildList(curList, nextList) {
     if (!curList || !nextList) return;
+    const motion = typeof NervSectionMotion !== "undefined" ? NervSectionMotion : null;
+    const fromH = typeof curList.getBoundingClientRect === "function" ? curList.getBoundingClientRect().height : 0;
     if (curList.className !== nextList.className) curList.className = nextList.className;
     const nextRole = nextList.getAttribute("role");
     if (nextRole) curList.setAttribute("role", nextRole);
@@ -13010,32 +13037,67 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const curKeyed = new Map();
     const curUnkeyed = [];
     for (const child of Array.from(curList.children)) {
+      if (child.classList?.contains("nerv-item-leaving")) continue;
       const key = child.dataset?.workCardKey || (child.classList?.contains("work-table-head") ? "__table_head__" : "");
       if (key) curKeyed.set(key, child);
       else curUnkeyed.push(child);
     }
+    const hostRoot = curList.closest?.(".work-view-host") || curList;
+    const prevKeySet = curKeyed.size > 0
+      ? new Set(curKeyed.keys())
+      : (workLastKeySets.get(hostRoot) || new Set());
+    const hadPriorKeyed = prevKeySet.size > 0;
 
     const nextChildren = Array.from(nextList.children);
     const keepSet = new Set();
+    const nextKeySet = new Set();
+    const newlyAdded = [];
     const desired = [];
     for (const nextChild of nextChildren) {
       const key = nextChild.dataset?.workCardKey || (nextChild.classList?.contains("work-table-head") ? "__table_head__" : "");
+      if (key) {
+        nextKeySet.add(key);
+        if (motion) motion.cancelItemLeave("work::" + key);
+      }
       const existing = key ? curKeyed.get(key) : null;
-      if (existing && existing.outerHTML === nextChild.outerHTML) {
+      const existingEntering = Boolean(existing && existing.classList?.contains("nerv-item-entering"));
+      const existingCleanHtml = existing
+        ? (existingEntering ? existing.outerHTML.replace(/\s*\bnerv-item-entering\b/g, "") : existing.outerHTML)
+        : "";
+      if (existing && existingCleanHtml === nextChild.outerHTML) {
         keepSet.add(existing);
         desired.push(existing);
       } else {
+        if (hadPriorKeyed && key && key !== "__table_head__" && !prevKeySet.has(key)) {
+          newlyAdded.push(nextChild);
+        } else if (existingEntering) {
+          nextChild.classList.add("nerv-item-entering");
+        }
         desired.push(nextChild);
       }
     }
 
     for (const child of Array.from(curList.children)) {
-      if (!keepSet.has(child)) child.remove();
+      if (child.classList?.contains("nerv-item-leaving")) continue;
+      if (!keepSet.has(child)) {
+        const key = child.dataset?.workCardKey || "";
+        if (motion && key && !nextKeySet.has(key)) {
+          motion.animateItemLeave(child, { key: "work::" + key, durationMs: 200 });
+        } else {
+          child.remove();
+        }
+      }
     }
     for (let i = 0; i < desired.length; i++) {
       const node = desired[i];
       const curAt = curList.children[i] || null;
       if (curAt !== node) curList.insertBefore(node, curAt);
+    }
+    if (nextKeySet.size > 0) workLastKeySets.set(hostRoot, nextKeySet);
+    if (motion) {
+      for (const added of newlyAdded) motion.animateItemEnter(added);
+      const toH = typeof curList.getBoundingClientRect === "function" ? curList.getBoundingClientRect().height : 0;
+      if (fromH > 0 && toH > 0) motion.animateHeight(curList, fromH, toH);
     }
   }
 
