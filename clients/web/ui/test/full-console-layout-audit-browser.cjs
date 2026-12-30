@@ -245,18 +245,15 @@ async function loginDemo(page, origin) {
         });
         await page.waitForTimeout(350);
       } else if (urlPath === '/hub') {
-        await page.evaluate(() => {
-          const doc = document.querySelector('#nerv-view .hub-doc-row, #nerv-view .hub-tree-item, #nerv-view .hub-tree-doc, #nerv-view [data-doc-id]');
-          if (doc) doc.click();
-        });
-        await page.waitForTimeout(450);
-        await page.evaluate(() => {
-          const btn = [...document.querySelectorAll('#nerv-view md-outlined-button, #nerv-view md-filled-tonal-button, #nerv-view md-text-button, #nerv-view button')]
-            .find(b => /파생|Derive|새 문서|New/i.test(b.textContent || ''));
-          if (btn) btn.click();
-          document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; });
-        });
-        await page.waitForTimeout(450);
+        const treeItem = page.locator('.hub-wiki-tree-item[data-artifact-ref="specs/team-plan-features@v1"], .hub-wiki-tree-item').first();
+        if (await treeItem.count() > 0) {
+          await treeItem.click();
+          await page.waitForSelector('details.declass-request-box', { timeout: 6000 });
+          await page.evaluate(() => {
+            document.querySelectorAll('#nerv-view details.declass-request-box, #nerv-view details').forEach(d => { d.open = true; });
+          });
+          await page.waitForTimeout(300);
+        }
       } else if (urlPath === '/settings') {
         const resTab = page.locator('#nerv-view md-primary-tab').nth(1);
         if (await resTab.count() > 0) { await resTab.click(); await page.waitForTimeout(450); }
@@ -304,9 +301,7 @@ async function loginDemo(page, origin) {
       });
       report.coldLoads.push({ urlPath, ...coldMetrics });
       assert.equal(coldMetrics.fgDisplay, 'grid', `[cold-load ${urlPath}] .form-grid must be display:grid`);
-      if (urlPath !== '/hub') {
-        assert.ok(coldMetrics.formGrids.length >= 1, `[cold-load ${urlPath}] expected >=1 real visible .form-grid`);
-      }
+      assert.ok(coldMetrics.formGrids.length >= 1, `[cold-load ${urlPath}] expected >=1 real visible .form-grid`);
       for (const g of coldMetrics.formGrids) {
         assert.equal(g.display, 'grid', `[cold-load ${urlPath}] real .form-grid must be display:grid`);
         assert.ok(g.gapPx > 0, `[cold-load ${urlPath}] real .form-grid must have positive gap (got ${g.gapPx}px)`);
@@ -317,12 +312,13 @@ async function loginDemo(page, origin) {
       // On /releases cold-load, verify Gate Board, Gate Detail Modal, AND Stage Edit Form initial values & heights >= 34px
       if (urlPath === '/releases') {
         await navTo('/releases');
-        // A. Open Verification Gate Board (or scroll to it inside /releases)
-        const relCardBtn = page.locator('a[href*="/releases/REL-"], button:has-text("REL-"), .rel-card a').first();
-        if (await relCardBtn.count() > 0 && await page.locator('.ms-detail-open-btn').count() === 0) {
-          await relCardBtn.click();
-          await page.waitForTimeout(700);
-        }
+        // A. Select an active (editable) release on Verification Gate Board so inline .ms-owner-input renders
+        await page.evaluate(() => {
+          const chips = [...document.querySelectorAll('#nerv-view md-filter-chip, #nerv-view .rel-filter-row button, #nerv-view button')];
+          const activeRel = chips.find(c => /v1\.8\.0|전체 활성/i.test(c.textContent || ''));
+          if (activeRel) activeRel.click();
+        });
+        await page.waitForTimeout(600);
         const ownerInputs = await page.evaluate(() => {
           return [...document.querySelectorAll('md-outlined-text-field.ms-owner-input, md-outlined-text-field.ms-chk-add')].map(el => {
             const inner = el.shadowRoot?.querySelector('input');
