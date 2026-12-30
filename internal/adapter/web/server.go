@@ -421,6 +421,7 @@ func (s *Server) buildInboxPayload(
 	ctx := r.Context()
 	remote := s.managedHandoffsForWorkspace(r, z, workspaceID)
 	allIssues, _ := s.svc.ListIssues(ctx, z)
+	issueIndex := indexCaseIssues(allIssues)
 	allRels, _ := s.svc.ListReleases(ctx, z)
 	if workspaceID != "" {
 		scoped := make(map[string]delivery.Release)
@@ -465,11 +466,12 @@ func (s *Server) buildInboxPayload(
 			var loaded bool
 			evs, loaded = eventsByCase[it.CaseID]
 			if !loaded {
-				evs, _ = s.store.ReadCase(ctx, it.CaseID, 0)
+				cObj, events, lErr := s.svc.LoadCaseWithEvents(ctx, it.CaseID)
+				evs = events
 				eventsByCase[it.CaseID] = evs
 				inquiriesByCase[it.CaseID] = app.ExtractDecisionInquiries(evs)
 				docsByCase[it.CaseID], _ = s.svc.ListCaseDocReferences(ctx, it.CaseID, z, true)
-				if cObj, lErr := s.svc.LoadCase(ctx, it.CaseID); lErr == nil && cObj != nil {
+				if lErr == nil && cObj != nil {
 					caseCache[it.CaseID] = cObj
 					if strings.TrimSpace(cObj.Goal) != "" {
 						caseGoals[it.CaseID] = strings.TrimSpace(cObj.Goal)
@@ -478,7 +480,7 @@ func (s *Server) buildInboxPayload(
 						caseSeats[it.CaseID] = cObj.AssignedSeat
 						caseSessionsByCase[it.CaseID] = strings.TrimSpace(cObj.AssignedSession)
 					}
-					if links := s.svc.ResolveCaseExternalLinks(cObj, allIssues, origins, z); len(links) > 0 {
+					if links := s.svc.ResolveCaseExternalLinks(cObj, issueIndex.forCase(cObj), origins, z); len(links) > 0 {
 						caseLinksByCase[it.CaseID] = links
 					}
 				}
@@ -615,7 +617,8 @@ func (s *Server) buildInboxPayload(
 	}
 	if preferredOverride != nil {
 		payload["preferred_sessions"] = preferredOverride
-	} else {
+	} else if r.URL.Query().Get("view") != "summary" || r.URL.Query().Get("board") != "1" || detailResourceID(r, "inbox") != "" {
+		// The board loads session choices on demand from the selected seat.
 		seatInquiries, _ := s.svc.ListSeatInquiries(ctx, z)
 		seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(ctx, z, seats, seatInquiries, nil, nil, nil)
 		payload["seat_sessions"] = seatSessions

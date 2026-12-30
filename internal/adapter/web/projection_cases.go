@@ -101,42 +101,39 @@ func (s *Server) loadScopedCasesForMatrix(ctx context.Context, z zone.Zone, work
 // serveScopedInbox unifies node-level (`wc == nil`) and workspace-scoped (`wc != nil`)
 // `GET /api/inbox` responses on a single decision-card filtering and ETag pipeline.
 func (s *Server) serveScopedInbox(w http.ResponseWriter, r *http.Request, z zone.Zone, wc *workspaceRequestContext) {
-	if wc == nil {
-		remote := s.managedHandoffs(r, z)
-		if s.authenticate(r) != privSecureManager || z != zone.Secure {
-			if !s.canManageHandoffs(r, z) {
-				writeJSONError(w, http.StatusForbidden, "inbox access denied")
-				return
-			}
-			writeETagJSON(w, r, map[string]any{"remote_requests": remote})
+	detail := detailResourceID(r, "inbox")
+	if wc == nil && (s.authenticate(r) != privSecureManager || z != zone.Secure) {
+		if !s.canManageHandoffs(r, z) {
+			writeJSONError(w, http.StatusForbidden, "inbox access denied")
 			return
 		}
-		items, err := s.reviewInbox(r.Context())
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+		if detail != "" {
+			writeJSONError(w, http.StatusNotFound, "decision not found")
 			return
 		}
-		seats, _ := s.svc.ListSeats(r.Context(), zone.Secure)
-		writeETagJSON(w, r, s.buildInboxPayload(r, zone.Secure, items, items, nil, seats, nil, ""))
+		writeETagJSON(w, r, map[string]any{"remote_requests": s.managedHandoffs(r, z)})
 		return
 	}
-
 	cards, err := s.reviewInbox(r.Context())
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "cannot read workspace inbox")
+		msg := "cannot read workspace inbox"
+		if wc == nil {
+			msg = err.Error()
+		}
+		writeJSONError(w, http.StatusInternalServerError, msg)
 		return
 	}
-	wsObj, _ := s.svc.Workspace(wc.current.ID)
-	allSeats, _ := s.svc.ListSeats(r.Context(), z)
-	allowed := wsObj.Seats
-	if allowed == nil {
-		allowed = []string{}
-	}
-	wsSeats := filterScopedSeats(allSeats, z, app.TeamRoles{}, allowed)
-
+	q := r.URL.Query()
 	var fullCards []caseflow.DecisionItem
 	var summaryCards []any
 	for _, card := range cards {
+		if detail != "" && (card.DecisionID != detail || q.Has("case_id") && card.CaseID != q.Get("case_id")) {
+			continue
+		}
+		if wc == nil {
+			fullCards = append(fullCards, card)
+			continue
+		}
 		c, ok, loadErr := s.canViewWorkspaceDecisionCard(r, *wc, card)
 		if loadErr != nil {
 			writeJSONError(w, http.StatusInternalServerError, "cannot read workspace case")
@@ -164,11 +161,43 @@ func (s *Server) serveScopedInbox(w http.ResponseWriter, r *http.Request, z zone
 			"blocking_impact": card.BlockingImpact,
 		})
 	}
-	preferred := make(map[string]string, len(wsSeats))
-	for id := range wsSeats {
-		preferred[id] = workspace.SeatSessionID(wc.current.ID, id)
+	if detail != "" && len(fullCards)+len(summaryCards) != 1 {
+		writeJSONError(w, http.StatusNotFound, "decision not found")
+		return
 	}
-	writeETagJSON(w, r, s.buildInboxPayload(r, z, cards, fullCards, summaryCards, wsSeats, preferred, wc.current.ID))
+	// The dashboard needs ranking and labels only. Never include evidence,
+	// approval options or additional fields on viewer-only cards.
+	if detail == "" && q.Get("view") == "summary" && q.Get("board") != "1" {
+		items := make([]any, 0, len(fullCards)+len(summaryCards))
+		for _, card := range fullCards {
+			items = append(items, map[string]any{
+				"case_id": card.CaseID, "decision_id": card.DecisionID, "kind": card.Kind,
+				"zone": card.Zone, "ref_id": card.RefID, "risk_tier": card.RiskTier,
+				"headline": card.Headline, "blocking_case": card.BlockingCase,
+				"blocking_impact": card.BlockingImpact, "resolved": card.Resolved,
+			})
+		}
+		writeETagJSON(w, r, map[string]any{"items": append(items, summaryCards...), "snapshot_token": webInboxSnapshot(cards)})
+		return
+	}
+	seats, _ := s.svc.ListSeats(r.Context(), z)
+	var preferred map[string]string
+	var wsID string
+	if wc != nil {
+		wsID = wc.current.ID
+		wsObj, _ := s.svc.Workspace(wsID)
+		allowed := wsObj.Seats
+		if allowed == nil {
+			allowed = []string{}
+		}
+		seats = filterScopedSeats(seats, z, app.TeamRoles{}, allowed)
+		preferred = make(map[string]string, len(seats))
+		for id := range seats {
+			preferred[id] = workspace.SeatSessionID(wsID, id)
+		}
+	}
+	// Even a single visible card must use the complete approval snapshot.
+	writeETagJSON(w, r, s.buildInboxPayload(r, z, cards, fullCards, summaryCards, seats, preferred, wsID))
 }
 
 type issueTriageRequest struct {

@@ -83,6 +83,21 @@ func TestWorkspaceRolesAreScopedAndRevocable(t *testing.T) {
 	}
 	if got := call("GET", "/api/cases", "alpha", "", 200); !strings.Contains(got, "alpha-only") {
 		t.Fatal("missing authorized case")
+	} else {
+		var list struct {
+			Cases []caseflow.Case `json:"cases"`
+		}
+		if err := json.Unmarshal([]byte(got), &list); err != nil || len(list.Cases) != 1 {
+			t.Fatalf("workspace list: %s", got)
+		}
+		path := "/api/cases/" + list.Cases[0].ID
+		if detail := call("GET", path, "alpha", "", 200); !strings.Contains(detail, "alpha-only") {
+			t.Fatal("authorized detail missing")
+		}
+		if call("GET", path, "beta", "", 404) != call("GET", "/api/cases/unknown", "beta", "", 404) {
+			t.Fatal("detail discloses hidden case")
+		}
+		call("GET", path, "private", "", 403)
 	}
 	call("PUT", "/api/workspace/membership", "beta", `{"issuer":"urn:nerv:local","subject":"member","role":"admin"}`, 403)
 	var ticket struct{ Ticket string }
@@ -155,6 +170,19 @@ func TestWorkspaceReleaseApprovalLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		return v
+	}
+	call("beta", "/api/releases/release?zone=secure", "", 404)
+	fullRelease := call("alpha", "/api/releases/release?zone=secure&async=1", "", 200)
+	if len(fullRelease["releases"].([]any)) != 1 || fullRelease["cases"] == nil {
+		t.Fatal("missing release detail")
+	}
+	summary := call("alpha", "/api/releases?zone=secure&view=summary&async=1", "", 200)
+	if len(summary["releases"].([]any)) != 1 || summary["cases"] != nil || summary["repo_heads"] != nil {
+		t.Fatal("unexpected release summary")
+	}
+	board := call("alpha", "/api/releases?zone=secure&view=summary&board=1&async=1", "", 200)
+	if board["cases"] == nil || board["repo_heads"] == nil || board["can_operate_workspace_release"] != true {
+		t.Fatal("unexpected board scope")
 	}
 	call("beta", "/api/releases/release/milestones/check", `{"status":"passed"}`, 404)
 	call("alpha", "/api/releases/release/milestones/check", `{"status":"pending","evidence":[{"name":"probe","value":"3","unit":"ms"}]}`, 200)
@@ -731,6 +759,52 @@ func TestWorkspaceInboxAndBadgeIsolation(t *testing.T) {
 
 	// 1. Workspace alpha (member admin): only alpha decision + alpha handoff (badge = 2).
 	alphaInbox := getJSON(memberCookie, "alpha", "/api/inbox?zone=secure")
+	summary := getJSON(memberCookie, "alpha", "/api/inbox?zone=secure&view=summary")
+	if summary["snapshot_token"] != alphaInbox["snapshot_token"] || summary["inquiries"] != nil || len(summary["items"].([]any)) != 1 || summary["items"].([]any)[0].(map[string]any)["options"] != nil {
+		t.Fatal("unexpected inbox summary")
+	}
+	detail := getJSON(memberCookie, "alpha", "/api/inbox/dec_alpha?zone=secure&case_id=CASE-ALPHA")
+	if detail["snapshot_token"] != alphaInbox["snapshot_token"] || len(detail["items"].([]any)) != 1 || detail["items"].([]any)[0].(map[string]any)["options"] == nil {
+		t.Fatal("incomplete admin decision detail")
+	}
+	viewer := getJSON(memberCookie, "beta", "/api/inbox/dec_beta?zone=secure&case_id=CASE-BETA")
+	if viewer["items"].([]any)[0].(map[string]any)["options"] != nil {
+		t.Fatal("viewer decision detail exposed options")
+	}
+	for _, path := range []string{"dec_beta?case_id=CASE-BETA", "dec_alpha?case_id=CASE-BETA"} {
+		req := httptest.NewRequest("GET", "https://localhost/api/inbox/"+path+"&zone=secure", nil)
+		req.AddCookie(&http.Cookie{Name: "nerv_sso", Value: memberCookie})
+		req.Header.Set("X-Nerv-Workspace", "alpha")
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		if w.Code != 404 {
+			t.Fatalf("decision %s outside scope: %d", path, w.Code)
+		}
+	}
+	for _, path := range []string{"/api/inbox?zone=secure&view=summary", "/api/inbox/dec_alpha?zone=secure&case_id=CASE-ALPHA"} {
+		req := httptest.NewRequest("GET", "https://localhost"+path, nil)
+		req.AddCookie(&http.Cookie{Name: "nerv_sso", Value: memberCookie})
+		req.Header.Set("X-Nerv-Workspace", "alpha")
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		if w.Code != 200 || w.Header().Get("ETag") == "" {
+			t.Fatalf("missing ETag for %s", path)
+		}
+		req.Header.Set("If-None-Match", w.Header().Get("ETag"))
+		w = httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		if w.Code != 304 {
+			t.Fatalf("unchanged %s returned %d", path, w.Code)
+		}
+	}
+	legacy := getJSON(adminCookie, "", "/api/inbox?zone=secure")
+	board := getJSON(adminCookie, "", "/api/inbox?zone=secure&view=summary&board=1")
+	if _, ok := legacy["seat_sessions"]; !ok {
+		t.Fatal("legacy inbox lost session metadata")
+	}
+	if _, ok := board["seat_sessions"]; ok || board["snapshot_token"] != legacy["snapshot_token"] || len(board["items"].([]any)) != 2 || board["items"].([]any)[0].(map[string]any)["options"] == nil {
+		t.Fatal("unexpected inbox board")
+	}
 	alphaMenus := getJSON(memberCookie, "alpha", "/api/menus?zone=secure")
 	if got := findBadge(alphaMenus, "inbox"); got != 2 {
 		t.Fatalf("alpha member inbox badge = %d, want 2 (items=%+v remote=%+v)", got, alphaInbox["items"], alphaInbox["remote_requests"])

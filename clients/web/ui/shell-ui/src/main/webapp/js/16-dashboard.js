@@ -9,7 +9,7 @@
     if (indicator) indicator.textContent = t("dashboard.loading", "Refreshing…");
     await Promise.all(Object.entries(reads).map(async ([key, path]) => {
       try {
-        const body = await request("/api/" + path, options);
+        const body = await request("/api/" + path + (key === "routines" ? "" : "&view=summary"), options);
         if ((body.zone && body.zone !== zone) || (workspaceID && body.workspace_id && body.workspace_id !== workspaceID)) {
           throw new Error("Scope changed");
         }

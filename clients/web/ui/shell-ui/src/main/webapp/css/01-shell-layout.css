@@ -630,8 +630,8 @@ md-divider {
   justify-content: space-between;
   align-items: center;
   background: color-mix(in srgb, var(--md-sys-color-surface) 92%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
 }
 .toolbar #page-progress {

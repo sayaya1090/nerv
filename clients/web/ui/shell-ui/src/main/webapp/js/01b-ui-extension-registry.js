@@ -740,7 +740,6 @@
               return "";
             },
             resetPathOnWorkspaceSwitch: p => p.startsWith("/work/") ? "/work" : (p.startsWith("/cases/") ? "/cases" : null),
-            buildQuery: detail => detail ? ("&report_case=" + encodeURIComponent(detail)) : "",
             routeIdentityMode: "cases",
             supportsDepthTransition: true,
             focusAttrs: { detailAttr: "data-case-detail", cardAttr: "data-case-id" },

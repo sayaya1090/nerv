@@ -1192,6 +1192,26 @@
       .subscribe();
   }
 
+  function projectionURL(route, detail, scope, extra) {
+    const base = "/api/" + route;
+    detail = (detail || "").replace(/\/+$/, "");
+    if (route === "cases") {
+      if (detail) return base + "/" + encodeURIComponent(detail) + scope + extra;
+      const archived = new URLSearchParams(location.search).get("include_archived") === "1";
+      return base + scope + extra + "&view=summary" + (archived ? "&include_archived=1" : "");
+    }
+    if (route === "seats") {
+      const seat = detail.replace(/\/edit$/, "");
+      return seat ? base + "/" + encodeURIComponent(seat) + scope + extra : base + scope + extra + "&view=summary";
+    }
+    if (route === "agents") return base + scope + extra + "&view=summary&board=1";
+    if (route === "releases") {
+      if (!detail) return base + scope + extra + "&view=summary&board=1";
+      if (/^REL-[^/]+$/.test(detail)) return base + "/" + detail + scope + extra;
+    }
+    return base + scope + extra;
+  }
+
   function render(opts = {}) {
     if (rx && navIntent$ && sessionEnd$ && typeof rx.switchMap === "function") {
       return new Promise(resolve => {
@@ -1416,7 +1436,8 @@
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
       const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts)
-        : request("/api/" + route + scope + extraQuery, reqOpts);
+        : route === "inbox" ? loadInboxSnapshot()
+        : request(projectionURL(route, detail, scope, extraQuery), reqOpts);
       const loadBodyAndWork = workFeatureMod?.loadScreenWork
         ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts)
         : (work && typeof loadScreenWithWork === "function" ? loadScreenWithWork(bodyRequest, work, scope, reqOpts) : bodyRequest.then(b => [b, null]));
@@ -1565,6 +1586,13 @@
       }
     } catch (err) {
       clearRouteLeaveState();
+      // A decision may invalidate a shared read during the first inbox render.
+      // Retry only if navigation itself is still current.
+      if (err?.name === "AbortError" && route === "inbox" && version === page && !isAborted()) {
+        navInFlight = false;
+        hideProgress();
+        queueRefresh();
+      }
       if (err && err.name === "AbortError") return;
       if (version === page && !isAborted()) {
         navInFlight = false;
@@ -1618,10 +1646,14 @@
     }
     const current=epoch, reqZone=zone;
     try {
+      if (opts.screenOnly) {
+        await render({...opts, silent: opts.silent !== false, refreshing: true});
+        return;
+      }
       const data=await request("/api/menus?zone="+reqZone);
       if (current!==epoch || zone!==reqZone) return;
       applyMenu(data);
-      if (!opts.livePulse) refreshDockSeats({incremental:true});
+      if (!opts.livePulse && !opts.skipDock) refreshDockSeats({incremental:true});
       if (opts.livePulse && $("nerv-view")?.querySelector?.(".nerv-route-error")) {
         return;
       }
@@ -1632,7 +1664,7 @@
       }
       if (opts.livePulse && lastMenuId === "settings") drawMenu();
       else {
-        await render({silent: opts.silent !== false, livePulse: Boolean(opts.livePulse), refreshing:true, forceExternalRefresh: Boolean(opts.forceExternalRefresh)});
+        await render({...opts, silent: opts.silent !== false, livePulse: Boolean(opts.livePulse), refreshing:true, forceExternalRefresh: Boolean(opts.forceExternalRefresh)});
       }
     } catch (err) { if (current===epoch) fail(err); }
   }
@@ -1751,6 +1783,9 @@
           onAction: () => go("/inbox")
         });
       }
+      if (/^(decision|capability)\./.test(env.type)) invalidateInboxRead();
+      // Tail frames were already consumed by receiveOutput. Empty invalidations
+      // announce completion or a changed run set and need one dock snapshot.
       if (env.type === "stream.output" || /^(seat|peer)\./.test(env.type)) queueDockLiveRefresh();
       if (env.type === "capability.updated") {
         if (typeof workspacePackages !== "undefined") workspacePackages.reload();

@@ -202,7 +202,9 @@ test('CASE-NERV-765: refreshInboxDrawer and mountInboxDrawerSurface execute with
 
   const start = drawerJs.indexOf('  function countInboxPendingItems(');
   assert.ok(start >= 0, 'countInboxPendingItems not found in 07-inbox-drawer.js');
-  const snippet = drawerJs.slice(start);
+  const readStart = drawerJs.indexOf('  let inboxRead,');
+  const readEnd = drawerJs.indexOf('  if (rx && contextSubject', readStart);
+  const snippet = drawerJs.slice(readStart, readEnd) + drawerJs.slice(start);
 
   const makeEl = () => {
     const cls = new Set();
@@ -230,6 +232,7 @@ test('CASE-NERV-765: refreshInboxDrawer and mountInboxDrawerSurface execute with
   let mountedPayload = null;
 
   const sandbox = {
+    epoch: 1, workspaceID: "demo",
     inboxState$: null,
     DrawerStore: { isInboxOpen: () => true },
     zone: 'secure',

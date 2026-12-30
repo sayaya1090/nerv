@@ -351,6 +351,14 @@ public class Cases implements EntryPoint {
             return str(b, "case_id").compareToIgnoreCase(str(a, "case_id"));
         });
 
+        final int pageSize = 50;
+        final int[] page = {0};
+        HTMLElement pager = add(panel, "nav", "");
+        pager.className = "work-links";
+        HTMLElement previous = add(pager, "md-text-button", Labels.t("cases.issuePagePrev", "이전"));
+        HTMLElement position = add(pager, "span", "");
+        position.setAttribute("aria-live", "polite");
+        HTMLElement next = add(pager, "md-text-button", Labels.t("cases.issuePageNext", "다음"));
         Runnable redrawList = () -> {
             while (list.firstChild != null) list.removeChild(list.firstChild);
             String q = archiveQuery == null ? "" : archiveQuery.trim().toLowerCase();
@@ -387,7 +395,8 @@ public class Cases implements EntryPoint {
                     }
                 }
                 if (!match) continue;
-                shown++;
+                int index = shown++;
+                if (index < page[0] * pageSize || index >= (page[0] + 1) * pageSize) continue;
 
                 HTMLElement item = add(list, "div", "");
                 item.className = "archived-case-item";
@@ -428,6 +437,14 @@ public class Cases implements EntryPoint {
                 actionWithIcon(acts, Labels.t("cases.s010", "상세 보기"),
                         () -> Cases.currentGateway.go("/cases/" + URL.encodePathSegment(id)), false, Icons.ARROW_RIGHT, true);
             }
+            int pages = (shown + pageSize - 1) / pageSize;
+            if (pages <= 1) pager.setAttribute("hidden", "");
+            else pager.removeAttribute("hidden");
+            position.textContent = (page[0] + 1) + " / " + pages;
+            if (page[0] == 0) previous.setAttribute("disabled", "");
+            else previous.removeAttribute("disabled");
+            if (page[0] + 1 >= pages) next.setAttribute("disabled", "");
+            else next.removeAttribute("disabled");
             countEl.textContent = Labels.t("cases.archiveResultCount", "표시 ")
                     + shown + " / " + archivedRows.size() + Labels.t("cases.s005", "건");
             if (shown == 0) {
@@ -438,8 +455,19 @@ public class Cases implements EntryPoint {
             }
         };
 
+        previous.addEventListener("click", evt -> {
+            if (previous.hasAttribute("disabled")) return;
+            page[0]--;
+            redrawList.run();
+        });
+        next.addEventListener("click", evt -> {
+            if (next.hasAttribute("disabled")) return;
+            page[0]++;
+            redrawList.run();
+        });
         SubscriptionBag archiveBag = SubscriptionBag.forCurrentPage();
         archiveBag.add(RxBindings.searchInput(searchField, 140).subscribe(q -> {
+            page[0] = 0;
             archiveQuery = q;
             redrawList.run();
         }));

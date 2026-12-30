@@ -177,23 +177,23 @@ public final class SessionSuggestBox {
             }));
         }
 
-        // Reactive remote search pipeline: debounce -> distinctUntilChanged -> switchMap(RxHost.searchSeatSessions)
+        // Reactive remote search pipeline: debounce -> switchMap(RxHost.searchSeatSessions)
         // Automatically cancels stale in-flight responses when query changes or menu closes.
         this.subscriptions.add(
                 this.query$
                         .debounceTime(160)
-                        .distinctUntilChanged()
                         .switchMap(q -> {
                             final String cleanQ = q == null ? "" : q.trim();
                             final String targetSeat = this.seatId;
-                            if (!menuOpen || cleanQ.isEmpty() || targetSeat.isEmpty()) {
+                            if (!menuOpen || targetSeat.isEmpty() || (cleanQ.isEmpty() && !needsSeatSessions())) {
                                 return Observable.<String>empty();
                             }
                             return RxHost.searchSeatSessions(targetSeat, cleanQ);
                         })
                         .subscribe(rawJson -> {
-                            if (!menuOpen || currentQuery.isEmpty()) return;
+                            if (!menuOpen) return;
                             JSONObject rep = parse(rawJson);
+                            if (!seatId.equals(str(rep, "seat_id")) || !currentQuery.equals(str(rep, "query"))) return;
                             List<SessionItem> parsed = new ArrayList<>();
                             for (JSONValue v : values(rep, "sessions")) {
                                 JSONObject o = v.isObject();
@@ -207,7 +207,16 @@ public final class SessionSuggestBox {
                                         str(o, "source")
                                 ));
                             }
-                            remoteMatches = parsed;
+                            if (currentQuery.isEmpty()) {
+                                Map<String, SessionItem> merged = new LinkedHashMap<>();
+                                for (SessionItem item : parsed) merged.put(item.sessionId, item);
+                                for (SessionItem item : localItems) {
+                                    if (!merged.containsKey(item.sessionId)) merged.put(item.sessionId, item);
+                                }
+                                localItems = new ArrayList<>(merged.values());
+                            } else {
+                                remoteMatches = parsed;
+                            }
                             renderMenuOptions();
                         })
         );
@@ -291,6 +300,8 @@ public final class SessionSuggestBox {
         }
         syncNewInputVisibility();
         if (menuOpen) {
+            remoteMatches = null;
+            scheduleRemoteSearch();
             renderMenuOptions();
         } else {
             syncClosedFieldDisplay();
@@ -305,6 +316,15 @@ public final class SessionSuggestBox {
         localItems.add(0, new SessionItem(sid, "", "", "", "", "nerv"));
     }
 
+    // Summary projections carry only the default or preferred session. Defer
+    // the selected seat's metadata until the user actually opens the picker.
+    private boolean needsSeatSessions() {
+        for (SessionItem item : localItems) {
+            if (!"default".equals(item.sessionId) && !preferredSession.equals(item.sessionId)) return false;
+        }
+        return true;
+    }
+
     private void openMenu() {
         menuOpen = true;
         currentQuery = "";
@@ -314,6 +334,7 @@ public final class SessionSuggestBox {
         searchField.setAttribute("placeholder", formatPlaceholderWhileOpen());
         open$.next(true);
         renderMenuOptions();
+        if (needsSeatSessions()) scheduleRemoteSearch();
     }
 
     private void closeMenu() {

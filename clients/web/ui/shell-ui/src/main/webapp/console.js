@@ -478,6 +478,7 @@
     return slice;
   };
   function resetLive() {
+    invalidateInboxRead();
     liveResets?.next(RESET);
     streamStatus?.next({state:"offline", zone:""});
     emitSessionState();
@@ -503,10 +504,10 @@
     hub: /^artifact\./, releases: /^(release|issue|feedback)\./,
     cost: /^(cell|gate|decision|case|release)\./, settings: /^(connector|seat)\./
   };
-  const isRelevant = e => e.type==="node.catalog.changed" || /^decision\./.test(e.type) || Boolean(relevantTo[lastMenuId]?.test(e.type));
+  const isRelevant = e => e.type !== "stream.output" && (e.type==="node.catalog.changed" || /^decision\./.test(e.type) || Boolean(relevantTo[lastMenuId]?.test(e.type)));
   if (rx) {
     liveEvents.pipe(rx.filter(isRelevant), rx.auditTime(250))
-      .subscribe(() => { if (zone) refresh({silent:true, livePulse:true}); });
+      .subscribe(e => { if (zone) refresh({silent:true, livePulse:true, screenOnly: /^(seat|peer)\./.test(e.type)}); });
     liveEvents.pipe(rx.filter(e => e && e.type === "capability.updated"))
       .subscribe(e => {
         etagCache.clear();
@@ -1989,7 +1990,6 @@
               return "";
             },
             resetPathOnWorkspaceSwitch: p => p.startsWith("/work/") ? "/work" : (p.startsWith("/cases/") ? "/cases" : null),
-            buildQuery: detail => detail ? ("&report_case=" + encodeURIComponent(detail)) : "",
             routeIdentityMode: "cases",
             supportsDepthTransition: true,
             focusAttrs: { detailAttr: "data-case-detail", cardAttr: "data-case-id" },
@@ -4582,6 +4582,26 @@
       .subscribe();
   }
 
+  function projectionURL(route, detail, scope, extra) {
+    const base = "/api/" + route;
+    detail = (detail || "").replace(/\/+$/, "");
+    if (route === "cases") {
+      if (detail) return base + "/" + encodeURIComponent(detail) + scope + extra;
+      const archived = new URLSearchParams(location.search).get("include_archived") === "1";
+      return base + scope + extra + "&view=summary" + (archived ? "&include_archived=1" : "");
+    }
+    if (route === "seats") {
+      const seat = detail.replace(/\/edit$/, "");
+      return seat ? base + "/" + encodeURIComponent(seat) + scope + extra : base + scope + extra + "&view=summary";
+    }
+    if (route === "agents") return base + scope + extra + "&view=summary&board=1";
+    if (route === "releases") {
+      if (!detail) return base + scope + extra + "&view=summary&board=1";
+      if (/^REL-[^/]+$/.test(detail)) return base + "/" + detail + scope + extra;
+    }
+    return base + scope + extra;
+  }
+
   function render(opts = {}) {
     if (rx && navIntent$ && sessionEnd$ && typeof rx.switchMap === "function") {
       return new Promise(resolve => {
@@ -4806,7 +4826,8 @@
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
       const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts)
-        : request("/api/" + route + scope + extraQuery, reqOpts);
+        : route === "inbox" ? loadInboxSnapshot()
+        : request(projectionURL(route, detail, scope, extraQuery), reqOpts);
       const loadBodyAndWork = workFeatureMod?.loadScreenWork
         ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts)
         : (work && typeof loadScreenWithWork === "function" ? loadScreenWithWork(bodyRequest, work, scope, reqOpts) : bodyRequest.then(b => [b, null]));
@@ -4955,6 +4976,13 @@
       }
     } catch (err) {
       clearRouteLeaveState();
+      // A decision may invalidate a shared read during the first inbox render.
+      // Retry only if navigation itself is still current.
+      if (err?.name === "AbortError" && route === "inbox" && version === page && !isAborted()) {
+        navInFlight = false;
+        hideProgress();
+        queueRefresh();
+      }
       if (err && err.name === "AbortError") return;
       if (version === page && !isAborted()) {
         navInFlight = false;
@@ -5008,10 +5036,14 @@
     }
     const current=epoch, reqZone=zone;
     try {
+      if (opts.screenOnly) {
+        await render({...opts, silent: opts.silent !== false, refreshing: true});
+        return;
+      }
       const data=await request("/api/menus?zone="+reqZone);
       if (current!==epoch || zone!==reqZone) return;
       applyMenu(data);
-      if (!opts.livePulse) refreshDockSeats({incremental:true});
+      if (!opts.livePulse && !opts.skipDock) refreshDockSeats({incremental:true});
       if (opts.livePulse && $("nerv-view")?.querySelector?.(".nerv-route-error")) {
         return;
       }
@@ -5022,7 +5054,7 @@
       }
       if (opts.livePulse && lastMenuId === "settings") drawMenu();
       else {
-        await render({silent: opts.silent !== false, livePulse: Boolean(opts.livePulse), refreshing:true, forceExternalRefresh: Boolean(opts.forceExternalRefresh)});
+        await render({...opts, silent: opts.silent !== false, livePulse: Boolean(opts.livePulse), refreshing:true, forceExternalRefresh: Boolean(opts.forceExternalRefresh)});
       }
     } catch (err) { if (current===epoch) fail(err); }
   }
@@ -5141,6 +5173,9 @@
           onAction: () => go("/inbox")
         });
       }
+      if (/^(decision|capability)\./.test(env.type)) invalidateInboxRead();
+      // Tail frames were already consumed by receiveOutput. Empty invalidations
+      // announce completion or a changed run set and need one dock snapshot.
       if (env.type === "stream.output" || /^(seat|peer)\./.test(env.type)) queueDockLiveRefresh();
       if (env.type === "capability.updated") {
         if (typeof workspacePackages !== "undefined") workspacePackages.reload();
@@ -5859,6 +5894,38 @@
     }
   }
 
+  // The drawer outlives route cancellation. Share a read within a scope only,
+  // and invalidate it before re-reading after a decision or session change.
+  let inboxRead, inboxSnapshot;
+  function invalidateInboxRead() {
+    inboxRead = undefined;
+    inboxSnapshot = undefined;
+  }
+  function loadInboxSnapshot(reuseScreen = false) {
+    const key = JSON.stringify([epoch, zone, workspaceID]);
+    if (inboxRead?.key === key) return inboxRead.promise;
+    if (reuseScreen && inboxSnapshot?.key === key && lastMenuId === "inbox" && !navInFlight) {
+      return Promise.resolve(inboxSnapshot.data);
+    }
+    inboxSnapshot = undefined;
+    const path = "/api/inbox?zone=" + encodeURIComponent(zone) + "&view=summary&board=1" +
+      (workspaceID ? "&workspace_id=" + encodeURIComponent(workspaceID) : "");
+    const read = {key};
+    inboxRead = read;
+    read.promise = request(path).then(data => {
+      if (inboxRead !== read || key !== JSON.stringify([epoch, zone, workspaceID])) {
+        throw new DOMException("Inbox scope changed", "AbortError");
+      }
+      inboxSnapshot = {key, data};
+      return data;
+    }).finally(() => {
+      if (inboxRead === read) inboxRead = undefined;
+    });
+    return read.promise;
+  }
+
+  let inboxDrawerVersion = 0;
+
   if (rx && contextSubject && typeof rx.distinctUntilChanged === "function") {
     contextSubject
       .pipe(
@@ -5866,6 +5933,7 @@
         rx.distinctUntilChanged()
       )
       .subscribe(() => {
+        invalidateInboxRead();
         inboxState$?.next(null);
         if (!DrawerStore.isInboxOpen()) return;
         if (zone !== "secure") closeInboxDrawer();
@@ -5954,7 +6022,7 @@
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
     if (typeof syncInboxDrawerA11yMode === "function") syncInboxDrawerA11yMode();
     if (typeof focusInboxDrawerEntry === "function") focusInboxDrawerEntry(drawer);
-    refreshInboxDrawer();
+    refreshInboxDrawer({reuseScreen: true});
   }
 
   function closeInboxDrawer(opts = {}) {
@@ -6016,7 +6084,10 @@
     return true;
   }
 
-  async function refreshInboxDrawer() {
+
+  async function refreshInboxDrawer({reuseScreen = false} = {}) {
+    const version = ++inboxDrawerVersion;
+    const current = epoch;
     const body = $("inbox-drawer-body");
     const countEl = $("inbox-drawer-count");
     const badgeEl = $("inbox-drawer-badge");
@@ -6031,10 +6102,10 @@
         body.replaceChildren(loadingEl);
       }
       const [data] = await Promise.all([
-        request("/api/inbox?zone=" + encodeURIComponent(zone || "secure")),
+        loadInboxSnapshot(reuseScreen),
         needModule ? screen("inbox").catch(() => null) : Promise.resolve(null)
       ]);
-      if (!DrawerStore.isInboxOpen()) return;
+      if (version !== inboxDrawerVersion || current !== epoch || !DrawerStore.isInboxOpen()) return;
       const totalPending = countInboxPendingItems(data);
       const cap = totalPending > 99 ? "99+" : String(totalPending);
       if (countEl) countEl.textContent = cap;
@@ -6150,7 +6221,7 @@
         if (body.childNodes[i] !== node) body.insertBefore(node, body.childNodes[i] || null);
       }
     } catch (err) {
-      if (!DrawerStore.isInboxOpen()) return;
+      if (err.name === "AbortError" || version !== inboxDrawerVersion || current !== epoch || !DrawerStore.isInboxOpen()) return;
       body.replaceChildren();
       const errEl = document.createElement("p");
       errEl.className = "inbox-drawer-empty";
@@ -6181,6 +6252,7 @@
         subject?.next({ payloadText: source });
       },
       onDeactivate(ctx) {
+        invalidateInboxRead();
         closeInboxDrawer({ skipFocusRestore: true });
         syncInboxDrawerToggle(0, false);
         const body = ctx?.ui?.$("inbox-drawer-body") || $("inbox-drawer-body");
@@ -6897,7 +6969,7 @@
     });
     const refreshInboxSnapshot = async () => {
       try {
-        const fresh = await request("/api/inbox?zone=" + encodeURIComponent(zone || "secure"), {skipEtag: true});
+        const fresh = await request("/api/inbox?zone=" + encodeURIComponent(zone || "secure") + "&view=summary", {skipEtag: true});
         return String(fresh?.snapshot_token || "").trim();
       } catch {
         return "";
@@ -6937,7 +7009,8 @@
         }
       }
       if (current === epoch) {
-        await refresh();
+        invalidateInboxRead();
+        await refresh({skipDock: true});
         if (okCount > 0 && failCount === 0) {
           showToast(isDefer
             ? t("shell.done.batch_defer", "선택한 결재 {count}건을 일괄 보류했습니다.", {count: okCount})
@@ -6983,7 +7056,8 @@
           snapshot_token:snapshot
         })});
       if (current===epoch) {
-        await refresh();
+        invalidateInboxRead();
+        await refresh({skipDock: true});
         if (current===epoch) {
           const seat = String(res?.assigned_seat || cleanSeat || "").trim();
           const createdCaseId = String(res?.created_case_id || "").trim();
@@ -7027,7 +7101,8 @@
       }
     } catch(err) {
       if (current===epoch && err.status===409) {
-        await refresh();
+        invalidateInboxRead();
+        await refresh({skipDock: true});
         if (current===epoch) showNotice(inboxConflictNotice(opt), true, true);
       } else if (current===epoch) {
         fail(err);
@@ -7170,6 +7245,60 @@
   let activeManagerActionKey = "";
   let managerActionNeedsRefresh = false;
   let managerActionSeq = 0;
+  async function refreshManagerResult(path, result, opts) {
+    const steps = /^\/api\/cases\/([^/]+)\/steps$/.exec(path);
+    if (steps && result?.case_id === decodeURIComponent(steps[1]) &&
+        Array.isArray(result.steps) && "removed_steps" in result &&
+        lastMenuId === "cases" && mountedOutput?.menu === "cases" &&
+        mountedOutput.detail === result.case_id && mountedOutput.zone === zone &&
+        mountedWorkspace === workspaceID && !navInFlight && panels.size &&
+        opts.actionSeq === managerActionSeq && !managerActionQueue.length) {
+      const current = mountedOutput;
+      const row = current.body.cases?.find(item => item.case_id === result.case_id);
+      if (row) {
+        row.steps = result.steps;
+        row.removed_steps = result.removed_steps || [];
+        drawSnapshot(current.draw, JSON.stringify(current.body), current.detail, true);
+        return;
+      }
+    }
+    const scoped = /^\/api\/(cases|releases|seats)\//.test(path);
+    const match = /^\/api\/releases\/([^/]+)\/milestones\/[^/]+$/.exec(path);
+    const view = mountedReleases;
+    if (!match || !view || view.zone !== zone || mountedWorkspace !== workspaceID ||
+        lastMenuId !== "releases" || navInFlight || !panels.size) {
+      return refresh({...opts, screenOnly: scoped});
+    }
+    const id = decodeURIComponent(match[1]);
+    const index = view.body.releases?.findIndex(row => row.release?.release_id === id);
+    if (!(index >= 0)) return refresh({...opts, screenOnly: true});
+    const current = epoch, version = page;
+    const valid = () => current === epoch && version === page && mountedReleases === view &&
+      mountedWorkspace === workspaceID && opts.actionSeq === managerActionSeq && !managerActionQueue.length;
+    const patch = row => {
+      const releases = view.body.releases.slice();
+      releases[index] = row;
+      view.body = {...view.body, releases};
+      drawSnapshot(view.draw, JSON.stringify(view.body), view.detail, true);
+    };
+    try {
+      if (result?.release?.release_id === id && valid()) {
+        patch({...view.body.releases[index], release: result.release});
+      }
+      // Readiness and CI are computed outside the mutation's release object.
+      const fresh = await request("/api/releases/" + match[1] + "?zone=" + zone +
+        (workspaceID ? "&workspace_id=" + encodeURIComponent(workspaceID) : "") + "&async=1");
+      if (!valid()) return;
+      const row = fresh.releases?.find(item => item.release?.release_id === id);
+      if (row) patch(row);
+      else await refresh({...opts, screenOnly: true});
+    } catch (err) {
+      if (!valid()) return;
+      if (err.status === 401 || err.status === 403) fail(err);
+      else await refresh({...opts, screenOnly: true});
+    }
+  }
+
   async function postManagerAction(path, body, opts = {}) {
     const allowed = opts.workspaceAdmin ? (workspaceRole === "admin" && zone === "secure")
       : opts.workspaceCreate ? ["operator","admin"].includes(workspaceRole)
@@ -7225,19 +7354,27 @@
         dockFilledPath = "";
         if (typeof opts.onResult === "function") opts.onResult(res);
         // If more queued actions are waiting, defer refresh until the queue drains so rapid clicks stay responsive.
+        const refreshResult = () => {
+          const options = opts.nonBlockingRefresh
+            ? {silent: !opts.loudRefresh, nonBlocking: true, actionSeq: myActionSeq}
+            : {silent: !opts.loudRefresh, actionSeq: myActionSeq};
+          if (managerActionNeedsRefresh || location.pathname !== startPath) {
+            managerActionNeedsRefresh = false;
+            return refresh(options);
+          }
+          return refreshManagerResult(path, res, options);
+        };
         if (opts.nonBlockingRefresh) {
           if (managerActionQueue.length === 0) {
-            managerActionNeedsRefresh = false;
-            refresh(opts.loudRefresh ? {nonBlocking: true, actionSeq: myActionSeq} : {silent: true, nonBlocking: true, actionSeq: myActionSeq})
+            refreshResult()
               .then(() => { if (current === epoch) clearFormDirty(); })
               .catch(() => {});
           } else {
             managerActionNeedsRefresh = true;
           }
         } else if (managerActionQueue.length === 0) {
-          managerActionNeedsRefresh = false;
           dockFilledPath = "";
-          await refresh(opts.loudRefresh ? {} : {silent: true});
+          await refreshResult();
           if (current === epoch) clearFormDirty();
         } else {
           managerActionNeedsRefresh = true;
@@ -9698,7 +9835,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (progress.history) continue;
         const releaseRow = releases.get(target?.release_id);
         const upstream = releaseRow?.blocking_upstreams?.[target?.stage_id];
-        const outputs = (c.recent_outputs || []).filter(o => visible(o) && o.case_id === id)
+        const outputs = (c.output_statuses || c.recent_outputs || []).filter(o => visible(o) && o.case_id === id)
           .sort((a, b) => parseTime(b.created_at) - parseTime(a.created_at));
         const active = (c.active_runs || []).find(r => visible(r) && (!r.case_id || r.case_id === id));
         const recent = outputs[0];
@@ -9946,7 +10083,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (indicator) indicator.textContent = t("dashboard.loading", "Refreshing…");
     await Promise.all(Object.entries(reads).map(async ([key, path]) => {
       try {
-        const body = await request("/api/" + path, options);
+        const body = await request("/api/" + path + (key === "routines" ? "" : "&view=summary"), options);
         if ((body.zone && body.zone !== zone) || (workspaceID && body.workspace_id && body.workspace_id !== workspaceID)) {
           throw new Error("Scope changed");
         }
@@ -12606,7 +12743,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (!owner) filter("seat_id", text("owner"), scoped.map(r => r.seat));
       filter("status", text("status"), scoped.map(r => r.status));
       if (tab === "runs") filter("range", text("range"), ["24h","7d","30d"]);
-      if (!tab || (owner && tab === "cases")) {
+      if (!tab || tab === "cases") {
         const label = add(filterGroup, "label", "", "work-archive");
         const toggle = add(label, "md-checkbox", "");
         toggle.setAttribute("name", "include_archived");
@@ -27296,7 +27433,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             reportBtn.disabled = true;
             const seat = dockSeatId, current = epoch;
             try {
-              const data = await request("/api/cases?zone=" + encodeURIComponent(zone) + "&report_case=" + encodeURIComponent(msg.caseId));
+              const data = await request("/api/cases/" + encodeURIComponent(msg.caseId) + "?zone=" + encodeURIComponent(zone));
               if (current !== epoch) return;
               const entry = data.cases?.find(c => c.case_id === msg.caseId)?.recent_outputs?.find(o => o.output_id === msg.outputId && o.seat_id === seat);
               if (!entry || (msg.reportTruncated && !entry.report)) throw new Error(t("dock.reportMissing", "이 보고서를 불러올 수 없습니다."));

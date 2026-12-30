@@ -127,7 +127,7 @@ async function run() {
         steers.push({path:url.pathname, ws, zone:url.searchParams.get("zone"), data});
         return route.fulfill({json:{entry:{steer_id:"note-"+steers.length, directive:data.directive, ack_source:"queued_directive"}}});
       }
-      if (url.pathname === "/api/cases" && url.searchParams.get("report_case") === base.case_id) {
+      if (url.pathname === "/api/cases/" + encodeURIComponent(base.case_id)) {
         return route.fulfill({json:{cases:[{case_id:base.case_id,recent_outputs:[{output_id:"output-a", seat_id:seat, report:"Complete report from disk"}]}]}});
       }
       if (url.pathname.endsWith("/ask")) {

@@ -953,7 +953,7 @@
       if (!owner) filter("seat_id", text("owner"), scoped.map(r => r.seat));
       filter("status", text("status"), scoped.map(r => r.status));
       if (tab === "runs") filter("range", text("range"), ["24h","7d","30d"]);
-      if (!tab || (owner && tab === "cases")) {
+      if (!tab || tab === "cases") {
         const label = add(filterGroup, "label", "", "work-archive");
         const toggle = add(label, "md-checkbox", "");
         toggle.setAttribute("name", "include_archived");

@@ -62,7 +62,7 @@ func TestWorkspaceSquadMatrixExcludesNonWorkspaceSeats(t *testing.T) {
 
 	fetchTeamIDs := func(wsHeader string) []string {
 		t.Helper()
-		r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8570/api/cases?zone=secure", nil)
+		r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8570/api/cases?zone=secure&view=full", nil)
 		r.Header.Set("X-Nerv-Token", "mgr-tok")
 		if wsHeader != "" {
 			r.Header.Set("X-Nerv-Workspace", wsHeader)
