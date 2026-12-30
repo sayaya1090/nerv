@@ -30,7 +30,7 @@ async function checkKeyboardFocus(page, name) {
   assert.ok(await input.evaluate(el => el.matches(':focus')), name);
 }
 
-async function checkToggle(page, name, label, initial) {
+async function checkToggle(page, name, label, initial, checklist = false) {
   // The role must resolve to the native input inside MD3, including after a card redraw.
   const input = page.getByRole('checkbox', {name, exact: true});
   assert.ok(name);
@@ -38,15 +38,21 @@ async function checkToggle(page, name, label, initial) {
   assert.ok(await input.evaluate(el => el.matches('input[type=checkbox]')), name);
   assert.equal(await input.isChecked(), initial, name);
   const changes = await page.evaluate(() => window.releaseCheckboxChanges);
+  // Each checklist edit redraws the card optimistically and saves asynchronously.
+  // Wait for its successful save before targeting the next control. Never repeat a click.
+  const verify = async (step, expected) => {
+    if (checklist) {
+      await page.waitForFunction(count => window.checklistSaves === count, changes + step, {timeout: 5000});
+    }
+    assert.equal(await input.isChecked(), expected, name);
+    assert.equal(await page.evaluate(() => window.releaseCheckboxChanges), changes + step, name);
+  };
   await input.press('Space');
-  assert.equal(await input.isChecked(), !initial, name);
-  assert.equal(await page.evaluate(() => window.releaseCheckboxChanges), changes + 1, name);
+  await verify(1, !initial);
   await label.click();
-  assert.equal(await input.isChecked(), initial, name);
-  assert.equal(await page.evaluate(() => window.releaseCheckboxChanges), changes + 2, name);
+  await verify(2, initial);
   await input.click();
-  assert.equal(await input.isChecked(), !initial, name);
-  assert.equal(await page.evaluate(() => window.releaseCheckboxChanges), changes + 3, name);
+  await verify(3, !initial);
 }
 
 module.exports = async function checkReleaseCheckboxes(browser, url) {
@@ -58,10 +64,14 @@ module.exports = async function checkReleaseCheckboxes(browser, url) {
         await page.getByText('관리자로 체험', {exact: true}).click();
         await page.locator('.dash-actions').waitFor();
         await page.evaluate(() => {
+          window.checklistSaves = 0;
           const original = window.fetch;
           window.fetch = async (input, init) => {
             const response = await original(input, init);
-            if (!new URL(input.url || input, location.href).pathname.endsWith('/api/releases')) return response;
+            const path = new URL(input.url || input, location.href).pathname;
+            if (response.ok && init?.method === 'POST' && /\/api\/releases\/[^/]+\/milestones\/[^/]+$/.test(path)
+                && Array.isArray(JSON.parse(init.body).checklist)) window.checklistSaves++;
+            if (!path.endsWith('/api/releases')) return response;
             const data = await response.json();
             for (const row of data.releases) {
               row.release.back_merge_runs = [
@@ -132,7 +142,7 @@ module.exports = async function checkReleaseCheckboxes(browser, url) {
           await revealMilestoneCardByText(page, name);
           const row = page.locator('.milestone-board .ms-chk-item').filter({hasText: name});
           const initial = await row.evaluate(el => el.classList.contains('is-checked'));
-          await checkToggle(page, name, row.locator('.ms-chk-label'), initial);
+          await checkToggle(page, name, row.locator('.ms-chk-label'), initial, true);
         }
         // The board and dialog can show the same item at the same time.
         await revealMilestoneCardByText(page, names[0]);
