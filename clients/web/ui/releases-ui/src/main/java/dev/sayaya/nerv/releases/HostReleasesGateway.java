@@ -8,6 +8,9 @@ import dev.sayaya.nerv.bridge.Host;
 public final class HostReleasesGateway implements ReleasesGateway {
     @Override public void register(String screen, Host.Renderer renderer) { Host.register(screen, renderer); }
     @Override public boolean canManage() { return Host.canManage(); }
+    @Override public void backMergeAction(String path, String body, Host.JsonCallback done) {
+        Host.apiRequest("POST", path, body, done);
+    }
     @Override public void go(String path) { Host.go(path); }
     @Override public void syncURL(String path, boolean replace) { Host.syncURL(path, replace); }
     @Override public void onPageCleanup(Host.CleanupCallback fn) { Host.onPageCleanup(fn); }

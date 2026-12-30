@@ -82,6 +82,7 @@ public class Releases implements EntryPoint {
     }
     String selectedRepo = "";
     String selectedGraphStage = "";
+    boolean canManageBackMerge;
     String selectedGraphReleaseId = "";
     final BehaviorSubject<String> selectedStage$ = BehaviorSubject.behavior("");
     final BehaviorSubject<String> selectedRelease$ = BehaviorSubject.behavior("");
@@ -363,6 +364,9 @@ public class Releases implements EntryPoint {
         lastSource = source;
         lastDetail = detail == null ? "" : detail;
         JSONObject payload = parse(source);
+        // Workspace operators can run tests but back-merge actions require an admin.
+        canManageBackMerge = Releases.currentGateway.canManage() &&
+                (payload.get("can_manage_workspace_targets") == null || bool(payload, "can_manage_workspace_targets"));
         seatNames = obj(payload, "seat_names");
         List<JSONObject> releases = objects(payload, "releases");
         List<JSONObject> issues = objects(payload, "issues");

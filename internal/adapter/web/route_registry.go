@@ -1046,6 +1046,10 @@ var httpRouteDefs = []routeDef{
 		bind: func(s *Server) http.HandlerFunc { return s.handleDeployRelease },
 	},
 	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/back-merge/observe", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation, MinWorkspaceRole: WorkspaceRoleAdmin},
+		bind: func(s *Server) http.HandlerFunc { return s.handleBackMergeObserve },
+	},
+	{
 		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/back-merge/retry", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation, MinWorkspaceRole: WorkspaceRoleAdmin},
 		bind: func(s *Server) http.HandlerFunc { return s.handleBackMergeRetry },
 	},
