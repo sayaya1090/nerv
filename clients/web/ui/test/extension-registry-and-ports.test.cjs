@@ -970,3 +970,59 @@ public class Stage3PortMapperUnitTest {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('CASE-NERV-1304: resolveMenus groups injected workflow packages inside workflow section before organization/scope so 운영 흐름 header never duplicates', () => {
+  const { registry: R } = loadExtensionRegistry();
+  const serverMenus = [
+    { id: 'dashboard', path: '/dashboard', title: '대시보드' },
+    { id: 'inbox', path: '/inbox', title: '결정 수신함' },
+    { id: 'cases', path: '/work', title: '업무' },
+    { id: 'releases', path: '/releases', title: '릴리즈 및 배포' },
+    { id: 'hub', path: '/hub', title: '산출물 허브' },
+    { id: 'seats', path: '/companions', title: '컴패니언' },
+    { id: 'projects', path: '/projects', title: '프로젝트' }
+  ];
+
+  // Register a dynamic workflow plugin (same pattern as #1289 document_approval) and an organization plugin
+  R.registerPlugin({
+    id: 'document_approval',
+    order: 75,
+    route: { path: '/plugins/document-approval' },
+    menu: {
+      id: 'document_approval',
+      path: '/plugins/document-approval',
+      title: '문서 승인',
+      railGroup: 'workflow',
+      injectIfMissing: true,
+      order: 75
+    }
+  });
+  R.registerPlugin({
+    id: 'org_audit',
+    order: 76,
+    route: { path: '/plugins/org-audit' },
+    menu: {
+      id: 'org_audit',
+      path: '/plugins/org-audit',
+      title: '조직 감사',
+      railGroup: 'organization',
+      injectIfMissing: true,
+      order: 76
+    }
+  });
+
+  const resolved = R.resolveMenus(serverMenus);
+  const ids = resolved.map(m => m.id);
+  const groups = resolved.map(m => R.railGroupForMenu(m.pluginId || m.id));
+
+  // workflow items must all stay contiguous before organization, and organization before scope
+  assert.deepEqual(Array.from(ids), [
+    'dashboard', 'inbox', 'cases', 'releases', 'hub', 'document_approval',
+    'seats', 'org_audit',
+    'projects'
+  ]);
+
+  // Count group header transitions: workflow must appear exactly once
+  const groupHeaders = Array.from(groups).filter((g, i) => i === 0 || g !== groups[i - 1]);
+  assert.deepEqual(groupHeaders, ['workflow', 'organization', 'scope']);
+});
