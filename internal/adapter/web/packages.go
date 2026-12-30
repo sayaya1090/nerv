@@ -201,7 +201,15 @@ func (s *Server) packageAccessLocked(r *http.Request, scope port.FeatureScope, i
 			return
 		}
 		result := app.ResolveCapabilities(v.snap, nil)
-		if result.Next[id].Enabled && !slices.ContainsFunc(result.Issues, func(issue c.Issue) bool { return !issue.Warning && (issue.Feature == id || issue.Feature == "") }) {
+		// Legacy activation validates the entire selection. Managed packages
+		// have independent grants, but global errors still block every grant.
+		valid := result.Valid()
+		if p.managed {
+			valid = !slices.ContainsFunc(result.Issues, func(issue c.Issue) bool {
+				return !issue.Warning && (issue.Feature == id || issue.Feature == "")
+			})
+		}
+		if valid && result.Next[id].Enabled {
 			revision = v.cat.Revision
 		}
 	})

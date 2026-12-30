@@ -11,9 +11,9 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/documentapproval"
-	"github.com/sayaya1090/nerv/internal/adapter/features"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/capability"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -24,10 +24,8 @@ func TestDocumentPackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg, err := features.Builtins()
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The package must also work with no software-stage feature installed.
+	reg := new(capability.Registry)
 	effects := new(documentEffects)
 	svc := app.NewService(st, nil)
 	svc.WithRepositoryPorts(port.RepositoryPorts{Read: effects, History: effects, Checkout: effects})

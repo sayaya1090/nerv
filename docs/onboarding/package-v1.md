@@ -54,7 +54,7 @@ GET /api/capabilities?zone=secure&workspace_id=team 응답에서 승인된 패�
 
 - 기본 설치는 기존 범용 API의 viewer 조회와 admin 쓰기를 유지한다. 예를 들어 호스트 옵션 `-document-approval-workspaces=team`을 지정하면 노드의 범용 단계 API가 패키지 관리로 바뀐다. 이때 허용 목록 밖의 워크스페이스는 차단되므로 사용 중인 모든 대상 ID를 명시한다. 이 옵션은 기동 시 해당 범위에 workspace.read와 stage.write를 승인한다. 최초 활성화에는 secure 관리자의 별도 설정 저장이 필요하다.
 - GET `/api/capabilities?zone=secure&workspace_id=team`의 revision을 사용해 같은 주소에 PUT `{"contract_version":1,"expected_revision":"<revision>","changes":{"document-approval":{"enabled":true}}}`을 전송한다. #1202 요청은 변경하지 않는다.
-- 문서는 `/api/generic-stages`에서 생성하고 매 전이 후 패키지 read로 재조회한다. 검토 근거와 expected_revision이 필요하다. 승격은 문서 상태만 갱신한다.
+- 문서는 `/api/generic-stages`에서 생성하고 매 전이 후 패키지 read로 재조회한다. 검토 근거와 expected_revision이 필요하다. 승격은 문서 상태만 갱신한다. 패키지가 명령 경로를 소유하면 호스트가 현재 워크스페이스 관리자 권한과 등록 세대별 승인을 검사한다. 이 경로는 stages 기능이 없어도 동작하며 기존 API와 같은 전이 검증과 원장 동시성 검사를 거친다.
 - 해제 후 같은 서버에서 기존 경로로 우회할 수 없다. 설정 저장 시 command_path를 함께 기록해 재기동 후 패키지가 빠진 경우에도 해당 워크스페이스의 기존 경로를 차단한다. 재등록은 승인 세대를 갱신하므로 호스트가 다시 승인해야 보존된 문서를 읽을 수 있다.
 
 [API 회귀](../../internal/adapter/web/document_package_test.go)는 임시 JSONL과 모의 Git·배포 포트를 쓴다. [브라우저 회귀](../../clients/web/ui/test/document-package.cjs)는 실제 API와 등록소·로더에 최소 HTML 셸을 붙인다. clients/web/ui/test의 Playwright와 Chrome이 설치된 환경에서 다음 명령으로 실행한다.

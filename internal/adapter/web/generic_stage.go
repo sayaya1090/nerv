@@ -99,12 +99,10 @@ func (s *Server) genericStage(w http.ResponseWriter, r *http.Request, wc workspa
 			writeNoStoreJSON(w, 404, map[string]string{"error": "stage not found", "code": "generic_stage_not_found"})
 			return
 		}
+	} else if owner != "" {
+		state, err = s.svc.ChangePackageStage(r.Context(), ws, s.webActorID(r), cmd, authorized)
 	} else {
-		if owner != "" {
-			state, err = s.svc.ChangePackageStage(r.Context(), ws, s.webActorID(r), cmd, authorized)
-		} else {
-			state, err = s.svc.ChangeGenericStage(r.Context(), ws, s.webActorID(r), cmd)
-		}
+		state, err = s.svc.ChangeGenericStage(r.Context(), ws, s.webActorID(r), cmd)
 	}
 	switch {
 	case err == nil:
