@@ -119,8 +119,8 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 
 func TestToolsList_IncludesHighRiskApprovalTools(t *testing.T) {
 	tools := toolsList()
-	if len(tools) != 39 {
-		t.Fatalf("expected 39 MCP tools, got %d", len(tools))
+	if len(tools) != 40 {
+		t.Fatalf("expected 40 MCP tools, got %d", len(tools))
 	}
 	want := map[string]bool{
 		"request_protected_paths":     false,
@@ -167,6 +167,7 @@ func TestToolsList_ReadOnlyHintAnnotations(t *testing.T) {
 		"nerv_prometheus_query":   true,
 
 		// Mutating, approval-requesting, or UI side-effect tools must NOT declare readOnlyHint: true
+		"case_project_settings":         false,
 		"ask_operator":                  false,
 		"reply_operator":                false,
 		"request_protected_paths":       false,

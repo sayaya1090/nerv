@@ -611,6 +611,12 @@ var httpRouteDefs = []routeDef{
 		bind: func(s *Server) http.HandlerFunc { return s.handleRequestProtectedPaths },
 	},
 	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/cases/{caseID}/project-settings", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleAdmin, WorkspaceHandler: (*Server).wsMuxDelegate},
+		bind: func(s *Server) http.HandlerFunc { return s.handleCaseSettings },
+	}, {
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/project-settings", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation, MinWorkspaceRole: WorkspaceRoleAdmin},
+		bind: func(s *Server) http.HandlerFunc { return s.handleCaseSettings },
+	}, {
 		spec: RouteSpec{Method: http.MethodGet, Path: "/api/cases/{caseID}/dependencies", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer, WorkspaceHandler: (*Server).wsMuxDelegate},
 		bind: func(s *Server) http.HandlerFunc { return s.handleDependencies },
 	}, {
