@@ -223,38 +223,49 @@ async function loginDemo(page, origin) {
         sessionStorage.setItem('nerv.demo.initialPath', targetPath);
       }, urlPath);
       await loginDemo(page, origin);
+      await page.waitForTimeout(400);
       await page.evaluate((p) => {
         if (typeof window.go === 'function') window.go(p);
       }, urlPath);
-      await page.waitForTimeout(800);
+      await page.waitForTimeout(900);
       // Open real form on each cold-load URL so we measure actual .form-grid / .proj-form-grid row/col alignment
       if (urlPath === '/work/cases') {
-        const newCaseBtn = page.locator('#cases-new-cta-btn, button:has-text("새 케이스"), md-filled-button:has-text("새 케이스")').first();
-        if (await newCaseBtn.count() > 0) { await newCaseBtn.click(); await page.waitForTimeout(450); }
-        await page.evaluate(() => { document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; }); });
-        await page.waitForTimeout(200);
+        await page.evaluate(() => {
+          document.getElementById('cases-new-cta-btn')?.click();
+          document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; });
+        });
+        await page.waitForTimeout(400);
       } else if (urlPath === '/companions') {
-        const newSeatBtn = page.locator('button:has-text("컴패니언 등록"), md-filled-tonal-button:has-text("컴패니언 등록"), md-filled-button:has-text("컴패니언 등록")').first();
-        if (await newSeatBtn.count() > 0) { await newSeatBtn.click(); await page.waitForTimeout(450); }
-        await page.evaluate(() => { document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; }); });
-        await page.waitForTimeout(200);
+        await page.evaluate(() => {
+          const btn = [...document.querySelectorAll('#nerv-view md-filled-tonal-button, #nerv-view md-filled-button, #nerv-view button')]
+            .find(b => /컴패니언 등록|Register/i.test(b.textContent || ''));
+          if (btn) btn.click();
+          document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; });
+        });
+        await page.waitForTimeout(400);
       } else if (urlPath === '/hub') {
-        const docItem = page.locator('.hub-doc-row, .hub-tree-item, [data-doc-id]').first();
-        if (await docItem.count() > 0) { await docItem.click(); await page.waitForTimeout(400); }
-        const deriveBtn = page.locator('button:has-text("파생"), md-outlined-button:has-text("파생"), md-filled-tonal-button:has-text("파생")').first();
-        if (await deriveBtn.count() > 0) { await deriveBtn.click(); await page.waitForTimeout(400); }
-        await page.evaluate(() => { document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; }); });
-        await page.waitForTimeout(200);
+        await page.evaluate(() => {
+          const doc = document.querySelector('#nerv-view .hub-doc-row, #nerv-view .hub-tree-item, #nerv-view [data-doc-id]');
+          if (doc) doc.click();
+        });
+        await page.waitForTimeout(400);
+        await page.evaluate(() => {
+          const btn = [...document.querySelectorAll('#nerv-view md-outlined-button, #nerv-view md-filled-tonal-button, #nerv-view button')]
+            .find(b => /파생|Derive/i.test(b.textContent || ''));
+          if (btn) btn.click();
+          document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; });
+        });
+        await page.waitForTimeout(400);
       } else if (urlPath === '/settings') {
-        const accessTab = page.locator('md-primary-tab:has-text("접근"), md-primary-tab:has-text("운영 자원")').first();
-        if (await accessTab.count() > 0) { await accessTab.click(); await page.waitForTimeout(450); }
+        const resTab = page.locator('#nerv-view md-primary-tab').nth(1);
+        if (await resTab.count() > 0) { await resTab.click(); await page.waitForTimeout(500); }
         await page.evaluate(() => { document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; }); });
-        await page.waitForTimeout(200);
+        await page.waitForTimeout(300);
       } else if (urlPath === '/releases') {
-        const planBtn = page.locator('button:has-text("새 릴리즈 계획"), md-filled-button:has-text("새 릴리즈 계획")').first();
-        if (await planBtn.count() > 0) { await planBtn.click(); await page.waitForTimeout(500); }
+        await page.evaluate(() => { if (typeof window.go === 'function') window.go('/releases/new'); });
+        await page.waitForTimeout(700);
         await page.evaluate(() => { document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; }); });
-        await page.waitForTimeout(200);
+        await page.waitForTimeout(300);
       }
 
       const coldMetrics = await page.evaluate(() => {
