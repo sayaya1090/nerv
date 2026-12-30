@@ -310,6 +310,10 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		if err := ep.ValidateOpenCodex(); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		nextCfg.Endpoints[name] = ep
 	}
 	for _, ip := range req.Integrations {
