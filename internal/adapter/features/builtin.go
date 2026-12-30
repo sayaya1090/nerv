@@ -2,11 +2,38 @@
 package features
 
 import (
+	"context"
+
+	bundles "github.com/sayaya1090/nerv/clients/web/ui/packages"
 	"github.com/sayaya1090/nerv/internal/adapter/features/connector"
+	"github.com/sayaya1090/nerv/internal/adapter/features/releases"
 	"github.com/sayaya1090/nerv/internal/adapter/features/repository"
 	"github.com/sayaya1090/nerv/internal/adapter/features/stages"
 	c "github.com/sayaya1090/nerv/internal/core/capability"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
+
+// ReadModels supplies only scoped projections and never the store or credentials.
+type ReadModels interface {
+	FeatureInventory(string) port.FeatureInventory
+	ListProjects(zone.Zone) []delivery.Project
+	ListReleases(context.Context, zone.Zone) (map[string]delivery.Release, error)
+}
+
+func ModuleFactories() []func(ReadModels) port.BuiltinPackage {
+	return []func(ReadModels) port.BuiltinPackage{
+		func(m ReadModels) port.BuiltinPackage {
+			return repository.Package(m.FeatureInventory, bundles.Repository)
+		},
+		func(m ReadModels) port.BuiltinPackage {
+			return connector.Package(m.FeatureInventory, bundles.Connector)
+		},
+		func(m ReadModels) port.BuiltinPackage { return stages.Package(m.ListProjects, bundles.Stages) },
+		func(m ReadModels) port.BuiltinPackage { return releases.Package(m.ListReleases, bundles.Releases) },
+	}
+}
 
 // Builtins is the composition root shared by the CLI and web entry points.
 // Keep the v1 wire order explicit even when another provider is omitted.

@@ -18,9 +18,22 @@ import (
 // PullExternalConnector fetches open Issues and PRs from a registered connector and ingests them
 // as Thin Governance Envelopes within the connector's security Zone.
 func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncSummary, error) {
+	return s.PullWorkspaceConnector(ctx, "", name)
+}
+
+func (s *Service) PullWorkspaceConnector(ctx context.Context, wsID, name string) (SyncSummary, error) {
 	conn, err := s.resolveConnector(name)
 	if err != nil {
 		return SyncSummary{}, err
+	}
+	if wsID != "" {
+		ws, ok := s.Workspace(wsID)
+		if !ok || !slices.Contains(ws.Connectors, name) {
+			return SyncSummary{}, ErrCapabilityDenied
+		}
+	}
+	if !s.permits(conn.Zone(), wsID, port.ConnectorAccess) {
+		return SyncSummary{}, ErrCapabilityDenied
 	}
 	releaseSync, alreadyRunning := s.beginConnectorSync(conn.Name(), conn.Zone())
 	if alreadyRunning {
@@ -552,6 +565,9 @@ func (s *Service) PushExternalGovernanceStatus(ctx context.Context, connectorNam
 			return fmt.Errorf("%w: case %s (%s) cannot push status to %s connector %q",
 				zone.ErrZoneWriteDownDenied, c.ID, c.Zone, conn.Zone(), conn.Name())
 		}
+		if !s.permits(conn.Zone(), c.WorkspaceID, port.ConnectorAccess) {
+			return ErrCapabilityDenied
+		}
 		targetRef := strings.TrimSpace(c.ExternalRef)
 		if targetRef == "" {
 			issues, _ := s.ListIssues(ctx, c.Zone)
@@ -599,6 +615,9 @@ func (s *Service) PushExternalGovernanceStatus(ctx context.Context, connectorNam
 	if !zone.CanFlowDirect(iss.Zone, conn.Zone()) {
 		return fmt.Errorf("%w: issue %s (%s) cannot push status to %s connector %q",
 			zone.ErrZoneWriteDownDenied, iss.IssueID, iss.Zone, conn.Zone(), conn.Name())
+	}
+	if !s.permits(conn.Zone(), iss.WorkspaceID, port.ConnectorAccess) {
+		return ErrCapabilityDenied
 	}
 	targetRef := strings.TrimSpace(iss.ExternalRef)
 	if targetRef == "" && len(iss.ExternalPRRefs) > 0 {

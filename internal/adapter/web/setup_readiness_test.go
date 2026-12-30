@@ -17,9 +17,13 @@ import (
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
-func TestOnboardingV1(t *testing.T) {
+func TestOnboardingV1(t *testing.T)        { testOnboardingV1(t, false) }
+func TestOnboardingV1Managed(t *testing.T) { testOnboardingV1(t, true) }
+
+func testOnboardingV1(t *testing.T, managed bool) {
 	for _, initial := range []bool{true, false} {
 		path := "/api/workspaces/provision"
 		if initial {
@@ -46,7 +50,13 @@ func TestOnboardingV1(t *testing.T) {
 				t.Fatal(err)
 			}
 			svc.WithCapabilities(reg)
-			server, err := NewServer(svc, st, Config{Capabilities: reg, SessionToken: "mgr-tok", OpenToken: "other", UserFile: filepath.Join(state, "users.json"), ConfigPath: cfgPath, StateDir: state, EnableBootstrap: initial, AllowLoopbackConnectors: true})
+			var packages []port.BuiltinPackage
+			if managed {
+				for _, factory := range features.ModuleFactories() {
+					packages = append(packages, factory(svc))
+				}
+			}
+			server, err := NewServer(svc, st, Config{Packages: packages, Capabilities: reg, SessionToken: "mgr-tok", OpenToken: "other", UserFile: filepath.Join(state, "users.json"), ConfigPath: cfgPath, StateDir: state, EnableBootstrap: initial, AllowLoopbackConnectors: true})
 			if err != nil {
 				t.Fatal(err)
 			}

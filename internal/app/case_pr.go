@@ -22,6 +22,9 @@ import (
 // findPRConnectorForRepo returns an outbound-push, auto_pr-enabled GitHub/GitLab connector
 // whose target repository slug matches the local Git origin of repoID.
 func (s *Service) findPRConnectorForRepo(ctx context.Context, workspaceID, repoID string) (port.ExternalConnector, port.PullRequestCreator, bool) {
+	if !s.permits(zone.Secure, workspaceID, port.RepositoryAccess, port.ConnectorAccess) {
+		return nil, nil, false
+	}
 	pusher, ok := s.cells.(port.WorkBranchPusher)
 	if !ok {
 		return nil, nil, false
@@ -99,6 +102,9 @@ func (s *Service) deliverCasePR(
 	prCreator port.PullRequestCreator,
 	checks ...*postMergeCheck,
 ) (result port.CreatedPR, deliveryErr error) {
+	if !s.permits(c.Zone, c.WorkspaceID, port.RepositoryAccess, port.ConnectorAccess) {
+		return port.CreatedPR{}, ErrCapabilityDenied
+	}
 	var check *postMergeCheck
 	if len(checks) > 0 && checks[0] != nil {
 		copyCheck := *checks[0]

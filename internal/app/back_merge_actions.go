@@ -210,6 +210,9 @@ func (s *Service) stepBackMerge(ctx context.Context, r delivery.Release, force b
 }
 
 func (s *Service) stepBackMergeBy(ctx context.Context, r delivery.Release, force bool, requester string) error {
+	if !s.permits(r.Zone, r.WorkspaceID, port.ReleaseExecution, port.RepositoryAccess, port.ConnectorAccess) {
+		return ErrCapabilityDenied
+	}
 	if r.State != delivery.ReleaseBackMerging || r.BackMerge == nil {
 		return nil
 	}

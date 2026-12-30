@@ -564,7 +564,7 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 			result.ProjectID = pid
 			result.Approved = []string{}
 			code, field := stageConfigCheck(project, nextCfg, hasJoinPeer, seenStages[pid])
-			if code == "" && app.CheckStageCapabilities(s.capabilities, project.RepoID, nextCfg.Repos[project.RepoID] != "") != nil {
+			if code == "" && app.CheckStageCapabilities(s.setupRegistry(), project.RepoID, nextCfg.Repos[project.RepoID] != "") != nil {
 				code, field = "policy_conflict", "target_repo_id"
 			}
 			seenStages[pid] = true
@@ -633,7 +633,7 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		if allOK {
 			for i, result := range results {
 				p := bundle.Projects[result.ProjectID]
-				if app.CheckStageCI(s.capabilities, p, bundle.Workspaces[wsID], bundle.Connectors[p.CIConnector]) != nil {
+				if app.CheckStageCI(s.setupRegistry(), p, bundle.Workspaces[wsID], bundle.Connectors[p.CIConnector]) != nil {
 					results[i].report(i, stageDiagnostic{"policy_conflict", "fail", "ci_connector", "자동 관문에 필요한 커넥터 기능과 권한을 확인하세요."})
 					allOK = false
 				}
@@ -722,7 +722,7 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		}
 		for _, stage := range plan.Stages {
 			id := strings.TrimSpace(stage.TargetRepoID)
-			if app.CheckStageCapabilities(s.capabilities, id, validatedCfg.Repos[id] != "" && slices.Contains(validatedCfg.Workspaces[wsID].Repositories, id)) != nil {
+			if app.CheckStageCapabilities(s.setupRegistry(), id, validatedCfg.Repos[id] != "" && slices.Contains(validatedCfg.Workspaces[wsID].Repositories, id)) != nil {
 				writeJSONError(w, 409, "stage dependencies changed")
 				return
 			}

@@ -251,6 +251,9 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 			return delivery.Release{}, err
 		}
 		rel, ok := snap.releases[releaseID]
+		if ok && !s.permits(rel.Zone, rel.WorkspaceID, port.ReleaseExecution, port.StageExecution, port.RepositoryAccess) {
+			return delivery.Release{}, ErrCapabilityDenied
+		}
 		if !ok {
 			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
 		}
@@ -944,6 +947,9 @@ func (s *Service) rollbackRelease(ctx context.Context, releaseID, reason string,
 			return delivery.Release{}, err
 		}
 		rel, ok := snap.releases[releaseID]
+		if ok && !s.permits(rel.Zone, rel.WorkspaceID, port.ReleaseExecution, port.StageExecution, port.RepositoryAccess) {
+			return delivery.Release{}, ErrCapabilityDenied
+		}
 		if !ok {
 			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
 		}

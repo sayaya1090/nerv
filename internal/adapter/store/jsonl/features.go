@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
@@ -30,6 +31,25 @@ func (s *Store) ReadFeatures(ctx context.Context, scope port.FeatureScope) (port
 		return port.SettingsSnapshot{}, port.ErrSettingsUnavailable
 	}
 	return state, nil
+}
+
+// ManagedOperations returns ownership only. Approval tokens never leave the store.
+func (s *Store) ManagedOperations(ctx context.Context, node string) (map[port.PackageOperation]bool, error) {
+	state, err := s.ReadFeatures(ctx, port.FeatureScope{Node: node, Zone: zone.Secure, Workspace: port.PackagePolicyScope})
+	if err != nil || len(state.PackagePolicy) == 0 {
+		return nil, err
+	}
+	var installed map[string]struct{ Operation port.PackageOperation }
+	if json.Unmarshal(state.PackagePolicy, &installed) != nil || installed == nil {
+		return nil, port.ErrSettingsUnavailable
+	}
+	owners := map[port.PackageOperation]bool{}
+	for _, entry := range installed {
+		if entry.Operation != "" {
+			owners[entry.Operation] = true
+		}
+	}
+	return owners, nil
 }
 
 // Compare and replace the entire scope. Never publish an intermediate migration.

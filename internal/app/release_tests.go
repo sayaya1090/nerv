@@ -128,6 +128,9 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 	if !ok {
 		return errors.New("release not found")
 	}
+	if !s.permits(r.Zone, r.WorkspaceID, port.ReleaseExecution) {
+		return ErrCapabilityDenied
+	}
 	if !r.State.CanDeploy() {
 		return ErrReleaseFinalized
 	}
@@ -167,6 +170,9 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 		for _, m := range queues[mode] {
 			if !opts.matches(&r, m) {
 				continue
+			}
+			if mode == delivery.MilestoneModeCIAuto && !s.permits(r.Zone, r.WorkspaceID, port.ConnectorAccess, port.StageExecution) {
+				return ErrCapabilityDenied
 			}
 			control, err := runner.Run(ctx, s, &r, m, opts)
 			if control == stopRelease {
