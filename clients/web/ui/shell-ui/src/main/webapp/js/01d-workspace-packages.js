@@ -30,22 +30,40 @@
         if (spec.bundle_path !== prefix + "bundle.js" || spec.api_path !== prefix + "read") return;
         const registry = NervExtensionRegistry;
         const owned = [];
+        const localCleanups = [];
+        const rollback = () => {
+          for (const fn of localCleanups.splice(0)) {
+            try { fn(); } catch (_) { /* isolate cleanup failures */ }
+          }
+          if (typeof document !== "undefined" && document.head) {
+            document.head.querySelector(`style[data-nerv-pkg-style="${feature.id}"]`)?.remove();
+          }
+          owned.splice(0).forEach(id => registry.unregisterPlugin(id));
+        };
         try {
           if (token) await request(prefix + "module-session" + query, {credentials:"same-origin", skipEtag:true});
           if (!live()) return;
           const module = await import(BASE + spec.bundle_path + query);
           if (!live()) return;
-          // Track registrations even if activate throws after publishing the menu.
+          // Track registrations and subscriptions even if activate throws after publishing the menu.
           const dispose = module.activate({
             registerPlugin(desc) {
               if (!live() || !feature.ui_extension_ids.includes(desc.id) || desc.route?.path !== spec.route ||
                   desc.menu?.path !== spec.route || desc.menu.id !== desc.id) throw new Error("Invalid package entry");
+              if (Array.isArray(desc.route?.legacyPrefixes)) {
+                for (const lp of desc.route.legacyPrefixes) {
+                  if (!registry.isSafeSameOriginPath(lp)) throw new Error("Invalid legacy prefix");
+                }
+              }
               registry.registerPlugin(desc);
               owned.push(desc.id);
             },
             unregisterPlugin(id) { if (owned.includes(id)) registry.unregisterPlugin(id); }
           }, feature, {
             workspaceID:ws, lang,
+            onCleanup(fn) {
+              if (typeof fn === "function") localCleanups.push(fn);
+            },
             async request(path, options = {}) {
               if (!live() || !/^\/api\/[a-z0-9._/-]+$/.test(path) || path.includes("..")) throw new Error("Invalid package request");
               const read = path === spec.api_path && !options.method;
@@ -54,7 +72,7 @@
                 return await request(path + (read ? query : scope), {...options, skipEtag:true});
               } catch (err) {
                 if (live() && [401,403,404].includes(err.status)) {
-                  owned.forEach(id => registry.unregisterPlugin(id));
+                  rollback();
                 }
                 throw err;
               }
@@ -62,16 +80,19 @@
           });
           if (typeof dispose !== "function" || !owned.length) throw new Error("Invalid package lifecycle");
           cleanups.push(() => {
-            try { dispose(); } finally { owned.forEach(id => registry.unregisterPlugin(id)); }
+            try { dispose(); } finally { rollback(); }
           });
         } catch (_) {
-          owned.forEach(id => registry.unregisterPlugin(id));
+          rollback();
         }
       }));
     }
     async function reload() {
       await sync();
-      if (zone && appPath().startsWith("/plugins/")) render({silent:true});
+      if (zone && (appPath().startsWith("/plugins/") ||
+          (typeof NervExtensionRegistry !== "undefined" && NervExtensionRegistry.isPackageOwnedPath?.(appPath())))) {
+        render({silent:true});
+      }
     }
     return {sync, clear, reload};
   })();
