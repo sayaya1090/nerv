@@ -236,31 +236,74 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
       }
     }
 
-    // Additional screen verification: /work/routines (routine card actions + external link icons) on desktop & mobile
-    for (const rCfg of [
-      { routePath: '/work/routines', width: 1440, height: 900, theme: 'dark', lang: 'ko', tag: 'routines-desktop-1440-dark-ko' },
-      { routePath: '/work/routines', width: 390, height: 844, theme: 'light', lang: 'en', tag: 'routines-mobile-390-light-en' }
+    // Additional screen verification: /work/routines across ALL 8 combos (desktop/mobile x dark/light x KO/EN)
+    const routinesResults = [];
+    for (const vp of [
+      { width: 1440, height: 900, vpTag: 'desktop-1440' },
+      { width: 390, height: 844, vpTag: 'mobile-390' }
     ]) {
-      const { context, page } = await openScreen(browser, rCfg);
-      try {
-        await page.waitForSelector('.work-links svg.fa-icon', { timeout: 8000 });
-        const rr = await page.evaluate((vw) => {
-          const icons = [...document.querySelectorAll('#nerv-view svg.fa-icon')];
-          const names = [...new Set(icons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))];
-          const clipped = icons.filter(s => s.getBoundingClientRect().width > 0 && s.getBoundingClientRect().right > vw + 1).length;
-          return { overflowX: document.documentElement.scrollWidth > window.innerWidth + 1, names, clipped };
-        }, rCfg.width);
-        assert.equal(rr.overflowX, false, `[${rCfg.tag}] must not overflow horizontally`);
-        assert.equal(rr.clipped, 0, `[${rCfg.tag}] icons must not clip`);
-        for (const expected of ['compass-drafting', 'bolt', 'clock', 'trash-can', 'arrow-up-right-from-square']) {
-          assert.ok(rr.names.some(n => n.includes(expected)), `[${rCfg.tag}] /work/routines must render ${expected} icon, got ${rr.names.join(', ')}`);
+      for (const theme of ['dark', 'light']) {
+        for (const lang of ['ko', 'en']) {
+          const rCfg = {
+            routePath: '/work/routines',
+            width: vp.width,
+            height: vp.height,
+            theme,
+            lang,
+            tag: `routines-${vp.vpTag}-${theme}-${lang}`
+          };
+          const { context, page } = await openScreen(browser, rCfg);
+          try {
+            await page.waitForSelector('.work-links svg.fa-icon', { timeout: 8000 });
+            const rr = await page.evaluate((vw) => {
+              const icons = [...document.querySelectorAll('#nerv-view svg.fa-icon')];
+              const visible = icons.filter(s => { const r = s.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+              const names = [...new Set(icons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))];
+              const missingAria = icons.filter(s => s.getAttribute('aria-hidden') !== 'true' && !s.getAttribute('aria-label')).length;
+              const clipped = visible.filter(s => s.getBoundingClientRect().right > vw + 1).length;
+              const badSizes = [];
+              for (const s of visible) {
+                const w = Math.round(s.getBoundingClientRect().width);
+                if (s.classList.contains('fa-icon--xs') && w !== 12) badSizes.push(`xs:${w}`);
+                else if (s.classList.contains('fa-icon--sm') && w !== 14) badSizes.push(`sm:${w}`);
+                else if (s.classList.contains('fa-icon--md') && w !== 16) badSizes.push(`md:${w}`);
+              }
+              const badAlign = [];
+              for (const c of document.querySelectorAll('#nerv-view .has-fa-icon, #nerv-view .nerv-icon-inline')) {
+                const cs = getComputedStyle(c);
+                if (cs.display.includes('flex') && cs.alignItems !== 'center') badAlign.push(c.className);
+              }
+              return {
+                overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+                iconCount: icons.length,
+                visibleCount: visible.length,
+                missingAria,
+                clipped,
+                badSizes,
+                badAlign,
+                names
+              };
+            }, rCfg.width);
+            assert.equal(rr.overflowX, false, `[${rCfg.tag}] must not overflow horizontally`);
+            assert.equal(rr.missingAria, 0, `[${rCfg.tag}] decorative icons must set aria-hidden="true"`);
+            assert.equal(rr.clipped, 0, `[${rCfg.tag}] icons must not clip`);
+            assert.deepEqual(rr.badSizes, [], `[${rCfg.tag}] icon token sizes must match 12/14/16px`);
+            assert.deepEqual(rr.badAlign, [], `[${rCfg.tag}] icon containers must align-items:center`);
+            for (const expected of ['compass-drafting', 'bolt', 'clock', 'trash-can', 'arrow-up-right-from-square']) {
+              assert.ok(rr.names.some(n => n.includes(expected)), `[${rCfg.tag}] /work/routines must render ${expected} icon, got ${rr.names.join(', ')}`);
+            }
+            routinesResults.push({ tag: rCfg.tag, ...rr });
+            if (CAPTURE_DIR) {
+              await page.screenshot({ path: path.join(CAPTURE_DIR, `case-1401-after-${rCfg.tag}.png`) });
+            }
+          } finally {
+            await context.close();
+          }
         }
-        if (CAPTURE_DIR) {
-          await page.screenshot({ path: path.join(CAPTURE_DIR, `case-1401-after-${rCfg.tag}.png`) });
-        }
-      } finally {
-        await context.close();
       }
+    }
+    if (CAPTURE_DIR) {
+      fs.writeFileSync(path.join(CAPTURE_DIR, 'routines-8combos-report.json'), JSON.stringify(routinesResults, null, 2));
     }
 
     // Full 14-screen + modal + stage form + settings sub-tabs + agent-dock audit when build/demo is present
@@ -351,7 +394,7 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
           assert.equal(loginStat.clipped, 0, `[demo 00-login ${vp.name}/${vp.theme}/${vp.lang}] clipped`);
           assert.ok(loginStat.iconCount >= 2, `[demo 00-login ${vp.name}/${vp.theme}/${vp.lang}] expected >=2 Sharp icons, got ${loginStat.iconCount}`);
           fullReport.screens.push({ id: '00-login', viewport: vp.name, theme: vp.theme, lang: vp.lang, ...loginStat });
-          if (CAPTURE_DIR && isBaselineCond) await page.screenshot({ path: path.join(CAPTURE_DIR, `demo-00-login-${vp.name}.png`) });
+          if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, `demo-00-login-${vp.name}-${vp.theme}-${vp.lang}.png`) });
           fullScreenCount++;
 
           // Authenticate into demo workspace
@@ -405,7 +448,7 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
             }
             assert.ok(stat.iconCount >= 1, `[demo ${sc.id} ${vp.name}/${vp.theme}/${vp.lang}] expected >=1 Sharp icon in #nerv-view`);
             fullReport.screens.push({ id: sc.id, viewport: vp.name, theme: vp.theme, lang: vp.lang, ...stat });
-            if (CAPTURE_DIR && isBaselineCond) await page.screenshot({ path: path.join(CAPTURE_DIR, `demo-${sc.id}-${vp.name}.png`) });
+            if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, `demo-${sc.id}-${vp.name}-${vp.theme}-${vp.lang}.png`) });
             if (isBaselineCond && !vp.mobile && sc.id === '08-releases') {
               await page.waitForSelector('.ms-detail-open-btn', { timeout: 6000 });
               await page.evaluate(() => document.querySelector('.ms-detail-open-btn')?.click());
@@ -572,7 +615,47 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
             for (const reqIcon of ['arrow-left', 'arrow-right', 'brands:github', 'brands:gitlab']) {
               assert.ok(ob.names.some(n => n.includes(reqIcon)), `[${tag}] onboarding must render ${reqIcon}, got ${ob.names.join(', ')}`);
             }
-            onboardingResults.push({ tag, ...ob });
+            // Step through onboarding wizard steps via #provision-stepper buttons and verify each step header & nav buttons
+            const stepWalk = await page.evaluate(async (vw) => {
+              const stepBtns = [...document.querySelectorAll('#provision-stepper button')];
+              const visited = [];
+              for (let i = 0; i < stepBtns.length; i++) {
+                stepBtns[i].click();
+                await new Promise(r => setTimeout(r, 80));
+                const aside = document.getElementById('provision-aside-step-title');
+                const asideIcon = aside?.querySelector('svg.fa-icon')?.getAttribute('data-fa-icon') || '';
+                const prevIcon = document.querySelector('#provision-prev-btn svg.fa-icon')?.getAttribute('data-fa-icon') || '';
+                const nextIcon = document.querySelector('#provision-next-btn svg.fa-icon')?.getAttribute('data-fa-icon') || '';
+                const ovIcons = [...document.querySelectorAll('#nerv-provision-overlay svg.fa-icon')].filter(s => {
+                  const r = s.getBoundingClientRect();
+                  return r.width > 0 && r.height > 0;
+                });
+                const clipped = ovIcons.filter(s => s.getBoundingClientRect().right > vw + 1).length;
+                visited.push({
+                  stepIndex: i + 1,
+                  label: (stepBtns[i].textContent || '').trim(),
+                  asideTitle: (aside?.textContent || '').trim(),
+                  asideIcon,
+                  prevIcon,
+                  nextIcon,
+                  visibleIcons: ovIcons.length,
+                  clipped,
+                  overflowX: document.documentElement.scrollWidth > window.innerWidth + 1
+                });
+              }
+              return visited;
+            }, vp.width);
+            assert.ok(stepWalk.length >= 4, `[${tag}] expected >=4 onboarding steps walked, got ${stepWalk.length}`);
+            for (const st of stepWalk) {
+              assert.equal(st.overflowX, false, `[${tag} step ${st.stepIndex}] overflowX`);
+              assert.equal(st.clipped, 0, `[${tag} step ${st.stepIndex}] clipped`);
+              assert.ok(st.asideIcon.length > 0, `[${tag} step ${st.stepIndex}] asideStepTitle must render Sharp icon`);
+              assert.ok(st.prevIcon.includes('arrow-left'), `[${tag} step ${st.stepIndex}] prevBtn must render arrow-left`);
+              assert.ok(st.nextIcon.includes('arrow-right'), `[${tag} step ${st.stepIndex}] nextBtn must render arrow-right`);
+            }
+            const distinctAsideIcons = [...new Set(stepWalk.map(s => s.asideIcon))];
+            assert.ok(distinctAsideIcons.length >= 3, `[${tag}] expected >=3 distinct step header icons across onboarding steps, got ${distinctAsideIcons.join(', ')}`);
+            onboardingResults.push({ tag, ...ob, stepsWalked: stepWalk.length, distinctAsideIcons, visitedSteps: stepWalk });
             if (CAPTURE_DIR) {
               await page.screenshot({ path: path.join(CAPTURE_DIR, `case-1401-after-${tag}.png`) });
             }
