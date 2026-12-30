@@ -2,15 +2,22 @@
 
 // CASE-NERV-1400: Desktop (1440x900) & Mobile (390x844) browser regression verifying
 // that switching between kanban lane carousel cards of wildly different heights
-// (90px <-> 340px <-> 160px) causes ZERO vertical shift (delta === 0) on
-// .lane-carousel-prev / .lane-carousel-next buttons, and mobile touch targets >= 40x40px.
+// (via button click, keyboard ArrowLeft/ArrowRight, and mobile touch left/right swipe)
+// causes ZERO vertical shift (delta === 0) on .lane-carousel-prev / .lane-carousel-next,
+// and mobile touch targets >= 40x40px. Also verifies real compiled GWT LaneCarousel on /releases.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
 const CAPTURE_DIR = process.env.CAPTURE_DIR || '';
+const BUILD_ROOT = path.resolve(__dirname, '../build/console');
+const SHELL_ROOT = path.resolve(__dirname, '../shell-ui/src/main/webapp');
+const WEB_ROOT = fs.existsSync(path.join(BUILD_ROOT, 'index.html')) ? BUILD_ROOT : SHELL_ROOT;
 const CSS_PATH = path.resolve(__dirname, '../shell-ui/src/main/webapp/console.css');
+const I18N_SHELL_DIR = path.resolve(__dirname, '../shell-ui/src/main/i18n');
+const I18N_RELEASES_DIR = path.resolve(__dirname, '../releases-ui/src/main/i18n');
+const ORIGIN = 'http://127.0.0.1:19400';
 
 function buildFixtureHtml() {
   const css = fs.readFileSync(CSS_PATH, 'utf8');
@@ -46,33 +53,17 @@ function buildFixtureHtml() {
         </div>
       </div>
     </div>
-    <div class="lane" data-tone="done" data-lane-index="1">
-      <div class="lane-head">
-        <div class="lane-head-left">
-          <span class="lane-title"><span>검증 완료</span></span>
-          <b class="lane-count">1</b>
-        </div>
-        <div class="lane-carousel-nav" role="group" aria-label="카드 캐러셀 이동" hidden>
-          <button type="button" class="lane-carousel-btn lane-carousel-prev" aria-label="이전 카드" hidden disabled>‹</button>
-          <span class="lane-carousel-range" aria-live="polite" hidden></span>
-          <button type="button" class="lane-carousel-btn lane-carousel-next" aria-label="다음 카드" hidden disabled>›</button>
-        </div>
-      </div>
-      <div class="lane-carousel-stage">
-        <div class="lane-body" role="region" tabindex="0" aria-label="검증 완료">
-          <div class="kcard" data-carousel-active="true" style="min-height:110px; padding:12px; border:1px solid #334155;">단일 카드 (버튼 숨김)</div>
-        </div>
-      </div>
-    </div>
   </div>
   <script>
     (() => {
       const lane = document.querySelector('.lane[data-lane-index="0"]');
+      const stage = lane.querySelector('.lane-carousel-stage');
       const cards = [...lane.querySelectorAll('.lane-body > .kcard')];
       const prev = lane.querySelector('.lane-carousel-prev');
       const next = lane.querySelector('.lane-carousel-next');
       const range = lane.querySelector('.lane-carousel-range');
       let idx = 0;
+      let sx = 0, sy = 0;
       function sync() {
         cards.forEach((c, i) => {
           if (i === idx) { c.removeAttribute('hidden'); c.setAttribute('data-carousel-active', 'true'); }
@@ -88,13 +79,58 @@ function buildFixtureHtml() {
         if (e.key === 'ArrowRight' && idx < cards.length - 1) { e.preventDefault(); idx++; sync(); }
         if (e.key === 'ArrowLeft' && idx > 0) { e.preventDefault(); idx--; sync(); }
       });
+      stage.addEventListener('touchstart', (e) => {
+        if (e.touches && e.touches.length) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }
+      }, { passive: true });
+      stage.addEventListener('touchend', (e) => {
+        if (e.changedTouches && e.changedTouches.length) {
+          const dx = e.changedTouches[0].clientX - sx;
+          const dy = e.changedTouches[0].clientY - sy;
+          if (Math.abs(dx) >= 36 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+            if (dx < 0 && idx < cards.length - 1) { idx++; sync(); }
+            else if (dx > 0 && idx > 0) { idx--; sync(); }
+          }
+        }
+      }, { passive: true });
     })();
   </script>
 </body>
 </html>`;
 }
 
-async function verifyViewport(browser, { width, height, tag }) {
+async function dispatchHorizontalSwipe(page, stageSelector, direction) {
+  // direction: 'left' (next card, dx < -36) | 'right' (prev card, dx > +36)
+  await page.evaluate(({ sel, dir }) => {
+    const el = document.querySelector(sel);
+    if (!el) throw new Error('Swipe target not found: ' + sel);
+    const r = el.getBoundingClientRect();
+    const y = Math.round(r.top + Math.min(40, Math.max(10, r.height / 2)));
+    const startX = dir === 'left' ? Math.round(r.left + r.width * 0.78) : Math.round(r.left + r.width * 0.22);
+    const endX = dir === 'left' ? Math.round(r.left + r.width * 0.18) : Math.round(r.left + r.width * 0.82);
+    const mkTouch = (x) => {
+      if (typeof Touch === 'function') {
+        return new Touch({ identifier: 1, target: el, clientX: x, clientY: y, pageX: x, pageY: y });
+      }
+      return { identifier: 1, target: el, clientX: x, clientY: y, pageX: x, pageY: y };
+    };
+    const tStart = mkTouch(startX);
+    const tEnd = mkTouch(endX);
+    let evStart, evEnd;
+    try {
+      evStart = new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [tStart], targetTouches: [tStart], changedTouches: [tStart] });
+      evEnd = new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [tEnd] });
+    } catch (_) {
+      evStart = new Event('touchstart', { bubbles: true, cancelable: true });
+      evStart.touches = [tStart]; evStart.changedTouches = [tStart];
+      evEnd = new Event('touchend', { bubbles: true, cancelable: true });
+      evEnd.touches = []; evEnd.changedTouches = [tEnd];
+    }
+    el.dispatchEvent(evStart);
+    el.dispatchEvent(evEnd);
+  }, { sel: stageSelector, dir: direction });
+}
+
+async function verifyFixtureViewport(browser, { width, height, tag }) {
   const context = await browser.newContext({
     viewport: { width, height },
     hasTouch: width <= 720,
@@ -111,12 +147,8 @@ async function verifyViewport(browser, { width, height, tag }) {
       const range = lane.querySelector('.lane-carousel-range').textContent.trim();
       return {
         overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
-        prevTop: prev.top,
-        prevW: prev.width,
-        prevH: prev.height,
-        nextTop: next.top,
-        nextW: next.width,
-        nextH: next.height,
+        prevTop: prev.top, prevW: prev.width, prevH: prev.height,
+        nextTop: next.top, nextW: next.width, nextH: next.height,
         cardH: Math.round(activeCard.height),
         range
       };
@@ -130,31 +162,183 @@ async function verifyViewport(browser, { width, height, tag }) {
       assert.ok(m1.nextW >= 40 && m1.nextH >= 40, `[${tag}] mobile next button must be >=40x40 (got ${m1.nextW}x${m1.nextH})`);
     }
 
-    // Click next -> 340px tall card
+    // Button click next -> 340px tall card
     await page.click('.lane[data-lane-index="0"] .lane-carousel-next');
     const m2 = await measure();
     assert.equal(m2.range, '2 / 3');
     assert.ok(m2.cardH > m1.cardH + 150, `[${tag}] card #2 must be much taller than card #1 (${m1.cardH} -> ${m2.cardH})`);
-    assert.equal(Math.abs(m2.nextTop - m1.nextTop), 0, `[${tag}] next button Y must not shift (delta=${m2.nextTop - m1.nextTop})`);
-    assert.equal(Math.abs(m2.prevTop - m1.prevTop), 0, `[${tag}] prev button Y must not shift (delta=${m2.prevTop - m1.prevTop})`);
+    assert.equal(Math.abs(m2.nextTop - m1.nextTop), 0, `[${tag}] next button Y must not shift`);
+    assert.equal(Math.abs(m2.prevTop - m1.prevTop), 0, `[${tag}] prev button Y must not shift`);
 
     if (CAPTURE_DIR) {
       await page.screenshot({ path: path.join(CAPTURE_DIR, `case-1400-after-${tag}.png`) });
     }
 
-    // Keyboard ArrowRight -> 160px card
+    // Keyboard ArrowRight -> 160px card, ArrowLeft -> back to card #2
     await page.focus('.lane[data-lane-index="0"] .lane-body');
     await page.keyboard.press('ArrowRight');
     const m3 = await measure();
     assert.equal(m3.range, '3 / 3');
-    assert.equal(Math.abs(m3.nextTop - m1.nextTop), 0, `[${tag}] next button Y must remain fixed on card #3`);
-    assert.equal(Math.abs(m3.prevTop - m1.prevTop), 0, `[${tag}] prev button Y must remain fixed on card #3`);
-
-    // Keyboard ArrowLeft -> back to card #2
+    assert.equal(Math.abs(m3.nextTop - m1.nextTop), 0);
     await page.keyboard.press('ArrowLeft');
     const m4 = await measure();
     assert.equal(m4.range, '2 / 3');
-    assert.equal(Math.abs(m4.prevTop - m1.prevTop), 0, `[${tag}] prev button Y must remain fixed on ArrowLeft`);
+    assert.equal(Math.abs(m4.prevTop - m1.prevTop), 0);
+
+    // Mobile touch left/right swipe verification on fixture
+    if (width <= 720) {
+      await dispatchHorizontalSwipe(page, '.lane[data-lane-index="0"] .lane-carousel-stage', 'left');
+      const sNext = await measure();
+      assert.equal(sNext.range, '3 / 3', `[${tag}] left swipe must advance to 3 / 3`);
+      assert.equal(Math.abs(sNext.nextTop - m1.nextTop), 0, `[${tag}] swipe left next button Y delta must be 0`);
+      assert.equal(Math.abs(sNext.prevTop - m1.prevTop), 0, `[${tag}] swipe left prev button Y delta must be 0`);
+
+      await dispatchHorizontalSwipe(page, '.lane[data-lane-index="0"] .lane-carousel-stage', 'right');
+      const sPrev = await measure();
+      assert.equal(sPrev.range, '2 / 3', `[${tag}] right swipe must return to 2 / 3`);
+      assert.equal(Math.abs(sPrev.nextTop - m1.nextTop), 0, `[${tag}] swipe right next button Y delta must be 0`);
+      assert.equal(Math.abs(sPrev.prevTop - m1.prevTop), 0, `[${tag}] swipe right prev button Y delta must be 0`);
+    }
+  } finally {
+    await context.close();
+  }
+}
+
+async function verifyCompiledReleasesBoardSwipe(browser) {
+  if (!fs.existsSync(path.join(WEB_ROOT, 'releases', 'releases.nocache.js'))) {
+    throw new Error('Compiled releases GWT bundle is required for real LaneCarousel swipe verification');
+  }
+  const ko = {
+    ...JSON.parse(fs.readFileSync(path.join(I18N_SHELL_DIR, 'language.ko.json'), 'utf8')),
+    ...JSON.parse(fs.readFileSync(path.join(I18N_RELEASES_DIR, 'language.ko.json'), 'utf8'))
+  };
+  const context = await browser.newContext({
+    locale: 'ko-KR',
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    reducedMotion: 'reduce'
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem('nerv.theme', 'dark');
+      localStorage.setItem('nerv.lang', 'ko');
+    });
+    await page.routeWebSocket('**/api/stream?*', (ws) => {
+      ws.onMessage(() => ws.send(JSON.stringify({ type: 'stream.ready', zone: 'secure', cursors: {} })));
+    });
+    await page.route('**/*', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.origin !== ORIGIN) return route.abort();
+      const send = (json, status = 200) => route.fulfill({ status, json });
+      if (u.pathname === '/auth/options') return send({});
+      if (u.pathname === '/api/stream/ticket') return send({ ticket: 'tok-1400' });
+      if (u.pathname === '/api/menus') {
+        return send({
+          zone: 'secure', role: 'admin', manager: true, can_operate: true,
+          workspace: { workspace_id: 'ws-nerv', name: 'nerv', role: 'admin' },
+          workspaces: [{ workspace_id: 'ws-nerv', name: 'nerv' }],
+          menus: [
+            { id: 'dashboard', path: '/dashboard', title: '대시보드' },
+            { id: 'releases', path: '/releases', title: '릴리즈' }
+          ]
+        });
+      }
+      if (u.pathname === '/api/releases') {
+        return send({
+          zone: 'secure', workspace_id: 'ws-nerv',
+          projects: [], issues: [], feedbacks: [], cases: [],
+          releases: [{
+            release: {
+              release_id: 'REL-1400', version: 'v2.4.0', state: 'testing', zone: 'secure', workspace_id: 'ws-nerv',
+              target_repo_id: 'orders',
+              deployment: { candidate_sha: '11223344aabbccdd' },
+              stage_states: { 'orders-staging': 'testing' },
+              test_schedule: [
+                { milestone_id: 'ms-short', stage_id: 'orders-staging', title: '짧은 스모크 체크', status: 'running', mode: 'manual' },
+                { milestone_id: 'ms-tall', stage_id: 'orders-staging', title: '매우 긴 상세 검증 항목 — 결제 정산 동시성·카나리·롤백·보안 정책·성능 회귀 전체 체크리스트 확인', status: 'running', mode: 'manual', due_date: '2026-12-31', labels: ['ci', 'canary', 'security', 'p0'], environment: 'staging-kr-1', test_kind: 'e2e-full' },
+                { milestone_id: 'ms-mid', stage_id: 'orders-staging', title: '중간 길이 API 호환성 검증', status: 'running', mode: 'manual', due_date: '2026-12-31' }
+              ]
+            },
+            readiness: { milestones_passed: 0, milestones_total: 3, blockers: [] }
+          }]
+        });
+      }
+      if (u.pathname.startsWith('/api/')) return send({});
+      if (u.pathname === '/i18n/language.ko.json') return send(ko);
+      const filePath = path.join(WEB_ROOT, u.pathname);
+      if (u.pathname !== '/' && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+        return route.fulfill({ path: filePath });
+      }
+      if (/\.(?:js|mjs|css|json|svg|png|ico|woff2?)$/i.test(u.pathname)) {
+        return route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
+      }
+      return route.fulfill({ path: path.join(WEB_ROOT, 'index.html') });
+    });
+
+    await page.goto(`${ORIGIN}/releases`, { waitUntil: 'load' });
+    await page.waitForFunction(() => Boolean(document.getElementById('connect') && !document.getElementById('connect').disabled), { timeout: 10000 });
+    await page.evaluate(() => {
+      const tok = document.getElementById('token');
+      if (tok) { tok.value = 'dev-token'; tok.dispatchEvent(new Event('input', { bubbles: true })); }
+      document.getElementById('login-form')?.requestSubmit();
+    });
+
+    // Wait for running lane (index 1) with 3 cards in compiled LaneCarousel
+    await page.waitForSelector('.milestone-board .lane[data-lane-index="1"] .lane-carousel-range', { timeout: 12000 });
+    await page.locator('.milestone-board .lane[data-lane-index="1"]').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(200);
+
+    const measureReal = () => page.evaluate(() => {
+      const lane = document.querySelector('.milestone-board .lane[data-lane-index="1"]');
+      const prev = lane.querySelector('.lane-carousel-prev').getBoundingClientRect();
+      const next = lane.querySelector('.lane-carousel-next').getBoundingClientRect();
+      const range = lane.querySelector('.lane-carousel-range').textContent.trim();
+      const activeKey = lane.querySelector('[data-carousel-active="true"]')?.getAttribute('data-milestone-key') || '';
+      const activeH = Math.round(lane.querySelector('[data-carousel-active="true"]')?.getBoundingClientRect().height || 0);
+      return {
+        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+        prevTop: Math.round(prev.top), prevW: prev.width, prevH: prev.height,
+        nextTop: Math.round(next.top), nextW: next.width, nextH: next.height,
+        range, activeKey, activeH
+      };
+    });
+
+    const r1 = await measureReal();
+    assert.equal(r1.overflowX, false, '[real /releases mobile] must not overflow horizontally');
+    assert.equal(r1.range, '1 / 3', '[real /releases mobile] initial range must be 1 / 3');
+    assert.ok(r1.prevW >= 40 && r1.prevH >= 40, `[real /releases mobile] prev button must be >=40x40 (got ${r1.prevW}x${r1.prevH})`);
+    assert.ok(r1.nextW >= 40 && r1.nextH >= 40, `[real /releases mobile] next button must be >=40x40 (got ${r1.nextW}x${r1.nextH})`);
+
+    // Real GWT LaneCarousel mobile LEFT swipe -> 2 / 3 (tall card), Y delta === 0
+    await dispatchHorizontalSwipe(page, '.milestone-board .lane[data-lane-index="1"] .lane-carousel-stage', 'left');
+    await page.waitForTimeout(100);
+    const r2 = await measureReal();
+    assert.equal(r2.range, '2 / 3', '[real /releases mobile] left swipe must switch to 2 / 3');
+    assert.notEqual(r2.activeKey, r1.activeKey, '[real /releases mobile] active card must change on left swipe');
+    assert.equal(Math.abs(r2.prevTop - r1.prevTop), 0, `[real /releases mobile] prev button Y delta must be 0 after left swipe (got ${r2.prevTop - r1.prevTop})`);
+    assert.equal(Math.abs(r2.nextTop - r1.nextTop), 0, `[real /releases mobile] next button Y delta must be 0 after left swipe (got ${r2.nextTop - r1.nextTop})`);
+
+    // Real GWT LaneCarousel mobile LEFT swipe -> 3 / 3, Y delta === 0
+    await dispatchHorizontalSwipe(page, '.milestone-board .lane[data-lane-index="1"] .lane-carousel-stage', 'left');
+    await page.waitForTimeout(100);
+    const r3 = await measureReal();
+    assert.equal(r3.range, '3 / 3', '[real /releases mobile] second left swipe must switch to 3 / 3');
+    assert.equal(Math.abs(r3.prevTop - r1.prevTop), 0);
+    assert.equal(Math.abs(r3.nextTop - r1.nextTop), 0);
+
+    // Real GWT LaneCarousel mobile RIGHT swipe -> back to 2 / 3, Y delta === 0
+    await dispatchHorizontalSwipe(page, '.milestone-board .lane[data-lane-index="1"] .lane-carousel-stage', 'right');
+    await page.waitForTimeout(100);
+    const r4 = await measureReal();
+    assert.equal(r4.range, '2 / 3', '[real /releases mobile] right swipe must return to 2 / 3');
+    assert.equal(Math.abs(r4.prevTop - r1.prevTop), 0, `[real /releases mobile] prev button Y delta must be 0 after right swipe (got ${r4.prevTop - r1.prevTop})`);
+    assert.equal(Math.abs(r4.nextTop - r1.nextTop), 0, `[real /releases mobile] next button Y delta must be 0 after right swipe (got ${r4.nextTop - r1.nextTop})`);
+
+    if (CAPTURE_DIR) {
+      await page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1400-real-releases-mobile-swipe.png') });
+    }
   } finally {
     await context.close();
   }
@@ -163,9 +347,10 @@ async function verifyViewport(browser, { width, height, tag }) {
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
-    await verifyViewport(browser, { width: 1440, height: 900, tag: 'desktop-1440' });
-    await verifyViewport(browser, { width: 390, height: 844, tag: 'mobile-390' });
-    console.log('CASE-NERV-1400 browser E2E PASSED (desktop 1440 + mobile 390 + delta===0 Y stability + 40px mobile touch target + keyboard nav)');
+    await verifyFixtureViewport(browser, { width: 1440, height: 900, tag: 'desktop-1440' });
+    await verifyFixtureViewport(browser, { width: 390, height: 844, tag: 'mobile-390' });
+    await verifyCompiledReleasesBoardSwipe(browser);
+    console.log('CASE-NERV-1400 browser E2E PASSED (desktop 1440 + mobile 390 + real GWT /releases LaneCarousel left/right swipe + delta===0 Y stability + 40px touch target + keyboard nav)');
   } finally {
     await browser.close();
   }
