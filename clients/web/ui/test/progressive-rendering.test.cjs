@@ -380,7 +380,7 @@ test('CASE-NERV-1376 (Browser): /work progressive streaming, /releases·/compani
       const u = new URL(route.request().url());
       if (u.origin !== origin) return route.abort().catch(() => {});
       const send = (json, status = 200) => route.fulfill({ status, json }).catch(() => {});
-      const wsParam = u.searchParams.get('workspace_id') || 'ws-a';
+      const wsParam = u.searchParams.get('workspace_id') || route.request().headers()['x-nerv-workspace'] || 'ws-a';
 
       if (u.pathname === '/auth/options') return send({});
       if (u.pathname === '/api/stream/ticket') return send({ ticket: 'tok-1376-2' });
