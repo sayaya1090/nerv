@@ -136,3 +136,31 @@ Content-Type: application/json
 - 현재 계획 또는 동일 릴리즈의 과거 계획에 포함된 원본마다 미통합 `case_solve` 범위 하나가 필요하다. 보호 경로는 해당 원본과 복구 케이스 양쪽의 승인을 검사한다.
 - 저장소에 원본, PR head, 병합, 후보와 대상 브랜치 끝 커밋 객체가 필요하다. 원본별 패치를 임시 인덱스에 재적용해 PR 및 병합 트리 전체를 대조한다. 추가 변경, 충돌, 일부 누락, 복구 파일의 후속 변경으로 검증이 실패하면 해당 범위와 후보를 재검토한다. 포함 범위를 삭제하거나 면제하지 않는다.
 - 이 요청은 PR을 생성하거나 병합하지 않는다. 저장 도중 중단되면 같은 본문으로 재시도한다. 원본별 `pull_requests[].checkpoint_recovery`와 릴리즈 PR 보고서 및 readiness의 `checkpoint_recoveries`에서 원본 범위, PR 번호와 병합 SHA를 대조한다. 원본 연결이 빠지면 차단 사유가 남는다.
+
+### 같은 케이스의 후속 PR과 중복 체크포인트 정정
+
+기존 병합 PR 하나가 연결된 완료 케이스에만 사용한다. secure 관리자가 먼저 아래와 같이 미리보기를 요청한다. `source_case_ids`는 생략한다. `checkpoint_heads`에는 `case_solve`를 먼저 쓰고 남은 피어 체크포인트를 원장 순서대로 모두 적는다.
+
+```http
+POST /api/releases/REL-2026.12.30-v0.10.108/recover-checkpoints
+Content-Type: application/json
+
+{
+  "recovery_case_id": "CASE-454",
+  "pr_number": 1328,
+  "merge_sha": "85284a046e409659b8e9111cad404501771a89a9",
+  "follow_up": {
+    "previous_pr_number": 1325,
+    "checkpoint_heads": [
+      "a1ef922676fea455682dc2bb5d51ecc038402857",
+      "345af0836611f8d954309f80ab6b0f16c89a93ae"
+    ],
+    "dry_run": true
+  }
+}
+```
+
+- 기존 PR과 후속 PR이 같은 저장소·릴리즈 브랜치에 병합됐고 후속 브랜치가 기존 케이스 브랜치 이름과 하이픈으로 시작해야 한다. 후속 PR의 병합 SHA, 현재 후보와 원격 브랜치 끝이 모두 일치해야 한다.
+- 모든 체크포인트의 유일한 부모는 기존 PR의 병합 커밋이어야 한다. 후속 PR의 head는 주 체크포인트이며, 병합 커밋의 부모는 기존 병합 커밋과 주 체크포인트 순이어야 한다. 모든 변경 트리와 보호 경로 승인을 검증한다. 누락·불일치 시 적용을 중단한다.
+- 미리보기 응답의 `checkpoint_recovery.sources`와 원본을 대조한 후 승인된 관리자가 `dry_run`만 `false`로 바꿔 다시 요청한다. 기존 PR 이력을 보존하고 후속 PR 연결과 체크포인트 정리를 한 번의 조건부 기록으로 처리한다. 동일한 요청을 반복해도 기록을 중복 생성하지 않는다.
+- 케이스의 두 PR, 빈 `pending_checkpoints`, 릴리즈의 후보·포함 목록 유지, 해당 차단 해소 및 나머지 검증 상태를 재조회한다. 이 절차는 배포하거나 검증을 면제하지 않는다.
