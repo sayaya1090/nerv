@@ -256,7 +256,7 @@ test('CASE-NERV-1376 (Browser): dashboard mounts shell immediately, renders fast
       await page.waitForSelector('tr[data-seat-workload="dev-fast"]', { timeout: 8000 });
       const midState = await page.evaluate(() => {
         const rel = document.querySelector('.dash-releases');
-        const flow = document.querySelector('.dash-flow');
+        const flow = document.querySelector('.dash-flow, .dash-signal-strip');
         const sync = document.getElementById('dash-sync');
         return {
           hasFastWorkload: Boolean(document.querySelector('tr[data-seat-workload="dev-fast"]')),
@@ -281,14 +281,14 @@ test('CASE-NERV-1376 (Browser): dashboard mounts shell immediately, renders fast
       releaseReleases();
 
       await page.waitForFunction(() => {
-        const flow = document.querySelector('.dash-flow');
+        const flow = document.querySelector('.dash-flow, .dash-signal-strip');
         const rel = document.querySelector('.dash-releases');
         return flow && flow.dataset.dashLoading !== 'true' && rel && rel.dataset.dashLoading !== 'true';
       }, { timeout: 8000 });
 
       const finalState = await page.evaluate(() => {
         const rel = document.querySelector('.dash-releases');
-        const runKpi = document.querySelector('.dash-kpi[data-flow="running"] .dash-kpi-count');
+        const runKpi = document.querySelector('.dash-kpi[data-flow="running"] .dash-kpi-count, .dash-signal-item[data-signal="running"] .dash-signal-count');
         return {
           hasFastWorkload: Boolean(document.querySelector('tr[data-seat-workload="dev-fast"]')),
           runningCount: runKpi?.textContent?.trim() || '',

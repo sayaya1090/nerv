@@ -87,7 +87,7 @@
       const owners = new Set();
       const delayed = at => at && data.at - at >= 15 * 60000;
 
-      function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "", timeKind = "occurred") {
+      function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "", timeKind = "occurred", extra = {}) {
         const key = JSON.stringify([target, cause]);
         const prev = actions.get(key);
         if (prev) {
@@ -95,7 +95,15 @@
           if (first && (!prev.first || first < prev.first)) prev.first = first;
           prev.last = Math.max(prev.last, last);
           prev.rank = Math.min(prev.rank, rank);
-        } else actions.set(key, { target, rank, label, reason, next, path, first, last, count, stage, timeKind });
+          if (!prev.decisionId && extra.decisionId) prev.decisionId = extra.decisionId;
+          if (!prev.actionKind && extra.actionKind) prev.actionKind = extra.actionKind;
+        } else {
+          actions.set(key, {
+            target, rank, label, reason, next, path, first, last, count, stage, timeKind,
+            decisionId: extra.decisionId || "",
+            actionKind: extra.actionKind || ""
+          });
+        }
       }
       function flow(type, id, title, owner, status, at, path, run) {
         if (owner) owners.add(owner);
@@ -117,7 +125,8 @@
         const cause = [d.kind, d.headline, d.blocking_impact].join("/");
         action(id, cause, d.risk_tier === "high" ? 1 : d.blocking_case ? 2 : 3,
           txt("approval"), [d.headline, d.blocking_impact].filter(Boolean).join(" · ") || d.kind,
-          txt("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at, at, 1, "", "requested");
+          txt("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at, at, 1, "", "requested",
+          { decisionId: d.decision_id, actionKind: "approval" });
       }
 
       for (const [id, c] of cases) {
@@ -144,7 +153,7 @@
           const next = progress.next || [upstream && txt("finishStage"), meta.held ? txt("resume") : txt("inspect")].filter(Boolean).join(" · ");
           action(id, "blocked", meta.checked ? 1 : 2, txt("blocked"), reason, next, dashCase(id) + (target ? "?tab=runs" : ""),
             parseTime(meta.first_at || meta.last_at) || at, parseTime(meta.last_at) || at, meta.attempts || 1,
-            upstream ? "/releases/stages/" + encodeURIComponent(upstream) : "");
+            upstream ? "/releases/stages/" + encodeURIComponent(upstream) : "", "occurred", { actionKind: "blocked" });
         } else if (open && !active && failed && !["waiting", "queued", "ready", "decision"].includes(progress.state)) {
           const cause = recent.runtime_error || recent.headline || recent.status;
           const streak = [];
@@ -154,7 +163,7 @@
           }
           action(id, cause, 2, txt("executionFailed"), cause, recent.run_id ? txt("history") : txt("inspect"),
             recent.run_id ? dashRun("case", dashCase(id), recent.run_id) : dashCase(id),
-            parseTime(streak.at(-1).created_at), at, streak.length);
+            parseTime(streak.at(-1).created_at), at, streak.length, "", "occurred", { actionKind: "failed" });
         }
         const running = active;
         const status = running ? delayed(at) ? "delayed" : "running" : open && c.queued ? "scheduled" :
@@ -181,7 +190,7 @@
             txt("executionFailed"), rt.title + " · " + (rt.last_error || rt.last_status),
             rt.auto_paused ? txt("resume") : run ? txt("history") : txt("inspect"),
             !rt.auto_paused && run ? dashRun("routine", path, run.run_id) : path,
-            parseTime(streak.at(-1)?.started_at) || at, at, streak.length || 1);
+            parseTime(streak.at(-1)?.started_at) || at, at, streak.length || 1, "", "occurred", { actionKind: "failed" });
         }
         const status = running ? delayed(at) ? "delayed" : "running" :
           failure && data.at - at < 7 * 86400000 ? "failed" : rt.enabled && !rt.auto_paused && rt.next_run_at ? "scheduled" : "";
@@ -224,7 +233,8 @@
         const at = parseTime(r.updated_at || r.deployment?.rolled_back_at || r.deployment?.rollout?.requested_at || r.deployment?.deployed_at);
         if (failed || blocked) action(id, failed ? r.state : back, 0, failed ? txt("deployFailed") : txt("mergeFailed"),
           failed ? r.deployment?.rollout?.error || r.deployment?.rollback_reason || blockers.join(" · ") || r.state : bm.reason || back,
-          bm?.next_action || txt("inspectRelease"), blocked && bm.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm.attempts || 1 : 1);
+          bm?.next_action || txt("inspectRelease"), blocked && bm.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm.attempts || 1 : 1,
+          "", "occurred", { actionKind: "release" });
         if (r.state !== "released" || back || failed) {
           pipeline.push({
             id, path, version: r.version, state: r.state, sha: r.deployment?.candidate_sha,
@@ -273,7 +283,89 @@
       return [...(pipeline || [])].sort((a, b) => rank(a) - rank(b));
     }
 
-    function buildSectionSignatures({ model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang, dashStamp, formatMeta }) {
+    function countWorkloadsRunning(workloads) {
+      if (!Array.isArray(workloads) || !workloads.length) return 0;
+      let total = 0;
+      const wlModel = typeof globalThis !== "undefined" ? globalThis.NervWorkloadModel : null;
+      for (const wl of workloads) {
+        if (!wl) continue;
+        if (wlModel && typeof wlModel.deduplicateBuckets === "function") {
+          total += wlModel.deduplicateBuckets(wl).currentItems.length;
+        } else {
+          total += Array.isArray(wl.current_work) ? wl.current_work.length : 0;
+        }
+      }
+      return total;
+    }
+
+    function buildSignalStripItems({ model, workloads, incomplete, loading, hasInboxMenu, hasReleasesMenu, hasWorkMenu, workPath }) {
+      const actions = Array.isArray(model?.actions) ? model.actions : [];
+      const work = Array.isArray(model?.work) ? model.work : [];
+      const pipeline = Array.isArray(model?.pipeline) ? model.pipeline : [];
+      const urgentActions = actions.filter(it => it.rank <= 0).length;
+      const blockedReleases = pipeline.filter(r => {
+        const tone = releaseStateTone(r);
+        return tone === "failed" || tone === "blocked";
+      });
+      const failedReleases = blockedReleases.filter(r => releaseStateTone(r) === "failed").length;
+      const flowRunning = work.filter(w => w.status === "running").length;
+      const wlRunning = countWorkloadsRunning(workloads);
+      const runningCount = wlRunning > 0 ? Math.max(flowRunning, wlRunning) : flowRunning;
+      const delayedCount = work.filter(w => w.status === "delayed").length;
+      const failedCount = work.filter(w => w.status === "failed").length;
+      const scheduledCount = work.filter(w => w.status === "scheduled").length;
+      const fallbackWork = workPath || (hasWorkMenu ? "/work" : "/dashboard");
+
+      return [
+        {
+          key: "actions",
+          count: actions.length,
+          tone: actions.length > 0 ? (urgentActions > 0 ? "error" : "warn") : "neutral",
+          zero: actions.length === 0,
+          path: hasInboxMenu ? "/inbox" : fallbackWork
+        },
+        {
+          key: "releaseBlocked",
+          count: blockedReleases.length,
+          tone: blockedReleases.length > 0 ? (failedReleases > 0 ? "error" : "warn") : "neutral",
+          zero: blockedReleases.length === 0,
+          path: hasReleasesMenu ? "/releases" : fallbackWork
+        },
+        {
+          key: "delayed",
+          count: incomplete ? null : delayedCount,
+          tone: !incomplete && delayedCount > 0 ? "warn" : "neutral",
+          zero: !incomplete && delayedCount === 0,
+          path: "/work/runs?flow=1&status=delayed"
+        },
+        {
+          key: "running",
+          count: incomplete && wlRunning === 0 ? null : runningCount,
+          tone: runningCount > 0 ? "info" : "neutral",
+          zero: !(incomplete && wlRunning === 0) && runningCount === 0,
+          path: "/work/runs?flow=1&status=running"
+        },
+        {
+          key: "failed",
+          count: incomplete ? null : failedCount,
+          tone: !incomplete && failedCount > 0 ? "error" : "neutral",
+          zero: !incomplete && failedCount === 0,
+          path: "/work/runs?flow=1&status=failed"
+        },
+        {
+          key: "scheduled",
+          count: incomplete ? null : scheduledCount,
+          tone: "neutral",
+          zero: !incomplete && scheduledCount === 0,
+          path: "/work/runs?flow=1&status=scheduled"
+        }
+      ].map(item => ({
+        ...item,
+        loading: Boolean(loading)
+      }));
+    }
+
+    function buildSectionSignatures({ model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasInboxMenu, hasReleasesMenu, label, lang, dashStamp, formatMeta }) {
       const stampFn = typeof dashStamp === "function" ? dashStamp : (v => (v ? String(v) : "—"));
       const metaFn = typeof formatMeta === "function" ? formatMeta : (item => formatActionMeta(item, { dashStamp: stampFn }));
       const pendingSet = new Set(Array.isArray(data.pending) ? data.pending : []);
@@ -281,6 +373,24 @@
       const flowLoading = pendingSet.has("cases") || pendingSet.has("routines");
       const actionsLoading = pendingSet.has("cases") || pendingSet.has("inbox") || pendingSet.has("releases") || pendingSet.has("routines");
       const releasesLoading = pendingSet.has("releases");
+      const signalsLoading = pendingSet.size > 0;
+      const workloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
+      const signalItems = buildSignalStripItems({
+        model,
+        workloads,
+        incomplete,
+        loading: signalsLoading,
+        hasInboxMenu: Boolean(hasInboxMenu),
+        hasReleasesMenu: Boolean(hasReleasesMenu),
+        hasWorkMenu: Boolean(hasWorkMenu)
+      });
+      const signalsSig = JSON.stringify({
+        lang,
+        list,
+        signalsLoading,
+        incomplete,
+        items: signalItems.map(it => [it.key, it.count, it.tone, it.zero, it.path])
+      });
       const flowBuckets = DASH_KINDS
         .filter(k => !list || !filters.status || filters.status === k)
         .map(status => {
@@ -307,7 +417,9 @@
           item.reason,
           item.stage || "",
           item.next,
-          item.path
+          item.path,
+          item.decisionId || "",
+          item.actionKind || ""
         ])
       });
 
@@ -355,6 +467,9 @@
       });
 
       return {
+        signalsSig,
+        signalItems,
+        signalsLoading,
         flowSig,
         actionsSig,
         releasesSig,
@@ -376,6 +491,8 @@
       formatActionMeta,
       buildReleaseStages,
       buildDashboardModel,
+      countWorkloadsRunning,
+      buildSignalStripItems,
       flowKpiTone,
       releaseStateTone,
       prioritizeReleases,

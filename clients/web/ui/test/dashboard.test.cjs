@@ -347,11 +347,12 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semant
   ]);
   assert.deepEqual(Array.from(ordered, r => r.id), ['fail', 'blk', 'act', 'done']);
 
-  // 3. Workloads slot precedes overview slot; flow KPI section rendered on /dashboard; duplicate activeWork suppressed when hasWorkloads
+  // 3. Signals slot precedes workloads slot, which precedes overview slot; flow KPI section rendered on /work/runs; duplicate activeWork suppressed when hasWorkloads
+  const idxSignalsSlot = dashJs.indexOf('dataset.dashSlot = "signals"');
   const idxWorkloadsSlot = dashJs.indexOf('dataset.dashSlot = "workloads"');
   const idxOverviewSlot = dashJs.indexOf('dataset.dashSlot = "overview"');
-  assert.ok(idxWorkloadsSlot > 0 && idxOverviewSlot > idxWorkloadsSlot, 'workloads slot must precede overview slot');
-  assert.match(dashJs, /dash-box dash-flow"\s*\+\s*\(list \? "" : " dash-span-full"\)/);
+  assert.ok(idxSignalsSlot > 0 && idxWorkloadsSlot > idxSignalsSlot && idxOverviewSlot > idxWorkloadsSlot, 'signals slot must precede workloads slot and overview slot');
+  assert.match(dashJs, /dash-box dash-flow/);
   assert.match(dashJs, /metric\.dataset\.tone\s*=\s*tone/);
   assert.match(dashJs, /if \((?:list \|\| )?hasWorkloads\)\s*\{\s*if \(detailsSlot\) detailsSlot\.replaceChildren\(\);/);
   assert.match(dashJs, /add\(gateRow,\s*"md-linear-progress",\s*"dash-gate-bar"\)/);
@@ -368,8 +369,8 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semant
   assert.match(dashCss, /\.dash-actions \.dash-row\[data-tone="error"\]/);
   assert.match(dashCss, /\.dash-release-state-badge\[data-tone="done"\]/);
   assert.match(dashCss, /\.dash-gate-progress \.dash-gate-bar\[data-tone="failed"\]/);
-  assert.match(dashCss, /@media\(max-width:880px\)[\s\S]*\.dash-blocker-desktop-list\s*\{\s*display:none;\s*\}/);
-  assert.match(dashCss, /@media\(max-width:880px\)[\s\S]*\.dash > \.dash-slot \.dash-blocker-mobile-chip\s*\{\s*display:inline-flex;\s*\}/);
+  assert.doesNotMatch(dashCss, /max-height:\s*308px/, 'CASE-NERV-1398: desktop Action Required and Releases must not clip inside 308px scroll box');
+  assert.doesNotMatch(dashCss, /max-height:\s*420px/, 'CASE-NERV-1398: mobile Releases must not clip inside 420px scroll box');
 
   // 5. Symmetric KO/EN i18n keys
   for (const key of ['dashboard.moreBlockers', 'dashboard.viewAllReleases', 'dashboard.blockersCount', 'dashboard.moreReleases', 'dashboard.moreStages']) {
@@ -539,5 +540,72 @@ test('CASE-NERV-1211: dashboard flow KPI palette uses calm MD3 tonal surface tok
   for (const [name, fg, bg] of pairs) {
     const cr = ratio(fg, bg);
     assert.ok(cr >= 4.5, `${name} (${fg} on ${bg}) contrast ${cr.toFixed(2)}:1 must be >= 4.5:1`);
+  }
+});
+
+test('CASE-NERV-1398: top operational signal strip aligns running count with workloads, Action Required opens inline inbox drawer, and Releases compresses live deployments to header badges', () => {
+  const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+  const dashCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/css/23-dashboard.css'), 'utf8');
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+
+  // 1. Signal strip aligns running count with companion_workloads current_work even when flow work has 0 running
+  const d = {
+    at,
+    cases: [],
+    routines: [],
+    runs: [],
+    inbox: [{ decision_id: 'DEC-1', case_id: 'CASE-18', kind: 'review', headline: 'Approve export', zone: 'secure', risk_tier: 'high' }],
+    releases: [{
+      release: { release_id: 'REL-1', version: 'v1.8.0', state: 'testing', deployment_receipts: [{ stage_id: 'orders-api', version: 'v1.7.2', deployed_at: '2026-12-25T08:00:00Z' }] },
+      readiness: { milestones_passed: 2, milestones_total: 4, blockers: ['staging gate failed'] }
+    }],
+    companion_workloads: [
+      { seat_id: 'orders-api', current_work: [{ kind: 'case', id: 'CASE-09', title: 'Fix token race' }] },
+      { seat_id: 'platform-architect', current_work: [{ kind: 'case', id: 'CASE-18', title: 'Pricing API' }] }
+    ]
+  };
+  const m = model(d);
+  assert.equal(m.actions[0].decisionId, 'DEC-1', 'approval action must carry decisionId for inline inbox drawer');
+  assert.equal(m.actions[0].actionKind, 'approval');
+
+  const signals = context.NervDashboardModel.buildSignalStripItems({
+    model: m,
+    workloads: d.companion_workloads,
+    incomplete: false,
+    loading: false,
+    hasInboxMenu: true,
+    hasReleasesMenu: true,
+    hasWorkMenu: true
+  });
+  const byKey = Object.fromEntries(signals.map(s => [s.key, s]));
+  assert.equal(byKey.actions.count, 1);
+  assert.equal(byKey.actions.path, '/inbox');
+  assert.equal(byKey.releaseBlocked.count, 1);
+  assert.equal(byKey.releaseBlocked.path, '/releases');
+  assert.equal(byKey.running.count, 2, 'signal strip running count must align with companion_workloads current_work');
+  assert.equal(byKey.running.tone, 'info');
+  assert.equal(byKey.failed.count, 0);
+  assert.equal(byKey.failed.zero, true);
+  assert.equal(byKey.failed.tone, 'neutral');
+
+  // 2. Renderer & CSS contracts
+  assert.match(dashJs, /renderPanel\(signalsSlot,\s*"dashboard-signals",\s*signalsSig/);
+  assert.match(dashJs, /dash-action-quick-btn/);
+  assert.match(dashJs, /openInboxDrawer\(item\.decisionId\)/);
+  assert.match(dashJs, /dash-release-live-badges/);
+  assert.match(dashCss, /\.dash-signal-grid\s*\{[^}]*grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(dashCss, /\.dash-release-live-badges\s*\{/);
+
+  for (const key of [
+    'dashboard.signalStripAria',
+    'dashboard.signalReleaseBlocked',
+    'dashboard.signalDelayed',
+    'dashboard.signalFailed',
+    'dashboard.quickReview',
+    'dashboard.moreActions'
+  ]) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
   }
 });

@@ -255,9 +255,11 @@
   }
 
   function openInboxDrawer() {
+    const focusDecisionId = arguments.length > 0 ? arguments[0] : "";
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
     if (!drawer) return;
+    openInboxDrawer._focusDecisionId = focusDecisionId ? String(focusDecisionId) : "";
     const activeEl = typeof document !== "undefined" ? document.activeElement : null;
     if (activeEl && activeEl !== document.body && (!drawer.contains || !drawer.contains(activeEl))) {
       openInboxDrawer._returnFocusEl = activeEl;
@@ -482,6 +484,22 @@
       for (let i = 0; i < ordered.length; i++) {
         const node = ordered[i];
         if (body.childNodes[i] !== node) body.insertBefore(node, body.childNodes[i] || null);
+      }
+      if (openInboxDrawer._focusDecisionId) {
+        const targetId = openInboxDrawer._focusDecisionId;
+        openInboxDrawer._focusDecisionId = "";
+        const targetCard = ordered.find(el => el.getAttribute("data-drawer-decision-id") === targetId);
+        if (targetCard) {
+          for (const c of ordered) c.classList.remove("is-focused");
+          targetCard.classList.add("is-focused");
+          if (typeof targetCard.scrollIntoView === "function") {
+            try { targetCard.scrollIntoView({ block: "nearest" }); } catch (_) {}
+          }
+          const primaryBtn = targetCard.querySelector(".inbox-drawer-act-btn.is-primary") || targetCard.querySelector("button, a");
+          if (primaryBtn && typeof primaryBtn.focus === "function") {
+            try { primaryBtn.focus({ preventScroll: true }); } catch (_) { try { primaryBtn.focus(); } catch (_) {} }
+          }
+        }
       }
     } catch (err) {
       if (err.name === "AbortError" || version !== inboxDrawerVersion || current !== epoch || !DrawerStore.isInboxOpen()) return;
