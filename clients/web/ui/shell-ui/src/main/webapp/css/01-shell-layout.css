@@ -807,3 +807,14 @@ md-dialog#confirm md-divider {
   color: var(--md-sys-color-on-primary);
 }
 }
+
+@layer components {
+.pkg-isolated-frame {
+  display: block;
+  width: 100%;
+  min-height: 560px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-surface);
+}
+}
