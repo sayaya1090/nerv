@@ -29,7 +29,7 @@ func (s *Server) issueModuleCookie(w http.ResponseWriter, r *http.Request, path 
 }
 
 func (s *Server) validModuleCookie(r *http.Request) bool {
-	if s.bundleKey == "" || r.Method != "GET" || !strings.HasPrefix(r.URL.Path, packagePrefix) || !strings.HasSuffix(r.URL.Path, "/bundle.js") {
+	if s.bundleKey == "" || r.Method != "GET" || !strings.HasPrefix(r.URL.Path, packagePrefix) || (!strings.HasSuffix(r.URL.Path, "/bundle.js") && !strings.HasSuffix(r.URL.Path, "/frame.html")) {
 		return false
 	}
 	cookie, err := r.Cookie(moduleCookie)

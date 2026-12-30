@@ -47,8 +47,7 @@ func (s *Server) SetFeatureApproval(scope port.FeatureScope, id string, permissi
 			}
 		}()
 	}
-	s.executionGrants.Delete(key)
-	delete(s.featureApprovals, key)
+	s.revokePackage(key)
 	if len(permissions) == 0 {
 		return nil
 	}
@@ -276,7 +275,7 @@ func (s *Server) resolveFeatureRequest(w http.ResponseWriter, r *http.Request, s
 			}
 			for id, v := range changes {
 				if !v.Enabled {
-					delete(s.featureApprovals, approvalKey{scope, id})
+					s.revokePackage(approvalKey{scope, id})
 				}
 			}
 			// Reuse the same policy projection under settingsMu. Never persist

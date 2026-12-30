@@ -45,6 +45,7 @@ type installation struct {
 	CommandPath  string
 	Allowed      bool
 	Versions     map[string]string
+	Digests      map[string]string `json:"digests,omitempty"`
 	DataVersion  int
 	// Random approval identities must also have a live host grant.
 	Requests map[string]string
@@ -52,6 +53,11 @@ type installation struct {
 type policyMap map[string]installation
 
 type packageRow struct {
+	Kind             string             `json:"kind,omitempty"`
+	Source           string             `json:"source,omitempty"`
+	Digest           string             `json:"artifact_sha256,omitempty"`
+	Signature        string             `json:"signature_status,omitempty"`
+	Requested        []string           `json:"requested_permissions,omitempty"`
 	ID               string             `json:"id"`
 	Version          string             `json:"version"`
 	InstalledVersion string             `json:"installed_version"`
@@ -111,6 +117,17 @@ func (s *Server) row(id, ws string, p registeredPackage, e installation) package
 	sc := p.info.Scopes
 	v := e.Versions[p.location(ws)]
 	row := packageRow{ID: id, Version: p.descriptor.Version, InstalledVersion: v, Installed: v != "", Manager: sc.Installation, Scopes: sc, Actions: []string{}}
+	if p.external != nil {
+		row.Kind = "external"
+		row.Source = p.provider
+		row.Signature = "verified"
+		row.Digest = p.external.manifest.SHA256
+		row.Requested = p.descriptor.Permissions
+		if v == row.Version && e.Digests[p.location(ws)] != p.external.manifestHash {
+			row.Reason = "integrity_mismatch"
+			return row
+		}
+	}
 	if e.Scopes.Installation != "" && (e.Operation != p.operation || !slices.Equal(e.LegacyRoutes, p.legacyRoutes) || e.Scopes != sc || e.CommandPath != p.info.CommandPath || e.Provider != p.provider) {
 		row.Reason = "scope_conflict"
 		return row
@@ -275,7 +292,8 @@ func (s *Server) managePackages(w http.ResponseWriter, r *http.Request, ws strin
 	}
 	key := p.location(ws)
 	destructive := cmd.Action == "remove" || cmd.Action == "update"
-	if destructive || cmd.Action == "disable" {
+	requiresConfirmation := destructive || (cmd.Action == "install" && p.external != nil)
+	if requiresConfirmation || cmd.Action == "disable" {
 		result.Impact, err = s.impact(r.Context(), ws, id, p, entries, destructive)
 		if err != nil {
 			settingsError(w, err)
@@ -288,11 +306,11 @@ func (s *Server) managePackages(w http.ResponseWriter, r *http.Request, ws strin
 				result.ReasonCode = "dependent_features"
 			}
 		}
-		if destructive {
+		if requiresConfirmation {
 			raw, _ := json.Marshal([]any{ws, id, cmd.Action, result.Revision, result.Impact})
 			result.Confirmation = s.moduleSignature(managementPath, string(raw), "preview")
 		}
-		if !cmd.Preview && (result.Blocked || destructive && cmd.Confirmation != result.Confirmation) {
+		if !cmd.Preview && (result.Blocked || requiresConfirmation && cmd.Confirmation != result.Confirmation) {
 			writeJSONError(w, 409, "impact_confirmation_required")
 			return
 		}
@@ -324,6 +342,12 @@ func (s *Server) managePackages(w http.ResponseWriter, r *http.Request, ws strin
 		clear(e.Requests)
 	case "install", "update":
 		e.Versions[key] = p.descriptor.Version
+		if p.external != nil {
+			if e.Digests == nil {
+				e.Digests = map[string]string{}
+			}
+			e.Digests[key] = p.external.manifestHash
+		}
 	case "remove":
 		delete(e.Versions, key)
 	case "enable":
@@ -351,8 +375,7 @@ func (s *Server) managePackages(w http.ResponseWriter, r *http.Request, ws strin
 	}
 	for a := range s.featureApprovals {
 		if a.ID == id && e.Requests[a.Scope.Workspace] == "" {
-			s.executionGrants.Delete(a)
-			delete(s.featureApprovals, a)
+			s.revokePackage(a)
 		}
 	}
 	if cmd.Action == "enable" {
@@ -394,10 +417,15 @@ func (s *Server) management(ws string, state port.SettingsSnapshot, entries poli
 	if ws != nodeScope {
 		result.Workspace = ws
 	}
+	// Bind previews to the exact external release and live registration.
+	var registrations []any
 	for _, id := range slices.Sorted(maps.Keys(s.packages)) {
 		p := s.packages[id]
 		if !p.managed || ws != nodeScope && p.info.Scopes.Execution == "node" {
 			continue
+		}
+		if p.external != nil {
+			registrations = append(registrations, id, p.generation, p.external.manifestHash)
 		}
 		row := s.row(id, ws, p, entries[id])
 		result.Packages = append(result.Packages, row)
@@ -406,7 +434,7 @@ func (s *Server) management(ws string, state port.SettingsSnapshot, entries poli
 			result.Features = append(result.Features, CapabilityFeature{Package: &info, Descriptor: p.descriptor, EffectiveState: "enabled"})
 		}
 	}
-	raw, _ := json.Marshal([]any{state.Scope, ws, state.Generation, result.Packages, s.bundleKey})
+	raw, _ := json.Marshal([]any{state.Scope, ws, state.Generation, result.Packages, registrations, s.bundleKey})
 	result.Revision = fmt.Sprintf("%x", sha256.Sum256(raw))
 	return result
 }
