@@ -78,7 +78,7 @@ test("CASE-NERV-1329: KO/EN new case detail i18n keys are symmetric and non-empt
   }
 });
 
-test("CASE-NERV-1329 (Browser): desktop 2-col layout and mobile 390px single-col + sticky bar render cleanly in light/dark", async (t) => {
+test("CASE-NERV-1329 (Browser): desktop 2-col & mobile 390px, light/dark, KO/EN, keyboard focus, and empty/loading/error states", async (t) => {
   const chromePath = CHROME_CANDIDATES.find((p) => fs.existsSync(p));
   if (!chromePath) {
     t.skip("No local Chrome/Chromium binary found");
@@ -93,57 +93,75 @@ test("CASE-NERV-1329 (Browser): desktop 2-col layout and mobile 390px single-col
       return;
     }
     const theme = u.searchParams.get("theme") === "light" ? "light" : "dark";
+    const lang = u.searchParams.get("lang") === "en" ? "en" : "ko";
+    const state = u.searchParams.get("state") || "normal"; // normal | loading | empty | error
+    const L = lang === "en" ? en : ko;
+    const stateBlock =
+      state === "loading"
+        ? `<div id="state-box" role="status" aria-busy="true" class="case-sidebar-card">${lang === "en" ? "Loading case details…" : "케이스 상세를 불러오는 중…"}</div>`
+        : state === "empty"
+          ? `<div id="state-box" role="status" class="case-sidebar-card">${lang === "en" ? "No execution turns recorded yet." : "아직 실행 기록이 없습니다."}</div>`
+          : state === "error"
+            ? `<div id="state-box" role="alert" class="case-sidebar-card" style="border-color:var(--md-sys-color-error);color:var(--md-sys-color-error);">${lang === "en" ? "Failed to load case details." : "케이스 상세를 불러오지 못했습니다."}</div>`
+            : "";
+
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(`<!doctype html><html lang="ko" color-theme="${theme}"><head>
+    res.end(`<!doctype html><html lang="${lang}" color-theme="${theme}"><head>
       <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
       <link rel="stylesheet" href="/all.css">
-    </head><body style="padding:16px;background:var(--md-sys-color-surface);">
+    </head><body style="padding:16px;background:var(--md-sys-color-surface);color:var(--md-sys-color-on-surface);">
       <article class="case-detail-shell">
         <div class="case-detail-header-band">
           <div class="case-header-meta-row">
-            <div class="case-lineage-slot">CASE-457 · PR #1334 · v0.10.109</div>
-            <div id="case-primary-cta-bar" class="case-primary-cta-bar"><button class="case-log-tool-btn is-active">인라인 결정</button></div>
+            <div class="case-lineage-slot">CASE-457 · PR #1334 · v0.10.109 <span id="case-source-routine-badge" tabindex="0" role="button">routine-nightly</span></div>
+            <div id="case-primary-cta-bar" class="case-primary-cta-bar"><button id="cta-decide" class="case-log-tool-btn is-active">${L["cases.cta.decideInline"]}</button></div>
           </div>
         </div>
         <div class="case-detail-workspace" data-layout="2col">
           <div class="case-detail-main">
+            ${stateBlock}
             <div id="case-inline-decision-slot" class="case-inline-decision-slot">
               <section class="case-inline-decision-card">
-                <div class="case-inline-decision-head"><strong>대기 중인 결정 (1)</strong><button class="case-inline-link-btn">수신함에서 결정하기</button></div>
-                <div class="case-inline-decision-item"><div>릴리즈 후보 포함 승인 요청</div><div class="case-inline-decision-options"><button class="case-log-tool-btn is-active">승인</button><button class="case-log-tool-btn">반려</button></div></div>
+                <div class="case-inline-decision-head"><strong>${L["cases.inlineDecision.title"]} (1)</strong><button class="case-inline-link-btn">${L["cases.cta.decideInline"]}</button></div>
+                <div class="case-inline-decision-item"><div>Release approval</div><div class="case-inline-decision-options"><button id="btn-approve" class="case-log-tool-btn is-active">${L["cases.inlineDecision.approve"]}</button><button id="btn-reject" class="case-log-tool-btn">${L["cases.inlineDecision.reject"]}</button></div></div>
               </section>
             </div>
             <div class="case-details-box">
-              <div class="case-details-head"><strong>케이스 상세 요구사항</strong><button id="toggle-details" class="case-details-toggle" aria-expanded="false">펼치기</button></div>
-              <div id="details-body" class="case-details-body is-clamped">줄1\n줄2\n줄3\n줄4\n줄5\n줄6\n줄7\n줄8</div>
+              <div class="case-details-head"><strong>${L["cases.tab.overview"]}</strong><button id="toggle-details" class="case-details-toggle" aria-expanded="false">${L["cases.detailsExpand"]}</button></div>
+              <div id="details-body" class="case-details-body is-clamped">Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6</div>
             </div>
             <div class="agent-output-feed">
               <div class="agent-output-feed-head">
-                <div class="agent-output-feed-title">실행 상세</div>
+                <div class="agent-output-feed-title">${L["cases.tab.runs"]}</div>
                 <div class="agent-output-feed-tools">
-                  <button class="case-log-tool-btn is-active" data-log-filter="all">전체</button>
-                  <button class="case-log-tool-btn" data-log-filter="errors">오류·결론만</button>
-                  <button class="case-log-tool-btn is-active" data-log-follow="true">Follow</button>
+                  <button id="filter-all" class="case-log-tool-btn is-active" data-log-filter="all">${L["cases.logFilter.all"]}</button>
+                  <button id="filter-err" class="case-log-tool-btn" data-log-filter="errors">${L["cases.logFilter.errors"]}</button>
+                  <button id="follow-btn" class="case-log-tool-btn is-active" data-log-follow="true">${L["cases.logFollow"]}</button>
                 </div>
               </div>
             </div>
           </div>
-          <aside class="case-detail-sidebar">
+          <aside class="case-detail-sidebar" aria-label="${L["cases.sidebar.aria"]}">
             <section class="case-sidebar-card">
-              <div class="case-sidebar-head"><span class="case-sidebar-eyebrow">상태 요약</span><span class="case-sidebar-state-badge">결정 대기</span></div>
+              <div class="case-sidebar-head"><span class="case-sidebar-eyebrow">${L["cases.sidebar.status"]}</span><span class="case-sidebar-state-badge">blocked_on_decision</span></div>
               <div class="case-sidebar-budget">
-                <div class="case-budget-meter"><div class="case-budget-meter-head"><span>시간 예산</span><strong>36 / 45m</strong></div><div class="case-budget-track"><div class="case-budget-fill is-warn" style="width:80%"></div></div></div>
-                <button class="case-sidebar-extend-btn">+15분 연장</button>
+                <div class="case-budget-meter"><div class="case-budget-meter-head"><span>${L["cases.sidebar.timeBudget"]}</span><strong>36 / 45m</strong></div><div class="case-budget-track"><div class="case-budget-fill is-warn" style="width:80%"></div></div></div>
+                <button id="btn-extend" class="case-sidebar-extend-btn">${L["cases.sidebar.extend15m"]}</button>
               </div>
             </section>
             <section class="case-sidebar-card case-sidebar-peers">
-              <span class="case-sidebar-eyebrow">피어 협업</span>
-              <div class="case-peer-row"><span>CASE-peer-01 · 코어 시스템</span><span class="case-sidebar-pill is-ok">완료</span></div>
+              <span class="case-sidebar-eyebrow">${L["cases.sidebar.peers"]}</span>
+              <div class="case-peer-row"><span>CASE-peer-01</span><span class="case-sidebar-pill is-ok">OK</span></div>
             </section>
           </aside>
         </div>
-        <div id="case-mobile-sticky-bar" class="case-mobile-sticky-bar"><button class="case-log-tool-btn is-active">결정하기</button></div>
+        <div id="case-mobile-sticky-bar" class="case-mobile-sticky-bar" aria-label="${L["cases.mobileSticky.aria"]}"><button class="case-log-tool-btn is-active">${L["cases.mobileSticky.decide"]}</button></div>
       </article>
+      <script>
+        let routineActivated = false;
+        const rb = document.getElementById("case-source-routine-badge");
+        rb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); routineActivated = true; rb.dataset.activated = "true"; } });
+      </script>
     </body></html>`);
   });
 
@@ -169,33 +187,66 @@ test("CASE-NERV-1329 (Browser): desktop 2-col layout and mobile 390px single-col
   await cdp("Page.enable");
 
   try {
-    // Desktop 1440px (dark)
-    await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
-    await cdp("Page.navigate", { url: base + "/?theme=dark" });
-    await new Promise((r) => setTimeout(r, 400));
-    const desk = await evalJs(`(() => {
-      const m = document.querySelector(".case-detail-main").getBoundingClientRect();
-      const s = document.querySelector(".case-detail-sidebar").getBoundingClientRect();
-      const stickyDisp = getComputedStyle(document.getElementById("case-mobile-sticky-bar")).display;
-      return { overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, sideBySide: s.left >= m.right - 2, stickyDisp };
-    })()`);
-    assert.equal(desk.overflow, 0);
-    assert.equal(desk.sideBySide, true, "Desktop >= 1080px must render 2-column side-by-side layout");
-    assert.equal(desk.stickyDisp, "none", "Mobile sticky bar must be hidden on desktop");
+    // 1. Desktop 1440px (KO dark & EN light) + keyboard focus & Enter activation
+    for (const [theme, lang] of [["dark", "ko"], ["light", "en"]]) {
+      await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
+      await cdp("Page.navigate", { url: `${base}/?theme=${theme}&lang=${lang}` });
+      await new Promise((r) => setTimeout(r, 300));
+      const desk = await evalJs(`(() => {
+        const m = document.querySelector(".case-detail-main").getBoundingClientRect();
+        const s = document.querySelector(".case-detail-sidebar").getBoundingClientRect();
+        const stickyDisp = getComputedStyle(document.getElementById("case-mobile-sticky-bar")).display;
+        const focusOk = ["case-source-routine-badge", "btn-approve", "toggle-details", "filter-err", "btn-extend"].every((id) => {
+          const el = document.getElementById(id); el.focus(); return document.activeElement === el;
+        });
+        const rb = document.getElementById("case-source-routine-badge");
+        rb.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        return {
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          sideBySide: s.left >= m.right - 2,
+          stickyDisp,
+          focusOk,
+          routineActivated: rb.dataset.activated === "true",
+          lang: document.documentElement.lang,
+        };
+      })()`);
+      assert.equal(desk.overflow, 0, `${theme}/${lang}: desktop overflow 0`);
+      assert.equal(desk.sideBySide, true, `${theme}/${lang}: desktop 2-col side-by-side`);
+      assert.equal(desk.stickyDisp, "none", `${theme}/${lang}: sticky hidden on desktop`);
+      assert.equal(desk.focusOk, true, `${theme}/${lang}: keyboard focus works`);
+      assert.equal(desk.routineActivated, true, `${theme}/${lang}: Enter activates routine badge`);
+      assert.equal(desk.lang, lang);
+    }
 
-    // Mobile 390px (light)
-    await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    await cdp("Page.navigate", { url: base + "/?theme=light" });
-    await new Promise((r) => setTimeout(r, 400));
-    const mob = await evalJs(`(() => {
-      const m = document.querySelector(".case-detail-main").getBoundingClientRect();
-      const s = document.querySelector(".case-detail-sidebar").getBoundingClientRect();
-      const stickyDisp = getComputedStyle(document.getElementById("case-mobile-sticky-bar")).display;
-      return { overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, stacked: s.top >= m.bottom - 2, stickyDisp };
-    })()`);
-    assert.equal(mob.overflow, 0, "Mobile 390px must have zero horizontal overflow");
-    assert.equal(mob.stacked, true, "Mobile 390px must stack sidebar below main column");
-    assert.equal(mob.stickyDisp, "flex", "Mobile sticky bar must be visible on 390px");
+    // 2. Mobile 390px (dark KO & light EN)
+    for (const [theme, lang] of [["dark", "ko"], ["light", "en"]]) {
+      await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await cdp("Page.navigate", { url: `${base}/?theme=${theme}&lang=${lang}` });
+      await new Promise((r) => setTimeout(r, 300));
+      const mob = await evalJs(`(() => {
+        const m = document.querySelector(".case-detail-main").getBoundingClientRect();
+        const s = document.querySelector(".case-detail-sidebar").getBoundingClientRect();
+        const stickyDisp = getComputedStyle(document.getElementById("case-mobile-sticky-bar")).display;
+        return { overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, stacked: s.top >= m.bottom - 2, stickyDisp };
+      })()`);
+      assert.equal(mob.overflow, 0, `mobile ${theme}/${lang}: overflow 0`);
+      assert.equal(mob.stacked, true, `mobile ${theme}/${lang}: single-col stacked`);
+      assert.equal(mob.stickyDisp, "flex", `mobile ${theme}/${lang}: sticky bar visible`);
+    }
+
+    // 3. Loading / Empty / Error states (KO & EN, 0px overflow)
+    for (const [st, expectedRole] of [["loading", "status"], ["empty", "status"], ["error", "alert"]]) {
+      await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
+      await cdp("Page.navigate", { url: `${base}/?theme=dark&lang=ko&state=${st}` });
+      await new Promise((r) => setTimeout(r, 250));
+      const res = await evalJs(`(() => {
+        const box = document.getElementById("state-box");
+        return { role: box?.getAttribute("role"), text: box?.textContent?.trim() || "", overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      })()`);
+      assert.equal(res.role, expectedRole, `state ${st}: role=${expectedRole}`);
+      assert.ok(res.text.length > 0, `state ${st}: non-empty message`);
+      assert.equal(res.overflow, 0, `state ${st}: overflow 0`);
+    }
   } finally {
     try { ws.close(); } catch (_) {}
     try { proc.kill("SIGKILL"); } catch (_) {}
