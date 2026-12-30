@@ -285,7 +285,7 @@ output_tokens = 4096
 서비스를 등록한 사용자로 아래 두 명령을 실행한다. 둘 다 읽기 전용이다. `run --dry-run`은 저장소 정렬과 영수증 쓰기를 수행하므로 이 점검에 사용하지 않는다.
 
 1. 서비스 관리자에서 확인한 실제 설치 디렉터리의 절대 경로를 `NERV_BIN_DIR`로 지정한다. macOS는 `NERV_SERVICE_LABEL`에 launchd 등록명, Linux는 `NERV_SYSTEMD_UNIT`에 사용자 서비스의 전체 unit 이름을 지정한다. 예전 기본 등록명이 현재 인스턴스와 같다고 가정하지 않는다. 자동 실행 환경에도 같은 값을 전달한다.
-2. 교체 전에 서비스만 확인한다. macOS는 `launchctl print gui/<uid>/<label>`의 도메인·등록명·program을, Linux는 `systemctl --user show`의 Id·LoadState·ExecStart를 대조한다. 직접 등록한 `$NERV_BIN_DIR/nerv-web` 하나만 허용한다. 래퍼, 별칭, 다른 로그인 세션, 권한 부족이면 해당 계정과 등록 정보를 관리자에게 확인한다. 이름 추측이나 임의 재시작으로 우회하지 않는다.
+2. 교체 전에 서비스만 확인한다. macOS는 `launchctl print gui/<uid>/<label>`의 도메인·등록명·program을, Linux는 `systemctl --user show`의 Id·LoadState·ExecStart를 대조한다. 기본값은 `$NERV_BIN_DIR/nerv-web` 직접 등록이다. macOS의 `io.nerv.magi-nerv-web`에 한해 같은 디렉터리의 `magi-nerv-web run-foreground` 등록도 지원한다. 검토한 원본에서 확보한 SHA256을 `NERV_LAUNCHD_WRAPPER_SHA256`으로 점검·배포·복구 환경에 동일하게 전달한다. 설치된 파일에서 즉석으로 산출해 신뢰하지 않는다. 래퍼의 절대 exec 대상, 실행 인자와 파일 권한을 검사하고 영수증에 래퍼 해시를 결합한다. 해시를 지정하면 직접 등록도 거부한다. 변경 시 원본과 외부 설정, 셸 및 PATH의 신뢰성을 다시 검토한다. 가드는 래퍼를 실행하거나 외부 설정 내용을 검증하지 않는다.
 
 ```sh
 bash scripts/nerv-self-deploy.sh check-service --bin-dir "${NERV_BIN_DIR:?}"
@@ -300,6 +300,8 @@ bash scripts/nerv-self-deploy.sh check-recovery --bin-dir "${NERV_BIN_DIR:?}"
 
 5. 종료 코드 0은 등록 정보와 현재 설치본·백업 쌍의 일치만 뜻한다. `missing`은 누락·비정상 경로, `mixed`는 한쪽 불일치, `stale`은 두 백업 또는 기록의 불일치다. 기존 영수증이 없거나 현재 실행 파일이 변경된 경우에도 중단한다. 같은 배포의 검증된 원본 쌍과 독립적인 증빙을 확보한다. 백업 파일은 버전 조회를 위해 실행하지 않는다.
 6. 자동 복구 시에도 두 파일을 모두 임시 복사해 검증한 뒤 개별 교체하고 다시 검증한다. 두 번의 이름 변경 전체가 한 트랜잭션은 아니므로 중간 I/O 실패 시 재시작하지 않고 두 경로를 재점검한다. `rolled_back=true`는 파일 복원을 뜻한다. 실제 서비스 복귀는 재시작 결과와 헬스체크로 확인한다. 수동 운영 중단·복원은 별도 승인 대상이다.
+
+기존 `.prev`에 `nerv.prev.json`이 없으면 복구 불가로 취급하며 다음 교체도 기본 중단한다. 직전 성공 기록과 현 설치 쌍을 독립 확인한 뒤 승인된 다음 배포 한 번에만 `NERV_ARCHIVE_LEGACY_BACKUP=1`을 전달한다. 기존 파일은 설치 디렉터리의 `unverified-*` 아래 실행 권한 없이 보존한다. 보존이나 새 백업 검증·영수증 기록 실패 시 교체 및 재시작을 중단하고 파일 상태를 재점검한다. 기존 백업에 영수증을 소급 발급하지 않는다. 검증한 현 설치본에서 새 백업을 생성하고 교체 성공 후 위 절차로 재확인한다.
 
 격리 회귀 검사는 `python3 -B -m unittest discover -s scripts -p 'test_self_deploy_guard.py' -v`로 실행한다.
 

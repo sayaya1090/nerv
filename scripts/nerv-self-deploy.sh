@@ -45,6 +45,8 @@ Usage:
 Environment overrides:
   NERV_SELF_DEPLOY_DIR     Directory containing self-deploy.trigger.json & receipt (default: \${NERV_STATE_DIR:-~/.nerv}/self-deploy)
   NERV_SERVICE_LABEL       macOS launchd label of the NERV server (default: dev.sayaya.nerv)
+  NERV_LAUNCHD_WRAPPER_SHA256  Trusted digest for io.nerv.magi-nerv-web run-foreground only
+  NERV_ARCHIVE_LEGACY_BACKUP   Set to 1 for one approved deployment to archive unreceipted .prev files
   NERV_SYSTEMD_UNIT        Linux systemd --user unit of the NERV server (default: nerv.service)
   NERV_BIN_DIR             Directory holding installed nerv and nerv-web binaries (default: dirname of nerv binary or ~/.local/bin)
   NERV_HEALTH_URL          Healthcheck URL override (default: derived from --env-file or http://127.0.0.1:8080/healthz)
@@ -480,6 +482,12 @@ install_watcher() {
   local log_path="${SELF_DEPLOY_DIR}/watcher.log"
 
   if [[ "$(uname -s)" == "Darwin" ]]; then
+    local wrapper_env=""
+    if [[ -n "${NERV_LAUNCHD_WRAPPER_SHA256:-}" ]]; then
+      [[ "$NERV_LAUNCHD_WRAPPER_SHA256" =~ ^[0-9a-f]{64}$ && "$NERV_SERVICE_LABEL" == io.nerv.magi-nerv-web ]] ||
+        { echo "invalid launchd wrapper profile" >&2; return 1; }
+      wrapper_env="<key>NERV_LAUNCHD_WRAPPER_SHA256</key><string>$NERV_LAUNCHD_WRAPPER_SHA256</string>"
+    fi
     mkdir -p "${HOME}/Library/LaunchAgents"
     cat > "$LAUNCHD_PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -501,6 +509,7 @@ install_watcher() {
     <string>${SELF_DEPLOY_DIR}</string>
     <key>NERV_SERVICE_LABEL</key>
     <string>${NERV_SERVICE_LABEL}</string>
+    ${wrapper_env}
   </dict>
   <key>WatchPaths</key>
   <array>

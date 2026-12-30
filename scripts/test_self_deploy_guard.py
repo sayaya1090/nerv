@@ -1,6 +1,7 @@
 """Exercise the actual shell entry points with temporary files and fake services."""
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -121,6 +122,78 @@ esac
         self.executable(self.web, 'echo "nerv-web v0 (older, yesterday)"')
         self.assertIn("mixed installed", self.invoke("run", False))
         self.assertFalse(self.marker.exists())
+
+    def test_launchd_foreground_profile(self):
+        label = "io.nerv.magi-nerv-web"
+        wrapper = self.bin / "magi-nerv-web"
+        self.executable(wrapper, f"exec {shlex.quote(str(self.web))} \\\n  -help")
+        pin = guard.digest(wrapper)
+        registration = (f"gui/{os.getuid()}/{label} = {{\n\tprogram = {wrapper}\n"
+                        f"\targuments = {{\n\t\t{wrapper}\n\t\trun-foreground\n\t}}\n}}\n")
+        with patch.object(sys, "platform", "darwin"), patch.object(subprocess, "check_output") as query, \
+                patch.dict(os.environ, NERV_LAUNCHD_WRAPPER_SHA256=pin):
+            query.return_value = registration
+            self.assertIn(pin, guard.service(self.web, label, ""))
+            for bad in (registration.replace("run-foreground", "start"),
+                        registration.replace(str(wrapper), str(self.web)),
+                        registration.replace("run-foreground", "run-foreground\n\t\t-extra")):
+                query.return_value = bad
+                with self.assertRaises(ValueError):
+                    guard.service(self.web, label, "")
+            query.return_value = registration
+            os.environ["NERV_LAUNCHD_WRAPPER_SHA256"] = ""
+            with self.assertRaisesRegex(ValueError, "reviewed"):
+                guard.service(self.web, label, "")
+            os.environ["NERV_LAUNCHD_WRAPPER_SHA256"] = pin
+            wrapper.chmod(0o777)
+            with self.assertRaisesRegex(ValueError, "permissions"):
+                guard.service(self.web, label, "")
+            self.executable(wrapper, "exec /other/nerv-web \\\n  -help")
+            with self.assertRaisesRegex(ValueError, "digest"):
+                guard.service(self.web, label, "")
+            os.environ["NERV_LAUNCHD_WRAPPER_SHA256"] = guard.digest(wrapper)
+            with self.assertRaisesRegex(ValueError, "target"):
+                guard.service(self.web, label, "")
+            wrapper.rename(self.root / "other")
+            wrapper.symlink_to(self.root / "other")
+            with self.assertRaisesRegex(ValueError, "noncanonical"):
+                guard.service(self.web, label, "")
+
+    def test_watcher_persists_only_reviewed_pin(self):
+        import plistlib
+        self.executable(self.root / "uname", "echo Darwin")
+        self.executable(self.root / "launchctl", "exit 0")
+        self.env.update(NERV_SERVICE_LABEL="io.nerv.magi-nerv-web", NERV_ARCHIVE_LEGACY_BACKUP="1")
+        self.invoke("install", False, NERV_LAUNCHD_WRAPPER_SHA256="bad")
+        self.invoke("install", NERV_LAUNCHD_WRAPPER_SHA256="a"*64)
+        plist, = (self.root / "Library/LaunchAgents").glob("*.plist")
+        env = plistlib.loads(plist.read_bytes())["EnvironmentVariables"]
+        self.assertEqual(env["NERV_LAUNCHD_WRAPPER_SHA256"], "a"*64)
+        self.assertNotIn("NERV_ARCHIVE_LEGACY_BACKUP", env)
+
+    def test_legacy_archive_before_fresh_backup(self):
+        for path in self.previous:
+            self.executable(path, 'touch "$HOME/unsafe"')
+        legacy = [p.read_bytes() for p in self.previous]
+        self.assertIn("missing backup receipt", self.invoke("check-recovery", False))
+        self.assertIn("unverified legacy", self.invoke("run", False))
+        self.assertEqual(self.current(), self.original)
+        self.assertFalse(self.marker.exists())
+        self.assertFalse((self.bin / "nerv.prev.json").exists())
+        self.assertEqual([p.read_bytes() for p in self.previous], legacy)
+        self.env["NERV_ARCHIVE_LEGACY_BACKUP"] = "1"
+        self.deploy()
+        archive, = self.bin.glob("unverified-*")
+        self.assertEqual([(archive / p.name).read_bytes() for p in self.previous], legacy)
+        self.invoke("check-recovery")
+        self.assertFalse((self.root / "unsafe").exists())
+
+    def test_unsafe_legacy_archive_blocks_swap(self):
+        self.previous[0].symlink_to(self.cli)
+        self.invoke("run", False, NERV_ARCHIVE_LEGACY_BACKUP="1")
+        self.assertFalse(self.marker.exists())
+        self.assertTrue(self.previous[0].is_symlink())
+        self.assertEqual(self.current(), self.original)
 
     def test_read_only_check_and_receipt_binding(self):
         self.deploy()

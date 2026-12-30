@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,30 @@ from datetime import datetime, timezone
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def launchd_wrapper(web, label, output, pin):
+    # Only the independently reviewed foreground profile. Never run/source it.
+    wrapper = web.with_name("magi-nerv-web")
+    require(label == "io.nerv.magi-nerv-web" and re.fullmatch("[0-9a-f]{64}", pin),
+            "expected reviewed NERV_LAUNCHD_WRAPPER_SHA256 and magi service label")
+    require(output.splitlines().count("\targuments = {") == 1 and
+            f"\n\targuments = {{\n\t\t{wrapper}\n\t\trun-foreground\n\t}}\n" in output,
+            "launchd wrapper arguments mismatch")
+    require(wrapper.resolve(strict=True) == wrapper, "noncanonical wrapper path")
+    for path in (wrapper, web, *wrapper.parents):
+        info = path.lstat()
+        sticky_parent = path in wrapper.parent.parents and info.st_uid == 0 and info.st_mode & 0o1000
+        require(info.st_uid in (0, os.getuid()) and (not info.st_mode & 0o022 or sticky_parent),
+                "unsafe wrapper ownership or permissions")
+    require(web.is_file() and not web.is_symlink() and os.access(web, os.X_OK), "unsafe wrapper target")
+    require(wrapper.is_file() and os.access(wrapper, os.X_OK), "unsafe wrapper executable")
+    raw = wrapper.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == pin, "launchd wrapper digest mismatch")
+    # The pin authenticates control flow. Also bind its literal target to --bin-dir.
+    require(re.findall(rb"^[ \t]*exec[ \t]+(.+)$", raw, re.M) == [os.fsencode(shlex.quote(str(web))) + b" \\"],
+            "launchd wrapper exec target mismatch")
+    return pin
 
 
 def service(web, label, unit):
@@ -30,6 +55,10 @@ def service(web, label, unit):
     if mac:
         require(output.splitlines()[:1] == [target + " = {"], "launchd domain/label mismatch")
         paths = re.findall(r"^[ \t]*program = (.+)$", output, re.M)
+        pin = os.environ.get("NERV_LAUNCHD_WRAPPER_SHA256", "")
+        if paths == [str(web.with_name("magi-nerv-web"))]:
+            return target + " via magi-nerv-web@" + launchd_wrapper(web, label, output, pin)
+        require(not pin, "expected pinned launchd wrapper registration")
     else:
         lines = output.splitlines()
         require("Id=" + unit in lines and "LoadState=loaded" in lines, "systemd user unit mismatch")
@@ -91,6 +120,25 @@ def save_record(path, record):
     return hashlib.sha256(raw).hexdigest()
 
 
+def preserve_legacy(backups, receipt):
+    require(not receipt.is_symlink(), "unsafe backup receipt")
+    if receipt.exists():
+        require(receipt.is_file(), "unsafe backup receipt")
+        return
+    legacy = [p for p in backups if p.exists() or p.is_symlink()]
+    if not legacy:
+        return
+    require(os.environ.get("NERV_ARCHIVE_LEGACY_BACKUP") == "1",
+            "unverified legacy backup; review and set NERV_ARCHIVE_LEGACY_BACKUP=1 for one deployment")
+    archive = Path(tempfile.mkdtemp(prefix="unverified-", dir=receipt.parent))
+    print(f"preserving unverified files in {archive}", file=sys.stderr)
+    for src in legacy:
+        sha = digest(src)
+        copy = Path(shutil.copy2(src, archive))
+        require(digest(copy) == sha, "legacy backup archive mismatch")
+        copy.chmod(0o600)
+
+
 def guard(action, binary, label, unit, release, candidate, expected):
     cli = Path(binary)
     require(cli.is_absolute() and cli.name == "nerv", "set absolute --bin-dir containing nerv")
@@ -118,6 +166,7 @@ def guard(action, binary, label, unit, release, candidate, expected):
         replacements = {p.name: digest(p.with_suffix(".new")) for p in paths}
         record = dict(binding, previous=pair, replacements=replacements, previous_receipt=previous,
                       captured_at=datetime.now(timezone.utc).isoformat())
+        preserve_legacy(backups, receipt)
         replace_pair(paths, backups, pair)
         verify(paths, pair)
         print(save_record(receipt, record))
