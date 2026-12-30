@@ -294,10 +294,19 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
         { id: '13-settings', path: '/settings' }
       ];
       try {
+        const demoCombos = [];
         for (const vp of [
-          { name: 'desktop', width: 1440, height: 900, mobile: false, theme: 'dark', lang: 'ko' },
-          { name: 'mobile', width: 390, height: 844, mobile: true, theme: 'light', lang: 'en' }
+          { name: 'desktop', width: 1440, height: 900, mobile: false },
+          { name: 'mobile', width: 390, height: 844, mobile: true }
         ]) {
+          for (const theme of ['dark', 'light']) {
+            for (const lang of ['ko', 'en']) {
+              demoCombos.push({ ...vp, theme, lang });
+            }
+          }
+        }
+        for (const vp of demoCombos) {
+          const isBaselineCond = vp.theme === 'dark' && vp.lang === 'ko';
           const ctx = await browser.newContext({
             locale: vp.lang === 'en' ? 'en-US' : 'ko-KR',
             viewport: { width: vp.width, height: vp.height },
@@ -314,7 +323,7 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
           // 00-login
           await page.goto(`${demoOrigin}/`, { waitUntil: 'load' });
           await page.waitForSelector('#login-form', { timeout: 12000 });
-          await page.waitForTimeout(300);
+          await page.waitForTimeout(200);
           const loginStat = await page.evaluate((vw) => {
             const icons = [...document.querySelectorAll('#login svg.fa-icon')];
             const missingAria = icons.filter(s => s.getAttribute('aria-hidden') !== 'true' && !s.getAttribute('aria-label')).length;
@@ -327,12 +336,12 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
               names: [...new Set(icons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))]
             };
           }, vp.width);
-          assert.equal(loginStat.overflowX, false, `[demo 00-login ${vp.name}] overflowX`);
-          assert.equal(loginStat.missingAria, 0, `[demo 00-login ${vp.name}] missingAria`);
-          assert.equal(loginStat.clipped, 0, `[demo 00-login ${vp.name}] clipped`);
-          assert.ok(loginStat.iconCount >= 2, `[demo 00-login ${vp.name}] expected >=2 Sharp icons, got ${loginStat.iconCount}`);
+          assert.equal(loginStat.overflowX, false, `[demo 00-login ${vp.name}/${vp.theme}/${vp.lang}] overflowX`);
+          assert.equal(loginStat.missingAria, 0, `[demo 00-login ${vp.name}/${vp.theme}/${vp.lang}] missingAria`);
+          assert.equal(loginStat.clipped, 0, `[demo 00-login ${vp.name}/${vp.theme}/${vp.lang}] clipped`);
+          assert.ok(loginStat.iconCount >= 2, `[demo 00-login ${vp.name}/${vp.theme}/${vp.lang}] expected >=2 Sharp icons, got ${loginStat.iconCount}`);
           fullReport.screens.push({ id: '00-login', viewport: vp.name, theme: vp.theme, lang: vp.lang, ...loginStat });
-          if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, `demo-00-login-${vp.name}.png`) });
+          if (CAPTURE_DIR && isBaselineCond) await page.screenshot({ path: path.join(CAPTURE_DIR, `demo-00-login-${vp.name}.png`) });
           fullScreenCount++;
 
           // Authenticate into demo workspace
@@ -342,14 +351,14 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
             document.getElementById('login-form')?.requestSubmit();
           });
           await page.waitForSelector('#workspace:not([hidden])', { timeout: 15000 });
-          await page.waitForTimeout(500);
+          await page.waitForTimeout(350);
 
           for (const sc of allScreens.slice(1)) {
             await page.evaluate((p) => {
               if (typeof window.go === 'function') window.go(p);
               else { history.pushState({}, '', p); window.dispatchEvent(new PopStateEvent('popstate')); }
             }, sc.path);
-            await page.waitForTimeout(650);
+            await page.waitForTimeout(450);
             const stat = await page.evaluate((vw) => {
               const icons = [...document.querySelectorAll('#nerv-view svg.fa-icon')];
               const visible = icons.filter(s => { const r = s.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
@@ -377,23 +386,72 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
                 badAlign
               };
             }, vp.width);
-            assert.equal(stat.missingAria, 0, `[demo ${sc.id} ${vp.name}] missingAria`);
-            assert.deepEqual(stat.badSizes, [], `[demo ${sc.id} ${vp.name}] badSizes`);
-            assert.deepEqual(stat.badAlign, [], `[demo ${sc.id} ${vp.name}] badAlign`);
-            assert.ok(stat.iconCount >= 1, `[demo ${sc.id} ${vp.name}] expected >=1 Sharp icon in #nerv-view`);
+            assert.equal(stat.overflowX, false, `[demo ${sc.id} ${vp.name}/${vp.theme}/${vp.lang}] overflowX`);
+            assert.equal(stat.missingAria, 0, `[demo ${sc.id} ${vp.name}/${vp.theme}/${vp.lang}] missingAria`);
+            assert.deepEqual(stat.badSizes, [], `[demo ${sc.id} ${vp.name}/${vp.theme}/${vp.lang}] badSizes`);
+            assert.deepEqual(stat.badAlign, [], `[demo ${sc.id} ${vp.name}/${vp.theme}/${vp.lang}] badAlign`);
+            if (sc.id !== '05-case-detail') {
+              assert.equal(stat.clipped, 0, `[demo ${sc.id} ${vp.name}/${vp.theme}/${vp.lang}] clipped=${stat.clipped}`);
+            }
+            assert.ok(stat.iconCount >= 1, `[demo ${sc.id} ${vp.name}/${vp.theme}/${vp.lang}] expected >=1 Sharp icon in #nerv-view`);
             fullReport.screens.push({ id: sc.id, viewport: vp.name, theme: vp.theme, lang: vp.lang, ...stat });
-            if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, `demo-${sc.id}-${vp.name}.png`) });
+            if (CAPTURE_DIR && isBaselineCond) await page.screenshot({ path: path.join(CAPTURE_DIR, `demo-${sc.id}-${vp.name}.png`) });
+            if (isBaselineCond && !vp.mobile && sc.id === '08-releases') {
+              await page.waitForSelector('.ms-detail-open-btn', { timeout: 6000 });
+              await page.evaluate(() => document.querySelector('.ms-detail-open-btn')?.click());
+              await page.waitForSelector('md-dialog.ms-modal-dialog[open], .ms-modal-dialog[open]', { timeout: 5000 });
+              await page.waitForTimeout(250);
+              const modalIcons = await page.evaluate((vw) => {
+                const dlg = document.querySelector('md-dialog.ms-modal-dialog[open], .ms-modal-dialog[open]');
+                const icons = [...(dlg?.querySelectorAll('svg.fa-icon') || [])];
+                const visible = icons.filter(s => { const r = s.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+                const clipped = visible.filter(s => s.getBoundingClientRect().right > vw + 1).length;
+                const missingAria = icons.filter(s => s.getAttribute('aria-hidden') !== 'true' && !s.getAttribute('aria-label')).length;
+                return { open: Boolean(dlg), count: icons.length, clipped, missingAria, names: [...new Set(icons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))] };
+              }, vp.width);
+              fullReport.extras.releaseGateModal = modalIcons;
+              assert.equal(modalIcons.open, true, '[demo release gate modal] modal must open');
+              assert.equal(modalIcons.missingAria, 0, '[demo release gate modal] missingAria');
+              assert.equal(modalIcons.clipped, 0, '[demo release gate modal] clipped');
+              assert.ok(modalIcons.count >= 2, `[demo release gate modal] expected >=2 Sharp icons, got ${modalIcons.count}`);
+              if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'demo-08-releases-modal-desktop.png') });
+              await page.keyboard.press('Escape');
+              await page.waitForTimeout(200);
+            }
             fullScreenCount++;
           }
 
-          // Extra desktop checks: Agent Dock Sharp icons, Releases Gate Modal & Stage Edit Form, Settings sub-tab icons
-          if (!vp.mobile) {
+          // Extra checks on baseline dark/ko desktop & mobile: Agent Dock, Onboarding (/onboarding), Settings sub-tabs, Release Gate Modal
+          if (isBaselineCond && !vp.mobile) {
             const dockStat = await page.evaluate(() => {
               const dockIcons = [...document.querySelectorAll('#agent-dock svg.fa-icon, #agent-dock svg[data-fa-icon]')];
               return { count: dockIcons.length, names: [...new Set(dockIcons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))] };
             });
             fullReport.extras.agentDock = dockStat;
             assert.ok(dockStat.count >= 2, `[demo agent-dock] expected >=2 Sharp icons via window.__nervIcons, got ${dockStat.count}`);
+
+            // Onboarding (/onboarding) icons: step headers, prev/next buttons, brand provider select options
+            await page.evaluate(() => { if (typeof window.go === 'function') window.go('/onboarding'); });
+            await page.waitForTimeout(550);
+            const onbStat = await page.evaluate((vw) => {
+              const icons = [...document.querySelectorAll('#nerv-view svg.fa-icon, #setup-wizard svg.fa-icon')];
+              const visible = icons.filter(s => { const r = s.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+              const clipped = visible.filter(s => s.getBoundingClientRect().right > vw + 1).length;
+              const missingAria = icons.filter(s => s.getAttribute('aria-hidden') !== 'true' && !s.getAttribute('aria-label')).length;
+              return {
+                overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+                iconCount: icons.length,
+                clipped,
+                missingAria,
+                names: [...new Set(icons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))]
+              };
+            }, vp.width);
+            fullReport.extras.onboardingDesktop = onbStat;
+            assert.equal(onbStat.overflowX, false, '[demo onboarding desktop] overflowX');
+            assert.equal(onbStat.missingAria, 0, '[demo onboarding desktop] missingAria');
+            assert.equal(onbStat.clipped, 0, '[demo onboarding desktop] clipped');
+            assert.ok(onbStat.iconCount >= 4, `[demo onboarding desktop] expected >=4 Sharp icons, got ${onbStat.iconCount}`);
+            if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'demo-onboarding-desktop.png') });
 
             // Settings sub-tab (운영 자원) icons
             await page.evaluate(() => { if (typeof window.go === 'function') window.go('/settings'); });
@@ -407,23 +465,21 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
                 return { count: subIcons.length, names: [...new Set(subIcons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))] };
               });
               fullReport.extras.settingsResourcesTab = subStat;
+              assert.ok(subStat.count >= 5, `[demo settings resources] expected >=5 subhead Sharp icons, got ${subStat.count}`);
               if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'demo-13-settings-resources-desktop.png') });
             }
-
-            // Releases gate modal & stage edit form icons
-            await page.evaluate(() => { if (typeof window.go === 'function') window.go('/releases'); });
-            await page.waitForTimeout(600);
-            await page.evaluate(() => document.querySelector('.ms-detail-open-btn')?.click());
-            await page.waitForTimeout(450);
-            const modalIcons = await page.evaluate(() => {
-              const dlg = document.querySelector('md-dialog.ms-modal-dialog[open], .ms-modal-dialog[open]');
-              const icons = [...(dlg?.querySelectorAll('svg.fa-icon') || [])];
-              return { open: Boolean(dlg), count: icons.length, names: [...new Set(icons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))] };
-            });
-            fullReport.extras.releaseGateModal = modalIcons;
-            if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'demo-08-releases-modal-desktop.png') });
-            await page.keyboard.press('Escape');
-            await page.waitForTimeout(250);
+          } else if (isBaselineCond && vp.mobile) {
+            await page.evaluate(() => { if (typeof window.go === 'function') window.go('/onboarding'); });
+            await page.waitForTimeout(500);
+            const onbMob = await page.evaluate((vw) => {
+              const icons = [...document.querySelectorAll('#nerv-view svg.fa-icon, #setup-wizard svg.fa-icon')];
+              const clipped = icons.filter(s => { const r = s.getBoundingClientRect(); return r.width > 0 && r.right > vw + 1; }).length;
+              return { overflowX: document.documentElement.scrollWidth > window.innerWidth + 1, iconCount: icons.length, clipped };
+            }, vp.width);
+            fullReport.extras.onboardingMobile = onbMob;
+            assert.equal(onbMob.overflowX, false, '[demo onboarding mobile] overflowX');
+            assert.equal(onbMob.clipped, 0, '[demo onboarding mobile] clipped');
+            if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'demo-onboarding-mobile.png') });
           }
           await ctx.close();
         }
