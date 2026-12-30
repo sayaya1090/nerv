@@ -392,14 +392,44 @@ svg.fa-icon,
 svg[slot="icon"],
 svg[slot="leading-icon"],
 svg[slot="start"] {
-  width: 16px;
-  height: 16px;
-  min-width: 16px;
-  min-height: 16px;
+  width: var(--nerv-icon-md, 16px);
+  height: var(--nerv-icon-md, 16px);
+  min-width: var(--nerv-icon-md, 16px);
+  min-height: var(--nerv-icon-md, 16px);
   fill: currentColor;
   flex: 0 0 auto;
   display: inline-block;
   vertical-align: middle;
+}
+svg.fa-icon[data-icon-size="xs"] {
+  width: var(--nerv-icon-xs, 12px);
+  height: var(--nerv-icon-xs, 12px);
+  min-width: var(--nerv-icon-xs, 12px);
+  min-height: var(--nerv-icon-xs, 12px);
+}
+svg.fa-icon[data-icon-size="sm"] {
+  width: var(--nerv-icon-sm, 14px);
+  height: var(--nerv-icon-sm, 14px);
+  min-width: var(--nerv-icon-sm, 14px);
+  min-height: var(--nerv-icon-sm, 14px);
+}
+svg.fa-icon[data-icon-size="md"] {
+  width: var(--nerv-icon-md, 16px);
+  height: var(--nerv-icon-md, 16px);
+  min-width: var(--nerv-icon-md, 16px);
+  min-height: var(--nerv-icon-md, 16px);
+}
+svg.fa-icon[data-icon-size="lg"] {
+  width: var(--nerv-icon-lg, 20px);
+  height: var(--nerv-icon-lg, 20px);
+  min-width: var(--nerv-icon-lg, 20px);
+  min-height: var(--nerv-icon-lg, 20px);
+}
+#page-help-tour svg.fa-icon {
+  width: var(--nerv-icon-md, 16px);
+  height: var(--nerv-icon-md, 16px);
+  min-width: var(--nerv-icon-md, 16px);
+  min-height: var(--nerv-icon-md, 16px);
 }
 #rail .nav-icon,
 md-list-item.dossier-item svg[slot="start"],

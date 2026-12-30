@@ -1,134 +1,84 @@
 package dev.sayaya.nerv.components;
 
+import elemental2.core.Function;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
+import jsinterop.base.Js;
+import jsinterop.base.JsPropertyMap;
 
 /**
- * Curated Font Awesome Pro+ 7.3.1 Sharp Regular, Sharp Solid, and Brands SVG icon definitions.
- * Source SVG files and license are vendored under {@code shell-ui/src/main/webapp/vendor/fontawesome/}.
+ * Shared Font Awesome Pro+ 7.3.1 Sharp Regular, Sharp Solid, and Brands icon descriptors.
+ * Single source of truth: {@code shell-ui/src/main/webapp/vendor/fontawesome/} compiled into
+ * {@code window.__nervIcons} ({@code 00-0-icon-registry.js}) and {@code nerv-icon-sprite.svg}.
+ * Zero duplicated inline SVG path strings are stored in Java.
  */
 public final class Icons {
     private static final String SVG_NS = "http://www.w3.org/2000/svg";
 
     public static final class Icon {
-        public final String viewBox;
-        public final String path;
+        public final String name;
+        public final String style;
 
-        public Icon(String viewBox, String path) {
-            this.viewBox = viewBox;
-            this.path = path;
+        public Icon(String name, String style) {
+            this.name = name;
+            this.style = style;
         }
     }
 
-    public static final Icon INBOX = new Icon("0 0 512 512",
-            "M48 336l0 96 416 0 0-96-83.2 0c-19.5 29.3-30.2 45.3-32 48l-185.7 0c-1.8-2.7-12.5-18.7-32-48L48 336zm415.6-48l-26-208-363.3 0-26 208 108.5 0c1.8 2.7 12.5 18.7 32 48l134.3 0c19.5-29.3 30.2-45.3 32-48l108.5 0zM0 288l32-256 448 0 32 256 0 192-512 0 0-192z");
-    public static final Icon FOLDER_OPEN = new Icon("0 0 576 512",
-            "M256 32l64 48 192 0 0 80-48 0 0-32-160 0c-2.1-1.6-23.5-17.6-64-48L80 80 80 299.8 109.7 208 576 208c-2.6 8-28.5 88-77.7 240L32 448 32 32 256 32zm32 368l175.4 0 46.6-144-365.4 0-46.6 144 190 0z");
-    public static final Icon BOX_ARCHIVE = new Icon("0 0 512 512",
-            "M464 80l0 64-416 0 0-64 416 0zM0 192l32 0 0 288 448 0 0-288 32 0 0-160-512 0 0 160zm80 0l352 0 0 240-352 0 0-240zm104 48l-24 0 0 48 192 0 0-48-168 0z");
-    public static final Icon USERS = new Icon("0 0 640 512",
-            "M384 128a64 64 0 1 0 -128 0 64 64 0 1 0 128 0zm-176 0a112 112 0 1 1 224 0 112 112 0 1 1 -224 0zm252.8 76c5.9 2.6 12.4 4 19.2 4 26.5 0 48-21.5 48-48s-21.5-48-48-48l-.8 0c-1.6-16.6-5.8-32.4-12.1-47.1 4.2-.6 8.6-.9 12.9-.9 53 0 96 43 96 96s-43 96-96 96c-17.7 0-34.3-4.8-48.6-13.2 11.7-11.3 21.6-24.4 29.4-38.8zM208.6 242.8c-14.2 8.4-30.8 13.2-48.6 13.2-53 0-96-43-96-96s43-96 96-96c4.4 0 8.7 .3 12.9 .9-6.3 14.7-10.5 30.6-12.1 47.1l-.8 0c-26.5 0-48 21.5-48 48s21.5 48 48 48c6.8 0 13.3-1.4 19.2-4 7.8 14.4 17.7 27.5 29.4 38.8zM432 288l69.8 192-51.1 0-52.4-144-156.8 0-52.4 144-51.1 0 69.8-192 224 0zM151.2 304l-17.3 48-36.3 0-46.5 128-51.1 0 64-176 87.2 0zm354.8 48l-17.3-48 87.2 0 64 176-51.1 0-46.5-128-36.3 0z");
-    public static final Icon ROCKET_SOLID = new Icon("0 0 576 512",
-            "M0 320l160 0 64 64 0 160 160-96 0-122.1c141.4-83.5 135.5-212 120.6-286.5-74.5-14.9-203-20.8-286.5 120.6L96 160 0 320zM384 112a48 48 0 1 1 0 96 48 48 0 1 1 0-96z");
-    public static final Icon SERVER = new Icon("0 0 448 512",
-            "M48 80l0 96 352 0 0-96-352 0zM0 32l448 0 0 192-448 0 0-192zm264 72a24 24 0 1 1 0 48 24 24 0 1 1 0-48zm56 24a24 24 0 1 1 48 0 24 24 0 1 1 -48 0zM48 336l0 96 352 0 0-96-352 0zM0 288l448 0 0 192-448 0 0-192zm240 96a24 24 0 1 1 48 0 24 24 0 1 1 -48 0zm104-24a24 24 0 1 1 0 48 24 24 0 1 1 0-48z");
-    public static final Icon ARROWS_ROTATE = new Icon("0 0 512 512",
-            "M108.9 108.9C68.3 149.5 48 202.7 48 256L0 256C0 190.5 25 125 75 75 175-25 337-25 437 75l27 27 0-102 48 0 0 184-184 0 0-48 102.2 0-27.1-27.1c-81.2-81.2-212.9-81.2-294.2 0zM48 488l0 24-48 0 0-184 184 0 0 48-102.2 0 27.1 27.1c81.2 81.2 212.9 81.2 294.2 0 40.6-40.6 60.9-93.8 60.9-147.1l48 0c0 65.5-25 131-75 181-100 100-262.1 100-362 0l-27-27 0 78z");
-    public static final Icon KEY = new Icon("0 0 512 512",
-            "M315.7 302.4l-24.2-3.8c-11.1 11.1-23.6 23.6-37.4 37.4l-78.1 0 0 64-64 0 0 64-64 0 0-78.1 148.1-148.1 17.3-17.3-3.8-24.2c-1-6.6-1.6-13.4-1.6-20.3 0-70.7 57.3-128 128-128s128 57.3 128 128-57.3 128-128 128c-6.9 0-13.7-.6-20.3-1.6zM272 384l1.9 0c1.3-1.3 12.7-12.7 34.2-34.2 9.1 1.4 18.4 2.2 27.9 2.2 97.2 0 176-78.8 176-176S433.2 0 336 0 160 78.8 160 176c0 9.5 .7 18.8 2.2 27.9l-155.2 155.2-7 7 0 145.9 160 0 0-64 64 0 0-64 48 0zm96-208a32 32 0 1 0 0-64 32 32 0 1 0 0 64z");
-    public static final Icon SHIELD_CHECK = new Icon("0 0 512 512",
-            "M267.6 4.5l207.5 80.5 19.2 7.4 1.2 20.5c2.9 50-4.9 126.3-37.3 200.9-32.7 75.2-91.1 150-189.4 192.5l-12.7 5.5-12.7-5.5C144.9 463.9 86.6 389.2 53.9 313.9 21.5 239.3 13.7 162.9 16.6 113L17.8 92.5 37 85 244.5 4.5 256 0 267.6 4.5zM64.1 126C63.1 169.5 71 232.9 97.9 294.8 126.1 359.7 175 422.4 256 459.6 337.1 422.4 385.9 359.7 414.2 294.8 441 232.9 449 169.5 448 126L256 51.5 64.1 126zm302.3 44.7L352.3 190.1 249.8 330.9 233 354c-8.8-9.1-30.9-32-66.2-68.6l-16.7-17.3 34.5-33.3c9.5 9.8 23.9 24.7 43.2 44.7l85.6-117.7 14.1-19.4 38.8 28.2z");
-    public static final Icon SHIELD_CHECK_SOLID = new Icon("0 0 512 512",
-            "M267.6 4.5l207.5 80.5 19.2 7.4 1.2 20.5c2.9 50-4.9 126.3-37.3 200.9-32.7 75.2-91.1 150-189.4 192.6l-12.7 5.5-12.7-5.5C144.9 463.9 86.6 389.2 53.9 313.9 21.5 239.3 13.7 162.9 16.6 113L17.8 92.5 37 85 244.5 4.5 256 0 267.6 4.5zm45.8 165.3L227.8 287.6c-19.3-20-33.7-34.9-43.2-44.7l-34.5 33.3c6.2 6.4 27.2 28.1 63.1 65.2l19.8 20.6 16.8-23.1 102.4-140.8 14.1-19.4-38.8-28.2-14.1 19.4z");
-    public static final Icon CLOCK = new Icon("0 0 512 512",
-            "M464 256a208 208 0 1 1 -416 0 208 208 0 1 1 416 0zM0 256a256 256 0 1 0 512 0 256 256 0 1 0 -512 0zM232 120l0 148.8 10.7 7.1 96 64 20 13.3 26.6-39.9c-2.4-1.6-37.5-25-105.3-70.2l0-147.2-48 0 0 24z");
-    public static final Icon BAN = new Icon("0 0 512 512",
-            "M385.1 419.1L92.9 126.9c-28.1 35.5-44.9 80.3-44.9 129.1 0 114.9 93.1 208 208 208 48.8 0 93.7-16.8 129.1-44.9zm33.9-33.9c28.1-35.5 44.9-80.3 44.9-129.1 0-114.9-93.1-208-208-208-48.8 0-93.7 16.8-129.1 44.9L419.1 385.1zM0 256a256 256 0 1 1 512 0 256 256 0 1 1 -512 0z");
-    public static final Icon TRASH_CAN = new Icon("0 0 448 512",
-            "M304-16l-160 0-24 64-120 0 0 48 448 0 0-48-120 0-24-64zM32 144l0 368 384 0 0-368-48 0 0 320-288 0 0-320-48 0zm160 72l0-24-48 0 0 224 48 0 0-200zm112 0l0-24-48 0 0 224 48 0 0-200z");
-    public static final Icon ARROW_LEFT = new Icon("0 0 576 512",
-            "M39.5 239l-17 17 17 17 168 168 17 17 33.9-33.9-17-17-127-127 430.1 0 0-48-430.1 0 127-127 17-17-33.9-33.9-17 17-168 168z");
-    public static final Icon ARROW_RIGHT = new Icon("0 0 576 512",
-            "M537.4 273l17-17-17-17-168-168-17-17-33.9 33.9 17 17 127 127-430.1 0 0 48 430.1 0-127 127-17 17 33.9 33.9 17-17 168-168z");
-    public static final Icon EXTERNAL_LINK = new Icon("0 0 512 512",
-            "M312 0l-24 0 0 48 142.1 0-231 231-17 17 33.9 33.9 17-17 231-231 0 142.1 48 0 0-224-200 0zM24 96l-24 0 0 416 416 0 0-192-48 0 0 144-320 0 0-320 144 0 0-48-168 0z");
-    public static final Icon CODE_BRANCH = new Icon("0 0 448 512",
-            "M48 48l0 64 64 0 0-64-64 0zM0 0l160 0 0 160-56 0 0 72 184 0c30.9 0 56-25.1 56-56l0-16-56 0 0-160 160 0 0 160-56 0 0 16c0 57.4-46.6 104-104 104l-184 0 0 72 56 0 0 160-160 0 0-160 56 0 0-192-56 0 0-160zM112 464l0-64-64 0 0 64 64 0zM400 48l-64 0 0 64 64 0 0-64z");
-    public static final Icon FILE_LINES = new Icon("0 0 384 512",
-            "M48 48l128 0 0 160 160 0 0 256-288 0 0-416zM224 67.9l92.1 92.1-92.1 0 0-92.1zM224 0L0 0 0 512 384 512 384 160 224 0zM120 256l-24 0 0 48 192 0 0-48-168 0zm0 96l-24 0 0 48 192 0 0-48-168 0z");
-    public static final Icon COMMENT_QUESTION = new Icon("0 0 512 512",
-            "M96.3 402.9l10.7-26.2-17.8-22C63.1 322.4 48 282.7 48 240 48 136.8 138.2 48 256 48s208 88.8 208 192-90.2 192-208 192c-30.5 0-59.2-6-85.1-16.8l-16.8-7c-5.6 1.9-28.8 9.9-69.8 24l12-29.4zM0 512c34.9-12 85.7-29.5 152.5-52.4 31.6 13.1 66.7 20.4 103.5 20.4 141.4 0 256-107.5 256-240S397.4 0 256 0 0 107.5 0 240C0 294.4 19.3 344.6 51.8 384.8 32.7 431.8 15.4 474.2 0 512zM256 165.2c17.7 0 32 14.3 32 32 0 13.2-6.8 20.5-15.8 25.6-9.4 5.3-20 6.6-30.5 8-2.3 .3-4.6 .6-6.9 .9l0 53.5 42.4 0 0-18.3c4.8-1.7 10.3-4 15.8-7.1 17.6-9.9 37.4-29.2 37.4-62.5 0-41.1-33.3-74.4-74.4-74.4s-74.4 33.3-74.4 74.4l42.4 0c0-17.7 14.3-32 32-32zM232 312l0 48 48 0 0-48-48 0z");
-    public static final Icon COMPASS_DRAFTING = new Icon("0 0 576 512",
-            "M336.3 96a48 48 0 1 0 -96 0 48 48 0 1 0 96 0zm-19.6 91.7c-9 2.8-18.5 4.3-28.4 4.3s-19.4-1.5-28.4-4.3L190.4 306.4c29.7 13.9 62.9 21.6 97.9 21.6 85.8 0 160.8-46.6 201-116l41.5 24c-48.4 83.6-138.9 140-242.5 140-43.8 0-85.3-10.1-122.2-28l-89.1 152.1-12.1 20.7-41.4-24.2 12.1-20.7 89.3-152.5C92.7 300.2 65.7 270.4 45.8 236l41.5-24c15.8 27.2 36.9 51 61.9 69.7l69.8-119.2c-16.6-17.3-26.7-40.7-26.7-66.5 0-53 43-96 96-96s96 43 96 96c0 25.8-10.2 49.2-26.7 66.5L403 240c-12.5 10-26.3 18.3-41.1 24.8l-45.1-77zM541 475.9l12.1 20.7-41.4 24.2-12.1-20.7-64.7-110.6c14.4-7.2 28.2-15.4 41.2-24.6L541 475.9z");
-    public static final Icon LIGHTBULB = new Icon("0 0 384 512",
-            "M240 330.6l0 53.4-96 0 0-53.4-24-13.9c-43.2-25-72-71.5-72-124.8 0-79.5 64.5-144 144-144s144 64.5 144 144c0 53.2-28.9 99.8-72 124.8l-24 13.9zm48 27.7c57.4-33.2 96-95.2 96-166.3 0-106-86-192-192-192S0 86 0 192c0 71.1 38.6 133.1 96 166.3l0 153.7 192 0 0-153.7zM144 192c0-26.5 21.5-48 48-48l0-48c-53 0-96 43-96 96l48 0z");
-    public static final Icon ROTATE_LEFT = new Icon("0 0 512 512",
-            "M0-24l0 208 208 0-86.6-86.6c81.7-69.5 204.5-65.7 281.7 11.5 40.6 40.6 60.9 93.8 60.9 147.1 0 114.9-93.1 208-208 208-83.1 0-154.9-48.7-188.2-119.3L24.4 365.2C65.3 451.9 153.6 512 256 512 397.4 512 512 397.4 512 256 512 190.5 487 125 437 75 341.1-21 187.9-24.8 87.4 63.4L0-24zM48 91.9L92.1 136 48 136 48 91.9z");
-    public static final Icon CHECK = new Icon("0 0 512 512",
-            "M493 88.9l-18.8 25.9-256 352-22 30.3c-.7-.7-52.2-52.2-154.5-154.5L19 320 64.3 274.7c1.9 1.9 43.3 43.3 124.1 124.1l234-321.7 18.8-25.9 51.8 37.6z");
-    public static final Icon PAPER_PLANE = new Icon("0 0 640 512",
-            "M0 192L608-32 384 576 286.9 329.2 416 160 247.2 289.3 0 192z");
-    public static final Icon TRIANGLE_EXCLAMATION_SOLID = new Icon("0 0 576 512",
-            "M560 480L16 480 288-16 560 480zM260 356l0 56 56 0 0-56-56 0zm-4-196l12.8 160 38.4 0 12.8-160-64 0z");
-    public static final Icon TRIANGLE_EXCLAMATION = new Icon("0 0 576 512",
-            "M315.4 33.9L533.7 432 560 480 16 480 42.3 432 260.6 33.9 288-16 315.4 33.9zM97.1 432L478.9 432 288 83.8 97.1 432zM316 396l-56 0 0-56 56 0 0 56zm-8.8-84l-38.4 0-12.8-120 64 0-12.8 120z");
-    public static final Icon THUMBTACK = new Icon("0 0 384 512",
-            "M64 0l-32 0 0 64 61.5 0-10 129.5C33.1 228.1 0 286.2 0 352l384 0c0-65.8-33.1-123.9-83.6-158.5L290.5 64 352 64 352 0 64 0zm96 400l0 144 64 0 0-144-64 0z");
-    public static final Icon BUG = new Icon("0 0 576 512",
-            "M288 0c53 0 96 43 96 96l0 32-192 0 0-32c0-53 43-96 96-96zM400 352l0-128-224 0 0 128c0 53.6 37.7 98.4 88 109.4l0-189.4 48 0 0 189.4c50.3-11 88-55.8 88-109.4zM128 204C59.2 152.4 24 126 22.4 124.8l28.8-38.4 19.2 14.4 100.3 75.2 234.7 0 100.3-75.2 19.2-14.4 28.8 38.4C552 126 516.8 152.4 448 204l0 60 128 0 0 48-128 0 0 40c0 6.5-.4 12.9-1.1 19.1 69.8 52.3 105.3 79 106.7 80.1l-28.8 38.4c-3.8-2.9-34.6-25.9-92.2-69.1-25.7 54.1-80.8 91.5-144.6 91.5s-119-37.4-144.6-91.5C85.8 463.7 55 486.7 51.2 489.6L22.4 451.2c1.4-1.1 37-27.7 106.7-80.1-.7-6.3-1.1-12.7-1.1-19.1l0-40-128 0 0-48 128 0 0-60z");
-    public static final Icon BELL_EXCLAMATION = new Icon("0 0 512 512",
-            "M232 0l48 0 0 33.7C361.4 45.3 424 115.4 424 200l0 72 72 144-480 0 72-144 0-72c0-84.6 62.6-154.7 144-166.3L232 0zM381.1 293.5c-3.3-6.7-5.1-14-5.1-21.5l0-72c0-66.3-53.7-120-120-120S136 133.7 136 200l0 72c0 7.5-1.7 14.8-5.1 21.5l-37.3 74.5 324.7 0-37.3-74.5zM256 512c-31.3 0-58-20-67.9-48l135.8 0c-9.9 28-36.6 48-67.9 48zM228 332l0-56 56 0 0 56-56 0zm8.8-84l-12.8-120 64 0-12.8 120-38.4 0z");
-    public static final Icon DIAGRAM_PROJECT = new Icon("0 0 512 512",
-            "M48 80l0 96 96 0 0-96-96 0zM0 32l192 0 0 72 128 0 0-72 192 0 0 192-192 0 0-72-128 0 0 64 54 72 138 0 0 192-192 0 0-184-54-72-138 0 0-192zM240 336l0 96 96 0 0-96-96 0zM464 80l-96 0 0 96 96 0 0-96z");
-    public static final Icon CIRCLE_CHECK = new Icon("0 0 512 512",
-            "M256 512a256 256 0 1 1 0-512 256 256 0 1 1 0 512zm0-464a208 208 0 1 0 0 416 208 208 0 1 0 0-416zM379.7 178.8l-14.1 19.4-122.1 167.9-16.5 22.7-92.7-92.7 33.9-33.9 53 53 105.6-145.2 14.1-19.4 38.8 28.2z");
-    public static final Icon CIRCLE_CHECK_SOLID = new Icon("0 0 512 512",
-            "M256 512a256 256 0 1 1 0-512 256 256 0 1 1 0 512zm84.5-361l-119.4 164.2-69.1-69.1-33.9 33.9 88.9 88.9 19.8 19.9 16.5-22.7 135.9-186.9 14.1-19.4-38.8-28.3-14.1 19.4z");
-    public static final Icon LOCK = new Icon("0 0 384 512",
-            "M112 96l0 64 160 0 0-64c0-44.2-35.8-80-80-80s-80 35.8-80 80zM64 208l-16 0 0 256 288 0 0-256-16 0 0 0-48 0 0 0-160 0 0 0-48 0 0 0zm0-48l0-64C64 25.3 121.3-32 192-32S320 25.3 320 96l0 64 64 0 0 352-384 0 0-352 64 0z");
-    public static final Icon GLOBE = new Icon("0 0 512 512",
-            "M128.8 280c4.6 66.4 27.5 128 54.9 171.1-72.1-26.7-125.3-92.2-134.4-171.1l79.5 0zm48.1 0L335 280c-3.9 49.3-19.5 95.8-38.9 131.1-11.2 20.5-22.9 35.6-32.7 44.9-3.2 3-5.7 5-7.5 6.2-1.8-1.3-4.3-3.2-7.5-6.2-9.8-9.3-21.4-24.4-32.7-44.9-19.4-35.3-34.9-81.8-38.9-131.1zM335 232L177 232c3.9-49.3 19.5-95.8 38.9-131.1 11.2-20.5 22.9-35.6 32.7-44.9 3.2-3 5.7-5 7.5-6.2 1.8 1.3 4.3 3.2 7.5 6.2 9.8 9.3 21.4 24.4 32.7 44.9 19.4 35.3 34.9 81.8 38.9 131.1zm48.1 48l79.5 0c-9.1 78.9-62.3 144.4-134.4 171.1 27.3-43.1 50.3-104.7 54.9-171.1zm79.5-48l-79.5 0c-4.6-66.4-27.5-128-54.9-171.1 72.1 26.7 125.3 92.2 134.4 171.1zm-333.8 0l-79.5 0c9.1-78.9 62.3-144.4 134.4-171.1-27.3 43.1-50.3 104.7-54.9 171.1zM256 512a256 256 0 1 0 0-512 256 256 0 1 0 0 512z");
-    public static final Icon MAGNIFYING_GLASS = new Icon("0 0 576 512",
-            "M400.4 208a160 160 0 1 0 -320 0 160 160 0 1 0 320 0zM369.6 371.1c-35.5 28.1-80.3 44.9-129.1 44.9-114.9 0-208-93.1-208-208s93.1-208 208-208 208 93.1 208 208c0 48.8-16.8 93.7-44.9 129.1l133.9 133.9 17 17-33.9 33.9-17-17-133.9-133.9z");
-    public static final Icon GEARS = new Icon("0 0 640 512",
-            "M188.2-55.3c5.4 1.4 32.3 8.6 80.6 21.6l18.8 5c-.5 10-1.6 28.9-3.1 56.7 2.7 2.5 5.3 5.1 7.8 7.8 27.8-1.5 46.7-2.5 56.7-3.1 1.4 5.4 8.6 32.3 21.6 80.6l5 18.8c-8.9 4.5-25.8 13.1-50.6 25.7-.8 3.6-1.8 7.2-2.9 10.7 15.2 23.3 25.5 39.2 31 47.6-3.9 3.9-23.6 23.6-59 59l-13.8 13.8c-8.4-5.5-24.2-15.8-47.5-31-3.5 1.1-7.1 2.1-10.7 2.9-12.6 24.8-21.1 41.7-25.7 50.6-5.4-1.4-32.3-8.6-80.6-21.6l-18.8-5c.5-10 1.6-28.9 3.1-56.7-2.7-2.5-5.3-5.1-7.8-7.8-27.8 1.5-46.7 2.5-56.7 3.1-1.4-5.4-8.6-32.3-21.6-80.6L9 123.8c8.9-4.5 25.8-13.1 50.6-25.7 .8-3.6 1.8 7.2 2.9-10.7-15.2-23.3-25.5-39.2-31-47.6 3.9-3.9 23.6-23.6 59-59l13.8-13.8c8.4 5.5 24.2 15.8 47.5 31 3.5-1.1 7.1-2.1 10.7-2.9 12.6-24.8 21.1-41.7 25.7-50.6zM213.4 1.1C203.1 21.4 196.7 34 194.1 39.1l-12.7 1.6c-8.1 1-15.9 3.1-23.3 6.3l-11.8 5c-4.8-3.1-16.6-10.9-35.7-23.3L93 46.3c12.4 19 20.2 30.9 23.2 35.6l-4.9 11.7c-1.5 3.7-2.9 7.5-3.9 11.5s-1.8 8-2.3 11.9l-1.6 12.6c-5 2.6-17.7 9-37.9 19.2l6.5 24.2c22.7-1.2 36.9-2 42.5-2.3l7.7 10.2c4.9 6.4 10.6 12.2 17.1 17.1l10.2 7.7c-.3 5.7-1.1 19.8-2.3 42.5l24.2 6.5c10.3-20.2 16.7-32.9 19.2-37.9l12.7-1.6c8.1-1 15.9-3.1 23.3-6.3l11.8-5c4.8 3.1 16.6 10.9 35.7 23.3l17.7-17.7c-12.4-19-20.2-30.9-23.2-35.6l4.9-11.7c1.5-3.7 2.9-7.5 3.9-11.5s1.8-8 2.3-11.9l1.6-12.6c5-2.6 17.7-9 37.9-19.2l-6.5-24.2c-22.7 1.2-36.9 2-42.5 2.3l-7.7-10.2c-4.9-6.4-10.6-12.2-17.1-17.1l-10.2-7.7c.3-5.7 1.1-19.8 2.3-42.5L213.4 1.1zM161.4 119.7a32 32 0 1 1 61.8 16.6 32 32 0 1 1 -61.8-16.6zM353 227.3c5.4-1.4 32.3-8.6 80.6-21.6l18.8-5c4.5 8.9 13.1 25.8 25.7 50.6 3.6 .8 7.2 1.8 10.7 2.9 23.3-15.2 39.2-25.5 47.5-31 3.9 3.9 23.6 23.6 59 59l13.8 13.8c-5.5 8.4-15.8 24.2-31 47.6 1.1 3.5 2.1 7.1 2.9 10.7 24.8 12.6 41.7 21.2 50.6 25.7-1.4 5.4-8.6 32.3-21.6 80.6l-5 18.8c-10-.5-28.9-1.6-56.7-3.1-2.5 2.7-5.1 5.3-7.8 7.8 1.5 27.8 2.5 46.7 3.1 56.7-5.4 1.4-32.3 8.6-80.6 21.6l-18.8 5c-4.5-8.9-13.1-25.8-25.7-50.6-3.6-.8-7.2-1.8-10.7-2.9-23.3 15.2-39.2 25.5-47.5 31-3.9-3.9-23.6-23.6-59-59l-13.8-13.8c5.5-8.4 15.8-24.2 31-47.6-1.1-3.5-2.1-7.1-2.9-10.7-24.8-12.6-41.7-21.2-50.6-25.7 1.4-5.4 8.6-32.3 21.6-80.6l5-18.8c10 .5 28.9 1.6 56.7 3.1 2.5-2.7 5.1-5.3 7.8-7.8-1.5-27.8-2.5-46.7-3.1-56.7zm50 36.3c1.2 22.7 2 36.8 2.3 42.5l-10.2 7.7c-6.5 4.9-12.2 10.7-17.1 17.1l-7.7 10.2c-5.7-.3-19.8-1.1-42.5-2.3L321.4 363c20.3 10.3 32.9 16.7 37.9 19.2l1.6 12.6c.5 4 1.3 7.9 2.3 11.9s2.4 7.8 3.9 11.5l4.9 11.7c-3.1 4.7-10.8 16.6-23.2 35.6l17.7 17.7c19-12.4 30.9-20.2 35.7-23.3l11.8 5c7.4 3.1 15.3 5.3 23.3 6.3l12.7 1.6c2.6 5.1 9 17.7 19.2 37.9l24.2-6.5c-1.2 22.7-2-36.8-2.3-42.5l10.2-7.7c6.5-4.9 12.2-10.7 17.1-17.1l7.7-10.2c5.7 .3 19.8 1.1 42.5 2.3l6.5-24.2c-20.3-10.3-32.9-16.7-37.9-19.2l-1.6-12.6c-.5-4-1.3-7.9-2.3-11.9s-2.4-7.8-3.9-11.5L524.4 338c3.1-4.7 10.8-16.6 23.2-35.6L530 284.6c-19 12.4-30.9-20.2-35.7 23.3l-11.8-5c-7.4-3.1-15.3-5.3-23.3-6.3l-12.7-1.6c-2.6-5.1-9-17.7-19.2-37.9l-24.2 6.5zm14.3 128.7a32 32 0 1 1 61.8-16.6 32 32 0 1 1 -61.8 16.6z");
-    public static final Icon BOLT = new Icon("0 0 512 512",
-            "M0 288L384-32 294.4 224 512 224 128 544 217.6 288 0 288z");
-    public static final Icon CHART_COLUMN = new Icon("0 0 512 512",
-            "M48 56l0-24-48 0 0 448 512 0 0-48-464 0 0-376zm448 8l-48 0 0 288 48 0 0-288zM272 128l-48 0 0 224 48 0 0-224zM160 224l-48 0 0 128 48 0 0-128zm224-8l0-24-48 0 0 160 48 0 0-136z");
-    public static final Icon CHART_COLUMN_SOLID = new Icon("0 0 512 512",
-            "M64 32l0 384 448 0 0 64-512 0 0-448 64 0zM176 224l0 128-64 0 0-128 64 0zm112-64l0 192-64 0 0-224 64 0 0 32zm112 32l0 160-64 0 0-160 64 0zM512 96l0 256-64 0 0-288 64 0 0 32z");
-    public static final Icon GEARS_SOLID = new Icon("0 0 640 512",
-            "M464.7 261.9c10.4 1.4 20.4 4.2 29.9 8.1l53-35.3 49.8 49.8-35.3 53c1.9 4.7 3.7 9.6 5 14.7s2.3 10.2 3 15.2l57.1 28.2-18.2 68-63.5-4.1c-6.3 8.2-13.7 15.6-21.9 22l4.1 63.5-68 18.2-28.2-57c-10.4-1.4-20.4-4.2-30-8.1l-52.9 35.3-49.8-49.8 35.3-53c-1.9-4.7-3.6-9.6-5-14.7s-2.3-10.2-3-15.2l-57.1-28.2 18.2-68 63.5 4.1c6.3-8.2 13.6-15.6 21.9-22l-4.1-63.4 68-18.2 28.2 57zM448.1 340a44 44 0 1 0 0 88 44 44 0 1 0 0-88zM271.7-32.9l-4.1 63.4c8.3 6.4 15.6 13.8 21.9 22l63.5-4.1 18.2 68-57.1 28.2c-.7 5.1-1.6 10.2-3 15.2-1.4 5.1-3.1 10-5 14.7l35.3 53-49.8 49.8-53-35.3c-9.5 3.9-19.6 6.6-30 8.1l-28.2 57-68-18.2 4.1-63.5c-8.3-6.4-15.6-13.8-21.9-22l-63.5 4.2-18.2-68 57.1-28.3c.7-5.1 1.7-10.2 3-15.2 1.4-5.1 3.1-10 5-14.7L42.8 28.5 92.5-21.3 145.5 14c9.5-3.9 19.6-6.6 30-8.1l28.2-57 68 18.2zM192.1 84a44 44 0 1 0 .1 88 44 44 0 1 0 -.1-88z");
-    public static final Icon CUBES = new Icon("0 0 512 512",
-            "M268-10.5l-12-6.9-12 6.9-116.3 67.1-12 6.9 0 134.2-104.3 60.2-12 6.9 0 162 12 6.9 116.3 67.1 12 6.9 12-6.9 104.3-60.2 104.3 60.2 12 6.9 12-6.9 116.3-67.1 12-6.9 0-13.9 0-134.2 0-13.9-12-6.9-104.3-60.2 0-134.2-12-6.9-116.3-67.1zM71.5 278.7l68.3-39.4 68.3 39.4-68.3 39.4-68.3-39.4zm-24 41.6l68.3 39.4 0 78.8-68.3-39.4 0-78.8zM163.8 438.5l0-78.8 68.3-39.4 0 78.8-68.3 39.4zM280 320.3l68.3 39.4 0 78.8-68.3-39.4 0-78.8zM396.3 438.5l0-78.8 68.3-39.4 0 78.8-68.3 39.4zm44.3-159.8l-68.3 39.4-68.3-39.4 68.3-39.4 68.3 39.4zM280 237.2l0-78.8 68.3-39.4 0 78.8-68.3 39.4zM324.3 77.4L256 116.8 187.8 77.4 256 38 324.3 77.4zM163.8 118.9l68.3 39.4 0 78.8-68.3-39.4 0-78.8z");
-    public static final Icon WAVE_PULSE = new Icon("0 0 576 512",
-            "M259.8 0l55.2 0 4.4 18.4 73.2 306 33.1-85.1 5.9-15.3 144.4 0 0 48-111.6 0-50.1 128.7-5.9 15.3-43.4 0-4.4-18.4-70.1-293.3-66.9 387.8-3.4 19.9-46.7 0-4.8-17.8-59.2-222.2-109.6 0 0-48 146.4 0 4.8 17.8 40.6 152.4 64.5-374.3 3.4-19.9z");
-    public static final Icon PLUS = new Icon("0 0 448 512",
-            "M248 56l0-24-48 0 0 200-200 0 0 48 200 0 0 200 48 0 0-200 200 0 0-48-200 0 0-176z");
+    public static final Icon INBOX = new Icon("inbox", "regular");
+    public static final Icon FOLDER_OPEN = new Icon("folder-open", "regular");
+    public static final Icon BOX_ARCHIVE = new Icon("box-archive", "regular");
+    public static final Icon USERS = new Icon("users", "regular");
+    public static final Icon ROCKET_SOLID = new Icon("rocket", "solid");
+    public static final Icon SERVER = new Icon("server", "regular");
+    public static final Icon ARROWS_ROTATE = new Icon("arrows-rotate", "regular");
+    public static final Icon KEY = new Icon("key", "regular");
+    public static final Icon SHIELD_CHECK = new Icon("shield-check", "regular");
+    public static final Icon SHIELD_CHECK_SOLID = new Icon("shield-check", "solid");
+    public static final Icon CLOCK = new Icon("clock", "regular");
+    public static final Icon BAN = new Icon("ban", "regular");
+    public static final Icon TRASH_CAN = new Icon("trash-can", "regular");
+    public static final Icon ARROW_LEFT = new Icon("arrow-left", "regular");
+    public static final Icon ARROW_RIGHT = new Icon("arrow-right", "regular");
+    public static final Icon EXTERNAL_LINK = new Icon("arrow-up-right-from-square", "regular");
+    public static final Icon CODE_BRANCH = new Icon("code-branch", "regular");
+    public static final Icon FILE_LINES = new Icon("file-lines", "regular");
+    public static final Icon COMMENT_QUESTION = new Icon("comment-question", "regular");
+    public static final Icon COMPASS_DRAFTING = new Icon("compass-drafting", "regular");
+    public static final Icon LIGHTBULB = new Icon("lightbulb", "regular");
+    public static final Icon ROTATE_LEFT = new Icon("rotate-left", "regular");
+    public static final Icon CHECK = new Icon("check", "solid");
+    public static final Icon PAPER_PLANE = new Icon("paper-plane", "solid");
+    public static final Icon TRIANGLE_EXCLAMATION_SOLID = new Icon("triangle-exclamation", "solid");
+    public static final Icon TRIANGLE_EXCLAMATION = new Icon("triangle-exclamation", "regular");
+    public static final Icon THUMBTACK = new Icon("thumbtack", "solid");
+    public static final Icon BUG = new Icon("bug", "regular");
+    public static final Icon BELL_EXCLAMATION = new Icon("bell-exclamation", "regular");
+    public static final Icon DIAGRAM_PROJECT = new Icon("diagram-project", "regular");
+    public static final Icon CIRCLE_CHECK = new Icon("circle-check", "regular");
+    public static final Icon CIRCLE_CHECK_SOLID = new Icon("circle-check", "solid");
+    public static final Icon LOCK = new Icon("lock", "regular");
+    public static final Icon GLOBE = new Icon("globe", "regular");
+    public static final Icon MAGNIFYING_GLASS = new Icon("magnifying-glass", "regular");
+    public static final Icon GEARS = new Icon("gears", "regular");
+    public static final Icon BOLT = new Icon("bolt", "solid");
+    public static final Icon CHART_COLUMN = new Icon("chart-column", "regular");
+    public static final Icon CHART_COLUMN_SOLID = new Icon("chart-column", "solid");
+    public static final Icon GEARS_SOLID = new Icon("gears", "solid");
+    public static final Icon CUBES = new Icon("cubes", "regular");
+    public static final Icon WAVE_PULSE = new Icon("wave-pulse", "regular");
+    public static final Icon PLUS = new Icon("plus", "regular");
 
-    public static final Icon BRAND_GITHUB = new Icon("0 0 512 512",
-            "M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5l0 52C323 491.5 335.5 500 350.5 494 441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5l0-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21z");
-    public static final Icon BRAND_GITLAB = new Icon("0 0 512 512",
-            "M504 204.6l-.7-1.8-69.7-181.8c-1.4-3.6-3.9-6.6-7.2-8.6-2.4-1.6-5.1-2.5-8-2.8s-5.7 .1-8.4 1.1-5.1 2.7-7.1 4.8c-1.9 2.1-3.3 4.7-4.1 7.4l-47 144-190.5 0-47.1-144c-.8-2.8-2.2-5.3-4.1-7.4-2-2.1-4.4-3.7-7.1-4.8-2.6-1-5.5-1.4-8.4-1.1s-5.6 1.2-8 2.8c-3.2 2-5.8 5.1-7.2 8.6L9.8 202.8 9 204.6c-10 26.2-11.3 55-3.5 82 7.7 26.9 24 50.7 46.4 67.6l.3 .2 .6 .4 106 79.5c38.5 29.1 66.7 50.3 84.6 63.9 3.7 1.9 8.3 4.3 13 4.3s9.3-2.4 13-4.3c17.9-13.5 46.1-34.9 84.6-63.9l106.7-79.9 .3-.3c22.4-16.9 38.7-40.6 45.6-67.5 8.6-27 7.4-55.8-2.6-82z");
-    public static final Icon BRAND_JIRA = new Icon("0 0 512 512",
-            "M498.5 241.7c-72.9-72.7-169.4-169.9-241.5-241.7-165.5 164.9-242.5 241.7-242.5 241.7-7.9 7.9-7.9 20.7 0 28.7 132.8 132.3 61.8 61.5 242.5 241.6 379.4-378 15.7-16.7 241.5-241.7 8-7.9 8-20.7 0-28.6zM257 331.7l-76-75.7 76-75.7 76 75.7-76 75.7z");
-    public static final Icon BRAND_SLACK = new Icon("0 0 448 512",
-            "M94.1 315.1c0 25.9-21.2 47.1-47.1 47.1S0 341 0 315.1 21.2 268 47.1 268l47.1 0 0 47.1zm23.7 0c0-25.9 21.2 47.1 47.1-47.1S212 289.2 212 315.1l0 117.8c0 25.9-21.2 47.1-47.1 47.1s-47.1-21.2-47.1-47.1l0-117.8zm47.1-189c-25.9 0-47.1-21.2-47.1-47.1S139 32 164.9 32 212 53.2 212 79.1l0 47.1-47.1 0zm0 23.7c25.9 0 47.1 21.2 47.1 47.1S190.8 244 164.9 244L47.1 244C21.2 244 0 222.8 0 196.9s21.2-47.1 47.1-47.1l117.8 0zm189 47.1c0-25.9 21.2-47.1 47.1-47.1S448 171 448 196.9 426.8 244 400.9 244l-47.1 0 0-47.1zm-23.7 0c0 25.9-21.2 47.1-47.1 47.1S236 222.8 236 196.9l0-117.8C236 53.2 257.2 32 283.1 32s47.1 21.2 47.1 47.1l0 117.8zm-47.1 189c25.9 0 47.1 21.2 47.1 47.1S309 480 283.1 480 236 458.8 236 432.9l0-47.1 47.1 0zm0-23.7c-25.9 0-47.1-21.2-47.1-47.1S257.2 268 283.1 268l117.8 0c25.9 0 47.1 21.2 47.1 47.1s-21.2 47.1-47.1 47.1l-117.8 0z");
+    public static final Icon BRAND_GITHUB = new Icon("github", "brands");
+    public static final Icon BRAND_GITLAB = new Icon("gitlab", "brands");
+    public static final Icon BRAND_JIRA = new Icon("jira", "brands");
+    public static final Icon BRAND_SLACK = new Icon("slack", "brands");
 
     private Icons() {}
 
     public static Element create(Icon icon) {
-        Element svg = DomGlobal.document.createElementNS(SVG_NS, "svg");
-        svg.setAttribute("viewBox", icon.viewBox);
-        svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
-        svg.setAttribute("aria-hidden", "true");
-        svg.setAttribute("class", "fa-icon");
-        Element p = DomGlobal.document.createElementNS(SVG_NS, "path");
-        p.setAttribute("fill", "currentColor");
-        p.setAttribute("d", icon.path);
-        svg.appendChild(p);
-        return svg;
+        if (icon == null) icon = CUBES;
+        return createFromRegistry(icon.name, icon.style);
     }
 
     public static Element slot(Element host, String slotName, Icon icon) {
@@ -146,9 +96,20 @@ public final class Icons {
 
     public static void update(Element svg, Icon icon) {
         if (svg == null || icon == null) return;
-        svg.setAttribute("viewBox", icon.viewBox);
-        Element path = svg.querySelector("path");
-        if (path != null) path.setAttribute("d", icon.path);
+        Object reg = Js.asPropertyMap(DomGlobal.window).get("__nervIcons");
+        if (reg == null) return;
+        Object getFn = Js.asPropertyMap(reg).get("get");
+        if (getFn == null) return;
+        Object entry = ((Function) getFn).call(reg, icon.name, icon.style);
+        if (entry == null) return;
+        JsPropertyMap<Object> map = Js.asPropertyMap(entry);
+        Object vb = map.get("viewBox");
+        Object d = map.get("path");
+        Object st = map.get("style");
+        if (vb != null) svg.setAttribute("viewBox", String.valueOf(vb));
+        if (st != null) svg.setAttribute("data-fa-icon", String.valueOf(st) + ":" + icon.name);
+        Element pathEl = svg.querySelector("path");
+        if (pathEl != null && d != null) pathEl.setAttribute("d", String.valueOf(d));
     }
 
     public static Icon forProvider(String provider) {
@@ -167,5 +128,49 @@ public final class Icons {
             case "prometheus": return WAVE_PULSE;
             default: return EXTERNAL_LINK;
         }
+    }
+
+    /** Semantic status icon mapping (Regular for default, Solid for active/emphasis). */
+    public static Icon forStatus(String status, boolean active) {
+        if (status == null) return CLOCK;
+        switch (status.toLowerCase()) {
+            case "running": return BOLT;
+            case "active":
+            case "live": return WAVE_PULSE;
+            case "waiting":
+            case "blocked_on_decision": return BELL_EXCLAMATION;
+            case "blocked": return BAN;
+            case "denied":
+            case "locked": return LOCK;
+            case "passed":
+            case "verified": return active ? SHIELD_CHECK_SOLID : SHIELD_CHECK;
+            case "done":
+            case "completed": return active ? CIRCLE_CHECK_SOLID : CIRCLE_CHECK;
+            case "failed":
+            case "error":
+            case "warn": return active ? TRIANGLE_EXCLAMATION_SOLID : TRIANGLE_EXCLAMATION;
+            default: return CLOCK;
+        }
+    }
+
+    /** Lookup any of the 60 vendored Sharp/Brands icons from the shared JS window.__nervIcons registry. */
+    public static Element createFromRegistry(String name, String style) {
+        Object reg = Js.asPropertyMap(DomGlobal.window).get("__nervIcons");
+        if (reg != null) {
+            Object fn = Js.asPropertyMap(reg).get("svg");
+            if (fn != null) {
+                JsPropertyMap<Object> opts = JsPropertyMap.of();
+                if (style != null && !style.isEmpty()) opts.set("style", style);
+                Object el = ((Function) fn).call(reg, name, opts);
+                if (el instanceof Element) return (Element) el;
+            }
+        }
+        Element fallback = DomGlobal.document.createElementNS(SVG_NS, "svg");
+        fallback.setAttribute("viewBox", "0 0 512 512");
+        fallback.setAttribute("preserveAspectRatio", "xMidYMid meet");
+        fallback.setAttribute("aria-hidden", "true");
+        fallback.setAttribute("class", "fa-icon");
+        fallback.setAttribute("data-fa-icon", (style != null ? style : "regular") + ":" + (name != null ? name : "cubes"));
+        return fallback;
     }
 }

@@ -36,7 +36,7 @@ test("CI demo smoke serves the selected base, preserves failures and closes the 
   fs.copyFileSync(path.join(__dirname, "../demo/ci-smoke.py"), path.join(dir, "demo/ci-smoke.py"));
   fs.mkdirSync(path.join(root, "scripts"));
   write("go", '#!/bin/sh\necho "$@" >> checks\n');
-  write("../../../scripts/verify-package-isolation.py", 'open("checks", "a").write("minimal\\n")');
+  write("../../../scripts/verify-package-isolation.py", 'import sys; assert sys.argv[1:] == ["--matrix"]; open("checks", "a").write("isolated\\n")');
   write("../../../scripts/verify-document-package.py", 'open("checks", "a").write("matrix\\n")\nraise SystemExit(23)');
   write("build/demo/index.html", "fixture");
   write("test/package-lock.json", "{}");
@@ -76,7 +76,7 @@ touch browser
   assert.equal(ci.status, 23, ci.stderr);
   assert.doesNotMatch(ci.stdout, /PASS package QA/);
   assert.deepEqual(fs.readFileSync(checks, "utf8").trim().split("\n"), [
-    "test ./internal/arch -run ^TestPackageBoundaries$ -count=1 -v", "minimal", "matrix"
+    "test ./internal/arch -run ^TestPackageBoundaries$ -count=1 -v", "isolated", "matrix"
   ]);
   assert.deepEqual(fs.readFileSync(path.join(dir, "commands"), "utf8").trim().split("\n"),
     ["ci --no-audit --no-fund --prefer-offline", "playwright install chromium"]);

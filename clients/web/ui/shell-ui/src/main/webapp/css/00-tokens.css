@@ -147,6 +147,10 @@
   --nerv-ctrl-lg: 40px;
   --nerv-ctrl-touch: 44px;
   --nerv-ctrl-field: 56px;
+  --nerv-icon-xs: 12px;
+  --nerv-icon-sm: 14px;
+  --nerv-icon-md: 16px;
+  --nerv-icon-lg: 20px;
   --md-toast-top: 84px;
   --md-toast-right: 24px;
   --md-toast-action-shape: var(--md-sys-shape-corner-small);
