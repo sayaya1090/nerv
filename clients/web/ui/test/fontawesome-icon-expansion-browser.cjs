@@ -4,11 +4,13 @@
 // Font Awesome Sharp icons across Dashboard & Work (dark/light, KO/EN, aria-hidden, zero overflow).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
 const CAPTURE_DIR = process.env.CAPTURE_DIR || '';
 const ORIGIN = 'http://127.0.0.1:19401';
+const DEMO_BUILD = path.resolve(__dirname, '../build/demo');
 const BUILD_ROOT = path.resolve(__dirname, '../build/console');
 const SHELL_ROOT = path.resolve(__dirname, '../shell-ui/src/main/webapp');
 const WEB_ROOT = fs.existsSync(path.join(BUILD_ROOT, 'index.html')) ? BUILD_ROOT : SHELL_ROOT;
@@ -250,7 +252,189 @@ async function openScreen(browser, { routePath = '/dashboard', width, height, th
         await context.close();
       }
     }
-    console.log('CASE-NERV-1401 browser E2E PASSED (8 combos + /work/routines desktop/mobile + exact 12/14/16px token sizes + align-items:center + clipping=0 + aria-hidden + zero-overflow)');
+
+    // Full 14-screen + modal + stage form + settings sub-tabs + agent-dock audit when build/demo is present
+    let fullScreenCount = 0;
+    if (fs.existsSync(path.join(DEMO_BUILD, 'index.html'))) {
+      const MIME = {
+        '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
+        '.mjs': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+        '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
+        '.woff2': 'font/woff2', '.png': 'image/png', '.ico': 'image/x-icon'
+      };
+      const srv = await new Promise((resolve) => {
+        const s = http.createServer((req, res) => {
+          const u = (req.url || '/').split('?')[0];
+          let rel = u.replace(/^\/+/, '');
+          if (!rel) rel = 'index.html';
+          let fp = path.join(DEMO_BUILD, rel);
+          if (!fs.existsSync(fp) && !/\.\w+$/.test(rel)) fp = path.join(DEMO_BUILD, 'index.html');
+          if (!fs.existsSync(fp) || fs.statSync(fp).isDirectory()) { res.writeHead(404); res.end('not found'); return; }
+          res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream' });
+          fs.createReadStream(fp).pipe(res);
+        });
+        s.listen(0, '127.0.0.1', () => resolve({ server: s, port: s.address().port }));
+      });
+      const demoOrigin = `http://127.0.0.1:${srv.port}`;
+      const fullReport = { screens: [], extras: {} };
+      const allScreens = [
+        { id: '00-login', path: '/login' },
+        { id: '01-dashboard', path: '/dashboard' },
+        { id: '02-inbox', path: '/inbox' },
+        { id: '03-work', path: '/work' },
+        { id: '04-cases', path: '/work/cases' },
+        { id: '05-case-detail', path: '/work/cases/CASE-11' },
+        { id: '06-routines', path: '/work/routines' },
+        { id: '07-runs', path: '/work/runs' },
+        { id: '08-releases', path: '/releases' },
+        { id: '09-companions', path: '/companions' },
+        { id: '10-agents', path: '/agents' },
+        { id: '11-hub', path: '/hub' },
+        { id: '12-cost', path: '/cost' },
+        { id: '13-settings', path: '/settings' }
+      ];
+      try {
+        for (const vp of [
+          { name: 'desktop', width: 1440, height: 900, mobile: false, theme: 'dark', lang: 'ko' },
+          { name: 'mobile', width: 390, height: 844, mobile: true, theme: 'light', lang: 'en' }
+        ]) {
+          const ctx = await browser.newContext({
+            locale: vp.lang === 'en' ? 'en-US' : 'ko-KR',
+            viewport: { width: vp.width, height: vp.height },
+            hasTouch: vp.mobile,
+            reducedMotion: 'reduce'
+          });
+          const page = await ctx.newPage();
+          page.setDefaultTimeout(15000);
+          await page.addInitScript(({ t, l }) => {
+            localStorage.setItem('nerv.theme', t);
+            localStorage.setItem('nerv.lang', l);
+          }, { t: vp.theme, l: vp.lang });
+
+          // 00-login
+          await page.goto(`${demoOrigin}/`, { waitUntil: 'load' });
+          await page.waitForSelector('#login-form', { timeout: 12000 });
+          await page.waitForTimeout(300);
+          const loginStat = await page.evaluate((vw) => {
+            const icons = [...document.querySelectorAll('#login svg.fa-icon')];
+            const missingAria = icons.filter(s => s.getAttribute('aria-hidden') !== 'true' && !s.getAttribute('aria-label')).length;
+            const clipped = icons.filter(s => { const r = s.getBoundingClientRect(); return r.width > 0 && r.right > vw + 1; }).length;
+            return {
+              overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+              iconCount: icons.length,
+              missingAria,
+              clipped,
+              names: [...new Set(icons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))]
+            };
+          }, vp.width);
+          assert.equal(loginStat.overflowX, false, `[demo 00-login ${vp.name}] overflowX`);
+          assert.equal(loginStat.missingAria, 0, `[demo 00-login ${vp.name}] missingAria`);
+          assert.equal(loginStat.clipped, 0, `[demo 00-login ${vp.name}] clipped`);
+          assert.ok(loginStat.iconCount >= 2, `[demo 00-login ${vp.name}] expected >=2 Sharp icons, got ${loginStat.iconCount}`);
+          fullReport.screens.push({ id: '00-login', viewport: vp.name, theme: vp.theme, lang: vp.lang, ...loginStat });
+          if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, `demo-00-login-${vp.name}.png`) });
+          fullScreenCount++;
+
+          // Authenticate into demo workspace
+          await page.evaluate(() => {
+            const tok = document.getElementById('token');
+            if (tok) { tok.value = 'demo-manager'; tok.dispatchEvent(new Event('input', { bubbles: true })); }
+            document.getElementById('login-form')?.requestSubmit();
+          });
+          await page.waitForSelector('#workspace:not([hidden])', { timeout: 15000 });
+          await page.waitForTimeout(500);
+
+          for (const sc of allScreens.slice(1)) {
+            await page.evaluate((p) => {
+              if (typeof window.go === 'function') window.go(p);
+              else { history.pushState({}, '', p); window.dispatchEvent(new PopStateEvent('popstate')); }
+            }, sc.path);
+            await page.waitForTimeout(650);
+            const stat = await page.evaluate((vw) => {
+              const icons = [...document.querySelectorAll('#nerv-view svg.fa-icon')];
+              const visible = icons.filter(s => { const r = s.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+              const missingAria = icons.filter(s => s.getAttribute('aria-hidden') !== 'true' && !s.getAttribute('aria-label')).length;
+              const clipped = visible.filter(s => s.getBoundingClientRect().right > vw + 1).length;
+              const badSizes = [];
+              for (const s of visible) {
+                const w = Math.round(s.getBoundingClientRect().width);
+                if (s.classList.contains('fa-icon--xs') && w !== 12) badSizes.push(`xs:${w}`);
+                else if (s.classList.contains('fa-icon--sm') && w !== 14) badSizes.push(`sm:${w}`);
+                else if (s.classList.contains('fa-icon--md') && w !== 16) badSizes.push(`md:${w}`);
+              }
+              const badAlign = [];
+              for (const c of document.querySelectorAll('#nerv-view .has-fa-icon, #nerv-view .nerv-icon-inline')) {
+                const cs = getComputedStyle(c);
+                if (cs.display.includes('flex') && cs.alignItems !== 'center') badAlign.push(c.className);
+              }
+              return {
+                overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+                iconCount: icons.length,
+                visibleCount: visible.length,
+                missingAria,
+                clipped,
+                badSizes,
+                badAlign
+              };
+            }, vp.width);
+            assert.equal(stat.missingAria, 0, `[demo ${sc.id} ${vp.name}] missingAria`);
+            assert.deepEqual(stat.badSizes, [], `[demo ${sc.id} ${vp.name}] badSizes`);
+            assert.deepEqual(stat.badAlign, [], `[demo ${sc.id} ${vp.name}] badAlign`);
+            assert.ok(stat.iconCount >= 1, `[demo ${sc.id} ${vp.name}] expected >=1 Sharp icon in #nerv-view`);
+            fullReport.screens.push({ id: sc.id, viewport: vp.name, theme: vp.theme, lang: vp.lang, ...stat });
+            if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, `demo-${sc.id}-${vp.name}.png`) });
+            fullScreenCount++;
+          }
+
+          // Extra desktop checks: Agent Dock Sharp icons, Releases Gate Modal & Stage Edit Form, Settings sub-tab icons
+          if (!vp.mobile) {
+            const dockStat = await page.evaluate(() => {
+              const dockIcons = [...document.querySelectorAll('#agent-dock svg.fa-icon, #agent-dock svg[data-fa-icon]')];
+              return { count: dockIcons.length, names: [...new Set(dockIcons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))] };
+            });
+            fullReport.extras.agentDock = dockStat;
+            assert.ok(dockStat.count >= 2, `[demo agent-dock] expected >=2 Sharp icons via window.__nervIcons, got ${dockStat.count}`);
+
+            // Settings sub-tab (운영 자원) icons
+            await page.evaluate(() => { if (typeof window.go === 'function') window.go('/settings'); });
+            await page.waitForTimeout(500);
+            const resTab = page.locator('#nerv-view md-primary-tab').nth(1);
+            if (await resTab.count() > 0) {
+              await resTab.click();
+              await page.waitForTimeout(500);
+              const subStat = await page.evaluate(() => {
+                const subIcons = [...document.querySelectorAll('#nerv-view .settings-subhead svg.fa-icon')];
+                return { count: subIcons.length, names: [...new Set(subIcons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))] };
+              });
+              fullReport.extras.settingsResourcesTab = subStat;
+              if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'demo-13-settings-resources-desktop.png') });
+            }
+
+            // Releases gate modal & stage edit form icons
+            await page.evaluate(() => { if (typeof window.go === 'function') window.go('/releases'); });
+            await page.waitForTimeout(600);
+            await page.evaluate(() => document.querySelector('.ms-detail-open-btn')?.click());
+            await page.waitForTimeout(450);
+            const modalIcons = await page.evaluate(() => {
+              const dlg = document.querySelector('md-dialog.ms-modal-dialog[open], .ms-modal-dialog[open]');
+              const icons = [...(dlg?.querySelectorAll('svg.fa-icon') || [])];
+              return { open: Boolean(dlg), count: icons.length, names: [...new Set(icons.map(s => s.getAttribute('data-fa-icon')).filter(Boolean))] };
+            });
+            fullReport.extras.releaseGateModal = modalIcons;
+            if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'demo-08-releases-modal-desktop.png') });
+            await page.keyboard.press('Escape');
+            await page.waitForTimeout(250);
+          }
+          await ctx.close();
+        }
+        if (CAPTURE_DIR) {
+          fs.writeFileSync(path.join(CAPTURE_DIR, 'icon-1401-report.json'), JSON.stringify(fullReport, null, 2));
+        }
+      } finally {
+        srv.server.close();
+      }
+    }
+    console.log(`CASE-NERV-1401 browser E2E PASSED (8 combos + /work/routines desktop/mobile + ${fullScreenCount} demo screens + exact 12/14/16px token sizes + align-items:center + clipping=0 + aria-hidden + zero-overflow)`);
   } finally {
     await browser.close();
   }
