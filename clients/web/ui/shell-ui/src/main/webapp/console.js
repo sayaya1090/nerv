@@ -13366,7 +13366,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const statusCell = add(card, "div", "", "work-cell-status");
         const badge = add(statusCell, "span", workStatusLabel(status), "work-status-badge");
         badge.dataset.tone = workStatusTone(status);
-        if (type === "case") renderCaseDepBadge(statusCell, r);
+        if (type === "case" && typeof renderCaseDepBadge === "function") renderCaseDepBadge(statusCell, r);
         if (type === "case" && archived) add(statusCell, "span", text("archived"), "work-archived-badge");
 
         const ownerCell = add(card, "div", "", "work-cell-owner work-meta");
@@ -13402,7 +13402,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       add(info, "strong", text(type + "s"));
       const badge = add(info, "span", workStatusLabel(status), "work-status-badge");
       badge.dataset.tone = workStatusTone(status);
-      if (type === "case") renderCaseDepBadge(info, r);
+      if (type === "case" && typeof renderCaseDepBadge === "function") renderCaseDepBadge(info, r);
       if (type === "case" && archived) add(info, "span", text("archived"), "work-archived-badge");
       if (seat) link(info, seatName(seat), "/companions/" + enc(seat) + "?tab=work");
       if (id) {
@@ -13626,28 +13626,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     blocked: { vb: "0 0 512 512", d: "M385.1 419.1L92.9 126.9c-28.1 35.5-44.9 80.3-44.9 129.1 0 114.9 93.1 208 208 208 48.8 0 93.7-16.8 129.1-44.9zm33.9-33.9c28.1-35.5 44.9-80.3 44.9-129.1 0-114.9-93.1-208-208-208-48.8 0-93.7 16.8-129.1 44.9L419.1 385.1zM0 256a256 256 0 1 1 512 0 256 256 0 1 1 -512 0z" }
   };
 
-  function depIsEn() {
-    if (typeof lang === "string") return lang.toLowerCase().startsWith("en");
-    if (typeof document !== "undefined") {
-      return String(document.documentElement?.lang || "").toLowerCase().startsWith("en");
-    }
-    return false;
-  }
-
-  function depT(key, ko, en, vars) {
-    const fb = depIsEn() ? en : ko;
-    if (typeof t === "function") {
-      const resolved = t(key, fb, vars);
-      if (resolved && resolved !== key) return resolved;
-    }
-    let out = String(fb || "");
-    if (vars && typeof vars === "object") {
-      for (const [k, v] of Object.entries(vars)) {
-        out = out.replaceAll("{" + k + "}", String(v ?? ""));
-      }
-    }
-    return out;
-  }
 
   function depIconSvg(state) {
     const key = DEP_ICONS[state] ? state : "waiting";
@@ -13667,57 +13645,57 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function depStateLabel(state) {
     const s = String(state || "").toLowerCase();
     const map = {
-      satisfied: depT("dep.state.satisfied", "완료", "Satisfied"),
-      completed: depT("dep.state.satisfied", "완료", "Completed"),
-      pr_pending: depT("dep.state.pr_pending", "PR 병합 대기", "PR Merge Pending"),
-      running: depT("dep.state.running", "실행 중", "Running"),
-      failed: depT("dep.state.failed", "실패", "Failed"),
-      held: depT("dep.state.held", "보류", "Held"),
-      waiting: depT("dep.state.waiting", "선행 대기", "Waiting"),
-      blocked: depT("dep.state.blocked", "차단됨", "Blocked")
+      satisfied: t("dep.state.satisfied", "완료"),
+      completed: t("dep.state.satisfied", "완료"),
+      pr_pending: t("dep.state.pr_pending", "PR 병합 대기"),
+      running: t("dep.state.running", "실행 중"),
+      failed: t("dep.state.failed", "실패"),
+      held: t("dep.state.held", "보류"),
+      waiting: t("dep.state.waiting", "선행 대기"),
+      blocked: t("dep.state.blocked", "차단됨")
     };
-    return map[s] || depT("dep.state.waiting", "대기", "Waiting");
+    return map[s] || t("dep.state.waiting", "대기");
   }
 
   function depReasonLabel(code) {
     const c = String(code || "").toLowerCase();
     const map = {
-      pr_pending: depT("dep.reason.pr_pending", "필수 PR 병합 대기", "Waiting for required PR merge"),
-      pr_required: depT("dep.reason.pr_required", "필수 PR 미생성", "Required PR missing"),
-      pr_unmerged: depT("dep.reason.pr_pending", "필수 PR 병합 대기", "Waiting for required PR merge"),
-      merge_unknown: depT("dep.reason.merge_unknown", "PR 병합 상태 확인 불가", "Unable to verify PR merge"),
-      incomplete: depT("dep.reason.incomplete", "선행 케이스 미완료", "Predecessor not yet verified"),
-      stopped: depT("dep.reason.failed", "선행 케이스 중단·실패", "Predecessor stopped or failed"),
-      case_running: depT("dep.reason.case_running", "케이스 실행 중에는 선행 조건을 변경할 수 없습니다.", "Cannot edit dependencies while case is running."),
-      running: depT("dep.reason.running", "선행 케이스 실행 중", "Predecessor still running"),
-      failed: depT("dep.reason.failed", "선행 케이스 실패", "Predecessor failed"),
-      held: depT("dep.reason.held", "운영자 보류 상태", "Held by operator"),
-      restricted: depT("dep.reason.restricted", "권한 밖 선행 조건 포함", "Includes restricted predecessor"),
-      cycle: depT("dep.reason.cycle", "순환 의존 경로가 감지되어 저장할 수 없습니다.", "Circular dependency detected; cannot save."),
-      revision_conflict: depT("dep.reason.revision_conflict", "다른 사용자가 먼저 변경했습니다. 최신 상태를 다시 불러온 뒤 검토하세요.", "Modified concurrently. Reload the latest graph and review."),
-      confirmation_required: depT("dep.reason.confirmation_required", "저장 전 영향 미리보기를 다시 확인해 주세요.", "Please run impact preview again before committing."),
-      forbidden: depT("dep.reason.forbidden", "선행 조건을 편집할 권한이 없습니다.", "You do not have permission to edit dependencies."),
-      unauthorized: depT("dep.reason.unauthorized", "인증이 만료되었습니다. 다시 로그인해 주세요.", "Authentication required. Please sign in again."),
-      not_found: depT("dep.reason.not_found", "이 서버에서 의존관계 API를 지원하지 않거나 접근할 수 없습니다.", "Dependency API is unavailable on this server or inaccessible."),
-      self_reference: depT("dep.reason.self_reference", "자기 자신을 선행 케이스로 지정할 수 없습니다.", "A case cannot depend on itself."),
-      duplicate_dependency: depT("dep.reason.duplicate_dependency", "이미 등록된 선행 케이스입니다.", "Dependency is already registered."),
-      invalid_request: depT("dep.reason.invalid_request", "유효하지 않은 의존관계 요청입니다.", "Invalid dependency request.")
+      pr_pending: t("dep.reason.pr_pending", "필수 PR 병합 대기"),
+      pr_required: t("dep.reason.pr_required", "필수 PR 미생성"),
+      pr_unmerged: t("dep.reason.pr_pending", "필수 PR 병합 대기"),
+      merge_unknown: t("dep.reason.merge_unknown", "PR 병합 상태 확인 불가"),
+      incomplete: t("dep.reason.incomplete", "선행 케이스 미완료"),
+      stopped: t("dep.reason.failed", "선행 케이스 중단·실패"),
+      case_running: t("dep.reason.case_running", "케이스 실행 중에는 선행 조건을 변경할 수 없습니다."),
+      running: t("dep.reason.running", "선행 케이스 실행 중"),
+      failed: t("dep.reason.failed", "선행 케이스 실패"),
+      held: t("dep.reason.held", "운영자 보류 상태"),
+      restricted: t("dep.reason.restricted", "권한 밖 선행 조건 포함"),
+      cycle: t("dep.reason.cycle", "순환 의존 경로가 감지되어 저장할 수 없습니다."),
+      revision_conflict: t("dep.reason.revision_conflict", "다른 사용자가 먼저 변경했습니다. 최신 상태를 다시 불러온 뒤 검토하세요."),
+      confirmation_required: t("dep.reason.confirmation_required", "저장 전 영향 미리보기를 다시 확인해 주세요."),
+      forbidden: t("dep.reason.forbidden", "선행 조건을 편집할 권한이 없습니다."),
+      unauthorized: t("dep.reason.unauthorized", "인증이 만료되었습니다. 다시 로그인해 주세요."),
+      not_found: t("dep.reason.not_found", "이 서버에서 의존관계 API를 지원하지 않거나 접근할 수 없습니다."),
+      self_reference: t("dep.reason.self_reference", "자기 자신을 선행 케이스로 지정할 수 없습니다."),
+      duplicate_dependency: t("dep.reason.duplicate_dependency", "이미 등록된 선행 케이스입니다."),
+      invalid_request: t("dep.reason.invalid_request", "유효하지 않은 의존관계 요청입니다.")
     };
-    return map[c] || c || depT("dep.reason.unknown", "선행 조건 미충족", "Predecessor unmet");
+    return map[c] || c || t("dep.reason.unknown", "선행 조건 미충족");
   }
 
   function depRelationLabel(relation, depth) {
     const d = Number(depth || 0);
-    if (relation === "current" || d === 0) return depT("dep.rel.current", "현재 케이스", "Current");
+    if (relation === "current" || d === 0) return t("dep.rel.current", "현재 케이스");
     const isDirect = d === 1;
     if (relation === "predecessor") {
       return isDirect
-        ? depT("dep.rel.predDirect", "직접 선행", "Direct Predecessor")
-        : depT("dep.rel.predIndirect", "간접 선행 (거리 {d})", "Indirect Predecessor (d={d})", { d });
+        ? t("dep.rel.predDirect", "직접 선행")
+        : t("dep.rel.predIndirect", "간접 선행 (거리 {d})", { d });
     }
     return isDirect
-      ? depT("dep.rel.succDirect", "직접 후속", "Direct Successor")
-      : depT("dep.rel.succIndirect", "간접 후속 (거리 {d})", "Indirect Successor (d={d})", { d });
+      ? t("dep.rel.succDirect", "직접 후속")
+      : t("dep.rel.succIndirect", "간접 후속 (거리 {d})", { d });
   }
 
   function depCurrentScope() {
@@ -13879,12 +13857,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const wrap = document.createElement("div");
     wrap.className = "dep-graph-wrap";
     wrap.setAttribute("role", "region");
-    wrap.setAttribute("aria-label", depT("dep.graph.aria", "케이스 의존관계 방향 그래프", "Case dependency directed graph"));
+    wrap.setAttribute("aria-label", t("dep.graph.aria", "케이스 의존관계 방향 그래프"));
 
     if (!nodes || !nodes.length) {
       const empty = document.createElement("p");
       empty.className = "dep-empty";
-      empty.textContent = depT("dep.graph.empty", "표시할 의존관계 노드가 없습니다.", "No dependency nodes to display.");
+      empty.textContent = t("dep.graph.empty", "표시할 의존관계 노드가 없습니다.");
       wrap.appendChild(empty);
       container.appendChild(wrap);
       return;
@@ -14026,7 +14004,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (o.mode === "release" && n.in_release === false) {
         const ext = document.createElement("span");
         ext.className = "dep-meta-chip is-external";
-        ext.textContent = depT("dep.release.outOfScope", "범위 밖 선행", "Out-of-scope pred");
+        ext.textContent = t("dep.release.outOfScope", "범위 밖 선행");
         meta.appendChild(ext);
       } else if (n.relation) {
         const rel = document.createElement("span");
@@ -14037,13 +14015,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if ((outDeg.get(n.case_id) || 0) > 1) {
         const br = document.createElement("span");
         br.className = "dep-meta-chip is-topo";
-        br.textContent = depT("dep.topo.branch", "분기", "Branch");
+        br.textContent = t("dep.topo.branch", "분기");
         meta.appendChild(br);
       }
       if ((inDeg.get(n.case_id) || 0) > 1) {
         const jn = document.createElement("span");
         jn.className = "dep-meta-chip is-topo";
-        jn.textContent = depT("dep.topo.join", "합류", "Join");
+        jn.textContent = t("dep.topo.join", "합류");
         meta.appendChild(jn);
       }
       for (const pr of Array.isArray(n.pull_requests) ? n.pull_requests : []) {
@@ -14054,7 +14032,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         a.target = "_blank";
         a.rel = "noopener noreferrer";
         a.textContent = "PR #" + pr.number + (pr.merged ? " ✓" : "");
-        a.title = (pr.target_branch ? pr.target_branch + " · " : "") + (pr.merged ? depT("dep.pr.merged", "병합됨", "Merged") : depT("dep.pr.open", "병합 대기", "Unmerged"));
+        a.title = (pr.target_branch ? pr.target_branch + " · " : "") + (pr.merged ? t("dep.pr.merged", "병합됨") : t("dep.pr.open", "병합 대기"));
         meta.appendChild(a);
       }
       card.appendChild(meta);
@@ -14069,7 +14047,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const list = document.createElement("div");
     list.className = "dep-list";
     list.setAttribute("role", "list");
-    list.setAttribute("aria-label", depT("dep.list.aria", "의존관계 목록", "Dependency list"));
+    list.setAttribute("aria-label", t("dep.list.aria", "의존관계 목록"));
 
     const { inDeg, outDeg } = depComputeDegrees(nodes, edges);
     const order = { predecessor: 0, current: 1, successor: 2 };
@@ -14110,13 +14088,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if ((outDeg.get(n.case_id) || 0) > 1) {
         const b = document.createElement("span");
         b.className = "dep-meta-chip is-topo";
-        b.textContent = depT("dep.topo.branch", "분기", "Branch");
+        b.textContent = t("dep.topo.branch", "분기");
         left.appendChild(b);
       }
       if ((inDeg.get(n.case_id) || 0) > 1) {
         const j = document.createElement("span");
         j.className = "dep-meta-chip is-topo";
-        j.textContent = depT("dep.topo.join", "합류", "Join");
+        j.textContent = t("dep.topo.join", "합류");
         left.appendChild(j);
       }
       item.appendChild(left);
@@ -14179,7 +14157,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const panel = document.createElement("section");
     panel.className = "dep-panel";
     panel.dataset.depCaseId = cid;
-    panel.setAttribute("aria-label", depT("dep.panel.aria", "케이스 의존관계 및 선행 조건", "Case dependencies and predecessors"));
+    panel.setAttribute("aria-label", t("dep.panel.aria", "케이스 의존관계 및 선행 조건"));
     container.innerHTML = "";
     container.appendChild(panel);
 
@@ -14371,7 +14349,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (state.searchLoading) {
         const p = document.createElement("p");
         p.className = "dep-muted";
-        p.textContent = depT("dep.search.loading", "후보 검색 중…", "Searching candidates…");
+        p.textContent = t("dep.search.loading", "후보 검색 중…");
         slot.appendChild(p);
         return;
       }
@@ -14399,9 +14377,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           btn.textContent = depReasonLabel(item.reason_code);
         } else if (already || staged) {
           btn.disabled = true;
-          btn.textContent = depT("dep.edit.added", "선택됨", "Added");
+          btn.textContent = t("dep.edit.added", "선택됨");
         } else {
-          btn.textContent = depT("dep.edit.add", "+ 선행 추가", "+ Add");
+          btn.textContent = t("dep.edit.add", "+ 선행 추가");
           btn.onclick = () => {
             state.stagedRemove.delete(item.case_id);
             state.stagedAdd.add(item.case_id);
@@ -14426,16 +14404,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       eyebrow.textContent = "DEPENDENCY GRAPH";
       titleWrap.appendChild(eyebrow);
       const h3 = document.createElement("h3");
-      h3.textContent = depT("dep.panel.title", "의존관계 및 선행 조건", "Dependencies & Predecessors");
+      h3.textContent = t("dep.panel.title", "의존관계 및 선행 조건");
       titleWrap.appendChild(h3);
       head.appendChild(titleWrap);
 
       const controls = document.createElement("div");
       controls.className = "dep-view-controls";
       for (const [mode, label] of [
-        ["both", depT("dep.view.both", "그래프+목록", "Graph + List")],
-        ["graph", depT("dep.view.graph", "그래프", "Graph")],
-        ["list", depT("dep.view.list", "목록", "List")]
+        ["both", t("dep.view.both", "그래프+목록")],
+        ["graph", t("dep.view.graph", "그래프")],
+        ["list", t("dep.view.list", "목록")]
       ]) {
         const b = document.createElement("button");
         b.type = "button";
@@ -14451,7 +14429,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (state.loading && !state.graph) {
         const load = document.createElement("p");
         load.className = "dep-muted";
-        load.textContent = depT("dep.loading", "의존관계 그래프를 불러오는 중…", "Loading dependency graph…");
+        load.textContent = t("dep.loading", "의존관계 그래프를 불러오는 중…");
         panel.appendChild(load);
         return;
       }
@@ -14481,10 +14459,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (g.waiting) {
         const remCount = g.remaining !== undefined ? g.remaining : g.remaining_count;
         stLabel.textContent = remCount === null || remCount === undefined
-          ? depT("dep.summary.waitingRestricted", "선행 대기 중 (제한된 조건 포함)", "Waiting (restricted conditions)")
-          : depT("dep.summary.waitingCount", "선행 대기 중 · 남은 조건 {n}건", "Waiting · {n} remaining", { n: remCount });
+          ? t("dep.summary.waitingRestricted", "선행 대기 중 (제한된 조건 포함)")
+          : t("dep.summary.waitingCount", "선행 대기 중 · 남은 조건 {n}건", { n: remCount });
       } else {
-        stLabel.textContent = depT("dep.summary.ready", "선행 조건 충족", "All predecessors satisfied");
+        stLabel.textContent = t("dep.summary.ready", "선행 조건 충족");
       }
       statusPill.appendChild(stLabel);
       summary.appendChild(statusPill);
@@ -14493,15 +14471,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       autoBadge.className = "dep-auto-badge" + (g.auto_resume ? " is-auto" : " is-manual");
       autoBadge.dataset.autoResume = String(Boolean(g.auto_resume));
       autoBadge.textContent = g.auto_resume
-        ? depT("dep.autoResume.on", "충족 시 자동 재개", "Auto-resume enabled")
-        : depT("dep.autoResume.off", "자동 재개 비활성 (보류/승인 필요)", "Auto-resume off (manual/held)");
+        ? t("dep.autoResume.on", "충족 시 자동 재개")
+        : t("dep.autoResume.off", "자동 재개 비활성 (보류/승인 필요)");
       summary.appendChild(autoBadge);
 
       const affectedList = Array.isArray(g.affected_cases) ? g.affected_cases : (Array.isArray(g.affected_successors) ? g.affected_successors : []);
       if (affectedList.length) {
         const aff = document.createElement("span");
         aff.className = "dep-meta-chip";
-        aff.textContent = depT("dep.summary.successors", "영향받는 후속 {n}건", "{n} affected successors", { n: affectedList.length });
+        aff.textContent = t("dep.summary.successors", "영향받는 후속 {n}건", { n: affectedList.length });
         summary.appendChild(aff);
       }
       panel.appendChild(summary);
@@ -14538,7 +14516,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const edHead = document.createElement("div");
         edHead.className = "dep-editor-head";
         const edTitle = document.createElement("strong");
-        edTitle.textContent = depT("dep.edit.title", "선행 조건 편집", "Edit Predecessors");
+        edTitle.textContent = t("dep.edit.title", "선행 조건 편집");
         edHead.appendChild(edTitle);
         editor.appendChild(edHead);
 
@@ -14554,7 +14532,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const rb = document.createElement("button");
           rb.type = "button";
           rb.className = "dep-pill-x";
-          rb.setAttribute("aria-label", isRem ? depT("dep.edit.undoRemove", "{id} 제거 취소", "Undo remove {id}", { id: pid }) : depT("dep.edit.remove", "{id} 제거", "Remove {id}", { id: pid }));
+          rb.setAttribute("aria-label", isRem ? t("dep.edit.undoRemove", "{id} 제거 취소", { id: pid }) : t("dep.edit.remove", "{id} 제거", { id: pid }));
           rb.textContent = isRem ? "↺" : "×";
           rb.onclick = () => {
             if (isRem) state.stagedRemove.delete(pid);
@@ -14572,7 +14550,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const rb = document.createElement("button");
           rb.type = "button";
           rb.className = "dep-pill-x";
-          rb.setAttribute("aria-label", depT("dep.edit.undoAdd", "{id} 추가 취소", "Cancel add {id}", { id: aid }));
+          rb.setAttribute("aria-label", t("dep.edit.undoAdd", "{id} 추가 취소", { id: aid }));
           rb.textContent = "×";
           rb.onclick = () => {
             state.stagedAdd.delete(aid);
@@ -14591,8 +14569,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         inp.type = "search";
         inp.className = "dep-search-input";
         inp.value = state.searchQuery;
-        inp.placeholder = depT("dep.search.placeholder", "선행 케이스 ID 또는 제목 검색…", "Search predecessor case ID or title…");
-        inp.setAttribute("aria-label", depT("dep.search.aria", "선행 케이스 검색", "Search predecessor cases"));
+        inp.placeholder = t("dep.search.placeholder", "선행 케이스 ID 또는 제목 검색…");
+        inp.setAttribute("aria-label", t("dep.search.aria", "선행 케이스 검색"));
         let searchTimer = null;
         inp.oninput = () => {
           clearTimeout(searchTimer);
@@ -14604,7 +14582,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const searchBtn = document.createElement("button");
         searchBtn.type = "button";
         searchBtn.className = "dep-btn";
-        searchBtn.textContent = depT("dep.search.btn", "검색", "Search");
+        searchBtn.textContent = t("dep.search.btn", "검색");
         searchBtn.onclick = () => runSearch(inp.value.trim());
         searchRow.appendChild(searchBtn);
         editor.appendChild(searchRow);
@@ -14631,7 +14609,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             const relBtn = document.createElement("button");
             relBtn.type = "button";
             relBtn.className = "dep-btn dep-btn-sm";
-            relBtn.textContent = depT("dep.edit.reload", "최신 상태 불러오기", "Reload latest");
+            relBtn.textContent = t("dep.edit.reload", "최신 상태 불러오기");
             relBtn.onclick = () => { clearPreview(); loadGraph(); };
             errEl.appendChild(relBtn);
           }
@@ -14648,18 +14626,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           pBox.className = "dep-preview-box";
           pBox.setAttribute("role", "status");
           const pTitle = document.createElement("strong");
-          pTitle.textContent = depT("dep.preview.title", "저장 전 영향 미리보기", "Impact Preview");
+          pTitle.textContent = t("dep.preview.title", "저장 전 영향 미리보기");
           pBox.appendChild(pTitle);
           const pDesc = document.createElement("p");
           pDesc.textContent = [
             willWait
-              ? depT("dep.preview.willWait", "저장 후 대기 상태 전환 (남은 조건 {n}건)", "Will wait after save ({n} remaining)", { n: remCnt ?? "?" })
-              : depT("dep.preview.ready", "저장 후 즉시 실행 가능", "Ready immediately after save"),
+              ? t("dep.preview.willWait", "저장 후 대기 상태 전환 (남은 조건 {n}건)", { n: remCnt ?? "?" })
+              : t("dep.preview.ready", "저장 후 즉시 실행 가능"),
             affSucc.length
-              ? depT("dep.preview.succ", "영향받는 후속: {list}", "Affected successors: {list}", { list: affSucc.join(", ") })
+              ? t("dep.preview.succ", "영향받는 후속: {list}", { list: affSucc.join(", ") })
               : "",
             Array.isArray(imp.affected_releases) && imp.affected_releases.length
-              ? depT("dep.preview.rel", "영향받는 릴리즈: {list}", "Affected releases: {list}", { list: imp.affected_releases.join(", ") })
+              ? t("dep.preview.rel", "영향받는 릴리즈: {list}", { list: imp.affected_releases.join(", ") })
               : ""
           ].filter(Boolean).join(" · ");
           pBox.appendChild(pDesc);
@@ -14674,7 +14652,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         prevBtn.className = "dep-btn";
         prevBtn.dataset.depAction = "preview";
         prevBtn.disabled = !hasDiff || state.busy;
-        prevBtn.textContent = depT("dep.edit.preview", "영향 확인", "Preview Impact");
+        prevBtn.textContent = t("dep.edit.preview", "영향 확인");
         prevBtn.onclick = runPreview;
         actions.appendChild(prevBtn);
 
@@ -14683,7 +14661,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         commitBtn.className = "dep-btn is-primary";
         commitBtn.dataset.depAction = "commit";
         commitBtn.disabled = !hasDiff || !state.preview || state.busy;
-        commitBtn.textContent = depT("dep.edit.commit", "변경 확정", "Confirm Changes");
+        commitBtn.textContent = t("dep.edit.commit", "변경 확정");
         commitBtn.onclick = runCommit;
         actions.appendChild(commitBtn);
         editor.appendChild(actions);
@@ -14722,7 +14700,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const panel = document.createElement("section");
     panel.className = "dep-panel dep-release-panel";
     panel.dataset.depReleaseId = rid;
-    panel.setAttribute("aria-label", depT("dep.release.aria", "릴리즈 의존관계 및 차단 경로", "Release dependencies and blocking paths"));
+    panel.setAttribute("aria-label", t("dep.release.aria", "릴리즈 의존관계 및 차단 경로"));
     container.innerHTML = "";
     container.appendChild(panel);
 
@@ -14765,7 +14743,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       eb.textContent = "RELEASE BLOCKING PATHS";
       tw.appendChild(eb);
       const h3 = document.createElement("h3");
-      h3.textContent = depT("dep.release.title", "포함 케이스 의존관계 및 릴리즈 차단 경로", "Included Case Dependencies & Blocking Paths");
+      h3.textContent = t("dep.release.title", "포함 케이스 의존관계 및 릴리즈 차단 경로");
       tw.appendChild(h3);
       head.appendChild(tw);
       panel.appendChild(head);
@@ -14773,7 +14751,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (state.loading && !state.data) {
         const p = document.createElement("p");
         p.className = "dep-muted";
-        p.textContent = depT("dep.loading", "의존관계 그래프를 불러오는 중…", "Loading dependency graph…");
+        p.textContent = t("dep.loading", "의존관계 그래프를 불러오는 중…");
         panel.appendChild(p);
         return;
       }
@@ -14799,8 +14777,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const txt = document.createElement("span");
       const paths = Array.isArray(d.blocking_paths) ? d.blocking_paths : [];
       txt.textContent = d.blocked
-        ? depT("dep.release.blocked", "릴리즈 차단 경로 {n}건", "{n} release blocking path(s)", { n: paths.length })
-        : depT("dep.release.clear", "의존관계 차단 없음", "No dependency blockers");
+        ? t("dep.release.blocked", "릴리즈 차단 경로 {n}건", { n: paths.length })
+        : t("dep.release.clear", "의존관계 차단 없음");
       pill.appendChild(txt);
       sum.appendChild(pill);
       panel.appendChild(sum);
@@ -14813,7 +14791,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const row = document.createElement("div");
           row.className = "dep-blocking-path-row" + (bp.restricted ? " is-restricted" : "");
           if (bp.restricted || !Array.isArray(bp.case_ids) || !bp.case_ids.length) {
-            row.textContent = depT("dep.release.restrictedPath", "권한 밖 선행 케이스에 의해 차단된 경로", "Blocked by restricted predecessor path");
+            row.textContent = t("dep.release.restrictedPath", "권한 밖 선행 케이스에 의해 차단된 경로");
           } else {
             for (let i = 0; i < bp.case_ids.length; i++) {
               const cid = bp.case_ids[i];
@@ -14867,11 +14845,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const rem = rowData.dependency_remaining !== undefined ? rowData.dependency_remaining : rowData.dependency_remaining_count;
     const label = document.createElement("span");
     label.textContent = rem === null || rem === undefined
-      ? depT("dep.listBadge.waitingRestricted", "선행 대기", "Waiting")
-      : depT("dep.listBadge.waitingCount", "선행 대기 ({n})", "Waiting ({n})", { n: rem });
+      ? t("dep.listBadge.waitingRestricted", "선행 대기")
+      : t("dep.listBadge.waitingCount", "선행 대기 ({n})", { n: rem });
     badge.appendChild(label);
     if (rowData.dependency_auto_resume === false) {
-      badge.title = depT("dep.autoResume.off", "자동 재개 비활성 (보류/승인 필요)", "Auto-resume off (manual/held)");
+      badge.title = t("dep.autoResume.off", "자동 재개 비활성 (보류/승인 필요)");
     }
     container.appendChild(badge);
   }
@@ -14885,8 +14863,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const cnt = Number(relData.dependency_blocker_count || 0);
     const label = document.createElement("span");
     label.textContent = cnt > 0
-      ? depT("dep.releaseBadge.count", "의존 차단 ({n})", "Dep blocked ({n})", { n: cnt })
-      : depT("dep.releaseBadge.blocked", "의존 차단", "Dep blocked");
+      ? t("dep.releaseBadge.count", "의존 차단 ({n})", { n: cnt })
+      : t("dep.releaseBadge.blocked", "의존 차단");
     badge.appendChild(label);
     container.appendChild(badge);
   }
