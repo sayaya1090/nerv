@@ -14,7 +14,11 @@
     } catch(err) {
       if (current===epoch) {
         if (typeof onToken==="function") onToken("");
-        fail(err);
+        if (err.status === 400 || err.status === 409) {
+          invalidateInboxRead();
+          await refresh({skipDock: true});
+        }
+        if (current === epoch) fail(err);
       }
     }
   }
@@ -138,6 +142,12 @@
     const cleanDir=String(directive||"").trim();
     submitting=true;
     try {
+      if (!String(snapshot || "").trim()) {
+        invalidateInboxRead();
+        await refresh({skipDock: true});
+        if (current===epoch) showNotice(inboxConflictNotice(opt), true, true);
+        return;
+      }
       const res = await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({
           case_id:caseId,
@@ -195,7 +205,7 @@
         }
       }
     } catch(err) {
-      if (current===epoch && err.status===409) {
+      if (current===epoch && (err.status===409 || (err.status===400 && /snapshot_token/i.test(err.message)))) {
         invalidateInboxRead();
         await refresh({skipDock: true});
         if (current===epoch) showNotice(inboxConflictNotice(opt), true, true);

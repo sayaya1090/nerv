@@ -35,6 +35,7 @@ public interface CasesGateway {
     void requestProtectedPaths(String caseId, String reason);
     void requestStopRun(String runId, String caseId, String seatId, String seatLabel, String phase, String startedAtIso);
     void resolve(String caseId, String decisionId, String option, String label, String snapshot, String evidenceToken);
+    void confirmApproval(String caseId, String decisionId, String option, String label, String snapshot);
     void resolveQuick(String caseId, String decisionId, String option, String snapshot, String answer);
     void runCase(String caseId, String targetBranch, String sessionId, Host.JsonCallback onResult);
     void setCaseTurnActive(boolean active);

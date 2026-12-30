@@ -363,6 +363,11 @@ func TestAutonomousProtectedPathsHighRiskApprovalFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	snapshot := inlineSnapshot(t, srv, c.ID, askResp.DecisionID)
+	if snapshot != inboxResp.SnapshotToken {
+		t.Fatal("case detail and inbox snapshot differ")
+	}
+
 	reqEv := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/decisions/evidence",
 		strings.NewReader(`{"case_id":"`+c.ID+`","decision_id":"`+askResp.DecisionID+`"}`))
 	reqEv.Header.Set("X-Nerv-Token", "mgr-tok")
@@ -381,7 +386,7 @@ func TestAutonomousProtectedPathsHighRiskApprovalFlow(t *testing.T) {
 
 	// 3. Approve with evidence token -> ProtectedPathsAllowed() becomes true and autonomous solve runs with AllowProtectedPaths=true.
 	reqRes := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/decisions/resolve",
-		strings.NewReader(`{"case_id":"`+c.ID+`","decision_id":"`+askResp.DecisionID+`","option":"approve_protected_paths","snapshot_token":"`+inboxResp.SnapshotToken+`","evidence_token":"`+evResp.EvidenceToken+`"}`))
+		strings.NewReader(`{"case_id":"`+c.ID+`","decision_id":"`+askResp.DecisionID+`","option":"approve_protected_paths","snapshot_token":"`+snapshot+`","evidence_token":"`+evResp.EvidenceToken+`"}`))
 	reqRes.Header.Set("X-Nerv-Token", "mgr-tok")
 	reqRes.Header.Set("Content-Type", "application/json")
 	wRes := httptest.NewRecorder()
