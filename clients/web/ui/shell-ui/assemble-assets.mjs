@@ -30,7 +30,7 @@ const FEATURE_PACKAGES = {
     js: []
   },
   cases: {
-    css: ["23-work.css", "32-cases-detail-and-projects.css", "35-cases-and-issues.css"],
+    css: ["23-work.css", "32-cases-detail-and-projects.css", "35-cases-and-issues.css", "37-case-project-settings.css"],
     js: []
   },
   settings: {
