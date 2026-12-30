@@ -35,6 +35,8 @@ public final class HostCasesGateway implements CasesGateway {
     @Override public void renderLiveActivity(Element container, String rawOutput, boolean isLive, String startedAtIso) { Host.renderLiveActivity(container, rawOutput, isLive, startedAtIso); }
     @Override public void requestProtectedPaths(String caseId, String reason) { Host.requestProtectedPaths(caseId, reason); }
     @Override public void requestStopRun(String runId, String caseId, String seatId, String seatLabel, String phase, String startedAtIso) { Host.requestStopRun(runId, caseId, seatId, seatLabel, phase, startedAtIso); }
+    @Override public void resolve(String caseId, String decisionId, String option, String label, String snapshot, String evidenceToken) { Host.resolve(caseId, decisionId, option, label, snapshot, evidenceToken); }
+    @Override public void resolveQuick(String caseId, String decisionId, String option, String snapshot, String answer) { Host.resolveQuick(caseId, decisionId, option, snapshot, answer); }
     @Override public void runCase(String caseId, String targetBranch, String sessionId, Host.JsonCallback onResult) { Host.runCase(caseId, targetBranch, sessionId, onResult); }
     @Override public void setCaseTurnActive(boolean active) { Host.setCaseTurnActive(active); }
     @Override public void solveCase(String caseId, String seatId, String sessionId, String targetBranch, String prompt, boolean resetFresh, Host.JsonCallback onResult) { Host.solveCase(caseId, seatId, sessionId, targetBranch, prompt, resetFresh, onResult); }

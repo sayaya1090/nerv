@@ -310,7 +310,7 @@ final class CaseDetailResourcesTab {
 
         HTMLElement actions = add(box, "div", "");
         actions.className = "form-actions steering-actions case-solve-actions";
-        HTMLElement inlineBack = actionWithIcon(actions, Labels.t("cases.s022", "목록으로"), () -> Cases.currentGateway.go("/cases"), false, Icons.ARROW_LEFT, false);
+        HTMLElement inlineBack = actionWithIcon(actions, Labels.t("cases.s022", "목록으로"), () -> Cases.currentGateway.go("/work"), false, Icons.ARROW_LEFT, false);
         inlineBack.classList.add("case-solve-back-btn");
 
         HTMLElement steerRight = add(actions, "div", "");
