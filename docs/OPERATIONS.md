@@ -291,6 +291,8 @@ output_tokens = 4096
 bash scripts/nerv-self-deploy.sh check-service --bin-dir "${NERV_BIN_DIR:?}"
 ```
 
+   `post-prod-self-deploy`가 detached 스크립트로 실행되면 실행 주체인 NERV 서버의 환경을 상속한다. 별도 WatchPaths 감시기의 환경은 전달되지 않는다. `--env-file`은 하위 셸에서 헬스체크 URL을 계산할 때만 읽는다. 운영 변경 승인 후 실제 실행 주체에 배포용으로 독립 승인된 `NERV_LAUNCHD_WRAPPER_SHA256`(소문자 16진수 64자리)을 공급하고 같은 사용자·환경·서비스 라벨·설치 디렉터리에서 위 검사를 반복한다. PATH 의존성을 없애려면 실행 인자에 `--bin-dir`을 명시한다. 점검 전용 승인을 배포 승인으로 재사용하지 않는다. 실패 시 마일스톤의 script와 output 증빙에서 `recovery blocked`를 확인한다.
+
 3. 자가배포는 기존 CLI와 웹이 모두 있는 환경에서만 사용한다. 두 실행본의 `--version` 버전·커밋이 일치해야 한다. 사용자 지정 빌드도 `BINARY_NEW`와 `WEB_BINARY_NEW` 양쪽을 생성해야 한다. 교체 직전 `nerv.prev.json`에 시각·서비스·경로·릴리즈 ID·후보 SHA·기존 두 버전과 커밋·교체 전후 SHA256을 기록한다. 헬스체크와 쌍 검증 성공 시 로컬 성공 영수증 `nerv.last-healthy.json`을 남긴다. 다음 교체 시 서비스·경로·두 해시가 일치해야 이 영수증을 백업 기록에 포함한다. 기존 설치에 로컬 성공 영수증이 없으면 `previous_receipt`는 null이다. 이 경우 직전 정상 여부는 해당 버전의 성공 영수증과 상태 관측 기록으로 별도 확인한다.
 4. **복원 전** 현재 배포의 신뢰된 영수증에서 `release_id`, `candidate_sha`(40자리), `backup_manifest_sha256`을 각각 `NERV_RELEASE_ID`, `NERV_CANDIDATE_SHA`, `NERV_BACKUP_MANIFEST_SHA256`으로 전달한다. 정산 후 임시 영수증이 삭제되므로 배포 시 로그의 `Backup receipt` 행도 따로 보관한다. 검사 대상 파일에서 기대 해시를 다시 계산해 입력하지 않는다.
 
