@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
@@ -103,8 +104,50 @@ func TestCasesListSlimsArchivedCasesAndPreservesDetailView(t *testing.T) {
 		Cases []caseRespItem `json:"cases"`
 	}
 
-	// 2) Default list view: active case keeps full fields, archived case is slimmed.
-	rec := doGet("/api/cases?zone=secure", "")
+	t.Run("summary detail and scope", func(t *testing.T) {
+		for _, tc := range []struct {
+			path   string
+			count  int
+			detail bool
+		}{
+			{"/api/cases?zone=secure", 1, false},
+			{"/api/cases?zone=secure&include_archived=1", 2, false},
+			{"/api/cases/CASE-ACT-1?zone=secure", 1, true},
+			{"/api/cases/CASE-ARCH-1?zone=secure&report_case=CASE-ACT-1", 1, true},
+		} {
+			resp := doGet(tc.path, "")
+			var body struct {
+				Cases []map[string]any `json:"cases"`
+				Meta  json.RawMessage  `json:"seat_session_meta"`
+			}
+			if resp.Code != 200 || json.Unmarshal(resp.Body.Bytes(), &body) != nil || len(body.Cases) != tc.count || body.Meta != nil {
+				t.Fatalf("%s: %d %s", tc.path, resp.Code, resp.Body.String())
+			}
+			for _, row := range body.Cases {
+				if tc.detail {
+					if row["recent_outputs"] == nil || row["steps"] == nil || !strings.HasPrefix(tc.path, "/api/cases/"+row["case_id"].(string)+"?") {
+						t.Fatalf("wrong detail %s: %v", tc.path, row)
+					}
+				} else {
+					for _, k := range []string{"steps", "recent_outputs", "dispatch_history", "dag_nodes", "steering_notes", "submitted_results"} {
+						if _, ok := row[k]; ok {
+							t.Fatalf("%s leaked %s", tc.path, k)
+						}
+					}
+				}
+			}
+			if tag := resp.Header().Get("ETag"); tag == "" || doGet(tc.path, tag).Code != 304 {
+				t.Fatalf("ETag for %s", tc.path)
+			}
+		}
+		hidden := doGet("/api/cases/CASE-ACT-1?zone=open", "")
+		missing := doGet("/api/cases/missing?zone=open", "")
+		if hidden.Code != 404 || missing.Code != 404 || hidden.Body.String() != missing.Body.String() {
+			t.Fatalf("scope: %d %s vs %d %s", hidden.Code, hidden.Body.String(), missing.Code, missing.Body.String())
+		}
+	})
+	// 2) Explicit full list view: active case keeps full fields, archived case is slimmed.
+	rec := doGet("/api/cases?zone=secure&view=full", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/cases status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -136,7 +179,7 @@ func TestCasesListSlimsArchivedCasesAndPreservesDetailView(t *testing.T) {
 	}
 
 	// 3) Conditional ETag revalidation returns 304 Not Modified.
-	rec304 := doGet("/api/cases?zone=secure", etag)
+	rec304 := doGet("/api/cases?zone=secure&view=full", etag)
 	if rec304.Code != http.StatusNotModified {
 		t.Fatalf("expected 304 Not Modified for matching ETag, got %d", rec304.Code)
 	}
@@ -173,6 +216,15 @@ func TestCasesListSlimsArchivedCasesAndPreservesDetailView(t *testing.T) {
 		t.Fatalf("detail view for archived case must include full outputs/steps, got %+v", archDetail)
 	}
 
+	t.Run("dashboard omits transcripts and keeps latest status", func(t *testing.T) {
+		rec := doGet("/api/cases?zone=secure&dashboard=1&view=summary", "")
+		var body struct {
+			Cases []dashboardRow `json:"cases"`
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &body) != nil || len(body.Cases) != 1 || len(body.Cases[0].OutputStatuses) != 1 || body.Cases[0].OutputStatuses[0].Status != app.OutputStatusCompleted || strings.Contains(rec.Body.String(), "출력 본문") {
+			t.Fatal(rec.Body.String())
+		}
+	})
 	t.Run("work archive scope and restore", func(t *testing.T) {
 		get := func(path string, dst any) {
 			t.Helper()
@@ -225,6 +277,20 @@ func TestCasesListSlimsArchivedCasesAndPreservesDetailView(t *testing.T) {
 		}
 		if p := page("zone=secure&q=ARCH&status=verified"); p.Total != 1 || len(p.Items) != 1 || p.Items[0].Archived {
 			t.Fatalf("restored: %+v", p)
+		}
+	})
+	t.Run("step mutation includes removed history", func(t *testing.T) {
+		req := httptest.NewRequest("POST", "http://127.0.0.1:8570/api/cases/CASE-ACT-1/steps", strings.NewReader(`{"steps":[{"step_id":"s2","title":"replacement","status":"pending"}]}`))
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		var plan struct {
+			Steps   []app.CaseStep `json:"steps"`
+			Removed []app.CaseStep `json:"removed_steps"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &plan) != nil || len(plan.Steps) != 1 || plan.Steps[0].StepID != "s2" || len(plan.Removed) != 1 || plan.Removed[0].StepID != "s1" {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
 		}
 	})
 }

@@ -1,0 +1,65 @@
+// Exercise the generated artifact against the real external package loader.
+const { chromium } = require("playwright");
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+
+(async () => {
+  const html = fs.readFileSync(process.argv[2], "utf8");
+  const browser = await chromium.launch({channel: process.env.NERV_CHROME_CHANNEL});
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.route("**/*", route => route.fulfill({
+      contentType:"text/html",
+      body:route.request().url().includes("/frame.html") ? html : "<main></main>"
+    }));
+    await page.goto("https://sdk.invalid/");
+    await page.evaluate(() => {
+      const prefix = "/api/packages/ext-demo/";
+      Object.assign(window, {
+        BASE:"", zone:"secure", workspaceID:"qa", token:"", lang:"ko",
+        NervExtensionRegistry:{
+          isSafeSameOriginPath:p=>p==="/plugins/ext-demo",
+          registerPlugin:d=>d.route.render(document.querySelector("main")),
+          unregisterPlugin:()=>{}
+        },
+        request:async path=>{
+          if (path.startsWith("/api/capabilities?")) return {
+            contract_version:1, zone, workspace_id:workspaceID, revision:"r1",
+            features:[{id:"ext-demo",kind:"external",effective_state:"enabled",
+              ui_extension_ids:["ext-demo-ui"],package:{route:"/plugins/ext-demo",
+                frame_path:prefix+"frame.html",api_path:prefix+"read"}}]
+          };
+          if (path===prefix+"read?zone=secure&workspace_id=qa&v=r1") {
+            if (window.denial) {
+              window.lastDenied = window.denial;
+              throw Object.assign(Error("revoked"), {status:window.denial});
+            }
+            return {name:"Demo"};
+          }
+          throw Error("unexpected path: "+path);
+        }
+      });
+    });
+    await page.addScriptTag({path:path.resolve(__dirname,"../shell-ui/src/main/webapp/js/01d-workspace-packages.js")});
+    for (const [lang, title] of [["ko","워크스페이스"],["en","Workspace"]]) {
+      await page.evaluate(async locale=>{window.lang=locale;await workspacePackages.sync();},lang);
+      await page.frameLocator("iframe").getByText(title+" · Demo",{exact:true}).waitFor();
+      assert.equal(await page.locator("iframe").getAttribute("sandbox"),"allow-scripts");
+    }
+    for (const status of [401,403,404]) {
+      await page.evaluate(async code=>{window.denial=code;await workspacePackages.sync();},status);
+      await page.waitForFunction(code=>window.lastDenied===code,status);
+      await page.locator("iframe").waitFor({state:"detached"});
+    }
+    await page.evaluate(async ()=>{window.denial=0;await workspacePackages.sync();});
+    await page.frameLocator("iframe").getByText("Workspace · Demo",{exact:true}).waitFor();
+    console.log("PASS 401/403/404 iframe removal and reauthorization");
+    await page.evaluate(async ()=>{window.zone="open";await workspacePackages.sync();});
+    assert.equal(await page.locator("iframe").count(),0);
+    console.log("PASS real shell loader, generated sandbox frame, read, ko/en, open cleanup");
+  } finally {
+    await browser.close();
+  }
+})().catch(e=>{console.error(e);process.exitCode=1;});

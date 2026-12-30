@@ -51,6 +51,9 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	if !s.enforceWorkspaceRoutePolicy(w, wc, spec) {
 		return
 	}
+	if !s.checkOwnedRoute(w, r, wc.pattern, &wc) {
+		return
+	}
 	if spec.WorkspaceHandler != nil {
 		spec.WorkspaceHandler(s, w, r, wc)
 		return

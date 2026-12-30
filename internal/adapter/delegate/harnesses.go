@@ -355,6 +355,9 @@ func writeEphemeralClaudeKeychainSecret(hostHome, sandboxHome, secret string) er
 // JSON / JSONL wire output, falling back unchanged to trimmed stdout when plain text or raw schema JSON.
 
 func checkOpenCodexEndpoint(ep zone.EndpointProfile) error {
+	if ep.AuthMode == zone.AuthModeOpenCodex {
+		return ep.ValidateOpenCodex()
+	}
 	if ep.AuthMode != "" && ep.AuthMode != zone.AuthModeNone {
 		return fmt.Errorf("codex_auth_unsupported: open에서는 호스트 OAuth 대신 명시적 auth_env를 사용하세요")
 	}
@@ -367,15 +370,18 @@ func checkOpenCodexEndpoint(ep zone.EndpointProfile) error {
 			return fmt.Errorf("codex_endpoint_missing: open용 Responses 엔드포인트와 인증을 지정하세요")
 		}
 		if len(ep.AllowedDomains) > 0 && ValidateOpenEgressTarget("https://api.openai.com", ep.AllowedDomains) != nil {
-			return fmt.Errorf("codex_endpoint_invalid: 기본 제공자가 허용된 도메인에 없습니다")
+			return fmt.Errorf("codex_endpoint_invalid: codex_domain_denied: 기본 제공자가 허용된 도메인에 없습니다")
 		}
 		if name != "OPENAI_API_KEY" {
 			return fmt.Errorf("codex_auth_missing: 기본 제공자 사용 시 open 엔드포인트 auth_env에 OPENAI_API_KEY를 지정하세요")
 		}
 	} else {
 		u, err := url.Parse(ep.BaseURL)
-		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || len(ep.AllowedDomains) > 0 && ValidateOpenEgressTarget(ep.BaseURL, ep.AllowedDomains) != nil {
+		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return fmt.Errorf("codex_endpoint_invalid: open용 Responses URL과 허용 도메인을 확인하세요")
+		}
+		if len(ep.AllowedDomains) > 0 && ValidateOpenEgressTarget(ep.BaseURL, ep.AllowedDomains) != nil {
+			return fmt.Errorf("codex_endpoint_invalid: codex_domain_denied")
 		}
 		if strings.EqualFold(u.Hostname(), "api.openai.com") && name == "" {
 			return fmt.Errorf("codex_auth_missing: open 엔드포인트의 auth_env를 설정하세요")

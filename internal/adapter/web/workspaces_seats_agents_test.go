@@ -144,6 +144,35 @@ func TestWorkspaceSeatsAgentsAndUsageScoping(t *testing.T) {
 		return w.Body.String()
 	}
 
+	for _, resource := range []string{"seats", "agents"} {
+		var data map[string]any
+		if err := json.Unmarshal([]byte(call(viewerTok, "GET", "/api/"+resource+"?zone=secure&view=summary", "", 200)), &data); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"inquiries", "seat_sessions", "seat_session_meta", "squad_matrix", "recent_outputs"} {
+			if _, ok := data[key]; ok {
+				t.Fatalf("%s summary includes %s", resource, key)
+			}
+		}
+		if resource == "seats" && len(data["seats"].(map[string]any)) != 2 {
+			t.Fatal("summary seat scope")
+		}
+	}
+	var board map[string]any
+	if err := json.Unmarshal([]byte(call(viewerTok, "GET", "/api/agents?zone=secure&view=summary&board=1", "", 200)), &board); err != nil {
+		t.Fatal(err)
+	}
+	if len(board["seats"].([]any)) != 2 || len(board["seats"].([]any)[0].(map[string]any)) != 2 || board["recent_outputs"] == nil {
+		t.Fatal("unexpected agent board")
+	}
+	call(viewerTok, "GET", "/api/seats/exclusive-b?zone=secure", "", 404)
+	var single map[string]any
+	if err := json.Unmarshal([]byte(call(viewerTok, "GET", "/api/seats/exclusive-a?zone=secure", "", 200)), &single); err != nil {
+		t.Fatal(err)
+	}
+	if len(single["seats"].(map[string]any)) != 1 || single["seats"].(map[string]any)["exclusive-a"] == nil || single["seat_sessions"] == nil {
+		t.Fatal("unexpected seat detail")
+	}
 	// Run/session controls must reject a viewer before looking up a run or socket.
 	primary := workspace.SeatSessionID("ws-a", "shared-seat")
 	prefix := "/api/seats/shared-seat/sessions/"

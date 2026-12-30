@@ -82,14 +82,15 @@ public final class Host {
     public static native void ratifyCasePact(String caseId, String decisionId);
     public static native void runCase(String caseId, String targetBranch, String sessionId, JsonCallback onResult);
     public static native void attachCaseDoc(String caseId, String provider, String decisionId, String source, String docPathOrPage);
+    public static native void mountHubKnowledge(elemental2.dom.HTMLElement element, String focus);
     public static native void requestDeclassify(String caseId, String decisionId, String sourceUri, String summary);
     public static native void recordTestEvidence(String releaseId, String milestoneId, String status, String artifactUri, String waiveDecisionId, String evidenceJson);
     public static native void startReleaseTests(String releaseId);
     public static native void rerunReleaseTest(String releaseId, String stageId, String workflow, boolean force);
     public static native void rerunReleaseScript(String releaseId, String stageId, String milestoneId, boolean force);
     public static native void proposeRelease(String seat, String repo, String session, String version, String date, String scope, JsonCallback onDone);
-    public static native void planRelease(String releaseJson);
-    public static native void updateReleasePlan(String releaseId, String patchJson);
+    public static native void planRelease(String releaseJson, JsonCallback done);
+    public static native void updateReleasePlan(String releaseId, String patchJson, String projectId, JsonCallback done);
     public static native void saveProject(String projectJson, boolean isUpdate, String projectId, JsonCallback onDone);
     public static native void deleteProject(String projectId, String label);
     public static native void validateProject(String projectId, JsonCallback onResult);

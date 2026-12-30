@@ -106,7 +106,11 @@ select:disabled, input:not([type="checkbox"]):not([type="radio"]):disabled {
   border-color: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
   color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
 }
-input:not([type="checkbox"]):not([type="radio"]) { width: 100%; height: 48px; }
+input:not([type="checkbox"]):not([type="radio"]) {
+  width: 100%;
+  min-height: var(--nerv-ctrl-lg, 40px);
+  height: auto;
+}
 input[type="checkbox"],
 input[type="radio"] {
   width: 16px;
@@ -388,14 +392,44 @@ svg.fa-icon,
 svg[slot="icon"],
 svg[slot="leading-icon"],
 svg[slot="start"] {
-  width: 16px;
-  height: 16px;
-  min-width: 16px;
-  min-height: 16px;
+  width: var(--nerv-icon-md, 16px);
+  height: var(--nerv-icon-md, 16px);
+  min-width: var(--nerv-icon-md, 16px);
+  min-height: var(--nerv-icon-md, 16px);
   fill: currentColor;
   flex: 0 0 auto;
   display: inline-block;
   vertical-align: middle;
+}
+svg.fa-icon[data-icon-size="xs"] {
+  width: var(--nerv-icon-xs, 12px);
+  height: var(--nerv-icon-xs, 12px);
+  min-width: var(--nerv-icon-xs, 12px);
+  min-height: var(--nerv-icon-xs, 12px);
+}
+svg.fa-icon[data-icon-size="sm"] {
+  width: var(--nerv-icon-sm, 14px);
+  height: var(--nerv-icon-sm, 14px);
+  min-width: var(--nerv-icon-sm, 14px);
+  min-height: var(--nerv-icon-sm, 14px);
+}
+svg.fa-icon[data-icon-size="md"] {
+  width: var(--nerv-icon-md, 16px);
+  height: var(--nerv-icon-md, 16px);
+  min-width: var(--nerv-icon-md, 16px);
+  min-height: var(--nerv-icon-md, 16px);
+}
+svg.fa-icon[data-icon-size="lg"] {
+  width: var(--nerv-icon-lg, 20px);
+  height: var(--nerv-icon-lg, 20px);
+  min-width: var(--nerv-icon-lg, 20px);
+  min-height: var(--nerv-icon-lg, 20px);
+}
+#page-help-tour svg.fa-icon {
+  width: var(--nerv-icon-md, 16px);
+  height: var(--nerv-icon-md, 16px);
+  min-width: var(--nerv-icon-md, 16px);
+  min-height: var(--nerv-icon-md, 16px);
 }
 #rail .nav-icon,
 md-list-item.dossier-item svg[slot="start"],
@@ -596,8 +630,8 @@ md-divider {
   justify-content: space-between;
   align-items: center;
   background: color-mix(in srgb, var(--md-sys-color-surface) 92%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
 }
 .toolbar #page-progress {
@@ -805,5 +839,16 @@ md-dialog#confirm md-divider {
 .wire-retry-btn:hover {
   background: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary);
+}
+}
+
+@layer components {
+.pkg-isolated-frame {
+  display: block;
+  width: 100%;
+  min-height: 560px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-surface);
 }
 }

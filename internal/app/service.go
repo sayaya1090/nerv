@@ -96,11 +96,16 @@ type RuntimeConfigBundle struct {
 // Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
+	projectSettingsLock sync.Locker
+	saveProjectSettings ProjectSettingsSave
+	dependencies        dependencyCache
+	packageExecution    func(zone.Zone, string, port.PackageOperation) bool
+
 	capabilities *capability.Registry
 	featureNode  string
 
 	casePRPublishing sync.Map // case ID -> active PR writer
-	seatMemoryMu sync.Mutex
+	seatMemoryMu     sync.Mutex
 	peerRuntimeState
 	archiveRegistryState
 	caseRuntimeState
@@ -109,32 +114,32 @@ type Service struct {
 	releaseState
 	seatRuntimeState
 
-	store                 port.LedgerStore
-	stateRoot             string
-	homeDir               string
-	instanceID            string
-	cfgMu                 sync.RWMutex
-	deploymentTier        string
-	declass               port.Declassifier
-	repository            port.RepositoryPorts
-	sessionStores         map[string]port.SessionCatalog
-	workdirFS             port.WorkdirFS
-	cells                 port.CellProvider
-	consultCells          port.CellProvider
-	runners               port.RunnerExecutor
-	artifacts             port.ArtifactStore
-	dossiers              port.DossierStore
-	delegates             map[string]port.DelegateAdapter
-	judges                map[zone.Zone]port.JudgmentProvider
-	vaults                map[string]VaultConfig
-	repos                 map[string]string
-	repoModuleBoundaries  map[string][]string
-	orgOptPolicy          OrgOptimizationPolicy
-	workspaces            map[string]workspace.Workspace
-	projects              map[string]delivery.Project
-	endpoints             []zone.EndpointProfile
-	scheduler             *Scheduler
-	runnerAllow           map[string]bool
+	store                     port.LedgerStore
+	stateRoot                 string
+	homeDir                   string
+	instanceID                string
+	cfgMu                     sync.RWMutex
+	deploymentTier            string
+	declass                   port.Declassifier
+	repository                port.RepositoryPorts
+	sessionStores             map[string]port.SessionCatalog
+	workdirFS                 port.WorkdirFS
+	cells                     port.CellProvider
+	consultCells              port.CellProvider
+	runners                   port.RunnerExecutor
+	artifacts                 port.ArtifactStore
+	dossiers                  port.DossierStore
+	delegates                 map[string]port.DelegateAdapter
+	judges                    map[zone.Zone]port.JudgmentProvider
+	vaults                    map[string]VaultConfig
+	repos                     map[string]string
+	repoModuleBoundaries      map[string][]string
+	orgOptPolicy              OrgOptimizationPolicy
+	workspaces                map[string]workspace.Workspace
+	projects                  map[string]delivery.Project
+	endpoints                 []zone.EndpointProfile
+	scheduler                 *Scheduler
+	runnerAllow               map[string]bool
 	persistedTier             string
 	endpointAuthAvailable     func(zone.EndpointProfile) bool
 	autoMergeConflictResolver func(ctx context.Context, releaseID string, pr delivery.ReleasePRStatus) ConflictResolvingPR
@@ -917,7 +922,7 @@ func (s *Service) checkZoneAllowedByTier(z zone.Zone) error {
 
 func (s *Service) resolveSeatEndpoint(seatZone zone.Zone, epName string) (*zone.EndpointProfile, error) {
 	eps := s.endpointsSnapshot()
-	if len(eps) == 0 || strings.TrimSpace(epName) == "" {
+	if eps == nil || strings.TrimSpace(epName) == "" {
 		return nil, nil
 	}
 	for i := range eps {
@@ -935,7 +940,7 @@ func (s *Service) resolveSeatEndpoint(seatZone zone.Zone, epName string) (*zone.
 func (s *Service) defaultZoneEndpoint(z zone.Zone) *zone.EndpointProfile {
 	eps := s.endpointsSnapshot()
 	for i := range eps {
-		if zone.ValidateSeatBinding(z, eps[i]) == nil {
+		if eps[i].AuthMode != zone.AuthModeOpenCodex && zone.ValidateSeatBinding(z, eps[i]) == nil {
 			ep := eps[i]
 			return &ep
 		}

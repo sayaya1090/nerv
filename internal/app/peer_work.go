@@ -204,6 +204,8 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 	}
 	defer g.mu.Unlock()
 	switch method {
+	case "case_project_settings":
+		return g.caseProjectSettings(ctx, args)
 	case "get_assignment":
 		return g.assignment(ctx)
 	case "list_handoffs":
@@ -1249,7 +1251,12 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 	onboardingDoneInLoop := strings.Contains(prompt, "[NERV 시스템 작업 프로토콜 온보딩 - rev ")
 	for {
 		turnCtx, end := context.WithCancel(port.WithPeerTools(life, g.tool))
-		turnPrompt := prompt
+		history, readErr := s.store.ReadCase(life, c.ID, 0)
+		if readErr != nil {
+			end()
+			return port.RunOutput{}, readErr
+		}
+		turnPrompt := prompt + s.completionHistory(life, c, completionTurn{seat.SeatID, session, step, cell}, history).prompt()
 		markOnboardingDelivered := func() {}
 		if !onboardingDoneInLoop {
 			var onboardingForTurn string

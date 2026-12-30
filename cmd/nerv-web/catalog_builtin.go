@@ -3,8 +3,8 @@
 package main
 
 import (
-	"errors"
-	"github.com/sayaya1090/nerv/internal/adapter/documentapproval"
+	"flag"
+
 	"github.com/sayaya1090/nerv/internal/adapter/features"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/capability"
@@ -15,14 +15,17 @@ func hostCapabilities() (*capability.Registry, error) {
 	return features.Builtins()
 }
 
-func hostPackages(svc *app.Service, managed bool, documents string) ([]port.BuiltinPackage, error) {
-	if !managed && documents == "" {
-		return nil, nil
+var documentSource func(*flag.FlagSet) packageSource
+
+func hostPackageSources(flags *flag.FlagSet) []packageSource {
+	var sources []packageSource
+	if documentSource != nil {
+		sources = append(sources, documentSource(flags))
 	}
-	if managed && documents != "" {
-		return nil, errors.New("conflicting package installation modes")
+	for _, factory := range features.ModuleFactories() {
+		sources = append(sources, packageSource{build: func(svc *app.Service) port.BuiltinPackage {
+			return factory(svc)
+		}})
 	}
-	p := documentapproval.Package(svc.ListGenericStages)
-	p.Managed = managed
-	return []port.BuiltinPackage{p}, nil
+	return sources
 }

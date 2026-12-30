@@ -22,6 +22,9 @@ import (
 // findPRConnectorForRepo returns an outbound-push, auto_pr-enabled GitHub/GitLab connector
 // whose target repository slug matches the local Git origin of repoID.
 func (s *Service) findPRConnectorForRepo(ctx context.Context, workspaceID, repoID string) (port.ExternalConnector, port.PullRequestCreator, bool) {
+	if !s.permits(zone.Secure, workspaceID, port.RepositoryAccess, port.ConnectorAccess) {
+		return nil, nil, false
+	}
 	pusher, ok := s.cells.(port.WorkBranchPusher)
 	if !ok {
 		return nil, nil, false
@@ -99,6 +102,9 @@ func (s *Service) deliverCasePR(
 	prCreator port.PullRequestCreator,
 	checks ...*postMergeCheck,
 ) (result port.CreatedPR, deliveryErr error) {
+	if !s.permits(c.Zone, c.WorkspaceID, port.RepositoryAccess, port.ConnectorAccess) {
+		return port.CreatedPR{}, ErrCapabilityDenied
+	}
 	var check *postMergeCheck
 	if len(checks) > 0 && checks[0] != nil {
 		copyCheck := *checks[0]
@@ -108,7 +114,8 @@ func (s *Service) deliverCasePR(
 		return port.CreatedPR{}, fmt.Errorf("케이스 %s PR 발행 진행 중", c.ID)
 	}
 	defer s.casePRPublishing.Delete(c.ID)
-	var peerHead bool
+	var peerHead, activePeer bool
+	mergedPeers := make(map[int]bool)
 	stage := "시작 · 대상 확인"
 	if s.store != nil {
 		record := func(status OutputStatus) {
@@ -152,8 +159,18 @@ func (s *Service) deliverCasePR(
 				pub := pw.Publication
 				scope, e := s.worktreeRelease(ctx, current, pw.Repo)
 				if e != nil || !scope.State.CanDeploy() || scope.ReleaseID != pub.Release || scope.EffectiveReleaseBranch() != pub.Branch ||
-					scope.Deployment.CandidateSHA != pub.Candidate || pub.Branch != baseBranch || conn.Name() != pub.Connector || conn.Target() != pub.Repository {
+					pub.Branch != baseBranch || conn.Name() != pub.Connector || conn.Target() != pub.Repository {
 					return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경")
+				}
+				if scope.Deployment.CandidateSHA != pub.Candidate {
+					if !s.mergedPeerIncluded(ctx, current, conn, pw, scope.Deployment.CandidateSHA, committedCell.HeadSHA) {
+						return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경")
+					}
+					// Keep the fast-forward push and post-push identity checks,
+					// but never reuse a merged PR for the next change.
+					mergedPeers[pub.PR] = true
+				} else {
+					activePeer = true
 				}
 			}
 		}
@@ -257,9 +274,11 @@ func (s *Service) deliverCasePR(
 	}
 	stage = "PR 생성·재사용"
 	var created port.CreatedPR
-	if peerHead {
+	// With only historical peer edits, let the connector find the current
+	// open PR or create one, even after multiple follow-up merges.
+	if activePeer {
 		for _, linked := range c.PullRequests {
-			if linked.Connector == conn.Name() && strings.EqualFold(linked.Repo, conn.Target()) && linked.HeadBranch == remoteBranch && linked.BaseBranch == baseBranch {
+			if !mergedPeers[linked.Number] && linked.Connector == conn.Name() && strings.EqualFold(linked.Repo, conn.Target()) && linked.HeadBranch == remoteBranch && linked.BaseBranch == baseBranch {
 				created = port.CreatedPR{Number: linked.Number, URL: linked.URL, HeadRef: remoteBranch, BaseRef: baseBranch}
 				break
 			}

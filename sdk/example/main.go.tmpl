@@ -1,0 +1,21 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+
+	"example.org/plugin/sdk"
+)
+
+func read(host *plugin.Host, payload json.RawMessage) (any, error) {
+	return host.Workspace(), nil
+}
+
+func main() {
+	p := plugin.Release(read, nil)
+	if err := p.Serve(os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

@@ -26,12 +26,12 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/adapter/peermcp"
+	"github.com/sayaya1090/nerv/internal/adapter/pluginruntime"
 	"github.com/sayaya1090/nerv/internal/adapter/sessionstore"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/adapter/web"
 	"github.com/sayaya1090/nerv/internal/adapter/webcred"
 	"github.com/sayaya1090/nerv/internal/app"
-	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 	"github.com/sayaya1090/nerv/internal/soak"
 )
@@ -63,6 +63,9 @@ func localBuildVersionInfo() nodecatalog.NodeVersionInfo {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == pluginruntime.WorkerArg {
+		os.Exit(pluginruntime.Worker())
+	}
 	startupExePath, _ := os.Executable()
 	if len(os.Args) == 3 && os.Args[1] == "peer-mcp" {
 		if err := peermcp.Relay(os.Args[2]); err != nil {
@@ -92,7 +95,8 @@ func main() {
 	disableDelegates := flag.Bool("disable-delegates", false, "disable live read-only Consult delegates for /api/decisions/ask")
 	peerConfig := flag.String("node-catalog", "", "optional JSON configuration for the separate mutual-TLS node directory listener")
 	managePackages := flag.Bool("manage-packages", false, "offer built-in packages for scoped administrator installation")
-	documents := flag.String("document-approval-workspaces", "", "comma-separated secure workspaces approved for the document package (requires separate activation)")
+	externalPlugins := flag.String("external-plugins", "", "trusted external plugin pin file (JSON), disabled by default")
+	sources := hostPackageSources(flag.CommandLine)
 	flag.Parse()
 
 	if *showVersion {
@@ -348,13 +352,13 @@ func main() {
 		featureNode = directory.LocalID()
 	}
 	svc.WithNodeCapabilities(registry, featureNode)
-	packages, err := hostPackages(svc, *managePackages, *documents)
+	plan, err := composePackages(svc, *managePackages, sources)
 	if err != nil {
 		log.Fatal(err)
 	}
 	srv, err := web.NewServer(svc, st, web.Config{
 		Capabilities:            registry,
-		Packages:                packages,
+		Packages:                plan.packages,
 		IdentityProvider:        provider,
 		OIDCFile:                oidcFile,
 		EnvironmentOIDC:         envOIDC,
@@ -377,17 +381,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "nerv-web: init server: %v\n", err)
 		os.Exit(1)
 	}
-	for _, pkg := range packages {
-		if pkg.Managed {
-			continue
-		}
-		for _, ws := range strings.Split(*documents, ",") {
-			scope := port.FeatureScope{Node: featureNode, Zone: zone.Secure, Workspace: strings.TrimSpace(ws)}
-			if err := srv.SetFeatureApproval(scope, pkg.Feature.ID, pkg.Feature.Permissions...); err != nil {
-				srv.Close()
-				log.Fatalf("document package approval failed: %v", err)
-			}
-		}
+	if err := plan.approve(featureNode, srv.SetFeatureApproval); err != nil {
+		srv.Close()
+		log.Fatalf("package approval failed: %v", err)
 	}
 	if setupTok := srv.InitialSetupToken(); setupTok != "" {
 		fmt.Fprintln(os.Stderr, "============================================================")
@@ -423,6 +419,12 @@ func main() {
 	defer svc.CloseWorkers()
 	defer svc.Scheduler().Stop()
 	defer srv.Close()
+	if *externalPlugins != "" {
+		ctx, stop := context.WithCancel(schedCtx)
+		done := make(chan struct{})
+		go func() { defer close(done); watchPlugins(ctx, srv, *externalPlugins) }()
+		defer func() { stop(); <-done }()
+	}
 	if directory != nil {
 		directory.SetHandoffNotify(srv.NotifyNodeCatalog)
 		directory.SetUpgradeSyncTrigger(func(ctx context.Context) []nodecatalog.PeerApplyResult {

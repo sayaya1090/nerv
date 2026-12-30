@@ -17,9 +17,13 @@ import (
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
-func TestOnboardingV1(t *testing.T) {
+func TestOnboardingV1(t *testing.T)        { testOnboardingV1(t, false) }
+func TestOnboardingV1Managed(t *testing.T) { testOnboardingV1(t, true) }
+
+func testOnboardingV1(t *testing.T, managed bool) {
 	for _, initial := range []bool{true, false} {
 		path := "/api/workspaces/provision"
 		if initial {
@@ -46,7 +50,13 @@ func TestOnboardingV1(t *testing.T) {
 				t.Fatal(err)
 			}
 			svc.WithCapabilities(reg)
-			server, err := NewServer(svc, st, Config{Capabilities: reg, SessionToken: "mgr-tok", OpenToken: "other", UserFile: filepath.Join(state, "users.json"), ConfigPath: cfgPath, StateDir: state, EnableBootstrap: initial, AllowLoopbackConnectors: true})
+			var packages []port.BuiltinPackage
+			if managed {
+				for _, factory := range features.ModuleFactories() {
+					packages = append(packages, factory(svc))
+				}
+			}
+			server, err := NewServer(svc, st, Config{Packages: packages, Capabilities: reg, SessionToken: "mgr-tok", OpenToken: "other", UserFile: filepath.Join(state, "users.json"), ConfigPath: cfgPath, StateDir: state, EnableBootstrap: initial, AllowLoopbackConnectors: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -68,7 +78,7 @@ func TestOnboardingV1(t *testing.T) {
 					return
 				}
 				data := map[string]string{
-					"":                                 `{"full_name":"acme/catalog","allow_merge_commit":true,"permissions":{"push":true}}`,
+					"":                                 `{"full_name":"acme/catalog","private":true,"allow_merge_commit":true,"permissions":{"push":true}}`,
 					"/pulls":                           `[]`,
 					"/branches/main":                   `{"name":"main","protected":true,"protection":{"required_status_checks":{"contexts":["gate"]}}}`,
 					"/actions/workflows":               `{"total_count":2,"workflows":[{"path":".github/workflows/back.yml","state":"active"},{"path":".github/workflows/ci.yml","state":"active"}]}`,
@@ -196,6 +206,15 @@ func TestOnboardingV1(t *testing.T) {
 				t.Fatalf("GET count %d", calls.Load())
 			}
 			t.Log("actions + case share 6 GETs")
+			other["back_merge_verification"] = "nerv_ci"
+			post(200, "missing_field", "stages[1].back_merge_ci")
+			other["back_merge_ci"] = "ci.yml"
+			post(200, "missing_field", "stages[1].back_merge_check")
+			other["back_merge_check"] = "gate"
+			post(200, "branch_protected", "stages[1].back_merge_verification")
+			for _, key := range []string{"back_merge_verification", "back_merge_ci", "back_merge_check"} {
+				delete(other, key)
+			}
 			policy["release_branch_prefix"] = "other/"
 			post(200, `"valid":true`, "back_merge_policy_mismatch", `"readiness":"blocked"`)
 			policy["release_branch_prefix"] = "rc/"

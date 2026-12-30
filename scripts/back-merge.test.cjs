@@ -7,6 +7,10 @@ function fixture(policy=original,branch='release/v1'){
  const input={candidate,branch,target:JSON.stringify(policy),intent:'a'.repeat(32),release:'REL-1',pr:'0'};
  const x={prs:[],creates:0,merges:0,review:null,run:'in_progress',conclusion:'success',main:base,head:candidate};
  const api=async(path,body,method)=>{
+ if(path==='' && x.beforeFinalRead)x.beforeFinalRead(x.prs[0]);
+ if(path==='')return {full_name:repo,private:!x.public,permissions:{push:true},allow_merge_commit:true};
+ if(path==='/branches/'+policy.base)return {name:policy.base,protected:x.protected??(policy.verification!=='nerv_ci'),protection:{required_status_checks:{contexts:[policy.required_check]}}};
+ if(path.startsWith('/contents/'))return {type:'file',path:'.github/workflows/'+policy.ci_workflow,sha:x.changedCI&&path.endsWith(x.head)?merge:base};
  if(path.startsWith('/pulls?'))return x.prs;
  if(path==='/git/ref/heads/'+policy.base)return {object:{sha:x.main}};
  if(path==='/git/ref/heads/'+branch)return {object:{sha:x.head}};
@@ -17,18 +21,19 @@ function fixture(policy=original,branch='release/v1'){
  if(x.lostCreate)throw Error('response lost after create');
  return p;
  }
- if(path==='/pulls/1058')return x.prs[0];
+ if(path==='/pulls/1058')return structuredClone(x.prs[0]);
  if(path.startsWith('/actions/workflows/'+policy.ci_workflow+'/runs?')){
-   const run={event:'pull_request',head_repository:{full_name:repo},head_sha:x.runHead||x.head,
+   if(x.denied)throw Object.assign(Error(),{status:403});
+   const run={path:'.github/workflows/'+policy.ci_workflow,event:'pull_request',head_repository:{full_name:repo},head_sha:x.runHead||x.head,
      pull_requests:x.otherPR?[]:structuredClone(x.prs),id:42,run_attempt:2,status:x.run,conclusion:x.conclusion};
    if(x.oldBase)run.pull_requests[0].base.sha='f'.repeat(40);
    const runs=x.missing?[]:[run];
    if(x.newer)runs.push({...run,id:43,status:'queued'});
-   return {workflow_runs:runs};
+   return {total_count:runs.length,workflow_runs:runs};
  }
- if(path==='/actions/runs/42/jobs?filter=latest')return {jobs:x.noGate?[]:[{
+ if(path==='/actions/runs/42/jobs?filter=latest&per_page=100')return {total_count:x.noGate?0:1,jobs:x.noGate?[]:[{
    name:policy.required_check,run_id:42,head_sha:x.head,run_attempt:2,status:'completed',conclusion:x.conclusion,...x.gate}]};
- if(path==='review'){if(x.drift)x.prs[0].head.sha='e'.repeat(40);return x.review}
+ if(path==='review'){if(x.afterReview)x.afterReview(x.prs[0]);if(x.drift)x.prs[0].head.sha='e'.repeat(40);return x.review}
  if(path.startsWith('/commits/'))return {check_runs:x.checks||[]};
  if(path.startsWith('/compare/')){
  const [from,to]=path.slice(9).split('...');
@@ -193,4 +198,37 @@ test('alternate repository, branch, workflows and check stay bound through readb
  await x.step('merged');
  assert.equal(x.creates,1);
  assert.equal(x.merges,1);
+});
+
+test('explicit NERV CI binds private unprotected repository, exact latest run and final PR pair', async()=>{
+ const policy={...original,verification:'nerv_ci'};
+ for(const [flag,status] of Object.entries({public:'protected',protected:'protected',denied:'ci_unknown',
+     changedCI:'binding_error',newer:'ci_running',missing:'ci_missing',noGate:'ci_unknown',oldBase:'behind'})){
+   const x=fixture(policy);x.run='completed';x[flag]=true;
+   await x.step(status);assert.equal(x.merges,0);
+ }
+ for(const change of [p=>p.base.sha='d'.repeat(40),p=>p.head.sha='e'.repeat(40),p=>p.draft=true,p=>p.state='closed']){
+   const x=fixture(policy);x.run='completed';await x.step('ready');
+   let n=0;x.beforeFinalRead=p=>{if(++n===2)change(p)};
+   await x.step('changed');assert.equal(x.merges,0);
+ }
+ const changed=fixture(policy);changed.run='completed';await changed.step('ready');
+ changed.afterReview=()=>{changed.newer=true};
+ await changed.step('ci_unknown');assert.equal(changed.merges,0);
+ const x=fixture(policy);
+ await x.step('ci_running');x.run='completed';x.conclusion='cancelled';await x.step('ci_failed');
+ x.conclusion='success';x.runHead='d'.repeat(40);await x.step('ci_unknown');
+ x.runHead=null;await x.step('ready');await x.step('merged');await x.step('merged');
+ assert.equal(x.creates,1);assert.equal(x.merges,1);
+});
+test('verification must be explicitly authorized on both sides',async()=>{
+ for(const [policy,target] of [[original,'nerv_ci'],[{...original,verification:'nerv_ci'},'github']]){
+   await assert.rejects(sync({target:JSON.stringify({...original,verification:target}),branch:'release/v1',
+     candidate:'a'.repeat(40),release:'REL-1',intent:'b'.repeat(32),pr:'0'},original.repo,()=>assert.fail(),policy),/invalid binding/);
+ }
+});
+
+test('default verification stops when GitHub protection disappears',async()=>{
+ const x=fixture();x.run='completed';await x.step('ready');
+ x.protected=false;await x.step('protected');assert.equal(x.merges,0);
 });

@@ -20,6 +20,9 @@ const packagePrefix = "/api/packages/"
 var packageRoute = regexp.MustCompile(`^/plugins/[a-z][a-z0-9-]*$`)
 
 type PackageInfo struct {
+	Kind          string             `json:"kind,omitempty"`
+	Isolation     string             `json:"isolation,omitempty"`
+	FramePath     string             `json:"frame_path,omitempty"`
 	CommandPath   string             `json:"command_path,omitempty"`
 	FallbackTitle string             `json:"fallback_title"`
 	APIPath       string             `json:"api_path"`
@@ -30,13 +33,18 @@ type PackageInfo struct {
 }
 
 type registeredPackage struct {
-	provider   string
-	managed    bool
-	descriptor c.Descriptor
-	generation uint64
-	info       PackageInfo
-	bundle     string
-	read       func(context.Context, port.FeatureScope) (json.RawMessage, error)
+	releases     map[string]registeredPackage
+	external     *externalModule
+	legacyRoutes []string
+	operation    port.PackageOperation
+	project      func(c.Descriptor, int, port.FeatureSettings) (port.FeatureSettings, error)
+	provider     string
+	managed      bool
+	descriptor   c.Descriptor
+	generation   uint64
+	info         PackageInfo
+	bundle       string
+	read         func(context.Context, port.FeatureScope) (json.RawMessage, error)
 }
 
 // RegisterPackages stages all resources before the registry commit. settingsMu
@@ -66,11 +74,19 @@ func (s *Server) RegisterPackages(ps ...port.BuiltinPackage) error {
 	ds := make([]c.Descriptor, 0, len(ps))
 	for _, p := range ps {
 		d := p.Feature
+		if p.Operation != "" && (s.operations[p.Operation] != d.ID || p.Scopes.Installation != "node" || p.Scopes.Execution != "workspace") {
+			return c.ErrInvalid
+		}
+		for op, owner := range s.operations {
+			if owner == d.ID && (p.Operation != op || !p.Managed || p.ProjectSettings == nil) {
+				return c.ErrInvalid
+			}
+		}
 		// A persisted owner cannot be replaced by switching to legacy grants or
 		// by assigning the same command to a different package after restart.
 		for id, entry := range policy {
 			if id == d.ID {
-				if !p.Managed || entry.Scopes != p.Scopes || entry.Provider != p.Provider || entry.CommandPath != p.CommandPath {
+				if !p.Managed || entry.Operation != p.Operation || !slices.Equal(entry.LegacyRoutes, p.LegacyRoutes) || entry.Scopes != p.Scopes || entry.Provider != p.Provider || entry.CommandPath != p.CommandPath {
 					return c.ErrInvalid
 				}
 			} else if p.CommandPath != "" && entry.CommandPath == p.CommandPath {
@@ -138,7 +154,7 @@ func (s *Server) RegisterPackages(ps ...port.BuiltinPackage) error {
 			title = id
 		}
 		info := PackageInfo{CommandPath: p.CommandPath, FallbackTitle: title, APIPath: prefix + "read", BundlePath: prefix + "bundle.js", Route: p.Route, Scopes: p.Scopes, DataVersion: p.DataVersion}
-		s.packages[id] = registeredPackage{provider: p.Provider, managed: p.Managed, descriptor: p.Feature.Clone(), generation: epochs[id], info: info, bundle: p.BundleJS, read: p.Read}
+		s.packages[id] = registeredPackage{legacyRoutes: slices.Clone(p.LegacyRoutes), operation: p.Operation, project: p.ProjectSettings, provider: p.Provider, managed: p.Managed, descriptor: p.Feature.Clone(), generation: epochs[id], info: info, bundle: p.BundleJS, read: p.Read}
 	}
 	return nil
 }
@@ -155,9 +171,15 @@ func (s *Server) unregisterPackageLocked(id string) bool {
 		return false
 	}
 	removed := s.capabilities.UnregisterGeneration(id, p.generation)
+	if p.external != nil {
+		for ws := range p.external.calls {
+			p.external.cancel(ws)
+		}
+	}
 	delete(s.packages, id)
 	for k, a := range s.featureApprovals {
 		if k.ID == id && a.registration == p.generation {
+			s.executionGrants.Delete(k)
 			delete(s.featureApprovals, k)
 			ws := k.Scope.Workspace
 			if ws == nodeScope {
@@ -213,6 +235,12 @@ func (s *Server) packageAccessLocked(r *http.Request, scope port.FeatureScope, i
 			revision = v.cat.Revision
 		}
 	})
+	if p.external != nil && revision != "" {
+		p = p.releases[state.Features[id].Version]
+		if p.external == nil {
+			return registeredPackage{}, ""
+		}
+	}
 	if revision != "" && scope.Workspace == nodeScope {
 		state, entries, err := s.readPolicy(r.Context())
 		if err != nil || !s.row(id, nodeScope, p, entries[id]).Active {
@@ -261,12 +289,36 @@ func (s *Server) handlePackage(w http.ResponseWriter, r *http.Request, wc worksp
 			writeJSONError(w, 403, "module session denied")
 			return
 		}
-		s.issueModuleCookie(w, r, p.info.BundlePath)
+		path := p.info.BundlePath
+		if p.external != nil {
+			path = p.info.FramePath
+		}
+		if path == "" {
+			writeJSONError(w, 403, "no frame")
+			return
+		}
+		s.issueModuleCookie(w, r, path)
 		writeNoStoreJSON(w, 200, map[string]bool{"ready": true})
+	case "frame.html":
+		serveFrame(w, r, p, version)
+	case "command":
+		if p.external == nil || r.Method != "POST" {
+			http.NotFound(w, r)
+			return
+		}
+		s.invokeExternal(w, r, scope, p, revision, resource)
 	case "bundle.js":
+		if p.external != nil {
+			http.NotFound(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Write([]byte(p.bundle))
 	case "read":
+		if p.external != nil {
+			s.invokeExternal(w, r, scope, p, revision, resource)
+			return
+		}
 		// Pass cancellation without passing request identity or session values.
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

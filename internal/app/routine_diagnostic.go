@@ -46,12 +46,22 @@ func diagnoseRoutine(raw string) *RoutineDiagnostic {
 		return makeDiag("codex_startup", "sqlite_open_failed", "모델 요청 전 상태 DB 열기 실패", "SQLITE_CANTOPEN(14)", "격리 홈의 DB 쓰기 및 상위 경로 메타데이터 권한을 확인하세요")
 	case has("failed to initialize sqlite state runtime"):
 		return makeDiag("codex_startup", "sqlite_init_failed", "모델 요청 전 상태 DB 초기화 실패", "", "격리 홈의 저장 공간과 DB 권한을 확인하세요")
+	case has("codex_domain_denied") || has("open egress blocked") || has("open egress denied"):
+		return makeDiag("codex_startup", "domain_denied", "허용 도메인 설정 오류", "", "open 프로필의 allowed_domains와 대상 호스트를 대조하세요. 구독 연결에는 chatgpt.com이 필요합니다")
+	case has("codex_subscription_missing"):
+		return makeDiag("authentication", "subscription_missing", "open 구독 연결 없음", "", "open 전용 인증 서비스에서 이 컴패니언과 프로필에 ChatGPT 로그인을 연결하세요")
+	case has("codex_broker_unavailable"):
+		return makeDiag("authentication", "broker_unavailable", "open 인증 서비스 연결 실패", "", "인증 서비스 상태와 전용 소켓 경로·권한을 확인하세요")
+	case has("codex_auth_revoked") || has("token revoked"):
+		return makeDiag("authentication", "auth_revoked", "인증 연결 해제", "", "관리자가 해당 open 컴패니언의 계정 연결을 다시 승인해야 합니다")
+	case has("codex_auth_expired") || has("token expired") || has("token has expired") || has("expired_token"):
+		return makeDiag("authentication", "auth_expired", "인증 만료", "", "해당 open 프로필에서 인증을 갱신하거나 다시 로그인하세요")
 	case has("codex_endpoint_invalid"):
 		return makeDiag("codex_startup", "endpoint_invalid", "모델 요청 전 엔드포인트 설정 오류", "", "open용 Responses URL과 허용 도메인을 확인하세요")
 	case has("codex_auth_unsupported"):
-		return makeDiag("authentication", "auth_unsupported", "호스트 OAuth 사용 불가", "", "open 엔드포인트에 별도 auth_env를 지정하세요")
+		return makeDiag("authentication", "auth_unsupported", "지원하지 않는 로그인 방식", "", "open 전용 구독을 지원하는 로컬 Codex 앱 서버 또는 별도 Responses 프로필을 선택하세요")
 	case has("codex_endpoint_missing"):
-		return makeDiag("codex_startup", "endpoint_missing", "모델 요청 전 엔드포인트 누락", "", "open용 Responses 엔드포인트와 인증을 지정하세요")
+		return makeDiag("codex_startup", "endpoint_missing", "모델 요청 전 엔드포인트 누락", "", "컴패니언의 endpoint_profile에 open 전용 구독 또는 Responses 프로필을 지정하세요")
 	}
 	if m := responseStatus.FindStringSubmatch(s); m != nil {
 		if m[1] == "401" || m[1] == "403" {
@@ -60,7 +70,7 @@ func diagnoseRoutine(raw string) *RoutineDiagnostic {
 		return makeDiag("model_call", "http_error", "모델 요청 실패", "HTTP "+m[1], "모델 설정과 제공자 상태 및 호출 한도를 확인하세요")
 	}
 	switch {
-	case has("codex_auth_missing") || has("invalid_api_key") || has("not logged in") || has("authentication required") || has("invalid_grant") || has("token expired"):
+	case has("codex_auth_missing") || has("invalid_api_key") || has("not logged in") || has("authentication required") || has("invalid_grant"):
 		return makeDiag("authentication", "auth_missing", "인증 정보 없음 또는 무효", "", "엔드포인트의 auth_env 설정을 확인하세요")
 	case has("operation not permitted") || has("eperm"):
 		return makeDiag("startup", "operation_denied", "실행 권한 거부", "EPERM", "실행 파일과 샌드박스 정책을 확인하세요")

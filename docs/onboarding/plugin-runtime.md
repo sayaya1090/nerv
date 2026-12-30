@@ -1,0 +1,40 @@
+# 외부 플러그인 실행기 v1 · #1313
+
+[SDK](plugin-sdk.md)로 만든 배포본을 [매니페스트 계약](external-plugin-v1.md)에 따라 검증한다. 기본 설정에서는 외부 패키지를 읽지 않는다.
+
+## 등록과 회수
+
+관리자는 배포 디렉터리와 분리된 신뢰 파일을 `nerv-web -external-plugins /etc/nerv/plugins.json` 옵션으로 지정한다. 호스트 관리자만 파일과 상위 디렉터리를 변경할 수 있도록 한다. 다음 예시의 공개 키와 해시 자리에는 발행자와 별도로 확인한 값을 넣는다.
+
+```json
+[{
+  "id": "ext-audit",
+  "source": "trusted-registry",
+  "version": "1.2.0",
+  "key_id": "audit-2026",
+  "public_key": "<32-byte Ed25519 public key in base64>",
+  "manifest_sha256": "<64 lowercase hex characters>",
+  "directory": "/srv/nerv/ext-audit/1.2.0/dist"
+}]
+```
+
+- 절대 경로에 둔 `manifest.json` 원본 바이트, 그에 대한 64바이트 Ed25519 분리 서명 `manifest.sig`, `artifact.bin`을 사용한다. 개인 키는 필요 없다. 서명과 해시, 번들, WASI 모듈 인스턴스화를 모두 검사한 뒤 등록한다. 암묵적인 WASM 시작 섹션은 거부한다.
+- 파일은 최대 64 KiB, 32개 항목이다. 새 디렉터리에 배포본을 완성하고 신뢰 파일을 원자적으로 교체한다. 1초 주기로 목록을 읽으며 변경 없는 항목은 메모리의 검증된 사본을 유지한다. 디렉터리 안의 파일만 바꿔도 재로딩되지 않는다. 빈 배열은 전부 해제한다. 목록을 읽거나 해석할 수 없으면 기존 외부 등록을 회수한다. 교체 전 기존 승인을 폐기하므로 새 검증이 실패해도 이전 실행 권한은 복구되지 않는다.
+- secure 관리자 경로 `/api/package-management`에서 노드 allow, 선언 위치의 install, 워크스페이스별 enable 순으로 진행한다. 설치 전 출처, 서명 상태, 요청 권한을 확인한다. install·update·remove는 preview 응답의 confirmation과 expected_revision을 사용한다. 변경된 등록이나 정책으로 재사용하면 409가 발생한다. 데이터 버전 변경은 이관 전까지 차단한다. 버전별 신뢰 목록과 롤백은 [관리 API](plugin-management.md)를 따른다.
+- disable은 해당 공간만, 노드 deny와 등록 해제는 대상 패키지 전체의 실행을 취소한다. 재등록·재기동 후에는 다시 활성화해야 한다. 저장 데이터는 유지한다.
+
+## 호출 경계
+
+각 GET read 및 선택 POST command에서 노드, secure 구역, 공간, 기능, 제공자, 설치 버전과 승인 상태를 검사한다. 호스트는 SDK에 공간 ID·이름과 승인된 경우에만 해당 공간 업무의 ID·제목·상태를 전달한다. 명령 응답의 요청 ID를 대조하고 커밋 직전 다시 검사한다. plugin.data.write는 자체 네임스페이스에만 허용하며 저장된 JSON은 1 MiB로 제한한다.
+
+호출마다 별도 자식 프로세스에서 wazero 인터프리터를 실행한다. WASI 게스트에는 환경 변수, 호스트 파일, 소켓, 인증 정보와 내장 콜백을 제공하지 않는다. 모듈 최대 16 MiB, 선형 메모리 64 MiB, 입력·출력 각 256 KiB, 제한 시간 2초, 패키지·공간당 동시 2건, 프로세스 전체 작업 슬롯 8개다. 초과 요청은 429, 비정상 종료·시간 초과·잘못된 응답은 503으로 처리하고 해당 공간의 실행 승인을 회수한다. CPU 제한은 경과 시간 기준이다. Go의 GOMEMLIMIT 128 MiB는 GC 목표이며 OS 수준의 RSS 상한이나 명령어 수 계량은 제공하지 않는다.
+
+화면은 `/plugins/{id}`에서 sandbox allow-scripts iframe으로만 마운트한다. frame.html에는 카탈로그 리비전과 iframe 요청이 필요하다. 모듈 쿠키는 정확한 경로와 쿼리에 15초 동안만 유효하다. CSP는 직접 fetch를 차단한다. 셸은 전용 MessagePort로 승인된 read·command만 중계하고 capability.updated에 따라 화면과 채널을 정리한다.
+
+회수 후 서버는 이전 리비전으로 요청해도 read, command, frame.html, module-session을 모두 403으로 거절한다. 셸은 카탈로그를 다시 읽기 전에 진행 중인 요청을 취소하고 포트 수신기·포트·iframe·메뉴·라우트를 정리한다. 같은 화면을 다시 그릴 때도 이전 프레임의 구독을 먼저 종료한다.
+
+서버 초기화에 실패한 교체본은 카탈로그에 등록되지 않는다. 정상본을 다시 등록해도 운영자가 다시 승인해야 한다. 브라우저에서만 SDK의 mount가 실패하면 해당 화면이 셸에 실패를 알리고 등록을 정리한다. 이 신호는 서버의 워크스페이스 승인 상태를 변경하지 않는다.
+
+## 회귀 검사
+
+`go test -count=1 ./internal/adapter/pluginruntime ./cmd/nerv-web ./internal/adapter/web -run 'Test(WorkerIsolation|ExternalCatalog|ExternalPlugin)$'`으로 확인한다. Go와 Node.js가 필요하다. UI 테스트 의존성과 Playwright Chromium을 준비하면 `NERV_PLUGIN_BROWSER=1`로 실제 프레임 검사도 실행한다. 기존 패키지 격리 CI의 --matrix 단계는 이 검사를 포함한다.

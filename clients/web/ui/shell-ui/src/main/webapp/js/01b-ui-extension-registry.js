@@ -740,7 +740,6 @@
               return "";
             },
             resetPathOnWorkspaceSwitch: p => p.startsWith("/work/") ? "/work" : (p.startsWith("/cases/") ? "/cases" : null),
-            buildQuery: detail => detail ? ("&report_case=" + encodeURIComponent(detail)) : "",
             routeIdentityMode: "cases",
             supportsDepthTransition: true,
             focusAttrs: { detailAttr: "data-case-detail", cardAttr: "data-case-id" },
@@ -937,7 +936,10 @@
           // Authenticated ES modules publish their menu only after activate succeeds.
           // Never send these URLs through the static script loader.
           const authenticatedModule = f.package?.bundle_path === "/api/packages/" + f.id + "/bundle.js";
-          if (!authenticatedModule && f.package && typeof f.package === "object") {
+          // The workspace loader owns isolated routes. A placeholder here
+          // would claim the ID before the authenticated frame can mount.
+          const isolated = f.kind === "external" || f.package?.kind === "external" || f.package?.isolation === "iframe";
+          if (!authenticatedModule && !isolated && f.package && typeof f.package === "object") {
             let pkgSpec = null;
             try {
               pkgSpec = normalizePackageSpec(f.package, f.id);

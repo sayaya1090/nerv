@@ -6,13 +6,19 @@ import (
 	"strings"
 )
 
+const (
+	BackMergeGitHub = "github"
+	BackMergeNervCI = "nerv_ci"
+)
+
 type BackMergeSettings struct {
-	BackMergeMode     string `json:"back_merge_mode,omitempty"`
-	PRUsage           string `json:"pr_usage,omitempty"`
-	BackMergeWorkflow string `json:"back_merge_workflow,omitempty"`
-	BackMergeCI       string `json:"back_merge_ci,omitempty"`
-	BackMergeCheck    string `json:"back_merge_check,omitempty"`
-	BackMergeMethod   string `json:"back_merge_method,omitempty"`
+	BackMergeVerification string `json:"back_merge_verification,omitempty"`
+	BackMergeMode         string `json:"back_merge_mode,omitempty"`
+	PRUsage               string `json:"pr_usage,omitempty"`
+	BackMergeWorkflow     string `json:"back_merge_workflow,omitempty"`
+	BackMergeCI           string `json:"back_merge_ci,omitempty"`
+	BackMergeCheck        string `json:"back_merge_check,omitempty"`
+	BackMergeMethod       string `json:"back_merge_method,omitempty"`
 }
 
 type BackMergePolicy struct {
@@ -44,6 +50,18 @@ func ValidBackBranch(s string) bool {
 	return true
 }
 func (p BackMergeSettings) Validate() error {
+	switch p.BackMergeVerification {
+	case "", BackMergeGitHub:
+	case BackMergeNervCI:
+		if p.BackMergeMode == "disabled" || (p.BackMergeMode == "case" && p.BackMergeWorkflow != "") {
+			return errors.New("NERV CI에는 케이스 또는 Actions 방식을 선택하고 케이스 방식의 실행 워크플로는 비우세요")
+		}
+		if !ValidBackWorkflow(p.BackMergeCI) || strings.TrimSpace(p.BackMergeCheck) == "" || strings.TrimSpace(p.BackMergeCheck) != p.BackMergeCheck || strings.ContainsAny(p.BackMergeCheck, "\r\n\x00") {
+			return errors.New("NERV CI의 PR 워크플로 파일명과 필수 검사 이름을 지정하세요")
+		}
+	default:
+		return errors.New("역병합 검증 방식은 github 또는 nerv_ci만 지원합니다")
+	}
 	if p.PRUsage != "allowed" && p.PRUsage != "forbidden" {
 		return errors.New("프로젝트 설정에서 PR 사용 허용 또는 금지를 선택하세요")
 	}
@@ -98,9 +116,11 @@ func (m BackMergeMilestone) CheckName() string {
 // BackMergeMilestone is a post-deployment gate. Stage receipts remain immutable
 // while the overall release waits for the approved base branch.
 type BackMergeMilestone struct {
+	Verification  string `json:"back_merge_verification,omitempty"`
 	RequiredCheck string `json:"required_check,omitempty"`
 	MergeMethod   string `json:"merge_method,omitempty"`
 
+	ObserveAfter    int64  `json:"observe_after,omitempty"`
 	PendingRetryBy  string `json:"pending_retry_by,omitempty"`
 	DispatchActor   string `json:"dispatch_actor,omitempty"`
 	RetryBy         string `json:"retry_by,omitempty"`

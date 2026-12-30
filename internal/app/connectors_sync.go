@@ -18,9 +18,22 @@ import (
 // PullExternalConnector fetches open Issues and PRs from a registered connector and ingests them
 // as Thin Governance Envelopes within the connector's security Zone.
 func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncSummary, error) {
+	return s.PullWorkspaceConnector(ctx, "", name)
+}
+
+func (s *Service) PullWorkspaceConnector(ctx context.Context, wsID, name string) (SyncSummary, error) {
 	conn, err := s.resolveConnector(name)
 	if err != nil {
 		return SyncSummary{}, err
+	}
+	if wsID != "" {
+		ws, ok := s.Workspace(wsID)
+		if !ok || !slices.Contains(ws.Connectors, name) {
+			return SyncSummary{}, ErrCapabilityDenied
+		}
+	}
+	if !s.permits(conn.Zone(), wsID, port.ConnectorAccess) {
+		return SyncSummary{}, ErrCapabilityDenied
 	}
 	releaseSync, alreadyRunning := s.beginConnectorSync(conn.Name(), conn.Zone())
 	if alreadyRunning {
@@ -62,7 +75,8 @@ func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncS
 		issues, prs, err = conn.FetchOpenItems(ctx)
 	}
 	if err != nil {
-		return SyncSummary{}, err
+		// A failed issue listing also prevents the scheduled dependency read.
+		return SyncSummary{}, errors.Join(err, s.syncIssueDependencies(ctx, conn, nil, true))
 	}
 
 	// Connectors with incremental `state=all&since=...` sync already receive closed/modified issues
@@ -516,6 +530,11 @@ func (s *Service) IngestExternalItems(
 		}
 	}
 
+	if conn, ok := s.connectorByName(connectorName); ok && conn.Zone() == connZone {
+		if err := s.syncIssueDependencies(ctx, conn, extIssues, false); err != nil {
+			return sum, err
+		}
+	}
 	slices.Sort(sum.SyncedIssueID)
 	sum.SyncedIssueID = slices.Compact(sum.SyncedIssueID)
 	if s.AutoProposeCasesEnabled() {
@@ -551,6 +570,9 @@ func (s *Service) PushExternalGovernanceStatus(ctx context.Context, connectorNam
 		if !zone.CanFlowDirect(c.Zone, conn.Zone()) {
 			return fmt.Errorf("%w: case %s (%s) cannot push status to %s connector %q",
 				zone.ErrZoneWriteDownDenied, c.ID, c.Zone, conn.Zone(), conn.Name())
+		}
+		if !s.permits(conn.Zone(), c.WorkspaceID, port.ConnectorAccess) {
+			return ErrCapabilityDenied
 		}
 		targetRef := strings.TrimSpace(c.ExternalRef)
 		if targetRef == "" {
@@ -599,6 +621,9 @@ func (s *Service) PushExternalGovernanceStatus(ctx context.Context, connectorNam
 	if !zone.CanFlowDirect(iss.Zone, conn.Zone()) {
 		return fmt.Errorf("%w: issue %s (%s) cannot push status to %s connector %q",
 			zone.ErrZoneWriteDownDenied, iss.IssueID, iss.Zone, conn.Zone(), conn.Name())
+	}
+	if !s.permits(conn.Zone(), iss.WorkspaceID, port.ConnectorAccess) {
+		return ErrCapabilityDenied
 	}
 	targetRef := strings.TrimSpace(iss.ExternalRef)
 	if targetRef == "" && len(iss.ExternalPRRefs) > 0 {

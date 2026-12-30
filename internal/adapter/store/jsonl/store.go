@@ -3,9 +3,11 @@ package jsonl
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -35,6 +37,11 @@ type offsetCheckpoint struct {
 }
 
 type streamCache struct {
+	info       os.FileInfo
+	generation uint64
+	prefix     hash.Hash
+	checked    int
+
 	mu     sync.RWMutex
 	warm   bool
 	size   int64
@@ -266,6 +273,13 @@ func (s *Store) appendFile(path, stream string, forceZone zone.Zone, expectedLas
 		}
 		defer f.Close()
 
+		// Cached prefix must not survive a partial or failed append.
+		committed := false
+		defer func() {
+			if !committed {
+				sc.warm = false
+			}
+		}()
 		currOffset := sc.size
 		var newCheckpoints []offsetCheckpoint
 		assigned = make([]int64, 0, len(evs))
@@ -298,6 +312,7 @@ func (s *Store) appendFile(path, stream string, forceZone zone.Zone, expectedLas
 			if err != nil {
 				return err
 			}
+			sc.prefix.Write(line)
 			currOffset += int64(n)
 			if lastSeq%indexCheckpointStride == 0 {
 				newCheckpoints = append(newCheckpoints, offsetCheckpoint{Seq: lastSeq, Offset: eventStartOffset})
@@ -308,6 +323,11 @@ func (s *Store) appendFile(path, stream string, forceZone zone.Zone, expectedLas
 		if err := f.Sync(); err != nil {
 			return err
 		}
+		sc.info, err = f.Stat()
+		if err != nil {
+			return err
+		}
+		committed = true
 		sc.size = currOffset
 		sc.events = append(sc.events, appendedEvents...)
 		sc.warm = true
@@ -325,13 +345,13 @@ func (s *Store) appendFile(path, stream string, forceZone zone.Zone, expectedLas
 func (s *Store) readStreamFrom(path string, fromSeq int64) ([]ledger.Event, error) {
 	sc := s.getStream(path)
 
-	// Fast concurrent read path: when the stream cache is warm and on-disk file size
-	// is unchanged, serve directly under per-stream RLock without blocking other readers
+	// Fast concurrent read path: when the stream cache is warm and file identity and metadata
+	// are unchanged, serve directly under per-stream RLock without blocking other readers
 	// or touching any other stream.
 	sc.mu.RLock()
 	if sc.warm {
 		info, statErr := os.Stat(path)
-		if statErr == nil && info.Size() == sc.size {
+		if statErr == nil && sc.matches(info) {
 			out := sliceEventsAfter(sc.events, fromSeq)
 			sc.mu.RUnlock()
 			return out, nil
@@ -343,7 +363,7 @@ func (s *Store) readStreamFrom(path string, fromSeq int64) ([]ledger.Event, erro
 	}
 	sc.mu.RUnlock()
 
-	// Slow path: cold start or on-disk size changed (external append / truncation).
+	// Slow path: cold start or on-disk version changed (external append / truncation).
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
 
@@ -351,7 +371,7 @@ func (s *Store) readStreamFrom(path string, fromSeq int64) ([]ledger.Event, erro
 	// jump directly to the nearest sparse byte-offset checkpoint instead of scanning from byte 0.
 	if !sc.warm && fromSeq > 0 {
 		if startOffset, ok := lookupIndexOffset(path+".idx.json", fromSeq); ok && startOffset > 0 {
-			evs, _, err := readDeltaFromOffset(path, startOffset)
+			evs, _, err := readDeltaFromOffset(path, startOffset, io.Discard)
 			if err != nil {
 				return nil, err
 			}
@@ -393,39 +413,47 @@ func sliceEventsAfter(events []ledger.Event, fromSeq int64) []ledger.Event {
 	return out
 }
 
-// syncStreamLocked ensures sc reflects the exact on-disk file length by reading ONLY
-// newly appended bytes since sc.size (O(delta) incremental tailing). Caller must hold sc.mu.Lock().
+// syncStreamLocked reuses an append offset only for a proven prefix. A
+// different process may truncate and regrow the same inode between reads.
 func (s *Store) syncStreamLocked(sc *streamCache, path string) error {
 	info, err := os.Stat(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			sc.size = 0
-			sc.events = nil
-			sc.warm = true
-			return nil
+	if errors.Is(err, os.ErrNotExist) {
+		if !sc.warm || sc.info != nil {
+			sc.resetStream()
 		}
-		return err
-	}
-	if !sc.warm || info.Size() < sc.size {
-		sc.size = 0
-		sc.events = nil
-	}
-	if sc.warm && info.Size() == sc.size {
 		return nil
 	}
-	delta, newOffset, err := readDeltaFromOffset(path, sc.size)
 	if err != nil {
 		return err
 	}
-	if len(delta) > 0 {
-		sc.events = append(sc.events, delta...)
+	if sc.warm && sc.matches(info) {
+		return nil
 	}
-	sc.size = newOffset
-	sc.warm = true
+	if !sc.warm || sc.info == nil || !os.SameFile(sc.info, info) || info.Size() < sc.size || !sc.prefixMatches(path) {
+		sc.resetStream()
+	}
+	delta, end, err := readDeltaFromOffset(path, sc.size, sc.prefix)
+	if err != nil {
+		sc.warm = false
+		return err
+	}
+	sc.events = append(sc.events, delta...)
+	sc.size = end
+	sc.info = info
 	return nil
 }
 
-func readDeltaFromOffset(path string, offset int64) ([]ledger.Event, int64, error) {
+func (sc *streamCache) resetStream() {
+	sc.generation++
+	sc.prefix = sha256.New()
+	sc.checked = 0
+	sc.events = nil
+	sc.size = 0
+	sc.info = nil
+	sc.warm = true
+}
+
+func readDeltaFromOffset(path string, offset int64, prefix io.Writer) ([]ledger.Event, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -450,6 +478,7 @@ func readDeltaFromOffset(path string, offset int64) ([]ledger.Event, int64, erro
 			if lineBytes[len(lineBytes)-1] != '\n' && errors.Is(rErr, io.EOF) {
 				break
 			}
+			prefix.Write(lineBytes)
 			curr += int64(len(lineBytes))
 			trimmed := strings.TrimSpace(string(lineBytes))
 			if trimmed != "" {

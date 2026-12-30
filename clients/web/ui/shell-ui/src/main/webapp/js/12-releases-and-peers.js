@@ -32,9 +32,14 @@
       }
     }
   }
-  function updateReleasePlan(releaseId, patchJson) {
+  async function updateReleasePlan(releaseId, patchJson, projectId, done) {
+    const patch = JSON.parse(patchJson || "{}");
+    if ((patch.issues_csv || patch.included_issues?.length) &&
+        !await validateReleaseIssues(patch, projectId, done)) return;
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId), String(patchJson || "{}"), {
-      workspaceCreate:Boolean(workspaceID), method: "PATCH",
+      workspaceCreate:Boolean(workspaceID), method: "PATCH", preserveDraft: true,
+      onResult: () => { if (typeof done === "function") done(JSON.stringify({ok: true})); },
+      onError: err => notifyReleasePlanError(done, err),
       doneNotice: res => t("shell.done.release_updated", "릴리즈 계획을 수정했습니다 ({id}).", {id: res?.release?.release_id || releaseId})
     });
   }
@@ -537,6 +542,16 @@
           ctx.state.setMountedReleases({ body, draw, detail, zone: activeZone });
         } else {
           mountedReleases = { body, draw, detail, zone: activeZone };
+        }
+        const host = typeof $ === "function" ? $("nerv-view") : null;
+        if (host && detail && detail !== "stages" && detail !== "new" && !detail.includes("/")) {
+          let slot = host.querySelector(".rel-dep-slot");
+          if (!slot) {
+            slot = document.createElement("div");
+            slot.className = "rel-dep-slot";
+            host.appendChild(slot);
+          }
+          mountReleaseDependencies(slot, detail);
         }
       },
       onDeactivate(ctx) {

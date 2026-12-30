@@ -121,7 +121,7 @@ func TestCompanionWorkloadsAndSquadMatrixRoutines(t *testing.T) {
 	}
 
 	// 2. /api/cases squad_matrix.teams includes active_routines and next_routine_at
-	reqCases := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:18180/api/cases?zone=secure", nil)
+	reqCases := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:18180/api/cases?zone=secure&view=full", nil)
 	reqCases.Header.Set("X-Nerv-Token", "mgr-tok")
 	recCases := httptest.NewRecorder()
 	srv.ServeHTTP(recCases, reqCases)
@@ -835,5 +835,78 @@ func TestBuildCompanionWorkloads_StableOrderAcrossStatusTransitions(t *testing.T
 	w2 := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, nil, runBeta, nil, nil)
 	if len(w2) != 3 || w2[0].SeatID != "alpha-seat" || w2[1].SeatID != "beta-seat" || w2[2].SeatID != "gamma-seat" {
 		t.Fatalf("expected deterministic SeatID order after status transition, got %+v", []string{w2[0].SeatID, w2[1].SeatID, w2[2].SeatID})
+	}
+}
+
+func TestBuildCompanionWorkloads_UpcomingSortedByQueuePositionAsc(t *testing.T) {
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	svc := app.NewService(store, declass.New())
+	srv, err := NewServer(svc, store, Config{
+		SessionToken: "mgr-tok",
+		OpenToken:    "view-tok",
+		StaticRoot:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	// Seed seat queue with positions 1..13 so CASE-1=1, CASE-2=2, CASE-3=3, CASE-10=10, CASE-13=13.
+	order := []string{
+		"CASE-1", "CASE-2", "CASE-3", "CASE-4", "CASE-5",
+		"CASE-6", "CASE-7", "CASE-8", "CASE-9", "CASE-10",
+		"CASE-11", "CASE-12", "CASE-13",
+	}
+	srv.caseExecMu.Lock()
+	srv.caseQueued = make(map[string]string, len(order))
+	srv.seatQueues = map[string][]*queuedCaseSolve{
+		"dev-seat": {},
+	}
+	for _, cid := range order {
+		srv.caseQueued[cid] = "dev-seat"
+		srv.seatQueues["dev-seat"] = append(srv.seatQueues["dev-seat"], &queuedCaseSolve{
+			c: &caseflow.Case{ID: cid},
+		})
+	}
+	srv.caseExecMu.Unlock()
+
+	allSeats := map[string]archetype.Seat{
+		"dev-seat": {SeatID: "dev-seat", Delegate: "codex", Zone: zone.Secure},
+	}
+	mkCase := func(id string) *caseflow.Case {
+		return &caseflow.Case{
+			ID:           id,
+			Goal:         "Goal " + id,
+			Zone:         zone.Secure,
+			State:        caseflow.Coordinating,
+			AssignedSeat: "dev-seat",
+		}
+	}
+	// Pass cases in scrambled / lexicographical order: 10, 13, 1, 2, 3 + unqueued CASE-WAIT.
+	loaded := []*caseflow.Case{
+		mkCase("CASE-10"),
+		mkCase("CASE-13"),
+		mkCase("CASE-WAIT"),
+		mkCase("CASE-1"),
+		mkCase("CASE-2"),
+		mkCase("CASE-3"),
+	}
+	wls := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, loaded, nil, nil, nil)
+	if len(wls) != 1 {
+		t.Fatalf("expected 1 workload, got %d", len(wls))
+	}
+	gotIDs := make([]string, 0, len(wls[0].UpcomingWork))
+	gotPos := make([]int, 0, len(wls[0].UpcomingWork))
+	for _, it := range wls[0].UpcomingWork {
+		gotIDs = append(gotIDs, it.ID)
+		gotPos = append(gotPos, it.QueuePosition)
+	}
+	wantIDs := []string{"CASE-1", "CASE-2", "CASE-3", "CASE-10", "CASE-13", "CASE-WAIT"}
+	wantPos := []int{1, 2, 3, 10, 13, 0}
+	for i := range wantIDs {
+		if i >= len(gotIDs) || gotIDs[i] != wantIDs[i] || gotPos[i] != wantPos[i] {
+			t.Fatalf("expected numeric ascending queue_position order %v (%v), got %v (%v)", wantIDs, wantPos, gotIDs, gotPos)
+		}
 	}
 }

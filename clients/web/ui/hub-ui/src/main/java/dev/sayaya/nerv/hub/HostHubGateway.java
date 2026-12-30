@@ -37,6 +37,11 @@ public final class HostHubGateway implements HubGateway {
     }
 
     @Override
+    public void mountHubKnowledge(elemental2.dom.HTMLElement element, String focus) {
+        Host.mountHubKnowledge(element, focus);
+    }
+
+    @Override
     public void requestDeclassify(String caseId, String decisionId, String artifactKey, String summary) {
         Host.requestDeclassify(caseId, decisionId, artifactKey, summary);
     }

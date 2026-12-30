@@ -238,12 +238,12 @@ test('CASE-306: postManagerAction and apiRequest re-baseline dirty form state af
   const wsJs = ['12-releases-and-peers.js', '15-seats-cases-and-decisions.js'].map(f => fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/' + f), 'utf8')).join('\n');
   assert.match(
     navJs,
-    /await refresh\(opts\.loudRefresh \? \{\} : \{silent: true\}\);\s*if \(current === epoch\) clearFormDirty\(\);/,
+    /await refreshResult\(\);\s*if \(current === epoch\) clearFormDirty\(\);/,
     'postManagerAction must re-baseline dirty state after await refresh() completes',
   );
   assert.match(
     navJs,
-    /refresh\(opts\.loudRefresh \? \{[^}]*\} : \{silent: true[^}]*\}\)\s*\.then\(\(\) => \{ if \(current === epoch\) clearFormDirty\(\); \}\)/,
+    /refreshResult\(\)\s*\.then\(\(\) => \{ if \(current === epoch\) clearFormDirty\(\); \}\)/,
     'nonBlockingRefresh must re-baseline dirty state after refresh resolves',
   );
   assert.match(

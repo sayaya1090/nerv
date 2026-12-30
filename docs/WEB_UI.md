@@ -16,6 +16,36 @@
 - **운영 배포 후 역병합 / Post-deployment back-merge**는 `/releases/{id}`의 `.rel-backmerge-panel`에서 추적한다. 관문·역병합 상태나 실행 기록, 병합 미리보기 또는 PR 기준 브랜치 불일치 정보가 있을 때 표시된다. 배포 스테이지 설정은 `/releases/stages`다.
 - **에이전트 독 / Agent dock**의 `#dock-seat`는 다른 컴패니언의 미읽음 합계를 표시한다. 목록의 개별 배지와 합계는 99건을 넘으면 `99+`다. `.md-code-copy-btn`은 각 코드 블록에 붙는다.
 
+### v0.10.108 · 범위별 동작과 안내 검증
+
+`/settings`의 `#settings-capabilities-panel`은 핵심 정책과 운영 자원에 표시될 수 있다. 첫 번째 하위 관리 섹션의 제목이 **플러그인 관리 / Package management**다. 관리 화면은 secure 노드 관리자 또는 해당 워크스페이스 관리자에게만 나타난다. 설치 가능 여부는 서버가 반환한 `actions`로 판정한다.
+
+| 범위 | 표시될 수 있는 동작 |
+|---|---|
+| 노드 | 허용 / Allow · 전역 금지 / Deny globally · 설치 / Install · 업데이트 / Update · 제거 / Remove |
+| 문서 승인 워크스페이스 | 승인 및 활성화 / Approve and enable · 권한 회수 / Revoke access |
+| 업데이트·제거·권한 회수 미리보기 | 변경 확정 / Confirm change · 취소 / Cancel |
+
+**핵심 정책 / Core** 탭의 전체 이름은 **노드 상태 · 핵심 정책 / Node Health & Core Policy**다. 409가 나면 새 목록에서 영향 범위를 다시 확인한다. 401·403이면 로그인 상태와 관리 권한을 확인한 뒤 **다시 조회 / Reload**로 목록을 갱신한다.
+
+#### 문서 승인과 반출 승인 구분
+
+- 워크스페이스 안에서 문서를 검토·승격할 때는 **문서 승인 / Document approval**(`/plugins/document-approval`)을 사용한다. 승격해도 open 구역에 게시되지 않는다. [문서 승인 예제와 모바일 캡처](onboarding/package-v1.md)를 참고한다.
+- open 구역에 비식별 요약을 게시하려면 `/hub`의 문서 상세에서 **개방 구역 게시를 위한 반출 승인 요청 / Declassification request to publish to open zone**을 확인한다. 반출 요청 권한이 있고 원본이 secure이며 오염 표시가 없고 URI가 `.public`으로 끝나지 않아야 표시된다. 심사 케이스 ID와 공개 요약을 입력해 **반출 승인 요청 / Declassification request**으로 제출한다. 결정은 `/inbox`에서 확인한다.
+
+**가이드 변경 절차** · 저장소 루트에서 화면 모듈의 한영 번역과 `clients/web/ui/shell-ui/guide-actions.mjs`를 수정하고 다음을 실행한다.
+
+```sh
+node clients/web/ui/shell-ui/guide-actions.mjs
+node clients/web/ui/shell-ui/assemble-assets.mjs
+node clients/web/ui/shell-ui/assemble-assets.mjs --check
+node --test clients/web/ui/test/guide-contract.test.cjs
+go test ./internal/arch ./internal/app -run 'Test(Guide|DocumentationLinks|HubDocManifest)'
+make build-embedded
+```
+
+[내장 파일 선언](embed.go)은 docs 바로 아래 Markdown과 생성된 [안내 대상](guide-actions.json)을 포함한다. Go 바이너리를 다시 빌드해야 내장 안내가 갱신된다. [Hub 목록](hub-manifest.json)은 별도로 관리한다. 이 변경의 최상위 가이드 네 문서는 이미 등록되어 있다. 저장소 README와 onboarding 하위 예제·이미지는 이 목록의 자동 게시 대상에 포함되지 않는다.
+
 ## 0. 왜 `handbook` GWT 멀티모듈 프레임워크를 쓰는가
 
 NERV의 웹 콘솔은 채팅창이 아니라 **결정 수신함, 케이스 언덕 차트, 보안 반출 심사기, 산출물 계보 허브, 직군 보관함(`Role Dossier`)** 다섯 영역이 실시간 이벤트 원장 위에서 맞물려 돌아가는 운영 통제 화면입니다. 단일 SPA 번들로 짜면 화면 간 상태가 뒤엉키고, 외부 CDN이나 npm 런타임 의존성을 끌어오면 NERV의 `secure` 폐쇄망/로컬 운영 원칙과 충돌합니다.
@@ -294,12 +324,67 @@ flowchart LR
   - 멀티라인 입력(`#dock-input`) 시 `.dock-bar`(`border-radius: 26px`)와 우측 독 `.dock-form`(`22px`, `align-items: flex-end`)에 고정 곡률과 하단 정렬을 적용해 여러 줄 입력에도 보더 왜곡 없이 전송/중단 버튼이 하단에 고정됩니다.
   - 모바일(`<= 960px`)에서 열린 독은 반오버레이 대신 `100dvh` 풀스크린 시트(`inset: 0`, `safe-area-inset-*` 반영, `.is-opening` `340ms` / `.is-closing` `260ms` 세로 슬라이드)로 전환되며, 접힘 시 우측 하단 플로팅 토글 버튼(`44×44`)을 유지합니다.
   - 모바일·오버레이 독이 열린 상태에서 `nerv_ui_guide`(`attention`/`fill`)가 실행되면 독을 `.is-closing`으로 부드럽게 접고 전환 후 대상 요소를 강조하며, `fill`이 없었던 안내 전용 투어 종료 시 폼 입력 중이 아니면 `.is-opening`으로 자동 복원합니다.
+  - **독에서 답변이 왔지만 화면이 강조되지 않을 때** 같은 세션에서 케이스가 실행 중이면 질문이 진행 중인 작업에 전달될 수 있습니다. 실행이 끝난 뒤 해당 워크스페이스의 독에서 다시 요청하세요. 예를 들어 “릴리즈 REL-42의 역병합 제목을 강조해 주세요”에서 REL-42를 실제 릴리즈 ID로 바꿉니다. 강조 표시는 화면 위치만 알려 줍니다. 역병합 완료 여부는 해당 릴리즈의 상태에서 확인하세요.
 
 ### 4.3 `hub-ui`, `releases-ui` — 세로 계보 방향 그래프, 반출 기안, 릴리즈 계획 및 관문 제어
 
 - **`hub-ui` 위키 트리 최신순 정렬, 파생/반출 세로 계보 그래프, 반출 기안 (`CASE-161`, `199`)**: 콘솔 구역 스위치에 따라 `/api/secure/hub` 또는 `/api/open/hub`만 호출하며, 백엔드 `ArtifactRecord.PublishedAt`(원장 `ev.TS` 자동 채움)을 기준으로 `/api/hub` 응답과 좌측 위키 트리·홈 폴더 카드·검색 결과·하위 폴더(`릴리즈` 등)를 모두 **최근 업데이트(`published_at`) 내림차순**으로 정렬합니다. 상단에 정본 파생(`derived_from`, 실선)과 반출 공개본(`declassified_from_uri`, 점선 — `secure` 전용)을 위에서 아래로 흐르는 방향 그래프로 그리고, 전체 계보 그래프에서는 과거 릴리즈 산출물 쌍(`releases/*`)을 기본 제외해 핵심 문서 계보 가독성을 유지하며 필요 시 `#hub-lineage-releases-toggle`로 릴리즈 노드 포함 여부를 전환할 수 있습니다. `secure` 관리자 세션에서는 정본 카드 안의 반출 요청 폼을 통해 공개 요약본을 작성하고 결정론적 스캐너 검사 후 결정 수신함에 상정(`POST /api/declassify`)할 수 있습니다.
 - **`FlowGraph` 교차 최소화·우회 레인 분리 및 호버 강조 (`CASE-162`, `CASE-164`, `CASE-165`)**: 공통 `FlowGraph` 컴포넌트는 다중 연결 노드의 입·출력 포트를 상대 노드 좌표 순으로 정렬·분산해 선 교차를 최소화하고, 노드 호버/포커스 시 연결된 엣지와 인접 노드만 강조(`.flow-edge-active` / `.flow-node-dim`)합니다. 모바일 세로 1열 배치(`<= 760px`)에서는 우회 엣지를 세로 구간 greedy 패킹(`assignBypassLanes`)으로 서로 다른 X 레인에 분리하고 우측 변 상·하반부로 도착/출발 포트를 분리하며 반복 라벨을 생략합니다. 데스크톱 가로 배치에서도 하단 우회 엣지를 가로 구간 패킹(`assignHorizontalBypassLanes`)과 동적 하단 여백(`bottomExtra`), 라운드 직각 수직 착지 및 급경사 일반 곡선 끝점 직선 착지로 정돈해 화살표 머리 급꺾임을 방지합니다.
 - **`releases-ui` 릴리즈 파이프라인 그래프(`.rel-pipe-*`), 모바일 세로 배치, `agent_auto` 양방향 연동 및 배포 관문 제어 (`CASE-190`, `201`, `206`)**: 릴리즈 승격 파이프라인 그래프(`.rel-pipe-columns`, `ReleasePipelineGraph.java`)는 데스크톱에서 가로 단계 흐름을, 모바일(`<= 768px`)에서는 세로 1열 배치(`flex-direction: column`)와 하단→상단 큐빅 베지에 연결선(건너뛰는 단계는 우측 여백 우회선, 리사이즈 시 자동 재계산)을 제공합니다. `1. 피드백 수렴 ↓ 2. 이슈 추적 ↓ 3. 해결 케이스 ↓ 4. 릴리즈 트레인` 4단계 세로 추적 그래프(`trace-graph`), 테스트 마일스톤 관문 칸반(`agent_auto` 배지 및 `.ms-verify-case-link` 검증 케이스 바로가기 포함), 릴리즈 단계별 칸반을 함께 표시합니다. `secure` 관리자 세션에서는 신규 릴리즈 계획 수립(`POST /api/releases`, 검증 전용 케이스 자동 제외), 마일스톤 상태 갱신(`POST /api/releases/{id}/milestones/{ms}`) 및 면제 승인 요청(`POST /api/releases/{id}/request-waive`), 후보 SHA 고정 배포 승인 카드 상정(`POST /api/releases/{id}/request-deploy`), 관문 통과 릴리즈의 운영 배포(`POST /api/releases/{releaseID}/deploy`)와 긴급 롤백(`POST /api/releases/{releaseID}/rollback`) 조작을 웹에서 전 주기 수행합니다.
+- **릴리즈 계획의 포함 이슈**는 선택한 케이스에 실제로 연결된 이슈로 채웁니다. 생성·수정 시 `포함 이슈 ID (쉼표 구분)`에 입력한 목록을 제출 직전에 확인합니다. 활성 케이스가 없는 이슈는 케이스 생성 제안을 처리한 뒤 다시 제출하거나 목록에서 제외하세요. 제안된 케이스 ID를 직접 입력해도 연결을 대신할 수 없습니다. 실패하면 작성한 값이 유지됩니다.
+- `POST /api/releases/validate-issues`는 현재 워크스페이스에서 `project_id`, `zone`, `issues_csv` 또는 `included_issues`를 받아 성공 시 `{"valid":true}`를 반환합니다. 생성·수정 API도 저장 시 다시 검사합니다. HTTP 400의 `code`가 `release_issue_unlinked`이면 `issue_ids`로 미연결 항목을 확인하세요. 목록 중 하나라도 범위 밖이거나 조회할 수 없으면 `release_issue_unavailable`만 표시하고 개별 ID는 반환하지 않습니다.
+
+
+#### 4.3.1 산출물 허브에서 근거 찾기
+
+허브(/hub)의 **근거 및 관련 문서 탐색 · OKF**를 열고 탐색 목적과 검색어를 지정한다. 한 건을 펼치면 원장으로 이동하는 링크와 관련 문서, **OKF 내보내기**가 있다. 이슈 등록 전에는 **중복 이슈 탐색**에 컴포넌트와 증상을 함께 입력한다. 추천은 참고 자료이며 등록, 승인, 병합을 실행하지 않는다.
+
+##### 게시와 보존
+
+[공개 명세 v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)의 단일 Markdown concept을 지원한다. 일반 문서는 기존 방식으로 게시한다. 출처를 관리할 때만 `nerv_hub_publish_artifact`에서 다음과 같이 지정한다. 예제의 케이스와 출처는 현재 구역과 워크스페이스의 실제 ID로 바꾼다.
+
+```json
+{
+  "name": "okf/codex-startup",
+  "title": "Codex 시작 오류",
+  "case_id": "CASE-A",
+  "derived_from": ["docs/endpoints@v1"],
+  "content": "---\ntype: incident\nx-nerv:\n  environment: open\n  error_code: endpoint_missing\n  symptom: 모델 요청 전 중단\n  cause: 엔드포인트 설정 누락 추정\n---\n# 점검 순서\n기동 프로필을 확인한다."
+}
+```
+
+- 이름은 `okf/`로 시작하고 버전은 생략한다. 게시할 때마다 허브가 다음 버전을 부여한다. 기존 원문과 원장 이력을 다시 쓰지 않는다.
+- UTF-8 Markdown 256 KiB 이내, YAML 머리말 16 KiB 이내, 필수 문자열 `type`과 선택 문자열 맵 `x-nerv`를 쓴다. 각 값은 최대 1024바이트다. 숫자처럼 보이는 SHA와 버전은 따옴표로 감싼다. 알 수 없는 유형은 전체 검색에서 찾는다.
+- `role`은 최소 열람 역할로 viewer(기본), operator, admin 중 하나다. 구역과 워크스페이스 접근 권한은 별도로 필요하다. 상위 역할이 하위 역할의 자료를 볼 수 있다. 접근 권한을 부여하는 필드가 아니다.
+- `derived_from`은 게시 인자다. 버전을 붙여 출처를 고정한다. 버전이 없으면 조회 가능한 최신 버전을 가리킨다. 찾을 수 없거나 권한이 없는 대상은 링크와 출처 목록에서 빠진다. 본문 내 `nerv://hub/okf/name@v1` 및 `/hub/okf%2Fname?v=1`의 대상이 보이지 않으면 해당 줄을 응답에서 제외한다. 링크를 별도 줄에 적는다.
+- 검색과 내보내기는 요청마다 권한을 다시 검사한다. 원문 전체를 검색 색인으로 저장하지 않는다. 토큰, 인증정보, 대화 원문은 게시하지 않는다. 알려진 비밀값과 대화 형식 탐지는 임의의 민감한 문장을 판별하지 못하므로 제목과 본문을 직접 검토한다. 이미 내려받은 파일은 권한 회수로 삭제되지 않는다.
+
+##### 여섯 가지 예시와 판정 근거
+
+아래 값은 각 문서의 `x-nerv` 예시다. 상태·승인 문구를 직접 적어도 원장 판정을 바꾸지 않는다.
+
+|목적|유형과 필드|출처와 확인 방법|
+|---|---|---|
+|릴리즈 근거 추적|release에 release_id=REL-A, case에 case_id=CASE-A, qa에 release_id, candidate_sha, milestone=gate, case_id, retro에 release_id와 candidate_sha|릴리즈의 포함 케이스, QA와 회고를 양방향으로 이동한다. 현재 후보와 검증 SHA, 통과 마일스톤과 증빙 URI(버전 포함), 후보 바인딩이 모두 맞아야 QA가 검증됨으로 보인다. 후보 변경 전 증빙은 이전 기록이다.|
+|반복 장애 대응|incident에 error_code=endpoint_missing, environment=open, symptom, cause, solution, verification|위 게시 예제는 가설이다. 게시 출처 케이스가 중단되지 않고 verified 또는 closed이며 해결 방법과 검증 결과가 있어야 검증됨으로 표시한다.|
+|에이전트 인수인계|handoff에 case_id, rationale, contract, remaining, 선택 decision_id|케이스 링크에서 현재 상태와 단계를 대조한다. 미완료 단계 수와 결정 처리 여부는 조회 시 다시 읽는다. 케이스를 확인할 수 없으면 미검증이다.|
+|설계 결정 이력|decision에 contract=SDK v2, supersedes=okf/sdk1@v1, impact=설정 화면 및 계약 테스트|화면·테스트 문서의 derived_from에 새 결정 버전을 넣는다. 더 늦게 게시한 결정만 이전 결정을 대체한다. decision_id를 지정하면 케이스의 승인 결정을 확인한다. 문서의 현재 표시는 실행 승인이 아니다.|
+|프로젝트 온보딩|onboarding에 role=viewer, repository=demo, stage=build, ci=gate. 운영 문서는 role=admin, operations=복구 절차|운영 문서의 출처에 빌드 문서를 연결한다. 관리자에게만 운영 절차와 역방향 링크가 보인다.|
+|중복 이슈 탐색|issue에 issue_id=ISS-A, component=codex, symptom=startup endpoint_missing|현재 문서 중 컴포넌트가 같고 증상 단어가 모두 일치하는 열람 가능 이슈만 추천한다. 이슈 링크에서 근거를 확인한다. 종결 시 원장에 있는 첫 PR 참조를 표시하며 GitHub HTTPS PR URL이 있으면 연결한다.|
+
+##### API와 비용 비교
+
+기존 워크스페이스 범위의 `GET /api/{zone}/hub`에 knowledge가 추가된다. `?knowledge=1`은 검색용 목록, `?okf_export=okf%2Fqa%40v1`은 filename과 content를 반환한다. 내보내기 불가와 미존재는 같은 404다. 단일 파일에 resource로 `nerv://hub/okf/qa@v1`, sources로 출처, x-nerv-version과 x-nerv-links로 버전과 관계를 담는다. 내보내기는 허용 필드와 본문으로 생성한 사본이다. 전체 번들 생성이나 임의 확장 필드의 왕복 편집은 지원하지 않는다.
+
+- [원장 테스트](../internal/app/hub_knowledge_test.go)의 REL-A, CASE-A, QA, 회고 네 문서를 독립적으로 찾으면 식별자 검색이 4회다. 연결 후 첫 검색 1회와 관계 이동 3회로 같은 경로를 확인한다. 단계는 검색과 이동을 각각 한 번으로 센 시나리오 비교이며 실사용 시간 측정은 하지 않았다.
+- [검색 테스트](../clients/web/ui/test/hub-knowledge.test.cjs)의 동일 제목 4건 중 정답은 1건이다. 제목의 오류 코드만 비교하면 오탐 3건, 컴포넌트·버전 상태·이슈 연결까지 대조하면 오탐 0건이다. 동의어와 다른 표현은 누락될 수 있다.
+- 일반 문서의 추가 필드는 0개다. 이슈 추천 예제는 type과 세 필드를 관리하고 후보 변경 시 QA 문서는 새 버전과 새 검증이 필요하다. 별도 색인 갱신 작업은 없으며 요청 시 선택 문서 파싱과 원장 대조 비용이 발생한다.
+- [HTTP 권한 테스트](../internal/adapter/web/hub_okf_http_test.go), [MCP 테스트](../internal/app/hub_okf_mcp_test.go), [브라우저 시나리오](../clients/web/ui/test/hub-knowledge-browser.cjs)에서 조회, 거부, 세션 회수와 원문 보존을 확인한다.
+
+```sh
+go test -race ./internal/app ./internal/adapter/web -run 'Hub|Knowledge|OKF|MCP.*Artifact' -count=1
+node --test clients/web/ui/test/hub-knowledge.test.cjs
+```
 
 ### 4.5 `cost-ui` 및 `settings-ui` — 비용/승인 품질 관제와 시스템 진단 및 런타임 설정
 

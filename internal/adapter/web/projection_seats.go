@@ -122,8 +122,6 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 		visibleRuns = filteredRuns
 	}
 
-	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, snap.loadedForMatrix, fleet, visibleRuns, ws)
-	seatSummaries := buildScopedSeatSummaries(allSeats, z, allowedSeats)
 	var schedStatus app.SchedulerStatus
 	if ws != nil && wc != nil {
 		schedStatus = s.svc.SchedulerStatusForWorkspace(z, ws.ID)
@@ -136,6 +134,16 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 		canRefresh = wc.canOperate() && wc.isSecure()
 	}
 	agents := s.quotaAgents(z, ws, allSeats, fleet, canRefresh)
+	summary := r.URL.Query().Get("view") == "summary"
+	if summary && r.URL.Query().Get("board") != "1" {
+		writeETagJSON(w, r, map[string]any{
+			"zone": z, "workspace_id": wsID, "agents": agents, "active_runs": visibleRuns, "companion_workloads": workloads,
+		})
+		return
+	}
+	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, snap.loadedForMatrix, fleet, visibleRuns, ws)
+	seatSummaries := buildScopedSeatSummaries(allSeats, z, allowedSeats)
+	recent := s.svc.LatestDelegateOutputsForCases(snap.loadedCases, z, visibleRuns)
 	resp := map[string]any{
 		"zone":                         z,
 		"agents":                       agents,
@@ -143,10 +151,26 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 		"seats":                        seatSummaries,
 		"case_budgets":                 snap.caseBudgets,
 		"active_runs":                  visibleRuns,
-		"recent_outputs":               s.svc.LatestDelegateOutputsForCases(snap.loadedCases, z, visibleRuns),
+		"recent_outputs":               recent,
 		"squad_matrix":                 matrix,
 		"companion_workloads":          workloads,
 		"scheduler":                    schedStatus,
+	}
+	if summary {
+		labels := make([]map[string]string, 0, len(seatSummaries))
+		for _, seat := range seatSummaries {
+			labels = append(labels, map[string]string{"seat_id": seat.SeatID, "display_name": seat.DisplayName})
+		}
+		// The board expands the request and excerpt, not the report or artifacts.
+		outputs := make(map[string]map[string]string, len(recent))
+		for key, output := range recent {
+			outputs[key] = map[string]string{
+				"seat_id": output.SeatID, "run_id": output.RunID, "case_id": output.CaseID, "task_id": output.TaskID,
+				"request_summary": output.RequestSummary, "request_prompt": output.RequestPrompt,
+				"headline": output.Headline, "excerpt": output.Excerpt,
+			}
+		}
+		resp["seats"], resp["recent_outputs"] = labels, outputs
 	}
 	if topo := s.buildClusterTopology(z, ws); topo != nil {
 		resp["cluster_topology"] = topo
@@ -277,8 +301,35 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 		}
 	}
 	seats := filterScopedSeats(allSeats, z, roles, allowedSeatIDs)
+	q := r.URL.Query()
+	detail := detailResourceID(r, "seats")
+	dock := q.Get("dock")
+	compact := dock == "summary" || dock == "history"
+	summary := detail == "" && !compact && !q.Has("output_run") && q.Get("view") == "summary"
+	if detail != "" {
+		st, ok := seats[detail]
+		if !ok {
+			writeJSONError(w, http.StatusNotFound, "seat not found")
+			return
+		}
+		seats = map[string]archetype.Seat{detail: st}
+	}
 	activeRuns := s.svc.ListActiveRuns(z)
-	allInquiries, _ := s.svc.SeatInquiriesForRuns(r.Context(), z, activeRuns)
+	if detail != "" {
+		activeRuns = slices.DeleteFunc(slices.Clone(activeRuns), func(run app.ActiveRunInfo) bool { return run.SeatID != detail })
+	}
+	var allInquiries map[string][]app.SeatInquiry
+	var historyErr error
+	if !summary {
+		allInquiries, historyErr = s.svc.SeatInquiriesForRuns(r.Context(), z, activeRuns)
+		if detail != "" {
+			allInquiries = seatDetailMap(allInquiries, detail)
+		}
+	}
+	if compact && historyErr != nil {
+		writeJSONError(w, 503, "history unavailable")
+		return
+	}
 	if allInquiries == nil {
 		allInquiries = make(map[string][]app.SeatInquiry)
 	}
@@ -303,8 +354,22 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 		if s.serveDockOutput(w, r, z, activeRuns, allInquiries) {
 			return
 		}
+		var seatSessions map[string][]string
+		var seatSessionMeta map[string][]app.SeatSessionSummary
+		if !summary {
+			seatSessions, seatSessionMeta = s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, allInquiries, activeRuns, nil, nil)
+		}
+		if compact {
+			preferred := s.svc.PreferredSessions(z, seatSessionMeta)
+			for id := range seats {
+				if preferred[id] == "" || strings.HasPrefix(preferred[id], "dock-u-") {
+					preferred[id] = "default"
+				}
+			}
+			serveDockHistory(w, r, z, "", seats, preferred, allInquiries, activeRuns, nil)
+			return
+		}
 		resp := seatResponse()
-		seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, allInquiries, activeRuns, nil, nil)
 		var remote []nodecatalog.Node
 		var localNode string
 		var configuredPeers []nodecatalog.Peer
@@ -321,14 +386,16 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 		resp["team_roles"] = roles
 		resp["judges"] = s.configuredJudges(z)
 		resp["repos"] = s.svc.ConfiguredRepoIDs(z)
-		resp["seat_sessions"] = seatSessions
-		resp["seat_session_meta"] = seatSessionMeta
-		resp["preferred_sessions"] = s.svc.PreferredSessions(z, seatSessionMeta)
-		resp["resident_sessions"] = s.svc.ResidentSessions(z)
-		resp["seat_runtime_states"] = s.svc.SeatRuntimeStates(z, activeRuns)
+		if !summary {
+			resp["seat_sessions"] = seatSessions
+			resp["seat_session_meta"] = seatSessionMeta
+			resp["preferred_sessions"] = s.svc.PreferredSessions(z, seatSessionMeta)
+			resp["resident_sessions"] = seatDetailMap(s.svc.ResidentSessions(z), detail)
+			resp["inquiries"] = allInquiries
+		}
+		resp["seat_runtime_states"] = seatDetailMap(s.svc.SeatRuntimeStates(z, activeRuns), detail)
 		resp["active_runs"] = activeRuns
-		resp["inquiries"] = allInquiries
-		resp["routines"] = s.svc.ListCompanionRoutines(z, "", "")
+		resp["routines"] = s.svc.ListCompanionRoutines(z, "", detail)
 		writeETagJSON(w, r, resp)
 		return
 	}
@@ -397,33 +464,42 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 	if s.serveDockOutput(w, r, z, visibleRuns, filteredInquiries) {
 		return
 	}
+	if compact {
+		serveDockHistory(w, r, z, wc.current.ID, seats, preferred, filteredInquiries, visibleRuns, otherWorkspaceRuns)
+		return
+	}
 	resp := seatResponse()
-	rawSessions, rawSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, filteredInquiries, visibleRuns, nil, nil)
-	seatSessions := make(map[string][]string, len(seats))
-	seatSessionMeta := make(map[string][]app.SeatSessionSummary, len(seats))
-	for seatID := range seats {
-		var kept []string
-		for _, sid := range rawSessions[seatID] {
-			if s.workspaceSessionAccessible(r, wc.current.ID, seatID, sid) {
-				kept = append(kept, sid)
-			}
-		}
-		if len(kept) > 0 {
-			seatSessions[seatID] = kept
-		}
-		if metaList := rawSessionMeta[seatID]; len(metaList) > 0 {
-			var keptMeta []app.SeatSessionSummary
-			for _, m := range metaList {
-				if s.workspaceSessionAccessible(r, wc.current.ID, seatID, m.SessionID) {
-					keptMeta = append(keptMeta, m)
+	if !summary {
+		rawSessions, rawSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, filteredInquiries, visibleRuns, nil, nil)
+		seatSessions := make(map[string][]string, len(seats))
+		seatSessionMeta := make(map[string][]app.SeatSessionSummary, len(seats))
+		for seatID := range seats {
+			var kept []string
+			for _, sid := range rawSessions[seatID] {
+				if s.workspaceSessionAccessible(r, wc.current.ID, seatID, sid) {
+					kept = append(kept, sid)
 				}
 			}
-			if len(keptMeta) > 0 {
-				seatSessionMeta[seatID] = keptMeta
+			if len(kept) > 0 {
+				seatSessions[seatID] = kept
+			}
+			if metaList := rawSessionMeta[seatID]; len(metaList) > 0 {
+				var keptMeta []app.SeatSessionSummary
+				for _, m := range metaList {
+					if s.workspaceSessionAccessible(r, wc.current.ID, seatID, m.SessionID) {
+						keptMeta = append(keptMeta, m)
+					}
+				}
+				if len(keptMeta) > 0 {
+					seatSessionMeta[seatID] = keptMeta
+				}
 			}
 		}
-	}
 
+		resp["seat_sessions"] = seatSessions
+		resp["seat_session_meta"] = seatSessionMeta
+		resp["inquiries"] = filteredInquiries
+	}
 	r.Header.Set("X-Nerv-Workspace", wc.current.ID)
 	resp["workspace_id"] = wc.current.ID
 	resp["workspace_role"] = wc.current.Role
@@ -441,16 +517,23 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 	resp["can_manage_workspace_seats"] = wc.isAdmin() && wc.isSecure()
 	resp["can_operate_workspace_seats"] = wc.canOperate() && wc.isSecure()
 	resp["repos"] = ws.Repositories
-	resp["seat_sessions"] = seatSessions
-	resp["seat_session_meta"] = seatSessionMeta
 	resp["preferred_sessions"] = preferred
 	resp["private_session"] = prefSess
 	resp["seat_runtime_states"] = s.seatRuntimeStatesForRequest(r, z, seats, visibleRuns)
 	resp["active_runs"] = visibleRuns
 	resp["other_workspace_runs"] = otherWorkspaceRuns
-	resp["inquiries"] = filteredInquiries
-	resp["routines"] = s.svc.ListCompanionRoutines(z, wc.current.ID, "")
+	resp["routines"] = s.svc.ListCompanionRoutines(z, wc.current.ID, detail)
 	writeETagJSON(w, r, resp)
+}
+
+func seatDetailMap[T any](records map[string]T, id string) map[string]T {
+	if id == "" {
+		return records
+	}
+	if entry, ok := records[id]; ok {
+		return map[string]T{id: entry}
+	}
+	return map[string]T{}
 }
 
 // Resolve an archive through the same private-session, workspace and case

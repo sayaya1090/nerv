@@ -545,6 +545,12 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					switch {
 					case errors.Is(cErr, errWorkQuota):
 						routineFailure = errWorkQuota
+					case epErr != nil && routine && st.Zone == zone.Open && st.Delegate == "codex":
+						diagnostic = diagnoseRoutine(epErr.Error())
+						if diagnostic.Code == "runtime_error" {
+							diagnostic = diagnoseRoutine("codex_endpoint_missing")
+						}
+						routineFailure = diagnostic
 					case epErr != nil:
 						routineFailure = errors.New("엔드포인트 확인 실패 (endpoint_error)")
 					case errors.Is(cErr, context.DeadlineExceeded):

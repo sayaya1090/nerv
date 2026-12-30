@@ -3,7 +3,8 @@ package dev.sayaya.nerv.releases;
 import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
-import dev.sayaya.nerv.bridge.Host;
+import com.google.gwt.json.client.JSONNumber;
+import com.google.gwt.json.client.JSONString;
 import dev.sayaya.nerv.components.EntityLinks;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
@@ -29,6 +30,7 @@ final class ReleaseBackmergePanel {
     private ReleaseBackmergePanel() {}
 
     static String statusLabel(String status) {
+        if (status != null && retryable(status)) return Labels.t("releases.backMerge.blocked", "조치 필요");
         if (status == null) status = "";
         switch (status) {
             case "merged": return Labels.t("releases.backMerge.merged", "병합 완료");
@@ -44,6 +46,7 @@ final class ReleaseBackmergePanel {
     }
 
     static String statusTone(String status) {
+        if (status != null && retryable(status)) return "error";
         if (status == null) status = "";
         switch (status) {
             case "merged": return "done";
@@ -222,6 +225,8 @@ final class ReleaseBackmergePanel {
             }
         }
 
+        syncControls(panel, release, gate, status, isBackMergingState, "true".equals(card.getAttribute("data-bm-manager")));
+
         // Quick tracking links (only rebuild when link targets change)
         String prUrl = firstNonEmpty(str(gate, "pr_url"), str(bm, "pr_url"));
         String prNum = firstNonEmpty(str(gate, "pr_number"), str(bm, "pr_number"));
@@ -281,7 +286,7 @@ final class ReleaseBackmergePanel {
             }
         }
         if (progress != null) {
-            boolean showProg = showStepper && (isActiveStatus(status) || (isBackMergingState && !isDone && !"blocked".equals(status)));
+            boolean showProg = showStepper && (isActiveStatus(status) || (isBackMergingState && !isDone && !retryable(status) && !"blocked".equals(status)));
             if (showProg) {
                 progress.removeAttribute("hidden");
                 progress.setAttribute("aria-label", statusLabel(status));
@@ -518,11 +523,129 @@ final class ReleaseBackmergePanel {
                 if (!relBranch.isEmpty() && !baseBranch.isEmpty()) {
                     summary += " · " + relBranch + " → " + baseBranch;
                 }
+                String verification = verificationSummary(policy);
+                if (!verification.isEmpty()) summary += " · " + verification;
                 setTextIfChanged(policyText, summary);
             } else {
                 policyFoot.setAttribute("hidden", "");
             }
         }
+    }
+
+    private static boolean retryable(String status) {
+        return status.startsWith("actor_") || "run_failed".equals(status) || "dispatch_absent".equals(status)
+                || "sync_skipped".equals(status) || "report_skipped".equals(status);
+    }
+
+    private static void syncControls(HTMLElement panel, JSONObject release, JSONObject gate, String status, boolean active, boolean canManage) {
+        HTMLElement slot = (HTMLElement) panel.querySelector("[data-bm-slot='controls']");
+        String id = str(release, "release_id");
+        String intent = str(gate, "intent");
+        String candidate = str(gate, "candidate_sha");
+        int attempt = readInt(gate, "attempt", -1);
+        if (!active || gate == null || id.isEmpty() || intent.isEmpty() || candidate.isEmpty() || attempt < 0
+                || "merged".equals(status) || "contained".equals(status) || "paused".equals(status) || "skipped".equals(status)) {
+            slot.setAttribute("hidden", "");
+            slot.removeAttribute("data-bm-key");
+            slot.textContent = "";
+            return;
+        }
+        boolean retry = !bool(gate, "pending") && retryable(status);
+        String action = !canManage ? "" : retry ? "retry" : "observe";
+        String key = id + "|" + intent + "|" + candidate + "|" + attempt + "|" + action;
+        slot.removeAttribute("hidden");
+        slot.setAttribute("data-bm-next", String.valueOf(readEpochSeconds(gate, "retry_at")));
+        if (!key.equals(slot.getAttribute("data-bm-key"))) {
+            slot.textContent = "";
+            slot.setAttribute("data-bm-key", key);
+            slot.setAttribute("data-bm-until", "0");
+            HTMLElement wait = add(slot, "span", "");
+            wait.setAttribute("data-bm-slot", "wait");
+            wait.setAttribute("aria-live", "off");
+            if (!action.isEmpty()) {
+                HTMLElement button = add(slot, "button", "");
+                button.setAttribute("type", "button");
+                button.setAttribute("data-bm-action", action);
+                button.setAttribute("aria-live", "off");
+                HTMLElement feedback = add(slot, "span", "");
+                feedback.setAttribute("data-bm-slot", "action-status");
+                feedback.setAttribute("role", "status");
+                button.addEventListener("click", event -> {
+                    if (button.hasAttribute("disabled") || !button.isConnected || !Releases.currentGateway.canManage()) return;
+                    button.setAttribute("aria-busy", "true");
+                    feedback.setAttribute("role", "status");
+                    setTextIfChanged(feedback, Labels.t("releases.backMerge.contacting", "GitHub에서 역병합 상태를 확인하고 있습니다."));
+                    updateClock(slot);
+                    JSONObject body = new JSONObject();
+                    body.put("intent", new JSONString(intent));
+                    body.put("candidate_sha", new JSONString(candidate));
+                    body.put("attempt", new JSONNumber(attempt));
+                    Releases.currentGateway.backMergeAction("/api/releases/" + URL.encodePathSegment(id) + "/back-merge/" + action, body.toString(), json -> {
+                        if (!button.isConnected) return;
+                        button.removeAttribute("aria-busy");
+                        JSONObject result = parse(json);
+                        int code = readInt(result, "http_status", 0);
+                        boolean failed = !str(result, "error").isEmpty();
+                        if (code == 429) {
+                            extendCooldown(slot, JsDate.now() / 1000 + readInt(result, "retry_after", 8));
+                        } else if (!failed && !retry) {
+                            double until = readEpochSeconds(result, "observe_after");
+                            extendCooldown(slot, until > 0 ? until : JsDate.now() / 1000 + 8);
+                        }
+                        feedback.setAttribute("role", failed ? "alert" : "status");
+                        String message;
+                        if (code == 429) message = Labels.t("releases.backMerge.rateLimit", "잠시 후 다시 확인하세요.");
+                        else if (code == 409) message = Labels.t("releases.backMerge.stale", "요청을 처리할 수 없습니다. 최신 상태와 보류 여부를 확인하세요.");
+                        else if (failed) message = Labels.t("releases.backMerge.actionError", "요청에 실패했습니다. 접근 권한과 연결을 확인하세요.");
+                        else message = retry ? Labels.t("releases.backMerge.retried", "재시도 요청을 처리했습니다.")
+                                : Labels.t("releases.backMerge.checked", "역병합 상태를 다시 조회했습니다.");
+                        setTextIfChanged(feedback, message);
+                        updateClock(slot);
+                    });
+                });
+            }
+            tick(slot, wait);
+        }
+        if ("observe".equals(action)) extendCooldown(slot, readEpochSeconds(gate, "observe_after"));
+        updateClock(slot);
+    }
+
+    private static void extendCooldown(HTMLElement slot, double until) {
+        if (until > Double.parseDouble(slot.getAttribute("data-bm-until"))) {
+            slot.setAttribute("data-bm-until", String.valueOf(until));
+        }
+    }
+
+    private static void tick(HTMLElement slot, HTMLElement wait) {
+        DomGlobal.setTimeout(args -> {
+            if (!wait.isConnected) return;
+            updateClock(slot);
+            tick(slot, wait);
+        }, 1000);
+    }
+
+    private static void updateClock(HTMLElement slot) {
+        double now = JsDate.now() / 1000;
+        double next = Double.parseDouble(slot.getAttribute("data-bm-next"));
+        int remaining = (int) Math.ceil(next - now);
+        HTMLElement button = (HTMLElement) slot.querySelector("[data-bm-action]");
+        String hint = next <= 0 ? "" : remaining > 0
+                ? Labels.t("releases.backMerge.remaining", "자동 재조회까지 {0}초", String.valueOf(remaining))
+                : Labels.t("releases.backMerge.due", "자동 재조회 대기 중");
+        if (button != null) {
+            boolean retry = "retry".equals(button.getAttribute("data-bm-action"));
+            boolean busy = button.hasAttribute("aria-busy");
+            int seconds = (int) Math.ceil(Double.parseDouble(slot.getAttribute("data-bm-until")) - now);
+            if (busy || seconds > 0) button.setAttribute("disabled", "");
+            else button.removeAttribute("disabled");
+            String label = retry ? Labels.t("releases.backMerge.retryAction", "역병합 재시도")
+                    : Labels.t("releases.backMerge.observe", "지금 상태 확인");
+            if (busy) label = retry ? Labels.t("releases.backMerge.retrying", "재시도 중…") : Labels.t("releases.backMerge.observing", "확인 중…");
+            else if (seconds > 0) label += Labels.t("releases.backMerge.cooldown", " ({0}초 후)", String.valueOf(seconds));
+            else if (!retry) hint = (hint.isEmpty() ? "" : hint + " · ") + Labels.t("releases.backMerge.manual", "Webhook 알림을 기다리지 않고 확인할 수 있습니다.");
+            setTextIfChanged(button, label);
+        }
+        setTextIfChanged(slot.querySelector("[data-bm-slot='wait']"), hint);
     }
 
     private static HTMLElement createPanelSkeleton(HTMLElement host) {
@@ -573,6 +696,11 @@ final class ReleaseBackmergePanel {
         links.className = "rel-bm-links";
         links.setAttribute("data-bm-slot", "links");
         links.setAttribute("hidden", "");
+
+        HTMLElement controls = add(panel, "div", "");
+        controls.className = "rel-bm-controls";
+        controls.setAttribute("data-bm-slot", "controls");
+        controls.setAttribute("hidden", "");
 
         HTMLElement stepper = add(panel, "ol", "");
         stepper.className = "rel-bm-stepper";
@@ -675,10 +803,39 @@ final class ReleaseBackmergePanel {
         return panel;
     }
 
+    static String verificationLabel(String verification) {
+        return "nerv_ci".equals(verification) ? Labels.t("releases.bm.nerv", "NERV 자체 CI 검증")
+                : Labels.t("releases.bm.github", "GitHub 브랜치 보호");
+    }
+
+    static String verificationWarning() {
+        return Labels.t("releases.bm.warning", "브랜치 보호가 없는 비공개 저장소 전용입니다. 최신 PR 커밋의 지정 워크플로 최신 실행과 필수 검사가 모두 성공해야 합니다. NERV 밖의 직접 push, 강제 push, 수동 병합은 통제할 수 없습니다.");
+    }
+
+    static String missingVerificationSettings() {
+        return Labels.t("releases.bm.missing", "검증 CI 워크플로 파일명과 필수 검사 이름을 입력하세요.");
+    }
+
+    static String verificationSummary(JSONObject policy) {
+        String mode = str(policy, "back_merge_mode");
+        if (!"case".equals(mode) && !"actions".equals(mode)) return "";
+        String verification = str(policy, "back_merge_verification");
+        String summary = verificationLabel(verification);
+        if ("nerv_ci".equals(verification)) {
+            String ci = str(policy, "back_merge_ci").trim();
+            String check = str(policy, "back_merge_check").trim();
+            summary += " · " + (ci.isEmpty() || check.isEmpty() ? missingVerificationSettings() : ci + " / " + check);
+            summary += " · " + verificationWarning();
+        }
+        return summary;
+    }
+
     static void renderPolicyMeta(HTMLElement container, JSONObject release) {
         if (release == null) return;
         JSONObject policy = obj(release, "back_merge_policy");
         if (policy == null) return;
+        String verification = verificationSummary(policy);
+        if (!verification.isEmpty()) field(container, Labels.t("releases.bm.verification", "역병합 검증 방식"), verification);
         field(container, Labels.t("releases.bm.back_merge_mode", "역병합 방식"),
                 str(policy, "back_merge_mode") + " · PR " + str(policy, "pr_usage")
                         + (str(policy, "reason").isEmpty() ? "" : (" · " + str(policy, "reason"))));

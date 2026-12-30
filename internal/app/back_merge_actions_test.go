@@ -106,6 +106,10 @@ func TestDeploymentEntersBackMergeGate(t *testing.T) {
 	if err = s.ReconcileBackMerges(ctx); err != nil || f.dispatch != 1 {
 		t.Fatal(f.dispatch, err)
 	}
+	first := readBackMergeRelease(t, s, r).BackMerge
+	if delay := first.RetryAt - first.Updated; delay < 14 || delay > 15 {
+		t.Fatal("initial Actions poll", delay)
+	}
 	f.observeErr = context.DeadlineExceeded
 	for range 6 {
 		rels, err := s.ListReleases(ctx, r.Zone)
@@ -192,7 +196,7 @@ func TestBackMergeActions(t *testing.T) {
 			step("approval")
 		}
 		gate := read().BackMerge
-		if gate.Attempt != 1 || gate.RetryAt-gate.Updated < 299 || gate.Failures != 0 || gate.Status != "approval" {
+		if gate.Attempt != 1 || gate.RetryAt-gate.Updated < 59 || gate.RetryAt-gate.Updated > 60 || gate.Failures != 0 || gate.Status != "approval" {
 			t.Fatal(gate)
 		}
 		ciCompleted := func(n int, sha string) {

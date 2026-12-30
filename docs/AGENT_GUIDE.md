@@ -46,7 +46,11 @@
 | `/releases/{id}` · `release.backmerge` | **운영 배포 후 역병합**에서 **현재 상태**와 **다음 조치**, 시도 횟수, 다음 재조회 시각 및 제공된 링크를 확인한다. | In **Post-deployment back-merge**, check **Current status**, **Next action**, attempts, next check and available PR, CI, workflow, job or case links. |
 | 현재 화면 · `dock.companion` | **대화할 에이전트 선택** 목록의 배지는 컴패니언별 미읽음 수다. 선택기를 닫으면 다른 컴패니언의 합계가 보인다. **코드 복사**는 해당 블록만 복사한다. | **Select companion to chat with** shows unread counts per companion. The closed selector counts other companions. **Copy code** copies one block. |
 
-`nerv_ui_guide` 예시로 `{"commands":[{"type":"highlight","action_id":"release.backmerge","target_id":"REL-42"}]}`를 사용한다. 실제 릴리즈 ID로 교체하고 `stage_id`는 생략한다. 패널이 없으면 역병합 성공으로 판단하지 않는다. `queued` 이후 `command_id`별 결과와 현재 언어의 레이블을 확인한다. 위키 대상이나 코드 블록이 여러 개면 첫 버튼을 임의로 지정하지 않는다. 동적 대상은 확인 후 안내하고 발행은 사용자가 결정한다.
+`nerv_ui_guide` 예시로 `{"commands":[{"type":"highlight","action_id":"release.backmerge","target_id":"REL-42"}]}`를 사용한다. 실제 릴리즈 ID로 교체하고 `stage_id`는 생략한다. 패널이 없으면 역병합 성공으로 판단하지 않는다. 위키 대상이나 코드 블록이 여러 개면 첫 버튼을 임의로 지정하지 않는다. 동적 대상은 확인 후 안내하고 발행은 사용자가 결정한다.
+
+`not_queued`는 가이드 명령이 탭에 전달되지 않았다는 뜻이다. 같은 좌석·세션에서 케이스를 실행 중이면 독 메시지가 해당 작업에 전달될 수 있다. 이때 `reply_operator`의 `delivered=true`는 대화 회신만 확인한다. 케이스 실행이 끝난 뒤 독에서 다시 요청한다. 재시도마다 새로 받은 `commands[].command_id`와 `results[].command_id`를 대조하고 `status=success`와 현재 언어의 대상 표시명을 확인한다.
+
+**플러그인 관리**와 문서 승인·루틴 경로는 `nerv_system_guide(doc="AGENT_GUIDE.md", section="v0.10.108 · 관리 화면을 찾을 때")`로 조회한다.
 
 ### 컴패니언의 새 세션 작업 선호
 
@@ -109,6 +113,18 @@
 4. `#proj-submit-btn`은 생성 시 **배포 스테이지 추가**, 수정 시 **변경사항 저장**이다. `nerv_ui_guide`는 navigate → fill → attention 순서로 안내하고 제출·승인·배포는 운영자의 확인 절차를 유지한다.
 
 **권한 확인** — 노드 관리 권한과 현재 워크스페이스가 반환한 동작별 권한을 확인한다. 케이스 등록은 `can_create_workspace_case`, 릴리즈 계획은 `can_plan_workspace_release`, 스테이지 관리는 `can_manage_workspace_targets`를 구분한다. 업무의 루틴 등록·편집은 secure 관리자 또는 secure 워크스페이스 관리자에게 표시된다. open·조회 전용 등에서 숨겨진 동작은 입력하거나 제출하도록 안내하지 않는다. secure 정보는 open으로 전달하지 않는다. 검증 세션은 읽기 전용이며 마일스톤 통과로 배포 승인을 대신할 수 없다.
+
+### v0.10.108 · 관리 화면을 찾을 때
+
+| 확인할 항목 | 화면 경로와 표시명 | 노출 조건 |
+|---|---|---|
+| 내장 기능 | `/settings` **설정 / Settings** → **핵심 정책 / Core** → **플러그인 관리 / Package management** | secure 관리자에게만 관리 영역을 마운트한다. 관리 대상이 없거나 구 서버가 404를 반환하면 제목이 없다. |
+| 문서 | `/plugins/document-approval` **문서 승인 / Document approval** | 승인된 워크스페이스의 관리자 세션에서 확인한다. **문서 등록 / Register document** → **검토 완료 / Complete review** → **승인 / Approve** → **승격 / Promote** 순이다. |
+| 반복 업무 | `/work/routines` **루틴 / Routines** → **실행 이력 / Run history** | 특정 루틴의 실행만 볼 때는 `/work/runs?routine_id=<ID>`에서 실패한 실행의 진단을 확인한다. |
+
+모바일은 상단의 현재 워크스페이스와 구역부터 확인한다. **설정** 아이콘(`#mobile-settings`)과 데스크톱의 `#open-settings`는 모두 `/settings`로 연결된다. 노드 관리와 team 관리의 범위를 혼동하지 않도록 제목 뒤의 노드 또는 ID를 읽는다.
+
+가이드 도구는 `menu.settings`, `settings.core`, `settings.packages` 순서로 대상을 확인한다. 동적 대상은 실제 ID와 `command_id`별 브라우저 결과를 확인한다. `not_queued`나 응답 미확인 시 위치를 단정하거나 변경을 지시하지 않는다. 관리 작업의 영향과 재인가 예시는 [내장 패키지 안내](onboarding/package-v1.md)에 있다.
 
 ## 3. Canonical Selector (콘솔 DOM 앵커)
 

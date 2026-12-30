@@ -138,6 +138,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.serveWorkspace(w, r)
 			return
 		}
+		_, routePattern := s.mux.Handler(r)
+		if !s.checkOwnedRoute(w, r, routePattern, nil) {
+			return
+		}
 		if priv != privSecureManager && s.svc.HasWorkspaces() && r.URL.Path != "/api/logout" {
 			writeJSONError(w, 403, "workspace membership required")
 			return
@@ -241,6 +245,13 @@ func (s *Server) handleAssetsOrCleanURL(w http.ResponseWriter, r *http.Request) 
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		writeJSONError(w, http.StatusNotFound, "unknown API endpoint")
 		return
+	}
+	// Managed modules are served only through their authenticated bundle URL.
+	for _, id := range s.operations {
+		if strings.EqualFold(path.Clean(r.URL.Path), "/packages/"+id+"/bundle.mjs") {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	setAssetCacheHeaders(w, r.URL.Path)
 

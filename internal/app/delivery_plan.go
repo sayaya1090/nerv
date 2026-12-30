@@ -122,6 +122,19 @@ func (s *Service) pinRecoveryTemplate(rel delivery.Release, m *delivery.TestMile
 }
 
 func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string, error) {
+	return s.planRelease(ctx, rel, false)
+}
+
+// PlanReleaseWithLinkedIssues enforces the interactive planner contract even
+// on nodes without a workspace catalog.
+func (s *Service) PlanReleaseWithLinkedIssues(ctx context.Context, rel delivery.Release) (string, error) {
+	return s.planRelease(ctx, rel, true)
+}
+
+func (s *Service) planRelease(ctx context.Context, rel delivery.Release, requireLinks bool) (string, error) {
+	if !s.permits(rel.Zone, rel.WorkspaceID, port.ReleaseExecution) {
+		return "", ErrCapabilityDenied
+	}
 	if len(rel.BackMergeRuns) > 0 || rel.PublishedTag != nil || rel.BackMerge != nil || rel.State == delivery.ReleaseBackMerging || rel.BackMergeCaseID != "" || len(rel.StageRollouts) > 0 || len(rel.DeploymentReceipts) > 0 || rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
 		return "", errors.New("deployment operations are created by the release executor")
 	}
@@ -178,15 +191,6 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	if strings.TrimSpace(rel.Deployment.CandidateSHA) == "" && len(rel.Deployment.Candidates) > 0 {
 		rel.Deployment.CandidateSHA = rel.Deployment.Candidates[0].CommitSHA
 	}
-	if err := s.validateReleaseWorkspace(ctx, rel); err != nil {
-		return "", err
-	}
-	if err := s.validateIncludedCasesNotVerification(ctx, rel.IncludedCases); err != nil {
-		return "", err
-	}
-	if err := delivery.ValidateRelease(rel); err != nil {
-		return "", err
-	}
 	if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
 		return "", err
 	}
@@ -197,6 +201,18 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	for casAttempt := 0; casAttempt < 3; casAttempt++ {
 		snap, err := s.loadConsistentDeliverySnapshot(ctx)
 		if err != nil {
+			if len(rel.IncludedIssue) > 0 {
+				return "", ErrReleaseIssueUnavailable
+			}
+			return "", err
+		}
+		if err := s.validateReleaseWorkspace(ctx, rel, snap, requireLinks); err != nil {
+			return "", err
+		}
+		if err := s.validateIncludedCasesNotVerification(ctx, rel.IncludedCases); err != nil {
+			return "", err
+		}
+		if err := delivery.ValidateRelease(rel); err != nil {
 			return "", err
 		}
 		if prev, exists := snap.releases[rel.ReleaseID]; exists {
@@ -309,6 +325,9 @@ type ReleasePlanPatch struct {
 	DeployCaseID       *string
 	ResetFromStage     string
 	ResetReason        string
+
+	// RequireLinkedIssues applies the interactive rule to unscoped plans as well.
+	RequireLinkedIssues bool
 }
 
 // A verification case belongs to one plan, even when the candidate SHA is unchanged.
@@ -345,11 +364,18 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 	for casAttempt := 0; casAttempt < 3; casAttempt++ {
 		snap, err := s.loadConsistentDeliverySnapshot(ctx)
 		if err != nil {
+			// Without an explicit replacement, a web edit inherits the stored issue list.
+			if (patch.RequireLinkedIssues && !patch.HasIssues) || (patch.HasIssues && len(patch.IncludedIssues) > 0) {
+				return delivery.Release{}, ErrReleaseIssueUnavailable
+			}
 			return delivery.Release{}, err
 		}
 		cur, ok := snap.releases[cleanID]
 		if !ok {
 			return delivery.Release{}, fmt.Errorf("release %q not found", cleanID)
+		}
+		if !s.permits(cur.Zone, cur.WorkspaceID, port.ReleaseExecution) {
+			return delivery.Release{}, ErrCapabilityDenied
 		}
 		if err := s.checkZoneAllowedByTier(cur.Zone); err != nil {
 			return delivery.Release{}, err
@@ -566,9 +592,6 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			patch.HasCases = true
 		}
 		if patch.HasCases {
-			if err := s.validateIncludedCasesNotVerification(ctx, patch.IncludedCases); err != nil {
-				return delivery.Release{}, err
-			}
 			cur.IncludedCases = slices.Clone(patch.IncludedCases)
 			if len(cur.IncludedCases) > 0 && strings.TrimSpace(cur.Deployment.DeployCaseID) == "" {
 				cur.Deployment.DeployCaseID = cur.IncludedCases[0]
@@ -585,6 +608,14 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		}
 		if patch.DeployCaseID != nil {
 			cur.Deployment.DeployCaseID = strings.TrimSpace(*patch.DeployCaseID)
+		}
+		if err := s.validateReleaseWorkspace(ctx, cur, snap, patch.RequireLinkedIssues); err != nil {
+			return delivery.Release{}, err
+		}
+		if patch.HasCases {
+			if err := s.validateIncludedCasesNotVerification(ctx, cur.IncludedCases); err != nil {
+				return delivery.Release{}, err
+			}
 		}
 		// Any plan modification resets stage deployment states, test dispatches, verification milestones,
 		// and prior deploy approval. When reset_from_stage is specified for a downstream stage (e.g.,
@@ -696,9 +727,6 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 					reasonRecorded = true
 				}
 			}
-		}
-		if err := s.validateReleaseWorkspace(ctx, cur); err != nil {
-			return delivery.Release{}, err
 		}
 		if (shaChanged || patch.ReleaseBranch != nil || patch.Connector != nil) && cur.Deployment.CandidateSHA != "" {
 			if err := s.checkReleaseCandidate(ctx, cur, nil); err != nil {

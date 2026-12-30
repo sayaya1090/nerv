@@ -637,6 +637,14 @@ func (s *Service) AssignCaseWorkspace(ctx context.Context, caseID, workspaceID s
 			}
 			return nil, fmt.Errorf("case %q is already assigned to workspace %q", caseID, c.WorkspaceID)
 		}
+		graph, depErr := s.dependencyLog(ctx, c.Zone)
+		if depErr != nil {
+			return nil, depErr
+		}
+		deps, _ := graph.scope(c.WorkspaceID)
+		if len(deps[c.ID]) != 0 || len(deps.reverse()[c.ID]) != 0 {
+			return nil, errors.New("remove case dependencies before changing workspace")
+		}
 		var newSession string
 		if seatID := strings.TrimSpace(c.AssignedSeat); seatID != "" {
 			if !slices.Contains(ws.Seats, seatID) {

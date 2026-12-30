@@ -247,7 +247,9 @@ func TestClosedLiveQuestionAnswerFallsBackToNextTurnResume(t *testing.T) {
 		},
 	}
 	decRaw, _ := json.Marshal(dec)
-	if _, err := st.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: zone.Secure, Data: decRaw}); err != nil {
+	// Match nativeCaseQuestion: only coordinator-issued questions can supply
+	// an operator answer to the resumed turn.
+	if _, err := st.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: zone.Secure, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decRaw}); err != nil {
 		t.Fatal(err)
 	}
 	mvRaw, _ := json.Marshal(map[string]any{"from": caseflow.CellRunning, "to": caseflow.BlockedOnDecision, "assigned_seat": "agy", "assigned_session": "default", "resume_target": caseflow.Coordinating})

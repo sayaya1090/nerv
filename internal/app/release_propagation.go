@@ -190,6 +190,10 @@ func (s *Service) mergeReleaseBranchViaPR(
 		ReleaseBranch: strings.TrimSpace(headBranch),
 		BaseBranch:    strings.TrimSpace(targetBranch),
 	}
+	if !s.permits(rel.Zone, rel.WorkspaceID, port.ReleaseExecution, port.RepositoryAccess, port.ConnectorAccess) {
+		res.SkippedReason = "package unavailable"
+		return res
+	}
 	if res.ReleaseBranch == "" || res.BaseBranch == "" || strings.EqualFold(res.ReleaseBranch, res.BaseBranch) {
 		res.SkippedReason = "same_or_empty_branch"
 		return res

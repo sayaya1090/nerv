@@ -50,6 +50,9 @@ func (s *Service) stageScopeLocked(id string) (workspace.Workspace, bool) {
 // Caller holds cfgMu during final validation and the project map update.
 func (s *Service) checkStageLocked(p delivery.Project) error {
 	if s.capabilities == nil {
+		if !s.permitsLocked(p.Zone, p.WorkspaceID, port.StageExecution, port.RepositoryAccess) {
+			return ErrCapabilityDenied
+		}
 		return nil
 	}
 	ws, ok := s.stageScopeLocked(p.WorkspaceID)

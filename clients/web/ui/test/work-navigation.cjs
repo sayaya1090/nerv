@@ -22,9 +22,12 @@ async function checkWorkRenderRetry(browser) {
       return draw();
     });
   });
-  await page.locator('.work-tabs [data-work-tab=all]').click();
+  // Detail navigation still uses a full transition. Lists mount progressively.
+  await page.evaluate(() => window.NervConsole.go('/work/cases/CASE-07'));
   await page.locator('.nerv-route-error-msg').filter({hasText: 'work render failed'}).waitFor();
   await page.locator('.nerv-route-retry-btn').click();
+  await page.locator('[data-case-detail]').first().waitFor();
+  await page.locator('.work-tabs [data-work-tab=all]').click();
   await page.locator('.work-tabs [data-work-tab=all][aria-current=page]').waitFor();
   await page.locator('.work-tabs [data-work-tab=cases]').click();
   await page.locator('.case-board').waitFor();
@@ -75,6 +78,8 @@ async function check(browser, width) {
     await view.locator('.work-title').first().waitFor();
     assert.equal(await view.locator('.work-title[href*="/cases/CASE-07"]').count(), 0);
     await tap(1, '/work/cases');
+    await view.locator('[name=include_archived]').tap();
+    await page.waitForURL(/include_archived=1/);
     await page.locator('#archived-cases-panel > summary').click();
     await page.locator('[data-archived-case="CASE-07"] .unarchive-case-btn').click();
     await card.waitFor();
@@ -421,6 +426,7 @@ async function checkAllWork(browser) {
   await view.locator('.work-cell-id').first().filter({hasText: /^CASE-0$/}).waitFor();
   await pickWorkSelect('seat_id', 'qa');
   await page.waitForURL(/seat_id=qa/);
+  await view.locator('.work-cell-id').first().filter({hasText: /^CASE-1$/}).waitFor();
   await pickWorkSelect('status', 'failed');
   await view.locator('.work-empty-state').waitFor();
   await view.locator('.work-empty-reset').press('Enter');

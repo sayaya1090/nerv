@@ -18,6 +18,7 @@ import static dev.sayaya.nerv.components.View.*;
 final class IssueFilters {
     private static final String[] GROUPS = {"handling","source_repo","target_repos","features","error_codes","attachments","labels","source_connector"};
     private final Map<String, Set<String>> selected = new LinkedHashMap<>();
+    void clearSelection() { selected.clear(); }
     private boolean oldestFirst;
     private boolean filtersOpen;
 

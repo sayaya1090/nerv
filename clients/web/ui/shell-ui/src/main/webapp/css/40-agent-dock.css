@@ -240,8 +240,8 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-large);
   background: color-mix(in srgb, var(--md-sys-color-surface-container-low) 96%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
   overflow: hidden;
   transform-origin: bottom center;
@@ -408,8 +408,12 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   right: 16px;
   bottom: 14px;
   z-index: 4;
-  width: 34px;
-  height: 34px;
+  width: var(--nerv-ctrl-md, 36px);
+  height: var(--nerv-ctrl-md, 36px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border-radius: 999px;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-high);
@@ -439,8 +443,8 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-width: 26px;
-  height: 26px;
+  min-width: 30px;
+  height: 30px;
   padding: 0 6px;
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-full);
@@ -452,7 +456,9 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .dock-mini-btn.is-icon-only {
-  width: 26px;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
   padding: 0;
 }
 .dock-mini-btn:hover:not(:disabled) {
@@ -1623,15 +1629,15 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: 26px;
   background: color-mix(in srgb, var(--md-sys-color-surface-container-low) 96%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
 }
 .dock-toggle {
   position: relative;
   flex: 0 0 auto;
-  width: 36px;
-  height: 36px;
+  width: var(--nerv-ctrl-md, 36px);
+  height: var(--nerv-ctrl-md, 36px);
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-full);
   background: var(--md-sys-color-surface-container);
@@ -1668,10 +1674,10 @@ md-outlined-select.dock-seat,
   border: none;
   padding: 0;
   background: transparent;
-  align-self: center;
+  align-self: flex-end;
   resize: none;
-  height: 36px;
-  min-height: 36px;
+  height: var(--nerv-ctrl-md, 36px);
+  min-height: var(--nerv-ctrl-md, 36px);
   min-width: 112px;
   max-width: min(190px, 100%);
   --md-outlined-select-text-field-container-shape: 18px;
@@ -1761,7 +1767,8 @@ md-outlined-select.dock-seat[hidden],
   box-sizing: border-box;
   min-width: 0;
   max-width: min(220px, 100%);
-  height: 32px;
+  height: var(--nerv-ctrl-md, 36px);
+  min-height: var(--nerv-ctrl-md, 36px);
   padding: 0 12px;
   overflow: hidden;
   border-radius: var(--md-sys-shape-corner-full);
@@ -1805,8 +1812,9 @@ md-outlined-select.dock-seat[hidden],
 }
 .dock-input {
   flex: 1 1 0;
+  box-sizing: border-box;
   min-width: 0;
-  min-height: 36px;
+  min-height: var(--nerv-ctrl-md, 36px);
   max-height: 140px;
   padding: 8px 12px;
   border: none;
@@ -1829,8 +1837,8 @@ md-outlined-select.dock-seat[hidden],
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: var(--nerv-ctrl-md, 36px);
+  height: var(--nerv-ctrl-md, 36px);
   padding: 0;
   border: none;
   border-radius: var(--md-sys-shape-corner-full);
@@ -1855,8 +1863,8 @@ md-outlined-select.dock-seat[hidden],
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: var(--nerv-ctrl-md, 36px);
+  height: var(--nerv-ctrl-md, 36px);
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--md-sys-color-error) 40%, transparent);
   border-radius: var(--md-sys-shape-corner-full);
@@ -1871,17 +1879,6 @@ md-outlined-select.dock-seat[hidden],
 .dock-stop:disabled {
   opacity: 0.55;
   cursor: default;
-}
-}
-@layer responsive {
-@media (max-width: 720px) {
-  #refresh {
-    width: 40px;
-    min-width: 40px;
-    height: 40px;
-    --md-icon-button-state-layer-width: 40px;
-    --md-icon-button-state-layer-height: 40px;
-  }
 }
 }
 @layer drawers {
@@ -2210,12 +2207,12 @@ md-outlined-select.dock-seat[hidden],
 @layer components {
 /* CASE-NERV-855: MD3 MWC sizing & alignment for shell/dock/drawer/modal controls */
 md-icon-button.dock-icon-btn {
-  --md-icon-button-state-layer-width: 34px;
-  --md-icon-button-state-layer-height: 34px;
+  --md-icon-button-state-layer-width: var(--nerv-ctrl-md, 36px);
+  --md-icon-button-state-layer-height: var(--nerv-ctrl-md, 36px);
   --md-icon-button-icon-size: 16px;
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
+  width: var(--nerv-ctrl-md, 36px);
+  height: var(--nerv-ctrl-md, 36px);
+  min-width: var(--nerv-ctrl-md, 36px);
   padding: 0;
   border: none;
   background: transparent;

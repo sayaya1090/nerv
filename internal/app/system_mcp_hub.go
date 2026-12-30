@@ -71,7 +71,7 @@ func (s *Service) mcpHubOverview(ctx context.Context, st archetype.Seat, args js
 		_ = json.Unmarshal(args, &a)
 	}
 	z := st.Zone
-	wsScope, _, scoped := s.mcpScopedWorkspace(ctx)
+	wsScope, role, scoped := s.mcpScopedWorkspace(ctx)
 	wsFilter := strings.TrimSpace(a.WorkspaceID)
 	if scoped {
 		wsFilter = wsScope.ID
@@ -91,7 +91,10 @@ func (s *Service) mcpHubOverview(ctx context.Context, st archetype.Seat, args js
 	if err != nil {
 		return nil, err
 	}
-	tainted, _ := s.TransitiveTaintedArtifacts(ctx, z)
+	tainted, err := s.TransitiveTaintedArtifacts(ctx, z)
+	if err != nil {
+		return nil, err
+	}
 	var wsCases, wsReleases, wsSeats map[string]bool
 	if wsFilter != "" {
 		wsCases, wsReleases, wsSeats = s.mcpHubWorkspaceSets(ctx, z, wsFilter)
@@ -108,6 +111,8 @@ func (s *Service) mcpHubOverview(ctx context.Context, st archetype.Seat, args js
 		visible = append(visible, rec)
 	}
 
+	view := s.ProjectHubKnowledge(ctx, visible, z, wsFilter, role, tainted)
+	visible = view.Records
 	if wantRaw := strings.TrimSpace(a.ArtifactURI); wantRaw != "" {
 		wantBase := wantRaw
 		wantVer := 0
@@ -134,7 +139,7 @@ func (s *Service) mcpHubOverview(ctx context.Context, st archetype.Seat, args js
 			}
 		}
 		if matched == nil {
-			if z == zone.Open {
+			if z == zone.Open && !strings.HasPrefix(wantBase, "okf/") {
 				if secList, sErr := s.Artifacts().ListVisible(ctx, zone.Secure); sErr == nil {
 					for _, rec := range secList {
 						if rec.ArtifactURI == wantBase && (wantVer == 0 || rec.Version == wantVer) {
@@ -148,7 +153,7 @@ func (s *Service) mcpHubOverview(ctx context.Context, st archetype.Seat, args js
 		slices.Sort(versions)
 		key := fmt.Sprintf("%s@v%d", matched.ArtifactURI, matched.Version)
 		content := matched.Content
-		if content == "" {
+		if content == "" && !strings.HasPrefix(wantBase, "okf/") {
 			if bodyBytes, _, cErr := s.Artifacts().ReadContent(ctx, z, key); cErr == nil && len(bodyBytes) > 0 {
 				content = string(bodyBytes)
 			}
@@ -172,6 +177,9 @@ func (s *Service) mcpHubOverview(ctx context.Context, st archetype.Seat, args js
 			"derived_from":  matched.DerivedFrom,
 			"sha256":        matched.SHA256,
 			"content":       content,
+		}
+		if item := view.byURI[key]; item != nil {
+			res["knowledge"] = item
 		}
 		if z == zone.Secure || matched.OriginZone == zone.Open {
 			res["source_case_id"] = matched.SourceCaseID
@@ -207,6 +215,12 @@ func (s *Service) mcpHubOverview(ctx context.Context, st archetype.Seat, args js
 		key := fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version)
 		if q != "" {
 			hay := strings.ToLower(key + " " + rec.Title + " " + rec.Kind + " " + rec.SourceCaseID + " " + rec.SourceRoutineID + " " + rec.SourceRoutineRunID + " " + rec.ProducerSeat)
+			if item := view.byURI[key]; item != nil {
+				hay += " " + strings.ToLower(strings.Join([]string{item.Type, item.Status, item.ReleaseID, item.Candidate, strings.Join(item.Cases, " ")}, " "))
+				for _, value := range item.Fields {
+					hay += " " + strings.ToLower(value)
+				}
+			}
 			if !strings.Contains(hay, q) {
 				continue
 			}

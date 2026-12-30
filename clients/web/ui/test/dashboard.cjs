@@ -43,6 +43,9 @@ async function check(browser, width) {
     if (empty && ['/api/inbox','/api/cases','/api/routines/runs','/api/releases','/api/agents'].includes(url.pathname)) {
       return send({items:[],cases:[],runs:[],routines:[],releases:[],agents:[],companion_workloads:[]});
     }
+    if (preview && /^\/api\/cases\/[^/]+$/.test(url.pathname)) {
+      return send({cases:legacy.filter(c => c.case_id === url.pathname.split("/").pop())});
+    }
     switch (url.pathname) {
       case '/auth/options': return send({});
       case '/api/stream/ticket': return send({ticket:'mock'});
@@ -153,10 +156,10 @@ async function check(browser, width) {
     const actionClipped = await page.locator('.dash-actions article').evaluateAll(cards => cards.some(c => c.scrollWidth > c.clientWidth + 1));
     assert.equal(actionClipped,false,'dashboard action card must not clip horizontally at width ' + width);
     assert.doesNotMatch(await board.innerText(),/WRONG|FOREIGN|EXPIRED-|DELIVERED-/);
+    await board.locator('.workload-deck [aria-expanded="false"]').first().click();
     const workload = await board.locator('#companion-workloads-panel').textContent();
     assert.match(workload,/qa · console-build · Compare candidate/);
-    await board.locator('.workload-deck [aria-expanded="false"]').first().click();
-    assert.match(await board.locator('#companion-workloads-panel').textContent(),/#2/);
+    assert.match(workload,/#2/);
     assert.match(await page.locator('.dash-releases').innerText(),/v1[\s\S]*released/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
     const columns = await page.locator('.dash-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
@@ -189,6 +192,7 @@ async function check(browser, width) {
     withWorkloads = false;
     await page.locator('.dash-top .dash-refresh-btn').click();
     await board.locator('.dash-active-work .dash-view-all-work').waitFor();
+    await board.locator('.dash-active-work .dash-action-link').waitFor();
     assert.match(await board.locator('.dash-active-work').textContent(),/qa/);
     assert.match(await board.locator('.dash-active-work .dash-action-link').getAttribute('href'),/work\/runs\/RUN-2/);
     withWorkloads = true;
@@ -256,6 +260,7 @@ async function check(browser, width) {
     recovered=true;
     await page.locator('.dash-top .dash-refresh-btn').click();
     await board.locator('[data-dash-top-alert]').waitFor({state:'hidden'});
+    await board.locator('#dash-sync').filter({hasText:/As of|조회 기준/}).waitFor();
     assert.equal(await page.locator('.dash-actions article').count(),3);
     assert.doesNotMatch(await board.innerText(),/conflict/);
     if (width === 360 || width === 1440) {
@@ -263,7 +268,7 @@ async function check(browser, width) {
       const refresh = board.locator('.dash-top .dash-refresh-btn');
       releaseFailure = true;
       await refresh.click();
-      await board.locator('#dash-sync').filter({hasText:/Refreshing|갱신 중/i}).waitFor();
+      await board.locator('#dash-sync').filter({hasText:/Refreshing|Loading|갱신 중|불러오는 중/i}).waitFor();
       resume();
       await board.locator('.dash-releases .dash-alert').waitFor();
       assert.equal(await board.locator('.dash-release-group').count(),0);
@@ -271,6 +276,7 @@ async function check(browser, width) {
       empty = true;
       await refresh.click();
       await board.locator('[role=alert]:visible').waitFor({state:'detached'});
+      await board.locator('#dash-sync').filter({hasText:/As of|조회 기준/}).waitFor();
       assert.equal(await board.locator('.dash-actions article').count(),0);
       assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="failed"]').getAttribute('data-tone'), 'neutral', '0 failed KPI must use neutral tone');
       empty = false;

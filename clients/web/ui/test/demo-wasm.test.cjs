@@ -113,6 +113,8 @@ test("CASE-NERV-546: demo-mock.js exposes refreshed seeds and mock APIs for rece
   };
 
   // 1. Cases, Inbox, active_releases, workspace_projects, release-options, proposal_override
+  const connectorCI = await api("GET", "/api/releases/ci?zone=secure");
+  assert.ok(Array.isArray(connectorCI.data.connector_ci));
   const casesRes = await api("GET", "/api/cases?zone=secure");
   assert.equal(casesRes.status, 200);
   assert.ok(casesRes.data.active_releases.some(r => r.release_id === "REL-2026.12.01" && r.release_branch === "release/v1.8.0"));
@@ -191,8 +193,12 @@ test("CASE-NERV-546: demo-mock.js exposes refreshed seeds and mock APIs for rece
   assert.ok(Array.isArray(settingsRes.data.scheduler_status.jobs));
 
   // 3. Pre-seeded archived cases & releases with distinct archived_at
-  const archivedCases = casesRes.data.cases.filter(c => c.archived && c.archived_at);
+  assert.equal(casesRes.data.cases.some(c => c.archived), false);
+  const history = await api("GET", "/api/cases?zone=secure&include_archived=1");
+  const archivedCases = history.data.cases.filter(c => c.archived && c.archived_at);
   assert.ok(archivedCases.length >= 2);
+  const archived = await api("GET", "/api/cases/" + encodeURIComponent(archivedCases[0].case_id) + "?zone=secure");
+  assert.deepEqual(archived.data.cases.map(c => c.case_id), [archivedCases[0].case_id]);
   const relsRes = await api("GET", "/api/releases?zone=secure");
   const archivedRels = relsRes.data.releases.filter(r => r.archived && r.archived_at);
   assert.ok(archivedRels.length >= 2);

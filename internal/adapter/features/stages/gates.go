@@ -73,6 +73,8 @@ func (policy Policy) CheckGates(p delivery.Project, ws workspace.Workspace, conn
 			}
 		} else if _, ok := conn.(port.PullRequestCreator); !ok {
 			return false
+		} else if _, ok := conn.(port.BackMergeCIVerifier); p.BackMergeVerification == delivery.BackMergeNervCI && !ok {
+			return false
 		}
 	}
 	return true

@@ -9,6 +9,7 @@ import dev.sayaya.nerv.bridge.Host;
 public interface ReleasesGateway {
     void register(String screen, Host.Renderer renderer);
     boolean canManage();
+    void backMergeAction(String path, String body, Host.JsonCallback done);
     void go(String path);
     void syncURL(String path, boolean replace);
     void onPageCleanup(Host.CleanupCallback fn);
@@ -21,7 +22,7 @@ public interface ReleasesGateway {
     void loadReleaseRetrospective(String releaseId, Host.JsonCallback done);
     void mergePredecessorRelease(String releaseId, String predecessorReleaseId, String label);
     void mergeReleasePRs(String releaseId, int prNumber, String repo, String mergeMethod, String label);
-    void planRelease(String releaseJson);
+    void planRelease(String releaseJson, Host.JsonCallback done);
     void proposeRelease(String seat, String repo, String session, String version, String date, String scope, Host.JsonCallback onDone);
     void publishReleaseDoc(String releaseId, String provider, String target);
     void recordTestEvidence(String releaseId, String milestoneId, String status, String artifactUri, String waiveDecisionId, String evidenceJson);
@@ -37,7 +38,7 @@ public interface ReleasesGateway {
     void startReleaseTests(String releaseId);
     void updateMilestoneMeta(String releaseId, String milestoneId, String patchJson);
     void updateReleaseMilestone(String releaseId, String milestoneId, String status, String artifactUri, String waiveDecisionId);
-    void updateReleasePlan(String releaseId, String patchJson);
+    void updateReleasePlan(String releaseId, String patchJson, String projectId, Host.JsonCallback done);
     void uploadMilestoneAttachment(String releaseId, String milestoneId, Object file, Host.JsonCallback onDone);
     void validateProject(String projectId, Host.JsonCallback onResult);
 }

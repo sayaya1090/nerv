@@ -56,8 +56,14 @@ func TestHexagonalLayering(t *testing.T) {
 			importsChecked++
 			pkg := importPath(t, imp)
 			switch {
-			case strings.HasPrefix(pkg, modulePrefix+"internal/adapter/features/") && rel != "internal/adapter/features/builtin.go":
-				t.Errorf("%s imports a feature implementation %q outside host assembly", rel, pkg)
+			case strings.HasPrefix(pkg, modulePrefix+"internal/adapter/features/"):
+				owner := strings.TrimPrefix(pkg, modulePrefix+"internal/adapter/features/")
+				if owner == "repository" {
+					owner = "repo"
+				}
+				if rel != "internal/adapter/features/assemble_"+owner+".go" {
+					t.Errorf("%s imports a feature implementation %q outside host assembly", rel, pkg)
+				}
 			case pkg == modulePrefix+"internal/adapter/features":
 				t.Errorf("%s imports builtin providers; assemble them in the host and inject the registry", rel)
 			case strings.HasPrefix(rel, "internal/core/"):

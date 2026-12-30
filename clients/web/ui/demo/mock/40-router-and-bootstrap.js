@@ -288,6 +288,9 @@
           return json(409, {error: "cannot modify finalized release"});
         }
         const rel = row.release;
+        const issues = typeof body.issues_csv === "string" ? splitCsv(body.issues_csv) : body.included_issues || rel.included_issues || [];
+        const issueError = demoReleaseIssueError(issues, rel.zone || "secure");
+        if (issueError) return issueError;
         if (typeof body.version === "string" && body.version.trim()) rel.version = body.version.trim();
         if (typeof body.title === "string" && body.title.trim()) rel.title = body.title.trim();
         if (typeof body.release_date === "string" && body.release_date.trim()) rel.release_date = body.release_date.trim();
@@ -303,9 +306,7 @@
         if (typeof body.cases_csv === "string") {
           rel.included_cases = body.cases_csv.split(",").map(s => s.trim()).filter(Boolean);
         }
-        if (typeof body.issues_csv === "string") {
-          rel.included_issues = body.issues_csv.split(",").map(s => s.trim()).filter(Boolean);
-        }
+        rel.included_issues = issues;
         rel.state = "planning";
         rel.deployment.deploy_decision_id = "";
         for (const ms of (rel.test_schedule || [])) {
@@ -407,6 +408,10 @@
       }
       const reqWaiveMatch = /^\/api\/releases\/([^/]+)\/request-waive$/.exec(path);
       if (method === "POST" && reqWaiveMatch) return requestDemoMilestoneWaive(decodeURIComponent(reqWaiveMatch[1]), body);
+      if (method === "POST" && path === "/api/releases/validate-issues") {
+        const ids = body.included_issues?.length ? body.included_issues : splitCsv(body.issues_csv);
+        return demoReleaseIssueError(ids, body.zone || "secure") || json(200, {valid:true});
+      }
       if (method === "POST" && path === "/api/releases") return planDemoRelease(body);
       if (method === "POST" && path === "/api/projects") {
         const pid = String(body.project_id || "").trim();
@@ -1145,7 +1150,9 @@
     const zr = zoneFor(role, params);
     if (zr.error) return json(zr.status, {error: zr.error});
     const z = zr.zone;
-    switch (path) {
+    const detail = method === "GET" && path !== "/api/releases/ci" && path.match(/^\/api\/(cases|seats|releases)\/([^/]+)$/);
+    const selectedID = detail ? decodeURIComponent(detail[2]) : "";
+    switch (detail ? "/api/" + detail[1] : path) {
       case "/api/menus": return json(200, menus(role, z));
       case "/api/settings/oidc": return role === "manager" ? json(200,{issuer:state.usersIssuer,client_id:"demo",environment_managed:true}) : json(403,{error:"administrator required"});
       case "/api/users": {
@@ -1247,7 +1254,7 @@
       case "/api/cases": {
         const vaults = state.settings.vaults.filter(v => z === "secure" || v.zone === "open").map(v => ({name: v.name, zone: v.zone}));
         const connectors = state.settings.integrations.filter(i => z === "secure" || i.zone === "open").map(i => ({name: i.name, provider: i.provider, zone: i.zone}));
-        const cList = casesFor(z);
+        const cList = casesFor(z).filter(c => selectedID ? c.case_id === selectedID : !c.archived || params.get("include_archived") === "1");
         const cIdSet = new Set(cList.map(c => c.case_id));
         const issList = byZone(state.issues, z).map(i => ({
           ...i,
@@ -1281,7 +1288,7 @@
         });
       }
       case "/api/seats": {
-        const visibleSeats = byZone(state.seats, z);
+        const visibleSeats = byZone(state.seats, z).filter(s => !selectedID || s.seat_id === selectedID);
         const dossiers = {}, inquiries = {};
         for (const s of visibleSeats) {
           if (state.dossiers[s.seat_id]) dossiers[s.seat_id] = state.dossiers[s.seat_id];
@@ -1390,7 +1397,7 @@
           external_links: linksForCase(c.case_id, z)
         }));
         const cIds = new Set(cList.map(c => c.case_id));
-        const rawRels = state.releases.filter(r => z === "secure" || r.release.zone === "open");
+        const rawRels = state.releases.filter(r => (!selectedID || r.release.release_id === selectedID) && (z === "secure" || r.release.zone === "open"));
         const rIds = new Set(rawRels.map(r => r.release.release_id));
         const iss = byZone(state.issues, z).map(i => ({
           ...i,

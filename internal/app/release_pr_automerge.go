@@ -38,6 +38,9 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	if !ok {
 		return MergeReleasePRsResult{}, fmt.Errorf("release %q not found", releaseID)
 	}
+	if !s.permits(rel.Zone, rel.WorkspaceID, port.ReleaseExecution, port.RepositoryAccess, port.ConnectorAccess) {
+		return MergeReleasePRsResult{}, ErrCapabilityDenied
+	}
 	if rel.PRForbidden() {
 		return MergeReleasePRsResult{}, fmt.Errorf("프로젝트 정책에서 PR 병합을 금지했습니다")
 	}
@@ -543,7 +546,7 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID 
 		return AutoMergeReleasePRsResult{}
 	}
 	rel, ok := rels[releaseID]
-	if !ok {
+	if !ok || !s.permits(rel.Zone, rel.WorkspaceID, port.ReleaseExecution, port.RepositoryAccess, port.ConnectorAccess) {
 		return AutoMergeReleasePRsResult{}
 	}
 	prRep := s.InspectReleasePRs(ctx, rel)

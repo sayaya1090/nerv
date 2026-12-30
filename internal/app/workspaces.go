@@ -54,29 +54,86 @@ func (s *Service) WithWorkspaces(catalog map[string]workspace.Workspace) {
 	s.workspaces = maps.Clone(catalog)
 }
 
-func (s *Service) validateReleaseWorkspace(ctx context.Context, rel delivery.Release) error {
-	if rel.WorkspaceID == "" {
+var ErrReleaseIssueUnavailable = errors.New("release issue unavailable in this workspace or zone")
+
+type UnlinkedReleaseIssues struct {
+	IDs []string
+}
+
+func (e *UnlinkedReleaseIssues) Error() string {
+	return "release issues require an active case: " + strings.Join(e.IDs, ", ") + ". Resolve any pending case proposal and recheck, or remove these issues."
+}
+
+// CheckReleaseIssues is advisory. Plan creation and edits repeat the check on
+// the ledger snapshot used for each conditional write.
+func (s *Service) CheckReleaseIssues(ctx context.Context, wsID string, z zone.Zone, ids []string) error {
+	if !z.Valid() || s.checkZoneAllowedByTier(z) != nil || !s.permits(z, wsID, port.ReleaseExecution) {
+		return ErrReleaseIssueUnavailable
+	}
+	if len(ids) == 0 {
 		return nil
+	}
+	issues, err := s.ListIssues(ctx, z)
+	if err != nil {
+		return ErrReleaseIssueUnavailable
+	}
+	return s.checkReleaseIssues(ctx, wsID, z, ids, issues)
+}
+
+func (s *Service) checkReleaseIssues(ctx context.Context, wsID string, z zone.Zone, ids []string, issues map[string]delivery.Issue) error {
+	ws, found := s.Workspace(wsID)
+	if !z.Valid() || wsID != "" && !found {
+		return ErrReleaseIssueUnavailable
+	}
+	var missing []string
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		iss, ok := issues[id]
+		owner := strings.TrimSpace(iss.WorkspaceID)
+		if !ok || iss.Zone != z || wsID != "" && owner != "" && owner != wsID {
+			return ErrReleaseIssueUnavailable
+		}
+		if strings.TrimSpace(iss.ActiveCaseID) == "" {
+			// Without a linked case, workspace membership must be independently visible.
+			if wsID != "" && !s.IssueBelongsToWorkspace(iss, ws) {
+				return ErrReleaseIssueUnavailable
+			}
+			missing = append(missing, id)
+			continue
+		}
+		c, err := s.LoadCase(ctx, iss.ActiveCaseID)
+		if err != nil || c == nil || c.IsDismissedProposal() || c.Zone != z || wsID != "" && c.WorkspaceID != wsID {
+			return ErrReleaseIssueUnavailable
+		}
+	}
+	// Never return a partial list if any input was inaccessible.
+	if len(missing) > 0 {
+		return &UnlinkedReleaseIssues{IDs: missing}
+	}
+	return nil
+}
+
+func (s *Service) validateReleaseWorkspace(ctx context.Context, rel delivery.Release, snap consistentDeliverySnapshot, requireLinks bool) error {
+	// Legacy unscoped automation can track external issues without a case.
+	// Workspace plans and interactive submissions always require a real link.
+	if rel.WorkspaceID == "" {
+		if !requireLinks {
+			return nil
+		}
+		return s.checkSnapshotIssues(ctx, rel, snap)
 	}
 	ws, ok := s.Workspace(rel.WorkspaceID)
 	if !ok || rel.TargetRepoID != "" && !slices.Contains(ws.Repositories, rel.TargetRepoID) {
 		return errors.New("release repository outside workspace")
 	}
-	caseIDs := append(slices.Clone(rel.IncludedCases), rel.Deployment.DeployCaseID)
-	if len(rel.IncludedIssue) > 0 {
-		issues, err := s.ListIssues(ctx, rel.Zone)
-		if err != nil {
-			return err
-		}
-		for _, id := range rel.IncludedIssue {
-			issue, ok := issues[id]
-			if !ok || issue.ActiveCaseID == "" {
-				return errors.New("release issue outside workspace or zone")
-			}
-			caseIDs = append(caseIDs, issue.ActiveCaseID)
-		}
+	if err := s.checkSnapshotIssues(ctx, rel, snap); err != nil {
+		return err
 	}
-	for _, id := range caseIDs {
+	for _, id := range append(slices.Clone(rel.IncludedCases), rel.Deployment.DeployCaseID) {
 		if id == "" {
 			continue
 		}
@@ -86,6 +143,17 @@ func (s *Service) validateReleaseWorkspace(ctx context.Context, rel delivery.Rel
 		}
 	}
 	return nil
+}
+
+func (s *Service) checkSnapshotIssues(ctx context.Context, rel delivery.Release, snap consistentDeliverySnapshot) error {
+	if len(rel.IncludedIssue) == 0 {
+		return nil
+	}
+	issues := snap.allIssues
+	if rel.Zone == zone.Open {
+		issues = snap.openIssue
+	}
+	return s.checkReleaseIssues(ctx, rel.WorkspaceID, rel.Zone, rel.IncludedIssue, issues)
 }
 
 func (s *Service) HasWorkspaces() bool {

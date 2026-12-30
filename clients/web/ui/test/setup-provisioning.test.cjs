@@ -768,6 +768,27 @@ test('CASE-NERV-1203: v1 stage policy validation, inactive-field omission, diagn
   assert.equal(actionsSpec.milestones[0].workflow, 'ci.yml');
   assert.equal('script' in actionsSpec.milestones[0], false);
 
+  // CASE-NERV-1340: an unprotected private repository requires explicit opt-in.
+  const optedIn = { project_id: 'staging', pr_usage: 'allowed', back_merge_mode: 'case', back_merge_verification: 'nerv_ci' };
+  const incomplete = validateMultiStages([optedIn]);
+  assert.ok(incomplete.errors.some(e => e.fieldId === 'prov-stage-bm-ci-0'));
+  assert.ok(incomplete.errors.some(e => e.fieldId === 'prov-stage-bm-check-0'));
+  const ci = { ...optedIn, back_merge_ci: 'ci.yml', back_merge_check: 'pr-gate' };
+  assert.equal(validateMultiStages([ci]).valid, true);
+  assert.equal(validateMultiStages([{ ...ci, back_merge_mode: 'actions' }]).valid, false);
+  const caseSpec = normalizeStageSpecV1({ ...ci, back_merge_workflow: 'stale.yml' }, {});
+  assert.equal(caseSpec.back_merge_verification, 'nerv_ci');
+  assert.equal(caseSpec.back_merge_ci, 'ci.yml');
+  assert.equal(caseSpec.back_merge_check, 'pr-gate');
+  assert.equal(caseSpec.back_merge_workflow, undefined);
+  assert.equal(normalizeStageSpecV1({ ...ci, back_merge_mode: 'disabled' }, {}).back_merge_verification, undefined);
+  assert.equal(normalizeStageSpecV1({ ...ci, back_merge_verification: 'github' }, {}).back_merge_ci, undefined);
+  assert.equal(normalizeStageSpecV1({ ...actionsSpec, back_merge_verification: 'nerv_ci' }, {}).back_merge_verification, 'nerv_ci');
+  assert.equal(resolveDiagnosticFieldTarget('stages[1].back_merge_verification').fieldId, 'prov-stage-bm-verification-1');
+  for (const code of ['branch_protected', 'nerv_ci_private_required', 'back_merge_environment_unavailable']) {
+    assert.equal(classifyProvisionDiagnostic({ code, status: 'fail' }).statusKind, 'fail');
+  }
+
   // 6. Diagnostic field path mapping (0-based)
   assert.deepEqual(JSON.parse(JSON.stringify(resolveDiagnosticFieldTarget('stages[0].back_merge_check'))), {
     stepId: 'stages', fieldId: 'prov-stage-bm-check-0', openAdvancedIndex: -1,

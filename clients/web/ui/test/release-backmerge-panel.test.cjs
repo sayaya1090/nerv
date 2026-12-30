@@ -17,6 +17,20 @@ const css = fs.readFileSync(CSS_PATH, "utf8");
 const ko = JSON.parse(fs.readFileSync(path.join(I18N_DIR, "language.ko.json"), "utf8"));
 const en = JSON.parse(fs.readFileSync(path.join(I18N_DIR, "language.en.json"), "utf8"));
 
+test("CASE-NERV-1339: back-merge action, countdown and feedback labels exist in both languages", () => {
+  for (const name of ["observe", "retryAction", "observing", "retrying", "remaining", "manual",
+    "cooldown", "contacting", "due", "rateLimit", "stale", "actionError", "retried", "checked"]) {
+    const key = "releases.backMerge." + name;
+    assert.ok(ko[key] && en[key], key);
+    assert.ok(bmPanel.includes('"' + key + '"'), key);
+    if (name === "remaining" || name === "cooldown") {
+      for (const labels of [ko, en]) assert.match(labels[key], /\{0\}/, key);
+    }
+  }
+  assert.equal(ko["releases.backMerge.observe"], "지금 상태 확인");
+  assert.equal(ko["releases.backMerge.retryAction"], "역병합 재시도");
+});
+
 test("CASE-NERV-1182: ReleaseBackmergePanel maps all 8 statuses including ci_running and exposes tracking controls", () => {
   for (const status of ["checking", "waiting", "ci_running", "resolving", "retry", "blocked", "merged", "skipped"]) {
     assert.match(bmPanel, new RegExp(`case "${status}"`), `missing status case: ${status}`);
@@ -77,4 +91,20 @@ test("CASE-NERV-1182: KO/EN i18n keys are symmetric and 30-releases.css styles b
   assert.match(css, /\.rel-backmerge-history/);
   assert.match(css, /\.rel-backmerge-included-mismatch/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
+});
+
+test("CASE-NERV-1340: release plan, project editor and saved policy expose the verification boundary", () => {
+  const form = fs.readFileSync(path.join(RELEASES_DIR, "ReleaseStageForm.java"), "utf8");
+  const plan = fs.readFileSync(path.join(RELEASES_DIR, "ReleasePlanForm.java"), "utf8");
+  assert.match(form, /verification.isEmpty\(\) \? "github" : verification/);
+  assert.match(form, /backFields.put\("back_merge_verification", verificationSelect\)/);
+  assert.match(plan, /verificationSummary\(snapshotPolicy == null \? selectedProj : snapshotPolicy\)/);
+  assert.match(bmPanel, /verificationSummary\(policy\)/);
+  for (const labels of [ko, en]) {
+    assert.ok(labels["releases.bm.github"]);
+    assert.ok(labels["releases.bm.nerv"]);
+    assert.match(labels["releases.bm.warning"], /강제 push|force pushes/);
+    assert.match(labels["releases.bm.warning"], /수동 병합|manual merges/);
+    assert.match(labels["releases.bm.dependencies"], /BACK_MERGE_TOKEN/);
+  }
 });

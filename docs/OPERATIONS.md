@@ -280,6 +280,18 @@ output_tokens = 4096
 - **로컬 자가배포 (`scripts/nerv-self-deploy.sh`)**: `nerv-post-prod` 스테이지의 `script` 모드(`detached = true`) 관문은 머지된 `main` 브랜치를 로컬에 반영한 뒤 GWT 콘솔 변경 시 `assembleConsole`을 실행하고 `nerv`·`nerv-web` 바이너리를 임시 경로에 빌드해 `nerv.prev`·`nerv-web.prev` 백업 후 파일별 원자적 교체·OS 서비스 매니저(`launchd`/`systemd`) 독립 재시작·`/healthz` 헬스체크를 수행합니다. 결과는 `NERV_RECEIPT_PATH` 영수증 파일로 기록되어 재시작 후 자동 정산됩니다.
 - **셀프 호스티드 GitHub Actions 러너**: 비공개 저장소의 Actions 무료 분 한도와 무관하게 안정적으로 검증·배포하기 위해 `.github/workflows/*.yml`(`ci.yml`, `console-demo-pages.yml`, `release-notes.yml`, `release-tag.yml`)은 로컬 셀프 호스티드 러너에서 실행되며, 병렬 실행 충돌 방지를 위해 데모 스모크 서버는 임시(ephemeral) localhost 포트를 동적 할당합니다.
 
+### CASE-449에서 확인한 중단 기준
+
+등록된 launchd 프로그램이 래퍼인데 직접 실행 파일 `nerv-web`과 비교해 사전 점검이 실패했다. 이때 설치 파일을 바꾸거나 가드를 끄지 않는다. 서비스 계정, 등록 라벨, 디렉터리, 실행 인자와 독립 검토한 래퍼 해시를 아래 순서로 대조한다.
+
+| 확보한 증빙 | 판정 |
+|---|---|
+| `check-service` 성공 | 서비스 등록과 실행 경로가 일치한다. 백업·복원과 서비스 정상 여부는 미확인이다. |
+| `nerv.prev`, `nerv-web.prev` 중 하나라도 누락되거나 `nerv.prev.json` 또는 신뢰된 배포의 매니페스트 해시가 없음 | 복원을 중단한다. 현재 설치본 보존이 필요하면 별도 승인 후 아래의 배포 전 기준본 절차를 따른다. |
+| `check-recovery` 성공 | 지정한 배포에 묶인 설치본·백업 쌍을 검증했다. 중단 중 실제 게시, 운영 복원, 재기동 및 트래픽 정상화는 별도 확인한다. |
+
+`run --dry-run`도 상태 디렉터리와 실행 로그를 만들고, 파일 방식에서는 트리거를 실행 중 파일로 옮긴다. 저장소 fetch·정렬로 HEAD나 작업 파일이 바뀔 수 있고 성공 영수증을 기록할 수 있다. 실제 서비스 사전 검사와 빌드·교체·재시작은 건너뛴다. 운영 경로의 읽기 전용 점검에는 아래 두 명령만 사용한다.
+
 **로컬 복구 사전 점검 (#1254)**
 
 서비스를 등록한 사용자로 아래 두 명령을 실행한다. 둘 다 읽기 전용이다. `run --dry-run`은 저장소 정렬과 영수증 쓰기를 수행하므로 이 점검에 사용하지 않는다.
@@ -429,6 +441,16 @@ python3 -B scripts/verify-out-of-band.py "$candidate" "$version" \
 
 ---
 
+### #1299 · 루틴이 자동으로 중지됐을 때
+
+업무 루틴의 실패 원인은 해당 실행 이력에서 확인한다. **설정 → 핵심 정책**(`/settings`)의 **진단 실행 / Run diagnostics**은 노드 환경을 검사한다. 스케줄러의 **즉시 실행 / Run now**은 해당 백그라운드 작업을 시작하므로 업무 루틴을 재개하는 용도로 사용하지 않는다. 워크스페이스에서는 스케줄러 상태가 제공될 때 패널이 표시되며, 즉시 실행에는 스케줄러 관리 권한 또는 워크스페이스 관리자 권한이 필요하다.
+
+**업무 → 루틴**(`/work/routines`)에서 **자동 일시 중지 / Auto-paused** 표시를 확인한다. 연속 실패 한도(`max_consecutive_errors`, 기본 3회)에 도달하면 `enabled=false`, `auto_paused=true`, `last_status=paused`가 되고 다음 실행 시각이 비워진다. 한도 전의 `backoff`는 재시도 대기다.
+
+1. **실행 이력**(`/work/runs`)에서 루틴과 실패 시각으로 실행을 찾는다. 정제된 오류의 단계·코드·조치와 실행 ID를 대조한다. 진단 레코드의 `retry_count`는 이번 실행 전의 실패 횟수다.
+2. 예를 들어 `codex_startup / endpoint_missing`은 모델 요청 전에 실패했다. 해당 open 프로필에 Responses 엔드포인트와 인증 참조가 있는지 점검한다. secure 인증을 복사하지 않는다. 조사 기록에는 원문 stderr, 응답 본문, 프롬프트와 인증값을 넣지 않는다.
+3. 원인을 수정한 뒤 권한 있는 관리자가 루틴을 다시 활성화한다. 다음 실행 시각과 새 실행 ID의 결과를 확인한다. 설정 저장만으로 정상 복구를 판정하지 않는다.
+
 ## 10. 자율 수행 복구·스트림 관측 및 릴리즈 캐시 운영 (`v0.10.19`~`v0.10.23`)
 
 - **자율 수행 중단·시간 초과 시 자동 체크포인트 복구 (`CASE-166`)**:
@@ -481,6 +503,40 @@ python3 -B scripts/verify-out-of-band.py "$candidate" "$version" \
   - 좌측 하단 `#open-node-admin`(`노드 관리`)은 보안 등급·커넥터·원격 피어·클러스터 업그레이드·계정·환경 진단 등 노드 전역 설정으로 즉시 전환하며, 상단 `#scope-context-badge`에서 현재 컨텍스트(`노드 전역 관리` vs `워크스페이스 · <이름>`)를 항상 확인할 수 있습니다.
 - **CLI 서브커맨드 모듈 구조 (`#429`)**:
   - `cmd/nerv`는 `main.go`(부트스트랩·상태·진단), `cmd_seat.go`(컴패니언·런타임), `cmd_case.go`(케이스·허브·Pact·이슈), `cmd_release.go`(릴리즈·동기화·결정·사용량)로 분리되어 유지보수됩니다.
+
+### open Codex 리서처 루틴의 인증과 복구
+
+수동 실행과 예약 실행 모두 루틴의 구역과 담당 컴패니언을 조회하고, 실행 시점의 `endpoint_profile` 이름을 현재 설정에서 찾습니다. 같은 이름의 프로필이 없으면 실패합니다. `endpoint_missing`만으로 운영 설정이 비어 있었는지, 등록한 프로필이 실행기에 전달되지 않았는지는 알 수 없습니다. 루틴의 컴패니언 ID·구역, 컴패니언의 프로필 이름, 해당 노드가 로드한 프로필의 이름·구역·인증 방식을 순서대로 대조하세요. 인증값은 수집하지 마세요.
+
+[공식 로그인 안내](https://developers.openai.com/codex/auth)와 [비대화형 실행](https://developers.openai.com/codex/noninteractive)에 따르면 최초 ChatGPT 로그인은 사용자 인증이 필요하고 이후 CLI가 저장된 로그인을 재사용할 수 있습니다. open 루틴에서는 호스트 로그인 파일 복사와 호스트 `codex_oauth`를 허용하지 않습니다. **이미 ChatGPT 인증을 관리하는 open 전용 서비스가 있는 경우** [App Server](https://developers.openai.com/codex/app-server)의 실험적 `chatgptAuthTokens` 방식으로 연결할 수 있습니다. Codex CLI 0.180.0에서 프로토콜을 확인했습니다. 구독에서 해당 모델을 사용할 수 있어야 합니다.
+
+1. 관리자가 별도 인증 서비스에서 open 계정의 최초 로그인과 컴패니언·프로필 연결을 승인합니다. NERV는 아래 소켓의 클라이언트만 제공합니다. 일반 `codex login`만으로 이 소켓이 생성되지는 않습니다. 서비스가 없으면 별도 Responses 프로필과 명시적인 `auth_env`를 선택할 수 있습니다. 구독 실패 시 API 키로 자동 전환하지 않습니다.
+2. 코디네이터에만 `NERV_OPEN_CODEX_BROKER_SOCKET`을 설정합니다. 심볼릭 링크가 없는 절대 경로, 코디네이터와 같은 UID 소유의 전용 디렉터리(0700)와 Unix 소켓을 사용합니다. 작업 디렉터리·세션 홈 밖에 두세요. 매 연결에서 JSON 한 줄로 `{"zone":"open","profile":"omc-open","seat_id":"harness-researcher","refresh":false}`를 보냅니다. 서비스는 이 조합의 승인과 유효기간을 확인하고 `status=chatgpt`, `accessToken`(단기 JWT), `chatgptAccountId`, `expiresAt`(Unix 초)을 JSON 객체로 반환합니다. 실패 시 `status`만 `missing`, `expired`, `revoked` 중 하나로 반환합니다. 5초 내 32 KiB 이하로 응답하세요. 요청·응답 본문을 기록하지 마세요.
+3. 노드의 **모델 엔드포인트 프로필**에서 아래처럼 설정합니다. 필요한 조사 도메인은 별도 검토 후 허용 목록에 추가하세요. 컴패니언의 실행기를 `codex`, 구역을 `open`, `endpoint_profile`을 `omc-open`으로 명시합니다. OS 샌드박스가 켜진 로컬 상주 app-server가 필요합니다. 원격 A2A 및 일회성 실행은 지원하지 않습니다.
+
+```toml
+[endpoints.omc-open]
+zone = "open"
+harnesses = ["codex"]
+auth_mode = "open_codex_chatgpt"
+fallback_model = "gpt-5" # 예시. 구독에서 지원하는 컴패니언 모델명으로 교체
+allowed_domains = ["chatgpt.com"]
+approved_for_secure = false
+capabilities = ["web_egress"]
+```
+
+4. 최초 스레드 생성 전과 각 턴 직전에 연결을 확인합니다. App Server가 인증 갱신을 요청하면 같은 계정으로 `refresh=true`를 보내 새 토큰을 받습니다. 연결 해제는 인증 서비스에서 처리합니다. 즉시 중단이 필요하면 실행 중인 작업도 중단하세요.
+5. 승인된 open 환경에서 기존 산출물 버전을 기록하고 수동 실행의 성공 상태와 새 버전의 원본 실행 ID를 대조하세요. 자동 중지된 루틴은 원인 조치 후 다시 활성화하고 다음 예약 시각에 다른 실행 ID와 추가 버전이 생기는지 확인하세요. 격리 테스트에서 사용하는 `ai-oh-my-codemate`와 `research/harness/omc-trends`는 예시입니다.
+
+| 진단 코드 | 확인할 사항 |
+|---|---|
+| `endpoint_missing`, `endpoint_invalid` | 프로필 연결과 Responses URL 형식 |
+| `domain_denied` | 실제 호스트와 허용 도메인 일치 여부. 구독에는 `chatgpt.com` 필수 |
+| `subscription_missing`, `broker_unavailable` | 전용 소켓 설정과 서비스 상태·소유자·권한, 컴패니언 연결 |
+| `auth_expired`, `auth_revoked` | 각각 인증 갱신 또는 운영자의 재연결 승인 |
+| `auth_unsupported` | 실행기·구역·인증 방식 조합과 CLI 프로토콜 지원 여부 |
+| `auth_missing`, `auth_denied` | 명시한 인증 환경변수 유무 또는 제공자의 401·403 응답. 응답 코드만으로 만료를 단정하지 않음 |
+| `sqlite_open_failed`, `sqlite_init_failed` | 인증과 별도로 격리 홈의 DB 권한과 저장 공간 확인 |
 
 ## 13. 업무 조회 전환과 복구
 

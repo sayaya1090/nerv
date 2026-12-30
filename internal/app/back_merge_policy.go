@@ -94,6 +94,11 @@ func (s *Service) pinBackMerge(ctx context.Context, r *delivery.Release) error {
 	if _, ok := c.(port.BranchComparator); !ok {
 		return errors.New("원격 브랜치 비교 기능이 필요합니다")
 	}
+	if policy.BackMergeVerification == delivery.BackMergeNervCI && policy.BackMergeMode == "case" {
+		if _, ok := c.(port.BackMergeCIVerifier); !ok {
+			return errors.New("케이스 역병합에 PR별 NERV CI 검증 커넥터가 필요합니다")
+		}
+	}
 	if policy.BackMergeMode == "actions" {
 		a, ok := c.(port.BackMergeActions)
 		if !ok {
@@ -132,10 +137,10 @@ func gateMatches(r delivery.Release, m delivery.BackMergeMilestone) bool {
 	}
 	if r.BackMergePolicy == nil {
 		if r.Policy != nil {
-			return r.Policy.BackMerge != nil
+			return m.Verification == "" && r.Policy.BackMerge != nil
 		}
-		return binding == delivery.LegacyBackMergePolicy(m.Connector)
+		return m.Verification == "" && binding == delivery.LegacyBackMergePolicy(m.Connector)
 	}
 	p := r.BackMergePolicy
-	return p.BackMergeMode == "actions" && p.Validate() == nil && p.Repo == m.Repo && p.Connector == m.Connector && p.Base == r.EffectiveBaseBranch() && p.Base == m.BaseBranch && p.Branch == r.EffectiveReleaseBranch() && p.Branch == m.Branch && p.BackMergeWorkflow == m.Workflow && p.BackMergeCI == m.CIWorkflow && p.BackMergeCheck == m.RequiredCheck && p.BackMergeMethod == m.MergeMethod
+	return p.BackMergeVerification == m.Verification && p.BackMergeMode == "actions" && p.Validate() == nil && p.Repo == m.Repo && p.Connector == m.Connector && p.Base == r.EffectiveBaseBranch() && p.Base == m.BaseBranch && p.Branch == r.EffectiveReleaseBranch() && p.Branch == m.Branch && p.BackMergeWorkflow == m.Workflow && p.BackMergeCI == m.CIWorkflow && p.BackMergeCheck == m.RequiredCheck && p.BackMergeMethod == m.MergeMethod
 }

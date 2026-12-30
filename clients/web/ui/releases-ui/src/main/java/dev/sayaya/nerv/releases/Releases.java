@@ -67,6 +67,8 @@ public class Releases implements EntryPoint {
     final BehaviorSubject<String> draftRelDate$ = BehaviorSubject.behavior("");
     final BehaviorSubject<String> draftRelRollback$ = BehaviorSubject.behavior("");
     final BehaviorSubject<String> draftRelBranch$ = BehaviorSubject.behavior("");
+    String draftIssuesCsv;
+    String draftCasesCsv;
     boolean draftRelBranchManual = false;
     final Set<String> selectedCases = new LinkedHashSet<>();
 
@@ -79,9 +81,12 @@ public class Releases implements EntryPoint {
         draftRelRollback$.next("");
         draftRelBranch$.next("");
         draftRelBranchManual = false;
+        draftIssuesCsv = null;
+        draftCasesCsv = null;
     }
     String selectedRepo = "";
     String selectedGraphStage = "";
+    boolean canManageBackMerge;
     String selectedGraphReleaseId = "";
     final BehaviorSubject<String> selectedStage$ = BehaviorSubject.behavior("");
     final BehaviorSubject<String> selectedRelease$ = BehaviorSubject.behavior("");
@@ -111,7 +116,12 @@ public class Releases implements EntryPoint {
         if (all) {
             releaseScopeAll = true;
             handledDeepLinkReleaseId = "";
-            if (syncUrl) Releases.currentGateway.syncURL("/releases?scope=all", false);
+            // A direct release link loads only that release. Re-enter the board
+            // to restore the complete authorized scope before rendering "all".
+            if (syncUrl) {
+                Releases.currentGateway.go("/releases?scope=all");
+                return;
+            }
             if (!lastSource.isEmpty()) render(lastSource, "");
             return;
         }
@@ -119,7 +129,10 @@ public class Releases implements EntryPoint {
         if (clean.isEmpty()) return;
         // Resolve the stage exactly as on direct navigation.
         handledDeepLinkReleaseId = "";
-        if (syncUrl) Releases.currentGateway.syncURL("/releases/" + URL.encodePathSegment(clean), false);
+        if (syncUrl) {
+            Releases.currentGateway.go("/releases/" + URL.encodePathSegment(clean));
+            return;
+        }
         if (!lastSource.isEmpty()) render(lastSource, clean);
     }
 
@@ -363,6 +376,9 @@ public class Releases implements EntryPoint {
         lastSource = source;
         lastDetail = detail == null ? "" : detail;
         JSONObject payload = parse(source);
+        // Workspace operators can run tests but back-merge actions require an admin.
+        canManageBackMerge = Releases.currentGateway.canManage() &&
+                (payload.get("can_manage_workspace_targets") == null || bool(payload, "can_manage_workspace_targets"));
         seatNames = obj(payload, "seat_names");
         List<JSONObject> releases = objects(payload, "releases");
         List<JSONObject> issues = objects(payload, "issues");
@@ -663,10 +679,6 @@ public class Releases implements EntryPoint {
             }
             Element chk = chip.querySelector(".rel-case-chip-check");
             if (chk != null) chk.textContent = isSel ? "✓" : "○";
-        }
-        Element casesEl = DomGlobal.document.getElementById("new-rel-cases");
-        if (casesEl != null && !selectedCases.isEmpty()) {
-            setFieldValue((HTMLElement) casesEl, String.join(", ", selectedCases));
         }
     }
 

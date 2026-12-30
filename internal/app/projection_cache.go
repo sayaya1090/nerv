@@ -28,6 +28,7 @@ type ledgerRootProvider interface {
 // and per-zone Global Release streams so read-heavy endpoints avoid replaying from seq=0
 // on every request while remaining safe against truncation, store replacement, and caller mutation.
 type ledgerProjectionCache struct {
+	decisions decisionCache
 	caseMu    sync.RWMutex
 	caseStore port.LedgerStore
 	cases     map[string]*caseProjectionEntry
@@ -38,6 +39,7 @@ type ledgerProjectionCache struct {
 }
 
 type caseProjectionEntry struct {
+	cursor      port.LedgerCursor
 	mu          sync.Mutex
 	lastSeq     int64
 	fileSize    int64
@@ -48,6 +50,7 @@ type caseProjectionEntry struct {
 }
 
 type zoneReleaseProjectionEntry struct {
+	cursor      port.LedgerCursor
 	mu          sync.Mutex
 	lastSeq     int64
 	fileSize    int64
@@ -135,6 +138,7 @@ func (s *Service) globalLedgerFileSize(targetZone zone.Zone) (int64, bool) {
 }
 
 func (e *caseProjectionEntry) clearLocked() {
+	e.cursor = port.LedgerCursor{}
 	e.lastSeq = 0
 	e.fileSize = 0
 	e.hasFileSize = false
@@ -144,6 +148,7 @@ func (e *caseProjectionEntry) clearLocked() {
 }
 
 func (e *zoneReleaseProjectionEntry) clearLocked() {
+	e.cursor = port.LedgerCursor{}
 	e.lastSeq = 0
 	e.fileSize = 0
 	e.hasFileSize = false
@@ -160,26 +165,51 @@ func (s *Service) loadCaseProjected(ctx context.Context, caseID string, withEven
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 
-	curSize, hasSize := s.caseLedgerFileSize(caseID)
-	if entry.hasFileSize && (!hasSize || curSize < entry.fileSize) {
-		entry.clearLocked()
-	}
-
-	delta, err := s.store.ReadCase(ctx, caseID, entry.lastSeq)
-	if err != nil {
+	if err := s.syncCaseLocked(ctx, caseID, entry); err != nil {
 		return nil, nil, err
 	}
-	// Detect sequence reversal (e.g. store reset or rewritten stream) and rebuild cleanly from seq=0.
-	if entry.lastSeq > 0 && len(delta) > 0 && delta[0].Seq > 0 && delta[0].Seq <= entry.lastSeq {
-		entry.clearLocked()
-		delta, err = s.store.ReadCase(ctx, caseID, 0)
-		if err != nil {
-			return nil, nil, err
-		}
+	outCase := cloneCase(entry.projected)
+	if !withEvents {
+		return outCase, nil, nil
 	}
+	return outCase, slices.Clone(entry.rawEvents), nil
+}
 
+func (s *Service) syncCaseLocked(ctx context.Context, caseID string, entry *caseProjectionEntry) error {
+	var delta []ledger.Event
+	var err error
+	var cursor port.LedgerCursor
+	if store, ok := s.store.(port.DeltaLedger); ok {
+		delta, cursor, err = store.ReadCaseDelta(ctx, caseID, entry.cursor)
+		if err != nil {
+			return err
+		}
+		if cursor.Generation != entry.cursor.Generation {
+			entry.clearLocked()
+		}
+	} else {
+		curSize, hasSize := s.caseLedgerFileSize(caseID)
+		if entry.hasFileSize && (!hasSize || curSize < entry.fileSize) {
+			entry.clearLocked()
+		}
+
+		delta, err = s.store.ReadCase(ctx, caseID, entry.lastSeq)
+		if err != nil {
+			return err
+		}
+		// Detect sequence reversal (e.g. store reset or rewritten stream) and rebuild cleanly from seq=0.
+		if entry.lastSeq > 0 && len(delta) > 0 && delta[0].Seq > 0 && delta[0].Seq <= entry.lastSeq {
+			entry.clearLocked()
+			delta, err = s.store.ReadCase(ctx, caseID, 0)
+			if err != nil {
+				return err
+			}
+		}
+
+		entry.fileSize, entry.hasFileSize = curSize, hasSize
+	}
 	if entry.projected == nil && len(delta) == 0 {
-		return nil, nil, fmt.Errorf("case %q not found", caseID)
+		return fmt.Errorf("case %q not found", caseID)
 	}
 
 	if len(delta) > 0 {
@@ -201,7 +231,7 @@ func (s *Service) loadCaseProjected(ctx context.Context, caseID string, withEven
 			var applyErr error
 			c, applyErr = applyCaseLedgerEvent(caseID, c, passed, ev)
 			if applyErr != nil {
-				return nil, nil, applyErr
+				return applyErr
 			}
 			if ev.Seq > maxSeq {
 				maxSeq = ev.Seq
@@ -212,21 +242,12 @@ func (s *Service) loadCaseProjected(ctx context.Context, caseID string, withEven
 		entry.rawEvents = append(entry.rawEvents, delta...)
 		entry.lastSeq = maxSeq
 	}
-	if hasSize {
-		entry.fileSize = curSize
-		entry.hasFileSize = true
-	}
+	entry.cursor = cursor
 
 	if entry.projected == nil {
-		return nil, nil, fmt.Errorf("case %q not found or missing case.opened event", caseID)
+		return fmt.Errorf("case %q not found or missing case.opened event", caseID)
 	}
-	outCase := cloneCase(entry.projected)
-	if !withEvents {
-		return outCase, nil, nil
-	}
-	outEvs := make([]ledger.Event, len(entry.rawEvents))
-	copy(outEvs, entry.rawEvents)
-	return outCase, outEvs, nil
+	return nil
 }
 
 func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[string]bool, ev ledger.Event) (*caseflow.Case, error) {
@@ -556,21 +577,36 @@ func (s *Service) syncZoneReleaseCache(ctx context.Context, readerZone, targetZo
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 
-	curSize, hasSize := s.globalLedgerFileSize(targetZone)
-	if entry.hasFileSize && (!hasSize || curSize < entry.fileSize) {
-		entry.clearLocked()
-	}
-
-	delta, err := s.store.ReadGlobal(ctx, readerZone, targetZone, entry.lastSeq)
-	if err != nil {
-		return nil, err
-	}
-	if entry.lastSeq > 0 && len(delta) > 0 && delta[0].Seq > 0 && delta[0].Seq <= entry.lastSeq {
-		entry.clearLocked()
-		delta, err = s.store.ReadGlobal(ctx, readerZone, targetZone, 0)
+	var delta []ledger.Event
+	var cursor port.LedgerCursor
+	var err error
+	if store, ok := s.store.(port.DeltaLedger); ok {
+		delta, cursor, err = store.ReadGlobalDelta(ctx, readerZone, targetZone, entry.cursor)
 		if err != nil {
 			return nil, err
 		}
+		if cursor.Generation != entry.cursor.Generation {
+			entry.clearLocked()
+		}
+	} else {
+		curSize, hasSize := s.globalLedgerFileSize(targetZone)
+		if entry.hasFileSize && (!hasSize || curSize < entry.fileSize) {
+			entry.clearLocked()
+		}
+
+		delta, err = s.store.ReadGlobal(ctx, readerZone, targetZone, entry.lastSeq)
+		if err != nil {
+			return nil, err
+		}
+		if entry.lastSeq > 0 && len(delta) > 0 && delta[0].Seq > 0 && delta[0].Seq <= entry.lastSeq {
+			entry.clearLocked()
+			delta, err = s.store.ReadGlobal(ctx, readerZone, targetZone, 0)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		entry.fileSize, entry.hasFileSize = curSize, hasSize
 	}
 
 	if len(delta) > 0 {
@@ -601,10 +637,7 @@ func (s *Service) syncZoneReleaseCache(ctx context.Context, readerZone, targetZo
 		entry.releases = nextRels
 		entry.lastSeq = maxSeq
 	}
-	if hasSize {
-		entry.fileSize = curSize
-		entry.hasFileSize = true
-	}
+	entry.cursor = cursor
 
 	out := make(map[string]delivery.Release, len(entry.releases))
 	for id, rel := range entry.releases {
