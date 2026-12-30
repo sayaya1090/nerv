@@ -3,12 +3,12 @@ const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const actions = require("../../../../docs/guide-actions.json");
 const url = process.argv[2];
-async function open(browser, id, mobile=false, viewer=false) {
+async function open(browser, id, mobile=false, viewer=false, release=null) {
   const page = await browser.newPage({locale:"ko-KR", viewport:mobile ? {width:390,height:844}:{width:1440,height:960}});
   page.setDefaultTimeout(10000);
   page.on("pageerror", e=>console.error(e.message));
   await page.goto(url);
-  await page.evaluate(({id,viewer})=>{
+  await page.evaluate(({id,viewer,release})=>{
     const Socket = window.WebSocket;
     window.acks=[];
     window.writes=[];
@@ -44,7 +44,10 @@ async function open(browser, id, mobile=false, viewer=false) {
         const body=await res.json();
         const row=body.releases.find(r=>r.release.release_id==="REL-2026.12.01");
         row.release.target_ids=["orders-staging","orders-api"];
-        row.back_merge={status:"pending"};
+        if (release) {
+          Object.assign(row.release, release);
+          row.back_merge = release.back_merge_milestone;
+        } else row.back_merge={status:"pending"};
         row.stage_readiness={"orders-staging":{ready:true},"orders-api":{ready:false}};
         // Independent production target awaiting an approval request.
         body.projects.find(project=>project.project_id==="orders-api").upstream_targets=[];
@@ -59,7 +62,7 @@ async function open(browser, id, mobile=false, viewer=false) {
       }
       return res;
     };
-  },{id,viewer});
+  },{id,viewer,release});
   await page.getByText(viewer ? "열람자로 체험" : "관리자로 체험",{exact:true}).click();
   await page.locator(".dash-actions").waitFor();
   await page.waitForFunction(()=>window.demoSocket?.readyState===1);
@@ -77,7 +80,7 @@ async function ask(page){
 async function guide(page,cmd) {
   const seq=await page.evaluate(cmd=>{
     const guide_seq=window.acks.length+1;
-    window.demoSocket._deliver({...window.frame,guide_seq,commands:[{...cmd,command_id:"cmd"+guide_seq}]});
+    window.demoSocket._deliver({...window.frame,guide_seq,commands:[{...cmd,command_id:cmd.command_id || "cmd"+guide_seq}]});
     return guide_seq;
   },cmd);
   await page.waitForFunction(seq=>window.acks.length===seq,seq);
@@ -228,4 +231,5 @@ async function run(){
     }
   } finally {await browser.close();}
 }
-run().catch(err=>{console.error(err);process.exitCode=1});
+module.exports={open,ask,guide};
+if (require.main===module) run().catch(err=>{console.error(err);process.exitCode=1});
