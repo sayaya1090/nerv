@@ -20,6 +20,7 @@ const packagePrefix = "/api/packages/"
 var packageRoute = regexp.MustCompile(`^/plugins/[a-z][a-z0-9-]*$`)
 
 type PackageInfo struct {
+	CommandPath   string             `json:"command_path,omitempty"`
 	FallbackTitle string             `json:"fallback_title"`
 	APIPath       string             `json:"api_path"`
 	BundlePath    string             `json:"bundle_path"`
@@ -50,9 +51,24 @@ func (s *Server) RegisterPackages(ps ...port.BuiltinPackage) error {
 	for _, p := range s.packages {
 		routes[p.info.Route] = true
 	}
+	owners := make(map[string]string)
 	ds := make([]c.Descriptor, 0, len(ps))
 	for _, p := range ps {
 		d := p.Feature
+		if path := p.CommandPath; path != "" {
+			if path != genericStagesPath || !slices.Contains(d.Permissions, "stage.write") {
+				return c.ErrInvalid
+			}
+			if prior := s.packageOwners[path]; prior != "" && prior != d.ID || owners[path] != "" {
+				return c.ErrDuplicate
+			}
+			owners[path] = d.ID
+		}
+		for path, owner := range s.packageOwners {
+			if owner == d.ID && path != p.CommandPath {
+				return c.ErrInvalid
+			}
+		}
 		if p.BundleVersion != d.Version {
 			return c.ErrVersion
 		}
@@ -68,7 +84,7 @@ func (s *Server) RegisterPackages(ps ...port.BuiltinPackage) error {
 			}
 		}
 		for _, permission := range d.Permissions {
-			if permission != "workspace.read" && permission != "case.read" {
+			if permission != "workspace.read" && permission != "case.read" && !(permission == "stage.write" && p.CommandPath == genericStagesPath) {
 				return c.ErrInvalid
 			}
 		}
@@ -82,6 +98,13 @@ func (s *Server) RegisterPackages(ps ...port.BuiltinPackage) error {
 	if err != nil {
 		return err
 	}
+	// Ownership survives removal to prevent fallback to legacy access.
+	if s.packageOwners == nil {
+		s.packageOwners = map[string]string{}
+	}
+	for path, id := range owners {
+		s.packageOwners[path] = id
+	}
 	if s.packages == nil {
 		s.packages = map[string]registeredPackage{}
 	}
@@ -92,7 +115,7 @@ func (s *Server) RegisterPackages(ps ...port.BuiltinPackage) error {
 		if title == "" {
 			title = id
 		}
-		info := PackageInfo{FallbackTitle: title, APIPath: prefix + "read", BundlePath: prefix + "bundle.js", Route: p.Route, Scopes: p.Scopes, DataVersion: p.DataVersion}
+		info := PackageInfo{CommandPath: p.CommandPath, FallbackTitle: title, APIPath: prefix + "read", BundlePath: prefix + "bundle.js", Route: p.Route, Scopes: p.Scopes, DataVersion: p.DataVersion}
 		s.packages[id] = registeredPackage{epochs[id], info, p.BundleJS, p.Read}
 	}
 	return nil
@@ -125,6 +148,9 @@ func (s *Server) unregisterPackageLocked(id string) bool {
 func (s *Server) packageAccess(r *http.Request, scope port.FeatureScope, id string) (registeredPackage, string) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
+	return s.packageAccessLocked(r, scope, id)
+}
+func (s *Server) packageAccessLocked(r *http.Request, scope port.FeatureScope, id string) (registeredPackage, string) {
 	p, ok := s.packages[id]
 	store, available := s.store.(port.FeatureSettingsStore)
 	approval := s.featureApprovals[approvalKey{scope, id}]
@@ -180,6 +206,15 @@ func (s *Server) handlePackage(w http.ResponseWriter, r *http.Request, wc worksp
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	switch resource {
+	case "module-session":
+		// Native import() cannot send X-Nerv-Token. Only a manager authenticated
+		// by header can exchange it for a narrowly scoped module cookie.
+		if version == "" || requestSession(r) != nil || r.Header.Get("X-Nerv-Token") == "" || s.authenticate(r) != privSecureManager {
+			writeJSONError(w, 403, "module session denied")
+			return
+		}
+		s.issueModuleCookie(w, r, p.info.BundlePath)
+		writeNoStoreJSON(w, 200, map[string]bool{"ready": true})
 	case "bundle.js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Write([]byte(p.bundle))

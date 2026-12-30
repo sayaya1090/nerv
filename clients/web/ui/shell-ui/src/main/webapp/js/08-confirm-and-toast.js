@@ -597,6 +597,7 @@
   }
   function endSession(message = "", opts = {}) {
     epoch++;
+    if (typeof workspacePackages !== "undefined") workspacePackages.clear();
     sessionEnd$?.next("endSession");
     managerActionQueue.length = 0;
     managerActionNeedsRefresh = false;

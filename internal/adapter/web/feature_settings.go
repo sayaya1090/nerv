@@ -53,7 +53,7 @@ func (s *Server) SetFeatureApproval(scope port.FeatureScope, id string, permissi
 	grants := map[string]bool{}
 	for _, p := range permissions {
 		switch p {
-		case "workspace.read", "case.read":
+		case "workspace.read", "case.read", "stage.write":
 			grants[p] = true
 		default:
 			return app.ErrCapabilityDenied
@@ -124,11 +124,13 @@ func (s *Server) featureView(scope port.FeatureScope, mode string, admin bool, d
 		if !ok {
 			continue
 		}
+		commandPath := ""
 		dataVersion := 0
 		if f.Package != nil {
+			commandPath = f.Package.CommandPath
 			dataVersion = f.Package.DataVersion
 		}
-		if v.DataVersion != dataVersion || v.Version != f.Version || !f.ValidOptions(v.Selection.Options) {
+		if v.CommandPath != commandPath || v.DataVersion != dataVersion || v.Version != f.Version || !f.ValidOptions(v.Selection.Options) {
 			f.Configurable = false
 			f.EffectiveState = "blocked"
 			f.Reasons = []CapabilityDiagnostic{{Code: "migration_required", Message: "Configuration migration required."}}
@@ -236,6 +238,7 @@ func (s *Server) resolveFeatureRequest(w http.ResponseWriter, r *http.Request, s
 					if v.Version == "" {
 						v.Version = f.Version
 						v.DataVersion = f.Package.DataVersion
+						v.CommandPath = f.Package.CommandPath
 						saved.Features[f.ID] = v
 					}
 				}

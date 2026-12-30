@@ -22,6 +22,7 @@ type ProviderSettings struct {
 // The active provider set selects an independent configuration profile.
 // Approval and user credentials never enter this record.
 type FeatureSettings struct {
+	CommandPath string                      `json:"command_path,omitempty"`
 	DataVersion int                         `json:"data_version,omitempty"`
 	Version     string                      `json:"version"`
 	Revision    uint64                      `json:"revision"`

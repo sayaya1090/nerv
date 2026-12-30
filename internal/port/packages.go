@@ -20,6 +20,7 @@ type PackageScopes struct {
 // Read receives only the authenticated scope. It must be read-only.
 type BuiltinPackage struct {
 	Feature       capability.Descriptor
+	CommandPath   string
 	Route         string
 	Scopes        PackageScopes
 	DataVersion   int
