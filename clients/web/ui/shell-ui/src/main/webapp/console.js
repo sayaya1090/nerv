@@ -9332,6 +9332,25 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       });
     }
 
+    function sortUpcomingItems(items) {
+      if (!Array.isArray(items) || items.length < 2) return items;
+      return items
+        .map((item, idx) => ({ item, idx }))
+        .sort((a, b) => {
+          const qa = Number(a.item?.queue_position);
+          const qb = Number(b.item?.queue_position);
+          const hasQa = Number.isFinite(qa) && qa > 0;
+          const hasQb = Number.isFinite(qb) && qb > 0;
+          if (hasQa !== hasQb) return hasQa ? -1 : 1;
+          if (hasQa && hasQb && qa !== qb) return qa - qb;
+          const ra = a.item?.kind === "routine" ? 1 : 0;
+          const rb = b.item?.kind === "routine" ? 1 : 0;
+          if (ra !== rb) return ra - rb;
+          return a.idx - b.idx;
+        })
+        .map(entry => entry.item);
+    }
+
     function deduplicateBuckets(wl) {
       const rawCurrent = Array.isArray(wl?.current_work) ? wl.current_work.filter(x => x && typeof x === "object") : [];
       const rawRecent = Array.isArray(wl?.recent_work) ? wl.recent_work.filter(x => x && typeof x === "object") : [];
@@ -9366,13 +9385,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         upcomingItems.push(item);
       }
+      const sortedUpcomingItems = sortUpcomingItems(upcomingItems);
       const rawRecentTotal = Math.max(rawRecent.length, Number(wl?.recent_total) || 0);
       const rawUpcomingTotal = Math.max(rawUpcoming.length, Number(wl?.upcoming_total) || 0);
       return {
-        upcomingItems,
+        upcomingItems: sortedUpcomingItems,
         currentItems,
         recentItems,
-        upcomingTotal: Math.max(upcomingItems.length, rawUpcomingTotal - removedUpcoming),
+        upcomingTotal: Math.max(sortedUpcomingItems.length, rawUpcomingTotal - removedUpcoming),
         recentTotal: Math.max(recentItems.length, rawRecentTotal - removedRecent)
       };
     }

@@ -496,6 +496,20 @@ func (s *Server) buildCompanionWorkloads(
 			}
 			return strings.Compare(a.At, b.At)
 		})
+		slices.SortStableFunc(acc.upcomingCases, func(a, b companionWorkloadItem) int {
+			hasA := a.QueuePosition > 0
+			hasB := b.QueuePosition > 0
+			if hasA != hasB {
+				if hasA {
+					return -1
+				}
+				return 1
+			}
+			if hasA && hasB && a.QueuePosition != b.QueuePosition {
+				return a.QueuePosition - b.QueuePosition
+			}
+			return 0
+		})
 		upcoming := make([]companionWorkloadItem, 0, len(acc.upcomingCases)+len(acc.upcomingRoutines))
 		for _, item := range acc.upcomingCases {
 			if item.Kind == WorkloadItemKindCase && item.ID != "" {
