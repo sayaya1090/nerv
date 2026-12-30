@@ -11,8 +11,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def verify(root, tmp):
     target = root / "internal/adapter/web"
-    if not (root / "internal/adapter/documentapproval/package.go").is_file():
-        sys.exit("BLOCKED: document-approval package missing from candidate")
+    # Check the candidate itself, even when the matrix runs from another checkout.
+    required_inputs = (
+        "internal/adapter/documentapproval/package.go",
+        "internal/adapter/documentapproval/bundle.mjs",
+        "internal/adapter/web/document_package_test.go",
+        "clients/web/ui/test/document-package.cjs",
+    )
+    missing = [name for name in required_inputs if not (root / name).is_file()]
+    if missing:
+        sys.exit("BLOCKED: document-approval package missing from candidate. "
+                 "Include #1289 before running the integrated matrix. Missing: " + ", ".join(missing))
     subprocess.run(["go", "test", "-count=1", "-v", "./internal/port",
                     "./internal/adapter/store/jsonl", "-run", "^Test(PackageNamespaceIsolation|FeatureSettingsCAS)$"],
                    cwd=root, check=True)
