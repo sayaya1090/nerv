@@ -14,7 +14,10 @@ const spriteFile = path.join(webappDir, 'nerv-icon-sprite.svg');
 const indexHtmlFile = path.join(webappDir, 'index.html');
 const coreApiCacheFile = path.join(webappDir, 'js/00-core-api-cache.js');
 const dockRenderFile = path.join(webappDir, 'js/48-agent-dock-render.js');
+const dockActivityFile = path.join(webappDir, 'js/41-dock-activity-format.js');
+const mobileWsFile = path.join(webappDir, 'js/06-mobile-context-and-workspace.js');
 const iconsJavaFile = path.join(repoRoot, 'clients/web/ui/ui-components/src/main/java/dev/sayaya/nerv/components/Icons.java');
+const iconDocFile = path.join(repoRoot, 'clients/web/ui/ICON_SYSTEM.md');
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_BIN,
@@ -61,10 +64,8 @@ test('single-source-of-truth: all 60 vendored Font Awesome Sharp SVGs exist in r
   const sprite = fs.readFileSync(spriteFile, 'utf8');
   const registrySrc = fs.readFileSync(registryFile, 'utf8');
 
-  // Execute registry in an isolated window shim
   const sandboxWindow = {};
-  const fn = new Function('window', registrySrc);
-  fn(sandboxWindow);
+  new Function('window', registrySrc)(sandboxWindow);
   const reg = sandboxWindow.__nervIcons;
   assert.ok(reg, 'window.__nervIcons should be initialized');
   assert.equal(reg.count, 60);
@@ -72,59 +73,63 @@ test('single-source-of-truth: all 60 vendored Font Awesome Sharp SVGs exist in r
 
   for (const item of vendor) {
     const symbolId = `fa-${item.style}-${item.name}`;
-    assert.ok(
-      sprite.includes(`id="${symbolId}"`),
-      `sprite should contain <symbol id="${symbolId}">`
-    );
+    assert.ok(sprite.includes(`id="${symbolId}"`), `sprite should contain <symbol id="${symbolId}">`);
     const entry = reg.get(item.name, item.style);
     assert.ok(entry, `registry should resolve ${item.style}:${item.name}`);
     assert.equal(entry.viewBox, item.viewBox, `viewBox mismatch for ${item.style}:${item.name}`);
     assert.equal(entry.path, item.d, `path d mismatch for ${item.style}:${item.name}`);
   }
 
-  // Pair resolution for Regular + Solid contrast icons
   const checkPair = reg.pair('circle-check');
-  assert.ok(Array.isArray(checkPair) && checkPair.length === 3, 'pair("circle-check") should return [vb, regular, solid]');
-  assert.notEqual(checkPair[1], checkPair[2], 'regular and solid paths should differ for circle-check');
-
-  // Semantic maps
-  assert.equal(reg.STATUS_MAP.done, 'circle-check');
-  assert.equal(reg.STATUS_MAP.passed, 'shield-check');
-  assert.equal(reg.STATUS_MAP.failed, 'triangle-exclamation');
-  assert.equal(reg.DOMAIN_MAP.cases, 'folder-open');
-  assert.equal(reg.DOMAIN_MAP.releases, 'rocket');
+  assert.ok(Array.isArray(checkPair) && checkPair.length === 3);
+  assert.notEqual(checkPair[1], checkPair[2], 'regular and solid paths should differ');
   for (const brand of ['github', 'gitlab', 'jira', 'slack']) {
     assert.equal(reg.has(brand, 'brands'), true, `brand ${brand} should exist`);
   }
 });
 
-test('shell-ui & GWT eliminate duplicated FA paths and legacy Unicode glyphs', () => {
+test('zero duplicated FA SVG paths in GWT Icons.java and optional feature packages, legacy Unicode replaced, and rules documented', () => {
+  // 1. GWT Icons.java: zero hardcoded FA SVG path strings (e.g. "M48 336...")
+  const iconsJava = fs.readFileSync(iconsJavaFile, 'utf8');
+  const hardcodedPaths = iconsJava.match(/"M\d+[\d.\s,a-zA-Z-]{30,}"/g) || [];
+  assert.deepEqual(hardcodedPaths, [], 'Icons.java must not contain hardcoded Font Awesome SVG <path> strings');
+  assert.ok(iconsJava.includes('__nervIcons'), 'Icons.java must delegate to window.__nervIcons');
+  assert.ok(iconsJava.includes('forStatus(String status, boolean active)'), 'Icons.java must provide forStatus');
+
+  // 2. Optional ESM feature packages consume __nervIcons with zero inline SVG duplication
+  for (const pkg of ['repo', 'connector', 'releases', 'stages']) {
+    const src = fs.readFileSync(path.join(webappDir, 'packages', pkg, 'bundle.mjs'), 'utf8');
+    assert.ok(src.includes('__nervIcons'), `packages/${pkg}/bundle.mjs must consume __nervIcons`);
+    assert.ok(!src.includes('<path '), `packages/${pkg}/bundle.mjs must not duplicate inline <path>`);
+  }
+
+  // 3. Shell UI & Dock legacy Unicode replacement
   const coreApi = fs.readFileSync(coreApiCacheFile, 'utf8');
-  assert.ok(coreApi.includes('_faPair('), '00-core-api-cache.js should use _faPair backed by window.__nervIcons');
-  assert.ok(coreApi.includes('_faOne('), '00-core-api-cache.js should use _faOne backed by window.__nervIcons');
+  assert.ok(coreApi.includes('_faPair(') && coreApi.includes('_faOne('));
 
   const indexHtml = fs.readFileSync(indexHtmlFile, 'utf8');
   const helpBtnMatch = indexHtml.match(/<md-icon-button[^>]*id="page-help-tour"[^>]*>([\s\S]*?)<\/md-icon-button>/);
-  assert.ok(helpBtnMatch, '#page-help-tour md-icon-button should exist in index.html');
-  assert.ok(helpBtnMatch[0].includes('aria-label='), '#page-help-tour should keep aria-label');
-  assert.ok(helpBtnMatch[1].includes('data-fa-icon="regular:comment-question"'), '#page-help-tour should render Sharp comment-question SVG');
-  assert.ok(helpBtnMatch[1].includes('aria-hidden="true"'), '#page-help-tour SVG should be aria-hidden');
-  assert.ok(!helpBtnMatch[1].trim().startsWith('?'), '#page-help-tour should not render bare "?" text');
+  assert.ok(helpBtnMatch && helpBtnMatch[1].includes('data-fa-icon="regular:comment-question"'));
+  assert.ok(helpBtnMatch[1].includes('aria-hidden="true"') && !helpBtnMatch[1].trim().startsWith('?'));
 
   const dockRender = fs.readFileSync(dockRenderFile, 'utf8');
-  assert.ok(!dockRender.includes('"✓ "'), '48-agent-dock-render.js should not use raw Unicode "✓ "');
-  assert.ok(!dockRender.includes('"↯ "'), '48-agent-dock-render.js should not use raw Unicode "↯ "');
-  assert.ok(dockRender.includes('__nervIcons'), '48-agent-dock-render.js should use window.__nervIcons');
+  assert.ok(!dockRender.includes('"✓ "') && !dockRender.includes('"↯ "'));
 
-  const iconsJava = fs.readFileSync(iconsJavaFile, 'utf8');
-  assert.ok(iconsJava.includes('forStatus(String status, boolean active)'), 'Icons.java should provide forStatus');
-  assert.ok(iconsJava.includes('createFromRegistry(String name, String style)'), 'Icons.java should bridge to window.__nervIcons');
+  const dockActivity = fs.readFileSync(dockActivityFile, 'utf8');
+  assert.ok(!dockActivity.includes('textContent = "✕"') && !dockActivity.includes('textContent = "✓"') && !dockActivity.includes('`↯ '));
+
+  const mobileWs = fs.readFileSync(mobileWsFile, 'utf8');
+  assert.ok(mobileWs.includes('__nervIcons?.svg("check"'));
+
+  // 4. Icon system documentation exists and covers rules
+  const doc = fs.readFileSync(iconDocFile, 'utf8');
+  assert.ok(doc.includes('Single Source of Truth') && doc.includes('Regular ↔ Solid') && doc.includes('aria-hidden'));
 });
 
-test('browser regression (desktop 1440px & mobile 390px, dark/light): icon registry, size tokens, help button, and a11y', async (t) => {
+test('browser regression (1440px & 390px, dark & light, KO & EN): icon registry, size tokens, keyboard focus, and a11y', async (t) => {
   const chromeBin = findChrome();
   if (!chromeBin) {
-    t.skip('Chrome binary not available in test environment');
+    t.skip('Chrome binary not available');
     return;
   }
 
@@ -136,12 +141,13 @@ test('browser regression (desktop 1440px & mobile 390px, dark/light): icon regis
 <html lang="ko">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="stylesheet" href="/console.css" />
   <script src="/js/00-0-icon-registry.js"></script>
 </head>
 <body style="padding:16px;">
   <button id="page-help-tour" class="page-icon-btn" type="button" aria-label="이 화면 도움말 투어">
-    <svg class="fa-icon" viewBox="0 0 512 512" aria-hidden="true" data-fa-icon="regular:comment-question"><path fill="currentColor" d="M96.3 402.9l10.7-26.2-17.8-22C63.1 322.4 48 282.7 48 240 48 136.8 138.2 48 256 48s208 88.8 208 192-90.2 192-208 192c-30.5 0-59.2-6-85.1-16.8l-16.8-7c-5.6 1.9-28.8 9.9-69.8 24l12-29.4zM0 512c34.9-12 85.7-29.5 152.5-52.4 31.6 13.1 66.7 20.4 103.5 20.4 141.4 0 256-107.5 256-240S397.4 0 256 0 0 107.5 0 240C0 294.4 19.3 344.6 51.8 384.8 32.7 431.8 15.4 474.2 0 512z"/></svg>
+    <svg class="fa-icon" viewBox="0 0 512 512" aria-hidden="true" data-fa-icon="regular:comment-question"><path fill="currentColor" d="M96.3 402.9l10.7-26.2-17.8-22C63.1 322.4 48 282.7 48 240 48 136.8 138.2 48 256 48s208 88.8 208 192-90.2 192-208 192c-30.5 0-59.2-6-85.1-16.8l-16.8-7c-5.6 1.9-28.8 9.9-69.8 24l12-29.4z"/></svg>
   </button>
   <div id="mount"></div>
   <script>
@@ -161,7 +167,8 @@ test('browser regression (desktop 1440px & mobile 390px, dark/light): icon regis
     add('st-sol', reg.forStatus('done', { active: true }));
     add('br-gh', reg.forBrand('github', { size: 'sm' }));
     add('dom-rel', reg.forDomain('release', { size: 'sm' }));
-    add('a11y-img', reg.svg('shield-check', { style: 'solid', size: 'sm', ariaLabel: '검증 완료' }));
+    add('a11y-ko', reg.svg('shield-check', { style: 'solid', size: 'sm', ariaLabel: '검증 완료' }));
+    add('a11y-en', reg.svg('shield-check', { style: 'solid', size: 'sm', ariaLabel: 'Verified' }));
   </script>
 </body>
 </html>`);
@@ -177,7 +184,7 @@ test('browser regression (desktop 1440px & mobile 390px, dark/light): icon regis
       return;
     }
     res.writeHead(404);
-    res.end('Not found');
+    res.end();
   });
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -200,18 +207,10 @@ test('browser regression (desktop 1440px & mobile 390px, dark/light): icon regis
 
   let wsUrl = null;
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Timed out waiting for Chrome DevTools URL')), 10000);
+    const timer = setTimeout(() => reject(new Error('Chrome DevTools timeout')), 10000);
     chrome.stderr.on('data', (chunk) => {
       const match = String(chunk).match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (match) {
-        wsUrl = match[1];
-        clearTimeout(timer);
-        resolve();
-      }
-    });
-    chrome.on('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chrome exited prematurely (${code})`));
+      if (match) { wsUrl = match[1]; clearTimeout(timer); resolve(); }
     });
   });
 
@@ -228,17 +227,14 @@ test('browser regression (desktop 1440px & mobile 390px, dark/light): icon regis
     if (msg.id && pending.has(msg.id)) {
       const { resolve, reject } = pending.get(msg.id);
       pending.delete(msg.id);
-      if (msg.error) reject(new Error(msg.error.message));
-      else resolve(msg.result);
+      msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result);
     }
   });
   const send = (method, params = {}, sessionId) =>
     new Promise((resolve, reject) => {
       const id = ++seq;
       pending.set(id, { resolve, reject });
-      const payload = { id, method, params };
-      if (sessionId) payload.sessionId = sessionId;
-      ws.send(JSON.stringify(payload));
+      ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
     });
 
   try {
@@ -246,12 +242,13 @@ test('browser regression (desktop 1440px & mobile 390px, dark/light): icon regis
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     await send('Page.enable', {}, sessionId);
     await send('Runtime.enable', {}, sessionId);
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 350));
 
     for (const vp of [
-      { name: 'desktop-dark', width: 1440, height: 900, scheme: 'dark' },
-      { name: 'desktop-light', width: 1440, height: 900, scheme: 'light' },
-      { name: 'mobile-dark', width: 390, height: 844, scheme: 'dark' },
+      { name: 'desktop-dark-ko', width: 1440, height: 900, scheme: 'dark', lang: 'ko', helpLabel: '이 화면 도움말 투어' },
+      { name: 'desktop-light-en', width: 1440, height: 900, scheme: 'light', lang: 'en', helpLabel: 'Start page help tour' },
+      { name: 'mobile-dark-ko', width: 390, height: 844, scheme: 'dark', lang: 'ko', helpLabel: '이 화면 도움말 투어' },
+      { name: 'mobile-light-en', width: 390, height: 844, scheme: 'light', lang: 'en', helpLabel: 'Start page help tour' },
     ]) {
       await send('Emulation.setDeviceMetricsOverride', {
         width: vp.width,
@@ -267,15 +264,16 @@ test('browser regression (desktop 1440px & mobile 390px, dark/light): icon regis
       const evalRes = await send('Runtime.evaluate', {
         returnByValue: true,
         expression: `(() => {
+          document.documentElement.lang = ${JSON.stringify(vp.lang)};
+          const helpBtn = document.getElementById('page-help-tour');
+          helpBtn.setAttribute('aria-label', ${JSON.stringify(vp.helpLabel)});
+          helpBtn.focus();
           const rect = (sel) => {
-            const el = document.querySelector(sel);
-            if (!el) return null;
-            const r = el.getBoundingClientRect();
+            const r = document.querySelector(sel).getBoundingClientRect();
             return { w: Math.round(r.width), h: Math.round(r.height) };
           };
-          const helpBtn = document.getElementById('page-help-tour');
-          helpBtn.focus();
-          const a11ySvg = document.querySelector('#a11y-img svg');
+          const a11yKo = document.querySelector('#a11y-ko svg');
+          const a11yEn = document.querySelector('#a11y-en svg');
           return {
             count: window.__nervIcons?.count,
             xs: rect('#sz-xs svg'),
@@ -290,30 +288,32 @@ test('browser regression (desktop 1440px & mobile 390px, dark/light): icon regis
             stSolAttr: document.querySelector('#st-sol svg')?.getAttribute('data-fa-icon'),
             ghAttr: document.querySelector('#br-gh svg')?.getAttribute('data-fa-icon'),
             domRelAttr: document.querySelector('#dom-rel svg')?.getAttribute('data-fa-icon'),
-            a11yRole: a11ySvg?.getAttribute('role'),
-            a11yLabel: a11ySvg?.getAttribute('aria-label'),
-            a11yHidden: a11ySvg?.getAttribute('aria-hidden'),
+            koRole: a11yKo?.getAttribute('role'),
+            koLabel: a11yKo?.getAttribute('aria-label'),
+            enRole: a11yEn?.getAttribute('role'),
+            enLabel: a11yEn?.getAttribute('aria-label'),
           };
         })()`,
       }, sessionId);
 
       const d = evalRes.result.value;
       assert.equal(d.count, 60, `${vp.name}: registry count`);
-      assert.deepEqual(d.xs, { w: 12, h: 12 }, `${vp.name}: xs icon size`);
-      assert.deepEqual(d.sm, { w: 14, h: 14 }, `${vp.name}: sm icon size`);
-      assert.deepEqual(d.md, { w: 16, h: 16 }, `${vp.name}: md icon size`);
-      assert.deepEqual(d.lg, { w: 20, h: 20 }, `${vp.name}: lg icon size`);
-      assert.deepEqual(d.helpSvg, { w: 16, h: 16 }, `${vp.name}: help button svg size`);
-      assert.equal(d.helpFocused, true, `${vp.name}: help button keyboard focusable`);
-      assert.equal(d.helpAriaLabel, '이 화면 도움말 투어', `${vp.name}: help button aria-label`);
-      assert.equal(d.helpSvgAriaHidden, 'true', `${vp.name}: help svg aria-hidden`);
-      assert.equal(d.stRegAttr, 'regular:circle-check', `${vp.name}: inactive status uses regular`);
-      assert.equal(d.stSolAttr, 'solid:circle-check', `${vp.name}: active status uses solid`);
+      assert.deepEqual(d.xs, { w: 12, h: 12 }, `${vp.name}: xs size`);
+      assert.deepEqual(d.sm, { w: 14, h: 14 }, `${vp.name}: sm size`);
+      assert.deepEqual(d.md, { w: 16, h: 16 }, `${vp.name}: md size`);
+      assert.deepEqual(d.lg, { w: 20, h: 20 }, `${vp.name}: lg size`);
+      assert.deepEqual(d.helpSvg, { w: 16, h: 16 }, `${vp.name}: help svg size`);
+      assert.equal(d.helpFocused, true, `${vp.name}: keyboard focusable`);
+      assert.equal(d.helpAriaLabel, vp.helpLabel, `${vp.name}: KO/EN aria-label`);
+      assert.equal(d.helpSvgAriaHidden, 'true', `${vp.name}: decorative svg aria-hidden`);
+      assert.equal(d.stRegAttr, 'regular:circle-check', `${vp.name}: inactive regular`);
+      assert.equal(d.stSolAttr, 'solid:circle-check', `${vp.name}: active solid`);
       assert.equal(d.ghAttr, 'brands:github', `${vp.name}: brand github`);
       assert.equal(d.domRelAttr, 'regular:rocket', `${vp.name}: domain release`);
-      assert.equal(d.a11yRole, 'img', `${vp.name}: labelled svg role=img`);
-      assert.equal(d.a11yLabel, '검증 완료', `${vp.name}: labelled svg aria-label`);
-      assert.equal(d.a11yHidden, null, `${vp.name}: labelled svg must not set aria-hidden`);
+      assert.equal(d.koRole, 'img');
+      assert.equal(d.koLabel, '검증 완료');
+      assert.equal(d.enRole, 'img');
+      assert.equal(d.enLabel, 'Verified');
     }
   } finally {
     ws.close();

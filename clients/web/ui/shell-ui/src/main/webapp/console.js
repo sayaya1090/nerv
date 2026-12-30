@@ -5577,7 +5577,9 @@
           if (selected) {
             const chk = document.createElement("span");
             chk.className = "mobile-context-ws-check";
-            chk.textContent = "✓";
+            const ic = typeof window !== "undefined" && window.__nervIcons?.svg("check", { style: "solid", size: "xs" });
+            if (ic) chk.append(ic);
+            else chk.textContent = "✓";
             btn.append(chk);
           }
           btn.addEventListener("click", () => {
@@ -22140,15 +22142,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     } else if (failed) {
       mk.className = "dock-mk fail";
       mk.setAttribute("aria-hidden", "true");
-      mk.textContent = "✕";
+      const ic = typeof window !== "undefined" && window.__nervIcons?.svg("triangle-exclamation", { style: "solid", size: "xs" });
+      if (ic) mk.append(ic);
+      else mk.textContent = "!";
     } else if (cancelled) {
       mk.className = "dock-mk cancelled";
       mk.setAttribute("aria-hidden", "true");
-      mk.textContent = "■";
+      const ic = typeof window !== "undefined" && window.__nervIcons?.svg("ban", { style: "regular", size: "xs" });
+      if (ic) mk.append(ic);
+      else mk.textContent = "-";
     } else {
       mk.className = `dock-mk ${kind === "thinking" ? "think" : "ok"}`;
       mk.setAttribute("aria-hidden", "true");
-      mk.textContent = kind === "thinking" ? "✦" : "✓";
+      const ic = typeof window !== "undefined" && window.__nervIcons?.svg(kind === "thinking" ? "lightbulb" : "check", { style: kind === "thinking" ? "regular" : "solid", size: "xs" });
+      if (ic) mk.append(ic);
+      else mk.textContent = kind === "thinking" ? "*" : "+";
     }
     const titleEl = document.createElement("span");
     titleEl.className = "dock-fold-title";
@@ -22251,15 +22259,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     } else if (groupStatus === "failed") {
       mk.className = "dock-mk fail";
       mk.setAttribute("aria-hidden", "true");
-      mk.textContent = "✕";
+      const ic = typeof window !== "undefined" && window.__nervIcons?.svg("triangle-exclamation", { style: "solid", size: "xs" });
+      if (ic) mk.append(ic);
+      else mk.textContent = "!";
     } else if (groupStatus === "cancelled") {
       mk.className = "dock-mk cancelled";
       mk.setAttribute("aria-hidden", "true");
-      mk.textContent = "■";
+      const ic = typeof window !== "undefined" && window.__nervIcons?.svg("ban", { style: "regular", size: "xs" });
+      if (ic) mk.append(ic);
+      else mk.textContent = "-";
     } else {
       mk.className = "dock-mk ok";
       mk.setAttribute("aria-hidden", "true");
-      mk.textContent = "✓";
+      const ic = typeof window !== "undefined" && window.__nervIcons?.svg("check", { style: "solid", size: "xs" });
+      if (ic) mk.append(ic);
+      else mk.textContent = "+";
     }
 
     const countParts = [];
@@ -22371,7 +22385,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         } else {
           const row = document.createElement("div");
           row.className = "dock-harness-row";
-          row.textContent = `↯ ${isActiveCompaction ? t("dock.compacting", "컨텍스트 압축 중") : t("dock.compacted", "컨텍스트 압축 완료")}${ent.detail ? " · " + ent.detail : ""}`;
+          const ic = typeof window !== "undefined" && window.__nervIcons?.svg(isActiveCompaction ? "bolt" : "circle-check", { style: "solid", size: "xs" });
+          if (ic) row.append(ic, document.createTextNode(" "));
+          row.append(document.createTextNode(`${isActiveCompaction ? t("dock.compacting", "컨텍스트 압축 중") : t("dock.compacted", "컨텍스트 압축 완료")}${ent.detail ? " · " + ent.detail : ""}`));
           body.append(row);
         }
       } else if (ent.kind === "subagent") {
