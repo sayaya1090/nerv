@@ -571,6 +571,7 @@
       const body = await res.json().catch(() => ({}));
       const err = new Error(body.error || t("shell.error.server","서버 응답 오류 ({status})",{status:res.status}));
       err.status = res.status;
+      if (res.status === 429) err.retryAfter = Number(res.headers?.get?.("Retry-After")) || 0;
       err.reason_code = body.reason_code || "";
       err.confirm = body.confirm;
       err.workflow = body.workflow;
@@ -8543,6 +8544,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (typeof clearFormDirty === "function") clearFormDirty();
       if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
     } catch (err) {
+      if (/^\/api\/releases\/[^/]+\/back-merge\/(observe|retry)$/.test(path)) {
+        if (err.status === 409) await refresh({silent: true});
+        if (typeof onDone === "function") onDone(JSON.stringify({
+          error: "back_merge_request_failed", http_status: err.status || 0, retry_after: err.retryAfter || 8
+        }));
+        return;
+      }
       fail(err);
       if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
     }

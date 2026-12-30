@@ -481,6 +481,7 @@
       const body = await res.json().catch(() => ({}));
       const err = new Error(body.error || t("shell.error.server","서버 응답 오류 ({status})",{status:res.status}));
       err.status = res.status;
+      if (res.status === 429) err.retryAfter = Number(res.headers?.get?.("Retry-After")) || 0;
       err.reason_code = body.reason_code || "";
       err.confirm = body.confirm;
       err.workflow = body.workflow;

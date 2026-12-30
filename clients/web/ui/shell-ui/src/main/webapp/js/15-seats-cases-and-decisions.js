@@ -223,6 +223,13 @@
       if (typeof clearFormDirty === "function") clearFormDirty();
       if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
     } catch (err) {
+      if (/^\/api\/releases\/[^/]+\/back-merge\/(observe|retry)$/.test(path)) {
+        if (err.status === 409) await refresh({silent: true});
+        if (typeof onDone === "function") onDone(JSON.stringify({
+          error: "back_merge_request_failed", http_status: err.status || 0, retry_after: err.retryAfter || 8
+        }));
+        return;
+      }
       fail(err);
       if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
     }

@@ -165,6 +165,15 @@ func transientMergeFailure(msg string) bool {
 // Only deployments with a durable intent participate. Do not replay all
 // historical releases on upgrade.
 func (s *Service) ReconcileBackMerges(ctx context.Context) error {
+	return s.reconcileBackMerges(ctx, true)
+}
+
+// PollBackMergeActions skips legacy case-based reconciliation on short ticks.
+func (s *Service) PollBackMergeActions(ctx context.Context) error {
+	return s.reconcileBackMerges(ctx, false)
+}
+
+func (s *Service) reconcileBackMerges(ctx context.Context, includeLegacy bool) error {
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil {
 		return err
@@ -179,7 +188,7 @@ func (s *Service) ReconcileBackMerges(ctx context.Context) error {
 			}
 			continue
 		}
-		if r.State != delivery.ReleaseReleased || r.BackMergeCaseID == "" || r.BackMergeCaseID != backMergeCaseID(r) {
+		if !includeLegacy || r.State != delivery.ReleaseReleased || r.BackMergeCaseID == "" || r.BackMergeCaseID != backMergeCaseID(r) {
 			continue
 		}
 		if ctx.Err() != nil {

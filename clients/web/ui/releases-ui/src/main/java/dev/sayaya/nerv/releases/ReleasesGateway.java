@@ -9,6 +9,7 @@ import dev.sayaya.nerv.bridge.Host;
 public interface ReleasesGateway {
     void register(String screen, Host.Renderer renderer);
     boolean canManage();
+    void backMergeAction(String path, String body, Host.JsonCallback done);
     void go(String path);
     void syncURL(String path, boolean replace);
     void onPageCleanup(Host.CleanupCallback fn);

@@ -470,6 +470,7 @@ final class ReleaseDetailCard {
         }, targetRepo, relBranch, effectiveBase, candSha, msPassed, msTotal, relDate);
 
         // 2b. Dedicated MD3 Back-merge tracking panel (patches in-place inside [data-rel-slot='backmerge'])
+        c.setAttribute("data-bm-manager", String.valueOf(!isArchived && host.canManageBackMerge));
         ReleaseBackmergePanel.render(c, row, relState == ReleaseState.BACK_MERGING);
 
         // Progressive disclosure for low-frequency deployment metadata
