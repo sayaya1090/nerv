@@ -119,11 +119,19 @@ export function activate(registry, feature, host) {
     if (queryStr) root.dataset.pkgQuery = queryStr;
     view.replaceChildren(root);
 
+    const icons = typeof globalThis !== "undefined" ? globalThis.__nervIcons : null;
     const head = el("div", undefined, "nerv-pkg-releases-head");
     const titleWrap = el("div");
-    titleWrap.append(el("h2", t.heading), el("p", t.summary));
-    const refreshBtn = el("button", t.refresh);
+    const h2 = el("h2");
+    const domIcon = icons?.forDomain?.("releases", { size: "md" });
+    if (domIcon) h2.append(domIcon, document.createTextNode(" "));
+    h2.append(document.createTextNode(t.heading));
+    titleWrap.append(h2, el("p", t.summary));
+    const refreshBtn = el("button");
     refreshBtn.type = "button";
+    const refIcon = icons?.svg?.("arrows-rotate", { size: "sm" });
+    if (refIcon) refreshBtn.append(refIcon, document.createTextNode(" "));
+    refreshBtn.append(document.createTextNode(t.refresh));
     head.append(titleWrap, refreshBtn);
     root.append(head);
 

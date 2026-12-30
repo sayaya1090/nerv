@@ -1,0 +1,19 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"example.org/plugin/sdk"
+)
+
+func TestRead(t *testing.T) {
+	p := plugin.Release(read, nil)
+	req, _ := json.Marshal(map[string]any{"contract_version": 1, "id": p.ID, "version": p.Version, "operation": "read", "grants": []string{"workspace.read"}, "workspace": map[string]string{"id": "demo"}})
+	var out bytes.Buffer
+	if err := p.Serve(bytes.NewReader(req), &out); err != nil || !strings.Contains(out.String(), "demo") {
+		t.Fatal(err, out.String())
+	}
+}

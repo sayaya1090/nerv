@@ -256,7 +256,9 @@
           if (selected) {
             const chk = document.createElement("span");
             chk.className = "mobile-context-ws-check";
-            chk.textContent = "✓";
+            const ic = typeof window !== "undefined" && window.__nervIcons?.svg("check", { style: "solid", size: "xs" });
+            if (ic) chk.append(ic);
+            else chk.textContent = "✓";
             btn.append(chk);
           }
           btn.addEventListener("click", () => {

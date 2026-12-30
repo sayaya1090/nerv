@@ -47,8 +47,7 @@ func (s *Server) SetFeatureApproval(scope port.FeatureScope, id string, permissi
 			}
 		}()
 	}
-	s.executionGrants.Delete(key)
-	delete(s.featureApprovals, key)
+	s.revokePackage(key)
 	if len(permissions) == 0 {
 		return nil
 	}
@@ -101,7 +100,15 @@ func (s *Server) featureView(scope port.FeatureScope, mode string, admin bool, d
 	approvals := map[string]string{}
 	grants := map[string]bool{}
 	for _, d := range ds {
-		if pkg := s.packages[d.ID]; scope.Workspace != "" && pkg.managed && !saved.Features[d.ID].Selection.Enabled {
+		pkg := s.packages[d.ID]
+		if pkg.external != nil {
+			pkg = pkg.releases[saved.Features[d.ID].Version]
+			if pkg.external == nil {
+				continue
+			}
+			d = pkg.descriptor.Clone()
+		}
+		if scope.Workspace != "" && pkg.managed && !saved.Features[d.ID].Selection.Enabled {
 			continue
 		}
 		approval := s.featureApprovals[approvalKey{scope, d.ID}]
@@ -116,7 +123,7 @@ func (s *Server) featureView(scope port.FeatureScope, mode string, admin bool, d
 			approvals[d.ID] = approval.epoch
 		}
 		var info *PackageInfo
-		if pkg, ok := s.packages[d.ID]; scope.Workspace != "" && ok && pkg.generation == epochs[d.ID] {
+		if scope.Workspace != "" && pkg.generation != 0 && pkg.generation == epochs[d.ID] {
 			copyInfo := pkg.info
 			info = &copyInfo
 		}
@@ -276,7 +283,7 @@ func (s *Server) resolveFeatureRequest(w http.ResponseWriter, r *http.Request, s
 			}
 			for id, v := range changes {
 				if !v.Enabled {
-					delete(s.featureApprovals, approvalKey{scope, id})
+					s.revokePackage(approvalKey{scope, id})
 				}
 			}
 			// Reuse the same policy projection under settingsMu. Never persist
@@ -309,9 +316,9 @@ func sessionActive(r *http.Request) bool {
 func settingsError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, port.ErrSettingsConflict), errors.Is(err, app.ErrCapabilityConflict):
-		writeNoStoreJSON(w, 409, map[string]string{"error": "catalog changed", "code": "revision_conflict"})
+		writeNoStoreJSON(w, 409, map[string]string{"error": "catalog changed", "code": "revision_conflict", "reason_code": "revision_conflict"})
 	case errors.Is(err, app.ErrFeatureMigration):
-		writeNoStoreJSON(w, 409, map[string]string{"error": "migration required", "code": "migration_required"})
+		writeNoStoreJSON(w, 409, map[string]string{"error": "migration required", "code": "migration_required", "reason_code": "migration_required"})
 	case errors.Is(err, app.ErrCapabilityDenied):
 		writeJSONError(w, 403, "feature unavailable")
 	default:

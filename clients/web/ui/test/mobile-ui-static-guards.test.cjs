@@ -117,10 +117,10 @@ test("CASE-NERV-560: #refresh icon button matches #page-help-tour dimensions and
   assert.match(desktopMatch[1], /width:\s*36px\b/);
   assert.match(desktopMatch[1], /height:\s*36px\b/);
 
-  const mobileMatch = consoleCss.match(/@media\s*\(max-width:\s*720px\)\s*\{[\s\S]*?#refresh\s*\{([\s\S]*?)\}/);
-  assert.ok(mobileMatch, "expected @media (max-width: 720px) #refresh rule in console.css");
-  assert.match(mobileMatch[1], /width:\s*40px\b/);
-  assert.match(mobileMatch[1], /height:\s*40px\b/);
+  const mobileMatch = consoleCss.match(/@media\s*\(max-width:\s*720px\)\s*\{[\s\S]*?#refresh\.page-icon-btn,\s*#page-help-tour[\s\S]*?\{([\s\S]*?)\}/);
+  assert.ok(mobileMatch, "expected unified @media (max-width: 720px) #refresh.page-icon-btn & #page-help-tour rule in console.css");
+  assert.match(mobileMatch[1], /width:\s*var\(--nerv-touch-size\)/);
+  assert.match(mobileMatch[1], /height:\s*var\(--nerv-touch-size\)/);
 
   assert.match(consoleCss, /p\.panel-sub\s*\{[^}]*margin:\s*0 0 var\(--nerv-gap-md,\s*14px\);/s);
   assert.match(consoleCss, /\.panel-head p\.panel-sub\s*\{[^}]*margin-bottom:\s*0;/s);

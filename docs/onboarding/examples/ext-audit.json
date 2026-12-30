@@ -1,0 +1,21 @@
+{
+  "contract_version": 1,
+  "sdk_version": "1.0.0",
+  "kind": "external",
+  "id": "ext-audit",
+  "version": "1.2.0",
+  "source": "trusted-registry",
+  "key_id": "audit-2026",
+  "artifact_sha256": "132782fe7cbdd1c7049430409b122ab3eae1bf2893b0e1ae242d1f8bd548b46b",
+  "installation": "workspace",
+  "runtime": "wasm",
+  "extensions": [
+    "api.read",
+    "ui.iframe"
+  ],
+  "permissions": [
+    "workspace.read",
+    "case.read"
+  ],
+  "data_version": 1
+}

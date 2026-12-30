@@ -33,6 +33,7 @@ type FeatureSettings struct {
 type SettingsSnapshot struct {
 	Schema        int                        `json:"schema"`
 	Scope         FeatureScope               `json:"scope"`
+	PluginData    []byte                     `json:"plugin_data,omitempty"`
 	PackagePolicy []byte                     `json:"package_policy,omitempty"`
 	Generation    uint64                     `json:"generation"`
 	Features      map[string]FeatureSettings `json:"features"`

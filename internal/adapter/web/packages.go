@@ -20,6 +20,9 @@ const packagePrefix = "/api/packages/"
 var packageRoute = regexp.MustCompile(`^/plugins/[a-z][a-z0-9-]*$`)
 
 type PackageInfo struct {
+	Kind          string             `json:"kind,omitempty"`
+	Isolation     string             `json:"isolation,omitempty"`
+	FramePath     string             `json:"frame_path,omitempty"`
 	CommandPath   string             `json:"command_path,omitempty"`
 	FallbackTitle string             `json:"fallback_title"`
 	APIPath       string             `json:"api_path"`
@@ -30,6 +33,8 @@ type PackageInfo struct {
 }
 
 type registeredPackage struct {
+	releases     map[string]registeredPackage
+	external     *externalModule
 	legacyRoutes []string
 	operation    port.PackageOperation
 	project      func(c.Descriptor, int, port.FeatureSettings) (port.FeatureSettings, error)
@@ -166,6 +171,11 @@ func (s *Server) unregisterPackageLocked(id string) bool {
 		return false
 	}
 	removed := s.capabilities.UnregisterGeneration(id, p.generation)
+	if p.external != nil {
+		for ws := range p.external.calls {
+			p.external.cancel(ws)
+		}
+	}
 	delete(s.packages, id)
 	for k, a := range s.featureApprovals {
 		if k.ID == id && a.registration == p.generation {
@@ -225,6 +235,12 @@ func (s *Server) packageAccessLocked(r *http.Request, scope port.FeatureScope, i
 			revision = v.cat.Revision
 		}
 	})
+	if p.external != nil && revision != "" {
+		p = p.releases[state.Features[id].Version]
+		if p.external == nil {
+			return registeredPackage{}, ""
+		}
+	}
 	if revision != "" && scope.Workspace == nodeScope {
 		state, entries, err := s.readPolicy(r.Context())
 		if err != nil || !s.row(id, nodeScope, p, entries[id]).Active {
@@ -273,12 +289,36 @@ func (s *Server) handlePackage(w http.ResponseWriter, r *http.Request, wc worksp
 			writeJSONError(w, 403, "module session denied")
 			return
 		}
-		s.issueModuleCookie(w, r, p.info.BundlePath)
+		path := p.info.BundlePath
+		if p.external != nil {
+			path = p.info.FramePath
+		}
+		if path == "" {
+			writeJSONError(w, 403, "no frame")
+			return
+		}
+		s.issueModuleCookie(w, r, path)
 		writeNoStoreJSON(w, 200, map[string]bool{"ready": true})
+	case "frame.html":
+		serveFrame(w, r, p, version)
+	case "command":
+		if p.external == nil || r.Method != "POST" {
+			http.NotFound(w, r)
+			return
+		}
+		s.invokeExternal(w, r, scope, p, revision, resource)
 	case "bundle.js":
+		if p.external != nil {
+			http.NotFound(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Write([]byte(p.bundle))
 	case "read":
+		if p.external != nil {
+			s.invokeExternal(w, r, scope, p, revision, resource)
+			return
+		}
 		// Pass cancellation without passing request identity or session values.
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

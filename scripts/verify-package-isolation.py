@@ -85,7 +85,7 @@ def build(root, shared, selected):
             folder = "repository" if name == "repo" else name
             excluded.update((f"internal/adapter/features/{folder}",
                              f"internal/adapter/features/assemble_{name}.go"))
-    for base in ("internal", "cmd/nerv-web", "cmd/nerv"):
+    for base in ("internal", "cmd/nerv-web", "cmd/nerv", "sdk/pluginmanifest", "sdk/pluginbundle"):
         for src in (ROOT / base).rglob("*.go"):
             rel = src.relative_to(ROOT)
             if (src.name.endswith("_test.go") or "testdata" in rel.parts or
@@ -186,7 +186,26 @@ def check_packages(api, selected, restart):
         access(name)
 
 
+def host_hashes(root):
+    console = root / "cmd/nerv-web/console"
+    digest = hashlib.sha256()
+    for asset in sorted(console.rglob("*")):
+        if asset.is_file():
+            digest.update(asset.relative_to(console).as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(asset.read_bytes()).digest())
+    return {"host": hashlib.sha256((root / "nerv-web").read_bytes()).hexdigest(),
+            "shell": digest.hexdigest()}
+
+
 def smoke(root, selected):
+    if not selected:
+        baseline = host_hashes(root)
+        candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        print("EXTERNAL candidate", candidate, "before", baseline, flush=True)
+        subprocess.run(["go", "build", "-mod=readonly", "-trimpath", "-o", root / "nerv-plugin",
+                        "./cmd/nerv-plugin"], cwd=ROOT, check=True)
+        (root / "pins.json").write_text("[]")
+        projects = Path(tempfile.mkdtemp(prefix="sdk-projects-", dir=root.parent))
     token = secrets.token_hex(24)
     (root / "qa.toml").write_text(f"""deployment_tier = "hybrid-zones"
 [repos.fixture]
@@ -232,6 +251,8 @@ name = "Other"
 
         command = ["./nerv-web", "-addr", addr, "-config", "qa.toml", "-state", "state",
                    "-disable-delegates"]
+        if not selected:
+            command.extend(["-external-plugins", str(root / "pins.json")])
         if managed:
             command.append("-manage-packages")
         proc = subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.DEVNULL)
@@ -260,7 +281,16 @@ name = "Other"
                 raise RuntimeError("missing case")
             subprocess.run(["node", "minimal-host.cjs", url], cwd=ROOT / UI / "test", env=env, check=True)
             check_packages(api, selected if managed else (), phase == "restart")
-            print("PASS 401, case and browser", phase)
+            print("PASS 401, case and browser", phase, flush=True)
+            if not selected:
+                subprocess.run(["node", "external-lifecycle.cjs", url, str(root), phase, str(projects)],
+                               cwd=ROOT / UI / "test", env=env, check=True, timeout=240)
+                if "QA durable case" not in json.dumps(api("/api/cases?zone=secure")):
+                    raise RuntimeError("plugin lifecycle disturbed core case")
+                after = host_hashes(root)
+                if after != baseline:
+                    raise RuntimeError(f"host or shell changed during {phase}: {after}")
+                print("PASS unchanged host and shell", phase, after, flush=True)
         finally:
             proc.terminate()
             try:
@@ -273,11 +303,12 @@ name = "Other"
 def regressions():
     tests = {"TestSoftwareModules", "TestHostPackageModes", "TestHostPackageMenus",
              "TestHostPackageComposition", "TestHexagonalLayering", "TestCapabilityBuiltinLifecycle",
-             "TestOnboardingV1Managed", "TestOnboardingV1"}
+             "TestOnboardingV1Managed", "TestOnboardingV1", "TestWorkerIsolation",
+             "TestExternalPlugin", "TestExternalCatalog"}
     result = subprocess.run(["go", "test", "-json", "-count=1", "./cmd/nerv-web", "./internal/arch",
-                             "./internal/adapter/features", "./internal/adapter/web",
+                             "./internal/adapter/features", "./internal/adapter/web", "./internal/adapter/pluginruntime",
                              "-run", "^(" + "|".join(sorted(tests)) + ")$"],
-                            cwd=ROOT, capture_output=True, text=True)
+                            cwd=ROOT, env=dict(os.environ, NERV_PLUGIN_BROWSER="1"), capture_output=True, text=True)
     passed = set()
     for line in result.stdout.splitlines():
         event = json.loads(line)
