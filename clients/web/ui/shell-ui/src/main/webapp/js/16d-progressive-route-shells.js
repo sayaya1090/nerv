@@ -256,8 +256,15 @@
         refs.sec.dataset.dashLoading = "false";
         refs.sec.setAttribute("aria-busy", "false");
         refs.sec.dataset.regionState = "ready";
-        refs.body.replaceChildren();
-        spec.renderBody(data, refs.body);
+        const renderContent = () => {
+          refs.body.replaceChildren();
+          spec.renderBody(data, refs.body);
+        };
+        if (typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateHeightChange === "function") {
+          NervSectionMotion.animateHeightChange(refs.sec, renderContent);
+        } else {
+          renderContent();
+        }
         return data;
       } catch (err) {
         if (err?.status === 401 || err?.name === "AbortError" || isStale()) return null;

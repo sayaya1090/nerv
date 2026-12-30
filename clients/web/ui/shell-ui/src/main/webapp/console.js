@@ -2994,22 +2994,330 @@
       el.classList.remove(cls);
     });
   }
+  const activeHeightAnims = new WeakMap();
+  const activeLeavingItems = new Map();
+  const SECTION_HEIGHT_SELECTOR = ".dash-box, [data-shell-region], .panel, md-outlined-card, details, .workload-deck, [data-smooth-height]";
+  const ANIMATABLE_ITEM_SELECTOR = ".dash-row, .work-row, .kcard, .inbox-card, .inbox-drawer-card, .rel-card, .rel-milestone-row, .workload-kcard, [data-motion-item]";
+  const MIN_HEIGHT_DELTA = 4;
+  const SECTION_HEIGHT_EASING = "var(--nerv-ease-emphasized, cubic-bezier(0.22, 1, 0.36, 1))";
+
+  function isHeightAnimatableSection(el) {
+    if (!el || el.nodeType !== 1 || typeof el.matches !== "function") return false;
+    return el.matches(SECTION_HEIGHT_SELECTOR);
+  }
+
+  function cleanupHeightAnimation(el, runCallback = false) {
+    if (!el) return;
+    const state = activeHeightAnims.get(el);
+    if (state) {
+      if (state.timer) clearTimeout(state.timer);
+      if (state.onEnd && typeof el.removeEventListener === "function") {
+        el.removeEventListener("transitionend", state.onEnd);
+      }
+      activeHeightAnims.delete(el);
+    }
+    if (el.style) {
+      el.style.height = "";
+      el.style.overflow = "";
+      el.style.transition = "";
+    }
+    if (el.classList) el.classList.remove("nerv-height-animating");
+    if (runCallback && state && typeof state.onComplete === "function") {
+      try { state.onComplete(); } catch (_) {}
+    }
+  }
+
+  function animateSectionHeight(el, fromH, toH, opts = {}) {
+    if (!el || el.nodeType !== 1 || !el.style) return false;
+    const durationMs = Number.isFinite(opts.durationMs) ? opts.durationMs : 240;
+    const onComplete = typeof opts.onComplete === "function" ? opts.onComplete : null;
+    if (isReducedMotion()) {
+      cleanupHeightAnimation(el, false);
+      if (onComplete) {
+        try { onComplete(); } catch (_) {}
+      }
+      return false;
+    }
+    if (
+      !opts.allowDuringFormEdit &&
+      typeof document !== "undefined" &&
+      document.activeElement &&
+      el.contains &&
+      el.contains(document.activeElement) &&
+      typeof hasActiveFormInteractionInView === "function" &&
+      hasActiveFormInteractionInView()
+    ) {
+      cleanupHeightAnimation(el, false);
+      if (onComplete) {
+        try { onComplete(); } catch (_) {}
+      }
+      return false;
+    }
+
+    const prevAnim = activeHeightAnims.get(el);
+    let startH = Number(fromH);
+    if (prevAnim) {
+      const liveH = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect().height : startH;
+      if (Number.isFinite(liveH) && liveH > 0) startH = liveH;
+      cleanupHeightAnimation(el, false);
+    }
+    const endH = Number(toH);
+    if (!Number.isFinite(startH) || !Number.isFinite(endH) || Math.abs(endH - startH) < MIN_HEIGHT_DELTA) {
+      if (onComplete) {
+        try { onComplete(); } catch (_) {}
+      }
+      return false;
+    }
+
+    el.classList.add("nerv-height-animating");
+    el.style.transition = "none";
+    el.style.overflow = "hidden";
+    el.style.height = `${startH}px`;
+    void el.offsetHeight;
+
+    const finish = () => cleanupHeightAnimation(el, true);
+    const onEnd = (evt) => {
+      if (evt && evt.target === el && evt.propertyName && evt.propertyName !== "height") return;
+      finish();
+    };
+    const timer = setTimeout(finish, durationMs + 80);
+    activeHeightAnims.set(el, { timer, onEnd, onComplete, targetH: endH });
+    if (typeof el.addEventListener === "function") {
+      el.addEventListener("transitionend", onEnd);
+    }
+    el.style.transition = `height ${durationMs}ms ${SECTION_HEIGHT_EASING}`;
+    el.style.height = `${endH}px`;
+    return true;
+  }
+
+  function animateHeightChange(el, mutateFn, opts = {}) {
+    if (!el || typeof mutateFn !== "function") {
+      if (typeof mutateFn === "function") mutateFn();
+      return false;
+    }
+    if (isReducedMotion()) {
+      cleanupHeightAnimation(el, false);
+      mutateFn();
+      return false;
+    }
+    const fromH = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect().height : 0;
+    const hadAnim = activeHeightAnims.has(el);
+    if (hadAnim) cleanupHeightAnimation(el, false);
+    mutateFn();
+    const toH = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect().height : 0;
+    if (fromH <= 0 || toH <= 0) return false;
+    return animateSectionHeight(el, fromH, toH, opts);
+  }
+
+  function extractMotionItemKey(el) {
+    if (!el || el.nodeType !== 1) return "";
+    if (el.classList && el.classList.contains("nerv-item-leaving")) return "";
+    const attrs = [
+      "data-motion-key", "data-item-key", "data-case-id", "data-release-id",
+      "data-decision-id", "data-drawer-decision-id", "data-seat-workload",
+      "data-seat-id", "data-run-id", "data-routine-id", "data-work-id",
+      "data-prog-item-id", "id"
+    ];
+    for (const attr of attrs) {
+      const val = el.getAttribute && el.getAttribute(attr);
+      if (val && String(val).trim()) return attr + ":" + String(val).trim();
+    }
+    const targetEl = el.querySelector && el.querySelector(".dash-target, .dash-release-title, a[href]");
+    if (targetEl) {
+      const href = targetEl.getAttribute && targetEl.getAttribute("href");
+      const txt = (targetEl.textContent || "").trim();
+      if (href || txt) return "ref:" + (href || txt) + "|" + (el.getAttribute("data-action-kind") || el.className || "");
+    }
+    return "";
+  }
+
+  function collectKeyedItems(root) {
+    const map = new Map();
+    if (!root || root.nodeType !== 1 || typeof root.querySelectorAll !== "function") return map;
+    const items = root.querySelectorAll(ANIMATABLE_ITEM_SELECTOR);
+    const parentCounts = new Map();
+    for (const el of items) {
+      if (!el || el.classList?.contains("nerv-item-leaving")) continue;
+      const key = extractMotionItemKey(el);
+      if (!key || map.has(key)) continue;
+      const parent = el.parentElement;
+      const idx = parent ? Array.prototype.indexOf.call(parent.children, el) : 0;
+      const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+      const parentTag = parent ? (parent.className || parent.tagName) : "";
+      const pOrd = parentCounts.get(parentTag) || 0;
+      parentCounts.set(parentTag, pOrd + 1);
+      map.set(key, { el, rect, idx, parentClass: parent ? String(parent.className || "") : "" });
+    }
+    return map;
+  }
+
+  function cancelItemLeave(fullKey) {
+    const entry = activeLeavingItems.get(fullKey);
+    if (!entry) return false;
+    if (entry.timer) clearTimeout(entry.timer);
+    if (entry.onEnd && entry.node && typeof entry.node.removeEventListener === "function") {
+      entry.node.removeEventListener("transitionend", entry.onEnd);
+    }
+    activeLeavingItems.delete(fullKey);
+    if (entry.node && entry.node.parentNode) entry.node.remove();
+    return true;
+  }
+
+  function clearLeavingItems() {
+    for (const key of Array.from(activeLeavingItems.keys())) cancelItemLeave(key);
+  }
+
+  function animateItemEnter(el, opts = {}) {
+    if (!el || el.nodeType !== 1 || !el.classList || isReducedMotion()) return false;
+    const fallbackMs = Number.isFinite(opts.durationMs) ? opts.durationMs + 40 : 260;
+    applyTransientClass(el, "nerv-item-entering", fallbackMs);
+    return true;
+  }
+
+  function animateItemLeave(el, opts = {}) {
+    if (!el || el.nodeType !== 1) return false;
+    const onDone = typeof opts.onDone === "function" ? opts.onDone : null;
+    const fullKey = opts.key ? String(opts.key) : "";
+    if (isReducedMotion() || !el.isConnected) {
+      if (fullKey) cancelItemLeave(fullKey);
+      if (el.parentNode) el.remove();
+      if (onDone) {
+        try { onDone(); } catch (_) {}
+      }
+      return false;
+    }
+    if (fullKey) cancelItemLeave(fullKey);
+    const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+    const h = rect && rect.height > 0 ? rect.height : 0;
+    if (h <= 0) {
+      if (el.parentNode) el.remove();
+      if (onDone) {
+        try { onDone(); } catch (_) {}
+      }
+      return false;
+    }
+    const durationMs = Number.isFinite(opts.durationMs) ? opts.durationMs : 200;
+    el.setAttribute("aria-hidden", "true");
+    el.inert = true;
+    el.classList.remove("nerv-item-entering");
+    el.classList.add("nerv-item-leaving");
+    el.style.height = `${h}px`;
+    el.style.opacity = "1";
+    void el.offsetHeight;
+
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (fullKey) activeLeavingItems.delete(fullKey);
+      if (el.parentNode) el.remove();
+      if (onDone) {
+        try { onDone(); } catch (_) {}
+      }
+    };
+    const onEnd = (evt) => {
+      if (evt && evt.target === el && evt.propertyName && evt.propertyName !== "height" && evt.propertyName !== "opacity") return;
+      clearTimeout(timer);
+      finish();
+    };
+    const timer = setTimeout(finish, durationMs + 60);
+    if (fullKey) activeLeavingItems.set(fullKey, { node: el, timer, onEnd });
+    if (typeof el.addEventListener === "function") {
+      el.addEventListener("transitionend", onEnd);
+    }
+    el.style.height = "0px";
+    el.style.opacity = "0";
+    el.style.marginTop = "0px";
+    el.style.marginBottom = "0px";
+    el.style.paddingTop = "0px";
+    el.style.paddingBottom = "0px";
+    el.style.borderTopWidth = "0px";
+    el.style.borderBottomWidth = "0px";
+    return true;
+  }
+
+  function reconcileKeyedItemsTransition(prevItems, nextRoot, scopeKey) {
+    if (!nextRoot || nextRoot.nodeType !== 1 || isReducedMotion()) return;
+    const nextItems = collectKeyedItems(nextRoot);
+    // 1. Enter fade-in ONLY for newly added keys (skip existing keys so live refreshes never flicker)
+    for (const [itemKey, info] of nextItems) {
+      const fullKey = `${scopeKey}::${itemKey}`;
+      cancelItemLeave(fullKey);
+      if (prevItems && prevItems.size > 0 && !prevItems.has(itemKey)) {
+        animateItemEnter(info.el);
+      }
+    }
+    // 2. Leave fade-out for removed keys before DOM removal
+    if (!prevItems || !prevItems.size) return;
+    for (const [itemKey, prevInfo] of prevItems) {
+      if (nextItems.has(itemKey)) continue;
+      if (!prevInfo.rect || prevInfo.rect.height < 4) continue;
+      const firstToken = String(prevInfo.parentClass || "").trim().split(/\s+/)[0];
+      let targetContainer = null;
+      if (firstToken && typeof nextRoot.querySelector === "function") {
+        targetContainer = nextRoot.querySelector("." + firstToken);
+      }
+      if (!targetContainer) continue;
+      const ghost = prevInfo.el.cloneNode(true);
+      stripGhostIdentity(ghost);
+      const refNode = targetContainer.children[prevInfo.idx] || null;
+      targetContainer.insertBefore(ghost, refNode);
+      animateItemLeave(ghost, { key: `${scopeKey}::${itemKey}`, durationMs: 200 });
+    }
+  }
+
+  const NervSectionMotion = Object.freeze({
+    MIN_HEIGHT_DELTA,
+    animateHeight: animateSectionHeight,
+    animateHeightChange,
+    cleanupHeightAnimation,
+    animateItemEnter,
+    animateItemLeave,
+    cancelItemLeave,
+    isHeightAnimatableSection,
+    extractMotionItemKey
+  });
+  if (typeof globalThis !== "undefined") globalThis.NervSectionMotion = NervSectionMotion;
+
   if (typeof document !== "undefined" && document.addEventListener) {
     document.addEventListener("click", evt => {
       if (isReducedMotion()) return;
       const summary = evt.target && evt.target.closest ? evt.target.closest("summary") : null;
       const details = summary && summary.parentElement && summary.parentElement.tagName === "DETAILS" ? summary.parentElement : null;
-      if (!details || details.open) return;
-      details.classList.add("nerv-details-opening");
-      if (rx && typeof rx.timer === "function") {
-        let obs = rx.timer(220);
-        if (panelMotionCancel$) obs = obs.pipe(rx.takeUntil(panelMotionCancel$));
-        obs.subscribe({
-          next: () => details.classList.remove("nerv-details-opening"),
-          complete: () => details.classList.remove("nerv-details-opening")
+      if (!details) return;
+      if (!details.open) {
+        const fromH = details.getBoundingClientRect().height;
+        details.classList.add("nerv-details-opening");
+        requestAnimationFrame(() => {
+          if (!details.isConnected || !details.open) {
+            details.classList.remove("nerv-details-opening");
+            return;
+          }
+          const toH = details.getBoundingClientRect().height;
+          animateSectionHeight(details, fromH, toH, {
+            durationMs: 220,
+            allowDuringFormEdit: true,
+            onComplete: () => details.classList.remove("nerv-details-opening")
+          });
         });
       } else {
-        setTimeout(() => details.classList.remove("nerv-details-opening"), 220);
+        if (activeHeightAnims.has(details)) {
+          cleanupHeightAnimation(details, false);
+          return;
+        }
+        evt.preventDefault();
+        const fromH = details.getBoundingClientRect().height;
+        const cs = typeof getComputedStyle === "function" ? getComputedStyle(details) : null;
+        const padV = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0) : 0;
+        const toH = summary.getBoundingClientRect().height + padV;
+        animateSectionHeight(details, fromH, toH, {
+          durationMs: 200,
+          allowDuringFormEdit: true,
+          onComplete: () => {
+            details.open = false;
+            details.classList.remove("nerv-details-opening");
+          }
+        });
       }
     }, true);
   }
@@ -3091,6 +3399,11 @@
       return panel.nodes[0] || null;
     }
     const uiSnap = panel ? snapshotPanelUiState(panel.nodes) : null;
+    const prevPrimaryEl = panel && panel.parent === parent ? primaryPanelElement(panel.nodes) : null;
+    const prevSectionH = prevPrimaryEl && isHeightAnimatableSection(prevPrimaryEl) && prevPrimaryEl.isConnected && typeof prevPrimaryEl.getBoundingClientRect === "function"
+      ? prevPrimaryEl.getBoundingClientRect().height
+      : 0;
+    const prevKeyedItems = prevPrimaryEl ? collectKeyedItems(prevPrimaryEl) : null;
     const staging = document.createElement("div");
     const cleanups = [];
     cleanupScope = cleanups;
@@ -3124,6 +3437,13 @@
       parent.insertBefore(frag, null);
     }
     if (uiSnap) restorePanelUiState(nodes, uiSnap);
+    if (prevPrimaryEl && primaryEl && prevKeyedItems && prevKeyedItems.size > 0) {
+      reconcileKeyedItemsTransition(prevKeyedItems, primaryEl, String(key || ""));
+    }
+    if (prevSectionH > 0 && primaryEl && isHeightAnimatableSection(primaryEl) && primaryEl.isConnected && typeof primaryEl.getBoundingClientRect === "function") {
+      const nextSectionH = primaryEl.getBoundingClientRect().height;
+      if (nextSectionH > 0) animateSectionHeight(primaryEl, prevSectionH, nextSectionH);
+    }
     if (livePanelMotion && prevWinY > 0 && typeof window !== "undefined" && Math.abs((window.scrollY || 0) - prevWinY) > 2) {
       window.scrollTo(window.scrollX || 0, prevWinY);
     }
@@ -3442,6 +3762,7 @@
   function runPageCleanups() {
     panelMotionCancel$?.next();
     clearLeavingPanels();
+    clearLeavingItems();
     for (const panel of panels.values()) dispose(panel.cleanups);
     panels.clear();
     editRetry.abort();
@@ -6410,10 +6731,23 @@
         card.append(acts);
         ordered.push(card);
       }
-      for (const stale of existingByKey.values()) stale.remove();
+      for (const stale of existingByKey.values()) {
+        if (typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateItemLeave === "function") {
+          const sid = stale.getAttribute("data-drawer-decision-id") || "";
+          NervSectionMotion.animateItemLeave(stale, { key: sid ? ("inbox-drawer::" + sid) : "" });
+        } else {
+          stale.remove();
+        }
+      }
       for (let i = 0; i < ordered.length; i++) {
         const node = ordered[i];
+        const isNew = !node.isConnected;
         if (body.childNodes[i] !== node) body.insertBefore(node, body.childNodes[i] || null);
+        if (isNew && typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateItemEnter === "function") {
+          const nid = node.getAttribute("data-drawer-decision-id") || "";
+          if (nid) NervSectionMotion.cancelItemLeave("inbox-drawer::" + nid);
+          NervSectionMotion.animateItemEnter(node);
+        }
       }
     } catch (err) {
       if (err.name === "AbortError" || version !== inboxDrawerVersion || current !== epoch || !DrawerStore.isInboxOpen()) return;
@@ -16235,8 +16569,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         refs.sec.dataset.dashLoading = "false";
         refs.sec.setAttribute("aria-busy", "false");
         refs.sec.dataset.regionState = "ready";
-        refs.body.replaceChildren();
-        spec.renderBody(data, refs.body);
+        const renderContent = () => {
+          refs.body.replaceChildren();
+          spec.renderBody(data, refs.body);
+        };
+        if (typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateHeightChange === "function") {
+          NervSectionMotion.animateHeightChange(refs.sec, renderContent);
+        } else {
+          renderContent();
+        }
         return data;
       } catch (err) {
         if (err?.status === 401 || err?.name === "AbortError" || isStale()) return null;
