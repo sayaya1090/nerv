@@ -692,7 +692,12 @@ nav md-list-item:hover .nav-icon {
 .mast .lang-select {
   margin-left: auto;
   min-width: 136px;
+  height: var(--nerv-ctrl-lg, 40px);
+  min-height: var(--nerv-ctrl-lg, 40px);
   --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
+  --md-outlined-field-top-space: 8px;
+  --md-outlined-field-bottom-space: 8px;
+  --md-outlined-select-text-field-input-text-line-height: 22px;
 }
 .toolbar-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mobile-context-anchor { display: none; }

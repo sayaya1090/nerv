@@ -276,13 +276,14 @@ func (g *peerGroup) requestProtectedPaths(ctx context.Context, args json.RawMess
 }
 
 type AssignmentResult struct {
-	ID      string `json:"id"`
-	Step    string `json:"step"`
-	TodoID  string `json:"todo_id,omitempty"`
-	Seat    string `json:"seat"`
-	Session string `json:"session"`
-	RunID   string `json:"run_id"`
-	Report  string `json:"report"`
+	Binding *evidenceBinding `json:"binding,omitempty"`
+	ID      string           `json:"id"`
+	Step    string           `json:"step"`
+	TodoID  string           `json:"todo_id,omitempty"`
+	Seat    string           `json:"seat"`
+	Session string           `json:"session"`
+	RunID   string           `json:"run_id"`
+	Report  string           `json:"report"`
 }
 
 func AssignmentResults(events []ledger.Event) []AssignmentResult {
@@ -311,10 +312,6 @@ func (g *peerGroup) submitResult(ctx context.Context, args json.RawMessage) (any
 	}
 	id := sha256Hex([]byte(strings.Join([]string{g.c.ID, g.owner.SeatID, g.session, g.step, a.Key}, "\x00")))
 	result := AssignmentResult{ID: id, Step: g.step, Seat: g.owner.SeatID, Session: g.session, RunID: g.runID, TodoID: a.TodoID, Report: g.svc.redactObservabilityText(a.Report)}
-	raw, err := json.Marshal(result)
-	if err != nil {
-		return nil, err
-	}
 	for {
 		evs, err := g.svc.store.ReadCase(ctx, g.c.ID, 0)
 		if err != nil {
@@ -343,6 +340,14 @@ func (g *peerGroup) submitResult(ctx context.Context, args json.RawMessage) (any
 		}
 		if len(evs) == 0 {
 			return nil, errors.New("case no longer exists")
+		}
+		turn := completionTurn{g.owner.SeatID, g.session, g.step, g.cell}
+		binding := g.svc.completionBinding(ctx, g.c, turn, g.svc.operatorAnswers(g.c, evs, turn))
+		binding.Criterion = criterionHash(g.svc.ListCaseSteps(g.c.ID, g.c.Zone, g.c.Zone), g.step, a.TodoID)
+		result.Binding = &binding
+		raw, err := json.Marshal(result)
+		if err != nil {
+			return nil, err
 		}
 		err = g.svc.appendCaseIfSeq(ctx, g.c.ID, evs[len(evs)-1].Seq, ledger.Event{Type: ledger.AssignmentResultSubmitted, CaseID: g.c.ID, Zone: g.c.Zone, Actor: ledger.Actor{Kind: "seat", ID: g.owner.SeatID}, Data: raw})
 		if errors.Is(err, port.ErrLedgerSeqConflict) && ctx.Err() == nil {

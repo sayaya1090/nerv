@@ -121,6 +121,9 @@ func (s *Service) validateAndPreparePactExecution(ctx context.Context, p pact.Pa
 	if err := s.verifyPhaseCPrerequisites(ctx, p, c); err != nil {
 		return nil, "", err
 	}
+	if s.DependencyRemaining(ctx, c) > 0 {
+		return nil, "", ErrDependenciesPending
+	}
 	switch c.State {
 	case caseflow.CrestReview, caseflow.CellRunning, caseflow.GateChecking, caseflow.Integrating:
 	default:

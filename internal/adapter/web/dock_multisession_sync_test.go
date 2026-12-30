@@ -133,10 +133,10 @@ func TestDockMultiSessionSync_ActiveRunQuestionHistoryFingerprintAndPrivateIsola
 	}
 
 	// Browser B (same user alice) polls GET /api/seats and must see the in-flight run with question populated.
-	fetchSeats := func(tok string) struct {
+	fetchSeats := func(tok, suffix string) struct {
 		ActiveRuns []app.ActiveRunInfo `json:"active_runs"`
 	} {
-		req := httptest.NewRequest(http.MethodGet, "https://localhost/api/seats?zone=secure", nil)
+		req := httptest.NewRequest(http.MethodGet, "https://localhost/api/seats?zone=secure"+suffix, nil)
 		req.AddCookie(&http.Cookie{Name: "nerv_sso", Value: tok})
 		req.Header.Set("X-Nerv-Workspace", "ws-one")
 		w := httptest.NewRecorder()
@@ -153,7 +153,21 @@ func TestDockMultiSessionSync_ActiveRunQuestionHistoryFingerprintAndPrivateIsola
 		return resp
 	}
 
-	aliceSeats := fetchSeats(aliceToken)
+	aliceSeats := fetchSeats(aliceToken, "")
+	for _, tc := range []struct {
+		token string
+		want  bool
+	}{{aliceToken, true}, {bobToken, false}} {
+		seen := false
+		for _, run := range fetchSeats(tc.token, "&dock=summary").ActiveRuns {
+			if run.RunID == runID {
+				seen = true
+			}
+		}
+		if seen != tc.want {
+			t.Fatal("summary active run visibility", seen, tc.want)
+		}
+	}
 	var found *app.ActiveRunInfo
 	for i := range aliceSeats.ActiveRuns {
 		if aliceSeats.ActiveRuns[i].RunID == runID {
@@ -172,7 +186,7 @@ func TestDockMultiSessionSync_ActiveRunQuestionHistoryFingerprintAndPrivateIsola
 	}
 
 	// Cross-user private session isolation: bob must NOT see alice's private active run.
-	bobSeats := fetchSeats(bobToken)
+	bobSeats := fetchSeats(bobToken, "")
 	for _, r := range bobSeats.ActiveRuns {
 		if r.RunID == runID {
 			t.Fatalf("bob must not see alice's private active run %+v", r)
@@ -217,6 +231,33 @@ func TestDockMultiSessionSync_ActiveRunQuestionHistoryFingerprintAndPrivateIsola
 	}
 
 	checkArchive()
+	// The compact path must use the same identity as the live request.
+	dock := func(tok, query string) string {
+		req := httptest.NewRequest(http.MethodGet, "https://localhost/api/seats?zone=secure&dock="+query, nil)
+		req.AddCookie(&http.Cookie{Name: "nerv_sso", Value: tok})
+		req.Header.Set("X-Nerv-Workspace", "ws-one")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	summary := dock(aliceToken, "summary")
+	if strings.Contains(summary, del.answer) || strings.Contains(summary, `"inquiries"`) {
+		t.Fatal("summary leaked transcript")
+	}
+	var meta struct {
+		Index map[string][]dockEntry `json:"dock_index"`
+	}
+	if err := json.Unmarshal([]byte(summary), &meta); err != nil || len(meta.Index["agy"]) != 2 {
+		t.Fatal(err, summary)
+	}
+	page := "history&seat_id=agy&session_id=" + workspace.SeatSessionID("ws-one", "agy")
+	if !strings.Contains(dock(aliceToken, page), del.answer) || strings.Contains(dock(bobToken, page), del.answer) || strings.Contains(dock(bobToken, "summary"), meta.Index["agy"][1].Key) {
+		t.Fatal("incorrect private scope")
+	}
+
 	// RuntimeHistoryFingerprint for secure must change when seat-inquiries is written, while open remains isolated.
 	afterSecureFP := svc.RuntimeHistoryFingerprint(ctx, zone.Secure)
 	afterOpenFP := svc.RuntimeHistoryFingerprint(ctx, zone.Open)

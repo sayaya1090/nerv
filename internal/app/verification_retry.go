@@ -45,7 +45,7 @@ func pendingVerification(events []ledger.Event) *verificationSave {
 		if json.Unmarshal(events[i].Data, &u) != nil {
 			return nil
 		}
-		if u.Verification != nil {
+		if u.Verification != nil || u.Completion != nil || u.AssessmentHold != "" {
 			continue
 		}
 		if !u.Resume {
