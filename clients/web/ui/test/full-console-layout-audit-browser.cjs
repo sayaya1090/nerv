@@ -223,47 +223,47 @@ async function loginDemo(page, origin) {
         sessionStorage.setItem('nerv.demo.initialPath', targetPath);
       }, urlPath);
       await loginDemo(page, origin);
-      await page.waitForTimeout(400);
-      await page.evaluate((p) => {
-        if (typeof window.go === 'function') window.go(p);
-      }, urlPath);
-      await page.waitForTimeout(900);
+      await page.waitForTimeout(350);
+      const navTo = async (p) => {
+        await page.evaluate((target) => {
+          if (typeof window.go === 'function') window.go(target);
+          else { history.pushState({}, '', target); window.dispatchEvent(new PopStateEvent('popstate')); }
+        }, p);
+        await page.waitForTimeout(850);
+      };
+      await navTo(urlPath);
       // Open real form on each cold-load URL so we measure actual .form-grid / .proj-form-grid row/col alignment
       if (urlPath === '/work/cases') {
         await page.evaluate(() => {
           document.getElementById('cases-new-cta-btn')?.click();
           document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; });
         });
-        await page.waitForTimeout(400);
+        await page.waitForTimeout(350);
       } else if (urlPath === '/companions') {
         await page.evaluate(() => {
-          const btn = [...document.querySelectorAll('#nerv-view md-filled-tonal-button, #nerv-view md-filled-button, #nerv-view button')]
-            .find(b => /컴패니언 등록|Register/i.test(b.textContent || ''));
-          if (btn) btn.click();
           document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; });
         });
-        await page.waitForTimeout(400);
+        await page.waitForTimeout(350);
       } else if (urlPath === '/hub') {
         await page.evaluate(() => {
-          const doc = document.querySelector('#nerv-view .hub-doc-row, #nerv-view .hub-tree-item, #nerv-view [data-doc-id]');
+          const doc = document.querySelector('#nerv-view .hub-doc-row, #nerv-view .hub-tree-item, #nerv-view .hub-tree-doc, #nerv-view [data-doc-id]');
           if (doc) doc.click();
         });
-        await page.waitForTimeout(400);
+        await page.waitForTimeout(450);
         await page.evaluate(() => {
-          const btn = [...document.querySelectorAll('#nerv-view md-outlined-button, #nerv-view md-filled-tonal-button, #nerv-view button')]
-            .find(b => /파생|Derive/i.test(b.textContent || ''));
+          const btn = [...document.querySelectorAll('#nerv-view md-outlined-button, #nerv-view md-filled-tonal-button, #nerv-view md-text-button, #nerv-view button')]
+            .find(b => /파생|Derive|새 문서|New/i.test(b.textContent || ''));
           if (btn) btn.click();
           document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; });
         });
-        await page.waitForTimeout(400);
+        await page.waitForTimeout(450);
       } else if (urlPath === '/settings') {
         const resTab = page.locator('#nerv-view md-primary-tab').nth(1);
-        if (await resTab.count() > 0) { await resTab.click(); await page.waitForTimeout(500); }
+        if (await resTab.count() > 0) { await resTab.click(); await page.waitForTimeout(450); }
         await page.evaluate(() => { document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; }); });
         await page.waitForTimeout(300);
       } else if (urlPath === '/releases') {
-        await page.evaluate(() => { if (typeof window.go === 'function') window.go('/releases/new'); });
-        await page.waitForTimeout(700);
+        await navTo('/releases/new');
         await page.evaluate(() => { document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; }); });
         await page.waitForTimeout(300);
       }
@@ -281,6 +281,7 @@ async function loginDemo(page, origin) {
           .map(g => {
             const cs = getComputedStyle(g);
             const cols = cs.gridTemplateColumns.split(' ').filter(Boolean).length;
+            const gapPx = Math.round(parseFloat(cs.columnGap || cs.gap) || 0);
             const kids = [...g.children].filter(c => {
               const r = c.getBoundingClientRect();
               return r.height > 0 && !c.classList.contains('form-span-full') && !c.classList.contains('form-span-2');
@@ -295,7 +296,7 @@ async function loginDemo(page, origin) {
                 maxRowTopDelta = Math.max(maxRowTopDelta, Math.abs(Math.round(r1.top - r2.top)));
               }
             }
-            return { display: cs.display, cols, visibleFields: kids.length, sameRowPairs, maxRowTopDelta };
+            return { display: cs.display, cols, gapPx, visibleFields: kids.length, sameRowPairs, maxRowTopDelta };
           });
         const formGrids = measureGrids('.form-grid');
         const projFormGrids = measureGrids('.proj-form-grid');
@@ -303,16 +304,19 @@ async function loginDemo(page, origin) {
       });
       report.coldLoads.push({ urlPath, ...coldMetrics });
       assert.equal(coldMetrics.fgDisplay, 'grid', `[cold-load ${urlPath}] .form-grid must be display:grid`);
+      if (urlPath !== '/hub') {
+        assert.ok(coldMetrics.formGrids.length >= 1, `[cold-load ${urlPath}] expected >=1 real visible .form-grid`);
+      }
       for (const g of coldMetrics.formGrids) {
         assert.equal(g.display, 'grid', `[cold-load ${urlPath}] real .form-grid must be display:grid`);
+        assert.ok(g.gapPx > 0, `[cold-load ${urlPath}] real .form-grid must have positive gap (got ${g.gapPx}px)`);
         assert.ok(g.maxRowTopDelta <= 4, `[cold-load ${urlPath}] same-row .form-grid fields must align (topDelta=${g.maxRowTopDelta}px)`);
       }
       assert.ok(coldMetrics.overflowX <= 1, `[cold-load ${urlPath}] overflowX=${coldMetrics.overflowX}`);
 
       // On /releases cold-load, verify Gate Board, Gate Detail Modal, AND Stage Edit Form initial values & heights >= 34px
       if (urlPath === '/releases') {
-        await page.evaluate(() => { if (typeof window.go === 'function') window.go('/releases'); });
-        await page.waitForTimeout(500);
+        await navTo('/releases');
         // A. Open Verification Gate Board (or scroll to it inside /releases)
         const relCardBtn = page.locator('a[href*="/releases/REL-"], button:has-text("REL-"), .rel-card a').first();
         if (await relCardBtn.count() > 0 && await page.locator('.ms-detail-open-btn').count() === 0) {
@@ -397,10 +401,12 @@ async function loginDemo(page, origin) {
                 .map(el => {
                   const inner = el.shadowRoot?.querySelector('input');
                   return {
+                    id: el.id || '',
                     tag: el.tagName.toLowerCase(),
                     label: el.getAttribute('label') || '',
                     val: String(el.value || el.getAttribute('value') || ''),
                     shadowVal: inner ? String(inner.value || '') : String(el.displayText || el.value || ''),
+                    disabled: el.hasAttribute('disabled'),
                     h: Math.round(el.getBoundingClientRect().height)
                   };
                 });
@@ -409,7 +415,7 @@ async function loginDemo(page, origin) {
                 nonEmptyCount: fields.filter(f => f.val.length > 0).length,
                 totalFields: fields.length,
                 minFieldH: fields.reduce((mn, f) => Math.min(mn, f.h), 999),
-                sampleValues: fields.filter(f => f.val.length > 0).slice(0, 6).map(f => `${f.label}=${f.val}`)
+                allFields: fields
               };
             });
             if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'releases-stage-edit-after.png') });
