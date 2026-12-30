@@ -34,11 +34,17 @@ async function open(browser, id, mobile=false, viewer=false) {
         return new Promise(()=>{});
       }
       if (init.method==="POST" && !path.endsWith("/ticket")) window.writes.push(path);
+      if (!viewer && path.endsWith("/api/package-management") && (init.method || "GET")==="GET") {
+        const workspace_id=new URL(input,location.href).searchParams.get("workspace_id") || "";
+        return Response.json({contract_version:1,zone:"secure",workspace_id,revision:"guide-test",
+          packages:[{id:"document-approval",version:"1.0.0",actions:[]}]});
+      }
       const res=await fetchDemo(input,init);
       if (!viewer && path.endsWith("/api/releases")) {
         const body=await res.json();
         const row=body.releases.find(r=>r.release.release_id==="REL-2026.12.01");
         row.release.target_ids=["orders-staging","orders-api"];
+        row.back_merge={status:"pending"};
         row.stage_readiness={"orders-staging":{ready:true},"orders-api":{ready:false}};
         // Independent production target awaiting an approval request.
         body.projects.find(project=>project.project_id==="orders-api").upstream_targets=[];
@@ -92,6 +98,10 @@ async function run(){
         await manager.evaluate(()=>{const l=document.querySelector(".lang-select");l.value="en";l.dispatchEvent(new Event("change"));});
         await manager.waitForFunction(()=>document.documentElement.lang==="en");
       }
+      const packages=await highlight("settings.packages");
+      assert.equal(packages.status,"success",JSON.stringify(packages));
+      const heading=manager.locator(actions["settings.packages"].selector);
+      assert.ok((await heading.innerText()).startsWith(actions["settings.packages"][locale]+" · "));
       const ack=await highlight("release.deploy",{target_id:"REL-2026.12.01",stage_id:"orders-staging"});
       assert.equal(ack.status,"success",JSON.stringify(ack));
       assert.equal(ack.locale,locale);
@@ -100,7 +110,24 @@ async function run(){
       assert.ok((await deploy.ariaSnapshot()).includes(actions["release.deploy"][locale]),await deploy.ariaSnapshot());
       assert.equal((await deploy.innerText()).trim(),actions["release.deploy"][locale]);
       const scope={target_id:"REL-2026.12.01",stage_id:"orders-staging"};
-      assert.equal((await highlight("release.rerun",scope)).status,"duplicate");
+      // The demo can collapse the second milestone. Exercise ambiguity with
+      // both real workflow controls visible, then restore the card layout.
+      const unit=manager.locator('[data-guide-milestone="m1_unit"]');
+      const contract=manager.locator('[data-guide-milestone="m2_contract"]');
+      await unit.waitFor();
+      const restore=await contract.evaluateHandle(button=>{
+        const marker=document.createComment("workflow");
+        button.before(marker);
+        document.querySelector('[data-guide-milestone="m1_unit"]').after(button);
+        return ()=>marker.replaceWith(button);
+      });
+      try {
+        await contract.waitFor();
+        assert.equal((await highlight("release.rerun",scope)).status,"duplicate");
+      } finally {
+        await restore.evaluate(fn=>fn());
+        await restore.dispose();
+      }
       for (const [action,params,selector] of [
         ["release.rerun",{...scope,milestone_id:"m1_unit"},'[data-guide-milestone="m1_unit"]'],
         ["release.request",{...scope,stage_id:"orders-api"},'.request-deploy-btn[data-guide-stage="orders-api"]']
@@ -114,6 +141,10 @@ async function run(){
         assert.ok((await button.ariaSnapshot()).includes(actions[action][locale]));
         assert.equal(await button.evaluate(el=>el.classList.contains("dock-highlight")),true);
       }
+      const backmerge=await highlight("release.backmerge",{target_id:"REL-2026.12.01"});
+      assert.equal(backmerge.status,"success",JSON.stringify(backmerge));
+      const panel=manager.locator('[data-guide-release="REL-2026.12.01"] '+actions["release.backmerge"].selector);
+      assert.ok((await panel.innerText()).includes(actions["release.backmerge"][locale]));
     }
     assert.equal((await highlight("companions.agents")).locale,"en");
     assert.equal(await manager.locator('[data-companion-tab="agents"]').evaluate(el=>el.active),true);

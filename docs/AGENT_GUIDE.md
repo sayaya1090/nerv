@@ -48,6 +48,18 @@
 
 `nerv_ui_guide` 예시로 `{"commands":[{"type":"highlight","action_id":"release.backmerge","target_id":"REL-42"}]}`를 사용한다. 실제 릴리즈 ID로 교체하고 `stage_id`는 생략한다. 패널이 없으면 역병합 성공으로 판단하지 않는다. `queued` 이후 `command_id`별 결과와 현재 언어의 레이블을 확인한다. 위키 대상이나 코드 블록이 여러 개면 첫 버튼을 임의로 지정하지 않는다. 동적 대상은 확인 후 안내하고 발행은 사용자가 결정한다.
 
+### v0.10.108 · 관리 화면을 찾을 때
+
+| 확인할 항목 | 화면 경로와 표시명 | 노출 조건 |
+|---|---|---|
+| 내장 기능 | `/settings` **설정 / Settings** → **핵심 정책 / Core** → **플러그인 관리 / Package management** | secure 관리자에게만 관리 영역을 마운트한다. 관리 대상이 없거나 구 서버가 404를 반환하면 제목이 없다. |
+| 문서 | `/plugins/document-approval` **문서 승인 / Document approval** | 승인된 워크스페이스의 관리자 세션에서 확인한다. **문서 등록 / Register document** → **검토 완료 / Complete review** → **승인 / Approve** → **승격 / Promote** 순이다. |
+| 반복 업무 | `/work/routines` **루틴 / Routines** → **실행 이력 / Run history** | 특정 루틴의 실행만 볼 때는 `/work/runs?routine_id=<ID>`에서 실패한 실행의 진단을 확인한다. |
+
+모바일은 상단의 현재 워크스페이스와 구역부터 확인한다. **설정** 아이콘(`#mobile-settings`)과 데스크톱의 `#open-settings`는 모두 `/settings`로 연결된다. 노드 관리와 team 관리의 범위를 혼동하지 않도록 제목 뒤의 노드 또는 ID를 읽는다.
+
+가이드 도구는 `menu.settings`, `settings.core`, `settings.packages` 순서로 대상을 확인한다. 동적 대상은 실제 ID와 `command_id`별 브라우저 결과를 확인한다. `not_queued`나 응답 미확인 시 위치를 단정하거나 변경을 지시하지 않는다. 관리 작업의 영향과 재인가 예시는 [내장 패키지 안내](onboarding/package-v1.md)에 있다.
+
 ### 컴패니언의 새 세션 작업 선호
 
 컴패니언 상세의 **기억** 탭에 있는 **새 세션 작업 선호**는 같은 대화 재개, RoleDossier 업무 기록, 제공자가 스스로 생성한 기억과 구분한다. 보안구역의 한 워크스페이스에만 속한 신규·기존 Codex와 Antigravity 컴패니언은 설정이 없으면 **활성 · 저장된 선호 없음**으로 시작한다. **기본 설정 적용 중** 안내를 확인할 수 있다. 일반 업무를 시작할 때 규칙 선택이나 기억 요청은 필요 없다. 관리자가 원하는 경우에만 규칙 한 개를 지정한다. 다른 규칙을 선택하면 이전 규칙을 교체한다. 공유 좌석, 홈 충돌, 소속 미확인 또는 개방구역에서는 사용할 수 없다. 읽기 전용 QA도 관리자가 지정한 규칙을 적용받을 수 있으며 저장소 쓰기 권한은 변하지 않는다.

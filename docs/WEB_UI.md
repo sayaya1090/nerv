@@ -16,6 +16,36 @@
 - **운영 배포 후 역병합 / Post-deployment back-merge**는 `/releases/{id}`의 `.rel-backmerge-panel`에서 추적한다. 관문·역병합 상태나 실행 기록, 병합 미리보기 또는 PR 기준 브랜치 불일치 정보가 있을 때 표시된다. 배포 스테이지 설정은 `/releases/stages`다.
 - **에이전트 독 / Agent dock**의 `#dock-seat`는 다른 컴패니언의 미읽음 합계를 표시한다. 목록의 개별 배지와 합계는 99건을 넘으면 `99+`다. `.md-code-copy-btn`은 각 코드 블록에 붙는다.
 
+### v0.10.108 · 범위별 동작과 안내 검증
+
+`/settings`의 `#settings-capabilities-panel`은 핵심 정책과 운영 자원에 표시될 수 있다. 첫 번째 하위 관리 섹션의 제목이 **플러그인 관리 / Package management**다. 관리 화면은 secure 노드 관리자 또는 해당 워크스페이스 관리자에게만 나타난다. 설치 가능 여부는 서버가 반환한 `actions`로 판정한다.
+
+| 범위 | 표시될 수 있는 동작 |
+|---|---|
+| 노드 | 허용 / Allow · 전역 금지 / Deny globally · 설치 / Install · 업데이트 / Update · 제거 / Remove |
+| 문서 승인 워크스페이스 | 승인 및 활성화 / Approve and enable · 권한 회수 / Revoke access |
+| 업데이트·제거·권한 회수 미리보기 | 변경 확정 / Confirm change · 취소 / Cancel |
+
+**핵심 정책 / Core** 탭의 전체 이름은 **노드 상태 · 핵심 정책 / Node Health & Core Policy**다. 409가 나면 새 목록에서 영향 범위를 다시 확인한다. 401·403이면 로그인 상태와 관리 권한을 확인한 뒤 **다시 조회 / Reload**로 목록을 갱신한다.
+
+#### 문서 승인과 반출 승인 구분
+
+- 워크스페이스 안에서 문서를 검토·승격할 때는 **문서 승인 / Document approval**(`/plugins/document-approval`)을 사용한다. 승격해도 open 구역에 게시되지 않는다. [문서 승인 예제와 모바일 캡처](onboarding/package-v1.md)를 참고한다.
+- open 구역에 비식별 요약을 게시하려면 `/hub`의 문서 상세에서 **개방 구역 게시를 위한 반출 승인 요청 / Declassification request to publish to open zone**을 확인한다. 반출 요청 권한이 있고 원본이 secure이며 오염 표시가 없고 URI가 `.public`으로 끝나지 않아야 표시된다. 심사 케이스 ID와 공개 요약을 입력해 **반출 승인 요청 / Declassification request**으로 제출한다. 결정은 `/inbox`에서 확인한다.
+
+**가이드 변경 절차** · 저장소 루트에서 화면 모듈의 한영 번역과 `clients/web/ui/shell-ui/guide-actions.mjs`를 수정하고 다음을 실행한다.
+
+```sh
+node clients/web/ui/shell-ui/guide-actions.mjs
+node clients/web/ui/shell-ui/assemble-assets.mjs
+node clients/web/ui/shell-ui/assemble-assets.mjs --check
+node --test clients/web/ui/test/guide-contract.test.cjs
+go test ./internal/arch ./internal/app -run 'Test(Guide|DocumentationLinks|HubDocManifest)'
+make build-embedded
+```
+
+[내장 파일 선언](embed.go)은 docs 바로 아래 Markdown과 생성된 [안내 대상](guide-actions.json)을 포함한다. Go 바이너리를 다시 빌드해야 내장 안내가 갱신된다. [Hub 목록](hub-manifest.json)은 별도로 관리한다. 이 변경의 최상위 가이드 네 문서는 이미 등록되어 있다. 저장소 README와 onboarding 하위 예제·이미지는 이 목록의 자동 게시 대상에 포함되지 않는다.
+
 ## 0. 왜 `handbook` GWT 멀티모듈 프레임워크를 쓰는가
 
 NERV의 웹 콘솔은 채팅창이 아니라 **결정 수신함, 케이스 언덕 차트, 보안 반출 심사기, 산출물 계보 허브, 직군 보관함(`Role Dossier`)** 다섯 영역이 실시간 이벤트 원장 위에서 맞물려 돌아가는 운영 통제 화면입니다. 단일 SPA 번들로 짜면 화면 간 상태가 뒤엉키고, 외부 CDN이나 npm 런타임 의존성을 끌어오면 NERV의 `secure` 폐쇄망/로컬 운영 원칙과 충돌합니다.

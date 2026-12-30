@@ -37,6 +37,8 @@ for (const field of ["instructions","responsibility"])
   add("companion."+field,"/companions/{id}/edit","md-outlined-text-field.seat-switch-"+field, field==="instructions"?"seats.instructions":"seats.responsibilityOpt");
 for (const tab of ["Core","Resources","Cluster","Access"])
   add("settings."+tab.toLowerCase(),"/settings","#settings-tab-"+tab.toLowerCase(),"settings.tab"+tab+"Short");
+add("settings.packages","/settings","#settings-capabilities-panel > section:first-child > h3","packageAdmin.title");
+
 add("release.board","/releases","#rel-tab-board","releases.tab.board");
 add("release.new","/releases","#rel-new-btn","releases.s057");
 add("stage.list","/releases/stages","#rel-tab-projects","releases.tab.projects");
