@@ -121,6 +121,13 @@ test('zero duplicated FA SVG paths in GWT Icons.java and optional feature packag
   const mobileWs = fs.readFileSync(mobileWsFile, 'utf8');
   assert.ok(mobileWs.includes('__nervIcons?.svg("check"'));
 
+  // Onboarding wizard JS files: zero remaining legacy Unicode status glyphs
+  const setupSteps = fs.readFileSync(path.join(webappDir, 'js/25-setup-wizard-steps.js'), 'utf8');
+  const setupReview = fs.readFileSync(path.join(webappDir, 'js/26-setup-wizard-review.js'), 'utf8');
+  assert.equal(/[✓✕⟳○↯]/.test(setupSteps), false, '25-setup-wizard-steps.js must have zero remaining Unicode status glyphs');
+  assert.equal(/[✓✕⟳○↯]/.test(setupReview), false, '26-setup-wizard-review.js must have zero remaining Unicode status glyphs');
+  assert.ok(setupReview.includes('window.__nervIcons?.svg('), '26-setup-wizard-review.js must render Sharp SVGs via window.__nervIcons');
+
   // 4. Icon system documentation exists and covers rules
   const doc = fs.readFileSync(iconDocFile, 'utf8');
   assert.ok(doc.includes('Single Source of Truth') && doc.includes('Regular ↔ Solid') && doc.includes('aria-hidden'));

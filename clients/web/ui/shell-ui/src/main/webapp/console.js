@@ -15894,7 +15894,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return list.map(name => ({
         value: name,
         label: installedMap.get(name)
-          ? `${name} · ✓ ${t("setup.harness.installed", "설치됨")}`
+          ? `${name} · ${t("setup.harness.installed", "설치됨")}`
           : name,
       }));
     };
@@ -16933,7 +16933,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const verifyIcon = document.createElement("span");
     verifyIcon.className = "provision-verify-icon";
     verifyIcon.setAttribute("aria-hidden", "true");
-    verifyIcon.textContent = "⟳";
+    const initVerifySvg = typeof window !== "undefined" && window.__nervIcons?.svg("arrows-rotate", { style: "regular", size: "md" });
+    if (initVerifySvg) verifyIcon.append(initVerifySvg);
     const verifyCopy = document.createElement("div");
     verifyCopy.className = "provision-verify-copy";
     const verifyTitle = document.createElement("strong");
@@ -18121,35 +18122,42 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return map;
     };
 
+    const setSetupIcon = (hostEl, iconName, style = "solid", size = "sm") => {
+      if (!hostEl) return;
+      hostEl.replaceChildren();
+      const ic = typeof window !== "undefined" && window.__nervIcons?.svg(iconName, { style, size });
+      if (ic) hostEl.append(ic);
+    };
+
     const setVerifyBannerState = (state, detailText = "") => {
       reviewVerifyState = state;
       verifyBanner.className = `provision-verify-banner is-${state}`;
       if (state === "running") {
-        verifyIcon.textContent = "⟳";
+        setSetupIcon(verifyIcon, "arrows-rotate", "regular", "md");
         verifyTitle.textContent = t("setup.review.verify.runningTitle", "구성 사전 검증 중…");
         verifyDesc.textContent = t("setup.review.verify.runningDesc", "경로, 커넥터, 컴패니언 유효성을 자동으로 확인하고 있습니다.");
         dryBtn.disabled = true;
         applyBtn.disabled = true;
       } else if (state === "ok") {
-        verifyIcon.textContent = "✓";
+        setSetupIcon(verifyIcon, "circle-check", "solid", "md");
         verifyTitle.textContent = t("setup.review.verify.okTitle", "사전 검증 통과");
         verifyDesc.textContent = detailText || t("setup.review.verify.okDesc", "모든 경로·커넥터·컴패니언 정합성이 확인되었습니다. 바로 적용할 수 있습니다.");
         dryBtn.disabled = false;
         applyBtn.disabled = false;
       } else if (state === "missing") {
-        verifyIcon.textContent = "!";
+        setSetupIcon(verifyIcon, "triangle-exclamation", "solid", "md");
         verifyTitle.textContent = t("setup.review.verify.missingTitle", "필수 항목을 먼저 입력해 주세요");
         verifyDesc.textContent = detailText || t("setup.review.verify.missingDesc", "아래 빨간색으로 표시된 항목의 '수정' 버튼을 눌러 필수 값을 채운 뒤 다시 검증하세요.");
         dryBtn.disabled = false;
         applyBtn.disabled = true;
       } else if (state === "legacy_blocked") {
-        verifyIcon.textContent = "!";
+        setSetupIcon(verifyIcon, "triangle-exclamation", "solid", "md");
         verifyTitle.textContent = t("setup.legacy.blockedTitle", "구 서버 버전 감지 — 신규 릴리즈 정책 저장 불가");
         verifyDesc.textContent = detailText || t("setup.legacy.blockedDesc", "서버가 온보딩 계약 v1(onboarding_version: 1)을 응답하지 않아 신규 릴리즈 정책을 저장할 수 없습니다.");
         dryBtn.disabled = false;
         applyBtn.disabled = true;
       } else {
-        verifyIcon.textContent = "✕";
+        setSetupIcon(verifyIcon, "ban", "regular", "md");
         verifyTitle.textContent = t("setup.review.verify.failTitle", "사전 검증에서 확인이 필요한 항목이 있습니다");
         verifyDesc.textContent = detailText || t("setup.review.verify.failDesc", "실패한 항목을 수정한 뒤 '다시 검증'을 눌러 주세요.");
         dryBtn.disabled = false;
@@ -18429,20 +18437,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
         if (r.selected) {
           const checkBadge = document.createElement("span");
+          const setBadgeWithIcon = (cls, iconName, style, label) => {
+            checkBadge.className = cls;
+            const ic = typeof window !== "undefined" && window.__nervIcons?.svg(iconName, { style, size: "xs" });
+            if (ic) checkBadge.append(ic, document.createTextNode(" "));
+            checkBadge.append(document.createTextNode(label));
+          };
           if (r.missing) {
-            checkBadge.className = "provision-review-check is-fail";
-            checkBadge.textContent = `✕ ${t("setup.wizard.missingRequired", "필수 입력 필요")}`;
+            setBadgeWithIcon("provision-review-check is-fail", "triangle-exclamation", "solid", t("setup.wizard.missingRequired", "필수 입력 필요"));
           } else if (reviewVerifyState === "running") {
-            checkBadge.className = "provision-review-check is-pending";
-            checkBadge.textContent = `⟳ ${t("setup.review.verify.badgePending", "확인 중")}`;
+            setBadgeWithIcon("provision-review-check is-pending", "arrows-rotate", "regular", t("setup.review.verify.badgePending", "확인 중"));
           } else if (checkInfo && !checkInfo.ok) {
-            checkBadge.className = "provision-review-check is-fail";
-            checkBadge.textContent = `✕ ${checkInfo.fails[0] || t("setup.review.verify.badgeFail", "오류")}`;
+            setBadgeWithIcon("provision-review-check is-fail", "triangle-exclamation", "solid", checkInfo.fails[0] || t("setup.review.verify.badgeFail", "오류"));
           } else if (reviewVerifyState === "ok" || (checkInfo && checkInfo.ok)) {
-            checkBadge.className = "provision-review-check is-ok";
-            checkBadge.textContent = `✓ ${t("setup.review.verify.badgeOk", "확인됨")}`;
+            setBadgeWithIcon("provision-review-check is-ok", "circle-check", "solid", t("setup.review.verify.badgeOk", "확인됨"));
           }
-          if (checkBadge.textContent) info.append(checkBadge);
+          if (checkBadge.childNodes.length) info.append(checkBadge);
         }
 
         const actBtn = document.createElement(r.selected ? "md-text-button" : "md-outlined-button");
@@ -18902,7 +18912,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const row = document.createElement("div");
         row.className = `provision-check-row is-staggered ${ch.ok ? "is-ok" : "is-fail"}`;
         row.style.animationDelay = `${Math.min(idx, 12) * 40}ms`;
-        row.textContent = `${ch.ok ? "✓" : "✕"} ${ch.id}: ${ch.detail || ""}`;
+        const rowIcon = typeof window !== "undefined" && window.__nervIcons?.svg(ch.ok ? "circle-check" : "triangle-exclamation", { style: "solid", size: "xs" });
+        if (rowIcon) row.append(rowIcon, document.createTextNode(" "));
+        row.append(document.createTextNode(`${ch.id}: ${ch.detail || ""}`));
         checksBox.append(row);
       });
       if (workspaceMeta && workspaceMeta.workspace_id) {
@@ -19211,7 +19223,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             const badge = document.createElement("button");
             badge.type = "button";
             badge.className = `provision-harness-badge ${h.installed ? "is-installed" : ""}`;
-            badge.textContent = `${h.installed ? "✓" : "○"} ${h.name}`;
+            const hIcon = typeof window !== "undefined" && window.__nervIcons?.svg(h.installed ? "circle-check" : "clock", { style: h.installed ? "solid" : "regular", size: "xs" });
+            if (hIcon) badge.append(hIcon, document.createTextNode(" "));
+            badge.append(document.createTextNode(h.name));
             badge.onclick = () => {
               provState.selectedHarness = h.name;
               if (fields["prov-bootstrap-harness"]) {
@@ -19476,7 +19490,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
       const icon = document.createElement("span");
       icon.className = "onboarding-check-mark";
-      icon.textContent = itemState === "done" ? "✓" : (itemState === "unknown" ? "?" : "○");
+      const chkIcon = typeof window !== "undefined" && window.__nervIcons?.svg(
+        itemState === "done" ? "circle-check" : (itemState === "unknown" ? "comment-question" : "clock"),
+        { style: itemState === "done" ? "solid" : "regular", size: "sm" }
+      );
+      if (chkIcon) icon.append(chkIcon);
 
       const info = document.createElement("div");
       info.className = "onboarding-check-info";
