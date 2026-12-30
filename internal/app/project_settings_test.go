@@ -11,6 +11,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -253,7 +254,7 @@ func (l *delayedSettingsLock) Lock() {
 }
 
 func TestCaseSettingsWaitingApply(t *testing.T) {
-	for _, action := range []string{"revoke", "cancel"} {
+	for _, action := range []string{"revoke", "cancel_request", "abort_case"} {
 		t.Run(action, func(t *testing.T) {
 			s, g := settingsFixture(t)
 			ctx := t.Context()
@@ -285,15 +286,40 @@ func TestCaseSettingsWaitingApply(t *testing.T) {
 			case <-lock.waiting:
 			}
 			want := ErrSettingsDenied
-			if action == "revoke" {
+			switch action {
+			case "revoke":
 				call(SettingsCommand{Action: "revoke", Revision: v.Revision, Reason: "revoked"})
 				want = ErrSettingsStale
-			} else {
+			case "cancel_request":
 				cancel()
+			case "abort_case":
+				// Abort the case in the ledger without cancelling the MCP request.
+				// The waiting apply must reload the case after acquiring the lock.
+				_, err := s.store.AppendCase(ctx, g.c.ID, ledger.Event{
+					Type: ledger.CaseClosed, CaseID: g.c.ID, Zone: g.c.Zone,
+					Data: json.RawMessage(`{"resolution":"aborted"}`),
+				})
+				if err != nil {
+					close(lock.resume)
+					t.Fatal(err)
+				}
 			}
 			close(lock.resume)
 			if err := <-done; !errors.Is(err, want) {
 				t.Fatal(err)
+			}
+			if action == "abort_case" {
+				if _, err := g.tool(ctx, "case_project_settings", json.RawMessage(`{"action":"get"}`)); !errors.Is(err, ErrSettingsDenied) {
+					t.Fatal("aborted case retained MCP access", err)
+				}
+				if _, err := s.ManagerProjectSettings(ctx, g.c.ID, g.c.WorkspaceID, "admin", SettingsCommand{Action: "get"}); !errors.Is(err, ErrSettingsDenied) {
+					t.Fatal("aborted case retained manager access", err)
+				}
+				w, _ := s.Workspace(g.c.WorkspaceID)
+				if !slices.Equal(w.Projects[g.c.ProjectID].Targets, []string{"build", "test"}) {
+					t.Fatal("aborted case modified stage order")
+				}
+				return
 			}
 			current := call(SettingsCommand{Action: "get"})
 			if current.Stages[0].ID != "build" || action == "revoke" && (len(current.Fields) > 0 || current.Pending != nil) {
