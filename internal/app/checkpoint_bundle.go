@@ -17,10 +17,11 @@ import (
 )
 
 type CheckpointBundleRequest struct {
-	Owner   string   `json:"recovery_case_id"`
-	Sources []string `json:"source_case_ids"`
-	Number  int      `json:"pr_number"`
-	Merge   string   `json:"merge_sha"`
+	FollowUp *FollowUpProof `json:"follow_up,omitempty"`
+	Owner    string         `json:"recovery_case_id"`
+	Sources  []string       `json:"source_case_ids"`
+	Number   int            `json:"pr_number"`
+	Merge    string         `json:"merge_sha"`
 }
 
 type bundleVerifier interface {
@@ -33,7 +34,7 @@ type bundleVerifier interface {
 // can be resumed without guessing the cleared ranges or creating another PR.
 func (s *Service) RecoverCheckpointBundle(ctx context.Context, id string, req CheckpointBundleRequest) (caseflow.CasePullRequest, error) {
 	var none caseflow.CasePullRequest
-	if req.Number <= 0 || !isHexCommitSHA(req.Merge) || len(req.Sources) == 0 || req.Owner == "" {
+	if req.Number <= 0 || !isHexCommitSHA(req.Merge) || (len(req.Sources) == 0 && req.FollowUp == nil) || req.Owner == "" {
 		return none, fmt.Errorf("missing recovery PR, merge SHA or source cases")
 	}
 	verifier, ok := s.cells.(bundleVerifier)
@@ -53,6 +54,9 @@ func (s *Service) RecoverCheckpointBundle(ctx context.Context, id string, req Ch
 	}
 	if !slices.Contains(r.IncludedCases, req.Owner) {
 		return none, fmt.Errorf("recovery owner must be included")
+	}
+	if req.FollowUp != nil {
+		return s.recoverFollowUp(ctx, r, req, verifier)
 	}
 	scope := map[string]bool{}
 	for _, cid := range r.IncludedCases {
@@ -208,7 +212,6 @@ func (s *Service) RecoverCheckpointBundle(ctx context.Context, id string, req Ch
 	}
 	pr.MergeSHA = req.Merge
 	pr.Recovery = &manifest
-	data, _ := json.Marshal(pr)
 	// Anchor the manifest first. Until every original is linked readback
 	// reports an incomplete recovery, even for a historical scope.
 	slices.Reverse(group)
@@ -216,23 +219,33 @@ func (s *Service) RecoverCheckpointBundle(ctx context.Context, id string, req Ch
 		if item.prior != nil {
 			continue
 		}
-		ev := ledger.Event{Type: ledger.CasePRLinked, CaseID: item.c.ID, Zone: r.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "checkpoint_recovery"}, Data: data}
-		batch := []ledger.Event{ev}
+		var pending []caseCheckpoint
 		if item.c.ID != req.Owner {
-			clear := item.cp
-			clear.Head = ""
-			ev.Type = ledger.CellCheckpoint
-			ev.Data, _ = json.Marshal(struct {
-				caseCheckpoint
-				Source string                   `json:"integrated_head"`
-				PR     caseflow.CasePullRequest `json:"integrated_pr"`
-			}{clear, item.cp.Head, pr})
-			batch = append(batch, ev)
+			pending = []caseCheckpoint{item.cp}
 		}
+		batch := checkpointRecoveryEvents(item.c, pr, pending)
 		if err := s.appendCaseIfSeq(ctx, item.c.ID, item.seq, batch...); err != nil {
 			return none, fmt.Errorf("%s recovery interrupted; retry unchanged request: %w", item.c.ID, err)
 		}
 	}
 	s.notifyRuntimeChange(r.Zone)
 	return pr, nil
+}
+
+func checkpointRecoveryEvents(c *caseflow.Case, pr caseflow.CasePullRequest, pending []caseCheckpoint) []ledger.Event {
+	data, _ := json.Marshal(pr)
+	ev := ledger.Event{Type: ledger.CasePRLinked, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "checkpoint_recovery"}, Data: data}
+	batch := []ledger.Event{ev}
+	for _, cp := range pending {
+		head := cp.Head
+		cp.Head = ""
+		ev.Type = ledger.CellCheckpoint
+		ev.Data, _ = json.Marshal(struct {
+			caseCheckpoint
+			Source string                   `json:"integrated_head"`
+			PR     caseflow.CasePullRequest `json:"integrated_pr"`
+		}{cp, head, pr})
+		batch = append(batch, ev)
+	}
+	return batch
 }

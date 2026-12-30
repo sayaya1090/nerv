@@ -143,3 +143,44 @@ func (p *GitWorktreeProvider) VerifyCheckpointBundle(ctx context.Context, repo s
 	}
 	return nil
 }
+
+func (m *MultiRepoProvider) VerifyFollowUp(ctx context.Context, repo string, sources []port.CheckpointRange, head, merge, tip string) error {
+	p, _, err := m.ForRepo(repo)
+	if err != nil {
+		return err
+	}
+	return p.VerifyFollowUp(ctx, repo, sources, head, merge, tip)
+}
+
+// Equivalent checkpoints represent the same edit, not a sequence of patches.
+// Require a direct merge and exact siblings. Replay the common edit only once.
+func (p *GitWorktreeProvider) VerifyFollowUp(ctx context.Context, repo string, sources []port.CheckpointRange, head, merge, tip string) error {
+	if len(sources) == 0 || sources[0].Head != head || tip != merge {
+		return fmt.Errorf("follow-up must be the current merge")
+	}
+	if err := p.VerifyCheckpointBundle(ctx, repo, sources[:1], head, merge, merge, tip); err != nil {
+		return err
+	}
+	base := sources[0].Base
+	inspect := func(sha string) (string, error) {
+		if _, err := hex.DecodeString(sha); err != nil || len(sha) != len(head) {
+			return "", fmt.Errorf("invalid follow-up SHA")
+		}
+		return p.git(ctx, p.repoRoot, "--no-replace-objects", "show", "-s", "--format=%T %P", sha)
+	}
+	merged, err := inspect(merge)
+	if err != nil {
+		return err
+	}
+	tree, parents, ok := strings.Cut(merged, " ")
+	if !ok || parents != base+" "+head {
+		return fmt.Errorf("unexpected follow-up merge parents")
+	}
+	for _, src := range sources {
+		value, err := inspect(src.Head)
+		if err != nil || src.Base != base || src.AllowProtected != sources[0].AllowProtected || value != tree+" "+base {
+			return fmt.Errorf("follow-up checkpoint tree or parent mismatch")
+		}
+	}
+	return nil
+}
