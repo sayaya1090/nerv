@@ -424,7 +424,7 @@ body.dock-side-right:not(.dock-collapsed) .lanes {
   color: var(--md-sys-color-on-surface-variant);
   font-weight: 500;
 }
-.ms-owner-input {
+.ms-owner-input:not(md-outlined-text-field):not(md-outlined-select) {
   flex: 1 1 auto;
   min-width: 0;
   height: 26px;
@@ -437,7 +437,7 @@ body.dock-side-right:not(.dock-collapsed) .lanes {
   font-size: var(--md-sys-typescale-body-small-size);
   transition: border-color 140ms ease;
 }
-.ms-owner-input:focus {
+.ms-owner-input:not(md-outlined-text-field):not(md-outlined-select):focus {
   outline: none;
   border-color: var(--md-sys-color-primary);
 }
@@ -527,7 +527,7 @@ body.dock-side-right:not(.dock-collapsed) .lanes {
   opacity: 1;
   color: var(--md-sys-color-error);
 }
-.ms-chk-add {
+.ms-chk-add:not(md-outlined-text-field) {
   width: 100%;
   box-sizing: border-box;
   height: 25px;
@@ -539,7 +539,7 @@ body.dock-side-right:not(.dock-collapsed) .lanes {
   font-family: var(--nerv-font-sans);
   font-size: var(--md-sys-typescale-body-small-size);
 }
-.ms-chk-add:focus {
+.ms-chk-add:not(md-outlined-text-field):focus {
   outline: none;
   border-style: solid;
   border-color: var(--md-sys-color-primary);
@@ -904,7 +904,7 @@ span.ms-label-chip.tone-teal {
   color: var(--md-sys-color-on-surface-variant);
   font-size: var(--md-sys-typescale-body-medium-size);
 }
-.proj-chk-edit {
+.proj-chk-edit:not(md-outlined-text-field) {
   flex: 1 1 auto;
   min-width: 0;
   height: 24px;
@@ -916,8 +916,8 @@ span.ms-label-chip.tone-teal {
   font-family: var(--nerv-font-sans);
   font-size: var(--md-sys-typescale-body-small-size);
 }
-.proj-chk-edit:hover,
-.proj-chk-edit:focus {
+.proj-chk-edit:not(md-outlined-text-field):hover,
+.proj-chk-edit:not(md-outlined-text-field):focus {
   outline: none;
   border-color: var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface);

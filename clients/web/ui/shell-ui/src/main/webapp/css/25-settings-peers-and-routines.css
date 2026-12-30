@@ -474,6 +474,11 @@ md-switch.scanline-switch {
   gap: 12px;
   padding: 12px 16px;
 }
+.cost-filter-bar md-outlined-text-field {
+  --md-outlined-text-field-top-space: 6px;
+  --md-outlined-text-field-bottom-space: 6px;
+  --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-small, 4px);
+}
 .cost-filter-chips {
   display: flex;
   flex-wrap: wrap;
@@ -1024,6 +1029,9 @@ md-switch.scanline-switch {
   }
   .workload-order-edit-btn {
     --md-outlined-button-container-height: 40px;
+  }
+  .workload-head-controls md-filter-chip.workload-range-btn {
+    --md-filter-chip-container-height: var(--nerv-ctrl-lg, 40px);
   }
   .workload-order-reset-btn {
     --md-text-button-container-height: 40px;

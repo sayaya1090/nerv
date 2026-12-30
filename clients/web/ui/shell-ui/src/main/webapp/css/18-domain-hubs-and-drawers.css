@@ -59,8 +59,8 @@
   background: color-mix(in srgb, var(--nerv-tone-done) 12%, transparent);
 }
 .lineage-node[data-tone="warn"] {
-  border-color: color-mix(in srgb, var(--nerv-tone-warn) 50%, transparent);
-  background: color-mix(in srgb, var(--nerv-tone-warn) 12%, transparent);
+  border-color: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-primary)) 50%, transparent);
+  background: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-primary)) 12%, transparent);
 }
 .lineage-node[data-tone="active"] {
   border-color: color-mix(in srgb, var(--md-sys-color-primary) 50%, transparent);
@@ -198,8 +198,8 @@
 }
 .cluster-topo-handoff {
   margin-left: auto;
-  border-color: color-mix(in srgb, var(--nerv-tone-warn) 55%, transparent);
-  background: color-mix(in srgb, var(--nerv-tone-warn) 14%, transparent);
+  border-color: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-primary)) 55%, transparent);
+  background: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-primary)) 14%, transparent);
 }
 
 /* Unified Team · Companion Hub 5-tab detail view */
@@ -526,8 +526,8 @@
   align-items: center;
   justify-content: center;
   gap: 0.48rem;
-  min-height: 48px;
-  height: 56px;
+  min-height: var(--nerv-ctrl-touch, 44px);
+  height: var(--nerv-ctrl-touch, 44px);
   box-sizing: border-box;
   padding: 0 1rem;
   border-radius: var(--md-sys-shape-corner-small, 4px);
@@ -548,8 +548,8 @@
   min-height: 16px;
 }
 .inbox-drawer-toggle.has-pending {
-  border-color: color-mix(in srgb, var(--nerv-tone-warn) 65%, transparent);
-  background: color-mix(in srgb, var(--nerv-tone-warn) 14%, transparent);
+  border-color: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-primary)) 65%, transparent);
+  background: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-primary)) 14%, transparent);
 }
 .inbox-drawer-toggle:hover,
 .inbox-drawer-toggle:focus-visible {
@@ -571,8 +571,8 @@
   font-variant-numeric: tabular-nums;
 }
 .inbox-drawer-badge.has-pending {
-  background: var(--nerv-tone-warn);
-  color: #111;
+  background: var(--nerv-amber, var(--md-sys-color-primary));
+  color: var(--md-sys-color-on-primary, #111);
 }
 .inbox-drawer {
   position: fixed;
@@ -794,6 +794,9 @@
   #cases-release-workbench-bar,
   .cases-release-workbench-bar {
     flex-wrap: nowrap;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
@@ -1202,8 +1205,8 @@ md-filter-chip.release-scope-chip {
   gap: 8px 12px;
   padding: 8px 12px;
   border-radius: var(--md-sys-shape-corner-small, 4px);
-  border: 1px solid color-mix(in srgb, var(--nerv-tone-warn) 55%, var(--md-sys-color-outline-variant));
-  background: color-mix(in srgb, var(--nerv-tone-warn) 12%, var(--md-sys-color-surface-container-low));
+  border: 1px solid color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-primary)) 55%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-primary)) 12%, var(--md-sys-color-surface-container-low));
 }
 .release-scope-archived-msg {
   display: inline-flex;

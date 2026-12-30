@@ -195,7 +195,7 @@
   flex: 1 1 180px;
   min-width: 0;
   max-width: 100%;
-  --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-medium, 12px);
+  --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-small, 4px);
   --md-outlined-text-field-top-space: 10px;
   --md-outlined-text-field-bottom-space: 10px;
 }
@@ -205,7 +205,7 @@
   max-width: 100%;
   height: var(--nerv-ctrl-touch, 44px);
   min-height: var(--nerv-ctrl-touch, 44px);
-  --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-medium, 12px);
+  --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-small, 4px);
   --md-outlined-select-text-field-top-space: 10px;
   --md-outlined-select-text-field-bottom-space: 10px;
   --md-outlined-field-top-space: 10px;
@@ -236,7 +236,7 @@
   font-weight: 600;
   background: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary);
-  border-radius: var(--md-sys-shape-corner-full, 999px);
+  border-radius: var(--md-sys-shape-corner-small, 4px);
 }
 .work-create-menu summary::-webkit-details-marker { display: none; }
 .work-create-menu summary::after { border-color: currentColor; }
@@ -1843,257 +1843,7 @@ details[open] > .doc-reader-summary,
   color: var(--nerv-orange);
   margin-top: 4px;
 }
-.proj-form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  width: 100%;
-  min-width: 0;
-}
-.proj-form-grid .form-span-full {
-  grid-column: 1 / -1;
-}
-
-.proj-rec-box {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: var(--md-sys-shape-corner-small);
-  background: var(--md-sys-color-surface-container);
-  border: 1px solid var(--md-sys-color-outline-variant);
-}
-.proj-rec-head strong {
-  font-size: var(--md-sys-typescale-body-medium-size);
-  color: var(--md-sys-color-on-surface);
-}
-.proj-rec-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.proj-rec-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: var(--md-sys-typescale-body-small-size);
-  background: var(--md-sys-color-surface-container-high);
-  color: var(--md-sys-color-on-surface);
-}
-.proj-rec-pill.is-muted {
-  opacity: 0.65;
-}
-.proj-rec-pill-k {
-  color: var(--md-sys-color-on-surface-variant);
-}
-.proj-preset-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--md-sys-color-outline-variant);
-}
-.proj-preset-label {
-  font-size: var(--md-sys-typescale-body-small-size);
-  font-weight: 600;
-  color: var(--md-sys-color-on-surface-variant);
-}
-.proj-preset-chips,
-.proj-mini-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  width: 100%;
-}
-.proj-field-with-chips {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  width: 100%;
-}
-.proj-field-with-chips > md-outlined-text-field,
-.proj-ms-card-sub md-outlined-text-field,
-.proj-ms-card-sub md-outlined-select {
-  width: 100%;
-}
-.proj-mini-chip {
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface-container-lowest);
-  color: var(--md-sys-color-on-surface);
-  font: inherit;
-  font-size: var(--md-sys-typescale-body-small-size);
-  cursor: pointer;
-  transition: border-color 120ms ease, background 120ms ease;
-}
-.proj-mini-chip:hover {
-  border-color: var(--nerv-orange);
-  background: color-mix(in srgb, var(--nerv-orange) 12%, var(--md-sys-color-surface-container-lowest));
-}
-
-.proj-advanced {
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-small);
-  background: var(--md-sys-color-surface-container-lowest);
-}
-.proj-advanced-summary {
-  padding: 10px 14px;
-  font-size: var(--md-sys-typescale-body-medium-size);
-  font-weight: 600;
-  color: var(--md-sys-color-on-surface-variant);
-  cursor: pointer;
-  user-select: none;
-}
-.proj-advanced[open] > .proj-advanced-summary {
-  border-bottom: 1px solid var(--md-sys-color-outline-variant);
-  color: var(--md-sys-color-on-surface);
-}
-.proj-advanced-body {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 14px;
-}
-
-.proj-ms-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.proj-ms-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.proj-ms-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: var(--md-sys-shape-corner-small);
-  background: var(--md-sys-color-surface-container);
-  border: 1px solid var(--md-sys-color-outline-variant);
-}
-.proj-ms-card-top {
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: center;
-}
-.proj-ms-card-sub {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  align-items: start;
-}
-.proj-ms-card-sub > .form-span-full {
-  grid-column: 1 / -1;
-}
-.proj-ms-meta-3col {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  align-items: start;
-}
-.proj-rules-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.proj-rules-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.proj-rules-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-.proj-rules-actions md-text-button {
-  --md-text-button-container-height: 32px;
-  --md-text-button-label-text-size: 0.8rem;
-  --md-text-button-icon-size: 15px;
-}
-.proj-form-error {
-  margin: 0;
-  padding: 8px 12px;
-  border-radius: var(--md-sys-shape-corner-small);
-  background: color-mix(in srgb, var(--nerv-red) 14%, var(--md-sys-color-surface-container));
-  color: var(--nerv-red);
-  font-size: var(--md-sys-typescale-body-medium-size);
-}
-}
-@layer responsive {
-
-@media (max-width: 720px) {
-  .proj-form-grid,
-  .proj-ms-card-top,
-  .proj-ms-card-sub,
-  .proj-ms-meta-3col {
-    grid-template-columns: 1fr;
-  }
-}
-}
-@layer components {
-
-.toolbar .wire { margin-inline-end: auto; }
-
-
-/* Material Design 3 overrides for releases-ui milestone modal & inline controls */
-md-dialog.ms-modal-dialog {
-  max-width: min(720px, 94vw);
-  width: min(720px, 94vw);
-  --md-dialog-container-shape: var(--md-sys-shape-corner-large);
-}
-md-outlined-text-field.ms-owner-input,
-md-outlined-select.ms-owner-input,
-md-outlined-text-field.ms-chk-add,
-md-outlined-text-field.proj-chk-edit,
-md-outlined-text-field.rel-step-input,
-md-outlined-text-field.rel-step-meta-input,
-md-outlined-select.rel-step-stage {
-  height: auto;
-  border: none;
-  padding: 0;
-  background: transparent;
-  box-shadow: none;
-  min-width: 0;
-}
-md-outlined-text-field.ms-owner-input,
-md-outlined-text-field.ms-chk-add,
-md-outlined-text-field.proj-chk-edit {
-  width: 100%;
-  --md-outlined-text-field-top-space: 8px;
-  --md-outlined-text-field-bottom-space: 8px;
-}
-md-filter-chip.ms-label-chip {
-  --md-filter-chip-container-height: 28px;
-}
-md-filter-chip.ms-label-chip.tone-error {
-  --md-filter-chip-selected-container-color: color-mix(in srgb, var(--md-sys-color-error) 16%, transparent);
-  --md-filter-chip-selected-label-text-color: var(--md-sys-color-error);
-}
-md-filter-chip.ms-label-chip.tone-blue {
-  --md-filter-chip-selected-container-color: color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent);
-  --md-filter-chip-selected-label-text-color: var(--md-sys-color-primary);
-}
-md-filter-chip.ms-label-chip.tone-amber {
-  --md-filter-chip-selected-container-color: color-mix(in srgb, var(--nerv-orange, #d97706) 18%, transparent);
-  --md-filter-chip-selected-label-text-color: var(--nerv-orange, #b45309);
-}
-md-filter-chip.ms-label-chip.tone-purple {
-  --md-filter-chip-selected-container-color: color-mix(in srgb, #7c3aed 16%, transparent);
-  --md-filter-chip-selected-label-text-color: #7c3aed;
-}
-md-filter-chip.ms-label-chip.tone-teal {
-  --md-filter-chip-selected-container-color: color-mix(in srgb, #0d9488 16%, transparent);
-  --md-filter-chip-selected-label-text-color: #0d9488;
-}
+/* Release/stage .proj-form-grid, .proj-ms-*, .ms-modal-dialog & MD3 milestone overrides moved to 30-releases.css (CASE-NERV-1395) */
 md-icon-button.ms-modal-close,
 md-icon-button.ms-chk-del,
 md-icon-button.rel-step-del {
@@ -2951,6 +2701,10 @@ md-filter-chip.issue-handling-chip {
 }
 .issue-bulk-panel.is-entering {
   animation: issue-panel-fade-in 160ms cubic-bezier(0.2, 0, 0, 1);
+}
+#solve-reset-fresh {
+  max-width: 100%;
+  min-width: 0;
 }
 }
 @layer responsive {
