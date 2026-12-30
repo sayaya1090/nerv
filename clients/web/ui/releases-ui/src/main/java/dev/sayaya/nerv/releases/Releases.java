@@ -67,6 +67,8 @@ public class Releases implements EntryPoint {
     final BehaviorSubject<String> draftRelDate$ = BehaviorSubject.behavior("");
     final BehaviorSubject<String> draftRelRollback$ = BehaviorSubject.behavior("");
     final BehaviorSubject<String> draftRelBranch$ = BehaviorSubject.behavior("");
+    String draftIssuesCsv;
+    String draftCasesCsv;
     boolean draftRelBranchManual = false;
     final Set<String> selectedCases = new LinkedHashSet<>();
 
@@ -79,6 +81,8 @@ public class Releases implements EntryPoint {
         draftRelRollback$.next("");
         draftRelBranch$.next("");
         draftRelBranchManual = false;
+        draftIssuesCsv = null;
+        draftCasesCsv = null;
     }
     String selectedRepo = "";
     String selectedGraphStage = "";
@@ -667,10 +671,6 @@ public class Releases implements EntryPoint {
             }
             Element chk = chip.querySelector(".rel-case-chip-check");
             if (chk != null) chk.textContent = isSel ? "✓" : "○";
-        }
-        Element casesEl = DomGlobal.document.getElementById("new-rel-cases");
-        if (casesEl != null && !selectedCases.isEmpty()) {
-            setFieldValue((HTMLElement) casesEl, String.join(", ", selectedCases));
         }
     }
 

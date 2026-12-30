@@ -1,4 +1,5 @@
 {
+  "shell.progress.plan_check_issues": "Check the included issues and submit again.",
   "companionOrder.browserOnly": "Shared authentication detected. Companion order is saved in this browser only.",
   "companionOrder.conflict": "Order changed in another session; reloaded the latest order. Review before editing again.",
   "companionOrder.legacyDismissBtn": "Dismiss",

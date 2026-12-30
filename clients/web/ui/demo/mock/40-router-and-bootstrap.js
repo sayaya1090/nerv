@@ -288,6 +288,9 @@
           return json(409, {error: "cannot modify finalized release"});
         }
         const rel = row.release;
+        const issues = typeof body.issues_csv === "string" ? splitCsv(body.issues_csv) : body.included_issues || rel.included_issues || [];
+        const issueError = demoReleaseIssueError(issues, rel.zone || "secure");
+        if (issueError) return issueError;
         if (typeof body.version === "string" && body.version.trim()) rel.version = body.version.trim();
         if (typeof body.title === "string" && body.title.trim()) rel.title = body.title.trim();
         if (typeof body.release_date === "string" && body.release_date.trim()) rel.release_date = body.release_date.trim();
@@ -303,9 +306,7 @@
         if (typeof body.cases_csv === "string") {
           rel.included_cases = body.cases_csv.split(",").map(s => s.trim()).filter(Boolean);
         }
-        if (typeof body.issues_csv === "string") {
-          rel.included_issues = body.issues_csv.split(",").map(s => s.trim()).filter(Boolean);
-        }
+        rel.included_issues = issues;
         rel.state = "planning";
         rel.deployment.deploy_decision_id = "";
         for (const ms of (rel.test_schedule || [])) {
@@ -407,6 +408,10 @@
       }
       const reqWaiveMatch = /^\/api\/releases\/([^/]+)\/request-waive$/.exec(path);
       if (method === "POST" && reqWaiveMatch) return requestDemoMilestoneWaive(decodeURIComponent(reqWaiveMatch[1]), body);
+      if (method === "POST" && path === "/api/releases/validate-issues") {
+        const ids = body.included_issues?.length ? body.included_issues : splitCsv(body.issues_csv);
+        return demoReleaseIssueError(ids, body.zone || "secure") || json(200, {valid:true});
+      }
       if (method === "POST" && path === "/api/releases") return planDemoRelease(body);
       if (method === "POST" && path === "/api/projects") {
         const pid = String(body.project_id || "").trim();

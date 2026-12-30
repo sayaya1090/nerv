@@ -1,4 +1,6 @@
 {
+  "releases.plan.unlinkedIssues": "활성 케이스가 연결되지 않은 이슈: {0}. 케이스 생성 제안이 대기 중이면 처리 후 다시 제출하거나 포함 이슈에서 제외하세요.",
+  "releases.plan.issuesUnavailable": "포함 이슈를 확인할 수 없습니다. 이슈 ID, 워크스페이스, 구역과 조회 권한을 확인한 후 다시 제출하세요.",
   "releases.bm.back_merge_mode": "역병합 방식",
   "releases.bm.pr_usage": "프로젝트 PR 사용",
   "releases.bm.back_merge_workflow": "역병합 워크플로",

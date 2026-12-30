@@ -573,6 +573,12 @@
       err.status = res.status;
       if (res.status === 429) err.retryAfter = Number(res.headers?.get?.("Retry-After")) || 0;
       err.reason_code = body.reason_code || "";
+      if (body.code === "release_issue_unlinked" || body.code === "release_issue_unavailable") {
+        err.code = body.code;
+        if (body.code === "release_issue_unlinked" && Array.isArray(body.issue_ids)) {
+          err.issue_ids = body.issue_ids.filter(id => typeof id === "string");
+        }
+      }
       err.confirm = body.confirm;
       err.workflow = body.workflow;
       err.snapshot_token = body.snapshot_token || "";
@@ -580,6 +586,7 @@
     }
     const data = await res.json();
     if ((method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE")
+        && path !== "/api/releases/validate-issues"
         && !/^\/api\/(dock|stream|telemetry|evidence)\b/.test(String(path || ""))) {
       if (typeof resetFormDirtyBaseline === "function") resetFormDirtyBaseline();
     }
@@ -7202,7 +7209,7 @@
     // Clear dirty-form guard immediately when a save/submit action starts so
     // synchronous post-submit Host.go(...) calls (e.g. planRelease, saveProject)
     // are not falsely blocked by the unsaved-changes confirmation modal.
-    clearFormDirty();
+    if (!opts.preserveDraft) clearFormDirty();
     submitting = true;
     activeManagerActionKey = actionKey;
     const busyBtn = (lastClickedActionBtn && lastClickedActionBtn.isConnected && (Date.now() - lastClickedActionAt) < 1200 && !lastClickedActionBtn.disabled)
@@ -7625,11 +7632,41 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return null;
     }
   }
-  function planRelease(releaseJson) {
+  function notifyReleasePlanError(done, err) {
+    if (typeof done !== "function") return false;
+    done(JSON.stringify({ok: false, code: err.code || "", issue_ids: err.issue_ids || []}));
+    return err.code === "release_issue_unlinked" || err.code === "release_issue_unavailable";
+  }
+
+  async function validateReleaseIssues(plan, projectId, done) {
+    const csv = Array.isArray(plan.included_issues) && plan.included_issues.length
+      ? plan.included_issues.join(",") : String(plan.issues_csv || "");
+    const current = epoch;
+    const input = done && $("new-rel-issues");
+    try {
+      const data = await request("/api/releases/validate-issues", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({issues_csv: csv, project_id: projectId || "", zone: plan.zone || zone})
+      });
+      if (current !== epoch || (input && !input.isConnected)) return false;
+      if (data?.valid !== true || (input && String(input.value || "").trim() !== csv.trim())) {
+        notifyReleasePlanError(done, {code: "release_issue_unavailable"});
+        return false;
+      }
+      return true;
+    } catch (err) {
+      if (current !== epoch || (input && !input.isConnected)) return false;
+      if (!err.code && err.status !== 401) err.code = "release_issue_unavailable";
+      if (!notifyReleasePlanError(done, err)) fail(err);
+      return false;
+    }
+  }
+  function planRelease(releaseJson, done) {
     const allowed = workspaceID
       ? ["operator", "admin"].includes(workspaceRole)
       : (manager && zone === "secure");
     if (!allowed) {
+      notifyReleasePlanError(done, new Error("forbidden"));
       fail(new Error("forbidden"));
       return Promise.resolve(null);
     }
@@ -7644,6 +7681,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     ].join("|") || "new";
     if (inFlightReleasePlans.has(dedupKey)) {
       showToast(t("shell.progress.plan_already_running", "릴리즈 계획 등록이 이미 진행 중입니다 ({id}).", {id: relId || dedupKey}), {level: "info"});
+      notifyReleasePlanError(done, new Error("busy"));
       return inFlightReleasePlans.get(dedupKey);
     }
     const hasIncludedCases = Boolean(
@@ -7661,7 +7699,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       ? t("shell.progress.plan_phase_save", "1/2 단계 · 릴리즈 계획 저장 중…")
       : t("shell.progress.plan_saving", "릴리즈 계획을 저장하고 있습니다…");
     const current = epoch;
-    clearFormDirty();
+    if (!done || !parsed?.issues_csv) clearFormDirty();
     if (typeof window !== "undefined") window.__nervFailedReleasePlanDraft = null;
     startBackgroundOp(bgOpKey, {
       kind: showMergeProgress ? "merge_release_prs" : "plan_release",
@@ -7670,11 +7708,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       label: opLabel,
       message: initialMsg,
       route: relId ? ("/releases/" + encodeURIComponent(relId)) : "/releases",
-      onRetry: () => planRelease(raw)
+      onRetry: done ? undefined : () => planRelease(raw)
     });
 
     const run = (async () => {
       try {
+        if ((parsed?.issues_csv || parsed?.included_issues?.length) &&
+            !await validateReleaseIssues(parsed, parsed.project_id, done)) {
+          if (current === epoch) finishBackgroundOp(bgOpKey, {
+            status: "error", message: t("shell.progress.plan_check_issues", "포함 이슈를 확인한 후 다시 제출하세요."),
+            route: "/releases/new", onRetry: undefined
+          });
+          return null;
+        }
         const res = await request("/api/releases", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
@@ -7686,6 +7732,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (typeof window !== "undefined") window.__nervFailedReleasePlanDraft = null;
         const createdId = String(res?.release?.release_id || relId || "").trim();
         const targetRoute = createdId ? ("/releases/" + encodeURIComponent(createdId)) : "/releases";
+        if (typeof done === "function") done(JSON.stringify({ok: true, release_id: createdId}));
         const am = res?.auto_merge_result;
         let doneMsg;
         if (res?.test_dispatch_error) {
@@ -7726,6 +7773,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (existing) {
             if (typeof window !== "undefined") window.__nervFailedReleasePlanDraft = null;
             const targetRoute = "/releases/" + encodeURIComponent(relId);
+            clearFormDirty();
+            if (typeof done === "function") done(JSON.stringify({ok: true, release_id: relId}));
             const recoveredMsg = t("shell.progress.plan_recovered", "응답은 유실되었으나 릴리즈 계획({id})이 정상 저장된 것을 확인했습니다.", {id: relId});
             finishBackgroundOp(bgOpKey, {
               status: "done",
@@ -7743,17 +7792,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             return {release: existing.release || existing, recovered: true};
           }
         }
-        if (typeof window !== "undefined" && parsed) {
+        const inline = notifyReleasePlanError(done, err);
+        if (!inline && typeof window !== "undefined" && parsed) {
           window.__nervFailedReleasePlanDraft = parsed;
         }
         const errMsg = String(err?.message || err || "Failed");
         finishBackgroundOp(bgOpKey, {
           status: "error",
-          message: errMsg,
+          message: inline ? t("shell.progress.plan_check_issues", "포함 이슈를 확인한 후 다시 제출하세요.") : errMsg,
           route: "/releases/new",
-          onRetry: () => planRelease(raw)
+          onRetry: inline ? undefined : () => planRelease(raw)
         });
-        fail(err);
+        if (!inline) fail(err);
         return null;
       } finally {
         inFlightReleasePlans.delete(dedupKey);
@@ -7796,9 +7846,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
   }
-  function updateReleasePlan(releaseId, patchJson) {
+  async function updateReleasePlan(releaseId, patchJson, projectId, done) {
+    const patch = JSON.parse(patchJson || "{}");
+    if ((patch.issues_csv || patch.included_issues?.length) &&
+        !await validateReleaseIssues(patch, projectId, done)) return;
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId), String(patchJson || "{}"), {
-      workspaceCreate:Boolean(workspaceID), method: "PATCH",
+      workspaceCreate:Boolean(workspaceID), method: "PATCH", preserveDraft: true,
+      onResult: () => { if (typeof done === "function") done(JSON.stringify({ok: true})); },
+      onError: err => notifyReleasePlanError(done, err),
       doneNotice: res => t("shell.done.release_updated", "릴리즈 계획을 수정했습니다 ({id}).", {id: res?.release?.release_id || releaseId})
     });
   }

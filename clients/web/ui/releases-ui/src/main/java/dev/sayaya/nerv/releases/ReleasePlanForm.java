@@ -78,6 +78,19 @@ final class ReleasePlanForm {
     }
 
 
+    static List<String> linkedIssueIds(List<JSONObject> issues, Set<String> caseIds) {
+        List<String> linkedIssues = new ArrayList<>();
+        for (JSONObject iss : issues) {
+            if (!ReleasePipelineGraph.isVisibleGraphIssue(iss)) continue;
+            String iid = str(iss, "issue_id").trim();
+            String ac = str(iss, "active_case_id").trim();
+            if (!iid.isEmpty() && !ac.isEmpty() && caseIds.contains(ac) && !linkedIssues.contains(iid)) {
+                linkedIssues.add(iid);
+            }
+        }
+        return linkedIssues;
+    }
+
     void renderPlanReleasePanel(JSONObject payload, List<JSONObject> cases, List<JSONObject> issues, List<JSONObject> projects) {
         JSONObject editingRel = null;
         if (!host.editingReleaseId.isEmpty()) {
@@ -132,6 +145,7 @@ final class ReleasePlanForm {
                 String fDate = str(failedDraft, "release_date").trim();
                 String fRb = str(failedDraft, "rollback_ref").trim();
                 String fProj = str(failedDraft, "project_id").trim();
+                if (failedDraft.containsKey("issues_csv")) host.draftIssuesCsv = str(failedDraft, "issues_csv");
                 String fCases = str(failedDraft, "cases_csv").trim();
                 if (!fId.isEmpty()) host.draftRelId$.next(fId);
                 if (!fVer.isEmpty()) host.draftRelVersion$.next(fVer);
@@ -271,22 +285,14 @@ final class ReleasePlanForm {
         }
         String initialCasesCsv = String.join(", ", initialCases);
 
-        List<String> linkedIssues = new ArrayList<>();
-        Set<String> initialCaseSet = new LinkedHashSet<>(initialCases);
-        for (JSONObject iss : issues) {
-            if (!ReleasePipelineGraph.isVisibleGraphIssue(iss)) continue;
-            String iid = str(iss, "issue_id").trim();
-            String ac = str(iss, "active_case_id").trim();
-            if (!iid.isEmpty() && !ac.isEmpty() && initialCaseSet.contains(ac) && !linkedIssues.contains(iid)) {
-                linkedIssues.add(iid);
-            }
-        }
-        String initialIssuesCsv = isEditing && !editingIncludedIssues.isEmpty()
+        if (host.draftCasesCsv != null) initialCasesCsv = host.draftCasesCsv;
+        Set<String> initialCaseSet = new LinkedHashSet<>();
+        for (String id : initialCasesCsv.split(",")) initialCaseSet.add(id.trim());
+        List<String> linkedIssues = linkedIssueIds(issues, initialCaseSet);
+        String initialIssuesCsv = isEditing
                 ? String.join(", ", editingIncludedIssues)
                 : String.join(", ", linkedIssues);
-        if (!isEditing && initialIssuesCsv.isEmpty() && host.selectedCases.isEmpty() && !issues.isEmpty() && ReleasePipelineGraph.isVisibleGraphIssue(issues.get(0))) {
-            initialIssuesCsv = str(issues.get(0), "issue_id");
-        }
+        if (host.draftIssuesCsv != null) initialIssuesCsv = host.draftIssuesCsv;
 
         // Draft title from selected cases if the user selected cases from the graph or picker.
         String draftTitle = "";
@@ -576,7 +582,7 @@ final class ReleasePlanForm {
         }
 
         // Interactive visual case picker grouped/locked by project (repo_id).
-        ReleasePlanScopeBuilder.renderCasePicker(panel, host, selectableCases, caseById, stageLockedRepo);
+        ReleasePlanScopeBuilder.renderCasePicker(panel, host, selectableCases, caseById, stageLockedRepo, issues);
 
         // Compact primary form grid (aligned ID + Version on row 1, quick SemVer bump chips, Title, Commit SHA).
         HTMLElement grid = add(panel, "div", "");
@@ -741,7 +747,15 @@ final class ReleasePlanForm {
         HTMLElement issuesInput = relTextField(advGrid, "new-rel-issues", Labels.t("releases.s068", "포함 이슈 ID (쉼표 구분)"), initialIssuesCsv, Icons.FILE_LINES);
         if (!initialIssuesCsv.isEmpty()) setFieldValue(issuesInput, initialIssuesCsv);
 
+        casesInput.addEventListener("input", e -> host.draftCasesCsv = fieldValue(casesInput));
+        issuesInput.addEventListener("input", e -> host.draftIssuesCsv = fieldValue(issuesInput));
         panel.appendChild(adv);
+        HTMLElement issueError = add(panel, "p", "");
+        issueError.id = "new-rel-issue-error";
+        issueError.className = "inquiry-caution";
+        issueError.setAttribute("role", "alert");
+        issueError.setAttribute("hidden", "");
+        issuesInput.setAttribute("aria-describedby", issueError.id);
 
         // Custom one-off manual verification gates + checklists for this release
         List<String> availStages = ReleasePlanScopeBuilder.renderCustomManualGates(panel, host, editingRel, initDate);
@@ -815,8 +829,55 @@ final class ReleasePlanForm {
         }
         HTMLElement actions = add(panel, "div", "");
         actions.className = "form-actions";
+        final HTMLElement[] submitBtnRef = new HTMLElement[1];
+        Host.JsonCallback done = json -> {
+            HTMLElement button = submitBtnRef[0];
+            if (!button.isConnected) return;
+            button.removeAttribute("disabled");
+            button.removeAttribute("aria-busy");
+            JSONObject result = com.google.gwt.json.client.JSONParser.parseStrict(json).isObject();
+            if (!bool(result, "ok")) {
+                String code = str(result, "code");
+                if ("release_issue_unlinked".equals(code) || "release_issue_unavailable".equals(code)) {
+                    List<String> ids = new ArrayList<>();
+                    for (JSONValue id : values(result, "issue_ids")) {
+                        if (id.isString() != null) ids.add(id.isString().stringValue());
+                    }
+                    issueError.textContent = "release_issue_unlinked".equals(code)
+                            ? Labels.t("releases.plan.unlinkedIssues", "활성 케이스가 연결되지 않은 이슈: {0}. 케이스 생성 제안이 대기 중이면 처리 후 다시 제출하거나 포함 이슈에서 제외하세요.", String.join(", ", ids))
+                            : Labels.t("releases.plan.issuesUnavailable", "포함 이슈를 확인할 수 없습니다. 이슈 ID, 워크스페이스, 구역과 조회 권한을 확인한 후 다시 제출하세요.");
+                    issueError.removeAttribute("hidden");
+                    issuesInput.setAttribute("aria-invalid", "true");
+                    adv.open = true;
+                    issuesInput.focus();
+                }
+                return;
+            }
+            host.editingReleaseId = "";
+            host.hydratedEditReleaseId = "";
+            host.planOpen = false;
+            host.clearReleaseDraftInputs();
+            host.selectedCases.clear();
+            host.selectedRepo = "";
+            host.customPlanGates.clear();
+            if (isEditing) {
+                Releases.currentGateway.go("/releases");
+            } else {
+                host.selectedProjectId = "";
+                host.pendingCreatedReleaseId = str(result, "release_id");
+                host.releaseScopeAll = false;
+                host.selectGraphRelease(host.pendingCreatedReleaseId);
+            }
+        };
+        Runnable beginSubmit = () -> {
+            issuesInput.removeAttribute("aria-invalid");
+            issueError.setAttribute("hidden", "");
+            submitBtnRef[0].setAttribute("disabled", "");
+            submitBtnRef[0].setAttribute("aria-busy", "true");
+        };
         if (isEditing) {
-            actionWithIcon(actions, Labels.t("releases.s111", "계획 수정 저장"), () -> {
+            submitBtnRef[0] = actionWithIcon(actions, Labels.t("releases.s111", "계획 수정 저장"), () -> {
+                if (submitBtnRef[0].hasAttribute("disabled")) return;
                 String ver = fieldValue(verInput).trim();
                 String ttl = fieldValue(titleInput).trim();
                 if (ver.isEmpty()) { verInput.focus(); return; }
@@ -844,18 +905,12 @@ final class ReleasePlanForm {
                         if (!rsn.isEmpty()) patch.put("reset_reason", new JSONString(rsn));
                     }
                 }
-                host.editingReleaseId = "";
-                host.hydratedEditReleaseId = "";
-                host.planOpen = false;
-                host.clearReleaseDraftInputs();
-                host.selectedCases.clear();
-                host.selectedRepo = "";
                 if (proposal.hasReview()) proposal.addTo(patch);
                 appendCustomGatesToPayload(patch, previousPlan, null, fieldValue(dateInput).trim());
-                host.customPlanGates.clear();
-                Releases.currentGateway.updateReleasePlan(targetEditId, patch.toString());
-                Releases.currentGateway.go("/releases");
-            }, true, Icons.CIRCLE_CHECK_SOLID, false).id = "submit-new-release";
+                beginSubmit.run();
+                Releases.currentGateway.updateReleasePlan(targetEditId, patch.toString(), host.selectedProjectId, done);
+            }, true, Icons.CIRCLE_CHECK_SOLID, false);
+            submitBtnRef[0].id = "submit-new-release";
             action(actions, Labels.t("releases.plan.cancelEdit", "수정 취소"), () -> {
                 host.editingReleaseId = "";
                 host.hydratedEditReleaseId = "";
@@ -866,7 +921,6 @@ final class ReleasePlanForm {
                 Releases.currentGateway.go("/releases");
             }, false);
         } else {
-            final HTMLElement[] submitBtnRef = new HTMLElement[1];
             submitBtnRef[0] = actionWithIcon(actions, Labels.t("releases.s070", "릴리즈 계획 등록"), () -> {
                 if (submitBtnRef[0] != null && submitBtnRef[0].hasAttribute("disabled")) return;
                 String rid = fieldValue(idInput).trim();
@@ -880,7 +934,6 @@ final class ReleasePlanForm {
                     rbInput.focus();
                     return;
                 }
-                if (submitBtnRef[0] != null) submitBtnRef[0].setAttribute("disabled", "");
                 JSONObject body = new JSONObject();
                 body.put("release_id", new JSONString(rid));
                 body.put("version", new JSONString(ver));
@@ -937,22 +990,8 @@ final class ReleasePlanForm {
                 }
                 if (proposal != null) proposal.addTo(body);
                 appendCustomGatesToPayload(body, null, projects, fieldValue(dateInput).trim());
-                String createdRelId = fieldValue(idInput).trim();
-                host.customPlanGates.clear();
-                host.clearReleaseDraftInputs();
-                host.planOpen = false;
-                host.selectedCases.clear();
-                host.selectedRepo = "";
-                host.selectedProjectId = "";
-                if (!createdRelId.isEmpty()) {
-                    host.pendingCreatedReleaseId = createdRelId;
-                    host.releaseScopeAll = false;
-                    host.selectGraphRelease(createdRelId);
-                } else {
-                    host.releaseScopeAll = true;
-                }
-                Releases.currentGateway.planRelease(body.toString());
-                Releases.currentGateway.go("/releases");
+                beginSubmit.run();
+                Releases.currentGateway.planRelease(body.toString(), done);
             }, true, Icons.PLUS, false);
             submitBtnRef[0].id = "submit-new-release";
             action(actions, Labels.t("releases.proj.cancel", "취소"), () -> {
