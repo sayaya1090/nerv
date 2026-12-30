@@ -240,8 +240,8 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-large);
   background: color-mix(in srgb, var(--md-sys-color-surface-container-low) 96%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
   overflow: hidden;
   transform-origin: bottom center;
@@ -1629,8 +1629,8 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: 26px;
   background: color-mix(in srgb, var(--md-sys-color-surface-container-low) 96%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
 }
 .dock-toggle {

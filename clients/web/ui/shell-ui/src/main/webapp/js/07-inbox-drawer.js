@@ -157,6 +157,38 @@
     }
   }
 
+  // The drawer outlives route cancellation. Share a read within a scope only,
+  // and invalidate it before re-reading after a decision or session change.
+  let inboxRead, inboxSnapshot;
+  function invalidateInboxRead() {
+    inboxRead = undefined;
+    inboxSnapshot = undefined;
+  }
+  function loadInboxSnapshot(reuseScreen = false) {
+    const key = JSON.stringify([epoch, zone, workspaceID]);
+    if (inboxRead?.key === key) return inboxRead.promise;
+    if (reuseScreen && inboxSnapshot?.key === key && lastMenuId === "inbox" && !navInFlight) {
+      return Promise.resolve(inboxSnapshot.data);
+    }
+    inboxSnapshot = undefined;
+    const path = "/api/inbox?zone=" + encodeURIComponent(zone) + "&view=summary&board=1" +
+      (workspaceID ? "&workspace_id=" + encodeURIComponent(workspaceID) : "");
+    const read = {key};
+    inboxRead = read;
+    read.promise = request(path).then(data => {
+      if (inboxRead !== read || key !== JSON.stringify([epoch, zone, workspaceID])) {
+        throw new DOMException("Inbox scope changed", "AbortError");
+      }
+      inboxSnapshot = {key, data};
+      return data;
+    }).finally(() => {
+      if (inboxRead === read) inboxRead = undefined;
+    });
+    return read.promise;
+  }
+
+  let inboxDrawerVersion = 0;
+
   if (rx && contextSubject && typeof rx.distinctUntilChanged === "function") {
     contextSubject
       .pipe(
@@ -164,6 +196,7 @@
         rx.distinctUntilChanged()
       )
       .subscribe(() => {
+        invalidateInboxRead();
         inboxState$?.next(null);
         if (!DrawerStore.isInboxOpen()) return;
         if (zone !== "secure") closeInboxDrawer();
@@ -252,7 +285,7 @@
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
     if (typeof syncInboxDrawerA11yMode === "function") syncInboxDrawerA11yMode();
     if (typeof focusInboxDrawerEntry === "function") focusInboxDrawerEntry(drawer);
-    refreshInboxDrawer();
+    refreshInboxDrawer({reuseScreen: true});
   }
 
   function closeInboxDrawer(opts = {}) {
@@ -314,7 +347,10 @@
     return true;
   }
 
-  async function refreshInboxDrawer() {
+
+  async function refreshInboxDrawer({reuseScreen = false} = {}) {
+    const version = ++inboxDrawerVersion;
+    const current = epoch;
     const body = $("inbox-drawer-body");
     const countEl = $("inbox-drawer-count");
     const badgeEl = $("inbox-drawer-badge");
@@ -329,10 +365,10 @@
         body.replaceChildren(loadingEl);
       }
       const [data] = await Promise.all([
-        request("/api/inbox?zone=" + encodeURIComponent(zone || "secure")),
+        loadInboxSnapshot(reuseScreen),
         needModule ? screen("inbox").catch(() => null) : Promise.resolve(null)
       ]);
-      if (!DrawerStore.isInboxOpen()) return;
+      if (version !== inboxDrawerVersion || current !== epoch || !DrawerStore.isInboxOpen()) return;
       const totalPending = countInboxPendingItems(data);
       const cap = totalPending > 99 ? "99+" : String(totalPending);
       if (countEl) countEl.textContent = cap;
@@ -448,7 +484,7 @@
         if (body.childNodes[i] !== node) body.insertBefore(node, body.childNodes[i] || null);
       }
     } catch (err) {
-      if (!DrawerStore.isInboxOpen()) return;
+      if (err.name === "AbortError" || version !== inboxDrawerVersion || current !== epoch || !DrawerStore.isInboxOpen()) return;
       body.replaceChildren();
       const errEl = document.createElement("p");
       errEl.className = "inbox-drawer-empty";
@@ -479,6 +515,7 @@
         subject?.next({ payloadText: source });
       },
       onDeactivate(ctx) {
+        invalidateInboxRead();
         closeInboxDrawer({ skipFocusRestore: true });
         syncInboxDrawerToggle(0, false);
         const body = ctx?.ui?.$("inbox-drawer-body") || $("inbox-drawer-body");

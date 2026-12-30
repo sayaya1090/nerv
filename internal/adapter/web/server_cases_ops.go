@@ -853,10 +853,13 @@ func (s *Server) handleUpdateCaseSteps(w http.ResponseWriter, r *http.Request) {
 	if c.Zone == zone.Open {
 		s.broadcastSSE(zone.Open)
 	}
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"case_id": c.ID,
-		"steps":   saved,
-	})
+	// Return a coherent plan including removals for an in-place editor update.
+	current, removed := s.svc.CaseStepPlan(c.ID, c.Zone, c.Zone)
+	if current == nil && len(saved) > 0 {
+		writeNoStoreJSON(w, http.StatusOK, map[string]any{"case_id": c.ID, "steps": saved})
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"case_id": c.ID, "steps": current, "removed_steps": removed})
 }
 
 func (s *Server) handlePlanCaseSteps(w http.ResponseWriter, r *http.Request) {

@@ -388,6 +388,7 @@
     return slice;
   };
   function resetLive() {
+    invalidateInboxRead();
     liveResets?.next(RESET);
     streamStatus?.next({state:"offline", zone:""});
     emitSessionState();
@@ -413,10 +414,10 @@
     hub: /^artifact\./, releases: /^(release|issue|feedback)\./,
     cost: /^(cell|gate|decision|case|release)\./, settings: /^(connector|seat)\./
   };
-  const isRelevant = e => e.type==="node.catalog.changed" || /^decision\./.test(e.type) || Boolean(relevantTo[lastMenuId]?.test(e.type));
+  const isRelevant = e => e.type !== "stream.output" && (e.type==="node.catalog.changed" || /^decision\./.test(e.type) || Boolean(relevantTo[lastMenuId]?.test(e.type)));
   if (rx) {
     liveEvents.pipe(rx.filter(isRelevant), rx.auditTime(250))
-      .subscribe(() => { if (zone) refresh({silent:true, livePulse:true}); });
+      .subscribe(e => { if (zone) refresh({silent:true, livePulse:true, screenOnly: /^(seat|peer)\./.test(e.type)}); });
     liveEvents.pipe(rx.filter(e => e && e.type === "capability.updated"))
       .subscribe(e => {
         etagCache.clear();

@@ -1150,7 +1150,9 @@
     const zr = zoneFor(role, params);
     if (zr.error) return json(zr.status, {error: zr.error});
     const z = zr.zone;
-    switch (path) {
+    const detail = method === "GET" && path !== "/api/releases/ci" && path.match(/^\/api\/(cases|seats|releases)\/([^/]+)$/);
+    const selectedID = detail ? decodeURIComponent(detail[2]) : "";
+    switch (detail ? "/api/" + detail[1] : path) {
       case "/api/menus": return json(200, menus(role, z));
       case "/api/settings/oidc": return role === "manager" ? json(200,{issuer:state.usersIssuer,client_id:"demo",environment_managed:true}) : json(403,{error:"administrator required"});
       case "/api/users": {
@@ -1252,7 +1254,7 @@
       case "/api/cases": {
         const vaults = state.settings.vaults.filter(v => z === "secure" || v.zone === "open").map(v => ({name: v.name, zone: v.zone}));
         const connectors = state.settings.integrations.filter(i => z === "secure" || i.zone === "open").map(i => ({name: i.name, provider: i.provider, zone: i.zone}));
-        const cList = casesFor(z);
+        const cList = casesFor(z).filter(c => selectedID ? c.case_id === selectedID : !c.archived || params.get("include_archived") === "1");
         const cIdSet = new Set(cList.map(c => c.case_id));
         const issList = byZone(state.issues, z).map(i => ({
           ...i,
@@ -1286,7 +1288,7 @@
         });
       }
       case "/api/seats": {
-        const visibleSeats = byZone(state.seats, z);
+        const visibleSeats = byZone(state.seats, z).filter(s => !selectedID || s.seat_id === selectedID);
         const dossiers = {}, inquiries = {};
         for (const s of visibleSeats) {
           if (state.dossiers[s.seat_id]) dossiers[s.seat_id] = state.dossiers[s.seat_id];
@@ -1395,7 +1397,7 @@
           external_links: linksForCase(c.case_id, z)
         }));
         const cIds = new Set(cList.map(c => c.case_id));
-        const rawRels = state.releases.filter(r => z === "secure" || r.release.zone === "open");
+        const rawRels = state.releases.filter(r => (!selectedID || r.release.release_id === selectedID) && (z === "secure" || r.release.zone === "open"));
         const rIds = new Set(rawRels.map(r => r.release.release_id));
         const iss = byZone(state.issues, z).map(i => ({
           ...i,

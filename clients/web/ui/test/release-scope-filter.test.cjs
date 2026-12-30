@@ -28,7 +28,8 @@ test('CASE-NERV-733: /releases renders global #release-scope-bar with active chi
   // 2. Releases.java unified scope state & URL sync
   assert.match(releasesJava, /panel\("release-scope",\s*\(\)\s*->\s*ReleaseScopeBar\.render\(/, 'Releases.java must mount release-scope panel');
   assert.match(releasesJava, /void setReleaseScope\(String relId,\s*boolean all,\s*boolean syncUrl\)/, 'Releases.java must expose setReleaseScope');
-  assert.match(releasesJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.syncURL\("\/releases\/"\s*\+\s*URL\.encodePathSegment\(clean\),\s*false\)/, 'setReleaseScope must sync URL to /releases/{id}');
+  assert.match(releasesJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\("\/releases\/"\s*\+\s*URL\.encodePathSegment\(clean\)\)/, 'setReleaseScope must load the selected release');
+  assert.match(releasesJava, /currentGateway\.go\("\/releases\?scope=all"\)/, 'all scope must reload the board from a single-release snapshot');
   assert.match(detailJava, /host\.setReleaseScope\(relId,\s*false,\s*true\)/, 'bottom archived releases panel must also route inspect clicks through setReleaseScope');
 
   // 3. CSS & assembled console.css

@@ -492,6 +492,16 @@ var httpRouteDefs = []routeDef{
 	},
 	{
 		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/inbox/{decisionID}",
+			ZoneScope: ZoneScopeSecureOnly, WorkspaceZoneScope: ZoneScopeZoneParam,
+			AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).serveWorkspaceInbox,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleInbox },
+	},
+	{
+		spec: RouteSpec{
 			Method: http.MethodPost, Path: "/api/decisions/ask",
 			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
 			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
@@ -576,6 +586,15 @@ var httpRouteDefs = []routeDef{
 	{
 		spec: RouteSpec{
 			Method: http.MethodGet, Path: "/api/cases",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).serveWorkspaceCases,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleCases },
+	},
+	{
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/cases/{caseID}",
 			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
 			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
 			WorkspaceHandler: (*Server).serveWorkspaceCases,
@@ -756,6 +775,15 @@ var httpRouteDefs = []routeDef{
 	{
 		spec: RouteSpec{
 			Method: http.MethodGet, Path: "/api/seats",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).handleWorkspaceSeats,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSeats },
+	},
+	{
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/seats/{seatID}",
 			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
 			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
 			WorkspaceHandler: (*Server).handleWorkspaceSeats,
@@ -979,6 +1007,15 @@ var httpRouteDefs = []routeDef{
 	{
 		spec: RouteSpec{
 			Method: http.MethodGet, Path: "/api/releases",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).serveWorkspaceReleases,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleReleases },
+	},
+	{
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/releases/{releaseID}",
 			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
 			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
 			WorkspaceHandler: (*Server).serveWorkspaceReleases,

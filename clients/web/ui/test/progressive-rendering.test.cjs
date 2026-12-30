@@ -662,6 +662,7 @@ test('CASE-NERV-1376 (Browser): /releases, /companions, /inbox independent per-r
       });
     });
 
+    const summaryReads = new Set();
     const counts = { releases: 0, cases: 0, seats: 0, agents: 0, inbox: 0 };
     let failCasesOnce = false;
     let failAgentsOnce = false;
@@ -670,6 +671,10 @@ test('CASE-NERV-1376 (Browser): /releases, /companions, /inbox independent per-r
 
     await page.route('**/*', async (route) => {
       const u = new URL(route.request().url());
+      if (u.searchParams.get('view') === 'summary') {
+        const board = u.searchParams.get('board') === '1';
+        if (board || ['/api/cases', '/api/seats'].includes(u.pathname)) summaryReads.add(u.pathname);
+      }
       if (u.origin !== origin) return route.abort().catch(() => {});
       const send = (json, status = 200) => route.fulfill({ status, json }).catch(() => {});
 
@@ -829,6 +834,9 @@ test('CASE-NERV-1376 (Browser): /releases, /companions, /inbox independent per-r
       await page.locator('[data-region-retry="inbox-cases"]').click();
       await page.waitForSelector('[data-shell-region="inbox-cases"] [data-prog-item-id="CASE-RET-1"]', { timeout: 5000 });
       assert.equal(counts.inbox, inboxBeforeRetry, `[${tag}] retrying inbox-cases must NOT re-fetch inbox-decisions`);
+      for (const path of ['/api/releases', '/api/cases', '/api/seats', '/api/agents', '/api/inbox']) {
+        assert.ok(summaryReads.has(path), `[${tag}] progressive route missing summary request for ${path}`);
+      }
 
       const overflowPx = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
       assert.ok(overflowPx <= 1, `[${tag}] horizontal overflow detected: ${overflowPx}px`);

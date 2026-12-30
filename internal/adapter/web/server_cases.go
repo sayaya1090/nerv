@@ -19,6 +19,16 @@ import (
 	"time"
 )
 
+// Workspace routing matches with ServeMux.Handler, which does not populate PathValue.
+// URL.Path is already unescaped. A slash inside an ID cannot match a stored ID.
+func detailResourceID(r *http.Request, resource string) string {
+	id, ok := strings.CutPrefix(r.URL.Path, "/api/"+resource+"/")
+	if !ok {
+		return ""
+	}
+	return id
+}
+
 func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 	s.serveCases(w, r, nil, "", false)
 }
@@ -86,10 +96,27 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		CanExportRetro        bool                           `json:"can_export_retro,omitempty"`
 		CanPublishWiki        bool                           `json:"can_publish_wiki,omitempty"`
 	}
+	q := r.URL.Query()
+	detailID := detailResourceID(r, "cases")
+	reportCaseID := strings.TrimSpace(q.Get("report_case"))
+	if detailID != "" {
+		reportCaseID = detailID
+	}
+	legacy := detailID == "" && (q.Get("view") == "full" || reportCaseID != "")
+	summary := !legacy && detailID == ""
+	includeArchived := q.Get("include_archived") == "1" || (legacy && !q.Has("include_archived"))
+	dashboardRequested := q.Get("dashboard") == "1"
 	preloaded := make([]preloadedCase, 0, len(ids))
 	openCaseIDs := make(map[string]bool)
 	for _, id := range ids {
-		c, evs, lErr := s.svc.LoadCaseWithEvents(r.Context(), id)
+		var c *caseflow.Case
+		var evs []ledger.Event
+		var lErr error
+		if (workOnly && z == zone.Secure) || (detailID != "" && id != detailID) {
+			c, lErr = s.svc.LoadCase(r.Context(), id)
+		} else {
+			c, evs, lErr = s.svc.LoadCaseWithEvents(r.Context(), id)
+		}
 		if lErr != nil || c == nil {
 			continue
 		}
@@ -131,8 +158,17 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			childrenByParent[pc.c.ParentCase] = append(childrenByParent[pc.c.ParentCase], pc.c)
 		}
 	}
+	if detailID != "" && preloadedByID[detailID] == nil {
+		writeJSONError(w, http.StatusNotFound, "case not found")
+		return
+	}
 	queuedPositions := s.queuedCasePositions()
-	zoneIssues, _ := s.svc.ListIssuesWithOpenCases(r.Context(), z, openCaseIDs)
+	dashboardOnly := summary && dashboardRequested
+	var zoneIssues map[string]delivery.Issue
+	if !dashboardOnly {
+		zoneIssues, _ = s.svc.ListIssuesWithOpenCases(r.Context(), z, openCaseIDs)
+	}
+	issueIndex := indexCaseIssues(zoneIssues)
 	origins := s.svc.ConnectorProviderOrigins(z)
 	zoneVaults := s.svc.ListVaults(z)
 	var zoneConns []app.ConnectorInfo
@@ -154,17 +190,20 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		return false
 	}
 	dependencySummary := s.svc.DependencyListSummary(r.Context())
+	dashboardRows := make([]dashboardRow, 0)
 	var cases []caseView
 	var loadedForMatrix []loadedCaseForMatrix
 	var allSteeringNotes []app.CaseSteeringEntry
 	var allRecentOutputs []app.CaseAgentOutputEntry
 	visibleCaseIDs := make(map[string]bool, len(preloaded))
-	reportCaseID := strings.TrimSpace(r.URL.Query().Get("report_case"))
-	includeArchived := r.URL.Query().Get("include_archived") != "0"
+
 	for _, pc := range preloaded {
 		c := pc.c
 		evs := pc.evs
 		visibleCaseIDs[c.ID] = true
+		if detailID != "" && detailID != c.ID {
+			continue
+		}
 		archMeta := s.svc.GetCaseArchive(c.ID, z, c.Zone)
 		if archMeta.Archived && !includeArchived && reportCaseID != c.ID {
 			continue
@@ -191,22 +230,67 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			}
 			cCopy.Decisions[decID] = decision
 		}
-		// Fast-path for archived cases in list view: omit heavy detail-only fields
-		// (DAG, doc_refs, steering_notes, recent_outputs, steps) to avoid N+1 disk I/O
-		// and keep the /api/cases payload compact. Detail view (?report_case=<id>) still
-		// computes and returns all fields.
-		if archMeta.Archived && reportCaseID != c.ID {
+		var dashboard *app.CaseDashboard
+		if dashboardRequested && cCopy.Zone == z {
+			dashboard = app.ProjectCaseDashboard(&cCopy, evs)
+		}
+		progress := s.svc.CaseProgress(r.Context(), c, evs)
+		if queuedPositions[c.ID] > 0 {
+			progress = app.CaseProgress{State: "queued", Owner: c.AssignedSeat, Next: "대기열 순서대로 실행"}
+		}
+		if runs := activeRunsByCase[c.ID]; len(runs) > 0 {
+			progress = app.CaseProgress{State: "running", Owner: runs[0].SeatID, Target: runs[0].RunID}
+		}
+		remaining, dependencyStatus := dependencySummary(c)
+		if remaining > 0 && (c.State == caseflow.Investigating || c.State == caseflow.Coordinating) && (progress.State == "review" || progress.State == "assigned") {
+			progress = app.CaseProgress{State: "waiting", Reason: "선행 케이스 완료 및 PR 병합 대기", Owner: c.AssignedSeat}
+		}
+		ownActiveRuns := activeRunsByCase[c.ID]
+		if summary {
+			for i := range ownActiveRuns {
+				run := &ownActiveRuns[i]
+				run.LatestOutput, run.RequestPrompt, run.Question, run.RequestSummary = "", "", "", ""
+			}
+
+		}
+		if dashboardOnly {
+			row := dashboardRow{
+				ID: c.ID, Goal: c.Goal, State: c.State, Zone: c.Zone, WorkspaceID: c.WorkspaceID,
+				AssignedSeat: c.AssignedSeat, Aborted: c.Aborted, Archived: archMeta.Archived, Queued: queuedPositions[c.ID] > 0,
+				Progress: progress, Dashboard: dashboard, VerificationTarget: c.VerificationTarget, ActiveRuns: ownActiveRuns,
+			}
+			if dashboard != nil {
+				row.OutputStatuses = s.dashboardOutputStatuses(c, z, evs, ownActiveRuns)
+			}
+			dashboardRows = append(dashboardRows, row)
+			continue
+		}
+		linked := issueIndex.forCase(&cCopy)
+		caseLinks := s.svc.ResolveCaseExternalLinks(&cCopy, linked, origins, z)
+		if summary || (archMeta.Archived && reportCaseID != c.ID) {
 			isClosedCase := cCopy.State == caseflow.Verified || cCopy.State == caseflow.Closed
-			ownActiveRuns := activeRunsByCase[cCopy.ID]
-			remaining, dependencyStatus := dependencySummary(c)
+			if summary {
+				cCopy.Details = ""
+				cCopy.HandoffResult = nil
+				for id, d := range cCopy.Decisions {
+					if d.Resolved {
+						delete(cCopy.Decisions, id)
+						continue
+					}
+					d.TriedAndEvidence, d.Options, d.CandidateTargets = nil, nil, nil
+					cCopy.Decisions[id] = d
+				}
+			}
 			cases = append(cases, caseView{DependencyStatus: dependencyStatus, DependencyWaiting: remaining > 0, DependencyRemaining: remaining,
 				Case:                  &cCopy,
 				MaxRetries:            2,
 				Forecast:              forecast.Compute(&cCopy, nil, nil, nil, nil, 1),
-				ExternalLinks:         s.svc.ResolveCaseExternalLinks(&cCopy, zoneIssues, origins, z),
+				ExternalLinks:         caseLinks,
+				Progress:              progress,
+				Dashboard:             dashboard,
 				ActiveRuns:            ownActiveRuns,
 				CanArchive:            app.CanArchiveCase(c, len(ownActiveRuns) > 0),
-				Archived:              true,
+				Archived:              archMeta.Archived,
 				ArchivedAt:            archMeta.ArchivedAt,
 				ProtectedPathsAllowed: c.ProtectedPathsAllowed(),
 				ProtectedPathsPending: c.HasPendingProtectedPathsRequest(),
@@ -379,7 +463,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		fv := forecast.Compute(&cCopy, projectedPact, nil, nil, nil, 1)
 		docRefs, _ := s.svc.CaseDocReferencesFromLoaded(r.Context(), &cCopy, evs, z, true)
 		pubDocs, _ := s.svc.CasePublishedDocsFromLoaded(&cCopy, evs, z)
-		caseLinks := s.svc.ResolveCaseExternalLinks(&cCopy, zoneIssues, origins, z)
+
 		for _, pd := range pubDocs {
 			if pd.URL != "" {
 				caseLinks = append(caseLinks, delivery.ExternalLink{
@@ -430,7 +514,6 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		for _, pw := range peerWork {
 			addChild(pw.ChildCase)
 		}
-		ownActiveRuns := activeRunsByCase[cCopy.ID]
 		caseActiveRuns := app.MergeCaseActiveRuns(cCopy.ID, childCaseIDs, activeRunsByCase)
 		ownRecentOutputs := s.svc.CaseAgentOutputsForLoaded(&cCopy, z, ownActiveRuns)
 		recentOutputs := s.svc.CaseAgentOutputsWithPeers(&cCopy, childCases, z, caseActiveRuns)
@@ -467,21 +550,6 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			}
 		}
 		steps, removedSteps := s.svc.CaseStepPlan(c.ID, z, c.Zone)
-		var dashboard *app.CaseDashboard
-		if r.URL.Query().Get("dashboard") == "1" && cCopy.Zone == z {
-			dashboard = app.ProjectCaseDashboard(&cCopy, evs)
-		}
-		progress := s.svc.CaseProgress(r.Context(), c, evs)
-		if queuedPositions[c.ID] > 0 {
-			progress = app.CaseProgress{State: "queued", Owner: c.AssignedSeat, Next: "대기열 순서대로 실행"}
-		}
-		if runs := activeRunsByCase[c.ID]; len(runs) > 0 {
-			progress = app.CaseProgress{State: "running", Owner: runs[0].SeatID, Target: runs[0].RunID}
-		}
-		remaining, dependencyStatus := dependencySummary(c)
-		if remaining > 0 && (c.State == caseflow.Investigating || c.State == caseflow.Coordinating) && (progress.State == "review" || progress.State == "assigned") {
-			progress = app.CaseProgress{State: "waiting", Reason: "선행 케이스 완료 및 PR 병합 대기", Owner: c.AssignedSeat}
-		}
 		cases = append(cases, caseView{DependencyStatus: dependencyStatus, DependencyWaiting: remaining > 0, DependencyRemaining: remaining,
 			DispatchHistory:       app.DispatchHistory(evs),
 			Progress:              progress,
@@ -515,7 +583,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			CanExportRetro:        canRetro,
 			CanPublishWiki:        canWiki,
 		})
-		if !archMeta.Archived && !progress.History {
+		if legacy && !archMeta.Archived && !progress.History {
 			byTaskGate := make(map[string]matrixGateStatus, len(gateTasks))
 			for _, gt := range gateTasks {
 				byTaskGate[gt.TaskID] = matrixGateStatus{Passed: gt.Passed, Verifier: gt.VerifierDelegate}
@@ -527,8 +595,11 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			})
 		}
 	}
-	fleetForMatrix, _ := s.svc.ListDelegateStatusesWithOpenCases(r.Context(), z, openCaseIDs)
-	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, fleetForMatrix, activeRunsAll, wsScope)
+	var matrix squadMatrixView
+	if legacy {
+		fleetForMatrix, _ := s.svc.ListDelegateStatusesWithOpenCases(r.Context(), z, openCaseIDs)
+		matrix = s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, fleetForMatrix, activeRunsAll, wsScope)
+	}
 	vaultNames := make([]map[string]any, 0, len(zoneVaults))
 	for _, vc := range zoneVaults {
 		vaultNames = append(vaultNames, map[string]any{"name": vc.Name, "zone": vc.Zone})
@@ -575,6 +646,10 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			}
 		}
 	}
+	if dashboardOnly {
+		writeETagJSON(w, r, map[string]any{"zone": z, "cases": dashboardRows, "seats": seatList})
+		return
+	}
 	type caseIssueView struct {
 		delivery.Issue
 		Tainted       bool                    `json:"tainted"`
@@ -602,6 +677,14 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 	issList := make([]caseIssueView, 0, len(issIDs))
 	for _, iid := range issIDs {
 		rawIss := zoneIssues[iid]
+		if detailID != "" && rawIss.ActiveCaseID != detailID {
+			if _, ok := issueIndex.byCase[detailID][iid]; !ok {
+				continue
+			}
+		}
+		if summary {
+			rawIss.Body, rawIss.Comments = "", nil
+		}
 		if wsScope != nil && !s.svc.IssueBelongsToWorkspace(rawIss, *wsScope) && !visibleCaseIDs[rawIss.ActiveCaseID] {
 			continue
 		}
@@ -622,10 +705,10 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 	var seatSessions map[string][]string
 	var seatSessionMeta map[string][]app.SeatSessionSummary
 	var preferred map[string]string
-	if wsScope == nil {
+	if legacy && wsScope == nil {
 		seatSessions, seatSessionMeta = s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seatsMapForSessions, nil, activeRunsAll, allSteeringNotes, allRecentOutputs)
 		preferred = s.svc.PreferredSessions(z, seatSessionMeta)
-	} else {
+	} else if legacy && wsScope != nil {
 		seatSessions = make(map[string][]string)
 		preferred = make(map[string]string)
 		for seat := range seatsMapForSessions {
@@ -637,6 +720,23 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			seat, session := pc.c.AssignedSeat, pc.c.AssignedSession
 			if primary := preferred[seat]; primary != "" && strings.HasPrefix(session, primary+"-") && !slices.Contains(seatSessions[seat], session) {
 				seatSessions[seat] = append(seatSessions[seat], session)
+			}
+		}
+	} else if wsScope != nil {
+		preferred = make(map[string]string, len(seatsMapForSessions))
+		for id := range seatsMapForSessions {
+			preferred[id] = workspace.SeatSessionID(wsScope.ID, id)
+		}
+	} else {
+		// Only resident workers are known without a transcript scan.
+		visible := make(map[string][]app.SeatSessionSummary, len(seatsMapForSessions))
+		for id := range seatsMapForSessions {
+			visible[id] = nil
+		}
+		preferred = s.svc.PreferredSessions(z, visible)
+		for id, session := range preferred {
+			if strings.HasPrefix(session, "dock-u-") {
+				preferred[id] = "default"
 			}
 		}
 	}
@@ -729,6 +829,11 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		}
 		resp["workspaces"] = wsOptions
 		resp["can_assign_case_workspace"] = len(wsOptions) > 0
+	}
+	if !legacy {
+		delete(resp, "squad_matrix")
+		delete(resp, "seat_session_meta")
+		delete(resp, "seat_sessions")
 	}
 	writeETagJSON(w, r, resp)
 }

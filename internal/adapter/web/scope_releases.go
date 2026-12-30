@@ -80,6 +80,25 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		writeJSONError(w, http.StatusInternalServerError, msg)
 		return
 	}
+	detail := detailResourceID(r, "releases")
+	if detail != "" {
+		rel, ok := rels[detail]
+		if !ok || isWS && rel.WorkspaceID != ws.ID || r.URL.Query().Has("retrospective") {
+			writeJSONError(w, http.StatusNotFound, "release not found")
+			return
+		}
+	}
+	summary := detail == "" && r.URL.Query().Get("view") == "summary"
+	board := summary && r.URL.Query().Get("board") == "1"
+	compact := summary && !board
+	relIDs := make([]string, 0, len(rels))
+	for id, rel := range rels {
+		if isWS && rel.WorkspaceID != ws.ID || detail != "" && id != detail {
+			continue
+		}
+		relIDs = append(relIDs, id)
+	}
+	slices.Sort(relIDs)
 	// Return before the regular list path reconciles running scripts or inspects CI.
 	if r.URL.Query().Has("retrospective") {
 		id := r.URL.Query().Get("retrospective")
@@ -91,7 +110,8 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		writeNoStoreJSON(w, http.StatusOK, s.svc.InspectReleaseRetrospective(r.Context(), rel, rels))
 		return
 	}
-	for id, rel := range rels {
+	for _, id := range relIDs {
+		rel := rels[id]
 		if !rel.State.CanUpdateMilestones() {
 			continue
 		}
@@ -114,7 +134,10 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		writeJSONError(w, http.StatusInternalServerError, "cannot read issues")
 		return
 	}
-	feedbacks, _ := s.svc.ListFeedback(r.Context(), z)
+	var feedbacks []delivery.Feedback
+	if !compact {
+		feedbacks, _ = s.svc.ListFeedback(r.Context(), z)
+	}
 	var resolved map[string]delivery.VerifiedDecision
 	if z == zone.Secure {
 		var decErr error
@@ -126,7 +149,10 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 	}
 
 	origins := s.svc.ConnectorProviderOrigins(z)
-	allSeats, _ := s.svc.ListSeats(r.Context(), z)
+	var allSeats map[string]archetype.Seat
+	if !compact {
+		allSeats, _ = s.svc.ListSeats(r.Context(), z)
+	}
 	releasedCases := make(map[string]bool)
 	for _, rel := range rels {
 		if rel.State == delivery.ReleaseReleased {
@@ -140,12 +166,28 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 	loadedCases := make(map[string]*caseflow.Case)
 	caseLinksByID := make(map[string][]delivery.ExternalLink)
 	caseList := make([]releaseCaseSummary, 0)
-	caseIDs, cErr := s.store.ListCases(r.Context())
+	var caseIDs []string
+	var cErr error
+	if compact {
+		// Only PR evaluation and back-merge progress need case data on the dashboard.
+		for _, id := range relIDs {
+			rel := rels[id]
+			caseIDs = append(caseIDs, rel.IncludedCases...)
+			if rel.BackMergeCaseID != "" {
+				caseIDs = append(caseIDs, rel.BackMergeCaseID)
+			}
+		}
+		slices.Sort(caseIDs)
+		caseIDs = slices.Compact(caseIDs)
+	} else {
+		caseIDs, cErr = s.store.ListCases(r.Context())
+	}
 	if cErr != nil && isWS {
 		writeJSONError(w, http.StatusInternalServerError, "cannot read workspace cases")
 		return
 	}
 	if cErr == nil {
+		issueIndex := indexCaseIssues(issues)
 		for _, cid := range caseIDs {
 			c, lErr := s.svc.LoadCase(r.Context(), cid)
 			if lErr != nil || c == nil || c.IsDismissedProposal() || (z == zone.Open && c.Zone != zone.Open) {
@@ -156,10 +198,10 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			}
 			visibleCases[c.ID] = true
 			loadedCases[c.ID] = c
-			if c.BackMerge != nil {
+			if compact || c.BackMerge != nil {
 				continue
 			}
-			cLinks := s.svc.ResolveCaseExternalLinks(c, issues, origins, z)
+			cLinks := s.svc.ResolveCaseExternalLinks(c, issueIndex.forCase(c), origins, z)
 			caseLinksByID[c.ID] = cLinks
 			repoID := ""
 			if c.AssignedSeat != "" {
@@ -187,7 +229,10 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 	}
 
 	pendingDeployDecs := s.pendingDeployDecisionIDs(r.Context(), z)
-	pubByRel, _ := s.svc.ListReleasePublishedDocs(r.Context(), z)
+	var pubByRel map[string][]delivery.PublishedDocReceipt
+	if !compact {
+		pubByRel, _ = s.svc.ListReleasePublishedDocs(r.Context(), z)
+	}
 	zoneVaults := s.svc.ListVaults(z)
 	zoneConns, _ := s.svc.ListConnectors(z)
 	hasVaultForRel := func(rz zone.Zone) bool {
@@ -208,22 +253,13 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 	}
 
 	existingArtifacts := map[string]bool{}
-	if isWS && s.svc.Artifacts() != nil {
+	if !compact && isWS && s.svc.Artifacts() != nil {
 		if list, aErr := s.svc.Artifacts().ListVisible(r.Context(), z); aErr == nil {
 			for _, rec := range list {
 				existingArtifacts[rec.ArtifactURI] = true
 			}
 		}
 	}
-
-	relIDs := make([]string, 0, len(rels))
-	for id, rel := range rels {
-		if isWS && rel.WorkspaceID != ws.ID {
-			continue
-		}
-		relIDs = append(relIDs, id)
-	}
-	slices.Sort(relIDs)
 
 	relArchiveByID := make(map[string]app.ReleaseArchiveMeta, len(relIDs))
 	extTargets := make([]releaseExternalTarget, 0, len(relIDs))
@@ -279,7 +315,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			} else {
 				s.reconcileReleaseCIAndPromote(r.Context(), &rel, ciRep, z)
 			}
-		} else if isWS && !relArch.Archived && rel.State == delivery.ReleaseReleased && ciRep == nil {
+		} else if !compact && isWS && !relArch.Archived && rel.State == delivery.ReleaseReleased && ciRep == nil {
 			needsArtifactBackfill := slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool {
 				return m.Workflow != "" && strings.TrimSpace(m.PublishArtifact) != "" &&
 					!existingArtifacts["releases/"+rel.ReleaseID+"/"+m.MilestoneID] &&
@@ -330,7 +366,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			}
 		}
 		var approvedWaives map[string]string
-		if z == zone.Secure && len(resolved) > 0 && !(relArch.Archived && !rel.State.CanDeploy()) {
+		if !compact && z == zone.Secure && len(resolved) > 0 && !(relArch.Archived && !rel.State.CanDeploy()) {
 			for decID, vd := range resolved {
 				if vd.Kind == string(caseflow.KindMilestoneWaive) && vd.SelectedOption == "approve_waive" && vd.ConsumedByEntity == "" {
 					if msID, ok := strings.CutPrefix(vd.RefID, rel.ReleaseID+":"); ok && msID != "" {
@@ -399,6 +435,31 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 				}
 			}
 		}
+		// Active board rows render reports and actions inline. Only compact
+		// dashboards and archived board entries can defer those to detail.
+		if compact || (board && relArch.Archived) {
+			rel.BackMergeRuns, rel.TestPlanReview = nil, nil
+			row := releaseView{
+				Release: rel, Readiness: readiness, StageReadiness: stageReadiness,
+				BlockingUpstreams: upstreams, BackMerge: bm,
+				Archived: relArch.Archived, ArchivedAt: relArch.ArchivedAt,
+				DeployApprovalRequested: isDeployApprovalRequested(rel, pendingDeployDecs, resolved),
+				DeployApprovalApproved:  isDeployApprovalApproved(rel, resolved),
+			}
+			if board {
+				row.VerificationRuns = s.svc.VerificationRuns(r.Context(), rel)
+				row.ApprovedWaiveDecisions = approvedWaives
+				row.ExternalLinks = rLinks
+			} else {
+				row.Release.TestDispatches = nil
+				row.Release.TestSchedule = make([]delivery.TestMilestone, 0, len(rel.TestSchedule))
+				for _, m := range rel.TestSchedule {
+					row.Release.TestSchedule = append(row.Release.TestSchedule, delivery.TestMilestone{MilestoneID: m.MilestoneID, Title: m.Title, Status: m.Status})
+				}
+			}
+			out = append(out, row)
+			continue
+		}
 		out = append(out, releaseView{
 			VerificationRuns:  s.svc.VerificationRuns(r.Context(), rel),
 			Soak:              app.ReleaseSoak(z, rel),
@@ -425,6 +486,18 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		})
 	}
 
+	visibleRelMap := make(map[string]delivery.Release, len(relIDs))
+	for _, id := range relIDs {
+		visibleRelMap[id] = rels[id]
+	}
+	unmergedWarnings := s.detectUnmergedBackMergeWarningsForScope(z, visibleRelMap, loadedCases)
+
+	if compact {
+		writeReleaseJSON(w, r, map[string]any{
+			"zone": z, "releases": out, "external_refreshing": extRefreshing, "unmerged_backmerge_warnings": unmergedWarnings,
+		})
+		return
+	}
 	fbByID := make(map[string]delivery.Feedback, len(feedbacks))
 	for _, fb := range feedbacks {
 		fbByID[fb.FeedbackID] = fb
@@ -449,6 +522,10 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		if issArch := s.svc.GetIssueArchive(proj.IssueID, z, proj.Zone); issArch.Archived {
 			proj.Archived = true
 			proj.ArchivedAt = issArch.ArchivedAt
+		}
+		if board {
+			// Traceability uses labels and links, never issue discussion history.
+			proj.Body, proj.Comments, proj.ResolutionNote = "", nil, ""
 		}
 		visibleIssues[proj.IssueID] = true
 		issViews = append(issViews, releaseIssueView{
@@ -492,16 +569,10 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 	nextVersion := suggestNextReleaseVersion(rels)
 
 	var suggestedBase *app.SuggestedBaseBranch
-	if !asyncMode && !extRefreshing && len(out) > 0 {
+	if !summary && !asyncMode && !extRefreshing && len(out) > 0 {
 		firstRel := out[0].Release
 		suggestedBase = s.svc.SuggestReleaseBaseBranch(r.Context(), z, firstRel.TargetRepoID, firstRel.Deployment.Connector, firstRel.EffectiveBaseBranch())
 	}
-
-	visibleRelMap := make(map[string]delivery.Release, len(relIDs))
-	for _, id := range relIDs {
-		visibleRelMap[id] = rels[id]
-	}
-	unmergedWarnings := s.detectUnmergedBackMergeWarningsForScope(z, visibleRelMap, loadedCases)
 
 	resp := map[string]any{
 		"zone":                        z,
@@ -568,12 +639,14 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		wsList := []workspace.Workspace{*ws}
 		resp["projects"] = profiles
 		resp["connectors"] = wsConns
-		resp["workspaces"] = wsList
-		resp["workspace_contexts"] = workspaceContexts(wsList, z)
-		resp["target_projects"] = targetProjectMap(wsList, z)
-		resp["release_targets"] = s.releaseTargetDefaults(r.Context(), targets, rels, z)
-		resp["verification_workspace_id"] = ws.ID
-		resp["verification_seats"] = verificationSeats(ws.ID, wsList)
+		if !board {
+			resp["workspaces"] = wsList
+			resp["workspace_contexts"] = workspaceContexts(wsList, z)
+			resp["target_projects"] = targetProjectMap(wsList, z)
+			resp["release_targets"] = s.releaseTargetDefaults(r.Context(), targets, rels, z)
+			resp["verification_workspace_id"] = ws.ID
+			resp["verification_seats"] = verificationSeats(ws.ID, wsList)
+		}
 		resp["seat_ids"] = wsSeatIDs
 		resp["seat_names"] = seatDisplayNames(wsSeats, wsSeatIDs)
 		resp["release_planners"] = planners
@@ -598,11 +671,13 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 	allWS := s.svc.Workspaces()
 	resp["connectors"] = zoneConns
 	resp["projects"] = projects
-	resp["release_targets"] = s.releaseTargetDefaults(r.Context(), projects, rels, z)
-	resp["workspaces"] = allWS
-	resp["workspace_contexts"] = workspaceContexts(allWS, z)
-	resp["target_projects"] = targetProjectMap(allWS, z)
-	resp["verification_seats"] = verificationSeats("", allWS)
+	if !board {
+		resp["release_targets"] = s.releaseTargetDefaults(r.Context(), projects, rels, z)
+		resp["workspaces"] = allWS
+		resp["workspace_contexts"] = workspaceContexts(allWS, z)
+		resp["target_projects"] = targetProjectMap(allWS, z)
+		resp["verification_seats"] = verificationSeats("", allWS)
+	}
 	resp["seat_ids"] = seatIDs
 	resp["seat_names"] = seatDisplayNames(allSeats, seatIDs)
 	resp["release_planners"] = planners

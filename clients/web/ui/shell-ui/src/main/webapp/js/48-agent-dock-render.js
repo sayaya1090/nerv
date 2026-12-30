@@ -663,7 +663,7 @@
             reportBtn.disabled = true;
             const seat = dockSeatId, current = epoch;
             try {
-              const data = await request("/api/cases?zone=" + encodeURIComponent(zone) + "&report_case=" + encodeURIComponent(msg.caseId));
+              const data = await request("/api/cases/" + encodeURIComponent(msg.caseId) + "?zone=" + encodeURIComponent(zone));
               if (current !== epoch) return;
               const entry = data.cases?.find(c => c.case_id === msg.caseId)?.recent_outputs?.find(o => o.output_id === msg.outputId && o.seat_id === seat);
               if (!entry || (msg.reportTruncated && !entry.report)) throw new Error(t("dock.reportMissing", "이 보고서를 불러올 수 없습니다."));

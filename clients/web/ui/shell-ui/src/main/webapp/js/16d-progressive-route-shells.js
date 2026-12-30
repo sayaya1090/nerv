@@ -8,7 +8,7 @@
           eyebrow: "RELEASE PIPELINE",
           titleKey: "menu.releases",
           titleFallback: "Releases & Deployments",
-          buildPath: (sc) => "/api/releases" + sc + "&async=1",
+          buildPath: (sc) => projectionURL("releases", "", sc, "&async=1"),
           renderBody: (body, root) => {
             const raw = body?.releases;
             const list = Array.isArray(raw) ? raw : (raw && typeof raw === "object" ? Object.values(raw) : []);
@@ -45,7 +45,7 @@
           eyebrow: "DEPENDENCY CONTEXT",
           titleKey: "dashboard.flow",
           titleFallback: "Included Case Status",
-          buildPath: (sc) => "/api/cases" + sc + "&dashboard=1",
+          buildPath: (sc) => projectionURL("cases", "", sc, "&dashboard=1"),
           renderBody: (body, root) => {
             const list = Array.isArray(body?.cases) ? body.cases : [];
             if (!list.length) {
@@ -81,7 +81,7 @@
           eyebrow: "COMPANIONS",
           titleKey: "menu.seats",
           titleFallback: "Companions",
-          buildPath: (sc) => "/api/seats" + sc,
+          buildPath: (sc) => projectionURL("seats", "", sc, ""),
           renderBody: (body, root) => {
             const raw = body?.seats;
             const list = Array.isArray(raw) ? raw : (raw && typeof raw === "object" ? Object.values(raw) : []);
@@ -116,7 +116,7 @@
           eyebrow: "COMPANION WORKLOADS",
           titleKey: "agents.workloadTitle",
           titleFallback: "Companion Workload",
-          buildPath: (sc) => "/api/agents" + sc,
+          buildPath: (sc) => projectionURL("agents", "", sc, ""),
           renderBody: (body, root) => {
             const list = Array.isArray(body?.companion_workloads) ? body.companion_workloads : [];
             if (!list.length) {
@@ -146,7 +146,7 @@
           eyebrow: "ACTION REQUIRED",
           titleKey: "menu.inbox",
           titleFallback: "Decision Inbox",
-          buildPath: (sc) => "/api/inbox" + sc,
+          load: () => loadInboxSnapshot(),
           renderBody: (body, root) => {
             const list = Array.isArray(body?.items) ? body.items : (Array.isArray(body?.pending) ? body.pending : []);
             if (!list.length) {
@@ -182,7 +182,7 @@
           eyebrow: "RELATED CASES",
           titleKey: "dashboard.flow",
           titleFallback: "Related Cases",
-          buildPath: (sc) => "/api/cases" + sc + "&dashboard=1",
+          buildPath: (sc) => projectionURL("cases", "", sc, "&dashboard=1"),
           renderBody: (body, root) => {
             const list = Array.isArray(body?.cases) ? body.cases : [];
             if (!list.length) {
@@ -248,7 +248,8 @@
       refs.sec.removeAttribute("data-region-error");
       renderRegionSkeleton(refs.body);
       try {
-        const data = await request(spec.buildPath(scope), isManualRetry ? {} : reqOpts);
+        const data = spec.load ? await spec.load()
+          : await request(spec.buildPath(scope), isManualRetry ? {} : reqOpts);
         if ((!isManualRetry && isStale()) || !shell.isConnected) return null;
         regionResults.set(spec.id, data);
         regionErrors.delete(spec.id);

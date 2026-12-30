@@ -189,7 +189,7 @@ func TestParentCaseHTTPViewIncludesPeerActiveRunsAndRecentOutputs(t *testing.T) 
 			ActiveRuns []app.ActiveRunInfo `json:"active_runs"`
 		} `json:"cases"`
 	}
-	getJSON("/api/cases?zone=secure", &casesLive)
+	getJSON("/api/cases?zone=secure&view=full", &casesLive)
 	var parentHasLivePeer bool
 	for _, row := range casesLive.Cases {
 		if row.CaseID != "CASE-WEB-PEER" {
@@ -233,7 +233,7 @@ func TestParentCaseHTTPViewIncludesPeerActiveRunsAndRecentOutputs(t *testing.T) 
 			RecentOutputs []app.CaseAgentOutputEntry `json:"recent_outputs"`
 		} `json:"cases"`
 	}
-	getJSON("/api/cases?zone=secure", &casesDone)
+	getJSON("/api/cases?zone=secure&view=full", &casesDone)
 	var parentHasCompletedPeer bool
 	for _, row := range casesDone.Cases {
 		if row.CaseID != "CASE-WEB-PEER" {

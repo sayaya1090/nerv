@@ -75,6 +75,8 @@ async function check(browser, width) {
     await view.locator('.work-title').first().waitFor();
     assert.equal(await view.locator('.work-title[href*="/cases/CASE-07"]').count(), 0);
     await tap(1, '/work/cases');
+    await view.locator('[name=include_archived]').tap();
+    await page.waitForURL(/include_archived=1/);
     await page.locator('#archived-cases-panel > summary').click();
     await page.locator('[data-archived-case="CASE-07"] .unarchive-case-btn').click();
     await card.waitFor();

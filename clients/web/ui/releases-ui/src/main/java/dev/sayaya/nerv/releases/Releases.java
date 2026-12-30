@@ -116,7 +116,12 @@ public class Releases implements EntryPoint {
         if (all) {
             releaseScopeAll = true;
             handledDeepLinkReleaseId = "";
-            if (syncUrl) Releases.currentGateway.syncURL("/releases?scope=all", false);
+            // A direct release link loads only that release. Re-enter the board
+            // to restore the complete authorized scope before rendering "all".
+            if (syncUrl) {
+                Releases.currentGateway.go("/releases?scope=all");
+                return;
+            }
             if (!lastSource.isEmpty()) render(lastSource, "");
             return;
         }
@@ -124,7 +129,10 @@ public class Releases implements EntryPoint {
         if (clean.isEmpty()) return;
         // Resolve the stage exactly as on direct navigation.
         handledDeepLinkReleaseId = "";
-        if (syncUrl) Releases.currentGateway.syncURL("/releases/" + URL.encodePathSegment(clean), false);
+        if (syncUrl) {
+            Releases.currentGateway.go("/releases/" + URL.encodePathSegment(clean));
+            return;
+        }
         if (!lastSource.isEmpty()) render(lastSource, clean);
     }
 

@@ -390,7 +390,7 @@ func TestWebBFFGraphAndKanbanPayloadsRespectZoneIsolation(t *testing.T) {
 
 	// 1. /api/cases and /api/agents return reconstructed DAGNodes and squad_matrix in secure view,
 	// while open view NEVER leaks secure seats, secure cases, or secure tasks!
-	secCases := req("/api/cases?zone=secure", srv.Token())
+	secCases := req("/api/cases?zone=secure&view=full", srv.Token())
 	if secCases.Code != http.StatusOK || !strings.Contains(secCases.Body.String(), `"id":"decision:dec_pub_1"`) || !strings.Contains(secCases.Body.String(), `"id":"t1_orders"`) || !strings.Contains(secCases.Body.String(), `"squad_matrix"`) {
 		t.Fatalf("expected dag_nodes and squad_matrix in secure /api/cases, got %d: %s", secCases.Code, secCases.Body.String())
 	}
@@ -441,7 +441,7 @@ func TestWebBFFGraphAndKanbanPayloadsRespectZoneIsolation(t *testing.T) {
 	_, _ = st.AppendCase(ctx, "CASE-OPEN-ZERO", ledger.Event{
 		Type: "gate.evaluated", CaseID: "CASE-OPEN-ZERO", Zone: zone.Open, Data: secGateLeakBytes,
 	})
-	openCasesRec := req("/api/cases?zone=open", srv.OpenToken())
+	openCasesRec := req("/api/cases?zone=open&view=full", srv.OpenToken())
 	if strings.Contains(openCasesRec.Body.String(), "t_sec_hidden") {
 		t.Fatalf("P1 regression: /api/cases?zone=open leaked unprojected gate_task t_sec_hidden: %s", openCasesRec.Body.String())
 	}
@@ -449,7 +449,7 @@ func TestWebBFFGraphAndKanbanPayloadsRespectZoneIsolation(t *testing.T) {
 	if err := svc.ResolveDecision(ctx, "CASE-DAG", "dec_ratify_dag", "abort_case"); err != nil {
 		t.Fatal(err)
 	}
-	abortedCases := req("/api/cases?zone=secure", srv.Token())
+	abortedCases := req("/api/cases?zone=secure&view=full", srv.Token())
 	if strings.Contains(abortedCases.Body.String(), `"id":"t1_orders","kind":"task","label":"t1_orders","sub":"orders-api / codex","zone":"secure","status":"passed"`) {
 		t.Fatalf("P2 regression: abort_case marked unexecuted task t1_orders as passed: %s", abortedCases.Body.String())
 	}
@@ -1185,7 +1185,7 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 	if rLoop1Sub.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 OK submitting Loop 1 Pact, got %d", rLoop1Sub.StatusCode)
 	}
-	rCasesRaw := doJSON(http.MethodGet, "/api/cases?zone=secure", "mgr-tok", "")
+	rCasesRaw := doJSON(http.MethodGet, "/api/cases?zone=secure&view=full", "mgr-tok", "")
 	var rawMap map[string]any
 	_ = json.NewDecoder(rCasesRaw.Body).Decode(&rawMap)
 	rCasesRaw.Body.Close()
@@ -1518,7 +1518,7 @@ func TestMidFlightSteerInterruptsLiveRunPinsDossierAndInjectsPrompt(t *testing.T
 				} `json:"squads"`
 			} `json:"squad_matrix"`
 		}
-		if err := json.Unmarshal([]byte(doGET(route+"?zone=secure", "mgr-tok")), &response); err != nil {
+		if err := json.Unmarshal([]byte(doGET(route+"?zone=secure&view=full", "mgr-tok")), &response); err != nil {
 			t.Fatal(err)
 		}
 		if len(response.Matrix.Squads) != 1 {
@@ -1530,10 +1530,10 @@ func TestMidFlightSteerInterruptsLiveRunPinsDossierAndInjectsPrompt(t *testing.T
 			t.Fatalf("%s incorrect live assignment: %+v", route, row)
 		}
 	}
-	if casesBody := doGET("/api/cases?zone=secure", "mgr-tok"); !strings.Contains(casesBody, "ALTER TABLE orders") || !strings.Contains(casesBody, "전체 테이블 마이그레이션 검토") {
+	if casesBody := doGET("/api/cases?zone=secure&view=full", "mgr-tok"); !strings.Contains(casesBody, "ALTER TABLE orders") || !strings.Contains(casesBody, "전체 테이블 마이그레이션 검토") {
 		t.Fatalf("expected GET /api/cases?zone=secure to expose both request_summary/prompt and live latest_output for steering review, got:\n%s", casesBody)
 	}
-	if openCasesBody := doGET("/api/cases?zone=open", "open-tok"); strings.Contains(openCasesBody, "ALTER TABLE orders") || strings.Contains(openCasesBody, "전체 테이블 마이그레이션 검토") {
+	if openCasesBody := doGET("/api/cases?zone=open&view=full", "open-tok"); strings.Contains(openCasesBody, "ALTER TABLE orders") || strings.Contains(openCasesBody, "전체 테이블 마이그레이션 검토") {
 		t.Fatalf("expected GET /api/cases?zone=open to hide secure request & live output, got:\n%s", openCasesBody)
 	}
 
@@ -1584,7 +1584,7 @@ func TestMidFlightSteerInterruptsLiveRunPinsDossierAndInjectsPrompt(t *testing.T
 		!strings.Contains(lastPrompt, "스키마 마이그레이션 절대 금지") {
 		t.Fatalf("expected resumed investigation prompt to include injected steering directive, got:\n%s", lastPrompt)
 	}
-	afterCasesBody := doGET("/api/cases?zone=secure", "mgr-tok")
+	afterCasesBody := doGET("/api/cases?zone=secure&view=full", "mgr-tok")
 	if !strings.Contains(afterCasesBody, `"status":"interrupted"`) ||
 		!strings.Contains(afterCasesBody, "전체 테이블 마이그레이션 검토") ||
 		!strings.Contains(afterCasesBody, "캐시 키 구조 재점검") ||
@@ -2607,7 +2607,7 @@ func TestCaseAndAgentViewsSingleReadPerCaseAndAtomicRunIDHandoff(t *testing.T) {
 		var cases struct {
 			Cases []caseView `json:"cases"`
 		}
-		if err := json.Unmarshal([]byte(doGET("/api/cases?zone=secure", "mgr-tok")), &cases); err != nil {
+		if err := json.Unmarshal([]byte(doGET("/api/cases?zone=secure&view=full", "mgr-tok")), &cases); err != nil {
 			t.Fatal(err)
 		}
 		var agents struct {
@@ -3471,7 +3471,7 @@ func TestMenusCaseBadgeExcludesArchivedCases(t *testing.T) {
 
 	readMatrixCaseIDs := func(endpoint string) []string {
 		t.Helper()
-		req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570"+endpoint+"?zone=secure", nil)
+		req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570"+endpoint+"?zone=secure&view=full", nil)
 		req.Header.Set("X-Nerv-Token", "mgr-tok")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)

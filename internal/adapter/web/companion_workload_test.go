@@ -121,7 +121,7 @@ func TestCompanionWorkloadsAndSquadMatrixRoutines(t *testing.T) {
 	}
 
 	// 2. /api/cases squad_matrix.teams includes active_routines and next_routine_at
-	reqCases := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:18180/api/cases?zone=secure", nil)
+	reqCases := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:18180/api/cases?zone=secure&view=full", nil)
 	reqCases.Header.Set("X-Nerv-Token", "mgr-tok")
 	recCases := httptest.NewRecorder()
 	srv.ServeHTTP(recCases, reqCases)

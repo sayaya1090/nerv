@@ -126,7 +126,7 @@
         if (progress.history) continue;
         const releaseRow = releases.get(target?.release_id);
         const upstream = releaseRow?.blocking_upstreams?.[target?.stage_id];
-        const outputs = (c.recent_outputs || []).filter(o => visible(o) && o.case_id === id)
+        const outputs = (c.output_statuses || c.recent_outputs || []).filter(o => visible(o) && o.case_id === id)
           .sort((a, b) => parseTime(b.created_at) - parseTime(a.created_at));
         const active = (c.active_runs || []).find(r => visible(r) && (!r.case_id || r.case_id === id));
         const recent = outputs[0];

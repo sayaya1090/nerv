@@ -64,7 +64,7 @@
     });
     const refreshInboxSnapshot = async () => {
       try {
-        const fresh = await request("/api/inbox?zone=" + encodeURIComponent(zone || "secure"), {skipEtag: true});
+        const fresh = await request("/api/inbox?zone=" + encodeURIComponent(zone || "secure") + "&view=summary", {skipEtag: true});
         return String(fresh?.snapshot_token || "").trim();
       } catch {
         return "";
@@ -104,7 +104,8 @@
         }
       }
       if (current === epoch) {
-        await refresh();
+        invalidateInboxRead();
+        await refresh({skipDock: true});
         if (okCount > 0 && failCount === 0) {
           showToast(isDefer
             ? t("shell.done.batch_defer", "선택한 결재 {count}건을 일괄 보류했습니다.", {count: okCount})
@@ -150,7 +151,8 @@
           snapshot_token:snapshot
         })});
       if (current===epoch) {
-        await refresh();
+        invalidateInboxRead();
+        await refresh({skipDock: true});
         if (current===epoch) {
           const seat = String(res?.assigned_seat || cleanSeat || "").trim();
           const createdCaseId = String(res?.created_case_id || "").trim();
@@ -194,7 +196,8 @@
       }
     } catch(err) {
       if (current===epoch && err.status===409) {
-        await refresh();
+        invalidateInboxRead();
+        await refresh({skipDock: true});
         if (current===epoch) showNotice(inboxConflictNotice(opt), true, true);
       } else if (current===epoch) {
         fail(err);
@@ -337,6 +340,60 @@
   let activeManagerActionKey = "";
   let managerActionNeedsRefresh = false;
   let managerActionSeq = 0;
+  async function refreshManagerResult(path, result, opts) {
+    const steps = /^\/api\/cases\/([^/]+)\/steps$/.exec(path);
+    if (steps && result?.case_id === decodeURIComponent(steps[1]) &&
+        Array.isArray(result.steps) && "removed_steps" in result &&
+        lastMenuId === "cases" && mountedOutput?.menu === "cases" &&
+        mountedOutput.detail === result.case_id && mountedOutput.zone === zone &&
+        mountedWorkspace === workspaceID && !navInFlight && panels.size &&
+        opts.actionSeq === managerActionSeq && !managerActionQueue.length) {
+      const current = mountedOutput;
+      const row = current.body.cases?.find(item => item.case_id === result.case_id);
+      if (row) {
+        row.steps = result.steps;
+        row.removed_steps = result.removed_steps || [];
+        drawSnapshot(current.draw, JSON.stringify(current.body), current.detail, true);
+        return;
+      }
+    }
+    const scoped = /^\/api\/(cases|releases|seats)\//.test(path);
+    const match = /^\/api\/releases\/([^/]+)\/milestones\/[^/]+$/.exec(path);
+    const view = mountedReleases;
+    if (!match || !view || view.zone !== zone || mountedWorkspace !== workspaceID ||
+        lastMenuId !== "releases" || navInFlight || !panels.size) {
+      return refresh({...opts, screenOnly: scoped});
+    }
+    const id = decodeURIComponent(match[1]);
+    const index = view.body.releases?.findIndex(row => row.release?.release_id === id);
+    if (!(index >= 0)) return refresh({...opts, screenOnly: true});
+    const current = epoch, version = page;
+    const valid = () => current === epoch && version === page && mountedReleases === view &&
+      mountedWorkspace === workspaceID && opts.actionSeq === managerActionSeq && !managerActionQueue.length;
+    const patch = row => {
+      const releases = view.body.releases.slice();
+      releases[index] = row;
+      view.body = {...view.body, releases};
+      drawSnapshot(view.draw, JSON.stringify(view.body), view.detail, true);
+    };
+    try {
+      if (result?.release?.release_id === id && valid()) {
+        patch({...view.body.releases[index], release: result.release});
+      }
+      // Readiness and CI are computed outside the mutation's release object.
+      const fresh = await request("/api/releases/" + match[1] + "?zone=" + zone +
+        (workspaceID ? "&workspace_id=" + encodeURIComponent(workspaceID) : "") + "&async=1");
+      if (!valid()) return;
+      const row = fresh.releases?.find(item => item.release?.release_id === id);
+      if (row) patch(row);
+      else await refresh({...opts, screenOnly: true});
+    } catch (err) {
+      if (!valid()) return;
+      if (err.status === 401 || err.status === 403) fail(err);
+      else await refresh({...opts, screenOnly: true});
+    }
+  }
+
   async function postManagerAction(path, body, opts = {}) {
     const allowed = opts.workspaceAdmin ? (workspaceRole === "admin" && zone === "secure")
       : opts.workspaceCreate ? ["operator","admin"].includes(workspaceRole)
@@ -392,19 +449,27 @@
         dockFilledPath = "";
         if (typeof opts.onResult === "function") opts.onResult(res);
         // If more queued actions are waiting, defer refresh until the queue drains so rapid clicks stay responsive.
+        const refreshResult = () => {
+          const options = opts.nonBlockingRefresh
+            ? {silent: !opts.loudRefresh, nonBlocking: true, actionSeq: myActionSeq}
+            : {silent: !opts.loudRefresh, actionSeq: myActionSeq};
+          if (managerActionNeedsRefresh || location.pathname !== startPath) {
+            managerActionNeedsRefresh = false;
+            return refresh(options);
+          }
+          return refreshManagerResult(path, res, options);
+        };
         if (opts.nonBlockingRefresh) {
           if (managerActionQueue.length === 0) {
-            managerActionNeedsRefresh = false;
-            refresh(opts.loudRefresh ? {nonBlocking: true, actionSeq: myActionSeq} : {silent: true, nonBlocking: true, actionSeq: myActionSeq})
+            refreshResult()
               .then(() => { if (current === epoch) clearFormDirty(); })
               .catch(() => {});
           } else {
             managerActionNeedsRefresh = true;
           }
         } else if (managerActionQueue.length === 0) {
-          managerActionNeedsRefresh = false;
           dockFilledPath = "";
-          await refresh(opts.loudRefresh ? {} : {silent: true});
+          await refreshResult();
           if (current === epoch) clearFormDirty();
         } else {
           managerActionNeedsRefresh = true;
