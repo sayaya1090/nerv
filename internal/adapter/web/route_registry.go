@@ -1042,6 +1042,15 @@ var httpRouteDefs = []routeDef{
 	},
 	{
 		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/releases/validate-issues",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).wsMuxDelegate,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleValidateReleaseIssues },
+	},
+	{
+		spec: RouteSpec{
 			Method: http.MethodPost, Path: "/api/releases",
 			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
 			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,

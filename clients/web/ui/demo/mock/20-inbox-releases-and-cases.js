@@ -880,6 +880,18 @@
     return String(s || "").split(",").map(x => x.trim()).filter(Boolean);
   }
 
+  function demoReleaseIssueError(ids, zone) {
+    const missing = [];
+    for (const id of new Set(ids)) {
+      const issue = state.issues.find(i => i.issue_id === id && i.zone === zone);
+      if (!issue || (issue.active_case_id && !state.cases.some(c => c.case_id === issue.active_case_id && c.zone === zone))) {
+        return json(400, {code: "release_issue_unavailable", error: "Release issue unavailable"});
+      }
+      if (!issue.active_case_id) missing.push(id);
+    }
+    return missing.length ? json(400, {code: "release_issue_unlinked", issue_ids: missing, error: "Active case required"}) : null;
+  }
+
   function planDemoRelease(body) {
     const rid = String(body.release_id || "").trim();
     const ver = String(body.version || "").trim();
@@ -891,6 +903,8 @@
     const wfs = Array.isArray(body.required_workflows) && body.required_workflows.length > 0 ? body.required_workflows : splitCsv(body.workflows_csv || "ci.yml");
     const incCases = Array.isArray(body.included_cases) && body.included_cases.length > 0 ? body.included_cases : splitCsv(body.cases_csv);
     const incIssues = Array.isArray(body.included_issues) && body.included_issues.length > 0 ? body.included_issues : splitCsv(body.issues_csv);
+    const issueError = demoReleaseIssueError(incIssues, body.zone || "secure");
+    if (issueError) return issueError;
     const depCase = String(body.deploy_case_id || incCases[0] || "CASE-18").trim();
     const rawStages = Array.isArray(body.stages) && body.stages.length > 0
       ? body.stages.map(s => String(s || "").trim()).filter(Boolean)

@@ -21,12 +21,12 @@ func (s *Server) handleSecureHub(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "secure hub requires secure zone access")
 		return
 	}
-	s.serveHubForZone(w, r, zone.Secure, "")
+	s.serveHubForZone(w, r, zone.Secure, "", s.hubRole(r))
 }
 
 func (s *Server) handleOpenHub(w http.ResponseWriter, r *http.Request) {
 	// SECURITY INVARIANT (WEB_UI.md §4.3): /api/open/hub reads ONLY ledger/open/global.jsonl!
-	s.serveHubForZone(w, r, zone.Open, "")
+	s.serveHubForZone(w, r, zone.Open, "", s.hubRole(r))
 }
 
 func (s *Server) handleHubSyncDocs(w http.ResponseWriter, r *http.Request) {
@@ -197,9 +197,21 @@ func artifactBelongsToWorkspace(rec port.ArtifactRecord, workspaceID string, wsC
 	return rec.ProducerSeat != "" && wsSeats[rec.ProducerSeat]
 }
 
-func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZone zone.Zone, workspaceID string) {
+func (s *Server) hubRole(r *http.Request) zone.CallerRole {
+	if s.authenticate(r) == privSecureManager {
+		return zone.RoleNodeAdmin
+	}
+	return zone.RoleViewer
+}
+
+func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZone zone.Zone, workspaceID string, role zone.CallerRole) {
+	q := r.URL.Query()
 	if s.svc.Artifacts() == nil {
-		writeETagJSON(w, r, map[string]any{"zone": readerZone, "artifacts": []any{}})
+		if q.Has("okf_export") {
+			writeJSONError(w, 404, "document not found")
+			return
+		}
+		writeETagJSON(w, r, map[string]any{"zone": readerZone, "artifacts": []any{}, "knowledge": []any{}})
 		return
 	}
 	list, err := s.svc.Artifacts().ListVisible(r.Context(), readerZone)
@@ -207,7 +219,36 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	tainted, _ := s.svc.TransitiveTaintedArtifacts(r.Context(), readerZone)
+	tainted, scanErr := s.svc.TransitiveTaintedArtifacts(r.Context(), readerZone)
+	if scanErr != nil {
+		writeJSONError(w, 500, "cannot read artifact lineage")
+		return
+	}
+	if workspaceID != "" {
+		wsCases, wsReleases, wsSeats := s.workspaceArtifactScope(r.Context(), readerZone, workspaceID)
+		list = slices.DeleteFunc(list, func(rec port.ArtifactRecord) bool {
+			return !artifactBelongsToWorkspace(rec, workspaceID, wsCases, wsReleases, wsSeats)
+		})
+	}
+	view := s.svc.ProjectHubKnowledge(r.Context(), list, readerZone, workspaceID, role, tainted)
+	if q.Has("okf_export") {
+		filename, content, ok := view.Export(q.Get("okf_export"))
+		if !ok {
+			writeJSONError(w, 404, "document not found")
+			return
+		}
+		writeNoStoreJSON(w, 200, map[string]string{"filename": filename, "content": content})
+		return
+	}
+	if q.Get("knowledge") == "1" {
+		writeNoStoreJSON(w, 200, map[string]any{"zone": readerZone, "knowledge": view.Items})
+		return
+	}
+	list = view.Records
+	visible := map[string]bool{}
+	for _, rec := range list {
+		visible[fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version)] = true
+	}
 	declassSourceByID := make(map[string]string)
 	if readerZone == zone.Secure {
 		if evs, rErr := s.store.ReadGlobal(r.Context(), zone.Secure, zone.Secure, 0); rErr == nil {
@@ -252,17 +293,10 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 		ReadRecordPreview(rec port.ArtifactRecord, maxBytes int) (string, error)
 	})
 	const maxPreviewBytes = 8192
-	var wsCases, wsReleases, wsSeats map[string]bool
-	if workspaceID != "" {
-		wsCases, wsReleases, wsSeats = s.workspaceArtifactScope(r.Context(), readerZone, workspaceID)
-	}
 	out := make([]hubItem, 0, len(list))
 	for _, rec := range list {
-		if workspaceID != "" && !artifactBelongsToWorkspace(rec, workspaceID, wsCases, wsReleases, wsSeats) {
-			continue
-		}
 		key := fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version)
-		if rec.Content == "" {
+		if rec.Content == "" && !strings.HasPrefix(rec.ArtifactURI, "okf/") {
 			if hasFastPreview {
 				if preview, pErr := previewReader.ReadRecordPreview(rec, maxPreviewBytes); pErr == nil && preview != "" {
 					rec.Content = preview
@@ -288,6 +322,9 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 		var declassSrc string
 		if readerZone == zone.Secure && rec.DeclassifiedFromDeclass != "" {
 			declassSrc = declassSourceByID[rec.DeclassifiedFromDeclass]
+			if !visible[declassSrc] && (workspaceID != "" || strings.HasPrefix(declassSrc, "okf/")) {
+				declassSrc = ""
+			}
 		}
 		out = append(out, hubItem{
 			ArtifactRecord:      rec,
@@ -307,7 +344,7 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 		}
 		return strings.Compare(b.ArtifactURI, a.ArtifactURI)
 	})
-	resp := map[string]any{"zone": readerZone, "artifacts": out}
+	resp := map[string]any{"zone": readerZone, "artifacts": out, "knowledge": view.Items}
 	if readerZone == zone.Secure {
 		var secCases []string
 		if cids, cErr := s.store.ListCases(r.Context()); cErr == nil {

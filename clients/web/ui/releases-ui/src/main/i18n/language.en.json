@@ -1,4 +1,13 @@
 {
+  "releases.bm.missing": "Enter the CI workflow filename and required check name.",
+  "releases.bm.variable": "Set verification to nerv_ci in NERV_BACK_MERGE_POLICY.",
+  "releases.bm.dependencies": "Actions requires the back-merge environment and its BACK_MERGE_TOKEN secret. If the environment is unavailable, choose case mode.",
+  "releases.bm.warning": "Only for private repositories without branch protection. The latest run of the designated workflow and its required check must both pass for the current PR head. NERV cannot prevent direct pushes, force pushes or manual merges outside NERV.",
+  "releases.bm.nerv": "NERV CI verification",
+  "releases.bm.github": "GitHub branch protection",
+  "releases.bm.verification": "Back-merge verification",
+  "releases.plan.unlinkedIssues": "Issues without an active case: {0}. Resolve any pending case proposal and submit again, or remove these issues from the plan.",
+  "releases.plan.issuesUnavailable": "Unable to verify included issues. Check their IDs, workspace, zone and read permissions, then submit again.",
   "releases.bm.back_merge_mode": "Back-merge mode",
   "releases.bm.pr_usage": "Project PR use",
   "releases.bm.back_merge_workflow": "Back-merge workflow",

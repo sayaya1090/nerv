@@ -1,15 +1,32 @@
-# 온보딩 선택 기능 확장 계약 초안 · #1220
+# 온보딩 선택 기능과 v0.10.108 설치 범위
 
-v0.10.108의 등록 규칙과 실제 조회 API는 [Capability 계약 v1](capability-v1.md)을 따른다. 내장 기능의 서버·UI 조립은 [패키지 계약 v1](package-v1.md)을 따른다. 문서 승격은 [범용 단계 API](generic-stages.md)를 사용한다. 아래는 #1220 설계 당시의 기준이다.
+v0.10.108의 등록 규칙과 실제 조회 API는 [Capability 계약 v1](capability-v1.md)을 따른다. 내장 기능의 서버·UI 조립은 [패키지 계약 v1](package-v1.md)을 따른다. 문서 승격은 [범용 단계 API](generic-stages.md)를 사용한다.
 
-목표는 **아무 기능도 등록하지 않은 호스트가 기동하고 워크스페이스를 관리할 수 있게 하는 것**이다. 기능 등록은 사용 가능한 선택지를 추가한다. 사용자가 선택하고 권한 있는 호스트가 검증·저장해야 리소스가 생긴다. 아래 등록 규칙은 후속 릴리즈 설계이며 현재 [온보딩 API v1](../ONBOARDING_API.md)은 유지한다.
+목표는 **아무 기능도 등록하지 않은 호스트가 기동하고 워크스페이스를 관리할 수 있게 하는 것**이다. 기능 등록은 사용 가능한 선택지를 추가한다. 사용자가 선택하고 권한 있는 호스트가 검증·저장해야 리소스가 생긴다. [온보딩 API v1](../ONBOARDING_API.md)은 유지한다.
+
+## 설치 방식 선택
+
+| 목적 | 필요한 범위와 조건 |
+|---|---|
+| 기본 업무만 사용 | 선택 항목을 비워 둔다. 기존 설치의 자원과 권한은 유지된다. |
+| 코드를 수정하고 PR 발행 | 접근 가능한 저장소와 쓰기 가능한 컴패니언을 지정하고 대상 저장소에 맞는 커넥터의 인증과 발행 정책을 확인한다. |
+| 문서 승인 사용 | 일반 빌드의 secure 노드에서 아래 두 방식 중 하나를 선택한다. 온보딩의 stages 선택과 독립적이다. |
+
+`nerv-web`에 추가하는 옵션은 다음과 같다. 기본값에서는 문서 패키지를 등록하지 않는다.
+
+- `-manage-packages`는 관리자가 내장 패키지를 설치하고 워크스페이스별로 승인하는 방식이다.
+- `-document-approval-workspaces=team,qa`는 호스트의 허용 목록 방식이다. 기존 사용처를 빠뜨리면 해당 공간의 범용 단계 API가 차단된다. [별도 활성화 절차](package-v1.md)를 따른다.
+
+두 옵션을 함께 쓰면 `conflicting package installation modes`로 기동을 거부한다. 외부 플러그인 관련 링크는 후속 버전 개발 문서다.
+
+아래의 등록 규칙과 후보 비교는 #1220 설계 당시의 기록이다.
 
 ## 구현 대조
 
 기준은 `1e900241`의 #1202다. 서버는 `internal/adapter/web/setup_provision.go`의 `provisionPlanRequest`와 `executeProvisionPlan`, `setup_readiness.go`의 정책 검사를 사용한다. UI는 `clients/web/ui/shell-ui/src/main/webapp/js/` 아래 파일을 대조했다.
 
 - 기준의 `24-setup-wizard-model.js`는 6개 항목에 `initialOnly`를 적용한다. #1203 후보 `c4473acb`의 `26-setup-wizard-review.js`는 합류 시 카드와 전송 필드를 제한하고 v1 저장을 검사한다.
-- 별도 #1221 후보 `8b5df071`의 `24-setup-wizard-model.js`는 `resolveEffectiveOnboardingMode`, `getForkModulesForMode`, `buildOnboardingApiPayload`로 같은 범위를 표현한다. 두 후보는 각각 검토했다. 통합된 화면의 동작은 병합 후 확인한다.
+- 별도 #1221 후보 `8b5df071`의 `24-setup-wizard-model.js`는 `resolveEffectiveOnboardingMode`, `getForkModulesForMode`, `buildOnboardingApiPayload`로 같은 범위를 표현한다. 두 후보는 각각 검토했다. 아래 재현 명령은 현재 체크아웃의 모델로 실행한다.
 - 합류는 최초 설치와 추가 양쪽에서 시작할 수 있다. `startMode=join_cluster`가 원래 모드보다 우선한다. 아래는 UI 선택·직렬화 범위다. 서버의 모든 허용 필드를 나열한 표로 사용하지 않는다. 특히 서버도 합류와 stages의 동시 요청을 거부한다.
 
 |공통 ID · 순서|최초 initial|추가 workspace|합류 join_cluster|v1 필드와 조건부 의존|끄면 생기는 차이|
@@ -101,7 +118,7 @@ UI/UX와 공유한 #1221 직렬화 예시는 `depends_on: []`인 독립 항목�
 ```sh
 go test -count=1 ./internal/adapter/web -run 'Test(Onboarding|Setup|WorkspaceProvision|StageRunnersScope)'
 go test ./internal/arch
-git show 8b5df071:clients/web/ui/shell-ui/src/main/webapp/js/24-setup-wizard-model.js | node docs/onboarding/check-examples.cjs
+node docs/onboarding/check-examples.cjs < clients/web/ui/shell-ui/src/main/webapp/js/24-setup-wizard-model.js
 ```
 
-후속 결정은 실행 언어·배포와 격리 방식, 소유자 검증·서명·폐기, 설정 스키마 세부 규격과 이관 절차, 확장 지점별 권한 이름과 사용자 정의 설정의 저장 계약이다. 로더·SDK·관리 화면 및 실제 내장 기능 전환은 별도 작업으로 남긴다.
+v0.10.108에서 관리 화면으로 설치하는 대상은 신뢰된 내장 패키지다. 외부 코드용 SDK·격리 실행·서명 검증과 설치 화면은 #1311~#1316의 후속 범위다.

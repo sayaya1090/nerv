@@ -139,7 +139,7 @@ final class HubTreePanel {
                 JSONObject entry = fields(doc, "artifact_uri", "version", "origin_zone", "title", "tainted", "stale",
                         "source_case_id", "source_routine_id", "source_routine_run_id", "producer_seat", "derived_from");
                 if (!trimmedQuery.isEmpty()) {
-                    entry.put("_snippet", new JSONString(Hub.extractSearchSnippet(str(doc, "content"), host.searchQuery)));
+                    entry.put("_snippet", new JSONString(Hub.extractSearchSnippet(Hub.searchableBody(doc), host.searchQuery)));
                 }
                 homeSig.set(homeSig.size(), entry);
             }
@@ -190,7 +190,7 @@ final class HubTreePanel {
                     String seat = str(doc, "producer_seat").trim();
                     if (!seat.isEmpty()) add(meta, "span", seat).className = "hub-search-result-seat";
 
-                    String snippet = Hub.extractSearchSnippet(str(doc, "content"), host.searchQuery);
+                    String snippet = Hub.extractSearchSnippet(Hub.searchableBody(doc), host.searchQuery);
                     if (!snippet.isEmpty()) {
                         add(item, "p", snippet).className = "hub-search-snippet";
                     }

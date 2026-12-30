@@ -7,6 +7,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
@@ -47,6 +48,21 @@ func (s *Service) attemptBackMerge(ctx context.Context, r delivery.Release, res 
 		return res
 	}
 	head, base := res.ReleaseBranch, res.BaseBranch
+	var verifier port.BackMergeCIVerifier
+	if policy := r.BackMergePolicy; policy != nil {
+		checker, checkOK := conn.(backMergePolicyChecker)
+		if policy.BackMergeVerification == delivery.BackMergeNervCI {
+			verifier, ok = conn.(port.BackMergeCIVerifier)
+			if !ok {
+				res.Error = "NERV CI 검증 커넥터 필요"
+				return res
+			}
+		}
+		if !checkOK || r.Zone != zone.Secure || conn.Zone() != r.Zone || conn.Provider() != "github" || policy.Base != base || policy.Branch != head || !repoMatchesTarget(r.TargetRepoID, repo) || checker.CheckBackMergePolicy(ctx, *policy) != nil {
+			res.Error = "역병합 사전 점검 실패 · 프로젝트에서 저장소 권한과 브랜치 보호 및 CI 설정을 확인하세요"
+			return res
+		}
+	}
 	res.Attempted = true
 	if r.BackMergePolicy != nil {
 		cmp, ok := conn.(port.BranchComparator)
@@ -225,6 +241,16 @@ func (s *Service) attemptBackMerge(ctx context.Context, r delivery.Release, res 
 			return res
 		}
 	}
+	if verifier != nil {
+		if e := verifier.VerifyBackMergeCI(ctx, *r.BackMergePolicy, live); e != nil {
+			info, known := backStages[e.Error()]
+			if !known {
+				info = backStages["ci_unknown"]
+			}
+			res.Error = info[0] + " · " + info[1]
+			return res
+		}
+	}
 	fresh, err := inspect()
 	if err != nil {
 		res.SkippedReason = ""
@@ -242,6 +268,17 @@ func (s *Service) attemptBackMerge(ctx context.Context, r delivery.Release, res 
 	}
 	if fresh.BaseSHA != live.BaseSHA || fresh.MergeableState != live.MergeableState || fresh.State != "open" || fresh.Draft || fresh.Mergeable == nil || !*fresh.Mergeable {
 		return res
+	}
+	if verifier != nil {
+		reader, ok := conn.(releaseHeadReader)
+		if !ok {
+			res.Error = "기준 브랜치 조회 불가"
+			return res
+		}
+		if tip, e := reader.BranchHead(ctx, base); e != nil || tip != fresh.BaseSHA {
+			res.Error = "기준 브랜치 변경 또는 조회 실패 · CI 재확인 대기"
+			return res
+		}
 	}
 	res.SkippedReason = ""
 	merged, err := ops.MergePullRequest(ctx, live.Number, port.GitHubPRMergeRequest{MergeMethod: string(delivery.PRMergeMethodMerge), SHA: live.HeadSHA})

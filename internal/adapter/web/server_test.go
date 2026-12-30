@@ -2464,6 +2464,13 @@ func (c *countingLedgerStore) ReadCase(ctx context.Context, caseID string, after
 	return c.Store.ReadCase(ctx, caseID, afterSeq)
 }
 
+func (c *countingLedgerStore) ReadCaseDelta(ctx context.Context, caseID string, cursor port.LedgerCursor) ([]ledger.Event, port.LedgerCursor, error) {
+	c.mu.Lock()
+	c.readCaseCalls++
+	c.mu.Unlock()
+	return c.Store.ReadCaseDelta(ctx, caseID, cursor)
+}
+
 func (c *countingLedgerStore) resetReadCaseCount() {
 	c.mu.Lock()
 	c.readCaseCalls = 0
@@ -2604,7 +2611,7 @@ func TestCaseAndAgentViewsSingleReadPerCaseAndAtomicRunIDHandoff(t *testing.T) {
 			t.Fatal(err)
 		}
 		var agents struct {
-			Active []runRef `json:"active_runs"`
+			Active []runRef          `json:"active_runs"`
 			Recent map[string]runRef `json:"recent_outputs"`
 		}
 		if err := json.Unmarshal([]byte(doGET("/api/agents?zone=secure", "mgr-tok")), &agents); err != nil {

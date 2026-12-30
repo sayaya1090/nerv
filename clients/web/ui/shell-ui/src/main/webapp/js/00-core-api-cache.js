@@ -484,6 +484,12 @@
       err.status = res.status;
       if (res.status === 429) err.retryAfter = Number(res.headers?.get?.("Retry-After")) || 0;
       err.reason_code = body.reason_code || "";
+      if (body.code === "release_issue_unlinked" || body.code === "release_issue_unavailable") {
+        err.code = body.code;
+        if (body.code === "release_issue_unlinked" && Array.isArray(body.issue_ids)) {
+          err.issue_ids = body.issue_ids.filter(id => typeof id === "string");
+        }
+      }
       err.confirm = body.confirm;
       err.workflow = body.workflow;
       err.snapshot_token = body.snapshot_token || "";
@@ -491,6 +497,7 @@
     }
     const data = await res.json();
     if ((method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE")
+        && path !== "/api/releases/validate-issues"
         && !/^\/api\/(dock|stream|telemetry|evidence)\b/.test(String(path || ""))) {
       if (typeof resetFormDirtyBaseline === "function") resetFormDirtyBaseline();
     }

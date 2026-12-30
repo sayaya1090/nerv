@@ -253,11 +253,39 @@ final class ReleaseStageForm {
 
         Map<String, HTMLElement> backFields = new LinkedHashMap<>();
         backFields.put("back_merge_mode", policySelect(deployGrid, "proj-back_merge_mode", Labels.t("releases.bm.back_merge_mode", "역병합 방식"), isUpdate ? str(editing, "back_merge_mode") : "", new String[][]{{"disabled", Labels.t("releases.bm.disabled", "사용 안 함")}, {"case", Labels.t("releases.bm.case", "케이스 기반")}, {"actions", Labels.t("releases.bm.actions", "GitHub Actions")}}));
+        String verification = isUpdate ? str(editing, "back_merge_verification") : "";
+        HTMLElement verificationSelect = policySelect(deployGrid, "proj-back_merge_verification",
+                Labels.t("releases.bm.verification", "역병합 검증 방식"), verification.isEmpty() ? "github" : verification,
+                new String[][]{{"github", ReleaseBackmergePanel.verificationLabel("github")},
+                               {"nerv_ci", ReleaseBackmergePanel.verificationLabel("nerv_ci")}});
+        backFields.put("back_merge_verification", verificationSelect);
         backFields.put("pr_usage", policySelect(deployGrid, "proj-pr_usage", Labels.t("releases.bm.pr_usage", "프로젝트 PR 사용"), isUpdate ? str(editing, "pr_usage") : "", new String[][]{{"allowed", Labels.t("releases.bm.allowed", "허용")}, {"forbidden", Labels.t("releases.bm.forbidden", "금지")}}));
         backFields.put("back_merge_workflow", textField(deployGrid, "proj-back_merge_workflow", Labels.t("releases.bm.back_merge_workflow", "역병합 워크플로"), "sync.yml", isUpdate ? str(editing, "back_merge_workflow") : ""));
         backFields.put("back_merge_ci", textField(deployGrid, "proj-back_merge_ci", Labels.t("releases.bm.back_merge_ci", "역병합 검증 워크플로"), "verify.yml", isUpdate ? str(editing, "back_merge_ci") : ""));
         backFields.put("back_merge_check", textField(deployGrid, "proj-back_merge_check", Labels.t("releases.bm.back_merge_check", "필수 검사"), "quality-check", isUpdate ? str(editing, "back_merge_check") : ""));
         backFields.put("back_merge_method", textField(deployGrid, "proj-back_merge_method", Labels.t("releases.bm.back_merge_method", "병합 방식"), "merge", isUpdate ? str(editing, "back_merge_method") : ""));
+        HTMLElement policyHint = add(advBody, "p", "");
+        policyHint.className = "proj-form-hint";
+        policyHint.setAttribute("role", "status");
+        HTMLElement modeSelect = backFields.get("back_merge_mode");
+        Runnable updateVerification = () -> {
+            String mode = fieldValue(modeSelect);
+            boolean actions = "actions".equals(mode);
+            boolean active = actions || "case".equals(mode);
+            boolean nerv = active && "nerv_ci".equals(fieldValue(verificationSelect));
+            if (active) verificationSelect.removeAttribute("disabled");
+            else verificationSelect.setAttribute("disabled", "");
+            HTMLElement workflow = backFields.get("back_merge_workflow");
+            if (nerv && !actions) workflow.setAttribute("disabled", "");
+            else workflow.removeAttribute("disabled");
+            String hint = nerv ? ReleaseBackmergePanel.verificationWarning() : "";
+            if (actions) hint += " " + Labels.t("releases.bm.dependencies", "Actions에는 back-merge 환경과 BACK_MERGE_TOKEN 시크릿이 필요합니다. 환경을 사용할 수 없으면 케이스 방식을 선택하세요.");
+            if (actions && nerv) hint += " " + Labels.t("releases.bm.variable", "NERV_BACK_MERGE_POLICY에서 verification을 nerv_ci로 설정하세요.");
+            policyHint.textContent = hint;
+        };
+        modeSelect.addEventListener("change", e -> updateVerification.run());
+        verificationSelect.addEventListener("change", e -> updateVerification.run());
+        updateVerification.run();
         String initEnv = isUpdate && !str(editing, "default_environment").trim().isEmpty() ? str(editing, "default_environment").trim() : "production";
         HTMLElement envSelect = add(deployGrid, "md-outlined-select", "");
         envSelect.id = "proj-env";
@@ -517,6 +545,19 @@ final class ReleaseStageForm {
             body.put("workspace_id", new JSONString(workspaceInput == null ? initialWorkspace : fieldValue(workspaceInput).trim()));
             for (Map.Entry<String, HTMLElement> field : backFields.entrySet()) {
                 body.put(field.getKey(), new JSONString(fieldValue(field.getValue()).trim()));
+            }
+            String bmMode = fieldValue(modeSelect);
+            if ("disabled".equals(bmMode)) {
+                body.put("back_merge_verification", null);
+            } else if ("nerv_ci".equals(fieldValue(verificationSelect))) {
+                if ("case".equals(bmMode)) body.put("back_merge_workflow", null);
+                for (String key : new String[]{"back_merge_ci", "back_merge_check"}) {
+                    if (fieldValue(backFields.get(key)).trim().isEmpty()) {
+                        showFormError(formErr, ReleaseBackmergePanel.missingVerificationSettings());
+                        backFields.get(key).focus();
+                        return;
+                    }
+                }
             }
             body.put("default_branch", new JSONString(selectedUpstreams.isEmpty() ? fieldValue(branchInput).trim() : ""));
             body.put("default_environment", new JSONString(fieldValue(envSelect).trim()));
