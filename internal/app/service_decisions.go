@@ -380,6 +380,23 @@ func (s *Service) HasLiveQuestion(decisionID string) bool {
 
 func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string, override *CaseProposalOverride, nativeText ...string) error {
 	decItem := c.Decisions[decisionID]
+	if decItem.Kind == caseflow.KindCasePropose && decItem.CaseProposal != nil && len(decItem.CaseProposal.IssueIDs) > 0 {
+		// A sync can invalidate a decision between inbox inspection and acceptance.
+		// Keep the final read, decision append and issue assignment in one critical section.
+		s.issueProposalMu.Lock()
+		defer s.issueProposalMu.Unlock()
+		var err error
+		c, err = s.LoadCase(ctx, caseID)
+		if err != nil {
+			return err
+		}
+		decItem = c.Decisions[decisionID]
+		if option == "custom_directive" {
+			if _, err := s.validateCaseProposalAdmit(ctx, c, decItem); err != nil {
+				return err
+			}
+		}
+	}
 	if option == caseflow.AssignRepair || (decItem.Repair != nil && option != "defer" && option != "abort_case" && option != "reject_repair") {
 		return errors.New("수정 배정은 수신함의 전용 승인으로 처리하세요")
 	}

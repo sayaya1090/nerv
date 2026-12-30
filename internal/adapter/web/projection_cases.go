@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -241,7 +240,7 @@ func (s *Server) serveScopedIssuesPropose(w http.ResponseWriter, r *http.Request
 	}
 
 	var allIssues map[string]delivery.Issue
-	if ws != nil {
+	if ws != nil && len(req.IssueIDs) > 0 {
 		var err error
 		allIssues, err = s.svc.ListIssues(r.Context(), zone.Secure)
 		if err != nil {
@@ -300,18 +299,10 @@ func (s *Server) serveScopedIssuesPropose(w http.ResponseWriter, r *http.Request
 	}
 
 	if ws != nil {
-		var created []string
-		for _, iid := range slices.Sorted(maps.Keys(allIssues)) {
-			iss := allIssues[iid]
-			if !s.svc.IssueBelongsToWorkspace(iss, *ws) || strings.TrimSpace(iss.ActiveCaseID) != "" {
-				continue
-			}
-			if iss.Status != delivery.IssueOpen && iss.Status != delivery.IssueTriaged {
-				continue
-			}
-			if c, _, pErr := s.svc.ProposeCaseForIssuesInWorkspace(r.Context(), []string{iid}, ws.ID); pErr == nil && c != nil {
-				created = append(created, c.ID)
-			}
+		created, err := s.svc.ProposeWorkspaceIssues(r.Context(), zone.Secure, *ws)
+		if err != nil && len(created) == 0 {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
 		}
 		if len(created) > 0 {
 			s.broadcastSSE(zone.Secure)

@@ -131,7 +131,7 @@ func (s *Service) PullWorkspaceConnector(ctx context.Context, wsID, name string)
 			}
 		}
 	}
-	sum, err := s.IngestExternalItems(ctx, conn.Name(), conn.Zone(), issues, prs)
+	sum, err := s.ingestExternalItems(ctx, conn.Name(), conn.Zone(), issues, prs, wsID == "")
 	if err == nil {
 		sum.IssuesUpdated += s.ReconcilePendingReleaseClosesForConnector(ctx, conn.Zone(), conn.Name())
 	}
@@ -192,6 +192,11 @@ func (s *Service) IngestExternalItems(
 	extIssues []port.ExternalIssueEnvelope,
 	extPRs []port.ExternalPREnvelope,
 ) (SyncSummary, error) {
+	return s.ingestExternalItems(ctx, connectorName, connZone, extIssues, extPRs, true)
+}
+
+// Manual workspace sync proposes once, in scope, after all its connectors finish.
+func (s *Service) ingestExternalItems(ctx context.Context, connectorName string, connZone zone.Zone, extIssues []port.ExternalIssueEnvelope, extPRs []port.ExternalPREnvelope, propose bool) (SyncSummary, error) {
 	if s.DeploymentTier() == "airgapped" {
 		return SyncSummary{}, ErrTierForbidsExternalConnect
 	}
@@ -202,6 +207,28 @@ func (s *Service) IngestExternalItems(
 		return SyncSummary{}, err
 	}
 
+	sum, err := s.persistExternalItems(ctx, connectorName, connZone, extIssues, extPRs)
+	if err != nil {
+		return sum, err
+	}
+	if conn, ok := s.connectorByName(connectorName); ok && conn.Zone() == connZone {
+		if err := s.syncIssueDependencies(ctx, conn, extIssues, false); err != nil {
+			return sum, err
+		}
+	}
+	slices.Sort(sum.SyncedIssueID)
+	sum.SyncedIssueID = slices.Compact(sum.SyncedIssueID)
+	if propose && s.AutoProposeCasesEnabled() {
+		sum.CasesProposed, _ = s.ProposeCasesForUnlinkedIssues(ctx)
+	}
+	return sum, nil
+}
+
+// Publish all issue and PR states before allowing proposal creation or acceptance.
+// Do not hold this lock during connector I/O or proposal judging.
+func (s *Service) persistExternalItems(ctx context.Context, connectorName string, connZone zone.Zone, extIssues []port.ExternalIssueEnvelope, extPRs []port.ExternalPREnvelope) (SyncSummary, error) {
+	s.issueProposalMu.Lock()
+	defer s.issueProposalMu.Unlock()
 	allIssues, err := s.ListIssues(ctx, zone.Secure)
 	if err != nil {
 		return SyncSummary{}, err
@@ -223,23 +250,14 @@ func (s *Service) IngestExternalItems(
 		Connector: connectorName,
 		Zone:      connZone,
 	}
-	var prevCaseSet map[string]bool
-	if s.AutoProposeCasesEnabled() {
-		if prevIDs, lErr := s.store.ListCases(ctx); lErr == nil {
-			prevCaseSet = make(map[string]bool, len(prevIDs))
-			for _, cid := range prevIDs {
-				prevCaseSet[cid] = true
-			}
-		}
-	}
-
+	openSources := make(map[string]bool)
 	var pendingIssueUpdates []delivery.Issue
-	var autoProposeUpdatedIDs []string
 	for _, ei := range extIssues {
 		extRef := strings.TrimSpace(ei.ExternalRef)
 		if extRef == "" || strings.TrimSpace(ei.Title) == "" {
 			continue
 		}
+		openSources[extRef] = ei.State == "open"
 		safeIssueURL := delivery.SanitizeExternalHTTPURL(ei.URL)
 		if prev, exists := byExtRef[extRef]; exists {
 			if prev.Zone != connZone {
@@ -282,9 +300,6 @@ func (s *Service) IngestExternalItems(
 				byExtRef[extRef] = updated
 				sum.IssuesUpdated++
 				sum.SyncedIssueID = append(sum.SyncedIssueID, updated.IssueID)
-				if s.AutoProposeCasesEnabled() && strings.TrimSpace(updated.ActiveCaseID) == "" && updated.Status == delivery.IssueOpen {
-					autoProposeUpdatedIDs = append(autoProposeUpdatedIDs, updated.IssueID)
-				}
 			}
 			continue
 		}
@@ -352,7 +367,7 @@ func (s *Service) IngestExternalItems(
 			ExternalPRURLs:     mergePRURLMap(nil, mergedPRs, prURLByRef),
 		}
 		s.tagImportedIssue(ctx, &newIss, ei, connectorName)
-		if err := s.OpenIssue(ctx, newIss); err != nil {
+		if err := s.openIssue(ctx, newIss, false); err != nil {
 			return sum, err
 		}
 		allIssues[issID] = newIss
@@ -364,9 +379,6 @@ func (s *Service) IngestExternalItems(
 	if len(pendingIssueUpdates) > 0 {
 		if err := s.UpdateIssuesBatch(ctx, pendingIssueUpdates); err != nil {
 			return sum, err
-		}
-		for _, issID := range autoProposeUpdatedIDs {
-			s.autoProposeIssueIfEligible(ctx, issID)
 		}
 	}
 
@@ -398,7 +410,9 @@ func (s *Service) IngestExternalItems(
 			nextPRURLs := mergePRURLMap(iss.ExternalPRURLs, nextPRs, prURLByRef)
 			nextStatus := iss.Status
 			nextExtVer := iss.ExternallyVerified
-			if pr.State == "merged" && nextStatus != delivery.IssueReleased && nextStatus != delivery.IssueClosed && nextStatus != delivery.IssueWontFix {
+			// An explicit open issue state wins over a reference from another PR.
+			openIssue := openSources[iss.ExternalRef] && iss.ActiveCaseID == "" && iss.ExternalRef != prRef
+			if pr.State == "merged" && !openIssue && nextStatus != delivery.IssueReleased && nextStatus != delivery.IssueClosed && nextStatus != delivery.IssueWontFix {
 				if iss.Status != delivery.IssueVerified || !s.isCaseClosedOrVerified(ctx, iss.ActiveCaseID) {
 					nextExtVer = true
 				}
@@ -421,8 +435,9 @@ func (s *Service) IngestExternalItems(
 			}
 		}
 
-		// If an open/merged PR has no separate Issue yet, track it as its own Thin Governance Envelope Issue!
-		if !matchedAny && strings.TrimSpace(pr.Title) != "" {
+		// Even if the PR now links to a real issue, update its existing
+		// standalone tracking record. Only create one for an unmatched PR.
+		if (!matchedAny || byExtRef[prRef].IssueID != "") && strings.TrimSpace(pr.Title) != "" {
 			safePRURL := delivery.SanitizeExternalHTTPURL(pr.URL)
 			if prev, exists := byExtRef[prRef]; exists {
 				if prev.Zone != connZone {
@@ -513,7 +528,7 @@ func (s *Service) IngestExternalItems(
 					ExternalPRURLs:     mergePRURLMap(nil, []string{prRef}, prURLByRef),
 				}
 				setIssueSource(&newIss, connectorName)
-				if err := s.OpenIssue(ctx, newIss); err != nil {
+				if err := s.openIssue(ctx, newIss, false); err != nil {
 					return sum, err
 				}
 				allIssues[issID] = newIss
@@ -530,25 +545,7 @@ func (s *Service) IngestExternalItems(
 		}
 	}
 
-	if conn, ok := s.connectorByName(connectorName); ok && conn.Zone() == connZone {
-		if err := s.syncIssueDependencies(ctx, conn, extIssues, false); err != nil {
-			return sum, err
-		}
-	}
-	slices.Sort(sum.SyncedIssueID)
-	sum.SyncedIssueID = slices.Compact(sum.SyncedIssueID)
-	if s.AutoProposeCasesEnabled() {
-		_, _ = s.ProposeCasesForUnlinkedIssues(ctx)
-		if afterIDs, lErr := s.store.ListCases(ctx); lErr == nil {
-			for _, cid := range afterIDs {
-				if prevCaseSet == nil || !prevCaseSet[cid] {
-					sum.CasesProposed = append(sum.CasesProposed, cid)
-				}
-			}
-			slices.Sort(sum.CasesProposed)
-		}
-	}
-	return sum, nil
+	return sum, s.invalidateSyncedProposals(ctx, allIssues, connectorName, connZone)
 }
 
 // PushExternalGovernanceStatus pushes strictly zone-checked governance status for an Issue or Case

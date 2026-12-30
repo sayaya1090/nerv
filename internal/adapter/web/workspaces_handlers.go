@@ -476,22 +476,10 @@ func (s *Server) serveWorkspaceSyncIssues(w http.ResponseWriter, r *http.Request
 	}
 	proposedCount := 0
 	if s.svc.AutoProposeCasesEnabled() {
-		if allIssues, lErr := s.svc.ListIssues(r.Context(), wc.zone); lErr == nil {
-			for _, iid := range slices.Sorted(maps.Keys(allIssues)) {
-				iss := allIssues[iid]
-				if !s.svc.IssueBelongsToWorkspace(iss, ws) {
-					continue
-				}
-				if strings.TrimSpace(iss.ActiveCaseID) != "" {
-					continue
-				}
-				if iss.Status != delivery.IssueOpen && iss.Status != delivery.IssueTriaged {
-					continue
-				}
-				if c, _, pErr := s.svc.ProposeCaseForIssuesInWorkspace(r.Context(), []string{iid}, ws.ID); pErr == nil && c != nil {
-					proposedCount++
-				}
-			}
+		created, err := s.svc.ProposeWorkspaceIssues(r.Context(), wc.zone, ws)
+		proposedCount = len(created)
+		if err != nil {
+			syncErrs = append(syncErrs, err.Error())
 		}
 	}
 	s.broadcastSSE(zone.Secure)
