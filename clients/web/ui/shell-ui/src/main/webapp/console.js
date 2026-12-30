@@ -19735,22 +19735,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {text: body || text, contextLabel};
   }
 
-  function hydrateDockSeatHistory(inquiriesMap, preferredSessions, incremental = false) {
+  function hydrateDockSeatHistory(inquiriesMap, preferredSessions, incremental = false, paged = false) {
     if (!inquiriesMap || typeof inquiriesMap !== "object") return;
     let unreadChanged = false;
     for (const s of dockSeats) {
       const id = s.seat_id;
       const thread = getDockMessages(id);
       const targetSession = dockSessionBySeat[id] || preferredSessions?.[id];
-      const items = (inquiriesMap[id] || []).filter(it => it && (it.case_id || (targetSession && it.session_id === targetSession) || (dockPrivateSession && it.session_id === dockPrivateSession) || (it.request_id && it.session_id?.startsWith(targetSession + "-"))));
+      const items = paged ? (inquiriesMap[id] || []) : (inquiriesMap[id] || []).filter(it => it && (it.case_id || (targetSession && it.session_id === targetSession) || (dockPrivateSession && it.session_id === dockPrivateSession) || (it.request_id && it.session_id?.startsWith(targetSession + "-"))));
       for (const inq of items.slice(-20)) {
         if (!inq.inquiry_id) continue;
         const isMidTurnReply = inq.source === "reply_operator" || inq.source === "in_flight_chat" || inq.source === "steering_queued";
-        const matches = m => m.inquiryId === inq.inquiry_id ||
+        const matches = m => paged && m.historyKey ? m.historyKey === inq.historyKey : m.inquiryId === inq.inquiry_id ||
           (inq.request_id && m.requestId === inq.request_id) ||
           (!isMidTurnReply && inq.run_id && m.liveRunId === inq.run_id);
-        const user = thread.find(m => m.role === "user" && matches(m));
+        const user = paged && !inq.question ? null : thread.find(m => m.role === "user" && matches(m));
         if (user) {
+          if (paged) {
+            user.historyKey = inq.historyKey;
+            user.completedRunId = inq.run_id;
+          }
           if (!user.inquiryId) user.inquiryId = inq.inquiry_id;
           if (!user.createdAt && (inq.created_at || inq.asked_at)) {
             user.createdAt = inq.created_at || inq.asked_at;
@@ -19763,9 +19767,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         const audience = dockPrivateSession && !inq.case_id ? (inq.session_id === dockPrivateSession ? t("dock.privateMode","개인 대화") : t("dock.shared","워크스페이스 대화")) : "";
         const question = inq.case_id ? {text:inq.question} : parseStoredDockQuestion(inq.question);
+        if (paged && user && question.text && question.text !== user.text) {
+          user.text = question.text;
+          user._historyDirty = true;
+        }
         if (!user && question.text) {
           const msg = {
-            role:"user",
+            role:"user", historyKey:inq.historyKey, completedRunId:inq.run_id,
             inquiryId:inq.inquiry_id,
             steeringStatus:inq.steering_status,
             text:question.text,
@@ -19775,21 +19783,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const response = thread.find(m => m.role === "assistant" && matches(m));
           if (response) thread.splice(thread.indexOf(response), 0, msg);
           else thread.push(msg);
-          appendDockMessage(id, msg, response);
+          if (!paged) appendDockMessage(id, msg, response);
         }
         // Live output belongs to active_runs. Its matching history entry can precede the final answer.
         if (inq.status === "running" || !(inq.answer || inq.error)) continue;
         let msg = thread.find(m => m.role === "assistant" && matches(m));
+        if (paged && msg) msg.historyKey = inq.historyKey;
         const nextReplayCount = Array.isArray(inq.replay_ui_commands) ? inq.replay_ui_commands.length : 0;
         const curReplayCount = Array.isArray(msg?.replayUiCommands) ? msg.replayUiCommands.length : 0;
-        if (msg && !msg.pending && msg.inquiryId === inq.inquiry_id &&
+        if (!paged && msg && !msg.pending && msg.inquiryId === inq.inquiry_id &&
             msg.archiveBytes === inq.archive_bytes && msg.preview === (inq.error || inq.answer) && msg.status === inq.status &&
             curReplayCount === nextReplayCount) continue;
         const fresh = !msg;
         const wasPending = Boolean(msg && msg.pending);
         if (fresh) { msg = {role:"assistant"}; thread.push(msg); }
         Object.assign(msg, {
-          seatId:id, seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
+          seatId:id, seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, historyKey:inq.historyKey, status:inq.status,
           zone:inq.zone || s.zone || "", workspaceId:inq.workspace_id || "",
           text:inq.error || inq.answer, preview:inq.error || inq.answer, pending:false, liveRunId:"",
           createdAt:inq.completed_at || inq.answered_at || inq.updated_at || inq.created_at || msg.createdAt || new Date().toISOString(),
@@ -19803,12 +19812,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           changeSummary:inq.change_summary || "", changeTarget:inq.change_target || "", changePath:inq.change_path || "",
           cacheUsage:inq.cache_usage || msg.cacheUsage, error:Boolean(inq.error)
         });
-        if (fresh) appendDockMessage(id, msg);
+        if (paged) msg._historyDirty = true;
+        else if (fresh) appendDockMessage(id, msg);
         else replaceDockMessage(id, msg);
         if (incremental && wasPending && dockSeatId === id && Array.isArray(msg.uiCommands) && msg.uiCommands.length > 0) {
           maybeExecuteDockUICommands(msg, "");
         }
-        if (incremental && !msg.requestId && (!dockOpen || dockSeatId !== id)) {
+        if (!paged && incremental && !msg.requestId && (!dockOpen || dockSeatId !== id)) {
           dockUnreadBySeat[id] = (dockUnreadBySeat[id] || 0) + 1;
           unreadChanged = true;
         }
@@ -20207,7 +20217,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const rawQuestion = String(run.question || "").trim();
         if (rawQuestion) {
           const hasUser = thread.some(m => m.role === "user" &&
-            (m.liveRunId === run.run_id || (run.request_id && m.requestId === run.request_id)));
+            (m.liveRunId === run.run_id || m.completedRunId === run.run_id || (run.request_id && m.requestId === run.request_id)));
           if (!hasUser) {
             const audience = dockPrivateSession && !run.case_id
               ? (run.session_id === dockPrivateSession ? t("dock.privateMode", "개인 대화") : t("dock.shared", "워크스페이스 대화"))
@@ -20466,6 +20476,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const wasVisible = Boolean(drawer && !drawer.hidden && !drawer.classList.contains("is-closing"));
 
     dockOpen = nextOpen;
+    if (dockOpen && typeof loadDockPage === "function" && dockPages.has(dockSeatId)) {
+      renderDockMessages({forceBottom:true});
+    }
     if (typeof DockStore !== "undefined") DockStore.setOpen(nextOpen);
     const dockStateAttr = dockOpen ? NERV_ENUMS.DOCK_STATE.OPEN : NERV_ENUMS.DOCK_STATE.CLOSED;
     if (dock) dock.setAttribute("data-dock-state", dockStateAttr);
@@ -20647,6 +20660,178 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     else syncDockPositionClasses();
   }
 
+  // The first response defines the read boundary even if switchMap cancels its UI update.
+  const dockPages = new Map();
+  let firstDockSummary = null, dockBoundaryTimer;
+  function requestDockSummary() {
+    clearTimeout(dockBoundaryTimer);
+    const current = epoch;
+    const result = request("/api/seats?zone=" + encodeURIComponent(zone) + "&dock=summary", {skipEtag:true});
+    if (!firstDockSummary) {
+      const first = firstDockSummary = result.then(data => {
+        if (firstDockSummary !== first || current !== epoch || !data?.dock_index) return null;
+        // Close the gap between projection and delivery even without a stream event.
+        // Let an ordinary startup refresh cover the same window if one arrives.
+        dockBoundaryTimer = setTimeout(() => {
+          if (firstDockSummary === first && current === epoch) refreshDockSeats({incremental:true});
+        }, 150);
+        return data.dock_index;
+      }, () => {
+        if (firstDockSummary === first) firstDockSummary = null;
+        return null;
+      });
+    }
+    const baseline = firstDockSummary;
+    return result.then(async data => data?.dock_index ? {...data, baseline:await baseline} : data);
+  }
+
+  function syncDockIndex(data, preferred) {
+    const visible = new Set(dockSeats.map(s => s.seat_id));
+    for (const id of dockPages.keys()) {
+      if (visible.has(id)) continue;
+      if (id === dockRenderedSeatId) $("dock-messages")?.replaceChildren();
+      dockPages.delete(id);
+      delete dockMessagesBySeat[id];
+      delete dockSessionBySeat[id];
+      delete dockUnreadBySeat[id];
+    }
+    for (const {seat_id:id} of dockSeats) {
+      const session = preferred?.[id] || "default";
+      const scope = JSON.stringify([epoch, zone, workspaceID, data.private_session, id, session]);
+      let state = dockPages.get(id);
+      const index = data.dock_index[id] || [];
+      if (!state || state.scope !== scope) {
+        const initial = state ? index : (data.baseline?.[id] || index);
+        if (state) {
+          dockMessagesBySeat[id] = [];
+          if (id === dockSeatId) $("dock-messages")?.replaceChildren();
+        }
+        dockUnreadBySeat[id] = 0;
+        dockSessionBySeat[id] = session;
+        state = {scope, session, seen:new Set(initial.map(e => e.k)), loaded:new Map(),
+          pending:new Set(), started:false, before:"", busy:false};
+        dockPages.set(id,state);
+      }
+      const previous = state.rank;
+      state.index = index;
+      state.rank = new Map(index.map((e,i) => [e.k,i]));
+      // Drop cached bodies when a previously visible case leaves the projection.
+      const thread = dockMessagesBySeat[id] || [];
+      for (let i = thread.length - 1; i >= 0; i--) {
+        const msg = thread[i], key = msg.historyKey;
+        if (!key || !previous?.has(key) || state.rank.has(key)) continue;
+        msg._el?.remove();
+        thread.splice(i,1);
+        state.loaded.delete(key);
+        state.pending.delete(key);
+      }
+      for (const entry of index) {
+        const fresh = !state.seen.has(entry.k);
+        if (fresh) {
+          state.seen.add(entry.k);
+          const displayed = entry.r && thread.some(m => m.requestId === entry.r && m._delivered);
+          if (!displayed && !state.loaded.has(entry.k) && entry.k.startsWith("a") &&
+              !(dockOpen && id === dockSeatId)) dockUnreadBySeat[id]++;
+        }
+        if ((state.started || state.busy) && (fresh || state.loaded.has(entry.k)) &&
+            state.loaded.get(entry.k) !== entry.v) state.pending.add(entry.k);
+      }
+      // A long absence must not turn opening the dock into an unbounded backfill.
+      if ((!dockOpen || id !== dockSeatId) && state.pending.size > 10) {
+        state.started = false;
+        state.before = "";
+        state.pending.clear();
+      }
+    }
+  }
+
+  function insertDockPage(id, state, rows, older) {
+    const box = $("dock-messages");
+    const thread = getDockMessages(id);
+    const height = box.scrollHeight, top = box.scrollTop;
+    const stick = !older && dockPinnedToBottom;
+    const changed = [];
+    for (const {k,v,inquiry} of rows) {
+      if (state.loaded.get(k) !== v) changed.push({...inquiry, historyKey:k});
+      state.loaded.set(k,v);
+      state.pending.delete(k);
+    }
+    if (!changed.length) return;
+    hydrateDockSeatHistory({[id]:changed}, null, !older, true);
+    const rank = msg => state.rank.get(msg.historyKey) ?? Number.MAX_SAFE_INTEGER;
+    thread.sort((a,b) => rank(a)-rank(b));
+    withDockScrollGuard(() => {
+      box.querySelector(".dock-empty")?.remove();
+      let next = null;
+      for (let i=thread.length-1; i>=0; i--) {
+        const msg = thread[i];
+        let el = msg._el;
+        if (!el || msg._historyDirty) {
+          el?.remove();
+          el = buildDockMessageNode(msg);
+          msg._historyDirty = false;
+        }
+        if (el.parentNode !== box || el.nextSibling !== next) box.insertBefore(el,next);
+        next = el;
+      }
+      if (older) box.scrollTop = top + box.scrollHeight - height;
+    });
+    updateDockHeaderCounts();
+    if (stick) scrollDockToBottom(true);
+  }
+
+  async function loadDockPage(older = false) {
+    const id = dockSeatId, state = dockPages.get(id);
+    if (!dockOpen || !state || state.busy || (older && !state.before)) return;
+    const delta = state.started && !older;
+    if (delta && !state.pending.size) return;
+    const current = epoch;
+    const q = new URLSearchParams({zone, dock:"history", seat_id:id, session_id:state.session});
+    const keys = delta ? Array.from(state.pending).slice(0,20) : [];
+    if (delta) q.set("keys",keys.join(","));
+    if (older) q.set("before",state.before);
+    const snapshot = state.index;
+    state.busy = true;
+    const live = () => current === epoch && dockPages.get(id) === state && id === dockSeatId && dockOpen;
+    try {
+      const data = await request("/api/seats?"+q, {skipEtag:true});
+      if (!live() || data.seat_id !== id || data.session_id !== state.session ||
+          data.zone !== zone || data.private_session !== dockPrivateSession ||
+          (data.workspace_id || "") !== (workspaceID || "")) return;
+      if (!delta) state.before = data.next_before || "";
+      state.retry = 0;
+      state.started = true;
+      for (const key of keys) state.pending.delete(key);
+      const rows = snapshot === state.index ? data.messages : data.messages.filter(row =>
+        !snapshot.some(e => e.k === row.k) || state.rank.has(row.k));
+      insertDockPage(id,state,rows,older);
+      if (snapshot !== state.index) {
+        for (const row of rows) {
+          const latest = state.index[state.rank.get(row.k)];
+          if (latest && latest.v !== row.v) state.pending.add(row.k);
+        }
+      }
+      if (state.pending.size) queueMicrotask(() => { if (live()) loadDockPage(); });
+    } catch (err) {
+      if (live() && [401,403,404].includes(err.status)) {
+        dockPages.delete(id);
+        delete dockMessagesBySeat[id];
+        delete dockUnreadBySeat[id];
+        delete dockSessionBySeat[id];
+        $("dock-messages")?.replaceChildren();
+        updateDockHeaderCounts();
+      } else if (live() && err.status === 409) {
+        state.before = state.index.find(e => state.loaded.has(e.k))?.k || "";
+        refreshDockSeats({incremental:true});
+      } else if (live() && !state.retry) {
+        state.retry = 1;
+        setTimeout(() => { if (live()) loadDockPage(older); }, 1000);
+      }
+    } finally {
+      state.busy = false;
+    }
+  }
+
   let dockSnapshotTails = null;
   const dockSeatsRefreshReq$ = dockHasRx ? new rx.Subject() : null;
   const dockSeatsRefreshCancel$ = dockHasRx ? new rx.Subject() : null;
@@ -20658,7 +20843,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             let cancelled = false;
             const current = epoch;
             dockSnapshotTails = new Map();
-            request("/api/seats?zone=" + encodeURIComponent(zone))
+            requestDockSummary()
               .then(data => {
                 if (!cancelled && current === epoch) observer.next({data, err: null, incremental, current});
                 observer.complete();
@@ -20677,6 +20862,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function resetAgentDock() {
+    clearTimeout(dockBoundaryTimer);
+    dockPages.clear();
+    firstDockSummary = null;
     if (typeof CompanionOrderStore !== "undefined") CompanionOrderStore.resetAll();
     $("dock-output-reader")?.remove();
     cancelDockLiveRefresh();
@@ -20743,7 +20931,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function scheduleDockRecoverySync(expectedEpoch, delayMs = 2000) {
     if (zone && dockRecoveryReq$) dockRecoveryReq$.next({expectedEpoch, delayMs});
   }
-  function reconcileReconnectingDockMessages(activeRuns) {
+  function reconcileReconnectingDockMessages(activeRuns, index) {
     const activeRunIds = new Set((activeRuns || []).map(r => r && r.run_id).filter(Boolean));
     const activeReqIds = new Set((activeRuns || []).map(r => r && r.request_id).filter(Boolean));
     let stillWaiting = false;
@@ -20753,6 +20941,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (!Array.isArray(thread)) continue;
       for (const m of thread) {
         if (!m || m.role !== "assistant" || !m.pending || !m._reconnecting) continue;
+        if (m.requestId && index?.[id]?.some(e => e.r === m.requestId)) continue;
         const stillRunning = (m.liveRunId && activeRunIds.has(m.liveRunId)) ||
           (m.requestId && activeReqIds.has(m.requestId));
         if (stillRunning) {
@@ -20911,6 +21100,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const sel = $("dock-seat");
     if (current !== epoch) return;
     if (err) {
+      if ([401,403].includes(err.status)) return resetAgentDock();
       if (!incremental) dockSeats = [];
       if (hasReconnectingDockMessages()) scheduleDockRecoverySync(current, 2500);
       dockSnapshotTails = null;
@@ -20978,9 +21168,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
         }
       }
-      hydrateDockSeatHistory(data?.inquiries, prefSessions, incremental);
+      if (data?.dock_index) syncDockIndex(data, prefSessions);
+      else hydrateDockSeatHistory(data?.inquiries, prefSessions, incremental);
       syncDockLiveRuns(data?.active_runs, prefSessions);
-      reconcileReconnectingDockMessages(data?.active_runs || []);
+      reconcileReconnectingDockMessages(data?.active_runs || [], data?.dock_index);
       renderDockOtherWorkspaceBanner(data?.other_workspace_runs || []);
       syncDockDestination();
       applyDockLiveTails(dockSnapshotTails);
@@ -20990,6 +21181,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       emitDockTarget();
       emitDockBusy();
       if (seatsChanged) renderDockMessages();
+      else if (dockOpen && data?.dock_index) loadDockPage();
       if (autoOpenDock) setDockDrawerOpen(true);
     } finally {
       if (current === epoch) dockSnapshotTails = null;
@@ -21007,7 +21199,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const current = epoch;
     dockSnapshotTails = new Map();
     try {
-      const data = await request("/api/seats?zone=" + encodeURIComponent(zone));
+      const data = await requestDockSummary();
       applyDockSeatsRefreshResult(data, null, incremental, current);
     } catch (err) {
       applyDockSeatsRefreshResult(null, err, incremental, current);
@@ -25868,7 +26060,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function appendDockMessage(seatId, msg, before) {
     updateDockHeaderCounts();
-    if (seatId !== dockSeatId) return;
+    if (seatId !== dockSeatId || (!dockOpen && typeof dockPages !== "undefined" && dockPages.has(seatId))) return;
     const box = $("dock-messages");
     if (!box) return;
     const wasPinned = dockPinnedToBottom;
@@ -26009,7 +26201,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function replaceDockMessage(seatId, msg) {
     updateDockHeaderCounts();
-    if (seatId !== dockSeatId) return;
+    if (seatId !== dockSeatId || (!dockOpen && typeof dockPages !== "undefined" && dockPages.has(seatId))) return;
     const box = $("dock-messages");
     if (!box) return;
     const wasPinned = dockPinnedToBottom;
@@ -26050,6 +26242,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const box = $("dock-messages");
     const messages = getDockMessages();
     if (!box) return;
+    const paged = typeof dockPages !== "undefined" && dockPages.has(dockSeatId);
+    if (paged && !dockOpen) return;
+    if (paged) loadDockPage();
     const seatChanged = dockRenderedSeatId !== dockSeatId;
     dockRenderedSeatId = dockSeatId;
     const shouldStickToBottom = forceBottom || seatChanged || dockPinnedToBottom;
@@ -26067,7 +26262,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         return;
       }
       for (const msg of messages) {
-        box.append(buildDockMessageNode(msg));
+        box.append(paged && msg._el && !msg.pending ? msg._el : buildDockMessageNode(msg));
       }
       if (shouldStickToBottom) {
         box.scrollTop = box.scrollHeight;
@@ -27219,6 +27414,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     if (msgBox && scrollBottomBtn) {
       msgBox.addEventListener("scroll", syncDockScrollButton, {passive: true});
+      msgBox.addEventListener("scroll", () => {
+        if (dockOpen && msgBox.scrollTop <= 32 && !dockPinnedToBottom) loadDockPage(true);
+      }, {passive:true});
       if (typeof ResizeObserver !== "undefined") {
         new ResizeObserver(() => {
           if (dockPinnedToBottom) {
@@ -27539,7 +27737,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             ? res.stream_blocks
             : null;
           if (res?.cache_usage) pendingMsg.cacheUsage = res.cache_usage;
-          if (!dockOpen || dockSeatId !== targetSeatId) {
+          pendingMsg._delivered = dockOpen && dockSeatId === targetSeatId;
+          if (!pendingMsg._delivered && !dockPages.has(targetSeatId)) {
             dockUnreadBySeat[targetSeatId] = (dockUnreadBySeat[targetSeatId] || 0) + 1;
           }
           if (Array.isArray(res?.ui_commands) && res.ui_commands.length > 0) {
