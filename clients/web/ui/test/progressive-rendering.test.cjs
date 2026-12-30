@@ -563,6 +563,15 @@ test('CASE-NERV-1376 (Browser): /work progressive streaming, /releases·/compani
       await page.waitForSelector('[data-rendered="seats"]', { timeout: 5000 });
       slowSeatsGate = null;
 
+      // Reopening the same list replaces the native view with a new shell.
+      // An unchanged payload must still bring the interactive view back.
+      slowSeatsGate = new Promise(r => { releaseSlowSeats = r; });
+      await page.evaluate(() => { window.NervConsole.go('/companions'); });
+      await page.waitForSelector('[data-progressive-shell="seats"]', { timeout: 5000 });
+      releaseSlowSeats();
+      await page.waitForSelector('[data-rendered="seats"]', { timeout: 5000 });
+      slowSeatsGate = null;
+
       slowInboxGate = new Promise(r => { releaseSlowInbox = r; });
       await page.evaluate(() => { window.NervConsole.go('/inbox'); });
       await page.waitForSelector('[data-progressive-shell="inbox"] [data-shell-region="inbox-decisions"]', { timeout: 5000 });

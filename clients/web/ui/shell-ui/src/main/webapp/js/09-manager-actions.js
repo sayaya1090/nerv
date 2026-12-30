@@ -340,7 +340,7 @@
   let activeManagerActionKey = "";
   let managerActionNeedsRefresh = false;
   let managerActionSeq = 0;
-  async function refreshManagerResult(path, result, opts) {
+  async function refreshManagerResult(path, result, opts, mutation) {
     const steps = /^\/api\/cases\/([^/]+)\/steps$/.exec(path);
     if (steps && result?.case_id === decodeURIComponent(steps[1]) &&
         Array.isArray(result.steps) && "removed_steps" in result &&
@@ -356,6 +356,10 @@
         drawSnapshot(current.draw, JSON.stringify(current.body), current.detail, true);
         return;
       }
+    }
+    // Archiving and restoring change the active counts supplied by /api/menus.
+    if (/^\/api\/(?:cases\/archive-completed|(?:cases|releases)\/[^/]+\/archive)$/.test(path)) {
+      return refresh({...opts, skipDock: true});
     }
     const scoped = /^\/api\/(cases|releases|seats)\//.test(path);
     const match = /^\/api\/releases\/([^/]+)\/milestones\/[^/]+$/.exec(path);
@@ -377,7 +381,8 @@
       drawSnapshot(view.draw, JSON.stringify(view.body), view.detail, true);
     };
     try {
-      if (result?.release?.release_id === id && valid()) {
+      // A waiver is confirmed only by the scoped readback after the write.
+      if (mutation?.status !== "waived" && result?.release?.release_id === id && valid()) {
         patch({...view.body.releases[index], release: result.release});
       }
       // Readiness and CI are computed outside the mutation's release object.
@@ -457,7 +462,7 @@
             managerActionNeedsRefresh = false;
             return refresh(options);
           }
-          return refreshManagerResult(path, res, options);
+          return refreshManagerResult(path, res, options, body);
         };
         if (opts.nonBlockingRefresh) {
           if (managerActionQueue.length === 0) {
