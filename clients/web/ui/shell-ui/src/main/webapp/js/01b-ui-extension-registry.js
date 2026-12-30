@@ -868,7 +868,10 @@
             ? f.ui_extension_ids.map(x => String(x || "").trim()).filter(Boolean)
             : (f.id ? [String(f.id).trim()] : []);
 
-          if (f.package && typeof f.package === "object") {
+          // Authenticated ES modules publish their menu only after activate succeeds.
+          // Never send these URLs through the static script loader.
+          const authenticatedModule = f.package?.bundle_path === "/api/packages/" + f.id + "/bundle.js";
+          if (!authenticatedModule && f.package && typeof f.package === "object") {
             let pkgSpec = null;
             try {
               pkgSpec = normalizePackageSpec(f.package, f.id);

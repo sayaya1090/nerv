@@ -137,8 +137,17 @@ public class Settings implements EntryPoint {
         section.setAttribute("data-zone", zoneStr == null ? "" : zoneStr);
         section.setAttribute("data-workspace-id", wsId == null ? "" : wsId);
         section.setAttribute("data-can-manage", canManage ? "true" : "false");
-        mountCapabilitiesPanel(section, zoneStr == null ? "" : zoneStr, wsId == null ? "" : wsId, canManage);
+        if (canManage && "secure".equals(zoneStr)) {
+            HTMLElement packages = add(section, "section", "");
+            mountPackages(packages, wsId == null ? "" : wsId);
+        }
+        HTMLElement features = add(section, "div", "");
+        mountCapabilitiesPanel(features, zoneStr == null ? "" : zoneStr, wsId == null ? "" : wsId, canManage);
     }
+
+    private static native void mountPackages(HTMLElement container, String workspaceId) /*-{
+        if ($wnd.NervPackageManagement) $wnd.NervPackageManagement.mount(container, workspaceId);
+    }-*/;
 
     private static native void mountCapabilitiesPanel(HTMLElement container, String zoneStr, String wsId, boolean canManage) /*-{
         if ($wnd.NervSettingsCapabilities && typeof $wnd.NervSettingsCapabilities.mount === "function") {

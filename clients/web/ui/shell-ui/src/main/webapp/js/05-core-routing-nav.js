@@ -1751,6 +1751,10 @@
         });
       }
       if (env.type === "stream.output" || /^(seat|peer)\./.test(env.type)) queueDockLiveRefresh();
+      if (env.type === "capability.updated") {
+        if (typeof workspacePackages !== "undefined") workspacePackages.reload();
+        window.NervPackageManagement?.refresh();
+      }
       if (liveEvents) liveEvents.next(env);
       else if (isRelevant(env)) queueRefresh();
     };
@@ -1791,6 +1795,7 @@
               queueDockLiveRefresh(0);
               queueRefresh();
               if (recovered) {
+                if (typeof workspacePackages !== "undefined") workspacePackages.reload();
                 showToast(t("shell.stream.recovered", "실시간 연결이 복구되어 최신 상태를 동기화했습니다."), {level: "success", timeout: 3000});
               }
               return;
@@ -1859,6 +1864,7 @@
   async function enter(selected) {
     const current=++epoch, prevZone=zone, prevMenus=menus;
     zone=""; menus=[]; $("refresh").disabled=true;
+    if (typeof workspacePackages !== "undefined") workspacePackages.clear();
     if (activeRenderAbort && !activeRenderAbort.signal.aborted) {
       try { activeRenderAbort.abort(); } catch { /* ignore */ }
     }
@@ -1887,7 +1893,13 @@
         }
       }
       if (current!==epoch) return;
-      applyMenu(data); refreshDockSeats(); $("refresh").disabled=false;
+      applyMenu(data);
+      if (typeof workspacePackages !== "undefined") {
+        const loading = workspacePackages.sync();
+        if (appPath().startsWith("/plugins/")) await loading;
+        if (current !== epoch) return;
+      }
+      refreshDockSeats(); $("refresh").disabled=false;
       const entryPath = appPath();
       if (entryPath==="/") {
         const defaultTarget = shouldRedirectToOnboarding(data, isOnboardingDismissed())

@@ -343,6 +343,7 @@
     if (!LOCALES.includes(next) || next === lang) { applyStaticLabels(); return; }
     try { localStorage.setItem("nerv.lang", next); } catch { /* storage blocked */ }
     await loadLabels(next);
+    if (zone && typeof workspacePackages !== "undefined") await workspacePackages.sync();
     if (zone) { drawMenu(); await render({silent:true}); streamState($("stream").classList.contains("live")); }
   }
 

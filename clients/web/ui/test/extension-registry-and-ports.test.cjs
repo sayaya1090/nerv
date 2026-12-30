@@ -312,7 +312,15 @@ test('CASE-NERV-1288: host manifest assembly rejects external URLs, gates unauth
   assert.equal(R.isSafeSameOriginPath('/packages/../secret.js'), false);
   assert.equal(R.isSafeSameOriginPath('/api/packages/demo/bundle.js'), true);
 
-  // 2. Host manifest assembly (#1286 features[].package) + external URL rejection
+  // Authenticated modules own their route only after activate() succeeds.
+  R.applyHostPackageManifest({contract_version: 1, features: [{
+    id: "secure-module", effective_state: "enabled", ui_extension_ids: ["pkg.secure-module.view"],
+    package: {route: "/plugins/secure-module", bundle_path: "/api/packages/secure-module/bundle.js"}
+  }]});
+  assert.ok(!R.matchRoute("/plugins/secure-module", []));
+  assert.ok(!R.getPlugin("pkg.secure-module.view"));
+
+  // 2. Static host manifest assembly + external URL rejection
   const res = R.applyHostPackageManifest({
     contract_version: 1,
     features: [
@@ -325,9 +333,9 @@ test('CASE-NERV-1288: host manifest assembly rejects external URLs, gates unauth
         ui_extension_ids: ['pkg.audit'],
         package: {
           api_path: '/api/packages/pkg.audit/read',
-          bundle_path: '/api/packages/pkg.audit/bundle.js',
-          css_path: '/api/packages/pkg.audit/bundle.css',
-          i18n_path: '/api/packages/pkg.audit/i18n.{lang}.json',
+          bundle_path: '/packages/pkg.audit/bundle.js',
+          css_path: '/packages/pkg.audit/bundle.css',
+          i18n_path: '/packages/pkg.audit/i18n.{lang}.json',
           route: '/plugins/audit',
           scopes: ['audit:read'],
           data_version: '1'
@@ -394,9 +402,9 @@ test('CASE-NERV-1288: host manifest assembly rejects external URLs, gates unauth
         dashboardWidgets: [{ id: 'audit-summary', slot: 'extensions', order: 5 }],
         package: {
           api_path: '/api/packages/pkg.audit/read',
-          bundle_path: '/api/packages/pkg.audit/bundle.js',
-          css_path: '/api/packages/pkg.audit/bundle.css',
-          i18n_path: '/api/packages/pkg.audit/i18n.{lang}.json',
+          bundle_path: '/packages/pkg.audit/bundle.js',
+          css_path: '/packages/pkg.audit/bundle.css',
+          i18n_path: '/packages/pkg.audit/i18n.{lang}.json',
           route: '/plugins/audit'
         }
       }
@@ -414,9 +422,9 @@ test('CASE-NERV-1288: host manifest assembly rejects external URLs, gates unauth
         ui_extension_ids: ['pkg.audit'],
         package: {
           api_path: '/api/packages/pkg.audit/read',
-          bundle_path: '/api/packages/pkg.audit/bundle.js',
-          css_path: '/api/packages/pkg.audit/bundle.css',
-          i18n_path: '/api/packages/pkg.audit/i18n.{lang}.json',
+          bundle_path: '/packages/pkg.audit/bundle.js',
+          css_path: '/packages/pkg.audit/bundle.css',
+          i18n_path: '/packages/pkg.audit/i18n.{lang}.json',
           route: '/plugins/audit'
         }
       },
@@ -427,9 +435,9 @@ test('CASE-NERV-1288: host manifest assembly rejects external URLs, gates unauth
         ui_extension_ids: ['pkg.metrics'],
         dashboardWidgets: [{ id: 'metrics-kpi', slot: 'extensions', order: 10 }],
         package: {
-          bundle_path: '/api/packages/pkg.metrics/bundle.js',
-          css_path: '/api/packages/pkg.metrics/bundle.css',
-          i18n_path: '/api/packages/pkg.metrics/i18n.{lang}.json',
+          bundle_path: '/packages/pkg.metrics/bundle.js',
+          css_path: '/packages/pkg.metrics/bundle.css',
+          i18n_path: '/packages/pkg.metrics/i18n.{lang}.json',
           route: '/plugins/metrics'
         }
       }

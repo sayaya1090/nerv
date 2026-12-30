@@ -20,6 +20,7 @@ const packagePrefix = "/api/packages/"
 var packageRoute = regexp.MustCompile(`^/plugins/[a-z][a-z0-9-]*$`)
 
 type PackageInfo struct {
+	CommandPath   string             `json:"command_path,omitempty"`
 	FallbackTitle string             `json:"fallback_title"`
 	APIPath       string             `json:"api_path"`
 	BundlePath    string             `json:"bundle_path"`
@@ -29,6 +30,9 @@ type PackageInfo struct {
 }
 
 type registeredPackage struct {
+	provider   string
+	managed    bool
+	descriptor c.Descriptor
 	generation uint64
 	info       PackageInfo
 	bundle     string
@@ -46,18 +50,52 @@ func (s *Server) RegisterPackages(ps ...port.BuiltinPackage) error {
 	if s.capabilities == nil {
 		return c.ErrInvalid
 	}
+	var policy policyMap
+	if _, ok := s.store.(port.FeatureSettingsStore); ok {
+		var err error
+		_, policy, err = s.readPolicy(context.Background())
+		if err != nil {
+			return err
+		}
+	}
 	routes := map[string]bool{}
 	for _, p := range s.packages {
 		routes[p.info.Route] = true
 	}
+	owners := make(map[string]string)
 	ds := make([]c.Descriptor, 0, len(ps))
 	for _, p := range ps {
 		d := p.Feature
+		// A persisted owner cannot be replaced by switching to legacy grants or
+		// by assigning the same command to a different package after restart.
+		for id, entry := range policy {
+			if id == d.ID {
+				if !p.Managed || entry.Scopes != p.Scopes || entry.Provider != p.Provider || entry.CommandPath != p.CommandPath {
+					return c.ErrInvalid
+				}
+			} else if p.CommandPath != "" && entry.CommandPath == p.CommandPath {
+				return c.ErrDuplicate
+			}
+		}
+		if path := p.CommandPath; path != "" {
+			if path != genericStagesPath || !slices.Contains(d.Permissions, "stage.write") {
+				return c.ErrInvalid
+			}
+			if prior := s.packageOwners[path]; prior != "" && prior != d.ID || owners[path] != "" {
+				return c.ErrDuplicate
+			}
+			owners[path] = d.ID
+		}
+		for path, owner := range s.packageOwners {
+			if owner == d.ID && path != p.CommandPath {
+				return c.ErrInvalid
+			}
+		}
 		if p.BundleVersion != d.Version {
 			return c.ErrVersion
 		}
 		if !packageRoute.MatchString(p.Route) || p.Read == nil || strings.TrimSpace(p.BundleJS) == "" || p.DataVersion < 1 ||
-			p.Scopes != (port.PackageScopes{Installation: "node", Execution: "workspace", Settings: "workspace", Data: "workspace"}) ||
+			!validScopes(p) ||
 			!slices.Equal(d.Modes, []string{c.Workspace}) || !slices.Contains(d.ExtensionPoints, "route") ||
 			len(d.UIExtensionIDs) == 0 || len(d.Permissions) == 0 {
 			return c.ErrInvalid
@@ -68,7 +106,7 @@ func (s *Server) RegisterPackages(ps ...port.BuiltinPackage) error {
 			}
 		}
 		for _, permission := range d.Permissions {
-			if permission != "workspace.read" && permission != "case.read" {
+			if permission != "workspace.read" && permission != "case.read" && !(permission == "stage.write" && p.CommandPath == genericStagesPath) {
 				return c.ErrInvalid
 			}
 		}
@@ -82,6 +120,13 @@ func (s *Server) RegisterPackages(ps ...port.BuiltinPackage) error {
 	if err != nil {
 		return err
 	}
+	// Ownership survives removal to prevent fallback to legacy access.
+	if s.packageOwners == nil {
+		s.packageOwners = map[string]string{}
+	}
+	for path, id := range owners {
+		s.packageOwners[path] = id
+	}
 	if s.packages == nil {
 		s.packages = map[string]registeredPackage{}
 	}
@@ -92,8 +137,8 @@ func (s *Server) RegisterPackages(ps ...port.BuiltinPackage) error {
 		if title == "" {
 			title = id
 		}
-		info := PackageInfo{FallbackTitle: title, APIPath: prefix + "read", BundlePath: prefix + "bundle.js", Route: p.Route, Scopes: p.Scopes, DataVersion: p.DataVersion}
-		s.packages[id] = registeredPackage{epochs[id], info, p.BundleJS, p.Read}
+		info := PackageInfo{CommandPath: p.CommandPath, FallbackTitle: title, APIPath: prefix + "read", BundlePath: prefix + "bundle.js", Route: p.Route, Scopes: p.Scopes, DataVersion: p.DataVersion}
+		s.packages[id] = registeredPackage{provider: p.Provider, managed: p.Managed, descriptor: p.Feature.Clone(), generation: epochs[id], info: info, bundle: p.BundleJS, read: p.Read}
 	}
 	return nil
 }
@@ -114,7 +159,11 @@ func (s *Server) unregisterPackageLocked(id string) bool {
 	for k, a := range s.featureApprovals {
 		if k.ID == id && a.registration == p.generation {
 			delete(s.featureApprovals, k)
-			s.notifyCapabilityUpdated(CapabilityUpdated{"capability.updated", c.ContractVersion, string(k.Scope.Zone), k.Scope.Workspace, ""})
+			ws := k.Scope.Workspace
+			if ws == nodeScope {
+				ws = ""
+			}
+			s.notifyCapabilityUpdated(CapabilityUpdated{"capability.updated", c.ContractVersion, string(k.Scope.Zone), ws, ""})
 		}
 	}
 	return removed
@@ -125,14 +174,20 @@ func (s *Server) unregisterPackageLocked(id string) bool {
 func (s *Server) packageAccess(r *http.Request, scope port.FeatureScope, id string) (registeredPackage, string) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
+	return s.packageAccessLocked(r, scope, id)
+}
+func (s *Server) packageAccessLocked(r *http.Request, scope port.FeatureScope, id string) (registeredPackage, string) {
 	p, ok := s.packages[id]
 	store, available := s.store.(port.FeatureSettingsStore)
 	approval := s.featureApprovals[approvalKey{scope, id}]
-	if !ok || !available || approval.registration != p.generation || !sessionActive(r) {
+	if !ok || !available || !s.matchesPackageScope(scope, p) || approval.registration != p.generation || !sessionActive(r) {
 		return registeredPackage{}, ""
 	}
 	state, err := store.ReadFeatures(r.Context(), scope)
-	if err != nil || !state.Features[id].Selection.Enabled {
+	if err != nil || (!p.managed && !state.Features[id].Selection.Enabled) {
+		return registeredPackage{}, ""
+	}
+	if err := s.projectPackages(r.Context(), scope, &state); err != nil {
 		return registeredPackage{}, ""
 	}
 	resources := s.capabilityResources(CapabilityCatalog{WorkspaceID: scope.Workspace, Zone: string(scope.Zone)})
@@ -146,10 +201,17 @@ func (s *Server) packageAccess(r *http.Request, scope port.FeatureScope, id stri
 			return
 		}
 		result := app.ResolveCapabilities(v.snap, nil)
-		if result.Valid() && result.Next[id].Enabled {
+		if result.Next[id].Enabled && !slices.ContainsFunc(result.Issues, func(issue c.Issue) bool { return !issue.Warning && (issue.Feature == id || issue.Feature == "") }) {
 			revision = v.cat.Revision
 		}
 	})
+	if revision != "" && scope.Workspace == nodeScope {
+		state, entries, err := s.readPolicy(r.Context())
+		if err != nil || !s.row(id, nodeScope, p, entries[id]).Active {
+			return registeredPackage{}, ""
+		}
+		revision = s.management(nodeScope, state, entries).Revision
+	}
 	return p, revision
 }
 
@@ -160,14 +222,18 @@ func (s *Server) handlePackage(w http.ResponseWriter, r *http.Request, wc worksp
 	if q.Has("v") && len(q["v"]) == 1 && version != "" {
 		q.Del("v")
 	}
-	if err != nil || len(q) != 2 || len(q["zone"]) != 1 || len(q["workspace_id"]) != 1 ||
+	node := wc.current.ID == ""
+	if err != nil || (node && (len(q) != 1 || s.authenticate(r) != privSecureManager)) || (!node && (len(q) != 2 || len(q["workspace_id"]) != 1 || !wc.isAdmin() || len(r.Header.Values("X-Nerv-Workspace")) != 1)) || len(q["zone"]) != 1 ||
 		q.Get("workspace_id") != wc.current.ID || q.Get("zone") != "secure" ||
-		wc.zone != zone.Secure || !wc.isAdmin() || len(r.Header.Values("X-Nerv-Workspace")) != 1 {
+		wc.zone != zone.Secure {
 		writeJSONError(w, 403, "invalid package scope")
 		return
 	}
 	id, resource, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, packagePrefix), "/")
 	scope := port.FeatureScope{Node: s.settingsNode(), Zone: wc.zone, Workspace: wc.current.ID}
+	if node {
+		scope.Workspace = nodeScope
+	}
 	p, revision := s.packageAccess(r, scope, id)
 	if revision == "" {
 		writeJSONError(w, 403, "package unavailable")
@@ -180,6 +246,15 @@ func (s *Server) handlePackage(w http.ResponseWriter, r *http.Request, wc worksp
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	switch resource {
+	case "module-session":
+		// Native import() cannot send X-Nerv-Token. Only a manager authenticated
+		// by header can exchange it for a narrowly scoped module cookie.
+		if version == "" || requestSession(r) != nil || r.Header.Get("X-Nerv-Token") == "" || s.authenticate(r) != privSecureManager {
+			writeJSONError(w, 403, "module session denied")
+			return
+		}
+		s.issueModuleCookie(w, r, p.info.BundlePath)
+		writeNoStoreJSON(w, 200, map[string]bool{"ready": true})
 	case "bundle.js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Write([]byte(p.bundle))
@@ -189,7 +264,12 @@ func (s *Server) handlePackage(w http.ResponseWriter, r *http.Request, wc worksp
 		defer cancel()
 		stop := context.AfterFunc(r.Context(), cancel)
 		defer stop()
-		data, err := p.read(ctx, scope)
+		execution := scope
+		if node {
+			execution.Workspace = ""
+		}
+		ctx = port.WithPackageNamespace(ctx, execution, id, p.provider)
+		data, err := p.read(ctx, execution)
 		if err != nil || !json.Valid(data) {
 			writeJSONError(w, 503, "package read failed")
 			return

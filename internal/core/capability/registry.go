@@ -153,7 +153,7 @@ func (d Descriptor) Validate() error {
 // Copy nested arrays on both boundaries and emit [] even for absent lists.
 func copyList[T any](v []T) []T { return append([]T{}, v...) }
 
-func (d Descriptor) clone() Descriptor {
+func (d Descriptor) Clone() Descriptor {
 	d.Provides = copyList(d.Provides)
 	d.Requires = copyList(d.Requires)
 	d.Optional = copyList(d.Optional)
@@ -217,7 +217,7 @@ func (r *Registry) RegisterBatch(ds []Descriptor) (map[string]uint64, error) {
 	for _, d := range ds {
 		r.generations[d.ID]++
 		epochs[d.ID] = r.generations[d.ID]
-		r.entries = append(r.entries, d.clone())
+		r.entries = append(r.entries, d.Clone())
 	}
 	slices.SortStableFunc(r.entries, func(a, b Descriptor) int { return a.Order - b.Order })
 	return epochs, nil
@@ -256,7 +256,7 @@ func (r *Registry) Catalog(mode string, grants map[string]bool) []Descriptor {
 		if slices.ContainsFunc(d.Permissions, func(p string) bool { return !grants[p] }) {
 			continue
 		}
-		out = append(out, d.clone())
+		out = append(out, d.Clone())
 	}
 	return out
 }
@@ -274,7 +274,7 @@ func (r *Registry) WithRegistrations(mode string, fn func([]Descriptor, map[stri
 	epochs := map[string]uint64{}
 	for _, d := range r.entries {
 		if slices.Contains(d.Modes, mode) {
-			list = append(list, d.clone())
+			list = append(list, d.Clone())
 			epochs[d.ID] = r.generations[d.ID]
 		}
 	}

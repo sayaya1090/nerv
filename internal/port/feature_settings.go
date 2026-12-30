@@ -22,6 +22,7 @@ type ProviderSettings struct {
 // The active provider set selects an independent configuration profile.
 // Approval and user credentials never enter this record.
 type FeatureSettings struct {
+	CommandPath string                      `json:"command_path,omitempty"`
 	DataVersion int                         `json:"data_version,omitempty"`
 	Version     string                      `json:"version"`
 	Revision    uint64                      `json:"revision"`
@@ -30,10 +31,11 @@ type FeatureSettings struct {
 }
 
 type SettingsSnapshot struct {
-	Schema     int                        `json:"schema"`
-	Scope      FeatureScope               `json:"scope"`
-	Generation uint64                     `json:"generation"`
-	Features   map[string]FeatureSettings `json:"features"`
+	Schema        int                        `json:"schema"`
+	Scope         FeatureScope               `json:"scope"`
+	PackagePolicy []byte                     `json:"package_policy,omitempty"`
+	Generation    uint64                     `json:"generation"`
+	Features      map[string]FeatureSettings `json:"features"`
 }
 
 var ErrSettingsConflict = errors.New("settings revision changed")

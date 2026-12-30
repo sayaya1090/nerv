@@ -343,6 +343,7 @@
     if (!LOCALES.includes(next) || next === lang) { applyStaticLabels(); return; }
     try { localStorage.setItem("nerv.lang", next); } catch { /* storage blocked */ }
     await loadLabels(next);
+    if (zone && typeof workspacePackages !== "undefined") await workspacePackages.sync();
     if (zone) { drawMenu(); await render({silent:true}); streamState($("stream").classList.contains("live")); }
   }
 
@@ -2055,7 +2056,10 @@
             ? f.ui_extension_ids.map(x => String(x || "").trim()).filter(Boolean)
             : (f.id ? [String(f.id).trim()] : []);
 
-          if (f.package && typeof f.package === "object") {
+          // Authenticated ES modules publish their menu only after activate succeeds.
+          // Never send these URLs through the static script loader.
+          const authenticatedModule = f.package?.bundle_path === "/api/packages/" + f.id + "/bundle.js";
+          if (!authenticatedModule && f.package && typeof f.package === "object") {
             let pkgSpec = null;
             try {
               pkgSpec = normalizePackageSpec(f.package, f.id);
@@ -2499,6 +2503,83 @@
   })();
   if (typeof globalThis !== "undefined") globalThis.NervPackageLoader = NervPackageLoader;
   if (typeof window !== "undefined") window.NervPackageLoader = NervPackageLoader;
+  // Trusted node-installed modules use the authenticated v1 catalog, independently
+  // of the static asset manifest. Never import a URL supplied by a third party.
+  const workspacePackages = (() => {
+    let generation = 0;
+    const cleanups = [];
+    function clear() {
+      generation++;
+      for (const dispose of cleanups.splice(0)) {
+        try { dispose(); } catch (_) { /* isolate cleanup failures */ }
+      }
+    }
+    async function sync() {
+      clear();
+      if (zone !== "secure" || (!workspaceID && !nodeAdmin)) return;
+      const current = generation;
+      const ws = workspaceID;
+      const live = () => current === generation && zone === "secure" && workspaceID === ws;
+      const scope = "?zone=secure" + (ws ? "&workspace_id=" + encodeURIComponent(ws) : "");
+      let catalog;
+      try {
+        catalog = await request((ws ? "/api/capabilities" : "/api/package-management") + scope, {skipEtag:true});
+      } catch (_) { return; }
+      if (!live() || catalog?.contract_version !== 1 || catalog.workspace_id !== ws ||
+          catalog.zone !== zone || !catalog.revision || !Array.isArray(catalog.features)) return;
+      const query = scope + "&v=" + encodeURIComponent(catalog.revision);
+      await Promise.all(catalog.features.map(async feature => {
+        const spec = feature.package;
+        if (!spec || feature.effective_state !== "enabled" || !/^[a-z][a-z0-9_.-]*$/.test(feature.id)) return;
+        const prefix = "/api/packages/" + feature.id + "/";
+        if (spec.bundle_path !== prefix + "bundle.js" || spec.api_path !== prefix + "read") return;
+        const registry = NervExtensionRegistry;
+        const owned = [];
+        try {
+          if (token) await request(prefix + "module-session" + query, {credentials:"same-origin", skipEtag:true});
+          if (!live()) return;
+          const module = await import(BASE + spec.bundle_path + query);
+          if (!live()) return;
+          // Track registrations even if activate throws after publishing the menu.
+          const dispose = module.activate({
+            registerPlugin(desc) {
+              if (!live() || !feature.ui_extension_ids.includes(desc.id) || desc.route?.path !== spec.route ||
+                  desc.menu?.path !== spec.route || desc.menu.id !== desc.id) throw new Error("Invalid package entry");
+              registry.registerPlugin(desc);
+              owned.push(desc.id);
+            },
+            unregisterPlugin(id) { if (owned.includes(id)) registry.unregisterPlugin(id); }
+          }, feature, {
+            workspaceID:ws, lang,
+            async request(path, options = {}) {
+              if (!live() || !/^\/api\/[a-z0-9._/-]+$/.test(path) || path.includes("..")) throw new Error("Invalid package request");
+              const read = path === spec.api_path && !options.method;
+              if (!read && (path !== spec.command_path || options.method !== "POST")) throw new Error("Undeclared package operation");
+              try {
+                return await request(path + (read ? query : scope), {...options, skipEtag:true});
+              } catch (err) {
+                if (live() && [401,403,404].includes(err.status)) {
+                  owned.forEach(id => registry.unregisterPlugin(id));
+                }
+                throw err;
+              }
+            }
+          });
+          if (typeof dispose !== "function" || !owned.length) throw new Error("Invalid package lifecycle");
+          cleanups.push(() => {
+            try { dispose(); } finally { owned.forEach(id => registry.unregisterPlugin(id)); }
+          });
+        } catch (_) {
+          owned.forEach(id => registry.unregisterPlugin(id));
+        }
+      }));
+    }
+    async function reload() {
+      await sync();
+      if (zone && appPath().startsWith("/plugins/")) render({silent:true});
+    }
+    return {sync, clear, reload};
+  })();
   const pageCleanups = [];
   let cleanupScope = pageCleanups;
   let mountedRoute = "", mountedWorkspace = "", lastBody = "";
@@ -4774,6 +4855,10 @@
         });
       }
       if (env.type === "stream.output" || /^(seat|peer)\./.test(env.type)) queueDockLiveRefresh();
+      if (env.type === "capability.updated") {
+        if (typeof workspacePackages !== "undefined") workspacePackages.reload();
+        window.NervPackageManagement?.refresh();
+      }
       if (liveEvents) liveEvents.next(env);
       else if (isRelevant(env)) queueRefresh();
     };
@@ -4814,6 +4899,7 @@
               queueDockLiveRefresh(0);
               queueRefresh();
               if (recovered) {
+                if (typeof workspacePackages !== "undefined") workspacePackages.reload();
                 showToast(t("shell.stream.recovered", "실시간 연결이 복구되어 최신 상태를 동기화했습니다."), {level: "success", timeout: 3000});
               }
               return;
@@ -4882,6 +4968,7 @@
   async function enter(selected) {
     const current=++epoch, prevZone=zone, prevMenus=menus;
     zone=""; menus=[]; $("refresh").disabled=true;
+    if (typeof workspacePackages !== "undefined") workspacePackages.clear();
     if (activeRenderAbort && !activeRenderAbort.signal.aborted) {
       try { activeRenderAbort.abort(); } catch { /* ignore */ }
     }
@@ -4910,7 +4997,13 @@
         }
       }
       if (current!==epoch) return;
-      applyMenu(data); refreshDockSeats(); $("refresh").disabled=false;
+      applyMenu(data);
+      if (typeof workspacePackages !== "undefined") {
+        const loading = workspacePackages.sync();
+        if (appPath().startsWith("/plugins/")) await loading;
+        if (current !== epoch) return;
+      }
+      refreshDockSeats(); $("refresh").disabled=false;
       const entryPath = appPath();
       if (entryPath==="/") {
         const defaultTarget = shouldRedirectToOnboarding(data, isOnboardingDismissed())
@@ -6399,6 +6492,7 @@
   }
   function endSession(message = "", opts = {}) {
     epoch++;
+    if (typeof workspacePackages !== "undefined") workspacePackages.clear();
     sessionEnd$?.next("endSession");
     managerActionQueue.length = 0;
     managerActionNeedsRefresh = false;
@@ -13168,6 +13262,83 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     };
   }
+  window.NervPackageManagement = (() => {
+    let refresh = () => {};
+    const label = key => t("packageAdmin." + key, key);
+    function el(tag, text) {
+      const item = document.createElement(tag);
+      item.textContent = text;
+      return item;
+    }
+    function button(key, fn) {
+      const b = el("md-outlined-button", label(key));
+      b.onclick = fn;
+      return b;
+    }
+    function mount(root, ws) {
+      const url = "/api/package-management?zone=secure" + (ws ? "&workspace_id=" + encodeURIComponent(ws) : "");
+      let seq = 0;
+      const live = () => zone === "secure" && (workspaceID || "") === ws;
+      async function load(change, notice) {
+        if (!live()) return;
+        const current = ++seq;
+        try {
+          const data = await request(url, change ? {
+            method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(change)
+          } : {skipEtag:true});
+          if (current !== seq || !live()) return;
+          root.replaceChildren();
+          if (data?.contract_version !== 1 || data.workspace_id !== ws || data.zone !== zone ||
+              !data.revision || !data.packages?.length) return;
+          if (notice) root.append(el("p", label(notice)));
+          root.append(el("h3", label("title") + " · " + (ws || label("node"))));
+          if (change?.preview) {
+            if (data.revision !== change.expected_revision) return load(null, "conflict");
+            root.append(el("h4", label(change.action) + " · " + change.id), el("p", label("impact")));
+            for (const item of data.impact) {
+              root.append(el("p", (item.workspace_name ? item.workspace_name + " (" + item.workspace_id + ")" : item.workspace_id || label("node")) + " · " + item.features.join(", ")));
+            }
+            if (!data.impact.length) root.append(el("p", label("none")));
+            if (data.blocked || data.valid !== true) root.append(el("p", label(data.reason_code === "migration_required" ? "migration_required" : "blocked")));
+            else root.append(button("confirm", () => load({...change,preview:false,confirmation:data.confirmation})));
+            root.append(button("cancel", () => load()));
+            return;
+          }
+          for (const row of data.packages) {
+            const card = el("article","");
+            card.className = "settings-cap-card";
+            card.dataset.packageId = row.id;
+            const version = row.installed_version && row.installed_version !== row.version
+              ? row.installed_version + " → " + row.version : row.version;
+            card.append(el("h4", row.id + " · " + version));
+            const scopes = ["installation","execution","settings","data"].map(k => label(k) + " · " + label(row.scopes[k]));
+            card.append(el("p", scopes.join(" / ")), el("p", label("manager") + " · " + label(row.manager)));
+            card.append(el("strong", label(row.installed ? "installed" : "not_installed") + " · " + label(row.active ? "active" : row.reason)));
+            const actions = el("div","");
+            actions.className = "form-actions";
+            for (const action of row.actions) {
+              actions.append(button(action, () => load({id:row.id,action,expected_revision:data.revision,
+                preview:["update","remove","disable"].includes(action)})));
+            }
+            card.append(actions);
+            root.append(card);
+          }
+          if (change && typeof workspacePackages !== "undefined") await workspacePackages.reload();
+        } catch (err) {
+          if (!live() || seq !== current) return;
+          root.replaceChildren();
+          if (err.status === 404) return;
+          if (change && err.status === 409) return load(null, "conflict");
+          const denied = err.status === 401 || err.status === 403;
+          root.append(el("p",label(denied ? "denied" : "failed")),button("reload", () => load()));
+          if (denied && typeof workspacePackages !== "undefined") await workspacePackages.reload();
+        }
+      }
+      refresh = () => { if (root.isConnected && live()) load(); };
+      return load();
+    }
+    return {mount, refresh: () => refresh()};
+  })();
 
   // --- Setup & Workspace Provisioning Engine (CASE-NERV-321 / 330 / 333 / 352 / 359) ---
   // Architecture:

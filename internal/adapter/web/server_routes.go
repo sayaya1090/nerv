@@ -120,7 +120,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		// Catalog and quota endpoints accept the v1 workspace query selector. Route it
 		// through the same membership checks as the console's workspace header.
-		if strings.HasPrefix(r.URL.Path, packagePrefix) || r.URL.Path == genericStagesPath || r.URL.Path == capabilitiesPath || r.URL.Path == capabilityPreviewPath || r.URL.Path == "/api/agents" || r.URL.Path == "/api/agents/quota/refresh" {
+		if r.URL.Path == managementPath || strings.HasPrefix(r.URL.Path, packagePrefix) || r.URL.Path == genericStagesPath || r.URL.Path == capabilitiesPath || r.URL.Path == capabilityPreviewPath || r.URL.Path == "/api/agents" || r.URL.Path == "/api/agents/quota/refresh" {
 			if id := r.URL.Query().Get("workspace_id"); id != "" {
 				if h := r.Header.Get("X-Nerv-Workspace"); h != "" && h != id {
 					writeJSONError(w, 404, "workspace not found")
