@@ -920,7 +920,7 @@ func (s *Service) checkZoneAllowedByTier(z zone.Zone) error {
 
 func (s *Service) resolveSeatEndpoint(seatZone zone.Zone, epName string) (*zone.EndpointProfile, error) {
 	eps := s.endpointsSnapshot()
-	if len(eps) == 0 || strings.TrimSpace(epName) == "" {
+	if eps == nil || strings.TrimSpace(epName) == "" {
 		return nil, nil
 	}
 	for i := range eps {
@@ -938,7 +938,7 @@ func (s *Service) resolveSeatEndpoint(seatZone zone.Zone, epName string) (*zone.
 func (s *Service) defaultZoneEndpoint(z zone.Zone) *zone.EndpointProfile {
 	eps := s.endpointsSnapshot()
 	for i := range eps {
-		if zone.ValidateSeatBinding(z, eps[i]) == nil {
+		if eps[i].AuthMode != zone.AuthModeOpenCodex && zone.ValidateSeatBinding(z, eps[i]) == nil {
 			ep := eps[i]
 			return &ep
 		}

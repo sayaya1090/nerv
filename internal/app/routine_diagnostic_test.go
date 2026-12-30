@@ -24,6 +24,12 @@ func TestRoutineDiagnosticMasking(t *testing.T) {
 		{"unexpected EOF", "rpc", "rpc_failed", ""},
 		{"execvp: Operation not permitted", "startup", "operation_denied", "EPERM"},
 		{"codex_endpoint_missing", "codex_startup", "endpoint_missing", ""},
+		{"codex_subscription_missing", "authentication", "subscription_missing", ""},
+		{"codex_auth_expired", "authentication", "auth_expired", ""},
+		{"codex_auth_revoked", "authentication", "auth_revoked", ""},
+		{"codex_auth_unsupported", "authentication", "auth_unsupported", ""},
+		{"codex_broker_unavailable", "authentication", "broker_unavailable", ""},
+		{"codex_endpoint_invalid: codex_domain_denied", "codex_startup", "domain_denied", ""},
 		{"codex_auth_missing", "authentication", "auth_missing", ""},
 		{"unexpected status 401 Unauthorized", "authentication", "auth_denied", "HTTP 401"},
 		{"HTTP 403 permission denied", "authentication", "auth_denied", "HTTP 403"},
@@ -43,11 +49,15 @@ type researchDelegate struct {
 	seat    archetype.Seat
 	failure string
 	version int
+	check   func(port.ConsultRequest)
 }
 
 const trendsURI = "research/harness/omc-trends"
 
 func (d *researchDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+	if d.check != nil {
+		d.check(req)
+	}
 	if d.failure != "" {
 		req.OnOutput("[tool:fail] token-private\n")
 		return port.RunOutput{Text: "partial-private"}, errors.New(d.failure + " token-private /Users/private/secure")
@@ -161,5 +171,63 @@ func TestRoutineDiagnosticPauseResumeAndPublish(t *testing.T) {
 	rt, err = svc.TriggerRoutineNow(ctx, rt.ID)
 	if err == nil || rt.LastStatus != "backoff" || !strings.Contains(rt.LastError, "artifact_missing") || rt.LastArtifactVersion != 2 {
 		t.Fatal("missing publication recorded as success")
+	}
+}
+
+func TestOpenCodexRoutineProfile(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seat := archetype.Seat{SeatID: "harness-researcher", Zone: zone.Open, Delegate: "codex", Model: "fixture-model", ArchetypeID: archetype.ExternalResearch, AllowedNamespaces: []string{"research/"}, EndpointProfile: "research"}
+	ep := zone.EndpointProfile{Name: seat.EndpointProfile, Zone: zone.Open, AuthMode: zone.AuthModeOpenCodex, Harnesses: []string{"codex"}, AllowedDomains: []string{"chatgpt.com"}, FallbackModel: seat.Model, Capabilities: []string{"web_egress"}}
+	d := &researchDelegate{seat: seat, check: func(req port.ConsultRequest) {
+		if req.Zone != zone.Open || req.SeatID != seat.SeatID || req.SessionID == "" || req.Endpoint == nil || req.Endpoint.Name != ep.Name || req.Endpoint.AuthMode != ep.AuthMode || req.Endpoint.AuthEnv != "" {
+			t.Error("missing or incorrect open subscription binding")
+		}
+	}}
+	svc := NewService(st, declass.New()).WithDeploymentTier("hybrid-zones").WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{"codex": d}).WithEndpoints([]zone.EndpointProfile{ep})
+	d.svc = svc
+	if svc.defaultZoneEndpoint(zone.Open) != nil {
+		t.Fatal("implicit subscription")
+	}
+	if err := svc.ProvisionSeat(ctx, seat, ep); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := svc.UpsertCompanionRoutine(ctx, CompanionRoutine{ID: "ai-oh-my-codemate", SeatID: seat.SeatID, Zone: zone.Open, Title: "research", Prompt: "fixture", Schedule: "0 9 * * *", Enabled: true, ArtifactURI: trendsURI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err = svc.TriggerRoutineNow(ctx, rt.ID)
+	if err != nil || rt.LastArtifactVersion != 1 {
+		t.Fatalf("manual %v %+v", err, rt)
+	}
+	first := rt.LastRunID
+	next, err := time.Parse(time.RFC3339, rt.NextRunAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Scheduler().EvaluateDueRoutines(ctx, next.Add(time.Second))
+	rt = svc.ListCompanionRoutines(zone.Open, "", seat.SeatID)[0]
+	if rt.LastRunID == first || rt.LastArtifactVersion != 2 {
+		t.Fatalf("scheduled %+v", rt)
+	}
+	second := rt.LastRunID
+	for _, code := range []string{"auth_revoked", "endpoint_missing"} {
+		d.failure = "codex_" + code
+		if code == "endpoint_missing" {
+			svc.WithEndpoints([]zone.EndpointProfile{})
+			d.failure = ""
+		}
+		rt, err = svc.TriggerRoutineNow(ctx, rt.ID)
+		run, ok := svc.GetRoutineRun(zone.Open, rt.LastRunID)
+		if err == nil || !ok || run.Diagnostic == nil || run.Diagnostic.Code != code {
+			t.Fatalf("%s %v %+v", code, err, run)
+		}
+		_, rec, err := st.ReadContent(ctx, zone.Open, trendsURI)
+		if err != nil || rec.Version != 2 || rec.SourceRoutineRunID != second {
+			t.Fatal("failed run replaced report")
+		}
 	}
 }

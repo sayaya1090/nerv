@@ -276,3 +276,36 @@ func TestReleasePolicyRoundTrip(t *testing.T) {
 		t.Fatal(policy)
 	}
 }
+
+func TestOpenCodexSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.toml")
+	const raw = `deployment_tier="hybrid-zones"
+[endpoints.research]
+zone="open"
+harnesses=["codex"]
+auth_mode="open_codex_chatgpt"
+allowed_domains=["chatgpt.com"]
+`
+	for _, extra := range []string{"", "auth_env=\"OPENAI_API_KEY\"", "base_url=\"https://example.invalid\"", "approved_for_secure=true"} {
+		if err := os.WriteFile(path, []byte(raw+extra), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(path)
+		if extra != "" {
+			if err == nil {
+				t.Fatal("mixed credentials accepted")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := config.SaveAtomic(path, cfg); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err = config.Load(path)
+		if err != nil || cfg.Endpoints["research"].AuthMode != zone.AuthModeOpenCodex {
+			t.Fatalf("roundtrip %v", err)
+		}
+	}
+}

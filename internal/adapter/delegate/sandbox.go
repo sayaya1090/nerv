@@ -69,6 +69,9 @@ func BuildSanitizedEnv(
 	proxyToken string,
 	extraPassPrefixes []string,
 ) []string {
+	if ep.AuthMode == zone.AuthModeOpenCodex {
+		extraPassPrefixes = nil
+	}
 	out := make([]string, 0, 22)
 	var explicitAuthKV string
 	hasUser := false
@@ -80,7 +83,7 @@ func BuildSanitizedEnv(
 			continue
 		}
 		upper := strings.ToUpper(k)
-		if upper == "TMPDIR" || upper == "HOME" || upper == "MAC_CHROMIUM_TMPDIR" {
+		if upper == "NERV_OPEN_CODEX_BROKER_SOCKET" || upper == "TMPDIR" || upper == "HOME" || upper == "MAC_CHROMIUM_TMPDIR" {
 			continue
 		}
 		if ep.AuthEnv != "" && k == ep.AuthEnv {
@@ -268,7 +271,7 @@ func startEndpointEgressProxy(ep zone.EndpointProfile, testRT http.RoundTripper,
 	}
 	// Allocate Unix domain socket under /tmp with a compact prefix ("nvp*") so sun_path stays ~20 bytes
 	// (<104-byte macOS/Linux kernel sun_path limit) even when $TMPDIR exceeds 180 bytes!
-	sockDir, err := os.MkdirTemp(shortUnixSocketBaseDir(), "nvp")
+	sockDir, err := privateSocketDir("nvp")
 	if err != nil {
 		_ = tcpLn.Close()
 		return EgressProxyHandle{}, err
@@ -771,7 +774,7 @@ func StartOpenDomainAllowlistProxy(ep zone.EndpointProfile) (EgressProxyHandle, 
 	if err != nil {
 		return EgressProxyHandle{}, err
 	}
-	sockDir, err := os.MkdirTemp(shortUnixSocketBaseDir(), "nvp")
+	sockDir, err := privateSocketDir("nvp")
 	if err != nil {
 		_ = tcpLn.Close()
 		return EgressProxyHandle{}, err
@@ -800,6 +803,16 @@ func StartOpenDomainAllowlistProxy(ep zone.EndpointProfile) (EgressProxyHandle, 
 			_ = os.RemoveAll(sockDir)
 		},
 	}, nil
+}
+
+// Keep paths short for sockaddr_un, including under a restricted parent
+// which permits temporary files only in its own TMPDIR.
+func privateSocketDir(prefix string) (string, error) {
+	dir, err := os.MkdirTemp(shortUnixSocketBaseDir(), prefix)
+	if err != nil && os.IsPermission(err) && len(os.TempDir())+len(prefix)+15 < 104 {
+		return os.MkdirTemp("", prefix)
+	}
+	return dir, err
 }
 
 func shortUnixSocketBaseDir() string {

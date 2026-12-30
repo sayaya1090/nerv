@@ -22,7 +22,7 @@ func (p *peerMCP) start(ctx context.Context) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp(shortUnixSocketBaseDir(), "nh")
+	dir, err := privateSocketDir("nh")
 	if err != nil {
 		return nil, err
 	}
