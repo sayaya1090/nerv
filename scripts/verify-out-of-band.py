@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -51,7 +52,10 @@ def get(port, path):
 
 @contextmanager
 def server(binary, port, home, env):
-    proc = sp.Popen([binary, "-addr", f"127.0.0.1:{port}", "-disable-delegates"],
+    command = [binary, "-addr", f"127.0.0.1:{port}", "-disable-delegates"]
+    if binary.name == "magi-nerv-web":
+        command = [binary, "run-foreground"]
+    proc = sp.Popen(command,
                     cwd=home, env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
     try:
         for _ in range(100):
@@ -196,7 +200,7 @@ def drill(home, sha, version, pages_evidence=None, offline=None, evidence_dir=No
     manager = home / ("launchctl" if platform.system() == "Darwin" else "systemctl")
     manager.write_text("""#!/bin/sh
 case "$1 $2" in
-  "print "*) echo "$2 = {"; echo "program = $HOME/bin/nerv-web"; echo "}" ;;
+  "print "*) echo "$2 = {"; printf '\\tprogram = %s\\n\\targuments = {\\n\\t\\t%s\\n\\t\\trun-foreground\\n\\t}\\n}\\n' "$HOME/bin/magi-nerv-web" "$HOME/bin/magi-nerv-web" ;;
   "--user show") echo "Id=nerv.service"; echo "LoadState=loaded"; echo "ExecStart={ path=$HOME/bin/nerv-web ; }" ;;
   *) exit 1 ;;
 esac
@@ -209,6 +213,14 @@ esac
                       NERV_RECEIPT_PATH=str(receipt), NERV_FORCE_UI_BUILD="1",
                       NERV_HEALTH_URL=f"http://127.0.0.1:{port}/healthz", NERV_HEALTH_TIMEOUT="120",
                       NERV_RESTART_CMD='touch "$HOME/restart"')
+    entry = web
+    if platform.system() == "Darwin":
+        wrapper = bins / "magi-nerv-web"
+        wrapper.write_text(f'#!/bin/sh\n[ "$1" = run-foreground ] || exit 1\nexec {shlex.quote(str(web))} \\\n  -addr 127.0.0.1:{port} -disable-delegates\n')
+        wrapper.chmod(0o700)
+        entry = wrapper
+        deploy_env.update(NERV_SERVICE_LABEL="io.nerv.magi-nerv-web",
+                          NERV_LAUNCHD_WRAPPER_SHA256=digest(wrapper))
     ui = repo / "clients/web/ui"
     with (home / "deploy.log").open("w") as log:
         deploy = sp.Popen(["bash", "scripts/nerv-self-deploy.sh", "run"], cwd=repo,
@@ -236,7 +248,7 @@ esac
                 offline.collect(ui / "build/demo", down, run_id, port, stopped.isoformat(), before, binaries)
                 record("offline_transport", run_id=run_id, runner=offline.raw["container"],
                        events=offline.raw["transport"], samples=offline.raw["samples"])
-            with server(web, port, home, env) as current:
+            with server(entry, port, home, env) as current:
                 require(deploy.wait(timeout=15) == 0, "self-deploy failed")
                 result = json.loads(receipt.read_text())
                 verify_receipt(result, sha, run_id, version)
@@ -258,13 +270,13 @@ esac
            env=dict(deploy_env, NERV_BACKUP_MANIFEST_SHA256=result["backup_manifest_sha256"]),
            check=True, stdout=sp.DEVNULL)
     record("backup_verified", backup_manifest_sha256=result["backup_manifest_sha256"])
+    sp.run([sys.executable, "-I", "scripts/self_deploy_guard.py", "restore", binaries[0],
+            deploy_env.get("NERV_SERVICE_LABEL", ""), "nerv.service", run_id, sha,
+            result["backup_manifest_sha256"]], cwd=repo, env=deploy_env, check=True, stdout=sp.DEVNULL)
     for binary in binaries:
-        staged = binary.with_suffix(".restore")
-        shutil.copy2(binary.with_suffix(".prev"), staged)
-        staged.replace(binary)
         require(digest(binary) == before[binary.name] and os.access(binary, os.X_OK),
                 "restored binary mismatch")
-    with server(web, port, home, env) as restored:
+    with server(entry, port, home, env) as restored:
         require(get(port, "/") == marker_content, "restored console mismatch")
         record("backup_restored", pid=restored.pid, hashes=before)
     if offline:
