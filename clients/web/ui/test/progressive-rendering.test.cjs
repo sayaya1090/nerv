@@ -550,35 +550,35 @@ test('CASE-NERV-1376 (Browser): /work progressive streaming, /releases·/compani
 
       // 2. /releases, /companions, /inbox shell-first immediate mount while API is delayed
       slowReleasesGate = new Promise(r => { releaseSlowReleases = r; });
-      await page.evaluate(() => window.NervConsole.go('/releases'));
+      await page.evaluate(() => { window.NervConsole.go('/releases'); });
       await page.waitForSelector('[data-progressive-shell="releases"] [data-shell-region="releases-pipeline"]', { timeout: 5000 });
       releaseSlowReleases();
-      await page.waitForSelector('[data-rendered="releases"]', { timeout: 8000 });
+      await page.waitForSelector('[data-rendered="releases"]', { timeout: 5000 });
       slowReleasesGate = null;
 
       slowSeatsGate = new Promise(r => { releaseSlowSeats = r; });
-      await page.evaluate(() => window.NervConsole.go('/companions'));
+      await page.evaluate(() => { window.NervConsole.go('/companions'); });
       await page.waitForSelector('[data-progressive-shell="seats"] [data-shell-region="companions-workloads"]', { timeout: 5000 });
       releaseSlowSeats();
-      await page.waitForSelector('[data-rendered="seats"]', { timeout: 8000 });
+      await page.waitForSelector('[data-rendered="seats"]', { timeout: 5000 });
       slowSeatsGate = null;
 
       slowInboxGate = new Promise(r => { releaseSlowInbox = r; });
-      await page.evaluate(() => window.NervConsole.go('/inbox'));
+      await page.evaluate(() => { window.NervConsole.go('/inbox'); });
       await page.waitForSelector('[data-progressive-shell="inbox"] [data-shell-region="inbox-list"]', { timeout: 5000 });
       releaseSlowInbox();
-      await page.waitForSelector('[data-rendered="inbox"]', { timeout: 8000 });
+      await page.waitForSelector('[data-rendered="inbox"]', { timeout: 5000 });
       slowInboxGate = null;
 
       // 3. Fast route switch race guard: start slow /dashboard -> switch to /work -> late /dashboard settles -> must NOT overwrite /work
       wsAAgentsGate = new Promise(r => { releaseWsAAgents = r; });
-      await page.evaluate(() => window.NervConsole.go('/dashboard'));
+      await page.evaluate(() => { window.NervConsole.go('/dashboard'); });
       await page.waitForSelector('.dash', { timeout: 5000 });
-      await page.evaluate(() => window.NervConsole.go('/work'));
-      await page.waitForSelector('.work-card[data-work-card-key="case:CASE-W1"]', { timeout: 8000 });
+      await page.evaluate(() => { window.NervConsole.go('/work'); });
+      await page.waitForSelector('.work-card[data-work-card-key="case:CASE-W1"]', { timeout: 5000 });
       // Now resolve the stale /dashboard /api/agents response!
       releaseWsAAgents();
-      await page.waitForTimeout(250);
+      await page.waitForTimeout(150);
       const afterFastSwitch = await page.evaluate(() => ({
         screen: document.getElementById('nerv-view')?.dataset?.screen || '',
         hasWorkCard: Boolean(document.querySelector('.work-card[data-work-card-key="case:CASE-W1"]')),
@@ -587,18 +587,15 @@ test('CASE-NERV-1376 (Browser): /work progressive streaming, /releases·/compani
       assert.equal(afterFastSwitch.hasWorkCard, true, `[${tag}] stale /dashboard response must not overwrite /work`);
       assert.equal(afterFastSwitch.hasDash, false, `[${tag}] stale /dashboard DOM must not appear on /work`);
 
-      // 4. Workspace switch (epoch) race guard: slow ws-a /dashboard -> switch #active-workspace to ws-b -> late ws-a settles -> ws-b stays intact
+      // 4. Workspace switch (epoch) race guard: slow ws-a /dashboard -> switch workspace to ws-b -> late ws-a settles -> ws-b stays intact
       wsAAgentsGate = new Promise(r => { releaseWsAAgents = r; });
-      await page.evaluate(() => window.NervConsole.go('/dashboard'));
+      await page.evaluate(() => { window.NervConsole.go('/dashboard'); });
       await page.waitForSelector('.dash', { timeout: 5000 });
       await page.evaluate(() => {
-        const sel = document.getElementById('active-workspace');
-        if (sel) {
-          sel.value = 'ws-b';
-          sel.dispatchEvent(new Event('change', { bubbles: true }));
-        }
+        history.pushState(null, '', '/dashboard?ws=ws-b');
+        window.dispatchEvent(new PopStateEvent('popstate'));
       });
-      await page.waitForSelector('tr[data-seat-workload="dev-fresh-ws-b"]', { timeout: 8000 });
+      await page.waitForSelector('tr[data-seat-workload="dev-fresh-ws-b"]', { timeout: 5000 });
       // Resolve stale ws-a /api/agents late
       releaseWsAAgents();
       await page.waitForTimeout(250);
