@@ -46,6 +46,20 @@ final class ReleasePlanForm {
         this.host = host;
     }
 
+    private void suggestForRepo(JSONObject payload, String repo) {
+        JSONObject suggestions = obj(payload, "release_suggestions");
+        JSONObject next = suggestions == null || repo.isEmpty() ? payload : obj(suggestions, repo);
+        if (next == null) next = obj(payload, "empty_release_suggestion");
+        if (next == null) return;
+        String id = str(next, "next_release_id").trim();
+        String version = str(next, "next_version").trim();
+        // Only replace values that still follow the previous automatic suggestion.
+        if (host.suggestedId.equals(host.draftRelId$.getValue())) host.draftRelId$.next(id);
+        if (host.suggestedVersion.equals(host.draftRelVersion$.getValue())) host.draftRelVersion$.next(version);
+        host.suggestedId = id;
+        host.suggestedVersion = version;
+    }
+
     static final class CustomGateDraft {
         String stageId = "";
         String title = "";
@@ -184,8 +198,6 @@ final class ReleasePlanForm {
         String defaultGitOps = "";
         String defaultCanary = "";
         JSONObject repoHeads = obj(payload, "repo_heads");
-        String nextRelId = str(payload, "next_release_id").trim();
-        String nextVer = str(payload, "next_version").trim();
         String todayStr = str(payload, "today").trim();
 
         Map<String, JSONObject> caseById = new LinkedHashMap<>();
@@ -470,7 +482,26 @@ final class ReleasePlanForm {
                     JSONObject rdef = pRepoHeads == null ? null : obj(pRepoHeads, repo);
                     String br = rdef == null || str(rdef, "default_branch").isEmpty() ? "main" : str(rdef, "default_branch");
                     String sha = rdef == null ? "" : str(rdef, "short_sha");
-                    HTMLElement whNode = add(whCol, "div", "");
+                    boolean switchable = planRepos.size() > 1 && !repo.equals(lockedRepo);
+                    HTMLElement whNode = add(whCol, switchable ? "button" : "div", "");
+                    if (switchable) {
+                        whNode.setAttribute("type", "button");
+                        whNode.addEventListener("click", evt -> {
+                            host.selectedTargetIds.clear();
+                            host.planStageStrategies.clear();
+                            for (Map.Entry<String, JSONObject> entry : enabledTargets.entrySet()) {
+                                if (repo.equals(str(entry.getValue(), "repo_id").trim())) {
+                                    host.addStageWithUpstreams(entry.getKey(), enabledTargets, host.selectedTargetIds);
+                                }
+                            }
+                            host.selectedProjectId = host.selectedTargetIds.iterator().next();
+                            host.draftRelSha$.next("");
+                            host.draftRelRollback$.next("");
+                            host.draftCasesCsv = host.draftIssuesCsv = null;
+                            host.selectedCases.clear();
+                            host.render(host.lastSource, host.lastDetail);
+                        });
+                    }
                     whNode.className = "rel-pipe-node rel-pipe-source";
                     whNode.setAttribute("data-node-id", "p-wh:" + repo);
                     HTMLElement top = add(whNode, "div", "");
@@ -596,6 +627,8 @@ final class ReleasePlanForm {
         HTMLElement grid = add(panel, "div", "");
         grid.className = "form-grid rel-primary-grid";
 
+        if (!isEditing) suggestForRepo(payload, selectedProj == null && !host.draftTargetRepo.isEmpty()
+                ? host.draftTargetRepo : activeRepo);
         String curDraftId = host.draftRelId$.getValue() == null ? "" : host.draftRelId$.getValue().trim();
         String curDraftVer = host.draftRelVersion$.getValue() == null ? "" : host.draftRelVersion$.getValue().trim();
         String curDraftTitle = host.draftRelTitle$.getValue() == null ? "" : host.draftRelTitle$.getValue().trim();
@@ -604,8 +637,8 @@ final class ReleasePlanForm {
         String curDraftRb = host.draftRelRollback$.getValue() == null ? "" : host.draftRelRollback$.getValue().trim();
         String curDraftBranch = host.draftRelBranch$.getValue() == null ? "" : host.draftRelBranch$.getValue().trim();
 
-        String initId = isEditing ? host.editingReleaseId : (!curDraftId.isEmpty() ? curDraftId : nextRelId);
-        String initVer = !curDraftVer.isEmpty() ? curDraftVer : (isEditing ? str(editingRel, "version").trim() : nextVer);
+        String initId = isEditing ? host.editingReleaseId : (!curDraftId.isEmpty() ? curDraftId : host.suggestedId);
+        String initVer = !curDraftVer.isEmpty() ? curDraftVer : (isEditing ? str(editingRel, "version").trim() : host.suggestedVersion);
         String initTitle = !curDraftTitle.isEmpty() ? curDraftTitle : (isEditing ? str(editingRel, "title").trim() : draftTitle);
         String initBranch = host.draftRelBranchManual
                 ? curDraftBranch
@@ -796,10 +829,14 @@ final class ReleasePlanForm {
             host.advancedOpen = true;
             adv.open = true;
         }, () -> availStages);
+        final String finalActiveRepo = activeRepo;
         if (targetProfile != null) proposal.selectRepo(activeRepo);
+        else if (!isEditing) proposal.onRepoChange(host.draftTargetRepo, repo -> {
+            host.draftTargetRepo = repo;
+            suggestForRepo(payload, repo.isEmpty() ? finalActiveRepo : repo);
+        });
         final String autoGitOps = defaultGitOps;
         final String autoCanary = defaultCanary;
-        final String finalActiveRepo = activeRepo;
         final String finalBaseBranch = initBaseBranch;
         final String targetEditId = host.editingReleaseId;
         final HTMLElement[] resetStageSelHolder = new HTMLElement[1];

@@ -8,7 +8,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '../build/console');
 const origin = 'http://127.0.0.1:4341';
 
-async function check(browser, edit) {
+async function check(browser, edit, switchTargets = false) {
   const context = await browser.newContext({locale: 'ko-KR', viewport: {width: edit ? 390 : 1440, height: 900}});
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
@@ -49,7 +49,12 @@ async function check(browser, edit) {
           can_manage_workspace_targets:true, next_release_id:'REL-1341', next_version:release.version,
           today:'2026-12-30', releases:edit ? [{release}] : [], issues:[issue,
             {issue_id:'ISS-OK',status:'in_case',active_case_id:'CASE-OK'}],
-          projects:[{project_id:'build',name:'Build',repo_id:'test',environment:'staging',enabled:true}],
+          release_suggestions:{
+            test:{next_release_id:'REL-1341',next_version:'v0.10.110'},
+            other:{next_release_id:'REL-other',next_version:'v0.30.10'}
+          },
+          projects:[{project_id:'build',name:'Build',repo_id:'test',environment:'staging',enabled:true},
+            {project_id:'second',name:'Second',repo_id:'other',environment:'staging',enabled:true}],
           cases:[{case_id:'CASE-1340',title:'Approval pending',status:'triage',repo_id:'test'},{case_id:'CASE-OK',state:'done',goal:'Other',repo_id:'test'}]});
     }
     if (url.pathname.startsWith('/api/')) return send({zone:'secure', seats:[], cases:[], items:[]});
@@ -65,6 +70,30 @@ async function check(browser, edit) {
   const alert = page.locator('#new-rel-issue-error');
   const submit = page.locator('#submit-new-release');
   await input.waitFor({state:'attached'});
+  const read = field => page.locator('#new-rel-'+field).evaluate(el=>el.value);
+  assert.equal(await read('version'),edit ? release.version : 'v0.10.110');
+  if (switchTargets) {
+    const switchRepo = async repo => {
+      await page.locator('button[data-node-id="p-wh:'+repo+'"]').click();
+      await page.locator('div[data-node-id="p-wh:'+repo+'"]').waitFor();
+    };
+    await switchRepo('other');
+    assert.equal(await read('version'),'v0.30.10');
+    assert.equal(await read('id'),'REL-other');
+    assert.equal(await read('branch'),'release/v0.30.10');
+    await page.locator('#new-rel-version').evaluate(el=>{
+      el.value='v1.0.0';
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    await switchRepo('test');
+    assert.equal(await read('version'),'v1.0.0');
+    assert.equal(await read('id'),'REL-1341');
+    assert.deepEqual(errors,[]);
+    assert.equal(writes.length,0);
+    await context.close();
+    console.log('PASS repository switch, automatic ID/branch and manual version');
+    return;
+  }
   assert.equal(await input.evaluate(el=>el.value),edit ? issue.issue_id : '');
   const chip = page.locator('.rel-case-chip[data-case-id="CASE-OK"]');
   if (!edit) {
@@ -145,6 +174,7 @@ async function check(browser, edit) {
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
+    await check(browser,false,true);
     await check(browser,false);
     await check(browser,true);
   } finally { await browser.close(); }

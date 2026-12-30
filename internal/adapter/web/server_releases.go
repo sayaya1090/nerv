@@ -23,6 +23,46 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	s.serveScopedReleases(w, r, z, nil, nil)
 }
 
+type releaseSuggestion struct {
+	ID      string `json:"next_release_id"`
+	Version string `json:"next_version"`
+}
+
+func nextReleaseSuggestion(rels map[string]delivery.Release, base string) releaseSuggestion {
+	id := base
+	for seq := 2; rels[id].ReleaseID != ""; seq++ {
+		id = fmt.Sprintf("%s-%d", base, seq)
+	}
+	return releaseSuggestion{ID: id, Version: suggestNextReleaseVersion(rels)}
+}
+
+// Group only releases visible to this request. Stage changes can reuse the
+// response without fetching the full release list again.
+func releaseSuggestions(visible map[string]delivery.Release, repo, base string) (releaseSuggestion, map[string]releaseSuggestion) {
+	groups := make(map[string]map[string]delivery.Release)
+	for id, rel := range visible {
+		key := strings.TrimSpace(rel.TargetRepoID)
+		if key == "" {
+			continue
+		}
+		if groups[key] == nil {
+			groups[key] = make(map[string]delivery.Release)
+		}
+		groups[key][id] = rel
+	}
+	byRepo := make(map[string]releaseSuggestion, len(groups))
+	for key, group := range groups {
+		byRepo[key] = nextReleaseSuggestion(group, base)
+	}
+	if repo == "" {
+		return nextReleaseSuggestion(visible, base), byRepo
+	}
+	if next, ok := byRepo[repo]; ok {
+		return next, byRepo
+	}
+	return nextReleaseSuggestion(nil, base), byRepo
+}
+
 func suggestNextReleaseVersion(rels map[string]delivery.Release) string {
 	bestMaj, bestMin, bestPat := 0, 1, -1
 	for _, rel := range rels {

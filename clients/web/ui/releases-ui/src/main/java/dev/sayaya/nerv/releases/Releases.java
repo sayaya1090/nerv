@@ -70,9 +70,13 @@ public class Releases implements EntryPoint {
     String draftIssuesCsv;
     String draftCasesCsv;
     boolean draftRelBranchManual = false;
+    String suggestedId = "";
+    String suggestedVersion = "";
+    String draftTargetRepo = "";
     final Set<String> selectedCases = new LinkedHashSet<>();
 
     void clearReleaseDraftInputs() {
+        suggestedId = suggestedVersion = draftTargetRepo = "";
         draftRelId$.next("");
         draftRelVersion$.next("");
         draftRelTitle$.next("");
@@ -493,6 +497,7 @@ public class Releases implements EntryPoint {
                 return;
             }
             panel("plan", () -> planForm.renderPlanReleasePanel(payload, cases, issues, projects),
+                    payload.get("release_suggestions"), payload.get("empty_release_suggestion"),
                     planCasesSignature(cases), planIssuesSignature(issues), projects, payload.get("connectors"), payload.get("release_planners"), payload.get("repo_heads"), payload.get("release_targets"), payload.get("workspace_contexts"), payload.get("target_projects"),
                     new ArrayList<>(selectedCases), new ArrayList<>(selectedTargetIds), new ArrayList<>(planStageStrategies.entrySet()), selectedRepo, selectedProjectId, editingReleaseId);
             return;
