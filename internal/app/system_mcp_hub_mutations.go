@@ -149,10 +149,23 @@ func (s *Service) mcpHubPublishArtifact(ctx context.Context, st archetype.Seat, 
 	if err != nil {
 		return nil, err
 	}
+	isConcept := strings.HasPrefix(baseURI, "okf/")
+	if isConcept && version != 0 {
+		return nil, errors.New("OKF versions are assigned by the Hub")
+	}
+	var secrets []string
+	if isConcept {
+		secrets = s.collectRuntimeSecretLiterals()
+	}
 	maxVer := 0
 	for _, rec := range existing {
 		if rec.OriginZone != st.Zone || rec.ArtifactURI != baseURI {
 			continue
+		}
+		if isConcept {
+			if _, allowed := s.readConcept(ctx, rec, role, secrets); rec.WorkspaceID != wsID || !allowed {
+				return nil, errors.New("OKF publication unavailable")
+			}
 		}
 		if version == rec.Version && rec.WorkspaceID != wsID {
 			return nil, fmt.Errorf("artifact version unavailable")
@@ -209,6 +222,11 @@ func (s *Service) mcpHubPublishArtifact(ctx context.Context, st archetype.Seat, 
 		OriginZone:         st.Zone,
 		DerivedFrom:        derivedFrom,
 		Content:            a.Content,
+	}
+	if isConcept {
+		if _, ok := s.readConcept(ctx, rec, role, secrets); !ok || contentType != "text/markdown" {
+			return nil, errors.New("invalid or restricted OKF Markdown")
+		}
 	}
 	if err := s.Artifacts().Publish(ctx, rec); err != nil {
 		return nil, err

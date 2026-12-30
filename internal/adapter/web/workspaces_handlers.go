@@ -545,11 +545,11 @@ func (s *Server) handleWorkspaceIssueClose(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleWorkspaceSecureHub(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
-	s.serveHubForZone(w, r, zone.Secure, wc.current.ID)
+	s.serveHubForZone(w, r, zone.Secure, wc.current.ID, zone.NormalizeCallerRole(wc.current.Role))
 }
 
 func (s *Server) handleWorkspaceOpenHub(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
-	s.serveHubForZone(w, r, zone.Open, wc.current.ID)
+	s.serveHubForZone(w, r, zone.Open, wc.current.ID, zone.NormalizeCallerRole(wc.current.Role))
 }
 
 func (s *Server) handleWorkspaceHubSyncDocs(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {

@@ -304,6 +304,57 @@ flowchart LR
 - `POST /api/releases/validate-issues`는 현재 워크스페이스에서 `project_id`, `zone`, `issues_csv` 또는 `included_issues`를 받아 성공 시 `{"valid":true}`를 반환합니다. 생성·수정 API도 저장 시 다시 검사합니다. HTTP 400의 `code`가 `release_issue_unlinked`이면 `issue_ids`로 미연결 항목을 확인하세요. 목록 중 하나라도 범위 밖이거나 조회할 수 없으면 `release_issue_unavailable`만 표시하고 개별 ID는 반환하지 않습니다.
 
 
+#### 4.3.1 산출물 허브에서 근거 찾기
+
+허브(/hub)의 **근거 및 관련 문서 탐색 · OKF**를 열고 탐색 목적과 검색어를 지정한다. 한 건을 펼치면 원장으로 이동하는 링크와 관련 문서, **OKF 내보내기**가 있다. 이슈 등록 전에는 **중복 이슈 탐색**에 컴포넌트와 증상을 함께 입력한다. 추천은 참고 자료이며 등록, 승인, 병합을 실행하지 않는다.
+
+##### 게시와 보존
+
+[공개 명세 v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)의 단일 Markdown concept을 지원한다. 일반 문서는 기존 방식으로 게시한다. 출처를 관리할 때만 `nerv_hub_publish_artifact`에서 다음과 같이 지정한다. 예제의 케이스와 출처는 현재 구역과 워크스페이스의 실제 ID로 바꾼다.
+
+```json
+{
+  "name": "okf/codex-startup",
+  "title": "Codex 시작 오류",
+  "case_id": "CASE-A",
+  "derived_from": ["docs/endpoints@v1"],
+  "content": "---\ntype: incident\nx-nerv:\n  environment: open\n  error_code: endpoint_missing\n  symptom: 모델 요청 전 중단\n  cause: 엔드포인트 설정 누락 추정\n---\n# 점검 순서\n기동 프로필을 확인한다."
+}
+```
+
+- 이름은 `okf/`로 시작하고 버전은 생략한다. 게시할 때마다 허브가 다음 버전을 부여한다. 기존 원문과 원장 이력을 다시 쓰지 않는다.
+- UTF-8 Markdown 256 KiB 이내, YAML 머리말 16 KiB 이내, 필수 문자열 `type`과 선택 문자열 맵 `x-nerv`를 쓴다. 각 값은 최대 1024바이트다. 숫자처럼 보이는 SHA와 버전은 따옴표로 감싼다. 알 수 없는 유형은 전체 검색에서 찾는다.
+- `role`은 최소 열람 역할로 viewer(기본), operator, admin 중 하나다. 구역과 워크스페이스 접근 권한은 별도로 필요하다. 상위 역할이 하위 역할의 자료를 볼 수 있다. 접근 권한을 부여하는 필드가 아니다.
+- `derived_from`은 게시 인자다. 버전을 붙여 출처를 고정한다. 버전이 없으면 조회 가능한 최신 버전을 가리킨다. 찾을 수 없거나 권한이 없는 대상은 링크와 출처 목록에서 빠진다. 본문 내 `nerv://hub/okf/name@v1` 및 `/hub/okf%2Fname?v=1`의 대상이 보이지 않으면 해당 줄을 응답에서 제외한다. 링크를 별도 줄에 적는다.
+- 검색과 내보내기는 요청마다 권한을 다시 검사한다. 원문 전체를 검색 색인으로 저장하지 않는다. 토큰, 인증정보, 대화 원문은 게시하지 않는다. 알려진 비밀값과 대화 형식 탐지는 임의의 민감한 문장을 판별하지 못하므로 제목과 본문을 직접 검토한다. 이미 내려받은 파일은 권한 회수로 삭제되지 않는다.
+
+##### 여섯 가지 예시와 판정 근거
+
+아래 값은 각 문서의 `x-nerv` 예시다. 상태·승인 문구를 직접 적어도 원장 판정을 바꾸지 않는다.
+
+|목적|유형과 필드|출처와 확인 방법|
+|---|---|---|
+|릴리즈 근거 추적|release에 release_id=REL-A, case에 case_id=CASE-A, qa에 release_id, candidate_sha, milestone=gate, case_id, retro에 release_id와 candidate_sha|릴리즈의 포함 케이스, QA와 회고를 양방향으로 이동한다. 현재 후보와 검증 SHA, 통과 마일스톤과 증빙 URI(버전 포함), 후보 바인딩이 모두 맞아야 QA가 검증됨으로 보인다. 후보 변경 전 증빙은 이전 기록이다.|
+|반복 장애 대응|incident에 error_code=endpoint_missing, environment=open, symptom, cause, solution, verification|위 게시 예제는 가설이다. 게시 출처 케이스가 중단되지 않고 verified 또는 closed이며 해결 방법과 검증 결과가 있어야 검증됨으로 표시한다.|
+|에이전트 인수인계|handoff에 case_id, rationale, contract, remaining, 선택 decision_id|케이스 링크에서 현재 상태와 단계를 대조한다. 미완료 단계 수와 결정 처리 여부는 조회 시 다시 읽는다. 케이스를 확인할 수 없으면 미검증이다.|
+|설계 결정 이력|decision에 contract=SDK v2, supersedes=okf/sdk1@v1, impact=설정 화면 및 계약 테스트|화면·테스트 문서의 derived_from에 새 결정 버전을 넣는다. 더 늦게 게시한 결정만 이전 결정을 대체한다. decision_id를 지정하면 케이스의 승인 결정을 확인한다. 문서의 현재 표시는 실행 승인이 아니다.|
+|프로젝트 온보딩|onboarding에 role=viewer, repository=demo, stage=build, ci=gate. 운영 문서는 role=admin, operations=복구 절차|운영 문서의 출처에 빌드 문서를 연결한다. 관리자에게만 운영 절차와 역방향 링크가 보인다.|
+|중복 이슈 탐색|issue에 issue_id=ISS-A, component=codex, symptom=startup endpoint_missing|현재 문서 중 컴포넌트가 같고 증상 단어가 모두 일치하는 열람 가능 이슈만 추천한다. 이슈 링크에서 근거를 확인한다. 종결 시 원장에 있는 첫 PR 참조를 표시하며 GitHub HTTPS PR URL이 있으면 연결한다.|
+
+##### API와 비용 비교
+
+기존 워크스페이스 범위의 `GET /api/{zone}/hub`에 knowledge가 추가된다. `?knowledge=1`은 검색용 목록, `?okf_export=okf%2Fqa%40v1`은 filename과 content를 반환한다. 내보내기 불가와 미존재는 같은 404다. 단일 파일에 resource로 `nerv://hub/okf/qa@v1`, sources로 출처, x-nerv-version과 x-nerv-links로 버전과 관계를 담는다. 내보내기는 허용 필드와 본문으로 생성한 사본이다. 전체 번들 생성이나 임의 확장 필드의 왕복 편집은 지원하지 않는다.
+
+- [원장 테스트](../internal/app/hub_knowledge_test.go)의 REL-A, CASE-A, QA, 회고 네 문서를 독립적으로 찾으면 식별자 검색이 4회다. 연결 후 첫 검색 1회와 관계 이동 3회로 같은 경로를 확인한다. 단계는 검색과 이동을 각각 한 번으로 센 시나리오 비교이며 실사용 시간 측정은 하지 않았다.
+- [검색 테스트](../clients/web/ui/test/hub-knowledge.test.cjs)의 동일 제목 4건 중 정답은 1건이다. 제목의 오류 코드만 비교하면 오탐 3건, 컴포넌트·버전 상태·이슈 연결까지 대조하면 오탐 0건이다. 동의어와 다른 표현은 누락될 수 있다.
+- 일반 문서의 추가 필드는 0개다. 이슈 추천 예제는 type과 세 필드를 관리하고 후보 변경 시 QA 문서는 새 버전과 새 검증이 필요하다. 별도 색인 갱신 작업은 없으며 요청 시 선택 문서 파싱과 원장 대조 비용이 발생한다.
+- [HTTP 권한 테스트](../internal/adapter/web/hub_okf_http_test.go), [MCP 테스트](../internal/app/hub_okf_mcp_test.go), [브라우저 시나리오](../clients/web/ui/test/hub-knowledge-browser.cjs)에서 조회, 거부, 세션 회수와 원문 보존을 확인한다.
+
+```sh
+go test -race ./internal/app ./internal/adapter/web -run 'Hub|Knowledge|OKF|MCP.*Artifact' -count=1
+node --test clients/web/ui/test/hub-knowledge.test.cjs
+```
+
 ### 4.5 `cost-ui` 및 `settings-ui` — 비용/승인 품질 관제와 시스템 진단 및 런타임 설정
 
 - **`cost-ui` (`/cost`)**: 원장 스키마 추가 없이 `cell.completed`, `gate.evaluated`, `decision.*`를 구역 범위 내에서 집계하는 `GET /api/telemetry/usage`(`UsageProjection`)를 시각화합니다. `COMPANION EFFICIENCY` 아이브로우로 컴패니언 용어를 통일했으며, 상단 필터 툴바(`#cost-filter-bar`)에서 기간 필터 칩(`전체`/`최근 7일`/`최근 30일`)과 컴패니언·하네스·케이스·릴리즈 빠른 검색(`#cost-target-search`)으로 총 소비 토큰, 재시도 낭비 토큰(`retry_waste_tokens`), 1차 관문 통과율(`first_pass_gate_rate`), 예산 소진 현황과 고무도장 승인 품질 경보(`approval_quality.rubber_stamp_warning`)를 즉시 걸러볼 수 있습니다.

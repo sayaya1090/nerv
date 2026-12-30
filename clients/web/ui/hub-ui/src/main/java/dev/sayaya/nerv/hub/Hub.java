@@ -164,6 +164,10 @@ public class Hub implements EntryPoint {
         }
         String routeVer = readQueryParam("v");
         String routeFocus = readQueryParam("focus");
+        if (payload.containsKey("knowledge")) {
+            String focus = detail.isEmpty() ? routeFocus : detail + (routeVer.isEmpty() ? "" : "@v" + routeVer);
+            panel("knowledge", () -> gateway.mountHubKnowledge(root(), focus), payload.get("knowledge"), focus, gateway.currentZone());
+        }
         renderWikiWorkspace(allRows, rows, payload, maxVerByKey, versionsByBaseZone, hiddenOld, detail, routeVer, routeFocus);
         panel("lineage", () -> lineagePanel.renderLineageHost(rows, maxVerByKey), lineageSig, showAllVersions, detail, routeVer);
     }
@@ -563,7 +567,7 @@ public class Hub implements EntryPoint {
                         + str(r, "source_routine_id") + " "
                         + str(r, "source_routine_run_id") + " "
                         + str(r, "producer_seat") + " "
-                        + str(r, "content")).toLowerCase();
+                        + searchableBody(r)).toLowerCase();
                 boolean allMatch = true;
                 for (String tok : tokens) {
                     if (!tok.isEmpty() && !hay.contains(tok)) {
@@ -576,6 +580,11 @@ public class Hub implements EntryPoint {
             out.add(r);
         }
         return out;
+    }
+
+    // The structured explorer searches reviewed fields only, never freeform OKF text.
+    static String searchableBody(JSONObject r) {
+        return str(r, "artifact_uri").startsWith("okf/") ? "" : str(r, "content");
     }
 
     static String extractSearchSnippet(String content, String query) {

@@ -13,5 +13,6 @@ public interface HubGateway {
     void navigate(String path);
     void syncURL(String path, boolean replace);
     void setContextFocus(String kind, String id, String label);
+    void mountHubKnowledge(elemental2.dom.HTMLElement element, String focus);
     void requestDeclassify(String caseId, String decisionId, String artifactKey, String summary);
 }
