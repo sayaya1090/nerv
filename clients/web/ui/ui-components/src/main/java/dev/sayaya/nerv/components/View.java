@@ -319,33 +319,37 @@ public class View {
         HTMLElement count = add(headLeft, "b", "0");
         count.className = "lane-count";
 
-        HTMLElement range = add(head, "span", "");
-        range.className = "lane-carousel-range";
-        range.setAttribute("aria-live", "polite");
-        range.setAttribute("hidden", "");
+        HTMLElement nav = add(head, "div", "");
+        nav.className = "lane-carousel-nav";
+        nav.setAttribute("role", "group");
+        nav.setAttribute("aria-label", Labels.t("view.laneCarousel.controls", "카드 캐러셀 이동"));
+        nav.setAttribute("hidden", "");
 
-        HTMLElement stage = add(lane, "div", "");
-        stage.className = "lane-carousel-stage";
-        stage.setAttribute("role", "group");
-        stage.setAttribute("aria-label", Labels.t("view.laneCarousel.controls", "카드 캐러셀 이동"));
-
-        HTMLElement prev = add(stage, "button", "‹");
+        HTMLElement prev = add(nav, "button", "‹");
         prev.setAttribute("type", "button");
         prev.className = "lane-carousel-btn lane-carousel-prev";
         prev.setAttribute("aria-label", Labels.t("view.laneCarousel.prev", "이전 카드"));
         prev.setAttribute("hidden", "");
+
+        HTMLElement range = add(nav, "span", "");
+        range.className = "lane-carousel-range";
+        range.setAttribute("aria-live", "polite");
+        range.setAttribute("hidden", "");
+
+        HTMLElement next = add(nav, "button", "›");
+        next.setAttribute("type", "button");
+        next.className = "lane-carousel-btn lane-carousel-next";
+        next.setAttribute("aria-label", Labels.t("view.laneCarousel.next", "다음 카드"));
+        next.setAttribute("hidden", "");
+
+        HTMLElement stage = add(lane, "div", "");
+        stage.className = "lane-carousel-stage";
 
         HTMLElement body = add(stage, "div", "");
         body.className = "lane-body";
         body.setAttribute("role", "region");
         body.setAttribute("tabindex", "0");
         body.setAttribute("aria-label", title);
-
-        HTMLElement next = add(stage, "button", "›");
-        next.setAttribute("type", "button");
-        next.className = "lane-carousel-btn lane-carousel-next";
-        next.setAttribute("aria-label", Labels.t("view.laneCarousel.next", "다음 카드"));
-        next.setAttribute("hidden", "");
         return body;
     }
 

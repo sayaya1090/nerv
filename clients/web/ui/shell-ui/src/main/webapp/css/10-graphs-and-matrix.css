@@ -1008,6 +1008,15 @@ span.ms-label-chip.tone-teal {
   color: var(--md-sys-color-on-surface-variant);
   opacity: 0.82;
 }
+.lane-carousel-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.lane-carousel-nav[hidden] {
+  display: none !important;
+}
 .lane-carousel-range {
   font-family: var(--nerv-font-mono);
   font-size: var(--md-sys-typescale-label-small-size);
@@ -1015,16 +1024,23 @@ span.ms-label-chip.tone-teal {
   color: var(--md-sys-color-on-surface-variant);
   font-variant-numeric: tabular-nums;
   padding-inline: 4px;
+  min-width: 32px;
+  text-align: center;
   flex-shrink: 0;
 }
 .lane-carousel-range[hidden] {
   display: none !important;
 }
+.lanes,
+.lane,
+.lane-carousel-stage {
+  overflow-anchor: none;
+}
 .lane-carousel-stage {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 0;
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -1032,8 +1048,8 @@ span.ms-label-chip.tone-teal {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   flex-shrink: 0;
   border-radius: var(--md-sys-shape-corner-small);
@@ -1044,6 +1060,14 @@ span.ms-label-chip.tone-teal {
   line-height: 1;
   cursor: pointer;
   transition: border-color 140ms ease, background 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+@media (max-width: 720px) {
+  .lane-carousel-btn {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
 }
 .lane-carousel-btn[hidden] {
   display: none !important;
