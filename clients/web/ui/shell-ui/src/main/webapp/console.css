@@ -9707,6 +9707,51 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   border-color: var(--dash-error-accent);
 }
 
+/* CASE-NERV-1376: Progressive rendering per-section skeletons (CLS-safe min-height + reduced-motion) */
+.dash-workloads-placeholder {
+  min-height: 156px;
+}
+.prog-region-box {
+  min-height: 148px;
+}
+.prog-region-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.prog-region-item {
+  display: block;
+  text-decoration: none;
+  color: var(--md-sys-color-on-surface);
+  overflow-wrap: anywhere;
+}
+.dash-section-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 0;
+}
+.dash-skeleton-row {
+  height: 18px;
+  border-radius: var(--md-sys-shape-corner-extra-small, 4px);
+  background: linear-gradient(90deg, var(--md-sys-color-surface-container-high) 25%, var(--md-sys-color-surface-container-highest) 50%, var(--md-sys-color-surface-container-high) 75%);
+  background-size: 200% 100%;
+  animation: dashSkeletonPulse 1.4s ease-in-out infinite;
+}
+.dash-skeleton-row:nth-child(2) { width: 82%; }
+.dash-skeleton-row:nth-child(3) { width: 64%; }
+@keyframes dashSkeletonPulse {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash-skeleton-row {
+    animation: none;
+    background: var(--md-sys-color-surface-container-high);
+  }
+}
+
 @media(max-width:880px) {
   .dash-grid { grid-template-columns:minmax(0,1fr); gap:12px; }
   /* Mobile operator priority: surface urgent Action Required queue above Work Flow & Releases */
@@ -11522,7 +11567,7 @@ md-filter-chip.workload-range-btn {
   background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface);
   font-family: var(--nerv-font-mono);
-  font-size: 11px;
+  font-size: var(--md-sys-typescale-label-small-size);
   font-weight: 700;
   line-height: 1.4;
   white-space: nowrap;
@@ -11570,7 +11615,7 @@ md-filter-chip.workload-range-btn {
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 11px;
+  font-size: var(--md-sys-typescale-label-small-size);
   font-weight: 600;
 }
 .dep-auto-badge.is-auto {
@@ -11602,7 +11647,7 @@ md-filter-chip.workload-range-btn {
   border: 1px solid color-mix(in srgb, var(--md-sys-color-error) 40%, var(--md-sys-color-outline-variant));
   border-inline-start: 3px solid var(--md-sys-color-error);
   background: color-mix(in srgb, var(--md-sys-color-error) 6%, var(--md-sys-color-surface));
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-body-small-size);
 }
 .dep-path-arrow {
   color: var(--md-sys-color-on-surface-variant);
@@ -11674,7 +11719,7 @@ md-filter-chip.workload-range-btn {
 }
 .dep-node-id {
   font-family: var(--nerv-font-mono);
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-label-medium-size);
   font-weight: 700;
   color: var(--md-sys-color-primary);
   text-decoration: none;
@@ -11686,7 +11731,7 @@ md-filter-chip.workload-range-btn {
   outline-offset: 2px;
 }
 .dep-node-title {
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface);
   white-space: nowrap;
   overflow: hidden;
@@ -11707,7 +11752,7 @@ md-filter-chip.workload-range-btn {
   background: var(--md-sys-color-surface-container);
   color: var(--md-sys-color-on-surface);
   font-family: var(--nerv-font-mono);
-  font-size: 11px;
+  font-size: var(--md-sys-typescale-label-small-size);
   text-decoration: none;
 }
 .dep-pr-link.is-merged {
@@ -11740,7 +11785,7 @@ md-filter-chip.workload-range-btn {
   gap: 6px;
 }
 .dep-list-title {
-  font-size: 13px;
+  font-size: var(--md-sys-typescale-body-medium-size);
   color: var(--md-sys-color-on-surface);
 }
 .dep-editor {
@@ -11764,7 +11809,7 @@ md-filter-chip.workload-range-btn {
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface);
   font-family: var(--nerv-font-mono);
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-label-medium-size);
 }
 .dep-edit-pill.is-added {
   border-color: var(--md-sys-color-primary);
@@ -11780,7 +11825,7 @@ md-filter-chip.workload-range-btn {
   background: transparent;
   color: inherit;
   cursor: pointer;
-  font-size: 14px;
+  font-size: var(--md-sys-typescale-label-large-size);
   line-height: 1;
   padding: 0 2px;
 }
@@ -11801,7 +11846,7 @@ md-filter-chip.workload-range-btn {
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--md-sys-typescale-body-medium-size);
 }
 .dep-candidates-list {
   display: flex;
@@ -11822,7 +11867,7 @@ md-filter-chip.workload-range-btn {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-body-small-size);
 }
 .dep-btn {
   display: inline-flex;
@@ -11838,7 +11883,7 @@ md-filter-chip.workload-range-btn {
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-label-medium-size);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -11873,7 +11918,7 @@ md-filter-chip.workload-range-btn {
   border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 55%, var(--md-sys-color-outline-variant));
   border-inline-start: 3px solid var(--md-sys-color-primary);
   background: color-mix(in srgb, var(--md-sys-color-primary) 8%, var(--md-sys-color-surface));
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-body-small-size);
 }
 .dep-preview-box p {
   margin: 4px 0 0;
@@ -11888,7 +11933,7 @@ md-filter-chip.workload-range-btn {
   border-inline-start: 3px solid var(--md-sys-color-error);
   background: color-mix(in srgb, var(--md-sys-color-error) 10%, var(--md-sys-color-surface));
   color: var(--md-sys-color-error);
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
 }
 .dep-cycle-path {
@@ -11900,7 +11945,7 @@ md-filter-chip.workload-range-btn {
 .dep-muted,
 .dep-empty {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 }

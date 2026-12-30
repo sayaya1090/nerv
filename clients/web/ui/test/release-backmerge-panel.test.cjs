@@ -17,6 +17,20 @@ const css = fs.readFileSync(CSS_PATH, "utf8");
 const ko = JSON.parse(fs.readFileSync(path.join(I18N_DIR, "language.ko.json"), "utf8"));
 const en = JSON.parse(fs.readFileSync(path.join(I18N_DIR, "language.en.json"), "utf8"));
 
+test("CASE-NERV-1339: back-merge action, countdown and feedback labels exist in both languages", () => {
+  for (const name of ["observe", "retryAction", "observing", "retrying", "remaining", "manual",
+    "cooldown", "contacting", "due", "rateLimit", "stale", "actionError", "retried", "checked"]) {
+    const key = "releases.backMerge." + name;
+    assert.ok(ko[key] && en[key], key);
+    assert.ok(bmPanel.includes('"' + key + '"'), key);
+    if (name === "remaining" || name === "cooldown") {
+      for (const labels of [ko, en]) assert.match(labels[key], /\{0\}/, key);
+    }
+  }
+  assert.equal(ko["releases.backMerge.observe"], "지금 상태 확인");
+  assert.equal(ko["releases.backMerge.retryAction"], "역병합 재시도");
+});
+
 test("CASE-NERV-1182: ReleaseBackmergePanel maps all 8 statuses including ci_running and exposes tracking controls", () => {
   for (const status of ["checking", "waiting", "ci_running", "resolving", "retry", "blocked", "merged", "skipped"]) {
     assert.match(bmPanel, new RegExp(`case "${status}"`), `missing status case: ${status}`);

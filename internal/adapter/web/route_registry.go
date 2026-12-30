@@ -1005,6 +1005,15 @@ var httpRouteDefs = []routeDef{
 	},
 	{
 		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/releases/validate-issues",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).wsMuxDelegate,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleValidateReleaseIssues },
+	},
+	{
+		spec: RouteSpec{
 			Method: http.MethodPost, Path: "/api/releases",
 			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
 			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
@@ -1044,6 +1053,10 @@ var httpRouteDefs = []routeDef{
 	{
 		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/deploy", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation},
 		bind: func(s *Server) http.HandlerFunc { return s.handleDeployRelease },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/back-merge/observe", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation, MinWorkspaceRole: WorkspaceRoleAdmin},
+		bind: func(s *Server) http.HandlerFunc { return s.handleBackMergeObserve },
 	},
 	{
 		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/back-merge/retry", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation, MinWorkspaceRole: WorkspaceRoleAdmin},

@@ -88,8 +88,8 @@ public final class Host {
     public static native void rerunReleaseTest(String releaseId, String stageId, String workflow, boolean force);
     public static native void rerunReleaseScript(String releaseId, String stageId, String milestoneId, boolean force);
     public static native void proposeRelease(String seat, String repo, String session, String version, String date, String scope, JsonCallback onDone);
-    public static native void planRelease(String releaseJson);
-    public static native void updateReleasePlan(String releaseId, String patchJson);
+    public static native void planRelease(String releaseJson, JsonCallback done);
+    public static native void updateReleasePlan(String releaseId, String patchJson, String projectId, JsonCallback done);
     public static native void saveProject(String projectJson, boolean isUpdate, String projectId, JsonCallback onDone);
     public static native void deleteProject(String projectId, String label);
     public static native void validateProject(String projectId, JsonCallback onResult);

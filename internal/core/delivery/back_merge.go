@@ -120,6 +120,7 @@ type BackMergeMilestone struct {
 	RequiredCheck string `json:"required_check,omitempty"`
 	MergeMethod   string `json:"merge_method,omitempty"`
 
+	ObserveAfter    int64  `json:"observe_after,omitempty"`
 	PendingRetryBy  string `json:"pending_retry_by,omitempty"`
 	DispatchActor   string `json:"dispatch_actor,omitempty"`
 	RetryBy         string `json:"retry_by,omitempty"`
