@@ -46,7 +46,9 @@
 | `/releases/{id}` · `release.backmerge` | **운영 배포 후 역병합**에서 **현재 상태**와 **다음 조치**, 시도 횟수, 다음 재조회 시각 및 제공된 링크를 확인한다. | In **Post-deployment back-merge**, check **Current status**, **Next action**, attempts, next check and available PR, CI, workflow, job or case links. |
 | 현재 화면 · `dock.companion` | **대화할 에이전트 선택** 목록의 배지는 컴패니언별 미읽음 수다. 선택기를 닫으면 다른 컴패니언의 합계가 보인다. **코드 복사**는 해당 블록만 복사한다. | **Select companion to chat with** shows unread counts per companion. The closed selector counts other companions. **Copy code** copies one block. |
 
-`nerv_ui_guide` 예시로 `{"commands":[{"type":"highlight","action_id":"release.backmerge","target_id":"REL-42"}]}`를 사용한다. 실제 릴리즈 ID로 교체하고 `stage_id`는 생략한다. 패널이 없으면 역병합 성공으로 판단하지 않는다. `queued` 이후 `command_id`별 결과와 현재 언어의 레이블을 확인한다. `not_queued`는 탭으로 전달되지 않은 상태다. 운영자 콘솔의 에이전트 독에서 대화를 시작해 다시 요청하고 같은 명령 ID의 `success`를 확인한다. 위키 대상이나 코드 블록이 여러 개면 첫 버튼을 임의로 지정하지 않는다. 동적 대상은 확인 후 안내하고 발행은 사용자가 결정한다.
+`nerv_ui_guide` 예시로 `{"commands":[{"type":"highlight","action_id":"release.backmerge","target_id":"REL-42"}]}`를 사용한다. 실제 릴리즈 ID로 교체하고 `stage_id`는 생략한다. 패널이 없으면 역병합 성공으로 판단하지 않는다. 위키 대상이나 코드 블록이 여러 개면 첫 버튼을 임의로 지정하지 않는다. 동적 대상은 확인 후 안내하고 발행은 사용자가 결정한다.
+
+`not_queued`는 가이드 명령이 탭에 전달되지 않았다는 뜻이다. 같은 좌석·세션에서 케이스를 실행 중이면 독 메시지가 해당 작업에 전달될 수 있다. 이때 `reply_operator`의 `delivered=true`는 대화 회신만 확인한다. 케이스 실행이 끝난 뒤 독에서 다시 요청한다. 재시도마다 새로 받은 `commands[].command_id`와 `results[].command_id`를 대조하고 `status=success`와 현재 언어의 대상 표시명을 확인한다.
 
 **플러그인 관리**와 문서 승인·루틴 경로는 `nerv_system_guide(doc="AGENT_GUIDE.md", section="v0.10.108 · 관리 화면을 찾을 때")`로 조회한다.
 
