@@ -1498,6 +1498,10 @@
         if (type === "case") {
           const depSlot = add(card, "div", "", "work-dep-slot");
           mountCaseDependencies(depSlot, key);
+          if (typeof mountCaseProjectSettings === "function" && zone === "secure" && manager) {
+            const psSlot = add(card, "div", "", "work-project-settings-slot");
+            mountCaseProjectSettings(psSlot, key, { zone, workspaceId: workspaceID, canManage: Boolean(manager) });
+          }
         }
       }
       const links = add(card, "div", "", "work-links");
