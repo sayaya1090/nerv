@@ -12,6 +12,9 @@
     return Boolean(menuData?.onboarding?.needs_onboarding) && !dismissed;
   }
   function resolveLegacyProjectsRedirect(rawPath) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveLegacyRedirect(rawPath, menus);
+    }
     const clean = String(rawPath || "").split(/[?#]/)[0].replace(/\/+$/, "");
     if (!clean || (clean !== "/projects" && !clean.startsWith("/projects/"))) return "";
     if (Array.isArray(menus) && menus.some(m => m.id === "projects")) return "";
@@ -27,6 +30,9 @@
   }
   function menuPath() {
     const path = appPath();
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.matchRoute(path, menus, location.search, t);
+    }
     if (path === "/work/runs" && new URLSearchParams(location.search).has("flow") && menus.some(m => m.id === "dashboard")) return {id:"dashboard", title:t("dashboard.flow","업무 흐름"), path};
     if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
     if (path === "/onboarding") return {id: "onboarding", title: t("menu.onboarding", "시작하기 · 온보딩"), path: "/onboarding"};
@@ -41,6 +47,9 @@
     try { return decodeURIComponent(value); } catch { return value; }
   }
   function detailOf(menuId, curAppPath) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.extractDetail(menuId, curAppPath);
+    }
     if (menuId === "cases" && curAppPath.startsWith("/work/cases/")) return safeDecodeURIComponent(curAppPath.slice(12));
     if (menuId === "seats" && curAppPath.startsWith("/companions/")) return safeDecodeURIComponent(curAppPath.slice(12));
     if (menuId === "seats" && curAppPath.startsWith("/seats/")) return safeDecodeURIComponent(curAppPath.slice(7));
@@ -57,38 +66,15 @@
     return clean;
   }
   function publicTitleDetailId(menuId, curAppPath, detail) {
-    const path = String(curAppPath || "");
-    if (menuId === "cases") {
-      if (path.startsWith("/work/cases/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(12)));
-      if (path.startsWith("/work/routines/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(15)));
-      if (path.startsWith("/work/runs/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(11)));
-      return "";
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.extractTitleDetail(menuId, curAppPath, detail, sanitizeTitleDetailId);
     }
-    if (menuId === "seats") {
-      const id = String(detail || "").replace(/\/edit$/, "");
-      return id === "new" ? "" : sanitizeTitleDetailId(id);
-    }
-    if (menuId === "releases") {
-      const d = String(detail || "").replace(/^\/+|\/+$/g, "");
-      if (!d || d === "stages" || d === "stages/new") return "";
-      if (d.startsWith("stages/")) return sanitizeTitleDetailId(safeDecodeURIComponent(d.slice(7).replace(/\/edit$/, "")));
-      return sanitizeTitleDetailId(safeDecodeURIComponent(d));
-    }
-    if (menuId === "hub") return sanitizeTitleDetailId(detail);
-    if (menuId === "projects") {
-      const id = String(detail || "").replace(/\/edit$/, "");
-      return id === "new" ? "" : sanitizeTitleDetailId(id);
-    }
-    return "";
+    return sanitizeTitleDetailId(detail);
   }
   function titleMenuLabel(menu, curAppPath) {
     if (!menu) return "";
-    if (menu.id === "cases") {
-      const path = String(curAppPath || "");
-      if (path === "/work/cases" || path.startsWith("/work/cases/")) return t("work.cases", "케이스");
-      if (path === "/work/routines" || path.startsWith("/work/routines/")) return t("work.routines", "루틴");
-      if (path === "/work/runs" || path.startsWith("/work/runs/")) return t("work.runs", "실행 이력");
-      if (path === "/work") return t("work.all", "전체 업무");
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveTitleLabel(menu, curAppPath, t);
     }
     return t("menu." + menu.id, menu.title || menu.id);
   }
@@ -131,7 +117,6 @@
     wrap.append(svg);
     return wrap;
   }
-  const COMPANION_SUBTAB_IDS = new Set(["seats", "agents", "cost"]);
   let nodeAdmin = false;
   let activeWorkspaceName = "";
 
@@ -165,16 +150,6 @@
     }
   }
 
-  const COMPANION_TAB_PATHS = {
-    seats: "/companions",
-    agents: "/agents",
-    cost: "/cost"
-  };
-  const COMPANION_TAB_ICONS = {
-    seats: ["0 0 640 512", "M384 128a64 64 0 1 0 -128 0 64 64 0 1 0 128 0zm-176 0a112 112 0 1 1 224 0 112 112 0 1 1 -224 0zm252.8 76c5.9 2.6 12.4 4 19.2 4 26.5 0 48-21.5 48-48s-21.5-48-48-48l-.8 0c-1.6-16.6-5.8-32.4-12.1-47.1 4.2-.6 8.6-.9 12.9-.9 53 0 96 43 96 96s-43 96-96 96c-17.7 0-34.3-4.8-48.6-13.2 11.7-11.3 21.6-24.4 29.4-38.8zM208.6 242.8c-14.2 8.4-30.8 13.2-48.6 13.2-53 0-96-43-96-96s43-96 96-96c4.4 0 8.7 .3 12.9 .9-6.3 14.7-10.5 30.6-12.1 47.1l-.8 0c-26.5 0-48 21.5-48 48s21.5 48 48 48c6.8 0 13.3-1.4 19.2-4 7.8 14.4 17.7 27.5 29.4 38.8zM432 288l69.8 192-51.1 0-52.4-144-156.8 0-52.4 144-51.1 0 69.8-192 224 0zM151.2 304l-17.3 48-36.3 0-46.5 128-51.1 0 64-176 87.2 0zm354.8 48l-17.3-48 87.2 0 64 176-51.1 0-46.5-128-36.3 0z"],
-    agents: ["0 0 512 512", "M464 256a208 208 0 1 1 -416 0 208 208 0 1 1 416 0zM0 256a256 256 0 1 0 512 0 256 256 0 1 0 -512 0zM232 120l0 148.8 10.7 7.1 96 64 20 13.3 26.6-39.9c-2.4-1.6-37.5-25-105.3-70.2l0-147.2-48 0 0 24z"],
-    cost: ["0 0 512 512", "M64 64c0-17.7-14.3-32-32-32S0 46.3 0 64V400c0 44.2 35.8 80 80 80H480c17.7 0 32-14.3 32-32s-14.3-32-32-32H80c-8.8 0-16-7.2-16-16V64zm406.6 86.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L320 210.7l-57.4-57.4c-12.5-12.5-32.8-12.5-45.3 0l-112 112c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L240 221.3l57.4 57.4c12.5 12.5 32.8 12.5 45.3 0l128-128z"]
-  };
   function makeTabIconSvg(spec) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("slot", "icon");
@@ -189,27 +164,27 @@
     return svg;
   }
 
+  // CASE-NERV-1276: Declarative subtab renderer driven by NervExtensionRegistry.resolveSubtabs.
   function drawCompanionSubtabs(currentId) {
     const bar = $("companion-subtabs");
     if (!bar) return;
-    if (!COMPANION_SUBTAB_IDS.has(currentId)) {
+    const tabs = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveSubtabs(currentId, menus, t)
+      : [];
+    if (tabs.length <= 1) {
       bar.hidden = true;
+      bar.dataset.tabsSig = "";
       return;
     }
-    const avail = new Set(menus.map(m => m.id));
-    const tabs = [
-      {id: "seats", path: "/companions", label: t("shell.companionTabs.seats", "컴패니언")},
-      {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임")},
-      {id: "cost", path: "/cost", label: t("shell.companionTabs.cost", "비용 · 품질")}
-    ].filter(tab => tab.id === "seats" || avail.has(tab.id) || tab.id === currentId);
-    bar.hidden = tabs.length <= 1;
+    bar.hidden = false;
+    bar._nervSubtabPaths = new Map(tabs.map(tab => [tab.id, tab.path]));
     if (!bar._nervTabBound) {
       bar._nervTabBound = true;
       bar.addEventListener("change", () => {
         if (bar._nervSyncing) return;
         const active = bar.activeTab;
         const tabId = active && active.dataset ? active.dataset.companionTab : "";
-        const targetPath = COMPANION_TAB_PATHS[tabId];
+        const targetPath = bar._nervSubtabPaths?.get(tabId) || "";
         if (targetPath && (tabId !== menuPath()?.id || appPath() !== targetPath)) {
           go(targetPath);
         }
@@ -224,8 +199,7 @@
         el.setAttribute("inline-icon", "");
         el.className = "companion-subtab";
         el.dataset.companionTab = tab.id;
-        const iconSpec = COMPANION_TAB_ICONS[tab.id];
-        if (iconSpec) el.append(makeTabIconSvg(iconSpec));
+        if (tab.icon) el.append(makeTabIconSvg(tab.icon));
         el.append(document.createTextNode(tab.label));
         el.addEventListener("click", () => {
           if (tab.id === menuPath()?.id && appPath() !== tab.path) go(tab.path);
@@ -255,19 +229,38 @@
     }
   }
 
+  function syncRegisteredDrawers(effectiveMenus) {
+    if (typeof NervExtensionRegistry === "undefined") return;
+    const drawers = NervExtensionRegistry.resolveDrawers();
+    for (const drawer of drawers) {
+      if (typeof drawer.sync === "function") {
+        try {
+          const ctx = typeof createShellPluginContext === "function" ? createShellPluginContext(drawer.pluginId) : null;
+          drawer.sync({ menus: effectiveMenus, zone, ctx });
+        } catch (_) { /* isolate drawer plugin errors */ }
+      }
+    }
+  }
+
   function drawMenu() {
     const railNav = $("railNav"), railBar = $("railBar");
     if (!railNav) return;
     const toolbarEl = document.querySelector("header.toolbar");
     if (toolbarEl) toolbarEl.classList.toggle("is-open-zone", zone === "open");
     const currentId = menuPath()?.id;
-    const railActiveId = (currentId === "agents" || currentId === "cost") ? "seats" : currentId;
-    const railMenus = menus.filter(m => m.id !== "agents" && m.id !== "cost");
+    const railActiveId = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveRailParent(currentId)
+      : currentId;
+    const effectiveMenus = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveMenus(menus)
+      : menus;
+    const railMenus = effectiveMenus.filter(m =>
+      typeof NervExtensionRegistry === "undefined" || NervExtensionRegistry.isRailVisible(m.id)
+    );
     drawCompanionSubtabs(currentId);
     syncScopeContextBadge();
     const layout = JSON.stringify([lang, zone, railActiveId, currentId, workspaceID, nodeAdmin, railMenus.map(m => [m.id, m.path, m.title])]);
-    const inboxMenu = menus.find(m => m.id === "inbox");
-    syncInboxDrawerToggle(inboxMenu ? Number(inboxMenu.badge || 0) : 0, Boolean(inboxMenu) && zone === "secure");
+    syncRegisteredDrawers(effectiveMenus);
     if (layout === menuLayout) {
       const reduced = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
       railMenus.forEach((menu, idx) => {
@@ -310,6 +303,9 @@
       if (railBar) railBar.activeIndex = activeIdx;
     };
     const railGroupForMenu = id => {
+      if (typeof NervExtensionRegistry !== "undefined") {
+        return NervExtensionRegistry.railGroupForMenu(id);
+      }
       if (id === "dashboard" || id === "inbox" || id === "cases" || id === "releases" || id === "hub") return "workflow";
       if (id === "seats" || id === "agents" || id === "cost") return "organization";
       return "scope";
@@ -325,8 +321,8 @@
       if (isCurrent) activeIdx = idx;
       const group = railGroupForMenu(menu.id);
       const fullTitle = t("menu." + menu.id, menu.title);
-      const shortTitle = t("menu." + menu.id + ".short", fullTitle);
-      const subTitle = t("menu." + menu.id + ".sub", fullTitle);
+      const shortTitle = menu.shortTitle || t("menu." + menu.id + ".short", fullTitle);
+      const subTitle = menu.subTitle || t("menu." + menu.id + ".sub", fullTitle);
       const a = document.createElement("md-navigation-rail-item");
       a.className = "dest";
       a.dataset.guideMenu = menu.id;
@@ -343,7 +339,9 @@
       a.label = shortTitle; a.setAttribute("label", shortTitle);
       a.fullWidthIndicator = true;
       a.title = fullTitle;
-      const icons = MENU_ICONS[menu.id];
+      const icons = typeof NervExtensionRegistry !== "undefined"
+        ? NervExtensionRegistry.iconForMenu(menu.id, MENU_ICONS)
+        : MENU_ICONS[menu.id];
       if (icons) {
         a.append(makeRailIconSlot("inactive-icon", icons[0], icons[1]));
         a.append(makeRailIconSlot("active-icon", icons[0], icons[2]));
@@ -410,6 +408,23 @@
     syncActive();
     window.__nervRail?.syncExpanded?.();
   }
+  if (typeof NervExtensionRegistry !== "undefined") {
+    NervExtensionRegistry.subscribe(ev => {
+      if (ev && (ev.type === "unregister" || (ev.type === "toggle" && ev.enabled === false))) {
+        const ctx = typeof createShellPluginContext === "function" ? createShellPluginContext(ev.id) : null;
+        NervExtensionRegistry.invokeDeactivate(ev.id, ctx);
+        if (mountedOutput?.menu === ev.id) mountedOutput = undefined;
+      }
+      menuLayout = "";
+      if (typeof zone === "string" && zone) {
+        drawMenu();
+        const showingFallback = Boolean(document.querySelector("#nerv-view .plugin-disabled-fallback"));
+        if (lastMenuId === "dashboard" || !menuPath() || showingFallback) {
+          render({ silent: true, refreshing: true });
+        }
+      }
+    });
+  }
   const WS_STORAGE_KEY = "nerv.workspace";
   function urlWorkspaceID() {
     try { return String(new URLSearchParams(location.search).get("ws") || "").trim(); } catch { return ""; }
@@ -423,8 +438,14 @@
       else localStorage.removeItem(WS_STORAGE_KEY);
     } catch {}
   }
+  function canonicalizeAppPath(path) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.canonicalizePath(path);
+    }
+    return typeof canonicalWorkPath === "function" ? canonicalWorkPath(path) : String(path || "");
+  }
   function buildAppURL(path, ws = workspaceID) {
-    const raw = canonicalWorkPath(String(path || "/"));
+    const raw = typeof canonicalizeAppPath === "function" ? canonicalizeAppPath(String(path || "/")) : canonicalWorkPath(String(path || "/"));
     const hashIdx = raw.indexOf("#");
     const hash = hashIdx >= 0 ? raw.slice(hashIdx) : "";
     const withoutHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
@@ -437,6 +458,9 @@
     return BASE + pathname + (qs ? "?" + qs : "") + hash;
   }
   function entityKindForId(rawId) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveEntityKind(rawId);
+    }
     const id = String(rawId || "").trim();
     if (/^CASE-[A-Za-z0-9._-]+$/.test(id)) return "case";
     if (/^REL-[A-Za-z0-9._-]+$/.test(id)) return "release";
@@ -444,6 +468,9 @@
     return "";
   }
   function entityRouteForId(rawId) {
+    if (typeof NervExtensionRegistry !== "undefined") {
+      return NervExtensionRegistry.resolveEntityRoute(rawId);
+    }
     const id = String(rawId || "").trim();
     const kind = entityKindForId(id);
     if (kind === "case") return "/work/cases/" + encodeURIComponent(id);
@@ -486,7 +513,13 @@
       parent.append(document.createTextNode(text));
       return;
     }
-    const re = /(CASE-[A-Za-z0-9._-]+|REL-[A-Za-z0-9._-]+|RRUN-[A-Za-z0-9._-]+)/g;
+    const re = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveEntityTokenRegex()
+      : /(CASE-[A-Za-z0-9._-]+|REL-[A-Za-z0-9._-]+|RRUN-[A-Za-z0-9._-]+)/g;
+    if (!re) {
+      parent.append(document.createTextNode(text));
+      return;
+    }
     let cursor = 0;
     let match;
     while ((match = re.exec(text)) !== null) {
@@ -585,8 +618,15 @@
         return true;
       }
       if (typeof openProvisioningModal === "function") {
-        openProvisioningModal(mode, {fromRoute: true, search});
-        syncOnboardingLayout(rawPath);
+        const launch = () => {
+          openProvisioningModal(mode, {fromRoute: true, search});
+          syncOnboardingLayout(rawPath);
+        };
+        if (typeof NervPackageLoader !== "undefined") {
+          NervPackageLoader.ensureFeaturePackage("onboarding").then(launch, launch);
+        } else {
+          launch();
+        }
         return true;
       }
       syncOnboardingLayout(rawPath);
@@ -863,7 +903,7 @@
     if (!opts.guide && typeof cancelActiveGuide === "function") cancelActiveGuide("navigation");
     // Keep the first destination until the operator explicitly discards the draft.
     if (!opts.force && pending?.kind === "leave_dirty") return Promise.resolve();
-    const resolvedTarget = resolveLegacyProjectsRedirect(path) || canonicalWorkPath(path);
+    const resolvedTarget = resolveLegacyProjectsRedirect(path) || canonicalizeAppPath(path);
     if (!opts.force && hasActiveDirtyForm() && String(resolvedTarget || "") !== appPath() && !pending) {
       pending = {kind: "leave_dirty", targetPath: String(resolvedTarget || "")};
       $("confirm-body").textContent = t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다.");
@@ -884,9 +924,12 @@
     return render();
   }
   function routeIdentity(menu, detail) {
-    // Case sub-tabs update their URL in place. Keep the mounted editor on live refresh.
-    const path = menu === "cases" || menu === "seats" ? appPath() : "";
-    const includeQuery = menu === "seats" || (menu === "cases" && !detail);
+    // Sub-tabs update their URL in place. Keep the mounted editor on live refresh.
+    const mode = typeof NervExtensionRegistry !== "undefined"
+      ? (NervExtensionRegistry.getPlugin(menu)?.route?.routeIdentityMode || "")
+      : menu;
+    const path = (mode === "cases" || mode === "seats") ? appPath() : "";
+    const includeQuery = mode === "seats" || (mode === "cases" && !detail);
     return JSON.stringify([zone, lang, menu, detail, includeQuery ? path + location.search : path]);
   }
   function syncURL(path, replace = false) {
@@ -927,7 +970,10 @@
   }
   function computeMotion(nextId, nextIdx, nextDetail, silent) {
     if (silent) return "none";
-    if ((lastMenuId === "cases" || lastMenuId === "seats") && nextId === lastMenuId) {
+    const supportsDepth = typeof NervExtensionRegistry !== "undefined"
+      ? Boolean(NervExtensionRegistry.getPlugin(nextId)?.route?.supportsDepthTransition)
+      : (nextId === "cases" || nextId === "seats");
+    if (supportsDepth && nextId === lastMenuId) {
       if (!lastDetail && nextDetail) return "depth-down";
       if (lastDetail && !nextDetail) return "depth-up";
     }
@@ -990,16 +1036,11 @@
   }
 
   function mergeOutput(menu, body, tails) {
-    if (menu === "seats") {
-      let changed = false;
-      for (const turns of Object.values(body.inquiries || {})) for (const turn of turns) {
-        const tail = tails.get(turn.run_id);
-        if (tail && turn.status === "running" && tail.latest_output && turn.answer !== tail.latest_output) {
-          turn.answer = tail.latest_output;
-          changed = true;
-        }
-      }
-      return changed;
+    const pluginMerge = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getPlugin(menu)?.route?.mergeOutput
+      : null;
+    if (typeof pluginMerge === "function") {
+      return Boolean(pluginMerge(body, tails));
     }
     const groups = menu === "agents" ? [body.active_runs] : (body.cases || []).map(c => c.active_runs);
     let changed = false;
@@ -1169,7 +1210,7 @@
     syncOnboardingLayout(appPath());
     if (!zone) return;
     const current = appPath() + location.search + location.hash;
-    const canonical = canonicalWorkPath(current);
+    const canonical = canonicalizeAppPath(current);
     if (canonical !== current) history.replaceState(history.state, "", BASE + canonical);
     const isAborted = () => Boolean(abortCtrl && abortCtrl.signal.aborted);
     const silent = Boolean(opts.silent) && !navInFlight;
@@ -1187,7 +1228,39 @@
       }
       navInFlight = false;
       runPageCleanups();
-      $("nerv-view").replaceChildren();
+      mountedRoute = "";
+      mountedOutput = undefined;
+      mountedReleases = undefined;
+      drawCompanionSubtabs("");
+      const viewEl = $("nerv-view");
+      viewEl.replaceChildren();
+      const disabledPlugin = typeof NervExtensionRegistry !== "undefined"
+        ? NervExtensionRegistry.findDisabledRoute(appPath(), location.search)
+        : null;
+      if (disabledPlugin) {
+        const titleText = t("shell.plugin.disabledTitle", "비활성화된 기능입니다");
+        $("heading").textContent = titleText;
+        syncDocumentTitle({section: titleText});
+        const card = document.createElement("section");
+        card.className = "empty plugin-disabled-fallback";
+        card.dataset.pluginDisabledFallback = disabledPlugin.id;
+        card.dataset.pluginFallbackState = disabledPlugin.state || "disabled";
+        card.setAttribute("role", "status");
+        const h2 = document.createElement("h2");
+        h2.textContent = titleText;
+        const p = document.createElement("p");
+        p.textContent = disabledPlugin.route?.fallbackNotice || t(
+          "shell.plugin.disabledBody",
+          "이 기능 플러그인({id})은 현재 비활성화되어 있습니다. 대시보드에서 활성화된 메뉴를 이용해 주세요.",
+          {id: disabledPlugin.id}
+        );
+        const btn = document.createElement("md-outlined-button");
+        btn.textContent = t("shell.plugin.backDashboard", "대시보드로 돌아가기");
+        btn.onclick = () => go("/dashboard");
+        card.append(h2, p, btn);
+        viewEl.append(card);
+        return;
+      }
       $("heading").textContent=t("shell.page.not_found","페이지를 찾을 수 없습니다");
       syncDocumentTitle({section: t("shell.page.not_found", "페이지를 찾을 수 없습니다")});
       return;
@@ -1198,11 +1271,46 @@
       $("heading").textContent=t("menu."+menu.id, menu.title);
     }
     syncDocumentTitle({menu, path: curHeadingPath, detail: curHeadingDetail});
+    const customPlugin = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getPlugin(menu.pluginId || menu.id)
+      : null;
+    if (customPlugin && !customPlugin.builtin && (customPlugin.route?.render || customPlugin.package?.bundle_path)) {
+      hideProgress();
+      runPageCleanups();
+      mountedOutput = undefined;
+      mountedReleases = undefined;
+      if (typeof NervPackageLoader !== "undefined") {
+        await NervPackageLoader.ensureFeaturePackage(customPlugin.id);
+      }
+      const viewEl = $("nerv-view");
+      viewEl.replaceChildren();
+      const latestPlugin = NervExtensionRegistry.getPlugin(customPlugin.id) || customPlugin;
+      if (typeof latestPlugin.route?.render === "function") {
+        await latestPlugin.route.render(viewEl, {
+          zone,
+          workspaceID,
+          lang,
+          path: curHeadingPath,
+          detail: curHeadingDetail,
+          query: location.search,
+          navigate: p => go(p)
+        });
+      }
+      mountedRoute = JSON.stringify([zone, lang, customPlugin.id, curHeadingDetail]);
+      lastMenuId = menu.id;
+      lastDetail = curHeadingDetail;
+      navInFlight = false;
+      emitContextState({route: curHeadingPath});
+      return;
+    }
     if (menu.id === "onboarding") {
       hideProgress();
       runPageCleanups();
       mountedOutput = undefined;
       mountedReleases = undefined;
+      if (typeof NervPackageLoader !== "undefined") {
+        await NervPackageLoader.ensureFeaturePackage("onboarding");
+      }
       if (typeof renderOnboardingView === "function") {
         await renderOnboardingView($("nerv-view"), onboardingStatus, {
           zone,
@@ -1226,15 +1334,28 @@
       emitContextState({route: "/onboarding"});
       return;
     }
-    const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
+    const activePlugin = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getPlugin(menu.pluginId || menu.id)
+      : null;
+    const activeFeatureMod = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getFeatureModule(menu.pluginId || menu.id)
+      : null;
+    const workFeatureMod = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.getFeatureModule("cases")
+      : null;
+    const route = typeof NervExtensionRegistry !== "undefined"
+      ? NervExtensionRegistry.resolveEndpoint(menu.id, zone, endpoints)
+      : endpoints[menu.id];
     const curAppPath = appPath();
     const detail = detailOf(menu.id, curAppPath);
-    const work = workRoute(menu.id, curAppPath, detail);
+    const work = workFeatureMod?.resolveWorkRoute
+      ? workFeatureMod.resolveWorkRoute(menu.id, curAppPath, detail)
+      : (typeof workRoute === "function" ? workRoute(menu.id, curAppPath, detail) : null);
     const routeKey = routeIdentity(menu.id, detail);
     const sameRoute = mountedRoute === routeKey && mountedWorkspace === workspaceID;
     // Tab navigation uses the last authorized snapshot immediately. Keep the
     // normal cancellable request for fresh data, including history navigation.
-    const sameSeat = menu.id === "seats" && detail && mountedOutput?.menu === "seats" &&
+    const sameSeat = activePlugin?.route?.routeIdentityMode === "seats" && detail && mountedOutput?.menu === menu.id &&
       mountedWorkspace === workspaceID && mountedOutput.zone === zone &&
       mountedOutput.lang === lang &&
       detail.replace(/\/edit$/, "") === mountedOutput.detail.replace(/\/edit$/, "") &&
@@ -1242,8 +1363,10 @@
     if (sameSeat && !opts.refreshing) {
       // A cached work renderer closes over the previous tab and filters.
       // Rebind it before drawing so a late stream update cannot restore old content.
-      const seatDraw = modules.get("seats");
-      mountedOutput.draw = work ? workRenderer(work, seatDraw) : seatDraw;
+      const seatDraw = modules.get(menu.id);
+      mountedOutput.draw = (work && workFeatureMod?.wrapRenderer)
+        ? workFeatureMod.wrapRenderer(work, seatDraw)
+        : (work && typeof workRenderer === "function" ? workRenderer(work, seatDraw) : seatDraw);
       mountedOutput.detail = detail;
       mountedRoute = routeKey;
       drawSnapshot(mountedOutput.draw, JSON.stringify(mountedOutput.body), detail, false);
@@ -1285,27 +1408,48 @@
       }
     }
     try {
-      const outputView = menu.id === "seats" || menu.id === "agents" || menu.id === "cases";
+      const outputView = Boolean(activePlugin?.route?.supportsOutputTail);
       const pendingOutput = outputView ? {zone, tails:new Map()} : undefined;
       fetchingOutput = pendingOutput;
       const wsQuery = workspaceID ? "&workspace_id=" + encodeURIComponent(workspaceID) : "";
-      const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
-      const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
+      const extraQuery = activePlugin?.route?.buildQuery ? activePlugin.route.buildQuery(detail, opts) : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
       const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts)
-        : request("/api/" + route + scope + reportQuery + releaseQuery, reqOpts);
+        : request("/api/" + route + scope + extraQuery, reqOpts);
+      const loadBodyAndWork = workFeatureMod?.loadScreenWork
+        ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts)
+        : (work && typeof loadScreenWithWork === "function" ? loadScreenWithWork(bodyRequest, work, scope, reqOpts) : bodyRequest.then(b => [b, null]));
       const [nativeDraw, [body, workData]] = await Promise.all([
         screen(menu.id),
-        loadScreenWithWork(bodyRequest, work, scope, reqOpts)
+        loadBodyAndWork,
+        typeof NervPackageLoader !== "undefined" ? NervPackageLoader.ensureFeaturePackage(menu.id) : Promise.resolve()
       ]);
-      const draw = work ? workRenderer(work, nativeDraw) : nativeDraw;
+      const draw = (work && workFeatureMod?.wrapRenderer)
+        ? workFeatureMod.wrapRenderer(work, nativeDraw)
+        : (work && typeof workRenderer === "function" ? workRenderer(work, nativeDraw) : nativeDraw);
       if (page !== version || isAborted()) { clearRouteLeaveState(); return; }
       clearRouteLeaveState();
       hideProgress();
       const nextIdx = menus.findIndex(m => m.id === menu.id);
       const motion = computeMotion(menu.id, nextIdx, detail, silent || (opts.refreshing && sameRoute));
       const focusCase = motion === "depth-down" ? detail : (motion === "depth-up" ? lastDetail : "");
+      const needsPoll = Boolean(activePlugin?.route?.needsExternalRefreshPoll);
+
+      const isStaleNonBlocking = () => Boolean(opts.nonBlocking) && (
+        submitting ||
+        managerActionQueue.length > 0 ||
+        (opts.actionSeq != null && typeof managerActionSeq !== "undefined" && opts.actionSeq !== managerActionSeq)
+      );
+
+      if (isStaleNonBlocking()) {
+        if (version === page && !isAborted()) {
+          navInFlight = false;
+          hideProgress();
+          syncDockRouteContext();
+        }
+        return;
+      }
 
       if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
           (opts.silent && isGuideFormProtected())) {
@@ -1313,7 +1457,7 @@
         navInFlight = false;
         hideProgress();
         syncDockRouteContext();
-        if ((menu.id === "releases" || menu.id === "dashboard") && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
+        if (needsPoll && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
           queueRefresh(1500);
         }
       }
@@ -1323,21 +1467,13 @@
 
       const commitSwap = () => {
         if (page !== version || isAborted()) return;
+        if (isStaleNonBlocking()) return;
         if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
             (opts.silent && isGuideFormProtected())) {
           queueRefresh(300);
           return;
         }
         swapped = true;
-        if (menu.id === "cases") {
-          dockCaseBindings = new Map((body.cases || []).filter(c => c.assigned_seat && c.assigned_session).map(c => [c.case_id, c]));
-          const assigned = detail && dockCaseBindings.get(detail)?.assigned_seat;
-          if (!sameRoute && assigned && assigned !== dockSeatId && !$("dock-input").value && dockSeats.some(st => st.seat_id === assigned)) {
-            $("dock-seat").value = assigned;
-            $("dock-seat").dispatchEvent(new Event("change"));
-          }
-          syncDockDestination();
-        }
         if (pendingOutput) mergeOutput(menu.id, body, pendingOutput.tails);
         if (fetchingOutput === pendingOutput) fetchingOutput = undefined;
         if (sameSeat && hasActiveDirtyForm()) return;
@@ -1351,18 +1487,24 @@
           $("nerv-view").replaceChildren();
         }
         $("nerv-view").dataset.screen = menu.id;
-        $("nerv-view").dataset.guideEdit = String(Boolean((manager && zone === "secure") ||
-          (menu.id === "seats" && body.can_manage_workspace_seats) ||
-          (menu.id === "releases" && body.can_operate_workspace_release)));
+        const pluginCanEdit = activePlugin?.route?.canEditInView ? Boolean(activePlugin.route.canEditInView(body)) : false;
+        $("nerv-view").dataset.guideEdit = String(Boolean((manager && zone === "secure") || pluginCanEdit));
         drawSnapshot(draw, source, detail, update && opts.livePulse);
         replacingView = false;
-        if (menu.id === "inbox") inboxState$?.next({payloadText: source});
-        if (!opts.refreshing && (menu.id === "cases" || menu.id === "inbox")) {
-          const attr = menu.id === "cases" ? "data-case-run" : "data-decision-id";
-          const selected = new URLSearchParams(location.search).get(menu.id === "cases" ? "run" : "decision");
+        if (activeFeatureMod?.onSnapshot) {
+          try {
+            activeFeatureMod.onSnapshot({
+              body, source, detail, draw, zone, sameRoute, update,
+              ctx: typeof createShellPluginContext === "function" ? createShellPluginContext(menu.id) : null
+            });
+          } catch (_) { /* isolate plugin snapshot hook errors */ }
+        }
+        const selectSpec = activePlugin?.route?.selectQueryParam;
+        if (!opts.refreshing && selectSpec && selectSpec.param && selectSpec.attr) {
+          const selected = new URLSearchParams(location.search).get(selectSpec.param);
           if (selected) requestAnimationFrame(() => {
             if (version !== page) return;
-            const target = [...$("nerv-view").querySelectorAll("[" + attr + "]")].find(el => el.getAttribute(attr) === selected);
+            const target = [...$("nerv-view").querySelectorAll("[" + selectSpec.attr + "]")].find(el => el.getAttribute(selectSpec.attr) === selected);
             if (!target) return;
             target.tabIndex = -1;
             target.focus({preventScroll:true});
@@ -1373,24 +1515,28 @@
         mountedRoute = routeKey;
         mountedWorkspace = workspaceID;
         mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone, lang} : undefined;
-        mountedReleases = menu.id === "releases" ? {body, draw, detail, zone} : undefined;
+        if (!activeFeatureMod?.onSnapshot) {
+          mountedReleases = undefined;
+        }
         if (!silent && !opts.fromHistory && (menu.id !== lastMenuId || detail !== lastDetail)) {
           window.scrollTo(0, 0);
         }
-        const detailAttr = menu.id === "seats" ? "data-seat-detail" : "data-case-detail";
-        const cardAttr = menu.id === "seats" ? "data-seat-card" : "data-case-id";
-        if (motion === "depth-down") tagSharedCaseFocus(detailAttr, focusCase);
-        else if (motion === "depth-up") tagSharedCaseFocus(cardAttr, focusCase);
+        const focusAttrs = activePlugin?.route?.focusAttrs;
+        if (focusAttrs) {
+          if (motion === "depth-down" && focusAttrs.detailAttr) tagSharedCaseFocus(focusAttrs.detailAttr, focusCase);
+          else if (motion === "depth-up" && focusAttrs.cardAttr) tagSharedCaseFocus(focusAttrs.cardAttr, focusCase);
+        }
         applyHierarchyLayers(reduced ? "none" : motion);
       };
 
       document.documentElement.dataset.transition = motion;
       if (!reduced && motion !== "none" && motion !== "initial" && typeof document.startViewTransition === "function") {
         clearSharedCaseFocus();
-        const detailAttr = menu.id === "seats" ? "data-seat-detail" : "data-case-detail";
-        const cardAttr = menu.id === "seats" ? "data-seat-card" : "data-case-id";
-        if (motion === "depth-down") tagSharedCaseFocus(cardAttr, focusCase);
-        else if (motion === "depth-up") tagSharedCaseFocus(detailAttr, focusCase);
+        const focusAttrs = activePlugin?.route?.focusAttrs;
+        if (focusAttrs) {
+          if (motion === "depth-down" && focusAttrs.cardAttr) tagSharedCaseFocus(focusAttrs.cardAttr, focusCase);
+          else if (motion === "depth-up" && focusAttrs.detailAttr) tagSharedCaseFocus(focusAttrs.detailAttr, focusCase);
+        }
         const vt = document.startViewTransition(commitSwap);
         vt.ready.catch(() => {});
         vt.finished.catch(() => {}).finally(() => clearSharedCaseFocus());
@@ -1413,7 +1559,7 @@
         navInFlight = false;
         hideProgress();
         syncDockRouteContext();
-        if ((menu.id === "releases" || menu.id === "dashboard") && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
+        if (needsPoll && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
           queueRefresh(1500);
         }
       }
@@ -1606,6 +1752,10 @@
         });
       }
       if (env.type === "stream.output" || /^(seat|peer)\./.test(env.type)) queueDockLiveRefresh();
+      if (env.type === "capability.updated") {
+        if (typeof workspacePackages !== "undefined") workspacePackages.reload();
+        window.NervPackageManagement?.refresh();
+      }
       if (liveEvents) liveEvents.next(env);
       else if (isRelevant(env)) queueRefresh();
     };
@@ -1646,6 +1796,7 @@
               queueDockLiveRefresh(0);
               queueRefresh();
               if (recovered) {
+                if (typeof workspacePackages !== "undefined") workspacePackages.reload();
                 showToast(t("shell.stream.recovered", "실시간 연결이 복구되어 최신 상태를 동기화했습니다."), {level: "success", timeout: 3000});
               }
               return;
@@ -1714,6 +1865,7 @@
   async function enter(selected) {
     const current=++epoch, prevZone=zone, prevMenus=menus;
     zone=""; menus=[]; $("refresh").disabled=true;
+    if (typeof workspacePackages !== "undefined") workspacePackages.clear();
     if (activeRenderAbort && !activeRenderAbort.signal.aborted) {
       try { activeRenderAbort.abort(); } catch { /* ignore */ }
     }
@@ -1742,7 +1894,16 @@
         }
       }
       if (current!==epoch) return;
-      applyMenu(data); refreshDockSeats(); $("refresh").disabled=false;
+      applyMenu(data);
+      if (typeof workspacePackages !== "undefined") {
+        const loading = workspacePackages.sync();
+        if (appPath().startsWith("/plugins/") ||
+            (typeof NervExtensionRegistry !== "undefined" && NervExtensionRegistry.isPackageOwnedPath?.(appPath()))) {
+          await loading;
+        }
+        if (current !== epoch) return;
+      }
+      refreshDockSeats(); $("refresh").disabled=false;
       const entryPath = appPath();
       if (entryPath==="/") {
         const defaultTarget = shouldRedirectToOnboarding(data, isOnboardingDismissed())

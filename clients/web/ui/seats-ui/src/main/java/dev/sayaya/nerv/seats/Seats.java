@@ -29,6 +29,17 @@ import java.util.Set;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Seats implements EntryPoint {
+    final SeatsGateway gateway;
+    static SeatsGateway currentGateway = new HostSeatsGateway();
+
+    public Seats() {
+        this(new HostSeatsGateway());
+    }
+
+    Seats(SeatsGateway gateway) {
+        this.gateway = gateway != null ? gateway : new HostSeatsGateway();
+        currentGateway = this.gateway;
+    }
     boolean addOpen = false;
     boolean judgeOpen = false;
     boolean orderEditMode = false;
@@ -52,7 +63,7 @@ public class Seats implements EntryPoint {
     final JudgeModelsPanel judgeModelsPanel = new JudgeModelsPanel(this);
     final SeatEditorForm seatEditorForm = new SeatEditorForm(this);
 
-    public void onModuleLoad() { Host.register("seats", this::render); }
+    public void onModuleLoad() { Seats.currentGateway.register("seats", this::render); }
 
     private void render(String source, String detail) {
         lastSource = source == null ? "" : source;
@@ -74,7 +85,7 @@ public class Seats implements EntryPoint {
             pendingEditSeatId = "";
         }
         JSONObject dossiers = obj(payload, "dossiers");
-        boolean canManageNode = Host.canManage();
+        boolean canManageNode = Seats.currentGateway.canManage();
         boolean canManageSeats = canManageNode || bool(payload, "can_manage_workspace_seats");
         boolean canOperateSeats = canManageSeats || bool(payload, "can_operate_workspace_seats");
         String seatDetail = detail == null ? "" : detail.trim();
@@ -113,7 +124,7 @@ public class Seats implements EntryPoint {
                 HTMLElement backBtn = add(crumb, "md-text-button", Labels.t("seats.backToList", "컴패니언"));
                 backBtn.className = "crumb-back";
                 Icons.slot(backBtn, "icon", Icons.ARROW_LEFT);
-                backBtn.addEventListener("click", evt -> Host.go("/companions"));
+                backBtn.addEventListener("click", evt -> Seats.currentGateway.go("/companions"));
                 add(crumb, "span", "›").className = "crumb-sep";
                 add(crumb, "strong", displayName).className = "crumb-current";
                 appendAgentStatusBadge(crumb, payload, seatId, "");
@@ -168,10 +179,10 @@ public class Seats implements EntryPoint {
                 }
             }
         }
-        Host.loadCompanionOrder(currentZone, currentWorkspaceId);
+        Seats.currentGateway.loadCompanionOrder(currentZone, currentWorkspaceId);
         List<JSONObject> allLocalSeats = new ArrayList<>();
         try {
-            String sortedRaw = Host.sortCompanionIds(currentZone, currentWorkspaceId, knownArr.toString());
+            String sortedRaw = Seats.currentGateway.sortCompanionIds(currentZone, currentWorkspaceId, knownArr.toString());
             JSONValue parsed = sortedRaw == null ? null : JSONParser.parseStrict(sortedRaw);
             JSONArray sArr = parsed == null ? null : parsed.isArray();
             if (sArr != null && sArr.size() > 0) {
@@ -195,7 +206,7 @@ public class Seats implements EntryPoint {
             final boolean showJudgeCta = canManageNode;
             panel("seatFilters", () -> {
                 renderSeatFilterBar(showAddCta, showJudgeCta);
-                Host.onCompanionOrderChange(() -> {
+                Seats.currentGateway.onCompanionOrderChange(() -> {
                     if (lastSource != null && !lastSource.isEmpty() && (lastDetail == null || lastDetail.isEmpty())) {
                         render(lastSource, lastDetail);
                     }
@@ -359,7 +370,7 @@ public class Seats implements EntryPoint {
         resetOrderBtn.setAttribute("hidden", "");
         resetOrderBtn.addEventListener("click", evt -> {
             evt.preventDefault();
-            Host.resetCompanionOrder(currentZone, currentWorkspaceId);
+            Seats.currentGateway.resetCompanionOrder(currentZone, currentWorkspaceId);
         });
 
         if (canManageSeats || canManageNode) {
@@ -420,12 +431,12 @@ public class Seats implements EntryPoint {
 
     private void moveSeatOrder(String seatId, String targetOrDelta, String focusAction) {
         if (seatId == null || seatId.isEmpty() || visibleSeatIds.size() < 2) return;
-        String reorderedJson = Host.reorderCompanionIds(
+        String reorderedJson = Seats.currentGateway.reorderCompanionIds(
                 currentZone, currentWorkspaceId,
                 toJsonStringArray(allKnownSeatIds),
                 toJsonStringArray(visibleSeatIds),
                 seatId, targetOrDelta);
-        Host.saveCompanionOrder(currentZone, currentWorkspaceId, reorderedJson, toJsonStringArray(allKnownSeatIds));
+        Seats.currentGateway.saveCompanionOrder(currentZone, currentWorkspaceId, reorderedJson, toJsonStringArray(allKnownSeatIds));
         if (focusAction != null && !focusAction.isEmpty()) {
             pendingFocusSeatId = seatId;
             pendingFocusAction = focusAction;
@@ -604,7 +615,7 @@ public class Seats implements EntryPoint {
         HTMLElement banner = (HTMLElement) el;
         JSONObject snap = null;
         try {
-            String raw = Host.getCompanionOrderState(currentZone, currentWorkspaceId, toJsonStringArray(allKnownSeatIds));
+            String raw = Seats.currentGateway.getCompanionOrderState(currentZone, currentWorkspaceId, toJsonStringArray(allKnownSeatIds));
             JSONValue parsed = raw == null ? null : JSONParser.parseStrict(raw);
             snap = parsed == null ? null : parsed.isObject();
         } catch (Throwable ignored) {}
@@ -635,13 +646,13 @@ public class Seats implements EntryPoint {
             impBtn.className = "companion-order-import-btn";
             impBtn.addEventListener("click", evt -> {
                 evt.preventDefault();
-                Host.importLegacyCompanionOrder(currentZone, currentWorkspaceId, toJsonStringArray(allKnownSeatIds));
+                Seats.currentGateway.importLegacyCompanionOrder(currentZone, currentWorkspaceId, toJsonStringArray(allKnownSeatIds));
             });
             HTMLElement disBtn = add(actions, "md-text-button", Labels.t("companionOrder.legacyDismissBtn", "무시"));
             disBtn.className = "companion-order-dismiss-btn";
             disBtn.addEventListener("click", evt -> {
                 evt.preventDefault();
-                Host.dismissLegacyCompanionOrder(currentZone, currentWorkspaceId);
+                Seats.currentGateway.dismissLegacyCompanionOrder(currentZone, currentWorkspaceId);
             });
         } else if ("browser_only".equals(mode)) {
             add(banner, "span", Labels.t("companionOrder.browserOnly",
@@ -685,7 +696,7 @@ public class Seats implements EntryPoint {
         if (resetBtn != null) {
             boolean hasCustom = false;
             try {
-                String raw = Host.getCompanionOrderState(currentZone, currentWorkspaceId, toJsonStringArray(allKnownSeatIds));
+                String raw = Seats.currentGateway.getCompanionOrderState(currentZone, currentWorkspaceId, toJsonStringArray(allKnownSeatIds));
                 JSONValue parsed = raw == null ? null : JSONParser.parseStrict(raw);
                 JSONObject snap = parsed == null ? null : parsed.isObject();
                 hasCustom = snap != null && !values(snap, "seat_ids").isEmpty();
@@ -798,7 +809,7 @@ public class Seats implements EntryPoint {
         if (inDetail) {
             c.classList.add("seat-detail-aside");
         } else {
-            makeCardTitleClickable(c, () -> Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId)));
+            makeCardTitleClickable(c, () -> Seats.currentGateway.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId)));
         }
         HTMLElement headEl = (HTMLElement) c.querySelector("header");
         if (headEl != null) {
@@ -811,7 +822,7 @@ public class Seats implements EntryPoint {
                 rtBadge.title = Labels.t("seats.openRuntimeActivity", "런타임 및 활동 보기");
                 rtBadge.addEventListener("click", evt -> {
                     evt.stopPropagation();
-                    Host.go("/agents");
+                    Seats.currentGateway.go("/agents");
                 });
             }
             if (canManage) {
@@ -823,7 +834,7 @@ public class Seats implements EntryPoint {
                 Icons.inline(delSeatBtn, Icons.TRASH_CAN);
                 delSeatBtn.addEventListener("click", evt -> {
                     evt.stopPropagation();
-                    Host.deleteSeat(seatId, seatZone);
+                    Seats.currentGateway.deleteSeat(seatId, seatZone);
                 });
             }
         }
@@ -942,7 +953,7 @@ public class Seats implements EntryPoint {
                         tog.put("role", new com.google.gwt.json.client.JSONString(roleForPub));
                         tog.put("handoff", com.google.gwt.json.client.JSONBoolean.getInstance(true));
                         bodyObj.put("toggle_seat", tog);
-                        Host.updatePeerPublish(peerId, bodyObj.toString(), rj -> {});
+                        Seats.currentGateway.updatePeerPublish(peerId, bodyObj.toString(), rj -> {});
                     });
                 }
             }
@@ -991,7 +1002,7 @@ public class Seats implements EntryPoint {
                         delBtn.setAttribute("slot", "end");
                         delBtn.className = "prune-btn";
                         Icons.slot(delBtn, "icon", Icons.TRASH_CAN);
-                        delBtn.addEventListener("click", evt -> Host.prune(seatId, seatZone, entryId, rule));
+                        delBtn.addEventListener("click", evt -> Seats.currentGateway.prune(seatId, seatZone, entryId, rule));
                     }
                 }
                 for (JSONValue pv : principles) {
@@ -1026,7 +1037,7 @@ public class Seats implements EntryPoint {
                         delBtn.setAttribute("slot", "end");
                         delBtn.className = "prune-btn";
                         Icons.slot(delBtn, "icon", Icons.TRASH_CAN);
-                        delBtn.addEventListener("click", evt -> Host.prune(seatId, seatZone, entryId, claim));
+                        delBtn.addEventListener("click", evt -> Seats.currentGateway.prune(seatId, seatZone, entryId, claim));
                     }
                 }
             }
@@ -1039,11 +1050,11 @@ public class Seats implements EntryPoint {
                 editSeatBtn.className = "edit-seat-btn";
                 Icons.slot(editSeatBtn, "icon", Icons.GEARS);
                 editSeatBtn.addEventListener("click", evt ->
-                        Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "/edit"));
+                        Seats.currentGateway.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "/edit"));
             }
             if (canOperate) {
                 HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "업무 기록 정리"),
-                        () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
+                        () -> Seats.currentGateway.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
                 dreamBtn.classList.add("dream-seat-btn");
                 String rtState = resolveSeatRuntimeState(payload, seatId, "");
                 boolean seatBusy = "busy".equals(rtState) || "running".equals(rtState) || "working".equals(rtState) || "booting".equals(rtState);
@@ -1058,7 +1069,7 @@ public class Seats implements EntryPoint {
                             if (restartBtnRef[0] != null) restartBtnRef[0].removeAttribute("disabled");
                         }, 2000);
                     }
-                    Host.restartSeat(seatId, seatZone, seatBusy);
+                    Seats.currentGateway.restartSeat(seatId, seatZone, seatBusy);
                 });
                 restartBtnRef[0] = restartBtn;
                 restartBtn.classList.add("restart-seat-btn");

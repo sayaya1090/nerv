@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/capability"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
@@ -32,6 +34,8 @@ const sessionCookieName = "__nerv_session"
 
 // Config parameterizes the Go BFF + WebSocket server (`cmd/nerv-web`, docs/WEB_UI.md §5).
 type Config struct {
+	Capabilities            *capability.Registry
+	Packages                []port.BuiltinPackage
 	IdentityProvider        IdentityProvider
 	UserFile                string
 	OIDCFile                string
@@ -103,9 +107,14 @@ type caseIdemEntry struct {
 }
 
 type Server struct {
-	quotas          providerQuotaCache
-	magiControls    delegate.MagiControlClient
-	sessionControls *delegate.SessionControlRegistry
+	featureApprovals map[approvalKey]featureApproval
+	capabilities     *capability.Registry
+	bundleKey        string
+	packageOwners    map[string]string
+	packages         map[string]registeredPackage
+	quotas           providerQuotaCache
+	magiControls     delegate.MagiControlClient
+	sessionControls  *delegate.SessionControlRegistry
 	authState
 	clusterState
 	routingState
@@ -225,7 +234,8 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 	if svc != nil && svc.HasInvestigationEngine() {
 		_ = svc.ReconcileStalledAgentClarifyCases(bgCtx)
 	}
-	s := &Server{
+	s := &Server{bundleKey: rand.Text(),
+		capabilities: cfg.Capabilities,
 		authState: authState{
 			oidcFile:             cfg.OIDCFile,
 			envOIDC:              cfg.EnvironmentOIDC,
@@ -268,6 +278,10 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 	if err := s.initSetupBootstrap(cfg); err != nil {
 		return nil, err
 	}
+	if err := s.RegisterPackages(cfg.Packages...); err != nil {
+		s.Close()
+		return nil, err
+	}
 	s.registerRoutes()
 	if svc != nil && (svc.HasInvestigationEngine() || svc.HasBackMergeActions()) {
 		go s.watchBackMerges()
@@ -291,6 +305,11 @@ func (s *Server) OpenToken() string {
 
 // Close cancels background auto-investigation tasks and waits for clean shutdown.
 func (s *Server) Close() {
+	s.settingsMu.Lock()
+	for id := range s.packages {
+		s.unregisterPackageLocked(id)
+	}
+	s.settingsMu.Unlock()
 	s.caseExecMu.Lock()
 	var stranded []*queuedCaseSolve
 	for _, q := range s.seatQueues {

@@ -20,6 +20,7 @@ import java.util.List;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Cost implements EntryPoint {
+    private final CostGateway gateway;
     private JSONObject lastOrgImpact = null;
     private String lastOrgImpactScope = "";
     private String activeWindow = "all";
@@ -29,19 +30,22 @@ public class Cost implements EntryPoint {
     private HTMLElement resultsHost = null;
     private HTMLElement orgImpactBody = null;
 
+    public Cost() {
+        this(new HostCostGateway());
+    }
+
+    public Cost(CostGateway gateway) {
+        this.gateway = gateway != null ? gateway : new HostCostGateway();
+    }
+
     @Override
     public void onModuleLoad() {
-        Host.register("cost", this::render);
+        gateway.registerScreen(this::render);
     }
 
     private void render(String source, String detail) {
         JSONObject payload = parse(source);
         lastPayload = payload;
-        lastZone = str(payload, "zone");
-        double totalTokens = num(payload, "total_tokens");
-        double retryWaste = num(payload, "total_retry_waste_tokens");
-        double totalCost = num(payload, "total_spent_cost_usd");
-        double firstPassRate = num(payload, "first_pass_gate_rate");
         JSONObject aq = obj(payload, "approval_quality");
 
         List<JSONValue> bySeatRaw = values(payload, "by_seat");
@@ -56,13 +60,29 @@ public class Cost implements EntryPoint {
         }
         List<JSONValue> byReleaseRaw = values(payload, "by_release");
 
+        CostSummaryDto summary = CostSummaryMapper.fromRaw(
+                str(payload, "zone"),
+                num(payload, "total_tokens"),
+                num(payload, "total_retry_waste_tokens"),
+                num(payload, "total_spent_cost_usd"),
+                num(payload, "first_pass_gate_rate"),
+                bySeatRaw.size(),
+                byDelegateRaw.size(),
+                activeCasesAll.size(),
+                byReleaseRaw.size()
+        );
+        lastZone = summary.zone;
+
         JSONObject cache = obj(payload, "cache_usage");
-        panel("summary", () -> renderSummaryPanel(totalTokens, retryWaste, totalCost, firstPassRate, aq, cache), totalTokens, retryWaste, totalCost, firstPassRate, stripVolatileTimestamps(aq), stripVolatileTimestamps(cache));
+        panel("summary", () -> renderSummaryPanel(
+                summary.totalTokens, summary.totalRetryWasteTokens, summary.totalSpentCostUsd, summary.firstPassGateRate, aq, cache),
+                summary.totalTokens, summary.totalRetryWasteTokens, summary.totalSpentCostUsd, summary.firstPassGateRate,
+                stripVolatileTimestamps(aq), stripVolatileTimestamps(cache));
 
         String impactScope = lastZone + "|" + activeWindow;
         panel("orgImpactSummary", () -> renderOrgImpactSummaryPanel(impactScope), impactScope);
 
-        if (bySeatRaw.isEmpty() && byDelegateRaw.isEmpty() && activeCasesAll.isEmpty() && byReleaseRaw.isEmpty()) {
+        if (summary.isEmpty()) {
             resultsHost = null;
             panel("empty", () -> empty(Labels.t("cost.s001", "집계된 실행 비용 및 토큰 기록이 없습니다.")));
             return;
@@ -251,7 +271,7 @@ public class Cost implements EntryPoint {
                         String tone = ("verified".equals(st) || "closed".equals(st)) ? "done"
                                 : (maxCost > 0 && spentCost > maxCost * 0.85 ? "warn" : "active");
                         HTMLElement c = cardIn(panelRoot, cid + " / " + str(cr, "zone"), cid, st, tone);
-                        makeCardTitleClickable(c, () -> Host.go("/cases/" + URL.encodePathSegment(cid)));
+                        makeCardTitleClickable(c, () -> gateway.navigate("/cases/" + URL.encodePathSegment(cid)));
                         field(c, Labels.t("cost.s025", "비용 소진"), "$" + fmtUsd(spentCost) + " / $" + fmtUsd(maxCost));
                         progress(c, spentCost, maxCost > 0 ? maxCost : 1.0);
                         field(c, Labels.t("cost.s026", "시간 소진"), Math.round(num(cr, "spent_minutes")) + " / " + Math.round(num(cr, "max_minutes")) + Labels.t("cost.s027", "분"));
@@ -299,7 +319,7 @@ public class Cost implements EntryPoint {
                                 : (maxCost > 0 && spentCost > maxCost * 0.85 ? "warn" : "active"));
                         String heading = title.isEmpty() ? rid : (ver.isEmpty() ? title : (ver + " " + title));
                         HTMLElement c = cardIn(panelRoot, rid + " / " + Labels.t("cost.caseCount", "{0}개 케이스", String.valueOf(Math.round(num(rr, "case_count")))), heading, st, tone);
-                        makeCardTitleClickable(c, () -> Host.go("/releases"));
+                        makeCardTitleClickable(c, () -> gateway.navigate("/releases"));
                         field(c, Labels.t("cost.s025", "비용 소진"), "$" + fmtUsd(spentCost) + " / $" + fmtUsd(maxCost));
                         progress(c, spentCost, maxCost > 0 ? maxCost : 1.0);
                         field(c, Labels.t("cost.s026", "시간 소진"), Math.round(num(rr, "spent_minutes")) + " / " + Math.round(num(rr, "max_minutes")) + Labels.t("cost.s027", "분"));
@@ -367,7 +387,7 @@ public class Cost implements EntryPoint {
                 return Observable.<String>empty();
             }
             int windowDays = "7d".equals(winKey) ? 7 : 30;
-            return RxHost.fromJsonCallback(cb -> Host.loadOrgImpact("", windowDays, cb));
+            return RxHost.fromJsonCallback(cb -> gateway.loadOrgImpact("", windowDays, cb));
         }).subscribe(json -> {
             lastOrgImpactScope = lastZone + "|" + activeWindow;
             lastOrgImpact = parse(json);
@@ -513,7 +533,7 @@ public class Cost implements EntryPoint {
         refreshBtn.className = "cost-org-impact-refresh-btn";
         refreshBtn.addEventListener("click", e -> {
             int windowDays = "7d".equals(activeWindow) ? 7 : 30;
-            Host.loadOrgImpact("", windowDays, json -> {
+            gateway.loadOrgImpact("", windowDays, json -> {
                 lastOrgImpactScope = scopeKey;
                 lastOrgImpact = parse(json);
                 renderCostOrgImpactBody(body, lastOrgImpact);
@@ -523,7 +543,7 @@ public class Cost implements EntryPoint {
         if (!scopeKey.equals(lastOrgImpactScope) || lastOrgImpact == null) {
             renderCostOrgImpactBody(body, null);
             int windowDays = "7d".equals(activeWindow) ? 7 : 30;
-            Host.loadOrgImpact("", windowDays, json -> {
+            gateway.loadOrgImpact("", windowDays, json -> {
                 lastOrgImpactScope = scopeKey;
                 lastOrgImpact = parse(json);
                 renderCostOrgImpactBody(body, lastOrgImpact);

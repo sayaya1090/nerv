@@ -3,11 +3,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readAllConsoleCss } = require("./read-all-css.cjs");
 
 const uiRoot = path.resolve(__dirname, '..');
 
 test('console.css removes legacy checkbox .scanline-switch::after dot and aligns theme/scanline controls', () => {
-  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.doesNotMatch(css, /\.scanline-switch::after/, 'legacy .scanline-switch::after dot must be removed');
   assert.doesNotMatch(css, /\.scanline-switch:checked/, 'legacy .scanline-switch:checked rules must be removed');
   assert.match(css, /\.theme-control-box\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*min-height:\s*56px;/s);
@@ -17,7 +18,7 @@ test('Settings.java and shell-ui sync #theme icon after panel mounts into live D
   const settings = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java'), 'utf8');
   assert.match(
     settings,
-    /panel\("settings-display",[^\n]+\);\s*(Host\.syncPreferenceControls|bindLivePreferencesAndSession)\(\);/,
+    /panel\("settings-display",[^\n]+\);\s*((?:Host|[A-Z][A-Za-z]+\.currentGateway)\.syncPreferenceControls|bindLivePreferencesAndSession)\(\);/,
     'Settings.java must sync preference controls (via Live.prefs() or Host.syncPreferenceControls()) after settings-display panel mounts into the live DOM'
   );
   const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
@@ -53,7 +54,7 @@ test('CASE-NERV-392: /settings groups panels into 4 hierarchical category tabs a
   const idxFirstDisplay = settings.indexOf('panel("settings-display"');
   assert.ok(idxWsScope > 0 && idxWsScope < idxFirstDisplay, 'workspace settings must render settings-ws-scope before settings-display');
 
-  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(css, /\.settings-category-tabs\s*\{/);
   assert.match(css, /\.settings-editor-panel\[data-tab-view="core"\]/);
   assert.match(css, /\.settings-editor-panel\[data-tab-view="resources"\]/);
@@ -120,7 +121,7 @@ test('CASE-NERV-574: runtime config editor places #add-repo-btn inline on repo r
   const formActionRows = runtimeSrc.match(/className\s*=\s*"form-actions"/g) || [];
   assert.equal(formActionRows.length, 1, 'renderRuntimeConfigEditor should have only a single .form-actions row for #save-settings-btn');
 
-  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(css, /\.settings-repo-add-row\s*\{[^}]*align-items:\s*center;/s);
   assert.match(css, /\.settings-repo-add-row\s*>\s*#add-repo-btn\s*\{[^}]*justify-self:\s*end;/s);
   assert.match(css, /@media\s*\(min-width:\s*720px\)\s*\{\s*\.settings-repo-add-row\s*\{[^}]*grid-template-columns:/s);
@@ -133,8 +134,8 @@ test('CASE-NERV-573: version & updates panel moves to core tab, supports local s
   const peersPanel = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsPeersPanel.java'), 'utf8');
   assert.match(peersPanel, /settings\.upgradeStandaloneMode/, 'standalone mode badge must be shown when no peers exist');
   assert.match(peersPanel, /"staged"\.equals\(uState\)/, 'staged upgrade sessions must render actionable controls');
-  assert.match(peersPanel, /Host\.actClusterUpgrade\(uid,\s*"apply-local"/, 'staged session must offer apply-local self-upgrade action');
-  assert.match(peersPanel, /Host\.actClusterUpgrade\(uid,\s*"cancel"/, 'staged session must offer cancel action');
+  assert.match(peersPanel, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.actClusterUpgrade\(uid,\s*"apply-local"/, 'staged session must offer apply-local self-upgrade action');
+  assert.match(peersPanel, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.actClusterUpgrade\(uid,\s*"cancel"/, 'staged session must offer cancel action');
   assert.match(peersPanel, /obj\(u,\s*"peer_statuses"\)/, 'session card must read canonical peer_statuses map');
 
   const wsJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/12-releases-and-peers.js'), 'utf8');

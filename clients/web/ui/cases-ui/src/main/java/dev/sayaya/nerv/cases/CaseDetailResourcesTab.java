@@ -206,9 +206,9 @@ final class CaseDetailResourcesTab {
             }
         }
         String wsId = str(payload, "workspace_id");
-        Host.loadCompanionOrder(caseZone, wsId);
+        Cases.currentGateway.loadCompanionOrder(caseZone, wsId);
         try {
-            String sortedRaw = Host.sortCompanionIds(caseZone, wsId, idsArr.toString());
+            String sortedRaw = Cases.currentGateway.sortCompanionIds(caseZone, wsId, idsArr.toString());
             JSONValue parsed = sortedRaw == null ? null : com.google.gwt.json.client.JSONParser.parseStrict(sortedRaw);
             com.google.gwt.json.client.JSONArray sArr = parsed == null ? null : parsed.isArray();
             if (sArr != null && sArr.size() > 0) {
@@ -295,7 +295,7 @@ final class CaseDetailResourcesTab {
             if (!msg.isEmpty()) req.put("directive", new JSONString(msg));
             req.put("pin_to_dossier", JSONBoolean.getInstance(isChecked(pinCb) && !sid.isEmpty() && !msg.isEmpty()));
             host.steerOpen = true;
-            Host.steerCase(caseId, req.toString(), r -> {
+            Cases.currentGateway.steerCase(caseId, req.toString(), r -> {
                 if (msg.equals(fieldValue(dirInput).trim())) setFieldValue(dirInput, "");
             });
         };
@@ -310,7 +310,7 @@ final class CaseDetailResourcesTab {
 
         HTMLElement actions = add(box, "div", "");
         actions.className = "form-actions steering-actions case-solve-actions";
-        HTMLElement inlineBack = actionWithIcon(actions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
+        HTMLElement inlineBack = actionWithIcon(actions, Labels.t("cases.s022", "목록으로"), () -> Cases.currentGateway.go("/cases"), false, Icons.ARROW_LEFT, false);
         inlineBack.classList.add("case-solve-back-btn");
 
         HTMLElement steerRight = add(actions, "div", "");

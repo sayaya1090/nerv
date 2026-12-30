@@ -828,7 +828,14 @@ func (s *Service) IncompleteCaseProposalRetries(ctx context.Context) ([]caseflow
 // Manager Decision Inbox when a CompanionRoutine fails or reports an actionable error.
 // If an unresolved proposal for the same SourceRoutineID already exists, it deduplicates and
 // returns the existing proposal instead of creating a duplicate card.
-func (s *Service) ProposeCaseForRoutineError(ctx context.Context, rt CompanionRoutine, errMsg, outputExcerpt string) (*caseflow.Case, *caseflow.DecisionItem, error) {
+func (s *Service) ProposeCaseForRoutineError(ctx context.Context, rt CompanionRoutine, errMsg, _ string) (*caseflow.Case, *caseflow.DecisionItem, error) {
+	if errMsg == "" {
+		errMsg = rt.LastError
+	}
+	return s.proposeRoutineFailure(ctx, rt, RoutineRunRecord{RunID: rt.LastRunID, Error: errMsg})
+}
+
+func (s *Service) proposeRoutineFailure(ctx context.Context, rt CompanionRoutine, run RoutineRunRecord) (*caseflow.Case, *caseflow.DecisionItem, error) {
 	routineID := strings.TrimSpace(rt.ID)
 	if routineID == "" {
 		return nil, nil, errors.New("routine id is required")
@@ -841,6 +848,13 @@ func (s *Service) ProposeCaseForRoutineError(ctx context.Context, rt CompanionRo
 		return nil, nil, err
 	}
 
+	// Never export output excerpts or free-form executor errors.
+	diag := run.Diagnostic
+	if diag == nil {
+		diag = diagnoseRoutine(run.Error)
+	}
+	cleanErr := diag.Error()
+	evidenceLine := fmt.Sprintf("실행 %s / 질의 %s / %s %s / 재시도 %d회 / 연속 실패 %d회 / %s", run.RunID, run.InquiryID, run.Delegate, run.Model, diag.RetryCount, rt.ConsecutiveErrors, cleanErr)
 	// Deduplicate against any existing unresolved case_propose for the same routine.
 	existingCaseIDs, err := s.store.ListCases(ctx)
 	if err != nil {
@@ -854,19 +868,41 @@ func (s *Service) ProposeCaseForRoutineError(ctx context.Context, rt CompanionRo
 		for _, dec := range c.Decisions {
 			if !dec.Resolved && dec.Kind == caseflow.KindCasePropose && dec.CaseProposal != nil &&
 				strings.TrimSpace(dec.CaseProposal.SourceRoutineID) == routineID {
-				decCopy := dec
-				return c, &decCopy, nil
+				if run.RunID == "" || c.SourceRoutineRunID == run.RunID || dec.CaseProposal.LatestRoutineFailure == evidenceLine {
+					return c, &dec, s.syncRoutineIssue(ctx, c)
+				}
+				current, events, err := s.loadCaseProjected(ctx, cid, true)
+				if err != nil {
+					return nil, nil, err
+				}
+				d, ok := current.Decisions[dec.DecisionID]
+				if !ok || d.Resolved || d.CaseProposal == nil || len(events) == 0 {
+					continue
+				}
+				spec := *d.CaseProposal
+				previous := spec.LatestRoutineFailure
+				spec.LatestRoutineFailure = evidenceLine
+				d.CaseProposal = &spec
+				if previous != "" && len(d.TriedAndEvidence) > 0 && d.TriedAndEvidence[len(d.TriedAndEvidence)-1] == previous {
+					d.TriedAndEvidence = d.TriedAndEvidence[:len(d.TriedAndEvidence)-1]
+				}
+				d.TriedAndEvidence = append(d.TriedAndEvidence, evidenceLine)
+				raw, err := json.Marshal(d)
+				if err != nil {
+					return nil, nil, err
+				}
+				if err = s.appendCaseIfSeq(ctx, cid, events[len(events)-1].Seq, ledger.Event{CaseID: cid, Zone: targetZone, Actor: ledger.Actor{Kind: "coordinator", ID: "routine"}, Type: ledger.DecisionRequested, Data: raw}); err != nil {
+					return nil, nil, err
+				}
+				updated, err := s.LoadCase(ctx, cid)
+				if err == nil {
+					err = s.syncRoutineIssue(ctx, updated)
+				}
+				return updated, &d, err
 			}
 		}
 	}
 
-	cleanErr := strings.TrimSpace(errMsg)
-	if cleanErr == "" {
-		cleanErr = strings.TrimSpace(rt.LastError)
-	}
-	if cleanErr == "" {
-		cleanErr = "실행 오류 발생"
-	}
 	shortErr := cleanErr
 	if idx := strings.IndexByte(shortErr, '\n'); idx >= 0 {
 		shortErr = strings.TrimSpace(shortErr[:idx])
@@ -896,12 +932,7 @@ func (s *Service) ProposeCaseForRoutineError(ctx context.Context, rt CompanionRo
 		fmt.Fprintf(&details, "- **연속 실패 횟수**: %d회\n", rt.ConsecutiveErrors)
 	}
 	fmt.Fprintf(&details, "\n### 오류 내용\n```\n%s\n```\n", cleanErr)
-	if excerpt := strings.TrimSpace(outputExcerpt); excerpt != "" {
-		if len(excerpt) > 1500 {
-			excerpt = excerpt[:1500] + "\n...(truncated)"
-		}
-		fmt.Fprintf(&details, "\n### 최근 출력 발췌\n```\n%s\n```\n", excerpt)
-	}
+	fmt.Fprintln(&details, evidenceLine)
 
 	maxMinutes := 60
 	maxCostUSD := 2.0
@@ -913,6 +944,7 @@ func (s *Service) ProposeCaseForRoutineError(ctx context.Context, rt CompanionRo
 	evidence := []string{
 		fmt.Sprintf("원본 루틴: %s (%s)", routineTitle, routineID),
 		fmt.Sprintf("오류 메시지: %s", shortErr),
+		evidenceLine,
 	}
 	if rt.LastRunAt != "" {
 		evidence = append(evidence, fmt.Sprintf("실행 시각: %s", rt.LastRunAt))
@@ -986,7 +1018,7 @@ func (s *Service) ProposeCaseForRoutineError(ctx context.Context, rt CompanionRo
 			Kind:             caseflow.KindCasePropose,
 			RiskTier:         caseflow.RiskLow,
 			BlockingCase:     false,
-			CaseProposal:     &caseflow.CaseProposalSpec{IssueIDs: nil, SuggestedSeat: suggestedSeat, SourceRoutineID: routineID, SourceRoutineRunID: c.SourceRoutineRunID, SourceRoutineTitle: routineTitle},
+			CaseProposal:     &caseflow.CaseProposalSpec{IssueIDs: []string{routineIssueID(c)}, SuggestedSeat: suggestedSeat, SourceRoutineID: routineID, SourceRoutineRunID: c.SourceRoutineRunID, SourceRoutineTitle: routineTitle},
 			Headline:         fmt.Sprintf("자율 루틴 오류 후속 케이스 제안 — %s", routineTitle),
 			BlockingImpact:   "확인 전까지 에이전트가 오류 조치 케이스를 시작하지 않고 대기합니다",
 			TriedAndEvidence: evidence,
@@ -1028,7 +1060,7 @@ func (s *Service) ProposeCaseForRoutineError(ctx context.Context, rt CompanionRo
 			return nil, nil, err
 		}
 		savedDec := c.Decisions[decID]
-		return c, &savedDec, nil
+		return c, &savedDec, s.syncRoutineIssue(ctx, c)
 	}
 	return nil, nil, errors.New("could not allocate unique case id for routine error proposal")
 }
@@ -1119,4 +1151,35 @@ func (s *Service) ActiveReleaseIDsForWorkspace(ctx context.Context, z zone.Zone,
 		out = append(out, rel.ReleaseID)
 	}
 	return out
+}
+
+// Bind a local issue to the proposal before any automatic issue triage can
+// create another case. Never publish a routine failure to an external connector.
+func routineIssueID(c *caseflow.Case) string {
+	return "ISS-RT-" + strings.ToUpper(sha256Hex([]byte(string(c.Zone) + "|" + c.WorkspaceID + "|" + c.ID))[:16])
+}
+
+func (s *Service) syncRoutineIssue(ctx context.Context, c *caseflow.Case) error {
+	id := routineIssueID(c)
+	issues, err := s.ListIssues(ctx, c.Zone)
+	if err != nil {
+		return err
+	}
+	if issue, ok := issues[id]; ok {
+		if issue.Zone != c.Zone || issue.WorkspaceID != c.WorkspaceID || issue.ActiveCaseID != c.ID || issue.ExternalRef != "" {
+			return errors.New("routine issue binding mismatch")
+		}
+		if issue.Body == c.Details {
+			return nil
+		}
+		issue.Body = c.Details
+		return s.UpdateIssue(ctx, issue)
+	}
+	// Legacy proposals have no bound issue and may contain old output excerpts.
+	for _, d := range c.Decisions {
+		if d.CaseProposal != nil && slices.Contains(d.CaseProposal.IssueIDs, id) {
+			return s.OpenIssue(ctx, delivery.Issue{IssueID: id, Title: c.Goal, Body: c.Details, Kind: "bug", Severity: delivery.SeverityMedium, Zone: c.Zone, WorkspaceID: c.WorkspaceID, ActiveCaseID: c.ID, Status: delivery.IssueInCase})
+		}
+	}
+	return nil
 }

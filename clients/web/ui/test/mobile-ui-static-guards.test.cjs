@@ -4,10 +4,11 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readAllConsoleCss } = require("./read-all-css.cjs");
 
 const uiRoot = path.resolve(__dirname, "..");
 const read = rel => fs.readFileSync(path.join(uiRoot, rel), "utf8");
-const consoleCss = read("shell-ui/src/main/webapp/console.css");
+const consoleCss = readAllConsoleCss(path.resolve(__dirname, ".."));
 
 function extractMaxWidthMediaBlocks(css) {
   const blocks = [];

@@ -55,6 +55,8 @@ func TestOptionalFeatureDependencies(t *testing.T) {
 	for pkg, want := range map[string]bool{
 		"internal/core/plugins/contract":                  true,
 		"internal/core/features/contracts":                true,
+		"internal/core/capability":                        true,
+		"internal/adapter/features":                       false,
 		"internal/core/delivery":                          true,
 		"internal/core/plugins/example":                   false,
 		"internal/core/features/contracts/implementation": false,

@@ -53,6 +53,7 @@
 | | `issue.opened` | 해당 구역 원장 (`issue_id`, `external_ref`, `external_url`, `external_pr_refs[]`, `external_pr_urls[]`, `title`, `kind`, `severity`, `status`, `feedback_ids[]`, `target_release_id`) |
 | | `issue.handling_set` | 운영자가 지정한 처리 유형. 빈 값이면 자동 분류로 복귀 (`issue_id`, `handling`) |
 | | `issue.updated` | 해당 구역 원장 (`issue_id`, `status`, `active_case_id`, `target_release_id`) |
+| | `stage.generic_changed` | secure 전역 원장. workspace_id와 id별 문서 검토·승인·승격 명령, expected_revision과 인증된 actor. 릴리즈 상태 변경 없음 |
 | | `release.planned` | 해당 구역 원장 (`release_id`, `version`, `freeze_date`, `release_date`, `test_schedule[]`, `deployment`) |
 | | `release.rerun_claimed` | secure 원장. 저장된 실패 대응 결정의 재실행을 한 번만 예약합니다. `decision_id`, `scope`는 실행 시작이나 성공을 증명하지 않습니다. |
 | | `release.test_updated` | 해당 구역 원장 (`release_id`, `milestone_id`, `status`, `artifact_uri`) |

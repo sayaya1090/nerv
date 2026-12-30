@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/adapter/features"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -40,15 +41,24 @@ func TestOnboardingV1(t *testing.T) {
 				}
 			}
 			before, _ := os.ReadFile(cfgPath)
-			server, err := NewServer(svc, st, Config{SessionToken: "mgr-tok", OpenToken: "other", UserFile: filepath.Join(state, "users.json"), ConfigPath: cfgPath, StateDir: state, EnableBootstrap: initial, AllowLoopbackConnectors: true})
+			reg, err := features.Builtins()
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.WithCapabilities(reg)
+			server, err := NewServer(svc, st, Config{Capabilities: reg, SessionToken: "mgr-tok", OpenToken: "other", UserFile: filepath.Join(state, "users.json"), ConfigPath: cfgPath, StateDir: state, EnableBootstrap: initial, AllowLoopbackConnectors: true})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer server.Close()
+			var revoke atomic.Bool
 			var calls atomic.Int32
 			var status atomic.Int32
 			gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
+				if revoke.Swap(false) {
+					reg.Unregister("stages")
+				}
 				if r.Method != "GET" {
 					t.Errorf("unexpected %s", r.Method)
 				}
@@ -122,6 +132,9 @@ func TestOnboardingV1(t *testing.T) {
 			plan["onboarding_version"] = 2
 			post(400, "error")
 			plan["onboarding_version"] = 1
+			stage["stage_kind"] = "generic"
+			post(400, "error")
+			delete(stage, "stage_kind")
 			for _, key := range []string{"verification_runners", "command"} {
 				stage[key] = []string{"go-test"}
 				post(400, "error")
@@ -132,6 +145,11 @@ func TestOnboardingV1(t *testing.T) {
 			delete(stage, "pr_usage")
 			post(200, "missing_field", "stages[0].pr_usage")
 			stage["pr_usage"] = "allowed"
+			delete(stage, "target_repo_id")
+			post(200, `"valid":false`, "missing_field", "stages[0].target_repo_id")
+			plan["dry_run"] = false
+			post(400, "error")
+			plan["dry_run"] = true
 			stage["target_repo_id"] = "elsewhere"
 			post(200, "scope_mismatch")
 			stage["target_repo_id"] = "catalog"
@@ -203,6 +221,15 @@ func TestOnboardingV1(t *testing.T) {
 				t.Fatal("dry-run or invalid apply wrote config")
 			}
 			plan["dry_run"] = false
+			stageDescriptor := reg.Catalog("workspace", nil)[3]
+			revoke.Store(true)
+			post(409, "stage dependencies changed")
+			if got, _ := os.ReadFile(cfgPath); !bytes.Equal(before, got) {
+				t.Fatal("registration change persisted partial configuration")
+			}
+			if err := reg.Register(stageDescriptor); err != nil {
+				t.Fatal(err)
+			}
 			post(200, `"provisioned":true`, `"onboarding_version":1`, `"readiness":"blocked"`, "required_check_missing")
 			cfg, err := config.Load(cfgPath)
 			if err != nil {

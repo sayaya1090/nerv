@@ -3,9 +3,10 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readAllConsoleCss } = require("./read-all-css.cjs");
 const test = require('node:test');
 
-const css = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/console.css'), 'utf8')
+const css = readAllConsoleCss(path.resolve(__dirname, ".."))
   .replace(/\/\*[\s\S]*?\*\//g, '');
 const hosts = ['workload-range-toggle', 'workload-range-btn', 'workload-mobile-filter-btn',
   'issue-handling-chip', 'issue-bulk-mode-chip', 'ms-label-chip'];

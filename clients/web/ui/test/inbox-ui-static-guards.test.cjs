@@ -10,6 +10,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readAllConsoleCss } = require("./read-all-css.cjs");
 const { readModuleJava } = require('./_java_module_reader.cjs');
 
 const uiRoot = path.resolve(__dirname, '..');
@@ -47,7 +48,7 @@ test('Inbox renders self-contained decision_contexts brief with release, cases, 
   assert.match(src, /values\(ctxObj, "todos"\)/);
   assert.match(src, /values\(ctxObj, "pull_requests"\)/);
 
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = readAllConsoleCss(path.resolve(__dirname, ".."));
   assert.match(css, /\.inbox-context-brief\s*\{/);
   assert.match(css, /\.inbox-ctx-stage-chip\.is-passed\s*\{/);
   assert.match(css, /\.inbox-ctx-path-chip\s*\{/);

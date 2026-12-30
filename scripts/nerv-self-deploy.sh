@@ -5,6 +5,7 @@
 # or Linux systemd --user .path unit) so restarting NERV never kills the updater.
 #
 # Usage:
+#   scripts/nerv-self-deploy.sh check-recovery --bin-dir DIR
 #   scripts/nerv-self-deploy.sh run [--dry-run]
 #   scripts/nerv-self-deploy.sh --install [--state-dir DIR] [--service-label LABEL]
 #   scripts/nerv-self-deploy.sh --uninstall [--state-dir DIR]
@@ -22,12 +23,33 @@ NERV_HEALTH_TIMEOUT="${NERV_HEALTH_TIMEOUT:-30}"
 NERV_BIN_DIR="${NERV_BIN_DIR:-}"
 NERV_HEALTH_URL_OPT="${NERV_HEALTH_URL:-}"
 NERV_ENV_FILE="${NERV_ENV_FILE:-}"
+BACKUP_SHA256=""
+guard_pair() (
+  # Scope the approved value to the guard. Never source web.env or pass it to builds.
+  if [[ "$NERV_SERVICE_LABEL" == io.nerv.magi-nerv-web && "$(uname -s)" == Darwin ]]; then
+    local pin
+    pin="$(python3 -I "${SELF_SCRIPT%/*}/self_deploy_guard.py" wrapper-pin)" || return 1
+    if [[ -n "$pin" ]]; then
+      export NERV_LAUNCHD_WRAPPER_SHA256="$pin"
+    fi
+  fi
+  python3 -I "${SELF_SCRIPT%/*}/self_deploy_guard.py" "$1" "$2" "$NERV_SERVICE_LABEL" "$NERV_SYSTEMD_UNIT" "$3" "$4" "$5"
+)
+
 CLEANUP_LOCK_DIR=""
 CLEANUP_RUNNING_FILE=""
 
 usage() {
   cat <<EOF
 Usage:
+  $(basename "$0") check-service --bin-dir DIR [--service-label LABEL] [--systemd-unit UNIT]
+  $(basename "$0") prepare-baseline --bin-dir DIR [--service-label LABEL] [--systemd-unit UNIT]
+    Writes a separate pre-deployment backup. Requires NERV_RELEASE_ID, NERV_CANDIDATE_SHA,
+    NERV_INSTALLED_CLI_SHA256 and NERV_INSTALLED_WEB_SHA256 from trusted records.
+  $(basename "$0") check-baseline --bin-dir DIR [--service-label LABEL] [--systemd-unit UNIT]
+    Requires the same release and candidate plus NERV_BACKUP_MANIFEST_SHA256 from prepare-baseline.
+  $(basename "$0") check-recovery --bin-dir DIR [--service-label LABEL] [--systemd-unit UNIT]
+    Requires NERV_RELEASE_ID, NERV_CANDIDATE_SHA and NERV_BACKUP_MANIFEST_SHA256 from deployment evidence.
   $(basename "$0") run [--dry-run] [--state-dir DIR] [--service-label LABEL] [--systemd-unit UNIT] [--bin-dir DIR] [--health-url URL] [--env-file FILE]
   $(basename "$0") --install [--state-dir DIR] [--service-label LABEL] [--systemd-unit UNIT]
   $(basename "$0") --uninstall [--state-dir DIR]
@@ -36,6 +58,8 @@ Usage:
 Environment overrides:
   NERV_SELF_DEPLOY_DIR     Directory containing self-deploy.trigger.json & receipt (default: \${NERV_STATE_DIR:-~/.nerv}/self-deploy)
   NERV_SERVICE_LABEL       macOS launchd label of the NERV server (default: dev.sayaya.nerv)
+  NERV_LAUNCHD_WRAPPER_SHA256  Trusted digest for io.nerv.magi-nerv-web run-foreground only
+  NERV_ARCHIVE_LEGACY_BACKUP   Set to 1 for one approved deployment to archive unreceipted .prev files
   NERV_SYSTEMD_UNIT        Linux systemd --user unit of the NERV server (default: nerv.service)
   NERV_BIN_DIR             Directory holding installed nerv and nerv-web binaries (default: dirname of nerv binary or ~/.local/bin)
   NERV_HEALTH_URL          Healthcheck URL override (default: derived from --env-file or http://127.0.0.1:8080/healthz)
@@ -43,7 +67,7 @@ Environment overrides:
   NERV_HEALTH_TIMEOUT      Seconds to wait for /healthz after restart (default: 30)
   NERV_SKIP_UI_BUILD       Set to 1 to always skip Gradle assembleConsole during build
   NERV_FORCE_UI_BUILD      Set to 1 to force Gradle assembleConsole even when clients/web/ui/ is unchanged
-  NERV_BUILD_CMD           Optional custom build command (receives REPO_DIR, BINARY_PATH, BINARY_NEW, BIN_DIR)
+  NERV_BUILD_CMD           Optional custom build command (must produce BINARY_NEW and WEB_BINARY_NEW)
   NERV_RESTART_CMD         Optional custom restart command (overrides launchctl/systemctl)
 EOF
   exit 1
@@ -80,7 +104,7 @@ write_receipt() {
   local target_candidate_sha="${13:-$sha}"
 
   local tmp="${receipt_file}.tmp.$$"
-  python3 - "$tmp" "$trigger_id" "$release_id" "$milestone_id" "$version" "$sha" "$target_candidate_sha" "$status" "$rolled_back" "$err_msg" "$started_at" "$finished_at" "$log_file" <<'PY'
+  NERV_PAIR_DIGEST="$BACKUP_SHA256" python3 - "$tmp" "$trigger_id" "$release_id" "$milestone_id" "$version" "$sha" "$target_candidate_sha" "$status" "$rolled_back" "$err_msg" "$started_at" "$finished_at" "$log_file" <<'PY'
 import json, os, sys
 tmp, tid, rid, mid, ver, sha, cand_sha, status, rb, err, st, fn, log_path = sys.argv[1:14]
 log_tail = ""
@@ -106,6 +130,8 @@ payload = {
     "finished_at": fn,
     "log_tail": log_tail,
 }
+if os.environ["NERV_PAIR_DIGEST"]:
+    payload["backup_manifest_sha256"] = os.environ["NERV_PAIR_DIGEST"]
 os.makedirs(os.path.dirname(os.path.abspath(tmp)), exist_ok=True)
 with open(tmp, "w", encoding="utf-8") as f:
     json.dump(payload, f, ensure_ascii=False, indent=2)
@@ -115,6 +141,7 @@ PY
 }
 
 do_restart() {
+  guard_pair service "$1" "" "" "" || return 1
   if [[ -n "${NERV_RESTART_CMD:-}" ]]; then
     bash -c "$NERV_RESTART_CMD"
     return $?
@@ -270,6 +297,9 @@ run_deploy() {
     local rolled_back="${2:-false}"
     local actual_sha="${3:-$candidate_sha}"
     log "ERROR: ${err_msg}"
+    if [[ -n "$BACKUP_SHA256" ]]; then
+      log "Recovery evidence release=$release_id candidate=$actual_sha backup_manifest_sha256=$BACKUP_SHA256"
+    fi
     write_receipt "$receipt_file" "$trigger_id" "$release_id" "$milestone_id" "$version" "$actual_sha" "failed" "$rolled_back" "$err_msg" "$started_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$run_log" "${candidate_sha:-$actual_sha}"
     exit 1
   }
@@ -281,6 +311,18 @@ run_deploy() {
   fi
   if [[ -z "$binary_path" ]]; then
     fail_deploy "missing binary_path in trigger" "false" ""
+  fi
+
+  if [[ "$dry_run" != "1" ]]; then
+    # Reconciliation consumes the receipt, not the detached process's stderr.
+    # Only forward a single guard diagnostic, never a traceback or success output.
+    local diagnostic
+    if ! diagnostic="$(guard_pair service "$binary_path" "" "" "" 2>&1)"; then
+      if [[ "$diagnostic" != "recovery blocked: "* || "$diagnostic" == *$'\n'* || "$diagnostic" == *$'\r'* ]]; then
+        diagnostic="check service registration and permissions before deployment"
+      fi
+      fail_deploy "$diagnostic"
+    fi
   fi
 
   # 1. Git fetch & align HEAD with target branch (release_branch or main) / candidate_sha
@@ -334,11 +376,9 @@ run_deploy() {
   bin_dir="$(dirname "$binary_path")"
   mkdir -p "$bin_dir"
   local binary_new="${binary_path}.new"
-  local binary_prev="${binary_path}.prev"
   local build_web="0"
   local web_binary_path="${bin_dir}/nerv-web"
   local web_binary_new="${web_binary_path}.new"
-  local web_binary_prev="${web_binary_path}.prev"
   if [[ -z "${NERV_BUILD_CMD:-}" && -d "${repo_dir}/cmd/nerv-web" && "$binary_path" != "$web_binary_path" ]]; then
     build_web="1"
   fi
@@ -346,7 +386,7 @@ run_deploy() {
 
   log "Step 2/5: building new NERV binaries (nerv -> ${binary_new}$([[ "$build_web" == "1" ]] && printf ', nerv-web -> %s' "$web_binary_new"))"
   if [[ -n "${NERV_BUILD_CMD:-}" ]]; then
-    if ! REPO_DIR="$repo_dir" BIN_DIR="$bin_dir" BINARY_PATH="$binary_path" BINARY_NEW="$binary_new" bash -c "$NERV_BUILD_CMD" >> "$run_log" 2>&1; then
+    if ! WEB_BINARY_NEW="$web_binary_new" REPO_DIR="$repo_dir" BIN_DIR="$bin_dir" BINARY_PATH="$binary_path" BINARY_NEW="$binary_new" bash -c "$NERV_BUILD_CMD" >> "$run_log" 2>&1; then
       rm -f "$binary_new"
       fail_deploy "custom build command failed" "false" "$actual_sha"
     fi
@@ -401,49 +441,43 @@ run_deploy() {
   if [[ ! -x "$binary_new" ]]; then
     fail_deploy "built binary not executable: ${binary_new}" "false" "$actual_sha"
   fi
-  if [[ "$build_web" == "1" && ! -x "$web_binary_new" ]]; then
+  if [[ -n "${NERV_BUILD_CMD:-}" && -x "$web_binary_new" ]]; then
+    build_web="1"
+  fi
+  if [[ "$build_web" != "1" || ! -x "$web_binary_new" ]]; then
     rm -f "$binary_new" "$web_binary_new"
     fail_deploy "built binary not executable: ${web_binary_new}" "false" "$actual_sha"
   fi
 
   # 3. Backup previous binaries and atomically swap
   log "Step 3/5: backing up previous binaries and swapping atomically"
-  local had_prev="0"
-  if [[ -f "$binary_path" ]]; then
-    cp -p "$binary_path" "$binary_prev"
-    had_prev="1"
+  if ! BACKUP_SHA256="$(guard_pair backup "$binary_path" "$release_id" "$actual_sha" "")"; then
+    fail_deploy "previous CLI/web pair or service could not be verified" false "$actual_sha"
   fi
-  local had_web_prev="0"
-  if [[ "$build_web" == "1" && -f "$web_binary_path" ]]; then
-    cp -p "$web_binary_path" "$web_binary_prev"
-    had_web_prev="1"
-  fi
-  mv -f "$binary_new" "$binary_path"
-  if [[ "$build_web" == "1" ]]; then
-    mv -f "$web_binary_new" "$web_binary_path"
-  fi
+  log "Backup receipt release=$release_id candidate=$actual_sha backup_manifest_sha256=$BACKUP_SHA256"
 
   rollback_binaries() {
-    local restored="0"
-    if [[ "$had_prev" == "1" && -f "$binary_prev" ]]; then
-      cp -p "$binary_prev" "$binary_path"
-      restored="1"
-    fi
-    if [[ "$build_web" == "1" && "$had_web_prev" == "1" && -f "$web_binary_prev" ]]; then
-      cp -p "$web_binary_prev" "$web_binary_path"
-      restored="1"
-    fi
-    [[ "$restored" == "1" ]]
+    guard_pair restore "$binary_path" "$release_id" "$actual_sha" "$BACKUP_SHA256" >> "$run_log" 2>&1
   }
+
+  if ! mv -f "$binary_new" "$binary_path"; then
+    fail_deploy "CLI replacement failed" false "$actual_sha"
+  fi
+  if [[ "$build_web" == "1" ]] && ! mv -f "$web_binary_new" "$web_binary_path"; then
+    if rollback_binaries; then
+      fail_deploy "web replacement failed; prior pair restored" true "$actual_sha"
+    fi
+    fail_deploy "web replacement failed; recovery blocked, inspect pair" false "$actual_sha"
+  fi
 
   # 4. Independent OS service restart
   log "Step 4/5: restarting NERV via independent OS service manager (label=${NERV_SERVICE_LABEL})"
-  if ! do_restart >> "$run_log" 2>&1; then
+  if ! do_restart "$binary_path" >> "$run_log" 2>&1; then
     if rollback_binaries; then
-      do_restart >> "$run_log" 2>&1 || true
+      do_restart "$binary_path" >> "$run_log" 2>&1 || fail_deploy "previous files restored but restart failed; check service" true "$actual_sha"
       fail_deploy "service restart failed; rolled back to previous binaries" "true" "$actual_sha"
     fi
-    fail_deploy "service restart failed" "false" "$actual_sha"
+    fail_deploy "service restart failed; recovery blocked, inspect service and backup pair" "false" "$actual_sha"
   fi
 
   # 5. Healthcheck + automatic rollback on failure
@@ -451,13 +485,15 @@ run_deploy() {
   if ! wait_healthz "$health_url"; then
     log "Healthcheck failed at ${health_url}; rolling back!"
     if rollback_binaries; then
-      do_restart >> "$run_log" 2>&1 || true
+      do_restart "$binary_path" >> "$run_log" 2>&1 || fail_deploy "previous files restored but restart failed; check service" true "$actual_sha"
       fail_deploy "healthcheck failed at ${health_url}; rolled back to previous binaries" "true" "$actual_sha"
     fi
-    fail_deploy "healthcheck failed at ${health_url} (no previous binary to roll back)" "false" "$actual_sha"
+    fail_deploy "healthcheck failed at ${health_url} (recovery blocked, inspect service and backup pair)" "false" "$actual_sha"
   fi
 
-  log "Self-deploy succeeded! version=${version} sha=${actual_sha}"
+  guard_pair healthy "$binary_path" "$release_id" "$actual_sha" "$BACKUP_SHA256" ||
+    fail_deploy "healthcheck passed but deployment pair or receipt could not be verified" false "$actual_sha"
+  log "Self-deploy succeeded! version=${version} sha=${actual_sha} backup_manifest_sha256=$BACKUP_SHA256"
   write_receipt "$receipt_file" "$trigger_id" "$release_id" "$milestone_id" "$version" "$actual_sha" "passed" "false" "" "$started_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$run_log"
 }
 
@@ -467,6 +503,12 @@ install_watcher() {
   local log_path="${SELF_DEPLOY_DIR}/watcher.log"
 
   if [[ "$(uname -s)" == "Darwin" ]]; then
+    local wrapper_env=""
+    if [[ -n "${NERV_LAUNCHD_WRAPPER_SHA256:-}" ]]; then
+      [[ "$NERV_LAUNCHD_WRAPPER_SHA256" =~ ^[0-9a-f]{64}$ && "$NERV_SERVICE_LABEL" == io.nerv.magi-nerv-web ]] ||
+        { echo "invalid launchd wrapper profile" >&2; return 1; }
+      wrapper_env="<key>NERV_LAUNCHD_WRAPPER_SHA256</key><string>$NERV_LAUNCHD_WRAPPER_SHA256</string>"
+    fi
     mkdir -p "${HOME}/Library/LaunchAgents"
     cat > "$LAUNCHD_PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -488,6 +530,7 @@ install_watcher() {
     <string>${SELF_DEPLOY_DIR}</string>
     <key>NERV_SERVICE_LABEL</key>
     <string>${NERV_SERVICE_LABEL}</string>
+    ${wrapper_env}
   </dict>
   <key>WatchPaths</key>
   <array>
@@ -586,6 +629,17 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$cmd" in
+  check-service|check-recovery|prepare-baseline|check-baseline)
+    [[ -n "$NERV_BIN_DIR" ]] || { echo "set --bin-dir explicitly" >&2; exit 1; }
+    if [[ "$cmd" == "check-service" ]]; then
+      guard_pair service "${NERV_BIN_DIR%/}/nerv" "" "" ""
+    elif [[ "$cmd" == "prepare-baseline" || "$cmd" == "check-baseline" ]]; then
+      [[ "$dry_run" == 0 ]] || { echo "unsupported --dry-run" >&2; exit 1; }
+      guard_pair "$cmd" "${NERV_BIN_DIR%/}/nerv" "${NERV_RELEASE_ID:-}" "${NERV_CANDIDATE_SHA:-}" "${NERV_BACKUP_MANIFEST_SHA256:-}"
+    else
+      guard_pair check "${NERV_BIN_DIR%/}/nerv" "${NERV_RELEASE_ID:-}" "${NERV_CANDIDATE_SHA:-}" "${NERV_BACKUP_MANIFEST_SHA256:-}"
+    fi
+    ;;
   run) run_deploy "$dry_run" ;;
   --install|install) install_watcher ;;
   --uninstall|uninstall) uninstall_watcher ;;

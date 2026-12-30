@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -259,6 +260,15 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 	}
 
 	cfgPath := s.effectiveConfigPath()
+	var original []byte
+	var readErr error
+	if v1 && !plan.DryRun {
+		original, readErr = os.ReadFile(cfgPath)
+		if readErr != nil && !os.IsNotExist(readErr) {
+			writeJSONError(w, 500, "cannot read configuration")
+			return
+		}
+	}
 	existing, loadErr := config.Load(cfgPath)
 	if loadErr != nil && !os.IsNotExist(loadErr) {
 		writeJSONError(w, http.StatusInternalServerError, "failed to load existing runtime configuration")
@@ -554,6 +564,9 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 			result.ProjectID = pid
 			result.Approved = []string{}
 			code, field := stageConfigCheck(project, nextCfg, hasJoinPeer, seenStages[pid])
+			if code == "" && app.CheckStageCapabilities(s.capabilities, project.RepoID, nextCfg.Repos[project.RepoID] != "") != nil {
+				code, field = "policy_conflict", "target_repo_id"
+			}
 			seenStages[pid] = true
 			if existing != nil {
 				if _, exists := existing.Projects[pid]; exists {
@@ -617,6 +630,15 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		}
 	}
 	if v1 {
+		if allOK {
+			for i, result := range results {
+				p := bundle.Projects[result.ProjectID]
+				if app.CheckStageCI(s.capabilities, p, bundle.Workspaces[wsID], bundle.Connectors[p.CIConnector]) != nil {
+					results[i].report(i, stageDiagnostic{"policy_conflict", "fail", "ci_connector", "자동 관문에 필요한 커넥터 기능과 권한을 확인하세요."})
+					allOK = false
+				}
+			}
+		}
 		if !allOK && !plan.DryRun {
 			writeJSONError(w, http.StatusBadRequest, "invalid onboarding configuration")
 			return
@@ -692,6 +714,25 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		s.svc.WithProjects(projMap)
 	}
 
+	if v1 {
+		if (isInitial && (!s.IsSetupRequired() || !s.verifySetupToken(r.Header.Get(setupTokenHeader)))) ||
+			(!isInitial && s.authenticate(r) != privSecureManager) {
+			writeJSONError(w, 403, "authorization changed")
+			return
+		}
+		for _, stage := range plan.Stages {
+			id := strings.TrimSpace(stage.TargetRepoID)
+			if app.CheckStageCapabilities(s.capabilities, id, validatedCfg.Repos[id] != "" && slices.Contains(validatedCfg.Workspaces[wsID].Repositories, id)) != nil {
+				writeJSONError(w, 409, "stage dependencies changed")
+				return
+			}
+		}
+		latest, err := os.ReadFile(cfgPath)
+		if (err != nil && !os.IsNotExist(err)) || os.IsNotExist(err) != os.IsNotExist(readErr) || !bytes.Equal(original, latest) {
+			writeJSONError(w, 409, "configuration changed")
+			return
+		}
+	}
 	if err := config.SaveAtomic(cfgPath, validatedCfg); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to persist nerv.toml")
 		return

@@ -1,0 +1,54 @@
+{
+  "contract_version": 1,
+  "packages": {
+    "releases": {
+      "css_path": "/packages/releases/bundle.css",
+      "css_hash": "e44d082f58a3",
+      "css_bytes": 40739,
+      "esm_path": "/packages/releases/bundle.mjs",
+      "esm_hash": "858970383e88",
+      "esm_bytes": 8514
+    },
+    "cases": {
+      "css_path": "/packages/cases/bundle.css",
+      "css_hash": "580d8443c5b8",
+      "css_bytes": 74785
+    },
+    "settings": {
+      "css_path": "/packages/settings/bundle.css",
+      "css_hash": "5cfda9610d3d",
+      "css_bytes": 18608,
+      "bundle_path": "/packages/settings/bundle.js",
+      "js_hash": "5bc1564ea4e0",
+      "js_bytes": 38314
+    },
+    "projects": {
+      "css_path": "/packages/projects/bundle.css",
+      "css_hash": "ade136320706",
+      "css_bytes": 12152
+    },
+    "onboarding": {
+      "css_path": "/packages/onboarding/bundle.css",
+      "css_hash": "710254a0615c",
+      "css_bytes": 54152,
+      "bundle_path": "/packages/onboarding/bundle.js",
+      "js_hash": "e5385c50086a",
+      "js_bytes": 15529
+    },
+    "repo": {
+      "esm_path": "/packages/repo/bundle.mjs",
+      "esm_hash": "ab33059295f8",
+      "esm_bytes": 7299
+    },
+    "connector": {
+      "esm_path": "/packages/connector/bundle.mjs",
+      "esm_hash": "90b701bb4dba",
+      "esm_bytes": 7074
+    },
+    "stages": {
+      "esm_path": "/packages/stages/bundle.mjs",
+      "esm_hash": "004c2e5f5959",
+      "esm_bytes": 8393
+    }
+  }
+}

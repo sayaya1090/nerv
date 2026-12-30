@@ -73,3 +73,33 @@ assert.deepEqual(payload([custom]), base);
 assert.deepEqual(ids(both.filter(x=>x.id!==custom.id)), ['repo']);
 assert.deepEqual(payload(both), {...base,repos:draft.repos});
 console.log('PASS 6/4/2, empty, repo, dependent registration/drop/removal, v1 allowlist, metadata, permissions, stages');
+
+// #1258 wire metadata must survive the #1221 catalog reader without leaking
+// provider state into either existing onboarding submission.
+const wire = require('./capability-v1.json');
+for (const response of [wire.catalog, wire.preview, wire.save, wire.blocked]) {
+  assert.deepEqual(ids(response.features), ['repo']);
+  for (const mode of ['initial', 'workspace']) {
+    for (const dry of [true, false]) {
+      assert.deepEqual(payload(response.features, dry, mode), payload([repo], dry, mode));
+    }
+  }
+}
+const providers = require('./capability-providers-v1.json');
+const catalog = [repo, ...providers];
+const grantedPermissions = ['repository.read', 'pull_request.write'];
+const accepted = model.normalizeOnboardingFeatureCatalog(catalog, {grantedPermissions});
+assert.deepEqual(Array.from(accepted.features, f => f.id),
+  ['repo', 'example.github', 'example.gitlab', 'example.pr']);
+const selected = Object.fromEntries(catalog.map(f => [f.id, true]));
+for (const mode of ['initial', 'workspace']) {
+  for (const dry_run of [true, false]) {
+    const body = model.buildOnboardingApiPayload(
+      {...draft, dry_run, 'example.pr': {enabled:true}}, selected, mode, 'standalone', accepted.features);
+    assert.deepEqual(JSON.parse(JSON.stringify(body)), payload([repo], dry_run, mode));
+  }
+}
+console.log('PASS GitHub/GitLab and PR examples, initial/workspace v1 dry run and save isolation');
+assert.equal(wire.updated.revision, wire.save.revision);
+assert.equal(wire.legacy.contract_version, undefined);
+console.log('PASS capability v1 examples, preview/save payload isolation, revision');

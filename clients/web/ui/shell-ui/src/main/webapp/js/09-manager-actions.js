@@ -336,6 +336,7 @@
   const managerActionQueue = [];
   let activeManagerActionKey = "";
   let managerActionNeedsRefresh = false;
+  let managerActionSeq = 0;
   async function postManagerAction(path, body, opts = {}) {
     const allowed = opts.workspaceAdmin ? (workspaceRole === "admin" && zone === "secure")
       : opts.workspaceCreate ? ["operator","admin"].includes(workspaceRole)
@@ -349,8 +350,12 @@
     const actionKey = (opts.method || "POST") + " " + path + "\n" + rawBody;
     if (submitting) {
       if (opts.queueable) {
-        const dup = actionKey === activeManagerActionKey || managerActionQueue.some(item => item.actionKey === actionKey);
+        const lastKey = managerActionQueue.length > 0
+          ? managerActionQueue[managerActionQueue.length - 1].actionKey
+          : activeManagerActionKey;
+        const dup = actionKey === lastKey;
         if (!dup) {
+          managerActionSeq++;
           managerActionQueue.push({path, body, rawBody, actionKey, opts, queuedEpoch: epoch});
         }
         return;
@@ -360,6 +365,7 @@
     }
     const current = epoch;
     const startPath = location.pathname;
+    const myActionSeq = ++managerActionSeq;
     // Clear dirty-form guard immediately when a save/submit action starts so
     // synchronous post-submit Host.go(...) calls (e.g. planRelease, saveProject)
     // are not falsely blocked by the unsaved-changes confirmation modal.
@@ -389,7 +395,7 @@
         if (opts.nonBlockingRefresh) {
           if (managerActionQueue.length === 0) {
             managerActionNeedsRefresh = false;
-            refresh(opts.loudRefresh ? {} : {silent: true})
+            refresh(opts.loudRefresh ? {nonBlocking: true, actionSeq: myActionSeq} : {silent: true, nonBlocking: true, actionSeq: myActionSeq})
               .then(() => { if (current === epoch) clearFormDirty(); })
               .catch(() => {});
           } else {

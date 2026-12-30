@@ -58,6 +58,7 @@ function makeMockElement(tag = "div") {
 }
 
 function loadVisibilityRuntime(overrides = {}) {
+  const modelSrc = read("clients/web/ui/shell-ui/src/main/webapp/js/47-agent-dock-model.js");
   const src = read("clients/web/ui/shell-ui/src/main/webapp/js/48-agent-dock-render.js");
   const start = src.indexOf("// --- CASE-NERV-738:");
   const end = src.indexOf("if (typeof window !== \"undefined\") {", start);
@@ -102,7 +103,8 @@ function loadVisibilityRuntime(overrides = {}) {
   }, overrides);
 
   vm.runInNewContext(
-    `${src.slice(start, end)}
+    `${modelSrc}
+    ${src.slice(start, end)}
     this.patchStageStrip = patchStageStrip;
     this.syncDockFactsBar = syncDockFactsBar;
     this.syncGlobalTurnbar = syncGlobalTurnbar;
@@ -230,8 +232,8 @@ test("CASE-NERV-738: HTML, CSS, GWT bridge, CaseDetailPanel, and KO/EN i18n are 
   assert.match(html, /id="dock-open-inbox-drawer-btn"/);
   assert.match(hostJava, /public static native void patchStageStrip\(/);
   assert.match(hostJava, /public static native void setCaseTurnActive\(/);
-  assert.match(detailJava, /Host\.patchStageStrip\(/);
-  assert.match(detailJava, /Host\.setCaseTurnActive\(/);
+  assert.match(detailJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.patchStageStrip\(/);
+  assert.match(detailJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.setCaseTurnActive\(/);
   assert.match(consoleJs, /function patchStageStrip\(/);
   assert.match(consoleCss, /\.global-turnbar\s*\{/);
   assert.match(consoleCss, /\.nerv-stage-strip\s*\{/);

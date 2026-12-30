@@ -24,6 +24,17 @@ import java.util.List;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Settings implements EntryPoint {
+    final SettingsGateway gateway;
+    static SettingsGateway currentGateway = new HostSettingsGateway();
+
+    public Settings() {
+        this(new HostSettingsGateway());
+    }
+
+    Settings(SettingsGateway gateway) {
+        this.gateway = gateway != null ? gateway : new HostSettingsGateway();
+        currentGateway = this.gateway;
+    }
     String lastDoctorJson = "";
     boolean doctorLoading = false;
     String activeTab = "";
@@ -34,7 +45,7 @@ public class Settings implements EntryPoint {
 
     @Override
     public void onModuleLoad() {
-        Host.register("settings", this::render);
+        Settings.currentGateway.register("settings", this::render);
     }
 
     private void render(String source, String detail) {
@@ -49,7 +60,7 @@ public class Settings implements EntryPoint {
             HTMLElement backBtn = add(crumb, "md-text-button", Labels.t("settings.s051", "이전 운영 화면으로 돌아가기"));
             backBtn.className = "crumb-back";
             Icons.slot(backBtn, "icon", Icons.ARROW_LEFT);
-            backBtn.addEventListener("click", evt -> Host.goBack());
+            backBtn.addEventListener("click", evt -> Settings.currentGateway.goBack());
         }, "crumb");
 
         String zoneStr = str(payload, "zone");
@@ -67,8 +78,11 @@ public class Settings implements EntryPoint {
                 if ("admin".equals(str(payload, "workspace_role"))) authPanel.renderMembershipForm(payload);
             }, fields(payload, "workspace_id", "workspace_role", "node_admin", "issuer"));
             if (canAdminWs) {
+                panel("settings-capabilities", () -> renderCapabilitiesPanel(zoneStr, wsScopeId, true), "cap", zoneStr, wsScopeId, true);
                 panel("settings-ws-resources", () -> nodeConfigPanel.renderWorkspaceConfigPanel(wsScopeId), "ws-res", wsScopeId, canAdminWs);
                 panel("settings-ws-peers", () -> peersPanel.renderPeerPairingPanel(wsScopeId), "ws-peers", wsScopeId, canAdminWs);
+            } else {
+                panel("settings-capabilities", () -> renderCapabilitiesPanel(zoneStr, wsScopeId, false), "cap", zoneStr, wsScopeId, false);
             }
             boolean canRunWsScheduler = bool(payload, "can_manage_workspace_scheduler") || canAdminWs;
             if (obj(payload, "scheduler_status") != null) {
@@ -88,9 +102,10 @@ public class Settings implements EntryPoint {
                 if (isManagerSession) {
                     HTMLElement foot = add(note, "footer", "");
                     actionWithIcon(foot, Labels.t("settings.s052", "Secure 관리자 구역으로 전환"),
-                            () -> Host.switchZone("secure"), true, Icons.SHIELD_CHECK_SOLID, false).id = "switch-secure-settings-btn";
+                            () -> Settings.currentGateway.switchZone("secure"), true, Icons.SHIELD_CHECK_SOLID, false).id = "switch-secure-settings-btn";
                 }
             }, zoneStr, tierStr, isManagerSession);
+            panel("settings-capabilities", () -> renderCapabilitiesPanel(zoneStr, "", false), "cap-viewer", zoneStr);
             panel("settings-display", () -> renderDisplayPreferencesPanel(zoneStr, tierStr), zoneStr, tierStr);
             bindLivePreferencesAndSession();
             return;
@@ -100,6 +115,7 @@ public class Settings implements EntryPoint {
             activeTab = loadInitialSettingsTab();
         }
         panel("settings-tabs", this::renderCategoryTabs, "tabs", activeTab);
+        panel("settings-capabilities", () -> renderCapabilitiesPanel(zoneStr, "", canManage), "cap", zoneStr, canManage);
         panel("settings-doctor", doctorPanel::renderDoctorPanel, "doctor", canManage);
         panel("settings-scheduler", () -> doctorPanel.renderBackgroundSchedulerPanel(payload, canManage),
                 stableFields(payload, "scheduler_status", "can_manage"));
@@ -114,13 +130,42 @@ public class Settings implements EntryPoint {
         applySettingsTabVisibility(activeTab);
     }
 
+    private void renderCapabilitiesPanel(String zoneStr, String wsId, boolean canManage) {
+        HTMLElement section = add(root(), "section", "");
+        section.id = "settings-capabilities-panel";
+        section.className = "flow-panel settings-capabilities-panel";
+        section.setAttribute("data-zone", zoneStr == null ? "" : zoneStr);
+        section.setAttribute("data-workspace-id", wsId == null ? "" : wsId);
+        section.setAttribute("data-can-manage", canManage ? "true" : "false");
+        if (canManage && "secure".equals(zoneStr)) {
+            HTMLElement packages = add(section, "section", "");
+            mountPackages(packages, wsId == null ? "" : wsId);
+        }
+        HTMLElement features = add(section, "div", "");
+        mountCapabilitiesPanel(features, zoneStr == null ? "" : zoneStr, wsId == null ? "" : wsId, canManage);
+    }
+
+    private static native void mountPackages(HTMLElement container, String workspaceId) /*-{
+        if ($wnd.NervPackageManagement) $wnd.NervPackageManagement.mount(container, workspaceId);
+    }-*/;
+
+    private static native void mountCapabilitiesPanel(HTMLElement container, String zoneStr, String wsId, boolean canManage) /*-{
+        if ($wnd.NervSettingsCapabilities && typeof $wnd.NervSettingsCapabilities.mount === "function") {
+            $wnd.NervSettingsCapabilities.mount(container, {
+                zone: zoneStr,
+                workspaceId: wsId,
+                canManage: canManage
+            });
+        }
+    }-*/;
+
     private void bindLivePreferencesAndSession() {
         SubscriptionBag pageBag = SubscriptionBag.forCurrentPage();
         Observable<JsPropertyMap<Object>> prefs$ = Live.prefs();
         if (prefs$ != null) {
-            pageBag.add(prefs$.subscribe(p -> Host.syncPreferenceControls()));
+            pageBag.add(prefs$.subscribe(p -> Settings.currentGateway.syncPreferenceControls()));
         } else {
-            Host.syncPreferenceControls();
+            Settings.currentGateway.syncPreferenceControls();
         }
         Observable<JsPropertyMap<Object>> session$ = Live.session();
         if (session$ != null) {
@@ -233,6 +278,7 @@ public class Settings implements EntryPoint {
             }
         }
         var map = {
+            "settings-capabilities": ["core", "resources"],
             "settings-doctor": ["core"],
             "settings-scheduler": ["core"],
             "settings-runtime": ["core", "resources"],
@@ -302,10 +348,10 @@ public class Settings implements EntryPoint {
         langSelect.className = "lang-select";
         langSelect.setAttribute("label", Labels.t("settings.s008", "표시 언어"));
         Icons.slot(langSelect, "leading-icon", Icons.GLOBE);
-        String curLang = Host.getLang();
+        String curLang = Settings.currentGateway.getLang();
         appendOption(langSelect, "ko", "한국어", !"en".equals(curLang));
         appendOption(langSelect, "en", "English", "en".equals(curLang));
-        langSelect.addEventListener("change", evt -> Host.setLang(fieldValue(langSelect)));
+        langSelect.addEventListener("change", evt -> Settings.currentGateway.setLang(fieldValue(langSelect)));
         grid.appendChild(langSelect);
 
         HTMLElement themeWrap = add(grid, "div", "");
@@ -322,14 +368,14 @@ public class Settings implements EntryPoint {
         HTMLElement themeDesc = add(themeWrap, "span", "");
         themeDesc.className = "theme-mode-label";
         Runnable updateThemeDesc = () -> {
-            boolean dark = "dark".equals(Host.getTheme());
+            boolean dark = "dark".equals(Settings.currentGateway.getTheme());
             themeDesc.textContent = dark
                     ? Labels.t("settings.s009", "현재 테마: 다크 관제실 팔레트")
                     : Labels.t("settings.s010", "현재 테마: 라이트 슬레이트 팔레트");
         };
         updateThemeDesc.run();
         themeBtn.addEventListener("click", evt -> {
-            Host.toggleTheme();
+            Settings.currentGateway.toggleTheme();
             updateThemeDesc.run();
         });
         themeWrap.insertBefore(themeTip, themeDesc);
@@ -340,7 +386,7 @@ public class Settings implements EntryPoint {
         HTMLElement scanlineToggle = add(scanlineWrap, "md-switch", "");
         scanlineToggle.id = "scanline-toggle";
         scanlineToggle.className = "scanline-switch";
-        setSwitchSelected(scanlineToggle, Host.getScanline());
+        setSwitchSelected(scanlineToggle, Settings.currentGateway.getScanline());
         HTMLElement scanlineDesc = add(scanlineWrap, "span", "");
         scanlineDesc.className = "theme-mode-label";
         Runnable updateScanlineDesc = () -> {
@@ -351,7 +397,7 @@ public class Settings implements EntryPoint {
         };
         updateScanlineDesc.run();
         scanlineToggle.addEventListener("change", evt -> {
-            Host.setScanline(isSwitchSelected(scanlineToggle));
+            Settings.currentGateway.setScanline(isSwitchSelected(scanlineToggle));
             updateScanlineDesc.run();
         });
 
@@ -360,9 +406,9 @@ public class Settings implements EntryPoint {
         HTMLElement scopeLbl = add(scopeBox, "span", "");
         Icons.inline(scopeLbl, Icons.SHIELD_CHECK);
         scopeLbl.appendChild(DomGlobal.document.createTextNode(Labels.t("settings.s011", "활성 보안 구역 / 등급")));
-        add(scopeBox, "strong", (zone.isEmpty() ? Host.currentZone() : zone) + (tier.isEmpty() ? "" : " (" + tier + ")"));
+        add(scopeBox, "strong", (zone.isEmpty() ? Settings.currentGateway.currentZone() : zone) + (tier.isEmpty() ? "" : " (" + tier + ")"));
 
-        Host.syncPreferenceControls();
+        Settings.currentGateway.syncPreferenceControls();
     }
 
 

@@ -122,7 +122,7 @@ test('CASE-NERV-498: PROD badge excludes post-prod and waits for deployable/inFl
 
   // 2. Duplicate open-PR batch merge CTA removed from top bar while PR panel keeps batch merge
   assert.doesNotMatch(detailCardJava, /releases\.cta\.mergeOpenPRs/, 'top CTA bar must not duplicate open PR batch merge');
-  assert.match(prPanelJava, /Host\.mergeReleasePRs\(relId,\s*0,/, 'ReleasePRAndCIPanel must retain PR batch merge button');
+  assert.match(prPanelJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.mergeReleasePRs\(relId,\s*0,/, 'ReleasePRAndCIPanel must retain PR batch merge button');
 });
 
 test('CASE-NERV-520: Baseline-snapshot dirty detection detects real value diffs, clears on revert/save, ignores untrusted events and instant prefs', () => {
@@ -243,7 +243,7 @@ test('CASE-306: postManagerAction and apiRequest re-baseline dirty form state af
   );
   assert.match(
     navJs,
-    /refresh\(opts\.loudRefresh \? \{\} : \{silent: true\}\)\s*\.then\(\(\) => \{ if \(current === epoch\) clearFormDirty\(\); \}\)/,
+    /refresh\(opts\.loudRefresh \? \{[^}]*\} : \{silent: true[^}]*\}\)\s*\.then\(\(\) => \{ if \(current === epoch\) clearFormDirty\(\); \}\)/,
     'nonBlockingRefresh must re-baseline dirty state after refresh resolves',
   );
   assert.match(

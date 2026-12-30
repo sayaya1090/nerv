@@ -470,6 +470,11 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 				c.AssignedSession = defaultCaseSessionID(caseID)
 			}
 		}
+		if d.Kind == caseflow.KindCasePropose && d.CaseProposal != nil && c.SourceRoutineID != "" && d.CaseProposal.SourceRoutineID == c.SourceRoutineID && d.CaseProposal.LatestRoutineFailure != "" {
+			const heading = "\n### 최신 루틴 실패\n"
+			first, _, _ := strings.Cut(c.Details, heading)
+			c.Details = first + heading + d.CaseProposal.LatestRoutineFailure
+		}
 		_ = c.RequestDecision(d)
 	case ledger.DecisionResolved:
 		if c == nil {

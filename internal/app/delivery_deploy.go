@@ -475,6 +475,11 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 				return rel, fmt.Errorf("%w: %w", delivery.ErrReleaseNotReady, err)
 			}
 		}
+		if !observing {
+			if err := s.checkStageExecution(rel, targetStage); err != nil {
+				return rel, fmt.Errorf("%w: %w", delivery.ErrReleaseNotReady, err)
+			}
+		}
 		var completedRollout *delivery.Rollout
 		if observing || targetMode == delivery.DeployModeSync {
 			if !observing {

@@ -59,7 +59,7 @@ final class HubViewerPanel {
         if (docTitle.isEmpty()) docTitle = uri;
         canvas.setAttribute("data-artifact-ref", fullKey);
         canvas.setAttribute("data-artifact-title", docTitle);
-        Host.setContextFocus("artifact", fullKey, docTitle);
+        host.gateway.setContextFocus("artifact", fullKey, docTitle);
 
         // 1. Top Breadcrumb & Toolbar
         HTMLElement topBar = add(canvas, "div", "");
@@ -149,7 +149,7 @@ final class HubViewerPanel {
         }
         String caseId = str(row, "source_case_id").trim();
         if (!caseId.isEmpty()) {
-            addBylineItem(byline, Labels.t("hub.s022", "출처 케이스"), caseId, () -> Host.go("/cases/" + URL.encodePathSegment(caseId)));
+            addBylineItem(byline, Labels.t("hub.s022", "출처 케이스"), caseId, () -> host.gateway.navigate("/cases/" + URL.encodePathSegment(caseId)));
         }
         String routineId = str(row, "source_routine_id").trim();
         String routineRunId = str(row, "source_routine_run_id").trim();
@@ -160,7 +160,7 @@ final class HubViewerPanel {
             String routinePath = !routineId.isEmpty()
                     ? "/routines/" + URL.encodePathSegment(routineId) + (!routineRunId.isEmpty() ? "?run=" + URL.encodeQueryString(routineRunId) : "")
                     : "/routines?run=" + URL.encodeQueryString(routineRunId);
-            addBylineItem(byline, Labels.t("hub.sourceRoutine", "출처 루틴"), routineLabel, () -> Host.go(routinePath));
+            addBylineItem(byline, Labels.t("hub.sourceRoutine", "출처 루틴"), routineLabel, () -> host.gateway.navigate(routinePath));
         }
         addBylineItem(byline, Labels.t("hub.s023", "검증 상태"),
                 tainted ? Labels.t("hub.s003", "정제 필요") : Labels.t("hub.s024", "오염 신호 없음"), null);
@@ -287,7 +287,7 @@ final class HubViewerPanel {
                 String pubSummary = fieldValue(sumInput).trim();
                 if (cid.isEmpty()) { caseInput.focus(); return; }
                 if (pubSummary.isEmpty()) { sumInput.focus(); return; }
-                Host.requestDeclassify(cid, "", fullKey, pubSummary);
+                host.gateway.requestDeclassify(cid, "", fullKey, pubSummary);
             }, true, Icons.SHIELD_CHECK, false);
             subBtn.setAttribute("id", "submit-declass-btn");
             subBtn.classList.add("submit-declass-btn");

@@ -245,7 +245,7 @@ final class MilestoneKanban {
             return;
         }
 
-        boolean canManage = Host.canManage() || workspaceTests;
+        boolean canManage = Releases.currentGateway.canManage() || workspaceTests;
         final String boardSub = scopedRelId.isEmpty()
                 ? (Labels.t("releases.s019", "총 ") + allMilestones.size() + Labels.t("releases.s020", "개 관문"))
                 : ((scopedRelLabel.isEmpty() ? scopedRelId : scopedRelLabel) + " · "
@@ -397,7 +397,7 @@ final class MilestoneKanban {
                     stChip.setAttribute("type", "button");
                     stChip.className = "ms-stage-chip is-link";
                     stChip.setAttribute("title", Labels.t("releases.ms.openStageEdit", "배포 스테이지 편집 화면으로 이동"));
-                    stChip.addEventListener("click", evt -> Host.go("/releases/stages/" + URL.encodePathSegment(stageId)));
+                    stChip.addEventListener("click", evt -> Releases.currentGateway.go("/releases/stages/" + URL.encodePathSegment(stageId)));
                 }
                 if (MilestoneMode.AGENT_AUTO.matches(msMode)) {
                     renderVerification(stRow, m, mRel);
@@ -418,7 +418,7 @@ final class MilestoneKanban {
                     vcBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
                     vcBtn.addEventListener("click", evt -> {
                         evt.stopPropagation();
-                        Host.go("/cases/" + URL.encodePathSegment(verificationCaseId));
+                        Releases.currentGateway.go("/cases/" + URL.encodePathSegment(verificationCaseId));
                     });
                 }
                 for (String lbl : cardLabels) {
@@ -468,7 +468,7 @@ final class MilestoneKanban {
                     String next = fieldValue(ownerInput).trim();
                     if (!next.equals(savedOwner[0])) {
                         savedOwner[0] = next;
-                        Host.setMilestoneOwner(relId, msId, next);
+                        Releases.currentGateway.setMilestoneOwner(relId, msId, next);
                     }
                 };
                 ownerInput.addEventListener("blur", evt -> commitOwner.run());
@@ -622,7 +622,7 @@ final class MilestoneKanban {
                     final String targetSt = stageId;
                     String rerunLabel = Labels.t("releases.rerunWorkflow", "이 워크플로만 재실행");
                     HTMLElement rerun = textActionWithIcon(ciFoot, rerunLabel,
-                            () -> Host.rerunReleaseTest(relId, targetSt, targetWf, true), Icons.GEARS);
+                            () -> Releases.currentGateway.rerunReleaseTest(relId, targetSt, targetWf, true), Icons.GEARS);
                     rerun.setAttribute("aria-label", rerunLabel);
                     rerun.setAttribute("data-guide-action", "release.rerun");
                     rerun.setAttribute("data-guide-stage", targetSt);
@@ -637,7 +637,7 @@ final class MilestoneKanban {
                     final String targetSt = stageId;
                     final String targetMs = msId;
                     textActionWithIcon(scFoot, Labels.t("releases.rerunScript", "스크립트 실행 / 재실행"),
-                            () -> Host.rerunReleaseScript(relId, targetSt, targetMs, true), Icons.GEARS);
+                            () -> Releases.currentGateway.rerunReleaseScript(relId, targetSt, targetMs, true), Icons.GEARS);
                 }
             } else if (!stageLocked && canManage && !relFin) {
                 boolean held = MilestoneStatus.BLOCKED.matches(status);
@@ -666,22 +666,22 @@ final class MilestoneKanban {
                     ev.put("url",new JSONString(fieldValue(url).trim()));
                     JSONArray entries = new JSONArray();
                     entries.set(0,ev);
-                    Host.recordTestEvidence(relId,msId,effectiveStatus,"",approvedWaiveId,entries.toString());
+                    Releases.currentGateway.recordTestEvidence(relId,msId,effectiveStatus,"",approvedWaiveId,entries.toString());
                 },false);
                 HTMLElement foot = add(card, "footer", "");
                 foot.className = "ms-card-footer";
                 if (!held && !MilestoneStatus.PASSED.matches(effectiveStatus)) {
                     HTMLElement passBtn = textActionWithIcon(foot, Labels.t("releases.s071", "통과 처리"),
-                            () -> Host.updateReleaseMilestone(relId, msId, "passed", "", ""), Icons.CIRCLE_CHECK_SOLID);
+                            () -> Releases.currentGateway.updateReleaseMilestone(relId, msId, "passed", "", ""), Icons.CIRCLE_CHECK_SOLID);
                     passBtn.classList.add("ms-pass-btn");
                 }
                 if (!held && !MilestoneStatus.RUNNING.matches(effectiveStatus) && !MilestoneStatus.fromWire(effectiveStatus).isDone()) {
                     textActionWithIcon(foot, Labels.t("releases.s072", "진행 시작"),
-                            () -> Host.updateReleaseMilestone(relId, msId, "running", "", ""), Icons.GEARS);
+                            () -> Releases.currentGateway.updateReleaseMilestone(relId, msId, "running", "", ""), Icons.GEARS);
                 }
                 if (!held && !MilestoneStatus.FAILED.matches(status) && !MilestoneStatus.fromWire(status).isDone()) {
                     HTMLElement failBtn = textActionWithIcon(foot, Labels.t("releases.s073", "실패 처리"),
-                            () -> Host.updateReleaseMilestone(relId, msId, "failed", "", ""), Icons.BAN);
+                            () -> Releases.currentGateway.updateReleaseMilestone(relId, msId, "failed", "", ""), Icons.BAN);
                     failBtn.classList.add("ms-fail-btn");
                 }
                 if (!approvedWaiveId.isEmpty() && !MilestoneStatus.fromWire(status).isDone()) {
@@ -689,7 +689,7 @@ final class MilestoneKanban {
                     pending.className = "ms-waiver-pending";
                     pending.setAttribute("role", "status");
                     textActionWithIcon(foot, Labels.t("releases.s074", "승인 면제 적용"),
-                            () -> Host.updateReleaseMilestone(relId, msId, "waived", "", approvedWaiveId), Icons.SHIELD_CHECK);
+                            () -> Releases.currentGateway.updateReleaseMilestone(relId, msId, "waived", "", approvedWaiveId), Icons.SHIELD_CHECK);
                 }
                 if (!MilestoneStatus.fromWire(status).isDone() && approvedWaiveId.isEmpty()) {
                     HTMLElement wBox = add(card, "details", "");
@@ -707,7 +707,7 @@ final class MilestoneKanban {
                     actionWithIcon(wAct, Labels.t("releases.s077", "면제 결정 상정"), () -> {
                         String rsn = fieldValue(wReason).trim();
                         if (rsn.isEmpty()) { wReason.focus(); return; }
-                        Host.requestMilestoneWaive(relId, msId, "", rsn);
+                        Releases.currentGateway.requestMilestoneWaive(relId, msId, "", rsn);
                     }, false, Icons.SHIELD_CHECK, false);
                 }
             }
@@ -798,7 +798,7 @@ final class MilestoneKanban {
             draggingMsRelId = "";
             draggingMsId = "";
             draggingMsStatus = "";
-            Host.updateReleaseMilestone(rId, mId, targetStatus, "", "");
+            Releases.currentGateway.updateReleaseMilestone(rId, mId, targetStatus, "", "");
         });
     }
 

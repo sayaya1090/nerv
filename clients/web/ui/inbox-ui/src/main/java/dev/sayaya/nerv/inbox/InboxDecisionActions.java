@@ -175,7 +175,7 @@ final class InboxDecisionActions {
             if (pickedSeat.isEmpty()) pickedSeat = initialSeat;
             String pickedSess = sessionBox.currentSession();
             host.draftDirectives.remove(cardKey);
-            Host.resolveDirective(caseId, decisionId, "custom_directive", host.currentSnapshotToken(), "", pickedSeat, pickedSess, dirText);
+            Inbox.currentGateway.resolveDirective(caseId, decisionId, "custom_directive", host.currentSnapshotToken(), "", pickedSeat, pickedSess, dirText);
         });
 
         cardEl.appendChild(box);
@@ -520,7 +520,7 @@ final class InboxDecisionActions {
             host.draftQuestions.remove(cardKey);
             host.pendingQuestions.put(cardKey, new String[]{resolvedSeat, resolvedSess, q});
             renderPendingSlot.run();
-            Host.ask(caseId, decisionId, resolvedSeat, resolvedSess, q, resJson -> {
+            Inbox.currentGateway.ask(caseId, decisionId, resolvedSeat, resolvedSess, q, resJson -> {
                 host.pendingQuestions.remove(cardKey);
                 JSONObject parsed = parse(resJson);
                 String errMsg = str(parsed, "__nerv_error");

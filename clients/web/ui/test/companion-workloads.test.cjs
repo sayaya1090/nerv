@@ -35,7 +35,7 @@ test('CASE-NERV-558 / CASE-NERV-581: Agents.java renders companion x status swim
   assert.match(agentsJava, /data-workload-range/, 'Agents.java must render 24h/7d range switcher');
   assert.match(agentsJava, /workload-bar-cases/, 'Agents.java must render case activity bar segment');
   assert.match(agentsJava, /workload-bar-routines/, 'Agents.java must render routine activity bar segment');
-  assert.match(agentsJava, /Host\.go\("\/cases\/"/, 'workload case card must navigate to case detail');
+  assert.match(agentsJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.go\("\/cases\/"/, 'workload case card must navigate to case detail');
 
   for (const key of [
     'agents.workloadTitle',
@@ -115,10 +115,11 @@ test('CASE-NERV-605: Agents.java uses payload companion_workloads cache key + se
   assert.match(agentsJava, /reconcileWorkloadMatrix\(panelEl,\s*items\)/, 'CASE-NERV-1037: AgentsWorkloadMatrix must reconcile rows and cells in-place');
   assert.match(agentsJava, /lastRenderedCellSignatures/, 'CASE-NERV-1037: AgentsWorkloadMatrix must skip DOM mutation for unchanged cells');
   assert.match(agentsJava, /lastRowHeadSignatures/, 'CASE-NERV-1037: AgentsWorkloadMatrix must skip DOM mutation for unchanged row headers');
+  const workloadModelJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/15b-companion-workload-model.js'), 'utf8');
   assert.match(agentsJava, /ORDER_STORAGE_PREFIX = "nerv\.companion_order\."/, 'CASE-NERV-1037: AgentsWorkloadMatrix must persist companion display order in localStorage');
   assert.match(agentsJava, /moveCompanionOrder/, 'CASE-NERV-1037: AgentsWorkloadMatrix must provide companion row reorder controls');
-  assert.match(agentsJava, /num\(wl,\s*"upcoming_total"\)/, 'Agents.java must read upcoming_total for deck and header counts');
-  assert.match(agentsJava, /num\(wl,\s*"recent_total"\)/, 'Agents.java must read recent_total for deck and header counts');
+  assert.match(agentsJava + '\n' + workloadModelJs, /(?:num\(wl,\s*"upcoming_total"\)|wl\?\.upcoming_total)/, 'Workload model must read upcoming_total for deck and header counts');
+  assert.match(agentsJava + '\n' + workloadModelJs, /(?:num\(wl,\s*"recent_total"\)|wl\?\.recent_total)/, 'Workload model must read recent_total for deck and header counts');
   assert.match(apiCacheJs, /agents:\s*\/\^\(delegate\|seat\|cell\|gate\|hill\|case\|scheduler\|routine\|issue\|release\)\\\.\|\^stream\\\.output\$\//, 'relevantTo.agents must include scheduler/routine/issue/release events');
   assert.match(consoleJs, /agents:\s*\/\^\(delegate\|seat\|cell\|gate\|hill\|case\|scheduler\|routine\|issue\|release\)\\\.\|\^stream\\\.output\$\//, 'assembled console.js must include updated relevantTo.agents');
 });
@@ -184,16 +185,21 @@ test('CASE-NERV-790: workload cards render compact 1-line todo step progress (N/
   assert.ok(consoleCss.includes('.workload-kcard-todo-title'), 'assembled console.css must include .workload-kcard-todo-title');
 });
 
-test('CASE-NERV-792: AgentsWorkloadMatrix defensively deduplicates case_id across running/done/queued columns per row', () => {
+test('CASE-NERV-792: AgentsWorkloadMatrix defensively deduplicates case_id across running/done/queued columns per row via unified WorkloadModel', () => {
   const workloadJava = fs.readFileSync(
     path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'),
+    'utf8'
+  );
+  const workloadModelJs = fs.readFileSync(
+    path.join(uiRoot, 'shell-ui/src/main/webapp/js/15b-companion-workload-model.js'),
     'utf8'
   );
 
   assert.match(workloadJava, /private static RowBuckets deduplicateRowBuckets\(JSONObject wl\)/, 'AgentsWorkloadMatrix must define defensive deduplicateRowBuckets helper');
   assert.match(workloadJava, /RowBuckets buckets = deduplicateRowBuckets\(wl\);/, 'AgentsWorkloadMatrix must apply deduplicateRowBuckets for totals and cells');
-  assert.match(workloadJava, /if \("case"\.equals\(str\(item, "kind"\)\)\)/, 'deduplicateRowBuckets must deduplicate case items across columns');
-  assert.match(workloadJava, /seenCaseIds\.add\(cid\)/, 'deduplicateRowBuckets must enforce per-row case_id mutual exclusion');
+  assert.match(workloadJava, /WorkloadModel\.deduplicateBucketsJson\(/, 'AgentsWorkloadMatrix must delegate bucket deduplication to unified WorkloadModel');
+  assert.match(workloadModelJs, /if \(item\.kind === "case"\)/, 'NervWorkloadModel must deduplicate case items across columns');
+  assert.match(workloadModelJs, /seenCaseIds\.add\(cid\)/, 'NervWorkloadModel must enforce per-row case_id mutual exclusion');
 });
 
 test('CASE-NERV-1062: mountWorkloadShell clears caches, initial row creation forces head render, header controls are grouped, and reorder edit mode keeps default column clean', () => {
@@ -313,4 +319,20 @@ test('CASE-NERV-1210: dashboard deck restores expand/collapse/restack animations
   assert.ok(hoverBlock, 'CSS must define .workload-kcard:hover');
   assert.doesNotMatch(hoverBlock[0], /background\s*:/, '.workload-kcard:hover must not flatten diagonal card gradient to solid background');
   assert.match(consoleCss, /\.workload-deck\.is-expanded\s*\{[^}]*border:\s*none;/s, 'assembled console.css must include borderless .workload-deck.is-expanded');
+});
+
+test('CASE-NERV-1273: mobile workload card header and cells clear .squad-row-head max-width: 280px cap', () => {
+  const mobileCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/22-mobile-deck-responsive.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  const headBlock = mobileCss.match(/table\.workload-matrix-table\s+th\.workload-row-head\s*\{[^}]*\}/s);
+  assert.ok(headBlock, '22-mobile-deck-responsive.css must style table.workload-matrix-table th.workload-row-head');
+  assert.match(headBlock[0], /width:\s*100%;/, 'mobile th.workload-row-head must span 100% width');
+  assert.match(headBlock[0], /max-width:\s*none;/, 'mobile th.workload-row-head must clear .squad-row-head max-width: 280px');
+
+  const cellBlock = mobileCss.match(/table\.workload-matrix-table\s+td\.workload-cell\s*\{[^}]*\}/s);
+  assert.ok(cellBlock, '22-mobile-deck-responsive.css must style table.workload-matrix-table td.workload-cell');
+  assert.match(cellBlock[0], /max-width:\s*none;/, 'mobile td.workload-cell must clear any max-width cap');
+
+  assert.match(consoleCss, /table\.workload-matrix-table\s+th\.workload-row-head\s*\{[^}]*max-width:\s*none;/s, 'assembled console.css must include max-width: none on mobile th.workload-row-head');
 });

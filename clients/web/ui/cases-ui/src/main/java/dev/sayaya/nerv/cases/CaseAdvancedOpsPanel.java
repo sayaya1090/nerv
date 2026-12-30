@@ -112,7 +112,7 @@ final class CaseAdvancedOpsPanel {
             String targetDoc = fieldValue(docInput).trim();
             if (targetDoc.isEmpty()) { docInput.focus(); return; }
             host.attachOpen = false;
-            Host.attachCaseDoc(caseId, fieldValue(provSelect), fieldValue(decSelect), fieldValue(srcInput), targetDoc);
+            Cases.currentGateway.attachCaseDoc(caseId, fieldValue(provSelect), fieldValue(decSelect), fieldValue(srcInput), targetDoc);
         }, true, Icons.PLUS, false).id = "submit-attach-doc";
 
         cardEl.appendChild(box);
@@ -243,7 +243,7 @@ final class CaseAdvancedOpsPanel {
             if (q.isEmpty()) { qInput.focus(); return; }
             invSessPicker.box.selectExisting(sess);
             host.opsOpen = true;
-            Host.investigateCase(caseId, sid, sess, q, fieldValue(evRefInput), jsonStr -> {
+            Cases.currentGateway.investigateCase(caseId, sid, sess, q, fieldValue(evRefInput), jsonStr -> {
                 JSONObject res = parse(jsonStr);
                 String txt = str(res, "findings");
                 if (!txt.isEmpty()) {
@@ -568,7 +568,7 @@ final class CaseAdvancedOpsPanel {
             String raw = fieldValue(pactArea).trim();
             if (raw.isEmpty()) { rawWrap.style.display = ""; pactArea.focus(); return; }
             host.opsOpen = true;
-            Host.submitCasePact(caseId, raw, fieldValue(pactDecInput));
+            Cases.currentGateway.submitCasePact(caseId, raw, fieldValue(pactDecInput));
         }, false, Icons.CODE_BRANCH, false).id = "submit-pact-btn";
 
         divider(box);
@@ -601,19 +601,19 @@ final class CaseAdvancedOpsPanel {
         HTMLElement runActions = add(box, "div", "");
         runActions.className = "form-actions";
         if (!pactId.isEmpty() && !pactRatified && !canRatify) {
-            actionWithIcon(runActions, Labels.t("cases.s109", "결정 수신함에서 승인하기"), () -> Host.go("/inbox"), false, Icons.ARROW_RIGHT, true);
+            actionWithIcon(runActions, Labels.t("cases.s109", "결정 수신함에서 승인하기"), () -> Cases.currentGateway.go("/inbox"), false, Icons.ARROW_RIGHT, true);
         }
         if (canRatify) {
             actionWithIcon(runActions, Labels.t("cases.s106", "실행 계획 승인"), () -> {
                 host.opsOpen = true;
-                Host.ratifyCasePact(caseId, ratifyDecId);
+                Cases.currentGateway.ratifyCasePact(caseId, ratifyDecId);
             }, true, Icons.SHIELD_CHECK_SOLID, false).id = "ratify-pact-btn";
         }
         if (pactRatified) {
             HTMLElement runBtn = actionWithIcon(runActions, Labels.t("cases.s108", "격리 작업공간 실행 및 검증"), () -> {
                 host.opsOpen = true;
                 String chosenRunSess = overrideRunSession[0] ? runSessPicker.currentSession() : "";
-                Host.runCase(caseId, fieldValue(branchInput), chosenRunSess, jsonStr -> {});
+                Cases.currentGateway.runCase(caseId, fieldValue(branchInput), chosenRunSess, jsonStr -> {});
             }, true, Icons.ROCKET_SOLID, false);
             runBtn.id = "run-case-btn";
             if (!execEnabled) {
@@ -809,7 +809,7 @@ final class CaseAdvancedOpsPanel {
             String nodeCode = isDecision ? (Labels.t("cases.s034", "결정 / ") + zone) : (Labels.t("cases.s035", "태스크 / ") + zone);
             String badge = host.dagStatusLabel(status, isDecision);
             String tone = host.dagStatusTone(status);
-            Runnable nav = isDecision && "blocked".equals(status) ? () -> Host.go("/inbox") : null;
+            Runnable nav = isDecision && "blocked".equals(status) ? () -> Cases.currentGateway.go("/inbox") : null;
             nodes.add(new FlowGraph.Node(nid, nodeCode, label, sub, badge, tone, -1, nav));
 
             List<String> depLabels = new ArrayList<>();

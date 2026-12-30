@@ -12,6 +12,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 func (s *Service) Workspace(id string) (workspace.Workspace, bool) {
@@ -96,17 +97,7 @@ func (s *Service) HasWorkspaces() bool {
 // RepoMatchesTarget applies the release planner's repository matching rules to drafts.
 func RepoMatchesTarget(repoID, target string) bool { return repoMatchesTarget(repoID, target) }
 
-func repoMatchesTarget(repoID, target string) bool {
-	r := strings.ToLower(strings.TrimSpace(repoID))
-	t := strings.ToLower(strings.TrimSpace(target))
-	if r == "" || t == "" {
-		return false
-	}
-	if t == r || strings.HasSuffix(t, "/"+r) {
-		return true
-	}
-	return false
-}
+func repoMatchesTarget(repoID, target string) bool { return port.RepoMatchesTarget(repoID, target) }
 
 // WorkspaceConnectors returns connectors explicitly scoped to ws, or falls back to
 // connectors matching repositories/deployment targets in ws when ws.Connectors is empty.

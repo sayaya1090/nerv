@@ -226,6 +226,7 @@ func (s *Server) handleArchiveRelease(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		StageKind            string                            `json:"stage_kind"`
 		ProjectID            string                            `json:"project_id,omitempty"`
 		TargetIDs            []string                          `json:"target_ids,omitempty"`
 		StageStrategies      map[string]string                 `json:"stage_strategies,omitempty"`
@@ -264,6 +265,10 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		MergeMethod          delivery.PRMergeMethod            `json:"merge_method,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	if req.StageKind != "" && req.StageKind != "software" {
+		writeJSONError(w, 400, "software stage required")
 		return
 	}
 	relID := strings.TrimSpace(req.ReleaseID)

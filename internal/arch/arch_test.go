@@ -56,6 +56,10 @@ func TestHexagonalLayering(t *testing.T) {
 			importsChecked++
 			pkg := importPath(t, imp)
 			switch {
+			case strings.HasPrefix(pkg, modulePrefix+"internal/adapter/features/") && rel != "internal/adapter/features/builtin.go":
+				t.Errorf("%s imports a feature implementation %q outside host assembly", rel, pkg)
+			case pkg == modulePrefix+"internal/adapter/features":
+				t.Errorf("%s imports builtin providers; assemble them in the host and inject the registry", rel)
 			case strings.HasPrefix(rel, "internal/core/"):
 				if !coreImportAllowed(pkg) {
 					t.Errorf("layer violation: %s:%d imports %q; depend on a Core contract and wire implementations outside Core", rel, fset.PositionFor(imp.Pos(), false).Line, pkg)

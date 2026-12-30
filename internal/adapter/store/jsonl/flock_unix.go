@@ -22,3 +22,5 @@ func withExclusiveFileLock(lockPath string, fn func() error) error {
 	}()
 	return fn()
 }
+
+func withFeatureLock(path string, fn func() error) error { return withExclusiveFileLock(path, fn) }

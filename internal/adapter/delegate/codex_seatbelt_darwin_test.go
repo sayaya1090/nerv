@@ -151,3 +151,50 @@ func TestCodexSeatbeltDiagnostic(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexSeatbeltSessionAncestors(t *testing.T) {
+	host := evalOrAbs(t.TempDir())
+	t.Setenv("HOME", host)
+	for _, base := range []string{host, evalOrAbs(t.TempDir())} {
+		state := filepath.Join(base, "node", "state")
+		home := filepath.Join(state, "session-homes/open/codex/current")
+		sibling := filepath.Join(filepath.Dir(home), "other/private")
+		secure := filepath.Join(state, "ledger/secure/private")
+		secret := filepath.Join(host, "private-marker")
+		for _, p := range []string{sibling, secure, secret, filepath.Join(home, "own")} {
+			seedMemory(t, p, "fixture")
+		}
+		spec := SandboxSpec{Zone: zone.Open, SandboxHome: home, SandboxTmp: t.TempDir(), Workdir: t.TempDir(), DeniedReadPaths: EffectiveDeniedReadPaths("", zone.Open, state, "", nil, nil)}
+		exe, args, err := WrapWithOSSandbox("/bin/sh", []string{"-c", `cat "$HOME/own" >/dev/null || exit 1
+for path do
+ if cat "$path" >/dev/null 2>&1; then exit 2; fi
+done
+if ls "$HOME/.." >/dev/null 2>&1; then exit 3; fi
+mkdir -p "$HOME/.codex" || exit 4
+/usr/bin/sqlite3 -init /dev/null "$HOME/.codex/state_fixture.sqlite" 'CREATE TABLE probe(n); INSERT INTO probe VALUES(1);' || exit 5
+/usr/bin/sqlite3 -init /dev/null "$HOME/.codex/state_fixture.sqlite" 'SELECT n FROM probe;' || exit 6`, "probe", sibling, secure, secret}, spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile := args[1]
+		for dir := filepath.Dir(home); dir != base; dir = filepath.Dir(dir) {
+			if strings.Contains(profile, fmt.Sprintf("(allow file-read* (subpath %q))", dir)) {
+				t.Fatalf("broad grant %s", dir)
+			}
+			if base == host && !strings.Contains(profile, fmt.Sprintf("(allow file-read-metadata (literal %q))", dir)) {
+				t.Fatalf("missing metadata %s", dir)
+			}
+		}
+		if os.Getenv("NERV_TEST_RESIDENT_CLI") == "1" {
+			cmd := exec.Command(exe, args...)
+			cmd.Dir = spec.Workdir
+			cmd.Env = []string{"HOME=" + home, "PATH=/bin:/usr/bin"}
+			out, err := cmd.CombinedOutput()
+			if err != nil || strings.TrimSpace(string(out)) != "1" {
+				t.Errorf("host layout=%t: SQLite reopen or confinement failed (%v, sandbox_apply=%t)", base == host, err, strings.Contains(string(out), "sandbox_apply"))
+			} else {
+				t.Logf("host layout=%t: SQLite create/reopen OK, sibling, secure, host marker and parent listing denied", base == host)
+			}
+		}
+	}
+}

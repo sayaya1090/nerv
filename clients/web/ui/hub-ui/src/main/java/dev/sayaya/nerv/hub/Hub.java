@@ -31,6 +31,7 @@ import java.util.Set;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Hub implements EntryPoint {
+    final HubGateway gateway;
     boolean showAllVersions = false;
     boolean showFullLineage = false;
     boolean showReleaseLineage = false;
@@ -47,10 +48,28 @@ public class Hub implements EntryPoint {
     final HubViewerPanel viewerPanel = new HubViewerPanel(this);
     final HubLineagePanel lineagePanel = new HubLineagePanel(this);
 
-    public void onModuleLoad() { Host.register("hub", this::render); }
+    public Hub() {
+        this(new HostHubGateway());
+    }
+
+    public Hub(HubGateway gateway) {
+        this.gateway = gateway != null ? gateway : new HostHubGateway();
+    }
+
+    public void onModuleLoad() { gateway.registerScreen(this::render); }
+
+    static HubArtifactDto mapArtifact(JSONObject row) {
+        return HubArtifactMapper.fromRaw(
+                str(row, "artifact_uri"),
+                str(row, "version"),
+                str(row, "origin_zone"),
+                str(row, "tainted"),
+                str(row, "stale")
+        );
+    }
 
     static int parseVer(String v) {
-        try { return Integer.parseInt(v == null ? "0" : v.trim()); } catch (Exception e) { return 0; }
+        return HubArtifactMapper.parseVersion(v);
     }
 
     static double publishedAtMs(JSONObject row) {
@@ -70,20 +89,15 @@ public class Hub implements EntryPoint {
     }
 
     static String rowKey(JSONObject row) {
-        return str(row, "artifact_uri") + "@v" + str(row, "version") + "|" + str(row, "origin_zone");
+        return mapArtifact(row).key();
     }
 
     static String rowBucket(JSONObject row) {
-        if ("true".equals(str(row, "tainted"))) return "tainted";
-        if ("true".equals(str(row, "stale"))) return "stale";
-        return "clean";
+        return mapArtifact(row).bucket();
     }
 
     static String rowTone(JSONObject row, boolean isLatest) {
-        if ("true".equals(str(row, "tainted"))) return "error";
-        if ("true".equals(str(row, "stale"))) return "warn";
-        if (!isLatest) return "neutral";
-        return "open".equals(str(row, "origin_zone")) ? "active" : "done";
+        return mapArtifact(row).tone(isLatest);
     }
 
     static String rowBadge(JSONObject row, boolean isLatest) {
@@ -166,8 +180,8 @@ public class Hub implements EntryPoint {
             String focusRef) {
 
         String tier = str(payload, "deployment_tier");
-        boolean allowDeclass = Host.canManage()
-                && "secure".equals(Host.currentZone())
+        boolean allowDeclass = gateway.canManage()
+                && "secure".equals(gateway.currentZone())
                 && !"airgapped".equals(tier)
                 && !"vpc-private".equals(tier);
         String fallbackCaseId = "";
@@ -352,7 +366,7 @@ public class Hub implements EntryPoint {
                     selectedKey = "";
                     showFullLineage = false;
                     lineageExpandedOnce = false;
-                    Host.syncURL("/hub", false);
+                    gateway.syncURL("/hub", false);
                     Integer cur = filterTick$.getValue();
                     filterTick$.next((cur == null ? 0 : cur) + 1);
                 }
@@ -361,7 +375,7 @@ public class Hub implements EntryPoint {
                 searchQuery = q;
                 if (!searchQuery.trim().isEmpty() && !selectedKey.isEmpty()) {
                     selectedKey = "";
-                    Host.syncURL("/hub", true);
+                    gateway.syncURL("/hub", true);
                 }
                 if (refreshWikiRef != null) refreshWikiRef.run();
             }));
@@ -425,7 +439,7 @@ public class Hub implements EntryPoint {
                         treePanel.renderTreeChildren(root(), rootNode, maxVerByKey, 0, key -> {
                             selectedKey = key;
                             showFullLineage = false;
-                            Host.syncURL(hubDocUrlForKey(key, byKey, maxVerByKey), false);
+                            gateway.syncURL(hubDocUrlForKey(key, byKey, maxVerByKey), false);
                             if (DomGlobal.window.innerWidth <= 900 && mobileTreeOpen && sidebar != null && mobileToggle != null) {
                                 mobileTreeOpen = false;
                                 sidebar.classList.remove("is-mobile-open");
@@ -456,7 +470,7 @@ public class Hub implements EntryPoint {
                     treePanel.renderSpaceHome(homePanel, rows, visibleRows, maxVerByKey, key -> {
                         selectedKey = key;
                         showFullLineage = false;
-                        Host.syncURL(hubDocUrlForKey(key, byKey, maxVerByKey), false);
+                        gateway.syncURL(hubDocUrlForKey(key, byKey, maxVerByKey), false);
                         refreshWiki[0].run();
                         Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
                         if (wikiEl != null) wikiEl.scrollIntoView();
@@ -475,14 +489,14 @@ public class Hub implements EntryPoint {
                     panelAt(canvas, "hub-doc", () -> viewerPanel.renderDocumentCanvas(root(), activeDoc, maxVerByKey, versionsByBaseZone, keyByRef, derivedByMap, allowDeclass, defFallbackCase, targetKey -> {
                         selectedKey = targetKey;
                         showFullLineage = false;
-                        Host.syncURL(hubDocUrlForKey(targetKey, byKey, maxVerByKey), false);
+                        gateway.syncURL(hubDocUrlForKey(targetKey, byKey, maxVerByKey), false);
                         refreshWiki[0].run();
                         Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
                         if (wikiEl != null) wikiEl.scrollIntoView();
                     }, () -> {
                         selectedKey = "";
                         showFullLineage = false;
-                        Host.syncURL("/hub", false);
+                        gateway.syncURL("/hub", false);
                         refreshWiki[0].run();
                     }), "doc", selectedKey, stripVolatileTimestamps(activeDoc), verSig, activeDerivedBy, allowDeclass, defFallbackCase);
                 }

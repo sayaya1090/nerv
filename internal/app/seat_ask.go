@@ -278,7 +278,8 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	var inquiryStatus string
 	var cancelled bool
 	var interrupted bool
-	_, routine := routineRunContextFrom(ctx)
+	rc, routine := routineRunContextFrom(ctx)
+	var diagnostic *RoutineDiagnostic
 	var routineFailure error
 	source := "runtime_unavailable"
 	recordedDelegate := "coordinator"
@@ -356,12 +357,16 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					var capturedThinking []string
 					var capturedTimeline []string
 					secrets := s.collectRuntimeSecretLiterals()
+					visibleQuestion := q
+					if routine {
+						visibleQuestion = rc.RunID
+					}
 					runCtx, finishRun := s.registerWorkTurn(ctx, st, sessID, ActiveRunInfo{
 						WorkspaceID: scope.WorkspaceID, RequestID: requestID,
 						RunID:          inqID,
 						Mode:           "consult",
-						RequestSummary: compactOneLineTitle(q, 140),
-						Question:       s.redactObservabilityText(q),
+						RequestSummary: compactOneLineTitle(visibleQuestion, 140),
+						Question:       s.redactObservabilityText(visibleQuestion),
 					})
 					defer finishRun()
 					recordToolLine := func(line string) {
@@ -374,7 +379,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 							capturedTimeline = append(capturedTimeline, redacted)
 						}
 						toolMu.Unlock()
-						s.UpdateActiveRunOutput(inqID, redacted+"\n")
+						if !routine {
+							s.UpdateActiveRunOutput(inqID, redacted+"\n")
+						}
 					}
 					ctx = withUICommandCollector(runCtx, &uiCmdCollector)
 					ctx = withMCPChangeCollector(ctx, &changeCol)
@@ -439,7 +446,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						if chunk == "" {
 							return
 						}
-						s.UpdateActiveRunOutput(inqID, zone.RedactSecrets(chunk, secrets...))
+						if !routine {
+							s.UpdateActiveRunOutput(inqID, zone.RedactSecrets(chunk, secrets...))
+						}
 						toolMu.Lock()
 						defer toolMu.Unlock()
 						toolBuf.WriteString(chunk)
@@ -543,7 +552,10 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					case errors.Is(cErr, port.ErrConsultMutatedTree):
 						routineFailure = errors.New("작업 디렉터리 변조 감지 (security_alert)")
 					default:
-						routineFailure = errors.New("에이전트 실행 실패 (runtime_error)")
+						if routine {
+							diagnostic = diagnoseRoutine(cErr.Error())
+							routineFailure = diagnostic
+						}
 					}
 					if routine {
 						consultErrStr = routineFailure.Error()
@@ -561,6 +573,10 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 							Source:    "security_alert",
 							Error:     consultErrStr,
 							AskedAt:   time.Now().Format(time.RFC3339),
+						}
+						if routine {
+							alertInq.Question = ""
+							alertInq.Status = "failed"
 						}
 						_ = s.appendSeatInquiryRecord(alertInq)
 						if routine {
@@ -600,10 +616,24 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		if routineFailure == nil {
 			routineFailure = errors.New("에이전트 실행기 미등록 (runtime_unavailable)")
 		}
+		if diagnostic == nil && !errors.Is(routineFailure, errWorkQuota) {
+			diagnostic = knownRoutineFailure(routineFailure)
+		}
+		if diagnostic != nil {
+			diagnostic.RunID, diagnostic.InquiryID = rc.RunID, inqID
+			diagnostic.Runtime, diagnostic.Model = st.Delegate, st.Model
+			diagnostic.RetryCount = rc.retryCount
+			routineFailure = diagnostic
+		}
+		inquiryStatus = "failed"
+		recordedDelegate = st.Delegate
+		q, thinkingText = "", ""
+		toolCalls, timelineLines, uiCommands, replayUICommands, mcpChange = nil, nil, nil, nil, nil
 		consultErrStr = routineFailure.Error()
 	}
 	streamBlocks := buildInquiryStreamBlocks(timelineLines, answer)
 	inq := SeatInquiry{
+		Diagnostic:  diagnostic,
 		WorkspaceID: scope.WorkspaceID, RequestID: requestID, RunID: inqID,
 		Status:           inquiryStatus,
 		TokensUsed:       tokensUsed,
