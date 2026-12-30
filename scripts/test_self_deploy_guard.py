@@ -149,6 +149,57 @@ esac
         self.assertIn("mixed installed", self.invoke("run", False))
         self.assertFalse(self.marker.exists())
 
+    def test_approval_file_is_private_data_only(self):
+        directory = self.root / ".nerv"
+        directory.mkdir(mode=0o700)
+        approval = directory / "io.nerv.magi-nerv-web.sha256"
+        with patch.dict(os.environ, HOME=str(self.root), NERV_LAUNCHD_WRAPPER_SHA256=""):
+            self.assertEqual(guard.approved_wrapper_pin(), "")
+            approval.write_text("a"*64 + "\n")
+            approval.chmod(0o600)
+            self.assertEqual(guard.approved_wrapper_pin(), "a"*64)
+            with patch.dict(os.environ, NERV_LAUNCHD_WRAPPER_SHA256="b"*64):
+                with self.assertRaisesRegex(ValueError, "conflicting"):
+                    guard.approved_wrapper_pin()
+            approval.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "unsafe"):
+                guard.approved_wrapper_pin()
+            approval.chmod(0o600)
+            approval.write_text("a"*64 + "\ntouch unexpected\n")
+            with self.assertRaisesRegex(ValueError, "invalid"):
+                guard.approved_wrapper_pin()
+            approval.rename(self.root / "other")
+            approval.symlink_to(self.root / "other")
+            with self.assertRaises(OSError):
+                guard.approved_wrapper_pin()
+
+    @unittest.skipUnless(sys.platform == "darwin", "launchd only")
+    def test_approval_file_supplies_run_and_check_without_parent_pin(self):
+        self.env["NERV_SERVICE_LABEL"] = "io.nerv.magi-nerv-web"
+        self.executable(self.root / "launchctl", r"""
+case "$1" in
+  print)
+    wrapper="$NERV_BIN_DIR/magi-nerv-web"
+    printf '%s = {\n\tprogram = %s\n\targuments = {\n\t\t%s\n\t\trun-foreground\n\t}\n}\n' "$2" "$wrapper" "$wrapper" ;;
+  kickstart) echo restart >> "$HOME/restart" ;;
+  *) exit 1 ;;
+esac""")
+        wrapper = self.bin / "magi-nerv-web"
+        self.executable(wrapper, f"exec {shlex.quote(str(self.web))} \\\n  -help")
+        approval = self.root / ".nerv/io.nerv.magi-nerv-web.sha256"
+        approval.parent.mkdir(mode=0o700)
+        self.invoke("check-service", False)
+        approval.write_text("a"*64)
+        approval.chmod(0o600)
+        self.assertIn("digest mismatch", self.invoke("run", False))
+        self.assertFalse(self.marker.exists())
+        approval.write_text(guard.digest(wrapper) + "\n")
+        self.assertIn("verified", self.invoke("check-service"))
+        self.deploy()
+        self.invoke("check-recovery")
+        approval.unlink()
+        self.invoke("check-recovery", False)
+
     def test_launchd_foreground_profile(self):
         label = "io.nerv.magi-nerv-web"
         wrapper = self.bin / "magi-nerv-web"

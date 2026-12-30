@@ -291,7 +291,13 @@ output_tokens = 4096
 bash scripts/nerv-self-deploy.sh check-service --bin-dir "${NERV_BIN_DIR:?}"
 ```
 
-   `post-prod-self-deploy`가 detached 스크립트로 실행되면 실행 주체인 NERV 서버의 환경을 상속한다. 별도 WatchPaths 감시기의 환경은 전달되지 않는다. `--env-file`은 하위 셸에서 헬스체크 URL을 계산할 때만 읽는다. 운영 변경 승인 후 실제 실행 주체에 배포용으로 독립 승인된 `NERV_LAUNCHD_WRAPPER_SHA256`(소문자 16진수 64자리)을 공급하고 같은 사용자·환경·서비스 라벨·설치 디렉터리에서 위 검사를 반복한다. PATH 의존성을 없애려면 실행 인자에 `--bin-dir`을 명시한다. 점검 전용 승인을 배포 승인으로 재사용하지 않는다. 실패 시 마일스톤의 script와 output 증빙에서 `recovery blocked`를 확인한다.
+   `post-prod-self-deploy`가 detached 스크립트로 실행되면 실행 주체인 NERV 서버의 환경을 상속한다. 별도 WatchPaths 감시기의 환경은 전달되지 않는다. `--env-file`은 하위 셸에서 헬스체크 URL을 계산할 때만 읽는다.
+
+   macOS의 `io.nerv.magi-nerv-web`은 서버 재시작 없이 서비스 계정의 `$HOME/.nerv/io.nerv.magi-nerv-web.sha256`으로 승인값을 전달할 수 있다. 운영 변경 승인 후 배포용으로 독립 검토한 원본의 SHA256만 소문자 16진수 64자리 한 줄로 저장한다. 변수명·따옴표·명령은 넣지 않는다. 실제 서비스 계정 또는 root 소유의 일반 파일(권장 0600)로 관리한다. 심볼릭 링크, 추가 하드 링크, 그룹·기타 사용자 접근 권한, 홈 및 `.nerv`의 그룹·기타 사용자 쓰기 권한은 허용하지 않는다. 점검 전용 승인을 배포 승인으로 재사용하지 않는다.
+
+   스크립트는 검사마다 파일을 읽고 가드 하위 프로세스에만 `NERV_LAUNCHD_WRAPPER_SHA256`을 전달한다. 파일이 없으면 기존 환경값을 사용한다. 두 값이 다르거나 파일 검증에 실패하면 중단한다. 배포·복구 중에는 승인값을 변경하지 않는다. 같은 사용자·HOME·서비스 라벨·설치 디렉터리에서 위 검사를 반복한다. PATH 의존성을 없애려면 실행 인자에 `--bin-dir`을 명시한다. 실패 시 마일스톤의 script와 output 증빙에서 `recovery blocked`를 확인한다.
+
+   읽기 전용 통합 테스트는 `NERV_TEST_APPROVED_WRAPPER_SHA256`과 `NERV_TEST_SERVICE_BIN_DIR`을 지정해 `go test ./internal/app -run '^TestDetachedLaunchdServicePreflight$' -count=1 -v`로 실행한다. 임시 HOME에만 점검용 승인 파일을 만들고 실제 launchd 등록에 대해 분리 프로세스로 check-service를 실행한다. 운영 계정의 파일 설치 여부는 별도로 점검한다.
 
 3. 자가배포는 기존 CLI와 웹이 모두 있는 환경에서만 사용한다. 두 실행본의 `--version` 버전·커밋이 일치해야 한다. 사용자 지정 빌드도 `BINARY_NEW`와 `WEB_BINARY_NEW` 양쪽을 생성해야 한다. 교체 직전 `nerv.prev.json`에 시각·서비스·경로·릴리즈 ID·후보 SHA·기존 두 버전과 커밋·교체 전후 SHA256을 기록한다. 헬스체크와 쌍 검증 성공 시 로컬 성공 영수증 `nerv.last-healthy.json`을 남긴다. 다음 교체 시 서비스·경로·두 해시가 일치해야 이 영수증을 백업 기록에 포함한다. 기존 설치에 로컬 성공 영수증이 없으면 `previous_receipt`는 null이다. 이 경우 직전 정상 여부는 해당 버전의 성공 영수증과 상태 관측 기록으로 별도 확인한다.
 4. **복원 전** 현재 배포의 신뢰된 영수증에서 `release_id`, `candidate_sha`(40자리), `backup_manifest_sha256`을 각각 `NERV_RELEASE_ID`, `NERV_CANDIDATE_SHA`, `NERV_BACKUP_MANIFEST_SHA256`으로 전달한다. 정산 후 임시 영수증이 삭제되므로 배포 시 로그의 `Backup receipt` 행도 따로 보관한다. 검사 대상 파일에서 기대 해시를 다시 계산해 입력하지 않는다.
