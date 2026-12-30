@@ -107,7 +107,7 @@ function scanHardcodedKorean(filePath) {
     if (!/[가-힣]/.test(code)) continue;
     const ctx = [lines[i - 2] || '', lines[i - 1] || '', code].join('\n');
     if (isJs) {
-      if (/(?:\bt|openConfirm)\s*\(/.test(ctx)) continue;
+      if (/(?:\b(?:t|depT)|openConfirm)\s*\(/.test(ctx)) continue;
     } else {
       if (/Labels\.t\s*\(/.test(ctx)) continue;
     }

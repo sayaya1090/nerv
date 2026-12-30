@@ -826,11 +826,15 @@
 
       const controls = document.createElement("div");
       controls.className = "dep-view-controls";
-      for (const [mode, ko, en] of [["both", "그래프+목록", "Graph + List"], ["graph", "그래프", "Graph"], ["list", "목록", "List"]]) {
+      for (const [mode, label] of [
+        ["both", depT("dep.view.both", "그래프+목록", "Graph + List")],
+        ["graph", depT("dep.view.graph", "그래프", "Graph")],
+        ["list", depT("dep.view.list", "목록", "List")]
+      ]) {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "dep-btn dep-btn-sm" + (state.viewMode === mode ? " is-active" : "");
-        b.textContent = depT("dep.view." + mode, ko, en);
+        b.textContent = label;
         b.setAttribute("aria-pressed", String(state.viewMode === mode));
         b.onclick = () => { state.viewMode = mode; render(); };
         controls.appendChild(b);
