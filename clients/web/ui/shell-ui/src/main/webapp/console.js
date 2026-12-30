@@ -13226,6 +13226,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const c = String(code || "").toLowerCase();
     const map = {
       pr_pending: depT("dep.reason.pr_pending", "필수 PR 병합 대기", "Waiting for required PR merge"),
+      pr_required: depT("dep.reason.pr_required", "필수 PR 미생성", "Required PR missing"),
+      pr_unmerged: depT("dep.reason.pr_pending", "필수 PR 병합 대기", "Waiting for required PR merge"),
+      merge_unknown: depT("dep.reason.merge_unknown", "PR 병합 상태 확인 불가", "Unable to verify PR merge"),
+      incomplete: depT("dep.reason.incomplete", "선행 케이스 미완료", "Predecessor not yet verified"),
+      stopped: depT("dep.reason.failed", "선행 케이스 중단·실패", "Predecessor stopped or failed"),
+      case_running: depT("dep.reason.case_running", "케이스 실행 중에는 선행 조건을 변경할 수 없습니다.", "Cannot edit dependencies while case is running."),
       running: depT("dep.reason.running", "선행 케이스 실행 중", "Predecessor still running"),
       failed: depT("dep.reason.failed", "선행 케이스 실패", "Predecessor failed"),
       held: depT("dep.reason.held", "운영자 보류 상태", "Held by operator"),
@@ -13268,6 +13274,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const scope = opts.scope || depCurrentScope();
     const headers = Object.assign({ Accept: "application/json" }, opts.headers || {});
     if (scope.workspaceId) headers["X-Nerv-Workspace"] = scope.workspaceId;
+    if (!headers.Authorization && typeof token === "string" && token) {
+      headers.Authorization = "Bearer " + token;
+    }
     if (opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
     if (typeof opts.fetcher === "function") {
       return opts.fetcher(url, Object.assign({}, opts, { headers }));
@@ -13284,10 +13293,105 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const err = new Error(payload?.error || payload?.message || ("HTTP " + resp.status));
       err.status = resp.status;
       err.payload = payload || {};
-      err.reason_code = payload?.reason_code || (resp.status === 404 ? "not_found" : resp.status === 403 ? "forbidden" : resp.status === 401 ? "unauthorized" : "");
+      err.reason_code = payload?.reason_code || payload?.code || (resp.status === 404 ? "not_found" : resp.status === 403 ? "forbidden" : resp.status === 401 ? "unauthorized" : "");
       throw err;
     }
     return payload || {};
+  }
+
+  function depDeriveNodeState(n, prs) {
+    if (n.dependency_state) return String(n.dependency_state).toLowerCase();
+    if (n.satisfied === true) return "satisfied";
+    const r = String(n.reason || "").toLowerCase();
+    const st = String(n.state || "").toLowerCase();
+    if (r === "held" || st === "blocked_on_decision") return "held";
+    if (r === "stopped" || r === "unavailable" || st === "failed" || st === "closed") return "failed";
+    if (r === "pr_required" || r === "pr_unmerged" || r === "merge_unknown" || (prs.length > 0 && prs.some(p => !p.merged))) return "pr_pending";
+    if (st === "cell_running" || st === "investigating" || st === "executing" || st === "running") return "running";
+    if (st === "verified" || st === "completed") return "satisfied";
+    return "waiting";
+  }
+
+  function depNormalizeGraph(raw, mode, rootId) {
+    if (!raw || typeof raw !== "object") return raw;
+    const rawNodes = Array.isArray(raw.nodes) ? raw.nodes : [];
+    const rawEdges = Array.isArray(raw.edges) ? raw.edges : [];
+    const revAdj = new Map();
+    const fwdAdj = new Map();
+    for (const e of rawEdges) {
+      if (!e || !e.from || !e.to) continue;
+      if (!fwdAdj.has(e.from)) fwdAdj.set(e.from, []);
+      fwdAdj.get(e.from).push(e.to);
+      if (!revAdj.has(e.to)) revAdj.set(e.to, []);
+      revAdj.get(e.to).push(e.from);
+    }
+    const predDepth = new Map();
+    const succDepth = new Map();
+    if (mode === "case" && rootId) {
+      const q1 = [[rootId, 0]];
+      const seen1 = new Set([rootId]);
+      while (q1.length) {
+        const [cur, d] = q1.shift();
+        for (const prev of revAdj.get(cur) || []) {
+          if (!seen1.has(prev)) { seen1.add(prev); predDepth.set(prev, d + 1); q1.push([prev, d + 1]); }
+        }
+      }
+      const q2 = [[rootId, 0]];
+      const seen2 = new Set([rootId]);
+      while (q2.length) {
+        const [cur, d] = q2.shift();
+        for (const nxt of fwdAdj.get(cur) || []) {
+          if (!seen2.has(nxt)) { seen2.add(nxt); succDepth.set(nxt, d + 1); q2.push([nxt, d + 1]); }
+        }
+      }
+    }
+    const nodes = rawNodes.map(n => {
+      const cid = n.case_id || n.id || "";
+      const prs = Array.isArray(n.pull_requests) ? n.pull_requests : (Array.isArray(n.prs) ? n.prs : []);
+      let relation = n.relation || "";
+      let depth = n.depth;
+      if (!relation && mode === "case" && rootId) {
+        if (cid === rootId) { relation = "current"; depth = 0; }
+        else if (predDepth.has(cid)) { relation = "predecessor"; depth = predDepth.get(cid); }
+        else if (succDepth.has(cid)) { relation = "successor"; depth = succDepth.get(cid); }
+        else { relation = "predecessor"; depth = 1; }
+      }
+      const depState = depDeriveNodeState(n, prs);
+      return Object.assign({}, n, {
+        case_id: cid,
+        pull_requests: prs,
+        dependency_state: depState,
+        relation,
+        depth: depth ?? 0
+      });
+    });
+    const byId = new Map(nodes.map(n => [n.case_id, n]));
+    const edges = rawEdges.map(e => {
+      const fromNode = byId.get(e.from);
+      const sat = e.satisfied !== undefined ? Boolean(e.satisfied) : Boolean(fromNode && (fromNode.satisfied === true || fromNode.dependency_state === "satisfied"));
+      return Object.assign({}, e, { satisfied: sat });
+    });
+    const blockingPaths = (Array.isArray(raw.blocking_paths) ? raw.blocking_paths : []).map(bp =>
+      Object.assign({}, bp, { reason_code: bp.reason_code || bp.reason || "" })
+    );
+    const blockers = Array.isArray(raw.blockers) ? raw.blockers : (
+      raw.waiting
+        ? nodes.filter(n => n.relation === "predecessor" && n.depth === 1 && n.dependency_state !== "satisfied").map(n => ({
+            case_id: n.case_id,
+            reason_code: n.reason || n.dependency_state
+          }))
+        : []
+    );
+    const canEdit = raw.can_edit !== undefined ? Boolean(raw.can_edit) : (typeof canOperate !== "undefined" ? Boolean(canOperate) : true);
+    const blocked = raw.blocked !== undefined ? Boolean(raw.blocked) : blockingPaths.length > 0;
+    return Object.assign({}, raw, {
+      nodes,
+      edges,
+      blocking_paths: blockingPaths,
+      blockers,
+      can_edit: canEdit,
+      blocked
+    });
   }
 
   function depNavigateCase(caseId, e) {
@@ -13662,7 +13766,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const url = `/api/cases/${encodeURIComponent(cid)}/dependencies?${depScopeQuery(scope)}`;
         const data = await depApiFetch(url, { scope, fetcher: o.fetcher });
         if (reqId !== localReqSeq || scopeEpoch !== depScopeEpoch || state.scope.key !== (o.scope || depCurrentScope()).key) return;
-        state.graph = data;
+        state.graph = depNormalizeGraph(data, "case", cid);
         state.loading = false;
         state.error = null;
         render();
@@ -13688,12 +13792,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const needle = String(q || "").trim().toLowerCase();
         const url = `/api/cases?${depScopeQuery(scope)}${needle ? `&q=${encodeURIComponent(needle)}` : ""}&limit=20`;
         const data = await depApiFetch(url, { scope, fetcher: o.fetcher });
-        const raw = Array.isArray(data?.items) ? data.items : (Array.isArray(data?.cases) ? data.cases : (Array.isArray(data) ? data : []));
+        const raw = Array.isArray(data?.items) ? data.items
+          : (Array.isArray(data?.cases) ? data.cases
+          : (data?.cases && typeof data.cases === "object" ? Object.values(data.cases)
+          : (Array.isArray(data) ? data : [])));
         state.candidates = raw
           .map(c => ({
             case_id: c.case_id || c.id || "",
             title: c.title || c.goal || "",
-            state: c.state || ""
+            state: c.state || "",
+            selectable: c.selectable !== false
           }))
           .filter(c => c.case_id && c.case_id !== cid && (!needle || c.case_id.toLowerCase().includes(needle) || c.title.toLowerCase().includes(needle)));
       } catch (err) {
@@ -13759,7 +13867,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           fetcher: o.fetcher,
           body: JSON.stringify(payload)
         });
-        state.graph = updated;
+        state.graph = depNormalizeGraph(updated, "case", cid);
         state.stagedAdd.clear();
         state.stagedRemove.clear();
         state.preview = null;
@@ -14070,8 +14178,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
 
         // Impact preview box
-        if (state.preview && state.preview.impact) {
-          const imp = state.preview.impact;
+        if (state.preview) {
+          const imp = state.preview.impact || state.preview;
+          const willWait = imp.will_wait !== undefined ? Boolean(imp.will_wait) : Boolean(imp.waiting);
+          const remCnt = imp.remaining_count !== undefined ? imp.remaining_count : imp.remaining;
+          const affSucc = Array.isArray(imp.affected_successors) ? imp.affected_successors : (Array.isArray(imp.affected_cases) ? imp.affected_cases : []);
           const pBox = document.createElement("div");
           pBox.className = "dep-preview-box";
           pBox.setAttribute("role", "status");
@@ -14080,11 +14191,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           pBox.appendChild(pTitle);
           const pDesc = document.createElement("p");
           pDesc.textContent = [
-            imp.will_wait
-              ? depT("dep.preview.willWait", "저장 후 대기 상태 전환 (남은 조건 {n}건)", "Will wait after save ({n} remaining)", { n: imp.remaining_count ?? "?" })
+            willWait
+              ? depT("dep.preview.willWait", "저장 후 대기 상태 전환 (남은 조건 {n}건)", "Will wait after save ({n} remaining)", { n: remCnt ?? "?" })
               : depT("dep.preview.ready", "저장 후 즉시 실행 가능", "Ready immediately after save"),
-            Array.isArray(imp.affected_successors) && imp.affected_successors.length
-              ? depT("dep.preview.succ", "영향받는 후속: {list}", "Affected successors: {list}", { list: imp.affected_successors.join(", ") })
+            affSucc.length
+              ? depT("dep.preview.succ", "영향받는 후속: {list}", "Affected successors: {list}", { list: affSucc.join(", ") })
               : "",
             Array.isArray(imp.affected_releases) && imp.affected_releases.length
               ? depT("dep.preview.rel", "영향받는 릴리즈: {list}", "Affected releases: {list}", { list: imp.affected_releases.join(", ") })
@@ -14110,7 +14221,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         commitBtn.type = "button";
         commitBtn.className = "dep-btn is-primary";
         commitBtn.dataset.depAction = "commit";
-        commitBtn.disabled = !hasDiff || !state.preview?.confirmation || state.busy;
+        commitBtn.disabled = !hasDiff || !state.preview || state.busy;
         commitBtn.textContent = depT("dep.edit.commit", "변경 확정", "Confirm Changes");
         commitBtn.onclick = runCommit;
         actions.appendChild(commitBtn);
@@ -14166,7 +14277,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const url = `/api/releases/${encodeURIComponent(rid)}/dependencies?zone=${encodeURIComponent(scope.zone)}${scope.workspaceId ? `&workspace_id=${encodeURIComponent(scope.workspaceId)}` : ""}`;
         const data = await depApiFetch(url, { scope, fetcher: o.fetcher });
         if (reqId !== localReqSeq || scopeEpoch !== depScopeEpoch || state.scope.key !== (o.scope || depCurrentScope()).key) return;
-        state.data = data;
+        state.data = depNormalizeGraph(data, "release", rid);
         state.loading = false;
         render();
       } catch (err) {
