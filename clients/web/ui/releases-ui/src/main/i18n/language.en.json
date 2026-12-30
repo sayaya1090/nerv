@@ -1,4 +1,6 @@
 {
+  "releases.plan.unlinkedIssues": "Issues without an active case: {0}. Resolve any pending case proposal and submit again, or remove these issues from the plan.",
+  "releases.plan.issuesUnavailable": "Unable to verify included issues. Check their IDs, workspace, zone and read permissions, then submit again.",
   "releases.bm.back_merge_mode": "Back-merge mode",
   "releases.bm.pr_usage": "Project PR use",
   "releases.bm.back_merge_workflow": "Back-merge workflow",

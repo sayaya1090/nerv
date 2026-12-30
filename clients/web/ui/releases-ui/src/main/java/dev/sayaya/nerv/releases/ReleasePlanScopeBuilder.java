@@ -30,11 +30,23 @@ final class ReleasePlanScopeBuilder {
             Releases host,
             List<JSONObject> selectableCases,
             Map<String, JSONObject> caseById,
-            String stageLockedRepo
+            String stageLockedRepo,
+            List<JSONObject> issues
     ) {
         if (selectableCases.isEmpty()) {
             return;
         }
+        // Explicit selection replaces any typed case list. Recompute only the
+        // suggested issues, preserving edits (including a deliberately empty list).
+        Runnable syncScope = () -> {
+            host.draftCasesCsv = host.selectedCases.isEmpty() ? "" : null;
+            HTMLElement casesInput = (HTMLElement) DomGlobal.document.getElementById("new-rel-cases");
+            if (casesInput != null) setFieldValue(casesInput, String.join(", ", host.selectedCases));
+            HTMLElement issuesInput = (HTMLElement) DomGlobal.document.getElementById("new-rel-issues");
+            if (issuesInput != null && host.draftIssuesCsv == null && host.editingReleaseId.isEmpty()) {
+                setFieldValue(issuesInput, String.join(", ", ReleasePlanForm.linkedIssueIds(issues, host.selectedCases)));
+            }
+        };
         HTMLElement pickerWrap = add(panel, "div", "");
         pickerWrap.className = "rel-case-picker";
         HTMLElement pickerHead = add(pickerWrap, "div", "");
@@ -67,6 +79,7 @@ final class ReleasePlanScopeBuilder {
                     host.recomputeSelectedRepo(caseById);
                 }
                 host.planOpen = true;
+                syncScope.run();
                 if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
             }, false);
         }
@@ -75,6 +88,7 @@ final class ReleasePlanScopeBuilder {
                 host.selectedCases.clear();
                 host.selectedRepo = lockedStageRepoFinal;
                 host.planOpen = true;
+                syncScope.run();
                 if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
             }, false);
         }
@@ -114,6 +128,7 @@ final class ReleasePlanScopeBuilder {
             chip.addEventListener("click", evt -> {
                 host.planOpen = true;
                 host.toggleCaseSelection(cid, caseById);
+                syncScope.run();
             });
         }
     }
