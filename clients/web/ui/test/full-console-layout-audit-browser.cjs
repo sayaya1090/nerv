@@ -206,6 +206,21 @@ async function loginDemo(page, origin) {
         if (typeof window.go === 'function') window.go(p);
       }, urlPath);
       await page.waitForTimeout(800);
+      // Open real form on each cold-load URL so we measure actual .form-grid / .proj-form-grid row/col alignment
+      if (urlPath === '/work/cases') {
+        const newCaseBtn = page.locator('#cases-new-cta-btn, button:has-text("새 케이스"), md-filled-button:has-text("새 케이스")').first();
+        if (await newCaseBtn.count() > 0) { await newCaseBtn.click(); await page.waitForTimeout(450); }
+      } else if (urlPath === '/companions') {
+        const newSeatBtn = page.locator('button:has-text("컴패니언 등록"), md-filled-tonal-button:has-text("컴패니언 등록"), md-filled-button:has-text("컴패니언 등록")').first();
+        if (await newSeatBtn.count() > 0) { await newSeatBtn.click(); await page.waitForTimeout(450); }
+      } else if (urlPath === '/settings') {
+        const resTab = page.locator('md-primary-tab:has-text("운영 자원"), md-primary-tab:has-text("접근")').first();
+        if (await resTab.count() > 0) { await resTab.click(); await page.waitForTimeout(450); }
+      } else if (urlPath === '/releases') {
+        const planBtn = page.locator('button:has-text("새 릴리즈 계획"), md-filled-button:has-text("새 릴리즈 계획")').first();
+        if (await planBtn.count() > 0) { await planBtn.click(); await page.waitForTimeout(500); }
+      }
+
       const coldMetrics = await page.evaluate(() => {
         const probeFg = document.createElement('div');
         probeFg.className = 'form-grid';
@@ -214,16 +229,43 @@ async function loginDemo(page, origin) {
         document.body.append(probeFg);
         const fgDisplay = getComputedStyle(probeFg).display;
         probeFg.remove();
-        const existingFg = [...document.querySelectorAll('.form-grid')].map(el => getComputedStyle(el).display);
-        const existingPfg = [...document.querySelectorAll('.proj-form-grid')].map(el => getComputedStyle(el).display);
-        return { fgDisplay, existingFg, existingPfg, overflowX: document.documentElement.scrollWidth - window.innerWidth };
+        const measureGrids = (sel) => [...document.querySelectorAll(sel)]
+          .filter(el => el.getBoundingClientRect().height > 0)
+          .map(g => {
+            const cs = getComputedStyle(g);
+            const cols = cs.gridTemplateColumns.split(' ').filter(Boolean).length;
+            const kids = [...g.children].filter(c => {
+              const r = c.getBoundingClientRect();
+              return r.height > 0 && !c.classList.contains('form-span-full') && !c.classList.contains('form-span-2');
+            });
+            let sameRowPairs = 0;
+            let maxRowTopDelta = 0;
+            for (let i = 0; i + 1 < kids.length; i += 2) {
+              const r1 = kids[i].getBoundingClientRect();
+              const r2 = kids[i + 1].getBoundingClientRect();
+              if (r2.left > r1.right - 2) {
+                sameRowPairs++;
+                maxRowTopDelta = Math.max(maxRowTopDelta, Math.abs(Math.round(r1.top - r2.top)));
+              }
+            }
+            return { display: cs.display, cols, visibleFields: kids.length, sameRowPairs, maxRowTopDelta };
+          });
+        const formGrids = measureGrids('.form-grid');
+        const projFormGrids = measureGrids('.proj-form-grid');
+        return { fgDisplay, formGrids, projFormGrids, overflowX: document.documentElement.scrollWidth - window.innerWidth };
       });
       report.coldLoads.push({ urlPath, ...coldMetrics });
       assert.equal(coldMetrics.fgDisplay, 'grid', `[cold-load ${urlPath}] .form-grid must be display:grid`);
+      for (const g of coldMetrics.formGrids) {
+        assert.equal(g.display, 'grid', `[cold-load ${urlPath}] real .form-grid must be display:grid`);
+        assert.ok(g.maxRowTopDelta <= 4, `[cold-load ${urlPath}] same-row .form-grid fields must align (topDelta=${g.maxRowTopDelta}px)`);
+      }
       assert.ok(coldMetrics.overflowX <= 1, `[cold-load ${urlPath}] overflowX=${coldMetrics.overflowX}`);
 
       // On /releases cold-load, verify Gate Board, Gate Detail Modal, AND Stage Edit Form initial values & heights >= 34px
       if (urlPath === '/releases') {
+        await page.evaluate(() => { if (typeof window.go === 'function') window.go('/releases'); });
+        await page.waitForTimeout(500);
         // A. Open Verification Gate Board (or scroll to it inside /releases)
         const relCardBtn = page.locator('a[href*="/releases/REL-"], button:has-text("REL-"), .rel-card a').first();
         if (await relCardBtn.count() > 0 && await page.locator('.ms-detail-open-btn').count() === 0) {
@@ -233,11 +275,16 @@ async function loginDemo(page, origin) {
         const ownerInputs = await page.evaluate(() => {
           return [...document.querySelectorAll('md-outlined-text-field.ms-owner-input, md-outlined-text-field.ms-chk-add')].map(el => {
             const inner = el.shadowRoot?.querySelector('input');
+            const rect = el.getBoundingClientRect();
+            const innerRect = inner ? inner.getBoundingClientRect() : null;
             return {
               cls: el.className,
+              label: el.getAttribute('label') || '',
               val: String(el.value || el.getAttribute('value') || ''),
               shadowVal: inner ? String(inner.value || '') : '',
-              h: Math.round(el.getBoundingClientRect().height)
+              h: Math.round(rect.height),
+              innerH: innerRect ? Math.round(innerRect.height) : 0,
+              visibleTextOk: Boolean(inner && innerRect && innerRect.height >= 14 && (inner.value || el.value || el.getAttribute('value')))
             };
           });
         });
@@ -253,13 +300,16 @@ async function loginDemo(page, origin) {
             const dlg = document.querySelector('md-dialog.ms-modal-dialog[open], .ms-modal-dialog[open]');
             const stSel = dlg?.querySelector('md-outlined-select.ms-owner-input');
             const fields = [...(dlg?.querySelectorAll('md-outlined-text-field.ms-owner-input, md-outlined-select.ms-owner-input') || [])].map(el => {
-              const inner = el.shadowRoot?.querySelector('input');
+              const inner = el.shadowRoot?.querySelector('input, .label, .field');
+              const rect = el.getBoundingClientRect();
+              const innerRect = inner ? inner.getBoundingClientRect() : null;
               return {
                 tag: el.tagName.toLowerCase(),
                 label: el.getAttribute('label') || '',
                 val: String(el.value || el.getAttribute('value') || ''),
-                shadowVal: inner ? String(inner.value || '') : '',
-                h: Math.round(el.getBoundingClientRect().height)
+                shadowVal: inner && 'value' in inner ? String(inner.value || '') : String(el.displayText || el.value || ''),
+                h: Math.round(rect.height),
+                innerH: innerRect ? Math.round(innerRect.height) : 0
               };
             });
             return { open: Boolean(dlg), stSelVal: String(stSel?.value || stSel?.getAttribute('value') || ''), fields };
@@ -292,13 +342,23 @@ async function loginDemo(page, origin) {
               });
               const fields = [...document.querySelectorAll('.proj-form-grid md-outlined-text-field, .proj-form-grid md-outlined-select')]
                 .filter(el => el.getBoundingClientRect().height > 0)
-                .map(el => ({
-                  tag: el.tagName.toLowerCase(),
-                  label: el.getAttribute('label') || '',
-                  val: String(el.value || el.getAttribute('value') || ''),
-                  h: Math.round(el.getBoundingClientRect().height)
-                }));
-              return { grids, nonEmptyCount: fields.filter(f => f.val.length > 0).length, totalFields: fields.length, minFieldH: fields.reduce((mn, f) => Math.min(mn, f.h), 999) };
+                .map(el => {
+                  const inner = el.shadowRoot?.querySelector('input');
+                  return {
+                    tag: el.tagName.toLowerCase(),
+                    label: el.getAttribute('label') || '',
+                    val: String(el.value || el.getAttribute('value') || ''),
+                    shadowVal: inner ? String(inner.value || '') : String(el.displayText || el.value || ''),
+                    h: Math.round(el.getBoundingClientRect().height)
+                  };
+                });
+              return {
+                grids,
+                nonEmptyCount: fields.filter(f => f.val.length > 0).length,
+                totalFields: fields.length,
+                minFieldH: fields.reduce((mn, f) => Math.min(mn, f.h), 999),
+                sampleValues: fields.filter(f => f.val.length > 0).slice(0, 6).map(f => `${f.label}=${f.val}`)
+              };
             });
             if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'releases-stage-edit-after.png') });
           }
