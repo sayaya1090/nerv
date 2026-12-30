@@ -42,7 +42,14 @@ async function checkToggle(page, name, label, initial, checklist = false) {
   // Wait for its successful save before targeting the next control. Never repeat a click.
   const verify = async (step, expected) => {
     if (checklist) {
-      await page.waitForFunction(count => window.checklistSaves === count, changes + step, {timeout: 5000});
+      // refreshManagerResult reads the release again after the POST. The optimistic
+      // checkbox can still be replaced until that readback has rendered.
+      await page.waitForFunction(({count, name, expected}) => {
+        if (window.checklistSaves !== count || window.pendingChecklistRead) return false;
+        const label = [...document.querySelectorAll('.milestone-board .ms-chk-label')]
+          .find(el => el.textContent === name);
+        return label?.control?.checked === expected;
+      }, {count: changes + step, name, expected}, {timeout: 5000});
     }
     assert.equal(await input.isChecked(), expected, name);
     assert.equal(await page.evaluate(() => window.releaseCheckboxChanges), changes + step, name);
@@ -67,10 +74,16 @@ module.exports = async function checkReleaseCheckboxes(browser, url) {
           window.checklistSaves = 0;
           const original = window.fetch;
           window.fetch = async (input, init) => {
+            const url = new URL(input.url || input, location.href);
+            const path = url.pathname;
+            const readback = window.pendingChecklistRead === path && url.searchParams.get('async') === '1';
             const response = await original(input, init);
-            const path = new URL(input.url || input, location.href).pathname;
+            if (readback && response.ok) window.pendingChecklistRead = null;
             if (response.ok && init?.method === 'POST' && /\/api\/releases\/[^/]+\/milestones\/[^/]+$/.test(path)
-                && Array.isArray(JSON.parse(init.body).checklist)) window.checklistSaves++;
+                && Array.isArray(JSON.parse(init.body).checklist)) {
+              window.checklistSaves++;
+              window.pendingChecklistRead = path.split('/milestones/')[0];
+            }
             if (!path.endsWith('/api/releases')) return response;
             const data = await response.json();
             for (const row of data.releases) {
