@@ -738,8 +738,7 @@ md-icon-button.chat-retry-btn {
   margin: 14px 0 8px;
   font-size: var(--md-sys-typescale-label-large-size);
   color: var(--md-sys-color-on-surface-variant);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
 }
 .pkg-admin-grid {
   display: grid;
