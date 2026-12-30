@@ -137,7 +137,12 @@ export function activate(registry, feature, host) {
     const status = el("p");
     status.setAttribute("role", "status");
     const list = el("div", undefined, "nerv-pkg-releases-list");
-    root.append(status, list);
+    const depSlot = el("div", undefined, "rel-dep-slot");
+    root.append(status, list, depSlot);
+
+    if (detailId && typeof globalThis !== "undefined" && globalThis.__nervCaseDeps?.mountReleaseDependencies) {
+      globalThis.__nervCaseDeps.mountReleaseDependencies(depSlot, detailId);
+    }
 
     let loading = false;
     async function load() {
@@ -164,6 +169,9 @@ export function activate(registry, feature, host) {
           if (rel.version) meta.append(el("span", `${t.version}: ${rel.version}`));
           if (rel.stage || rel.current_stage) meta.append(el("span", `${t.stage}: ${rel.stage || rel.current_stage}`));
           if (rel.state || rel.status) meta.append(el("span", `${t.state}: ${rel.state || rel.status}`));
+          if (typeof globalThis !== "undefined" && globalThis.__nervCaseDeps?.renderReleaseDepBadge) {
+            globalThis.__nervCaseDeps.renderReleaseDepBadge(meta, rel);
+          }
           card.append(meta);
           list.append(card);
         }
