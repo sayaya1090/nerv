@@ -3,8 +3,8 @@
   "packages": {
     "releases": {
       "css_path": "/packages/releases/bundle.css",
-      "css_hash": "f0bdf1d73b3c",
-      "css_bytes": 41406,
+      "css_hash": "623566f60afb",
+      "css_bytes": 42141,
       "esm_path": "/packages/releases/bundle.mjs",
       "esm_hash": "858970383e88",
       "esm_bytes": 8514

@@ -461,6 +461,32 @@ test('full-app assembleConsole regression (GWT + demo-mock): dashboard, work, re
       if (rel.msFooter.length >= 2) assertSameRow(rel.msFooter, `${vp.name} /releases .ms-card-footer`, { checkCy: !vp.mobile, expectedH: vp.mobile ? null : 32 });
       if (rel.bumpBtns.length >= 2) assertSameRow(rel.bumpBtns, `${vp.name} /releases .rel-bump-row`, { checkCy: !vp.mobile, expectedH: vp.mobile ? null : 28 });
 
+      // 3b. /releases/new — add a real manual step and verify .rel-step-row & .rel-steps-add-row
+      await navTo('/releases/new');
+      const relNew = await evalJS(`(async () => {
+        if (!document.querySelector('.rel-step-row')) {
+          const inp = document.querySelector('.rel-steps-add-row md-outlined-text-field');
+          if (inp) {
+            inp.value = '스테이징 스모크 검증';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          const btn = document.querySelector('.rel-steps-add-row md-outlined-button, .rel-steps-add-row button');
+          if (btn) btn.click();
+          await new Promise(r => setTimeout(r, 300));
+        }
+        ${dumpSel}
+        return {
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+          stepCtrls: dump('.rel-step-row > .rel-step-stage, .rel-step-row > .rel-step-input, .rel-step-row > .rel-step-meta-input, .rel-step-row > .rel-step-del'),
+          addCtrls: dump('.rel-steps-add-row > .rel-step-stage, .rel-steps-add-row > md-outlined-text-field, .rel-steps-add-row > md-outlined-button')
+        };
+      })()`);
+      assert.ok(relNew.overflow <= 1, `${vp.name} /releases/new overflow ${relNew.overflow}`);
+      assertSameRow(relNew.stepCtrls, `${vp.name} /releases/new .rel-step-row`, { checkCy: true, expectedH: 36 });
+      if (!vp.mobile && relNew.addCtrls.length >= 2) {
+        assertSameRow(relNew.addCtrls, `${vp.name} /releases/new .rel-steps-add-row`, { checkCy: true, expectedH: 56 });
+      }
+
       // 4. /inbox
       await navTo('/inbox');
       const inbox = await evalJS(`(() => {
