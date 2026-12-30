@@ -49,6 +49,7 @@ func FormatTurnPermissionSnapshot(snap TurnPermissionSnapshot) string {
 		"모드: " + modeLabel,
 		"작업트리 쓰기: " + writeLabel,
 		"보호 경로 쓰기: " + protLabel,
+		"GitHub·GitLab 쓰기: 작업트리와 별도 판정(secure·역할·범위·allow_outbound_push). consult에서도 명시적 생성 요청은 nerv_github_issue_update 또는 nerv_gitlab_issue_update의 action=create 사용",
 	}
 	if cid := strings.TrimSpace(snap.CaseID); cid != "" {
 		if snap.HillState != "" {

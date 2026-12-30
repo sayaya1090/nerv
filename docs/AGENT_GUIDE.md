@@ -15,6 +15,26 @@
 | 릴리즈 저장소 / Release repository | 이번 릴리즈의 후보 커밋을 가져오는 대상 저장소 (`target_repo_id`) | payments-api |
 | 릴리즈 / Release, 배포 / Deployment | 릴리즈는 함께 내보낼 변경과 버전/검증 계획, 배포는 그 버전을 각 배포 스테이지에 순차 반영하는 일 | v2.4.0을 스테이징 후 운영에 배포 |
 
+### consult 커넥터 권한과 GitHub·GitLab 이슈 작업
+
+`consult`의 읽기 전용 표시는 로컬 작업트리에 적용됩니다. 보호 경로 승인은 별도로 필요하며 외부 쓰기 권한을 부여하지 않습니다. “어떻게 올려?”나 초안 요청에는 게시하지 않습니다. 대상과 변경 의도가 명확하면 모드 전환을 요구하지 말고 전용 도구를 호출합니다.
+
+도구 노출은 승인을 뜻하지 않습니다. GitHub·GitLab 쓰기는 secure 좌석, 적용되는 워크스페이스의 쓰기 역할(viewer 불가)과 커넥터 범위, 제공자 일치, `allow_outbound_push=true`, 제공자 권한이 필요합니다. 적격 커넥터가 하나면 자동 선택됩니다. 여러 개면 저장소에 맞는 `connector`를 지정합니다. “방금 만든 이슈”는 직전 변경 항목과 반환된 저장소·종류·번호를 대조하고, 불명확하면 먼저 확인합니다.
+
+| 요청 | 호출 예시 |
+|---|---|
+| 이슈 올려 | `nerv_github_issue_update(action=create, title="저장 오류", body="재현 절차…")` 또는 `nerv_gitlab_issue_update(action=create, title="저장 오류")` |
+| 방금 만든 이슈에 댓글 달아 | `nerv_github_issue_comment(number=N, body="확인했습니다")` 또는 `nerv_gitlab_issue_comment(number=N, body="확인했습니다")` |
+| 이슈 닫아 / 다시 열어 | `nerv_github_issue_update(action=update, number=N, state=closed)` / `state=open`. GitLab도 같은 인자로 `nerv_gitlab_issue_update` 사용 |
+
+두 제공자 모두 생성 외에는 `number=N`(GitLab은 프로젝트 IID)을 지정합니다. `action=update`로 제목·본문(`title`, `body`)과 `milestone`(GitHub 번호, GitLab ID, 0은 해제)을 수정합니다. `labels`와 `assignees` 배열은 전체를 교체하므로 일부만 바꾸려면 `action=add_labels, labels=["bug"]`, `action=remove_label, label="bug"`, `action=assign` 또는 `unassign`과 `assignees=["user"]`를 사용합니다. `pin`·`unpin`과 `state_reason`은 GitHub 전용입니다.
+
+- 조회는 `nerv_github_pr_inspect(number=N)` 또는 `nerv_gitlab_mr_inspect(number=N)`로 합니다. 구역과 범위 제한은 유지되며 조회에 외부 쓰기 설정은 필요 없습니다.
+- GitHub PR 일반 댓글은 `nerv_github_issue_comment`, GitLab MR 일반 댓글은 `nerv_gitlab_mr_review(action=review, number=N, event=COMMENT, body="…")`입니다. 리뷰는 `nerv_github_pr_review` 또는 `nerv_gitlab_mr_review`에 `action=review`, `number`, `event`(COMMENT·APPROVE·REQUEST_CHANGES), 의견은 `body`, 줄별 의견은 `comments`로 보냅니다. GitLab의 REQUEST_CHANGES는 의견을 남기며 병합을 차단하지 않습니다.
+- 병합은 명시적 요청과 필수 리뷰·승인·CI 및 저장소 정책을 확인한 뒤 해당 리뷰 도구에 `action=merge, number=N, sha=확인한_HEAD`를 전달합니다. `merge.merged=true`와 SHA를 확인합니다. 배포·검증 면제·보안 반출은 각각 별도 승인 대상입니다.
+
+응답의 `repo`와 `issue.number`, `issue.url`, `issue.state` 또는 `comment.id`와 제공된 URL을 대조합니다. 라벨 변경은 반환 목록이나 삭제 결과를 확인합니다. 거부·설정 누락·추가 승인 대기는 실제 사유와 필요한 조치를 알립니다. 결과가 불확실하면 기존 항목을 확인하기 전까지 성공으로 보고하거나 중복 호출하지 않습니다.
+
 ## 2. 콘솔 화면 및 실제 경로
 
 대시보드에서 시작하며 직접 링크로 로그인하면 원래 목적지를 유지한다. 현재 구역과 역할에 따라 메뉴가 달라진다. 컴패니언·런타임·비용은 `#companion-subtabs`에서 전환한다.
@@ -232,8 +252,7 @@
 - **산출물 위키 게시 MCP 도구**:
   - `nerv_hub_publish_artifact`: 설계서·조사 보고서·회고 등 마크다운/텍스트 산출물을 `/hub` 산출물 위키 정본에 직접 게시합니다(`@vN` 생략 시 `@v1`, `@v2`... 자동 버전 증가, SHA-256 해시·`case_id`·`derived_from` 계보 기록). 호출 좌석의 보안 구역(`st.Zone`)에만 게시되며 `open` 구역 게시 시 시크릿 스캔 통과가 필수입니다.
 - **외부 커넥터 거버넌스 MCP 도구 (GitHub · GitLab · Confluence · Prometheus)**:
-  - **GitHub**: `nerv_github_issue_comment`, `nerv_github_issue_update`, `nerv_github_pr_inspect`, `nerv_github_pr_review`는 워크스페이스 범위와 `allow_outbound_push` 정책 안에서만 동작합니다.
-  - **GitLab**: `nerv_gitlab_issue_comment`, `nerv_gitlab_issue_update`, `nerv_gitlab_mr_inspect`, `nerv_gitlab_mr_review`를 GitHub과 동급 수준으로 제공하며, `/releases` 릴리즈 MR 원클릭 병합·브랜치 삭제 및 실패한 GitLab CI Job trace 로그 자동 수집을 지원합니다.
+  - GitHub·GitLab 이슈와 PR·MR 작업은 `nerv_system_guide(section="커넥터 권한")`에서 호출 예시와 승인 조건을 확인합니다.
   - **Confluence**: `nerv_confluence_search`(읽기 전용 CQL 검색), `nerv_confluence_read`(읽기 전용 페이지 본문 열람), `nerv_confluence_publish`(쓰기 권한·`allow_outbound_push` 스코프 내 페이지 생성/갱신)를 제공합니다.
   - **Prometheus**: `nerv_prometheus_query`(읽기 전용 PromQL 즉시/범위 조회, 커넥터 타임아웃·워크스페이스·구역 스코프 강제)를 제공합니다.
 - **에이전트 응답 및 UI 가이드 원칙**:

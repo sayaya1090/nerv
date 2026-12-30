@@ -310,6 +310,10 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 				stagedHostSess, syncBackHostSess := s.StageExistingHarnessSession(ctx, st, sessID, askDir)
 				appendingExistingSession := stagedHostSess || hasNativeBinding || s.hasPersistedNativeConsultSession(st, sessID)
 				turnSections := slices.Clone(contextSections)
+				// Direct consultations may arrive without a console context header.
+				if !routine && !strings.HasPrefix(q, "[콘솔 맥락]\n") {
+					turnSections = append(turnSections, FormatTurnPermissionSnapshot(TurnPermissionSnapshot{Mode: "consult"}))
+				}
 				if !appendingExistingSession && fallbackTurnBlock != "" {
 					turnSections = append(turnSections, fallbackTurnBlock)
 				}
