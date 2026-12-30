@@ -519,7 +519,7 @@
       return list.map(name => ({
         value: name,
         label: installedMap.get(name)
-          ? `${name} · ✓ ${t("setup.harness.installed", "설치됨")}`
+          ? `${name} · ${t("setup.harness.installed", "설치됨")}`
           : name,
       }));
     };
@@ -1558,7 +1558,8 @@
     const verifyIcon = document.createElement("span");
     verifyIcon.className = "provision-verify-icon";
     verifyIcon.setAttribute("aria-hidden", "true");
-    verifyIcon.textContent = "⟳";
+    const initVerifySvg = typeof window !== "undefined" && window.__nervIcons?.svg("arrows-rotate", { style: "regular", size: "md" });
+    if (initVerifySvg) verifyIcon.append(initVerifySvg);
     const verifyCopy = document.createElement("div");
     verifyCopy.className = "provision-verify-copy";
     const verifyTitle = document.createElement("strong");

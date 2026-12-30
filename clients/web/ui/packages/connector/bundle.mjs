@@ -98,14 +98,25 @@ export function activate(registry, feature, host) {
     root.dataset.pkgWorkspace = ctx.workspaceID;
     view.replaceChildren(root);
 
+    const icons = typeof globalThis !== "undefined" ? globalThis.__nervIcons : null;
     const head = el("div", undefined, "nerv-pkg-connector-head");
     const titleWrap = el("div");
-    titleWrap.append(el("h2", t.heading), el("p", t.summary));
+    const h2 = el("h2");
+    const domIcon = icons?.forDomain?.("connector", { size: "md" });
+    if (domIcon) h2.append(domIcon, document.createTextNode(" "));
+    h2.append(document.createTextNode(t.heading));
+    titleWrap.append(h2, el("p", t.summary));
     const actions = el("div", undefined, "nerv-pkg-connector-actions");
-    const refreshBtn = el("button", t.refresh);
+    const refreshBtn = el("button");
     refreshBtn.type = "button";
-    const settingsBtn = el("button", t.openSettings);
+    const refIcon = icons?.svg?.("arrows-rotate", { size: "sm" });
+    if (refIcon) refreshBtn.append(refIcon, document.createTextNode(" "));
+    refreshBtn.append(document.createTextNode(t.refresh));
+    const settingsBtn = el("button");
     settingsBtn.type = "button";
+    const setIcon = icons?.svg?.("gears", { size: "sm" });
+    if (setIcon) settingsBtn.append(setIcon, document.createTextNode(" "));
+    settingsBtn.append(document.createTextNode(t.openSettings));
     settingsBtn.onclick = () => ctx.navigate && ctx.navigate("/settings");
     actions.append(refreshBtn, settingsBtn);
     head.append(titleWrap, actions);
