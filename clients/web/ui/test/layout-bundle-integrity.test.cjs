@@ -332,7 +332,8 @@ test('CASE-NERV-1395: 5 lazy feature packages cross-reference audit & console-wi
     onboarding: []
   };
   // Baseline ratchet caps for legacy cross-module references (must never grow; shared form/release primitives must be 0)
-  const legacyCrossRefCap = { onboarding: 0, releases: 4, projects: 7, settings: 39, cases: 80 };
+  // Note: cases cap includes 37-case-project-settings.css moved into packages/cases/bundle.css in CASE-493/494 (743f4853).
+  const legacyCrossRefCap = { onboarding: 0, releases: 4, projects: 7, settings: 39, cases: 85 };
   const sharedFormPrimitives = ['form-grid', 'form-span-full', 'form-span-2', 'proj-form-grid', 'ms-modal-dialog', 'ms-owner-input', 'ms-chk-add', 'proj-chk-edit', 'rel-step-input', 'rel-step-stage'];
   let totalExclusiveClasses = 0;
   for (const pkg of ['releases', 'cases', 'settings', 'projects', 'onboarding']) {
