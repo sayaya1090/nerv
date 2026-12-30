@@ -392,10 +392,14 @@
 
   if (typeof document !== "undefined" && document.addEventListener) {
     document.addEventListener("click", evt => {
-      if (isReducedMotion()) return;
+      if (evt.defaultPrevented || isReducedMotion()) return;
       const summary = evt.target && evt.target.closest ? evt.target.closest("summary") : null;
       const details = summary && summary.parentElement && summary.parentElement.tagName === "DETAILS" ? summary.parentElement : null;
       if (!details) return;
+      const interactive = evt.target && evt.target.closest
+        ? evt.target.closest("button, a, input, select, textarea, md-filled-button, md-outlined-button, md-text-button, md-filled-tonal-button, md-icon-button, md-switch, md-checkbox, md-filter-chip, md-assist-chip, .form-summary-actions")
+        : null;
+      if (interactive && summary.contains(interactive)) return;
       if (!details.open) {
         const fromH = details.getBoundingClientRect().height;
         details.classList.add("nerv-details-opening");
@@ -430,7 +434,7 @@
           }
         });
       }
-    }, true);
+    }, false);
   }
 
   // Snapshot open <details> and non-zero scroll positions inside a panel before
