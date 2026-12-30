@@ -75,7 +75,8 @@ func (s *Service) PullWorkspaceConnector(ctx context.Context, wsID, name string)
 		issues, prs, err = conn.FetchOpenItems(ctx)
 	}
 	if err != nil {
-		return SyncSummary{}, err
+		// A failed issue listing also prevents the scheduled dependency read.
+		return SyncSummary{}, errors.Join(err, s.syncIssueDependencies(ctx, conn, nil, true))
 	}
 
 	// Connectors with incremental `state=all&since=...` sync already receive closed/modified issues
@@ -529,6 +530,11 @@ func (s *Service) IngestExternalItems(
 		}
 	}
 
+	if conn, ok := s.connectorByName(connectorName); ok && conn.Zone() == connZone {
+		if err := s.syncIssueDependencies(ctx, conn, extIssues, false); err != nil {
+			return sum, err
+		}
+	}
 	slices.Sort(sum.SyncedIssueID)
 	sum.SyncedIssueID = slices.Compact(sum.SyncedIssueID)
 	if s.AutoProposeCasesEnabled() {

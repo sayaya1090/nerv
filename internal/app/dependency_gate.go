@@ -16,6 +16,7 @@ import (
 )
 
 type DependencyNode struct {
+	DependencyStatus
 	ID        string             `json:"id"`
 	Title     string             `json:"title"`
 	State     caseflow.HillState `json:"state"`
@@ -132,22 +133,62 @@ func (s *Service) dependencyNode(ctx context.Context, c *caseflow.Case) Dependen
 var ErrDependenciesPending = errors.New("dependencies_pending")
 
 func (s *Service) DependencyRemaining(ctx context.Context, c *caseflow.Case) int {
+	remaining, _ := s.DependencySummary(ctx, c)
+	return remaining
+}
+
+// DependencyListSummary reuses the same graph for all rows of a single
+// list response. Execution gates always take a fresh snapshot.
+func (s *Service) DependencyListSummary(ctx context.Context) func(*caseflow.Case) (int, DependencyStatus) {
+	type scope struct {
+		z  zone.Zone
+		ws string
+	}
+	cache := map[scope]dependencyProjection{}
+	return func(c *caseflow.Case) (int, DependencyStatus) {
+		key := scope{c.Zone, c.WorkspaceID}
+		p, ok := cache[key]
+		if !ok {
+			var err error
+			p, err = s.loadDependencyProjection(ctx, c)
+			if err != nil {
+				return 1, DependencyStatus{Sync: "unknown", Block: "github_unknown"}
+			}
+			cache[key] = p
+		}
+		return s.countDependencyBlocks(ctx, c, p)
+	}
+}
+
+func (s *Service) loadDependencyProjection(ctx context.Context, c *caseflow.Case) (dependencyProjection, error) {
 	l, err := s.dependencyLog(ctx, c.Zone)
 	if err != nil {
-		return 1
+		return dependencyProjection{}, err
 	}
-	d, _ := l.scope(c.WorkspaceID)
-	if len(d[c.ID]) == 0 {
-		return 0
+	manual, _ := l.scope(c.WorkspaceID)
+	return s.projectDependencies(ctx, l, c.Zone, c.WorkspaceID, manual), nil
+}
+
+func (s *Service) DependencySummary(ctx context.Context, c *caseflow.Case) (int, DependencyStatus) {
+	p, err := s.loadDependencyProjection(ctx, c)
+	if err != nil {
+		return 1, DependencyStatus{Sync: "unknown", Block: "github_unknown"}
 	}
-	remaining := 0
+	return s.countDependencyBlocks(ctx, c, p)
+}
+
+func (s *Service) countDependencyBlocks(ctx context.Context, c *caseflow.Case, projection dependencyProjection) (int, DependencyStatus) {
+	d := projection.all
+	status := projection.status[c.ID]
+	remaining := status.pending()
 	for id := range d.walk(d[c.ID]) {
+		remaining += projection.status[id].pending()
 		p := s.scopedDependency(ctx, c.Zone, c.WorkspaceID, id)
 		if p == nil || p.State != caseflow.Verified || !s.dependencyNode(ctx, p).Satisfied {
 			remaining++
 		}
 	}
-	return remaining
+	return remaining, status
 }
 
 func (s *Service) CheckDependencies(ctx context.Context, id string) error {
@@ -232,6 +273,11 @@ func (s *Service) VisitDependencyResumes(ctx context.Context, visit func(*casefl
 		l, err := s.dependencyLog(ctx, z)
 		if err != nil {
 			continue
+		}
+		for _, b := range l.links {
+			if b.Case != "" {
+				ids[b.Case] = true
+			}
 		}
 		for _, v := range l.changes {
 			ids[v.ID] = true
