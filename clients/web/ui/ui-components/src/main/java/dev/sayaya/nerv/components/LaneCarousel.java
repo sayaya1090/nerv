@@ -194,6 +194,12 @@ public final class LaneCarousel {
             }
         }
 
+        Element navEl = lane.querySelector(".lane-carousel-nav");
+        if (navEl != null) {
+            if (total > 1) navEl.removeAttribute("hidden");
+            else navEl.setAttribute("hidden", "");
+        }
+
         Element rangeEl = lane.querySelector(".lane-carousel-range");
         if (rangeEl != null) {
             if (total > 1) {
