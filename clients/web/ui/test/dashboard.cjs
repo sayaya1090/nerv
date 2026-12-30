@@ -123,27 +123,36 @@ async function check(browser, width) {
     await board.waitFor();
     assert.equal(await page.locator('#nerv-view .dash').count(), 1, 'overview and details share one dashboard root');
     assert.equal(new URL(page.url()).pathname,'/dashboard');
-    // CASE-NERV-1132: companion workloads at top, 4-KPI flow restored with semantic tones, duplicate activeWork removed when workloads exist
+    // Cover both the four legacy KPIs and the six signals introduced in #1398.
     await board.locator('#companion-workloads-panel').waitFor();
-    assert.equal(await board.locator('.dash-flow').count(), 1, 'flow KPI section must be present on /dashboard');
-    assert.equal(await board.locator('.dash-flow .dash-metrics a.dash-kpi').count(), 4, 'flow must render all 4 KPI cards');
-    assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="running"]').getAttribute('data-tone'), 'info');
-    assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="delayed"]').getAttribute('data-tone'), 'warn');
-    assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="failed"]').getAttribute('data-tone'), 'neutral');
-    assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="scheduled"]').getAttribute('data-tone'), 'neutral');
+    const signals = !!require('../shell-ui/src/main/i18n/language.en.json')['dashboard.signalStripAria'];
+    const metric = key => board.locator(signals
+      ? `.dash-signal-strip a.dash-signal-item[data-signal="${key}"]`
+      : `.dash-flow a.dash-kpi[data-flow="${key}"]`);
+    assert.equal(await board.locator(signals ? '.dash-signal-strip' : '.dash-flow').count(), 1);
+    assert.equal(await board.locator(signals ? '.dash-signal-grid a.dash-signal-item' : '.dash-flow .dash-metrics a.dash-kpi').count(), signals ? 6 : 4);
+    if (signals) {
+      assert.equal(await metric('actions').locator('.dash-signal-count').textContent(), '4');
+      assert.equal(await metric('releaseBlocked').locator('.dash-signal-count').textContent(), '2');
+    }
+    assert.equal(await metric('running').getAttribute('data-tone'), 'info');
+    assert.equal(await metric('delayed').getAttribute('data-tone'), signals ? 'neutral' : 'warn');
+    assert.equal(await metric('failed').getAttribute('data-tone'), 'neutral');
+    assert.equal(await metric('scheduled').getAttribute('data-tone'), 'neutral');
     assert.equal(await board.locator('.dash-active-work').count(), 0, 'duplicate activeWork must be omitted when companion_workloads is present');
-    const topOrderOk = await page.evaluate((vw) => {
+    const topOrderOk = await page.evaluate(({vw, signals}) => {
       const w = document.querySelector('#companion-workloads-panel')?.getBoundingClientRect();
-      const f = document.querySelector('.dash-flow')?.getBoundingClientRect();
+      const f = document.querySelector(signals ? '.dash-signal-strip' : '.dash-flow')?.getBoundingClientRect();
       const a = document.querySelector('.dash-actions')?.getBoundingClientRect();
       const r = document.querySelector('.dash-releases')?.getBoundingClientRect();
       if (!w || !f || !a || !r) return false;
+      if (signals) return f.top < w.top && w.top < a.top && w.top < r.top;
       // CASE-NERV-1283: Mobile promotes urgent Action Required above Work Flow & Releases; Desktop keeps Work Flow span above Actions/Releases.
       return vw <= 880
         ? (w.top < a.top && a.top < f.top && f.top < r.top)
         : (w.top < f.top && f.top < a.top && f.top < r.top);
-    }, width);
-    assert.equal(topOrderOk, true, 'companion workloads must appear above flow, actions, and releases');
+    }, {vw:width, signals});
+    assert.equal(topOrderOk, true, 'unexpected dashboard section order');
     assert.equal(await page.locator('.dash-actions article').count(),4);
     assert.match(await page.locator('.dash-actions article').first().innerText(),/conflict/);
     assert.equal(await page.locator('.dash-actions article').first().getAttribute('data-tone'), 'error');
@@ -164,7 +173,7 @@ async function check(browser, width) {
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
     const columns = await page.locator('.dash-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
     assert.equal(columns,width<=430?1:2);
-    assert.equal(await page.locator('.dash-release-group[data-release-group="live"]').count(), 1);
+    assert.equal(await page.locator(signals ? '.dash-release-live-badges' : '.dash-release-group[data-release-group="live"]').count(), 1);
     assert.equal(await page.locator('.dash-release-group[data-release-group="candidates"]').count(), 1);
     // CASE-NERV-1132: MD3 linear progress + semantic state badge + compact overflow fold + mobile blocker chip
     const gateBar = board.locator('.dash-gate-progress md-linear-progress.dash-gate-bar').first();
@@ -185,8 +194,9 @@ async function check(browser, width) {
         return Boolean(a && r && a.top < r.top);
       });
       assert.equal(orderOk, true, 'mobile dashboard must display actions before releases');
-      assert.equal(await board.locator('.dash-blocker-mobile-chip').first().isVisible(), true, 'mobile must show compact blocker chip');
-      assert.equal(await board.locator('.dash-blocker-desktop-list').first().isVisible(), false, 'mobile must hide verbose desktop blocker lines');
+      assert.equal(await board.locator('.dash-blocker-mobile-chip').first().isVisible(), !signals);
+      assert.equal(await board.locator('.dash-blocker-desktop-list').first().isVisible(), signals);
+      if (signals) assert.equal(await board.locator('.dash-blocker-item').first().isVisible(), true);
     }
     // Verify fallback activeWork when companion_workloads is empty
     withWorkloads = false;
@@ -278,11 +288,11 @@ async function check(browser, width) {
       await board.locator('[role=alert]:visible').waitFor({state:'detached'});
       await board.locator('#dash-sync').filter({hasText:/As of|조회 기준/}).waitFor();
       assert.equal(await board.locator('.dash-actions article').count(),0);
-      assert.equal(await board.locator('.dash-flow a.dash-kpi[data-flow="failed"]').getAttribute('data-tone'), 'neutral', '0 failed KPI must use neutral tone');
+      assert.equal(await metric('failed').getAttribute('data-tone'), 'neutral', '0 failed KPI must use neutral tone');
       empty = false;
       withFailedKpi = true;
       await refresh.click();
-      await board.locator('.dash-flow a.dash-kpi[data-flow="failed"][data-tone="error"]').waitFor();
+      await metric('failed').and(page.locator('[data-tone="error"]')).waitFor();
       await board.locator('.dash-actions article').first().waitFor();
       // Verify WCAG AA contrast ratios (>= 4.5:1 text, >= 3.0:1 progress indicator) in both light and dark themes
       for (const theme of ['light', 'dark']) {
@@ -311,11 +321,11 @@ async function check(browser, width) {
             return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
           };
           const results = [];
-          for (const kpi of document.querySelectorAll('.dash-flow a.dash-kpi')) {
+          for (const kpi of document.querySelectorAll('.dash-flow a.dash-kpi, .dash-signal-grid a.dash-signal-item')) {
             const bg = parseColor(getComputedStyle(kpi).backgroundColor);
-            for (const subSel of ['.dash-kpi-label', '.dash-kpi-count']) {
+            for (const subSel of kpi.dataset.signal ? ['.dash-signal-label', '.dash-signal-count'] : ['.dash-kpi-label', '.dash-kpi-count']) {
               const fg = parseColor(getComputedStyle(kpi.querySelector(subSel)).color);
-              results.push({ kind: `kpi:${kpi.dataset.flow}:${kpi.dataset.tone}:${subSel}`, ratio: Number(ratio(fg, bg).toFixed(2)), min: 4.5 });
+              results.push({ kind: `kpi:${kpi.dataset.signal || kpi.dataset.flow}:${kpi.dataset.tone}:${subSel}`, ratio: Number(ratio(fg, bg).toFixed(2)), min: 4.5 });
             }
           }
           for (const badge of document.querySelectorAll('.dash-releases .dash-release-state-badge')) {
