@@ -150,12 +150,23 @@ func (s *Service) EscalateCaseForAgentClarify(
 	agentReply string,
 	refs ...caseflow.NativeQuestionRef,
 ) error {
-	c, err := s.LoadCase(ctx, caseID)
+	_, err := s.requestTurnClarification(ctx, caseID, seatID, sessID, spentMin, agentReply, refs...)
+	return err
+}
+
+func (s *Service) requestTurnClarification(
+	ctx context.Context,
+	caseID, seatID, sessID string,
+	spentMin int,
+	agentReply string,
+	refs ...caseflow.NativeQuestionRef,
+) (caseflow.HillState, error) {
+	c, events, err := s.LoadCaseWithEvents(ctx, caseID)
 	if err != nil || c == nil {
-		return err
+		return "", err
 	}
 	if c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed || hasUnresolvedBlockingDecision(c) {
-		return nil
+		return c.State, nil
 	}
 	excerpt := strings.TrimSpace(s.redactObservabilityText(agentReply))
 	if excerpt == "" {
@@ -175,6 +186,17 @@ func (s *Service) EscalateCaseForAgentClarify(
 		}
 	}
 
+	if operatorHold(c, events) != "" {
+		return c.State, nil
+	}
+	turn := completionTurn{seat: seatID, session: ref.SessionID, step: ref.StepID}
+	h := completionHistory{Answers: s.operatorAnswers(c, events, turn)}
+	if id := h.duplicate(excerpt, ""); id != "" {
+		return caseflow.Coordinating, s.holdAssessment(ctx, c, events, turn, spentMin, "기존 결정 "+id+" 중복 질문 보류 · "+excerpt)
+	}
+	if ref.Incomplete && repeatedAssessment(events, turn, excerpt) {
+		return caseflow.Coordinating, s.holdAssessment(ctx, c, events, turn, spentMin, "완료 증빙 보완 필요 · "+excerpt)
+	}
 	var opts []caseflow.DecisionOption
 	var approveOpts []string
 	if extracted := s.extractClarifyChoicesWithJudge(ctx, c.Zone, c.Goal, excerpt); len(extracted) > 0 {
@@ -220,6 +242,9 @@ func (s *Service) EscalateCaseForAgentClarify(
 		SystemActions:    []string{"defer", "abort_case"},
 		Recommendation:   "answer_text",
 	}
+	if len(h.Answers) > 0 {
+		dec.BlockingImpact = "기존 결정 " + h.Answers[len(h.Answers)-1].ID + " 이후 남은 확인 사항 · " + excerpt
+	}
 	decBytes, _ := json.Marshal(dec)
 	mvBytes, _ := json.Marshal(hillMovedPayload{
 		From:            c.State,
@@ -230,11 +255,11 @@ func (s *Service) EscalateCaseForAgentClarify(
 		AssignedSession: sessID,
 		Reason:          "agent paused awaiting operator input in decision inbox",
 	})
-	_, appendErr := s.store.AppendCase(ctx, c.ID,
+	appendErr := s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq,
 		ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decBytes},
 		ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes},
 	)
-	return appendErr
+	return caseflow.BlockedOnDecision, appendErr
 }
 
 func (s *Service) extractClarifyChoicesWithJudge(ctx context.Context, z zone.Zone, goal, excerpt string) []string {

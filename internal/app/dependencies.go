@@ -28,8 +28,9 @@ type DependencyChange struct {
 	At        time.Time `json:"at"`
 }
 type DependencyEdge struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	Sources []string `json:"sources"`
+	From    string   `json:"from"`
+	To      string   `json:"to"`
 }
 type DependencyPath struct {
 	IDs    []string `json:"case_ids"`
@@ -52,12 +53,16 @@ type DependencyGraph struct {
 
 // A single zone ledger CAS serializes edits even across different case IDs.
 type dependencyCache struct {
-	mu    sync.Mutex
-	zones map[zone.Zone]dependencyLog
+	syncMu sync.Mutex
+	mu     sync.Mutex
+	zones  map[zone.Zone]dependencyLog
 }
 type dependencyLog struct {
-	seq     int64
-	changes []DependencyChange
+	links       map[string]issueBinding
+	snapshots   map[string]issueSnapshot
+	externalSeq int64
+	seq         int64
+	changes     []DependencyChange
 }
 
 func (s *Service) dependencyLog(ctx context.Context, z zone.Zone) (dependencyLog, error) {
@@ -70,6 +75,9 @@ func (s *Service) dependencyLog(ctx context.Context, z zone.Zone) (dependencyLog
 	l := cache.zones[z]
 	events, err := s.store.ReadGlobal(ctx, z, z, l.seq)
 	if err != nil {
+		return dependencyLog{}, err
+	}
+	if err := l.applyIssues(events); err != nil {
 		return dependencyLog{}, err
 	}
 	for _, e := range events {
@@ -99,7 +107,7 @@ func (l dependencyLog) scope(ws string) (dependencySet, string) {
 			rev = i + 1
 		}
 	}
-	return d, fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprint(ws, "/", rev))))
+	return d, fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprint(ws, "/", rev, "/", l.externalSeq))))
 }
 
 func (d dependencySet) reverse() dependencySet {
@@ -149,7 +157,9 @@ func (s *Service) Dependencies(ctx context.Context, z zone.Zone, ws, id string, 
 	if err != nil {
 		return g, err
 	}
-	d, rev := l.scope(ws)
+	manual, rev := l.scope(ws)
+	projection := s.projectDependencies(ctx, l, z, ws, manual)
+	d := projection.all
 	g.Revision = rev
 	lookup := func(k string) *caseflow.Case {
 		if authorizeWork(ctx, ws, k) != nil {
@@ -164,7 +174,7 @@ func (s *Service) Dependencies(ctx context.Context, z zone.Zone, ws, id string, 
 		}
 		roots = []string{id}
 		if edit != nil {
-			for _, old := range d[id] {
+			for _, old := range manual[id] {
 				if lookup(old) == nil {
 					return g, ErrDependencyScope
 				}
@@ -202,7 +212,9 @@ func (s *Service) Dependencies(ctx context.Context, z zone.Zone, ws, id string, 
 				g.Cycle = append(g.Cycle, id)
 				return g, errors.New("cycle")
 			}
-			d[id] = edit.Prerequisites
+			manual[id] = edit.Prerequisites
+			projection = s.projectDependencies(ctx, l, z, ws, manual)
+			d = projection.all
 		}
 		_, events, err := s.LoadCaseWithEvents(ctx, id)
 		if err != nil {
@@ -243,6 +255,7 @@ func (s *Service) Dependencies(ctx context.Context, z zone.Zone, ws, id string, 
 		}
 		visible[k] = true
 		node := s.dependencyNode(ctx, c)
+		node.DependencyStatus = projection.status[k]
 		node.InRelease = id == "" && slices.Contains(roots, k)
 		g.Nodes = append(g.Nodes, node)
 		if _, ok := down[k]; ok && k != id {
@@ -252,8 +265,8 @@ func (s *Service) Dependencies(ctx context.Context, z zone.Zone, ws, id string, 
 	for _, n := range g.Nodes {
 		for _, p := range d[n.ID] {
 			if visible[p] {
-				g.Edges = append(g.Edges, DependencyEdge{p, n.ID})
-				if n.ID == id {
+				g.Edges = append(g.Edges, DependencyEdge{From: p, To: n.ID, Sources: projection.sources(n.ID, p)})
+				if n.ID == id && slices.Contains(manual[id], p) {
 					g.Parents = append(g.Parents, p)
 				}
 			}
@@ -262,7 +275,24 @@ func (s *Service) Dependencies(ctx context.Context, z zone.Zone, ws, id string, 
 	for _, root := range roots {
 		paths := d.walk([]string{root})
 		for _, n := range g.Nodes {
-			if _, ok := paths[n.ID]; !ok || n.ID == root || n.Satisfied {
+			if _, ok := paths[n.ID]; !ok {
+				continue
+			}
+			if n.pending() > 0 {
+				path := DependencyPath{Reason: n.Block}
+				for k := n.ID; k != ""; k = paths[k] {
+					if !visible[k] {
+						path.IDs = nil
+						break
+					}
+					path.IDs = append(path.IDs, k)
+				}
+				if len(path.IDs) > 0 {
+					g.Paths = append(g.Paths, path)
+					g.Remaining += n.pending() - 1
+				}
+			}
+			if n.ID == root || n.Satisfied {
 				continue
 			}
 			path := DependencyPath{Reason: n.Reason}
@@ -278,7 +308,7 @@ func (s *Service) Dependencies(ctx context.Context, z zone.Zone, ws, id string, 
 			}
 		}
 	}
-	g.Remaining = len(g.Paths)
+	g.Remaining += len(g.Paths)
 	if g.Waiting {
 		g.Remaining++
 	}

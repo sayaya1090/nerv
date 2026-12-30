@@ -796,7 +796,7 @@
 
   function appendDockMessage(seatId, msg, before) {
     updateDockHeaderCounts();
-    if (seatId !== dockSeatId) return;
+    if (seatId !== dockSeatId || (!dockOpen && typeof dockPages !== "undefined" && dockPages.has(seatId))) return;
     const box = $("dock-messages");
     if (!box) return;
     const wasPinned = dockPinnedToBottom;
@@ -937,7 +937,7 @@
 
   function replaceDockMessage(seatId, msg) {
     updateDockHeaderCounts();
-    if (seatId !== dockSeatId) return;
+    if (seatId !== dockSeatId || (!dockOpen && typeof dockPages !== "undefined" && dockPages.has(seatId))) return;
     const box = $("dock-messages");
     if (!box) return;
     const wasPinned = dockPinnedToBottom;
@@ -978,6 +978,9 @@
     const box = $("dock-messages");
     const messages = getDockMessages();
     if (!box) return;
+    const paged = typeof dockPages !== "undefined" && dockPages.has(dockSeatId);
+    if (paged && !dockOpen) return;
+    if (paged) loadDockPage();
     const seatChanged = dockRenderedSeatId !== dockSeatId;
     dockRenderedSeatId = dockSeatId;
     const shouldStickToBottom = forceBottom || seatChanged || dockPinnedToBottom;
@@ -995,7 +998,7 @@
         return;
       }
       for (const msg of messages) {
-        box.append(buildDockMessageNode(msg));
+        box.append(paged && msg._el && !msg.pending ? msg._el : buildDockMessageNode(msg));
       }
       if (shouldStickToBottom) {
         box.scrollTop = box.scrollHeight;
