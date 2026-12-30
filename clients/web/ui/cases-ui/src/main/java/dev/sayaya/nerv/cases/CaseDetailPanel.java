@@ -605,7 +605,7 @@ final class CaseDetailPanel {
         track.className = "case-budget-track";
         HTMLElement fill = add(track, "div", "");
         fill.className = "case-budget-fill" + (pct >= 90 ? " is-danger" : (pct >= 75 ? " is-warn" : ""));
-        fill.style.width = Math.max(2, Math.round(pct)) + "%";
+        fill.style.setProperty("width", Math.max(2, Math.round(pct)) + "%");
     }
 
     private void renderSidebarPeers(HTMLElement holder, JSONObject row) {
