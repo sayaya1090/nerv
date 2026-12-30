@@ -20,7 +20,7 @@
 
 - 절대 경로에 둔 `manifest.json` 원본 바이트, 그에 대한 64바이트 Ed25519 분리 서명 `manifest.sig`, `artifact.bin`을 사용한다. 개인 키는 필요 없다. 서명과 해시, 번들, WASI 모듈 인스턴스화를 모두 검사한 뒤 등록한다. 암묵적인 WASM 시작 섹션은 거부한다.
 - 파일은 최대 64 KiB, 32개 항목이다. 새 디렉터리에 배포본을 완성하고 신뢰 파일을 원자적으로 교체한다. 1초 주기로 목록을 읽으며 변경 없는 항목은 메모리의 검증된 사본을 유지한다. 디렉터리 안의 파일만 바꿔도 재로딩되지 않는다. 빈 배열은 전부 해제한다. 목록을 읽거나 해석할 수 없으면 기존 외부 등록을 회수한다. 교체 전 기존 승인을 폐기하므로 새 검증이 실패해도 이전 실행 권한은 복구되지 않는다.
-- secure 관리자 경로 `/api/package-management`에서 노드 allow, 선언 위치의 install, 워크스페이스별 enable 순으로 진행한다. 설치 전 출처, 서명 상태, 요청 권한을 확인한다. install·update·remove는 preview 응답의 confirmation과 expected_revision을 사용한다. 변경된 등록이나 정책으로 재사용하면 409가 발생한다. 데이터 버전 변경은 이관 전까지 차단한다. 원격 배포 저장소와 롤백 관리는 #1314 범위다.
+- secure 관리자 경로 `/api/package-management`에서 노드 allow, 선언 위치의 install, 워크스페이스별 enable 순으로 진행한다. 설치 전 출처, 서명 상태, 요청 권한을 확인한다. install·update·remove는 preview 응답의 confirmation과 expected_revision을 사용한다. 변경된 등록이나 정책으로 재사용하면 409가 발생한다. 데이터 버전 변경은 이관 전까지 차단한다. 버전별 신뢰 목록과 롤백은 [관리 API](plugin-management.md)를 따른다.
 - disable은 해당 공간만, 노드 deny와 등록 해제는 대상 패키지 전체의 실행을 취소한다. 재등록·재기동 후에는 다시 활성화해야 한다. 저장 데이터는 유지한다.
 
 ## 호출 경계

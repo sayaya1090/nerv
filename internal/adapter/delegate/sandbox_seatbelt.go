@@ -239,5 +239,8 @@ func buildDarwinSeatbeltProfile(
 		fmt.Fprintf(&b, "(allow network-outbound (remote unix-socket (path-literal %q)))\n", spec.PeerSocket)
 	}
 
+	if socket := os.Getenv("NERV_OPEN_CODEX_BROKER_SOCKET"); filepath.IsAbs(socket) {
+		fmt.Fprintf(&b, "(deny network-outbound (remote unix-socket (path-literal %q)))\n", socket)
+	}
 	return b.String()
 }

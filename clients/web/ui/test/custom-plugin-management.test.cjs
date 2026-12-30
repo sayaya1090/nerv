@@ -68,6 +68,7 @@ test("CASE-NERV-1315: isolated external plugin contract enforces sandbox=allow-s
 async function launchCdpBrowser(chromePath) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nerv-1315-chrome-"));
   const proc = spawn(chromePath, [
+    ...(process.platform === "darwin" ? ["--use-mock-keychain", "--password-store=basic"] : []),
     "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-crash-reporter",
     "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0",
     "--remote-allow-origins=*", `--user-data-dir=${userDataDir}`, "about:blank",

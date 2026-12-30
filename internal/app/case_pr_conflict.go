@@ -463,6 +463,10 @@ func (s *Service) RetryReleaseBranchPRMerge(ctx context.Context, pending Pending
 	if rel.Zone == "" {
 		rel.Zone = zone.Secure
 	}
+	if pending.Kind == RemergeKindBackMerge && rel.ReleaseID == "" {
+		res.Error = "back-merge release unavailable"
+		return res
+	}
 	if pending.Kind == RemergeKindBackMerge && rel.BackMerge != nil {
 		if err := s.stepBackMerge(ctx, rel, true); err != nil {
 			res.Error = err.Error()
@@ -470,7 +474,7 @@ func (s *Service) RetryReleaseBranchPRMerge(ctx context.Context, pending Pending
 		res.SkippedReason = "actions_recheck"
 		return res
 	}
-	if pending.Kind == RemergeKindBackMerge && rel.BackMergeCaseID != "" {
+	if pending.Kind == RemergeKindBackMerge && (rel.BackMergeCaseID != "" || rel.BackMergePolicy != nil) {
 		if rel.State != delivery.ReleaseReleased || rel.BackMergeCaseID != backMergeCaseID(rel) {
 			res.Error = "release no longer eligible"
 			return res

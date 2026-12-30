@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -22,11 +23,25 @@ import (
 )
 
 type externalModule struct {
-	manifest     pluginmanifest.Manifest
-	manifestHash string
-	wasm, frame  []byte
+	registration          string
+	raw, signature        []byte
+	publicKey             ed25519.PublicKey
+	serverHash, frameHash [32]byte
+	manifest              pluginmanifest.Manifest
+	manifestHash          string
+	wasm, frame           []byte
 	// Guarded by settingsMu. A scope revoke never cancels another workspace.
 	calls map[string]map[string]context.CancelFunc
+}
+
+func (e *externalModule) verify() error {
+	if len(e.publicKey) != ed25519.PublicKeySize || !ed25519.Verify(e.publicKey, e.raw, e.signature) {
+		return pluginmanifest.ErrSignature
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(e.raw)) != e.manifestHash || sha256.Sum256(e.wasm) != e.serverHash || sha256.Sum256(e.frame) != e.frameHash {
+		return pluginmanifest.ErrIntegrity
+	}
+	return nil
 }
 
 func (e *externalModule) cancel(ws string) {
@@ -54,6 +69,10 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 	if _, err = pluginruntime.Invoke(ctx, ext.wasm, nil); err != nil {
 		return err
 	}
+	// Seal the inspected slices without retaining a second 16 MiB archive.
+	ext.raw, ext.signature, ext.publicKey = bytes.Clone(raw), bytes.Clone(signature), bytes.Clone(pin.PublicKey)
+	ext.serverHash, ext.frameHash = sha256.Sum256(ext.wasm), sha256.Sum256(ext.frame)
+	ext.registration = rand.Text()
 	id := m.ID
 	prefix := packagePrefix + id + "/"
 	info := PackageInfo{Kind: "external", FallbackTitle: id, APIPath: prefix + "read", DataVersion: m.DataVersion,
@@ -85,8 +104,23 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 	if err != nil {
 		return err
 	}
-	if owner, exists := entries[id]; exists && (owner.Provider != m.Source || owner.Scopes != info.Scopes || owner.CommandPath != info.CommandPath || owner.Operation != "" || len(owner.LegacyRoutes) > 0) {
+	if owner, exists := entries[id]; exists && (owner.Provider != m.Source || owner.Scopes != info.Scopes || owner.Operation != "" || len(owner.LegacyRoutes) > 0) {
 		return c.ErrInvalid
+	}
+	if err := d.Validate(); err != nil {
+		return err
+	}
+	release := registeredPackage{external: ext, managed: true, descriptor: d, provider: m.Source, info: info}
+	if current, exists := s.packages[id]; exists {
+		if current.external == nil || current.provider != m.Source || current.info.Scopes != info.Scopes || current.releases[version].external != nil {
+			return c.ErrDuplicate
+		}
+		release.generation = current.generation
+		ext.calls = current.external.calls
+		current.releases[version] = release
+		s.packages[id] = latestRelease(current.releases)
+		s.notifyCapabilityUpdated(CapabilityUpdated{"capability.updated", 1, "secure", "", ""})
+		return nil
 	}
 	for key, p := range s.packages {
 		if key == id || info.Route != "" && info.Route == p.info.Route {
@@ -100,7 +134,8 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 	if s.packages == nil {
 		s.packages = map[string]registeredPackage{}
 	}
-	s.packages[id] = registeredPackage{external: ext, managed: true, descriptor: d, generation: epochs[id], provider: m.Source, info: info}
+	release.generation = epochs[id]
+	s.packages[id] = latestRelease(map[string]registeredPackage{version: release})
 	s.notifyCapabilityUpdated(CapabilityUpdated{"capability.updated", 1, "secure", "", ""})
 	return nil
 }
@@ -238,7 +273,13 @@ func (s *Server) invokeExternal(w http.ResponseWriter, r *http.Request, scope po
 func (s *Server) commitGuest(ctx context.Context, ns port.PackageNamespace, writes map[string]json.RawMessage) error {
 	store := s.store.(port.FeatureSettingsStore)
 	scope := ns.FeatureScope
-	scope.Workspace = "@" + ns.DataKey()
+	_, policy, err := s.readPolicy(ctx)
+	if err != nil {
+		return err
+	}
+	entry := policy[ns.Feature]
+	key := s.packages[ns.Feature].location(scope.Workspace)
+	scope.Workspace = dataLocation(ns, entry.DataRoots[key])
 	state, err := store.ReadFeatures(ctx, scope)
 	if err != nil {
 		return err

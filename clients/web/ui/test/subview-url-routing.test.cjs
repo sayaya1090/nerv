@@ -70,7 +70,7 @@ test("CASE-NERV-304: Cases.java syncs /cases/{caseID}?tab=... and normalizes pla
   assert.match(casesJava, /private static String normalizeCaseTab\(String raw\)/);
   assert.match(casesJava, /"resources"\.equals\(key\) \|\| "plan"\.equals\(key\) \|\| "advanced"\.equals\(key\)/);
   assert.match(casesJava, /private static String readCaseTabQueryParam\(\)/);
-  assert.match(casesJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.syncURL\("\/cases\/" \+ URL\.encodePathSegment\(id\) \+ "\?tab=" \+ selected, false\)/);
+  assert.match(casesJava, /(?:Host|[A-Z][A-Za-z]+\.currentGateway)\.syncURL\("(?:\/work)?\/cases\/" \+ URL\.encodePathSegment\(id\) \+ "\?tab=" \+ selected, false\)/);
 });
 
 test("CASE-NERV-304: Releases.java & MilestoneDetailModal.java sync /releases/{releaseID}?milestone={milestoneID} and restore on popstate", () => {

@@ -807,6 +807,9 @@ func FormatTOML(c *Config) string {
 		if pr.RepoID != "" {
 			fmt.Fprintf(&b, "repo_id = %s\n", strconv.Quote(pr.RepoID))
 		}
+		if pr.BackMergeVerification != "" {
+			fmt.Fprintf(&b, "back_merge_verification = %s\n", strconv.Quote(pr.BackMergeVerification))
+		}
 		if pr.BackMergeMode != "" {
 			fmt.Fprintf(&b, "back_merge_mode = %s\n", strconv.Quote(pr.BackMergeMode))
 		}

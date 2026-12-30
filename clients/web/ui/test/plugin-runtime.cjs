@@ -12,7 +12,7 @@ const path = require("node:path");
     await page.goto(process.argv[2] + "/");
     await page.evaluate(() => {
       Object.assign(window, {
-        BASE:"", zone:"secure", workspaceID:"one", token:"mgr", lang:"en",
+        BASE:"", appPath:()=>"/settings", zone:"secure", workspaceID:"one", token:"mgr", lang:"en",
         ports:[],
         MessageChannel:class extends MessageChannel {
           constructor() {
@@ -88,5 +88,29 @@ const path = require("node:path");
     assert.equal(await page.evaluate(()=>readSignal.aborted),true);
     await checkDisposed(3);
     console.log("PASS WASI, sandbox DOM/credentials/CSP, failed mount, remount, revoke, menu/route/frame removal, port cleanup and read abort");
+    await page.addScriptTag({path:path.resolve(__dirname,"../shell-ui/src/main/webapp/js/20d-package-management.js")});
+    await page.evaluate(async () => {
+      window.t = key => key;
+      const section = document.createElement("section");
+      document.body.append(section);
+      await NervPackageManagement.mount(section, workspaceID);
+    });
+    const card = page.locator('[data-package-id="ext-demo"]');
+    const action = name => card.locator('[data-package-action="'+name+'"]');
+    await action("update").click();
+    const confirm = page.locator('[data-package-action="confirm"]');
+    await page.locator('[data-permission-diff]').getByText("+ case.read",{exact:true}).waitFor();
+    assert.equal(await confirm.evaluate(b=>b.disabled),true);
+    await page.locator("[data-reapproval-checkbox]").check();
+    assert.equal(await confirm.evaluate(b=>b.disabled),false);
+    await confirm.click();
+    await action("rollback").waitFor();
+    await action("enable").waitFor();
+    await action("rollback").click();
+    await page.locator('[data-permission-diff]').getByText("- case.read",{exact:true}).waitFor();
+    await confirm.click();
+    await action("enable").waitFor();
+    assert.equal(await action("rollback").count(),0);
+    console.log("PASS management UI update, permission review, rollback and reapproval");
   } finally { await browser.close(); }
 })().catch(e=>{ console.error(e);process.exitCode=1; });

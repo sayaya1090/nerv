@@ -224,6 +224,57 @@ func (s *Server) handleArchiveRelease(w http.ResponseWriter, r *http.Request) {
 	writeNoStoreJSON(w, http.StatusOK, meta)
 }
 
+func writeReleaseIssueError(w http.ResponseWriter, err error) bool {
+	var unlinked *app.UnlinkedReleaseIssues
+	switch {
+	case errors.As(err, &unlinked):
+		writeNoStoreJSON(w, 400, map[string]any{"error": unlinked.Error(), "code": "release_issue_unlinked", "issue_ids": unlinked.IDs})
+	case errors.Is(err, app.ErrReleaseIssueUnavailable):
+		writeNoStoreJSON(w, 400, map[string]any{"error": app.ErrReleaseIssueUnavailable.Error(), "code": "release_issue_unavailable"})
+	default:
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleValidateReleaseIssues(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ProjectID string    `json:"project_id"`
+		Zone      zone.Zone `json:"zone"`
+		CSV       string    `json:"issues_csv"`
+		IDs       []string  `json:"included_issues"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	ws := r.Header.Get("X-Nerv-Workspace")
+	if req.Zone == "" {
+		req.Zone = zone.Secure
+	}
+	if !req.Zone.Valid() || ws != "" && req.Zone != zone.Secure {
+		writeReleaseIssueError(w, app.ErrReleaseIssueUnavailable)
+		return
+	}
+	if id := strings.TrimSpace(req.ProjectID); id != "" {
+		project, ok := s.svc.GetProject(id, req.Zone)
+		if !ok || project.Zone != req.Zone || ws != "" && project.WorkspaceID != ws {
+			writeReleaseIssueError(w, app.ErrReleaseIssueUnavailable)
+			return
+		}
+		ws = project.WorkspaceID
+	}
+	if len(req.IDs) == 0 {
+		req.IDs = splitTrimCSV(req.CSV)
+	}
+	if err := s.svc.CheckReleaseIssues(r.Context(), ws, req.Zone, req.IDs); err != nil {
+		if !writeReleaseIssueError(w, err) {
+			writeJSONError(w, 500, "release issue validation failed")
+		}
+		return
+	}
+	writeNoStoreJSON(w, 200, map[string]bool{"valid": true})
+}
+
 func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		StageKind            string                            `json:"stage_kind"`
@@ -425,8 +476,11 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		rel.Deployment.RollbackRef = rollback
 	}
 	rel.AutoMergePRs = req.AutoMergePRs == nil || *req.AutoMergePRs
-	artURI, err := s.svc.PlanRelease(r.Context(), rel)
+	artURI, err := s.svc.PlanReleaseWithLinkedIssues(r.Context(), rel)
 	if err != nil {
+		if writeReleaseIssueError(w, err) {
+			return
+		}
 		status := http.StatusBadRequest
 		if errors.Is(err, app.ErrCrossZoneIDCollision) || errors.Is(err, app.ErrTierForbidsOpenZone) {
 			status = http.StatusForbidden
@@ -540,7 +594,7 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 	if r.Header.Get("X-Nerv-Workspace") != "" {
 		req.Connector = nil // Workspace plans inherit the configured target connection.
 	}
-	patch := app.ReleasePlanPatch{TestPlanReview: req.TestPlanReview, TestSchedule: req.TestSchedule,
+	patch := app.ReleasePlanPatch{RequireLinkedIssues: true, TestPlanReview: req.TestPlanReview, TestSchedule: req.TestSchedule,
 		Version:        req.Version,
 		Title:          req.Title,
 		ReleaseBranch:  req.ReleaseBranch,
@@ -585,6 +639,9 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 	}
 	updated, err := s.svc.UpdateReleasePlan(r.Context(), releaseID, patch)
 	if err != nil {
+		if writeReleaseIssueError(w, err) {
+			return
+		}
 		status := http.StatusBadRequest
 		switch {
 		case errors.Is(err, app.ErrReleaseFinalized):

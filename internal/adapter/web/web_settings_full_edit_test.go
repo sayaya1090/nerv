@@ -108,6 +108,33 @@ func TestWebSettingsFullEdit_NodeManagerAllowedAndNonManagerBlocked(t *testing.T
 		t.Fatalf("unexpected persisted integration: %+v (ok=%v)", gh, ok)
 	}
 
+	// Subscription credentials cannot be mixed with API keys or host OAuth.
+	ep := zone.EndpointProfile{Name: "omc-open", Zone: zone.Open, AuthMode: zone.AuthModeOpenCodex, Harnesses: []string{"codex"}, FallbackModel: "gpt-5", AllowedDomains: []string{"chatgpt.com"}}
+	save := func(ep zone.EndpointProfile) int {
+		return postSettings("mgr-tok", map[string]any{"deployment_tier": "hybrid-zones", "endpoints": []zone.EndpointProfile{ep}}).Code
+	}
+	bad := ep
+	bad.AuthEnv = "OPENAI_API_KEY"
+	if save(bad) != http.StatusBadRequest {
+		t.Fatal("mixed authentication accepted")
+	}
+	bad = ep
+	bad.AllowedDomains = []string{"other.example"}
+	if save(bad) != http.StatusBadRequest {
+		t.Fatal("missing ChatGPT domain accepted")
+	}
+	bad = ep
+	bad.AuthMode = zone.AuthModeCodexOAuth
+	if save(bad) != http.StatusBadRequest {
+		t.Fatal("open host OAuth accepted")
+	}
+	if code := save(ep); code != http.StatusOK {
+		t.Fatalf("subscription save status %d", code)
+	}
+	if names := svc.ConfiguredEndpointNames(zone.Open); len(names) != 1 || names[0] != ep.Name {
+		t.Fatal("subscription not loaded")
+	}
+
 	// 3. Updating and deleting vaults & endpoints works cleanly.
 	vaultDir2 := t.TempDir()
 	if err := os.MkdirAll(vaultDir2, 0o755); err != nil {

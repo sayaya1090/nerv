@@ -336,3 +336,41 @@ test('CASE-NERV-1273: mobile workload card header and cells clear .squad-row-hea
 
   assert.match(consoleCss, /table\.workload-matrix-table\s+th\.workload-row-head\s*\{[^}]*max-width:\s*none;/s, 'assembled console.css must include max-width: none on mobile th.workload-row-head');
 });
+
+test('CASE-NERV-1366: NervWorkloadModel sorts upcoming card deck numerically ascending by queue_position (1, 2, 3, 10, 13)', () => {
+  const vm = require('node:vm');
+  const modelSrc = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/15b-companion-workload-model.js'), 'utf8');
+  const sandbox = { globalThis: {} };
+  vm.runInNewContext(modelSrc, sandbox);
+  const model = sandbox.globalThis.NervWorkloadModel;
+  assert.ok(model, 'NervWorkloadModel must be exported');
+
+  const workload = {
+    seat_id: 'dev-seat',
+    current_work: [],
+    recent_work: [],
+    upcoming_work: [
+      { kind: 'case', id: 'CASE-10', title: 'Tenth', queue_position: 10 },
+      { kind: 'case', id: 'CASE-13', title: 'Thirteenth', queue_position: 13 },
+      { kind: 'routine', id: 'RT-1', title: 'Nightly', status: 'scheduled' },
+      { kind: 'case', id: 'CASE-1', title: 'First', queue_position: 1 },
+      { kind: 'case', id: 'CASE-WAIT', title: 'Waiting', queue_position: 0 },
+      { kind: 'case', id: 'CASE-2', title: 'Second', queue_position: '2' },
+      { kind: 'case', id: 'CASE-3', title: 'Third', queue_position: 3 },
+    ],
+  };
+
+  const buckets = model.deduplicateBuckets(workload);
+  assert.deepEqual(
+    Array.from(buckets.upcomingItems, it => it.id),
+    ['CASE-1', 'CASE-2', 'CASE-3', 'CASE-10', 'CASE-13', 'CASE-WAIT', 'RT-1'],
+    'upcomingItems must sort positive queue_position numerically ascending (1, 2, 3, 10, 13) before non-queued cases and routines'
+  );
+
+  const jsonBuckets = JSON.parse(model.deduplicateBucketsJson(JSON.stringify(workload)));
+  assert.deepEqual(
+    Array.from(jsonBuckets.upcomingItems, it => it.id),
+    ['CASE-1', 'CASE-2', 'CASE-3', 'CASE-10', 'CASE-13', 'CASE-WAIT', 'RT-1'],
+    'deduplicateBucketsJson bridge must preserve numeric ascending queue_position order'
+  );
+});

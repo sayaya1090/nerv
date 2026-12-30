@@ -105,6 +105,10 @@ func TestResolveReleaseBranchPRConflict_AutoMergedAndDelegatedCaseCreation(t *te
 	if resAuto.Status != "auto_merged" || cAuto != nil {
 		t.Fatalf("expected auto_merged with nil case, got status=%q case=%v", resAuto.Status, cAuto)
 	}
+	missing := svc.RetryReleaseBranchPRMerge(ctx, PendingReleaseRemerge{Kind: RemergeKindBackMerge, ReleaseID: "missing", Connector: "github-nerv", PRNumber: 803, HeadBranch: pr.HeadBranch, BaseBranch: pr.BaseBranch})
+	if missing.Merged || missing.Error != "back-merge release unavailable" {
+		t.Fatal(missing)
+	}
 	retryRes := svc.RetryReleaseBranchPRMerge(ctx, PendingReleaseRemerge{
 		Kind:        RemergeKindBackMerge,
 		ReleaseID:   rel.ReleaseID,

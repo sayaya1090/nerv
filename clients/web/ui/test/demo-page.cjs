@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '../build/console');
 const origin = 'http://127.0.0.1:19006';
 
 // Serve the production bundle with the demo API, without demo-specific styles.
-async function open(browser, width) {
+async function open(browser, width, {beforeLogin} = {}) {
   const page = await browser.newPage({viewport: {width, height: 812}, locale: 'ko-KR', hasTouch: true, reducedMotion: 'reduce'});
   page.setDefaultTimeout(10000);
   await page.route('**/*', route => {
@@ -21,6 +21,7 @@ async function open(browser, width) {
     return route.fulfill({contentType: 'text/html', body});
   });
   await page.goto(origin + '/cases');
+  if (beforeLogin) await beforeLogin(page);
   await page.getByText('관리자로 체험', {exact: true}).click();
   await page.locator('#demo-banner').evaluate(el => el.remove());
   await page.locator('.case-board').waitFor();

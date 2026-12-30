@@ -256,7 +256,7 @@ func TestReleasePolicyRoundTrip(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "nerv.toml")
 	stage := delivery.Project{
 		VerificationInstructions: "Run smoke checks",
-		BackMergeSettings:        delivery.BackMergeSettings{BackMergeMode: "actions", PRUsage: "allowed", BackMergeMethod: "merge", BackMergeWorkflow: "sync.yml", BackMergeCI: "verify.yml", BackMergeCheck: "quality-check"},
+		BackMergeSettings:        delivery.BackMergeSettings{BackMergeVerification: "nerv_ci", BackMergeMode: "actions", PRUsage: "allowed", BackMergeMethod: "merge", BackMergeWorkflow: "sync.yml", BackMergeCI: "verify.yml", BackMergeCheck: "quality-check"},
 		ProjectID:                "live", RepoID: "shop", DeploymentMode: "record", Policy: &delivery.ReleasePolicy{Repo: "acme/shop", Publication: &delivery.PublicationPolicy{
 			Method: "git_push", Verifier: "actions_commit", EvidenceHost: "git.example.org", Guidance: "Check origin", Target: "acme/site", SSHHost: "github.com", Branch: "www", Workflow: "pages", PublishStep: "게시", Labels: []string{"runner"}, CommitFormat: "site {sha}",
 		}}, Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: delivery.IndependentDeploymentID, Mode: "agent_auto"}}}
@@ -274,5 +274,38 @@ func TestReleasePolicyRoundTrip(t *testing.T) {
 	policy := saved.Policy
 	if policy == nil || policy.Publication == nil || policy.Publication.Method != "git_push" || policy.Publication.EvidenceHost != "git.example.org" || policy.Publication.Verifier != "actions_commit" || policy.Publication.Guidance != "Check origin" || policy.Publication.PublishStep != "게시" || policy.Publication.CommitFormat != "site {sha}" || policy.Repo != "acme/shop" {
 		t.Fatal(policy)
+	}
+}
+
+func TestOpenCodexSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.toml")
+	const raw = `deployment_tier="hybrid-zones"
+[endpoints.research]
+zone="open"
+harnesses=["codex"]
+auth_mode="open_codex_chatgpt"
+allowed_domains=["chatgpt.com"]
+`
+	for _, extra := range []string{"", "auth_env=\"OPENAI_API_KEY\"", "base_url=\"https://example.invalid\"", "approved_for_secure=true"} {
+		if err := os.WriteFile(path, []byte(raw+extra), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(path)
+		if extra != "" {
+			if err == nil {
+				t.Fatal("mixed credentials accepted")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := config.SaveAtomic(path, cfg); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err = config.Load(path)
+		if err != nil || cfg.Endpoints["research"].AuthMode != zone.AuthModeOpenCodex {
+			t.Fatalf("roundtrip %v", err)
+		}
 	}
 }

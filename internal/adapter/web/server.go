@@ -297,6 +297,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 	s.registerRoutes()
 	if svc != nil && (svc.HasInvestigationEngine() || svc.HasBackMergeActions()) {
 		go s.watchBackMerges()
+		go s.watchMergePreviews()
 	}
 	if s.nodeCatalog != nil {
 		s.nodeCatalog.SetWorkspaceMetaProvider(s.buildWorkspaceMetaSnapshot)

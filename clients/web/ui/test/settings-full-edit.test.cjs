@@ -18,6 +18,8 @@ test('CASE-NERV-320: Settings.java enables full add/edit/remove forms for Vaults
     'add-ep-name',
     'add-ep-zone',
     'add-ep-auth-mode',
+    'add-ep-domains',
+    'open_codex_chatgpt',
     'add-ep-url',
     'add-ep-auth-env',
     'add-ep-model',

@@ -237,10 +237,12 @@ type rpcMessage struct {
 }
 
 type nativeRPC struct {
-	input       *json.Encoder
-	frames      <-chan rpcMessage
-	next        int
-	acpSteering bool
+	login        *openCodexLogin
+	loginSecrets []string
+	input        *json.Encoder
+	frames       <-chan rpcMessage
+	next         int
+	acpSteering  bool
 }
 
 func (r *nativeRPC) send(method string, params any, request bool) (string, error) {
@@ -267,6 +269,12 @@ func (r *nativeRPC) call(ctx context.Context, method string, params any) (json.R
 				return nil, io.ErrUnexpectedEOF
 			}
 			if m.Method != "" {
+				if handled, err := r.handleLoginMessage(ctx, m); handled {
+					if err != nil {
+						return nil, err
+					}
+					continue
+				}
 				if len(m.ID) > 0 {
 					if err := r.unsupported(m); err != nil {
 						return nil, err
@@ -320,7 +328,7 @@ func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Wr
 			}
 		}
 	}()
-	r := &nativeRPC{input: json.NewEncoder(in), frames: frames}
+	r := &nativeRPC{input: json.NewEncoder(in), frames: frames, login: w.openLogin}
 	setup, cancel := context.WithTimeout(w.ctx, 60*time.Second)
 	defer cancel()
 	binding, _ := loadNativeSessionBinding(home, d.cfg.Harness)
@@ -335,7 +343,7 @@ func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Wr
 	}
 	if err != nil {
 		msg := err.Error()
-		if stderr != nil {
+		if stderr != nil && r.login == nil {
 			// stdout can close before os/exec finishes copying the Seatbelt diagnostic.
 			if caps.protocol == codexAppServer && errors.Is(err, io.ErrUnexpectedEOF) {
 				select {
@@ -347,7 +355,7 @@ func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Wr
 				msg += " (" + se + ")"
 			}
 		}
-		return errors.New(zone.RedactSecrets(msg, secrets...))
+		return errors.New(zone.RedactSecrets(msg, append(secrets, r.loginSecrets...)...))
 	}
 	if id == "" {
 		return errors.New("native server returned empty session id")
@@ -363,14 +371,19 @@ func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Wr
 				offset = info.Size()
 			}
 		}
-		out, err := r.turn(ctx, w.ctx, d.cfg.Harness, id, w.nativeArgs, t, secrets)
+		if r.login != nil {
+			if err := r.loginOpen(ctx); err != nil {
+				return port.RunOutput{}, err
+			}
+		}
+		out, err := r.turn(ctx, w.ctx, d.cfg.Harness, id, w.nativeArgs, t, append(secrets, r.loginSecrets...))
 		if transcript != "" {
 			if usage := agyTranscriptUsage(transcript, offset); usage != nil {
 				out.CacheUsage = usage
 			}
 		}
 		if err != nil {
-			return out, errors.New(zone.RedactSecrets(err.Error(), secrets...))
+			return out, errors.New(zone.RedactSecrets(err.Error(), append(secrets, r.loginSecrets...)...))
 		}
 		return out, nil
 	})
@@ -382,6 +395,11 @@ func (r *nativeRPC) codexSession(ctx context.Context, cwd, id string, cwdChanged
 	if _, err := r.send("initialized", map[string]any{}, false); err != nil {
 		return "", err
 	}
+	if r.login != nil {
+		if err := r.loginOpen(ctx); err != nil {
+			return "", err
+		}
+	}
 	params := map[string]any{"cwd": cwd, "approvalPolicy": "never", "sandbox": firstArg(args, "--sandbox")}
 	if model := firstArg(args, "--model"); model != "" {
 		params["model"] = model
@@ -392,6 +410,9 @@ func (r *nativeRPC) codexSession(ctx context.Context, cwd, id string, cwdChanged
 		params["threadId"] = id
 	}
 	raw, err := r.call(ctx, method, params)
+	if r.login != nil && err != nil && !strings.HasPrefix(err.Error(), "thread/resume:") {
+		return "", err
+	}
 	if err != nil && id != "" && (cwdChanged || isCrossWorkspaceResumeErr(err)) {
 		delete(params, "threadId")
 		raw, err = r.call(ctx, "thread/start", params)
@@ -740,6 +761,14 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					}
 					earlySteers = nil
 				}
+				continue
+			}
+			if handled, err := r.handleLoginMessage(ctx, m); handled {
+				if err != nil {
+					return out, err
+				}
+				secrets = append(secrets, r.loginSecrets...)
+				emit, emitStructuredLine = newNativeStreamEmitter(t.output, secrets)
 				continue
 			}
 			var ev nativeUpdate

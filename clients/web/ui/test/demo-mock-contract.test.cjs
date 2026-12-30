@@ -72,6 +72,13 @@ test('CASE-NERV-636: demo-mock.js API responses satisfy core backend contracts (
   }
   assert.ok(cases.data.cases.some(c => typeof c.target_release_id === 'string' && c.target_release_id.length > 0));
 
+  const validateIssues = issues_csv => api('POST', '/api/releases/validate-issues', {issues_csv,zone:'secure'});
+  assert.equal((await validateIssues('ISS-42')).data.valid, true);
+  const unknown = await validateIssues('ISS-absent');
+  assert.equal(unknown.status, 400);
+  assert.equal(unknown.data.code, 'release_issue_unavailable');
+  assert.deepEqual(await validateIssues('ISS-51'), unknown);
+
   // 2. /api/releases contract (including release_branch and readiness)
   const rels = await api('GET', '/api/releases?zone=secure');
   assert.equal(rels.status, 200);

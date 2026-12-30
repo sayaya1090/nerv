@@ -220,6 +220,14 @@ func (s *Server) runPostConflictAutoRemerge(ctx context.Context, pending app.Pen
 }
 
 func (s *Server) handleBackMergeRetry(w http.ResponseWriter, r *http.Request) {
+	s.handleBackMergeAction(w, r, false)
+}
+
+func (s *Server) handleBackMergeObserve(w http.ResponseWriter, r *http.Request) {
+	s.handleBackMergeAction(w, r, true)
+}
+
+func (s *Server) handleBackMergeAction(w http.ResponseWriter, r *http.Request, observe bool) {
 	if s.authenticate(r) != privSecureManager {
 		writeJSONError(w, 403, "manager privilege required")
 		return
@@ -236,11 +244,21 @@ func (s *Server) handleBackMergeRetry(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 400, "missing attempt")
 		return
 	}
-	gate, err := s.svc.RetryBackMerge(r.Context(), r.PathValue("releaseID"), r.Header.Get("X-Nerv-Workspace"), req.Intent, req.Candidate, *req.Attempt, s.webActorID(r))
+	action := s.svc.RetryBackMerge
+	if observe {
+		action = s.svc.ObserveBackMerge
+	}
+	gate, err := action(r.Context(), r.PathValue("releaseID"), r.Header.Get("X-Nerv-Workspace"), req.Intent, req.Candidate, *req.Attempt, s.webActorID(r))
+	if errors.Is(err, app.ErrBackMergeCooldown) {
+		w.Header().Set("Retry-After", fmt.Sprint(max(1, gate.ObserveAfter-time.Now().Unix())))
+		writeJSONError(w, http.StatusTooManyRequests, err.Error())
+		return
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusConflict, err.Error())
 		return
 	}
+	s.invalidateReleaseExternalCache(r.PathValue("releaseID"))
 	writeNoStoreJSON(w, http.StatusOK, gate)
 }
 
@@ -323,15 +341,38 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 func (s *Server) watchBackMerges() {
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
+	var nextFull time.Time
+	for {
+		select {
+		case <-s.bgCtx.Done():
+			return
+		case <-timer.C:
+			full := !time.Now().Before(nextFull)
+			reconcile := s.svc.PollBackMergeActions
+			if full {
+				reconcile = s.svc.ReconcileBackMerges
+				nextFull = time.Now().Add(time.Minute)
+			}
+			timer.Reset(15 * time.Second)
+			ctx, cancel := context.WithTimeout(s.bgCtx, 50*time.Second)
+			if err := reconcile(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("back-merge reconciliation: %v", err)
+			}
+			cancel()
+		}
+	}
+}
+
+// Preview refreshes can take longer than an Actions polling interval.
+func (s *Server) watchMergePreviews() {
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
 	for {
 		select {
 		case <-s.bgCtx.Done():
 			return
 		case <-timer.C:
 			ctx, cancel := context.WithTimeout(s.bgCtx, 50*time.Second)
-			if err := s.svc.ReconcileBackMerges(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("back-merge reconciliation: %v", err)
-			}
 			s.refreshMergePreviews(ctx)
 			cancel()
 			timer.Reset(time.Minute)

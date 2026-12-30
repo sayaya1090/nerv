@@ -39,6 +39,62 @@
   --md-filter-chip-selected-leading-icon-color: var(--md-sys-color-on-primary-container);
 }
 
+.hub-knowledge {
+  margin-bottom: 16px;
+  padding: 0 16px;
+  border-radius: 14px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface);
+  overflow-wrap: anywhere;
+}
+.hub-knowledge summary { padding: 14px 0; cursor: pointer; }
+.hub-knowledge > summary { font-weight: 600; }
+.hub-knowledge-actions, .hub-knowledge-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.hub-knowledge-controls { align-items: end; }
+.hub-knowledge-controls label { display: grid; gap: 4px; min-width: 0; }
+.hub-knowledge-controls [hidden] { display: none; }
+.hub-knowledge-query { flex: 1 1 190px; }
+.hub-knowledge :is(input, select, button) {
+  font: inherit;
+  color: inherit;
+  background: var(--md-sys-color-surface-container-low);
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  padding: 6px 12px;
+}
+.hub-knowledge button { cursor: pointer; white-space: normal; }
+.hub-knowledge button:hover { background: var(--md-sys-color-surface-container-high); }
+.hub-knowledge :focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; }
+.hub-knowledge a { color: var(--md-sys-color-primary); text-decoration: underline; }
+.hub-knowledge-row { border-top: 1px solid var(--md-sys-color-outline-variant); }
+.hub-knowledge-type, .hub-knowledge-state {
+  display: inline-block;
+  font-size: var(--md-sys-typescale-label-medium-size);
+  color: var(--md-sys-color-on-surface-variant);
+  margin-inline: 8px;
+}
+.hub-knowledge-state {
+  border-radius: 8px;
+  background: var(--md-sys-color-surface-container-high);
+  padding: 3px 8px;
+}
+.hub-knowledge-state[data-state="confirmed"] {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.hub-knowledge-body dl { display: grid; grid-template-columns: minmax(0, 24%) 1fr; gap: 10px; }
+.hub-knowledge-body dt { color: var(--md-sys-color-on-surface-variant); }
+.hub-knowledge-body dd { margin: 0; min-width: 0; white-space: pre-wrap; }
+
 /* Confluence-style Artifact Wiki (/hub) */
 .hub-wiki {
   display: grid;
@@ -331,7 +387,7 @@ button.hub-wiki-space-title:hover {
   color: var(--md-sys-color-primary);
 }
 #hub-back-home-btn {
-  --md-text-button-container-height: 30px;
+  --md-text-button-container-height: var(--nerv-ctrl-sm, 32px);
 }
 .hub-wiki-home {
   display: flex;
@@ -682,7 +738,7 @@ button.hub-wiki-space-title:hover {
   gap: 8px;
 }
 .hub-lineage-scope-btn {
-  --md-outlined-button-container-height: 32px;
+  --md-outlined-button-container-height: var(--nerv-ctrl-sm, 32px);
   --md-outlined-button-label-text-size: 0.78rem;
   --md-outlined-button-leading-space: 12px;
   --md-outlined-button-trailing-space: 12px;

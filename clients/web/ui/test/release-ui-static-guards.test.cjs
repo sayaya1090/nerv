@@ -46,7 +46,7 @@ test('CASE-NERV-455 / CASE-NERV-1126: planRelease starts immediate non-blocking 
   assert.match(routingJs, /async function verifyReleasePlanPersisted\(/, '09-manager-actions.js should re-query /api/releases on delayed/lost responses');
   assert.match(routingJs, /startBackgroundOp\(bgOpKey,/, 'planRelease should start unified non-blocking background op immediately');
   assert.match(routingJs, /kind:\s*showMergeProgress \? "merge_release_prs" : "plan_release"/, 'planRelease should subscribe to merge_release_prs operation.progress when auto-merge is active');
-  const planReleaseBody = routingJs.match(/function planRelease\(releaseJson\) \{[\s\S]*?\n  \}/);
+  const planReleaseBody = routingJs.match(/function planRelease\(releaseJson, done\) \{[\s\S]*?\n  \}/);
   assert.ok(planReleaseBody, 'planRelease function must exist');
   assert.doesNotMatch(planReleaseBody[0], /submitting\s*=\s*true/, 'planRelease must not lock global submitting');
   assert.doesNotMatch(planReleaseBody[0], /openProgressOnlyConfirm\(/, 'planRelease must stay non-blocking without modal dialog');
@@ -212,4 +212,41 @@ test('CASE-447: rapid queueable A->B->A toggles are not dropped as duplicates an
   assert.match(actionsJs, /nonBlocking:\s*true,\s*actionSeq:\s*myActionSeq/);
   assert.match(navJs, /const isStaleNonBlocking = \(\) => Boolean\(opts\.nonBlocking\)/);
   assert.match(navJs, /if \(isStaleNonBlocking\(\)\) return;/);
+});
+
+test('CASE-NERV-1341: plan issue preflight rechecks input and never writes stale edits', async () => {
+  const manager = read('shell-ui/src/main/webapp/js/09-manager-actions.js');
+  const updates = read('shell-ui/src/main/webapp/js/12-releases-and-peers.js');
+  const field = {isConnected:true, value:'ISS-1, ISS-2'};
+  const events = [];
+  const patch = JSON.stringify({issues_csv:field.value});
+  const ctx = {
+    zone:'secure', workspaceID:'ws', epoch:1, $:()=>field,
+    request:async(path,opts)=>{
+      assert.equal(path,'/api/releases/validate-issues');
+      assert.equal(opts.method,'POST');
+      assert.deepEqual(JSON.parse(opts.body),{zone:'secure',project_id:'build',issues_csv:'ISS-1, ISS-2'});
+      events.push('check');
+      if (events.length===1) field.value='ISS-3';
+      return {valid:true};
+    },
+    postManagerAction(path,body,opts) {
+      events.push(opts.method);
+      assert.equal(body,patch);
+      assert.equal(path,'/api/releases/REL-1');
+      opts.onResult({});
+    },
+  };
+  require('node:vm').runInNewContext(
+    manager.slice(manager.indexOf('  function notifyReleasePlanError'),manager.indexOf('  function planRelease(')) +
+    updates.slice(updates.indexOf('  async function updateReleasePlan('),updates.indexOf('  function applyOptimisticMilestonePatch(')),ctx);
+  const results = [];
+  const submit = () => ctx.updateReleasePlan('REL-1',patch,'build',json=>results.push(JSON.parse(json)));
+  await submit();
+  assert.deepEqual(events,['check']);
+  assert.equal(results[0].ok,false);
+  field.value='ISS-1, ISS-2';
+  await submit();
+  assert.deepEqual(events,['check','check','PATCH']);
+  assert.equal(results[1].ok,true);
 });

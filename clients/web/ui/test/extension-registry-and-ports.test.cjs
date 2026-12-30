@@ -320,6 +320,14 @@ test('CASE-NERV-1288: host manifest assembly rejects external URLs, gates unauth
   assert.ok(!R.matchRoute("/plugins/secure-module", []));
   assert.ok(!R.getPlugin("pkg.secure-module.view"));
 
+  // A metadata-only route must not preempt the authenticated iframe renderer.
+  R.applyHostPackageManifest({contract_version: 1, features: [{
+    id: "ext-notes", effective_state: "enabled", ui_extension_ids: ["ext-notes-ui"],
+    package: {kind:"external", isolation:"iframe", route:"/plugins/ext-notes", frame_path:"/api/packages/ext-notes/frame.html"}
+  }]});
+  assert.ok(!R.matchRoute("/plugins/ext-notes", []));
+  assert.ok(!R.getPlugin("ext-notes-ui"));
+
   // 2. Static host manifest assembly + external URL rejection
   const res = R.applyHostPackageManifest({
     contract_version: 1,

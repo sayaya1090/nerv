@@ -292,3 +292,114 @@ test('CASE-NERV-1274: #dock-seat.has-unread-others::after unread point is positi
   assert.match(guardJs, /:host\(\.dock-seat\.has-unread-others\)\s+#label\s*\{[^}]*padding-inline-end:\s*20px\s*!important;/s, 'shadow label must reserve trailing padding for inner unread dot');
   assert.match(bundleCss, /md-outlined-select#dock-seat\.has-unread-others::after\s*\{[^}]*right:\s*34px;/s, 'assembled console.css must include inner unread dot positioning');
 });
+
+test('CASE-NERV-1356: manual "workspace" virtual session selection persists after message send, input clear, and live stream sync even when cases are running', () => {
+  const coreJs = read('shell-ui/src/main/webapp/js/30-agent-dock-core.js');
+  const bootJs = read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js');
+  const bundleJs = read('shell-ui/src/main/webapp/console.js');
+
+  assert.ok(bundleJs.includes('let dockPinnedDestination = null;'), 'assembled console.js must define dockPinnedDestination');
+
+  const extractFn = (src, name) => {
+    const start = src.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `${name} must exist`);
+    let depth = 0;
+    let inBody = false;
+    for (let i = start; i < src.length; i++) {
+      if (src[i] === '{') { depth++; inBody = true; }
+      else if (src[i] === '}') {
+        depth--;
+        if (inBody && depth === 0) return src.slice(start, i + 1);
+      }
+    }
+    throw new Error(`unterminated function ${name}`);
+  };
+
+  const mkEl = () => ({
+    value: '',
+    title: '',
+    hidden: false,
+    disabled: false,
+    readOnly: false,
+    dataset: {},
+    attrs: {},
+    children: [],
+    classList: { toggle() {} },
+    replaceChildren(...nodes) { this.children = nodes; },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    focus() {},
+  });
+  const destSel = mkEl();
+  const drawer = mkEl();
+  const input = mkEl();
+  const sendBtn = mkEl();
+  const byId = { 'dock-destination': destSel, 'dock-drawer': drawer, 'dock-input': input, 'dock-send': sendBtn };
+
+  const ctx = vm.createContext({
+    $: (id) => byId[id] || null,
+    t: (_k, fb) => fb,
+    localStorage: { setItem() {}, removeItem() {} },
+    canOperate: true,
+    zone: 'secure',
+    dockSeatId: 'seat-ui',
+    dockPrivateSession: 'priv-1',
+    dockPrivateSelected: false,
+    dockDestination: null,
+    dockPinnedDestination: null,
+    dockSteerSubmission: null,
+    dockFocused: null,
+    dockCaseBindings: new Map(),
+    dockCaseRuns: [{ run_id: 'run-case-1', case_id: 'CASE-1', task_id: 'solve', seat_id: 'seat-ui' }],
+    makeDockMdSelectOption: (id, label, selected, sup) => ({ id, label, selected, sup }),
+    syncDockMdSelectValue: (sel, val) => { sel.value = val; },
+    setDockIconBtn: () => {},
+    syncDockStopButton: () => {},
+    syncDockSessionControlsBar: () => {},
+    emitDockTarget: () => {},
+    dockDraftKey: () => '',
+  });
+
+  vm.runInContext([
+    extractFn(coreJs, 'currentDockConversation'),
+    extractFn(bootJs, 'syncDockDestination'),
+    extractFn(bootJs, 'selectDockDestination'),
+    extractFn(bootJs, 'resetDockDestination'),
+  ].join('\n'), ctx);
+
+  // 1. Default without manual selection auto-targets the active running case
+  ctx.syncDockDestination();
+  assert.equal(destSel.value, 'run-case-1');
+
+  // 2. User manually selects "workspace" virtual session
+  ctx.selectDockDestination('workspace');
+  assert.equal(destSel.value, 'workspace');
+  assert.equal(drawer.attrs['data-dock-destination'], 'workspace');
+  assert.equal(ctx.currentDockConversation(), 'workspace');
+
+  // 3. After sending a message (which clears draft lock dockDestination = null) -> MUST stay "workspace"
+  ctx.dockDestination = null;
+  ctx.syncDockDestination();
+  assert.equal(destSel.value, 'workspace', 'must remain workspace after message send');
+  assert.equal(drawer.attrs['data-dock-destination'], 'workspace');
+  assert.equal(ctx.currentDockConversation(), 'workspace');
+
+  // 4. Subsequent stream update adding another running case -> MUST still stay "workspace"
+  ctx.dockCaseRuns.push({ run_id: 'run-case-2', case_id: 'CASE-2', task_id: 'solve', seat_id: 'seat-ui' });
+  ctx.syncDockDestination();
+  assert.equal(destSel.value, 'workspace', 'must remain workspace across live stream updates');
+
+  // 5. Explicitly selecting a live run clears the conversation pin; post-steer reset returns to "" with 2 runs
+  ctx.selectDockDestination('run-case-2');
+  assert.equal(destSel.value, 'run-case-2');
+  ctx.dockDestination = null;
+  ctx.syncDockDestination();
+  assert.equal(destSel.value, '', 'post-steer with multiple runs should prompt selection');
+
+  // 6. Switching workspace/seat via resetDockDestination clears pin cleanly
+  ctx.selectDockDestination('workspace');
+  assert.equal(destSel.value, 'workspace');
+  ctx.resetDockDestination();
+  ctx.dockCaseRuns = [{ run_id: 'run-case-1', case_id: 'CASE-1', task_id: 'solve', seat_id: 'seat-ui' }];
+  ctx.syncDockDestination();
+  assert.equal(destSel.value, 'run-case-1', 'resetDockDestination must restore default auto-selection');
+});

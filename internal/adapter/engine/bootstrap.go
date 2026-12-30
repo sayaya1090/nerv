@@ -174,6 +174,17 @@ func ValidateRuntimeOptions(opts Options, cfg *config.Config) error {
 	if cfg == nil {
 		return nil
 	}
+	for _, ep := range cfg.Endpoints {
+		if err := ep.ValidateOpenCodex(); err != nil {
+			return err
+		}
+		if ep.AuthMode == zone.AuthModeOpenCodex {
+			dp := cfg.Delegates["codex"]
+			if opts.DisableOSSandbox || strings.EqualFold(strings.TrimSpace(dp.Protocol), "a2a") || dp.A2AURL != "" {
+				return fmt.Errorf("codex_auth_unsupported: open 구독은 OS 샌드박스가 활성화된 로컬 Codex 앱 서버가 필요합니다. 별도 Responses 프로필을 사용할 수 있습니다")
+			}
+		}
+	}
 	tier := strings.TrimSpace(cfg.DeploymentTier)
 	if tier == config.TierAirgapped || tier == config.TierVPCPrivate {
 		if opts.DisableOSSandbox {

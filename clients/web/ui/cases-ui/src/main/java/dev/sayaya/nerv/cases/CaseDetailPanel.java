@@ -44,7 +44,9 @@ final class CaseDetailPanel {
         this.outputRenderer = new CaseOutputRenderer(host, this);
     }
 
-    HTMLElement detailCard, overview, issues, artifacts, runs, runsControls, plan, feedParent;
+    HTMLElement detailCard, detailWorkspace, detailMain, detailSidebar, inlineDecisionSlot;
+    HTMLElement sidebarSummarySlot, sidebarSolveSlot, sidebarPeersSlot, mobileStickyBar;
+    HTMLElement overview, issues, artifacts, runs, runsControls, plan, feedParent;
     String visibleDetailTab;
 
     HTMLElement section(HTMLElement parent, String name) {
@@ -61,29 +63,34 @@ final class CaseDetailPanel {
         boolean focusSteer = id.equals(focusTarget);
         if (focusSteer) {
             host.activeTabByCase.put(id, "runs");
-            Cases.currentGateway.syncURL("/cases/" + URL.encodePathSegment(id) + "?tab=runs", true);
+            Cases.currentGateway.syncURL("/work/cases/" + URL.encodePathSegment(id) + "?tab=runs", true);
         }
 
         panel("detail-layout", () -> {
             HTMLElement crumb = add(root(), "nav", "");
-            crumb.className = "depth-crumb";
+            crumb.className = "depth-crumb case-detail-crumb";
             crumb.setAttribute("aria-label", Labels.t("cases.s011", "계층 경로"));
             String rawBack = Labels.t("cases.s012", "← 전체 케이스");
             HTMLElement backBtn = add(crumb, "md-text-button", rawBack.startsWith("← ") ? rawBack.substring(2) : rawBack);
             backBtn.className = "crumb-back";
             Icons.slot(backBtn, "icon", Icons.ARROW_LEFT);
-            backBtn.addEventListener("click", evt -> Cases.currentGateway.go("/cases"));
+            backBtn.addEventListener("click", evt -> Cases.currentGateway.go("/work"));
             add(crumb, "span", "›").className = "crumb-sep";
             add(crumb, "strong", id + Labels.t("cases.s013", " 상세")).className = "crumb-current";
 
             HTMLElement c = card(id, str(row, "goal"), stateLabel(state));
+            c.classList.add("case-detail-shell");
             c.setAttribute("data-case-detail", id);
             detailCard = c;
+
+            // Compact HUD header strip: verification banner (when applicable) + lineage + primary CTA in one tight band
+            HTMLElement headerBand = add(c, "div", "");
+            headerBand.className = "case-detail-header-band";
             JSONObject detailVerifyTarget = obj(row, "verification_target");
             String detailVerifyRel = detailVerifyTarget == null ? "" : str(detailVerifyTarget, "release_id").trim();
             if (!detailVerifyRel.isEmpty()) {
                 String detailVerifyMs = str(detailVerifyTarget, "milestone_id").trim();
-                HTMLElement vBanner = add(c, "div", "");
+                HTMLElement vBanner = add(headerBand, "div", "");
                 vBanner.className = "case-verify-banner";
                 add(vBanner, "span", Labels.t("cases.verifyTargetBadge", "릴리즈 검증")).className = "badge active";
                 HTMLElement vCode = add(vBanner, "code", "");
@@ -99,19 +106,35 @@ final class CaseDetailPanel {
                 relLinkBtn.className = "ms-stage-chip is-link";
                 relLinkBtn.addEventListener("click", evt -> Cases.currentGateway.go(verifyRelRoute));
             }
-            HTMLElement lineageSlot = add(c, "div", "");
+            HTMLElement metaRow = add(headerBand, "div", "");
+            metaRow.className = "case-header-meta-row";
+            HTMLElement lineageSlot = add(metaRow, "div", "");
             lineageSlot.className = "case-lineage-slot";
-            HTMLElement stage = add(c, "div", "");
-            stage.className = "case-stage-summary";
-            HTMLElement ctaBar = add(c, "div", "");
+            HTMLElement ctaBar = add(metaRow, "div", "");
             ctaBar.id = "case-primary-cta-bar";
             ctaBar.className = "case-primary-cta-bar";
-            HTMLElement tabBar = add(c, "md-tabs", "");
+
+            HTMLElement stage = add(headerBand, "div", "");
+            stage.className = "case-stage-summary";
+
+            // 2-column desktop workspace: main tabs (left) + sticky control/summary sidebar (right)
+            detailWorkspace = add(c, "div", "");
+            detailWorkspace.className = "case-detail-workspace";
+            detailWorkspace.setAttribute("data-layout", "2col");
+
+            detailMain = add(detailWorkspace, "div", "");
+            detailMain.className = "case-detail-main";
+
+            inlineDecisionSlot = add(detailMain, "div", "");
+            inlineDecisionSlot.id = "case-inline-decision-slot";
+            inlineDecisionSlot.className = "case-inline-decision-slot";
+
+            HTMLElement tabBar = add(detailMain, "md-tabs", "");
             tabBar.className = "case-detail-tabs";
             String[][] tabs = new String[][]{
-                    {"overview", Labels.t("cases.s170", "진행 현황")},
-                    {"runs", Labels.t("cases.s173", "수행 기록")},
-                    {"resources", Labels.t("cases.s174", "자료 및 고급 제어")}
+                    {"overview", Labels.t("cases.tab.overview", "개요")},
+                    {"runs", Labels.t("cases.tab.runs", "실행 및 제어")},
+                    {"resources", Labels.t("cases.tab.resources", "연결 자료")}
             };
 
             for (String[] tab : tabs) {
@@ -131,8 +154,8 @@ final class CaseDetailPanel {
                     }
                 }
             });
-            overview = section(c, "overview");
-            runs = section(c, "runs");
+            overview = section(detailMain, "overview");
+            runs = section(detailMain, "runs");
             HTMLElement sessionCtrlSlot = add(runs, "div", "");
             sessionCtrlSlot.id = "case-session-controls";
             sessionCtrlSlot.className = "case-session-controls-slot";
@@ -140,11 +163,32 @@ final class CaseDetailPanel {
             feedParent.className = "case-runs-feed-slot";
             runsControls = add(runs, "div", "");
             runsControls.className = "case-runs-controls-slot";
-            issues = section(c, "issues");
-            artifacts = section(c, "artifacts");
-            plan = section(c, "plan");
+            issues = section(detailMain, "issues");
+            artifacts = section(detailMain, "artifacts");
+            plan = section(detailMain, "plan");
+
+            detailSidebar = add(detailWorkspace, "aside", "");
+            detailSidebar.className = "case-detail-sidebar";
+            detailSidebar.setAttribute("aria-label", Labels.t("cases.sidebar.aria", "케이스 상태 및 제어"));
+            sidebarSummarySlot = add(detailSidebar, "div", "");
+            sidebarSummarySlot.id = "case-sidebar-summary-slot";
+            sidebarSummarySlot.className = "case-sidebar-slot";
+            sidebarSolveSlot = add(detailSidebar, "div", "");
+            sidebarSolveSlot.id = "case-sidebar-solve-slot";
+            sidebarSolveSlot.className = "case-sidebar-slot";
+            sidebarPeersSlot = add(detailSidebar, "div", "");
+            sidebarPeersSlot.id = "case-sidebar-peers-slot";
+            sidebarPeersSlot.className = "case-sidebar-slot";
+
             detailFooter = add(c, "div", "");
             detailFooter.className = "case-detail-actions";
+
+            mobileStickyBar = add(c, "div", "");
+            mobileStickyBar.id = "case-mobile-sticky-bar";
+            mobileStickyBar.className = "case-mobile-sticky-bar";
+            mobileStickyBar.setAttribute("role", "region");
+            mobileStickyBar.setAttribute("aria-label", Labels.t("cases.mobileSticky.aria", "핵심 작업"));
+
             visibleDetailTab = null;
         }, id);
         elemental2.dom.Element title = detailCard.querySelector("h2");
@@ -166,15 +210,6 @@ final class CaseDetailPanel {
         panelAt(summary, "summary-links", panelRoot -> externalLinks(panelRoot, values(row, "external_links")),
                 stripVolatileTimestamps(row.get("external_links")));
         List<CaseStepItem> parsedSteps = parseCaseSteps(row);
-        if (parsedSteps.isEmpty()) {
-            HTMLElement track = panelAt(summary, "summary-steps", panelRoot -> {
-                HTMLElement bar = add(panelRoot, "div", "");
-                bar.className = "stage-stepper";
-                bar.setAttribute("role", "group");
-                bar.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
-            });
-            dynamicStageStepper(track, parsedSteps, state);
-        }
 
         HTMLElement strip = panelAt(summary, "summary-stage-strip", () -> {
             HTMLElement el = add(root(), "div", "");
@@ -218,28 +253,35 @@ final class CaseDetailPanel {
                 stableFields(row, "seat_recommendation", "dispatch_history", "progress", "queue_position", "workspace_id", "project_id", "target_release_id", "auto_merge_on_verify", "source_routine_id", "source_routine_title", "aborted", "details", "assigned_seat", "assigned_session",
                 "gates_passed", "gates_total", "appetite", "forecast", "max_retries", "evidence_secured", "pact_id", "gate_tasks", "decisions"));
         List<String> openDecisionIds = new ArrayList<>();
+        List<JSONObject> openDecisions = new ArrayList<>();
         for (JSONValue item : values(row, "decisions")) {
             JSONObject dec = item.isObject();
-            if (dec != null && !bool(dec, "resolved") && !str(dec, "decision_id").isEmpty()) openDecisionIds.add(str(dec, "decision_id"));
+            if (dec != null && !bool(dec, "resolved") && !str(dec, "decision_id").isEmpty()) {
+                openDecisionIds.add(str(dec, "decision_id"));
+                openDecisions.add(dec);
+            }
+        }
+        if (inlineDecisionSlot != null) {
+            panelAt(inlineDecisionSlot, "inline-decisions", panelRoot -> renderInlineDecisions(panelRoot, id, openDecisions),
+                    id, state, stripVolatileTimestamps(row.get("decisions")), Cases.currentGateway.canOperate(), Cases.currentGateway.canManage());
         }
         HTMLElement ctaBarHost = (HTMLElement) detailCard.querySelector("#case-primary-cta-bar");
         if (ctaBarHost != null) {
             boolean isArchived = bool(row, "archived");
             panelAt(ctaBarHost, "primary-cta", panelRoot -> {
-                HTMLElement labelWrap = add(panelRoot, "div", "");
-                labelWrap.className = "case-cta-copy";
                 HTMLElement actionsWrap = add(panelRoot, "div", "");
                 actionsWrap.className = "case-cta-actions";
                 if (!openDecisionIds.isEmpty()) {
-                    add(labelWrap, "strong", Labels.t("cases.cta.decisionTitle", "확인이 필요한 결정이 대기 중입니다."));
+                    actionWithIcon(actionsWrap, Labels.t("cases.cta.decideInline", "인라인 결정"),
+                            () -> {
+                                if (inlineDecisionSlot != null) inlineDecisionSlot.scrollIntoView();
+                            }, true, Icons.BELL_EXCLAMATION, false);
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.openInbox", "수신함에서 결정하기"),
-                            () -> Cases.currentGateway.go("/inbox"), true, Icons.INBOX, false);
+                            () -> Cases.currentGateway.go("/inbox"), false, Icons.INBOX, false);
                 } else if ("cell_running".equals(state) || "downhill".equals(state)) {
-                    add(labelWrap, "strong", Labels.t("cases.cta.runningTitle", "컴패니언이 현재 이 케이스를 수행 중입니다."));
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.viewRuns", "실시간 실행 보기"),
                             () -> selectTab(id, "runs", true, true), true, Icons.BOLT, false);
                 } else if ("verified".equals(state)) {
-                    add(labelWrap, "strong", Labels.t("cases.cta.verifiedTitle", "검증이 완료되어 릴리즈에 포함할 수 있습니다."));
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.openReleases", "릴리즈로 이동"),
                             () -> Cases.currentGateway.go("/releases"), true, Icons.ROCKET_SOLID, false);
                     if (!isArchived && (Cases.currentGateway.canManage() || Cases.currentGateway.canOperate())) {
@@ -247,7 +289,6 @@ final class CaseDetailPanel {
                                 () -> Cases.currentGateway.archiveCase(id, true), false, Icons.BOX_ARCHIVE, false);
                     }
                 } else {
-                    add(labelWrap, "strong", Labels.t("cases.cta.readyTitle", "다음 단계: 수행 탭에서 컴패니언 작업을 시작하거나 이어서 진행하세요."));
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.startRun", "수행 탭 열기"),
                             () -> selectTab(id, "runs", true, true), true, Icons.BOLT, false);
                 }
@@ -284,8 +325,18 @@ final class CaseDetailPanel {
         List<JSONValue> active = values(row, "active_runs"), recent = values(row, "recent_outputs");
         JSONObject routing = stableFields(payload, "seats", "seat_sessions", "seat_session_meta", "preferred_sessions", "repo_default_branches");
         JSONArray runTargets = targets(active), recentTargets = targets(recent);
+        if (sidebarSummarySlot != null) {
+            panelAt(sidebarSummarySlot, "sidebar-summary", panelRoot -> renderSidebarSummary(panelRoot, id, state, row, payload),
+                    id, state, finalized, seatDisplayName(payload, str(row, "assigned_seat")), resolvedDetailSess,
+                    stableFields(row, "assigned_seat", "assigned_session", "target_release_id", "auto_merge_on_verify", "appetite", "aborted"));
+        }
+        if (sidebarPeersSlot != null) {
+            panelAt(sidebarPeersSlot, "sidebar-peers", panelRoot -> renderSidebarPeers(panelRoot, row),
+                    row.get("parent_case"), stripVolatileTimestamps(row.get("peer_work")));
+        }
         if (Cases.currentGateway.canOperate() && str(row,"parent_case").isEmpty()) {
-            panelAt(overview, "solve", panelRoot -> host.renderAutonomousSolvePanel(panelRoot, id, row, payload),
+            HTMLElement solveHost = sidebarSolveSlot != null ? sidebarSolveSlot : overview;
+            panelAt(solveHost, "solve", panelRoot -> host.renderAutonomousSolvePanel(panelRoot, id, row, payload),
                     routing, runTargets, recentTargets,
                     stableFields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "protected_paths_allowed", "protected_paths_pending"));
             if (!finalized) {
@@ -296,13 +347,17 @@ final class CaseDetailPanel {
                     routing, runTargets, recentTargets, stableFields(payload, "execution_enabled", "investigate_enabled"),
                     stableFields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "steering_notes", "pact_id", "pact_ratified", "can_ratify_pact", "ratify_decision_id"));
         }
+        if (mobileStickyBar != null) {
+            panelAt(mobileStickyBar, "mobile-sticky", panelRoot -> renderMobileStickyActions(panelRoot, id, state, openDecisionIds, active, finalized),
+                    id, state, openDecisionIds.size(), active.size(), finalized);
+        }
         if (feedParent != null) {
             outputRenderer.renderAgentOutputFeed(feedParent, Cases.currentGateway.canOperate() && !finalized ? active : new ArrayList<>(), recent);
         }
         int runsCount = active.size() + recent.size() + values(row, "steering_notes").size();
         int resourcesCount = values(row, "submitted_results").size() + linked.size() + values(row, "doc_refs").size() + values(row, "published_docs").size();
-        updateDetailTabLabel("runs", Labels.t("cases.s173", "수행 기록"), runsCount);
-        updateDetailTabLabel("resources", Labels.t("cases.s174", "자료 및 고급 제어"), resourcesCount);
+        updateDetailTabLabel("runs", Labels.t("cases.tab.runs", "실행 및 제어"), runsCount);
+        updateDetailTabLabel("resources", Labels.t("cases.tab.resources", "연결 자료"), resourcesCount);
         panelAt(detailFooter, "actions", () -> renderDetailActions(id, row), fields(row, "can_export_retro", "can_publish_wiki", "wiki_targets", "wiki_provider", "wiki_connector", "wiki_label", "archived", "state", "aborted", "can_archive"));
         panelAt(overview,"relations", () -> {
             String parent = str(row,"parent_case");
@@ -382,12 +437,241 @@ final class CaseDetailPanel {
         if (preferredTab != null && !preferredTab.isEmpty()) {
             String normalizedPreferred = normalizeCaseTab(preferredTab);
             host.activeTabByCase.put(id, normalizedPreferred);
-            Cases.currentGateway.syncURL("/cases/" + URL.encodePathSegment(id) + "?tab=" + normalizedPreferred, true);
+            Cases.currentGateway.syncURL("/work/cases/" + URL.encodePathSegment(id) + "?tab=" + normalizedPreferred, true);
         } else if (!focusSteer) {
             String urlTab = readCaseTabQueryParam();
-            host.activeTabByCase.put(id, urlTab.isEmpty() ? "overview" : urlTab);
+            String defaultTab = !urlTab.isEmpty()
+                    ? urlTab
+                    : defaultTabForState(state, !active.isEmpty(), !openDecisionIds.isEmpty());
+            if (!host.activeTabByCase.containsKey(id) || !urlTab.isEmpty()) {
+                host.activeTabByCase.put(id, defaultTab);
+            }
         }
         selectTab(id, host.activeTabByCase.getOrDefault(id, "overview"), true, false);
+    }
+
+    static String defaultTabForState(String state, boolean hasActiveRuns, boolean hasOpenDecisions) {
+        if (hasOpenDecisions || "blocked_on_decision".equals(state)) return "overview";
+        if ("cell_running".equals(state) || "downhill".equals(state) || hasActiveRuns) return "runs";
+        return "overview";
+    }
+
+    private void renderInlineDecisions(HTMLElement holder, String caseId, List<JSONObject> openDecisions) {
+        if (openDecisions == null || openDecisions.isEmpty()) return;
+        boolean canDecide = Cases.currentGateway.canOperate() || Cases.currentGateway.canManage();
+        HTMLElement panel = add(holder, "section", "");
+        panel.className = "case-inline-decision-card";
+        panel.setAttribute("role", "region");
+        panel.setAttribute("aria-label", Labels.t("cases.inlineDecision.title", "대기 중인 결정"));
+        HTMLElement head = add(panel, "div", "");
+        head.className = "case-inline-decision-head";
+        Icons.inline(head, Icons.BELL_EXCLAMATION);
+        add(head, "strong", Labels.t("cases.inlineDecision.title", "대기 중인 결정") + " (" + openDecisions.size() + ")");
+        HTMLElement inboxLink = add(head, "button", Labels.t("cases.cta.openInbox", "수신함에서 결정하기"));
+        inboxLink.setAttribute("type", "button");
+        inboxLink.className = "case-inline-link-btn";
+        inboxLink.addEventListener("click", evt -> Cases.currentGateway.go("/inbox"));
+
+        for (JSONObject dec : openDecisions) {
+            String decId = str(dec, "decision_id");
+            String headline = str(dec, "headline");
+            String context = str(dec, "context");
+            String snapshot = str(dec, "snapshot_token");
+            HTMLElement rowEl = add(panel, "div", "");
+            rowEl.className = "case-inline-decision-item";
+            rowEl.setAttribute("data-decision-id", decId);
+            HTMLElement hl = add(rowEl, "div", "");
+            hl.className = "case-inline-decision-headline";
+            renderMarkdown(hl, headline.isEmpty() ? decId : headline);
+            if (!context.isEmpty()) {
+                HTMLElement ctx = add(rowEl, "p", context);
+                ctx.className = "case-inline-decision-context";
+            }
+            List<JSONValue> options = values(dec, "options");
+            HTMLElement optRow = add(rowEl, "div", "");
+            optRow.className = "case-inline-decision-options";
+            if (canDecide && !options.isEmpty()) {
+                boolean first = true;
+                for (JSONValue ov : options) {
+                    JSONObject opt = ov.isObject();
+                    if (opt == null) continue;
+                    String optId = str(opt, "id");
+                    if (optId.isEmpty()) optId = str(opt, "option_id");
+                    String optLabel = str(opt, "label");
+                    if (optLabel.isEmpty()) optLabel = optId;
+                    final String chosenOpt = optId;
+                    final String chosenLabel = optLabel;
+                    HTMLElement btn = actionWithIcon(optRow, chosenLabel, () -> {
+                        Cases.currentGateway.resolveQuick(caseId, decId, chosenOpt, snapshot, "");
+                    }, first, first ? Icons.CHECK : Icons.ARROW_RIGHT, false);
+                    btn.setAttribute("data-inline-decision-option", chosenOpt);
+                    first = false;
+                }
+            } else if (canDecide) {
+                actionWithIcon(optRow, Labels.t("cases.inlineDecision.approve", "승인"),
+                        () -> Cases.currentGateway.resolveQuick(caseId, decId, "approve", snapshot, ""), true, Icons.CHECK, false);
+                actionWithIcon(optRow, Labels.t("cases.inlineDecision.reject", "반려"),
+                        () -> Cases.currentGateway.resolveQuick(caseId, decId, "reject", snapshot, ""), false, Icons.BAN, false);
+            } else {
+                add(optRow, "small", Labels.t("cases.inlineDecision.readOnly", "열람 전용 권한입니다.")).className = "case-inline-readonly";
+            }
+        }
+    }
+
+    private void renderSidebarSummary(HTMLElement holder, String caseId, String state, JSONObject row, JSONObject payload) {
+        HTMLElement box = add(holder, "section", "");
+        box.className = "case-sidebar-card";
+        HTMLElement head = add(box, "div", "");
+        head.className = "case-sidebar-head";
+        add(head, "span", Labels.t("cases.sidebar.status", "상태 요약")).className = "case-sidebar-eyebrow";
+        HTMLElement stBadge = add(head, "span", stateLabel(state));
+        stBadge.className = "case-sidebar-state-badge";
+        stBadge.setAttribute("data-state", state);
+
+        String seatId = str(row, "assigned_seat").trim();
+        String sessId = str(row, "assigned_session").trim();
+        if (!seatId.isEmpty()) {
+            HTMLElement seatLine = add(box, "div", "");
+            seatLine.className = "case-sidebar-row";
+            add(seatLine, "span", Labels.t("cases.s189", "컴패니언")).className = "case-sidebar-k";
+            HTMLElement seatVal = add(seatLine, "button", seatDisplayName(payload, seatId));
+            seatVal.setAttribute("type", "button");
+            seatVal.className = "case-inline-link-btn";
+            seatVal.addEventListener("click", evt -> Cases.currentGateway.go("/companions/" + URL.encodePathSegment(seatId)));
+        }
+        if (!sessId.isEmpty()) {
+            HTMLElement sessLine = add(box, "div", "");
+            sessLine.className = "case-sidebar-row";
+            add(sessLine, "span", Labels.t("cases.sidebar.session", "세션")).className = "case-sidebar-k";
+            add(sessLine, "code", sessId).className = "case-sidebar-code";
+        }
+
+        // Time / Cost appetite progress bars + +15m extend button
+        JSONObject appetite = obj(row, "appetite");
+        if (appetite != null) {
+            double usedMin = num(appetite, "elapsed_minutes");
+            double maxMin = num(appetite, "max_minutes");
+            double usedCost = num(appetite, "spent_usd");
+            double maxCost = num(appetite, "max_cost_usd");
+            if (maxMin > 0 || maxCost > 0) {
+                HTMLElement budgetBox = add(box, "div", "");
+                budgetBox.className = "case-sidebar-budget";
+                if (maxMin > 0) {
+                    appendBudgetMeter(budgetBox, Labels.t("cases.sidebar.timeBudget", "시간 예산"),
+                            Math.round(usedMin) + " / " + Math.round(maxMin) + "m", Math.min(100.0, (usedMin / maxMin) * 100.0));
+                }
+                if (maxCost > 0) {
+                    appendBudgetMeter(budgetBox, Labels.t("cases.sidebar.costBudget", "비용 예산"),
+                            "$" + (Math.round(usedCost * 100.0) / 100.0) + " / $" + (Math.round(maxCost * 100.0) / 100.0),
+                            Math.min(100.0, (usedCost / maxCost) * 100.0));
+                }
+                if ((Cases.currentGateway.canOperate() || Cases.currentGateway.canManage()) && !bool(row, "aborted") && !"verified".equals(state) && !"closed".equals(state)) {
+                    HTMLElement extBtn = add(budgetBox, "button", Labels.t("cases.sidebar.extend15m", "+15분 연장"));
+                    extBtn.setAttribute("type", "button");
+                    extBtn.className = "case-sidebar-extend-btn";
+                    extBtn.addEventListener("click", evt -> Cases.currentGateway.extendCaseBudget(caseId, 15));
+                }
+            }
+        }
+
+        String relId = str(row, "target_release_id").trim();
+        boolean autoMerge = bool(row, "auto_merge_on_verify");
+        if (!relId.isEmpty() || autoMerge) {
+            HTMLElement relLine = add(box, "div", "");
+            relLine.className = "case-sidebar-row";
+            add(relLine, "span", Labels.t("cases.targetReleaseBadge", "릴리즈·자동 Merge")).className = "case-sidebar-k";
+            HTMLElement relWrap = add(relLine, "div", "");
+            relWrap.className = "case-sidebar-chips";
+            if (!relId.isEmpty()) {
+                HTMLElement relBtn = add(relWrap, "button", relId);
+                relBtn.setAttribute("type", "button");
+                relBtn.className = "case-inline-link-btn";
+                relBtn.addEventListener("click", evt -> Cases.currentGateway.go("/releases/" + URL.encodePathSegment(relId)));
+            }
+            if (autoMerge) {
+                add(relWrap, "span", Labels.t("cases.autoMergeEnabledBadge", "검증 후 자동 Merge")).className = "case-sidebar-pill is-ok";
+            }
+        }
+    }
+
+    private static void appendBudgetMeter(HTMLElement parent, String label, String valueText, double pct) {
+        HTMLElement item = add(parent, "div", "");
+        item.className = "case-budget-meter";
+        HTMLElement row = add(item, "div", "");
+        row.className = "case-budget-meter-head";
+        add(row, "span", label);
+        add(row, "strong", valueText);
+        HTMLElement track = add(item, "div", "");
+        track.className = "case-budget-track";
+        HTMLElement fill = add(track, "div", "");
+        fill.className = "case-budget-fill" + (pct >= 90 ? " is-danger" : (pct >= 75 ? " is-warn" : ""));
+        fill.style.setProperty("width", Math.max(2, Math.round(pct)) + "%");
+    }
+
+    private void renderSidebarPeers(HTMLElement holder, JSONObject row) {
+        String parent = str(row, "parent_case").trim();
+        List<JSONValue> jobs = values(row, "peer_work");
+        if (parent.isEmpty() && jobs.isEmpty()) return;
+        HTMLElement box = add(holder, "section", "");
+        box.className = "case-sidebar-card case-sidebar-peers";
+        add(box, "span", Labels.t("cases.sidebar.peers", "피어 협업")).className = "case-sidebar-eyebrow";
+        if (!parent.isEmpty()) {
+            HTMLElement pRow = add(box, "div", "");
+            pRow.className = "case-peer-row";
+            add(pRow, "span", Labels.t("cases.requestedBy", "요청한 케이스")).className = "case-sidebar-k";
+            host.caseLink(pRow, parent, parent);
+        }
+        for (JSONValue val : jobs) {
+            JSONObject job = val.isObject();
+            if (job == null) continue;
+            String childId = str(job, "child_case").trim();
+            String toSeat = str(job, "to").trim();
+            String rawStatus = str(job, "status").trim();
+            String statusText = Labels.t("cases.peer." + rawStatus, rawStatus);
+            boolean failed = bool(job, "failed");
+            HTMLElement item = add(box, "div", "");
+            item.className = "case-peer-row";
+            if (!childId.isEmpty()) {
+                host.caseLink(item, childId + (toSeat.isEmpty() ? "" : " · " + toSeat), childId);
+            } else {
+                add(item, "span", (str(job, "node").isEmpty() ? "" : str(job, "node") + "/") + toSeat);
+            }
+            HTMLElement st = add(item, "span", failed ? (statusText + " · " + Labels.t("cases.peer.failure", "작업 실패")) : statusText);
+            st.className = "case-sidebar-pill" + (failed ? " is-error" : ("delivering".equals(rawStatus) || "done".equals(rawStatus) ? " is-ok" : " is-warn"));
+        }
+    }
+
+    private void renderMobileStickyActions(HTMLElement holder, String id, String state, List<String> openDecisionIds, List<JSONValue> activeRuns, boolean finalized) {
+        if (!openDecisionIds.isEmpty()) {
+            actionWithIcon(holder, Labels.t("cases.mobileSticky.decide", "결정하기"), () -> {
+                if (inlineDecisionSlot != null) inlineDecisionSlot.scrollIntoView();
+                else Cases.currentGateway.go("/inbox");
+            }, true, Icons.BELL_EXCLAMATION, false);
+            return;
+        }
+        if (("cell_running".equals(state) || "downhill".equals(state) || !activeRuns.isEmpty()) && !finalized) {
+            actionWithIcon(holder, Labels.t("cases.cta.viewRuns", "실시간 실행 보기"),
+                    () -> selectTab(id, "runs", true, true), true, Icons.BOLT, false);
+            if (!activeRuns.isEmpty() && (Cases.currentGateway.canOperate() || Cases.currentGateway.canManage())) {
+                JSONObject firstRun = activeRuns.get(0).isObject();
+                if (firstRun != null && !str(firstRun, "run_id").isEmpty()) {
+                    String runId = str(firstRun, "run_id");
+                    String seatId = str(firstRun, "seat_id");
+                    String startedAt = str(firstRun, "started_at");
+                    actionWithIcon(holder, Labels.t("cases.stopRun", "중단"),
+                            () -> Cases.currentGateway.requestStopRun(runId, id, seatId, seatId, Labels.t("cases.s159", "실시간 출력 중"), startedAt),
+                            false, Icons.BAN, false);
+                }
+            }
+            return;
+        }
+        if ("verified".equals(state)) {
+            actionWithIcon(holder, Labels.t("cases.cta.openReleases", "릴리즈로 이동"),
+                    () -> Cases.currentGateway.go("/releases"), true, Icons.ROCKET_SOLID, false);
+            return;
+        }
+        actionWithIcon(holder, Labels.t("cases.mobileSticky.rerun", "실행 및 제어"),
+                () -> selectTab(id, "runs", true, true), true, Icons.BOLT, false);
     }
 
     private static String normalizeCaseTab(String raw) {
@@ -541,7 +825,7 @@ final class CaseDetailPanel {
         selected = normalizeCaseTab(selected);
         host.activeTabByCase.put(id, selected);
         if (syncUrl) {
-            Cases.currentGateway.syncURL("/cases/" + URL.encodePathSegment(id) + "?tab=" + selected, false);
+            Cases.currentGateway.syncURL("/work/cases/" + URL.encodePathSegment(id) + "?tab=" + selected, false);
         }
         elemental2.dom.Element tabBar = detailCard.querySelector("md-tabs.case-detail-tabs");
         elemental2.dom.NodeList<elemental2.dom.Element> buttons = detailCard.querySelectorAll("[data-case-tab]");

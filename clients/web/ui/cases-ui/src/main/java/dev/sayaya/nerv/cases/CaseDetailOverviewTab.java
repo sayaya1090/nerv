@@ -37,6 +37,21 @@ final class CaseDetailOverviewTab {
             HTMLElement detailsBody = add(detailsBox, "div", "");
             detailsBody.className = "case-details-body";
             renderMarkdown(detailsBody, caseDetails);
+            boolean isLongDetails = caseDetails.length() > 220 || caseDetails.split("\n", -1).length > 4;
+            if (isLongDetails) {
+                detailsBody.classList.add("is-clamped");
+                HTMLElement toggleBtn = add(detailsHead, "button", Labels.t("cases.detailsExpand", "펼치기"));
+                toggleBtn.setAttribute("type", "button");
+                toggleBtn.className = "case-details-toggle";
+                toggleBtn.setAttribute("aria-expanded", "false");
+                toggleBtn.addEventListener("click", evt -> {
+                    boolean clamped = detailsBody.classList.toggle("is-clamped");
+                    toggleBtn.textContent = clamped
+                            ? Labels.t("cases.detailsExpand", "펼치기")
+                            : Labels.t("cases.detailsCollapse", "접기");
+                    toggleBtn.setAttribute("aria-expanded", clamped ? "false" : "true");
+                });
+            }
         }
         JSONObject audit = obj(row, "seat_recommendation");
         if (audit != null && !str(audit, "path").isEmpty()) {
@@ -123,7 +138,14 @@ final class CaseDetailOverviewTab {
             Icons.inline(rtChip, Icons.ARROWS_ROTATE);
             String rtLabel = srcRoutineTitle.isEmpty() ? srcRoutineId : (srcRoutineTitle + " (" + srcRoutineId + ")");
             add(rtChip, "span", rtLabel).className = "pill-text";
-            rtChip.addEventListener("click", evt -> Cases.currentGateway.go("/agents"));
+            rtChip.addEventListener("click", evt -> Cases.currentGateway.go("/work/routines"));
+            rtChip.addEventListener("keydown", evt -> {
+                elemental2.dom.KeyboardEvent ke = jsinterop.base.Js.uncheckedCast(evt);
+                if ("Enter".equals(ke.key) || " ".equals(ke.key)) {
+                    evt.preventDefault();
+                    Cases.currentGateway.go("/work/routines");
+                }
+            });
         }
         String targetRelId = str(row, "target_release_id").trim();
         boolean autoMergeOnVerify = bool(row, "auto_merge_on_verify");
@@ -287,7 +309,7 @@ final class CaseDetailOverviewTab {
     static void renderDetailActions(String id, JSONObject row) {
         HTMLElement detailActions = add(root(), "footer", "");
         detailActions.className = "case-detail-footer";
-        HTMLElement backBtn = actionWithIcon(detailActions, Labels.t("cases.s022", "목록으로"), () -> Cases.currentGateway.go("/cases"), false, Icons.ARROW_LEFT, false);
+        HTMLElement backBtn = actionWithIcon(detailActions, Labels.t("cases.s022", "목록으로"), () -> Cases.currentGateway.go("/work"), false, Icons.ARROW_LEFT, false);
         backBtn.classList.add("case-detail-back-btn");
         boolean isArchived = bool(row, "archived");
         List<JSONValue> wikiTargets = values(row, "wiki_targets");

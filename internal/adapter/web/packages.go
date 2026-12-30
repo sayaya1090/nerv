@@ -33,6 +33,7 @@ type PackageInfo struct {
 }
 
 type registeredPackage struct {
+	releases     map[string]registeredPackage
 	external     *externalModule
 	legacyRoutes []string
 	operation    port.PackageOperation
@@ -234,6 +235,12 @@ func (s *Server) packageAccessLocked(r *http.Request, scope port.FeatureScope, i
 			revision = v.cat.Revision
 		}
 	})
+	if p.external != nil && revision != "" {
+		p = p.releases[state.Features[id].Version]
+		if p.external == nil {
+			return registeredPackage{}, ""
+		}
+	}
 	if revision != "" && scope.Workspace == nodeScope {
 		state, entries, err := s.readPolicy(r.Context())
 		if err != nil || !s.row(id, nodeScope, p, entries[id]).Active {

@@ -229,6 +229,13 @@ func (d *CLIDelegate) runProcessInternal(
 	}
 
 	nativeHarnessBin := d.isNativeHarnessBinary(binPath)
+	subscription := effectiveEP.AuthMode == zone.AuthModeOpenCodex
+	if subscription {
+		if reqEP == nil || reqZone != zone.Open || effectiveZone != zone.Open || !nativeHarnessBin || d.cfg.Harness != "codex" || !d.OSSandboxEnforced() || len(resident) != 1 || resident[0] == nil || resident[0].seatID == "" {
+			return port.RunOutput{}, errLoginUnsupported
+		}
+		resident[0].openLogin = &openCodexLogin{profile: effectiveEP.Name, seat: resident[0].seatID}
+	}
 	if nativeHarnessBin && d.cfg.Harness == "codex" && effectiveZone == zone.Open {
 		if err := checkOpenCodexEndpoint(effectiveEP); err != nil {
 			return port.RunOutput{}, err
@@ -348,6 +355,11 @@ func (d *CLIDelegate) runProcessInternal(
 		!d.cfg.IsolateSecureNetwork
 	allowHostKeychainRead := false
 	childEnv := BuildSanitizedEnv(os.Environ(), sandboxHome, sandboxTmp, effectiveZone, effectiveEP, allowedLocalURL, proxy.ProxyToken, d.cfg.PassEnvPrefixes)
+	if subscription {
+		// Do not inherit provider overrides, API keys or host credential stores,
+		// even when an operator normally passes additional environment prefixes.
+		childEnv = append(childEnv, "CODEX_HOME="+filepath.Join(sandboxHome, ".codex"))
+	}
 	buildCacheEnv, buildCacheReadSubpaths := PrepareSandboxBuildCaches(sandboxHome, effectiveZone)
 	childEnv = mergeEnvVars(childEnv, buildCacheEnv)
 	if nativeHarnessBin {
@@ -505,6 +517,9 @@ func (d *CLIDelegate) runProcessInternal(
 			resident[0].nativeArgs = slices.Clone(execArgv)
 		}
 		execArgv = strategy.residentArgs(execArgv, runtime.GOOS == "darwin" && !d.cfg.DisableOSSandbox)
+		if subscription {
+			execArgv = append(execArgv, "-c", `cli_auth_credentials_store="ephemeral"`, "-c", `forced_login_method="chatgpt"`, "-c", `model_provider="openai"`, "-c", `chatgpt_base_url="https://chatgpt.com/backend-api/"`)
+		}
 		if d.cfg.Harness == "magi" {
 			// Magi locks the directory containing its executable even with automatic
 			// updates disabled. Give the daemon a private install, never write access to the host install.

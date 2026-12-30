@@ -276,6 +276,11 @@
     function buildSectionSignatures({ model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang, dashStamp, formatMeta }) {
       const stampFn = typeof dashStamp === "function" ? dashStamp : (v => (v ? String(v) : "—"));
       const metaFn = typeof formatMeta === "function" ? formatMeta : (item => formatActionMeta(item, { dashStamp: stampFn }));
+      const pendingSet = new Set(Array.isArray(data.pending) ? data.pending : []);
+      const workloadsLoading = pendingSet.has("agents");
+      const flowLoading = pendingSet.has("cases") || pendingSet.has("routines");
+      const actionsLoading = pendingSet.has("cases") || pendingSet.has("inbox") || pendingSet.has("releases") || pendingSet.has("routines");
+      const releasesLoading = pendingSet.has("releases");
       const flowBuckets = DASH_KINDS
         .filter(k => !list || !filters.status || filters.status === k)
         .map(status => {
@@ -288,10 +293,11 @@
         });
       const flowOwners = [...new Set([...(model.owners || []), filters.seat_id].filter(Boolean))]
         .map(id => [id, seatName(id)]);
-      const flowSig = JSON.stringify({ lang, list, filters, incomplete, flowOwners, flowBuckets });
+      const flowSig = JSON.stringify({ lang, list, filters, incomplete, flowLoading, flowOwners, flowBuckets });
 
       const actionsSig = JSON.stringify({
         lang,
+        actionsLoading,
         hasErrors: Array.isArray(data.errors) && data.errors.length > 0,
         items: (model.actions || []).map(item => [
           item.rank,
@@ -309,6 +315,7 @@
       const orderedPipeline = prioritizeReleases(model.pipeline);
       const releasesSig = JSON.stringify({
         lang,
+        releasesLoading,
         hasReleasesMenu,
         relErr: Array.isArray(data.errors) && data.errors.includes("releases"),
         live: sortedLive.map(d => [d.stage, d.version || "", Boolean(d.rollback), d.at ? stampFn(d.at) : "", d.path]),
@@ -330,6 +337,7 @@
         .sort((a, b) => (a.status === "delayed" ? -1 : 1) - (b.status === "delayed" ? -1 : 1) || b.at - a.at);
       const detailsSig = JSON.stringify({
         lang,
+        flowLoading,
         hasWorkloads,
         incomplete,
         hasWorkMenu,
@@ -346,7 +354,19 @@
         ])
       });
 
-      return { flowSig, actionsSig, releasesSig, detailsSig, sortedLive, orderedPipeline, activeWorkRows };
+      return {
+        flowSig,
+        actionsSig,
+        releasesSig,
+        detailsSig,
+        sortedLive,
+        orderedPipeline,
+        activeWorkRows,
+        workloadsLoading,
+        flowLoading,
+        actionsLoading,
+        releasesLoading
+      };
     }
 
     return Object.freeze({

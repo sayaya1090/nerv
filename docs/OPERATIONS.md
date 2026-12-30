@@ -482,6 +482,40 @@ python3 -B scripts/verify-out-of-band.py "$candidate" "$version" \
 - **CLI 서브커맨드 모듈 구조 (`#429`)**:
   - `cmd/nerv`는 `main.go`(부트스트랩·상태·진단), `cmd_seat.go`(컴패니언·런타임), `cmd_case.go`(케이스·허브·Pact·이슈), `cmd_release.go`(릴리즈·동기화·결정·사용량)로 분리되어 유지보수됩니다.
 
+### open Codex 리서처 루틴의 인증과 복구
+
+수동 실행과 예약 실행 모두 루틴의 구역과 담당 컴패니언을 조회하고, 실행 시점의 `endpoint_profile` 이름을 현재 설정에서 찾습니다. 같은 이름의 프로필이 없으면 실패합니다. `endpoint_missing`만으로 운영 설정이 비어 있었는지, 등록한 프로필이 실행기에 전달되지 않았는지는 알 수 없습니다. 루틴의 컴패니언 ID·구역, 컴패니언의 프로필 이름, 해당 노드가 로드한 프로필의 이름·구역·인증 방식을 순서대로 대조하세요. 인증값은 수집하지 마세요.
+
+[공식 로그인 안내](https://developers.openai.com/codex/auth)와 [비대화형 실행](https://developers.openai.com/codex/noninteractive)에 따르면 최초 ChatGPT 로그인은 사용자 인증이 필요하고 이후 CLI가 저장된 로그인을 재사용할 수 있습니다. open 루틴에서는 호스트 로그인 파일 복사와 호스트 `codex_oauth`를 허용하지 않습니다. **이미 ChatGPT 인증을 관리하는 open 전용 서비스가 있는 경우** [App Server](https://developers.openai.com/codex/app-server)의 실험적 `chatgptAuthTokens` 방식으로 연결할 수 있습니다. Codex CLI 0.180.0에서 프로토콜을 확인했습니다. 구독에서 해당 모델을 사용할 수 있어야 합니다.
+
+1. 관리자가 별도 인증 서비스에서 open 계정의 최초 로그인과 컴패니언·프로필 연결을 승인합니다. NERV는 아래 소켓의 클라이언트만 제공합니다. 일반 `codex login`만으로 이 소켓이 생성되지는 않습니다. 서비스가 없으면 별도 Responses 프로필과 명시적인 `auth_env`를 선택할 수 있습니다. 구독 실패 시 API 키로 자동 전환하지 않습니다.
+2. 코디네이터에만 `NERV_OPEN_CODEX_BROKER_SOCKET`을 설정합니다. 심볼릭 링크가 없는 절대 경로, 코디네이터와 같은 UID 소유의 전용 디렉터리(0700)와 Unix 소켓을 사용합니다. 작업 디렉터리·세션 홈 밖에 두세요. 매 연결에서 JSON 한 줄로 `{"zone":"open","profile":"omc-open","seat_id":"harness-researcher","refresh":false}`를 보냅니다. 서비스는 이 조합의 승인과 유효기간을 확인하고 `status=chatgpt`, `accessToken`(단기 JWT), `chatgptAccountId`, `expiresAt`(Unix 초)을 JSON 객체로 반환합니다. 실패 시 `status`만 `missing`, `expired`, `revoked` 중 하나로 반환합니다. 5초 내 32 KiB 이하로 응답하세요. 요청·응답 본문을 기록하지 마세요.
+3. 노드의 **모델 엔드포인트 프로필**에서 아래처럼 설정합니다. 필요한 조사 도메인은 별도 검토 후 허용 목록에 추가하세요. 컴패니언의 실행기를 `codex`, 구역을 `open`, `endpoint_profile`을 `omc-open`으로 명시합니다. OS 샌드박스가 켜진 로컬 상주 app-server가 필요합니다. 원격 A2A 및 일회성 실행은 지원하지 않습니다.
+
+```toml
+[endpoints.omc-open]
+zone = "open"
+harnesses = ["codex"]
+auth_mode = "open_codex_chatgpt"
+fallback_model = "gpt-5" # 예시. 구독에서 지원하는 컴패니언 모델명으로 교체
+allowed_domains = ["chatgpt.com"]
+approved_for_secure = false
+capabilities = ["web_egress"]
+```
+
+4. 최초 스레드 생성 전과 각 턴 직전에 연결을 확인합니다. App Server가 인증 갱신을 요청하면 같은 계정으로 `refresh=true`를 보내 새 토큰을 받습니다. 연결 해제는 인증 서비스에서 처리합니다. 즉시 중단이 필요하면 실행 중인 작업도 중단하세요.
+5. 승인된 open 환경에서 기존 산출물 버전을 기록하고 수동 실행의 성공 상태와 새 버전의 원본 실행 ID를 대조하세요. 자동 중지된 루틴은 원인 조치 후 다시 활성화하고 다음 예약 시각에 다른 실행 ID와 추가 버전이 생기는지 확인하세요. 격리 테스트에서 사용하는 `ai-oh-my-codemate`와 `research/harness/omc-trends`는 예시입니다.
+
+| 진단 코드 | 확인할 사항 |
+|---|---|
+| `endpoint_missing`, `endpoint_invalid` | 프로필 연결과 Responses URL 형식 |
+| `domain_denied` | 실제 호스트와 허용 도메인 일치 여부. 구독에는 `chatgpt.com` 필수 |
+| `subscription_missing`, `broker_unavailable` | 전용 소켓 설정과 서비스 상태·소유자·권한, 컴패니언 연결 |
+| `auth_expired`, `auth_revoked` | 각각 인증 갱신 또는 운영자의 재연결 승인 |
+| `auth_unsupported` | 실행기·구역·인증 방식 조합과 CLI 프로토콜 지원 여부 |
+| `auth_missing`, `auth_denied` | 명시한 인증 환경변수 유무 또는 제공자의 401·403 응답. 응답 코드만으로 만료를 단정하지 않음 |
+| `sqlite_open_failed`, `sqlite_init_failed` | 인증과 별도로 격리 홈의 DB 권한과 저장 공간 확인 |
+
 ## 13. 업무 조회 전환과 복구
 
 ### 적용 순서

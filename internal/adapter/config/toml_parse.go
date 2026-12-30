@@ -444,6 +444,8 @@ func (p *tomlParser) applyProjectField(key, val string, lineNo int) error {
 		pr.Zone = zone.Zone(strings.TrimSpace(s))
 	case "repo_id":
 		pr.RepoID = strings.TrimSpace(s)
+	case "back_merge_verification":
+		pr.BackMergeVerification = strings.TrimSpace(s)
 	case "back_merge_mode":
 		pr.BackMergeMode = strings.TrimSpace(s)
 	case "pr_usage":
@@ -950,10 +952,10 @@ func (p *tomlParser) applyEndpointField(key, val string, lineNo int) error {
 		}
 		mode := strings.ToLower(strings.TrimSpace(s))
 		switch mode {
-		case "", zone.AuthModeNone, zone.AuthModeCodexOAuth, zone.AuthModeGeminiOAuth:
+		case "", zone.AuthModeNone, zone.AuthModeCodexOAuth, zone.AuthModeGeminiOAuth, zone.AuthModeOpenCodex:
 			ep.AuthMode = mode
 		default:
-			return fmt.Errorf("%s:%d: unsupported auth_mode %q in [endpoints.%s] (expected \"none\", \"codex_oauth\", or \"gemini_oauth\")", p.path, lineNo, s, p.section)
+			return fmt.Errorf("%s:%d: unsupported auth_mode in [endpoints.%s] (expected none, codex_oauth, gemini_oauth or open_codex_chatgpt)", p.path, lineNo, p.section)
 		}
 	case "harnesses", "model_modalities", "capabilities", "models":
 		list, err := parseStringOrArray(val)
@@ -1048,6 +1050,9 @@ func finalizeLoadedConfig(cfg *Config, path string) error {
 		cfg.Vaults[name] = vp
 	}
 	for _, ep := range cfg.Endpoints {
+		if err := ep.ValidateOpenCodex(); err != nil {
+			return err
+		}
 		for _, model := range ep.Models {
 			if (model.ContextTokens == 0) != (model.OutputTokens == 0) || model.OutputTokens > model.ContextTokens {
 				return fmt.Errorf("%s: endpoint %s model %s requires both token limits with output_tokens <= context_tokens", path, ep.Name, model.Name)
