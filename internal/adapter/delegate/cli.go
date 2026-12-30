@@ -345,27 +345,24 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 		execDel = NewCLIDelegate(cfgCopy)
 	}
 	needTreeHash := !req.DisableSandbox && (!req.SkipTreeHashWhenOSSandboxed || !execDel.OSSandboxEnforced())
-	var beforeHash string
+	var guard *readOnlyGuard
 	if needTreeHash {
-		beforeHash, err = hashDirectoryIncludingGit(req.Workdir, consultWritable...)
+		guard, err = d.watchTree("consult", req.Workdir, cwd, consultWritable)
 		if err != nil {
-			return port.RunOutput{}, fmt.Errorf("pre-consult tree hash: %w", err)
+			return port.RunOutput{}, err
 		}
 	}
 	run := func(prompt string) (port.RunOutput, error) {
 		return execDel.runProcessWithSession(ctx, req.RunID, req.SeatID, req.SessionID, req.Workdir, cwd, req.Zone, req.Endpoint, true, false, consultWritable, req.JSONSchema, argv, prompt, req.OnOutput, false, req.OnQuestion)
 	}
 	out, runErr := run(req.Prompt)
+	if err := guard.check("post"); err != nil {
+		return out, err
+	}
 	if errors.Is(runErr, errHeadlessCommandDenied) && req.JSONSchema == "" && ctx.Err() == nil {
 		out, runErr = run(req.Prompt + "\nThe command was denied and produced no evidence. Respond in text with the last known status or explain what you cannot verify.")
-	}
-	if needTreeHash {
-		afterHash, hashErr := hashDirectoryIncludingGit(req.Workdir, consultWritable...)
-		if hashErr != nil {
-			return out, fmt.Errorf("post-consult tree hash: %w", hashErr)
-		}
-		if beforeHash != afterHash {
-			return out, fmt.Errorf("%w: delegate %s modified %s", ErrConsultMutatedTree, d.cfg.Harness, req.Workdir)
+		if err := guard.check("post-retry"); err != nil {
+			return out, err
 		}
 	}
 	return out, runErr
@@ -440,17 +437,13 @@ func (d *CLIDelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	beforeHash, err := hashDirectoryIncludingGit(req.VerifyCellPath)
+	guard, err := d.watchTree("verify", req.VerifyCellPath, req.VerifyCellPath, nil)
 	if err != nil {
-		return port.RunOutput{}, fmt.Errorf("pre-verify tree hash: %w", err)
+		return port.RunOutput{}, err
 	}
 	out, runErr := d.runProcess(ctx, req.RunID, req.VerifyCellPath, req.Zone, req.Endpoint, true, false, req.SchemaPath, argv, req.Prompt, req.OnOutput)
-	afterHash, hashErr := hashDirectoryIncludingGit(req.VerifyCellPath)
-	if hashErr != nil {
-		return out, fmt.Errorf("post-verify tree hash: %w", hashErr)
-	}
-	if beforeHash != afterHash {
-		return out, fmt.Errorf("%w: verifier %s modified %s", ErrConsultMutatedTree, d.cfg.Harness, req.VerifyCellPath)
+	if err := guard.check("post"); err != nil {
+		return out, err
 	}
 	if runErr != nil {
 		return out, runErr
