@@ -31,12 +31,19 @@ type featureApproval struct {
 func (s *Server) SetFeatureApproval(scope port.FeatureScope, id string, permissions ...string) error {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
+	if s.packages[id].managed && len(permissions) > 0 {
+		return app.ErrCapabilityDenied
+	}
 	key := approvalKey{scope, id}
 	if _, ok := s.packages[id]; ok {
 		old := s.featureApprovals[key].epoch
 		defer func() {
 			if old != s.featureApprovals[key].epoch {
-				s.notifyCapabilityUpdated(CapabilityUpdated{"capability.updated", c.ContractVersion, string(scope.Zone), scope.Workspace, ""})
+				ws := scope.Workspace
+				if ws == nodeScope {
+					ws = ""
+				}
+				s.notifyCapabilityUpdated(CapabilityUpdated{"capability.updated", c.ContractVersion, string(scope.Zone), ws, ""})
 			}
 		}()
 	}
@@ -53,7 +60,7 @@ func (s *Server) SetFeatureApproval(scope port.FeatureScope, id string, permissi
 	grants := map[string]bool{}
 	for _, p := range permissions {
 		switch p {
-		case "workspace.read", "case.read":
+		case "workspace.read", "case.read", "stage.write":
 			grants[p] = true
 		default:
 			return app.ErrCapabilityDenied
@@ -93,6 +100,9 @@ func (s *Server) featureView(scope port.FeatureScope, mode string, admin bool, d
 	approvals := map[string]string{}
 	grants := map[string]bool{}
 	for _, d := range ds {
+		if pkg := s.packages[d.ID]; pkg.managed && !saved.Features[d.ID].Selection.Enabled {
+			continue
+		}
 		approval := s.featureApprovals[approvalKey{scope, d.ID}]
 		if len(d.Permissions) > 0 && (!admin || approval.registration != epochs[d.ID] || slices.ContainsFunc(d.Permissions, func(p string) bool { return !approval.permissions[p] })) {
 			continue
@@ -109,7 +119,7 @@ func (s *Server) featureView(scope port.FeatureScope, mode string, admin bool, d
 			copyInfo := pkg.info
 			info = &copyInfo
 		}
-		cat.Features = append(cat.Features, CapabilityFeature{Package: info, Descriptor: d, Configurable: admin, EffectiveState: "unknown", Reasons: []CapabilityDiagnostic{{Code: "not_evaluated", Message: "Activation has not been evaluated."}}})
+		cat.Features = append(cat.Features, CapabilityFeature{Package: info, Descriptor: d, Configurable: admin && !s.packages[d.ID].managed, EffectiveState: "unknown", Reasons: []CapabilityDiagnostic{{Code: "not_evaluated", Message: "Activation has not been evaluated."}}})
 	}
 	cat.GrantedPermissions = append(cat.GrantedPermissions, slices.Sorted(maps.Keys(grants))...)
 	snap := c.Snapshot{}
@@ -124,11 +134,13 @@ func (s *Server) featureView(scope port.FeatureScope, mode string, admin bool, d
 		if !ok {
 			continue
 		}
+		commandPath := ""
 		dataVersion := 0
 		if f.Package != nil {
+			commandPath = f.Package.CommandPath
 			dataVersion = f.Package.DataVersion
 		}
-		if v.DataVersion != dataVersion || v.Version != f.Version || !f.ValidOptions(v.Selection.Options) {
+		if v.CommandPath != commandPath || v.DataVersion != dataVersion || v.Version != f.Version || !f.ValidOptions(v.Selection.Options) {
 			f.Configurable = false
 			f.EffectiveState = "blocked"
 			f.Reasons = []CapabilityDiagnostic{{Code: "migration_required", Message: "Configuration migration required."}}
@@ -195,6 +207,14 @@ func (s *Server) serveFeatureSettings(w http.ResponseWriter, r *http.Request, sc
 
 func (s *Server) resolveFeatureRequest(w http.ResponseWriter, r *http.Request, scope port.FeatureScope, mode string, admin bool, body *capabilityRequest, store port.FeatureSettingsStore, saved port.SettingsSnapshot, resources port.FeatureInventory) {
 	save := r.Method == http.MethodPut
+	legacy := saved.Features
+	if scope.Zone == zone.Secure && scope.Workspace != "" {
+		saved.Features = maps.Clone(legacy)
+		if err := s.projectPackages(r.Context(), scope, &saved); err != nil {
+			settingsError(w, err)
+			return
+		}
+	}
 	s.capabilities.WithRegistrations(mode, func(ds []c.Descriptor, epochs map[string]uint64) {
 		view := s.featureView(scope, mode, admin, ds, epochs, saved, resources)
 		if body == nil {
@@ -229,6 +249,8 @@ func (s *Server) resolveFeatureRequest(w http.ResponseWriter, r *http.Request, s
 				settingsError(w, app.ErrCapabilityDenied)
 				return
 			}
+			projected := saved.Features
+			saved.Features = maps.Clone(legacy)
 			// Stamp the package schema in the same CAS as the first activation.
 			for _, f := range view.cat.Features {
 				if _, edited := changes[f.ID]; edited && f.Package != nil {
@@ -236,10 +258,12 @@ func (s *Server) resolveFeatureRequest(w http.ResponseWriter, r *http.Request, s
 					if v.Version == "" {
 						v.Version = f.Version
 						v.DataVersion = f.Package.DataVersion
+						v.CommandPath = f.Package.CommandPath
 						saved.Features[f.ID] = v
 					}
 				}
 			}
+
 			next, err := app.CommitFeatureChanges(r.Context(), store, saved, view.snap, changes, body.Expected)
 			if err != nil {
 				settingsError(w, err)
@@ -248,6 +272,17 @@ func (s *Server) resolveFeatureRequest(w http.ResponseWriter, r *http.Request, s
 			for id, v := range changes {
 				if !v.Enabled {
 					delete(s.featureApprovals, approvalKey{scope, id})
+				}
+			}
+			// Reuse the same policy projection under settingsMu. Never persist
+			// managed grants or depend on a second policy read after the CAS.
+			next.Features = maps.Clone(next.Features)
+			for id, pkg := range s.packages {
+				if pkg.managed {
+					delete(next.Features, id)
+					if feature, ok := projected[id]; ok {
+						next.Features[id] = feature
+					}
 				}
 			}
 			updated := s.featureView(scope, mode, admin, ds, epochs, next, resources)

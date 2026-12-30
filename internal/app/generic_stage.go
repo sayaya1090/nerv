@@ -64,6 +64,19 @@ func (s *Service) replayGenericStages(ctx context.Context, ws, id string) (map[s
 }
 
 func (s *Service) ChangeGenericStage(ctx context.Context, ws, actor string, cmd delivery.GenericCommand) (delivery.GenericStage, error) {
+	return s.appendGenericStage(ctx, ws, actor, cmd, false)
+}
+
+// ChangePackageStage requires the scoped host grant while the host serializes
+// command dispatch with package removal and revocation.
+func (s *Service) ChangePackageStage(ctx context.Context, ws, actor string, cmd delivery.GenericCommand, authorized func() bool) (delivery.GenericStage, error) {
+	if authorized == nil || !authorized() {
+		return delivery.GenericStage{}, ErrCapabilityDenied
+	}
+	return s.appendGenericStage(ctx, ws, actor, cmd, true)
+}
+
+func (s *Service) appendGenericStage(ctx context.Context, ws, actor string, cmd delivery.GenericCommand, packageAuthorized bool) (delivery.GenericStage, error) {
 	state, seq, err := s.GenericStage(ctx, ws, cmd.ID)
 	if err != nil {
 		return state, err
@@ -81,9 +94,11 @@ func (s *Service) ChangeGenericStage(ctx context.Context, ws, actor string, cmd 
 	if _, ok := s.workspaces[ws]; !ok || actor == "" {
 		return state, ErrCapabilityDenied
 	}
-	snap := c.Snapshot{Features: s.capabilities.Catalog(c.Workspace, nil)}
-	if policy, ok := stagePolicy(snap.Features); !ok || !policy.CheckGeneric(snap) {
-		return state, ErrCapabilityDenied
+	if !packageAuthorized {
+		snap := c.Snapshot{Features: s.capabilities.Catalog(c.Workspace, nil)}
+		if policy, ok := stagePolicy(snap.Features); !ok || !policy.CheckGeneric(snap) {
+			return state, ErrCapabilityDenied
+		}
 	}
 	if err = ctx.Err(); err != nil {
 		return state, err

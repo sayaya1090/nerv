@@ -148,6 +148,9 @@ func (s *Server) authenticate(r *http.Request) authPrivilege {
 		return privOpenOnly
 	}
 	cand := s.extractRequestCredential(r)
+	if cand == "" && s.validModuleCookie(r) {
+		return privSecureManager
+	}
 	if cand == "" {
 		return privUnauthenticated
 	}

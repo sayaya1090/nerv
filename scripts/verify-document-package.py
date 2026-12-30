@@ -22,6 +22,9 @@ def verify(root, tmp):
     if missing:
         sys.exit("BLOCKED: document-approval package missing from candidate. "
                  "Include #1289 before running the integrated matrix. Missing: " + ", ".join(missing))
+    subprocess.run(["go", "test", "-count=1", "-v", "./internal/port",
+                    "./internal/adapter/store/jsonl", "-run", "^Test(PackageNamespaceIsolation|FeatureSettingsCAS)$"],
+                   cwd=root, check=True)
     overlay = tmp / "overlay.json"
     overlay.write_text(json.dumps({"Replace": {
         str(target / "release_matrix_test.go"):
@@ -30,7 +33,7 @@ def verify(root, tmp):
     env = dict(os.environ, GOWORK="off", GOFLAGS="", NERV_DOCUMENT_BROWSER="1",
                NERV_MATRIX_UI=str(ROOT / "clients/web/ui/test/package-access.cjs"),
                NODE_PATH=str(ROOT / "clients/web/ui/test/node_modules"))
-    tests = "^Test(PackageManagement|ReleasePackageMatrix|DocumentPackage|PackageLifecycle|PackageAtomicRegistration|GenericStageDocument|OnboardingV1|OnboardingWithoutOptionalFeatures)$"
+    tests = "^Test(FeatureSettings|PackageManagement|ReleasePackageMatrix|DocumentPackage|PackageLifecycle|PackageAtomicRegistration|GenericStageDocument|OnboardingV1|OnboardingWithoutOptionalFeatures)$"
     result = subprocess.run(["go", "test", "-overlay", str(overlay), "-count=1", "-json",
                              "./internal/adapter/web", "-run", tests], env=env, cwd=root,
                             stdout=subprocess.PIPE, text=True)
@@ -41,13 +44,12 @@ def verify(root, tmp):
             passed.add(event.get("Test"))
         if event["Action"] == "output":
             print(event["Output"], end="")
-    required = {"TestReleasePackageMatrix/alone/UI", "TestReleasePackageMatrix/combined/UI",
+    required = {"TestFeatureSettings", "TestPackageManagement/HostScopes",
+                "TestPackageManagement/Browser", "TestPackageManagement", "TestReleasePackageMatrix/alone/UI", "TestReleasePackageMatrix/combined/UI",
                 "TestDocumentPackage/Browser", "TestReleasePackageMatrix/alone",
                 "TestReleasePackageMatrix/combined", "TestOnboardingV1",
                 "TestOnboardingWithoutOptionalFeatures", "TestGenericStageDocument",
                 "TestPackageLifecycle", "TestPackageAtomicRegistration"}
-    if (target / "package_management.go").exists():
-        required.update({"TestPackageManagement", "TestPackageManagement/Browser"})
     if required - passed:
         sys.exit("Missing or failed: " + ", ".join(sorted(required - passed)))
     result.check_returncode()

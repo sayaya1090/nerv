@@ -118,6 +118,13 @@ func buildDarwinSeatbeltProfile(
 			realHostHome := evalOrAbs(hostHome)
 			fmt.Fprintf(&b, "(deny file-read* (subpath %q))\n", realHostHome)
 			fmt.Fprintf(&b, "(allow file-read-metadata (literal %q))\n", realHostHome)
+			// SQLite resolves every ancestor, including the gap above session-homes.
+			// Only stat exact directories, never list them or read siblings.
+			if strings.HasPrefix(realHome, realHostHome+string(filepath.Separator)) {
+				for dir := filepath.Dir(realHome); dir != realHostHome && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+					fmt.Fprintf(&b, "(allow file-read-metadata (literal %q))\n", dir)
+				}
+			}
 		}
 	}
 	if realWork != "" {
