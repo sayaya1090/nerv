@@ -101,6 +101,32 @@ esac
             self.assertFalse(self.marker.exists())
             self.assertFalse(any(p.exists() for p in self.previous))
 
+    def test_service_guard_failure_reaches_receipt(self):
+        for env, reason in [(dict(DENY="1"), "cannot inspect"),
+                            (dict(WRONG=".other"), "service executable mismatch")]:
+            self.invoke("run", False, **env)
+            result = json.loads(self.receipt.read_text())
+            self.assertEqual(result["status"], "failed")
+            self.assertIn("recovery blocked: " + reason, result["error"])
+            self.assertEqual(result["summary"], result["error"])
+            self.assertIn(result["error"], result["log_tail"])
+            self.assertNotIn("PRIVATE", self.receipt.read_text())
+            self.assertNotIn("Step 1/5", result["log_tail"])
+            self.assertFalse(self.marker.exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "launchd only")
+    def test_detached_wrapper_diagnostics(self):
+        self.executable(self.root / "launchctl", 'echo "$2 = {"; echo "program = $NERV_BIN_DIR/magi-nerv-web"; echo "}"')
+        self.env["NERV_SERVICE_LABEL"] = "io.nerv.magi-nerv-web"
+        for pin, reason in [("", "missing reviewed"), ("PRIVATE", "invalid NERV_LAUNCHD_WRAPPER_SHA256 format")]:
+            self.invoke("run", False, NERV_LAUNCHD_WRAPPER_SHA256=pin)
+            result = json.loads(self.receipt.read_text())
+            self.assertIn(reason, result["summary"])
+            self.assertIn(result["summary"], result["log_tail"])
+            self.assertNotIn("PRIVATE", self.receipt.read_text())
+            self.assertEqual(self.current(), self.original)
+            self.assertFalse(self.marker.exists())
+
     def test_manager_domains(self):
         for platform, output in [
             ("darwin", f"gui/{os.getuid()}/test.web = {{\n\tprogram = {self.web}\n}}"),

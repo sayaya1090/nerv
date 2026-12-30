@@ -306,7 +306,15 @@ run_deploy() {
   fi
 
   if [[ "$dry_run" != "1" ]]; then
-    guard_pair service "$binary_path" "" "" "" || fail_deploy "check service registration and permissions before deployment"
+    # Reconciliation consumes the receipt, not the detached process's stderr.
+    # Only forward a single guard diagnostic, never a traceback or success output.
+    local diagnostic
+    if ! diagnostic="$(guard_pair service "$binary_path" "" "" "" 2>&1)"; then
+      if [[ "$diagnostic" != "recovery blocked: "* || "$diagnostic" == *$'\n'* || "$diagnostic" == *$'\r'* ]]; then
+        diagnostic="check service registration and permissions before deployment"
+      fi
+      fail_deploy "$diagnostic"
+    fi
   fi
 
   # 1. Git fetch & align HEAD with target branch (release_branch or main) / candidate_sha

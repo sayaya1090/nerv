@@ -20,8 +20,10 @@ def require(ok, message):
 def launchd_wrapper(web, label, output, pin):
     # Only the independently reviewed foreground profile. Never run/source it.
     wrapper = web.with_name("magi-nerv-web")
-    require(label == "io.nerv.magi-nerv-web" and re.fullmatch("[0-9a-f]{64}", pin),
-            "expected reviewed NERV_LAUNCHD_WRAPPER_SHA256 and magi service label")
+    require(label == "io.nerv.magi-nerv-web", "launchd wrapper requires io.nerv.magi-nerv-web label")
+    require(pin, "missing reviewed NERV_LAUNCHD_WRAPPER_SHA256 in deployment environment")
+    require(re.fullmatch("[0-9a-f]{64}", pin),
+            "invalid NERV_LAUNCHD_WRAPPER_SHA256 format; expected 64 lowercase hex digits")
     require(output.splitlines().count("\targuments = {") == 1 and
             f"\n\targuments = {{\n\t\t{wrapper}\n\t\trun-foreground\n\t}}\n" in output,
             "launchd wrapper arguments mismatch")
