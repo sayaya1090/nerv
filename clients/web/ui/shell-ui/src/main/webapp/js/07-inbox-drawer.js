@@ -480,10 +480,23 @@
         card.append(acts);
         ordered.push(card);
       }
-      for (const stale of existingByKey.values()) stale.remove();
+      for (const stale of existingByKey.values()) {
+        if (typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateItemLeave === "function") {
+          const sid = stale.getAttribute("data-drawer-decision-id") || "";
+          NervSectionMotion.animateItemLeave(stale, { key: sid ? ("inbox-drawer::" + sid) : "" });
+        } else {
+          stale.remove();
+        }
+      }
       for (let i = 0; i < ordered.length; i++) {
         const node = ordered[i];
+        const isNew = !node.isConnected;
         if (body.childNodes[i] !== node) body.insertBefore(node, body.childNodes[i] || null);
+        if (isNew && typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateItemEnter === "function") {
+          const nid = node.getAttribute("data-drawer-decision-id") || "";
+          if (nid) NervSectionMotion.cancelItemLeave("inbox-drawer::" + nid);
+          NervSectionMotion.animateItemEnter(node);
+        }
       }
       if (openInboxDrawer._focusDecisionId) {
         const targetId = openInboxDrawer._focusDecisionId;

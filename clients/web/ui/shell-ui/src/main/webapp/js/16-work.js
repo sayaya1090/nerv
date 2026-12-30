@@ -519,8 +519,12 @@
     ]);
   }
 
+  const workLastKeySets = new WeakMap();
+
   function reconcileWorkChildList(curList, nextList) {
     if (!curList || !nextList) return;
+    const motion = typeof NervSectionMotion !== "undefined" ? NervSectionMotion : null;
+    const fromH = typeof curList.getBoundingClientRect === "function" ? curList.getBoundingClientRect().height : 0;
     if (curList.className !== nextList.className) curList.className = nextList.className;
     const nextRole = nextList.getAttribute("role");
     if (nextRole) curList.setAttribute("role", nextRole);
@@ -532,32 +536,67 @@
     const curKeyed = new Map();
     const curUnkeyed = [];
     for (const child of Array.from(curList.children)) {
+      if (child.classList?.contains("nerv-item-leaving")) continue;
       const key = child.dataset?.workCardKey || (child.classList?.contains("work-table-head") ? "__table_head__" : "");
       if (key) curKeyed.set(key, child);
       else curUnkeyed.push(child);
     }
+    const hostRoot = curList.closest?.(".work-view-host") || curList;
+    const prevKeySet = curKeyed.size > 0
+      ? new Set(curKeyed.keys())
+      : (workLastKeySets.get(hostRoot) || new Set());
+    const hadPriorKeyed = prevKeySet.size > 0;
 
     const nextChildren = Array.from(nextList.children);
     const keepSet = new Set();
+    const nextKeySet = new Set();
+    const newlyAdded = [];
     const desired = [];
     for (const nextChild of nextChildren) {
       const key = nextChild.dataset?.workCardKey || (nextChild.classList?.contains("work-table-head") ? "__table_head__" : "");
+      if (key) {
+        nextKeySet.add(key);
+        if (motion) motion.cancelItemLeave("work::" + key);
+      }
       const existing = key ? curKeyed.get(key) : null;
-      if (existing && existing.outerHTML === nextChild.outerHTML) {
+      const existingEntering = Boolean(existing && existing.classList?.contains("nerv-item-entering"));
+      const existingCleanHtml = existing
+        ? (existingEntering ? existing.outerHTML.replace(/\s*\bnerv-item-entering\b/g, "") : existing.outerHTML)
+        : "";
+      if (existing && existingCleanHtml === nextChild.outerHTML) {
         keepSet.add(existing);
         desired.push(existing);
       } else {
+        if (hadPriorKeyed && key && key !== "__table_head__" && !prevKeySet.has(key)) {
+          newlyAdded.push(nextChild);
+        } else if (existingEntering) {
+          nextChild.classList.add("nerv-item-entering");
+        }
         desired.push(nextChild);
       }
     }
 
     for (const child of Array.from(curList.children)) {
-      if (!keepSet.has(child)) child.remove();
+      if (child.classList?.contains("nerv-item-leaving")) continue;
+      if (!keepSet.has(child)) {
+        const key = child.dataset?.workCardKey || "";
+        if (motion && key && !nextKeySet.has(key)) {
+          motion.animateItemLeave(child, { key: "work::" + key, durationMs: 200 });
+        } else {
+          child.remove();
+        }
+      }
     }
     for (let i = 0; i < desired.length; i++) {
       const node = desired[i];
       const curAt = curList.children[i] || null;
       if (curAt !== node) curList.insertBefore(node, curAt);
+    }
+    if (nextKeySet.size > 0) workLastKeySets.set(hostRoot, nextKeySet);
+    if (motion) {
+      for (const added of newlyAdded) motion.animateItemEnter(added);
+      const toH = typeof curList.getBoundingClientRect === "function" ? curList.getBoundingClientRect().height : 0;
+      if (fromH > 0 && toH > 0) motion.animateHeight(curList, fromH, toH);
     }
   }
 

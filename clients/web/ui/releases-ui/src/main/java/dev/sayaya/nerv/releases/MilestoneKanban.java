@@ -136,6 +136,7 @@ final class MilestoneKanban {
     HTMLElement kanbanLanePassed;
     HTMLElement kanbanLaneFailed;
     final Map<String, HTMLElement> kanbanCardEls = new LinkedHashMap<>();
+    final Set<String> prevMilestoneKeys = new LinkedHashSet<>();
     final Map<String, String> kanbanCardSigs = new LinkedHashMap<>();
     final Map<String, String> kanbanCardLanes = new LinkedHashMap<>();
 
@@ -294,7 +295,8 @@ final class MilestoneKanban {
         HTMLElement laneRunning = kanbanLaneRunning;
         HTMLElement lanePassed = kanbanLanePassed;
         HTMLElement laneFailed = kanbanLaneFailed;
-        boolean hadPriorRender = !kanbanCardEls.isEmpty();
+        boolean hadPriorRender = !kanbanCardEls.isEmpty() || !prevMilestoneKeys.isEmpty();
+        Set<String> priorKeys = !kanbanCardEls.isEmpty() ? new LinkedHashSet<>(kanbanCardEls.keySet()) : new LinkedHashSet<>(prevMilestoneKeys);
         Set<String> seenKeys = new LinkedHashSet<>();
         int[] laneCounts = new int[4];
         for (int i = 0; i < allMilestones.size(); i++) {
@@ -735,7 +737,7 @@ final class MilestoneKanban {
                         card.classList.add("nerv-card-entering");
                         DomGlobal.setTimeout(args -> card.classList.remove("nerv-card-entering"), 240);
                     }
-                } else if (hadPriorRender) {
+                } else if (hadPriorRender && !priorKeys.contains(cardKey)) {
                     card.classList.add("nerv-card-entering");
                     DomGlobal.setTimeout(args -> card.classList.remove("nerv-card-entering"), 240);
                 }
@@ -744,6 +746,8 @@ final class MilestoneKanban {
             kanbanCardSigs.put(cardKey, cardSig);
             kanbanCardLanes.put(cardKey, laneKey);
         }
+        prevMilestoneKeys.clear();
+        prevMilestoneKeys.addAll(seenKeys);
         List<String> staleCardKeys = new ArrayList<>();
         for (String existingKey : kanbanCardEls.keySet()) {
             if (!seenKeys.contains(existingKey)) staleCardKeys.add(existingKey);

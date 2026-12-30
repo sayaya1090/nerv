@@ -677,6 +677,7 @@
       front.append(deckFoot);
       trigger.append(front);
       trigger.addEventListener("click", () => {
+        const prevDeckH = typeof deck.getBoundingClientRect === "function" ? deck.getBoundingClientRect().height : 0;
         dashWorkloadState.expandedDecks.add(deckKey);
         if (!dashPrefersReducedMotion()) {
           dashWorkloadState.animatingExpandDecks.add(deckKey);
@@ -684,6 +685,11 @@
         const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=1|lang=" + lang;
         dashWorkloadState.cellSigs.set(deckKey, renderSig);
         populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+        const nextDeck = td.querySelector(".workload-deck");
+        if (nextDeck && prevDeckH > 0 && typeof NervSectionMotion !== "undefined") {
+          const nextDeckH = typeof nextDeck.getBoundingClientRect === "function" ? nextDeck.getBoundingClientRect().height : 0;
+          if (nextDeckH > 0) NervSectionMotion.animateHeight(nextDeck, prevDeckH, nextDeckH, { durationMs: 220, allowDuringFormEdit: true });
+        }
         const nextBtn = td.querySelector(".workload-deck-collapse");
         if (nextBtn) nextBtn.focus();
       });
@@ -705,6 +711,7 @@
           if (nextTrigger) nextTrigger.focus();
           return;
         }
+        const prevDeckH = typeof deck.getBoundingClientRect === "function" ? deck.getBoundingClientRect().height : 0;
         collapseBtn.disabled = true;
         deck.classList.remove("is-expanding");
         deck.classList.add("is-collapsing");
@@ -715,6 +722,11 @@
           const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=0|lang=" + lang;
           dashWorkloadState.cellSigs.set(deckKey, renderSig);
           populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+          const nextDeck = td.querySelector(".workload-deck");
+          if (nextDeck && prevDeckH > 0 && typeof NervSectionMotion !== "undefined") {
+            const nextDeckH = typeof nextDeck.getBoundingClientRect === "function" ? nextDeck.getBoundingClientRect().height : 0;
+            if (nextDeckH > 0) NervSectionMotion.animateHeight(nextDeck, prevDeckH, nextDeckH, { durationMs: 220, allowDuringFormEdit: true });
+          }
           const nextTrigger = td.querySelector(".workload-deck-trigger");
           if (nextTrigger) nextTrigger.focus();
         }, 190);
@@ -1700,6 +1712,7 @@
         const MAX_VISIBLE_ACTIONS = 5;
         for (const item of model.actions.slice(0, MAX_VISIBLE_ACTIONS)) {
           const row = add(actionsBody, "article", "dash-row");
+          row.setAttribute("data-motion-key", "action:" + item.target + ":" + (item.path || item.label || ""));
           const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
           const tone = item.rank <= 0 ? "error" : (item.rank === 1 ? "warn" : "info");
           row.dataset.priority = prio;
@@ -1813,6 +1826,7 @@
           } else {
             const renderCandidateRow = (parent, r) => {
               const row = add(parent, "article", "dash-row");
+              row.setAttribute("data-motion-key", "rel:" + (r.id || r.version || ""));
               const relTone = dashReleaseStateTone(r);
               row.dataset.tone = relTone;
               if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
