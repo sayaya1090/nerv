@@ -297,6 +297,11 @@
   flex: 0 0 auto;
   --md-outlined-button-container-height: var(--nerv-ctrl-md, 36px);
 }
+@media (max-width: 999px) {
+  .dash-refresh-btn {
+    --md-outlined-button-container-height: var(--nerv-ctrl-touch, 44px);
+  }
+}
 .dash-filter-select {
   flex: 1 1 150px;
   min-width: 0;

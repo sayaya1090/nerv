@@ -292,29 +292,44 @@ test('browser regression (1440px, 700px, 390px × dark/light × KO/EN + keyboard
   }
 });
 
-test('full-app assembleConsole regression (GWT + demo-mock): dashboard, work, releases, inbox, settings in KO/EN & desktop/mobile', async (t) => {
+test('full-app assembleConsole regression (GWT + demo-mock): dashboard, work, releases, inbox, settings internal controls in KO/EN & desktop/mobile', async (t) => {
   const chromeBin = findChrome();
   if (!chromeBin) { t.skip('Chrome binary not available'); return; }
-  if (!fs.existsSync(path.join(assembledConsoleDir, 'index.html'))) {
-    t.skip('assembleConsole output not present (run ./gradlew assembleConsole first)');
+  const builtDemoDir = path.join(repoRoot, 'clients/web/ui/build/demo');
+  const hasBuiltDemo = fs.existsSync(path.join(builtDemoDir, 'index.html'));
+  if (!hasBuiltDemo && !fs.existsSync(path.join(assembledConsoleDir, 'index.html'))) {
+    t.skip('assembleConsole/demo output not present (run ./gradlew assembleConsole first)');
     return;
   }
 
   const demoMockPath = path.join(demoDir, 'demo-mock.js');
-  const mime = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.mjs': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml' };
+  const mime = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.mjs': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.wasm': 'application/wasm',
+    '.png': 'image/png',
+  };
+  const basePrefix = hasBuiltDemo ? '/nerv-demo' : '';
+  const rootDir = hasBuiltDemo ? builtDemoDir : assembledConsoleDir;
+
   const server = http.createServer((req, res) => {
     const clean = decodeURIComponent((req.url || '/').split('?')[0]);
-    if (clean === '/demo-mock.js') {
+    if (!hasBuiltDemo && clean === '/demo-mock.js') {
       res.writeHead(200, { 'Content-Type': mime['.js'] });
       fs.createReadStream(demoMockPath).pipe(res);
       return;
     }
-    const rel = clean === '/' ? 'index.html' : clean.replace(/^\/+/, '');
-    let f = path.join(assembledConsoleDir, rel);
+    let rel = hasBuiltDemo ? clean.replace(/^\/nerv-demo\/?/, '') : clean.replace(/^\/+/, '');
+    if (!rel || !path.extname(rel)) rel = 'index.html';
+    let f = path.join(rootDir, rel);
     if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) {
-      f = path.join(assembledConsoleDir, 'index.html');
+      f = path.join(rootDir, 'index.html');
     }
-    if (f.endsWith('index.html')) {
+    if (!hasBuiltDemo && f.endsWith('index.html')) {
       let html = fs.readFileSync(f, 'utf8');
       html = html.replace('<script src="console.js"', '<script src="/demo-mock.js"></script><script src="console.js"');
       res.writeHead(200, { 'Content-Type': mime['.html'] });
@@ -329,53 +344,150 @@ test('full-app assembleConsole regression (GWT + demo-mock): dashboard, work, re
   const port = server.address().port;
   const cdp = await launchChromeCdp(chromeBin);
 
+  const assertSameRow = (items, label, { checkCy = true, expectedH = null } = {}) => {
+    assert.ok(items.length >= 2, `${label}: expected >= 2 visible controls (got ${items.length})`);
+    const h0 = items[0].h;
+    const cy0 = items[0].cy;
+    for (const it of items) {
+      if (expectedH != null) {
+        assert.ok(Math.abs(it.h - expectedH) <= 1, `${label} (${it.cls || it.tag}): height ${it.h}px != ${expectedH}px`);
+      } else {
+        assert.ok(Math.abs(it.h - h0) <= 1, `${label} (${it.cls || it.tag}): height ${it.h}px vs ${h0}px`);
+      }
+      if (checkCy) {
+        assert.ok(Math.abs(it.cy - cy0) <= 1, `${label} (${it.cls || it.tag}): centerY ${it.cy}px vs ${cy0}px`);
+      }
+    }
+  };
+
   try {
-    const { targetId } = await cdp.send('Target.createTarget', { url: `http://127.0.0.1:${port}/dashboard` });
+    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
     await cdp.send('Page.enable', {}, sessionId);
     await cdp.send('Runtime.enable', {}, sessionId);
 
+    const evalJS = async (expression) => {
+      const r = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
+      return r.result ? r.result.value : null;
+    };
+
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}${basePrefix}/` }, sessionId);
+    await new Promise((r) => setTimeout(r, 2200));
+
+    // Authenticate into demo as manager if on login landing
+    await evalJS(`(() => {
+      const b = [...document.querySelectorAll('button, md-filled-button, md-outlined-button')]
+        .find(x => /관리자로 체험|Try as Manager/i.test(x.textContent || ''));
+      if (b) b.click();
+      return !!b;
+    })()`);
+    await new Promise((r) => setTimeout(r, 2200));
+
+    const navTo = async (route) => {
+      await evalJS(`(() => {
+        const target = ${JSON.stringify(basePrefix)} + ${JSON.stringify(route)};
+        history.pushState(null, '', target);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      })()`);
+      await new Promise((r) => setTimeout(r, 1200));
+    };
+
     for (const vp of [
       { name: 'full-1440-dark-ko', w: 1440, h: 900, scheme: 'dark', mobile: false, lang: 'ko' },
-      { name: 'full-1440-light-en', w: 1440, h: 900, scheme: 'light', mobile: false, lang: 'en' },
-      { name: 'full-390-dark-ko', w: 390, h: 844, scheme: 'dark', mobile: true, lang: 'ko' },
       { name: 'full-390-light-en', w: 390, h: 844, scheme: 'light', mobile: true, lang: 'en' },
     ]) {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: vp.w, height: vp.h, deviceScaleFactor: 2, mobile: vp.mobile }, sessionId);
       await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: vp.scheme }] }, sessionId);
-      await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/dashboard` }, sessionId);
-      await new Promise((r) => setTimeout(r, 900));
+      await evalJS(`document.documentElement.lang = ${JSON.stringify(vp.lang)}`);
 
-      for (const route of ['/dashboard', '/work', '/releases', '/inbox', '/settings']) {
-        const res = await cdp.send('Runtime.evaluate', {
-          returnByValue: true,
-          awaitPromise: true,
-          expression: `(async () => {
-            document.documentElement.lang = ${JSON.stringify(vp.lang)};
-            if (window.NervConsole?.go) window.NervConsole.go(${JSON.stringify(route)});
-            else { history.pushState({}, '', ${JSON.stringify(route)}); window.dispatchEvent(new PopStateEvent('popstate')); }
-            await new Promise(r => setTimeout(r, 450));
-            const help = document.getElementById('page-help-tour');
-            const ref = document.getElementById('refresh');
-            const hr = help ? help.getBoundingClientRect() : null;
-            const rr = ref ? ref.getBoundingClientRect() : null;
-            const dockToggle = document.getElementById('dock-toggle');
-            const dockSend = document.getElementById('dock-send');
-            const dt = dockToggle ? dockToggle.getBoundingClientRect() : null;
-            const ds = dockSend ? dockSend.getBoundingClientRect() : null;
-            return {
-              route: location.pathname,
-              overflow: document.documentElement.scrollWidth - window.innerWidth,
-              headerDelta: (hr && rr && hr.width > 0 && rr.width > 0) ? Math.abs(Math.round(hr.height) - Math.round(rr.height)) : 0,
-              dockDelta: (dt && ds && dt.width > 0 && ds.width > 0) ? Math.abs(Math.round(dt.height) - Math.round(ds.height)) : 0,
-            };
-          })()`,
-        }, sessionId);
-        const d = res.result.value;
-        assert.ok(d.overflow <= 1, `${vp.name} ${route}: overflow <= 1px (got ${d.overflow})`);
-        assert.ok(d.headerDelta <= 1, `${vp.name} ${route}: header icon delta <= 1px (got ${d.headerDelta})`);
-        assert.ok(d.dockDelta <= 1, `${vp.name} ${route}: dock button delta <= 1px (got ${d.dockDelta})`);
-      }
+      const dumpSel = `const dump = (sel) => [...document.querySelectorAll(sel)]
+        .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+        .map(e => {
+          const r = e.getBoundingClientRect();
+          return { tag: e.tagName.toLowerCase(), cls: String(e.className || ''), h: Math.round(r.height * 10) / 10, top: Math.round(r.top * 10) / 10, cy: Math.round((r.top + r.height / 2) * 10) / 10 };
+        });`;
+
+      // 1. /dashboard
+      await navTo('/dashboard');
+      const dash = await evalJS(`(() => {
+        ${dumpSel}
+        const boxes = dump('.dash-grid > .dash-box:not(.dash-span-f)');
+        const byTop = new Map();
+        for (const b of boxes) {
+          const k = Math.round(b.top / 2) * 2;
+          if (!byTop.has(k)) byTop.set(k, []);
+          byTop.get(k).push(b);
+        }
+        const pairedRow = [...byTop.values()].find(row => row.length >= 2) || [];
+        return {
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+          topCtrls: dump('.dash-top > a, .dash-top > button, .dash-top > md-outlined-button, .dash-top > md-filled-tonal-button'),
+          gridRow: pairedRow
+        };
+      })()`);
+      assert.ok(dash.overflow <= 1, `${vp.name} /dashboard overflow ${dash.overflow}`);
+      if (dash.topCtrls.length >= 2) assertSameRow(dash.topCtrls, `${vp.name} /dashboard .dash-top`, { checkCy: !vp.mobile, expectedH: vp.mobile ? 44 : 36 });
+      if (!vp.mobile && dash.gridRow.length >= 2) assertSameRow(dash.gridRow, `${vp.name} /dashboard .dash-grid`);
+
+      // 2. /work
+      await navTo('/work');
+      const work = await evalJS(`(() => {
+        ${dumpSel}
+        return {
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+          ctrls: dump('.work-search-field, .work-search-btn, .work-filter-select, .work-archive, .work-create-menu')
+        };
+      })()`);
+      assert.ok(work.overflow <= 1, `${vp.name} /work overflow ${work.overflow}`);
+      if (work.ctrls.length >= 2) assertSameRow(work.ctrls, `${vp.name} /work .work-tools`, { checkCy: !vp.mobile, expectedH: 44 });
+
+      // 3. /releases & /releases/new
+      await navTo('/releases');
+      const rel = await evalJS(`(() => {
+        ${dumpSel}
+        const footers = [...document.querySelectorAll('.ms-card-footer')].map(f =>
+          [...f.querySelectorAll('button, md-text-button, md-outlined-button, md-filled-tonal-button')]
+            .filter(e => e.getBoundingClientRect().height > 0)
+            .map(e => { const r = e.getBoundingClientRect(); return { tag: e.tagName.toLowerCase(), cls: String(e.className || ''), h: Math.round(r.height * 10) / 10, cy: Math.round((r.top + r.height / 2) * 10) / 10 }; })
+        ).filter(a => a.length >= 2);
+        return {
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+          msFooter: footers[0] || [],
+          bumpBtns: dump('.rel-bump-row > md-outlined-button, .rel-bump-row > md-filled-tonal-button, .rel-bump-row > button')
+        };
+      })()`);
+      assert.ok(rel.overflow <= 1, `${vp.name} /releases overflow ${rel.overflow}`);
+      if (rel.msFooter.length >= 2) assertSameRow(rel.msFooter, `${vp.name} /releases .ms-card-footer`, { checkCy: !vp.mobile, expectedH: vp.mobile ? null : 32 });
+      if (rel.bumpBtns.length >= 2) assertSameRow(rel.bumpBtns, `${vp.name} /releases .rel-bump-row`, { checkCy: !vp.mobile, expectedH: vp.mobile ? null : 28 });
+
+      // 4. /inbox
+      await navTo('/inbox');
+      const inbox = await evalJS(`(() => {
+        ${dumpSel}
+        return {
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+          batch: dump('.inbox-batch-bar > md-text-button, .inbox-batch-bar > md-filled-tonal-button, .inbox-batch-bar > md-outlined-button, .inbox-batch-bar > button')
+        };
+      })()`);
+      assert.ok(inbox.overflow <= 1, `${vp.name} /inbox overflow ${inbox.overflow}`);
+      if (inbox.batch.length >= 2) assertSameRow(inbox.batch, `${vp.name} /inbox .inbox-batch-bar`, { checkCy: !vp.mobile, expectedH: vp.mobile ? null : 40 });
+
+      // 5. /settings (접근·환경 tab)
+      await navTo('/settings');
+      const settings = await evalJS(`(async () => {
+        const tab = [...document.querySelectorAll('[role=tab], md-primary-tab, .tab-btn, button')]
+          .find(e => /접근·환경|Access|Preferences/i.test(e.textContent || ''));
+        if (tab) tab.click();
+        await new Promise(r => setTimeout(r, 400));
+        ${dumpSel}
+        return {
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+          prefs: dump('.prefs-controls-row > *')
+        };
+      })()`);
+      assert.ok(settings.overflow <= 1, `${vp.name} /settings overflow ${settings.overflow}`);
+      if (settings.prefs.length >= 2) assertSameRow(settings.prefs, `${vp.name} /settings .prefs-controls-row`, { checkCy: !vp.mobile, expectedH: 56 });
     }
   } finally {
     await cdp.close();

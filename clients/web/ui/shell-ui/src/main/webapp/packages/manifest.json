@@ -11,13 +11,13 @@
     },
     "cases": {
       "css_path": "/packages/cases/bundle.css",
-      "css_hash": "cae49c8f1b5f",
-      "css_bytes": 75095
+      "css_hash": "c910a2bd2a61",
+      "css_bytes": 75348
     },
     "settings": {
       "css_path": "/packages/settings/bundle.css",
-      "css_hash": "a49a5b44ba6d",
-      "css_bytes": 25808,
+      "css_hash": "187b5d1af879",
+      "css_bytes": 25973,
       "bundle_path": "/packages/settings/bundle.js",
       "js_hash": "5bc1564ea4e0",
       "js_bytes": 38314

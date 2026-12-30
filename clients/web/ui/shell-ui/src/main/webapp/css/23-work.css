@@ -203,13 +203,18 @@
   flex: 0 1 180px;
   min-width: 132px;
   max-width: 100%;
+  height: var(--nerv-ctrl-touch, 44px);
+  min-height: var(--nerv-ctrl-touch, 44px);
   --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-medium, 12px);
   --md-outlined-select-text-field-top-space: 10px;
   --md-outlined-select-text-field-bottom-space: 10px;
+  --md-outlined-field-top-space: 10px;
+  --md-outlined-field-bottom-space: 10px;
+  --md-outlined-select-text-field-input-text-line-height: 24px;
 }
 .work-search-btn {
   flex: 0 0 auto;
-  --md-filled-tonal-button-container-height: 44px;
+  --md-filled-tonal-button-container-height: var(--nerv-ctrl-touch, 44px);
 }
 .work-sort-btn,
 .work-reset-btn {
