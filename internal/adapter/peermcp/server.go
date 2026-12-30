@@ -360,7 +360,7 @@ func toolsList() []any {
 		},
 		map[string]any{
 			"name":        "nerv_github_issue_update",
-			"description": "Create or update a GitHub issue (also pin/unpin). Use action=create with title and optional body for 이슈 올려. Close/reopen via action=update with number and state=closed/open. Check issue.number, issue.url and issue.state.",
+			"description": "Create or update a GitHub issue, manage labels, assignees and milestone, or pin/unpin. Use action=create with title and optional body for 이슈 올려. Close/reopen via action=update with number and state=closed/open. Check issue.number, issue.url and issue.state.",
 			"inputSchema": schema(map[string]any{
 				"connector":    strField("Optional GitHub connector name (auto-resolved when unambiguous)."),
 				"action":       enumField([]string{"create", "update", "add_labels", "remove_label", "assign", "unassign", "pin", "unpin"}, "Operation to perform on the GitHub issue."),
@@ -411,7 +411,7 @@ func toolsList() []any {
 		},
 		map[string]any{
 			"name":        "nerv_gitlab_issue_comment",
-			"description": "Post a comment (note) on a GitLab issue through NERV's governed GitLab connector without accessing raw tokens. Supply number and body. Check comment.id. For MR notes use nerv_gitlab_mr_review with event=COMMENT.",
+			"description": "Post a comment (note) on a GitLab issue through NERV's governed GitLab connector without accessing raw tokens. Supply number and body. Check comment.id. For MR notes use nerv_gitlab_mr_review with action=review, number (IID), event=COMMENT and body.",
 			"inputSchema": schema(map[string]any{
 				"connector": strField("Optional GitLab connector name (auto-resolved when the workspace has a single eligible GitLab connector)."),
 				"number":    map[string]any{"type": "integer", "description": "GitLab issue IID (e.g. 12)."},
@@ -420,7 +420,7 @@ func toolsList() []any {
 		},
 		map[string]any{
 			"name":        "nerv_gitlab_issue_update",
-			"description": "Create or update a GitLab issue. Use action=create with title and optional body for 이슈 올려. Close/reopen via action=update with number (IID) and state=closed/open. Check issue.number, issue.url and issue.state.",
+			"description": "Create or update a GitLab issue and manage labels, assignees and milestone. Use action=create with title and optional body for 이슈 올려. Close/reopen via action=update with number (IID) and state=closed/open. Check issue.number, issue.url and issue.state.",
 			"inputSchema": schema(map[string]any{
 				"connector": strField("Optional GitLab connector name (auto-resolved when unambiguous)."),
 				"action":    enumField([]string{"create", "update", "add_labels", "remove_label", "assign", "unassign"}, "Operation to perform on the GitLab issue."),
@@ -526,7 +526,7 @@ const InitializeInstructions = `NERV Agent Working Protocol:
 3. Worktree & Git lifecycle: NERV automatically manages Git worktrees (open, commit, integrate, cleanup, push, PR). Edit and test only in the assigned worktree/workdir from get_assignment, and never run git push or gh pr create directly.
 4. Progress, local verification & evidence: Track steps with update_todos and record evidence with submit_result. Follow verification_instructions from get_assignment, repository instructions (AGENTS.md or docs/AGENT_GUIDE.md), approved CI and seat instructions. Run the full checks for affected components and report results and any blockers.
 5. No silent guessing or bypassing: When requirements are ambiguous or blocked, ask the operator via ask_operator with 2-3 concrete options. Never promise reassignment in reply options. During investigation use ask_operator with question and repair_seat only for a same-case repair approval, then end the turn. For high-risk actions (protected paths like .github/workflows or nerv.toml, prod deploy, milestone waive, declassification), request inbox approval via request_protected_paths, nerv_release_request_deploy, nerv_release_request_waive, or nerv_hub_request_declassify.
-6. Connector actions: consult limits local edits. For explicit, unambiguous external requests use the governed tools without switching modes. Tool visibility is not authorization. GitHub/GitLab writes require a secure seat, eligible connector, workspace write access and allow_outbound_push. Respect required approvals. Explain or draft without posting when asked only for guidance. Clarify ambiguous targets. For follow-ups verify the previous repo, item type and number. Report actual denial or missing configuration. Verify returned identifiers and state before claiming success. Check uncertain outcomes before retrying to prevent duplicates.
+6. Connector actions: consult limits local edits. For explicit, unambiguous GitHub/GitLab requests use governed tools without switching modes (see nerv_system_guide section '커넥터 권한'). Tool visibility is not authorization. GitHub/GitLab writes require a secure seat, eligible connector, workspace write access and allow_outbound_push. Respect required approvals. Explain or draft without posting when asked only for guidance. Clarify ambiguous targets. For follow-ups verify the previous repo, item type and number. Report actual denial or missing configuration. Verify returned identifiers and state before claiming success. Check uncertain outcomes before retrying to prevent duplicates.
 7. Deliverables, UI & handoffs: Publish persistent docs/reports via nerv_hub_publish_artifact; use nerv_system_guide actions and nerv_ui_guide without auto-submitting. Explain in the conversation language, quote only the verified UI label in its current locale, and identify icon location. queued is not success. Check results by command_id and fields in field_order. Never claim unconfirmed completion; answer mid-turn operator dock messages via reply_operator without stopping work; discover teammates via team_roles/list_peers and delegate handoffs via request_work.`
 
 func (s *Server) serve(c io.ReadWriter) {

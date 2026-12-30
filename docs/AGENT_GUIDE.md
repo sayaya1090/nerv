@@ -15,26 +15,6 @@
 | 릴리즈 저장소 / Release repository | 이번 릴리즈의 후보 커밋을 가져오는 대상 저장소 (`target_repo_id`) | payments-api |
 | 릴리즈 / Release, 배포 / Deployment | 릴리즈는 함께 내보낼 변경과 버전/검증 계획, 배포는 그 버전을 각 배포 스테이지에 순차 반영하는 일 | v2.4.0을 스테이징 후 운영에 배포 |
 
-### consult 커넥터 권한과 GitHub·GitLab 이슈 작업
-
-`consult`의 읽기 전용 표시는 로컬 작업트리에 적용됩니다. 보호 경로 승인은 별도로 필요하며 외부 쓰기 권한을 부여하지 않습니다. “어떻게 올려?”나 초안 요청에는 게시하지 않습니다. 대상과 변경 의도가 명확하면 모드 전환을 요구하지 말고 전용 도구를 호출합니다.
-
-도구 노출은 승인을 뜻하지 않습니다. GitHub·GitLab 쓰기는 secure 좌석, 적용되는 워크스페이스의 쓰기 역할(viewer 불가)과 커넥터 범위, 제공자 일치, `allow_outbound_push=true`, 제공자 권한이 필요합니다. 적격 커넥터가 하나면 자동 선택됩니다. 여러 개면 저장소에 맞는 `connector`를 지정합니다. “방금 만든 이슈”는 직전 변경 항목과 반환된 저장소·종류·번호를 대조하고, 불명확하면 먼저 확인합니다.
-
-| 요청 | 호출 예시 |
-|---|---|
-| 이슈 올려 | `nerv_github_issue_update(action=create, title="저장 오류", body="재현 절차…")` 또는 `nerv_gitlab_issue_update(action=create, title="저장 오류")` |
-| 방금 만든 이슈에 댓글 달아 | `nerv_github_issue_comment(number=N, body="확인했습니다")` 또는 `nerv_gitlab_issue_comment(number=N, body="확인했습니다")` |
-| 이슈 닫아 / 다시 열어 | `nerv_github_issue_update(action=update, number=N, state=closed)` / `state=open`. GitLab도 같은 인자로 `nerv_gitlab_issue_update` 사용 |
-
-두 제공자 모두 생성 외에는 `number=N`(GitLab은 프로젝트 IID)을 지정합니다. `action=update`로 제목·본문(`title`, `body`)과 `milestone`(GitHub 번호, GitLab ID, 0은 해제)을 수정합니다. `labels`와 `assignees` 배열은 전체를 교체하므로 일부만 바꾸려면 `action=add_labels, labels=["bug"]`, `action=remove_label, label="bug"`, `action=assign` 또는 `unassign`과 `assignees=["user"]`를 사용합니다. `pin`·`unpin`과 `state_reason`은 GitHub 전용입니다.
-
-- 조회는 `nerv_github_pr_inspect(number=N)` 또는 `nerv_gitlab_mr_inspect(number=N)`로 합니다. 구역과 범위 제한은 유지되며 조회에 외부 쓰기 설정은 필요 없습니다.
-- GitHub PR 일반 댓글은 `nerv_github_issue_comment`, GitLab MR 일반 댓글은 `nerv_gitlab_mr_review(action=review, number=N, event=COMMENT, body="…")`입니다. 리뷰는 `nerv_github_pr_review` 또는 `nerv_gitlab_mr_review`에 `action=review`, `number`, `event`(COMMENT·APPROVE·REQUEST_CHANGES), 의견은 `body`, 줄별 의견은 `comments`로 보냅니다. GitLab의 REQUEST_CHANGES는 의견을 남기며 병합을 차단하지 않습니다.
-- 병합은 명시적 요청과 필수 리뷰·승인·CI 및 저장소 정책을 확인한 뒤 해당 리뷰 도구에 `action=merge, number=N, sha=확인한_HEAD`를 전달합니다. `merge.merged=true`와 SHA를 확인합니다. 배포·검증 면제·보안 반출은 각각 별도 승인 대상입니다.
-
-응답의 `repo`와 `issue.number`, `issue.url`, `issue.state` 또는 `comment.id`와 제공된 URL을 대조합니다. 라벨 변경은 반환 목록이나 삭제 결과를 확인합니다. 거부·설정 누락·추가 승인 대기는 실제 사유와 필요한 조치를 알립니다. 결과가 불확실하면 기존 항목을 확인하기 전까지 성공으로 보고하거나 중복 호출하지 않습니다.
-
 ## 2. 콘솔 화면 및 실제 경로
 
 대시보드에서 시작하며 직접 링크로 로그인하면 원래 목적지를 유지한다. 현재 구역과 역할에 따라 메뉴가 달라진다. 컴패니언·런타임·비용은 `#companion-subtabs`에서 전환한다.
@@ -291,6 +271,26 @@
   - **웹 UI 변경 시 완료 기준**은 이 저장소의 `clients/web/ui`에서 `node shell-ui/assemble-assets.mjs`, `node shell-ui/assemble-assets.mjs --check`, `node --test test/*.test.*`, `./gradlew assembleConsole --no-daemon`을 수행합니다. `export DEMO_BASE=/nerv-demo` 후 `node demo/build-demo.mjs build/console build/demo "$DEMO_BASE"`, `python3 demo/ci-smoke.py`와 `test` 디렉터리의 `npm run test:e2e`도 확인하고 미실행 사유를 기록합니다.
   - 다른 저장소는 해당 프로젝트의 `verification_instructions`와 저장소 작업 지침을 따릅니다. 같은 워크스페이스·구역·저장소에 등록된 지침만 `get_assignment`로 전달하며 명령을 자동 실행하지 않습니다.
 - **통합 실시간 스트림 마커, 압축 UI 및 다중 탭 가이드 동기화 (`CASE-170`~`179`, `220`, `226`, `228`)**: 5개 하네스(Magi·Claude·Codex·OpenCode·AGY)의 출력은 `[compaction:start|done]`(요약 진행률 바 및 압축 완료 후 Before → After 컨텍스트 윈도우 겹침 게이지 표시), `[subagent:start|done|fail]`, `[thinking]`, `[tool:fail]`, `[tool] <name> | <json>`(2,048B 파라미터 보존) 및 스텝별 실시간 컨텍스트 사용량으로 정규화됩니다. `nerv_ui_guide`는 `BroadcastChannel("nerv-ui-guide")`로 활성 탭 1곳에서만 최신 1건을 실행(백그라운드 탭 지연 재생 차단)하고, `POST /api/cases`는 `idempotency_key`로 다중 창 중복 제출을 방어합니다.
+
+### consult 커넥터 권한과 GitHub·GitLab 이슈 작업
+
+`consult`의 읽기 전용 표시는 로컬 작업트리에 적용됩니다. 보호 경로 승인은 별도로 필요하며 외부 쓰기 권한을 부여하지 않습니다. “어떻게 올려?”나 초안 요청에는 게시하지 않습니다. 대상과 변경 의도가 명확하면 모드 전환을 요구하지 말고 전용 도구를 호출합니다.
+
+도구 노출은 승인을 뜻하지 않습니다. GitHub·GitLab 쓰기는 secure 좌석, 적용되는 워크스페이스의 쓰기 역할(viewer 불가)과 커넥터 범위, 제공자 일치, `allow_outbound_push=true`, 제공자 권한이 필요합니다. 적격 커넥터가 하나면 자동 선택됩니다. 여러 개면 저장소에 맞는 `connector`를 지정합니다. “방금 만든 이슈”는 직전 변경 항목과 반환된 저장소·종류·번호를 대조하고, 불명확하면 먼저 확인합니다.
+
+| 요청 | 호출 예시 |
+|---|---|
+| 이슈 올려 | `nerv_github_issue_update(action=create, title="저장 오류", body="재현 절차…")` 또는 `nerv_gitlab_issue_update(action=create, title="저장 오류")` |
+| 방금 만든 이슈에 댓글 달아 | `nerv_github_issue_comment(number=N, body="확인했습니다")` 또는 `nerv_gitlab_issue_comment(number=N, body="확인했습니다")` |
+| 이슈 닫아 / 다시 열어 | `nerv_github_issue_update(action=update, number=N, state=closed)` / `state=open`. GitLab도 같은 인자로 `nerv_gitlab_issue_update` 사용 |
+
+두 제공자 모두 생성 외에는 `number=N`(GitLab은 프로젝트 IID)을 지정합니다. `action=update`로 제목·본문(`title`, `body`)과 `milestone`(GitHub 번호, GitLab ID, 0은 해제)을 수정합니다. `labels`와 `assignees` 배열은 전체를 교체하므로 일부만 바꾸려면 `action=add_labels, labels=["bug"]`, `action=remove_label, label="bug"`, `action=assign` 또는 `unassign`과 `assignees=["user"]`를 사용합니다. `pin`·`unpin`과 `state_reason`은 GitHub 전용입니다.
+
+- 조회는 `nerv_github_pr_inspect(number=N)` 또는 `nerv_gitlab_mr_inspect(number=N)`로 합니다. 구역과 범위 제한은 유지되며 조회에 외부 쓰기 설정은 필요 없습니다.
+- GitHub PR 일반 댓글은 `nerv_github_issue_comment`, GitLab MR 일반 댓글은 `nerv_gitlab_mr_review(action=review, number=N, event=COMMENT, body="…")`입니다. 리뷰는 `nerv_github_pr_review` 또는 `nerv_gitlab_mr_review`에 `action=review`, `number`, `event`(COMMENT·APPROVE·REQUEST_CHANGES), 의견은 `body`, 줄별 의견은 `comments`로 보냅니다. GitLab의 REQUEST_CHANGES는 의견을 남기며 병합을 차단하지 않습니다.
+- 병합은 명시적 요청과 필수 리뷰·승인·CI 및 저장소 정책을 확인한 뒤 해당 리뷰 도구에 `action=merge, number=N, sha=확인한_HEAD`를 전달합니다. `merge.merged=true`와 SHA를 확인합니다. 배포·검증 면제·보안 반출은 각각 별도 승인 대상입니다.
+
+응답의 `repo`와 `issue.number`, `issue.url`, `issue.state` 또는 `comment.id`와 제공된 URL을 대조합니다. 라벨 변경은 반환 목록이나 삭제 결과를 확인합니다. 거부·설정 누락·추가 승인 대기는 실제 사유와 필요한 조치를 알립니다. 결과가 불확실하면 기존 항목을 확인하기 전까지 성공으로 보고하거나 중복 호출하지 않습니다.
 
 ### 케이스별 검증과 PR 판정 (#1117)
 

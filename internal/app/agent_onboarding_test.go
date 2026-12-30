@@ -71,6 +71,8 @@ func TestNervOnboardingFallbackForNonMCPDelegates(t *testing.T) {
 	}
 	for _, want := range []string{
 		"nerv_system_guide",
+		"allow_outbound_push",
+		"action=create",
 		"seat_instructions",
 		"get_assignment",
 		"list_todos",
