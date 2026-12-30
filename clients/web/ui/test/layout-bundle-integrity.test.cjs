@@ -307,37 +307,77 @@ test('CASE-NERV-1395: 5 lazy feature packages cross-reference audit & console-wi
   assert.match(modalJava, /setFieldValue\(stSel,\s*stageId/, 'MilestoneDetailModal must bind stSel initial stageId');
   assert.match(panelEngine, /function syncMd3InitialValues\(/, '02-core-panel-engine.js must run syncMd3InitialValues on commitPanels');
 
-  // 4. Exhaustive 5-lazy-bundle CSS class cross-reference audit
-  // Extract every class defined in each lazy bundle and verify no core shared layout/form class
-  // (used across >=2 distinct UI modules) is trapped exclusively inside a single lazy bundle.
+  // 4. Exhaustive 5-lazy-bundle CSS class cross-reference audit (all exclusive classes + regression ratchet)
   const coreClasses = new Set([...coreCss.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)].map(m => m[1]));
+  const mods = ['cases-ui', 'releases-ui', 'settings-ui', 'seats-ui', 'hub-ui', 'inbox-ui', 'cost-ui', 'agents-ui'];
   const moduleSources = {};
-  for (const mod of ['cases-ui', 'releases-ui', 'settings-ui', 'seats-ui', 'hub-ui', 'inbox-ui', 'cost-ui', 'agents-ui']) {
+  const walkJava = (d, out = []) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walkJava(p, out);
+      else if (e.name.endsWith('.java')) out.push({ path: p, src: fs.readFileSync(p, 'utf8') });
+    }
+    return out;
+  };
+  for (const mod of mods) {
     const modDir = path.join(uiRoot, mod, 'src/main/java');
     if (!fs.existsSync(modDir)) continue;
-    const walk = (d, out = []) => {
-      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-        const p = path.join(d, e.name);
-        if (e.isDirectory()) walk(p, out);
-        else if (e.name.endsWith('.java')) out.push(fs.readFileSync(p, 'utf8'));
-      }
-      return out;
-    };
-    moduleSources[mod] = walk(modDir).join('\n');
+    moduleSources[mod] = walkJava(modDir).map(x => x.src).join('\n');
   }
+  const pkgOwners = {
+    releases: ['releases-ui'],
+    cases: ['cases-ui'],
+    settings: ['settings-ui'],
+    projects: ['releases-ui', 'settings-ui'],
+    onboarding: []
+  };
+  // Baseline ratchet caps for legacy cross-module references (must never grow; shared form/release primitives must be 0)
+  const legacyCrossRefCap = { onboarding: 0, releases: 4, projects: 7, settings: 39, cases: 80 };
   const sharedFormPrimitives = ['form-grid', 'form-span-full', 'form-span-2', 'proj-form-grid', 'ms-modal-dialog', 'ms-owner-input', 'ms-chk-add', 'proj-chk-edit', 'rel-step-input', 'rel-step-stage'];
+  let totalExclusiveClasses = 0;
   for (const pkg of ['releases', 'cases', 'settings', 'projects', 'onboarding']) {
     const cssFile = path.join(uiRoot, 'shell-ui/src/main/webapp/packages', pkg, 'bundle.css');
-    if (!fs.existsSync(cssFile)) continue;
+    assert.ok(fs.existsSync(cssFile), `lazy bundle ${pkg}/bundle.css must exist`);
     const pkgCss = fs.readFileSync(cssFile, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    const pkgClasses = new Set([...pkgCss.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)].map(m => m[1]));
+    const exclusive = [...new Set([...pkgCss.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)].map(m => m[1]))]
+      .filter(c => !coreClasses.has(c) && !/^(is-|has-|md-|fa-)/.test(c));
+    totalExclusiveClasses += exclusive.length;
     for (const cls of sharedFormPrimitives) {
-      if (pkgClasses.has(cls) && !coreClasses.has(cls)) {
-        // Allowed ONLY in releases bundle for release-only classes (proj-form-grid, ms-*, rel-step-*)
-        if (pkg !== 'releases' || cls.startsWith('form-')) {
-          assert.fail(`Shared layout/form class .${cls} must not be trapped solely in lazy bundle "${pkg}"`);
-        }
+      if (exclusive.includes(cls) && (pkg !== 'releases' || cls.startsWith('form-'))) {
+        assert.fail(`Shared layout/form class .${cls} must not be trapped solely in lazy bundle "${pkg}"`);
+      }
+    }
+    const crossRefs = [];
+    for (const c of exclusive) {
+      const re = new RegExp(`["\\s.]${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["\\s.]`);
+      const usedIn = mods.filter(m => !pkgOwners[pkg].includes(m) && re.test(moduleSources[m] || ''));
+      if (usedIn.length) crossRefs.push({ cls: c, usedIn });
+    }
+    assert.ok(
+      crossRefs.length <= legacyCrossRefCap[pkg],
+      `Lazy bundle "${pkg}" cross-module class leak grew: ${crossRefs.length} > cap ${legacyCrossRefCap[pkg]} (${crossRefs.slice(0, 5).map(x => x.cls).join(', ')})`
+    );
+  }
+  assert.ok(totalExclusiveClasses >= 700, `Expected >=700 total exclusive classes audited across 5 bundles (got ${totalExclusiveClasses})`);
+
+  // 5. Console-wide MD3 initial value binding audit (all md-outlined-text-field, md-outlined-select, md-switch in Java UI)
+  const casesJava = fs.readFileSync(path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java'), 'utf8');
+  assert.match(casesJava, /select\.appendChild\(opt\);\s*if\s*\(selected\)\s*setFieldValue\(select,\s*val\);/, 'Cases.appendSelectOption must sync selected initial value');
+  let auditedFiles = 0;
+  const unsyncedSelectFiles = [];
+  for (const mod of ['ui-components', ...mods]) {
+    const modDir = path.join(uiRoot, mod, 'src/main/java');
+    if (!fs.existsSync(modDir)) continue;
+    for (const { path: fp, src } of walkJava(modDir)) {
+      const hasMd3 = /md-outlined-text-field|md-outlined-select|md-switch/.test(src);
+      if (!hasMd3) continue;
+      auditedFiles++;
+      const hasSelect = /md-outlined-select/.test(src);
+      if (hasSelect && src.includes('"selected"') && !/setFieldValue|setAttribute\("value"|appendOption\(|appendSelectOption\(|selectField\(|policySelect\(/.test(src)) {
+        unsyncedSelectFiles.push(path.relative(uiRoot, fp));
       }
     }
   }
+  assert.ok(auditedFiles >= 30, `Expected >=30 Java UI files with MD3 controls audited (got ${auditedFiles})`);
+  assert.deepEqual(unsyncedSelectFiles, [], `All md-outlined-select files with selected options must sync initial value (unsynced: ${unsyncedSelectFiles.join(', ')})`);
 });

@@ -121,11 +121,24 @@ async function loginDemo(page, origin) {
       await page.goto(`${origin}/`, { waitUntil: 'load' });
       await page.waitForSelector('#login-form', { timeout: 12000 });
       await page.waitForTimeout(300);
-      const loginMetrics = await page.evaluate(() => ({
-        overflowX: document.documentElement.scrollWidth - window.innerWidth
-      }));
+      const loginMetrics = await page.evaluate(() => {
+        const langEl = document.getElementById('lang-login');
+        const themeEl = document.getElementById('theme-login');
+        const lr = langEl ? langEl.getBoundingClientRect() : null;
+        const tr = themeEl ? themeEl.getBoundingClientRect() : null;
+        const mastCyDelta = (lr && tr) ? Math.abs(Math.round((lr.top + lr.height / 2) - (tr.top + tr.height / 2))) : 0;
+        const mastHDelta = (lr && tr) ? Math.abs(Math.round(lr.height - tr.height)) : 0;
+        return {
+          overflowX: document.documentElement.scrollWidth - window.innerWidth,
+          langH: lr ? Math.round(lr.height) : 0,
+          themeH: tr ? Math.round(tr.height) : 0,
+          mastCyDelta,
+          mastHDelta
+        };
+      });
       report.screens.push({ id: '00-login', viewport: vp.name, ...loginMetrics });
       assert.ok(loginMetrics.overflowX <= 1, `[00-login ${vp.name}] overflowX=${loginMetrics.overflowX}`);
+      assert.ok(loginMetrics.mastCyDelta <= 2, `[00-login ${vp.name}] mast controls vertical center misaligned (delta=${loginMetrics.mastCyDelta}px)`);
       if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, `00-login-${vp.name}.png`) });
 
       // Authenticate once for the remaining 13 screens
@@ -153,7 +166,11 @@ async function loginDemo(page, origin) {
               const r = el.getBoundingClientRect();
               return { tag: el.tagName.toLowerCase(), id: el.id || '', h: Math.round(r.height), cy: Math.round(r.top + r.height / 2) };
             });
-          const extra = { dockClearancePx, toolbarControlsCount: tbCtrls.length };
+          const tbCys = tbCtrls.map(c => c.cy);
+          const toolbarCyDelta = tbCys.length >= 2 ? Math.max(...tbCys) - Math.min(...tbCys) : 0;
+          const workCreateSum = document.querySelector('.work-create-menu summary');
+          const workCreateRadius = workCreateSum ? Math.round(parseFloat(getComputedStyle(workCreateSum).borderTopLeftRadius) || 0) : null;
+          const extra = { dockClearancePx, toolbarControlsCount: tbCtrls.length, toolbarCyDelta, workCreateRadius };
           if (scId === '13-settings') {
             const switches = [...document.querySelectorAll('.settings-cap-card md-switch')];
             extra.switchesCount = switches.length;
@@ -173,6 +190,10 @@ async function loginDemo(page, origin) {
         }, sc.id);
         report.screens.push({ id: sc.id, viewport: vp.name, ...m });
         assert.ok(m.overflowX <= 1, `[${sc.id} ${vp.name}] overflowX=${m.overflowX} > 1`);
+        assert.ok((m.toolbarCyDelta || 0) <= 2, `[${sc.id} ${vp.name}] toolbar controls vertical center misaligned (${m.toolbarCyDelta}px)`);
+        if (m.workCreateRadius !== null) {
+          assert.ok(m.workCreateRadius <= 12, `[${sc.id} ${vp.name}] .work-create-menu summary must use HUD corner token, not pill (got ${m.workCreateRadius}px)`);
+        }
         if (vp.mobile) {
           assert.ok(m.dockClearancePx >= 120, `[${sc.id} mobile] dock bottom clearance must be >=120px (got ${m.dockClearancePx}px)`);
         } else {
@@ -210,15 +231,30 @@ async function loginDemo(page, origin) {
       if (urlPath === '/work/cases') {
         const newCaseBtn = page.locator('#cases-new-cta-btn, button:has-text("새 케이스"), md-filled-button:has-text("새 케이스")').first();
         if (await newCaseBtn.count() > 0) { await newCaseBtn.click(); await page.waitForTimeout(450); }
+        await page.evaluate(() => { document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; }); });
+        await page.waitForTimeout(200);
       } else if (urlPath === '/companions') {
         const newSeatBtn = page.locator('button:has-text("컴패니언 등록"), md-filled-tonal-button:has-text("컴패니언 등록"), md-filled-button:has-text("컴패니언 등록")').first();
         if (await newSeatBtn.count() > 0) { await newSeatBtn.click(); await page.waitForTimeout(450); }
+        await page.evaluate(() => { document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; }); });
+        await page.waitForTimeout(200);
+      } else if (urlPath === '/hub') {
+        const docItem = page.locator('.hub-doc-row, .hub-tree-item, [data-doc-id]').first();
+        if (await docItem.count() > 0) { await docItem.click(); await page.waitForTimeout(400); }
+        const deriveBtn = page.locator('button:has-text("파생"), md-outlined-button:has-text("파생"), md-filled-tonal-button:has-text("파생")').first();
+        if (await deriveBtn.count() > 0) { await deriveBtn.click(); await page.waitForTimeout(400); }
+        await page.evaluate(() => { document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; }); });
+        await page.waitForTimeout(200);
       } else if (urlPath === '/settings') {
-        const resTab = page.locator('md-primary-tab:has-text("운영 자원"), md-primary-tab:has-text("접근")').first();
-        if (await resTab.count() > 0) { await resTab.click(); await page.waitForTimeout(450); }
+        const accessTab = page.locator('md-primary-tab:has-text("접근"), md-primary-tab:has-text("운영 자원")').first();
+        if (await accessTab.count() > 0) { await accessTab.click(); await page.waitForTimeout(450); }
+        await page.evaluate(() => { document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; }); });
+        await page.waitForTimeout(200);
       } else if (urlPath === '/releases') {
         const planBtn = page.locator('button:has-text("새 릴리즈 계획"), md-filled-button:has-text("새 릴리즈 계획")').first();
         if (await planBtn.count() > 0) { await planBtn.click(); await page.waitForTimeout(500); }
+        await page.evaluate(() => { document.querySelectorAll('#nerv-view details').forEach(d => { d.open = true; }); });
+        await page.waitForTimeout(200);
       }
 
       const coldMetrics = await page.evaluate(() => {
@@ -290,13 +326,14 @@ async function loginDemo(page, origin) {
         });
         if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'releases-gate-board-after.png') });
 
-        // B. Open Gate Detail Modal and verify initial values (companion, due date, stage select)
-        const openModalBtn = page.locator('.ms-detail-open-btn').first();
+        // B. Open Gate Detail Modal — iterate through available .ms-detail-open-btn cards to capture BOTH companion/due AND manual milestone stage select
+        const openModalBtns = page.locator('.ms-detail-open-btn');
+        const btnCount = await openModalBtns.count();
         let modalCheck = null;
-        if (await openModalBtn.count() > 0) {
-          await openModalBtn.click();
-          await page.waitForTimeout(500);
-          modalCheck = await page.evaluate(() => {
+        for (let bi = 0; bi < btnCount; bi++) {
+          await page.evaluate((idx) => document.querySelectorAll('.ms-detail-open-btn')[idx]?.click(), bi);
+          await page.waitForTimeout(450);
+          const cur = await page.evaluate(() => {
             const dlg = document.querySelector('md-dialog.ms-modal-dialog[open], .ms-modal-dialog[open]');
             const stSel = dlg?.querySelector('md-outlined-select.ms-owner-input');
             const fields = [...(dlg?.querySelectorAll('md-outlined-text-field.ms-owner-input, md-outlined-select.ms-owner-input') || [])].map(el => {
@@ -312,11 +349,15 @@ async function loginDemo(page, origin) {
                 innerH: innerRect ? Math.round(innerRect.height) : 0
               };
             });
-            return { open: Boolean(dlg), stSelVal: String(stSel?.value || stSel?.getAttribute('value') || ''), fields };
+            return { open: Boolean(dlg), hasStageSelect: Boolean(stSel), stSelVal: String(stSel?.value || stSel?.getAttribute('value') || ''), fields };
           });
-          if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'releases-gate-modal-after.png') });
+          if (!modalCheck || (cur.hasStageSelect && !modalCheck.hasStageSelect)) {
+            modalCheck = cur;
+            if (CAPTURE_DIR) await page.screenshot({ path: path.join(CAPTURE_DIR, 'releases-gate-modal-after.png') });
+          }
           await page.keyboard.press('Escape');
           await page.waitForTimeout(250);
+          if (modalCheck.hasStageSelect) break;
         }
 
         // C. Open 배포 스테이지 tab & Stage Edit Form -> verify .proj-form-grid display:grid & initial values
