@@ -110,6 +110,16 @@ test('CASE-NERV-1401: Font Awesome Sharp icons are wired through single registry
   assert.match(nodeCfgJava, /Icons\.inline\(intHead,\s*Icons\.GLOBE\)/);
   assert.match(nodeCfgJava, /Icons\.inline\(epHead,\s*Icons\.SERVER\)/);
   assert.match(nodeCfgJava, /Icons\.inline\(delHead,\s*Icons\.CUBES\)/);
+  assert.match(nodeCfgJava, /Icons\.slot\(pOpt,\s*"start",\s*Icons\.forProvider\(p\)\)/);
+
+  // Onboarding Jira/Slack brand options & Agent Dock shared registry mapping
+  const onboardingIntJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/25b-setup-wizard-integrations.js'), 'utf8');
+  const dockCoreJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/30-agent-dock-core.js'), 'utf8');
+  assert.match(onboardingIntJs, /value:\s*"jira"/);
+  assert.match(onboardingIntJs, /value:\s*"slack"/);
+  assert.match(onboardingIntJs, /pv === "jira" \|\| pv === "slack"/);
+  assert.match(dockCoreJs, /const DOCK_FA_MAP\s*=/);
+  assert.match(dockCoreJs, /window\.__nervIcons\.svg\(fa\[0\]/);
 
   // CSS .has-fa-icon alignment utility
   assert.match(layoutCss, /\.has-fa-icon\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;/s);

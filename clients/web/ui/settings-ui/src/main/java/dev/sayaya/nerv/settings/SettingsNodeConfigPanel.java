@@ -377,7 +377,8 @@ final class SettingsNodeConfigPanel {
         iProv.setAttribute("label", Labels.t("settings.s042", "공급자 (provider)"));
         Icons.slot(iProv, "leading-icon", Icons.EXTERNAL_LINK);
         for (String p : new String[]{"github", "gitlab", "confluence", "argocd", "prometheus", "jira", "linear", "slack", "sentry", "alertmanager"}) {
-            appendOption(iProv, p, p, "github".equals(p));
+            HTMLElement pOpt = appendOption(iProv, p, p, "github".equals(p));
+            Icons.slot(pOpt, "start", Icons.forProvider(p));
         }
         addIntGrid.appendChild(iProv);
         HTMLElement iZone = zoneSelectField(addIntGrid, "add-int-zone", Labels.t("settings.s036", "구역"), "secure");
