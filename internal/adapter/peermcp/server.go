@@ -241,6 +241,7 @@ func toolsList() []any {
 				"milestone_id":     strField("Required milestone ID from nerv_release_overview's test_schedule."),
 				"status":           enumField([]string{"pending", "running", "blocked", "passed", "failed"}, "Use blocked for insufficient evidence or access restrictions. Resume in the same verification case."),
 				"block_reason":     strField("Why a check is unverified."),
+				"prerequisite_ids": strArrayField("Exact predecessor milestone IDs for blocked agent verification. Omit block_reason and needed_evidence only when these are the sole blockers."),
 				"needed_evidence":  strField("Original records or access needed to resume."),
 				"defect_ref":       strField("Confirmed defect evidence reference. Required for out-of-band-deploy failure."),
 				"deployment_proof": schema(map[string]any{"candidate_sha": text, "drill_run_id": text, "replaced": booleanField, "restarted": booleanField, "restored": booleanField, "inputs": pathInputs, "offline_call": schema(offline, offlineRequired), "pages": schema(pages, pagesRequired), "reuse_basis": strField("Why prior Pages evidence applies; submit current input digests and omit pages to reuse.")}, []string{"candidate_sha", "drill_run_id", "replaced", "restarted", "restored"}),

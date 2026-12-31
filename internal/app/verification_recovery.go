@@ -26,14 +26,15 @@ const maxVerificationResumes = 2
 // A case-stream CAS reserves the turn before launching the goroutine. Time
 // alone never expires a live reservation, including a slow remote turn.
 type verificationAttempt struct {
-	Triage  bool `json:",omitempty"`
-	Node    string
-	PID     int
-	Scope   string
-	Session string
-	Retry   int
-	RunID   string
-	End     string
+	WaitScope string `json:",omitempty"`
+	Triage    bool   `json:",omitempty"`
+	Node      string
+	PID       int
+	Scope     string
+	Session   string
+	Retry     int
+	RunID     string
+	End       string
 }
 
 func (a verificationAttempt) owned() (bool, error) {
@@ -96,6 +97,9 @@ func (s *Service) launchVerification(ctx context.Context, c *caseflow.Case, even
 		return err
 	}
 	a := verificationAttempt{Triage: triage, Node: node, PID: os.Getpid(), Session: c.AssignedSession, Scope: verificationPlan(r, m), Retry: retry}
+	if waitingOnMilestones(m) {
+		a.WaitScope = m.VerificationHold.Scope
+	}
 	if err := s.recordVerificationAttempt(ctx, c, events, a); err != nil {
 		return err
 	}
@@ -150,7 +154,7 @@ func verificationStopped(c *caseflow.Case, events []ledger.Event) bool {
 		return true
 	}
 	for _, p := range CasePeerWork(events) {
-		if p.Status != "returned" || p.ResumePending {
+		if (p.Status != "returned" && p.Status != "delivered") || p.ResumePending {
 			return true
 		}
 	}
@@ -212,7 +216,10 @@ func (s *Service) verificationResumeSeat(ctx context.Context, c *caseflow.Case, 
 		if a.Triage && m.VerificationHold != nil {
 			return archetype.Seat{}, errOperatorHold
 		}
-		if m.Status != delivery.MilestoneRunning || verificationPlan(r, m) != a.Scope || m.OwnerSeat != c.AssignedSeat || a.Session != c.AssignedSession {
+		if a.WaitScope != "" && (!prerequisitesReady(r, m) || a.WaitScope != m.VerificationHold.Scope) {
+			return archetype.Seat{}, ErrInvalidReleaseState
+		}
+		if (m.Status != delivery.MilestoneRunning && a.WaitScope == "") || verificationPlan(r, m) != a.Scope || m.OwnerSeat != c.AssignedSeat || a.Session != c.AssignedSession {
 			return archetype.Seat{}, ErrInvalidReleaseState
 		}
 		if err := checkVerificationBinding(r, m, c.ID, t); err != nil {
@@ -465,14 +472,17 @@ func (s *Service) recoverVerification(ctx context.Context, r delivery.Release, m
 		}
 		return nil
 	}
-	// A hold is never a crashed attempt. Only replay a fully journaled
-	// submission made against this exact hold before a restart.
+	// A hold is not a crash. Only a scope-bound prerequisite wait may
+	// schedule a new judgment. Existing journaled verdicts take priority.
 	if m.Status == delivery.MilestoneBlocked {
+		if waitingOnMilestones(m) && !prerequisitesReady(r, m) {
+			return nil
+		}
 		if save := pendingVerification(events); save != nil && save.Scope == verificationScope(r, m) {
 			_, err := s.savePendingVerification(ctx, c, save)
 			return err
 		}
-		return nil
+		return s.resumeWaitingVerification(ctx, c, events, r, m, a, steps)
 	}
 	if a.End == "cancelled" && m.Status == delivery.MilestoneRunning {
 		return fail("검증 실행 취소")

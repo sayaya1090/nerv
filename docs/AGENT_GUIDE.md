@@ -24,6 +24,8 @@
 
 ## 2. 콘솔 화면 및 실제 경로
 
+릴리즈 후속 검증은 기존 케이스에서 진행한다. 선행 검증만 기다리는 경우 `nerv_release_update_milestone`의 `blocked`와 `prerequisite_ids`로 선행 ID 전체를 기록한다. 추가 보류는 `block_reason`과 `needed_evidence`를 함께 명시한다. [선행 검증 대기와 재판정](RELEASE_TEST_MILESTONES.md)을 참고한다. 신규 계획의 검증 담당자는 **배포 스테이지**(`/releases/stages/<STAGE-ID>`)에서 인라인 `agent_auto` 카드의 **실행 컴패니언 (선택)**(`[data-ms-field="owner_seat"]`)으로 확인한다. 기존 케이스의 권한과 세션은 별도로 확인한다.
+
 대시보드에서 시작하며 직접 링크로 로그인하면 원래 목적지를 유지한다. 현재 구역과 역할에 따라 메뉴가 달라진다. 컴패니언·런타임·비용은 `#companion-subtabs`에서 전환한다.
 
 | 경로 | 메뉴 | 역할 |

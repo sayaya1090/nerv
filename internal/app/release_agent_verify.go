@@ -100,6 +100,9 @@ func (s *Service) checkConsultationTarget(ctx context.Context, c *caseflow.Case,
 			if err := checkVerificationBinding(rel, m, c.ID, target); err != nil {
 				return err
 			}
+			if requireResult && waitingOnMilestones(m) {
+				return fmt.Errorf("%s · %s · %s", m.VerificationHold.Reason, m.VerificationHold.Needed, m.VerificationHold.Resume)
+			}
 			if requireResult && m.Status != delivery.MilestonePassed && m.Status != delivery.MilestoneFailed {
 				return fmt.Errorf("%w: %s 검증 결과가 아직 저장되지 않았습니다. 선행 조건과 검증 근거를 확인한 뒤 재개하세요.", ErrInvalidReleaseState, m.MilestoneID)
 			}
@@ -155,6 +158,9 @@ func (s *Service) runAgentVerification(ctx context.Context, releaseID, milestone
 		return rel, ms.VerificationCaseID, nil
 	}
 	if ms.Status == delivery.MilestoneBlocked {
+		if waitingOnMilestones(ms) && ms.VerificationCaseID != "" {
+			return rel, ms.VerificationCaseID, s.recoverVerification(ctx, rel, ms)
+		}
 		return rel, ms.VerificationCaseID, nil
 	}
 	if (operatorCompleted(ms) || ms.VerificationRecovery != "") && !force {
@@ -380,6 +386,12 @@ func (s *Service) finalizeVerificationCase(ctx context.Context, rel delivery.Rel
 		if !vc.Aborted && vc.State != caseflow.Verified && vc.State != caseflow.Closed {
 			to := caseflow.Closed
 			if m.CompletionKind == "agent" {
+				if vc.Interrupted || hasUnresolvedBlockingDecision(vc) || operatorHold(vc, events) != "" {
+					return nil
+				}
+				if ready, err := s.reconcileVerificationTodos(vc, m, rel.Policy); err != nil || !ready {
+					return err
+				}
 				to = caseflow.Verified
 			}
 			reason := fmt.Sprintf("%s %s/%s %s %s %s", m.CompletionKind, rel.ReleaseID, m.MilestoneID, m.Status, m.CompletionReason, m.WaiveDecisionID)
@@ -673,5 +685,6 @@ func writeVerificationInstructions(b *strings.Builder, rel delivery.Release, ms 
 	}
 	fmt.Fprintf(b, "\n검증 결과는 nerv_release_update_milestone으로 release_id=%q, milestone_id=%q, 항목별 checklist ([{id, checked}]), 근거 comment/report, status를 기록하세요.\n", rel.ReleaseID, ms.MilestoneID)
 	b.WriteString("- 모든 필수 항목이 입증되면 passed, 실제 검증 실패가 확인되면 failed로 기록하세요.\n")
+	b.WriteString("- 다른 검증의 통과만 기다린다면 blocked와 prerequisite_ids에 같은 릴리즈의 선행 마일스톤 ID 전체를 기록하세요. 다른 보류 사유도 있으면 block_reason과 needed_evidence를 함께 기록하세요.\n")
 	b.WriteString("- 증거 부족이나 접근 권한 제한만으로 실패 처리하지 마세요. 가능한 점검을 마친 뒤 점검 중에는 running, 증빙 대기는 blocked로 기록하고 미확인 항목은 체크하지 마세요. block_reason과 needed_evidence를 명시하세요. 증빙 도착 시 같은 검증 케이스에서 이어가세요. 원격 회신 대기 중이면 위임 절차를 따르고, 운영자 조치가 필요하면 ask_operator로 요청하여 같은 검증 케이스에서 이어가세요.\n")
 }

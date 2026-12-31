@@ -240,7 +240,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 			if d, ok := ctx.Value(dispatchKey{}).(CaseDispatch); ok && d.ResumeSeq != 0 && (fresh.WorkspaceID != c.WorkspaceID || fresh.AssignedSeat != c.AssignedSeat || fresh.AssignedSession != c.AssignedSession || fresh.State != c.State && (fresh.State == caseflow.Verified || fresh.State == caseflow.Closed || fresh.Interrupted)) {
 				return InvestigateResult{}, errResumeChanged
 			}
-			if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
+			if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" || (fresh.VerificationTarget != nil && (fresh.State == caseflow.Verified || fresh.State == caseflow.Closed)) {
 				return InvestigateResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, RunID: runID, Findings: out.Text, ResultingHillState: fresh.State}, nil
 			}
 		}
