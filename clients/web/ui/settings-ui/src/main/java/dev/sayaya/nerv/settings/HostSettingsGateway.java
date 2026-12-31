@@ -21,6 +21,7 @@ public final class HostSettingsGateway implements SettingsGateway {
     @Override public void configureOIDC() { Host.configureOIDC(); }
     @Override public void manageUsers() { Host.manageUsers(); }
     @Override public void saveSettings(String settingsJson) { Host.saveSettings(settingsJson); }
+    @Override public void manageOpenCodex(String bodyJson, Host.JsonCallback onDone) { Host.manageOpenCodex(bodyJson, onDone); }
     @Override public void runDoctor(Host.JsonCallback onResult) { Host.runDoctor(onResult); }
     @Override public void runSchedulerJob(String job) { Host.runSchedulerJob(job); }
     @Override public void loadPeers(Host.JsonCallback onDone) { Host.loadPeers(onDone); }

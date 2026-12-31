@@ -50,3 +50,77 @@ test('CASE-NERV-320: settings-ui i18n keys for Vault/Endpoint editing are symmet
     assert.ok(ko[key] && en[key], `missing symmetric i18n key ${key}`);
   }
 });
+
+test('CASE-NERV-1449: SettingsNodeConfigPanel adds open_codex_managed auth_mode and /api/settings/open-codex controls', () => {
+  const java = readModuleJava(uiRoot, "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
+  const bridgeJs = read('shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js');
+  const bootJs = read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js');
+  const hostJava = read('nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java');
+
+  // Keep existing open_codex_chatgpt and add open_codex_managed
+  assert.ok(java.includes('"open_codex_chatgpt"'), 'must preserve existing open_codex_chatgpt');
+  assert.ok(java.includes('"open_codex_managed"'), 'must add open_codex_managed auth_mode');
+
+  // Managed open-codex control ids & 4 required fields + 4 actions
+  for (const id of [
+    'open-codex-managed-panel',
+    'open-codex-workspace',
+    'open-codex-seat',
+    'open-codex-profile',
+    'open-codex-model',
+    'open-codex-login-btn',
+    'open-codex-test-btn',
+    'open-codex-approve-btn',
+    'open-codex-revoke-btn',
+    'open-codex-status',
+    'open-codex-device-box',
+    'open-codex-user-code',
+    'open-codex-verification-link',
+  ]) {
+    assert.ok(java.includes(`"${id}"`), `SettingsNodeConfigPanel must expose id "${id}"`);
+  }
+  for (const field of ['"action"', '"workspace_id"', '"seat_id"', '"profile"', '"model"']) {
+    assert.ok(java.includes(field), `open-codex request must serialize ${field}`);
+  }
+  for (const act of ['"login"', '"test"', '"approve"', '"revoke"']) {
+    assert.ok(java.includes(act), `open-codex panel must support action ${act}`);
+  }
+  assert.ok(java.includes('"verification_url"') && java.includes('"user_code"'), 'login must temporarily render verification_url and user_code');
+  assert.ok(java.includes('verifyUrl.startsWith("https://")'), 'verification_url link must require https://');
+  assert.ok(java.includes('"secure".equals(Settings.currentGateway.currentZone())'), 'managed panel must be restricted to secure zone');
+  assert.doesNotMatch(java, /localStorage.*user_code|sessionStorage.*user_code|console\.log.*user_code/i, 'must never store or log ephemeral user_code');
+
+  // Host bridge & shell-ui endpoint contract
+  assert.ok(hostJava.includes('void manageOpenCodex(String bodyJson, JsonCallback onDone);'), 'Host.java must expose manageOpenCodex');
+  assert.ok(bridgeJs.includes('"/api/settings/open-codex"'), 'shell-ui must POST /api/settings/open-codex');
+  assert.ok(bridgeJs.includes('requireSecureManager: true'), 'manageOpenCodex must enforce requireSecureManager');
+  assert.ok(bridgeJs.includes('refresh: false'), 'manageOpenCodex must not wipe ephemeral device code via immediate refresh');
+  assert.ok(bootJs.includes('manageOpenCodex'), 'NervConsole must export manageOpenCodex');
+
+  // Symmetric KO/EN i18n keys
+  const ko = JSON.parse(read('settings-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('settings-ui/src/main/i18n/language.en.json'));
+  for (const key of [
+    'settings.epOpenCodexManaged',
+    'settings.openCodexTitle',
+    'settings.openCodexDesc',
+    'settings.openCodexWorkspace',
+    'settings.openCodexSeat',
+    'settings.openCodexProfile',
+    'settings.openCodexModel',
+    'settings.openCodexLoginBtn',
+    'settings.openCodexTestBtn',
+    'settings.openCodexApproveBtn',
+    'settings.openCodexRevokeBtn',
+    'settings.openCodexRequired',
+    'settings.openCodexTestFirst',
+    'settings.openCodexError',
+    'settings.openCodexDeviceNotice',
+    'settings.openCodexStatusPending',
+    'settings.openCodexStatusReady',
+    'settings.openCodexStatusApproved',
+    'settings.openCodexStatusRevoked',
+  ]) {
+    assert.ok(ko[key] && en[key], `missing symmetric i18n key ${key}`);
+  }
+});

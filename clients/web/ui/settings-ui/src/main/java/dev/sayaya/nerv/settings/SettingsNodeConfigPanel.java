@@ -598,6 +598,7 @@ final class SettingsNodeConfigPanel {
         add(panel, "p", Labels.t("settings.s059",
                 "LLM 모델 엔드포인트 주소, 보안 구역, 인증 방식 및 허용 하네스를 추가·편집·삭제합니다. 저장 시 nerv.toml에 즉시 반영됩니다.")).className = "panel-sub";
         add(panel, "p", Labels.t("settings.epOpenCodex", "open_codex_chatgpt는 open 구역의 codex 전용입니다. 별도 인증 서비스에서 컴패니언을 연결하고 chatgpt.com을 허용하세요. 기본 URL과 인증 환경변수는 비우고 보안 구역 승인은 끄세요. 연결이 없으면 별도 Responses 프로필을 사용하세요.")).className = "panel-sub";
+        add(panel, "p", Labels.t("settings.epOpenCodexManaged", "open_codex_managed는 개인 계정 전용이며 open 구역의 로컬 조회·루틴 전용 codex 인증 방식입니다. base_url과 auth_env를 비우고 chatgpt.com을 허용하며 보안 구역 승인은 끄세요. API 키 자동 전환은 제공하지 않습니다.")).className = "panel-sub";
         HTMLElement epListEl = add(panel, "div", "");
         epListEl.className = "settings-item-list";
 
@@ -609,7 +610,7 @@ final class SettingsNodeConfigPanel {
         eAuthMode.id = "add-ep-auth-mode";
         eAuthMode.setAttribute("label", Labels.t("settings.epAuthMode", "인증 방식 (auth_mode)"));
         Icons.slot(eAuthMode, "leading-icon", Icons.KEY);
-        for (String am : new String[]{"", "api_key", "none", "gemini_oauth", "claude_oauth", "codex_oauth", "open_codex_chatgpt"}) {
+        for (String am : new String[]{"", "api_key", "none", "gemini_oauth", "claude_oauth", "codex_oauth", "open_codex_chatgpt", "open_codex_managed"}) {
             appendOption(eAuthMode, am, am.isEmpty() ? "default (api_key / none)" : am, am.isEmpty());
         }
         addEpGrid.appendChild(eAuthMode);
@@ -627,6 +628,17 @@ final class SettingsNodeConfigPanel {
         appendOption(eApproved, "true", Labels.t("settings.epApprovedYes", "승인 (secure 허용)"), true);
         appendOption(eApproved, "false", Labels.t("settings.epApprovedNo", "미승인 (open 전용)"), false);
         addEpGrid.appendChild(eApproved);
+
+        eAuthMode.addEventListener("change", evt -> {
+            if ("open_codex_managed".equals(fieldValue(eAuthMode).trim())) {
+                setFieldValue(eZone, "open");
+                setFieldValue(eUrl, "");
+                setFieldValue(eAuthEnv, "");
+                if (fieldValue(eDomains).trim().isEmpty()) setFieldValue(eDomains, "chatgpt.com");
+                if (fieldValue(eHarnesses).trim().isEmpty()) setFieldValue(eHarnesses, "codex");
+                setFieldValue(eApproved, "false");
+            }
+        });
 
         Runnable[] redrawEps = new Runnable[1];
         redrawEps[0] = () -> {
@@ -740,6 +752,10 @@ final class SettingsNodeConfigPanel {
             if (fieldValue(eName).trim().isEmpty()) { eName.focus(); return; }
             commitPendingEp.run();
         }, false, Icons.PLUS, false).id = "add-ep-btn";
+
+        if ("secure".equals(Settings.currentGateway.currentZone())) {
+            renderOpenCodexManagedPanel(panel, payload, endpoints);
+        }
 
         divider(panel);
 
@@ -866,6 +882,218 @@ final class SettingsNodeConfigPanel {
             Settings.currentGateway.saveSettings(out.toString());
         }, true, Icons.CHECK, false);
         saveBtn.id = "save-settings-btn";
+    }
+
+    private void renderOpenCodexManagedPanel(HTMLElement panel, JSONObject payload, List<JSONObject> endpoints) {
+        String defaultWorkspace = str(payload, "workspace_id").trim();
+        String defaultProfile = "";
+        String defaultModel = "";
+        for (JSONObject ep : endpoints) {
+            if ("open_codex_managed".equals(str(ep, "auth_mode").trim())) {
+                defaultProfile = str(ep, "name").trim();
+                defaultModel = str(ep, "fallback_model").trim();
+                break;
+            }
+        }
+
+        HTMLElement section = add(panel, "section", "");
+        section.id = "open-codex-managed-panel";
+        section.className = "ws-scope-group is-local open-codex-managed-panel";
+
+        HTMLElement head = add(section, "div", "");
+        head.className = "ws-scope-group-head";
+        Icons.inline(head, Icons.KEY);
+        add(head, "strong", Labels.t("settings.openCodexTitle", "open 구역 관리형 Codex 개인 계정 인증 (open_codex_managed)"));
+
+        add(section, "p", Labels.t("settings.openCodexDesc",
+                "개인 계정 전용·open 구역 로컬 조회 및 루틴 전용입니다. 먼저 open_codex_managed 프로필을 저장하고 컴패니언에 할당한 뒤, 로그인(일회용 기기 코드) → 연결 테스트(인증·model/list 확인) → 승인 순서로 진행하세요. API 키 자동 전환은 지원하지 않으며 비밀값은 저장·기록하지 않습니다.")).className = "panel-sub";
+
+        HTMLElement grid = add(section, "div", "");
+        grid.className = "form-grid settings-add-grid";
+        HTMLElement wsInput = inputField(grid, "open-codex-workspace",
+                Labels.t("settings.openCodexWorkspace", "워크스페이스 ID (workspace_id)"), defaultWorkspace, "nerv", Icons.FOLDER_OPEN);
+        HTMLElement seatInput = inputField(grid, "open-codex-seat",
+                Labels.t("settings.openCodexSeat", "컴패니언 ID (seat_id)"), "", "open-codex-seat", Icons.USERS);
+        HTMLElement profileInput = inputField(grid, "open-codex-profile",
+                Labels.t("settings.openCodexProfile", "엔드포인트 프로필 (profile)"), defaultProfile, "open-codex", Icons.SERVER);
+        HTMLElement modelInput = inputField(grid, "open-codex-model",
+                Labels.t("settings.openCodexModel", "대상 모델 (model)"), defaultModel, "gpt-5-codex", Icons.LIGHTBULB);
+
+        HTMLElement statusBox = add(section, "p", "");
+        statusBox.id = "open-codex-status";
+        statusBox.className = "panel-sub";
+        statusBox.setAttribute("role", "status");
+        statusBox.setAttribute("aria-live", "polite");
+
+        HTMLElement deviceBox = add(section, "div", "");
+        deviceBox.id = "open-codex-device-box";
+        deviceBox.className = "open-codex-device-box";
+        deviceBox.setAttribute("hidden", "");
+
+        HTMLElement actions = add(section, "div", "");
+        actions.className = "open-codex-actions";
+        actions.style.display = "flex";
+        actions.style.flexWrap = "wrap";
+        actions.style.setProperty("gap", "8px");
+        actions.style.setProperty("margin-top", "8px");
+
+        boolean[] testedReady = new boolean[]{false};
+        boolean[] busy = new boolean[]{false};
+        HTMLElement[] approveBtnRef = new HTMLElement[1];
+        HTMLElement[] allBtns = new HTMLElement[4];
+
+        Runnable clearEphemeralDevice = () -> {
+            deviceBox.textContent = "";
+            deviceBox.setAttribute("hidden", "");
+        };
+
+        Runnable syncButtons = () -> {
+            for (HTMLElement btn : allBtns) {
+                if (btn == null) continue;
+                boolean disable = busy[0] || (btn == approveBtnRef[0] && !testedReady[0]);
+                if (disable) btn.setAttribute("disabled", "");
+                else btn.removeAttribute("disabled");
+            }
+        };
+
+        Runnable invalidateTest = () -> {
+            testedReady[0] = false;
+            clearEphemeralDevice.run();
+            syncButtons.run();
+        };
+        for (HTMLElement field : new HTMLElement[]{wsInput, seatInput, profileInput, modelInput}) {
+            field.addEventListener("input", evt -> invalidateTest.run());
+            field.addEventListener("change", evt -> invalidateTest.run());
+        }
+
+        java.util.function.Consumer<String> runAction = action -> {
+            if (busy[0]) return;
+            String ws = fieldValue(wsInput).trim();
+            String seat = fieldValue(seatInput).trim();
+            String prof = fieldValue(profileInput).trim();
+            String mdl = fieldValue(modelInput).trim();
+            if (ws.isEmpty() || seat.isEmpty() || prof.isEmpty() || mdl.isEmpty()) {
+                statusBox.textContent = Labels.t("settings.openCodexRequired",
+                        "workspace_id, seat_id, profile, model 네 필드를 모두 입력해 주세요.");
+                statusBox.setAttribute("data-tone", "error");
+                return;
+            }
+            if ("approve".equals(action) && !testedReady[0]) {
+                statusBox.textContent = Labels.t("settings.openCodexTestFirst",
+                        "승인 전 연결 테스트(인증 및 model/list 확인)를 먼저 통과해야 합니다.");
+                statusBox.setAttribute("data-tone", "error");
+                return;
+            }
+            clearEphemeralDevice.run();
+            busy[0] = true;
+            syncButtons.run();
+            statusBox.textContent = Labels.t("settings.openCodexBusy", "요청을 처리하고 있습니다…");
+            statusBox.removeAttribute("data-tone");
+
+            JSONObject req = new JSONObject();
+            req.put("action", new JSONString(action));
+            req.put("workspace_id", new JSONString(ws));
+            req.put("seat_id", new JSONString(seat));
+            req.put("profile", new JSONString(prof));
+            req.put("model", new JSONString(mdl));
+
+            Settings.currentGateway.manageOpenCodex(req.toString(), raw -> {
+                busy[0] = false;
+                JSONObject res = null;
+                try {
+                    JSONValue parsed = raw != null && !raw.trim().isEmpty() ? JSONParser.parseStrict(raw) : null;
+                    if (parsed != null) res = parsed.isObject();
+                } catch (Exception ignored) {
+                    res = null;
+                }
+                String errCode = res == null ? "" : str(res, "error").trim();
+                if (res == null || !errCode.isEmpty()) {
+                    testedReady[0] = false;
+                    clearEphemeralDevice.run();
+                    String safeCode = errCode.isEmpty() ? "codex_request_failed" : errCode;
+                    statusBox.textContent = Labels.t("settings.openCodexError",
+                            "요청을 완료하지 못했습니다 ({0}). 프로필 저장·컴패니언 할당·권한 상태를 확인해 주세요.", safeCode);
+                    statusBox.setAttribute("data-tone", "error");
+                    syncButtons.run();
+                    return;
+                }
+                String st = str(res, "status").trim();
+                if ("login".equals(action)) {
+                    testedReady[0] = false;
+                    String verifyUrl = str(res, "verification_url").trim();
+                    String userCode = str(res, "user_code").trim();
+                    statusBox.textContent = Labels.t("settings.openCodexStatusPending",
+                            "기기 로그인 대기 중 ({0}). 아래 일회용 코드를 입력해 개인 계정 인증을 완료한 뒤 테스트를 실행하세요.",
+                            st.isEmpty() ? "pending" : st);
+                    statusBox.setAttribute("data-tone", "active");
+                    if (!verifyUrl.isEmpty() || !userCode.isEmpty()) {
+                        deviceBox.textContent = "";
+                        add(deviceBox, "p", Labels.t("settings.openCodexDeviceNotice",
+                                "일회용 사용자 기기 코드 (임시 표시 — 저장·기록되지 않으며 테스트·해제 시 즉시 지워집니다)")).className = "panel-sub";
+                        if (!userCode.isEmpty()) {
+                            HTMLElement codeRow = add(deviceBox, "p", "");
+                            add(codeRow, "strong", Labels.t("settings.openCodexUserCode", "일회용 코드: "));
+                            HTMLElement codeEl = add(codeRow, "code", userCode);
+                            codeEl.id = "open-codex-user-code";
+                        }
+                        if (verifyUrl.startsWith("https://")) {
+                            HTMLElement linkRow = add(deviceBox, "p", "");
+                            HTMLElement a = add(linkRow, "a", verifyUrl);
+                            a.id = "open-codex-verification-link";
+                            a.setAttribute("href", verifyUrl);
+                            a.setAttribute("target", "_blank");
+                            a.setAttribute("rel", "noopener noreferrer");
+                        }
+                        deviceBox.removeAttribute("hidden");
+                    }
+                } else if ("test".equals(action)) {
+                    clearEphemeralDevice.run();
+                    testedReady[0] = "ready".equals(st);
+                    if (testedReady[0]) {
+                        statusBox.textContent = Labels.t("settings.openCodexStatusReady",
+                                "인증 및 model/list 확인 완료 (ready). 이제 승인을 진행할 수 있습니다.");
+                        statusBox.setAttribute("data-tone", "done");
+                    } else {
+                        statusBox.textContent = Labels.t("settings.openCodexStatusNotReady",
+                                "연결 준비 상태가 아닙니다 ({0}). 로그인을 완료한 뒤 다시 테스트하세요.", st.isEmpty() ? "pending" : st);
+                        statusBox.setAttribute("data-tone", "error");
+                    }
+                } else if ("approve".equals(action)) {
+                    clearEphemeralDevice.run();
+                    testedReady[0] = false;
+                    statusBox.textContent = Labels.t("settings.openCodexStatusApproved",
+                            "open 구역 관리형 Codex 인증을 승인했습니다 ({0}).", st.isEmpty() ? "approved" : st);
+                    statusBox.setAttribute("data-tone", "done");
+                } else if ("revoke".equals(action)) {
+                    clearEphemeralDevice.run();
+                    testedReady[0] = false;
+                    statusBox.textContent = Labels.t("settings.openCodexStatusRevoked",
+                            "open 구역 관리형 Codex 인증을 해제했습니다 ({0}).", st.isEmpty() ? "revoked" : st);
+                    statusBox.setAttribute("data-tone", "neutral");
+                }
+                syncButtons.run();
+            });
+        };
+
+        HTMLElement loginBtn = actionWithIcon(actions, Labels.t("settings.openCodexLoginBtn", "1. 기기 로그인 시작"),
+                () -> runAction.accept("login"), false, Icons.KEY, false);
+        loginBtn.id = "open-codex-login-btn";
+        HTMLElement testBtn = actionWithIcon(actions, Labels.t("settings.openCodexTestBtn", "2. 인증·모델 테스트"),
+                () -> runAction.accept("test"), false, Icons.WAVE_PULSE, false);
+        testBtn.id = "open-codex-test-btn";
+        HTMLElement approveBtn = actionWithIcon(actions, Labels.t("settings.openCodexApproveBtn", "3. 승인"),
+                () -> runAction.accept("approve"), true, Icons.SHIELD_CHECK, false);
+        approveBtn.id = "open-codex-approve-btn";
+        approveBtnRef[0] = approveBtn;
+        HTMLElement revokeBtn = actionWithIcon(actions, Labels.t("settings.openCodexRevokeBtn", "연결 해제"),
+                () -> runAction.accept("revoke"), false, Icons.BAN, false);
+        revokeBtn.id = "open-codex-revoke-btn";
+
+        allBtns[0] = loginBtn;
+        allBtns[1] = testBtn;
+        allBtns[2] = approveBtn;
+        allBtns[3] = revokeBtn;
+        syncButtons.run();
     }
 
 }
