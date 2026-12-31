@@ -186,17 +186,31 @@ const (
 	CellIntegration CellKind = "integration"
 )
 
+// ReleaseWorktree identifies the checked-out release and the draft merged into it.
+type ReleaseWorktree struct {
+	Tip, Checkpoint string
+	Conflicts       []string
+}
+
+// ReleaseWorkspace operates on coordinator-owned Git metadata only.
+type ReleaseWorkspace interface {
+	MergeCheckpoint(context.Context, Cell, string) ([]string, error)
+	SubmissionTree(context.Context, Cell) (string, error)
+	CheckSubmission(context.Context, Cell, string) (string, error)
+}
+
 // Cell represents an isolated filesystem directory managed by CellProvider.
 type Cell struct {
-	ID         string    `json:"id"`
-	Kind       CellKind  `json:"kind"`
-	Zone       zone.Zone `json:"zone"`
-	RepoID     string    `json:"repo_id,omitempty"`
-	Path       string    `json:"path"`
-	Branch     string    `json:"branch,omitempty"`
-	BaseSHA    string    `json:"base_sha,omitempty"`
-	HeadSHA    string    `json:"head_sha,omitempty"`
-	RepoBacked bool      `json:"repo_backed"`
+	ReleaseCheckout *ReleaseWorktree `json:"-"`
+	ID              string           `json:"id"`
+	Kind            CellKind         `json:"kind"`
+	Zone            zone.Zone        `json:"zone"`
+	RepoID          string           `json:"repo_id,omitempty"`
+	Path            string           `json:"path"`
+	Branch          string           `json:"branch,omitempty"`
+	BaseSHA         string           `json:"base_sha,omitempty"`
+	HeadSHA         string           `json:"head_sha,omitempty"`
+	RepoBacked      bool             `json:"repo_backed"`
 }
 
 // CellProvider provisions and tears down isolated Work, Verify, and Integration Cells (docs/ARCHITECTURE.md §4.2).

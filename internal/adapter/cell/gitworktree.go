@@ -212,6 +212,12 @@ func (p *GitWorktreeProvider) CommitWorkCell(ctx context.Context, c port.Cell, m
 	if err != nil {
 		return c, false, err
 	}
+	if strings.TrimSpace(status) == "" && c.ReleaseCheckout != nil {
+		// A merge whose result equals the tip still needs its second parent.
+		if _, e := p.git(ctx, c.Path, "rev-parse", "--verify", "MERGE_HEAD"); e == nil {
+			status = "merge"
+		}
+	}
 	if strings.TrimSpace(status) == "" {
 		head, err := p.git(ctx, c.Path, "rev-parse", "HEAD")
 		if err != nil {

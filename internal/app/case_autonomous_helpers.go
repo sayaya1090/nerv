@@ -368,6 +368,7 @@ func hillMoveEvent(c *caseflow.Case, from, to caseflow.HillState, spentMinutes i
 }
 
 type autonomousIntegrationResult struct {
+	moved         bool
 	tested        bool
 	mergeSHA      string
 	prURL         string
@@ -416,7 +417,12 @@ func (s *Service) integrateAutonomousCommittedCell(
 		}
 		createdPR, prErr := s.deliverCasePR(ctx, c, seat, sessID, stepID, committedCell, targetBranch, reportText, prConn, prCreator, check)
 		if prErr != nil {
-			_ = checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell)
+			if e := checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell); e != nil {
+				return autonomousIntegrationResult{fatalErr: e}
+			}
+			if errors.Is(prErr, errReleaseMoved) {
+				return autonomousIntegrationResult{moved: true, incompleteMsg: prErr.Error()}
+			}
 			return autonomousIntegrationResult{escalateMsg: prErr.Error()}
 		}
 		if err := s.clearCaseCheckpointsForScope(ctx, c, *checkpoint, committedCell.HeadSHA); err != nil {

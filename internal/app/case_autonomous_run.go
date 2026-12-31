@@ -371,7 +371,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		})
 		return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 0, fmt.Sprintf("작업공간 생성 실패 (대상 브랜치 %q): %v", targetBranch, err))
 	}
-	defer release()
+	defer func() { release() }()
 	if c.Repair != nil && (!workCell.RepoBacked || workCell.RepoID != c.Repair.RepoID) {
 		return AutonomousSolveResult{}, errors.New("승인된 저장소의 Git 작업트리를 확인하세요")
 	}
@@ -413,6 +413,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	const maxLiveChatResumeTurns = 6
 	liveChatResumeTurns := 0
 	retried := false
+	releaseRetries := 0
 	nextAttempt := prep.attempt
 	for nudgeTurn := 0; ; nudgeTurn++ {
 		allowProtected = s.latestProtectedPathsAllowed(ctx, c.ID, allowProtected)
@@ -450,7 +451,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			}
 		}
 		permHeader := s.formatCaseTurnPermissionHeader(ctx, c, "execute", true)
-		turnPrompt = permHeader + "\n\n" + turnPrompt
+		turnPrompt = permHeader + "\n\n" + turnPrompt + releaseInstructions(workCell)
 		execCtx, finishRun := s.registerWorkTurn(ctx, seat, sessID, ActiveRunInfo{
 			Trigger: "solve", Attempt: attempt, PreviousRunID: previousRunID,
 			RunID:          runID,
@@ -708,6 +709,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		if !workCell.RepoBacked {
 			assessTurn(false)
 		}
+		moved := false
 		if workCell.RepoBacked {
 			s.cleanEphemeralHarnessBookkeeping(ctx, workCell.Path)
 			committedCell, changed, cErr := s.cells.CommitWorkCell(ctx, workCell, fmt.Sprintf("nerv(%s): %s", c.ID, compactOneLineTitle(c.Goal, 64)))
@@ -722,6 +724,13 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				check, checkErr = s.planPostMerge(ctx, c, committedCell, usePR)
 				if checkErr != nil {
 					incompleteReason = checkErr.Error()
+				}
+			}
+			if !waiting && hasChanges && incompleteReason == "" {
+				if e := s.checkReleaseEvidence(ctx, c, completionTurn{seat.SeatID, sessID, "case_solve", committedCell}, targetBranch); e != nil {
+					incompleteReason = e.Error()
+					moved = errors.Is(e, errReleaseMoved)
+					repairEvidence = !moved
 				}
 			}
 			if incompleteReason == "" {
@@ -752,9 +761,33 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				if integ.escalateMsg != "" {
 					return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, integ.escalateMsg)
 				}
+				moved = integ.moved
+				incompleteReason = integ.incompleteMsg
 				mergeSHA = integ.mergeSHA
 				prURL = integ.prURL
 			}
+		}
+
+		// A candidate change invalidates both the judge result and the old report.
+		// The commit is durable before we relinquish the previous workspace.
+		if moved {
+			if releaseRetries >= 2 || minutesElapsed >= maxMin {
+				break
+			}
+			releaseRetries++
+			next, cleanup, cp, e := s.acquireCaseWorkspace(ctx, c, seat, sessID, "case_solve", targetBranch)
+			if e != nil {
+				return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, e.Error())
+			}
+			release()
+			workCell, release, checkpoint = next, cleanup, cp
+			if provider != nil {
+				s.StageExistingHarnessSession(ctx, seat, sessID, workCell.Path)
+			}
+			protectedBefore = snapshotProtectedCellPaths(workCell.Path)
+			priorTurnReport = ""
+			turnPrompt = directPrompt + "\n후보 변경으로 재통합했습니다. 새 작업트리에서 다시 검증하세요."
+			continue
 		}
 
 		// When an operator live dock chat (in_flight_chat / reply_operator / queued live chat) was handled
