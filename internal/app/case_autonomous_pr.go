@@ -26,6 +26,23 @@ func (s *Service) escalateAutonomousSolveFailure(
 	spentMin int,
 	reason string,
 ) (AutonomousSolveResult, error) {
+	var seq int64
+	if strings.HasPrefix(reason, "피어 PR 게시 범위 변경") || strings.HasPrefix(reason, peerMissing) || reason == peerMismatch || reason == peerChanged || reason == peerFailed {
+		current, events, err := s.LoadCaseWithEvents(ctx, c.ID)
+		if err != nil {
+			return AutonomousSolveResult{}, err
+		}
+		if len(events) == 0 || current.State != caseflow.CellRunning || hasUnresolvedBlockingDecision(current) {
+			return AutonomousSolveResult{}, errResumeChanged
+		}
+		seq = events[len(events)-1].Seq
+	}
+	return s.escalateSolveFailure(ctx, c, seat, sessID, spentMin, reason, seq)
+}
+
+// Peer verdicts belong to one ledger snapshot. Use a blocking next-turn
+// decision so unattended dispatch cannot resolve it as a generic retry.
+func (s *Service) escalateSolveFailure(ctx context.Context, c *caseflow.Case, seat archetype.Seat, sessID string, spentMin int, reason string, peerSeq int64) (AutonomousSolveResult, error) {
 	curSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
 	for i := range curSteps {
 		if curSteps[i].Status == "in_progress" {
@@ -55,6 +72,15 @@ func (s *Service) escalateAutonomousSolveFailure(
 		SystemActions:  []string{"defer", "abort_case"},
 		Recommendation: "retry_autonomous",
 	}
+	if peerSeq > 0 {
+		dec.RefID = seat.SeatID
+		dec.Headline = fmt.Sprintf("%s 피어 검증 보류 (%s)", c.ID, seat.SeatID)
+		dec.BlockingImpact = dec.TriedAndEvidence[0]
+		dec.Recommendation = ""
+		dec.Options[0].Label = "원인 해소 후 피어 검증 재개"
+		dec.Options[0].ExpectedOutcome = "현재 후보와 부모 PR을 다시 확인합니다. 동일한 검증 결과는 반복 실행하지 않습니다."
+		dec.NativeQuestion = &caseflow.NativeQuestionRef{NextTurn: true, Incomplete: true, StepID: "case_solve", SessionID: sessID}
+	}
 	decBytes, _ := json.Marshal(dec)
 	mvBytes, _ := json.Marshal(hillMovedPayload{
 		From:            caseflow.CellRunning,
@@ -65,10 +91,17 @@ func (s *Service) escalateAutonomousSolveFailure(
 		AssignedSession: sessID,
 		Reason:          "autonomous solve escalated to decision inbox",
 	})
-	_, _ = s.store.AppendCase(ctx, c.ID,
-		ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decBytes},
-		ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes},
-	)
+	events := []ledger.Event{
+		{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decBytes},
+		{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes},
+	}
+	if peerSeq > 0 {
+		if err := s.appendCaseIfSeq(ctx, c.ID, peerSeq, events...); err != nil {
+			return AutonomousSolveResult{}, err
+		}
+	} else {
+		_, _ = s.store.AppendCase(ctx, c.ID, events...)
+	}
 	return AutonomousSolveResult{
 		CaseID:             c.ID,
 		SeatID:             seat.SeatID,

@@ -114,7 +114,11 @@ func (s *Service) deliverCasePR(
 		return port.CreatedPR{}, fmt.Errorf("케이스 %s PR 발행 진행 중", c.ID)
 	}
 	defer s.casePRPublishing.Delete(c.ID)
-	var peerHead, activePeer bool
+	var peerHead bool
+	var activePeer caseflow.CasePullRequest
+	var peerSeq int64
+	var reviewRelease string
+	reviewed := map[string]bool{}
 	mergedPeers := make(map[int]bool)
 	stage := "시작 · 대상 확인"
 	if s.store != nil {
@@ -145,7 +149,7 @@ func (s *Service) deliverCasePR(
 			return port.CreatedPR{}, fmt.Errorf("프로젝트 정책에서 PR 생성을 금지했습니다")
 		}
 		if check != nil {
-			if rel.ReleaseID == "" || rel.EffectiveReleaseBranch() != baseBranch || rel.WorkspaceID != current.WorkspaceID || rel.Zone != current.Zone || s.readbackBlocked(ctx, current, events) {
+			if rel.ReleaseID == "" || rel.EffectiveReleaseBranch() != baseBranch || rel.WorkspaceID != current.WorkspaceID || rel.Zone != current.Zone || s.readbackHold(ctx, current, events) {
 				return port.CreatedPR{}, fmt.Errorf("병합 후 검증 대상 또는 승인 상태 확인 필요")
 			}
 			if check.Kind != "" && (rel.Policy == nil || rel.Policy.PostMergeVerifier != check.Kind || rel.TargetRepoID != seat.RepoID || rel.ReleaseID != check.Release) {
@@ -167,19 +171,43 @@ func (s *Service) deliverCasePR(
 				}
 				if e != nil || !scope.State.CanDeploy() || scope.ReleaseID != pub.Release || scope.EffectiveReleaseBranch() != pub.Branch ||
 					pub.Branch != baseBranch || conn.Name() != pub.Connector || conn.Target() != pub.Repository {
-					return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경")
+					return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경. %s", peerMismatch)
 				}
-				if scope.Deployment.CandidateSHA != pub.Candidate {
-					if !s.mergedPeerIncluded(ctx, current, conn, pw, scope.Deployment.CandidateSHA, committedCell.HeadSHA) {
-						return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경")
-					}
-					// Keep the fast-forward push and post-push identity checks,
-					// but never reuse a merged PR for the next change.
+				advanced := scope.Deployment.CandidateSHA != pub.Candidate || pub.OpenCandidate != ""
+				if advanced && s.mergedPeerIncluded(ctx, current, conn, pw, scope.Deployment.CandidateSHA, committedCell.HeadSHA) {
 					mergedPeers[pub.PR] = true
-				} else {
-					activePeer = true
+					continue
+				}
+				if advanced && pub.PR <= 0 {
+					return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경. %s", peerMissing)
+				}
+				link, e := openPeerLink(ctx, current, conn, baseBranch, pub.PR)
+				if e != nil {
+					return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경. %w", e)
+				}
+				if activePeer.Number != 0 && activePeer.Number != link.Number || link.Number != 0 && (!s.peerAncestor(ctx, pw.Repo, link.HeadSHA, committedCell.HeadSHA) || pub.PR != 0 && !s.peerAncestor(ctx, pw.Repo, pub.Head, link.HeadSHA)) {
+					return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경. %s", peerMismatch)
+				}
+				activePeer = link
+				if advanced {
+					events, e = s.reviewOpenIntegration(ctx, current, events, seat, conn, pw, scope, link, committedCell)
+					if e != nil {
+						return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경. %w", e)
+					}
+					reviewed[pw.ID] = true
+					reviewRelease = scope.ReleaseID
 				}
 			}
+		}
+		if check != nil {
+			for _, p := range CasePeerWork(events) {
+				if p.Publication != nil && p.SHA != "" && !reviewed[p.ID] && s.peerNeedsReview(ctx, current, p) {
+					return port.CreatedPR{}, fmt.Errorf("병합 후 검증 대상 또는 승인 상태 확인 필요")
+				}
+			}
+		}
+		if activePeer.Number != 0 {
+			peerSeq = events[len(events)-1].Seq
 		}
 		c = current
 		if baseBranch, err = s.caseBranch(ctx, current, seat.RepoID, baseBranch); err != nil {
@@ -197,7 +225,7 @@ func (s *Service) deliverCasePR(
 	remoteBranch := casePRBranchName(c.ID)
 	if check != nil && s.store != nil {
 		for _, pr := range c.PullRequests {
-			if pr.Connector == conn.Name() && strings.EqualFold(pr.Repo, conn.Target()) && pr.HeadBranch == remoteBranch && pr.BaseBranch == baseBranch && pr.HeadSHA == committedCell.HeadSHA {
+			if !mergedPeers[pr.Number] && (activePeer.Number == 0 || pr.Number == activePeer.Number) && pr.Connector == conn.Name() && strings.EqualFold(pr.Repo, conn.Target()) && pr.HeadBranch == remoteBranch && pr.BaseBranch == baseBranch && pr.HeadSHA == committedCell.HeadSHA {
 				events, e := s.store.ReadCase(ctx, c.ID, 0)
 				if e != nil {
 					return port.CreatedPR{}, e
@@ -241,8 +269,25 @@ func (s *Service) deliverCasePR(
 	if err := s.checkReleaseTip(ctx, c, committedCell, baseBranch); err != nil {
 		return port.CreatedPR{}, err
 	}
-	if err := push(ctx, committedCell, remoteBranch, prCreator.PushAuthToken()); err != nil {
-		return port.CreatedPR{}, fmt.Errorf("원격 브랜치(%s) 푸시 실패: %w", remoteBranch, err)
+	if activePeer.Number != 0 {
+		if len(reviewed) > 0 {
+			latest, e := s.worktreeRelease(ctx, c, seat.RepoID)
+			if e != nil || latest.ReleaseID != reviewRelease || !latest.State.CanDeploy() || latest.PRForbidden() || latest.EffectiveReleaseBranch() != baseBranch || latest.Deployment.CandidateSHA != committedCell.BaseSHA || !peerTipMatches(ctx, conn, latest) {
+				return port.CreatedPR{}, fmt.Errorf("%s", peerChanged)
+			}
+		}
+		if err := verifyPeerPR(ctx, conn, activePeer.Number, remoteBranch, baseBranch, activePeer.HeadSHA); err != nil {
+			return port.CreatedPR{}, err
+		}
+		if tail, e := s.store.ReadCase(ctx, c.ID, peerSeq); e != nil || len(tail) != 0 {
+			return port.CreatedPR{}, fmt.Errorf("%s", peerChanged)
+		}
+	}
+	alreadyPublished := activePeer.Number != 0 && activePeer.HeadSHA == committedCell.HeadSHA
+	if !alreadyPublished {
+		if err := push(ctx, committedCell, remoteBranch, prCreator.PushAuthToken()); err != nil {
+			return port.CreatedPR{}, fmt.Errorf("원격 브랜치(%s) 푸시 실패: %w", remoteBranch, err)
+		}
 	}
 	title := fmt.Sprintf("[%s] %s", c.ID, compactOneLineTitle(c.Goal, 72))
 	var body strings.Builder
@@ -286,13 +331,8 @@ func (s *Service) deliverCasePR(
 	var created port.CreatedPR
 	// With only historical peer edits, let the connector find the current
 	// open PR or create one, even after multiple follow-up merges.
-	if activePeer {
-		for _, linked := range c.PullRequests {
-			if !mergedPeers[linked.Number] && linked.Connector == conn.Name() && strings.EqualFold(linked.Repo, conn.Target()) && linked.HeadBranch == remoteBranch && linked.BaseBranch == baseBranch {
-				created = port.CreatedPR{Number: linked.Number, URL: linked.URL, HeadRef: remoteBranch, BaseRef: baseBranch}
-				break
-			}
-		}
+	if activePeer.Number != 0 {
+		created = port.CreatedPR{Number: activePeer.Number, URL: activePeer.URL, HeadRef: remoteBranch, BaseRef: baseBranch, Reused: true}
 	}
 	if created.Number == 0 {
 		var err error
@@ -340,15 +380,21 @@ func (s *Service) deliverCasePR(
 			BaseBranch: baseBranch,
 			HeadSHA:    strings.TrimSpace(committedCell.HeadSHA),
 			Title:      title,
-		}}); mErr == nil {
+		}}); mErr == nil && (!alreadyPublished || check != nil) {
 			stage = "PR 이력 연결"
-			_, linkErr := s.store.AppendCase(ctx, c.ID, ledger.Event{
+			linkEvent := ledger.Event{
 				Type:   ledger.CasePRLinked,
 				CaseID: c.ID,
 				Zone:   c.Zone,
 				Actor:  ledger.Actor{Kind: "coordinator", ID: "auto_pr"},
 				Data:   prPayload,
-			})
+			}
+			var linkErr error
+			if peerSeq > 0 {
+				linkErr = s.appendCaseIfSeq(ctx, c.ID, peerSeq, linkEvent)
+			} else {
+				_, linkErr = s.store.AppendCase(ctx, c.ID, linkEvent)
+			}
 			if linkErr != nil {
 				return port.CreatedPR{}, fmt.Errorf("PR #%d 이력 연결 실패: %w", created.Number, linkErr)
 			}
