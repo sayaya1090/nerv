@@ -83,6 +83,13 @@ connectPlugin(window, document.getElementById("root"), {id: "ext-org-analysis", 
         await connect({v: 1, kind: "diagnosis", diagnosis: {recommended_action: "", alternatives: []}});
         await view.getByText(lang === "ko" ? /표시할 조직 분석 데이터가 없습니다/ : /No organization analysis data/).waitFor();
 
+        await connect({v: 1, kind: "impact", impact: {verdict: "insufficient_data"}});
+        await view.locator('[data-analysis-state="insufficient"]').waitFor();
+        await connect({v: 1, kind: "diagnosis", diagnosis: {insufficient_samples: true, alternatives: []}});
+        await view.locator('[data-analysis-state="insufficient"]').waitFor();
+        await connect({v: 1, kind: "impact", impact: []});
+        await view.locator('[data-analysis-state="failure"]').waitFor();
+
         // 2. Impact view: normal + missing metric (never 0)
         await connect({
           v: 1,
@@ -99,6 +106,17 @@ connectPlugin(window, document.getElementById("root"), {id: "ext-org-analysis", 
         assert.ok(await view.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth + 1),
           `overflow on impact ${width} ${lang}`);
 
+        const cells = await view.locator(".compare-grid > *").evaluateAll(nodes =>
+          nodes.map(el => ({x: el.getBoundingClientRect().left, text: el.textContent})));
+        assert.equal(cells[5].text, "5");
+        assert.equal(cells[6].text, "6");
+        assert.ok(cells[0].x < cells[1].x && cells[1].x < cells[2].x && cells[2].x < cells[3].x,
+          `comparison headings must be in four columns at ${width} ${lang}`);
+        for (let i = 4; i < cells.length; i++) {
+          assert.ok(Math.abs(cells[i].x - cells[i % 4].x) < 1,
+            `comparison cell ${i} must align with its heading at ${width} ${lang}`);
+        }
+
         // 3. Insufficient samples state
         await connect({
           v: 1,
@@ -106,8 +124,9 @@ connectPlugin(window, document.getElementById("root"), {id: "ext-org-analysis", 
           impact: {
             before: {completed_cases: 1},
             after: {completed_cases: 1},
-            verdict: "insufficient_data",
-            recommendation: "monitor"
+            verdict: "inconclusive",
+            confounders: [{kind: "low_sample_size", severity: "warn", summary: "Small cohort"}],
+            recommendation: "review_keep_or_reassign"
           }
         });
         await view.getByText(lang === "ko" ? /표본이 부족/ : /Insufficient samples/).first().waitFor();
@@ -117,14 +136,17 @@ connectPlugin(window, document.getElementById("root"), {id: "ext-org-analysis", 
           v: 1,
           kind: "diagnosis",
           diagnosis: {
-            recommended_action: "keep_current",
-            confidence: null,
+            recommended_action: "keep",
             alternatives: [
-              {action: "split_domain", rationale: "high_coupling_" + "segment".repeat(6)}
+              {option: "keep_current", summary: "Retain topology"},
+              {option: "multi_session", summary: "Run in parallel"},
+              {option: "provision_seat", summary: "high_coupling_" + "segment".repeat(6)}
             ]
           }
         });
         await view.getByText(lang === "ko" ? "현행 유지" : "Keep current", {exact: true}).waitFor();
+        await view.getByText(/Run in parallel/).waitFor();
+        assert.equal(await view.locator("details li").count(), 3);
         const summary = view.locator("summary").first();
         await summary.focus();
         await summary.press("Enter");

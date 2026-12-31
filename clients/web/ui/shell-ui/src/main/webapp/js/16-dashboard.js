@@ -1893,6 +1893,8 @@
         const titleStack = add(headBar, "div", "dash-section-title-stack");
         add(titleStack, "p", "eyebrow", "RELEASE PIPELINE");
         const titleGroup = add(titleStack, "div", "dash-section-title-group");
+        const releaseIcon = typeof nervIcon === "function" ? nervIcon("rocket", { size: "sm" }) : null;
+        if (releaseIcon) titleGroup.append(releaseIcon);
         add(titleGroup, "h2", "", label("releases"));
         if (orderedPipeline.length > 0) {
           add(titleGroup, "span", "dash-section-count", String(orderedPipeline.length));

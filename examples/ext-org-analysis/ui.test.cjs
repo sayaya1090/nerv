@@ -145,3 +145,46 @@ test("revocation cleanup discards late delayed response and clears DOM", async (
   await loading;
   assert.equal(root.children.length, 0);
 });
+
+test("explicit sample warnings and unknown counts are distinct from empty or invalid results", async () => {
+  for (const [kind, value, expected] of [
+    ["impact", {before: {completed_cases: null}, after: {completed_cases: null}}, "missing"],
+    ["impact", {before: {completed_cases: 0}, after: {completed_cases: null}}, "missing"],
+    ["impact", {verdict: "insufficient_data"}, "insufficient"],
+    ["impact", {before: {completed_cases: 0}, after: {completed_cases: 0}, insufficient_samples: true}, "insufficient"],
+    ["diagnosis", {insufficient_samples: true, alternatives: []}, "insufficient"],
+    ["impact", [], "failure"],
+    ["impact", {before: []}, "failure"],
+    ["diagnosis", [], "failure"],
+    ["diagnosis", {alternatives: {}}, "failure"]
+  ]) {
+    const root = new Element("section");
+    await mount(root, {onCleanup() {}, t: key => messages.en[key],
+      read: async () => ({v: 1, kind, [kind]: value})});
+    assert.ok(root.text().includes(messages.en[expected]), JSON.stringify(value));
+    assert.ok(!root.text().includes(messages.en.empty));
+  }
+});
+
+test("v1 confounders and diagnosis options render without guessing from verdicts", async () => {
+  for (const lang of ["ko", "en"]) {
+    const strings = messages[lang];
+    const render = async payload => {
+      const root = new Element("section");
+      await mount(root, {onCleanup() {}, t: key => strings[key], read: async () => ({v: 1, ...payload})});
+      return root.text();
+    };
+    for (const verdict of ["inconclusive", "degraded"]) {
+      const impact = {verdict, recommendation: "review_keep_or_reassign"};
+      assert.ok(!(await render({kind: "impact", impact})).includes(strings.insufficient));
+      impact.confounders = [{kind: "low_sample_size", severity: "warn", summary: "Small cohort"}];
+      assert.ok((await render({kind: "impact", impact})).includes(strings.insufficient));
+    }
+    const alternatives = ["keep_current", "multi_session", "provision_seat"].map((option, i) =>
+      ({option, summary: "Choice " + i}));
+    const text = await render({kind: "diagnosis", diagnosis: {recommended_action: "keep", alternatives}});
+    for (const [i, label] of [strings.actKeepCurrent, strings.actMulti, strings.actProvision].entries()) {
+      assert.ok(text.includes(label + " — Choice " + i));
+    }
+  }
+});

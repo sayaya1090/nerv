@@ -32,6 +32,12 @@ const messages = {
     recMonitor: "관찰",
     recAdjust: "조정",
     actKeepCurrent: "현행 유지",
+    verdictInconclusive: "판단 유보",
+    recReview: "현행 유지 또는 재배치 검토",
+    actMulti: "여러 세션 사용",
+    actProvision: "전담 좌석 추가",
+    actMergeScope: "담당 영역 통합",
+    actReassignScope: "담당 영역 재배치",
     actSplitDomain: "영역 분리",
     actMergeDomains: "영역 통합",
     actAddInterface: "경계 인터페이스 추가",
@@ -70,6 +76,12 @@ const messages = {
     recMonitor: "Monitor",
     recAdjust: "Adjust",
     actKeepCurrent: "Keep current",
+    verdictInconclusive: "Inconclusive",
+    recReview: "Review retention or reassignment",
+    actMulti: "Use multiple sessions",
+    actProvision: "Provision a seat",
+    actMergeScope: "Merge scope",
+    actReassignScope: "Reassign scope",
     actSplitDomain: "Split domain",
     actMergeDomains: "Merge domains",
     actAddInterface: "Add boundary interface",
@@ -79,6 +91,8 @@ const messages = {
 
 const VERDICT_MAP = {
   improved: {key: "verdictImproved", tone: "ok"},
+  degraded: {key: "verdictRegressed", tone: "err"},
+  inconclusive: {key: "verdictInconclusive", tone: "neutral"},
   regressed: {key: "verdictRegressed", tone: "err"},
   neutral: {key: "verdictNeutral", tone: "neutral"},
   unchanged: {key: "verdictNeutral", tone: "neutral"},
@@ -87,6 +101,8 @@ const VERDICT_MAP = {
 };
 
 const RECOMMENDATION_MAP = {
+  keep_current: "recKeep",
+  review_keep_or_reassign: "recReview",
   keep: "recKeep",
   rollback: "recRollback",
   revert: "recRollback",
@@ -96,6 +112,11 @@ const RECOMMENDATION_MAP = {
 };
 
 const ACTION_MAP = {
+  keep: "actKeepCurrent",
+  multi_session: "actMulti",
+  provision_seat: "actProvision",
+  merge_scope: "actMergeScope",
+  reassign_scope: "actReassignScope",
   keep_current: "actKeepCurrent",
   split_domain: "actSplitDomain",
   merge_domains: "actMergeDomains",
@@ -112,6 +133,10 @@ const METRIC_LABEL_MAP = {
   handoff_count: "metricHandoffCount",
   confidence: "metricConfidence"
 };
+
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
 
 function isFiniteMetric(val) {
   return typeof val === "number" && Number.isFinite(val);
@@ -202,7 +227,7 @@ async function mount(root, {read, t, onCleanup}) {
     ul { margin: .5rem 0 0; padding-left: 1.2rem; font-size: .88rem; }
     li { margin-block: .3rem; }
     @media (max-width: 480px) {
-      .compare-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+      .compare-grid { column-gap: .35rem; overflow-wrap: anywhere; }
     }
   `);
 
@@ -221,19 +246,21 @@ async function mount(root, {read, t, onCleanup}) {
 
     if (data.kind === "impact") {
       const impact = data.impact;
-      if (!impact || typeof impact !== "object") throw Error("invalid_impact");
-      const before = impact.before && typeof impact.before === "object" ? impact.before : null;
-      const after = impact.after && typeof impact.after === "object" ? impact.after : null;
-      const metricKeys = Array.from(new Set([
-        ...(before ? Object.keys(before) : []),
-        ...(after ? Object.keys(after) : [])
-      ]));
-      const totalCompleted = (isFiniteMetric(before?.completed_cases) ? before.completed_cases : 0) +
-        (isFiniteMetric(after?.completed_cases) ? after.completed_cases : 0);
-      const allEmpty = (!before && !after) ||
-        (metricKeys.length === 1 && metricKeys[0] === "completed_cases" && totalCompleted === 0 && !impact.verdict);
-
-      if (allEmpty) {
+      if (!isRecord(impact)) throw Error("invalid_impact");
+      const {before, after} = impact;
+      if ((before != null && !isRecord(before)) || (after != null && !isRecord(after))) {
+        throw Error("invalid_metrics");
+      }
+      const metricKeys = Array.from(new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]));
+      const verdictRaw = String(impact.verdict || "").trim();
+      if (impact.confounders != null && !Array.isArray(impact.confounders)) throw Error("invalid_confounders");
+      const insufficient = Boolean(data.insufficient_samples || impact.insufficient_samples) ||
+        impact.confounders?.some(item => item?.kind === "low_sample_size") ||
+        verdictRaw === "insufficient_data" || verdictRaw === "insufficient_samples";
+      const zeroCounts = metricKeys.length === 1 && metricKeys[0] === "completed_cases" &&
+        before?.completed_cases === 0 && after?.completed_cases === 0;
+      if (!insufficient && !verdictRaw && !impact.recommendation && !impact.reason &&
+          !impact.notes?.length && (metricKeys.length === 0 || zeroCounts)) {
         statusEl.dataset.analysisState = "empty";
         statusEl.textContent = t("empty");
         return;
@@ -243,9 +270,6 @@ async function mount(root, {read, t, onCleanup}) {
       statusEl.hidden = true;
       add(root, "p", t("kindImpact"), "sub");
 
-      const verdictRaw = String(impact.verdict || "").trim();
-      const insufficient = Boolean(data.insufficient_samples || impact.insufficient_samples) ||
-        verdictRaw === "insufficient_data" || verdictRaw === "insufficient_samples";
       if (insufficient) {
         const warn = add(root, "p", t("insufficient"), "notice");
         warn.dataset.tone = "warn";
@@ -294,11 +318,13 @@ async function mount(root, {read, t, onCleanup}) {
 
     // kind === "diagnosis"
     const diag = data.diagnosis;
-    if (!diag || typeof diag !== "object") throw Error("invalid_diagnosis");
+    if (!isRecord(diag) || (diag.alternatives != null && !Array.isArray(diag.alternatives))) throw Error("invalid_diagnosis");
     const actionRaw = String(diag.recommended_action || "").trim();
     const alternatives = Array.isArray(diag.alternatives) ? diag.alternatives : [];
     const hasDetails = Boolean(diag.reason || diag.summary || isFiniteMetric(diag.confidence));
-    if (!actionRaw && !alternatives.length && !hasDetails) {
+    const insufficient = Boolean(data.insufficient_samples || diag.insufficient_samples) ||
+      actionRaw === "collect_more_data" || actionRaw === "insufficient_data";
+    if (!insufficient && !actionRaw && !alternatives.length && !hasDetails) {
       statusEl.dataset.analysisState = "empty";
       statusEl.textContent = t("empty");
       return;
@@ -308,8 +334,6 @@ async function mount(root, {read, t, onCleanup}) {
     statusEl.hidden = true;
     add(root, "p", t("kindDiagnosis"), "sub");
 
-    const insufficient = Boolean(data.insufficient_samples || diag.insufficient_samples) ||
-      actionRaw === "collect_more_data" || actionRaw === "insufficient_data";
     if (insufficient) {
       const warn = add(root, "p", t("insufficient"), "notice");
       warn.dataset.tone = "warn";
@@ -337,9 +361,9 @@ async function mount(root, {read, t, onCleanup}) {
         if (typeof alt === "string") {
           add(ul, "li", alt);
         } else if (alt && typeof alt === "object") {
-          const act = String(alt.action || alt.title || alt.label || "");
+          const act = String(alt.option || alt.action || alt.title || alt.label || "");
           const actText = ACTION_MAP[act] ? t(ACTION_MAP[act]) : (act || t("missing"));
-          const extra = [alt.rationale || alt.reason || "", "score" in alt ? formatMetricValue("score", alt.score, t) : ""]
+          const extra = [alt.summary || alt.rationale || alt.reason || "", "score" in alt ? formatMetricValue("score", alt.score, t) : ""]
             .filter(Boolean).join(" · ");
           add(ul, "li", extra ? actText + " — " + extra : actText);
         }
