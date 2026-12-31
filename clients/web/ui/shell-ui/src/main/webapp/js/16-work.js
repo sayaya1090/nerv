@@ -187,10 +187,17 @@
     for (const row of rows || []) {
       const seat = row?.seat;
       if (!seat) continue;
-      if (!map.has(seat)) map.set(seat, {seat, cases: 0, routines: 0, total: 0});
+      if (!map.has(seat)) {
+        map.set(seat, {
+          seat, cases: 0, routines: 0, total: 0,
+          tones: { active: 0, warning: 0, error: 0, success: 0, neutral: 0 }
+        });
+      }
       const entry = map.get(seat);
       if (row.type === "routine") entry.routines++;
       else entry.cases++;
+      const tone = workStatusTone(row?.status);
+      entry.tones[tone] = (entry.tones[tone] || 0) + 1;
       entry.total++;
     }
     const list = Array.from(map.values());
@@ -1586,21 +1593,27 @@
         const workloads = owner ? [] : workOwnerWorkloads(workloadSource);
         if (buckets.length || workloads.length) {
           const viz = add(wrap, "div", "", "work-viz-grid work-viz-compact");
+          const bucketLabelMap = {
+            active: "bucketActive", warning: "bucketWarning", error: "bucketError",
+            success: "bucketSuccess", neutral: "bucketNeutral"
+          };
           if (buckets.length) {
+            const totalBucketCount = buckets.reduce((sum, b) => sum + b.count, 0) || 1;
             const card = add(viz, "section", "", "work-viz-card work-status-viz");
             card.setAttribute("aria-label", text("statusDistribution"));
             const head = add(card, "div", "", "work-viz-head");
             add(head, "span", text("statusDistribution"), "work-viz-title");
-            const bucketLabelMap = {
-              active: "bucketActive", warning: "bucketWarning", error: "bucketError",
-              success: "bucketSuccess", neutral: "bucketNeutral"
-            };
+            add(head, "span", t("work.vizTotalCount", "{0}건", {0: totalBucketCount}), "work-viz-count");
             const curStatus = params.get("status") || "";
+            const bar = add(card, "div", "", "work-ratio-bar");
+            bar.setAttribute("role", "group");
+            bar.setAttribute("aria-label", text("statusDistribution"));
             const legend = add(card, "div", "", "work-viz-legend");
             legend.setAttribute("role", "group");
             legend.setAttribute("aria-label", text("statusDistribution"));
             for (const b of buckets) {
               const bLabel = text(bucketLabelMap[b.tone] || "bucketNeutral");
+              const pct = Math.round((b.count / totalBucketCount) * 100);
               const next = new URLSearchParams(params);
               next.delete("page");
               next.delete("cursor");
@@ -1608,44 +1621,74 @@
               if (isSelected) next.delete("status");
               else if (b.primaryStatus) next.set("status", b.primaryStatus);
               const target = appPath() + (next.toString() ? "?" + next : "");
-              const leg = link(legend, bLabel + " " + b.count, target, "work-legend-link");
+              const seg = link(bar, "", target, "work-ratio-seg");
+              seg.dataset.tone = b.tone;
+              if (seg.style) {
+                seg.style.flexGrow = String(b.count);
+                seg.style.flexBasis = "0";
+              }
+              if (isSelected) {
+                seg.dataset.active = "true";
+                seg.setAttribute("aria-current", "true");
+              }
+              seg.title = bLabel + " " + b.count + " (" + pct + "%)";
+              seg.setAttribute("aria-label", bLabel + " " + b.count + " (" + pct + "%)");
+              const leg = link(legend, bLabel + " " + b.count + " (" + pct + "%)", target, "work-legend-link");
               leg.dataset.tone = b.tone;
               if (isSelected) leg.setAttribute("aria-current", "true");
             }
           }
           if (workloads.length) {
+            const visibleWorkloads = workloads.slice(0, 8);
+            const maxTotal = Math.max(1, ...visibleWorkloads.map(w => w.total));
             const card = add(viz, "section", "", "work-viz-card work-workload-viz");
             card.setAttribute("aria-label", text("ownerWorkload"));
             const head = add(card, "div", "", "work-viz-head");
             add(head, "span", text("ownerWorkload"), "work-viz-title");
-            const strip = add(card, "div", "", "work-owner-strip");
+            add(head, "span", t("work.vizMaxCount", "최대 {0}건", {0: maxTotal}), "work-viz-count");
+            const strip = add(card, "div", "", "work-owner-strip work-workload-chart");
             const curSeat = params.get("seat_id") || "";
-            for (const w of workloads.slice(0, 8)) {
+            const toneOrder = ["active", "warning", "error", "success", "neutral"];
+            for (const w of visibleWorkloads) {
               const next = new URLSearchParams(params);
               next.delete("page");
               next.delete("cursor");
               const isSelected = curSeat === w.seat;
               if (isSelected) next.delete("seat_id");
               else next.set("seat_id", w.seat);
-              const chip = link(strip, "", appPath() + (next.toString() ? "?" + next : ""), "work-owner-chip");
+              const ratioPct = Number(((w.total / maxTotal) * 100).toFixed(1));
+              const toneParts = toneOrder
+                .filter(tn => (w.tones && w.tones[tn] > 0))
+                .map(tn => text(bucketLabelMap[tn] || "bucketNeutral") + " " + w.tones[tn]);
+              const detailSummary = seatName(w.seat) + " · " + t("work.vizTotalCount", "{0}건", {0: w.total})
+                + " (" + text("cases") + " " + w.cases + " · " + text("routines") + " " + w.routines
+                + (toneParts.length ? " · " + toneParts.join(", ") : "") + ")";
+              const rowEl = link(strip, "", appPath() + (next.toString() ? "?" + next : ""), "work-owner-row");
+              rowEl.dataset.seatId = w.seat;
+              rowEl.dataset.workloadRatio = String(ratioPct);
               if (isSelected) {
-                chip.dataset.active = "true";
-                chip.setAttribute("aria-current", "true");
+                rowEl.dataset.active = "true";
+                rowEl.setAttribute("aria-current", "true");
               }
-              chip.setAttribute("aria-label", seatName(w.seat) + " · " + text("cases") + " " + w.cases + " · " + text("routines") + " " + w.routines);
-              const chipTop = add(chip, "span", "", "work-owner-chip-head");
-              add(chipTop, "span", seatName(w.seat), "work-owner-chip-name");
-              add(chipTop, "span", String(w.total), "work-owner-chip-total");
-              const wBar = add(chip, "span", "", "workload-bar work-owner-bar");
-              wBar.setAttribute("aria-hidden", "true");
-              if (w.cases) {
-                const segC = add(wBar, "span", "", "workload-bar-cases");
-                if (segC.style) segC.style.flexGrow = String(w.cases);
+              rowEl.title = detailSummary;
+              rowEl.setAttribute("aria-label", detailSummary);
+              const nameEl = add(rowEl, "span", seatName(w.seat), "work-owner-row-name");
+              nameEl.title = seatName(w.seat);
+              const track = add(rowEl, "span", "", "work-owner-bar-track");
+              track.setAttribute("aria-hidden", "true");
+              const wBar = add(track, "span", "", "workload-bar work-owner-bar");
+              if (wBar.style) wBar.style.width = ratioPct + "%";
+              for (const tn of toneOrder) {
+                const cnt = w.tones ? (w.tones[tn] || 0) : 0;
+                if (!cnt) continue;
+                const seg = add(wBar, "span", "", "work-owner-seg");
+                seg.dataset.tone = tn;
+                if (seg.style) {
+                  seg.style.flexGrow = String(cnt);
+                  seg.style.flexBasis = "0";
+                }
               }
-              if (w.routines) {
-                const segR = add(wBar, "span", "", "workload-bar-routines");
-                if (segR.style) segR.style.flexGrow = String(w.routines);
-              }
+              add(rowEl, "span", String(w.total), "work-owner-row-total");
             }
           }
           wrap.insertBefore(viz, list);

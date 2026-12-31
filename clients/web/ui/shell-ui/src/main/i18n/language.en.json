@@ -188,6 +188,8 @@
   "work.bucketSuccess": "Completed",
   "work.bucketNeutral": "Idle",
   "work.ownerWorkload": "Workload by owner",
+  "work.vizTotalCount": "{0} total",
+  "work.vizMaxCount": "Max {0}",
   "work.sparkRecent": "Recent runs",
   "work.successRate": "Success {rate}%",
   "work.nextRun": "Next run",
