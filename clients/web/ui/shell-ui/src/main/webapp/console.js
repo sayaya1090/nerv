@@ -11076,6 +11076,46 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return total;
     }
 
+    function formatWaitDuration(ms) {
+      const val = Number(ms);
+      if (!Number.isFinite(val) || val <= 0) return "";
+      const totalMins = Math.floor(val / 60000);
+      if (totalMins < 1) return "<1m";
+      const days = Math.floor(totalMins / 1440);
+      const hours = Math.floor((totalMins % 1440) / 60);
+      const mins = totalMins % 60;
+      if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+      if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+      return `${mins}m`;
+    }
+
+    function summarizeBottlenecks(actions, nowMs) {
+      const list = Array.isArray(actions) ? actions : [];
+      const now = Number(nowMs) || Date.now();
+      const targets = new Set();
+      let urgent = 0;
+      let earliest = Infinity;
+      const categories = { release: 0, approval: 0, blocked: 0 };
+      for (const item of list) {
+        if (!item) continue;
+        if (item.target) targets.add(item.target);
+        if (item.rank <= 0) urgent++;
+        const ts = Number(item.first) || Number(item.last) || 0;
+        if (ts > 0 && ts < earliest) earliest = ts;
+        if (item.actionKind === "release") categories.release++;
+        else if (item.actionKind === "decision" || item.decisionId) categories.approval++;
+        else categories.blocked++;
+      }
+      const longestWaitMs = Number.isFinite(earliest) && now > earliest ? (now - earliest) : 0;
+      return {
+        total: list.length,
+        urgent,
+        affectedTargets: targets.size,
+        longestWaitMs,
+        categories
+      };
+    }
+
     function buildSignalStripItems({ model, workloads, incomplete, loading, hasInboxMenu, hasReleasesMenu, hasWorkMenu, workPath }) {
       const actions = Array.isArray(model?.actions) ? model.actions : [];
       const work = Array.isArray(model?.work) ? model.work : [];
@@ -11272,6 +11312,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       buildReleaseStages,
       buildDashboardModel,
       countWorkloadsRunning,
+      summarizeBottlenecks,
+      formatWaitDuration,
       buildSignalStripItems,
       flowKpiTone,
       releaseStateTone,
@@ -12834,38 +12876,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (topAlertEl.textContent !== nextErrText) topAlertEl.textContent = nextErrText;
     }
 
+    // CASE-NERV-1501: Remove redundant standalone signal strip; key metrics are integrated into each card header.
     if (signalsSlot) {
-      if (list) {
-        signalsSlot.replaceChildren();
-      } else {
-        renderPanel(signalsSlot, "dashboard-signals", signalsSig, root => {
-          const strip = add(root, "section", "dash-signal-strip");
-          strip.setAttribute("aria-label", t("dashboard.signalStripAria", "운영 시그널 요약"));
-          strip.dataset.dashPriority = "primary";
-          if (signalsLoading) {
-            strip.dataset.dashLoading = "true";
-            strip.setAttribute("aria-busy", "true");
-          }
-          const signalLabels = {
-            actions: label("actions"),
-            releaseBlocked: t("dashboard.signalReleaseBlocked", "릴리즈 차단"),
-            delayed: t("dashboard.signalDelayed", "응답 지연"),
-            running: label("running"),
-            failed: t("dashboard.signalFailed", "최근 실패"),
-            scheduled: label("scheduled")
-          };
-          const row = add(strip, "div", "dash-signal-grid");
-          for (const sig of signalItems || []) {
-            const tile = link(row, "", sig.path, "dash-signal-item");
-            tile.dataset.signal = sig.key;
-            tile.dataset.tone = sig.tone;
-            tile.dataset.zero = sig.zero ? "true" : "false";
-            add(tile, "span", "dash-signal-label", signalLabels[sig.key] || sig.key);
-            const valText = sig.loading ? "…" : (sig.count == null ? "—" : String(sig.count));
-            add(tile, "strong", "dash-signal-count", valText);
-          }
-        });
-      }
+      signalsSlot.replaceChildren();
     }
 
     if (hasWorkloads) {
@@ -12993,19 +13006,87 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
 
     if (!list) {
+      // CASE-NERV-1501: Compact Work Flow summary card (header KPIs + ratio bar, no heavy 3-dropdown bar)
+      const flowSummarySig = JSON.stringify([flowSig, hasWorkloads ? NervDashboardModel.countWorkloadsRunning(workloads) : -1, hasWorkMenu]);
+      renderPanel(grid, "dashboard-flow", flowSummarySig, root => {
+        const flow = add(root, "section", "dash-box dash-flow dash-span-full");
+        const headBar = add(flow, "div", "dash-section-head");
+        const titleStack = add(headBar, "div", "dash-section-title-stack");
+        add(titleStack, "p", "eyebrow", "WORK FLOW");
+        const titleGroup = add(titleStack, "div", "dash-section-title-group");
+        add(titleGroup, "h2", "", label("flow"));
+        if (hasWorkMenu) {
+          link(headBar, label("viewAllWork") + " →", allWorkPath, "dash-section-more");
+        }
+        flow.dataset.dashPriority = "primary";
+        if (flowLoading) {
+          flow.dataset.dashLoading = "true";
+          flow.setAttribute("aria-busy", "true");
+        }
+        if (incomplete) {
+          const errBox = add(flow, "div", "dash-error-state");
+          errBox.setAttribute("role", "status");
+          add(errBox, "p", "dash-alert", label("partial"));
+          const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
+          retryBtn.type = "button";
+          retryBtn.onclick = () => render({refreshing: true});
+        }
+        const metrics = add(flow, "div", "dash-metrics");
+        const kpiIconMap = { running: "bolt", delayed: "clock", failed: "triangle-exclamation", scheduled: "arrows-rotate" };
+        const statusCounts = [];
+        for (const status of dashKinds) {
+          const rawCount = status === "running" && hasWorkloads
+            ? NervDashboardModel.countWorkloadsRunning(workloads)
+            : model.work.filter(w => w.status === status).length;
+          const count = (incomplete || flowLoading) ? 0 : rawCount;
+          statusCounts.push({ status, count });
+          const tone = dashFlowKpiTone(status, count);
+          const metric = link(metrics, "", route({status}, true), "dash-kpi");
+          metric.dataset.flow = status;
+          metric.dataset.tone = tone;
+          metric.dataset.zero = !incomplete && !flowLoading && count === 0 ? "true" : "false";
+          const kpiLbl = add(metric, "span", "dash-kpi-label has-fa-icon", "");
+          const kic = typeof nervIcon === "function" ? nervIcon(kpiIconMap[status] || "bolt", { size: "xs" }) : null;
+          if (kic) kpiLbl.append(kic);
+          add(kpiLbl, "span", "", label(status));
+          add(metric, "strong", "dash-kpi-count", flowLoading ? "…" : (incomplete ? "—" : count));
+        }
+        const totalFlow = statusCounts.reduce((s, item) => s + item.count, 0);
+        if (!incomplete && !flowLoading && totalFlow > 0) {
+          const ratioBar = add(flow, "div", "dash-flow-ratio");
+          ratioBar.setAttribute("role", "group");
+          ratioBar.setAttribute("aria-label", t("dashboard.workStatusMix", "업무 상태 비율"));
+          for (const s of statusCounts) {
+            if (!s.count) continue;
+            const seg = link(ratioBar, "", route({status: s.status}, true), "dash-ratio-seg");
+            seg.dataset.ratioFlow = s.status;
+            seg.style.flexGrow = String(s.count);
+            seg.setAttribute("aria-label", label(s.status) + " " + s.count);
+            seg.title = label(s.status) + ": " + s.count;
+          }
+        }
+      });
+
       renderPanel(grid, "dashboard-actions", actionsSig, root => {
         const box = add(root, "section", "dash-box dash-actions");
+        const bottleneck = NervDashboardModel.summarizeBottlenecks(model.actions, data.at);
+        const longestText = bottleneck.longestWaitMs > 0
+          ? NervDashboardModel.formatWaitDuration(bottleneck.longestWaitMs)
+          : "";
         const headBar = add(box, "div", "dash-section-head");
         const titleStack = add(headBar, "div", "dash-section-title-stack");
         add(titleStack, "p", "eyebrow", "ACTION REQUIRED");
         const titleGroup = add(titleStack, "div", "dash-section-title-group");
         add(titleGroup, "h2", "", label("actions"));
-        if (model.actions.length > 0) {
-          add(titleGroup, "span", "dash-section-count", String(model.actions.length));
-          const urgentCount = model.actions.filter(it => it.rank <= 0).length;
-          if (urgentCount > 0) {
-            const urg = add(titleGroup, "span", "dash-section-count", t("dashboard.urgentCount", "Urgent {count}", {count: urgentCount}));
+        if (bottleneck.total > 0) {
+          add(titleGroup, "span", "dash-section-count", String(bottleneck.total));
+          if (bottleneck.urgent > 0) {
+            const urg = add(titleGroup, "span", "dash-section-count", t("dashboard.urgentCount", "Urgent {count}", {count: bottleneck.urgent}));
             urg.dataset.tone = "error";
+          }
+          if (longestText) {
+            const waitPill = add(titleGroup, "span", "dash-section-count dash-wait-pill", t("dashboard.longestWait", "최장 대기 {duration}", {duration: longestText}));
+            waitPill.dataset.tone = "warn";
           }
         }
         if (hasInboxMenu) {
@@ -13028,79 +13109,81 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             retryBtn.type = "button";
             retryBtn.onclick = () => render({refreshing: true});
           } else {
-            const emptyBox = add(actionsBody, "div", "dash-empty-state");
-            add(emptyBox, "p", "", label("clear"));
-            if (hasWorkMenu) link(emptyBox, label("viewAllWork") + " →", allWorkPath, "dash-section-more");
+            const healthyBox = add(actionsBody, "div", "dash-empty-state dash-healthy-state");
+            const healthyMsg = add(healthyBox, "p", "has-fa-icon", "");
+            const hic = typeof nervIcon === "function" ? nervIcon("circle-check", { size: "xs" }) : null;
+            if (hic) healthyMsg.append(hic);
+            add(healthyMsg, "span", "", t("dashboard.bottleneckHealthy", "운영자 대기 없음 · 자율 진행 정상"));
+            if (hasWorkMenu) link(healthyBox, label("viewAllWork") + " →", allWorkPath, "dash-section-more");
           }
-        }
-        const MAX_VISIBLE_ACTIONS = 5;
-        for (const item of model.actions.slice(0, MAX_VISIBLE_ACTIONS)) {
-          const row = add(actionsBody, "article", "dash-row");
-          row.setAttribute("data-motion-key", "action:" + item.target + ":" + (item.path || item.label || ""));
-          const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
-          const tone = item.rank <= 0 ? "error" : (item.rank === 1 ? "warn" : "info");
-          row.dataset.priority = prio;
-          row.dataset.tone = tone;
-          if (item.actionKind) row.dataset.actionKind = item.actionKind;
-          const head = add(row, "div", "dash-head");
-          const badge = add(head, "strong", (item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge") + " has-fa-icon", "");
-          badge.dataset.tone = tone;
-          const badgeIcon = item.label === label("approval") ? "bell-exclamation"
-            : (item.label === label("blocked") ? "ban" : "triangle-exclamation");
-          const bic = typeof nervIcon === "function" ? nervIcon(badgeIcon, { size: "xs" }) : null;
-          if (bic) badge.append(bic);
-          add(badge, "span", "", item.label);
-          if (typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(item.target)) {
-            head.append(createEntityLink(item.target, {className: "dash-target"}));
-          } else {
-            add(head, "span", "dash-target", item.target);
+        } else {
+          // CASE-NERV-1501: Bottleneck category distribution & scope summary
+          const summaryWrap = add(actionsBody, "div", "dash-bottleneck-summary");
+          const cats = [
+            { key: "release", count: bottleneck.categories.release, tone: "error", label: t("dashboard.catRelease", "배포·병합 실패") },
+            { key: "approval", count: bottleneck.categories.approval, tone: "warn", label: t("dashboard.catApproval", "승인·결정 대기") },
+            { key: "blocked", count: bottleneck.categories.blocked, tone: "info", label: t("dashboard.catBlocked", "검토·차단·실패") }
+          ];
+          const bar = add(summaryWrap, "div", "dash-bottleneck-bar");
+          bar.setAttribute("role", "img");
+          bar.setAttribute("aria-label", cats.filter(c => c.count > 0).map(c => c.label + " " + c.count).join(", "));
+          for (const c of cats) {
+            if (!c.count) continue;
+            const seg = add(bar, "span", "dash-bottleneck-seg");
+            seg.dataset.tone = c.tone;
+            seg.dataset.category = c.key;
+            seg.style.flexGrow = String(c.count);
+            seg.title = c.label + ": " + c.count;
           }
-          const metaText = formatDashActionMeta(item);
-          if (metaText) add(head, "small", "dash-action-meta", metaText);
-          const reasonEl = add(row, "p", "dash-reason", "");
-          if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(reasonEl, item.reason);
-          else reasonEl.textContent = item.reason || "";
-          const actionLinks = add(row, "div", "dash-action-links");
-          if (item.stage) link(actionLinks, label("upstream"), item.stage, "dash-action-link");
-          if (item.decisionId && typeof openInboxDrawer === "function" && $("inbox-drawer")) {
-            const quickBtn = add(actionLinks, "button", "dash-action-link is-primary dash-action-quick-btn has-fa-icon", "");
-            const qic = typeof nervIcon === "function" ? nervIcon("inbox", { size: "xs" }) : null;
-            if (qic) quickBtn.append(qic);
-            add(quickBtn, "span", "", t("dashboard.quickReview", "빠른 검토") + " →");
-            quickBtn.type = "button";
-            quickBtn.dataset.openInboxDrawer = item.decisionId;
-            quickBtn.onclick = () => openInboxDrawer(item.decisionId);
-            link(actionLinks, item.next, item.path, "dash-action-link is-secondary");
-          } else if ((item.actionKind === "blocked" || item.actionKind === "failed") && item.caseId && canOperate && typeof solveCase === "function") {
-            const retryBtn = add(actionLinks, "button", "dash-action-link is-primary dash-action-retry-btn has-fa-icon", "");
-            const ric = typeof nervIcon === "function" ? nervIcon("rotate-left", { size: "xs" }) : null;
-            if (ric) retryBtn.append(ric);
-            add(retryBtn, "span", "", t("dashboard.retry", "다시 시도"));
-            retryBtn.type = "button";
-            retryBtn.dataset.retryCaseId = item.caseId;
-            retryBtn.onclick = () => {
-              retryBtn.disabled = true;
-              Promise.resolve(solveCase(item.caseId, item.seatId || "")).finally(() => {
-                if (retryBtn.isConnected) retryBtn.disabled = false;
-              });
-            };
-            link(actionLinks, item.next + " →", item.path, "dash-action-link is-secondary");
-          } else {
-            const actLink = link(actionLinks, "", item.path, "dash-action-link is-primary has-fa-icon");
-            const actIcon = String(item.path || "").startsWith("/inbox") ? "inbox" : "rotate-left";
-            const aic = typeof nervIcon === "function" ? nervIcon(actIcon, { size: "xs" }) : null;
-            if (aic) actLink.append(aic);
-            add(actLink, "span", "", item.next + " →");
+          const chips = add(summaryWrap, "div", "dash-bottleneck-chips");
+          for (const c of cats) {
+            if (!c.count) continue;
+            const chip = add(chips, "span", "dash-bottleneck-chip", c.label + " " + c.count);
+            chip.dataset.tone = c.tone;
+            chip.dataset.category = c.key;
           }
-        }
-        if (model.actions.length > MAX_VISIBLE_ACTIONS) {
-          const overflowCount = model.actions.length - MAX_VISIBLE_ACTIONS;
-          link(
-            actionsBody,
-            t("dashboard.moreActions", "+{count}건 전체 보기", { count: overflowCount }) + " →",
-            hasInboxMenu ? "/inbox" : allWorkPath,
-            "dash-actions-overflow-link"
-          );
+          if (bottleneck.affectedTargets > 0) {
+            add(chips, "span", "dash-bottleneck-chip", t("dashboard.affectedScope", "영향 대상 {count}건", {count: bottleneck.affectedTargets}));
+          }
+
+          // Top 3 compact urgent snapshots (no per-row shortcut buttons; single /inbox entry in header)
+          const MAX_VISIBLE_ACTIONS = 3;
+          for (const item of model.actions.slice(0, MAX_VISIBLE_ACTIONS)) {
+            const row = add(actionsBody, "article", "dash-row dash-bottleneck-row");
+            row.setAttribute("data-motion-key", "action:" + item.target + ":" + (item.path || item.label || ""));
+            const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
+            const tone = item.rank <= 0 ? "error" : (item.rank === 1 ? "warn" : "info");
+            row.dataset.priority = prio;
+            row.dataset.tone = tone;
+            if (item.actionKind) row.dataset.actionKind = item.actionKind;
+            const head = add(row, "div", "dash-head");
+            const badge = add(head, "strong", (item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge") + " has-fa-icon", "");
+            badge.dataset.tone = tone;
+            const badgeIcon = item.label === label("approval") ? "bell-exclamation"
+              : (item.label === label("blocked") ? "ban" : "triangle-exclamation");
+            const bic = typeof nervIcon === "function" ? nervIcon(badgeIcon, { size: "xs" }) : null;
+            if (bic) badge.append(bic);
+            add(badge, "span", "", item.label);
+            if (typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(item.target)) {
+              head.append(createEntityLink(item.target, {className: "dash-target"}));
+            } else {
+              add(head, "span", "dash-target", item.target);
+            }
+            const metaText = formatDashActionMeta(item);
+            if (metaText) add(head, "small", "dash-action-meta", metaText);
+            const reasonEl = add(row, "p", "dash-reason", "");
+            if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(reasonEl, item.reason);
+            else reasonEl.textContent = item.reason || "";
+          }
+          if (model.actions.length > MAX_VISIBLE_ACTIONS) {
+            const overflowCount = model.actions.length - MAX_VISIBLE_ACTIONS;
+            link(
+              actionsBody,
+              t("dashboard.moreActions", "+{count}건 전체 보기", { count: overflowCount }) + " →",
+              hasInboxMenu ? "/inbox" : allWorkPath,
+              "dash-actions-overflow-link"
+            );
+          }
         }
       });
 

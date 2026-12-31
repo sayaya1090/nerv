@@ -605,25 +605,43 @@ test('CASE-NERV-1398: top operational signal strip aligns running count with wor
   assert.equal(byKey.failed.tone, 'neutral');
   assert.equal(byKey.scheduled.path, '/work/runs?flow=1&status=scheduled');
 
-  // 2. Renderer & CSS contracts
-  assert.match(dashJs, /renderPanel\(signalsSlot,\s*"dashboard-signals",\s*signalsSig/);
-  assert.match(dashJs, /dash-action-quick-btn/);
-  assert.match(dashJs, /dash-action-retry-btn/);
-  assert.match(dashJs, /solveCase\(item\.caseId/);
-  assert.match(dashJs, /openInboxDrawer\(item\.decisionId\)/);
+  // 2. Renderer & CSS contracts (CASE-NERV-1501: duplicate signal strip removed; bottleneck summary & header KPIs integrated)
+  assert.doesNotMatch(dashJs, /renderPanel\(signalsSlot,\s*"dashboard-signals"/);
+  assert.match(dashJs, /dash-bottleneck-summary/);
+  assert.match(dashJs, /dash-bottleneck-bar/);
+  assert.match(dashJs, /dash-healthy-state/);
+  assert.match(dashJs, /dash-flow-ratio/);
   assert.match(dashJs, /dash-release-live-badges/);
-  assert.match(dashCss, /\.dash-signal-grid\s*\{[^}]*grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(dashCss, /\.dash-bottleneck-summary\s*\{/);
   assert.match(dashCss, /\.dash-release-live-badges\s*\{/);
 
   for (const key of [
-    'dashboard.signalStripAria',
-    'dashboard.signalReleaseBlocked',
-    'dashboard.signalDelayed',
-    'dashboard.signalFailed',
-    'dashboard.quickReview',
+    'dashboard.bottleneckHealthy',
+    'dashboard.longestWait',
+    'dashboard.affectedScope',
+    'dashboard.catRelease',
+    'dashboard.catApproval',
+    'dashboard.catBlocked',
+    'dashboard.workStatusMix',
     'dashboard.moreActions'
   ]) {
     assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
     assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
   }
+});
+
+test('CASE-NERV-1501: summarizeBottlenecks aggregates category counts, urgent count, affected scope, and longest wait', () => {
+  const nowMs = Date.parse('2026-12-31T12:00:00Z');
+  const summary = context.NervDashboardModel.summarizeBottlenecks([
+    { target: 'REL-1', rank: 0, actionKind: 'release', first: Date.parse('2026-12-31T09:50:00Z') },
+    { target: 'CASE-1', rank: 1, actionKind: 'decision', decisionId: 'dec-1', first: Date.parse('2026-12-31T11:00:00Z') },
+    { target: 'CASE-1', rank: 1, actionKind: 'decision', decisionId: 'dec-2', first: Date.parse('2026-12-31T11:30:00Z') },
+    { target: 'CASE-2', rank: 2, actionKind: 'blocked', first: Date.parse('2026-12-31T11:45:00Z') }
+  ], nowMs);
+  assert.equal(summary.total, 4);
+  assert.equal(summary.urgent, 1);
+  assert.equal(summary.affectedTargets, 3);
+  assert.equal(summary.longestWaitMs, 130 * 60000);
+  assert.deepEqual(JSON.parse(JSON.stringify(summary.categories)), { release: 1, approval: 2, blocked: 1 });
+  assert.equal(context.NervDashboardModel.formatWaitDuration(summary.longestWaitMs), '2h 10m');
 });

@@ -310,6 +310,46 @@
       return total;
     }
 
+    function formatWaitDuration(ms) {
+      const val = Number(ms);
+      if (!Number.isFinite(val) || val <= 0) return "";
+      const totalMins = Math.floor(val / 60000);
+      if (totalMins < 1) return "<1m";
+      const days = Math.floor(totalMins / 1440);
+      const hours = Math.floor((totalMins % 1440) / 60);
+      const mins = totalMins % 60;
+      if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+      if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+      return `${mins}m`;
+    }
+
+    function summarizeBottlenecks(actions, nowMs) {
+      const list = Array.isArray(actions) ? actions : [];
+      const now = Number(nowMs) || Date.now();
+      const targets = new Set();
+      let urgent = 0;
+      let earliest = Infinity;
+      const categories = { release: 0, approval: 0, blocked: 0 };
+      for (const item of list) {
+        if (!item) continue;
+        if (item.target) targets.add(item.target);
+        if (item.rank <= 0) urgent++;
+        const ts = Number(item.first) || Number(item.last) || 0;
+        if (ts > 0 && ts < earliest) earliest = ts;
+        if (item.actionKind === "release") categories.release++;
+        else if (item.actionKind === "decision" || item.decisionId) categories.approval++;
+        else categories.blocked++;
+      }
+      const longestWaitMs = Number.isFinite(earliest) && now > earliest ? (now - earliest) : 0;
+      return {
+        total: list.length,
+        urgent,
+        affectedTargets: targets.size,
+        longestWaitMs,
+        categories
+      };
+    }
+
     function buildSignalStripItems({ model, workloads, incomplete, loading, hasInboxMenu, hasReleasesMenu, hasWorkMenu, workPath }) {
       const actions = Array.isArray(model?.actions) ? model.actions : [];
       const work = Array.isArray(model?.work) ? model.work : [];
@@ -506,6 +546,8 @@
       buildReleaseStages,
       buildDashboardModel,
       countWorkloadsRunning,
+      summarizeBottlenecks,
+      formatWaitDuration,
       buildSignalStripItems,
       flowKpiTone,
       releaseStateTone,
