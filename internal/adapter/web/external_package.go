@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/pluginruntime"
 	"github.com/sayaya1090/nerv/internal/app"
@@ -222,7 +221,7 @@ func (s *Server) runExternal(r *http.Request, scope port.FeatureScope, p registe
 		req["request_id"] = requestID
 		req["payload"] = json.RawMessage(payload)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), pluginruntime.TotalLimit)
 	defer cancel()
 	if sess := requestSession(r); sess != nil && sess.life != nil {
 		defer context.AfterFunc(sess.life, cancel)()
