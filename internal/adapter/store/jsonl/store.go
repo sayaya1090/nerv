@@ -247,6 +247,45 @@ func (s *Store) ListCases(_ context.Context) ([]string, error) {
 }
 
 func (s *Store) appendFile(path, stream string, forceZone zone.Zone, expectedLastSeq *int64, evs ...ledger.Event) ([]int64, error) {
+	return s.appendGuarded(path, stream, forceZone, expectedLastSeq, nil, evs...)
+}
+
+// AppendPeerVerification checks both streams under the case-before-global
+// lock order used by WithCaseSeq. A stale verdict must never be retried.
+func (s *Store) AppendPeerVerification(ctx context.Context, caseSeq, globalSeq int64, ev ledger.Event) error {
+	if ev.Type != ledger.PeerWorkUpdated || ev.Zone != zone.Secure {
+		return fmt.Errorf("invalid verification event")
+	}
+	path, err := s.casePath(ev.CaseID)
+	if err != nil {
+		return err
+	}
+	global, err := s.globalPath(ev.Zone)
+	if err != nil {
+		return err
+	}
+	guard := func(write func() error) error {
+		sc := s.getStream(global)
+		sc.mu.Lock()
+		defer sc.mu.Unlock()
+		return withExclusiveFileLock(global+".lock", func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := s.syncStreamLocked(sc, global); err != nil {
+				return err
+			}
+			if len(sc.events) == 0 || sc.events[len(sc.events)-1].Seq != globalSeq {
+				return port.ErrLedgerSeqConflict
+			}
+			return write()
+		})
+	}
+	_, err = s.appendGuarded(path, "case:"+ev.CaseID, "", &caseSeq, guard, ev)
+	return err
+}
+
+func (s *Store) appendGuarded(path, stream string, forceZone zone.Zone, expectedLastSeq *int64, guard func(func() error) error, evs ...ledger.Event) ([]int64, error) {
 	if len(evs) == 0 {
 		return nil, nil
 	}
@@ -255,7 +294,7 @@ func (s *Store) appendFile(path, stream string, forceZone zone.Zone, expectedLas
 	defer sc.mu.Unlock()
 
 	var assigned []int64
-	lockErr := withExclusiveFileLock(path+".lock", func() error {
+	write := func() error {
 		if err := s.syncStreamLocked(sc, path); err != nil {
 			return err
 		}
@@ -335,6 +374,12 @@ func (s *Store) appendFile(path, stream string, forceZone zone.Zone, expectedLas
 			_ = appendIndexCheckpoints(path+".idx.json", newCheckpoints)
 		}
 		return nil
+	}
+	lockErr := withExclusiveFileLock(path+".lock", func() error {
+		if guard != nil {
+			return guard(write)
+		}
+		return write()
 	})
 	if lockErr != nil {
 		return nil, lockErr

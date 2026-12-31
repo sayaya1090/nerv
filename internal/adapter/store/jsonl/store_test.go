@@ -3,6 +3,7 @@ package jsonl_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 func TestMultiInstanceFlockAppendAndSparseIndexSeek(t *testing.T) {
@@ -192,5 +194,40 @@ func TestExternalStoreAppendImmediatelyDetectedByWarmCache(t *testing.T) {
 	}
 	if len(delta) != 2 || delta[0].Seq != 2 || delta[1].Seq != 3 {
 		t.Fatalf("expected delta seqs [2, 3], got %+v", delta)
+	}
+}
+
+func TestPeerVerificationSequenceGuards(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	s, e := jsonl.New(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	writer, e := jsonl.New(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	ev := ledger.Event{CaseID: "CASE-test", Zone: zone.Secure, Type: ledger.PeerWorkUpdated}
+	if _, e = writer.AppendCase(ctx, ev.CaseID, ev); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = writer.AppendGlobal(ctx, zone.Secure, ledger.Event{Type: ledger.ReleasePlanned}); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.AppendPeerVerification(ctx, 1, 1, ev); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.AppendPeerVerification(ctx, 1, 1, ev); !errors.Is(e, port.ErrLedgerSeqConflict) {
+		t.Fatal(e)
+	}
+	if _, e = writer.AppendGlobal(ctx, zone.Secure, ledger.Event{Type: ledger.ReleasePlanned}); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.AppendPeerVerification(ctx, 2, 1, ev); !errors.Is(e, port.ErrLedgerSeqConflict) {
+		t.Fatal(e)
+	}
+	if events, e := writer.ReadCase(ctx, ev.CaseID, 0); e != nil || len(events) != 2 {
+		t.Fatal(len(events), e)
 	}
 }

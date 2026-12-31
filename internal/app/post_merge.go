@@ -348,7 +348,7 @@ func (s *Service) readbackBlocked(ctx context.Context, c *caseflow.Case, events 
 			return true
 		}
 	}
-	return hasUnresolvedBlockingDecision(c) || operatorHold(c, events) != "" || pendingPeerEdit(CasePeerWork(events)) != "" || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived || authorizeWork(ctx, c.WorkspaceID, c.ID) != nil
+	return hasUnresolvedBlockingDecision(c) || operatorHold(c, events) != "" || s.pendingPeerReview(ctx, c, events) != "" || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived || authorizeWork(ctx, c.WorkspaceID, c.ID) != nil
 }
 
 func (s *Service) finishPostMerge(ctx context.Context, c *caseflow.Case, events []ledger.Event, l *postMergeLink) {
