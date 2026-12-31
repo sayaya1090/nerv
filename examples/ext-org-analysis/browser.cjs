@@ -83,6 +83,13 @@ connectPlugin(window, document.getElementById("root"), {id: "ext-org-analysis", 
         await connect({v: 1, kind: "diagnosis", diagnosis: {recommended_action: "", alternatives: []}});
         await view.getByText(lang === "ko" ? /표시할 조직 분석 데이터가 없습니다/ : /No organization analysis data/).waitFor();
 
+        await connect({v: 1, kind: "impact", impact: {verdict: "insufficient_data"}});
+        await view.locator('[data-analysis-state="insufficient"]').waitFor();
+        await connect({v: 1, kind: "diagnosis", diagnosis: {insufficient_samples: true, alternatives: []}});
+        await view.locator('[data-analysis-state="insufficient"]').waitFor();
+        await connect({v: 1, kind: "impact", impact: []});
+        await view.locator('[data-analysis-state="failure"]').waitFor();
+
         // 2. Impact view: normal + missing metric (never 0)
         await connect({
           v: 1,

@@ -145,3 +145,23 @@ test("revocation cleanup discards late delayed response and clears DOM", async (
   await loading;
   assert.equal(root.children.length, 0);
 });
+
+test("explicit sample warnings and unknown counts are distinct from empty or invalid results", async () => {
+  for (const [kind, value, expected] of [
+    ["impact", {before: {completed_cases: null}, after: {completed_cases: null}}, "missing"],
+    ["impact", {before: {completed_cases: 0}, after: {completed_cases: null}}, "missing"],
+    ["impact", {verdict: "insufficient_data"}, "insufficient"],
+    ["impact", {before: {completed_cases: 0}, after: {completed_cases: 0}, insufficient_samples: true}, "insufficient"],
+    ["diagnosis", {insufficient_samples: true, alternatives: []}, "insufficient"],
+    ["impact", [], "failure"],
+    ["impact", {before: []}, "failure"],
+    ["diagnosis", [], "failure"],
+    ["diagnosis", {alternatives: {}}, "failure"]
+  ]) {
+    const root = new Element("section");
+    await mount(root, {onCleanup() {}, t: key => messages.en[key],
+      read: async () => ({v: 1, kind, [kind]: value})});
+    assert.ok(root.text().includes(messages.en[expected]), JSON.stringify(value));
+    assert.ok(!root.text().includes(messages.en.empty));
+  }
+});

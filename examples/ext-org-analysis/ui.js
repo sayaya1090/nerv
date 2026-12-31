@@ -113,6 +113,10 @@ const METRIC_LABEL_MAP = {
   confidence: "metricConfidence"
 };
 
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function isFiniteMetric(val) {
   return typeof val === "number" && Number.isFinite(val);
 }
@@ -221,19 +225,19 @@ async function mount(root, {read, t, onCleanup}) {
 
     if (data.kind === "impact") {
       const impact = data.impact;
-      if (!impact || typeof impact !== "object") throw Error("invalid_impact");
-      const before = impact.before && typeof impact.before === "object" ? impact.before : null;
-      const after = impact.after && typeof impact.after === "object" ? impact.after : null;
-      const metricKeys = Array.from(new Set([
-        ...(before ? Object.keys(before) : []),
-        ...(after ? Object.keys(after) : [])
-      ]));
-      const totalCompleted = (isFiniteMetric(before?.completed_cases) ? before.completed_cases : 0) +
-        (isFiniteMetric(after?.completed_cases) ? after.completed_cases : 0);
-      const allEmpty = (!before && !after) ||
-        (metricKeys.length === 1 && metricKeys[0] === "completed_cases" && totalCompleted === 0 && !impact.verdict);
-
-      if (allEmpty) {
+      if (!isRecord(impact)) throw Error("invalid_impact");
+      const {before, after} = impact;
+      if ((before != null && !isRecord(before)) || (after != null && !isRecord(after))) {
+        throw Error("invalid_metrics");
+      }
+      const metricKeys = Array.from(new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]));
+      const verdictRaw = String(impact.verdict || "").trim();
+      const insufficient = Boolean(data.insufficient_samples || impact.insufficient_samples) ||
+        verdictRaw === "insufficient_data" || verdictRaw === "insufficient_samples";
+      const zeroCounts = metricKeys.length === 1 && metricKeys[0] === "completed_cases" &&
+        before?.completed_cases === 0 && after?.completed_cases === 0;
+      if (!insufficient && !verdictRaw && !impact.recommendation && !impact.reason &&
+          !impact.notes?.length && (metricKeys.length === 0 || zeroCounts)) {
         statusEl.dataset.analysisState = "empty";
         statusEl.textContent = t("empty");
         return;
@@ -243,9 +247,6 @@ async function mount(root, {read, t, onCleanup}) {
       statusEl.hidden = true;
       add(root, "p", t("kindImpact"), "sub");
 
-      const verdictRaw = String(impact.verdict || "").trim();
-      const insufficient = Boolean(data.insufficient_samples || impact.insufficient_samples) ||
-        verdictRaw === "insufficient_data" || verdictRaw === "insufficient_samples";
       if (insufficient) {
         const warn = add(root, "p", t("insufficient"), "notice");
         warn.dataset.tone = "warn";
@@ -294,11 +295,13 @@ async function mount(root, {read, t, onCleanup}) {
 
     // kind === "diagnosis"
     const diag = data.diagnosis;
-    if (!diag || typeof diag !== "object") throw Error("invalid_diagnosis");
+    if (!isRecord(diag) || (diag.alternatives != null && !Array.isArray(diag.alternatives))) throw Error("invalid_diagnosis");
     const actionRaw = String(diag.recommended_action || "").trim();
     const alternatives = Array.isArray(diag.alternatives) ? diag.alternatives : [];
     const hasDetails = Boolean(diag.reason || diag.summary || isFiniteMetric(diag.confidence));
-    if (!actionRaw && !alternatives.length && !hasDetails) {
+    const insufficient = Boolean(data.insufficient_samples || diag.insufficient_samples) ||
+      actionRaw === "collect_more_data" || actionRaw === "insufficient_data";
+    if (!insufficient && !actionRaw && !alternatives.length && !hasDetails) {
       statusEl.dataset.analysisState = "empty";
       statusEl.textContent = t("empty");
       return;
@@ -308,8 +311,6 @@ async function mount(root, {read, t, onCleanup}) {
     statusEl.hidden = true;
     add(root, "p", t("kindDiagnosis"), "sub");
 
-    const insufficient = Boolean(data.insufficient_samples || diag.insufficient_samples) ||
-      actionRaw === "collect_more_data" || actionRaw === "insufficient_data";
     if (insufficient) {
       const warn = add(root, "p", t("insufficient"), "notice");
       warn.dataset.tone = "warn";
