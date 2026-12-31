@@ -52,5 +52,7 @@
   "cost.pagePrev": "Previous",
   "cost.pageNext": "Next",
   "cost.pageInfo": "Page {0} / {1} ({2} total)",
-  "cost.pageSizeLabel": "Show"
+  "cost.pageSizeLabel": "Show",
+  "cost.noRunsBadge": "No runs",
+  "cost.activeSeatsEmpty": "No active companions in this workspace."
 }

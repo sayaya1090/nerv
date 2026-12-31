@@ -412,7 +412,7 @@
     inbox: /^(node\.catalog|decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue|scheduler|routine)\.|^stream\.output$/,
     agents: /^(delegate|seat|cell|gate|hill|case|scheduler|routine|issue|release)\.|^stream\.output$/, seats: /^(seat|node\.catalog|dossier|reflection|dream|routine|case)\.|^stream\.output$/,
     hub: /^artifact\./, releases: /^(release|issue|feedback)\./,
-    cost: /^(cell|gate|decision|case|release)\./, settings: /^(connector|seat)\./
+    cost: /^(cell|gate|decision|case|release|seat)\./, settings: /^(connector|seat)\./
   };
   const isRelevant = e => e.type !== "stream.output" && (e.type==="node.catalog.changed" || /^decision\./.test(e.type) || Boolean(relevantTo[lastMenuId]?.test(e.type)));
   if (rx) {
