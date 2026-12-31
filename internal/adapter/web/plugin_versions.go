@@ -318,7 +318,9 @@ func (s *Server) prepareRelease(w http.ResponseWriter, r *http.Request, ws strin
 		return true
 	}
 	s.settingsMu.Unlock()
-	healthy := probeRelease(ctx, target)
+	started := time.Now()
+	healthy := probeRelease(pluginruntime.WithPreflight(ctx), target)
+	log.Printf("WASI preflight action=%s manifest=%s healthy=%t elapsed=%s", cmd.Action, target.external.manifestHash, healthy, time.Since(started))
 	s.settingsMu.Lock()
 	if !healthy {
 		if cmd.Action == "rollback" {
