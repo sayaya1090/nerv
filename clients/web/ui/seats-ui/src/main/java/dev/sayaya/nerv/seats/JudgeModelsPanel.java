@@ -398,7 +398,7 @@ final class JudgeModelsPanel {
     }
 
 
-    void renderOrgImpactPanel(String scopeKey) {
+    void renderOrgImpactPanel(String scopeKey, JSONObject payload) {
         HTMLElement section = add(root(), "section", "");
         section.className = "flow-panel org-impact-panel";
         HTMLElement head = add(section, "header", "");
@@ -423,20 +423,20 @@ final class JudgeModelsPanel {
                 .subscribe(json -> {
                     host.lastOrgImpactKey = scopeKey;
                     host.lastOrgImpact = parse(json);
-                    renderOrgImpactBody(body, host.lastOrgImpact);
+                    renderOrgImpactBody(body, payload, host.lastOrgImpact);
                 }));
         Runnable fetchImpact = () -> impactReload$.next(1);
         refreshBtn.addEventListener("click", e -> fetchImpact.run());
 
         if (!scopeKey.equals(host.lastOrgImpactKey) || host.lastOrgImpact == null) {
-            renderOrgImpactBody(body, null);
+            renderOrgImpactBody(body, payload, null);
             fetchImpact.run();
         } else {
-            renderOrgImpactBody(body, host.lastOrgImpact);
+            renderOrgImpactBody(body, payload, host.lastOrgImpact);
         }
     }
 
-    private void renderOrgImpactBody(HTMLElement body, JSONObject data) {
+    private void renderOrgImpactBody(HTMLElement body, JSONObject payload, JSONObject data) {
         body.innerHTML = "";
         if (data == null || data.size() == 0) {
             add(body, "p", Labels.t("seats.impactEmpty", "완료된 프로비저닝 이력이 아직 없어 전후 효과를 비교할 수 없습니다.")).className = "org-impact-empty";
@@ -464,7 +464,7 @@ final class JudgeModelsPanel {
         HTMLElement vBadge = add(metaRow, "small", verdictLbl);
         vBadge.setAttribute("data-tone", tone);
         if (target != null && !str(target, "seat_id").isEmpty()) {
-            add(metaRow, "span", str(target, "seat_id") + " · " + str(target, "provision_id")).className = "panel-sub";
+            add(metaRow, "span", seatDisplayName(payload, str(target, "seat_id")) + " · " + str(target, "provision_id")).className = "panel-sub";
         }
         if (!recSummary.isEmpty()) {
             HTMLElement recBox = add(body, "div", recSummary);

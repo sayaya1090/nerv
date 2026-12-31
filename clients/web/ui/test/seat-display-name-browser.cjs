@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
-const DEMO_DIR = path.resolve(__dirname, '../demo/dist');
+const DEMO_DIR = path.resolve(__dirname, '../build/e2e-demo');
 const BUILD_DIR = path.resolve(__dirname, '../build/console');
 const RAW_SEAT_ID = 'seat-kip3liy5pcwvjxomukngkt526k';
 const DISPLAY_NAME = '조직분석 컴패니언';
@@ -177,13 +177,7 @@ async function main() {
 
       // 1. /inbox: proposal editor dropdown, summary companion label, org proposal role delta
       await page.goto(url + '/inbox', { waitUntil: 'domcontentloaded' });
-      const demoBtn = page.locator('[data-demo-role="admin"], .demo-role-card').first();
-      if (await demoBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
-        await demoBtn.click();
-      } else {
-        const koBtn = page.getByText('관리자로 체험', { exact: true });
-        if (await koBtn.isVisible({ timeout: 2000 }).catch(() => false)) await koBtn.click();
-      }
+      await page.getByText('관리자로 체험', { exact: true }).click({ timeout: 5000 });
       await page.locator('[data-org-proposal-id="ORG-PROP-1458"]').waitFor({ timeout: 10000 });
 
       const inboxChecks = await page.evaluate(({ RAW }) => {

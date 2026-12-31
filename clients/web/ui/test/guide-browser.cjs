@@ -39,10 +39,21 @@ async function open(browser, id, mobile=false, viewer=false, release=null) {
         return Response.json({contract_version:1,zone:"secure",workspace_id,revision:"guide-test",
           packages:[{id:"document-approval",version:"1.0.0",actions:[]}]});
       }
+      // The demo filters detail requests by ID before the fixture can rename the release.
+      const seedId="REL-2026.12.01";
+      const detailId=release?.release_id || seedId;
+      const read=!viewer && (init.method || "GET")==="GET";
+      const detail=read && path.endsWith("/api/releases/"+encodeURIComponent(detailId));
+      const seatDetail=read && path.endsWith("/api/seats/"+encodeURIComponent(id));
+      if (seatDetail || (detail && detailId!==seedId)) {
+        const url=new URL(input,location.href);
+        url.pathname=path.slice(0,path.lastIndexOf("/")+1)+(seatDetail ? "orders-api" : seedId);
+        input=url.href;
+      }
       const res=await fetchDemo(input,init);
-      if (!viewer && path.endsWith("/api/releases")) {
+      if (!viewer && (detail || path.endsWith("/api/releases"))) {
         const body=await res.json();
-        const row=body.releases.find(r=>r.release.release_id==="REL-2026.12.01");
+        const row=body.releases.find(r=>r.release.release_id===seedId);
         row.release.target_ids=["orders-staging","orders-api"];
         if (release) {
           Object.assign(row.release, release);
@@ -55,9 +66,13 @@ async function open(browser, id, mobile=false, viewer=false, release=null) {
         row.deploy_approval_approved=false;
         return Response.json(body);
       }
-      if (!viewer && path.endsWith("/api/seats")) {
+      if (read && (seatDetail || path.endsWith("/api/seats"))) {
         const body=await res.json();
-        body.seats.push({...body.seats[0],seat_id:id});
+        const seed=body.seats.find(s=>s.seat_id==="orders-api");
+        if (!seed) return Response.json(body);
+        const seat={...seed,seat_id:id,display_name:"조직 분석"};
+        if (seatDetail) body.seats=[seat];
+        else body.seats.push(seat);
         return Response.json(body);
       }
       return res;
@@ -205,6 +220,7 @@ async function run(){
       assert.ok(new URL(page.url()).pathname.endsWith(route+"/edit"));
       assert.equal(await page.locator('[data-seat-hub-panel="config"] details[open][data-seat-editor]').count(),1);
       assert.equal(await page.locator("details[open][data-guide-companion]").getAttribute("data-guide-companion"),id);
+      assert.equal(await page.locator("details[open][data-guide-companion] .seat-switch-id").evaluate(el=>el.value),"조직 분석");
       for(const [selector,value] of Object.entries(fields)){
         const host=page.locator("md-outlined-text-field"+selector.split(" ")[0]);
         assert.equal(await host.count(),1);

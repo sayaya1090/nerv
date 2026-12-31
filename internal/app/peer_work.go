@@ -240,7 +240,7 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 	case "seat_instructions":
 		return g.svc.seatInstructions(ctx, g.owner)
 	case "team_roles":
-		return g.svc.TeamRoles(g.owner.Zone)
+		return g.svc.displayTeamRoles(g.owner.Zone, seats)
 	case "list_peers":
 		roster, e := g.svc.TeamRoles(g.owner.Zone)
 		if e != nil {
@@ -256,6 +256,7 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 			if eligible(st) && !g.svc.IsSeatProvisionIncomplete(ctx, st.Zone, id) {
 				peers = append(peers, map[string]any{
 					"type":             "local",
+					"display_name":     st.DisplayName,
 					"seat":             id,
 					"repo":             st.RepoID,
 					"responsibilities": roster.duties(id),

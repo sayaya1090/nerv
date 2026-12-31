@@ -2,6 +2,8 @@
   "name": "nerv-console-browser-test",
   "private": true,
   "scripts": {
+    "pretest": "npm run pretest:e2e",
+    "pretest:e2e": "node ../demo/build-demo.mjs ../build/console ../build/e2e-demo && node companion-order-e2e.cjs",
     "test": "node dashboard.cjs && node dock-stream.cjs && node e2e-console-regressions.cjs && node e2e-uncovered-screens.cjs && node inbox-drawer-layout.cjs && node mobile-actions.cjs && node work-navigation.cjs && node companion-order-banner-layout-browser.cjs && node companion-edit-label-browser.cjs && node cost-grid-cold-start-browser.cjs && node release-plan-progress.cjs && node seat-display-name-browser.cjs && node background-ops-layout.cjs && node console.cjs",
     "test:e2e": "node dashboard.cjs && node dock-stream.cjs && node e2e-console-regressions.cjs && node e2e-uncovered-screens.cjs && node inbox-drawer-layout.cjs && node mobile-actions.cjs && node work-navigation.cjs && node companion-order-banner-layout-browser.cjs && node companion-edit-label-browser.cjs && node cost-grid-cold-start-browser.cjs && node release-plan-progress.cjs && node seat-display-name-browser.cjs && node background-ops-layout.cjs"
   },

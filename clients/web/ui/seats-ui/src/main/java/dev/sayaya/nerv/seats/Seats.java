@@ -235,7 +235,7 @@ public class Seats implements EntryPoint {
                 orderedCardEls.add(cardEl);
             }
         }
-        syncSeatCardsOrderDom(orderedCardEls);
+        syncSeatCardsOrderDom(orderedCardEls, payload);
         if (totalSeats > 0 || canManageSeats || canManageNode) {
             elemental2.dom.Element bar = DomGlobal.document.getElementById("seats-filter-bar");
             if (bar instanceof HTMLElement) {
@@ -468,7 +468,7 @@ public class Seats implements EntryPoint {
         }
     }
 
-    private void syncSeatCardsOrderDom(List<HTMLElement> orderedCardEls) {
+    private void syncSeatCardsOrderDom(List<HTMLElement> orderedCardEls, JSONObject payload) {
         if (orderedCardEls == null || orderedCardEls.isEmpty()) return;
         elemental2.dom.Element prevActive = DomGlobal.document.activeElement;
         boolean activeInsideCards = false;
@@ -575,7 +575,7 @@ public class Seats implements EntryPoint {
                 upBtn.setAttribute("type", "button");
                 upBtn.className = "workload-order-btn seat-order-btn";
                 upBtn.setAttribute("data-order-action", "up");
-                upBtn.setAttribute("aria-label", Labels.t("agents.workloadOrderMoveUp", "{0} 위로 이동", seatId));
+                upBtn.setAttribute("aria-label", Labels.t("agents.workloadOrderMoveUp", "{0} 위로 이동", seatDisplayName(payload, seatId)));
                 upBtn.addEventListener("click", evt -> {
                     evt.preventDefault();
                     evt.stopPropagation();
@@ -585,7 +585,7 @@ public class Seats implements EntryPoint {
                 downBtn.setAttribute("type", "button");
                 downBtn.className = "workload-order-btn seat-order-btn";
                 downBtn.setAttribute("data-order-action", "down");
-                downBtn.setAttribute("aria-label", Labels.t("agents.workloadOrderMoveDown", "{0} 아래로 이동", seatId));
+                downBtn.setAttribute("aria-label", Labels.t("agents.workloadOrderMoveDown", "{0} 아래로 이동", seatDisplayName(payload, seatId)));
                 downBtn.addEventListener("click", evt -> {
                     evt.preventDefault();
                     evt.stopPropagation();

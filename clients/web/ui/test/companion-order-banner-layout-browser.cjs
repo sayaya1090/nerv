@@ -5,8 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
-const DEMO_DIR = path.resolve(__dirname, '../demo/dist');
-const BUILD_DIR = path.resolve(__dirname, '../build/console');
+const DEMO_DIR = path.resolve(__dirname, '../build/e2e-demo');
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -70,8 +69,8 @@ async function assertBannerGeometry(page, label, isDesktop) {
 }
 
 async function main() {
-  const rootDir = fs.existsSync(path.join(DEMO_DIR, 'index.html')) ? DEMO_DIR : BUILD_DIR;
-  const { server, url } = await startStaticServer(rootDir);
+  assert.ok(fs.existsSync(path.join(DEMO_DIR, 'index.html')), 'Run npm run pretest:e2e first');
+  const { server, url } = await startStaticServer(DEMO_DIR);
   const browser = await chromium.launch({ headless: true });
   const mockSrc = fs.readFileSync(path.resolve(__dirname, '../demo/demo-mock.js'), 'utf8');
   const measurements = [];
@@ -106,9 +105,7 @@ async function main() {
       // Cold-start directly to /companions
       await page.goto(url + '/companions', { waitUntil: 'domcontentloaded' });
       const demoBtn = page.getByText('관리자로 체험', { exact: true });
-      if (await demoBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
-        await demoBtn.click();
-      }
+      await demoBtn.click({ timeout: 5000 });
       await page.locator('[data-seat-card]').first().waitFor({ timeout: 10000 });
       await page.locator('#seats-order-banner[data-order-banner-mode="browser_only"]').waitFor({ timeout: 8000 });
 
@@ -119,7 +116,13 @@ async function main() {
             if (typeof window.NervConsole?.setTheme === 'function') window.NervConsole.setTheme(theme);
             else document.documentElement.dataset.theme = theme;
           }, { lg, theme });
-          await page.waitForTimeout(120);
+          // Staggered entrance transforms move adjacent cards by different amounts.
+          await page.waitForFunction(() => {
+            const cards = document.querySelectorAll('[data-seat-card]');
+            return cards.length >= 2 && [...cards].every(card =>
+              !card.classList.contains('nerv-card-entering') &&
+              card.getAnimations().every(animation => animation.playState !== 'running'));
+          }, null, { timeout: 8000 });
           const geo = await assertBannerGeometry(page, `${vp.name}/${lg}/${theme}`, vp.isDesktop);
           measurements.push({
             vp: vp.name, lg, theme,
