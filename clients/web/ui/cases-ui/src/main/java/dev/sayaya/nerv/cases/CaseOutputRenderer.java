@@ -208,9 +208,11 @@ final class CaseOutputRenderer {
             displayed++;
             String key = str(ar, "run_id");
             String arSessTitle = host.resolveCaseSessionTitle(str(ar, "seat_id"), str(ar, "session_id"), "");
+            String liveUpdatedAt = str(ar, "updated_at").trim();
+            if (liveUpdatedAt.isEmpty()) liveUpdatedAt = str(ar, "started_at").trim();
             HTMLElement item = panelAt(outputList, "live/" + (key.isEmpty() ? i : key), () -> renderLiveOutput(ar, reqSum, reqFull),
                     fields(ar, "seat_id", "delegate", "task_id", "session_id", "mode", "waiting_for_peers", "compacting", "compaction_note", "started_at"), arSessTitle, reqSum, reqFull);
-            updateLiveOutput(item, rawOut, str(ar, "started_at"));
+            updateLiveOutput(item, rawOut, str(ar, "started_at"), liveUpdatedAt);
         }
 
         int shown = 0;
@@ -282,6 +284,10 @@ final class CaseOutputRenderer {
         } else {
             add(meta, "small", bool(ar, "waiting_for_peers") ? Labels.t("cases.peerWait", "동료 응답 대기") : Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
         }
+        HTMLElement updatedTimeEl = add(meta, "time", "");
+        updatedTimeEl.className = "case-live-updated-at";
+        updatedTimeEl.setAttribute("data-live-updated-at", "");
+        updatedTimeEl.setAttribute("hidden", "");
         if ((Cases.currentGateway.canOperate() || Cases.currentGateway.canManage()) && !str(ar, "run_id").isEmpty() && !"pipeline".equals(str(ar, "mode"))) {
             String runId = str(ar, "run_id");
             String caseId = str(ar, "case_id");
@@ -310,8 +316,30 @@ final class CaseOutputRenderer {
         bindOutputExpandToggle(item, exp);
     }
 
-    void updateLiveOutput(HTMLElement item, String text, String startedAtIso) {
+    static String formatIsoUpdateStamp(String iso) {
+        String s = iso == null ? "" : iso.trim();
+        if (s.length() >= 19 && s.charAt(10) == 'T') {
+            String base = s.substring(0, 10) + " " + s.substring(11, 19);
+            return s.endsWith("Z") ? (base + " UTC") : base;
+        }
+        return s;
+    }
+
+    void updateLiveOutput(HTMLElement item, String text, String startedAtIso, String updatedAtIso) {
         String clean = text == null ? "" : text.trim();
+        HTMLElement updatedEl = (HTMLElement) item.querySelector(".case-live-updated-at");
+        if (updatedEl != null) {
+            String rawIso = updatedAtIso == null ? "" : updatedAtIso.trim();
+            if (!rawIso.isEmpty()) {
+                updatedEl.setAttribute("datetime", rawIso);
+                updatedEl.setAttribute("data-live-updated-at", rawIso);
+                updatedEl.textContent = Labels.t("cases.liveUpdatedAt", "갱신") + " " + formatIsoUpdateStamp(rawIso);
+                updatedEl.removeAttribute("hidden");
+            } else {
+                updatedEl.textContent = "";
+                updatedEl.setAttribute("hidden", "");
+            }
+        }
         HTMLElement liveEl = (HTMLElement) item.querySelector(":scope > .agent-live-activity");
         HTMLElement tailEl = (HTMLElement) item.querySelector(":scope > .agent-output-tail");
         HTMLDetailsElement exp = (HTMLDetailsElement) item.querySelector(":scope > details.agent-response-expand");
