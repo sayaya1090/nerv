@@ -200,7 +200,7 @@ func (s *Server) clonePluginData(ctx context.Context, oldRoot string, fingerprin
 func probeRelease(ctx context.Context, p registeredPackage) bool {
 	m := p.external.manifest
 	request := map[string]any{"contract_version": 1, "id": m.ID, "version": m.Version, "operation": "read", "workspace": map[string]string{"id": "preflight", "name": "Preflight"}, "cases": []any{}, "grants": m.Permissions}
-	if m.ID == couplingID {
+	if p.providesCoupling() {
 		request["payload"] = couplingProjection{1, [][]int{}}
 	}
 	raw, _ := json.Marshal(request)
@@ -209,7 +209,7 @@ func probeRelease(ctx context.Context, p registeredPackage) bool {
 	if err != nil || json.Unmarshal(out, &reply) != nil || reply.Contract != 1 || reply.RequestID != "" || len(reply.Data) == 0 || len(reply.Writes) != 0 {
 		return false
 	}
-	if m.ID == couplingID {
+	if p.providesCoupling() {
 		_, err = decodeCoupling(reply.Data, nil, couplingProjection{}, nil)
 		return err == nil
 	}
