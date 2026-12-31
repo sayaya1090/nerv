@@ -52,12 +52,3 @@ func TestNoPartialResult(t *testing.T) {
 		}
 	}
 }
-
-func TestAnalysisRequiresGrant(t *testing.T) {
-	p := Plugin{ID: "ext-demo", Version: "1.0.0", Permissions: []string{"workspace.read", "org.analysis.read"}, Read: func(*Host, json.RawMessage) (any, error) { t.Fatal("read called without grant"); return nil, nil }}
-	b, _ := json.Marshal(request{Contract: 1, ID: p.ID, Version: p.Version, Workspace: Workspace{ID: "test"}, Operation: "read", Grants: []string{"workspace.read"}})
-	var out bytes.Buffer
-	if err := p.Serve(bytes.NewReader(b), &out); err != ErrDenied || out.Len() != 0 {
-		t.Fatal(err, out.String())
-	}
-}

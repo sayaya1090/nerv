@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -12,7 +13,6 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
-	org "github.com/sayaya1090/nerv/sdk/organalysis"
 )
 
 const (
@@ -20,6 +20,8 @@ const (
 	orgProvisionCompletedEventType = "org.provision.completed"
 	defaultOrgImpactWindowDays     = 30
 	defaultOrgImpactMinSamples     = 3
+	orgImpactVolumeShiftThreshold  = 0.50
+	orgImpactDifficultyShiftThresh = 0.50
 )
 
 // WithSpecializedSessionStatsProvider registers an optional harness provider (e.g. MAGI)
@@ -33,13 +35,12 @@ func (s *Service) WithSpecializedSessionStatsProvider(p port.SpecializedSessionS
 
 // OrgImpactRequest scopes a read-only before/after provisioning impact evaluation.
 type OrgImpactRequest struct {
-	Analysis    OrgAnalyzer `json:"-"`
-	Zone        zone.Zone   `json:"zone"`
-	WorkspaceID string      `json:"workspace_id,omitempty"`
-	ProvisionID string      `json:"provision_id,omitempty"`
-	WindowDays  int         `json:"window_days,omitempty"`
-	MinSamples  int         `json:"min_samples,omitempty"`
-	Now         time.Time   `json:"-"`
+	Zone        zone.Zone `json:"zone"`
+	WorkspaceID string    `json:"workspace_id,omitempty"`
+	ProvisionID string    `json:"provision_id,omitempty"`
+	WindowDays  int       `json:"window_days,omitempty"`
+	MinSamples  int       `json:"min_samples,omitempty"`
+	Now         time.Time `json:"-"`
 }
 
 // OrgImpactProvisionSummary identifies a completed provisioning anchor in the global ledger.
@@ -72,8 +73,25 @@ type OrgImpactMetrics struct {
 }
 
 // OrgImpactDelta records before-to-after changes (negative means reduction/improvement).
-type OrgImpactDelta = org.OrgImpactDelta
-type OrgImpactConfounder = org.OrgImpactConfounder
+type OrgImpactDelta struct {
+	AvgExecWaitDeltaMS         *float64 `json:"avg_exec_wait_delta_ms"`
+	AvgExecWaitDeltaPct        *float64 `json:"avg_exec_wait_delta_pct"`
+	CostPerCompletedDeltaUSD   *float64 `json:"cost_per_completed_case_delta_usd"`
+	CostPerCompletedDeltaPct   *float64 `json:"cost_per_completed_case_delta_pct"`
+	TokensPerCompletedDelta    *float64 `json:"tokens_per_completed_case_delta"`
+	TokensPerCompletedDeltaPct *float64 `json:"tokens_per_completed_case_delta_pct"`
+	ReworkRateDelta            *float64 `json:"rework_rate_delta"`
+	HandoffRoundTripsDelta     *int     `json:"handoff_round_trips_delta"`
+	OperatorInterventionsDelta *int     `json:"operator_interventions_delta"`
+}
+
+// OrgImpactConfounder flags factors that affect causal interpretation of before/after changes.
+type OrgImpactConfounder struct {
+	Kind     string         `json:"kind"`     // model_or_harness_changed | volume_shift | low_sample_size | difficulty_shift
+	Severity string         `json:"severity"` // warn | info
+	Summary  string         `json:"summary"`
+	Details  map[string]any `json:"details,omitempty"`
+}
 
 // OrgImpactReport is the deterministic, 0-LLM output of GET /api/telemetry/org-impact.
 type OrgImpactReport struct {
@@ -205,6 +223,7 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 	supported, specStats := s.collectSpecializedSessionStats(ctx, req.Zone, wsID, statsSeats, statsSince, statsUntil)
 	report.SpecializedStatsSupported = supported
 	report.SpecializedSessions = specStats
+	report.ReaderAdvice = readerAdvice(specStats, minSamples, nil)
 
 	if target == nil {
 		report.RecommendationSummary = "완료된 에이전트 구성 변경(프로비저닝) 이력이 아직 없어 전후 효과를 비교할 수 없습니다."
@@ -221,7 +240,9 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 		afterEnd = now
 	}
 
-	var before, after []caseImpactObs
+	beforeAcc := newImpactPeriodAccumulator(beforeStart, beforeEnd)
+	afterAcc := newImpactPeriodAccumulator(afterStart, afterEnd)
+
 	// Build confirmed (repo_id, area) -> case_id index from ComputeOrgCoupling (0 LLM calls)
 	// so before/after impact evaluation strictly compares cases in the same target area.
 	confirmedCaseAreas := map[string]map[string]bool{}
@@ -303,31 +324,35 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 			continue
 		}
 		if !obs.anchorTS.Before(beforeStart) && obs.anchorTS.Before(beforeEnd) {
-			before = append(before, obs)
+			beforeAcc.add(obs)
 		} else if !obs.anchorTS.Before(afterStart) && !obs.anchorTS.After(afterEnd) {
-			after = append(after, obs)
+			afterAcc.add(obs)
 		}
 	}
 
-	if req.Analysis == nil || req.Zone != zone.Secure || wsID == "" {
-		return OrgImpactReport{}, ErrCapabilityDenied
+	beforeMetrics := beforeAcc.finalize()
+	afterMetrics := afterAcc.finalize()
+	delta := computeImpactDelta(beforeMetrics, afterMetrics)
+	confounders := detectImpactConfounders(beforeMetrics, afterMetrics, beforeAcc, afterAcc, minSamples)
+	verdict, rec, summary := classifyImpactVerdict(beforeMetrics, afterMetrics, delta, confounders)
+
+	report.Before = &beforeMetrics
+	report.After = &afterMetrics
+	report.Delta = &delta
+	report.Confounders = confounders
+	report.Verdict = verdict
+	if len(confounders) == 0 && beforeMetrics.CompletedCases >= minSamples && afterMetrics.CompletedCases >= minSamples && !afterStart.Before(statsSince) && afterEnd.Equal(statsUntil) {
+		// Compare the same after period and seat. The visible rolling totals
+		// may include observations from before the provision.
+		if target.SeatID != "" {
+			_, recent := s.collectSpecializedSessionStats(ctx, req.Zone, wsID, []string{target.SeatID}, afterStart, afterEnd)
+			if advice := readerAdvice(recent, minSamples, &delta); advice != "" {
+				report.ReaderAdvice = advice
+			}
+		}
 	}
-	var recent []port.SpecializedSessionStat
-	if !afterStart.Before(statsSince) && afterEnd.Equal(statsUntil) && target.SeatID != "" {
-		_, recent = s.collectSpecializedSessionStats(ctx, req.Zone, wsID, []string{target.SeatID}, afterStart, afterEnd)
-	}
-	result, err := runImpact(ctx, req.Analysis, before, after, minSamples, specStats, recent)
-	if err != nil {
-		return OrgImpactReport{}, err
-	}
-	report.Before = restoreMetrics(result.Before, before, beforeStart, beforeEnd)
-	report.After = restoreMetrics(result.After, after, afterStart, afterEnd)
-	report.Delta = &result.Delta
-	report.Confounders = result.Confounders
-	report.Verdict = result.Verdict
-	report.ReaderAdvice = result.Advice
-	report.Recommendation = result.Recommendation
-	report.RecommendationSummary = result.Summary
+	report.Recommendation = rec
+	report.RecommendationSummary = summary
 	return report, nil
 }
 
@@ -755,4 +780,342 @@ func observeCaseForImpact(c *caseflow.Case, events []ledger.Event, repoBoundarie
 	}
 	slices.Sort(obs.harnesses)
 	return obs
+}
+
+type impactPeriodAccumulator struct {
+	start                 time.Time
+	end                   time.Time
+	totalCases            int
+	completedCases        int
+	waitSumMS             float64
+	waitCount             int
+	completedCostSum      float64
+	completedCostCount    int
+	completedTokensSum    float64
+	completedTokensCount  int
+	evaluatedCases        int
+	reworkedCases         int
+	handoffRoundTrips     int
+	operatorInterventions int
+	maxCostSum            float64
+	maxCostCount          int
+	models                map[string]bool
+	harnesses             map[string]bool
+	caseRefs              []string
+}
+
+func newImpactPeriodAccumulator(start, end time.Time) *impactPeriodAccumulator {
+	return &impactPeriodAccumulator{
+		start:     start,
+		end:       end,
+		models:    map[string]bool{},
+		harnesses: map[string]bool{},
+	}
+}
+
+func (a *impactPeriodAccumulator) add(obs caseImpactObs) {
+	a.totalCases++
+	a.caseRefs = append(a.caseRefs, obs.caseID)
+	if obs.completed {
+		a.completedCases++
+		if obs.hasCost {
+			a.completedCostSum += obs.costUSD
+			a.completedCostCount++
+		}
+		if obs.hasTokens {
+			a.completedTokensSum += float64(obs.tokens)
+			a.completedTokensCount++
+		}
+	}
+	if obs.hasWait {
+		a.waitSumMS += obs.execWaitMS
+		a.waitCount++
+	}
+	if obs.evaluated {
+		a.evaluatedCases++
+		if obs.reworked {
+			a.reworkedCases++
+		}
+	}
+	a.handoffRoundTrips += obs.handoffRoundTrips
+	a.operatorInterventions += obs.operatorInterventions
+	if obs.maxCostUSD > 0 {
+		a.maxCostSum += obs.maxCostUSD
+		a.maxCostCount++
+	}
+	for _, m := range obs.models {
+		a.models[m] = true
+	}
+	for _, h := range obs.harnesses {
+		a.harnesses[h] = true
+	}
+}
+
+func (a *impactPeriodAccumulator) avgMaxCost() (float64, bool) {
+	if a.maxCostCount == 0 {
+		return 0, false
+	}
+	return a.maxCostSum / float64(a.maxCostCount), true
+}
+
+func (a *impactPeriodAccumulator) finalize() OrgImpactMetrics {
+	m := OrgImpactMetrics{
+		PeriodStart:    a.start,
+		PeriodEnd:      a.end,
+		TotalCases:     a.totalCases,
+		CompletedCases: a.completedCases,
+		CaseRefs:       slices.Clone(a.caseRefs),
+	}
+	slices.Sort(m.CaseRefs)
+	if a.waitCount > 0 {
+		v := round2(a.waitSumMS / float64(a.waitCount))
+		m.AvgExecWaitMS = &v
+	}
+	if a.completedCostCount > 0 {
+		v := round4(a.completedCostSum / float64(a.completedCostCount))
+		m.CostPerCompletedUSD = &v
+	}
+	if a.completedTokensCount > 0 {
+		v := round2(a.completedTokensSum / float64(a.completedTokensCount))
+		m.TokensPerCompletedCase = &v
+	}
+	if a.evaluatedCases > 0 {
+		v := round4(float64(a.reworkedCases) / float64(a.evaluatedCases))
+		m.ReworkRate = &v
+	}
+	if a.totalCases > 0 {
+		h := a.handoffRoundTrips
+		o := a.operatorInterventions
+		m.HandoffRoundTrips = &h
+		m.OperatorInterventions = &o
+	}
+	for k := range a.models {
+		m.ModelsObserved = append(m.ModelsObserved, k)
+	}
+	slices.Sort(m.ModelsObserved)
+	for k := range a.harnesses {
+		m.HarnessesObserved = append(m.HarnessesObserved, k)
+	}
+	slices.Sort(m.HarnessesObserved)
+	return m
+}
+
+func computeImpactDelta(before, after OrgImpactMetrics) OrgImpactDelta {
+	var d OrgImpactDelta
+	if before.AvgExecWaitMS != nil && after.AvgExecWaitMS != nil {
+		diff := round2(*after.AvgExecWaitMS - *before.AvgExecWaitMS)
+		d.AvgExecWaitDeltaMS = &diff
+		if *before.AvgExecWaitMS > 0 {
+			pct := round4(diff / *before.AvgExecWaitMS)
+			d.AvgExecWaitDeltaPct = &pct
+		}
+	}
+	if before.CostPerCompletedUSD != nil && after.CostPerCompletedUSD != nil {
+		diff := round4(*after.CostPerCompletedUSD - *before.CostPerCompletedUSD)
+		d.CostPerCompletedDeltaUSD = &diff
+		if *before.CostPerCompletedUSD > 0 {
+			pct := round4(diff / *before.CostPerCompletedUSD)
+			d.CostPerCompletedDeltaPct = &pct
+		}
+	}
+	if before.TokensPerCompletedCase != nil && after.TokensPerCompletedCase != nil {
+		diff := round2(*after.TokensPerCompletedCase - *before.TokensPerCompletedCase)
+		d.TokensPerCompletedDelta = &diff
+		if *before.TokensPerCompletedCase > 0 {
+			pct := round4(diff / *before.TokensPerCompletedCase)
+			d.TokensPerCompletedDeltaPct = &pct
+		}
+	}
+	if before.ReworkRate != nil && after.ReworkRate != nil {
+		diff := round4(*after.ReworkRate - *before.ReworkRate)
+		d.ReworkRateDelta = &diff
+	}
+	if before.HandoffRoundTrips != nil && after.HandoffRoundTrips != nil {
+		diff := *after.HandoffRoundTrips - *before.HandoffRoundTrips
+		d.HandoffRoundTripsDelta = &diff
+	}
+	if before.OperatorInterventions != nil && after.OperatorInterventions != nil {
+		diff := *after.OperatorInterventions - *before.OperatorInterventions
+		d.OperatorInterventionsDelta = &diff
+	}
+	return d
+}
+
+func detectImpactConfounders(before, after OrgImpactMetrics, bAcc, aAcc *impactPeriodAccumulator, minSamples int) []OrgImpactConfounder {
+	out := []OrgImpactConfounder{}
+	if len(before.ModelsObserved) > 0 && len(after.ModelsObserved) > 0 && !slices.Equal(before.ModelsObserved, after.ModelsObserved) {
+		out = append(out, OrgImpactConfounder{
+			Kind:     "model_or_harness_changed",
+			Severity: "warn",
+			Summary:  fmt.Sprintf("적용 전후 사용 모델이 변경되었습니다 (%s → %s).", strings.Join(before.ModelsObserved, ", "), strings.Join(after.ModelsObserved, ", ")),
+			Details: map[string]any{
+				"before_models": before.ModelsObserved,
+				"after_models":  after.ModelsObserved,
+			},
+		})
+	} else if len(before.HarnessesObserved) > 0 && len(after.HarnessesObserved) > 0 && !slices.Equal(before.HarnessesObserved, after.HarnessesObserved) {
+		out = append(out, OrgImpactConfounder{
+			Kind:     "model_or_harness_changed",
+			Severity: "warn",
+			Summary:  fmt.Sprintf("적용 전후 실행 하네스가 변경되었습니다 (%s → %s).", strings.Join(before.HarnessesObserved, ", "), strings.Join(after.HarnessesObserved, ", ")),
+			Details: map[string]any{
+				"before_harnesses": before.HarnessesObserved,
+				"after_harnesses":  after.HarnessesObserved,
+			},
+		})
+	}
+	if before.TotalCases > 0 {
+		ratio := math.Abs(float64(after.TotalCases-before.TotalCases)) / float64(before.TotalCases)
+		if ratio >= orgImpactVolumeShiftThreshold {
+			out = append(out, OrgImpactConfounder{
+				Kind:     "volume_shift",
+				Severity: "warn",
+				Summary:  fmt.Sprintf("적용 전후 케이스 처리량이 %.0f%% 변동했습니다 (%d건 → %d건).", ratio*100, before.TotalCases, after.TotalCases),
+				Details: map[string]any{
+					"before_cases": before.TotalCases,
+					"after_cases":  after.TotalCases,
+					"shift_ratio":  round4(ratio),
+				},
+			})
+		}
+	}
+	if before.CompletedCases < minSamples || after.CompletedCases < minSamples {
+		out = append(out, OrgImpactConfounder{
+			Kind:     "low_sample_size",
+			Severity: "warn",
+			Summary:  fmt.Sprintf("완료 케이스 표본이 충분하지 않습니다 (전 %d건 / 후 %d건, 권장 최소 %d건).", before.CompletedCases, after.CompletedCases, minSamples),
+			Details: map[string]any{
+				"before_completed": before.CompletedCases,
+				"after_completed":  after.CompletedCases,
+				"min_samples":      minSamples,
+			},
+		})
+	}
+	if bAvg, okB := bAcc.avgMaxCost(); okB && bAvg > 0 {
+		if aAvg, okA := aAcc.avgMaxCost(); okA {
+			ratio := math.Abs(aAvg-bAvg) / bAvg
+			if ratio >= orgImpactDifficultyShiftThresh {
+				out = append(out, OrgImpactConfounder{
+					Kind:     "difficulty_shift",
+					Severity: "info",
+					Summary:  fmt.Sprintf("적용 전후 케이스 평균 예산(난이도)이 %.0f%% 변동했습니다 ($%.2f → $%.2f).", ratio*100, bAvg, aAvg),
+					Details: map[string]any{
+						"before_avg_max_cost_usd": round4(bAvg),
+						"after_avg_max_cost_usd":  round4(aAvg),
+					},
+				})
+			}
+		}
+	}
+	return out
+}
+
+func classifyImpactVerdict(before, after OrgImpactMetrics, delta OrgImpactDelta, confounders []OrgImpactConfounder) (verdict, recommendation, summary string) {
+	lowSample := false
+	for _, c := range confounders {
+		if c.Kind == "low_sample_size" {
+			lowSample = true
+		}
+	}
+	improved := 0
+	regressed := 0
+	if delta.AvgExecWaitDeltaMS != nil {
+		if *delta.AvgExecWaitDeltaMS < 0 {
+			improved++
+		} else if *delta.AvgExecWaitDeltaMS > 0 {
+			regressed++
+		}
+	}
+	if delta.CostPerCompletedDeltaUSD != nil {
+		if *delta.CostPerCompletedDeltaUSD < 0 {
+			improved++
+		} else if *delta.CostPerCompletedDeltaUSD > 0 {
+			regressed++
+		}
+	}
+	if delta.TokensPerCompletedDelta != nil {
+		if *delta.TokensPerCompletedDelta < 0 {
+			improved++
+		} else if *delta.TokensPerCompletedDelta > 0 {
+			regressed++
+		}
+	}
+	if delta.ReworkRateDelta != nil {
+		if *delta.ReworkRateDelta < 0 {
+			improved++
+		} else if *delta.ReworkRateDelta > 0 {
+			regressed++
+		}
+	}
+	if delta.HandoffRoundTripsDelta != nil {
+		if *delta.HandoffRoundTripsDelta < 0 {
+			improved++
+		} else if *delta.HandoffRoundTripsDelta > 0 {
+			regressed++
+		}
+	}
+	if delta.OperatorInterventionsDelta != nil {
+		if *delta.OperatorInterventionsDelta < 0 {
+			improved++
+		} else if *delta.OperatorInterventionsDelta > 0 {
+			regressed++
+		}
+	}
+
+	if regressed > improved {
+		return "degraded", "review_keep_or_reassign", "적용 후 대기·비용·재작업·조율 지표가 악화되었습니다. 추가 에이전트 생성 대신 현행 유지 또는 담당 영역 재배치를 검토하세요."
+	}
+	if lowSample || improved == 0 || improved <= regressed {
+		return "inconclusive", "review_keep_or_reassign", "표본이 부족하거나 개선 효과가 불명확합니다. 추가 에이전트 생성을 보류하고 현행 유지 또는 재배치를 재검토하세요."
+	}
+	return "improved", "keep_current", "적용 후 대기·비용·재작업·조율 지표가 전반적으로 개선되었습니다."
+}
+
+func round2(v float64) float64 { return math.Round(v*100) / 100 }
+func round4(v float64) float64 { return math.Round(v*10000) / 10000 }
+
+// Keep reader advice separate from the provisioning verdict. Directory overlap
+// is a reason to check retrieval, never proof of independent change boundaries.
+func readerAdvice(rows []port.SpecializedSessionStat, minSamples int, delta *OrgImpactDelta) string {
+	runs, reused, interrupted := 0, 0, 0
+	starts := map[string]int{}
+	repeated := false
+	threshold := max(3, minSamples)
+	for _, r := range rows {
+		if r.Harness != "magi" || r.RunCount == 0 {
+			continue
+		}
+		runs += r.RunCount
+		reused += r.ReuseCount
+		interrupted += r.InterruptedCount
+		if r.CreationCount > 0 && r.InterruptedCount == 0 {
+			for _, area := range r.Areas {
+				key := r.SeatID + ":" + area
+				starts[key]++
+				if starts[key] >= threshold {
+					repeated = true
+				}
+			}
+		}
+	}
+	if runs-interrupted < threshold || interrupted*2 >= runs {
+		return ""
+	}
+	if reused*4 <= runs && repeated {
+		return "search"
+	}
+	frequent := (reused-interrupted)*2 >= runs
+	if delta != nil && delta.AvgExecWaitDeltaMS != nil {
+		wait := *delta.AvgExecWaitDeltaMS
+		if frequent && wait < 0 && delta.CostPerCompletedDeltaUSD != nil && *delta.CostPerCompletedDeltaUSD < 0 {
+			return "keep"
+		}
+		if wait > 0 && (repeated || frequent) {
+			return "review"
+		}
+	}
+	if frequent {
+		return "multi"
+	}
+	return ""
 }

@@ -137,9 +137,6 @@ test("CI checks assets before assembly and shares only the Chromium demo smoke",
 test("PR filter and gate preserve changed packages and reject missing required jobs", t => {
   const root = path.resolve(__dirname, "../../../..");
   const ci = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
-  const integration = ci.slice(ci.indexOf("  org-coupling:"), ci.indexOf("  pr-ui-test:"));
-  assert.match(integration, /needs: \[changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke\]/);
-  assert.match(integration, /!cancelled\(\).*workflow_dispatch.*outputs\.coupling/);
   const run = (job, env, stub = "") => {
     const body = ci.split("\n  " + job + ":\n")[1]
       .split("run: |\n")[1].split(/\n  \S/)[0];
@@ -158,11 +155,6 @@ test("PR filter and gate preserve changed packages and reject missing required j
     [".github/workflows/ci.yml", "", true, true],
     ["examples/ext-org-coupling/main.go.tmpl", "", false, true],
     ["examples/ext-org-coupling/ui.js", "", false, true],
-    ["examples/ext-org-analysis/main.go.tmpl", "", false, true],
-    ["examples/ext-org-analysis/ui.js", "", false, true],
-    ["internal/app/org_impact.go", "./internal/app", false, true],
-    ["internal/adapter/web/org_analysis.go", "./internal/adapter/web", false, true],
-    ["sdk/organalysis/contract.go", "./sdk/organalysis", false, true],
     ["sdk/pluginmanifest/manifest.go", "./sdk/pluginmanifest", false, true],
     ["internal/adapter/pluginruntime/worker.go", "./internal/adapter/pluginruntime", false, true],
     ["internal/app/org_coupling.go", "./internal/app", false, true],
@@ -195,86 +187,4 @@ test("CI defers every browser-dependent test file exactly once", () => {
     name.endsWith(".test.cjs") && /\bt\.skip\(/.test(fs.readFileSync(path.join(__dirname, name), "utf8")));
   assert.deepEqual([...files, matrix].sort(), browserFiles.sort());
   assert.ok(fs.readFileSync(path.resolve(__dirname, "../../../../scripts/verify-package-isolation.py"), "utf8").includes(matrix));
-});
-
-test("organization QA requires every release file and lifecycle state", t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "org-qa-"));
-  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-  const script = path.resolve(__dirname, "../../../../examples/ext-org-analysis/qa.sh");
-  const files = ["core.test", "race.test", "SOURCE"];
-  const candidate = "a".repeat(40);
-  fs.writeFileSync(path.join(root, "SOURCE"), candidate + " " + "b".repeat(64) + "\n");
-  for (const prefix of ["", "analysis/"]) {
-    for (const version of ["1.0.0", "1.1.0"]) {
-      const dir = prefix + version + "/dist";
-      fs.mkdirSync(path.join(root, dir), {recursive: true});
-      for (const file of ["artifact.bin", "manifest.json"]) {
-        files.push(dir + "/" + file);
-        fs.writeFileSync(path.join(root, dir, file), version);
-      }
-    }
-  }
-  const states = "absent coupling_only active updated rollback failure analysis_only disabled removed restarted";
-  for (const binary of files.slice(0, 2)) fs.writeFileSync(path.join(root, binary), `#!/bin/sh
-if [ "$0" != "./$TARGET" ]; then OMIT=""; CODE=0; fi
-if [ "$OMIT" = skip ]; then echo "    --- SKIP: TestCouplingLifecycle/required (0.00s)"; fi
-for state in ${states}; do
-  if [ "$OMIT" = "stop-$state" ]; then
-    echo "--- FAIL: TestCouplingLifecycle (2.00s)"
-    exit 1
-  fi
-  if [ "$OMIT" = "short-$state" ]; then
-    echo "PASS core state=$state checks=7"
-  elif [ "$state" != "$OMIT" ]; then
-    echo "PASS core state=$state checks=8"
-  fi
-done
-echo "--- PASS: TestCouplingLifecycle (0.01s)"
-exit "$CODE"
-`, {mode: 0o755});
-  const run = (OMIT = "", CODE = "0", TARGET = "core.test", revision = candidate) => spawnSync("sh", [
-    script, root, require("node:crypto").createHash("sha256").update(fs.readFileSync(receipt)).digest("hex"), revision,
-  ], {
-    env: {...process.env, OMIT, CODE, TARGET}, encoding: "utf8",
-  });
-  const sums = spawnSync("shasum", ["-a", "256", ...files], {cwd: root, encoding: "utf8"});
-  assert.equal(sums.status, 0, sums.stderr);
-  const receipt = path.join(root, "SHA256SUMS");
-  fs.writeFileSync(receipt, sums.stdout);
-  const ok = run();
-  assert.equal(ok.status, 0, ok.stderr);
-  assert.match(ok.stdout, /QA exit=0\n$/);
-  for (const binary of files.slice(0, 2)) {
-    // A PASS line can precede a nonzero process exit. Check the shell result
-    // and the receipt independently for each host.
-    const late = run("", "17", binary);
-    assert.equal(late.status, 1);
-    assert.match(late.stdout, /QA exit=1\n$/);
-    assert.equal(run("skip", "0", binary).status, 1);
-    const partial = run("restarted", "0", binary);
-    assert.equal(partial.status, 1);
-    assert.ok(partial.stderr.includes(binary + " missing core state restarted"));
-  }
-  // A complete regular run must not mask a race host stopping during
-  // coupling installation, analysis installation, or rollback.
-  const ordered = states.split(" ");
-  for (const firstMissing of ["coupling_only", "active", "rollback"]) {
-    const stopped = run("stop-" + firstMissing, "0", "race.test");
-    assert.equal(stopped.status, 1);
-    assert.match(stopped.stdout, /QA exit=1\n$/);
-    assert.deepEqual(stopped.stderr.trim().split("\n"),
-      ordered.slice(ordered.indexOf(firstMissing))
-        .map(state => `race.test missing core state ${state}`));
-  }
-  const short = run("short-active", "0", "race.test");
-  assert.equal(short.status, 1);
-  assert.equal(short.stderr.trim(), "race.test missing core state active");
-  const wrong = run("", "0", "core.test", "c".repeat(40));
-  assert.equal(wrong.status, 1);
-  assert.match(wrong.stderr, /candidate revision mismatch/);
-  assert.doesNotMatch(wrong.stdout, /Running core/);
-  const lines = sums.stdout.trimEnd().split("\n");
-  lines[0] = lines[1];
-  fs.writeFileSync(receipt, lines.join("\n") + "\n");
-  assert.equal(run().status, 1);
 });

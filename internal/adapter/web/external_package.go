@@ -130,10 +130,7 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 		if existing.external == nil {
 			continue
 		}
-		if (key == id && existing.providesAnalysis() != release.providesAnalysis()) || (key != id && existing.providesAnalysis() && release.providesAnalysis()) {
-			return c.ErrDuplicate
-		}
-		hasProjection := existing.providesCoupling()
+		hasProjection := slices.Contains(existing.external.manifest.Permissions, pluginmanifest.CouplingRead)
 		if (key == id && hasProjection != release.providesCoupling()) || (key != id && hasProjection && release.providesCoupling()) {
 			return c.ErrDuplicate
 		}
@@ -203,12 +200,6 @@ func (s *Server) runExternal(r *http.Request, scope port.FeatureScope, p registe
 		return nil, 403, "plugin unavailable"
 	}
 	req := map[string]any{"contract_version": 1, "id": m.ID, "version": m.Version, "operation": op, "grants": m.Permissions, "workspace": map[string]string{"id": ws.ID, "name": ws.Name}}
-	if p.providesAnalysis() {
-		if projection == nil || op != "read" {
-			return nil, 403, "analysis unavailable"
-		}
-		req["workspace"] = map[string]string{"id": "scoped", "name": "Scoped"}
-	}
 	if projection != nil {
 		req["payload"] = projection
 	}

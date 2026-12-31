@@ -77,11 +77,7 @@ func (s *Server) handleOrgOptDiagnoseScoped(w http.ResponseWriter, r *http.Reque
 	if stillAllowed == nil {
 		return
 	}
-	analysis, valid := s.analysisForRequest(w, r, z, wsID)
-	if valid == nil {
-		return
-	}
-	res, err := s.svc.DiagnoseOrgOptimization(r.Context(), app.OrgDiagnosisRequest{Analysis: analysis,
+	res, err := s.svc.DiagnoseOrgOptimization(r.Context(), app.OrgDiagnosisRequest{
 		Analyze:     analyzer,
 		Zone:        z,
 		WorkspaceID: wsID,
@@ -91,16 +87,13 @@ func (s *Server) handleOrgOptDiagnoseScoped(w http.ResponseWriter, r *http.Reque
 		UseJudge:    body.UseJudge,
 	})
 	if err != nil {
-		if analysisError(w, err) {
+		if couplingError(w, err) {
 			return
 		}
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if !stillAllowed() {
-		return
-	}
-	if !valid() {
 		return
 	}
 	writeNoStoreJSON(w, http.StatusOK, res)
