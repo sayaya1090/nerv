@@ -1,0 +1,52 @@
+{
+  "interface": "AgentRuntime@1",
+  "id": "ext-magi",
+  "version": "1.0.0",
+  "runtime": "magi",
+  "operations": [
+    "probe",
+    "consult",
+    "execute",
+    "verify",
+    "interrupt"
+  ],
+  "features": [
+    "resume"
+  ],
+  "probe": [
+    "-version",
+    "--version"
+  ],
+  "read": [
+    "-p",
+    "-",
+    "-output",
+    "json",
+    "-profile",
+    "safe",
+    "-permission",
+    "deny"
+  ],
+  "write": [
+    "-daemon",
+    "-client-owned",
+    "-profile",
+    "standard"
+  ],
+  "model": "-model",
+  "schema": "",
+  "minutes": "-time-budget",
+  "resume": {
+    "reject": [
+      "-session"
+    ],
+    "insert": [
+      "-session",
+      "{id}"
+    ]
+  },
+  "session": {
+    "field": "sessionId",
+    "prefix": "[magi] session:"
+  }
+}
