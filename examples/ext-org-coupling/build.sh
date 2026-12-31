@@ -14,6 +14,11 @@ const fs = require("node:fs");
 const [path, version] = process.argv.slice(1);
 const manifest = JSON.parse(fs.readFileSync(path));
 manifest.version = version;
+if (process.env.COUPLING_SOURCE || process.env.COUPLING_KEY_ID) {
+  if (!process.env.COUPLING_SOURCE || !process.env.COUPLING_KEY_ID) throw Error("source and key ID required together");
+  manifest.source = process.env.COUPLING_SOURCE;
+  manifest.key_id = process.env.COUPLING_KEY_ID;
+}
 manifest.permissions.push("org.coupling.read");
 fs.writeFileSync(path, JSON.stringify(manifest));
 ' "$dest/manifest.json" "$version"
@@ -26,10 +31,13 @@ fs.writeFileSync(path, JSON.stringify(manifest));
   for name in TestEmpty TestAsymmetricCoChange TestOrderAndWitnesses TestInvalidProjection TestDenseProjectionLimit; do
     grep -q "^--- PASS: $name " go-test.log || { echo "missing test: $name" >&2; exit 1; }
   done
+  if grep -q "^--- SKIP:" go-test.log; then exit 1; fi
   node --test --test-reporter=tap ui.test.cjs >ui-test.log || { cat ui-test.log >&2; exit 1; }
   cat ui-test.log
   grep -Eq '^# pass ([3-9]|[1-9][0-9]+)$' ui-test.log
   grep -q '^# skipped 0$' ui-test.log
+  grep -q '^# todo 0$' ui-test.log
+  grep -q '^# cancelled 0$' ui-test.log
 )
 "$cli" pack "$dest"
 "$cli" inspect "$dest/dist"

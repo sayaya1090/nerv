@@ -315,6 +315,12 @@ func (s *Server) buildCompanionWorkloads(
 			}
 			// A non-final case still assigned to this seat belongs in upcoming_work (queued),
 			// not in recent_work (done), so it never appears in both columns at once.
+			// For another seat (sid != assignedSeat) on a non-final case, only explicit peer
+			// collaboration outputs (mode == "peer") count as completed collaborator work;
+			// prior-assignee execute/auto_pr/consult turns must not mark an unfinished case as done.
+			if !isFinal && sid != assignedSeat && !strings.EqualFold(strings.TrimSpace(string(out.Mode)), "peer") {
+				continue
+			}
 			if bucket, ok := classifyCaseWorkloadBucket(runningCasesBySeat[sid][c.ID], isFinal, isArchived, sid == assignedSeat); ok && bucket == WorkloadBucketDone {
 				st := WorkloadItemStatusOK
 				if out.Status.IsFailure() {

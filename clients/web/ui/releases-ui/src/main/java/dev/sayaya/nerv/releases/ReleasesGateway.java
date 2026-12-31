@@ -41,4 +41,5 @@ public interface ReleasesGateway {
     void updateReleasePlan(String releaseId, String patchJson, String projectId, Host.JsonCallback done);
     void uploadMilestoneAttachment(String releaseId, String milestoneId, Object file, Host.JsonCallback onDone);
     void validateProject(String projectId, Host.JsonCallback onResult);
+    default String sortCompanionIds(String zone, String workspaceId, String seatIdsJson) { return seatIdsJson; }
 }

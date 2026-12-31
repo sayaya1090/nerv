@@ -34,4 +34,5 @@ public final class HostSettingsGateway implements SettingsGateway {
     @Override public void checkClusterUpgradeFeed(String bodyJson, Host.JsonCallback onDone) { Host.checkClusterUpgradeFeed(bodyJson, onDone); }
     @Override public void triggerClusterUpgrade(String bodyJson, Host.JsonCallback onDone) { Host.triggerClusterUpgrade(bodyJson, onDone); }
     @Override public void actClusterUpgrade(String upgradeId, String action, Host.JsonCallback onDone) { Host.actClusterUpgrade(upgradeId, action, onDone); }
+    @Override public String sortCompanionIds(String zone, String workspaceId, String seatIdsJson) { return Host.sortCompanionIds(zone, workspaceId, seatIdsJson); }
 }

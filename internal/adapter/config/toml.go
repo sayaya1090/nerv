@@ -35,7 +35,8 @@ const (
 // under `[delegates.<harness>]` in nerv.toml.
 type DelegateProfile struct {
 	Name        string
-	Protocol    string // "" | "cli" | "a2a"
+	Protocol    string // "" | "cli" | "a2a" | "agentruntime@1"
+	RuntimePin  string // id:version:ed25519-public-key-hex:sha256-hex
 	Binary      string
 	A2AURL      string // A2A agent base URL when Protocol == "a2a" (e.g. "http://127.0.0.1:9500")
 	AuthEnv     string // optional env var name holding Bearer token for A2A requests (never inline secret)
@@ -970,6 +971,9 @@ func FormatTOML(c *Config) string {
 		fmt.Fprintf(&b, "[delegates.%s]\n", dName)
 		if strings.TrimSpace(dp.Protocol) != "" {
 			fmt.Fprintf(&b, "protocol = %s\n", strconv.Quote(strings.TrimSpace(dp.Protocol)))
+		}
+		if dp.RuntimePin != "" {
+			fmt.Fprintf(&b, "runtime_pin = %s\n", strconv.Quote(dp.RuntimePin))
 		}
 		if strings.TrimSpace(dp.Binary) != "" {
 			fmt.Fprintf(&b, "binary = %s\n", strconv.Quote(strings.TrimSpace(dp.Binary)))

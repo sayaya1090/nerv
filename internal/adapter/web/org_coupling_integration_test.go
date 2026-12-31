@@ -3,10 +3,14 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"github.com/sayaya1090/nerv/sdk/pluginbundle"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -35,14 +39,31 @@ func (h couplingHistory) CaseCommits(context.Context, string, string) ([]byte, e
 }
 
 // Run with two independently packaged releases, never against an operator store.
-func TestCouplingLifecycle(t *testing.T) {
+func TestCouplingLifecycle(t *testing.T) { runCouplingLifecycle(t, false) }
+
+// Only the signed coupling releases are present in the host-only fixture.
+func TestPinnedCouplingLifecycle(t *testing.T) { runCouplingLifecycle(t, true) }
+
+// TestAnalysisOnlyFirstInstall verifies CASE-NERV-1493: on a fresh host where ext-org-coupling
+// has NEVER been registered or installed, installing only ext-org-analysis 1.0.0 rejects bad
+// signatures/unapproved projections, isolates workspaces, serves impact evaluation (200) while
+// rejecting no-input diagnosis (403), serves the exact packaged frame.html, and revokes access
+// cleanly on disable/remove.
+func TestAnalysisOnlyFirstInstall(t *testing.T) {
 	const couplingID = "ext-org-coupling"
+	const analysisID = "ext-org-analysis"
+	const impact = "/api/telemetry/org-impact"
+	const diagnose = "/api/org-optimization/diagnose"
+	const analysisRead = "/api/packages/ext-org-analysis/read"
+	const body = `{"use_judge":false}`
+
 	root := os.Getenv("COUPLING_RELEASES")
 	if root == "" {
 		t.Fatal("COUPLING_RELEASES is required")
 	}
 	ctx := t.Context()
-	st, err := jsonl.New(t.TempDir())
+	storeDir := t.TempDir()
+	st, err := jsonl.New(storeDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,54 +71,302 @@ func TestCouplingLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	history := couplingHistory{"both": "app/a.go\nlib/b.go", "only": "app/c.go", "other": "private/hidden.go"}
-	svc := app.NewService(st, nil).WithRepositoryPorts(port.RepositoryPorts{History: history}).WithRepos(map[string]string{"repo": "fixture"})
+	svc := app.NewService(st, nil).WithRepos(map[string]string{"repo": "fixture"})
 	svc.WithCapabilities(reg)
-	svc.WithWorkspaces(map[string]workspace.Workspace{"one": {ID: "one", Seats: []string{"dev"}, Repositories: []string{"repo"}}, "two": {ID: "two", Repositories: []string{"repo"}}})
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"one": {ID: "one", Seats: []string{"dev"}, Repositories: []string{"repo"}},
+		"two": {ID: "two", Repositories: []string{"repo"}},
+	})
 	s, err := NewServer(svc, st, Config{Capabilities: reg, SessionToken: "mgr"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
+
 	call, manage := pluginTestClient(t, &s)
-	act := func(ws, action string) { manage(couplingID, ws, action) }
+	// Confirm zero coupling provider history on this fresh host.
+	if _, exists := s.packages[couplingID]; exists {
+		t.Fatalf("expected fresh host without %s", couplingID)
+	}
+	call("one", impact, "", 403)
+	call("one", diagnose, body, 403)
+	call("one", analysisRead, "", 403)
+
+	// Register ONLY ext-org-analysis 1.0.0: verify unapproved projection and bad signature are rejected.
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	publish := func(v string) {
+	readDist := func(name string) []byte {
+		b, e := os.ReadFile(filepath.Join(root, "analysis", "1.0.0", "dist", name))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	raw, artifact := readDist("manifest.json"), readDist("artifact.bin")
+	m, err := pluginmanifest.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := ed25519.Sign(priv, raw)
+	pin := pluginmanifest.Pin{ID: analysisID, Source: m.Source, KeyID: m.KeyID, PublicKey: pub}
+	if e := s.LoadExternal(ctx, pin, "1.0.0", raw, sig, artifact); e != pluginmanifest.ErrSource {
+		t.Fatalf("expected ErrSource for unapproved projection, got %v", e)
+	}
+	pin.Projection = pluginmanifest.AnalysisRead
+	if e := s.LoadExternal(ctx, pin, "1.0.0", raw, make([]byte, ed25519.SignatureSize), artifact); e == nil {
+		t.Fatal("invalid signature accepted for ext-org-analysis")
+	}
+	if e := s.LoadExternal(ctx, pin, "1.0.0", raw, sig, artifact); e != nil {
+		t.Fatalf("LoadExternal ext-org-analysis 1.0.0: %v", e)
+	}
+	files, err := pluginbundle.Inspect(m, artifact)
+	if err != nil || len(files["frame.html"]) == 0 {
+		t.Fatalf("missing packaged frame.html: %v", err)
+	}
+	t.Logf("registered analysis-only 1.0.0 %x", sha256.Sum256(artifact))
+
+	// Allow, install, and enable ONLY ext-org-analysis on workspace "one".
+	manage(analysisID, "", "allow")
+	manage(analysisID, "one", "install")
+	call("one", impact, "", 403)
+	manage(analysisID, "one", "enable")
+
+	// Still zero coupling provider ever registered/installed.
+	if _, exists := s.packages[couplingID]; exists {
+		t.Fatalf("unexpected %s registered during analysis-only first install", couplingID)
+	}
+
+	// Workspace "two" isolation: impact, read, and module-session all return 403.
+	call("two", impact, "", 403)
+	call("two", analysisRead, "", 403)
+
+	// Record one completed provision so impact evaluation can run without coupling data.
+	applied := time.Now().UTC().Add(-48 * time.Hour)
+	provData, _ := json.Marshal(map[string]any{
+		"provision_id":  "orgprov_first_1",
+		"proposal_id":   "prop_first_1",
+		"seat_id":       "dev",
+		"workspace_ids": []string{"one"},
+		"repo_id":       "repo",
+		"applied_at":    applied,
+	})
+	if _, err := st.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.Type("org.provision.completed"),
+		Zone:  zone.Secure,
+		TS:    applied,
+		Actor: ledger.Actor{Kind: "manager", ID: "admin"},
+		Data:  provData,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Impact evaluation succeeds (200) without coupling provider.
+	var report app.OrgImpactReport
+	if err := json.Unmarshal(call("one", impact+"?zone=secure&window_days=14&provision_id=orgprov_first_1", "", 200).Body.Bytes(), &report); err != nil ||
+		report.LLMCalls != 0 || report.WindowDays != 14 || report.TargetProvision == nil ||
+		report.TargetProvision.ProvisionID != "orgprov_first_1" || report.Before == nil || report.After == nil || report.Verdict != "inconclusive" {
+		t.Fatalf("unexpected impact report on analysis-only first install: err=%v report=%+v", err, report)
+	}
+	// 2. No-input diagnosis is rejected (403) because coupling provider is absent.
+	call("one", diagnose, body, 403)
+	// 3. Analysis plugin read succeeds (200) on workspace "one".
+	call("one", analysisRead, "", 200)
+	t.Logf("PASS analysis_only_first_install impact=200(verdict=%s) diagnose=403 analysis_read=200 workspace_two=403", report.Verdict)
+
+	// 4. Frame session & isolation headers + disable/remove revocation.
+	var catalog CapabilityCatalog
+	if err := json.Unmarshal(call("one", capabilitiesPath, "", 200).Body.Bytes(), &catalog); err != nil || catalog.Revision == "" {
+		t.Fatalf("missing catalog revision: %v", err)
+	}
+	const prefix = "/api/packages/ext-org-analysis/"
+	query := "?zone=secure&v=" + catalog.Revision
+	sessionPath := prefix + "module-session" + query
+	call("two", sessionPath, "", 403)
+	cookies := call("one", sessionPath, "", 200).Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != moduleCookie {
+		t.Fatal("missing frame cookie on analysis-only first install")
+	}
+	fetchFrame := func(wantStatus int) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "https://localhost"+prefix+"frame.html"+query+"&workspace_id=one", nil)
+		r.Header.Set("Sec-Fetch-Dest", "iframe")
+		r.AddCookie(cookies[0])
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != wantStatus {
+			t.Fatalf("analysis-only frame got %d want %d", w.Code, wantStatus)
+		}
+		if wantStatus == 200 {
+			if !bytes.Equal(w.Body.Bytes(), files["frame.html"]) ||
+				w.Header().Get("Cache-Control") != "no-store" ||
+				w.Header().Get("Referrer-Policy") != "no-referrer" ||
+				!strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox allow-scripts; default-src 'none'") {
+				t.Fatal("unexpected frame or isolation headers on analysis-only first install")
+			}
+		} else if strings.Contains(w.Body.String(), "nerv:init") || call("one", sessionPath, "", wantStatus).Header().Get("Set-Cookie") != "" {
+			t.Fatal("stale frame or session issued after revocation")
+		}
+	}
+	fetchFrame(200)
+	manage(analysisID, "one", "disable")
+	fetchFrame(403)
+	call("one", impact, "", 403)
+	call("one", analysisRead, "", 403)
+	manage(analysisID, "one", "remove")
+	fetchFrame(403)
+	s.UnloadExternal(analysisID, "1.0.0")
+	call("one", analysisRead, "", 403)
+	// Core endpoints remain healthy on both workspaces.
+	for _, ws := range []string{"one", "two"} {
+		for _, p := range []string{"/api/cases", "/api/seats", "/api/telemetry/usage", "/api/org-optimization/proposals"} {
+			if !json.Valid(call(ws, p, "", 200).Body.Bytes()) {
+				t.Fatalf("core endpoint %s %s invalid after analysis-only removal", ws, p)
+			}
+		}
+	}
+	t.Logf("PASS analysis_only_first_install frame_match=true revoked_disable_remove=403 core_checks=8")
+}
+
+func runCouplingLifecycle(t *testing.T, pinned bool) {
+	const couplingID = "ext-org-coupling"
+	root := os.Getenv("COUPLING_RELEASES")
+	if root == "" {
+		t.Fatal("COUPLING_RELEASES is required")
+	}
+	ctx := t.Context()
+	storeDir := t.TempDir()
+	start := func() (*Server, *jsonl.Store) {
+		t.Helper()
+		st, err := jsonl.New(storeDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg, err := features.Builtins()
+		if err != nil {
+			t.Fatal(err)
+		}
+		history := couplingHistory{"both": "app/a.go\nlib/b.go", "only": "app/c.go", "other": "private/hidden.go"}
+		svc := app.NewService(st, nil).WithRepositoryPorts(port.RepositoryPorts{History: history}).WithRepos(map[string]string{"repo": "fixture"})
+		svc.WithCapabilities(reg)
+		svc.WithWorkspaces(map[string]workspace.Workspace{"one": {ID: "one", Seats: []string{"dev"}, Repositories: []string{"repo"}}, "two": {ID: "two", Repositories: []string{"repo"}}})
+		s, err := NewServer(svc, st, Config{Capabilities: reg, SessionToken: "mgr"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s, st
+	}
+	s, st := start()
+	defer func() {
+		if s != nil {
+			s.Close()
+		}
+	}()
+	call, manage := pluginTestClient(t, &s)
+	act := func(ws, action string) { manage(couplingID, ws, action) }
+	// Test publisher only. No signing keys are available to the host.
+	pub, err := base64.RawURLEncoding.DecodeString("IjpO_JgaP1JM9A6nY7yB6qFUhMviXa-HuFAzEPEu7-w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var priv ed25519.PrivateKey
+	if !pinned {
+		pub, priv, err = ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const analysisID = "ext-org-analysis"
+	analysisFrames := make(map[string][]byte)
+	publishRelease := func(id, projection, base, v string) {
 		t.Helper()
 		read := func(name string) []byte {
-			b, e := os.ReadFile(filepath.Join(root, v, "dist", name))
+			b, e := os.ReadFile(filepath.Join(base, v, "dist", name))
 			if e != nil {
 				t.Fatal(e)
 			}
 			return b
 		}
 		raw, artifact := read("manifest.json"), read("artifact.bin")
+		var signature []byte
+		if pinned {
+			signature = read("manifest.sig")
+		} else {
+			signature = ed25519.Sign(priv, raw)
+		}
 		m, e := pluginmanifest.Parse(raw)
 		if e != nil {
 			t.Fatal(e)
 		}
-		pin := pluginmanifest.Pin{ID: couplingID, Source: m.Source, KeyID: m.KeyID, PublicKey: pub}
-		if e := s.LoadExternal(ctx, pin, v, raw, ed25519.Sign(priv, raw), artifact); e != pluginmanifest.ErrSource {
+		pin := pluginmanifest.Pin{ID: id, Source: m.Source, KeyID: m.KeyID, PublicKey: pub}
+		if e := s.LoadExternal(ctx, pin, v, raw, signature, artifact); e != pluginmanifest.ErrSource {
 			t.Fatalf("unapproved projection: %v", e)
 		}
-		pin.Projection = pluginmanifest.CouplingRead
-		if e := s.LoadExternal(ctx, pin, v, raw, make([]byte, 64), artifact); e == nil {
+		pin.Projection = projection
+		if e := s.LoadExternal(ctx, pin, v, raw, make([]byte, ed25519.SignatureSize), artifact); e == nil {
 			t.Fatal("invalid signature accepted")
 		}
-		if e := s.LoadExternal(ctx, pin, v, raw, ed25519.Sign(priv, raw), artifact); e != nil {
-			t.Fatal(e)
+		started := time.Now()
+		if e := s.LoadExternal(ctx, pin, v, raw, signature, artifact); e != nil {
+			t.Fatalf("register version=%s elapsed=%s: %v", v, time.Since(started), e)
+		}
+		if id == analysisID {
+			files, err := pluginbundle.Inspect(m, artifact)
+			if err != nil || len(files["frame.html"]) == 0 {
+				t.Fatalf("missing or invalid packaged frame for %s: %v", v, err)
+			}
+			analysisFrames[v] = files["frame.html"]
 		}
 		t.Logf("registered %s %x", v, sha256.Sum256(artifact))
 	}
+	publish := func(v string) { publishRelease(couplingID, pluginmanifest.CouplingRead, root, v) }
+	const impact = "/api/telemetry/org-impact"
+	const analysisRead = "/api/packages/ext-org-analysis/read"
+	analysisRoot := filepath.Join(root, "analysis")
+	var checkImpact func(string)
+	var openFrame func(string) func(int)
+	analysis := func(action string) { manage(analysisID, "one", action) }
 	const api = "/api/telemetry/org-coupling"
 	const diagnose = "/api/org-optimization/diagnose"
 	const read = "/api/packages/ext-org-coupling/read"
 	const body = `{"use_judge":false}`
 	call("one", api, "", 403)
 	call("one", diagnose, body, 403)
+	call("one", impact, "", 403)
+	// Run the same core assertions against the same binary and persistent store.
+	core := func(state string) {
+		t.Helper()
+		started := time.Now()
+		for _, ws := range []string{"one", "two"} {
+			var cases struct {
+				Zone  string
+				Cases []json.RawMessage
+			}
+			if err := json.Unmarshal(call(ws, "/api/cases", "", 200).Body.Bytes(), &cases); err != nil ||
+				cases.Zone != "secure" || (len(cases.Cases) == 0) != (state == "absent" || state == "coupling_only") {
+				t.Fatalf("%s %s cases=%d zone=%q err=%v", state, ws, len(cases.Cases), cases.Zone, err)
+			}
+			var proposals struct {
+				Workspace string `json:"workspace_id"`
+				Proposals json.RawMessage
+			}
+			if err := json.Unmarshal(call(ws, "/api/org-optimization/proposals", "", 200).Body.Bytes(), &proposals); err != nil ||
+				proposals.Workspace != ws || len(proposals.Proposals) == 0 {
+				t.Fatalf("%s %s proposal scope=%q err=%v", state, ws, proposals.Workspace, err)
+			}
+		}
+		for _, ws := range []string{"one", "two"} {
+			for _, path := range []string{"/api/seats", "/api/telemetry/usage"} {
+				if !json.Valid(call(ws, path, "", 200).Body.Bytes()) {
+					t.Fatalf("invalid %s %s %s", state, ws, path)
+				}
+			}
+		}
+		t.Logf("core elapsed=%s", time.Since(started))
+		t.Logf("PASS core state=%s checks=8", state)
+	}
+	core("absent")
 	publish("1.0.0")
 	act("", "allow")
 	act("one", "install")
@@ -107,6 +376,19 @@ func TestCouplingLifecycle(t *testing.T) {
 	call("two", api, "", 403)
 	if !strings.Contains(call("one", read, "", 200).Body.String(), `"coupling_pairs":[]`) {
 		t.Fatal("empty dataset")
+	}
+	call("one", diagnose, body, 403)
+	if !pinned {
+		core("coupling_only")
+
+		publishRelease(analysisID, pluginmanifest.AnalysisRead, analysisRoot, "1.0.0")
+		manage(analysisID, "", "allow")
+		analysis("install")
+		call("one", impact, "", 403)
+		analysis("enable")
+		call("two", impact, "", 403)
+		call("two", analysisRead, "", 403)
+		call("one", analysisRead, "", 200)
 	}
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	seat, _ := json.Marshal(archetype.Seat{SeatID: "dev", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, RepoID: "repo", EndpointProfile: "local", Delegate: "codex"})
@@ -161,17 +443,115 @@ func TestCouplingLifecycle(t *testing.T) {
 			t.Fatalf("unexpected coupling: %+v", snap)
 		}
 		t.Logf("version %s directional ratios %g / %g", version, *pair.FromToRatio, *pair.ToFromRatio)
-		var got app.OrgDiagnosisResult
-		if err := json.Unmarshal(call("one", diagnose, body, 200).Body.Bytes(), &got); err != nil || got.SnapshotID != reference.Snapshot || got.RecommendedAction != reference.Action || !reflect.DeepEqual(got.DecisionFactors, reference.Factors) || !reflect.DeepEqual(got.Alternatives, reference.Alternatives) {
-			t.Fatalf("diagnosis %v %+v expected %+v", err, got, reference)
+		if !pinned {
+			var got app.OrgDiagnosisResult
+			if err := json.Unmarshal(call("one", diagnose, body, 200).Body.Bytes(), &got); err != nil || got.SnapshotID != reference.Snapshot || got.RecommendedAction != reference.Action || !reflect.DeepEqual(got.DecisionFactors, reference.Factors) || !reflect.DeepEqual(got.Alternatives, reference.Alternatives) {
+				t.Fatalf("diagnosis %v %+v expected %+v", err, got, reference)
+			}
+		} else {
+			call("one", diagnose, body, 403)
 		}
 		frame := call("one", read, "", 200).Body.String()
 		if strings.Contains(frame, "private") || strings.Contains(frame, "CASE-") || !strings.Contains(frame, "repo:app") {
 			t.Fatal(frame)
 		}
-		t.Logf("version %s samples %d pairs %d action %s", version, got.SampleCases, len(snap.CouplingPairs), got.RecommendedAction)
+		t.Logf("version %s samples %d pairs %d", version, snap.ConfirmedCaseSamples, len(snap.CouplingPairs))
 	}
 	check("1.0.0")
+	if !pinned {
+		applied := time.Now().UTC().Add(-48 * time.Hour)
+		data, _ := json.Marshal(map[string]any{"provision_id": "orgprov_http_1", "proposal_id": "prop_1", "seat_id": "dev", "workspace_ids": []string{"one"}, "repo_id": "repo", "applied_at": applied})
+		if _, err := st.AppendGlobal(ctx, zone.Secure, ledger.Event{Type: ledger.Type("org.provision.completed"), Zone: zone.Secure, TS: applied, Actor: ledger.Actor{Kind: "manager", ID: "admin"}, Data: data}); err != nil {
+			t.Fatal(err)
+		}
+		checkImpact = func(v string) {
+			_, entries, err := s.readPolicy(ctx)
+			if err != nil || entries[analysisID].Versions["one"] != v {
+				t.Fatal("analysis version", v, err)
+			}
+			var report app.OrgImpactReport
+			if err := json.Unmarshal(call("one", impact+"?zone=secure&window_days=14&provision_id=orgprov_http_1", "", 200).Body.Bytes(), &report); err != nil || report.LLMCalls != 0 || report.WindowDays != 14 || report.TargetProvision == nil || report.TargetProvision.ProvisionID != "orgprov_http_1" || report.Before == nil || report.After == nil || report.Verdict != "inconclusive" {
+				t.Fatal(err, report)
+			}
+		}
+		// Exercise the iframe's cookie-only GET and retain its exact revision
+		// for the next transition. Never log the cookie or the frame contents.
+		openFrame = func(version string) func(int) {
+			t.Helper()
+			var catalog CapabilityCatalog
+			if err := json.Unmarshal(call("one", capabilitiesPath, "", 200).Body.Bytes(), &catalog); err != nil || catalog.Revision == "" {
+				t.Fatal("missing catalog revision", err)
+			}
+			const prefix = "/api/packages/ext-org-analysis/"
+			query := "?zone=secure&v=" + catalog.Revision
+			session := prefix + "module-session" + query
+			call("two", session, "", 403)
+			cookies := call("one", session, "", 200).Result().Cookies()
+			if len(cookies) != 1 || cookies[0].Name != moduleCookie {
+				t.Fatal("missing frame cookie")
+			}
+			want, ok := analysisFrames[version]
+			if !ok {
+				t.Fatalf("unregistered frame version %s", version)
+			}
+			fetch := func(status int) {
+				t.Helper()
+				r := httptest.NewRequest("GET", "https://localhost"+prefix+"frame.html"+query+"&workspace_id=one", nil)
+				r.Header.Set("Sec-Fetch-Dest", "iframe")
+				r.AddCookie(cookies[0])
+				w := httptest.NewRecorder()
+				s.ServeHTTP(w, r)
+				if w.Code != status {
+					t.Fatalf("frame %s got %d want %d", version, w.Code, status)
+				}
+				if status == 200 {
+					if !bytes.Equal(w.Body.Bytes(), want) || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Referrer-Policy") != "no-referrer" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox allow-scripts; default-src 'none'") {
+						t.Fatal("unexpected frame or isolation headers")
+					}
+					return
+				}
+				if strings.Contains(w.Body.String(), "nerv:init") || call("one", session, "", status).Header().Get("Set-Cookie") != "" {
+					t.Fatal("stale frame or session issued")
+				}
+				call("one", analysisRead+query, "", status)
+			}
+			fetch(200)
+			return fetch
+		}
+		checkImpact("1.0.0")
+		core("active")
+		publishRelease(analysisID, pluginmanifest.AnalysisRead, analysisRoot, "1.1.0")
+		previous := openFrame("1.0.0")
+		analysis("update")
+		previous(403)
+		call("one", impact, "", 403)
+		analysis("enable")
+		previous(409)
+		checkImpact("1.1.0")
+		check("1.0.0")
+		core("updated")
+		previous = openFrame("1.1.0")
+		analysis("rollback")
+		previous(403)
+		call("one", analysisRead, "", 403)
+		analysis("enable")
+		previous(409)
+		openFrame("1.0.0")
+		checkImpact("1.0.0")
+		check("1.0.0")
+		core("rollback")
+		broken := s.packages[analysisID].releases["1.0.0"].external
+		saved := broken.wasm
+		broken.wasm = nil
+		call("one", impact, "", 503)
+		broken.wasm = saved
+		call("one", analysisRead, "", 403)
+		call("one", api, "", 200)
+		core("failure")
+		analysis("enable")
+	} else {
+		core("active")
+	}
 	act("two", "install")
 	act("two", "enable")
 	other := call("two", read, "", 200).Body.String()
@@ -183,27 +563,63 @@ func TestCouplingLifecycle(t *testing.T) {
 	call("one", api, "", 403)
 	act("one", "enable")
 	check("1.1.0")
+	if pinned {
+		core("updated")
+	}
 	act("one", "rollback")
 	call("one", read, "", 403)
 	act("one", "enable")
 	check("1.0.0")
+	if pinned {
+		core("rollback")
+	}
 	// A worker failure must stop diagnosis, revoke this grant and leave other workspaces intact.
 	e := s.packages[couplingID].releases["1.0.0"].external
 	wasm := e.wasm
 	e.wasm = nil
-	call("one", diagnose, body, 503)
+	if pinned {
+		call("one", read, "", 503)
+	} else {
+		call("one", diagnose, body, 503)
+	}
 	e.wasm = wasm
 	call("one", api, "", 403)
 	call("two", read, "", 200)
+	if pinned {
+		core("failure")
+	}
 	act("one", "enable")
 	act("one", "disable")
 	call("one", api, "", 403)
 	call("one", diagnose, body, 403)
+	if pinned {
+		core("disabled")
+	}
 	act("one", "remove")
 	call("one", read, "", 403)
 	call("two", read, "", 200)
 	call("one", "/api/cases", "", 200)
+	act("two", "disable")
+	act("two", "remove")
 	// Unload every distribution, including the last registration on this host.
+	if !pinned {
+		checkImpact("1.0.0")
+		call("one", diagnose, body, 403)
+		core("analysis_only")
+		previous := openFrame("1.0.0")
+		analysis("disable")
+		previous(403)
+		call("one", impact, "", 403)
+		core("disabled")
+		analysis("remove")
+		previous(403)
+		s.UnloadExternal(analysisID, "1.1.0")
+		s.UnloadExternal(analysisID, "1.0.0")
+		if _, ok := s.packages[analysisID]; ok {
+			t.Fatal("analysis still registered")
+		}
+		call("one", analysisRead, "", 403)
+	}
 	s.UnloadExternal(couplingID, "1.1.0")
 	s.UnloadExternal(couplingID, "1.0.0")
 	if _, ok := s.packages[couplingID]; ok {
@@ -213,7 +629,18 @@ func TestCouplingLifecycle(t *testing.T) {
 	call("one", diagnose, body, 403)
 	call("one", "/api/cases", "", 200)
 	call("two", "/api/org-optimization/proposals", "", 200)
-	t.Log("all releases unloaded; cases and proposal list available")
+	core("removed")
+	s.Close()
+	s = nil
+	s, _ = start()
+	call("one", impact, "", 403)
+	if _, ok := s.packages[couplingID]; ok {
+		t.Fatal("provider restored after removal")
+	}
+	call("one", api, "", 403)
+	call("two", api, "", 403)
+	call("one", diagnose, body, 403)
+	core("restarted")
 }
 
 const legacyDiagnosis = `{

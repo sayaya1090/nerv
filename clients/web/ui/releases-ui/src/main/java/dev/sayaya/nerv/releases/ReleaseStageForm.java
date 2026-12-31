@@ -89,6 +89,9 @@ final class ReleaseStageForm {
                 seatIds.add(sv.isString().stringValue().trim());
             }
         }
+        String stageZoneInit = isUpdate && !str(editing, "zone").isEmpty() ? str(editing, "zone") : "secure";
+        String initialWsForOrder = isUpdate ? str(editing, "workspace_id") : str(payload, "verification_workspace_id");
+        seatIds = sortSeatIdList(stageZoneInit, initialWsForOrder, seatIds);
 
         JSONObject rdef = repoDefFor(payload, initRepo);
         String recBranch = rdef != null && !str(rdef, "default_branch").trim().isEmpty() ? str(rdef, "default_branch").trim() : "main";
@@ -465,6 +468,7 @@ final class ReleaseStageForm {
                 if (!workspace.isEmpty() && !strings(candidate, "workspace_ids").contains(workspace)) continue;
                 verifiers.add(str(candidate, "seat_id"));
             }
+            verifiers = sortSeatIdList(stageZone, workspace, verifiers);
             StageMilestoneEditor.renderMilestoneCards(inlineRows, owner.draftMilestones, detectedWorkflows,
                     verifiers, obj(payload, "seat_names"), () -> rebuildRows[0].run(), refreshSummary);
         };
@@ -840,6 +844,32 @@ final class ReleaseStageForm {
         return v;
     }
 
+
+    private static List<String> sortSeatIdList(String zone, String workspace, List<String> seatIds) {
+        if (seatIds == null || seatIds.size() <= 1 || Releases.currentGateway == null) return seatIds;
+        JSONArray arr = new JSONArray();
+        for (int i = 0; i < seatIds.size(); i++) {
+            arr.set(i, new JSONString(seatIds.get(i)));
+        }
+        String sortedJson = Releases.currentGateway.sortCompanionIds(
+                zone != null && !zone.isEmpty() ? zone : "secure",
+                workspace != null ? workspace : "",
+                arr.toString());
+        if (sortedJson == null || sortedJson.isEmpty()) return seatIds;
+        try {
+            JSONValue parsed = JSONParser.parseStrict(sortedJson);
+            JSONArray sortedArr = parsed == null ? null : parsed.isArray();
+            if (sortedArr == null || sortedArr.size() != seatIds.size()) return seatIds;
+            List<String> out = new ArrayList<>();
+            for (int i = 0; i < sortedArr.size(); i++) {
+                JSONValue v = sortedArr.get(i);
+                if (v != null && v.isString() != null) out.add(v.isString().stringValue());
+            }
+            return out.size() == seatIds.size() ? out : seatIds;
+        } catch (Exception ignored) {
+            return seatIds;
+        }
+    }
 
     private static String slugify(String raw) {
         if (raw == null) return "";

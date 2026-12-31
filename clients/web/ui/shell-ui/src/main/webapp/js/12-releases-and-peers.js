@@ -310,7 +310,11 @@
   }
   async function loadPeers(onDone) {
     try {
-      const res = await request("/api/peers", {method: "GET"});
+      // The settings panel sorts chips synchronously when it receives the peers.
+      const [res] = await Promise.all([
+        request("/api/peers", {method: "GET"}),
+        CompanionOrderStore.load(zone, workspaceID).catch(() => {})
+      ]);
       if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
     } catch (err) {
       if (typeof onDone === "function") onDone(JSON.stringify({enabled: false, error: err?.message || String(err)}));

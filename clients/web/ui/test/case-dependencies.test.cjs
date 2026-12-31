@@ -292,13 +292,49 @@ test('E2E browser regression (#1312·#1313 -> #1314 -> #1315 -> #1316): waiting,
     await send('Page.enable', {}, sessionId);
     await send('Runtime.enable', {}, sessionId);
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
-    await new Promise((r) => setTimeout(r, 300));
 
     const evalJs = async (expression) => {
       const res = await send('Runtime.evaluate', { returnByValue: true, awaitPromise: true, expression }, sessionId);
-      if (res.exceptionDetails) throw new Error(res.exceptionDetails.text || 'Runtime error');
+      if (res.exceptionDetails) {
+        const detail = res.exceptionDetails.exception?.description || res.exceptionDetails.text || 'Runtime error';
+        throw new Error(detail);
+      }
       return res.result.value;
     };
+
+    // Wait for /__dep-harness.html, /console.css, and inline 16b-case-dependencies.js to finish loading.
+    // Under parallel :uiUnitTest browser load, Target.createTarget navigation often exceeds a fixed 300ms sleep.
+    const harnessDeadline = Date.now() + 10000;
+    while (true) {
+      const ready = await evalJs(`Boolean(
+        document.readyState === 'complete' &&
+        window.__nervCaseDeps &&
+        typeof window.__nervCaseDeps.renderCaseDepBadge === 'function' &&
+        document.getElementById('case-list-badges') &&
+        document.getElementById('case-dep-root') &&
+        document.getElementById('rel-dep-root')
+      )`);
+      if (ready) break;
+      if (Date.now() >= harnessDeadline) {
+        throw new Error('Dependency harness page did not finish loading within 10s');
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    await evalJs(`(() => {
+      window.__depWait = async (predicate, label, timeoutMs = 5000) => {
+        const deadline = performance.now() + timeoutMs;
+        while (true) {
+          const val = predicate();
+          if (val) return val;
+          if (performance.now() >= deadline) {
+            throw new Error('Timed out waiting for ' + label + ' (' + timeoutMs + 'ms)');
+          }
+          await new Promise(r => setTimeout(r, 25));
+        }
+      };
+      return true;
+    })()`);
 
     // Scenario A: Mount case #1314 & release graph when only #1312 is merged (#1313 pr_pending)
     const a = await evalJs(`(async () => {
@@ -307,13 +343,10 @@ test('E2E browser regression (#1312·#1313 -> #1314 -> #1315 -> #1316): waiting,
       api.renderReleaseDepBadge(document.getElementById('case-list-badges'), { dependency_blocked: true, dependency_blocker_count: 1 });
       api.mountCaseDependencies(document.getElementById('case-dep-root'), 'CASE-NERV-1314');
       api.mountReleaseDependencies(document.getElementById('rel-dep-root'), 'REL-2026.12.30-v0.10.109');
-      // Both mounts fetch asynchronously and can take longer under parallel browser load.
-      const deadline = performance.now() + 5000;
-      while (!document.querySelector('#case-dep-root .dep-summary-bar') ||
-             !document.querySelector('#rel-dep-root .dep-blocking-path-row')) {
-        if (performance.now() >= deadline) throw new Error('Dependency panels did not render within 5s');
-        await new Promise(r => setTimeout(r, 25));
-      }
+      await window.__depWait(
+        () => document.querySelector('#case-dep-root .dep-summary-bar') && document.querySelector('#rel-dep-root .dep-blocking-path-row'),
+        'initial dependency panels'
+      );
       return {
         listBadges: document.getElementById('case-list-badges').textContent,
         summary: document.querySelector('#case-dep-root .dep-summary-bar')?.textContent,
@@ -342,11 +375,20 @@ test('E2E browser regression (#1312·#1313 -> #1314 -> #1315 -> #1316): waiting,
       const inp = document.querySelector('#case-dep-root .dep-search-input');
       inp.value = '1316';
       document.querySelector('#case-dep-root .dep-search-row .dep-btn').click();
-      await new Promise(r => setTimeout(r, 150));
-      document.querySelector('#case-dep-root .dep-cand-row .dep-btn').click();
-      await new Promise(r => setTimeout(r, 50));
+      const candBtn = await window.__depWait(
+        () => document.querySelector('#case-dep-root .dep-cand-row .dep-btn'),
+        '1316 candidate button'
+      );
+      candBtn.click();
+      await window.__depWait(
+        () => document.querySelector('#case-dep-root .dep-edit-pill.is-added'),
+        'staged 1316 pill'
+      );
       document.querySelector('#case-dep-root [data-dep-action="preview"]').click();
-      await new Promise(r => setTimeout(r, 150));
+      await window.__depWait(
+        () => document.querySelector('#case-dep-root .dep-alert.is-error[data-error-code="cycle"]'),
+        'cycle rejection alert'
+      );
       return {
         errCode: document.querySelector('#case-dep-root .dep-alert.is-error')?.dataset.errorCode,
         cycleText: document.querySelector('#case-dep-root .dep-cycle-path')?.textContent,
@@ -361,18 +403,40 @@ test('E2E browser regression (#1312·#1313 -> #1314 -> #1315 -> #1316): waiting,
     const commitRes = await evalJs(`(async () => {
       // Remove staged 1316 first
       document.querySelector('#case-dep-root .dep-edit-pill.is-added .dep-pill-x').click();
-      await new Promise(r => setTimeout(r, 50));
+      await window.__depWait(
+        () => !document.querySelector('#case-dep-root .dep-edit-pill.is-added'),
+        'removal of staged 1316 pill'
+      );
       const inp = document.querySelector('#case-dep-root .dep-search-input');
       inp.value = '1308';
       document.querySelector('#case-dep-root .dep-search-row .dep-btn').click();
-      await new Promise(r => setTimeout(r, 150));
-      document.querySelector('#case-dep-root .dep-cand-row .dep-btn').click();
-      await new Promise(r => setTimeout(r, 50));
+      const candBtn = await window.__depWait(
+        () => {
+          const row = document.querySelector('#case-dep-root .dep-cand-row');
+          return row && row.textContent.includes('1308') ? row.querySelector('.dep-btn') : null;
+        },
+        '1308 candidate button'
+      );
+      candBtn.click();
+      await window.__depWait(
+        () => document.querySelector('#case-dep-root .dep-edit-pill.is-added'),
+        'staged 1308 pill'
+      );
       document.querySelector('#case-dep-root [data-dep-action="preview"]').click();
-      await new Promise(r => setTimeout(r, 150));
-      const previewText = document.querySelector('#case-dep-root .dep-preview-box')?.textContent || '';
+      const previewBox = await window.__depWait(
+        () => {
+          const box = document.querySelector('#case-dep-root .dep-preview-box');
+          const commitBtn = document.querySelector('#case-dep-root [data-dep-action="commit"]');
+          return box && commitBtn && !commitBtn.disabled ? box : null;
+        },
+        'impact preview box and enabled commit button'
+      );
+      const previewText = previewBox.textContent || '';
       document.querySelector('#case-dep-root [data-dep-action="commit"]').click();
-      await new Promise(r => setTimeout(r, 200));
+      await window.__depWait(
+        () => document.querySelector('#case-dep-root .dep-node[data-case-id="CASE-NERV-1308"]'),
+        'committed CASE-NERV-1308 node'
+      );
       return {
         previewText,
         has1308Node: Boolean(document.querySelector('#case-dep-root .dep-node[data-case-id="CASE-NERV-1308"]')),
@@ -385,7 +449,11 @@ test('E2E browser regression (#1312·#1313 -> #1314 -> #1315 -> #1316): waiting,
     state.merged1313 = true;
     const resumed = await evalJs(`(async () => {
       window.__nervCaseDeps.handleStreamEvent({ type: 'case.dependencies.resumed', case_id: 'CASE-NERV-1314', data: { revision: 'dep-44' } });
-      await new Promise(r => setTimeout(r, 250));
+      await window.__depWait(
+        () => (document.querySelector('#case-dep-root .dep-summary-bar')?.textContent || '').includes('선행 조건 충족') &&
+              (document.querySelector('#rel-dep-root .dep-summary-bar')?.textContent || '').includes('의존관계 차단 없음'),
+        'resumed case and unblocked release summaries'
+      );
       return {
         caseSummary: document.querySelector('#case-dep-root .dep-summary-bar')?.textContent,
         relSummary: document.querySelector('#rel-dep-root .dep-summary-bar')?.textContent,
@@ -400,7 +468,11 @@ test('E2E browser regression (#1312·#1313 -> #1314 -> #1315 -> #1316): waiting,
     const restricted = await evalJs(`(async () => {
       document.documentElement.lang = 'en';
       window.__nervCaseDeps.onScopeChange();
-      await new Promise(r => setTimeout(r, 250));
+      await window.__depWait(
+        () => (document.getElementById('case-dep-root')?.textContent || '').includes('restricted') &&
+              (document.getElementById('rel-dep-root')?.textContent || '').includes('Blocked by restricted predecessor path'),
+        'restricted EN masked dependency panels'
+      );
       return {
         caseHtml: document.getElementById('case-dep-root').textContent,
         relHtml: document.getElementById('rel-dep-root').textContent,
@@ -413,7 +485,10 @@ test('E2E browser regression (#1312·#1313 -> #1314 -> #1315 -> #1316): waiting,
     state.force404 = true;
     const legacy = await evalJs(`(async () => {
       window.__nervCaseDeps.onScopeChange();
-      await new Promise(r => setTimeout(r, 250));
+      await window.__depWait(
+        () => document.querySelector('#case-dep-root .dep-alert.is-error[data-error-code="not_found"]'),
+        'legacy 404 unavailable alert'
+      );
       return {
         errCode: document.querySelector('#case-dep-root .dep-alert.is-error')?.dataset.errorCode,
         text: document.querySelector('#case-dep-root .dep-alert.is-error')?.textContent,
@@ -429,13 +504,20 @@ test('E2E browser regression (#1312·#1313 -> #1314 -> #1315 -> #1316): waiting,
     const mob = await evalJs(`(async () => {
       document.documentElement.lang = 'ko';
       window.__nervCaseDeps.onScopeChange();
-      await new Promise(r => setTimeout(r, 250));
+      const previewBtn = await window.__depWait(
+        () => {
+          const summary = document.querySelector('#case-dep-root .dep-summary-bar')?.textContent || '';
+          const btn = document.querySelector('#case-dep-root [data-dep-action="preview"]');
+          return summary.includes('남은 조건') && btn && btn.getBoundingClientRect().height > 0 ? btn : null;
+        },
+        'mobile KO dependency panel'
+      );
       return {
         overflow: document.documentElement.scrollWidth - window.innerWidth,
-        btnH: Math.round(document.querySelector('#case-dep-root [data-dep-action="preview"]').getBoundingClientRect().height),
+        btnH: Math.round(previewBtn.getBoundingClientRect().height),
       };
     })()`);
     assert.ok(mob.overflow <= 1, `mobile horizontal overflow <= 1px (got ${mob.overflow})`);
     assert.ok(mob.btnH >= 44, `mobile action button touch height >= 44px (got ${mob.btnH})`);
-  });
+  }, 20000);
 });

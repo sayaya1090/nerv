@@ -166,18 +166,273 @@ final class CaseStageGraph {
                 edges.add(new FlowGraph.Edge(id, id+"-reply", "normal", to + " → " + from));
             }
         }
-        HTMLElement panel = FlowGraph.render(
-                root(),
-                "CASE PROGRESS GRAPH",
-                Labels.t("cases.dynGraphTitle", "에이전트 작업 단계 그래프"),
-                Labels.t("cases.s051", "현재 상태: ") + host.stateLabel(currentState),
-                "stage-graph",
-                null,
-                nodes,
-                edges
-        );
+        HTMLElement panel = add(root(), "section", "");
+        panel.className = "flow-panel case-stage-timeline-panel";
 
-        if (!handoffs.isEmpty()) panel.appendChild(peerDetails);
+        HTMLElement head = add(panel, "header", "");
+        head.className = "panel-head case-stage-head";
+        HTMLElement titles = add(head, "div", "");
+        add(titles, "p", "CASE PROGRESS GRAPH").className = "eyebrow";
+        add(titles, "h3", Labels.t("cases.dynGraphTitle", "에이전트 작업 단계 그래프"));
+
+        HTMLElement headMeta = add(head, "div", "");
+        headMeta.className = "case-stage-head-meta";
+
+        int doneCount = 0;
+        int runningCount = 0;
+        int failedCount = 0;
+        for (CaseStepItem st : steps) {
+            if ("done".equals(st.status)) doneCount++;
+            else if ("in_progress".equals(st.status)) runningCount++;
+            else if ("failed".equals(st.status) || "blocked".equals(st.status)) failedCount++;
+        }
+        boolean hasActiveOrFailed = runningCount > 0 || failedCount > 0;
+        if (!steps.isEmpty()) {
+            HTMLElement sumPill = add(headMeta, "span",
+                    Labels.t("cases.stageProgressCount", "{0} / {1} 완료", String.valueOf(doneCount), String.valueOf(steps.size())));
+            sumPill.className = "case-stage-summary-pill";
+            sumPill.setAttribute("data-stage-summary", doneCount + "/" + steps.size());
+        }
+        add(headMeta, "span", Labels.t("cases.s051", "현재 상태: ") + host.stateLabel(currentState)).className = "panel-sub";
+
+        // Pre-index handoffs by stepId so parallel handoffs render directly under their owning step
+        Map<String, List<JSONObject>> handoffsByStep = new HashMap<>();
+        List<JSONObject> unlinkedHandoffs = new ArrayList<>();
+        for (JSONValue value : handoffs) {
+            JSONObject h = value == null ? null : value.isObject();
+            if (h == null) continue;
+            String hStep = str(h, "step");
+            String hTodo = str(h, "todo_id");
+            String matchedStepId = "";
+            for (CaseStepItem st : steps) {
+                if (st.stepId.equals(hStep) || st.stepId.equals(hTodo)) {
+                    matchedStepId = st.stepId;
+                    break;
+                }
+                if (st.todos != null && !hTodo.isEmpty()) {
+                    for (int n = 0; n < st.todos.size(); n++) {
+                        JSONObject sub = st.todos.get(n) == null ? null : st.todos.get(n).isObject();
+                        if (sub != null && hTodo.equals(str(sub, "step_id"))) {
+                            matchedStepId = st.stepId;
+                            break;
+                        }
+                    }
+                    if (!matchedStepId.isEmpty()) break;
+                }
+            }
+            if (!matchedStepId.isEmpty()) {
+                handoffsByStep.computeIfAbsent(matchedStepId, k -> new ArrayList<>()).add(h);
+            } else {
+                unlinkedHandoffs.add(h);
+            }
+        }
+
+        // Primary readable vertical timeline
+        HTMLElement timeline = add(panel, "ol", "");
+        timeline.className = "case-stage-timeline";
+        timeline.setAttribute("aria-label", Labels.t("cases.dynGraphTitle", "에이전트 작업 단계 그래프"));
+
+        if (!steps.isEmpty()) {
+            for (int i = 0; i < steps.size(); i++) {
+                CaseStepItem st = steps.get(i);
+                String tone;
+                String badge;
+                String dotLabel;
+                if ("done".equals(st.status)) {
+                    tone = "done";
+                    badge = Labels.t("cases.s048", "완료");
+                    dotLabel = "✓";
+                } else if ("in_progress".equals(st.status)) {
+                    tone = "active";
+                    badge = Labels.t("cases.s065", "실행 중");
+                    dotLabel = String.valueOf(i + 1);
+                } else if ("failed".equals(st.status)) {
+                    tone = "error";
+                    badge = Labels.t("cases.s019", "실패");
+                    dotLabel = "!";
+                } else if ("blocked".equals(st.status)) {
+                    tone = "error";
+                    badge = Labels.t("cases.progress.blocked", "차단");
+                    dotLabel = "!";
+                } else if ("skipped".equals(st.status)) {
+                    tone = "neutral";
+                    badge = Labels.t("cases.s068", "중단됨");
+                    dotLabel = "–";
+                } else {
+                    tone = "neutral";
+                    badge = Labels.t("cases.s049", "예정");
+                    dotLabel = String.valueOf(i + 1);
+                }
+                boolean isCurrent = "in_progress".equals(st.status);
+                boolean isFailed = "failed".equals(st.status) || "blocked".equals(st.status);
+                boolean isCompact = "done".equals(st.status) && hasActiveOrFailed;
+
+                HTMLElement item = add(timeline, "li", "");
+                item.className = "case-stage-step"
+                        + (isCurrent ? " is-current" : "")
+                        + (isFailed ? " is-alert" : "")
+                        + (isCompact ? " is-compact" : "");
+                item.setAttribute("data-step-id", st.stepId);
+                item.setAttribute("data-step-status", st.status);
+                item.setAttribute("data-step-tone", tone);
+                if (isCurrent) item.setAttribute("aria-current", "step");
+
+                HTMLElement rail = add(item, "div", "");
+                rail.className = "case-stage-rail";
+                rail.setAttribute("aria-hidden", "true");
+                HTMLElement dot = add(rail, "span", dotLabel);
+                dot.className = "case-stage-dot";
+                dot.setAttribute("data-tone", tone);
+                if (i < steps.size() - 1) {
+                    HTMLElement line = add(rail, "span", "");
+                    boolean lineActive = "done".equals(st.status) || isCurrent;
+                    line.className = "case-stage-line" + (lineActive ? " is-active" : "");
+                }
+
+                HTMLElement body = add(item, "div", "");
+                body.className = "case-stage-body";
+
+                HTMLElement rowHead = add(body, "div", "");
+                rowHead.className = "case-stage-row-head";
+                add(rowHead, "span", "STEP " + (i + 1)).className = "case-stage-code";
+                HTMLElement badgeEl = add(rowHead, "span", badge);
+                badgeEl.className = "case-stage-badge";
+                badgeEl.setAttribute("data-tone", tone);
+                if (!st.assignedSeat.isEmpty()) {
+                    add(rowHead, "span", "@" + st.assignedSeat).className = "case-stage-seat";
+                }
+                if (!st.completion.isEmpty()) {
+                    add(rowHead, "span", "[" + st.completion + "]").className = "case-stage-cond";
+                }
+
+                int todoTotal = 0;
+                int todoDone = 0;
+                if (st.todos != null) {
+                    for (int n = 0; n < st.todos.size(); n++) {
+                        JSONObject td = st.todos.get(n) == null ? null : st.todos.get(n).isObject();
+                        if (td != null) {
+                            todoTotal++;
+                            if ("done".equals(str(td, "status"))) todoDone++;
+                        }
+                    }
+                }
+                if (todoTotal > 0) {
+                    add(rowHead, "span", todoDone + "/" + todoTotal).className = "case-stage-todo-ratio";
+                }
+
+                add(body, "div", st.title).className = "case-stage-title";
+
+                List<JSONObject> stepHandoffs = handoffsByStep.getOrDefault(st.stepId, java.util.Collections.emptyList());
+                boolean hasExtras = !st.detail.isEmpty() || todoTotal > 0 || !stepHandoffs.isEmpty();
+                if (hasExtras) {
+                    HTMLElement detailTarget = body;
+                    if (isCompact) {
+                        HTMLDetailsElement more = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+                        more.className = "case-stage-more";
+                        HTMLElement moreSum = add(more, "summary", Labels.t("cases.stageStepDetails", "세부 내역"));
+                        moreSum.className = "case-stage-more-summary";
+                        body.appendChild(more);
+                        detailTarget = more;
+                    }
+                    if (!st.detail.isEmpty()) {
+                        add(detailTarget, "p", st.detail).className = "case-stage-detail";
+                    }
+                    if (todoTotal > 0) {
+                        HTMLElement todoBox = add(detailTarget, "div", "");
+                        todoBox.className = "case-stage-todos";
+                        HTMLElement bar = add(todoBox, "div", "");
+                        bar.className = "case-stage-todo-bar";
+                        HTMLElement fill = add(bar, "span", "");
+                        fill.className = "case-stage-todo-fill";
+                        fill.style.setProperty("width", Math.round((todoDone * 100.0) / todoTotal) + "%");
+                        HTMLElement ul = add(todoBox, "ul", "");
+                        ul.className = "case-stage-todo-list";
+                        for (int n = 0; n < st.todos.size(); n++) {
+                            JSONObject td = st.todos.get(n) == null ? null : st.todos.get(n).isObject();
+                            if (td == null) continue;
+                            boolean tdDone = "done".equals(str(td, "status"));
+                            HTMLElement li = add(ul, "li", (tdDone ? "☑ " : "☐ ") + str(td, "title"));
+                            li.className = "case-stage-todo-item" + (tdDone ? " is-done" : "");
+                        }
+                    }
+                    if (!stepHandoffs.isEmpty()) {
+                        renderHandoffCards(detailTarget, stepHandoffs);
+                    }
+                }
+            }
+        } else {
+            String midTone = isDone ? "done" : (alert ? "error" : "active");
+            String midBadge = isDone ? Labels.t("cases.s048", "완료") : host.stateLabel(currentState);
+            String[][] fallbackRows = new String[][]{
+                    {"s0", "ASSIGN", Labels.t("cases.s043", "접수 및 분류"), caseId, Labels.t("cases.s048", "완료"), "done", "✓"},
+                    {"s1", "AGENT TODO", Labels.t("cases.planWait", "컴패니언 작업 단계 수립 대기"), currentState, midBadge, midTone, "2"},
+                    {"s2", "FINISH", Labels.t("cases.s009", "검증 완료 및 종결"), "verified", isDone ? Labels.t("cases.s048", "완료") : Labels.t("cases.s049", "예정"), isDone ? "done" : "neutral", isDone ? "✓" : "3"}
+            };
+            for (int i = 0; i < fallbackRows.length; i++) {
+                String[] r = fallbackRows[i];
+                boolean isCur = "active".equals(r[5]);
+                HTMLElement item = add(timeline, "li", "");
+                item.className = "case-stage-step" + (isCur ? " is-current" : "") + ("error".equals(r[5]) ? " is-alert" : "");
+                item.setAttribute("data-step-id", r[0]);
+                item.setAttribute("data-step-status", r[5]);
+                item.setAttribute("data-step-tone", r[5]);
+                if (isCur) item.setAttribute("aria-current", "step");
+
+                HTMLElement rail = add(item, "div", "");
+                rail.className = "case-stage-rail";
+                rail.setAttribute("aria-hidden", "true");
+                HTMLElement dot = add(rail, "span", r[6]);
+                dot.className = "case-stage-dot";
+                dot.setAttribute("data-tone", r[5]);
+                if (i < fallbackRows.length - 1) {
+                    HTMLElement line = add(rail, "span", "");
+                    line.className = "case-stage-line" + ("done".equals(r[5]) || isCur ? " is-active" : "");
+                }
+                HTMLElement body = add(item, "div", "");
+                body.className = "case-stage-body";
+                HTMLElement rowHead = add(body, "div", "");
+                rowHead.className = "case-stage-row-head";
+                add(rowHead, "span", r[1]).className = "case-stage-code";
+                HTMLElement badgeEl = add(rowHead, "span", r[4]);
+                badgeEl.className = "case-stage-badge";
+                badgeEl.setAttribute("data-tone", r[5]);
+                add(body, "div", r[2]).className = "case-stage-title";
+                if (!r[3].isEmpty()) add(body, "p", r[3]).className = "case-stage-detail";
+            }
+        }
+
+        if (!unlinkedHandoffs.isEmpty()) {
+            HTMLElement orphanWrap = add(panel, "div", "");
+            orphanWrap.className = "case-stage-orphan-handoffs";
+            add(orphanWrap, "h4", Labels.t("cases.sidebar.peers", "피어 협업")).className = "case-stage-subhead";
+            renderHandoffCards(orphanWrap, unlinkedHandoffs);
+        }
+
+        // Collapsible legacy SVG graph view for power users who want the raw DAG diagram
+        HTMLDetailsElement svgDisclosure = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        svgDisclosure.className = "case-stage-svg-disclosure";
+        HTMLElement svgSum = add(svgDisclosure, "summary", Labels.t("cases.stageGraphSvgToggle", "연결 그래프로 보기"));
+        svgSum.className = "case-stage-svg-summary";
+        HTMLElement svgMount = add(svgDisclosure, "div", "");
+        svgMount.className = "case-stage-svg-mount";
+        final boolean[] svgRendered = new boolean[]{false};
+        svgDisclosure.addEventListener("toggle", evt -> {
+            if (svgDisclosure.open && !svgRendered[0]) {
+                svgRendered[0] = true;
+                HTMLElement graphPanel = FlowGraph.render(
+                        svgMount,
+                        "",
+                        "",
+                        "",
+                        "stage-graph",
+                        null,
+                        nodes,
+                        edges
+                );
+                if (!handoffs.isEmpty() && graphPanel != null) graphPanel.appendChild(peerDetails);
+            }
+        });
+        panel.appendChild(svgDisclosure);
         if (canEditSteps) {
             HTMLDetailsElement editor = (HTMLDetailsElement) DomGlobal.document.createElement("details");
             editor.className = "case-steps-editor";
@@ -280,5 +535,63 @@ final class CaseStageGraph {
         return panel;
     }
 
+    private void renderHandoffCards(HTMLElement parent, List<JSONObject> handoffs) {
+        HTMLElement wrap = add(parent, "div", "");
+        wrap.className = "case-stage-handoffs";
+        for (JSONObject h : handoffs) {
+            if (h == null) continue;
+            String id = str(h, "id");
+            String from = str(h, "from");
+            String remoteNode = str(h, "node");
+            String to = (remoteNode.isEmpty() ? "" : remoteNode + "/") + str(h, "to");
+            String status = str(h, "status");
+            String tone = bool(h, "failed") ? "error" : "delivered".equals(status) ? "done" : "running".equals(status) ? "active" : "neutral";
+            String a2aState = bool(h, "failed") ? "failed" : "delivered".equals(status) ? "completed" : "running".equals(status) ? "working" : "submitted";
+            String badgeText = Labels.t("cases.peer." + status, status) + (remoteNode.isEmpty() ? "" : " · A2A");
+
+            HTMLElement card = add(wrap, "div", "");
+            card.className = "case-stage-handoff-card";
+            card.setAttribute("data-tone", tone);
+
+            HTMLElement hHead = add(card, "div", "");
+            hHead.className = "case-stage-handoff-head";
+            add(hHead, "span", (from.isEmpty() ? "—" : from) + " → " + (to.isEmpty() ? "—" : to));
+            HTMLElement hBadge = add(hHead, "span", badgeText);
+            hBadge.className = "case-stage-badge";
+            hBadge.setAttribute("data-tone", tone);
+
+            String req = str(h, "request");
+            if (!req.isEmpty()) {
+                add(card, "p", req).className = "case-stage-handoff-req";
+            }
+
+            String childCase = str(h, "child_case");
+            HTMLElement actions = add(card, "div", "");
+            actions.className = "case-stage-handoff-actions";
+            if (!childCase.isEmpty()) {
+                HTMLElement openBtn = add(actions, "button", Labels.t("cases.stageHandoffOpen", "하위 케이스 열기") + " (" + childCase + ")");
+                openBtn.setAttribute("type", "button");
+                openBtn.className = "case-stage-handoff-link";
+                openBtn.addEventListener("click", e -> Cases.currentGateway.go("/cases/" + URL.encodePathSegment(childCase)));
+            }
+
+            String expected = str(h, "expected");
+            String result = str(h, "result");
+            String revision = str(h, "revision");
+            String commit = str(h, "commit");
+            if (!expected.isEmpty() || !result.isEmpty() || !revision.isEmpty() || !commit.isEmpty()) {
+                HTMLDetailsElement det = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+                det.className = "case-stage-handoff-detail";
+                add(det, "summary", Labels.t("cases.stageStepDetails", "세부 내역")).className = "case-stage-more-summary";
+                field(det, Labels.t("cases.peerProtocol", "통신 프로토콜"), remoteNode.isEmpty() ? "A2A (" + a2aState + ")" : "A2A · " + remoteNode + " (" + a2aState + ")");
+                if (!id.isEmpty()) field(det, Labels.t("remote.a2aTaskId", "A2A Task ID"), id);
+                if (!expected.isEmpty()) field(det, Labels.t("cases.peerExpected", "기대 결과"), expected);
+                if (!result.isEmpty()) renderMarkdown(det, result);
+                if (!revision.isEmpty()) field(det, Labels.t("cases.peerRevision", "작업 기준 커밋"), revision);
+                if (!commit.isEmpty()) field(det, Labels.t("cases.peerCommit", "결과 커밋"), commit);
+                card.appendChild(det);
+            }
+        }
+    }
 
 }

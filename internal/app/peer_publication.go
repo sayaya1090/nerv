@@ -16,17 +16,23 @@ import (
 // PeerWork.SHA is the immutable edit. Head includes any subsequent integration
 // commits. Neither an open PR nor handoff delivery proves release inclusion.
 type PeerPublication struct {
-	Verifier     string `json:"verifier,omitempty"`
-	Verification string `json:"verification,omitempty"`
-	Release      string `json:"release_id"`
-	Branch       string `json:"base_branch"`
-	Candidate    string `json:"candidate_sha"`
-	Connector    string `json:"connector"`
-	Repository   string `json:"repository"`
-	Tip          string `json:"base_sha,omitempty"`
-	Head         string `json:"head_sha,omitempty"`
-	PR           int    `json:"pr_number,omitempty"`
-	URL          string `json:"pr_url,omitempty"`
+	OpenCandidate string       `json:"open_candidate_sha,omitempty"`
+	OpenHead      string       `json:"open_verified_head,omitempty"`
+	OpenPrior     string       `json:"open_prior_head,omitempty"`
+	ReviewRun     string       `json:"review_run,omitempty"`
+	Recovery      PeerRecovery `json:"recovery,omitzero"`
+	Blocker       string       `json:"blocker,omitempty"`
+	Verifier      string       `json:"verifier,omitempty"`
+	Verification  string       `json:"verification,omitempty"`
+	Release       string       `json:"release_id"`
+	Branch        string       `json:"base_branch"`
+	Candidate     string       `json:"candidate_sha"`
+	Connector     string       `json:"connector"`
+	Repository    string       `json:"repository"`
+	Tip           string       `json:"base_sha,omitempty"`
+	Head          string       `json:"head_sha,omitempty"`
+	PR            int          `json:"pr_number,omitempty"`
+	URL           string       `json:"pr_url,omitempty"`
 }
 
 // A candidate may advance after a peer PR merges. Match the case link to the
@@ -87,13 +93,7 @@ func (s *Service) mergedPeerIncluded(ctx context.Context, c *caseflow.Case, conn
 }
 
 func verifyPeerPR(ctx context.Context, conn port.ExternalConnector, n int, head, base, sha string) error {
-	reader, ok := conn.(interface {
-		GetPullRequestDetail(context.Context, int) (port.GitHubPRDetail, error)
-	})
-	if !ok {
-		return fmt.Errorf("PR 조회 권한 확인 필요")
-	}
-	pr, err := reader.GetPullRequestDetail(ctx, n)
+	pr, err := livePeerPR(ctx, conn, n)
 	if err != nil {
 		return err
 	}
@@ -210,6 +210,12 @@ func (g *peerGroup) publishPeer(ctx context.Context, child *caseflow.Case, seat 
 		if pr.HeadBranch != head || !strings.EqualFold(pr.Repo, conn.Target()) {
 			continue
 		}
+		if pr.Connector == conn.Name() {
+			live, e := livePeerPR(ctx, conn, pr.Number)
+			if e == nil && live.Number == pr.Number && live.Merged && live.State == "closed" && live.HeadSHA == pr.HeadSHA && live.HeadRef == head && live.BaseRef == pr.BaseBranch && strings.EqualFold(live.HeadRepo, conn.Target()) {
+				continue
+			}
+		}
 		if prior != "" || pr.Connector != conn.Name() || pr.BaseBranch != branch {
 			return fmt.Errorf("부모 PR 귀속 중복 또는 불일치")
 		}
@@ -280,7 +286,7 @@ func (g *peerGroup) publishPeer(ctx context.Context, child *caseflow.Case, seat 
 func pendingPeerEdit(peers []PeerWork) string {
 	for _, peer := range peers {
 		if peer.Publication != nil && peer.SHA != "" && (peer.Publication.PR == 0 || peer.Publication.Verification != "passed") {
-			return fmt.Sprintf("피어 수정 %s의 부모 PR 또는 독립 검증 미확인. 저장소 관리자 확인 후 기존 케이스에서 재개하세요.", peer.SHA)
+			return peerBlocker(peer)
 		}
 	}
 	return ""
@@ -307,6 +313,11 @@ func (g *peerGroup) resumePeerPublication(ctx context.Context, p *PeerWork) erro
 	if err != nil {
 		return err
 	}
+	if p.Publication.PR > 0 {
+		if handled, err := g.recoverMergedPeer(ctx, p, child); handled {
+			return err
+		}
+	}
 	if child.Aborted || child.State == caseflow.Closed || s.GetCaseArchive(child.ID, child.Zone, child.Zone).Archived {
 		return fmt.Errorf("종료된 피어 수정")
 	}
@@ -322,7 +333,12 @@ func (g *peerGroup) resumePeerPublication(ctx context.Context, p *PeerWork) erro
 	}
 	if p.Publication.PR == 0 {
 		if saved.Head == "" {
-			return fmt.Errorf("원본 피어 체크포인트 불일치")
+			return fmt.Errorf("%s 원본 피어 체크포인트 불일치", peerMissing)
+		}
+		// Never recreate an unlinked PR for a historical assignment.
+		r, e := s.worktreeRelease(ctx, g.c, p.Repo)
+		if e != nil || r.ReleaseID != p.Publication.Release || r.EffectiveReleaseBranch() != p.Publication.Branch || r.Deployment.CandidateSHA != p.Publication.Candidate {
+			return fmt.Errorf("%s %s", peerMissing, peerMismatch)
 		}
 		if err := g.publishPeer(ctx, child, seat, p); err != nil {
 			return err
@@ -349,6 +365,7 @@ func (g *peerGroup) verifyPeerPublication(ctx context.Context, p *PeerWork) {
 	s := g.svc
 	pub := p.Publication
 	pub.Verification = "pending"
+	pub.Blocker = peerMismatch
 	pub.Verifier = ""
 	qa := g.owner
 	if qa.SeatID == p.To || qa.SeatID != p.From || qa.Zone != zone.Secure || qa.RepoID != "" && qa.RepoID != p.Repo || s.delegates[qa.Delegate] == nil || s.prepareWorkSeat(g.c.WorkspaceID, g.c.Zone, qa) != nil {
@@ -396,9 +413,11 @@ func (g *peerGroup) verifyPeerPublication(ctx context.Context, p *PeerWork) {
 	}
 	pub.Verifier = qa.SeatID
 	source := port.Cell{ID: p.ID, RepoBacked: true, RepoID: p.Repo, BaseSHA: pub.Tip, HeadSHA: pub.Head, Zone: zone.Secure}
-	if err := s.verifyIsolatedChange(ctx, g.c, source, qa, "peer_verify", check); err != nil {
+	if err := s.verifyIsolatedChange(ctx, peerReviewCase(g.c, *p), source, qa, "peer_verify", check); err != nil {
 		pub.Verification = "failed"
+		pub.Blocker = peerFailed
 		return
 	}
 	pub.Verification = "passed"
+	pub.Blocker = ""
 }

@@ -205,7 +205,19 @@ test('browser regression (1440px, 700px, 390px × dark/light × KO/EN + keyboard
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
     await cdp.send('Page.enable', {}, sessionId);
     await cdp.send('Runtime.enable', {}, sessionId);
-    await new Promise((r) => setTimeout(r, 350));
+    // Target attachment can precede navigation and resource loading on a busy runner.
+    const deadline = Date.now() + 10000;
+    while (true) {
+      const ready = await cdp.send('Runtime.evaluate', {
+        expression: `location.pathname === '/__align-test.html' && document.readyState === 'complete' &&
+          document.styleSheets.length > 0 &&
+          Array.from(document.querySelectorAll('link[rel="stylesheet"]')).every(link => link.sheet)`,
+        returnByValue: true,
+      }, sessionId);
+      if (ready.result?.value === true) break;
+      assert.ok(Date.now() < deadline, 'Timed out loading /__align-test.html and its resources');
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
 
     for (const vp of [
       { name: 'desktop-dark-ko', w: 1440, h: 900, scheme: 'dark', mobile: false, lang: 'ko' },

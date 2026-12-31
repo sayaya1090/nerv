@@ -1148,7 +1148,7 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 		if p.Step != step || p.From != seat.SeatID || p.FromSession != session {
 			continue
 		}
-		if resume, _ := ctx.Value(peerResumeKey{}).(string); resume == c.ID && p.Publication != nil && p.SHA != "" && (p.Status == "delivered" || p.Status == "uncertain") && (p.Publication.PR == 0 || p.Publication.Verification != "passed") {
+		if resume, _ := ctx.Value(peerResumeKey{}).(string); resume == c.ID && p.Publication != nil && p.SHA != "" && (p.Status == "delivered" || p.Status == "uncertain") && s.peerNeedsReview(life, c, p) {
 			if err := g.resumePeerPublication(life, &p); err != nil {
 				return port.RunOutput{}, err
 			}

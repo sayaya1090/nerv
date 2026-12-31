@@ -622,11 +622,11 @@ func (s *Service) ExecuteReleaseFailureTriageAction(ctx context.Context, card ca
 			}
 		}
 		opened, oErr := s.OpenCaseWithOptions(ctx, opts)
-		if oErr != nil {
-			return res, oErr
+		// The case stream can be committed before the plan append fails.
+		if opened != nil {
+			res.CreatedCaseID = opened.ID
 		}
-		res.CreatedCaseID = opened.ID
-		return res, nil
+		return res, oErr
 
 	case "rerun_milestone":
 		return s.rerunFailedMilestone(ctx, card, res)

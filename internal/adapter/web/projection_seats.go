@@ -336,13 +336,15 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 
 	// Archive pages do not need runtime discovery or dossier loading.
 	seatResponse := func() map[string]any {
+		plugins := s.svc.RuntimePlugins()
 		return map[string]any{
 			"zone":              z,
 			"deployment_tier":   s.svc.DeploymentTier(),
 			"templates":         archetype.All(),
 			"template_routes":   s.svc.TemplateRoutes(z),
 			"native_routes":     s.svc.NativeTemplateRoutes(z),
-			"runtime_providers": delegate.DiscoverRuntimeProviders(r.Context()),
+			"runtime_providers": delegate.DiscoverUnmanagedProviders(r.Context(), plugins),
+			"runtime_plugins":   plugins,
 			"endpoints":         s.svc.ConfiguredEndpointNames(z),
 			"endpoint_profiles": s.svc.VisibleEndpointProfiles(z),
 			"seats":             seats,

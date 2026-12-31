@@ -1212,7 +1212,10 @@
     sortCompanionIds: (z, ws, idsJson) => {
       let ids = [];
       try { ids = JSON.parse(idsJson || "[]"); } catch (_) {}
-      return JSON.stringify(CompanionOrderStore.sortIds(z || zone, (ws == null || ws === "") ? workspaceID : ws, ids));
+      const effZ = z || zone;
+      const effWs = (ws == null || ws === "") ? workspaceID : ws;
+      CompanionOrderStore.load(effZ, effWs).catch(() => {});
+      return JSON.stringify(CompanionOrderStore.sortIds(effZ, effWs, ids));
     },
     reorderCompanionIds: (z, ws, allJson, visJson, movedId, targetOrDelta) => {
       let all = [], vis = [];
@@ -1226,6 +1229,66 @@
       const unsub = CompanionOrderStore.subscribe(() => { try { cb(); } catch (_) {} });
       if (typeof onPageCleanup === "function") onPageCleanup(unsub);
     }
+  });
+  // CASE-NERV-1502: Global companion order sync — when async load finishes or order changes,
+  // re-render the active view immediately when idle, or defer and flush once form edit / progressive load ends
+  // so no companion-order update is ever dropped.
+  let lastCompanionOrderSig = "";
+  let hadCustomCompanionOrder = false;
+  let pendingCompanionOrderRerender = false;
+  let companionOrderFlushTimer = null;
+  const isProgressiveLoadingActive = () =>
+    typeof document !== "undefined" && Boolean(document.querySelector?.('[data-work-loading="true"], [data-work-loading-partial="true"], [data-progressive-shell]'));
+  const shouldGlobalOrderRerenderPath = () => {
+    const curPath = typeof appPath === "function" ? appPath() : "";
+    return Boolean(curPath && !curPath.startsWith("/companions") && !curPath.startsWith("/agents") && !curPath.startsWith("/dashboard"));
+  };
+  const flushPendingCompanionOrderRerender = (attempt = 0) => {
+    if (!pendingCompanionOrderRerender) return;
+    if (!shouldGlobalOrderRerenderPath()) {
+      pendingCompanionOrderRerender = false;
+      return;
+    }
+    const busy = isProgressiveLoadingActive() || (typeof hasActiveFormInteractionInView === "function" && hasActiveFormInteractionInView());
+    if (busy) {
+      if (attempt < 40 && !companionOrderFlushTimer) {
+        companionOrderFlushTimer = setTimeout(() => {
+          companionOrderFlushTimer = null;
+          flushPendingCompanionOrderRerender(attempt + 1);
+        }, 250);
+      }
+      return;
+    }
+    pendingCompanionOrderRerender = false;
+    if (companionOrderFlushTimer) { clearTimeout(companionOrderFlushTimer); companionOrderFlushTimer = null; }
+    if (typeof render === "function") {
+      try { render({ refreshing: false }); } catch (_) {}
+    }
+  };
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("focusout", () => {
+      if (!pendingCompanionOrderRerender) return;
+      setTimeout(() => flushPendingCompanionOrderRerender(0), 60);
+    }, true);
+  }
+  CompanionOrderStore.subscribe((st) => {
+    if (!st || !st.loaded) return;
+    const effWs = String(workspaceID || "").trim();
+    if (st.zone !== zone || st.workspaceId !== effWs) return;
+    const ids = Array.isArray(st.seat_ids) ? st.seat_ids : [];
+    const sig = st.key + ":" + ids.join(",") + ":" + (st.revision || "");
+    if (sig === lastCompanionOrderSig) return;
+    const hadCustom = hadCustomCompanionOrder;
+    const hasCustom = ids.length > 0;
+    lastCompanionOrderSig = sig;
+    hadCustomCompanionOrder = hasCustom;
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      try { window.dispatchEvent(new CustomEvent("nerv:companion-order-changed", { detail: { zone: st.zone, workspaceId: st.workspaceId, seat_ids: ids } })); } catch (_) {}
+    }
+    if (!hasCustom && !hadCustom) return;
+    if (!shouldGlobalOrderRerenderPath()) return;
+    pendingCompanionOrderRerender = true;
+    flushPendingCompanionOrderRerender(0);
   });
   window.__nervRenderMarkdown = renderMarkdown;
 })();

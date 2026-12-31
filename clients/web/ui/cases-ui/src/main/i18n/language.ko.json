@@ -475,5 +475,9 @@
   "cases.lineageIssue": "이슈",
   "cases.lineagePr": "PR",
   "cases.vs.barAria": "활성 릴리즈 딜리버리 워크벤치",
-  "cases.vs.barLabel": "릴리즈 워크벤치"
+  "cases.vs.barLabel": "릴리즈 워크벤치",
+  "cases.stageProgressCount": "{0} / {1} 완료",
+  "cases.stageStepDetails": "세부 내역",
+  "cases.stageGraphSvgToggle": "연결 그래프로 보기",
+  "cases.stageHandoffOpen": "하위 케이스 열기"
 }

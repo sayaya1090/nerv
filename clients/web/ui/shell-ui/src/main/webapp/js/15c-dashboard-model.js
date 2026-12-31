@@ -70,6 +70,97 @@
       });
     }
 
+    function pickCurrentReleaseStage(stages) {
+      if (!Array.isArray(stages) || !stages.length) return null;
+      for (const tone of ["failed", "blocked", "active", "pending"]) {
+        const hit = stages.find(st => st && st.tone === tone);
+        if (hit) return hit;
+      }
+      return stages[stages.length - 1] || null;
+    }
+
+    function summarizeReleaseMilestones(release, readiness) {
+      const schedule = Array.isArray(release?.test_schedule) ? release.test_schedule : [];
+      if (schedule.length > 0) {
+        let passed = 0, running = 0, failed = 0, blocked = 0, pending = 0;
+        for (const m of schedule) {
+          const st = String(m?.status || "").toLowerCase();
+          if (st === "passed" || st === "waived") passed++;
+          else if (st === "running" || st === "in_progress") running++;
+          else if (st === "failed") failed++;
+          else if (st === "blocked") blocked++;
+          else pending++;
+        }
+        return { passed, running, failed, blocked, pending, total: schedule.length };
+      }
+      const done = readiness?.milestones_passed;
+      const total = readiness?.milestones_total;
+      if (Number.isInteger(total) && total > 0 && Number.isInteger(done) && done >= 0 && done <= total) {
+        return { passed: done, running: 0, failed: 0, blocked: 0, pending: total - done, total };
+      }
+      return null;
+    }
+
+    function summarizeReleaseCases(release, casesMap) {
+      const ids = Array.isArray(release?.included_cases) ? release.included_cases.filter(Boolean) : [];
+      if (!ids.length) return null;
+      let known = 0, done = 0, running = 0, blocked = 0;
+      for (const cid of ids) {
+        const c = casesMap && typeof casesMap.get === "function" ? casesMap.get(cid) : null;
+        if (!c) continue;
+        known++;
+        if (c.state === "verified" || c.state === "closed") done++;
+        else if (c.state === "cell_running" || c.state === "downhill") running++;
+        else if (c.state === "blocked_on_decision" || c.aborted) blocked++;
+      }
+      return { total: ids.length, known, done, running, blocked };
+    }
+
+    function summarizeReleasePRs(prReport) {
+      if (!prReport || typeof prReport !== "object") return null;
+      if (Number.isInteger(prReport.total) && prReport.total > 0) {
+        const merged = Number.isInteger(prReport.merged) ? prReport.merged : 0;
+        const open = Number.isInteger(prReport.open) ? prReport.open : Math.max(0, prReport.total - merged);
+        return { merged, open, total: prReport.total };
+      }
+      if (Array.isArray(prReport.prs) && prReport.prs.length > 0) {
+        let merged = 0, open = 0;
+        for (const pr of prReport.prs) {
+          const st = String(pr?.state || "").toLowerCase();
+          if (st === "merged") merged++;
+          else if (st === "open") open++;
+        }
+        return { merged, open, total: prReport.prs.length };
+      }
+      return null;
+    }
+
+    function resolveReleaseNextAction(row, { back, bm, failed, blockers, milestoneSummary, txt }) {
+      const r = row?.release || {};
+      if (failed) {
+        return r.deployment?.rollout?.error || r.deployment?.rollback_reason || txt("inspectRelease");
+      }
+      if (["blocked", "failed"].includes(back)) {
+        return bm?.next_action || txt("inspectRelease");
+      }
+      if (row?.blocking_upstreams && Object.keys(row.blocking_upstreams).length > 0) {
+        return txt("finishStage");
+      }
+      if (milestoneSummary && (milestoneSummary.failed > 0 || milestoneSummary.blocked > 0)) {
+        return txt("releaseNextFixGate");
+      }
+      if (milestoneSummary && milestoneSummary.running > 0) {
+        return txt("releaseNextWaitGate");
+      }
+      if (row?.readiness?.ready) {
+        return txt("releaseNextDeploy");
+      }
+      if (Array.isArray(blockers) && blockers.length > 0) {
+        return txt("inspectRelease");
+      }
+      return "";
+    }
+
     function buildDashboardModel(data, currentZone, workspace, filters, { dashText, hasWorkMenu } = {}) {
       const txt = typeof dashText === "function" ? dashText : (k => k);
       const workMenu = Boolean(hasWorkMenu);
@@ -248,10 +339,31 @@
           bm?.next_action || txt("inspectRelease"), blocked && bm.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm.attempts || 1 : 1,
           "", "occurred", { actionKind: "release" });
         if (r.state !== "released" || back || failed) {
+          const stages = buildReleaseStages(row);
+          const currentStage = pickCurrentReleaseStage(stages);
+          const milestoneSummary = summarizeReleaseMilestones(r, row.readiness);
+          const caseSummary = summarizeReleaseCases(r, cases);
+          const prSummary = summarizeReleasePRs(row.pr_report);
+          const uniqueBlockers = [...new Set(blockers)];
+          const nextAction = resolveReleaseNextAction(row, { back, bm, failed, blockers: uniqueBlockers, milestoneSummary, txt });
           pipeline.push({
-            id, path, version: r.version, state: r.state, sha: r.deployment?.candidate_sha,
-            readiness: row.readiness, back, blockers: [...new Set(blockers)], reason: bm?.reason || warning?.message,
-            stages: buildReleaseStages(row)
+            id,
+            path,
+            version: r.version,
+            title: r.title || "",
+            branch: r.release_branch || "",
+            state: r.state,
+            sha: r.deployment?.candidate_sha || row.pr_report?.branch_head_sha || "",
+            readiness: row.readiness,
+            back,
+            blockers: uniqueBlockers,
+            reason: bm?.reason || warning?.message,
+            stages,
+            currentStage,
+            milestoneSummary,
+            caseSummary,
+            prSummary,
+            nextAction
           });
         }
       }
@@ -308,6 +420,80 @@
         }
       }
       return total;
+    }
+
+    function formatWaitDuration(ms) {
+      const val = Number(ms);
+      if (!Number.isFinite(val) || val <= 0) return "";
+      const totalMins = Math.floor(val / 60000);
+      if (totalMins < 1) return "<1m";
+      const days = Math.floor(totalMins / 1440);
+      const hours = Math.floor((totalMins % 1440) / 60);
+      const mins = totalMins % 60;
+      if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+      if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+      return `${mins}m`;
+    }
+
+    function summarizeWorkTrend7d(runs, nowMs) {
+      const now = Number(nowMs) || Date.now();
+      const dayMs = 86400000;
+      const startDay = Math.floor(now / dayMs) - 6;
+      const buckets = [];
+      const byDay = new Map();
+      for (let i = 0; i < 7; i++) {
+        const d = new Date((startDay + i) * dayMs).toISOString().slice(0, 10);
+        const item = { date: d, ok: 0, failed: 0, total: 0 };
+        buckets.push(item);
+        byDay.set(d, item);
+      }
+      let total = 0;
+      let ok = 0;
+      let failed = 0;
+      for (const r of (Array.isArray(runs) ? runs : [])) {
+        if (!r) continue;
+        const rawTs = r.finished_at ?? r.started_at ?? r.created_at ?? r.at;
+        const ts = typeof rawTs === "number" ? rawTs : Date.parse(rawTs || "");
+        if (!Number.isFinite(ts)) continue;
+        const d = new Date(ts).toISOString().slice(0, 10);
+        const b = byDay.get(d);
+        if (!b) continue;
+        const st = String(r.status || "").toLowerCase();
+        const isFail = st === "failed" || st === "error" || st === "timed_out" || st === "aborted";
+        b.total++;
+        total++;
+        if (isFail) { b.failed++; failed++; }
+        else { b.ok++; ok++; }
+      }
+      const maxTotal = buckets.reduce((m, b) => Math.max(m, b.total), 0);
+      return { total, ok, failed, maxTotal, days: buckets };
+    }
+
+    function summarizeBottlenecks(actions, nowMs) {
+      const list = Array.isArray(actions) ? actions : [];
+      const now = Number(nowMs) || Date.now();
+      const targets = new Set();
+      let urgent = 0;
+      let earliest = Infinity;
+      const categories = { release: 0, approval: 0, blocked: 0 };
+      for (const item of list) {
+        if (!item) continue;
+        if (item.target) targets.add(item.target);
+        if (item.rank <= 0) urgent++;
+        const ts = Number(item.first) || Number(item.last) || 0;
+        if (ts > 0 && ts < earliest) earliest = ts;
+        if (item.actionKind === "release") categories.release++;
+        else if (item.actionKind === "decision" || item.decisionId) categories.approval++;
+        else categories.blocked++;
+      }
+      const longestWaitMs = Number.isFinite(earliest) && now > earliest ? (now - earliest) : 0;
+      return {
+        total: list.length,
+        urgent,
+        affectedTargets: targets.size,
+        longestWaitMs,
+        categories
+      };
     }
 
     function buildSignalStripItems({ model, workloads, incomplete, loading, hasInboxMenu, hasReleasesMenu, hasWorkMenu, workPath }) {
@@ -448,12 +634,17 @@
         pipeline: orderedPipeline.map(r => [
           r.id,
           r.version || "",
+          r.branch || "",
           r.sha ? r.sha.slice(0, 8) : "",
           r.state || "",
           r.back || "",
           r.path,
+          r.currentStage ? [r.currentStage.stage, r.currentStage.state, r.currentStage.tone] : null,
           (r.stages || []).map(st => [st.stage, st.state, st.tone, st.path]),
-          r.readiness ? [r.readiness.milestones_passed, r.readiness.milestones_total] : null,
+          r.milestoneSummary ? [r.milestoneSummary.passed, r.milestoneSummary.running, r.milestoneSummary.failed, r.milestoneSummary.blocked, r.milestoneSummary.total] : null,
+          r.caseSummary ? [r.caseSummary.done, r.caseSummary.known, r.caseSummary.total] : null,
+          r.prSummary ? [r.prSummary.merged, r.prSummary.total] : null,
+          r.nextAction || "",
           summarizeReleaseBlockers(r, label("merge"))
         ])
       });
@@ -504,8 +695,16 @@
       summarizeReleaseBlockers,
       formatActionMeta,
       buildReleaseStages,
+      pickCurrentReleaseStage,
+      summarizeReleaseMilestones,
+      summarizeReleaseCases,
+      summarizeReleasePRs,
+      resolveReleaseNextAction,
       buildDashboardModel,
       countWorkloadsRunning,
+      summarizeWorkTrend7d,
+      summarizeBottlenecks,
+      formatWaitDuration,
       buildSignalStripItems,
       flowKpiTone,
       releaseStateTone,

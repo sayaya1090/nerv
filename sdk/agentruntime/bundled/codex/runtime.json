@@ -1,0 +1,61 @@
+{
+  "interface": "AgentRuntime@1",
+  "id": "ext-codex",
+  "version": "1.0.0",
+  "runtime": "codex",
+  "operations": [
+    "probe",
+    "consult",
+    "execute",
+    "verify",
+    "interrupt"
+  ],
+  "features": [
+    "resume"
+  ],
+  "probe": [
+    "--version"
+  ],
+  "read": [
+    "exec",
+    "--json",
+    "-C",
+    "{cwd}",
+    "--sandbox",
+    "read-only",
+    "--ephemeral"
+  ],
+  "write": [
+    "exec",
+    "--json",
+    "-C",
+    "{cwd}",
+    "-c",
+    "approval_policy=\"never\"",
+    "--sandbox",
+    "workspace-write"
+  ],
+  "model": "--model",
+  "schema": "--output-schema",
+  "minutes": "",
+  "resume": {
+    "require": "exec",
+    "reject": [
+      "resume"
+    ],
+    "drop": [
+      "--ephemeral",
+      "-"
+    ],
+    "append": [
+      "resume",
+      "{id}",
+      "-"
+    ]
+  },
+  "session": {
+    "field": "session_id",
+    "event": "thread.started",
+    "event_field": "thread_id"
+  }
+}

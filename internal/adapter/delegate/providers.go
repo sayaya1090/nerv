@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 // RuntimeProviderCatalog describes a selectable LLM provider and its model catalog for a CLI runtime.
@@ -44,7 +46,7 @@ func DiscoverRuntimeProviders(ctx context.Context) map[string][]RuntimeProviderC
 	}
 	providerCatalogMu.Unlock()
 
-	computed := discoverRuntimeProvidersUncached(ctx)
+	computed := discoverRuntimeProvidersUncached(ctx, nil)
 
 	providerCatalogMu.Lock()
 	providerCatalogCached = cloneProviderCatalogMap(computed)
@@ -70,7 +72,15 @@ func cloneProviderCatalogMap(src map[string][]RuntimeProviderCatalog) map[string
 	return out
 }
 
-func discoverRuntimeProvidersUncached(ctx context.Context) map[string][]RuntimeProviderCatalog {
+// Managed runtimes must not start a legacy executable or inherit its cached models.
+func DiscoverUnmanagedProviders(ctx context.Context, managed map[string]port.RuntimePlugin) map[string][]RuntimeProviderCatalog {
+	if len(managed) == 0 {
+		return DiscoverRuntimeProviders(ctx)
+	}
+	return discoverRuntimeProvidersUncached(ctx, managed)
+}
+
+func discoverRuntimeProvidersUncached(ctx context.Context, managed map[string]port.RuntimePlugin) map[string][]RuntimeProviderCatalog {
 	pctx, cancel := context.WithTimeout(ctx, 6000*time.Millisecond)
 	defer cancel()
 
@@ -84,6 +94,9 @@ func discoverRuntimeProvidersUncached(ctx context.Context) map[string][]RuntimeP
 		openCodeCats  []RuntimeProviderCatalog
 	)
 
+	_, skipMagi := managed["magi"]
+	_, skipCodex := managed["codex"]
+	_, skipOpenCode := managed["opencode"]
 	magiRoot := findHostMagiConfigRoot()
 	defaultBase = parseTopLevelTOMLString(readHostMagiConfigTOML(), "base_url")
 	claudeStore := readMagiPluginDataFile(magiRoot, "claudecode.json")
@@ -97,7 +110,9 @@ func discoverRuntimeProvidersUncached(ctx context.Context) map[string][]RuntimeP
 	}()
 	go func() {
 		defer wg.Done()
-		codexModels = discoverCodexModels(pctx, codexStore)
+		if !skipCodex {
+			codexModels = discoverCodexModels(pctx, codexStore)
+		}
 	}()
 	go func() {
 		defer wg.Done()
@@ -105,6 +120,9 @@ func discoverRuntimeProvidersUncached(ctx context.Context) map[string][]RuntimeP
 	}()
 	go func() {
 		defer wg.Done()
+		if skipMagi {
+			return
+		}
 		if base := strings.TrimRight(strings.TrimSpace(defaultBase), "/"); base != "" {
 			shimBases := map[string]bool{
 				shimPortBaseURL(claudeStore): true,
@@ -118,7 +136,9 @@ func discoverRuntimeProvidersUncached(ctx context.Context) map[string][]RuntimeP
 	}()
 	go func() {
 		defer wg.Done()
-		openCodeCats = discoverOpenCodeProviders(pctx)
+		if !skipOpenCode {
+			openCodeCats = discoverOpenCodeProviders(pctx)
+		}
 	}()
 	wg.Wait()
 
@@ -162,7 +182,7 @@ func discoverRuntimeProvidersUncached(ctx context.Context) map[string][]RuntimeP
 			Models:      defaultModels,
 		})
 	}
-	if len(magiProviders) > 0 {
+	if !skipMagi && len(magiProviders) > 0 {
 		result["magi"] = magiProviders
 	}
 

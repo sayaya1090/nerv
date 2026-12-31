@@ -1,0 +1,60 @@
+{
+  "interface": "AgentRuntime@1",
+  "id": "ext-opencode",
+  "version": "1.0.0",
+  "runtime": "opencode",
+  "operations": [
+    "probe",
+    "consult",
+    "execute",
+    "verify",
+    "interrupt"
+  ],
+  "features": [
+    "resume"
+  ],
+  "probe": [
+    "--version"
+  ],
+  "read": [
+    "run",
+    "--standalone",
+    "--archived",
+    "--agent",
+    "build",
+    "--format",
+    "json"
+  ],
+  "write": [
+    "run",
+    "--standalone",
+    "--archived",
+    "--agent",
+    "build",
+    "--auto",
+    "--format",
+    "json"
+  ],
+  "model": "--model",
+  "schema": "",
+  "minutes": "",
+  "resume": {
+    "after": "run",
+    "reject": [
+      "--session",
+      "-s",
+      "--continue"
+    ],
+    "drop": [
+      "--archived"
+    ],
+    "insert": [
+      "--session",
+      "{id}"
+    ]
+  },
+  "session": {
+    "field": "sessionID",
+    "last": true
+  }
+}
