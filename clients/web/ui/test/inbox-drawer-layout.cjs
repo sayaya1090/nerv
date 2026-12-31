@@ -145,7 +145,7 @@ async function main() {
     const toolbarSelect = page.locator('header.toolbar md-outlined-select:not([hidden])').first();
     await toolbarSelect.waitFor({state: 'visible', timeout: 10000});
 
-    // 1. Desktop button height aligns with adjacent md-outlined-select and #bg-ops-toggle (CASE-NERV-831)
+    // 1. Desktop button height aligns with adjacent md-outlined-select and #bg-ops-toggle (CASE-NERV-831, standardized to 44px --nerv-ctrl-touch in CASE-NERV-1395)
     const desktopMetrics = await page.evaluate(() => {
       const btn = document.getElementById('inbox-drawer-toggle');
       const bgBtn = document.getElementById('bg-ops-toggle');
@@ -162,8 +162,8 @@ async function main() {
       };
     });
     assert.ok(
-      desktopMetrics.btnHeight >= 48,
-      `#inbox-drawer-toggle desktop height must be >= 48px, got ${desktopMetrics.btnHeight}px`
+      desktopMetrics.btnHeight >= 44,
+      `#inbox-drawer-toggle desktop height must be >= 44px, got ${desktopMetrics.btnHeight}px`
     );
     assert.ok(
       Math.abs(desktopMetrics.btnHeight - desktopMetrics.selHeight) <= 6,

@@ -794,7 +794,8 @@
         err = Object.assign(new Error(waiverNotice(key)), {status: err.status});
       }
       bgOpErrMsg = String(err?.message || err || "");
-      if (current===epoch && err.status===409 && action.kind==="decision") {
+      if (current===epoch && (err.status===409 || (err.status===400 && /snapshot_token/i.test(err.message))) && action.kind==="decision") {
+        invalidateInboxRead();
         await refresh();
         if (current===epoch) showNotice(inboxConflictNotice(action.body.option), true, true);
       }

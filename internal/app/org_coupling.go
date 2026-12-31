@@ -34,12 +34,13 @@ type OrgOptimizationPolicy struct {
 
 // OrgCouplingQuery specifies the deterministic observation scope for ComputeOrgCoupling.
 type OrgCouplingQuery struct {
-	NodeID      string    `json:"node_id,omitempty"`
-	Zone        zone.Zone `json:"zone"`
-	WorkspaceID string    `json:"workspace_id,omitempty"`
-	RepoIDs     []string  `json:"repo_ids,omitempty"`
-	WindowDays  int       `json:"window_days,omitempty"`
-	Now         time.Time `json:"-"`
+	Analyze     OrgPairAnalyzer `json:"-"`
+	NodeID      string          `json:"node_id,omitempty"`
+	Zone        zone.Zone       `json:"zone"`
+	WorkspaceID string          `json:"workspace_id,omitempty"`
+	RepoIDs     []string        `json:"repo_ids,omitempty"`
+	WindowDays  int             `json:"window_days,omitempty"`
+	Now         time.Time       `json:"-"`
 }
 
 // OrgExcludedCase records why a case was excluded from confirmed coupling aggregation.
@@ -189,6 +190,13 @@ func ClassifyRepoArea(relPath string, boundaries []string) string {
 // ComputeOrgCoupling computes deterministic directional co-change coupling, seat load,
 // wait-time separation, handoffs, and scoped usage without invoking any LLM.
 func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (OrgCouplingSnapshot, error) {
+	if q.Analyze == nil || q.Zone != zone.Secure || strings.TrimSpace(q.WorkspaceID) == "" {
+		return OrgCouplingSnapshot{}, ErrCapabilityDenied
+	}
+	return s.computeOrgCoupling(ctx, q, false)
+}
+
+func (s *Service) computeOrgCoupling(ctx context.Context, q OrgCouplingQuery, domainsOnly bool) (OrgCouplingSnapshot, error) {
 	if !q.Zone.Valid() {
 		return OrgCouplingSnapshot{}, zone.ErrInvalidZone
 	}
@@ -270,6 +278,23 @@ func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (O
 		scopedRepos = append(scopedRepos, rid)
 	}
 	slices.Sort(scopedRepos)
+	if !domainsOnly {
+		_, ok := wsCopy[wsID]
+		if !ok {
+			return OrgCouplingSnapshot{}, ErrCapabilityDenied
+		}
+
+		for id := range reposCopy {
+			if _, ok := slices.BinarySearch(scopedRepos, id); !ok {
+				delete(reposCopy, id)
+			}
+		}
+		for _, id := range q.RepoIDs {
+			if id = strings.TrimSpace(id); id != "" && !allowedRepos[id] {
+				return OrgCouplingSnapshot{}, ErrCapabilityDenied
+			}
+		}
+	}
 
 	windowDays := q.WindowDays
 	if windowDays <= 0 {
@@ -387,7 +412,9 @@ func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (O
 	s.cfgMu.RLock()
 	connsCopy := make(map[string]port.ExternalConnector, len(s.connectors))
 	for k, v := range s.connectors {
-		connsCopy[k] = v
+		if domainsOnly || slices.Contains(wsCopy[wsID].Connectors, k) {
+			connsCopy[k] = v
+		}
 	}
 	s.cfgMu.RUnlock()
 
@@ -402,7 +429,6 @@ func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (O
 	domainArea := make(map[string]string)
 	domainDirs := map[string]map[string]bool{}
 	domainSeatCounts := make(map[string]map[string]int)
-	pairCases := make(map[[2]string]map[string]bool)
 
 	type handoffAcc struct {
 		from       string
@@ -445,9 +471,12 @@ func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (O
 	for _, cid := range caseIDs {
 		c, evs, loadErr := s.LoadCaseWithEvents(ctx, cid)
 		if loadErr != nil {
+			if !domainsOnly {
+				return OrgCouplingSnapshot{}, fmt.Errorf("coupling projection unavailable")
+			}
 			continue
 		}
-		if q.Zone == zone.Open && c.Zone != zone.Open {
+		if (!domainsOnly || q.Zone == zone.Open) && c.Zone != q.Zone {
 			continue
 		}
 		if wsID != "" && strings.TrimSpace(c.WorkspaceID) != wsID {
@@ -745,6 +774,9 @@ func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (O
 
 		resolvePRFiles := func(connectorName, repoHint string, prNum int, mergeSHA string) (int, bool) {
 			rid := resolveCaseRepoID(repoHint, caseRepos, reposCopy)
+			if !domainsOnly && (rid == "" || repoHint != "" && repoHint != rid && !strings.HasSuffix(repoHint, "/"+rid)) {
+				return 0, false
+			}
 			repoPath := ""
 			if rid != "" {
 				repoPath = reposCopy[rid]
@@ -918,17 +950,7 @@ func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (O
 				}
 			}
 		}
-		for i := 0; i < len(domList); i++ {
-			for j := i + 1; j < len(domList); j++ {
-				k := [2]string{domList[i], domList[j]}
-				if pairCases[k] == nil {
-					pairCases[k] = make(map[string]bool)
-				}
-				pairCases[k][cid] = true
-			}
-		}
 	}
-
 	domains := make([]OrgDomainSummary, 0, len(domainCases))
 	for domID, cset := range domainCases {
 		domains = append(domains, OrgDomainSummary{
@@ -948,40 +970,16 @@ func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (O
 		return strings.Compare(a.DomainID, b.DomainID)
 	})
 
-	pairs := make([]OrgCouplingPair, 0, len(pairCases))
-	for k, cset := range pairCases {
-		nA := len(domainCases[k[0]])
-		nB := len(domainCases[k[1]])
-		nAB := len(cset)
-		var fromTo, toFrom *float64
-		if nA > 0 {
-			r := float64(nAB) / float64(nA)
-			fromTo = &r
-		}
-		if nB > 0 {
-			r := float64(nAB) / float64(nB)
-			toFrom = &r
-		}
-		pairs = append(pairs, OrgCouplingPair{
-			FromDomain:    k[0],
-			ToDomain:      k[1],
-			FromCount:     nA,
-			ToCount:       nB,
-			CoChangeCount: nAB,
-			FromToRatio:   fromTo,
-			ToFromRatio:   toFrom,
-			CaseRefs:      sortedKeys(cset),
-		})
+	if domainsOnly {
+		return OrgCouplingSnapshot{Domains: domains}, nil
 	}
-	slices.SortFunc(pairs, func(a, b OrgCouplingPair) int {
-		if a.CoChangeCount != b.CoChangeCount {
-			return b.CoChangeCount - a.CoChangeCount
-		}
-		if c := strings.Compare(a.FromDomain, b.FromDomain); c != 0 {
-			return c
-		}
-		return strings.Compare(a.ToDomain, b.ToDomain)
-	})
+	pairs, err := q.Analyze(ctx, domains)
+	if err != nil {
+		return OrgCouplingSnapshot{}, err
+	}
+	if pairs == nil {
+		return OrgCouplingSnapshot{}, fmt.Errorf("missing coupling analysis")
+	}
 
 	seatRows := make([]OrgSeatLoadRow, 0, len(seatAccs))
 	for _, acc := range seatAccs {
@@ -1255,3 +1253,6 @@ func sortedKeys(m map[string]bool) []string {
 	slices.Sort(out)
 	return out
 }
+
+// OrgPairAnalyzer receives confirmed domain membership after scope filtering.
+type OrgPairAnalyzer func(context.Context, []OrgDomainSummary) ([]OrgCouplingPair, error)

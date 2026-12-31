@@ -202,6 +202,21 @@
           (inq.request_id && m.requestId === inq.request_id) ||
           (!isMidTurnReply && inq.run_id && m.liveRunId === inq.run_id);
         const user = paged && !inq.question ? null : thread.find(m => m.role === "user" && matches(m));
+        if (!user && paged && !inq.question && typeof inq.historyKey === "string" && inq.historyKey.startsWith("a")) {
+          const pairedQKey = "q" + inq.historyKey.slice(1);
+          const pageState = typeof dockPages !== "undefined" ? dockPages.get(id) : null;
+          if (pageState?.rank?.has(pairedQKey)) {
+            const pairedUser = thread.find(m => m.role === "user" && !m.historyKey && matches(m));
+            if (pairedUser) {
+              pairedUser.historyKey = pairedQKey;
+              pairedUser.completedRunId = inq.run_id || pairedUser.completedRunId;
+              if (!pairedUser.inquiryId) pairedUser.inquiryId = inq.inquiry_id;
+              if (!pairedUser.createdAt && (inq.created_at || inq.asked_at)) {
+                pairedUser.createdAt = inq.created_at || inq.asked_at;
+              }
+            }
+          }
+        }
         if (user) {
           if (paged) {
             user.historyKey = inq.historyKey;
@@ -839,10 +854,40 @@
     report: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>'
   };
 
+  const DOCK_FA_MAP = {
+    send: ["paper-plane", "solid", ""],
+    queue: ["plus", "regular", ""],
+    stop: ["ban", "regular", ""],
+    stopping: ["arrows-rotate", "regular", "is-spinning"],
+    "dock-right": ["arrow-right", "regular", ""],
+    "dock-bottom": ["arrow-left", "regular", ""],
+    expand: ["arrow-up-right-from-square", "regular", ""],
+    compress: ["arrow-left", "regular", ""],
+    clear: ["trash-can", "regular", ""],
+    collapse: ["right-from-bracket", "regular", ""],
+    code: ["code-branch", "regular", ""],
+    doc: ["file-lines", "regular", ""],
+    copy: ["file-lines", "regular", ""],
+    "copy-plain": ["file-lines", "regular", ""],
+    check: ["check", "solid", ""],
+    report: ["box-archive", "regular", ""]
+  };
+
   function setDockIconBtn(btn, iconName, label, titleText) {
     if (!btn) return;
     if (btn.dataset.icon !== iconName) {
-      btn.innerHTML = DOCK_ICONS[iconName] || "";
+      const fa = DOCK_FA_MAP[iconName];
+      const svg = fa && window.__nervIcons ? window.__nervIcons.svg(fa[0], {
+        style: fa[1],
+        size: "sm",
+        className: fa[2] ? ("dock-btn-svg " + fa[2]) : "dock-btn-svg"
+      }) : null;
+      if (svg) {
+        btn.innerHTML = "";
+        btn.appendChild(svg);
+      } else {
+        btn.innerHTML = DOCK_ICONS[iconName] || "";
+      }
       btn.dataset.icon = iconName;
     }
     if (label) btn.setAttribute("aria-label", label);

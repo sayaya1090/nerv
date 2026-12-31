@@ -74,6 +74,7 @@
   "releases.scope.aria": "Release version filter",
   "releases.scope.label": "Release filter",
   "releases.scope.allActive": "All active",
+  "releases.scope.blockedOnly": "Blocked",
   "releases.scope.viewAllActive": "View all active",
   "releases.scope.archiveSearchLabel": "Quick search archived releases",
   "releases.scope.archiveSearchPlaceholder": "Search archived releases ({0})…",

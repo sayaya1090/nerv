@@ -73,7 +73,12 @@ func (s *Server) handleOrgOptDiagnoseScoped(w http.ResponseWriter, r *http.Reque
 	if wsID == "" {
 		wsID = strings.TrimSpace(body.WorkspaceID)
 	}
+	analyzer, stillAllowed := s.couplingForRequest(w, r, z, wsID)
+	if stillAllowed == nil {
+		return
+	}
 	res, err := s.svc.DiagnoseOrgOptimization(r.Context(), app.OrgDiagnosisRequest{
+		Analyze:     analyzer,
 		Zone:        z,
 		WorkspaceID: wsID,
 		RepoIDs:     body.RepoIDs,
@@ -82,7 +87,13 @@ func (s *Server) handleOrgOptDiagnoseScoped(w http.ResponseWriter, r *http.Reque
 		UseJudge:    body.UseJudge,
 	})
 	if err != nil {
+		if couplingError(w, err) {
+			return
+		}
 		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !stillAllowed() {
 		return
 	}
 	writeNoStoreJSON(w, http.StatusOK, res)

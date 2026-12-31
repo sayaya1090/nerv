@@ -633,6 +633,9 @@ final class AgentsWorkloadMatrix {
         th.setAttribute("data-workload-col", colKey);
         HTMLElement wrap = add(th, "div", "");
         wrap.className = "workload-col-head-inner";
+        Icons.Icon colIcon = WorkloadCol.RUNNING.matches(colKey) ? Icons.BOLT
+                : (WorkloadCol.QUEUED.matches(colKey) ? Icons.CLOCK : Icons.CIRCLE_CHECK);
+        Icons.inline(wrap, colIcon, "sm");
         add(wrap, "span", label).className = "workload-col-title";
         HTMLElement badge = add(wrap, "span", String.valueOf(count));
         badge.className = "workload-col-count";
@@ -735,16 +738,46 @@ final class AgentsWorkloadMatrix {
 
         HTMLElement metaEl = add(rowHead, "div", "");
         metaEl.className = "workload-card-meta";
-        HTMLElement metricsEl = add(rowHead, "div", "");
-        metricsEl.className = "workload-metrics-text";
+        HTMLElement descEl = add(rowHead, "p", "");
+        descEl.className = "workload-role-desc";
 
-        HTMLElement bar = add(rowHead, "div", "");
+        HTMLElement ratioBlock = add(rowHead, "div", "");
+        ratioBlock.className = "workload-ratio-block";
+
+        HTMLElement ratioHead = add(ratioBlock, "div", "");
+        ratioHead.className = "workload-ratio-head";
+        add(ratioHead, "span", "").className = "workload-ratio-title";
+        add(ratioHead, "span", "").className = "workload-ratio-minutes";
+
+        HTMLElement bar = add(ratioBlock, "div", "");
         bar.className = "workload-bar";
-        bar.setAttribute("aria-hidden", "true");
+        bar.setAttribute("role", "img");
         HTMLElement segC = add(bar, "span", "");
         segC.className = "workload-bar-cases";
         HTMLElement segR = add(bar, "span", "");
         segR.className = "workload-bar-routines";
+
+        HTMLElement ratioLegend = add(ratioBlock, "div", "");
+        ratioLegend.className = "workload-ratio-legend";
+        HTMLElement caseItem = add(ratioLegend, "span", "");
+        caseItem.className = "workload-ratio-item";
+        caseItem.setAttribute("data-kind", "case");
+        HTMLElement caseDot = add(caseItem, "span", "");
+        caseDot.className = "workload-ratio-dot is-case";
+        caseDot.setAttribute("aria-hidden", "true");
+        add(caseItem, "span", "").className = "workload-ratio-text";
+
+        HTMLElement routineItem = add(ratioLegend, "span", "");
+        routineItem.className = "workload-ratio-item";
+        routineItem.setAttribute("data-kind", "routine");
+        HTMLElement routineDot = add(routineItem, "span", "");
+        routineDot.className = "workload-ratio-dot is-routine";
+        routineDot.setAttribute("aria-hidden", "true");
+        add(routineItem, "span", "").className = "workload-ratio-text";
+
+        HTMLElement ratioEmpty = add(ratioBlock, "div", "");
+        ratioEmpty.className = "workload-ratio-empty";
+        ratioEmpty.setAttribute("hidden", "");
 
         updateRowHeadInPlace(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, lang, true);
 
@@ -771,6 +804,33 @@ final class AgentsWorkloadMatrix {
         updateWorkloadMatrixCellInPlace(tr, seatId, WorkloadCol.DONE.wire(), buckets.recentItems, buckets.recentTotal, lang);
     }
 
+    private static String buildWorkloadDescription(JSONObject wl) {
+        String resp = str(wl, "responsibility").trim();
+        if (resp.isEmpty()) resp = str(wl, "description").trim();
+        if (!resp.isEmpty()) return resp;
+        List<JSONValue> current = values(wl, "current_work");
+        if (!current.isEmpty() && current.get(0).isObject() != null) {
+            String title = str(current.get(0).isObject(), "title").trim();
+            if (!title.isEmpty()) {
+                return Labels.t("agents.workloadContextRunning", "수행 중: {0}", title);
+            }
+        }
+        int activeRoutines = (int) num(wl, "active_routines_count");
+        if (activeRoutines > 0) {
+            return Labels.t("agents.workloadContextRoutines", "활성 루틴 {0}건 담당", String.valueOf(activeRoutines));
+        }
+        int upcomingCount = (int) num(wl, "upcoming_total");
+        if (upcomingCount <= 0) upcomingCount = values(wl, "upcoming_work").size();
+        if (upcomingCount > 0) {
+            return Labels.t("agents.workloadContextScheduled", "예정된 작업 {0}건 대기 중", String.valueOf(upcomingCount));
+        }
+        String archetype = str(wl, "archetype_id").trim();
+        if (!archetype.isEmpty()) {
+            return Labels.t("agents.workloadContextRole", "담당 역할: {0}", archetype);
+        }
+        return Labels.t("agents.workloadContextIdle", "대기 중인 작업 없음");
+    }
+
     private void updateRowHeadInPlace(
             HTMLElement tr,
             String seatId,
@@ -790,7 +850,8 @@ final class AgentsWorkloadMatrix {
         int activeMinutes = (int) num(wl, is24h ? "active_minutes_24h" : "active_minutes_7d");
 
         String displayName = str(wl, "display_name").isEmpty() ? seatId : str(wl, "display_name");
-        String headSig = displayName + "|" + status + "|" + delegateName + "|" + modelName + "|"
+        String roleDesc = buildWorkloadDescription(wl);
+        String headSig = displayName + "|" + status + "|" + delegateName + "|" + modelName + "|" + roleDesc + "|"
                 + casesCount + "|" + routinesCount + "|" + activeMinutes + "|"
                 + rankIndex + "|" + orderEditMode + "|" + canMoveUp + "|" + canMoveDown + "|" + lang;
         if (!force && headSig.equals(lastRowHeadSignatures.get(seatId))) {
@@ -846,16 +907,47 @@ final class AgentsWorkloadMatrix {
             else metaEl.removeAttribute("hidden");
         }
 
-        String summaryLine = Labels.t("agents.workloadMetricsSummary", "케이스 {0}건 · 루틴 {1}건",
-                String.valueOf(casesCount), String.valueOf(routinesCount));
-        if (activeMinutes > 0) {
-            summaryLine += " · " + Labels.t("agents.workloadMinutes", "누적 {0}분", String.valueOf(activeMinutes));
+        Element descEl = tr.querySelector(".workload-role-desc");
+        if (descEl != null) {
+            setTextIfChanged(descEl, roleDesc);
+            descEl.setAttribute("title", roleDesc);
+            if (roleDesc.isEmpty()) descEl.setAttribute("hidden", "");
+            else descEl.removeAttribute("hidden");
         }
-        setTextIfChanged(tr.querySelector(".workload-metrics-text"), summaryLine);
 
         int totalCount = casesCount + routinesCount;
         int casePct = totalCount > 0 ? (int) Math.round((casesCount * 100.0) / totalCount) : 0;
         int routinePct = totalCount > 0 ? (100 - casePct) : 0;
+        String ratioState = totalCount == 0
+                ? "empty"
+                : (routinesCount == 0 ? "cases-only" : (casesCount == 0 ? "routines-only" : "mixed"));
+
+        Element ratioBlock = tr.querySelector(".workload-ratio-block");
+        if (ratioBlock != null) ratioBlock.setAttribute("data-ratio-state", ratioState);
+        setTextIfChanged(tr.querySelector(".workload-ratio-title"), Labels.t("agents.workloadRatioLabel", "케이스 · 루틴 비율"));
+        Element minutesEl = tr.querySelector(".workload-ratio-minutes");
+        if (minutesEl != null) {
+            if (activeMinutes > 0) {
+                setTextIfChanged(minutesEl, Labels.t("agents.workloadMinutes", "누적 {0}분", String.valueOf(activeMinutes)));
+                minutesEl.removeAttribute("hidden");
+            } else {
+                setTextIfChanged(minutesEl, "");
+                minutesEl.setAttribute("hidden", "");
+            }
+        }
+
+        Element barEl = tr.querySelector(".workload-bar");
+        if (barEl != null) {
+            barEl.setAttribute("data-ratio-state", ratioState);
+            barEl.setAttribute(
+                    "aria-label",
+                    totalCount > 0
+                            ? Labels.t("agents.workloadRatioAria", "케이스 {0}건({1}%), 루틴 {2}건({3}%)",
+                                    String.valueOf(casesCount), String.valueOf(casePct),
+                                    String.valueOf(routinesCount), String.valueOf(routinePct))
+                            : Labels.t("agents.workloadRatioEmpty", "선택 기간 내 활동 없음")
+            );
+        }
         Element segC = tr.querySelector(".workload-bar-cases");
         if (segC instanceof HTMLElement) {
             ((HTMLElement) segC).style.setProperty("width", casePct + "%");
@@ -863,6 +955,27 @@ final class AgentsWorkloadMatrix {
         Element segR = tr.querySelector(".workload-bar-routines");
         if (segR instanceof HTMLElement) {
             ((HTMLElement) segR).style.setProperty("width", routinePct + "%");
+        }
+
+        Element legendEl = tr.querySelector(".workload-ratio-legend");
+        Element emptyEl = tr.querySelector(".workload-ratio-empty");
+        if (totalCount > 0) {
+            if (legendEl != null) legendEl.removeAttribute("hidden");
+            if (emptyEl != null) emptyEl.setAttribute("hidden", "");
+            setTextIfChanged(
+                    tr.querySelector(".workload-ratio-item[data-kind=\"case\"] .workload-ratio-text"),
+                    Labels.t("agents.workloadRatioCaseItem", "케이스 {0}건 ({1}%)", String.valueOf(casesCount), String.valueOf(casePct))
+            );
+            setTextIfChanged(
+                    tr.querySelector(".workload-ratio-item[data-kind=\"routine\"] .workload-ratio-text"),
+                    Labels.t("agents.workloadRatioRoutineItem", "루틴 {0}건 ({1}%)", String.valueOf(routinesCount), String.valueOf(routinePct))
+            );
+        } else {
+            if (legendEl != null) legendEl.setAttribute("hidden", "");
+            if (emptyEl != null) {
+                setTextIfChanged(emptyEl, Labels.t("agents.workloadRatioEmpty", "선택 기간 내 활동 없음"));
+                emptyEl.removeAttribute("hidden");
+            }
         }
     }
 
@@ -1154,32 +1267,41 @@ final class AgentsWorkloadMatrix {
         String kindLabel = workKind == WorkKind.ROUTINE
                 ? Labels.t("agents.workloadKindRoutine", "루틴")
                 : Labels.t("agents.workloadKindCase", "케이스");
-        HTMLElement kindBadge = add(idCluster, "span", kindLabel);
-        kindBadge.className = "workload-kind-tag";
+        HTMLElement kindBadge = add(idCluster, "span", "");
+        kindBadge.className = "workload-kind-tag has-fa-icon";
         kindBadge.setAttribute("data-work-kind", workKind.wire());
         kindBadge.setAttribute("data-tone", WorkloadCol.RUNNING.matches(cardMode) ? "active" : ("error".equals(cardMode) ? "error" : (workKind == WorkKind.ROUTINE ? "done" : "neutral")));
+        Icons.inline(kindBadge, workKind == WorkKind.ROUTINE ? Icons.ARROWS_ROTATE : Icons.FOLDER_OPEN, "xs");
+        add(kindBadge, "span", kindLabel);
         if (!id.isEmpty()) {
             add(idCluster, "code", id).className = "workload-kcard-id";
         }
 
         String stateLabel;
         String stateTone;
+        Icons.Icon stateIcon;
         if (WorkloadCol.RUNNING.matches(cardMode)) {
             stateLabel = Labels.t("agents.workloadStatusRunning", "실행 중");
             stateTone = "active";
+            stateIcon = Icons.BOLT;
         } else if ("error".equals(cardMode)) {
             stateLabel = Labels.t("agents.workloadOutcomeError", "오류");
             stateTone = "error";
+            stateIcon = Icons.TRIANGLE_EXCLAMATION;
         } else if (WorkloadCol.QUEUED.matches(cardMode)) {
             stateLabel = Labels.t("agents.workloadOutcomeQueued", "대기");
             stateTone = "warn";
+            stateIcon = Icons.CLOCK;
         } else {
             stateLabel = Labels.t("agents.workloadOutcomeDone", "완료");
             stateTone = "done";
+            stateIcon = Icons.CIRCLE_CHECK;
         }
-        HTMLElement stTag = add(topRow, "span", stateLabel);
-        stTag.className = "workload-kcard-state";
+        HTMLElement stTag = add(topRow, "span", "");
+        stTag.className = "workload-kcard-state has-fa-icon";
         stTag.setAttribute("data-tone", stateTone);
+        Icons.inline(stTag, stateIcon, "xs");
+        add(stTag, "span", stateLabel);
 
         add(card, "div", title.isEmpty() ? id : title).className = "workload-kcard-title";
 

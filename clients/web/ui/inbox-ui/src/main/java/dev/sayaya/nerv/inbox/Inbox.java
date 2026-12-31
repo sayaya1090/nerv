@@ -383,6 +383,21 @@ public class Inbox implements EntryPoint {
         int totalAll = decisionRows.size() + countHandoff + orgProposals.size() + incompleteProvisions.size();
 
         if (!effSurface.isDrawer()) {
+            String search = DomGlobal.window.location.search;
+            if (search != null && search.contains("filter=")) {
+                String raw = search.startsWith("?") ? search.substring(1) : search;
+                for (String pair : raw.split("&")) {
+                    int eq = pair.indexOf('=');
+                    if (eq > 0 && "filter".equals(pair.substring(0, eq))) {
+                        String qf = pair.substring(eq + 1).trim();
+                        if ("all".equals(qf) || "case_propose".equals(qf) || "deploy_approve".equals(qf)
+                                || "handoff".equals(qf) || "protected_paths".equals(qf) || "other".equals(qf)) {
+                            activeFilter = qf;
+                        }
+                        break;
+                    }
+                }
+            }
             selectedBatchKeys.retainAll(allBatchEligibleKeys);
             if ("case_propose".equals(activeFilter) && countCasePropose == 0) activeFilter = "all";
             else if ("deploy_approve".equals(activeFilter) && countDeployApprove == 0) activeFilter = "all";
@@ -506,7 +521,7 @@ public class Inbox implements EntryPoint {
                 HTMLElement emptyEl = add(drawerContainer, "p", Labels.t("shell.inboxDrawer.empty", "현재 대기 중인 결재 항목이 없습니다."));
                 emptyEl.className = "inbox-drawer-empty";
             } else {
-                panel("empty", () -> empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
+                panel("empty", () -> empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다."), Icons.INBOX));
             }
         }
     }
@@ -553,10 +568,14 @@ public class Inbox implements EntryPoint {
             selectAllBtn.id = "inbox-batch-select-all";
             selectAllBtn.setAttribute("type", "button");
 
+            Icons.slot(selectAllBtn, "icon", Icons.SHIELD_CHECK);
+            HTMLElement selectAllLbl = add(selectAllBtn, "span", "");
+
             HTMLElement approveBtn = add(batchBar, "md-filled-tonal-button", "");
             approveBtn.id = "inbox-batch-approve-btn";
             approveBtn.setAttribute("type", "button");
-            Icons.slot(approveBtn, "icon", Icons.CHECK);
+            Icons.slot(approveBtn, "icon", Icons.CIRCLE_CHECK);
+            HTMLElement approveLbl = add(approveBtn, "span", "");
 
             HTMLElement deferBtn = add(batchBar, "md-outlined-button", Labels.t("inbox.batch.deferSelected", "선택 일괄 보류"));
             deferBtn.id = "inbox-batch-defer-btn";
@@ -570,10 +589,10 @@ public class Inbox implements EntryPoint {
                     if (selectedBatchKeys.contains(k)) selectedVisible++;
                 }
                 boolean allSelected = selectedVisible == visKeys.size() && selectedVisible > 0;
-                selectAllBtn.textContent = allSelected
+                selectAllLbl.textContent = allSelected
                         ? Labels.t("inbox.batch.clearSelection", "선택 해제")
                         : Labels.t("inbox.batch.selectAllLowRisk", "저위험 전체 선택") + " (" + visKeys.size() + ")";
-                approveBtn.textContent = Labels.t("inbox.batch.approveSelected", "선택 일괄 승인") + " (" + selectedVisible + ")";
+                approveLbl.textContent = Labels.t("inbox.batch.approveSelected", "선택 일괄 승인") + " (" + selectedVisible + ")";
                 if (selectedVisible == 0) {
                     approveBtn.setAttribute("disabled", "");
                     deferBtn.setAttribute("disabled", "");

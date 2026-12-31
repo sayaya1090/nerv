@@ -1,0 +1,87 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"slices"
+
+	"example.org/plugin/sdk"
+)
+
+type projection struct {
+	Version int      `json:"v"`
+	Domains [][]*int `json:"domains"`
+}
+type pair struct {
+	A     int     `json:"a"`
+	B     int     `json:"b"`
+	Cases []int   `json:"cases"`
+	AB    float64 `json:"ab"`
+	BA    float64 `json:"ba"`
+}
+type result struct {
+	Version int    `json:"v"`
+	Pairs   []pair `json:"pairs"`
+}
+
+func read(_ *plugin.Host, payload json.RawMessage) (any, error) {
+	var p projection
+	if json.Unmarshal(payload, &p) != nil || p.Version != 1 || p.Domains == nil {
+		return nil, errors.New("invalid projection")
+	}
+	// Invert the sparse incidence matrix. Only visit pairs sharing a case.
+	byCase := map[int][]int{}
+	for d, ids := range p.Domains {
+		if ids == nil {
+			return nil, errors.New("missing domain")
+		}
+		for i, ref := range ids {
+			if ref == nil {
+				return nil, errors.New("missing case")
+			}
+			id := *ref
+			if id < 0 || i > 0 && id <= *ids[i-1] {
+				return nil, errors.New("unordered case")
+			}
+			byCase[id] = append(byCase[id], d)
+		}
+	}
+	shared := map[[2]int][]int{}
+	observations := 0
+	for id, domains := range byCase {
+		for i, a := range domains {
+			for _, b := range domains[i+1:] {
+				observations++
+				if observations > plugin.MaxMessage/2 || len(shared) > plugin.MaxMessage/32 {
+					return nil, errors.New("response too large")
+				}
+				k := [2]int{a, b}
+				shared[k] = append(shared[k], id)
+			}
+		}
+	}
+	out := result{1, make([]pair, 0, len(shared))}
+	for k, ids := range shared {
+		slices.Sort(ids)
+		n := float64(len(ids))
+		out.Pairs = append(out.Pairs, pair{k[0], k[1], ids, n / float64(len(p.Domains[k[0]])), n / float64(len(p.Domains[k[1]]))})
+	}
+	slices.SortFunc(out.Pairs, func(x, y pair) int {
+		if len(x.Cases) != len(y.Cases) {
+			return len(y.Cases) - len(x.Cases)
+		}
+		if x.A != y.A {
+			return x.A - y.A
+		}
+		return x.B - y.B
+	})
+	return out, nil
+}
+
+func main() {
+	p := plugin.Release(read, nil)
+	if p.Serve(os.Stdin, os.Stdout) != nil {
+		os.Exit(1)
+	}
+}

@@ -78,7 +78,15 @@ code { overflow-wrap: anywhere; }
   row-gap: 10px;
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
-  padding: 16px clamp(20px, 5vw, 80px);
+  padding: 14px clamp(16px, 5vw, 80px);
+}
+#lang-login.lang-select,
+.toolbar md-outlined-select {
+  --md-outlined-select-text-field-top-space: 8px;
+  --md-outlined-select-text-field-bottom-space: 8px;
+  --md-outlined-field-top-space: 8px;
+  --md-outlined-field-bottom-space: 8px;
+  --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-small, 4px);
 }
 .mast span, .brand span {
   font-size: var(--md-sys-typescale-label-medium-size);
@@ -425,6 +433,19 @@ svg.fa-icon[data-icon-size="lg"] {
   min-width: var(--nerv-icon-lg, 20px);
   min-height: var(--nerv-icon-lg, 20px);
 }
+.has-fa-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.workload-kind-tag.has-fa-icon,
+.workload-kcard-state.has-fa-icon,
+.workload-status-badge.has-fa-icon,
+.dash-priority-badge.has-fa-icon,
+.ms-label-chip.has-fa-icon,
+.ms-due-chip.has-fa-icon {
+  gap: 4px;
+}
 #page-help-tour svg.fa-icon {
   width: var(--nerv-icon-md, 16px);
   height: var(--nerv-icon-md, 16px);
@@ -615,16 +636,16 @@ md-divider {
   --nerv-card-pad: 20px;
   --nerv-inset-pad: 14px 16px;
   --nerv-footer-gap: 14px;
-  padding: 0 var(--nerv-desk-pad-x) 84px;
+  padding: 0 var(--nerv-desk-pad-x) 108px;
   min-width: 0;
 }
 .toolbar {
   position: sticky;
   top: var(--nerv-top-offset, 0px);
   z-index: 3;
-  min-height: 52px;
+  min-height: 58px;
   margin-inline: calc(-1 * var(--nerv-desk-pad-x));
-  padding: 6px var(--nerv-desk-pad-x);
+  padding: 10px var(--nerv-desk-pad-x);
   gap: 10px;
   display: flex;
   justify-content: space-between;

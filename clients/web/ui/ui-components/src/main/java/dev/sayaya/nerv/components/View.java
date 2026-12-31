@@ -319,33 +319,37 @@ public class View {
         HTMLElement count = add(headLeft, "b", "0");
         count.className = "lane-count";
 
-        HTMLElement range = add(head, "span", "");
-        range.className = "lane-carousel-range";
-        range.setAttribute("aria-live", "polite");
-        range.setAttribute("hidden", "");
+        HTMLElement nav = add(head, "div", "");
+        nav.className = "lane-carousel-nav";
+        nav.setAttribute("role", "group");
+        nav.setAttribute("aria-label", Labels.t("view.laneCarousel.controls", "카드 캐러셀 이동"));
+        nav.setAttribute("hidden", "");
 
-        HTMLElement stage = add(lane, "div", "");
-        stage.className = "lane-carousel-stage";
-        stage.setAttribute("role", "group");
-        stage.setAttribute("aria-label", Labels.t("view.laneCarousel.controls", "카드 캐러셀 이동"));
-
-        HTMLElement prev = add(stage, "button", "‹");
+        HTMLElement prev = add(nav, "button", "‹");
         prev.setAttribute("type", "button");
         prev.className = "lane-carousel-btn lane-carousel-prev";
         prev.setAttribute("aria-label", Labels.t("view.laneCarousel.prev", "이전 카드"));
         prev.setAttribute("hidden", "");
+
+        HTMLElement range = add(nav, "span", "");
+        range.className = "lane-carousel-range";
+        range.setAttribute("aria-live", "polite");
+        range.setAttribute("hidden", "");
+
+        HTMLElement next = add(nav, "button", "›");
+        next.setAttribute("type", "button");
+        next.className = "lane-carousel-btn lane-carousel-next";
+        next.setAttribute("aria-label", Labels.t("view.laneCarousel.next", "다음 카드"));
+        next.setAttribute("hidden", "");
+
+        HTMLElement stage = add(lane, "div", "");
+        stage.className = "lane-carousel-stage";
 
         HTMLElement body = add(stage, "div", "");
         body.className = "lane-body";
         body.setAttribute("role", "region");
         body.setAttribute("tabindex", "0");
         body.setAttribute("aria-label", title);
-
-        HTMLElement next = add(stage, "button", "›");
-        next.setAttribute("type", "button");
-        next.className = "lane-carousel-btn lane-carousel-next";
-        next.setAttribute("aria-label", Labels.t("view.laneCarousel.next", "다음 카드"));
-        next.setAttribute("hidden", "");
         return body;
     }
 
@@ -556,7 +560,10 @@ public class View {
     }
 
     public static void setFieldValue(Element field, String value) {
-        Js.asPropertyMap(field).set("value", value == null ? "" : value);
+        if (field == null) return;
+        String safe = value == null ? "" : value;
+        Js.asPropertyMap(field).set("value", safe);
+        field.setAttribute("value", safe);
     }
 
     public static boolean isChecked(Element el) {
@@ -570,15 +577,27 @@ public class View {
 
     public static void setChecked(Element el, boolean checked) {
         if (el == null) return;
+        if ("MD-SWITCH".equalsIgnoreCase(el.tagName)) {
+            Js.asPropertyMap(el).set("selected", checked);
+            if (checked) el.setAttribute("selected", "");
+            else el.removeAttribute("selected");
+        }
         Js.asPropertyMap(el).set("checked", checked);
         if (checked) el.setAttribute("checked", "");
         else el.removeAttribute("checked");
     }
 
     public static void empty(String message) {
+        empty(message, Icons.INBOX);
+    }
+
+    public static void empty(String message, Icons.Icon icon) {
         HTMLElement c = add(root(), "div", "");
         c.className = "empty";
-        add(c, "h2", message);
+        HTMLElement h = add(c, "h2", "");
+        h.className = "nerv-icon-inline";
+        Icons.inline(h, icon != null ? icon : Icons.INBOX, "md");
+        add(h, "span", message);
     }
 
     /** Renders zone-filtered external tracker / PR / incident links using M3 `md-chip-set` + link `md-assist-chip`. */

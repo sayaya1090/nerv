@@ -391,13 +391,15 @@ test('CASE-NERV-1215: kanban .lanes uses responsive 4/2/1-col grid without horiz
   assert.match(lanesMatch[0], /overflow-x:\s*visible;/, '.lanes must not create board-level horizontal scroll');
   assert.match(lanesMatch[0], /overflow-y:\s*visible;/, '.lanes must not create board-level vertical scroll');
   assert.match(kanbanCss, /body\.dock-side-right:not\(\.dock-collapsed\)\s+\.lanes\s*\{[^}]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s, 'docked agent dock must wrap .lanes to 2 columns');
-  assert.match(kanbanCss, /\.lane-carousel-stage\s*\{[^}]*grid-template-columns:\s*auto\s+minmax\(0,\s*1fr\)\s+auto;/s, '.lane-carousel-stage must flank .lane-body with prev/next arrow buttons');
+  assert.match(kanbanCss, /\.lane-carousel-nav\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;/s, 'CASE-NERV-1400: .lane-carousel-nav must anchor prev/range/next controls inside .lane-head');
+  assert.match(kanbanCss, /\.lane-carousel-stage\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);[^}]*align-items:\s*start;/s, 'CASE-NERV-1400: .lane-carousel-stage must give cards full width with start alignment');
+  assert.match(kanbanCss, /@media\s*\(max-width:\s*720px\)\s*\{[^}]*\.lane-carousel-btn\s*\{[^}]*min-height:\s*40px;/s, 'CASE-NERV-1400: mobile .lane-carousel-btn must provide >=40px touch target');
 
   const laneBodyMatch = kanbanCss.match(/^\.lane-body\s*\{[^}]*\}/ms);
   assert.ok(laneBodyMatch, '10-graphs-and-matrix.css must define .lane-body');
   assert.match(laneBodyMatch[0], /max-height:\s*none;/, '.lane-body must not cap height with nested vertical scroll');
   assert.match(laneBodyMatch[0], /overflow:\s*visible;/, '.lane-body must have zero internal vertical/horizontal scroll');
-  assert.ok(consoleCss.includes('grid-template-columns: auto minmax(0, 1fr) auto;'), 'assembled console.css must include .lane-carousel-stage flanking layout');
+  assert.ok(consoleCss.includes('.lane-carousel-nav'), 'assembled console.css must include .lane-carousel-nav header controls');
 });
 
 test('CASE-NERV-1215: View.kanbanBoard wires single-card LaneCarousel with flanking arrows, keyboard, swipe, and active-card preservation', () => {
@@ -411,6 +413,7 @@ test('CASE-NERV-1215: View.kanbanBoard wires single-card LaneCarousel with flank
   );
   assert.doesNotMatch(viewJava, /lanes\.scrollLeft\s*\+=/, 'View.kanbanBoard must not hijack wheel into lanes.scrollLeft');
   assert.match(viewJava, /LaneCarousel\.enhance\(lanesContainer\);/, 'View.finishKanban must wire LaneCarousel');
+  assert.match(viewJava, /lane-carousel-nav/, 'View.kanbanLaneWithIcon must place carousel controls in .lane-head via .lane-carousel-nav');
   assert.match(viewJava, /lane-carousel-stage/, 'View.kanbanLaneWithIcon must wrap body with .lane-carousel-stage');
   assert.match(viewJava, /lane-carousel-prev/, 'View.kanbanLaneWithIcon must render prev carousel button');
   assert.match(viewJava, /lane-carousel-next/, 'View.kanbanLaneWithIcon must render next carousel button');

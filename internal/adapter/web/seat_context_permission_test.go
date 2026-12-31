@@ -52,7 +52,7 @@ func TestSeatAskDock_InjectsLiveFocusedCasePermissionSnapshot(t *testing.T) {
 	}
 	ask := func() app.SeatInquiry {
 		t.Helper()
-		body := `{"session_id":"sess-dock-268","question":"현재 권한이 뭐야?","context":{"page":"케이스","path":"/cases/CASE-DOCK-SNAP-268","zone":"secure","focused_id":"CASE-DOCK-SNAP-268","focused_kind":"case"}}`
+		body := `{"session_id":"sess-dock-268","question":"현재 권한이 뭐야?","context":{"page":"케이스","path":"/cases/CASE-DOCK-SNAP-268","zone":"secure","focused_id":"CASE-DOCK-SNAP-268","focused_kind":"case","last_change_target":"org/repo#55","last_change_summary":"GitHub 이슈 #55 생성"}}`
 		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/seats/dock-seat/ask", strings.NewReader(body))
 		req.Header.Set("X-Nerv-Token", "mgr-tok")
 		w := httptest.NewRecorder()
@@ -70,6 +70,11 @@ func TestSeatAskDock_InjectsLiveFocusedCasePermissionSnapshot(t *testing.T) {
 	// 1. Initial triage case: consult mode, plan mode active, protected paths disallowed.
 	inq1 := ask()
 	for _, want := range []string{
+		"직전 변경 항목: org/repo#55 (GitHub 이슈 #55 생성)",
+		"작업트리와 별도 판정",
+		"nerv_github_issue_update",
+		"nerv_gitlab_issue_update",
+		"action=create",
 		"[현재 권한]",
 		"모드: consult(읽기 전용)",
 		"작업트리 쓰기: 불가",

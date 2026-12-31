@@ -185,13 +185,27 @@ test("CASE-NERV-1329 (Browser): desktop 2-col & mobile 390px, light/dark, KO/EN,
   const cdp = (method, params = {}) => { const id = ++seq; ws.send(JSON.stringify({ id, method, params })); return new Promise((r) => pend.set(id, r)); };
   const evalJs = async (expr) => (await cdp("Runtime.evaluate", { expression: expr, returnByValue: true })).result.value;
   await cdp("Page.enable");
+  // Wait for the requested document, including its styles and keyboard handlers.
+  async function navigate(url) {
+    const {errorText} = await cdp("Page.navigate", {url});
+    assert.ifError(errorText);
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const response = await cdp("Runtime.evaluate", {
+        expression: `location.href === ${JSON.stringify(url)} && document.readyState === "complete"`,
+        returnByValue: true
+      });
+      if (response?.result?.value === true) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.fail(`Timed out loading case detail fixture ${url}`);
+  }
 
   try {
     // 1. Desktop 1440px (KO dark & EN light) + keyboard focus & Enter activation
     for (const [theme, lang] of [["dark", "ko"], ["light", "en"]]) {
       await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
-      await cdp("Page.navigate", { url: `${base}/?theme=${theme}&lang=${lang}` });
-      await new Promise((r) => setTimeout(r, 300));
+      await navigate(`${base}/?theme=${theme}&lang=${lang}`);
       const desk = await evalJs(`(() => {
         const m = document.querySelector(".case-detail-main").getBoundingClientRect();
         const s = document.querySelector(".case-detail-sidebar").getBoundingClientRect();
@@ -221,8 +235,7 @@ test("CASE-NERV-1329 (Browser): desktop 2-col & mobile 390px, light/dark, KO/EN,
     // 2. Mobile 390px (dark KO & light EN)
     for (const [theme, lang] of [["dark", "ko"], ["light", "en"]]) {
       await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-      await cdp("Page.navigate", { url: `${base}/?theme=${theme}&lang=${lang}` });
-      await new Promise((r) => setTimeout(r, 300));
+      await navigate(`${base}/?theme=${theme}&lang=${lang}`);
       const mob = await evalJs(`(() => {
         const m = document.querySelector(".case-detail-main").getBoundingClientRect();
         const s = document.querySelector(".case-detail-sidebar").getBoundingClientRect();
@@ -237,8 +250,7 @@ test("CASE-NERV-1329 (Browser): desktop 2-col & mobile 390px, light/dark, KO/EN,
     // 3. Loading / Empty / Error states (KO & EN, 0px overflow)
     for (const [st, expectedRole] of [["loading", "status"], ["empty", "status"], ["error", "alert"]]) {
       await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
-      await cdp("Page.navigate", { url: `${base}/?theme=dark&lang=ko&state=${st}` });
-      await new Promise((r) => setTimeout(r, 250));
+      await navigate(`${base}/?theme=dark&lang=ko&state=${st}`);
       const res = await evalJs(`(() => {
         const box = document.getElementById("state-box");
         return { role: box?.getAttribute("role"), text: box?.textContent?.trim() || "", overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };

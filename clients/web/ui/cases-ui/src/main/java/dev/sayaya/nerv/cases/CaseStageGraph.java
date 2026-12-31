@@ -134,8 +134,13 @@ final class CaseStageGraph {
                 if (origin.startsWith("todo_")) break;
                 if (step.stepId.equals(sourceStep)) {origin = "step_" + step.stepId; break;}
             }
-            if (origin.startsWith("owner-") && owners.add(origin)) {
-                nodes.add(new FlowGraph.Node(origin, from, str(handoff, "step"), "", "", "neutral", 0, null));
+            if (origin.startsWith("owner-")) {
+                String ownerTitle = str(handoff, "step").trim();
+                if (from.isEmpty() && ownerTitle.isEmpty()) {
+                    origin = !steps.isEmpty() ? ("step_" + steps.get(0).stepId) : "s0";
+                } else if (owners.add(origin)) {
+                    nodes.add(new FlowGraph.Node(origin, from.isEmpty() ? "HANDOFF" : from, ownerTitle.isEmpty() ? from : ownerTitle, "", "", "neutral", 0, null));
+                }
             }
             String status = str(handoff, "status");
             String remoteNode = str(handoff, "node");

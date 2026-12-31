@@ -231,6 +231,9 @@ func (s *Service) deliverCasePR(
 			push = ff.PushWorkBranchFF
 		}
 	}
+	if err := s.checkReleaseTip(ctx, c, committedCell, baseBranch); err != nil {
+		return port.CreatedPR{}, err
+	}
 	if err := push(ctx, committedCell, remoteBranch, prCreator.PushAuthToken()); err != nil {
 		return port.CreatedPR{}, fmt.Errorf("원격 브랜치(%s) 푸시 실패: %w", remoteBranch, err)
 	}

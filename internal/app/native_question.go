@@ -160,7 +160,7 @@ func (s *Service) pendingTurnAnswer(ctx context.Context, c *caseflow.Case, seat,
 			if err := json.Unmarshal(evs[i].Data, &card); err != nil {
 				return turnReply{}, err
 			}
-			if card.Kind != caseflow.KindAgentClarify {
+			if card.Kind != caseflow.KindAgentClarify && !assessmentRetry(card) {
 				continue
 			}
 			ref := card.NativeQuestion
@@ -169,7 +169,11 @@ func (s *Service) pendingTurnAnswer(ctx context.Context, c *caseflow.Case, seat,
 				return turnReply{}, nil
 			}
 			var reply turnReply
-			if strings.HasPrefix(d.Action, "answer_") {
+			if assessmentRetry(card) {
+				if d.Action != "retry_autonomous" {
+					return turnReply{}, nil
+				}
+			} else if strings.HasPrefix(d.Action, "answer_") {
 				reply.answer = s.redactObservabilityText(directiveText(d.CorrectionNote))
 			} else if d.Action != "resume_autonomous" {
 				return turnReply{}, nil

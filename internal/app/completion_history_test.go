@@ -73,7 +73,7 @@ func TestCase457ResumeAndReplay(t *testing.T) {
 	s.judges[zone.Secure] = j
 	req := AutonomousSolveRequest{CaseID: id, SeatID: "magi", SessionID: "sess", TargetBranch: "main"}
 	result, err := s.SolveCaseAutonomously(ctx, req)
-	if err != nil || result.ResultingHillState != caseflow.Coordinating || len(prompts) != 2 || len(j.histories) != 2 {
+	if err != nil || result.ResultingHillState != caseflow.BlockedOnDecision || len(prompts) != 2 || len(j.histories) != 2 {
 		t.Fatal(err, result, len(prompts), len(j.histories))
 	}
 	for i, h := range j.histories {
@@ -86,7 +86,7 @@ func TestCase457ResumeAndReplay(t *testing.T) {
 	}
 	replay := NewService(s.store, nil)
 	c, events, err := replay.LoadCaseWithEvents(ctx, id)
-	if err != nil || len(c.Decisions) != 3 || c.ProtectedPathsAllowed() || replay.CaseRetryBlocker(ctx, c, events) == "" {
+	if err != nil || len(c.Decisions) != 4 || c.ProtectedPathsAllowed() || operatorHold(c, events) != "" {
 		t.Fatal(c, err)
 	}
 	var audits int
@@ -105,7 +105,11 @@ func TestCase457ResumeAndReplay(t *testing.T) {
 	if _, err := s.SolveCaseAutonomously(ctx, req); err == nil || len(prompts) != 2 {
 		t.Fatal("unbounded retry", err)
 	}
-	if err := replay.resumeHeldCase(ctx, c, events); err != nil {
+	retry := onlyAssessmentRetry(t, replay, id)
+	if strings.Contains(retry.Headline, "#1330") || hasDecisionOption(retry, "answer_text") {
+		t.Fatal("reopened answered question")
+	}
+	if err := replay.ResolveDecision(ctx, id, retry.DecisionID, "retry_autonomous"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := replay.nativeCaseQuestion(c, "magi", "sess", "case_solve", "new-run")("q", "#1330 코드 수정 승인 ?", nil, nil); err == nil {
@@ -115,7 +119,7 @@ func TestCase457ResumeAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh, err := replay.LoadCase(ctx, id)
-	if err != nil || len(fresh.Decisions) != 4 || !hasUnresolvedBlockingDecision(fresh) || fresh.ProtectedPathsAllowed() {
+	if err != nil || len(fresh.Decisions) != 5 || !hasUnresolvedBlockingDecision(fresh) || fresh.ProtectedPathsAllowed() {
 		t.Fatal(err, fresh)
 	}
 }
@@ -255,16 +259,123 @@ func TestCompletionHistoryResumeWithoutApproval(t *testing.T) {
 		}
 	}
 	second, err := s.SolveCaseAutonomously(ctx, req)
-	if err != nil || second.ResultingHillState != caseflow.Coordinating {
+	if err != nil || second.ResultingHillState != caseflow.BlockedOnDecision || len(d.prompts) != 3 {
 		t.Fatal(second, err)
 	}
 	replay := NewService(s.store, nil)
 	fresh, events, err := replay.LoadCaseWithEvents(ctx, id)
-	if err != nil || len(fresh.Decisions) != 1 || operatorHold(fresh, events) == "" {
+	if err != nil || len(fresh.Decisions) != 2 || operatorHold(fresh, events) != "" {
 		t.Fatal(err, fresh)
 	}
 	answers := replay.operatorAnswers(fresh, events, completionTurn{seat: "magi", session: first.SessionID, step: "case_solve"})
 	if len(answers) != 1 || !answers[0].ResumeOnly || answers[0].Answer != "" || fresh.ProtectedPathsAllowed() {
 		t.Fatal(answers)
+	}
+	retry := onlyAssessmentRetry(t, replay, id)
+	if !strings.Contains(retry.TriedAndEvidence[0], "TEST-742") || strings.Contains(retry.TriedAndEvidence[0], "redactionMarker") {
+		t.Fatal(retry)
+	}
+	if err := s.ResolveDecision(ctx, id, retry.DecisionID, "retry_autonomous"); err != nil {
+		t.Fatal(err)
+	}
+	s.judges[zone.Secure] = &stubCompletionJudge{verdict: "complete"}
+	final, err := s.SolveCaseAutonomously(ctx, req)
+	if err != nil || final.ResultingHillState != caseflow.Verified || len(d.prompts) != 4 || !strings.Contains(d.prompts[3], "TEST-742") || strings.Contains(d.prompts[3], "[운영자 답변]") {
+		t.Fatal(err, final, d.prompts)
+	}
+
+}
+
+func onlyAssessmentRetry(t *testing.T, s *Service, id string) caseflow.DecisionItem {
+	t.Helper()
+	_, inbox, err := s.OrderedInbox(t.Context())
+	if err != nil || len(inbox) != 1 || inbox[0].CaseID != id || !assessmentRetry(inbox[0]) || !inbox[0].BlockingCase || !hasDecisionOption(inbox[0], "retry_autonomous") || hasDecisionOption(inbox[0], "complete_without_changes") {
+		t.Fatal(err, inbox)
+	}
+	return inbox[0]
+}
+
+func TestAssessmentHoldRecovery(t *testing.T) {
+	for _, tc := range []string{"orphan", "operator", "resumed", "pending"} {
+		t.Run(tc, func(t *testing.T) {
+			ctx := t.Context()
+			const id = "CASE-1418"
+			s, _ := setupLiveChatAutonomousTest(t, id, false)
+			c, err := s.LoadCase(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reason := "완료 증빙 보완 필요 · GWT 재빌드 및 실제 폼 측정"
+			audit, _ := json.Marshal(retryUpdate{Completion: &completionAudit{Seat: "magi", Session: "sess", Step: "case_solve", Verdict: "incomplete", Reason: reason}})
+			data, _ := json.Marshal(retryUpdate{AssessmentHold: reason})
+			_, err = s.store.AppendCase(ctx, id,
+				ledger.Event{Type: ledger.CaseRetryUpdated, CaseID: id, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "completion"}, Data: audit},
+				ledger.Event{Type: ledger.CellCheckpoint, CaseID: id, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: json.RawMessage(`{"seat":"magi","session":"sess","step":"case_solve","head":"checkpoint"}`)},
+				ledger.Event{Type: ledger.CaseRetryUpdated, CaseID: id, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "completion"}, Data: data},
+				hillMoveEvent(c, c.State, caseflow.Coordinating, 2, "magi", "sess", reason))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, events, err := s.LoadCaseWithEvents(ctx, id)
+			if err != nil || operatorHold(c, events) != reason {
+				t.Fatal(err, c)
+			}
+			if tc == "resumed" {
+				if err := s.resumeHeldCase(ctx, c, events); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc == "operator" || tc == "pending" {
+				card := caseflow.DecisionItem{CaseID: id, Zone: c.Zone, DecisionID: "dec_other", Kind: caseflow.KindAgentClarify, BlockingCase: true, Headline: "확인", TriedAndEvidence: []string{"확인 필요"}, Options: []caseflow.DecisionOption{{OptionID: "resume_autonomous"}}}
+				data, _ = json.Marshal(card)
+				if _, err := s.store.AppendCase(ctx, id, ledger.Event{Type: ledger.DecisionRequested, CaseID: id, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: data}); err != nil {
+					t.Fatal(err)
+				}
+				if tc == "operator" {
+					if err := s.ResolveDecision(ctx, id, card.DecisionID, "defer"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			replay := NewService(s.store, nil)
+			for range 2 {
+				if err := replay.VisitConsultResumes(ctx, func(*caseflow.Case, int64) { t.Fatal("unexpected dispatch") }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fresh, history, err := replay.LoadCaseWithEvents(ctx, id)
+			if err != nil || fresh.Appetite.SpentMinutes != c.Appetite.SpentMinutes {
+				t.Fatal(err, fresh)
+			}
+			if tc != "orphan" {
+				for _, card := range fresh.Decisions {
+					if assessmentRetry(card) {
+						t.Fatal(card)
+					}
+				}
+				if tc != "resumed" && !hasUnresolvedBlockingDecision(fresh) {
+					t.Fatal("lost existing decision")
+				}
+				if tc == "operator" && operatorHold(fresh, history) == "" {
+					t.Fatal("lost operator hold")
+				}
+				return
+			}
+			retry := onlyAssessmentRetry(t, replay, id)
+			if fresh.State != caseflow.BlockedOnDecision || replay.CaseProgress(ctx, fresh, history).State != "decision" || retry.TriedAndEvidence[0] != reason || retry.NativeQuestion.StepID != "case_solve" {
+				t.Fatal(fresh, retry)
+			}
+			if err := s.requestAssessmentRetry(ctx, c, events, completionTurn{seat: "magi", session: "sess"}, 0, reason); err == nil {
+				t.Fatal("stale recovery won")
+			}
+			onlyAssessmentRetry(t, s, id)
+			if err := s.ResolveDecision(ctx, id, retry.DecisionID, "defer"); err != nil {
+				t.Fatal(err)
+			}
+			held, ev, err := s.LoadCaseWithEvents(ctx, id)
+			if err != nil || operatorHold(held, ev) == "" {
+				t.Fatal("defer ignored", err)
+			}
+		})
 	}
 }

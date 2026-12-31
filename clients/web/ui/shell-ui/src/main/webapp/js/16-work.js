@@ -519,8 +519,12 @@
     ]);
   }
 
+  const workLastKeySets = new WeakMap();
+
   function reconcileWorkChildList(curList, nextList) {
     if (!curList || !nextList) return;
+    const motion = typeof NervSectionMotion !== "undefined" ? NervSectionMotion : null;
+    const fromH = typeof curList.getBoundingClientRect === "function" ? curList.getBoundingClientRect().height : 0;
     if (curList.className !== nextList.className) curList.className = nextList.className;
     const nextRole = nextList.getAttribute("role");
     if (nextRole) curList.setAttribute("role", nextRole);
@@ -532,32 +536,67 @@
     const curKeyed = new Map();
     const curUnkeyed = [];
     for (const child of Array.from(curList.children)) {
+      if (child.classList?.contains("nerv-item-leaving")) continue;
       const key = child.dataset?.workCardKey || (child.classList?.contains("work-table-head") ? "__table_head__" : "");
       if (key) curKeyed.set(key, child);
       else curUnkeyed.push(child);
     }
+    const hostRoot = curList.closest?.(".work-view-host") || curList;
+    const prevKeySet = curKeyed.size > 0
+      ? new Set(curKeyed.keys())
+      : (workLastKeySets.get(hostRoot) || new Set());
+    const hadPriorKeyed = prevKeySet.size > 0;
 
     const nextChildren = Array.from(nextList.children);
     const keepSet = new Set();
+    const nextKeySet = new Set();
+    const newlyAdded = [];
     const desired = [];
     for (const nextChild of nextChildren) {
       const key = nextChild.dataset?.workCardKey || (nextChild.classList?.contains("work-table-head") ? "__table_head__" : "");
+      if (key) {
+        nextKeySet.add(key);
+        if (motion) motion.cancelItemLeave("work::" + key);
+      }
       const existing = key ? curKeyed.get(key) : null;
-      if (existing && existing.outerHTML === nextChild.outerHTML) {
+      const existingEntering = Boolean(existing && existing.classList?.contains("nerv-item-entering"));
+      const existingCleanHtml = existing
+        ? (existingEntering ? existing.outerHTML.replace(/\s*\bnerv-item-entering\b/g, "") : existing.outerHTML)
+        : "";
+      if (existing && existingCleanHtml === nextChild.outerHTML) {
         keepSet.add(existing);
         desired.push(existing);
       } else {
+        if (hadPriorKeyed && key && key !== "__table_head__" && !prevKeySet.has(key)) {
+          newlyAdded.push(nextChild);
+        } else if (existingEntering) {
+          nextChild.classList.add("nerv-item-entering");
+        }
         desired.push(nextChild);
       }
     }
 
     for (const child of Array.from(curList.children)) {
-      if (!keepSet.has(child)) child.remove();
+      if (child.classList?.contains("nerv-item-leaving")) continue;
+      if (!keepSet.has(child)) {
+        const key = child.dataset?.workCardKey || "";
+        if (motion && key && !nextKeySet.has(key)) {
+          motion.animateItemLeave(child, { key: "work::" + key, durationMs: 200 });
+        } else {
+          child.remove();
+        }
+      }
     }
     for (let i = 0; i < desired.length; i++) {
       const node = desired[i];
       const curAt = curList.children[i] || null;
       if (curAt !== node) curList.insertBefore(node, curAt);
+    }
+    if (nextKeySet.size > 0) workLastKeySets.set(hostRoot, nextKeySet);
+    if (motion) {
+      for (const added of newlyAdded) motion.animateItemEnter(added);
+      const toH = typeof curList.getBoundingClientRect === "function" ? curList.getBoundingClientRect().height : 0;
+      if (fromH > 0 && toH > 0) motion.animateHeight(curList, fromH, toH);
     }
   }
 
@@ -935,6 +974,7 @@
       query.setAttribute("label", text("searchPlaceholder"));
       query.setAttribute("placeholder", text("searchPlaceholder"));
       query.setAttribute("aria-label", text("searchPlaceholder"));
+      if (typeof slotNervIcon === "function") slotNervIcon(query, "leading-icon", "magnifying-glass", { size: "sm" });
       query.value = params.get("q") || "";
       const selectFields = [];
       let archiveToggle = null;
@@ -1007,18 +1047,31 @@
         if (typeof toggle.addEventListener === "function") toggle.addEventListener("change", onToggleChange);
         else toggle.onchange = onToggleChange;
         archiveToggle = toggle;
+        const archIc = typeof nervIcon === "function" ? nervIcon("box-archive", { size: "xs" }) : null;
+        if (archIc) label.append(archIc);
         add(label, "span", text("includeArchived"));
       }
-      const searchBtn = add(search, "md-filled-tonal-button", text("search"), "work-search-btn");
+      const searchBtn = add(search, "md-filled-tonal-button", "", "work-search-btn");
+      if (typeof slotNervIcon === "function") slotNervIcon(searchBtn, "icon", "magnifying-glass", { size: "sm" });
+      add(searchBtn, "span", text("search"));
       searchBtn.setAttribute("type", "submit");
       searchBtn.onclick = e => submitWorkFilters(e);
       bar.onsubmit = submitWorkFilters;
       if (canCreateCase || canCreateRoutine) {
         const createMenu = add(bar, "details", "", "work-create-menu");
-        const trigger = add(createMenu, "summary", text("createMenu"));
+        const trigger = add(createMenu, "summary", "", "has-fa-icon");
+        const plusIc = typeof nervIcon === "function" ? nervIcon("plus", { size: "sm" }) : null;
+        if (plusIc) trigger.append(plusIc);
+        add(trigger, "span", text("createMenu"));
         const choices = add(createMenu, "div", "", "work-create-choices");
-        if (canCreateCase) link(choices, text("newCase"), "/work/cases?create=1", "work-create-link");
-        if (canCreateRoutine) link(choices, text("newRoutine"), "/work/routines?new_routine=1" + (owner ? "&seat=" + enc(owner) : ""), "work-create-link");
+        if (canCreateCase) {
+          const nc = link(choices, text("newCase"), "/work/cases?create=1", "work-create-link");
+          if (typeof prependNervIcon === "function") prependNervIcon(nc, "folder-open", { size: "sm" });
+        }
+        if (canCreateRoutine) {
+          const nr = link(choices, text("newRoutine"), "/work/routines?new_routine=1" + (owner ? "&seat=" + enc(owner) : ""), "work-create-link");
+          if (typeof prependNervIcon === "function") prependNervIcon(nr, "arrows-rotate", { size: "sm" });
+        }
         createMenu.onkeydown = event => {
           if (event.key !== "Escape" || !createMenu.open) return;
           event.stopPropagation();
@@ -1565,37 +1618,54 @@
       }
       if (type === "run" && r.case_id) link(links, r.case_id, "/work/cases/" + enc(r.case_id));
       if (r.source_routine_id) link(links, r.source_routine_id, "/work/routines/" + enc(r.source_routine_id));
+      const attachWorkBtnIcon = (btn, iconName) => {
+        if (!btn || typeof nervIcon !== "function") return btn;
+        const ic = nervIcon(iconName, { size: "sm" });
+        if (ic) { ic.setAttribute("slot", "icon"); btn.prepend(ic); }
+        return btn;
+      };
+      const attachWorkLinkIcon = (el, iconName, append = false) => {
+        if (!el || typeof nervIcon !== "function") return el;
+        const ic = nervIcon(iconName, { size: "xs" });
+        if (ic) {
+          el.classList.add("nerv-icon-inline");
+          if (append) el.append(ic);
+          else el.prepend(ic);
+        }
+        return el;
+      };
       for (const art of r.artifacts || r.published_docs || []) {
         if (art.uri) link(links, art.uri, buildRoutineHubLink(art), "routine-artifact-link");
         else if (/^https?:\/\//i.test(art.url || "")) {
-          const doc = add(links, "a", art.title || art.url);
+          const doc = add(links, "a", art.title || art.url, "ext-link");
           doc.href = art.url;
           doc.rel = "noopener noreferrer";
           doc.target = "_blank";
+          attachWorkLinkIcon(doc, "arrow-up-right-from-square", true);
         }
       }
       if (type === "routine" && !id && manage) {
-        link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : ""));
+        attachWorkLinkIcon(link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : "")), "compass-drafting");
         if (manager) {
-          const runBtn = add(links, "md-outlined-button", text("run"));
+          const runBtn = attachWorkBtnIcon(add(links, "md-outlined-button", text("run")), "bolt");
           runBtn.onclick = () => runSchedulerRoutine(key);
-          const toggleBtn = add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume"));
+          const toggleBtn = attachWorkBtnIcon(add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")), "clock");
           toggleBtn.onclick = () => toggleSchedulerRoutine(key, !r.enabled);
-          const delBtn = add(links, "md-outlined-button", t("agents.routineDelete", "삭제"));
+          const delBtn = attachWorkBtnIcon(add(links, "md-outlined-button", t("agents.routineDelete", "삭제")), "trash-can");
           delBtn.onclick = () => deleteSchedulerRoutine(key);
         }
       }
       if (type === "routine" && id) {
         for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
-        link(links, text("routineRuns"), "/work/runs?routine_id=" + enc(key));
+        attachWorkLinkIcon(link(links, text("routineRuns"), "/work/runs?routine_id=" + enc(key)), "wave-pulse");
         if (r.last_run_id) link(links, r.last_run_id, "/work/runs/" + enc(r.last_run_id));
         const uri = r.last_artifact_uri || r.artifact_uri;
         if (uri) link(links, uri, buildRoutineHubLink({uri, version: r.last_artifact_version}));
-        if (manage) link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : ""));
+        if (manage) attachWorkLinkIcon(link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : "")), "compass-drafting");
         if (manage && manager) {
-          add(links, "md-outlined-button", text("run")).onclick = () => runSchedulerRoutine(key);
-          add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")).onclick = () => toggleSchedulerRoutine(key, !r.enabled);
-          add(links, "md-outlined-button", t("agents.routineDelete", "삭제")).onclick = () => deleteSchedulerRoutine(key, () => go("/work/routines"));
+          attachWorkBtnIcon(add(links, "md-outlined-button", text("run")), "bolt").onclick = () => runSchedulerRoutine(key);
+          attachWorkBtnIcon(add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")), "clock").onclick = () => toggleSchedulerRoutine(key, !r.enabled);
+          attachWorkBtnIcon(add(links, "md-outlined-button", t("agents.routineDelete", "삭제")), "trash-can").onclick = () => deleteSchedulerRoutine(key, () => go("/work/routines"));
         }
       }
     }

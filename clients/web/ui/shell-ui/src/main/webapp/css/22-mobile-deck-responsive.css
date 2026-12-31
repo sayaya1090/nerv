@@ -1395,6 +1395,10 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
     box-shadow: none;
     text-align: left;
   }
+  table.workload-matrix-table th.workload-row-head .workload-ratio-block {
+    margin-top: 8px;
+    padding-top: 7px;
+  }
   table.workload-matrix-table td.workload-cell {
     display: flex;
     flex-direction: column;

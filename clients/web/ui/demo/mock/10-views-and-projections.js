@@ -377,6 +377,8 @@
       const status = current_work.length > 0 ? "running" : (upcoming_work.length > 0 ? "scheduled" : "idle");
       return {
         seat_id: s.seat_id, display_name: s.display_name,
+        archetype_id: s.archetype_id || "",
+        responsibility: s.responsibility || "",
         delegate: s.delegate,
         model: s.model || "",
         zone: s.zone,

@@ -29,7 +29,10 @@ public final class Icons {
     public static final Icon FOLDER_OPEN = new Icon("folder-open", "regular");
     public static final Icon BOX_ARCHIVE = new Icon("box-archive", "regular");
     public static final Icon USERS = new Icon("users", "regular");
+    public static final Icon ROCKET = new Icon("rocket", "regular");
     public static final Icon ROCKET_SOLID = new Icon("rocket", "solid");
+    public static final Icon MOON = new Icon("moon", "regular");
+    public static final Icon SHIELD_HALVED = new Icon("shield-halved", "solid");
     public static final Icon SERVER = new Icon("server", "regular");
     public static final Icon ARROWS_ROTATE = new Icon("arrows-rotate", "regular");
     public static final Icon KEY = new Icon("key", "regular");
@@ -92,6 +95,17 @@ public final class Icons {
         Element svg = create(icon);
         host.appendChild(svg);
         return svg;
+    }
+
+    public static Element inline(Element host, Icon icon, String size) {
+        Element svg = create(icon);
+        if (size != null && !size.isEmpty()) svg.setAttribute("data-icon-size", size);
+        host.appendChild(svg);
+        return svg;
+    }
+
+    public static Element externalLinkIcon(Element host) {
+        return inline(host, EXTERNAL_LINK, "xs");
     }
 
     public static void update(Element svg, Icon icon) {

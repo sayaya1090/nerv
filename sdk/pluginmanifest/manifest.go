@@ -92,6 +92,9 @@ func Parse(raw []byte) (Manifest, error) {
 	return m, nil
 }
 
+// CouplingRead is a read-only projection, never an implicit grant by package name.
+const CouplingRead = "org.coupling.read"
+
 func validAccess(m Manifest) bool {
 	// A read projection is mandatory. No ambient permissions or implied writes.
 	if !slices.Contains(m.Extensions, "api.read") || !slices.Contains(m.Permissions, "workspace.read") {
@@ -99,6 +102,10 @@ func validAccess(m Manifest) bool {
 	}
 	allowed := []string{"api.read", "ui.iframe", "api.command"}
 	permissions := []string{"workspace.read", "case.read", "plugin.data.write"}
+	if slices.Contains(m.Permissions, CouplingRead) {
+		return m.Installation == "workspace" && m.DataVersion == 1 && len(m.Permissions) == 2 &&
+			subset(m.Extensions, []string{"api.read", "ui.iframe"})
+	}
 	return subset(m.Extensions, allowed) && subset(m.Permissions, permissions) &&
 		slices.Contains(m.Extensions, "api.command") == slices.Contains(m.Permissions, "plugin.data.write")
 }
@@ -117,6 +124,7 @@ func subset(values, allowed []string) bool {
 type Pin struct {
 	Source, ID, KeyID string
 	PublicKey         ed25519.PublicKey
+	Projection        string // Optional privileged projection selected by the host, outside the signed bundle.
 }
 
 // Verify binds a detached signature over the original manifest bytes to the
@@ -131,6 +139,9 @@ func Verify(raw, signature []byte, artifact io.Reader, pin Pin, wantVersion stri
 	}
 	if !ed25519.Verify(pin.PublicKey, raw, signature) {
 		return Manifest{}, ErrSignature
+	}
+	if (pin.Projection != "" && pin.Projection != CouplingRead) || slices.Contains(m.Permissions, CouplingRead) != (pin.Projection == CouplingRead) {
+		return Manifest{}, ErrSource
 	}
 	if m.Version != wantVersion {
 		return Manifest{}, ErrVersion

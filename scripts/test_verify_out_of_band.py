@@ -1,5 +1,6 @@
 """Fast failure checks for the isolated release drill."""
 import importlib.util
+import os
 import socket
 import tempfile
 import unittest
@@ -13,6 +14,38 @@ SPEC.loader.exec_module(drill)
 
 
 class OutOfBandTest(unittest.TestCase):
+    def test_preflight_uses_only_selected_browser_before_clone(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(drill, "record"), \
+                patch.dict(os.environ, {"CHROME_BIN": "untrusted", "NERV_CHROME_PATH": "other",
+                                        "MAC_CHROMIUM_TMPDIR": "/shared", "GITHUB_TOKEN": "secret",
+                                        "NERV_RESTART_CMD": "production"}), \
+                patch.object(drill.sp, "run") as run:
+            home = Path(directory).resolve()
+            binary = home / "browser"
+            binary.touch(mode=0o700)
+            run.return_value = drill.sp.CompletedProcess([], 1, stderr="secret\nChrome launch failed\n")
+            with patch.object(drill.platform, "platform", return_value="test"), \
+                    patch.object(drill.platform, "system", return_value="Linux"), \
+                    self.assertRaisesRegex(RuntimeError, "^DevTools preflight failed: Chrome launch failed$"):
+                drill.drill(home, "a" * 40, "v0.0.1", chrome_bin=binary)
+            run.assert_called_once()
+            env = run.call_args.kwargs["env"]
+            self.assertEqual(env["CHROME_BIN"], str(binary))
+            self.assertEqual(env["NERV_CHROME_PATH"], str(binary))
+            self.assertEqual(env["MAC_CHROMIUM_TMPDIR"], str(home / "c"))
+            self.assertEqual((home / "c").stat().st_mode & 0o777, 0o700)
+            self.assertNotIn("GITHUB_TOKEN", env)
+            self.assertNotIn("NERV_RESTART_CMD", env)
+
+    def test_browser_preflight_rejects_bad_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            with self.assertRaisesRegex(RuntimeError, "reviewed Chromium"):
+                drill.browser_preflight({}, home, Path("relative"))
+            with patch.object(drill.platform, "system", return_value="Darwin"), \
+                    self.assertRaisesRegex(RuntimeError, "shorter private"):
+                drill.browser_preflight({}, home / ("x" * 61), Path("/bin/sh"))
+
     def test_pages_requires_same_candidate_runner_and_outage(self):
         sha, revision = "a" * 40, "b" * 40
         start = "2026-12-27T23:00:01Z"

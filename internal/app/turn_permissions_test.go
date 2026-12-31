@@ -19,7 +19,7 @@ func TestFormatTurnPermissionSnapshot_AllModesAndStates(t *testing.T) {
 		Mode:             "consult",
 		CanWriteWorktree: false,
 	})
-	wantConsult := "[현재 권한] 모드: consult(읽기 전용) | 작업트리 쓰기: 불가 | 보호 경로 쓰기: 불가 (이 턴의 최신 기준)"
+	wantConsult := "[현재 권한] 모드: consult(읽기 전용) | 작업트리 쓰기: 불가 | 보호 경로 쓰기: 불가 | GitHub·GitLab 쓰기: 작업트리와 별도 판정(secure·역할·범위·allow_outbound_push). consult에서도 대상이 명확한 이슈 생성 요청은 nerv_github_issue_update 또는 nerv_gitlab_issue_update의 action=create 사용 (이 턴의 최신 기준)"
 	if gotConsult != wantConsult {
 		t.Fatalf("consult snapshot = %q, want %q", gotConsult, wantConsult)
 	}

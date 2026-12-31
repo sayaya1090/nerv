@@ -179,7 +179,12 @@ func (s *Service) completionBinding(ctx context.Context, c *caseflow.Case, t com
 	}
 	scope, _ := json.Marshal([]any{c.ID, c.Zone, c.WorkspaceID, c.Goal, c.Details, t.cell.RepoID, r.ReleaseID, r.EffectiveReleaseBranch(), directives})
 	b := evidenceBinding{Scope: sha256Hex(scope), Candidate: candidate}
-	if t.step == "uphill_consult" {
+	if t.cell.ReleaseCheckout != nil {
+		b.Candidate = t.cell.ReleaseCheckout.Tip
+		if provider, ok := s.cells.(port.ReleaseWorkspace); ok && t.cell.Path != "" {
+			b.Revision, _ = provider.SubmissionTree(ctx, t.cell)
+		}
+	} else if t.step == "uphill_consult" {
 		b.Revision = t.cell.HeadSHA
 	} else if t.cell.Path != "" && s.cells != nil {
 		if rev, err := s.cells.TreeHash(ctx, t.cell.Path); err == nil {
@@ -368,11 +373,30 @@ func (s *Service) judgeCaseCompletion(ctx context.Context, c *caseflow.Case, req
 	return v, nil
 }
 
-// Keep the checkpoint and require explicit resume. No synthetic operator answer
-// or additional decision is written for an already settled question.
-func (s *Service) holdAssessment(ctx context.Context, c *caseflow.Case, events []ledger.Event, t completionTurn, minutes int, reason string) error {
-	data, _ := json.Marshal(retryUpdate{AssessmentHold: reason})
-	return s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq,
-		ledger.Event{Type: ledger.CaseRetryUpdated, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "completion"}, Data: data},
-		hillMoveEvent(c, c.State, caseflow.Coordinating, minutes, t.seat, t.session, reason))
+// A retry grants another bounded attempt, never approval of the original
+// question or a waiver of the outstanding completion checks.
+func (s *Service) requestAssessmentRetry(ctx context.Context, c *caseflow.Case, events []ledger.Event, t completionTurn, minutes int, reason string) error {
+	seq := events[len(events)-1].Seq
+	card := caseflow.DecisionItem{
+		DecisionID: fmt.Sprintf("dec_evidence_%s_%x", strings.ToLower(sanitizeSeatFilename(c.ID)), seq),
+		CaseID:     c.ID, Zone: c.Zone, RefID: t.seat, Kind: caseflow.KindRetriesExhausted,
+		RiskTier: caseflow.RiskLow, BlockingCase: true,
+		Headline:         fmt.Sprintf("%s 완료 증빙 보완 재시도 검토 (%s)", c.ID, t.seat),
+		BlockingImpact:   "남은 검증 항목을 확인하고 담당자에게 보완을 다시 맡기거나 보류하세요. 기존 승인 범위와 완료 기준은 유지됩니다.",
+		TriedAndEvidence: []string{reason},
+		Options:          []caseflow.DecisionOption{{OptionID: "retry_autonomous", Label: "담당자에게 보완 재시도 요청", ExpectedOutcome: "기존 권한으로 누락된 증빙을 보완하고 완료 여부를 다시 검증합니다", Risk: "추가 토큰 소모"}},
+		ApproveOptions:   []string{"retry_autonomous"}, SystemActions: []string{"defer", "abort_case"},
+		Recommendation: "retry_autonomous",
+		NativeQuestion: &caseflow.NativeQuestionRef{NextTurn: true, Incomplete: true, StepID: t.step, SessionID: t.session},
+	}
+	data, _ := json.Marshal(card)
+	move, _ := json.Marshal(hillMovedPayload{From: c.State, To: caseflow.BlockedOnDecision, ResumeTarget: caseflow.Coordinating, SpentMinutes: minutes, AssignedSeat: t.seat, AssignedSession: t.session, Reason: card.Headline})
+	actor := ledger.Actor{Kind: "coordinator", ID: "nerv"}
+	return s.appendCaseIfSeq(ctx, c.ID, seq,
+		ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: data},
+		ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: move})
+}
+
+func assessmentRetry(card caseflow.DecisionItem) bool {
+	return card.Kind == caseflow.KindRetriesExhausted && card.NativeQuestion != nil && card.NativeQuestion.Incomplete && card.NativeQuestion.NextTurn
 }

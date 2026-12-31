@@ -262,8 +262,9 @@ final class CaseDetailPanel {
             }
         }
         if (inlineDecisionSlot != null) {
-            panelAt(inlineDecisionSlot, "inline-decisions", panelRoot -> renderInlineDecisions(panelRoot, id, openDecisions),
-                    id, state, stripVolatileTimestamps(row.get("decisions")), Cases.currentGateway.canOperate(), Cases.currentGateway.canManage());
+            JSONObject snapshots = obj(row, "decision_snapshots");
+            panelAt(inlineDecisionSlot, "inline-decisions", panelRoot -> renderInlineDecisions(panelRoot, id, openDecisions, snapshots),
+                    id, state, snapshots, stripVolatileTimestamps(row.get("decisions")), Cases.currentGateway.canOperate(), Cases.currentGateway.canManage());
         }
         HTMLElement ctaBarHost = (HTMLElement) detailCard.querySelector("#case-primary-cta-bar");
         if (ctaBarHost != null) {
@@ -348,6 +349,9 @@ final class CaseDetailPanel {
                     stableFields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "steering_notes", "pact_id", "pact_ratified", "can_ratify_pact", "ratify_decision_id"));
         }
         if (mobileStickyBar != null) {
+            boolean hideSticky = !openDecisionIds.isEmpty();
+            if (hideSticky) mobileStickyBar.setAttribute("hidden", "");
+            else mobileStickyBar.removeAttribute("hidden");
             panelAt(mobileStickyBar, "mobile-sticky", panelRoot -> renderMobileStickyActions(panelRoot, id, state, openDecisionIds, active, finalized),
                     id, state, openDecisionIds.size(), active.size(), finalized);
         }
@@ -456,7 +460,7 @@ final class CaseDetailPanel {
         return "overview";
     }
 
-    private void renderInlineDecisions(HTMLElement holder, String caseId, List<JSONObject> openDecisions) {
+    private void renderInlineDecisions(HTMLElement holder, String caseId, List<JSONObject> openDecisions, JSONObject snapshots) {
         if (openDecisions == null || openDecisions.isEmpty()) return;
         boolean canDecide = Cases.currentGateway.canOperate() || Cases.currentGateway.canManage();
         HTMLElement panel = add(holder, "section", "");
@@ -476,7 +480,7 @@ final class CaseDetailPanel {
             String decId = str(dec, "decision_id");
             String headline = str(dec, "headline");
             String context = str(dec, "context");
-            String snapshot = str(dec, "snapshot_token");
+            String snapshot = snapshots == null ? "" : str(snapshots, decId).trim();
             HTMLElement rowEl = add(panel, "div", "");
             rowEl.className = "case-inline-decision-item";
             rowEl.setAttribute("data-decision-id", decId);
@@ -501,8 +505,18 @@ final class CaseDetailPanel {
                     if (optLabel.isEmpty()) optLabel = optId;
                     final String chosenOpt = optId;
                     final String chosenLabel = optLabel;
+                    boolean approval = "high".equals(str(dec, "risk_tier")) && values(dec, "approve_options").stream()
+                            .anyMatch(v -> v.isString() != null && chosenOpt.equals(v.isString().stringValue()));
                     HTMLElement btn = actionWithIcon(optRow, chosenLabel, () -> {
-                        Cases.currentGateway.resolveQuick(caseId, decId, chosenOpt, snapshot, "");
+                        if (approval && !snapshot.isEmpty()) {
+                            StringBuilder review = new StringBuilder(chosenLabel);
+                            for (JSONValue item : values(dec, "tried_and_evidence")) {
+                                if (item.isString() != null) review.append("\n").append(item.isString().stringValue());
+                            }
+                            Cases.currentGateway.confirmApproval(caseId, decId, chosenOpt, review.toString(), snapshot);
+                        } else {
+                            Cases.currentGateway.resolveQuick(caseId, decId, chosenOpt, snapshot, "");
+                        }
                     }, first, first ? Icons.CHECK : Icons.ARROW_RIGHT, false);
                     btn.setAttribute("data-inline-decision-option", chosenOpt);
                     first = false;
@@ -558,17 +572,19 @@ final class CaseDetailPanel {
                 budgetBox.className = "case-sidebar-budget";
                 if (maxMin > 0) {
                     appendBudgetMeter(budgetBox, Labels.t("cases.sidebar.timeBudget", "시간 예산"),
-                            Math.round(usedMin) + " / " + Math.round(maxMin) + "m", Math.min(100.0, (usedMin / maxMin) * 100.0));
+                            Math.round(usedMin) + " / " + Math.round(maxMin) + "m", Math.min(100.0, (usedMin / maxMin) * 100.0), Icons.CLOCK);
                 }
                 if (maxCost > 0) {
                     appendBudgetMeter(budgetBox, Labels.t("cases.sidebar.costBudget", "비용 예산"),
                             "$" + (Math.round(usedCost * 100.0) / 100.0) + " / $" + (Math.round(maxCost * 100.0) / 100.0),
-                            Math.min(100.0, (usedCost / maxCost) * 100.0));
+                            Math.min(100.0, (usedCost / maxCost) * 100.0), Icons.CHART_COLUMN);
                 }
                 if ((Cases.currentGateway.canOperate() || Cases.currentGateway.canManage()) && !bool(row, "aborted") && !"verified".equals(state) && !"closed".equals(state)) {
-                    HTMLElement extBtn = add(budgetBox, "button", Labels.t("cases.sidebar.extend15m", "+15분 연장"));
+                    HTMLElement extBtn = add(budgetBox, "button", "");
                     extBtn.setAttribute("type", "button");
-                    extBtn.className = "case-sidebar-extend-btn";
+                    extBtn.className = "case-sidebar-extend-btn nerv-icon-inline";
+                    Icons.inline(extBtn, Icons.PLUS, "xs");
+                    add(extBtn, "span", Labels.t("cases.sidebar.extend15m", "+15분 연장"));
                     extBtn.addEventListener("click", evt -> Cases.currentGateway.extendCaseBudget(caseId, 15));
                 }
             }
@@ -579,7 +595,10 @@ final class CaseDetailPanel {
         if (!relId.isEmpty() || autoMerge) {
             HTMLElement relLine = add(box, "div", "");
             relLine.className = "case-sidebar-row";
-            add(relLine, "span", Labels.t("cases.targetReleaseBadge", "릴리즈·자동 Merge")).className = "case-sidebar-k";
+            HTMLElement relK = add(relLine, "span", "");
+            relK.className = "case-sidebar-k nerv-icon-inline";
+            Icons.inline(relK, Icons.ROCKET_SOLID, "xs");
+            add(relK, "span", Labels.t("cases.targetReleaseBadge", "릴리즈·자동 Merge"));
             HTMLElement relWrap = add(relLine, "div", "");
             relWrap.className = "case-sidebar-chips";
             if (!relId.isEmpty()) {
@@ -594,12 +613,15 @@ final class CaseDetailPanel {
         }
     }
 
-    private static void appendBudgetMeter(HTMLElement parent, String label, String valueText, double pct) {
+    private static void appendBudgetMeter(HTMLElement parent, String label, String valueText, double pct, Icons.Icon icon) {
         HTMLElement item = add(parent, "div", "");
         item.className = "case-budget-meter";
         HTMLElement row = add(item, "div", "");
         row.className = "case-budget-meter-head";
-        add(row, "span", label);
+        HTMLElement lblWrap = add(row, "span", "");
+        lblWrap.className = "nerv-icon-inline";
+        if (icon != null) Icons.inline(lblWrap, icon, "xs");
+        add(lblWrap, "span", label);
         add(row, "strong", valueText);
         HTMLElement track = add(item, "div", "");
         track.className = "case-budget-track";
@@ -643,10 +665,8 @@ final class CaseDetailPanel {
 
     private void renderMobileStickyActions(HTMLElement holder, String id, String state, List<String> openDecisionIds, List<JSONValue> activeRuns, boolean finalized) {
         if (!openDecisionIds.isEmpty()) {
-            actionWithIcon(holder, Labels.t("cases.mobileSticky.decide", "결정하기"), () -> {
-                if (inlineDecisionSlot != null) inlineDecisionSlot.scrollIntoView();
-                else Cases.currentGateway.go("/inbox");
-            }, true, Icons.BELL_EXCLAMATION, false);
+            // Header actionsWrap already surfaces inline decision + inbox CTA; avoid duplicate stacked decide CTA on mobile.
+            holder.setAttribute("hidden", "");
             return;
         }
         if (("cell_running".equals(state) || "downhill".equals(state) || !activeRuns.isEmpty()) && !finalized) {

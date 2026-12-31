@@ -232,8 +232,7 @@
 - **산출물 위키 게시 MCP 도구**:
   - `nerv_hub_publish_artifact`: 설계서·조사 보고서·회고 등 마크다운/텍스트 산출물을 `/hub` 산출물 위키 정본에 직접 게시합니다(`@vN` 생략 시 `@v1`, `@v2`... 자동 버전 증가, SHA-256 해시·`case_id`·`derived_from` 계보 기록). 호출 좌석의 보안 구역(`st.Zone`)에만 게시되며 `open` 구역 게시 시 시크릿 스캔 통과가 필수입니다.
 - **외부 커넥터 거버넌스 MCP 도구 (GitHub · GitLab · Confluence · Prometheus)**:
-  - **GitHub**: `nerv_github_issue_comment`, `nerv_github_issue_update`, `nerv_github_pr_inspect`, `nerv_github_pr_review`는 워크스페이스 범위와 `allow_outbound_push` 정책 안에서만 동작합니다.
-  - **GitLab**: `nerv_gitlab_issue_comment`, `nerv_gitlab_issue_update`, `nerv_gitlab_mr_inspect`, `nerv_gitlab_mr_review`를 GitHub과 동급 수준으로 제공하며, `/releases` 릴리즈 MR 원클릭 병합·브랜치 삭제 및 실패한 GitLab CI Job trace 로그 자동 수집을 지원합니다.
+  - GitHub·GitLab 이슈와 PR·MR 작업은 `nerv_system_guide(section="커넥터 권한")`에서 호출 예시와 승인 조건을 확인합니다.
   - **Confluence**: `nerv_confluence_search`(읽기 전용 CQL 검색), `nerv_confluence_read`(읽기 전용 페이지 본문 열람), `nerv_confluence_publish`(쓰기 권한·`allow_outbound_push` 스코프 내 페이지 생성/갱신)를 제공합니다.
   - **Prometheus**: `nerv_prometheus_query`(읽기 전용 PromQL 즉시/범위 조회, 커넥터 타임아웃·워크스페이스·구역 스코프 강제)를 제공합니다.
 - **에이전트 응답 및 UI 가이드 원칙**:
@@ -255,6 +254,8 @@
   - 새로 조인한 좌석이나 새 세션(롤오버 포함)이 처음 턴을 수행할 때 — 에이전트 독 채팅·직접 질문·원격 상담(`AskSeatFromDock`·`AskSeatDirectly`·`ConsultPublishedSeat`), 타 에이전트 협업 핸드오프(`peer_work`), 결정 질문(`AskDecisionOwnerInSession`), 케이스 자율 수행·조사(`SolveCaseAutonomously`, `executeCaseStepAutonomously`, `InvestigateCase`)를 포함한 모든 진입점에서 `[NERV 시스템 작업 프로토콜 온보딩 - rev N]` 브리핑이 자동으로 1회 주입되며, 세션 홈의 `.nerv-onboarding.json` 영수증으로 동일 세션 내 후속 턴 중복 주입을 방지합니다.
   - 온보딩 프로토콜은 사전 확인(`nerv_system_guide`, `seat_instructions`, `get_assignment`, `list_todos`), 하네스 자동 작업트리 라이프사이클(`get_assignment` 경로 확인 → 수정·검증 → `update_todos`/`submit_result` → 완료 보고, 커밋·마감·PR은 하네스 자동 처리 및 직접 `git push`/`gh pr create` 금지), 임의 진행·종결 금지(`ask_operator`, 고위험 승인 MCP 4종), 콘솔 안내(`nerv_ui_guide`) 및 협업 핸드오프(`list_peers` + `request_work`) 규칙을 포함하며 프로토콜 리비전이 올라가거나 세션이 초기화되면 자동으로 다시 숙지합니다.
 - **자율 수행 체크포인트 복구, Magi 툴 제어 및 공통 스트림 규약 (`v0.10.19`~`v0.10.23`)**:
+  - **릴리즈 후보 변경 후 재개 (#1426)** — secure 구역에서 전용 릴리즈 브랜치를 사용하는 일반 케이스는 `get_assignment`의 `release_tip`, `checkpoint`, `merge_conflicts`를 확인합니다. 하네스가 최신 원격 후보 위에 이전 작업을 병합합니다. 할당된 트리에서 충돌을 해결하고 번들 재생성과 테스트 등록까지 마친 뒤 그 트리에서 검사합니다. Git 메타데이터는 하네스가 관리합니다.
+  - 변경을 검증한 뒤 `submit_result`에 후보 SHA와 검사 결과를 기록합니다. 하네스가 제출 시점의 Git 트리와 실제 커밋을 대조합니다. 결과 제출 뒤 파일을 바꾸면 다시 검증하고 새 키로 제출합니다. 완료 판정 전이나 푸시 직전 후보가 바뀌면 작업을 보존하고 새 후보에서 최대 두 번 자동 재시도합니다. 계속 이동하면 체크포인트를 유지하고 보류합니다. 동료 작업의 별도 게시 규칙은 유지됩니다.
   - **시간 초과·중단 시 자동 체크포인트 (`CASE-166`)**: 자율 수행 중 시간 예산 초과·중단·실패가 발생해도 NERV가 작업트리의 미커밋 변경을 자동으로 체크포인트(`ledger.CellCheckpoint`)로 저장하며, 미통합 체크포인트가 남아 있는 상태에서는 변경 없음 `verified` 처리를 차단하고 통합/PR 경로를 강제합니다.
   - **Magi 샌드박스 `disabled_tools` 자동 주입 (`CASE-168`)**: Magi 하네스 실행 시 `.magi-cfg/config.toml`에 `todowrite`·`schedule`·`label`·`mermaid`(읽기 전용 시 쓰기 툴, `secure` 구역 시 `webfetch`/`websearch` 추가)가 자동 비활성화되므로, 작업 목록 관리는 항상 NERV MCP `update_todos`를 사용합니다.
   - **원격 노드 페어링, 원격 핸드오프 전용 케이스 및 비동기 mTLS Push 회신 (`CASE-214`, `216`, `218`, `230`, `232`, `234`, `235`)**:
@@ -272,6 +273,26 @@
   - **웹 UI 변경 시 완료 기준**은 이 저장소의 `clients/web/ui`에서 `node shell-ui/assemble-assets.mjs`, `node shell-ui/assemble-assets.mjs --check`, `node --test test/*.test.*`, `./gradlew assembleConsole --no-daemon`을 수행합니다. `export DEMO_BASE=/nerv-demo` 후 `node demo/build-demo.mjs build/console build/demo "$DEMO_BASE"`, `python3 demo/ci-smoke.py`와 `test` 디렉터리의 `npm run test:e2e`도 확인하고 미실행 사유를 기록합니다.
   - 다른 저장소는 해당 프로젝트의 `verification_instructions`와 저장소 작업 지침을 따릅니다. 같은 워크스페이스·구역·저장소에 등록된 지침만 `get_assignment`로 전달하며 명령을 자동 실행하지 않습니다.
 - **통합 실시간 스트림 마커, 압축 UI 및 다중 탭 가이드 동기화 (`CASE-170`~`179`, `220`, `226`, `228`)**: 5개 하네스(Magi·Claude·Codex·OpenCode·AGY)의 출력은 `[compaction:start|done]`(요약 진행률 바 및 압축 완료 후 Before → After 컨텍스트 윈도우 겹침 게이지 표시), `[subagent:start|done|fail]`, `[thinking]`, `[tool:fail]`, `[tool] <name> | <json>`(2,048B 파라미터 보존) 및 스텝별 실시간 컨텍스트 사용량으로 정규화됩니다. `nerv_ui_guide`는 `BroadcastChannel("nerv-ui-guide")`로 활성 탭 1곳에서만 최신 1건을 실행(백그라운드 탭 지연 재생 차단)하고, `POST /api/cases`는 `idempotency_key`로 다중 창 중복 제출을 방어합니다.
+
+### consult 커넥터 권한과 GitHub·GitLab 이슈 작업
+
+`consult`의 읽기 전용 표시는 로컬 작업트리에 적용됩니다. 보호 경로 승인은 별도로 필요하며 외부 쓰기 권한을 부여하지 않습니다. “어떻게 올려?”나 초안 요청에는 게시하지 않습니다. 대상과 변경 의도가 명확하면 모드 전환을 요구하지 말고 전용 도구를 호출합니다.
+
+도구 노출은 승인을 뜻하지 않습니다. GitHub·GitLab 쓰기는 secure 좌석, 적용되는 워크스페이스의 쓰기 역할(viewer 불가)과 커넥터 범위, 제공자 일치, `allow_outbound_push=true`, 제공자 권한이 필요합니다. 적격 커넥터가 하나면 자동 선택됩니다. 여러 개면 저장소에 맞는 `connector`를 지정합니다. “방금 만든 이슈”는 직전 변경 항목과 반환된 저장소·종류·번호를 대조하고, 불명확하면 먼저 확인합니다.
+
+| 요청 | 호출 예시 |
+|---|---|
+| 이슈 올려 | `nerv_github_issue_update(action=create, title="저장 오류", body="재현 절차…")` 또는 `nerv_gitlab_issue_update(action=create, title="저장 오류")` |
+| 방금 만든 이슈에 댓글 달아 | `nerv_github_issue_comment(number=N, body="확인했습니다")` 또는 `nerv_gitlab_issue_comment(number=N, body="확인했습니다")` |
+| 이슈 닫아 / 다시 열어 | `nerv_github_issue_update(action=update, number=N, state=closed)` / `state=open`. GitLab도 같은 인자로 `nerv_gitlab_issue_update` 사용 |
+
+두 제공자 모두 생성 외에는 `number=N`(GitLab은 프로젝트 IID)을 지정합니다. `action=update`로 제목·본문(`title`, `body`)과 `milestone`(GitHub 번호, GitLab ID, 0은 해제)을 수정합니다. `labels`와 `assignees` 배열은 전체를 교체하므로 일부만 바꾸려면 `action=add_labels, labels=["bug"]`, `action=remove_label, label="bug"`, `action=assign` 또는 `unassign`과 `assignees=["user"]`를 사용합니다. `pin`·`unpin`과 `state_reason`은 GitHub 전용입니다.
+
+- 조회는 `nerv_github_pr_inspect(number=N)` 또는 `nerv_gitlab_mr_inspect(number=N)`로 합니다. 구역과 범위 제한은 유지되며 조회에 외부 쓰기 설정은 필요 없습니다.
+- GitHub PR 일반 댓글은 `nerv_github_issue_comment`, GitLab MR 일반 댓글은 `nerv_gitlab_mr_review(action=review, number=N, event=COMMENT, body="…")`입니다. 리뷰는 `nerv_github_pr_review` 또는 `nerv_gitlab_mr_review`에 `action=review`, `number`, `event`(COMMENT·APPROVE·REQUEST_CHANGES), 의견은 `body`, 줄별 의견은 `comments`로 보냅니다. GitLab의 REQUEST_CHANGES는 의견을 남기며 병합을 차단하지 않습니다.
+- 병합은 명시적 요청과 필수 리뷰·승인·CI 및 저장소 정책을 확인한 뒤 해당 리뷰 도구에 `action=merge, number=N, sha=확인한_HEAD`를 전달합니다. `merge.merged=true`와 SHA를 확인합니다. 배포·검증 면제·보안 반출은 각각 별도 승인 대상입니다.
+
+응답의 `repo`와 `issue.number`, `issue.url`, `issue.state` 또는 `comment.id`와 제공된 URL을 대조합니다. 라벨 변경은 반환 목록이나 삭제 결과를 확인합니다. 거부·설정 누락·추가 승인 대기는 실제 사유와 필요한 조치를 알립니다. 결과가 불확실하면 기존 항목을 확인하기 전까지 성공으로 보고하거나 중복 호출하지 않습니다.
 
 ### 케이스별 검증과 PR 판정 (#1117)
 

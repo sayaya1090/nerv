@@ -14,6 +14,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -60,6 +61,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		DependsOn []string  `json:"depends_on,omitempty"`
 	}
 	type caseView struct {
+		DecisionSnapshots map[string]string `json:"decision_snapshots,omitempty"`
 		app.DependencyStatus
 		DependencyWaiting   bool                `json:"dependency_waiting"`
 		DependencyRemaining int                 `json:"dependency_remaining"`
@@ -834,6 +836,38 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		delete(resp, "squad_matrix")
 		delete(resp, "seat_session_meta")
 		delete(resp, "seat_sessions")
+	}
+	// Summary rows omit options and evidence. Bind only complete, unchanged
+	// decisions to the exact queue projection used by resolve.
+	if z == zone.Secure && !summary {
+		var snapshot string
+		var queue map[[2]string]caseflow.DecisionItem
+		for i := range cases {
+			row := &cases[i]
+			for id, d := range row.Decisions {
+				if d.Resolved {
+					continue
+				}
+				if queue == nil {
+					cards, err := s.reviewInbox(r.Context())
+					if err != nil {
+						writeJSONError(w, http.StatusInternalServerError, err.Error())
+						return
+					}
+					snapshot = webInboxSnapshot(cards)
+					queue = make(map[[2]string]caseflow.DecisionItem, len(cards))
+					for _, card := range cards {
+						queue[[2]string{card.CaseID, card.DecisionID}] = card
+					}
+				}
+				if card, ok := queue[[2]string{row.ID, id}]; ok && reflect.DeepEqual(card, d) {
+					if row.DecisionSnapshots == nil {
+						row.DecisionSnapshots = make(map[string]string)
+					}
+					row.DecisionSnapshots[id] = snapshot
+				}
+			}
+		}
 	}
 	writeETagJSON(w, r, resp)
 }

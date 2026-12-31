@@ -654,12 +654,50 @@
     }
     return sb;
   }
+  function nervIcon(name, opts) {
+    return typeof window !== "undefined" && window.__nervIcons && typeof window.__nervIcons.svg === "function"
+      ? window.__nervIcons.svg(name, opts)
+      : null;
+  }
+  function prependNervIcon(el, name, opts) {
+    if (!el || !name) return null;
+    if (el.querySelector && el.querySelector(":scope > svg.fa-icon")) return null;
+    const svg = nervIcon(name, opts);
+    if (!svg) return null;
+    el.prepend(svg);
+    if (el.classList) el.classList.add("has-fa-icon");
+    return svg;
+  }
+  function slotNervIcon(el, slotName, name, opts) {
+    if (!el || !name) return null;
+    if (el.querySelector && el.querySelector(`:scope > svg.fa-icon[slot="${slotName}"]`)) return null;
+    const svg = nervIcon(name, Object.assign({}, opts || {}, { slot: slotName }));
+    if (!svg) return null;
+    el.prepend(svg);
+    return svg;
+  }
+  function appendExternalIcon(el) {
+    if (!el || (el.querySelector && el.querySelector(":scope > svg.fa-icon[data-fa-icon*='arrow-up-right-from-square']"))) return null;
+    const svg = nervIcon("arrow-up-right-from-square", { size: "xs" });
+    if (!svg) return null;
+    el.append(svg);
+    if (el.classList) el.classList.add("has-fa-icon");
+    return svg;
+  }
+  function noticeIconName(level, isError) {
+    const lv = String(level || "").toLowerCase();
+    if (lv === "success" || lv === "ok") return "circle-check";
+    if (lv === "warn" || lv === "warning") return "triangle-exclamation";
+    if (lv === "error" || isError) return "ban";
+    return "lightbulb";
+  }
+
   function showNotice(message, isError = false, toast = true, level = "") {
     const n = $("notice");
     if (n) {
       n.removeAttribute("data-error");
       n.setAttribute("role", "status");
-      n.textContent = "";
+      n.replaceChildren();
     }
     if (!message) return;
     if (toast) {
@@ -672,7 +710,14 @@
         n.setAttribute("data-error", "true");
         n.setAttribute("role", "alert");
       }
-      n.textContent = message;
+      const ic = nervIcon(noticeIconName(level, isError), { size: "sm" });
+      if (ic) {
+        n.classList.add("has-fa-icon");
+        n.append(ic);
+      }
+      const span = document.createElement("span");
+      span.textContent = message;
+      n.append(span);
     }
   }
   let menuLayout = "";
@@ -2994,24 +3039,337 @@
       el.classList.remove(cls);
     });
   }
+  const activeHeightAnims = new WeakMap();
+  const activeLeavingItems = new Map();
+  const SECTION_HEIGHT_SELECTOR = ".dash-box, [data-shell-region], .panel, md-outlined-card, details, .workload-deck, [data-smooth-height]";
+  const ANIMATABLE_ITEM_SELECTOR = ".dash-row, .work-row, .kcard, .inbox-card, .inbox-drawer-card, .rel-card, .rel-milestone-row, .workload-kcard, [data-motion-item]";
+  const MIN_HEIGHT_DELTA = 4;
+  const SECTION_HEIGHT_EASING = "var(--nerv-ease-emphasized, cubic-bezier(0.22, 1, 0.36, 1))";
+
+  function isHeightAnimatableSection(el) {
+    if (!el || el.nodeType !== 1 || typeof el.matches !== "function") return false;
+    return el.matches(SECTION_HEIGHT_SELECTOR);
+  }
+
+  function cleanupHeightAnimation(el, runCallback = false) {
+    if (!el) return;
+    const state = activeHeightAnims.get(el);
+    if (state) {
+      if (state.timer) clearTimeout(state.timer);
+      if (state.onEnd && typeof el.removeEventListener === "function") {
+        el.removeEventListener("transitionend", state.onEnd);
+      }
+      activeHeightAnims.delete(el);
+    }
+    if (el.style) {
+      el.style.height = "";
+      el.style.overflow = "";
+      el.style.transition = "";
+    }
+    if (el.classList) el.classList.remove("nerv-height-animating");
+    if (runCallback && state && typeof state.onComplete === "function") {
+      try { state.onComplete(); } catch (_) {}
+    }
+  }
+
+  function animateSectionHeight(el, fromH, toH, opts = {}) {
+    if (!el || el.nodeType !== 1 || !el.style) return false;
+    const durationMs = Number.isFinite(opts.durationMs) ? opts.durationMs : 240;
+    const onComplete = typeof opts.onComplete === "function" ? opts.onComplete : null;
+    if (isReducedMotion()) {
+      cleanupHeightAnimation(el, false);
+      if (onComplete) {
+        try { onComplete(); } catch (_) {}
+      }
+      return false;
+    }
+    if (
+      !opts.allowDuringFormEdit &&
+      typeof document !== "undefined" &&
+      document.activeElement &&
+      el.contains &&
+      el.contains(document.activeElement) &&
+      typeof hasActiveFormInteractionInView === "function" &&
+      hasActiveFormInteractionInView()
+    ) {
+      cleanupHeightAnimation(el, false);
+      if (onComplete) {
+        try { onComplete(); } catch (_) {}
+      }
+      return false;
+    }
+
+    const prevAnim = activeHeightAnims.get(el);
+    let startH = Number(fromH);
+    if (prevAnim) {
+      const liveH = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect().height : startH;
+      if (Number.isFinite(liveH) && liveH > 0) startH = liveH;
+      cleanupHeightAnimation(el, false);
+    }
+    const endH = Number(toH);
+    if (!Number.isFinite(startH) || !Number.isFinite(endH) || Math.abs(endH - startH) < MIN_HEIGHT_DELTA) {
+      if (onComplete) {
+        try { onComplete(); } catch (_) {}
+      }
+      return false;
+    }
+
+    el.classList.add("nerv-height-animating");
+    el.style.transition = "none";
+    el.style.overflow = "hidden";
+    el.style.height = `${startH}px`;
+    void el.offsetHeight;
+
+    const finish = () => cleanupHeightAnimation(el, true);
+    const onEnd = (evt) => {
+      if (evt && evt.target === el && evt.propertyName && evt.propertyName !== "height") return;
+      finish();
+    };
+    const timer = setTimeout(finish, durationMs + 80);
+    activeHeightAnims.set(el, { timer, onEnd, onComplete, targetH: endH });
+    if (typeof el.addEventListener === "function") {
+      el.addEventListener("transitionend", onEnd);
+    }
+    el.style.transition = `height ${durationMs}ms ${SECTION_HEIGHT_EASING}`;
+    el.style.height = `${endH}px`;
+    return true;
+  }
+
+  function animateHeightChange(el, mutateFn, opts = {}) {
+    if (!el || typeof mutateFn !== "function") {
+      if (typeof mutateFn === "function") mutateFn();
+      return false;
+    }
+    if (isReducedMotion()) {
+      cleanupHeightAnimation(el, false);
+      mutateFn();
+      return false;
+    }
+    const fromH = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect().height : 0;
+    const hadAnim = activeHeightAnims.has(el);
+    if (hadAnim) cleanupHeightAnimation(el, false);
+    mutateFn();
+    const toH = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect().height : 0;
+    if (fromH <= 0 || toH <= 0) return false;
+    return animateSectionHeight(el, fromH, toH, opts);
+  }
+
+  function extractMotionItemKey(el) {
+    if (!el || el.nodeType !== 1) return "";
+    if (el.classList && el.classList.contains("nerv-item-leaving")) return "";
+    const attrs = [
+      "data-motion-key", "data-item-key", "data-work-card-key", "data-milestone-key",
+      "data-case-id", "data-release-id",
+      "data-decision-id", "data-drawer-decision-id", "data-seat-workload",
+      "data-seat-id", "data-run-id", "data-routine-id", "data-work-id",
+      "data-prog-item-id", "id"
+    ];
+    for (const attr of attrs) {
+      const val = el.getAttribute && el.getAttribute(attr);
+      if (val && String(val).trim()) return attr + ":" + String(val).trim();
+    }
+    const targetEl = el.querySelector && el.querySelector(".dash-target, .dash-release-title, a[href]");
+    if (targetEl) {
+      const href = targetEl.getAttribute && targetEl.getAttribute("href");
+      const txt = (targetEl.textContent || "").trim();
+      if (href || txt) return "ref:" + (href || txt) + "|" + (el.getAttribute("data-action-kind") || el.className || "");
+    }
+    return "";
+  }
+
+  function collectKeyedItems(root) {
+    const map = new Map();
+    if (!root || root.nodeType !== 1 || typeof root.querySelectorAll !== "function") return map;
+    const items = root.querySelectorAll(ANIMATABLE_ITEM_SELECTOR);
+    const parentCounts = new Map();
+    for (const el of items) {
+      if (!el || el.classList?.contains("nerv-item-leaving")) continue;
+      const key = extractMotionItemKey(el);
+      if (!key || map.has(key)) continue;
+      const parent = el.parentElement;
+      const idx = parent ? Array.prototype.indexOf.call(parent.children, el) : 0;
+      const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+      const parentTag = parent ? (parent.className || parent.tagName) : "";
+      const pOrd = parentCounts.get(parentTag) || 0;
+      parentCounts.set(parentTag, pOrd + 1);
+      map.set(key, { el, rect, idx, parentClass: parent ? String(parent.className || "") : "" });
+    }
+    return map;
+  }
+
+  function cancelItemLeave(fullKey) {
+    const entry = activeLeavingItems.get(fullKey);
+    if (!entry) return false;
+    if (entry.timer) clearTimeout(entry.timer);
+    if (entry.onEnd && entry.node && typeof entry.node.removeEventListener === "function") {
+      entry.node.removeEventListener("transitionend", entry.onEnd);
+    }
+    activeLeavingItems.delete(fullKey);
+    if (entry.node && entry.node.parentNode) entry.node.remove();
+    return true;
+  }
+
+  function clearLeavingItems() {
+    for (const key of Array.from(activeLeavingItems.keys())) cancelItemLeave(key);
+  }
+
+  function animateItemEnter(el, opts = {}) {
+    if (!el || el.nodeType !== 1 || !el.classList || isReducedMotion()) return false;
+    const fallbackMs = Number.isFinite(opts.durationMs) ? opts.durationMs + 40 : 260;
+    applyTransientClass(el, "nerv-item-entering", fallbackMs);
+    return true;
+  }
+
+  function animateItemLeave(el, opts = {}) {
+    if (!el || el.nodeType !== 1) return false;
+    const onDone = typeof opts.onDone === "function" ? opts.onDone : null;
+    const fullKey = opts.key ? String(opts.key) : "";
+    if (isReducedMotion() || !el.isConnected) {
+      if (fullKey) cancelItemLeave(fullKey);
+      if (el.parentNode) el.remove();
+      if (onDone) {
+        try { onDone(); } catch (_) {}
+      }
+      return false;
+    }
+    if (fullKey) cancelItemLeave(fullKey);
+    const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+    const h = rect && rect.height > 0 ? rect.height : 0;
+    if (h <= 0) {
+      if (el.parentNode) el.remove();
+      if (onDone) {
+        try { onDone(); } catch (_) {}
+      }
+      return false;
+    }
+    const durationMs = Number.isFinite(opts.durationMs) ? opts.durationMs : 200;
+    el.setAttribute("aria-hidden", "true");
+    el.inert = true;
+    el.classList.remove("nerv-item-entering");
+    el.classList.add("nerv-item-leaving");
+    el.style.height = `${h}px`;
+    el.style.opacity = "1";
+    void el.offsetHeight;
+
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (fullKey) activeLeavingItems.delete(fullKey);
+      if (el.parentNode) el.remove();
+      if (onDone) {
+        try { onDone(); } catch (_) {}
+      }
+    };
+    const onEnd = (evt) => {
+      if (evt && evt.target === el && evt.propertyName && evt.propertyName !== "height" && evt.propertyName !== "opacity") return;
+      clearTimeout(timer);
+      finish();
+    };
+    const timer = setTimeout(finish, durationMs + 60);
+    if (fullKey) activeLeavingItems.set(fullKey, { node: el, timer, onEnd });
+    if (typeof el.addEventListener === "function") {
+      el.addEventListener("transitionend", onEnd);
+    }
+    el.style.height = "0px";
+    el.style.opacity = "0";
+    el.style.marginTop = "0px";
+    el.style.marginBottom = "0px";
+    el.style.paddingTop = "0px";
+    el.style.paddingBottom = "0px";
+    el.style.borderTopWidth = "0px";
+    el.style.borderBottomWidth = "0px";
+    return true;
+  }
+
+  function reconcileKeyedItemsTransition(prevItems, nextRoot, scopeKey) {
+    if (!nextRoot || nextRoot.nodeType !== 1 || isReducedMotion()) return;
+    const nextItems = collectKeyedItems(nextRoot);
+    // 1. Enter fade-in ONLY for newly added keys (skip existing keys so live refreshes never flicker)
+    for (const [itemKey, info] of nextItems) {
+      const fullKey = `${scopeKey}::${itemKey}`;
+      cancelItemLeave(fullKey);
+      if (prevItems && prevItems.size > 0 && !prevItems.has(itemKey)) {
+        animateItemEnter(info.el);
+      }
+    }
+    // 2. Leave fade-out for removed keys before DOM removal
+    if (!prevItems || !prevItems.size) return;
+    for (const [itemKey, prevInfo] of prevItems) {
+      if (nextItems.has(itemKey)) continue;
+      if (!prevInfo.rect || prevInfo.rect.height < 4) continue;
+      const firstToken = String(prevInfo.parentClass || "").trim().split(/\s+/)[0];
+      let targetContainer = null;
+      if (firstToken && typeof nextRoot.querySelector === "function") {
+        targetContainer = nextRoot.querySelector("." + firstToken);
+      }
+      if (!targetContainer) continue;
+      const ghost = prevInfo.el.cloneNode(true);
+      stripGhostIdentity(ghost);
+      const refNode = targetContainer.children[prevInfo.idx] || null;
+      targetContainer.insertBefore(ghost, refNode);
+      animateItemLeave(ghost, { key: `${scopeKey}::${itemKey}`, durationMs: 200 });
+    }
+  }
+
+  const NervSectionMotion = Object.freeze({
+    MIN_HEIGHT_DELTA,
+    animateHeight: animateSectionHeight,
+    animateHeightChange,
+    cleanupHeightAnimation,
+    animateItemEnter,
+    animateItemLeave,
+    cancelItemLeave,
+    isHeightAnimatableSection,
+    extractMotionItemKey
+  });
+  if (typeof globalThis !== "undefined") globalThis.NervSectionMotion = NervSectionMotion;
+
   if (typeof document !== "undefined" && document.addEventListener) {
     document.addEventListener("click", evt => {
-      if (isReducedMotion()) return;
+      if (evt.defaultPrevented || isReducedMotion()) return;
       const summary = evt.target && evt.target.closest ? evt.target.closest("summary") : null;
       const details = summary && summary.parentElement && summary.parentElement.tagName === "DETAILS" ? summary.parentElement : null;
-      if (!details || details.open) return;
-      details.classList.add("nerv-details-opening");
-      if (rx && typeof rx.timer === "function") {
-        let obs = rx.timer(220);
-        if (panelMotionCancel$) obs = obs.pipe(rx.takeUntil(panelMotionCancel$));
-        obs.subscribe({
-          next: () => details.classList.remove("nerv-details-opening"),
-          complete: () => details.classList.remove("nerv-details-opening")
+      if (!details) return;
+      const interactive = evt.target && evt.target.closest
+        ? evt.target.closest("button, a, input, select, textarea, md-filled-button, md-outlined-button, md-text-button, md-filled-tonal-button, md-icon-button, md-switch, md-checkbox, md-filter-chip, md-assist-chip, .form-summary-actions")
+        : null;
+      if (interactive && summary.contains(interactive)) return;
+      if (!details.open) {
+        const fromH = details.getBoundingClientRect().height;
+        details.classList.add("nerv-details-opening");
+        requestAnimationFrame(() => {
+          if (!details.isConnected || !details.open) {
+            details.classList.remove("nerv-details-opening");
+            return;
+          }
+          const toH = details.getBoundingClientRect().height;
+          animateSectionHeight(details, fromH, toH, {
+            durationMs: 220,
+            allowDuringFormEdit: true,
+            onComplete: () => details.classList.remove("nerv-details-opening")
+          });
         });
       } else {
-        setTimeout(() => details.classList.remove("nerv-details-opening"), 220);
+        if (activeHeightAnims.has(details)) {
+          cleanupHeightAnimation(details, false);
+          return;
+        }
+        evt.preventDefault();
+        const fromH = details.getBoundingClientRect().height;
+        const cs = typeof getComputedStyle === "function" ? getComputedStyle(details) : null;
+        const padV = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0) : 0;
+        const toH = summary.getBoundingClientRect().height + padV;
+        animateSectionHeight(details, fromH, toH, {
+          durationMs: 200,
+          allowDuringFormEdit: true,
+          onComplete: () => {
+            details.open = false;
+            details.classList.remove("nerv-details-opening");
+          }
+        });
       }
-    }, true);
+    }, false);
   }
 
   // Snapshot open <details> and non-zero scroll positions inside a panel before
@@ -3091,6 +3449,14 @@
       return panel.nodes[0] || null;
     }
     const uiSnap = panel ? snapshotPanelUiState(panel.nodes) : null;
+    const prevPrimaryEl = panel && panel.parent === parent ? primaryPanelElement(panel.nodes) : null;
+    const prevSectionH = prevPrimaryEl && isHeightAnimatableSection(prevPrimaryEl) && prevPrimaryEl.isConnected && typeof prevPrimaryEl.getBoundingClientRect === "function"
+      ? prevPrimaryEl.getBoundingClientRect().height
+      : 0;
+    const prevKeyedItems = prevPrimaryEl ? collectKeyedItems(prevPrimaryEl) : null;
+    const effectivePrevKeys = (prevKeyedItems && prevKeyedItems.size > 0)
+      ? prevKeyedItems
+      : (panel && panel.lastKeyedItems && panel.lastKeyedItems.size > 0 ? panel.lastKeyedItems : null);
     const staging = document.createElement("div");
     const cleanups = [];
     cleanupScope = cleanups;
@@ -3124,10 +3490,22 @@
       parent.insertBefore(frag, null);
     }
     if (uiSnap) restorePanelUiState(nodes, uiSnap);
+    const isNextLoading = Boolean(primaryEl && primaryEl.dataset && primaryEl.dataset.dashLoading === "true");
+    if (prevPrimaryEl && primaryEl && effectivePrevKeys && effectivePrevKeys.size > 0 && !isNextLoading) {
+      reconcileKeyedItemsTransition(effectivePrevKeys, primaryEl, String(key || ""));
+    }
+    if (prevSectionH > 0 && primaryEl && isHeightAnimatableSection(primaryEl) && primaryEl.isConnected && typeof primaryEl.getBoundingClientRect === "function") {
+      const nextSectionH = primaryEl.getBoundingClientRect().height;
+      if (nextSectionH > 0) animateSectionHeight(primaryEl, prevSectionH, nextSectionH);
+    }
     if (livePanelMotion && prevWinY > 0 && typeof window !== "undefined" && Math.abs((window.scrollY || 0) - prevWinY) > 2) {
       window.scrollTo(window.scrollX || 0, prevWinY);
     }
-    panels.set(key, {parent, inputs, nodes, cleanups});
+    const nextKeyedItems = (!isNextLoading && primaryEl) ? collectKeyedItems(primaryEl) : null;
+    const retainedKeyedItems = (nextKeyedItems && nextKeyedItems.size > 0)
+      ? nextKeyedItems
+      : (isNextLoading && panel && panel.lastKeyedItems ? panel.lastKeyedItems : null);
+    panels.set(key, {parent, inputs, nodes, cleanups, lastKeyedItems: retainedKeyedItems});
     return nodes[0] || null;
   }
   function dispose(cleanups) {
@@ -3229,7 +3607,34 @@
     panelUpdated = new Set();
     panelMoved = new Set();
     if (typeof captureFormBaselines === "function") captureFormBaselines($("nerv-view"), false);
+    if (typeof syncMd3InitialValues === "function") syncMd3InitialValues($("nerv-view"));
     observeMetricPops(document, shouldAnimateMetrics);
+  }
+
+  // CASE-NERV-1395: Ensure all md-outlined-select / md-outlined-text-field / md-switch controls
+  // synchronize their initial value/selected properties even when upgraded asynchronously.
+  function syncMd3InitialValues(rootEl) {
+    if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
+    for (const sel of rootEl.querySelectorAll("md-outlined-select")) {
+      if (sel.dataset.md3UserEdited === "1") continue;
+      const opt = sel.querySelector("md-select-option[selected]");
+      if (opt) {
+        const want = opt.getAttribute("value") ?? "";
+        if (String(sel.value ?? "") !== want) {
+          sel.value = want;
+          if (sel.getAttribute("value") !== want) sel.setAttribute("value", want);
+        }
+      }
+    }
+    for (const tf of rootEl.querySelectorAll("md-outlined-text-field[value]")) {
+      if (tf.dataset.md3UserEdited === "1") continue;
+      const attrVal = tf.getAttribute("value");
+      if (attrVal && !tf.value) tf.value = attrVal;
+    }
+    for (const sw of rootEl.querySelectorAll("md-switch[selected]")) {
+      if (sw.dataset.md3UserEdited === "1") continue;
+      if (!sw.selected) sw.selected = true;
+    }
   }
 
   // CASE-NERV-482 / CASE-NERV-502: Route Leave -> Screen-Aware Shimmer Skeleton Enter -> Content Stagger Enter & Error Recovery
@@ -3442,6 +3847,7 @@
   function runPageCleanups() {
     panelMotionCancel$?.next();
     clearLeavingPanels();
+    clearLeavingItems();
     for (const panel of panels.values()) dispose(panel.cleanups);
     panels.clear();
     editRetry.abort();
@@ -6187,9 +6593,11 @@
   }
 
   function openInboxDrawer() {
+    const focusDecisionId = arguments.length > 0 ? arguments[0] : "";
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
     if (!drawer) return;
+    openInboxDrawer._focusDecisionId = focusDecisionId ? String(focusDecisionId) : "";
     const activeEl = typeof document !== "undefined" ? document.activeElement : null;
     if (activeEl && activeEl !== document.body && (!drawer.contains || !drawer.contains(activeEl))) {
       openInboxDrawer._returnFocusEl = activeEl;
@@ -6410,10 +6818,39 @@
         card.append(acts);
         ordered.push(card);
       }
-      for (const stale of existingByKey.values()) stale.remove();
+      for (const stale of existingByKey.values()) {
+        if (typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateItemLeave === "function") {
+          const sid = stale.getAttribute("data-drawer-decision-id") || "";
+          NervSectionMotion.animateItemLeave(stale, { key: sid ? ("inbox-drawer::" + sid) : "" });
+        } else {
+          stale.remove();
+        }
+      }
       for (let i = 0; i < ordered.length; i++) {
         const node = ordered[i];
+        const isNew = !node.isConnected;
         if (body.childNodes[i] !== node) body.insertBefore(node, body.childNodes[i] || null);
+        if (isNew && typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateItemEnter === "function") {
+          const nid = node.getAttribute("data-drawer-decision-id") || "";
+          if (nid) NervSectionMotion.cancelItemLeave("inbox-drawer::" + nid);
+          NervSectionMotion.animateItemEnter(node);
+        }
+      }
+      if (openInboxDrawer._focusDecisionId) {
+        const targetId = openInboxDrawer._focusDecisionId;
+        openInboxDrawer._focusDecisionId = "";
+        const targetCard = ordered.find(el => el.getAttribute("data-drawer-decision-id") === targetId);
+        if (targetCard) {
+          for (const c of ordered) c.classList.remove("is-focused");
+          targetCard.classList.add("is-focused");
+          if (typeof targetCard.scrollIntoView === "function") {
+            try { targetCard.scrollIntoView({ block: "nearest" }); } catch (_) {}
+          }
+          const primaryBtn = targetCard.querySelector(".inbox-drawer-act-btn.is-primary") || targetCard.querySelector("button, a");
+          if (primaryBtn && typeof primaryBtn.focus === "function") {
+            try { primaryBtn.focus({ preventScroll: true }); } catch (_) { try { primaryBtn.focus(); } catch (_) {} }
+          }
+        }
       }
     } catch (err) {
       if (err.name === "AbortError" || version !== inboxDrawerVersion || current !== epoch || !DrawerStore.isInboxOpen()) return;
@@ -7114,7 +7551,11 @@
     } catch(err) {
       if (current===epoch) {
         if (typeof onToken==="function") onToken("");
-        fail(err);
+        if (err.status === 400 || err.status === 409) {
+          invalidateInboxRead();
+          await refresh({skipDock: true});
+        }
+        if (current === epoch) fail(err);
       }
     }
   }
@@ -7238,6 +7679,12 @@
     const cleanDir=String(directive||"").trim();
     submitting=true;
     try {
+      if (!String(snapshot || "").trim()) {
+        invalidateInboxRead();
+        await refresh({skipDock: true});
+        if (current===epoch) showNotice(inboxConflictNotice(opt), true, true);
+        return;
+      }
       const res = await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({
           case_id:caseId,
@@ -7295,7 +7742,7 @@
         }
       }
     } catch(err) {
-      if (current===epoch && err.status===409) {
+      if (current===epoch && (err.status===409 || (err.status===400 && /snapshot_token/i.test(err.message)))) {
         invalidateInboxRead();
         await refresh({skipDock: true});
         if (current===epoch) showNotice(inboxConflictNotice(opt), true, true);
@@ -9500,7 +9947,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         err = Object.assign(new Error(waiverNotice(key)), {status: err.status});
       }
       bgOpErrMsg = String(err?.message || err || "");
-      if (current===epoch && err.status===409 && action.kind==="decision") {
+      if (current===epoch && (err.status===409 || (err.status===400 && /snapshot_token/i.test(err.message))) && action.kind==="decision") {
+        invalidateInboxRead();
         await refresh();
         if (current===epoch) showNotice(inboxConflictNotice(action.body.option), true, true);
       }
@@ -10044,7 +10492,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const owners = new Set();
       const delayed = at => at && data.at - at >= 15 * 60000;
 
-      function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "", timeKind = "occurred") {
+      function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "", timeKind = "occurred", extra = {}) {
         const key = JSON.stringify([target, cause]);
         const prev = actions.get(key);
         if (prev) {
@@ -10052,7 +10500,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (first && (!prev.first || first < prev.first)) prev.first = first;
           prev.last = Math.max(prev.last, last);
           prev.rank = Math.min(prev.rank, rank);
-        } else actions.set(key, { target, rank, label, reason, next, path, first, last, count, stage, timeKind });
+          if (!prev.decisionId && extra.decisionId) prev.decisionId = extra.decisionId;
+          if (!prev.actionKind && extra.actionKind) prev.actionKind = extra.actionKind;
+          if (!prev.caseId && extra.caseId) prev.caseId = extra.caseId;
+          if (!prev.seatId && extra.seatId) prev.seatId = extra.seatId;
+        } else {
+          actions.set(key, {
+            target, rank, label, reason, next, path, first, last, count, stage, timeKind,
+            decisionId: extra.decisionId || "",
+            actionKind: extra.actionKind || "",
+            caseId: extra.caseId || "",
+            seatId: extra.seatId || ""
+          });
+        }
       }
       function flow(type, id, title, owner, status, at, path, run) {
         if (owner) owners.add(owner);
@@ -10074,7 +10534,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const cause = [d.kind, d.headline, d.blocking_impact].join("/");
         action(id, cause, d.risk_tier === "high" ? 1 : d.blocking_case ? 2 : 3,
           txt("approval"), [d.headline, d.blocking_impact].filter(Boolean).join(" · ") || d.kind,
-          txt("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at, at, 1, "", "requested");
+          txt("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at, at, 1, "", "requested",
+          { decisionId: d.decision_id, actionKind: "approval" });
       }
 
       for (const [id, c] of cases) {
@@ -10101,7 +10562,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const next = progress.next || [upstream && txt("finishStage"), meta.held ? txt("resume") : txt("inspect")].filter(Boolean).join(" · ");
           action(id, "blocked", meta.checked ? 1 : 2, txt("blocked"), reason, next, dashCase(id) + (target ? "?tab=runs" : ""),
             parseTime(meta.first_at || meta.last_at) || at, parseTime(meta.last_at) || at, meta.attempts || 1,
-            upstream ? "/releases/stages/" + encodeURIComponent(upstream) : "");
+            upstream ? "/releases/stages/" + encodeURIComponent(upstream) : "", "occurred", {
+              actionKind: "blocked",
+              caseId: id,
+              seatId: c.assigned_seat || ""
+            });
         } else if (open && !active && failed && !["waiting", "queued", "ready", "decision"].includes(progress.state)) {
           const cause = recent.runtime_error || recent.headline || recent.status;
           const streak = [];
@@ -10111,7 +10576,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           action(id, cause, 2, txt("executionFailed"), cause, recent.run_id ? txt("history") : txt("inspect"),
             recent.run_id ? dashRun("case", dashCase(id), recent.run_id) : dashCase(id),
-            parseTime(streak.at(-1).created_at), at, streak.length);
+            parseTime(streak.at(-1).created_at), at, streak.length, "", "occurred", {
+              actionKind: "failed",
+              caseId: id,
+              seatId: c.assigned_seat || ""
+            });
         }
         const running = active;
         const status = running ? delayed(at) ? "delayed" : "running" : open && c.queued ? "scheduled" :
@@ -10138,7 +10607,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             txt("executionFailed"), rt.title + " · " + (rt.last_error || rt.last_status),
             rt.auto_paused ? txt("resume") : run ? txt("history") : txt("inspect"),
             !rt.auto_paused && run ? dashRun("routine", path, run.run_id) : path,
-            parseTime(streak.at(-1)?.started_at) || at, at, streak.length || 1);
+            parseTime(streak.at(-1)?.started_at) || at, at, streak.length || 1, "", "occurred", { actionKind: "failed" });
         }
         const status = running ? delayed(at) ? "delayed" : "running" :
           failure && data.at - at < 7 * 86400000 ? "failed" : rt.enabled && !rt.auto_paused && rt.next_run_at ? "scheduled" : "";
@@ -10181,7 +10650,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const at = parseTime(r.updated_at || r.deployment?.rolled_back_at || r.deployment?.rollout?.requested_at || r.deployment?.deployed_at);
         if (failed || blocked) action(id, failed ? r.state : back, 0, failed ? txt("deployFailed") : txt("mergeFailed"),
           failed ? r.deployment?.rollout?.error || r.deployment?.rollback_reason || blockers.join(" · ") || r.state : bm.reason || back,
-          bm?.next_action || txt("inspectRelease"), blocked && bm.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm.attempts || 1 : 1);
+          bm?.next_action || txt("inspectRelease"), blocked && bm.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm.attempts || 1 : 1,
+          "", "occurred", { actionKind: "release" });
         if (r.state !== "released" || back || failed) {
           pipeline.push({
             id, path, version: r.version, state: r.state, sha: r.deployment?.candidate_sha,
@@ -10230,7 +10700,89 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return [...(pipeline || [])].sort((a, b) => rank(a) - rank(b));
     }
 
-    function buildSectionSignatures({ model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang, dashStamp, formatMeta }) {
+    function countWorkloadsRunning(workloads) {
+      if (!Array.isArray(workloads) || !workloads.length) return 0;
+      let total = 0;
+      const wlModel = typeof globalThis !== "undefined" ? globalThis.NervWorkloadModel : null;
+      for (const wl of workloads) {
+        if (!wl) continue;
+        if (wlModel && typeof wlModel.deduplicateBuckets === "function") {
+          total += wlModel.deduplicateBuckets(wl).currentItems.length;
+        } else {
+          total += Array.isArray(wl.current_work) ? wl.current_work.length : 0;
+        }
+      }
+      return total;
+    }
+
+    function buildSignalStripItems({ model, workloads, incomplete, loading, hasInboxMenu, hasReleasesMenu, hasWorkMenu, workPath }) {
+      const actions = Array.isArray(model?.actions) ? model.actions : [];
+      const work = Array.isArray(model?.work) ? model.work : [];
+      const pipeline = Array.isArray(model?.pipeline) ? model.pipeline : [];
+      const urgentActions = actions.filter(it => it.rank <= 0).length;
+      const blockedReleases = prioritizeReleases(pipeline.filter(r => {
+        const tone = releaseStateTone(r);
+        return tone === "failed" || tone === "blocked";
+      }));
+      const failedReleases = blockedReleases.filter(r => releaseStateTone(r) === "failed").length;
+      const flowRunning = work.filter(w => w.status === "running").length;
+      const wlRunning = countWorkloadsRunning(workloads);
+      const runningCount = wlRunning > 0 ? Math.max(flowRunning, wlRunning) : flowRunning;
+      const delayedCount = work.filter(w => w.status === "delayed").length;
+      const failedCount = work.filter(w => w.status === "failed").length;
+      const scheduledCount = work.filter(w => w.status === "scheduled").length;
+      const fallbackWork = workPath || (hasWorkMenu ? "/work" : "/dashboard");
+
+      return [
+        {
+          key: "actions",
+          count: actions.length,
+          tone: actions.length > 0 ? (urgentActions > 0 ? "error" : "warn") : "neutral",
+          zero: actions.length === 0,
+          path: hasInboxMenu ? "/inbox?filter=all" : fallbackWork
+        },
+        {
+          key: "releaseBlocked",
+          count: blockedReleases.length,
+          tone: blockedReleases.length > 0 ? (failedReleases > 0 ? "error" : "warn") : "neutral",
+          zero: blockedReleases.length === 0,
+          path: hasReleasesMenu ? "/releases?filter=blocked" : fallbackWork
+        },
+        {
+          key: "delayed",
+          count: incomplete ? null : delayedCount,
+          tone: !incomplete && delayedCount > 0 ? "warn" : "neutral",
+          zero: !incomplete && delayedCount === 0,
+          path: "/work/runs?flow=1&status=delayed"
+        },
+        {
+          key: "running",
+          count: incomplete && wlRunning === 0 ? null : runningCount,
+          tone: runningCount > 0 ? "info" : "neutral",
+          zero: !(incomplete && wlRunning === 0) && runningCount === 0,
+          path: "/work/runs?flow=1&status=running"
+        },
+        {
+          key: "failed",
+          count: incomplete ? null : failedCount,
+          tone: !incomplete && failedCount > 0 ? "error" : "neutral",
+          zero: !incomplete && failedCount === 0,
+          path: "/work/runs?flow=1&status=failed"
+        },
+        {
+          key: "scheduled",
+          count: incomplete ? null : scheduledCount,
+          tone: "neutral",
+          zero: !incomplete && scheduledCount === 0,
+          path: "/work/runs?flow=1&status=scheduled"
+        }
+      ].map(item => ({
+        ...item,
+        loading: Boolean(loading)
+      }));
+    }
+
+    function buildSectionSignatures({ model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasInboxMenu, hasReleasesMenu, label, lang, dashStamp, formatMeta }) {
       const stampFn = typeof dashStamp === "function" ? dashStamp : (v => (v ? String(v) : "—"));
       const metaFn = typeof formatMeta === "function" ? formatMeta : (item => formatActionMeta(item, { dashStamp: stampFn }));
       const pendingSet = new Set(Array.isArray(data.pending) ? data.pending : []);
@@ -10238,6 +10790,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const flowLoading = pendingSet.has("cases") || pendingSet.has("routines");
       const actionsLoading = pendingSet.has("cases") || pendingSet.has("inbox") || pendingSet.has("releases") || pendingSet.has("routines");
       const releasesLoading = pendingSet.has("releases");
+      const signalsLoading = pendingSet.size > 0;
+      const workloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
+      const signalItems = buildSignalStripItems({
+        model,
+        workloads,
+        incomplete,
+        loading: signalsLoading,
+        hasInboxMenu: Boolean(hasInboxMenu),
+        hasReleasesMenu: Boolean(hasReleasesMenu),
+        hasWorkMenu: Boolean(hasWorkMenu)
+      });
+      const signalsSig = JSON.stringify({
+        lang,
+        list,
+        signalsLoading,
+        incomplete,
+        items: signalItems.map(it => [it.key, it.count, it.tone, it.zero, it.path])
+      });
       const flowBuckets = DASH_KINDS
         .filter(k => !list || !filters.status || filters.status === k)
         .map(status => {
@@ -10264,7 +10834,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           item.reason,
           item.stage || "",
           item.next,
-          item.path
+          item.path,
+          item.decisionId || "",
+          item.actionKind || "",
+          item.caseId || "",
+          item.seatId || ""
         ])
       });
 
@@ -10312,6 +10886,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       });
 
       return {
+        signalsSig,
+        signalItems,
+        signalsLoading,
         flowSig,
         actionsSig,
         releasesSig,
@@ -10333,6 +10910,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       formatActionMeta,
       buildReleaseStages,
       buildDashboardModel,
+      countWorkloadsRunning,
+      buildSignalStripItems,
       flowKpiTone,
       releaseStateTone,
       prioritizeReleases,
@@ -10669,6 +11248,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       btn.className = "workload-range-btn" + (isSel ? " is-active" : "");
       btn.setAttribute("data-workload-range", rKey);
       btn.setAttribute("aria-pressed", isSel ? "true" : "false");
+      if (typeof slotNervIcon === "function") slotNervIcon(btn, "icon", "clock", { size: "xs" });
       if (isSel) {
         btn.selected = true;
         btn.setAttribute("selected", "");
@@ -10739,10 +11319,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     corner.append(cornerSpan);
     headRow.append(corner);
 
-    for (const [colKey, colLbl, tone] of [
-      ["queued", t("agents.workloadColQueued", "대기"), "warn"],
-      ["running", t("agents.workloadColRunning", "진행 중"), "active"],
-      ["done", t("agents.workloadColDone", "완료"), "done"]
+    for (const [colKey, colLbl, tone, colIcon] of [
+      ["queued", t("agents.workloadColQueued", "대기"), "warn", "clock"],
+      ["running", t("agents.workloadColRunning", "진행 중"), "active", "bolt"],
+      ["done", t("agents.workloadColDone", "완료"), "done", "circle-check"]
     ]) {
       const th = document.createElement("th");
       th.className = "workload-col-head";
@@ -10750,6 +11330,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       th.setAttribute("data-workload-col", colKey);
       const wrap = document.createElement("div");
       wrap.className = "workload-col-head-inner";
+      const ic = typeof nervIcon === "function" ? nervIcon(colIcon, { size: "sm" }) : null;
       const titleSpan = document.createElement("span");
       titleSpan.className = "workload-col-title";
       titleSpan.textContent = colLbl;
@@ -10757,6 +11338,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       badge.className = "workload-col-count";
       badge.setAttribute("data-tone", tone);
       badge.textContent = "0";
+      if (ic) wrap.append(ic);
       wrap.append(titleSpan, badge);
       th.append(wrap);
       headRow.append(th);
@@ -10826,12 +11408,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const idCluster = document.createElement("span");
     idCluster.className = "workload-kcard-id-cluster";
     const kindBadge = document.createElement("span");
-    kindBadge.className = "workload-kind-tag";
+    kindBadge.className = "workload-kind-tag has-fa-icon";
     kindBadge.setAttribute("data-work-kind", kind);
     kindBadge.setAttribute("data-tone", cardMode === "running" ? "active" : (cardMode === "error" ? "error" : (kind === "routine" ? "done" : "neutral")));
-    kindBadge.textContent = kind === "routine"
+    const kindIc = typeof nervIcon === "function" ? nervIcon(kind === "routine" ? "arrows-rotate" : "folder-open", { size: "xs" }) : null;
+    if (kindIc) kindBadge.append(kindIc);
+    const kindLbl = document.createElement("span");
+    kindLbl.textContent = kind === "routine"
       ? t("agents.workloadKindRoutine", "루틴")
       : t("agents.workloadKindCase", "케이스");
+    kindBadge.append(kindLbl);
     idCluster.append(kindBadge);
     if (id) {
       const code = document.createElement("code");
@@ -10841,25 +11427,33 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     topRow.append(idCluster);
 
-    let stateLabel, stateTone;
+    let stateLabel, stateTone, stateIcon;
     if (cardMode === "running") {
       stateLabel = t("agents.workloadStatusRunning", "실행 중");
       stateTone = "active";
+      stateIcon = "bolt";
     } else if (cardMode === "error") {
       stateLabel = t("agents.workloadOutcomeError", "오류");
       stateTone = "error";
+      stateIcon = "triangle-exclamation";
     } else if (cardMode === "queued") {
       stateLabel = item.queue_position > 0 ? t("agents.workloadOutcomeQueued", "대기") + " #" + item.queue_position :
         item.progress?.state ? t("cases.progress." + item.progress.state, item.progress.state) : t("agents.workloadOutcomeQueued", "대기");
       stateTone = "warn";
+      stateIcon = "clock";
     } else {
       stateLabel = t("agents.workloadOutcomeDone", "완료");
       stateTone = "done";
+      stateIcon = "circle-check";
     }
     const stTag = document.createElement("span");
-    stTag.className = "workload-kcard-state";
+    stTag.className = "workload-kcard-state has-fa-icon";
     stTag.setAttribute("data-tone", stateTone);
-    stTag.textContent = stateLabel;
+    const stIc = typeof nervIcon === "function" ? nervIcon(stateIcon, { size: "xs" }) : null;
+    if (stIc) stTag.append(stIc);
+    const stTxt = document.createElement("span");
+    stTxt.textContent = stateLabel;
+    stTag.append(stTxt);
     topRow.append(stTag);
     card.append(topRow);
 
@@ -11019,6 +11613,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       front.append(deckFoot);
       trigger.append(front);
       trigger.addEventListener("click", () => {
+        const prevDeckH = typeof deck.getBoundingClientRect === "function" ? deck.getBoundingClientRect().height : 0;
         dashWorkloadState.expandedDecks.add(deckKey);
         if (!dashPrefersReducedMotion()) {
           dashWorkloadState.animatingExpandDecks.add(deckKey);
@@ -11026,6 +11621,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=1|lang=" + lang;
         dashWorkloadState.cellSigs.set(deckKey, renderSig);
         populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+        const nextDeck = td.querySelector(".workload-deck");
+        if (nextDeck && prevDeckH > 0 && typeof NervSectionMotion !== "undefined") {
+          const nextDeckH = typeof nextDeck.getBoundingClientRect === "function" ? nextDeck.getBoundingClientRect().height : 0;
+          if (nextDeckH > 0) NervSectionMotion.animateHeight(nextDeck, prevDeckH, nextDeckH, { durationMs: 220, allowDuringFormEdit: true });
+        }
         const nextBtn = td.querySelector(".workload-deck-collapse");
         if (nextBtn) nextBtn.focus();
       });
@@ -11047,6 +11647,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (nextTrigger) nextTrigger.focus();
           return;
         }
+        const prevDeckH = typeof deck.getBoundingClientRect === "function" ? deck.getBoundingClientRect().height : 0;
         collapseBtn.disabled = true;
         deck.classList.remove("is-expanding");
         deck.classList.add("is-collapsing");
@@ -11057,6 +11658,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const renderSig = dashWorkloadCellSig(cellItems) + "|tot=" + displayTotal + "|exp=0|lang=" + lang;
           dashWorkloadState.cellSigs.set(deckKey, renderSig);
           populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+          const nextDeck = td.querySelector(".workload-deck");
+          if (nextDeck && prevDeckH > 0 && typeof NervSectionMotion !== "undefined") {
+            const nextDeckH = typeof nextDeck.getBoundingClientRect === "function" ? nextDeck.getBoundingClientRect().height : 0;
+            if (nextDeckH > 0) NervSectionMotion.animateHeight(nextDeck, prevDeckH, nextDeckH, { durationMs: 220, allowDuringFormEdit: true });
+          }
           const nextTrigger = td.querySelector(".workload-deck-trigger");
           if (nextTrigger) nextTrigger.focus();
         }, 190);
@@ -11205,6 +11811,29 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  function buildDashWorkloadDescription(wl) {
+    const resp = String(wl?.responsibility || wl?.description || "").trim();
+    if (resp) return resp;
+    const current = Array.isArray(wl?.current_work) ? wl.current_work : [];
+    const currentTitle = String(current[0]?.title || "").trim();
+    if (currentTitle) {
+      return t("agents.workloadContextRunning", "수행 중: {0}", {0: currentTitle});
+    }
+    const activeRoutines = Number(wl?.active_routines_count) || 0;
+    if (activeRoutines > 0) {
+      return t("agents.workloadContextRoutines", "활성 루틴 {0}건 담당", {0: activeRoutines});
+    }
+    const upcomingCount = Number(wl?.upcoming_total) || (Array.isArray(wl?.upcoming_work) ? wl.upcoming_work.length : 0);
+    if (upcomingCount > 0) {
+      return t("agents.workloadContextScheduled", "예정된 작업 {0}건 대기 중", {0: upcomingCount});
+    }
+    const archetype = String(wl?.archetype_id || "").trim();
+    if (archetype) {
+      return t("agents.workloadContextRole", "담당 역할: {0}", {0: archetype});
+    }
+    return t("agents.workloadContextIdle", "대기 중인 작업 없음");
+  }
+
   function updateDashWorkloadRowHead(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, force = false) {
     const delegateName = String(wl?.delegate || "");
     const modelName = String(wl?.model || "");
@@ -11213,7 +11842,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const routinesCount = Number(wl?.[is24h ? "routines_count_24h" : "routines_count_7d"]) || 0;
     const activeMinutes = Number(wl?.[is24h ? "active_minutes_24h" : "active_minutes_7d"]) || 0;
     const displayName = String(wl?.display_name || "").trim() || seatId;
-    const headSig = [displayName, status, delegateName, modelName, casesCount, routinesCount, activeMinutes, rankIndex, dashWorkloadState.orderEditMode, canMoveUp, canMoveDown, lang].join("|");
+    const roleDesc = buildDashWorkloadDescription(wl);
+    const headSig = [displayName, status, delegateName, modelName, roleDesc, casesCount, routinesCount, activeMinutes, rankIndex, dashWorkloadState.orderEditMode, canMoveUp, canMoveDown, lang].join("|");
     if (!force && dashWorkloadState.rowHeadSigs.get(seatId) === headSig) return;
     dashWorkloadState.rowHeadSigs.set(seatId, headSig);
 
@@ -11228,10 +11858,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const statusText = status === "running"
       ? t("agents.workloadStatusRunning", "실행 중")
       : (status === "scheduled" ? t("agents.workloadStatusScheduled", "예약 있음") : t("agents.workloadStatusIdle", "유휴"));
+    const statusIcon = status === "running" ? "bolt" : (status === "scheduled" ? "clock" : "moon");
     const stBadge = tr.querySelector(".workload-status-badge");
     if (stBadge) {
-      dashSetTextIfChanged(stBadge, statusText);
+      stBadge.classList.add("has-fa-icon");
       stBadge.setAttribute("data-tone", statusTone);
+      const ic = typeof nervIcon === "function" ? nervIcon(statusIcon, { size: "xs" }) : null;
+      const curSpan = stBadge.querySelector(".workload-status-text");
+      if (curSpan && stBadge.getAttribute("data-status-icon") === statusIcon) {
+        dashSetTextIfChanged(curSpan, statusText);
+      } else {
+        stBadge.replaceChildren();
+        stBadge.setAttribute("data-status-icon", statusIcon);
+        if (ic) stBadge.append(ic);
+        const sp = document.createElement("span");
+        sp.className = "workload-status-text";
+        sp.textContent = statusText;
+        stBadge.append(sp);
+      }
     }
     const upBtn = tr.querySelector('.workload-order-btn[data-order-action="up"]');
     if (upBtn) {
@@ -11258,16 +11902,68 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (!metaText) metaEl.setAttribute("hidden", "");
       else metaEl.removeAttribute("hidden");
     }
-    let summaryLine = t("agents.workloadMetricsSummary", "케이스 {0}건 · 루틴 {1}건", {0: casesCount, 1: routinesCount});
-    if (activeMinutes > 0) summaryLine += " · " + t("agents.workloadMinutes", "누적 {0}분", {0: activeMinutes});
-    dashSetTextIfChanged(tr.querySelector(".workload-metrics-text"), summaryLine);
+    const descEl = tr.querySelector(".workload-role-desc");
+    if (descEl) {
+      dashSetTextIfChanged(descEl, roleDesc);
+      descEl.setAttribute("title", roleDesc);
+      if (!roleDesc) descEl.setAttribute("hidden", "");
+      else descEl.removeAttribute("hidden");
+    }
     const totalCount = casesCount + routinesCount;
     const casePct = totalCount > 0 ? Math.round((casesCount * 100) / totalCount) : 0;
     const routinePct = totalCount > 0 ? (100 - casePct) : 0;
+    const ratioState = totalCount === 0
+      ? "empty"
+      : (routinesCount === 0 ? "cases-only" : (casesCount === 0 ? "routines-only" : "mixed"));
+
+    const ratioBlock = tr.querySelector(".workload-ratio-block");
+    if (ratioBlock) ratioBlock.setAttribute("data-ratio-state", ratioState);
+    dashSetTextIfChanged(tr.querySelector(".workload-ratio-title"), t("agents.workloadRatioLabel", "케이스 · 루틴 비율"));
+    const minutesEl = tr.querySelector(".workload-ratio-minutes");
+    if (minutesEl) {
+      if (activeMinutes > 0) {
+        dashSetTextIfChanged(minutesEl, t("agents.workloadMinutes", "누적 {0}분", {0: activeMinutes}));
+        minutesEl.removeAttribute("hidden");
+      } else {
+        dashSetTextIfChanged(minutesEl, "");
+        minutesEl.setAttribute("hidden", "");
+      }
+    }
+    const barEl = tr.querySelector(".workload-bar");
+    if (barEl) {
+      barEl.setAttribute("data-ratio-state", ratioState);
+      barEl.setAttribute(
+        "aria-label",
+        totalCount > 0
+          ? t("agents.workloadRatioAria", "케이스 {0}건({1}%), 루틴 {2}건({3}%)", {0: casesCount, 1: casePct, 2: routinesCount, 3: routinePct})
+          : t("agents.workloadRatioEmpty", "선택 기간 내 활동 없음")
+      );
+    }
     const segC = tr.querySelector(".workload-bar-cases");
     if (segC) segC.style.width = casePct + "%";
     const segR = tr.querySelector(".workload-bar-routines");
     if (segR) segR.style.width = routinePct + "%";
+
+    const legendEl = tr.querySelector(".workload-ratio-legend");
+    const emptyEl = tr.querySelector(".workload-ratio-empty");
+    if (totalCount > 0) {
+      if (legendEl) legendEl.removeAttribute("hidden");
+      if (emptyEl) emptyEl.setAttribute("hidden", "");
+      dashSetTextIfChanged(
+        tr.querySelector('.workload-ratio-item[data-kind="case"] .workload-ratio-text'),
+        t("agents.workloadRatioCaseItem", "케이스 {0}건 ({1}%)", {0: casesCount, 1: casePct})
+      );
+      dashSetTextIfChanged(
+        tr.querySelector('.workload-ratio-item[data-kind="routine"] .workload-ratio-text'),
+        t("agents.workloadRatioRoutineItem", "루틴 {0}건 ({1}%)", {0: routinesCount, 1: routinePct})
+      );
+    } else {
+      if (legendEl) legendEl.setAttribute("hidden", "");
+      if (emptyEl) {
+        dashSetTextIfChanged(emptyEl, t("agents.workloadRatioEmpty", "선택 기간 내 활동 없음"));
+        emptyEl.removeAttribute("hidden");
+      }
+    }
   }
 
   function updateDashWorkloadCellInPlace(tr, seatId, colKey, cellItems, totalCount) {
@@ -11331,9 +12027,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const seatBtn = document.createElement("button");
     seatBtn.type = "button";
-    seatBtn.className = "workload-row-name is-link";
+    seatBtn.className = "workload-row-name is-link has-fa-icon";
     seatBtn.setAttribute("data-seat-link", seatId);
     seatBtn.setAttribute("title", t("agents.openCompanionDetail", "컴패니언 설정 및 기억 보기"));
+    const seatIc = typeof nervIcon === "function" ? nervIcon("users", { size: "sm" }) : null;
+    if (seatIc) seatBtn.append(seatIc);
     const nameSpan = document.createElement("span");
     nameSpan.className = "workload-seat-name";
     seatBtn.append(nameSpan);
@@ -11388,17 +12086,58 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const metaEl = document.createElement("div");
     metaEl.className = "workload-card-meta";
-    const metricsEl = document.createElement("div");
-    metricsEl.className = "workload-metrics-text";
+    const descEl = document.createElement("p");
+    descEl.className = "workload-role-desc";
+
+    const ratioBlock = document.createElement("div");
+    ratioBlock.className = "workload-ratio-block";
+
+    const ratioHead = document.createElement("div");
+    ratioHead.className = "workload-ratio-head";
+    const ratioTitle = document.createElement("span");
+    ratioTitle.className = "workload-ratio-title";
+    const ratioMinutes = document.createElement("span");
+    ratioMinutes.className = "workload-ratio-minutes";
+    ratioHead.append(ratioTitle, ratioMinutes);
+
     const bar = document.createElement("div");
     bar.className = "workload-bar";
-    bar.setAttribute("aria-hidden", "true");
+    bar.setAttribute("role", "img");
     const segC = document.createElement("span");
     segC.className = "workload-bar-cases";
     const segR = document.createElement("span");
     segR.className = "workload-bar-routines";
     bar.append(segC, segR);
-    rowHead.append(orderBar, metaEl, metricsEl, bar);
+
+    const ratioLegend = document.createElement("div");
+    ratioLegend.className = "workload-ratio-legend";
+    const caseItem = document.createElement("span");
+    caseItem.className = "workload-ratio-item";
+    caseItem.setAttribute("data-kind", "case");
+    const caseDot = document.createElement("span");
+    caseDot.className = "workload-ratio-dot is-case";
+    caseDot.setAttribute("aria-hidden", "true");
+    const caseText = document.createElement("span");
+    caseText.className = "workload-ratio-text";
+    caseItem.append(caseDot, caseText);
+
+    const routineItem = document.createElement("span");
+    routineItem.className = "workload-ratio-item";
+    routineItem.setAttribute("data-kind", "routine");
+    const routineDot = document.createElement("span");
+    routineDot.className = "workload-ratio-dot is-routine";
+    routineDot.setAttribute("aria-hidden", "true");
+    const routineText = document.createElement("span");
+    routineText.className = "workload-ratio-text";
+    routineItem.append(routineDot, routineText);
+    ratioLegend.append(caseItem, routineItem);
+
+    const ratioEmpty = document.createElement("div");
+    ratioEmpty.className = "workload-ratio-empty";
+    ratioEmpty.setAttribute("hidden", "");
+
+    ratioBlock.append(ratioHead, bar, ratioLegend, ratioEmpty);
+    rowHead.append(orderBar, metaEl, descEl, ratioBlock);
 
     updateDashWorkloadRowHead(tr, seatId, wl, is24h, rankIndex, canMoveUp, canMoveDown, true);
 
@@ -11622,6 +12361,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const hasReleasesMenu = menus.some(m => m.id === "releases" || m.path === "/releases");
     const allWorkPath = menus.some(m => m.path === "/work") ? "/work" : "/cases";
     const {
+      signalsSig,
+      signalItems,
+      signalsLoading,
       flowSig,
       actionsSig,
       releasesSig,
@@ -11634,7 +12376,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       actionsLoading,
       releasesLoading
     } = buildDashboardSectionSignatures({
-      model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasReleasesMenu, label, lang
+      model, data, list, filters, incomplete, hasWorkloads, seatName, hasWorkMenu, hasInboxMenu, hasReleasesMenu, label, lang
     });
     const pendingList = Array.isArray(data.pending) ? data.pending : [];
     const totalReads = Number(data.totalReads) || 0;
@@ -11655,6 +12397,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     renderPanel($("nerv-view"), "dashboard-shell", "v1", root => {
       const shell = add(root, "div", "dash");
       add(shell, "div", "dash-slot").dataset.dashSlot = "topbar";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "signals";
       add(shell, "div", "dash-slot").dataset.dashSlot = "workloads";
       add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
       add(shell, "div", "dash-slot").dataset.dashSlot = "details";
@@ -11662,6 +12405,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
     const dashShell = $("nerv-view")?.querySelector(":scope > .dash");
     const topbarSlot = dashShell?.querySelector('[data-dash-slot="topbar"]') || $("nerv-view");
+    const signalsSlot = dashShell?.querySelector('[data-dash-slot="signals"]') || null;
     const workloadsSlot = dashShell?.querySelector('[data-dash-slot="workloads"]') || $("nerv-view");
     const overviewSlot = dashShell?.querySelector('[data-dash-slot="overview"]') || $("nerv-view");
     const detailsSlot = dashShell?.querySelector('[data-dash-slot="details"]') || $("nerv-view");
@@ -11676,6 +12420,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const allWorkLink = link(top, "", allWorkPath, "dash-section-more");
       allWorkLink.dataset.dashTopLink = "work";
       const refreshBtn = add(top, "md-outlined-button", "dash-refresh-btn", "");
+      if (typeof slotNervIcon === "function") slotNervIcon(refreshBtn, "icon", "arrows-rotate", { size: "sm" });
+      const refreshLbl = add(refreshBtn, "span", "dash-refresh-label", "");
       refreshBtn.onclick = () => render({refreshing:true});
       const alertEl = add(root, "p", "dash-alert", "");
       alertEl.dataset.dashTopAlert = "1";
@@ -11712,7 +12458,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const topRefreshBtn = topbarSlot?.querySelector(".dash-refresh-btn");
     if (topRefreshBtn) {
       const nextRefreshText = label("refresh");
-      if (topRefreshBtn.textContent !== nextRefreshText) topRefreshBtn.textContent = nextRefreshText;
+      const lblEl = topRefreshBtn.querySelector(".dash-refresh-label");
+      if (lblEl) {
+        if (lblEl.textContent !== nextRefreshText) lblEl.textContent = nextRefreshText;
+      } else if (topRefreshBtn.textContent !== nextRefreshText) {
+        topRefreshBtn.textContent = nextRefreshText;
+      }
     }
     const topAlertEl = topbarSlot?.querySelector('[data-dash-top-alert="1"]');
     if (topAlertEl) {
@@ -11720,6 +12471,40 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       topAlertEl.hidden = !hasErr;
       const nextErrText = hasErr ? label("unavailable") + " · " + data.errors.map(label).join(", ") : "";
       if (topAlertEl.textContent !== nextErrText) topAlertEl.textContent = nextErrText;
+    }
+
+    if (signalsSlot) {
+      if (list) {
+        signalsSlot.replaceChildren();
+      } else {
+        renderPanel(signalsSlot, "dashboard-signals", signalsSig, root => {
+          const strip = add(root, "section", "dash-signal-strip");
+          strip.setAttribute("aria-label", t("dashboard.signalStripAria", "운영 시그널 요약"));
+          strip.dataset.dashPriority = "primary";
+          if (signalsLoading) {
+            strip.dataset.dashLoading = "true";
+            strip.setAttribute("aria-busy", "true");
+          }
+          const signalLabels = {
+            actions: label("actions"),
+            releaseBlocked: t("dashboard.signalReleaseBlocked", "릴리즈 차단"),
+            delayed: t("dashboard.signalDelayed", "응답 지연"),
+            running: label("running"),
+            failed: t("dashboard.signalFailed", "최근 실패"),
+            scheduled: label("scheduled")
+          };
+          const row = add(strip, "div", "dash-signal-grid");
+          for (const sig of signalItems || []) {
+            const tile = link(row, "", sig.path, "dash-signal-item");
+            tile.dataset.signal = sig.key;
+            tile.dataset.tone = sig.tone;
+            tile.dataset.zero = sig.zero ? "true" : "false";
+            add(tile, "span", "dash-signal-label", signalLabels[sig.key] || sig.key);
+            const valText = sig.loading ? "…" : (sig.count == null ? "—" : String(sig.count));
+            add(tile, "strong", "dash-signal-count", valText);
+          }
+        });
+      }
     }
 
     if (hasWorkloads) {
@@ -11765,80 +12550,86 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
     const grid = overviewSlot?.querySelector(":scope > .dash-grid") || overviewSlot;
 
-    renderPanel(grid, "dashboard-flow", flowSig, root => {
-      const flow = add(root, "section", "dash-box dash-flow" + (list ? "" : " dash-span-full"));
-      const flowHead = add(flow, "div", "dash-flow-title-wrap");
-      add(flowHead, "p", "eyebrow", "WORK FLOW");
-      add(flowHead, "h2", "", label("flow"));
-      flow.dataset.dashPriority = "primary";
-      const bar = add(flow, "div", "dash-bar");
-      function select(key, options) {
-        const input = add(bar, "md-outlined-select", "dash-filter-select");
-        input.setAttribute("name", key);
-        input.setAttribute("label", label(key));
-        input.setAttribute("aria-label", label(key));
-        const curVal = filters[key] || "";
-        const appendOpt = (caption, val) => {
-          const opt = add(input, "md-select-option", "");
-          opt.setAttribute("value", val);
-          if (val === curVal) opt.setAttribute("selected", "");
-          const hl = add(opt, "div", "", caption);
-          hl.setAttribute("slot", "headline");
-        };
-        appendOpt(label(key), "");
-        for (const v of options) appendOpt(key === "seat_id" ? seatName(v) : label(v), v);
-        input.value = curVal;
-        const onSelectChange = () => go(route({[key]: input.value}));
-        if (typeof input.addEventListener === "function") input.addEventListener("change", onSelectChange);
-        else input.onchange = onSelectChange;
-      }
-      select("type", ["case", "routine"]);
-      select("seat_id", [...new Set([...model.owners, filters.seat_id].filter(Boolean))]);
-      select("status", dashKinds);
-      if (filters.type || filters.seat_id || filters.status) {
-        const resetBtn = add(bar, "md-outlined-button", "dash-filter-reset-btn", t("dashboard.resetFilters", "Reset filters"));
-        resetBtn.type = "button";
-        resetBtn.onclick = () => go(route({type: "", seat_id: "", status: ""}));
-      }
-      if (incomplete) {
-        const errBox = add(flow, "div", "dash-error-state");
-        errBox.setAttribute("role", "status");
-        add(errBox, "p", "dash-alert", label("partial"));
-        const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
-        retryBtn.type = "button";
-        retryBtn.onclick = () => render({refreshing: true});
-      }
-      const metrics = add(flow, "div", "dash-metrics");
-      if (flowLoading) {
-        flow.dataset.dashLoading = "true";
-        flow.setAttribute("aria-busy", "true");
-      }
-      for (const status of dashKinds.filter(k => !list || !filters.status || filters.status === k)) {
-        const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
-        const count = (incomplete || flowLoading) ? 0 : rows.length;
-        const tone = dashFlowKpiTone(status, count);
-        const metric = link(metrics, "", route({status}, true), "dash-kpi");
-        metric.dataset.flow = status;
-        metric.dataset.tone = tone;
-        metric.dataset.zero = !incomplete && !flowLoading && rows.length === 0 ? "true" : "false";
-        add(metric, "span", "dash-kpi-label", label(status));
-        add(metric, "strong", "dash-kpi-count", flowLoading ? "…" : (incomplete ? "—" : rows.length));
-        if (!list) continue;
-        if (!rows.length && !incomplete && filters.status) add(flow, "p", "", label("empty"));
-        for (const row of rows) {
-          const line = add(flow, "article", "dash-row");
-          add(line, "small", "", [label(row.type), label(status), seatName(row.owner), dashStamp(row.at)].filter(Boolean).join(" · "));
-          link(line, row.id + " · " + row.title, row.path);
-          if (row.run) {
-            link(line, label("history") + " →", dashRun(row.type, row.path, row.run));
+    if (list) {
+      renderPanel(grid, "dashboard-flow", flowSig, root => {
+        const flow = add(root, "section", "dash-box dash-flow");
+        const flowHead = add(flow, "div", "dash-flow-title-wrap");
+        add(flowHead, "p", "eyebrow", "WORK FLOW");
+        add(flowHead, "h2", "", label("flow"));
+        flow.dataset.dashPriority = "primary";
+        const bar = add(flow, "div", "dash-bar");
+        function select(key, options) {
+          const input = add(bar, "md-outlined-select", "dash-filter-select");
+          input.setAttribute("name", key);
+          input.setAttribute("label", label(key));
+          input.setAttribute("aria-label", label(key));
+          const curVal = filters[key] || "";
+          const appendOpt = (caption, val) => {
+            const opt = add(input, "md-select-option", "");
+            opt.setAttribute("value", val);
+            if (val === curVal) opt.setAttribute("selected", "");
+            const hl = add(opt, "div", "", caption);
+            hl.setAttribute("slot", "headline");
+          };
+          appendOpt(label(key), "");
+          for (const v of options) appendOpt(key === "seat_id" ? seatName(v) : label(v), v);
+          input.value = curVal;
+          const onSelectChange = () => go(route({[key]: input.value}));
+          if (typeof input.addEventListener === "function") input.addEventListener("change", onSelectChange);
+          else input.onchange = onSelectChange;
+        }
+        select("type", ["case", "routine"]);
+        select("seat_id", [...new Set([...model.owners, filters.seat_id].filter(Boolean))]);
+        select("status", dashKinds);
+        if (filters.type || filters.seat_id || filters.status) {
+          const resetBtn = add(bar, "md-outlined-button", "dash-filter-reset-btn", t("dashboard.resetFilters", "Reset filters"));
+          resetBtn.type = "button";
+          resetBtn.onclick = () => go(route({type: "", seat_id: "", status: ""}));
+        }
+        if (incomplete) {
+          const errBox = add(flow, "div", "dash-error-state");
+          errBox.setAttribute("role", "status");
+          add(errBox, "p", "dash-alert", label("partial"));
+          const retryBtn = add(errBox, "md-outlined-button", "dash-inline-retry", t("dashboard.retry", "Retry"));
+          retryBtn.type = "button";
+          retryBtn.onclick = () => render({refreshing: true});
+        }
+        const metrics = add(flow, "div", "dash-metrics");
+        if (flowLoading) {
+          flow.dataset.dashLoading = "true";
+          flow.setAttribute("aria-busy", "true");
+        }
+        const kpiIconMap = { running: "bolt", stale: "clock", failed: "triangle-exclamation", scheduled: "arrows-rotate" };
+        for (const status of dashKinds.filter(k => !list || !filters.status || filters.status === k)) {
+          const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
+          const count = (incomplete || flowLoading) ? 0 : rows.length;
+          const tone = dashFlowKpiTone(status, count);
+          const metric = link(metrics, "", route({status}, true), "dash-kpi");
+          metric.dataset.flow = status;
+          metric.dataset.tone = tone;
+          metric.dataset.zero = !incomplete && !flowLoading && rows.length === 0 ? "true" : "false";
+          const kpiLbl = add(metric, "span", "dash-kpi-label has-fa-icon", "");
+          const kic = typeof nervIcon === "function" ? nervIcon(kpiIconMap[status] || "bolt", { size: "xs" }) : null;
+          if (kic) kpiLbl.append(kic);
+          add(kpiLbl, "span", "", label(status));
+          add(metric, "strong", "dash-kpi-count", flowLoading ? "…" : (incomplete ? "—" : rows.length));
+          if (!rows.length && !incomplete && filters.status) add(flow, "p", "", label("empty"));
+          for (const row of rows) {
+            const line = add(flow, "article", "dash-row");
+            add(line, "small", "", [label(row.type), label(status), seatName(row.owner), dashStamp(row.at)].filter(Boolean).join(" · "));
+            link(line, row.id + " · " + row.title, row.path);
+            if (row.run) {
+              link(line, label("history") + " →", dashRun(row.type, row.path, row.run));
+            }
           }
         }
-      }
-      if (list) {
         if (!filters.status && !model.work.length && !incomplete) add(flow, "p", "", label("empty"));
         link(flow, label("home"), route({}, false));
-      }
-    });
+      });
+    } else if (grid) {
+      const staleFlow = grid.querySelector('[data-panel-id="dashboard-flow"]');
+      if (staleFlow) staleFlow.remove();
+    }
 
     if (!list) {
       renderPanel(grid, "dashboard-actions", actionsSig, root => {
@@ -11881,15 +12672,23 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             if (hasWorkMenu) link(emptyBox, label("viewAllWork") + " →", allWorkPath, "dash-section-more");
           }
         }
-        for (const item of model.actions) {
+        const MAX_VISIBLE_ACTIONS = 5;
+        for (const item of model.actions.slice(0, MAX_VISIBLE_ACTIONS)) {
           const row = add(actionsBody, "article", "dash-row");
+          row.setAttribute("data-motion-key", "action:" + item.target + ":" + (item.path || item.label || ""));
           const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
           const tone = item.rank <= 0 ? "error" : (item.rank === 1 ? "warn" : "info");
           row.dataset.priority = prio;
           row.dataset.tone = tone;
+          if (item.actionKind) row.dataset.actionKind = item.actionKind;
           const head = add(row, "div", "dash-head");
-          const badge = add(head, "strong", item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge", item.label);
+          const badge = add(head, "strong", (item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge") + " has-fa-icon", "");
           badge.dataset.tone = tone;
+          const badgeIcon = item.label === label("approval") ? "bell-exclamation"
+            : (item.label === label("blocked") ? "ban" : "triangle-exclamation");
+          const bic = typeof nervIcon === "function" ? nervIcon(badgeIcon, { size: "xs" }) : null;
+          if (bic) badge.append(bic);
+          add(badge, "span", "", item.label);
           if (typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(item.target)) {
             head.append(createEntityLink(item.target, {className: "dash-target"}));
           } else {
@@ -11902,7 +12701,45 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           else reasonEl.textContent = item.reason || "";
           const actionLinks = add(row, "div", "dash-action-links");
           if (item.stage) link(actionLinks, label("upstream"), item.stage, "dash-action-link");
-          link(actionLinks, item.next + " →", item.path, "dash-action-link is-primary");
+          if (item.decisionId && typeof openInboxDrawer === "function" && $("inbox-drawer")) {
+            const quickBtn = add(actionLinks, "button", "dash-action-link is-primary dash-action-quick-btn has-fa-icon", "");
+            const qic = typeof nervIcon === "function" ? nervIcon("inbox", { size: "xs" }) : null;
+            if (qic) quickBtn.append(qic);
+            add(quickBtn, "span", "", t("dashboard.quickReview", "빠른 검토") + " →");
+            quickBtn.type = "button";
+            quickBtn.dataset.openInboxDrawer = item.decisionId;
+            quickBtn.onclick = () => openInboxDrawer(item.decisionId);
+            link(actionLinks, item.next, item.path, "dash-action-link is-secondary");
+          } else if ((item.actionKind === "blocked" || item.actionKind === "failed") && item.caseId && canOperate && typeof solveCase === "function") {
+            const retryBtn = add(actionLinks, "button", "dash-action-link is-primary dash-action-retry-btn has-fa-icon", "");
+            const ric = typeof nervIcon === "function" ? nervIcon("rotate-left", { size: "xs" }) : null;
+            if (ric) retryBtn.append(ric);
+            add(retryBtn, "span", "", t("dashboard.retry", "다시 시도"));
+            retryBtn.type = "button";
+            retryBtn.dataset.retryCaseId = item.caseId;
+            retryBtn.onclick = () => {
+              retryBtn.disabled = true;
+              Promise.resolve(solveCase(item.caseId, item.seatId || "")).finally(() => {
+                if (retryBtn.isConnected) retryBtn.disabled = false;
+              });
+            };
+            link(actionLinks, item.next + " →", item.path, "dash-action-link is-secondary");
+          } else {
+            const actLink = link(actionLinks, "", item.path, "dash-action-link is-primary has-fa-icon");
+            const actIcon = String(item.path || "").startsWith("/inbox") ? "inbox" : "rotate-left";
+            const aic = typeof nervIcon === "function" ? nervIcon(actIcon, { size: "xs" }) : null;
+            if (aic) actLink.append(aic);
+            add(actLink, "span", "", item.next + " →");
+          }
+        }
+        if (model.actions.length > MAX_VISIBLE_ACTIONS) {
+          const overflowCount = model.actions.length - MAX_VISIBLE_ACTIONS;
+          link(
+            actionsBody,
+            t("dashboard.moreActions", "+{count}건 전체 보기", { count: overflowCount }) + " →",
+            hasInboxMenu ? "/inbox" : allWorkPath,
+            "dash-actions-overflow-link"
+          );
         }
       });
 
@@ -11924,6 +12761,29 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (hasReleasesMenu) {
           link(headBar, label("viewAllReleases") + " →", "/releases", "dash-section-more");
         }
+        if (!releasesLoading && !data.errors.includes("releases")) {
+          const liveStrip = add(release, "div", "dash-release-live-badges");
+          liveStrip.dataset.releaseGroup = "live";
+          const liveLbl = add(liveStrip, "span", "dash-release-live-label has-fa-icon", "");
+          const liveIc = typeof nervIcon === "function" ? nervIcon("server", { size: "xs" }) : null;
+          if (liveIc) liveLbl.append(liveIc);
+          add(liveLbl, "span", "", label("live"));
+          if (!sortedLive.length) {
+            add(liveStrip, "span", "dash-release-live-empty", label("noReceipt"));
+          } else {
+            const MAX_LIVE_BADGES = 2;
+            for (const d of sortedLive.slice(0, MAX_LIVE_BADGES)) {
+              const badgeLink = link(liveStrip, "", d.path, "dash-release-live-badge");
+              badgeLink.dataset.tone = d.rollback ? "blocked" : "done";
+              badgeLink.title = [d.stage, (d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")), dashStamp(d.at)].filter(Boolean).join(" · ");
+              add(badgeLink, "span", "dash-release-live-stage", d.stage);
+              add(badgeLink, "strong", "dash-release-ver", (d.rollback ? label("rollback") + " " : "") + (d.version || label("unknown")));
+            }
+            if (sortedLive.length > MAX_LIVE_BADGES) {
+              link(liveStrip, label("moreStages").replace("{count}", String(sortedLive.length - MAX_LIVE_BADGES)), "/releases", "dash-release-live-more");
+            }
+          }
+        }
         release.dataset.dashPriority = "core";
         if (releasesLoading) {
           release.dataset.dashLoading = "true";
@@ -11938,36 +12798,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           retryBtn.onclick = () => render({refreshing: true});
         } else {
           const relBody = add(release, "div", "dash-releases-body");
-          const liveGroup = add(relBody, "div", "dash-release-group");
-          liveGroup.dataset.releaseGroup = "live";
-          add(liveGroup, "h3", "", label("live"));
-          if (!sortedLive.length) {
-            add(liveGroup, "p", "", label("noReceipt"));
-          } else {
-            const renderLiveRow = (parent, d) => {
-              const a = link(parent, "", d.path, "dash-head dash-release-live-row");
-              add(a, "strong", "", d.stage);
-              const verBadge = add(a, "span", "dash-release-ver dash-release-state-badge", (d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")));
-              verBadge.dataset.tone = d.rollback ? "blocked" : "done";
-              add(a, "small", "", dashStamp(d.at));
-            };
-            renderLiveRow(liveGroup, sortedLive[0]);
-            if (sortedLive.length > 1) {
-              const liveFold = add(liveGroup, "details", "dash-release-more-fold");
-              liveFold.id = "dash-release-live-more";
-              add(liveFold, "summary", "", label("moreStages").replace("{count}", String(sortedLive.length - 1)));
-              for (const d of sortedLive.slice(1)) renderLiveRow(liveFold, d);
-            }
-          }
           const candGroup = add(relBody, "div", "dash-release-group");
           candGroup.dataset.releaseGroup = "candidates";
-          add(candGroup, "h3", "", label("pipeline"));
+          const candH3 = add(candGroup, "h3", "has-fa-icon", "");
+          const candIc = typeof nervIcon === "function" ? nervIcon("rocket", { size: "xs" }) : null;
+          if (candIc) candH3.append(candIc);
+          add(candH3, "span", "", label("pipeline"));
           if (!orderedPipeline.length) {
             const emptyBox = add(candGroup, "div", "dash-empty-state");
             add(emptyBox, "p", "", label("empty"));
           } else {
             const renderCandidateRow = (parent, r) => {
               const row = add(parent, "article", "dash-row");
+              row.setAttribute("data-motion-key", "rel:" + (r.id || r.version || ""));
               const relTone = dashReleaseStateTone(r);
               row.dataset.tone = relTone;
               if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
@@ -12663,8 +13506,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     ]);
   }
 
+  const workLastKeySets = new WeakMap();
+
   function reconcileWorkChildList(curList, nextList) {
     if (!curList || !nextList) return;
+    const motion = typeof NervSectionMotion !== "undefined" ? NervSectionMotion : null;
+    const fromH = typeof curList.getBoundingClientRect === "function" ? curList.getBoundingClientRect().height : 0;
     if (curList.className !== nextList.className) curList.className = nextList.className;
     const nextRole = nextList.getAttribute("role");
     if (nextRole) curList.setAttribute("role", nextRole);
@@ -12676,32 +13523,67 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const curKeyed = new Map();
     const curUnkeyed = [];
     for (const child of Array.from(curList.children)) {
+      if (child.classList?.contains("nerv-item-leaving")) continue;
       const key = child.dataset?.workCardKey || (child.classList?.contains("work-table-head") ? "__table_head__" : "");
       if (key) curKeyed.set(key, child);
       else curUnkeyed.push(child);
     }
+    const hostRoot = curList.closest?.(".work-view-host") || curList;
+    const prevKeySet = curKeyed.size > 0
+      ? new Set(curKeyed.keys())
+      : (workLastKeySets.get(hostRoot) || new Set());
+    const hadPriorKeyed = prevKeySet.size > 0;
 
     const nextChildren = Array.from(nextList.children);
     const keepSet = new Set();
+    const nextKeySet = new Set();
+    const newlyAdded = [];
     const desired = [];
     for (const nextChild of nextChildren) {
       const key = nextChild.dataset?.workCardKey || (nextChild.classList?.contains("work-table-head") ? "__table_head__" : "");
+      if (key) {
+        nextKeySet.add(key);
+        if (motion) motion.cancelItemLeave("work::" + key);
+      }
       const existing = key ? curKeyed.get(key) : null;
-      if (existing && existing.outerHTML === nextChild.outerHTML) {
+      const existingEntering = Boolean(existing && existing.classList?.contains("nerv-item-entering"));
+      const existingCleanHtml = existing
+        ? (existingEntering ? existing.outerHTML.replace(/\s*\bnerv-item-entering\b/g, "") : existing.outerHTML)
+        : "";
+      if (existing && existingCleanHtml === nextChild.outerHTML) {
         keepSet.add(existing);
         desired.push(existing);
       } else {
+        if (hadPriorKeyed && key && key !== "__table_head__" && !prevKeySet.has(key)) {
+          newlyAdded.push(nextChild);
+        } else if (existingEntering) {
+          nextChild.classList.add("nerv-item-entering");
+        }
         desired.push(nextChild);
       }
     }
 
     for (const child of Array.from(curList.children)) {
-      if (!keepSet.has(child)) child.remove();
+      if (child.classList?.contains("nerv-item-leaving")) continue;
+      if (!keepSet.has(child)) {
+        const key = child.dataset?.workCardKey || "";
+        if (motion && key && !nextKeySet.has(key)) {
+          motion.animateItemLeave(child, { key: "work::" + key, durationMs: 200 });
+        } else {
+          child.remove();
+        }
+      }
     }
     for (let i = 0; i < desired.length; i++) {
       const node = desired[i];
       const curAt = curList.children[i] || null;
       if (curAt !== node) curList.insertBefore(node, curAt);
+    }
+    if (nextKeySet.size > 0) workLastKeySets.set(hostRoot, nextKeySet);
+    if (motion) {
+      for (const added of newlyAdded) motion.animateItemEnter(added);
+      const toH = typeof curList.getBoundingClientRect === "function" ? curList.getBoundingClientRect().height : 0;
+      if (fromH > 0 && toH > 0) motion.animateHeight(curList, fromH, toH);
     }
   }
 
@@ -13079,6 +13961,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       query.setAttribute("label", text("searchPlaceholder"));
       query.setAttribute("placeholder", text("searchPlaceholder"));
       query.setAttribute("aria-label", text("searchPlaceholder"));
+      if (typeof slotNervIcon === "function") slotNervIcon(query, "leading-icon", "magnifying-glass", { size: "sm" });
       query.value = params.get("q") || "";
       const selectFields = [];
       let archiveToggle = null;
@@ -13151,18 +14034,31 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (typeof toggle.addEventListener === "function") toggle.addEventListener("change", onToggleChange);
         else toggle.onchange = onToggleChange;
         archiveToggle = toggle;
+        const archIc = typeof nervIcon === "function" ? nervIcon("box-archive", { size: "xs" }) : null;
+        if (archIc) label.append(archIc);
         add(label, "span", text("includeArchived"));
       }
-      const searchBtn = add(search, "md-filled-tonal-button", text("search"), "work-search-btn");
+      const searchBtn = add(search, "md-filled-tonal-button", "", "work-search-btn");
+      if (typeof slotNervIcon === "function") slotNervIcon(searchBtn, "icon", "magnifying-glass", { size: "sm" });
+      add(searchBtn, "span", text("search"));
       searchBtn.setAttribute("type", "submit");
       searchBtn.onclick = e => submitWorkFilters(e);
       bar.onsubmit = submitWorkFilters;
       if (canCreateCase || canCreateRoutine) {
         const createMenu = add(bar, "details", "", "work-create-menu");
-        const trigger = add(createMenu, "summary", text("createMenu"));
+        const trigger = add(createMenu, "summary", "", "has-fa-icon");
+        const plusIc = typeof nervIcon === "function" ? nervIcon("plus", { size: "sm" }) : null;
+        if (plusIc) trigger.append(plusIc);
+        add(trigger, "span", text("createMenu"));
         const choices = add(createMenu, "div", "", "work-create-choices");
-        if (canCreateCase) link(choices, text("newCase"), "/work/cases?create=1", "work-create-link");
-        if (canCreateRoutine) link(choices, text("newRoutine"), "/work/routines?new_routine=1" + (owner ? "&seat=" + enc(owner) : ""), "work-create-link");
+        if (canCreateCase) {
+          const nc = link(choices, text("newCase"), "/work/cases?create=1", "work-create-link");
+          if (typeof prependNervIcon === "function") prependNervIcon(nc, "folder-open", { size: "sm" });
+        }
+        if (canCreateRoutine) {
+          const nr = link(choices, text("newRoutine"), "/work/routines?new_routine=1" + (owner ? "&seat=" + enc(owner) : ""), "work-create-link");
+          if (typeof prependNervIcon === "function") prependNervIcon(nr, "arrows-rotate", { size: "sm" });
+        }
         createMenu.onkeydown = event => {
           if (event.key !== "Escape" || !createMenu.open) return;
           event.stopPropagation();
@@ -13709,37 +14605,54 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       if (type === "run" && r.case_id) link(links, r.case_id, "/work/cases/" + enc(r.case_id));
       if (r.source_routine_id) link(links, r.source_routine_id, "/work/routines/" + enc(r.source_routine_id));
+      const attachWorkBtnIcon = (btn, iconName) => {
+        if (!btn || typeof nervIcon !== "function") return btn;
+        const ic = nervIcon(iconName, { size: "sm" });
+        if (ic) { ic.setAttribute("slot", "icon"); btn.prepend(ic); }
+        return btn;
+      };
+      const attachWorkLinkIcon = (el, iconName, append = false) => {
+        if (!el || typeof nervIcon !== "function") return el;
+        const ic = nervIcon(iconName, { size: "xs" });
+        if (ic) {
+          el.classList.add("nerv-icon-inline");
+          if (append) el.append(ic);
+          else el.prepend(ic);
+        }
+        return el;
+      };
       for (const art of r.artifacts || r.published_docs || []) {
         if (art.uri) link(links, art.uri, buildRoutineHubLink(art), "routine-artifact-link");
         else if (/^https?:\/\//i.test(art.url || "")) {
-          const doc = add(links, "a", art.title || art.url);
+          const doc = add(links, "a", art.title || art.url, "ext-link");
           doc.href = art.url;
           doc.rel = "noopener noreferrer";
           doc.target = "_blank";
+          attachWorkLinkIcon(doc, "arrow-up-right-from-square", true);
         }
       }
       if (type === "routine" && !id && manage) {
-        link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : ""));
+        attachWorkLinkIcon(link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : "")), "compass-drafting");
         if (manager) {
-          const runBtn = add(links, "md-outlined-button", text("run"));
+          const runBtn = attachWorkBtnIcon(add(links, "md-outlined-button", text("run")), "bolt");
           runBtn.onclick = () => runSchedulerRoutine(key);
-          const toggleBtn = add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume"));
+          const toggleBtn = attachWorkBtnIcon(add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")), "clock");
           toggleBtn.onclick = () => toggleSchedulerRoutine(key, !r.enabled);
-          const delBtn = add(links, "md-outlined-button", t("agents.routineDelete", "삭제"));
+          const delBtn = attachWorkBtnIcon(add(links, "md-outlined-button", t("agents.routineDelete", "삭제")), "trash-can");
           delBtn.onclick = () => deleteSchedulerRoutine(key);
         }
       }
       if (type === "routine" && id) {
         for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
-        link(links, text("routineRuns"), "/work/runs?routine_id=" + enc(key));
+        attachWorkLinkIcon(link(links, text("routineRuns"), "/work/runs?routine_id=" + enc(key)), "wave-pulse");
         if (r.last_run_id) link(links, r.last_run_id, "/work/runs/" + enc(r.last_run_id));
         const uri = r.last_artifact_uri || r.artifact_uri;
         if (uri) link(links, uri, buildRoutineHubLink({uri, version: r.last_artifact_version}));
-        if (manage) link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : ""));
+        if (manage) attachWorkLinkIcon(link(links, text("edit"), "/work/routines?edit_routine=" + enc(key) + (seat ? "&seat=" + enc(seat) : "")), "compass-drafting");
         if (manage && manager) {
-          add(links, "md-outlined-button", text("run")).onclick = () => runSchedulerRoutine(key);
-          add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")).onclick = () => toggleSchedulerRoutine(key, !r.enabled);
-          add(links, "md-outlined-button", t("agents.routineDelete", "삭제")).onclick = () => deleteSchedulerRoutine(key, () => go("/work/routines"));
+          attachWorkBtnIcon(add(links, "md-outlined-button", text("run")), "bolt").onclick = () => runSchedulerRoutine(key);
+          attachWorkBtnIcon(add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")), "clock").onclick = () => toggleSchedulerRoutine(key, !r.enabled);
+          attachWorkBtnIcon(add(links, "md-outlined-button", t("agents.routineDelete", "삭제")), "trash-can").onclick = () => deleteSchedulerRoutine(key, () => go("/work/routines"));
         }
       }
     }
@@ -16235,8 +17148,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         refs.sec.dataset.dashLoading = "false";
         refs.sec.setAttribute("aria-busy", "false");
         refs.sec.dataset.regionState = "ready";
-        refs.body.replaceChildren();
-        spec.renderBody(data, refs.body);
+        const renderContent = () => {
+          refs.body.replaceChildren();
+          spec.renderBody(data, refs.body);
+        };
+        if (typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateHeightChange === "function") {
+          NervSectionMotion.animateHeightChange(refs.sec, renderContent);
+        } else {
+          renderContent();
+        }
         return data;
       } catch (err) {
         if (err?.status === 401 || err?.name === "AbortError" || isStale()) return null;
@@ -18730,7 +19650,23 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const syncContextAside = (stepMeta) => {
       if (!stepMeta) return;
-      asideStepTitle.textContent = t(stepMeta.titleKey, stepMeta.id);
+      asideStepTitle.replaceChildren();
+      asideStepTitle.classList.add("nerv-icon-inline");
+      if (typeof nervIcon === "function") {
+        const sid = String(stepMeta.id || "").toLowerCase();
+        const stepIconName = sid.includes("workspace") ? "cubes"
+          : sid.includes("repo") ? "code-branch"
+          : sid.includes("connector") || sid.includes("integration") ? "globe"
+          : sid.includes("seat") || sid.includes("companion") || sid.includes("agent") ? "users"
+          : sid.includes("stage") || sid.includes("project") || sid.includes("release") ? "rocket"
+          : sid.includes("review") || sid.includes("done") || sid.includes("finish") ? "circle-check"
+          : "gears";
+        const stIc = nervIcon(stepIconName, { size: "md" });
+        if (stIc) asideStepTitle.append(stIc);
+      }
+      const stTxt = document.createElement("span");
+      stTxt.textContent = t(stepMeta.titleKey, stepMeta.id);
+      asideStepTitle.append(stTxt);
       asideStepBody.replaceChildren();
       const rows = [
         [t("setup.guide.defineLabel", "무엇을 정의해야 하나요?"), stepMeta.defineKey ? t(stepMeta.defineKey, "") : ""],
@@ -20089,6 +21025,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     prevBtn.id = "provision-prev-btn";
     prevBtn.type = "button";
     prevBtn.textContent = t("setup.wizard.prev", "← 이전");
+    if (typeof nervIcon === "function") {
+      const prevIc = nervIcon("arrow-left", { size: "sm" });
+      if (prevIc) { prevIc.setAttribute("slot", "icon"); prevBtn.prepend(prevIc); }
+    }
     prevBtn.onclick = () => {
       stepProvisionWizard(wizard, "prev");
       syncWizardView("back");
@@ -20137,6 +21077,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     nextBtn.id = "provision-next-btn";
     nextBtn.type = "button";
     nextBtn.textContent = t("setup.wizard.next", "다음 →");
+    if (typeof nervIcon === "function") {
+      const nextIc = nervIcon("arrow-right", { size: "sm" });
+      if (nextIc) { nextIc.setAttribute("slot", "icon"); nextBtn.setAttribute("trailing-icon", ""); nextBtn.append(nextIc); }
+    }
     nextBtn.onclick = () => {
       const cur = wizard.steps[wizard.index];
       if (!checkAndShowStepErrors(cur.id)) return;
@@ -20341,6 +21285,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         supportingText: t("setup.hint.connProvider", "이슈·PR·CI를 연동할 외부 플랫폼 선택"),
       }
     );
+    if (connProviderField && typeof nervIcon === "function") {
+      for (const opt of connProviderField.querySelectorAll("md-select-option")) {
+        const pv = opt.getAttribute("value");
+        if (pv === "github" || pv === "gitlab") {
+          const ic = nervIcon(pv, { style: "brands", size: "sm" });
+          if (ic) { ic.setAttribute("slot", "start"); opt.prepend(ic); }
+        }
+      }
+    }
     addText(
       connGrid,
       "prov-conn-name",
@@ -22891,6 +23844,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           (inq.request_id && m.requestId === inq.request_id) ||
           (!isMidTurnReply && inq.run_id && m.liveRunId === inq.run_id);
         const user = paged && !inq.question ? null : thread.find(m => m.role === "user" && matches(m));
+        if (!user && paged && !inq.question && typeof inq.historyKey === "string" && inq.historyKey.startsWith("a")) {
+          const pairedQKey = "q" + inq.historyKey.slice(1);
+          const pageState = typeof dockPages !== "undefined" ? dockPages.get(id) : null;
+          if (pageState?.rank?.has(pairedQKey)) {
+            const pairedUser = thread.find(m => m.role === "user" && !m.historyKey && matches(m));
+            if (pairedUser) {
+              pairedUser.historyKey = pairedQKey;
+              pairedUser.completedRunId = inq.run_id || pairedUser.completedRunId;
+              if (!pairedUser.inquiryId) pairedUser.inquiryId = inq.inquiry_id;
+              if (!pairedUser.createdAt && (inq.created_at || inq.asked_at)) {
+                pairedUser.createdAt = inq.created_at || inq.asked_at;
+              }
+            }
+          }
+        }
         if (user) {
           if (paged) {
             user.historyKey = inq.historyKey;
@@ -23528,10 +24496,40 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     report: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>'
   };
 
+  const DOCK_FA_MAP = {
+    send: ["paper-plane", "solid", ""],
+    queue: ["plus", "regular", ""],
+    stop: ["ban", "regular", ""],
+    stopping: ["arrows-rotate", "regular", "is-spinning"],
+    "dock-right": ["arrow-right", "regular", ""],
+    "dock-bottom": ["arrow-left", "regular", ""],
+    expand: ["arrow-up-right-from-square", "regular", ""],
+    compress: ["arrow-left", "regular", ""],
+    clear: ["trash-can", "regular", ""],
+    collapse: ["right-from-bracket", "regular", ""],
+    code: ["code-branch", "regular", ""],
+    doc: ["file-lines", "regular", ""],
+    copy: ["file-lines", "regular", ""],
+    "copy-plain": ["file-lines", "regular", ""],
+    check: ["check", "solid", ""],
+    report: ["box-archive", "regular", ""]
+  };
+
   function setDockIconBtn(btn, iconName, label, titleText) {
     if (!btn) return;
     if (btn.dataset.icon !== iconName) {
-      btn.innerHTML = DOCK_ICONS[iconName] || "";
+      const fa = DOCK_FA_MAP[iconName];
+      const svg = fa && window.__nervIcons ? window.__nervIcons.svg(fa[0], {
+        style: fa[1],
+        size: "sm",
+        className: fa[2] ? ("dock-btn-svg " + fa[2]) : "dock-btn-svg"
+      }) : null;
+      if (svg) {
+        btn.innerHTML = "";
+        btn.appendChild(svg);
+      } else {
+        btn.innerHTML = DOCK_ICONS[iconName] || "";
+      }
       btn.dataset.icon = iconName;
     }
     if (label) btn.setAttribute("aria-label", label);
@@ -23826,6 +24824,120 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return result.then(async data => data?.dock_index ? {...data, baseline:await baseline} : data);
   }
 
+  function isDockMessageInFlight(msg, thread) {
+    if (!msg) return false;
+    if (msg.pending || msg.liveRunId) return true;
+    if (msg.role === "user" && msg.requestId) {
+      return thread.some(a => a.role === "assistant" && a.requestId === msg.requestId && (a.pending || a.liveRunId));
+    }
+    return false;
+  }
+
+  function bindDockLocalKeysFromIndex(id, state) {
+    const thread = dockMessagesBySeat[id];
+    if (!Array.isArray(thread) || !thread.length || !state?.index?.length || !state.rank) return false;
+    let bound = false;
+    const byReq = new Map();
+    for (const entry of state.index) {
+      if (entry?.r && typeof entry.k === "string" && entry.k.length > 1) {
+        byReq.set(entry.r, entry.k);
+      }
+    }
+    if (!byReq.size) return false;
+    for (const msg of thread) {
+      if (!msg || msg.historyKey || !msg.requestId) continue;
+      const aKey = byReq.get(msg.requestId);
+      if (!aKey) continue;
+      if (msg.role === "assistant" && state.rank.has(aKey)) {
+        msg.historyKey = aKey;
+        bound = true;
+      } else if (msg.role === "user") {
+        const qKey = "q" + aKey.slice(1);
+        if (state.rank.has(qKey)) {
+          msg.historyKey = qKey;
+          bound = true;
+        }
+      }
+    }
+    return bound;
+  }
+
+  function sortDockThreadByServerRank(thread, state) {
+    if (!Array.isArray(thread) || thread.length <= 1 || !state?.rank) return false;
+    const rankMap = state.rank;
+    const origIdx = new Map();
+    const rankedTs = [];
+    for (let i = 0; i < thread.length; i++) {
+      const m = thread[i];
+      origIdx.set(m, i);
+      if (m?.historyKey && rankMap.has(m.historyKey)) {
+        const ts = Date.parse(m.createdAt || "");
+        if (Number.isFinite(ts)) rankedTs.push({ rank: rankMap.get(m.historyKey), ts });
+      }
+    }
+    const siblingRank = (msg) => {
+      const targetRole = msg.role === "user" ? "assistant" : "user";
+      const sib = thread.find(other =>
+        other !== msg && other.role === targetRole && other.historyKey && rankMap.has(other.historyKey) &&
+        ((msg.requestId && other.requestId === msg.requestId) || (msg.inquiryId && other.inquiryId === msg.inquiryId))
+      );
+      return sib ? rankMap.get(sib.historyKey) : null;
+    };
+    const keyOf = (msg) => {
+      if (msg?.historyKey && rankMap.has(msg.historyKey)) {
+        return rankMap.get(msg.historyKey);
+      }
+      if (isDockMessageInFlight(msg, thread)) {
+        return Number.MAX_SAFE_INTEGER;
+      }
+      const sibR = siblingRank(msg);
+      if (sibR !== null) {
+        return msg.role === "user" ? sibR - 0.5 : sibR + 0.5;
+      }
+      const ts = Date.parse(msg?.createdAt || "");
+      if (Number.isFinite(ts) && rankedTs.length) {
+        let minLater = Infinity;
+        for (const item of rankedTs) {
+          if (item.ts > ts && item.rank < minLater) minLater = item.rank;
+        }
+        if (Number.isFinite(minLater)) return minLater - 0.25;
+      }
+      return Number.MAX_SAFE_INTEGER - 1;
+    };
+    const before = thread.slice();
+    thread.sort((a, b) => {
+      const diff = keyOf(a) - keyOf(b);
+      return diff !== 0 ? diff : (origIdx.get(a) - origIdx.get(b));
+    });
+    for (let i = 0; i < thread.length; i++) {
+      if (thread[i] !== before[i]) return true;
+    }
+    return false;
+  }
+
+  function reconcileDockDomOrder(id, thread, { older = false, stick = false } = {}) {
+    const box = $("dock-messages");
+    if (!box || id !== dockSeatId) return;
+    const height = box.scrollHeight, top = box.scrollTop;
+    withDockScrollGuard(() => {
+      box.querySelector(".dock-empty")?.remove();
+      let next = null;
+      for (let i = thread.length - 1; i >= 0; i--) {
+        const msg = thread[i];
+        let el = msg._el;
+        if (!el || msg._historyDirty) {
+          el?.remove();
+          el = buildDockMessageNode(msg);
+          msg._historyDirty = false;
+        }
+        if (el.parentNode !== box || el.nextSibling !== next) box.insertBefore(el, next);
+        next = el;
+      }
+      if (older) box.scrollTop = top + box.scrollHeight - height;
+    });
+    if (stick) scrollDockToBottom(true);
+  }
+
   function syncDockIndex(data, preferred) {
     const visible = new Set(dockSeats.map(s => s.seat_id));
     for (const id of dockPages.keys()) {
@@ -23866,6 +24978,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         state.loaded.delete(key);
         state.pending.delete(key);
       }
+      bindDockLocalKeysFromIndex(id, state);
+      const orderChanged = sortDockThreadByServerRank(thread, state);
+      if (orderChanged && id === dockSeatId && dockOpen) {
+        reconcileDockDomOrder(id, thread, { older: false, stick: dockPinnedToBottom });
+      }
       for (const entry of index) {
         const fresh = !state.seen.has(entry.k);
         if (fresh) {
@@ -23887,9 +25004,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function insertDockPage(id, state, rows, older) {
-    const box = $("dock-messages");
     const thread = getDockMessages(id);
-    const height = box.scrollHeight, top = box.scrollTop;
     const stick = !older && dockPinnedToBottom;
     const changed = [];
     for (const {k,v,inquiry} of rows) {
@@ -23899,26 +25014,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     if (!changed.length) return;
     hydrateDockSeatHistory({[id]:changed}, null, !older, true);
-    const rank = msg => state.rank.get(msg.historyKey) ?? Number.MAX_SAFE_INTEGER;
-    thread.sort((a,b) => rank(a)-rank(b));
-    withDockScrollGuard(() => {
-      box.querySelector(".dock-empty")?.remove();
-      let next = null;
-      for (let i=thread.length-1; i>=0; i--) {
-        const msg = thread[i];
-        let el = msg._el;
-        if (!el || msg._historyDirty) {
-          el?.remove();
-          el = buildDockMessageNode(msg);
-          msg._historyDirty = false;
-        }
-        if (el.parentNode !== box || el.nextSibling !== next) box.insertBefore(el,next);
-        next = el;
-      }
-      if (older) box.scrollTop = top + box.scrollHeight - height;
-    });
+    bindDockLocalKeysFromIndex(id, state);
+    sortDockThreadByServerRank(thread, state);
+    reconcileDockDomOrder(id, thread, { older, stick });
     updateDockHeaderCounts();
-    if (stick) scrollDockToBottom(true);
   }
 
   async function loadDockPage(older = false) {
@@ -24124,6 +25223,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     headline.className = "dock-select-headline";
     headline.textContent = cleanLabel;
     opt.append(headline);
+    if (typeof nervIcon === "function" && value) {
+      const optIconName = value === "workspace" ? "cubes"
+        : value === "chat" ? "comment-question"
+        : "folder-open";
+      const optIc = nervIcon(optIconName, { size: "xs" });
+      if (optIc) { optIc.setAttribute("slot", "start"); opt.prepend(optIc); }
+    }
     if (supportingText) {
       const sup = document.createElement("div");
       sup.setAttribute("slot", "supporting-text");
@@ -29385,7 +30491,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!box) return;
     const paged = typeof dockPages !== "undefined" && dockPages.has(dockSeatId);
     if (paged && !dockOpen) return;
-    if (paged) loadDockPage();
+    if (paged) {
+      const pageState = dockPages.get(dockSeatId);
+      if (pageState) {
+        if (typeof bindDockLocalKeysFromIndex === "function") bindDockLocalKeysFromIndex(dockSeatId, pageState);
+        if (typeof sortDockThreadByServerRank === "function") sortDockThreadByServerRank(messages, pageState);
+      }
+      loadDockPage();
+    }
     const seatChanged = dockRenderedSeatId !== dockSeatId;
     dockRenderedSeatId = dockSeatId;
     const shouldStickToBottom = forceBottom || seatChanged || dockPinnedToBottom;
@@ -30896,6 +32009,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             pendingMsg.changeTarget = res.change_target || ctxPayload.focused_id || "";
           }
           replaceDockMessage(targetSeatId, pendingMsg);
+          const completedDockState = dockPages.get(targetSeatId);
+          if (completedDockState) {
+            bindDockLocalKeysFromIndex(targetSeatId, completedDockState);
+            if (sortDockThreadByServerRank(thread, completedDockState) && dockSeatId === targetSeatId && dockOpen) {
+              reconcileDockDomOrder(targetSeatId, thread, { older: false, stick: dockPinnedToBottom });
+            }
+          }
           if (dockSeatId === targetSeatId && pendingMsg.uiCommands) {
             maybeExecuteDockUICommands(pendingMsg, ctxPayload.path);
           }
@@ -30932,6 +32052,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           pendingMsg.createdAt = new Date().toISOString();
           pendingMsg.text = classified.text;
           replaceDockMessage(targetSeatId, pendingMsg);
+          const completedDockState = dockPages.get(targetSeatId);
+          if (completedDockState) {
+            bindDockLocalKeysFromIndex(targetSeatId, completedDockState);
+            if (sortDockThreadByServerRank(thread, completedDockState) && dockSeatId === targetSeatId && dockOpen) {
+              reconcileDockDomOrder(targetSeatId, thread, { older: false, stick: dockPinnedToBottom });
+            }
+          }
         } finally {
           if (currentEpoch === epoch) {
             emitDockBusy();

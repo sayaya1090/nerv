@@ -74,6 +74,7 @@
   "releases.scope.aria": "릴리즈 버전 필터",
   "releases.scope.label": "릴리즈 필터",
   "releases.scope.allActive": "전체 활성",
+  "releases.scope.blockedOnly": "차단됨",
   "releases.scope.viewAllActive": "전체 활성 보기",
   "releases.scope.archiveSearchLabel": "아카이브 릴리즈 빠른 검색",
   "releases.scope.archiveSearchPlaceholder": "아카이브 릴리즈 검색 ({0}건)…",

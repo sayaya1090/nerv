@@ -433,7 +433,9 @@ func (spec scmProviderSpec) mcpSCMPRReview(s *Service, ctx context.Context, st a
 		if err != nil {
 			return nil, err
 		}
-		record(fmt.Sprintf("병합 (%s)", a.MergeMethod))
+		if res.Merged {
+			record(fmt.Sprintf("병합 (%s)", a.MergeMethod))
+		}
 		return map[string]any{"connector": conn.Name(), "repo": conn.Target(), "action": action, "merge": res}, nil
 
 	default:

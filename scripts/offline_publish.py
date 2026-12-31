@@ -226,7 +226,8 @@ def scripts(sha):
             for name in ("scripts/nerv-self-deploy.sh", "scripts/self_deploy_guard.py",
                          "clients/web/ui/demo/build-demo.mjs")} | {
         name: digest((ROOT / name).read_bytes())
-        for name in ("scripts/verify-out-of-band.py", "scripts/offline_publish.py")}
+        for name in ("scripts/verify-out-of-band.py", "scripts/offline_publish.py",
+                     "clients/web/ui/test/drill-chromium.cjs")}
 
 
 def proof(raw, binding, sha, image):

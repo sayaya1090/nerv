@@ -3,8 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
-const os = require('node:os');
-const { spawn } = require('node:child_process');
+const { findChrome, withChrome } = require('./drill-chromium.cjs');
 
 const repoRoot = path.resolve(__dirname, '../../../..');
 const webappDir = path.join(repoRoot, 'clients/web/ui/shell-ui/src/main/webapp');
@@ -12,21 +11,6 @@ const i18nDir = path.join(repoRoot, 'clients/web/ui/shell-ui/src/main/i18n');
 const depModuleSrc = fs.readFileSync(path.join(webappDir, 'js/16b-case-dependencies.js'), 'utf8');
 const i18nKo = JSON.parse(fs.readFileSync(path.join(i18nDir, 'language.ko.json'), 'utf8'));
 const i18nEn = JSON.parse(fs.readFileSync(path.join(i18nDir, 'language.en.json'), 'utf8'));
-
-const CHROME_CANDIDATES = [
-  process.env.CHROME_BIN,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome',
-  '/usr/bin/chromium',
-  '/usr/bin/chromium-browser',
-].filter(Boolean);
-
-function findChrome() {
-  for (const bin of CHROME_CANDIDATES) {
-    if (fs.existsSync(bin)) return bin;
-  }
-  return null;
-}
 
 function makeContractServer() {
   const state = {
@@ -292,57 +276,17 @@ test('E2E browser regression (#1312·#1313 -> #1314 -> #1315 -> #1316): waiting,
   }
 
   const { server, state } = makeContractServer();
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(async () => {
+    const closed = new Promise(resolve => server.close(resolve));
+    server.closeAllConnections();
+    await closed;
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
   const port = server.address().port;
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nerv-dep-test-'));
-  const chrome = spawn(
-    chromeBin,
-    [
-      '--headless=new',
-      '--no-sandbox',
-      '--disable-gpu',
-      '--disable-crash-reporter',
-      '--remote-debugging-port=0',
-      '--remote-allow-origins=*',
-      `--user-data-dir=${userDataDir}`,
-      'about:blank',
-    ],
-    { stdio: ['ignore', 'pipe', 'pipe'] }
-  );
-
-  let wsUrl = null;
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Chrome DevTools timeout')), 10000);
-    chrome.stderr.on('data', (chunk) => {
-      const m = String(chunk).match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) { wsUrl = m[1]; clearTimeout(timer); resolve(); }
-    });
-  });
-
-  const ws = new WebSocket(wsUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener('open', resolve, { once: true });
-    ws.addEventListener('error', reject, { once: true });
-  });
-
-  let seq = 0;
-  const pend = new Map();
-  ws.addEventListener('message', (ev) => {
-    const m = JSON.parse(String(ev.data));
-    if (m.id && pend.has(m.id)) {
-      const p = pend.get(m.id);
-      pend.delete(m.id);
-      m.error ? p.reject(new Error(m.error.message)) : p.resolve(m.result);
-    }
-  });
-  const send = (method, params = {}, sessionId) =>
-    new Promise((resolve, reject) => {
-      const id = ++seq;
-      pend.set(id, { resolve, reject });
-      ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
-    });
-
-  try {
+  await withChrome(chromeBin, async send => {
     const { targetId } = await send('Target.createTarget', { url: `http://127.0.0.1:${port}/__dep-harness.html` });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     await send('Page.enable', {}, sessionId);
@@ -363,7 +307,13 @@ test('E2E browser regression (#1312·#1313 -> #1314 -> #1315 -> #1316): waiting,
       api.renderReleaseDepBadge(document.getElementById('case-list-badges'), { dependency_blocked: true, dependency_blocker_count: 1 });
       api.mountCaseDependencies(document.getElementById('case-dep-root'), 'CASE-NERV-1314');
       api.mountReleaseDependencies(document.getElementById('rel-dep-root'), 'REL-2026.12.30-v0.10.109');
-      await new Promise(r => setTimeout(r, 250));
+      // Both mounts fetch asynchronously and can take longer under parallel browser load.
+      const deadline = performance.now() + 5000;
+      while (!document.querySelector('#case-dep-root .dep-summary-bar') ||
+             !document.querySelector('#rel-dep-root .dep-blocking-path-row')) {
+        if (performance.now() >= deadline) throw new Error('Dependency panels did not render within 5s');
+        await new Promise(r => setTimeout(r, 25));
+      }
       return {
         listBadges: document.getElementById('case-list-badges').textContent,
         summary: document.querySelector('#case-dep-root .dep-summary-bar')?.textContent,
@@ -487,11 +437,5 @@ test('E2E browser regression (#1312·#1313 -> #1314 -> #1315 -> #1316): waiting,
     })()`);
     assert.ok(mob.overflow <= 1, `mobile horizontal overflow <= 1px (got ${mob.overflow})`);
     assert.ok(mob.btnH >= 44, `mobile action button touch height >= 44px (got ${mob.btnH})`);
-  } finally {
-    ws.close();
-    chrome.kill('SIGKILL');
-    await new Promise((r) => chrome.once('exit', r));
-    server.close();
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
-  }
+  });
 });

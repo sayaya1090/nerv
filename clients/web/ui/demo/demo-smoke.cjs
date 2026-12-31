@@ -119,7 +119,8 @@ async function openCaseBoard(page) {
       'case board cards must not show global agent runtime status badges');
     await revealKanbanCard(manager, 'CASE-11');
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-11'}).locator('h2.card-link-title').click();
-    await manager.locator('.depth-crumb').waitFor();
+    await manager.locator('.work-detail-crumb').waitFor();
+    await manager.locator('[data-case-detail="CASE-11"]').waitFor();
     assert.equal(await manager.locator('[data-case-detail] .agent-runtime-badge').count(), 0,
       'case detail card must not show global agent runtime status badges');
     assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'depth-down');

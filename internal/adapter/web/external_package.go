@@ -111,6 +111,16 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 		return err
 	}
 	release := registeredPackage{external: ext, managed: true, descriptor: d, provider: m.Source, info: info}
+	// The privileged projection must resolve to exactly one provider.
+	for key, existing := range s.packages {
+		if existing.external == nil {
+			continue
+		}
+		hasProjection := slices.Contains(existing.external.manifest.Permissions, pluginmanifest.CouplingRead)
+		if (key == id && hasProjection != release.providesCoupling()) || (key != id && hasProjection && release.providesCoupling()) {
+			return c.ErrDuplicate
+		}
+	}
 	if current, exists := s.packages[id]; exists {
 		if current.external == nil || current.provider != m.Source || current.info.Scopes != info.Scopes || current.releases[version].external != nil {
 			return c.ErrDuplicate
@@ -159,21 +169,31 @@ type guestResponse struct {
 }
 
 func (s *Server) invokeExternal(w http.ResponseWriter, r *http.Request, scope port.FeatureScope, p registeredPackage, revision, op string) {
+	data, status, message := s.runExternal(r, scope, p, revision, op, nil)
+	if status != 200 {
+		writeJSONError(w, status, message)
+		return
+	}
+	writeNoStoreJSON(w, 200, data)
+}
+
+func (s *Server) runExternal(r *http.Request, scope port.FeatureScope, p registeredPackage, revision, op string, projection any) (json.RawMessage, int, string) {
 	e := p.external
 	m := e.manifest
 	ws, ok := s.svc.Workspace(scope.Workspace)
 	if !ok || ws.ID != scope.Workspace || m.Source != p.provider || m.ID != p.descriptor.ID ||
 		(op == "command" && (p.info.CommandPath == "" || r.Method != "POST")) {
-		writeJSONError(w, 403, "plugin unavailable")
-		return
+		return nil, 403, "plugin unavailable"
 	}
 	req := map[string]any{"contract_version": 1, "id": m.ID, "version": m.Version, "operation": op, "grants": m.Permissions, "workspace": map[string]string{"id": ws.ID, "name": ws.Name}}
+	if projection != nil {
+		req["payload"] = projection
+	}
 	requestID := ""
 	if op == "command" {
-		payload, err := io.ReadAll(http.MaxBytesReader(w, r.Body, pluginruntime.MaxMessage))
+		payload, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, pluginruntime.MaxMessage))
 		if err != nil || !json.Valid(payload) {
-			writeJSONError(w, 400, "invalid command")
-			return
+			return nil, 400, "invalid command"
 		}
 		requestID = rand.Text()
 		req["request_id"] = requestID
@@ -188,14 +208,12 @@ func (s *Server) invokeExternal(w http.ResponseWriter, r *http.Request, scope po
 	current, rev := s.packageAccessLocked(r, scope, m.ID)
 	if current.external != e || rev != revision {
 		s.settingsMu.Unlock()
-		writeJSONError(w, 403, "plugin changed")
-		return
+		return nil, 403, "plugin changed"
 	}
 	calls := e.calls[ws.ID]
 	if len(calls) >= 2 {
 		s.settingsMu.Unlock()
-		writeJSONError(w, 429, "plugin busy")
-		return
+		return nil, 429, "plugin busy"
 	}
 	if calls == nil {
 		calls = map[string]context.CancelFunc{}
@@ -208,22 +226,19 @@ func (s *Server) invokeExternal(w http.ResponseWriter, r *http.Request, scope po
 	if slices.Contains(m.Permissions, "case.read") {
 		ids, err := s.store.ListCases(ctx)
 		if err != nil {
-			writeJSONError(w, 503, "projection unavailable")
-			return
+			return nil, 503, "projection unavailable"
 		}
 		rows := []map[string]string{}
 		projectionBytes := 0
 		for _, id := range ids {
 			if ctx.Err() != nil {
-				writeJSONError(w, 503, "projection cancelled")
-				return
+				return nil, 503, "projection cancelled"
 			}
 			item, _, err := s.svc.LoadCaseWithEvents(ctx, id)
 			if err == nil && item != nil && item.WorkspaceID == ws.ID && item.Zone == scope.Zone && !item.IsDismissedProposal() {
 				projectionBytes += len(item.ID) + len(item.Goal) + len(item.State) + 40
 				if projectionBytes > pluginruntime.MaxMessage {
-					writeJSONError(w, 413, "projection too large")
-					return
+					return nil, 413, "projection too large"
 				}
 				rows = append(rows, map[string]string{"case_id": item.ID, "title": item.Goal, "state": string(item.State)})
 			}
@@ -232,8 +247,7 @@ func (s *Server) invokeExternal(w http.ResponseWriter, r *http.Request, scope po
 	}
 	input, err := json.Marshal(req)
 	if err != nil || len(input) > pluginruntime.MaxMessage {
-		writeJSONError(w, 413, "projection too large")
-		return
+		return nil, 413, "projection too large"
 	}
 	output, err := pluginruntime.Invoke(ctx, e.wasm, input)
 	var result guestResponse
@@ -261,11 +275,7 @@ func (s *Server) invokeExternal(w http.ResponseWriter, r *http.Request, scope po
 		}
 		return 200, ""
 	}()
-	if status != 200 {
-		writeJSONError(w, status, message)
-		return
-	}
-	writeNoStoreJSON(w, 200, result.Data)
+	return result.Data, status, message
 }
 
 // Store guest records in a reserved scope outside workspace ID grammar.

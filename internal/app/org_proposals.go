@@ -129,14 +129,15 @@ type OrgProposal struct {
 
 // OrgDiagnosisRequest configures an on-demand org optimization diagnosis (read-only; never mutates config/ledger).
 type OrgDiagnosisRequest struct {
-	NodeID      string    `json:"node_id,omitempty"`
-	Zone        zone.Zone `json:"zone"`
-	WorkspaceID string    `json:"workspace_id,omitempty"`
-	RepoIDs     []string  `json:"repo_ids,omitempty"`
-	WindowDays  int       `json:"window_days,omitempty"`
-	MinSamples  int       `json:"min_samples,omitempty"`
-	UseJudge    *bool     `json:"use_judge,omitempty"`
-	Now         time.Time `json:"-"`
+	Analyze     OrgPairAnalyzer `json:"-"`
+	NodeID      string          `json:"node_id,omitempty"`
+	Zone        zone.Zone       `json:"zone"`
+	WorkspaceID string          `json:"workspace_id,omitempty"`
+	RepoIDs     []string        `json:"repo_ids,omitempty"`
+	WindowDays  int             `json:"window_days,omitempty"`
+	MinSamples  int             `json:"min_samples,omitempty"`
+	UseJudge    *bool           `json:"use_judge,omitempty"`
+	Now         time.Time       `json:"-"`
 }
 
 // OrgDecisionFactor explains how an individual observed metric influenced the 3-alternative recommendation.
@@ -294,6 +295,7 @@ func (s *Service) DiagnoseOrgOptimization(ctx context.Context, req OrgDiagnosisR
 	}
 
 	coupling, err := s.ComputeOrgCoupling(ctx, OrgCouplingQuery{
+		Analyze:     req.Analyze,
 		NodeID:      req.NodeID,
 		Zone:        req.Zone,
 		WorkspaceID: req.WorkspaceID,

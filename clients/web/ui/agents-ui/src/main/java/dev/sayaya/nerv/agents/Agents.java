@@ -185,7 +185,7 @@ public class Agents implements EntryPoint {
             updateFilterBar(filterBar, shownAgents, totalAgents);
 
             if (filteredAgents.isEmpty()) {
-                panel("filterEmpty", () -> empty(Labels.t("agents.filterEmpty", "선택한 상태 또는 검색어에 해당하는 런타임이 없습니다.")), statusFilter, q);
+                panel("filterEmpty", () -> empty(Labels.t("agents.filterEmpty", "선택한 상태 또는 검색어에 해당하는 런타임이 없습니다."), Icons.SERVER), statusFilter, q);
                 return;
             }
 
@@ -267,7 +267,7 @@ public class Agents implements EntryPoint {
                 renderRunPanels(outputs, key, payload, row, delegateName, agentZone, matchedRuns);
             }
         } else if (workloads == null && scheduler == null) {
-            panel("empty", () -> empty(detail.isEmpty() ? Labels.t("agents.s013", "보고된 런타임 상태가 없습니다.") : Labels.t("agents.s014", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
+            panel("empty", () -> empty(detail.isEmpty() ? Labels.t("agents.s013", "보고된 런타임 상태가 없습니다.") : Labels.t("agents.s014", "이 구역에서 해당 항목을 찾을 수 없습니다."), Icons.SERVER));
         }
     }
 

@@ -27,7 +27,7 @@ UTF-8 JSON 객체 한 개, 공백 포함 최대 16 KiB. 아래 필드는 모두 
 | `installation` | `node` 또는 `workspace`. 실행·설정·데이터 범위는 항상 workspace로 호스트가 결정한다. |
 | `runtime`, `data_version` | `wasm`, 1~2147483647 사이의 데이터 스키마 정수. |
 | `extensions` | 필수 `api.read`, 선택 `ui.iframe`과 `api.command`. |
-| `permissions` | 필수 `workspace.read`는 현재 공간의 ID·표시명만 제공한다. 선택 `case.read`는 해당 사용자가 조회 가능한 업무의 ID·제목·상태만 제공한다. `plugin.data.write`는 `api.command`와 반드시 함께 선언하며 자기 데이터만 변경한다. |
+| `permissions` | 필수 `workspace.read`는 현재 공간의 ID·표시명만 제공한다. 선택 `case.read`는 해당 사용자가 조회 가능한 업무의 ID·제목·상태만 제공한다. `plugin.data.write`는 `api.command`와 반드시 함께 선언하며 자기 데이터만 변경한다. [조직 결합도](org-coupling.md) 전용 `org.coupling.read`는 관리자 신뢰 목록에 `"projection":"org.coupling.read"`를 지정한 workspace 설치와 data_version 1에서 `workspace.read`와만 조합한다. |
 
 `Parse`는 구조·호환·권한 조합을 검사한다. 오류는 `invalid_manifest` 또는 `incompatible_version`이다. `Verify(raw, signature, artifact, pin, wantVersion)`는 그 위에 출처·서명·요청 버전·산출물 검사를 더한다. 승인, 스키마 이관 가능성, WASM 유효성은 별도 설치 관문이다. 어떤 단계든 실패하면 빈 선언을 반환하며 실행을 허용하지 않는다.
 

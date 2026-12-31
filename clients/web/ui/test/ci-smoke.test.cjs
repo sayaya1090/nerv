@@ -40,10 +40,16 @@ test("CI demo smoke serves the selected base, preserves failures and closes the 
   write("../../../scripts/verify-document-package.py", 'open("checks", "a").write("matrix\\n")\nraise SystemExit(23)');
   write("build/demo/index.html", "fixture");
   write("test/package-lock.json", "{}");
+  write("test/ci-browser-files.txt", "browser.test.cjs\n");
+  write("test/browser.test.cjs", `const test = require('node:test');
+    test('full-app assembleConsole regression', {skip: process.env.FIXTURE === 'skip'}, () => {
+      if (process.env.FIXTURE === 'fail') throw Error('misaligned footer');
+    });
+    if (process.env.FIXTURE !== 'missing') test('CASE-NERV-1336 (Browser)', () => {});`);
   write("npm", `#!/bin/sh
 echo "$@" >> ../commands
 mkdir -p node_modules/playwright
-echo 'exports.chromium={executablePath:()=> "browser"};' > node_modules/playwright/index.js
+echo 'exports.chromium={executablePath:()=> require("path").resolve("browser")};' > node_modules/playwright/index.js
 `);
   write("npx", `#!/bin/sh
 echo "$@" >> ../commands
@@ -59,6 +65,7 @@ touch browser
   const run = (exit, workflow = "demo", overrides = {}) => spawnSync("python3", ["demo/ci-smoke.py"], {
     cwd: dir, encoding: "utf8", timeout: 15000,
     env: {...process.env, PATH: dir + path.delimiter + process.env.PATH,
+      NODE_TEST_CONTEXT: undefined, CHROME_BIN: undefined, NERV_CHROME_PATH: undefined,
       GITHUB_ACTIONS: "false", GITHUB_WORKFLOW: workflow, DEMO_BASE: "/fixture",
       TMPDIR: path.join(dir, "tmp"), EXIT_CODE: String(exit), ...overrides}
   });
@@ -71,6 +78,13 @@ touch browser
     assert.deepEqual(fs.readdirSync(path.join(dir, "tmp")), []);
   }
   const checks = path.join(root, "checks");
+  assert.equal(fs.existsSync(checks), false);
+  for (const FIXTURE of ["skip", "missing", "fail"]) {
+    const result = run(0, "ci", {FIXTURE});
+    assert.equal(result.status, 1);
+    if (FIXTURE === "fail") assert.match(result.stdout, /misaligned footer/);
+    else assert.match(result.stderr, /missing or skipped/);
+  }
   assert.equal(fs.existsSync(checks), false);
   const ci = run(0, "ci");
   assert.equal(ci.status, 23, ci.stderr);
@@ -102,6 +116,7 @@ touch browser
 test("CI checks assets before assembly and shares only the Chromium demo smoke", () => {
   const read = file => fs.readFileSync(path.resolve(__dirname, file), "utf8");
   const ci = read("../../../../.github/workflows/ci.yml");
+  assert.match(ci, /^name: ci$/m);
   const pages = read("../../../../.github/workflows/console-demo-pages.yml");
   const pr = ci.slice(ci.indexOf("  pr-ui-test:"), ci.indexOf("  pr-gate:"));
   const candidate = ci.slice(ci.indexOf("  console-smoke:"));
@@ -111,9 +126,65 @@ test("CI checks assets before assembly and shares only the Chromium demo smoke",
   assert.match(gradle, /include\("\*\.test\.\*"\)/);
   assert.match(gradle, /"assembleConsole"\)\s*\{\s*dependsOn\([^)]*uiUnitTest/);
   for (const job of [pr, candidate, pages]) {
+    assert.equal(job.includes("assembleConsole -PciPostBuildChecks"), job !== pages);
     assert.equal(job.match(/python3 demo\/ci-smoke\.py/g)?.length, 1);
     assert.match(job, /node demo\/build-demo\.mjs[\s\S]*python3 demo\/ci-smoke\.py/);
     assert.equal(job.includes("npm run test:e2e"), job !== pages);
   }
   assert.match(pages, /if: \$\{\{ inputs\.run_smoke == true \}\}\s+run: python3 demo\/ci-smoke\.py/);
+});
+
+test("PR filter and gate preserve changed packages and reject missing required jobs", t => {
+  const root = path.resolve(__dirname, "../../../..");
+  const ci = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
+  const run = (job, env, stub = "") => {
+    const body = ci.split("\n  " + job + ":\n")[1]
+      .split("run: |\n")[1].split(/\n  \S/)[0];
+    return spawnSync("bash", ["-e", "-c", stub + "\n" + body.replace(/^          /gm, "")],
+      {cwd: root, encoding: "utf8", env: {...process.env, ...env}});
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-filter-"));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const GITHUB_OUTPUT = path.join(dir, "output");
+  for (const [FILES, packages, ui, coupling = false] of [
+    ["docs/readme.md", "", false],
+    ["go.sum", "./...", false],
+    ["internal/app/a.go\ninternal/app/b.go\ninternal/adapter/web/a.go", "./internal/app ./internal/adapter/web", false],
+    ["clients/web/ui/test/a.cjs", "", true],
+    ["scripts/verify-package-isolation.py", "", true],
+    [".github/workflows/ci.yml", "", true, true],
+    ["examples/ext-org-coupling/main.go.tmpl", "", false, true],
+    ["examples/ext-org-coupling/ui.js", "", false, true],
+    ["sdk/pluginmanifest/manifest.go", "./sdk/pluginmanifest", false, true],
+    ["internal/adapter/pluginruntime/worker.go", "./internal/adapter/pluginruntime", false, true],
+    ["internal/app/org_coupling.go", "./internal/app", false, true],
+    ["internal/adapter/web/org_coupling_plugin.go\ndocs/readme.md", "./internal/adapter/web", false, true],
+  ]) {
+    fs.writeFileSync(GITHUB_OUTPUT, "");
+    const result = run("changes", {FILES, GITHUB_OUTPUT}, 'git() { echo "$FILES"; }');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.readFileSync(GITHUB_OUTPUT, "utf8"),
+      `go=${!!packages}\ngo_packages=${packages}\nui=${ui}\ncoupling=${coupling}\ndocs_only=${!packages && !ui && !coupling}\n`);
+  }
+  assert.notEqual(run("changes", {GITHUB_OUTPUT}, "git() { return 1; }").status, 0);
+  const gate = {CHANGES_RESULT:"success", GO_REQUIRED:"true", UI_REQUIRED:"false", GO_RESULT:"success", UI_RESULT:"skipped",
+    COUPLING_REQUIRED:"false", COUPLING_RESULT:"skipped"};
+  assert.equal(run("pr-gate", gate).status, 0);
+  const plugin = {...gate, GO_REQUIRED:"false", GO_RESULT:"skipped", COUPLING_REQUIRED:"true"};
+  assert.equal(run("pr-gate", {...plugin, COUPLING_RESULT:"success"}).status, 0);
+  for (const COUPLING_RESULT of ["skipped", "failure", "cancelled", ""]) {
+    assert.equal(run("pr-gate", {...plugin, COUPLING_RESULT}).status, 1);
+  }
+  for (const invalid of [{GO_RESULT:"skipped"}, {UI_REQUIRED:"true"}, {GO_RESULT:"failure"}, {CHANGES_RESULT:"failure"}]) {
+    assert.equal(run("pr-gate", {...gate, ...invalid}).status, 1);
+  }
+});
+
+test("CI defers every browser-dependent test file exactly once", () => {
+  const files = fs.readFileSync(path.join(__dirname, "ci-browser-files.txt"), "utf8").trim().split("\n");
+  const matrix = "optional-feature-packages.test.cjs";
+  const browserFiles = fs.readdirSync(__dirname).filter(name =>
+    name.endsWith(".test.cjs") && /\bt\.skip\(/.test(fs.readFileSync(path.join(__dirname, name), "utf8")));
+  assert.deepEqual([...files, matrix].sort(), browserFiles.sort());
+  assert.ok(fs.readFileSync(path.resolve(__dirname, "../../../../scripts/verify-package-isolation.py"), "utf8").includes(matrix));
 });

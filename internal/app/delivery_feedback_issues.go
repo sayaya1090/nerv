@@ -80,6 +80,10 @@ func (s *Service) ListFeedback(ctx context.Context, readerZone zone.Zone) ([]del
 // OpenIssue creates a tracked Issue in the target Zone's global ledger, preventing open->secure ID collisions
 // and keeping cross-zone `open` Issue -> `secure` Case bindings strictly out of `ledger/open/global.jsonl`.
 func (s *Service) OpenIssue(ctx context.Context, iss delivery.Issue) error {
+	return s.openIssue(ctx, iss, true)
+}
+
+func (s *Service) openIssue(ctx context.Context, iss delivery.Issue, propose bool) error {
 	if iss.Status == "" {
 		iss.Status = delivery.IssueOpen
 	}
@@ -116,8 +120,7 @@ func (s *Service) OpenIssue(ctx context.Context, iss delivery.Issue) error {
 	if secCaseBind != "" {
 		return s.saveSecureCrossZoneIssueBinding(iss.IssueID, secCaseBind)
 	}
-	if s.AutoProposeCasesEnabled() && strings.TrimSpace(iss.ActiveCaseID) == "" &&
-		(iss.Status == delivery.IssueOpen || iss.Status == delivery.IssueTriaged) {
+	if propose && s.AutoProposeCasesEnabled() && issueEligibleForProposal(iss) {
 		s.autoProposeIssueIfEligible(ctx, iss.IssueID)
 	}
 	return nil

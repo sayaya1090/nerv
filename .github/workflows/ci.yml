@@ -35,6 +35,7 @@ jobs:
       go: ${{ steps.filter.outputs.go }}
       go_packages: ${{ steps.filter.outputs.go_packages }}
       ui: ${{ steps.filter.outputs.ui }}
+      coupling: ${{ steps.filter.outputs.coupling }}
       docs_only: ${{ steps.filter.outputs.docs_only }}
     steps:
       - uses: actions/checkout@v4
@@ -45,32 +46,46 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          CHANGED="$(git diff --name-only "${BASE_SHA}...HEAD" || true)"
+          CHANGED="$(git diff --name-only --no-renames "${BASE_SHA}...HEAD")"
           echo "Changed files:"
           printf '%s\n' "$CHANGED"
 
           GO_CHANGED="false"
-          GO_MOD_CHANGED="false"
+          GO_FULL="false"
           UI_CHANGED="false"
+          COUPLING_CHANGED="false"
           GO_DIRS=""
 
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             case "$f" in
+              examples/ext-org-coupling/*|sdk/*|cmd/nerv-plugin/*|cmd/nerv-web/external_plugins.go|\
+              internal/adapter/pluginruntime/*|internal/app/org_coupling*.go|internal/app/org_proposals.go|\
+              internal/adapter/web/org_coupling*.go|internal/adapter/web/org_proposals.go|\
+              internal/adapter/web/external_package*.go|internal/adapter/web/package*.go|internal/adapter/web/plugin_versions.go|\
+              internal/adapter/web/feature_settings.go|internal/adapter/web/server.go|internal/adapter/web/workspaces.go|\
+              clients/web/ui/test/package*.json|clients/web/ui/demo/ci-smoke.py|.github/workflows/ci.yml)
+                COUPLING_CHANGED="true"
+                ;;
+            esac
+            case "$f" in
               go.mod|go.sum)
                 GO_CHANGED="true"
-                GO_MOD_CHANGED="true"
+                GO_FULL="true"
                 ;;
               internal/*|cmd/*|*.go)
                 GO_CHANGED="true"
-                dir="$(dirname "$f")"
-                if [ -d "$dir" ] && ls "$dir"/*.go >/dev/null 2>&1; then
+                dir="${f%/*}"
+                if [ "$dir" = "$f" ]; then dir=.; fi
+                if [[ ! "$dir" =~ ^[a-zA-Z0-9_./-]+$ ]]; then
+                  GO_FULL="true"
+                elif [[ " $GO_DIRS " != *" ./${dir} "* ]] && compgen -G "$dir/*.go" >/dev/null; then
                   GO_DIRS="${GO_DIRS} ./${dir}"
                 fi
                 ;;
             esac
             case "$f" in
-              clients/web/ui/*)
+              clients/web/ui/*|scripts/verify-package-isolation.py|scripts/verify-document-package.py|.github/workflows/ci.yml)
                 UI_CHANGED="true"
                 ;;
             esac
@@ -78,10 +93,10 @@ jobs:
 
           GO_PKGS=""
           if [ "$GO_CHANGED" = "true" ]; then
-            if [ "$GO_MOD_CHANGED" = "true" ]; then
+            if [ "$GO_FULL" = "true" ]; then
               GO_PKGS="./..."
             else
-              GO_PKGS="$(printf '%s\n' $GO_DIRS | sort -u | tr '\n' ' ' | xargs)"
+              GO_PKGS="${GO_DIRS# }"
               if [ -z "$GO_PKGS" ]; then
                 GO_PKGS="./cmd/... ./internal/..."
               fi
@@ -89,7 +104,7 @@ jobs:
           fi
 
           DOCS_ONLY="false"
-          if [ "$GO_CHANGED" = "false" ] && [ "$UI_CHANGED" = "false" ]; then
+          if [ "$GO_CHANGED" = "false" ] && [ "$UI_CHANGED" = "false" ] && [ "$COUPLING_CHANGED" = "false" ]; then
             DOCS_ONLY="true"
           fi
 
@@ -97,6 +112,7 @@ jobs:
             echo "go=${GO_CHANGED}"
             echo "go_packages=${GO_PKGS}"
             echo "ui=${UI_CHANGED}"
+            echo "coupling=${COUPLING_CHANGED}"
             echo "docs_only=${DOCS_ONLY}"
           } >> "$GITHUB_OUTPUT"
 
@@ -112,7 +128,31 @@ jobs:
         run: |
           go version
           echo "Testing changed Go packages: ${GO_PACKAGES}"
-          go test -race -p 1 -parallel 1 -timeout 20m ${GO_PACKAGES}
+          read -r -a packages <<< "$GO_PACKAGES"
+          time go test -race -p 1 -parallel 1 -timeout 20m "${packages[@]}"
+
+  org-coupling:
+    # changes is skipped on workflow_dispatch. Keep release verification independent.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.coupling == 'true')) }}
+    needs: [changes]
+    runs-on: [self-hosted, nerv-local]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare locked Playwright and Chromium
+        run: python3 -c 'import runpy; runpy.run_path("clients/web/ui/demo/ci-smoke.py")["prepare"]()'
+      - name: Verify both distributions and exercise one host
+        shell: bash
+        run: |
+          out=$(mktemp -d "${RUNNER_TEMP}/org-coupling.XXXXXX")
+          trap 'rm -rf "$out"' EXIT
+          export NERV_PLUGIN_CLI="$out/nerv-plugin"
+          go build -o "$NERV_PLUGIN_CLI" ./cmd/nerv-plugin
+          script=examples/ext-org-coupling/verify.sh
+          for version in 1.0.0 1.1.0; do
+            sh "$script" plugin "$out/$version" "$version"
+          done
+          sh "$script" integration "$out"
 
   pr-ui-test:
     if: github.event_name == 'pull_request' && needs.changes.outputs.ui == 'true'
@@ -132,7 +172,7 @@ jobs:
       - name: Build console (GWT)
         run: |
           java -version
-          ./gradlew assembleConsole --no-daemon --build-cache --console=plain
+          ./gradlew assembleConsole -PciPostBuildChecks --no-daemon --build-cache --console=plain
 
       - name: Build static demo
         run: node demo/build-demo.mjs build/console build/demo "$DEMO_BASE"
@@ -146,12 +186,16 @@ jobs:
 
   pr-gate:
     if: github.event_name == 'pull_request' && always()
-    needs: [changes, pr-go-test, pr-ui-test]
+    needs: [changes, pr-go-test, pr-ui-test, org-coupling]
     runs-on: [self-hosted, nerv-local]
     steps:
       - name: Verify PR verification gate
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
+          GO_REQUIRED: ${{ needs.changes.outputs.go }}
+          UI_REQUIRED: ${{ needs.changes.outputs.ui }}
+          COUPLING_REQUIRED: ${{ needs.changes.outputs.coupling }}
+          COUPLING_RESULT: ${{ needs.org-coupling.result }}
           GO_RESULT: ${{ needs.pr-go-test.result }}
           UI_RESULT: ${{ needs.pr-ui-test.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
@@ -161,15 +205,22 @@ jobs:
             echo "::error::PR path-filter job failed (${CHANGES_RESULT})"
             exit 1
           fi
-          case "$GO_RESULT" in
-            success|skipped) ;;
+          case "$GO_REQUIRED:$GO_RESULT" in
+            true:success|false:skipped|false:success) ;;
             *)
               echo "::error::pr-go-test did not pass (${GO_RESULT})"
               exit 1
               ;;
           esac
-          case "$UI_RESULT" in
-            success|skipped) ;;
+          case "$COUPLING_REQUIRED:$COUPLING_RESULT" in
+            true:success|false:skipped|false:success) ;;
+            *)
+              echo "::error::org-coupling did not pass (${COUPLING_RESULT})"
+              exit 1
+              ;;
+          esac
+          case "$UI_REQUIRED:$UI_RESULT" in
+            true:success|false:skipped|false:success) ;;
             *)
               echo "::error::pr-ui-test did not pass (${UI_RESULT})"
               exit 1
@@ -218,7 +269,7 @@ jobs:
       - name: Build console (GWT)
         run: |
           java -version
-          ./gradlew assembleConsole --no-daemon --build-cache --console=plain
+          ./gradlew assembleConsole -PciPostBuildChecks --no-daemon --build-cache --console=plain
 
       - name: Build static demo
         run: node demo/build-demo.mjs build/console build/demo "$DEMO_BASE"

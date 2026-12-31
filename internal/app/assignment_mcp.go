@@ -49,6 +49,11 @@ func (g *peerGroup) assignment(ctx context.Context) (any, error) {
 	}
 	if g.cell.RepoBacked && strings.TrimSpace(g.cell.Path) != "" {
 		result["worktree"] = g.cell.Path
+		if r := g.cell.ReleaseCheckout; r != nil {
+			result["release_tip"] = r.Tip
+			result["checkpoint"] = r.Checkpoint
+			result["merge_conflicts"] = r.Conflicts
+		}
 		repo := firstNonEmptyString(g.cell.RepoID, g.owner.RepoID)
 		if repo != "" {
 			result["repo_id"] = repo
@@ -322,6 +327,12 @@ func (g *peerGroup) submitResult(ctx context.Context, args json.RawMessage) (any
 				if old.Report != result.Report || old.TodoID != result.TodoID {
 					return nil, errors.New("result key already used with different contents")
 				}
+				if g.cell.ReleaseCheckout != nil {
+					tree, e := g.svc.cells.(port.ReleaseWorkspace).SubmissionTree(ctx, g.cell)
+					if e != nil || old.Binding == nil || old.Binding.Candidate != g.cell.BaseSHA || old.Binding.Revision != tree {
+						return nil, errors.New("stale result key: verify this checkout and submit with a new key")
+					}
+				}
 				return map[string]string{"result_id": id}, nil
 			}
 		}
@@ -344,6 +355,16 @@ func (g *peerGroup) submitResult(ctx context.Context, args json.RawMessage) (any
 		turn := completionTurn{g.owner.SeatID, g.session, g.step, g.cell}
 		binding := g.svc.completionBinding(ctx, g.c, turn, g.svc.operatorAnswers(g.c, evs, turn))
 		binding.Criterion = criterionHash(g.svc.ListCaseSteps(g.c.ID, g.c.Zone, g.c.Zone), g.step, a.TodoID)
+		if g.cell.ReleaseCheckout != nil && binding.Revision == "" {
+			return nil, errors.New("cannot bind result to release tree")
+		}
+		if g.cell.ReleaseCheckout != nil {
+			for _, old := range turnSubmissions(g.c, evs, turn) {
+				if old.Report == result.Report && old.Binding != nil && (old.Binding.Candidate != binding.Candidate || old.Binding.Revision != binding.Revision) {
+					return nil, errors.New("stale report: include the current candidate and fresh verification results")
+				}
+			}
+		}
 		result.Binding = &binding
 		raw, err := json.Marshal(result)
 		if err != nil {

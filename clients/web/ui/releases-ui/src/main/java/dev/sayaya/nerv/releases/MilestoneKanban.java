@@ -136,6 +136,7 @@ final class MilestoneKanban {
     HTMLElement kanbanLanePassed;
     HTMLElement kanbanLaneFailed;
     final Map<String, HTMLElement> kanbanCardEls = new LinkedHashMap<>();
+    final Set<String> prevMilestoneKeys = new LinkedHashSet<>();
     final Map<String, String> kanbanCardSigs = new LinkedHashMap<>();
     final Map<String, String> kanbanCardLanes = new LinkedHashMap<>();
 
@@ -294,7 +295,8 @@ final class MilestoneKanban {
         HTMLElement laneRunning = kanbanLaneRunning;
         HTMLElement lanePassed = kanbanLanePassed;
         HTMLElement laneFailed = kanbanLaneFailed;
-        boolean hadPriorRender = !kanbanCardEls.isEmpty();
+        boolean hadPriorRender = !kanbanCardEls.isEmpty() || !prevMilestoneKeys.isEmpty();
+        Set<String> priorKeys = !kanbanCardEls.isEmpty() ? new LinkedHashSet<>(kanbanCardEls.keySet()) : new LinkedHashSet<>(prevMilestoneKeys);
         Set<String> seenKeys = new LinkedHashSet<>();
         int[] laneCounts = new int[4];
         for (int i = 0; i < allMilestones.size(); i++) {
@@ -422,20 +424,26 @@ final class MilestoneKanban {
                     });
                 }
                 for (String lbl : cardLabels) {
-                    HTMLElement lc = add(stRow, "span", lbl);
-                    lc.className = "ms-label-chip " + MilestoneDetailModal.labelColorClass(lbl);
+                    HTMLElement lc = add(stRow, "span", "");
+                    lc.className = "ms-label-chip has-fa-icon " + MilestoneDetailModal.labelColorClass(lbl);
+                    Icons.inline(lc, "bug".equalsIgnoreCase(lbl) ? Icons.BUG : Icons.THUMBTACK, "xs");
+                    add(lc, "span", lbl);
                 }
                 if (!dueDate.isEmpty()) {
                     String dueTone = MilestoneDetailModal.dueDateUrgencyTone(dueDate, MilestoneStatus.fromWire(status).isDone());
-                    HTMLElement dc = add(stRow, "span", dueDate);
-                    dc.className = "ms-due-chip " + dueTone;
+                    HTMLElement dc = add(stRow, "span", "");
+                    dc.className = "ms-due-chip has-fa-icon " + dueTone;
                     dc.setAttribute("title", Labels.t("releases.ms.dueDateTitle", "마감일: {0}", dueDate));
+                    Icons.inline(dc, Icons.CLOCK, "xs");
+                    add(dc, "span", dueDate);
                 }
-                HTMLElement openModalBtn = add(stRow, "button", modalEditable
-                ? Labels.t("releases.ms.detailEdit", "상세 / 편집")
-                : Labels.t("releases.ms.detailView", "상세 보기"));
+                HTMLElement openModalBtn = add(stRow, "button", "");
                 openModalBtn.setAttribute("type", "button");
-                openModalBtn.className = "ms-detail-open-btn ms-stage-row-action";
+                openModalBtn.className = "ms-detail-open-btn ms-stage-row-action has-fa-icon";
+                Icons.inline(openModalBtn, Icons.COMPASS_DRAFTING, "xs");
+                add(openModalBtn, "span", modalEditable
+                        ? Labels.t("releases.ms.detailEdit", "상세 / 편집")
+                        : Labels.t("releases.ms.detailView", "상세 보기"));
                 openModalBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
                 openModalBtn.addEventListener("click", evt -> {
                     evt.stopPropagation();
@@ -735,7 +743,7 @@ final class MilestoneKanban {
                         card.classList.add("nerv-card-entering");
                         DomGlobal.setTimeout(args -> card.classList.remove("nerv-card-entering"), 240);
                     }
-                } else if (hadPriorRender) {
+                } else if (hadPriorRender && !priorKeys.contains(cardKey)) {
                     card.classList.add("nerv-card-entering");
                     DomGlobal.setTimeout(args -> card.classList.remove("nerv-card-entering"), 240);
                 }
@@ -744,6 +752,8 @@ final class MilestoneKanban {
             kanbanCardSigs.put(cardKey, cardSig);
             kanbanCardLanes.put(cardKey, laneKey);
         }
+        prevMilestoneKeys.clear();
+        prevMilestoneKeys.addAll(seenKeys);
         List<String> staleCardKeys = new ArrayList<>();
         for (String existingKey : kanbanCardEls.keySet()) {
             if (!seenKeys.contains(existingKey)) staleCardKeys.add(existingKey);
