@@ -94,6 +94,7 @@ func Parse(raw []byte) (Manifest, error) {
 
 // CouplingRead is a read-only projection, never an implicit grant by package name.
 const CouplingRead = "org.coupling.read"
+const AnalysisRead = "org.analysis.read"
 
 func validAccess(m Manifest) bool {
 	// A read projection is mandatory. No ambient permissions or implied writes.
@@ -102,7 +103,7 @@ func validAccess(m Manifest) bool {
 	}
 	allowed := []string{"api.read", "ui.iframe", "api.command"}
 	permissions := []string{"workspace.read", "case.read", "plugin.data.write"}
-	if slices.Contains(m.Permissions, CouplingRead) {
+	if slices.Contains(m.Permissions, CouplingRead) || slices.Contains(m.Permissions, AnalysisRead) {
 		return m.Installation == "workspace" && m.DataVersion == 1 && len(m.Permissions) == 2 &&
 			subset(m.Extensions, []string{"api.read", "ui.iframe"})
 	}
@@ -140,7 +141,7 @@ func Verify(raw, signature []byte, artifact io.Reader, pin Pin, wantVersion stri
 	if !ed25519.Verify(pin.PublicKey, raw, signature) {
 		return Manifest{}, ErrSignature
 	}
-	if (pin.Projection != "" && pin.Projection != CouplingRead) || slices.Contains(m.Permissions, CouplingRead) != (pin.Projection == CouplingRead) {
+	if (pin.Projection != "" && pin.Projection != CouplingRead && pin.Projection != AnalysisRead) || slices.Contains(m.Permissions, AnalysisRead) != (pin.Projection == AnalysisRead) || slices.Contains(m.Permissions, CouplingRead) != (pin.Projection == CouplingRead) {
 		return Manifest{}, ErrSource
 	}
 	if m.Version != wantVersion {
