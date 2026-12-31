@@ -215,6 +215,76 @@ test("CI checks assets before assembly and shares only the Chromium demo smoke",
   assert.match(pages, /if: \$\{\{ inputs\.run_smoke == true \}\}\s+run: python3 demo\/ci-smoke\.py/);
 });
 
+test("all CI jobs restore a reused checkout and isolate the source-free host", t => {
+  const ci = fs.readFileSync(path.resolve(__dirname, "../../../../.github/workflows/ci.yml"), "utf8");
+  const job = name => ci.split("\n  " + name + ":\n")[1].split(/\n  \S/)[0];
+  const host = job("org-coupling-host");
+  const analysis = job("org-analysis-host");
+  const jobs = ["changes", "pr-go-test", "pr-ui-test", "go-test-core", "go-test-app",
+    "console-smoke", "org-coupling-plugin", "org-coupling-host", "org-analysis-host"];
+  assert.equal(ci.match(/uses: actions\/checkout@v4/g).length, jobs.length);
+  for (const name of jobs) {
+    const body = job(name);
+    assert.doesNotMatch(body, /sparse-checkout:/);
+    const afterCheckout = body.split("actions/checkout@v4\n")[1];
+    const firstStep = afterCheckout.match(/^      - (.*)$/m);
+    assert.equal(firstStep?.[1], name === "changes" ? "&restore-full-checkout" : "*restore-full-checkout", name);
+  }
+  const block = (body, name) => body.split(name)[1].split("run: |\n")[1]
+    .split("\n      - ")[0].replace(/^          /gm, "");
+  // The UI jobs default to clients/web/ui, even when sparse checkout hid it.
+  assert.match(job("changes"), /&restore-full-checkout\n        name: .*\n        working-directory: \.\n/);
+  const restore = block(job("changes"), "&restore-full-checkout");
+  const isolate = block(host, "Start clean core").split("go build")[0];
+  assert.match(isolate, /cd "\$out\/src"/);
+  assert.match(analysis, /sh "\$script" integration/);
+
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "org-checkout-"));
+  t.after(() => fs.rmSync(temp, {recursive: true, force: true}));
+  const cwd = path.join(temp, "workspace");
+  const script = "examples/ext-org-coupling/verify.sh";
+  const qa = "examples/ext-org-analysis/qa.sh";
+  const pins = "scripts/testdata/org-coupling";
+  for (const file of [script, qa, pins + "/releases.json", "cmd/nerv/main.go"]) {
+    fs.mkdirSync(path.dirname(path.join(cwd, file)), {recursive: true});
+    fs.writeFileSync(path.join(cwd, file), "fixture");
+  }
+  const env = {...process.env, RUNNER_TEMP: temp, GITHUB_WORKSPACE: cwd,
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull};
+  const run = (cmd, ...args) => {
+    const result = spawnSync(cmd, args, {cwd, env, encoding: "utf8"});
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const git = (...args) => run("git", ...args);
+  git("init", "-q");
+  git("add", ".");
+  git("-c", "user.name=CI", "-c", "user.email=ci@example.invalid", "commit", "-qm", "fixture");
+  git("config", "--local", "core.sparseCheckout", "true");
+  fs.writeFileSync(path.join(cwd, ".git/info/sparse-checkout"), "/*\n!/examples/ext-org-coupling/\n!/examples/ext-org-analysis/\n");
+  git("checkout", "-qf", "--detach", "HEAD");
+  assert.match(git("ls-files", "-t", script), /^S /);
+  assert.match(git("ls-files", "-t", qa), /^S /);
+  for (let round = 0; round < 2; round++) {
+    for (const task of [host, analysis]) {
+      git("sparse-checkout", "disable");
+      git("config", "--local", "--unset-all", "extensions.worktreeConfig");
+      git("checkout", "-qf", "--detach", "HEAD");
+      run("bash", "-eo", "pipefail", "-c", restore);
+      if (task === host) {
+        run("bash", "-eo", "pipefail", "-c", isolate +
+          "test -f cmd/nerv/main.go && test ! -e examples/ext-org-coupling && test ! -e " + pins);
+      }
+      assert.ok(fs.existsSync(path.join(cwd, script)));
+      assert.ok(fs.existsSync(path.join(cwd, qa)));
+      assert.doesNotMatch(git("ls-files", "-t"), /^S /m);
+      assert.doesNotMatch(git("config", "--list"), /^(core\.sparsecheckout(cone)?|index\.sparse)=/mi);
+      assert.equal(fs.existsSync(path.join(cwd, ".git/info/sparse-checkout")), false);
+      assert.equal(git("status", "--porcelain"), "");
+    }
+  }
+});
+
 test("coupling lifecycle waits for builds and browser checks on PR and release", () => {
   const ci = fs.readFileSync(path.resolve(__dirname, "../../../../.github/workflows/ci.yml"), "utf8");
   const host = ci.split("\n  org-coupling-host:\n")[1].split(/\n  \S/)[0];
@@ -244,8 +314,9 @@ test("PR filter and gate preserve changed packages and reject missing required j
   assert.ok(integration.includes("needs: [" + expected.join(", ") + "]"));
   assert.match(integration, /!cancelled\(\).*workflow_dispatch.*outputs\.coupling/);
   const run = (job, env, stub = "") => {
-    const body = ci.split("\n  " + job + ":\n")[1]
-      .split("run: |\n")[1].split(/\n  \S/)[0];
+    const section = ci.split("\n  " + job + ":\n")[1].split(/\n  \S/)[0];
+    const step = job === "changes" ? section.split("id: filter\n")[1] : section;
+    const body = step.split("run: |\n")[1].split("\n      - ")[0];
     return spawnSync("bash", ["-e", "-c", stub + "\n" + body.replace(/^          /gm, "")],
       {cwd: root, encoding: "utf8", env: {...process.env, ...env}});
   };
