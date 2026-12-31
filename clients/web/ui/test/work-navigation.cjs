@@ -125,9 +125,10 @@ async function check(browser, width) {
   if (width === 1440) {
     await page.evaluate(() => window.NervConsole.setLang('en'));
     await view.getByRole('link', {name: 'All work', exact: true}).waitFor();
-    assert.deepEqual(await view.locator('.work-tabs a').allTextContents(), ['All work', 'Cases', 'Routines', 'Run history']);
+    // CASE-NERV-1448: consolidated 3 top-level work tabs (runs integrated inside All work via mode switch)
+    assert.deepEqual(await view.locator('.work-tabs a').allTextContents(), ['All work', 'Cases', 'Routines']);
     // CASE-NERV-1010: MD3 tabs have icons, count badges, and ArrowRight keyboard navigation
-    assert.equal(await view.locator('.work-tabs a .work-tab-icon').count(), 4);
+    assert.equal(await view.locator('.work-tabs a .work-tab-icon').count(), 3);
     assert.ok(await view.locator('.work-tabs a[data-count]').count() >= 3);
     await view.locator('.work-tabs a').first().focus();
     await page.keyboard.press('ArrowRight');
@@ -182,7 +183,10 @@ async function check(browser, width) {
   await page.waitForFunction(() => Boolean(document.activeElement?.classList?.contains('work-title')));
   await tap(1, '/work/cases');
   await page.locator('.case-board').waitFor();
-  await tap(3, '/work/runs');
+  // CASE-NERV-1448: Runs is integrated into All-work via mode switch (by_work <-> timeline)
+  await tap(0, '/work');
+  await view.locator('.work-mode-btn[data-work-mode="timeline"]').tap();
+  await page.waitForURL(u => u.pathname === '/work' && u.searchParams.get('mode') === 'timeline');
   await view.locator('.work-card .work-facts').first().waitFor();
   // CASE-NERV-1009: run outcomes summary bar renders cleanly alongside #965 metadata
   await view.locator('.work-runs-summary .work-ratio-bar').waitFor();
@@ -227,8 +231,8 @@ async function check(browser, width) {
   await page.getByText('관리자로 체험', {exact: true}).click();
   await toggle.waitFor();
   assert.ok(await toggle.evaluate(el => Boolean(el.checked)));
-  await view.locator('.work-tabs a').last().tap();
-  await page.waitForURL(/view=runs/);
+  await view.locator('.work-mode-btn[data-work-mode="timeline"]').tap();
+  await page.waitForURL(/mode=timeline/);
   await view.locator('.work-title[href*="/work/runs/"]').first().waitFor();
   assert.deepEqual([...new Set(await view.locator('.work-meta a').allTextContents())], ['orders-api']);
   await page.reload();
@@ -283,15 +287,18 @@ async function checkBookmarks(browser, width) {
   // CASE-NERV-964: browser tab title reflects menu, public detail ID, demo suffix, language, auth errors, back/forward, and logout
   assert.equal(await page.title(), 'CASE-18 · 케이스 · NERV 데모');
   assert.ok(!(await page.title()).includes('old'), 'query text must not leak into document.title');
-  // CASE-NERV-963: global tab vs scoped case runs link, case_id filter display/clear, back nav, empty state, ko/en, keyboard
-  const globalRunsTab = page.locator('.work-tabs a[href*="/work/runs"]').first();
-  assert.equal((await globalRunsTab.textContent()).trim(), '실행 이력');
+  // CASE-NERV-963 / CASE-NERV-1448: consolidated 3 tabs + scoped case runs link -> timeline mode, case_id filter display/clear, back nav, empty state, ko/en, keyboard
+  const allWorkTab = page.locator('.work-tabs a[data-work-tab="all"]').first();
+  assert.equal((await allWorkTab.textContent()).trim(), '전체 업무');
+  assert.equal(await page.locator('.work-tabs a').count(), 3);
   assert.equal((await caseRunsLink.textContent()).trim(), '이 케이스 실행 이력');
   assert.equal((await page.locator('.work-case-context .work-case-id').textContent()).trim(), 'CASE-18');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await caseRunsLink.focus();
   await page.keyboard.press('Enter');
   await page.waitForURL(u => u.pathname === '/work/runs' && u.searchParams.get('case_id') === 'CASE-18');
+  assert.equal(await page.locator('.work-tabs a[data-work-tab="all"]').getAttribute('aria-current'), 'page');
+  assert.equal(await page.locator('.work-mode-btn[data-work-mode="timeline"]').getAttribute('aria-pressed'), 'true');
   const filterPill = page.locator('.work-active-filters .work-filter-pill[data-filter-key="case_id"]');
   await filterPill.waitFor();
   assert.match(await filterPill.textContent(), /CASE-18/);
@@ -299,7 +306,7 @@ async function checkBookmarks(browser, width) {
   assert.equal((await clearBtn.textContent()).trim(), '필터 해제');
   if (width === 1440) {
     await page.evaluate(() => window.NervConsole.setLang('en'));
-    await page.locator('.work-tabs a[href*="/work/runs"]').filter({hasText: 'Run history'}).waitFor();
+    await page.locator('.work-mode-btn[data-work-mode="timeline"]').filter({hasText: 'Timeline'}).waitFor();
     assert.equal((await clearBtn.textContent()).trim(), 'Clear filter');
     await page.goBack();
     await page.waitForURL(u => u.pathname === '/work/cases/CASE-18');
@@ -317,9 +324,9 @@ async function checkBookmarks(browser, width) {
   await page.goBack();
   await page.waitForURL(u => u.pathname === '/work/runs' && u.searchParams.get('case_id') === 'CASE-18');
   await filterPill.waitFor();
-  // Global runs tab clears case_id and shows full scope
-  await page.locator('.work-tabs a[href*="/work/runs"]').first().click();
-  await page.waitForURL(u => u.pathname === '/work/runs' && !u.searchParams.has('case_id'));
+  // All-work tab clears case_id and returns to unified all-work default view
+  await page.locator('.work-tabs a[data-work-tab="all"]').first().click();
+  await page.waitForURL(u => u.pathname === '/work' && !u.searchParams.has('case_id'));
   assert.equal(await page.locator('.work-active-filters').count(), 0);
   // Empty filtered result shows clear/view-all action
   await visit('/work/runs?case_id=CASE-NO-SUCH-RUN', '/work/runs');
@@ -348,7 +355,7 @@ async function checkBookmarks(browser, width) {
     // The demo login is document-scoped. Exercise popstate within this session.
     await page.evaluate(() => window.NervConsole.go('/work/runs/RRUN-old'));
     await view.getByRole('heading', {name: 'Old report'}).waitFor();
-    await view.locator('.work-tabs a').last().click();
+    await view.locator('.work-detail-bar a[href*="/work/runs"]').first().click();
     await page.waitForFunction(() => document.title === 'Run history · NERV Demo');
     await page.goBack();
     await page.waitForURL(u => u.pathname === '/work/runs/RRUN-old');
@@ -478,7 +485,8 @@ async function checkUnifiedHistory(browser) {
     };
   });
   const view = page.locator('.work-view');
-  await view.locator('.work-tabs a').last().tap();
+  await view.locator('.work-tabs a[data-work-tab="all"]').tap();
+  await view.locator('.work-mode-btn[data-work-mode="timeline"]').tap();
   await view.locator('a[href*="cursor=case-turn"]').tap();
   await view.locator('a.work-title[href*="RRUN-old"]').waitFor();
   assert.equal(await view.locator('.work-title').count(), 1);
