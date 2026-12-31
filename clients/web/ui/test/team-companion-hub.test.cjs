@@ -99,3 +99,23 @@ test('CASE-NERV-966: companion and settings tabs expose concise labels, full acc
     }
   }
 });
+
+test('CASE-NERV-1452: companion card edit button and detail config tab editor toggle share unified labels in KO and EN', () => {
+  const ko = JSON.parse(read('seats-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('seats-ui/src/main/i18n/language.en.json'));
+  const editorJava = read('seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatEditorForm.java');
+
+  assert.equal(ko['seats.edit'], '컴패니언 편집');
+  assert.equal(ko['seats.s027'], '컴패니언 편집');
+  assert.equal(ko['seats.s027'], ko['seats.edit']);
+  assert.equal(ko['seats.s029'], '편집 내용 저장');
+
+  assert.equal(en['seats.edit'], 'Edit companion');
+  assert.equal(en['seats.s027'], 'Edit companion');
+  assert.equal(en['seats.s027'], en['seats.edit']);
+  assert.equal(en['seats.s029'], 'Save changes');
+
+  assert.match(editorJava, /Labels\.t\("seats\.s027",\s*"컴패니언 편집"\)/);
+  assert.match(editorJava, /Labels\.t\("seats\.editReasonPlaceholder",\s*"컴패니언 구성 편집"\)/);
+  assert.doesNotMatch(editorJava, /에이전트 편집 \(이름·역할·런타임·모델\)/);
+});

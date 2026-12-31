@@ -389,7 +389,7 @@ final class SeatEditorForm {
         HTMLElement sum = add(box, "summary", "");
         sum.className = "form-summary seat-edit-summary";
         Icons.inline(sum, Icons.GEARS);
-        add(sum, "span", Labels.t("seats.s027", "에이전트 편집 (이름·역할·런타임·모델)"));
+        add(sum, "span", Labels.t("seats.s027", "컴패니언 편집"));
 
         HTMLElement sections = add(box, "div", "");
         sections.className = "seat-edit-sections";
@@ -735,7 +735,7 @@ final class SeatEditorForm {
         setFieldValue(consultWritableInput, curConsultWritableCsv);
 
         HTMLElement rsnInput = seatTextField(advGrid, "", Labels.t("seats.s028", "변경 사유"),
-                Labels.t("seats.editReasonPlaceholder", "에이전트 구성 편집"), Icons.FILE_LINES);
+                Labels.t("seats.editReasonPlaceholder", "컴패니언 구성 편집"), Icons.FILE_LINES);
         rsnInput.classList.add("form-span-full");
         rsnInput.classList.add("seat-switch-reason");
 
