@@ -213,7 +213,10 @@ final class InboxRemotePanel {
                 if (rd == null) continue;
                 HTMLElement row = add(det, "div", "");
                 row.className = "org-role-delta";
-                add(row, "strong", str(rd, "seat_id"));
+                String roleSeatId = str(rd, "seat_id");
+                String roleSeatLabel = seatDisplayName(host.currentPayload, roleSeatId);
+                HTMLElement roleSeatEl = add(row, "strong", roleSeatLabel);
+                if (!roleSeatLabel.equals(roleSeatId)) roleSeatEl.title = roleSeatId;
                 add(row, "div", Labels.t("inbox.orgProp.roleBefore", "변경 전 R&R") + ": " + str(rd, "before"));
                 add(row, "div", Labels.t("inbox.orgProp.roleAfter", "변경 후 R&R") + ": " + str(rd, "after"));
             }

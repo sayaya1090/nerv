@@ -99,7 +99,9 @@ final class InboxDecisionActions {
             HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
             opt.setAttribute("value", seatId);
             if (seatId.equals(initialSeat)) opt.setAttribute("selected", "");
-            add(opt, "div", seatId).setAttribute("slot", "headline");
+            String seatLabel = seatDisplayName(payload, seatId);
+            add(opt, "div", seatLabel).setAttribute("slot", "headline");
+            if (!seatLabel.equals(seatId)) opt.title = seatId;
             seatSelect.appendChild(opt);
         }
         form.appendChild(seatSelect);
@@ -251,8 +253,9 @@ final class InboxDecisionActions {
 
                 HTMLElement metaRow = add(turn, "div", "");
                 metaRow.className = "inquiry-meta";
+                String seatLabel = seatDisplayName(payload, seat);
                 String sessPrefix = (!inqSess.isEmpty() && !"default".equals(inqSess)) ? ("[" + inqSess + "] ") : "";
-                HTMLElement qEl = add(metaRow, "div", sessPrefix + Labels.t("inbox.s026", "질문 (") + seat + Labels.t("inbox.s027", " 앞): ") + str(inq, "question"));
+                HTMLElement qEl = add(metaRow, "div", sessPrefix + Labels.t("inbox.s026", "질문 (") + seatLabel + Labels.t("inbox.s027", " 앞): ") + str(inq, "question"));
                 qEl.className = "inquiry-q";
 
                 String badgeText = isSecurityAlert ? Labels.t("inbox.s028", "보안 경보 - 응답 폐기")
@@ -267,7 +270,7 @@ final class InboxDecisionActions {
                 }
 
                 String speaker = isAgentConsult
-                        ? (seat + (del.isEmpty() ? "" : " / " + del) + Labels.t("inbox.s032", " (미검증 의견)"))
+                        ? (seatLabel + (del.isEmpty() ? "" : " / " + del) + Labels.t("inbox.s032", " (미검증 의견)"))
                         : Labels.t("inbox.s033", "코디네이터 (원장 사실 요약)");
                 HTMLElement aEl = add(turn, "div", "");
                 aEl.className = "inquiry-a";
@@ -293,7 +296,9 @@ final class InboxDecisionActions {
             HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
             opt.setAttribute("value", seatId);
             if (seatId.equals(initialSeat)) opt.setAttribute("selected", "");
-            add(opt, "div", seatId).setAttribute("slot", "headline");
+            String seatLabel = seatDisplayName(payload, seatId);
+            add(opt, "div", seatLabel).setAttribute("slot", "headline");
+            if (!seatLabel.equals(seatId)) opt.title = seatId;
             seatSelect.appendChild(opt);
         }
 

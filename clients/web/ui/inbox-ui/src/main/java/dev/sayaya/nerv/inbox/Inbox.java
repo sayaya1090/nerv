@@ -89,6 +89,7 @@ public class Inbox implements EntryPoint {
     Map<String, JSONObject> currentBatchEligibleRows = new HashMap<>();
     String lastPageSource = "";
     String lastPageDetail = "";
+    JSONObject currentPayload = null;
     Runnable batchToolbarSync = null;
     final InboxRemotePanel remotePanel = new InboxRemotePanel(this);
     final InboxDecisionCard decisionCard = new InboxDecisionCard(this);
@@ -327,6 +328,7 @@ public class Inbox implements EntryPoint {
             }
         }
         JSONObject payload = parse(source);
+        currentPayload = payload;
         String freshSnap = str(payload, "snapshot_token");
         if (!freshSnap.isEmpty()) latestSnapshotToken = freshSnap;
         Map<String, HTMLElement> drawerExisting = new HashMap<>();
