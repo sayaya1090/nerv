@@ -146,23 +146,35 @@ test("PR filter and gate preserve changed packages and reject missing required j
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-filter-"));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   const GITHUB_OUTPUT = path.join(dir, "output");
-  for (const [FILES, packages, ui] of [
+  for (const [FILES, packages, ui, coupling = false] of [
     ["docs/readme.md", "", false],
     ["go.sum", "./...", false],
     ["internal/app/a.go\ninternal/app/b.go\ninternal/adapter/web/a.go", "./internal/app ./internal/adapter/web", false],
     ["clients/web/ui/test/a.cjs", "", true],
     ["scripts/verify-package-isolation.py", "", true],
-    [".github/workflows/ci.yml", "", true],
+    [".github/workflows/ci.yml", "", true, true],
+    ["examples/ext-org-coupling/main.go.tmpl", "", false, true],
+    ["examples/ext-org-coupling/ui.js", "", false, true],
+    ["sdk/pluginmanifest/manifest.go", "./sdk/pluginmanifest", false, true],
+    ["internal/adapter/pluginruntime/worker.go", "./internal/adapter/pluginruntime", false, true],
+    ["internal/app/org_coupling.go", "./internal/app", false, true],
+    ["internal/adapter/web/org_coupling_plugin.go\ndocs/readme.md", "./internal/adapter/web", false, true],
   ]) {
     fs.writeFileSync(GITHUB_OUTPUT, "");
     const result = run("changes", {FILES, GITHUB_OUTPUT}, 'git() { echo "$FILES"; }');
     assert.equal(result.status, 0, result.stderr);
     assert.equal(fs.readFileSync(GITHUB_OUTPUT, "utf8"),
-      `go=${!!packages}\ngo_packages=${packages}\nui=${ui}\ndocs_only=${!packages && !ui}\n`);
+      `go=${!!packages}\ngo_packages=${packages}\nui=${ui}\ncoupling=${coupling}\ndocs_only=${!packages && !ui && !coupling}\n`);
   }
   assert.notEqual(run("changes", {GITHUB_OUTPUT}, "git() { return 1; }").status, 0);
-  const gate = {CHANGES_RESULT:"success", GO_REQUIRED:"true", UI_REQUIRED:"false", GO_RESULT:"success", UI_RESULT:"skipped"};
+  const gate = {CHANGES_RESULT:"success", GO_REQUIRED:"true", UI_REQUIRED:"false", GO_RESULT:"success", UI_RESULT:"skipped",
+    COUPLING_REQUIRED:"false", COUPLING_RESULT:"skipped"};
   assert.equal(run("pr-gate", gate).status, 0);
+  const plugin = {...gate, GO_REQUIRED:"false", GO_RESULT:"skipped", COUPLING_REQUIRED:"true"};
+  assert.equal(run("pr-gate", {...plugin, COUPLING_RESULT:"success"}).status, 0);
+  for (const COUPLING_RESULT of ["skipped", "failure", "cancelled", ""]) {
+    assert.equal(run("pr-gate", {...plugin, COUPLING_RESULT}).status, 1);
+  }
   for (const invalid of [{GO_RESULT:"skipped"}, {UI_REQUIRED:"true"}, {GO_RESULT:"failure"}, {CHANGES_RESULT:"failure"}]) {
     assert.equal(run("pr-gate", {...gate, ...invalid}).status, 1);
   }

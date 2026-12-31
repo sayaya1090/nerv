@@ -175,52 +175,7 @@ func command(h *plugin.Host, body json.RawMessage)(any,error){
 	if err = load(); err != nil {
 		t.Fatal(err)
 	}
-	call := func(ws, path, body string, status int) *httptest.ResponseRecorder {
-		t.Helper()
-		method := "GET"
-		if body != "" {
-			method = "POST"
-		}
-		if !strings.Contains(path, "?") {
-			path += "?zone=secure"
-		}
-		if ws != "" {
-			path += "&workspace_id=" + ws
-		}
-		r := httptest.NewRequest(method, "https://localhost"+path, strings.NewReader(body))
-		r.Header.Set("Origin", "https://localhost")
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("X-Nerv-Token", "mgr")
-		r.Header.Set("Sec-Fetch-Dest", "iframe")
-		w := httptest.NewRecorder()
-		s.ServeHTTP(w, r)
-		if w.Code != status {
-			t.Fatalf("%s %s %s: got %d want %d %s", ws, path, body, w.Code, status, w.Body)
-		}
-		return w
-	}
-	manage := func(id, ws, action string) {
-		t.Helper()
-		var state managementResult
-		if err := json.Unmarshal(call(ws, managementPath, "", 200).Body.Bytes(), &state); err != nil {
-			t.Fatal(err)
-		}
-		change := map[string]any{"id": id, "expected_revision": state.Revision, "action": action}
-		if action == "install" || action == "update" || action == "remove" || action == "rollback" {
-			direct, _ := json.Marshal(change)
-			call(ws, managementPath, string(direct), 409)
-			change["preview"] = true
-			preview, _ := json.Marshal(change)
-			var response managementResult
-			if err := json.Unmarshal(call(ws, managementPath, string(preview), 200).Body.Bytes(), &response); err != nil || response.Confirmation == "" {
-				t.Fatal("missing installation confirmation", err)
-			}
-			change["preview"] = false
-			change["confirmation"] = response.Confirmation
-		}
-		cmd, _ := json.Marshal(change)
-		call(ws, managementPath, string(cmd), 200)
-	}
+	call, manage := pluginTestClient(t, &s)
 	act := func(ws, action string) { manage(m.ID, ws, action) }
 	const prefix = "/api/packages/ext-demo/"
 	call("one", prefix+"read", "", 403)
@@ -582,4 +537,55 @@ func command(h *plugin.Host, body json.RawMessage)(any,error){
 		}
 	}
 
+}
+
+// Follow the server pointer across the restart exercised by TestExternalPlugin.
+func pluginTestClient(t *testing.T, server **Server) (func(string, string, string, int) *httptest.ResponseRecorder, func(string, string, string)) {
+	call := func(ws, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		method := "GET"
+		if body != "" {
+			method = "POST"
+		}
+		if !strings.Contains(path, "?") {
+			path += "?zone=secure"
+		}
+		if ws != "" {
+			path += "&workspace_id=" + ws
+		}
+		r := httptest.NewRequest(method, "https://localhost"+path, strings.NewReader(body))
+		r.Header.Set("Origin", "https://localhost")
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Nerv-Token", "mgr")
+		r.Header.Set("Sec-Fetch-Dest", "iframe")
+		w := httptest.NewRecorder()
+		(*server).ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s %s %s: got %d want %d %s", ws, path, body, w.Code, status, w.Body)
+		}
+		return w
+	}
+	manage := func(id, ws, action string) {
+		t.Helper()
+		var state managementResult
+		if err := json.Unmarshal(call(ws, managementPath, "", 200).Body.Bytes(), &state); err != nil {
+			t.Fatal(err)
+		}
+		change := map[string]any{"id": id, "expected_revision": state.Revision, "action": action}
+		if action == "install" || action == "update" || action == "remove" || action == "rollback" {
+			direct, _ := json.Marshal(change)
+			call(ws, managementPath, string(direct), 409)
+			change["preview"] = true
+			preview, _ := json.Marshal(change)
+			var response managementResult
+			if err := json.Unmarshal(call(ws, managementPath, string(preview), 200).Body.Bytes(), &response); err != nil || response.Confirmation == "" {
+				t.Fatal("missing installation confirmation", err)
+			}
+			change["preview"] = false
+			change["confirmation"] = response.Confirmation
+		}
+		cmd, _ := json.Marshal(change)
+		call(ws, managementPath, string(cmd), 200)
+	}
+	return call, manage
 }

@@ -101,14 +101,25 @@ func (s *Server) serveWorkspaceOrgCoupling(w http.ResponseWriter, r *http.Reques
 		}
 		windowDays = n
 	}
+	analyzer, stillAllowed := s.couplingForRequest(w, r, wc.zone, wc.current.ID)
+	if stillAllowed == nil {
+		return
+	}
 	snap, err := s.svc.ComputeOrgCoupling(r.Context(), app.OrgCouplingQuery{
+		Analyze:     analyzer,
 		Zone:        wc.zone,
 		WorkspaceID: wc.current.ID,
 		RepoIDs:     repoIDs,
 		WindowDays:  windowDays,
 	})
 	if err != nil {
+		if couplingError(w, err) {
+			return
+		}
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !stillAllowed() {
 		return
 	}
 	writeNoStoreJSON(w, http.StatusOK, snap)

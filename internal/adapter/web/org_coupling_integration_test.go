@@ -1,0 +1,195 @@
+//go:build coupling_integration
+
+package web
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/adapter/features"
+	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+	"github.com/sayaya1090/nerv/sdk/pluginmanifest"
+)
+
+type couplingHistory map[string]string
+
+func (h couplingHistory) CommitPaths(_ context.Context, _, sha string) ([]byte, error) {
+	return []byte(h[sha]), nil
+}
+func (h couplingHistory) CaseCommits(context.Context, string, string) ([]byte, error) {
+	return nil, nil
+}
+
+// Run with two independently packaged releases, never against an operator store.
+func TestCouplingLifecycle(t *testing.T) {
+	root := os.Getenv("COUPLING_RELEASES")
+	if root == "" {
+		t.Fatal("COUPLING_RELEASES is required")
+	}
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := features.Builtins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := couplingHistory{"both": "app/a.go\nlib/b.go", "only": "app/c.go", "other": "private/hidden.go"}
+	svc := app.NewService(st, nil).WithRepositoryPorts(port.RepositoryPorts{History: history}).WithRepos(map[string]string{"repo": "fixture"})
+	svc.WithCapabilities(reg)
+	svc.WithWorkspaces(map[string]workspace.Workspace{"one": {ID: "one", Seats: []string{"dev"}, Repositories: []string{"repo"}}, "two": {ID: "two", Repositories: []string{"repo"}}})
+	s, err := NewServer(svc, st, Config{Capabilities: reg, SessionToken: "mgr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	call, manage := pluginTestClient(t, &s)
+	act := func(ws, action string) { manage(couplingID, ws, action) }
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish := func(v string) {
+		t.Helper()
+		read := func(name string) []byte {
+			b, e := os.ReadFile(filepath.Join(root, v, "dist", name))
+			if e != nil {
+				t.Fatal(e)
+			}
+			return b
+		}
+		raw, artifact := read("manifest.json"), read("artifact.bin")
+		m, e := pluginmanifest.Parse(raw)
+		if e != nil {
+			t.Fatal(e)
+		}
+		pin := pluginmanifest.Pin{ID: couplingID, Source: m.Source, KeyID: m.KeyID, PublicKey: pub}
+		if e := s.LoadExternal(ctx, pin, v, raw, make([]byte, 64), artifact); e == nil {
+			t.Fatal("invalid signature accepted")
+		}
+		if e := s.LoadExternal(ctx, pin, v, raw, ed25519.Sign(priv, raw), artifact); e != nil {
+			t.Fatal(e)
+		}
+		t.Logf("registered %s %x", v, sha256.Sum256(artifact))
+	}
+	const api = "/api/telemetry/org-coupling"
+	const diagnose = "/api/org-optimization/diagnose"
+	const read = "/api/packages/ext-org-coupling/read"
+	const body = `{"use_judge":false}`
+	call("one", api, "", 403)
+	call("one", diagnose, body, 403)
+	publish("1.0.0")
+	act("", "allow")
+	act("one", "install")
+	call("one", read, "", 403)
+	act("one", "enable")
+	call("two", read, "", 403)
+	call("two", api, "", 403)
+	if !strings.Contains(call("one", read, "", 200).Body.String(), `"coupling_pairs":[]`) {
+		t.Fatal("empty dataset")
+	}
+	base := time.Now().UTC().Add(-time.Hour)
+	seat, _ := json.Marshal(archetype.Seat{SeatID: "dev", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, RepoID: "repo", EndpointProfile: "local", Delegate: "codex"})
+	if _, err := st.AppendGlobal(ctx, zone.Secure, ledger.Event{Type: ledger.SeatProvisioned, Zone: zone.Secure, TS: base, Data: seat}); err != nil {
+		t.Fatal(err)
+	}
+	for i, item := range []struct{ id, ws, sha string }{{"CASE-A", "one", "both"}, {"CASE-B", "one", "only"}, {"CASE-C", "two", "other"}, {"CASE-D", "one", "only"}, {"CASE-E", "one", "only"}, {"CASE-F", "one", "only"}} {
+		owner := ""
+		if item.ws == "one" {
+			owner = "dev"
+		}
+		opened, _ := json.Marshal(map[string]any{"assigned_seat": owner, "case_id": item.id, "workspace_id": item.ws, "goal": "hidden title", "zone": "secure", "max_minutes": 30, "max_cost_usd": 5.0})
+		closed, _ := json.Marshal(map[string]any{"to": "verified", "merge_commits_by_repo": map[string]string{"repo": item.sha}})
+		for n, event := range []ledger.Event{{Type: ledger.CaseOpened, Data: opened}, {Type: ledger.HillMoved, Data: closed}} {
+			event.CaseID = item.id
+			event.Zone = zone.Secure
+			event.TS = base.Add(time.Duration(2*i+n) * time.Minute)
+			if _, e := st.AppendCase(ctx, item.id, event); e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	for i, status := range []string{"failed", "completed"} {
+		data, _ := json.Marshal(map[string]any{"seat_id": "dev", "run_id": status, "task_id": "work", "status": status})
+		if _, e := st.AppendCase(ctx, "CASE-A", ledger.Event{Type: ledger.CellCompleted, Zone: zone.Secure, CaseID: "CASE-A", TS: base.Add(time.Duration(i+1) * time.Second), Data: data}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	judge := false
+	reference, err := svc.DiagnoseOrgOptimization(ctx, app.OrgDiagnosisRequest{Zone: zone.Secure, WorkspaceID: "one", UseJudge: &judge})
+	if err != nil || reference.RecommendedAction == app.OrgActionKeep || reference.Coupling == nil || len(reference.Coupling.CouplingPairs) != 1 {
+		t.Fatalf("baseline: %v %+v", err, reference)
+	}
+	check := func(version string) {
+		t.Helper()
+		_, entries, err := s.readPolicy(ctx)
+		if err != nil || entries[couplingID].Versions["one"] != version {
+			t.Fatal("version", version, err)
+		}
+		var snap app.OrgCouplingSnapshot
+		if err := json.Unmarshal(call("one", api, "", 200).Body.Bytes(), &snap); err != nil || !reflect.DeepEqual(snap.CouplingPairs, reference.Coupling.CouplingPairs) || snap.SnapshotID != reference.SnapshotID {
+			t.Fatalf("snapshot %v %+v", err, snap)
+		}
+		pair := snap.CouplingPairs[0]
+		if snap.ConfirmedCaseSamples != 5 || pair.CoChangeCount != 1 || pair.FromToRatio == nil || pair.ToFromRatio == nil || *pair.FromToRatio != 0.2 || *pair.ToFromRatio != 1 {
+			t.Fatalf("unexpected coupling: %+v", snap)
+		}
+		t.Logf("version %s directional ratios %g / %g", version, *pair.FromToRatio, *pair.ToFromRatio)
+		var got app.OrgDiagnosisResult
+		if err := json.Unmarshal(call("one", diagnose, body, 200).Body.Bytes(), &got); err != nil || got.RecommendedAction != reference.RecommendedAction || !reflect.DeepEqual(got.DecisionFactors, reference.DecisionFactors) || !reflect.DeepEqual(got.Alternatives, reference.Alternatives) {
+			t.Fatalf("diagnosis %v %+v expected %+v", err, got, reference)
+		}
+		frame := call("one", read, "", 200).Body.String()
+		if strings.Contains(frame, "private") || strings.Contains(frame, "CASE-") || !strings.Contains(frame, "repo:app") {
+			t.Fatal(frame)
+		}
+		t.Logf("version %s samples %d pairs %d action %s", version, got.SampleCases, len(snap.CouplingPairs), got.RecommendedAction)
+	}
+	check("1.0.0")
+	act("two", "install")
+	act("two", "enable")
+	other := call("two", read, "", 200).Body.String()
+	if !strings.Contains(other, "private") || strings.Contains(other, "repo:app") {
+		t.Fatal(other)
+	}
+	publish("1.1.0")
+	act("one", "update")
+	call("one", api, "", 403)
+	act("one", "enable")
+	check("1.1.0")
+	act("one", "rollback")
+	call("one", read, "", 403)
+	act("one", "enable")
+	check("1.0.0")
+	// A worker failure must stop diagnosis, revoke this grant and leave other workspaces intact.
+	e := s.packages[couplingID].releases["1.0.0"].external
+	wasm := e.wasm
+	e.wasm = nil
+	call("one", diagnose, body, 503)
+	e.wasm = wasm
+	call("one", api, "", 403)
+	call("two", read, "", 200)
+	act("one", "enable")
+	act("one", "disable")
+	call("one", api, "", 403)
+	call("one", diagnose, body, 403)
+	act("one", "remove")
+	call("one", read, "", 403)
+	call("two", read, "", 200)
+	call("one", "/api/cases", "", 200)
+}

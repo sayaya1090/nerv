@@ -256,13 +256,13 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 		if target.RepoID != "" {
 			repoFilter = []string{target.RepoID}
 		}
-		if snap, cErr := s.ComputeOrgCoupling(ctx, OrgCouplingQuery{
+		if snap, cErr := s.computeOrgCoupling(ctx, OrgCouplingQuery{
 			Zone:        req.Zone,
 			WorkspaceID: wsID,
 			RepoIDs:     repoFilter,
 			WindowDays:  couplingWindow,
 			Now:         afterEnd,
-		}); cErr == nil {
+		}, true); cErr == nil {
 			for _, dom := range snap.Domains {
 				for _, cid := range dom.CaseRefs {
 					if confirmedCaseAreas[cid] == nil {
