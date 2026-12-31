@@ -179,7 +179,12 @@ func (s *Service) completionBinding(ctx context.Context, c *caseflow.Case, t com
 	}
 	scope, _ := json.Marshal([]any{c.ID, c.Zone, c.WorkspaceID, c.Goal, c.Details, t.cell.RepoID, r.ReleaseID, r.EffectiveReleaseBranch(), directives})
 	b := evidenceBinding{Scope: sha256Hex(scope), Candidate: candidate}
-	if t.step == "uphill_consult" {
+	if t.cell.ReleaseCheckout != nil {
+		b.Candidate = t.cell.ReleaseCheckout.Tip
+		if provider, ok := s.cells.(port.ReleaseWorkspace); ok && t.cell.Path != "" {
+			b.Revision, _ = provider.SubmissionTree(ctx, t.cell)
+		}
+	} else if t.step == "uphill_consult" {
 		b.Revision = t.cell.HeadSHA
 	} else if t.cell.Path != "" && s.cells != nil {
 		if rev, err := s.cells.TreeHash(ctx, t.cell.Path); err == nil {

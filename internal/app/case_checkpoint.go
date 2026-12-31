@@ -289,11 +289,16 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 	if projection.status[c.ID].pending() > 0 {
 		return port.Cell{}, nil, k, ErrDependenciesPending
 	}
-	if len(projection.all[c.ID]) > 0 && (seat.Folder != "" || k.Head != "" || !isHexCommitSHA(base)) {
+	git, supported := s.cells.(port.ReleaseWorkspace)
+	managed := r.EffectiveReleaseBranch() != "" && !isPeerChild(c) && seat.Folder == "" && seat.Zone == zone.Secure && supported
+	if !managed && k.Head != "" && r.EffectiveReleaseBranch() != "" && k.Base != base && !isPeerChild(c) {
+		return port.Cell{}, nil, k, fmt.Errorf("cannot reconcile checkpoint %s with %s", k.Head, base)
+	}
+	if len(projection.all[c.ID]) > 0 && (seat.Folder != "" || (k.Head != "" && !managed) || !isHexCommitSHA(base)) {
 		return port.Cell{}, nil, k, fmt.Errorf("dependency_base_unconfirmed: %s", branch)
 	}
 	tip := base
-	if k.Head != "" {
+	if k.Head != "" && (!managed || k.Base == tip && len(projection.all[c.ID]) == 0) {
 		base = k.Head
 	}
 	var cell port.Cell
@@ -331,7 +336,32 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 		release()
 		return port.Cell{}, nil, k, fmt.Errorf("dependency_checkout_mismatch: %s", branch)
 	}
-	if k.Head != "" && err == nil {
+	if managed && err == nil {
+		if !cell.RepoBacked || cell.HeadSHA != base || !isHexCommitSHA(tip) {
+			release()
+			return port.Cell{}, nil, k, fmt.Errorf("release checkout mismatch: %s", tip)
+		}
+		cell.BaseSHA = tip
+		cell.ReleaseCheckout = &port.ReleaseWorktree{Tip: tip, Checkpoint: k.Head}
+		if k.Head != "" && base == tip && k.Head != tip {
+			var before map[string]string
+			if !c.ProtectedPathsAllowed() {
+				before = snapshotProtectedCellPaths(cell.Path)
+			}
+			conflicts, e := git.MergeCheckpoint(ctx, cell, k.Head)
+			if e == nil && before != nil {
+				if paths := diffProtectedCellPaths(cell.Path, before); len(paths) > 0 {
+					e = fmt.Errorf("protected checkpoint changes: %q", paths)
+				}
+			}
+			if e != nil {
+				// Nothing was delegated. Discard only this failed fresh merge.
+				_ = s.cells.Cleanup(context.WithoutCancel(ctx), cell)
+				return port.Cell{}, nil, k, fmt.Errorf("checkpoint %s on %s: %w", k.Head, tip, e)
+			}
+			cell.ReleaseCheckout.Conflicts = conflicts
+		}
+	} else if k.Head != "" && err == nil {
 		cell.BaseSHA = k.Base
 		if strings.TrimSpace(cell.HeadSHA) == "" {
 			cell.HeadSHA = k.Head

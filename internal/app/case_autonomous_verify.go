@@ -44,6 +44,7 @@ func (s *Service) solveCaseBySteps(
 	var prevSummary string
 	totalMinutes := 0
 	var follow *postMergeCheck
+	releaseRetries := map[string]int{}
 
 	for {
 		workingSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
@@ -234,7 +235,7 @@ func (s *Service) solveCaseBySteps(
 			if canWrite {
 				stepMode = "execute"
 			}
-			stepPrompt = s.formatCaseTurnPermissionHeader(ctx, c, stepMode, canWrite) + "\n\n" + stepPrompt
+			stepPrompt = s.formatCaseTurnPermissionHeader(ctx, c, stepMode, canWrite) + "\n\n" + stepPrompt + releaseInstructions(workCell)
 			stepAllowProtected := s.latestProtectedPathsAllowed(ctx, c.ID, c.ProtectedPathsAllowed())
 			execReq := port.ExecuteRequest{
 				OnQuestion:      s.nativeCaseQuestion(c, stepSeatID, stepSessID, workingSteps[i].StepID, runID),
@@ -511,6 +512,20 @@ func (s *Service) solveCaseBySteps(
 					incompleteReason = checkErr.Error()
 				}
 			}
+			if !waiting && hasChanges && incompleteReason == "" {
+				if e := s.checkReleaseEvidence(ctx, c, completionTurn{stepSeatID, stepSessID, workingSteps[i].StepID, committedCell}, stepTargetBranch); e != nil {
+					if errors.Is(e, errReleaseMoved) && releaseRetries[checkpoint.Step] < 2 {
+						saveErr := checkpoint.record(ctx, s, c, committedCell)
+						release()
+						if saveErr != nil {
+							return AutonomousSolveResult{}, saveErr
+						}
+						releaseRetries[checkpoint.Step]++
+						continue
+					}
+					incompleteReason = e.Error()
+				}
+			}
 			if incompleteReason == "" {
 				assessTurn(hasChanges)
 			}
@@ -540,6 +555,11 @@ func (s *Service) solveCaseBySteps(
 				if integ.fatalErr != nil {
 					release()
 					return AutonomousSolveResult{}, integ.fatalErr
+				}
+				if integ.moved && releaseRetries[checkpoint.Step] < 2 {
+					release()
+					releaseRetries[checkpoint.Step]++
+					continue
 				}
 				if integ.incompleteMsg != "" {
 					release()
