@@ -441,6 +441,7 @@ public class Settings implements EntryPoint {
         if (selected) opt.setAttribute("selected", "");
         add(opt, "div", headline).setAttribute("slot", "headline");
         select.appendChild(opt);
+        if (selected) setFieldValue(select, val);
         return opt;
     }
 

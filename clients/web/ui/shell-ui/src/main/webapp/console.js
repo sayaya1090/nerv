@@ -3562,7 +3562,34 @@
     panelUpdated = new Set();
     panelMoved = new Set();
     if (typeof captureFormBaselines === "function") captureFormBaselines($("nerv-view"), false);
+    if (typeof syncMd3InitialValues === "function") syncMd3InitialValues($("nerv-view"));
     observeMetricPops(document, shouldAnimateMetrics);
+  }
+
+  // CASE-NERV-1395: Ensure all md-outlined-select / md-outlined-text-field / md-switch controls
+  // synchronize their initial value/selected properties even when upgraded asynchronously.
+  function syncMd3InitialValues(rootEl) {
+    if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
+    for (const sel of rootEl.querySelectorAll("md-outlined-select")) {
+      if (sel.dataset.md3UserEdited === "1") continue;
+      const opt = sel.querySelector("md-select-option[selected]");
+      if (opt) {
+        const want = opt.getAttribute("value") ?? "";
+        if (String(sel.value ?? "") !== want) {
+          sel.value = want;
+          if (sel.getAttribute("value") !== want) sel.setAttribute("value", want);
+        }
+      }
+    }
+    for (const tf of rootEl.querySelectorAll("md-outlined-text-field[value]")) {
+      if (tf.dataset.md3UserEdited === "1") continue;
+      const attrVal = tf.getAttribute("value");
+      if (attrVal && !tf.value) tf.value = attrVal;
+    }
+    for (const sw of rootEl.querySelectorAll("md-switch[selected]")) {
+      if (sw.dataset.md3UserEdited === "1") continue;
+      if (!sw.selected) sw.selected = true;
+    }
   }
 
   // CASE-NERV-482 / CASE-NERV-502: Route Leave -> Screen-Aware Shimmer Skeleton Enter -> Content Stagger Enter & Error Recovery

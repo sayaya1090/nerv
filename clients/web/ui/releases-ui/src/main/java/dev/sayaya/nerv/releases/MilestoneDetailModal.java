@@ -360,6 +360,7 @@ final class MilestoneDetailModal {
                     mdSelectOption(stSel, sid, sid, sid.equals(stageId));
                 }
                 mdSelectOption(stSel, "", Labels.t("releases.prop.stageGlobal", "공통 (전체)"), stageId == null || stageId.isEmpty());
+                setFieldValue(stSel, stageId == null ? "" : stageId);
                 if (editable) {
                     stSel.addEventListener("change", evt -> {
                         JSONObject p = new JSONObject();

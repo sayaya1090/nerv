@@ -2010,11 +2010,17 @@ md-outlined-select.dock-seat[hidden],
 }
 @layer responsive {
 
+@media (min-width: 761px) {
+  body:not(.dock-side-right):not(.dock-collapsed) .desk {
+    padding-bottom: calc(var(--nerv-dock-clearance, 96px) + env(safe-area-inset-bottom));
+  }
+}
 @media (max-width: 760px) {
   html {
     scroll-padding-bottom: calc(var(--nerv-dock-clearance, 152px) + env(safe-area-inset-bottom));
   }
-  .desk {
+  .desk,
+  #nerv-view {
     padding-bottom: calc(var(--nerv-dock-clearance, 152px) + env(safe-area-inset-bottom));
   }
   md-outlined-select.workspace-picker {

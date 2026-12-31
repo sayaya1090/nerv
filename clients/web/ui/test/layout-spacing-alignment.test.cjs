@@ -60,7 +60,7 @@ test('CASE-NERV-532: main card grid, form grid, release pipeline columns, and hu
   const releasesCss = readCss('30-releases.css');
 
   assert.match(baseCss, /#nerv-view\s*\{[^}]*minmax\(min\(100%,\s*440px\),\s*1fr\)/s, '#nerv-view card min width should be expanded to 440px');
-  assert.match(settingsCss, /\.form-grid\s*\{[^}]*minmax\(min\(100%,\s*340px\),\s*1fr\)/s, '.form-grid field min width should be expanded to 340px');
+  assert.match(baseCss, /\.form-grid\s*\{[^}]*minmax\(min\(100%,\s*340px\),\s*1fr\)/s, '.form-grid field min width should be expanded to 340px');
   assert.match(releasesCss, /\.rel-pipe-col\s*\{[^}]*max-width:\s*640px;/s, '.rel-pipe-col max-width should expand to 640px');
   assert.match(releasesCss, /\.rel-pipe-plan-col\s*\{[^}]*max-width:\s*640px;/s, '.rel-pipe-plan-col max-width should expand to 640px');
 

@@ -208,98 +208,7 @@ md-filter-chip.issue-bulk-mode-chip {
 }
 }
 @layer components {
-.form-panel summary.form-summary::-webkit-details-marker,
-.attach-doc-panel summary.form-summary::-webkit-details-marker {
-  display: none;
-}
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
-  gap: var(--nerv-space-3, 12px) var(--nerv-space-4, 16px);
-  margin-top: var(--nerv-footer-gap, 14px);
-  align-items: center;
-}
-.connector-workflows-body > .form-grid {
-  align-items: start;
-}
-.form-grid md-outlined-text-field,
-.form-grid md-outlined-select {
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
-  --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
-}
-md-outlined-select,
-md-filled-select,
-md-select-option {
-  white-space: nowrap;
-}
-md-outlined-select,
-md-filled-select,
-md-outlined-text-field {
-  max-width: 100%;
-  min-width: 0;
-}
-md-select-option [slot="headline"] {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-md-outlined-select::part(menu),
-md-filled-select::part(menu) {
-  min-width: max(var(--__menu-min-width, 100%), min(max-content, 92vw));
-  max-width: min(92vw, 760px);
-}
-.form-grid .form-span-full {
-  grid-column: 1 / -1;
-}
-@media (min-width: 760px) {
-  .form-grid .form-span-2 {
-    grid-column: span 2;
-  }
-}
-.form-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: var(--nerv-footer-gap, 14px);
-}
-.session-suggest {
-  position: relative;
-  min-width: 0;
-}
-.form-grid .session-suggest {
-  width: 100%;
-}
-.session-suggest-field {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
-}
-.session-suggest-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  max-height: 280px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  z-index: 40;
-  padding: 6px;
-  background: var(--md-sys-color-surface-container-high);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-small);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.session-suggest-menu[hidden] {
-  display: none !important;
-}
+/* Shared .form-grid, .form-actions, MD3 field bounds & .session-suggest* live in core 01b-base-controls.css (CASE-NERV-1395) */
 .session-suggest-option {
   appearance: none;
   border: none;
@@ -987,6 +896,10 @@ md-icon-button.chat-retry-btn {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
   padding: 14px;
   border-radius: var(--md-sys-shape-corner-medium, 12px);
   border: 1px solid var(--md-sys-color-outline-variant);
@@ -1109,6 +1022,14 @@ md-icon-button.chat-retry-btn {
   flex-direction: column;
   gap: 8px;
   margin-top: 4px;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+}
+.settings-cap-providers md-outlined-select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 .settings-cap-preview-panel {
   display: flex;
@@ -1156,7 +1077,10 @@ md-icon-button.chat-retry-btn {
 @media (max-width: 720px) {
   .pkg-admin-grid,
   .settings-cap-list {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-cap-header {
+    align-items: center;
   }
   .pkg-admin-actions,
   .settings-cap-preview-actions {

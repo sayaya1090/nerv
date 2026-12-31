@@ -195,7 +195,7 @@
   flex: 1 1 180px;
   min-width: 0;
   max-width: 100%;
-  --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-medium, 12px);
+  --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-small, 4px);
   --md-outlined-text-field-top-space: 10px;
   --md-outlined-text-field-bottom-space: 10px;
 }
@@ -205,7 +205,7 @@
   max-width: 100%;
   height: var(--nerv-ctrl-touch, 44px);
   min-height: var(--nerv-ctrl-touch, 44px);
-  --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-medium, 12px);
+  --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-small, 4px);
   --md-outlined-select-text-field-top-space: 10px;
   --md-outlined-select-text-field-bottom-space: 10px;
   --md-outlined-field-top-space: 10px;
@@ -236,7 +236,7 @@
   font-weight: 600;
   background: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary);
-  border-radius: var(--md-sys-shape-corner-full, 999px);
+  border-radius: var(--md-sys-shape-corner-small, 4px);
 }
 .work-create-menu summary::-webkit-details-marker { display: none; }
 .work-create-menu summary::after { border-color: currentColor; }
