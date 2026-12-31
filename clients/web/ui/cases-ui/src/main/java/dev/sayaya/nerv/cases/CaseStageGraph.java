@@ -184,7 +184,7 @@ final class CaseStageGraph {
         for (CaseStepItem st : steps) {
             if ("done".equals(st.status)) doneCount++;
             else if ("in_progress".equals(st.status)) runningCount++;
-            else if ("failed".equals(st.status)) failedCount++;
+            else if ("failed".equals(st.status) || "blocked".equals(st.status)) failedCount++;
         }
         boolean hasActiveOrFailed = runningCount > 0 || failedCount > 0;
         if (!steps.isEmpty()) {
@@ -250,6 +250,10 @@ final class CaseStageGraph {
                     tone = "error";
                     badge = Labels.t("cases.s019", "실패");
                     dotLabel = "!";
+                } else if ("blocked".equals(st.status)) {
+                    tone = "error";
+                    badge = Labels.t("cases.progress.blocked", "차단");
+                    dotLabel = "!";
                 } else if ("skipped".equals(st.status)) {
                     tone = "neutral";
                     badge = Labels.t("cases.s068", "중단됨");
@@ -260,7 +264,7 @@ final class CaseStageGraph {
                     dotLabel = String.valueOf(i + 1);
                 }
                 boolean isCurrent = "in_progress".equals(st.status);
-                boolean isFailed = "failed".equals(st.status);
+                boolean isFailed = "failed".equals(st.status) || "blocked".equals(st.status);
                 boolean isCompact = "done".equals(st.status) && hasActiveOrFailed;
 
                 HTMLElement item = add(timeline, "li", "");
