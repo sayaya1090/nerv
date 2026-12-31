@@ -23844,6 +23844,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           (inq.request_id && m.requestId === inq.request_id) ||
           (!isMidTurnReply && inq.run_id && m.liveRunId === inq.run_id);
         const user = paged && !inq.question ? null : thread.find(m => m.role === "user" && matches(m));
+        if (!user && paged && !inq.question && typeof inq.historyKey === "string" && inq.historyKey.startsWith("a")) {
+          const pairedQKey = "q" + inq.historyKey.slice(1);
+          const pageState = typeof dockPages !== "undefined" ? dockPages.get(id) : null;
+          if (pageState?.rank?.has(pairedQKey)) {
+            const pairedUser = thread.find(m => m.role === "user" && !m.historyKey && matches(m));
+            if (pairedUser) {
+              pairedUser.historyKey = pairedQKey;
+              pairedUser.completedRunId = inq.run_id || pairedUser.completedRunId;
+              if (!pairedUser.inquiryId) pairedUser.inquiryId = inq.inquiry_id;
+              if (!pairedUser.createdAt && (inq.created_at || inq.asked_at)) {
+                pairedUser.createdAt = inq.created_at || inq.asked_at;
+              }
+            }
+          }
+        }
         if (user) {
           if (paged) {
             user.historyKey = inq.historyKey;
@@ -24809,6 +24824,120 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return result.then(async data => data?.dock_index ? {...data, baseline:await baseline} : data);
   }
 
+  function isDockMessageInFlight(msg, thread) {
+    if (!msg) return false;
+    if (msg.pending || msg.liveRunId) return true;
+    if (msg.role === "user" && msg.requestId) {
+      return thread.some(a => a.role === "assistant" && a.requestId === msg.requestId && (a.pending || a.liveRunId));
+    }
+    return false;
+  }
+
+  function bindDockLocalKeysFromIndex(id, state) {
+    const thread = dockMessagesBySeat[id];
+    if (!Array.isArray(thread) || !thread.length || !state?.index?.length || !state.rank) return false;
+    let bound = false;
+    const byReq = new Map();
+    for (const entry of state.index) {
+      if (entry?.r && typeof entry.k === "string" && entry.k.length > 1) {
+        byReq.set(entry.r, entry.k);
+      }
+    }
+    if (!byReq.size) return false;
+    for (const msg of thread) {
+      if (!msg || msg.historyKey || !msg.requestId) continue;
+      const aKey = byReq.get(msg.requestId);
+      if (!aKey) continue;
+      if (msg.role === "assistant" && state.rank.has(aKey)) {
+        msg.historyKey = aKey;
+        bound = true;
+      } else if (msg.role === "user") {
+        const qKey = "q" + aKey.slice(1);
+        if (state.rank.has(qKey)) {
+          msg.historyKey = qKey;
+          bound = true;
+        }
+      }
+    }
+    return bound;
+  }
+
+  function sortDockThreadByServerRank(thread, state) {
+    if (!Array.isArray(thread) || thread.length <= 1 || !state?.rank) return false;
+    const rankMap = state.rank;
+    const origIdx = new Map();
+    const rankedTs = [];
+    for (let i = 0; i < thread.length; i++) {
+      const m = thread[i];
+      origIdx.set(m, i);
+      if (m?.historyKey && rankMap.has(m.historyKey)) {
+        const ts = Date.parse(m.createdAt || "");
+        if (Number.isFinite(ts)) rankedTs.push({ rank: rankMap.get(m.historyKey), ts });
+      }
+    }
+    const siblingRank = (msg) => {
+      const targetRole = msg.role === "user" ? "assistant" : "user";
+      const sib = thread.find(other =>
+        other !== msg && other.role === targetRole && other.historyKey && rankMap.has(other.historyKey) &&
+        ((msg.requestId && other.requestId === msg.requestId) || (msg.inquiryId && other.inquiryId === msg.inquiryId))
+      );
+      return sib ? rankMap.get(sib.historyKey) : null;
+    };
+    const keyOf = (msg) => {
+      if (msg?.historyKey && rankMap.has(msg.historyKey)) {
+        return rankMap.get(msg.historyKey);
+      }
+      if (isDockMessageInFlight(msg, thread)) {
+        return Number.MAX_SAFE_INTEGER;
+      }
+      const sibR = siblingRank(msg);
+      if (sibR !== null) {
+        return msg.role === "user" ? sibR - 0.5 : sibR + 0.5;
+      }
+      const ts = Date.parse(msg?.createdAt || "");
+      if (Number.isFinite(ts) && rankedTs.length) {
+        let minLater = Infinity;
+        for (const item of rankedTs) {
+          if (item.ts > ts && item.rank < minLater) minLater = item.rank;
+        }
+        if (Number.isFinite(minLater)) return minLater - 0.25;
+      }
+      return Number.MAX_SAFE_INTEGER - 1;
+    };
+    const before = thread.slice();
+    thread.sort((a, b) => {
+      const diff = keyOf(a) - keyOf(b);
+      return diff !== 0 ? diff : (origIdx.get(a) - origIdx.get(b));
+    });
+    for (let i = 0; i < thread.length; i++) {
+      if (thread[i] !== before[i]) return true;
+    }
+    return false;
+  }
+
+  function reconcileDockDomOrder(id, thread, { older = false, stick = false } = {}) {
+    const box = $("dock-messages");
+    if (!box || id !== dockSeatId) return;
+    const height = box.scrollHeight, top = box.scrollTop;
+    withDockScrollGuard(() => {
+      box.querySelector(".dock-empty")?.remove();
+      let next = null;
+      for (let i = thread.length - 1; i >= 0; i--) {
+        const msg = thread[i];
+        let el = msg._el;
+        if (!el || msg._historyDirty) {
+          el?.remove();
+          el = buildDockMessageNode(msg);
+          msg._historyDirty = false;
+        }
+        if (el.parentNode !== box || el.nextSibling !== next) box.insertBefore(el, next);
+        next = el;
+      }
+      if (older) box.scrollTop = top + box.scrollHeight - height;
+    });
+    if (stick) scrollDockToBottom(true);
+  }
+
   function syncDockIndex(data, preferred) {
     const visible = new Set(dockSeats.map(s => s.seat_id));
     for (const id of dockPages.keys()) {
@@ -24849,6 +24978,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         state.loaded.delete(key);
         state.pending.delete(key);
       }
+      bindDockLocalKeysFromIndex(id, state);
+      const orderChanged = sortDockThreadByServerRank(thread, state);
+      if (orderChanged && id === dockSeatId && dockOpen) {
+        reconcileDockDomOrder(id, thread, { older: false, stick: dockPinnedToBottom });
+      }
       for (const entry of index) {
         const fresh = !state.seen.has(entry.k);
         if (fresh) {
@@ -24870,9 +25004,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function insertDockPage(id, state, rows, older) {
-    const box = $("dock-messages");
     const thread = getDockMessages(id);
-    const height = box.scrollHeight, top = box.scrollTop;
     const stick = !older && dockPinnedToBottom;
     const changed = [];
     for (const {k,v,inquiry} of rows) {
@@ -24882,26 +25014,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     if (!changed.length) return;
     hydrateDockSeatHistory({[id]:changed}, null, !older, true);
-    const rank = msg => state.rank.get(msg.historyKey) ?? Number.MAX_SAFE_INTEGER;
-    thread.sort((a,b) => rank(a)-rank(b));
-    withDockScrollGuard(() => {
-      box.querySelector(".dock-empty")?.remove();
-      let next = null;
-      for (let i=thread.length-1; i>=0; i--) {
-        const msg = thread[i];
-        let el = msg._el;
-        if (!el || msg._historyDirty) {
-          el?.remove();
-          el = buildDockMessageNode(msg);
-          msg._historyDirty = false;
-        }
-        if (el.parentNode !== box || el.nextSibling !== next) box.insertBefore(el,next);
-        next = el;
-      }
-      if (older) box.scrollTop = top + box.scrollHeight - height;
-    });
+    bindDockLocalKeysFromIndex(id, state);
+    sortDockThreadByServerRank(thread, state);
+    reconcileDockDomOrder(id, thread, { older, stick });
     updateDockHeaderCounts();
-    if (stick) scrollDockToBottom(true);
   }
 
   async function loadDockPage(older = false) {
@@ -30375,7 +30491,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!box) return;
     const paged = typeof dockPages !== "undefined" && dockPages.has(dockSeatId);
     if (paged && !dockOpen) return;
-    if (paged) loadDockPage();
+    if (paged) {
+      const pageState = dockPages.get(dockSeatId);
+      if (pageState) {
+        if (typeof bindDockLocalKeysFromIndex === "function") bindDockLocalKeysFromIndex(dockSeatId, pageState);
+        if (typeof sortDockThreadByServerRank === "function") sortDockThreadByServerRank(messages, pageState);
+      }
+      loadDockPage();
+    }
     const seatChanged = dockRenderedSeatId !== dockSeatId;
     dockRenderedSeatId = dockSeatId;
     const shouldStickToBottom = forceBottom || seatChanged || dockPinnedToBottom;
@@ -31886,6 +32009,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             pendingMsg.changeTarget = res.change_target || ctxPayload.focused_id || "";
           }
           replaceDockMessage(targetSeatId, pendingMsg);
+          const completedDockState = dockPages.get(targetSeatId);
+          if (completedDockState) {
+            bindDockLocalKeysFromIndex(targetSeatId, completedDockState);
+            if (sortDockThreadByServerRank(thread, completedDockState) && dockSeatId === targetSeatId && dockOpen) {
+              reconcileDockDomOrder(targetSeatId, thread, { older: false, stick: dockPinnedToBottom });
+            }
+          }
           if (dockSeatId === targetSeatId && pendingMsg.uiCommands) {
             maybeExecuteDockUICommands(pendingMsg, ctxPayload.path);
           }
@@ -31922,6 +32052,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           pendingMsg.createdAt = new Date().toISOString();
           pendingMsg.text = classified.text;
           replaceDockMessage(targetSeatId, pendingMsg);
+          const completedDockState = dockPages.get(targetSeatId);
+          if (completedDockState) {
+            bindDockLocalKeysFromIndex(targetSeatId, completedDockState);
+            if (sortDockThreadByServerRank(thread, completedDockState) && dockSeatId === targetSeatId && dockOpen) {
+              reconcileDockDomOrder(targetSeatId, thread, { older: false, stick: dockPinnedToBottom });
+            }
+          }
         } finally {
           if (currentEpoch === epoch) {
             emitDockBusy();
