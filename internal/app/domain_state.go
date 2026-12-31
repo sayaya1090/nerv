@@ -115,6 +115,7 @@ func newSecurityAndCacheState() securityAndCacheState {
 // connectorState encapsulates external connector registrations, sync locks,
 // backfill watermarks, and zone-scoped issue caches.
 type connectorState struct {
+	connectorRevision uint64
 	connectors        map[string]port.ExternalConnector
 	backfillMu        sync.Mutex
 	backfillAfter     map[string]string
@@ -168,10 +169,13 @@ type releaseState struct {
 // seatRuntimeState encapsulates live interactive question channels,
 // runtime/UI-guide notification hooks, and specialized session statistics.
 type seatRuntimeState struct {
-	liveQuestions      sync.Map // decision ID -> *liveQuestion
-	runtimeNotifyMu    sync.Mutex
-	runtimeNotifyHooks []func(zone.Zone)
-	uiGuideHooks       []func(UIGuideEvent)
-	guidePending       sync.Map // command ID -> chan GuideResult
-	specializedStats   port.SpecializedSessionStatsProvider
+	liveQuestions       sync.Map // decision ID -> *liveQuestion
+	runtimeNotifyMu     sync.Mutex
+	runtimeNotifyHooks  []func(zone.Zone)
+	uiGuideHooks        []func(UIGuideEvent)
+	guidePending        sync.Map // command ID -> chan GuideResult
+	pluginGuideMu       sync.RWMutex
+	pluginGuideProvider PluginGuideProvider
+	pluginGuideAudit    []PluginGuideAuditRecord
+	specializedStats    port.SpecializedSessionStatsProvider
 }

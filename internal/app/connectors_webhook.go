@@ -21,6 +21,13 @@ import (
 // HandleExternalWebhook verifies HMAC-SHA256 webhook authenticity, enforces timestamp freshness & delivery-ID/payload
 // replay deduplication, and ingests the resulting Issue / PR Thin Governance Envelopes.
 func (s *Service) HandleExternalWebhook(ctx context.Context, name string, headers map[string]string, body []byte) (SyncSummary, error) {
+	return s.HandleExternalWebhookWithPRNotify(ctx, name, headers, body, nil)
+}
+
+// HandleExternalWebhookWithPRNotify dispatches a display hint after verified
+// ingestion commits, before unrelated issue closures or back-merge work.
+func (s *Service) HandleExternalWebhookWithPRNotify(ctx context.Context, name string, headers map[string]string, body []byte, notify func(SyncSummary)) (SyncSummary, error) {
+	rev := s.ConnectorRevision()
 	conn, err := s.resolveConnector(name)
 	if err != nil {
 		return SyncSummary{}, err
@@ -53,6 +60,13 @@ func (s *Service) HandleExternalWebhook(ctx context.Context, name string, header
 	}
 	if cErr := commitReplay(); cErr != nil {
 		return SyncSummary{}, cErr
+	}
+	if src, ok := conn.(port.PullRequestChangeSource); ok && s.ConnectorRevision() == rev {
+		sum.Changes = src.PullRequestChanges(headers, body)
+		sum.Revision = rev
+		if notify != nil && len(sum.Changes) != 0 {
+			notify(sum)
+		}
 	}
 	if conn.Provider() == "github" && conn.Zone() == zone.Secure {
 		s.wakeBackMerge(ctx, conn.Name(), webhookHeaderCI(headers, "X-GitHub-Event"), body)

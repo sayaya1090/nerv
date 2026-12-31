@@ -1,6 +1,6 @@
 # 외부 플러그인 실행기 v1 · #1313
 
-[SDK](plugin-sdk.md)로 만든 배포본을 [매니페스트 계약](external-plugin-v1.md)에 따라 검증한다. 기본 설정에서는 외부 패키지를 읽지 않는다.
+직접 구현 또는 [SDK](plugin-sdk.md)로 만든 배포본을 [매니페스트 계약](external-plugin-v1.md)에 따라 검증한다. 기본 설정에서는 외부 패키지를 읽지 않는다.
 
 ## 등록과 회수
 
@@ -28,7 +28,7 @@
 
 각 GET read 및 선택 POST command에서 노드, secure 구역, 공간, 기능, 제공자, 설치 버전과 승인 상태를 검사한다. 호스트는 SDK에 공간 ID·이름과 승인된 경우에만 해당 공간 업무의 ID·제목·상태를 전달한다. 명령 응답의 요청 ID를 대조하고 커밋 직전 다시 검사한다. plugin.data.write는 자체 네임스페이스에만 허용하며 저장된 JSON은 1 MiB로 제한한다.
 
-호출마다 별도 자식 프로세스에서 wazero 인터프리터를 실행한다. WASI 게스트에는 환경 변수, 호스트 파일, 소켓, 인증 정보와 내장 콜백을 제공하지 않는다. 모듈 최대 16 MiB, 선형 메모리 64 MiB, 입력·출력 각 256 KiB, 제한 시간 2초, 패키지·공간당 동시 2건, 프로세스 전체 작업 슬롯 8개다. 초과 요청은 429, 비정상 종료·시간 초과·잘못된 응답은 503으로 처리하고 해당 공간의 실행 승인을 회수한다. CPU 제한은 경과 시간 기준이다. Go의 GOMEMLIMIT 128 MiB는 GC 목표이며 OS 수준의 RSS 상한이나 명령어 수 계량은 제공하지 않는다.
+호출마다 별도 자식 프로세스에서 wazero 인터프리터를 실행한다. WASI 게스트에는 환경 변수, 호스트 파일, 소켓, 인증 정보와 내장 콜백을 제공하지 않는다. 모듈 최대 16 MiB, 선형 메모리 64 MiB, 입력·출력 각 256 KiB, 제한 시간 2초, 패키지·공간당 동시 2건, 프로세스 전체 작업 슬롯 8개다. 초과 요청은 429, 비정상 종료·시간 초과·잘못된 응답은 503으로 처리하고 해당 공간의 실행 승인을 회수한다. 2초는 자식 실행의 경과 시간 기준이다. Go의 GOMEMLIMIT 128 MiB는 GC 목표이며 OS 수준의 RSS 상한이나 명령어 수 계량은 제공하지 않는다.
 
 화면은 `/plugins/{id}`에서 sandbox allow-scripts iframe으로만 마운트한다. frame.html에는 카탈로그 리비전과 iframe 요청이 필요하다. 모듈 쿠키는 정확한 경로와 쿼리에 15초 동안만 유효하다. CSP는 직접 fetch를 차단한다. 셸은 전용 MessagePort로 승인된 read·command만 중계하고 capability.updated에 따라 화면과 채널을 정리한다.
 
@@ -39,3 +39,12 @@
 ## 회귀 검사
 
 `go test -count=1 ./internal/adapter/pluginruntime ./cmd/nerv-web ./internal/adapter/web -run 'Test(WorkerIsolation|ExternalCatalog|ExternalPlugin)$'`으로 확인한다. Go와 Node.js가 필요하다. UI 테스트 의존성과 Playwright Chromium을 준비하면 `NERV_PLUGIN_BROWSER=1`로 실제 프레임 검사도 실행한다. 기존 패키지 격리 CI의 --matrix 단계는 이 검사를 포함한다.
+
+## 두 버전을 인수하는 순서
+
+[관리 API](plugin-management.md)의 actions와 revision을 매 단계 다시 읽는다. [결합도 예제](org-coupling.md)처럼 먼저 빈 목록에서 기동하고 1.0.0을 등록한다. allow와 install 후 공간 A에만 enable한다. 공간 B와 open에서 거부를 확인한다. 1.0.0의 신뢰 항목을 유지하며 1.1.0을 추가해 update하고 다시 승인한다. rollback으로 직전 스냅샷을 대조한다. install·update·rollback·remove는 각각 preview와 확인값으로 확정한다.
+
+disable, 노드 deny, 신뢰 항목 철회는 각각 독립 조건으로 검사한다. 복구마다 다시 승인하고 제거 후 재기동한다. [인수표](plugin-acceptance.md)에 등록 시 기동 검사와 실제 read 실패를 구분한다. 503은 단계, 배포본 해시, 경과 시간과 자식 CPU 시간, race 계측 여부를 함께 기록한다. 두 시간의 차이만으로 원인을 단정하거나 제한을 늘리지 않는다.
+## 플러그인 자체 UI 가이드 (`ui.guide` v1)
+
+플러그인이 자체 화면 가이드를 제공하려면 manifest에 `ui.guide` 계약(`schema_version: 1`, `file: "guide.json"`)을 선언하고 번들에 `guide.json`을 함께 패키징한다. 호스트는 워크스페이스별 설치·승인·버전을 검증해 `nerv_system_guide`에서 가이드를 동적으로 발견하고, `nerv_ui_guide` 요청을 격리된 iframe(`sdk/plugin/ui.js`)으로 중계한다. 플러그인은 자기 화면 안에서만 강조·스크롤·안내·비민감 필드 채우기를 수행하며 사용자 편집 필드 덮어쓰기(`dirty`), 민감 필드 입력(`forbidden`), 자동 저장·제출은 차단된다. 개발·회귀 검증은 독립 테스트 호스트(`sdk/plugin/test-host.cjs`)와 예제(`sdk/example/ui.js`, `sdk/example/ui.test.cjs`), 브라우저 테스트(`clients/web/ui/test/plugin-ui-guide-browser.cjs`)로 분리 실행한다.

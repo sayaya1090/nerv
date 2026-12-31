@@ -53,10 +53,17 @@ test('CASE-NERV-455 / CASE-NERV-1126: planRelease starts immediate non-blocking 
 
   const shellKo = readJson('shell-ui/src/main/i18n/language.ko.json');
   const shellEn = readJson('shell-ui/src/main/i18n/language.en.json');
-  for (const k of ['shell.progress.plan_merge_title', 'shell.progress.plan_title', 'shell.progress.plan_saving', 'shell.progress.plan_phase_save', 'shell.progress.plan_phase_merge', 'shell.progress.plan_verifying', 'shell.progress.plan_recovered']) {
+  for (const k of ['shell.progress.plan_merge_title', 'shell.progress.plan_title', 'shell.progress.plan_saving', 'shell.progress.plan_phase_save', 'shell.progress.plan_phase_merge', 'shell.progress.plan_verifying', 'shell.progress.plan_recovered', 'shell.progress.plan_to_background', 'shell.progress.plan_bg_hint']) {
     assert.ok(shellKo[k], `KO shell-ui i18n missing ${k}`);
     assert.ok(shellEn[k], `EN shell-ui i18n missing ${k}`);
   }
+  // CASE-NERV-1457: mobile release progress dialog (<= 720px)
+  const drawerCss = read('shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css');
+  assert.match(indexHtml, /id="release-plan-progress-dialog"[^>]*role="dialog"[^>]*aria-modal="true"/, 'index.html should mount #release-plan-progress-dialog');
+  assert.match(bgOpsJs, /function isMobileReleaseDialogViewport\(/, '08-confirm-and-toast.js should gate mobile dialog by <= 720px');
+  assert.match(bgOpsJs, /function renderReleasePlanProgressDialog\(/, '08-confirm-and-toast.js should render #release-plan-progress-dialog');
+  assert.match(bgOpsJs, /function moveReleasePlanDialogToBackground\(/, '08-confirm-and-toast.js should allow switching mobile dialog to background');
+  assert.match(drawerCss, /\.release-plan-progress-dialog\s*\{/, '18-domain-hubs-and-drawers.css should style .release-plan-progress-dialog');
 });
 
 test('CASE-NERV-625: ReleasePlanForm wires #new-rel-branch with auto-sync to version and sends release_branch/base_branch', () => {

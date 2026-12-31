@@ -1729,8 +1729,55 @@ md-filter-chip.workload-range-btn {
   background: color-mix(in srgb, var(--md-sys-color-tertiary, #7c3aed) 13%, transparent);
   color: var(--md-sys-color-tertiary, #7c3aed);
 }
-/* CASE-NERV-1205: Unified companion order banner & /companions card reorder controls */
+/* CASE-NERV-1454: Shared /cost screen layout & .scheduler-grid in core console.css so cold-start /cost never falls back to 1-column block layout */
+#nerv-view[data-screen="cost"] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.scheduler-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+  margin-top: 12px;
+  align-items: stretch;
+}
+.scheduler-grid > [data-panel-key],
+.scheduler-grid md-outlined-card,
+.scheduler-grid md-filled-card,
+.scheduler-grid .subcard {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.scheduler-grid md-outlined-card > footer,
+.scheduler-grid md-filled-card > footer,
+.scheduler-grid .subcard > footer {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+/* CASE-NERV-1205 / CASE-NERV-1451: Unified companion order banner & /companions full-span section headings */
+.seat-node-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+.seat-node-heading h2 {
+  margin: 0;
+  font-size: var(--md-sys-typescale-title-medium-size);
+}
 .companion-order-banner {
+  grid-column: 1 / -1;
+  width: 100%;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;

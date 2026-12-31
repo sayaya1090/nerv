@@ -1,0 +1,67 @@
+# 플러그인 인수표 · 개발자와 Release QA
+
+[전담자](../AGENT_COLLABORATION.md)가 제출한 커밋과 실제 변경 파일, 빌드 입력을 고정한다. QA는 같은 후보와 배포본 해시를 대조하고 격리 환경에서 독립 실행한다. 다음 표는 #1432 인수 목표다. 현재 v1에서 지원하지 않는 서비스 검사는 미지원으로 남긴다. 지원 주장의 근거로 합산하지 않는다.
+
+## 상태별 검사
+
+공통 회귀 목록을 먼저 고정한다. 기동·인증, 공간 A/B 전환과 secure/open 경계, 업무 목록·권한, 기능 카탈로그와 메뉴·직접 URL, 무관한 패키지 조회를 포함한다. 매 행에서 같은 코어 바이너리와 공통 목록을 사용하고 결과를 따로 저장한다.
+
+| 확인 | 준비 | 공통 회귀 외에 확인할 결과 |
+|---|---|---|
+| ☐ 최초 미설치 | 플러그인 소스·설치본·기존 설정이 없는 별도 깨끗한 환경에서 코어 빌드·기동 | 관련 메뉴·라우트 없음, 직접 호출 차단, 무관한 기능 정상 |
+| ☐ 설치·활성 | 정확한 서명과 버전·해시 확인, 공간 A만 승인 | 실제 배포본의 고유 계산·화면·연동, 허용한 쓰기만 반영, B와 open 거부. 변조·미승인도 별도 검사 |
+| ☐ 비활성·회수 | 진행 중 요청에서 승인 철회, 재승인 전 재호출 | 지연 응답·쓰기 폐기, 세션·프레임·포트 정리, 타 공간 영향 없음 |
+| ☐ 장애 | 기동 실패, 시간·용량 초과, 잘못된 응답을 각각 유도 | 실패 격리와 무관한 플러그인 정상, 승인 상태와 복구 기록 |
+| ☐ 교체·롤백 | 두 버전 유지, 영향 미리보기·확정, 재승인 | 구버전 호출 차단, 데이터 복사·직전 스냅샷 복원, 신뢰 철회 시 복원 거부 |
+| ☐ 설치 후 제거 | 실제 설치 이력이 있는 공간에서 제거 후 재기동 | 메뉴·구독·작업·호출 참조와 승인 없음. 보존 데이터와 실행 잔재 구별 |
+| ☐ 의존 변화 | 필수 0·1·복수, 비호환·순환, 선택 누락, 대체 공급자 주입 | 차단·자동 연결·명시 선택, 기본 기능 유지, 교체 후 이전 세대 거부. 이벤트 재전송에도 쓰기 1회, 해제 뒤 전달 0회 |
+| ☐ 독립 호스트 | [직접 구현과 SDK](protocol-demo.md)의 동일 벡터, 실제 대상 배포본도 별도 실행 | NERV와 다른 호스트에서 같은 배포본의 결과 대조. Python 메시지 시험은 별도 기록 |
+
+## 재현과 CI 판정
+
+저장소 루트에서 Go 1.26, Node 24, Python 3, UI 테스트의 잠금 파일에 맞춘 Playwright와 Chromium을 준비한다. [두 버전 명령](org-coupling.md)과 [공통 벡터](protocol-demo.md)를 실행한 뒤 다음을 대조한다.
+
+```sh
+set -eu
+git rev-parse HEAD
+go run ./cmd/nerv-plugin-check < docs/onboarding/examples/ext-audit.json
+node docs/onboarding/check-examples.cjs < clients/web/ui/shell-ui/src/main/webapp/js/24-setup-wizard-model.js
+python3 scripts/verify-plugin-sdk.py --browser
+NERV_PLUGIN_BROWSER=1 go test -count=1 -v ./internal/adapter/pluginruntime ./cmd/nerv-web ./internal/adapter/web -run 'Test(WorkerIsolation|ExternalCatalog|ExternalPlugin)$'
+go test -race -count=1 -p 1 -parallel 1 ./sdk/... ./cmd/nerv-plugin ./cmd/nerv-plugin-check ./internal/arch
+```
+
+- 현재 [ci.yml](../../.github/workflows/ci.yml)은 `main`·`release/**` 대상 PR의 경로를 판정한다. `examples/ext-org-coupling/`, `sdk/`, `cmd/nerv-plugin/`, 외부 등록·실행기, 지정한 app/web 연동 파일과 브라우저 준비·CI 설정 변경은 `org-coupling`을 요구한다. 예를 들어 SDK 변경은 두 배포본과 integration을 모두 실행한다. 일반 코어 PR은 관련 Go 패키지 검사와 플러그인 자체 검사를 분리한다. 문서 경로만으로는 이 예제 검사가 자동 실행되지 않는다.
+- 현재 `pr-gate`는 필수 작업의 성공을 요구한다. `workflow_dispatch`는 경로와 관계없이 결합도 검사를 실행한다. [패키지 격리 스크립트](../../scripts/verify-package-isolation.py)의 `--matrix`는 위 세 호스트 테스트를 포함해 실제 통과 이름을 대조한다.
+- #1432 제안에서는 플러그인·관련 계약·실행기 변경과 릴리즈마다 최초 미설치, 설치 활성, 제거 후 결과를 분리한다. 예상 작업과 테스트 이름을 실제 로그와 비교한다. **필수 실패·누락·건너뜀·취소·실행 0건은 인수 차단**이다. 최초 실패와 연쇄 미실행을 구별하고 수정 후 영향 범위 전체를 다시 실행한다.
+
+## 복사용 증빙
+
+동일한 파일 규칙으로 생성물·벤더를 제외한다. 예를 들어 두 시점에서 `git ls-files 'internal/adapter/connector/github*.go'`로 목록을 얻고 새 미추적 파일도 더해 `wc -l`로 구현과 테스트를 분리한다. 테스트는 `go test -json -count=1 -p 1 -parallel 1`에 동일한 패키지·필터를 붙여 상위 테스트 이름과 패키지 Elapsed를 기록한다. 하위 테스트와 패키지 시간을 중복 합산하지 않는다. [실제 이관 비교](org-coupling.md)를 참고한다.
+
+```text
+대상 / 담당 / QA / 시각 / 로컬 격리·원격 CI·운영 구분 =
+기준 SHA → 후보 SHA / 변경 트리 식별자 / 충돌 =
+OS·도구·CPU·병렬도·race·예열·반복 / 실행 명령·로그 =
+코어 바이너리 SHA-256 / 플러그인 ID·버전 / manifest·artifact SHA-256 / 서명 결과 =
+파일 범위 / 코어 구현·테스트 LOC 전→후 / 플러그인 구현·테스트 LOC 전→후 =
+기존 테스트 이름 → 새 위치·이름 / 유지·이관·분할·신규·삭제 사유와 각 건수 =
+코어·플러그인별 전→후 실행 건수·초 / 빌드 시간 포함 여부 =
+상태별 공통·고유·독립 검사명 / 예상·실행·통과·실패·skip·취소·미실행·초 =
+실제 입력·기대·관측 / 합성·실제 호출 / 최초 실패·복구 / 잔여 위험 =
+CI 필터·필수 작업·실행 링크 / 별도 운영 승인·배포 ID·관측·복구 증빙 =
+```
+
+## 격리 기록 예 · #1436
+
+후보 `fdb305c00cbc69ac7df9f03de64270aabf2d1a74`에서 Go 1.26.4 darwin/arm64, Node 24.4.1로 [결합도 명령](org-coupling.md)을 실행했다. `TestCouplingLifecycle` 1건 통과(1.94초). 아래 값은 해당 실행의 SHA-256이다. 재빌드한 코어는 다시 식별한다.
+
+```text
+core.test 09786cfc166f7ac5a382ec0e29878b5aef77ab30dc6f2e2659b2105a64328c59
+1.0.0 manifest 81052ed74e1c1962a69ec2563b500d531dcf40927cbe3728118cef2d0a5c9d1c
+1.0.0 artifact 2ebc6e0b83466ecb3e05357fff3b7297471023a709f6015617bcff416ecb2418
+1.1.0 manifest 6f9a27c2daffe6345e5bf2dc0b7a902b27f766ab01ee3c1e69877c3de3729348
+1.1.0 artifact 9e14e9b584779da5686c3fe40b79d8cea71ada898fe800f0d119a376f527de99
+```
+
+이 예에서 서비스 의존 전환, 제거 후 재기동 전체 회귀, 원격 CI와 운영 배포는 미검증이다. 운영 결과는 별도 승인과 대상 환경의 실행 기록이 있을 때만 기입한다.

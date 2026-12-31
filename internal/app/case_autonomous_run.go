@@ -874,7 +874,7 @@ func (s *Service) solveConsultationAttempt(ctx context.Context, c *caseflow.Case
 			return AutonomousSolveResult{}, err
 		}
 		result := AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: session, Mode: "consult", Output: turn.Findings, ResultingHillState: turn.ResultingHillState, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}
-		if turn.AwaitingRemotePeer || turn.ResultingHillState == caseflow.BlockedOnDecision || turn.ResultingHillState == caseflow.Closed {
+		if (c.VerificationTarget != nil && turn.ResultingHillState == caseflow.Verified) || turn.AwaitingRemotePeer || turn.ResultingHillState == caseflow.BlockedOnDecision || turn.ResultingHillState == caseflow.Closed {
 			return result, nil
 		}
 		// A hold or failed prerequisite takes precedence over completion judgment.

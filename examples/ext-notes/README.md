@@ -16,6 +16,7 @@ do
   "$work/nerv-plugin" init "$dir" ext-notes
   cp examples/ext-notes/main.go.tmpl "$dir/main.go"
   cp examples/ext-notes/ui.js "$dir/ui.js"
+  cp examples/ext-notes/ui.test.cjs "$dir/ui.test.cjs"
   node -e '
     const fs = require("node:fs");
     const [file, version] = process.argv.slice(1);

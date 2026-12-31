@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"slices"
 	"strconv"
@@ -23,6 +24,10 @@ const (
 )
 
 type releaseExternalSnapshot struct {
+	Revision       uint64
+	Generation     uint64
+	Workspace      string
+	SourceZone     zone.Zone
 	TagBlocker     string
 	Fingerprint    string
 	FetchedAt      time.Time
@@ -35,11 +40,14 @@ type releaseExternalSnapshot struct {
 }
 
 type releaseExternalTarget struct {
-	Release  delivery.Release
-	Archived bool
+	revision, generation uint64
+	Release              delivery.Release
+	Archived             bool
 }
 
 type releaseExternalCache struct {
+	generations       map[string]uint64
+	updates           map[string]*prUpdateQueue
 	mu                sync.Mutex
 	ttl               time.Duration
 	entries           map[string]releaseExternalSnapshot
@@ -52,6 +60,8 @@ func newReleaseExternalCache(ttl time.Duration) *releaseExternalCache {
 		ttl = defaultReleaseExternalCacheTTL
 	}
 	return &releaseExternalCache{
+		generations:       make(map[string]uint64),
+		updates:           make(map[string]*prUpdateQueue),
 		ttl:               ttl,
 		entries:           make(map[string]releaseExternalSnapshot),
 		inflight:          make(map[string]bool),
@@ -85,6 +95,8 @@ func releaseExternalCacheKey(z zone.Zone, releaseID string) string {
 
 func releaseExternalFingerprint(rel delivery.Release, archived bool) string {
 	var b strings.Builder
+	scope, _ := json.Marshal([]any{rel.Zone, rel.WorkspaceID, rel.TargetRepoID, rel.EffectiveBaseBranch(), rel.PinnedPRs})
+	b.Write(scope)
 	b.WriteString(string(rel.State))
 	b.WriteByte('|')
 	if archived {
@@ -150,7 +162,7 @@ func releaseExternalProbes(rel delivery.Release, archived bool) (wantCI, wantPR,
 
 func (s *Server) fetchReleaseExternalSnapshot(ctx context.Context, z zone.Zone, target releaseExternalTarget, preloaded map[string]*caseflow.Case) releaseExternalSnapshot {
 	rel := target.Release
-	snap := releaseExternalSnapshot{
+	snap := releaseExternalSnapshot{Revision: target.revision, Generation: target.generation, Workspace: rel.WorkspaceID, SourceZone: rel.Zone,
 		Fingerprint:   releaseExternalFingerprint(rel, target.Archived),
 		FetchedAt:     time.Now().UTC(),
 		IncludedCases: slices.Clone(rel.IncludedCases),
@@ -260,6 +272,7 @@ func (s *Server) invalidateReleaseExternalCacheForCase(caseID string) {
 	for k, entry := range s.releaseExtCache.entries {
 		if releaseExternalSnapshotReferencesCase(entry, cid) {
 			entry.FetchedAt = time.Time{}
+			s.releaseExtCache.generations[k]++
 			s.releaseExtCache.entries[k] = entry
 		}
 	}
@@ -275,6 +288,7 @@ func (s *Server) invalidateReleaseExternalCache(releaseID string) {
 	if id == "" {
 		for k, entry := range s.releaseExtCache.entries {
 			entry.FetchedAt = time.Time{}
+			s.releaseExtCache.generations[k]++
 			s.releaseExtCache.entries[k] = entry
 		}
 		return
@@ -283,6 +297,7 @@ func (s *Server) invalidateReleaseExternalCache(releaseID string) {
 		k := releaseExternalCacheKey(z, id)
 		if entry, ok := s.releaseExtCache.entries[k]; ok {
 			entry.FetchedAt = time.Time{}
+			s.releaseExtCache.generations[k]++
 			s.releaseExtCache.entries[k] = entry
 		}
 	}
@@ -313,6 +328,7 @@ func (s *Server) updateReleaseExternalCIReport(releaseID string, rep *delivery.R
 			entry.CIReport = rep
 		}
 		entry.FetchedAt = time.Time{}
+		s.releaseExtCache.generations[k]++
 		s.releaseExtCache.entries[k] = entry
 	}
 }
@@ -327,7 +343,7 @@ func (s *Server) cachedReleaseExternalCIReport(releaseID string) *delivery.Relea
 	}
 	s.releaseExtCache.mu.Lock()
 	defer s.releaseExtCache.mu.Unlock()
-	if entry, ok := s.releaseExtCache.entries[releaseExternalCacheKey(zone.Secure, id)]; ok && entry.CIReport != nil {
+	if entry, ok := s.releaseExtCache.entries[releaseExternalCacheKey(zone.Secure, id)]; ok && entry.Revision == s.svc.ConnectorRevision() && entry.CIReport != nil {
 		return entry.CIReport
 	}
 	return nil
@@ -352,6 +368,7 @@ func (s *Server) resolveReleaseExternalSnapshots(
 	now := time.Now().UTC()
 	var toFetch []releaseExternalTarget
 
+	rev := s.svc.ConnectorRevision()
 	cache.mu.Lock()
 	for _, t := range targets {
 		wantCI, wantPR, wantGitOps, wantCanary := releaseExternalProbes(t.Release, t.Archived)
@@ -361,6 +378,11 @@ func (s *Server) resolveReleaseExternalSnapshots(
 		key := releaseExternalCacheKey(z, t.Release.ReleaseID)
 		fp := releaseExternalFingerprint(t.Release, t.Archived)
 		entry, ok := cache.entries[key]
+		if ok && (entry.Revision != rev || entry.Workspace != t.Release.WorkspaceID || entry.SourceZone != "" && entry.SourceZone != t.Release.Zone) {
+			delete(cache.entries, key)
+			ok = false
+		}
+		t.revision = rev
 		effectiveTTL := cache.ttl
 		if ok && releaseExternalSnapshotHasPendingPRMergeable(entry) && pendingPRMergeableCacheTTL < effectiveTTL {
 			effectiveTTL = pendingPRMergeableCacheTTL
@@ -372,6 +394,10 @@ func (s *Server) resolveReleaseExternalSnapshots(
 		if asyncMode && !forceRefresh && ok {
 			// Stale-while-revalidate: serve stale snapshot immediately while refreshing in background.
 			result[t.Release.ReleaseID] = entry
+		}
+		if !asyncMode || forceRefresh {
+			cache.generations[key]++
+			t.generation = cache.generations[key]
 		}
 		toFetch = append(toFetch, t)
 	}
@@ -390,7 +416,15 @@ func (s *Server) resolveReleaseExternalSnapshots(
 	fetched := s.fetchReleaseExternalBatch(ctx, z, toFetch, preloaded)
 	cache.mu.Lock()
 	for id, snap := range fetched {
-		cache.entries[releaseExternalCacheKey(z, id)] = snap
+		key := releaseExternalCacheKey(z, id)
+		if snap.Revision != s.svc.ConnectorRevision() {
+			continue
+		}
+		if cache.generations[key] == snap.Generation {
+			cache.entries[key] = snap
+		} else if latest, ok := cache.entries[key]; ok && latest.Revision == snap.Revision && latest.Fingerprint == snap.Fingerprint {
+			snap.PRReport = latest.PRReport
+		}
 		result[id] = snap
 	}
 	cache.mu.Unlock()
@@ -440,6 +474,13 @@ func (s *Server) triggerAsyncReleaseExternalRefresh(
 			continue
 		}
 		cache.inflight[key] = true
+		// Mark the cold scope before scheduling work. A verified event may
+		// arrive while the first batch is waiting on unrelated external probes.
+		if _, ok := cache.entries[key]; !ok {
+			cache.entries[key] = releaseExternalSnapshot{Revision: t.revision, Workspace: t.Release.WorkspaceID, SourceZone: t.Release.Zone, Fingerprint: releaseExternalFingerprint(t.Release, t.Archived), IncludedCases: slices.Clone(t.Release.IncludedCases)}
+		}
+		cache.generations[key]++
+		t.generation = cache.generations[key]
 		pending = append(pending, t)
 	}
 	cache.mu.Unlock()
@@ -475,7 +516,12 @@ func (s *Server) triggerAsyncReleaseExternalRefresh(
 		}
 		cache.mu.Lock()
 		for id, snap := range fetched {
-			cache.entries[releaseExternalCacheKey(z, id)] = snap
+			key := releaseExternalCacheKey(z, id)
+			if cache.generations[key] != snap.Generation || snap.Revision != s.svc.ConnectorRevision() {
+				delete(fetched, id)
+				continue
+			}
+			cache.entries[key] = snap
 		}
 		cache.mu.Unlock()
 		for _, t := range pending {
@@ -487,6 +533,8 @@ func (s *Server) triggerAsyncReleaseExternalRefresh(
 			relCopy.TestSchedule = slices.Clone(t.Release.TestSchedule)
 			s.reconcileReleaseCIAndPromote(ctx, &relCopy, snap.CIReport, z)
 		}
-		s.notifyReleaseCI(z)
+		if len(fetched) > 0 {
+			s.notifyReleaseCI(z)
+		}
 	}()
 }

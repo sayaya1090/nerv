@@ -347,11 +347,18 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semant
   ]);
   assert.deepEqual(Array.from(ordered, r => r.id), ['fail', 'blk', 'act', 'done']);
 
-  // 3. Signals slot precedes workloads slot, which precedes overview slot; flow KPI section rendered on /work/runs; duplicate activeWork suppressed when hasWorkloads
-  const idxSignalsSlot = dashJs.indexOf('dataset.dashSlot = "signals"');
+  // 3. CASE-NERV-1445: workloads slot precedes signals slot, which directly precedes overview slot; flow KPI section rendered on /work/runs; duplicate activeWork suppressed when hasWorkloads
+  const idxTopbarSlot = dashJs.indexOf('dataset.dashSlot = "topbar"');
   const idxWorkloadsSlot = dashJs.indexOf('dataset.dashSlot = "workloads"');
+  const idxSignalsSlot = dashJs.indexOf('dataset.dashSlot = "signals"');
   const idxOverviewSlot = dashJs.indexOf('dataset.dashSlot = "overview"');
-  assert.ok(idxSignalsSlot > 0 && idxWorkloadsSlot > idxSignalsSlot && idxOverviewSlot > idxWorkloadsSlot, 'signals slot must precede workloads slot and overview slot');
+  const idxDetailsSlot = dashJs.indexOf('dataset.dashSlot = "details"');
+  const idxExtensionsSlot = dashJs.indexOf('dataset.dashSlot = "extensions"');
+  assert.ok(
+    idxTopbarSlot > 0 && idxWorkloadsSlot > idxTopbarSlot && idxSignalsSlot > idxWorkloadsSlot
+      && idxOverviewSlot > idxSignalsSlot && idxDetailsSlot > idxOverviewSlot && idxExtensionsSlot > idxDetailsSlot,
+    'CASE-NERV-1445: dashboard slots must follow topbar -> workloads -> signals -> overview -> details -> extensions'
+  );
   assert.match(dashJs, /dash-box dash-flow/);
   assert.match(dashJs, /metric\.dataset\.tone\s*=\s*tone/);
   assert.match(dashJs, /if \((?:list \|\| )?hasWorkloads\)\s*\{\s*if \(detailsSlot\) detailsSlot\.replaceChildren\(\);/);

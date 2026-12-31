@@ -190,7 +190,9 @@ final class InboxProposalEditor {
                 HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
                 opt.setAttribute("value", sId);
                 if (sId.equals(curSeat)) opt.setAttribute("selected", "");
-                add(opt, "div", sId).setAttribute("slot", "headline");
+                String seatLabel = seatDisplayName(payload, sId);
+                add(opt, "div", seatLabel).setAttribute("slot", "headline");
+                if (!seatLabel.equals(sId)) opt.title = sId;
                 seatSel.appendChild(opt);
             }
             setFieldValue(seatSel, curSeat);
@@ -348,8 +350,10 @@ final class InboxProposalEditor {
                     noRelChip.className = "badge case-proposal-summary-chip is-muted";
                 }
                 if (!s.isEmpty()) {
-                    HTMLElement seatChip = add(summaryChips, "span", s);
+                    String seatChipLabel = seatDisplayName(payload, s);
+                    HTMLElement seatChip = add(summaryChips, "span", seatChipLabel);
                     seatChip.className = "badge case-proposal-summary-chip";
+                    if (!seatChipLabel.equals(s)) seatChip.title = s;
                 }
                 if (!p.isEmpty()) {
                     HTMLElement projChip = add(summaryChips, "span", projectNameById.getOrDefault(p, p));

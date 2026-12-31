@@ -100,11 +100,14 @@ func validAccess(m Manifest) bool {
 	if !slices.Contains(m.Extensions, "api.read") || !slices.Contains(m.Permissions, "workspace.read") {
 		return false
 	}
-	allowed := []string{"api.read", "ui.iframe", "api.command"}
+	if slices.Contains(m.Extensions, "ui.guide") && !slices.Contains(m.Extensions, "ui.iframe") {
+		return false
+	}
+	allowed := []string{"api.read", "ui.iframe", "ui.guide", "api.command"}
 	permissions := []string{"workspace.read", "case.read", "plugin.data.write"}
 	if slices.Contains(m.Permissions, CouplingRead) {
 		return m.Installation == "workspace" && m.DataVersion == 1 && len(m.Permissions) == 2 &&
-			subset(m.Extensions, []string{"api.read", "ui.iframe"})
+			subset(m.Extensions, []string{"api.read", "ui.iframe", "ui.guide"})
 	}
 	return subset(m.Extensions, allowed) && subset(m.Permissions, permissions) &&
 		slices.Contains(m.Extensions, "api.command") == slices.Contains(m.Permissions, "plugin.data.write")

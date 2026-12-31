@@ -232,10 +232,41 @@ async function runScenario(browser, viewport) {
       })
     );
   });
+  const isMobile = viewport.width <= 720;
+  const dialog = page.locator('#release-plan-progress-dialog');
   await page.waitForFunction(() => document.querySelector('#release-plan-progress-banner')?.classList.contains('is-running'));
   assert.match(await banner.innerText(), /1\/2 단계/);
   assert.equal(await banner.locator('md-linear-progress[indeterminate]').count(), 1);
   assert.equal(await page.evaluate(() => Array.from(window.__nervBgOps.map.values()).filter((o) => o.targetId === 'REL-MERGE-1').length), 1, 'single unified bg-op (no duplicate entry)');
+
+  if (isMobile) {
+    // CASE-NERV-1457: mobile (<= 720px) shows centered progress dialog immediately with focus & aria-live
+    await dialog.waitFor({ state: 'visible' });
+    assert.match(await dialog.innerText(), /1\/2 단계/);
+    assert.equal(await dialog.locator('md-linear-progress[indeterminate]').count(), 1);
+    assert.equal(await page.locator('#release-plan-dialog-msg').getAttribute('aria-live'), 'polite');
+    await page.waitForFunction(() => Boolean(document.activeElement && document.querySelector('#release-plan-progress-dialog')?.contains(document.activeElement)), { timeout: 3000 });
+    for (const [lg, theme, expectedBgBtn] of [['ko', 'dark', '백그라운드로 전환'], ['ko', 'light', '백그라운드로 전환'], ['en', 'dark', 'Run in background'], ['en', 'light', 'Run in background']]) {
+      await page.evaluate(({ lg, theme }) => {
+        if (typeof window.NervConsole?.setLang === 'function') window.NervConsole.setLang(lg);
+        if (typeof window.NervConsole?.setTheme === 'function') window.NervConsole.setTheme(theme);
+        else document.documentElement.dataset.theme = theme;
+      }, { lg, theme });
+      await page.waitForFunction(expected => document.documentElement.lang === expected, lg, { timeout: 5000 });
+      await page.evaluate(() => window.__nervBgOps?.update?.('plan_release:REL-MERGE-1', {}));
+      await page.waitForTimeout(60);
+      assert.equal((await page.locator('#release-plan-dialog-bg-btn').innerText()).trim(), expectedBgBtn);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, `no overflow on mobile ${lg}/${theme}`);
+    }
+    await page.evaluate(() => {
+      if (typeof window.NervConsole?.setLang === 'function') window.NervConsole.setLang('ko');
+    });
+    await page.waitForFunction(() => document.documentElement.lang === 'ko', { timeout: 5000 });
+    await page.evaluate(() => window.__nervBgOps?.update?.('plan_release:REL-MERGE-1', {}));
+    await page.waitForTimeout(60);
+  } else {
+    assert.equal(await dialog.isVisible(), false, 'desktop (> 720px) must keep top banner/popover and hide mobile dialog');
+  }
 
   // Emit merge_release_prs progress -> transitions to determinate phase 2
   if (activeSocket) {
@@ -255,9 +286,17 @@ async function runScenario(browser, viewport) {
     });
     assert.match(await banner.innerText(), /2\/2 단계/);
     assert.match(await banner.innerText(), /2\/4/);
+    if (isMobile) {
+      assert.match(await dialog.innerText(), /2\/2 단계/);
+      assert.match(await dialog.innerText(), /2\/4/);
+      // Switch to background on mobile -> dialog closes without cancelling the op
+      await page.locator('#release-plan-dialog-bg-btn').click();
+      await page.waitForFunction(() => document.querySelector('#release-plan-progress-dialog')?.hidden === true);
+    }
   }
   state.pendingPostResolve();
   await page.waitForFunction(() => document.querySelector('#release-plan-progress-banner')?.classList.contains('is-done'));
+  assert.equal(await dialog.isVisible(), false, 'dialog must remain hidden after completion');
   assert.match(await banner.innerText(), /PR 자동 병합: PR 2건 자동 병합 완료/);
   assert.equal(state.postCalls.length, 1);
 
@@ -278,11 +317,17 @@ async function runScenario(browser, viewport) {
   });
   await page.waitForFunction(() => document.querySelector('#release-plan-progress-banner')?.classList.contains('is-running'));
   assert.equal(await banner.locator('md-linear-progress[indeterminate]').count(), 1);
+  if (isMobile) {
+    await dialog.waitFor({ state: 'visible' });
+    // Escape moves running dialog to background without cancelling
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.querySelector('#release-plan-progress-dialog')?.hidden === true);
+  }
   state.pendingPostResolve();
   await page.waitForFunction(() => document.querySelector('#release-plan-progress-banner')?.classList.contains('is-done'));
   assert.equal(state.postCalls.length, 1);
 
-  // 4. Failure (400) -> error banner with cause + draft preserved on edit + retry succeeds
+  // 4. Failure (400) -> error banner/dialog with cause + draft preserved on edit + retry succeeds
   state.mode = 'fail_400';
   state.postCalls = [];
   await page.evaluate(() => {
@@ -298,20 +343,34 @@ async function runScenario(browser, viewport) {
   });
   await page.waitForFunction(() => document.querySelector('#release-plan-progress-banner')?.classList.contains('is-error'));
   assert.match(await banner.innerText(), /invalid release version format/);
-  await page.locator('#release-plan-edit-draft-btn').click();
-  await page.locator('#new-rel-id').waitFor();
-  assert.equal(await page.evaluate(() => document.querySelector('#new-rel-id')?.value), 'REL-FAIL-1');
-  assert.equal(await page.evaluate(() => document.querySelector('#new-rel-title')?.value), 'Preserved Draft Title');
-  assert.equal(await page.evaluate(() => document.querySelector('#new-rel-auto-merge')?.checked), false);
+  if (isMobile) {
+    await dialog.waitFor({ state: 'visible' });
+    assert.match(await dialog.innerText(), /invalid release version format/);
+    // Retry directly from mobile error dialog -> succeeds & auto-closes dialog
+    state.mode = 'delay_ok';
+    state.pendingPostResolve = null;
+    await page.locator('#release-plan-dialog-retry-btn').click();
+    await page.waitForFunction(() => document.querySelector('#release-plan-progress-dialog')?.classList.contains('is-running'));
+    assert.equal(state.postCalls.length, 2);
+    state.pendingPostResolve();
+    await page.waitForFunction(() => document.querySelector('#release-plan-progress-banner')?.classList.contains('is-done'));
+    await page.waitForFunction(() => document.querySelector('#release-plan-progress-dialog')?.hidden === true);
+  } else {
+    await page.locator('#release-plan-edit-draft-btn').click();
+    await page.locator('#new-rel-id').waitFor();
+    assert.equal(await page.evaluate(() => document.querySelector('#new-rel-id')?.value), 'REL-FAIL-1');
+    assert.equal(await page.evaluate(() => document.querySelector('#new-rel-title')?.value), 'Preserved Draft Title');
+    assert.equal(await page.evaluate(() => document.querySelector('#new-rel-auto-merge')?.checked), false);
 
-  // Click retry -> succeeds with 1 retry POST
-  state.mode = 'delay_ok';
-  state.pendingPostResolve = null;
-  await page.locator('#release-plan-retry-btn').click();
-  await page.waitForFunction(() => document.querySelector('#release-plan-progress-banner')?.classList.contains('is-running'));
-  assert.equal(state.postCalls.length, 2);
-  state.pendingPostResolve();
-  await page.waitForFunction(() => document.querySelector('#release-plan-progress-banner')?.classList.contains('is-done'));
+    // Click retry -> succeeds with 1 retry POST
+    state.mode = 'delay_ok';
+    state.pendingPostResolve = null;
+    await page.locator('#release-plan-retry-btn').click();
+    await page.waitForFunction(() => document.querySelector('#release-plan-progress-banner')?.classList.contains('is-running'));
+    assert.equal(state.postCalls.length, 2);
+    state.pendingPostResolve();
+    await page.waitForFunction(() => document.querySelector('#release-plan-progress-banner')?.classList.contains('is-done'));
+  }
 
   // 5. Lost/aborted response -> re-query by release_id finds saved plan and marks recovered without duplicate POST
   state.mode = 'lost_saved';

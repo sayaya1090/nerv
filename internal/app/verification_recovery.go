@@ -26,14 +26,15 @@ const maxVerificationResumes = 2
 // A case-stream CAS reserves the turn before launching the goroutine. Time
 // alone never expires a live reservation, including a slow remote turn.
 type verificationAttempt struct {
-	Triage  bool `json:",omitempty"`
-	Node    string
-	PID     int
-	Scope   string
-	Session string
-	Retry   int
-	RunID   string
-	End     string
+	WaitScope string `json:",omitempty"`
+	Triage    bool   `json:",omitempty"`
+	Node      string
+	PID       int
+	Scope     string
+	Session   string
+	Retry     int
+	RunID     string
+	End       string
 }
 
 func (a verificationAttempt) owned() (bool, error) {
@@ -77,7 +78,7 @@ func latestVerificationAttempt(events []ledger.Event) (verificationAttempt, erro
 	return verificationAttempt{}, nil
 }
 
-func (s *Service) recordVerificationAttempt(ctx context.Context, c *caseflow.Case, events []ledger.Event, a verificationAttempt) error {
+func (s *Service) recordVerificationAttempt(ctx context.Context, c *caseflow.Case, events []ledger.Event, a verificationAttempt, updates ...ledger.Event) error {
 	if len(events) == 0 {
 		return ErrInvalidReleaseState
 	}
@@ -85,18 +86,21 @@ func (s *Service) recordVerificationAttempt(ctx context.Context, c *caseflow.Cas
 	if err != nil {
 		return err
 	}
-	return s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq, ledger.Event{Type: ledger.CaseRetryUpdated, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "verification"}, Data: data})
+	return s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq, append(updates, ledger.Event{Type: ledger.CaseRetryUpdated, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "verification"}, Data: data})...)
 }
 
 type verificationAttemptKey struct{}
 
-func (s *Service) launchVerification(ctx context.Context, c *caseflow.Case, events []ledger.Event, r delivery.Release, m delivery.TestMilestone, retry int, prompt string, triage bool) error {
+func (s *Service) launchVerification(ctx context.Context, c *caseflow.Case, events []ledger.Event, r delivery.Release, m delivery.TestMilestone, retry int, prompt string, triage bool, updates ...ledger.Event) error {
 	node, err := os.Hostname()
 	if err != nil {
 		return err
 	}
 	a := verificationAttempt{Triage: triage, Node: node, PID: os.Getpid(), Session: c.AssignedSession, Scope: verificationPlan(r, m), Retry: retry}
-	if err := s.recordVerificationAttempt(ctx, c, events, a); err != nil {
+	if waitingOnMilestones(m) {
+		a.WaitScope = m.VerificationHold.Scope
+	}
+		if err := s.recordVerificationAttempt(ctx, c, events, a, updates...); err != nil {
 		return err
 	}
 	go func() {
@@ -145,12 +149,20 @@ func (s *Service) launchVerification(ctx context.Context, c *caseflow.Case, even
 	return nil
 }
 
-func verificationStopped(c *caseflow.Case, events []ledger.Event) bool {
+func verificationHeld(c *caseflow.Case, events []ledger.Event) bool {
 	if c.Aborted || c.Interrupted || (c.State != caseflow.Investigating && c.State != caseflow.Coordinating && c.State != caseflow.AtRisk) || hasUnresolvedBlockingDecision(c) || operatorHold(c, events) != "" || c.RemoteHandoff != nil {
 		return true
 	}
+	return false
+}
+
+func verificationStopped(c *caseflow.Case, events []ledger.Event) bool {
+	return verificationHeld(c, events) || verificationPeersPending(events)
+}
+
+func verificationPeersPending(events []ledger.Event) bool {
 	for _, p := range CasePeerWork(events) {
-		if p.Status != "returned" || p.ResumePending {
+		if (p.Status != "returned" && p.Status != "delivered") || p.ResumePending {
 			return true
 		}
 	}
@@ -183,7 +195,7 @@ func (s *Service) verificationResumeSeat(ctx context.Context, c *caseflow.Case, 
 	if current != a || a.End != "" {
 		return archetype.Seat{}, ErrInvalidReleaseState
 	}
-	if verificationStopped(c, events) || c.VerificationTarget == nil || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived {
+	if verificationHeld(c, events) || c.VerificationTarget == nil || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived {
 		return archetype.Seat{}, ErrInvalidReleaseState
 	}
 	rels, err := s.ListReleases(ctx, c.Zone)
@@ -209,14 +221,24 @@ func (s *Service) verificationResumeSeat(ctx context.Context, c *caseflow.Case, 
 		if m.MilestoneID != t.MilestoneID {
 			continue
 		}
-		if a.Triage && m.VerificationHold != nil {
+		if m.VerificationHold != nil && a.WaitScope == "" {
 			return archetype.Seat{}, errOperatorHold
 		}
-		if m.Status != delivery.MilestoneRunning || verificationPlan(r, m) != a.Scope || m.OwnerSeat != c.AssignedSeat || a.Session != c.AssignedSession {
+		if a.WaitScope != "" && (!prerequisitesReady(r, m) || a.WaitScope != m.VerificationHold.Scope) {
+			return archetype.Seat{}, ErrInvalidReleaseState
+		}
+		if (m.Status != delivery.MilestoneRunning && a.WaitScope == "") || verificationPlan(r, m) != a.Scope || m.OwnerSeat != c.AssignedSeat || a.Session != c.AssignedSession {
 			return archetype.Seat{}, ErrInvalidReleaseState
 		}
 		if err := checkVerificationBinding(r, m, c.ID, t); err != nil {
 			return archetype.Seat{}, err
+		}
+		peers, err := s.verificationPeers(ctx, c, events, r, a)
+		if err != nil {
+			return archetype.Seat{}, err
+		}
+		if peers.wait || peers.reason != "" || len(peers.updates) > 0 {
+			return archetype.Seat{}, ErrInvalidReleaseState
 		}
 		_, seat, err := s.pickVerificationSeatForRelease(ctx, r, m)
 		if err != nil {
@@ -238,10 +260,13 @@ func (s *Service) verificationResumeSeat(ctx context.Context, c *caseflow.Case, 
 
 // Fail closed on a partial directory read or an unreadable run record.
 // The normal dashboard listing intentionally tolerates these errors.
-func (s *Service) verificationBusy(id string) (bool, error) {
+func (s *Service) verificationBusy(id string, peerIDs ...string) (bool, error) {
+	matches := func(info ActiveRunInfo) bool {
+		return info.CaseID == id || slices.Contains(peerIDs, info.RunID) || slices.Contains(peerIDs, info.TaskID)
+	}
 	s.activeRunsMu.Lock()
 	for _, entry := range s.activeRuns {
-		if entry.info.CaseID == id {
+		if matches(entry.info) {
 			s.activeRunsMu.Unlock()
 			return true, nil
 		}
@@ -273,7 +298,7 @@ func (s *Service) verificationBusy(id string) (bool, error) {
 		if rec.RunID == "" {
 			return false, errors.New("incomplete active run")
 		}
-		if rec.CaseID == id && (rec.OwnerPID <= 0 || isProcessAlive(rec.OwnerPID)) {
+		if matches(rec.ActiveRunInfo) && (rec.OwnerPID <= 0 || isProcessAlive(rec.OwnerPID)) {
 			return true, nil
 		}
 	}
@@ -298,7 +323,7 @@ func (s *Service) RecoverAgentVerifications(ctx context.Context) error {
 				continue
 			}
 			if !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
-				return m.StageID == deploy.StageID && m.Mode == delivery.MilestoneModeAgentAuto && m.Status == delivery.MilestonePending && m.VerificationCaseID == ""
+				return m.StageID == deploy.StageID && m.Mode == delivery.MilestoneModeAgentAuto && (m.Status == delivery.MilestonePending && m.VerificationCaseID == "" || m.Status == delivery.MilestoneRunning && m.VerificationCaseID != "")
 			}) {
 				continue
 			}
@@ -388,7 +413,7 @@ func (s *Service) recoverVerification(ctx context.Context, r delivery.Release, m
 	if err := s.checkZoneAllowedByTier(r.Zone); err != nil {
 		return err
 	}
-	if len(events) == 0 || c.VerificationTarget == nil || c.Zone != r.Zone || c.WorkspaceID != r.WorkspaceID || verificationStopped(c, events) || s.GetCaseArchive(c.ID, r.Zone, c.Zone).Archived {
+	if len(events) == 0 || c.VerificationTarget == nil || c.Zone != r.Zone || c.WorkspaceID != r.WorkspaceID || verificationHeld(c, events) || s.GetCaseArchive(c.ID, r.Zone, c.Zone).Archived {
 		return nil
 	}
 	if archived, err := s.verificationArchived(r, c.ID); err != nil || archived {
@@ -412,6 +437,10 @@ func (s *Service) recoverVerification(ctx context.Context, r delivery.Release, m
 	}
 	if m.VerificationRecovery != "" {
 		return s.verificationInbox(ctx, c, events, m.VerificationRecovery)
+	}
+	peers, err := s.verificationPeers(ctx, c, events, r, a)
+	if err != nil || peers.wait {
+		return err
 	}
 	last := events[len(events)-1].TS
 	s.inquiryMu.Lock()
@@ -465,19 +494,28 @@ func (s *Service) recoverVerification(ctx context.Context, r delivery.Release, m
 		}
 		return nil
 	}
-	// A hold is never a crashed attempt. Only replay a fully journaled
-	// submission made against this exact hold before a restart.
+	// A hold is not a crash. Only a scope-bound prerequisite wait may
+	// schedule a new judgment. Existing journaled verdicts take priority.
 	if m.Status == delivery.MilestoneBlocked {
+		if waitingOnMilestones(m) && !prerequisitesReady(r, m) {
+			return nil
+		}
 		if save := pendingVerification(events); save != nil && save.Scope == verificationScope(r, m) {
 			_, err := s.savePendingVerification(ctx, c, save)
 			return err
 		}
+		return s.resumeWaitingVerification(ctx, c, events, r, m, a, steps)
+	}
+	if m.Status == delivery.MilestoneRunning && m.VerificationHold != nil {
 		return nil
 	}
 	if a.End == "cancelled" && m.Status == delivery.MilestoneRunning {
 		return fail("검증 실행 취소")
 	}
-	if save := pendingVerification(events); save != nil && remainingVerificationTodos(steps) == 0 {
+	if peers.reason != "" && m.Status == delivery.MilestoneRunning {
+		return fail(peers.reason)
+	}
+	if save := pendingVerification(events); save != nil && remainingVerificationTodos(steps) == 0 && !verificationStopped(c, events) {
 		saved, err := s.savePendingVerification(ctx, c, save)
 		if err != nil || saved || m.Status == delivery.MilestonePassed {
 			return err
@@ -513,7 +551,7 @@ func (s *Service) recoverVerification(ctx context.Context, r delivery.Release, m
 		return fail("동시 실행 방지를 위한 원장 잠금 미지원")
 	}
 	prompt := remainingVerificationPrompt(r, m, steps)
-	return s.launchVerification(ctx, c, events, r, m, a.Retry+1, prompt, a.Triage)
+	return s.launchVerification(ctx, c, events, r, m, a.Retry+1, prompt, a.Triage, peers.updates...)
 }
 
 func hasUncheckedItems(m delivery.TestMilestone) bool {
@@ -570,7 +608,7 @@ func (s *Service) blockVerification(ctx context.Context, c *caseflow.Case, event
 		if err != nil {
 			return err
 		}
-		if verificationStopped(fresh, evs) || len(events) != len(evs) || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived {
+		if verificationHeld(fresh, evs) || len(events) != len(evs) || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived {
 			return nil
 		}
 		current.TestSchedule[i].Status = delivery.MilestoneFailed

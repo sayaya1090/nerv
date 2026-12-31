@@ -230,15 +230,46 @@
     };
   }
 
+  let guideOverlaySession = null;
+
+  function guidePrefersReducedMotion() {
+    return typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  function destroyGuideOverlaySession() {
+    if (!guideOverlaySession) return;
+    const prev = guideOverlaySession;
+    guideOverlaySession = null;
+    if (prev.root && prev.root.isConnected) prev.root.remove();
+  }
+
   function showGuideOverlay(el, opts = {}) {
-    hideGuideOverlay();
+    const canReuseSession = Boolean(
+      guideOverlaySession &&
+      guideOverlaySession.root?.isConnected &&
+      guideOverlaySession.hole?.isConnected &&
+      guideOverlaySession.card?.isConnected
+    );
+    if (canReuseSession) {
+      if (typeof guideOverlaySession.detachStep === "function") {
+        guideOverlaySession.detachStep("next");
+      }
+    } else {
+      hideGuideOverlay();
+    }
     const target = revealAndCheckVisible(el);
-    if (!target) return Promise.resolve("next");
+    if (!target) {
+      destroyGuideOverlaySession();
+      return Promise.resolve("next");
+    }
     const style = opts.style || "coachmark";
     const initRect = target.getBoundingClientRect();
     const scrollBlock = initRect.height > window.innerHeight * 0.7 ? "start" : "center";
     target.scrollIntoView({behavior: "auto", block: scrollBlock, inline: "nearest"});
     if (style === "pulse") {
+      destroyGuideOverlaySession();
       guidePulseClass(target, "dock-highlight", 2400);
       return Promise.resolve("next");
     }
@@ -255,18 +286,62 @@
       const stepIndex = Number(opts.stepIndex || 1);
       const isSeq = stepTotal > 1;
       const isLast = stepIndex >= stepTotal;
+      const reducedMotion = guidePrefersReducedMotion();
 
-      const root = document.createElement("div");
-      root.className = `guide-overlay-root style-${style}`;
-      root.setAttribute("role", "dialog");
+      let root;
+      let hole;
+      let card;
+      const reused = Boolean(canReuseSession && guideOverlaySession);
+      if (reused) {
+        root = guideOverlaySession.root;
+        hole = guideOverlaySession.hole;
+        card = guideOverlaySession.card;
+        root.className = `guide-overlay-root style-${style}`;
+        hole.classList.remove("is-initial");
+        hole.style.transition = reducedMotion ? "none" : "";
+        card.className = opts.overview ? "guide-coachmark is-overview" : "guide-coachmark";
+        if (!reducedMotion) card.classList.add("is-repositioned");
+        else card.style.transition = "none";
+        card.replaceChildren();
+      } else {
+        root = document.createElement("div");
+        root.className = `guide-overlay-root style-${style}`;
+        root.setAttribute("role", "dialog");
+
+        hole = document.createElement("div");
+        hole.className = "guide-spotlight-hole is-initial";
+        if (reducedMotion) hole.style.transition = "none";
+        root.append(hole);
+
+        card = document.createElement("div");
+        card.className = opts.overview ? "guide-coachmark is-overview" : "guide-coachmark";
+        if (reducedMotion) card.style.transition = "none";
+        root.append(card);
+      }
       root.setAttribute("aria-label", isSeq ? t("shell.guide.ariaStep", "에이전트 화면 안내 ({step}/{total}단계)", {step: stepIndex, total: stepTotal}) : t("shell.guide.aria", "에이전트 화면 안내"));
 
-      const hole = document.createElement("div");
-      hole.className = "guide-spotlight-hole";
-      root.append(hole);
+      let disposed = false;
+      let rafId = 0;
+      let initRafId = 0;
+      let detachStep = () => {};
 
-      const card = document.createElement("div");
-      card.className = opts.overview ? "guide-coachmark is-overview" : "guide-coachmark";
+      const advanceStep = () => {
+        if (isSeq && !isLast) {
+          detachStep("next");
+          finish("next");
+        } else {
+          finish("next");
+          hideGuideOverlay();
+        }
+      };
+
+      const retreatStep = () => {
+        if (isSeq && stepIndex > 1) {
+          detachStep("prev");
+          finish("prev");
+        }
+      };
+
       if (isSeq) {
         const stepBadge = document.createElement("div");
         stepBadge.className = "guide-coachmark-step";
@@ -287,17 +362,21 @@
         skipBtn.onclick = () => { finish("cancel"); hideGuideOverlay(); };
         actions.append(skipBtn);
       }
+      if (isSeq && opts.allowPrev && stepIndex > 1) {
+        const prevBtn = document.createElement("button");
+        prevBtn.type = "button";
+        prevBtn.className = "guide-coachmark-prev";
+        prevBtn.textContent = t("shell.guide.prev", "← 이전");
+        prevBtn.onclick = retreatStep;
+        actions.append(prevBtn);
+      }
       const closeBtn = document.createElement("button");
       closeBtn.type = "button";
       closeBtn.className = "guide-coachmark-close";
       closeBtn.textContent = isSeq ? (isLast ? t("shell.guide.done", "완료") : t("shell.guide.next", "다음 →")) : t("shell.guide.ok", "확인");
-      closeBtn.onclick = () => { finish("next"); hideGuideOverlay(); };
+      closeBtn.onclick = advanceStep;
       actions.append(closeBtn);
       card.append(msgEl, actions);
-      root.append(card);
-
-      let disposed = false;
-      let rafId = 0;
 
       const positionAll = () => {
         if (disposed) return;
@@ -327,6 +406,11 @@
         hole.style.top = `${topHole}px`;
         hole.style.width = `${holeW}px`;
         hole.style.height = `${holeH}px`;
+        if (typeof getComputedStyle === "function") {
+          const targetRadius = getComputedStyle(target).borderRadius;
+          if (targetRadius && targetRadius !== "0px") hole.style.borderRadius = targetRadius;
+          else hole.style.borderRadius = "";
+        }
 
         const margin = 12;
         const gap = 12;
@@ -377,11 +461,21 @@
 
       const onKey = e => {
         if (e.key === "Escape") { finish("cancel"); hideGuideOverlay(); }
-        else if (e.key === "Enter" && isSeq) { e.preventDefault(); finish("next"); hideGuideOverlay(); }
+        else if (e.key === "Enter" && isSeq) { e.preventDefault(); advanceStep(); }
       };
       const onOutside = e => { if (e.target === root) { finish("cancel"); hideGuideOverlay(); } };
-      document.body.append(root);
-      positionAll();
+      if (!reused) {
+        document.body.append(root);
+        positionAll();
+        void hole.offsetWidth;
+        if (!reducedMotion) {
+          initRafId = requestAnimationFrame(() => {
+            if (!disposed) hole.classList.remove("is-initial");
+          });
+        }
+      } else {
+        positionAll();
+      }
 
       // Track layout settling for 1.5s after route transition or scroll
       const settleUntil = Date.now() + 1500;
@@ -418,9 +512,11 @@
       }
       window.addEventListener("scroll", positionAll, true);
 
-      activeGuideCleanup = () => {
+      detachStep = (outcome = "cancel") => {
+        if (disposed) return;
         disposed = true;
         if (rafId) cancelAnimationFrame(rafId);
+        if (initRafId) cancelAnimationFrame(initRafId);
         if (ro) ro.disconnect();
         if (mo) mo.disconnect();
         if (overlaySub) {
@@ -431,8 +527,14 @@
           root.removeEventListener("click", onOutside);
         }
         window.removeEventListener("scroll", positionAll, true);
-        root.remove();
-        finish("cancel");
+        finish(outcome);
+      };
+
+      guideOverlaySession = { root, hole, card, detachStep };
+
+      activeGuideCleanup = () => {
+        detachStep("cancel");
+        destroyGuideOverlaySession();
       };
     });
   }
@@ -1287,6 +1389,26 @@
         const status = await navigateGuide(cmd.path, abort$, isCancelled);
         if (status !== "success") { finishGuide(cmd,status,null,null,opts); break; }
       }
+      if (cmd.plugin_id) {
+        if (cmd.type === "navigate") {
+          finishGuide(cmd,"success",null,null,opts);
+          continue;
+        }
+        if (typeof workspacePackages?.executePluginGuide !== "function") {
+          finishGuide(cmd,"missing",null,null,opts);
+          continue;
+        }
+        const pluginRes = await workspacePackages.executePluginGuide(cmd, {abort$, isCancelled});
+        if (isCancelled()) break;
+        const st = pluginRes?.status || "missing";
+        const flds = Array.isArray(pluginRes?.fields) ? pluginRes.fields : null;
+        if (cmd.type === "fill" && flds) {
+          totalFilled += flds.filter(s => s === "success").length;
+        }
+        finishGuide(cmd, st, flds, null, opts);
+        if (st === "cancelled") break;
+        continue;
+      }
       if (cmd.type === "fill") {
         totalFilled += await fillGuide(cmd,abort$,isCancelled,opts) || 0;
       } else if (["scroll","highlight","attention"].includes(cmd.type)) {
@@ -1399,20 +1521,27 @@
     if (!Array.isArray(resolved) || !resolved.length) return;
     screenHelpTourRunning = true;
     try {
-      for (let i = 0; i < resolved.length; i++) {
+      for (let i = 0; i < resolved.length; ) {
         if (abort$ && abort$.closed) break;
         const {el, item} = resolved[i];
         const outcome = await showGuideOverlay(el, {
           style: "spotlight",
           overview: Boolean(item.overview),
+          allowPrev: i > 0,
           stepIndex: i + 1,
           stepTotal: resolved.length,
           message: t(item.msgKey, item.msgKey),
           abort$
         });
         if (outcome === "cancel" || (abort$ && abort$.closed)) break;
+        if (outcome === "prev") {
+          i = Math.max(0, i - 1);
+          continue;
+        }
+        i++;
       }
     } finally {
+      if (typeof hideGuideOverlay === "function") hideGuideOverlay();
       screenHelpTourRunning = false;
     }
   }

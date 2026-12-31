@@ -54,19 +54,38 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 				derived[src] = append(derived[src], c.ID)
 			}
 		}
+		itemIdx := len(view.Items)
 		view.Items = append(view.Items, work.WorkItem{
 			Kind: work.Case, ID: c.ID, SeatID: c.AssignedSeat, CreatedAt: c.CreatedAt,
 			Title: c.Goal, Status: string(c.State),
 			Archived: s.GetCaseArchive(c.ID, z, c.Zone).Archived,
 		})
-		if !history || q.Kind == work.Routine || q.RoutineID != "" || (q.CaseID != "" && q.CaseID != c.ID) {
-			continue
-		}
 		visible := func(task string, mode RunMode) bool {
 			return z == zone.Secure || source.PublicTasks == nil || task == "" || source.PublicTasks[task] || mode == "peer"
 		}
+		includeRuns := history && q.Kind != work.Routine && q.RoutineID == "" && (q.CaseID == "" || q.CaseID == c.ID)
+		seenRun := map[string]bool{}
+		recordSummary := func(runID, at, status string) {
+			if runID != "" {
+				if seenRun[runID] {
+					return
+				}
+				seenRun[runID] = true
+			}
+			it := &view.Items[itemIdx]
+			it.RunCount++
+			if it.LastRunAt == "" || at >= it.LastRunAt {
+				it.LastRunID = runID
+				it.LastRunAt = at
+				it.LastRunStatus = status
+			}
+		}
 		for _, a := range source.Active {
 			if a.CaseID != c.ID || !zone.CanReaderSeeCaseItem(z, c.Zone, a.Zone) || !visible(a.TaskID, a.Mode) {
+				continue
+			}
+			recordSummary(a.RunID, a.StartedAt, "running")
+			if !includeRuns {
 				continue
 			}
 			raw = append(raw, work.WorkRun{
@@ -90,6 +109,12 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 			if o.CaseID != c.ID || !visible(o.TaskID, o.Mode) {
 				continue
 			}
+			rid := firstNonEmptyStr(o.RunID, o.OutputID)
+			at := firstNonEmptyStr(o.StartedAt, o.CreatedAt)
+			recordSummary(rid, at, string(o.Status))
+			if !includeRuns {
+				continue
+			}
 			raw = append(raw, work.WorkRun{
 				Trigger:       string(o.Trigger),
 				Attempt:       o.Attempt,
@@ -98,7 +123,7 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 				CostUSD:       o.CostUSD,
 				TokensUsed:    o.TokensUsed,
 				Artifacts:     slices.Clone(o.Artifacts),
-				RunID:         firstNonEmptyStr(o.RunID, o.OutputID),
+				RunID:         rid,
 				CaseID:        c.ID,
 				Title:         firstNonEmptyStr(o.Headline, c.Goal),
 				SeatID:        o.SeatID,
@@ -122,7 +147,7 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 	sc.mu.Lock()
 	routines := sc.listRoutinesLocked(z, ws, "")
 	var records []RoutineRunRecord
-	if len(derived) > 0 || history && q.Kind != work.Case && q.CaseID == "" {
+	if len(routines) > 0 || len(derived) > 0 || (history && q.Kind != work.Case && q.CaseID == "") {
 		records = slices.Clone(sc.routineRuns)
 	}
 	sc.mu.Unlock()
@@ -148,11 +173,33 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 		slices.Sort(ids)
 	}
 	visibleRuns := map[execution]bool{}
+	seenRoutineRun := map[binding]map[string]bool{}
 	for _, r := range records {
 		if !visibleRoutine(r.WorkspaceID, r.SeatID) || (z == zone.Open && r.Zone != zone.Open) {
 			continue
 		}
-		src := execution{binding{r.WorkspaceID, r.Zone, r.RoutineID}, r.RunID}
+		bind := binding{r.WorkspaceID, r.Zone, r.RoutineID}
+		if defIdx, hasDef := definitions[bind]; hasDef {
+			seen := seenRoutineRun[bind]
+			if seen == nil {
+				seen = map[string]bool{}
+				seenRoutineRun[bind] = seen
+			}
+			if r.RunID == "" || !seen[r.RunID] {
+				if r.RunID != "" {
+					seen[r.RunID] = true
+				}
+				it := &view.Items[defIdx]
+				it.RunCount++
+				at := firstNonEmptyStr(r.StartedAt, r.FinishedAt)
+				if it.LastRunAt == "" || at >= it.LastRunAt {
+					it.LastRunID = r.RunID
+					it.LastRunAt = at
+					it.LastRunStatus = string(r.Status)
+				}
+			}
+		}
+		src := execution{bind, r.RunID}
 		if _, ok := derived[src]; ok {
 			visibleRuns[src] = true
 		}

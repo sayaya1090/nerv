@@ -89,6 +89,7 @@ public class Inbox implements EntryPoint {
     Map<String, JSONObject> currentBatchEligibleRows = new HashMap<>();
     String lastPageSource = "";
     String lastPageDetail = "";
+    JSONObject currentPayload = null;
     Runnable batchToolbarSync = null;
     final InboxRemotePanel remotePanel = new InboxRemotePanel(this);
     final InboxDecisionCard decisionCard = new InboxDecisionCard(this);
@@ -212,6 +213,12 @@ public class Inbox implements EntryPoint {
         ordered.add(slot);
     }
 
+    @jsinterop.annotations.JsFunction
+    @FunctionalInterface
+    interface DecisionActionsRenderHook {
+        void render(HTMLElement container, String payloadJson, String rowJson, String caseId, String decisionId);
+    }
+
     public void onModuleLoad() {
         Observable<String> inv$ = Live.evidenceInvalidations();
         if (inv$ != null) {
@@ -221,6 +228,18 @@ public class Inbox implements EntryPoint {
         }
         Inbox.currentGateway.register("inbox", this::render);
         Inbox.currentGateway.register("inbox_drawer", this::renderDrawer);
+        DecisionActionsRenderHook actionsHook = (container, payloadJson, rowJson, caseId, decisionId) -> {
+            if (container == null) return;
+            JSONObject payload = parse(payloadJson);
+            JSONObject row = parse(rowJson);
+            String cid = caseId == null ? "" : caseId;
+            String did = decisionId == null ? "" : decisionId;
+            String cardKey = cid + "/" + did;
+            InboxDecisionActions actions = new InboxDecisionActions(this);
+            actions.renderManualDirectiveBox(container, cid, did, cardKey, str(row, "kind"), row, currentSnapshotToken(), payload, obj(payload, "assignees"));
+            actions.renderInquiryBox(container, cid, did, cardKey, row, false, payload, obj(payload, "inquiries"), obj(payload, "assignees"));
+        };
+        Js.asPropertyMap(DomGlobal.window).set("__nervInboxRenderDecisionActions", actionsHook);
     }
 
     boolean hasFreshToken(String cardKey) {
@@ -327,6 +346,7 @@ public class Inbox implements EntryPoint {
             }
         }
         JSONObject payload = parse(source);
+        currentPayload = payload;
         String freshSnap = str(payload, "snapshot_token");
         if (!freshSnap.isEmpty()) latestSnapshotToken = freshSnap;
         Map<String, HTMLElement> drawerExisting = new HashMap<>();

@@ -1,10 +1,5 @@
 @layer components {
-/* ==========================================================================
-   NERV 관제실 테마 레이어
-   위의 Material 3 토큰과 레이아웃을 그대로 두고, 뒤에서 토큰을 재정의해 검정/주황/경고색 팔레트와
-   해저드 줄무늬/육각 그리드/명조 헤드라인을 입힙니다. 원작 로고 등 상표 요소는 쓰지 않습니다.
-   외부 글꼴은 CSP(default-src 'self') 때문에 쓰지 않고 시스템 글꼴만 사용합니다.
-   ========================================================================== */
+/* NERV 관제실 테마 레이어 (시스템 글꼴, CSP 준수) */
 :root {
   color-scheme: dark;
   --nerv-black: #07090b;
@@ -684,9 +679,7 @@ nav md-list-item:hover .nav-icon {
 }
 @layer components {
 
-/* ==========================================================================
-   실시간 이벤트 표식 (WebSocket 통합 이벤트 스트림, WEB_UI.md §3.3)
-   ========================================================================== */
+/* 실시간 이벤트 표식 (WebSocket 통합 이벤트 스트림) */
 [data-live="updated"] { animation: nerv-live-pulse 1.6s cubic-bezier(0.22, 1, 0.36, 1) 1; }
 [data-live="resolved"] { transition: opacity .26s ease, transform .26s cubic-bezier(0.4, 0, 1, 1); opacity: 0; transform: scale(.96) translateY(-6px); }
 @keyframes nerv-live-pulse {
@@ -703,9 +696,7 @@ nav md-list-item:hover .nav-icon {
 }
 @layer components {
 
-/* ==========================================================================
-   sayaya-ui 셸 컨트롤 (md-outlined-text-field, md-outlined-select, md-list-item, md-badge)
-   ========================================================================== */
+/* sayaya-ui 셸 컨트롤 */
 #login-form md-outlined-text-field {
   display: block;
   width: 100%;
@@ -909,12 +900,7 @@ nav md-list-item:hover .nav-icon {
 md-outlined-card { --md-outlined-card-container-shape: var(--md-sys-shape-corner-large, 0px); }
 .pipeline-items md-assist-chip, .inquiry-presets md-suggestion-chip, .ext-links md-assist-chip, .chips md-assist-chip, .hub-filters md-filter-chip { max-width: 100%; min-width: 0; }
 
-/* ==========================================================================
-   NERV 라이트 테마 (handbook color-theme 방식)
-   기본 NERV 레이어는 다크입니다. 사용자가 라이트를 고르거나(color-theme="light"), 선택이 없고 OS가 라이트면
-   같은 관제실 장식(각진 패널/해저드 줄무늬/주황 모서리)을 유지한 채 깨끗한 쿨 슬레이트/화이트 팔레트로 바꿉니다.
-   배경/카드 간 명도 층위를 또렷이 분리하고, 모든 전경/강조색은 WCAG AA(>= 4.5:1) 대비를 충족합니다.
-   ========================================================================== */
+/* NERV 라이트 테마 (color-theme="light", WCAG AA 대비 준수) */
 :root[color-theme="light"] {
   color-scheme: light;
   --nerv-black: #f4f6f9;
