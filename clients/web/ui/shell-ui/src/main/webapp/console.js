@@ -7190,11 +7190,183 @@
     }
   }
 
+  const releasePlanDialogBackgrounded = new Set();
+  let releasePlanDialogBound = false;
+
+  function isMobileReleaseDialogViewport() {
+    return typeof window !== "undefined" && Number(window.innerWidth || 0) <= 720;
+  }
+
+  function releasePlanOpInstanceKey(op) {
+    return op ? `${op.opKey || ""}::${op.startedAt || 0}` : "";
+  }
+
+  function moveReleasePlanDialogToBackground(op) {
+    if (!op) return;
+    const instKey = releasePlanOpInstanceKey(op);
+    if (instKey) releasePlanDialogBackgrounded.add(instKey);
+    const dlg = $("release-plan-progress-dialog");
+    if (dlg) {
+      dlg.hidden = true;
+      dlg.replaceChildren();
+      delete dlg.dataset.opKey;
+      delete dlg.dataset.status;
+    }
+  }
+
+  function bindReleasePlanDialogEvents() {
+    if (releasePlanDialogBound || typeof window === "undefined") return;
+    releasePlanDialogBound = true;
+    window.addEventListener("keydown", e => {
+      if (e.key !== "Escape") return;
+      const dlg = $("release-plan-progress-dialog");
+      if (!dlg || dlg.hidden) return;
+      const opKey = dlg.dataset.opKey || "";
+      const op = opKey ? backgroundOpsMap.get(opKey) : null;
+      e.preventDefault();
+      if (op && op.status === "running") {
+        moveReleasePlanDialogToBackground(op);
+      } else if (op) {
+        dismissBackgroundOp(op.opKey);
+      } else {
+        dlg.hidden = true;
+      }
+    });
+    window.addEventListener("resize", () => {
+      renderReleasePlanProgressBanner();
+    });
+  }
+
+  function renderReleasePlanProgressDialog(op) {
+    const dlg = $("release-plan-progress-dialog");
+    if (!dlg) return;
+    bindReleasePlanDialogEvents();
+    const instKey = releasePlanOpInstanceKey(op);
+    const shouldShow = Boolean(
+      op &&
+      isMobileReleaseDialogViewport() &&
+      (op.status === "running" || op.status === "error") &&
+      !releasePlanDialogBackgrounded.has(instKey)
+    );
+    if (!shouldShow) {
+      dlg.hidden = true;
+      dlg.replaceChildren();
+      delete dlg.dataset.opKey;
+      delete dlg.dataset.status;
+      return;
+    }
+    const wasHidden = dlg.hidden;
+    const hadFocusInside = typeof document !== "undefined" && document.activeElement && dlg.contains(document.activeElement);
+    dlg.hidden = false;
+    dlg.className = `release-plan-progress-dialog is-${op.status}`;
+    dlg.dataset.opKey = op.opKey;
+    dlg.dataset.status = op.status;
+    dlg.replaceChildren();
+
+    const card = document.createElement("div");
+    card.className = "release-plan-dialog-card";
+
+    const head = document.createElement("div");
+    head.className = "release-plan-dialog-head";
+    const pill = document.createElement("span");
+    pill.className = `badge ${op.status === "error" ? "warn" : "active"}`;
+    pill.textContent = op.status === "error"
+      ? t("shell.bgOps.status.error", "실패")
+      : t("shell.bgOps.status.running", "진행 중");
+    head.append(pill);
+
+    const title = document.createElement("h2");
+    title.id = "release-plan-dialog-title";
+    title.className = "release-plan-dialog-title";
+    title.textContent = op.label;
+    head.append(title);
+    card.append(head);
+
+    if (op.status === "running") {
+      const prog = document.createElement("md-linear-progress");
+      prog.className = "release-plan-dialog-progress";
+      if (op.determinate && op.total > 0) {
+        prog.value = op.current / op.total;
+      } else {
+        prog.setAttribute("indeterminate", "");
+      }
+      card.append(prog);
+    }
+
+    const msgEl = document.createElement("p");
+    msgEl.id = "release-plan-dialog-msg";
+    msgEl.className = "release-plan-dialog-msg";
+    msgEl.setAttribute("role", op.status === "error" ? "alert" : "status");
+    msgEl.setAttribute("aria-live", "polite");
+    msgEl.textContent = op.message || "";
+    card.append(msgEl);
+
+    if (op.status === "running") {
+      const hint = document.createElement("p");
+      hint.className = "release-plan-dialog-hint";
+      hint.textContent = t(
+        "shell.progress.plan_bg_hint",
+        "백그라운드로 전환해도 작업은 중단되지 않으며 상단 작업 현황에서 이어서 확인할 수 있습니다."
+      );
+      card.append(hint);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "release-plan-dialog-actions";
+    let primaryFocusBtn = null;
+    if (op.status === "running") {
+      const bgBtn = document.createElement("md-outlined-button");
+      bgBtn.type = "button";
+      bgBtn.id = "release-plan-dialog-bg-btn";
+      bgBtn.textContent = t("shell.progress.plan_to_background", "백그라운드로 전환");
+      bgBtn.onclick = () => moveReleasePlanDialogToBackground(op);
+      actions.append(bgBtn);
+      primaryFocusBtn = bgBtn;
+    } else if (op.status === "error") {
+      const editBtn = document.createElement("md-outlined-button");
+      editBtn.type = "button";
+      editBtn.id = "release-plan-dialog-edit-btn";
+      editBtn.textContent = t("shell.progress.plan_edit_draft", "입력값 수정");
+      editBtn.onclick = () => {
+        dismissBackgroundOp(op.opKey);
+        go("/releases/new");
+      };
+      actions.append(editBtn);
+      if (typeof op.onRetry === "function") {
+        const retryBtn = document.createElement("md-filled-tonal-button");
+        retryBtn.type = "button";
+        retryBtn.id = "release-plan-dialog-retry-btn";
+        retryBtn.textContent = t("shell.progress.plan_retry", "다시 시도");
+        retryBtn.onclick = () => op.onRetry();
+        actions.append(retryBtn);
+        primaryFocusBtn = retryBtn;
+      }
+      const closeBtn = document.createElement("md-text-button");
+      closeBtn.type = "button";
+      closeBtn.id = "release-plan-dialog-close-btn";
+      closeBtn.textContent = t("shell.progress.plan_dismiss", "닫기");
+      closeBtn.onclick = () => dismissBackgroundOp(op.opKey);
+      actions.append(closeBtn);
+      if (!primaryFocusBtn) primaryFocusBtn = closeBtn;
+    }
+    card.append(actions);
+    dlg.append(card);
+
+    if ((wasHidden || hadFocusInside) && primaryFocusBtn && typeof primaryFocusBtn.focus === "function") {
+      requestAnimationFrame(() => {
+        if (!dlg.hidden && primaryFocusBtn.isConnected) {
+          try { primaryFocusBtn.focus(); } catch { /* ignore */ }
+        }
+      });
+    }
+  }
+
   function renderReleasePlanProgressBanner(entries) {
     const banner = $("release-plan-progress-banner");
-    if (!banner) return;
     const planOps = (entries || Array.from(backgroundOpsMap.values())).filter(e => e && String(e.opKey || "").startsWith("plan_release:"));
     if (!planOps.length) {
+      renderReleasePlanProgressDialog(null);
+      if (!banner) return;
       banner.hidden = true;
       banner.replaceChildren();
       delete banner.dataset.opKey;
@@ -7203,6 +7375,8 @@
     }
     const op = planOps.find(e => e.status === "running")
       || planOps.slice().sort((a, b) => (b.finishedAt || b.startedAt) - (a.finishedAt || a.startedAt))[0];
+    renderReleasePlanProgressDialog(op);
+    if (!banner) return;
     banner.hidden = false;
     banner.className = `release-plan-progress-banner is-${op.status}`;
     banner.dataset.opKey = op.opKey;
