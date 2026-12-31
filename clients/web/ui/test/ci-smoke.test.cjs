@@ -219,6 +219,13 @@ test("organization QA requires every release file and lifecycle state", t => {
 if [ "$0" != "./$TARGET" ]; then OMIT=""; CODE=0; fi
 if [ "$OMIT" = skip ]; then echo "    --- SKIP: TestCouplingLifecycle/required (0.00s)"; fi
 for state in ${states}; do
+  if [ "$OMIT" = duplicate ] && [ "$state" = active ]; then echo "PASS core state=active checks=8"; fi
+  if [ "$OMIT" = reordered ]; then
+    case "$state" in
+      updated) state=rollback ;;
+      rollback) state=updated ;;
+    esac
+  fi
   if [ "$OMIT" = "stop-$state" ]; then
     echo "--- FAIL: TestCouplingLifecycle (2.00s)"
     exit 1
@@ -251,14 +258,19 @@ exit "$CODE"
     assert.equal(late.status, 1);
     assert.match(late.stdout, /QA exit=1\n$/);
     assert.equal(run("skip", "0", binary).status, 1);
+    for (const invalid of ["duplicate", "reordered"]) {
+      const result = run(invalid, "0", binary);
+      assert.equal(result.status, 1);
+      assert.ok(result.stderr.includes(binary + " unexpected core state sequence"));
+    }
     const partial = run("restarted", "0", binary);
     assert.equal(partial.status, 1);
     assert.ok(partial.stderr.includes(binary + " missing core state restarted"));
   }
-  // A complete regular run must not mask a race host stopping during
-  // coupling installation, analysis installation, or rollback.
+  // Include interruptions during the analysis update and the second
+  // workspace read after fault injection, before analysis_only.
   const ordered = states.split(" ");
-  for (const firstMissing of ["coupling_only", "active", "rollback"]) {
+  for (const firstMissing of ["coupling_only", "active", "updated", "rollback", "analysis_only"]) {
     const stopped = run("stop-" + firstMissing, "0", "race.test");
     assert.equal(stopped.status, 1);
     assert.match(stopped.stdout, /QA exit=1\n$/);

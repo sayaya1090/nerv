@@ -12,7 +12,7 @@ sh verify.sh "$out/1.0.0" 1.0.0
 sh verify.sh "$out/1.1.0" 1.1.0
 ```
 
-각 dist의 manifest.json과 artifact.bin을 함께 보관한다. inspect는 구조와 해시를 확인한다. 독립 Node WASI 검사에서는 해당 번들에서 추출한 server.wasm에 합성 입력만 전달한다. 브라우저 검사는 같은 번들의 frame.html을 사용한다.
+각 dist의 manifest.json과 artifact.bin을 함께 보관한다. inspect는 구조와 해시를 확인한다. 독립 Node WASI 검사에서는 해당 번들에서 추출한 server.wasm에 합성 입력만 전달한다. 브라우저 검사는 같은 번들의 frame.html을 사용한다. 호스트 통합 검사에서는 모듈 쿠키로 받은 화면과 배포본을 대조한다. 교체·롤백 후 재활성화 전에는 이전 화면에 403을, 재활성화 후에는 이전 카탈로그 버전에 409를 기대한다. 비활성화·제거 후에는 화면과 세션 발급, 분석 조회를 모두 차단한다.
 
 ## 공개 계약
 
@@ -59,7 +59,7 @@ cmp "$compare/core.test" "$out/core.test"
 cmp "$compare/race.test" "$out/race.test"
 ```
 
-Release QA는 전체 출력 디렉터리를 격리 복사하고 별도로 전달받은 목록 해시와 후보 SHA로 다음 명령을 실행한다. 실행 파일과 번들은 재빌드하지 않는다.
+Release QA는 SHA256SUMS와 목록에 있는 11개 파일을 상대 경로 그대로 격리 복사하고 별도로 전달받은 목록 해시와 후보 SHA로 다음 명령을 실행한다. 실행 파일과 번들은 재빌드하지 않는다. 호스트 검사는 각 버전의 artifact.bin에서 frame.html을 직접 읽으므로 별도 화면 파일이 필요 없다.
 
 ```sh
 sh examples/ext-org-analysis/qa.sh "$HOST_COPY" "$EXPECTED_SHA256" "$EXPECTED_REVISION"
@@ -76,7 +76,7 @@ for v in 1.0.0 1.1.0; do
 done
 ```
 
-TestCouplingLifecycle은 최초 미설치, 결합도만 설치, 양쪽 활성, 분석 교체, 롤백, 장애, 분석만 설치, 비활성, 제거, 서버 재기동에서 두 공간의 업무·좌석·비용·제안 조회를 반복한다. 필수 상태나 테스트 성공 기록이 빠지면 실패한다. 회수 뒤 접근 거부와 다른 공간 격리를 별도 확인한다.
+TestCouplingLifecycle은 최초 미설치, 결합도만 설치, 양쪽 활성, 분석 교체, 롤백, 장애, 분석만 설치, 비활성, 제거, 서버 재기동에서 두 공간의 업무·좌석·비용·제안 조회를 반복한다. 각 호스트에서 위 순서대로 상태별 성공 기록이 한 번씩 있어야 한다. 중복, 순서 변경, 필수 상태 누락, 테스트 실패나 건너뜀은 모두 실패로 처리한다. 회수 뒤 접근 거부와 다른 공간 격리를 별도 확인한다.
 
 ## #1435 테스트 이관
 
@@ -89,16 +89,16 @@ TestCouplingLifecycle은 최초 미설치, 결합도만 설치, 양쪽 활성, �
 | TestHandleTelemetryOrgImpact | 인증·입력 오류와 미설치 거부를 확인하고 정상 응답 검사는 실제 배포본 수명주기로 이동 |
 | TestCouplingLifecycle | 고정 스냅샷·권고·대안·결정 요인 대조 유지, 분석 독립 교체와 상태별 검사 추가 |
 
-호스트 단위 검사의 testdata/analysis는 별도 계산기 없이 이전 입력을 재생하기 위한 응답이다. TestMissing과 TestOrgDiagnosisMissingProvider는 필수 입력 및 구현체 누락을 확인한다.
+호스트 단위 검사의 testdata/analysis는 별도 계산기 없이 이전 입력을 재생하기 위한 응답이다. TestMissing과 TestOrgDiagnosisMissingProvider는 필수 입력 및 구현체 누락을 확인한다. TestAnalysisRequiredResponseFields는 전후 total_cases와 completed_cases, 진단의 insufficient_samples가 누락되거나 null이면 호스트가 응답을 거부하는지 확인한다.
 
 ## 기준 비교
 
-c04e6ae25bef2ce09357dcc43e86984e56fb1400과 이관본에서 cmd 및 internal의 Go 파일 개행을 합산했다. 실행 코드 151,956줄에서 151,844줄, 테스트 코드 99,356줄에서 99,502줄로 바뀌었다. SDK·플러그인·JSON 고정물은 해당 집계에서 제외했다.
+이관 전 기준(02ea552e18715f415f747acf426fbb6a92784335)과 이관본에서 cmd 및 internal의 Go 파일 개행을 합산했다. 실행 코드 153,037줄에서 152,947줄, 테스트 코드 100,020줄에서 100,279줄로 바뀌었다. SDK·플러그인·JSON 고정물은 해당 집계에서 제외했다.
 
-Go 1.26.4 darwin/arm64에서 기준은 변경된 Go 파일에 해당 SHA의 원본을 적용한 go test -overlay로 재현했다. 두 구성 모두 아래 조건으로 한 번 예열한 뒤 두 번 번갈아 측정했다. 같은 머신에서 콘솔 검증도 진행되어 시간 차이로 성능 개선을 판단하지 않는다.
+Go 1.26.4 darwin/arm64에서 기준은 이관 대상 Go 파일에만 해당 SHA의 원본을 적용한 go test -overlay로 재현했다. 후보 83efec2b의 화면 가이드 변경은 양쪽에 유지했다. 겹치는 파일은 3af31904를 공통 기준으로 3방향 병합했다. 두 구성 모두 아래 조건으로 한 번 예열한 뒤 두 번 번갈아 측정했다. 측정 횟수가 적으므로 시간 차이로 성능 개선을 판단하지 않는다.
 
 ```sh
 GOMAXPROCS=4 go test -json -p 1 -parallel 1 -count=1 -run 'Org(Coupling|Optimization|Impact|Proposal|Diagnosis)|Coupling|ClassifyRepoArea|ReaderAdvice|Impact' ./internal/app ./internal/adapter/web
 ```
 
-기준과 이관본에서 각각 15건이 통과했고 실패와 건너뜀은 없었다. 두 패키지의 Elapsed 합계는 기준 6.489초와 3.339초, 이관본 3.619초와 3.172초였다. 이관본에서는 세션 조언 검사가 플러그인으로 이동하고 구현체 누락 검사가 추가됐다. 호스트 단위 검사 수치이며 WASI 실행 시간이나 운영 성능을 나타내지 않는다.
+기준과 이관본에서 각각 15건이 통과했고 실패와 건너뜀은 없었다. 두 패키지의 Elapsed 합계는 기준 3.214초와 3.274초, 이관본 3.423초와 3.359초였다. 이관본에서는 세션 조언 검사가 플러그인으로 이동하고 구현체 누락 검사가 추가됐다. 호스트 단위 검사 수치이며 WASI 실행 시간이나 운영 성능을 나타내지 않는다.
