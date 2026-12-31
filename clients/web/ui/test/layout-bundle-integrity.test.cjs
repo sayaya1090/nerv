@@ -40,9 +40,12 @@ test('CASE-NERV-1395: shared .form-grid & MD3 field bounds live in core console.
     'utf8'
   );
 
-  // 1. Core console.css owns cross-screen .form-grid, .form-actions, and MD3 select/field width bounds
+  // 1. Core console.css owns cross-screen .form-grid, .form-actions, #local-login, and MD3 select/field width bounds
   assert.match(consoleCss, /\.form-grid\s*\{[^}]*display:\s*grid;/s, 'core console.css must define .form-grid');
   assert.match(consoleCss, /\.form-grid\s+\.form-span-full\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;/s);
+  assert.match(consoleCss, /#local-login:not\(\[hidden\]\)\s*\{[^}]*display:\s*grid;/s, 'core console.css must define #local-login layout');
+  assert.match(consoleCss, /#local-login\s+md-outlined-text-field:not\(\[hidden\]\)\s*\{[^}]*display:\s*block;[^}]*width:\s*100%;/s, 'core console.css must style #local-login text fields full-width block');
+  assert.doesNotMatch(casesPkgCss, /#local-login:not\(\[hidden\]\)/, 'packages/cases/bundle.css must not trap #local-login');
   assert.doesNotMatch(settingsPkgCss, /^\.form-grid\s*\{/m, 'packages/settings/bundle.css must not own cross-screen .form-grid');
 
   // 2. Releases bundle owns .proj-form-grid & milestone MD3 overrides (not trapped in cases bundle)
