@@ -6963,6 +6963,80 @@ md-chip-set:not(:last-child),
 .release-plan-progress-banner md-linear-progress {
   width: 100%;
 }
+/* CASE-NERV-1457: Mobile release plan progress dialog (<= 720px) */
+.release-plan-progress-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.56);
+  box-sizing: border-box;
+}
+.release-plan-progress-dialog[hidden] {
+  display: none;
+}
+.release-plan-dialog-card {
+  width: min(calc(100vw - 32px), 420px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: var(--md-sys-shape-corner-large, 16px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  box-shadow: var(--md-sys-elevation-level3, 0 12px 32px rgba(0, 0, 0, 0.32));
+}
+.release-plan-progress-dialog.is-error .release-plan-dialog-card {
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 60%, var(--md-sys-color-outline-variant));
+}
+.release-plan-dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.release-plan-dialog-title {
+  margin: 0;
+  font-size: var(--md-sys-typescale-title-medium-size, 1rem);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--md-sys-color-on-surface);
+  overflow-wrap: anywhere;
+}
+.release-plan-dialog-progress {
+  width: 100%;
+}
+.release-plan-dialog-msg {
+  margin: 0;
+  font-size: var(--md-sys-typescale-body-medium-size, 0.875rem);
+  line-height: 1.5;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow-wrap: anywhere;
+}
+.release-plan-progress-dialog.is-error .release-plan-dialog-msg {
+  color: var(--md-sys-color-error);
+}
+.release-plan-dialog-hint {
+  margin: 0;
+  font-size: var(--md-sys-typescale-body-small-size, 0.78rem);
+  line-height: 1.45;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.release-plan-dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
 .bg-ops-anchor {
   position: relative;
   display: inline-flex;

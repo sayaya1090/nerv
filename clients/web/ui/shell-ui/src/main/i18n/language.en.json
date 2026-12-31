@@ -1375,6 +1375,8 @@
   "shell.progress.plan_edit_draft": "Edit inputs",
   "shell.progress.plan_retry": "Retry",
   "shell.progress.plan_dismiss": "Dismiss",
+  "shell.progress.plan_to_background": "Run in background",
+  "shell.progress.plan_bg_hint": "The release task keeps running in the background and can be tracked from the top background tasks menu.",
   "shell.progress.rollback_stage": "Restoring rollback reference and recording state…",
   "shell.progress.rolling_back": "Rolling back…",
   "shell.progress.working": "Working…",
