@@ -190,7 +190,7 @@ func TestOrgOptimizationEndToEnd_ObserveDiagnoseApproveCrashRecoverAndSameAreaIm
 	}
 
 	// Stage 1 -> 2: Diagnose org optimization (per-domain min_samples=3 -> clients/web qualifies, internal/backend has 2).
-	diag, err := svc1.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{
+	diag, err := svc1.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analyze: emptyPairFixture,
 		NodeID:      localNode,
 		Zone:        zone.Secure,
 		WorkspaceID: "ws-nerv",

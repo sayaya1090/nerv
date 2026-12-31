@@ -2,24 +2,55 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 )
 
-func TestPairs(t *testing.T) {
-	for input, want := range map[string]string{
-		`{"v":1,"domains":[]}`:          `{"v":1,"pairs":[]}`,
-		`{"v":1,"domains":[[0],[1]]}`:   `{"v":1,"pairs":[]}`,
-		`{"v":1,"domains":[[0,1],[0]]}`: `{"v":1,"pairs":[{"a":0,"b":1,"cases":[0],"ab":0.5,"ba":1}]}`,
-	} {
-		out, err := read(nil, []byte(input))
-		raw, _ := json.Marshal(out)
-		if err != nil || string(raw) != want {
-			t.Fatal(input, string(raw), err)
+func checkPairs(t *testing.T, input string, want ...pair) {
+	t.Helper()
+	out, err := read(nil, []byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want == nil {
+		want = []pair{}
+	}
+	if !reflect.DeepEqual(out, result{1, want}) {
+		t.Fatalf("got %+v, want %+v", out, want)
+	}
+}
+
+func TestEmpty(t *testing.T) {
+	checkPairs(t, `{"v":1,"domains":[]}`)
+	checkPairs(t, `{"v":1,"domains":[[],[0],[1]]}`)
+}
+
+// Original CASE-1 touched both repoA domains, CASE-2 only app,
+// and CASE-5 only repoB. The host passes these as ordinals.
+func TestAsymmetricCoChange(t *testing.T) {
+	checkPairs(t, `{"v":1,"domains":[[0],[0,1],[2]]}`, pair{0, 1, []int{0}, 1, .5})
+	checkPairs(t, `{"v":1,"domains":[[0,1],[0]]}`, pair{0, 1, []int{0}, .5, 1})
+}
+
+func TestOrderAndWitnesses(t *testing.T) {
+	checkPairs(t, `{"v":1,"domains":[[0,2],[0,1,2],[0,1],[0]]}`,
+		pair{0, 1, []int{0, 2}, 1, 2.0 / 3}, pair{1, 2, []int{0, 1}, 2.0 / 3, 1},
+		pair{0, 2, []int{0}, .5, .5}, pair{0, 3, []int{0}, .5, 1},
+		pair{1, 3, []int{0}, 1.0 / 3, 1}, pair{2, 3, []int{0}, .5, 1})
+}
+
+func TestInvalidProjection(t *testing.T) {
+	for _, bad := range []string{`{}`, `{"v":2,"domains":[]}`, `{"v":1,"domains":null}`, `{"v":1,"domains":[null]}`, `{"v":1,"domains":[[null]]}`, `{"v":1,"domains":[[-1]]}`, `{"v":1,"domains":[[0,0]]}`, `{"v":1,"domains":[[1,0]]}`} {
+		if _, err := read(nil, json.RawMessage(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
 		}
 	}
-	for _, bad := range []string{`{}`, `{"v":2,"domains":[]}`, `{"v":1,"domains":[[0,0]]}`} {
-		if _, err := read(nil, []byte(bad)); err == nil {
-			t.Fatal(bad)
-		}
+}
+
+func TestDenseProjectionLimit(t *testing.T) {
+	input := `{"v":1,"domains":[` + strings.Repeat("[0],", 150) + `[0]]}`
+	if _, err := read(nil, []byte(input)); err == nil {
+		t.Fatal("accepted excessive pair expansion")
 	}
 }

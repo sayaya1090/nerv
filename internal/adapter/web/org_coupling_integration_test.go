@@ -36,6 +36,7 @@ func (h couplingHistory) CaseCommits(context.Context, string, string) ([]byte, e
 
 // Run with two independently packaged releases, never against an operator store.
 func TestCouplingLifecycle(t *testing.T) {
+	const couplingID = "ext-org-coupling"
 	root := os.Getenv("COUPLING_RELEASES")
 	if root == "" {
 		t.Fatal("COUPLING_RELEASES is required")
@@ -79,6 +80,10 @@ func TestCouplingLifecycle(t *testing.T) {
 			t.Fatal(e)
 		}
 		pin := pluginmanifest.Pin{ID: couplingID, Source: m.Source, KeyID: m.KeyID, PublicKey: pub}
+		if e := s.LoadExternal(ctx, pin, v, raw, ed25519.Sign(priv, raw), artifact); e != pluginmanifest.ErrSource {
+			t.Fatalf("unapproved projection: %v", e)
+		}
+		pin.Projection = pluginmanifest.CouplingRead
 		if e := s.LoadExternal(ctx, pin, v, raw, make([]byte, 64), artifact); e == nil {
 			t.Fatal("invalid signature accepted")
 		}
@@ -103,7 +108,7 @@ func TestCouplingLifecycle(t *testing.T) {
 	if !strings.Contains(call("one", read, "", 200).Body.String(), `"coupling_pairs":[]`) {
 		t.Fatal("empty dataset")
 	}
-	base := time.Now().UTC().Add(-time.Hour)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	seat, _ := json.Marshal(archetype.Seat{SeatID: "dev", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, RepoID: "repo", EndpointProfile: "local", Delegate: "codex"})
 	if _, err := st.AppendGlobal(ctx, zone.Secure, ledger.Event{Type: ledger.SeatProvisioned, Zone: zone.Secure, TS: base, Data: seat}); err != nil {
 		t.Fatal(err)
@@ -130,10 +135,16 @@ func TestCouplingLifecycle(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	judge := false
-	reference, err := svc.DiagnoseOrgOptimization(ctx, app.OrgDiagnosisRequest{Zone: zone.Secure, WorkspaceID: "one", UseJudge: &judge})
-	if err != nil || reference.RecommendedAction == app.OrgActionKeep || reference.Coupling == nil || len(reference.Coupling.CouplingPairs) != 1 {
-		t.Fatalf("baseline: %v %+v", err, reference)
+	// Captured from the 8d02a764 local implementation with the same fixed ledger.
+	var reference struct {
+		Pairs        []app.OrgCouplingPair
+		Snapshot     string
+		Action       string
+		Alternatives []app.OrgAlternative
+		Factors      []app.OrgDecisionFactor
+	}
+	if err := json.Unmarshal([]byte(legacyDiagnosis), &reference); err != nil {
+		t.Fatal(err)
 	}
 	check := func(version string) {
 		t.Helper()
@@ -142,7 +153,7 @@ func TestCouplingLifecycle(t *testing.T) {
 			t.Fatal("version", version, err)
 		}
 		var snap app.OrgCouplingSnapshot
-		if err := json.Unmarshal(call("one", api, "", 200).Body.Bytes(), &snap); err != nil || !reflect.DeepEqual(snap.CouplingPairs, reference.Coupling.CouplingPairs) || snap.SnapshotID != reference.SnapshotID {
+		if err := json.Unmarshal(call("one", api, "", 200).Body.Bytes(), &snap); err != nil || !reflect.DeepEqual(snap.CouplingPairs, reference.Pairs) || snap.SnapshotID != reference.Snapshot || snap.ModelCalls != 0 || snap.AggregationVersion != "org_coupling_v1" {
 			t.Fatalf("snapshot %v %+v", err, snap)
 		}
 		pair := snap.CouplingPairs[0]
@@ -151,7 +162,7 @@ func TestCouplingLifecycle(t *testing.T) {
 		}
 		t.Logf("version %s directional ratios %g / %g", version, *pair.FromToRatio, *pair.ToFromRatio)
 		var got app.OrgDiagnosisResult
-		if err := json.Unmarshal(call("one", diagnose, body, 200).Body.Bytes(), &got); err != nil || got.RecommendedAction != reference.RecommendedAction || !reflect.DeepEqual(got.DecisionFactors, reference.DecisionFactors) || !reflect.DeepEqual(got.Alternatives, reference.Alternatives) {
+		if err := json.Unmarshal(call("one", diagnose, body, 200).Body.Bytes(), &got); err != nil || got.SnapshotID != reference.Snapshot || got.RecommendedAction != reference.Action || !reflect.DeepEqual(got.DecisionFactors, reference.Factors) || !reflect.DeepEqual(got.Alternatives, reference.Alternatives) {
 			t.Fatalf("diagnosis %v %+v expected %+v", err, got, reference)
 		}
 		frame := call("one", read, "", 200).Body.String()
@@ -192,4 +203,87 @@ func TestCouplingLifecycle(t *testing.T) {
 	call("one", read, "", 403)
 	call("two", read, "", 200)
 	call("one", "/api/cases", "", 200)
+	// Unload every distribution, including the last registration on this host.
+	s.UnloadExternal(couplingID, "1.1.0")
+	s.UnloadExternal(couplingID, "1.0.0")
+	if _, ok := s.packages[couplingID]; ok {
+		t.Fatal("provider still registered")
+	}
+	call("two", api, "", 403)
+	call("one", diagnose, body, 403)
+	call("one", "/api/cases", "", 200)
+	call("two", "/api/org-optimization/proposals", "", 200)
+	t.Log("all releases unloaded; cases and proposal list available")
 }
+
+const legacyDiagnosis = `{
+  "action": "provision_seat",
+  "alternatives": [
+    {
+      "option": "keep_current",
+      "summary": "Keep current seat topology without adding coordination overhead.",
+      "expected_benefit": "Zero new resident resource or handoff overhead; preserves shared context.",
+      "expected_cost": "Continued queue wait and longer context on overloaded seats.",
+      "limitations": "Does not isolate recurring sub-domain expertise."
+    },
+    {
+      "option": "multi_session",
+      "summary": "Use multiple parallel sessions on the existing seat for bursty/coupled work.",
+      "expected_benefit": "Immediate parallelism while preserving shared domain context and permissions.",
+      "expected_cost": "Extra prefill tokens and manual synthesis across sessions.",
+      "limitations": "Shares permissions/environment; no persistent specialized role boundary."
+    },
+    {
+      "option": "provision_seat",
+      "summary": "Provision a dedicated seat for a low-coupling, recurring domain boundary.",
+      "expected_benefit": "Independent domain specialization, isolated start_dir, and reduced queue contention.",
+      "expected_cost": "Initial discovery cost, resident slot overhead, and cross-seat handoffs.",
+      "limitations": "Requires node-admin approval and ongoing R\u0026R boundary maintenance.",
+      "recommended": true
+    }
+  ],
+  "factors": [
+    {
+      "domain_id": "repo:app",
+      "seat_id": "dev",
+      "metric": "domain_isolation",
+      "observed": "5 cases, 20% external co-change",
+      "favors": "provision_seat",
+      "impact": 3,
+      "summary": "Domain repo:app has 5 confirmed cases with 20% external co-change."
+    },
+    {
+      "domain_id": "repo:app",
+      "seat_id": "dev",
+      "metric": "owner_contention",
+      "observed": "wait=1000ms, retry=1, rework=0, seat_cases=5",
+      "favors": "provision_seat",
+      "impact": 0.5,
+      "summary": "Contention gate=true (wait\u003e=5000ms:false, retry/rework/compaction:true, multi-domain:false)."
+    },
+    {
+      "domain_id": "repo:app",
+      "seat_id": "dev",
+      "metric": "resident_overhead",
+      "observed": "overhead=1.5, coupling_coord=1.00",
+      "favors": "multi_session",
+      "impact": -2.5,
+      "summary": "Ongoing resident seat slot and cross-seat handoff coordination cost."
+    }
+  ],
+  "pairs": [
+    {
+      "from_domain": "repo:app",
+      "to_domain": "repo:lib",
+      "from_count": 5,
+      "to_count": 1,
+      "co_change_count": 1,
+      "from_to_ratio": 0.2,
+      "to_from_ratio": 1,
+      "case_refs": [
+        "CASE-A"
+      ]
+    }
+  ],
+  "snapshot": "snap_1546bc565b130f8d"
+}`

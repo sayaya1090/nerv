@@ -95,7 +95,7 @@ func TestVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	sig := ed25519.Sign(priv, raw)
-	pin := Pin{"trusted-registry", "ext-audit", "audit-2026", pub}
+	pin := Pin{"trusted-registry", "ext-audit", "audit-2026", pub, ""}
 	const release = "1.2.0"
 	if m, err := Verify(raw, sig, bytes.NewReader(data), pin, release); err != nil || m.ID != pin.ID {
 		t.Fatal(m, err)
@@ -108,10 +108,10 @@ func TestVerify(t *testing.T) {
 		requested           string
 		want                error
 	}{
-		{"registry", raw, sig, nil, Pin{"other", pin.ID, pin.KeyID, pub}, release, ErrSource},
-		{"identity", raw, sig, nil, Pin{pin.Source, "ext-other", pin.KeyID, pub}, release, ErrSource},
-		{"key rotation", raw, sig, nil, Pin{pin.Source, pin.ID, "revoked", pub}, release, ErrSource},
-		{"missing key", raw, sig, nil, Pin{pin.Source, pin.ID, pin.KeyID, nil}, release, ErrSource},
+		{"registry", raw, sig, nil, Pin{"other", pin.ID, pin.KeyID, pub, ""}, release, ErrSource},
+		{"identity", raw, sig, nil, Pin{pin.Source, "ext-other", pin.KeyID, pub, ""}, release, ErrSource},
+		{"key rotation", raw, sig, nil, Pin{pin.Source, pin.ID, "revoked", pub, ""}, release, ErrSource},
+		{"missing key", raw, sig, nil, Pin{pin.Source, pin.ID, pin.KeyID, nil, ""}, release, ErrSource},
 		{"unsigned", raw, nil, nil, pin, release, ErrSignature},
 		{"modified manifest", append(bytes.Clone(raw), ' '), sig, nil, pin, release, ErrSignature},
 		{"unexpected version", raw, sig, nil, pin, "1.3.0", ErrVersion},
@@ -135,7 +135,7 @@ func TestArtifactSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pin := Pin{m.Source, m.ID, m.KeyID, pub}
+	pin := Pin{m.Source, m.ID, m.KeyID, pub, ""}
 	for _, size := range []int{0, MaxArtifact, MaxArtifact + 1} {
 		data := make([]byte, size)
 		m.SHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
@@ -155,13 +155,13 @@ func TestCouplingProjectionGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.ID = "ext-org-coupling"
+	m.ID = "ext-analysis"
 	m.Permissions = []string{"workspace.read", "org.coupling.read"}
 	if !validAccess(m) {
 		t.Fatal("workspace projection refused")
 	}
 	for name, change := range map[string]func(*Manifest){
-		"other":        func(v *Manifest) { v.ID = "ext-other" },
+
 		"node":         func(v *Manifest) { v.Installation = "node" },
 		"schema":       func(v *Manifest) { v.DataVersion = 2 },
 		"case":         func(v *Manifest) { v.Permissions = append(v.Permissions, "case.read") },
@@ -172,6 +172,31 @@ func TestCouplingProjectionGrant(t *testing.T) {
 		change(&v)
 		if validAccess(v) {
 			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
+func TestCouplingRequiresExplicitHostPin(t *testing.T) {
+	m, err := Parse(example(t, "json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Permissions = []string{"workspace.read", CouplingRead}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := ed25519.Sign(priv, raw)
+	pin := Pin{ID: m.ID, Source: m.Source, KeyID: m.KeyID, PublicKey: pub}
+	for _, projection := range []string{"", "case.read", CouplingRead} {
+		pin.Projection = projection
+		_, err = Verify(raw, sig, bytes.NewReader(example(t, "fixture")), pin, m.Version)
+		if projection == CouplingRead && err != nil || projection != CouplingRead && err != ErrSource {
+			t.Fatalf("%q: %v", projection, err)
 		}
 	}
 }

@@ -61,9 +61,6 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 	if err != nil {
 		return err
 	}
-	if m.ID == couplingID && !slices.Contains(m.Permissions, "org.coupling.read") {
-		return pluginmanifest.ErrInvalid
-	}
 	files, err := pluginbundle.Inspect(m, artifact)
 	if err != nil {
 		return err
@@ -114,6 +111,16 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 		return err
 	}
 	release := registeredPackage{external: ext, managed: true, descriptor: d, provider: m.Source, info: info}
+	// The privileged projection must resolve to exactly one provider.
+	for key, existing := range s.packages {
+		if existing.external == nil {
+			continue
+		}
+		hasProjection := slices.Contains(existing.external.manifest.Permissions, pluginmanifest.CouplingRead)
+		if (key == id && hasProjection != release.providesCoupling()) || (key != id && hasProjection && release.providesCoupling()) {
+			return c.ErrDuplicate
+		}
+	}
 	if current, exists := s.packages[id]; exists {
 		if current.external == nil || current.provider != m.Source || current.info.Scopes != info.Scopes || current.releases[version].external != nil {
 			return c.ErrDuplicate
