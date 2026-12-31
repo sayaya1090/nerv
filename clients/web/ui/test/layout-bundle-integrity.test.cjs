@@ -52,6 +52,13 @@ test('CASE-NERV-1395: shared .form-grid & MD3 field bounds live in core console.
   assert.doesNotMatch(casesPkgCss, /^\.proj-form-grid\s*\{/m, 'packages/cases/bundle.css must not trap .proj-form-grid');
   assert.doesNotMatch(casesPkgCss, /md-outlined-text-field\.ms-owner-input/, 'packages/cases/bundle.css must not trap release milestone MD3 overrides');
 
+  // 2b. CASE-NERV-1444: Releases bundle owns .rel-tabs-bar, compact .rel-tabs, and .rel-tab-count (not trapped in cases bundle)
+  assert.match(releasesPkgCss, /\.rel-tabs-bar\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;[^}]*display:\s*flex;/s, 'packages/releases/bundle.css must define .rel-tabs-bar full-width flex row');
+  assert.match(releasesPkgCss, /\.rel-tabs\s*\{[^}]*flex:\s*0\s+1\s+auto;/s, 'packages/releases/bundle.css must keep desktop .rel-tabs compact');
+  assert.match(releasesPkgCss, /\.rel-tab-count\s*\{/, 'packages/releases/bundle.css must define .rel-tab-count');
+  assert.doesNotMatch(casesPkgCss, /^\.rel-tabs-bar\s*\{/m, 'packages/cases/bundle.css must not trap .rel-tabs-bar');
+  assert.doesNotMatch(casesPkgCss, /^\.rel-tab-count\s*\{/m, 'packages/cases/bundle.css must not trap .rel-tab-count');
+
   // 3. Legacy 24-26px native input rules in 10-graphs-and-matrix.css never match MD3 web components
   assert.match(graphsCss, /\.ms-owner-input:not\(md-outlined-text-field\):not\(md-outlined-select\)\s*\{/);
   assert.match(graphsCss, /\.ms-chk-add:not\(md-outlined-text-field\)\s*\{/);

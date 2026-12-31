@@ -1819,4 +1819,71 @@ md-filter-chip.ms-label-chip.tone-teal {
   --md-filter-chip-selected-container-color: color-mix(in srgb, #0d9488 16%, transparent);
   --md-filter-chip-selected-label-text-color: #0d9488;
 }
+
+/* CASE-NERV-1444: Release Tabs Bar & CTA Button (owned by releases bundle) */
+.rel-tabs-bar {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.rel-tabs {
+  flex: 0 1 auto;
+  width: fit-content;
+  min-width: 0;
+  max-width: 100%;
+}
+.rel-tabs > .rel-tab {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding-inline: 16px;
+}
+#rel-new-btn {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.rel-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 6px;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-family: var(--nerv-font-mono);
+  font-size: var(--md-sys-typescale-body-small-size);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.rel-tab.is-active .rel-tab-count {
+  background: color-mix(in srgb, var(--nerv-orange) 24%, transparent);
+  color: var(--nerv-orange);
+}
+@media (max-width: 720px) {
+  .rel-tabs-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .rel-tabs {
+    width: 100%;
+  }
+  .rel-tabs > .rel-tab {
+    flex: 1 1 0;
+    justify-content: center;
+    padding-inline: 10px;
+    font-size: var(--md-sys-typescale-body-medium-size);
+    gap: 6px;
+  }
+  #rel-new-btn {
+    width: 100%;
+    margin-left: 0 !important;
+  }
+}
 }

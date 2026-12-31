@@ -3,16 +3,16 @@
   "packages": {
     "releases": {
       "css_path": "/packages/releases/bundle.css",
-      "css_hash": "b59b5a596111",
-      "css_bytes": 53435,
+      "css_hash": "ac8440cd7257",
+      "css_bytes": 54869,
       "esm_path": "/packages/releases/bundle.mjs",
       "esm_hash": "693eaf2f2402",
       "esm_bytes": 10450
     },
     "cases": {
       "css_path": "/packages/cases/bundle.css",
-      "css_hash": "cef63ccb4fac",
-      "css_bytes": 86955
+      "css_hash": "23e7f8bc1e8b",
+      "css_bytes": 85927
     },
     "settings": {
       "css_path": "/packages/settings/bundle.css",
