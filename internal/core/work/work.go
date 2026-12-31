@@ -23,11 +23,15 @@ type WorkItem struct {
 	SourceRoutineRunID string   `json:"source_routine_run_id,omitempty"`
 	DerivedCaseIDs     []string `json:"derived_case_ids,omitempty"`
 
-	Kind   Kind   `json:"type"`
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	SeatID string `json:"seat_id,omitempty"`
-	Status string `json:"status"`
+	Kind          Kind   `json:"type"`
+	ID            string `json:"id"`
+	Title         string `json:"title"`
+	SeatID        string `json:"seat_id,omitempty"`
+	Status        string `json:"status"`
+	RunCount      int    `json:"run_count"`
+	LastRunID     string `json:"last_run_id,omitempty"`
+	LastRunAt     string `json:"last_run_at,omitempty"`
+	LastRunStatus string `json:"last_run_status,omitempty"`
 }
 
 type Artifact struct {

@@ -13076,23 +13076,31 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return [body.value, combined.value];
   }
 
+  function workListMode(tab, params) {
+    if (tab === "runs") return "timeline";
+    if (!tab && params && params.get("mode") === "timeline") return "timeline";
+    return "by_work";
+  }
+
   // Fetch the same zone/workspace projections as the native screens. The router
   // owns cancellation and commits these together, including on live refresh.
   async function loadWork({owner, tab, id}, scope, opts) {
     if (!owner && tab === "cases") return {};
     const p = new URLSearchParams(location.search);
+    const isTimeline = !id && workListMode(tab, p) === "timeline";
+    const wantsRuns = tab === "runs" || isTimeline;
     const params = new URLSearchParams(scope);
     params.set("range", p.get("range") || "all");
     if (owner) params.set("seat_id", owner);
     if (tab === "routines" && id) params.set("routine_id", id);
-    if (tab === "runs" && !id) {
+    if (wantsRuns && !id) {
       for (const key of ["seat_id", "routine_id", "cursor", "q", "status"]) {
         if (p.get(key) && p.get(key) !== "all" && !params.has(key)) params.set(key, p.get(key));
       }
     }
     const query = new URLSearchParams(params);
     if (p.get("include_archived") === "1") query.set("include_archived", "1");
-    if (tab !== "runs") query.set("history", "0");
+    if (!wantsRuns) query.set("history", "0");
     else if (id) {
       query.set("run_id", id);
       for (const key of ["case_id", "routine_id"]) if (p.get(key)) query.set(key, p.get(key));
@@ -13293,8 +13301,194 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   const workListReturnState = new Map();
   const workTabCountsCache = new Map();
+  const workExpandedByScope = new Map();
+  const workItemRunsState = new Map();
+  const workInlinePanelUpdaters = new Map();
+  const workModeScrollState = new Map();
+  let workItemRunsReqSeq = 0;
+  let workActiveScopeKey = "";
   let workLastListOrigin = null;
   let workPendingFocus = null;
+
+  function workExpandedStorageKey(scopeKey) {
+    return "nerv.work.expanded:" + scopeKey;
+  }
+  function getWorkExpandedSet(scopeKey) {
+    let set = workExpandedByScope.get(scopeKey);
+    if (!set) {
+      set = new Set();
+      try {
+        if (typeof sessionStorage !== "undefined") {
+          const raw = sessionStorage.getItem(workExpandedStorageKey(scopeKey));
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              for (const k of parsed) if (typeof k === "string" && k) set.add(k);
+            }
+          }
+        }
+      } catch { /* ignore */ }
+      workExpandedByScope.set(scopeKey, set);
+    }
+    return set;
+  }
+  function persistWorkExpandedSet(scopeKey, set) {
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.setItem(workExpandedStorageKey(scopeKey), JSON.stringify(Array.from(set)));
+      }
+    } catch { /* ignore */ }
+  }
+  function workItemRunsCacheKey(scopeKey, itemKey) {
+    return scopeKey + "::" + itemKey;
+  }
+  function formatWorkRunTimestamp(value) {
+    if (!value) return "";
+    const ms = Date.parse(value);
+    if (!Number.isFinite(ms)) return String(value);
+    try {
+      const locale = typeof lang !== "undefined" && lang ? lang : undefined;
+      return new Date(ms).toLocaleString(locale, {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
+    } catch {
+      return String(value).replace("T", " ").slice(0, 16);
+    }
+  }
+  function workItemBatchSummary(row, fallbackRuns) {
+    const r = row?.data || {};
+    if (Number.isFinite(row?.run_count) && row.run_count >= 0) {
+      return {
+        runCount: Number(row.run_count),
+        lastRunId: String(row.last_run_id || ""),
+        lastRunAt: String(row.last_run_at || ""),
+        lastRunStatus: String(row.last_run_status || "")
+      };
+    }
+    const matched = [];
+    if (fallbackRuns && typeof fallbackRuns.values === "function") {
+      for (const run of fallbackRuns.values()) {
+        if (!run) continue;
+        if (row.type === "case" && run.case_id === row.id) matched.push(run);
+        else if (row.type === "routine" && run.routine_id === row.id) matched.push(run);
+      }
+    }
+    if (!matched.length && row.type === "case") {
+      for (const item of [...(r.active_runs || []), ...(r.recent_outputs || [])]) {
+        if (item && (item.run_id || item.output_id)) matched.push(item);
+      }
+    }
+    if (!matched.length && row.type === "routine" && Array.isArray(r.recent_runs)) {
+      for (const item of r.recent_runs) if (item) matched.push(item);
+    }
+    if (matched.length) {
+      matched.sort((a, b) => String(b.started_at || b.finished_at || b.created_at || "").localeCompare(String(a.started_at || a.finished_at || a.created_at || "")));
+      const latest = matched[0];
+      return {
+        runCount: matched.length,
+        lastRunId: String(latest.run_id || latest.output_id || ""),
+        lastRunAt: String(latest.started_at || latest.finished_at || latest.created_at || ""),
+        lastRunStatus: String(latest.status || "")
+      };
+    }
+    if (row.type === "routine" && r.last_run_id) {
+      return {
+        runCount: 1,
+        lastRunId: String(r.last_run_id || ""),
+        lastRunAt: String(r.last_run_at || ""),
+        lastRunStatus: String(r.last_status || "")
+      };
+    }
+    return {runCount: 0, lastRunId: "", lastRunAt: "", lastRunStatus: ""};
+  }
+  async function fetchWorkItemRuns({scopeKey, itemKey, type, id, workspaceId, append = false, onUpdate, fallbackRuns}) {
+    const ck = workItemRunsCacheKey(scopeKey, itemKey);
+    const notifyUpdate = () => {
+      const liveUpdater = workInlinePanelUpdaters.get(ck);
+      if (typeof liveUpdater === "function") liveUpdater();
+      else if (typeof onUpdate === "function") onUpdate();
+    };
+    const prev = workItemRunsState.get(ck);
+    const seq = ++workItemRunsReqSeq;
+    const cursor = append && prev?.nextCursor ? prev.nextCursor : "";
+    const nextEntry = append && prev
+      ? {...prev, loadingMore: true, error: "", reqSeq: seq}
+      : {status: "loading", runs: prev?.runs || [], total: prev?.total || 0, nextCursor: "", loadingMore: false, error: "", reqSeq: seq, scopeKey, itemKey};
+    workItemRunsState.set(ck, nextEntry);
+    notifyUpdate();
+
+    const qs = new URLSearchParams();
+    if (typeof zone !== "undefined" && zone) qs.set("zone", zone);
+    if (workspaceId) qs.set("ws", workspaceId);
+    qs.set("type", type);
+    qs.set("range", "all");
+    qs.set("limit", "5");
+    if (cursor) qs.set("cursor", cursor);
+
+    try {
+      const page = await request("/api/work-items/" + encodeURIComponent(id) + "/runs?" + qs.toString());
+      const cur = workItemRunsState.get(ck);
+      if (!cur || cur.reqSeq !== seq || workActiveScopeKey !== scopeKey) return;
+      const incoming = Array.isArray(page?.runs) ? page.runs : [];
+      const merged = append ? [...(cur.runs || [])] : [];
+      const seen = new Set(merged.map(workRunKey));
+      for (const run of incoming) {
+        const rk = workRunKey(run);
+        if (!seen.has(rk)) {
+          seen.add(rk);
+          merged.push(run);
+        }
+      }
+      workItemRunsState.set(ck, {
+        status: "loaded",
+        runs: merged,
+        total: Number.isFinite(page?.total) ? page.total : merged.length,
+        nextCursor: String(page?.next_cursor || ""),
+        loadingMore: false,
+        error: "",
+        reqSeq: seq,
+        scopeKey,
+        itemKey
+      });
+      notifyUpdate();
+    } catch (err) {
+      const cur = workItemRunsState.get(ck);
+      if (!cur || cur.reqSeq !== seq || workActiveScopeKey !== scopeKey) return;
+      if (err && err.status === 404) {
+        const local = [];
+        if (fallbackRuns && typeof fallbackRuns.values === "function") {
+          for (const run of fallbackRuns.values()) {
+            if (!run) continue;
+            if (type === "case" && run.case_id === id) local.push(run);
+            else if (type === "routine" && run.routine_id === id) local.push(run);
+          }
+        }
+        local.sort((a, b) => String(b.started_at || b.finished_at || b.created_at || "").localeCompare(String(a.started_at || a.finished_at || a.created_at || "")));
+        const offset = append ? (cur.runs || []).length : 0;
+        const slice = local.slice(offset, offset + 5);
+        const merged = append ? [...(cur.runs || []), ...slice] : slice;
+        workItemRunsState.set(ck, {
+          status: "loaded",
+          runs: merged,
+          total: local.length,
+          nextCursor: offset + slice.length < local.length ? String(offset + slice.length) : "",
+          loadingMore: false,
+          error: "",
+          reqSeq: seq,
+          scopeKey,
+          itemKey
+        });
+        notifyUpdate();
+        return;
+      }
+      workItemRunsState.set(ck, {
+        ...cur,
+        status: append && (cur.runs || []).length ? "loaded" : "error",
+        loadingMore: false,
+        error: String(err?.message || "load_failed"),
+        reqSeq: seq
+      });
+      notifyUpdate();
+    }
+  }
 
   function workTabIconSvg(key) {
     const paths = {
@@ -13415,6 +13609,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return false;
     }
     const pending = workPendingFocus;
+    if (pending?.kind === "mode" && !id) {
+      workPendingFocus = null;
+      if (Number.isFinite(pending.restoreScroll) && typeof window !== "undefined" && typeof window.scrollTo === "function") {
+        window.scrollTo(0, pending.restoreScroll);
+      }
+      return focusWorkElement(root?.querySelector?.(`.work-mode-btn[data-work-mode="${pending.mode}"]`));
+    }
     if (pending?.kind === "sort" && !id) {
       workPendingFocus = null;
       return focusWorkElement(root?.querySelector?.(".work-sort-btn"));
@@ -13489,7 +13690,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         : null;
       return [
         row.type, row.id, row.title, row.seat, row.status, Boolean(row.archived),
-        workRowCreatedAt(row), r.source_routine_id || "", r.case_id || "", r.routine_id || "",
+        workRowCreatedAt(row), row.run_count ?? "", row.last_run_id || "", row.last_run_at || "", row.last_run_status || "",
+        r.source_routine_id || "", r.case_id || "", r.routine_id || "",
         timestamp, duration, r.summary || "", r.error || "",
         r.schedule || "", r.next_run_at || "", r.enabled, r.auto_paused,
         (r.artifacts || []).map(a => a.uri),
@@ -13603,6 +13805,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const curByClass = new Map();
       for (const ch of Array.from(curHeader.children)) {
         const key = ch.classList?.contains("work-tabs-shell") ? "tabs"
+          : ch.classList?.contains("work-mode-bar") ? "mode-bar"
           : ch.classList?.contains("work-tools") ? "tools" : ch.className;
         curByClass.set(key, ch);
       }
@@ -13610,6 +13813,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const desiredHeader = [];
       for (const nch of nextHeaderChildren) {
         const key = nch.classList?.contains("work-tabs-shell") ? "tabs"
+          : nch.classList?.contains("work-mode-bar") ? "mode-bar"
           : nch.classList?.contains("work-tools") ? "tools" : nch.className;
         const existing = curByClass.get(key);
         const sameTabs = key === "tabs" && existing &&
@@ -13723,24 +13927,32 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (data.history) updateRoutinesPaletteCache(history);
       const {rows, runs} = workRows(cases, history);
       if (data.selected) runs.set(workRunKey(data.selected), data.selected);
-      const items = tab === "runs" ? Array.from(runs.values(), r => ({
+      const isTimeline = !id && workListMode(tab, params) === "timeline";
+      const isRunView = tab === "runs" || isTimeline;
+      const items = isRunView ? Array.from(runs.values(), r => ({
         type: "run", id: r.run_id, title: r.routine_title || r.title, seat: r.seat_id, status: r.status, data: r
       })) : rows;
-      if (tab === "runs" && !history.items) items.sort((a,b) => (b.data.started_at || b.data.created_at || "").localeCompare(a.data.started_at || a.data.created_at || ""));
+      if (isRunView && !history.items) items.sort((a,b) => (b.data.started_at || b.data.created_at || "").localeCompare(a.data.started_at || a.data.created_at || ""));
       // The native case board owns its separate archive. Runs retain their history.
       const includeArchived = nativeCases || params.get("include_archived") === "1";
       const scoped = items.filter(r => (includeArchived || r.type !== "case" || !r.archived) && (!owner || r.seat === owner) &&
-        (!tab || tab === "runs" || r.type + "s" === tab));
+        (!tab || isRunView || r.type + "s" === tab));
       const q = (params.get("q") || "").trim().toLowerCase();
       const days = {"24h": 1, "7d": 7, "30d": 30}[params.get("range")];
       const matches = (key, val) => !params.get(key) || params.get(key) === "all" || params.get(key) === val;
       const filtered = scoped.filter(r => {
-        if (tab === "runs" && history.items) return true;
-        if (tab === "runs" && days && Date.parse(r.data.started_at || r.data.created_at) < Date.now() - days * 86400000) return false;
+        if (isRunView && history.items) return true;
+        if (isRunView && days && Date.parse(r.data.started_at || r.data.created_at) < Date.now() - days * 86400000) return false;
         const type = r.type === "run" ? (r.data.routine_id ? "routine" : "case") : r.type;
+        const caseMatch = r.type === "run"
+          ? matches("case_id", r.data.case_id)
+          : (!params.get("case_id") || params.get("case_id") === "all" || (r.type === "case" && r.id === params.get("case_id")));
+        const routineMatch = r.type === "run"
+          ? matches("routine_id", r.data.routine_id || r.id)
+          : (!params.get("routine_id") || params.get("routine_id") === "all" || (r.type === "routine" && r.id === params.get("routine_id")));
         return matches("status", r.status) && matches("seat_id", r.seat) && matches("type", type) &&
-          matches("case_id", r.data.case_id) && matches("routine_id", r.data.routine_id || r.id) &&
-          (!tab ? [r.title, r.id, r.seat, seatName(r.seat)] : [r.id, r.title, r.seat, seatName(r.seat), r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)]).join(" ").toLowerCase().includes(q);
+          caseMatch && routineMatch &&
+          (!isRunView && !tab ? [r.title, r.id, r.seat, seatName(r.seat)] : [r.id, r.title, r.seat, seatName(r.seat), r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)]).join(" ").toLowerCase().includes(q);
       });
       const manage = zone === "secure" && (manager || workspaceRole === "admin");
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
@@ -13748,6 +13960,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const isLiveRefresh = Boolean(typeof workLastRenderRefresh !== "undefined" && workLastRenderRefresh);
       const activeWorkspace = body.workspace_id || (typeof workspaceID !== "undefined" ? workspaceID : "") || "";
       const cacheScope = JSON.stringify([typeof zone !== "undefined" ? zone : "", activeWorkspace, owner || ""]);
+      workActiveScopeKey = cacheScope;
       const tabCounts = workTabCounts(rows, runs, route, cacheScope);
       const curLang = typeof lang !== "undefined" ? lang : "";
       // Routine editor handlers capture the workspace even when the rows are identical.
@@ -13760,7 +13973,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]) + JSON.stringify(history._progressivePending || null);
       if (host && host.__workVisualSig !== visualSig) {
         const staging = document.createElement("div");
-        renderWork(staging, {...route, seatName, seatNames: names, workspaceId: activeWorkspace}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
+        renderWork(staging, {...route, seatName, seatNames: names, workspaceId: activeWorkspace, scopeKey: cacheScope}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
         reconcileWorkDom(host, staging.firstElementChild);
         host.__workVisualSig = visualSig;
       }
@@ -13791,7 +14004,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const status = params.get("status");
     if (status && status !== "all") active.push({key: "status", label: text("status"), value: status, display: workStatusLabel(status)});
     const range = params.get("range");
-    if (tab === "runs" && range && range !== "all") active.push({key: "range", label: text("range"), value: range, display: range});
+    if ((tab === "runs" || (!tab && params.get("mode") === "timeline")) && range && range !== "all") active.push({key: "range", label: text("range"), value: range, display: range});
     const caseId = params.get("case_id");
     if (caseId && caseId !== "all") active.push({key: "case_id", label: text("filterCase"), value: caseId, display: caseId});
     const routineId = params.get("routine_id");
@@ -13806,9 +14019,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return curPath + (qs ? "?" + qs : "");
   }
 
-  function renderWork(root, {owner, tab, id, seatName = sid => sid, seatNames = new Map(), workspaceId = ""}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
+  function renderWork(root, {owner, tab, id, seatName = sid => sid, seatNames = new Map(), workspaceId = "", scopeKey = "default"}, params, scoped, filtered, history, manage, canCreate, related, runs = new Map(), tabCounts = null) {
     const text = key => t("work." + key, key);
     const enc = encodeURIComponent;
+    const listMode = workListMode(tab, params);
+    const isTimeline = !id && listMode === "timeline";
+    const isUnifiedAll = !id && (!tab || tab === "runs");
     function add(parent, tag, label, cls) {
       const el = document.createElement(tag);
       if (label) el.textContent = label;
@@ -13828,12 +14044,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return a;
     }
     const wrap = add(root, "section", "", "work-view");
-    wrap.dataset.workSurface = tab || "all";
+    wrap.dataset.workSurface = isTimeline ? "runs" : (tab || "all");
+    if (isUnifiedAll) wrap.dataset.workMode = listMode;
     const headerShell = add(wrap, "div", "", "work-header-shell");
     const tabsShell = add(headerShell, "div", "", "work-tabs-shell");
     const tabs = add(tabsShell, "nav", "", "work-tabs");
     tabs.setAttribute("aria-label", text("all"));
-    const tabOrder = ["", "cases", "routines", "runs"];
+    const tabOrder = ["", "cases", "routines"];
     const tabLinks = [];
     for (const key of tabOrder) {
       const path = owner ? appPath() + "?tab=work&view=" + key : "/work" + (key ? "/" + key : "");
@@ -13852,7 +14069,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         a.setAttribute("aria-description", descParts.join(" · "));
         a.title = [text(countKey), ...descParts].join(" · ");
       }
-      if (key === tab) a.setAttribute("aria-current", "page");
+      if (key === tab || (key === "" && tab === "runs" && !id)) a.setAttribute("aria-current", "page");
       a.onkeydown = e => {
         const idx = tabLinks.indexOf(a);
         if (idx < 0) return;
@@ -13948,9 +14165,66 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const retry = add(notice, "md-outlined-button", t("shell.retry", "Retry"), "work-reset-btn");
       retry.onclick = () => render();
     }
+    if (!id && isUnifiedAll) {
+      const modeBar = add(headerShell, "div", "", "work-mode-bar");
+      const modeGroup = add(modeBar, "div", "", "work-mode-switch");
+      modeGroup.setAttribute("role", "group");
+      modeGroup.setAttribute("aria-label", text("viewMode"));
+      const switchWorkMode = targetMode => {
+        if (targetMode === listMode) return;
+        const curScroll = typeof window !== "undefined" ? window.scrollY : 0;
+        workModeScrollState.set(scopeKey + "::" + listMode, curScroll);
+        const next = new URLSearchParams(params);
+        next.delete("cursor");
+        next.delete("page");
+        if (targetMode === "timeline") {
+          if (owner) {
+            next.set("tab", "work");
+            next.set("view", "");
+            next.set("mode", "timeline");
+          } else {
+            next.set("mode", "timeline");
+          }
+        } else {
+          next.delete("mode");
+          next.delete("flow");
+          if (owner) {
+            next.set("tab", "work");
+            next.set("view", "");
+          }
+        }
+        const qs = next.toString();
+        const basePath = owner ? appPath() : "/work";
+        workPendingFocus = {
+          kind: "mode",
+          mode: targetMode,
+          restoreScroll: workModeScrollState.get(scopeKey + "::" + targetMode)
+        };
+        go(basePath + (qs ? "?" + qs : ""));
+      };
+      for (const [mKey, labelKey, iconName] of [
+        ["by_work", "modeByWork", "list-check"],
+        ["timeline", "modeTimeline", "clock"]
+      ]) {
+        const btn = add(modeGroup, "button", "", "work-mode-btn");
+        btn.setAttribute("type", "button");
+        btn.dataset.workMode = mKey;
+        const active = listMode === mKey;
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+        if (active) btn.dataset.active = "true";
+        if (typeof nervIcon === "function") {
+          const ic = nervIcon(iconName, {size: "sm"});
+          if (ic) btn.append(ic);
+        }
+        add(btn, "span", text(labelKey), "work-mode-btn-label");
+        btn.onclick = () => switchWorkMode(mKey);
+      }
+      const scopeBadge = add(modeBar, "span", text(isTimeline ? "filterScopeRuns" : "filterScopeWork"), "work-filter-scope-badge");
+      scopeBadge.dataset.filterScope = isTimeline ? "runs" : "work";
+    }
     if (!id) {
       const bar = add(headerShell, "form", "", "work-tools work-unified-tools");
-      if (!tab) bar.className += " work-all-tools";
+      if (!tab && !isTimeline) bar.className += " work-all-tools";
       // These controls change URL filters, not an editable draft.
       bar.setAttribute("data-dirty-ignore", "true");
       const filterGroup = add(bar, "div", "", "work-tools-filters");
@@ -14021,8 +14295,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (!tab || tab === "runs") filter("type", text("type"), ["case","routine"]);
       if (!owner) filter("seat_id", text("owner"), scoped.map(r => r.seat));
       filter("status", text("status"), scoped.map(r => r.status));
-      if (tab === "runs") filter("range", text("range"), ["24h","7d","30d"]);
-      if (!tab || tab === "cases") {
+      if (isTimeline) filter("range", text("range"), ["24h","7d","30d"]);
+      if (!isTimeline && (!tab || tab === "cases")) {
         const label = add(filterGroup, "label", "", "work-archive");
         const toggle = add(label, "md-checkbox", "");
         toggle.setAttribute("name", "include_archived");
@@ -14221,7 +14495,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         link(filterBar, text("resetFilters"), resetUrl, "work-filter-reset");
       }
     }
-    const isAllTable = !id && !tab;
+    const isAllTable = !id && !tab && !isTimeline;
     const list = add(wrap, "div", "", isAllTable ? "work-list work-all-list" : "work-list");
     list.setAttribute("tabindex", "-1");
     let visible = id ? scoped.filter(row => row.id === id && (tab !== "runs" ||
@@ -14251,8 +14525,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         pBadge.setAttribute("aria-busy", "true");
       }
       if (!owner && (!tab || tab === "runs")) {
-        const roleCue = add(summaryMeta, "span", text(tab === "runs" ? "runsRoleHint" : "allRoleHint"), "work-role-cue");
-        roleCue.dataset.roleSurface = tab === "runs" ? "runs" : "all";
+        const roleCue = add(summaryMeta, "span", text(isTimeline ? "runsRoleHint" : "allRoleHint"), "work-role-cue");
+        roleCue.dataset.roleSurface = isTimeline ? "runs" : "all";
       }
       if (dateSortable) {
         const sortBtn = add(summaryBar, "md-outlined-button", text("createdAt") + ": " + text(sortDir === "asc" ? "sortOldest" : "sortNewest"), "work-sort-btn");
@@ -14337,7 +14611,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           wrap.insertBefore(viz, list);
         }
       }
-      if (tab === "runs" && visible.length) {
+      if (isTimeline && visible.length) {
         const runSum = workRunSummary(filtered);
         if (runSum.total > 0) {
           const sumCard = add(wrap, "section", "", "work-viz-card work-runs-summary");
@@ -14367,8 +14641,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
     }
-    const maxRunDurationMs = !id && tab === "runs" ? workRunSummary(visible).maxDurationMs : 0;
-    if (!id && (!tab || (owner && tab === "cases"))) {
+    const maxRunDurationMs = !id && isTimeline ? workRunSummary(visible).maxDurationMs : 0;
+    if (!id && (isAllTable || (owner && tab === "cases"))) {
       const total = visible.length;
       const size = 50;
       const pages = Math.ceil(total / size);
@@ -14415,20 +14689,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       add(head, "span", text("colTitle"), "work-col-title");
       add(head, "span", text("type"), "work-col-type");
       add(head, "span", text("status"), "work-col-status");
+      add(head, "span", text("latestRun"), "work-col-last-run");
       add(head, "span", text("owner"), "work-col-owner");
       add(head, "span", text("createdAt"), "work-col-date");
       for (const column of head.children) column.setAttribute("role", "columnheader");
     }
+    const expandedSet = isAllTable ? getWorkExpandedSet(scopeKey) : null;
     for (const row of visible) {
       const {type, id: key, title, seat, status, archived, data: r} = row;
       if (isAllTable) {
         const card = add(list, "article", "", "work-card work-row");
-        card.dataset.workCardKey = type + ":" + key;
+        const itemKey = type + ":" + key;
+        card.dataset.workCardKey = itemKey;
         card.setAttribute("role", "row");
         const titleCell = add(card, "div", "", "work-cell-title");
         const targetPath = "/work/" + type + "s/" + enc(key);
         const titleLink = link(titleCell, title || key, targetPath, "work-title");
-        const itemKey = type + ":" + key;
         titleLink.dataset.workItemKey = itemKey;
         titleLink.onclick = e => {
           if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -14445,6 +14721,39 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         badge.dataset.tone = workStatusTone(status);
         if (type === "case" && typeof renderCaseDepBadge === "function") renderCaseDepBadge(statusCell, r);
         if (type === "case" && archived) add(statusCell, "span", text("archived"), "work-archived-badge");
+
+        const runSummary = workItemBatchSummary(row, runs);
+        const lastRunCell = add(card, "div", "", "work-cell-last-run");
+        const lastRunInfo = add(lastRunCell, "div", "", "work-last-run-meta");
+        if (runSummary.runCount > 0) {
+          if (runSummary.lastRunStatus) {
+            const runBadge = add(lastRunInfo, "span", workStatusLabel(runSummary.lastRunStatus), "work-run-result-badge");
+            runBadge.dataset.tone = workStatusTone(runSummary.lastRunStatus);
+          }
+          if (runSummary.lastRunAt) {
+            const runTime = add(lastRunInfo, "time", formatWorkRunTimestamp(runSummary.lastRunAt), "work-last-run-time");
+            runTime.setAttribute("datetime", runSummary.lastRunAt);
+            runTime.title = runSummary.lastRunAt;
+          }
+          add(lastRunInfo, "span", text("runCountLabel").replace("{count}", String(runSummary.runCount)), "work-run-count-pill");
+        } else {
+          add(lastRunInfo, "span", text("noRuns"), "work-muted work-no-runs-label");
+        }
+
+        const panelId = "work-runs-panel-" + itemKey.replace(/[^a-zA-Z0-9_-]/g, "_");
+        const isExpanded = Boolean(expandedSet && expandedSet.has(itemKey));
+        const expandBtn = add(lastRunCell, "button", "", "work-expand-runs-btn");
+        expandBtn.setAttribute("type", "button");
+        expandBtn.dataset.workExpandItem = itemKey;
+        expandBtn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
+        expandBtn.setAttribute("aria-controls", panelId);
+        const expandLabelText = isExpanded ? text("collapseRuns") : text("expandRuns");
+        expandBtn.setAttribute("aria-label", (title || key) + " · " + expandLabelText);
+        if (typeof nervIcon === "function") {
+          const chev = nervIcon("chevron-down", {size: "xs"});
+          if (chev) expandBtn.append(chev);
+        }
+        const expandLabelSpan = add(expandBtn, "span", expandLabelText, "work-expand-runs-label");
 
         const ownerCell = add(card, "div", "", "work-cell-owner work-meta");
         if (seat) {
@@ -14470,6 +14779,124 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const runsQuery = type === "routine" ? "?routine_id=" + enc(key) : "?case_id=" + enc(key);
         const runsQuick = link(links, text("runsShort") + " →", "/work/runs" + runsQuery, "work-row-runs-link");
         runsQuick.setAttribute("aria-label", (title || key) + " · " + text(type === "routine" ? "routineRuns" : "caseRuns"));
+
+        const runsPanel = add(card, "div", "", "work-row-runs-panel");
+        runsPanel.id = panelId;
+        runsPanel.setAttribute("role", "region");
+        runsPanel.setAttribute("aria-label", (title || key) + " · " + text(type === "routine" ? "routineRuns" : "caseRuns"));
+        runsPanel.dataset.workRunsPanel = itemKey;
+        runsPanel.hidden = !isExpanded;
+        if (isExpanded) card.dataset.runsExpanded = "true";
+
+        const renderInlineRunsPanel = () => {
+          const panel = (runsPanel && runsPanel.isConnected)
+            ? runsPanel
+            : (typeof document !== "undefined" && typeof document.getElementById === "function" ? (document.getElementById(panelId) || runsPanel) : runsPanel);
+          if (!panel) return;
+          panel.replaceChildren();
+          const ck = workItemRunsCacheKey(scopeKey, itemKey);
+          const st = workItemRunsState.get(ck);
+          if (!st || st.status === "loading") {
+            const loadingEl = add(panel, "p", text("runsLoading"), "work-inline-runs-status");
+            loadingEl.dataset.runsState = "loading";
+            loadingEl.setAttribute("role", "status");
+            return;
+          }
+          if (st.status === "error") {
+            const errBox = add(panel, "div", "", "work-inline-runs-error");
+            errBox.dataset.runsState = "error";
+            errBox.setAttribute("role", "alert");
+            add(errBox, "span", text("runsLoadFailed"));
+            const retryBtn = add(errBox, "button", text("runsRetry"), "work-inline-runs-retry");
+            retryBtn.setAttribute("type", "button");
+            retryBtn.onclick = () => fetchWorkItemRuns({scopeKey, itemKey, type, id: key, workspaceId, append: false, onUpdate: renderInlineRunsPanel, fallbackRuns: runs});
+            return;
+          }
+          const runItems = Array.isArray(st.runs) ? st.runs : [];
+          if (!runItems.length) {
+            const emptyEl = add(panel, "p", text("runsEmpty"), "work-inline-runs-status");
+            emptyEl.dataset.runsState = "empty";
+            return;
+          }
+          const ul = add(panel, "ul", "", "work-inline-runs-list");
+          for (const run of runItems) {
+            const li = add(ul, "li", "", "work-inline-run-item");
+            li.dataset.runId = run.run_id || "";
+            const rStatus = add(li, "span", workStatusLabel(run.status), "work-run-result-badge");
+            rStatus.dataset.tone = workStatusTone(run.status);
+            const rAt = run.started_at || run.finished_at || run.created_at || "";
+            if (rAt) {
+              const rTime = add(li, "time", formatWorkRunTimestamp(rAt), "work-inline-run-time");
+              rTime.setAttribute("datetime", rAt);
+              rTime.title = rAt;
+            }
+            if (run.seat_id) add(li, "span", seatName(run.seat_id), "work-inline-run-seat");
+            const rDur = run.duration_ms ? formatRoutineDuration(run.duration_ms) : "";
+            if (rDur) add(li, "span", rDur, "work-inline-run-duration");
+            const errPrev = workRunErrorPreview(run, run.status);
+            if (errPrev) add(li, "span", errPrev, "work-inline-run-error");
+            const runSrc = type === "routine" ? "?routine_id=" + enc(key) : "?case_id=" + enc(key);
+            const detailPath = "/work/runs/" + enc(run.run_id) + runSrc;
+            const dLink = link(li, text("runDetailLink"), detailPath, "work-inline-run-detail");
+            dLink.onclick = e => {
+              if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              saveWorkListReturnState(appPath() + location.search, itemKey, typeof window !== "undefined" ? window.scrollY : 0, tab, owner);
+              workPendingFocus = {kind: "detail", targetPath: detailPath};
+              go(detailPath);
+            };
+          }
+          const foot = add(panel, "div", "", "work-inline-runs-footer");
+          if (st.nextCursor) {
+            const moreBtn = add(foot, "button", st.loadingMore ? text("runsLoading") : text("runsLoadMore"), "work-inline-runs-more");
+            moreBtn.setAttribute("type", "button");
+            moreBtn.disabled = Boolean(st.loadingMore);
+            moreBtn.onclick = () => fetchWorkItemRuns({scopeKey, itemKey, type, id: key, workspaceId, append: true, onUpdate: renderInlineRunsPanel, fallbackRuns: runs});
+          }
+          if (st.error) {
+            const retryMore = add(foot, "button", text("runsRetry"), "work-inline-runs-retry");
+            retryMore.setAttribute("type", "button");
+            retryMore.onclick = () => fetchWorkItemRuns({scopeKey, itemKey, type, id: key, workspaceId, append: true, onUpdate: renderInlineRunsPanel, fallbackRuns: runs});
+          }
+          const totalHint = st.total > 0 ? text("runsShownOfTotal").replace("{shown}", String(runItems.length)).replace("{total}", String(st.total)) : "";
+          if (totalHint) add(foot, "span", totalHint, "work-muted work-inline-runs-count");
+          link(foot, text("openInTimeline") + " →", "/work/runs" + runsQuery, "work-inline-runs-timeline-link");
+        };
+
+        const panelCacheKey = workItemRunsCacheKey(scopeKey, itemKey);
+        workInlinePanelUpdaters.set(panelCacheKey, renderInlineRunsPanel);
+
+        if (isExpanded) {
+          const existingState = workItemRunsState.get(panelCacheKey);
+          if (!existingState || existingState.status === "error") {
+            fetchWorkItemRuns({scopeKey, itemKey, type, id: key, workspaceId, append: false, onUpdate: renderInlineRunsPanel, fallbackRuns: runs});
+          } else {
+            renderInlineRunsPanel();
+          }
+        }
+        expandBtn.onclick = () => {
+          const nowExpanded = !expandedSet.has(itemKey);
+          if (nowExpanded) expandedSet.add(itemKey);
+          else expandedSet.delete(itemKey);
+          persistWorkExpandedSet(scopeKey, expandedSet);
+          expandBtn.setAttribute("aria-expanded", nowExpanded ? "true" : "false");
+          const nextLabel = nowExpanded ? text("collapseRuns") : text("expandRuns");
+          expandLabelSpan.textContent = nextLabel;
+          expandBtn.setAttribute("aria-label", (title || key) + " · " + nextLabel);
+          runsPanel.hidden = !nowExpanded;
+          if (nowExpanded) {
+            card.dataset.runsExpanded = "true";
+            const ck = workItemRunsCacheKey(scopeKey, itemKey);
+            const cur = workItemRunsState.get(ck);
+            if (!cur || cur.status === "error") {
+              fetchWorkItemRuns({scopeKey, itemKey, type, id: key, workspaceId, append: false, onUpdate: renderInlineRunsPanel, fallbackRuns: runs});
+            } else {
+              renderInlineRunsPanel();
+            }
+          } else {
+            delete card.dataset.runsExpanded;
+          }
+        };
         continue;
       }
       const card = add(list, "article", "", type === "run" ? "work-card work-run-card" : "work-card");
@@ -14656,7 +15083,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
     }
-    if (!id && tab === "runs" && history.next_cursor && (history.items || (!params.has("case_id") && params.get("type") !== "case"))) {
+    if (!id && isTimeline && history.next_cursor && (history.items || (!params.has("case_id") && params.get("type") !== "case"))) {
       const next = new URLSearchParams(params);
       next.set("cursor", history.next_cursor);
       if (!history.items) next.set("type", "routine");
