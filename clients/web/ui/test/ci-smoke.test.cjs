@@ -228,8 +228,17 @@ for state in absent active updated rollback failure disabled removed restarted; 
     echo "--- FAIL: TestCouplingLifecycle (2.01s)"
     exit 1
   fi
+  if [ "$state" = failure ]; then
+    echo 'analysis plugin=ext-org-coupling version=1.0.0 workspace="one" status=503'
+    if [ "$0" = "$BAD_ISOLATION" ]; then
+      echo 'analysis plugin=ext-org-coupling version=1.0.0 workspace="two" status=503'
+    else
+      echo 'analysis plugin=ext-org-coupling version=1.0.0 workspace="two" status=200'
+    fi
+  fi
   [ "$state" = "$OMIT" ] || echo "PASS core state=$state checks=4 elapsed=1ms"
 done
+echo 'analysis plugin=ext-org-coupling version=1.0.0 workspace="two" status=200'
 echo "--- PASS: TestCouplingLifecycle (0.01s)"
 if [ "$TAMPER" = yes ]; then echo changed >> SHA256SUMS; fi
 if [ "$0" = "$FAIL_BINARY" ]; then exit 1; fi
@@ -250,7 +259,7 @@ if [ "$0" = "$FAIL_BINARY" ]; then exit 1; fi
     fs.writeFileSync(ran, "");
     const script = path.resolve(__dirname, "../../../../scripts/verify-org-coupling.sh");
     const result = spawnSync("sh", [script, "--qa", dir, hash],
-      {encoding: "utf8", env: {...process.env, OMIT:"", TAMPER:"", SKIP_BINARY:"", FAIL_BINARY:"", STOP_BINARY:"", ...env}});
+      {encoding: "utf8", env: {...process.env, OMIT:"", TAMPER:"", SKIP_BINARY:"", FAIL_BINARY:"", STOP_BINARY:"", BAD_ISOLATION:"", ...env}});
     assert.equal(result.status, expected, result.stdout + result.stderr);
     assert.equal(fs.readFileSync(ran, "utf8"), ["./regular.test\n", "./core.test\n"].slice(0, count).join(""));
     return result;
@@ -266,6 +275,8 @@ if [ "$0" = "$FAIL_BINARY" ]; then exit 1; fi
   run(1, 2, {OMIT:"rollback"});
   // A successful sibling must never mask a skipped test or a late process failure.
   for (const binary of ["./regular.test", "./core.test"]) {
+    const isolation = run(1, 2, {BAD_ISOLATION:binary});
+    assert.ok(isolation.stderr.includes(binary.slice(2) + " missing failure isolation one=503 two=200"));
     run(1, 2, {SKIP_BINARY:binary});
     run(1, 2, {FAIL_BINARY:binary});
   }

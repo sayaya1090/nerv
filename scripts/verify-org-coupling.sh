@@ -94,6 +94,22 @@ for binary in regular.test core.test; do
       failed=1
     fi
   done
+  # Scope the pair to the injected fault. Earlier and later reads of two
+  # must not satisfy this check if the post-rollback read failed.
+  if ! awk '
+    /PASS core state=rollback checks=4 / { active=1; next }
+    /PASS core state=failure checks=4 / { active=0; next }
+    active && /analysis plugin=ext-org-coupling / {
+      if (++n == 1 && /version=1[.]0[.]0 workspace="one" status=503$/) one=1
+      if (n == 2 && /version=1[.]0[.]0 workspace="two" status=200$/) two=1
+    }
+    END { exit !(n == 2 && one && two && !active) }
+  ' "$log"; then
+    echo "$binary missing failure isolation one=503 two=200" >&2
+    failed=1
+  else
+    echo "$binary PASS failure isolation one=503 two=200"
+  fi
   check_bundle
 done
 echo "$mode exit=$failed"
