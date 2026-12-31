@@ -280,7 +280,7 @@ code { overflow-wrap: anywhere; }
   padding: 14px clamp(16px, 5vw, 80px);
 }
 #lang-login.lang-select,
-.toolbar md-outlined-select#zone {
+.toolbar md-outlined-select {
   --md-outlined-select-text-field-top-space: 8px;
   --md-outlined-select-text-field-bottom-space: 8px;
   --md-outlined-field-top-space: 8px;
@@ -6935,8 +6935,8 @@ md-chip-set:not(:last-child),
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  height: 56px;
-  min-height: 56px;
+  height: var(--nerv-ctrl-touch, 44px);
+  min-height: var(--nerv-ctrl-touch, 44px);
   box-sizing: border-box;
   padding: 0 0.9rem;
   border-radius: var(--md-sys-shape-corner-small, 4px);
