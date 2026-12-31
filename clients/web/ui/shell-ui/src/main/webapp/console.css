@@ -14505,7 +14505,8 @@ md-outlined-select.dock-seat[hidden],
   align-items: center;
   gap: 8px;
 }
-.guide-coachmark-skip {
+.guide-coachmark-skip,
+.guide-coachmark-prev {
   padding: 4px 10px;
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-full);
