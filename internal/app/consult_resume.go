@@ -11,6 +11,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 // Stored in the same event as the incomplete hill move.
@@ -211,6 +212,14 @@ func (s *Service) VisitConsultResumes(ctx context.Context, visit func(*caseflow.
 		}
 		if l := pendingPostMerge(events); l != nil {
 			s.finishPostMerge(ctx, c, events, l)
+			continue
+		}
+		if turn, reason := legacyAssessmentHold(c, events); reason != "" {
+			if authorizeWork(ctx, c.WorkspaceID, id) == nil && !s.GetCaseArchive(id, c.Zone, c.Zone).Archived {
+				if err := s.requestAssessmentRetry(ctx, c, events, turn, 0, s.redactObservabilityText(reason)); err != nil && !errors.Is(err, port.ErrLedgerSeqConflict) {
+					return err
+				}
+			}
 			continue
 		}
 		if _, seq := s.consultationProgress(ctx, c, events); seq != 0 {

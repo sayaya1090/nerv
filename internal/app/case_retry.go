@@ -34,6 +34,12 @@ func operatorHold(c *caseflow.Case, events []ledger.Event) string {
 					return ""
 				}
 				if update.AssessmentHold != "" {
+					// A migrated hold is now governed by its blocking inbox decision.
+					for _, card := range c.Decisions {
+						if !card.Resolved && assessmentRetry(card) {
+							return ""
+						}
+					}
 					return update.AssessmentHold
 				}
 			}
@@ -102,4 +108,47 @@ func (s *Service) checkOperatorHold(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: %s", errOperatorHold, hold)
 	}
 	return nil
+}
+
+// Older coordinators atomically wrote an assessment hold and a matching
+// hill move. Only migrate that exact pair, without starting a new run.
+func legacyAssessmentHold(c *caseflow.Case, events []ledger.Event) (completionTurn, string) {
+	if c.State != caseflow.Coordinating || c.Aborted || c.Interrupted || hasUnresolvedBlockingDecision(c) {
+		return completionTurn{}, ""
+	}
+	for i := len(events) - 1; i > 0; i-- {
+		e := events[i]
+		switch e.Type {
+		case ledger.DecisionRequested, ledger.DecisionResolved, ledger.CaseRetryUpdated, ledger.CaseWorkspaceAssigned, ledger.CaseClosed:
+			return completionTurn{}, ""
+		case ledger.HillMoved:
+			prev := events[i-1]
+			var m hillMovedPayload
+			var u retryUpdate
+			if prev.Type != ledger.CaseRetryUpdated || prev.Actor.Kind != "coordinator" || prev.Actor.ID != "completion" ||
+				e.Actor.Kind != "coordinator" || json.Unmarshal(prev.Data, &u) != nil || json.Unmarshal(e.Data, &m) != nil ||
+				m.To != caseflow.Coordinating || m.Reason != u.AssessmentHold || u.AssessmentHold == "" ||
+				m.AssignedSeat != c.AssignedSeat || m.AssignedSession != c.AssignedSession || operatorHold(c, events[:i-1]) != "" {
+				return completionTurn{}, ""
+			}
+			turn := completionTurn{seat: c.AssignedSeat, session: c.AssignedSession}
+			// The old hold did not carry a step. Recover it only from the
+			// same turn's completion audit, never from another assignment.
+			for j := i - 2; j >= 0; j-- {
+				audit := events[j]
+				if audit.Type == ledger.CellCheckpoint {
+					continue
+				}
+				var record retryUpdate
+				if audit.Type == ledger.CaseRetryUpdated && audit.Actor.Kind == "coordinator" && audit.Actor.ID == "completion" && json.Unmarshal(audit.Data, &record) == nil {
+					if a := record.Completion; a != nil && a.Seat == turn.seat && a.Session == turn.session && a.Verdict == "incomplete" {
+						turn.step = a.Step
+					}
+				}
+				break
+			}
+			return turn, u.AssessmentHold
+		}
+	}
+	return completionTurn{}, ""
 }
