@@ -50,7 +50,7 @@ var systemMCPToolSpecs = []SystemMCPToolSpec{
 		Name:      "nerv_system_guide",
 		ZoneScope: SystemMCPZoneAny,
 		Mutates:   false,
-		Handler:   func(s *Service, _ context.Context, _ archetype.Seat, args json.RawMessage) (any, error) { return s.mcpSystemGuide(args) },
+		Handler:   func(s *Service, ctx context.Context, _ archetype.Seat, args json.RawMessage) (any, error) { return s.mcpSystemGuide(ctx, args) },
 	},
 	{
 		Name:      "nerv_ui_guide",

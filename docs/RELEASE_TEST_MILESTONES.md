@@ -340,3 +340,13 @@ PR #128에서는 “실행 중 받은 지시가 같은 작업 폴더의 후속 �
 - `local_checked_at`은 로컬 Git 조회 완료 시각, `checked_at`은 전체 조회 완료 시각이며 둘 다 UTC다. `remote.object_sha`는 GitHub Git ref가 가리킨 객체, `commit_sha`는 주석 태그를 최대 8단계 역참조한 커밋이다. 경량 태그는 두 값이 같다. `mismatch`는 회고 후보와의 불일치다.
 - 기존 구역·워크스페이스·외부 접속 정책이 허용하는 GitHub 커넥터를 사용한다. GitHub 저장소 권한은 Contents 읽기만 필요하다. `permission_denied`는 인증 또는 권한 문제, `missing`은 참조 목록 조회로 확인한 부재, `missing_or_hidden`은 404로 부재와 비공개를 구별할 수 없는 경우다. 커넥터가 없거나 여러 개로 모호하면 조회하지 않는다.
 - `remote.notes_compare_base`와 `notes_head`는 GitHub Release 본문의 `release-range:v1` 표시에서 비교 기준과 전체 후보 SHA를 읽는다. 표시가 없는 과거 노트의 비교 범위 표에서는 SHA 접두부만 확인한다. 표시가 중복되거나 잘못된 경우 미확인으로 남긴다.
+
+## 플러그인 자체 UI 가이드 계약 (`ui.guide` v1) Release QA 체크리스트
+
+플러그인 UI 가이드 계약(`CASE-NERV-1441`)이 포함된 후보를 검증할 때 Release QA는 아래 항목을 독립 확인합니다.
+
+- [ ] **미설치·가이드 미제공 기준선**: 외부 플러그인 미설치 또는 `ui.guide` 미선언 상태에서 기존 코어 `nerv_system_guide` / `nerv_ui_guide` 및 타 플러그인이 정상 동작하며 `plugin_guides`에 미승인 항목이 노출되지 않는다.
+- [ ] **설치·승인 후 동적 발견 및 KO/EN 실행**: 서명된 `guide.json`이 포함된 플러그인을 설치·승인하면 `nerv_system_guide`에서 해당 워크스페이스·버전의 액션과 튜토리얼이 동적으로 발견되고, `nerv_ui_guide`로 한국어·영어 다단계 안내 및 비민감 필드 채우기가 실행된다.
+- [ ] **명령별·필드별 실패 구분 및 안전 경계**: 대상 누락(`missing`), 사용자 편집 필드 덮어쓰기 방지(`dirty`), 민감 필드 차단(`forbidden`), 시간 초과(`timeout`), 잘못된 인스턴스/버전(`mismatch`) 및 지연 응답이 절대 `success`로 처리되지 않으며 자동 저장·제출이 수행되지 않는다.
+- [ ] **버전 교체·롤백·해제·워크스페이스 격리**: 동일 호스트에서 `1.0.0 ↔ 2.0.0` 교체·롤백 시 활성 버전의 가이드만 노출되고, 비활성화·제거·권한 회수 시 등록·구독·진행 중 안내와 이전 버전 접근이 즉시 정리되며, 워크스페이스 A와 B 간 발견·실행이 완전히 격리된다.
+- [ ] **테스트 분리 및 독립 테스트 호스트**: 플러그인 자체 테스트(`sdk/example/ui.test.cjs` + `sdk/plugin/test-host.cjs`, `plugin-ui-guide-browser.cjs`)와 호스트 계약 테스트(`internal/app/plugin_guide_test.go`, `clients/web/ui/test/plugin-ui-guide-host.test.cjs`)가 분리 실행·통과한다.
