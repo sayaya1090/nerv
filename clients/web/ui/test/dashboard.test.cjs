@@ -145,13 +145,13 @@ test('CASE-NERV-977: dashboard renders 1x4/2x2 KPI strip, prioritized actions be
   assert.match(dashCss, /\.dash-metrics\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(dashCss, /@media\s*\(max-width:\s*880px\)[\s\S]*\.dash-metrics\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
 
-  // Actions rendered before releases in DOM order (mobile actions-first) and separated live/candidate release groups
+  // Actions rendered before releases in DOM order (mobile actions-first) and active-release status group (CASE-NERV-1499)
   const idxActions = dashJs.indexOf('dash-box dash-actions');
   const idxReleases = dashJs.indexOf('dash-box dash-releases');
   const idxActiveWork = dashJs.indexOf('dash-box dash-activeWork');
   assert.ok(idxActions > 0 && idxReleases > idxActions && idxActiveWork > idxReleases, 'DOM order must be actions -> releases -> activeWork');
-  assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"live"/);
-  assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"candidates"/);
+  assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"active"/);
+  assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"recent-live"/);
   assert.match(dashJs, /label\("gatesUnknown"\)/);
   assert.match(dashJs, /dash-view-all-work/);
 
@@ -611,9 +611,10 @@ test('CASE-NERV-1398: top operational signal strip aligns running count with wor
   assert.match(dashJs, /dash-action-retry-btn/);
   assert.match(dashJs, /solveCase\(item\.caseId/);
   assert.match(dashJs, /openInboxDrawer\(item\.decisionId\)/);
-  assert.match(dashJs, /dash-release-live-badges/);
+  assert.match(dashJs, /dash-release-recent-live/);
+  assert.match(dashJs, /dash-release-next-action/);
   assert.match(dashCss, /\.dash-signal-grid\s*\{[^}]*grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(dashCss, /\.dash-release-live-badges\s*\{/);
+  assert.match(dashCss, /\.dash-release-recent-live\s*\{/);
 
   for (const key of [
     'dashboard.signalStripAria',
@@ -621,9 +622,70 @@ test('CASE-NERV-1398: top operational signal strip aligns running count with wor
     'dashboard.signalDelayed',
     'dashboard.signalFailed',
     'dashboard.quickReview',
-    'dashboard.moreActions'
+    'dashboard.moreActions',
+    'dashboard.noActiveRelease',
+    'dashboard.planRelease',
+    'dashboard.recentLive',
+    'dashboard.currentStage',
+    'dashboard.includedCases',
+    'dashboard.includedPrs',
+    'dashboard.nextAction',
+    'dashboard.inspectDetail',
+    'dashboard.milestonesRunning',
+    'dashboard.milestonesFailed',
+    'dashboard.releaseNextFixGate',
+    'dashboard.releaseNextWaitGate',
+    'dashboard.releaseNextDeploy'
   ]) {
     assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
     assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
   }
+});
+
+test('CASE-NERV-1499: dashboard release model computes active stage, milestone breakdown, included cases/PRs, and next action', () => {
+  const data = {
+    at: Date.parse('2026-12-31T12:00:00Z'),
+    cases: [
+      { case_id: 'CASE-1', goal: 'Done case', state: 'verified', zone: 'secure', workspace_id: 'nerv' },
+      { case_id: 'CASE-2', goal: 'Running case', state: 'cell_running', zone: 'secure', workspace_id: 'nerv' }
+    ],
+    releases: [
+      {
+        release: {
+          release_id: 'REL-112',
+          version: 'v0.10.112',
+          release_branch: 'release/v0.10.112',
+          state: 'testing',
+          zone: 'secure',
+          workspace_id: 'nerv',
+          included_cases: ['CASE-1', 'CASE-2', 'CASE-3'],
+          stage_upstreams: { 'nerv-prod': ['nerv-staging'] },
+          stage_states: { 'nerv-staging': 'released', 'nerv-prod': 'testing' },
+          deployment: { candidate_sha: '826773426a946a2932fb7610e1d12047b296dfa5' },
+          test_schedule: [
+            { milestone_id: 'm1', title: 'unit', status: 'passed' },
+            { milestone_id: 'm2', title: 'e2e', status: 'running' },
+            { milestone_id: 'm3', title: 'smoke', status: 'pending' }
+          ]
+        },
+        readiness: { ready: false, milestones_passed: 1, milestones_total: 3, blockers: [] },
+        pr_report: { total: 4, merged: 3, open: 1 }
+      }
+    ],
+    decisions: [],
+    routines: [],
+    runs: [],
+    warnings: [],
+    errors: []
+  };
+  const m = model(data);
+  assert.equal(m.pipeline.length, 1);
+  const rel = m.pipeline[0];
+  assert.equal(rel.branch, 'release/v0.10.112');
+  assert.equal(rel.currentStage.stage, 'nerv-prod');
+  assert.equal(rel.currentStage.tone, 'active');
+  assert.deepEqual({ ...rel.milestoneSummary }, { passed: 1, running: 1, failed: 0, blocked: 0, pending: 1, total: 3 });
+  assert.deepEqual({ ...rel.caseSummary }, { total: 3, known: 2, done: 1, running: 1, blocked: 0 });
+  assert.deepEqual({ ...rel.prSummary }, { merged: 3, open: 1, total: 4 });
+  assert.equal(rel.nextAction, 'releaseNextWaitGate');
 });

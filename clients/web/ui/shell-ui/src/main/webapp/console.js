@@ -10836,6 +10836,97 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       });
     }
 
+    function pickCurrentReleaseStage(stages) {
+      if (!Array.isArray(stages) || !stages.length) return null;
+      for (const tone of ["failed", "blocked", "active", "pending"]) {
+        const hit = stages.find(st => st && st.tone === tone);
+        if (hit) return hit;
+      }
+      return stages[stages.length - 1] || null;
+    }
+
+    function summarizeReleaseMilestones(release, readiness) {
+      const schedule = Array.isArray(release?.test_schedule) ? release.test_schedule : [];
+      if (schedule.length > 0) {
+        let passed = 0, running = 0, failed = 0, blocked = 0, pending = 0;
+        for (const m of schedule) {
+          const st = String(m?.status || "").toLowerCase();
+          if (st === "passed" || st === "waived") passed++;
+          else if (st === "running" || st === "in_progress") running++;
+          else if (st === "failed") failed++;
+          else if (st === "blocked") blocked++;
+          else pending++;
+        }
+        return { passed, running, failed, blocked, pending, total: schedule.length };
+      }
+      const done = readiness?.milestones_passed;
+      const total = readiness?.milestones_total;
+      if (Number.isInteger(total) && total > 0 && Number.isInteger(done) && done >= 0 && done <= total) {
+        return { passed: done, running: 0, failed: 0, blocked: 0, pending: total - done, total };
+      }
+      return null;
+    }
+
+    function summarizeReleaseCases(release, casesMap) {
+      const ids = Array.isArray(release?.included_cases) ? release.included_cases.filter(Boolean) : [];
+      if (!ids.length) return null;
+      let known = 0, done = 0, running = 0, blocked = 0;
+      for (const cid of ids) {
+        const c = casesMap && typeof casesMap.get === "function" ? casesMap.get(cid) : null;
+        if (!c) continue;
+        known++;
+        if (c.state === "verified" || c.state === "closed") done++;
+        else if (c.state === "cell_running" || c.state === "downhill") running++;
+        else if (c.state === "blocked_on_decision" || c.aborted) blocked++;
+      }
+      return { total: ids.length, known, done, running, blocked };
+    }
+
+    function summarizeReleasePRs(prReport) {
+      if (!prReport || typeof prReport !== "object") return null;
+      if (Number.isInteger(prReport.total) && prReport.total > 0) {
+        const merged = Number.isInteger(prReport.merged) ? prReport.merged : 0;
+        const open = Number.isInteger(prReport.open) ? prReport.open : Math.max(0, prReport.total - merged);
+        return { merged, open, total: prReport.total };
+      }
+      if (Array.isArray(prReport.prs) && prReport.prs.length > 0) {
+        let merged = 0, open = 0;
+        for (const pr of prReport.prs) {
+          const st = String(pr?.state || "").toLowerCase();
+          if (st === "merged") merged++;
+          else if (st === "open") open++;
+        }
+        return { merged, open, total: prReport.prs.length };
+      }
+      return null;
+    }
+
+    function resolveReleaseNextAction(row, { back, bm, failed, blockers, milestoneSummary, txt }) {
+      const r = row?.release || {};
+      if (failed) {
+        return r.deployment?.rollout?.error || r.deployment?.rollback_reason || txt("inspectRelease");
+      }
+      if (["blocked", "failed"].includes(back)) {
+        return bm?.next_action || txt("inspectRelease");
+      }
+      if (row?.blocking_upstreams && Object.keys(row.blocking_upstreams).length > 0) {
+        return txt("finishStage");
+      }
+      if (milestoneSummary && (milestoneSummary.failed > 0 || milestoneSummary.blocked > 0)) {
+        return txt("releaseNextFixGate");
+      }
+      if (milestoneSummary && milestoneSummary.running > 0) {
+        return txt("releaseNextWaitGate");
+      }
+      if (row?.readiness?.ready) {
+        return txt("releaseNextDeploy");
+      }
+      if (Array.isArray(blockers) && blockers.length > 0) {
+        return txt("inspectRelease");
+      }
+      return "";
+    }
+
     function buildDashboardModel(data, currentZone, workspace, filters, { dashText, hasWorkMenu } = {}) {
       const txt = typeof dashText === "function" ? dashText : (k => k);
       const workMenu = Boolean(hasWorkMenu);
@@ -11014,10 +11105,31 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           bm?.next_action || txt("inspectRelease"), blocked && bm.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm.attempts || 1 : 1,
           "", "occurred", { actionKind: "release" });
         if (r.state !== "released" || back || failed) {
+          const stages = buildReleaseStages(row);
+          const currentStage = pickCurrentReleaseStage(stages);
+          const milestoneSummary = summarizeReleaseMilestones(r, row.readiness);
+          const caseSummary = summarizeReleaseCases(r, cases);
+          const prSummary = summarizeReleasePRs(row.pr_report);
+          const uniqueBlockers = [...new Set(blockers)];
+          const nextAction = resolveReleaseNextAction(row, { back, bm, failed, blockers: uniqueBlockers, milestoneSummary, txt });
           pipeline.push({
-            id, path, version: r.version, state: r.state, sha: r.deployment?.candidate_sha,
-            readiness: row.readiness, back, blockers: [...new Set(blockers)], reason: bm?.reason || warning?.message,
-            stages: buildReleaseStages(row)
+            id,
+            path,
+            version: r.version,
+            title: r.title || "",
+            branch: r.release_branch || "",
+            state: r.state,
+            sha: r.deployment?.candidate_sha || row.pr_report?.branch_head_sha || "",
+            readiness: row.readiness,
+            back,
+            blockers: uniqueBlockers,
+            reason: bm?.reason || warning?.message,
+            stages,
+            currentStage,
+            milestoneSummary,
+            caseSummary,
+            prSummary,
+            nextAction
           });
         }
       }
@@ -11214,12 +11326,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         pipeline: orderedPipeline.map(r => [
           r.id,
           r.version || "",
+          r.branch || "",
           r.sha ? r.sha.slice(0, 8) : "",
           r.state || "",
           r.back || "",
           r.path,
+          r.currentStage ? [r.currentStage.stage, r.currentStage.state, r.currentStage.tone] : null,
           (r.stages || []).map(st => [st.stage, st.state, st.tone, st.path]),
-          r.readiness ? [r.readiness.milestones_passed, r.readiness.milestones_total] : null,
+          r.milestoneSummary ? [r.milestoneSummary.passed, r.milestoneSummary.running, r.milestoneSummary.failed, r.milestoneSummary.blocked, r.milestoneSummary.total] : null,
+          r.caseSummary ? [r.caseSummary.done, r.caseSummary.known, r.caseSummary.total] : null,
+          r.prSummary ? [r.prSummary.merged, r.prSummary.total] : null,
+          r.nextAction || "",
           summarizeReleaseBlockers(r, label("merge"))
         ])
       });
@@ -11270,6 +11387,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       summarizeReleaseBlockers,
       formatActionMeta,
       buildReleaseStages,
+      pickCurrentReleaseStage,
+      summarizeReleaseMilestones,
+      summarizeReleaseCases,
+      summarizeReleasePRs,
+      resolveReleaseNextAction,
       buildDashboardModel,
       countWorkloadsRunning,
       buildSignalStripItems,
@@ -13122,29 +13244,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (hasReleasesMenu) {
           link(headBar, label("viewAllReleases") + " →", "/releases", "dash-section-more");
         }
-        if (!releasesLoading && !data.errors.includes("releases")) {
-          const liveStrip = add(release, "div", "dash-release-live-badges");
-          liveStrip.dataset.releaseGroup = "live";
-          const liveLbl = add(liveStrip, "span", "dash-release-live-label has-fa-icon", "");
-          const liveIc = typeof nervIcon === "function" ? nervIcon("server", { size: "xs" }) : null;
-          if (liveIc) liveLbl.append(liveIc);
-          add(liveLbl, "span", "", label("live"));
-          if (!sortedLive.length) {
-            add(liveStrip, "span", "dash-release-live-empty", label("noReceipt"));
-          } else {
-            const MAX_LIVE_BADGES = 2;
-            for (const d of sortedLive.slice(0, MAX_LIVE_BADGES)) {
-              const badgeLink = link(liveStrip, "", d.path, "dash-release-live-badge");
-              badgeLink.dataset.tone = d.rollback ? "blocked" : "done";
-              badgeLink.title = [d.stage, (d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")), dashStamp(d.at)].filter(Boolean).join(" · ");
-              add(badgeLink, "span", "dash-release-live-stage", d.stage);
-              add(badgeLink, "strong", "dash-release-ver", (d.rollback ? label("rollback") + " " : "") + (d.version || label("unknown")));
-            }
-            if (sortedLive.length > MAX_LIVE_BADGES) {
-              link(liveStrip, label("moreStages").replace("{count}", String(sortedLive.length - MAX_LIVE_BADGES)), "/releases", "dash-release-live-more");
-            }
-          }
-        }
         release.dataset.dashPriority = "core";
         if (releasesLoading) {
           release.dataset.dashLoading = "true";
@@ -13159,28 +13258,59 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           retryBtn.onclick = () => render({refreshing: true});
         } else {
           const relBody = add(release, "div", "dash-releases-body");
-          const candGroup = add(relBody, "div", "dash-release-group");
-          candGroup.dataset.releaseGroup = "candidates";
-          const candH3 = add(candGroup, "h3", "has-fa-icon", "");
-          const candIc = typeof nervIcon === "function" ? nervIcon("rocket", { size: "xs" }) : null;
-          if (candIc) candH3.append(candIc);
-          add(candH3, "span", "", label("pipeline"));
+          const activeGroup = add(relBody, "div", "dash-release-group");
+          activeGroup.dataset.releaseGroup = "active";
           if (!orderedPipeline.length) {
-            const emptyBox = add(candGroup, "div", "dash-empty-state");
-            add(emptyBox, "p", "", label("empty"));
+            const emptyBox = add(activeGroup, "div", "dash-empty-state dash-release-empty");
+            add(emptyBox, "p", "", t("dashboard.noActiveRelease", "현재 작업 중인 릴리즈가 없습니다."));
+            if (hasReleasesMenu) {
+              link(emptyBox, t("dashboard.planRelease", "새 릴리즈 계획") + " →", "/releases/new", "dash-action-link is-primary");
+            }
+            if (sortedLive.length > 0) {
+              const recentStrip = add(activeGroup, "div", "dash-release-recent-live");
+              recentStrip.dataset.releaseGroup = "recent-live";
+              const recentLbl = add(recentStrip, "span", "dash-release-live-label has-fa-icon", "");
+              const liveIc = typeof nervIcon === "function" ? nervIcon("server", { size: "xs" }) : null;
+              if (liveIc) recentLbl.append(liveIc);
+              add(recentLbl, "span", "", t("dashboard.recentLive", "최근 배포"));
+              const MAX_RECENT_LIVE = 2;
+              for (const d of sortedLive.slice(0, MAX_RECENT_LIVE)) {
+                const badgeLink = link(recentStrip, "", d.path, "dash-release-live-badge");
+                badgeLink.dataset.tone = d.rollback ? "blocked" : "done";
+                badgeLink.title = [d.stage, (d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")), dashStamp(d.at)].filter(Boolean).join(" · ");
+                add(badgeLink, "span", "dash-release-live-stage", d.stage);
+                add(badgeLink, "strong", "dash-release-ver", (d.rollback ? label("rollback") + " " : "") + (d.version || label("unknown")));
+              }
+            }
           } else {
-            const renderCandidateRow = (parent, r) => {
-              const row = add(parent, "article", "dash-row");
+            const renderActiveReleaseCard = (parent, r) => {
+              const row = add(parent, "article", "dash-row dash-release-card");
               row.setAttribute("data-motion-key", "rel:" + (r.id || r.version || ""));
               const relTone = dashReleaseStateTone(r);
               row.dataset.tone = relTone;
               if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
+
               const titleRow = add(row, "div", "dash-release-title-row");
-              link(titleRow, [r.version || r.id, r.sha?.slice(0,8)].filter(Boolean).join(" · "), r.path, "dash-release-title");
+              link(titleRow, r.version || r.id, r.path, "dash-release-title");
               if (r.state) {
                 const stBadge = add(titleRow, "span", "dash-release-state-badge", r.state);
                 stBadge.dataset.tone = relTone;
               }
+
+              const metaParts = [];
+              if (r.branch) metaParts.push(r.branch);
+              if (r.sha) metaParts.push(r.sha.slice(0, 8));
+              if (metaParts.length > 0 || r.currentStage) {
+                const metaRow = add(row, "div", "dash-release-meta");
+                if (metaParts.length > 0) {
+                  add(metaRow, "span", "dash-release-ref", metaParts.join(" · "));
+                }
+                if (r.currentStage) {
+                  const stagePill = add(metaRow, "span", "dash-release-current-stage", t("dashboard.currentStage", "현재 단계") + " · " + r.currentStage.stage);
+                  stagePill.dataset.tone = r.currentStage.tone;
+                }
+              }
+
               if (r.stages?.length) {
                 const stageBar = add(row, "div", "dash-stage-bar lineage-bar");
                 stageBar.setAttribute("role", "list");
@@ -13193,22 +13323,44 @@ Return JSON with title and milestones, a nonempty array of objects with descript
                   const node = link(stageBar, st.stage, st.path, "dash-stage-node");
                   node.setAttribute("role", "listitem");
                   node.dataset.tone = st.tone;
+                  if (r.currentStage && r.currentStage.stage === st.stage) {
+                    node.dataset.current = "true";
+                  }
                   node.setAttribute("aria-label", st.stage + " · " + st.state);
                 });
               }
-              const {milestones_passed:done, milestones_total:total} = r.readiness || {};
-              if (Number.isInteger(total) && total > 0 && Number.isInteger(done) && done >= 0 && done <= total) {
+
+              const ms = r.milestoneSummary;
+              if (ms && ms.total > 0) {
                 const gateRow = add(row, "div", "dash-gate-progress");
                 const progress = add(gateRow, "md-linear-progress", "dash-gate-bar");
-                progress.value = done / total;
+                progress.value = ms.passed / ms.total;
                 progress.dataset.tone = relTone;
-                progress.dataset.passed = String(done);
-                progress.dataset.total = String(total);
+                progress.dataset.passed = String(ms.passed);
+                progress.dataset.total = String(ms.total);
                 progress.setAttribute("aria-label", (r.version || r.id) + " · " + label("progress"));
-                add(gateRow, "small", "", label("gatesPassed") + " " + done + " / " + total);
+                const gateDetails = [label("gatesPassed") + " " + ms.passed + " / " + ms.total];
+                if (ms.running > 0) gateDetails.push(t("dashboard.milestonesRunning", "실행 중 {count}", {count: ms.running}));
+                if (ms.failed > 0) gateDetails.push(t("dashboard.milestonesFailed", "실패 {count}", {count: ms.failed}));
+                add(gateRow, "small", "", gateDetails.join(" · "));
               } else {
                 add(row, "small", "dash-gate-unknown", label("gatesUnknown"));
               }
+
+              if (r.caseSummary || r.prSummary) {
+                const chips = add(row, "div", "dash-release-chips");
+                if (r.caseSummary) {
+                  const cs = r.caseSummary;
+                  const caseText = cs.known > 0
+                    ? t("dashboard.includedCases", "포함 케이스") + " " + cs.done + " / " + cs.total
+                    : t("dashboard.includedCases", "포함 케이스") + " " + cs.total;
+                  add(chips, "span", "dash-release-chip", caseText);
+                }
+                if (r.prSummary) {
+                  add(chips, "span", "dash-release-chip", t("dashboard.includedPrs", "PR") + " " + r.prSummary.merged + " / " + r.prSummary.total);
+                }
+              }
+
               const blockerSummary = summarizeDashReleaseBlockers(r, label("merge"));
               if (blockerSummary.total > 0) {
                 const mobileChip = link(row, label("blockersCount").replace("{count}", String(blockerSummary.total)) + " →", r.path, "dash-blocker-mobile-chip");
@@ -13225,14 +13377,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
                   link(desktopList, moreText, r.path, "dash-blocker-more");
                 }
               }
+
+              if (r.nextAction) {
+                const nextRow = add(row, "div", "dash-release-next-action");
+                add(nextRow, "span", "dash-release-next-text", t("dashboard.nextAction", "다음 조치") + " · " + r.nextAction);
+                link(nextRow, t("dashboard.inspectDetail", "상세 보기") + " →", r.path, "dash-action-link");
+              }
             };
             const MAX_VISIBLE_CANDIDATES = 2;
-            for (const r of orderedPipeline.slice(0, MAX_VISIBLE_CANDIDATES)) renderCandidateRow(candGroup, r);
+            for (const r of orderedPipeline.slice(0, MAX_VISIBLE_CANDIDATES)) renderActiveReleaseCard(activeGroup, r);
             if (orderedPipeline.length > MAX_VISIBLE_CANDIDATES) {
-              const moreFold = add(candGroup, "details", "dash-release-more-fold");
+              const moreFold = add(activeGroup, "details", "dash-release-more-fold");
               moreFold.id = "dash-release-candidates-more";
               add(moreFold, "summary", "", label("moreReleases").replace("{count}", String(orderedPipeline.length - MAX_VISIBLE_CANDIDATES)));
-              for (const r of orderedPipeline.slice(MAX_VISIBLE_CANDIDATES)) renderCandidateRow(moreFold, r);
+              for (const r of orderedPipeline.slice(MAX_VISIBLE_CANDIDATES)) renderActiveReleaseCard(moreFold, r);
             }
           }
         }

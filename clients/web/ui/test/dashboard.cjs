@@ -170,12 +170,16 @@ async function check(browser, width) {
     const workload = await board.locator('#companion-workloads-panel').textContent();
     assert.match(workload,/qa · console-build · Compare candidate/);
     assert.match(workload,/#2/);
-    assert.match(await page.locator('.dash-releases').innerText(),/v1[\s\S]*released/);
+    assert.match(await page.locator('.dash-releases').innerText(),/v2|REL-2/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
     const columns = await page.locator('.dash-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
     assert.equal(columns,width<=430?1:2);
-    assert.equal(await page.locator(signals ? '.dash-release-live-badges' : '.dash-release-group[data-release-group="live"]').count(), 1);
-    assert.equal(await page.locator('.dash-release-group[data-release-group="candidates"]').count(), 1);
+    // CASE-NERV-1499: Releases card focuses on active working releases with current stage highlight, progress, and next action
+    assert.equal(await page.locator('.dash-release-group[data-release-group="active"]').count(), 1);
+    assert.ok((await page.locator('.dash-releases .dash-release-card').count()) >= 1);
+    assert.ok((await page.locator('.dash-releases .dash-release-current-stage').count()) >= 1);
+    assert.ok((await page.locator('.dash-stage-bar .dash-stage-node[data-current="true"]').count()) >= 1);
+    assert.ok((await page.locator('.dash-releases .dash-release-next-action').count()) >= 1);
     // CASE-NERV-1132: MD3 linear progress + semantic state badge + compact overflow fold + mobile blocker chip
     const gateBar = board.locator('.dash-gate-progress md-linear-progress.dash-gate-bar').first();
     assert.equal(await gateBar.getAttribute('data-total'),'4');
