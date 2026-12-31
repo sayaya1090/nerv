@@ -362,8 +362,8 @@
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  height: 56px;
-  min-height: 56px;
+  height: var(--nerv-ctrl-touch, 44px);
+  min-height: var(--nerv-ctrl-touch, 44px);
   box-sizing: border-box;
   padding: 0 0.9rem;
   border-radius: var(--md-sys-shape-corner-small, 4px);
