@@ -5,8 +5,9 @@ src=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 case ${1:-} in
   plugin)
     dest=${2:?absolute new project directory required}
-    version=${3:?version required}
+    version=${3:-$(cat "$src/VERSION")}
     sh "$src/build.sh" "$dest" "$version"
+    node "$src/signature.cjs" test "$dest/dist" "$version"
     unzip -p "$dest/dist/artifact.bin" "ext-org-coupling@$version/frame.html" > "$dest/frame.html"
     unzip -p "$dest/dist/artifact.bin" "ext-org-coupling@$version/server.wasm" > "$dest/server.wasm"
     log="$dest/browser.log"
@@ -20,19 +21,12 @@ case ${1:-} in
     done
     ;;
   integration)
-    COUPLING_RELEASES=$(cd "${2:?releases directory required}" && pwd)
-    export COUPLING_RELEASES
-    cd "$src/../.."
-    go test -c -tags coupling_integration -o "$COUPLING_RELEASES/core.test" ./internal/adapter/web
-    cd internal/adapter/web
-    log="$COUPLING_RELEASES/lifecycle.log"
-    if ! "$COUPLING_RELEASES/core.test" -test.run '^TestCouplingLifecycle$' -test.v >"$log" 2>&1; then
-      cat "$log" >&2
-      exit 1
-    fi
-    cat "$log"
-    # Go also exits successfully for a missing or skipped test.
-    grep -q '^--- PASS: TestCouplingLifecycle ' "$log"
+    # Preserve the original invocation and verify the same artifact bytes.
+    root=${2:?releases directory required}
+    sh "$src/../../scripts/verify-org-coupling.sh" "$root/host"
+    for v in 1.0.0 1.1.0; do
+      cmp "$root/$v/dist/artifact.bin" "$root/host/$v/dist/artifact.bin"
+    done
     ;;
   *)
     echo "usage: $0 plugin PROJECT VERSION | integration RELEASES" >&2
