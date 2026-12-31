@@ -181,24 +181,22 @@ func TestCouplingRequiresExplicitHostPin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, permission := range []string{CouplingRead, AnalysisRead} {
-		m.Permissions = []string{"workspace.read", permission}
-		raw, err := json.Marshal(m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pub, priv, err := ed25519.GenerateKey(nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		sig := ed25519.Sign(priv, raw)
-		pin := Pin{ID: m.ID, Source: m.Source, KeyID: m.KeyID, PublicKey: pub}
-		for _, projection := range []string{"", "case.read", CouplingRead, AnalysisRead} {
-			pin.Projection = projection
-			_, err = Verify(raw, sig, bytes.NewReader(example(t, "fixture")), pin, m.Version)
-			if projection == permission && err != nil || projection != permission && err != ErrSource {
-				t.Fatalf("%q: %v", projection, err)
-			}
+	m.Permissions = []string{"workspace.read", CouplingRead}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := ed25519.Sign(priv, raw)
+	pin := Pin{ID: m.ID, Source: m.Source, KeyID: m.KeyID, PublicKey: pub}
+	for _, projection := range []string{"", "case.read", CouplingRead} {
+		pin.Projection = projection
+		_, err = Verify(raw, sig, bytes.NewReader(example(t, "fixture")), pin, m.Version)
+		if projection == CouplingRead && err != nil || projection != CouplingRead && err != ErrSource {
+			t.Fatalf("%q: %v", projection, err)
 		}
 	}
 }

@@ -15,10 +15,8 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/pluginruntime"
-	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
-	"github.com/sayaya1090/nerv/sdk/organalysis"
 )
 
 // The verifier accepts exactly three numeric components without leading zeros.
@@ -200,29 +198,16 @@ func (s *Server) clonePluginData(ctx context.Context, oldRoot string, fingerprin
 // Use only synthetic input for the isolated health probe. No real workspace,
 // credentials, writes or host callbacks are available before activation.
 func probeRelease(ctx context.Context, p registeredPackage) bool {
-	if p.providesAnalysis() {
-		return probeAnalysis(ctx, p)
-	}
-	return probeRead(ctx, p, nil)
-}
-
-func probeRead(ctx context.Context, p registeredPackage, input *organalysis.Request) bool {
 	m := p.external.manifest
 	request := map[string]any{"contract_version": 1, "id": m.ID, "version": m.Version, "operation": "read", "workspace": map[string]string{"id": "preflight", "name": "Preflight"}, "cases": []any{}, "grants": m.Permissions}
 	if p.providesCoupling() {
 		request["payload"] = couplingProjection{1, [][]int{}}
-	} else if input != nil {
-		request["payload"] = input
 	}
 	raw, _ := json.Marshal(request)
 	out, err := pluginruntime.Invoke(ctx, p.external.wasm, raw)
 	var reply guestResponse
 	if err != nil || json.Unmarshal(out, &reply) != nil || reply.Contract != 1 || reply.RequestID != "" || len(reply.Data) == 0 || len(reply.Writes) != 0 {
 		return false
-	}
-	if input != nil {
-		_, err := app.DecodeAnalysis(*input, reply.Data)
-		return err == nil
 	}
 	if p.providesCoupling() {
 		_, err = decodeCoupling(reply.Data, nil, couplingProjection{}, nil)

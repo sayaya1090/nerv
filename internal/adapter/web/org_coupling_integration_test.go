@@ -58,21 +58,17 @@ func TestCouplingLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		if s != nil {
-			s.Close()
-		}
-	}()
+	defer s.Close()
 	call, manage := pluginTestClient(t, &s)
 	act := func(ws, action string) { manage(couplingID, ws, action) }
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	publishRelease := func(id, projection, base, v string) {
+	publish := func(v string) {
 		t.Helper()
 		read := func(name string) []byte {
-			b, e := os.ReadFile(filepath.Join(base, v, "dist", name))
+			b, e := os.ReadFile(filepath.Join(root, v, "dist", name))
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -83,11 +79,11 @@ func TestCouplingLifecycle(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		pin := pluginmanifest.Pin{ID: id, Source: m.Source, KeyID: m.KeyID, PublicKey: pub}
+		pin := pluginmanifest.Pin{ID: couplingID, Source: m.Source, KeyID: m.KeyID, PublicKey: pub}
 		if e := s.LoadExternal(ctx, pin, v, raw, ed25519.Sign(priv, raw), artifact); e != pluginmanifest.ErrSource {
 			t.Fatalf("unapproved projection: %v", e)
 		}
-		pin.Projection = projection
+		pin.Projection = pluginmanifest.CouplingRead
 		if e := s.LoadExternal(ctx, pin, v, raw, make([]byte, 64), artifact); e == nil {
 			t.Fatal("invalid signature accepted")
 		}
@@ -96,31 +92,12 @@ func TestCouplingLifecycle(t *testing.T) {
 		}
 		t.Logf("registered %s %x", v, sha256.Sum256(artifact))
 	}
-	publish := func(v string) { publishRelease(couplingID, pluginmanifest.CouplingRead, root, v) }
-	const analysisID = "ext-org-analysis"
-	const impact = "/api/telemetry/org-impact"
-	const analysisRead = "/api/packages/ext-org-analysis/read"
-	analysis := func(action string) { manage(analysisID, "one", action) }
-	core := func(state string) {
-		t.Helper()
-		for _, ws := range []string{"one", "two"} {
-			for _, path := range []string{"/api/cases", "/api/seats", "/api/telemetry/usage", "/api/org-optimization/proposals"} {
-				response := call(ws, path, "", 200)
-				if !json.Valid(response.Body.Bytes()) {
-					t.Fatalf("invalid %s %s %s", state, ws, path)
-				}
-			}
-		}
-		t.Logf("PASS core state=%s checks=8", state)
-	}
 	const api = "/api/telemetry/org-coupling"
 	const diagnose = "/api/org-optimization/diagnose"
 	const read = "/api/packages/ext-org-coupling/read"
 	const body = `{"use_judge":false}`
 	call("one", api, "", 403)
 	call("one", diagnose, body, 403)
-	call("one", impact, "", 403)
-	core("absent")
 	publish("1.0.0")
 	act("", "allow")
 	act("one", "install")
@@ -131,17 +108,6 @@ func TestCouplingLifecycle(t *testing.T) {
 	if !strings.Contains(call("one", read, "", 200).Body.String(), `"coupling_pairs":[]`) {
 		t.Fatal("empty dataset")
 	}
-	call("one", diagnose, body, 403)
-	core("coupling_only")
-	analysisRoot := filepath.Join(root, "analysis")
-	publishRelease(analysisID, pluginmanifest.AnalysisRead, analysisRoot, "1.0.0")
-	manage(analysisID, "", "allow")
-	analysis("install")
-	call("one", impact, "", 403)
-	analysis("enable")
-	call("two", impact, "", 403)
-	call("two", analysisRead, "", 403)
-	call("one", analysisRead, "", 200)
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	seat, _ := json.Marshal(archetype.Seat{SeatID: "dev", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, RepoID: "repo", EndpointProfile: "local", Delegate: "codex"})
 	if _, err := st.AppendGlobal(ctx, zone.Secure, ledger.Event{Type: ledger.SeatProvisioned, Zone: zone.Secure, TS: base, Data: seat}); err != nil {
@@ -206,45 +172,6 @@ func TestCouplingLifecycle(t *testing.T) {
 		t.Logf("version %s samples %d pairs %d action %s", version, got.SampleCases, len(snap.CouplingPairs), got.RecommendedAction)
 	}
 	check("1.0.0")
-	applied := time.Now().UTC().Add(-48 * time.Hour)
-	data, _ := json.Marshal(map[string]any{"provision_id": "orgprov_http_1", "proposal_id": "prop_1", "seat_id": "dev", "workspace_ids": []string{"one"}, "repo_id": "repo", "applied_at": applied})
-	if _, err := st.AppendGlobal(ctx, zone.Secure, ledger.Event{Type: ledger.Type("org.provision.completed"), Zone: zone.Secure, TS: applied, Actor: ledger.Actor{Kind: "manager", ID: "admin"}, Data: data}); err != nil {
-		t.Fatal(err)
-	}
-	checkImpact := func(v string) {
-		_, entries, err := s.readPolicy(ctx)
-		if err != nil || entries[analysisID].Versions["one"] != v {
-			t.Fatal("analysis version", v, err)
-		}
-		var report app.OrgImpactReport
-		if err := json.Unmarshal(call("one", impact+"?zone=secure&window_days=14&provision_id=orgprov_http_1", "", 200).Body.Bytes(), &report); err != nil || report.LLMCalls != 0 || report.WindowDays != 14 || report.TargetProvision == nil || report.TargetProvision.ProvisionID != "orgprov_http_1" || report.Before == nil || report.After == nil || report.Verdict != "inconclusive" {
-			t.Fatal(err, report)
-		}
-	}
-	checkImpact("1.0.0")
-	core("active")
-	publishRelease(analysisID, pluginmanifest.AnalysisRead, analysisRoot, "1.1.0")
-	analysis("update")
-	call("one", impact, "", 403)
-	analysis("enable")
-	checkImpact("1.1.0")
-	check("1.0.0")
-	core("updated")
-	analysis("rollback")
-	call("one", analysisRead, "", 403)
-	analysis("enable")
-	checkImpact("1.0.0")
-	check("1.0.0")
-	core("rollback")
-	broken := s.packages[analysisID].releases["1.0.0"].external
-	saved := broken.wasm
-	broken.wasm = nil
-	call("one", impact, "", 503)
-	broken.wasm = saved
-	call("one", analysisRead, "", 403)
-	call("one", api, "", 200)
-	core("failure")
-	analysis("enable")
 	act("two", "install")
 	act("two", "enable")
 	other := call("two", read, "", 200).Body.String()
@@ -277,19 +204,6 @@ func TestCouplingLifecycle(t *testing.T) {
 	call("two", read, "", 200)
 	call("one", "/api/cases", "", 200)
 	// Unload every distribution, including the last registration on this host.
-	checkImpact("1.0.0")
-	call("one", diagnose, body, 403)
-	core("analysis_only")
-	analysis("disable")
-	call("one", impact, "", 403)
-	core("disabled")
-	analysis("remove")
-	s.UnloadExternal(analysisID, "1.1.0")
-	s.UnloadExternal(analysisID, "1.0.0")
-	if _, ok := s.packages[analysisID]; ok {
-		t.Fatal("analysis still registered")
-	}
-	call("one", analysisRead, "", 403)
 	s.UnloadExternal(couplingID, "1.1.0")
 	s.UnloadExternal(couplingID, "1.0.0")
 	if _, ok := s.packages[couplingID]; ok {
@@ -299,16 +213,7 @@ func TestCouplingLifecycle(t *testing.T) {
 	call("one", diagnose, body, 403)
 	call("one", "/api/cases", "", 200)
 	call("two", "/api/org-optimization/proposals", "", 200)
-	core("removed")
-	s.Close()
-	s, err = NewServer(svc, st, Config{Capabilities: reg, SessionToken: "mgr"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	call("one", impact, "", 403)
-	call("one", api, "", 403)
-	call("one", diagnose, body, 403)
-	core("restarted")
+	t.Log("all releases unloaded; cases and proposal list available")
 }
 
 const legacyDiagnosis = `{

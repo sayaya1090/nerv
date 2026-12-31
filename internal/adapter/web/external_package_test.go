@@ -561,9 +561,7 @@ func pluginTestClient(t *testing.T, server **Server) (func(string, string, strin
 		w := httptest.NewRecorder()
 		(*server).ServeHTTP(w, r)
 		if w.Code != status {
-			var request struct{ Action string }
-			_ = json.Unmarshal([]byte(body), &request)
-			t.Fatalf("%s %s action=%q: got %d want %d", ws, path, request.Action, w.Code, status)
+			t.Fatalf("%s %s %s: got %d want %d %s", ws, path, body, w.Code, status, w.Body)
 		}
 		return w
 	}
