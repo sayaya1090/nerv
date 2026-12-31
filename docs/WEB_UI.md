@@ -207,6 +207,14 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 - `data`는 허용목록(`streamDataKeys`: `from`, `to`, `state`, `task_id`, `passed`, `decision_id`, `kind`, `risk_tier`, `selected_option`, `artifact_uri`, `seat_id`, `delegate` 등)에 든 **문자열/숫자/불리언 값만** 담습니다. 사유/헤드라인/답변/Pact 본문 같은 자유 텍스트는 보내지 않으며, 화면은 구역 투영된 REST로 해당 항목을 다시 받습니다.
 - **구역 규칙**: `secure` 구독자는 모든 스트림을, `open` 구독자는 `global:open`과 `case.opened`가 `open`인 케이스 스트림만 받습니다. `open` 구독자에게는 `decision.*`, `pact.*` 이벤트를 **케이스 구역과 무관하게 일절** 보내지 않습니다. open 케이스 안에서도 `task_id`가 있는 이벤트는 그 태스크가 최신 Pact의 open 투영(`projectPactForZone`)에 있을 때만 보냅니다. 이 판정은 `GET /api/cases`와 같은 함수(`openVisibleTaskIDs`)를 씁니다. `task_id` 없는 `cell.*`, `gate.*`, `evidence.*`는 통합 관문(`scope=integration`)을 빼고 막고, `receipt_id`는 open 구독자에게 보내지 않습니다.
 
+**릴리즈 PR 갱신**. GitHub 커넥터가 서명과 저장소를 확인하고 호스트가 재전송 검사를 마치면 선택적 `port.PullRequestChangeSource` 계약으로 변경된 PR 번호 또는 커밋 SHA를 전달합니다. `pull_request`, `workflow_run`, `check_run`, `check_suite`, `status`를 처리합니다. 현재 구현은 내장 커넥터에 적용되며 외부 WASI 플러그인의 HTTP 수신 기능은 필요하지 않습니다.
+
+호스트는 활성 릴리즈의 연결과 권한을 다시 확인하고 해당 PR과 CI만 조회합니다. 머지된 PR은 실제 릴리즈 브랜치에 포함됐는지 확인합니다. `pr_report.branch_head_sha`는 조회 시점의 브랜치 끝을 표시합니다. 배포 후보 고정값과 승인·머지 조건은 기존 절차에서 관리합니다. 셸은 현재 구역·워크스페이스·릴리즈에 해당하는 `release.pr.changed`를 받으면 `async=1`로 화면을 다시 읽습니다. 이벤트는 재생되지 않으므로 재연결 시와 릴리즈 화면이 표시된 동안 45초마다 캐시를 대조합니다.
+
+**측정**. 브라우저에서 `performance.getEntriesByName("nerv.release.pr.paint").at(-1)?.detail`로 최근 변경의 공급자 시각(`provider_at`), 서버 수신(`received_at`), 캐시 반영(`applied_at`), 렌더 후 두 번째 애니메이션 프레임(`displayed_at`, 표시 시각 근사)을 확인합니다. 여러 변경을 합치거나 공급자 시각이 없으면 `provider_at`은 생략합니다. 서버와 브라우저 시계 차이를 고려하세요.
+
+저장소 루트에서 `go test -race -count=3 -run '^TestReleasePRChange$' -v ./internal/adapter/web`로 PR 1개와 26개의 전체 조회 및 이벤트 갱신을 비교합니다. 모의 API는 호출마다 4ms를 기다리며 전체 조회 시간에는 캐시 만료 대기가 포함되지 않습니다. 콘솔 빌드 후 `clients/web/ui/test`에서 `node release-pr-events.cjs`로 모의 스트림의 자동 표시와 오래된 응답 차단을 검사합니다.
+
 #### 3.3.4 재연결과 누락 방지
 
 - 셸은 스트림별 마지막 적용 `seq`를 기억하고, 연결 직후 `{"op":"resume","after":{"case:CASE-18":42,...}}`를 보냅니다. 서버는 그 이후 이벤트를 재전송하고 `stream.ready`를 보낸 뒤 실시간 이벤트를 이어 붙입니다. `after`에 없는 스트림은 현재 끝에서 시작합니다(새 케이스는 `case.opened`부터). 첫 연결을 포함해 `stream.ready`를 받을 때마다 셸은 서버가 확정한 최신 `cursors`로 로컬 커서를 덮어쓰고(사라진 키 제거 포함) 현재 화면을 조용히 다시 조회합니다. 초기 REST 조회와 서버의 스트림 시작 위치 사이에 생긴 변경이나 500건 초과 `stream.resync` 이후의 커서 불일치를 남기지 않기 위해서입니다.
