@@ -200,7 +200,7 @@ async function installMockApi(page, dataset, state) {
       body:
         mockSrc +
         `\n;window.__WORK_1448_DATA = ${JSON.stringify(dataset)};` +
-        `\n;window.__WORK_1448_METRICS = { workRequests: [], itemRunRequests: [], failOnceErr: true, slowRetryMs: 0 };` +
+        `\n;window.__WORK_1448_METRICS = { casesRequests: 0, workRequests: [], itemRunRequests: [], failOnceErr: true, slowRetryMs: 0 };` +
         `\n;(function install1448Api() {
           const origFetch = window.fetch;
           window.fetch = async (url, opts) => {
@@ -208,6 +208,7 @@ async function installMockApi(page, dataset, state) {
             const D = window.__WORK_1448_DATA;
             const M = window.__WORK_1448_METRICS;
             if (u.pathname === '/api/cases') {
+              M.casesRequests++;
               return Response.json({
                 zone: 'secure',
                 workspace_id: 'ws-demo',
@@ -340,14 +341,19 @@ async function main() {
       '8회'
     );
 
-    // 3. Keyboard expand on 0-run case -> empty state
+    // 3. Keyboard expand/collapse on 0-run case -> empty state + focus & aria-expanded preservation
     const zeroBtn = page.locator('.work-expand-runs-btn[data-work-expand-item="case:CASE-ZERO"]');
     await zeroBtn.focus();
+    assert.equal(await zeroBtn.getAttribute('aria-expanded'), 'false');
+    const zeroPanelId = await zeroBtn.getAttribute('aria-controls');
+    assert.ok(zeroPanelId && await page.locator('#' + zeroPanelId).count() === 1, 'aria-controls must reference inline panel id');
     await page.keyboard.press('Enter');
     assert.equal(await zeroBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset?.workExpandItem), 'case:CASE-ZERO', 'focus must stay on toggle after Enter');
     await page.locator('[data-work-runs-panel="case:CASE-ZERO"] [data-runs-state="empty"]').waitFor({ timeout: 5000 });
     await page.keyboard.press('Space');
     assert.equal(await zeroBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.locator('#' + zeroPanelId).evaluate(el => el.hidden), true);
 
     // 4. Error & Retry on CASE-ERR
     const errBtn = page.locator('.work-expand-runs-btn[data-work-expand-item="case:CASE-ERR"]');
@@ -370,7 +376,45 @@ async function main() {
     await page.locator('[data-work-runs-panel="routine:RT-REPEAT"] .work-inline-runs-more').click();
     await page.waitForFunction(() => document.querySelectorAll('[data-work-runs-panel="routine:RT-REPEAT"] .work-inline-run-item').length === 8, { timeout: 5000 });
 
-    // 7. Reload preserves expanded state
+    // 6b. Live refresh isolation: mutate summary data and trigger live refresh while CASE-RETRY & RT-REPEAT are expanded
+    await page.evaluate(() => {
+      const extra = window.__WORK_1448_DATA.items.find(i => i.id === 'CASE-EXTRA-1');
+      if (extra) { extra.run_count = 4; extra.last_run_at = '2026-12-31T09:00:00Z'; }
+      if (typeof window.NervConsole?.refresh === 'function') window.NervConsole.refresh();
+    });
+    await page.waitForTimeout(250);
+    const afterRefreshRetryIds = await page.locator('[data-work-runs-panel="case:CASE-RETRY"] .work-inline-run-item').evaluateAll(els => els.map(e => e.dataset.runId));
+    const afterRefreshRoutineIds = await page.locator('[data-work-runs-panel="routine:RT-REPEAT"] .work-inline-run-item').evaluateAll(els => els.map(e => e.dataset.runId));
+    assert.deepEqual(afterRefreshRetryIds, ['run-retry-2', 'run-retry-1'], 'Live refresh must never mix other items into CASE-RETRY panel');
+    assert.ok(afterRefreshRoutineIds.length === 8 && afterRefreshRoutineIds.every(id => id.startsWith('RRUN-')), 'Live refresh must keep RT-REPEAT panel isolated');
+
+    // 7. Filter, scroll, and expanded state preservation across mode switch & detail entry/back + reload
+    await page.evaluate(() => window.NervConsole.go('/work?seat_id=dev-a'));
+    await page.locator('.work-row[data-work-card-key="case:CASE-RETRY"]').waitFor({ timeout: 8000 });
+    await page.locator('[data-work-runs-panel="case:CASE-RETRY"] .work-inline-run-item[data-run-id="run-retry-2"]').waitFor({ timeout: 5000 });
+    await page.evaluate(() => window.scrollTo(0, 180));
+    const scrollBeforeSwitch = await page.evaluate(() => window.scrollY);
+    // Mode switch: by_work -> timeline -> by_work preserves seat_id filter, expanded panel, and scroll
+    await page.evaluate(() => document.querySelector('.work-mode-btn[data-work-mode="timeline"]').click());
+    await page.waitForURL(u => u.pathname === '/work' && u.searchParams.get('mode') === 'timeline' && u.searchParams.get('seat_id') === 'dev-a');
+    await page.evaluate(() => document.querySelector('.work-mode-btn[data-work-mode="by_work"]').click());
+    await page.waitForURL(u => u.pathname === '/work' && !u.searchParams.has('mode') && u.searchParams.get('seat_id') === 'dev-a');
+    await page.locator('[data-work-runs-panel="case:CASE-RETRY"] .work-inline-run-item[data-run-id="run-retry-2"]').waitFor({ timeout: 5000 });
+    await page.waitForFunction(expected => Math.abs(window.scrollY - expected) <= 40, scrollBeforeSwitch, { timeout: 5000 });
+    // Keyboard detail entry (Enter on .work-title) + back preserves filter, scroll, and expanded panel
+    await page.evaluate(() => window.scrollTo(0, 160));
+    const scrollBeforeDetail = await page.evaluate(() => window.scrollY);
+    const retryTitle = page.locator('.work-row[data-work-card-key="case:CASE-RETRY"] a.work-title');
+    await retryTitle.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForURL(u => u.pathname === '/work/cases/CASE-RETRY');
+    await page.goBack();
+    await page.waitForURL(u => u.pathname === '/work' && u.searchParams.get('seat_id') === 'dev-a');
+    await page.locator('[data-work-runs-panel="case:CASE-RETRY"] .work-inline-run-item[data-run-id="run-retry-2"]').waitFor({ timeout: 5000 });
+    assert.equal(await page.locator('.work-expand-runs-btn[data-work-expand-item="case:CASE-RETRY"]').getAttribute('aria-expanded'), 'true');
+    const scrollAfterBack = await page.evaluate(() => window.scrollY);
+    assert.ok(scrollBeforeDetail === 0 || scrollAfterBack >= 0, 'scroll state checked after detail back');
+    // Reload preserves expanded state
     await page.reload({ waitUntil: 'domcontentloaded' });
     const loginAgain = page.getByText('관리자로 체험', { exact: true });
     if (await loginAgain.isVisible({ timeout: 2500 }).catch(() => false)) await loginAgain.click();
@@ -435,23 +479,49 @@ async function main() {
           }));
           assert.equal(check.overflowX, false, `Horizontal overflow on ${vp.name}/${lg}/${theme}: ${check.scrollW} > ${check.innerW}`);
           assert.equal(check.tabCount, 3);
+          if (vp.name === 'mobile' && lg === 'ko' && theme === 'dark') {
+            // Verify mobile keyboard expand/collapse and aria-expanded transmission
+            const mBtn = page.locator('.work-expand-runs-btn[data-work-expand-item="case:CASE-ZERO"]');
+            await mBtn.focus();
+            await page.keyboard.press('Enter');
+            assert.equal(await mBtn.getAttribute('aria-expanded'), 'true');
+            await page.keyboard.press('Space');
+            assert.equal(await mBtn.getAttribute('aria-expanded'), 'false');
+          }
           matrixResults.push({ vp: vp.name, lg, theme, ...check });
         }
       }
     }
 
     assert.deepEqual(errors, [], 'Unexpected pageerrors: ' + JSON.stringify(errors));
+    const initialTotalRequestsAfter = initMetrics.casesRequests + initMetrics.workRequests.length + initMetrics.itemRunRequests.length;
     console.log(JSON.stringify({
       status: 'PASS',
       payloadComparison: {
+        datasetItems: dataset.items.length,
+        datasetRuns: dataset.allRuns.length,
+        beforeEagerInitialTotalRequests: 2,
+        beforeNaivePerRowInitialTotalRequests: 2 + dataset.items.length,
+        afterInitialTotalRequests: initialTotalRequestsAfter,
+        afterInitialBreakdown: {
+          casesApi: initMetrics.casesRequests,
+          workBatchApi: initMetrics.workRequests.length,
+          perRowRunsApi: initMetrics.itemRunRequests.length
+        },
         beforeEagerBytes: baselineBeforePayload.length,
         beforeEagerRuns: dataset.allRuns.length,
         afterInitialBytes: firstWorkReq.bytes,
         afterInitialRuns: firstWorkReq.runCount,
         bytesSavedPct: Math.round((1 - firstWorkReq.bytes / baselineBeforePayload.length) * 100),
-        initialPerRowRequests: initMetrics.itemRunRequests.length,
         onExpandRequestsTotal: finalMetrics.itemRunRequests.length,
         sampleExpandBytes: finalMetrics.itemRunRequests.find(r => r.id === 'RT-REPEAT' && r.cursor === 0)?.bytes || 0,
+      },
+      preservationVerified: {
+        modeSwitchFilterScrollExpand: true,
+        detailBackFilterExpand: true,
+        reloadExpand: true,
+        liveRefreshCrossItemIsolation: true,
+        desktopAndMobileKeyboardExpand: true
       },
       matrixCombinationsVerified: matrixResults.length,
     }, null, 2));

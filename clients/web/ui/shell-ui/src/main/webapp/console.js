@@ -14788,10 +14788,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         runsPanel.hidden = !isExpanded;
         if (isExpanded) card.dataset.runsExpanded = "true";
 
-        const renderInlineRunsPanel = () => {
-          const panel = (runsPanel && runsPanel.isConnected)
+        const renderInlineRunsPanel = (explicitPanel = null) => {
+          const panel = explicitPanel || ((runsPanel && runsPanel.isConnected)
             ? runsPanel
-            : (typeof document !== "undefined" && typeof document.getElementById === "function" ? (document.getElementById(panelId) || runsPanel) : runsPanel);
+            : (typeof document !== "undefined" && typeof document.getElementById === "function" ? (document.getElementById(panelId) || runsPanel) : runsPanel));
           if (!panel) return;
           panel.replaceChildren();
           const ck = workItemRunsCacheKey(scopeKey, itemKey);
@@ -14871,7 +14871,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (!existingState || existingState.status === "error") {
             fetchWorkItemRuns({scopeKey, itemKey, type, id: key, workspaceId, append: false, onUpdate: renderInlineRunsPanel, fallbackRuns: runs});
           } else {
-            renderInlineRunsPanel();
+            renderInlineRunsPanel(runsPanel);
           }
         }
         expandBtn.onclick = () => {
