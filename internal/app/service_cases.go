@@ -338,6 +338,13 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 	cleanGoal := DeriveCaseGoalFromDetails(opts.Goal, cleanDetails)
 	targetRelID := strings.TrimSpace(opts.TargetReleaseID)
 	if targetRelID != "" {
+		rels, err := s.ListReleases(ctx, z)
+		if err != nil {
+			return nil, err
+		}
+		if r, ok := rels[targetRelID]; !ok || r.Zone != z || r.WorkspaceID != strings.TrimSpace(opts.WorkspaceID) {
+			return nil, errors.New("target release outside workspace or zone")
+		}
 		if err := s.validateTargetReleaseForCase(ctx, targetRelID, strings.TrimSpace(opts.WorkspaceID)); err != nil {
 			return nil, err
 		}
@@ -485,7 +492,9 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 	s.proposalMu.Unlock()
 	proposalUnlocked = true
 	if c.TargetReleaseID != "" {
-		_ = s.ensureCaseIncludedInRelease(ctx, c.TargetReleaseID, c.ID)
+		if err := s.ensureCaseIncludedInRelease(ctx, c.TargetReleaseID, c.ID); err != nil {
+			return c, err
+		}
 	}
 	return c, nil
 }
@@ -547,65 +556,7 @@ func (s *Service) UpdateCaseReleaseOptions(ctx context.Context, caseID, targetRe
 		return nil, errors.New("case_id is required")
 	}
 
-	var updatedCase *caseflow.Case
-	err := func() error {
-		s.proposalMu.Lock()
-		defer s.proposalMu.Unlock()
-
-		for attempt := 0; attempt < 5; attempt++ {
-			c, evs, err := s.LoadCaseWithEvents(ctx, caseID)
-			if err != nil {
-				return err
-			}
-			if targetReleaseID != "" {
-				if err := s.validateTargetReleaseForCase(ctx, targetReleaseID, c.WorkspaceID); err != nil {
-					return err
-				}
-			}
-			if c.TargetReleaseID == targetReleaseID && c.AutoMergeOnVerify == autoMergeOnVerify {
-				updatedCase = c
-				return nil
-			}
-			payload, err := json.Marshal(caseReleaseOptionsUpdatedPayload{
-				TargetReleaseID:   targetReleaseID,
-				AutoMergeOnVerify: autoMergeOnVerify,
-			})
-			if err != nil {
-				return err
-			}
-			var lastSeq int64
-			if len(evs) > 0 {
-				lastSeq = evs[len(evs)-1].Seq
-			}
-			err = s.appendCaseIfSeq(ctx, caseID, lastSeq, ledger.Event{
-				Type:   ledger.CaseReleaseOptionsUpdated,
-				CaseID: caseID,
-				Zone:   c.Zone,
-				Actor:  ledger.Actor{Kind: "manager", ID: "local"},
-				Data:   payload,
-			})
-			if errors.Is(err, port.ErrLedgerSeqConflict) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			c.TargetReleaseID = targetReleaseID
-			c.AutoMergeOnVerify = autoMergeOnVerify
-			updatedCase = c
-			return nil
-		}
-		return fmt.Errorf("conflict updating release options on case %q", caseID)
-	}()
-	if err != nil {
-		return nil, err
-	}
-	if updatedCase != nil && updatedCase.TargetReleaseID != "" {
-		if err := s.ensureCaseIncludedInRelease(ctx, updatedCase.TargetReleaseID, updatedCase.ID); err != nil {
-			return updatedCase, err
-		}
-	}
-	return updatedCase, nil
+	return s.editCaseAssignment(ctx, caseID, targetReleaseID, autoMergeOnVerify)
 }
 
 // AssignCaseWorkspace binds an unassigned (workspace_id == "") case to a registered workspace.
