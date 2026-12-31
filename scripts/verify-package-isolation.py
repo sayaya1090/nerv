@@ -85,7 +85,7 @@ def build(root, shared, selected):
             folder = "repository" if name == "repo" else name
             excluded.update((f"internal/adapter/features/{folder}",
                              f"internal/adapter/features/assemble_{name}.go"))
-    for base in ("internal", "cmd/nerv-web", "cmd/nerv", "sdk/pluginmanifest", "sdk/pluginbundle"):
+    for base in ("internal", "cmd/nerv-web", "cmd/nerv", "sdk/pluginmanifest", "sdk/pluginbundle", "sdk/organalysis"):
         for src in (ROOT / base).rglob("*.go"):
             rel = src.relative_to(ROOT)
             if (src.name.endswith("_test.go") or "testdata" in rel.parts or
