@@ -224,10 +224,21 @@ func (s *Service) planRelease(ctx context.Context, rel delivery.Release, require
 			if s.artifacts != nil && prev.State == delivery.ReleasePlanning && prev.Version == rel.Version && prev.Title == rel.Title {
 				uri := "releases/" + prev.ReleaseID
 				if _, found, lErr := s.artifacts.Lookup(ctx, prev.Zone, uri); lErr == nil && !found {
+					changes, err := s.prepareAssignments(ctx, snap, prev)
+					if err != nil {
+						return "", err
+					}
+					if err := s.commitAssignments(ctx, prev.Zone, snap.seqByZone[prev.Zone], changes); err != nil {
+						return "", err
+					}
 					return s.publishReleaseDeliverable(ctx, prev)
 				}
 			}
 			return "", fmt.Errorf("%w: %s (state=%s)", ErrReleaseAlreadyExists, rel.ReleaseID, prev.State)
+		}
+		changes, err := s.prepareAssignments(ctx, snap, rel)
+		if err != nil {
+			return "", err
 		}
 		if casAttempt == 0 {
 			if err := s.pinBackMerge(ctx, &rel); err != nil {
@@ -291,6 +302,9 @@ func (s *Service) planRelease(ctx context.Context, rel delivery.Release, require
 		if appErr != nil {
 			return "", appErr
 		}
+		if err := s.commitAssignments(ctx, rel.Zone, expectedSeq+1, changes); err != nil {
+			return "", err
+		}
 		return s.publishReleaseDeliverable(ctx, rel)
 	}
 	return "", port.ErrLedgerSeqConflict
@@ -298,6 +312,8 @@ func (s *Service) planRelease(ctx context.Context, rel delivery.Release, require
 
 // ReleasePlanPatch specifies editable fields for an existing non-finalized Release plan.
 type ReleasePlanPatch struct {
+	assignment         *assignmentChange
+	assignmentSeq      int64
 	addCaseID          string
 	expectedBranch     *string
 	expectedDeployment *delivery.DeploymentPlan
@@ -361,6 +377,10 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
 
+	return s.updateReleasePlanLocked(ctx, cleanID, patch)
+}
+
+func (s *Service) updateReleasePlanLocked(ctx context.Context, cleanID string, patch ReleasePlanPatch) (delivery.Release, error) {
 	for casAttempt := 0; casAttempt < 3; casAttempt++ {
 		snap, err := s.loadConsistentDeliverySnapshot(ctx)
 		if err != nil {
@@ -382,6 +402,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		}
 		if !cur.State.CanUpdateMilestones() {
 			return delivery.Release{}, fmt.Errorf("%w: release %s is already %s", ErrReleaseFinalized, cleanID, cur.State)
+		}
+		if patch.assignment != nil && snap.seqByZone[cur.Zone] != patch.assignmentSeq {
+			return delivery.Release{}, port.ErrLedgerSeqConflict
 		}
 		if patch.expectedBranch != nil && *patch.expectedBranch != cur.EffectiveReleaseBranch() {
 			return delivery.Release{}, errors.New("release branch changed concurrently")
@@ -617,6 +640,26 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 				return delivery.Release{}, err
 			}
 		}
+		var changes []assignmentChange
+		if patch.HasCases {
+			changes, err = s.prepareAssignments(ctx, snap, cur)
+			if err != nil {
+				return delivery.Release{}, err
+			}
+		}
+		if a := patch.assignment; a != nil {
+			// Commit the requested auto-merge setting in the same case event.
+			changes = slices.DeleteFunc(changes, func(v assignmentChange) bool { return v.c.ID == a.c.ID })
+			changes = append(changes, *a)
+		}
+		if patch.HasCases && slices.Equal(cur.IncludedCases, snap.releases[cleanID].IncludedCases) {
+			rest := patch
+			rest.HasCases = false
+			rest.IncludedCases = nil
+			if reflect.DeepEqual(rest, ReleasePlanPatch{}) {
+				return cur, s.commitAssignments(ctx, cur.Zone, snap.seqByZone[cur.Zone], changes)
+			}
+		}
 		// Any plan modification resets stage deployment states, test dispatches, verification milestones,
 		// and prior deploy approval. When reset_from_stage is specified for a downstream stage (e.g.,
 		// deploy-script/workflow fix unrelated to upstream stages), preserve upstream stages and reset
@@ -766,11 +809,14 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			Actor: ledger.Actor{Kind: "manager", ID: "local"},
 			Data:  b,
 		})
-		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
+		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 && !patch.HasCases {
 			continue
 		}
 		if appErr != nil {
 			return delivery.Release{}, appErr
+		}
+		if err := s.commitAssignments(ctx, cur.Zone, expectedSeq+1, changes); err != nil {
+			return cur, err
 		}
 		_, _ = s.publishReleaseDeliverable(ctx, cur)
 		if shaChanged && strings.TrimSpace(cur.Deployment.CandidateSHA) != "" {

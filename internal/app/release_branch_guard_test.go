@@ -175,6 +175,16 @@ func TestDedicatedBranchPreparationFailure(t *testing.T) {
 	s, _, r := newBranchGuardFixture(t)
 	r.ReleaseID = "REL-STALE"
 	r.Deployment.CandidateSHA = strings.Repeat("e", 40)
+	// The fixture already assigned CASE-TEST to REL-SCOPE. Reject dual
+	// ownership before testing branch preparation with a fresh case.
+	if _, err := s.PlanRelease(ctx, r); err == nil || !strings.Contains(err.Error(), "conflicting release assignments") {
+		t.Fatal(err)
+	}
+	fresh, err := s.OpenCase(ctx, "CASE-BRANCH", "branch preparation", zone.Secure, 45, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.IncludedCases = []string{fresh.ID}
 	if _, err := s.PlanRelease(ctx, r); err == nil || !strings.Contains(err.Error(), "미포함") {
 		t.Fatal(err)
 	}
@@ -188,6 +198,9 @@ func TestDedicatedBranchPreparationFailure(t *testing.T) {
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil || rels[r.ReleaseID].ReleaseID != "" {
 		t.Fatal(err, rels)
+	}
+	if c, err := s.LoadCase(ctx, fresh.ID); err != nil || c.TargetReleaseID != "" {
+		t.Fatal("failed branch preparation left an assignment", c, err)
 	}
 }
 
