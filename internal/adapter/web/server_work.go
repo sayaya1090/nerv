@@ -51,7 +51,7 @@ func (s *Server) writeWork(w http.ResponseWriter, r *http.Request, z zone.Zone, 
 	sources := make([]app.WorkCase, 0, len(loaded))
 	for _, pc := range loaded {
 		source := app.WorkCase{Case: pc.c, Active: active[pc.c.ID]}
-		if history && z == zone.Open {
+		if z == zone.Open {
 			for _, ev := range pc.evs {
 				if ev.Type == ledger.PactDrafted || ev.Type == ledger.PactRevised {
 					source.PublicTasks = map[string]bool{}
