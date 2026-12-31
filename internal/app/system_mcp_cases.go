@@ -144,6 +144,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 			"recent_output_count": len(outputs),
 		}
 		if c.Zone == zone.Secure {
+			res["target_release_id"] = c.TargetReleaseID
 			res["pull_requests"] = c.PullRequests
 			if len(peerWork) > 0 {
 				res["peer_work"] = peerWork
