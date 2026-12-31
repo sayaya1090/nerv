@@ -236,7 +236,7 @@ async function run() {
     await manager.getByText('비용 한도',{exact:true}).waitFor();
     await manager.getByText('재시도 한도',{exact:true}).waitFor();
     assert.equal(await manager.locator('.case-detail-tabs .case-tab-btn').count(), 3, 'case detail must render 3 cohesive tabs');
-    await manager.locator('svg.flow-svg.stage-graph .flow-node').first().waitFor();
+    await manager.locator('.case-stage-timeline .case-stage-step').first().waitFor();
     assert.match(manager.url(),/\/cases\/CASE-UI$/);
     await manager.waitForFunction(() => {
       const c = document.querySelector('[data-case-detail="CASE-UI"]');
