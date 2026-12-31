@@ -39,3 +39,7 @@
 ## 회귀 검사
 
 `go test -count=1 ./internal/adapter/pluginruntime ./cmd/nerv-web ./internal/adapter/web -run 'Test(WorkerIsolation|ExternalCatalog|ExternalPlugin)$'`으로 확인한다. Go와 Node.js가 필요하다. UI 테스트 의존성과 Playwright Chromium을 준비하면 `NERV_PLUGIN_BROWSER=1`로 실제 프레임 검사도 실행한다. 기존 패키지 격리 CI의 --matrix 단계는 이 검사를 포함한다.
+
+### 조직 분석 읽기 권한
+
+[조직 개편 영향평가와 진단](../../examples/ext-org-analysis/README.md)을 제공하는 패키지는 신뢰 항목에 `"projection":"org.analysis.read"`를 지정한다. manifest에 workspace.read와 org.analysis.read를 함께 선언한다. 실행기는 공간별 승인과 버전을 확인하며 활성화 전에 두 종류의 합성 입력을 모두 검사한다. 전후 비교에는 결합도 패키지를 설치할 필요가 없다. 진단에는 같은 공간에서 승인된 org.coupling.read 구현체가 추가로 필요하다. 구현체가 없거나 승인이 회수된 경우 접근이 거부된다.

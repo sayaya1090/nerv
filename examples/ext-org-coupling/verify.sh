@@ -22,17 +22,18 @@ case ${1:-} in
   integration)
     COUPLING_RELEASES=$(cd "${2:?releases directory required}" && pwd)
     export COUPLING_RELEASES
+    # Integration needs both providers. Standalone plugin checks above stay independent.
+    mkdir "$COUPLING_RELEASES/analysis"
+    for v in 1.0.0 1.1.0; do
+      sh "$src/../ext-org-analysis/verify.sh" "$COUPLING_RELEASES/analysis/$v" "$v"
+    done
     cd "$src/../.."
-    go test -c -tags coupling_integration -o "$COUPLING_RELEASES/core.test" ./internal/adapter/web
-    cd internal/adapter/web
-    log="$COUPLING_RELEASES/lifecycle.log"
-    if ! "$COUPLING_RELEASES/core.test" -test.run '^TestCouplingLifecycle$' -test.v >"$log" 2>&1; then
-      cat "$log" >&2
-      exit 1
-    fi
-    cat "$log"
-    # Go also exits successfully for a missing or skipped test.
-    grep -q '^--- PASS: TestCouplingLifecycle ' "$log"
+    go test -trimpath -buildvcs=false -c -tags coupling_integration -o "$COUPLING_RELEASES/core.test" ./internal/adapter/web
+    cd "$COUPLING_RELEASES"
+    shasum -a 256 core.test 1.*/dist/* analysis/1.*/dist/* > SHA256SUMS
+    shasum -a 256 SHA256SUMS
+    cat SHA256SUMS
+    sh "$src/../ext-org-analysis/qa.sh" "$COUPLING_RELEASES"
     ;;
   *)
     echo "usage: $0 plugin PROJECT VERSION | integration RELEASES" >&2
