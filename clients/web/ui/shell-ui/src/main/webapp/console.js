@@ -2692,9 +2692,18 @@
   // communicating exclusively over a host-managed MessageChannel.
   const workspacePackages = (() => {
     let generation = 0;
+    let guideSeq = 0;
     const cleanups = [];
+    const VALID_GUIDE_STATUS = new Set(["success", "missing", "duplicate", "forbidden", "disabled", "cancelled", "timeout", "mismatch", "dirty", "hidden", "partial"]);
+    const guideRegistrations = new Map(); // featureId -> { workspaceId, version, route, guideEnabled, instance, waiters: Set }
     function clear() {
       generation++;
+      for (const reg of guideRegistrations.values()) {
+        for (const w of reg.waiters) w(null);
+        reg.waiters.clear();
+        if (reg.instance) reg.instance.cancelAll("cancelled");
+      }
+      guideRegistrations.clear();
       for (const dispose of cleanups.splice(0)) {
         try { dispose(); } catch (_) { /* isolate cleanup failures */ }
       }
@@ -2760,6 +2769,28 @@
             if (token) await request(prefix + "module-session" + query, {credentials:"same-origin", skipEtag:true});
             if (!live()) return;
             const labelText = feature.title || feature.name || feature.id;
+            const activeVersion = String(feature.version || spec.version || "");
+            const guideReg = {
+              featureId: feature.id,
+              workspaceId: ws,
+              version: activeVersion,
+              route: spec.route,
+              guideEnabled: Boolean(spec.guide_enabled),
+              instance: null,
+              waiters: new Set()
+            };
+            guideRegistrations.set(feature.id, guideReg);
+            const cleanupGuideReg = () => {
+              if (guideRegistrations.get(feature.id) === guideReg) {
+                guideRegistrations.delete(feature.id);
+              }
+              for (const w of guideReg.waiters) w(null);
+              guideReg.waiters.clear();
+              if (guideReg.instance) {
+                guideReg.instance.cancelAll("forbidden");
+                guideReg.instance = null;
+              }
+            };
             const mountIsolated = (hostEl) => {
               if (retired || !live() || !hostEl) return;
               disposeView();
@@ -2771,11 +2802,72 @@
               frame.setAttribute("title", labelText);
               frame.dataset.packageId = feature.id;
               frame.dataset.packageKind = "external";
+              const instanceId = "inst-" + feature.id + "-" + (++guideSeq) + "-" + Math.random().toString(36).slice(2, 8);
               let channel = null;
               let disposed = false;
+              const pendingGuides = new Map();
+              const instHandle = {
+                instanceId,
+                version: activeVersion,
+                workspaceId: ws,
+                sendGuide(cmd, timeoutMs) {
+                  return new Promise(resolve => {
+                    if (disposed || !live() || !channel) {
+                      resolve({ status: "cancelled" });
+                      return;
+                    }
+                    const requestId = "greq-" + (++guideSeq);
+                    const timer = setTimeout(() => {
+                      if (!pendingGuides.has(requestId)) return;
+                      pendingGuides.delete(requestId);
+                      try { channel?.port1.postMessage({ type: "nerv:guide-cancel", requestId, instanceId }); } catch (_) {}
+                      resolve({ status: "timeout" });
+                    }, Math.max(500, Number(timeoutMs) || 5000));
+                    pendingGuides.set(requestId, { resolve, timer });
+                    try {
+                      channel.port1.postMessage({
+                        type: "nerv:guide",
+                        requestId,
+                        instanceId,
+                        commandId: cmd.command_id || "",
+                        workspaceId: ws,
+                        pluginId: feature.id,
+                        pluginVersion: activeVersion,
+                        lang,
+                        command: {
+                          type: cmd.type,
+                          action_id: cmd.action_id || "",
+                          target_id: cmd.target_id || "",
+                          selector: cmd.selector || "",
+                          style: cmd.style || "",
+                          message: cmd.message || "",
+                          position: cmd.position || "",
+                          value: cmd.value || "",
+                          fields: cmd.fields || null,
+                          field_order: Array.isArray(cmd.field_order) ? cmd.field_order : []
+                        }
+                      });
+                    } catch (_) {
+                      clearTimeout(timer);
+                      pendingGuides.delete(requestId);
+                      resolve({ status: "missing" });
+                    }
+                  });
+                },
+                cancelAll(reason) {
+                  try { channel?.port1.postMessage({ type: "nerv:guide-cancel", instanceId }); } catch (_) {}
+                  for (const [reqId, entry] of pendingGuides.entries()) {
+                    clearTimeout(entry.timer);
+                    pendingGuides.delete(reqId);
+                    entry.resolve({ status: reason || "cancelled" });
+                  }
+                }
+              };
               const teardownFrame = () => {
                 if (disposed) return;
                 disposed = true;
+                instHandle.cancelAll("cancelled");
+                if (guideReg.instance === instHandle) guideReg.instance = null;
                 if (channel) {
                   try { channel.port1.onmessage = null; channel.port1.close(); } catch (_) {}
                   channel = null;
@@ -2801,6 +2893,22 @@
                   };
                   if (msg.type === "nerv:mount-failed") {
                     rollback();
+                    return;
+                  }
+                  if (msg.type === "nerv:guide-result") {
+                    const pending = pendingGuides.get(msg.requestId);
+                    if (!pending) return; // Late or unknown reply is never treated as success
+                    if (msg.instanceId !== instanceId || msg.pluginId !== feature.id ||
+                        (activeVersion && msg.pluginVersion && msg.pluginVersion !== activeVersion)) {
+                      return; // Wrong instance/version reply is ignored
+                    }
+                    clearTimeout(pending.timer);
+                    pendingGuides.delete(msg.requestId);
+                    const status = VALID_GUIDE_STATUS.has(msg.status) ? msg.status : "mismatch";
+                    const fields = Array.isArray(msg.fields)
+                      ? msg.fields.map(s => (VALID_GUIDE_STATUS.has(s) ? s : "mismatch"))
+                      : null;
+                    pending.resolve({ status, fields });
                     return;
                   }
                   if (msg.type !== "nerv:request") return;
@@ -2845,8 +2953,16 @@
                     featureId: feature.id,
                     workspaceId: ws,
                     lang,
-                    revision: catalog.revision
+                    revision: catalog.revision,
+                    version: activeVersion,
+                    instanceId,
+                    guideEnabled: guideReg.guideEnabled
                   }, "*", [channel.port2]);
+                  guideReg.instance = instHandle;
+                  for (const w of Array.from(guideReg.waiters)) {
+                    guideReg.waiters.delete(w);
+                    w(instHandle);
+                  }
                 } catch (_) {
                   rollback();
                 }
@@ -2868,7 +2984,10 @@
             }
             registry.registerPlugin(desc);
             owned.push(extId);
-            cleanups.push(() => rollback());
+            cleanups.push(() => {
+              cleanupGuideReg();
+              rollback();
+            });
           } catch (_) {
             rollback();
           }
@@ -2924,6 +3043,45 @@
         }
       }));
     }
+    async function executePluginGuide(cmd, opts = {}) {
+      const featureId = String(cmd?.plugin_id || "").trim();
+      if (!featureId) return { status: "missing" };
+      const reg = guideRegistrations.get(featureId);
+      if (!reg || !reg.guideEnabled || reg.workspaceId !== workspaceID) {
+        return { status: "forbidden" };
+      }
+      if (cmd.plugin_version && reg.version && cmd.plugin_version !== reg.version) {
+        return { status: "mismatch" };
+      }
+      const timeoutMs = Math.max(500, Number(opts.timeoutMs) || 5000);
+      let inst = reg.instance;
+      if (!inst) {
+        inst = await new Promise(resolve => {
+          const timer = setTimeout(() => {
+            reg.waiters.delete(onReady);
+            resolve(null);
+          }, timeoutMs);
+          const onReady = (handle) => {
+            clearTimeout(timer);
+            resolve(handle);
+          };
+          reg.waiters.add(onReady);
+        });
+      }
+      if (opts.isCancelled?.() || !inst || guideRegistrations.get(featureId) !== reg) {
+        return { status: opts.isCancelled?.() ? "cancelled" : "timeout" };
+      }
+      return inst.sendGuide(cmd, timeoutMs);
+    }
+    function cancelPluginGuide(featureId) {
+      if (featureId) {
+        guideRegistrations.get(featureId)?.instance?.cancelAll("cancelled");
+        return;
+      }
+      for (const reg of guideRegistrations.values()) {
+        reg.instance?.cancelAll("cancelled");
+      }
+    }
     async function reload() {
       await sync();
       if (zone && (appPath().startsWith("/plugins/") ||
@@ -2931,7 +3089,7 @@
         render({silent:true});
       }
     }
-    return {sync, clear, reload};
+    return {sync, clear, reload, executePluginGuide, cancelPluginGuide};
   })();
   const pageCleanups = [];
   let cleanupScope = pageCleanups;
@@ -5309,6 +5467,7 @@
       const extraQuery = activePlugin?.route?.buildQuery ? activePlugin.route.buildQuery(detail, opts) : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
+      if (opts.prChange) reqOpts.skipEtag = true;
       const isStaleRender = () => page !== version || renderEpoch !== epoch || isAborted();
       let progressiveDashboardDraw = null;
       let progressiveDashboardMounted = false;
@@ -5396,6 +5555,18 @@
         const pluginCanEdit = activePlugin?.route?.canEditInView ? Boolean(activePlugin.route.canEditInView(body)) : false;
         $("nerv-view").dataset.guideEdit = String(Boolean((manager && zone === "secure") || pluginCanEdit));
         drawSnapshot(draw, source, detail, update && opts.livePulse);
+        const hint = opts.prChange;
+        if (hint && menu.id === "releases" && typeof performance.mark === "function") {
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            // RxJS tears down the request signal after a successful render.
+            if (version !== page || renderEpoch !== epoch || document.hidden) return;
+            performance.clearMarks("nerv.release.pr.paint");
+            performance.mark("nerv.release.pr.paint", {detail: {
+              provider_at:hint.provider_at, received_at:hint.received_at,
+              applied_at:hint.applied_at, displayed_at:new Date().toISOString()
+            }});
+          }));
+        }
         replacingView = false;
         if (activeFeatureMod?.onSnapshot) {
           try {
@@ -5763,6 +5934,12 @@
       try { ws?.close(); } catch { /* already closed */ }
     }};
     const alive=()=>!aborted && current===epoch && zone===streamZone;
+    // A lost webhook or dropped frame must also converge on a healthy socket.
+    if (rx && wsAbort$) rx.timer(45000, 45000).pipe(rx.takeUntil(wsAbort$)).subscribe(() => {
+      if (alive() && lastMenuId === "releases" && !document.hidden && !navInFlight) {
+        refresh({silent:true, livePulse:true, screenOnly:true});
+      }
+    });
     const publish=env=>{
       if (env && (env.type === "decision.opened" || env.type === "decision.requested") && env.case_id && pendingAsyncCases.has(String(env.case_id))) {
         const dcid = String(env.case_id);
@@ -5833,6 +6010,16 @@
             if (m.stream && typeof m.seq === "number") {
               if (cursors[m.stream] >= m.seq) return;
               cursors[m.stream] = m.seq;
+            }
+            if (m.type === "release.pr.changed") {
+              if (m.zone !== zone || (m.workspace_id || "") !== (workspaceID || "") ||
+                  !m.release_id || menuPath()?.id !== "releases") return;
+              const target = appPath().split("/")[2];
+              if (target && target !== m.release_id) return;
+              // render() cancels superseded reads and checks the render version
+              // again before committing. Never request a forced external scan.
+              refresh({silent:true, livePulse:true, screenOnly:true, prChange:m});
+              return;
             }
             if (m.type === "operation.progress") {
               receiveOperationProgress(m);
@@ -29013,6 +29200,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if ((cmd.type === "navigate" || cmd.action_id) && cmd.path) {
         const status = await navigateGuide(cmd.path, abort$, isCancelled);
         if (status !== "success") { finishGuide(cmd,status,null,null,opts); break; }
+      }
+      if (cmd.plugin_id) {
+        if (cmd.type === "navigate") {
+          finishGuide(cmd,"success",null,null,opts);
+          continue;
+        }
+        if (typeof workspacePackages?.executePluginGuide !== "function") {
+          finishGuide(cmd,"missing",null,null,opts);
+          continue;
+        }
+        const pluginRes = await workspacePackages.executePluginGuide(cmd, {abort$, isCancelled});
+        if (isCancelled()) break;
+        const st = pluginRes?.status || "missing";
+        const flds = Array.isArray(pluginRes?.fields) ? pluginRes.fields : null;
+        if (cmd.type === "fill" && flds) {
+          totalFilled += flds.filter(s => s === "success").length;
+        }
+        finishGuide(cmd, st, flds, null, opts);
+        if (st === "cancelled") break;
+        continue;
       }
       if (cmd.type === "fill") {
         totalFilled += await fillGuide(cmd,abort$,isCancelled,opts) || 0;

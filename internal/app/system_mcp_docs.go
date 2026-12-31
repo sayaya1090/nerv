@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/sayaya1090/nerv/docs"
@@ -164,7 +165,7 @@ func listEmbeddedDocs() []string {
 	return names
 }
 
-func (s *Service) mcpSystemGuide(args json.RawMessage) (any, error) {
+func (s *Service) mcpSystemGuide(ctx context.Context, args json.RawMessage) (any, error) {
 	var a struct {
 		Topic     string `json:"topic"`
 		Doc       string `json:"doc"`
@@ -269,12 +270,16 @@ func (s *Service) mcpSystemGuide(args json.RawMessage) (any, error) {
 		}
 	}
 
-	return map[string]any{
+	res := map[string]any{
 		"source":         "embedded docs/*.md (single source of truth)",
 		"topic":          topic,
 		"guide":          agentGuide,
 		"actions":        guideActions,
 		"topic_docs":     extraDocs,
 		"available_docs": availableDocs,
-	}, nil
+	}
+	if pluginGuides := s.listPluginGuides(ctx); len(pluginGuides) > 0 {
+		res["plugin_guides"] = pluginGuides
+	}
+	return res, nil
 }

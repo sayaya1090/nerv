@@ -260,6 +260,14 @@ func (g *GitHubConnector) VerifyAndParseWebhook(headers map[string]string, body 
 		return nil, nil, err
 	}
 
+	var scope struct {
+		Repository struct {
+			FullName string `json:"full_name"`
+		}
+	}
+	if json.Unmarshal(body, &scope) == nil && scope.Repository.FullName != "" && !strings.EqualFold(scope.Repository.FullName, g.Target()) {
+		return nil, nil, port.ErrInvalidWebhookSignature
+	}
 	event := strings.ToLower(headerValueCaseInsensitive(headers, "X-GitHub-Event"))
 	switch event {
 	case "ping":

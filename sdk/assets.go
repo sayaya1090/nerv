@@ -3,5 +3,5 @@ package sdk
 
 import "embed"
 
-//go:embed plugin/host.go plugin/ui.js example/*
+//go:embed plugin/host.go plugin/ui.js plugin/test-host.cjs example/*
 var Files embed.FS

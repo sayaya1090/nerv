@@ -1,0 +1,134 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"example.org/plugin/sdk"
+	"os"
+)
+
+// Each disposable WASI process handles one request. Keep the unused result
+// type out of encoding/json's first-use encoder construction.
+type impactResponse struct {
+	V      int     `json:"v"`
+	Kind   string  `json:"kind"`
+	Impact *Impact `json:"impact"`
+}
+
+type diagnosisResponse struct {
+	V         int        `json:"v"`
+	Kind      string     `json:"kind"`
+	Diagnosis *Diagnosis `json:"diagnosis"`
+}
+
+func read(_ *plugin.Host, payload json.RawMessage) (any, error) {
+	var in Request
+	invalid := errors.New("invalid analysis projection")
+	if json.Unmarshal(payload, &in) != nil || in.V != 1 {
+		return nil, invalid
+	}
+	switch in.Kind {
+	case "impact":
+		x := in.Impact
+		if x == nil || in.Diagnosis != nil || x.Before == nil || x.After == nil || x.MinSamples < 1 {
+			return nil, invalid
+		}
+		for _, rows := range [][]Observation{x.Before, x.After} {
+			for _, o := range rows {
+				if o.CostUSD != nil && *o.CostUSD < 0 || o.Tokens != nil && *o.Tokens < 0 || o.ExecWaitMS != nil && *o.ExecWaitMS < 0 || o.HandoffRoundTrips < 0 || o.OperatorInterventions < 0 {
+					return nil, invalid
+				}
+			}
+		}
+		result := evaluate(*x)
+		return impactResponse{V: 1, Kind: in.Kind, Impact: &result}, nil
+	case "diagnosis":
+		x := in.Diagnosis
+		if x == nil || in.Impact != nil || x.Domains == nil || x.Seats == nil || x.CouplingPairs == nil || x.MinSamples < 0 || x.ConfirmedCaseSamples < 0 {
+			return nil, invalid
+		}
+		if x.MissingCoverageRate != nil && (*x.MissingCoverageRate < 0 || *x.MissingCoverageRate > 1) {
+			return nil, invalid
+		}
+		knownSeats := map[string]bool{}
+		for _, s := range x.Seats {
+			if s.SeatID == "" || knownSeats[s.SeatID] || s.CaseCount < 0 || s.RetryCount < 0 || s.ReworkCount < 0 || s.ExecutionWaitMS != nil && *s.ExecutionWaitMS < 0 {
+				return nil, invalid
+			}
+			knownSeats[s.SeatID] = true
+		}
+		known := map[string]bool{}
+		for _, d := range x.Domains {
+			if d.DomainID == "" || known[d.DomainID] || d.CaseCount < 1 || d.CaseCount > x.ConfirmedCaseSamples {
+				return nil, invalid
+			}
+			for id, count := range d.Seats {
+				if !knownSeats[id] || count < 1 || count > d.CaseCount {
+					return nil, invalid
+				}
+			}
+			known[d.DomainID] = true
+		}
+		for _, p := range x.CouplingPairs {
+			if !known[p.FromDomain] || !known[p.ToDomain] || p.FromDomain == p.ToDomain || p.FromToRatio == nil || p.ToFromRatio == nil || *p.FromToRatio <= 0 || *p.FromToRatio > 1 || *p.ToFromRatio <= 0 || *p.ToFromRatio > 1 {
+				return nil, invalid
+			}
+		}
+		result := diagnose(*x)
+		return diagnosisResponse{V: 1, Kind: in.Kind, Diagnosis: &result}, nil
+	default:
+		return nil, invalid
+	}
+}
+func main() {
+	p := plugin.Release(read, nil)
+	if p.Serve(os.Stdin, os.Stdout) != nil {
+		os.Exit(1)
+	}
+}
+
+// Required counts and flags must be present even when their value is zero.
+// Decode through pointers so null and omitted fields cannot become observations.
+func (o *Observation) UnmarshalJSON(data []byte) error {
+	type row Observation
+	x := struct {
+		*row
+		Completed     *bool `json:"completed"`
+		Handoffs      *int  `json:"handoffs"`
+		Interventions *int  `json:"interventions"`
+	}{row: (*row)(o)}
+	if json.Unmarshal(data, &x) != nil || x.Completed == nil || x.Handoffs == nil || x.Interventions == nil {
+		return errors.New("missing observation data")
+	}
+	o.Completed, o.HandoffRoundTrips, o.OperatorInterventions = *x.Completed, *x.Handoffs, *x.Interventions
+	return nil
+}
+
+func (d *DiagnosisInput) UnmarshalJSON(data []byte) error {
+	type input DiagnosisInput
+	x := struct {
+		*input
+		Confirmed *int `json:"confirmed"`
+		Minimum   *int `json:"min_samples"`
+	}{input: (*input)(d)}
+	if json.Unmarshal(data, &x) != nil || x.Confirmed == nil || x.Minimum == nil {
+		return errors.New("missing sample counts")
+	}
+	d.ConfirmedCaseSamples, d.MinSamples = *x.Confirmed, *x.Minimum
+	return nil
+}
+
+func (s *OrgSeatLoadRow) UnmarshalJSON(data []byte) error {
+	type row OrgSeatLoadRow
+	x := struct {
+		*row
+		Cases   *int `json:"cases"`
+		Retries *int `json:"retries"`
+		Reworks *int `json:"reworks"`
+	}{row: (*row)(s)}
+	if json.Unmarshal(data, &x) != nil || x.Cases == nil || x.Retries == nil || x.Reworks == nil {
+		return errors.New("missing seat counts")
+	}
+	s.CaseCount, s.RetryCount, s.ReworkCount = *x.Cases, *x.Retries, *x.Reworks
+	return nil
+}
