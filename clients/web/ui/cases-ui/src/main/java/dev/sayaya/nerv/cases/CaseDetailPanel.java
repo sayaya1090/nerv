@@ -48,6 +48,7 @@ final class CaseDetailPanel {
     HTMLElement sidebarSummarySlot, sidebarSolveSlot, sidebarPeersSlot, mobileStickyBar;
     HTMLElement overview, issues, artifacts, runs, runsControls, plan, feedParent;
     String visibleDetailTab;
+    private Runnable activeSolveTrigger;
 
     HTMLElement section(HTMLElement parent, String name) {
         HTMLElement section = add(parent, "div", "");
@@ -308,12 +309,17 @@ final class CaseDetailPanel {
                     id, state, snapshots, stripVolatileTimestamps(row.get("decisions")), Cases.currentGateway.canOperate(), Cases.currentGateway.canManage());
         }
         HTMLElement ctaBarHost = (HTMLElement) detailCard.querySelector("#case-primary-cta-bar");
+        boolean isArchived = bool(row, "archived");
+        boolean canTriggerSolve = Cases.currentGateway.canOperate()
+                && str(row, "parent_case").isEmpty()
+                && !"closed".equals(state)
+                && !bool(row, "aborted");
+        boolean headerHasPrimarySolve = openDecisionIds.isEmpty()
+                && !"cell_running".equals(state)
+                && !"downhill".equals(state)
+                && !"verified".equals(state)
+                && canTriggerSolve;
         if (ctaBarHost != null) {
-            boolean isArchived = bool(row, "archived");
-            boolean canTriggerSolve = Cases.currentGateway.canOperate()
-                    && str(row, "parent_case").isEmpty()
-                    && !"closed".equals(state)
-                    && !bool(row, "aborted");
             panelAt(ctaBarHost, "primary-cta", panelRoot -> {
                 HTMLElement actionsWrap = add(panelRoot, "div", "");
                 actionsWrap.className = "case-cta-actions";
@@ -334,23 +340,23 @@ final class CaseDetailPanel {
                         actionWithIcon(actionsWrap, Labels.t("cases.cta.archive", "아카이브"),
                                 () -> Cases.currentGateway.archiveCase(id, true), false, Icons.BOX_ARCHIVE, false);
                     }
-                } else if (canTriggerSolve) {
+                } else if (headerHasPrimarySolve) {
                     HTMLElement headerSolveBtn = actionWithIcon(actionsWrap, Labels.t("cases.solveBtnShort", "수행 맡기기"),
                             () -> {
-                                elemental2.dom.Element sideBtn = detailCard == null ? null : detailCard.querySelector("#solve-case-btn");
-                                if (sideBtn instanceof HTMLElement) {
-                                    ((HTMLElement) sideBtn).click();
+                                if (activeSolveTrigger != null) {
+                                    activeSolveTrigger.run();
                                 } else {
                                     Cases.currentGateway.solveCase(id, str(row, "assigned_seat"), str(row, "assigned_session"), "", "", false, jsonStr -> {});
                                 }
                             }, true, Icons.ROCKET_SOLID, false);
-                    headerSolveBtn.id = "header-solve-case-btn";
+                    headerSolveBtn.id = "solve-case-btn";
+                    headerSolveBtn.setAttribute("data-solve-trigger", "header");
                     headerSolveBtn.setAttribute("title", Labels.t("cases.solveBtn", "컴패니언에게 끝까지 수행 맡기기"));
                 } else {
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.startRun", "수행 탭 열기"),
                             () -> selectTab(id, "runs", true, true), true, Icons.BOLT, false);
                 }
-            }, id, state, openDecisionIds.size(), isArchived, canTriggerSolve);
+            }, id, state, openDecisionIds.size(), isArchived, headerHasPrimarySolve);
         }
         JSONArray linked = new JSONArray();
         for (JSONValue value : values(payload, "issues")) {
@@ -394,8 +400,8 @@ final class CaseDetailPanel {
         }
         if (Cases.currentGateway.canOperate() && str(row,"parent_case").isEmpty()) {
             HTMLElement solveHost = sidebarSolveSlot != null ? sidebarSolveSlot : overview;
-            panelAt(solveHost, "solve", panelRoot -> host.renderAutonomousSolvePanel(panelRoot, id, row, payload),
-                    routing, runTargets, recentTargets,
+            panelAt(solveHost, "solve", panelRoot -> host.renderAutonomousSolvePanel(panelRoot, id, row, payload, headerHasPrimarySolve, r -> activeSolveTrigger = r),
+                    routing, runTargets, recentTargets, headerHasPrimarySolve,
                     stableFields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "protected_paths_allowed", "protected_paths_pending"));
             if (!finalized) {
                 panelAt(runsControls, "controls", panelRoot -> renderMidFlightSteeringCockpit(panelRoot, id, state, row, payload, focusSteer),
@@ -404,6 +410,8 @@ final class CaseDetailPanel {
             if (Cases.currentGateway.canManage()) panelAt(plan, "execution", panelRoot -> host.advancedOpsPanel.renderAdvancedCaseOpsPanel(panelRoot, id, row, payload),
                     routing, runTargets, recentTargets, stableFields(payload, "execution_enabled", "investigate_enabled"),
                     stableFields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "steering_notes", "pact_id", "pact_ratified", "can_ratify_pact", "ratify_decision_id"));
+        } else {
+            activeSolveTrigger = null;
         }
         if (mobileStickyBar != null) {
             boolean hideSticky = !openDecisionIds.isEmpty();

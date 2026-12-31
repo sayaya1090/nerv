@@ -418,19 +418,29 @@ async function main() {
       assert.equal(sep.disjoint, true, 'autonomous solve: header CTA and sidebar settings must be separated');
       assert.equal(sep.hasRequestProtBtn, true, 'triage unapproved case must show #request-protected-paths-btn');
 
-      // Modify detailed autonomous solve settings in sidebar & execute via header primary CTA (#header-solve-case-btn)
+      // Modify detailed autonomous solve settings in sidebar & execute via single header primary CTA (#solve-case-btn)
       const sepCheck = await page.evaluate(() => {
-        const headerBtn = document.querySelector('#header-solve-case-btn');
+        const solveBtns = Array.from(document.querySelectorAll('#solve-case-btn'));
+        const headerBtn = solveBtns[0] || null;
+        const sideSolveBtns = Array.from(document.querySelectorAll('.case-detail-sidebar #solve-case-btn'));
+        const sideDuplicateLabels = Array.from(document.querySelectorAll('.case-detail-sidebar md-filled-button, .case-detail-sidebar md-outlined-button, .case-detail-sidebar button'))
+          .filter(el => (el.textContent || '').trim() === '수행 맡기기');
         const sideAdv = document.querySelector('#case-sidebar-solve-slot details.case-solve-adv');
         return {
+          totalSolveBtnCount: solveBtns.length,
           headerBtnInHeader: Boolean(headerBtn && headerBtn.closest('.case-detail-header-band #case-primary-cta-bar')),
-          headerBtnNotInSidebar: Boolean(headerBtn && !headerBtn.closest('.case-detail-sidebar')),
+          headerTriggerAttr: headerBtn ? headerBtn.getAttribute('data-solve-trigger') : null,
+          sideSolveBtnCount: sideSolveBtns.length,
+          sideDuplicateLabelCount: sideDuplicateLabels.length,
           advInSidebar: Boolean(sideAdv && sideAdv.closest('.case-detail-sidebar')),
           advNotInRunsTab: Boolean(sideAdv && !sideAdv.closest('[data-case-section="runs"]')),
         };
       });
-      assert.equal(sepCheck.headerBtnInHeader, true, 'primary execute CTA #header-solve-case-btn must live in header');
-      assert.equal(sepCheck.headerBtnNotInSidebar, true, '#header-solve-case-btn must be separated from sidebar');
+      assert.equal(sepCheck.totalSolveBtnCount, 1, 'must render exactly one #solve-case-btn without duplication');
+      assert.equal(sepCheck.headerBtnInHeader, true, 'primary execute CTA #solve-case-btn must live in header');
+      assert.equal(sepCheck.headerTriggerAttr, 'header', 'primary execute CTA must be marked data-solve-trigger="header"');
+      assert.equal(sepCheck.sideSolveBtnCount, 0, 'sidebar must not duplicate #solve-case-btn when header exposes it');
+      assert.equal(sepCheck.sideDuplicateLabelCount, 0, 'sidebar must not duplicate "수행 맡기기" button label');
       assert.equal(sepCheck.advInSidebar, true, 'detailed solve settings must live in common sidebar');
       assert.equal(sepCheck.advNotInRunsTab, true, 'detailed solve settings must not live inside runs tab');
 
@@ -442,7 +452,7 @@ async function main() {
         if (branch) { branch.value = 'release/v0.10.111'; branch.dispatchEvent(new Event('input', { bubbles: true })); }
       });
       await page.locator('#solve-reset-fresh').click();
-      await page.locator('#header-solve-case-btn').click();
+      await page.locator('#solve-case-btn').click();
       await page.waitForTimeout(200);
       await page.locator('#request-protected-paths-btn').click();
       await page.waitForTimeout(200);
