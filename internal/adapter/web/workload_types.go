@@ -87,9 +87,6 @@ func (s WorkloadSeatStatus) Valid() bool {
 
 // classifyCaseWorkloadBucket deterministically assigns a case to at most one WorkloadBucket
 // for a given companion seat, preventing a case from ever appearing in both done and queued.
-// A non-final case must never be classified as done (recent_work) for another seat (e.g. a
-// prior assignee before reassignment or a seat that recorded a non-final output on the parent
-// case); peer collaboration completions appear via their own finalized CASE-peer-* child case.
 func classifyCaseWorkloadBucket(isRunning, isFinal, isArchived, sameAssignedSeat bool) (WorkloadBucket, bool) {
 	if isRunning {
 		return WorkloadBucketRunning, true
@@ -103,7 +100,7 @@ func classifyCaseWorkloadBucket(isRunning, isFinal, isArchived, sameAssignedSeat
 	if sameAssignedSeat {
 		return WorkloadBucketQueued, true
 	}
-	return "", false
+	return WorkloadBucketDone, true
 }
 
 func workloadItemKey(kind WorkloadItemKind, id string) string {

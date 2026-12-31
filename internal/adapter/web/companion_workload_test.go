@@ -912,12 +912,14 @@ func TestBuildCompanionWorkloads_UpcomingSortedByQueuePositionAsc(t *testing.T) 
 	}
 }
 
-// TestCompanionWorkloads_NonFinalCaseNeverAppearsInOtherSeatRecentWork reproduces CASE-NERV-1481
-// (operator-captured CASE-NERV-1449 cross-seat mismatch): when a non-final (coordinating/review)
-// case has prior completed outputs from another seat (e.g. previous assignee or auto_pr/peer turn
-// recorded on the parent case), it must appear ONLY in the current assignee's upcoming_work and
-// NEVER in any seat's recent_work, while finalized child peer cases (CASE-peer-*) still appear in
-// the collaborator's recent_work.
+// TestCompanionWorkloads_NonFinalCaseNeverAppearsInOtherSeatRecentWork verifies CASE-NERV-1481:
+//  1. CASE-NERV-1434 (coordinating): original assignee (seat-kip3liy5pcwvjxomukngkt526k) with prior
+//     completed execute outputs stays ONLY in upcoming_work, while peer collaborator (release-qa)
+//     with mode=="peer" output retains CASE-NERV-1434 in recent_work.
+//  2. CASE-NERV-1449 (coordinating, operator-captured cross-seat mismatch): current assignee
+//     (core-system) stays ONLY in upcoming_work, while non-peer outputs (execute/auto_pr) from a
+//     prior assignee / other seat (ui-ux) are EXCLUDED from recent_work (while finalized child
+//     CASE-peer-4dcd92e9 stays in ui-ux recent_work).
 func TestCompanionWorkloads_NonFinalCaseNeverAppearsInOtherSeatRecentWork(t *testing.T) {
 	ctx := context.Background()
 	store, err := jsonl.New(t.TempDir())
@@ -929,20 +931,46 @@ func TestCompanionWorkloads_NonFinalCaseNeverAppearsInOtherSeatRecentWork(t *tes
 		"nerv": {
 			ID:    "nerv",
 			Name:  "nerv",
-			Seats: []string{"core-system", "ui-ux"},
+			Seats: []string{"core-system", "ui-ux", "seat-kip3liy5pcwvjxomukngkt526k", "release-qa"},
 		},
 	})
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}
 	for _, seat := range []archetype.Seat{
 		{SeatID: "core-system", DisplayName: "코어 시스템", ArchetypeID: archetype.BackendDev, Delegate: "codex", Zone: zone.Secure, EndpointProfile: "local", AllowedNamespaces: []string{"services/core/**"}},
 		{SeatID: "ui-ux", DisplayName: "UI/UX", ArchetypeID: archetype.BackendDev, Delegate: "agy", Zone: zone.Secure, EndpointProfile: "local", AllowedNamespaces: []string{"services/ui/**"}},
+		{SeatID: "seat-kip3liy5pcwvjxomukngkt526k", DisplayName: "담당 컴패니언", ArchetypeID: archetype.BackendDev, Delegate: "codex", Zone: zone.Secure, EndpointProfile: "local", AllowedNamespaces: []string{"services/plugin/**"}},
+		{SeatID: "release-qa", DisplayName: "Release QA", ArchetypeID: archetype.BackendDev, Delegate: "claude", Zone: zone.Secure, EndpointProfile: "local", AllowedNamespaces: []string{"services/qa/**"}},
 	} {
 		if err := svc.ProvisionSeat(ctx, seat, ep); err != nil {
 			t.Fatalf("provision seat %s: %v", seat.SeatID, err)
 		}
 	}
 
-	// Non-final parent case (coordinating) currently assigned to "core-system" (코어 시스템)
+	// Scenario A (CASE-NERV-1434): coordinating case assigned to seat-kip3liy5pcwvjxomukngkt526k
+	// with completed execute output by assignee AND mode=="peer" output by release-qa.
+	c1434, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID:           "CASE-NERV-1434",
+		Goal:         "미종료 케이스 원담당 대기 + 협업 완료 유지",
+		Zone:         zone.Secure,
+		WorkspaceID:  "nerv",
+		MaxMinutes:   60,
+		MaxCostUSD:   2.0,
+		AssignedSeat: "seat-kip3liy5pcwvjxomukngkt526k",
+	})
+	if err != nil {
+		t.Fatalf("open CASE-NERV-1434: %v", err)
+	}
+	move1434, _ := json.Marshal(map[string]any{"from": c1434.State, "to": caseflow.Coordinating})
+	if _, err := store.AppendCase(ctx, c1434.ID, ledger.Event{
+		Type:   ledger.HillMoved,
+		Zone:   c1434.Zone,
+		CaseID: c1434.ID,
+		Data:   move1434,
+	}); err != nil {
+		t.Fatalf("move 1434 to coordinating: %v", err)
+	}
+
+	// Scenario B (CASE-NERV-1449): non-final parent case (coordinating) assigned to "core-system"
 	cParent, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
 		ID:           "CASE-NERV-1449",
 		Goal:         "교차 좌석 미종료 케이스",
@@ -989,59 +1017,103 @@ func TestCompanionWorkloads_NonFinalCaseNeverAppearsInOtherSeatRecentWork(t *tes
 	}
 
 	now := time.Now().UTC()
-	// Prior completed output by "ui-ux" on the non-final parent case (e.g. auto_pr or prior assignee turn)
-	if err := svc.RecordCaseAgentOutput(zone.Secure, app.CaseAgentOutputEntry{
-		OutputID:   "out-1449-uiux-pr",
-		RunID:      "CASE-NERV-1449-pr-1",
-		CaseID:     cParent.ID,
-		TaskID:     "peer-4dcd92e9",
-		SeatID:     "ui-ux",
-		Delegate:   "nerv",
-		Zone:       zone.Secure,
-		Mode:       "auto_pr",
-		Status:     app.OutputStatusCompleted,
-		Headline:   "UI/UX prior turn completed",
-		Excerpt:    "completed",
-		CreatedAt:  now.Add(-20 * time.Minute).Format(time.RFC3339),
-		DurationMS: 15000,
-	}); err != nil {
-		t.Fatalf("record ui-ux output on parent: %v", err)
-	}
-	// Completed output by current assignee "core-system" on the non-final parent case
-	if err := svc.RecordCaseAgentOutput(zone.Secure, app.CaseAgentOutputEntry{
-		OutputID:   "out-1449-core-solve",
-		RunID:      "CASE-NERV-1449-solve-1",
-		CaseID:     cParent.ID,
-		TaskID:     "case_solve",
-		SeatID:     "core-system",
-		Delegate:   "codex",
-		Zone:       zone.Secure,
-		Mode:       "execute",
-		Status:     app.OutputStatusCompleted,
-		Headline:   "core turn completed",
-		Excerpt:    "completed",
-		CreatedAt:  now.Add(-10 * time.Minute).Format(time.RFC3339),
-		DurationMS: 20000,
-	}); err != nil {
-		t.Fatalf("record core output on parent: %v", err)
-	}
-	// Completed output on the finalized peer child case
-	if err := svc.RecordCaseAgentOutput(zone.Secure, app.CaseAgentOutputEntry{
-		OutputID:   "out-peer-uiux",
-		RunID:      "peer-4dcd92e9",
-		CaseID:     cPeer.ID,
-		TaskID:     "peer-4dcd92e9",
-		SeatID:     "ui-ux",
-		Delegate:   "agy",
-		Zone:       zone.Secure,
-		Mode:       "peer",
-		Status:     app.OutputStatusCompleted,
-		Headline:   "peer verified",
-		Excerpt:    "done",
-		CreatedAt:  now.Add(-25 * time.Minute).Format(time.RFC3339),
-		DurationMS: 10000,
-	}); err != nil {
-		t.Fatalf("record peer child output: %v", err)
+	// CASE-NERV-1434 outputs: assignee execute + Release QA peer collaboration
+	for _, entry := range []app.CaseAgentOutputEntry{
+		{
+			OutputID:   "out-1434-owner",
+			RunID:      "CASE-NERV-1434-solve-1",
+			CaseID:     c1434.ID,
+			TaskID:     "case_solve",
+			SeatID:     "seat-kip3liy5pcwvjxomukngkt526k",
+			Delegate:   "codex",
+			Zone:       zone.Secure,
+			Mode:       "execute",
+			Status:     app.OutputStatusCompleted,
+			Headline:   "owner turn completed",
+			Excerpt:    "completed",
+			CreatedAt:  now.Add(-30 * time.Minute).Format(time.RFC3339),
+			DurationMS: 12000,
+		},
+		{
+			OutputID:   "out-1434-qa-peer",
+			RunID:      "peer-qa-1434",
+			CaseID:     c1434.ID,
+			TaskID:     "peer-qa-1434",
+			SeatID:     "release-qa",
+			Delegate:   "claude",
+			Zone:       zone.Secure,
+			Mode:       "peer",
+			Status:     app.OutputStatusCompleted,
+			Headline:   "QA peer verification submitted",
+			Excerpt:    "verified",
+			CreatedAt:  now.Add(-15 * time.Minute).Format(time.RFC3339),
+			DurationMS: 8000,
+		},
+		// CASE-NERV-1449 outputs: prior assignee execute + auto_pr by ui-ux, plus current assignee execute
+		{
+			OutputID:   "out-1449-uiux-exec",
+			RunID:      "CASE-NERV-1449-solve-prev",
+			CaseID:     cParent.ID,
+			TaskID:     "case_solve",
+			SeatID:     "ui-ux",
+			Delegate:   "agy",
+			Zone:       zone.Secure,
+			Mode:       "execute",
+			Status:     app.OutputStatusCompleted,
+			Headline:   "UI/UX prior assignee execute turn",
+			Excerpt:    "completed",
+			CreatedAt:  now.Add(-22 * time.Minute).Format(time.RFC3339),
+			DurationMS: 14000,
+		},
+		{
+			OutputID:   "out-1449-uiux-pr",
+			RunID:      "CASE-NERV-1449-pr-1",
+			CaseID:     cParent.ID,
+			TaskID:     "peer-4dcd92e9",
+			SeatID:     "ui-ux",
+			Delegate:   "nerv",
+			Zone:       zone.Secure,
+			Mode:       "auto_pr",
+			Status:     app.OutputStatusCompleted,
+			Headline:   "UI/UX auto_pr recorded on parent",
+			Excerpt:    "completed",
+			CreatedAt:  now.Add(-20 * time.Minute).Format(time.RFC3339),
+			DurationMS: 15000,
+		},
+		{
+			OutputID:   "out-1449-core-solve",
+			RunID:      "CASE-NERV-1449-solve-1",
+			CaseID:     cParent.ID,
+			TaskID:     "case_solve",
+			SeatID:     "core-system",
+			Delegate:   "codex",
+			Zone:       zone.Secure,
+			Mode:       "execute",
+			Status:     app.OutputStatusCompleted,
+			Headline:   "core turn completed",
+			Excerpt:    "completed",
+			CreatedAt:  now.Add(-10 * time.Minute).Format(time.RFC3339),
+			DurationMS: 20000,
+		},
+		{
+			OutputID:   "out-peer-uiux",
+			RunID:      "peer-4dcd92e9",
+			CaseID:     cPeer.ID,
+			TaskID:     "peer-4dcd92e9",
+			SeatID:     "ui-ux",
+			Delegate:   "agy",
+			Zone:       zone.Secure,
+			Mode:       "peer",
+			Status:     app.OutputStatusCompleted,
+			Headline:   "peer verified",
+			Excerpt:    "done",
+			CreatedAt:  now.Add(-25 * time.Minute).Format(time.RFC3339),
+			DurationMS: 10000,
+		},
+	} {
+		if err := svc.RecordCaseAgentOutput(zone.Secure, entry); err != nil {
+			t.Fatalf("record output %s: %v", entry.OutputID, err)
+		}
 	}
 
 	srv, err := NewServer(svc, store, Config{
@@ -1075,16 +1147,6 @@ func TestCompanionWorkloads_NonFinalCaseNeverAppearsInOtherSeatRecentWork(t *tes
 	for _, wl := range resp.CompanionWorkloads {
 		bySeat[wl.SeatID] = wl
 	}
-	coreWL, ok := bySeat["core-system"]
-	if !ok {
-		t.Fatalf("missing core-system workload in %+v", resp.CompanionWorkloads)
-	}
-	uiWL, ok := bySeat["ui-ux"]
-	if !ok {
-		t.Fatalf("missing ui-ux workload in %+v", resp.CompanionWorkloads)
-	}
-
-	// 1. Current assignee "코어 시스템": CASE-NERV-1449 must be ONLY in upcoming_work, never in recent_work.
 	hasID := func(items []companionWorkloadItem, id string) bool {
 		for _, it := range items {
 			if it.Kind == WorkloadItemKindCase && it.ID == id {
@@ -1093,25 +1155,51 @@ func TestCompanionWorkloads_NonFinalCaseNeverAppearsInOtherSeatRecentWork(t *tes
 		}
 		return false
 	}
-	if !hasID(coreWL.UpcomingWork, cParent.ID) {
-		t.Fatalf("코어 시스템 upcoming_work must contain %s, got %+v", cParent.ID, coreWL.UpcomingWork)
+
+	// Scenario A (CASE-NERV-1434): original assignee queued only; peer collaborator retains done on parent case.
+	ownerWL, ok := bySeat["seat-kip3liy5pcwvjxomukngkt526k"]
+	if !ok {
+		t.Fatalf("missing seat-kip3liy5pcwvjxomukngkt526k workload")
 	}
-	if hasID(coreWL.RecentWork, cParent.ID) {
-		t.Fatalf("코어 시스템 recent_work must NOT contain non-final %s, got %+v", cParent.ID, coreWL.RecentWork)
+	qaWL, ok := bySeat["release-qa"]
+	if !ok {
+		t.Fatalf("missing release-qa workload")
+	}
+	if !hasID(ownerWL.UpcomingWork, c1434.ID) {
+		t.Fatalf("assignee upcoming_work must contain %s, got %+v", c1434.ID, ownerWL.UpcomingWork)
+	}
+	if hasID(ownerWL.RecentWork, c1434.ID) {
+		t.Fatalf("assignee recent_work must NOT contain non-final %s, got %+v", c1434.ID, ownerWL.RecentWork)
+	}
+	if !hasID(qaWL.RecentWork, c1434.ID) {
+		t.Fatalf("peer collaborator release-qa recent_work MUST retain %s, got %+v", c1434.ID, qaWL.RecentWork)
 	}
 
-	// 2. Non-assignee "UI/UX": non-final parent CASE-NERV-1449 must NOT appear in recent_work (or upcoming_work),
-	// while finalized child peer case CASE-peer-4dcd92e9 MUST appear in recent_work.
+	// Scenario B (CASE-NERV-1449): current assignee queued only; prior assignee / auto_pr excluded from recent_work.
+	coreWL, ok := bySeat["core-system"]
+	if !ok {
+		t.Fatalf("missing core-system workload")
+	}
+	uiWL, ok := bySeat["ui-ux"]
+	if !ok {
+		t.Fatalf("missing ui-ux workload")
+	}
+	if !hasID(coreWL.UpcomingWork, cParent.ID) {
+		t.Fatalf("core-system upcoming_work must contain %s, got %+v", cParent.ID, coreWL.UpcomingWork)
+	}
+	if hasID(coreWL.RecentWork, cParent.ID) {
+		t.Fatalf("core-system recent_work must NOT contain non-final %s, got %+v", cParent.ID, coreWL.RecentWork)
+	}
 	if hasID(uiWL.RecentWork, cParent.ID) {
-		t.Fatalf("UI/UX recent_work must NOT contain non-final parent %s, got %+v", cParent.ID, uiWL.RecentWork)
+		t.Fatalf("ui-ux recent_work must NOT contain non-final %s from non-peer outputs, got %+v", cParent.ID, uiWL.RecentWork)
 	}
 	if hasID(uiWL.UpcomingWork, cParent.ID) {
-		t.Fatalf("UI/UX upcoming_work must NOT contain unassigned %s, got %+v", cParent.ID, uiWL.UpcomingWork)
+		t.Fatalf("ui-ux upcoming_work must NOT contain unassigned %s, got %+v", cParent.ID, uiWL.UpcomingWork)
 	}
 	if !hasID(uiWL.RecentWork, cPeer.ID) {
-		t.Fatalf("UI/UX recent_work must contain finalized peer child %s, got %+v", cPeer.ID, uiWL.RecentWork)
+		t.Fatalf("ui-ux recent_work must contain finalized peer child %s, got %+v", cPeer.ID, uiWL.RecentWork)
 	}
 	if uiWL.CasesCount7d < 2 {
-		t.Fatalf("UI/UX cases_count_7d should still credit historical work on both cases, got %d", uiWL.CasesCount7d)
+		t.Fatalf("ui-ux cases_count_7d should still credit historical work on both cases, got %d", uiWL.CasesCount7d)
 	}
 }

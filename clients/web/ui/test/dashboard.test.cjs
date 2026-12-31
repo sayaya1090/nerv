@@ -729,8 +729,26 @@ test('CASE-NERV-1501: summarizeWorkTrend7d buckets 7-day completed/failed runs c
   assert.equal(trend.days[3].total, 1);
 });
 
-test('CASE-NERV-1481: cross-seat non-final case stays queued for assignee and cellSignature invalidates when stale done entry is cleared', () => {
+test('CASE-NERV-1481: CASE-NERV-1434 keeps assignee queued and peer collaborator done, while CASE-NERV-1449 excludes prior assignee from done and invalidates cellSignature', () => {
   const wlModel = context.NervWorkloadModel;
+  // Scenario A: CASE-NERV-1434 (coordinating/review)
+  const owner1434 = {
+    seat_id: 'seat-kip3liy5pcwvjxomukngkt526k',
+    upcoming_work: [{ kind: 'case', id: 'CASE-NERV-1434', status: 'coordinating', progress: { state: 'review', owner: 'operator' } }],
+    current_work: [{ kind: 'case', id: 'CASE-NERV-1435', status: 'running' }],
+    recent_work: []
+  };
+  const qa1434 = {
+    seat_id: 'release-qa',
+    upcoming_work: [],
+    current_work: [],
+    recent_work: [{ kind: 'case', id: 'CASE-NERV-1434', status: 'ok', at: '2026-12-31T05:41:52Z' }]
+  };
+  assert.deepEqual(Array.from(wlModel.deduplicateBuckets(owner1434).upcomingItems, i => i.id), ['CASE-NERV-1434']);
+  assert.deepEqual(Array.from(wlModel.deduplicateBuckets(owner1434).recentItems, i => i.id), []);
+  assert.deepEqual(Array.from(wlModel.deduplicateBuckets(qa1434).recentItems, i => i.id), ['CASE-NERV-1434']);
+
+  // Scenario B: CASE-NERV-1449 (coordinating/review cross-seat)
   const coreWl = {
     seat_id: '코어 시스템',
     upcoming_work: [{ kind: 'case', id: 'CASE-NERV-1449', status: 'coordinating', queue_position: 8, progress: { state: 'review', owner: 'operator' } }],

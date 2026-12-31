@@ -40,7 +40,7 @@ func TestClassifyCaseWorkloadBucket(t *testing.T) {
 		{"archived excluded when not running", false, true, true, true, "", false},
 		{"final case goes to done even if assigned to seat", false, true, false, true, WorkloadBucketDone, true},
 		{"non-final assigned to same seat goes to queued", false, false, false, true, WorkloadBucketQueued, true},
-		{"non-final output from another seat is excluded from done", false, false, false, false, "", false},
+		{"non-final output from another seat goes to done", false, false, false, false, WorkloadBucketDone, true},
 	}
 	for _, tc := range cases {
 		got, ok := classifyCaseWorkloadBucket(tc.isRunning, tc.isFinal, tc.isArchived, tc.sameAssignedSeat)
