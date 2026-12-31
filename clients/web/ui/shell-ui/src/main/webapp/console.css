@@ -2572,6 +2572,43 @@ md-filled-select::part(menu) {
   line-height: var(--md-sys-typescale-body-medium-line-height);
 }
 #login-error:not(:empty) { margin-top: 16px; }
+
+/* CASE-NERV-1446: Local account login lives in core login CSS (never trapped in lazy bundles) */
+#local-login:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin-block-end: 24px;
+  padding-block-end: 24px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+#local-login h1 {
+  margin: 0 0 4px;
+}
+#local-login md-outlined-text-field:not([hidden]) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
+  --md-outlined-text-field-input-text-size: 16px;
+}
+#local-login .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+#local-error {
+  margin: 0;
+  color: var(--md-sys-color-error);
+  font-size: var(--md-sys-typescale-body-medium-size);
+  line-height: var(--md-sys-typescale-body-medium-line-height);
+}
+#local-error:empty {
+  display: none;
+}
 }
 @layer components {
 /* Directed Flow Graphs, Companion workloads, & Kanban Boards (Material Design 3) */
