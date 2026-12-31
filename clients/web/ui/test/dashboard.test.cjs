@@ -728,3 +728,39 @@ test('CASE-NERV-1501: summarizeWorkTrend7d buckets 7-day completed/failed runs c
   assert.equal(trend.days[6].failed, 1);
   assert.equal(trend.days[3].total, 1);
 });
+
+test('CASE-NERV-1481: cross-seat non-final case stays queued for assignee and cellSignature invalidates when stale done entry is cleared', () => {
+  const wlModel = context.NervWorkloadModel;
+  const coreWl = {
+    seat_id: '코어 시스템',
+    upcoming_work: [{ kind: 'case', id: 'CASE-NERV-1449', status: 'coordinating', queue_position: 8, progress: { state: 'review', owner: 'operator' } }],
+    current_work: [],
+    recent_work: []
+  };
+  const uiWlStale = {
+    seat_id: 'UI/UX',
+    upcoming_work: [],
+    current_work: [],
+    recent_work: [
+      { kind: 'case', id: 'CASE-NERV-1449', status: 'ok', at: '2026-12-31T06:27:44Z' },
+      { kind: 'case', id: 'CASE-peer-4dcd92e9', status: 'ok', at: '2026-12-31T06:27:44Z' }
+    ]
+  };
+  const uiWlFixed = {
+    seat_id: 'UI/UX',
+    upcoming_work: [],
+    current_work: [],
+    recent_work: [
+      { kind: 'case', id: 'CASE-peer-4dcd92e9', status: 'ok', at: '2026-12-31T06:27:44Z' }
+    ]
+  };
+  const coreBuckets = wlModel.deduplicateBuckets(coreWl);
+  assert.deepEqual(Array.from(coreBuckets.upcomingItems, i => i.id), ['CASE-NERV-1449']);
+  assert.deepEqual(Array.from(coreBuckets.recentItems, i => i.id), []);
+
+  const fixedBuckets = wlModel.deduplicateBuckets(uiWlFixed);
+  assert.deepEqual(Array.from(fixedBuckets.recentItems, i => i.id), ['CASE-peer-4dcd92e9']);
+  const sigStale = wlModel.cellSignature(uiWlStale.recent_work);
+  const sigFixed = wlModel.cellSignature(fixedBuckets.recentItems);
+  assert.notEqual(sigStale, sigFixed, 'removing stale non-final parent case from recent_work must invalidate done cellSignature');
+});
