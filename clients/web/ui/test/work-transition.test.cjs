@@ -716,10 +716,11 @@ test("CASE-NERV-1010: MD3 work tabs (icons, count/alert badges, arrow-key nav), 
   const root = makeEl("div");
   sandbox.renderWork(root, {owner: "", tab: "", id: ""}, new URLSearchParams(""), sampleRows, sampleRows, {}, true, true, [], runsMap, countsAll);
   const tabLinks = findAll(root, n => n.className === "work-tab-link");
-  assert.equal(tabLinks.length, 4);
-  assert.deepEqual(tabLinks.map(a => a.dataset.count), ["3", "2", "1", "1"]);
+  // CASE-NERV-1448: top-level work tabs consolidated to 3 (all, cases, routines); runs integrated via mode switch inside all-work.
+  assert.equal(tabLinks.length, 3);
+  assert.deepEqual(tabLinks.map(a => a.dataset.count), ["3", "2", "1"]);
   assert.equal(tabLinks[1].dataset.hasAlert, "true");
-  assert.equal(findAll(root, n => (n.attrs?.class || "").includes("work-tab-icon")).length, 4);
+  assert.equal(findAll(root, n => (n.attrs?.class || "").includes("work-tab-icon")).length, 3);
   // ArrowRight moves focus from tab 0 to tab 1
   tabLinks[0].onkeydown({key: "ArrowRight", preventDefault() {}});
   assert.equal(focusedEl, tabLinks[1]);
@@ -914,4 +915,106 @@ test("CASE-NERV-1092: .work-view-host spans full #nerv-view grid width and .work
     assert.match(sheet, /\.work-view-host\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;[^}]*width:\s*100%;[^}]*min-width:\s*0;/s);
     assert.match(sheet, /\.work-tools:not\(\.work-all-tools\)\s+\.work-tools-filters\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/s);
   }
+});
+
+test("CASE-NERV-1448: unified all-work consolidates runs tab into by-work/timeline modes with batch summaries, on-demand expand, and KO/EN i18n", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/webapp/js/16-work.js"), "utf8");
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.ko.json"), "utf8"));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/i18n/language.en.json"), "utf8"));
+
+  const requiredKeys = [
+    "work.viewMode", "work.modeByWork", "work.modeTimeline",
+    "work.filterScopeWork", "work.filterScopeRuns", "work.latestRun",
+    "work.runCountLabel", "work.noRuns", "work.expandRuns", "work.collapseRuns",
+    "work.runsLoading", "work.runsEmpty", "work.runsLoadFailed", "work.runsRetry",
+    "work.runsLoadMore", "work.runsShownOfTotal", "work.runDetailLink", "work.openInTimeline"
+  ];
+  for (const k of requiredKeys) {
+    assert.ok(ko[k] && ko[k].trim(), `missing KO key ${k}`);
+    assert.ok(en[k] && en[k].trim(), `missing EN key ${k}`);
+  }
+
+  function makeEl(tag) {
+    const el = {
+      tagName: tag.toUpperCase(), className: "", textContent: "", value: "", hidden: false,
+      children: [], dataset: {}, attrs: {}, style: {},
+      classList: { add(...c) { this._c = new Set([...(this._c || []), ...c]); }, contains(c) { return Boolean(this._c?.has(c)); } },
+      append(...nodes) { this.children.push(...nodes); },
+      prepend(...nodes) { this.children.unshift(...nodes); },
+      insertBefore(node, ref) {
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) this.children.splice(idx, 0, node);
+        else this.children.push(node);
+      },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      setAttribute(k, v) { this.attrs[k] = String(v); if (k === "id") this.id = String(v); },
+      getAttribute(k) { return this.attrs[k] ?? null; },
+      removeAttribute(k) { delete this.attrs[k]; },
+      addEventListener() {},
+      focus() {}
+    };
+    return el;
+  }
+  function findAll(node, pred, out = []) {
+    if (!node || typeof node !== "object") return out;
+    if (pred(node)) out.push(node);
+    for (const ch of node.children || []) findAll(ch, pred, out);
+    return out;
+  }
+  const navigated = [];
+  const sandbox = {
+    request: async () => ({runs: [], total: 0, next_cursor: ""}),
+    URL, URLSearchParams,
+    location: {origin: "https://console.example", search: ""},
+    document: {createElement: makeEl, createElementNS: (_, tag) => makeEl(tag)},
+    Option: function(text, value) { return {tagName: "OPTION", text, value}; },
+    t: (k, fb) => ko[k] || fb,
+    routineStatusMeta: s => ({label: s}),
+    formatRoutineDuration: ms => ms + "ms",
+    appPath: () => "/work",
+    buildAppURL: p => p,
+    go: p => navigated.push(p),
+    zone: "secure", manager: true, lang: "ko"
+  };
+  vm.runInNewContext(src, sandbox);
+
+  const rows = [
+    {type: "case", id: "CASE-0", title: "Zero runs", seat: "dev-a", status: "triage", run_count: 0, data: {case_id: "CASE-0", created_at: "2026-12-31T01:00:00Z"}},
+    {type: "case", id: "CASE-2", title: "Retried case", seat: "dev-a", status: "verified", run_count: 2, last_run_id: "run-2", last_run_at: "2026-12-31T02:10:00Z", last_run_status: "completed", data: {case_id: "CASE-2", created_at: "2026-12-31T01:05:00Z"}}
+  ];
+
+  // 1) Default /work is by_work mode with 3 tabs, mode switch, filter scope badge, batch summaries, and expand buttons
+  const byWorkRoot = makeEl("div");
+  sandbox.renderWork(byWorkRoot, {owner: "", tab: "", id: "", scopeKey: "s1"}, new URLSearchParams(""), rows, rows, {}, true, true, [], new Map(), {all: 2, cases: 2, routines: 0, alerts: {}});
+  const tabs = findAll(byWorkRoot, n => n.className === "work-tab-link");
+  assert.deepEqual(tabs.map(a => a.dataset.workTab), ["all", "cases", "routines"]);
+  assert.equal(tabs[0].getAttribute("aria-current"), "page");
+  const modeBtns = findAll(byWorkRoot, n => n.className === "work-mode-btn");
+  assert.equal(modeBtns.length, 2);
+  assert.equal(modeBtns[0].dataset.workMode, "by_work");
+  assert.equal(modeBtns[0].getAttribute("aria-pressed"), "true");
+  assert.equal(modeBtns[1].dataset.workMode, "timeline");
+  assert.equal(modeBtns[1].getAttribute("aria-pressed"), "false");
+  const scopeBadge = findAll(byWorkRoot, n => n.className === "work-filter-scope-badge")[0];
+  assert.equal(scopeBadge.dataset.filterScope, "work");
+  const expandBtns = findAll(byWorkRoot, n => n.className === "work-expand-runs-btn");
+  assert.equal(expandBtns.length, 2);
+  assert.equal(expandBtns[0].getAttribute("aria-expanded"), "false");
+  assert.ok(expandBtns[0].getAttribute("aria-controls"));
+  const noRunsLabels = findAll(byWorkRoot, n => (n.className || "").includes("work-no-runs-label"));
+  assert.equal(noRunsLabels.length, 1);
+  const runCountPills = findAll(byWorkRoot, n => n.className === "work-run-count-pill");
+  assert.equal(runCountPills.length, 1);
+  assert.equal(runCountPills[0].textContent, "2회");
+
+  // 2) Legacy /work/runs maps to timeline mode with All-work tab active and runs filter scope
+  const timelineRoot = makeEl("div");
+  const runRows = [{type: "run", id: "run-1", title: "Failed attempt", seat: "dev-a", status: "failed", data: {run_id: "run-1", case_id: "CASE-2", status: "failed", started_at: "2026-12-31T02:00:00Z"}}];
+  sandbox.renderWork(timelineRoot, {owner: "", tab: "runs", id: "", scopeKey: "s1"}, new URLSearchParams("status=failed"), runRows, runRows, {}, true, true, [], new Map(), {all: 2, cases: 2, routines: 0, alerts: {}});
+  const tlTabs = findAll(timelineRoot, n => n.className === "work-tab-link");
+  assert.equal(tlTabs[0].getAttribute("aria-current"), "page");
+  const tlModeBtns = findAll(timelineRoot, n => n.className === "work-mode-btn");
+  assert.equal(tlModeBtns[1].getAttribute("aria-pressed"), "true");
+  const tlScopeBadge = findAll(timelineRoot, n => n.className === "work-filter-scope-badge")[0];
+  assert.equal(tlScopeBadge.dataset.filterScope, "runs");
 });
