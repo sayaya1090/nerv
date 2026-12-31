@@ -70,25 +70,12 @@ func TestHandleTelemetryOrgImpact_AuthValidationAndJSON(t *testing.T) {
 		t.Fatalf("expected 400 for invalid window_days, got %d (%s)", recBad.Code, recBad.Body.String())
 	}
 
-	// 3. Valid authenticated request returns deterministic 0-LLM impact report.
+	// 3. Authentication alone cannot grant access to an absent analysis provider.
 	reqOK := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/api/telemetry/org-impact?zone=secure&workspace_id=ws-nerv&provision_id=orgprov_http_1&window_days=14", nil)
 	reqOK.Header.Set("Authorization", "Bearer tok-sec-impact")
 	recOK := httptest.NewRecorder()
 	srv.ServeHTTP(recOK, reqOK)
-	if recOK.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d (%s)", recOK.Code, recOK.Body.String())
-	}
-	var report app.OrgImpactReport
-	if err := json.Unmarshal(recOK.Body.Bytes(), &report); err != nil {
-		t.Fatalf("unmarshal report: %v", err)
-	}
-	if report.LLMCalls != 0 {
-		t.Fatalf("expected llm_calls=0, got %d", report.LLMCalls)
-	}
-	if report.TargetProvision == nil || report.TargetProvision.ProvisionID != "orgprov_http_1" {
-		t.Fatalf("expected target provision orgprov_http_1, got %+v", report.TargetProvision)
-	}
-	if report.WindowDays != 14 {
-		t.Fatalf("expected window_days=14, got %d", report.WindowDays)
+	if recOK.Code != http.StatusForbidden {
+		t.Fatalf("absent analysis provider: %d", recOK.Code)
 	}
 }
