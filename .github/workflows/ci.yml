@@ -180,6 +180,9 @@ jobs:
       - name: Smoke test demo in Chromium
         run: python3 demo/ci-smoke.py
 
+      - name: Build root-mounted demo for Playwright route tests
+        run: node demo/build-demo.mjs build/console demo/dist /
+
       - name: Run Playwright console E2E regression suite
         working-directory: clients/web/ui/test
         run: npm run test:e2e
@@ -276,6 +279,9 @@ jobs:
 
       - name: Smoke test demo in Chromium
         run: python3 demo/ci-smoke.py
+
+      - name: Build root-mounted demo for Playwright route tests
+        run: node demo/build-demo.mjs build/console demo/dist /
 
       - name: Run Playwright console E2E regression suite
         working-directory: clients/web/ui/test
