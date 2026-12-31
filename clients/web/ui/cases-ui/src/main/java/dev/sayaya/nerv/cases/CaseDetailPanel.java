@@ -310,6 +310,10 @@ final class CaseDetailPanel {
         HTMLElement ctaBarHost = (HTMLElement) detailCard.querySelector("#case-primary-cta-bar");
         if (ctaBarHost != null) {
             boolean isArchived = bool(row, "archived");
+            boolean canTriggerSolve = Cases.currentGateway.canOperate()
+                    && str(row, "parent_case").isEmpty()
+                    && !"closed".equals(state)
+                    && !bool(row, "aborted");
             panelAt(ctaBarHost, "primary-cta", panelRoot -> {
                 HTMLElement actionsWrap = add(panelRoot, "div", "");
                 actionsWrap.className = "case-cta-actions";
@@ -330,11 +334,23 @@ final class CaseDetailPanel {
                         actionWithIcon(actionsWrap, Labels.t("cases.cta.archive", "아카이브"),
                                 () -> Cases.currentGateway.archiveCase(id, true), false, Icons.BOX_ARCHIVE, false);
                     }
+                } else if (canTriggerSolve) {
+                    HTMLElement headerSolveBtn = actionWithIcon(actionsWrap, Labels.t("cases.solveBtnShort", "수행 맡기기"),
+                            () -> {
+                                elemental2.dom.Element sideBtn = detailCard == null ? null : detailCard.querySelector("#solve-case-btn");
+                                if (sideBtn instanceof HTMLElement) {
+                                    ((HTMLElement) sideBtn).click();
+                                } else {
+                                    Cases.currentGateway.solveCase(id, str(row, "assigned_seat"), str(row, "assigned_session"), "", "", false, jsonStr -> {});
+                                }
+                            }, true, Icons.ROCKET_SOLID, false);
+                    headerSolveBtn.id = "header-solve-case-btn";
+                    headerSolveBtn.setAttribute("title", Labels.t("cases.solveBtn", "컴패니언에게 끝까지 수행 맡기기"));
                 } else {
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.startRun", "수행 탭 열기"),
                             () -> selectTab(id, "runs", true, true), true, Icons.BOLT, false);
                 }
-            }, id, state, openDecisionIds.size(), isArchived);
+            }, id, state, openDecisionIds.size(), isArchived, canTriggerSolve);
         }
         JSONArray linked = new JSONArray();
         for (JSONValue value : values(payload, "issues")) {

@@ -418,7 +418,22 @@ async function main() {
       assert.equal(sep.disjoint, true, 'autonomous solve: header CTA and sidebar settings must be separated');
       assert.equal(sep.hasRequestProtBtn, true, 'triage unapproved case must show #request-protected-paths-btn');
 
-      // Modify detailed autonomous solve settings & execute
+      // Modify detailed autonomous solve settings in sidebar & execute via header primary CTA (#header-solve-case-btn)
+      const sepCheck = await page.evaluate(() => {
+        const headerBtn = document.querySelector('#header-solve-case-btn');
+        const sideAdv = document.querySelector('#case-sidebar-solve-slot details.case-solve-adv');
+        return {
+          headerBtnInHeader: Boolean(headerBtn && headerBtn.closest('.case-detail-header-band #case-primary-cta-bar')),
+          headerBtnNotInSidebar: Boolean(headerBtn && !headerBtn.closest('.case-detail-sidebar')),
+          advInSidebar: Boolean(sideAdv && sideAdv.closest('.case-detail-sidebar')),
+          advNotInRunsTab: Boolean(sideAdv && !sideAdv.closest('[data-case-section="runs"]')),
+        };
+      });
+      assert.equal(sepCheck.headerBtnInHeader, true, 'primary execute CTA #header-solve-case-btn must live in header');
+      assert.equal(sepCheck.headerBtnNotInSidebar, true, '#header-solve-case-btn must be separated from sidebar');
+      assert.equal(sepCheck.advInSidebar, true, 'detailed solve settings must live in common sidebar');
+      assert.equal(sepCheck.advNotInRunsTab, true, 'detailed solve settings must not live inside runs tab');
+
       await page.locator('#case-sidebar-solve-slot details.case-solve-adv > summary').click();
       await page.evaluate(() => {
         const memo = document.querySelector('#solve-memo-input');
@@ -427,7 +442,7 @@ async function main() {
         if (branch) { branch.value = 'release/v0.10.111'; branch.dispatchEvent(new Event('input', { bubbles: true })); }
       });
       await page.locator('#solve-reset-fresh').click();
-      await page.locator('#solve-case-btn').click();
+      await page.locator('#header-solve-case-btn').click();
       await page.waitForTimeout(200);
       await page.locator('#request-protected-paths-btn').click();
       await page.waitForTimeout(200);
@@ -564,11 +579,14 @@ async function main() {
         runsVisible: !document.querySelector('[data-case-section="runs"]').hasAttribute('hidden'),
         ctaText: (document.querySelector('#case-primary-cta-bar')?.textContent || '').trim(),
         feedText: (document.querySelector('.case-runs-feed-slot')?.textContent || '').trim(),
+        updatedAtText: (document.querySelector('.case-runs-feed-slot time.case-live-updated-at')?.textContent || '').trim(),
+        updatedAtIso: document.querySelector('.case-runs-feed-slot time.case-live-updated-at')?.getAttribute('datetime') || '',
         hasSolveBox: Boolean(document.querySelector('#case-sidebar-solve-slot .autonomous-solve-box'))
       }));
       assert.equal(runCheck.runsVisible, true, `${vp.name} running case must default to runs tab`);
       assert.ok(runCheck.ctaText.includes('실시간 실행 보기'), `${vp.name} running CTA must be 실시간 실행 보기, got: ${runCheck.ctaText}`);
       assert.ok(runCheck.feedText.includes('Running Playwright responsive verification'), `${vp.name} running case must show latest run progress`);
+      assert.ok(runCheck.updatedAtIso.length >= 10 && runCheck.updatedAtText.includes('2026-12-31'), `${vp.name} running case must display latest update timestamp, got text="${runCheck.updatedAtText}" iso="${runCheck.updatedAtIso}"`);
       assert.equal(runCheck.hasSolveBox, true, `${vp.name} admin must see autonomous solve settings in sidebar`);
       if (vp.isMobile) {
         await page.locator('.case-sidebar-disclosure > summary').click();
