@@ -605,24 +605,20 @@ test('CASE-NERV-1398: top operational signal strip aligns running count with wor
   assert.equal(byKey.failed.tone, 'neutral');
   assert.equal(byKey.scheduled.path, '/work/runs?flow=1&status=scheduled');
 
-  // 2. Renderer & CSS contracts
-  assert.match(dashJs, /renderPanel\(signalsSlot,\s*"dashboard-signals",\s*signalsSig/);
-  assert.match(dashJs, /dash-action-quick-btn/);
-  assert.match(dashJs, /dash-action-retry-btn/);
-  assert.match(dashJs, /solveCase\(item\.caseId/);
-  assert.match(dashJs, /openInboxDrawer\(item\.decisionId\)/);
+  // 2. Renderer & CSS contracts (CASE-NERV-1501 + CASE-NERV-1499: duplicate signal strip removed; bottleneck summary, 7-day trend, and active release status integrated)
+  assert.doesNotMatch(dashJs, /renderPanel\(signalsSlot,\s*"dashboard-signals"/);
+  assert.match(dashJs, /dash-bottleneck-summary/);
+  assert.match(dashJs, /dash-bottleneck-bar/);
+  assert.match(dashJs, /dash-healthy-state/);
+  assert.match(dashJs, /dash-flow-ratio/);
+  assert.match(dashJs, /dash-flow-trend/);
   assert.match(dashJs, /dash-release-recent-live/);
   assert.match(dashJs, /dash-release-next-action/);
-  assert.match(dashCss, /\.dash-signal-grid\s*\{[^}]*grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(dashCss, /\.dash-bottleneck-summary\s*\{/);
+  assert.match(dashCss, /\.dash-flow-trend\s*\{/);
   assert.match(dashCss, /\.dash-release-recent-live\s*\{/);
 
   for (const key of [
-    'dashboard.signalStripAria',
-    'dashboard.signalReleaseBlocked',
-    'dashboard.signalDelayed',
-    'dashboard.signalFailed',
-    'dashboard.quickReview',
-    'dashboard.moreActions',
     'dashboard.noActiveRelease',
     'dashboard.planRelease',
     'dashboard.recentLive',
@@ -635,7 +631,16 @@ test('CASE-NERV-1398: top operational signal strip aligns running count with wor
     'dashboard.milestonesFailed',
     'dashboard.releaseNextFixGate',
     'dashboard.releaseNextWaitGate',
-    'dashboard.releaseNextDeploy'
+    'dashboard.releaseNextDeploy',
+    'dashboard.bottleneckHealthy',
+    'dashboard.longestWait',
+    'dashboard.affectedScope',
+    'dashboard.catRelease',
+    'dashboard.catApproval',
+    'dashboard.catBlocked',
+    'dashboard.workStatusMix',
+    'dashboard.workTrend7d',
+    'dashboard.moreActions'
   ]) {
     assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
     assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
@@ -688,4 +693,38 @@ test('CASE-NERV-1499: dashboard release model computes active stage, milestone b
   assert.deepEqual({ ...rel.caseSummary }, { total: 3, known: 2, done: 1, running: 1, blocked: 0 });
   assert.deepEqual({ ...rel.prSummary }, { merged: 3, open: 1, total: 4 });
   assert.equal(rel.nextAction, 'releaseNextWaitGate');
+});
+
+test('CASE-NERV-1501: summarizeBottlenecks aggregates category counts, urgent count, affected scope, and longest wait', () => {
+  const nowMs = Date.parse('2026-12-31T12:00:00Z');
+  const summary = context.NervDashboardModel.summarizeBottlenecks([
+    { target: 'REL-1', rank: 0, actionKind: 'release', first: Date.parse('2026-12-31T09:50:00Z') },
+    { target: 'CASE-1', rank: 1, actionKind: 'decision', decisionId: 'dec-1', first: Date.parse('2026-12-31T11:00:00Z') },
+    { target: 'CASE-1', rank: 1, actionKind: 'decision', decisionId: 'dec-2', first: Date.parse('2026-12-31T11:30:00Z') },
+    { target: 'CASE-2', rank: 2, actionKind: 'blocked', first: Date.parse('2026-12-31T11:45:00Z') }
+  ], nowMs);
+  assert.equal(summary.total, 4);
+  assert.equal(summary.urgent, 1);
+  assert.equal(summary.affectedTargets, 3);
+  assert.equal(summary.longestWaitMs, 130 * 60000);
+  assert.deepEqual(JSON.parse(JSON.stringify(summary.categories)), { release: 1, approval: 2, blocked: 1 });
+  assert.equal(context.NervDashboardModel.formatWaitDuration(summary.longestWaitMs), '2h 10m');
+});
+
+test('CASE-NERV-1501: summarizeWorkTrend7d buckets 7-day completed/failed runs cleanly', () => {
+  const nowMs = Date.parse('2026-12-31T12:00:00Z');
+  const trend = context.NervDashboardModel.summarizeWorkTrend7d([
+    { status: 'done', finished_at: '2026-12-31T10:00:00Z' },
+    { status: 'failed', at: Date.parse('2026-12-31T08:00:00Z') },
+    { status: 'done', started_at: '2026-12-28T09:00:00Z' },
+    { status: 'done', created_at: '2026-12-20T09:00:00Z' } // outside 7d window
+  ], nowMs);
+  assert.equal(trend.days.length, 7);
+  assert.equal(trend.total, 3);
+  assert.equal(trend.ok, 2);
+  assert.equal(trend.failed, 1);
+  assert.equal(trend.maxTotal, 2);
+  assert.equal(trend.days[6].total, 2);
+  assert.equal(trend.days[6].failed, 1);
+  assert.equal(trend.days[3].total, 1);
 });

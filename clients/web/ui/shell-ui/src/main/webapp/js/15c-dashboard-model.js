@@ -422,6 +422,80 @@
       return total;
     }
 
+    function formatWaitDuration(ms) {
+      const val = Number(ms);
+      if (!Number.isFinite(val) || val <= 0) return "";
+      const totalMins = Math.floor(val / 60000);
+      if (totalMins < 1) return "<1m";
+      const days = Math.floor(totalMins / 1440);
+      const hours = Math.floor((totalMins % 1440) / 60);
+      const mins = totalMins % 60;
+      if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+      if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+      return `${mins}m`;
+    }
+
+    function summarizeWorkTrend7d(runs, nowMs) {
+      const now = Number(nowMs) || Date.now();
+      const dayMs = 86400000;
+      const startDay = Math.floor(now / dayMs) - 6;
+      const buckets = [];
+      const byDay = new Map();
+      for (let i = 0; i < 7; i++) {
+        const d = new Date((startDay + i) * dayMs).toISOString().slice(0, 10);
+        const item = { date: d, ok: 0, failed: 0, total: 0 };
+        buckets.push(item);
+        byDay.set(d, item);
+      }
+      let total = 0;
+      let ok = 0;
+      let failed = 0;
+      for (const r of (Array.isArray(runs) ? runs : [])) {
+        if (!r) continue;
+        const rawTs = r.finished_at ?? r.started_at ?? r.created_at ?? r.at;
+        const ts = typeof rawTs === "number" ? rawTs : Date.parse(rawTs || "");
+        if (!Number.isFinite(ts)) continue;
+        const d = new Date(ts).toISOString().slice(0, 10);
+        const b = byDay.get(d);
+        if (!b) continue;
+        const st = String(r.status || "").toLowerCase();
+        const isFail = st === "failed" || st === "error" || st === "timed_out" || st === "aborted";
+        b.total++;
+        total++;
+        if (isFail) { b.failed++; failed++; }
+        else { b.ok++; ok++; }
+      }
+      const maxTotal = buckets.reduce((m, b) => Math.max(m, b.total), 0);
+      return { total, ok, failed, maxTotal, days: buckets };
+    }
+
+    function summarizeBottlenecks(actions, nowMs) {
+      const list = Array.isArray(actions) ? actions : [];
+      const now = Number(nowMs) || Date.now();
+      const targets = new Set();
+      let urgent = 0;
+      let earliest = Infinity;
+      const categories = { release: 0, approval: 0, blocked: 0 };
+      for (const item of list) {
+        if (!item) continue;
+        if (item.target) targets.add(item.target);
+        if (item.rank <= 0) urgent++;
+        const ts = Number(item.first) || Number(item.last) || 0;
+        if (ts > 0 && ts < earliest) earliest = ts;
+        if (item.actionKind === "release") categories.release++;
+        else if (item.actionKind === "decision" || item.decisionId) categories.approval++;
+        else categories.blocked++;
+      }
+      const longestWaitMs = Number.isFinite(earliest) && now > earliest ? (now - earliest) : 0;
+      return {
+        total: list.length,
+        urgent,
+        affectedTargets: targets.size,
+        longestWaitMs,
+        categories
+      };
+    }
+
     function buildSignalStripItems({ model, workloads, incomplete, loading, hasInboxMenu, hasReleasesMenu, hasWorkMenu, workPath }) {
       const actions = Array.isArray(model?.actions) ? model.actions : [];
       const work = Array.isArray(model?.work) ? model.work : [];
@@ -628,6 +702,9 @@
       resolveReleaseNextAction,
       buildDashboardModel,
       countWorkloadsRunning,
+      summarizeWorkTrend7d,
+      summarizeBottlenecks,
+      formatWaitDuration,
       buildSignalStripItems,
       flowKpiTone,
       releaseStateTone,
