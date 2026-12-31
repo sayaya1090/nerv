@@ -104,7 +104,8 @@ async function main() {
             if (u.pathname.endsWith('/api/peers') && (!init || !init.method || init.method === 'GET')) {
               const wsParam = u.searchParams.get('workspace_id') || 'commerce-core';
               return Promise.resolve(new Response(JSON.stringify({
-                local_node_id: 'node-local',
+                enabled: true,
+                local_node: 'node-local',
                 peers: [
                   { id: 'peer-remote-1', project: wsParam, zone: 'secure', status: 'online', published_seats: [] },
                   { id: 'peer-remote-2', project: 'commerce-core', zone: 'secure', status: 'online', published_seats: [] }
