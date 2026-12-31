@@ -59,7 +59,9 @@ jobs:
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             case "$f" in
-              examples/ext-org-coupling/*|sdk/*|cmd/nerv-plugin/*|cmd/nerv-web/external_plugins.go|\
+              examples/ext-org-coupling/*|examples/ext-org-analysis/*|sdk/*|cmd/nerv-plugin/*|cmd/nerv-web/external_plugins.go|\
+              internal/app/org_impact*.go|internal/app/org_analysis*.go|internal/app/testdata/analysis/*|\
+              internal/adapter/web/org_impact*.go|internal/adapter/web/org_analysis*.go|\
               internal/adapter/pluginruntime/*|internal/app/org_coupling*.go|internal/app/org_proposals.go|\
               internal/adapter/web/org_coupling*.go|internal/adapter/web/org_proposals.go|\
               internal/adapter/web/external_package*.go|internal/adapter/web/package*.go|internal/adapter/web/plugin_versions.go|\
@@ -132,16 +134,17 @@ jobs:
           time go test -race -p 1 -parallel 1 -timeout 20m "${packages[@]}"
 
   org-coupling:
-    # changes is skipped on workflow_dispatch. Keep release verification independent.
+    # Avoid overlapping local builds with the two-second WASI workers.
+    # !cancelled() keeps the check mandatory even when upstream jobs are skipped.
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.coupling == 'true')) }}
-    needs: [changes]
+    needs: [changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
     runs-on: [self-hosted, nerv-local]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Prepare locked Playwright and Chromium
         run: python3 -c 'import runpy; runpy.run_path("clients/web/ui/demo/ci-smoke.py")["prepare"]()'
-      - name: Verify both distributions and exercise one host
+      - name: Verify coupling and analysis releases on one host
         shell: bash
         run: |
           out=$(mktemp -d "${RUNNER_TEMP}/org-coupling.XXXXXX")

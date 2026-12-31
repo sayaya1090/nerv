@@ -37,14 +37,24 @@ func (s *Server) serveTelemetryOrgImpact(w http.ResponseWriter, r *http.Request,
 		}
 		windowDays = v
 	}
-	report, err := s.svc.EvaluateOrgImpact(r.Context(), app.OrgImpactRequest{
+	analysis, valid := s.analysisForRequest(w, r, z, wsID)
+	if valid == nil {
+		return
+	}
+	report, err := s.svc.EvaluateOrgImpact(r.Context(), app.OrgImpactRequest{Analysis: analysis,
 		Zone:        z,
 		WorkspaceID: wsID,
 		ProvisionID: strings.TrimSpace(r.URL.Query().Get("provision_id")),
 		WindowDays:  windowDays,
 	})
 	if err != nil {
+		if analysisError(w, err) {
+			return
+		}
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !valid() {
 		return
 	}
 	writeNoStoreJSON(w, http.StatusOK, report)

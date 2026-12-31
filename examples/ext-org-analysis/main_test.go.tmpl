@@ -1,0 +1,121 @@
+package main
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestImpact(t *testing.T) {
+	before, after := []Observation{}, []Observation{}
+	for j := 0; j < 3; j++ {
+		r, n, no, m := j < 2, 4000, false, 2000
+		before = append(before, Observation{Completed: true, ExecWaitMS: floatPtr(12000), CostUSD: floatPtr(2), Tokens: &n, Reworked: &r, HandoffRoundTrips: 2, OperatorInterventions: 2, Models: []string{"gemini-2.5"}, Harnesses: []string{"magi"}})
+		after = append(after, Observation{Completed: true, ExecWaitMS: floatPtr(4000), CostUSD: floatPtr(.8), Tokens: &m, Reworked: &no, OperatorInterventions: 1, Models: []string{"gemini-2.5"}, Harnesses: []string{"magi"}})
+	}
+	got := evaluate(ImpactInput{Before: before, After: after, MinSamples: 3})
+	var want Impact
+	if err := json.Unmarshal([]byte(legacyImpact), &want); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v %+v", err, got)
+	}
+}
+func TestConfounders(t *testing.T) {
+	a := Observation{Completed: true, ExecWaitMS: floatPtr(3500), Models: []string{"v1"}}
+	b := Observation{Completed: true, ExecWaitMS: floatPtr(9000), Models: []string{"v2"}, HandoffRoundTrips: 3}
+	got := evaluate(ImpactInput{Before: []Observation{a, a}, After: []Observation{b, b, b, b}, MinSamples: 3})
+	if got.Verdict != "degraded" || got.Recommendation != "review_keep_or_reassign" || got.Before.CostPerCompletedUSD != nil || got.Delta.CostPerCompletedDeltaUSD != nil || len(got.Confounders) != 3 {
+		t.Fatal(got)
+	}
+	for n, k := range []string{"model_or_harness_changed", "volume_shift", "low_sample_size"} {
+		if got.Confounders[n].Kind != k {
+			t.Fatal(got)
+		}
+	}
+}
+func TestDiagnosis(t *testing.T) {
+	in := DiagnosisInput{MinSamples: 3, ConfirmedCaseSamples: 4, Domains: []OrgDomainSummary{{DomainID: "d", Area: "a", CaseCount: 2, Seats: map[string]int{"s": 2}}}, Seats: []OrgSeatLoadRow{{SeatID: "s", CaseCount: 4}}, CouplingPairs: []OrgCouplingPair{}}
+	if d := diagnose(in); d.Action != "keep" || !d.Insufficient {
+		t.Fatal(d)
+	}
+	in.Domains[0].CaseCount = 3
+	if d := diagnose(in); d.Action != "keep" || d.Insufficient || !strings.Contains(d.Factors[1].Observed, "wait=unavailable") {
+		t.Fatal(d)
+	}
+	in.Seats[0].RetryCount = 1
+	if d := diagnose(in); d.Action != "provision_seat" || len(d.Factors) != 3 || len(d.Alternatives) != 3 || !d.Alternatives[2].Recommended {
+		t.Fatal(d)
+	}
+	in.Domains[0].Sessions = map[string][]Session{"s": {{Harness: "magi", RunCount: 10, ReuseCount: 9}}}
+	if d := diagnose(in); d.Action != "multi_session" || len(d.Factors) != 4 || d.Factors[3].Metric != "magi_area_reuse" {
+		t.Fatal(d)
+	}
+}
+func TestMissing(t *testing.T) {
+	for _, input := range []string{
+		`{"v":1,"kind":"impact","impact":{"min_samples":3,"before":[null],"after":[]}}`,
+		`{"v":1,"kind":"impact","impact":{"min_samples":3,"before":[{"completed":false,"handoffs":null,"interventions":0}],"after":[]}}`,
+		`{"v":1,"kind":"diagnosis","diagnosis":{"min_samples":3,"domains":[],"seats":[],"pairs":[]}}`,
+		`{"v":1,"kind":"diagnosis","diagnosis":{"min_samples":3,"confirmed":0,"domains":[],"seats":[{"seat":"s","cases":0}],"pairs":[]}}`,
+		`{}`, `{"v":1,"kind":"diagnosis","diagnosis":{"domains":[],"seats":[]}}`, `{"v":1,"kind":"impact","impact":{"min_samples":3,"before":[]}}`} {
+		if _, err := read(nil, []byte(input)); err == nil {
+			t.Fatal(input)
+		}
+	}
+	empty := evaluate(ImpactInput{MinSamples: 3})
+	if empty.Before.HandoffRoundTrips != nil || empty.After.AvgExecWaitMS != nil || empty.Verdict != "inconclusive" {
+		t.Fatal(empty)
+	}
+}
+
+// Captured at 82d70fc7. Periods and case identifiers stay in the host.
+const legacyImpact = `{
+  "before": {
+    "total_cases": 3,
+    "completed_cases": 3,
+    "avg_exec_wait_ms": 12000,
+    "cost_per_completed_case_usd": 2,
+    "tokens_per_completed_case": 4000,
+    "rework_rate": 0.6667,
+    "handoff_round_trips": 6,
+    "operator_interventions": 6,
+    "models_observed": [
+      "gemini-2.5"
+    ],
+    "harnesses_observed": [
+      "magi"
+    ]
+  },
+  "after": {
+    "total_cases": 3,
+    "completed_cases": 3,
+    "avg_exec_wait_ms": 4000,
+    "cost_per_completed_case_usd": 0.8,
+    "tokens_per_completed_case": 2000,
+    "rework_rate": 0,
+    "handoff_round_trips": 0,
+    "operator_interventions": 3,
+    "models_observed": [
+      "gemini-2.5"
+    ],
+    "harnesses_observed": [
+      "magi"
+    ]
+  },
+  "delta": {
+    "avg_exec_wait_delta_ms": -8000,
+    "avg_exec_wait_delta_pct": -0.6667,
+    "cost_per_completed_case_delta_usd": -1.2,
+    "cost_per_completed_case_delta_pct": -0.6,
+    "tokens_per_completed_case_delta": -2000,
+    "tokens_per_completed_case_delta_pct": -0.5,
+    "rework_rate_delta": -0.6667,
+    "handoff_round_trips_delta": -6,
+    "operator_interventions_delta": -3
+  },
+  "confounders": [],
+  "verdict": "improved",
+  "recommendation": "keep_current",
+  "recommendation_summary": "적용 후 대기·비용·재작업·조율 지표가 전반적으로 개선되었습니다.",
+  "reader_advice": ""
+}`
