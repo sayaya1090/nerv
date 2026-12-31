@@ -180,7 +180,7 @@ test('CASE-NERV-1209: Java EntityLinks and screen integrations are wired across 
   assert.match(caseDetail, /EntityLinks\.link\(vCode, detailVerifyRel/);
   assert.match(caseOverview, /EntityLinks\.appendTextWithLinks\(dispP, line\)/);
   assert.match(issueTriage, /EntityLinks\.link\(caseBadge, activeCase/);
-  assert.match(dashboardJs, /createEntityLink\(item\.target/);
+  // CASE-NERV-1528: Dashboard Action Required is now a pure bottleneck summary without individual item rows; release blockers still linkify entities.
   assert.match(dashboardJs, /appendLinkifiedEntityText\(p, line\)/);
   assert.match(workJs, /appendLinkifiedEntityText\(errTextEl, errPreview\)/);
   assert.match(cssPart, /a\.nerv-entity-link:focus-visible/);

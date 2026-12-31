@@ -1837,14 +1837,53 @@
             if (hasWorkMenu) link(healthyBox, label("viewAllWork") + " →", allWorkPath, "dash-section-more");
           }
         } else {
-          // CASE-NERV-1501: Bottleneck category distribution & scope summary
+          // CASE-NERV-1528: Pure bottleneck & intervention summary (zero per-item rows or shortcut links)
           const summaryWrap = add(actionsBody, "div", "dash-bottleneck-summary");
-          const cats = [
-            { key: "release", count: bottleneck.categories.release, tone: "error", label: t("dashboard.catRelease", "배포·병합 실패") },
-            { key: "approval", count: bottleneck.categories.approval, tone: "warn", label: t("dashboard.catApproval", "승인·결정 대기") },
-            { key: "blocked", count: bottleneck.categories.blocked, tone: "info", label: t("dashboard.catBlocked", "검토·차단·실패") }
+
+          const kpis = add(summaryWrap, "div", "dash-bottleneck-kpis");
+          const kpiDefs = [
+            {
+              key: "total",
+              label: t("dashboard.metricTotal", "총 개입 필요"),
+              value: String(bottleneck.total),
+              tone: bottleneck.urgent > 0 ? "error" : "warn"
+            },
+            {
+              key: "urgent",
+              label: t("dashboard.metricUrgent", "긴급"),
+              value: String(bottleneck.urgent),
+              tone: bottleneck.urgent > 0 ? "error" : "neutral"
+            },
+            {
+              key: "wait",
+              label: t("dashboard.metricLongestWait", "최장 대기"),
+              value: longestText || "—",
+              tone: longestText ? "warn" : "neutral"
+            },
+            {
+              key: "affected",
+              label: t("dashboard.metricAffected", "영향 대상"),
+              value: String(bottleneck.affectedTargets),
+              ariaLabel: t("dashboard.affectedScope", "영향 대상 {count}건", {count: bottleneck.affectedTargets}),
+              tone: bottleneck.affectedTargets > 0 ? "info" : "neutral"
+            }
           ];
-          const bar = add(summaryWrap, "div", "dash-bottleneck-bar");
+          for (const k of kpiDefs) {
+            const tile = add(kpis, "div", "dash-bottleneck-kpi");
+            tile.dataset.metric = k.key;
+            tile.dataset.tone = k.tone;
+            if (k.ariaLabel) tile.setAttribute("aria-label", k.ariaLabel);
+            add(tile, "span", "dash-bottleneck-kpi-label", k.label);
+            add(tile, "strong", "dash-bottleneck-kpi-val", k.value);
+          }
+
+          const cats = [
+            { key: "release", icon: "triangle-exclamation", count: bottleneck.categories.release, tone: "error", label: t("dashboard.catRelease", "배포·병합 실패") },
+            { key: "approval", icon: "bell-exclamation", count: bottleneck.categories.approval, tone: "warn", label: t("dashboard.catApproval", "승인·결정 대기") },
+            { key: "blocked", icon: "ban", count: bottleneck.categories.blocked, tone: "info", label: t("dashboard.catBlocked", "검토·차단·실패") }
+          ];
+          const distWrap = add(summaryWrap, "div", "dash-bottleneck-dist");
+          const bar = add(distWrap, "div", "dash-bottleneck-bar");
           bar.setAttribute("role", "img");
           bar.setAttribute("aria-label", cats.filter(c => c.count > 0).map(c => c.label + " " + c.count).join(", "));
           for (const c of cats) {
@@ -1855,54 +1894,22 @@
             seg.style.flexGrow = String(c.count);
             seg.title = c.label + ": " + c.count;
           }
-          const chips = add(summaryWrap, "div", "dash-bottleneck-chips");
+          const catList = add(distWrap, "div", "dash-bottleneck-cats");
+          const totalCount = Math.max(1, bottleneck.total);
           for (const c of cats) {
-            if (!c.count) continue;
-            const chip = add(chips, "span", "dash-bottleneck-chip", c.label + " " + c.count);
-            chip.dataset.tone = c.tone;
-            chip.dataset.category = c.key;
-          }
-          if (bottleneck.affectedTargets > 0) {
-            add(chips, "span", "dash-bottleneck-chip", t("dashboard.affectedScope", "영향 대상 {count}건", {count: bottleneck.affectedTargets}));
-          }
-
-          // Top 3 compact urgent snapshots (no per-row shortcut buttons; single /inbox entry in header)
-          const MAX_VISIBLE_ACTIONS = 3;
-          for (const item of model.actions.slice(0, MAX_VISIBLE_ACTIONS)) {
-            const row = add(actionsBody, "article", "dash-row dash-bottleneck-row");
-            row.setAttribute("data-motion-key", "action:" + item.target + ":" + (item.path || item.label || ""));
-            const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
-            const tone = item.rank <= 0 ? "error" : (item.rank === 1 ? "warn" : "info");
-            row.dataset.priority = prio;
-            row.dataset.tone = tone;
-            if (item.actionKind) row.dataset.actionKind = item.actionKind;
-            const head = add(row, "div", "dash-head");
-            const badge = add(head, "strong", (item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge") + " has-fa-icon", "");
-            badge.dataset.tone = tone;
-            const badgeIcon = item.label === label("approval") ? "bell-exclamation"
-              : (item.label === label("blocked") ? "ban" : "triangle-exclamation");
-            const bic = typeof nervIcon === "function" ? nervIcon(badgeIcon, { size: "xs" }) : null;
-            if (bic) badge.append(bic);
-            add(badge, "span", "", item.label);
-            if (typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(item.target)) {
-              head.append(createEntityLink(item.target, {className: "dash-target"}));
-            } else {
-              add(head, "span", "dash-target", item.target);
-            }
-            const metaText = formatDashActionMeta(item);
-            if (metaText) add(head, "small", "dash-action-meta", metaText);
-            const reasonEl = add(row, "p", "dash-reason", "");
-            if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(reasonEl, item.reason);
-            else reasonEl.textContent = item.reason || "";
-          }
-          if (model.actions.length > MAX_VISIBLE_ACTIONS) {
-            const overflowCount = model.actions.length - MAX_VISIBLE_ACTIONS;
-            link(
-              actionsBody,
-              t("dashboard.moreActions", "+{count}건 전체 보기", { count: overflowCount }) + " →",
-              hasInboxMenu ? "/inbox" : allWorkPath,
-              "dash-actions-overflow-link"
-            );
+            const pct = Math.round((c.count / totalCount) * 100);
+            const row = add(catList, "div", "dash-bottleneck-cat dash-bottleneck-chip");
+            row.setAttribute("data-motion-key", "action:" + c.key);
+            row.dataset.tone = c.count > 0 ? c.tone : "neutral";
+            row.dataset.category = c.key;
+            row.dataset.zero = c.count === 0 ? "true" : "false";
+            const left = add(row, "span", "dash-bottleneck-cat-head has-fa-icon");
+            const ic = typeof nervIcon === "function" ? nervIcon(c.icon, { size: "xs" }) : null;
+            if (ic) left.append(ic);
+            add(left, "span", "dash-bottleneck-cat-label", c.label);
+            const right = add(row, "span", "dash-bottleneck-cat-meta");
+            add(right, "strong", "dash-bottleneck-cat-count", String(c.count));
+            add(right, "small", "dash-bottleneck-cat-pct", pct + "%");
           }
         }
       });
@@ -1966,114 +1973,155 @@
               }
             }
           } else {
-            const renderActiveReleaseCard = (parent, r) => {
-              const row = add(parent, "article", "dash-row dash-release-card");
-              row.setAttribute("data-motion-key", "rel:" + (r.id || r.version || ""));
-              const relTone = dashReleaseStateTone(r);
-              row.dataset.tone = relTone;
-              if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
+            // CASE-NERV-1528: Single top-priority active release focus board + compact 1-line summary strip for remaining releases
+            const r = orderedPipeline[0];
+            const focus = add(activeGroup, "div", "dash-release-focus dash-release-card");
+            focus.setAttribute("data-motion-key", "rel:" + (r.id || r.version || ""));
+            const relTone = dashReleaseStateTone(r);
+            focus.dataset.tone = relTone;
+            if (r.blockers.length || ["failed","blocked"].includes(r.back)) focus.dataset.blocked = "";
 
-              const titleRow = add(row, "div", "dash-release-title-row");
-              link(titleRow, r.version || r.id, r.path, "dash-release-title");
-              if (r.state) {
-                const stBadge = add(titleRow, "span", "dash-release-state-badge", r.state);
-                stBadge.dataset.tone = relTone;
+            const heroHead = add(focus, "div", "dash-release-focus-head");
+            const heroMain = add(heroHead, "div", "dash-release-focus-main");
+            const titleRow = add(heroMain, "div", "dash-release-title-row");
+            link(titleRow, r.version || r.id, r.path, "dash-release-title dash-release-focus-version");
+            if (r.state) {
+              const stBadge = add(titleRow, "span", "dash-release-state-badge", r.state);
+              stBadge.dataset.tone = relTone;
+            }
+            const metaParts = [];
+            if (r.branch) metaParts.push(r.branch);
+            if (r.sha) metaParts.push(r.sha.slice(0, 8));
+            if (metaParts.length > 0 || r.currentStage) {
+              const metaRow = add(heroMain, "div", "dash-release-meta");
+              if (metaParts.length > 0) {
+                add(metaRow, "span", "dash-release-ref", metaParts.join(" · "));
               }
+              if (r.currentStage) {
+                const stagePill = add(metaRow, "span", "dash-release-current-stage", t("dashboard.currentStage", "현재 단계") + " · " + r.currentStage.stage);
+                stagePill.dataset.tone = r.currentStage.tone;
+              }
+            }
+            link(heroHead, t("dashboard.inspectDetail", "상세 보기") + " →", r.path, "dash-action-link dash-release-focus-detail");
 
-              const metaParts = [];
-              if (r.branch) metaParts.push(r.branch);
-              if (r.sha) metaParts.push(r.sha.slice(0, 8));
-              if (metaParts.length > 0 || r.currentStage) {
-                const metaRow = add(row, "div", "dash-release-meta");
-                if (metaParts.length > 0) {
-                  add(metaRow, "span", "dash-release-ref", metaParts.join(" · "));
+            if (r.stages?.length) {
+              const stageBar = add(focus, "div", "dash-stage-bar lineage-bar");
+              stageBar.setAttribute("role", "list");
+              stageBar.setAttribute("aria-label", (r.version || r.id) + " · " + label("stageBar"));
+              r.stages.forEach((st, idx) => {
+                if (idx > 0) {
+                  const arrow = add(stageBar, "span", "dash-stage-sep", "→");
+                  arrow.setAttribute("aria-hidden", "true");
                 }
-                if (r.currentStage) {
-                  const stagePill = add(metaRow, "span", "dash-release-current-stage", t("dashboard.currentStage", "현재 단계") + " · " + r.currentStage.stage);
-                  stagePill.dataset.tone = r.currentStage.tone;
+                const node = link(stageBar, st.stage, st.path, "dash-stage-node");
+                node.setAttribute("role", "listitem");
+                node.dataset.tone = st.tone;
+                if (r.currentStage && r.currentStage.stage === st.stage) {
+                  node.dataset.current = "true";
                 }
-              }
+                node.setAttribute("aria-label", st.stage + " · " + st.state);
+              });
+            }
 
-              if (r.stages?.length) {
-                const stageBar = add(row, "div", "dash-stage-bar lineage-bar");
-                stageBar.setAttribute("role", "list");
-                stageBar.setAttribute("aria-label", (r.version || r.id) + " · " + label("stageBar"));
-                r.stages.forEach((st, idx) => {
-                  if (idx > 0) {
-                    const arrow = add(stageBar, "span", "dash-stage-sep", "→");
-                    arrow.setAttribute("aria-hidden", "true");
-                  }
-                  const node = link(stageBar, st.stage, st.path, "dash-stage-node");
-                  node.setAttribute("role", "listitem");
-                  node.dataset.tone = st.tone;
-                  if (r.currentStage && r.currentStage.stage === st.stage) {
-                    node.dataset.current = "true";
-                  }
-                  node.setAttribute("aria-label", st.stage + " · " + st.state);
-                });
-              }
+            // Progress summary grid: Gates + Cases + PRs
+            const metricsGrid = add(focus, "div", "dash-release-focus-metrics");
 
-              const ms = r.milestoneSummary;
-              if (ms && ms.total > 0) {
-                const gateRow = add(row, "div", "dash-gate-progress");
-                const progress = add(gateRow, "md-linear-progress", "dash-gate-bar");
-                progress.value = ms.passed / ms.total;
-                progress.dataset.tone = relTone;
-                progress.dataset.passed = String(ms.passed);
-                progress.dataset.total = String(ms.total);
-                progress.setAttribute("aria-label", (r.version || r.id) + " · " + label("progress"));
-                const gateDetails = [label("gatesPassed") + " " + ms.passed + " / " + ms.total];
-                if (ms.running > 0) gateDetails.push(t("dashboard.milestonesRunning", "실행 중 {count}", {count: ms.running}));
-                if (ms.failed > 0) gateDetails.push(t("dashboard.milestonesFailed", "실패 {count}", {count: ms.failed}));
-                add(gateRow, "small", "", gateDetails.join(" · "));
-              } else {
-                add(row, "small", "dash-gate-unknown", label("gatesUnknown"));
-              }
+            // 1) Milestone gates
+            const gateCard = add(metricsGrid, "div", "dash-release-metric-card");
+            gateCard.dataset.metric = "gates";
+            add(gateCard, "span", "dash-release-metric-label", t("dashboard.focusGates", "검증 관문"));
+            const ms = r.milestoneSummary;
+            if (ms && ms.total > 0) {
+              const gateVal = add(gateCard, "strong", "dash-release-metric-val", ms.passed + " / " + ms.total);
+              gateVal.dataset.tone = relTone;
+              const gateRow = add(gateCard, "div", "dash-gate-progress");
+              const progress = add(gateRow, "md-linear-progress", "dash-gate-bar");
+              progress.value = ms.passed / ms.total;
+              progress.dataset.tone = relTone;
+              progress.dataset.passed = String(ms.passed);
+              progress.dataset.total = String(ms.total);
+              progress.setAttribute("aria-label", (r.version || r.id) + " · " + label("progress"));
+              const gateSub = [];
+              if (ms.running > 0) gateSub.push(t("dashboard.milestonesRunning", "실행 중 {count}", {count: ms.running}));
+              if (ms.failed > 0) gateSub.push(t("dashboard.milestonesFailed", "실패 {count}", {count: ms.failed}));
+              if (gateSub.length > 0) add(gateCard, "small", "dash-release-metric-sub", gateSub.join(" · "));
+            } else {
+              add(gateCard, "small", "dash-gate-unknown", label("gatesUnknown"));
+            }
 
-              if (r.caseSummary || r.prSummary) {
-                const chips = add(row, "div", "dash-release-chips");
-                if (r.caseSummary) {
-                  const cs = r.caseSummary;
-                  const caseText = cs.known > 0
-                    ? t("dashboard.includedCases", "포함 케이스") + " " + cs.done + " / " + cs.total
-                    : t("dashboard.includedCases", "포함 케이스") + " " + cs.total;
-                  add(chips, "span", "dash-release-chip", caseText);
-                }
-                if (r.prSummary) {
-                  add(chips, "span", "dash-release-chip", t("dashboard.includedPrs", "PR") + " " + r.prSummary.merged + " / " + r.prSummary.total);
-                }
+            // 2) Included cases
+            const caseCard = add(metricsGrid, "div", "dash-release-metric-card");
+            caseCard.dataset.metric = "cases";
+            add(caseCard, "span", "dash-release-metric-label", t("dashboard.focusCases", "포함 케이스"));
+            if (r.caseSummary) {
+              const cs = r.caseSummary;
+              const valText = cs.known > 0 ? (cs.done + " / " + cs.total) : String(cs.total);
+              add(caseCard, "strong", "dash-release-metric-val", valText);
+              if (cs.known > 0 && cs.total > 0) {
+                const miniBar = add(caseCard, "div", "dash-release-mini-bar");
+                const fill = add(miniBar, "span", "dash-release-mini-fill");
+                fill.style.width = Math.round((cs.done / cs.total) * 100) + "%";
+                fill.dataset.tone = cs.done >= cs.total ? "done" : "active";
               }
+            } else {
+              add(caseCard, "strong", "dash-release-metric-val", "0");
+            }
 
-              const blockerSummary = summarizeDashReleaseBlockers(r, label("merge"));
-              if (blockerSummary.total > 0) {
-                const mobileChip = link(row, label("blockersCount").replace("{count}", String(blockerSummary.total)) + " →", r.path, "dash-blocker-mobile-chip");
-                mobileChip.dataset.tone = relTone === "failed" ? "failed" : "blocked";
-                const desktopList = add(row, "div", "dash-blocker-desktop-list");
-                for (const line of blockerSummary.visible) {
-                  const p = add(desktopList, "p", "dash-blocker-item", "");
-                  p.title = line;
-                  if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, line);
-                  else p.textContent = line;
-                }
-                if (blockerSummary.hiddenCount > 0) {
-                  const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
-                  link(desktopList, moreText, r.path, "dash-blocker-more");
-                }
+            // 3) PRs merged
+            const prCard = add(metricsGrid, "div", "dash-release-metric-card");
+            prCard.dataset.metric = "prs";
+            add(prCard, "span", "dash-release-metric-label", t("dashboard.focusPrs", "PR 병합"));
+            if (r.prSummary) {
+              const ps = r.prSummary;
+              add(prCard, "strong", "dash-release-metric-val", ps.merged + " / " + ps.total);
+              if (ps.total > 0) {
+                const miniBar = add(prCard, "div", "dash-release-mini-bar");
+                const fill = add(miniBar, "span", "dash-release-mini-fill");
+                fill.style.width = Math.round((ps.merged / ps.total) * 100) + "%";
+                fill.dataset.tone = ps.merged >= ps.total ? "done" : "active";
               }
+            } else {
+              add(prCard, "strong", "dash-release-metric-val", "0");
+            }
 
-              if (r.nextAction) {
-                const nextRow = add(row, "div", "dash-release-next-action");
-                add(nextRow, "span", "dash-release-next-text", t("dashboard.nextAction", "다음 조치") + " · " + r.nextAction);
-                link(nextRow, t("dashboard.inspectDetail", "상세 보기") + " →", r.path, "dash-action-link");
+            // Blockers & Next action banner
+            const blockerSummary = summarizeDashReleaseBlockers(r, label("merge"));
+            if (blockerSummary.total > 0) {
+              const blockerBanner = add(focus, "div", "dash-release-focus-blockers");
+              blockerBanner.dataset.tone = relTone === "failed" ? "failed" : "blocked";
+              const desktopList = add(blockerBanner, "div", "dash-blocker-desktop-list");
+              for (const line of blockerSummary.visible) {
+                const p = add(desktopList, "p", "dash-blocker-item", "");
+                p.title = line;
+                if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, line);
+                else p.textContent = line;
               }
-            };
-            const MAX_VISIBLE_CANDIDATES = 2;
-            for (const r of orderedPipeline.slice(0, MAX_VISIBLE_CANDIDATES)) renderActiveReleaseCard(activeGroup, r);
-            if (orderedPipeline.length > MAX_VISIBLE_CANDIDATES) {
-              const moreFold = add(activeGroup, "details", "dash-release-more-fold");
-              moreFold.id = "dash-release-candidates-more";
-              add(moreFold, "summary", "", label("moreReleases").replace("{count}", String(orderedPipeline.length - MAX_VISIBLE_CANDIDATES)));
-              for (const r of orderedPipeline.slice(MAX_VISIBLE_CANDIDATES)) renderActiveReleaseCard(moreFold, r);
+              if (blockerSummary.hiddenCount > 0) {
+                const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
+                link(desktopList, moreText, r.path, "dash-blocker-more");
+              }
+            }
+
+            if (r.nextAction) {
+              const nextRow = add(focus, "div", "dash-release-next-action");
+              nextRow.dataset.tone = relTone;
+              add(nextRow, "span", "dash-release-next-text", t("dashboard.nextAction", "다음 조치") + " · " + r.nextAction);
+            }
+
+            // Remaining active/planned releases folded into a compact 1-line summary strip
+            if (orderedPipeline.length > 1) {
+              const others = orderedPipeline.slice(1);
+              const strip = add(activeGroup, "div", "dash-release-others-strip");
+              strip.dataset.releaseGroup = "others";
+              add(strip, "span", "dash-release-others-label", t("dashboard.otherActiveReleases", "외 진행·계획 중 {count}건", {count: others.length}));
+              const chipList = add(strip, "div", "dash-release-others-chips");
+              for (const o of others) {
+                const oTone = dashReleaseStateTone(o);
+                const chipLink = link(chipList, "", o.path, "dash-release-other-chip");
+                chipLink.dataset.tone = oTone;
+                add(chipLink, "strong", "dash-release-other-ver", o.version || o.id);
+                if (o.state) add(chipLink, "span", "dash-release-other-state", o.state);
+              }
             }
           }
         }
