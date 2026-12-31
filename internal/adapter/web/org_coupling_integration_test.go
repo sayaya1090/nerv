@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -42,26 +43,38 @@ func TestCouplingLifecycle(t *testing.T) {
 		t.Fatal("COUPLING_RELEASES is required")
 	}
 	ctx := t.Context()
-	st, err := jsonl.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	storeDir := t.TempDir()
+	start := func() (*Server, *jsonl.Store) {
+		t.Helper()
+		st, err := jsonl.New(storeDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg, err := features.Builtins()
+		if err != nil {
+			t.Fatal(err)
+		}
+		history := couplingHistory{"both": "app/a.go\nlib/b.go", "only": "app/c.go", "other": "private/hidden.go"}
+		svc := app.NewService(st, nil).WithRepositoryPorts(port.RepositoryPorts{History: history}).WithRepos(map[string]string{"repo": "fixture"})
+		svc.WithCapabilities(reg)
+		svc.WithWorkspaces(map[string]workspace.Workspace{"one": {ID: "one", Seats: []string{"dev"}, Repositories: []string{"repo"}}, "two": {ID: "two", Repositories: []string{"repo"}}})
+		s, err := NewServer(svc, st, Config{Capabilities: reg, SessionToken: "mgr"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s, st
 	}
-	reg, err := features.Builtins()
-	if err != nil {
-		t.Fatal(err)
-	}
-	history := couplingHistory{"both": "app/a.go\nlib/b.go", "only": "app/c.go", "other": "private/hidden.go"}
-	svc := app.NewService(st, nil).WithRepositoryPorts(port.RepositoryPorts{History: history}).WithRepos(map[string]string{"repo": "fixture"})
-	svc.WithCapabilities(reg)
-	svc.WithWorkspaces(map[string]workspace.Workspace{"one": {ID: "one", Seats: []string{"dev"}, Repositories: []string{"repo"}}, "two": {ID: "two", Repositories: []string{"repo"}}})
-	s, err := NewServer(svc, st, Config{Capabilities: reg, SessionToken: "mgr"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s, st := start()
+	defer func() {
+		if s != nil {
+			s.Close()
+		}
+	}()
+
 	call, manage := pluginTestClient(t, &s)
 	act := func(ws, action string) { manage(couplingID, ws, action) }
-	pub, priv, err := ed25519.GenerateKey(nil)
+	// Test publisher only. No signing keys are available to the host.
+	pub, err := base64.RawURLEncoding.DecodeString("K7xuZEFYn9_EHr4YIH84MFr8TwFn1PvAcXDi4h57AJ4")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,21 +87,22 @@ func TestCouplingLifecycle(t *testing.T) {
 			}
 			return b
 		}
-		raw, artifact := read("manifest.json"), read("artifact.bin")
+		raw, artifact, signature := read("manifest.json"), read("artifact.bin"), read("manifest.sig")
 		m, e := pluginmanifest.Parse(raw)
 		if e != nil {
 			t.Fatal(e)
 		}
 		pin := pluginmanifest.Pin{ID: couplingID, Source: m.Source, KeyID: m.KeyID, PublicKey: pub}
-		if e := s.LoadExternal(ctx, pin, v, raw, ed25519.Sign(priv, raw), artifact); e != pluginmanifest.ErrSource {
+		if e := s.LoadExternal(ctx, pin, v, raw, signature, artifact); e != pluginmanifest.ErrSource {
 			t.Fatalf("unapproved projection: %v", e)
 		}
 		pin.Projection = pluginmanifest.CouplingRead
-		if e := s.LoadExternal(ctx, pin, v, raw, make([]byte, 64), artifact); e == nil {
+		if e := s.LoadExternal(ctx, pin, v, raw, make([]byte, ed25519.SignatureSize), artifact); e == nil {
 			t.Fatal("invalid signature accepted")
 		}
-		if e := s.LoadExternal(ctx, pin, v, raw, ed25519.Sign(priv, raw), artifact); e != nil {
-			t.Fatal(e)
+		started := time.Now()
+		if e := s.LoadExternal(ctx, pin, v, raw, signature, artifact); e != nil {
+			t.Fatalf("register version=%s elapsed=%s: %v", v, time.Since(started), e)
 		}
 		t.Logf("registered %s %x", v, sha256.Sum256(artifact))
 	}
@@ -98,6 +112,31 @@ func TestCouplingLifecycle(t *testing.T) {
 	const body = `{"use_judge":false}`
 	call("one", api, "", 403)
 	call("one", diagnose, body, 403)
+	// Run the same core assertions against the same binary and persistent store.
+	core := func(state string) {
+		t.Helper()
+		started := time.Now()
+		for _, ws := range []string{"one", "two"} {
+			var cases struct {
+				Zone  string
+				Cases []json.RawMessage
+			}
+			if err := json.Unmarshal(call(ws, "/api/cases", "", 200).Body.Bytes(), &cases); err != nil ||
+				cases.Zone != "secure" || (len(cases.Cases) == 0) != (state == "absent") {
+				t.Fatalf("%s %s cases=%d zone=%q err=%v", state, ws, len(cases.Cases), cases.Zone, err)
+			}
+			var proposals struct {
+				Workspace string `json:"workspace_id"`
+				Proposals json.RawMessage
+			}
+			if err := json.Unmarshal(call(ws, "/api/org-optimization/proposals", "", 200).Body.Bytes(), &proposals); err != nil ||
+				proposals.Workspace != ws || len(proposals.Proposals) == 0 {
+				t.Fatalf("%s %s proposal scope=%q err=%v", state, ws, proposals.Workspace, err)
+			}
+		}
+		t.Logf("PASS core state=%s checks=4 elapsed=%s", state, time.Since(started))
+	}
+	core("absent")
 	publish("1.0.0")
 	act("", "allow")
 	act("one", "install")
@@ -172,6 +211,7 @@ func TestCouplingLifecycle(t *testing.T) {
 		t.Logf("version %s samples %d pairs %d action %s", version, got.SampleCases, len(snap.CouplingPairs), got.RecommendedAction)
 	}
 	check("1.0.0")
+	core("active")
 	act("two", "install")
 	act("two", "enable")
 	other := call("two", read, "", 200).Body.String()
@@ -183,10 +223,12 @@ func TestCouplingLifecycle(t *testing.T) {
 	call("one", api, "", 403)
 	act("one", "enable")
 	check("1.1.0")
+	core("updated")
 	act("one", "rollback")
 	call("one", read, "", 403)
 	act("one", "enable")
 	check("1.0.0")
+	core("rollback")
 	// A worker failure must stop diagnosis, revoke this grant and leave other workspaces intact.
 	e := s.packages[couplingID].releases["1.0.0"].external
 	wasm := e.wasm
@@ -195,14 +237,18 @@ func TestCouplingLifecycle(t *testing.T) {
 	e.wasm = wasm
 	call("one", api, "", 403)
 	call("two", read, "", 200)
+	core("failure")
 	act("one", "enable")
 	act("one", "disable")
 	call("one", api, "", 403)
 	call("one", diagnose, body, 403)
+	core("disabled")
 	act("one", "remove")
 	call("one", read, "", 403)
 	call("two", read, "", 200)
 	call("one", "/api/cases", "", 200)
+	act("two", "disable")
+	act("two", "remove")
 	// Unload every distribution, including the last registration on this host.
 	s.UnloadExternal(couplingID, "1.1.0")
 	s.UnloadExternal(couplingID, "1.0.0")
@@ -213,7 +259,17 @@ func TestCouplingLifecycle(t *testing.T) {
 	call("one", diagnose, body, 403)
 	call("one", "/api/cases", "", 200)
 	call("two", "/api/org-optimization/proposals", "", 200)
-	t.Log("all releases unloaded; cases and proposal list available")
+	core("removed")
+	s.Close()
+	s = nil
+	s, _ = start()
+	if _, ok := s.packages[couplingID]; ok {
+		t.Fatal("provider restored after removal")
+	}
+	call("one", api, "", 403)
+	call("two", api, "", 403)
+	call("one", diagnose, body, 403)
+	core("restarted")
 }
 
 const legacyDiagnosis = `{
