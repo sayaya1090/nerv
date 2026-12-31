@@ -29,11 +29,33 @@ func analyzeOrg(ctx context.Context, fn OrgAnalyzer, in org.Request) (org.Result
 	return DecodeAnalysis(in, raw)
 }
 
+// A missing count or sample flag must never become a measured zero or false.
+func hasAnalysisFields(raw []byte, kind string) bool {
+	type counts struct {
+		Total     *int `json:"total_cases"`
+		Completed *int `json:"completed_cases"`
+	}
+	var fields struct {
+		Impact    struct{ Before, After counts }
+		Diagnosis struct {
+			Insufficient *bool `json:"insufficient_samples"`
+		}
+	}
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	if kind == "diagnosis" {
+		return fields.Diagnosis.Insufficient != nil
+	}
+	b, a := fields.Impact.Before, fields.Impact.After
+	return b.Total != nil && b.Completed != nil && a.Total != nil && a.Completed != nil
+}
+
 // DecodeAnalysis checks the guest's response against this request before resolving any ordinals.
 func DecodeAnalysis(in org.Request, raw []byte) (org.Result, error) {
 	var out org.Result
 	bad := func() (org.Result, error) { return org.Result{}, ErrOrgAnalysis }
-	if in.V != 1 || json.Unmarshal(raw, &out) != nil || out.V != 1 || out.Kind != in.Kind {
+	if in.V != 1 || json.Unmarshal(raw, &out) != nil || out.V != 1 || out.Kind != in.Kind || !hasAnalysisFields(raw, in.Kind) {
 		return bad()
 	}
 	if in.Kind == "impact" && in.Impact != nil {

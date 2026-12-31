@@ -10,11 +10,13 @@ import (
 // A hold belongs to the existing verification case. Missing is derived from
 // the saved checklist, never supplied by the reporter.
 type VerificationHold struct {
-	Missing []string `json:"missing"`
-	Reason  string   `json:"reason"`
-	Needed  string   `json:"needed"`
-	Owner   string   `json:"owner"`
-	Resume  string   `json:"resume"`
+	PrerequisiteIDs []string `json:"prerequisite_ids,omitempty"`
+	Scope           string   `json:"scope,omitempty"`
+	Missing         []string `json:"missing"`
+	Reason          string   `json:"reason"`
+	Needed          string   `json:"needed"`
+	Owner           string   `json:"owner"`
+	Resume          string   `json:"resume"`
 }
 
 type PathInputs struct {

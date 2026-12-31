@@ -66,7 +66,8 @@ test("CASE-NERV-1329: KO/EN new case detail i18n keys are symmetric and non-empt
     "cases.tab.overview", "cases.tab.runs", "cases.tab.resources",
     "cases.cta.decideInline", "cases.inlineDecision.title", "cases.inlineDecision.approve",
     "cases.inlineDecision.reject", "cases.inlineDecision.readOnly",
-    "cases.sidebar.aria", "cases.sidebar.status", "cases.sidebar.session",
+    "cases.sidebar.aria", "cases.sidebar.mobileSummary", "cases.header.unassigned",
+    "cases.sidebar.status", "cases.sidebar.session",
     "cases.sidebar.timeBudget", "cases.sidebar.costBudget", "cases.sidebar.extend15m",
     "cases.sidebar.peers", "cases.mobileSticky.aria", "cases.mobileSticky.decide",
     "cases.mobileSticky.rerun", "cases.detailsExpand", "cases.detailsCollapse",
@@ -114,9 +115,15 @@ test("CASE-NERV-1329 (Browser): desktop 2-col & mobile 390px, light/dark, KO/EN,
         <div class="case-detail-header-band">
           <div class="case-header-meta-row">
             <div class="case-lineage-slot">CASE-457 · PR #1334 · v0.10.109 <span id="case-source-routine-badge" tabindex="0" role="button">routine-nightly</span></div>
+            <div id="case-header-assignee-slot" class="case-header-assignee-slot"><span class="case-header-assignee-chip">UI/UX</span></div>
             <div id="case-primary-cta-bar" class="case-primary-cta-bar"><button id="cta-decide" class="case-log-tool-btn is-active">${L["cases.cta.decideInline"]}</button></div>
           </div>
         </div>
+        <md-tabs class="case-detail-tabs" role="tablist" style="display:flex;gap:12px;">
+          <button class="case-tab-btn" data-case-tab="overview" role="tab" aria-selected="true">${L["cases.tab.overview"]}</button>
+          <button class="case-tab-btn" data-case-tab="runs" role="tab">${L["cases.tab.runs"]}</button>
+          <button class="case-tab-btn" data-case-tab="resources" role="tab">${L["cases.tab.resources"]}</button>
+        </md-tabs>
         <div class="case-detail-workspace" data-layout="2col">
           <div class="case-detail-main">
             ${stateBlock}
@@ -128,7 +135,11 @@ test("CASE-NERV-1329 (Browser): desktop 2-col & mobile 390px, light/dark, KO/EN,
             </div>
             <div class="case-details-box">
               <div class="case-details-head"><strong>${L["cases.tab.overview"]}</strong><button id="toggle-details" class="case-details-toggle" aria-expanded="false">${L["cases.detailsExpand"]}</button></div>
-              <div id="details-body" class="case-details-body is-clamped">Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6</div>
+              <div id="details-body" class="case-details-body is-clamped"><p>Line 1 with https://github.com/sayaya1090/nerv/blob/release/v0.10.111/clients/web/ui/cases-ui/CaseDetailOverviewTab.java</p><p>Line 2 CASE_DETAIL_LONG_IDENTIFIER_WRAPPING_CHECK_20261231</p></div>
+            </div>
+            <div class="case-metrics-grid">
+              <div class="field"><span class="field-label">진행 상황</span><span>차단 사유 확인 중<br>두 번째 줄 상세 설명 및 긴 영문 식별자 CASE-NERV-1447-MULTILINE-ALIGNMENT-CHECK</span></div>
+              <div class="field"><span class="field-label">연결 링크</span><span>https://github.com/sayaya1090/nerv/issues/1447#issuecomment-1234567890</span></div>
             </div>
             <div class="agent-output-feed">
               <div class="agent-output-feed-head">
@@ -207,8 +218,14 @@ test("CASE-NERV-1329 (Browser): desktop 2-col & mobile 390px, light/dark, KO/EN,
       await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
       await navigate(`${base}/?theme=${theme}&lang=${lang}`);
       const desk = await evalJs(`(() => {
+        const tabs = document.querySelector("md-tabs.case-detail-tabs").getBoundingClientRect();
+        const ws = document.querySelector(".case-detail-workspace").getBoundingClientRect();
         const m = document.querySelector(".case-detail-main").getBoundingClientRect();
         const s = document.querySelector(".case-detail-sidebar").getBoundingClientRect();
+        const mg = document.querySelector(".case-metrics-grid");
+        const mgcs = getComputedStyle(mg);
+        const f0 = mg.querySelector(".field");
+        const topDelta = Math.abs(f0.children[0].getBoundingClientRect().top - f0.children[1].getBoundingClientRect().top);
         const stickyDisp = getComputedStyle(document.getElementById("case-mobile-sticky-bar")).display;
         const focusOk = ["case-source-routine-badge", "btn-approve", "toggle-details", "filter-err", "btn-extend"].every((id) => {
           const el = document.getElementById(id); el.focus(); return document.activeElement === el;
@@ -217,7 +234,12 @@ test("CASE-NERV-1329 (Browser): desktop 2-col & mobile 390px, light/dark, KO/EN,
         rb.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
         return {
           overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          tabsAboveWs: tabs.bottom <= ws.top + 2 && tabs.bottom <= s.top + 2,
+          tabsFullWidth: tabs.width >= ws.width - 4,
           sideBySide: s.left >= m.right - 2,
+          metricsAlign: mgcs.alignItems,
+          metricsRowGap: parseFloat(mgcs.rowGap) || 0,
+          fieldTopDelta: topDelta,
           stickyDisp,
           focusOk,
           routineActivated: rb.dataset.activated === "true",
@@ -225,11 +247,42 @@ test("CASE-NERV-1329 (Browser): desktop 2-col & mobile 390px, light/dark, KO/EN,
         };
       })()`);
       assert.equal(desk.overflow, 0, `${theme}/${lang}: desktop overflow 0`);
+      assert.equal(desk.tabsAboveWs, true, `${theme}/${lang}: full-width tabs must sit above workspace and sidebar`);
+      assert.equal(desk.tabsFullWidth, true, `${theme}/${lang}: tabs must span full workspace width`);
       assert.equal(desk.sideBySide, true, `${theme}/${lang}: desktop 2-col side-by-side`);
+      assert.equal(desk.metricsAlign, "start", `${theme}/${lang}: .case-metrics-grid must align-items: start`);
+      assert.ok(desk.metricsRowGap >= 6, `${theme}/${lang}: .case-metrics-grid rowGap must be >= 6px, got ${desk.metricsRowGap}`);
+      assert.ok(desk.fieldTopDelta <= 4, `${theme}/${lang}: label and multi-line value first-line delta must be <= 4px, got ${desk.fieldTopDelta}`);
       assert.equal(desk.stickyDisp, "none", `${theme}/${lang}: sticky hidden on desktop`);
       assert.equal(desk.focusOk, true, `${theme}/${lang}: keyboard focus works`);
       assert.equal(desk.routineActivated, true, `${theme}/${lang}: Enter activates routine badge`);
       assert.equal(desk.lang, lang);
+    }
+
+    // 1b. 760px / 761px boundary: zero overflow, start alignment, consistent row gap
+    for (const width of [761, 760]) {
+      await cdp("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 2, mobile: false });
+      await navigate(`${base}/?theme=dark&lang=ko`);
+      const bnd = await evalJs(`(() => {
+        const tabs = document.querySelector("md-tabs.case-detail-tabs").getBoundingClientRect();
+        const ws = document.querySelector(".case-detail-workspace").getBoundingClientRect();
+        const mg = document.querySelector(".case-metrics-grid");
+        const mgcs = getComputedStyle(mg);
+        const f0 = mg.querySelector(".field");
+        const topDelta = Math.abs(f0.children[0].getBoundingClientRect().top - f0.children[1].getBoundingClientRect().top);
+        return {
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          tabsAboveWs: tabs.bottom <= ws.top + 2,
+          metricsAlign: mgcs.alignItems,
+          metricsRowGap: parseFloat(mgcs.rowGap) || 0,
+          fieldTopDelta: topDelta,
+        };
+      })()`);
+      assert.equal(bnd.overflow, 0, `${width}px boundary: overflow 0`);
+      assert.equal(bnd.tabsAboveWs, true, `${width}px boundary: tabs above workspace`);
+      assert.equal(bnd.metricsAlign, "start", `${width}px boundary: align-items: start`);
+      assert.ok(bnd.metricsRowGap >= 6, `${width}px boundary: rowGap >= 6px`);
+      assert.ok(bnd.fieldTopDelta <= 4, `${width}px boundary: first-line alignment <= 4px`);
     }
 
     // 2. Mobile 390px (dark KO & light EN)
@@ -265,4 +318,16 @@ test("CASE-NERV-1329 (Browser): desktop 2-col & mobile 390px, light/dark, KO/EN,
     server.close();
     try { fs.rmSync(ud, { recursive: true, force: true }); } catch (_) {}
   }
+});
+
+test("CASE-NERV-1447: full-width tabs below header, collapsible mobile sidebar, and container-aware top-aligned overview grid", () => {
+  const tabsIdx = detailJava.indexOf('add(c, "md-tabs"');
+  const wsIdx = detailJava.indexOf('detailWorkspace = add(c, "div"');
+  assert.ok(tabsIdx > 0 && wsIdx > tabsIdx, "CaseDetailPanel must mount full-width md-tabs directly inside card before detailWorkspace");
+  assert.match(detailJava, /case-sidebar-disclosure/, "CaseDetailPanel must wrap sidebar in collapsible disclosure for mobile");
+  assert.match(detailJava, /case-header-assignee-slot/, "CaseDetailPanel must surface assignee chip in header meta row");
+  const mobileDeckCss = read("shell-ui/src/main/webapp/css/22-mobile-deck-responsive.css");
+  assert.match(mobileDeckCss, /@container case-main \(min-width: 640px\)/, ".case-metrics-grid must switch 2-col/1-col by container width");
+  assert.doesNotMatch(mobileDeckCss, /\.case-metrics-grid\s*\{[^}]*gap:\s*0 24px;/s, ".case-metrics-grid must not have 0px row-gap");
+  assert.doesNotMatch(mobileDeckCss, /\.case-metrics-grid\s*\{[^}]*align-items:\s*center;/s, ".case-metrics-grid must align-items: start, not center");
 });

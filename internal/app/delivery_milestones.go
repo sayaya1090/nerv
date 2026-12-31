@@ -92,6 +92,12 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 	if strings.TrimSpace(actorID) == "" {
 		actorID = "local"
 	}
+	var wake *delivery.Release
+	defer func() {
+		if wake != nil {
+			s.wakeVerificationWaiters(ctx, *wake, milestoneID)
+		}
+	}()
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
 
@@ -213,6 +219,9 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 				if len(evidence) > 0 && m.Status != status && scope.VerificationTarget == nil {
 					return delivery.Release{}, "", errors.New("test status changed; refresh before recording evidence")
 				}
+				if err := s.checkPrerequisiteUpdate(ctx, rel, m, scope, status, actorID, meta, evidence); err != nil {
+					return delivery.Release{}, "", err
+				}
 				effective, err := classifyVerification(rel, &rel.TestSchedule[i], status, meta, scope.VerificationTarget != nil)
 				if err != nil {
 					return delivery.Release{}, "", err
@@ -252,6 +261,11 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 				}
 				if artifactURI != "" {
 					rel.TestSchedule[i].ArtifactURI = artifactURI
+				}
+				if meta != nil && len(meta.PrerequisiteIDs) > 0 {
+					if err := bindPrerequisites(rel, &rel.TestSchedule[i], meta); err != nil {
+						return delivery.Release{}, "", err
+					}
 				}
 				if repeatedHold(m, rel.TestSchedule[i]) {
 					rel.TestSchedule[i] = m
@@ -320,6 +334,9 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 		}
 		if appErr != nil {
 			return delivery.Release{}, "", appErr
+		}
+		if status == delivery.MilestonePassed {
+			wake = &rel
 		}
 		uri, err := s.publishReleaseDeliverable(ctx, rel)
 		if completed != nil {
@@ -484,6 +501,7 @@ func approvePublication(rel *delivery.Release, m *delivery.TestMilestone, a Publ
 
 // MilestoneMetaPatch carries Trello-style metadata updates that apply to both manual and CI-auto gates.
 type MilestoneMetaPatch struct {
+	PrerequisiteIDs     []string
 	PublicationApproval *PublicationApproval
 	BlockReason         string
 	NeededEvidence      string

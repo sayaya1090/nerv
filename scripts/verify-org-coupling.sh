@@ -79,6 +79,7 @@ fi
 check_bundle
 cat SHA256SUMS
 failed=0
+states="absent active updated rollback failure disabled removed restarted"
 for binary in regular.test core.test; do
   log=regular.log
   if [ "$binary" = core.test ]; then log=lifecycle.log; fi
@@ -88,12 +89,17 @@ for binary in regular.test core.test; do
   cat "$log"
   if grep -Eq '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then failed=1; fi
   grep -q '^--- PASS: TestPinnedCouplingLifecycle ' "$log" || failed=1
-  for state in absent active updated rollback failure disabled removed restarted; do
+  for state in $states; do
     if ! grep -q "PASS core state=$state checks=8$" "$log"; then
       echo "$binary missing core regression $state" >&2
       failed=1
     fi
   done
+  observed=$(sed -n 's/.*PASS core state=\([^ ]*\) checks=.*/\1/p' "$log" | paste -sd ' ' -)
+  if [ "$observed" != "$states" ]; then
+    echo "$binary unexpected core state sequence: $observed" >&2
+    failed=1
+  fi
   # Scope the pair to the injected fault. Earlier and later reads of two
   # must not satisfy this check if the post-rollback read failed.
   if ! awk '

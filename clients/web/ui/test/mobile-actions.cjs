@@ -66,6 +66,12 @@ async function mobile(browser, width) {
     const caseCard = await revealCaseCard(page, 'CASE-11');
     await caseCard.tap();
     await page.locator('[data-case-tab]').first().waitFor();
+    // CASE-NERV-1447: on mobile, sidebar status summary & autonomous solve settings live in a collapsible disclosure.
+    const sidebarSummary = page.locator('.case-sidebar-disclosure > summary');
+    if (await sidebarSummary.count()) {
+      await check(page, '.case-sidebar-disclosure > summary');
+      await sidebarSummary.tap();
+    }
     await group(page, '#solve-case-btn', '#request-protected-paths-btn');
     await page.locator('#dock-toggle').tap();
     await page.locator('#dock-drawer').waitFor();

@@ -749,6 +749,10 @@ public class Cases implements EntryPoint {
     }
 
     void renderAutonomousSolvePanel(HTMLElement cardEl, String caseId, JSONObject row, JSONObject payload) {
+        renderAutonomousSolvePanel(cardEl, caseId, row, payload, false, null);
+    }
+
+    void renderAutonomousSolvePanel(HTMLElement cardEl, String caseId, JSONObject row, JSONObject payload, boolean headerHasPrimarySolve, java.util.function.Consumer<Runnable> onTriggerReady) {
         String caseZone = str(row, "zone").isEmpty() ? "secure" : str(row, "zone");
         String state = str(row, "state").trim();
         boolean isAborted = bool(row, "aborted");
@@ -896,6 +900,7 @@ public class Cases implements EntryPoint {
             }
             Cases.currentGateway.solveCase(caseId, sid, sess, fieldValue(solveBranchInput), fieldValue(solveMemo), resetFresh, jsonStr -> {});
         };
+        if (onTriggerReady != null) onTriggerReady.accept(triggerSolve);
 
         if (compactFold) {
             HTMLElement foldActions = add(formHost, "div", "");
@@ -904,6 +909,7 @@ public class Cases implements EntryPoint {
                     Labels.t("cases.solveRerunBtn", "다시 수행"),
                     triggerSolve, true, Icons.ROCKET_SOLID, false);
             solveBtn.id = "solve-case-btn";
+            solveBtn.setAttribute("data-solve-trigger", "sidebar-fold");
             solveBtn.setAttribute("title", Labels.t("cases.solveBtn", "컴패니언에게 끝까지 수행 맡기기"));
         } else {
             HTMLElement solveActions = add(solveBox, "div", "");
@@ -913,10 +919,13 @@ public class Cases implements EntryPoint {
 
             HTMLElement solveRight = add(solveActions, "div", "");
             solveRight.className = "case-solve-actions-right";
-            HTMLElement solveBtn = actionWithIcon(solveRight, Labels.t("cases.solveBtnShort", "수행 맡기기"),
-                    triggerSolve, true, Icons.ROCKET_SOLID, false);
-            solveBtn.id = "solve-case-btn";
-            solveBtn.setAttribute("title", Labels.t("cases.solveBtn", "컴패니언에게 끝까지 수행 맡기기"));
+            if (!headerHasPrimarySolve) {
+                HTMLElement solveBtn = actionWithIcon(solveRight, Labels.t("cases.solveBtnShort", "수행 맡기기"),
+                        triggerSolve, true, Icons.ROCKET_SOLID, false);
+                solveBtn.id = "solve-case-btn";
+                solveBtn.setAttribute("data-solve-trigger", "sidebar");
+                solveBtn.setAttribute("title", Labels.t("cases.solveBtn", "컴패니언에게 끝까지 수행 맡기기"));
+            }
             appendProtectedPathControl.accept(solveRight);
         }
     }

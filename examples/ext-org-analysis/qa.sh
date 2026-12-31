@@ -24,6 +24,7 @@ test "$(cut -d ' ' -f 1 SOURCE)" = "$candidate" || {
 }
 cat SOURCE
 failed=0
+states="absent coupling_only active updated rollback failure analysis_only disabled removed restarted"
 for binary in core.test race.test; do
   echo "Running $binary"
   log=$(mktemp "$PWD/$binary.XXXXXX")
@@ -31,12 +32,20 @@ for binary in core.test race.test; do
   cat "$log"
   if grep -Eq "^[[:space:]]*--- (SKIP|FAIL):" "$log"; then failed=1; fi
   grep -q '^--- PASS: TestCouplingLifecycle ' "$log" || failed=1
-  for state in absent coupling_only active updated rollback failure analysis_only disabled removed restarted; do
+  missing=0
+  for state in $states; do
     if ! grep -q "PASS core state=$state checks=8$" "$log"; then
       echo "$binary missing core state $state" >&2
+      missing=1
       failed=1
     fi
   done
+  # Each transition must occur once and in order on the same host.
+  observed=$(sed -n 's/.*PASS core state=\([^ ]*\) checks=.*/\1/p' "$log" | paste -sd ' ' -)
+  if [ "$missing" = 0 ] && [ "$observed" != "$states" ]; then
+    echo "$binary unexpected core state sequence: $observed" >&2
+    failed=1
+  fi
   test "$(shasum -a 256 SHA256SUMS)" = "$receipt"
   shasum -a 256 -c SHA256SUMS
 done

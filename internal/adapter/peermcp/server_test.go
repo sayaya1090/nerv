@@ -326,6 +326,9 @@ func TestToolsListPublicationProof(t *testing.T) {
 			continue
 		}
 		fields := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
+		if ids, ok := fields["prerequisite_ids"].(map[string]any); !ok || ids["type"] != "array" || ids["items"].(map[string]string)["type"] != "string" {
+			t.Fatal("missing prerequisite IDs")
+		}
 		if _, ok := fields["publication_scope"]; ok {
 			t.Fatal("QA must not approve its own scope")
 		}

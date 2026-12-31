@@ -210,17 +210,17 @@ jobs:
           done
 
   org-analysis-host:
+    runs-on: [self-hosted, nerv-local]
+    timeout-minutes: 20
     # Avoid overlapping local builds with the two-second WASI workers.
     # !cancelled() keeps the check mandatory even when upstream jobs are skipped.
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.coupling == 'true')) }}
     needs: [changes, org-coupling-host, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
-    runs-on: [self-hosted, nerv-local]
-    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Prepare locked Playwright and Chromium
         run: python3 -c 'import runpy; runpy.run_path("clients/web/ui/demo/ci-smoke.py")["prepare"]()'
-      - name: Verify coupling and analysis releases on one host
+      - name: Verify both distributions and exercise one host
         shell: bash
         run: |
           out=$(mktemp -d "${RUNNER_TEMP}/org-coupling.XXXXXX")
@@ -272,6 +272,9 @@ jobs:
 
       - name: Smoke test demo in Chromium
         run: python3 demo/ci-smoke.py
+
+      - name: Build root-mounted demo for Playwright route tests
+        run: node demo/build-demo.mjs build/console demo/dist /
 
       - name: Run Playwright console E2E regression suite
         working-directory: clients/web/ui/test
@@ -369,6 +372,9 @@ jobs:
 
       - name: Smoke test demo in Chromium
         run: python3 demo/ci-smoke.py
+
+      - name: Build root-mounted demo for Playwright route tests
+        run: node demo/build-demo.mjs build/console demo/dist /
 
       - name: Run Playwright console E2E regression suite
         working-directory: clients/web/ui/test

@@ -3,11 +3,14 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/sayaya1090/nerv/sdk/pluginbundle"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -89,6 +92,8 @@ func runCouplingLifecycle(t *testing.T, pinned bool) {
 			t.Fatal(err)
 		}
 	}
+	const analysisID = "ext-org-analysis"
+	analysisFrames := make(map[string][]byte)
 	publishRelease := func(id, projection, base, v string) {
 		t.Helper()
 		read := func(name string) []byte {
@@ -121,14 +126,21 @@ func runCouplingLifecycle(t *testing.T, pinned bool) {
 		if e := s.LoadExternal(ctx, pin, v, raw, signature, artifact); e != nil {
 			t.Fatalf("register version=%s elapsed=%s: %v", v, time.Since(started), e)
 		}
+		if id == analysisID {
+			files, err := pluginbundle.Inspect(m, artifact)
+			if err != nil || len(files["frame.html"]) == 0 {
+				t.Fatalf("missing or invalid packaged frame for %s: %v", v, err)
+			}
+			analysisFrames[v] = files["frame.html"]
+		}
 		t.Logf("registered %s %x", v, sha256.Sum256(artifact))
 	}
 	publish := func(v string) { publishRelease(couplingID, pluginmanifest.CouplingRead, root, v) }
-	const analysisID = "ext-org-analysis"
 	const impact = "/api/telemetry/org-impact"
 	const analysisRead = "/api/packages/ext-org-analysis/read"
 	analysisRoot := filepath.Join(root, "analysis")
 	var checkImpact func(string)
+	var openFrame func(string) func(int)
 	analysis := func(action string) { manage(analysisID, "one", action) }
 	const api = "/api/telemetry/org-coupling"
 	const diagnose = "/api/org-optimization/diagnose"
@@ -277,18 +289,69 @@ func runCouplingLifecycle(t *testing.T, pinned bool) {
 				t.Fatal(err, report)
 			}
 		}
+		// Exercise the iframe's cookie-only GET and retain its exact revision
+		// for the next transition. Never log the cookie or the frame contents.
+		openFrame = func(version string) func(int) {
+			t.Helper()
+			var catalog CapabilityCatalog
+			if err := json.Unmarshal(call("one", capabilitiesPath, "", 200).Body.Bytes(), &catalog); err != nil || catalog.Revision == "" {
+				t.Fatal("missing catalog revision", err)
+			}
+			const prefix = "/api/packages/ext-org-analysis/"
+			query := "?zone=secure&v=" + catalog.Revision
+			session := prefix + "module-session" + query
+			call("two", session, "", 403)
+			cookies := call("one", session, "", 200).Result().Cookies()
+			if len(cookies) != 1 || cookies[0].Name != moduleCookie {
+				t.Fatal("missing frame cookie")
+			}
+			want, ok := analysisFrames[version]
+			if !ok {
+				t.Fatalf("unregistered frame version %s", version)
+			}
+			fetch := func(status int) {
+				t.Helper()
+				r := httptest.NewRequest("GET", "https://localhost"+prefix+"frame.html"+query+"&workspace_id=one", nil)
+				r.Header.Set("Sec-Fetch-Dest", "iframe")
+				r.AddCookie(cookies[0])
+				w := httptest.NewRecorder()
+				s.ServeHTTP(w, r)
+				if w.Code != status {
+					t.Fatalf("frame %s got %d want %d", version, w.Code, status)
+				}
+				if status == 200 {
+					if !bytes.Equal(w.Body.Bytes(), want) || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Referrer-Policy") != "no-referrer" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox allow-scripts; default-src 'none'") {
+						t.Fatal("unexpected frame or isolation headers")
+					}
+					return
+				}
+				if strings.Contains(w.Body.String(), "nerv:init") || call("one", session, "", status).Header().Get("Set-Cookie") != "" {
+					t.Fatal("stale frame or session issued")
+				}
+				call("one", analysisRead+query, "", status)
+			}
+			fetch(200)
+			return fetch
+		}
 		checkImpact("1.0.0")
 		core("active")
 		publishRelease(analysisID, pluginmanifest.AnalysisRead, analysisRoot, "1.1.0")
+		previous := openFrame("1.0.0")
 		analysis("update")
+		previous(403)
 		call("one", impact, "", 403)
 		analysis("enable")
+		previous(409)
 		checkImpact("1.1.0")
 		check("1.0.0")
 		core("updated")
+		previous = openFrame("1.1.0")
 		analysis("rollback")
+		previous(403)
 		call("one", analysisRead, "", 403)
 		analysis("enable")
+		previous(409)
+		openFrame("1.0.0")
 		checkImpact("1.0.0")
 		check("1.0.0")
 		core("rollback")
@@ -358,10 +421,13 @@ func runCouplingLifecycle(t *testing.T, pinned bool) {
 		checkImpact("1.0.0")
 		call("one", diagnose, body, 403)
 		core("analysis_only")
+		previous := openFrame("1.0.0")
 		analysis("disable")
+		previous(403)
 		call("one", impact, "", 403)
 		core("disabled")
 		analysis("remove")
+		previous(403)
 		s.UnloadExternal(analysisID, "1.1.0")
 		s.UnloadExternal(analysisID, "1.0.0")
 		if _, ok := s.packages[analysisID]; ok {
