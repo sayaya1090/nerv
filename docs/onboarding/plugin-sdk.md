@@ -7,7 +7,7 @@
 저장소에서 CLI를 한 번 빌드한다. 이후 개발자에게는 이 실행 파일만 전달해도 된다.
 
 ```sh
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/sdk.XXXXXX")
 go build -trimpath -o "$work/nerv-plugin" ./cmd/nerv-plugin
 cd "$work"
 ./nerv-plugin init demo ext-demo
@@ -44,7 +44,7 @@ func command(host *plugin.Host, body json.RawMessage) (any, error) {
 
 기본 응답은 `{"contract_version":1,"data":{"id":"qa","name":"Demo"}}`다. command에는 request_id와 payload를 전달한다. Host.Workspace는 현재 공간을 반환하고 Host.Cases는 case.read 선언과 승인이 있을 때 호스트가 선별한 cases를 반환한다. Host.Put은 명령에서만 자기 영역의 쓰기를 응답의 writes에 모은다. 실패하면 쓰기를 반환하지 않는다.
 
-#1313 실행기는 입력 데이터 노출 전과 응답 반영 전에 범위와 권한을 직접 확인한다. 게스트는 임의의 stdout을 작성할 수 있다. 호스트가 request_id 중복, 키와 크기, 네임스페이스, 승인 회수를 재검사하고 성공한 응답의 data만 화면에 전달한다. 원시 토큰이나 다른 공간의 데이터를 게스트에 넘기지 않는다.
+#1313 실행기는 입력 데이터 노출 전과 응답 반영 전에 범위와 권한을 직접 확인한다. 게스트는 임의의 stdout을 작성할 수 있다. 호스트가 request_id 일치 여부, 키와 크기, 네임스페이스, 승인 회수를 재검사하고 성공한 응답의 data만 화면에 전달한다. 원시 토큰이나 다른 공간의 데이터를 게스트에 넘기지 않는다.
 
 ## 화면
 
@@ -62,3 +62,7 @@ python3 scripts/verify-plugin-sdk.py
 ```
 
 재현 스크립트는 임시 디렉터리에서 새 HOME·Go 캐시와 GOPROXY=off를 사용한다. 생성된 예제만 Node의 실험적 WASI로 호출한다. Node WASI는 신뢰되지 않은 코드의 격리 수단으로 사용하지 않는다. 선택 브라우저 검사는 clients/web/ui/test에서 npm ci 후 저장소 루트에서 `NERV_CHROME_CHANNEL=chrome python3 scripts/verify-plugin-sdk.py --browser`로 실행한다. 실제 셸 로더에 모의 카탈로그와 조회 응답을 연결한다.
+
+## 독립 호스트와 교차 검사
+
+[직접 구현과 SDK 비교](protocol-demo.md)의 동일한 9개 입력으로 서버 배포본을 확인한다. SDK와 프레임은 저장소 루트에서 `python3 scripts/verify-plugin-sdk.py --browser`로 별도 검증한다. Playwright와 Chromium이 필요하다. 생성·검사·패키징 성공 후에도 [신뢰 등록](plugin-runtime.md)과 [인수표](plugin-acceptance.md)의 호스트 검증이 남는다.
