@@ -927,7 +927,7 @@ func (s *Service) solveConsultationAttempt(ctx context.Context, c *caseflow.Case
 		if reason := unfinishedTodoReason(result.Steps); reason != "" && verdict.Verdict != "incomplete" {
 			verdict = port.Judgment{Verdict: "incomplete", Reason: reason}
 		}
-		if reason := pendingPeerEdit(CasePeerWork(events)); reason != "" {
+		if reason := s.pendingPeerReview(ctx, fresh, events); reason != "" {
 			verdict = port.Judgment{Verdict: "incomplete", Reason: reason}
 		}
 		var follow *consultResume

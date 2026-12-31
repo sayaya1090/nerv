@@ -158,6 +158,13 @@ func (s *Service) deliverCasePR(
 				peerHead = true
 				pub := pw.Publication
 				scope, e := s.worktreeRelease(ctx, current, pw.Repo)
+				if pub.Recovery.Candidate != "" {
+					if e != nil || !scope.State.CanDeploy() || pub.Verification != "passed" || baseBranch != scope.EffectiveReleaseBranch() || conn.Name() != pub.Connector || conn.Target() != pub.Repository || !s.recoveredPeerIncluded(ctx, current, conn, pw, scope, committedCell.HeadSHA) {
+						return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경. 현재 후보에서 독립 검증이 필요합니다")
+					}
+					mergedPeers[pub.PR] = true
+					continue
+				}
 				if e != nil || !scope.State.CanDeploy() || scope.ReleaseID != pub.Release || scope.EffectiveReleaseBranch() != pub.Branch ||
 					pub.Branch != baseBranch || conn.Name() != pub.Connector || conn.Target() != pub.Repository {
 					return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경")

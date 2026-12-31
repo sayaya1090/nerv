@@ -514,7 +514,7 @@ func (s *Service) completeAutonomousVerified(
 	if err != nil {
 		return AutonomousSolveResult{}, err
 	}
-	if reason := pendingPeerEdit(CasePeerWork(events)); reason != "" {
+	if reason := s.pendingPeerReview(ctx, c, events); reason != "" {
 		return s.escalateAutonomousSolveFailure(ctx, c, archetype.Seat{SeatID: seatID}, sessID, spentMinutes, reason)
 	}
 	pending, seq, err := pendingCheckpointsFromEvents(events)
