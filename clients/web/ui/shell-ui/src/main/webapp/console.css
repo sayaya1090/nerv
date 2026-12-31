@@ -11825,8 +11825,25 @@ md-filter-chip.workload-range-btn {
   background: color-mix(in srgb, var(--md-sys-color-tertiary, #7c3aed) 13%, transparent);
   color: var(--md-sys-color-tertiary, #7c3aed);
 }
-/* CASE-NERV-1205: Unified companion order banner & /companions card reorder controls */
+/* CASE-NERV-1205 / CASE-NERV-1451: Unified companion order banner & /companions full-span section headings */
+.seat-node-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+.seat-node-heading h2 {
+  margin: 0;
+  font-size: var(--md-sys-typescale-title-medium-size);
+}
 .companion-order-banner {
+  grid-column: 1 / -1;
+  width: 100%;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;

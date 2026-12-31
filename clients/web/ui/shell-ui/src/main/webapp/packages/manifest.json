@@ -11,8 +11,8 @@
     },
     "cases": {
       "css_path": "/packages/cases/bundle.css",
-      "css_hash": "1147599dcd64",
-      "css_bytes": 85749
+      "css_hash": "d84f2cae9d48",
+      "css_bytes": 85427
     },
     "settings": {
       "css_path": "/packages/settings/bundle.css",
