@@ -2,7 +2,10 @@ package dev.sayaya.nerv.cost;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
+import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONParser;
+import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.Icons;
@@ -15,7 +18,10 @@ import dev.sayaya.rx.subject.BehaviorSubject;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLElement;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static dev.sayaya.nerv.components.View.*;
 
@@ -134,6 +140,38 @@ public class Cost implements EntryPoint {
             if (s != null && matchesQuery(q, str(s, "seat_id"), seatDisplayName(s), str(s, "zone"))) {
                 bySeat.add(s);
             }
+        }
+        if (bySeat.size() > 1 && gateway != null) {
+            try {
+                java.util.Map<String, JSONObject> byId = new java.util.LinkedHashMap<>();
+                com.google.gwt.json.client.JSONArray arr = new com.google.gwt.json.client.JSONArray();
+                for (JSONObject s : bySeat) {
+                    String sid = str(s, "seat_id").trim();
+                    if (!sid.isEmpty() && !byId.containsKey(sid)) {
+                        byId.put(sid, s);
+                        arr.set(arr.size(), new com.google.gwt.json.client.JSONString(sid));
+                    }
+                }
+                String curZone = str(payload, "zone");
+                if (curZone.isEmpty()) curZone = "secure";
+                String sortedRaw = gateway.sortCompanionIds(curZone, str(payload, "workspace_id"), arr.toString());
+                JSONValue parsed = sortedRaw == null || sortedRaw.isEmpty() ? null : JSONParser.parseStrict(sortedRaw);
+                com.google.gwt.json.client.JSONArray sArr = parsed == null ? null : parsed.isArray();
+                if (sArr != null) {
+                    List<JSONObject> ordered = new java.util.ArrayList<>();
+                    java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+                    for (int i = 0; i < sArr.size(); i++) {
+                        JSONValue v = sArr.get(i);
+                        String sid = v != null && v.isString() != null ? v.isString().stringValue() : "";
+                        if (!sid.isEmpty() && byId.containsKey(sid) && seen.add(sid)) ordered.add(byId.get(sid));
+                    }
+                    for (JSONObject s : bySeat) {
+                        String sid = str(s, "seat_id").trim();
+                        if (sid.isEmpty() || seen.add(sid)) ordered.add(s);
+                    }
+                    bySeat = ordered;
+                }
+            } catch (Exception ignored) {}
         }
         List<JSONObject> byDelegate = new java.util.ArrayList<>();
         for (JSONValue dv : byDelegateRaw) {

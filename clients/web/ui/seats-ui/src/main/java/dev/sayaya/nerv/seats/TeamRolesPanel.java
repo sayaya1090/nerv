@@ -8,6 +8,7 @@ import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONParser;
+import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import elemental2.dom.DomGlobal;
@@ -51,6 +52,29 @@ final class TeamRolesPanel {
             String del = str(st, "delegate").trim();
             String displayName = Seats.seatName(st);
             seatLabels.put(sid, del.isEmpty() ? displayName : (displayName + " (" + del + ")"));
+        }
+        if (seatIds.size() > 1 && Seats.currentGateway != null) {
+            try {
+                com.google.gwt.json.client.JSONArray arr = new com.google.gwt.json.client.JSONArray();
+                for (String sid : seatIds) arr.set(arr.size(), new JSONString(sid));
+                String sortedRaw = Seats.currentGateway.sortCompanionIds(zoneForSave, str(payload, "workspace_id"), arr.toString());
+                JSONValue parsed = sortedRaw == null || sortedRaw.isEmpty() ? null : com.google.gwt.json.client.JSONParser.parseStrict(sortedRaw);
+                com.google.gwt.json.client.JSONArray sArr = parsed == null ? null : parsed.isArray();
+                if (sArr != null) {
+                    List<String> ordered = new ArrayList<>();
+                    Set<String> seen = new LinkedHashSet<>();
+                    for (int i = 0; i < sArr.size(); i++) {
+                        JSONValue sv = sArr.get(i);
+                        String sid = sv != null && sv.isString() != null ? sv.isString().stringValue() : "";
+                        if (!sid.isEmpty() && seatLabels.containsKey(sid) && seen.add(sid)) ordered.add(sid);
+                    }
+                    for (String sid : seatIds) {
+                        if (seen.add(sid)) ordered.add(sid);
+                    }
+                    seatIds.clear();
+                    seatIds.addAll(ordered);
+                }
+            } catch (Exception ignored) {}
         }
         Set<String> validSeatSet = new LinkedHashSet<>(seatIds);
 

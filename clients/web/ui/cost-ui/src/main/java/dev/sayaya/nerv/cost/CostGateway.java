@@ -11,4 +11,5 @@ public interface CostGateway {
     void registerScreen(Host.Renderer renderer);
     void navigate(String path);
     void loadOrgImpact(String workspaceId, int windowDays, Host.JsonCallback onDone);
+    default String sortCompanionIds(String zone, String workspaceId, String seatIdsJson) { return seatIdsJson; }
 }
