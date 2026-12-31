@@ -588,9 +588,16 @@ public class View {
     }
 
     public static void empty(String message) {
+        empty(message, Icons.INBOX);
+    }
+
+    public static void empty(String message, Icons.Icon icon) {
         HTMLElement c = add(root(), "div", "");
         c.className = "empty";
-        add(c, "h2", message);
+        HTMLElement h = add(c, "h2", "");
+        h.className = "nerv-icon-inline";
+        Icons.inline(h, icon != null ? icon : Icons.INBOX, "md");
+        add(h, "span", message);
     }
 
     /** Renders zone-filtered external tracker / PR / incident links using M3 `md-chip-set` + link `md-assist-chip`. */

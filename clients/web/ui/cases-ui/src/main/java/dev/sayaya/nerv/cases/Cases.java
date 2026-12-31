@@ -108,7 +108,7 @@ public class Cases implements EntryPoint {
                 JSONArray targets = new JSONArray();
                 panel("triage", () -> issueTriagePanel.renderIssueTriagePanel(payload, rows), targets, stableFields(payload, "issues", "seats", "deployment_tier", "connectors", "can_sync_workspace_issues", "can_create_workspace_case", "issues_syncing", "issues_syncing_connectors"));
             }
-            panel("empty", () -> empty(detail.isEmpty() ? Labels.t("cases.s001", "등록된 케이스가 없습니다.") : Labels.t("cases.s002", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
+            panel("empty", () -> empty(detail.isEmpty() ? Labels.t("cases.s001", "등록된 케이스가 없습니다.") : Labels.t("cases.s002", "이 구역에서 해당 항목을 찾을 수 없습니다."), Icons.FOLDER_OPEN));
             return;
         }
 
@@ -290,7 +290,7 @@ public class Cases implements EntryPoint {
                         stripVolatileTimestamps(row.get("active_runs")), stripVolatileTimestamps(row.get("recent_outputs")));
             }
         } else {
-            panel("empty-active", () -> empty(Labels.t("cases.archiveEmpty", "현재 활성 칸반 보드의 케이스가 모두 아카이브되었습니다.")));
+            panel("empty-active", () -> empty(Labels.t("cases.archiveEmpty", "현재 활성 칸반 보드의 케이스가 모두 아카이브되었습니다."), Icons.FOLDER_OPEN));
         }
 
         if (!archivedRows.isEmpty() || (Cases.currentGateway.canOperate() && finalizedCount > 0)) {

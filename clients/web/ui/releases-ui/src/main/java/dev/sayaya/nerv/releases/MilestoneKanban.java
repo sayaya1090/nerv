@@ -424,20 +424,26 @@ final class MilestoneKanban {
                     });
                 }
                 for (String lbl : cardLabels) {
-                    HTMLElement lc = add(stRow, "span", lbl);
-                    lc.className = "ms-label-chip " + MilestoneDetailModal.labelColorClass(lbl);
+                    HTMLElement lc = add(stRow, "span", "");
+                    lc.className = "ms-label-chip has-fa-icon " + MilestoneDetailModal.labelColorClass(lbl);
+                    Icons.inline(lc, "bug".equalsIgnoreCase(lbl) ? Icons.BUG : Icons.THUMBTACK, "xs");
+                    add(lc, "span", lbl);
                 }
                 if (!dueDate.isEmpty()) {
                     String dueTone = MilestoneDetailModal.dueDateUrgencyTone(dueDate, MilestoneStatus.fromWire(status).isDone());
-                    HTMLElement dc = add(stRow, "span", dueDate);
-                    dc.className = "ms-due-chip " + dueTone;
+                    HTMLElement dc = add(stRow, "span", "");
+                    dc.className = "ms-due-chip has-fa-icon " + dueTone;
                     dc.setAttribute("title", Labels.t("releases.ms.dueDateTitle", "마감일: {0}", dueDate));
+                    Icons.inline(dc, Icons.CLOCK, "xs");
+                    add(dc, "span", dueDate);
                 }
-                HTMLElement openModalBtn = add(stRow, "button", modalEditable
-                ? Labels.t("releases.ms.detailEdit", "상세 / 편집")
-                : Labels.t("releases.ms.detailView", "상세 보기"));
+                HTMLElement openModalBtn = add(stRow, "button", "");
                 openModalBtn.setAttribute("type", "button");
-                openModalBtn.className = "ms-detail-open-btn ms-stage-row-action";
+                openModalBtn.className = "ms-detail-open-btn ms-stage-row-action has-fa-icon";
+                Icons.inline(openModalBtn, Icons.COMPASS_DRAFTING, "xs");
+                add(openModalBtn, "span", modalEditable
+                        ? Labels.t("releases.ms.detailEdit", "상세 / 편집")
+                        : Labels.t("releases.ms.detailView", "상세 보기"));
                 openModalBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
                 openModalBtn.addEventListener("click", evt -> {
                     evt.stopPropagation();

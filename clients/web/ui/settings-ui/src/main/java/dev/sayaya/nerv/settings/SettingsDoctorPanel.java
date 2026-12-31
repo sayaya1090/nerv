@@ -54,7 +54,7 @@ final class SettingsDoctorPanel {
             doctorReload$.next(1);
         };
 
-        HTMLElement runBtn = actionWithIcon(head, Labels.t("settings.s014", "진단 실행"), runProbe, false, Icons.ARROWS_ROTATE, false);
+        HTMLElement runBtn = actionWithIcon(head, Labels.t("settings.s014", "진단 실행"), runProbe, false, Icons.WAVE_PULSE, false);
         runBtn.id = "run-doctor-btn";
 
         if (host.lastDoctorJson.isEmpty()) {

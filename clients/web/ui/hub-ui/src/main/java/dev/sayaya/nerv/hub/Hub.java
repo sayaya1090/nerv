@@ -117,7 +117,7 @@ public class Hub implements EntryPoint {
             if (row != null) allRows.add(row);
         }
         if (allRows.isEmpty()) {
-            panel("empty", () -> empty(detail.isEmpty() ? Labels.t("hub.s001", "게시된 산출물이 없습니다.") : Labels.t("hub.s002", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
+            panel("empty", () -> empty(detail.isEmpty() ? Labels.t("hub.s001", "게시된 산출물이 없습니다.") : Labels.t("hub.s002", "이 구역에서 해당 항목을 찾을 수 없습니다."), Icons.FILE_LINES));
             return;
         }
 

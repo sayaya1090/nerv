@@ -316,6 +316,7 @@ final class MilestoneDetailModal {
                 "ms-owner-input ms-modal-owner",
                 !editable
         );
+        Icons.slot(ownerIn, "leading-icon", Icons.USERS);
         if (editable) {
             final String[] lastOwner = new String[]{str(m, "owner_seat").trim()};
             ownerIn.addEventListener("blur", evt -> {
@@ -338,6 +339,7 @@ final class MilestoneDetailModal {
                 "ms-owner-input ms-modal-due",
                 !editable
         );
+        Icons.slot(dueIn, "leading-icon", Icons.CLOCK);
         if (editable) {
             dueIn.addEventListener("change", evt -> {
                 JSONObject p = new JSONObject();
@@ -355,6 +357,7 @@ final class MilestoneDetailModal {
                 HTMLElement stSel = add(metaGrid, "md-outlined-select", "");
                 stSel.className = "ms-owner-input";
                 stSel.setAttribute("label", Labels.t("releases.prop.stageAria", "소속 스테이지"));
+                Icons.slot(stSel, "leading-icon", Icons.DIAGRAM_PROJECT);
                 if (!editable) stSel.setAttribute("disabled", "");
                 for (String sid : relStages) {
                     mdSelectOption(stSel, sid, sid, sid.equals(stageId));
@@ -377,7 +380,10 @@ final class MilestoneDetailModal {
         if (!failureSummary.isEmpty() || !failureLog.isEmpty()) {
             HTMLElement failSec = add(body, "section", "");
             failSec.className = "ms-modal-section ms-failure-section";
-            add(failSec, "h4", Labels.t("releases.ms.failureLogTitle", "CI 실패 로그"));
+            HTMLElement failH = add(failSec, "h4", "");
+            failH.className = "nerv-icon-inline";
+            Icons.inline(failH, Icons.BUG, "sm");
+            add(failH, "span", Labels.t("releases.ms.failureLogTitle", "CI 실패 로그"));
             if (!failureSummary.isEmpty()) {
                 HTMLElement sumEl = add(failSec, "p", failureSummary);
                 sumEl.className = "ms-failure-summary";
@@ -395,7 +401,10 @@ final class MilestoneDetailModal {
         // 2. Labels section (works on BOTH manual and CI-auto!)
         HTMLElement lblSec = add(body, "section", "");
         lblSec.className = "ms-modal-section";
-        add(lblSec, "h4", Labels.t("releases.ms.labels", "라벨"));
+        HTMLElement lblH = add(lblSec, "h4", "");
+        lblH.className = "nerv-icon-inline";
+        Icons.inline(lblH, Icons.THUMBTACK, "sm");
+        add(lblH, "span", Labels.t("releases.ms.labels", "라벨"));
         Set<String> activeLabels = new LinkedHashSet<>(host.strings(m, "labels"));
         HTMLElement lblWrap = add(lblSec, "div", "");
         lblWrap.className = "ms-modal-labels";

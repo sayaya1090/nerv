@@ -266,8 +266,10 @@ final class CaseCreateForm {
 
         HTMLDetailsElement advPanel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         advPanel.className = "rel-advanced form-span-full";
-        HTMLElement advSum = add(advPanel, "summary", Labels.t("cases.advanced", "고급 설정 (케이스 ID, 세션, 보안 구역, 이슈 참조, 비용 한도)"));
-        advSum.className = "rel-advanced-summary";
+        HTMLElement advSum = add(advPanel, "summary", "");
+        advSum.className = "rel-advanced-summary nerv-icon-inline";
+        Icons.inline(advSum, Icons.GEARS, "sm");
+        add(advSum, "span", Labels.t("cases.advanced", "고급 설정 (케이스 ID, 세션, 보안 구역, 이슈 참조, 비용 한도)"));
         HTMLElement advGrid = add(advPanel, "div", "");
         advGrid.className = "form-grid";
 
