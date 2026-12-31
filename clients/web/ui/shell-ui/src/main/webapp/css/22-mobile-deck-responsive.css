@@ -168,7 +168,7 @@ details.agent-response-expand[open] { margin-top: 2px; }
 }
 @layer responsive {
 @media (max-width: 760px) {
-  .case-stage-panel[data-has-dag="true"] { display: none; }
+  .case-stage-panel[data-has-dag="true"]:not(.case-stage-timeline-panel) { display: none; }
   .carousel-chrome { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
   [data-carousel-mode="stack"] > .carousel-chrome .carousel-pills,
   [data-carousel-mode="stack"] > .carousel-chrome .carousel-pager { display: none; }

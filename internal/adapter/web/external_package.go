@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/pluginruntime"
 	"github.com/sayaya1090/nerv/internal/app"
@@ -130,7 +129,10 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 		if existing.external == nil {
 			continue
 		}
-		hasProjection := slices.Contains(existing.external.manifest.Permissions, pluginmanifest.CouplingRead)
+		if (key == id && existing.providesAnalysis() != release.providesAnalysis()) || (key != id && existing.providesAnalysis() && release.providesAnalysis()) {
+			return c.ErrDuplicate
+		}
+		hasProjection := existing.providesCoupling()
 		if (key == id && hasProjection != release.providesCoupling()) || (key != id && hasProjection && release.providesCoupling()) {
 			return c.ErrDuplicate
 		}
@@ -200,6 +202,12 @@ func (s *Server) runExternal(r *http.Request, scope port.FeatureScope, p registe
 		return nil, 403, "plugin unavailable"
 	}
 	req := map[string]any{"contract_version": 1, "id": m.ID, "version": m.Version, "operation": op, "grants": m.Permissions, "workspace": map[string]string{"id": ws.ID, "name": ws.Name}}
+	if p.providesAnalysis() {
+		if projection == nil || op != "read" {
+			return nil, 403, "analysis unavailable"
+		}
+		req["workspace"] = map[string]string{"id": "scoped", "name": "Scoped"}
+	}
 	if projection != nil {
 		req["payload"] = projection
 	}
@@ -213,7 +221,7 @@ func (s *Server) runExternal(r *http.Request, scope port.FeatureScope, p registe
 		req["request_id"] = requestID
 		req["payload"] = json.RawMessage(payload)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), pluginruntime.TotalLimit)
 	defer cancel()
 	if sess := requestSession(r); sess != nil && sess.life != nil {
 		defer context.AfterFunc(sess.life, cancel)()

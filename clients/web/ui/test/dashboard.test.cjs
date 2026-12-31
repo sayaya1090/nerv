@@ -145,13 +145,13 @@ test('CASE-NERV-977: dashboard renders 1x4/2x2 KPI strip, prioritized actions be
   assert.match(dashCss, /\.dash-metrics\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(dashCss, /@media\s*\(max-width:\s*880px\)[\s\S]*\.dash-metrics\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
 
-  // Actions rendered before releases in DOM order (mobile actions-first) and separated live/candidate release groups
+  // Actions rendered before releases in DOM order (mobile actions-first) and active-release status group (CASE-NERV-1499)
   const idxActions = dashJs.indexOf('dash-box dash-actions');
   const idxReleases = dashJs.indexOf('dash-box dash-releases');
   const idxActiveWork = dashJs.indexOf('dash-box dash-activeWork');
   assert.ok(idxActions > 0 && idxReleases > idxActions && idxActiveWork > idxReleases, 'DOM order must be actions -> releases -> activeWork');
-  assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"live"/);
-  assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"candidates"/);
+  assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"active"/);
+  assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"recent-live"/);
   assert.match(dashJs, /label\("gatesUnknown"\)/);
   assert.match(dashJs, /dash-view-all-work/);
 
@@ -605,25 +605,180 @@ test('CASE-NERV-1398: top operational signal strip aligns running count with wor
   assert.equal(byKey.failed.tone, 'neutral');
   assert.equal(byKey.scheduled.path, '/work/runs?flow=1&status=scheduled');
 
-  // 2. Renderer & CSS contracts
-  assert.match(dashJs, /renderPanel\(signalsSlot,\s*"dashboard-signals",\s*signalsSig/);
-  assert.match(dashJs, /dash-action-quick-btn/);
-  assert.match(dashJs, /dash-action-retry-btn/);
-  assert.match(dashJs, /solveCase\(item\.caseId/);
-  assert.match(dashJs, /openInboxDrawer\(item\.decisionId\)/);
-  assert.match(dashJs, /dash-release-live-badges/);
-  assert.match(dashCss, /\.dash-signal-grid\s*\{[^}]*grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(dashCss, /\.dash-release-live-badges\s*\{/);
+  // 2. Renderer & CSS contracts (CASE-NERV-1501 + CASE-NERV-1499: duplicate signal strip removed; bottleneck summary, 7-day trend, and active release status integrated)
+  assert.doesNotMatch(dashJs, /renderPanel\(signalsSlot,\s*"dashboard-signals"/);
+  assert.match(dashJs, /dash-bottleneck-summary/);
+  assert.match(dashJs, /dash-bottleneck-bar/);
+  assert.match(dashJs, /dash-healthy-state/);
+  assert.match(dashJs, /dash-flow-ratio/);
+  assert.match(dashJs, /dash-flow-trend/);
+  assert.match(dashJs, /dash-release-recent-live/);
+  assert.match(dashJs, /dash-release-next-action/);
+  assert.match(dashCss, /\.dash-bottleneck-summary\s*\{/);
+  assert.match(dashCss, /\.dash-flow-trend\s*\{/);
+  assert.match(dashCss, /\.dash-release-recent-live\s*\{/);
 
   for (const key of [
-    'dashboard.signalStripAria',
-    'dashboard.signalReleaseBlocked',
-    'dashboard.signalDelayed',
-    'dashboard.signalFailed',
-    'dashboard.quickReview',
+    'dashboard.noActiveRelease',
+    'dashboard.planRelease',
+    'dashboard.recentLive',
+    'dashboard.currentStage',
+    'dashboard.includedCases',
+    'dashboard.includedPrs',
+    'dashboard.nextAction',
+    'dashboard.inspectDetail',
+    'dashboard.milestonesRunning',
+    'dashboard.milestonesFailed',
+    'dashboard.releaseNextFixGate',
+    'dashboard.releaseNextWaitGate',
+    'dashboard.releaseNextDeploy',
+    'dashboard.bottleneckHealthy',
+    'dashboard.longestWait',
+    'dashboard.affectedScope',
+    'dashboard.catRelease',
+    'dashboard.catApproval',
+    'dashboard.catBlocked',
+    'dashboard.workStatusMix',
+    'dashboard.workTrend7d',
     'dashboard.moreActions'
   ]) {
     assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
     assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
   }
+});
+
+test('CASE-NERV-1499: dashboard release model computes active stage, milestone breakdown, included cases/PRs, and next action', () => {
+  const data = {
+    at: Date.parse('2026-12-31T12:00:00Z'),
+    cases: [
+      { case_id: 'CASE-1', goal: 'Done case', state: 'verified', zone: 'secure', workspace_id: 'nerv' },
+      { case_id: 'CASE-2', goal: 'Running case', state: 'cell_running', zone: 'secure', workspace_id: 'nerv' }
+    ],
+    releases: [
+      {
+        release: {
+          release_id: 'REL-112',
+          version: 'v0.10.112',
+          release_branch: 'release/v0.10.112',
+          state: 'testing',
+          zone: 'secure',
+          workspace_id: 'nerv',
+          included_cases: ['CASE-1', 'CASE-2', 'CASE-3'],
+          stage_upstreams: { 'nerv-prod': ['nerv-staging'] },
+          stage_states: { 'nerv-staging': 'released', 'nerv-prod': 'testing' },
+          deployment: { candidate_sha: '826773426a946a2932fb7610e1d12047b296dfa5' },
+          test_schedule: [
+            { milestone_id: 'm1', title: 'unit', status: 'passed' },
+            { milestone_id: 'm2', title: 'e2e', status: 'running' },
+            { milestone_id: 'm3', title: 'smoke', status: 'pending' }
+          ]
+        },
+        readiness: { ready: false, milestones_passed: 1, milestones_total: 3, blockers: [] },
+        pr_report: { total: 4, merged: 3, open: 1 }
+      }
+    ],
+    decisions: [],
+    routines: [],
+    runs: [],
+    warnings: [],
+    errors: []
+  };
+  const m = model(data);
+  assert.equal(m.pipeline.length, 1);
+  const rel = m.pipeline[0];
+  assert.equal(rel.branch, 'release/v0.10.112');
+  assert.equal(rel.currentStage.stage, 'nerv-prod');
+  assert.equal(rel.currentStage.tone, 'active');
+  assert.deepEqual({ ...rel.milestoneSummary }, { passed: 1, running: 1, failed: 0, blocked: 0, pending: 1, total: 3 });
+  assert.deepEqual({ ...rel.caseSummary }, { total: 3, known: 2, done: 1, running: 1, blocked: 0 });
+  assert.deepEqual({ ...rel.prSummary }, { merged: 3, open: 1, total: 4 });
+  assert.equal(rel.nextAction, 'releaseNextWaitGate');
+});
+
+test('CASE-NERV-1501: summarizeBottlenecks aggregates category counts, urgent count, affected scope, and longest wait', () => {
+  const nowMs = Date.parse('2026-12-31T12:00:00Z');
+  const summary = context.NervDashboardModel.summarizeBottlenecks([
+    { target: 'REL-1', rank: 0, actionKind: 'release', first: Date.parse('2026-12-31T09:50:00Z') },
+    { target: 'CASE-1', rank: 1, actionKind: 'decision', decisionId: 'dec-1', first: Date.parse('2026-12-31T11:00:00Z') },
+    { target: 'CASE-1', rank: 1, actionKind: 'decision', decisionId: 'dec-2', first: Date.parse('2026-12-31T11:30:00Z') },
+    { target: 'CASE-2', rank: 2, actionKind: 'blocked', first: Date.parse('2026-12-31T11:45:00Z') }
+  ], nowMs);
+  assert.equal(summary.total, 4);
+  assert.equal(summary.urgent, 1);
+  assert.equal(summary.affectedTargets, 3);
+  assert.equal(summary.longestWaitMs, 130 * 60000);
+  assert.deepEqual(JSON.parse(JSON.stringify(summary.categories)), { release: 1, approval: 2, blocked: 1 });
+  assert.equal(context.NervDashboardModel.formatWaitDuration(summary.longestWaitMs), '2h 10m');
+});
+
+test('CASE-NERV-1501: summarizeWorkTrend7d buckets 7-day completed/failed runs cleanly', () => {
+  const nowMs = Date.parse('2026-12-31T12:00:00Z');
+  const trend = context.NervDashboardModel.summarizeWorkTrend7d([
+    { status: 'done', finished_at: '2026-12-31T10:00:00Z' },
+    { status: 'failed', at: Date.parse('2026-12-31T08:00:00Z') },
+    { status: 'done', started_at: '2026-12-28T09:00:00Z' },
+    { status: 'done', created_at: '2026-12-20T09:00:00Z' } // outside 7d window
+  ], nowMs);
+  assert.equal(trend.days.length, 7);
+  assert.equal(trend.total, 3);
+  assert.equal(trend.ok, 2);
+  assert.equal(trend.failed, 1);
+  assert.equal(trend.maxTotal, 2);
+  assert.equal(trend.days[6].total, 2);
+  assert.equal(trend.days[6].failed, 1);
+  assert.equal(trend.days[3].total, 1);
+});
+
+test('CASE-NERV-1481: CASE-NERV-1434 keeps assignee queued and peer collaborator done, while CASE-NERV-1449 excludes prior assignee from done and invalidates cellSignature', () => {
+  const wlModel = context.NervWorkloadModel;
+  // Scenario A: CASE-NERV-1434 (coordinating/review)
+  const owner1434 = {
+    seat_id: 'seat-kip3liy5pcwvjxomukngkt526k',
+    upcoming_work: [{ kind: 'case', id: 'CASE-NERV-1434', status: 'coordinating', progress: { state: 'review', owner: 'operator' } }],
+    current_work: [{ kind: 'case', id: 'CASE-NERV-1435', status: 'running' }],
+    recent_work: []
+  };
+  const qa1434 = {
+    seat_id: 'release-qa',
+    upcoming_work: [],
+    current_work: [],
+    recent_work: [{ kind: 'case', id: 'CASE-NERV-1434', status: 'ok', at: '2026-12-31T05:41:52Z' }]
+  };
+  assert.deepEqual(Array.from(wlModel.deduplicateBuckets(owner1434).upcomingItems, i => i.id), ['CASE-NERV-1434']);
+  assert.deepEqual(Array.from(wlModel.deduplicateBuckets(owner1434).recentItems, i => i.id), []);
+  assert.deepEqual(Array.from(wlModel.deduplicateBuckets(qa1434).recentItems, i => i.id), ['CASE-NERV-1434']);
+
+  // Scenario B: CASE-NERV-1449 (coordinating/review cross-seat)
+  const coreWl = {
+    seat_id: '코어 시스템',
+    upcoming_work: [{ kind: 'case', id: 'CASE-NERV-1449', status: 'coordinating', queue_position: 8, progress: { state: 'review', owner: 'operator' } }],
+    current_work: [],
+    recent_work: []
+  };
+  const uiWlStale = {
+    seat_id: 'UI/UX',
+    upcoming_work: [],
+    current_work: [],
+    recent_work: [
+      { kind: 'case', id: 'CASE-NERV-1449', status: 'ok', at: '2026-12-31T06:27:44Z' },
+      { kind: 'case', id: 'CASE-peer-4dcd92e9', status: 'ok', at: '2026-12-31T06:27:44Z' }
+    ]
+  };
+  const uiWlFixed = {
+    seat_id: 'UI/UX',
+    upcoming_work: [],
+    current_work: [],
+    recent_work: [
+      { kind: 'case', id: 'CASE-peer-4dcd92e9', status: 'ok', at: '2026-12-31T06:27:44Z' }
+    ]
+  };
+  const coreBuckets = wlModel.deduplicateBuckets(coreWl);
+  assert.deepEqual(Array.from(coreBuckets.upcomingItems, i => i.id), ['CASE-NERV-1449']);
+  assert.deepEqual(Array.from(coreBuckets.recentItems, i => i.id), []);
+
+  const fixedBuckets = wlModel.deduplicateBuckets(uiWlFixed);
+  assert.deepEqual(Array.from(fixedBuckets.recentItems, i => i.id), ['CASE-peer-4dcd92e9']);
+  const sigStale = wlModel.cellSignature(uiWlStale.recent_work);
+  const sigFixed = wlModel.cellSignature(fixedBuckets.recentItems);
+  assert.notEqual(sigStale, sigFixed, 'removing stale non-final parent case from recent_work must invalidate done cellSignature');
 });

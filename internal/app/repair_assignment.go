@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -158,6 +159,10 @@ func (s *Service) verifyRepair(ctx context.Context, c *caseflow.Case, source por
 }
 
 func (s *Service) verifyIsolatedChange(ctx context.Context, c *caseflow.Case, source port.Cell, qa archetype.Seat, task string, recheck func() error) error {
+	return s.runIsolatedChange(ctx, c, source, qa, task, recheck, nil)
+}
+
+func (s *Service) runIsolatedChange(ctx context.Context, c *caseflow.Case, source port.Cell, qa archetype.Seat, task string, recheck func() error, receipt *string) error {
 	ep, err := s.resolveSeatEndpoint(c.Zone, qa.EndpointProfile)
 	if err != nil {
 		return err
@@ -177,11 +182,17 @@ func (s *Service) verifyIsolatedChange(ctx context.Context, c *caseflow.Case, so
 		return err
 	}
 	id := "repair-verify-" + rand.Text()
+	if receipt != nil {
+		*receipt = id
+	}
 	prompt := fmt.Sprintf("독립 검증 · 읽기 전용. 목표와 변경 사항을 대조하고 근거와 함께 JSON {passed:boolean,summary:string,citations:string[]}으로 응답하세요.\n목표: %s\n요구사항: %s\n기준: %s 후보: %s", c.Goal, c.Details, source.BaseSHA, source.HeadSHA)
 	vctx, finish := s.registerWorkTurn(ctx, qa, "", ActiveRunInfo{CaseID: c.ID, WorkspaceID: c.WorkspaceID, RunID: id, TaskID: task, Mode: "verify", RequestSummary: source.HeadSHA, RequestPrompt: prompt})
 	defer finish()
 	out, err := s.delegates[qa.Delegate].Verify(vctx, port.VerifyRequest{RunID: id, VerifyCellPath: vc.Path, Zone: c.Zone, SchemaPath: schema, Prompt: prompt, Endpoint: ep, Model: qa.Model})
 	err = s.caseTurnError(vctx, id, out, err)
+	if err == nil && receipt != nil && out.Verdict != nil && out.Verdict.Passed && (strings.TrimSpace(out.Verdict.Summary) == "" || len(out.Verdict.Citations) == 0) {
+		err = errors.New("독립 검증 요약 및 인용 근거 필요")
+	}
 	if err == nil && (out.Verdict == nil || !out.Verdict.Passed || out.NeedsUserInput || out.AwaitingRemotePeer) {
 		err = errors.New("독립 검증 미통과. 검증 결과를 확인하고 수정 담당자가 재시도하세요")
 	}

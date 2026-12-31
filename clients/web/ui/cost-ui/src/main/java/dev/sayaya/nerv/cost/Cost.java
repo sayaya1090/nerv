@@ -2,7 +2,10 @@ package dev.sayaya.nerv.cost;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
+import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONParser;
+import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.Icons;
@@ -15,7 +18,10 @@ import dev.sayaya.rx.subject.BehaviorSubject;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLElement;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static dev.sayaya.nerv.components.View.*;
 
@@ -25,6 +31,10 @@ public class Cost implements EntryPoint {
     private String lastOrgImpactScope = "";
     private String activeWindow = "all";
     private String searchQuery = "";
+    private int casePage = 1;
+    private int casePageSize = 12;
+    private static final int DEFAULT_CASE_PAGE_SIZE = 12;
+    private static final int[] CASE_PAGE_SIZES = new int[]{12, 24, 48};
     private JSONObject lastPayload = null;
     private String lastZone = "";
     private HTMLElement resultsHost = null;
@@ -71,6 +81,9 @@ public class Cost implements EntryPoint {
                 activeCasesAll.size(),
                 byReleaseRaw.size()
         );
+        if (!summary.zone.equals(lastZone)) {
+            casePage = 1;
+        }
         lastZone = summary.zone;
 
         JSONObject cache = obj(payload, "cache_usage");
@@ -127,6 +140,38 @@ public class Cost implements EntryPoint {
             if (s != null && matchesQuery(q, str(s, "seat_id"), seatDisplayName(s), str(s, "zone"))) {
                 bySeat.add(s);
             }
+        }
+        if (bySeat.size() > 1 && gateway != null) {
+            try {
+                java.util.Map<String, JSONObject> byId = new java.util.LinkedHashMap<>();
+                com.google.gwt.json.client.JSONArray arr = new com.google.gwt.json.client.JSONArray();
+                for (JSONObject s : bySeat) {
+                    String sid = str(s, "seat_id").trim();
+                    if (!sid.isEmpty() && !byId.containsKey(sid)) {
+                        byId.put(sid, s);
+                        arr.set(arr.size(), new com.google.gwt.json.client.JSONString(sid));
+                    }
+                }
+                String curZone = str(payload, "zone");
+                if (curZone.isEmpty()) curZone = "secure";
+                String sortedRaw = gateway.sortCompanionIds(curZone, str(payload, "workspace_id"), arr.toString());
+                JSONValue parsed = sortedRaw == null || sortedRaw.isEmpty() ? null : JSONParser.parseStrict(sortedRaw);
+                com.google.gwt.json.client.JSONArray sArr = parsed == null ? null : parsed.isArray();
+                if (sArr != null) {
+                    List<JSONObject> ordered = new java.util.ArrayList<>();
+                    java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+                    for (int i = 0; i < sArr.size(); i++) {
+                        JSONValue v = sArr.get(i);
+                        String sid = v != null && v.isString() != null ? v.isString().stringValue() : "";
+                        if (!sid.isEmpty() && byId.containsKey(sid) && seen.add(sid)) ordered.add(byId.get(sid));
+                    }
+                    for (JSONObject s : bySeat) {
+                        String sid = str(s, "seat_id").trim();
+                        if (sid.isEmpty() || seen.add(sid)) ordered.add(s);
+                    }
+                    bySeat = ordered;
+                }
+            } catch (Exception ignored) {}
         }
         List<JSONObject> byDelegate = new java.util.ArrayList<>();
         for (JSONValue dv : byDelegateRaw) {
@@ -242,6 +287,15 @@ public class Cost implements EntryPoint {
         }
 
         if (!activeCases.isEmpty()) {
+            sortActiveCases(activeCases);
+            int totalCases = activeCases.size();
+            int totalPages = Math.max(1, (totalCases + casePageSize - 1) / casePageSize);
+            if (casePage < 1) casePage = 1;
+            if (casePage > totalPages) casePage = totalPages;
+            int startIdx = (casePage - 1) * casePageSize;
+            int endIdx = Math.min(totalCases, startIdx + casePageSize);
+            List<JSONObject> pageCases = activeCases.subList(startIdx, endIdx);
+
             keepSections.add("cost-sec-case");
             HTMLElement sec = panelAt(host, "cost-sec-case", panelRoot -> {
                 HTMLElement p = add(panelRoot, "section", "");
@@ -254,34 +308,42 @@ public class Cost implements EntryPoint {
                 add(head, "span", "").className = "panel-sub cost-sec-count";
                 HTMLElement g = add(p, "div", "");
                 g.className = "scheduler-grid";
+                HTMLElement pagerSlot = add(p, "div", "");
+                pagerSlot.id = "cost-case-pagination";
+                pagerSlot.className = "cost-pagination-slot";
             }, "case-shell");
             if (sec != null) {
                 elemental2.dom.Element cnt = sec.querySelector(".cost-sec-count");
-                if (cnt != null) cnt.textContent = activeCases.size() + Labels.t("cost.s024", "개 케이스");
+                if (cnt != null) {
+                    String totalLabel = totalCases + Labels.t("cost.s024", "개 케이스");
+                    cnt.textContent = totalPages > 1
+                            ? Labels.t("cost.casePageRange", "{0}–{1} / {2}",
+                                    String.valueOf(startIdx + 1), String.valueOf(endIdx), totalLabel)
+                            : totalLabel;
+                }
                 HTMLElement grid = (HTMLElement) sec.querySelector(".scheduler-grid");
-                java.util.Set<String> keepCards = new java.util.HashSet<>();
-                for (JSONObject cr : activeCases) {
+                grid.innerHTML = "";
+                for (JSONObject cr : pageCases) {
                     String cid = str(cr, "case_id");
                     String cKey = "cost-case/" + cid;
-                    keepCards.add(cKey);
-                    panelAt(grid, cKey, panelRoot -> {
-                        String st = str(cr, "state");
-                        double spentCost = num(cr, "spent_cost_usd");
-                        double maxCost = num(cr, "max_cost_usd");
-                        String tone = ("verified".equals(st) || "closed".equals(st)) ? "done"
-                                : (maxCost > 0 && spentCost > maxCost * 0.85 ? "warn" : "active");
-                        HTMLElement c = cardIn(panelRoot, cid + " / " + str(cr, "zone"), cid, st, tone);
-                        makeCardTitleClickable(c, () -> gateway.navigate("/cases/" + URL.encodePathSegment(cid)));
-                        field(c, Labels.t("cost.s025", "비용 소진"), "$" + fmtUsd(spentCost) + " / $" + fmtUsd(maxCost));
-                        progress(c, spentCost, maxCost > 0 ? maxCost : 1.0);
-                        field(c, Labels.t("cost.s026", "시간 소진"), Math.round(num(cr, "spent_minutes")) + " / " + Math.round(num(cr, "max_minutes")) + Labels.t("cost.s027", "분"));
-                        field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(cr, "tokens_used"))
-                                + " (" + Labels.t("cost.s028", "낭비 ") + fmtInt(num(cr, "retry_waste_tokens")) + ")");
-                        field(c, Labels.t("cost.s029", "관문 통과"), Math.round(num(cr, "gates_passed")) + " / " + Math.round(num(cr, "gates_total"))
-                                + " (" + pct(num(cr, "first_pass_gate_rate")) + ")");
-                    }, stripVolatileTimestamps(cr));
+                    String st = str(cr, "state");
+                    double spentCost = num(cr, "spent_cost_usd");
+                    double maxCost = num(cr, "max_cost_usd");
+                    String tone = ("verified".equals(st) || "closed".equals(st)) ? "done"
+                            : (isCaseBudgetWarn(cr) ? "warn" : "active");
+                    HTMLElement c = cardIn(grid, cid + " / " + str(cr, "zone"), cid, st, tone);
+                    c.setAttribute("data-panel-key", cKey);
+                    makeCardTitleClickable(c, () -> gateway.navigate("/cases/" + URL.encodePathSegment(cid)));
+                    field(c, Labels.t("cost.s025", "비용 소진"), "$" + fmtUsd(spentCost) + " / $" + fmtUsd(maxCost));
+                    progress(c, spentCost, maxCost > 0 ? maxCost : 1.0);
+                    field(c, Labels.t("cost.s026", "시간 소진"), Math.round(num(cr, "spent_minutes")) + " / " + Math.round(num(cr, "max_minutes")) + Labels.t("cost.s027", "분"));
+                    field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(cr, "tokens_used"))
+                            + " (" + Labels.t("cost.s028", "낭비 ") + fmtInt(num(cr, "retry_waste_tokens")) + ")");
+                    field(c, Labels.t("cost.s029", "관문 통과"), Math.round(num(cr, "gates_passed")) + " / " + Math.round(num(cr, "gates_total"))
+                            + " (" + pct(num(cr, "first_pass_gate_rate")) + ")");
                 }
-                pruneCostChildren(grid, keepCards);
+                HTMLElement pagerSlot = (HTMLElement) sec.querySelector("#cost-case-pagination");
+                renderCasePagination(pagerSlot, totalCases, totalPages);
             }
         }
 
@@ -373,6 +435,7 @@ public class Cost implements EntryPoint {
         }
         costBag.add(activeWindow$.skip(1).distinctUntilChanged().switchMap(winKey -> {
             activeWindow = winKey;
+            casePage = 1;
             for (HTMLElement c : periodChips) {
                 boolean sel = winKey.equals(c.getAttribute("data-period"));
                 jsinterop.base.Js.asPropertyMap(c).set("selected", sel);
@@ -407,10 +470,169 @@ public class Cost implements EntryPoint {
         if (!searchQuery.isEmpty()) setFieldValue(searchField, searchQuery);
         costBag.add(RxBindings.searchInput(searchField, 140).subscribe(q -> {
             searchQuery = q;
+            casePage = 1;
             if (resultsHost != null && lastPayload != null) {
                 renderFilteredSections(resultsHost, lastPayload);
             }
         }));
+    }
+
+    private void renderCasePagination(HTMLElement slot, int totalCases, int totalPages) {
+        if (slot == null) return;
+        String activeId = "";
+        if (DomGlobal.document.activeElement != null && slot.contains(DomGlobal.document.activeElement)) {
+            activeId = DomGlobal.document.activeElement.id != null ? DomGlobal.document.activeElement.id : "";
+        }
+        slot.innerHTML = "";
+        if (totalCases <= DEFAULT_CASE_PAGE_SIZE && casePageSize == DEFAULT_CASE_PAGE_SIZE) {
+            slot.setAttribute("hidden", "");
+            return;
+        }
+        slot.removeAttribute("hidden");
+        HTMLElement nav = add(slot, "nav", "");
+        nav.className = "cost-pagination-bar";
+        nav.setAttribute("role", "navigation");
+        nav.setAttribute("aria-label", Labels.t("cost.paginationAria", "케이스 비용 목록 페이지 탐색"));
+
+        HTMLElement navGroup = add(nav, "div", "");
+        navGroup.className = "cost-pagination-nav";
+
+        HTMLElement prevBtn = add(navGroup, "md-outlined-button", Labels.t("cost.pagePrev", "이전"));
+        prevBtn.id = "cost-case-prev";
+        prevBtn.className = "cost-page-btn";
+        prevBtn.setAttribute("aria-label", Labels.t("cost.pagePrev", "이전"));
+        boolean prevDisabled = casePage <= 1;
+        jsinterop.base.Js.asPropertyMap(prevBtn).set("disabled", prevDisabled);
+        if (prevDisabled) prevBtn.setAttribute("disabled", "");
+        prevBtn.addEventListener("click", e -> {
+            if (casePage > 1) {
+                casePage--;
+                if (resultsHost != null && lastPayload != null) {
+                    renderFilteredSections(resultsHost, lastPayload);
+                }
+            }
+        });
+
+        HTMLElement info = add(navGroup, "span", Labels.t("cost.pageInfo", "{0} / {1} 페이지 (총 {2}건)",
+                String.valueOf(casePage), String.valueOf(totalPages), String.valueOf(totalCases)));
+        info.id = "cost-case-page-info";
+        info.className = "cost-pagination-info";
+        info.setAttribute("aria-live", "polite");
+
+        HTMLElement nextBtn = add(navGroup, "md-outlined-button", Labels.t("cost.pageNext", "다음"));
+        nextBtn.id = "cost-case-next";
+        nextBtn.className = "cost-page-btn";
+        nextBtn.setAttribute("aria-label", Labels.t("cost.pageNext", "다음"));
+        boolean nextDisabled = casePage >= totalPages;
+        jsinterop.base.Js.asPropertyMap(nextBtn).set("disabled", nextDisabled);
+        if (nextDisabled) nextBtn.setAttribute("disabled", "");
+        nextBtn.addEventListener("click", e -> {
+            if (casePage < totalPages) {
+                casePage++;
+                if (resultsHost != null && lastPayload != null) {
+                    renderFilteredSections(resultsHost, lastPayload);
+                }
+            }
+        });
+
+        HTMLElement sizeGroup = add(nav, "div", "");
+        sizeGroup.className = "cost-page-sizes";
+        add(sizeGroup, "span", Labels.t("cost.pageSizeLabel", "표시")).className = "cost-page-size-label";
+        HTMLElement sizeChips = add(sizeGroup, "md-chip-set", "");
+        for (int sz : CASE_PAGE_SIZES) {
+            final int targetSize = sz;
+            HTMLElement chip = add(sizeChips, "md-filter-chip", "");
+            chip.id = "cost-case-size-" + sz;
+            chip.className = "cost-page-size-chip";
+            chip.setAttribute("data-cost-page-size", String.valueOf(sz));
+            chip.setAttribute("label", String.valueOf(sz));
+            boolean sel = sz == casePageSize;
+            jsinterop.base.Js.asPropertyMap(chip).set("selected", sel);
+            if (sel) chip.setAttribute("selected", "");
+            chip.addEventListener("click", e -> {
+                if (casePageSize == targetSize) {
+                    jsinterop.base.Js.asPropertyMap(chip).set("selected", true);
+                    chip.setAttribute("selected", "");
+                    return;
+                }
+                casePageSize = targetSize;
+                casePage = 1;
+                if (resultsHost != null && lastPayload != null) {
+                    renderFilteredSections(resultsHost, lastPayload);
+                }
+            });
+        }
+
+        if (!activeId.isEmpty()) {
+            elemental2.dom.Element target = slot.querySelector("#" + activeId);
+            if (target instanceof HTMLElement && !target.hasAttribute("disabled")) {
+                ((HTMLElement) target).focus();
+            } else if (!nextDisabled) {
+                nextBtn.focus();
+            } else if (!prevDisabled) {
+                prevBtn.focus();
+            }
+        }
+    }
+
+    private static boolean isCaseBudgetWarn(JSONObject cr) {
+        if (cr == null) return false;
+        String st = str(cr, "state");
+        if ("verified".equals(st) || "closed".equals(st)) return false;
+        double spentCost = num(cr, "spent_cost_usd");
+        double maxCost = num(cr, "max_cost_usd");
+        double spentMin = num(cr, "spent_minutes");
+        double maxMin = num(cr, "max_minutes");
+        return (maxCost > 0 && spentCost > maxCost * 0.85) || (maxMin > 0 && spentMin > maxMin * 0.85);
+    }
+
+    private static double caseUtilizationRatio(JSONObject cr) {
+        double spentCost = num(cr, "spent_cost_usd");
+        double maxCost = num(cr, "max_cost_usd");
+        double spentMin = num(cr, "spent_minutes");
+        double maxMin = num(cr, "max_minutes");
+        double cRatio = maxCost > 0 ? spentCost / maxCost : 0.0;
+        double mRatio = maxMin > 0 ? spentMin / maxMin : 0.0;
+        return Math.max(cRatio, mRatio);
+    }
+
+    private static double caseTimestampMillis(JSONObject cr) {
+        String u = str(cr, "updated_at").trim();
+        if (!u.isEmpty()) {
+            double p = elemental2.core.JsDate.parse(u);
+            if (!Double.isNaN(p)) return p;
+        }
+        String c = str(cr, "created_at").trim();
+        if (!c.isEmpty()) {
+            double p = elemental2.core.JsDate.parse(c);
+            if (!Double.isNaN(p)) return p;
+        }
+        return 0.0;
+    }
+
+    private static void sortActiveCases(List<JSONObject> cases) {
+        cases.sort((a, b) -> {
+            boolean warnA = isCaseBudgetWarn(a);
+            boolean warnB = isCaseBudgetWarn(b);
+            if (warnA != warnB) return warnA ? -1 : 1;
+
+            String stA = str(a, "state");
+            String stB = str(b, "state");
+            boolean doneA = "verified".equals(stA) || "closed".equals(stA);
+            boolean doneB = "verified".equals(stB) || "closed".equals(stB);
+            if (doneA != doneB) return doneA ? 1 : -1;
+
+            int utilCmp = Double.compare(caseUtilizationRatio(b), caseUtilizationRatio(a));
+            if (utilCmp != 0) return utilCmp;
+
+            int costCmp = Double.compare(num(b, "spent_cost_usd"), num(a, "spent_cost_usd"));
+            if (costCmp != 0) return costCmp;
+
+            int tsCmp = Double.compare(caseTimestampMillis(b), caseTimestampMillis(a));
+            if (tsCmp != 0) return tsCmp;
+
+            return str(a, "case_id").compareTo(str(b, "case_id"));
+        });
     }
 
     private static boolean matchesQuery(String q, String... fields) {

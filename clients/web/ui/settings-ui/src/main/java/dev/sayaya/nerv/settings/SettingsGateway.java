@@ -34,4 +34,5 @@ public interface SettingsGateway {
     void checkClusterUpgradeFeed(String bodyJson, Host.JsonCallback onDone);
     void triggerClusterUpgrade(String bodyJson, Host.JsonCallback onDone);
     void actClusterUpgrade(String upgradeId, String action, Host.JsonCallback onDone);
+    default String sortCompanionIds(String zone, String workspaceId, String seatIdsJson) { return seatIdsJson; }
 }

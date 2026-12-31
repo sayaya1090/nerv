@@ -475,5 +475,9 @@
   "cases.lineageIssue": "Issue",
   "cases.lineagePr": "PR",
   "cases.vs.barAria": "Active release delivery workbench",
-  "cases.vs.barLabel": "Release Workbench"
+  "cases.vs.barLabel": "Release Workbench",
+  "cases.stageProgressCount": "{0} / {1} done",
+  "cases.stageStepDetails": "Details",
+  "cases.stageGraphSvgToggle": "View as dependency graph",
+  "cases.stageHandoffOpen": "Open child case"
 }

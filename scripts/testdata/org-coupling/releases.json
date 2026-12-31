@@ -1,0 +1,15 @@
+{
+  "publicKey": "IjpO_JgaP1JM9A6nY7yB6qFUhMviXa-HuFAzEPEu7-w",
+  "versions": {
+    "1.0.0": {
+      "manifest": "{\n  \"contract_version\": 1,\n  \"sdk_version\": \"1.0.0\",\n  \"kind\": \"external\",\n  \"id\": \"ext-org-coupling\",\n  \"version\": \"1.0.0\",\n  \"source\": \"local\",\n  \"key_id\": \"development\",\n  \"artifact_sha256\": \"afb0847e6578a66ea667d7f86b99238ddd6bf04d136848628ea1affe4fceff01\",\n  \"installation\": \"workspace\",\n  \"runtime\": \"wasm\",\n  \"extensions\": [\n    \"api.read\",\n    \"ui.iframe\"\n  ],\n  \"permissions\": [\n    \"workspace.read\",\n    \"org.coupling.read\"\n  ],\n  \"data_version\": 1\n}\n",
+      "sha256": "afb0847e6578a66ea667d7f86b99238ddd6bf04d136848628ea1affe4fceff01",
+      "signature": "9cgYUhybVXJLROGfSer44LhLVFR1Pn8dwGROde2Z0+BN+XRSRppB1ZFQfYDxaLgvblAwLW2I2Ec66xg4xMuiBQ=="
+    },
+    "1.1.0": {
+      "manifest": "{\n  \"contract_version\": 1,\n  \"sdk_version\": \"1.0.0\",\n  \"kind\": \"external\",\n  \"id\": \"ext-org-coupling\",\n  \"version\": \"1.1.0\",\n  \"source\": \"local\",\n  \"key_id\": \"development\",\n  \"artifact_sha256\": \"40dcea640f6c2060acfeef1d4df40d8c8844f0bc784e95fbfa55c6d251943839\",\n  \"installation\": \"workspace\",\n  \"runtime\": \"wasm\",\n  \"extensions\": [\n    \"api.read\",\n    \"ui.iframe\"\n  ],\n  \"permissions\": [\n    \"workspace.read\",\n    \"org.coupling.read\"\n  ],\n  \"data_version\": 1\n}\n",
+      "sha256": "40dcea640f6c2060acfeef1d4df40d8c8844f0bc784e95fbfa55c6d251943839",
+      "signature": "6vrDnsjvuUm+CHwcZeTZC/krytTIJRMuYfvjp7psJ48T8S1PMSJaoM04bqe6LVZMYCiOpnZwXGb0NFc06WJ4Dg=="
+    }
+  }
+}

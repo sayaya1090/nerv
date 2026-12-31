@@ -41,6 +41,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # checkout@v4 can expose a stale repository-level sparse setting when
+      # it unsets extensions.worktreeConfig on a reused self-hosted runner.
+      - &restore-full-checkout
+        name: Restore full checkout
+        working-directory: .
+        shell: bash
+        run: |
+          test -d .git
+          git sparse-checkout disable
+          for file in .git/config .git/config.worktree; do
+            test -f "$file" || continue
+            for key in core.sparseCheckout core.sparseCheckoutCone index.sparse; do
+              git config --file "$file" --unset-all "$key" || test "$?" = 5
+            done
+          done
+          rm -f .git/info/sparse-checkout
+          git ls-files -t | awk '$1 == "S" { exit 1 }'
+          test -f examples/ext-org-coupling/verify.sh
+          test -f examples/ext-org-analysis/qa.sh
       - name: Detect changed paths for PR verification
         id: filter
         env:
@@ -59,7 +78,10 @@ jobs:
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             case "$f" in
-              examples/ext-org-coupling/*|sdk/*|cmd/nerv-plugin/*|cmd/nerv-web/external_plugins.go|\
+              scripts/testdata/org-coupling/*|scripts/verify-org-coupling.sh|scripts/check-coupling-absent.py|\
+              examples/ext-org-coupling/*|examples/ext-org-analysis/*|sdk/*|cmd/nerv-plugin/*|cmd/nerv-web/external_plugins.go|\
+              internal/app/org_impact*.go|internal/app/org_analysis*.go|internal/app/testdata/analysis/*|\
+              internal/adapter/web/org_impact*.go|internal/adapter/web/org_analysis*.go|\
               internal/adapter/pluginruntime/*|internal/app/org_coupling*.go|internal/app/org_proposals.go|\
               internal/adapter/web/org_coupling*.go|internal/adapter/web/org_proposals.go|\
               internal/adapter/web/external_package*.go|internal/adapter/web/package*.go|internal/adapter/web/plugin_versions.go|\
@@ -122,6 +144,7 @@ jobs:
     runs-on: [self-hosted, nerv-local]
     steps:
       - uses: actions/checkout@v4
+      - *restore-full-checkout
       - name: Run changed Go package tests
         env:
           GO_PACKAGES: ${{ needs.changes.outputs.go_packages }}
@@ -131,14 +154,86 @@ jobs:
           read -r -a packages <<< "$GO_PACKAGES"
           time go test -race -p 1 -parallel 1 -timeout 20m "${packages[@]}"
 
-  org-coupling:
+  org-coupling-plugin:
     # changes is skipped on workflow_dispatch. Keep release verification independent.
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.coupling == 'true')) }}
-    needs: [changes]
+    needs: [changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
     runs-on: [self-hosted, nerv-local]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - *restore-full-checkout
+      - name: Build public CLI and verify standalone distributions
+        shell: bash
+        run: |
+          out=$(mktemp -d "${RUNNER_TEMP}/plugin.XXXXXX")
+          trap 'rm -rf "$out"' EXIT
+          mkdir "$out/src"
+          git archive HEAD go.mod go.sum cmd/nerv-plugin sdk examples/ext-org-coupling | tar -x -C "$out/src"
+          cd "$out/src"
+          test ! -e internal
+          export NERV_PLUGIN_CLI="$out/nerv-plugin"
+          go build -o "$NERV_PLUGIN_CLI" ./cmd/nerv-plugin
+          sh examples/ext-org-coupling/ci.sh "$out"
+
+  org-coupling-host:
+    # changes is skipped on workflow_dispatch. Keep release verification independent.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.coupling == 'true')) }}
+    # The race-instrumented WASI worker shares the production 2s deadline.
+    # Keep local compilation and browser workloads out of its timing window.
+    needs: [changes, org-coupling-plugin, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
+    runs-on: [self-hosted, nerv-local, macOS]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - *restore-full-checkout
+      - name: Start clean core and verify pinned releases on one host
+        shell: bash
+        run: |
+          out=$(mktemp -d "${RUNNER_TEMP}/host.XXXXXX")
+          trap 'rm -rf "$out"' EXIT
+          mkdir "$out/src"
+          git archive HEAD -- . ':!examples/ext-org-coupling' ':!scripts/testdata/org-coupling' | tar -x -C "$out/src"
+          cd "$out/src"
+          test ! -e examples/ext-org-coupling
+          test ! -e scripts/testdata/org-coupling
+          go build -o "$out/nerv" ./cmd/nerv
+          go build -o "$out/nerv-web" ./cmd/nerv-web
+          python3 scripts/check-coupling-absent.py "$out/nerv-web"
+          go test -race -count=1 -p 1 -parallel 1 -v -run '^(TestCouplingContract|TestCasesListSlimsArchivedCasesAndPreservesDetailView|TestOrgOptimizationHTTP_InboxIntegrationAndRBAC)$' ./internal/adapter/web >"$out/absent.log" 2>&1 || { cat "$out/absent.log"; exit 1; }
+          cat "$out/absent.log"
+          for name in TestCouplingContract TestCasesListSlimsArchivedCasesAndPreservesDetailView TestOrgOptimizationHTTP_InboxIntegrationAndRBAC; do
+            grep -q "^--- PASS: $name " "$out/absent.log"
+          done
+          git -C "$GITHUB_WORKSPACE" archive HEAD scripts/testdata/org-coupling | tar -x
+          sh scripts/verify-org-coupling.sh "$out/releases"
+      - name: Verify Darwin sandbox temp creation and web gateway
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          printf 'runner=%s revision=%s\n' "$RUNNER_NAME" "$(git rev-parse HEAD)"
+          go version
+          test "$(uname -s)" = Darwin
+          # The web gateway test only exercises Seatbelt when this tool is on PATH.
+          command -v sandbox-exec
+          log=$(mktemp "$RUNNER_TEMP/seatbelt.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          go test -race -p 1 -parallel 1 -count=1 -timeout 20m -v -run '^(TestDarwinShortTempSeatbelt|TestReviewRound11_LiveStreamOutputClosedCaseCASExternalSandboxVerifierHistoryAndSubpathGateway)$' ./internal/adapter/delegate ./internal/adapter/web | tee "$log"
+          for test in TestDarwinShortTempSeatbelt TestReviewRound11_LiveStreamOutputClosedCaseCASExternalSandboxVerifierHistoryAndSubpathGateway; do
+            grep -q "^--- PASS: $test " "$log"
+          done
+
+  org-analysis-host:
+    runs-on: [self-hosted, nerv-local]
+    timeout-minutes: 20
+    # Avoid overlapping local builds with the two-second WASI workers.
+    # !cancelled() keeps the check mandatory even when upstream jobs are skipped.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.coupling == 'true')) }}
+    needs: [changes, org-coupling-host, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
+    steps:
+      - uses: actions/checkout@v4
+      - *restore-full-checkout
       - name: Prepare locked Playwright and Chromium
         run: python3 -c 'import runpy; runpy.run_path("clients/web/ui/demo/ci-smoke.py")["prepare"]()'
       - name: Verify both distributions and exercise one host
@@ -154,6 +249,20 @@ jobs:
           done
           sh "$script" integration "$out"
 
+  org-coupling:
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.coupling == 'true') }}
+    needs: [changes, org-coupling-plugin, org-coupling-host, org-analysis-host]
+    runs-on: [self-hosted, nerv-local]
+    steps:
+      - name: Require all checks including on release dispatch
+        env:
+          PLUGIN: ${{ needs.org-coupling-plugin.result }}
+          ANALYSIS: ${{ needs.org-analysis-host.result }}
+          HOST: ${{ needs.org-coupling-host.result }}
+        run: |
+          echo "plugin=$PLUGIN host=$HOST"
+          test "$PLUGIN:$HOST:$ANALYSIS" = success:success:success
+
   pr-ui-test:
     if: github.event_name == 'pull_request' && needs.changes.outputs.ui == 'true'
     needs: [changes]
@@ -165,6 +274,7 @@ jobs:
       DEMO_BASE: /nerv-demo
     steps:
       - uses: actions/checkout@v4
+      - *restore-full-checkout
 
       - name: Check committed assets before Gradle assembles them
         run: node shell-ui/assemble-assets.mjs --check
@@ -235,6 +345,7 @@ jobs:
     runs-on: [self-hosted, nerv-local]
     steps:
       - uses: actions/checkout@v4
+      - *restore-full-checkout
       - name: Run Go tests (cmd, core, port, arch, adapter)
         run: |
           go version
@@ -245,6 +356,7 @@ jobs:
     runs-on: [self-hosted, nerv-local]
     steps:
       - uses: actions/checkout@v4
+      - *restore-full-checkout
       - name: Run Go tests (internal/app)
         run: |
           go version
@@ -268,6 +380,7 @@ jobs:
       DEMO_BASE: /nerv-demo
     steps:
       - uses: actions/checkout@v4
+      - *restore-full-checkout
 
       - name: Build console (GWT)
         run: |
