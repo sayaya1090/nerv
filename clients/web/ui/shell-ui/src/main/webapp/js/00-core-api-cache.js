@@ -564,12 +564,50 @@
     }
     return sb;
   }
+  function nervIcon(name, opts) {
+    return typeof window !== "undefined" && window.__nervIcons && typeof window.__nervIcons.svg === "function"
+      ? window.__nervIcons.svg(name, opts)
+      : null;
+  }
+  function prependNervIcon(el, name, opts) {
+    if (!el || !name) return null;
+    if (el.querySelector && el.querySelector(":scope > svg.fa-icon")) return null;
+    const svg = nervIcon(name, opts);
+    if (!svg) return null;
+    el.prepend(svg);
+    if (el.classList) el.classList.add("has-fa-icon");
+    return svg;
+  }
+  function slotNervIcon(el, slotName, name, opts) {
+    if (!el || !name) return null;
+    if (el.querySelector && el.querySelector(`:scope > svg.fa-icon[slot="${slotName}"]`)) return null;
+    const svg = nervIcon(name, Object.assign({}, opts || {}, { slot: slotName }));
+    if (!svg) return null;
+    el.prepend(svg);
+    return svg;
+  }
+  function appendExternalIcon(el) {
+    if (!el || (el.querySelector && el.querySelector(":scope > svg.fa-icon[data-fa-icon*='arrow-up-right-from-square']"))) return null;
+    const svg = nervIcon("arrow-up-right-from-square", { size: "xs" });
+    if (!svg) return null;
+    el.append(svg);
+    if (el.classList) el.classList.add("has-fa-icon");
+    return svg;
+  }
+  function noticeIconName(level, isError) {
+    const lv = String(level || "").toLowerCase();
+    if (lv === "success" || lv === "ok") return "circle-check";
+    if (lv === "warn" || lv === "warning") return "triangle-exclamation";
+    if (lv === "error" || isError) return "ban";
+    return "lightbulb";
+  }
+
   function showNotice(message, isError = false, toast = true, level = "") {
     const n = $("notice");
     if (n) {
       n.removeAttribute("data-error");
       n.setAttribute("role", "status");
-      n.textContent = "";
+      n.replaceChildren();
     }
     if (!message) return;
     if (toast) {
@@ -582,7 +620,14 @@
         n.setAttribute("data-error", "true");
         n.setAttribute("role", "alert");
       }
-      n.textContent = message;
+      const ic = nervIcon(noticeIconName(level, isError), { size: "sm" });
+      if (ic) {
+        n.classList.add("has-fa-icon");
+        n.append(ic);
+      }
+      const span = document.createElement("span");
+      span.textContent = message;
+      n.append(span);
     }
   }
   let menuLayout = "";

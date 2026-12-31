@@ -197,7 +197,11 @@
         const reloadBtn = document.createElement("md-outlined-button");
         reloadBtn.id = "settings-cap-reload-btn";
         reloadBtn.type = "button";
-        reloadBtn.textContent = t("settings.cap.reloadBtn", "다시 조회");
+        const reloadIc = window.__nervIcons?.svg?.("arrows-rotate", { size: "sm", slot: "icon" });
+        if (reloadIc) reloadBtn.append(reloadIc);
+        const reloadLbl = document.createElement("span");
+        reloadLbl.textContent = t("settings.cap.reloadBtn", "다시 조회");
+        reloadBtn.append(reloadLbl);
         reloadBtn.disabled = state.loading || state.saving;
         reloadBtn.onclick = () => loadCatalog();
         headActions.append(reloadBtn);
@@ -270,6 +274,17 @@
           titleGroup.className = "settings-cap-title-group";
           const titleRow = document.createElement("div");
           titleRow.className = "settings-cap-title-row";
+          const fid = String(feat.id || "").toLowerCase();
+          const capIconName = fid.includes("gitlab") ? "gitlab"
+            : (fid.includes("github") ? "github"
+            : (fid.includes("jira") ? "jira"
+            : (fid.includes("slack") ? "slack"
+            : (fid.includes("repo") || fid.includes("git") ? "code-branch"
+            : (fid.includes("seat") || fid.includes("companion") ? "users"
+            : (fid.includes("connector") || fid.includes("remote") ? "globe"
+            : (fid.includes("release") || fid.includes("stage") || fid.includes("deploy") ? "rocket" : "cubes")))))));
+          const capIc = window.__nervIcons?.svg?.(capIconName, { size: "sm" });
+          if (capIc) titleRow.append(capIc);
           const h4 = document.createElement("strong");
           h4.textContent = t(feat.title_key, feat.id);
           const idTag = document.createElement("code");

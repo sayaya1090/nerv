@@ -4842,10 +4842,14 @@
     if (!form || !connect || !input) return;
     const quick = document.createElement("div");
     quick.className = "demo-quick";
-    for (const [label, value] of [["관리자로 체험", "demo-manager"], ["열람자로 체험", "demo-viewer"]]) {
+    for (const [label, value, iconName] of [["관리자로 체험", "demo-manager", "shield-halved"], ["열람자로 체험", "demo-viewer", "users"]]) {
       const button = document.createElement("md-outlined-button");
       button.setAttribute("type", "button");
-      button.textContent = label;
+      const ic = window.__nervIcons?.svg?.(iconName, { size: "sm", slot: "icon" });
+      if (ic) button.append(ic);
+      const sp = document.createElement("span");
+      sp.textContent = label;
+      button.append(sp);
       button.addEventListener("click", () => {
         const attempt = tries => {
           if (connect.disabled && tries < 100) { setTimeout(() => attempt(tries + 1), 100); return; }

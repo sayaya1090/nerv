@@ -209,7 +209,10 @@ final class SettingsNodeConfigPanel {
         divider(resourcesWrap);
 
         // 1.5. Instance Repositories Section ([repos.<id>] in nerv.toml)
-        add(resourcesWrap, "h3", Labels.t("settings.reposTitle", "작업 저장소 목록 ([repos.*])")).className = "settings-subhead";
+        HTMLElement reposHead = add(resourcesWrap, "h3", "");
+        reposHead.className = "settings-subhead";
+        Icons.inline(reposHead, Icons.CODE_BRANCH);
+        add(reposHead, "span", Labels.t("settings.reposTitle", "작업 저장소 목록 ([repos.*])"));
         add(resourcesWrap, "p", Labels.t("settings.reposSub",
                 "컴패니언, 워크스페이스, 릴리즈 저장소(target_repo_id)가 참조하는 이 NERV 인스턴스의 로컬 Git 저장소 목록입니다.")).className = "panel-sub";
         HTMLElement repoListEl = add(resourcesWrap, "div", "");
@@ -283,7 +286,10 @@ final class SettingsNodeConfigPanel {
         divider(panel);
 
         // 2. Obsidian Vaults Section ([vaults.*] in nerv.toml)
-        add(panel, "h3", Labels.t("settings.s032", "옵시디언 및 로컬 마크다운 Vault 목록")).className = "settings-subhead";
+        HTMLElement vaultsHead = add(panel, "h3", "");
+        vaultsHead.className = "settings-subhead";
+        Icons.inline(vaultsHead, Icons.KEY);
+        add(vaultsHead, "span", Labels.t("settings.s032", "옵시디언 및 로컬 마크다운 Vault 목록"));
         add(panel, "p", Labels.t("settings.s058",
                 "로컬 마크다운 및 옵시디언 Vault 경로와 보안 구역을 추가·편집·삭제합니다. 저장 시 nerv.toml에 즉시 반영됩니다.")).className = "panel-sub";
         HTMLElement vaultListEl = add(panel, "div", "");
@@ -354,7 +360,10 @@ final class SettingsNodeConfigPanel {
         divider(panel);
 
         // 3. External Integrations Section (preserves required_workflows, webhook_secret_env, metrics, sync_mode, etc.!)
-        add(panel, "h3", Labels.t("settings.s039", "외부 연동 커넥터 (인증 및 통신 설정)")).className = "settings-subhead";
+        HTMLElement intHead = add(panel, "h3", "");
+        intHead.className = "settings-subhead";
+        Icons.inline(intHead, Icons.GLOBE);
+        add(intHead, "span", Labels.t("settings.s039", "외부 연동 커넥터 (인증 및 통신 설정)"));
         add(panel, "p", Labels.t("settings.connectorsSub",
                 "GitHub, GitLab, Confluence, Argo CD 등 외부 서비스에 인증하고 통신하는 커넥터 설정입니다. 실제 작업할 Git 저장소는 위의 작업 저장소 목록에서 별도로 연결합니다.")).className = "panel-sub";
         HTMLElement intListEl = add(panel, "div", "");
@@ -368,7 +377,8 @@ final class SettingsNodeConfigPanel {
         iProv.setAttribute("label", Labels.t("settings.s042", "공급자 (provider)"));
         Icons.slot(iProv, "leading-icon", Icons.EXTERNAL_LINK);
         for (String p : new String[]{"github", "gitlab", "confluence", "argocd", "prometheus", "jira", "linear", "slack", "sentry", "alertmanager"}) {
-            appendOption(iProv, p, p, "github".equals(p));
+            HTMLElement pOpt = appendOption(iProv, p, p, "github".equals(p));
+            Icons.slot(pOpt, "start", Icons.forProvider(p));
         }
         addIntGrid.appendChild(iProv);
         HTMLElement iZone = zoneSelectField(addIntGrid, "add-int-zone", Labels.t("settings.s036", "구역"), "secure");
@@ -581,7 +591,10 @@ final class SettingsNodeConfigPanel {
         divider(panel);
 
         // 4. Model Endpoints Section ([endpoints.*] in nerv.toml)
-        add(panel, "h3", Labels.t("settings.s047", "모델 엔드포인트 프로필")).className = "settings-subhead";
+        HTMLElement epHead = add(panel, "h3", "");
+        epHead.className = "settings-subhead";
+        Icons.inline(epHead, Icons.SERVER);
+        add(epHead, "span", Labels.t("settings.s047", "모델 엔드포인트 프로필"));
         add(panel, "p", Labels.t("settings.s059",
                 "LLM 모델 엔드포인트 주소, 보안 구역, 인증 방식 및 허용 하네스를 추가·편집·삭제합니다. 저장 시 nerv.toml에 즉시 반영됩니다.")).className = "panel-sub";
         add(panel, "p", Labels.t("settings.epOpenCodex", "open_codex_chatgpt는 open 구역의 codex 전용입니다. 별도 인증 서비스에서 컴패니언을 연결하고 chatgpt.com을 허용하세요. 기본 URL과 인증 환경변수는 비우고 보안 구역 승인은 끄세요. 연결이 없으면 별도 Responses 프로필을 사용하세요.")).className = "panel-sub";
@@ -731,7 +744,10 @@ final class SettingsNodeConfigPanel {
         divider(panel);
 
         // 4.5. A2A & Delegate Runtime Section ([delegates.<name>] in nerv.toml)
-        add(panel, "h3", Labels.t("settings.delegatesTitle", "에이전트 런타임 및 A2A 연결 ([delegates.*])")).className = "settings-subhead";
+        HTMLElement delHead = add(panel, "h3", "");
+        delHead.className = "settings-subhead";
+        Icons.inline(delHead, Icons.CUBES);
+        add(delHead, "span", Labels.t("settings.delegatesTitle", "에이전트 런타임 및 A2A 연결 ([delegates.*])"));
         add(panel, "p", Labels.t("settings.delegatesSub",
                 "NERV와 에이전트 간 A2A(Agent2Agent) 프로토콜 엔드포인트(a2a_url) 또는 로컬 하네스 오버라이드를 관리합니다.")).className = "panel-sub";
         HTMLElement delListEl = add(panel, "div", "");

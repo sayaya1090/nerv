@@ -766,7 +766,10 @@ final class ReleasePlanForm {
                 + " | " + Labels.t("releases.plan.rollbackShort", "롤백") + ": " + initRb
                 + (linkedIssues.isEmpty() ? "" : " | " + Labels.t("releases.plan.linkedIssuesCount", "연결 이슈 {0}건", linkedIssues.size()))
                 + ")";
-        add(adv, "summary", advSummary).className = "rel-advanced-summary";
+        HTMLElement advSumEl = add(adv, "summary", "");
+        advSumEl.className = "rel-advanced-summary nerv-icon-inline";
+        Icons.inline(advSumEl, Icons.GEARS, "sm");
+        add(advSumEl, "span", advSummary);
 
         HTMLElement advGrid = add(adv, "div", "");
         advGrid.className = "form-grid";

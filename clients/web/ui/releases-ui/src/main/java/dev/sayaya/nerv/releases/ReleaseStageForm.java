@@ -237,14 +237,18 @@ final class ReleaseStageForm {
         adv.addEventListener("toggle", evt -> owner.advancedOpen = adv.open);
         HTMLElement advSummaryEl = add(adv, "summary", "");
         advSummaryEl.className = "proj-advanced-summary";
+        Icons.inline(advSummaryEl, Icons.GEARS);
+        HTMLElement advSummaryText = add(advSummaryEl, "span", "");
 
         HTMLElement advBody = add(adv, "div", "");
         advBody.className = "proj-advanced-body";
 
         // Sub-section A: Branch, Env, Strategy, Description
-        HTMLElement secDeployTitle = add(advBody, "div", Labels.t("releases.proj.secDeploy", "배포 환경 및 전략"));
+        HTMLElement secDeployTitle = add(advBody, "div", "");
         secDeployTitle.id = "proj-sec-deploy";
         secDeployTitle.className = "proj-form-section-title";
+        Icons.inline(secDeployTitle, Icons.CODE_BRANCH);
+        add(secDeployTitle, "span", Labels.t("releases.proj.secDeploy", "배포 환경 및 전략"));
         HTMLElement deployGrid = add(advBody, "div", "");
         deployGrid.className = "proj-form-grid";
 
@@ -322,9 +326,11 @@ final class ReleaseStageForm {
                 : null;
 
         // Sub-section B: Pipeline Connectors & Planner
-        HTMLElement secPipeTitle = add(advBody, "div", Labels.t("releases.proj.secPipeline", "파이프라인 커넥터 및 컴패니언"));
+        HTMLElement secPipeTitle = add(advBody, "div", "");
         secPipeTitle.id = "proj-sec-pipeline";
         secPipeTitle.className = "proj-form-section-title";
+        Icons.inline(secPipeTitle, Icons.WAVE_PULSE);
+        add(secPipeTitle, "span", Labels.t("releases.proj.secPipeline", "파이프라인 커넥터 및 컴패니언"));
         HTMLElement pipeGrid = add(advBody, "div", "");
         pipeGrid.className = "proj-form-grid";
 
@@ -376,9 +382,11 @@ final class ReleaseStageForm {
         }
 
         // Sub-section C: Verification Milestones
-        HTMLElement secMsTitle = add(advBody, "div", Labels.t("releases.proj.secMilestones", "테스트 마일스톤 정책"));
+        HTMLElement secMsTitle = add(advBody, "div", "");
         secMsTitle.id = "proj-sec-milestones";
         secMsTitle.className = "proj-form-section-title";
+        Icons.inline(secMsTitle, Icons.SHIELD_CHECK);
+        add(secMsTitle, "span", Labels.t("releases.proj.secMilestones", "테스트 마일스톤 정책"));
         HTMLElement msGrid = add(advBody, "div", "");
         msGrid.className = "proj-form-grid";
 
@@ -427,7 +435,7 @@ final class ReleaseStageForm {
             if (!pl.isEmpty()) recPill(recSummaryEl, Labels.t("releases.proj.agentShort", "에이전트"), pl, true);
             recPill(recSummaryEl, Labels.t("releases.proj.verifyShort", "검증"), msDesc, true);
 
-            advSummaryEl.textContent = Labels.t("releases.proj.advToggle", "세부 파이프라인 / 검증 관문 설정")
+            advSummaryText.textContent = Labels.t("releases.proj.advToggle", "세부 파이프라인 / 검증 관문 설정")
                     + " (" + sourceLabel
                     + " / " + envShort
                     + " / " + strategyLabel(strat)

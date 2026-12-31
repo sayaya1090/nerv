@@ -425,6 +425,19 @@ svg.fa-icon[data-icon-size="lg"] {
   min-width: var(--nerv-icon-lg, 20px);
   min-height: var(--nerv-icon-lg, 20px);
 }
+.has-fa-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.workload-kind-tag.has-fa-icon,
+.workload-kcard-state.has-fa-icon,
+.workload-status-badge.has-fa-icon,
+.dash-priority-badge.has-fa-icon,
+.ms-label-chip.has-fa-icon,
+.ms-due-chip.has-fa-icon {
+  gap: 4px;
+}
 #page-help-tour svg.fa-icon {
   width: var(--nerv-icon-md, 16px);
   height: var(--nerv-icon-md, 16px);

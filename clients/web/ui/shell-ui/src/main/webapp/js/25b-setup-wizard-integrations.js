@@ -169,6 +169,15 @@
         supportingText: t("setup.hint.connProvider", "이슈·PR·CI를 연동할 외부 플랫폼 선택"),
       }
     );
+    if (connProviderField && typeof nervIcon === "function") {
+      for (const opt of connProviderField.querySelectorAll("md-select-option")) {
+        const pv = opt.getAttribute("value");
+        if (pv === "github" || pv === "gitlab") {
+          const ic = nervIcon(pv, { style: "brands", size: "sm" });
+          if (ic) { ic.setAttribute("slot", "start"); opt.prepend(ic); }
+        }
+      }
+    }
     addText(
       connGrid,
       "prov-conn-name",
