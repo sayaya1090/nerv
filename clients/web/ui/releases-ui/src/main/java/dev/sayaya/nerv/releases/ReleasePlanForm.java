@@ -811,7 +811,7 @@ final class ReleasePlanForm {
             planners = new JSONObject();
             planners.put(activeRepo, new JSONString(str(targetProfile, "default_planner_seat")));
         }
-        ReleaseProposal proposal = new ReleaseProposal(panel, planners, titleInput, verInput, dateInput, () -> {
+        ReleaseProposal proposal = new ReleaseProposal(panel, planners, obj(payload, "seat_names"), titleInput, verInput, dateInput, () -> {
             JSONObject scope = new JSONObject();
             scope.put("candidate", new JSONString(fieldValue(shaInput).trim()));
             scope.put("baseline", new JSONString(fieldValue(rbInput).trim()));

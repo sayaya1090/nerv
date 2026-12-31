@@ -33,7 +33,7 @@ final class ReleaseProposal {
     private final HTMLElement date;
     private final java.util.function.Supplier<List<String>> stagesSupplier;
 
-    ReleaseProposal(HTMLElement panel, JSONObject planners, HTMLElement title, HTMLElement version, HTMLElement date, java.util.function.Supplier<String> scope, Runnable onDraftApplied, java.util.function.Supplier<List<String>> stagesSupplier) {
+    ReleaseProposal(HTMLElement panel, JSONObject planners, JSONObject seatNames, HTMLElement title, HTMLElement version, HTMLElement date, java.util.function.Supplier<String> scope, Runnable onDraftApplied, java.util.function.Supplier<List<String>> stagesSupplier) {
         this.planners = planners;
         this.date = date;
         this.stagesSupplier = stagesSupplier;
@@ -58,7 +58,10 @@ final class ReleaseProposal {
             HTMLElement opt = add(target, "md-select-option", "");
             opt.setAttribute("value", repo);
             String seat = str(planners, repo);
-            add(opt, "div", seat.isEmpty() ? repo : repo + " (" + seat + ")").setAttribute("slot", "headline");
+            String seatLabel = seat.isEmpty() ? "" : str(seatNames, seat).trim();
+            if (seatLabel.isEmpty()) seatLabel = seat;
+            add(opt, "div", seatLabel.isEmpty() ? repo : repo + " (" + seatLabel + ")").setAttribute("slot", "headline");
+            if (!seat.isEmpty() && !seatLabel.equals(seat)) opt.title = seat;
         }
 
         HTMLElement status = add(group, "p", "");
