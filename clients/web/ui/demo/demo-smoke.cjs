@@ -446,7 +446,7 @@ async function openCaseBoard(page) {
     await manager.locator('#case-steps-textarea textarea').fill('[x] 원인 쿼리 경합 확인\n[-] 인덱스 힌트 적용\n[ ] 통합 회귀 검증');
     await manager.locator('#save-case-steps-btn').click();
     await manager.getByText('작업 단계를 갱신했습니다', {exact: false}).first().waitFor();
-    await manager.locator('.case-stage-panel text').filter({hasText: '인덱스 힌트 적용'}).first().waitFor();
+    await manager.locator('.case-stage-panel .case-stage-title').filter({hasText: '인덱스 힌트 적용'}).first().waitFor();
     await manager.locator('#run-session-select .session-suggest-field').click();
     assert.equal(await manager.locator('#run-session-select [data-session-value="repro-sess-1"][aria-selected="true"]').count(), 1, 'run session picker must mark repro-sess-1 selected');
     await manager.locator('#run-session-select [data-session-value="repro-sess-1"]').click();
@@ -461,7 +461,7 @@ async function openCaseBoard(page) {
     await manager.locator('#submit-new-case').click();
     await manager.locator('[data-case-detail="CASE-22"]').waitFor();
     await manager.locator('[data-case-detail="CASE-22"] .case-details-box').getByText('재현 조건: 배치 웹훅 3회 연속 재시도', {exact: false}).first().waitFor();
-    await manager.locator('.case-stage-panel text').filter({hasText: '멱등성 키 검증 추가'}).first().waitFor();
+    await manager.locator('.case-stage-panel .case-stage-title').filter({hasText: '멱등성 키 검증 추가'}).first().waitFor();
     await manager.locator('#solve-case-btn').click();
     await manager.getByText('컴패니언 자율 수행을 완료했습니다', {exact: false}).first().waitFor();
 
