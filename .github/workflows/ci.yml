@@ -59,6 +59,7 @@ jobs:
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             case "$f" in
+              scripts/testdata/org-coupling/*|scripts/verify-org-coupling.sh|scripts/check-coupling-absent.py|\
               examples/ext-org-coupling/*|examples/ext-org-analysis/*|sdk/*|cmd/nerv-plugin/*|cmd/nerv-web/external_plugins.go|\
               internal/app/org_impact*.go|internal/app/org_analysis*.go|internal/app/testdata/analysis/*|\
               internal/adapter/web/org_impact*.go|internal/adapter/web/org_analysis*.go|\
@@ -133,11 +134,81 @@ jobs:
           read -r -a packages <<< "$GO_PACKAGES"
           time go test -race -p 1 -parallel 1 -timeout 20m "${packages[@]}"
 
-  org-coupling:
+  org-coupling-plugin:
+    # changes is skipped on workflow_dispatch. Keep release verification independent.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.coupling == 'true')) }}
+    needs: [changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
+    runs-on: [self-hosted, nerv-local]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            cmd/nerv-plugin
+            sdk
+            examples/ext-org-coupling
+      - name: Build public CLI and verify standalone distributions
+        run: |
+          out=$(mktemp -d "${RUNNER_TEMP}/plugin.XXXXXX")
+          trap 'rm -rf "$out"' EXIT
+          export NERV_PLUGIN_CLI="$out/nerv-plugin"
+          go build -o "$NERV_PLUGIN_CLI" ./cmd/nerv-plugin
+          sh examples/ext-org-coupling/ci.sh "$out"
+
+  org-coupling-host:
+    # changes is skipped on workflow_dispatch. Keep release verification independent.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.coupling == 'true')) }}
+    # The race-instrumented WASI worker shares the production 2s deadline.
+    # Keep local compilation and browser workloads out of its timing window.
+    needs: [changes, org-coupling-plugin, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
+    runs-on: [self-hosted, nerv-local, macOS]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/examples/ext-org-coupling/
+      - name: Start clean core and verify pinned releases on one host
+        run: |
+          out=$(mktemp -d "${RUNNER_TEMP}/host.XXXXXX")
+          cleanup_host() {
+            if [ -d "$out/pins" ]; then
+              mv "$out/pins" scripts/testdata/org-coupling || return 1
+            fi
+            rm -rf "$out"
+          }
+          trap cleanup_host EXIT
+          test ! -e examples/ext-org-coupling
+          mv scripts/testdata/org-coupling "$out/pins"
+          go build -o "$out/nerv" ./cmd/nerv
+          go build -o "$out/nerv-web" ./cmd/nerv-web
+          python3 scripts/check-coupling-absent.py "$out/nerv-web"
+          go test -race -count=1 -p 1 -parallel 1 -v -run '^(TestCouplingContract|TestCasesListSlimsArchivedCasesAndPreservesDetailView|TestOrgOptimizationHTTP_InboxIntegrationAndRBAC)$' ./internal/adapter/web >"$out/absent.log" 2>&1 || { cat "$out/absent.log"; exit 1; }
+          cat "$out/absent.log"
+          for name in TestCouplingContract TestCasesListSlimsArchivedCasesAndPreservesDetailView TestOrgOptimizationHTTP_InboxIntegrationAndRBAC; do
+            grep -q "^--- PASS: $name " "$out/absent.log"
+          done
+          mv "$out/pins" scripts/testdata/org-coupling
+          sh scripts/verify-org-coupling.sh "$out/releases"
+      - name: Verify Darwin sandbox temp creation and web gateway
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          log=$(mktemp "$RUNNER_TEMP/seatbelt.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          go test -race -p 1 -parallel 1 -count=1 -timeout 20m -v -run '^(TestDarwinShortTempSeatbelt|TestReviewRound11_LiveStreamOutputClosedCaseCASExternalSandboxVerifierHistoryAndSubpathGateway)$' ./internal/adapter/delegate ./internal/adapter/web | tee "$log"
+          for test in TestDarwinShortTempSeatbelt TestReviewRound11_LiveStreamOutputClosedCaseCASExternalSandboxVerifierHistoryAndSubpathGateway; do
+            grep -q "^--- PASS: $test " "$log"
+          done
+
+  org-analysis-host:
     # Avoid overlapping local builds with the two-second WASI workers.
     # !cancelled() keeps the check mandatory even when upstream jobs are skipped.
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.coupling == 'true')) }}
-    needs: [changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
+    needs: [changes, org-coupling-host, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
     runs-on: [self-hosted, nerv-local]
     timeout-minutes: 20
     steps:
@@ -156,6 +227,20 @@ jobs:
             sh "$script" plugin "$out/$version" "$version"
           done
           sh "$script" integration "$out"
+
+  org-coupling:
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.coupling == 'true') }}
+    needs: [changes, org-coupling-plugin, org-coupling-host, org-analysis-host]
+    runs-on: [self-hosted, nerv-local]
+    steps:
+      - name: Require all checks including on release dispatch
+        env:
+          PLUGIN: ${{ needs.org-coupling-plugin.result }}
+          ANALYSIS: ${{ needs.org-analysis-host.result }}
+          HOST: ${{ needs.org-coupling-host.result }}
+        run: |
+          echo "plugin=$PLUGIN host=$HOST"
+          test "$PLUGIN:$HOST:$ANALYSIS" = success:success:success
 
   pr-ui-test:
     if: github.event_name == 'pull_request' && needs.changes.outputs.ui == 'true'

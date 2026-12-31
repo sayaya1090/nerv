@@ -134,11 +134,29 @@ test("CI checks assets before assembly and shares only the Chromium demo smoke",
   assert.match(pages, /if: \$\{\{ inputs\.run_smoke == true \}\}\s+run: python3 demo\/ci-smoke\.py/);
 });
 
+test("coupling lifecycle waits for builds and browser checks on PR and release", () => {
+  const ci = fs.readFileSync(path.resolve(__dirname, "../../../../.github/workflows/ci.yml"), "utf8");
+  const host = ci.split("\n  org-coupling-host:\n")[1].split(/\n  \S/)[0];
+  const needs = host.match(/needs: \[([^\]]+)\]/)[1].split(/,\s*/);
+  for (const job of ["changes", "org-coupling-plugin", "pr-go-test", "pr-ui-test",
+                     "go-test-core", "go-test-app", "console-smoke"]) {
+    assert.ok(needs.includes(job), "host must wait for " + job);
+  }
+  assert.match(host, /!cancelled\(\).*workflow_dispatch.*needs\.changes\.outputs\.coupling/);
+  for (const cmd of ["nerv", "nerv-web"]) {
+    assert.ok(host.includes(`go build -o "$out/${cmd}" ./cmd/${cmd}\n`));
+  }
+  assert.ok(host.includes("runs-on: [self-hosted, nerv-local, macOS]"));
+  assert.ok(host.includes("TestDarwinShortTempSeatbelt"));
+  assert.ok(host.includes("TestReviewRound11_LiveStreamOutputClosedCaseCASExternalSandboxVerifierHistoryAndSubpathGateway"));
+  assert.match(host, /scripts\/check-coupling-absent\.py[\s\S]*scripts\/verify-org-coupling\.sh/);
+});
+
 test("PR filter and gate preserve changed packages and reject missing required jobs", t => {
   const root = path.resolve(__dirname, "../../../..");
   const ci = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
-  const integration = ci.slice(ci.indexOf("  org-coupling:"), ci.indexOf("  pr-ui-test:"));
-  assert.match(integration, /needs: \[changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke\]/);
+  const integration = ci.slice(ci.indexOf("  org-analysis-host:"), ci.indexOf("  pr-ui-test:"));
+  assert.match(integration, /needs: \[changes, org-coupling-host, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke\]/);
   assert.match(integration, /!cancelled\(\).*workflow_dispatch.*outputs\.coupling/);
   const run = (job, env, stub = "") => {
     const body = ci.split("\n  " + job + ":\n")[1]
@@ -163,6 +181,9 @@ test("PR filter and gate preserve changed packages and reject missing required j
     ["internal/app/org_impact.go", "./internal/app", false, true],
     ["internal/adapter/web/org_analysis.go", "./internal/adapter/web", false, true],
     ["sdk/organalysis/contract.go", "./sdk/organalysis", false, true],
+    ["scripts/verify-org-coupling.sh", "", false, true],
+    ["scripts/check-coupling-absent.py", "", false, true],
+    ["scripts/testdata/org-coupling/releases.json", "", false, true],
     ["sdk/pluginmanifest/manifest.go", "./sdk/pluginmanifest", false, true],
     ["internal/adapter/pluginruntime/worker.go", "./internal/adapter/pluginruntime", false, true],
     ["internal/app/org_coupling.go", "./internal/app", false, true],
@@ -175,6 +196,12 @@ test("PR filter and gate preserve changed packages and reject missing required j
       `go=${!!packages}\ngo_packages=${packages}\nui=${ui}\ncoupling=${coupling}\ndocs_only=${!packages && !ui && !coupling}\n`);
   }
   assert.notEqual(run("changes", {GITHUB_OUTPUT}, "git() { return 1; }").status, 0);
+  assert.equal(run("org-coupling", {ANALYSIS:"success", PLUGIN:"success", HOST:"success"}).status, 0);
+  for (const result of ["skipped", "cancelled", "failure", ""]) {
+    assert.equal(run("org-coupling", {ANALYSIS:result, PLUGIN:"success", HOST:"success"}).status, 1);
+    assert.equal(run("org-coupling", {ANALYSIS:"success", PLUGIN:result, HOST:"success"}).status, 1);
+    assert.equal(run("org-coupling", {ANALYSIS:"success", PLUGIN:"success", HOST:result}).status, 1);
+  }
   const gate = {CHANGES_RESULT:"success", GO_REQUIRED:"true", UI_REQUIRED:"false", GO_RESULT:"success", UI_RESULT:"skipped",
     COUPLING_REQUIRED:"false", COUPLING_RESULT:"skipped"};
   assert.equal(run("pr-gate", gate).status, 0);
@@ -277,4 +304,76 @@ exit "$CODE"
   lines[0] = lines[1];
   fs.writeFileSync(receipt, lines.join("\n") + "\n");
   assert.equal(run().status, 1);
+});
+
+test("coupling QA checks both binaries and all signed files before and after execution", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coupling-qa-"));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const digest = data => require("node:crypto").createHash("sha256").update(data).digest("hex");
+  const files = ["core.test", "regular.test"];
+  const stub = `#!/bin/sh
+echo "$0" >> ran
+if [ "$0" = "$SKIP_BINARY" ]; then
+  echo "--- SKIP: TestPinnedCouplingLifecycle (0.00s)"
+  exit 0
+fi
+for state in absent active updated rollback failure disabled removed restarted; do
+  if [ "$0" = "$STOP_BINARY" ] && [ "$state" = failure ]; then
+    echo "--- FAIL: TestPinnedCouplingLifecycle (2.01s)"
+    exit 1
+  fi
+  if [ "$state" = failure ]; then
+    echo 'analysis plugin=ext-org-coupling version=1.0.0 workspace="one" status=503'
+    if [ "$0" = "$BAD_ISOLATION" ]; then
+      echo 'analysis plugin=ext-org-coupling version=1.0.0 workspace="two" status=503'
+    else
+      echo 'analysis plugin=ext-org-coupling version=1.0.0 workspace="two" status=200'
+    fi
+  fi
+  [ "$state" = "$OMIT" ] || echo "PASS core state=$state checks=8"
+done
+echo 'analysis plugin=ext-org-coupling version=1.0.0 workspace="two" status=200'
+echo "--- PASS: TestPinnedCouplingLifecycle (0.01s)"
+if [ "$TAMPER" = yes ]; then echo changed >> SHA256SUMS; fi
+if [ "$0" = "$FAIL_BINARY" ]; then exit 1; fi
+`;
+  for (const binary of files) fs.writeFileSync(path.join(dir, binary), stub, {mode: 0o755});
+  for (const version of ["1.0.0", "1.1.0"]) {
+    fs.mkdirSync(path.join(dir, version, "dist"), {recursive: true});
+    for (const name of ["artifact.bin", "manifest.json", "manifest.sig"]) {
+      const file = version + "/dist/" + name;
+      files.push(file);
+      fs.writeFileSync(path.join(dir, file), name);
+    }
+  }
+  const receipt = files.map(f => digest(fs.readFileSync(path.join(dir, f))) + "  " + f + "\n").join("");
+  function run(expected, count, env = {}, list = receipt, hash = digest(list)) {
+    fs.writeFileSync(path.join(dir, "SHA256SUMS"), list);
+    const ran = path.join(dir, "ran");
+    fs.writeFileSync(ran, "");
+    const script = path.resolve(__dirname, "../../../../scripts/verify-org-coupling.sh");
+    const result = spawnSync("sh", [script, "--qa", dir, hash],
+      {encoding: "utf8", env: {...process.env, OMIT:"", TAMPER:"", SKIP_BINARY:"", FAIL_BINARY:"", STOP_BINARY:"", BAD_ISOLATION:"", ...env}});
+    assert.equal(result.status, expected, result.stdout + result.stderr);
+    assert.equal(fs.readFileSync(ran, "utf8"), ["./regular.test\n", "./core.test\n"].slice(0, count).join(""));
+    return result;
+  }
+  run(0, 2);
+  // A worker timeout after rollback must identify every unverified state.
+  const stopped = run(1, 2, {STOP_BINARY:"./core.test"});
+  assert.deepEqual(stopped.stderr.split("\n").filter(line => line.includes("missing core regression")),
+    ["failure", "disabled", "removed", "restarted"].map(state => `core.test missing core regression ${state}`));
+  run(1, 0, {}, receipt, "0".repeat(64));
+  run(1, 0, {}, receipt.slice(receipt.indexOf("\n") + 1));
+  run(1, 1, {TAMPER:"yes"});
+  run(1, 2, {OMIT:"rollback"});
+  // A successful sibling must never mask a skipped test or a late process failure.
+  for (const binary of ["./regular.test", "./core.test"]) {
+    const isolation = run(1, 2, {BAD_ISOLATION:binary});
+    assert.ok(isolation.stderr.includes(binary.slice(2) + " missing failure isolation one=503 two=200"));
+    run(1, 2, {SKIP_BINARY:binary});
+    run(1, 2, {FAIL_BINARY:binary});
+  }
+  fs.appendFileSync(path.join(dir, files.at(-1)), "changed");
+  run(1, 0);
 });

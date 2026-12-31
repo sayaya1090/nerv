@@ -559,11 +559,15 @@ func pluginTestClient(t *testing.T, server **Server) (func(string, string, strin
 		r.Header.Set("X-Nerv-Token", "mgr")
 		r.Header.Set("Sec-Fetch-Dest", "iframe")
 		w := httptest.NewRecorder()
+		started := time.Now()
 		(*server).ServeHTTP(w, r)
 		if w.Code != status {
+			// Management requests and previews can contain confirmation values.
 			var request struct{ Action string }
+			var response struct{ Error string }
 			_ = json.Unmarshal([]byte(body), &request)
-			t.Fatalf("%s %s action=%q: got %d want %d", ws, path, request.Action, w.Code, status)
+			_ = json.Unmarshal(w.Body.Bytes(), &response)
+			t.Fatalf("%s %s %s action=%q elapsed=%s: got %d want %d error=%q", ws, method, path, request.Action, time.Since(started), w.Code, status, response.Error)
 		}
 		return w
 	}

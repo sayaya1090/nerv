@@ -5,8 +5,9 @@ src=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 case ${1:-} in
   plugin)
     dest=${2:?absolute new project directory required}
-    version=${3:?version required}
+    version=${3:-$(cat "$src/VERSION")}
     sh "$src/build.sh" "$dest" "$version"
+    node "$src/signature.cjs" test "$dest/dist" "$version"
     unzip -p "$dest/dist/artifact.bin" "ext-org-coupling@$version/frame.html" > "$dest/frame.html"
     unzip -p "$dest/dist/artifact.bin" "ext-org-coupling@$version/server.wasm" > "$dest/server.wasm"
     log="$dest/browser.log"

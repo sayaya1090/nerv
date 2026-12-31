@@ -2,7 +2,7 @@
 
 ## 입력과 책임
 
-`ext-org-coupling` 예제는 SDK v1의 서명된 workspace 설치형 읽기 패키지다. 호스트가 원장·저장소·사용자 접근을 판정하고 확인된 변경만 추린다. `workspace.read`와 `org.coupling.read` 두 권한을 명시적으로 승인해야 한다. 기존 read의 payload를 사용하므로 실행기나 파일 접근 권한을 추가하지 않는다.
+`ext-org-coupling` 플러그인은 SDK v1의 서명된 workspace 설치형 읽기 패키지다. 호스트가 원장·저장소·사용자 접근을 판정하고 확인된 변경만 추린다. `workspace.read`와 `org.coupling.read` 두 권한을 명시적으로 승인해야 한다. 기존 read의 payload를 사용하므로 실행기나 파일 접근 권한을 추가하지 않는다.
 
 - 입력 `{"v":1,"domains":[[0,1],[0]]}`은 도메인 ID 오름차순으로 정렬한 케이스 번호 목록이다. 각 행은 중복 없는 비음수 정수의 오름차순이다. 행렬·행·번호의 null과 결측은 거부한다. 번호는 요청 안에서만 유효하다. 원장 이벤트, 제목, 파일 경로, 저장소명, 좌석, 토큰을 계산기에 보내지 않는다.
 - 출력 `{"v":1,"pairs":[{"a":0,"b":1,"cases":[0],"ab":0.5,"ba":1}]}`은 함께 변경된 도메인 쌍과 양방향 비율이다. a < b, cases는 교집합의 오름차순 번호다. 공동 변경 건수 내림차순, 동률이면 a와 b 오름차순으로 반환한다. 빈 입력의 성공값은 빈 배열이다. 누락·중복·범위 밖·비율 오류·버전 불일치는 분석 실패다.
@@ -18,16 +18,36 @@ secure 공간의 GET /api/telemetry/org-coupling 및 POST /api/org-optimization/
 
 ## 검증 분리
 
-- 코어 변경 시 일반 Go 테스트가 권한과 투영·응답 계약을 검사한다. 플러그인의 Go 소스와 단위 검사는 독립 SDK 프로젝트 생성 시에만 컴파일한다. 화면 검사도 콘솔의 기본 테스트 목록 밖에 있다.
-- 플러그인 변경 시 아래 plugin 명령을 해당 버전별로 실행한다. 설치된 호환 nerv-plugin 명령이 있으면 CLI 빌드를 생략할 수 있다. Node와 clients/web/ui/test의 npm ci 및 Playwright Chromium 준비가 필요하다.
-- PR의 `org-coupling` 작업은 플러그인, SDK, 실행기, 분석·권한 연동 파일, 브라우저 준비 또는 CI 설정 변경 시 두 버전의 plugin 검사와 integration을 실행한다. 일반 코어 변경과 문서 전용 PR에서는 생략한다. 필수 작업이 누락되거나 실패하면 pr-gate가 차단한다.
-- CI를 workflow_dispatch로 실행하면 변경 경로와 무관하게 이 작업을 실행한다. 일반 go test에는 coupling_integration 태그가 없다. 아래 명령은 로컬 재현용이다.
+[인수 범위와 독립 릴리즈 절차](../../examples/ext-org-coupling/README.md)는 플러그인 디렉터리에서 버전 관리한다. 공개 SDK v1 CLI와 플러그인만 있어도 자체 검사가 가능하다. 호스트 통합은 별도로 검토한 scripts/testdata/org-coupling의 서명된 고정 배포본을 사용한다. 호스트는 발급 키를 갖지 않는다. 일반 코어 테스트는 coupling_integration 빌드 태그를 사용하지 않는다.
 
 ```sh
 set -eu
 out=$(mktemp -d "${TMPDIR:-/tmp}/org-coupling.XXXXXX")
 export NERV_PLUGIN_CLI="$out/nerv-plugin"
 go build -o "$NERV_PLUGIN_CLI" ./cmd/nerv-plugin
+sh examples/ext-org-coupling/ci.sh "$out"
+go build -o "$out/nerv" ./cmd/nerv
+go build -o "$out/nerv-web" ./cmd/nerv-web
+python3 scripts/check-coupling-absent.py "$out/nerv-web"
+sh scripts/verify-org-coupling.sh "$out/host"
+```
+
+Release QA는 검증된 host 디렉터리 전체를 새 경로에 복사한다. HOST_COPY에 복사본의 절대 경로를 지정하고 EXPECTED_SHA256에 빌드 담당자가 별도로 전달한 SHA256SUMS 파일의 SHA-256을 지정한다. 다른 빌드가 끝난 뒤 저장소 루트에서 실행한다.
+
+```sh
+sh scripts/verify-org-coupling.sh --qa "$HOST_COPY" "$EXPECTED_SHA256"
+```
+
+이 명령은 재빌드 없이 실행 전과 각 바이너리 종료 후 목록 자체의 해시와 파일 8개를 확인한다. 불일치하면 즉시 중단한다. 원래 regular.log와 lifecycle.log를 보존하고 regular.test.qa.log와 core.test.qa.log에 결과를 기록한다. 독립 빌드의 해시가 다르면 별도 호스트 검증으로 기록한다.
+
+롤백 직후 장애 주입 단계에서만 결합도 조회의 503을 기대한다. 이때 해당 공간의 접근이 403으로 차단되고 다른 공간의 조회는 200이어야 한다. 설치나 정상 조회에서 발생한 503은 실패로 기록하며 이후 실행의 성공으로 지우지 않는다. 장애 주입 직후에도 다른 공간은 200을 반환해야 한다. 해당 조회가 실패하면 장애 격리와 이후 비활성화·제거·재기동 상태가 미확인으로 남는다.
+
+결합도 단독 TestPinnedCouplingLifecycle의 일반 빌드 regular.test와 경쟁 상태 검사를 켠 core.test는 각각 한 바이너리로 전체 수명주기를 실행한다. 두 실행 모두 필수다. 최초 미설치·활성·교체·롤백·장애·비활성·제거·재기동마다 동일한 두 공간의 업무·좌석·비용·제안 목록 조회를 확인한다. 재기동 시 서버를 닫고 같은 저장 경로에서 저장소와 서버를 다시 생성한다. 어느 한 실행에서라도 필수 상태가 누락되거나 테스트가 건너뛰어지면 스크립트가 실패한다. 성공 로그가 있어도 프로세스가 오류로 종료되면 실패로 기록한다.
+
+두 제공자를 함께 검사할 때는 별도 출력 경로에서 다음 명령을 실행한다.
+
+```sh
+out=$(mktemp -d)
 script=examples/ext-org-coupling/verify.sh
 for v in 1.0.0 1.1.0; do
   sh "$script" plugin "$out/$v" "$v"
@@ -50,6 +70,12 @@ sh verify.sh plugin "$out/1.0.0" 1.0.0
 ```
 
 `browser.cjs`는 NERV 서버 없이 `wasi-host.cjs`로 배포본의 server.wasm을 실행한다. 다른 호스트도 SDK v1 read 봉투와 위 payload를 전달하고 결과를 화면용 집계로 변환해 SDK 메시지 채널에 응답해야 한다. 빈 입력과 50%·100% 예제를 실제 프레임으로 검사한다. Node WASI는 로컬 시험 전용이며 신뢰할 수 없는 코드의 격리 수단으로 쓰지 않는다.
+
+## #1434 인수 비교
+
+기준 `83efec2bf65c45f31f893069adb6978e51b8b067`과 인수본의 cmd 및 internal 하위 Go 파일 개행 수를 비교했다. 실행 코드는 양쪽 모두 152,925줄이고 테스트는 100,166줄에서 100,251줄로 늘었다. 변경된 Go 파일은 internal/adapter/web의 external_package_test.go와 org_coupling_integration_test.go 두 개다. 기준 측정은 이 두 파일을 기준 커밋 내용으로 대체하는 Go overlay를 사용했다.
+
+아래 #1425의 코어 명령·환경으로 양쪽을 한 번씩 예열한 뒤 기준과 인수본을 번갈아 측정했다. 두 차례 모두 동일한 14건이 통과했고 실패와 건너뜀은 없었다. 패키지 Elapsed 합은 기준 3.053 / 2.915초, 인수본 3.635 / 7.309초였다. 별도 태그의 통합 검사는 이 수치에서 제외했다. 전체 웹 회귀와 일부 실행이 겹쳤고 표본 간 편차가 커서 성능 변화는 판단하지 않는다.
 
 ## #1425 회귀 검사 이전 내역
 
@@ -75,7 +101,17 @@ sh verify.sh plugin "$out/1.0.0" 1.0.0
 
 각 실행에서 실패·건너뜀은 없었다. 두 번의 측정으로 속도 개선을 판단하지 않는다.
 
-## 인수 범위
+## 인수 범위와 제한
+
+CI는 단독 빌드(org-coupling-plugin), 서명 고정본(org-coupling-host), 두 제공자 통합(org-analysis-host)을 순서대로 실행한다. 계약·실행기·플러그인 관련 변경과 릴리즈 검증에서 세 작업 중 하나라도 실패하거나 빠지면 org-coupling이 실패한다.
+
+고정본 검증은 기존 self-hosted, nerv-local, macOS 레이블을 모두 갖춘 러너를 대상으로 한다. 해당 계정이 /private/tmp/nerv-tmp-<uid> 아래에 격리 디렉터리를 생성할 수 있어야 한다. TestDarwinShortTempSeatbelt와 웹 게이트웨이 회귀의 실제 통과 로그를 요구한다. 레이블만으로 권한을 판정하지 않는다.
+
+플러그인 CI는 공개 CLI와 SDK, 플러그인 디렉터리만 사용한다. 호스트 CI는 플러그인 소스를 제외하고 서명된 고정본을 빌드 경로 밖에 옮긴 뒤 두 코어 실행 파일을 빌드한다. 미설치 기동과 회귀를 확인한 뒤 고정본을 복원한다. 위 로컬 명령으로 같은 조건을 재현할 때도 두 디렉터리를 제외한 별도 사본에서 미설치 검사를 진행한다.
+
+호스트가 출력하는 SHA256SUMS에는 두 실행 파일과 버전별 artifact.bin, manifest.json, manifest.sig가 포함된다. macOS에서는 두 테스트 호스트의 cgo 컴파일 옵션에 `-fdebug-compilation-dir=.`을 추가해 임시 빌드 경로가 디버그 정보에 남는 것을 줄인다.
+
+제거 후 재기동 검사는 같은 임시 저장소를 다시 여는 서버 수준의 검사다. 다른 외부 플러그인을 추가로 설치하지 않는다. [공통 인수표](plugin-acceptance.md)의 서비스 의존 변화와 운영 프로세스 재시작은 이 검사에 포함되지 않는다.
 
 위 시간표는 과거 이관 비교다. 새 후보에서는 두 버전의 manifest.json도 `shasum -a 256 "$out"/*/dist/manifest.json`으로 기록한다. plugin 단계는 버전별 독립 호스트와 화면, integration 단계는 한 호스트에서 설치·교체·롤백·회수·언로드를 검사한다. 제거 후 같은 저장소로 서버를 다시 시작하고 두 공간의 업무·좌석·비용·제안 조회 8건을 최초 미설치 상태와 동일하게 검사한다. [공통 인수표](plugin-acceptance.md)에 별도 결과를 남긴다.
 
@@ -85,7 +121,7 @@ sh verify.sh plugin "$out/1.0.0" 1.0.0
 
 ### #1435 코어 회귀 비교
 
-기준 커밋은 `c04e6ae25bef2ce09357dcc43e86984e56fb1400`다. [테스트 이관표와 측정 절차](../../examples/ext-org-analysis/README.md#1435-테스트-이관)에 따라 Go 1.26.4 darwin/arm64에서 변경된 Go 파일을 원본으로 대체한 overlay와 이관본을 각각 한 번 예열했다. GOMAXPROCS=4, -p 1, -parallel 1, -count=1로 기준과 이관본을 번갈아 두 번 측정했다.
+기준 커밋은 `83efec2bf65c45f31f893069adb6978e51b8b067`다. [테스트 이관표와 측정 절차](../../examples/ext-org-analysis/README.md#1435-테스트-이관)에 따라 Go 1.26.4 darwin/arm64에서 변경된 Go 파일을 원본으로 대체한 overlay와 이관본을 각각 한 번 예열했다. GOMAXPROCS=4, -p 1, -parallel 1, -count=1로 기준과 이관본을 번갈아 두 번 측정했다.
 
 | 항목 | 기준 | 이관 후 |
 |---|---|---|
