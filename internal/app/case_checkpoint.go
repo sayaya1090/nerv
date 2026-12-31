@@ -298,6 +298,16 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 		return port.Cell{}, nil, k, fmt.Errorf("dependency_base_unconfirmed: %s", branch)
 	}
 	tip := base
+	var peerHead string
+	if managed && step == "case_solve" && len(c.PullRequests) > 0 && r.State.CanDeploy() && !r.PRForbidden() {
+		peerHead, err = s.openPeerCheckpoint(ctx, c, seat, r)
+		if err != nil {
+			return port.Cell{}, nil, k, err
+		}
+	}
+	if k.Head == "" {
+		k.Head = peerHead
+	}
 	if k.Head != "" && (!managed || k.Base == tip && len(projection.all[c.ID]) == 0) {
 		base = k.Head
 	}
@@ -343,21 +353,40 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 		}
 		cell.BaseSHA = tip
 		cell.ReleaseCheckout = &port.ReleaseWorktree{Tip: tip, Checkpoint: k.Head}
+		// A submitted checkpoint can have the right files but lack the PR
+		// parent. Preserve both histories before the next submission.
+		var heads []string
 		if k.Head != "" && base == tip && k.Head != tip {
+			heads = append(heads, k.Head)
+		}
+		if peerHead != "" && peerHead != k.Head && !s.peerAncestor(ctx, seat.RepoID, peerHead, k.Head) {
+			heads = append(heads, peerHead)
+		}
+		for i, head := range heads {
 			var before map[string]string
 			if !c.ProtectedPathsAllowed() {
 				before = snapshotProtectedCellPaths(cell.Path)
 			}
-			conflicts, e := git.MergeCheckpoint(ctx, cell, k.Head)
+			conflicts, e := git.MergeCheckpoint(ctx, cell, head)
 			if e == nil && before != nil {
 				if paths := diffProtectedCellPaths(cell.Path, before); len(paths) > 0 {
 					e = fmt.Errorf("protected checkpoint changes: %q", paths)
 				}
 			}
+			if e == nil && i+1 < len(heads) {
+				if len(conflicts) != 0 {
+					e = fmt.Errorf("피어 PR 통합 전 체크포인트 충돌을 먼저 해소하세요: %q", conflicts)
+				} else {
+					var merged port.Cell
+					merged, _, e = s.cells.CommitWorkCell(ctx, cell, "Integrate submitted checkpoint before peer PR")
+					if e == nil {
+						cell = merged
+					}
+				}
+			}
 			if e != nil {
-				// Nothing was delegated. Discard only this failed fresh merge.
 				_ = s.cells.Cleanup(context.WithoutCancel(ctx), cell)
-				return port.Cell{}, nil, k, fmt.Errorf("checkpoint %s on %s: %w", k.Head, tip, e)
+				return port.Cell{}, nil, k, fmt.Errorf("checkpoint %s on %s: %w", head, tip, e)
 			}
 			cell.ReleaseCheckout.Conflicts = conflicts
 		}
