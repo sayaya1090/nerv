@@ -1676,14 +1676,13 @@
         if (!filters.status && !model.work.length && !incomplete) add(flow, "p", "", label("empty"));
         link(flow, label("home"), route({}, false));
       });
-    } else if (grid) {
-      const staleFlow = grid.querySelector('[data-panel-id="dashboard-flow"]');
-      if (staleFlow) staleFlow.remove();
     }
 
     if (!list) {
       // CASE-NERV-1501: Compact Work Flow summary card (header KPIs + ratio bar, no heavy 3-dropdown bar)
-      const flowSummarySig = JSON.stringify([flowSig, hasWorkloads ? NervDashboardModel.countWorkloadsRunning(workloads) : -1, hasWorkMenu]);
+      const flowRunningBase = model.work.filter(w => w.status === "running").length;
+      const effectiveRunning = Math.max(flowRunningBase, hasWorkloads ? NervDashboardModel.countWorkloadsRunning(workloads) : 0);
+      const flowSummarySig = JSON.stringify([flowSig, effectiveRunning, hasWorkMenu]);
       renderPanel(grid, "dashboard-flow", flowSummarySig, root => {
         const flow = add(root, "section", "dash-box dash-flow dash-span-full");
         const headBar = add(flow, "div", "dash-section-head");
@@ -1711,8 +1710,8 @@
         const kpiIconMap = { running: "bolt", delayed: "clock", failed: "triangle-exclamation", scheduled: "arrows-rotate" };
         const statusCounts = [];
         for (const status of dashKinds) {
-          const rawCount = status === "running" && hasWorkloads
-            ? NervDashboardModel.countWorkloadsRunning(workloads)
+          const rawCount = status === "running"
+            ? effectiveRunning
             : model.work.filter(w => w.status === status).length;
           const count = (incomplete || flowLoading) ? 0 : rawCount;
           statusCounts.push({ status, count });
