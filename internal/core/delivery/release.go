@@ -501,6 +501,8 @@ type ReleasePRStatus struct {
 
 // ReleasePRReport aggregates Pull Request merge-gate readiness across all included Cases of a Release.
 type ReleasePRReport struct {
+	// Observed release branch, never an instruction to change the approved candidate.
+	BranchHeadSHA string             `json:"branch_head_sha,omitempty"`
 	Recoveries    []RecoveryEvidence `json:"checkpoint_recoveries,omitempty"`
 	ScopeBlockers []string           `json:"scope_blockers,omitempty"`
 	ReferenceURLs []string           `json:"reference_urls,omitempty"`

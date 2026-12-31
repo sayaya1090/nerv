@@ -1279,6 +1279,7 @@
   "shell.guide.done": "완료",
   "shell.guide.next": "다음 →",
   "shell.guide.ok": "확인",
+  "shell.guide.prev": "← 이전",
   "shell.guide.skip": "건너뛰기",
   "shell.guide.stepBadge": "단계 {step} / {total}",
   "shell.help.dashboard.flow": "[업무 흐름] 유형·담당자·상태로 실행 이력을 좁혀 확인하세요.\n자동 일시 중지된 루틴은 마지막 실패의 단계와 오류 코드를 확인한 뒤 원인을 수정하고 다시 활성화하세요.",

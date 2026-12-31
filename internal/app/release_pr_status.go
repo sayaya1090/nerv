@@ -293,6 +293,25 @@ func lookupExpectedPRHeadSHA(req MergeReleasePRsRequest, pr delivery.ReleasePRSt
 
 // InspectReleasePRsWithCases inspects live PRs, optionally reusing preloaded cases.
 func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.Release, preloaded map[string]*caseflow.Case) *delivery.ReleasePRReport {
+	return s.inspectReleasePRs(ctx, rel, preloaded, nil)
+}
+
+// PRRefresh is only used for a display projection. Gate checks always rebuild
+// their own report without these cached rows.
+type PRRefresh struct {
+	Connector string
+	Changes   []port.PullRequestChange
+	Previous  *delivery.ReleasePRReport
+}
+
+func (s *Service) RefreshReleasePRs(ctx context.Context, rel delivery.Release, refresh PRRefresh) *delivery.ReleasePRReport {
+	if refresh.Connector == "" || len(refresh.Changes) == 0 {
+		return nil
+	}
+	return s.inspectReleasePRs(ctx, rel, nil, &refresh)
+}
+
+func (s *Service) inspectReleasePRs(ctx context.Context, rel delivery.Release, preloaded map[string]*caseflow.Case, refresh *PRRefresh) *delivery.ReleasePRReport {
 	if rel.PRForbidden() || len(rel.IncludedCases) == 0 && len(rel.PinnedPRs) == 0 {
 		return nil
 	}
@@ -418,10 +437,60 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 		return nil
 	}
 	items := make([]delivery.ReleasePRStatus, len(jobs))
+	// Re-evaluate membership and connector permissions even for cached rows.
+	reuse := make([]bool, len(jobs))
+	if refresh != nil {
+		type identity struct {
+			connector, repo, owner string
+			number                 int
+		}
+		previous := map[identity]delivery.ReleasePRStatus{}
+		if refresh.Previous != nil {
+			for _, v := range refresh.Previous.PullRequests {
+				previous[identity{v.Connector, strings.ToLower(v.Repo), v.CaseID, v.Number}] = v
+			}
+		}
+		matched := false
+		for i, j := range jobs {
+			if !j.ok {
+				continue
+			}
+			old, found := previous[identity{j.conn.Name(), strings.ToLower(j.pr.Repo), j.caseID, j.pr.Number}]
+			target := j.conn.Name() == refresh.Connector && slices.ContainsFunc(refresh.Changes, func(h port.PullRequestChange) bool {
+				// Completed merges no longer display PR CI.
+				if h.CIOnly && found && old.Merged && old.Error == "" && isHexCommitSHA(old.MergeSHA) {
+					return false
+				}
+				if h.Number > 0 {
+					return j.pr.Number == h.Number
+				}
+				return h.HeadSHA != "" && (strings.EqualFold(old.HeadSHA, h.HeadSHA) || strings.EqualFold(j.pr.HeadSHA, h.HeadSHA))
+			})
+			if target {
+				if found {
+					items[i] = old
+				}
+				matched = true
+				continue
+			}
+			reuse[i] = true
+			if found {
+				items[i] = old
+			} else {
+				items[i] = delivery.ReleasePRStatus{CaseID: j.caseID, Connector: j.conn.Name(), Repo: j.pr.Repo, Number: j.pr.Number, State: "unknown", Error: "PR 상태 조회 대기"}
+			}
+		}
+		if !matched {
+			return nil
+		}
+	}
 	const maxPRConcurrency = 6
 	sem := make(chan struct{}, maxPRConcurrency)
 	var wg sync.WaitGroup
 	for idx, job := range jobs {
+		if reuse[idx] {
+			continue
+		}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(i int, j prJob) {
@@ -454,7 +523,11 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 				detail port.GitHubPRDetail
 				err    error
 			)
-			if summaryOps, ok := ops.(interface {
+			if live, ok := ops.(interface {
+				GetLivePullRequestSummary(context.Context, int) (port.GitHubPRDetail, error)
+			}); ok && refresh != nil {
+				detail, err = live.GetLivePullRequestSummary(ctx, pr.Number)
+			} else if summaryOps, ok := ops.(interface {
 				GetPullRequestSummary(ctx context.Context, number int) (port.GitHubPRDetail, error)
 			}); ok {
 				detail, err = summaryOps.GetPullRequestSummary(ctx, pr.Number)
@@ -462,7 +535,19 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 				detail, err = ops.GetPullRequestDetail(ctx, pr.Number)
 			}
 			if err != nil {
-				st.Error = err.Error()
+				if refresh != nil && items[i].Merged {
+					st = items[i]
+				}
+				st.Error = s.redactObservabilityText(err.Error())
+				items[i] = st
+				return
+			}
+			if refresh != nil && items[i].Merged && !detail.Merged {
+				// A confirmed merge is terminal even if a lagging read replica says open.
+				return
+			}
+			if refresh != nil && detail.Number != pr.Number {
+				st.Error = "PR 번호 확인 실패"
 				items[i] = st
 				return
 			}
@@ -502,7 +587,16 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			st.State = delivery.NormalizePRState(detail.State, detail.Merged)
 			if !detail.Merged && st.State == delivery.PRStateOpen && st.HeadSHA != "" {
 				if ciProv, hasCI := conn.(port.CIStatusProvider); hasCI {
-					if checks, ciErr := ciProv.FetchCommitCIStatus(ctx, st.HeadSHA, nil); ciErr == nil {
+					var checks []delivery.CIWorkflowCheck
+					var ciErr error
+					if live, ok := conn.(interface {
+						FetchLiveCommitCIStatus(context.Context, string) ([]delivery.CIWorkflowCheck, error)
+					}); ok && refresh != nil {
+						checks, ciErr = live.FetchLiveCommitCIStatus(ctx, st.HeadSHA)
+					} else {
+						checks, ciErr = ciProv.FetchCommitCIStatus(ctx, st.HeadSHA, nil)
+					}
+					if ciErr == nil {
 						st.CIStatus, st.CISummary = summarizePRCI(checks)
 					} else if st.Error == "" {
 						st.Error = "PR CI 조회 실패 · " + s.redactObservabilityText(ciErr.Error())
@@ -513,6 +607,10 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 		}(idx, job)
 	}
 	wg.Wait()
+	var branchHead string
+	if refresh != nil && refresh.Previous != nil {
+		branchHead = refresh.Previous.BranchHeadSHA
+	}
 	if rb := rel.EffectiveReleaseBranch(); rb != "" {
 		// Compare all merges in a repository to the same immutable tip.
 		type snapshot struct {
@@ -522,7 +620,7 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 		tips := make(map[string]snapshot)
 		for i := range items {
 			pr := &items[i]
-			if !pr.Merged {
+			if !pr.Merged || reuse[i] {
 				continue
 			}
 			conn := jobs[i].conn
@@ -530,6 +628,9 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			if !ok {
 				head.tip, head.err = releaseTip(ctx, conn, rb)
 				tips[pr.Connector] = head
+				if pr.Connector == rel.Deployment.Connector {
+					branchHead = head.tip
+				}
 			}
 			err := head.err
 			if err == nil {
@@ -563,6 +664,7 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 	}
 	items = filterReleasePRItemsByBranch(items, rel)
 	rep := &delivery.ReleasePRReport{
+		BranchHeadSHA: branchHead,
 		Recoveries:    proof,
 		ScopeBlockers: blockers,
 		ReferenceURLs: slices.Sorted(maps.Keys(referenceURLs)),

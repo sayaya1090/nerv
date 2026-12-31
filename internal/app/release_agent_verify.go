@@ -35,7 +35,19 @@ func verificationDeployment(rel delivery.Release, m delivery.TestMilestone) (req
 	if m.Mode != delivery.MilestoneModeAgentAuto || m.Script != "" || m.Workflow != "" {
 		return false, nil
 	}
-	return stageDeploymentDependency(rel, m)
+	required, err = stageDeploymentDependency(rel, m)
+	if err != nil || m.MilestoneID != "post-release-retro" {
+		return required, err
+	}
+	for _, prev := range rel.TestSchedule {
+		if prev.StageID == m.StageID && soakMilestone(rel, prev.MilestoneID) && prev.MilestoneID != m.MilestoneID {
+			if prev.Status != delivery.MilestonePassed || rel.Deployment.CandidateSHA == "" || !strings.EqualFold(prev.VerifiedSHA, rel.Deployment.CandidateSHA) {
+				return true, fmt.Errorf("%w: %s 통과 후 회고를 시작할 수 있습니다", errSelfDeployPending, prev.MilestoneID)
+			}
+			return true, nil
+		}
+	}
+	return required, nil
 }
 
 func stageDeploymentDependency(rel delivery.Release, m delivery.TestMilestone) (required bool, err error) {
