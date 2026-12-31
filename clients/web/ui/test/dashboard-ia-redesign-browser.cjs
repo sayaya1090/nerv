@@ -252,7 +252,9 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
         hasOverflowLink: !!document.querySelector('.dash-actions-overflow-link'),
         actionsOverflowY: actionsList ? getComputedStyle(actionsList).overflowY : '',
         releasesOverflowY: relBody ? getComputedStyle(relBody).overflowY : '',
-        liveBadgesCount: document.querySelectorAll('.dash-release-live-badges .dash-release-live-badge').length,
+        activeReleaseCardsCount: document.querySelectorAll('.dash-releases .dash-release-card').length,
+        hasCurrentStageHighlight: !!document.querySelector('.dash-releases .dash-stage-node[data-current="true"]'),
+        hasReleaseNextAction: !!document.querySelector('.dash-releases .dash-release-next-action'),
         visibleBlockersCount: document.querySelectorAll('.dash-releases .dash-blocker-item').length,
         hasMoreBlockers: !!document.querySelector('.dash-releases .dash-blocker-more'),
         blockedHasRetryBtn: !!document.querySelector('.dash-row[data-action-kind="blocked"] .dash-action-retry-btn[data-retry-case-id="CASE-BLK"]'),
@@ -281,7 +283,9 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     assert.equal(d.hasOverflowLink, true, 'Action Required must show overflow link when >5 actions');
     assert.notEqual(d.actionsOverflowY, 'auto', 'Action Required must not clip inside scrollable box');
     assert.notEqual(d.releasesOverflowY, 'auto', 'Releases must not clip inside scrollable box');
-    assert.equal(d.liveBadgesCount, 1, 'Releases must show live deployment as compact header badge');
+    assert.ok(d.activeReleaseCardsCount >= 1, 'CASE-NERV-1499: Releases must focus on active working release cards');
+    assert.equal(d.hasCurrentStageHighlight, true, 'CASE-NERV-1499: Active release must highlight its current stage');
+    assert.equal(d.hasReleaseNextAction, true, 'CASE-NERV-1499: Active release must show next action');
     assert.equal(d.visibleBlockersCount, 2, 'Releases must show top 2 blocker lines');
     assert.equal(d.hasMoreBlockers, true, 'Releases must show +N more link for remaining blockers');
     assert.equal(d.blockedHasRetryBtn, true, 'Blocked action must expose inline retry button');
