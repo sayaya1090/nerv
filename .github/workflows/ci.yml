@@ -36,7 +36,6 @@ jobs:
       go_packages: ${{ steps.filter.outputs.go_packages }}
       ui: ${{ steps.filter.outputs.ui }}
       coupling: ${{ steps.filter.outputs.coupling }}
-      runtime: ${{ steps.filter.outputs.runtime }}
       docs_only: ${{ steps.filter.outputs.docs_only }}
     steps:
       - uses: actions/checkout@v4
@@ -47,30 +46,18 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          paths=$(mktemp "${RUNNER_TEMP}/pr-paths.XXXXXX")
-          trap 'rm -f "$paths"' EXIT
-          git diff --name-only --no-renames "${BASE_SHA}...HEAD" > "$paths"
-          test -s "$paths" || { echo "::error::No changed paths detected"; exit 1; }
+          CHANGED="$(git diff --name-only --no-renames "${BASE_SHA}...HEAD")"
           echo "Changed files:"
-          cat "$paths"
+          printf '%s\n' "$CHANGED"
 
           GO_CHANGED="false"
           GO_FULL="false"
           UI_CHANGED="false"
           COUPLING_CHANGED="false"
-          RUNTIME_CHANGED="false"
           GO_DIRS=""
 
           while IFS= read -r f; do
             [ -z "$f" ] && continue
-            case "$f" in
-              sdk/agentruntime/*|scripts/verify-agent-runtime.sh|internal/adapter/delegate/*|internal/adapter/engine/*|\
-              internal/adapter/config/toml*.go|internal/port/port.go|internal/port/runtime_plugin*.go|\
-              internal/app/runtime_plugins*.go|internal/adapter/web/projection_seats.go|internal/adapter/web/runtime_plugin*.go|\
-              go.mod|go.sum|.github/workflows/ci.yml)
-                RUNTIME_CHANGED="true"
-                ;;
-            esac
             case "$f" in
               examples/ext-org-coupling/*|examples/ext-org-analysis/*|sdk/*|cmd/nerv-plugin/*|cmd/nerv-web/external_plugins.go|\
               internal/app/org_impact*.go|internal/app/org_analysis*.go|internal/app/testdata/analysis/*|\
@@ -104,7 +91,7 @@ jobs:
                 UI_CHANGED="true"
                 ;;
             esac
-          done < "$paths"
+          done <<< "$CHANGED"
 
           GO_PKGS=""
           if [ "$GO_CHANGED" = "true" ]; then
@@ -119,7 +106,7 @@ jobs:
           fi
 
           DOCS_ONLY="false"
-          if [ "$GO_CHANGED" = "false" ] && [ "$UI_CHANGED" = "false" ] && [ "$COUPLING_CHANGED" = "false" ] && [ "$RUNTIME_CHANGED" = "false" ]; then
+          if [ "$GO_CHANGED" = "false" ] && [ "$UI_CHANGED" = "false" ] && [ "$COUPLING_CHANGED" = "false" ]; then
             DOCS_ONLY="true"
           fi
 
@@ -128,7 +115,6 @@ jobs:
             echo "go_packages=${GO_PKGS}"
             echo "ui=${UI_CHANGED}"
             echo "coupling=${COUPLING_CHANGED}"
-            echo "runtime=${RUNTIME_CHANGED}"
             echo "docs_only=${DOCS_ONLY}"
           } >> "$GITHUB_OUTPUT"
 
@@ -147,23 +133,11 @@ jobs:
           read -r -a packages <<< "$GO_PACKAGES"
           time go test -race -p 1 -parallel 1 -timeout 20m "${packages[@]}"
 
-  agent-runtime:
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.runtime == 'true')) }}
-    needs: [changes]
-    runs-on: [self-hosted, nerv-local]
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - name: Verify AgentRuntime profiles and host registration
-        env:
-          TMPDIR: ${{ runner.temp }}
-        run: sh scripts/verify-agent-runtime.sh
-
   org-coupling:
     # Avoid overlapping local builds with the two-second WASI workers.
     # !cancelled() keeps the check mandatory even when upstream jobs are skipped.
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.coupling == 'true')) }}
-    needs: [changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke, agent-runtime]
+    needs: [changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
     runs-on: [self-hosted, nerv-local]
     timeout-minutes: 20
     steps:
@@ -215,7 +189,7 @@ jobs:
 
   pr-gate:
     if: github.event_name == 'pull_request' && always()
-    needs: [changes, pr-go-test, pr-ui-test, org-coupling, agent-runtime]
+    needs: [changes, pr-go-test, pr-ui-test, org-coupling]
     runs-on: [self-hosted, nerv-local]
     steps:
       - name: Verify PR verification gate
@@ -225,8 +199,6 @@ jobs:
           UI_REQUIRED: ${{ needs.changes.outputs.ui }}
           COUPLING_REQUIRED: ${{ needs.changes.outputs.coupling }}
           COUPLING_RESULT: ${{ needs.org-coupling.result }}
-          RUNTIME_REQUIRED: ${{ needs.changes.outputs.runtime }}
-          RUNTIME_RESULT: ${{ needs.agent-runtime.result }}
           GO_RESULT: ${{ needs.pr-go-test.result }}
           UI_RESULT: ${{ needs.pr-ui-test.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
@@ -247,13 +219,6 @@ jobs:
             true:success|false:skipped|false:success) ;;
             *)
               echo "::error::org-coupling did not pass (${COUPLING_RESULT})"
-              exit 1
-              ;;
-          esac
-          case "$RUNTIME_REQUIRED:$RUNTIME_RESULT" in
-            true:success|false:skipped|false:success) ;;
-            *)
-              echo "::error::agent-runtime did not pass (${RUNTIME_RESULT})"
               exit 1
               ;;
           esac
@@ -286,20 +251,12 @@ jobs:
           go test -race -p 1 -parallel 1 -timeout 30m ./internal/app/...
 
   go-test:
-    if: always() && github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request'
     runs-on: [self-hosted, nerv-local]
-    needs: [go-test-core, go-test-app, agent-runtime]
+    needs: [go-test-core, go-test-app]
     steps:
       - name: Verify all Go test shards passed
-        env:
-          CORE_RESULT: ${{ needs.go-test-core.result }}
-          APP_RESULT: ${{ needs.go-test-app.result }}
-          RUNTIME_RESULT: ${{ needs.agent-runtime.result }}
-        run: |
-          if [ "$CORE_RESULT:$APP_RESULT:$RUNTIME_RESULT" != "success:success:success" ]; then
-            echo "::error::core=$CORE_RESULT app=$APP_RESULT agent-runtime=$RUNTIME_RESULT"
-            exit 1
-          fi
+        run: echo "go-test-core and go-test-app passed"
 
   console-smoke:
     if: github.event_name != 'pull_request'

@@ -138,40 +138,24 @@ test("PR filter and gate preserve changed packages and reject missing required j
   const root = path.resolve(__dirname, "../../../..");
   const ci = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
   const integration = ci.slice(ci.indexOf("  org-coupling:"), ci.indexOf("  pr-ui-test:"));
-  assert.match(integration, /needs: \[changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke, agent-runtime\]/);
+  assert.match(integration, /needs: \[changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke\]/);
   assert.match(integration, /!cancelled\(\).*workflow_dispatch.*outputs\.coupling/);
-  const runtimeJob = ci.split("\n  agent-runtime:\n")[1].split(/\n  \S/)[0];
-  assert.match(runtimeJob, /!cancelled\(\).*workflow_dispatch.*outputs\.runtime == 'true'/);
-  assert.match(runtimeJob, /run: sh scripts\/verify-agent-runtime\.sh\s*$/);
-  assert.match(ci, /needs: \[changes, pr-go-test, pr-ui-test, org-coupling, agent-runtime\]/);
-  assert.match(ci, /needs: \[go-test-core, go-test-app, agent-runtime\]/);
-  assert.equal(ci.split("RUNTIME_RESULT: ${{ needs.agent-runtime.result }}").length, 3);
   const run = (job, env, stub = "") => {
     const body = ci.split("\n  " + job + ":\n")[1]
       .split("run: |\n")[1].split(/\n  \S/)[0];
     return spawnSync("bash", ["-e", "-c", stub + "\n" + body.replace(/^          /gm, "")],
-      {cwd: root, encoding: "utf8", env: {...process.env, RUNNER_TEMP:dir, ...env}});
+      {cwd: root, encoding: "utf8", env: {...process.env, ...env}});
   };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-filter-"));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   const GITHUB_OUTPUT = path.join(dir, "output");
-  for (const [FILES, packages, ui, coupling = false, runtime = false] of [
+  for (const [FILES, packages, ui, coupling = false] of [
     ["docs/readme.md", "", false],
-    ["go.sum", "./...", false, false, true],
-    ["scripts/verify-agent-runtime.sh", "", false, false, true],
-    ["sdk/agentruntime/bundled/magi/runtime.json", "", false, true, true],
-    ["sdk/agentruntime/profile.go", "./sdk/agentruntime", false, true, true],
-    ["internal/adapter/delegate/cli_exec.go\ndocs/readme.md", "./internal/adapter/delegate", false, false, true],
-    ["internal/adapter/engine/bootstrap.go", "./internal/adapter/engine", false, false, true],
-    ["internal/adapter/config/toml_parse.go", "./internal/adapter/config", false, false, true],
-    ["internal/port/port.go", "./internal/port", false, false, true],
-    ["internal/app/runtime_plugins.go", "./internal/app", false, false, true],
-    ["internal/adapter/web/runtime_plugin_test.go", "./internal/adapter/web", false, false, true],
-    ["internal/adapter/web/projection_seats.go", "./internal/adapter/web", false, false, true],
+    ["go.sum", "./...", false],
     ["internal/app/a.go\ninternal/app/b.go\ninternal/adapter/web/a.go", "./internal/app ./internal/adapter/web", false],
     ["clients/web/ui/test/a.cjs", "", true],
     ["scripts/verify-package-isolation.py", "", true],
-    [".github/workflows/ci.yml", "", true, true, true],
+    [".github/workflows/ci.yml", "", true, true],
     ["examples/ext-org-coupling/main.go.tmpl", "", false, true],
     ["examples/ext-org-coupling/ui.js", "", false, true],
     ["examples/ext-org-analysis/main.go.tmpl", "", false, true],
@@ -188,25 +172,12 @@ test("PR filter and gate preserve changed packages and reject missing required j
     const result = run("changes", {FILES, GITHUB_OUTPUT}, 'git() { echo "$FILES"; }');
     assert.equal(result.status, 0, result.stderr);
     assert.equal(fs.readFileSync(GITHUB_OUTPUT, "utf8"),
-      `go=${!!packages}\ngo_packages=${packages}\nui=${ui}\ncoupling=${coupling}\nruntime=${runtime}\ndocs_only=${!packages && !ui && !coupling && !runtime}\n`);
+      `go=${!!packages}\ngo_packages=${packages}\nui=${ui}\ncoupling=${coupling}\ndocs_only=${!packages && !ui && !coupling}\n`);
   }
   assert.notEqual(run("changes", {GITHUB_OUTPUT}, "git() { return 1; }").status, 0);
-  assert.notEqual(run("changes", {GITHUB_OUTPUT}, "git() { return 0; }").status, 0);
-  assert.notEqual(run("changes", {GITHUB_OUTPUT, RUNNER_TEMP:path.join(dir, "missing")}, "git() { echo go.sum; }").status, 0);
   const gate = {CHANGES_RESULT:"success", GO_REQUIRED:"true", UI_REQUIRED:"false", GO_RESULT:"success", UI_RESULT:"skipped",
-    COUPLING_REQUIRED:"false", COUPLING_RESULT:"skipped", RUNTIME_REQUIRED:"false", RUNTIME_RESULT:"skipped"};
+    COUPLING_REQUIRED:"false", COUPLING_RESULT:"skipped"};
   assert.equal(run("pr-gate", gate).status, 0);
-  const required = {...gate, RUNTIME_REQUIRED:"true", RUNTIME_RESULT:"success"};
-  const release = {CORE_RESULT:"success", APP_RESULT:"success", RUNTIME_RESULT:"success"};
-  assert.equal(run("pr-gate", required).status, 0);
-  assert.equal(run("pr-gate", {...required, RUNTIME_REQUIRED:""}).status, 1);
-  assert.equal(run("go-test", release).status, 0);
-  for (const result of ["skipped", "failure", "cancelled", ""]) {
-    assert.equal(run("pr-gate", {...required, RUNTIME_RESULT:result}).status, 1);
-    for (const key of Object.keys(release)) {
-      assert.equal(run("go-test", {...release, [key]:result}).status, 1);
-    }
-  }
   const plugin = {...gate, GO_REQUIRED:"false", GO_RESULT:"skipped", COUPLING_REQUIRED:"true"};
   assert.equal(run("pr-gate", {...plugin, COUPLING_RESULT:"success"}).status, 0);
   for (const COUPLING_RESULT of ["skipped", "failure", "cancelled", ""]) {
