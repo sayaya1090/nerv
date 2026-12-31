@@ -82,6 +82,14 @@ func (g *GitHubConnector) FetchLatestWorkflowStatus(ctx context.Context) (string
 //  2. Re-runs / active runs are never masked by an older `success`: if ANY matching run for `(repo, workflow, sha)` is
 //     still queued/in_progress/waiting/pending, its status is reported as `running`.
 func (g *GitHubConnector) FetchCommitCIStatus(ctx context.Context, commitSHA string, requiredWorkflows []string) ([]delivery.CIWorkflowCheck, error) {
+	return g.fetchCommitCI(ctx, commitSHA, requiredWorkflows, false)
+}
+
+// An event must not join a read started before the provider transition.
+func (g *GitHubConnector) FetchLiveCommitCIStatus(ctx context.Context, sha string) ([]delivery.CIWorkflowCheck, error) {
+	return g.fetchCommitCI(ctx, sha, nil, true)
+}
+func (g *GitHubConnector) fetchCommitCI(ctx context.Context, commitSHA string, requiredWorkflows []string, live bool) ([]delivery.CIWorkflowCheck, error) {
 	cleanSHA := strings.TrimSpace(commitSHA)
 	if !commitSHARe.MatchString(cleanSHA) {
 		return nil, fmt.Errorf("%w: invalid commit_sha %q", ErrInvalidExternalTarget, commitSHA)
@@ -101,7 +109,18 @@ func (g *GitHubConnector) FetchCommitCIStatus(ctx context.Context, commitSHA str
 		var resp struct {
 			WorkflowRuns []ghWorkflowRun `json:"workflow_runs"`
 		}
-		linkNext, err := g.sharedPage(ctx, nextURL, &resp, false)
+		var linkNext string
+		var err error
+		if live {
+			req, e := http.NewRequestWithContext(ctx, http.MethodGet, nextURL, nil)
+			if e != nil {
+				return nil, e
+			}
+			g.applyHeaders(req)
+			linkNext, _, err = g.readPage(req, githubReadKey(req), &resp)
+		} else {
+			linkNext, err = g.sharedPage(ctx, nextURL, &resp, false)
+		}
 		if err != nil {
 			return nil, err
 		}

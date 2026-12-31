@@ -373,6 +373,7 @@
   "releases.prStateClosed": "Closed",
   "releases.prStateConflict": "Merge 충돌",
   "releases.prStateError": "조회 오류",
+  "releases.prBranchHead": "릴리즈 브랜치 HEAD",
   "releases.prStateMerged": "Merged",
   "releases.prStateOpen": "Open",
   "releases.prStateUnknown": "미확인",

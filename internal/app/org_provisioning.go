@@ -964,6 +964,7 @@ func (s *Service) runProvisionAssignRoles(ctx context.Context, req OrgProvisionR
 			if !slices.Contains(ws.Seats, req.SeatID) {
 				ws.Seats = append(ws.Seats, req.SeatID)
 				s.workspaces[cleanWS] = ws
+				s.connectorRevision++
 			}
 		}
 		s.cfgMu.Unlock()

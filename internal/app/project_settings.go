@@ -346,6 +346,7 @@ func (s *Service) projectSettings(ctx context.Context, id, ws, project, actor, s
 		}
 		s.projects = next.Targets
 		s.workspaces[ws] = next.Workspace
+		s.connectorRevision++
 		v.Stages = a.After
 		base = settingsHash([]any{next.Revision(), v.Active})
 	} else if err := record(); err != nil {

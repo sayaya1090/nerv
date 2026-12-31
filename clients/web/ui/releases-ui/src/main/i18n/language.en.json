@@ -373,6 +373,7 @@
   "releases.prStateClosed": "Closed",
   "releases.prStateConflict": "Merge conflict",
   "releases.prStateError": "Lookup error",
+  "releases.prBranchHead": "Release branch HEAD",
   "releases.prStateMerged": "Merged",
   "releases.prStateOpen": "Open",
   "releases.prStateUnknown": "Unknown",
