@@ -308,6 +308,19 @@
         if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
           reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
         }
+        const flowSeatSel = document.querySelector('[data-dash-slot="work_flow"] [name="seat_id"], .dash-flow-filters [name="seat_id"]');
+        if (flowSeatSel && flowSeatSel.isConnected) {
+          const opts = Array.from(flowSeatSel.querySelectorAll("md-select-option, option"));
+          const nonEmpty = opts.filter(o => (o.value || o.getAttribute("value") || "") !== "");
+          if (nonEmpty.length > 1) {
+            const byVal = new Map(nonEmpty.map(o => [o.value || o.getAttribute("value") || "", o]));
+            const sortedVals = CompanionOrderStore.sortIds(zone, workspaceID, Array.from(byVal.keys()));
+            for (const v of sortedVals) {
+              const opt = byVal.get(v);
+              if (opt) flowSeatSel.appendChild(opt);
+            }
+          }
+        }
       });
       if (typeof onPageCleanup === "function") onPageCleanup(unsubDashOrder);
     }
@@ -1629,7 +1642,14 @@
           else input.onchange = onSelectChange;
         }
         select("type", ["case", "routine"]);
-        select("seat_id", [...new Set([...model.owners, filters.seat_id].filter(Boolean))]);
+        const rawFlowOwners = [...new Set([...model.owners, filters.seat_id].filter(Boolean))];
+        const orderedFlowOwners = typeof CompanionOrderStore !== "undefined"
+          ? (() => {
+              CompanionOrderStore.load(zone, workspaceID).catch(() => {});
+              return CompanionOrderStore.sortIds(zone, workspaceID, rawFlowOwners);
+            })()
+          : rawFlowOwners;
+        select("seat_id", orderedFlowOwners);
         select("status", dashKinds);
         if (filters.type || filters.seat_id || filters.status) {
           const resetBtn = add(bar, "md-outlined-button", "dash-filter-reset-btn", t("dashboard.resetFilters", "Reset filters"));

@@ -20,4 +20,9 @@ public final class HostCostGateway implements CostGateway {
     public void loadOrgImpact(String workspaceId, int windowDays, Host.JsonCallback onDone) {
         Host.loadOrgImpact(workspaceId, windowDays, onDone);
     }
+
+    @Override
+    public String sortCompanionIds(String zone, String workspaceId, String seatIdsJson) {
+        return Host.sortCompanionIds(zone, workspaceId, seatIdsJson);
+    }
 }

@@ -15,6 +15,7 @@ import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONBoolean;
 import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONParser;
 import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.CaseState;
@@ -31,6 +32,7 @@ import jsinterop.base.Js;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -717,6 +719,42 @@ public class Cases implements EntryPoint {
     }
 
 
+    static List<JSONObject> sortSeatObjects(List<JSONObject> seats, String curZone, String wsId) {
+        if (seats == null || seats.size() < 2 || Cases.currentGateway == null) return seats;
+        try {
+            Map<String, JSONObject> byId = new LinkedHashMap<>();
+            JSONArray idsArr = new JSONArray();
+            for (JSONObject so : seats) {
+                String sid = str(so, "seat_id").trim();
+                if (!sid.isEmpty() && !byId.containsKey(sid)) {
+                    byId.put(sid, so);
+                    idsArr.set(idsArr.size(), new JSONString(sid));
+                }
+            }
+            if (byId.size() < 2) return seats;
+            String sortedRaw = Cases.currentGateway.sortCompanionIds(curZone == null || curZone.isEmpty() ? "secure" : curZone, wsId == null ? "" : wsId, idsArr.toString());
+            JSONValue parsed = sortedRaw == null || sortedRaw.isEmpty() ? null : JSONParser.parseStrict(sortedRaw);
+            JSONArray sortedArr = parsed == null ? null : parsed.isArray();
+            if (sortedArr == null) return seats;
+            List<JSONObject> ordered = new ArrayList<>();
+            Set<String> seen = new LinkedHashSet<>();
+            for (int i = 0; i < sortedArr.size(); i++) {
+                JSONValue v = sortedArr.get(i);
+                String sid = v != null && v.isString() != null ? v.isString().stringValue() : "";
+                if (!sid.isEmpty() && byId.containsKey(sid) && seen.add(sid)) {
+                    ordered.add(byId.get(sid));
+                }
+            }
+            for (JSONObject so : seats) {
+                String sid = str(so, "seat_id").trim();
+                if (sid.isEmpty() || seen.add(sid)) ordered.add(so);
+            }
+            return ordered;
+        } catch (Exception ignored) {
+            return seats;
+        }
+    }
+
     static List<JSONObject> compatibleSeatsForCase(JSONObject payload, String caseZone) {
         List<JSONObject> compatibleSeats = new ArrayList<>();
         for (JSONValue sv : values(payload, "seats")) {
@@ -724,7 +762,7 @@ public class Cases implements EntryPoint {
             if (so == null) continue;
             if (caseZone.equals(str(so, "zone"))) compatibleSeats.add(so);
         }
-        return compatibleSeats;
+        return sortSeatObjects(compatibleSeats, caseZone, str(payload, "workspace_id"));
     }
 
     static String[] resolveDefaultSeatAndDelegate(List<JSONObject> compatibleSeats, String assignedSeat) {

@@ -193,7 +193,27 @@
       else entry.cases++;
       entry.total++;
     }
-    return Array.from(map.values()).sort((a, b) => b.total - a.total || a.seat.localeCompare(b.seat));
+    const list = Array.from(map.values());
+    if (typeof CompanionOrderStore !== "undefined") {
+      const z = typeof zone !== "undefined" ? zone : "secure";
+      const ws = typeof workspaceID !== "undefined" ? workspaceID : "";
+      CompanionOrderStore.load(z, ws).catch(() => {});
+      const saved = CompanionOrderStore.getScope(z, ws)?.seat_ids || [];
+      if (saved.length > 0) {
+        const rank = new Map();
+        for (let i = 0; i < saved.length; i++) {
+          const sid = saved[i];
+          if (sid && !rank.has(sid)) rank.set(sid, i);
+        }
+        return list.sort((a, b) => {
+          const ra = rank.has(a.seat) ? rank.get(a.seat) : Number.MAX_SAFE_INTEGER;
+          const rb = rank.has(b.seat) ? rank.get(b.seat) : Number.MAX_SAFE_INTEGER;
+          if (ra !== rb) return ra - rb;
+          return b.total - a.total || a.seat.localeCompare(b.seat);
+        });
+      }
+    }
+    return list.sort((a, b) => b.total - a.total || a.seat.localeCompare(b.seat));
   }
 
   function workRoutineSparkline(routine, runsCollection) {
@@ -983,7 +1003,8 @@
         div.className = "work-view-host";
         root.append(div);
       });
-      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]) + JSON.stringify(history._progressivePending || null);
+      const orderSig = typeof CompanionOrderStore !== "undefined" ? JSON.stringify(CompanionOrderStore.getScope(zone, activeWorkspace)?.seat_ids || []) : "";
+      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]) + JSON.stringify(history._progressivePending || null) + orderSig;
       if (host && host.__workVisualSig !== visualSig) {
         const staging = document.createElement("div");
         renderWork(staging, {...route, seatName, seatNames: names, workspaceId: activeWorkspace, scopeKey: cacheScope}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
@@ -1382,8 +1403,14 @@
           for (const r of scoped) if (r.seat) seatIds.add(r.seat);
           const prefillSeat = (isUpdate ? existingRoutine.seat_id : (params.get("seat") || owner || "")).trim();
           if (prefillSeat) seatIds.add(prefillSeat);
+          const orderedSeatIds = typeof CompanionOrderStore !== "undefined"
+            ? (() => {
+                CompanionOrderStore.load(zone, workspaceID).catch(() => {});
+                return CompanionOrderStore.sortIds(zone, workspaceID, Array.from(seatIds));
+              })()
+            : Array.from(seatIds);
           let selectedSeat = prefillSeat;
-          for (const sid of seatIds) {
+          for (const sid of orderedSeatIds) {
             if (!selectedSeat) selectedSeat = sid;
             const opt = add(seatSelect, "md-select-option", "");
             opt.setAttribute("value", sid);
