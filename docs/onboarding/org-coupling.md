@@ -85,13 +85,13 @@ sh verify.sh plugin "$out/1.0.0" 1.0.0
 
 ### #1435 코어 회귀 비교
 
-기준 커밋은 `c04e6ae25bef2ce09357dcc43e86984e56fb1400`다. [테스트 이관표와 측정 절차](../../examples/ext-org-analysis/README.md#1435-테스트-이관)에 따라 Go 1.26.4 darwin/arm64에서 변경된 Go 파일을 원본으로 대체한 overlay와 이관본을 각각 한 번 예열했다. GOMAXPROCS=4, -p 1, -parallel 1, -count=1로 기준과 이관본을 번갈아 두 번 측정했다.
+기준 커밋은 `02ea552e18715f415f747acf426fbb6a92784335`다. [테스트 이관표와 측정 절차](../../examples/ext-org-analysis/README.md#1435-테스트-이관)에 따라 Go 1.26.4 darwin/arm64에서 이관 변경만 되돌린 overlay와 이관본을 각각 한 번 예열했다. GOMAXPROCS=4, -p 1, -parallel 1, -count=1로 기준과 이관본을 번갈아 두 번 측정했다.
 
 | 항목 | 기준 | 이관 후 |
 |---|---|---|
-| cmd·internal 실행 Go 줄 수 | 151,956 | 151,844 |
-| cmd·internal 테스트 Go 줄 수 | 99,356 | 99,502 |
+| cmd·internal 실행 Go 줄 수 | 153,037 | 152,947 |
+| cmd·internal 테스트 Go 줄 수 | 100,020 | 100,279 |
 | app·web 관련 회귀 통과 수 | 매회 15 | 매회 15 |
-| 두 패키지의 Elapsed 합계(초) | 6.489 / 3.339 | 3.619 / 3.172 |
+| 두 패키지의 Elapsed 합계(초) | 2.973 / 2.951 | 2.977 / 2.930 |
 
 위 필터에서는 실패와 건너뜀이 없었다. 이 수치는 호스트 단위 검사에 한정한다. 실제 배포본을 사용하는 일반·race 수명주기 검사는 각각 10개 상태에서 두 공간의 조회 8건이 모두 통과해야 한다.
