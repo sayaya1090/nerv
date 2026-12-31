@@ -27,7 +27,7 @@ function startLoginServer() {
       const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
       if (urlPath === '/auth/options') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ local: true, oidc: true }));
+        res.end(JSON.stringify({ local: true }));
         return;
       }
       if (urlPath.startsWith('/api/')) {

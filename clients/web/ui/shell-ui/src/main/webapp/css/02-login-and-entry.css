@@ -71,7 +71,7 @@
 }
 #login-error:not(:empty) { margin-top: 16px; }
 
-/* CASE-NERV-1446: Local account login & SSO button live in core login CSS (never trapped in lazy bundles) */
+/* CASE-NERV-1446: Local account login lives in core login CSS (never trapped in lazy bundles) */
 #local-login:not([hidden]) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -106,10 +106,5 @@
 }
 #local-error:empty {
   display: none;
-}
-#external-login:not([hidden]) {
-  display: inline-flex;
-  width: 100%;
-  margin-top: 12px;
 }
 }
