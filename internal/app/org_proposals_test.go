@@ -53,7 +53,7 @@ func TestOrgProposals_LifecycleGuardsAndJudgeOptionality(t *testing.T) {
 	}
 
 	// 1. Diagnose WITHOUT Judge & with insufficient samples -> succeeds, records counter-evidence, mutates zero seats
-	diagNoJudge, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analysis: analysisFixture(t, "empty"), Analyze: emptyPairFixture, WorkspaceID: "team",
+	diagNoJudge, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analyze: emptyPairFixture, WorkspaceID: "team",
 		NodeID: "node-1", Zone: zone.Secure, MinSamples: 5, Now: baseTS,
 	})
 	if err != nil {
@@ -67,7 +67,7 @@ func TestOrgProposals_LifecycleGuardsAndJudgeOptionality(t *testing.T) {
 	svc.WithJudges(map[zone.Zone]port.JudgmentProvider{
 		zone.Secure: &stubOrgJudge{err: errors.New("judge offline")},
 	})
-	diagFailJudge, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analysis: analysisFixture(t, "offline"), Analyze: emptyPairFixture, WorkspaceID: "team",
+	diagFailJudge, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analyze: emptyPairFixture, WorkspaceID: "team",
 		NodeID: "node-1", Zone: zone.Secure, Now: baseTS,
 	})
 	if err != nil || diagFailJudge.JudgeUsed || diagFailJudge.JudgeWarning == "" {
@@ -82,7 +82,7 @@ func TestOrgProposals_LifecycleGuardsAndJudgeOptionality(t *testing.T) {
 			IDs:     []string{"ide-integration"},
 		}},
 	})
-	diagWithJudge, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analysis: analysisFixture(t, "judge"), Analyze: emptyPairFixture, WorkspaceID: "team",
+	diagWithJudge, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analyze: emptyPairFixture, WorkspaceID: "team",
 		NodeID: "node-1", Zone: zone.Secure, Now: baseTS,
 	})
 	if err != nil || !diagWithJudge.JudgeUsed || diagWithJudge.DraftProposal == nil {
@@ -261,7 +261,7 @@ func TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession(t *testing.T)
 	addCase("CASE-CORE-1", shaCore1, 4*time.Minute)
 
 	// 1. Per-domain min_samples guard: only 2 cases in ide/integration (< min_samples=3) MUST stay keep.
-	resUnder, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analysis: analysisFixture(t, "under"), Analyze: emptyPairFixture, WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
+	resUnder, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analyze: emptyPairFixture, WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
 	if err != nil {
 		t.Fatalf("DiagnoseOrgOptimization (under domain min_samples): %v", err)
 	}
@@ -271,7 +271,7 @@ func TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession(t *testing.T)
 
 	// 2. Add 3rd isolated ide/integration case WITHOUT contention: low coupling alone MUST NOT trigger seat creation.
 	addCase("CASE-IDE-3", shaIDE3, 6*time.Minute)
-	resNoLoad, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analysis: analysisFixture(t, "idle"), Analyze: emptyPairFixture, WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
+	resNoLoad, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analyze: emptyPairFixture, WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
 	if err != nil {
 		t.Fatalf("DiagnoseOrgOptimization (no contention): %v", err)
 	}
@@ -285,7 +285,7 @@ func TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession(t *testing.T)
 	_, _ = st.AppendCase(ctx, "CASE-IDE-3", ledger.Event{Type: ledger.CellCompleted, Zone: zone.Secure, CaseID: "CASE-IDE-3", TS: baseTS.Add(6*time.Minute + 15*time.Second), Data: attempt1})
 	_, _ = st.AppendCase(ctx, "CASE-IDE-3", ledger.Event{Type: ledger.CellCompleted, Zone: zone.Secure, CaseID: "CASE-IDE-3", TS: baseTS.Add(6*time.Minute + 30*time.Second), Data: attempt2})
 
-	res, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analysis: analysisFixture(t, "split"), Analyze: emptyPairFixture, WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
+	res, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analyze: emptyPairFixture, WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
 	if err != nil {
 		t.Fatalf("DiagnoseOrgOptimization: %v", err)
 	}
@@ -325,7 +325,7 @@ func TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession(t *testing.T)
 	for n := 1; n <= 9; n++ {
 		writeRun(n, "clients/web")
 	}
-	resUnrelatedMagi, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analysis: analysisFixture(t, "unrelated"), Analyze: emptyPairFixture, WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
+	resUnrelatedMagi, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analyze: emptyPairFixture, WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
 	if err != nil || resUnrelatedMagi.RecommendedAction != OrgActionProvisionSeat {
 		t.Fatalf("unrelated clients/web MAGI reuse must not suppress ide/integration split: got %q err=%v", resUnrelatedMagi.RecommendedAction, err)
 	}
@@ -334,7 +334,7 @@ func TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession(t *testing.T)
 	for n := 10; n <= 18; n++ {
 		writeRun(n, "ide/integration")
 	}
-	resSameAreaMagi, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analysis: analysisFixture(t, "reuse"), Analyze: emptyPairFixture, WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
+	resSameAreaMagi, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analyze: emptyPairFixture, WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
 	if err != nil || resSameAreaMagi.RecommendedAction != OrgActionMultiSession {
 		t.Fatalf("same-area ide/integration MAGI reuse should favor multi_session: got %q err=%v", resSameAreaMagi.RecommendedAction, err)
 	}
@@ -373,7 +373,7 @@ func TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession(t *testing.T)
 	svc.WithJudges(map[zone.Zone]port.JudgmentProvider{
 		zone.Secure: &stubOrgJudge{resp: port.Judgment{Verdict: "multi_session", Reason: "Use parallel sessions"}},
 	})
-	resMS, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analysis: analysisFixture(t, "parallel"), Analyze: emptyPairFixture, WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
+	resMS, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analyze: emptyPairFixture, WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
 	if err != nil || resMS.RecommendedAction != OrgActionMultiSession {
 		t.Fatalf("expected RecommendedAction=%q, got %q (err=%v)", OrgActionMultiSession, resMS.RecommendedAction, err)
 	}
