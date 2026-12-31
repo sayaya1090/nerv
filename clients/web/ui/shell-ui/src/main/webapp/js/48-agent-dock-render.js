@@ -980,7 +980,14 @@
     if (!box) return;
     const paged = typeof dockPages !== "undefined" && dockPages.has(dockSeatId);
     if (paged && !dockOpen) return;
-    if (paged) loadDockPage();
+    if (paged) {
+      const pageState = dockPages.get(dockSeatId);
+      if (pageState) {
+        if (typeof bindDockLocalKeysFromIndex === "function") bindDockLocalKeysFromIndex(dockSeatId, pageState);
+        if (typeof sortDockThreadByServerRank === "function") sortDockThreadByServerRank(messages, pageState);
+      }
+      loadDockPage();
+    }
     const seatChanged = dockRenderedSeatId !== dockSeatId;
     dockRenderedSeatId = dockSeatId;
     const shouldStickToBottom = forceBottom || seatChanged || dockPinnedToBottom;
