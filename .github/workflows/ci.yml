@@ -59,7 +59,8 @@ jobs:
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             case "$f" in
-              examples/ext-org-coupling/*|sdk/*|cmd/nerv-plugin/*|cmd/nerv-web/external_plugins.go|\
+              examples/ext-org-coupling/*|scripts/testdata/org-coupling/*|scripts/verify-org-coupling.sh|scripts/check-coupling-absent.py|\
+              sdk/*|cmd/nerv-plugin/*|cmd/nerv-web/external_plugins.go|\
               internal/adapter/pluginruntime/*|internal/app/org_coupling*.go|internal/app/org_proposals.go|\
               internal/adapter/web/org_coupling*.go|internal/adapter/web/org_proposals.go|\
               internal/adapter/web/external_package*.go|internal/adapter/web/package*.go|internal/adapter/web/plugin_versions.go|\
@@ -131,7 +132,7 @@ jobs:
           read -r -a packages <<< "$GO_PACKAGES"
           time go test -race -p 1 -parallel 1 -timeout 20m "${packages[@]}"
 
-  org-coupling:
+  org-coupling-plugin:
     # changes is skipped on workflow_dispatch. Keep release verification independent.
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.coupling == 'true')) }}
     needs: [changes]
@@ -139,20 +140,69 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Prepare locked Playwright and Chromium
-        run: python3 -c 'import runpy; runpy.run_path("clients/web/ui/demo/ci-smoke.py")["prepare"]()'
-      - name: Verify both distributions and exercise one host
-        shell: bash
+        with:
+          sparse-checkout: |
+            cmd/nerv-plugin
+            sdk
+            examples/ext-org-coupling
+      - name: Build public CLI and verify standalone distributions
         run: |
-          out=$(mktemp -d "${RUNNER_TEMP}/org-coupling.XXXXXX")
+          out=$(mktemp -d "${RUNNER_TEMP}/plugin.XXXXXX")
           trap 'rm -rf "$out"' EXIT
           export NERV_PLUGIN_CLI="$out/nerv-plugin"
           go build -o "$NERV_PLUGIN_CLI" ./cmd/nerv-plugin
-          script=examples/ext-org-coupling/verify.sh
-          for version in 1.0.0 1.1.0; do
-            sh "$script" plugin "$out/$version" "$version"
+          sh examples/ext-org-coupling/ci.sh "$out"
+
+  org-coupling-host:
+    # changes is skipped on workflow_dispatch. Keep release verification independent.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.coupling == 'true')) }}
+    # The race-instrumented WASI worker shares the production 2s deadline.
+    # Keep local compilation and browser workloads out of its timing window.
+    needs: [changes, org-coupling-plugin, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
+    runs-on: [self-hosted, nerv-local]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/examples/ext-org-coupling/
+      - name: Start clean core and verify pinned releases on one host
+        run: |
+          out=$(mktemp -d "${RUNNER_TEMP}/host.XXXXXX")
+          cleanup_host() {
+            if [ -d "$out/pins" ]; then
+              mv "$out/pins" scripts/testdata/org-coupling || return 1
+            fi
+            rm -rf "$out"
+          }
+          trap cleanup_host EXIT
+          test ! -e examples/ext-org-coupling
+          mv scripts/testdata/org-coupling "$out/pins"
+          go build -o "$out/nerv" ./cmd/nerv
+          go build -o "$out/nerv-web" ./cmd/nerv-web
+          python3 scripts/check-coupling-absent.py "$out/nerv-web"
+          go test -race -count=1 -p 1 -parallel 1 -v -run '^(TestCouplingContract|TestCasesListSlimsArchivedCasesAndPreservesDetailView|TestOrgOptimizationHTTP_InboxIntegrationAndRBAC)$' ./internal/adapter/web >"$out/absent.log" 2>&1 || { cat "$out/absent.log"; exit 1; }
+          cat "$out/absent.log"
+          for name in TestCouplingContract TestCasesListSlimsArchivedCasesAndPreservesDetailView TestOrgOptimizationHTTP_InboxIntegrationAndRBAC; do
+            grep -q "^--- PASS: $name " "$out/absent.log"
           done
-          sh "$script" integration "$out"
+          mv "$out/pins" scripts/testdata/org-coupling
+          sh scripts/verify-org-coupling.sh "$out/releases"
+
+  org-coupling:
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.coupling == 'true') }}
+    needs: [changes, org-coupling-plugin, org-coupling-host]
+    runs-on: [self-hosted, nerv-local]
+    steps:
+      - name: Require both checks including on release dispatch
+        env:
+          PLUGIN: ${{ needs.org-coupling-plugin.result }}
+          HOST: ${{ needs.org-coupling-host.result }}
+        run: |
+          echo "plugin=$PLUGIN host=$HOST"
+          test "$PLUGIN:$HOST" = success:success
 
   pr-ui-test:
     if: github.event_name == 'pull_request' && needs.changes.outputs.ui == 'true'
