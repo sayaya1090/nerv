@@ -190,6 +190,9 @@ func ClassifyRepoArea(relPath string, boundaries []string) string {
 // ComputeOrgCoupling computes deterministic directional co-change coupling, seat load,
 // wait-time separation, handoffs, and scoped usage without invoking any LLM.
 func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (OrgCouplingSnapshot, error) {
+	if q.Analyze == nil || q.Zone != zone.Secure || strings.TrimSpace(q.WorkspaceID) == "" {
+		return OrgCouplingSnapshot{}, ErrCapabilityDenied
+	}
 	return s.computeOrgCoupling(ctx, q, false)
 }
 
@@ -275,10 +278,7 @@ func (s *Service) computeOrgCoupling(ctx context.Context, q OrgCouplingQuery, do
 		scopedRepos = append(scopedRepos, rid)
 	}
 	slices.Sort(scopedRepos)
-	if q.Analyze != nil {
-		if !wsScoped || q.Zone != zone.Secure {
-			return OrgCouplingSnapshot{}, ErrCapabilityDenied
-		}
+	if !domainsOnly {
 		_, ok := wsCopy[wsID]
 		if !ok {
 			return OrgCouplingSnapshot{}, ErrCapabilityDenied
@@ -412,7 +412,7 @@ func (s *Service) computeOrgCoupling(ctx context.Context, q OrgCouplingQuery, do
 	s.cfgMu.RLock()
 	connsCopy := make(map[string]port.ExternalConnector, len(s.connectors))
 	for k, v := range s.connectors {
-		if q.Analyze == nil || slices.Contains(wsCopy[wsID].Connectors, k) {
+		if domainsOnly || slices.Contains(wsCopy[wsID].Connectors, k) {
 			connsCopy[k] = v
 		}
 	}
@@ -471,12 +471,12 @@ func (s *Service) computeOrgCoupling(ctx context.Context, q OrgCouplingQuery, do
 	for _, cid := range caseIDs {
 		c, evs, loadErr := s.LoadCaseWithEvents(ctx, cid)
 		if loadErr != nil {
-			if q.Analyze != nil {
+			if !domainsOnly {
 				return OrgCouplingSnapshot{}, fmt.Errorf("coupling projection unavailable")
 			}
 			continue
 		}
-		if (q.Analyze != nil || q.Zone == zone.Open) && c.Zone != q.Zone {
+		if (!domainsOnly || q.Zone == zone.Open) && c.Zone != q.Zone {
 			continue
 		}
 		if wsID != "" && strings.TrimSpace(c.WorkspaceID) != wsID {
@@ -774,7 +774,7 @@ func (s *Service) computeOrgCoupling(ctx context.Context, q OrgCouplingQuery, do
 
 		resolvePRFiles := func(connectorName, repoHint string, prNum int, mergeSHA string) (int, bool) {
 			rid := resolveCaseRepoID(repoHint, caseRepos, reposCopy)
-			if q.Analyze != nil && (rid == "" || repoHint != "" && repoHint != rid && !strings.HasSuffix(repoHint, "/"+rid)) {
+			if !domainsOnly && (rid == "" || repoHint != "" && repoHint != rid && !strings.HasSuffix(repoHint, "/"+rid)) {
 				return 0, false
 			}
 			repoPath := ""
@@ -973,14 +973,12 @@ func (s *Service) computeOrgCoupling(ctx context.Context, q OrgCouplingQuery, do
 	if domainsOnly {
 		return OrgCouplingSnapshot{Domains: domains}, nil
 	}
-	var pairs []OrgCouplingPair
-	if q.Analyze != nil {
-		pairs, err = q.Analyze(ctx, domains)
-		if err != nil {
-			return OrgCouplingSnapshot{}, err
-		}
-	} else {
-		pairs = localOrgPairs(domainCases)
+	pairs, err := q.Analyze(ctx, domains)
+	if err != nil {
+		return OrgCouplingSnapshot{}, err
+	}
+	if pairs == nil {
+		return OrgCouplingSnapshot{}, fmt.Errorf("missing coupling analysis")
 	}
 
 	seatRows := make([]OrgSeatLoadRow, 0, len(seatAccs))
@@ -1258,62 +1256,3 @@ func sortedKeys(m map[string]bool) []string {
 
 // OrgPairAnalyzer receives confirmed domain membership after scope filtering.
 type OrgPairAnalyzer func(context.Context, []OrgDomainSummary) ([]OrgCouplingPair, error)
-
-// Preserve direct, node and open-zone callers outside the secure workspace contract.
-func localOrgPairs(domainCases map[string]map[string]bool) []OrgCouplingPair {
-	byCase := map[string][]string{}
-	for domain, cases := range domainCases {
-		for id := range cases {
-			byCase[id] = append(byCase[id], domain)
-		}
-	}
-	pairCases := map[[2]string]map[string]bool{}
-	for cid, domains := range byCase {
-		slices.Sort(domains)
-		for i, a := range domains {
-			for _, b := range domains[i+1:] {
-				k := [2]string{a, b}
-				if pairCases[k] == nil {
-					pairCases[k] = map[string]bool{}
-				}
-				pairCases[k][cid] = true
-			}
-		}
-	}
-	pairs := make([]OrgCouplingPair, 0, len(pairCases))
-	for k, cset := range pairCases {
-		nA := len(domainCases[k[0]])
-		nB := len(domainCases[k[1]])
-		nAB := len(cset)
-		var fromTo, toFrom *float64
-		if nA > 0 {
-			r := float64(nAB) / float64(nA)
-			fromTo = &r
-		}
-		if nB > 0 {
-			r := float64(nAB) / float64(nB)
-			toFrom = &r
-		}
-		pairs = append(pairs, OrgCouplingPair{
-			FromDomain:    k[0],
-			ToDomain:      k[1],
-			FromCount:     nA,
-			ToCount:       nB,
-			CoChangeCount: nAB,
-			FromToRatio:   fromTo,
-			ToFromRatio:   toFrom,
-			CaseRefs:      sortedKeys(cset),
-		})
-	}
-	slices.SortFunc(pairs, func(a, b OrgCouplingPair) int {
-		if a.CoChangeCount != b.CoChangeCount {
-			return b.CoChangeCount - a.CoChangeCount
-		}
-		if c := strings.Compare(a.FromDomain, b.FromDomain); c != 0 {
-			return c
-		}
-		return strings.Compare(a.ToDomain, b.ToDomain)
-	})
-
-	return pairs
-}

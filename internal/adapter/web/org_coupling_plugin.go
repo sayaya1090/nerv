@@ -12,9 +12,22 @@ import (
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
+	"github.com/sayaya1090/nerv/sdk/pluginmanifest"
 )
 
-const couplingID = "ext-org-coupling"
+func (p registeredPackage) providesCoupling() bool {
+	return p.external != nil && slices.Contains(p.external.manifest.Permissions, pluginmanifest.CouplingRead)
+}
+func (s *Server) couplingProvider(r *http.Request, scope port.FeatureScope) (registeredPackage, string) {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	for id, p := range s.packages {
+		if p.providesCoupling() {
+			return s.packageAccessLocked(r, scope, id)
+		}
+	}
+	return registeredPackage{}, ""
+}
 
 var errAnalysis = errors.New("coupling analysis unavailable")
 
@@ -106,7 +119,8 @@ func decodeCoupling(raw []byte, domains []app.OrgDomainSummary, input couplingPr
 	if expected != 0 {
 		return nil, errAnalysis
 	}
-	slices.SortFunc(pairs, func(a, b app.OrgCouplingPair) int {
+	// Order is part of the provider contract. Reject malformed output instead of repairing it.
+	if !slices.IsSortedFunc(pairs, func(a, b app.OrgCouplingPair) int {
 		if a.CoChangeCount != b.CoChangeCount {
 			return b.CoChangeCount - a.CoChangeCount
 		}
@@ -114,7 +128,9 @@ func decodeCoupling(raw []byte, domains []app.OrgDomainSummary, input couplingPr
 			return n
 		}
 		return strings.Compare(a.ToDomain, b.ToDomain)
-	})
+	}) {
+		return nil, errAnalysis
+	}
 	return pairs, nil
 }
 
@@ -132,17 +148,18 @@ func couplingError(w http.ResponseWriter, err error) bool {
 
 func (s *Server) couplingForRequest(w http.ResponseWriter, r *http.Request, z zone.Zone, ws string) (app.OrgPairAnalyzer, func() bool) {
 	if z != zone.Secure || ws == "" {
-		return nil, func() bool { return true }
+		couplingError(w, app.ErrCapabilityDenied)
+		return nil, nil
 	}
 	scope := port.FeatureScope{Node: s.settingsNode(), Zone: z, Workspace: ws}
-	p, rev := s.packageAccess(r, scope, couplingID)
+	p, rev := s.couplingProvider(r, scope)
 	if rev == "" || p.external == nil || !s.executionAllowed(z, ws, port.RepositoryAccess) {
 		couplingError(w, app.ErrCapabilityDenied)
 		return nil, nil
 	}
 	// Diagnosis can run a judge after analysis. Recheck before returning its result.
 	return s.couplingAnalyzer(r, scope, p, rev), func() bool {
-		current, revision := s.packageAccess(r, scope, couplingID)
+		current, revision := s.packageAccess(r, scope, p.descriptor.ID)
 		if current.external != p.external || revision != rev || !s.executionAllowed(z, ws, port.RepositoryAccess) {
 			couplingError(w, app.ErrCapabilityDenied)
 			return false
@@ -161,7 +178,7 @@ func (s *Server) couplingAnalyzer(r *http.Request, scope port.FeatureScope, p re
 		}
 		data, status, _ := s.runExternal(r.WithContext(ctx), scope, p, rev, "read", projection)
 		defer func() {
-			log.Printf("analysis plugin=%s version=%s workspace=%q status=%d", couplingID, p.descriptor.Version, scope.Workspace, status)
+			log.Printf("analysis plugin=%s version=%s workspace=%q status=%d", p.descriptor.ID, p.descriptor.Version, scope.Workspace, status)
 		}()
 		if status == 403 {
 			return nil, app.ErrCapabilityDenied
@@ -173,7 +190,7 @@ func (s *Server) couplingAnalyzer(r *http.Request, scope port.FeatureScope, p re
 		if err != nil {
 			status = 503
 		}
-		if _, current := s.packageAccess(r, scope, couplingID); current != rev || ctx.Err() != nil || !s.executionAllowed(scope.Zone, scope.Workspace, port.RepositoryAccess) {
+		if _, current := s.packageAccess(r, scope, p.descriptor.ID); current != rev || ctx.Err() != nil || !s.executionAllowed(scope.Zone, scope.Workspace, port.RepositoryAccess) {
 			status = 403
 			return nil, app.ErrCapabilityDenied
 		}

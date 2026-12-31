@@ -1,10 +1,33 @@
 // Run against the frame extracted from a locally built distribution.
-const {chromium} = require("../../clients/web/ui/test/node_modules/playwright");
+const path = require("node:path");
+const {spawnSync} = require("node:child_process");
+const {chromium} = require(require.resolve("playwright", {paths: [__dirname, path.resolve(__dirname, "../../clients/web/ui/test")]}));
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
 
 (async () => {
-  const html = fs.readFileSync(process.argv[2], "utf8");
+  const root = process.argv[2];
+  const html = fs.readFileSync(path.join(root,"frame.html"), "utf8");
+  const manifest = JSON.parse(fs.readFileSync(path.join(root,"dist/manifest.json")));
+  const analyze = domains => {
+    const proc = spawnSync(process.execPath, [path.join(__dirname, "wasi-host.cjs"),path.join(root,"server.wasm")], {
+      input: JSON.stringify({contract_version:1,id:manifest.id,version:manifest.version,
+        operation:"read",workspace:{id:"qa",name:"Independent host"},
+        grants:["workspace.read","org.coupling.read"],payload:{v:1,domains}}),
+      encoding:"utf8", timeout:10000
+    });
+    assert.equal(proc.status,0,proc.stderr);
+    const {contract_version, data, writes} = JSON.parse(proc.stdout);
+    assert.equal(contract_version,1);
+    assert.equal(writes,undefined);
+    assert.equal(data.v,1);
+    return data.pairs;
+  };
+  assert.deepEqual(analyze([]),[]);
+  const pairs = analyze([[0,1],[0]]);
+  assert.deepEqual(pairs,[{a:0,b:1,cases:[0],ab:.5,ba:1}]);
+  console.log("PASS independent WASI host",manifest.version);
+
   const browser = await chromium.launch();
   try {
     for (const width of [360,1440]) for (const lang of ["ko","en"]) {
@@ -32,7 +55,8 @@ const assert = require("node:assert/strict");
       await view.getByText(lang==="ko"?/확정 변경 이력/:/No confirmed/).waitFor();
       const name = "repo:"+"domain".repeat(18);
       await connect({...empty,confirmed_case_samples:2,domains:[{domain_id:name,case_count:2},{domain_id:"b",case_count:1}],
-        coupling_pairs:[{from_domain:name,to_domain:"b",from_to_ratio:.5,to_from_ratio:1,co_change_count:1}]});
+        coupling_pairs:pairs.map(p=>({from_domain:[name,"b"][p.a],to_domain:[name,"b"][p.b],
+          from_to_ratio:p.ab,to_from_ratio:p.ba,co_change_count:p.cases.length}))});
       await view.getByText("50%",{exact:true}).waitFor();
       const summary = view.locator("summary");
       await summary.focus();

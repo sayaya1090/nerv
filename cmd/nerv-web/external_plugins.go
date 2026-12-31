@@ -20,6 +20,7 @@ import (
 
 // Trusted host input, kept separate from publisher-controlled dist directories.
 type releasePin struct {
+	Projection   string            `json:"projection,omitempty"`
 	ID           string            `json:"id"`
 	Source       string            `json:"source"`
 	Version      string            `json:"version"`
@@ -68,7 +69,7 @@ func (p releasePin) load(ctx context.Context, s *web.Server) error {
 	if err != nil {
 		return err
 	}
-	return s.LoadExternal(ctx, pluginmanifest.Pin{ID: p.ID, Source: p.Source, KeyID: p.KeyID, PublicKey: p.PublicKey}, p.Version, raw, sig, bundle)
+	return s.LoadExternal(ctx, pluginmanifest.Pin{Projection: p.Projection, ID: p.ID, Source: p.Source, KeyID: p.KeyID, PublicKey: p.PublicKey}, p.Version, raw, sig, bundle)
 }
 
 type releaseSet map[string]releasePin
@@ -100,7 +101,7 @@ func readPins(path string) (releaseSet, error) {
 func (loaded releaseSet) sync(ctx context.Context, s *web.Server, want releaseSet) {
 	for id, old := range loaded {
 		p, ok := want[id]
-		if !ok || p.ManifestHash != old.ManifestHash || p.Version != old.Version || p.Source != old.Source || p.KeyID != old.KeyID || !bytes.Equal(p.PublicKey, old.PublicKey) || p.Directory != old.Directory {
+		if !ok || p.Projection != old.Projection || p.ManifestHash != old.ManifestHash || p.Version != old.Version || p.Source != old.Source || p.KeyID != old.KeyID || !bytes.Equal(p.PublicKey, old.PublicKey) || p.Directory != old.Directory {
 			s.UnloadExternal(old.ID, old.Version)
 			delete(loaded, id)
 		}
