@@ -106,6 +106,17 @@ connectPlugin(window, document.getElementById("root"), {id: "ext-org-analysis", 
         assert.ok(await view.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth + 1),
           `overflow on impact ${width} ${lang}`);
 
+        const cells = await view.locator(".compare-grid > *").evaluateAll(nodes =>
+          nodes.map(el => ({x: el.getBoundingClientRect().left, text: el.textContent})));
+        assert.equal(cells[5].text, "5");
+        assert.equal(cells[6].text, "6");
+        assert.ok(cells[0].x < cells[1].x && cells[1].x < cells[2].x && cells[2].x < cells[3].x,
+          `comparison headings must be in four columns at ${width} ${lang}`);
+        for (let i = 4; i < cells.length; i++) {
+          assert.ok(Math.abs(cells[i].x - cells[i % 4].x) < 1,
+            `comparison cell ${i} must align with its heading at ${width} ${lang}`);
+        }
+
         // 3. Insufficient samples state
         await connect({
           v: 1,

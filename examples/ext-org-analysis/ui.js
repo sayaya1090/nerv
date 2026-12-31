@@ -227,7 +227,7 @@ async function mount(root, {read, t, onCleanup}) {
     ul { margin: .5rem 0 0; padding-left: 1.2rem; font-size: .88rem; }
     li { margin-block: .3rem; }
     @media (max-width: 480px) {
-      .compare-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+      .compare-grid { column-gap: .35rem; overflow-wrap: anywhere; }
     }
   `);
 
