@@ -1,0 +1,25 @@
+package main
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestPairs(t *testing.T) {
+	for input, want := range map[string]string{
+		`{"v":1,"domains":[]}`:          `{"v":1,"pairs":[]}`,
+		`{"v":1,"domains":[[0],[1]]}`:   `{"v":1,"pairs":[]}`,
+		`{"v":1,"domains":[[0,1],[0]]}`: `{"v":1,"pairs":[{"a":0,"b":1,"cases":[0],"ab":0.5,"ba":1}]}`,
+	} {
+		out, err := read(nil, []byte(input))
+		raw, _ := json.Marshal(out)
+		if err != nil || string(raw) != want {
+			t.Fatal(input, string(raw), err)
+		}
+	}
+	for _, bad := range []string{`{}`, `{"v":2,"domains":[]}`, `{"v":1,"domains":[[0,0]]}`} {
+		if _, err := read(nil, []byte(bad)); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}

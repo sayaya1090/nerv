@@ -1075,14 +1075,25 @@ func (s *Server) handleTelemetryOrgCoupling(w http.ResponseWriter, r *http.Reque
 		}
 		windowDays = n
 	}
+	analyzer, stillAllowed := s.couplingForRequest(w, r, z, wsID)
+	if stillAllowed == nil {
+		return
+	}
 	snap, err := s.svc.ComputeOrgCoupling(r.Context(), app.OrgCouplingQuery{
+		Analyze:     analyzer,
 		Zone:        z,
 		WorkspaceID: wsID,
 		RepoIDs:     repoIDs,
 		WindowDays:  windowDays,
 	})
 	if err != nil {
+		if couplingError(w, err) {
+			return
+		}
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !stillAllowed() {
 		return
 	}
 	writeNoStoreJSON(w, http.StatusOK, snap)

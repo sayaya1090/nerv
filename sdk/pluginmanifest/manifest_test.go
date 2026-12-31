@@ -149,3 +149,29 @@ func TestArtifactSize(t *testing.T) {
 		}
 	}
 }
+
+func TestCouplingProjectionGrant(t *testing.T) {
+	m, err := Parse(example(t, "json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.ID = "ext-org-coupling"
+	m.Permissions = []string{"workspace.read", "org.coupling.read"}
+	if !validAccess(m) {
+		t.Fatal("workspace projection refused")
+	}
+	for name, change := range map[string]func(*Manifest){
+		"other":        func(v *Manifest) { v.ID = "ext-other" },
+		"node":         func(v *Manifest) { v.Installation = "node" },
+		"schema":       func(v *Manifest) { v.DataVersion = 2 },
+		"case":         func(v *Manifest) { v.Permissions = append(v.Permissions, "case.read") },
+		"write":        func(v *Manifest) { v.Extensions = append(v.Extensions, "api.command") },
+		"no workspace": func(v *Manifest) { v.Permissions = v.Permissions[1:] },
+	} {
+		v := m
+		change(&v)
+		if validAccess(v) {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
