@@ -42,4 +42,5 @@ public final class HostReleasesGateway implements ReleasesGateway {
     @Override public void updateReleasePlan(String releaseId, String patchJson, String projectId, Host.JsonCallback done) { Host.updateReleasePlan(releaseId, patchJson, projectId, done); }
     @Override public void uploadMilestoneAttachment(String releaseId, String milestoneId, Object file, Host.JsonCallback onDone) { Host.uploadMilestoneAttachment(releaseId, milestoneId, file, onDone); }
     @Override public void validateProject(String projectId, Host.JsonCallback onResult) { Host.validateProject(projectId, onResult); }
+    @Override public String sortCompanionIds(String zone, String workspaceId, String seatIdsJson) { return Host.sortCompanionIds(zone, workspaceId, seatIdsJson); }
 }

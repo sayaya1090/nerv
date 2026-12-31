@@ -12940,7 +12940,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           else input.onchange = onSelectChange;
         }
         select("type", ["case", "routine"]);
-        select("seat_id", [...new Set([...model.owners, filters.seat_id].filter(Boolean))]);
+        const rawFlowOwners = [...new Set([...model.owners, filters.seat_id].filter(Boolean))];
+        const orderedFlowOwners = typeof CompanionOrderStore !== "undefined"
+          ? (() => {
+              CompanionOrderStore.load(zone, workspaceID).catch(() => {});
+              return CompanionOrderStore.sortIds(zone, workspaceID, rawFlowOwners);
+            })()
+          : rawFlowOwners;
+        select("seat_id", orderedFlowOwners);
         select("status", dashKinds);
         if (filters.type || filters.seat_id || filters.status) {
           const resetBtn = add(bar, "md-outlined-button", "dash-filter-reset-btn", t("dashboard.resetFilters", "Reset filters"));
@@ -13541,7 +13548,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       else entry.cases++;
       entry.total++;
     }
-    return Array.from(map.values()).sort((a, b) => b.total - a.total || a.seat.localeCompare(b.seat));
+    const list = Array.from(map.values());
+    if (typeof CompanionOrderStore !== "undefined") {
+      const z = typeof zone !== "undefined" ? zone : "secure";
+      const ws = typeof workspaceID !== "undefined" ? workspaceID : "";
+      CompanionOrderStore.load(z, ws).catch(() => {});
+      const saved = CompanionOrderStore.getScope(z, ws)?.seat_ids || [];
+      if (saved.length > 0) {
+        const rank = new Map();
+        for (let i = 0; i < saved.length; i++) {
+          const sid = saved[i];
+          if (sid && !rank.has(sid)) rank.set(sid, i);
+        }
+        return list.sort((a, b) => {
+          const ra = rank.has(a.seat) ? rank.get(a.seat) : Number.MAX_SAFE_INTEGER;
+          const rb = rank.has(b.seat) ? rank.get(b.seat) : Number.MAX_SAFE_INTEGER;
+          if (ra !== rb) return ra - rb;
+          return b.total - a.total || a.seat.localeCompare(b.seat);
+        });
+      }
+    }
+    return list.sort((a, b) => b.total - a.total || a.seat.localeCompare(b.seat));
   }
 
   function workRoutineSparkline(routine, runsCollection) {
@@ -14730,8 +14757,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           for (const r of scoped) if (r.seat) seatIds.add(r.seat);
           const prefillSeat = (isUpdate ? existingRoutine.seat_id : (params.get("seat") || owner || "")).trim();
           if (prefillSeat) seatIds.add(prefillSeat);
+          const orderedSeatIds = typeof CompanionOrderStore !== "undefined"
+            ? (() => {
+                CompanionOrderStore.load(zone, workspaceID).catch(() => {});
+                return CompanionOrderStore.sortIds(zone, workspaceID, Array.from(seatIds));
+              })()
+            : Array.from(seatIds);
           let selectedSeat = prefillSeat;
-          for (const sid of seatIds) {
+          for (const sid of orderedSeatIds) {
             if (!selectedSeat) selectedSeat = sid;
             const opt = add(seatSelect, "md-select-option", "");
             opt.setAttribute("value", sid);
@@ -33222,7 +33255,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     sortCompanionIds: (z, ws, idsJson) => {
       let ids = [];
       try { ids = JSON.parse(idsJson || "[]"); } catch (_) {}
-      return JSON.stringify(CompanionOrderStore.sortIds(z || zone, (ws == null || ws === "") ? workspaceID : ws, ids));
+      const effZ = z || zone;
+      const effWs = (ws == null || ws === "") ? workspaceID : ws;
+      CompanionOrderStore.load(effZ, effWs).catch(() => {});
+      return JSON.stringify(CompanionOrderStore.sortIds(effZ, effWs, ids));
     },
     reorderCompanionIds: (z, ws, allJson, visJson, movedId, targetOrDelta) => {
       let all = [], vis = [];
@@ -33235,6 +33271,33 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (typeof cb !== "function") return;
       const unsub = CompanionOrderStore.subscribe(() => { try { cb(); } catch (_) {} });
       if (typeof onPageCleanup === "function") onPageCleanup(unsub);
+    }
+  });
+  // CASE-NERV-1502: Global companion order sync — when async load finishes or order changes,
+  // re-render the active view if no form edit or progressive load is active so every screen reflects saved order.
+  let lastCompanionOrderSig = "";
+  let hadCustomCompanionOrder = false;
+  CompanionOrderStore.subscribe((st) => {
+    if (!st || !st.loaded) return;
+    const effWs = String(workspaceID || "").trim();
+    if (st.zone !== zone || st.workspaceId !== effWs) return;
+    const ids = Array.isArray(st.seat_ids) ? st.seat_ids : [];
+    const sig = st.key + ":" + ids.join(",") + ":" + (st.revision || "");
+    if (sig === lastCompanionOrderSig) return;
+    const hadCustom = hadCustomCompanionOrder;
+    const hasCustom = ids.length > 0;
+    lastCompanionOrderSig = sig;
+    hadCustomCompanionOrder = hasCustom;
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      try { window.dispatchEvent(new CustomEvent("nerv:companion-order-changed", { detail: { zone: st.zone, workspaceId: st.workspaceId, seat_ids: ids } })); } catch (_) {}
+    }
+    if (!hasCustom && !hadCustom) return;
+    if (typeof document !== "undefined" && document.querySelector?.('[data-work-loading="true"], [data-work-loading-partial="true"], [data-progressive-shell]')) return;
+    if (typeof render === "function" && typeof hasActiveFormInteractionInView === "function" && !hasActiveFormInteractionInView()) {
+      const curPath = typeof appPath === "function" ? appPath() : "";
+      if (curPath && !curPath.startsWith("/companions") && !curPath.startsWith("/agents") && !curPath.startsWith("/dashboard")) {
+        try { render({ refreshing: false }); } catch (_) {}
+      }
     }
   });
   window.__nervRenderMarkdown = renderMarkdown;

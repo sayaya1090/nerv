@@ -1212,7 +1212,10 @@
     sortCompanionIds: (z, ws, idsJson) => {
       let ids = [];
       try { ids = JSON.parse(idsJson || "[]"); } catch (_) {}
-      return JSON.stringify(CompanionOrderStore.sortIds(z || zone, (ws == null || ws === "") ? workspaceID : ws, ids));
+      const effZ = z || zone;
+      const effWs = (ws == null || ws === "") ? workspaceID : ws;
+      CompanionOrderStore.load(effZ, effWs).catch(() => {});
+      return JSON.stringify(CompanionOrderStore.sortIds(effZ, effWs, ids));
     },
     reorderCompanionIds: (z, ws, allJson, visJson, movedId, targetOrDelta) => {
       let all = [], vis = [];
@@ -1225,6 +1228,33 @@
       if (typeof cb !== "function") return;
       const unsub = CompanionOrderStore.subscribe(() => { try { cb(); } catch (_) {} });
       if (typeof onPageCleanup === "function") onPageCleanup(unsub);
+    }
+  });
+  // CASE-NERV-1502: Global companion order sync — when async load finishes or order changes,
+  // re-render the active view if no form edit or progressive load is active so every screen reflects saved order.
+  let lastCompanionOrderSig = "";
+  let hadCustomCompanionOrder = false;
+  CompanionOrderStore.subscribe((st) => {
+    if (!st || !st.loaded) return;
+    const effWs = String(workspaceID || "").trim();
+    if (st.zone !== zone || st.workspaceId !== effWs) return;
+    const ids = Array.isArray(st.seat_ids) ? st.seat_ids : [];
+    const sig = st.key + ":" + ids.join(",") + ":" + (st.revision || "");
+    if (sig === lastCompanionOrderSig) return;
+    const hadCustom = hadCustomCompanionOrder;
+    const hasCustom = ids.length > 0;
+    lastCompanionOrderSig = sig;
+    hadCustomCompanionOrder = hasCustom;
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      try { window.dispatchEvent(new CustomEvent("nerv:companion-order-changed", { detail: { zone: st.zone, workspaceId: st.workspaceId, seat_ids: ids } })); } catch (_) {}
+    }
+    if (!hasCustom && !hadCustom) return;
+    if (typeof document !== "undefined" && document.querySelector?.('[data-work-loading="true"], [data-work-loading-partial="true"], [data-progressive-shell]')) return;
+    if (typeof render === "function" && typeof hasActiveFormInteractionInView === "function" && !hasActiveFormInteractionInView()) {
+      const curPath = typeof appPath === "function" ? appPath() : "";
+      if (curPath && !curPath.startsWith("/companions") && !curPath.startsWith("/agents") && !curPath.startsWith("/dashboard")) {
+        try { render({ refreshing: false }); } catch (_) {}
+      }
     }
   });
   window.__nervRenderMarkdown = renderMarkdown;

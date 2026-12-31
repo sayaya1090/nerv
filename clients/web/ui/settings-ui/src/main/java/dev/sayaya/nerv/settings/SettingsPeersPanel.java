@@ -221,6 +221,40 @@ final class SettingsPeersPanel {
                 peers.add(p);
             }
             List<JSONValue> seatList = values(data, "seats");
+            if (seatList.size() > 1 && Settings.currentGateway != null) {
+                try {
+                    java.util.Map<String, JSONValue> byId = new java.util.LinkedHashMap<>();
+                    com.google.gwt.json.client.JSONArray arr = new com.google.gwt.json.client.JSONArray();
+                    for (JSONValue sv : seatList) {
+                        JSONObject so = sv == null ? null : sv.isObject();
+                        String sid = so == null ? "" : str(so, "seat_id").trim();
+                        if (!sid.isEmpty() && !byId.containsKey(sid)) {
+                            byId.put(sid, sv);
+                            arr.set(arr.size(), new JSONString(sid));
+                        }
+                    }
+                    String curZone = Settings.currentGateway.currentZone();
+                    if (curZone == null || curZone.isEmpty()) curZone = "secure";
+                    String sortedRaw = Settings.currentGateway.sortCompanionIds(curZone, wsFilter == null ? "" : wsFilter, arr.toString());
+                    JSONValue parsed = sortedRaw == null || sortedRaw.isEmpty() ? null : com.google.gwt.json.client.JSONParser.parseStrict(sortedRaw);
+                    com.google.gwt.json.client.JSONArray sArr = parsed == null ? null : parsed.isArray();
+                    if (sArr != null) {
+                        List<JSONValue> ordered = new ArrayList<>();
+                        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+                        for (int i = 0; i < sArr.size(); i++) {
+                            JSONValue v = sArr.get(i);
+                            String sid = v != null && v.isString() != null ? v.isString().stringValue() : "";
+                            if (!sid.isEmpty() && byId.containsKey(sid) && seen.add(sid)) ordered.add(byId.get(sid));
+                        }
+                        for (JSONValue sv : seatList) {
+                            JSONObject so = sv == null ? null : sv.isObject();
+                            String sid = so == null ? "" : str(so, "seat_id").trim();
+                            if (sid.isEmpty() || seen.add(sid)) ordered.add(sv);
+                        }
+                        seatList = ordered;
+                    }
+                } catch (Exception ignored) {}
+            }
             if (peers.isEmpty()) {
                 add(listWrap, "p", isScoped
                         ? Labels.t("settings.peersEmptyWorkspace", "이 워크스페이스에 연결된 원격 노드가 없습니다.")

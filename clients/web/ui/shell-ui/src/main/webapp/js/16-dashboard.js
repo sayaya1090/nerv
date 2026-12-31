@@ -1658,7 +1658,14 @@
           else input.onchange = onSelectChange;
         }
         select("type", ["case", "routine"]);
-        select("seat_id", [...new Set([...model.owners, filters.seat_id].filter(Boolean))]);
+        const rawFlowOwners = [...new Set([...model.owners, filters.seat_id].filter(Boolean))];
+        const orderedFlowOwners = typeof CompanionOrderStore !== "undefined"
+          ? (() => {
+              CompanionOrderStore.load(zone, workspaceID).catch(() => {});
+              return CompanionOrderStore.sortIds(zone, workspaceID, rawFlowOwners);
+            })()
+          : rawFlowOwners;
+        select("seat_id", orderedFlowOwners);
         select("status", dashKinds);
         if (filters.type || filters.seat_id || filters.status) {
           const resetBtn = add(bar, "md-outlined-button", "dash-filter-reset-btn", t("dashboard.resetFilters", "Reset filters"));
