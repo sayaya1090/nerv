@@ -66,6 +66,10 @@ func executeFailureTriage(s *Server, ctx context.Context, card *caseflow.Decisio
 	}
 	if triageRes.CreatedCaseID != "" {
 		resp["created_case_id"] = triageRes.CreatedCaseID
+		if triageErr != nil {
+			resp["action_error"] = triageErr.Error()
+			return
+		}
 		if seatID, started := s.startAutoInvestigationWithTarget(triageRes.CreatedCaseID, targetSeat, targetSess); seatID != "" {
 			resp["assigned_seat"] = seatID
 			resp["auto_investigating"] = started
