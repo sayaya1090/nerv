@@ -89,3 +89,51 @@ func TestAnalysisRejectsInventedMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestAnalysisRequiredResponseFields(t *testing.T) {
+	impact := org.Request{V: 1, Kind: "impact", Impact: &org.ImpactInput{Before: []org.Observation{}, After: []org.Observation{}, MinSamples: 3}}
+	diagnosis := org.Request{V: 1, Kind: "diagnosis", Diagnosis: &org.DiagnosisInput{Seats: []org.OrgSeatLoadRow{{SeatID: "@00000000@"}}}}
+	x := org.Impact{Verdict: "inconclusive", Recommendation: "review_keep_or_reassign", Summary: "low sample", Confounders: []org.OrgImpactConfounder{}}
+	data, err := json.Marshal(org.Result{V: 1, Kind: "impact", Impact: &x})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(in org.Request, raw []byte, path ...string) {
+		t.Helper()
+		if _, err := DecodeAnalysis(in, raw); err != nil {
+			t.Fatal(err)
+		}
+		var root map[string]any
+		if err := json.Unmarshal(raw, &root); err != nil {
+			t.Fatal(err)
+		}
+		parent := root[in.Kind].(map[string]any)
+		for _, key := range path[:len(path)-1] {
+			parent = parent[key].(map[string]any)
+		}
+		key := path[len(path)-1]
+		delete(parent, key)
+		for _, mode := range []string{"omitted", "null"} {
+			if mode == "null" {
+				parent[key] = nil
+			}
+			b, err := json.Marshal(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := DecodeAnalysis(in, b); err != ErrOrgAnalysis {
+				t.Fatalf("%v %s: %v", path, mode, err)
+			}
+		}
+	}
+	for _, period := range []string{"before", "after"} {
+		for _, field := range []string{"total_cases", "completed_cases"} {
+			check(impact, data, period, field)
+		}
+	}
+	raw, err := os.ReadFile("testdata/analysis/empty.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(diagnosis, raw, "insufficient_samples")
+}

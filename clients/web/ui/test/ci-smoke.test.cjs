@@ -255,10 +255,10 @@ exit "$CODE"
     assert.equal(partial.status, 1);
     assert.ok(partial.stderr.includes(binary + " missing core state restarted"));
   }
-  // A complete regular run must not mask a race host stopping during
-  // coupling installation, analysis installation, or rollback.
+  // Include interruptions during the analysis update and the second
+  // workspace read after fault injection, before analysis_only.
   const ordered = states.split(" ");
-  for (const firstMissing of ["coupling_only", "active", "rollback"]) {
+  for (const firstMissing of ["coupling_only", "active", "updated", "rollback", "analysis_only"]) {
     const stopped = run("stop-" + firstMissing, "0", "race.test");
     assert.equal(stopped.status, 1);
     assert.match(stopped.stdout, /QA exit=1\n$/);

@@ -89,16 +89,16 @@ TestCouplingLifecycle은 최초 미설치, 결합도만 설치, 양쪽 활성, �
 | TestHandleTelemetryOrgImpact | 인증·입력 오류와 미설치 거부를 확인하고 정상 응답 검사는 실제 배포본 수명주기로 이동 |
 | TestCouplingLifecycle | 고정 스냅샷·권고·대안·결정 요인 대조 유지, 분석 독립 교체와 상태별 검사 추가 |
 
-호스트 단위 검사의 testdata/analysis는 별도 계산기 없이 이전 입력을 재생하기 위한 응답이다. TestMissing과 TestOrgDiagnosisMissingProvider는 필수 입력 및 구현체 누락을 확인한다.
+호스트 단위 검사의 testdata/analysis는 별도 계산기 없이 이전 입력을 재생하기 위한 응답이다. TestMissing과 TestOrgDiagnosisMissingProvider는 필수 입력 및 구현체 누락을 확인한다. TestAnalysisRequiredResponseFields는 전후 total_cases와 completed_cases, 진단의 insufficient_samples가 누락되거나 null이면 호스트가 응답을 거부하는지 확인한다.
 
 ## 기준 비교
 
-c04e6ae25bef2ce09357dcc43e86984e56fb1400과 이관본에서 cmd 및 internal의 Go 파일 개행을 합산했다. 실행 코드 151,956줄에서 151,844줄, 테스트 코드 99,356줄에서 99,502줄로 바뀌었다. SDK·플러그인·JSON 고정물은 해당 집계에서 제외했다.
+02ea552e18715f415f747acf426fbb6a92784335과 이관본에서 cmd 및 internal의 Go 파일 개행을 합산했다. 실행 코드 152,699줄에서 152,609줄, 테스트 코드 99,847줄에서 100,041줄로 바뀌었다. SDK·플러그인·JSON 고정물은 해당 집계에서 제외했다.
 
-Go 1.26.4 darwin/arm64에서 기준은 변경된 Go 파일에 해당 SHA의 원본을 적용한 go test -overlay로 재현했다. 두 구성 모두 아래 조건으로 한 번 예열한 뒤 두 번 번갈아 측정했다. 같은 머신에서 콘솔 검증도 진행되어 시간 차이로 성능 개선을 판단하지 않는다.
+Go 1.26.4 darwin/arm64에서 기준은 변경된 Go 파일에 해당 SHA의 원본을 적용한 go test -overlay로 재현했다. 두 구성 모두 아래 조건으로 한 번 예열한 뒤 두 번 번갈아 측정했다. 측정 횟수가 적으므로 시간 차이로 성능 개선을 판단하지 않는다.
 
 ```sh
 GOMAXPROCS=4 go test -json -p 1 -parallel 1 -count=1 -run 'Org(Coupling|Optimization|Impact|Proposal|Diagnosis)|Coupling|ClassifyRepoArea|ReaderAdvice|Impact' ./internal/app ./internal/adapter/web
 ```
 
-기준과 이관본에서 각각 15건이 통과했고 실패와 건너뜀은 없었다. 두 패키지의 Elapsed 합계는 기준 6.489초와 3.339초, 이관본 3.619초와 3.172초였다. 이관본에서는 세션 조언 검사가 플러그인으로 이동하고 구현체 누락 검사가 추가됐다. 호스트 단위 검사 수치이며 WASI 실행 시간이나 운영 성능을 나타내지 않는다.
+기준과 이관본에서 각각 15건이 통과했고 실패와 건너뜀은 없었다. 두 패키지의 Elapsed 합계는 기준 3.386초와 3.325초, 이관본 3.138초와 3.012초였다. 이관본에서는 세션 조언 검사가 플러그인으로 이동하고 구현체 누락 검사가 추가됐다. 호스트 단위 검사 수치이며 WASI 실행 시간이나 운영 성능을 나타내지 않는다.
