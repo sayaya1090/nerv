@@ -10,8 +10,8 @@ import (
 )
 
 type projection struct {
-	Version int     `json:"v"`
-	Domains [][]int `json:"domains"`
+	Version int      `json:"v"`
+	Domains [][]*int `json:"domains"`
 }
 type pair struct {
 	A     int     `json:"a"`
@@ -33,8 +33,15 @@ func read(_ *plugin.Host, payload json.RawMessage) (any, error) {
 	// Invert the sparse incidence matrix. Only visit pairs sharing a case.
 	byCase := map[int][]int{}
 	for d, ids := range p.Domains {
-		for i, id := range ids {
-			if id < 0 || i > 0 && id <= ids[i-1] {
+		if ids == nil {
+			return nil, errors.New("missing domain")
+		}
+		for i, ref := range ids {
+			if ref == nil {
+				return nil, errors.New("missing case")
+			}
+			id := *ref
+			if id < 0 || i > 0 && id <= *ids[i-1] {
 				return nil, errors.New("unordered case")
 			}
 			byCase[id] = append(byCase[id], d)

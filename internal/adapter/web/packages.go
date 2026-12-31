@@ -315,7 +315,7 @@ func (s *Server) handlePackage(w http.ResponseWriter, r *http.Request, wc worksp
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Write([]byte(p.bundle))
 	case "read":
-		if id == couplingID && p.external != nil {
+		if p.providesCoupling() {
 			s.serveCouplingFrameData(w, r, scope, p, revision)
 			return
 		}

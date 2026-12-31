@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -242,7 +243,7 @@ func TestComputeOrgCoupling_AcceptanceCriteria(t *testing.T) {
 		"to": "verified", "merge_commits_by_repo": map[string]string{"repoA": shaC2},
 	})
 
-	q := OrgCouplingQuery{
+	q := OrgCouplingQuery{Analyze: emptyPairFixture,
 		NodeID:      "node-1",
 		Zone:        zone.Secure,
 		WorkspaceID: "ws-a",
@@ -270,26 +271,14 @@ func TestComputeOrgCoupling_AcceptanceCriteria(t *testing.T) {
 		t.Fatalf("NonRepoCases = %d, want 1 (CASE-6)", snap1.NonRepoCases)
 	}
 
-	// Verify asymmetric directional co-change:
-	// repoA:internal/adapter/web (n=1) vs repoA:internal/app (n=2), co-change=1 -> 1.0 and 0.5!
-	if len(snap1.CouplingPairs) != 1 {
-		t.Fatalf("CouplingPairs len = %d, want 1; got %+v", len(snap1.CouplingPairs), snap1.CouplingPairs)
-	}
-	pair := snap1.CouplingPairs[0]
-	if pair.FromDomain != "repoA:internal/adapter/web" || pair.ToDomain != "repoA:internal/app" {
-		t.Fatalf("unexpected pair domains: %+v", pair)
-	}
-	if pair.FromToRatio == nil || pair.ToFromRatio == nil {
-		t.Fatalf("expected non-nil directional ratios: %+v", pair)
-	}
-	if math.Abs(*pair.FromToRatio-1.0) > 1e-9 || math.Abs(*pair.ToFromRatio-0.5) > 1e-9 {
-		t.Fatalf("ratios = (%v, %v), want (1.0, 0.5)", *pair.FromToRatio, *pair.ToFromRatio)
-	}
-
+	// The plugin tests exercise ratios for these exact domain memberships.
 	// Verify multi-repo distinction (repoB:internal/app exists separately from repoA:internal/app)
 	domByID := map[string]OrgDomainSummary{}
 	for _, d := range snap1.Domains {
 		domByID[d.DomainID] = d
+	}
+	if !slices.Equal(domByID["repoA:internal/adapter/web"].CaseRefs, []string{"CASE-1"}) || !slices.Equal(domByID["repoA:internal/app"].CaseRefs, []string{"CASE-1", "CASE-2"}) || !slices.Equal(domByID["repoB:internal/app"].CaseRefs, []string{"CASE-5"}) {
+		t.Fatalf("unexpected projection: %+v", domByID)
 	}
 	if domByID["repoA:internal/app"].CaseCount != 2 || domByID["repoB:internal/app"].CaseCount != 1 {
 		t.Fatalf("multi-repo domain counts mismatch: %+v", domByID)
@@ -372,7 +361,7 @@ func TestComputeOrgCoupling_ProductionLedgerMappingEmptyWorkspaceAndPartialCover
 			},
 		})
 	svc.WithWorkspaces(map[string]workspace.Workspace{
-		"ws-prod":  {ID: "ws-prod", Name: "Prod", Repositories: []string{"repoA"}, Seats: []string{"dev-1"}},
+		"ws-prod":  {ID: "ws-prod", Name: "Prod", Connectors: []string{"gh-repoA"}, Repositories: []string{"repoA"}, Seats: []string{"dev-1"}},
 		"ws-empty": {ID: "ws-empty", Name: "Empty", Repositories: nil, Seats: nil},
 	})
 
@@ -428,7 +417,7 @@ func TestComputeOrgCoupling_ProductionLedgerMappingEmptyWorkspaceAndPartialCover
 	})
 	appendEv("CASE-PARTIAL", ledger.HillMoved, baseTS.Add(13*time.Minute), map[string]any{"to": "verified"})
 
-	snap, err := svc.ComputeOrgCoupling(ctx, OrgCouplingQuery{
+	snap, err := svc.ComputeOrgCoupling(ctx, OrgCouplingQuery{Analyze: emptyPairFixture,
 		NodeID: "node-1", Zone: zone.Secure, WorkspaceID: "ws-prod", Now: baseTS.Add(time.Hour),
 	})
 	if err != nil {
@@ -451,7 +440,7 @@ func TestComputeOrgCoupling_ProductionLedgerMappingEmptyWorkspaceAndPartialCover
 	}
 
 	// 5. Empty workspace MUST NOT widen to node-wide repos or seats!
-	emptySnap, err := svc.ComputeOrgCoupling(ctx, OrgCouplingQuery{
+	emptySnap, err := svc.ComputeOrgCoupling(ctx, OrgCouplingQuery{Analyze: emptyPairFixture,
 		NodeID: "node-1", Zone: zone.Secure, WorkspaceID: "ws-empty", Now: baseTS.Add(time.Hour),
 	})
 	if err != nil {
@@ -459,5 +448,23 @@ func TestComputeOrgCoupling_ProductionLedgerMappingEmptyWorkspaceAndPartialCover
 	}
 	if len(emptySnap.RepoIDs) != 0 || len(emptySnap.Seats) != 0 {
 		t.Fatalf("empty workspace widened scope: repos=%v seats=%+v", emptySnap.RepoIDs, emptySnap.Seats)
+	}
+}
+
+// Host-only tests supply a successful empty response. No guest implementation is linked.
+func emptyPairFixture(context.Context, []OrgDomainSummary) ([]OrgCouplingPair, error) {
+	return []OrgCouplingPair{}, nil
+}
+
+func TestOrgCouplingRequiresScopedAnalyzer(t *testing.T) {
+	svc := NewService(nil, nil)
+	for _, q := range []OrgCouplingQuery{
+		{Zone: zone.Secure, WorkspaceID: "one"},
+		{Zone: zone.Open, WorkspaceID: "one", Analyze: emptyPairFixture},
+		{Zone: zone.Secure, Analyze: emptyPairFixture},
+	} {
+		if _, err := svc.ComputeOrgCoupling(t.Context(), q); err != ErrCapabilityDenied {
+			t.Fatalf("unguarded request: %v", err)
+		}
 	}
 }
