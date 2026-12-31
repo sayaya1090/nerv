@@ -213,6 +213,62 @@ async function main() {
       assert.equal(inboxChecks.hasRawInVisibleText, false, `${vp.name} /inbox visible text must not expose raw seat_id: ${JSON.stringify(inboxChecks.rawSnippet)}`);
       assert.equal(inboxChecks.overflow, false, `${vp.name} /inbox must not overflow`);
 
+      // 1b. InboxDecisionActions fixture verification (directive dropdown, inquiry dropdown, inquiry thread)
+      const actionsChecks = await page.evaluate(({ RAW, NAME }) => {
+        const hook = window.__nervInboxRenderDecisionActions;
+        if (typeof hook !== 'function') return { missingHook: true };
+        const host = document.createElement('div');
+        host.id = 'case-1458-actions-fixture';
+        document.body.appendChild(host);
+        const decId = 'dec-actions-1458';
+        const caseId = 'CASE-1458-TEST';
+        const payload = {
+          seat_names: { [RAW]: NAME },
+          assignees: { [decId]: [RAW] },
+          seat_sessions: { [RAW]: ['default'] },
+          inquiries: {
+            [decId]: [{
+              source: 'delegate_consult',
+              target_seat: RAW,
+              session_id: 'default',
+              delegate: 'agy',
+              question: '영향 범위 확인',
+              answer: '표시 이름으로 렌더링 확인'
+            }]
+          }
+        };
+        const row = { decision_id: decId, case_id: caseId, kind: 'agent_clarify' };
+        hook(host, JSON.stringify(payload), JSON.stringify(row), caseId, decId);
+        const dirOpt = host.querySelector(`.directive-seat md-select-option[value="${RAW}"]`);
+        const inqOpt = host.querySelector(`.inquiry-seat md-select-option[value="${RAW}"]`);
+        const inqQ = host.querySelector('.inquiry-q')?.textContent || '';
+        const inqSpeaker = host.querySelector('.inquiry-speaker')?.textContent || '';
+        const result = {
+          missingHook: false,
+          directiveValue: dirOpt ? dirOpt.getAttribute('value') : null,
+          directiveHeadline: dirOpt ? (dirOpt.querySelector('[slot="headline"]')?.textContent || '').trim() : null,
+          directiveTitle: dirOpt ? (dirOpt.getAttribute('title') || '') : '',
+          inquiryValue: inqOpt ? inqOpt.getAttribute('value') : null,
+          inquiryHeadline: inqOpt ? (inqOpt.querySelector('[slot="headline"]')?.textContent || '').trim() : null,
+          inquiryTitle: inqOpt ? (inqOpt.getAttribute('title') || '') : '',
+          inqQ,
+          inqSpeaker
+        };
+        host.remove();
+        return result;
+      }, { RAW: RAW_SEAT_ID, NAME: DISPLAY_NAME });
+      assert.equal(actionsChecks.missingHook, false, `${vp.name} __nervInboxRenderDecisionActions hook must exist`);
+      assert.equal(actionsChecks.directiveValue, RAW_SEAT_ID, `${vp.name} directive dropdown option[value] must keep raw seat_id`);
+      assert.equal(actionsChecks.directiveHeadline, DISPLAY_NAME, `${vp.name} directive dropdown must show display name as primary label`);
+      assert.equal(actionsChecks.directiveTitle, RAW_SEAT_ID, `${vp.name} directive dropdown must keep raw seat_id in title tooltip`);
+      assert.equal(actionsChecks.inquiryValue, RAW_SEAT_ID, `${vp.name} inquiry dropdown option[value] must keep raw seat_id`);
+      assert.equal(actionsChecks.inquiryHeadline, DISPLAY_NAME, `${vp.name} inquiry dropdown must show display name as primary label`);
+      assert.equal(actionsChecks.inquiryTitle, RAW_SEAT_ID, `${vp.name} inquiry dropdown must keep raw seat_id in title tooltip`);
+      assert.ok(actionsChecks.inqQ.includes(DISPLAY_NAME) && !actionsChecks.inqQ.includes(RAW_SEAT_ID),
+        `${vp.name} inquiry thread question must show display name and hide raw seat_id, got: ${actionsChecks.inqQ}`);
+      assert.ok(actionsChecks.inqSpeaker.includes(DISPLAY_NAME) && !actionsChecks.inqSpeaker.includes(RAW_SEAT_ID),
+        `${vp.name} inquiry thread speaker must show display name and hide raw seat_id, got: ${actionsChecks.inqSpeaker}`);
+
       // 2. /cases/CASE-1458-DETAIL: seat_recommendation summary & candidates + dispatch_history
       await page.evaluate(() => window.NervConsole.go('/cases/CASE-1458-DETAIL'));
       await page.locator('[data-case-detail="CASE-1458-DETAIL"]').waitFor({ timeout: 10000 });
