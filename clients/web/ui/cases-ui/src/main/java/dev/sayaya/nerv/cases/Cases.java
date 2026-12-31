@@ -1080,6 +1080,7 @@ public class Cases implements EntryPoint {
         }
         add(opt, "div", headline).setAttribute("slot", "headline");
         select.appendChild(opt);
+        if (selected) setFieldValue(select, val);
     }
 
     static String truncateOptionLabel(String text, int maxCols) {

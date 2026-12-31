@@ -349,6 +349,9 @@ final class CaseDetailPanel {
                     stableFields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "steering_notes", "pact_id", "pact_ratified", "can_ratify_pact", "ratify_decision_id"));
         }
         if (mobileStickyBar != null) {
+            boolean hideSticky = !openDecisionIds.isEmpty();
+            if (hideSticky) mobileStickyBar.setAttribute("hidden", "");
+            else mobileStickyBar.removeAttribute("hidden");
             panelAt(mobileStickyBar, "mobile-sticky", panelRoot -> renderMobileStickyActions(panelRoot, id, state, openDecisionIds, active, finalized),
                     id, state, openDecisionIds.size(), active.size(), finalized);
         }
@@ -654,10 +657,8 @@ final class CaseDetailPanel {
 
     private void renderMobileStickyActions(HTMLElement holder, String id, String state, List<String> openDecisionIds, List<JSONValue> activeRuns, boolean finalized) {
         if (!openDecisionIds.isEmpty()) {
-            actionWithIcon(holder, Labels.t("cases.mobileSticky.decide", "결정하기"), () -> {
-                if (inlineDecisionSlot != null) inlineDecisionSlot.scrollIntoView();
-                else Cases.currentGateway.go("/inbox");
-            }, true, Icons.BELL_EXCLAMATION, false);
+            // Header actionsWrap already surfaces inline decision + inbox CTA; avoid duplicate stacked decide CTA on mobile.
+            holder.setAttribute("hidden", "");
             return;
         }
         if (("cell_running".equals(state) || "downhill".equals(state) || !activeRuns.isEmpty()) && !finalized) {

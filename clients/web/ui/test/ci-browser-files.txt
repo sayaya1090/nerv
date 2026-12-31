@@ -4,5 +4,6 @@ case-project-settings.test.cjs
 control-height-alignment.test.cjs
 custom-plugin-management.test.cjs
 fontawesome-icon-system.test.cjs
+layout-bundle-integrity.test.cjs
 progressive-rendering.test.cjs
 settings-capabilities-1263.test.cjs

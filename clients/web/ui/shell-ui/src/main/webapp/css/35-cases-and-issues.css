@@ -352,6 +352,10 @@ md-filter-chip.issue-handling-chip {
 .issue-bulk-panel.is-entering {
   animation: issue-panel-fade-in 160ms cubic-bezier(0.2, 0, 0, 1);
 }
+#solve-reset-fresh {
+  max-width: 100%;
+  min-width: 0;
+}
 }
 @layer responsive {
 @media (prefers-reduced-motion: reduce) {

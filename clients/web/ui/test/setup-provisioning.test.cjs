@@ -263,7 +263,7 @@ test('CASE-NERV-340: /settings places interactive workspace provisioning button 
 });
 
 test('CASE-NERV-341: md-outlined-text-field supporting-text wraps cleanly without horizontal overflow and hints stay concise', () => {
-  const settingsCss = ['20-settings-core.css', '22-mobile-deck-responsive.css', '25-settings-peers-and-routines.css'].map(f => read('shell-ui/src/main/webapp/css/' + f)).join('\n');
+  const settingsCss = ['01b-base-controls.css', '20-settings-core.css', '22-mobile-deck-responsive.css', '25-settings-peers-and-routines.css'].map(f => read('shell-ui/src/main/webapp/css/' + f)).join('\n');
   assert.doesNotMatch(
     settingsCss,
     /md-outlined-text-field:not\(\[type="textarea"\]\)\s*\{[^}]*white-space:\s*nowrap;/s,
