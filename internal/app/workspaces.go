@@ -52,6 +52,7 @@ func (s *Service) WithWorkspaces(catalog map[string]workspace.Workspace) {
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 	s.workspaces = maps.Clone(catalog)
+	s.connectorRevision++
 }
 
 var ErrReleaseIssueUnavailable = errors.New("release issue unavailable in this workspace or zone")

@@ -166,12 +166,23 @@ func (s *Service) dispatchGuide(ctx context.Context, cmds []UICommand) map[strin
 						continue
 					}
 					if r.Status == "success" && c.ActionID != "" && c.Type != UICmdNavigate {
-						a := guideActions[c.ActionID]
-						switch r.Locale {
-						case "ko":
-							r.Label = a.Ko
-						case "en":
-							r.Label = a.En
+						if c.PluginID != "" {
+							if _, act, ok := s.findPluginGuideAction(ctx, c.ActionID, c.PluginID, c.PluginVersion); ok {
+								switch r.Locale {
+								case "ko":
+									r.Label = act.Ko
+								case "en":
+									r.Label = act.En
+								}
+							}
+						} else {
+							a := guideActions[c.ActionID]
+							switch r.Locale {
+							case "ko":
+								r.Label = a.Ko
+							case "en":
+								r.Label = a.En
+							}
 						}
 					}
 					results[i] = r
@@ -179,6 +190,22 @@ func (s *Service) dispatchGuide(ctx context.Context, cmds []UICommand) map[strin
 				}
 			}
 		}
+	}
+	for i, c := range cmds {
+		if c.PluginID == "" {
+			continue
+		}
+		s.recordPluginGuideAudit(PluginGuideAuditRecord{
+			At:            time.Now().UTC(),
+			WorkspaceID:   c.WorkspaceID,
+			PluginID:      c.PluginID,
+			PluginVersion: c.PluginVersion,
+			ActionID:      c.ActionID,
+			CommandType:   string(c.Type),
+			CommandID:     c.CommandID,
+			Status:        results[i].Status,
+			Fields:        slices.Clone(results[i].Fields),
+		})
 	}
 	return map[string]any{"queued": n, "commands": cmds, "results": results}
 }

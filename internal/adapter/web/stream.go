@@ -16,9 +16,11 @@ import (
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/soak"
 
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 // Unified realtime event stream (docs/WEB_UI.md §3.3).
@@ -386,7 +388,10 @@ func (s *Server) workspaceStreamFrame(ctx context.Context, ticket streamTicket, 
 		}
 		return hint
 	}
-	if event, ok := frame.(map[string]any); ok && event["type"] == "operation.progress" {
+	if event, ok := frame.(map[string]any); ok && (event["type"] == "operation.progress" || event["type"] == "release.pr.changed") {
+		if event["type"] == "release.pr.changed" && (event["zone"] != ticket.zone || ticket.life != nil && ticket.life.Err() != nil) {
+			return nil
+		}
 		wsID, _ := event["workspace_id"].(string)
 		if wsID == "" || wsID != ticket.workspace {
 			return nil
@@ -549,6 +554,17 @@ func (s *Server) streamPoll(ctx context.Context, z zone.Zone, cursors map[string
 				cursors[stream] = 0
 			}
 			continue
+		}
+		// A creation webhook may precede the local case link. Only consume
+		// new host ledger entries here, never replay requests from a client.
+		for _, ev := range evs {
+			if ev.Type != ledger.CasePRLinked || ev.Seq <= cursors[stream] || ev.Zone != sz {
+				continue
+			}
+			var link caseflow.CasePullRequest
+			if json.Unmarshal(ev.Data, &link) == nil && link.Connector != "" && link.Number > 0 {
+				s.enqueuePRChanges(app.SyncSummary{Connector: link.Connector, Zone: sz, Revision: s.svc.ConnectorRevision(), Changes: []port.PullRequestChange{{Number: link.Number}}}, time.Now().UTC())
+			}
 		}
 		if err := s.emit(ctx, z, stream, sz, evs, cursors, send); err != nil {
 			return err

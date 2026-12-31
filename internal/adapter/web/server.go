@@ -306,6 +306,9 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		s.nodeCatalog.SetWorkspaceMetaProvider(s.buildWorkspaceMetaSnapshot)
 		s.ensureUpgradeManager()
 	}
+	if svc != nil {
+		svc.SetPluginGuideProvider(s)
+	}
 	return s, nil
 }
 
@@ -983,7 +986,10 @@ func (s *Server) handleExternalWebhook(w http.ResponseWriter, r *http.Request) {
 			headers[k] = vals[0]
 		}
 	}
-	sum, err := s.svc.HandleExternalWebhook(r.Context(), name, headers, body)
+	received := time.Now().UTC()
+	sum, err := s.svc.HandleExternalWebhookWithPRNotify(r.Context(), name, headers, body, func(verified app.SyncSummary) {
+		s.enqueuePRChanges(verified, received)
+	})
 	if err != nil {
 		writeConnectorError(w, err)
 		return

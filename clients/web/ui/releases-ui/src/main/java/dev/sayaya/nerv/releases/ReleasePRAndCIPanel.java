@@ -62,6 +62,12 @@ final class ReleasePRAndCIPanel {
         HTMLElement title = add(head, "strong", Labels.t("releases.prGateTitle", "포함 케이스 PR Merge 게이트") + " — " + summaryBadge);
         title.style.setProperty("font-size", "0.84rem");
 
+        String branchHead = str(prRep, "branch_head_sha");
+        if (!branchHead.isEmpty()) {
+            HTMLElement tip = add(head, "span", Labels.t("releases.prBranchHead", "릴리즈 브랜치 HEAD") + " " + branchHead.substring(0, Math.min(8, branchHead.length())));
+            tip.setAttribute("title", branchHead);
+            tip.className = "release-pr-head";
+        }
         if (canManage && deployable && openCount > 0 && conflictCount == 0) {
             HTMLElement mergeAllBtn = actionWithIcon(head,
                     Labels.t("releases.prMergeAll", "Open PR 일괄 Merge + SHA 갱신"),

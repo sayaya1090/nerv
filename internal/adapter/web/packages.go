@@ -20,16 +20,18 @@ const packagePrefix = "/api/packages/"
 var packageRoute = regexp.MustCompile(`^/plugins/[a-z][a-z0-9-]*$`)
 
 type PackageInfo struct {
-	Kind          string             `json:"kind,omitempty"`
-	Isolation     string             `json:"isolation,omitempty"`
-	FramePath     string             `json:"frame_path,omitempty"`
-	CommandPath   string             `json:"command_path,omitempty"`
-	FallbackTitle string             `json:"fallback_title"`
-	APIPath       string             `json:"api_path"`
-	BundlePath    string             `json:"bundle_path"`
-	Route         string             `json:"route"`
-	Scopes        port.PackageScopes `json:"scopes"`
-	DataVersion   int                `json:"data_version"`
+	Kind                 string             `json:"kind,omitempty"`
+	Isolation            string             `json:"isolation,omitempty"`
+	FramePath            string             `json:"frame_path,omitempty"`
+	CommandPath          string             `json:"command_path,omitempty"`
+	GuideEnabled         bool               `json:"guide_enabled,omitempty"`
+	GuideContractVersion int                `json:"guide_contract_version,omitempty"`
+	FallbackTitle        string             `json:"fallback_title"`
+	APIPath              string             `json:"api_path"`
+	BundlePath           string             `json:"bundle_path"`
+	Route                string             `json:"route"`
+	Scopes               port.PackageScopes `json:"scopes"`
+	DataVersion          int                `json:"data_version"`
 }
 
 type registeredPackage struct {
@@ -315,6 +317,10 @@ func (s *Server) handlePackage(w http.ResponseWriter, r *http.Request, wc worksp
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Write([]byte(p.bundle))
 	case "read":
+		if p.providesAnalysis() {
+			s.serveAnalysisFrame(w, r, scope)
+			return
+		}
 		if p.providesCoupling() {
 			s.serveCouplingFrameData(w, r, scope, p, revision)
 			return

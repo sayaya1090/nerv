@@ -113,10 +113,8 @@ func (s *Service) validateFailedVerification(ctx context.Context, r delivery.Rel
 	if operatorHold(c, events) != "" || hasUnresolvedBlockingDecision(c) {
 		return errOperatorHold
 	}
-	for _, p := range CasePeerWork(events) {
-		if p.Status != "returned" || p.ResumePending {
-			return errors.New("기존 검증의 협업이 진행 중입니다")
-		}
+	if verificationPeersPending(events) {
+		return errors.New("기존 검증의 협업이 진행 중입니다")
 	}
 	if archived, err := s.verificationArchived(r, c.ID); err != nil {
 		return err

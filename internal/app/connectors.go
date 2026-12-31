@@ -40,15 +40,27 @@ type ConnectorInfo struct {
 	Zone            zone.Zone `json:"zone"`
 }
 
+// ConnectorRevision invalidates display caches after connector or scope changes.
+func (s *Service) ConnectorRevision() uint64 {
+	if s == nil {
+		return 0
+	}
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.connectorRevision
+}
+
 // SyncSummary reports the outcome of an inbound pull or webhook sync run.
 type SyncSummary struct {
-	Connector     string    `json:"connector"`
-	Zone          zone.Zone `json:"zone"`
-	IssuesOpened  int       `json:"issues_opened"`
-	IssuesUpdated int       `json:"issues_updated"`
-	PRsLinked     int       `json:"prs_linked"`
-	SyncedIssueID []string  `json:"synced_issue_ids,omitempty"`
-	CasesProposed []string  `json:"cases_proposed,omitempty"`
+	Changes       []port.PullRequestChange `json:"-"`
+	Revision      uint64                   `json:"-"`
+	Connector     string                   `json:"connector"`
+	Zone          zone.Zone                `json:"zone"`
+	IssuesOpened  int                      `json:"issues_opened"`
+	IssuesUpdated int                      `json:"issues_updated"`
+	PRsLinked     int                      `json:"prs_linked"`
+	SyncedIssueID []string                 `json:"synced_issue_ids,omitempty"`
+	CasesProposed []string                 `json:"cases_proposed,omitempty"`
 }
 
 // WithConnectors attaches operator-configured ExternalConnectors (`[integrations.*]`) onto Service.
@@ -62,6 +74,7 @@ func (s *Service) WithConnectors(conns map[string]port.ExternalConnector) *Servi
 	s.cfgMu.Lock()
 	old := s.connectors
 	s.connectors = next
+	s.connectorRevision++
 	s.cfgMu.Unlock()
 	closeRetiredConnectors(old, next)
 	return s
