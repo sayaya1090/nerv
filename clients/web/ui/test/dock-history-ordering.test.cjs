@@ -317,9 +317,109 @@ test("CASE-NERV-1431: completed local question without historyKey yet anchors by
   assert.deepEqual(Array.from(thread.map(m => m.text)), ["08시 질문", "08시 답변", "09시 40분 PR 완료"]);
 });
 
+test("CASE-NERV-1431: out-of-order real-time /ask vs dock=history arrivals preserve server index order without duplicates", () => {
+  const { sandbox, box } = createDockHarness();
+  const seat = "core-system";
+  const pref = { [seat]: "default" };
+  const thread = sandbox.getDockMessages(seat);
+
+  // Order A: dock=summary + dock=history arrives BEFORE /ask resolves
+  const userA = { role: "user", requestId: "req-race-a", text: "경합 질문 A", createdAt: "2026-12-31T09:10:00+09:00" };
+  const asstA = { role: "assistant", requestId: "req-race-a", text: "응답을 정리하는 중입니다...", pending: true };
+  thread.push(userA, asstA);
+
+  const indexA = [
+    { k: "q200", v: "v1" },
+    { k: "a200", v: "v1", r: "req-race-a" },
+    { k: "a201", v: "v1" }
+  ];
+  sandbox.syncDockIndex({ private_session: "dock-u-op", dock_index: { [seat]: indexA } }, pref);
+  const state = sandbox.dockPages.get(seat);
+  sandbox.insertDockPage(seat, state, [
+    { k: "q200", v: "v1", inquiry: { inquiry_id: "inq-200", request_id: "req-race-a", question: "경합 질문 A", asked_at: "2026-12-31T09:10:00+09:00" } },
+    { k: "a200", v: "v1", inquiry: { inquiry_id: "inq-200", request_id: "req-race-a", status: "completed", answer: "경합 답변 A", completed_at: "2026-12-31T09:10:05+09:00" } },
+    { k: "a201", v: "v1", inquiry: { inquiry_id: "inq-201", case_id: "CASE-NERV-1426", status: "completed", answer: "PR #1430 생성 완료", completed_at: "2026-12-31T09:40:21+09:00" } }
+  ], false);
+
+  // Now delayed /ask HTTP response resolves on the same pendingMsg object
+  asstA.pending = false;
+  asstA.text = "경합 답변 A";
+  asstA.createdAt = "2026-12-31T09:10:05+09:00";
+  sandbox.bindDockLocalKeysFromIndex(seat, state);
+  sandbox.sortDockThreadByServerRank(thread, state);
+  sandbox.reconcileDockDomOrder(seat, thread, { older: false, stick: true });
+
+  assert.deepEqual(
+    Array.from(thread.map(m => m.historyKey)),
+    ["q200", "a200", "a201"],
+    "Order A must match server index 1:1 with zero duplicates"
+  );
+  assert.deepEqual(
+    Array.from(thread.map(m => m.text)),
+    ["경합 질문 A", "경합 답변 A", "PR #1430 생성 완료"]
+  );
+  assert.equal(box.children.length, 3);
+
+  // Order B: newer server record a203 arrives while req-race-b is still pending & absent from dock_index;
+  // then /ask resolves with earlier completed_at BEFORE dock=summary catches up
+  const userB = { role: "user", requestId: "req-race-b", text: "경합 질문 B", createdAt: "2026-12-31T09:20:00+09:00" };
+  const asstB = { role: "assistant", requestId: "req-race-b", text: "응답을 정리하는 중입니다...", pending: true };
+  thread.push(userB, asstB);
+
+  const indexB = [
+    ...indexA,
+    { k: "a203", v: "v1" }
+  ];
+  sandbox.syncDockIndex({ private_session: "dock-u-op", dock_index: { [seat]: indexB } }, pref);
+  sandbox.insertDockPage(seat, state, [
+    { k: "a203", v: "v1", inquiry: { inquiry_id: "inq-203", case_id: "CASE-NERV-1426", status: "completed", answer: "최신 배포 완료", completed_at: "2026-12-31T09:50:00+09:00" } }
+  ], false);
+
+  // While pending, in-flight turn stays at bottom
+  assert.equal(thread[thread.length - 1], asstB);
+
+  // Now /ask resolves with completed_at (09:20:05) earlier than a203 (09:50:00)
+  asstB.pending = false;
+  asstB.text = "경합 답변 B";
+  asstB.createdAt = "2026-12-31T09:20:05+09:00";
+  sandbox.bindDockLocalKeysFromIndex(seat, state);
+  sandbox.sortDockThreadByServerRank(thread, state);
+  sandbox.reconcileDockDomOrder(seat, thread, { older: false, stick: true });
+
+  // Immediately moves before 최신 배포 완료 even before next dock=summary
+  assert.equal(thread[thread.length - 1].text, "최신 배포 완료");
+  assert.deepEqual(
+    Array.from(thread.map(m => m.text)),
+    ["경합 질문 A", "경합 답변 A", "경합 질문 B", "경합 답변 B", "PR #1430 생성 완료", "최신 배포 완료"]
+  );
+
+  // Subsequent dock=summary + dock=history binds q202/a202 without duplicating
+  const indexBFinal = [
+    { k: "q200", v: "v1" },
+    { k: "a200", v: "v1", r: "req-race-a" },
+    { k: "q202", v: "v1" },
+    { k: "a202", v: "v1", r: "req-race-b" },
+    { k: "a201", v: "v1" },
+    { k: "a203", v: "v1" }
+  ];
+  sandbox.syncDockIndex({ private_session: "dock-u-op", dock_index: { [seat]: indexBFinal } }, pref);
+  sandbox.insertDockPage(seat, state, [
+    { k: "q202", v: "v1", inquiry: { inquiry_id: "inq-202", request_id: "req-race-b", question: "경합 질문 B", asked_at: "2026-12-31T09:20:00+09:00" } },
+    { k: "a202", v: "v1", inquiry: { inquiry_id: "inq-202", request_id: "req-race-b", status: "completed", answer: "경합 답변 B", completed_at: "2026-12-31T09:20:05+09:00" } }
+  ], false);
+
+  assert.deepEqual(
+    Array.from(thread.map(m => m.historyKey)),
+    indexBFinal.map(e => e.k),
+    "Final thread keys must match server dock_index 1:1"
+  );
+  assert.equal(box.children.length, indexBFinal.length);
+});
+
 test("CASE-NERV-1431: assembled console.js contains local key binding and server-rank sorting helpers", () => {
   const src = fs.readFileSync(CONSOLE_JS, "utf8");
   assert.match(src, /function bindDockLocalKeysFromIndex\(/);
   assert.match(src, /function sortDockThreadByServerRank\(/);
   assert.match(src, /function reconcileDockDomOrder\(/);
+  assert.match(src, /const completedDockState = dockPages\.get\(targetSeatId\);/);
 });

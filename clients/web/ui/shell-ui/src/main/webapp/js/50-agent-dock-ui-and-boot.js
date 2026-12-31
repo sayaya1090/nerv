@@ -916,6 +916,13 @@
             pendingMsg.changeTarget = res.change_target || ctxPayload.focused_id || "";
           }
           replaceDockMessage(targetSeatId, pendingMsg);
+          const completedDockState = dockPages.get(targetSeatId);
+          if (completedDockState) {
+            bindDockLocalKeysFromIndex(targetSeatId, completedDockState);
+            if (sortDockThreadByServerRank(thread, completedDockState) && dockSeatId === targetSeatId && dockOpen) {
+              reconcileDockDomOrder(targetSeatId, thread, { older: false, stick: dockPinnedToBottom });
+            }
+          }
           if (dockSeatId === targetSeatId && pendingMsg.uiCommands) {
             maybeExecuteDockUICommands(pendingMsg, ctxPayload.path);
           }
@@ -952,6 +959,13 @@
           pendingMsg.createdAt = new Date().toISOString();
           pendingMsg.text = classified.text;
           replaceDockMessage(targetSeatId, pendingMsg);
+          const completedDockState = dockPages.get(targetSeatId);
+          if (completedDockState) {
+            bindDockLocalKeysFromIndex(targetSeatId, completedDockState);
+            if (sortDockThreadByServerRank(thread, completedDockState) && dockSeatId === targetSeatId && dockOpen) {
+              reconcileDockDomOrder(targetSeatId, thread, { older: false, stick: dockPinnedToBottom });
+            }
+          }
         } finally {
           if (currentEpoch === epoch) {
             emitDockBusy();
