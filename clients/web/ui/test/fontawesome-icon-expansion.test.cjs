@@ -97,6 +97,8 @@ test('CASE-NERV-1401: Font Awesome Sharp icons are wired through single registry
   assert.match(settingsCapJs, /slack/);
   assert.match(demoBootJs, /shield-halved/);
   assert.match(demoBootJs, /"users"/);
+  assert.match(demoBootJs, /button\.append\(document\.createTextNode\(label\)\)/,
+    'demo quick-login md-outlined-button must append a direct text node so MD3 shadow DOM does not intercept pointer events on an inner span');
 
   // Stage edit form & settings sub-tab section headers
   const stageFormJava = fs.readFileSync(path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseStageForm.java'), 'utf8');

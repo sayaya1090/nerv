@@ -4847,9 +4847,7 @@
       button.setAttribute("type", "button");
       const ic = window.__nervIcons?.svg?.(iconName, { size: "sm", slot: "icon" });
       if (ic) button.append(ic);
-      const sp = document.createElement("span");
-      sp.textContent = label;
-      button.append(sp);
+      button.append(document.createTextNode(label));
       button.addEventListener("click", () => {
         const attempt = tries => {
           if (connect.disabled && tries < 100) { setTimeout(() => attempt(tries + 1), 100); return; }
