@@ -44,6 +44,191 @@ func TestCouplingLifecycle(t *testing.T) { runCouplingLifecycle(t, false) }
 // Only the signed coupling releases are present in the host-only fixture.
 func TestPinnedCouplingLifecycle(t *testing.T) { runCouplingLifecycle(t, true) }
 
+// TestAnalysisOnlyFirstInstall verifies CASE-NERV-1493: on a fresh host where ext-org-coupling
+// has NEVER been registered or installed, installing only ext-org-analysis 1.0.0 rejects bad
+// signatures/unapproved projections, isolates workspaces, serves impact evaluation (200) while
+// rejecting no-input diagnosis (403), serves the exact packaged frame.html, and revokes access
+// cleanly on disable/remove.
+func TestAnalysisOnlyFirstInstall(t *testing.T) {
+	const couplingID = "ext-org-coupling"
+	const analysisID = "ext-org-analysis"
+	const impact = "/api/telemetry/org-impact"
+	const diagnose = "/api/org-optimization/diagnose"
+	const analysisRead = "/api/packages/ext-org-analysis/read"
+	const body = `{"use_judge":false}`
+
+	root := os.Getenv("COUPLING_RELEASES")
+	if root == "" {
+		t.Fatal("COUPLING_RELEASES is required")
+	}
+	ctx := t.Context()
+	storeDir := t.TempDir()
+	st, err := jsonl.New(storeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := features.Builtins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil).WithRepos(map[string]string{"repo": "fixture"})
+	svc.WithCapabilities(reg)
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"one": {ID: "one", Seats: []string{"dev"}, Repositories: []string{"repo"}},
+		"two": {ID: "two", Repositories: []string{"repo"}},
+	})
+	s, err := NewServer(svc, st, Config{Capabilities: reg, SessionToken: "mgr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	call, manage := pluginTestClient(t, &s)
+	// Confirm zero coupling provider history on this fresh host.
+	if _, exists := s.packages[couplingID]; exists {
+		t.Fatalf("expected fresh host without %s", couplingID)
+	}
+	call("one", impact, "", 403)
+	call("one", diagnose, body, 403)
+	call("one", analysisRead, "", 403)
+
+	// Register ONLY ext-org-analysis 1.0.0: verify unapproved projection and bad signature are rejected.
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readDist := func(name string) []byte {
+		b, e := os.ReadFile(filepath.Join(root, "analysis", "1.0.0", "dist", name))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	raw, artifact := readDist("manifest.json"), readDist("artifact.bin")
+	m, err := pluginmanifest.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := ed25519.Sign(priv, raw)
+	pin := pluginmanifest.Pin{ID: analysisID, Source: m.Source, KeyID: m.KeyID, PublicKey: pub}
+	if e := s.LoadExternal(ctx, pin, "1.0.0", raw, sig, artifact); e != pluginmanifest.ErrSource {
+		t.Fatalf("expected ErrSource for unapproved projection, got %v", e)
+	}
+	pin.Projection = pluginmanifest.AnalysisRead
+	if e := s.LoadExternal(ctx, pin, "1.0.0", raw, make([]byte, ed25519.SignatureSize), artifact); e == nil {
+		t.Fatal("invalid signature accepted for ext-org-analysis")
+	}
+	if e := s.LoadExternal(ctx, pin, "1.0.0", raw, sig, artifact); e != nil {
+		t.Fatalf("LoadExternal ext-org-analysis 1.0.0: %v", e)
+	}
+	files, err := pluginbundle.Inspect(m, artifact)
+	if err != nil || len(files["frame.html"]) == 0 {
+		t.Fatalf("missing packaged frame.html: %v", err)
+	}
+	t.Logf("registered analysis-only 1.0.0 %x", sha256.Sum256(artifact))
+
+	// Allow, install, and enable ONLY ext-org-analysis on workspace "one".
+	manage(analysisID, "", "allow")
+	manage(analysisID, "one", "install")
+	call("one", impact, "", 403)
+	manage(analysisID, "one", "enable")
+
+	// Still zero coupling provider ever registered/installed.
+	if _, exists := s.packages[couplingID]; exists {
+		t.Fatalf("unexpected %s registered during analysis-only first install", couplingID)
+	}
+
+	// Workspace "two" isolation: impact, read, and module-session all return 403.
+	call("two", impact, "", 403)
+	call("two", analysisRead, "", 403)
+
+	// Record one completed provision so impact evaluation can run without coupling data.
+	applied := time.Now().UTC().Add(-48 * time.Hour)
+	provData, _ := json.Marshal(map[string]any{
+		"provision_id":  "orgprov_first_1",
+		"proposal_id":   "prop_first_1",
+		"seat_id":       "dev",
+		"workspace_ids": []string{"one"},
+		"repo_id":       "repo",
+		"applied_at":    applied,
+	})
+	if _, err := st.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.Type("org.provision.completed"),
+		Zone:  zone.Secure,
+		TS:    applied,
+		Actor: ledger.Actor{Kind: "manager", ID: "admin"},
+		Data:  provData,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Impact evaluation succeeds (200) without coupling provider.
+	var report app.OrgImpactReport
+	if err := json.Unmarshal(call("one", impact+"?zone=secure&window_days=14&provision_id=orgprov_first_1", "", 200).Body.Bytes(), &report); err != nil ||
+		report.LLMCalls != 0 || report.WindowDays != 14 || report.TargetProvision == nil ||
+		report.TargetProvision.ProvisionID != "orgprov_first_1" || report.Before == nil || report.After == nil || report.Verdict != "inconclusive" {
+		t.Fatalf("unexpected impact report on analysis-only first install: err=%v report=%+v", err, report)
+	}
+	// 2. No-input diagnosis is rejected (403) because coupling provider is absent.
+	call("one", diagnose, body, 403)
+	// 3. Analysis plugin read succeeds (200) on workspace "one".
+	call("one", analysisRead, "", 200)
+	t.Logf("PASS analysis_only_first_install impact=200(verdict=%s) diagnose=403 analysis_read=200 workspace_two=403", report.Verdict)
+
+	// 4. Frame session & isolation headers + disable/remove revocation.
+	var catalog CapabilityCatalog
+	if err := json.Unmarshal(call("one", capabilitiesPath, "", 200).Body.Bytes(), &catalog); err != nil || catalog.Revision == "" {
+		t.Fatalf("missing catalog revision: %v", err)
+	}
+	const prefix = "/api/packages/ext-org-analysis/"
+	query := "?zone=secure&v=" + catalog.Revision
+	sessionPath := prefix + "module-session" + query
+	call("two", sessionPath, "", 403)
+	cookies := call("one", sessionPath, "", 200).Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != moduleCookie {
+		t.Fatal("missing frame cookie on analysis-only first install")
+	}
+	fetchFrame := func(wantStatus int) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "https://localhost"+prefix+"frame.html"+query+"&workspace_id=one", nil)
+		r.Header.Set("Sec-Fetch-Dest", "iframe")
+		r.AddCookie(cookies[0])
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != wantStatus {
+			t.Fatalf("analysis-only frame got %d want %d", w.Code, wantStatus)
+		}
+		if wantStatus == 200 {
+			if !bytes.Equal(w.Body.Bytes(), files["frame.html"]) ||
+				w.Header().Get("Cache-Control") != "no-store" ||
+				w.Header().Get("Referrer-Policy") != "no-referrer" ||
+				!strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox allow-scripts; default-src 'none'") {
+				t.Fatal("unexpected frame or isolation headers on analysis-only first install")
+			}
+		} else if strings.Contains(w.Body.String(), "nerv:init") || call("one", sessionPath, "", wantStatus).Header().Get("Set-Cookie") != "" {
+			t.Fatal("stale frame or session issued after revocation")
+		}
+	}
+	fetchFrame(200)
+	manage(analysisID, "one", "disable")
+	fetchFrame(403)
+	call("one", impact, "", 403)
+	call("one", analysisRead, "", 403)
+	manage(analysisID, "one", "remove")
+	fetchFrame(403)
+	s.UnloadExternal(analysisID, "1.0.0")
+	call("one", analysisRead, "", 403)
+	// Core endpoints remain healthy on both workspaces.
+	for _, ws := range []string{"one", "two"} {
+		for _, p := range []string{"/api/cases", "/api/seats", "/api/telemetry/usage", "/api/org-optimization/proposals"} {
+			if !json.Valid(call(ws, p, "", 200).Body.Bytes()) {
+				t.Fatalf("core endpoint %s %s invalid after analysis-only removal", ws, p)
+			}
+		}
+	}
+	t.Logf("PASS analysis_only_first_install frame_match=true revoked_disable_remove=403 core_checks=8")
+}
+
 func runCouplingLifecycle(t *testing.T, pinned bool) {
 	const couplingID = "ext-org-coupling"
 	root := os.Getenv("COUPLING_RELEASES")
