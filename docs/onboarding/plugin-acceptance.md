@@ -31,8 +31,8 @@ NERV_PLUGIN_BROWSER=1 go test -count=1 -v ./internal/adapter/pluginruntime ./cmd
 go test -race -count=1 -p 1 -parallel 1 ./sdk/... ./cmd/nerv-plugin ./cmd/nerv-plugin-check ./internal/arch
 ```
 
-- 현재 [ci.yml](../../.github/workflows/ci.yml)은 `main`·`release/**` 대상 PR의 경로를 판정한다. `examples/ext-org-coupling/`, `examples/ext-org-analysis/`, `sdk/`, `cmd/nerv-plugin/`, 외부 등록·실행기, 지정한 app/web 연동 파일과 브라우저 준비·CI 설정 변경은 `org-coupling`을 요구한다. 예를 들어 SDK 변경 시 결합도와 조직 분석 플러그인의 1.0.0 및 1.1.0 배포본을 각각 검증하고 일반 호스트와 race 호스트에서 통합 검사를 실행한다. 일반 코어 PR은 관련 Go 패키지 검사와 플러그인 자체 검사를 분리한다. 문서 경로만으로는 이 예제 검사가 자동 실행되지 않는다.
-- 현재 `pr-gate`는 필수 작업의 성공을 요구한다. `workflow_dispatch`는 경로와 관계없이 결합도와 조직 분석 검사를 실행한다. [패키지 격리 스크립트](../../scripts/verify-package-isolation.py)의 `--matrix`는 위 세 호스트 테스트를 포함해 실제 통과 이름을 대조한다.
+- 현재 [ci.yml](../../.github/workflows/ci.yml)은 `main`·`release/**` 대상 PR의 경로를 판정한다. `examples/ext-org-coupling/`, `sdk/`, `cmd/nerv-plugin/`, 외부 등록·실행기, 지정한 app/web 연동 파일과 브라우저 준비·CI 설정 변경은 `org-coupling`을 요구한다. 예를 들어 SDK 변경은 두 배포본과 integration을 모두 실행한다. 일반 코어 PR은 관련 Go 패키지 검사와 플러그인 자체 검사를 분리한다. 문서 경로만으로는 이 예제 검사가 자동 실행되지 않는다.
+- 현재 `pr-gate`는 필수 작업의 성공을 요구한다. `workflow_dispatch`는 경로와 관계없이 결합도 검사를 실행한다. [패키지 격리 스크립트](../../scripts/verify-package-isolation.py)의 `--matrix`는 위 세 호스트 테스트를 포함해 실제 통과 이름을 대조한다.
 - #1432 제안에서는 플러그인·관련 계약·실행기 변경과 릴리즈마다 최초 미설치, 설치 활성, 제거 후 결과를 분리한다. 예상 작업과 테스트 이름을 실제 로그와 비교한다. **필수 실패·누락·건너뜀·취소·실행 0건은 인수 차단**이다. 최초 실패와 연쇄 미실행을 구별하고 수정 후 영향 범위 전체를 다시 실행한다.
 
 ## 복사용 증빙
