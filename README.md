@@ -20,6 +20,26 @@
 
 이 안내는 [v0.10.108](https://github.com/sayaya1090/nerv/tree/v0.10.108) 기준이다. 사용자 플러그인 SDK·서명 설치·격리 실행·버전 관리(#1311–#1316)와 케이스 간 선행 그래프·자동 재개(#1317–#1318)는 후속 개발 범위다.
 
+## 도메인별 플러그인 분리 · v0.10.111 후보
+
+```text
+현재  셸 → 호스트 API → 내장 GitHub·릴리즈·업무·조직 원장
+      셸 ← capability.updated ← 호스트 → read / command → 서명된 WASI
+      셸 ↔ MessagePort ↔ 격리 iframe   호스트 ← data / writes 제안
+제안  소비자 → 공통 서비스 계약 ← 공급자
+      발행자 → 호스트 이벤트 라우터 → 승인된 구독자
+```
+
+| 단계 | 현재 | 분리 제안 |
+|---|---|---|
+| 1 | 외부 패키지 v1과 공간별 승인 | #1432 서비스 선택과 이벤트 계약 |
+| 2 | GitHub 내장 | #1433 이슈·PR·Actions·Webhook 독립 배포 |
+| 3 | 결합도 외부 예제와 분석 화면 예제 | #1434 결합도 인수, #1435 조직 분석 분리 |
+| 4–5 | 릴리즈·배포와 에이전트 관리 내장 | 공급자 작업부터 분리하고 승인·감사는 코어에 유지 |
+| 6 | 업무·문서·비용 관리 내장 | 도메인별 조회·보고부터 교체 가능하게 전환 |
+
+[경계와 의존성](docs/ARCHITECTURE.md) · [공개 계약](docs/onboarding/external-plugin-v1.md) · [직접 구현과 SDK](docs/onboarding/protocol-demo.md) · [인수표](docs/onboarding/plugin-acceptance.md)
+
 ## 핵심 설계 방향
 
 1. **대화가 아니라 ‘케이스(Case)’가 중심이다 (Toyota A3, Linear Triage)**

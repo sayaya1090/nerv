@@ -1,0 +1,37 @@
+// Read-only ext-demo 1.0.0. Build as a WASI Preview 1 command.
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"slices"
+)
+
+type workspace struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func main() {
+	const limit = 256 << 10
+	var req struct {
+		Contract               int `json:"contract_version"`
+		ID, Version, Operation string
+		Grants                 []string
+		Workspace              workspace
+	}
+	b, err := io.ReadAll(io.LimitReader(os.Stdin, limit+1))
+	if err != nil || len(b) > limit || json.Unmarshal(b, &req) != nil ||
+		req.Contract != 1 || req.ID != "ext-demo" || req.Version != "1.0.0" ||
+		req.Operation != "read" || req.Workspace.ID == "" || !slices.Contains(req.Grants, "workspace.read") {
+		os.Exit(1)
+	}
+	reply, err := json.Marshal(map[string]any{"contract_version": 1, "data": req.Workspace})
+	if err != nil || len(reply) > limit {
+		os.Exit(1)
+	}
+	if _, err := os.Stdout.Write(reply); err != nil {
+		os.Exit(1)
+	}
+}

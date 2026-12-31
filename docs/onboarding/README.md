@@ -1,5 +1,9 @@
 # 온보딩 선택 기능과 v0.10.108 설치 범위
 
+## 외부 플러그인 개발과 인수
+
+[현재 경계와 분리 제안](../ARCHITECTURE.md) → [공개 프로토콜](external-plugin-v1.md) → [직접 구현 또는 SDK 예제](protocol-demo.md) → [격리 실행](plugin-runtime.md) → [변경 승인](plugin-management.md) → [Release QA 인수표](plugin-acceptance.md). 실제 두 버전 교체 예는 [조직 결합도](org-coupling.md)를 따른다.
+
 v0.10.108의 등록 규칙과 실제 조회 API는 [Capability 계약 v1](capability-v1.md)을 따른다. 내장 기능의 서버·UI 조립은 [패키지 계약 v1](package-v1.md)을 따른다. 문서 승격은 [범용 단계 API](generic-stages.md)를 사용한다.
 
 목표는 **아무 기능도 등록하지 않은 호스트가 기동하고 워크스페이스를 관리할 수 있게 하는 것**이다. 기능 등록은 사용 가능한 선택지를 추가한다. 사용자가 선택하고 권한 있는 호스트가 검증·저장해야 리소스가 생긴다. [온보딩 API v1](../ONBOARDING_API.md)은 유지한다.
