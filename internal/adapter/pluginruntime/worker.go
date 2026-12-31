@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"log"
 	"os"
 	"os/exec"
 	"time"
@@ -44,9 +43,7 @@ func Invoke(ctx context.Context, module, input []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	deadline, _ := ctx.Deadline()
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, WorkerArg)
 	cmd.Env = []string{"GOMEMLIMIT=128MiB", "GOMAXPROCS=1", "GORACE=atexit_sleep_ms=0"}
@@ -57,15 +54,6 @@ func Invoke(ctx context.Context, module, input []byte) ([]byte, error) {
 	cmd.Stdout = out
 	err = cmd.Run()
 	if ctx.Err() != nil {
-		// Compare time on CPU with wall time without logging guest input, output
-		// or paths. A request deadline can leave less than two seconds here.
-		if ctx.Err() == context.DeadlineExceeded {
-			var cpu time.Duration
-			if state := cmd.ProcessState; state != nil {
-				cpu = state.UserTime() + state.SystemTime()
-			}
-			log.Printf("WASI deadline exceeded: instantiate_only=%t started=%t budget=%s elapsed=%s child_cpu=%s", len(input) == 0, cmd.Process != nil, deadline.Sub(started), time.Since(started), cpu)
-		}
 		return nil, ctx.Err()
 	}
 	if err != nil || out.overflow {
