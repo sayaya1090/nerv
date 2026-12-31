@@ -17,7 +17,6 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
-	org "github.com/sayaya1090/nerv/sdk/organalysis"
 )
 
 var (
@@ -53,7 +52,14 @@ type OrgProposalScope struct {
 }
 
 // OrgAlternative compares one of the three mandatory options: keep_current, multi_session, provision_seat.
-type OrgAlternative = org.OrgAlternative
+type OrgAlternative struct {
+	Option          string `json:"option"` // "keep_current" | "multi_session" | "provision_seat"
+	Summary         string `json:"summary"`
+	ExpectedBenefit string `json:"expected_benefit"`
+	ExpectedCost    string `json:"expected_cost"`
+	Limitations     string `json:"limitations"`
+	Recommended     bool   `json:"recommended,omitempty"`
+}
 
 // OrgRoleDelta previews before/after R&R changes on an existing seat and affected workspaces.
 type OrgRoleDelta struct {
@@ -123,7 +129,6 @@ type OrgProposal struct {
 
 // OrgDiagnosisRequest configures an on-demand org optimization diagnosis (read-only; never mutates config/ledger).
 type OrgDiagnosisRequest struct {
-	Analysis    OrgAnalyzer     `json:"-"`
 	Analyze     OrgPairAnalyzer `json:"-"`
 	NodeID      string          `json:"node_id,omitempty"`
 	Zone        zone.Zone       `json:"zone"`
@@ -136,11 +141,18 @@ type OrgDiagnosisRequest struct {
 }
 
 // OrgDecisionFactor explains how an individual observed metric influenced the 3-alternative recommendation.
-type OrgDecisionFactor = org.OrgDecisionFactor
+type OrgDecisionFactor struct {
+	DomainID string  `json:"domain_id,omitempty"`
+	SeatID   string  `json:"seat_id,omitempty"`
+	Metric   string  `json:"metric"`
+	Observed string  `json:"observed"`
+	Favors   string  `json:"favors"` // "provision_seat" | "multi_session" | "keep"
+	Impact   float64 `json:"impact"`
+	Summary  string  `json:"summary"`
+}
 
 // OrgDiagnosisResult returns deterministic coupling/load metrics, 3-alternative comparison, and an optional draft proposal.
 type OrgDiagnosisResult struct {
-	Insufficient      bool                 `json:"insufficient_samples,omitempty"`
 	Scope             OrgProposalScope     `json:"scope"`
 	SnapshotID        string               `json:"snapshot_id"`
 	Coupling          *OrgCouplingSnapshot `json:"coupling,omitempty"`
@@ -238,6 +250,19 @@ func slugifyAreaToSeatID(area string) string {
 	return strings.Join(parts, "-")
 }
 
+func domainMaxOutboundCoupling(domID string, pairs []OrgCouplingPair) float64 {
+	maxRatio := 0.0
+	for _, p := range pairs {
+		if p.FromDomain == domID && p.FromToRatio != nil && *p.FromToRatio > maxRatio {
+			maxRatio = *p.FromToRatio
+		}
+		if p.ToDomain == domID && p.ToFromRatio != nil && *p.ToFromRatio > maxRatio {
+			maxRatio = *p.ToFromRatio
+		}
+	}
+	return maxRatio
+}
+
 // DiagnoseOrgOptimization calls ComputeOrgCoupling directly to evaluate directional co-change coupling,
 // seat load, handoffs, wait times, rework, and cache/compaction usage, optionally enriches with Judge
 // using ONLY authorized scope summaries, cross-checks against host data, and returns a read-only
@@ -288,11 +313,41 @@ func (s *Service) DiagnoseOrgOptimization(ctx context.Context, req OrgDiagnosisR
 	}
 
 	seatCaseCounts := make(map[string]int, len(coupling.Seats))
+	var overloadedSeat *OrgSeatLoadRow
+	for i := range coupling.Seats {
+		sr := coupling.Seats[i]
+		seatCaseCounts[sr.SeatID] = sr.CaseCount
+		if overloadedSeat == nil || sr.CaseCount > overloadedSeat.CaseCount ||
+			(sr.CaseCount == overloadedSeat.CaseCount && sr.SeatID < overloadedSeat.SeatID) {
+			cp := sr
+			overloadedSeat = &cp
+		}
+	}
+
+	var counterEvidence []string
+	if minSamples > 0 && coupling.ConfirmedCaseSamples < minSamples {
+		counterEvidence = append(counterEvidence, fmt.Sprintf("insufficient_samples: %d confirmed cases observed (configured minimum %d)", coupling.ConfirmedCaseSamples, minSamples))
+	} else if minSamples == 0 && coupling.ConfirmedCaseSamples < 2 {
+		counterEvidence = append(counterEvidence, fmt.Sprintf("insufficient_samples: %d confirmed cases observed", coupling.ConfirmedCaseSamples))
+	}
+	if coupling.MissingCoverageRate != nil && *coupling.MissingCoverageRate > 0.25 {
+		counterEvidence = append(counterEvidence, fmt.Sprintf("partial_file_coverage: %.0f%% of completed repo cases lacked complete confirmed merge files", *coupling.MissingCoverageRate*100))
+	}
+
+	// Per-domain minimum samples policy (docs/ORG_OPTIMIZATION.md §3.2):
+	// min_samples applies to confirmed cases within each candidate target domain, not merely total cases.
+	domainMinSamples := minSamples
+	if domainMinSamples <= 0 {
+		domainMinSamples = 2
+	}
+
+	seatLoadByID := make(map[string]OrgSeatLoadRow, len(coupling.Seats))
 	seatIDList := make([]string, 0, len(coupling.Seats))
 	for _, sr := range coupling.Seats {
-		seatCaseCounts[sr.SeatID] = sr.CaseCount
+		seatLoadByID[sr.SeatID] = sr
 		seatIDList = append(seatIDList, sr.SeatID)
 	}
+
 	// Optional harness specialized-session stats (e.g. MAGI): match strictly at the
 	// same (seat, area) granularity as coupling analysis so high reuse in one area
 	// (e.g. frontend) never suppresses splitting an unrelated area (e.g. backend).
@@ -353,19 +408,194 @@ func (s *Service) DiagnoseOrgOptimization(ctx context.Context, req OrgDiagnosisR
 		return matched
 	}
 
-	decision, err := runDiagnosis(ctx, req.Analysis, coupling, minSamples, matchAreaSpecStats)
-	if err != nil {
-		return OrgDiagnosisResult{}, err
-	}
-	recommended, summary, decisionFactors, alts, counterEvidence := decision.Action, decision.Summary, decision.Factors, decision.Alternatives, decision.Counter
+	// Balanced 3-alternative evaluation (keep_current vs multi_session vs provision_seat):
+	// compare isolation benefit vs coordination + resident maintenance cost continuously
+	// without hardcoding a single coupling cliff, and record transparent decision_factors.
 	var bestSplitDomain *OrgDomainSummary
-	if decision.Split != "" {
-		for i := range coupling.Domains {
-			if coupling.Domains[i].DomainID == decision.Split {
-				bestSplitDomain = &coupling.Domains[i]
+	bestSplitCoupling := 1.0
+	bestSplitScore := 0.0
+	var bestSplitFactors []OrgDecisionFactor
+	var primaryContendedDomain *OrgDomainSummary
+	primaryContendedCoupling := 0.0
+	var primaryContendedFactors []OrgDecisionFactor
+	var observedFactors []OrgDecisionFactor
+	maxDomainSamples := 0
+
+	for i := range coupling.Domains {
+		d := coupling.Domains[i]
+		if d.Area == "." {
+			continue
+		}
+		if d.CaseCount > maxDomainSamples {
+			maxDomainSamples = d.CaseCount
+		}
+		if d.CaseCount < domainMinSamples {
+			continue
+		}
+		extCoupling := domainMaxOutboundCoupling(d.DomainID, coupling.CouplingPairs)
+		// Find primary seat currently handling this domain.
+		ownerID := ""
+		ownerDomCases := 0
+		for sid, cnt := range d.Seats {
+			if cnt > ownerDomCases || (cnt == ownerDomCases && sid < ownerID) {
+				ownerID = sid
+				ownerDomCases = cnt
 			}
 		}
+		ownerLoad := seatLoadByID[ownerID]
+		var waitMS int64
+		if ownerLoad.ExecutionWaitMS != nil {
+			waitMS = *ownerLoad.ExecutionWaitMS
+		}
+		meaningfulWait := waitMS >= 5000
+		qualityFriction := ownerLoad.RetryCount > 0 || ownerLoad.ReworkCount > 0 || (ownerLoad.CompactionCount != nil && *ownerLoad.CompactionCount > 0)
+		multiDomainBurden := ownerLoad.CaseCount >= d.CaseCount*2 && ownerLoad.CaseCount >= domainMinSamples*2
+		hasContention := meaningfulWait || qualityFriction || multiDomainBurden
+
+		areaSpecRows := matchAreaSpecStats(ownerID, d)
+		areaReuseBonus := 0.0
+		areaSpecAdv := ""
+		if len(areaSpecRows) > 0 {
+			areaSpecAdv = readerAdvice(areaSpecRows, domainMinSamples, nil)
+			if areaSpecAdv == "multi" || areaSpecAdv == "keep" {
+				areaReuseBonus = 2.0
+			}
+		}
+
+		isolation := 1.0 - extCoupling
+		isolationGain := round2(isolation * float64(d.CaseCount))
+		frictionGain := round2(0.5 * float64(ownerLoad.RetryCount+ownerLoad.ReworkCount))
+		couplingPenalty := round2(extCoupling * float64(d.CaseCount))
+		residentOverhead := 1.5
+		splitUtility := isolationGain + frictionGain - couplingPenalty
+		multiSessionUtility := couplingPenalty + residentOverhead + areaReuseBonus
+		margin := round2(splitUtility - multiSessionUtility)
+
+		factors := []OrgDecisionFactor{
+			{
+				DomainID: d.DomainID, SeatID: ownerID, Metric: "domain_isolation",
+				Observed: fmt.Sprintf("%d cases, %.0f%% external co-change", d.CaseCount, extCoupling*100),
+				Favors:   OrgActionProvisionSeat, Impact: round2(isolationGain - couplingPenalty),
+				Summary: fmt.Sprintf("Domain %s has %d confirmed cases with %.0f%% external co-change.", d.DomainID, d.CaseCount, extCoupling*100),
+			},
+			{
+				DomainID: d.DomainID, SeatID: ownerID, Metric: "owner_contention",
+				Observed: fmt.Sprintf("wait=%dms, retry=%d, rework=%d, seat_cases=%d", waitMS, ownerLoad.RetryCount, ownerLoad.ReworkCount, ownerLoad.CaseCount),
+				Favors: func() string {
+					if hasContention {
+						return OrgActionProvisionSeat
+					}
+					return OrgActionKeep
+				}(),
+				Impact:  frictionGain,
+				Summary: fmt.Sprintf("Contention gate=%v (wait>=5000ms:%v, retry/rework/compaction:%v, multi-domain:%v).", hasContention, meaningfulWait, qualityFriction, multiDomainBurden),
+			},
+			{
+				DomainID: d.DomainID, SeatID: ownerID, Metric: "resident_overhead",
+				Observed: fmt.Sprintf("overhead=%.1f, coupling_coord=%.2f", residentOverhead, couplingPenalty),
+				Favors:   OrgActionMultiSession, Impact: -round2(residentOverhead + couplingPenalty),
+				Summary: "Ongoing resident seat slot and cross-seat handoff coordination cost.",
+			},
+		}
+		if areaReuseBonus > 0 {
+			factors = append(factors, OrgDecisionFactor{
+				DomainID: d.DomainID, SeatID: ownerID, Metric: "magi_area_reuse",
+				Observed: fmt.Sprintf("advice=%s (%d area sessions)", areaSpecAdv, len(areaSpecRows)),
+				Favors:   OrgActionMultiSession, Impact: -areaReuseBonus,
+				Summary: fmt.Sprintf("MAGI specialized sessions in area %s already show frequent reuse (%s), favoring multi-session before splitting.", d.Area, areaSpecAdv),
+			})
+		}
+
+		if !hasContention {
+			if len(observedFactors) == 0 {
+				observedFactors = factors
+			}
+			continue
+		}
+
+		if margin > 0 {
+			if margin > bestSplitScore {
+				cp := d
+				bestSplitDomain = &cp
+				bestSplitCoupling = extCoupling
+				bestSplitScore = margin
+				bestSplitFactors = factors
+			}
+		} else if primaryContendedDomain == nil || d.CaseCount > primaryContendedDomain.CaseCount {
+			cp := d
+			primaryContendedDomain = &cp
+			primaryContendedCoupling = extCoupling
+			primaryContendedFactors = factors
+		}
 	}
+
+	var decisionFactors []OrgDecisionFactor
+	if bestSplitDomain != nil {
+		decisionFactors = bestSplitFactors
+	} else if primaryContendedDomain != nil {
+		decisionFactors = primaryContendedFactors
+	} else {
+		decisionFactors = observedFactors
+	}
+
+	if maxDomainSamples < domainMinSamples {
+		counterEvidence = append(counterEvidence, fmt.Sprintf("insufficient_domain_samples: max confirmed cases in any single domain is %d (required minimum %d per target domain)", maxDomainSamples, domainMinSamples))
+	}
+
+	recommended := OrgActionKeep
+	summary := fmt.Sprintf("Observed %d confirmed cases across %d domains and %d scoped seats.", coupling.ConfirmedCaseSamples, len(coupling.Domains), len(coupling.Seats))
+	if bestSplitDomain != nil {
+		recommended = OrgActionProvisionSeat
+		summary = fmt.Sprintf(
+			"Domain %s (%d domain cases, max external co-change %.0f%%) shows recurring isolated demand with owner contention; splitting a dedicated seat reduces queue contention with low coordination cost.",
+			bestSplitDomain.DomainID, bestSplitDomain.CaseCount, bestSplitCoupling*100,
+		)
+	} else if primaryContendedDomain != nil {
+		recommended = OrgActionMultiSession
+		summary = fmt.Sprintf(
+			"Domain %s (%d cases, external co-change %.0f%%) shows contention with tight coupling or moderate isolation; prefer parallel multi-session execution on the existing seat before adding a resident seat.",
+			primaryContendedDomain.DomainID, primaryContendedDomain.CaseCount, primaryContendedCoupling*100,
+		)
+		if primaryContendedCoupling >= 0.40 {
+			counterEvidence = append(counterEvidence, fmt.Sprintf("high_external_coupling: %s co-changes %.0f%% with adjacent domains", primaryContendedDomain.DomainID, primaryContendedCoupling*100))
+		}
+	} else if maxDomainSamples >= domainMinSamples && overloadedSeat != nil &&
+		(overloadedSeat.RetryCount > 0 || overloadedSeat.ReworkCount > 0 || (overloadedSeat.CompactionCount != nil && *overloadedSeat.CompactionCount > 0) ||
+			(overloadedSeat.ExecutionWaitMS != nil && *overloadedSeat.ExecutionWaitMS >= 5000)) {
+		recommended = OrgActionMultiSession
+		summary = fmt.Sprintf(
+			"Seat %q experiences contention/wait without an isolated multi-domain split boundary; prefer parallel multi-session execution on the existing seat.",
+			overloadedSeat.SeatID,
+		)
+	}
+
+	alts := []OrgAlternative{
+		{
+			Option:          "keep_current",
+			Summary:         "Keep current seat topology without adding coordination overhead.",
+			ExpectedBenefit: "Zero new resident resource or handoff overhead; preserves shared context.",
+			ExpectedCost:    "Continued queue wait and longer context on overloaded seats.",
+			Limitations:     "Does not isolate recurring sub-domain expertise.",
+			Recommended:     recommended == OrgActionKeep,
+		},
+		{
+			Option:          "multi_session",
+			Summary:         "Use multiple parallel sessions on the existing seat for bursty/coupled work.",
+			ExpectedBenefit: "Immediate parallelism while preserving shared domain context and permissions.",
+			ExpectedCost:    "Extra prefill tokens and manual synthesis across sessions.",
+			Limitations:     "Shares permissions/environment; no persistent specialized role boundary.",
+			Recommended:     recommended == OrgActionMultiSession,
+		},
+		{
+			Option:          "provision_seat",
+			Summary:         "Provision a dedicated seat for a low-coupling, recurring domain boundary.",
+			ExpectedBenefit: "Independent domain specialization, isolated start_dir, and reduced queue contention.",
+			ExpectedCost:    "Initial discovery cost, resident slot overhead, and cross-seat handoffs.",
+			Limitations:     "Requires node-admin approval and ongoing R&R boundary maintenance.",
+			Recommended:     recommended == OrgActionProvisionSeat,
+		},
+	}
+
 	// Derive realistic domain-based draft config (not seat+"-specialist" cloning!).
 	var draftCfg OrgSeatChangeConfig
 	draftTitle := "에이전트 구성 최적화 검토"
@@ -394,7 +624,7 @@ func (s *Service) DiagnoseOrgOptimization(ctx context.Context, req OrgDiagnosisR
 			RepoID:         bestSplitDomain.RepoID,
 			AreaKey:        bestSplitDomain.Area,
 			StartDir:       bestSplitDomain.Area,
-			Responsibility: fmt.Sprintf("%s 저장소의 %s 영역 전담 (외부 동시 변경률 %.0f%%)", bestSplitDomain.RepoID, bestSplitDomain.Area, *decision.Ratio*100),
+			Responsibility: fmt.Sprintf("%s 저장소의 %s 영역 전담 (외부 동시 변경률 %.0f%%)", bestSplitDomain.RepoID, bestSplitDomain.Area, bestSplitCoupling*100),
 			ReferenceCases: slices.Clone(bestSplitDomain.CaseRefs),
 		}
 		if req.WorkspaceID != "" {
@@ -468,7 +698,9 @@ func (s *Service) DiagnoseOrgOptimization(ctx context.Context, req OrgDiagnosisR
 					draftTitle = "현행 에이전트 구성 유지 검토"
 				case OrgActionMultiSession:
 					draftCfg = OrgSeatChangeConfig{Zone: req.Zone}
-					draftCfg.SeatID = decision.Overloaded
+					if overloadedSeat != nil {
+						draftCfg.SeatID = overloadedSeat.SeatID
+					}
 					draftTitle = "기존 에이전트 멀티세션 병렬 실행 검토"
 				case OrgActionProvisionSeat:
 					if len(jResp.IDs) > 0 && strings.TrimSpace(jResp.IDs[0]) != "" {
@@ -535,7 +767,6 @@ func (s *Service) DiagnoseOrgOptimization(ctx context.Context, req OrgDiagnosisR
 		Scope:             scope,
 		SnapshotID:        coupling.SnapshotID,
 		Coupling:          &coupling,
-		Insufficient:      decision.Insufficient,
 		SampleCases:       coupling.ConfirmedCaseSamples,
 		SeatCaseCounts:    seatCaseCounts,
 		ConfirmedCaseRefs: coupling.CaseRefs,

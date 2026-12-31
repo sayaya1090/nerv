@@ -120,6 +120,13 @@ func repeatedHold(prev, next delivery.TestMilestone) bool {
 			next.Evidence = next.Evidence[:n]
 		}
 	}
+	// The digest includes the submitted evidence. Ignore only the derived
+	// digest when comparing a retried batch with the previous hold.
+	if waitingOnMilestones(prev) && waitingOnMilestones(next) && prev.VerificationHold.Scope != "" && next.VerificationHold.Scope != "" {
+		h := *next.VerificationHold
+		h.Scope = prev.VerificationHold.Scope
+		next.VerificationHold = &h
+	}
 	return reflect.DeepEqual(prev, next)
 }
 
