@@ -58,8 +58,24 @@ func TestCouplingLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() {
+		if s != nil {
+			s.Close()
+		}
+	}()
 	call, manage := pluginTestClient(t, &s)
+	core := func(state string) {
+		t.Helper()
+		for _, ws := range []string{"one", "two"} {
+			for _, path := range []string{"/api/cases", "/api/seats", "/api/telemetry/usage", "/api/org-optimization/proposals"} {
+				response := call(ws, path, "", 200)
+				if !json.Valid(response.Body.Bytes()) {
+					t.Fatalf("invalid %s %s %s", state, ws, path)
+				}
+			}
+		}
+		t.Logf("PASS core state=%s checks=8", state)
+	}
 	act := func(ws, action string) { manage(couplingID, ws, action) }
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -98,6 +114,7 @@ func TestCouplingLifecycle(t *testing.T) {
 	const body = `{"use_judge":false}`
 	call("one", api, "", 403)
 	call("one", diagnose, body, 403)
+	core("absent")
 	publish("1.0.0")
 	act("", "allow")
 	act("one", "install")
@@ -172,6 +189,7 @@ func TestCouplingLifecycle(t *testing.T) {
 		t.Logf("version %s samples %d pairs %d action %s", version, got.SampleCases, len(snap.CouplingPairs), got.RecommendedAction)
 	}
 	check("1.0.0")
+	core("active")
 	act("two", "install")
 	act("two", "enable")
 	other := call("two", read, "", 200).Body.String()
@@ -183,10 +201,12 @@ func TestCouplingLifecycle(t *testing.T) {
 	call("one", api, "", 403)
 	act("one", "enable")
 	check("1.1.0")
+	core("updated")
 	act("one", "rollback")
 	call("one", read, "", 403)
 	act("one", "enable")
 	check("1.0.0")
+	core("rollback")
 	// A worker failure must stop diagnosis, revoke this grant and leave other workspaces intact.
 	e := s.packages[couplingID].releases["1.0.0"].external
 	wasm := e.wasm
@@ -195,10 +215,12 @@ func TestCouplingLifecycle(t *testing.T) {
 	e.wasm = wasm
 	call("one", api, "", 403)
 	call("two", read, "", 200)
+	core("failure")
 	act("one", "enable")
 	act("one", "disable")
 	call("one", api, "", 403)
 	call("one", diagnose, body, 403)
+	core("disabled")
 	act("one", "remove")
 	call("one", read, "", 403)
 	call("two", read, "", 200)
@@ -213,6 +235,16 @@ func TestCouplingLifecycle(t *testing.T) {
 	call("one", diagnose, body, 403)
 	call("one", "/api/cases", "", 200)
 	call("two", "/api/org-optimization/proposals", "", 200)
+	core("removed")
+	s.Close()
+	s, err = NewServer(svc, st, Config{Capabilities: reg, SessionToken: "mgr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("one", api, "", 403)
+	call("two", read, "", 403)
+	call("one", diagnose, body, 403)
+	core("restarted")
 	t.Log("all releases unloaded; cases and proposal list available")
 }
 

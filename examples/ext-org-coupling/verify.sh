@@ -23,16 +23,31 @@ case ${1:-} in
     COUPLING_RELEASES=$(cd "${2:?releases directory required}" && pwd)
     export COUPLING_RELEASES
     cd "$src/../.."
+    # Finish both builds before starting any deadline-bound child.
     go test -c -tags coupling_integration -o "$COUPLING_RELEASES/core.test" ./internal/adapter/web
-    cd internal/adapter/web
-    log="$COUPLING_RELEASES/lifecycle.log"
-    if ! "$COUPLING_RELEASES/core.test" -test.run '^TestCouplingLifecycle$' -test.v >"$log" 2>&1; then
-      cat "$log" >&2
-      exit 1
-    fi
-    cat "$log"
-    # Go also exits successfully for a missing or skipped test.
-    grep -q '^--- PASS: TestCouplingLifecycle ' "$log"
+    go test -race -c -tags coupling_integration -o "$COUPLING_RELEASES/race.test" ./internal/adapter/web
+    cd "$COUPLING_RELEASES"
+    git -C "$src" rev-parse HEAD
+    shasum -a 256 core.test race.test 1.0.0/dist/* 1.1.0/dist/* > SHA256SUMS
+    cat SHA256SUMS
+    failed=0
+    for mode in core race; do
+      log=lifecycle.log
+      if [ "$mode" = race ]; then log=lifecycle-race.log; fi
+      echo "Running $mode.test"
+      "./$mode.test" -test.run '^TestCouplingLifecycle$' -test.timeout 3m -test.v >"$log" 2>&1 || failed=1
+      cat "$log"
+      if grep -Eq '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then failed=1; fi
+      test "$(grep -c '^--- PASS: TestCouplingLifecycle ' "$log")" -eq 1 || failed=1
+      for state in absent active updated rollback failure disabled removed restarted; do
+        if [ "$(grep -c "PASS core state=$state checks=8$" "$log")" -ne 1 ]; then
+          echo "$mode.test missing or duplicate state $state" >&2
+          failed=1
+        fi
+      done
+      shasum -a 256 -c SHA256SUMS
+    done
+    exit "$failed"
     ;;
   *)
     echo "usage: $0 plugin PROJECT VERSION | integration RELEASES" >&2
