@@ -10,6 +10,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
+	"github.com/sayaya1090/nerv/sdk/agentruntime"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,6 +45,7 @@ const (
 // Config configures a native CLI harness adapter (magi, agy, claude, codex, opencode).
 // OS sandboxing is ENABLED BY DEFAULT (`DisableOSSandbox == false`, fail-closed).
 type Config struct {
+	profile                *agentruntime.Profile
 	WorkerChanged          func(zone.Zone, string, string, bool)
 	WorkerStateChanged     func(zone.Zone, string, string, string)
 	WorkerDirectoryChanged func(zone.Zone, string, string, string, string)
@@ -238,22 +240,37 @@ func (d *CLIDelegate) Probe(ctx context.Context) (port.ProbeResult, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
-	tmpHome, _ := os.MkdirTemp("", "nerv-probe-home-*")
+	tmpHome, err := os.MkdirTemp("", "nerv-probe-home-*")
+	if err != nil {
+		return res, err
+	}
 	defer os.RemoveAll(tmpHome)
-	tmpDir, _ := os.MkdirTemp("", "nerv-probe-tmp-*")
+	tmpDir, err := os.MkdirTemp("", "nerv-probe-tmp-*")
+	if err != nil {
+		return res, err
+	}
 	defer os.RemoveAll(tmpDir)
 
-	verFlag := "--version"
-	if d.cfg.Harness == "magi" {
-		verFlag = "-version"
+	flags := []string{"--version"}
+	if profile := d.cfg.profile; profile != nil {
+		flags = profile.Probe()
+	} else if profile, managed := bundled[d.cfg.Harness]; managed {
+		if profile == nil {
+			return res, ErrRuntimeUnavailable
+		}
+		flags = profile.Probe()
 	}
-	cmd := exec.CommandContext(probeCtx, binPath, verFlag)
-	cmd.Env = BuildSanitizedEnv(os.Environ(), tmpHome, tmpDir, d.cfg.Zone, d.cfg.Endpoint, "", "", d.cfg.PassEnvPrefixes)
-	out, err := cmd.CombinedOutput()
-	if err != nil && d.cfg.Harness == "magi" {
-		cmd2 := exec.CommandContext(probeCtx, binPath, "--version")
-		cmd2.Env = cmd.Env
-		out, err = cmd2.CombinedOutput()
+	var out []byte
+	for _, flag := range flags {
+		cmd := exec.CommandContext(probeCtx, binPath, flag)
+		cmd.Env = BuildSanitizedEnv(os.Environ(), tmpHome, tmpDir, d.cfg.Zone, d.cfg.Endpoint, "", "", d.cfg.PassEnvPrefixes)
+		out, err = cmd.CombinedOutput()
+		if err == nil {
+			break
+		}
+	}
+	if d.cfg.profile != nil && err != nil {
+		return res, ErrRuntimeUnavailable
 	}
 	line := firstNonEmptyLine(string(out))
 	if line == "" && err != nil {
@@ -320,7 +337,7 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	argv, err := BuildConsultArgsWithModel(d.cfg.Harness, cwd, req.JSONSchema, model)
+	argv, err := d.profileArgs(false, cwd, req.JSONSchema, model, 0, 0)
 	if err != nil {
 		return port.RunOutput{}, err
 	}
@@ -359,7 +376,7 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 	if err := guard.check("post"); err != nil {
 		return out, err
 	}
-	if errors.Is(runErr, errHeadlessCommandDenied) && req.JSONSchema == "" && ctx.Err() == nil {
+	if d.cfg.profile == nil && errors.Is(runErr, errHeadlessCommandDenied) && req.JSONSchema == "" && ctx.Err() == nil {
 		out, runErr = run(req.Prompt + "\nThe command was denied and produced no evidence. Respond in text with the last known status or explain what you cannot verify.")
 		if err := guard.check("post-retry"); err != nil {
 			return out, err
@@ -385,7 +402,7 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	argv, err := BuildExecuteArgsWithModel(d.cfg.Harness, cwd, req.MaxCostUSD, minutes, model)
+	argv, err := d.profileArgs(true, cwd, "", model, req.MaxCostUSD, minutes)
 	if err != nil {
 		return port.RunOutput{}, err
 	}
@@ -433,7 +450,7 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 // Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.
 func (d *CLIDelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.RunOutput, error) {
 	model := d.effectiveModel(req.Model)
-	argv, err := BuildConsultArgsWithModel(d.cfg.Harness, req.VerifyCellPath, req.SchemaPath, model)
+	argv, err := d.profileArgs(false, req.VerifyCellPath, req.SchemaPath, model, 0, 0)
 	if err != nil {
 		return port.RunOutput{}, err
 	}

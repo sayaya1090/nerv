@@ -395,24 +395,7 @@ func (agyStrategy) sessionID(rawStdout string) string {
 }
 
 func (magiStrategy) sessionID(rawStdout string) string {
-	sc := bufio.NewScanner(strings.NewReader(rawStdout))
-	sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if strings.HasPrefix(line, "{") {
-			var ev struct {
-				SessionID string `json:"sessionId"`
-			}
-			if json.Unmarshal([]byte(line), &ev) == nil && strings.TrimSpace(ev.SessionID) != "" {
-				return strings.TrimSpace(ev.SessionID)
-			}
-		} else if strings.HasPrefix(line, "[magi] session:") {
-			if cand := strings.TrimSpace(strings.TrimPrefix(line, "[magi] session:")); cand != "" {
-				return cand
-			}
-		}
-	}
-	return ""
+	return bundled["magi"].SessionID(rawStdout)
 }
 
 func (claudeStrategy) sessionID(rawStdout string) string {
@@ -435,53 +418,17 @@ func (claudeStrategy) sessionID(rawStdout string) string {
 }
 
 func (codexStrategy) sessionID(rawStdout string) string {
-	sc := bufio.NewScanner(strings.NewReader(rawStdout))
-	sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if !strings.HasPrefix(line, "{") {
-			continue
-		}
-		var ev struct {
-			Type      string `json:"type"`
-			ThreadID  string `json:"thread_id"`
-			SessionID string `json:"session_id"`
-		}
-		if json.Unmarshal([]byte(line), &ev) == nil {
-			if ev.Type == "thread.started" && strings.TrimSpace(ev.ThreadID) != "" {
-				return strings.TrimSpace(ev.ThreadID)
-			}
-			if strings.TrimSpace(ev.SessionID) != "" {
-				return strings.TrimSpace(ev.SessionID)
-			}
-		}
-	}
-	return ""
+	return bundled["codex"].SessionID(rawStdout)
 }
 
 func (openCodeStrategy) sessionID(rawStdout string) string {
-	sc := bufio.NewScanner(strings.NewReader(rawStdout))
-	sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
-	var found string
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if !strings.HasPrefix(line, "{") {
-			continue
-		}
-		var ev struct {
-			SessionID string `json:"sessionID"`
-		}
-		if json.Unmarshal([]byte(line), &ev) == nil && strings.TrimSpace(ev.SessionID) != "" {
-			found = strings.TrimSpace(ev.SessionID)
-		}
-	}
-	return found
+	return bundled["opencode"].SessionID(rawStdout)
 }
 
 // InjectNativeResumeArg validates the session ID before applying CLI-specific syntax.
 func InjectNativeResumeArg(harness string, argv []string, nativeSessionID string) ([]string, bool) {
 	id := strings.TrimSpace(nativeSessionID)
-	if id == "" || strings.HasPrefix(id, "-") || strings.ContainsAny(id, " \t\r\n()\"';|&$`") || ValidateModelName(id) != nil {
+	if !validResumeID(id) {
 		return argv, false
 	}
 	return strategyFor(harness).resumeArgs(argv, id)
@@ -503,13 +450,7 @@ func (agyStrategy) resumeArgs(argv []string, id string) ([]string, bool) {
 }
 
 func (magiStrategy) resumeArgs(argv []string, id string) ([]string, bool) {
-	if slices.Contains(argv, "-session") {
-		return argv, false
-	}
-	out := make([]string, 0, len(argv)+2)
-	out = append(out, "-session", id)
-	out = append(out, argv...)
-	return out, true
+	return bundled["magi"].Resume(argv, id)
 }
 
 func (claudeStrategy) resumeArgs(argv []string, id string) ([]string, bool) {
@@ -523,40 +464,11 @@ func (claudeStrategy) resumeArgs(argv []string, id string) ([]string, bool) {
 }
 
 func (codexStrategy) resumeArgs(argv []string, id string) ([]string, bool) {
-	if len(argv) == 0 || argv[0] != "exec" || slices.Contains(argv, "resume") {
-		return argv, false
-	}
-	out := make([]string, 0, len(argv)+3)
-	for _, a := range argv {
-		if a == "--ephemeral" || a == "-" {
-			continue
-		}
-		out = append(out, a)
-	}
-	out = append(out, "resume", id, "-")
-	return out, true
+	return bundled["codex"].Resume(argv, id)
 }
 
 func (openCodeStrategy) resumeArgs(argv []string, id string) ([]string, bool) {
-	if slices.Contains(argv, "--session") || slices.Contains(argv, "-s") || slices.Contains(argv, "--continue") {
-		return argv, false
-	}
-	out := make([]string, 0, len(argv)+2)
-	inserted := false
-	for i, a := range argv {
-		if a == "--archived" {
-			continue
-		}
-		out = append(out, a)
-		if i == 0 && a == "run" {
-			out = append(out, "--session", id)
-			inserted = true
-		}
-	}
-	if !inserted {
-		out = append([]string{"--session", id}, out...)
-	}
-	return out, true
+	return bundled["opencode"].Resume(argv, id)
 }
 
 func unwrapMarkdownFence(text string) string {
@@ -569,4 +481,8 @@ func unwrapMarkdownFence(text string) string {
 		}
 	}
 	return text
+}
+
+func validResumeID(id string) bool {
+	return !(id == "" || strings.HasPrefix(id, "-") || strings.ContainsAny(id, " \t\r\n()\"';|&$`") || ValidateModelName(id) != nil)
 }

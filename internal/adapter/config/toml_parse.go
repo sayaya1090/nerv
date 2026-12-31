@@ -621,6 +621,8 @@ func (p *tomlParser) applyDelegateField(key, val string, lineNo int) error {
 	switch key {
 	case "protocol":
 		dp.Protocol = strings.ToLower(strings.TrimSpace(s))
+	case "runtime_pin":
+		dp.RuntimePin = strings.TrimSpace(s)
 	case "binary":
 		dp.Binary = strings.TrimSpace(s)
 	case "a2a_url":
