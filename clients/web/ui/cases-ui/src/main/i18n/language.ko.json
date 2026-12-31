@@ -9,6 +9,8 @@
   "cases.inlineDecision.reject": "반려",
   "cases.inlineDecision.readOnly": "열람 전용 권한입니다.",
   "cases.sidebar.aria": "케이스 상태 및 제어",
+  "cases.sidebar.mobileSummary": "상태 요약 및 실행 설정",
+  "cases.header.unassigned": "담당 미지정",
   "cases.sidebar.status": "상태 요약",
   "cases.sidebar.session": "세션",
   "cases.sidebar.timeBudget": "시간 예산",

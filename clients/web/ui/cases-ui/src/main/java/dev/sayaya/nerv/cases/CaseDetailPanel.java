@@ -110,6 +110,9 @@ final class CaseDetailPanel {
             metaRow.className = "case-header-meta-row";
             HTMLElement lineageSlot = add(metaRow, "div", "");
             lineageSlot.className = "case-lineage-slot";
+            HTMLElement headerAssigneeSlot = add(metaRow, "div", "");
+            headerAssigneeSlot.id = "case-header-assignee-slot";
+            headerAssigneeSlot.className = "case-header-assignee-slot";
             HTMLElement ctaBar = add(metaRow, "div", "");
             ctaBar.id = "case-primary-cta-bar";
             ctaBar.className = "case-primary-cta-bar";
@@ -117,19 +120,8 @@ final class CaseDetailPanel {
             HTMLElement stage = add(headerBand, "div", "");
             stage.className = "case-stage-summary";
 
-            // 2-column desktop workspace: main tabs (left) + sticky control/summary sidebar (right)
-            detailWorkspace = add(c, "div", "");
-            detailWorkspace.className = "case-detail-workspace";
-            detailWorkspace.setAttribute("data-layout", "2col");
-
-            detailMain = add(detailWorkspace, "div", "");
-            detailMain.className = "case-detail-main";
-
-            inlineDecisionSlot = add(detailMain, "div", "");
-            inlineDecisionSlot.id = "case-inline-decision-slot";
-            inlineDecisionSlot.className = "case-inline-decision-slot";
-
-            HTMLElement tabBar = add(detailMain, "md-tabs", "");
+            // CASE-NERV-1447: Full-width tabs directly below the header, above workspace + sidebar
+            HTMLElement tabBar = add(c, "md-tabs", "");
             tabBar.className = "case-detail-tabs";
             String[][] tabs = new String[][]{
                     {"overview", Labels.t("cases.tab.overview", "개요")},
@@ -154,6 +146,19 @@ final class CaseDetailPanel {
                     }
                 }
             });
+
+            // 2-column desktop workspace: tab content (left) + sticky status/solve sidebar (right)
+            detailWorkspace = add(c, "div", "");
+            detailWorkspace.className = "case-detail-workspace";
+            detailWorkspace.setAttribute("data-layout", "2col");
+
+            detailMain = add(detailWorkspace, "div", "");
+            detailMain.className = "case-detail-main";
+
+            inlineDecisionSlot = add(detailMain, "div", "");
+            inlineDecisionSlot.id = "case-inline-decision-slot";
+            inlineDecisionSlot.className = "case-inline-decision-slot";
+
             overview = section(detailMain, "overview");
             runs = section(detailMain, "runs");
             HTMLElement sessionCtrlSlot = add(runs, "div", "");
@@ -170,13 +175,26 @@ final class CaseDetailPanel {
             detailSidebar = add(detailWorkspace, "aside", "");
             detailSidebar.className = "case-detail-sidebar";
             detailSidebar.setAttribute("aria-label", Labels.t("cases.sidebar.aria", "케이스 상태 및 제어"));
-            sidebarSummarySlot = add(detailSidebar, "div", "");
+            HTMLDetailsElement sidebarDisclosure = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+            sidebarDisclosure.className = "case-sidebar-disclosure";
+            if (DomGlobal.window.innerWidth >= 1080) {
+                sidebarDisclosure.open = true;
+            }
+            HTMLElement disclosureSum = add(sidebarDisclosure, "summary", "");
+            disclosureSum.className = "case-sidebar-disclosure-summary";
+            Icons.inline(disclosureSum, Icons.GEARS);
+            add(disclosureSum, "span", Labels.t("cases.sidebar.mobileSummary", "상태 요약 및 실행 설정"));
+            HTMLElement disclosureBody = add(sidebarDisclosure, "div", "");
+            disclosureBody.className = "case-sidebar-disclosure-body";
+            detailSidebar.appendChild(sidebarDisclosure);
+
+            sidebarSummarySlot = add(disclosureBody, "div", "");
             sidebarSummarySlot.id = "case-sidebar-summary-slot";
             sidebarSummarySlot.className = "case-sidebar-slot";
-            sidebarSolveSlot = add(detailSidebar, "div", "");
+            sidebarSolveSlot = add(disclosureBody, "div", "");
             sidebarSolveSlot.id = "case-sidebar-solve-slot";
             sidebarSolveSlot.className = "case-sidebar-slot";
-            sidebarPeersSlot = add(detailSidebar, "div", "");
+            sidebarPeersSlot = add(disclosureBody, "div", "");
             sidebarPeersSlot.id = "case-sidebar-peers-slot";
             sidebarPeersSlot.className = "case-sidebar-slot";
 
@@ -195,6 +213,29 @@ final class CaseDetailPanel {
         if (!str(row, "goal").equals(title.textContent)) title.textContent = str(row, "goal");
         elemental2.dom.Element badge = detailCard.querySelector("header small");
         if (badge != null && !stateLabel(state).equals(badge.textContent)) badge.textContent = stateLabel(state);
+        HTMLElement headerAssigneeHost = (HTMLElement) detailCard.querySelector("#case-header-assignee-slot");
+        if (headerAssigneeHost != null) {
+            String headerSeatId = str(row, "assigned_seat").trim();
+            String headerSeatLabel = headerSeatId.isEmpty()
+                    ? Labels.t("cases.header.unassigned", "담당 미지정")
+                    : seatDisplayName(payload, headerSeatId);
+            panelAt(headerAssigneeHost, "header-assignee", panelRoot -> {
+                if (!headerSeatId.isEmpty()) {
+                    HTMLElement btn = add(panelRoot, "button", "");
+                    btn.setAttribute("type", "button");
+                    btn.className = "case-header-assignee-chip clickable-pill";
+                    btn.title = headerSeatId;
+                    Icons.inline(btn, Icons.USERS, "xs");
+                    add(btn, "span", headerSeatLabel);
+                    btn.addEventListener("click", evt -> Cases.currentGateway.go("/companions/" + URL.encodePathSegment(headerSeatId)));
+                } else {
+                    HTMLElement span = add(panelRoot, "span", "");
+                    span.className = "case-header-assignee-chip is-unassigned";
+                    Icons.inline(span, Icons.USERS, "xs");
+                    add(span, "span", headerSeatLabel);
+                }
+            }, headerSeatId, headerSeatLabel);
+        }
         HTMLElement lineageSlot = (HTMLElement) detailCard.querySelector(".case-lineage-slot");
         if (lineageSlot != null) {
             panelAt(lineageSlot, "case-lineage-bar", panelRoot -> renderCaseLineageBar(panelRoot, payload, row, id),

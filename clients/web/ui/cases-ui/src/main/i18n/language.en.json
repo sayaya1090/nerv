@@ -9,6 +9,8 @@
   "cases.inlineDecision.reject": "Reject",
   "cases.inlineDecision.readOnly": "Read-only permission.",
   "cases.sidebar.aria": "Case status and controls",
+  "cases.sidebar.mobileSummary": "Status summary & execution settings",
+  "cases.header.unassigned": "Unassigned",
   "cases.sidebar.status": "Status summary",
   "cases.sidebar.session": "Session",
   "cases.sidebar.timeBudget": "Time budget",
