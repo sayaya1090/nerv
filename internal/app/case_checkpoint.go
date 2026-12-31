@@ -298,6 +298,12 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 		return port.Cell{}, nil, k, fmt.Errorf("dependency_base_unconfirmed: %s", branch)
 	}
 	tip := base
+	if managed && step == "case_solve" && k.Head == "" && len(c.PullRequests) > 0 && r.State.CanDeploy() && !r.PRForbidden() {
+		k.Head, err = s.openPeerCheckpoint(ctx, c, seat, r)
+		if err != nil {
+			return port.Cell{}, nil, k, err
+		}
+	}
 	if k.Head != "" && (!managed || k.Base == tip && len(projection.all[c.ID]) == 0) {
 		base = k.Head
 	}
