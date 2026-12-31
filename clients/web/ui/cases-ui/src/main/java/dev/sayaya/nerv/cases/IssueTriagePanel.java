@@ -96,10 +96,11 @@ final class IssueTriagePanel {
         if (issues.isEmpty() && !canSyncWsIssues) return;
 
         String tier = str(payload, "deployment_tier");
-        List<JSONObject> seats = new ArrayList<>();
+        List<JSONObject> rawSeats = new ArrayList<>();
         for (JSONValue sv : values(payload, "seats")) {
-            if (sv.isObject() != null) seats.add(sv.isObject());
+            if (sv.isObject() != null) rawSeats.add(sv.isObject());
         }
+        final List<JSONObject> seats = Cases.sortSeatObjects(rawSeats, str(payload, "zone"), str(payload, "workspace_id"));
         Set<String> verifiedCaseIds = new LinkedHashSet<>();
         for (JSONObject cr : caseRows) {
             String cst = str(cr, "state");
@@ -679,12 +680,9 @@ final class IssueTriagePanel {
             bSeat.textContent = "";
             Icons.slot(bSeat, "leading-icon", Icons.USERS);
             host.appendSelectOption(bSeat, "", Labels.t("cases.s197", "자동 추천 컴패니언 배속"), true);
-            for (JSONValue sv : values(payload, "seats")) {
-                JSONObject st = sv.isObject();
-                if (st != null && curZone.equals(str(st, "zone"))) {
-                    String sid = str(st, "seat_id");
-                    host.appendSelectOption(bSeat, sid, seatDisplayName(st) + " (" + str(st, "delegate") + ")", false);
-                }
+            for (JSONObject st : Cases.compatibleSeatsForCase(payload, curZone)) {
+                String sid = str(st, "seat_id");
+                host.appendSelectOption(bSeat, sid, seatDisplayName(st) + " (" + str(st, "delegate") + ")", false);
             }
             bundleSessTouched[0] = false;
             rebuildBundleSessions.run();

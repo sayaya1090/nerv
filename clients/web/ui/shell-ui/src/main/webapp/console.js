@@ -11789,6 +11789,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
           reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
         }
+        const flowSeatSel = document.querySelector('[data-dash-slot="work_flow"] [name="seat_id"], .dash-flow-filters [name="seat_id"]');
+        if (flowSeatSel && flowSeatSel.isConnected) {
+          const opts = Array.from(flowSeatSel.querySelectorAll("md-select-option, option"));
+          const nonEmpty = opts.filter(o => (o.value || o.getAttribute("value") || "") !== "");
+          if (nonEmpty.length > 1) {
+            const byVal = new Map(nonEmpty.map(o => [o.value || o.getAttribute("value") || "", o]));
+            const sortedVals = CompanionOrderStore.sortIds(zone, workspaceID, Array.from(byVal.keys()));
+            for (const v of sortedVals) {
+              const opt = byVal.get(v);
+              if (opt) flowSeatSel.appendChild(opt);
+            }
+          }
+        }
       });
       if (typeof onPageCleanup === "function") onPageCleanup(unsubDashOrder);
     }
@@ -13110,7 +13123,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           else input.onchange = onSelectChange;
         }
         select("type", ["case", "routine"]);
-        select("seat_id", [...new Set([...model.owners, filters.seat_id].filter(Boolean))]);
+        const rawFlowOwners = [...new Set([...model.owners, filters.seat_id].filter(Boolean))];
+        const orderedFlowOwners = typeof CompanionOrderStore !== "undefined"
+          ? (() => {
+              CompanionOrderStore.load(zone, workspaceID).catch(() => {});
+              return CompanionOrderStore.sortIds(zone, workspaceID, rawFlowOwners);
+            })()
+          : rawFlowOwners;
+        select("seat_id", orderedFlowOwners);
         select("status", dashKinds);
         if (filters.type || filters.seat_id || filters.status) {
           const resetBtn = add(bar, "md-outlined-button", "dash-filter-reset-btn", t("dashboard.resetFilters", "Reset filters"));
@@ -13843,7 +13863,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       else entry.cases++;
       entry.total++;
     }
-    return Array.from(map.values()).sort((a, b) => b.total - a.total || a.seat.localeCompare(b.seat));
+    const list = Array.from(map.values());
+    if (typeof CompanionOrderStore !== "undefined") {
+      const z = typeof zone !== "undefined" ? zone : "secure";
+      const ws = typeof workspaceID !== "undefined" ? workspaceID : "";
+      CompanionOrderStore.load(z, ws).catch(() => {});
+      const saved = CompanionOrderStore.getScope(z, ws)?.seat_ids || [];
+      if (saved.length > 0) {
+        const rank = new Map();
+        for (let i = 0; i < saved.length; i++) {
+          const sid = saved[i];
+          if (sid && !rank.has(sid)) rank.set(sid, i);
+        }
+        return list.sort((a, b) => {
+          const ra = rank.has(a.seat) ? rank.get(a.seat) : Number.MAX_SAFE_INTEGER;
+          const rb = rank.has(b.seat) ? rank.get(b.seat) : Number.MAX_SAFE_INTEGER;
+          if (ra !== rb) return ra - rb;
+          return b.total - a.total || a.seat.localeCompare(b.seat);
+        });
+      }
+    }
+    return list.sort((a, b) => b.total - a.total || a.seat.localeCompare(b.seat));
   }
 
   function workRoutineSparkline(routine, runsCollection) {
@@ -14633,7 +14673,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         div.className = "work-view-host";
         root.append(div);
       });
-      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]) + JSON.stringify(history._progressivePending || null);
+      const orderSig = typeof CompanionOrderStore !== "undefined" ? JSON.stringify(CompanionOrderStore.getScope(zone, activeWorkspace)?.seat_ids || []) : "";
+      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]) + JSON.stringify(history._progressivePending || null) + orderSig;
       if (host && host.__workVisualSig !== visualSig) {
         const staging = document.createElement("div");
         renderWork(staging, {...route, seatName, seatNames: names, workspaceId: activeWorkspace, scopeKey: cacheScope}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
@@ -15032,8 +15073,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           for (const r of scoped) if (r.seat) seatIds.add(r.seat);
           const prefillSeat = (isUpdate ? existingRoutine.seat_id : (params.get("seat") || owner || "")).trim();
           if (prefillSeat) seatIds.add(prefillSeat);
+          const orderedSeatIds = typeof CompanionOrderStore !== "undefined"
+            ? (() => {
+                CompanionOrderStore.load(zone, workspaceID).catch(() => {});
+                return CompanionOrderStore.sortIds(zone, workspaceID, Array.from(seatIds));
+              })()
+            : Array.from(seatIds);
           let selectedSeat = prefillSeat;
-          for (const sid of seatIds) {
+          for (const sid of orderedSeatIds) {
             if (!selectedSeat) selectedSeat = sid;
             const opt = add(seatSelect, "md-select-option", "");
             opt.setAttribute("value", sid);
@@ -33524,7 +33571,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     sortCompanionIds: (z, ws, idsJson) => {
       let ids = [];
       try { ids = JSON.parse(idsJson || "[]"); } catch (_) {}
-      return JSON.stringify(CompanionOrderStore.sortIds(z || zone, (ws == null || ws === "") ? workspaceID : ws, ids));
+      const effZ = z || zone;
+      const effWs = (ws == null || ws === "") ? workspaceID : ws;
+      CompanionOrderStore.load(effZ, effWs).catch(() => {});
+      return JSON.stringify(CompanionOrderStore.sortIds(effZ, effWs, ids));
     },
     reorderCompanionIds: (z, ws, allJson, visJson, movedId, targetOrDelta) => {
       let all = [], vis = [];
@@ -33538,6 +33588,66 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const unsub = CompanionOrderStore.subscribe(() => { try { cb(); } catch (_) {} });
       if (typeof onPageCleanup === "function") onPageCleanup(unsub);
     }
+  });
+  // CASE-NERV-1502: Global companion order sync — when async load finishes or order changes,
+  // re-render the active view immediately when idle, or defer and flush once form edit / progressive load ends
+  // so no companion-order update is ever dropped.
+  let lastCompanionOrderSig = "";
+  let hadCustomCompanionOrder = false;
+  let pendingCompanionOrderRerender = false;
+  let companionOrderFlushTimer = null;
+  const isProgressiveLoadingActive = () =>
+    typeof document !== "undefined" && Boolean(document.querySelector?.('[data-work-loading="true"], [data-work-loading-partial="true"], [data-progressive-shell]'));
+  const shouldGlobalOrderRerenderPath = () => {
+    const curPath = typeof appPath === "function" ? appPath() : "";
+    return Boolean(curPath && !curPath.startsWith("/companions") && !curPath.startsWith("/agents") && !curPath.startsWith("/dashboard"));
+  };
+  const flushPendingCompanionOrderRerender = (attempt = 0) => {
+    if (!pendingCompanionOrderRerender) return;
+    if (!shouldGlobalOrderRerenderPath()) {
+      pendingCompanionOrderRerender = false;
+      return;
+    }
+    const busy = isProgressiveLoadingActive() || (typeof hasActiveFormInteractionInView === "function" && hasActiveFormInteractionInView());
+    if (busy) {
+      if (attempt < 40 && !companionOrderFlushTimer) {
+        companionOrderFlushTimer = setTimeout(() => {
+          companionOrderFlushTimer = null;
+          flushPendingCompanionOrderRerender(attempt + 1);
+        }, 250);
+      }
+      return;
+    }
+    pendingCompanionOrderRerender = false;
+    if (companionOrderFlushTimer) { clearTimeout(companionOrderFlushTimer); companionOrderFlushTimer = null; }
+    if (typeof render === "function") {
+      try { render({ refreshing: false }); } catch (_) {}
+    }
+  };
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("focusout", () => {
+      if (!pendingCompanionOrderRerender) return;
+      setTimeout(() => flushPendingCompanionOrderRerender(0), 60);
+    }, true);
+  }
+  CompanionOrderStore.subscribe((st) => {
+    if (!st || !st.loaded) return;
+    const effWs = String(workspaceID || "").trim();
+    if (st.zone !== zone || st.workspaceId !== effWs) return;
+    const ids = Array.isArray(st.seat_ids) ? st.seat_ids : [];
+    const sig = st.key + ":" + ids.join(",") + ":" + (st.revision || "");
+    if (sig === lastCompanionOrderSig) return;
+    const hadCustom = hadCustomCompanionOrder;
+    const hasCustom = ids.length > 0;
+    lastCompanionOrderSig = sig;
+    hadCustomCompanionOrder = hasCustom;
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      try { window.dispatchEvent(new CustomEvent("nerv:companion-order-changed", { detail: { zone: st.zone, workspaceId: st.workspaceId, seat_ids: ids } })); } catch (_) {}
+    }
+    if (!hasCustom && !hadCustom) return;
+    if (!shouldGlobalOrderRerenderPath()) return;
+    pendingCompanionOrderRerender = true;
+    flushPendingCompanionOrderRerender(0);
   });
   window.__nervRenderMarkdown = renderMarkdown;
 })();
