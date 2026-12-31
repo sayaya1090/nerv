@@ -49,3 +49,7 @@ disable, 노드 deny, 신뢰 항목 철회는 각각 독립 조건으로 검사�
 ## 조직 분석 읽기 권한
 
 [조직 개편 영향평가와 진단](../../examples/ext-org-analysis/README.md)을 제공하는 패키지는 신뢰 항목에 `"projection":"org.analysis.read"`를 지정한다. manifest에 workspace.read와 org.analysis.read를 함께 선언한다. 실행기는 공간별 승인과 버전을 확인하며 활성화 전에 두 종류의 합성 입력을 모두 검사한다. 전후 비교에는 결합도 패키지를 설치할 필요가 없다. 진단에는 같은 공간에서 승인된 org.coupling.read 구현체가 추가로 필요하다. 구현체가 없거나 승인이 회수된 경우 접근이 거부된다.
+
+## 플러그인 자체 UI 가이드 (`ui.guide` v1)
+
+플러그인이 자체 화면 가이드를 제공하려면 manifest에 `ui.guide` 계약(`schema_version: 1`, `file: "guide.json"`)을 선언하고 번들에 `guide.json`을 함께 패키징한다. 호스트는 워크스페이스별 설치·승인·버전을 검증해 `nerv_system_guide`에서 가이드를 동적으로 발견하고, `nerv_ui_guide` 요청을 격리된 iframe(`sdk/plugin/ui.js`)으로 중계한다. 플러그인은 자기 화면 안에서만 강조·스크롤·안내·비민감 필드 채우기를 수행하며 사용자 편집 필드 덮어쓰기(`dirty`), 민감 필드 입력(`forbidden`), 자동 저장·제출은 차단된다. 개발·회귀 검증은 독립 테스트 호스트(`sdk/plugin/test-host.cjs`)와 예제(`sdk/example/ui.js`, `sdk/example/ui.test.cjs`), 브라우저 테스트(`clients/web/ui/test/plugin-ui-guide-browser.cjs`)로 분리 실행한다.
