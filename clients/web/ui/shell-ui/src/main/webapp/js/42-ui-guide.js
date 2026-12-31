@@ -1287,6 +1287,26 @@
         const status = await navigateGuide(cmd.path, abort$, isCancelled);
         if (status !== "success") { finishGuide(cmd,status,null,null,opts); break; }
       }
+      if (cmd.plugin_id) {
+        if (cmd.type === "navigate") {
+          finishGuide(cmd,"success",null,null,opts);
+          continue;
+        }
+        if (typeof workspacePackages?.executePluginGuide !== "function") {
+          finishGuide(cmd,"missing",null,null,opts);
+          continue;
+        }
+        const pluginRes = await workspacePackages.executePluginGuide(cmd, {abort$, isCancelled});
+        if (isCancelled()) break;
+        const st = pluginRes?.status || "missing";
+        const flds = Array.isArray(pluginRes?.fields) ? pluginRes.fields : null;
+        if (cmd.type === "fill" && flds) {
+          totalFilled += flds.filter(s => s === "success").length;
+        }
+        finishGuide(cmd, st, flds, null, opts);
+        if (st === "cancelled") break;
+        continue;
+      }
       if (cmd.type === "fill") {
         totalFilled += await fillGuide(cmd,abort$,isCancelled,opts) || 0;
       } else if (["scroll","highlight","attention"].includes(cmd.type)) {

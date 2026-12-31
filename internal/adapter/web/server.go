@@ -306,6 +306,9 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		s.nodeCatalog.SetWorkspaceMetaProvider(s.buildWorkspaceMetaSnapshot)
 		s.ensureUpgradeManager()
 	}
+	if svc != nil {
+		svc.SetPluginGuideProvider(s)
+	}
 	return s, nil
 }
 

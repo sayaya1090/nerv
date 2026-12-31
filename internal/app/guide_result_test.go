@@ -189,7 +189,7 @@ func TestGuideReplayPersistsAcrossSuccessPartialAndUnconfirmedWithoutAutoExec(t 
 
 func TestGuideConsoleWalkthrough(t *testing.T) {
 	s := new(Service)
-	res, err := s.mcpSystemGuide(json.RawMessage(`{"topic":"ui"}`))
+	res, err := s.mcpSystemGuide(t.Context(), json.RawMessage(`{"topic":"ui"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

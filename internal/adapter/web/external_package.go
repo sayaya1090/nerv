@@ -16,20 +16,23 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/pluginruntime"
+	"github.com/sayaya1090/nerv/internal/app"
 	c "github.com/sayaya1090/nerv/internal/core/capability"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 	"github.com/sayaya1090/nerv/sdk/pluginbundle"
 	"github.com/sayaya1090/nerv/sdk/pluginmanifest"
 )
 
 type externalModule struct {
-	registration          string
-	raw, signature        []byte
-	publicKey             ed25519.PublicKey
-	serverHash, frameHash [32]byte
-	manifest              pluginmanifest.Manifest
-	manifestHash          string
-	wasm, frame           []byte
+	registration                     string
+	raw, signature                   []byte
+	publicKey                        ed25519.PublicKey
+	serverHash, frameHash, guideHash [32]byte
+	manifest                         pluginmanifest.Manifest
+	manifestHash                     string
+	wasm, frame, guideRaw            []byte
+	guide                            *pluginmanifest.GuideDeclaration
 	// Guarded by settingsMu. A scope revoke never cancels another workspace.
 	calls map[string]map[string]context.CancelFunc
 }
@@ -38,7 +41,7 @@ func (e *externalModule) verify() error {
 	if len(e.publicKey) != ed25519.PublicKeySize || !ed25519.Verify(e.publicKey, e.raw, e.signature) {
 		return pluginmanifest.ErrSignature
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(e.raw)) != e.manifestHash || sha256.Sum256(e.wasm) != e.serverHash || sha256.Sum256(e.frame) != e.frameHash {
+	if fmt.Sprintf("%x", sha256.Sum256(e.raw)) != e.manifestHash || sha256.Sum256(e.wasm) != e.serverHash || sha256.Sum256(e.frame) != e.frameHash || sha256.Sum256(e.guideRaw) != e.guideHash {
 		return pluginmanifest.ErrIntegrity
 	}
 	return nil
@@ -65,13 +68,20 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 	if err != nil {
 		return err
 	}
-	ext := &externalModule{manifest: m, manifestHash: fmt.Sprintf("%x", sha256.Sum256(raw)), wasm: files["server.wasm"], frame: files["frame.html"], calls: make(map[string]map[string]context.CancelFunc)}
+	ext := &externalModule{manifest: m, manifestHash: fmt.Sprintf("%x", sha256.Sum256(raw)), wasm: files["server.wasm"], frame: files["frame.html"], guideRaw: files["guide.json"], calls: make(map[string]map[string]context.CancelFunc)}
+	if len(ext.guideRaw) > 0 {
+		parsedGuide, gErr := pluginmanifest.ParseGuide(m, ext.guideRaw)
+		if gErr != nil {
+			return gErr
+		}
+		ext.guide = &parsedGuide
+	}
 	if _, err = pluginruntime.Invoke(ctx, ext.wasm, nil); err != nil {
 		return err
 	}
 	// Seal the inspected slices without retaining a second 16 MiB archive.
 	ext.raw, ext.signature, ext.publicKey = bytes.Clone(raw), bytes.Clone(signature), bytes.Clone(pin.PublicKey)
-	ext.serverHash, ext.frameHash = sha256.Sum256(ext.wasm), sha256.Sum256(ext.frame)
+	ext.serverHash, ext.frameHash, ext.guideHash = sha256.Sum256(ext.wasm), sha256.Sum256(ext.frame), sha256.Sum256(ext.guideRaw)
 	ext.registration = rand.Text()
 	id := m.ID
 	prefix := packagePrefix + id + "/"
@@ -85,6 +95,10 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 		info.FramePath = prefix + "frame.html"
 		d.UIExtensionIDs = []string{id + "-ui"}
 		d.ExtensionPoints = []string{"route", "menu"}
+	}
+	if ext.guide != nil {
+		info.GuideEnabled = true
+		info.GuideContractVersion = ext.guide.ContractVersion
 	}
 	if slices.Contains(m.Extensions, "api.command") {
 		info.CommandPath = prefix + "command"
@@ -325,4 +339,88 @@ func (s *Server) revokePackage(k approvalKey) {
 	s.packages[k.ID].external.cancel(k.Scope.Workspace)
 	s.executionGrants.Delete(k)
 	delete(s.featureApprovals, k)
+}
+
+// ListPluginGuides returns dynamically discovered, workspace-authorized plugin UI guide
+// descriptors for the active version of each enabled external plugin.
+func (s *Server) ListPluginGuides(ctx context.Context, workspaceID string) []app.PluginGuideDescriptor {
+	wsID := strings.TrimSpace(workspaceID)
+	if s == nil || wsID == "" || s.capabilities == nil {
+		return nil
+	}
+	store, ok := s.store.(port.FeatureSettingsStore)
+	if !ok {
+		return nil
+	}
+	scope := port.FeatureScope{Zone: zone.Secure, Workspace: wsID}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	if s.externalClosed || len(s.packages) == 0 {
+		return nil
+	}
+	state, err := store.ReadFeatures(ctx, scope)
+	if err != nil {
+		return nil
+	}
+	if err := s.projectPackages(ctx, scope, &state); err != nil {
+		return nil
+	}
+	resources := s.capabilityResources(CapabilityCatalog{WorkspaceID: wsID, Zone: string(zone.Secure)})
+	var out []app.PluginGuideDescriptor
+	s.capabilities.WithRegistrations(c.Workspace, func(ds []c.Descriptor, epochs map[string]uint64) {
+		v := s.featureView(scope, c.Workspace, true, ds, epochs, state, resources)
+		result := app.ResolveCapabilities(v.snap, nil)
+		for id, basePkg := range s.packages {
+			if basePkg.external == nil || epochs[id] != basePkg.generation {
+				continue
+			}
+			if !s.matchesPackageScope(scope, basePkg) {
+				continue
+			}
+			approval := s.featureApprovals[approvalKey{scope, id}]
+			if approval.registration != basePkg.generation {
+				continue
+			}
+			if !v.snap.Current[id].Enabled || !result.Next[id].Enabled {
+				continue
+			}
+			valid := !slices.ContainsFunc(result.Issues, func(issue c.Issue) bool {
+				return !issue.Warning && (issue.Feature == id || issue.Feature == "")
+			})
+			if !valid {
+				continue
+			}
+			activeVer := state.Features[id].Version
+			activePkg := basePkg.releases[activeVer]
+			if activePkg.external == nil || activePkg.external.guide == nil {
+				continue
+			}
+			if activePkg.external.verify() != nil {
+				continue
+			}
+			g := activePkg.external.guide
+			actionsCopy := make(map[string]pluginmanifest.GuideActionSpec, len(g.Actions))
+			for k, spec := range g.Actions {
+				actionsCopy[k] = spec
+			}
+			var tutorialsCopy []pluginmanifest.GuideTutorial
+			if len(g.Tutorials) > 0 {
+				tutorialsCopy = make([]pluginmanifest.GuideTutorial, len(g.Tutorials))
+				copy(tutorialsCopy, g.Tutorials)
+			}
+			out = append(out, app.PluginGuideDescriptor{
+				ContractVersion: g.ContractVersion,
+				PluginID:        g.PluginID,
+				PluginVersion:   g.PluginVersion,
+				WorkspaceID:     wsID,
+				Route:           activePkg.info.Route,
+				Actions:         actionsCopy,
+				Tutorials:       tutorialsCopy,
+			})
+		}
+	})
+	slices.SortFunc(out, func(a, b app.PluginGuideDescriptor) int {
+		return strings.Compare(a.PluginID, b.PluginID)
+	})
+	return out
 }
