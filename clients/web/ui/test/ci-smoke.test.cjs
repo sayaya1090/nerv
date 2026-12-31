@@ -147,6 +147,7 @@ test("coupling lifecycle waits for builds and browser checks on PR and release",
     assert.ok(host.includes(`go build -o "$out/${cmd}" ./cmd/${cmd}\n`));
   }
   assert.ok(host.includes("runs-on: [self-hosted, nerv-local, macOS]"));
+  assert.match(host, /test "\$\(uname -s\)" = Darwin[\s\S]*command -v sandbox-exec\n[\s\S]*go test -race[^\n]*TestDarwinShortTempSeatbelt/);
   assert.ok(host.includes("TestDarwinShortTempSeatbelt"));
   assert.ok(host.includes("TestReviewRound11_LiveStreamOutputClosedCaseCASExternalSandboxVerifierHistoryAndSubpathGateway"));
   assert.match(host, /scripts\/check-coupling-absent\.py[\s\S]*scripts\/verify-org-coupling\.sh/);
