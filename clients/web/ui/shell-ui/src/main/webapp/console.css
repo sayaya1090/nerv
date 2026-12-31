@@ -14427,7 +14427,17 @@ md-outlined-select.dock-seat[hidden],
   border-radius: var(--md-sys-shape-corner-medium);
   border: 2px solid var(--md-sys-color-primary);
   pointer-events: none;
-  transition: all 180ms ease;
+  transition:
+    left 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease;
+  will-change: left, top, width, height;
+}
+.guide-spotlight-hole.is-initial {
+  transition: opacity 160ms ease;
 }
 .guide-overlay-root.style-spotlight .guide-spotlight-hole {
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.52), 0 0 0 4px color-mix(in srgb, var(--md-sys-color-primary) 45%, transparent);
@@ -14449,6 +14459,19 @@ md-outlined-select.dock-seat[hidden],
   flex-direction: column;
   gap: 10px;
 }
+.guide-coachmark.is-repositioned {
+  transition:
+    left 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .guide-spotlight-hole,
+  .guide-coachmark,
+  .guide-coachmark.is-repositioned {
+    transition: none !important;
+    animation: none !important;
+  }
+}
 .guide-coachmark-step {
   font-size: var(--md-sys-typescale-body-small-size);
   font-weight: var(--md-sys-typescale-title-small-weight);
@@ -14468,7 +14491,8 @@ md-outlined-select.dock-seat[hidden],
   align-items: center;
   gap: 8px;
 }
-.guide-coachmark-skip {
+.guide-coachmark-skip,
+.guide-coachmark-prev {
   padding: 4px 10px;
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-full);
