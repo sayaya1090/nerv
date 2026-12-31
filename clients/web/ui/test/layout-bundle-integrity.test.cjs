@@ -392,3 +392,16 @@ test('CASE-NERV-1395: 5 lazy feature packages cross-reference audit & console-wi
   assert.ok(auditedFiles >= 30, `Expected >=30 Java UI files with MD3 controls audited (got ${auditedFiles})`);
   assert.deepEqual(unsyncedSelectFiles, [], `All md-outlined-select files with selected options must sync initial value (unsynced: ${unsyncedSelectFiles.join(', ')})`);
 });
+
+test('CASE-NERV-1454: #nerv-view[data-screen="cost"] and .scheduler-grid are bundled in core console.css, not trapped in lazy settings bundle', () => {
+  const uiRoot = path.resolve(__dirname, '..');
+  const coreCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+  const settingsLazyCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/settings/bundle.css'), 'utf8');
+
+  assert.match(coreCss, /#nerv-view\[data-screen="cost"\]\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s,
+    'core console.css must define #nerv-view[data-screen="cost"] full-width grid');
+  assert.match(coreCss, /\.scheduler-grid\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(auto-fit,/s,
+    'core console.css must define .scheduler-grid responsive multi-column grid');
+  assert.doesNotMatch(settingsLazyCss, /\.scheduler-grid\s*\{/,
+    '.scheduler-grid must not be trapped in lazy packages/settings/bundle.css');
+});

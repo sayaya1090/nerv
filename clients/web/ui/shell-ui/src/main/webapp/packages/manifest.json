@@ -16,8 +16,8 @@
     },
     "settings": {
       "css_path": "/packages/settings/bundle.css",
-      "css_hash": "c9757d02d547",
-      "css_bytes": 30121,
+      "css_hash": "8ba579419a5d",
+      "css_bytes": 29578,
       "bundle_path": "/packages/settings/bundle.js",
       "js_hash": "6afbd9965d01",
       "js_bytes": 39540
