@@ -32,6 +32,12 @@ const messages = {
     recMonitor: "관찰",
     recAdjust: "조정",
     actKeepCurrent: "현행 유지",
+    verdictInconclusive: "판단 유보",
+    recReview: "현행 유지 또는 재배치 검토",
+    actMulti: "여러 세션 사용",
+    actProvision: "전담 좌석 추가",
+    actMergeScope: "담당 영역 통합",
+    actReassignScope: "담당 영역 재배치",
     actSplitDomain: "영역 분리",
     actMergeDomains: "영역 통합",
     actAddInterface: "경계 인터페이스 추가",
@@ -70,6 +76,12 @@ const messages = {
     recMonitor: "Monitor",
     recAdjust: "Adjust",
     actKeepCurrent: "Keep current",
+    verdictInconclusive: "Inconclusive",
+    recReview: "Review retention or reassignment",
+    actMulti: "Use multiple sessions",
+    actProvision: "Provision a seat",
+    actMergeScope: "Merge scope",
+    actReassignScope: "Reassign scope",
     actSplitDomain: "Split domain",
     actMergeDomains: "Merge domains",
     actAddInterface: "Add boundary interface",
@@ -79,6 +91,8 @@ const messages = {
 
 const VERDICT_MAP = {
   improved: {key: "verdictImproved", tone: "ok"},
+  degraded: {key: "verdictRegressed", tone: "err"},
+  inconclusive: {key: "verdictInconclusive", tone: "neutral"},
   regressed: {key: "verdictRegressed", tone: "err"},
   neutral: {key: "verdictNeutral", tone: "neutral"},
   unchanged: {key: "verdictNeutral", tone: "neutral"},
@@ -87,6 +101,8 @@ const VERDICT_MAP = {
 };
 
 const RECOMMENDATION_MAP = {
+  keep_current: "recKeep",
+  review_keep_or_reassign: "recReview",
   keep: "recKeep",
   rollback: "recRollback",
   revert: "recRollback",
@@ -96,6 +112,11 @@ const RECOMMENDATION_MAP = {
 };
 
 const ACTION_MAP = {
+  keep: "actKeepCurrent",
+  multi_session: "actMulti",
+  provision_seat: "actProvision",
+  merge_scope: "actMergeScope",
+  reassign_scope: "actReassignScope",
   keep_current: "actKeepCurrent",
   split_domain: "actSplitDomain",
   merge_domains: "actMergeDomains",
@@ -232,7 +253,9 @@ async function mount(root, {read, t, onCleanup}) {
       }
       const metricKeys = Array.from(new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]));
       const verdictRaw = String(impact.verdict || "").trim();
+      if (impact.confounders != null && !Array.isArray(impact.confounders)) throw Error("invalid_confounders");
       const insufficient = Boolean(data.insufficient_samples || impact.insufficient_samples) ||
+        impact.confounders?.some(item => item?.kind === "low_sample_size") ||
         verdictRaw === "insufficient_data" || verdictRaw === "insufficient_samples";
       const zeroCounts = metricKeys.length === 1 && metricKeys[0] === "completed_cases" &&
         before?.completed_cases === 0 && after?.completed_cases === 0;
@@ -338,9 +361,9 @@ async function mount(root, {read, t, onCleanup}) {
         if (typeof alt === "string") {
           add(ul, "li", alt);
         } else if (alt && typeof alt === "object") {
-          const act = String(alt.action || alt.title || alt.label || "");
+          const act = String(alt.option || alt.action || alt.title || alt.label || "");
           const actText = ACTION_MAP[act] ? t(ACTION_MAP[act]) : (act || t("missing"));
-          const extra = [alt.rationale || alt.reason || "", "score" in alt ? formatMetricValue("score", alt.score, t) : ""]
+          const extra = [alt.summary || alt.rationale || alt.reason || "", "score" in alt ? formatMetricValue("score", alt.score, t) : ""]
             .filter(Boolean).join(" · ");
           add(ul, "li", extra ? actText + " — " + extra : actText);
         }

@@ -113,8 +113,9 @@ connectPlugin(window, document.getElementById("root"), {id: "ext-org-analysis", 
           impact: {
             before: {completed_cases: 1},
             after: {completed_cases: 1},
-            verdict: "insufficient_data",
-            recommendation: "monitor"
+            verdict: "inconclusive",
+            confounders: [{kind: "low_sample_size", severity: "warn", summary: "Small cohort"}],
+            recommendation: "review_keep_or_reassign"
           }
         });
         await view.getByText(lang === "ko" ? /표본이 부족/ : /Insufficient samples/).first().waitFor();
@@ -124,14 +125,17 @@ connectPlugin(window, document.getElementById("root"), {id: "ext-org-analysis", 
           v: 1,
           kind: "diagnosis",
           diagnosis: {
-            recommended_action: "keep_current",
-            confidence: null,
+            recommended_action: "keep",
             alternatives: [
-              {action: "split_domain", rationale: "high_coupling_" + "segment".repeat(6)}
+              {option: "keep_current", summary: "Retain topology"},
+              {option: "multi_session", summary: "Run in parallel"},
+              {option: "provision_seat", summary: "high_coupling_" + "segment".repeat(6)}
             ]
           }
         });
         await view.getByText(lang === "ko" ? "현행 유지" : "Keep current", {exact: true}).waitFor();
+        await view.getByText(/Run in parallel/).waitFor();
+        assert.equal(await view.locator("details li").count(), 3);
         const summary = view.locator("summary").first();
         await summary.focus();
         await summary.press("Enter");
