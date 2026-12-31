@@ -225,8 +225,11 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     const d = await desk.page.evaluate(() => {
       const strip = document.querySelector('.dash-signal-strip');
       const wl = document.querySelector('#companion-workloads-panel');
+      const actionsBox = document.querySelector('.dash-actions');
+      const relBox = document.querySelector('.dash-releases');
       const actionsList = document.querySelector('.dash-actions-list');
       const relBody = document.querySelector('.dash-releases-body');
+      const slotOrder = [...document.querySelectorAll('.dash > [data-dash-slot]')].map(el => el.dataset.dashSlot);
       const signals = Object.fromEntries([...document.querySelectorAll('.dash-signal-item')].map(el => [
         el.dataset.signal,
         {
@@ -238,8 +241,11 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
       ]));
       return {
         overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
-        stripAboveFold: strip ? strip.getBoundingClientRect().bottom < 900 : false,
-        stripAboveWorkloads: !!(strip && wl && strip.getBoundingClientRect().bottom <= wl.getBoundingClientRect().top + 4),
+        slotOrder,
+        workloadsAboveStrip: !!(strip && wl && wl.getBoundingClientRect().bottom <= strip.getBoundingClientRect().top + 4),
+        stripAboveOverview: !!(strip && actionsBox && relBox
+          && strip.getBoundingClientRect().bottom <= actionsBox.getBoundingClientRect().top + 4
+          && strip.getBoundingClientRect().bottom <= relBox.getBoundingClientRect().top + 4),
         flowSelectCount: document.querySelectorAll('.dash-grid .dash-filter-select').length,
         signals,
         visibleActionRows: document.querySelectorAll('.dash-actions .dash-row').length,
@@ -255,8 +261,9 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     });
 
     assert.equal(d.overflowX, false, 'Desktop must not overflow horizontally');
-    assert.equal(d.stripAboveFold, true, 'Signal strip must be visible above the fold');
-    assert.equal(d.stripAboveWorkloads, true, 'Signal strip must appear above Companion Workloads');
+    assert.deepEqual(d.slotOrder, ['topbar', 'workloads', 'signals', 'overview', 'details', 'extensions'], 'CASE-NERV-1445: dashboard slot order must be topbar -> workloads -> signals -> overview -> details -> extensions');
+    assert.equal(d.workloadsAboveStrip, true, 'CASE-NERV-1445: Companion Workloads must appear directly above Signal Strip');
+    assert.equal(d.stripAboveOverview, true, 'CASE-NERV-1445: Signal Strip must appear directly above Action Required & Releases');
     assert.equal(d.flowSelectCount, 0, 'Heavy 3-dropdown Work Flow bar must not appear on /dashboard');
     assert.equal(d.signals.actions.count, '8');
     assert.match(d.signals.actions.href, /\/inbox\?filter=all(&|$)/);
@@ -425,13 +432,20 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
 
     // 3. Mobile Dark (390x844, KO)
     const mob = await openDashboard(browser, { width: 390, height: 844, theme: 'dark', lang: 'ko' });
-    const m = await mob.page.evaluate(() => ({
-      overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
-      stripVisible: (document.querySelector('.dash-signal-strip')?.getBoundingClientRect().height || 0) > 40,
-      blockersVisible: [...document.querySelectorAll('.dash-releases .dash-blocker-item')].filter(el => getComputedStyle(el).display !== 'none').length
-    }));
+    const m = await mob.page.evaluate(() => {
+      const wl = document.querySelector('#companion-workloads-panel')?.getBoundingClientRect();
+      const strip = document.querySelector('.dash-signal-strip')?.getBoundingClientRect();
+      const actions = document.querySelector('.dash-actions')?.getBoundingClientRect();
+      return {
+        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+        stripVisible: (strip?.height || 0) > 40,
+        mobileOrderOk: Boolean(wl && strip && actions && wl.bottom <= strip.top + 4 && strip.bottom <= actions.top + 4),
+        blockersVisible: [...document.querySelectorAll('.dash-releases .dash-blocker-item')].filter(el => getComputedStyle(el).display !== 'none').length
+      };
+    });
     assert.equal(m.overflowX, false, 'Mobile dashboard must not overflow horizontally');
-    assert.equal(m.stripVisible, true, 'Mobile signal strip must be visible above the fold');
+    assert.equal(m.stripVisible, true, 'Mobile signal strip must be visible');
+    assert.equal(m.mobileOrderOk, true, 'CASE-NERV-1445: Mobile must keep workloads -> signals -> actions order');
     assert.equal(m.blockersVisible, 2, 'Mobile release blockers must be visible without hiding');
     if (CAPTURE_DIR) {
       await mob.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1398-after-mobile-top.png') });
@@ -459,10 +473,12 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     // 5. Loading, Empty & Error states verification
     const loadCtx = await openDashboard(browser, { width: 1440, height: 900, theme: 'dark', lang: 'ko', mode: 'loading' });
     const loadState = await loadCtx.page.evaluate(() => ({
+      slotOrder: [...document.querySelectorAll('.dash > [data-dash-slot]')].map(el => el.dataset.dashSlot),
       stripBusy: document.querySelector('.dash-signal-strip')?.getAttribute('aria-busy') === 'true',
       skeletonCount: document.querySelectorAll('.dash-section-skeleton[aria-busy="true"]').length,
       signalHasEllipsis: [...document.querySelectorAll('.dash-signal-count')].some(el => el.textContent.trim() === '…')
     }));
+    assert.deepEqual(loadState.slotOrder, ['topbar', 'workloads', 'signals', 'overview', 'details', 'extensions'], 'Loading skeleton must preserve slot order');
     assert.equal(loadState.stripBusy, true, 'Loading state must mark signal strip aria-busy=true');
     assert.ok(loadState.skeletonCount >= 1, 'Loading state must render section skeletons');
     assert.equal(loadState.signalHasEllipsis, true, 'Loading state must show ellipsis while pending');

@@ -146,7 +146,8 @@ async function check(browser, width) {
       const a = document.querySelector('.dash-actions')?.getBoundingClientRect();
       const r = document.querySelector('.dash-releases')?.getBoundingClientRect();
       if (!w || !f || !a || !r) return false;
-      if (signals) return f.top < w.top && w.top < a.top && w.top < r.top;
+      // CASE-NERV-1445: Companion Workloads sits above Signal Strip, which directly precedes Action Required & Releases.
+      if (signals) return w.top < f.top && f.top < a.top && f.top < r.top;
       // CASE-NERV-1283: Mobile promotes urgent Action Required above Work Flow & Releases; Desktop keeps Work Flow span above Actions/Releases.
       return vw <= 880
         ? (w.top < a.top && a.top < f.top && f.top < r.top)

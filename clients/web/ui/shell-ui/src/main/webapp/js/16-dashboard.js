@@ -1476,16 +1476,16 @@
     renderPanel($("nerv-view"), "dashboard-shell", "v1", root => {
       const shell = add(root, "div", "dash");
       add(shell, "div", "dash-slot").dataset.dashSlot = "topbar";
-      add(shell, "div", "dash-slot").dataset.dashSlot = "signals";
       add(shell, "div", "dash-slot").dataset.dashSlot = "workloads";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "signals";
       add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
       add(shell, "div", "dash-slot").dataset.dashSlot = "details";
       add(shell, "div", "dash-slot").dataset.dashSlot = "extensions";
     });
     const dashShell = $("nerv-view")?.querySelector(":scope > .dash");
     const topbarSlot = dashShell?.querySelector('[data-dash-slot="topbar"]') || $("nerv-view");
-    const signalsSlot = dashShell?.querySelector('[data-dash-slot="signals"]') || null;
     const workloadsSlot = dashShell?.querySelector('[data-dash-slot="workloads"]') || $("nerv-view");
+    const signalsSlot = dashShell?.querySelector('[data-dash-slot="signals"]') || null;
     const overviewSlot = dashShell?.querySelector('[data-dash-slot="overview"]') || $("nerv-view");
     const detailsSlot = dashShell?.querySelector('[data-dash-slot="details"]') || $("nerv-view");
     const extensionsSlot = dashShell?.querySelector('[data-dash-slot="extensions"]') || null;
