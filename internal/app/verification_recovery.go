@@ -221,7 +221,7 @@ func (s *Service) verificationResumeSeat(ctx context.Context, c *caseflow.Case, 
 		if m.MilestoneID != t.MilestoneID {
 			continue
 		}
-		if m.VerificationHold != nil {
+		if m.VerificationHold != nil && a.WaitScope == "" {
 			return archetype.Seat{}, errOperatorHold
 		}
 		if a.WaitScope != "" && (!prerequisitesReady(r, m) || a.WaitScope != m.VerificationHold.Scope) {
