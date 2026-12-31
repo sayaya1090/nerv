@@ -352,3 +352,30 @@ func TestToolsListPublicationProof(t *testing.T) {
 	}
 	t.Fatal("missing milestone tool")
 }
+
+func TestConsultConnectorDiscovery(t *testing.T) {
+	for _, hint := range []string{"consult limits local edits", "allow_outbound_push", "without posting", "Clarify ambiguous targets", "before retrying", "required approvals"} {
+		if !strings.Contains(InitializeInstructions, hint) {
+			t.Errorf("missing protocol hint %q", hint)
+		}
+	}
+	descriptions := map[string]string{}
+	for _, entry := range toolsList() {
+		tool := entry.(map[string]any)
+		descriptions[tool["name"].(string)] = tool["description"].(string)
+	}
+	for name, hints := range map[string][]string{
+		"nerv_github_issue_update":  {"action=create", "title", "number", "state=closed/open", "issue.url"},
+		"nerv_gitlab_issue_update":  {"action=create", "title", "IID", "state=closed/open", "issue.url"},
+		"nerv_github_issue_comment": {"pull request", "number and body", "comment.id"},
+		"nerv_gitlab_issue_comment": {"nerv_gitlab_mr_review", "number and body", "comment.id"},
+		"nerv_github_pr_review":     {"action=review", "approvals", "merge.merged"},
+		"nerv_gitlab_mr_review":     {"COMMENT", "without a blocking verdict", "merge.merged"},
+	} {
+		for _, hint := range hints {
+			if !strings.Contains(descriptions[name], hint) {
+				t.Errorf("%s missing %q", name, hint)
+			}
+		}
+	}
+}

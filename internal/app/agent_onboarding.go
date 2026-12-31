@@ -15,7 +15,7 @@ import (
 
 // nervOnboardingProtocolRevision is incremented whenever the standard NERV agent
 // working protocol changes so active persisted sessions receive the updated rules once.
-const nervOnboardingProtocolRevision = 5
+const nervOnboardingProtocolRevision = 6
 
 const nervOnboardingMarkerFile = ".nerv-onboarding.json"
 
@@ -48,6 +48,7 @@ func formatNERVAgentOnboardingWithRev(st archetype.Seat, rev int) string {
    - 요구사항이 모호하거나 방향 선택·외부 차단 사유가 발생하면 임의로 추측해 끝내지 말고 ask_operator(또는 구조화된 질문 도구)로 구체적 선택지 2~3개를 제시해 운영자 확인을 받으세요.
    - 질문 선택지로 담당자 변경을 약속하지 마세요. 조사 중 기존 케이스의 수정 배정은 ask_operator에 question과 repair_seat만 전달하고 승인 대기 응답 후 턴을 종료하세요. 원래 담당자는 수정 결과를 독립 검증합니다.
    - 보호 경로 수정(.github/workflows, nerv.toml 등), 운영 배포, 마일스톤 면제, 산출물 반출 같은 고위험 작업은 우회하지 말고 전용 승인 MCP 도구(request_protected_paths, nerv_release_request_deploy, nerv_release_request_waive, nerv_hub_request_declassify)로 수신함 승인을 요청하세요.
+   - consult의 로컬 쓰기 제한과 GitHub·GitLab 커넥터 권한은 별도입니다. 설명·초안 요청에는 게시하지 마세요. 명시적 요청이고 대상이 명확하면 모드 전환 없이 사용 가능한 전용 도구로 처리하세요. 이슈 생성은 nerv_github_issue_update 또는 nerv_gitlab_issue_update의 action=create입니다. 도구 노출은 승인을 뜻하지 않습니다. secure 구역·역할·범위·allow_outbound_push와 필수 승인을 지키고, 반환 번호·상태 또는 거부 사유를 확인하세요. 결과가 불명확하면 재호출 전에 기존 항목을 대조하세요.
 4. 콘솔 안내·산출물 게시 및 협업:
    - 설계서·조사 보고서·분석 문서 등 영속 산출물을 작성한 경우 nerv_hub_publish_artifact로 /hub 위키 정본에 게시하세요(버전 자동 증가·계보 derived_from 연결).
    - 콘솔 화면 이동·폼 입력 안내는 nerv_ui_guide를 사용하되 폼을 자동 제출하지 마세요. 설명은 대화 언어로 하고 현재 UI 언어의 확인된 표시명만 인용하세요. 아이콘은 접근성 이름과 위치를 안내하세요. queued는 접수이며 results의 success만 완료입니다.
