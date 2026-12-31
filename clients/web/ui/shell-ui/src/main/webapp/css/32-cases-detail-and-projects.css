@@ -1459,7 +1459,7 @@ details.nerv-details-opening[open] > :not(summary) {
   background: var(--md-sys-color-surface-container);
   color: var(--md-sys-color-on-surface-variant);
   font-family: var(--nerv-font-mono);
-  font-size: 11px;
+  font-size: var(--md-sys-typescale-label-small-size);
   font-weight: 700;
 }
 .case-stage-dot[data-tone="done"] {
@@ -1722,7 +1722,6 @@ details.nerv-details-opening[open] > :not(summary) {
   .case-stage-dot {
     width: 20px;
     height: 20px;
-    font-size: 10px;
   }
   .case-stage-handoffs {
     grid-template-columns: minmax(0, 1fr);
