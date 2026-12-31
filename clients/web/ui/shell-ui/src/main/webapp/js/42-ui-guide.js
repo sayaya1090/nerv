@@ -335,6 +335,13 @@
         }
       };
 
+      const retreatStep = () => {
+        if (isSeq && stepIndex > 1) {
+          detachStep("prev");
+          finish("prev");
+        }
+      };
+
       if (isSeq) {
         const stepBadge = document.createElement("div");
         stepBadge.className = "guide-coachmark-step";
@@ -354,6 +361,14 @@
         skipBtn.textContent = t("shell.guide.skip", "건너뛰기");
         skipBtn.onclick = () => { finish("cancel"); hideGuideOverlay(); };
         actions.append(skipBtn);
+      }
+      if (isSeq && opts.allowPrev && stepIndex > 1) {
+        const prevBtn = document.createElement("button");
+        prevBtn.type = "button";
+        prevBtn.className = "guide-coachmark-prev";
+        prevBtn.textContent = t("shell.guide.prev", "← 이전");
+        prevBtn.onclick = retreatStep;
+        actions.append(prevBtn);
       }
       const closeBtn = document.createElement("button");
       closeBtn.type = "button";
@@ -1486,18 +1501,24 @@
     if (!Array.isArray(resolved) || !resolved.length) return;
     screenHelpTourRunning = true;
     try {
-      for (let i = 0; i < resolved.length; i++) {
+      for (let i = 0; i < resolved.length; ) {
         if (abort$ && abort$.closed) break;
         const {el, item} = resolved[i];
         const outcome = await showGuideOverlay(el, {
           style: "spotlight",
           overview: Boolean(item.overview),
+          allowPrev: i > 0,
           stepIndex: i + 1,
           stepTotal: resolved.length,
           message: t(item.msgKey, item.msgKey),
           abort$
         });
         if (outcome === "cancel" || (abort$ && abort$.closed)) break;
+        if (outcome === "prev") {
+          i = Math.max(0, i - 1);
+          continue;
+        }
+        i++;
       }
     } finally {
       if (typeof hideGuideOverlay === "function") hideGuideOverlay();
