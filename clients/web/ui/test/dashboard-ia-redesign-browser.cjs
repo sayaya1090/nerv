@@ -211,7 +211,7 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     const form = document.getElementById('login-form');
     if (form) form.requestSubmit();
   });
-  await page.waitForSelector('.dash-signal-strip .dash-signal-item', { timeout: 12000 });
+  await page.waitForSelector('.dash-flow .dash-kpi', { timeout: 12000 });
   if (mode !== 'loading') await page.waitForTimeout(300);
   return { context, page };
 }
@@ -225,15 +225,16 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     const d = await desk.page.evaluate(() => {
       const strip = document.querySelector('.dash-signal-strip');
       const wl = document.querySelector('#companion-workloads-panel');
+      const flowBox = document.querySelector('.dash-flow');
       const actionsBox = document.querySelector('.dash-actions');
       const relBox = document.querySelector('.dash-releases');
       const actionsList = document.querySelector('.dash-actions-list');
       const relBody = document.querySelector('.dash-releases-body');
       const slotOrder = [...document.querySelectorAll('.dash > [data-dash-slot]')].map(el => el.dataset.dashSlot);
-      const signals = Object.fromEntries([...document.querySelectorAll('.dash-signal-item')].map(el => [
-        el.dataset.signal,
+      const kpis = Object.fromEntries([...document.querySelectorAll('.dash-flow .dash-kpi')].map(el => [
+        el.dataset.flow,
         {
-          count: el.querySelector('.dash-signal-count')?.textContent?.trim(),
+          count: el.querySelector('.dash-kpi-count')?.textContent?.trim(),
           tone: el.dataset.tone,
           zero: el.dataset.zero,
           href: el.getAttribute('href')
@@ -242,101 +243,75 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
       return {
         overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
         slotOrder,
-        workloadsAboveStrip: !!(strip && wl && wl.getBoundingClientRect().bottom <= strip.getBoundingClientRect().top + 4),
-        stripAboveOverview: !!(strip && actionsBox && relBox
-          && strip.getBoundingClientRect().bottom <= actionsBox.getBoundingClientRect().top + 4
-          && strip.getBoundingClientRect().bottom <= relBox.getBoundingClientRect().top + 4),
+        hasSignalStrip: Boolean(strip),
+        workloadsAboveFlow: !!(flowBox && wl && wl.getBoundingClientRect().bottom <= flowBox.getBoundingClientRect().top + 4),
+        flowAboveOverview: !!(flowBox && actionsBox && relBox
+          && flowBox.getBoundingClientRect().bottom <= actionsBox.getBoundingClientRect().top + 4
+          && flowBox.getBoundingClientRect().bottom <= relBox.getBoundingClientRect().top + 4),
         flowSelectCount: document.querySelectorAll('.dash-grid .dash-filter-select').length,
-        signals,
+        kpis,
+        hasFlowRatio: Boolean(document.querySelector('.dash-flow .dash-flow-ratio')),
+        hasBottleneckSummary: Boolean(document.querySelector('.dash-actions .dash-bottleneck-summary')),
+        hasBottleneckBar: Boolean(document.querySelector('.dash-actions .dash-bottleneck-bar')),
+        bottleneckChipsCount: document.querySelectorAll('.dash-actions .dash-bottleneck-chip').length,
+        hasInboxHeaderLink: Boolean(document.querySelector('.dash-actions .dash-section-head a[href*="/inbox"]')),
+        perRowShortcutButtons: document.querySelectorAll('.dash-actions .dash-action-quick-btn, .dash-actions .dash-action-retry-btn').length,
         visibleActionRows: document.querySelectorAll('.dash-actions .dash-row').length,
         hasOverflowLink: !!document.querySelector('.dash-actions-overflow-link'),
         actionsOverflowY: actionsList ? getComputedStyle(actionsList).overflowY : '',
         releasesOverflowY: relBody ? getComputedStyle(relBody).overflowY : '',
         liveBadgesCount: document.querySelectorAll('.dash-release-live-badges .dash-release-live-badge').length,
         visibleBlockersCount: document.querySelectorAll('.dash-releases .dash-blocker-item').length,
-        hasMoreBlockers: !!document.querySelector('.dash-releases .dash-blocker-more'),
-        blockedHasRetryBtn: !!document.querySelector('.dash-row[data-action-kind="blocked"] .dash-action-retry-btn[data-retry-case-id="CASE-BLK"]'),
-        blockedHasInspectLink: !!document.querySelector('.dash-row[data-action-kind="blocked"] .dash-action-link.is-secondary')
+        hasMoreBlockers: !!document.querySelector('.dash-releases .dash-blocker-more')
       };
     });
 
     assert.equal(d.overflowX, false, 'Desktop must not overflow horizontally');
-    assert.deepEqual(d.slotOrder, ['topbar', 'workloads', 'signals', 'overview', 'details', 'extensions'], 'CASE-NERV-1445: dashboard slot order must be topbar -> workloads -> signals -> overview -> details -> extensions');
-    assert.equal(d.workloadsAboveStrip, true, 'CASE-NERV-1445: Companion Workloads must appear directly above Signal Strip');
-    assert.equal(d.stripAboveOverview, true, 'CASE-NERV-1445: Signal Strip must appear directly above Action Required & Releases');
+    assert.deepEqual(d.slotOrder, ['topbar', 'workloads', 'signals', 'overview', 'details', 'extensions']);
+    assert.equal(d.hasSignalStrip, false, 'CASE-NERV-1501: duplicate standalone signal strip must be removed');
+    assert.equal(d.workloadsAboveFlow, true, 'Companion Workloads must appear directly above Work Flow summary');
+    assert.equal(d.flowAboveOverview, true, 'Work Flow summary must appear directly above Bottleneck Summary & Releases');
     assert.equal(d.flowSelectCount, 0, 'Heavy 3-dropdown Work Flow bar must not appear on /dashboard');
-    assert.equal(d.signals.actions.count, '8');
-    assert.match(d.signals.actions.href, /\/inbox\?filter=all(&|$)/);
-    assert.equal(d.signals.releaseBlocked.count, '1');
-    assert.match(d.signals.releaseBlocked.href, /\/releases\?filter=blocked(&|$)/);
-    assert.equal(d.signals.delayed.count, '1');
-    assert.match(d.signals.delayed.href, /\/work\/runs\?flow=1&status=delayed(&|$)/);
-    assert.equal(d.signals.running.count, '2', 'Signal strip running count must match Companion Workloads (2)');
-    assert.match(d.signals.running.href, /\/work\/runs\?flow=1&status=running(&|$)/);
-    assert.equal(d.signals.failed.count, '1');
-    assert.match(d.signals.failed.href, /\/work\/runs\?flow=1&status=failed(&|$)/);
-    assert.equal(d.signals.failed.zero, 'false');
-    assert.match(d.signals.scheduled.href, /\/work\/runs\?flow=1&status=scheduled(&|$)/);
-    assert.equal(d.visibleActionRows, 5, 'Action Required must display top 5 items without internal scroll');
-    assert.equal(d.hasOverflowLink, true, 'Action Required must show overflow link when >5 actions');
+    assert.equal(d.kpis.delayed.count, '1');
+    assert.match(d.kpis.delayed.href, /\/work\/runs\?flow=1&status=delayed(&|$)/);
+    assert.equal(d.kpis.running.count, '2', 'Work Flow running count must match Companion Workloads (2)');
+    assert.match(d.kpis.running.href, /\/work\/runs\?flow=1&status=running(&|$)/);
+    assert.equal(d.kpis.failed.count, '1');
+    assert.match(d.kpis.failed.href, /\/work\/runs\?flow=1&status=failed(&|$)/);
+    assert.equal(d.kpis.failed.zero, 'false');
+    assert.match(d.kpis.scheduled.href, /\/work\/runs\?flow=1&status=scheduled(&|$)/);
+    assert.equal(d.hasFlowRatio, true, 'Work Flow summary must render proportional status ratio bar');
+    assert.equal(d.hasBottleneckSummary, true, 'CASE-NERV-1501: Actions card must render bottleneck summary');
+    assert.equal(d.hasBottleneckBar, true, 'CASE-NERV-1501: Bottleneck summary must render category distribution bar');
+    assert.ok(d.bottleneckChipsCount >= 2, 'CASE-NERV-1501: Bottleneck summary must render category & affected scope chips');
+    assert.equal(d.hasInboxHeaderLink, true, 'CASE-NERV-1501: Single inbox entry link must live in section header');
+    assert.equal(d.perRowShortcutButtons, 0, 'CASE-NERV-1501: Per-row shortcut buttons must be removed');
+    assert.equal(d.visibleActionRows, 3, 'CASE-NERV-1501: Bottleneck summary must display top 3 compact snapshots');
+    assert.equal(d.hasOverflowLink, true, 'Bottleneck summary must show overflow link when >3 actions');
     assert.notEqual(d.actionsOverflowY, 'auto', 'Action Required must not clip inside scrollable box');
     assert.notEqual(d.releasesOverflowY, 'auto', 'Releases must not clip inside scrollable box');
     assert.equal(d.liveBadgesCount, 1, 'Releases must show live deployment as compact header badge');
     assert.equal(d.visibleBlockersCount, 2, 'Releases must show top 2 blocker lines');
     assert.equal(d.hasMoreBlockers, true, 'Releases must show +N more link for remaining blockers');
-    assert.equal(d.blockedHasRetryBtn, true, 'Blocked action must expose inline retry button');
-    assert.equal(d.blockedHasInspectLink, true, 'Blocked action must expose inspect cause link');
 
     if (CAPTURE_DIR) {
-      await desk.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1398-after-desktop-top.png') });
+      await desk.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1501-after-desktop-top.png') });
     }
 
-    // Scroll down to Actions + Releases for lower comparison screenshot
     await desk.page.locator('.dash-actions').scrollIntoViewIfNeeded();
     await desk.page.waitForTimeout(200);
     if (CAPTURE_DIR) {
-      await desk.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1398-after-desktop-lower.png') });
+      await desk.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1501-after-desktop-lower.png') });
     }
-
-    // Click inline retry on blocked case -> must POST /api/cases/CASE-BLK/solve
-    const retryBtn = desk.page.locator('.dash-action-retry-btn[data-retry-case-id="CASE-BLK"]').first();
-    await retryBtn.click();
-    await desk.page.waitForTimeout(250);
-    assert.equal(solveCalls.length >= 1, true, 'Clicking retry on blocked item must call POST /api/cases/CASE-BLK/solve');
-    assert.equal(solveCalls[0].path, '/api/cases/CASE-BLK/solve');
-    assert.equal(solveCalls[0].body.seat_id, 'orders-api');
-
-    // Click quick review button on first approval item -> must open #inbox-drawer inline!
-    const quickBtn = desk.page.locator('.dash-action-quick-btn').first();
-    assert.ok(await quickBtn.count() > 0, 'Approval action must render inline quick review button');
-    await quickBtn.focus();
-    await desk.page.keyboard.press('Enter');
-    await desk.page.waitForSelector('#inbox-drawer.is-open:not([hidden])', { timeout: 5000 });
-    const drawerCheck = await desk.page.evaluate(() => {
-      const dr = document.getElementById('inbox-drawer');
-      return {
-        open: Boolean(dr && !dr.hidden && dr.classList.contains('is-open')),
-        stillOnDashboard: location.pathname.endsWith('/dashboard')
-      };
-    });
-    assert.equal(drawerCheck.open, true, 'Quick review must open #inbox-drawer inline');
-    assert.equal(drawerCheck.stillOnDashboard, true, 'Opening #inbox-drawer must keep user on /dashboard');
-    if (CAPTURE_DIR) {
-      await desk.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1398-after-desktop-drawer.png') });
-    }
-
-    // Close drawer and verify ALL 6 signal clicks navigate to their filtered target screens & display matching results
-    await desk.page.keyboard.press('Escape');
-    await desk.page.waitForTimeout(150);
 
     const goBackToDashboard = async () => {
       await desk.page.locator('nav a[href*="/dashboard"], .nav-rail a[href*="/dashboard"], a[data-menu="dashboard"]').first().click();
-      await desk.page.waitForSelector('.dash-signal-strip .dash-signal-item', { timeout: 8000 });
+      await desk.page.waitForSelector('.dash-flow .dash-kpi', { timeout: 8000 });
       await desk.page.waitForTimeout(150);
     };
 
     // 1) delayed -> /work/runs?flow=1&status=delayed
-    await desk.page.locator('.dash-signal-item[data-signal="delayed"]').click();
+    await desk.page.locator('.dash-flow .dash-kpi[data-flow="delayed"]').click();
     await desk.page.waitForFunction(() => location.pathname.endsWith('/work/runs') && new URLSearchParams(location.search).get('status') === 'delayed', { timeout: 8000 });
     await desk.page.waitForSelector('.dash-flow .dash-row', { timeout: 8000 });
     let flowNav = await desk.page.evaluate(() => ({
@@ -348,7 +323,7 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
 
     // 2) running -> /work/runs?flow=1&status=running
     await goBackToDashboard();
-    await desk.page.locator('.dash-signal-item[data-signal="running"]').click();
+    await desk.page.locator('.dash-flow .dash-kpi[data-flow="running"]').click();
     await desk.page.waitForFunction(() => location.pathname.endsWith('/work/runs') && new URLSearchParams(location.search).get('status') === 'running', { timeout: 8000 });
     await desk.page.waitForSelector('.dash-flow .dash-row', { timeout: 8000 });
     flowNav = await desk.page.evaluate(() => ({
@@ -360,7 +335,7 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
 
     // 3) failed -> /work/runs?flow=1&status=failed
     await goBackToDashboard();
-    await desk.page.locator('.dash-signal-item[data-signal="failed"]').click();
+    await desk.page.locator('.dash-flow .dash-kpi[data-flow="failed"]').click();
     await desk.page.waitForFunction(() => location.pathname.endsWith('/work/runs') && new URLSearchParams(location.search).get('status') === 'failed', { timeout: 8000 });
     await desk.page.waitForSelector('.dash-flow .dash-row', { timeout: 8000 });
     flowNav = await desk.page.evaluate(() => ({
@@ -372,7 +347,7 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
 
     // 4) scheduled -> /work/runs?flow=1&status=scheduled
     await goBackToDashboard();
-    await desk.page.locator('.dash-signal-item[data-signal="scheduled"]').click();
+    await desk.page.locator('.dash-flow .dash-kpi[data-flow="scheduled"]').click();
     await desk.page.waitForFunction(() => location.pathname.endsWith('/work/runs') && new URLSearchParams(location.search).get('status') === 'scheduled', { timeout: 8000 });
     await desk.page.waitForSelector('.dash-flow .dash-row', { timeout: 8000 });
     flowNav = await desk.page.evaluate(() => ({
@@ -382,51 +357,21 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     assert.equal(flowNav.statusVal, 'scheduled');
     assert.match(flowNav.rowsText, /RT-1/);
 
-    // 5) actions -> /inbox?filter=all (verified when inbox GWT bundle is compiled)
+    // 5) Single inbox header entry in .dash-actions -> /inbox
     const hasInboxGwt = fs.existsSync(path.join(WEB_ROOT, 'inbox', 'inbox.nocache.js'));
     if (hasInboxGwt) {
       await goBackToDashboard();
-      await desk.page.locator('.dash-signal-item[data-signal="actions"]').click();
-      await desk.page.waitForFunction(() => location.pathname.endsWith('/inbox') && new URLSearchParams(location.search).get('filter') === 'all', { timeout: 8000 });
-      await desk.page.waitForSelector('.inbox-filter-chips md-filter-chip[data-inbox-filter="all"]', { timeout: 10000 });
-      const inboxNav = await desk.page.evaluate(() => ({
-        allSelected: document.querySelector('.inbox-filter-chips md-filter-chip[data-inbox-filter="all"]')?.hasAttribute('selected') || false,
-        hasDec18: (document.getElementById('nerv-view')?.textContent || '').includes('DEC-18') || (document.getElementById('nerv-view')?.textContent || '').includes('team-plan-features')
-      }));
-      assert.equal(inboxNav.allSelected, true, 'Clicking actions signal must activate all filter chip on /inbox');
-      assert.equal(inboxNav.hasDec18, true, 'Filtered /inbox must render pending decision items');
-    }
-
-    // 6) releaseBlocked -> /releases?filter=blocked (verified when releases GWT bundle is compiled)
-    const hasReleasesGwt = fs.existsSync(path.join(WEB_ROOT, 'releases', 'releases.nocache.js'));
-    if (hasReleasesGwt) {
-      await goBackToDashboard();
-      await desk.page.locator('.dash-signal-item[data-signal="releaseBlocked"]').click();
-      await desk.page.waitForFunction(() => location.pathname.endsWith('/releases') && new URLSearchParams(location.search).get('filter') === 'blocked', { timeout: 8000 });
-      await desk.page.waitForSelector('#release-scope-bar md-filter-chip[data-release-filter="blocked"]', { timeout: 10000 });
-      const relNav = await desk.page.evaluate(() => {
-        const blkChip = document.querySelector('#release-scope-bar md-filter-chip[data-release-filter="blocked"]');
-        const relChips = [...document.querySelectorAll('#release-scope-bar md-filter-chip[data-release-scope]')].map(el => el.getAttribute('data-release-scope'));
-        return {
-          blockedSelected: Boolean(blkChip && blkChip.hasAttribute('selected')),
-          relChips,
-          hasRel180: relChips.includes('REL-180'),
-          hasRel181: relChips.includes('REL-181')
-        };
-      });
-      assert.equal(relNav.blockedSelected, true, 'Clicking releaseBlocked signal must activate blocked filter chip on /releases');
-      assert.equal(relNav.hasRel180, true, 'Filtered /releases?filter=blocked must display blocked release REL-180');
-      assert.equal(relNav.hasRel181, false, 'Filtered /releases?filter=blocked must exclude non-blocked release REL-181');
+      await desk.page.locator('.dash-actions .dash-section-head a[href*="/inbox"]').click();
+      await desk.page.waitForFunction(() => location.pathname.endsWith('/inbox'), { timeout: 8000 });
     }
     await desk.context.close();
 
     // 2. Desktop Light (1440x900, EN)
     const deskLightEn = await openDashboard(browser, { width: 1440, height: 900, theme: 'light', lang: 'en' });
-    const enLabels = await deskLightEn.page.evaluate(() => [...document.querySelectorAll('.dash-signal-label')].map(e => e.textContent.trim()));
-    assert.ok(enLabels.includes('Release blocked'), `EN signal strip must include Release blocked, got ${enLabels.join(', ')}`);
-    assert.ok(enLabels.includes('Delayed'), `EN signal strip must include Delayed, got ${enLabels.join(', ')}`);
+    const enText = await deskLightEn.page.locator('.dash-actions').innerText();
+    assert.match(enText, /Awaiting approval|Blocked & failed|Deploy\/merge failures/i, `EN bottleneck summary must show localized categories, got ${enText}`);
     if (CAPTURE_DIR) {
-      await deskLightEn.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1398-after-desktop-light-en.png') });
+      await deskLightEn.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1501-after-desktop-light-en.png') });
     }
     await deskLightEn.context.close();
 
@@ -434,24 +379,24 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     const mob = await openDashboard(browser, { width: 390, height: 844, theme: 'dark', lang: 'ko' });
     const m = await mob.page.evaluate(() => {
       const wl = document.querySelector('#companion-workloads-panel')?.getBoundingClientRect();
-      const strip = document.querySelector('.dash-signal-strip')?.getBoundingClientRect();
       const actions = document.querySelector('.dash-actions')?.getBoundingClientRect();
+      const flow = document.querySelector('.dash-flow')?.getBoundingClientRect();
       return {
         overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
-        stripVisible: (strip?.height || 0) > 40,
-        mobileOrderOk: Boolean(wl && strip && actions && wl.bottom <= strip.top + 4 && strip.bottom <= actions.top + 4),
+        hasSignalStrip: Boolean(document.querySelector('.dash-signal-strip')),
+        mobileOrderOk: Boolean(wl && actions && flow && wl.bottom <= actions.top + 4 && actions.bottom <= flow.top + 4),
         blockersVisible: [...document.querySelectorAll('.dash-releases .dash-blocker-item')].filter(el => getComputedStyle(el).display !== 'none').length
       };
     });
     assert.equal(m.overflowX, false, 'Mobile dashboard must not overflow horizontally');
-    assert.equal(m.stripVisible, true, 'Mobile signal strip must be visible');
-    assert.equal(m.mobileOrderOk, true, 'CASE-NERV-1445: Mobile must keep workloads -> signals -> actions order');
+    assert.equal(m.hasSignalStrip, false, 'Mobile must not render duplicate signal strip');
+    assert.equal(m.mobileOrderOk, true, 'Mobile must keep workloads -> actions -> flow order');
     assert.equal(m.blockersVisible, 2, 'Mobile release blockers must be visible without hiding');
     if (CAPTURE_DIR) {
-      await mob.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1398-after-mobile-top.png') });
+      await mob.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1501-after-mobile-top.png') });
       await mob.page.locator('.dash-actions').scrollIntoViewIfNeeded();
       await mob.page.waitForTimeout(200);
-      await mob.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1398-after-mobile-lower.png') });
+      await mob.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1501-after-mobile-lower.png') });
     }
     await mob.context.close();
 
@@ -459,34 +404,38 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     const mobLightEn = await openDashboard(browser, { width: 390, height: 844, theme: 'light', lang: 'en' });
     const ml = await mobLightEn.page.evaluate(() => ({
       overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
-      labels: [...document.querySelectorAll('.dash-signal-label')].map(e => e.textContent.trim()),
+      actionsText: document.querySelector('.dash-actions')?.innerText || '',
       blockersVisible: [...document.querySelectorAll('.dash-releases .dash-blocker-item')].filter(el => getComputedStyle(el).display !== 'none').length
     }));
     assert.equal(ml.overflowX, false, 'Mobile light EN dashboard must not overflow horizontally');
-    assert.ok(ml.labels.includes('Release blocked'), 'Mobile light EN must render Release blocked label');
+    assert.match(ml.actionsText, /Awaiting approval|Blocked & failed/i, 'Mobile light EN must render localized bottleneck chips');
     assert.equal(ml.blockersVisible, 2, 'Mobile light EN release blockers must be visible');
     if (CAPTURE_DIR) {
-      await mobLightEn.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1398-after-mobile-light-en.png') });
+      await mobLightEn.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1501-after-mobile-light-en.png') });
     }
     await mobLightEn.context.close();
 
-    // 5. Loading, Empty & Error states verification
+    // 5. Loading, Empty (Healthy) & Error states verification
     const loadCtx = await openDashboard(browser, { width: 1440, height: 900, theme: 'dark', lang: 'ko', mode: 'loading' });
     const loadState = await loadCtx.page.evaluate(() => ({
       slotOrder: [...document.querySelectorAll('.dash > [data-dash-slot]')].map(el => el.dataset.dashSlot),
-      stripBusy: document.querySelector('.dash-signal-strip')?.getAttribute('aria-busy') === 'true',
+      flowBusy: document.querySelector('.dash-flow')?.getAttribute('aria-busy') === 'true',
       skeletonCount: document.querySelectorAll('.dash-section-skeleton[aria-busy="true"]').length,
-      signalHasEllipsis: [...document.querySelectorAll('.dash-signal-count')].some(el => el.textContent.trim() === '…')
+      kpiHasEllipsis: [...document.querySelectorAll('.dash-kpi-count')].some(el => el.textContent.trim() === '…')
     }));
     assert.deepEqual(loadState.slotOrder, ['topbar', 'workloads', 'signals', 'overview', 'details', 'extensions'], 'Loading skeleton must preserve slot order');
-    assert.equal(loadState.stripBusy, true, 'Loading state must mark signal strip aria-busy=true');
+    assert.equal(loadState.flowBusy, true, 'Loading state must mark work flow card aria-busy=true');
     assert.ok(loadState.skeletonCount >= 1, 'Loading state must render section skeletons');
-    assert.equal(loadState.signalHasEllipsis, true, 'Loading state must show ellipsis while pending');
+    assert.equal(loadState.kpiHasEllipsis, true, 'Loading state must show ellipsis while pending');
     await loadCtx.context.close();
 
     const emptyCtx = await openDashboard(browser, { width: 1440, height: 900, theme: 'dark', lang: 'ko', mode: 'empty' });
-    const emptyOk = await emptyCtx.page.evaluate(() => document.querySelectorAll('.dash-empty-state').length >= 2);
-    assert.equal(emptyOk, true, 'Empty state must render structured .dash-empty-state in Actions & Releases');
+    const emptyOk = await emptyCtx.page.evaluate(() => ({
+      emptyCount: document.querySelectorAll('.dash-empty-state').length,
+      hasHealthy: Boolean(document.querySelector('.dash-actions .dash-healthy-state'))
+    }));
+    assert.ok(emptyOk.emptyCount >= 2, 'Empty state must render structured .dash-empty-state in Actions & Releases');
+    assert.equal(emptyOk.hasHealthy, true, 'CASE-NERV-1501: 0 actions must render healthy status state');
     await emptyCtx.context.close();
 
     const errCtx = await openDashboard(browser, { width: 1440, height: 900, theme: 'dark', lang: 'ko', mode: 'error' });

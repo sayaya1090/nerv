@@ -123,38 +123,33 @@ async function check(browser, width) {
     await board.waitFor();
     assert.equal(await page.locator('#nerv-view .dash').count(), 1, 'overview and details share one dashboard root');
     assert.equal(new URL(page.url()).pathname,'/dashboard');
-    // Cover both the four legacy KPIs and the six signals introduced in #1398.
+    // CASE-NERV-1501: Redundant standalone signal strip is removed; Work Flow KPIs + Bottleneck summary live inside cards.
     await board.locator('#companion-workloads-panel').waitFor();
-    const signals = !!require('../shell-ui/src/main/i18n/language.en.json')['dashboard.signalStripAria'];
-    const metric = key => board.locator(signals
-      ? `.dash-signal-strip a.dash-signal-item[data-signal="${key}"]`
-      : `.dash-flow a.dash-kpi[data-flow="${key}"]`);
-    assert.equal(await board.locator(signals ? '.dash-signal-strip' : '.dash-flow').count(), 1);
-    assert.equal(await board.locator(signals ? '.dash-signal-grid a.dash-signal-item' : '.dash-flow .dash-metrics a.dash-kpi').count(), signals ? 6 : 4);
-    if (signals) {
-      assert.equal(await metric('actions').locator('.dash-signal-count').textContent(), '4');
-      assert.equal(await metric('releaseBlocked').locator('.dash-signal-count').textContent(), '2');
-    }
+    assert.equal(await board.locator('.dash-signal-strip').count(), 0, 'CASE-NERV-1501: standalone signal strip must be removed');
+    const metric = key => board.locator(`.dash-flow a.dash-kpi[data-flow="${key}"]`);
+    assert.equal(await board.locator('.dash-flow').count(), 1);
+    assert.equal(await board.locator('.dash-flow .dash-metrics a.dash-kpi').count(), 4);
     assert.equal(await metric('running').getAttribute('data-tone'), 'info');
-    assert.equal(await metric('delayed').getAttribute('data-tone'), signals ? 'neutral' : 'warn');
+    assert.equal(await metric('delayed').getAttribute('data-tone'), 'warn');
     assert.equal(await metric('failed').getAttribute('data-tone'), 'neutral');
     assert.equal(await metric('scheduled').getAttribute('data-tone'), 'neutral');
     assert.equal(await board.locator('.dash-active-work').count(), 0, 'duplicate activeWork must be omitted when companion_workloads is present');
-    const topOrderOk = await page.evaluate(({vw, signals}) => {
+    const topOrderOk = await page.evaluate(({vw}) => {
       const w = document.querySelector('#companion-workloads-panel')?.getBoundingClientRect();
-      const f = document.querySelector(signals ? '.dash-signal-strip' : '.dash-flow')?.getBoundingClientRect();
+      const f = document.querySelector('.dash-flow')?.getBoundingClientRect();
       const a = document.querySelector('.dash-actions')?.getBoundingClientRect();
       const r = document.querySelector('.dash-releases')?.getBoundingClientRect();
       if (!w || !f || !a || !r) return false;
-      // CASE-NERV-1445: Companion Workloads sits above Signal Strip, which directly precedes Action Required & Releases.
-      if (signals) return w.top < f.top && f.top < a.top && f.top < r.top;
-      // CASE-NERV-1283: Mobile promotes urgent Action Required above Work Flow & Releases; Desktop keeps Work Flow span above Actions/Releases.
+      // CASE-NERV-1501: Workloads sits on top; on mobile Action Required promotes above Work Flow & Releases, on desktop Work Flow spans above Actions/Releases.
       return vw <= 880
         ? (w.top < a.top && a.top < f.top && f.top < r.top)
         : (w.top < f.top && f.top < a.top && f.top < r.top);
-    }, {vw:width, signals});
+    }, {vw:width});
     assert.equal(topOrderOk, true, 'unexpected dashboard section order');
-    assert.equal(await page.locator('.dash-actions article').count(),4);
+    assert.equal(await board.locator('.dash-actions .dash-bottleneck-summary').count(), 1, 'CASE-NERV-1501: bottleneck distribution summary must render');
+    assert.equal(await board.locator('.dash-actions .dash-action-quick-btn, .dash-actions .dash-action-retry-btn').count(), 0, 'CASE-NERV-1501: per-row shortcut buttons must be removed');
+    assert.equal(await page.locator('.dash-actions article').count(), 3, 'CASE-NERV-1501: top 3 compact urgent bottleneck snapshots');
+    assert.equal(await board.locator('.dash-actions .dash-actions-overflow-link').count(), 1, '4th action must fold into single inbox overflow link');
     assert.match(await page.locator('.dash-actions article').first().innerText(),/conflict/);
     assert.equal(await page.locator('.dash-actions article').first().getAttribute('data-tone'), 'error');
     assert.match(await board.innerText(),/×2/);
@@ -162,7 +157,8 @@ async function check(browser, width) {
     const actionsText = await page.locator('.dash-actions').innerText();
     assert.doesNotMatch(actionsText,/×1|·\s*—/);
     assert.match(actionsText,/최근 발생|Last occurred/i);
-    assert.match(actionsText,/CASE-VERY-LONG-IDENTIFIER-2026-REGRESSION-CHECK/);
+    assert.match(actionsText,/영향 대상 4건|4 affected/i);
+    assert.match(actionsText,/\+1건 전체 보기|\+1 more/i);
     const actionClipped = await page.locator('.dash-actions article').evaluateAll(cards => cards.some(c => c.scrollWidth > c.clientWidth + 1));
     assert.equal(actionClipped,false,'dashboard action card must not clip horizontally at width ' + width);
     assert.doesNotMatch(await board.innerText(),/WRONG|FOREIGN|EXPIRED-|DELIVERED-/);
@@ -174,7 +170,7 @@ async function check(browser, width) {
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
     const columns = await page.locator('.dash-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
     assert.equal(columns,width<=430?1:2);
-    assert.equal(await page.locator(signals ? '.dash-release-live-badges' : '.dash-release-group[data-release-group="live"]').count(), 1);
+    assert.equal(await page.locator('.dash-release-live-badges').count(), 1);
     assert.equal(await page.locator('.dash-release-group[data-release-group="candidates"]').count(), 1);
     // CASE-NERV-1132: MD3 linear progress + semantic state badge + compact overflow fold + mobile blocker chip
     const gateBar = board.locator('.dash-gate-progress md-linear-progress.dash-gate-bar').first();
@@ -195,9 +191,9 @@ async function check(browser, width) {
         return Boolean(a && r && a.top < r.top);
       });
       assert.equal(orderOk, true, 'mobile dashboard must display actions before releases');
-      assert.equal(await board.locator('.dash-blocker-mobile-chip').first().isVisible(), !signals);
-      assert.equal(await board.locator('.dash-blocker-desktop-list').first().isVisible(), signals);
-      if (signals) assert.equal(await board.locator('.dash-blocker-item').first().isVisible(), true);
+      assert.equal(await board.locator('.dash-blocker-mobile-chip').first().isVisible(), false);
+      assert.equal(await board.locator('.dash-blocker-desktop-list').first().isVisible(), true);
+      assert.equal(await board.locator('.dash-blocker-item').first().isVisible(), true);
     }
     // Verify fallback activeWork when companion_workloads is empty
     withWorkloads = false;
