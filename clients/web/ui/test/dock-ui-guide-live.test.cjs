@@ -140,6 +140,22 @@ async function main() {
   delete global.localStorage;
   await dockGuideLiveChain;
   assert.strictEqual(executedBatches.length, 3, "dropped/stale/claimed guides must not execute");
+
+  // 10. CASE-NERV-1453: multi-step spotlight reuses overlay/hole DOM, avoids 0x0 initial expansion, and honors prefers-reduced-motion
+  const guideJs = fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/webapp/js/42-ui-guide.js"), "utf8");
+  const dockCss = fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/webapp/css/40-agent-dock.css"), "utf8");
+  const consoleCss = fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/webapp/console.css"), "utf8");
+  assert.match(guideJs, /let guideOverlaySession = null;/, "42-ui-guide.js must maintain guideOverlaySession for DOM reuse");
+  assert.match(guideJs, /hole\.className = "guide-spotlight-hole is-initial";/, "initial step must seed .is-initial to avoid 0x0 expansion");
+  assert.match(guideJs, /if \(isSeq && !isLast\)\s*\{\s*detachStep\("next"\);\s*finish\("next"\);/s, "advanceStep must keep overlay DOM alive across multi-step transitions");
+  assert.match(guideJs, /const retreatStep = \(\) => \{\s*if \(isSeq && stepIndex > 1\)\s*\{\s*detachStep\("prev"\);\s*finish\("prev"\);/s, "retreatStep must keep overlay DOM alive on previous-step transition");
+  assert.match(guideJs, /className = "guide-coachmark-prev"/, "42-ui-guide.js must render previous-step button when allowPrev is enabled");
+  assert.match(guideJs, /if \(outcome === "prev"\)/, "executeScreenHelpTour must handle prev step navigation");
+  assert.match(guideJs, /prefers-reduced-motion:\s*reduce/, "42-ui-guide.js must check prefers-reduced-motion");
+  assert.match(dockCss, /\.guide-spotlight-hole\.is-initial\s*\{\s*transition:\s*opacity/s, "40-agent-dock.css must limit initial transition to opacity");
+  assert.match(dockCss, /\.guide-coachmark\.is-repositioned\s*\{[^}]*transition:[^}]*left/s, "40-agent-dock.css must smoothly reposition coachmark");
+  assert.match(consoleCss, /@media \(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.guide-spotlight-hole[\s\S]*?transition:\s*none !important;/, "assembled console.css must disable spotlight transitions under reduced motion");
+
   console.log("dock-ui-guide-live.test.cjs: PASS");
 }
 

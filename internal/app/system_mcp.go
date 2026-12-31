@@ -43,12 +43,15 @@ func (t UICommandType) Valid() bool {
 }
 
 type UICommand struct {
-	LabelKey    string   `json:"label_key,omitempty"`
-	FieldOrder  []string `json:"field_order,omitempty"`
-	CommandID   string   `json:"command_id,omitempty"`
-	ActionID    string   `json:"action_id,omitempty"`
-	StageID     string   `json:"stage_id,omitempty"`
-	MilestoneID string   `json:"milestone_id,omitempty"`
+	LabelKey      string   `json:"label_key,omitempty"`
+	FieldOrder    []string `json:"field_order,omitempty"`
+	CommandID     string   `json:"command_id,omitempty"`
+	ActionID      string   `json:"action_id,omitempty"`
+	StageID       string   `json:"stage_id,omitempty"`
+	MilestoneID   string   `json:"milestone_id,omitempty"`
+	PluginID      string   `json:"plugin_id,omitempty"`
+	PluginVersion string   `json:"plugin_version,omitempty"`
+	WorkspaceID   string   `json:"workspace_id,omitempty"`
 
 	Type        UICommandType     `json:"type"`                  // navigate | highlight | attention | scroll | notify | fill | diagram
 	Path        string            `json:"path,omitempty"`        // internal console path for navigate (e.g. /releases)
@@ -269,22 +272,32 @@ func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, er
 	var accepted []UICommand
 	for _, raw := range a.Commands {
 		cmd := UICommand{
-			ActionID:    raw.ActionID,
-			StageID:     raw.StageID,
-			MilestoneID: raw.MilestoneID,
-			Type:        NormalizeUICommandType(string(raw.Type)),
-			Path:        strings.TrimSpace(raw.Path),
-			Selector:    normalizeGuideSelector(raw.Selector),
-			TargetID:    strings.TrimSpace(raw.TargetID),
-			Style:       strings.ToLower(strings.TrimSpace(raw.Style)),
-			Message:     strings.TrimSpace(raw.Message),
-			Position:    strings.ToLower(strings.TrimSpace(raw.Position)),
-			Level:       strings.ToLower(strings.TrimSpace(raw.Level)),
-			Description: strings.TrimSpace(raw.Description),
-			Value:       raw.Value,
+			ActionID:      raw.ActionID,
+			StageID:       raw.StageID,
+			MilestoneID:   raw.MilestoneID,
+			PluginID:      strings.TrimSpace(raw.PluginID),
+			PluginVersion: strings.TrimSpace(raw.PluginVersion),
+			Type:          NormalizeUICommandType(string(raw.Type)),
+			Path:          strings.TrimSpace(raw.Path),
+			Selector:      normalizeGuideSelector(raw.Selector),
+			TargetID:      strings.TrimSpace(raw.TargetID),
+			Style:         strings.ToLower(strings.TrimSpace(raw.Style)),
+			Message:       strings.TrimSpace(raw.Message),
+			Position:      strings.ToLower(strings.TrimSpace(raw.Position)),
+			Level:         strings.ToLower(strings.TrimSpace(raw.Level)),
+			Description:   strings.TrimSpace(raw.Description),
+			Value:         raw.Value,
+			Fields:        raw.Fields,
 		}
-		if err := resolveGuideAction(&cmd); err != nil {
-			return nil, err
+		isPluginAction, pluginErr := s.resolvePluginGuideCommand(ctx, &cmd)
+		if pluginErr != nil {
+			return nil, pluginErr
+		}
+		if !isPluginAction {
+			cmd.Fields = nil
+			if err := resolveGuideAction(&cmd); err != nil {
+				return nil, err
+			}
 		}
 		switch cmd.Type {
 		case UICmdNavigate:
@@ -292,11 +305,11 @@ func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, er
 				return nil, fmt.Errorf("invalid navigate path %q", cmd.Path)
 			}
 		case UICmdHighlight, UICmdScroll:
-			if cmd.Selector == "" && cmd.TargetID == "" {
+			if !isPluginAction && cmd.Selector == "" && cmd.TargetID == "" {
 				return nil, fmt.Errorf("%s requires selector or target_id", cmd.Type)
 			}
 		case UICmdAttention:
-			if cmd.Selector == "" && cmd.TargetID == "" {
+			if !isPluginAction && cmd.Selector == "" && cmd.TargetID == "" {
 				return nil, errors.New("attention requires selector or target_id")
 			}
 			if cmd.Style == "" {

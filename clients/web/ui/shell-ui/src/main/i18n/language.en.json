@@ -1279,6 +1279,7 @@
   "shell.guide.done": "Done",
   "shell.guide.next": "Next →",
   "shell.guide.ok": "OK",
+  "shell.guide.prev": "← Previous",
   "shell.guide.skip": "Skip",
   "shell.guide.stepBadge": "Step {step} / {total}",
   "shell.help.dashboard.flow": "[Work flow] Filter run history by type, owner and status.\nFor an auto-paused routine, check the stage and error code of the last failure. Fix the cause before enabling it again.",

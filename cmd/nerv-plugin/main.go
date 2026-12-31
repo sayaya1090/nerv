@@ -73,7 +73,7 @@ func initProject(dir, id string) error {
 		return fmt.Errorf("id %q: %w", id, err)
 	}
 	files := map[string][]byte{"go.mod": []byte("module example.org/plugin\n\ngo 1.26\n"), "manifest.json": append(raw, '\n')}
-	for dst, src := range map[string]string{"main.go": "example/main.go.tmpl", "main_test.go": "example/main_test.go.tmpl", "sdk/host.go": "plugin/host.go", "ui.js": "example/ui.js", "ui.test.cjs": "example/ui.test.cjs", "sdk/ui.js": "plugin/ui.js"} {
+	for dst, src := range map[string]string{"main.go": "example/main.go.tmpl", "main_test.go": "example/main_test.go.tmpl", "sdk/host.go": "plugin/host.go", "ui.js": "example/ui.js", "ui.test.cjs": "example/ui.test.cjs", "sdk/ui.js": "plugin/ui.js", "sdk/test-host.cjs": "plugin/test-host.cjs"} {
 		b, err := sdk.Files.ReadFile(src)
 		if err != nil {
 			return err
@@ -180,6 +180,16 @@ func project(dir, op string, m pluginmanifest.Manifest) error {
 			return err
 		}
 	}
+	var guide []byte
+	if slices.Contains(m.Extensions, "ui.guide") {
+		guide, err = read(dir, "guide.json", pluginmanifest.MaxGuide)
+		if err != nil {
+			return err
+		}
+		if _, err := pluginmanifest.ParseGuide(m, guide); err != nil {
+			return fmt.Errorf("guide.json: %w", err)
+		}
+	}
 	flags := "-s -w -buildid= -X example.org/plugin/sdk.id=" + m.ID + " -X example.org/plugin/sdk.version=" + m.Version + " -X example.org/plugin/sdk.permissions=" + strings.Join(m.Permissions, ",")
 	if op == "test" {
 		if _, err := read(dir, "main_test.go", 1<<20); err != nil {
@@ -209,7 +219,7 @@ func project(dir, op string, m pluginmanifest.Manifest) error {
 	if err = wasmCheck(dir, wasm); err != nil {
 		return err
 	}
-	raw, err := pluginbundle.Build(m, wasm, frame)
+	raw, err := pluginbundle.BuildWithGuide(m, wasm, frame, guide)
 	if err != nil {
 		return err
 	}

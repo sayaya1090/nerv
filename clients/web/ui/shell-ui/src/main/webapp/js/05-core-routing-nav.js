@@ -1439,6 +1439,7 @@
       const extraQuery = activePlugin?.route?.buildQuery ? activePlugin.route.buildQuery(detail, opts) : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
+      if (opts.prChange) reqOpts.skipEtag = true;
       const isStaleRender = () => page !== version || renderEpoch !== epoch || isAborted();
       let progressiveDashboardDraw = null;
       let progressiveDashboardMounted = false;
@@ -1526,6 +1527,18 @@
         const pluginCanEdit = activePlugin?.route?.canEditInView ? Boolean(activePlugin.route.canEditInView(body)) : false;
         $("nerv-view").dataset.guideEdit = String(Boolean((manager && zone === "secure") || pluginCanEdit));
         drawSnapshot(draw, source, detail, update && opts.livePulse);
+        const hint = opts.prChange;
+        if (hint && menu.id === "releases" && typeof performance.mark === "function") {
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            // RxJS tears down the request signal after a successful render.
+            if (version !== page || renderEpoch !== epoch || document.hidden) return;
+            performance.clearMarks("nerv.release.pr.paint");
+            performance.mark("nerv.release.pr.paint", {detail: {
+              provider_at:hint.provider_at, received_at:hint.received_at,
+              applied_at:hint.applied_at, displayed_at:new Date().toISOString()
+            }});
+          }));
+        }
         replacingView = false;
         if (activeFeatureMod?.onSnapshot) {
           try {
@@ -1893,6 +1906,12 @@
       try { ws?.close(); } catch { /* already closed */ }
     }};
     const alive=()=>!aborted && current===epoch && zone===streamZone;
+    // A lost webhook or dropped frame must also converge on a healthy socket.
+    if (rx && wsAbort$) rx.timer(45000, 45000).pipe(rx.takeUntil(wsAbort$)).subscribe(() => {
+      if (alive() && lastMenuId === "releases" && !document.hidden && !navInFlight) {
+        refresh({silent:true, livePulse:true, screenOnly:true});
+      }
+    });
     const publish=env=>{
       if (env && (env.type === "decision.opened" || env.type === "decision.requested") && env.case_id && pendingAsyncCases.has(String(env.case_id))) {
         const dcid = String(env.case_id);
@@ -1963,6 +1982,16 @@
             if (m.stream && typeof m.seq === "number") {
               if (cursors[m.stream] >= m.seq) return;
               cursors[m.stream] = m.seq;
+            }
+            if (m.type === "release.pr.changed") {
+              if (m.zone !== zone || (m.workspace_id || "") !== (workspaceID || "") ||
+                  !m.release_id || menuPath()?.id !== "releases") return;
+              const target = appPath().split("/")[2];
+              if (target && target !== m.release_id) return;
+              // render() cancels superseded reads and checks the render version
+              // again before committing. Never request a forced external scan.
+              refresh({silent:true, livePulse:true, screenOnly:true, prChange:m});
+              return;
             }
             if (m.type === "operation.progress") {
               receiveOperationProgress(m);

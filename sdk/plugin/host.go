@@ -86,7 +86,7 @@ func (p Plugin) Serve(input io.Reader, output io.Writer) error {
 		return errors.New("invalid_request")
 	}
 	h := &Host{req: r, permissions: p.Permissions, writes: make(map[string]json.RawMessage)}
-	if !h.allowed("workspace.read") {
+	if !h.allowed("workspace.read") || slices.Contains(p.Permissions, "org.analysis.read") && !h.allowed("org.analysis.read") {
 		return ErrDenied
 	}
 	handler := p.Read

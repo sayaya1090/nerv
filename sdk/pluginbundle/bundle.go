@@ -22,6 +22,9 @@ func files(m pluginmanifest.Manifest) []string {
 	if slices.Contains(m.Extensions, "ui.iframe") {
 		names = append(names, "frame.html")
 	}
+	if slices.Contains(m.Extensions, "ui.guide") {
+		names = append(names, "guide.json")
+	}
 	return names
 }
 
@@ -47,16 +50,30 @@ func validate(m pluginmanifest.Manifest, name string, data []byte) error {
 	if name == "frame.html" && !bytes.HasPrefix(data, []byte("<!doctype html><!--"+Identity(m)+"-->")) {
 		return errors.New("ui_identity_mismatch")
 	}
+	if name == "guide.json" {
+		if _, err := pluginmanifest.ParseGuide(m, data); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 // Build packages freshly compiled inputs under one immutable release identity.
 func Build(m pluginmanifest.Manifest, server, frame []byte) ([]byte, error) {
-	if len(server)+len(frame) > pluginmanifest.MaxArtifact {
+	return BuildWithGuide(m, server, frame, nil)
+}
+
+// BuildWithGuide packages freshly compiled inputs and an optional guide.json
+// declaration under one immutable release identity.
+func BuildWithGuide(m pluginmanifest.Manifest, server, frame, guide []byte) ([]byte, error) {
+	if len(server)+len(frame)+len(guide) > pluginmanifest.MaxArtifact {
 		return nil, errors.New("artifact_too_large")
 	}
 	if !slices.Contains(m.Extensions, "ui.iframe") && len(frame) > 0 {
 		return nil, errors.New("undeclared_ui")
+	}
+	if !slices.Contains(m.Extensions, "ui.guide") && len(guide) > 0 {
+		return nil, errors.New("undeclared_guide")
 	}
 	var out bytes.Buffer
 	w := zip.NewWriter(&out)
@@ -67,6 +84,9 @@ func Build(m pluginmanifest.Manifest, server, frame []byte) ([]byte, error) {
 		}
 		if name == "frame.html" {
 			data = frame
+		}
+		if name == "guide.json" {
+			data = guide
 		}
 		if err := validate(m, name, data); err != nil {
 			return nil, err

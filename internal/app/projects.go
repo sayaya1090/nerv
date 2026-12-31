@@ -48,6 +48,7 @@ func (s *Service) WithProjects(projects map[string]delivery.Project) *Service {
 	}
 	s.cfgMu.Lock()
 	s.projects = next
+	s.connectorRevision++
 	s.cfgMu.Unlock()
 	return s
 }
@@ -173,6 +174,7 @@ func (s *Service) UpsertProject(ctx context.Context, p delivery.Project) (delive
 		return delivery.Project{}, err
 	}
 	s.projects[p.ProjectID] = p
+	s.connectorRevision++
 	p.VerificationRunners = slices.Clone(p.VerificationRunners)
 	s.cfgMu.Unlock()
 	return p, nil
@@ -206,6 +208,7 @@ func (s *Service) DeleteProject(ctx context.Context, projectID string) error {
 	}
 	s.cfgMu.Lock()
 	delete(s.projects, id)
+	s.connectorRevision++
 	s.cfgMu.Unlock()
 	return nil
 }

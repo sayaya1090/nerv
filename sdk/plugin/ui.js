@@ -1,4 +1,115 @@
 // Runs only inside the sandboxed external frame. The host owns authorization.
+function isSensitivePluginGuideField(name) {
+  const low = String(name || "").trim().toLowerCase();
+  if (!low) return true;
+  return /(password|passwd|secret|token|apikey|api_key|api-key|credential|private_key|private-key|cookie|authorization|bearer)/.test(low);
+}
+
+function createPluginGuideRunner(root, opts = {}) {
+  const dirtyFields = new Set();
+  const resolveTarget = typeof opts.resolveTarget === "function" ? opts.resolveTarget : () => null;
+  const resolveField = typeof opts.resolveField === "function" ? opts.resolveField : () => null;
+  const isDirtyField = typeof opts.isDirtyField === "function" ? opts.isDirtyField : null;
+  let activeOverlay = null;
+  let activeHighlightEl = null;
+
+  const trackDirty = (ev) => {
+    const el = ev?.target;
+    const key = el?.dataset?.guideField || el?.getAttribute?.("data-guide-field") || el?.name || el?.id || "";
+    if (key) dirtyFields.add(key);
+  };
+  if (typeof root?.addEventListener === "function") {
+    root.addEventListener("input", trackDirty);
+    root.addEventListener("change", trackDirty);
+  }
+
+  function clearOverlay() {
+    if (activeHighlightEl?.removeAttribute) {
+      activeHighlightEl.removeAttribute("data-plugin-guide-active");
+    }
+    activeHighlightEl = null;
+    if (activeOverlay?.remove) activeOverlay.remove();
+    activeOverlay = null;
+  }
+
+  function showInFrameOverlay(el, cmd) {
+    clearOverlay();
+    if (typeof el?.scrollIntoView === "function") {
+      try { el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { /* ignore */ }
+    }
+    if (typeof el?.setAttribute === "function") {
+      el.setAttribute("data-plugin-guide-active", cmd.style || "coachmark");
+      activeHighlightEl = el;
+    }
+    const doc = root?.ownerDocument;
+    if (!doc || typeof doc.createElement !== "function" || cmd.type === "scroll") return;
+    const note = doc.createElement("aside");
+    note.className = "nerv-plugin-guide-note";
+    if (typeof note.setAttribute === "function") {
+      note.setAttribute("role", "status");
+      note.setAttribute("aria-live", "polite");
+      note.setAttribute("data-guide-style", cmd.style || "coachmark");
+    }
+    note.textContent = String(cmd.message || "");
+    if (typeof root.appendChild === "function") {
+      root.appendChild(note);
+      activeOverlay = note;
+    }
+  }
+
+  function fillOne(fieldKey, value) {
+    if (isSensitivePluginGuideField(fieldKey)) return "forbidden";
+    const el = resolveField(fieldKey, root);
+    if (!el) return "missing";
+    if (el.disabled || el.readOnly) return "disabled";
+    if (el.hidden) return "hidden";
+    const typeAttr = String(el.type || el.getAttribute?.("type") || "").toLowerCase();
+    if (typeAttr === "password") return "forbidden";
+    const dirty = dirtyFields.has(fieldKey) || (isDirtyField ? Boolean(isDirtyField(fieldKey, el)) : false);
+    if (dirty) return "dirty";
+    el.value = String(value ?? "");
+    return "success";
+  }
+
+  return {
+    execute(cmd) {
+      if (!cmd || !cmd.type) return { status: "mismatch" };
+      if (cmd.type === "fill") {
+        const fieldsObj = cmd.fields && typeof cmd.fields === "object" ? cmd.fields : null;
+        const order = Array.isArray(cmd.field_order) && cmd.field_order.length
+          ? cmd.field_order
+          : (fieldsObj ? Object.keys(fieldsObj).sort() : (cmd.selector ? [cmd.selector] : []));
+        if (!order.length) return { status: "missing", fields: ["missing"] };
+        const statuses = order.map(k => fillOne(k, fieldsObj ? fieldsObj[k] : cmd.value));
+        let overall = statuses[0];
+        for (const st of statuses) {
+          if (st !== overall) { overall = "partial"; break; }
+        }
+        return { status: overall, fields: statuses };
+      }
+      if (cmd.type === "highlight" || cmd.type === "attention" || cmd.type === "scroll") {
+        const el = resolveTarget(cmd.action_id, cmd.target_id, root);
+        if (!el) return { status: "missing" };
+        if (el.hidden) return { status: "hidden" };
+        showInFrameOverlay(el, cmd);
+        return { status: "success" };
+      }
+      return { status: "mismatch" };
+    },
+    cancel() {
+      clearOverlay();
+    },
+    dispose() {
+      clearOverlay();
+      if (typeof root?.removeEventListener === "function") {
+        root.removeEventListener("input", trackDirty);
+        root.removeEventListener("change", trackDirty);
+      }
+      dirtyFields.clear();
+    }
+  };
+}
+
 function connectPlugin(win, root, release, messages, mount) {
   let dispose = () => {};
   function init(event) {
@@ -9,6 +120,10 @@ function connectPlugin(win, root, release, messages, mount) {
     const port = event.ports[0];
     const pending = new Map(), cleanups = [];
     let seq = 0, live = true;
+    let guideHandler = null;
+    const instanceId = String(msg.instanceId || "");
+    const workspaceId = String(msg.workspaceId);
+    const pluginVersion = String(msg.version || release.version || "");
     const lang = String(msg.lang).startsWith("ko") ? "ko" : "en";
     root.lang = lang;
     const t = key => messages[lang]?.[key] ?? messages.en?.[key] ?? key;
@@ -17,9 +132,20 @@ function connectPlugin(win, root, release, messages, mount) {
       if (live) cleanups.push(fn);
       else fn();
     };
+    const registerGuide = handler => {
+      if (!live) return;
+      guideHandler = handler && typeof handler.execute === "function" ? handler : null;
+      if (guideHandler && typeof guideHandler.dispose === "function") {
+        onCleanup(() => guideHandler.dispose());
+      }
+    };
     const close = () => {
       if (!live) return;
       live = false;
+      if (guideHandler && typeof guideHandler.cancel === "function") {
+        try { guideHandler.cancel(); } catch { /* ignore */ }
+      }
+      guideHandler = null;
       port.onmessage = null;
       port.close();
       for (const item of pending.values()) {
@@ -34,8 +160,53 @@ function connectPlugin(win, root, release, messages, mount) {
     };
     dispose = close;
     port.onmessage = ({data}) => {
+      if (!live || !data || typeof data !== "object") return;
+      if (data.type === "nerv:guide-cancel") {
+        if (instanceId && data.instanceId && data.instanceId !== instanceId) return;
+        if (guideHandler && typeof guideHandler.cancel === "function") {
+          try { guideHandler.cancel(); } catch { /* ignore */ }
+        }
+        return;
+      }
+      if (data.type === "nerv:guide") {
+        const replyGuide = (status, fields) => {
+          if (!live) return;
+          try {
+            port.postMessage({
+              type: "nerv:guide-result",
+              requestId: data.requestId,
+              instanceId,
+              commandId: data.commandId || "",
+              pluginId: release.id,
+              pluginVersion,
+              status,
+              locale: lang,
+              ...(Array.isArray(fields) ? { fields } : {})
+            });
+          } catch { /* ignore */ }
+        };
+        if ((instanceId && data.instanceId !== instanceId) ||
+            data.workspaceId !== workspaceId ||
+            data.pluginId !== release.id ||
+            (pluginVersion && data.pluginVersion && data.pluginVersion !== pluginVersion)) {
+          replyGuide("mismatch");
+          return;
+        }
+        if (!guideHandler) {
+          replyGuide("missing");
+          return;
+        }
+        Promise.resolve(guideHandler.execute(data.command, { lang, t, workspaceId, instanceId }))
+          .then(res => {
+            if (!live) return;
+            const st = res && typeof res.status === "string" ? res.status : "missing";
+            replyGuide(st, Array.isArray(res?.fields) ? res.fields : null);
+          })
+          .catch(() => replyGuide("missing"));
+        return;
+      }
       const item = pending.get(data?.id);
-      if (!live || !item) return;
+      if (!item) return;
       pending.delete(data.id);
       clearTimeout(item.timer);
       if (data.ok === true) item.resolve(data.data);
@@ -65,8 +236,12 @@ function connectPlugin(win, root, release, messages, mount) {
       try { port.postMessage({type:"nerv:mount-failed"}); } finally { close(); }
     }
     try {
-      Promise.resolve(mount(view, {read:() => request("read"), command:body => request("command",body),
-        lang, t, onCleanup})).then(fn => { if (fn) onCleanup(fn); }).catch(mountFailed);
+      Promise.resolve(mount(view, {
+        read:() => request("read"),
+        command:body => request("command",body),
+        lang, t, onCleanup, registerGuide,
+        createGuideRunner: (targetRoot, opts) => createPluginGuideRunner(targetRoot || view, opts)
+      })).then(fn => { if (fn) onCleanup(fn); }).catch(mountFailed);
     } catch { mountFailed(); }
   }
   win.addEventListener("message", init);
