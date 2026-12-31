@@ -386,3 +386,20 @@ binary = "` + mockClaude + `"
 		t.Fatal("expected nerv sync push of secure Case to open GitHub connector to fail")
 	}
 }
+
+func TestReleaseAssignmentsCLI(t *testing.T) {
+	dir := t.TempDir()
+	code, out, stderr := captureRun(t, dir, "release", "assignments")
+	var preview struct {
+		Preview string `json:"preview"`
+	}
+	if code != 0 || json.Unmarshal([]byte(out), &preview) != nil || len(preview.Preview) != 64 {
+		t.Fatal(code, out, stderr)
+	}
+	if code, _, stderr := captureRun(t, dir, "release", "assignments", "-apply", "stale"); code != 1 || !strings.Contains(stderr, "preview changed") {
+		t.Fatal(code, stderr)
+	}
+	if code, _, stderr := captureRun(t, dir, "release", "assignments", "-apply", preview.Preview); code != 0 {
+		t.Fatal(code, stderr)
+	}
+}

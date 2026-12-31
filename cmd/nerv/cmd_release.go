@@ -29,7 +29,7 @@ func cmdRelease(dataDir string, args []string) int {
 	}
 	// Configured CLI deployments must use the same stage gates as the web host.
 	// Preserve the original ledger-only workflow for installations without stages.
-	if len(args) > 0 && args[0] == "deploy" && (svc.HasWorkspaces() || len(svc.ListProjects(zone.Secure)) > 0) {
+	if len(args) > 0 && (args[0] == "deploy" || args[0] == "assignments") && (svc.HasWorkspaces() || len(svc.ListProjects(zone.Secure)) > 0) {
 		registry, err := hostCapabilities()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -67,6 +67,22 @@ func cmdRelease(dataDir string, args []string) int {
 	}
 
 	switch args[0] {
+	case "assignments":
+		fs := flag.NewFlagSet("release assignments", flag.ContinueOnError)
+		apply := fs.String("apply", "", "apply only this preview digest")
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+			return 2
+		}
+		report, err := svc.RepairReleaseAssignments(ctx, zone.Secure, *apply)
+		if encErr := json.NewEncoder(os.Stdout).Encode(report); encErr != nil {
+			fmt.Fprintln(os.Stderr, encErr)
+			return 1
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
 	case "plan":
 		fs := flag.NewFlagSet("release plan", flag.ContinueOnError)
 		target := fs.String("target", "", "deployment target ID")
@@ -346,7 +362,7 @@ func cmdRelease(dataDir string, args []string) int {
 		return 0
 
 	default:
-		fmt.Fprintln(os.Stderr, "usage: nerv release [list | plan | test | request-deploy | request-waive | deploy | rollback | ci | gitops | canary | publish-doc | render]")
+		fmt.Fprintln(os.Stderr, "usage: nerv release [list | assignments | plan | test | request-deploy | request-waive | deploy | rollback | ci | gitops | canary | publish-doc | render]")
 		return 2
 	}
 }

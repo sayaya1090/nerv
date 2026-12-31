@@ -645,6 +645,11 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID 
 			doneSteps++
 			continue
 		}
+		if err := s.checkTransferredPR(ctx, releaseID, pr); err != nil {
+			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL, Reason: "release_changed", Detail: err.Error()})
+			doneSteps++
+			continue
+		}
 		res.Attempted = true
 		if pr.Error != "" {
 			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
