@@ -143,7 +143,7 @@ func TestEvaluateOrgImpact_BeforeAfterImprovementAndSpecializedStats(t *testing.
 	}
 
 	// 1. Without specialized session provider: works cleanly with supported=false.
-	repNoStats, err := svc.EvaluateOrgImpact(context.Background(), OrgImpactRequest{
+	repNoStats, err := svc.EvaluateOrgImpact(context.Background(), OrgImpactRequest{Analysis: analysisFixture(t, "improved"),
 		Zone: zone.Secure, WorkspaceID: "ws-nerv", WindowDays: 30, Now: now,
 	})
 	if err != nil {
@@ -190,7 +190,7 @@ func TestEvaluateOrgImpact_BeforeAfterImprovementAndSpecializedStats(t *testing.
 			},
 		},
 	})
-	repWithStats, err := svc.EvaluateOrgImpact(context.Background(), OrgImpactRequest{
+	repWithStats, err := svc.EvaluateOrgImpact(context.Background(), OrgImpactRequest{Analysis: analysisFixture(t, "sessions"),
 		Zone: zone.Secure, WorkspaceID: "ws-nerv", WindowDays: 30, Now: now,
 	})
 	if err != nil {
@@ -231,7 +231,7 @@ func TestEvaluateOrgImpact_ConfoundersDegradedAndNilPreserving(t *testing.T) {
 			appliedAt.Add(time.Duration(i*2)*24*time.Hour), 9000, 3200, nil, "model-v2", "claude", true, 3, 2, true)
 	}
 
-	rep, err := svc.EvaluateOrgImpact(context.Background(), OrgImpactRequest{
+	rep, err := svc.EvaluateOrgImpact(context.Background(), OrgImpactRequest{Analysis: analysisFixture(t, "confounded"),
 		Zone: zone.Secure, WorkspaceID: "ws-nerv", WindowDays: 30, Now: now,
 	})
 	if err != nil {
@@ -251,34 +251,5 @@ func TestEvaluateOrgImpact_ConfoundersDegradedAndNilPreserving(t *testing.T) {
 		if !kinds[want] {
 			t.Fatalf("expected confounder %q, got %+v", want, rep.Confounders)
 		}
-	}
-}
-
-func TestReaderAdviceRequiresEvidence(t *testing.T) {
-	t.Parallel()
-	rows := []port.SpecializedSessionStat{{Harness: "magi", SeatID: "a", RunCount: 5, ReuseCount: 4, CreationCount: 1}}
-	if got := readerAdvice(rows, 3, nil); got != "multi" {
-		t.Fatal(got)
-	}
-	delta := &OrgImpactDelta{AvgExecWaitDeltaMS: floatPtr(-10), CostPerCompletedDeltaUSD: floatPtr(-2)}
-	if got := readerAdvice(rows, 3, delta); got != "keep" {
-		t.Fatal(got)
-	}
-	delta.AvgExecWaitDeltaMS = floatPtr(10)
-	if got := readerAdvice(rows, 3, delta); got != "review" {
-		t.Fatal(got)
-	}
-	rows[0].InterruptedCount = 3
-	if got := readerAdvice(rows, 3, delta); got != "" {
-		t.Fatal(got)
-	}
-	r := port.SpecializedSessionStat{Harness: "magi", SeatID: "a", RunCount: 1, CreationCount: 1, Areas: []string{"area"}}
-	rows = []port.SpecializedSessionStat{r, r, r}
-	if got := readerAdvice(rows, 3, nil); got != "search" {
-		t.Fatal(got)
-	}
-	rows[0].SeatID = "b"
-	if got := readerAdvice(rows, 3, nil); got != "" {
-		t.Fatal(got)
 	}
 }

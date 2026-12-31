@@ -986,7 +986,10 @@ func (s *Server) handleExternalWebhook(w http.ResponseWriter, r *http.Request) {
 			headers[k] = vals[0]
 		}
 	}
-	sum, err := s.svc.HandleExternalWebhook(r.Context(), name, headers, body)
+	received := time.Now().UTC()
+	sum, err := s.svc.HandleExternalWebhookWithPRNotify(r.Context(), name, headers, body, func(verified app.SyncSummary) {
+		s.enqueuePRChanges(verified, received)
+	})
 	if err != nil {
 		writeConnectorError(w, err)
 		return

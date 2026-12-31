@@ -115,6 +115,7 @@ func newSecurityAndCacheState() securityAndCacheState {
 // connectorState encapsulates external connector registrations, sync locks,
 // backfill watermarks, and zone-scoped issue caches.
 type connectorState struct {
+	connectorRevision uint64
 	connectors        map[string]port.ExternalConnector
 	backfillMu        sync.Mutex
 	backfillAfter     map[string]string

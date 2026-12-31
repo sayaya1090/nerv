@@ -165,6 +165,9 @@ func (g *peerGroup) record(ctx context.Context, p PeerWork, prior string) (PeerW
 				return p, false, err
 			}
 		}
+		if p.Node == "" && g.c.VerificationTarget != nil {
+			p.A2AState = peerWorkA2AState(p.Status, p.Failed)
+		}
 		p.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		raw, err := json.Marshal(p)
 		if err != nil {
@@ -700,6 +703,8 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		return peerResult{p, childErr}
 	}
 	prior := "queued"
+	attempt, _ := ctx.Value(verificationAttemptKey{}).(*verificationAttempt)
+	recovering := attempt != nil && attempt.Retry > 0 && g.c.VerificationTarget != nil
 	run := func() error {
 		writable := p.Kind != "verify" && p.Kind != "consult" && s.CanSeatExecuteCaseAutonomously(st)
 		var wc port.Cell
@@ -774,10 +779,19 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		if err := s.adoptLegacySessionHome(st, p.ToSession); err != nil {
 			return err
 		}
+		previousRevision := p.Revision
 		p.Revision = wc.HeadSHA
 		if p.Revision == "" && st.Zone == zone.Secure && s.repository.Read != nil {
 			if raw, e := s.repository.Read.Head(ctx, wc.Path); e == nil {
 				p.Revision = raw
+			}
+		}
+		if recovering {
+			if previousRevision != "" && previousRevision != p.Revision {
+				return errors.New("재개 전 동료 검증 기준 변경")
+			}
+			if err := s.checkVerificationPeerDispatch(ctx, g.c, c, p, *attempt); err != nil {
+				return err
 			}
 		}
 		if writable && wc.RepoBacked {
@@ -803,6 +817,9 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			return err
 		}
 		basePrompt := BuildPeerHandoffPrompt(c.ID, g.c.ID, p)
+		if recovering {
+			basePrompt += "\n후보 " + g.c.VerificationTarget.CandidateSHA + "의 읽기 전용 검증입니다. 기존 세션의 근거와 완료 항목을 보존하고 미완료 항목만 확인하세요."
+		}
 		if wc.RepoBacked && (writable || p.Kind == "verify") {
 			basePrompt += fmt.Sprintf("\n\nNERV 관리 작업트리 기준: %s @ %s. Git 메타데이터는 하네스가 관리합니다. 직접 checkout, merge, reset하지 말고 기준이 다르면 경로와 SHA를 보고하세요.", branch, p.Revision)
 		}
@@ -1065,6 +1082,11 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		return nil
 	}
 	if err := run(); err != nil {
+		// A failed recheck (including an unreadable run file) is not a
+		// completed worker. Leave the unclaimed request for reconciliation.
+		if recovering && prior == "queued" {
+			return peerResult{p, err}
+		}
 		// Keep the worker's answer when integration or delivery fails afterwards.
 		if p.Result != "" && !strings.Contains(err.Error(), p.Result) {
 			p.Result = err.Error() + "\n" + p.Result
@@ -1157,6 +1179,17 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 			release, reserveErr := g.reserve(p)
 			g.launch(st, p, release, reserveErr)
 		case "returned":
+			// A crash may leave only the parent copy of the result. Repair the
+			// local child before delivery, without overwriting a durable result.
+			if a, _ := ctx.Value(verificationAttemptKey{}).(*verificationAttempt); a != nil && a.Retry > 0 && c.VerificationTarget != nil && p.Node == "" {
+				state := caseflow.Verified
+				if p.Failed {
+					state = caseflow.AtRisk
+				}
+				if err := g.moveChild(life, p, state); err != nil {
+					return port.RunOutput{}, err
+				}
+			}
 			recovered = append(recovered, p)
 		case "running", "delivering":
 			// A process can die after submitting a native turn but before recording its

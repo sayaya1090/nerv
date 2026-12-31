@@ -755,6 +755,7 @@ func (s *Service) ApplyRuntimeConfig(bundle RuntimeConfigBundle) error {
 	}
 	oldConns := s.connectors
 	s.connectors = newConns
+	s.connectorRevision++
 	oldJudges := s.judges
 	s.judges = newJudges
 	s.vaults = newVaults

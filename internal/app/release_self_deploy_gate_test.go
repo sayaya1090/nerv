@@ -77,10 +77,35 @@ func TestSelfDeploymentGatesAgentVerification(t *testing.T) {
 	if ms[1].VerifiedSHA != r.Deployment.CandidateSHA || ms[0].VerificationCaseID == ms[2].VerificationCaseID {
 		t.Fatal(ms)
 	}
-	for _, i := range []int{0, 2} {
-		if ms[i].Status != delivery.MilestoneRunning || ms[i].VerificationCaseID == "" {
-			t.Fatal(ms[i])
+	if ms[0].Status != delivery.MilestoneRunning || ms[0].VerificationCaseID == "" || ms[2].Status != delivery.MilestonePending || ms[2].VerificationCaseID != "" {
+		t.Fatal(ms)
+	}
+	if _, _, err := s.RunReleaseAgentVerificationMilestone(ctx, r.ReleaseID, retro.MilestoneID, true); !errors.Is(err, ErrInvalidReleaseState) {
+		t.Fatalf("retro before soak: %v", err)
+	}
+	passed := rels[r.ReleaseID]
+	passed.TestSchedule[0].Status = delivery.MilestonePassed
+	passed.TestSchedule[0].VerifiedSHA = strings.Repeat("b", 40)
+	if checkMilestoneUpstream(passed, retro) == nil {
+		t.Fatal("stale soak")
+	}
+	passed.TestSchedule[0].VerifiedSHA = r.Deployment.CandidateSHA
+	retryReleaseEvent(t, s, passed)
+	for range 2 {
+		if err := s.RecoverAgentVerifications(ctx); err != nil {
+			t.Fatal(err)
 		}
+	}
+	rels, err = s.ListReleases(ctx, c.Zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms = rels[r.ReleaseID].TestSchedule
+	if ms[0].VerificationCaseID == ms[2].VerificationCaseID || ms[0].Status != delivery.MilestonePassed {
+		t.Fatal(ms)
+	}
+	if ms[2].Status != delivery.MilestoneRunning || ms[2].VerificationCaseID == "" {
+		t.Fatal(ms[2])
 	}
 	if ids, _ := s.store.ListCases(ctx); len(ids) != 3 {
 		t.Fatalf("duplicate cases %v", ids)

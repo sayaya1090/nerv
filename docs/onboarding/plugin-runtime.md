@@ -45,3 +45,7 @@
 [관리 API](plugin-management.md)의 actions와 revision을 매 단계 다시 읽는다. [결합도 예제](org-coupling.md)처럼 먼저 빈 목록에서 기동하고 1.0.0을 등록한다. allow와 install 후 공간 A에만 enable한다. 공간 B와 open에서 거부를 확인한다. 1.0.0의 신뢰 항목을 유지하며 1.1.0을 추가해 update하고 다시 승인한다. rollback으로 직전 스냅샷을 대조한다. install·update·rollback·remove는 각각 preview와 확인값으로 확정한다.
 
 disable, 노드 deny, 신뢰 항목 철회는 각각 독립 조건으로 검사한다. 복구마다 다시 승인하고 제거 후 재기동한다. [인수표](plugin-acceptance.md)에 등록 시 기동 검사와 실제 read 실패를 구분한다. 503은 단계, 배포본 해시, 경과 시간과 자식 CPU 시간, race 계측 여부를 함께 기록한다. 두 시간의 차이만으로 원인을 단정하거나 제한을 늘리지 않는다.
+
+## 조직 분석 읽기 권한
+
+[조직 개편 영향평가와 진단](../../examples/ext-org-analysis/README.md)을 제공하는 패키지는 신뢰 항목에 `"projection":"org.analysis.read"`를 지정한다. manifest에 workspace.read와 org.analysis.read를 함께 선언한다. 실행기는 공간별 승인과 버전을 확인하며 활성화 전에 두 종류의 합성 입력을 모두 검사한다. 전후 비교에는 결합도 패키지를 설치할 필요가 없다. 진단에는 같은 공간에서 승인된 org.coupling.read 구현체가 추가로 필요하다. 구현체가 없거나 승인이 회수된 경우 접근이 거부된다.
