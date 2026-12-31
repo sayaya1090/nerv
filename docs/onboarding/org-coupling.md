@@ -2,7 +2,7 @@
 
 ## 입력과 책임
 
-`ext-org-coupling` 예제는 SDK v1의 서명된 workspace 설치형 읽기 패키지다. 호스트가 원장·저장소·사용자 접근을 판정하고 확인된 변경만 추린다. `workspace.read`와 `org.coupling.read` 두 권한을 명시적으로 승인해야 한다. 기존 read의 payload를 사용하므로 실행기나 파일 접근 권한을 추가하지 않는다.
+`ext-org-coupling` 플러그인은 SDK v1의 서명된 workspace 설치형 읽기 패키지다. 호스트가 원장·저장소·사용자 접근을 판정하고 확인된 변경만 추린다. `workspace.read`와 `org.coupling.read` 두 권한을 명시적으로 승인해야 한다. 기존 read의 payload를 사용하므로 실행기나 파일 접근 권한을 추가하지 않는다.
 
 - 입력 `{"v":1,"domains":[[0,1],[0]]}`은 도메인 ID 오름차순으로 정렬한 케이스 번호 목록이다. 각 행은 중복 없는 비음수 정수의 오름차순이다. 행렬·행·번호의 null과 결측은 거부한다. 번호는 요청 안에서만 유효하다. 원장 이벤트, 제목, 파일 경로, 저장소명, 좌석, 토큰을 계산기에 보내지 않는다.
 - 출력 `{"v":1,"pairs":[{"a":0,"b":1,"cases":[0],"ab":0.5,"ba":1}]}`은 함께 변경된 도메인 쌍과 양방향 비율이다. a < b, cases는 교집합의 오름차순 번호다. 공동 변경 건수 내림차순, 동률이면 a와 b 오름차순으로 반환한다. 빈 입력의 성공값은 빈 배열이다. 누락·중복·범위 밖·비율 오류·버전 불일치는 분석 실패다.
@@ -18,25 +18,30 @@ secure 공간의 GET /api/telemetry/org-coupling 및 POST /api/org-optimization/
 
 ## 검증 분리
 
-- 코어 변경 시 일반 Go 테스트가 권한과 투영·응답 계약을 검사한다. 플러그인의 Go 소스와 단위 검사는 독립 SDK 프로젝트 생성 시에만 컴파일한다. 화면 검사도 콘솔의 기본 테스트 목록 밖에 있다.
-- 플러그인 변경 시 아래 plugin 명령을 해당 버전별로 실행한다. 설치된 호환 nerv-plugin 명령이 있으면 CLI 빌드를 생략할 수 있다. Node와 clients/web/ui/test의 npm ci 및 Playwright Chromium 준비가 필요하다.
-- PR의 `org-coupling` 작업은 플러그인, SDK, 실행기, 분석·권한 연동 파일, 브라우저 준비 또는 CI 설정 변경 시 두 버전의 plugin 검사와 integration을 실행한다. 일반 코어 변경과 문서 전용 PR에서는 생략한다. 필수 작업이 누락되거나 실패하면 pr-gate가 차단한다.
-- CI를 workflow_dispatch로 실행하면 변경 경로와 무관하게 이 작업을 실행한다. 일반 go test에는 coupling_integration 태그가 없다. 아래 명령은 로컬 재현용이다.
+[인수 범위와 독립 릴리즈 절차](../../examples/ext-org-coupling/README.md)는 플러그인 디렉터리에서 버전 관리한다. 공개 SDK v1 CLI와 플러그인만 있어도 자체 검사가 가능하다. 호스트 통합은 별도로 검토한 scripts/testdata/org-coupling의 서명된 고정 배포본을 사용한다. 호스트는 발급 키를 갖지 않는다. 일반 코어 테스트는 coupling_integration 빌드 태그를 사용하지 않는다.
 
 ```sh
 set -eu
 out=$(mktemp -d "${TMPDIR:-/tmp}/org-coupling.XXXXXX")
 export NERV_PLUGIN_CLI="$out/nerv-plugin"
 go build -o "$NERV_PLUGIN_CLI" ./cmd/nerv-plugin
-script=examples/ext-org-coupling/verify.sh
-for v in 1.0.0 1.1.0; do
-  sh "$script" plugin "$out/$v" "$v"
-done
-sh "$script" integration "$out"
-shasum -a 256 "$out/core.test" "$out"/*/dist/artifact.bin
+sh examples/ext-org-coupling/ci.sh "$out"
+go build -o "$out/nerv-web" ./cmd/nerv-web
+python3 scripts/check-coupling-absent.py "$out/nerv-web"
+sh scripts/verify-org-coupling.sh "$out/host"
 ```
 
-Release QA는 호스트 테스트 바이너리와 두 배포본의 해시를 대조한다. 같은 구현을 서로 다른 버전으로 패키징한 호환성 시험이다. 임시 원장과 일회용 서명 키를 쓰며 운영 키는 필요 없다. COUPLING_RELEASES를 out의 절대 경로로 지정하고 internal/adapter/web에서 `"$COUPLING_RELEASES/core.test" -test.run '^TestCouplingLifecycle$' -test.v`로 동일 바이너리를 재검증할 수 있다.
+Release QA는 검증된 host 디렉터리 전체를 새 경로에 복사한다. HOST_COPY에 복사본의 절대 경로를 지정하고 EXPECTED_SHA256에 빌드 담당자가 별도로 전달한 SHA256SUMS 파일의 SHA-256을 지정한다. 다른 빌드가 끝난 뒤 저장소 루트에서 실행한다.
+
+```sh
+sh scripts/verify-org-coupling.sh --qa "$HOST_COPY" "$EXPECTED_SHA256"
+```
+
+이 명령은 재빌드 없이 실행 전과 각 바이너리 종료 후 목록 자체의 해시와 파일 8개를 확인한다. 불일치하면 즉시 중단한다. 원래 regular.log와 lifecycle.log를 보존하고 regular.test.qa.log와 core.test.qa.log에 결과를 기록한다. 독립 빌드의 해시가 다르면 별도 호스트 검증으로 기록한다.
+
+롤백 직후 장애 주입 단계에서만 진단 요청의 503을 기대한다. 이때 해당 공간의 접근이 403으로 차단되고 다른 공간의 조회는 200이어야 한다. 설치나 정상 조회에서 발생한 503은 실패로 기록하며 이후 실행의 성공으로 지우지 않는다.
+
+일반 빌드 regular.test와 경쟁 상태 검사를 켠 core.test는 각각 한 바이너리로 전체 수명주기를 실행한다. 두 실행 모두 필수다. 최초 미설치·활성·교체·롤백·장애·비활성·제거·재기동마다 동일한 두 공간의 업무와 제안 목록 조회를 확인한다. 재기동 시 서버를 닫고 같은 저장 경로에서 저장소와 서버를 다시 생성한다. 필수 상태가 누락되면 스크립트가 실패한다.
 
 설치 → 교체 → 롤백마다 확정 5건, 공동 변경 1건, 방향별 1/5와 1/1, 스냅샷과 권고·대안·요인을 대조한다. 잘못된 서명, 빈 데이터, 다른 공간, 실행 실패, 회수·제거 뒤 거부와 일반 업무 조회도 확인한다. 화면은 각 번들에서 추출한 frame.html을 모의 메시지 브리지로 열어 한국어·영어와 360·1440px에서 확인한다. 다른 기능의 분리에도 최소 입력, 결과 검증, 공간별 승인, 독립 배포본과 동일 호스트 재검증 순서를 적용한다.
 
@@ -50,6 +55,10 @@ sh verify.sh plugin "$out/1.0.0" 1.0.0
 ```
 
 `browser.cjs`는 NERV 서버 없이 `wasi-host.cjs`로 배포본의 server.wasm을 실행한다. 다른 호스트도 SDK v1 read 봉투와 위 payload를 전달하고 결과를 화면용 집계로 변환해 SDK 메시지 채널에 응답해야 한다. 빈 입력과 50%·100% 예제를 실제 프레임으로 검사한다. Node WASI는 로컬 시험 전용이며 신뢰할 수 없는 코드의 격리 수단으로 쓰지 않는다.
+
+## #1434 인수 비교
+
+기준 2cc2c5d49d63e4f8f91e5ca6066f7f20c879553f와 인수본의 cmd 및 internal 하위 Go 파일 개행 수를 비교했다. 실행 코드 151,893줄은 동일하고 테스트는 98,989줄에서 99,051줄로 늘었다. 아래 #1425와 같은 명령·환경에서 관련 코어 13건이 양쪽 모두 통과했다. 예열 후 두 번의 패키지 Elapsed 합은 각각 3.029 / 2.944초와 3.009 / 3.055초다. 별도 태그의 통합 검사는 이 수치에서 제외했다.
 
 ## #1425 회귀 검사 이전 내역
 

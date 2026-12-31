@@ -134,6 +134,18 @@ test("CI checks assets before assembly and shares only the Chromium demo smoke",
   assert.match(pages, /if: \$\{\{ inputs\.run_smoke == true \}\}\s+run: python3 demo\/ci-smoke\.py/);
 });
 
+test("coupling lifecycle waits for builds and browser checks on PR and release", () => {
+  const ci = fs.readFileSync(path.resolve(__dirname, "../../../../.github/workflows/ci.yml"), "utf8");
+  const host = ci.split("\n  org-coupling-host:\n")[1].split(/\n  \S/)[0];
+  const needs = host.match(/needs: \[([^\]]+)\]/)[1].split(/,\s*/);
+  for (const job of ["changes", "org-coupling-plugin", "pr-go-test", "pr-ui-test",
+                     "go-test-core", "go-test-app", "console-smoke"]) {
+    assert.ok(needs.includes(job), "host must wait for " + job);
+  }
+  assert.match(host, /!cancelled\(\).*workflow_dispatch.*needs\.changes\.outputs\.coupling/);
+  assert.match(host, /scripts\/check-coupling-absent\.py[\s\S]*scripts\/verify-org-coupling\.sh/);
+});
+
 test("PR filter and gate preserve changed packages and reject missing required jobs", t => {
   const root = path.resolve(__dirname, "../../../..");
   const ci = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
@@ -155,6 +167,9 @@ test("PR filter and gate preserve changed packages and reject missing required j
     [".github/workflows/ci.yml", "", true, true],
     ["examples/ext-org-coupling/main.go.tmpl", "", false, true],
     ["examples/ext-org-coupling/ui.js", "", false, true],
+    ["scripts/verify-org-coupling.sh", "", false, true],
+    ["scripts/check-coupling-absent.py", "", false, true],
+    ["scripts/testdata/org-coupling/releases.json", "", false, true],
     ["sdk/pluginmanifest/manifest.go", "./sdk/pluginmanifest", false, true],
     ["internal/adapter/pluginruntime/worker.go", "./internal/adapter/pluginruntime", false, true],
     ["internal/app/org_coupling.go", "./internal/app", false, true],
@@ -167,6 +182,11 @@ test("PR filter and gate preserve changed packages and reject missing required j
       `go=${!!packages}\ngo_packages=${packages}\nui=${ui}\ncoupling=${coupling}\ndocs_only=${!packages && !ui && !coupling}\n`);
   }
   assert.notEqual(run("changes", {GITHUB_OUTPUT}, "git() { return 1; }").status, 0);
+  assert.equal(run("org-coupling", {PLUGIN:"success", HOST:"success"}).status, 0);
+  for (const result of ["skipped", "cancelled", "failure", ""]) {
+    assert.equal(run("org-coupling", {PLUGIN:result, HOST:"success"}).status, 1);
+    assert.equal(run("org-coupling", {PLUGIN:"success", HOST:result}).status, 1);
+  }
   const gate = {CHANGES_RESULT:"success", GO_REQUIRED:"true", UI_REQUIRED:"false", GO_RESULT:"success", UI_RESULT:"skipped",
     COUPLING_REQUIRED:"false", COUPLING_RESULT:"skipped"};
   assert.equal(run("pr-gate", gate).status, 0);
@@ -187,4 +207,46 @@ test("CI defers every browser-dependent test file exactly once", () => {
     name.endsWith(".test.cjs") && /\bt\.skip\(/.test(fs.readFileSync(path.join(__dirname, name), "utf8")));
   assert.deepEqual([...files, matrix].sort(), browserFiles.sort());
   assert.ok(fs.readFileSync(path.resolve(__dirname, "../../../../scripts/verify-package-isolation.py"), "utf8").includes(matrix));
+});
+
+test("coupling QA checks both binaries and all signed files before and after execution", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coupling-qa-"));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const digest = data => require("node:crypto").createHash("sha256").update(data).digest("hex");
+  const files = ["core.test", "regular.test"];
+  const stub = `#!/bin/sh
+echo "$0" >> ran
+for state in absent active updated rollback failure disabled removed restarted; do
+  [ "$state" = "$OMIT" ] || echo "PASS core state=$state checks=4 elapsed=1ms"
+done
+echo "--- PASS: TestCouplingLifecycle (0.01s)"
+if [ "$TAMPER" = yes ]; then echo changed >> SHA256SUMS; fi
+`;
+  for (const binary of files) fs.writeFileSync(path.join(dir, binary), stub, {mode: 0o755});
+  for (const version of ["1.0.0", "1.1.0"]) {
+    fs.mkdirSync(path.join(dir, version, "dist"), {recursive: true});
+    for (const name of ["artifact.bin", "manifest.json", "manifest.sig"]) {
+      const file = version + "/dist/" + name;
+      files.push(file);
+      fs.writeFileSync(path.join(dir, file), name);
+    }
+  }
+  const receipt = files.map(f => digest(fs.readFileSync(path.join(dir, f))) + "  " + f + "\n").join("");
+  function run(expected, count, env = {}, list = receipt, hash = digest(list)) {
+    fs.writeFileSync(path.join(dir, "SHA256SUMS"), list);
+    const ran = path.join(dir, "ran");
+    fs.writeFileSync(ran, "");
+    const script = path.resolve(__dirname, "../../../../scripts/verify-org-coupling.sh");
+    const result = spawnSync("sh", [script, "--qa", dir, hash],
+      {encoding: "utf8", env: {...process.env, OMIT:"", TAMPER:"", ...env}});
+    assert.equal(result.status, expected, result.stdout + result.stderr);
+    assert.equal(fs.readFileSync(ran, "utf8"), ["./regular.test\n", "./core.test\n"].slice(0, count).join(""));
+  }
+  run(0, 2);
+  run(1, 0, {}, receipt, "0".repeat(64));
+  run(1, 0, {}, receipt.slice(receipt.indexOf("\n") + 1));
+  run(1, 1, {TAMPER:"yes"});
+  run(1, 2, {OMIT:"rollback"});
+  fs.appendFileSync(path.join(dir, files.at(-1)), "changed");
+  run(1, 0);
 });
