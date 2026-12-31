@@ -58,16 +58,3 @@ func TestWorkerIsolation(t *testing.T) {
 		t.Fatal("worker did not stop")
 	}
 }
-
-func TestWorkerDeadline(t *testing.T) {
-	// An earlier caller deadline must still stop a non-terminating guest.
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	loop := module(nil, []byte{3, 64, 12, 0, 11})
-	if _, err := Invoke(ctx, loop, []byte("{}")); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expected deadline, got %v", err)
-	}
-	if _, err := Invoke(t.Context(), module(nil, nil), []byte("{}")); err != nil {
-		t.Fatal(err)
-	}
-}

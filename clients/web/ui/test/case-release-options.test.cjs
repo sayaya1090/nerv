@@ -72,7 +72,7 @@ test('CASE-NERV-537: auto-merge switch is disabled and guarded when target relea
   const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
   const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java') + '\n' + readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailOverviewTab.java');
   const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java') + '\n' + readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxProposalEditor.java');
-  const css = readText('shell-ui/src/main/webapp/css/50-workspace-projects.css');
+  const css = readText('shell-ui/src/main/webapp/css/01b-base-controls.css');
 
   const rxBindingsSrc = readText('ui-components/src/main/java/dev/sayaya/nerv/components/RxBindings.java');
   assert.match(rxBindingsSrc, /if \(!hasRel\)\s*\{\s*if \(Boolean\.TRUE\.equals\(autoMerge\$\.getValue\(\)\)\) autoMerge\$\.next\(false\);\s*setSelected\(autoMergeSwitch, false\);/, 'clearing the release resets both the model and switch');
@@ -100,7 +100,7 @@ test('CASE-NERV-537: auto-merge switch is disabled and guarded when target relea
 test('CASE-NERV-561: auto-merge toggle hides redundant enabled subtitle and wraps disabled hint without right-edge clipping', () => {
   const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
   const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java') + '\n' + readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxProposalEditor.java');
-  const css = readText('shell-ui/src/main/webapp/css/50-workspace-projects.css');
+  const css = readText('shell-ui/src/main/webapp/css/01b-base-controls.css');
   const consoleCss = readAllConsoleCss(path.resolve(__dirname, '..'));
 
   const rxBindingsSrc = readText('ui-components/src/main/java/dev/sayaya/nerv/components/RxBindings.java');
@@ -170,4 +170,22 @@ test('CASE-NERV-593: syncs md-outlined-select initial value before auto-merge gu
     assert.ok(inboxKo[key], `missing ko key: ${key}`);
     assert.ok(inboxEn[key], `missing en key: ${key}`);
   }
+});
+
+test('CASE-NERV-1459: .case-release-options-group and .case-auto-merge-toggle live in core console.css (not projects lazy bundle) with mobile <=720px spacing', () => {
+  const coreCss = readText('shell-ui/src/main/webapp/console.css');
+  const projectsCss = readText('shell-ui/src/main/webapp/css/50-workspace-projects.css');
+  for (const sel of [
+    '.case-release-options-group',
+    '.case-auto-merge-toggle',
+    '.case-auto-merge-toggle.is-active',
+    '.case-auto-merge-toggle.is-disabled',
+    '.case-auto-merge-toggle.is-compact',
+    '.case-auto-merge-lead',
+    '.case-auto-merge-copy',
+  ]) {
+    assert.ok(coreCss.includes(sel), `core console.css must include ${sel} for /inbox and #inbox-drawer cold start`);
+    assert.equal(projectsCss.includes(sel), false, `50-workspace-projects.css must not duplicate ${sel}`);
+  }
+  assert.match(coreCss, /@media \(max-width: 720px\)\s*\{[\s\S]*?\.case-release-options-group\s*\{[^}]*margin-block:\s*4px;[\s\S]*?\.case-auto-merge-toggle\.is-compact\s*\{[^}]*margin-block:\s*2px;/);
 });

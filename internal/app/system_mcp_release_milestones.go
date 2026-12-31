@@ -35,6 +35,7 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 	}
 	var a struct {
 		PublicationScope json.RawMessage           `json:"publication_scope"`
+		PrerequisiteIDs  []string                  `json:"prerequisite_ids"`
 		BlockReason      string                    `json:"block_reason"`
 		NeededEvidence   string                    `json:"needed_evidence"`
 		DefectRef        string                    `json:"defect_ref"`
@@ -112,8 +113,8 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 			commentText = reportText
 		}
 	}
-	if commentText != "" || len(a.Checklist) > 0 || a.BlockReason != "" || a.NeededEvidence != "" || a.DefectRef != "" || a.DeploymentProof != nil {
-		mp := MilestoneMetaPatch{AddComment: commentText, BlockReason: a.BlockReason, NeededEvidence: a.NeededEvidence, DefectRef: a.DefectRef, DeploymentProof: a.DeploymentProof}
+	if len(a.PrerequisiteIDs) > 0 || commentText != "" || len(a.Checklist) > 0 || a.BlockReason != "" || a.NeededEvidence != "" || a.DefectRef != "" || a.DeploymentProof != nil {
+		mp := MilestoneMetaPatch{PrerequisiteIDs: a.PrerequisiteIDs, AddComment: commentText, BlockReason: a.BlockReason, NeededEvidence: a.NeededEvidence, DefectRef: a.DefectRef, DeploymentProof: a.DeploymentProof}
 		if len(a.Checklist) > 0 {
 			var existing []delivery.ChecklistItem
 			var original delivery.TestMilestone

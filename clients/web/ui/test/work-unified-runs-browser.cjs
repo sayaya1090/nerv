@@ -479,15 +479,14 @@ async function main() {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       for (const lg of ['ko', 'en']) {
         for (const theme of ['dark', 'light']) {
-          await page.evaluate(({ lg, theme }) => {
-            window.NervConsole.setLang(lg);
-            if (typeof window.NervConsole.setTheme === 'function') window.NervConsole.setTheme(theme);
+          await page.evaluate(async ({ lg, theme }) => {
+            await window.NervConsole.setLang(lg);
+            if (typeof window.NervConsole.setTheme === 'function') await window.NervConsole.setTheme(theme);
             else document.documentElement.dataset.theme = theme;
             window.NervConsole.go('/work');
           }, { lg, theme });
-          await page.locator('.work-row[data-work-card-key="case:CASE-RETRY"]').waitFor({ timeout: 8000 });
-          const check = await page.evaluate(() => {
-            const row = document.querySelector('.work-row[data-work-card-key="case:CASE-RETRY"]');
+          const target = page.locator('.work-row[data-work-card-key="case:CASE-RETRY"]:visible');
+          const check = await target.evaluate(row => {
             const titleEl = row?.querySelector('a.work-title');
             const badgeEl = row?.querySelector('.work-status-badge, .badge');
             const tR = titleEl?.getBoundingClientRect();

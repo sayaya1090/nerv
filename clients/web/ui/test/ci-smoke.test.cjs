@@ -137,8 +137,11 @@ test("CI checks assets before assembly and shares only the Chromium demo smoke",
 test("PR filter and gate preserve changed packages and reject missing required jobs", t => {
   const root = path.resolve(__dirname, "../../../..");
   const ci = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
-  const integration = ci.slice(ci.indexOf("  org-coupling:"), ci.indexOf("  pr-ui-test:"));
-  assert.match(integration, /needs: \[changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke\]/);
+  const jobName = ci.includes("\n  org-analysis-host:\n") ? "org-analysis-host" : "org-coupling";
+  const integration = ci.split("\n  " + jobName + ":\n")[1].split(/\n  \S/)[0];
+  const expected = ["changes", "pr-go-test", "pr-ui-test", "go-test-core", "go-test-app", "console-smoke"];
+  if (jobName === "org-analysis-host") expected.splice(1, 0, "org-coupling-host");
+  assert.ok(integration.includes("needs: [" + expected.join(", ") + "]"));
   assert.match(integration, /!cancelled\(\).*workflow_dispatch.*outputs\.coupling/);
   const run = (job, env, stub = "") => {
     const body = ci.split("\n  " + job + ":\n")[1]
@@ -163,6 +166,9 @@ test("PR filter and gate preserve changed packages and reject missing required j
     ["internal/app/org_impact.go", "./internal/app", false, true],
     ["internal/adapter/web/org_analysis.go", "./internal/adapter/web", false, true],
     ["sdk/organalysis/contract.go", "./sdk/organalysis", false, true],
+    ["scripts/verify-org-coupling.sh", "", false, true],
+    ["scripts/check-coupling-absent.py", "", false, true],
+    ["scripts/testdata/org-coupling/releases.json", "", false, true],
     ["sdk/pluginmanifest/manifest.go", "./sdk/pluginmanifest", false, true],
     ["internal/adapter/pluginruntime/worker.go", "./internal/adapter/pluginruntime", false, true],
     ["internal/app/org_coupling.go", "./internal/app", false, true],
@@ -217,6 +223,7 @@ test("organization QA requires every release file and lifecycle state", t => {
   const states = "absent coupling_only active updated rollback failure analysis_only disabled removed restarted";
   for (const binary of files.slice(0, 2)) fs.writeFileSync(path.join(root, binary), `#!/bin/sh
 if [ "$0" != "./$TARGET" ]; then OMIT=""; CODE=0; fi
+if [ "$OMIT" = empty ]; then echo "PASS"; exit 0; fi
 if [ "$OMIT" = skip ]; then echo "    --- SKIP: TestCouplingLifecycle/required (0.00s)"; fi
 for state in ${states}; do
   if [ "$OMIT" = duplicate ] && [ "$state" = active ]; then echo "PASS core state=active checks=8"; fi
@@ -258,6 +265,10 @@ exit "$CODE"
     assert.equal(late.status, 1);
     assert.match(late.stdout, /QA exit=1\n$/);
     assert.equal(run("skip", "0", binary).status, 1);
+    const empty = run("empty", "0", binary);
+    assert.equal(empty.status, 1);
+    assert.deepEqual(empty.stderr.trim().split("\n"),
+      states.split(" ").map(state => binary + " missing core state " + state));
     for (const invalid of ["duplicate", "reordered"]) {
       const result = run(invalid, "0", binary);
       assert.equal(result.status, 1);

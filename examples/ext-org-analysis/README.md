@@ -101,4 +101,4 @@ Go 1.26.4 darwin/arm64에서 기준은 이관 대상 Go 파일에만 해당 SHA�
 GOMAXPROCS=4 go test -json -p 1 -parallel 1 -count=1 -run 'Org(Coupling|Optimization|Impact|Proposal|Diagnosis)|Coupling|ClassifyRepoArea|ReaderAdvice|Impact' ./internal/app ./internal/adapter/web
 ```
 
-기준과 이관본에서 각각 15건이 통과했고 실패와 건너뜀은 없었다. 두 패키지의 Elapsed 합계는 기준 3.214초와 3.274초, 이관본 3.423초와 3.359초였다. 이관본에서는 세션 조언 검사가 플러그인으로 이동하고 구현체 누락 검사가 추가됐다. 호스트 단위 검사 수치이며 WASI 실행 시간이나 운영 성능을 나타내지 않는다.
+기준과 이관본에서 각각 15건이 통과했고 실패와 건너뜀은 없었다. 두 패키지의 Elapsed 합계는 기준 5.390초와 3.303초, 이관본 4.071초와 3.837초였다. 이관본에서는 세션 조언 검사가 플러그인으로 이동하고 구현체 누락 검사가 추가됐다. 호스트 단위 검사 수치이며 WASI 실행 시간이나 운영 성능을 나타내지 않는다.
