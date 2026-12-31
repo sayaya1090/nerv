@@ -16,20 +16,23 @@ import (
 // PeerWork.SHA is the immutable edit. Head includes any subsequent integration
 // commits. Neither an open PR nor handoff delivery proves release inclusion.
 type PeerPublication struct {
-	ReviewRun    string       `json:"review_run,omitempty"`
-	Recovery     PeerRecovery `json:"recovery,omitzero"`
-	Blocker      string       `json:"blocker,omitempty"`
-	Verifier     string       `json:"verifier,omitempty"`
-	Verification string       `json:"verification,omitempty"`
-	Release      string       `json:"release_id"`
-	Branch       string       `json:"base_branch"`
-	Candidate    string       `json:"candidate_sha"`
-	Connector    string       `json:"connector"`
-	Repository   string       `json:"repository"`
-	Tip          string       `json:"base_sha,omitempty"`
-	Head         string       `json:"head_sha,omitempty"`
-	PR           int          `json:"pr_number,omitempty"`
-	URL          string       `json:"pr_url,omitempty"`
+	OpenCandidate string       `json:"open_candidate_sha,omitempty"`
+	OpenHead      string       `json:"open_verified_head,omitempty"`
+	OpenPrior     string       `json:"open_prior_head,omitempty"`
+	ReviewRun     string       `json:"review_run,omitempty"`
+	Recovery      PeerRecovery `json:"recovery,omitzero"`
+	Blocker       string       `json:"blocker,omitempty"`
+	Verifier      string       `json:"verifier,omitempty"`
+	Verification  string       `json:"verification,omitempty"`
+	Release       string       `json:"release_id"`
+	Branch        string       `json:"base_branch"`
+	Candidate     string       `json:"candidate_sha"`
+	Connector     string       `json:"connector"`
+	Repository    string       `json:"repository"`
+	Tip           string       `json:"base_sha,omitempty"`
+	Head          string       `json:"head_sha,omitempty"`
+	PR            int          `json:"pr_number,omitempty"`
+	URL           string       `json:"pr_url,omitempty"`
 }
 
 // A candidate may advance after a peer PR merges. Match the case link to the
@@ -90,13 +93,7 @@ func (s *Service) mergedPeerIncluded(ctx context.Context, c *caseflow.Case, conn
 }
 
 func verifyPeerPR(ctx context.Context, conn port.ExternalConnector, n int, head, base, sha string) error {
-	reader, ok := conn.(interface {
-		GetPullRequestDetail(context.Context, int) (port.GitHubPRDetail, error)
-	})
-	if !ok {
-		return fmt.Errorf("PR 조회 권한 확인 필요")
-	}
-	pr, err := reader.GetPullRequestDetail(ctx, n)
+	pr, err := livePeerPR(ctx, conn, n)
 	if err != nil {
 		return err
 	}
@@ -212,6 +209,12 @@ func (g *peerGroup) publishPeer(ctx context.Context, child *caseflow.Case, seat 
 	for _, pr := range parent.PullRequests {
 		if pr.HeadBranch != head || !strings.EqualFold(pr.Repo, conn.Target()) {
 			continue
+		}
+		if pr.Connector == conn.Name() {
+			live, e := livePeerPR(ctx, conn, pr.Number)
+			if e == nil && live.Number == pr.Number && live.Merged && live.State == "closed" && live.HeadSHA == pr.HeadSHA && live.HeadRef == head && live.BaseRef == pr.BaseBranch && strings.EqualFold(live.HeadRepo, conn.Target()) {
+				continue
+			}
 		}
 		if prior != "" || pr.Connector != conn.Name() || pr.BaseBranch != branch {
 			return fmt.Errorf("부모 PR 귀속 중복 또는 불일치")
