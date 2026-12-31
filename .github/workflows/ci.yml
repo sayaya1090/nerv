@@ -142,15 +142,32 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        with:
-          sparse-checkout: |
-            cmd/nerv-plugin
-            sdk
-            examples/ext-org-coupling
+      # checkout@v4 can expose a stale repository-level sparse setting when
+      # it unsets extensions.worktreeConfig on a reused self-hosted runner.
+      - &restore-org-checkout
+        name: Restore full organization checkout
+        shell: bash
+        run: |
+          test -d .git
+          git sparse-checkout disable
+          for file in .git/config .git/config.worktree; do
+            test -f "$file" || continue
+            for key in core.sparseCheckout core.sparseCheckoutCone index.sparse; do
+              git config --file "$file" --unset-all "$key" || test "$?" = 5
+            done
+          done
+          rm -f .git/info/sparse-checkout
+          git ls-files -t | awk '$1 == "S" { exit 1 }'
+          test -f examples/ext-org-coupling/verify.sh
       - name: Build public CLI and verify standalone distributions
+        shell: bash
         run: |
           out=$(mktemp -d "${RUNNER_TEMP}/plugin.XXXXXX")
           trap 'rm -rf "$out"' EXIT
+          mkdir "$out/src"
+          git archive HEAD go.mod go.sum cmd/nerv-plugin sdk examples/ext-org-coupling | tar -x -C "$out/src"
+          cd "$out/src"
+          test ! -e internal
           export NERV_PLUGIN_CLI="$out/nerv-plugin"
           go build -o "$NERV_PLUGIN_CLI" ./cmd/nerv-plugin
           sh examples/ext-org-coupling/ci.sh "$out"
@@ -165,23 +182,17 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        with:
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !/examples/ext-org-coupling/
+      - *restore-org-checkout
       - name: Start clean core and verify pinned releases on one host
+        shell: bash
         run: |
           out=$(mktemp -d "${RUNNER_TEMP}/host.XXXXXX")
-          cleanup_host() {
-            if [ -d "$out/pins" ]; then
-              mv "$out/pins" scripts/testdata/org-coupling || return 1
-            fi
-            rm -rf "$out"
-          }
-          trap cleanup_host EXIT
+          trap 'rm -rf "$out"' EXIT
+          mkdir "$out/src"
+          git archive HEAD -- . ':!examples/ext-org-coupling' ':!scripts/testdata/org-coupling' | tar -x -C "$out/src"
+          cd "$out/src"
           test ! -e examples/ext-org-coupling
-          mv scripts/testdata/org-coupling "$out/pins"
+          test ! -e scripts/testdata/org-coupling
           go build -o "$out/nerv" ./cmd/nerv
           go build -o "$out/nerv-web" ./cmd/nerv-web
           python3 scripts/check-coupling-absent.py "$out/nerv-web"
@@ -190,7 +201,7 @@ jobs:
           for name in TestCouplingContract TestCasesListSlimsArchivedCasesAndPreservesDetailView TestOrgOptimizationHTTP_InboxIntegrationAndRBAC; do
             grep -q "^--- PASS: $name " "$out/absent.log"
           done
-          mv "$out/pins" scripts/testdata/org-coupling
+          git -C "$GITHUB_WORKSPACE" archive HEAD scripts/testdata/org-coupling | tar -x
           sh scripts/verify-org-coupling.sh "$out/releases"
       - name: Verify Darwin sandbox temp creation and web gateway
         if: ${{ !cancelled() }}
@@ -218,6 +229,7 @@ jobs:
     needs: [changes, org-coupling-host, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
     steps:
       - uses: actions/checkout@v4
+      - *restore-org-checkout
       - name: Prepare locked Playwright and Chromium
         run: python3 -c 'import runpy; runpy.run_path("clients/web/ui/demo/ci-smoke.py")["prepare"]()'
       - name: Verify both distributions and exercise one host

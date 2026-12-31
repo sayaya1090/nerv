@@ -215,6 +215,66 @@ test("CI checks assets before assembly and shares only the Chromium demo smoke",
   assert.match(pages, /if: \$\{\{ inputs\.run_smoke == true \}\}\s+run: python3 demo\/ci-smoke\.py/);
 });
 
+test("organization jobs restore a reused checkout and isolate the source-free host", t => {
+  const ci = fs.readFileSync(path.resolve(__dirname, "../../../../.github/workflows/ci.yml"), "utf8");
+  const job = name => ci.split("\n  " + name + ":\n")[1].split(/\n  \S/)[0];
+  const plugin = job("org-coupling-plugin");
+  const host = job("org-coupling-host");
+  const analysis = job("org-analysis-host");
+  for (const body of [plugin, host, analysis]) {
+    assert.doesNotMatch(body, /sparse-checkout:/);
+    assert.match(body, /actions\/checkout@v4\n(?:      #.*\n)*      - [*&]restore-org-checkout\n/);
+  }
+  const block = (body, name) => body.split(name)[1].split("run: |\n")[1]
+    .split("\n      - ")[0].replace(/^          /gm, "");
+  const restore = block(plugin, "&restore-org-checkout");
+  const isolate = block(host, "Start clean core").split("go build")[0];
+  assert.match(isolate, /cd "\$out\/src"/);
+  assert.match(analysis, /sh "\$script" integration/);
+
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "org-checkout-"));
+  t.after(() => fs.rmSync(temp, {recursive: true, force: true}));
+  const cwd = path.join(temp, "workspace");
+  const script = "examples/ext-org-coupling/verify.sh";
+  const pins = "scripts/testdata/org-coupling";
+  for (const file of [script, pins + "/releases.json", "cmd/nerv/main.go"]) {
+    fs.mkdirSync(path.dirname(path.join(cwd, file)), {recursive: true});
+    fs.writeFileSync(path.join(cwd, file), "fixture");
+  }
+  const env = {...process.env, RUNNER_TEMP: temp, GITHUB_WORKSPACE: cwd,
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull};
+  const run = (cmd, ...args) => {
+    const result = spawnSync(cmd, args, {cwd, env, encoding: "utf8"});
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const git = (...args) => run("git", ...args);
+  git("init", "-q");
+  git("add", ".");
+  git("-c", "user.name=CI", "-c", "user.email=ci@example.invalid", "commit", "-qm", "fixture");
+  git("config", "--local", "core.sparseCheckout", "true");
+  fs.writeFileSync(path.join(cwd, ".git/info/sparse-checkout"), "/*\n!/examples/ext-org-coupling/\n");
+  git("checkout", "-qf", "--detach", "HEAD");
+  assert.match(git("ls-files", "-t", script), /^S /);
+  for (let round = 0; round < 2; round++) {
+    for (const task of [host, analysis]) {
+      git("sparse-checkout", "disable");
+      git("config", "--local", "--unset-all", "extensions.worktreeConfig");
+      git("checkout", "-qf", "--detach", "HEAD");
+      run("bash", "-eo", "pipefail", "-c", restore);
+      if (task === host) {
+        run("bash", "-eo", "pipefail", "-c", isolate +
+          "test -f cmd/nerv/main.go && test ! -e examples/ext-org-coupling && test ! -e " + pins);
+      }
+      assert.ok(fs.existsSync(path.join(cwd, script)));
+      assert.doesNotMatch(git("ls-files", "-t"), /^S /m);
+      assert.doesNotMatch(git("config", "--list"), /^(core\.sparsecheckout(cone)?|index\.sparse)=/mi);
+      assert.equal(fs.existsSync(path.join(cwd, ".git/info/sparse-checkout")), false);
+      assert.equal(git("status", "--porcelain"), "");
+    }
+  }
+});
+
 test("coupling lifecycle waits for builds and browser checks on PR and release", () => {
   const ci = fs.readFileSync(path.resolve(__dirname, "../../../../.github/workflows/ci.yml"), "utf8");
   const host = ci.split("\n  org-coupling-host:\n")[1].split(/\n  \S/)[0];
