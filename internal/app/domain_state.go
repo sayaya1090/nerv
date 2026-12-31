@@ -168,10 +168,13 @@ type releaseState struct {
 // seatRuntimeState encapsulates live interactive question channels,
 // runtime/UI-guide notification hooks, and specialized session statistics.
 type seatRuntimeState struct {
-	liveQuestions      sync.Map // decision ID -> *liveQuestion
-	runtimeNotifyMu    sync.Mutex
-	runtimeNotifyHooks []func(zone.Zone)
-	uiGuideHooks       []func(UIGuideEvent)
-	guidePending       sync.Map // command ID -> chan GuideResult
-	specializedStats   port.SpecializedSessionStatsProvider
+	liveQuestions       sync.Map // decision ID -> *liveQuestion
+	runtimeNotifyMu     sync.Mutex
+	runtimeNotifyHooks  []func(zone.Zone)
+	uiGuideHooks        []func(UIGuideEvent)
+	guidePending        sync.Map // command ID -> chan GuideResult
+	pluginGuideMu       sync.RWMutex
+	pluginGuideProvider PluginGuideProvider
+	pluginGuideAudit    []PluginGuideAuditRecord
+	specializedStats    port.SpecializedSessionStatsProvider
 }
