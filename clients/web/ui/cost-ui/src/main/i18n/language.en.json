@@ -46,5 +46,11 @@
   "cost.period7d": "Last 7 days",
   "cost.period30d": "Last 30 days",
   "cost.searchPlaceholder": "Search companions, harnesses, cases, releases...",
-  "cost.filterEmpty": "No cost entries match the selected period or search query."
+  "cost.filterEmpty": "No cost entries match the selected period or search query.",
+  "cost.casePageRange": "{0}–{1} / {2}",
+  "cost.paginationAria": "Case cost list pagination",
+  "cost.pagePrev": "Previous",
+  "cost.pageNext": "Next",
+  "cost.pageInfo": "Page {0} / {1} ({2} total)",
+  "cost.pageSizeLabel": "Show"
 }

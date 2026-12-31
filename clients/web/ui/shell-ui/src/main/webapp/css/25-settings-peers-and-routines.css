@@ -493,6 +493,23 @@ md-switch.scanline-switch {
   flex-direction: column;
   gap: 16px;
 }
+.cost-pagination-slot { margin-top: 12px; }
+.cost-pagination-slot[hidden] { display: none; }
+.cost-pagination-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 12px; padding: 8px 12px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+.cost-pagination-nav, .cost-page-sizes { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.cost-page-btn { --md-outlined-button-container-height: var(--nerv-ctrl-sm, 32px); --md-outlined-button-leading-space: 12px; --md-outlined-button-trailing-space: 12px; }
+.cost-pagination-info {
+  font-size: var(--md-sys-typescale-body-small-size); font-weight: 600; color: var(--md-sys-color-on-surface);
+  padding: 4px 10px; border-radius: var(--md-sys-shape-corner-extra-small, 4px);
+  background: var(--md-sys-color-surface-container); font-variant-numeric: tabular-nums;
+}
+.cost-page-size-label { font-size: var(--md-sys-typescale-body-small-size); color: var(--md-sys-color-on-surface-variant); }
 .org-impact-meta {
   display: flex;
   flex-wrap: wrap;

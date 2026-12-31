@@ -46,5 +46,11 @@
   "cost.period7d": "최근 7일",
   "cost.period30d": "최근 30일",
   "cost.searchPlaceholder": "컴패니언, 하네스, 케이스, 릴리즈 검색...",
-  "cost.filterEmpty": "선택한 기간 또는 검색 조건에 일치하는 비용 항목이 없습니다."
+  "cost.filterEmpty": "선택한 기간 또는 검색 조건에 일치하는 비용 항목이 없습니다.",
+  "cost.casePageRange": "{0}–{1} / {2}",
+  "cost.paginationAria": "케이스 비용 목록 페이지 탐색",
+  "cost.pagePrev": "이전",
+  "cost.pageNext": "다음",
+  "cost.pageInfo": "{0} / {1} 페이지 (총 {2}건)",
+  "cost.pageSizeLabel": "표시"
 }
