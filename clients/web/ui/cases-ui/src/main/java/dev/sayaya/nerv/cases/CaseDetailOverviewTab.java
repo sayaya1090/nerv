@@ -61,7 +61,7 @@ final class CaseDetailOverviewTab {
             String required = str(audit, "required");
             String summary = Labels.t("cases.routing.title", "자동 추천 근거") + " · " +
                     Labels.t("cases.routing." + required, required) + " · " + Labels.t("cases.routing." + path, path);
-            if (!str(audit, "selected").isEmpty()) summary += " · " + str(audit, "selected");
+            if (!str(audit, "selected").isEmpty()) summary += " · " + seatDisplayName(payload, str(audit, "selected"));
             add(box, "summary", summary);
             String reason = str(audit, "reason");
             if ("blocked".equals(path)) {
@@ -74,7 +74,7 @@ final class CaseDetailOverviewTab {
                 JSONObject candidate = item.isObject();
                 if (candidate == null) continue;
                 String label = bool(candidate, "eligible") ? Labels.t("cases.routing.eligible", "적격") : Labels.t("cases.routing.excluded", "제외");
-                String line = str(candidate, "seat_id") + " · " + label;
+                String line = seatDisplayName(payload, str(candidate, "seat_id")) + " · " + label;
                 for (String key : str(candidate, "reason").split("[+]")) line += " · " + Labels.t("cases.routing." + key, key);
                 add(box, "p", line);
             }
@@ -92,7 +92,7 @@ final class CaseDetailOverviewTab {
                     host.caseLink(metricsGrid,label + " · " + str(progress,key),str(progress,key));
                     continue;
                 }
-                if (!str(progress, key).isEmpty()) EntityLinks.fieldWithLinks(metricsGrid, Labels.t("cases.progress." + key, key), str(progress, key));
+                if (!str(progress, key).isEmpty()) EntityLinks.fieldWithLinks(metricsGrid, Labels.t("cases.progress." + key, key), "owner".equals(key) ? seatDisplayName(payload, str(progress, key)) : str(progress, key));
             }
         }
         List<JSONValue> dispatches = values(row,"dispatch_history");
@@ -105,7 +105,7 @@ final class CaseDetailOverviewTab {
                 if (d == null) continue;
                 String source = str(d,"source"), phase = str(d,"phase");
                 String line = str(d,"at") + " · " + Labels.t("cases.dispatch."+source,source)
-                        + " · " + str(d,"seat_id") + " · " + Labels.t("cases.dispatch."+phase,phase);
+                        + " · " + seatDisplayName(payload, str(d,"seat_id")) + " · " + Labels.t("cases.dispatch."+phase,phase);
                 if (num(d,"position") > 0) line += " #" + (int) num(d,"position");
                 line += " · " + str(d,"request_id");
                 if (!str(d,"run_id").isEmpty()) line += " · " + str(d,"run_id");
@@ -198,7 +198,7 @@ final class CaseDetailOverviewTab {
             seatChip.setAttribute("tabindex", "0");
             Icons.inline(seatChip, Icons.USERS);
             add(seatChip, "span", seatDisplayName(payload, detailAssignedSeat)).className = "pill-text";
-            seatChip.title = detailAssignedSeat;
+            seatChip.title = seatDisplayName(payload, detailAssignedSeat);
             final String targetSeatId = detailAssignedSeat;
             seatChip.addEventListener("click", evt -> Cases.currentGateway.go("/companions/" + URL.encodePathSegment(targetSeatId)));
             if (!detailAssignedSess.isEmpty()) {

@@ -1,12 +1,13 @@
   function provisionDemoSeat(body) {
-    const sid = String(body.seat_id || (body.display_name ? "seat-" + crypto.randomUUID() : "")).trim();
+    const name = String(body.display_name || "").trim();
+    const sid = name ? crypto.randomUUID() : String(body.seat_id || "").trim();
     const arch = String(body.archetype_id || "backend-dev").trim();
     const sz = String(body.zone || "secure").trim();
     const ns = Array.isArray(body.allowed_namespaces) ? body.allowed_namespaces : [];
     if (!sid || ns.length === 0) return json(400, {error: "seat_id and allowed_namespaces are required"});
     if (state.seats.some(s => s.seat_id === sid)) return json(400, {error: "seat_id already exists"});
     const seat = {
-      seat_id: sid, display_name: body.display_name || sid, archetype_id: arch, zone: sz,
+      seat_id: sid, display_name: name || sid, archetype_id: arch, zone: sz,
       delegate: String(body.delegate || "codex").trim(),
       endpoint_profile: String(body.endpoint_profile || "").trim(),
       model: String(body.model || "").trim(),

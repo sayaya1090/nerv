@@ -197,7 +197,46 @@ func (s *Service) roleSessionReceiptPath(z zone.Zone, seatID, session string) st
 	return filepath.Join(filepath.Dir(s.rolePath(z)), "received-"+sanitizeSeatFilename(seatID)+"-"+hex.EncodeToString(sum[:6])+".json")
 }
 
-const teamRolesNoticeVersion = 4
+var rosterLabel = strings.NewReplacer("\r", " ", "\n", " ", "|", "｜")
+
+// Render only for readers. Duties, edits and routing always use the stored IDs.
+func (r TeamRoles) forDisplay(z zone.Zone, seats map[string]archetype.Seat, self string) (TeamRoles, bool) {
+	lines := strings.Split(r.Text, "\n")
+	own := false
+	for i, line := range lines {
+		id, duty, ok := strings.Cut(line, "|")
+		if !ok {
+			continue
+		}
+		id = strings.TrimSpace(id)
+		label := id
+		if st, ok := seats[id]; ok && st.Zone == z {
+			// A label must not introduce another roster row or column.
+			name := strings.TrimSpace(rosterLabel.Replace(st.DisplayName))
+			if name != "" {
+				label = name
+			}
+		}
+		if self != "" && id == self {
+			own = true
+			label += " (본인)"
+		}
+		lines[i] = label + " | " + strings.TrimSpace(duty)
+	}
+	r.Text = strings.Join(lines, "\n")
+	return r, own
+}
+
+func (s *Service) displayTeamRoles(z zone.Zone, seats map[string]archetype.Seat) (TeamRoles, error) {
+	r, err := s.TeamRoles(z)
+	if err != nil {
+		return TeamRoles{}, err
+	}
+	view, _ := r.forDisplay(z, seats, "")
+	return view, nil
+}
+
+const teamRolesNoticeVersion = 5
 
 type roleReceipt struct {
 	Revision      int64  `json:"revision"`
@@ -205,32 +244,16 @@ type roleReceipt struct {
 	Text          string `json:"text,omitempty"`
 }
 
-func formatTeamRolesNotice(seatID string, roster TeamRoles) string {
-	id := strings.TrimSpace(seatID)
-	body := strings.TrimSpace(roster.Text)
+func formatTeamRolesNotice(seat archetype.Seat, roster TeamRoles, seats map[string]archetype.Seat) string {
+	id := strings.TrimSpace(seat.SeatID)
+	view, hasOwn := roster.forDisplay(seat.Zone, seats, id)
+	body := strings.TrimSpace(view.Text)
 	if body == "" {
 		return fmt.Sprintf("[팀 업무 분장 R&R - rev %d]\n당신의 에이전트 ID: %s\n(업무 분장이 초기화되었습니다)", roster.Revision, id)
 	}
-	var lines []string
-	hasOwn := false
-	for _, raw := range strings.Split(body, "\n") {
-		raw = strings.TrimSpace(raw)
-		if raw == "" {
-			continue
-		}
-		rowSeat, duty, ok := strings.Cut(raw, "|")
-		if !ok {
-			lines = append(lines, "- "+raw)
-			continue
-		}
-		rowSeat = strings.TrimSpace(rowSeat)
-		duty = strings.TrimSpace(duty)
-		if rowSeat == id {
-			hasOwn = true
-			lines = append(lines, fmt.Sprintf("- %s (본인) | %s", rowSeat, duty))
-		} else {
-			lines = append(lines, fmt.Sprintf("- %s | %s", rowSeat, duty))
-		}
+	lines := strings.Split(body, "\n")
+	for i := range lines {
+		lines[i] = "- " + lines[i]
 	}
 	identity := fmt.Sprintf("당신의 에이전트 ID: %s", id)
 	if !hasOwn {
@@ -255,17 +278,22 @@ func (s *Service) roleTurn(ctx context.Context, seat archetype.Seat, session, pr
 	if e := readRoleFile(path, &last); e != nil {
 		return port.RunOutput{}, e
 	}
-	if last.Revision == roster.Revision && last.FormatVersion == teamRolesNoticeVersion {
+	seats, err := s.ListSeats(ctx, seat.Zone)
+	if err != nil {
+		return port.RunOutput{}, err
+	}
+	notice := formatTeamRolesNotice(seat, roster, seats)
+	if last.Revision == roster.Revision && last.FormatVersion == teamRolesNoticeVersion && last.Text == notice {
 		return call(ctx, prompt)
 	}
 	// Every new session or any session behind the latest revision/format receives the full team R&R with self-identity.
-	out, err := call(ctx, formatTeamRolesNotice(seat.SeatID, roster)+"\n\n"+prompt)
+	out, err := call(ctx, notice+"\n\n"+prompt)
 	if err == nil {
 		_ = os.MkdirAll(filepath.Dir(path), 0700)
 		err = writeRoleFile(path, roleReceipt{
 			Revision:      roster.Revision,
 			FormatVersion: teamRolesNoticeVersion,
-			Text:          roster.Text,
+			Text:          notice,
 		})
 	}
 	return out, err

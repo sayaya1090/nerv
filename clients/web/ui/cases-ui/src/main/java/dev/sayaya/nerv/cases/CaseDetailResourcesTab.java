@@ -104,7 +104,7 @@ final class CaseDetailResourcesTab {
                 if (ar == null) continue;
                 if (preferredSeat.isEmpty()) preferredSeat = str(ar, "seat_id");
                 if (i > 0) sb.append(", ");
-                sb.append(str(ar, "seat_id")).append(" / ").append(str(ar, "delegate"));
+                sb.append(seatDisplayName(payload, str(ar, "seat_id"))).append(" / ").append(str(ar, "delegate"));
                 if (!str(ar, "task_id").isEmpty()) sb.append(" (").append(str(ar, "task_id")).append(")");
             }
             add(liveBar, "strong", sb.toString());
@@ -153,7 +153,7 @@ final class CaseDetailResourcesTab {
 
                 HTMLElement meta = add(turn, "div", "");
                 meta.className = "inquiry-meta";
-                String targetPrefix = seat.isEmpty() ? "" : ("[" + seat + "] ");
+                String targetPrefix = seat.isEmpty() ? "" : ("[" + seatDisplayName(payload, seat) + "] ");
                 HTMLElement qEl = add(meta, "div", "");
                 qEl.className = "inquiry-q";
                 renderMarkdown(qEl, targetPrefix + (dir.isEmpty() ? Labels.t("cases.s153", "실행 중단") : dir));

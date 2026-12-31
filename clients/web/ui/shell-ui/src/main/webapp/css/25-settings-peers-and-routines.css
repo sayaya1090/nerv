@@ -1,5 +1,5 @@
 @layer components {
-/* Live Agent Runtime Status Badge (working / booting / idle / stopped) */
+/* Agent runtime status */
 .agent-runtime-badge {
   display: inline-flex;
   align-items: center;
@@ -103,7 +103,7 @@
   width: 100%;
 }
 
-/* Inline Input + Button Row Height Alignment (match M3 56px outlined field/select height) */
+/* Match M3 control height (56px) */
 :where(
   .toolbar-controls,
   .archive-toolbar-row,
@@ -129,7 +129,7 @@
   align-self: start;
 }
 
-/* Collapsible Tool Call Rows in Agent Chat & Output */
+/* Agent tool calls */
 details.md-tool-call {
   margin: 6px 0;
   border: 1px solid var(--md-sys-color-outline-variant);
@@ -258,7 +258,7 @@ md-switch.scanline-switch {
   flex: 0 0 auto;
 }
 
-/* Remote peer pairing (/settings) and per-seat remote publish toggles (/seats) */
+/* Peer pairing and seat publishing */
 .peer-pairing-panel .peer-section-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
@@ -432,7 +432,7 @@ md-switch.scanline-switch {
   color: var(--md-sys-color-on-surface-variant);
 }
 
-/* Org optimization before/after impact evaluation (/seats & /cost) */
+/* Organization impact */
 .org-impact-panel .org-impact-actions {
   display: flex;
   align-items: center;
@@ -552,7 +552,7 @@ md-switch.scanline-switch {
   font-size: var(--md-sys-typescale-body-medium-size);
 }
 
-/* Exclusive repository vs local folder location mode (/seats register & edit) */
+/* Seat repository or folder */
 .seat-location-mode {
   display: flex;
   flex-direction: column;
@@ -659,7 +659,7 @@ md-switch.scanline-switch {
   }
 }
 
-/* Unified Scheduler: Compact Autonomous Routines Summary Bar on /agents */
+/* Routine summary */
 .scheduler-summary-panel {
   padding: 0;
 }
@@ -903,7 +903,7 @@ md-switch.scanline-switch {
   color: var(--md-sys-color-on-surface-variant);
 }
 
-/* CASE-NERV-558: Companion Workload Summary Cards & SquadMatrix routine badge */
+/* CASE-NERV-558 workload summary */
 .companion-workloads-panel .workload-panel-head {
   align-items: flex-start;
   gap: 12px 16px;
@@ -1057,7 +1057,7 @@ md-filter-chip.workload-range-btn {
   --md-filter-chip-selected-container-color: var(--md-sys-color-primary);
   --md-filter-chip-selected-label-text-color: var(--md-sys-color-on-primary);
 }
-/* CASE-NERV-581: Companion x Status Swimlane Matrix & Per-Cell Compact Card Deck */
+/* CASE-NERV-581 workload matrix */
 .workload-matrix-table {
   width: 100%;
   table-layout: fixed;
@@ -1457,7 +1457,7 @@ md-filter-chip.workload-range-btn {
   gap: 6px;
   min-width: 0;
 }
-/* CASE-NERV-603: Card Deck deal/restack & Empty <-> Card fade transitions */
+/* CASE-NERV-603 deck transitions */
 @keyframes workloadDeckDealIn {
   0% {
     opacity: 0;
@@ -1759,7 +1759,7 @@ md-filter-chip.workload-range-btn {
   justify-content: flex-end;
   gap: 8px;
 }
-/* CASE-NERV-1205 / CASE-NERV-1451: Unified companion order banner & /companions full-span section headings */
+/* CASE-NERV-1205 / CASE-NERV-1451 companion ordering */
 .seat-node-heading {
   grid-column: 1 / -1;
   display: flex;

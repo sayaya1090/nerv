@@ -184,3 +184,11 @@ test('CASE-NERV-295: Seats.java and shell-ui wire restartSeat to POST /api/seats
   assert.match(wsJs, /\/api\/seats\/"\+encodeURIComponent\(action\.seatId\)\+"\/restart"/);
   assert.match(bootJs, /\brestartSeat\b/);
 });
+
+test('CASE-NERV-1437: missing role options retain the full ID as value and impact rows resolve labels', () => {
+  const dir = 'seats-ui/src/main/java/dev/sayaya/nerv/seats/';
+  const roles = read(dir + 'TeamRolesPanel.java');
+  assert.ok(roles.includes('str(obj(payload, "seat_names"), entry[0]).trim()'));
+  assert.ok(roles.includes('appendSelectOpt(seatSel, entry[0], (name.isEmpty() ? entry[0] : name)'));
+  assert.ok(read(dir + 'JudgeModelsPanel.java').includes('seatDisplayName(payload, str(target, "seat_id"))'));
+});

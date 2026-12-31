@@ -11638,7 +11638,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (cardMode === "queued" && item.progress && !item.queue_position) {
       const {owner,target,reason,next} = item.progress;
       const detail = document.createElement("small");
-      detail.textContent = [owner,target,reason,next].filter(Boolean).join(" · ");
+      detail.textContent = [item.progress.ownerLabel || owner,target,reason,next].filter(Boolean).join(" · ");
       detail.style.overflowWrap = "anywhere";
       card.append(detail);
     }
@@ -12500,7 +12500,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const model = dashboardModel(data, zone, workspaceID, filters);
     const label = dashText;
     const names = new Map();
-    for (const seat of [...Object.values(data.caseSeats || {}), ...Object.values(data.seats || {})]) {
+    const rawWorkloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
+    for (const seat of [...rawWorkloads, ...Object.values(data.caseSeats || {}), ...Object.values(data.seats || {})]) {
       if (seat?.display_name?.trim()) names.set(seat.seat_id, seat.display_name.trim());
     }
     const seatName = id => names.get(id) || id;
@@ -12528,7 +12529,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return a;
     }
     const incomplete = data.errors.some(k => (k === "cases" && filters.type !== "routine") || (k === "routines" && filters.type !== "case"));
-    const workloads = Array.isArray(data.companion_workloads) ? data.companion_workloads : [];
+    // Keep IDs for ordering, links and filters. Include labels in the cell signature on rename.
+    const workloads = rawWorkloads.map(wl => ({
+      ...wl,
+      display_name: seatName(wl.seat_id),
+      upcoming_work: (wl.upcoming_work || []).map(item => item.progress?.owner
+        ? {...item, progress: {...item.progress, ownerLabel: seatName(item.progress.owner)}}
+        : item)
+    }));
     const hasWorkloads = !list && workloads.length > 0;
     const hasWorkMenu = menus.some(m => m.path === "/work" || m.id === "cases");
     const hasInboxMenu = menus.some(m => m.id === "inbox" || m.path === "/inbox");

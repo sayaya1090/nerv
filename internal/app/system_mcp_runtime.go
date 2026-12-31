@@ -18,6 +18,7 @@ func (s *Service) mcpWorkspaceOverview(ctx context.Context, st archetype.Seat) (
 		return nil, err
 	}
 	type seatSummary struct {
+		DisplayName    string `json:"display_name"`
 		SeatID         string `json:"seat_id"`
 		ArchetypeID    string `json:"archetype_id,omitempty"`
 		Zone           string `json:"zone"`
@@ -34,6 +35,7 @@ func (s *Service) mcpWorkspaceOverview(ctx context.Context, st archetype.Seat) (
 		}
 		seats = append(seats, seatSummary{
 			SeatID:         seat.SeatID,
+			DisplayName:    seat.DisplayName,
 			ArchetypeID:    string(seat.ArchetypeID),
 			Zone:           string(seat.Zone),
 			Delegate:       seat.Delegate,
@@ -96,7 +98,7 @@ func (s *Service) mcpWorkspaceOverview(ctx context.Context, st archetype.Seat) (
 		})
 	}
 
-	roles, _ := s.TeamRoles(z)
+	roles, _ := s.displayTeamRoles(z, seatsMap)
 	workspaces := s.Workspaces()
 	repos := s.ConfiguredRepoIDs(z)
 	if scoped {
