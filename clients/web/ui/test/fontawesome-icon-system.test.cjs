@@ -249,7 +249,18 @@ test('browser regression (1440px & 390px, dark & light, KO & EN): icon registry,
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     await send('Page.enable', {}, sessionId);
     await send('Runtime.enable', {}, sessionId);
-    await new Promise((r) => setTimeout(r, 350));
+    // Target attachment can precede navigation and resource loading on a busy runner.
+    const deadline = Date.now() + 10000;
+    while (true) {
+      const ready = await send('Runtime.evaluate', {
+        expression: `location.pathname === '/__test-harness.html' && document.readyState === 'complete' &&
+          Boolean(window.__nervIcons && document.querySelector('link[rel="stylesheet"]')?.sheet)`,
+        returnByValue: true,
+      }, sessionId);
+      if (ready.result?.value === true) break;
+      assert.ok(Date.now() < deadline, 'Timed out loading /__test-harness.html and its resources');
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
 
     for (const vp of [
       { name: 'desktop-dark-ko', width: 1440, height: 900, scheme: 'dark', lang: 'ko', helpLabel: '이 화면 도움말 투어' },
