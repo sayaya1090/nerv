@@ -11590,6 +11590,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (dashWorkloadState.panelEl && dashWorkloadState.panelEl.isConnected) {
           reconcileDashWorkloadMatrix(dashWorkloadState.panelEl, dashWorkloadState.lastWorkloads, dashWorkloadState.scopeKey, dashWorkloadState.lastSeatFilter);
         }
+        const flowSeatSel = document.querySelector('[data-dash-slot="work_flow"] [name="seat_id"], .dash-flow-filters [name="seat_id"]');
+        if (flowSeatSel && flowSeatSel.isConnected) {
+          const opts = Array.from(flowSeatSel.querySelectorAll("md-select-option, option"));
+          const nonEmpty = opts.filter(o => (o.value || o.getAttribute("value") || "") !== "");
+          if (nonEmpty.length > 1) {
+            const byVal = new Map(nonEmpty.map(o => [o.value || o.getAttribute("value") || "", o]));
+            const sortedVals = CompanionOrderStore.sortIds(zone, workspaceID, Array.from(byVal.keys()));
+            for (const v of sortedVals) {
+              const opt = byVal.get(v);
+              if (opt) flowSeatSel.appendChild(opt);
+            }
+          }
+        }
       });
       if (typeof onPageCleanup === "function") onPageCleanup(unsubDashOrder);
     }
@@ -14358,7 +14371,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         div.className = "work-view-host";
         root.append(div);
       });
-      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]) + JSON.stringify(history._progressivePending || null);
+      const orderSig = typeof CompanionOrderStore !== "undefined" ? JSON.stringify(CompanionOrderStore.getScope(zone, activeWorkspace)?.seat_ids || []) : "";
+      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]) + JSON.stringify(history._progressivePending || null) + orderSig;
       if (host && host.__workVisualSig !== visualSig) {
         const staging = document.createElement("div");
         renderWork(staging, {...route, seatName, seatNames: names, workspaceId: activeWorkspace, scopeKey: cacheScope}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);
@@ -33274,9 +33288,46 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   });
   // CASE-NERV-1502: Global companion order sync — when async load finishes or order changes,
-  // re-render the active view if no form edit or progressive load is active so every screen reflects saved order.
+  // re-render the active view immediately when idle, or defer and flush once form edit / progressive load ends
+  // so no companion-order update is ever dropped.
   let lastCompanionOrderSig = "";
   let hadCustomCompanionOrder = false;
+  let pendingCompanionOrderRerender = false;
+  let companionOrderFlushTimer = null;
+  const isProgressiveLoadingActive = () =>
+    typeof document !== "undefined" && Boolean(document.querySelector?.('[data-work-loading="true"], [data-work-loading-partial="true"], [data-progressive-shell]'));
+  const shouldGlobalOrderRerenderPath = () => {
+    const curPath = typeof appPath === "function" ? appPath() : "";
+    return Boolean(curPath && !curPath.startsWith("/companions") && !curPath.startsWith("/agents") && !curPath.startsWith("/dashboard"));
+  };
+  const flushPendingCompanionOrderRerender = (attempt = 0) => {
+    if (!pendingCompanionOrderRerender) return;
+    if (!shouldGlobalOrderRerenderPath()) {
+      pendingCompanionOrderRerender = false;
+      return;
+    }
+    const busy = isProgressiveLoadingActive() || (typeof hasActiveFormInteractionInView === "function" && hasActiveFormInteractionInView());
+    if (busy) {
+      if (attempt < 40 && !companionOrderFlushTimer) {
+        companionOrderFlushTimer = setTimeout(() => {
+          companionOrderFlushTimer = null;
+          flushPendingCompanionOrderRerender(attempt + 1);
+        }, 250);
+      }
+      return;
+    }
+    pendingCompanionOrderRerender = false;
+    if (companionOrderFlushTimer) { clearTimeout(companionOrderFlushTimer); companionOrderFlushTimer = null; }
+    if (typeof render === "function") {
+      try { render({ refreshing: false }); } catch (_) {}
+    }
+  };
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("focusout", () => {
+      if (!pendingCompanionOrderRerender) return;
+      setTimeout(() => flushPendingCompanionOrderRerender(0), 60);
+    }, true);
+  }
   CompanionOrderStore.subscribe((st) => {
     if (!st || !st.loaded) return;
     const effWs = String(workspaceID || "").trim();
@@ -33292,13 +33343,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       try { window.dispatchEvent(new CustomEvent("nerv:companion-order-changed", { detail: { zone: st.zone, workspaceId: st.workspaceId, seat_ids: ids } })); } catch (_) {}
     }
     if (!hasCustom && !hadCustom) return;
-    if (typeof document !== "undefined" && document.querySelector?.('[data-work-loading="true"], [data-work-loading-partial="true"], [data-progressive-shell]')) return;
-    if (typeof render === "function" && typeof hasActiveFormInteractionInView === "function" && !hasActiveFormInteractionInView()) {
-      const curPath = typeof appPath === "function" ? appPath() : "";
-      if (curPath && !curPath.startsWith("/companions") && !curPath.startsWith("/agents") && !curPath.startsWith("/dashboard")) {
-        try { render({ refreshing: false }); } catch (_) {}
-      }
-    }
+    if (!shouldGlobalOrderRerenderPath()) return;
+    pendingCompanionOrderRerender = true;
+    flushPendingCompanionOrderRerender(0);
   });
   window.__nervRenderMarkdown = renderMarkdown;
 })();

@@ -1003,7 +1003,8 @@
         div.className = "work-view-host";
         root.append(div);
       });
-      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]) + JSON.stringify(history._progressivePending || null);
+      const orderSig = typeof CompanionOrderStore !== "undefined" ? JSON.stringify(CompanionOrderStore.getScope(zone, activeWorkspace)?.seat_ids || []) : "";
+      const visualSig = workVisualSignature(route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts) + JSON.stringify([...names]) + JSON.stringify(history._progressivePending || null) + orderSig;
       if (host && host.__workVisualSig !== visualSig) {
         const staging = document.createElement("div");
         renderWork(staging, {...route, seatName, seatNames: names, workspaceId: activeWorkspace, scopeKey: cacheScope}, params, scoped, filtered, history, manage, body.can_create_workspace_case, related, runs, tabCounts);

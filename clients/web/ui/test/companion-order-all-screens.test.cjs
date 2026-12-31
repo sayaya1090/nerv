@@ -42,16 +42,23 @@ test('CASE-NERV-1502: workOwnerWorkloads honors saved CompanionOrderStore order 
   ];
   const ordered = Array.from(sandbox.workOwnerWorkloads(rows), r => r.seat);
   assert.deepEqual(ordered, ['qa-bot', 'ui-ux', 'core-dev', 'alpha-new']);
+
+  // Verify CompanionOrderStore.sortIds preserves saved order and stably appends unlisted/new seats
+  const sortedIds = Array.from(store.sortIds('secure', 'nerv', ['alpha-new', 'ui-ux', 'zeta-new', 'qa-bot', 'core-dev']));
+  assert.deepEqual(sortedIds, ['qa-bot', 'ui-ux', 'alpha-new', 'core-dev', 'zeta-new']);
 });
 
-test('CASE-NERV-1502: all 9 previously missing screens & gateways wire CompanionOrderStore / sortCompanionIds', () => {
+test('CASE-NERV-1502: all 9 previously missing screens & gateways wire CompanionOrderStore / sortCompanionIds and deferred flush', () => {
   const read = rel => fs.readFileSync(path.join(uiRoot, rel), 'utf8');
 
   assert.match(read('shell-ui/src/main/webapp/js/16-work.js'), /CompanionOrderStore\.getScope/);
   assert.match(read('shell-ui/src/main/webapp/js/16-work.js'), /CompanionOrderStore\.sortIds\(zone,\s*workspaceID/);
   assert.match(read('shell-ui/src/main/webapp/js/16-dashboard.js'), /CompanionOrderStore\.sortIds\(zone,\s*workspaceID,\s*rawFlowOwners\)/);
+  assert.match(read('shell-ui/src/main/webapp/js/16-dashboard.js'), /flowSeatSel/);
   assert.match(read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), /CompanionOrderStore\.load\(effZ,\s*effWs\)/);
   assert.match(read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), /nerv:companion-order-changed/);
+  assert.match(read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), /pendingCompanionOrderRerender/);
+  assert.match(read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), /flushPendingCompanionOrderRerender/);
 
   assert.match(read('cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java'), /sortCompanionIds/);
   assert.match(read('cases-ui/src/main/java/dev/sayaya/nerv/cases/IssueTriagePanel.java'), /sortSeatObjects/);

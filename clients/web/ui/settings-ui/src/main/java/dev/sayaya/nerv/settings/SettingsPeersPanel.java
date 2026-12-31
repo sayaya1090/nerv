@@ -226,8 +226,9 @@ final class SettingsPeersPanel {
                     java.util.Map<String, JSONValue> byId = new java.util.LinkedHashMap<>();
                     com.google.gwt.json.client.JSONArray arr = new com.google.gwt.json.client.JSONArray();
                     for (JSONValue sv : seatList) {
-                        JSONObject so = sv == null ? null : sv.isObject();
-                        String sid = so == null ? "" : str(so, "seat_id").trim();
+                        String sid = sv == null ? "" : (sv.isString() != null
+                                ? sv.isString().stringValue().trim()
+                                : (sv.isObject() != null ? str(sv.isObject(), "seat_id").trim() : ""));
                         if (!sid.isEmpty() && !byId.containsKey(sid)) {
                             byId.put(sid, sv);
                             arr.set(arr.size(), new JSONString(sid));
