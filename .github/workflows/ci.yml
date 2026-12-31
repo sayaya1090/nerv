@@ -41,6 +41,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # checkout@v4 can expose a stale repository-level sparse setting when
+      # it unsets extensions.worktreeConfig on a reused self-hosted runner.
+      - &restore-full-checkout
+        name: Restore full checkout
+        working-directory: .
+        shell: bash
+        run: |
+          test -d .git
+          git sparse-checkout disable
+          for file in .git/config .git/config.worktree; do
+            test -f "$file" || continue
+            for key in core.sparseCheckout core.sparseCheckoutCone index.sparse; do
+              git config --file "$file" --unset-all "$key" || test "$?" = 5
+            done
+          done
+          rm -f .git/info/sparse-checkout
+          git ls-files -t | awk '$1 == "S" { exit 1 }'
+          test -f examples/ext-org-coupling/verify.sh
+          test -f examples/ext-org-analysis/qa.sh
       - name: Detect changed paths for PR verification
         id: filter
         env:
@@ -125,6 +144,7 @@ jobs:
     runs-on: [self-hosted, nerv-local]
     steps:
       - uses: actions/checkout@v4
+      - *restore-full-checkout
       - name: Run changed Go package tests
         env:
           GO_PACKAGES: ${{ needs.changes.outputs.go_packages }}
@@ -142,23 +162,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      # checkout@v4 can expose a stale repository-level sparse setting when
-      # it unsets extensions.worktreeConfig on a reused self-hosted runner.
-      - &restore-org-checkout
-        name: Restore full organization checkout
-        shell: bash
-        run: |
-          test -d .git
-          git sparse-checkout disable
-          for file in .git/config .git/config.worktree; do
-            test -f "$file" || continue
-            for key in core.sparseCheckout core.sparseCheckoutCone index.sparse; do
-              git config --file "$file" --unset-all "$key" || test "$?" = 5
-            done
-          done
-          rm -f .git/info/sparse-checkout
-          git ls-files -t | awk '$1 == "S" { exit 1 }'
-          test -f examples/ext-org-coupling/verify.sh
+      - *restore-full-checkout
       - name: Build public CLI and verify standalone distributions
         shell: bash
         run: |
@@ -182,7 +186,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - *restore-org-checkout
+      - *restore-full-checkout
       - name: Start clean core and verify pinned releases on one host
         shell: bash
         run: |
@@ -229,7 +233,7 @@ jobs:
     needs: [changes, org-coupling-host, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
     steps:
       - uses: actions/checkout@v4
-      - *restore-org-checkout
+      - *restore-full-checkout
       - name: Prepare locked Playwright and Chromium
         run: python3 -c 'import runpy; runpy.run_path("clients/web/ui/demo/ci-smoke.py")["prepare"]()'
       - name: Verify both distributions and exercise one host
@@ -270,6 +274,7 @@ jobs:
       DEMO_BASE: /nerv-demo
     steps:
       - uses: actions/checkout@v4
+      - *restore-full-checkout
 
       - name: Check committed assets before Gradle assembles them
         run: node shell-ui/assemble-assets.mjs --check
@@ -340,6 +345,7 @@ jobs:
     runs-on: [self-hosted, nerv-local]
     steps:
       - uses: actions/checkout@v4
+      - *restore-full-checkout
       - name: Run Go tests (cmd, core, port, arch, adapter)
         run: |
           go version
@@ -350,6 +356,7 @@ jobs:
     runs-on: [self-hosted, nerv-local]
     steps:
       - uses: actions/checkout@v4
+      - *restore-full-checkout
       - name: Run Go tests (internal/app)
         run: |
           go version
@@ -373,6 +380,7 @@ jobs:
       DEMO_BASE: /nerv-demo
     steps:
       - uses: actions/checkout@v4
+      - *restore-full-checkout
 
       - name: Build console (GWT)
         run: |
