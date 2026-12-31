@@ -97,6 +97,14 @@ func (s *Service) peerNeedsReview(ctx context.Context, c *caseflow.Case, p PeerW
 		latest, why := s.peerProof(ctx, c, p, r, pr)
 		return why != "" || latest != proof
 	}
+	if pub.OpenCandidate != "" {
+		conn, _, ok := s.findPRConnectorForRepo(ctx, c.WorkspaceID, p.Repo)
+		if !ok || conn.Name() != pub.Connector || conn.Target() != pub.Repository || conn.Zone() != c.Zone || pub.Verifier != p.From || p.From == p.To || pub.ReviewRun == "" || r.ReleaseID != pub.Release || r.EffectiveReleaseBranch() != pub.Branch || pub.OpenCandidate != r.Deployment.CandidateSHA || !peerTipMatches(ctx, conn, r) {
+			return true
+		}
+		link, err := openPeerLink(ctx, c, conn, pub.Branch, pub.PR, nil)
+		return err != nil || link.HeadSHA != pub.OpenHead
+	}
 	return r.ReleaseID != pub.Release || r.EffectiveReleaseBranch() != pub.Branch || r.Deployment.CandidateSHA != pub.Candidate
 }
 
@@ -242,6 +250,10 @@ func (g *peerGroup) recoverMergedPeer(ctx context.Context, p *PeerWork, child *c
 			return PeerRecovery{}, "PR 조회 실패. 커넥터 권한과 PR 번호를 확인하세요."
 		}
 		if !pr.Merged {
+			if pub.Recovery.Candidate == "" && (pub.OpenCandidate != "" || r.Deployment.CandidateSHA != pub.Candidate) && r.ReleaseID == pub.Release && r.EffectiveReleaseBranch() == pub.Branch && (pr.State == "open" || pr.State == "opened") {
+				// Only the parent integration path can verify the new outgoing commit.
+				return PeerRecovery{}, "integration"
+			}
 			if pub.Recovery.Candidate == "" && r.ReleaseID == pub.Release && r.EffectiveReleaseBranch() == pub.Branch && r.Deployment.CandidateSHA == pub.Candidate && (pr.State == "open" || pr.State == "opened") {
 				return PeerRecovery{}, "open"
 			}
@@ -253,6 +265,9 @@ func (g *peerGroup) recoverMergedPeer(ctx context.Context, p *PeerWork, child *c
 		return s.peerProof(ctx, current, *p, r, pr)
 	}
 	proof, reason := read()
+	if reason == "integration" {
+		return true, nil
+	}
 	if reason == "open" {
 		return false, nil
 	}
@@ -312,23 +327,29 @@ func (g *peerGroup) recoverMergedPeer(ctx context.Context, p *PeerWork, child *c
 		*pub = before
 		return true, e
 	}
+	if e := s.savePeerVerdict(ctx, current, p, seq, global); e != nil {
+		*pub = before
+		return true, e
+	}
+	return true, nil
+}
+
+func (s *Service) savePeerVerdict(ctx context.Context, current *caseflow.Case, p *PeerWork, seq, global int64) error {
 	p.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	raw, e := json.Marshal(p)
 	if e != nil {
-		return true, e
+		return e
 	}
 	ev := ledger.Event{CaseID: current.ID, Zone: current.Zone, Type: ledger.PeerWorkUpdated, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: raw}
 	store, ok := s.store.(interface {
 		AppendPeerVerification(context.Context, int64, int64, ledger.Event) error
 	})
 	if !ok {
-		*pub = before
-		return true, fmt.Errorf("피어 검증 원장 동시성 보호 미지원")
+		return fmt.Errorf("피어 검증 원장 동시성 보호 미지원")
 	}
 	if e = store.AppendPeerVerification(ctx, seq, global, ev); e != nil {
-		*pub = before
-		return true, e
+		return e
 	}
 	s.notifyRuntimeChange(current.Zone)
-	return true, nil
+	return nil
 }
