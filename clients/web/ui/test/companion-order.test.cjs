@@ -160,3 +160,16 @@ test('CASE-NERV-1205: CompanionOrderStore handles GET/PUT, reset, 409 conflict, 
   await pending;
   assert.deepEqual(Array.from(CompanionOrderStore.snapshot('secure', 'nerv').seat_ids), [], 'late response after resetAll must be ignored');
 });
+
+test('CASE-NERV-1451: .companion-order-banner spans full grid width in source and core console.css', () => {
+  const srcCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
+  const coreCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/console.css'), 'utf8');
+  const ruleRe = /\.companion-order-banner\s*\{([^}]*)\}/;
+  for (const [name, css] of [['25-settings-peers-and-routines.css', srcCss], ['console.css', coreCss]]) {
+    const m = css.match(ruleRe);
+    assert.ok(m, `.companion-order-banner rule missing in ${name}`);
+    assert.match(m[1], /grid-column:\s*1\s*\/\s*-1\s*;/, `grid-column: 1 / -1 missing in ${name}`);
+    assert.match(m[1], /width:\s*100%\s*;/, `width: 100% missing in ${name}`);
+    assert.match(m[1], /box-sizing:\s*border-box\s*;/, `box-sizing: border-box missing in ${name}`);
+  }
+});
