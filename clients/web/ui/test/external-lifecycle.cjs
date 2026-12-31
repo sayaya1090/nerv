@@ -35,6 +35,7 @@ function build(version, privateKey, publicKey, problem) {
   }
   fs.writeFileSync(path.join(dir, "main.go"), server);
   fs.copyFileSync(path.join(example, "ui.js"), path.join(dir,"ui.js"));
+  fs.copyFileSync(path.join(example, "ui.test.cjs"), path.join(dir,"ui.test.cjs"));
   run("test", dir);
   run("pack", dir);
   const directory = path.join(dir, "dist");
