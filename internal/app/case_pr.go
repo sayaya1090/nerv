@@ -157,6 +157,9 @@ func (s *Service) publishCasePR(
 		if err != nil {
 			return port.CreatedPR{}, err
 		}
+		if current.ApprovedDefects != c.ApprovedDefects {
+			return port.CreatedPR{}, fmt.Errorf("승인 범위 변경. 완료 판정 및 PR 검증을 다시 실행하세요")
+		}
 		rel, e := s.caseRelease(ctx, current)
 		if e != nil {
 			return port.CreatedPR{}, e
@@ -178,7 +181,7 @@ func (s *Service) publishCasePR(
 				pub := pw.Publication
 				scope, e := s.worktreeRelease(ctx, current, pw.Repo)
 				if pub.Recovery.Candidate != "" {
-					if e != nil || !scope.State.CanDeploy() || pub.Verification != "passed" || baseBranch != scope.EffectiveReleaseBranch() || conn.Name() != pub.Connector || conn.Target() != pub.Repository || !s.recoveredPeerIncluded(ctx, current, conn, pw, scope, committedCell.HeadSHA) {
+					if e != nil || !scope.State.CanDeploy() || pub.Scope != defectReviewScope(current) || pub.Verification != "passed" || baseBranch != scope.EffectiveReleaseBranch() || conn.Name() != pub.Connector || conn.Target() != pub.Repository || !s.recoveredPeerIncluded(ctx, current, conn, pw, scope, committedCell.HeadSHA) {
 						return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경. 현재 후보에서 독립 검증이 필요합니다")
 					}
 					mergedPeers[pub.PR] = true
@@ -188,8 +191,8 @@ func (s *Service) publishCasePR(
 					pub.Branch != baseBranch || conn.Name() != pub.Connector || conn.Target() != pub.Repository {
 					return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경. %s", peerMismatch)
 				}
-				advanced := scope.Deployment.CandidateSHA != pub.Candidate || pub.OpenCandidate != ""
-				if advanced && s.mergedPeerIncluded(ctx, current, conn, pw, scope.Deployment.CandidateSHA, committedCell.HeadSHA) {
+				advanced := pub.Scope != defectReviewScope(current) || scope.Deployment.CandidateSHA != pub.Candidate || pub.OpenCandidate != ""
+				if advanced && pub.Scope == defectReviewScope(current) && s.mergedPeerIncluded(ctx, current, conn, pw, scope.Deployment.CandidateSHA, committedCell.HeadSHA) {
 					mergedPeers[pub.PR] = true
 					continue
 				}
@@ -320,6 +323,15 @@ func (s *Service) publishCasePR(
 		}
 		push = func(ctx context.Context, w port.Cell, branch, token string) error {
 			return s.cells.(leasedWorkBranch).PushWorkBranchExpected(ctx, w, branch, token, target.head)
+		}
+	}
+	if s.store != nil {
+		latest, e := s.LoadCase(ctx, c.ID)
+		if e != nil {
+			return port.CreatedPR{}, e
+		}
+		if latest.ApprovedDefects != c.ApprovedDefects {
+			return port.CreatedPR{}, fmt.Errorf("푸시 전 승인 범위 변경. 재검증이 필요합니다")
 		}
 	}
 	alreadyPublished := activePeer.Number != 0 && activePeer.HeadSHA == committedCell.HeadSHA

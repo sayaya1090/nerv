@@ -167,10 +167,11 @@ func (ep EndpointProfile) ResolveModel(modelName string) (EndpointModel, bool) {
 }
 
 const (
-	AuthModeNone        = "none"
-	AuthModeCodexOAuth  = "codex_oauth"
-	AuthModeOpenCodex   = "open_codex_chatgpt"
-	AuthModeGeminiOAuth = "gemini_oauth"
+	AuthModeNone         = "none"
+	AuthModeCodexOAuth   = "codex_oauth"
+	AuthModeManagedCodex = "open_codex_managed"
+	AuthModeOpenCodex    = "open_codex_chatgpt"
+	AuthModeGeminiOAuth  = "gemini_oauth"
 
 	UntaintStrictExtractPrefix = "strict_extract:"
 	UntaintHumanApprovalPrefix = "human_approval:"

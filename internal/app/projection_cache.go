@@ -472,6 +472,18 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 				}
 			}
 		}
+	case ledger.CaseScopeExpanded:
+		var change defectExpansion
+		if err := json.Unmarshal(ev.Data, &change); err != nil {
+			return nil, err
+		}
+		if c != nil && ev.Actor.Kind == "manager" && change.Request.Target == c.ID {
+			c.ApprovedDefects += "\n" + change.details()
+			c.Details = strings.TrimSpace(c.Details + "\n\n" + change.details())
+			clear(passedTasks)
+			c.GatesPassed = 0
+			c.EvidenceSecured = false
+		}
 	case ledger.DecisionRequested:
 		if c == nil {
 			return nil, nil
@@ -689,6 +701,10 @@ func cloneCase(src *caseflow.Case) *caseflow.Case {
 }
 
 func cloneDecisionItem(d caseflow.DecisionItem) caseflow.DecisionItem {
+	if d.Defect != nil {
+		copy := *d.Defect
+		d.Defect = &copy
+	}
 	if d.Repair != nil {
 		a := *d.Repair
 		d.Repair = &a

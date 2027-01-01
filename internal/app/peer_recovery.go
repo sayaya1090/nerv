@@ -52,6 +52,7 @@ func peerReviewCase(c *caseflow.Case, p PeerWork) *caseflow.Case {
 	copy := *c
 	copy.Goal = "피어 요청 범위만 독립 검증합니다. 부모 전체 인수 및 배포 승인은 별도입니다. " + p.Request
 	copy.Details = fmt.Sprintf("기대 결과 %s\n원본 수정 %s..%s, 부모 PR #%d", p.Expected, p.Revision, p.SHA, p.Publication.PR)
+	copy.Details += c.ApprovedDefects
 	return &copy
 }
 
@@ -76,6 +77,9 @@ func (s *Service) peerNeedsReview(ctx context.Context, c *caseflow.Case, p PeerW
 	}
 	c, err := s.LoadCase(ctx, c.ID)
 	if err != nil {
+		return true
+	}
+	if pub.Scope != defectReviewScope(c) {
 		return true
 	}
 	r, err := s.worktreeRelease(ctx, c, p.Repo)
@@ -272,7 +276,7 @@ func (g *peerGroup) recoverMergedPeer(ctx context.Context, p *PeerWork, child *c
 		return false, nil
 	}
 	before := *pub
-	if reason == "" && before.ReviewRun != "" && before.Recovery == proof && before.Verifier == qa.SeatID && (before.Verification == "passed" || before.Verification == "failed") {
+	if reason == "" && before.Scope == defectReviewScope(current) && before.ReviewRun != "" && before.Recovery == proof && before.Verifier == qa.SeatID && (before.Verification == "passed" || before.Verification == "failed") {
 		return true, nil
 	}
 	check := func() error {
@@ -298,6 +302,7 @@ func (g *peerGroup) recoverMergedPeer(ctx context.Context, p *PeerWork, child *c
 		pub.Verification = "pending"
 		pub.Blocker = reason
 	} else {
+		pub.Scope = defectReviewScope(current)
 		pub.Recovery = proof
 		pub.Verifier = qa.SeatID
 		source := port.Cell{ID: p.ID, RepoBacked: true, RepoID: p.Repo, BaseSHA: p.Revision, HeadSHA: proof.Candidate, Zone: current.Zone}

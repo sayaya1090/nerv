@@ -49,6 +49,11 @@ func operatorHold(c *caseflow.Case, events []ledger.Event) string {
 				continue
 			}
 			d := c.Decisions[p.DecisionID]
+			// Deferral concerns only this finding. The card's BlockingCase flag
+			// controls execution independently of any existing operator hold.
+			if d.Defect != nil || hasDecisionOption(d, "retry_after_fix") {
+				continue
+			}
 			if d.Kind != caseflow.KindAgentClarify && d.Kind != caseflow.KindRetriesExhausted {
 				continue
 			}

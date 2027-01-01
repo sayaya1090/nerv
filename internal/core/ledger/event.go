@@ -74,6 +74,8 @@ const (
 	CellCheckpoint            Type = "cell.checkpoint"
 	CellCompleted             Type = "cell.completed"
 	GateEvaluated             Type = "gate.evaluated"
+	DefectObserved            Type = "defect.observed"
+	CaseScopeExpanded         Type = "case.scope_expanded"
 	AssignmentResultSubmitted Type = "assignment.result_submitted"
 	PeerWorkUpdated           Type = "peer.work_updated"
 	HandoffRated              Type = "handoff.rated"
@@ -106,7 +108,7 @@ func CaseFactTypes() []Type {
 		CaseOpened, CaseDispatch, SeatRecommended, CaseProjectSettings, CaseRetryUpdated, EvidenceRecorded, HillMoved, CaseClosed,
 		DecisionRequested, DecisionInquired, DecisionResolved,
 		PactDrafted, PactRevised, PactRatified,
-		CellCheckpoint, CellCompleted, GateEvaluated, HandoffRated, PeerWorkUpdated, AssignmentResultSubmitted,
+		CellCheckpoint, CellCompleted, GateEvaluated, HandoffRated, PeerWorkUpdated, AssignmentResultSubmitted, DefectObserved, CaseScopeExpanded,
 		DocReferenced, RetroExported, CasePRLinked, CaseWorkspaceAssigned, CaseReleaseOptionsUpdated,
 	}
 }
