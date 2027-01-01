@@ -117,16 +117,8 @@ test('CASE-NERV-1263: classifyError handles 404 unsupported, 401/403 auth, 409 c
 
 test('CASE-NERV-1355 (Browser): /settings capabilities toggle sits top-right in packages/settings/bundle.css and syncs md-switch selected attribute/property across desktop & mobile', async (t) => {
   const http = require('node:http');
-  const os = require('node:os');
-  const {spawn} = require('node:child_process');
-  const chromeCandidates = [
-    process.env.CHROME_BIN,
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-  ].filter(Boolean);
-  const chromeBin = chromeCandidates.find((p) => fs.existsSync(p));
+  const { findChrome, withPage } = require('./drill-chromium.cjs');
+  const chromeBin = findChrome();
   if (!chromeBin) { t.skip('Chrome binary not available'); return; }
 
   const webappDir = path.resolve(__dirname, '../shell-ui/src/main/webapp');
@@ -179,41 +171,13 @@ window.addEventListener("load", () => { window.__mountCap(); });
     }
     res.writeHead(404); res.end();
   });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const port = server.address().port;
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nerv-cap-1355-'));
-  const chrome = spawn(chromeBin, [
-    '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-crash-reporter',
-    '--remote-debugging-port=0', `--user-data-dir=${userDataDir}`, 'about:blank',
-  ], {stdio: ['ignore', 'pipe', 'pipe']});
-
-  try {
-    const wsUrl = await new Promise((resolve, reject) => {
-      let buf = '';
-      const timer = setTimeout(() => reject(new Error('Chrome DevTools timeout')), 12000);
-      chrome.stderr.on('data', (d) => {
-        buf += String(d);
-        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-        if (m) { clearTimeout(timer); resolve(m[1]); }
-      });
-    });
-    const targets = await (await fetch(wsUrl.replace('ws://', 'http://').replace(/\/devtools\/browser\/.*/, '/json/list'))).json();
-    const ws = new WebSocket(targets[0].webSocketDebuggerUrl);
-    await new Promise((r) => ws.addEventListener('open', r, {once: true}));
-    let seq = 0;
-    const pend = new Map();
-    ws.addEventListener('message', (ev) => {
-      const m = JSON.parse(String(ev.data));
-      if (m.id && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); }
-    });
-    const send = (method, params = {}) => new Promise((r) => { const id = ++seq; pend.set(id, r); ws.send(JSON.stringify({id, method, params})); });
+  await withPage(chromeBin, server, async (send, base, navigate) => {
     const evalJS = async (expression) => {
       const r = await send('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true});
-      return r.result?.result?.value;
+      return r.result?.value;
     };
 
-    await send('Page.navigate', {url: `http://127.0.0.1:${port}/__cap-1355.html`});
-    await new Promise((r) => setTimeout(r, 700));
+    await navigate(base + '/__cap-1355.html', 'document.querySelector("#settings-cap-list md-switch")');
 
     for (const vp of [
       {name: 'desktop-1440-dark', w: 1440, h: 900, scheme: 'dark', mobile: false, lang: 'ko'},
@@ -258,7 +222,7 @@ window.addEventListener("load", () => { window.__mountCap(); });
 
       if (process.env.NERV_CAPTURE_DIR) {
         const shot = await send('Page.captureScreenshot', {format: 'png'});
-        fs.writeFileSync(path.join(process.env.NERV_CAPTURE_DIR, `cap-1355-after-${vp.name}.png`), Buffer.from(shot.result.data, 'base64'));
+        fs.writeFileSync(path.join(process.env.NERV_CAPTURE_DIR, `cap-1355-after-${vp.name}.png`), Buffer.from(shot.data, 'base64'));
       }
     }
 
@@ -270,11 +234,5 @@ window.addEventListener("load", () => { window.__mountCap(); });
     await evalJS(`(async () => { window.__capMode = 'error'; window.__mountCap(); await new Promise(r => setTimeout(r, 150)); })()`);
     const errEl = await evalJS(`Boolean(document.querySelector('.settings-cap-alert'))`);
     assert.equal(errEl, true, 'error alert must render on 403');
-    ws.close();
-  } finally {
-    chrome.kill('SIGKILL');
-    await new Promise((r) => chrome.once('exit', r));
-    server.close();
-    try { fs.rmSync(userDataDir, {recursive: true, force: true}); } catch {}
-  }
+  });
 });
