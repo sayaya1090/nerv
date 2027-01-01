@@ -3,6 +3,7 @@ package dev.sayaya.nerv.cost;
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONArray;
+import com.google.gwt.json.client.JSONNumber;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONParser;
 import com.google.gwt.json.client.JSONString;
@@ -59,6 +60,7 @@ public class Cost implements EntryPoint {
         JSONObject aq = obj(payload, "approval_quality");
 
         List<JSONValue> bySeatRaw = values(payload, "by_seat");
+        int effectiveSeatCount = hasActiveSeats(payload) ? values(payload, "active_seats").size() : bySeatRaw.size();
         List<JSONValue> byDelegateRaw = values(payload, "by_delegate");
         List<JSONValue> byCaseRaw = values(payload, "by_case");
         List<JSONObject> activeCasesAll = new java.util.ArrayList<>();
@@ -76,7 +78,7 @@ public class Cost implements EntryPoint {
                 num(payload, "total_retry_waste_tokens"),
                 num(payload, "total_spent_cost_usd"),
                 num(payload, "first_pass_gate_rate"),
-                bySeatRaw.size(),
+                effectiveSeatCount,
                 byDelegateRaw.size(),
                 activeCasesAll.size(),
                 byReleaseRaw.size()
@@ -123,6 +125,65 @@ public class Cost implements EntryPoint {
         }
     }
 
+    private static boolean hasActiveSeats(JSONObject payload) {
+        return payload != null
+                && payload.containsKey("active_seats")
+                && payload.get("active_seats") != null
+                && payload.get("active_seats").isArray() != null;
+    }
+
+    private static List<JSONObject> resolveActiveSeatRows(JSONObject payload, List<JSONValue> bySeatRaw) {
+        List<JSONObject> rows = new java.util.ArrayList<>();
+        if (!hasActiveSeats(payload)) {
+            for (JSONValue sv : bySeatRaw) {
+                JSONObject s = sv == null ? null : sv.isObject();
+                if (s != null) rows.add(s);
+            }
+            return rows;
+        }
+        Map<String, JSONObject> usageById = new LinkedHashMap<>();
+        for (JSONValue sv : bySeatRaw) {
+            JSONObject s = sv == null ? null : sv.isObject();
+            if (s == null) continue;
+            String sid = str(s, "seat_id").trim();
+            if (!sid.isEmpty() && !usageById.containsKey(sid)) {
+                usageById.put(sid, s);
+            }
+        }
+        String fallbackZone = str(payload, "zone").trim();
+        if (fallbackZone.isEmpty()) fallbackZone = "secure";
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        for (JSONValue av : values(payload, "active_seats")) {
+            JSONObject active = av == null ? null : av.isObject();
+            if (active == null) continue;
+            String sid = str(active, "seat_id").trim();
+            if (sid.isEmpty() || !seen.add(sid)) continue;
+            JSONObject existing = usageById.get(sid);
+            String activeName = str(active, "display_name").trim();
+            String activeZone = str(active, "zone").trim();
+            if (activeZone.isEmpty()) activeZone = fallbackZone;
+            if (existing != null) {
+                rows.add(existing);
+            } else {
+                JSONObject zeroRow = new JSONObject();
+                zeroRow.put("seat_id", new JSONString(sid));
+                if (!activeName.isEmpty()) {
+                    zeroRow.put("display_name", new JSONString(activeName));
+                }
+                zeroRow.put("zone", new JSONString(activeZone));
+                zeroRow.put("runs_total", new JSONNumber(0));
+                zeroRow.put("tokens_used", new JSONNumber(0));
+                zeroRow.put("retry_waste_tokens", new JSONNumber(0));
+                zeroRow.put("gates_passed", new JSONNumber(0));
+                zeroRow.put("gates_total", new JSONNumber(0));
+                zeroRow.put("first_pass_gates", new JSONNumber(0));
+                zeroRow.put("first_pass_gate_rate", new JSONNumber(0));
+                rows.add(zeroRow);
+            }
+        }
+        return rows;
+    }
+
     private void renderFilteredSections(HTMLElement host, JSONObject payload) {
         if (host == null || payload == null) return;
 
@@ -134,9 +195,10 @@ public class Cost implements EntryPoint {
         String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase();
         long cutoffMs = windowCutoffMillis(activeWindow);
 
+        boolean activeSeatsScoped = hasActiveSeats(payload);
+        List<JSONObject> scopedSeats = resolveActiveSeatRows(payload, bySeatRaw);
         List<JSONObject> bySeat = new java.util.ArrayList<>();
-        for (JSONValue sv : bySeatRaw) {
-            JSONObject s = sv == null ? null : sv.isObject();
+        for (JSONObject s : scopedSeats) {
             if (s != null && matchesQuery(q, str(s, "seat_id"), seatDisplayName(s), str(s, "zone"))) {
                 bySeat.add(s);
             }
@@ -211,7 +273,8 @@ public class Cost implements EntryPoint {
             return;
         }
 
-        if (!bySeat.isEmpty()) {
+        boolean showEmptyActiveSeatSection = activeSeatsScoped && bySeat.isEmpty() && q.isEmpty();
+        if (!bySeat.isEmpty() || showEmptyActiveSeatSection) {
             keepSections.add("cost-sec-seat");
             HTMLElement sec = panelAt(host, "cost-sec-seat", panelRoot -> {
                 HTMLElement p = add(panelRoot, "section", "");
@@ -229,25 +292,45 @@ public class Cost implements EntryPoint {
                 elemental2.dom.Element cnt = sec.querySelector(".cost-sec-count");
                 if (cnt != null) cnt.textContent = bySeat.size() + Labels.t("cost.s015", "개 컴패니언");
                 HTMLElement grid = (HTMLElement) sec.querySelector(".scheduler-grid");
-                java.util.Set<String> keepCards = new java.util.HashSet<>();
-                for (JSONObject s : bySeat) {
-                    String sid = str(s, "seat_id");
-                    String cKey = "cost-seat/" + str(s, "zone") + "/" + sid;
-                    keepCards.add(cKey);
-                    panelAt(grid, cKey, panelRoot -> {
-                        String seatName = seatDisplayName(s);
-                        double rate = num(s, "first_pass_gate_rate");
-                        double waste = num(s, "retry_waste_tokens");
-                        String tone = waste > 0 && rate < 0.5 ? "warn" : "done";
-                        HTMLElement c = subCardIn(panelRoot, str(s, "zone"), seatName, pct(rate), tone);
-                        field(c, Labels.t("cost.s016", "총 실행 횟수"), Math.round(num(s, "runs_total")) + Labels.t("cost.s017", "회"));
-                        field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(s, "tokens_used")));
-                        field(c, Labels.t("cost.s019", "재시도 낭비 토큰"), fmtInt(waste));
-                        field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(s, "first_pass_gates")) + " / " + Math.round(num(s, "gates_total")));
-                        progress(c, rate, 1.0);
-                    }, stripVolatileTimestamps(s));
+                elemental2.dom.Element existingEmpty = sec.querySelector(".cost-seat-empty");
+                if (bySeat.isEmpty()) {
+                    pruneCostChildren(grid, java.util.Collections.emptySet());
+                    String emptyMsg = Labels.t("cost.activeSeatsEmpty", "현재 사용 중인 컴패니언이 없습니다.");
+                    if (existingEmpty == null) {
+                        HTMLElement note = add(sec, "p", emptyMsg);
+                        note.className = "org-impact-empty cost-seat-empty";
+                    } else {
+                        existingEmpty.textContent = emptyMsg;
+                    }
+                } else {
+                    if (existingEmpty != null && existingEmpty.parentNode != null) {
+                        existingEmpty.parentNode.removeChild(existingEmpty);
+                    }
+                    java.util.Set<String> keepCards = new java.util.HashSet<>();
+                    for (JSONObject s : bySeat) {
+                        String sid = str(s, "seat_id");
+                        String cKey = "cost-seat/" + str(s, "zone") + "/" + sid;
+                        keepCards.add(cKey);
+                        panelAt(grid, cKey, panelRoot -> {
+                            String seatName = seatDisplayName(s);
+                            long runs = Math.round(num(s, "runs_total"));
+                            double tokens = num(s, "tokens_used");
+                            long gatesTotal = Math.round(num(s, "gates_total"));
+                            double rate = num(s, "first_pass_gate_rate");
+                            double waste = num(s, "retry_waste_tokens");
+                            boolean hasActivity = runs > 0 || tokens > 0 || gatesTotal > 0;
+                            String badgeText = hasActivity ? pct(rate) : Labels.t("cost.noRunsBadge", "기록 없음");
+                            String tone = !hasActivity ? "neutral" : (waste > 0 && rate < 0.5 ? "warn" : "done");
+                            HTMLElement c = subCardIn(panelRoot, str(s, "zone"), seatName, badgeText, tone);
+                            field(c, Labels.t("cost.s016", "총 실행 횟수"), runs + Labels.t("cost.s017", "회"));
+                            field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(tokens));
+                            field(c, Labels.t("cost.s019", "재시도 낭비 토큰"), fmtInt(waste));
+                            field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(s, "first_pass_gates")) + " / " + gatesTotal);
+                            progress(c, hasActivity ? rate : 0.0, 1.0);
+                        }, stripVolatileTimestamps(s));
+                    }
+                    pruneCostChildren(grid, keepCards);
                 }
-                pruneCostChildren(grid, keepCards);
             }
         }
 

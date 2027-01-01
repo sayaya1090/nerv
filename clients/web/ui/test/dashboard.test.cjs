@@ -364,8 +364,8 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semant
   assert.match(dashJs, /if \((?:list \|\| )?hasWorkloads\)\s*\{\s*if \(detailsSlot\) detailsSlot\.replaceChildren\(\);/);
   assert.match(dashJs, /add\(gateRow,\s*"md-linear-progress",\s*"dash-gate-bar"\)/);
   assert.match(dashJs, /dash-release-state-badge/);
-  assert.match(dashJs, /dash-blocker-mobile-chip/);
-  assert.match(dashJs, /dash-release-more-fold/);
+  assert.match(dashJs, /dash-release-focus-blockers/);
+  assert.match(dashJs, /dash-release-others-strip/);
 
   // 4. CSS semantic tones (light + dark) & mobile compact rules
   assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="info"\]/);
@@ -605,16 +605,27 @@ test('CASE-NERV-1398: top operational signal strip aligns running count with wor
   assert.equal(byKey.failed.tone, 'neutral');
   assert.equal(byKey.scheduled.path, '/work/runs?flow=1&status=scheduled');
 
-  // 2. Renderer & CSS contracts (CASE-NERV-1501 + CASE-NERV-1499: duplicate signal strip removed; bottleneck summary, 7-day trend, and active release status integrated)
+  // 2. Renderer & CSS contracts (CASE-NERV-1528 + CASE-NERV-1501 + CASE-NERV-1499: pure bottleneck summary with zero per-item rows; single top-priority active release focus board + 1-line others strip)
   assert.doesNotMatch(dashJs, /renderPanel\(signalsSlot,\s*"dashboard-signals"/);
+  assert.doesNotMatch(dashJs, /dash-bottleneck-row/);
+  assert.doesNotMatch(dashJs, /dash-actions-overflow-link/);
+  assert.doesNotMatch(dashJs, /dash-release-more-fold/);
   assert.match(dashJs, /dash-bottleneck-summary/);
+  assert.match(dashJs, /dash-bottleneck-kpis/);
   assert.match(dashJs, /dash-bottleneck-bar/);
+  assert.match(dashJs, /dash-bottleneck-cats/);
   assert.match(dashJs, /dash-healthy-state/);
   assert.match(dashJs, /dash-flow-ratio/);
   assert.match(dashJs, /dash-flow-trend/);
+  assert.match(dashJs, /dash-release-focus/);
+  assert.match(dashJs, /dash-release-focus-metrics/);
+  assert.match(dashJs, /dash-release-others-strip/);
   assert.match(dashJs, /dash-release-recent-live/);
   assert.match(dashJs, /dash-release-next-action/);
   assert.match(dashCss, /\.dash-bottleneck-summary\s*\{/);
+  assert.match(dashCss, /\.dash-bottleneck-kpis\s*\{/);
+  assert.match(dashCss, /\.dash-release-focus\s*\{/);
+  assert.match(dashCss, /\.dash-release-others-strip\s*\{/);
   assert.match(dashCss, /\.dash-flow-trend\s*\{/);
   assert.match(dashCss, /\.dash-release-recent-live\s*\{/);
 
@@ -638,6 +649,14 @@ test('CASE-NERV-1398: top operational signal strip aligns running count with wor
     'dashboard.catRelease',
     'dashboard.catApproval',
     'dashboard.catBlocked',
+    'dashboard.metricTotal',
+    'dashboard.metricUrgent',
+    'dashboard.metricLongestWait',
+    'dashboard.metricAffected',
+    'dashboard.otherActiveReleases',
+    'dashboard.focusGates',
+    'dashboard.focusCases',
+    'dashboard.focusPrs',
     'dashboard.workStatusMix',
     'dashboard.workTrend7d',
     'dashboard.moreActions'
