@@ -474,7 +474,8 @@
       ...(cached && cached.etag ? {"If-None-Match":cached.etag} : {}),
       ...options.headers
     };
-    const res = await fetch(reqUrl, {...options, credentials:options.credentials || (externalLogin ? "same-origin" : "omit"), cache:"no-store", headers});
+    const { preserveDirty, ...fetchOptions } = options;
+    const res = await fetch(reqUrl, {...fetchOptions, credentials:options.credentials || (externalLogin ? "same-origin" : "omit"), cache:"no-store", headers});
     if (res.status === 304 && cached) {
       return cached.data;
     }
@@ -497,7 +498,7 @@
     }
     const data = await res.json();
     if ((method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE")
-        && path !== "/api/releases/validate-issues"
+        && !preserveDirty && path !== "/api/releases/validate-issues"
         && !/^\/api\/(dock|stream|telemetry|evidence)\b/.test(String(path || ""))) {
       if (typeof resetFormDirtyBaseline === "function") resetFormDirtyBaseline();
     }

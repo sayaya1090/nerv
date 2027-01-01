@@ -233,6 +233,28 @@ test('CASE-NERV-534: .is-busy spinner uses circular track ring with fixed aspect
   assert.ok(consoleCss.includes('nerv-btn-spin-centered'), 'assembled console.css must include nerv-btn-spin-centered');
 });
 
+test('CASE-NERV-1449: only managed authentication opts out of resetting the dirty form', async () => {
+  const source = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js'), 'utf8');
+  const events = [];
+  const ctx = {
+    manager: true, zone: 'secure',
+    request: async path => events.push(path),
+    refresh: async () => events.push('refresh'),
+    clearFormDirty: () => events.push('clear'),
+    t: key => key, showNotice: () => {},
+  };
+  require('node:vm').runInNewContext(source.slice(source.indexOf('async function apiRequest('),
+    source.indexOf('function toggleSchedulerRoutine(')), ctx);
+  for (const action of ['login', 'test', 'approve', 'revoke']) {
+    await ctx.manageOpenCodex(JSON.stringify({ action }), () => events.push('done'));
+    assert.deepEqual(events.splice(0), ['/api/settings/open-codex', 'done'], action);
+  }
+  await ctx.saveSchedulerRoutine('{}', false, '', () => events.push('done'));
+  assert.deepEqual(events.splice(0), ['/api/scheduler/routines', 'refresh', 'clear', 'done']);
+  await ctx.apiRequest('POST', '/other', '{}', null, { refresh: false });
+  assert.deepEqual(events, ['/other', 'clear']);
+});
+
 test('CASE-306: postManagerAction and apiRequest re-baseline dirty form state after post-mutation refresh', () => {
   const navJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8') + '\n' + fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/08-confirm-and-toast.js'), 'utf8') + '\n' + fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/09-manager-actions.js'), 'utf8');
   const wsJs = ['12-releases-and-peers.js', '15-seats-cases-and-decisions.js'].map(f => fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/' + f), 'utf8')).join('\n');
@@ -248,7 +270,7 @@ test('CASE-306: postManagerAction and apiRequest re-baseline dirty form state af
   );
   assert.match(
     wsJs,
-    /if \(opts\.refresh !== false\) await refresh\(\);\s*if \(typeof clearFormDirty === "function"\) clearFormDirty\(\);/,
+    /if \(opts\.refresh !== false\) await refresh\(\);\s*if \(!opts\.preserveDirty && typeof clearFormDirty === "function"\) clearFormDirty\(\);/,
     'apiRequest must re-baseline dirty state after await refresh() completes',
   );
 

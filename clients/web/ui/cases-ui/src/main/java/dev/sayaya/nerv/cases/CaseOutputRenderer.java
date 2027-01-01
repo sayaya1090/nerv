@@ -17,11 +17,19 @@ import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
 import dev.sayaya.nerv.components.View.CaseStepItem;
+import elemental2.dom.AddEventListenerOptions;
+import elemental2.dom.DOMRect;
 import elemental2.dom.DomGlobal;
+import elemental2.dom.Element;
+import elemental2.dom.Event;
+import elemental2.dom.EventListener;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
 import elemental2.dom.HTMLInputElement;
 import elemental2.dom.KeyboardEvent;
+import elemental2.dom.Node;
+import elemental2.dom.TouchEvent;
+import elemental2.dom.WheelEvent;
 import jsinterop.base.Js;
 
 import java.util.ArrayList;
@@ -43,10 +51,28 @@ final class CaseOutputRenderer {
         return name.isEmpty() ? Labels.t("cases.unknownDelegate", "미상") : name;
     }
 
+    private static final double FOLLOW_PAUSE_THRESHOLD_PX = 48.0;
+    private static final double FOLLOW_USER_UP_PAUSE_THRESHOLD_PX = 8.0;
+    private static final double FOLLOW_RESUME_THRESHOLD_PX = 24.0;
+    private static final double FOLLOW_TOP_VISIBLE_MARGIN_PX = 48.0;
+    private static final int FOLLOW_PROGRAMMATIC_GRACE_MS = 180;
+    private static final double FOLLOW_USER_UP_INTENT_WINDOW_MS = 450.0;
+
     private final Cases host;
     private final CaseDetailPanel detail;
     private String logFilter = "all"; // "all" | "errors"
     private boolean followLive = true;
+    private boolean followManuallyDisabled = false;
+    private HTMLElement followBtn;
+    private boolean programmaticScrollActive = false;
+    private int programmaticScrollSeq = 0;
+    private double lastUserUpIntentAt = 0;
+    private double lastTouchClientY = Double.NaN;
+    private EventListener followScrollListener;
+    private EventListener followWheelListener;
+    private EventListener followTouchStartListener;
+    private EventListener followTouchMoveListener;
+    private EventListener followKeyDownListener;
 
     CaseOutputRenderer(Cases host, CaseDetailPanel detail) {
         this.host = host;
@@ -164,11 +190,20 @@ final class CaseOutputRenderer {
             filterErrBtn.setAttribute("data-log-filter", "errors");
             filterErrBtn.setAttribute("aria-pressed", "false");
 
-            HTMLElement followBtn = add(tools, "button", Labels.t("cases.logFollow", "Follow"));
-            followBtn.setAttribute("type", "button");
-            followBtn.className = "case-log-tool-btn is-active";
-            followBtn.setAttribute("data-log-follow", "true");
-            followBtn.setAttribute("aria-pressed", "true");
+            HTMLElement followButton = add(tools, "button", Labels.t("cases.logFollow", "Follow"));
+            followButton.setAttribute("type", "button");
+            followButton.className = "case-log-tool-btn is-active";
+            followButton.setAttribute("data-log-follow", "true");
+            followButton.setAttribute("aria-pressed", "true");
+            followButton.setAttribute("data-log-follow-state", "following");
+            this.followBtn = followButton;
+            this.followLive = true;
+            this.followManuallyDisabled = false;
+            this.programmaticScrollActive = false;
+            this.lastUserUpIntentAt = 0;
+            this.lastTouchClientY = Double.NaN;
+            syncFollowButton();
+            bindFollowListeners();
 
             filterAllBtn.addEventListener("click", evt -> {
                 logFilter = "all";
@@ -186,11 +221,20 @@ final class CaseOutputRenderer {
                 filterAllBtn.setAttribute("aria-pressed", "false");
                 applyLogFilter();
             });
-            followBtn.addEventListener("click", evt -> {
-                followLive = !followLive;
-                followBtn.classList.toggle("is-active", followLive);
-                followBtn.setAttribute("data-log-follow", followLive ? "true" : "false");
-                followBtn.setAttribute("aria-pressed", followLive ? "true" : "false");
+            followButton.addEventListener("click", evt -> {
+                if (followLive) {
+                    followLive = false;
+                    followManuallyDisabled = true;
+                    syncFollowButton();
+                } else {
+                    followLive = true;
+                    followManuallyDisabled = false;
+                    syncFollowButton();
+                    HTMLElement activeLive = findActiveLiveElement();
+                    if (activeLive != null) {
+                        scrollLiveToBottom(activeLive);
+                    }
+                }
             });
 
             outputList = add(feed, "div", "");
@@ -261,6 +305,180 @@ final class CaseOutputRenderer {
     }
 
     HTMLElement outputList;
+
+    private static double nowMs() {
+        return elemental2.core.JsDate.now();
+    }
+
+    private static boolean isElementVisible(HTMLElement el) {
+        if (el == null || !el.isConnected) return false;
+        DOMRect rect = el.getBoundingClientRect();
+        return rect != null && rect.height > 0 && rect.width > 0;
+    }
+
+    private HTMLElement findActiveLiveElement() {
+        if (outputList == null || !outputList.isConnected) return null;
+        elemental2.dom.NodeList<Element> liveNodes = outputList.querySelectorAll(".agent-output-item[data-live-run='true'] > .agent-live-activity");
+        HTMLElement lastVisible = null;
+        for (int i = 0; i < liveNodes.getLength(); i++) {
+            HTMLElement el = (HTMLElement) liveNodes.getAt(i);
+            if (isElementVisible(el)) {
+                lastVisible = el;
+            }
+        }
+        return lastVisible;
+    }
+
+    private void syncFollowButton() {
+        if (followBtn == null) return;
+        followBtn.classList.toggle("is-active", followLive);
+        followBtn.setAttribute("data-log-follow", followLive ? "true" : "false");
+        followBtn.setAttribute("aria-pressed", followLive ? "true" : "false");
+        String state = followLive ? "following" : (followManuallyDisabled ? "manual-off" : "paused");
+        followBtn.setAttribute("data-log-follow-state", state);
+    }
+
+    private void scrollLiveToBottom(HTMLElement liveEl) {
+        if (!isElementVisible(liveEl)) return;
+        programmaticScrollActive = true;
+        final int seq = ++programmaticScrollSeq;
+        liveEl.scrollIntoView(false);
+        DomGlobal.setTimeout(args -> {
+            if (programmaticScrollSeq == seq) {
+                programmaticScrollActive = false;
+            }
+        }, FOLLOW_PROGRAMMATIC_GRACE_MS);
+    }
+
+    private void bindFollowListeners() {
+        unbindFollowListeners();
+        AddEventListenerOptions passiveCapture = AddEventListenerOptions.create();
+        passiveCapture.setPassive(true);
+        passiveCapture.setCapture(true);
+
+        followScrollListener = this::handleFollowScroll;
+        followWheelListener = evt -> {
+            WheelEvent we = Js.uncheckedCast(evt);
+            programmaticScrollActive = false;
+            if (we != null && we.deltaY < 0) {
+                lastUserUpIntentAt = nowMs();
+            }
+        };
+        followTouchStartListener = evt -> {
+            programmaticScrollActive = false;
+            TouchEvent te = Js.uncheckedCast(evt);
+            if (te != null && te.touches != null && te.touches.length > 0 && te.touches.getAt(0) != null) {
+                lastTouchClientY = te.touches.getAt(0).clientY;
+            } else {
+                lastTouchClientY = Double.NaN;
+            }
+        };
+        followTouchMoveListener = evt -> {
+            programmaticScrollActive = false;
+            TouchEvent te = Js.uncheckedCast(evt);
+            if (te != null && te.touches != null && te.touches.length > 0 && te.touches.getAt(0) != null) {
+                double cy = te.touches.getAt(0).clientY;
+                if (!Double.isNaN(lastTouchClientY) && (cy - lastTouchClientY) > 6.0) {
+                    lastUserUpIntentAt = nowMs();
+                }
+                lastTouchClientY = cy;
+            }
+        };
+        followKeyDownListener = evt -> {
+            KeyboardEvent ke = Js.uncheckedCast(evt);
+            if (ke == null) return;
+            Element target = evt.target instanceof Element ? (Element) evt.target : null;
+            if (target != null) {
+                String tag = target.tagName == null ? "" : target.tagName;
+                boolean editable = "INPUT".equalsIgnoreCase(tag) || "TEXTAREA".equalsIgnoreCase(tag)
+                        || "SELECT".equalsIgnoreCase(tag)
+                        || Js.isTruthy(Js.asPropertyMap(target).get("isContentEditable"));
+                if (editable) return;
+            }
+            String key = ke.key == null ? "" : ke.key;
+            boolean isUpKey = "ArrowUp".equals(key) || "PageUp".equals(key) || "Home".equals(key)
+                    || ((" ".equals(key) || "Spacebar".equals(key)) && ke.shiftKey);
+            boolean isDownKey = "ArrowDown".equals(key) || "PageDown".equals(key) || "End".equals(key)
+                    || ((" ".equals(key) || "Spacebar".equals(key)) && !ke.shiftKey);
+            if (isUpKey) {
+                programmaticScrollActive = false;
+                lastUserUpIntentAt = nowMs();
+            } else if (isDownKey) {
+                programmaticScrollActive = false;
+            }
+        };
+
+        DomGlobal.window.addEventListener("scroll", followScrollListener, passiveCapture);
+        DomGlobal.window.addEventListener("wheel", followWheelListener, passiveCapture);
+        DomGlobal.window.addEventListener("touchstart", followTouchStartListener, passiveCapture);
+        DomGlobal.window.addEventListener("touchmove", followTouchMoveListener, passiveCapture);
+        DomGlobal.window.addEventListener("keydown", followKeyDownListener, true);
+        Cases.currentGateway.onPageCleanup(this::unbindFollowListeners);
+    }
+
+    private void unbindFollowListeners() {
+        if (followScrollListener != null) {
+            DomGlobal.window.removeEventListener("scroll", followScrollListener, true);
+            followScrollListener = null;
+        }
+        if (followWheelListener != null) {
+            DomGlobal.window.removeEventListener("wheel", followWheelListener, true);
+            followWheelListener = null;
+        }
+        if (followTouchStartListener != null) {
+            DomGlobal.window.removeEventListener("touchstart", followTouchStartListener, true);
+            followTouchStartListener = null;
+        }
+        if (followTouchMoveListener != null) {
+            DomGlobal.window.removeEventListener("touchmove", followTouchMoveListener, true);
+            followTouchMoveListener = null;
+        }
+        if (followKeyDownListener != null) {
+            DomGlobal.window.removeEventListener("keydown", followKeyDownListener, true);
+            followKeyDownListener = null;
+        }
+        programmaticScrollActive = false;
+    }
+
+    private void handleFollowScroll(Event evt) {
+        if (programmaticScrollActive) return;
+        if (outputList == null || !outputList.isConnected) {
+            unbindFollowListeners();
+            return;
+        }
+        if (evt != null && evt.target != null && evt.target != DomGlobal.window && evt.target != DomGlobal.document) {
+            if (evt.target instanceof Node) {
+                Node targetNode = (Node) evt.target;
+                if (!targetNode.contains(outputList) && !outputList.contains(targetNode)) {
+                    return;
+                }
+            }
+        }
+        HTMLElement liveEl = findActiveLiveElement();
+        if (liveEl == null) return;
+        DOMRect rect = liveEl.getBoundingClientRect();
+        double viewportBottom = DomGlobal.window.innerHeight;
+        double distanceBelowViewport = rect.bottom - viewportBottom;
+        boolean recentUpIntent = (nowMs() - lastUserUpIntentAt) <= FOLLOW_USER_UP_INTENT_WINDOW_MS;
+
+        if (followLive) {
+            double pauseThreshold = recentUpIntent ? FOLLOW_USER_UP_PAUSE_THRESHOLD_PX : FOLLOW_PAUSE_THRESHOLD_PX;
+            boolean scrolledUpPastLiveBottom = distanceBelowViewport > pauseThreshold;
+            boolean scrolledDownPastLive = rect.bottom < FOLLOW_TOP_VISIBLE_MARGIN_PX;
+            if (scrolledUpPastLiveBottom || scrolledDownPastLive) {
+                followLive = false;
+                followManuallyDisabled = false;
+                syncFollowButton();
+            }
+        } else if (!followManuallyDisabled) {
+            boolean liveBottomInView = distanceBelowViewport <= FOLLOW_RESUME_THRESHOLD_PX
+                    && rect.bottom >= FOLLOW_TOP_VISIBLE_MARGIN_PX;
+            if (liveBottomInView) {
+                followLive = true;
+                syncFollowButton();
+            }
+        }
+    }
 
     void renderLiveOutput(JSONObject ar, String reqSum, String reqFull) {
         HTMLElement item = add(root(), "div", "");
@@ -350,7 +568,7 @@ final class CaseOutputRenderer {
                 liveEl.setAttribute("data-live-raw", clean);
                 Cases.currentGateway.renderLiveActivity(liveEl, clean, true, startedAtIso == null ? "" : startedAtIso);
                 if (followLive && item.isConnected) {
-                    liveEl.scrollIntoView(false);
+                    scrollLiveToBottom(liveEl);
                 }
             }
             CaseDetailPanel.setElementVisible(liveEl, true);

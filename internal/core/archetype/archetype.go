@@ -499,7 +499,7 @@ func NormalizeConsultWritablePaths(paths []string) ([]string, error) {
 //     native REST roots (`https://api.anthropic.com` without `/v1`) always fail with HTTP 404.
 func IsEndpointHarnessProtocolCompatible(ep zone.EndpointProfile, harness string) bool {
 	cleanHarness := strings.ToLower(strings.TrimSpace(harness))
-	if ep.AuthMode == zone.AuthModeOpenCodex {
+	if ep.OpenSubscription() {
 		return cleanHarness == "codex"
 	}
 	if strings.EqualFold(strings.TrimSpace(ep.AuthMode), zone.AuthModeGeminiOAuth) && cleanHarness == "codex" {
@@ -559,7 +559,7 @@ func ValidateSeat(s Seat, ep zone.EndpointProfile) error {
 		ep.Zone != "" ||
 		len(ep.AllowedDomains) > 0
 	if hasExplicitEndpoint {
-		if ep.AuthMode == zone.AuthModeOpenCodex && (s.EndpointProfile != ep.Name || s.Delegate != "codex") {
+		if ep.OpenSubscription() && (s.EndpointProfile != ep.Name || s.Delegate != "codex") {
 			return fmt.Errorf("codex_auth_unsupported: open 구독 프로필은 codex 컴패니언에 명시적으로 연결하세요")
 		}
 		if err := zone.ValidateSeatBinding(s.Zone, ep); err != nil {

@@ -217,6 +217,8 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 			return nil, err
 		}
 		return CasePeerWork(events), nil
+	case "report_defect":
+		return g.reportDefect(ctx, args)
 	case "submit_result":
 		return g.submitResult(ctx, args)
 	}
