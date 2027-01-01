@@ -224,7 +224,7 @@ test("all CI jobs restore a reused checkout and isolate the source-free host", t
   const verify = fs.readFileSync(path.resolve(__dirname, "../../../../examples/ext-org-coupling/verify.sh"), "utf8");
   assert.ok(verify.split("\n  integration)")[1].includes('sh "$src/../ext-org-analysis/qa.sh" "$COUPLING_RELEASES"'));
   const jobs = ["changes", "pr-go-test", "pr-ui-test", "go-test-core", "go-test-app",
-    "console-smoke", "org-coupling-plugin", "org-coupling-host", "org-analysis-host"];
+    "console-smoke", "plugin-residue", "org-coupling-plugin", "org-coupling-host", "org-analysis-host"];
   assert.equal(ci.match(/uses: actions\/checkout@v4/g).length, jobs.length);
   for (const name of jobs) {
     const body = job(name);
@@ -319,6 +319,7 @@ test("PR filter and gate preserve changed packages and reject missing required j
   assert.ok(integration.includes("needs: [" + expected.join(", ") + "]"));
   assert.match(integration, /!cancelled\(\).*workflow_dispatch.*outputs\.coupling/);
   const run = (job, env, stub = "") => {
+    if (job === "org-coupling") env = {RESIDUE_RESULT:"success", VERIFIED:"full", ...env};
     const section = ci.split("\n  " + job + ":\n")[1].split(/\n  \S/)[0];
     const step = job === "changes" ? section.split("id: filter\n")[1] : section;
     const body = step.split("run: |\n")[1].split("\n      - ")[0];
@@ -328,12 +329,12 @@ test("PR filter and gate preserve changed packages and reject missing required j
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-filter-"));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   const GITHUB_OUTPUT = path.join(dir, "output");
-  for (const [FILES, packages, ui, coupling = false] of [
+  for (const [FILES, packages, ui, coupling = false, residue = coupling ? "full" : "none"] of [
     ["docs/readme.md", "", false],
-    ["go.sum", "./...", false],
+    ["go.sum", "./...", false, false, "full"],
     ["internal/app/a.go\ninternal/app/b.go\ninternal/adapter/web/a.go", "./internal/app ./internal/adapter/web", false],
     ["clients/web/ui/test/a.cjs", "", true],
-    ["scripts/verify-package-isolation.py", "", true],
+    ["scripts/verify-package-isolation.py", "", true, false, "full"],
     [".github/workflows/ci.yml", "", true, true],
     ["examples/ext-org-coupling/main.go.tmpl", "", false, true],
     ["examples/ext-org-coupling/ui.js", "", false, true],
@@ -360,7 +361,7 @@ test("PR filter and gate preserve changed packages and reject missing required j
     const result = run("changes", {FILES, GITHUB_OUTPUT}, 'git() { echo "$FILES"; }');
     assert.equal(result.status, 0, result.stderr);
     assert.equal(fs.readFileSync(GITHUB_OUTPUT, "utf8"),
-      `go=${!!packages}\ngo_packages=${packages}\nui=${ui}\ncoupling=${coupling}\ndocs_only=${!packages && !ui && !coupling}\n`);
+      `go=${!!packages}\ngo_packages=${packages}\nui=${ui}\ncoupling=${coupling}\nresidue=${residue}\ndocs_only=${!packages && !ui && !coupling}\n`);
   }
   assert.notEqual(run("changes", {GITHUB_OUTPUT}, "git() { return 1; }").status, 0);
   assert.equal(run("org-coupling", {ANALYSIS:"success", PLUGIN:"success", HOST:"success"}).status, 0);
@@ -370,9 +371,9 @@ test("PR filter and gate preserve changed packages and reject missing required j
     assert.equal(run("org-coupling", {ANALYSIS:"success", PLUGIN:"success", HOST:result}).status, 1);
   }
   const gate = {CHANGES_RESULT:"success", GO_REQUIRED:"true", UI_REQUIRED:"false", GO_RESULT:"success", UI_RESULT:"skipped",
-    COUPLING_REQUIRED:"false", COUPLING_RESULT:"skipped"};
+    RESIDUE_MODE:"none", RESIDUE_RESULT:"skipped", VERIFIED:"", COUPLING_REQUIRED:"false", COUPLING_RESULT:"skipped"};
   assert.equal(run("pr-gate", gate).status, 0);
-  const plugin = {...gate, GO_REQUIRED:"false", GO_RESULT:"skipped", COUPLING_REQUIRED:"true"};
+  const plugin = {...gate, RESIDUE_MODE:"full", RESIDUE_RESULT:"success", VERIFIED:"full", GO_REQUIRED:"false", GO_RESULT:"skipped", COUPLING_REQUIRED:"true"};
   assert.equal(run("pr-gate", {...plugin, COUPLING_RESULT:"success"}).status, 0);
   for (const COUPLING_RESULT of ["skipped", "failure", "cancelled", ""]) {
     assert.equal(run("pr-gate", {...plugin, COUPLING_RESULT}).status, 1);
