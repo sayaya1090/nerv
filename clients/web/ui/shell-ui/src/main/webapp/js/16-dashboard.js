@@ -1074,9 +1074,17 @@
       }
       return;
     }
+    const hadPriorSig = dashWorkloadState.cellSigs.has(deckKey);
+    const prevDeck = hadPriorSig ? td.querySelector(".workload-deck") : null;
+    const prevDeckH = prevDeck && typeof prevDeck.getBoundingClientRect === "function" ? prevDeck.getBoundingClientRect().height : 0;
     dashWorkloadState.cellSigs.set(deckKey, renderSig);
     dashWorkloadState.cellOutputSigs.set(deckKey, outSig);
     populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+    if (hadPriorSig && prevDeckH > 0 && typeof NervSectionMotion !== "undefined") {
+      const nextDeck = td.querySelector(".workload-deck");
+      const nextDeckH = nextDeck && typeof nextDeck.getBoundingClientRect === "function" ? nextDeck.getBoundingClientRect().height : 0;
+      if (nextDeck && nextDeckH > 0) NervSectionMotion.animateHeight(nextDeck, prevDeckH, nextDeckH, { durationMs: 220 });
+    }
   }
 
   function createDashWorkloadRow(seatId, wl, buckets, is24h, rankIndex, canMoveUp, canMoveDown) {

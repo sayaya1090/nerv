@@ -1184,6 +1184,14 @@
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
     ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream, patchStageStrip, setCaseTurnActive, requestStopRun, openStopTurnDialog,
+    animateHeightChange: (el, mutate) => {
+      if (typeof mutate !== "function") return;
+      if (el && typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateHeightChange === "function") {
+        NervSectionMotion.animateHeightChange(el, mutate, { allowDuringFormEdit: true });
+      } else {
+        mutate();
+      }
+    },
     getCompanionOrderState: (z, ws, knownJson) => {
       let known = null;
       try { known = knownJson ? JSON.parse(knownJson) : null; } catch (_) {}

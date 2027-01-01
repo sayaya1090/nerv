@@ -71,3 +71,36 @@ test('CASE-NERV-1399: panel engine implements smooth section height controller, 
   assert.match(engine, /if\s*\(interactive\s*&&\s*summary\.contains\(interactive\)\)\s*return;/);
   assert.doesNotMatch(engine, /details\.open\s*=\s*false;[\s\S]{0,120}\}\s*,\s*true\s*\);/);
 });
+
+test('CASE-NERV-1531: console-wide dynamic height animation covers all screens, prevents nested/stale height locks, and wires GWT/JS interactions', () => {
+  const engine = fs.readFileSync(panelEnginePath, 'utf8');
+  const routing = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
+  const boot = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
+  const workJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-work.js'), 'utf8');
+  const dashJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+  const drawerJs = fs.readFileSync(inboxDrawerPath, 'utf8');
+  const hostJava = fs.readFileSync(path.join(uiRoot, 'nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java'), 'utf8');
+  const costJava = fs.readFileSync(path.join(uiRoot, 'cost-ui/src/main/java/dev/sayaya/nerv/cost/Cost.java'), 'utf8');
+  const caseDetailJava = fs.readFileSync(path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java'), 'utf8');
+
+  for (const sel of [
+    '.flow-panel', '.card', '.subcard', '.cost-section', '.cost-results',
+    '.work-list', '.case-detail-section', '.case-detail-sidebar',
+    '.rel-card', '.inbox-card', '.inbox-drawer-body', '.agents-results', '.hub-list', '.settings-section'
+  ]) {
+    assert.ok(engine.includes(sel), `SECTION_HEIGHT_SELECTOR must include ${sel}`);
+  }
+  assert.match(engine, /function captureSectionHeights\(/);
+  assert.match(engine, /function hasAnimatingHeightAncestor\(/);
+  assert.match(engine, /function clearHeightAnimations\(/);
+  assert.match(engine, /clearHeightAnimations\(\);/, 'runPageCleanups must clear in-flight height animations');
+  assert.match(routing, /captureSectionHeights\(\$\("nerv-view"\),\s*panelPrevHeights\)/, 'drawSnapshot must snapshot section heights before live updates');
+  assert.match(boot, /animateHeightChange:\s*\(el,\s*mutate\)\s*=>/, 'NervConsole must expose animateHeightChange for GWT screens');
+  assert.match(hostJava, /public static native void animateHeightChange\(/);
+  assert.match(costJava, /gateway\.animateHeightChange\(resultsHost,\s*\(\)\s*->\s*renderFilteredSections\(resultsHost,\s*lastPayload\)\)/);
+  assert.match(caseDetailJava, /Cases\.currentGateway\.animateHeightChange\(detailCard,\s*applyTabPanels::run\)/);
+  assert.match(workJs, /motion\.animateHeightChange\(card,\s*toggleRuns/);
+  assert.match(workJs, /motion\.animateHeight\(curWrap,\s*prevWrapH,\s*nextWrapH\)/);
+  assert.match(dashJs, /NervSectionMotion\.animateHeight\(nextDeck,\s*prevDeckH,\s*nextDeckH,\s*\{\s*durationMs:\s*220\s*\}\)/);
+  assert.match(drawerJs, /NervSectionMotion\.animateHeight\(body,\s*prevBodyH,\s*nextBodyH/);
+});

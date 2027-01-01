@@ -480,6 +480,10 @@
         card.append(acts);
         ordered.push(card);
       }
+      const hadPriorCards = existingByKey.size > 0;
+      const prevBodyH = (hadPriorCards && typeof body.getBoundingClientRect === "function")
+        ? body.getBoundingClientRect().height
+        : 0;
       for (const stale of existingByKey.values()) {
         if (typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateItemLeave === "function") {
           const sid = stale.getAttribute("data-drawer-decision-id") || "";
@@ -497,6 +501,10 @@
           if (nid) NervSectionMotion.cancelItemLeave("inbox-drawer::" + nid);
           NervSectionMotion.animateItemEnter(node);
         }
+      }
+      if (prevBodyH > 0 && typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateHeight === "function") {
+        const nextBodyH = typeof body.getBoundingClientRect === "function" ? body.getBoundingClientRect().height : 0;
+        if (nextBodyH > 0) NervSectionMotion.animateHeight(body, prevBodyH, nextBodyH, { durationMs: 220, allowDuringFormEdit: true });
       }
       if (openInboxDrawer._focusDecisionId) {
         const targetId = openInboxDrawer._focusDecisionId;

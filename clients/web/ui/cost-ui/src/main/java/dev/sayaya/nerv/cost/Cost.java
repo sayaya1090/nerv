@@ -527,7 +527,7 @@ public class Cost implements EntryPoint {
             }
             lastOrgImpact = null;
             if (resultsHost != null && lastPayload != null) {
-                renderFilteredSections(resultsHost, lastPayload);
+                gateway.animateHeightChange(resultsHost, () -> renderFilteredSections(resultsHost, lastPayload));
             }
             if (orgImpactBody == null || !orgImpactBody.isConnected) {
                 return Observable.<String>empty();
@@ -555,7 +555,7 @@ public class Cost implements EntryPoint {
             searchQuery = q;
             casePage = 1;
             if (resultsHost != null && lastPayload != null) {
-                renderFilteredSections(resultsHost, lastPayload);
+                gateway.animateHeightChange(resultsHost, () -> renderFilteredSections(resultsHost, lastPayload));
             }
         }));
     }
@@ -591,7 +591,7 @@ public class Cost implements EntryPoint {
             if (casePage > 1) {
                 casePage--;
                 if (resultsHost != null && lastPayload != null) {
-                    renderFilteredSections(resultsHost, lastPayload);
+                    gateway.animateHeightChange(resultsHost, () -> renderFilteredSections(resultsHost, lastPayload));
                 }
             }
         });
@@ -613,7 +613,7 @@ public class Cost implements EntryPoint {
             if (casePage < totalPages) {
                 casePage++;
                 if (resultsHost != null && lastPayload != null) {
-                    renderFilteredSections(resultsHost, lastPayload);
+                    gateway.animateHeightChange(resultsHost, () -> renderFilteredSections(resultsHost, lastPayload));
                 }
             }
         });
@@ -641,7 +641,7 @@ public class Cost implements EntryPoint {
                 casePageSize = targetSize;
                 casePage = 1;
                 if (resultsHost != null && lastPayload != null) {
-                    renderFilteredSections(resultsHost, lastPayload);
+                    gateway.animateHeightChange(resultsHost, () -> renderFilteredSections(resultsHost, lastPayload));
                 }
             });
         }

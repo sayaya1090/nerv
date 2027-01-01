@@ -914,7 +914,9 @@ final class CaseDetailPanel {
         }
         elemental2.dom.Element tabBar = detailCard.querySelector("md-tabs.case-detail-tabs");
         elemental2.dom.NodeList<elemental2.dom.Element> buttons = detailCard.querySelectorAll("[data-case-tab]");
-        if (!selected.equals(visibleDetailTab)) {
+        boolean tabChanged = !selected.equals(visibleDetailTab);
+        boolean animateTab = tabChanged && visibleDetailTab != null && !visibleDetailTab.isEmpty() && detailCard != null && detailCard.isConnected;
+        if (tabChanged) {
             int activeIdx = 0;
             for (int i = 0; i < buttons.getLength(); i++) {
                 elemental2.dom.Element button = buttons.getAt(i);
@@ -931,21 +933,29 @@ final class CaseDetailPanel {
             }
             visibleDetailTab = selected;
         }
-        boolean isOverview = "overview".equals(selected);
-        boolean isRuns = "runs".equals(selected);
-        boolean isResources = "resources".equals(selected);
-        setElementVisible(overview, isOverview);
-        setElementVisible(runs, isRuns);
-        setElementVisible(issues, isResources);
-        HTMLElement emptyIssues = (HTMLElement) issues.querySelector(".case-linked-issues-empty");
-        setElementVisible(emptyIssues, isResources);
-        setElementVisible(artifacts, isResources);
-        setElementVisible(plan, isResources);
-        elemental2.dom.NodeList<elemental2.dom.Element> graphs = root().querySelectorAll(".flow-panel, .kanban-board");
-        for (int i = 0; i < graphs.getLength(); i++) {
-            HTMLElement g = (HTMLElement) graphs.getAt(i);
-            boolean keepAcrossTabs = g.classList.contains("case-stage-panel");
-            setElementVisible(g, keepAcrossTabs || isOverview || isResources);
+        final String targetTab = selected;
+        Runnable applyTabPanels = () -> {
+            boolean isOverview = "overview".equals(targetTab);
+            boolean isRuns = "runs".equals(targetTab);
+            boolean isResources = "resources".equals(targetTab);
+            setElementVisible(overview, isOverview);
+            setElementVisible(runs, isRuns);
+            setElementVisible(issues, isResources);
+            HTMLElement emptyIssues = (HTMLElement) issues.querySelector(".case-linked-issues-empty");
+            setElementVisible(emptyIssues, isResources);
+            setElementVisible(artifacts, isResources);
+            setElementVisible(plan, isResources);
+            elemental2.dom.NodeList<elemental2.dom.Element> graphs = root().querySelectorAll(".flow-panel, .kanban-board");
+            for (int i = 0; i < graphs.getLength(); i++) {
+                HTMLElement g = (HTMLElement) graphs.getAt(i);
+                boolean keepAcrossTabs = g.classList.contains("case-stage-panel");
+                setElementVisible(g, keepAcrossTabs || isOverview || isResources);
+            }
+        };
+        if (animateTab) {
+            Cases.currentGateway.animateHeightChange(detailCard, applyTabPanels::run);
+        } else {
+            applyTabPanels.run();
         }
     }
 
