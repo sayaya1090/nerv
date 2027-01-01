@@ -65,3 +65,26 @@ core.test 09786cfc166f7ac5a382ec0e29878b5aef77ab30dc6f2e2659b2105a64328c59
 ```
 
 이 예에서 서비스 의존 전환, 제거 후 재기동 전체 회귀, 원격 CI와 운영 배포는 미검증이다. 운영 결과는 별도 승인과 대상 환경의 실행 기록이 있을 때만 기입한다.
+
+## 미설치·회수·제거 잔존 검사
+
+저장소 루트에서 위 도구와 콘솔 빌드용 JDK를 준비하고 실행한다.
+
+```sh
+python3 -c 'import runpy; runpy.run_path("clients/web/ui/demo/ci-smoke.py")["prepare"]()'
+python3 examples/ext-org-coupling/verify-residue.py
+```
+
+출력 첫 줄의 `report` 상위 디렉터리가 검증 묶음이다. Release QA는 같은 체크아웃에서 다음처럼 실행한다. 경로는 해당 실행에서 출력한 값으로 교체한다. 소스와 빌드된 데모, 코어·일반·race 바이너리 및 배포본이 바뀌면 중단한다. QA 로그는 별도 임시 디렉터리에 생성한다.
+
+```sh
+python3 examples/ext-org-coupling/verify-residue.py --qa dist/plugin-residue-XXXXXXXX
+```
+
+- [선언](../../examples/ext-org-coupling/plugin-residue.json)에 전용 API·메뉴·DOM·프레임 결과·이벤트·작업을 기록한다. 두 공급자는 읽기 전용이며 이벤트 구독은 없어야 한다. 공통 경로는 호스트 검사의 `residueShared`에서 관리한다.
+- 배포본과 예제 소스가 없는 코어를 빌드해 새 상태로 기동한다. 일반·race 검사별로 한 바이너리에서 같은 원장과 두 공간을 사용한다. 한 공간에만 조직 플러그인을 설치하고 대조 플러그인은 양쪽에서 활성화한다. 재기동 때는 실행 권한을 다시 승인한다.
+- 미설치·단독·공동 활성·비활성·재활성·회수·허용만·재승인·제거·재기동·재설치·재승인 순서다. 비활성 전용 경로는 미등록 및 404를 모두 요구한다. 공통 패키지 API의 403은 정상 권한 거부다. 활성 상태의 실제 WASI 읽기와 프레임, 회수 시 진행 중 작업의 취소 및 지연 응답 폐기를 확인한다.
+- 별도 `plugin-residue` 잡에서 검사한다. 좌석·비용·업무 화면만 변경한 PR은 `shell`로 한영 DOM과 요청을 검사한다. 호스트·계약·런타임·공통 셸·검사 스크립트·CI 변경, 혼합 변경, 영향이 불명확한 공통 변경 및 릴리즈는 `full`로 일반·race 호스트와 셸을 검사한다. 무관한 PR은 `none`이다. 데모는 모의 전송을 사용하며 호스트 브라우저 검사는 실제 로컬 서버를 사용한다.
+- UI 빌드가 있는 경우 같은 워크플로 실행의 `residue-demo-<SHA>`를 내려받고 누락 시 실패한다. 호스트만 바뀌면 독립 잡에서 콘솔을 한 번 빌드한다. 공통 스모크와 E2E에는 등록하지 않는다. PR은 `pr-gate`, 릴리즈는 `org-coupling`에서 성공 상태와 실제 수행한 모드를 대조한다.
+- `python3 scripts/test-plugin-residue-ci.py`는 CI 필터와 게이트를 실행하고 외부 빌드·브라우저·호스트 실행을 모의한다. 출력 시간은 선택 로직 측정값이다. 실제 단계별 소요 시간은 `results.jsonl`의 `seconds`로 확인한다.
+- `report/identity.json`과 `results.jsonl`, `normal.log`, `race.log`, `shell.log`를 함께 대조한다. CI 표준 출력에도 후보와 해시, 상태별 판정 및 종료 코드를 기록한다. 필수 항목 누락·SKIP·시간 초과·실패는 통과할 수 없다. #1558·#1559 반영 전 적발 결과와 반영 후 독립 검증은 따로 기록한다.
