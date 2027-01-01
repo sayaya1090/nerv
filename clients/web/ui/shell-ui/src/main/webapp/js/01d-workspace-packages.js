@@ -40,11 +40,23 @@
       } catch (_) { return; }
       if (zone !== "secure" || workspaceID !== ws || catalog?.contract_version !== 1 ||
           catalog.workspace_id !== ws || catalog.zone !== zone || !catalog.revision || !Array.isArray(catalog.features)) return;
+      const enabledPermissions = Array.from(new Set(
+        catalog.features
+          .filter(f => f && f.effective_state === "enabled" && f.package && Array.isArray(f.permissions))
+          .flatMap(f => f.permissions.map(p => String(p || "").trim()).filter(Boolean))
+      )).sort();
       const nextKey = JSON.stringify([
         zone,
         ws,
         catalog.revision,
-        catalog.features.map(f => [f.id, f.version || "", f.effective_state || "", f.package?.ui_mode || "", f.package?.frame_path || ""])
+        catalog.features.map(f => [
+          f.id,
+          f.version || "",
+          f.effective_state || "",
+          Array.isArray(f.permissions) ? f.permissions.slice().sort() : [],
+          f.package?.ui_mode || "",
+          f.package?.frame_path || ""
+        ])
       ]);
       if (nextKey === lastSyncedKey) return;
       clear();
@@ -121,7 +133,12 @@
                 if (!live()) throw Object.assign(new Error("disposed"), { status: 403 });
                 return data;
               } catch (err) {
-                if (live() && [401, 403, 404, 503].includes(err.status)) {
+                if (live() && err.status === 409) {
+                  lastSyncedKey = "";
+                  rollback();
+                  reload();
+                } else if (live() && [401, 403, 404, 503].includes(err.status)) {
+                  if (err.status === 503) lastSyncedKey = "";
                   rollback();
                   if (typeof render === "function") render({ silent: true });
                 }
@@ -271,6 +288,7 @@
                 }
                 try { frame.src = "about:blank"; } catch (_) {}
                 try { frame.remove(); } catch (_) {}
+                try { if (hostEl && hostEl.isConnected && hostEl.childElementCount === 0) hostEl.replaceChildren(); } catch (_) {}
               };
               localCleanups.push(teardownFrame);
               frame.addEventListener("load", () => {
@@ -289,6 +307,7 @@
                     }
                   };
                   if (msg.type === "nerv:mount-failed") {
+                    lastSyncedKey = "";
                     rollback();
                     return;
                   }
@@ -332,12 +351,19 @@
                       opts.body = typeof msg.body === "string" ? msg.body : JSON.stringify(msg.body ?? {});
                     }
                     const data = await request(reqPath + (isRead ? query : scope), opts);
-                    if (!live()) { teardownFrame(); return; }
+                    if (disposed || retired || !live()) { teardownFrame(); return; }
                     reply({ ok: true, data });
                   } catch (err) {
-                    if (!disposed && live() && [401, 403, 404, 503].includes(err.status)) {
-                      rollback();
-                      if (typeof render === "function") render({ silent: true });
+                    if (!disposed && !retired && live()) {
+                      if (err.status === 409) {
+                        lastSyncedKey = "";
+                        rollback();
+                        reload();
+                      } else if ([401, 403, 404, 503].includes(err.status)) {
+                        if (err.status === 503) lastSyncedKey = "";
+                        rollback();
+                        if (typeof render === "function") render({ silent: true });
+                      }
                     }
                     reply({ ok: false, status: err.status || 500, error: err.message || "Request failed" });
                   } finally {
@@ -354,7 +380,8 @@
                     version: activeVersion,
                     instanceId,
                     uiMode,
-                    guideEnabled: guideReg.guideEnabled
+                    guideEnabled: guideReg.guideEnabled,
+                    capabilities: enabledPermissions.slice()
                   };
                   if (uiMode === "design_system" && typeof NervHostPluginRenderer !== "undefined") {
                     initMsg.theme = NervHostPluginRenderer.currentTheme();

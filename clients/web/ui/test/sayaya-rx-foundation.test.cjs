@@ -148,7 +148,7 @@ test('CASE-NERV-597: seats-ui, agents-ui, hub-ui, settings-ui, and cost-ui use s
 
   const costSrc = readText('cost-ui/src/main/java/dev/sayaya/nerv/cost/Cost.java');
   assert.match(costSrc, /BehaviorSubject<String> activeWindow\$/);
-  assert.match(costSrc, /\.switchMap\(winKey ->/);
+  assert.match(costSrc, /activeWindow\$\.skip\(1\)\.distinctUntilChanged\(\)\.subscribe\(winKey ->/);
   assert.match(costSrc, /RxBindings\.searchInput\(searchField, 140\)/);
 });
 
@@ -175,16 +175,13 @@ test('CASE-NERV-599: shell-ui JS unifies route$, refresh/dock-live streams, conf
 
 test('CASE-NERV-614: async Host lookups use RxHost+switchMap, resize/layout debounce use Rx, and WS/dock recovery use RxJS', () => {
   const rxHostSrc = readText('ui-components/src/main/java/dev/sayaya/nerv/components/RxHost.java');
-  for (const method of ['loadClusterUpgrade', 'loadOrgImpact', 'loadConnectorCI', 'loadSeatSessionTranscript', 'inspectSeatFolder']) {
+  for (const method of ['loadClusterUpgrade', 'loadConnectorCI', 'loadSeatSessionTranscript', 'inspectSeatFolder']) {
     assert.ok(rxHostSrc.includes(method + '('), `RxHost.java must expose ${method}()`);
   }
 
   const seatFormSrc = readText('seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatEditorForm.java');
   assert.match(seatFormSrc, /\.debounceTime\(250\)\.distinctUntilChanged\(\)\s*\.switchMap\(/);
   assert.match(seatFormSrc, /RxHost\.inspectSeatFolder\(path\)/);
-
-  const judgeSrc = readText('seats-ui/src/main/java/dev/sayaya/nerv/seats/JudgeModelsPanel.java');
-  assert.match(judgeSrc, /impactReload\$\s*\.switchMap\(ignored -> RxHost\.loadOrgImpact\("", 30\)\)/);
 
   const doctorSrc = readText('settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsDoctorPanel.java');
   assert.match(doctorSrc, /doctorReload\$\s*\.switchMap\(ignored -> RxHost\.runDoctor\(\)\)/);

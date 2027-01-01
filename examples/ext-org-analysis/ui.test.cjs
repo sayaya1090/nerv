@@ -188,3 +188,47 @@ test("v1 confounders and diagnosis options render without guessing from verdicts
     }
   }
 });
+
+test("CASE-NERV-1559: distinguishes standalone analysis from coupled analysis+coupling capabilities", async () => {
+  const standaloneImpact = new Element("section");
+  await mount(standaloneImpact, {
+    onCleanup() {},
+    t: key => messages.en[key],
+    capabilities: ["workspace.read", "org.analysis.read"],
+    read: async () => ({
+      v: 1,
+      kind: "impact",
+      impact: {before: {completed_cases: 4}, after: {completed_cases: 5}, verdict: "improved", recommendation: "keep"}
+    })
+  });
+  assert.ok(standaloneImpact.text().includes(messages.en.modeStandalone));
+  assert.ok(standaloneImpact.text().includes(messages.en.verdictImproved));
+
+  const standaloneDiag = new Element("section");
+  await mount(standaloneDiag, {
+    onCleanup() {},
+    t: key => messages.en[key],
+    capabilities: ["workspace.read", "org.analysis.read"],
+    read: async () => ({
+      v: 1,
+      kind: "diagnosis",
+      diagnosis: {recommended_action: "keep_current", alternatives: []}
+    })
+  });
+  assert.ok(standaloneDiag.text().includes(messages.en.failure));
+  assert.ok(!standaloneDiag.text().includes(messages.en.actKeepCurrent));
+
+  const coupledDiag = new Element("section");
+  await mount(coupledDiag, {
+    onCleanup() {},
+    t: key => messages.ko[key],
+    capabilities: ["workspace.read", "org.analysis.read", "org.coupling.read"],
+    read: async () => ({
+      v: 1,
+      kind: "diagnosis",
+      diagnosis: {recommended_action: "keep_current", alternatives: [{option: "multi_session", summary: "Parallel"}]}
+    })
+  });
+  assert.ok(coupledDiag.text().includes(messages.ko.modeCoupled));
+  assert.ok(coupledDiag.text().includes(messages.ko.actKeepCurrent));
+});

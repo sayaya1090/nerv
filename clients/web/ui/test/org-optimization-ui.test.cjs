@@ -6,17 +6,18 @@ const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, "..");
 
-test("Seats.java exposes 3-alternative org optimization diagnosis and Inbox submission", () => {
+// CASE-NERV-1559: Organization optimization diagnosis UI/calls moved out of core Seats/Shell into ext-org-analysis plugin.
+// Core Inbox keeps org_proposals history, approval, defer/reject, and provisioning.
+test("CASE-NERV-1559: core Seats.java and shell omit org-optimization diagnosis UI and dedicated calls", () => {
   const seats = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
-  assert.match(seats, /#?diagnose-org-opt-btn/);
-  assert.match(seats, /Host\.diagnoseOrgOptimization/);
-  assert.match(seats, /Host\.submitOrgProposal/);
-  assert.match(seats, /org-opt-alts/);
-  assert.match(seats, /org-opt-factors/);
-  assert.match(seats, /org-opt-factor-score/);
-  assert.match(seats, /seats\.factorFavorSplit/);
-  for (const key of ["decision_factors", "impact", "observed", "favors"]) assert.ok(seats.includes('"' + key + '"'));
-  assert.match(seats, /org-opt-propose-btn/);
+  assert.doesNotMatch(seats, /diagnose-org-opt-btn/);
+  assert.doesNotMatch(seats, /diagnoseOrgOptimization/);
+  assert.doesNotMatch(seats, /org-opt-propose-btn/);
+  assert.match(seats, /diagnose-role-gaps-btn/, "Core judge role-gap diagnosis must be preserved");
+
+  const js = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.js"), "utf8");
+  assert.doesNotMatch(js, /\/api\/org-optimization\/diagnose/);
+  assert.doesNotMatch(js, /function diagnoseOrgOptimization\(/);
 });
 
 test("Inbox.java renders global org_proposals with bound approve/defer/reject actions", () => {
@@ -36,10 +37,9 @@ test("Inbox.java renders global org_proposals with bound approve/defer/reject ac
   assert.match(inbox, /Host\.decideOrgProposal/);
 });
 
-test("console.js and console.css wire org optimization endpoints and card styles", () => {
+test("console.js and console.css preserve core org proposal endpoints and Inbox card styles", () => {
   const js = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.js"), "utf8");
   const css = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.css"), "utf8");
-  assert.match(js, /\/api\/org-optimization\/diagnose/);
   assert.match(js, /\/api\/org-optimization\/proposals/);
   assert.match(css, /\.org-opt-alts\s*\{/);
   assert.match(css, /\.org-role-delta\s*\{/);

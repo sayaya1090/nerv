@@ -2728,11 +2728,23 @@
       } catch (_) { return; }
       if (zone !== "secure" || workspaceID !== ws || catalog?.contract_version !== 1 ||
           catalog.workspace_id !== ws || catalog.zone !== zone || !catalog.revision || !Array.isArray(catalog.features)) return;
+      const enabledPermissions = Array.from(new Set(
+        catalog.features
+          .filter(f => f && f.effective_state === "enabled" && f.package && Array.isArray(f.permissions))
+          .flatMap(f => f.permissions.map(p => String(p || "").trim()).filter(Boolean))
+      )).sort();
       const nextKey = JSON.stringify([
         zone,
         ws,
         catalog.revision,
-        catalog.features.map(f => [f.id, f.version || "", f.effective_state || "", f.package?.ui_mode || "", f.package?.frame_path || ""])
+        catalog.features.map(f => [
+          f.id,
+          f.version || "",
+          f.effective_state || "",
+          Array.isArray(f.permissions) ? f.permissions.slice().sort() : [],
+          f.package?.ui_mode || "",
+          f.package?.frame_path || ""
+        ])
       ]);
       if (nextKey === lastSyncedKey) return;
       clear();
@@ -2809,7 +2821,12 @@
                 if (!live()) throw Object.assign(new Error("disposed"), { status: 403 });
                 return data;
               } catch (err) {
-                if (live() && [401, 403, 404, 503].includes(err.status)) {
+                if (live() && err.status === 409) {
+                  lastSyncedKey = "";
+                  rollback();
+                  reload();
+                } else if (live() && [401, 403, 404, 503].includes(err.status)) {
+                  if (err.status === 503) lastSyncedKey = "";
                   rollback();
                   if (typeof render === "function") render({ silent: true });
                 }
@@ -2959,6 +2976,7 @@
                 }
                 try { frame.src = "about:blank"; } catch (_) {}
                 try { frame.remove(); } catch (_) {}
+                try { if (hostEl && hostEl.isConnected && hostEl.childElementCount === 0) hostEl.replaceChildren(); } catch (_) {}
               };
               localCleanups.push(teardownFrame);
               frame.addEventListener("load", () => {
@@ -2977,6 +2995,7 @@
                     }
                   };
                   if (msg.type === "nerv:mount-failed") {
+                    lastSyncedKey = "";
                     rollback();
                     return;
                   }
@@ -3020,12 +3039,19 @@
                       opts.body = typeof msg.body === "string" ? msg.body : JSON.stringify(msg.body ?? {});
                     }
                     const data = await request(reqPath + (isRead ? query : scope), opts);
-                    if (!live()) { teardownFrame(); return; }
+                    if (disposed || retired || !live()) { teardownFrame(); return; }
                     reply({ ok: true, data });
                   } catch (err) {
-                    if (!disposed && live() && [401, 403, 404, 503].includes(err.status)) {
-                      rollback();
-                      if (typeof render === "function") render({ silent: true });
+                    if (!disposed && !retired && live()) {
+                      if (err.status === 409) {
+                        lastSyncedKey = "";
+                        rollback();
+                        reload();
+                      } else if ([401, 403, 404, 503].includes(err.status)) {
+                        if (err.status === 503) lastSyncedKey = "";
+                        rollback();
+                        if (typeof render === "function") render({ silent: true });
+                      }
                     }
                     reply({ ok: false, status: err.status || 500, error: err.message || "Request failed" });
                   } finally {
@@ -3042,7 +3068,8 @@
                     version: activeVersion,
                     instanceId,
                     uiMode,
-                    guideEnabled: guideReg.guideEnabled
+                    guideEnabled: guideReg.guideEnabled,
+                    capabilities: enabledPermissions.slice()
                   };
                   if (uiMode === "design_system" && typeof NervHostPluginRenderer !== "undefined") {
                     initMsg.theme = NervHostPluginRenderer.currentTheme();
@@ -10023,25 +10050,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
     }
   }
-  async function loadOrgImpact(provisionId, windowDays, onDone) {
-    const cleanZone = String(zone || "secure").trim() || "secure";
-    const params = new URLSearchParams();
-    params.set("zone", cleanZone);
-    if (workspaceID) params.set("workspace_id", String(workspaceID));
-    if (provisionId) params.set("provision_id", String(provisionId).trim());
-    if (windowDays && Number(windowDays) > 0) params.set("window_days", String(Math.round(Number(windowDays))));
-    const current = epoch;
-    try {
-      const res = await request("/api/telemetry/org-impact?" + params.toString(), {method: "GET"});
-      if (current === epoch && typeof onDone === "function") {
-        onDone(JSON.stringify(res || {}));
-      }
-    } catch (err) {
-      if (current === epoch && typeof onDone === "function") {
-        onDone("{}");
-      }
-    }
-  }
   async function diagnoseRoleGaps(judgeZone, onDone) {
     if (!manager) {
       if (typeof onDone === "function") onDone("{}");
@@ -10064,24 +10072,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           {level: "success", timeout: 4500}
         );
         if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
-      }
-    } catch (err) {
-      if (current === epoch) {
-        fail(err);
-        if (typeof onDone === "function") onDone("{}");
-      }
-    }
-  }
-  async function diagnoseOrgOptimization(bodyJson, onDone) {
-    const current = epoch;
-    try {
-      const res = await request("/api/org-optimization/diagnose", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: String(bodyJson || "{}")
-      });
-      if (current === epoch && typeof onDone === "function") {
-        onDone(JSON.stringify(res || {}));
       }
     } catch (err) {
       if (current === epoch) {
@@ -34345,8 +34335,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     attachCaseDoc, requestDeclassify, mountHubKnowledge,
     proposeRelease, planRelease, updateReleasePlan, loadReleaseRetrospective, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
-    inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadOrgImpact, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, changeSeatMemory, dreamSeat, restartSeat,
+    inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, changeSeatMemory, dreamSeat, restartSeat,
     runSchedulerJob, refreshAgentQuota, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
+    reloadWorkspacePackages: () => workspacePackages.reload(),
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
     ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream, patchStageStrip, setCaseTurnActive, requestStopRun, openStopTurnDialog,
