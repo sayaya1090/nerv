@@ -53,20 +53,7 @@ function buildFrameHtml(id, uiJsSource) {
 }
 
 const DS_FRAME_HTML = buildFrameHtml('ext-design-system', fs.readFileSync(path.join(REPO_ROOT, 'examples/ext-design-system/ui.js'), 'utf8'));
-const ISO_FRAME_HTML = buildFrameHtml('ext-isolated-demo', `
-const messages = { ko: { title: "자체 프레임워크 격리 화면" }, en: { title: "Isolated Framework Frame" } };
-async function mount(root, { read, t }) {
-  const box = root.ownerDocument.createElement("section");
-  box.setAttribute("data-isolated-example", "true");
-  const h = root.ownerDocument.createElement("h2");
-  h.textContent = t("title");
-  const p = root.ownerDocument.createElement("p");
-  const d = await read();
-  p.textContent = "workspace=" + (d?.workspace_id || "");
-  box.append(h, p);
-  root.append(box);
-}
-`);
+const ISO_FRAME_HTML = buildFrameHtml('ext-isolated-demo', fs.readFileSync(path.join(REPO_ROOT, 'sdk/example/ui.js'), 'utf8'));
 
 const HOST_UI_PAYLOAD = {
   schema: 'nerv.host-ui.v1',
@@ -265,6 +252,18 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
   // Wait for workspace packages catalog sync to register routes
   await page.waitForFunction(() => Boolean(window.NervExtensionRegistry?.getPlugin?.('ext-host-ui-ui')), null, { timeout: 10000 });
 
+  // 0. Verify independent install of all 4 UI modes (none has no UI route; other 3 have distinct routes)
+  const installCheck = await page.evaluate(() => ({
+    headlessRegistered: Boolean(window.NervExtensionRegistry?.getPlugin?.('ext-headless-ui')),
+    hostDataRegistered: Boolean(window.NervExtensionRegistry?.getPlugin?.('ext-host-ui-ui')),
+    designSystemRegistered: Boolean(window.NervExtensionRegistry?.getPlugin?.('ext-design-system-ui')),
+    isolatedRegistered: Boolean(window.NervExtensionRegistry?.getPlugin?.('ext-isolated-demo-ui')),
+  }));
+  assert.equal(installCheck.headlessRegistered, false, `${vp.name}: none mode must not register a UI route`);
+  assert.equal(installCheck.hostDataRegistered, true, `${vp.name}: host_data must register route`);
+  assert.equal(installCheck.designSystemRegistered, true, `${vp.name}: design_system must register route`);
+  assert.equal(installCheck.isolatedRegistered, true, `${vp.name}: isolated_iframe must register route`);
+
   // 1. Navigate to host_data plugin route
   await page.evaluate(() => window.NervConsole?.go('/plugins/ext-host-ui'));
   await page.waitForSelector('[data-host-ui-mode="host_data"]', { timeout: 15000 });
@@ -350,15 +349,23 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, `design-system-${vp.name}.png`), fullPage: true });
   }
 
-  // 5. Isolated iframe mode renders independent content
+  // 5. Isolated iframe mode renders official sdk/example/ui.js inside sandboxed iframe
   await page.evaluate(() => window.NervConsole?.go('/plugins/ext-isolated-demo'));
   await page.waitForSelector('iframe[data-package-id="ext-isolated-demo"][data-package-ui-mode="isolated_iframe"]', { timeout: 15000 });
   const isoFrame = page.frameLocator('iframe[data-package-id="ext-isolated-demo"]');
-  await isoFrame.locator('[data-isolated-example="true"]').waitFor({ state: 'visible', timeout: 10000 });
-  const isoText = await isoFrame.locator('[data-isolated-example="true"]').textContent();
-  assert.match(isoText || '', /workspace=/, `${vp.name}: isolated iframe must read scoped workspace`);
+  await isoFrame.locator('h2').waitFor({ state: 'visible', timeout: 10000 });
+  await page.waitForTimeout(200);
+  const isoText = await isoFrame.locator('h2').textContent();
+  assert.match(isoText || '', /Workspace orders-service/, `${vp.name}: isolated iframe (sdk/example/ui.js) must read scoped workspace, got "${isoText}"`);
 
-  // 6. Revocation cleans up UI & blocks access; reinstall restores host_data route
+  // 5b. Cross-workspace isolation: ws-other receives 403 and cannot read orders-service plugin data
+  const crossWsStatus = await page.evaluate(async () => {
+    const r = await fetch('/api/packages/ext-host-ui/read?zone=secure&workspace_id=ws-other');
+    return r.status;
+  });
+  assert.equal(crossWsStatus, 403, `${vp.name}: cross-workspace read must be denied with 403`);
+
+  // 6. Revocation / removal cleans up UI & blocks access; reinstall restores host_data route
   await page.evaluate(() => { window.__pluginState.revoked = true; });
   await page.evaluate(() => window.NervConsole?.go('/plugins/ext-host-ui'));
   await page.waitForTimeout(400);
@@ -377,6 +384,18 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
   await page.waitForSelector('[data-host-ui-mode="host_data"]', { timeout: 15000 });
 
   assert.equal(pageErrors.length, 0, `${vp.name} pageErrors: ${pageErrors.join('; ')}`);
+  console.log(`SCENARIOS (${vp.name}): ` + JSON.stringify({
+    install_4_modes: 'PASS(none=no-ui,host_data=ok,design_system=ok,isolated_iframe=ok)',
+    host_data_table_chart_form: 'PASS(xss=false,invalid_post=0,saved_limit=250)',
+    permission_denied_403: 'PASS',
+    schema_error_rejected: 'PASS(unsupported_host_ui_schema)',
+    design_system_theme_sync: `PASS(${vp.theme}->${toggledTheme})`,
+    isolated_iframe_example: 'PASS(sdk/example/ui.js)',
+    workspace_isolation: 'PASS(ws-other=403)',
+    revoke_cleanup_reinstall: 'PASS(dom=0->reinstalled=ok)',
+    overflow_px: hostCheck.overflow,
+    page_errors: 0,
+  }));
   await ctx.close();
 }
 
