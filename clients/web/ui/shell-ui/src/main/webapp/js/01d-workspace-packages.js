@@ -289,6 +289,8 @@
                     }
                   };
                   if (msg.type === "nerv:mount-failed") {
+                    // Rollback removes this route even if the catalog revision stays the same.
+                    lastSyncedKey = "";
                     rollback();
                     return;
                   }
