@@ -10,10 +10,6 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-func (s *Server) handleWorkspaceOrgOptDiagnose(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
-	s.handleOrgOptDiagnoseScoped(w, r, wc.zone, wc.current.ID)
-}
-
 func (s *Server) handleWorkspaceOrgOptListProposals(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
 	s.handleOrgOptListProposalsScoped(w, r, wc.zone, wc.current.ID)
 }
@@ -34,76 +30,6 @@ func (s *Server) handleWorkspaceOrgOptProvision(w http.ResponseWriter, r *http.R
 
 func (s *Server) handleWorkspaceOrgOptListProvisions(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
 	s.handleOrgOptListProvisionsScoped(w, r, wc.zone, wc.current.ID)
-}
-
-func (s *Server) handleOrgOptDiagnose(w http.ResponseWriter, r *http.Request) {
-	z, ok := s.authorizeZoneParam(w, r)
-	if !ok {
-		return
-	}
-	wsID := strings.TrimSpace(r.URL.Query().Get("workspace_id"))
-	if wsID == "" {
-		wsID = strings.TrimSpace(r.URL.Query().Get("ws"))
-	}
-	s.handleOrgOptDiagnoseScoped(w, r, z, wsID)
-}
-
-func (s *Server) handleOrgOptDiagnoseScoped(w http.ResponseWriter, r *http.Request, z zone.Zone, forcedWorkspaceID string) {
-	var body struct {
-		Zone        string   `json:"zone"`
-		WorkspaceID string   `json:"workspace_id"`
-		RepoIDs     []string `json:"repo_ids"`
-		WindowDays  int      `json:"window_days"`
-		MinSamples  int      `json:"min_samples"`
-		UseJudge    *bool    `json:"use_judge"`
-	}
-	if err := decodeOptionalJSONBody(w, r, &body); err != nil {
-		return
-	}
-	if body.Zone != "" && zone.Zone(body.Zone) != z {
-		if s.authenticate(r) != privSecureManager && zone.Zone(body.Zone) == zone.Secure {
-			writeJSONError(w, http.StatusForbidden, "secure zone access denied")
-			return
-		}
-		if zone.Zone(body.Zone).Valid() {
-			z = zone.Zone(body.Zone)
-		}
-	}
-	wsID := forcedWorkspaceID
-	if wsID == "" {
-		wsID = strings.TrimSpace(body.WorkspaceID)
-	}
-	analyzer, stillAllowed := s.couplingForRequest(w, r, z, wsID)
-	if stillAllowed == nil {
-		return
-	}
-	analysis, valid := s.analysisForRequest(w, r, z, wsID)
-	if valid == nil {
-		return
-	}
-	res, err := s.svc.DiagnoseOrgOptimization(r.Context(), app.OrgDiagnosisRequest{Analysis: analysis,
-		Analyze:     analyzer,
-		Zone:        z,
-		WorkspaceID: wsID,
-		RepoIDs:     body.RepoIDs,
-		WindowDays:  body.WindowDays,
-		MinSamples:  body.MinSamples,
-		UseJudge:    body.UseJudge,
-	})
-	if err != nil {
-		if analysisError(w, err) {
-			return
-		}
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if !stillAllowed() {
-		return
-	}
-	if !valid() {
-		return
-	}
-	writeNoStoreJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleOrgOptListProposals(w http.ResponseWriter, r *http.Request) {

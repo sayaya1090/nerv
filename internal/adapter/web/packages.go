@@ -175,6 +175,9 @@ func (s *Server) unregisterPackageLocked(id string) bool {
 	}
 	removed := s.capabilities.UnregisterGeneration(id, p.generation)
 	if p.external != nil {
+		for ws := range p.external.reads {
+			p.external.cancel(ws)
+		}
 		for ws := range p.external.calls {
 			p.external.cancel(ws)
 		}
@@ -261,6 +264,12 @@ func (s *Server) handlePackage(w http.ResponseWriter, r *http.Request, wc worksp
 	if q.Has("v") && len(q["v"]) == 1 && version != "" {
 		q.Del("v")
 	}
+	// Only the analysis package read may select an operation. Keep the
+	// closed query contract for all other packages and resources.
+	kind := q.Get("kind")
+	if len(q["kind"]) == 1 && (kind == "impact" || kind == "diagnosis") {
+		q.Del("kind")
+	}
 	node := wc.current.ID == ""
 	if err != nil || (node && (len(q) != 1 || s.authenticate(r) != privSecureManager)) || (!node && (len(q) != 2 || len(q["workspace_id"]) != 1 || !wc.isAdmin() || len(r.Header.Values("X-Nerv-Workspace")) != 1)) || len(q["zone"]) != 1 ||
 		q.Get("workspace_id") != wc.current.ID || q.Get("zone") != "secure" ||
@@ -274,7 +283,7 @@ func (s *Server) handlePackage(w http.ResponseWriter, r *http.Request, wc worksp
 		scope.Workspace = nodeScope
 	}
 	p, revision := s.packageAccess(r, scope, id)
-	if revision == "" {
+	if revision == "" || kind != "" && (resource != "read" || !p.providesAnalysis()) {
 		// Use the same denial for missing and revoked packages to avoid disclosing installation.
 		writeNoStoreJSON(w, 403, map[string]any{"error": "package unavailable", "schema_version": 1, "reason_code": "denied", "reason_message": serviceReasonMessages["denied"]})
 		return
@@ -324,7 +333,7 @@ func (s *Server) handlePackage(w http.ResponseWriter, r *http.Request, wc worksp
 		w.Write([]byte(p.bundle))
 	case "read":
 		if p.providesAnalysis() {
-			s.serveAnalysisFrame(w, r, scope)
+			s.serveAnalysisFrame(w, r, scope, p, revision, kind)
 			return
 		}
 		if p.providesCoupling() {

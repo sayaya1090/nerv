@@ -50,9 +50,9 @@ func TestOrgOptimizationHTTP_InboxIntegrationAndRBAC(t *testing.T) {
 		t.Fatalf("open viewer on secure proposals: got %d, want 403", rec.Code)
 	}
 
-	// 2. Diagnosis requires a granted workspace even for a secure manager
+	// 2. The dedicated diagnosis path is absent even for a secure manager
 	recDiag := doReq(http.MethodPost, "/api/org-optimization/diagnose?zone=secure", "sec-tok", `{"zone":"secure"}`)
-	if recDiag.Code != http.StatusForbidden {
+	if recDiag.Code != http.StatusNotFound {
 		t.Fatalf("diagnose: got %d (%s)", recDiag.Code, recDiag.Body.String())
 	}
 
