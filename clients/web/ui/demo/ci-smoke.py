@@ -93,6 +93,14 @@ def package_checks():
                    cwd=root, check=True)
     subprocess.run([sys.executable, "scripts/verify-package-isolation.py", "--matrix"], cwd=root, check=True)
     subprocess.run([sys.executable, "scripts/verify-document-package.py"], cwd=root, check=True)
+    # UI-only PRs do not schedule the organization host job.
+    shell = subprocess.run(["node", "test/plugin-residue-shell.cjs"], cwd=UI,
+                           stdout=subprocess.PIPE, text=True, timeout=150)
+    print(shell.stdout, flush=True)
+    shell.check_returncode()
+    expected = [f"PASS {test} {lang}" for lang in ("ko", "en") for test in ("hidden-button", "shell")]
+    if [line for line in shell.stdout.splitlines() if line.startswith("PASS ")] != expected:
+        sys.exit("Missing plugin residue browser checks")
     print("PASS package QA: boundaries, isolated builds, browser, upgrade and restore, document alone and combined, v1", flush=True)
 
 

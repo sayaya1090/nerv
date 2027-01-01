@@ -101,6 +101,14 @@ touch browser
   assert.equal(mismatch.status, 1);
   assert.match(mismatch.stderr, /does not match GITHUB_SHA/);
   write("../../../scripts/verify-document-package.py", "pass");
+  write("test/plugin-residue-shell.cjs", "console.log('PASS shell ko')");
+  const partial = run(0, "ci", actions);
+  assert.equal(partial.status, 1);
+  assert.match(partial.stderr, /Missing plugin residue/);
+  write("test/plugin-residue-shell.cjs", `for(const lang of ["ko","en"]){
+    console.log("PASS hidden-button "+lang);
+    console.log("PASS shell "+lang);
+  }`);
   const passed = run(0, "ci", actions);
   assert.equal(passed.status, 0, passed.stderr);
   assert.ok(passed.stdout.includes("commit=checkout tree=candidate-tree run=https://github.com/fixture/project/actions/runs/42/attempts/2"));
@@ -222,6 +230,7 @@ test("all CI jobs restore a reused checkout and isolate the source-free host", t
   const analysis = job("org-analysis-host");
   assert.ok(analysis.includes("script=examples/ext-org-coupling/verify.sh"));
   const verify = fs.readFileSync(path.resolve(__dirname, "../../../../examples/ext-org-coupling/verify.sh"), "utf8");
+  assert.ok(verify.split("\n  integration)")[1].includes('python3 "$src/verify-residue.py"'));
   assert.ok(verify.split("\n  integration)")[1].includes('sh "$src/../ext-org-analysis/qa.sh" "$COUPLING_RELEASES"'));
   const jobs = ["changes", "pr-go-test", "pr-ui-test", "go-test-core", "go-test-app",
     "console-smoke", "org-coupling-plugin", "org-coupling-host", "org-analysis-host"];
@@ -340,6 +349,9 @@ test("PR filter and gate preserve changed packages and reject missing required j
     ["examples/ext-org-analysis/main.go.tmpl", "", false, true],
     ["examples/ext-org-analysis/ui.js", "", false, true],
     ["examples/ext-org-analysis/qa.sh", "", false, true],
+    ["examples/ext-org-coupling/verify-residue.py", "", false, true],
+    ["internal/adapter/web/org_coupling_residue_test.go", "./internal/adapter/web", false, true],
+    ["clients/web/ui/test/plugin-residue-shell.cjs", "", true],
     ["examples/ext-org-coupling/verify.sh", "", false, true],
     ["internal/adapter/web/org_coupling_integration_test.go", "./internal/adapter/web", false, true],
     ["internal/app/org_impact.go", "./internal/app", false, true],

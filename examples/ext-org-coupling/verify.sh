@@ -72,6 +72,8 @@ print(revision, digest.hexdigest())
     echo "$receipt"
     cat SHA256SUMS
     sh "$src/../ext-org-analysis/qa.sh" "$COUPLING_RELEASES" "${receipt%% *}" "${actual%% *}"
+    cd "$src/../.."
+    python3 "$src/verify-residue.py"
     ;;
   *)
     echo "usage: $0 plugin PROJECT VERSION | integration RELEASES | source" >&2
