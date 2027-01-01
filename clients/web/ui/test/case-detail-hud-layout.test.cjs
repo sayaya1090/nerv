@@ -4,9 +4,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const http = require("node:http");
-const os = require("node:os");
+const { findChrome, withPage } = require('./drill-chromium.cjs');
 const path = require("node:path");
-const { spawn } = require("node:child_process");
 
 const uiRoot = path.resolve(__dirname, "..");
 const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), "utf8");
@@ -19,14 +18,6 @@ const css32 = read("shell-ui/src/main/webapp/css/32-cases-detail-and-projects.cs
 const css35 = read("shell-ui/src/main/webapp/css/35-cases-and-issues.css");
 const ko = JSON.parse(read("cases-ui/src/main/i18n/language.ko.json"));
 const en = JSON.parse(read("cases-ui/src/main/i18n/language.en.json"));
-
-const CHROME_CANDIDATES = [
-  process.env.NERV_CHROME_PATH,
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/chromium",
-  "/usr/bin/chromium-browser",
-  "/usr/bin/google-chrome",
-].filter(Boolean);
 
 test("CASE-NERV-1329: header slimming removes duplicate empty stepper and fixes legacy routes + keyboard a11y", () => {
   assert.doesNotMatch(detailJava, /panelAt\(summary,\s*"summary-steps"/, "Duplicate empty stepper must be removed");
@@ -80,7 +71,7 @@ test("CASE-NERV-1329: KO/EN new case detail i18n keys are symmetric and non-empt
 });
 
 test("CASE-NERV-1329 (Browser): desktop 2-col & mobile 390px, light/dark, KO/EN, keyboard focus, and empty/loading/error states", async (t) => {
-  const chromePath = CHROME_CANDIDATES.find((p) => fs.existsSync(p));
+  const chromePath = findChrome();
   if (!chromePath) {
     t.skip("No local Chrome/Chromium binary found");
     return;
@@ -176,43 +167,9 @@ test("CASE-NERV-1329 (Browser): desktop 2-col & mobile 390px, light/dark, KO/EN,
     </body></html>`);
   });
 
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  const ud = fs.mkdtempSync(path.join(os.tmpdir(), "nerv-1329-chrome-"));
-  const proc = spawn(chromePath, [
-    "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-crash-reporter",
-    "--remote-debugging-port=0", "--remote-allow-origins=*", `--user-data-dir=${ud}`, "about:blank",
-  ], { stdio: ["ignore", "pipe", "pipe"] });
-  const wsUrl = await new Promise((resolve, reject) => {
-    let b = "";
-    const timer = setTimeout(() => reject(new Error("timeout")), 15000);
-    proc.stderr.on("data", (d) => { b += d; const m = b.match(/DevTools listening on (ws:\/\/[^\s]+)/); if (m) { clearTimeout(timer); resolve(m[1]); } });
-  });
-  const targets = await (await fetch(`http://127.0.0.1:${new URL(wsUrl).port}/json/list`)).json();
-  const ws = new WebSocket(targets.find((x) => x.type === "page").webSocketDebuggerUrl);
-  await new Promise((r) => ws.addEventListener("open", r));
-  let seq = 0; const pend = new Map();
-  ws.addEventListener("message", (ev) => { const m = JSON.parse(ev.data); if (m.id && pend.has(m.id)) { pend.get(m.id)(m.result); pend.delete(m.id); } });
-  const cdp = (method, params = {}) => { const id = ++seq; ws.send(JSON.stringify({ id, method, params })); return new Promise((r) => pend.set(id, r)); };
-  const evalJs = async (expr) => (await cdp("Runtime.evaluate", { expression: expr, returnByValue: true })).result.value;
-  await cdp("Page.enable");
-  // Wait for the requested document, including its styles and keyboard handlers.
-  async function navigate(url) {
-    const {errorText} = await cdp("Page.navigate", {url});
-    assert.ifError(errorText);
-    const deadline = Date.now() + 5000;
-    while (Date.now() < deadline) {
-      const response = await cdp("Runtime.evaluate", {
-        expression: `location.href === ${JSON.stringify(url)} && document.readyState === "complete"`,
-        returnByValue: true
-      });
-      if (response?.result?.value === true) return;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
-    assert.fail(`Timed out loading case detail fixture ${url}`);
-  }
-
-  try {
+  await withPage(chromePath, server, async (cdp, base, navigate) => {
+    const evalJs = async (expr) => (await cdp("Runtime.evaluate", { expression: expr, returnByValue: true })).result.value;
+    await cdp("Page.enable");
     // 1. Desktop 1440px (KO dark & EN light) + keyboard focus & Enter activation
     for (const [theme, lang] of [["dark", "ko"], ["light", "en"]]) {
       await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
@@ -312,12 +269,7 @@ test("CASE-NERV-1329 (Browser): desktop 2-col & mobile 390px, light/dark, KO/EN,
       assert.ok(res.text.length > 0, `state ${st}: non-empty message`);
       assert.equal(res.overflow, 0, `state ${st}: overflow 0`);
     }
-  } finally {
-    try { ws.close(); } catch (_) {}
-    try { proc.kill("SIGKILL"); } catch (_) {}
-    server.close();
-    try { fs.rmSync(ud, { recursive: true, force: true }); } catch (_) {}
-  }
+  });
 });
 
 test("CASE-NERV-1447: full-width tabs below header, collapsible mobile sidebar, and container-aware top-aligned overview grid", () => {
