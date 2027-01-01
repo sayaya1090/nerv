@@ -64,13 +64,24 @@ func interruptedPeer(t *testing.T, s *Service, c *caseflow.Case, id, status stri
 }
 
 func TestVerificationPeerRestart(t *testing.T) {
-	for _, status := range []string{"running", "submitted", "returned", "saved", "delivering", "delivered"} {
+	for _, status := range []string{"running", "cancelled-output", "submitted", "returned", "saved", "delivering", "delivered"} {
 		t.Run(status, func(t *testing.T) {
 			ctx := t.Context()
-			s, c, _, d := restartVerification(t, func(*verificationAttempt) {})
+			s, c, r, d := restartVerification(t, func(*verificationAttempt) {})
 			s.cells = &independentVerificationCells{spyCellProvider{dir: t.TempDir()}}
 			d.requests = make(chan port.ConsultRequest, 12)
-			interruptedPeer(t, s, c, "design", status)
+			design := interruptedPeer(t, s, c, "design", status)
+			if status == "cancelled-output" {
+				design.Revision = r.Deployment.CandidateSHA
+				s.repository.Read = &checkoutProbe{head: design.Revision}
+				g := peerGroup{svc: s, c: c}
+				if _, ok, err := g.record(ctx, design, "running"); err != nil || !ok {
+					t.Fatal(ok, err)
+				}
+				if err := s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{CaseID: design.ChildCase, TaskID: design.ID, RunID: design.ID, SeatID: design.To, SessionID: design.ToSession, Mode: "peer", Zone: c.Zone, Status: OutputStatusFailed, RuntimeError: "context canceled", Excerpt: "context canceled"}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			interruptedPeer(t, s, c, "analysis", "running")
 			close(d.release)
 			var wg sync.WaitGroup
@@ -130,7 +141,7 @@ func TestVerificationPeerRestart(t *testing.T) {
 				}
 			}
 			want, proof := 0, 1
-			if status == "running" {
+			if status == "running" || status == "cancelled-output" {
 				want, proof = 1, 0
 			}
 			if status == "delivered" {
@@ -177,7 +188,11 @@ func TestVerificationPeerSafety(t *testing.T) {
 				t.Fatal(err)
 			}
 			a, err := latestVerificationAttempt(events)
-			if err != nil || a.RunID != "lost" || len(d.requests) > 0 || CasePeerWork(events)[0].Status != p.Status {
+			want := p.Status
+			if scenario == "write" || scenario == "candidate" {
+				want = "uncertain"
+			}
+			if err != nil || a.RunID != "lost" || len(d.requests) > 0 || CasePeerWork(events)[0].Status != want {
 				t.Fatalf("unsafe resume %+v %v", a, err)
 			}
 			if (scenario == "write" || scenario == "mismatch" || scenario == "candidate") != (len(fresh.Decisions) == 1) {
