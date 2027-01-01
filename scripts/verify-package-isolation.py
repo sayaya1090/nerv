@@ -85,7 +85,10 @@ def build(root, shared, selected):
             folder = "repository" if name == "repo" else name
             excluded.update((f"internal/adapter/features/{folder}",
                              f"internal/adapter/features/assemble_{name}.go"))
-    for base in ("internal", "cmd/nerv-web", "cmd/nerv", "sdk/organalysis",
+    # The delegate imports AgentRuntime even in minimal builds. Include its
+    # go:embed inputs without installing any operator runtime or credentials.
+    shutil.copytree(ROOT / "sdk/agentruntime/bundled", root / "sdk/agentruntime/bundled")
+    for base in ("internal", "cmd/nerv-web", "cmd/nerv", "sdk/organalysis", "sdk/agentruntime",
                  "sdk/pluginmanifest", "sdk/pluginbundle"):
         for src in (ROOT / base).rglob("*.go"):
             rel = src.relative_to(ROOT)

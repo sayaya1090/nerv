@@ -69,7 +69,7 @@ func BuildSanitizedEnv(
 	proxyToken string,
 	extraPassPrefixes []string,
 ) []string {
-	if ep.AuthMode == zone.AuthModeOpenCodex {
+	if ep.OpenSubscription() {
 		extraPassPrefixes = nil
 	}
 	out := make([]string, 0, 22)
