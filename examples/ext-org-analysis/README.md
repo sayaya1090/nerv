@@ -65,6 +65,8 @@ Release QA는 SHA256SUMS와 목록에 있는 11개 파일을 상대 경로 그�
 sh examples/ext-org-analysis/qa.sh "$HOST_COPY" "$EXPECTED_SHA256" "$EXPECTED_REVISION"
 ```
 
+PR과 릴리즈의 org-analysis-host는 일반·race 호스트마다 TestCouplingLifecycle의 10단계와 TestAnalysisOnlyFirstInstall을 함께 실행한다. 후자는 결합도를 등록한 적 없는 새 호스트에 분석 1.0.0만 설치한다. 각 로그에서 두 테스트의 RUN과 PASS가 한 번씩 나타나는지, 단독 설치의 배포본 해시와 접근·화면·회수·코어 검사 결과가 일치하는지 확인한다. 호스트별 종료 코드와 후보 SHA, SHA256SUMS 해시를 함께 기록한다. 누락·건너뜀·시간 초과는 실패로 처리한다.
+
 필수 입력 검사는 배포본에서 직접 추출한 WASM으로 수행한다. 정상 입력에서 0과 false를 보존하고, 영향평가와 진단의 필수 필드 9개를 하나씩 생략하거나 null로 보낸다. 각 버전에서 게스트가 18건 모두 종료 코드 1로 거부하고 결과를 출력하지 않아야 한다. 실행기 오류나 트랩은 거부 성공으로 인정하지 않는다. CI는 버전별 `PASS required fields` 결과를 확인한다. QA는 위에서 해시를 확인한 사본으로 다음 명령을 실행하면 재빌드 없이 같은 검사를 수행할 수 있다.
 
 ```sh
