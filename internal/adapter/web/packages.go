@@ -274,7 +274,8 @@ func (s *Server) handlePackage(w http.ResponseWriter, r *http.Request, wc worksp
 	}
 	p, revision := s.packageAccess(r, scope, id)
 	if revision == "" {
-		writeJSONError(w, 403, "package unavailable")
+		// Use the same denial for missing and revoked packages to avoid disclosing installation.
+		writeNoStoreJSON(w, 403, map[string]any{"error": "package unavailable", "schema_version": 1, "reason_code": "denied", "reason_message": serviceReasonMessages["denied"]})
 		return
 	}
 	if version != "" && version != revision {
@@ -306,6 +307,10 @@ func (s *Server) handlePackage(w http.ResponseWriter, r *http.Request, wc worksp
 	case "command":
 		if p.external == nil || r.Method != "POST" {
 			http.NotFound(w, r)
+			return
+		}
+		if p.external.manifest.Services != nil {
+			s.serviceCommand(w, r, scope, id, revision)
 			return
 		}
 		s.invokeExternal(w, r, scope, p, revision, resource)

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "transport": "wasi-json",
+  "provides": [{"name":"SourceControl","major":1,"operations":["pr.read"]}],
+  "subscribe": ["pr.changed"]
+}
