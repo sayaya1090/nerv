@@ -1350,6 +1350,10 @@ var httpRouteDefs = []routeDef{
 		bind: func(s *Server) http.HandlerFunc { return s.handleGetSettings },
 	},
 	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/settings/open-codex", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleManagedCodex },
+	},
+	{
 		spec: RouteSpec{Method: http.MethodPost, Path: "/api/settings", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
 		bind: func(s *Server) http.HandlerFunc { return s.handleSaveSettings },
 	},

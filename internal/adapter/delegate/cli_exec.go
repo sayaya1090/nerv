@@ -234,6 +234,9 @@ func (d *CLIDelegate) runProcessInternal(
 		}
 	}
 
+	if effectiveEP.AuthMode == zone.AuthModeManagedCodex {
+		return port.RunOutput{}, errLoginUnsupported
+	}
 	nativeHarnessBin := d.isNativeHarnessBinary(binPath)
 	subscription := effectiveEP.AuthMode == zone.AuthModeOpenCodex
 	if subscription {

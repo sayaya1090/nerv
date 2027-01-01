@@ -805,10 +805,11 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	}()
 
 	rc := &routineRunContext{
-		retryCount:  rtSnap.ConsecutiveErrors,
-		RoutineID:   rtSnap.ID,
-		RunID:       runID,
-		WorkspaceID: rtSnap.WorkspaceID,
+		artifactTarget: rtSnap.ArtifactURI,
+		retryCount:     rtSnap.ConsecutiveErrors,
+		RoutineID:      rtSnap.ID,
+		RunID:          runID,
+		WorkspaceID:    rtSnap.WorkspaceID,
 	}
 	execCtx := withRoutineRunContext(ctx, rc)
 	if rtSnap.WorkspaceID != "" {
