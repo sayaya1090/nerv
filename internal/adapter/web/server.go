@@ -308,6 +308,9 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 	}
 	if svc != nil {
 		svc.SetPluginGuideProvider(s)
+		if cfg.StateDir != "" {
+			svc.WithManagedCodex(delegate.NewManagedCodex(cfg.StateDir))
+		}
 	}
 	return s, nil
 }

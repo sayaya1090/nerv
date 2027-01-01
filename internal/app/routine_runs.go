@@ -91,8 +91,9 @@ type routineRunContextKey struct{}
 type routineRunContext struct {
 	retryCount int
 	// Bound by the scheduler only for the default seat executor.
-	captureOnce sync.Once
-	captureSeat func(inquiryID, sessionID, delegate, model string)
+	artifactTarget string
+	captureOnce    sync.Once
+	captureSeat    func(inquiryID, sessionID, delegate, model string)
 
 	RoutineID   string
 	RunID       string

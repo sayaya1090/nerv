@@ -580,7 +580,7 @@ func (d *CLIDelegate) resolveEffectiveEndpoint(effectiveZone zone.Zone, reqEP *z
 		if effectiveZone == zone.Open {
 			preferred = "public-cloud"
 		}
-		if ep, ok := d.cfg.Endpoints[preferred]; ok && ep.AuthMode != zone.AuthModeOpenCodex && zone.ValidateSeatBinding(effectiveZone, ep) == nil {
+		if ep, ok := d.cfg.Endpoints[preferred]; ok && !ep.OpenSubscription() && zone.ValidateSeatBinding(effectiveZone, ep) == nil {
 			return ep, nil
 		}
 		var names []string
@@ -590,7 +590,7 @@ func (d *CLIDelegate) resolveEffectiveEndpoint(effectiveZone zone.Zone, reqEP *z
 		sort.Strings(names)
 		for _, name := range names {
 			ep := d.cfg.Endpoints[name]
-			if ep.AuthMode != zone.AuthModeOpenCodex && zone.ValidateSeatBinding(effectiveZone, ep) == nil {
+			if !ep.OpenSubscription() && zone.ValidateSeatBinding(effectiveZone, ep) == nil {
 				return ep, nil
 			}
 		}

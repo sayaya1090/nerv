@@ -9,6 +9,8 @@
 3. [독립 호스트](onboarding/protocol-demo.md)와 고유 기능을 먼저 시험한다. 코어 바이너리 하나로 최초 미설치, 승인 후 활성, 제거 후 재기동마다 동일한 공통 회귀를 두 공간에서 반복한다. 활성 상태에는 실제 배포본의 고유 기능과 거부 검사를 더한다. 비활성·장애·교체·롤백·권한 회수, 필수·선택 의존 변화와 구독 해제도 구분한다.
 4. Release QA에 [인수표](onboarding/plugin-acceptance.md)와 재현 명령을 전달한다. QA가 후보·배포본 해시를 독립 대조하고 상태별로 다시 실행한다. 필요한 CI 작업·테스트가 누락되거나 건너뛰면 인수를 보류한다. #1432 제안 항목은 구현 전 미지원으로 표시한다.
 
+- secure 노드 관리자만 `/settings`의 `#open-codex-managed-panel`에서 open 전용 `open_codex_managed` 프로필과 컴패니언을 연결한다. 프로필 저장 및 할당 후 기기 로그인, 인증·모델 테스트, 승인 순으로 진행한다. `POST /api/settings/open-codex`는 `workspace_id`, `seat_id`, `profile`, `model`과 `action`(login/test/approve/revoke)을 받는다. 로그인 코드를 채팅이나 산출물에 복사하지 않는다. 승인 대상과 실제 수동·예약 실행 검증 방법은 OPERATIONS.md를 따른다.
+
 ## 1. 표준 용어 (한국어 / 영어)
 
 | 표준 레이블 | 의미 | 예시 |
