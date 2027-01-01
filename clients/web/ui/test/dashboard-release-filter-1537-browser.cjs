@@ -239,9 +239,23 @@ async function main() {
       await page.waitForTimeout(200);
       const s3 = await readRelState();
       assert.equal(s3.counts[0], '3', `${vp.name} multi: must count 3 active/backmerge releases (got ${JSON.stringify(s3.counts)})`);
+      assert.match(s3.counts[1] || '', /1/, `${vp.name} multi: blocked badge must count only 1 failed back-merge, excluding 96 historical releases (got ${JSON.stringify(s3.counts)})`);
       assert.equal(s3.focusVer, 'v0.10.110', `${vp.name} multi: failed back-merge v0.10.110 must rank first`);
       assert.deepEqual(s3.others, ['v0.10.113', 'v0.10.112'], `${vp.name} multi: others must list v0.10.113 then v0.10.112`);
       assert.equal(s3.overflow, false, `${vp.name} multi: overflow`);
+
+      for (const lg of ['ko', 'en']) {
+        for (const theme of ['dark', 'light']) {
+          await page.evaluate(({ lg, theme }) => {
+            if (typeof window.NervConsole?.setLang === 'function') window.NervConsole.setLang(lg);
+            document.documentElement.setAttribute('color-theme', theme);
+          }, { lg, theme });
+          await page.waitForTimeout(120);
+          const sTheme = await readRelState();
+          assert.equal(sTheme.focusVer, 'v0.10.110', `${vp.name}/${lg}/${theme}: focus version must persist`);
+          assert.equal(sTheme.overflow, false, `${vp.name}/${lg}/${theme}: overflow`);
+        }
+      }
 
       // Scenario 4: /api/releases 500 error -> inline error state + retry
       await page.evaluate(() => {
