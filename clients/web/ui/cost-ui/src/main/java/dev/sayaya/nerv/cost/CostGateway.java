@@ -10,7 +10,6 @@ import dev.sayaya.nerv.bridge.Host;
 public interface CostGateway {
     void registerScreen(Host.Renderer renderer);
     void navigate(String path);
-    void loadOrgImpact(String workspaceId, int windowDays, Host.JsonCallback onDone);
     default String sortCompanionIds(String zone, String workspaceId, String seatIdsJson) { return seatIdsJson; }
     default void animateHeightChange(elemental2.dom.HTMLElement el, Host.CleanupCallback mutate) {
         if (mutate != null) mutate.run();

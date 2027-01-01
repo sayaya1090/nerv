@@ -62,10 +62,6 @@ public final class RxHost {
         return fromJsonCallback(Host::loadClusterUpgrade);
     }
 
-    public static Observable<String> loadOrgImpact(String workspaceId, int days) {
-        return fromJsonCallback(cb -> Host.loadOrgImpact(workspaceId, days, cb));
-    }
-
     public static Observable<String> loadConnectorCI() {
         return fromJsonCallback(Host::loadConnectorCI);
     }

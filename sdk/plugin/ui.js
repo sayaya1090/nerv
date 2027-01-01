@@ -147,6 +147,7 @@ function connectPlugin(win, root, release, messages, mount) {
     const workspaceId = String(msg.workspaceId);
     const pluginVersion = String(msg.version || release.version || "");
     const uiMode = String(msg.uiMode || "isolated_iframe");
+    const capabilities = Array.isArray(msg.capabilities) ? msg.capabilities.slice() : undefined;
     let currentTheme = msg.theme === "light" ? "light" : "dark";
     let currentTokens = msg.designTokens && typeof msg.designTokens === "object" ? Object.assign({}, msg.designTokens) : {};
     const lang = String(msg.lang).startsWith("ko") ? "ko" : "en";
@@ -288,6 +289,7 @@ function connectPlugin(win, root, release, messages, mount) {
         command:body => request("command",body),
         lang, t, onCleanup, registerGuide,
         uiMode,
+        capabilities,
         theme: currentTheme,
         designTokens: Object.assign({}, currentTokens),
         onThemeChange,

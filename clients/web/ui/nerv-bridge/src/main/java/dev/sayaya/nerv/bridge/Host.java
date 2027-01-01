@@ -108,8 +108,6 @@ public final class Host {
     public static native void saveTeamRoles(String zone, double revision, String text);
     public static native void saveJudge(String zone, String delegate, String model, String issueFeaturesCsv, boolean delete);
     public static native void diagnoseRoleGaps(String zone, JsonCallback onDone);
-    public static native void loadOrgImpact(String provisionId, int windowDays, JsonCallback onDone);
-    public static native void diagnoseOrgOptimization(String bodyJson, JsonCallback onDone);
     public static native void submitOrgProposal(String bodyJson, JsonCallback onDone);
     public static native void decideOrgProposal(String proposalId, String bodyJson, JsonCallback onDone);
     public static native void provisionOrgProposal(String proposalId, String bodyJson, JsonCallback onDone);
