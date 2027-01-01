@@ -277,7 +277,9 @@ output_tokens = 4096
 
 ## 9. 자가배포(`script` 마일스톤) 및 셀프 호스티드 CI 러너 운영
 
-- **로컬 자가배포 (`scripts/nerv-self-deploy.sh`)**: `nerv-post-prod` 스테이지의 `script` 모드(`detached = true`) 관문은 머지된 `main` 브랜치를 로컬에 반영한 뒤 GWT 콘솔 변경 시 `assembleConsole`을 실행하고 `nerv`·`nerv-web` 바이너리를 임시 경로에 빌드해 `nerv.prev`·`nerv-web.prev` 백업 후 파일별 원자적 교체·OS 서비스 매니저(`launchd`/`systemd`) 독립 재시작·`/healthz` 헬스체크를 수행합니다. 결과는 `NERV_RECEIPT_PATH` 영수증 파일로 기록되어 재시작 후 자동 정산됩니다.
+- **로컬 자가배포 (`scripts/nerv-self-deploy.sh`)**: `nerv-post-prod` 스테이지의 `script` 모드(`detached = true`) 관문은 릴리즈 브랜치(없으면 기본 브랜치)를 fetch하고 배포 후보와 HEAD를 대조한 뒤 GWT 콘솔 변경 시 `assembleConsole`을 실행하고 `nerv`·`nerv-web` 바이너리를 임시 경로에 빌드해 `nerv.prev`·`nerv-web.prev` 백업 후 파일별 원자적 교체·OS 서비스 매니저(`launchd`/`systemd`) 독립 재시작·`/healthz` 헬스체크를 수행합니다. 결과는 `NERV_RECEIPT_PATH` 영수증 파일로 기록되어 재시작 후 자동 정산됩니다. 릴리즈 브랜치 배포에서는 배포 후 검증을 마친 뒤 main으로 백머지합니다.
+- 자체 배포 결과의 `passed`와 체크리스트 확인은 구분합니다. 영수증의 릴리즈·마일스톤·후보 전체 SHA·HEAD가 일치하면 표준 항목별로 브랜치 fetch와 HEAD 일치(`chk-1`), 실제 assembleConsole과 바이너리 빌드(`chk-2`), 백업 매니페스트 SHA256과 교체·재시작·헬스 확인(`chk-3`)을 기록합니다. 이전 계획의 main 선병합 문구는 릴리즈 브랜치 후보 일치 기준으로 해석합니다.
+- `chk-4`는 헬스체크 외에 주요 콘솔 화면 응답을 직접 확인해야 합니다. 콘솔 빌드 생략·사용자 빌드·기존 영수증 등으로 증빙이 부족한 항목도 같은 후보의 근거를 확인한 뒤 수동으로 체크합니다. 롤백이나 모의 실행으로 배포 성공을 기록하지 않습니다. 선행 항목을 모두 충족하면 자동 재개가 허용된 기존 회고에서 재판정하며 회고 자체의 통과는 별도입니다.
 - **셀프 호스티드 GitHub Actions 러너**: 비공개 저장소의 Actions 무료 분 한도와 무관하게 안정적으로 검증·배포하기 위해 `.github/workflows/*.yml`(`ci.yml`, `console-demo-pages.yml`, `release-notes.yml`, `release-tag.yml`)은 로컬 셀프 호스티드 러너에서 실행되며, 병렬 실행 충돌 방지를 위해 데모 스모크 서버는 임시(ephemeral) localhost 포트를 동적 할당합니다.
 
 ### 데모 게시 전 용량 확인과 게시 후 기록 실패 (#1393)
@@ -373,7 +375,7 @@ GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" \
 
 `reviewed_chromium`에는 검토한 Chromium 또는 headless shell의 실행 파일 절대 경로를, `private_tmp_root`에는 쓰기 가능한 짧은 격리 디렉터리를 지정한다. 옵션을 생략하면 표준 설치 경로와 시스템 임시 디렉터리를 사용한다. macOS에서는 소켓용 하위 디렉터리까지 60바이트 이내로 제한한다. Node.js 22.4 이상과 초기화 스크립트·인증정보가 없는 훈련 전용 Gradle 환경을 사용한다.
 
-복제 전에 전용 프로필로 DevTools에 연결해 `Browser.getVersion` 응답을 확인한다. `devtools_ready` 이후에도 기존 UI 테스트를 전부 실행한다. 브라우저 실행 실패·시간 초과 시 경로, 실행 권한과 소켓 생성 가능 여부를 점검한다. 운영 환경변수 복사나 임시 Gradle init으로 우회하지 않는다.
+복제 전에 격리 HOME의 전용 프로필로 DevTools에 연결해 `Browser.getVersion` 응답, 루프백 문서 이동, 로드 완료와 DOM 표식 `renderer ready`를 확인한다. 사전 점검의 전체 제한은 25초다. `navigation`은 문서 이동, `DOM marker`는 렌더러 응답 또는 표식 확인 단계다. 실패하면 같은 격리 조건에서 검토한 Chromium Headless Shell 경로를 명시해 다시 실행한다. `devtools_ready` 이후에도 기존 UI 테스트를 전부 실행한다. 브라우저 실행 실패·시간 초과 시 경로, 실행 권한과 소켓 생성 가능 여부를 점검한다. 운영 환경변수 복사나 임시 Gradle init으로 우회하지 않는다.
 
 스크립트는 임시 로컬 복제본과 전용 HOME, 빈 상태 디렉터리, 루프백 포트를 사용한다. 동일 소스에 식별용 콘솔을 넣은 기준 서버를 종료하고 후보의 `nerv-self-deploy.sh run`으로 두 바이너리를 빌드·교체한다. 서비스 관리자 조회는 임시 명령으로, 재시작은 훈련용 신호로 대체한다. 복원 직전에 훈련 영수증으로 check-recovery를 실행한다. 서버 중단 중 백업과 두 바이너리의 버전·해시를 확인하고 정적 데모를 빌드한다. 별도 루프백 서버에 복사한 데모의 HTML, 모의 API, 콘솔 JS 응답을 원본과 대조한다. 새 서버의 헬스체크, 영수증, 내장 `console.js` 원본 대조를 거친 뒤 임시 환경을 삭제한다.
 
@@ -533,9 +535,25 @@ python3 -B scripts/verify-out-of-band.py "$candidate" "$version" \
 
 수동 실행과 예약 실행 모두 루틴의 구역과 담당 컴패니언을 조회하고, 실행 시점의 `endpoint_profile` 이름을 현재 설정에서 찾습니다. 같은 이름의 프로필이 없으면 실패합니다. `endpoint_missing`만으로 운영 설정이 비어 있었는지, 등록한 프로필이 실행기에 전달되지 않았는지는 알 수 없습니다. 루틴의 컴패니언 ID·구역, 컴패니언의 프로필 이름, 해당 노드가 로드한 프로필의 이름·구역·인증 방식을 순서대로 대조하세요. 인증값은 수집하지 마세요.
 
+#### 내장 연결
+
+[Codex 인증](https://developers.openai.com/codex/auth/)과 [App Server](https://developers.openai.com/codex/app-server/)의 관리형 ChatGPT 로그인만 사용합니다. App Server 인증은 상업용 또는 호스팅 서비스에서 사용할 수 없습니다. 해당 환경에서는 이 프로필을 구성하지 마세요. OpenAI는 새 통합에 Sign in with ChatGPT를 권장합니다. [비대화형 실행 지침](https://developers.openai.com/codex/noninteractive/)에 따라 계정 소유자가 승인한 신뢰된 비공개 환경에 한정합니다. 공개 저장소의 CI, 다중 사용자 계정 공유, 범용 HTTP 중계, OAuth 토큰 추출, 공용 로그인 재사용을 지원하지 않습니다. 계정과 조직의 기기 로그인 허용 여부 및 구독 정책을 먼저 확인하세요. [모델 지원 범위](https://developers.openai.com/codex/models/)는 계정, 조직 설정과 클라이언트에 따라 달라집니다. 구독 한도와 실제 모델 접근 권한은 공급자가 결정합니다.
+
+1. 로컬 노드에서 OS 샌드박스와 open 구역을 허용하고, 신뢰하는 공식 `codex` 실행 파일만 서비스 PATH에 둡니다. 관리자 제공 바이너리 외의 프로그램을 이 경로에 두지 마세요. CLI 0.180.0 스키마를 기준으로 합니다. 실험적 `isolatedDynamicTools`와 읽기 전용·네트워크 차단 응답이 없으면 모델 턴을 보내지 않습니다. 일반 실행기, A2A, 저장소 수정, 셸과 임의 MCP 호출은 지원하지 않습니다.
+2. secure 노드 관리자 설정에서 **모델 연결 프로필 추가**로 `auth_mode=open_codex_managed`, 구역 `open`, 실행기 `codex`, 보안 구역 승인 끄기, 기본 URL과 인증 환경변수 비우기, 계정에서 사용할 모델을 설정합니다. 허용 도메인에는 `chatgpt.com`과 조사 대상 호스트를 각각 명시합니다. 콘솔에서 저장하고 해당 워크스페이스의 open 컴패니언에 같은 프로필과 모델을 할당합니다.
+3. **open 구역 관리형 Codex 개인 계정 인증**에 워크스페이스 ID, 컴패니언 ID, 프로필 이름, 모델을 입력합니다. **1. 기기 로그인 시작**을 누르고 계정 소유자가 https://auth.openai.com/codex/device 에서 일회용 코드를 입력합니다. 코드와 화면을 공유하지 마세요. **2. 인증·모델 테스트**는 `account/read`와 `model/list`를 확인합니다. 계정에 노출된 모델과 선언한 모델이 일치해야 합니다. 테스트와 승인 시 모델 요청 없이 임시 스레드에서 도구 격리와 네트워크 차단을 확인합니다. 실제 모델 요청의 성공을 보증하지 않습니다. **3. 승인**으로 테스트한 범위만 허용합니다. 인증 실패나 프로필 변경 후에는 해당 연결을 해제하고 다시 연결합니다.
+4. **연결 해제**는 원래 네 입력값을 사용합니다. 좌석 삭제 뒤에도 가능합니다. 해당 코디네이터에서 실행을 취소하고 로컬 승인과 전용 CLI 홈을 제거합니다. 계정 전체 세션의 원격 철회가 필요하면 공급자에서도 처리합니다. 동일 상태 디렉터리는 한 코디네이터에서만 사용합니다. `open-codex-private`은 서비스 계정 전용이며 백업·로그·작업 셀·공유 볼륨·산출물에서 제외합니다. 기기 인증 직후와 매 실행 시 공식 CLI가 인증을 관리합니다. 서비스 재시작 후에도 같은 상태 디렉터리에서 승인과 계정 일치를 확인합니다.
+5. 모델은 매번 새 임시 스레드에서 실행합니다. 조사는 허용한 공개 HTTPS 주소의 GET만 지원합니다. 인증 헤더, 리디렉션, 사설망, 별도 포트, 계정·모델 서비스로의 조사 요청을 허용하지 않습니다. 게시 요청은 해당 루틴의 지정 URI와 컴패니언의 허용 네임스페이스에서 한 번만 처리하고 기존 open 비밀 검사를 적용합니다. 직접 질의에는 게시 권한이 없습니다.
+
+`codex_login_pending`은 진행 중인 연결·실행을 확인한 뒤 다시 테스트합니다. `codex_scope_denied`는 워크스페이스 소속과 프로필·모델·승인 상태를 대조합니다. `codex_model_unsupported`는 계정에서 지원하는 모델을 다시 설정합니다. `codex_domain_denied`는 조사 출처와 허용 목록을 확인합니다. 내장 연결을 사용할 수 없으면 관리자가 별도 Responses 프로필을 명시적으로 선택할 수 있습니다. 자동 전환은 없습니다.
+
+**실행 확인** — 승인된 환경에서 `research/harness/omc-trends`의 기존 버전과 출처를 기록합니다. `ai-oh-my-codemate` 수동 실행의 성공 상태와 새 버전의 `source_routine_run_id`가 실행 ID와 같은지 확인합니다. 자동 중지 해제와 예약 재개는 승인 범위 안에서만 처리합니다. 다음 실제 예약 실행에서 다른 실행 ID와 추가 버전, 출처 일치를 확인합니다. 격리 테스트와 인증·모델 테스트는 이 결과를 대신할 수 없습니다.
+
+#### 기존 외부 인증 서비스
+
 [공식 로그인 안내](https://developers.openai.com/codex/auth)와 [비대화형 실행](https://developers.openai.com/codex/noninteractive)에 따르면 최초 ChatGPT 로그인은 사용자 인증이 필요하고 이후 CLI가 저장된 로그인을 재사용할 수 있습니다. open 루틴에서는 호스트 로그인 파일 복사와 호스트 `codex_oauth`를 허용하지 않습니다. **이미 ChatGPT 인증을 관리하는 open 전용 서비스가 있는 경우** [App Server](https://developers.openai.com/codex/app-server)의 실험적 `chatgptAuthTokens` 방식으로 연결할 수 있습니다. Codex CLI 0.180.0에서 프로토콜을 확인했습니다. 구독에서 해당 모델을 사용할 수 있어야 합니다.
 
-1. 관리자가 별도 인증 서비스에서 open 계정의 최초 로그인과 컴패니언·프로필 연결을 승인합니다. NERV는 아래 소켓의 클라이언트만 제공합니다. 일반 `codex login`만으로 이 소켓이 생성되지는 않습니다. 서비스가 없으면 별도 Responses 프로필과 명시적인 `auth_env`를 선택할 수 있습니다. 구독 실패 시 API 키로 자동 전환하지 않습니다.
+1. 관리자가 별도 인증 서비스에서 open 계정의 최초 로그인과 컴패니언·프로필 연결을 승인합니다. 외부 방식에서는 NERV가 아래 소켓의 클라이언트로 동작합니다. 일반 `codex login`만으로 이 소켓이 생성되지는 않습니다. 서비스가 없으면 별도 Responses 프로필과 명시적인 `auth_env`를 선택할 수 있습니다. 구독 실패 시 API 키로 자동 전환하지 않습니다.
 2. 코디네이터에만 `NERV_OPEN_CODEX_BROKER_SOCKET`을 설정합니다. 심볼릭 링크가 없는 절대 경로, 코디네이터와 같은 UID 소유의 전용 디렉터리(0700)와 Unix 소켓을 사용합니다. 작업 디렉터리·세션 홈 밖에 두세요. 매 연결에서 JSON 한 줄로 `{"zone":"open","profile":"omc-open","seat_id":"harness-researcher","refresh":false}`를 보냅니다. 서비스는 이 조합의 승인과 유효기간을 확인하고 `status=chatgpt`, `accessToken`(단기 JWT), `chatgptAccountId`, `expiresAt`(Unix 초)을 JSON 객체로 반환합니다. 실패 시 `status`만 `missing`, `expired`, `revoked` 중 하나로 반환합니다. 5초 내 32 KiB 이하로 응답하세요. 요청·응답 본문을 기록하지 마세요.
 3. 노드의 **모델 엔드포인트 프로필**에서 아래처럼 설정합니다. 필요한 조사 도메인은 별도 검토 후 허용 목록에 추가하세요. 컴패니언의 실행기를 `codex`, 구역을 `open`, `endpoint_profile`을 `omc-open`으로 명시합니다. OS 샌드박스가 켜진 로컬 상주 app-server가 필요합니다. 원격 A2A 및 일회성 실행은 지원하지 않습니다.
 
@@ -627,3 +645,28 @@ nerv release assignments -snapshot CASE-NERV-1481,CASE-NERV-1483,CASE-NERV-1485,
 적용 권한이 있고 변경 목록을 검토했다면 `nerv release assignments -apply <preview>`에 조회 결과의 해시를 전달한다. 누락된 편입 기록을 확인하거나 이전 대상 지정 이후의 제외 기록이 있을 때만 케이스 대상 값을 갱신한다. 활성 계획에서 제외가 확정되고 다른 귀속이 없으면 이전 대상만 비운다. `applied`와 종료 코드를 확인하고 다시 조회한다. 중간 실패나 동시 편집으로 중단되면 새 미리보기에서 남은 건을 재검토한다. 완료 릴리즈, 배포 기록, 작업트리, 체크포인트와 자동 병합 옵션은 변경하지 않는다.
 
 열린 PR의 `base`, `head_sha`, 변경 파일과 후보 SHA 간 비교 결과를 확인한다. 조회가 불가능하거나 비교 결과가 없으면 별도 대조가 필요하다. 이전 브랜치 대상 PR은 필요한 변경분만 새 브랜치로 이관하고 새 후보에서 다시 검증한다. 복구 명령은 PR을 변경하거나 병합하지 않는다.
+
+### 기존 GitHub PR의 케이스 연결 재동기화
+
+PR 대상 변경 후 릴리즈 보고서와 케이스 상세가 다르면 secure 구역의 워크스페이스 관리자가 `POST /api/releases/{releaseID}/resync-pr`로 한 건씩 확인한다. 새 릴리즈에 편입된 케이스의 기존 연결과 GitHub에서 확인한 전체 SHA를 사용한다. 본문 예시는 다음과 같다.
+
+```json
+{
+  "case_id": "CASE-EXAMPLE",
+  "repo": "org/repo",
+  "pr_number": 42,
+  "head_branch": "nerv/case-example",
+  "previous_base_branch": "release/v1.0.1",
+  "previous_head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "expected_head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "candidate_sha": "cccccccccccccccccccccccccccccccccccccccc"
+}
+```
+
+`previous_*`는 케이스 저장값, `expected_head_sha`는 원격 PR의 head, `candidate_sha`는 새 릴리즈 브랜치의 현재 후보이다. `updated`는 케이스 원장에 연결 기록 한 건을 추가한 결과이고 `unchanged`는 이미 일치하는 결과이다. GitHub, 승인, 고정 SHA는 변경하지 않는다. 재동기화 뒤 해당 후보에서 케이스 검증을 새로 완료해야 자동 병합 검사를 진행할 수 있다.
+
+HTTP 409 응답의 `error`에는 복구 안내가, `reason`에는 아래와 같은 사유 코드가 담긴다.
+
+- `branch_conflict`는 실제 충돌을 해소한 뒤 새 head로 확인한다. `mergeability_unconfirmed`는 GitHub의 병합 가능 여부 계산을 기다린다.
+- `remote_refs_inconsistent`는 PR과 브랜치 조회 결과가 다르다. 캐시 지연이나 동시 푸시를 확인하고 다시 조회한다. `remote_revision_changed`는 요청한 SHA와 실시간 값이 다르므로 양쪽 SHA를 다시 확인한다.
+- `case_link_changed`, `case_or_release_changed`는 케이스와 릴리즈를 다시 읽어 변경 주체와 대상을 확인한다. `pinned_sha_drift`는 기존 고정 SHA와 다르므로 별도 검토가 필요하다.

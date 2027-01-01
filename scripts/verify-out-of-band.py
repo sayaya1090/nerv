@@ -181,7 +181,7 @@ def browser_preflight(env, home, chrome_bin):
         reason = next((line for line in result.stderr.splitlines()
                        if re.fullmatch(r"Chrome [a-zA-Z ()0-9]+", line)), "Chromium unavailable")
         raise RuntimeError("DevTools preflight failed: " + reason)
-    record("devtools_ready")
+    record("devtools_ready", document="loopback", dom_marker=True)
 
 
 def drill(home, sha, version, pages_evidence=None, offline=None, evidence_dir=None, chrome_bin=None):

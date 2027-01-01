@@ -36,6 +36,7 @@ jobs:
       go_packages: ${{ steps.filter.outputs.go_packages }}
       ui: ${{ steps.filter.outputs.ui }}
       coupling: ${{ steps.filter.outputs.coupling }}
+      residue: ${{ steps.filter.outputs.residue }}
       docs_only: ${{ steps.filter.outputs.docs_only }}
     steps:
       - uses: actions/checkout@v4
@@ -74,13 +75,14 @@ jobs:
           UI_CHANGED="false"
           COUPLING_CHANGED="false"
           GO_DIRS=""
+          RESIDUE=none
 
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             case "$f" in
               scripts/testdata/org-coupling/*|scripts/verify-org-coupling.sh|scripts/check-coupling-absent.py|\
               examples/ext-org-coupling/*|examples/ext-org-analysis/*|sdk/*|cmd/nerv-plugin/*|cmd/nerv-web/external_plugins.go|\
-              internal/app/org_impact*.go|internal/app/org_analysis*.go|internal/app/testdata/analysis/*|\
+              internal/app/connectors.go|internal/app/org_impact*.go|internal/app/org_analysis*.go|internal/app/testdata/analysis/*|\
               internal/adapter/web/org_impact*.go|internal/adapter/web/org_analysis*.go|\
               internal/adapter/pluginruntime/*|internal/app/org_coupling*.go|internal/app/org_proposals.go|\
               internal/adapter/web/org_coupling*.go|internal/adapter/web/org_proposals.go|\
@@ -88,6 +90,31 @@ jobs:
               internal/adapter/web/feature_settings.go|internal/adapter/web/server.go|internal/adapter/web/workspaces.go|\
               clients/web/ui/test/package*.json|clients/web/ui/demo/ci-smoke.py|.github/workflows/ci.yml)
                 COUPLING_CHANGED="true"
+                ;;
+            esac
+            # Mixed changes always keep the strongest check. Shared host and
+            # browser contracts require the live frame lifecycle as well.
+            case "$f" in
+              clients/web/ui/seats-ui/*|clients/web/ui/cost-ui/*|clients/web/ui/cases-ui/*|\
+              clients/web/ui/test/org-*|clients/web/ui/test/plugin-residue-shell.cjs)
+                if [ "$RESIDUE" = none ]; then RESIDUE=shell; fi
+                ;;
+              sdk/agentruntime/*) ;;
+              sdk/*|cmd/nerv-plugin/*|examples/ext-org-coupling/*|examples/ext-org-analysis/*|\
+              scripts/testdata/org-coupling/*|scripts/verify-org-coupling.sh|scripts/check-coupling-absent.py|\
+              internal/app/testdata/analysis/*|internal/app/connectors.go|internal/app/feature*|internal/app/package*|\
+              internal/adapter/pluginruntime/*|.github/workflows/ci.yml|\
+              go.mod|go.sum|cmd/nerv-web/*|internal/adapter/features/*|internal/adapter/web/route*|\
+              internal/adapter/web/server*|internal/adapter/web/capabilit*|internal/adapter/web/*plugin*|\
+              internal/adapter/web/org_*|internal/app/org_*|internal/app/*capabilit*|internal/app/*plugin*|\
+              internal/core/capability/*|internal/core/workspace/*|internal/adapter/engine/bootstrap.go|\
+              internal/port/feature*|internal/port/*plugin*|internal/port/package*|internal/port/port.go|\
+              internal/adapter/web/feature*|internal/adapter/web/external_package*|internal/adapter/web/package*|internal/adapter/web/workspaces*|internal/app/service.go|\
+              clients/web/ui/shell-ui/*|clients/web/ui/nerv-bridge/*|clients/web/ui/ui-components/*|\
+              clients/web/ui/settings-ui/*|clients/web/ui/demo/*|clients/web/ui/*.gradle.kts|\
+              clients/web/ui/test/*plugin*|clients/web/ui/test/*package*|clients/web/ui/test/ci-*|scripts/verify-package-isolation.py|\
+              scripts/*residue*|scripts/*org-analysis*|.github/workflows/*residue*|.github/actions/*plugin*|'"'*)
+                RESIDUE=full
                 ;;
             esac
             case "$f" in
@@ -125,8 +152,9 @@ jobs:
             fi
           fi
 
+          if [ -z "$CHANGED" ]; then RESIDUE=full; fi
           DOCS_ONLY="false"
-          if [ "$GO_CHANGED" = "false" ] && [ "$UI_CHANGED" = "false" ] && [ "$COUPLING_CHANGED" = "false" ]; then
+          if [ "$RESIDUE" = none ] && [ "$GO_CHANGED" = "false" ] && [ "$UI_CHANGED" = "false" ] && [ "$COUPLING_CHANGED" = "false" ]; then
             DOCS_ONLY="true"
           fi
 
@@ -135,6 +163,7 @@ jobs:
             echo "go_packages=${GO_PKGS}"
             echo "ui=${UI_CHANGED}"
             echo "coupling=${COUPLING_CHANGED}"
+            echo "residue=${RESIDUE}"
             echo "docs_only=${DOCS_ONLY}"
           } >> "$GITHUB_OUTPUT"
 
@@ -248,18 +277,66 @@ jobs:
             sh "$script" plugin "$out/$version" "$version"
           done
           sh "$script" integration "$out"
+          sh sdk/verify-services.sh "$out/services"
+
+  plugin-residue:
+    runs-on: [self-hosted, nerv-local]
+    timeout-minutes: 25
+    needs: [changes, org-analysis-host, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.residue != 'none')) }}
+    env:
+      MODE: ${{ github.event_name == 'workflow_dispatch' && 'full' || needs.changes.outputs.residue }}
+      REUSE_DEMO: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.ui == 'true' }}
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+    steps:
+      - uses: actions/checkout@v4
+      - *restore-full-checkout
+      - name: Check selection and failure handling
+        run: python3 scripts/test-plugin-residue-ci.py
+      - name: Reuse the console built for this SHA
+        if: env.REUSE_DEMO == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: residue-demo-${{ github.sha }}
+          path: clients/web/ui/build/demo
+      - name: Prepare locked Chromium
+        run: python3 -c 'import runpy; runpy.run_path("clients/web/ui/demo/ci-smoke.py")["prepare"]()'
+      - name: Verify selected plugin lifecycle
+        id: verify
+        shell: bash
+        run: |
+          case "$MODE:$REUSE_DEMO" in
+            shell:true) args=(--shell-only --reuse-demo) ;;
+            full:true) args=(--reuse-demo) ;;
+            full:false) args=() ;;
+            *) exit 1 ;;
+          esac
+          python3 examples/ext-org-coupling/verify-residue.py "${args[@]}"
+      - name: Preserve results on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-residue-${{ github.sha }}-${{ github.run_attempt }}
+          path: dist/plugin-residue-*/report/
+          if-no-files-found: error
 
   org-coupling:
     if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.coupling == 'true') }}
-    needs: [changes, org-coupling-plugin, org-coupling-host, org-analysis-host]
+    needs: [changes, org-coupling-plugin, org-coupling-host, org-analysis-host, plugin-residue]
     runs-on: [self-hosted, nerv-local]
     steps:
       - name: Require all checks including on release dispatch
         env:
+          RESIDUE_RESULT: ${{ needs.plugin-residue.result }}
+          VERIFIED: ${{ needs.plugin-residue.outputs.verified }}
           PLUGIN: ${{ needs.org-coupling-plugin.result }}
           ANALYSIS: ${{ needs.org-analysis-host.result }}
           HOST: ${{ needs.org-coupling-host.result }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            test "$RESIDUE_RESULT:$VERIFIED" = success:full
+          fi
           echo "plugin=$PLUGIN host=$HOST"
           test "$PLUGIN:$HOST:$ANALYSIS" = success:success:success
 
@@ -286,6 +363,15 @@ jobs:
 
       - name: Build static demo
         run: node demo/build-demo.mjs build/console build/demo "$DEMO_BASE"
+      - name: Share built demo with plugin-residue
+        if: needs.changes.outputs.residue != 'none'
+        uses: actions/upload-artifact@v4
+        with:
+          name: residue-demo-${{ github.sha }}
+          path: clients/web/ui/build/demo/
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Smoke test demo in Chromium
         run: python3 demo/ci-smoke.py
@@ -299,11 +385,14 @@ jobs:
 
   pr-gate:
     if: github.event_name == 'pull_request' && always()
-    needs: [changes, pr-go-test, pr-ui-test, org-coupling]
+    needs: [changes, pr-go-test, pr-ui-test, org-coupling, plugin-residue]
     runs-on: [self-hosted, nerv-local]
     steps:
       - name: Verify PR verification gate
         env:
+          RESIDUE_MODE: ${{ needs.changes.outputs.residue }}
+          RESIDUE_RESULT: ${{ needs.plugin-residue.result }}
+          VERIFIED: ${{ needs.plugin-residue.outputs.verified }}
           CHANGES_RESULT: ${{ needs.changes.result }}
           GO_REQUIRED: ${{ needs.changes.outputs.go }}
           UI_REQUIRED: ${{ needs.changes.outputs.ui }}
@@ -318,6 +407,10 @@ jobs:
             echo "::error::PR path-filter job failed (${CHANGES_RESULT})"
             exit 1
           fi
+          case "$RESIDUE_MODE:$RESIDUE_RESULT:$VERIFIED" in
+            none:skipped:|shell:success:shell|full:success:full) ;;
+            *) echo "::error::plugin-residue missing or incomplete"; exit 1 ;;
+          esac
           case "$GO_REQUIRED:$GO_RESULT" in
             true:success|false:skipped|false:success) ;;
             *)
@@ -389,6 +482,14 @@ jobs:
 
       - name: Build static demo
         run: node demo/build-demo.mjs build/console build/demo "$DEMO_BASE"
+      - name: Share built demo with plugin-residue
+        uses: actions/upload-artifact@v4
+        with:
+          name: residue-demo-${{ github.sha }}
+          path: clients/web/ui/build/demo/
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Smoke test demo in Chromium
         run: python3 demo/ci-smoke.py

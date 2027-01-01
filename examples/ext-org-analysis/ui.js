@@ -8,6 +8,8 @@ const messages = {
     missing: "측정 불가",
     kindImpact: "변경 영향 분석",
     kindDiagnosis: "조직 구조 진단",
+    modeStandalone: "영향 평가 전용 (조직 분석 단독 설치)",
+    modeCoupled: "영향 평가 · 조직 구조 진단 (분석·결합도 동시 설치)",
     verdict: "판정",
     recommendation: "권장 조치",
     before: "변경 전",
@@ -52,6 +54,8 @@ const messages = {
     missing: "Unavailable",
     kindImpact: "Impact analysis",
     kindDiagnosis: "Organization diagnosis",
+    modeStandalone: "Impact evaluation only (standalone analysis)",
+    modeCoupled: "Impact evaluation & organization diagnosis (analysis + coupling)",
     verdict: "Verdict",
     recommendation: "Recommendation",
     before: "Before",
@@ -166,9 +170,11 @@ function formatDelta(key, beforeVal, afterVal, t) {
   return sign + String(Math.round(diff * 100) / 100);
 }
 
-async function mount(root, {read, t, onCleanup}) {
+async function mount(root, {read, t, onCleanup, capabilities}) {
   let live = true;
   onCleanup(() => { live = false; root.replaceChildren(); });
+  const hasCaps = Array.isArray(capabilities);
+  const canDiagnosis = !hasCaps || capabilities.includes("org.coupling.read");
 
   function add(parent, tag, text = "", className = "") {
     const el = root.ownerDocument.createElement(tag);
@@ -232,6 +238,10 @@ async function mount(root, {read, t, onCleanup}) {
   `);
 
   add(root, "h1", t("title"));
+  if (hasCaps) {
+    const modeNote = add(root, "p", canDiagnosis ? t("modeCoupled") : t("modeStandalone"), "sub");
+    modeNote.dataset.analysisMode = canDiagnosis ? "coupled" : "standalone";
+  }
   const statusEl = add(root, "p", t("loading"), "status-msg");
   statusEl.setAttribute("role", "status");
   statusEl.dataset.analysisState = "loading";
@@ -317,6 +327,7 @@ async function mount(root, {read, t, onCleanup}) {
     }
 
     // kind === "diagnosis"
+    if (!canDiagnosis) throw Error("diagnosis_requires_coupling");
     const diag = data.diagnosis;
     if (!isRecord(diag) || (diag.alternatives != null && !Array.isArray(diag.alternatives))) throw Error("invalid_diagnosis");
     const actionRaw = String(diag.recommended_action || "").trim();

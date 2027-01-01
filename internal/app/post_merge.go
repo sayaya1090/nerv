@@ -16,6 +16,8 @@ import (
 // Store the obligation atomically with the PR link. Later merge-only
 // patches must not erase the original head or the reviewed contract.
 type postMergeLink struct {
+	CandidateSHA string `json:"candidate_sha,omitempty"`
+	Resynced     bool   `json:"resynced,omitempty"`
 	caseflow.CasePullRequest
 	Check *postMergeCheck `json:"post_merge_check,omitempty"`
 }

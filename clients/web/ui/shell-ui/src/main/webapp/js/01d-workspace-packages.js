@@ -5,11 +5,13 @@
   const workspacePackages = (() => {
     let generation = 0;
     let guideSeq = 0;
+    let lastSyncedKey = "";
     const cleanups = [];
     const VALID_GUIDE_STATUS = new Set(["success", "missing", "duplicate", "forbidden", "disabled", "cancelled", "timeout", "mismatch", "dirty", "hidden", "partial"]);
     const guideRegistrations = new Map(); // featureId -> { workspaceId, version, route, guideEnabled, instance, waiters: Set }
     function clear() {
       generation++;
+      lastSyncedKey = "";
       for (const reg of guideRegistrations.values()) {
         for (const w of reg.waiters) w(null);
         reg.waiters.clear();
@@ -26,24 +28,47 @@
       return /^\/api\/packages\/[a-z][a-z0-9_.-]*\/[a-z0-9._/-]+$/i.test(val);
     }
     async function sync() {
-      clear();
-      if (zone !== "secure" || (!workspaceID && !nodeAdmin)) return;
-      const current = generation;
+      if (zone !== "secure" || (!workspaceID && !nodeAdmin)) {
+        clear();
+        return;
+      }
       const ws = workspaceID;
-      const live = () => current === generation && zone === "secure" && workspaceID === ws;
       const scope = "?zone=secure" + (ws ? "&workspace_id=" + encodeURIComponent(ws) : "");
       let catalog;
       try {
         catalog = await request((ws ? "/api/capabilities" : "/api/package-management") + scope, {skipEtag:true});
       } catch (_) { return; }
-      if (!live() || catalog?.contract_version !== 1 || catalog.workspace_id !== ws ||
-          catalog.zone !== zone || !catalog.revision || !Array.isArray(catalog.features)) return;
+      if (zone !== "secure" || workspaceID !== ws || catalog?.contract_version !== 1 ||
+          catalog.workspace_id !== ws || catalog.zone !== zone || !catalog.revision || !Array.isArray(catalog.features)) return;
+      const enabledPermissions = Array.from(new Set(
+        catalog.features
+          .filter(f => f && f.effective_state === "enabled" && f.package && Array.isArray(f.permissions))
+          .flatMap(f => f.permissions.map(p => String(p || "").trim()).filter(Boolean))
+      )).sort();
+      const nextKey = JSON.stringify([
+        zone,
+        ws,
+        catalog.revision,
+        catalog.features.map(f => [
+          f.id,
+          f.version || "",
+          f.effective_state || "",
+          Array.isArray(f.permissions) ? f.permissions.slice().sort() : [],
+          f.package?.ui_mode || "",
+          f.package?.frame_path || ""
+        ])
+      ]);
+      if (nextKey === lastSyncedKey) return;
+      clear();
+      lastSyncedKey = nextKey;
+      const current = generation;
+      const live = () => current === generation && zone === "secure" && workspaceID === ws;
       const query = scope + "&v=" + encodeURIComponent(catalog.revision);
       await Promise.all(catalog.features.map(async feature => {
         const spec = feature.package;
         if (!spec || feature.effective_state !== "enabled" || !/^[a-z][a-z0-9_.-]*$/.test(feature.id)) return;
         const prefix = "/api/packages/" + feature.id + "/";
-        const isExternal = feature.kind === "external" || spec.kind === "external" || spec.isolation === "iframe";
+        const isExternal = feature.kind === "external" || spec.kind === "external" || spec.isolation === "iframe" || spec.isolation === "host_data";
         const registry = NervExtensionRegistry;
         const owned = [];
         const localCleanups = [];
@@ -68,10 +93,83 @@
           owned.splice(0).forEach(id => registry.unregisterPlugin(id));
         };
 
-        // #1313: Isolated external plugin execution boundary (sandbox="allow-scripts" + MessageChannel)
+        // #1313 / #1552: External plugin execution boundary (none / host_data / design_system / isolated_iframe)
         if (isExternal) {
           const framePath = spec.frame_path || spec.iframe_path || spec.bundle_path;
+          const uiMode = String(spec.ui_mode || (spec.isolation === "host_data" ? "host_data" : (framePath ? "isolated_iframe" : "none")));
           const extId = Array.isArray(feature.ui_extension_ids) && feature.ui_extension_ids.length ? feature.ui_extension_ids[0] : "";
+          const labelText = feature.title || feature.name || feature.id;
+          const activeVersion = String(feature.version || spec.version || "");
+
+          if (uiMode === "none") {
+            return;
+          }
+          if (uiMode !== "host_data" && uiMode !== "design_system" && uiMode !== "isolated_iframe") {
+            rollback();
+            return;
+          }
+          if (uiMode === "host_data") {
+            if (!extId || spec.api_path !== prefix + "read" || !registry.isSafeSameOriginPath(spec.route) ||
+                typeof NervHostPluginRenderer === "undefined") {
+              rollback();
+              return;
+            }
+            const callHostPackage = async (isCmd, body) => {
+              const reqPath = isCmd ? spec.command_path : spec.api_path;
+              if (!reqPath || !/^\/api\/[a-z0-9._/-]+$/.test(reqPath) || reqPath.includes("..")) {
+                throw Object.assign(new Error("Undeclared package operation"), { status: 403 });
+              }
+              const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+              if (ctrl) activeControllers.add(ctrl);
+              try {
+                const opts = { skipEtag: true };
+                if (ctrl) opts.signal = ctrl.signal;
+                if (isCmd) {
+                  opts.method = "POST";
+                  opts.headers = { "Content-Type": "application/json" };
+                  opts.body = typeof body === "string" ? body : JSON.stringify(body ?? {});
+                }
+                const data = await request(reqPath + (isCmd ? scope : query), opts);
+                if (!live()) throw Object.assign(new Error("disposed"), { status: 403 });
+                return data;
+              } catch (err) {
+                if (live() && err.status === 409) {
+                  lastSyncedKey = "";
+                  rollback();
+                  reload();
+                } else if (live() && [401, 403, 404, 503].includes(err.status)) {
+                  if (err.status === 503) lastSyncedKey = "";
+                  rollback();
+                  if (typeof render === "function") render({ silent: true });
+                }
+                throw err;
+              } finally {
+                if (ctrl) activeControllers.delete(ctrl);
+              }
+            };
+            const mountHostData = (hostEl) => {
+              if (retired || !live() || !hostEl) return;
+              disposeView();
+              const stop = NervHostPluginRenderer.mount(hostEl, {
+                pluginId: feature.id,
+                lang,
+                canCommand: Boolean(spec.command_path),
+                read: () => callHostPackage(false),
+                command: (body) => callHostPackage(true, body)
+              });
+              if (typeof stop === "function") localCleanups.push(stop);
+            };
+            const desc = {
+              id: extId,
+              route: { path: spec.route, render: mountHostData },
+              menu: { id: extId, path: spec.route, title: labelText, railGroup: "scope", injectIfMissing: true }
+            };
+            registry.registerPlugin(desc);
+            owned.push(extId);
+            cleanups.push(() => rollback());
+            return;
+          }
+
           if (!extId || !isSafePackageAsset(prefix, framePath) || spec.api_path !== prefix + "read" ||
               !registry.isSafeSameOriginPath(spec.route)) {
             rollback();
@@ -80,8 +178,6 @@
           try {
             if (token) await request(prefix + "module-session" + query, {credentials:"same-origin", skipEtag:true});
             if (!live()) return;
-            const labelText = feature.title || feature.name || feature.id;
-            const activeVersion = String(feature.version || spec.version || "");
             const guideReg = {
               featureId: feature.id,
               workspaceId: ws,
@@ -114,8 +210,10 @@
               frame.setAttribute("title", labelText);
               frame.dataset.packageId = feature.id;
               frame.dataset.packageKind = "external";
+              frame.dataset.packageUiMode = uiMode;
               const instanceId = "inst-" + feature.id + "-" + (++guideSeq) + "-" + Math.random().toString(36).slice(2, 8);
               let channel = null;
+              let themeObserver = null;
               let disposed = false;
               const pendingGuides = new Map();
               const instHandle = {
@@ -180,12 +278,17 @@
                 disposed = true;
                 instHandle.cancelAll("cancelled");
                 if (guideReg.instance === instHandle) guideReg.instance = null;
+                if (themeObserver) {
+                  try { themeObserver.disconnect(); } catch (_) {}
+                  themeObserver = null;
+                }
                 if (channel) {
                   try { channel.port1.onmessage = null; channel.port1.close(); } catch (_) {}
                   channel = null;
                 }
                 try { frame.src = "about:blank"; } catch (_) {}
                 try { frame.remove(); } catch (_) {}
+                try { if (hostEl && hostEl.isConnected && hostEl.childElementCount === 0) hostEl.replaceChildren(); } catch (_) {}
               };
               localCleanups.push(teardownFrame);
               frame.addEventListener("load", () => {
@@ -204,6 +307,8 @@
                     }
                   };
                   if (msg.type === "nerv:mount-failed") {
+                    // Rollback removes this route even if the catalog revision stays the same.
+                    lastSyncedKey = "";
                     rollback();
                     return;
                   }
@@ -247,12 +352,19 @@
                       opts.body = typeof msg.body === "string" ? msg.body : JSON.stringify(msg.body ?? {});
                     }
                     const data = await request(reqPath + (isRead ? query : scope), opts);
-                    if (!live()) { teardownFrame(); return; }
+                    if (disposed || retired || !live()) { teardownFrame(); return; }
                     reply({ ok: true, data });
                   } catch (err) {
-                    if (!disposed && live() && [401, 403, 404, 503].includes(err.status)) {
-                      rollback();
-                      if (typeof render === "function") render({ silent: true });
+                    if (!disposed && !retired && live()) {
+                      if (err.status === 409) {
+                        lastSyncedKey = "";
+                        rollback();
+                        reload();
+                      } else if ([401, 403, 404, 503].includes(err.status)) {
+                        if (err.status === 503) lastSyncedKey = "";
+                        rollback();
+                        if (typeof render === "function") render({ silent: true });
+                      }
                     }
                     reply({ ok: false, status: err.status || 500, error: err.message || "Request failed" });
                   } finally {
@@ -260,7 +372,7 @@
                   }
                 };
                 try {
-                  frame.contentWindow.postMessage({
+                  const initMsg = {
                     type: "nerv:init",
                     featureId: feature.id,
                     workspaceId: ws,
@@ -268,8 +380,28 @@
                     revision: catalog.revision,
                     version: activeVersion,
                     instanceId,
-                    guideEnabled: guideReg.guideEnabled
-                  }, "*", [channel.port2]);
+                    uiMode,
+                    guideEnabled: guideReg.guideEnabled,
+                    capabilities: enabledPermissions.slice()
+                  };
+                  if (uiMode === "design_system" && typeof NervHostPluginRenderer !== "undefined") {
+                    initMsg.theme = NervHostPluginRenderer.currentTheme();
+                    initMsg.designTokens = NervHostPluginRenderer.collectDesignTokens();
+                    if (typeof MutationObserver !== "undefined" && document?.documentElement) {
+                      themeObserver = new MutationObserver(() => {
+                        if (disposed || !live() || !channel) return;
+                        try {
+                          channel.port1.postMessage({
+                            type: "nerv:theme",
+                            theme: NervHostPluginRenderer.currentTheme(),
+                            designTokens: NervHostPluginRenderer.collectDesignTokens()
+                          });
+                        } catch (_) {}
+                      });
+                      themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["color-theme"] });
+                    }
+                  }
+                  frame.contentWindow.postMessage(initMsg, "*", [channel.port2]);
                   guideReg.instance = instHandle;
                   for (const w of Array.from(guideReg.waiters)) {
                     guideReg.waiters.delete(w);

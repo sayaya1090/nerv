@@ -602,11 +602,13 @@ test("CASE-NERV-1009 / CASE-NERV-1068: work visualizations (status buckets, owne
   };
   vm.runInNewContext(src, sandbox);
 
-  // All work tab
+  // All work tab (CASE-NERV-1529: segmented status ratio bar + proportional horizontal stacked owner bars)
   const allRoot = makeEl("div");
   sandbox.renderWork(allRoot, {owner: "", tab: "", id: ""}, new URLSearchParams(""), sampleRows, sampleRows, {}, true, true, [], runsMap);
   assert.equal(findAll(allRoot, n => (n.className || "").includes("work-status-viz")).length, 1);
-  assert.equal(findAll(allRoot, n => n.className === "work-owner-chip").length, 2);
+  assert.equal(findAll(allRoot, n => (n.className || "").includes("work-ratio-bar")).length, 1);
+  assert.equal(findAll(allRoot, n => n.className === "work-owner-row").length, 2);
+  assert.ok(findAll(allRoot, n => n.className === "work-owner-seg").length >= 2);
 
   // Cases tab (no hill chart or duplicate stage-pipeline above Kanban board)
   const casesRoot = makeEl("div");
@@ -846,9 +848,9 @@ test("CASE-NERV-1069: /work vs /work/runs role cues, compact top viz with displa
   assert.equal(allCue.length, 1);
   assert.equal(allCue[0].textContent, ko["work.allRoleHint"]);
   assert.equal(findAll(allRoot, n => (n.className || "").includes("work-viz-compact")).length, 1);
-  assert.equal(findAll(allRoot, n => (n.className || "").includes("work-ratio-bar")).length, 0, "compact all-work viz should omit redundant ratio bar");
-  const ownerChipNames = findAll(allRoot, n => n.className === "work-owner-chip-name").map(n => n.textContent);
-  assert.deepEqual(ownerChipNames, ["알파 엔지니어", "베타 옵스"]);
+  assert.equal(findAll(allRoot, n => (n.className || "").includes("work-ratio-bar")).length, 1, "CASE-NERV-1529: status distribution renders segmented ratio bar");
+  const ownerRowNames = findAll(allRoot, n => n.className === "work-owner-row-name").map(n => n.textContent);
+  assert.deepEqual(ownerRowNames, ["알파 엔지니어", "베타 옵스"]);
   assert.equal(findAll(allRoot, n => (n.className || "").includes("work-row-runs-link")).length, 2);
 
   // 2. Runs tab: audit-log role cue, tone-accented run cards, and 1-line error preview on failed runs only

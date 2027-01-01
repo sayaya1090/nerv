@@ -1010,10 +1010,12 @@
     editRetry = new AbortController();
     livePanelMotion = panels.size > 0 && !isReducedMotion();
     panelPrevRects = new Map();
+    panelPrevHeights = new Map();
     panelEntering = new Set();
     panelUpdated = new Set();
     panelMoved = new Set();
     if (livePanelMotion) {
+      captureSectionHeights($("nerv-view"), panelPrevHeights);
       for (const [key, panel] of panels) {
         const el = primaryPanelElement(panel.nodes);
         if (el && isAnimatableCard(el) && el.isConnected) {
@@ -1295,6 +1297,13 @@
       ? NervExtensionRegistry.getPlugin(menu.pluginId || menu.id)
       : null;
     if (customPlugin && !customPlugin.builtin && (customPlugin.route?.render || customPlugin.package?.bundle_path)) {
+      const customRouteKey = JSON.stringify([zone, lang, workspaceID, customPlugin.id, curHeadingDetail]);
+      const existingView = $("nerv-view");
+      if (silent && mountedRoute === customRouteKey && existingView && existingView.childElementCount > 0) {
+        hideProgress();
+        navInFlight = false;
+        return;
+      }
       hideProgress();
       runPageCleanups();
       mountedOutput = undefined;
@@ -1316,7 +1325,8 @@
           navigate: p => go(p)
         });
       }
-      mountedRoute = JSON.stringify([zone, lang, customPlugin.id, curHeadingDetail]);
+      mountedRoute = customRouteKey;
+      mountedWorkspace = workspaceID;
       lastMenuId = menu.id;
       lastDetail = curHeadingDetail;
       navInFlight = false;
@@ -1581,8 +1591,58 @@
         return;
       }
 
+      function extractActiveSeatsFromPayload(seatsBody) {
+        if (!seatsBody || typeof seatsBody !== "object" || !Object.prototype.hasOwnProperty.call(seatsBody, "seats")) {
+          return null;
+        }
+        const raw = seatsBody.seats;
+        const out = [];
+        const seen = new Set();
+        const pushSeat = (entry, fallbackId) => {
+          if (typeof entry === "string") {
+            const sid = entry.trim();
+            if (!sid || seen.has(sid)) return;
+            seen.add(sid);
+            out.push({ seat_id: sid, display_name: "", zone: String(seatsBody.zone || zone || "secure") });
+            return;
+          }
+          if (!entry || typeof entry !== "object") return;
+          const sid = String(entry.seat_id || fallbackId || "").trim();
+          if (!sid || seen.has(sid)) return;
+          seen.add(sid);
+          out.push({
+            seat_id: sid,
+            display_name: String(entry.display_name || "").trim(),
+            zone: String(entry.zone || seatsBody.zone || zone || "secure").trim() || "secure"
+          });
+        };
+        if (Array.isArray(raw)) {
+          for (const item of raw) pushSeat(item, "");
+        } else if (raw && typeof raw === "object") {
+          for (const [k, v] of Object.entries(raw)) pushSeat(v, k);
+        }
+        return out;
+      }
+
+      async function loadCostSnapshot(scopeQuery, fetchOpts) {
+        const usageUrl = projectionURL(route, detail, scopeQuery, extraQuery);
+        const seatsUrl = "/api/seats" + scopeQuery + "&view=summary";
+        const [usage, seatsBody] = await Promise.all([
+          request(usageUrl, fetchOpts),
+          request(seatsUrl, fetchOpts).catch(() => null)
+        ]);
+        if (!usage || typeof usage !== "object") return usage;
+        if (Array.isArray(usage.active_seats)) return usage;
+        const activeSeats = extractActiveSeatsFromPayload(seatsBody);
+        if (activeSeats !== null) {
+          return { ...usage, active_seats: activeSeats };
+        }
+        return usage;
+      }
+
       const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts, onDashboardProgress)
         : route === "inbox" ? loadInboxSnapshot()
+        : menu.id === "cost" ? loadCostSnapshot(scope, reqOpts)
         : request(projectionURL(route, detail, scope, extraQuery), reqOpts);
       const loadBodyAndWork = workFeatureMod?.loadScreenWork
         ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts, onWorkProgress)

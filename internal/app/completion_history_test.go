@@ -226,8 +226,8 @@ func TestCompletionHistoryNewDecision(t *testing.T) {
 	s.judges[c.Zone] = deltaJudge{}
 	wf := completionWorkflowContext{turn: completionTurn{seat: "magi", session: "sess", step: "case_solve"}}
 	out := port.RunOutput{}
-	waiting, reason := s.assessCaseTurn(ctx, c, c.Goal, "격리 테스트 통과", nil, true, wf, &out)
-	if !waiting || reason != "" || !strings.Contains(out.QuestionText, "#1331") {
+	waiting, reason, err := s.assessCaseTurn(ctx, c, c.Goal, "격리 테스트 통과", nil, true, wf, &out)
+	if err != nil || !waiting || reason != "" || !strings.Contains(out.QuestionText, "#1331") {
 		t.Fatal(waiting, reason, out.QuestionText)
 	}
 }

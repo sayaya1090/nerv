@@ -100,7 +100,7 @@ func (s *Service) launchVerification(ctx context.Context, c *caseflow.Case, even
 	if waitingOnMilestones(m) {
 		a.WaitScope = m.VerificationHold.Scope
 	}
-		if err := s.recordVerificationAttempt(ctx, c, events, a, updates...); err != nil {
+	if err := s.recordVerificationAttempt(ctx, c, events, a, updates...); err != nil {
 		return err
 	}
 	go func() {
@@ -323,7 +323,7 @@ func (s *Service) RecoverAgentVerifications(ctx context.Context) error {
 				continue
 			}
 			if !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
-				return m.StageID == deploy.StageID && m.Mode == delivery.MilestoneModeAgentAuto && (m.Status == delivery.MilestonePending && m.VerificationCaseID == "" || m.Status == delivery.MilestoneRunning && m.VerificationCaseID != "")
+				return m.StageID == deploy.StageID && m.Mode == delivery.MilestoneModeAgentAuto && (m.Status == delivery.MilestonePending && m.VerificationCaseID == "" || (m.Status == delivery.MilestoneRunning || waitingOnMilestones(m)) && m.VerificationCaseID != "")
 			}) {
 				continue
 			}
@@ -435,12 +435,43 @@ func (s *Service) recoverVerification(ctx context.Context, r delivery.Release, m
 	if busy, err := a.owned(); err != nil || busy {
 		return err
 	}
-	if m.VerificationRecovery != "" {
-		return s.verificationInbox(ctx, c, events, m.VerificationRecovery)
-	}
 	peers, err := s.verificationPeers(ctx, c, events, r, a)
 	if err != nil || peers.wait {
 		return err
+	}
+	// Retire ownerless siblings only when the parent cannot reserve a retry.
+	retire := func(reason string) error {
+		if len(peers.stale) == 0 {
+			return nil
+		}
+		peers.reason = reason
+		if err := s.stopVerificationPeers(ctx, c, events, peers); err != nil {
+			return err
+		}
+		c, events, err = s.LoadCaseWithEvents(ctx, c.ID)
+		if err != nil {
+			return err
+		}
+		current, err := latestVerificationAttempt(events)
+		if err != nil {
+			return err
+		}
+		if verificationHeld(c, events) || current != a {
+			return port.ErrLedgerSeqConflict
+		}
+		return nil
+	}
+	if m.VerificationRecovery != "" {
+		if err := retire(m.VerificationRecovery); err != nil {
+			return err
+		}
+		return s.verificationInbox(ctx, c, events, m.VerificationRecovery)
+	}
+	if peers.reason != "" && (m.Status == delivery.MilestoneBlocked || m.Status == delivery.MilestoneRunning && m.VerificationHold != nil) {
+		if err := retire(peers.reason); err != nil {
+			return err
+		}
+		return s.verificationInbox(ctx, c, events, peers.reason+" · /work/cases/"+c.ID)
 	}
 	last := events[len(events)-1].TS
 	s.inquiryMu.Lock()
@@ -475,7 +506,13 @@ func (s *Service) recoverVerification(ctx context.Context, r delivery.Release, m
 		}
 	}
 	fail := func(reason string) error {
+		if err := retire(reason); err != nil {
+			return err
+		}
 		return s.blockVerification(ctx, c, events, r, m, fmt.Sprintf("%s · 마지막 진행 %s · 결정 수신함에서 확인 후 /work/cases/%s 검증 재개", reason, last.UTC().Format(time.RFC3339), c.ID))
+	}
+	if peers.reason != "" && m.Status == delivery.MilestoneRunning && m.VerificationHold == nil {
+		return fail(peers.reason)
 	}
 	if err := checkVerificationBinding(r, m, c.ID, c.VerificationTarget); err != nil {
 		if m.Status == delivery.MilestoneRunning {
@@ -511,9 +548,6 @@ func (s *Service) recoverVerification(ctx context.Context, r delivery.Release, m
 	}
 	if a.End == "cancelled" && m.Status == delivery.MilestoneRunning {
 		return fail("검증 실행 취소")
-	}
-	if peers.reason != "" && m.Status == delivery.MilestoneRunning {
-		return fail(peers.reason)
 	}
 	if save := pendingVerification(events); save != nil && remainingVerificationTodos(steps) == 0 && !verificationStopped(c, events) {
 		saved, err := s.savePendingVerification(ctx, c, save)
@@ -636,6 +670,11 @@ func (s *Service) verificationInbox(ctx context.Context, c *caseflow.Case, event
 		Headline: c.Goal + " · 검증 재개 확인", BlockingImpact: note, TriedAndEvidence: []string{note},
 		Options:        []caseflow.DecisionOption{{OptionID: "retry_autonomous", Label: "기존 검증 재개", ExpectedOutcome: "검증 케이스에서 이어서 점검", Risk: "추가 토큰 소모"}},
 		ApproveOptions: []string{"retry_autonomous"}, SystemActions: []string{"defer", "abort_case"},
+	}
+	if slices.ContainsFunc(CasePeerWork(events), func(p PeerWork) bool { return p.Status == "uncertain" }) {
+		d.Options[0].Label = "기존 검증 세션 재개"
+		d.Options[0].ExpectedOutcome = "부모 세션에서 기존 이슈·문서·PR과 회신을 대조합니다. 중단한 위임은 자동 재실행하지 않습니다."
+		d.Options = append(d.Options, caseflow.DecisionOption{OptionID: "hold", Label: "운영자 인수", ExpectedOutcome: "자동 실행을 보류하고 운영자가 기존 기록을 확인합니다", Risk: "수동 검증 필요"})
 	}
 	data, err := json.Marshal(d)
 	if err != nil {

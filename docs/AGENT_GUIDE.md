@@ -7,7 +7,9 @@
 1. [분장표](AGENT_COLLABORATION.md)에서 저장소·기준 SHA·수정 경로와 담당자를 고정한다. 도메인 전담자는 독립 모듈의 계약 구현, 권한 선언, 고유 회귀, 버전별 배포와 복구 설명을 소유한다. 모노리포에서도 별도 빌드와 인수가 가능해야 한다.
 2. [공개 계약](onboarding/external-plugin-v1.md)으로 부족하면 최소 입력·출력, 이벤트, 권한, 거부 예와 기존 소비자 영향을 코어에 제출한다. 코어와 소비자가 버전·호환·폐기 계획을 합의한 뒤 병렬 개발한다. UI/UX에는 비식별 예제와 로딩·빈값·부분 실패·회수 상태를 전달해 시각화와 브라우저 검사를 맡긴다.
 3. [독립 호스트](onboarding/protocol-demo.md)와 고유 기능을 먼저 시험한다. 코어 바이너리 하나로 최초 미설치, 승인 후 활성, 제거 후 재기동마다 동일한 공통 회귀를 두 공간에서 반복한다. 활성 상태에는 실제 배포본의 고유 기능과 거부 검사를 더한다. 비활성·장애·교체·롤백·권한 회수, 필수·선택 의존 변화와 구독 해제도 구분한다.
-4. Release QA에 [인수표](onboarding/plugin-acceptance.md)와 재현 명령을 전달한다. QA가 후보·배포본 해시를 독립 대조하고 상태별로 다시 실행한다. 필요한 CI 작업·테스트가 누락되거나 건너뛰면 인수를 보류한다. #1432 제안 항목은 구현 전 미지원으로 표시한다.
+4. Release QA에 [인수표](onboarding/plugin-acceptance.md)와 재현 명령을 전달한다. QA가 후보·배포본 해시를 독립 대조하고 상태별로 다시 실행한다. 필요한 CI 작업·테스트가 누락되거나 건너뛰면 인수를 보류한다. 서비스 범위는 sdk/services.md 참조.
+
+- secure 노드 관리자만 `/settings`의 `#open-codex-managed-panel`에서 open 전용 `open_codex_managed` 프로필과 컴패니언을 연결한다. 프로필 저장 및 할당 후 기기 로그인, 인증·모델 테스트, 승인 순으로 진행한다. `POST /api/settings/open-codex`는 `workspace_id`, `seat_id`, `profile`, `model`과 `action`(login/test/approve/revoke)을 받는다. 로그인 코드를 채팅이나 산출물에 복사하지 않는다. 승인 대상과 실제 수동·예약 실행 검증 방법은 OPERATIONS.md를 따른다.
 
 ## 1. 표준 용어 (한국어 / 영어)
 
@@ -218,6 +220,10 @@
   - 관리자가 수정 배정을 승인하면 기존 케이스에 담당자 변경과 실행 요청을 기록합니다. 접수 후 실제 시작은 실행 이력에서 확인합니다. 원래 조사 담당자가 별도 읽기 전용 작업트리에서 커밋을 검증하고 통과해야 통합됩니다. 접수에 실패하면 기존 실행과 보류 상태를 확인한 뒤 같은 케이스에서 수정 담당자로 재개하세요.
   - 수정 배정은 결정의 `assign_repair` 선택지에만 적용합니다. 서버가 저장한 `repair.target_seat`, `repair.execution_type=execute`, `repair.verifier_seat`를 사용합니다. 승인 중 케이스가 바뀌면 이전 요청을 중단합니다. 새로고침한 수신함에서 담당자와 상태를 다시 확인하세요. 대기 중 서버가 종료됐다면 기존 케이스의 배정·실행 이력을 먼저 확인하세요. 승인 재전송으로 대기 작업을 복구하지 않습니다.
   - 서버 재기동 등으로 실시간 질문 소켓이 닫힌 뒤에도 선택지나 직접 답변을 제출하면 원장에 기록된 답변을 다음 턴 프롬프트에 자동 주입해 같은 세션에서 이어서 실행합니다.
+- **검증 중 발견한 결함 보고**
+  - 검증 중 별도 결함을 발견하면 수정 전에 `report_defect`를 호출합니다. `key`에는 실패한 검사명처럼 세션이 바뀌어도 같은 식별자를 사용합니다. `reproduction`, `expected`, `actual`, `comparison`에 재현 조건과 기대·실제 결과, 후보와 변경본의 동일 조건 대조를 적습니다. `paths`, `blocking`, `reason`, `criteria`, `checks`, `impact`에 영향 경로, 원 작업 차단 여부, 선택 근거, 완료 기준과 검증 방법, 일정·권한·릴리즈 영향을 기록합니다.
+  - `class=regression`은 원 작업에서 바로 고치고 `unknown`은 비교 근거를 보완합니다. `existing`이면 `target`에 현재 또는 다른 케이스 ID, 신규 생성은 `new`를 지정합니다. 같은 워크스페이스와 구역에서 일치하는 이슈와 케이스를 확인하고 기존 요청은 재사용합니다. 수신함에서 승인한 대상에만 요구사항과 투두가 추가됩니다. 보호 경로와 운영 변경, 릴리즈 편입, 검증 면제는 별도 승인 대상입니다.
+  - 발견한 별도 수정은 현재 케이스 포함 승인 전까지 제출에서 제외합니다. 이미 작성한 수정은 사용자 변경과 구분해 자기 변경분만 제출 밖에 패치로 보존하고 원본과 대조합니다. 분리할 수 없으면 차단 사유를 기록하고 중단합니다. 비차단이면 원 작업을 계속합니다. 반려나 보류는 통과 근거가 될 수 없습니다. 승인 후 `get_assignment`와 `list_todos`를 다시 읽고 변경된 기준으로 검증한 뒤 새 키로 제출합니다.
 - **릴리즈 배포 및 승격 규칙**:
   1. 필수 검증 관문(milestone)이 모두 `passed` 또는 수신함에서 승인된 `waived` 상태여야 합니다. 하나라도 `failed`이면 스테이지가 실패로 표시되고 승격이 차단됩니다.
   2. 비운영(`staging`/`dev`) 및 후처리(`post_release`) 스테이지는 선행 스테이지와 해당 스테이지의 모든 검증 관문이 통과하면 자동 승격/완료(`AutoPromoteNonProdStages`)됩니다. 운영(`production`) 스테이지는 선행 스테이지와 운영 스테이지의 모든 검증 관문이 통과하면 NERV가 결정 수신함(`/inbox`)에 운영 배포 승인 카드(`deploy_approve`)를 자동 발행(동일 후보 SHA 중복 발행 방지)하며, 실제 배포는 워크스페이스 관리자 승인 후 수동 실행합니다.
@@ -336,10 +342,10 @@ NERV는 PR 연결 기록에 담당자와 검증 조건을 함께 저장한다. �
 
 ### 에이전트 구성 최적화 (결합도 관측 · 3대안 진단 · 승인 프로비저닝 · 전후 효과 평가)
 `docs/ORG_OPTIMIZATION.md` 기준의 4단계 파이프라인을 통해 에이전트 팀 구성 개선을 제안·검증·평가합니다:
-- **결합도·부하 관측 (`GET /api/telemetry/org-coupling`)**: LLM 호출 0회의 결정론적 집계로 모듈 경계(`module_boundaries`, 최장 경로 일치)별 비대칭 동시 변경률, 핸드오프 왕복, 대기 시간·토큰·비용을 조회합니다.
-- **3대안 진단·제안 (`POST /api/org-optimization/diagnose`, `GET/POST /api/org-optimization/proposals`, `/companions`, `/inbox`)**: 현행 유지·기존 좌석 복수 세션(`multi_session`)·독립 좌석 생성 3대안과 판단 근거 요인(`.org-opt-factors`)을 비교해 구역 전역 원장(`org.proposal.*`)에 저장하고, `/companions`(`#diagnose-org-opt-btn`)에서 진단을 실행하며 `/inbox`(`.org-proposal-card`, `.org-proposal-spec-grid`, `.org-proposal-edit-form`)에서 구성 편집·승인·보류·기각을 처리합니다.
+- **결합도 관측**은 secure 워크스페이스에서 승인된 `org.coupling.read` 공급자의 `GET /api/packages/{id}/read`로 영역별 표본 수와 양방향 동시 변경률을 조회합니다.
+- **3대안 진단·제안**은 같은 공간에서 두 공급자를 승인한 뒤 조직 분석 패키지의 읽기 요청에 `kind=diagnosis`를 지정합니다. 현행 유지·복수 세션·독립 좌석을 비교합니다. 기존 제안의 조회와 편집은 `/api/org-optimization/proposals`, 승인·보류·기각은 `/inbox`에서 처리합니다.
 - **로컬 프로비저닝·크래시 복구 (`POST /api/org-optimization/proposals/{proposalID}/provision`, `org.provision.*`)**: 노드 관리자가 `/inbox`에서 신규 좌석 제안을 승인(`.org-proposal-approve-btn`)하면 서버가 승인 원장 스냅샷을 직접 복원·검증해 사전 검사 → 예약·등록 → 배정·역할 반영 → 초기화·활성화 4단계를 멱등 실행하며, 원격 노드 직접 등록은 `ErrRemoteNodeProvisionDenied`로 거부합니다(실패·미완료 건은 `/inbox` 워크스페이스 격리 최소 DTO 복구 카드 `.org-provision-card` / `.org-provision-retry-btn` 및 주기적 백그라운드 복구 루프로 재시도).
-- **적용 전후 효과 평가 (`GET /api/telemetry/org-impact`)**: 완료된 프로비저닝(`org.provision.completed`) 기준 시각 전후의 동일 업무 영역(`repo_id`, `area_key`) 평균 실행 대기, 완료당 비용·토큰, 재작업률, 경계 간 왕복, 운영자 개입을 비교(결측치 `null` 유지)하고 모델·물량·표본 교란 요인을 표시합니다. 효과가 불명확하거나 악화되면 `review_keep_or_reassign`을 권고하며, `/cost`의 조직 임팩트 패널(`.cost-org-impact-panel`)에서 결과를 확인하고 `.cost-org-impact-refresh-btn`으로 갱신할 수 있습니다. 하네스가 `SpecializedSessionStatsProvider`를 지원하면 허용된 영역별 요약 메타데이터(MAGI 전문 세션 재사용 통계 등)만 선택적으로 포함합니다.
+- **적용 전후 효과 평가**는 `org.analysis.read` 단독 승인으로 사용할 수 있습니다. [공통 읽기 계약](onboarding/org-coupling.md)에 따라 `kind=impact`로 완료된 프로비저닝 전후의 대기·비용·토큰·재작업·왕복·운영자 개입 지표를 조회합니다. 자료가 없으면 빈 결과를 반환합니다.
 
 ## 새 세션 재현
 

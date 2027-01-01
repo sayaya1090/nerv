@@ -16,6 +16,7 @@ import (
 // PeerWork.SHA is the immutable edit. Head includes any subsequent integration
 // commits. Neither an open PR nor handoff delivery proves release inclusion.
 type PeerPublication struct {
+	Scope         string       `json:"defect_scope,omitempty"`
 	OpenCandidate string       `json:"open_candidate_sha,omitempty"`
 	OpenHead      string       `json:"open_verified_head,omitempty"`
 	OpenPrior     string       `json:"open_prior_head,omitempty"`
@@ -413,6 +414,7 @@ func (g *peerGroup) verifyPeerPublication(ctx context.Context, p *PeerWork) {
 	}
 	pub.Verifier = qa.SeatID
 	source := port.Cell{ID: p.ID, RepoBacked: true, RepoID: p.Repo, BaseSHA: pub.Tip, HeadSHA: pub.Head, Zone: zone.Secure}
+	pub.Scope = defectReviewScope(g.c)
 	if err := s.verifyIsolatedChange(ctx, peerReviewCase(g.c, *p), source, qa, "peer_verify", check); err != nil {
 		pub.Verification = "failed"
 		pub.Blocker = peerFailed

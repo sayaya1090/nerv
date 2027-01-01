@@ -34,6 +34,9 @@ type externalModule struct {
 	guide                            *pluginmanifest.GuideDeclaration
 	// Guarded by settingsMu. A scope revoke never cancels another workspace.
 	calls map[string]map[string]context.CancelFunc
+	// Reads also cover evidence collection and dependent provider work,
+	// outside the per-worker concurrency budget.
+	reads map[string]map[string]context.CancelFunc
 }
 
 func (e *externalModule) verify() error {
@@ -54,6 +57,10 @@ func (e *externalModule) cancel(ws string) {
 		cancel()
 	}
 	delete(e.calls, ws)
+	for _, cancel := range e.reads[ws] {
+		cancel()
+	}
+	delete(e.reads, ws)
 }
 
 // LoadExternal accepts a host-selected pin and immutable release. It does not
@@ -67,7 +74,7 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 	if err != nil {
 		return err
 	}
-	ext := &externalModule{manifest: m, manifestHash: fmt.Sprintf("%x", sha256.Sum256(raw)), wasm: files["server.wasm"], frame: files["frame.html"], guideRaw: files["guide.json"], calls: make(map[string]map[string]context.CancelFunc)}
+	ext := &externalModule{reads: make(map[string]map[string]context.CancelFunc), manifest: m, manifestHash: fmt.Sprintf("%x", sha256.Sum256(raw)), wasm: files["server.wasm"], frame: files["frame.html"], guideRaw: files["guide.json"], calls: make(map[string]map[string]context.CancelFunc)}
 	if len(ext.guideRaw) > 0 {
 		parsedGuide, gErr := pluginmanifest.ParseGuide(m, ext.guideRaw)
 		if gErr != nil {
@@ -84,16 +91,25 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 	ext.registration = rand.Text()
 	id := m.ID
 	prefix := packagePrefix + id + "/"
-	info := PackageInfo{Kind: "external", FallbackTitle: id, APIPath: prefix + "read", DataVersion: m.DataVersion,
+	uiMode := pluginmanifest.UIModeOf(m)
+	info := PackageInfo{Kind: "external", UIMode: uiMode, FallbackTitle: id, APIPath: prefix + "read", DataVersion: m.DataVersion,
 		Scopes: port.PackageScopes{Installation: m.Installation, Execution: "workspace", Settings: "workspace", Data: "workspace"}}
 	d := c.Descriptor{ID: id, StepID: id, Version: version, ContractVersion: 1, Group: "external", LaterPath: "/settings", Modes: []string{c.Workspace}, Permissions: m.Permissions, Provides: []c.Ref{{Capability: id + ".view", Version: version}}, ConfigSchema: c.Schema{Type: "object"}, ExtensionPoints: []string{"settings"},
 		I18n: c.I18n{Title: id + ".title", Summary: id + ".summary", On: id + ".on", Off: id + ".off", Short: id + ".short", What: id + ".what", Define: id + ".define", Workflow: id + ".workflow"}}
-	if len(ext.frame) > 0 {
-		info.Isolation = "iframe"
+	switch uiMode {
+	case pluginmanifest.UIModeHostData:
+		info.Isolation = "host_data"
 		info.Route = "/plugins/" + id
-		info.FramePath = prefix + "frame.html"
 		d.UIExtensionIDs = []string{id + "-ui"}
 		d.ExtensionPoints = []string{"route", "menu"}
+	case pluginmanifest.UIModeDesignSystem, pluginmanifest.UIModeIsolatedIframe:
+		if len(ext.frame) > 0 {
+			info.Isolation = "iframe"
+			info.Route = "/plugins/" + id
+			info.FramePath = prefix + "frame.html"
+			d.UIExtensionIDs = []string{id + "-ui"}
+			d.ExtensionPoints = []string{"route", "menu"}
+		}
 	}
 	if ext.guide != nil {
 		info.GuideEnabled = true
@@ -143,6 +159,7 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 		}
 		release.generation = current.generation
 		ext.calls = current.external.calls
+		ext.reads = current.external.reads
 		current.releases[version] = release
 		s.packages[id] = latestRelease(current.releases)
 		s.notifyCapabilityUpdated(CapabilityUpdated{"capability.updated", 1, "secure", "", ""})
@@ -332,6 +349,34 @@ func (s *Server) commitGuest(ctx context.Context, ns port.PackageNamespace, writ
 	}
 	state.Generation++
 	return store.CommitFeatures(ctx, state)
+}
+
+// trackRead binds a whole projection request to the exact workspace grant.
+// Diagnosis binds the same context to both providers, even between WASI calls.
+func (s *Server) trackRead(r *http.Request, scope port.FeatureScope, p registeredPackage, rev string) (*http.Request, func()) {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	current, v := s.packageAccessLocked(r, scope, p.descriptor.ID)
+	if v == "" || v != rev || current.external != p.external || r.Context().Err() != nil {
+		return nil, nil
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	reads := p.external.reads[scope.Workspace]
+	if reads == nil {
+		reads = map[string]context.CancelFunc{}
+		p.external.reads[scope.Workspace] = reads
+	}
+	key := rand.Text()
+	reads[key] = cancel
+	return r.WithContext(ctx), func() {
+		cancel()
+		s.settingsMu.Lock()
+		delete(reads, key)
+		if len(reads) == 0 && len(p.external.reads[scope.Workspace]) == 0 {
+			delete(p.external.reads, scope.Workspace)
+		}
+		s.settingsMu.Unlock()
+	}
 }
 
 func (s *Server) revokePackage(k approvalKey) {

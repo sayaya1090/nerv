@@ -58,7 +58,13 @@ func (d *CLIDelegate) runProcessWithSession(
 	}
 	if prevNative != "" {
 		var ok bool
-		tryArgv, ok = InjectNativeResumeArg(d.cfg.Harness, baseArgv, prevNative)
+		if d.cfg.profile != nil {
+			if validResumeID(prevNative) {
+				tryArgv, ok = d.cfg.profile.Resume(baseArgv, prevNative)
+			}
+		} else {
+			tryArgv, ok = InjectNativeResumeArg(d.cfg.Harness, baseArgv, prevNative)
+		}
 		if !ok {
 			return port.RunOutput{}, fmt.Errorf("cannot resume bound %s session %q", d.cfg.Harness, sessionID)
 		}
@@ -228,6 +234,9 @@ func (d *CLIDelegate) runProcessInternal(
 		}
 	}
 
+	if effectiveEP.AuthMode == zone.AuthModeManagedCodex {
+		return port.RunOutput{}, errLoginUnsupported
+	}
 	nativeHarnessBin := d.isNativeHarnessBinary(binPath)
 	subscription := effectiveEP.AuthMode == zone.AuthModeOpenCodex
 	if subscription {
@@ -699,7 +708,13 @@ func (d *CLIDelegate) runProcessInternal(
 		return out, completionErr
 	}
 	if strings.TrimSpace(persistentHome) != "" {
-		if nativeID := ExtractNativeSessionID(d.cfg.Harness, stdout.String()); nativeID != "" {
+		var nativeID string
+		if d.cfg.profile != nil {
+			nativeID = d.cfg.profile.SessionID(stdout.String())
+		} else {
+			nativeID = ExtractNativeSessionID(d.cfg.Harness, stdout.String())
+		}
+		if nativeID != "" {
 			writePersistedNativeSessionID(persistentHome, d.cfg.Harness, nativeID, cwd)
 		}
 	}

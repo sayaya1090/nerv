@@ -116,7 +116,7 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 		}
 	}
 	for _, d := range c.Decisions {
-		if !d.Resolved && assessmentRetry(d) && !req.OperatorResume {
+		if !d.Resolved && (assessmentRetry(d) || completionProcessingCard(d)) && !req.OperatorResume {
 			return nil, fmt.Errorf("case %s awaits evidence retry decision %s", c.ID, d.DecisionID)
 		}
 	}
@@ -390,7 +390,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 	prConn port.ExternalConnector,
 	prCreator port.PullRequestCreator,
 	usePR bool,
-	stepCondition string, check *postMergeCheck,
+	stepCondition string, check *postMergeCheck, publication *casePRTarget,
 ) autonomousIntegrationResult {
 	if c.BackMerge != nil {
 		if err := s.pushBackMergeResolution(ctx, c, seat, committedCell, stepID, stepCondition); err != nil {
@@ -415,7 +415,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 				return autonomousIntegrationResult{incompleteMsg: testErr.Error()}
 			}
 		}
-		createdPR, prErr := s.deliverCasePR(ctx, c, seat, sessID, stepID, committedCell, targetBranch, reportText, prConn, prCreator, check)
+		createdPR, prErr := s.publishCasePR(ctx, c, seat, sessID, stepID, committedCell, targetBranch, reportText, prConn, prCreator, publication, check)
 		if prErr != nil {
 			if e := checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell); e != nil {
 				return autonomousIntegrationResult{fatalErr: e}

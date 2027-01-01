@@ -198,6 +198,14 @@ func (s *Service) runIsolatedChange(ctx context.Context, c *caseflow.Case, sourc
 	}
 	if err == nil {
 		err = recheck()
+		if err == nil {
+			fresh, e := s.LoadCase(ctx, c.ID)
+			if e != nil {
+				err = e
+			} else if fresh.ApprovedDefects != c.ApprovedDefects {
+				err = errors.New("검증 중 승인 범위 변경. 독립 검증을 다시 실행하세요")
+			}
+		}
 	}
 	s.recordVerifierTurnOutput(c.Zone, c.ID, task, qa.SeatID, qa.Delegate, c.Zone, id, source.HeadSHA, prompt, out, err, vctx.Err() != nil)
 	return err

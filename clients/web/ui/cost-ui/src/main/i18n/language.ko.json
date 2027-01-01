@@ -1,5 +1,4 @@
 {
-  "cost.orgImpactRefresh": "재평가",
   "cost.cacheHit": "측정된 입력 캐시 적중률",
   "cost.s001": "집계된 실행 비용 및 토큰 기록이 없습니다.",
   "cost.s002": "보안 구역 전체 토큰 비용 및 승인 심사 품질 요약",
@@ -33,15 +32,6 @@
   "cost.s030": "릴리즈별 시간·비용 한도 소진 현황",
   "cost.s031": "개 릴리즈",
   "cost.caseCount": "{0}개 케이스",
-  "cost.orgImpactTitle": "에이전트 구성 변경 전후 비용 효율 요약",
-  "cost.orgImpactOpenSeats": "컴패니언 화면에서 상세 평가 보기",
-  "cost.orgImpactCostPerCase": "완료당 비용 (전 → 후)",
-  "cost.orgImpactTokensPerCase": "완료당 토큰 (전 → 후)",
-  "cost.orgImpactSamples": "비교 표본 (전 / 후)",
-  "cost.orgImpactConfounders": "교란 요인 경고",
-  "cost.orgImpactEmpty": "완료된 에이전트 구성 변경 이력이 없어 전후 비용 비교가 아직 없습니다.",
-  "cost.orgImpactReview": "현행 유지·재배치 재검토 권고",
-  "cost.orgImpactImproved": "비용·효율 개선",
   "cost.periodAll": "전체",
   "cost.period7d": "최근 7일",
   "cost.period30d": "최근 30일",
@@ -52,5 +42,7 @@
   "cost.pagePrev": "이전",
   "cost.pageNext": "다음",
   "cost.pageInfo": "{0} / {1} 페이지 (총 {2}건)",
-  "cost.pageSizeLabel": "표시"
+  "cost.pageSizeLabel": "표시",
+  "cost.noRunsBadge": "기록 없음",
+  "cost.activeSeatsEmpty": "현재 사용 중인 컴패니언이 없습니다."
 }

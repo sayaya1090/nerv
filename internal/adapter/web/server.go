@@ -107,6 +107,7 @@ type caseIdemEntry struct {
 }
 
 type Server struct {
+	servicePolicies  map[serviceScope]*servicePolicy
 	onboarding       *capability.Registry
 	operations       map[port.PackageOperation]string
 	legacyRoutes     map[string]string
@@ -308,6 +309,9 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 	}
 	if svc != nil {
 		svc.SetPluginGuideProvider(s)
+		if cfg.StateDir != "" {
+			svc.WithManagedCodex(delegate.NewManagedCodex(cfg.StateDir))
+		}
 	}
 	return s, nil
 }
@@ -1052,55 +1056,4 @@ func (s *Server) handleTelemetryUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeETagJSON(w, r, proj)
-}
-
-func (s *Server) handleTelemetryOrgCoupling(w http.ResponseWriter, r *http.Request) {
-	z, ok := s.authorizeZoneParam(w, r)
-	if !ok {
-		return
-	}
-	q := r.URL.Query()
-	wsID := strings.TrimSpace(q.Get("workspace_id"))
-	if wsID == "" {
-		wsID = strings.TrimSpace(q.Get("ws"))
-	}
-	var repoIDs []string
-	for _, raw := range q["repo_id"] {
-		for _, part := range strings.Split(raw, ",") {
-			if clean := strings.TrimSpace(part); clean != "" {
-				repoIDs = append(repoIDs, clean)
-			}
-		}
-	}
-	windowDays := 0
-	if rawWin := strings.TrimSpace(q.Get("window_days")); rawWin != "" {
-		n, err := parseNonNegInt(rawWin)
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, "window_days must be a non-negative integer")
-			return
-		}
-		windowDays = n
-	}
-	analyzer, stillAllowed := s.couplingForRequest(w, r, z, wsID)
-	if stillAllowed == nil {
-		return
-	}
-	snap, err := s.svc.ComputeOrgCoupling(r.Context(), app.OrgCouplingQuery{
-		Analyze:     analyzer,
-		Zone:        z,
-		WorkspaceID: wsID,
-		RepoIDs:     repoIDs,
-		WindowDays:  windowDays,
-	})
-	if err != nil {
-		if couplingError(w, err) {
-			return
-		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if !stillAllowed() {
-		return
-	}
-	writeNoStoreJSON(w, http.StatusOK, snap)
 }

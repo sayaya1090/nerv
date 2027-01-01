@@ -408,25 +408,6 @@
       if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
     }
   }
-  async function loadOrgImpact(provisionId, windowDays, onDone) {
-    const cleanZone = String(zone || "secure").trim() || "secure";
-    const params = new URLSearchParams();
-    params.set("zone", cleanZone);
-    if (workspaceID) params.set("workspace_id", String(workspaceID));
-    if (provisionId) params.set("provision_id", String(provisionId).trim());
-    if (windowDays && Number(windowDays) > 0) params.set("window_days", String(Math.round(Number(windowDays))));
-    const current = epoch;
-    try {
-      const res = await request("/api/telemetry/org-impact?" + params.toString(), {method: "GET"});
-      if (current === epoch && typeof onDone === "function") {
-        onDone(JSON.stringify(res || {}));
-      }
-    } catch (err) {
-      if (current === epoch && typeof onDone === "function") {
-        onDone("{}");
-      }
-    }
-  }
   async function diagnoseRoleGaps(judgeZone, onDone) {
     if (!manager) {
       if (typeof onDone === "function") onDone("{}");
@@ -449,24 +430,6 @@
           {level: "success", timeout: 4500}
         );
         if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
-      }
-    } catch (err) {
-      if (current === epoch) {
-        fail(err);
-        if (typeof onDone === "function") onDone("{}");
-      }
-    }
-  }
-  async function diagnoseOrgOptimization(bodyJson, onDone) {
-    const current = epoch;
-    try {
-      const res = await request("/api/org-optimization/diagnose", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: String(bodyJson || "{}")
-      });
-      if (current === epoch && typeof onDone === "function") {
-        onDone(JSON.stringify(res || {}));
       }
     } catch (err) {
       if (current === epoch) {

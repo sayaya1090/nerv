@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/app"
-	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 	"github.com/sayaya1090/nerv/sdk/pluginmanifest"
 )
@@ -146,30 +145,20 @@ func couplingError(w http.ResponseWriter, err error) bool {
 	return true
 }
 
-func (s *Server) couplingForRequest(w http.ResponseWriter, r *http.Request, z zone.Zone, ws string) (app.OrgPairAnalyzer, func() bool) {
-	if z != zone.Secure || ws == "" {
+func (s *Server) couplingValid(w http.ResponseWriter, r *http.Request, scope port.FeatureScope, p registeredPackage, rev string) bool {
+	current, revision := s.packageAccess(r, scope, p.descriptor.ID)
+	if current.external != p.external || revision != rev || r.Context().Err() != nil || !s.executionAllowed(scope.Zone, scope.Workspace, port.RepositoryAccess) {
 		couplingError(w, app.ErrCapabilityDenied)
-		return nil, nil
+		return false
 	}
-	scope := port.FeatureScope{Node: s.settingsNode(), Zone: z, Workspace: ws}
-	p, rev := s.couplingProvider(r, scope)
-	if rev == "" || p.external == nil || !s.executionAllowed(z, ws, port.RepositoryAccess) {
-		couplingError(w, app.ErrCapabilityDenied)
-		return nil, nil
-	}
-	// Diagnosis can run a judge after analysis. Recheck before returning its result.
-	return s.couplingAnalyzer(r, scope, p, rev), func() bool {
-		current, revision := s.packageAccess(r, scope, p.descriptor.ID)
-		if current.external != p.external || revision != rev || !s.executionAllowed(z, ws, port.RepositoryAccess) {
-			couplingError(w, app.ErrCapabilityDenied)
-			return false
-		}
-		return true
-	}
+	return true
 }
 
 func (s *Server) couplingAnalyzer(r *http.Request, scope port.FeatureScope, p registeredPackage, rev string) app.OrgPairAnalyzer {
 	return func(ctx context.Context, domains []app.OrgDomainSummary) ([]app.OrgCouplingPair, error) {
+		if ctx.Err() != nil {
+			return nil, app.ErrCapabilityDenied
+		}
 		sorted := slices.Clone(domains)
 		slices.SortFunc(sorted, func(a, b app.OrgDomainSummary) int { return strings.Compare(a.DomainID, b.DomainID) })
 		projection, refs := projectCoupling(sorted)
@@ -203,6 +192,12 @@ func (s *Server) serveCouplingFrameData(w http.ResponseWriter, r *http.Request, 
 		couplingError(w, app.ErrCapabilityDenied)
 		return
 	}
+	r, finish := s.trackRead(r, scope, p, rev)
+	if finish == nil {
+		couplingError(w, app.ErrCapabilityDenied)
+		return
+	}
+	defer finish()
 	snap, err := s.svc.ComputeOrgCoupling(r.Context(), app.OrgCouplingQuery{Zone: scope.Zone, WorkspaceID: scope.Workspace, Analyze: s.couplingAnalyzer(r, scope, p, rev)})
 	if err != nil {
 		if !couplingError(w, err) {
@@ -216,6 +211,9 @@ func (s *Server) serveCouplingFrameData(w http.ResponseWriter, r *http.Request, 
 	}
 	for i := range snap.CouplingPairs {
 		snap.CouplingPairs[i].CaseRefs = nil
+	}
+	if !s.couplingValid(w, r, scope, p, rev) {
+		return
 	}
 	writeNoStoreJSON(w, 200, map[string]any{"aggregation_version": snap.AggregationVersion, "confirmed_case_samples": snap.ConfirmedCaseSamples, "domains": domains, "coupling_pairs": snap.CouplingPairs})
 }

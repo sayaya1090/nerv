@@ -113,6 +113,9 @@ func (s *Service) checkConsultationTarget(ctx context.Context, c *caseflow.Case,
 				return err
 			}
 			if requireResult && waitingOnMilestones(m) {
+				if !milestonesPassed(rel, m) {
+					return fmt.Errorf("%w: %s", ErrInvalidReleaseState, prerequisiteReason(rel, m))
+				}
 				return fmt.Errorf("%s · %s · %s", m.VerificationHold.Reason, m.VerificationHold.Needed, m.VerificationHold.Resume)
 			}
 			if requireResult && m.Status != delivery.MilestonePassed && m.Status != delivery.MilestoneFailed {

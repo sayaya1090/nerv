@@ -8,6 +8,7 @@
   let visitedPanels, deferEditingPanel, panelDeferred;
   let livePanelMotion = false;
   let panelPrevRects = new Map();
+  let panelPrevHeights = new Map();
   let panelEntering = new Set();
   let panelUpdated = new Set();
   let panelMoved = new Set();
@@ -105,8 +106,9 @@
     });
   }
   const activeHeightAnims = new WeakMap();
+  const activeHeightElements = new Set();
   const activeLeavingItems = new Map();
-  const SECTION_HEIGHT_SELECTOR = ".dash-box, [data-shell-region], .panel, md-outlined-card, details, .workload-deck, [data-smooth-height]";
+  const SECTION_HEIGHT_SELECTOR = ".dash-box, [data-shell-region], .panel, md-outlined-card, details, .workload-deck, [data-smooth-height], .flow-panel, .card, .subcard, .cost-section, .cost-results, .cost-org-impact-body, .work-list, .work-viz-band, .case-detail-section, .case-detail-sidebar, .case-sidebar-card, .case-stage-timeline-panel, .case-inline-decision-card, .archived-cases-panel, .archived-case-list, .rel-card, .rel-stage-panel, .inbox-card, .inbox-drawer-body, .inbox-drawer-list, .agents-results, .hub-list, .settings-section";
   const ANIMATABLE_ITEM_SELECTOR = ".dash-row, .work-row, .kcard, .inbox-card, .inbox-drawer-card, .rel-card, .rel-milestone-row, .workload-kcard, [data-motion-item]";
   const MIN_HEIGHT_DELTA = 4;
   const SECTION_HEIGHT_EASING = "var(--nerv-ease-emphasized, cubic-bezier(0.22, 1, 0.36, 1))";
@@ -116,8 +118,38 @@
     return el.matches(SECTION_HEIGHT_SELECTOR);
   }
 
+  function hasAnimatingHeightAncestor(el, extraSet = null) {
+    let cur = el && el.parentElement;
+    while (cur && cur.nodeType === 1) {
+      if (activeHeightAnims.has(cur) || (extraSet && extraSet.has(cur))) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function captureSectionHeights(rootEl, targetMap) {
+    if (!rootEl || !targetMap || typeof rootEl.querySelectorAll !== "function") return;
+    if (isHeightAnimatableSection(rootEl) && rootEl.isConnected && typeof rootEl.getBoundingClientRect === "function") {
+      const h = rootEl.getBoundingClientRect().height;
+      if (h > 0) targetMap.set(rootEl, h);
+    }
+    for (const el of rootEl.querySelectorAll(SECTION_HEIGHT_SELECTOR)) {
+      if (!el || !el.isConnected || typeof el.getBoundingClientRect !== "function") continue;
+      if (el.hidden || el.hasAttribute("hidden")) continue;
+      const h = el.getBoundingClientRect().height;
+      if (h > 0) targetMap.set(el, h);
+    }
+  }
+
+  function clearHeightAnimations() {
+    for (const el of Array.from(activeHeightElements)) {
+      cleanupHeightAnimation(el, false);
+    }
+  }
+
   function cleanupHeightAnimation(el, runCallback = false) {
     if (!el) return;
+    activeHeightElements.delete(el);
     const state = activeHeightAnims.get(el);
     if (state) {
       if (state.timer) clearTimeout(state.timer);
@@ -191,6 +223,7 @@
       finish();
     };
     const timer = setTimeout(finish, durationMs + 80);
+    activeHeightElements.add(el);
     activeHeightAnims.set(el, { timer, onEnd, onComplete, targetH: endH });
     if (typeof el.addEventListener === "function") {
       el.addEventListener("transitionend", onEnd);
@@ -666,8 +699,23 @@
       }
     }
     const shouldAnimateMetrics = Boolean(livePanelMotion);
+    if (livePanelMotion && panelPrevHeights.size > 0 && !isReducedMotion()) {
+      const animatedThisCommit = new Set();
+      for (const [el, prevH] of panelPrevHeights) {
+        if (!el || !el.isConnected || activeHeightAnims.has(el)) continue;
+        if (hasAnimatingHeightAncestor(el, animatedThisCommit)) continue;
+        if (typeof el.getBoundingClientRect !== "function") continue;
+        const nextH = el.getBoundingClientRect().height;
+        if (prevH > 0 && nextH > 0 && Math.abs(nextH - prevH) >= MIN_HEIGHT_DELTA) {
+          if (animateSectionHeight(el, prevH, nextH)) {
+            animatedThisCommit.add(el);
+          }
+        }
+      }
+    }
     livePanelMotion = false;
     panelPrevRects = new Map();
+    panelPrevHeights = new Map();
     panelEntering = new Set();
     panelUpdated = new Set();
     panelMoved = new Set();
@@ -911,6 +959,7 @@
   }
   function runPageCleanups() {
     panelMotionCancel$?.next();
+    clearHeightAnimations();
     clearLeavingPanels();
     clearLeavingItems();
     for (const panel of panels.values()) dispose(panel.cleanups);

@@ -156,15 +156,20 @@ func (s *Service) resolveAndVerifyReleaseCandidate(ctx context.Context, rel deli
 // ScriptMilestoneReceipt is an optional JSON receipt written by a detached script milestone
 // to NERV_RECEIPT_PATH so completion survives parent server restarts.
 type ScriptMilestoneReceipt struct {
-	ReleaseID    string `json:"release_id"`
-	MilestoneID  string `json:"milestone_id"`
-	CandidateSHA string `json:"candidate_sha,omitempty"`
-	Status       string `json:"status"` // "passed" | "failed"
-	Summary      string `json:"summary,omitempty"`
-	Error        string `json:"error,omitempty"`
-	Output       string `json:"output,omitempty"`
-	LogTail      string `json:"log_tail,omitempty"`
-	CompletedAt  string `json:"completed_at,omitempty"`
+	Head         string           `json:"sha,omitempty"`
+	RolledBack   bool             `json:"rolled_back,omitempty"`
+	DryRun       bool             `json:"dry_run,omitempty"`
+	BackupDigest string           `json:"backup_manifest_sha256,omitempty"`
+	Deploy       *selfDeploySteps `json:"self_deploy,omitempty"`
+	ReleaseID    string           `json:"release_id"`
+	MilestoneID  string           `json:"milestone_id"`
+	CandidateSHA string           `json:"candidate_sha,omitempty"`
+	Status       string           `json:"status"` // "passed" | "failed"
+	Summary      string           `json:"summary,omitempty"`
+	Error        string           `json:"error,omitempty"`
+	Output       string           `json:"output,omitempty"`
+	LogTail      string           `json:"log_tail,omitempty"`
+	CompletedAt  string           `json:"completed_at,omitempty"`
 }
 
 func (s *Service) scriptReceiptsDir() string {
@@ -499,7 +504,7 @@ func (s *Service) ReconcileScriptReceipt(ctx context.Context, releaseID, milesto
 	if outVal := strings.TrimSpace(firstNonEmptyString(rcpt.Output, rcpt.LogTail)); outVal != "" {
 		evs = append(evs, delivery.TestEvidence{Name: "output", Value: outVal})
 	}
-	updated, err := s.recordScriptResult(ctx, releaseID, milestoneID, status, strings.TrimSpace(rcpt.CandidateSHA), evs, true)
+	updated, err := s.recordScriptResult(ctx, releaseID, milestoneID, status, strings.TrimSpace(rcpt.CandidateSHA), evs, &rcpt)
 	if err != nil {
 		return delivery.Release{}, false, err
 	}
@@ -582,10 +587,16 @@ func (s *Service) ReconcileAllScriptReceipts(ctx context.Context) ([]delivery.Re
 }
 
 func (s *Service) recordScriptMilestoneState(ctx context.Context, releaseID, milestoneID string, status delivery.MilestoneStatus, verifiedSHA string, evidence []delivery.TestEvidence) (delivery.Release, error) {
-	return s.recordScriptResult(ctx, releaseID, milestoneID, status, verifiedSHA, evidence, false)
+	return s.recordScriptResult(ctx, releaseID, milestoneID, status, verifiedSHA, evidence, nil)
 }
 
-func (s *Service) recordScriptResult(ctx context.Context, releaseID, milestoneID string, status delivery.MilestoneStatus, verifiedSHA string, evidence []delivery.TestEvidence, receipt bool) (delivery.Release, error) {
+func (s *Service) recordScriptResult(ctx context.Context, releaseID, milestoneID string, status delivery.MilestoneStatus, verifiedSHA string, evidence []delivery.TestEvidence, receipt *ScriptMilestoneReceipt) (delivery.Release, error) {
+	var wake *delivery.Release
+	defer func() {
+		if wake != nil {
+			s.wakeVerificationWaiters(ctx, *wake, milestoneID)
+		}
+	}()
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
 
@@ -613,7 +624,7 @@ func (s *Service) recordScriptResult(ctx context.Context, releaseID, milestoneID
 		}
 		// A delayed receipt must not resurrect a reset plan or overwrite a
 		// result already reconciled by another polling path.
-		if receipt && (rel.TestSchedule[mIdx].Status != delivery.MilestoneRunning || rel.TestSchedule[mIdx].Script == "") {
+		if receipt != nil && (rel.TestSchedule[mIdx].Status != delivery.MilestoneRunning || rel.TestSchedule[mIdx].Script == "") {
 			return delivery.Release{}, ErrInvalidReleaseState
 		}
 		if !strings.EqualFold(rel.Deployment.CandidateSHA, verifiedSHA) {
@@ -625,14 +636,23 @@ func (s *Service) recordScriptResult(ctx context.Context, releaseID, milestoneID
 				return delivery.Release{}, errors.New("script result belongs to a different candidate")
 			}
 		}
-		rel.TestSchedule[mIdx].Status = status
-		rel.TestSchedule[mIdx].Evidence = evidence
-		if status == delivery.MilestonePassed {
+		m := &rel.TestSchedule[mIdx]
+		m.Evidence = evidence
+		if receipt != nil && status == delivery.MilestonePassed && selfDeployment(rel, *m) && (receipt.RolledBack || receipt.DryRun || receipt.Error != "" || receipt.Head != "" && receipt.Head != verifiedSHA) {
+			m.Evidence = append(m.Evidence, delivery.TestEvidence{Name: "self-deploy", Value: "배포 성공 확인 불가 · 롤백, 모의 실행, 오류 또는 HEAD 불일치 확인"})
+			m.Status = delivery.MilestoneFailed
+		} else {
+			m.Status = status
+		}
+		if m.Status == delivery.MilestonePassed {
 			rel.TestSchedule[mIdx].VerifiedSHA = verifiedSHA
 			rel.TestSchedule[mIdx].CompletedAt = time.Now().UTC().Format(time.RFC3339)
 		} else {
 			rel.TestSchedule[mIdx].VerifiedSHA = ""
 			rel.TestSchedule[mIdx].CompletedAt = ""
+		}
+		if selfDeployment(rel, *m) {
+			recordDeploymentChecks(rel, m, receipt)
 		}
 		rel.State = delivery.ReleaseTesting
 		b, err := json.Marshal(rel)
@@ -652,6 +672,9 @@ func (s *Service) recordScriptResult(ctx context.Context, releaseID, milestoneID
 			return delivery.Release{}, appErr
 		}
 		_, _ = s.publishReleaseDeliverable(ctx, rel)
+		if m.Status == delivery.MilestonePassed {
+			wake = &rel
+		}
 		return rel, nil
 	}
 	return delivery.Release{}, port.ErrLedgerSeqConflict

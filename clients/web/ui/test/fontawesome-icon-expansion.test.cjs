@@ -88,7 +88,7 @@ test('CASE-NERV-1401: Font Awesome Sharp icons are wired through single registry
   assert.match(milestoneJava, /Icons\.COMPASS_DRAFTING/);
   assert.match(milestoneJava, /Icons\.THUMBTACK/);
   assert.match(milestoneJava, /Icons\.BUG/);
-  assert.match(costJava, /Icons\.slot\(refreshBtn,\s*"icon",\s*Icons\.ARROWS_ROTATE\)/);
+  assert.match(costJava, /Icons\.slot\(searchField,\s*"leading-icon",\s*Icons\.MAGNIFYING_GLASS\)/);
   assert.match(seatsJava, /Icons\.inline\(metaSum,\s*Icons\.GEARS/);
   assert.match(hubJava, /Icons\.inline\(derivedChip,\s*Icons\.CODE_BRANCH/);
   assert.match(settingsCapJs, /arrows-rotate/);

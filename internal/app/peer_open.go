@@ -13,6 +13,10 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+func reviewedPeerTransition(receipt *PeerPublication, number int, prior, head string) bool {
+	return receipt != nil && receipt.PR == number && receipt.OpenPrior == prior && receipt.OpenHead == head && receipt.Verification == "passed" && receipt.ReviewRun != "" && receipt.OpenCandidate != ""
+}
+
 // Only an initial, unnumbered publication may discover another open link.
 func openPeerLink(ctx context.Context, c *caseflow.Case, conn port.ExternalConnector, branch string, number int, receipt *PeerPublication) (caseflow.CasePullRequest, error) {
 	var found caseflow.CasePullRequest
@@ -27,7 +31,7 @@ func openPeerLink(ctx context.Context, c *caseflow.Case, conn port.ExternalConne
 		if pr.HeadSHA != link.HeadSHA {
 			// A successful push may have lost its response or ledger write.
 			// Accept only the exact reviewed transition, never a newer tip.
-			if receipt == nil || receipt.PR != number || receipt.OpenPrior != link.HeadSHA || receipt.OpenHead != pr.HeadSHA || receipt.Verification != "passed" || receipt.ReviewRun == "" || receipt.OpenCandidate == "" {
+			if !reviewedPeerTransition(receipt, number, link.HeadSHA, pr.HeadSHA) {
 				return found, fmt.Errorf("%s", peerMismatch)
 			}
 			link.HeadSHA = pr.HeadSHA
@@ -110,7 +114,7 @@ func (s *Service) reviewOpenIntegration(ctx context.Context, c *caseflow.Case, e
 	if e = check(); e != nil {
 		return nil, e
 	}
-	if pub.OpenCandidate == tip && pub.OpenHead == w.HeadSHA && pub.ReviewRun != "" && pub.Verifier == qa.SeatID && (pub.OpenPrior == link.HeadSHA || pub.OpenHead == link.HeadSHA) {
+	if pub.Scope == defectReviewScope(c) && pub.OpenCandidate == tip && pub.OpenHead == w.HeadSHA && pub.ReviewRun != "" && pub.Verifier == qa.SeatID && (pub.OpenPrior == link.HeadSHA || pub.OpenHead == link.HeadSHA) {
 		if pub.Verification == "passed" {
 			return events, nil
 		}
@@ -118,6 +122,7 @@ func (s *Service) reviewOpenIntegration(ctx context.Context, c *caseflow.Case, e
 			return nil, fmt.Errorf("%s", peerFailed)
 		}
 	}
+	pub.Scope = defectReviewScope(c)
 	pub.OpenCandidate, pub.OpenHead, pub.OpenPrior = tip, w.HeadSHA, link.HeadSHA
 	pub.Verifier, pub.ReviewRun = qa.SeatID, ""
 	verdict := s.runIsolatedChange(ctx, peerReviewCase(c, p), w, qa, "peer_verify", check, &pub.ReviewRun)

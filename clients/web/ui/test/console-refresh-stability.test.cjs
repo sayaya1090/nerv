@@ -40,7 +40,7 @@ test('All 6 audited console modules strip volatile timestamps from panel cache k
 
   const cost = read('cost-ui/src/main/java/dev/sayaya/nerv/cost/Cost.java');
   assert.match(cost, /panel\("summary",[\s\S]*?stripVolatileTimestamps\(aq\),\s*stripVolatileTimestamps\(cache\)/);
-  assert.match(cost, /panel\("orgImpactSummary",\s*\(\)\s*->\s*renderOrgImpactSummaryPanel\(impactScope\),\s*impactScope\);/);
+  assert.doesNotMatch(cost, /orgImpactSummary|renderOrgImpactSummaryPanel/, 'CASE-NERV-1559: org-impact summary must not live in core Cost.java');
   assert.match(cost, /panelAt\(grid,\s*cKey,[\s\S]*?stripVolatileTimestamps\(s\)\)/);
   assert.match(cost, /"cost-case\/"\s*\+\s*cid/);
   assert.doesNotMatch(cost, /host\.innerHTML\s*=\s*"";/, 'Cost results must patch per item/section instead of wiping host.innerHTML');

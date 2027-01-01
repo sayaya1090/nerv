@@ -25,6 +25,8 @@ var DefaultHarnesses = []string{"magi", "agy", "claude", "codex", "opencode"}
 
 // Options configures execution-engine or read-only consult assembly for `cmd/nerv` and `cmd/nerv-web`.
 type Options struct {
+	// RuntimeSlots explicitly binds managed names. A nil entry blocks fallback.
+	RuntimeSlots         map[string]func(*delegate.RuntimeSlot)
 	workerChanged        func(zone.Zone, string, string, bool)
 	workerStateChanged   func(zone.Zone, string, string, string, string)
 	WorkerContext        context.Context // lifetime of the web server; nil for standalone CLI calls
@@ -119,6 +121,11 @@ func BuildDelegates(opts Options, cfg *config.Config, primaryRepo string, extraR
 			}
 		}
 	}
+	for k := range opts.RuntimeSlots {
+		if !slices.Contains(names, k) {
+			names = append(names, k)
+		}
+	}
 	slices.Sort(names)
 
 	isolateSecNet := false
@@ -134,7 +141,30 @@ func BuildDelegates(opts Options, cfg *config.Config, primaryRepo string, extraR
 			dp = cfg.Delegates[name]
 		}
 		var adapter port.DelegateAdapter
-		if strings.EqualFold(strings.TrimSpace(dp.Protocol), "a2a") || strings.TrimSpace(dp.A2AURL) != "" {
+		cliCfg := delegate.Config{
+			Harness:                name,
+			WorkerContext:          opts.WorkerContext,
+			WorkerChanged:          opts.workerChanged,
+			WorkerDirectoryChanged: opts.workerStateChanged,
+			BinaryOverride:         dp.Binary,
+			Model:                  dp.Model,
+			ModelFamilyOverride:    dp.ModelFamily,
+			Endpoints:              epMap,
+			RepoRoot:               primaryRepo,
+			ExtraRepoRoots:         slices.Clone(extraRepos),
+			StateRoot:              opts.StateDir,
+			DisableOSSandbox:       opts.DisableOSSandbox,
+			IsolateSecureNetwork:   isolateSecNet,
+		}
+		if register, managed := opts.RuntimeSlots[name]; managed || managedProfile(dp) {
+			slot := delegate.NewRuntimeSlot(cliCfg)
+			if register != nil {
+				register(slot)
+			} else if !managed && strings.EqualFold(strings.TrimSpace(dp.Protocol), "agentruntime@1") {
+				loadRuntime(slot, opts.StateDir, dp.RuntimePin)
+			}
+			adapter = slot
+		} else if strings.EqualFold(strings.TrimSpace(dp.Protocol), "a2a") || strings.TrimSpace(dp.A2AURL) != "" {
 			adapter = delegate.NewA2ADelegate(delegate.A2AConfig{
 				Name:        name,
 				BaseURL:     dp.A2AURL,
@@ -143,21 +173,7 @@ func BuildDelegates(opts Options, cfg *config.Config, primaryRepo string, extraR
 				ModelFamily: dp.ModelFamily,
 			})
 		} else {
-			adapter = delegate.NewCLIDelegate(delegate.Config{
-				Harness:                name,
-				WorkerContext:          opts.WorkerContext,
-				WorkerChanged:          opts.workerChanged,
-				WorkerDirectoryChanged: opts.workerStateChanged,
-				BinaryOverride:         dp.Binary,
-				Model:                  dp.Model,
-				ModelFamilyOverride:    dp.ModelFamily,
-				Endpoints:              epMap,
-				RepoRoot:               primaryRepo,
-				ExtraRepoRoots:         slices.Clone(extraRepos),
-				StateRoot:              opts.StateDir,
-				DisableOSSandbox:       opts.DisableOSSandbox,
-				IsolateSecureNetwork:   isolateSecNet,
-			})
+			adapter = delegate.NewCLIDelegate(cliCfg)
 		}
 		if opts.ConsultOnly {
 			adapter = delegate.NewConsultOnlyDelegate(adapter)
@@ -178,7 +194,7 @@ func ValidateRuntimeOptions(opts Options, cfg *config.Config) error {
 		if err := ep.ValidateOpenCodex(); err != nil {
 			return err
 		}
-		if ep.AuthMode == zone.AuthModeOpenCodex {
+		if ep.OpenSubscription() {
 			dp := cfg.Delegates["codex"]
 			if opts.DisableOSSandbox || strings.EqualFold(strings.TrimSpace(dp.Protocol), "a2a") || dp.A2AURL != "" {
 				return fmt.Errorf("codex_auth_unsupported: open 구독은 OS 샌드박스가 활성화된 로컬 Codex 앱 서버가 필요합니다. 별도 Responses 프로필을 사용할 수 있습니다")
@@ -316,7 +332,7 @@ func buildJudgesFromConfig(cfg *config.Config, opts Options) (map[zone.Zone]port
 					}
 				}
 				isolateSecNet := zone.NormalizeDeploymentTier(cfg.DeploymentTier).ForbidsOpenZone()
-				d := delegate.NewCLIDelegate(delegate.Config{
+				judgeConfig := delegate.Config{
 					Harness:              harness,
 					WorkerContext:        opts.WorkerContext,
 					BinaryOverride:       binOverride,
@@ -326,7 +342,21 @@ func buildJudgesFromConfig(cfg *config.Config, opts Options) (map[zone.Zone]port
 					StateRoot:            opts.StateDir,
 					DisableOSSandbox:     opts.DisableOSSandbox,
 					IsolateSecureNetwork: isolateSecNet,
-				})
+				}
+				var d interface {
+					Consult(context.Context, port.ConsultRequest) (port.RunOutput, error)
+					CloseWorkers()
+				}
+				dp := cfg.Delegates[harness]
+				if _, injected := opts.RuntimeSlots[harness]; injected || managedProfile(dp) {
+					slot := delegate.NewRuntimeSlot(judgeConfig)
+					if !injected && strings.EqualFold(strings.TrimSpace(dp.Protocol), "agentruntime@1") {
+						loadRuntime(slot, opts.StateDir, dp.RuntimePin)
+					}
+					d = slot
+				} else {
+					d = delegate.NewCLIDelegate(judgeConfig)
+				}
 				// Both cmd.Dir and Codex -C use this path. A relative -C would
 				// resolve the cell a second time inside the child process.
 				judgeCell, err := filepath.Abs(filepath.Join(opts.StateDir, "judge-cells", string(jp.Zone)))
@@ -481,7 +511,7 @@ func wireMagiStats(svc *app.Service, opts Options, cfg *config.Config) {
 	}
 	if cfg != nil {
 		dp := cfg.Delegates["magi"]
-		if strings.EqualFold(strings.TrimSpace(dp.Protocol), "a2a") || strings.TrimSpace(dp.A2AURL) != "" {
+		if _, managed := opts.RuntimeSlots["magi"]; managed || managedProfile(dp) || strings.EqualFold(strings.TrimSpace(dp.Protocol), "a2a") || strings.TrimSpace(dp.A2AURL) != "" {
 			return
 		}
 	}

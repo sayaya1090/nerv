@@ -17,12 +17,12 @@ public final class HostCostGateway implements CostGateway {
     }
 
     @Override
-    public void loadOrgImpact(String workspaceId, int windowDays, Host.JsonCallback onDone) {
-        Host.loadOrgImpact(workspaceId, windowDays, onDone);
+    public String sortCompanionIds(String zone, String workspaceId, String seatIdsJson) {
+        return Host.sortCompanionIds(zone, workspaceId, seatIdsJson);
     }
 
     @Override
-    public String sortCompanionIds(String zone, String workspaceId, String seatIdsJson) {
-        return Host.sortCompanionIds(zone, workspaceId, seatIdsJson);
+    public void animateHeightChange(elemental2.dom.HTMLElement el, Host.CleanupCallback mutate) {
+        Host.animateHeightChange(el, mutate);
     }
 }

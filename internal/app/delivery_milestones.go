@@ -654,6 +654,12 @@ func (s *Service) UpdateReleaseMilestoneMeta(ctx context.Context, releaseID, mil
 	if strings.TrimSpace(actorID) == "" {
 		actorID = "local"
 	}
+	var wake *delivery.Release
+	defer func() {
+		if wake != nil {
+			s.wakeVerificationWaiters(ctx, *wake, milestoneID)
+		}
+	}()
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
 
@@ -713,6 +719,9 @@ func (s *Service) UpdateReleaseMilestoneMeta(ctx context.Context, releaseID, mil
 			return delivery.Release{}, appErr
 		}
 		_, _ = s.publishReleaseDeliverable(ctx, rel)
+		if patch.Checklist != nil {
+			wake = &rel
+		}
 		return rel, nil
 	}
 	return delivery.Release{}, port.ErrLedgerSeqConflict

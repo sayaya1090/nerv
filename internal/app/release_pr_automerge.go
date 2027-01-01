@@ -295,6 +295,11 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 					return port.GitHubPRMergeResult{}, delivery.ErrPRHeadSHAMismatch
 				}
 			}
+			if req.automatic {
+				if err := s.checkTransferredPR(ctx, releaseID, pr); err != nil {
+					return port.GitHubPRMergeResult{}, err
+				}
+			}
 			if err := s.recheckUnpublishedPlan(ctx, rel); err != nil {
 				return port.GitHubPRMergeResult{}, err
 			}

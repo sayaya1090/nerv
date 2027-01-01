@@ -310,15 +310,22 @@ final class CaseDetailPanel {
         }
         HTMLElement ctaBarHost = (HTMLElement) detailCard.querySelector("#case-primary-cta-bar");
         boolean isArchived = bool(row, "archived");
+        boolean isAborted = bool(row, "aborted");
         boolean canTriggerSolve = Cases.currentGateway.canOperate()
                 && str(row, "parent_case").isEmpty()
-                && !"closed".equals(state)
-                && !bool(row, "aborted");
+                && (!"closed".equals(state) || isAborted);
         boolean headerHasPrimarySolve = openDecisionIds.isEmpty()
-                && !"cell_running".equals(state)
-                && !"downhill".equals(state)
-                && !"verified".equals(state)
+                && (isAborted || (!"cell_running".equals(state)
+                        && !"downhill".equals(state)
+                        && !"verified".equals(state)))
                 && canTriggerSolve;
+        Runnable triggerPrimarySolve = () -> {
+            if (activeSolveTrigger != null) {
+                activeSolveTrigger.run();
+            } else {
+                Cases.currentGateway.solveCase(id, str(row, "assigned_seat"), str(row, "assigned_session"), "", "", false, jsonStr -> {});
+            }
+        };
         if (ctaBarHost != null) {
             panelAt(ctaBarHost, "primary-cta", panelRoot -> {
                 HTMLElement actionsWrap = add(panelRoot, "div", "");
@@ -330,10 +337,10 @@ final class CaseDetailPanel {
                             }, true, Icons.BELL_EXCLAMATION, false);
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.openInbox", "수신함에서 결정하기"),
                             () -> Cases.currentGateway.go("/inbox"), false, Icons.INBOX, false);
-                } else if ("cell_running".equals(state) || "downhill".equals(state)) {
+                } else if (!isAborted && ("cell_running".equals(state) || "downhill".equals(state))) {
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.viewRuns", "실시간 실행 보기"),
                             () -> selectTab(id, "runs", true, true), true, Icons.BOLT, false);
-                } else if ("verified".equals(state)) {
+                } else if (!isAborted && "verified".equals(state)) {
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.openReleases", "릴리즈로 이동"),
                             () -> Cases.currentGateway.go("/releases"), true, Icons.ROCKET_SOLID, false);
                     if (!isArchived && (Cases.currentGateway.canManage() || Cases.currentGateway.canOperate())) {
@@ -341,22 +348,20 @@ final class CaseDetailPanel {
                                 () -> Cases.currentGateway.archiveCase(id, true), false, Icons.BOX_ARCHIVE, false);
                     }
                 } else if (headerHasPrimarySolve) {
-                    HTMLElement headerSolveBtn = actionWithIcon(actionsWrap, Labels.t("cases.solveBtnShort", "수행 맡기기"),
-                            () -> {
-                                if (activeSolveTrigger != null) {
-                                    activeSolveTrigger.run();
-                                } else {
-                                    Cases.currentGateway.solveCase(id, str(row, "assigned_seat"), str(row, "assigned_session"), "", "", false, jsonStr -> {});
-                                }
-                            }, true, Icons.ROCKET_SOLID, false);
+                    String solveLabel = isAborted
+                            ? Labels.t("cases.solveRerunBtn", "다시 수행")
+                            : Labels.t("cases.solveBtnShort", "수행 맡기기");
+                    HTMLElement headerSolveBtn = actionWithIcon(actionsWrap, solveLabel,
+                            triggerPrimarySolve, true, Icons.ROCKET_SOLID, false);
                     headerSolveBtn.id = "solve-case-btn";
                     headerSolveBtn.setAttribute("data-solve-trigger", "header");
+                    if (isAborted) headerSolveBtn.setAttribute("data-solve-resume", "true");
                     headerSolveBtn.setAttribute("title", Labels.t("cases.solveBtn", "컴패니언에게 끝까지 수행 맡기기"));
                 } else {
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.startRun", "수행 탭 열기"),
                             () -> selectTab(id, "runs", true, true), true, Icons.BOLT, false);
                 }
-            }, id, state, openDecisionIds.size(), isArchived, headerHasPrimarySolve);
+            }, id, state, isAborted, openDecisionIds.size(), isArchived, headerHasPrimarySolve);
         }
         JSONArray linked = new JSONArray();
         for (JSONValue value : values(payload, "issues")) {
@@ -417,8 +422,9 @@ final class CaseDetailPanel {
             boolean hideSticky = !openDecisionIds.isEmpty();
             if (hideSticky) mobileStickyBar.setAttribute("hidden", "");
             else mobileStickyBar.removeAttribute("hidden");
-            panelAt(mobileStickyBar, "mobile-sticky", panelRoot -> renderMobileStickyActions(panelRoot, id, state, openDecisionIds, active, finalized),
-                    id, state, openDecisionIds.size(), active.size(), finalized);
+            panelAt(mobileStickyBar, "mobile-sticky",
+                    panelRoot -> renderMobileStickyActions(panelRoot, id, state, openDecisionIds, active, finalized, isAborted, headerHasPrimarySolve),
+                    id, state, isAborted, openDecisionIds.size(), active.size(), finalized, headerHasPrimarySolve);
         }
         if (feedParent != null) {
             outputRenderer.renderAgentOutputFeed(feedParent, Cases.currentGateway.canOperate() && !finalized ? active : new ArrayList<>(), recent);
@@ -728,13 +734,13 @@ final class CaseDetailPanel {
         }
     }
 
-    private void renderMobileStickyActions(HTMLElement holder, String id, String state, List<String> openDecisionIds, List<JSONValue> activeRuns, boolean finalized) {
+    private void renderMobileStickyActions(HTMLElement holder, String id, String state, List<String> openDecisionIds, List<JSONValue> activeRuns, boolean finalized, boolean isAborted, boolean headerHasPrimarySolve) {
         if (!openDecisionIds.isEmpty()) {
             // Header actionsWrap already surfaces inline decision + inbox CTA; avoid duplicate stacked decide CTA on mobile.
             holder.setAttribute("hidden", "");
             return;
         }
-        if (("cell_running".equals(state) || "downhill".equals(state) || !activeRuns.isEmpty()) && !finalized) {
+        if (!isAborted && ("cell_running".equals(state) || "downhill".equals(state) || !activeRuns.isEmpty()) && !finalized) {
             actionWithIcon(holder, Labels.t("cases.cta.viewRuns", "실시간 실행 보기"),
                     () -> selectTab(id, "runs", true, true), true, Icons.BOLT, false);
             if (!activeRuns.isEmpty() && (Cases.currentGateway.canOperate() || Cases.currentGateway.canManage())) {
@@ -750,9 +756,25 @@ final class CaseDetailPanel {
             }
             return;
         }
-        if ("verified".equals(state)) {
+        if (!isAborted && "verified".equals(state)) {
             actionWithIcon(holder, Labels.t("cases.cta.openReleases", "릴리즈로 이동"),
                     () -> Cases.currentGateway.go("/releases"), true, Icons.ROCKET_SOLID, false);
+            return;
+        }
+        if (headerHasPrimarySolve) {
+            // Header #case-primary-cta-bar already surfaces the single #solve-case-btn; keep mobile sticky bar
+            // focused on expanding execution options without duplicating the primary resume/solve button.
+            HTMLElement optsBtn = actionWithIcon(holder, Labels.t("cases.solveAdvOptions", "고급 실행 옵션"),
+                    () -> {
+                        if (detailSidebar != null) {
+                            elemental2.dom.Element disc = detailSidebar.querySelector(".case-sidebar-disclosure");
+                            if (disc instanceof HTMLDetailsElement) ((HTMLDetailsElement) disc).open = true;
+                            elemental2.dom.Element adv = detailSidebar.querySelector("details.case-solve-adv");
+                            if (adv instanceof HTMLDetailsElement) ((HTMLDetailsElement) adv).open = true;
+                            detailSidebar.scrollIntoView();
+                        }
+                    }, false, Icons.GEARS, false);
+            optsBtn.setAttribute("data-mobile-sticky-options", "true");
             return;
         }
         actionWithIcon(holder, Labels.t("cases.mobileSticky.rerun", "실행 및 제어"),
@@ -914,7 +936,9 @@ final class CaseDetailPanel {
         }
         elemental2.dom.Element tabBar = detailCard.querySelector("md-tabs.case-detail-tabs");
         elemental2.dom.NodeList<elemental2.dom.Element> buttons = detailCard.querySelectorAll("[data-case-tab]");
-        if (!selected.equals(visibleDetailTab)) {
+        boolean tabChanged = !selected.equals(visibleDetailTab);
+        boolean animateTab = tabChanged && visibleDetailTab != null && !visibleDetailTab.isEmpty() && detailCard != null && detailCard.isConnected;
+        if (tabChanged) {
             int activeIdx = 0;
             for (int i = 0; i < buttons.getLength(); i++) {
                 elemental2.dom.Element button = buttons.getAt(i);
@@ -931,21 +955,29 @@ final class CaseDetailPanel {
             }
             visibleDetailTab = selected;
         }
-        boolean isOverview = "overview".equals(selected);
-        boolean isRuns = "runs".equals(selected);
-        boolean isResources = "resources".equals(selected);
-        setElementVisible(overview, isOverview);
-        setElementVisible(runs, isRuns);
-        setElementVisible(issues, isResources);
-        HTMLElement emptyIssues = (HTMLElement) issues.querySelector(".case-linked-issues-empty");
-        setElementVisible(emptyIssues, isResources);
-        setElementVisible(artifacts, isResources);
-        setElementVisible(plan, isResources);
-        elemental2.dom.NodeList<elemental2.dom.Element> graphs = root().querySelectorAll(".flow-panel, .kanban-board");
-        for (int i = 0; i < graphs.getLength(); i++) {
-            HTMLElement g = (HTMLElement) graphs.getAt(i);
-            boolean keepAcrossTabs = g.classList.contains("case-stage-panel");
-            setElementVisible(g, keepAcrossTabs || isOverview || isResources);
+        final String targetTab = selected;
+        Runnable applyTabPanels = () -> {
+            boolean isOverview = "overview".equals(targetTab);
+            boolean isRuns = "runs".equals(targetTab);
+            boolean isResources = "resources".equals(targetTab);
+            setElementVisible(overview, isOverview);
+            setElementVisible(runs, isRuns);
+            setElementVisible(issues, isResources);
+            HTMLElement emptyIssues = (HTMLElement) issues.querySelector(".case-linked-issues-empty");
+            setElementVisible(emptyIssues, isResources);
+            setElementVisible(artifacts, isResources);
+            setElementVisible(plan, isResources);
+            elemental2.dom.NodeList<elemental2.dom.Element> graphs = root().querySelectorAll(".flow-panel, .kanban-board");
+            for (int i = 0; i < graphs.getLength(); i++) {
+                HTMLElement g = (HTMLElement) graphs.getAt(i);
+                boolean keepAcrossTabs = g.classList.contains("case-stage-panel");
+                setElementVisible(g, keepAcrossTabs || isOverview || isResources);
+            }
+        };
+        if (animateTab) {
+            Cases.currentGateway.animateHeightChange(detailCard, applyTabPanels::run);
+        } else {
+            applyTabPanels.run();
         }
     }
 

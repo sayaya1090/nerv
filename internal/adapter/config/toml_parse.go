@@ -621,6 +621,8 @@ func (p *tomlParser) applyDelegateField(key, val string, lineNo int) error {
 	switch key {
 	case "protocol":
 		dp.Protocol = strings.ToLower(strings.TrimSpace(s))
+	case "runtime_pin":
+		dp.RuntimePin = strings.TrimSpace(s)
 	case "binary":
 		dp.Binary = strings.TrimSpace(s)
 	case "a2a_url":
@@ -952,10 +954,10 @@ func (p *tomlParser) applyEndpointField(key, val string, lineNo int) error {
 		}
 		mode := strings.ToLower(strings.TrimSpace(s))
 		switch mode {
-		case "", zone.AuthModeNone, zone.AuthModeCodexOAuth, zone.AuthModeGeminiOAuth, zone.AuthModeOpenCodex:
+		case "", zone.AuthModeNone, zone.AuthModeCodexOAuth, zone.AuthModeGeminiOAuth, zone.AuthModeOpenCodex, zone.AuthModeManagedCodex:
 			ep.AuthMode = mode
 		default:
-			return fmt.Errorf("%s:%d: unsupported auth_mode in [endpoints.%s] (expected none, codex_oauth, gemini_oauth or open_codex_chatgpt)", p.path, lineNo, p.section)
+			return fmt.Errorf("%s:%d: unsupported auth_mode in [endpoints.%s] (expected none, codex_oauth, gemini_oauth or open_codex_chatgpt/open_codex_managed)", p.path, lineNo, p.section)
 		}
 	case "harnesses", "model_modalities", "capabilities", "models":
 		list, err := parseStringOrArray(val)

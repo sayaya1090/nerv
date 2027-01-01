@@ -48,6 +48,8 @@ func command(host *plugin.Host, body json.RawMessage) (any, error) {
 
 ## 화면
 
+4가지 UI 모드(`none`, `host_data`, `design_system`, `isolated_iframe`)와 호스트 표·차트·폼 렌더러 계약은 [플러그인 UI 모드 계약](plugin-ui-modes.md)을 참고한다.
+
 ui.iframe이 있으면 ui.js에 `const messages = {ko: {...}, en: {...}}`와 `function mount(root, {read, command, lang, t, onCleanup})`를 선언한다. async 함수도 가능하다. t는 현재 언어, 영어, 키 순으로 조회한다. 화면은 root 안에서만 그린다. onCleanup에 구독 해제를 등록하거나 mount에서 정리 함수를 반환한다.
 
 호스트는 sandbox="allow-scripts" 프레임에 nerv:init과 전용 MessagePort를 전송한다. SDK는 부모 창과 featureId, workspaceId, revision을 확인한다. read()는 GET read, command(body)는 선언된 경우에만 POST command를 요청한다. 경로는 /api/packages/{id}/ 아래로 고정한다. 호스트는 요청 id에 맞춰 ok와 data 또는 status·error를 반환한다. 재초기화와 pagehide 시 포트·미결 요청·정리 함수를 회수한다. 호스트도 권한 회수 시 포트와 프레임을 폐기한다.
@@ -66,3 +68,7 @@ python3 scripts/verify-plugin-sdk.py
 ## 독립 호스트와 교차 검사
 
 [직접 구현과 SDK 비교](protocol-demo.md)의 동일한 9개 입력으로 서버 배포본을 확인한다. SDK와 프레임은 저장소 루트에서 `python3 scripts/verify-plugin-sdk.py --browser`로 별도 검증한다. Playwright와 Chromium이 필요하다. 생성·검사·패키징 성공 후에도 [신뢰 등록](plugin-runtime.md)과 [인수표](plugin-acceptance.md)의 호스트 검증이 남는다.
+
+## 외부 서비스
+
+[서비스 계약 v1](../../sdk/services.md)에 서명 대상 선언, 호스트 승인, 인터페이스 협상, SDK를 쓰지 않는 Python 예제와 독립 WASI 호스트 검사 방법이 있다. 기존 SDK의 read 처리기로 주입 요청과 이벤트를 받는다.

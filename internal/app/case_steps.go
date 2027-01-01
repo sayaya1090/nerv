@@ -102,11 +102,16 @@ func NormalizeCaseStepStatus(raw string) CaseStepStatus {
 // Skipped steps have been removed from the required work.
 func unfinishedTodoReason(steps []CaseStep) string {
 	var remaining []string
-	for _, step := range steps {
-		if !step.Status.IsTerminal() || unfinishedTodoReason(step.Todos) != "" {
-			remaining = append(remaining, step.Title)
+	var collect func([]CaseStep)
+	collect = func(items []CaseStep) {
+		for _, step := range items {
+			if !step.Status.IsTerminal() {
+				remaining = append(remaining, firstNonEmptyString(step.Title, step.StepID, "제목 없는 항목"))
+			}
+			collect(step.Todos)
 		}
 	}
+	collect(steps)
 	if len(remaining) == 0 {
 		return ""
 	}

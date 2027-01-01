@@ -17,6 +17,7 @@ import (
 // while another child still owns the turn or a ledger read is incomplete.
 type verificationPeers struct {
 	updates []ledger.Event
+	stale   []staleVerificationPeer
 	wait    bool
 	reason  string
 }
@@ -40,7 +41,10 @@ func (s *Service) verificationPeers(ctx context.Context, c *caseflow.Case, event
 			continue
 		}
 		stop := func(why string) {
-			plan.reason = fmt.Sprintf("동료 작업 %s · %s. 원래 세션의 실행·결과를 확인하세요", p.ID, why)
+			if plan.reason != "" {
+				plan.reason += " · "
+			}
+			plan.reason += fmt.Sprintf("동료 작업 %s · %s. 원래 세션의 실행·결과를 확인하세요", p.ID, why)
 		}
 		if p.Node != "" || p.RemoteFingerprint != "" || p.ChildCase != "CASE-"+p.ID || !strings.HasPrefix(p.ID, "peer-") {
 			stop("원격 또는 실행 소유권 불명")
@@ -68,8 +72,39 @@ func (s *Service) verificationPeers(ctx context.Context, c *caseflow.Case, event
 			stop("자식 검증 보류 또는 종료")
 			continue
 		}
-		if p.Publication != nil || p.SHA != "" || p.Revision != "" && p.Revision != r.Deployment.CandidateSHA || p.Kind != "verify" && p.Kind != "consult" {
-			stop("후보 변경 또는 부작용 가능성")
+		var output string
+		if p.Status == "running" || p.Status == "delivering" {
+			last, err := s.verificationPeerOutput(child, p)
+			if err != nil {
+				return plan, err
+			}
+			output = last
+		}
+		unsafe := []string{}
+		if c.VerificationTarget.CandidateSHA != r.Deployment.CandidateSHA || p.Revision != "" && p.Revision != r.Deployment.CandidateSHA {
+			unsafe = append(unsafe, "후보 SHA 불일치")
+		}
+		if p.Publication != nil || p.SHA != "" || p.Kind != "verify" && p.Kind != "consult" {
+			unsafe = append(unsafe, "구현 또는 발행 부작용 가능성")
+		}
+		if result := child.HandoffResult; result != nil && p.Status == "running" && p.Result == "" {
+			p.Result, p.Failed = result.Text, result.Failed
+			if p.SHA == "" {
+				p.SHA = result.Commit
+			}
+		}
+		if p.Status == "running" || p.Status == "delivering" {
+			plan.stale = append(plan.stale, staleVerificationPeer{peer: p, child: child, seq: history[len(history)-1].Seq})
+		}
+		cancelledRead := output == peerCancelled && len(unsafe) == 0 && a.End == "" && p.Kind == "verify"
+		if output != "" && child.HandoffResult == nil && !cancelledRead && p.Status == "running" {
+			unsafe = append(unsafe, output)
+		}
+		if len(unsafe) > 0 {
+			if child.HandoffResult != nil {
+				unsafe = append(unsafe, "저장 회신 있음")
+			}
+			stop(strings.Join(unsafe, " · "))
 			continue
 		}
 		prior := p.Status

@@ -502,7 +502,7 @@
     inbox: /^(node\.catalog|decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue|scheduler|routine)\.|^stream\.output$/,
     agents: /^(delegate|seat|cell|gate|hill|case|scheduler|routine|issue|release)\.|^stream\.output$/, seats: /^(seat|node\.catalog|dossier|reflection|dream|routine|case)\.|^stream\.output$/,
     hub: /^artifact\./, releases: /^(release|issue|feedback)\./,
-    cost: /^(cell|gate|decision|case|release)\./, settings: /^(connector|seat)\./
+    cost: /^(cell|gate|decision|case|release|seat)\./, settings: /^(connector|seat)\./
   };
   const isRelevant = e => e.type !== "stream.output" && (e.type==="node.catalog.changed" || /^decision\./.test(e.type) || Boolean(relevantTo[lastMenuId]?.test(e.type)));
   if (rx) {
@@ -564,7 +564,8 @@
       ...(cached && cached.etag ? {"If-None-Match":cached.etag} : {}),
       ...options.headers
     };
-    const res = await fetch(reqUrl, {...options, credentials:options.credentials || (externalLogin ? "same-origin" : "omit"), cache:"no-store", headers});
+    const { preserveDirty, ...fetchOptions } = options;
+    const res = await fetch(reqUrl, {...fetchOptions, credentials:options.credentials || (externalLogin ? "same-origin" : "omit"), cache:"no-store", headers});
     if (res.status === 304 && cached) {
       return cached.data;
     }
@@ -587,7 +588,7 @@
     }
     const data = await res.json();
     if ((method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE")
-        && path !== "/api/releases/validate-issues"
+        && !preserveDirty && path !== "/api/releases/validate-issues"
         && !/^\/api\/(dock|stream|telemetry|evidence)\b/.test(String(path || ""))) {
       if (typeof resetFormDirtyBaseline === "function") resetFormDirtyBaseline();
     }
@@ -2693,11 +2694,13 @@
   const workspacePackages = (() => {
     let generation = 0;
     let guideSeq = 0;
+    let lastSyncedKey = "";
     const cleanups = [];
     const VALID_GUIDE_STATUS = new Set(["success", "missing", "duplicate", "forbidden", "disabled", "cancelled", "timeout", "mismatch", "dirty", "hidden", "partial"]);
     const guideRegistrations = new Map(); // featureId -> { workspaceId, version, route, guideEnabled, instance, waiters: Set }
     function clear() {
       generation++;
+      lastSyncedKey = "";
       for (const reg of guideRegistrations.values()) {
         for (const w of reg.waiters) w(null);
         reg.waiters.clear();
@@ -2714,24 +2717,47 @@
       return /^\/api\/packages\/[a-z][a-z0-9_.-]*\/[a-z0-9._/-]+$/i.test(val);
     }
     async function sync() {
-      clear();
-      if (zone !== "secure" || (!workspaceID && !nodeAdmin)) return;
-      const current = generation;
+      if (zone !== "secure" || (!workspaceID && !nodeAdmin)) {
+        clear();
+        return;
+      }
       const ws = workspaceID;
-      const live = () => current === generation && zone === "secure" && workspaceID === ws;
       const scope = "?zone=secure" + (ws ? "&workspace_id=" + encodeURIComponent(ws) : "");
       let catalog;
       try {
         catalog = await request((ws ? "/api/capabilities" : "/api/package-management") + scope, {skipEtag:true});
       } catch (_) { return; }
-      if (!live() || catalog?.contract_version !== 1 || catalog.workspace_id !== ws ||
-          catalog.zone !== zone || !catalog.revision || !Array.isArray(catalog.features)) return;
+      if (zone !== "secure" || workspaceID !== ws || catalog?.contract_version !== 1 ||
+          catalog.workspace_id !== ws || catalog.zone !== zone || !catalog.revision || !Array.isArray(catalog.features)) return;
+      const enabledPermissions = Array.from(new Set(
+        catalog.features
+          .filter(f => f && f.effective_state === "enabled" && f.package && Array.isArray(f.permissions))
+          .flatMap(f => f.permissions.map(p => String(p || "").trim()).filter(Boolean))
+      )).sort();
+      const nextKey = JSON.stringify([
+        zone,
+        ws,
+        catalog.revision,
+        catalog.features.map(f => [
+          f.id,
+          f.version || "",
+          f.effective_state || "",
+          Array.isArray(f.permissions) ? f.permissions.slice().sort() : [],
+          f.package?.ui_mode || "",
+          f.package?.frame_path || ""
+        ])
+      ]);
+      if (nextKey === lastSyncedKey) return;
+      clear();
+      lastSyncedKey = nextKey;
+      const current = generation;
+      const live = () => current === generation && zone === "secure" && workspaceID === ws;
       const query = scope + "&v=" + encodeURIComponent(catalog.revision);
       await Promise.all(catalog.features.map(async feature => {
         const spec = feature.package;
         if (!spec || feature.effective_state !== "enabled" || !/^[a-z][a-z0-9_.-]*$/.test(feature.id)) return;
         const prefix = "/api/packages/" + feature.id + "/";
-        const isExternal = feature.kind === "external" || spec.kind === "external" || spec.isolation === "iframe";
+        const isExternal = feature.kind === "external" || spec.kind === "external" || spec.isolation === "iframe" || spec.isolation === "host_data";
         const registry = NervExtensionRegistry;
         const owned = [];
         const localCleanups = [];
@@ -2756,10 +2782,83 @@
           owned.splice(0).forEach(id => registry.unregisterPlugin(id));
         };
 
-        // #1313: Isolated external plugin execution boundary (sandbox="allow-scripts" + MessageChannel)
+        // #1313 / #1552: External plugin execution boundary (none / host_data / design_system / isolated_iframe)
         if (isExternal) {
           const framePath = spec.frame_path || spec.iframe_path || spec.bundle_path;
+          const uiMode = String(spec.ui_mode || (spec.isolation === "host_data" ? "host_data" : (framePath ? "isolated_iframe" : "none")));
           const extId = Array.isArray(feature.ui_extension_ids) && feature.ui_extension_ids.length ? feature.ui_extension_ids[0] : "";
+          const labelText = feature.title || feature.name || feature.id;
+          const activeVersion = String(feature.version || spec.version || "");
+
+          if (uiMode === "none") {
+            return;
+          }
+          if (uiMode !== "host_data" && uiMode !== "design_system" && uiMode !== "isolated_iframe") {
+            rollback();
+            return;
+          }
+          if (uiMode === "host_data") {
+            if (!extId || spec.api_path !== prefix + "read" || !registry.isSafeSameOriginPath(spec.route) ||
+                typeof NervHostPluginRenderer === "undefined") {
+              rollback();
+              return;
+            }
+            const callHostPackage = async (isCmd, body) => {
+              const reqPath = isCmd ? spec.command_path : spec.api_path;
+              if (!reqPath || !/^\/api\/[a-z0-9._/-]+$/.test(reqPath) || reqPath.includes("..")) {
+                throw Object.assign(new Error("Undeclared package operation"), { status: 403 });
+              }
+              const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+              if (ctrl) activeControllers.add(ctrl);
+              try {
+                const opts = { skipEtag: true };
+                if (ctrl) opts.signal = ctrl.signal;
+                if (isCmd) {
+                  opts.method = "POST";
+                  opts.headers = { "Content-Type": "application/json" };
+                  opts.body = typeof body === "string" ? body : JSON.stringify(body ?? {});
+                }
+                const data = await request(reqPath + (isCmd ? scope : query), opts);
+                if (!live()) throw Object.assign(new Error("disposed"), { status: 403 });
+                return data;
+              } catch (err) {
+                if (live() && err.status === 409) {
+                  lastSyncedKey = "";
+                  rollback();
+                  reload();
+                } else if (live() && [401, 403, 404, 503].includes(err.status)) {
+                  if (err.status === 503) lastSyncedKey = "";
+                  rollback();
+                  if (typeof render === "function") render({ silent: true });
+                }
+                throw err;
+              } finally {
+                if (ctrl) activeControllers.delete(ctrl);
+              }
+            };
+            const mountHostData = (hostEl) => {
+              if (retired || !live() || !hostEl) return;
+              disposeView();
+              const stop = NervHostPluginRenderer.mount(hostEl, {
+                pluginId: feature.id,
+                lang,
+                canCommand: Boolean(spec.command_path),
+                read: () => callHostPackage(false),
+                command: (body) => callHostPackage(true, body)
+              });
+              if (typeof stop === "function") localCleanups.push(stop);
+            };
+            const desc = {
+              id: extId,
+              route: { path: spec.route, render: mountHostData },
+              menu: { id: extId, path: spec.route, title: labelText, railGroup: "scope", injectIfMissing: true }
+            };
+            registry.registerPlugin(desc);
+            owned.push(extId);
+            cleanups.push(() => rollback());
+            return;
+          }
+
           if (!extId || !isSafePackageAsset(prefix, framePath) || spec.api_path !== prefix + "read" ||
               !registry.isSafeSameOriginPath(spec.route)) {
             rollback();
@@ -2768,8 +2867,6 @@
           try {
             if (token) await request(prefix + "module-session" + query, {credentials:"same-origin", skipEtag:true});
             if (!live()) return;
-            const labelText = feature.title || feature.name || feature.id;
-            const activeVersion = String(feature.version || spec.version || "");
             const guideReg = {
               featureId: feature.id,
               workspaceId: ws,
@@ -2802,8 +2899,10 @@
               frame.setAttribute("title", labelText);
               frame.dataset.packageId = feature.id;
               frame.dataset.packageKind = "external";
+              frame.dataset.packageUiMode = uiMode;
               const instanceId = "inst-" + feature.id + "-" + (++guideSeq) + "-" + Math.random().toString(36).slice(2, 8);
               let channel = null;
+              let themeObserver = null;
               let disposed = false;
               const pendingGuides = new Map();
               const instHandle = {
@@ -2868,12 +2967,17 @@
                 disposed = true;
                 instHandle.cancelAll("cancelled");
                 if (guideReg.instance === instHandle) guideReg.instance = null;
+                if (themeObserver) {
+                  try { themeObserver.disconnect(); } catch (_) {}
+                  themeObserver = null;
+                }
                 if (channel) {
                   try { channel.port1.onmessage = null; channel.port1.close(); } catch (_) {}
                   channel = null;
                 }
                 try { frame.src = "about:blank"; } catch (_) {}
                 try { frame.remove(); } catch (_) {}
+                try { if (hostEl && hostEl.isConnected && hostEl.childElementCount === 0) hostEl.replaceChildren(); } catch (_) {}
               };
               localCleanups.push(teardownFrame);
               frame.addEventListener("load", () => {
@@ -2892,6 +2996,8 @@
                     }
                   };
                   if (msg.type === "nerv:mount-failed") {
+                    // Rollback removes this route even if the catalog revision stays the same.
+                    lastSyncedKey = "";
                     rollback();
                     return;
                   }
@@ -2935,12 +3041,19 @@
                       opts.body = typeof msg.body === "string" ? msg.body : JSON.stringify(msg.body ?? {});
                     }
                     const data = await request(reqPath + (isRead ? query : scope), opts);
-                    if (!live()) { teardownFrame(); return; }
+                    if (disposed || retired || !live()) { teardownFrame(); return; }
                     reply({ ok: true, data });
                   } catch (err) {
-                    if (!disposed && live() && [401, 403, 404, 503].includes(err.status)) {
-                      rollback();
-                      if (typeof render === "function") render({ silent: true });
+                    if (!disposed && !retired && live()) {
+                      if (err.status === 409) {
+                        lastSyncedKey = "";
+                        rollback();
+                        reload();
+                      } else if ([401, 403, 404, 503].includes(err.status)) {
+                        if (err.status === 503) lastSyncedKey = "";
+                        rollback();
+                        if (typeof render === "function") render({ silent: true });
+                      }
                     }
                     reply({ ok: false, status: err.status || 500, error: err.message || "Request failed" });
                   } finally {
@@ -2948,7 +3061,7 @@
                   }
                 };
                 try {
-                  frame.contentWindow.postMessage({
+                  const initMsg = {
                     type: "nerv:init",
                     featureId: feature.id,
                     workspaceId: ws,
@@ -2956,8 +3069,28 @@
                     revision: catalog.revision,
                     version: activeVersion,
                     instanceId,
-                    guideEnabled: guideReg.guideEnabled
-                  }, "*", [channel.port2]);
+                    uiMode,
+                    guideEnabled: guideReg.guideEnabled,
+                    capabilities: enabledPermissions.slice()
+                  };
+                  if (uiMode === "design_system" && typeof NervHostPluginRenderer !== "undefined") {
+                    initMsg.theme = NervHostPluginRenderer.currentTheme();
+                    initMsg.designTokens = NervHostPluginRenderer.collectDesignTokens();
+                    if (typeof MutationObserver !== "undefined" && document?.documentElement) {
+                      themeObserver = new MutationObserver(() => {
+                        if (disposed || !live() || !channel) return;
+                        try {
+                          channel.port1.postMessage({
+                            type: "nerv:theme",
+                            theme: NervHostPluginRenderer.currentTheme(),
+                            designTokens: NervHostPluginRenderer.collectDesignTokens()
+                          });
+                        } catch (_) {}
+                      });
+                      themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["color-theme"] });
+                    }
+                  }
+                  frame.contentWindow.postMessage(initMsg, "*", [channel.port2]);
                   guideReg.instance = instHandle;
                   for (const w of Array.from(guideReg.waiters)) {
                     guideReg.waiters.delete(w);
@@ -3091,6 +3224,448 @@
     }
     return {sync, clear, reload, executePluginGuide, cancelPluginGuide};
   })();
+  // ============================================================================
+  // CASE-NERV-1552: Host Data Renderer (table / chart / form) & Design System Tokens
+  // Renders strictly typed, versioned JSON data (schema: "nerv.host-ui.v1", version: 1)
+  // without executing any guest scripts or injecting raw HTML.
+  // ============================================================================
+  const NervHostPluginRenderer = (() => {
+    const SCHEMA = "nerv.host-ui.v1";
+    const SCHEMA_VERSION = 1;
+    const ALLOWED_BLOCKS = new Set(["table", "chart", "form"]);
+    const ALLOWED_FIELD_TYPES = new Set(["text", "number", "select", "checkbox", "textarea"]);
+    const ALLOWED_TONES = new Set(["done", "active", "warn", "error", "neutral"]);
+    const DESIGN_TOKEN_VARS = [
+      "--bg", "--bg-elevated", "--surface", "--surface-2",
+      "--text", "--muted", "--accent", "--border",
+      "--ok", "--warn", "--danger", "--radius", "--font"
+    ];
+
+    function tr(key, fallback, params) {
+      let out = typeof t === "function" ? t(key, fallback, params) : fallback;
+      if (params && typeof out === "string") {
+        for (const [k, v] of Object.entries(params)) {
+          out = out.replace(new RegExp("\\{" + k + "\\}", "g"), String(v ?? ""));
+        }
+      }
+      return out;
+    }
+
+    function currentTheme() {
+      if (typeof document === "undefined" || !document.documentElement) return "dark";
+      return document.documentElement.getAttribute("color-theme") === "light" ? "light" : "dark";
+    }
+
+    function collectDesignTokens() {
+      const tokens = {};
+      if (typeof document === "undefined" || typeof getComputedStyle !== "function" || !document.documentElement) {
+        return tokens;
+      }
+      const cs = getComputedStyle(document.documentElement);
+      for (const name of DESIGN_TOKEN_VARS) {
+        const val = String(cs.getPropertyValue(name) || "").trim();
+        if (val && !/[;{}<>]/.test(val)) tokens[name] = val;
+      }
+      return tokens;
+    }
+
+    function validatePayload(payload) {
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+        return { ok: false, code: "invalid_host_ui_payload" };
+      }
+      if (payload.schema !== SCHEMA || payload.version !== SCHEMA_VERSION) {
+        return { ok: false, code: "unsupported_host_ui_schema" };
+      }
+      if (!Array.isArray(payload.blocks)) {
+        return { ok: false, code: "missing_host_ui_blocks" };
+      }
+      for (const blk of payload.blocks) {
+        if (!blk || typeof blk !== "object" || !ALLOWED_BLOCKS.has(blk.type)) {
+          return { ok: false, code: "unsupported_host_ui_block" };
+        }
+      }
+      return { ok: true };
+    }
+
+    function validateFormField(field, rawValue, lang) {
+      const name = String(field.name || "").trim();
+      const label = String(field.label || name);
+      const ftype = ALLOWED_FIELD_TYPES.has(field.type) ? field.type : "text";
+      if (ftype === "checkbox") {
+        const checked = Boolean(rawValue);
+        if (field.required && !checked) {
+          return { ok: false, error: tr("plugin.hostUi.errChecked", "{label} must be checked.", { label }) };
+        }
+        return { ok: true, value: checked };
+      }
+      const strVal = String(rawValue ?? "").trim();
+      if (field.required && !strVal) {
+        return { ok: false, error: tr("plugin.hostUi.errRequired", "{label} is required.", { label }) };
+      }
+      if (!strVal) return { ok: true, value: ftype === "number" ? null : "" };
+      if (field.max_length && Number(field.max_length) > 0 && strVal.length > Number(field.max_length)) {
+        return { ok: false, error: tr("plugin.hostUi.errMaxLength", "{label} must be at most {max} characters.", { label, max: field.max_length }) };
+      }
+      if (ftype === "number") {
+        const num = Number(strVal);
+        if (!Number.isFinite(num)) {
+          return { ok: false, error: tr("plugin.hostUi.errNumber", "{label} must be a valid number.", { label }) };
+        }
+        if (field.min !== undefined && field.min !== null && num < Number(field.min)) {
+          return { ok: false, error: tr("plugin.hostUi.errMin", "{label} must be >= {min}.", { label, min: field.min }) };
+        }
+        if (field.max !== undefined && field.max !== null && num > Number(field.max)) {
+          return { ok: false, error: tr("plugin.hostUi.errMax", "{label} must be <= {max}.", { label, max: field.max }) };
+        }
+        return { ok: true, value: num };
+      }
+      if (ftype === "select") {
+        const opts = Array.isArray(field.options) ? field.options.map(o => String(o?.value ?? "")) : [];
+        if (opts.length && !opts.includes(strVal)) {
+          return { ok: false, error: tr("plugin.hostUi.errSelect", "Invalid selection for {label}.", { label }) };
+        }
+      }
+      if (field.pattern) {
+        try {
+          const rx = new RegExp(String(field.pattern));
+          if (!rx.test(strVal)) {
+            return { ok: false, error: tr("plugin.hostUi.errPattern", "{label} format is invalid.", { label }) };
+          }
+        } catch (_) { /* ignore malformed guest regex */ }
+      }
+      return { ok: true, value: strVal };
+    }
+
+    function createEl(doc, tag, className, text) {
+      const el = doc.createElement(tag);
+      if (className) el.className = className;
+      if (text !== undefined && text !== null) el.textContent = String(text);
+      return el;
+    }
+
+    function renderTableBlock(doc, block, lang) {
+      const card = createEl(doc, "section", "flow-panel");
+      card.setAttribute("data-host-ui-block", "table");
+      if (block.id) card.setAttribute("data-host-ui-id", String(block.id));
+      if (block.title) card.append(createEl(doc, "h3", "", block.title));
+      const cols = Array.isArray(block.columns) ? block.columns : [];
+      const rows = Array.isArray(block.rows) ? block.rows : [];
+      if (!cols.length || !rows.length) {
+        card.append(createEl(doc, "p", "panel-sub", block.empty_text || tr("plugin.hostUi.emptyTable", "No rows to display.")));
+        return card;
+      }
+      const wrap = createEl(doc, "div", "");
+      wrap.style.overflowX = "auto";
+      const table = createEl(doc, "table", "");
+      table.style.width = "100%";
+      table.style.borderCollapse = "collapse";
+      const thead = doc.createElement("thead");
+      const headRow = doc.createElement("tr");
+      for (const col of cols) {
+        const th = createEl(doc, "th", "", col?.label || col?.key || "");
+        th.setAttribute("scope", "col");
+        th.style.textAlign = "left";
+        th.style.padding = "8px 10px";
+        th.style.borderBottom = "1px solid var(--border, currentColor)";
+        headRow.append(th);
+      }
+      thead.append(headRow);
+      table.append(thead);
+      const tbody = doc.createElement("tbody");
+      for (const row of rows) {
+        const tr = doc.createElement("tr");
+        for (const col of cols) {
+          const td = createEl(doc, "td", "", row && typeof row === "object" ? (row[col.key] ?? "") : "");
+          td.style.padding = "8px 10px";
+          td.style.borderBottom = "1px solid var(--border, rgba(128,128,128,0.2))";
+          tr.append(td);
+        }
+        tbody.append(tr);
+      }
+      table.append(tbody);
+      wrap.append(table);
+      card.append(wrap);
+      return card;
+    }
+
+    function renderChartBlock(doc, block, lang) {
+      const card = createEl(doc, "section", "flow-panel");
+      card.setAttribute("data-host-ui-block", "chart");
+      if (block.id) card.setAttribute("data-host-ui-id", String(block.id));
+      if (block.title) card.append(createEl(doc, "h3", "", block.title));
+      const series = Array.isArray(block.series) ? block.series : [];
+      if (!series.length) {
+        card.append(createEl(doc, "p", "panel-sub", tr("plugin.hostUi.emptyChart", "No chart data.")));
+        return card;
+      }
+      const maxVal = Math.max(1, ...series.map(s => {
+        const m = Number(s?.max);
+        const v = Number(s?.value);
+        return Math.max(Number.isFinite(m) ? m : 0, Number.isFinite(v) ? v : 0);
+      }));
+      const list = createEl(doc, "div", "ci-checks-list");
+      list.setAttribute("role", "img");
+      list.setAttribute("aria-label", String(block.title || tr("plugin.hostUi.chartAria", "Data chart")));
+      const unit = block.unit ? String(block.unit) : "";
+      for (const item of series) {
+        const val = Number.isFinite(Number(item?.value)) ? Number(item.value) : 0;
+        const pct = Math.max(0, Math.min(100, Math.round((val / maxVal) * 100)));
+        const tone = ALLOWED_TONES.has(item?.tone) ? item.tone : "active";
+        const row = createEl(doc, "div", "ci-check-row");
+        row.setAttribute("data-host-ui-chart-item", String(item?.label || ""));
+        const meta = createEl(doc, "div", "ci-check-main");
+        meta.append(createEl(doc, "strong", "", item?.label || ""));
+        meta.append(createEl(doc, "span", "badge " + tone, `${val}${unit}`));
+        const track = createEl(doc, "div", "");
+        track.style.width = "100%";
+        track.style.height = "8px";
+        track.style.borderRadius = "4px";
+        track.style.background = "var(--surface-2, rgba(128,128,128,0.2))";
+        track.style.overflow = "hidden";
+        const fill = createEl(doc, "div", "");
+        fill.setAttribute("data-host-ui-bar-pct", String(pct));
+        fill.style.width = pct + "%";
+        fill.style.height = "100%";
+        fill.style.background = tone === "error" ? "var(--danger, #e5484d)" : (tone === "warn" ? "var(--warn, #f5a623)" : "var(--accent, #ff6b00)");
+        track.append(fill);
+        row.append(meta, track);
+        list.append(row);
+      }
+      card.append(list);
+      return card;
+    }
+
+    function renderFormBlock(doc, block, opts, addListener) {
+      const { lang, canCommand, onSubmit } = opts;
+      const card = createEl(doc, "section", "flow-panel");
+      card.setAttribute("data-host-ui-block", "form");
+      if (block.id) card.setAttribute("data-host-ui-id", String(block.id));
+      if (block.title) card.append(createEl(doc, "h3", "", block.title));
+      if (block.description) card.append(createEl(doc, "p", "panel-sub", block.description));
+
+      const form = doc.createElement("form");
+      form.setAttribute("novalidate", "");
+      const grid = createEl(doc, "div", "form-grid");
+      const fields = Array.isArray(block.fields) ? block.fields : [];
+      const controls = new Map();
+
+      for (const f of fields) {
+        if (!f || typeof f !== "object" || !String(f.name || "").trim()) continue;
+        const fname = String(f.name).trim();
+        const ftype = ALLOWED_FIELD_TYPES.has(f.type) ? f.type : "text";
+        const wrap = createEl(doc, "label", "field");
+        wrap.style.display = "flex";
+        wrap.style.flexDirection = "column";
+        wrap.style.gap = "4px";
+        wrap.append(createEl(doc, "span", "field-label", f.label || fname));
+
+        let input;
+        if (ftype === "select") {
+          input = doc.createElement("select");
+          for (const o of (Array.isArray(f.options) ? f.options : [])) {
+            const opt = createEl(doc, "option", "", o?.label ?? o?.value ?? "");
+            opt.value = String(o?.value ?? "");
+            if (String(f.value ?? "") === opt.value) opt.selected = true;
+            input.append(opt);
+          }
+        } else if (ftype === "textarea") {
+          input = doc.createElement("textarea");
+          input.rows = 3;
+          input.value = String(f.value ?? "");
+        } else {
+          input = doc.createElement("input");
+          input.type = ftype;
+          if (ftype === "checkbox") input.checked = Boolean(f.value);
+          else input.value = String(f.value ?? "");
+        }
+        input.name = fname;
+        input.setAttribute("data-host-ui-field", fname);
+        if (f.placeholder && ftype !== "select" && ftype !== "checkbox") {
+          input.placeholder = String(f.placeholder);
+        }
+        if (!canCommand) input.disabled = true;
+        wrap.append(input);
+        grid.append(wrap);
+        controls.set(fname, { spec: f, el: input, type: ftype });
+      }
+      form.append(grid);
+
+      const feedback = createEl(doc, "p", "panel-sub", "");
+      feedback.setAttribute("role", "status");
+      feedback.setAttribute("aria-live", "polite");
+      feedback.setAttribute("data-host-ui-form-status", block.action_id || block.id || "form");
+      if (!canCommand) {
+        feedback.setAttribute("data-tone", "warn");
+        feedback.textContent = tr("plugin.hostUi.commandDenied", "Command permission (api.command / plugin.data.write) is not declared; submission is disabled.");
+      }
+
+      const submitBtn = createEl(doc, "button", "badge active", block.submit_label || tr("plugin.hostUi.submit", "Submit"));
+      submitBtn.type = "submit";
+      submitBtn.setAttribute("data-host-ui-submit", block.action_id || block.id || "submit");
+      if (!canCommand) submitBtn.disabled = true;
+
+      const actions = createEl(doc, "div", "form-actions");
+      actions.append(submitBtn);
+      form.append(actions, feedback);
+
+      const handleSubmit = async (ev) => {
+        ev.preventDefault();
+        if (!canCommand) return;
+        const values = {};
+        for (const [fname, entry] of controls.entries()) {
+          const rawVal = entry.type === "checkbox" ? entry.el.checked : entry.el.value;
+          const res = validateFormField(entry.spec, rawVal, lang);
+          if (!res.ok) {
+            feedback.setAttribute("role", "alert");
+            feedback.setAttribute("data-tone", "error");
+            feedback.textContent = res.error;
+            return;
+          }
+          values[fname] = res.value;
+        }
+        submitBtn.disabled = true;
+        feedback.setAttribute("role", "status");
+        feedback.removeAttribute("data-tone");
+        feedback.textContent = tr("plugin.hostUi.submitting", "Submitting...");
+        try {
+          const out = await onSubmit({ action_id: String(block.action_id || block.id || "submit"), values });
+          feedback.setAttribute("data-tone", "done");
+          feedback.textContent = (out && typeof out.message === "string" && out.message.trim())
+            ? out.message.trim()
+            : tr("plugin.hostUi.commandDone", "Command completed.");
+        } catch (err) {
+          feedback.setAttribute("role", "alert");
+          feedback.setAttribute("data-tone", "error");
+          const code = err?.status === 401 || err?.status === 403
+            ? tr("plugin.hostUi.permissionRevoked", "Permission denied or revoked.")
+            : (err?.message || tr("plugin.hostUi.commandFailed", "Command failed."));
+          feedback.textContent = code;
+        } finally {
+          if (canCommand && form.isConnected) submitBtn.disabled = false;
+        }
+      };
+      addListener(form, "submit", handleSubmit);
+      card.append(form);
+      return card;
+    }
+
+    function renderView(hostEl, payload, opts = {}) {
+      const doc = hostEl.ownerDocument;
+      const lang = opts.lang || "ko";
+      const listeners = [];
+      const addListener = (el, type, fn) => {
+        el.addEventListener(type, fn);
+        listeners.push(() => el.removeEventListener(type, fn));
+      };
+      const cleanup = () => {
+        for (const off of listeners.splice(0)) {
+          try { off(); } catch (_) {}
+        }
+      };
+
+      hostEl.replaceChildren();
+      const root = createEl(doc, "div", "host-plugin-view");
+      root.style.gridColumn = "1 / -1";
+      root.style.display = "flex";
+      root.style.flexDirection = "column";
+      root.style.gap = "16px";
+      root.style.width = "100%";
+      root.style.paddingBottom = "96px";
+      root.setAttribute("data-host-plugin-id", String(opts.pluginId || ""));
+      root.setAttribute("data-host-ui-mode", "host_data");
+      root.setAttribute("data-host-ui-schema", SCHEMA);
+
+      const check = validatePayload(payload);
+      if (!check.ok) {
+        const errPanel = createEl(doc, "section", "flow-panel");
+        errPanel.setAttribute("role", "alert");
+        errPanel.setAttribute("data-host-ui-error", check.code);
+        errPanel.append(createEl(doc, "strong", "", tr("plugin.hostUi.unsupportedSchema", "Unsupported host UI payload")));
+        errPanel.append(createEl(doc, "p", "panel-sub", `${check.code} (expected ${SCHEMA} v${SCHEMA_VERSION})`));
+        root.append(errPanel);
+        hostEl.append(root);
+        return cleanup;
+      }
+
+      if (payload.title || payload.subtitle) {
+        const head = createEl(doc, "section", "flow-panel");
+        if (payload.title) head.append(createEl(doc, "h2", "", payload.title));
+        if (payload.subtitle) head.append(createEl(doc, "p", "panel-sub", payload.subtitle));
+        root.append(head);
+      }
+
+      for (const block of payload.blocks) {
+        if (block.type === "table") root.append(renderTableBlock(doc, block, lang));
+        else if (block.type === "chart") root.append(renderChartBlock(doc, block, lang));
+        else if (block.type === "form") root.append(renderFormBlock(doc, block, opts, addListener));
+      }
+
+      hostEl.append(root);
+      return cleanup;
+    }
+
+    function mount(hostEl, ctx) {
+      let disposed = false;
+      let viewCleanup = null;
+      const lang = ctx.lang || "ko";
+      const dispose = () => {
+        if (disposed) return;
+        disposed = true;
+        if (viewCleanup) {
+          try { viewCleanup(); } catch (_) {}
+          viewCleanup = null;
+        }
+        try { hostEl.replaceChildren(); } catch (_) {}
+      };
+      const load = async () => {
+        if (disposed) return;
+        try {
+          const data = await ctx.read();
+          if (disposed) return;
+          if (viewCleanup) { viewCleanup(); viewCleanup = null; }
+          viewCleanup = renderView(hostEl, data, {
+            pluginId: ctx.pluginId,
+            lang,
+            canCommand: Boolean(ctx.canCommand),
+            onSubmit: async (body) => {
+              const res = await ctx.command(body);
+              if (!disposed && res && res.refresh === true) {
+                await load();
+              }
+              return res;
+            }
+          });
+        } catch (err) {
+          if (disposed) return;
+          const doc = hostEl.ownerDocument;
+          hostEl.replaceChildren();
+          const box = createEl(doc, "section", "flow-panel");
+          box.setAttribute("role", "alert");
+          box.setAttribute("data-host-ui-error", err?.status === 401 || err?.status === 403 ? "permission_denied" : "read_failed");
+          box.append(createEl(doc, "strong", "", err?.status === 401 || err?.status === 403
+            ? tr("plugin.hostUi.accessDenied", "Plugin access denied.")
+            : tr("plugin.hostUi.loadFailed", "Failed to load plugin data.")));
+          hostEl.append(box);
+        }
+      };
+      load();
+      return dispose;
+    }
+
+    return Object.freeze({
+      SCHEMA,
+      SCHEMA_VERSION,
+      currentTheme,
+      collectDesignTokens,
+      validatePayload,
+      validateFormField,
+      renderView,
+      mount
+    });
+  })();
+  if (typeof window !== "undefined") {
+    window.NervHostPluginRenderer = NervHostPluginRenderer;
+  }
   const pageCleanups = [];
   let cleanupScope = pageCleanups;
   let mountedRoute = "", mountedWorkspace = "", lastBody = "";
@@ -3101,6 +3676,7 @@
   let visitedPanels, deferEditingPanel, panelDeferred;
   let livePanelMotion = false;
   let panelPrevRects = new Map();
+  let panelPrevHeights = new Map();
   let panelEntering = new Set();
   let panelUpdated = new Set();
   let panelMoved = new Set();
@@ -3198,8 +3774,9 @@
     });
   }
   const activeHeightAnims = new WeakMap();
+  const activeHeightElements = new Set();
   const activeLeavingItems = new Map();
-  const SECTION_HEIGHT_SELECTOR = ".dash-box, [data-shell-region], .panel, md-outlined-card, details, .workload-deck, [data-smooth-height]";
+  const SECTION_HEIGHT_SELECTOR = ".dash-box, [data-shell-region], .panel, md-outlined-card, details, .workload-deck, [data-smooth-height], .flow-panel, .card, .subcard, .cost-section, .cost-results, .cost-org-impact-body, .work-list, .work-viz-band, .case-detail-section, .case-detail-sidebar, .case-sidebar-card, .case-stage-timeline-panel, .case-inline-decision-card, .archived-cases-panel, .archived-case-list, .rel-card, .rel-stage-panel, .inbox-card, .inbox-drawer-body, .inbox-drawer-list, .agents-results, .hub-list, .settings-section";
   const ANIMATABLE_ITEM_SELECTOR = ".dash-row, .work-row, .kcard, .inbox-card, .inbox-drawer-card, .rel-card, .rel-milestone-row, .workload-kcard, [data-motion-item]";
   const MIN_HEIGHT_DELTA = 4;
   const SECTION_HEIGHT_EASING = "var(--nerv-ease-emphasized, cubic-bezier(0.22, 1, 0.36, 1))";
@@ -3209,8 +3786,38 @@
     return el.matches(SECTION_HEIGHT_SELECTOR);
   }
 
+  function hasAnimatingHeightAncestor(el, extraSet = null) {
+    let cur = el && el.parentElement;
+    while (cur && cur.nodeType === 1) {
+      if (activeHeightAnims.has(cur) || (extraSet && extraSet.has(cur))) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function captureSectionHeights(rootEl, targetMap) {
+    if (!rootEl || !targetMap || typeof rootEl.querySelectorAll !== "function") return;
+    if (isHeightAnimatableSection(rootEl) && rootEl.isConnected && typeof rootEl.getBoundingClientRect === "function") {
+      const h = rootEl.getBoundingClientRect().height;
+      if (h > 0) targetMap.set(rootEl, h);
+    }
+    for (const el of rootEl.querySelectorAll(SECTION_HEIGHT_SELECTOR)) {
+      if (!el || !el.isConnected || typeof el.getBoundingClientRect !== "function") continue;
+      if (el.hidden || el.hasAttribute("hidden")) continue;
+      const h = el.getBoundingClientRect().height;
+      if (h > 0) targetMap.set(el, h);
+    }
+  }
+
+  function clearHeightAnimations() {
+    for (const el of Array.from(activeHeightElements)) {
+      cleanupHeightAnimation(el, false);
+    }
+  }
+
   function cleanupHeightAnimation(el, runCallback = false) {
     if (!el) return;
+    activeHeightElements.delete(el);
     const state = activeHeightAnims.get(el);
     if (state) {
       if (state.timer) clearTimeout(state.timer);
@@ -3284,6 +3891,7 @@
       finish();
     };
     const timer = setTimeout(finish, durationMs + 80);
+    activeHeightElements.add(el);
     activeHeightAnims.set(el, { timer, onEnd, onComplete, targetH: endH });
     if (typeof el.addEventListener === "function") {
       el.addEventListener("transitionend", onEnd);
@@ -3759,8 +4367,23 @@
       }
     }
     const shouldAnimateMetrics = Boolean(livePanelMotion);
+    if (livePanelMotion && panelPrevHeights.size > 0 && !isReducedMotion()) {
+      const animatedThisCommit = new Set();
+      for (const [el, prevH] of panelPrevHeights) {
+        if (!el || !el.isConnected || activeHeightAnims.has(el)) continue;
+        if (hasAnimatingHeightAncestor(el, animatedThisCommit)) continue;
+        if (typeof el.getBoundingClientRect !== "function") continue;
+        const nextH = el.getBoundingClientRect().height;
+        if (prevH > 0 && nextH > 0 && Math.abs(nextH - prevH) >= MIN_HEIGHT_DELTA) {
+          if (animateSectionHeight(el, prevH, nextH)) {
+            animatedThisCommit.add(el);
+          }
+        }
+      }
+    }
     livePanelMotion = false;
     panelPrevRects = new Map();
+    panelPrevHeights = new Map();
     panelEntering = new Set();
     panelUpdated = new Set();
     panelMoved = new Set();
@@ -4004,6 +4627,7 @@
   }
   function runPageCleanups() {
     panelMotionCancel$?.next();
+    clearHeightAnimations();
     clearLeavingPanels();
     clearLeavingItems();
     for (const panel of panels.values()) dispose(panel.cleanups);
@@ -5038,10 +5662,12 @@
     editRetry = new AbortController();
     livePanelMotion = panels.size > 0 && !isReducedMotion();
     panelPrevRects = new Map();
+    panelPrevHeights = new Map();
     panelEntering = new Set();
     panelUpdated = new Set();
     panelMoved = new Set();
     if (livePanelMotion) {
+      captureSectionHeights($("nerv-view"), panelPrevHeights);
       for (const [key, panel] of panels) {
         const el = primaryPanelElement(panel.nodes);
         if (el && isAnimatableCard(el) && el.isConnected) {
@@ -5323,6 +5949,13 @@
       ? NervExtensionRegistry.getPlugin(menu.pluginId || menu.id)
       : null;
     if (customPlugin && !customPlugin.builtin && (customPlugin.route?.render || customPlugin.package?.bundle_path)) {
+      const customRouteKey = JSON.stringify([zone, lang, workspaceID, customPlugin.id, curHeadingDetail]);
+      const existingView = $("nerv-view");
+      if (silent && mountedRoute === customRouteKey && existingView && existingView.childElementCount > 0) {
+        hideProgress();
+        navInFlight = false;
+        return;
+      }
       hideProgress();
       runPageCleanups();
       mountedOutput = undefined;
@@ -5344,7 +5977,8 @@
           navigate: p => go(p)
         });
       }
-      mountedRoute = JSON.stringify([zone, lang, customPlugin.id, curHeadingDetail]);
+      mountedRoute = customRouteKey;
+      mountedWorkspace = workspaceID;
       lastMenuId = menu.id;
       lastDetail = curHeadingDetail;
       navInFlight = false;
@@ -5609,8 +6243,58 @@
         return;
       }
 
+      function extractActiveSeatsFromPayload(seatsBody) {
+        if (!seatsBody || typeof seatsBody !== "object" || !Object.prototype.hasOwnProperty.call(seatsBody, "seats")) {
+          return null;
+        }
+        const raw = seatsBody.seats;
+        const out = [];
+        const seen = new Set();
+        const pushSeat = (entry, fallbackId) => {
+          if (typeof entry === "string") {
+            const sid = entry.trim();
+            if (!sid || seen.has(sid)) return;
+            seen.add(sid);
+            out.push({ seat_id: sid, display_name: "", zone: String(seatsBody.zone || zone || "secure") });
+            return;
+          }
+          if (!entry || typeof entry !== "object") return;
+          const sid = String(entry.seat_id || fallbackId || "").trim();
+          if (!sid || seen.has(sid)) return;
+          seen.add(sid);
+          out.push({
+            seat_id: sid,
+            display_name: String(entry.display_name || "").trim(),
+            zone: String(entry.zone || seatsBody.zone || zone || "secure").trim() || "secure"
+          });
+        };
+        if (Array.isArray(raw)) {
+          for (const item of raw) pushSeat(item, "");
+        } else if (raw && typeof raw === "object") {
+          for (const [k, v] of Object.entries(raw)) pushSeat(v, k);
+        }
+        return out;
+      }
+
+      async function loadCostSnapshot(scopeQuery, fetchOpts) {
+        const usageUrl = projectionURL(route, detail, scopeQuery, extraQuery);
+        const seatsUrl = "/api/seats" + scopeQuery + "&view=summary";
+        const [usage, seatsBody] = await Promise.all([
+          request(usageUrl, fetchOpts),
+          request(seatsUrl, fetchOpts).catch(() => null)
+        ]);
+        if (!usage || typeof usage !== "object") return usage;
+        if (Array.isArray(usage.active_seats)) return usage;
+        const activeSeats = extractActiveSeatsFromPayload(seatsBody);
+        if (activeSeats !== null) {
+          return { ...usage, active_seats: activeSeats };
+        }
+        return usage;
+      }
+
       const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts, onDashboardProgress)
         : route === "inbox" ? loadInboxSnapshot()
+        : menu.id === "cost" ? loadCostSnapshot(scope, reqOpts)
         : request(projectionURL(route, detail, scope, extraQuery), reqOpts);
       const loadBodyAndWork = workFeatureMod?.loadScreenWork
         ? workFeatureMod.loadScreenWork(bodyRequest, work, scope, reqOpts, onWorkProgress)
@@ -7005,6 +7689,10 @@
         card.append(acts);
         ordered.push(card);
       }
+      const hadPriorCards = existingByKey.size > 0;
+      const prevBodyH = (hadPriorCards && typeof body.getBoundingClientRect === "function")
+        ? body.getBoundingClientRect().height
+        : 0;
       for (const stale of existingByKey.values()) {
         if (typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateItemLeave === "function") {
           const sid = stale.getAttribute("data-drawer-decision-id") || "";
@@ -7022,6 +7710,10 @@
           if (nid) NervSectionMotion.cancelItemLeave("inbox-drawer::" + nid);
           NervSectionMotion.animateItemEnter(node);
         }
+      }
+      if (prevBodyH > 0 && typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateHeight === "function") {
+        const nextBodyH = typeof body.getBoundingClientRect === "function" ? body.getBoundingClientRect().height : 0;
+        if (nextBodyH > 0) NervSectionMotion.animateHeight(body, prevBodyH, nextBodyH, { durationMs: 220, allowDuringFormEdit: true });
       }
       if (openInboxDrawer._focusDecisionId) {
         const targetId = openInboxDrawer._focusDecisionId;
@@ -9360,25 +10052,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
     }
   }
-  async function loadOrgImpact(provisionId, windowDays, onDone) {
-    const cleanZone = String(zone || "secure").trim() || "secure";
-    const params = new URLSearchParams();
-    params.set("zone", cleanZone);
-    if (workspaceID) params.set("workspace_id", String(workspaceID));
-    if (provisionId) params.set("provision_id", String(provisionId).trim());
-    if (windowDays && Number(windowDays) > 0) params.set("window_days", String(Math.round(Number(windowDays))));
-    const current = epoch;
-    try {
-      const res = await request("/api/telemetry/org-impact?" + params.toString(), {method: "GET"});
-      if (current === epoch && typeof onDone === "function") {
-        onDone(JSON.stringify(res || {}));
-      }
-    } catch (err) {
-      if (current === epoch && typeof onDone === "function") {
-        onDone("{}");
-      }
-    }
-  }
   async function diagnoseRoleGaps(judgeZone, onDone) {
     if (!manager) {
       if (typeof onDone === "function") onDone("{}");
@@ -9401,24 +10074,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           {level: "success", timeout: 4500}
         );
         if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
-      }
-    } catch (err) {
-      if (current === epoch) {
-        fail(err);
-        if (typeof onDone === "function") onDone("{}");
-      }
-    }
-  }
-  async function diagnoseOrgOptimization(bodyJson, onDone) {
-    const current = epoch;
-    try {
-      const res = await request("/api/org-optimization/diagnose", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: String(bodyJson || "{}")
-      });
-      if (current === epoch && typeof onDone === "function") {
-        onDone(JSON.stringify(res || {}));
       }
     } catch (err) {
       if (current === epoch) {
@@ -9727,6 +10382,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     try {
       if (opts.pendingNotice) showNotice(opts.pendingNotice, false, false);
       const reqOpts = {method: String(method || "GET").toUpperCase()};
+      if (opts.preserveDirty) reqOpts.preserveDirty = true;
       if (bodyJson !== undefined && bodyJson !== null && reqOpts.method !== "GET" && reqOpts.method !== "DELETE") {
         reqOpts.body = typeof bodyJson === "string" ? bodyJson : JSON.stringify(bodyJson);
       }
@@ -9738,7 +10394,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         showNotice(opts.doneNotice, false, true, "success");
       }
       if (opts.refresh !== false) await refresh();
-      if (typeof clearFormDirty === "function") clearFormDirty();
+      if (!opts.preserveDirty && typeof clearFormDirty === "function") clearFormDirty();
       if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
     } catch (err) {
       if (/^\/api\/releases\/[^/]+\/back-merge\/(observe|retry)$/.test(path)) {
@@ -9751,6 +10407,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       fail(err);
       if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
     }
+  }
+  function manageOpenCodex(bodyJson, onDone) {
+    return apiRequest("POST", "/api/settings/open-codex", String(bodyJson || "{}"), onDone, {
+      requireSecureManager: true,
+      preserveDirty: true,
+      refresh: false
+    });
   }
   function saveSchedulerRoutine(routineJson, isUpdate, routineId, onDone) {
     const url = isUpdate && routineId
@@ -11071,6 +11734,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           status === "scheduled" ? parseTime(rt.next_run_at) : at, path, status === "scheduled" ? "" : rt.last_run_id);
       }
 
+      const TERMINAL_BACK_MERGE_STATES = new Set(["merged", "skipped", "passed", "done", "completed", "not_applicable", "none"]);
+      const TERMINAL_RELEASE_STATES = new Set(["released", "rolled_back", "aborted", "cancelled", "canceled", "closed"]);
       for (const [id, row] of releases) {
         const r = row.release, path = dashRelease(id);
         const receipts = r.deployment_receipts || [];
@@ -11087,28 +11752,35 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             deployed.set(key, { stage: [r.target_repo_id, stage].filter(Boolean).join(" · "), at, path, version, rollback: rolled });
           }
         }
-        if (row.archived && !row.back_merge) continue;
+        if (row.archived) continue;
         const bm = row.back_merge || r.back_merge;
         const warning = data.warnings?.find(w => w.release_id === id);
-        const blockers = [...(row.readiness?.blockers || [])];
-        for (const [stage, up] of Object.entries(row.blocking_upstreams || {})) blockers.push(stage + " ← " + up + " · " + txt("prerequisite"));
-        for (const [stage, report] of Object.entries(row.stage_readiness || {})) {
-          for (const reason of report.blockers || []) blockers.push(stage + " · " + reason);
+        const rawBackStatus = String(bm?.status || "").trim().toLowerCase();
+        const backMergeActive = Boolean((rawBackStatus && !TERMINAL_BACK_MERGE_STATES.has(rawBackStatus)) || warning);
+        const back = backMergeActive ? (rawBackStatus || txt("unmerged")) : "";
+        const releaseState = String(r.state || "").trim().toLowerCase();
+        const isTerminalRelease = TERMINAL_RELEASE_STATES.has(releaseState);
+        const blockers = [];
+        if (!isTerminalRelease) {
+          blockers.push(...(row.readiness?.blockers || []));
+          for (const [stage, up] of Object.entries(row.blocking_upstreams || {})) blockers.push(stage + " ← " + up + " · " + txt("prerequisite"));
+          for (const [stage, report] of Object.entries(row.stage_readiness || {})) {
+            for (const reason of report.blockers || []) blockers.push(stage + " · " + reason);
+          }
+          for (const m of r.test_schedule || []) {
+            if (["failed", "blocked"].includes(m.status)) blockers.push((m.title || m.milestone_id) + " · " + m.status);
+          }
         }
-        for (const m of r.test_schedule || []) {
-          if (["failed", "blocked"].includes(m.status)) blockers.push((m.title || m.milestone_id) + " · " + m.status);
-        }
-        const back = bm?.status || (warning ? txt("unmerged") : "");
         const failedStages = Object.entries(r.stage_states || {}).filter(([, state]) => ["deploy_failed", "rollback_failed"].includes(state));
         for (const [stage, state] of failedStages) blockers.push(stage + " · " + state);
-        const failed = failedStages.length || ["deploy_failed", "rollback_failed"].includes(r.state);
-        const blocked = ["blocked", "failed"].includes(back);
+        const failed = failedStages.length || ["deploy_failed", "rollback_failed"].includes(releaseState);
+        const blocked = ["blocked", "failed", "conflict"].includes(rawBackStatus);
         const at = parseTime(r.updated_at || r.deployment?.rolled_back_at || r.deployment?.rollout?.requested_at || r.deployment?.deployed_at);
         if (failed || blocked) action(id, failed ? r.state : back, 0, failed ? txt("deployFailed") : txt("mergeFailed"),
-          failed ? r.deployment?.rollout?.error || r.deployment?.rollback_reason || blockers.join(" · ") || r.state : bm.reason || back,
-          bm?.next_action || txt("inspectRelease"), blocked && bm.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm.attempts || 1 : 1,
+          failed ? r.deployment?.rollout?.error || r.deployment?.rollback_reason || blockers.join(" · ") || r.state : bm?.reason || back,
+          bm?.next_action || txt("inspectRelease"), blocked && bm?.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm?.attempts || 1 : 1,
           "", "occurred", { actionKind: "release" });
-        if (r.state !== "released" || back || failed) {
+        if (!isTerminalRelease || backMergeActive || failed) {
           const stages = buildReleaseStages(row);
           const currentStage = pickCurrentReleaseStage(stages);
           const milestoneSummary = summarizeReleaseMilestones(r, row.readiness);
@@ -11133,7 +11805,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             milestoneSummary,
             caseSummary,
             prSummary,
-            nextAction
+            nextAction,
+            updatedAt: at
           });
         }
       }
@@ -11158,10 +11831,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     function releaseStateTone(r) {
       const st = String(r?.state || "").toLowerCase();
       const back = String(r?.back || "").toLowerCase();
+      const terminalBack = ["", "merged", "skipped", "passed", "done", "completed", "not_applicable", "none"].includes(back);
       if (["deploy_failed", "rollback_failed", "failed"].includes(st) || back === "failed") return "failed";
-      if (["blocked", "rolled_back"].includes(st) || back === "blocked" || (Array.isArray(r?.blockers) && r.blockers.length > 0)) return "blocked";
+      if (["blocked", "rolled_back"].includes(st) || ["blocked", "conflict"].includes(back) || (Array.isArray(r?.blockers) && r.blockers.length > 0)) return "blocked";
+      if (!terminalBack) return "active";
       if (["released", "verified", "passed"].includes(st)) return "done";
-      if (["testing", "deploying", "active", "running", "planned"].includes(st)) return "active";
+      if (["testing", "deploying", "active", "running", "planned", "back_merging"].includes(st)) return "active";
       return "pending";
     }
 
@@ -11174,7 +11849,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (tone === "pending") return 3;
         return 4;
       };
-      return [...(pipeline || [])].sort((a, b) => rank(a) - rank(b));
+      return [...(pipeline || [])].sort((a, b) => rank(a) - rank(b) || (Number(b?.updatedAt) || 0) - (Number(a?.updatedAt) || 0));
     }
 
     function countWorkloadsRunning(workloads) {
@@ -12559,9 +13234,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       return;
     }
+    const hadPriorSig = dashWorkloadState.cellSigs.has(deckKey);
+    const prevDeck = hadPriorSig ? td.querySelector(".workload-deck") : null;
+    const prevDeckH = prevDeck && typeof prevDeck.getBoundingClientRect === "function" ? prevDeck.getBoundingClientRect().height : 0;
     dashWorkloadState.cellSigs.set(deckKey, renderSig);
     dashWorkloadState.cellOutputSigs.set(deckKey, outSig);
     populateDashWorkloadCell(td, seatId, colKey, cellItems, totalCount);
+    if (hadPriorSig && prevDeckH > 0 && typeof NervSectionMotion !== "undefined") {
+      const nextDeck = td.querySelector(".workload-deck");
+      const nextDeckH = nextDeck && typeof nextDeck.getBoundingClientRect === "function" ? nextDeck.getBoundingClientRect().height : 0;
+      if (nextDeck && nextDeckH > 0) NervSectionMotion.animateHeight(nextDeck, prevDeckH, nextDeckH, { durationMs: 220 });
+    }
   }
 
   function createDashWorkloadRow(seatId, wl, buckets, is24h, rankIndex, canMoveUp, canMoveDown) {
@@ -13322,14 +14005,53 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             if (hasWorkMenu) link(healthyBox, label("viewAllWork") + " →", allWorkPath, "dash-section-more");
           }
         } else {
-          // CASE-NERV-1501: Bottleneck category distribution & scope summary
+          // CASE-NERV-1528: Pure bottleneck & intervention summary (zero per-item rows or shortcut links)
           const summaryWrap = add(actionsBody, "div", "dash-bottleneck-summary");
-          const cats = [
-            { key: "release", count: bottleneck.categories.release, tone: "error", label: t("dashboard.catRelease", "배포·병합 실패") },
-            { key: "approval", count: bottleneck.categories.approval, tone: "warn", label: t("dashboard.catApproval", "승인·결정 대기") },
-            { key: "blocked", count: bottleneck.categories.blocked, tone: "info", label: t("dashboard.catBlocked", "검토·차단·실패") }
+
+          const kpis = add(summaryWrap, "div", "dash-bottleneck-kpis");
+          const kpiDefs = [
+            {
+              key: "total",
+              label: t("dashboard.metricTotal", "총 개입 필요"),
+              value: String(bottleneck.total),
+              tone: bottleneck.urgent > 0 ? "error" : "warn"
+            },
+            {
+              key: "urgent",
+              label: t("dashboard.metricUrgent", "긴급"),
+              value: String(bottleneck.urgent),
+              tone: bottleneck.urgent > 0 ? "error" : "neutral"
+            },
+            {
+              key: "wait",
+              label: t("dashboard.metricLongestWait", "최장 대기"),
+              value: longestText || "—",
+              tone: longestText ? "warn" : "neutral"
+            },
+            {
+              key: "affected",
+              label: t("dashboard.metricAffected", "영향 대상"),
+              value: String(bottleneck.affectedTargets),
+              ariaLabel: t("dashboard.affectedScope", "영향 대상 {count}건", {count: bottleneck.affectedTargets}),
+              tone: bottleneck.affectedTargets > 0 ? "info" : "neutral"
+            }
           ];
-          const bar = add(summaryWrap, "div", "dash-bottleneck-bar");
+          for (const k of kpiDefs) {
+            const tile = add(kpis, "div", "dash-bottleneck-kpi");
+            tile.dataset.metric = k.key;
+            tile.dataset.tone = k.tone;
+            if (k.ariaLabel) tile.setAttribute("aria-label", k.ariaLabel);
+            add(tile, "span", "dash-bottleneck-kpi-label", k.label);
+            add(tile, "strong", "dash-bottleneck-kpi-val", k.value);
+          }
+
+          const cats = [
+            { key: "release", icon: "triangle-exclamation", count: bottleneck.categories.release, tone: "error", label: t("dashboard.catRelease", "배포·병합 실패") },
+            { key: "approval", icon: "bell-exclamation", count: bottleneck.categories.approval, tone: "warn", label: t("dashboard.catApproval", "승인·결정 대기") },
+            { key: "blocked", icon: "ban", count: bottleneck.categories.blocked, tone: "info", label: t("dashboard.catBlocked", "검토·차단·실패") }
+          ];
+          const distWrap = add(summaryWrap, "div", "dash-bottleneck-dist");
+          const bar = add(distWrap, "div", "dash-bottleneck-bar");
           bar.setAttribute("role", "img");
           bar.setAttribute("aria-label", cats.filter(c => c.count > 0).map(c => c.label + " " + c.count).join(", "));
           for (const c of cats) {
@@ -13340,54 +14062,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             seg.style.flexGrow = String(c.count);
             seg.title = c.label + ": " + c.count;
           }
-          const chips = add(summaryWrap, "div", "dash-bottleneck-chips");
+          const catList = add(distWrap, "div", "dash-bottleneck-cats");
+          const totalCount = Math.max(1, bottleneck.total);
           for (const c of cats) {
-            if (!c.count) continue;
-            const chip = add(chips, "span", "dash-bottleneck-chip", c.label + " " + c.count);
-            chip.dataset.tone = c.tone;
-            chip.dataset.category = c.key;
-          }
-          if (bottleneck.affectedTargets > 0) {
-            add(chips, "span", "dash-bottleneck-chip", t("dashboard.affectedScope", "영향 대상 {count}건", {count: bottleneck.affectedTargets}));
-          }
-
-          // Top 3 compact urgent snapshots (no per-row shortcut buttons; single /inbox entry in header)
-          const MAX_VISIBLE_ACTIONS = 3;
-          for (const item of model.actions.slice(0, MAX_VISIBLE_ACTIONS)) {
-            const row = add(actionsBody, "article", "dash-row dash-bottleneck-row");
-            row.setAttribute("data-motion-key", "action:" + item.target + ":" + (item.path || item.label || ""));
-            const prio = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
-            const tone = item.rank <= 0 ? "error" : (item.rank === 1 ? "warn" : "info");
-            row.dataset.priority = prio;
-            row.dataset.tone = tone;
-            if (item.actionKind) row.dataset.actionKind = item.actionKind;
-            const head = add(row, "div", "dash-head");
-            const badge = add(head, "strong", (item.rank <= 0 ? "dash-alert dash-priority-badge" : "dash-priority-badge") + " has-fa-icon", "");
-            badge.dataset.tone = tone;
-            const badgeIcon = item.label === label("approval") ? "bell-exclamation"
-              : (item.label === label("blocked") ? "ban" : "triangle-exclamation");
-            const bic = typeof nervIcon === "function" ? nervIcon(badgeIcon, { size: "xs" }) : null;
-            if (bic) badge.append(bic);
-            add(badge, "span", "", item.label);
-            if (typeof createEntityLink === "function" && typeof entityRouteForId === "function" && entityRouteForId(item.target)) {
-              head.append(createEntityLink(item.target, {className: "dash-target"}));
-            } else {
-              add(head, "span", "dash-target", item.target);
-            }
-            const metaText = formatDashActionMeta(item);
-            if (metaText) add(head, "small", "dash-action-meta", metaText);
-            const reasonEl = add(row, "p", "dash-reason", "");
-            if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(reasonEl, item.reason);
-            else reasonEl.textContent = item.reason || "";
-          }
-          if (model.actions.length > MAX_VISIBLE_ACTIONS) {
-            const overflowCount = model.actions.length - MAX_VISIBLE_ACTIONS;
-            link(
-              actionsBody,
-              t("dashboard.moreActions", "+{count}건 전체 보기", { count: overflowCount }) + " →",
-              hasInboxMenu ? "/inbox" : allWorkPath,
-              "dash-actions-overflow-link"
-            );
+            const pct = Math.round((c.count / totalCount) * 100);
+            const row = add(catList, "div", "dash-bottleneck-cat dash-bottleneck-chip");
+            row.setAttribute("data-motion-key", "action:" + c.key);
+            row.dataset.tone = c.count > 0 ? c.tone : "neutral";
+            row.dataset.category = c.key;
+            row.dataset.zero = c.count === 0 ? "true" : "false";
+            const left = add(row, "span", "dash-bottleneck-cat-head has-fa-icon");
+            const ic = typeof nervIcon === "function" ? nervIcon(c.icon, { size: "xs" }) : null;
+            if (ic) left.append(ic);
+            add(left, "span", "dash-bottleneck-cat-label", c.label);
+            const right = add(row, "span", "dash-bottleneck-cat-meta");
+            add(right, "strong", "dash-bottleneck-cat-count", String(c.count));
+            add(right, "small", "dash-bottleneck-cat-pct", pct + "%");
           }
         }
       });
@@ -13451,114 +14141,155 @@ Return JSON with title and milestones, a nonempty array of objects with descript
               }
             }
           } else {
-            const renderActiveReleaseCard = (parent, r) => {
-              const row = add(parent, "article", "dash-row dash-release-card");
-              row.setAttribute("data-motion-key", "rel:" + (r.id || r.version || ""));
-              const relTone = dashReleaseStateTone(r);
-              row.dataset.tone = relTone;
-              if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
+            // CASE-NERV-1528: Single top-priority active release focus board + compact 1-line summary strip for remaining releases
+            const r = orderedPipeline[0];
+            const focus = add(activeGroup, "div", "dash-release-focus dash-release-card");
+            focus.setAttribute("data-motion-key", "rel:" + (r.id || r.version || ""));
+            const relTone = dashReleaseStateTone(r);
+            focus.dataset.tone = relTone;
+            if (r.blockers.length || ["failed","blocked"].includes(r.back)) focus.dataset.blocked = "";
 
-              const titleRow = add(row, "div", "dash-release-title-row");
-              link(titleRow, r.version || r.id, r.path, "dash-release-title");
-              if (r.state) {
-                const stBadge = add(titleRow, "span", "dash-release-state-badge", r.state);
-                stBadge.dataset.tone = relTone;
+            const heroHead = add(focus, "div", "dash-release-focus-head");
+            const heroMain = add(heroHead, "div", "dash-release-focus-main");
+            const titleRow = add(heroMain, "div", "dash-release-title-row");
+            link(titleRow, r.version || r.id, r.path, "dash-release-title dash-release-focus-version");
+            if (r.state) {
+              const stBadge = add(titleRow, "span", "dash-release-state-badge", r.state);
+              stBadge.dataset.tone = relTone;
+            }
+            const metaParts = [];
+            if (r.branch) metaParts.push(r.branch);
+            if (r.sha) metaParts.push(r.sha.slice(0, 8));
+            if (metaParts.length > 0 || r.currentStage) {
+              const metaRow = add(heroMain, "div", "dash-release-meta");
+              if (metaParts.length > 0) {
+                add(metaRow, "span", "dash-release-ref", metaParts.join(" · "));
               }
+              if (r.currentStage) {
+                const stagePill = add(metaRow, "span", "dash-release-current-stage", t("dashboard.currentStage", "현재 단계") + " · " + r.currentStage.stage);
+                stagePill.dataset.tone = r.currentStage.tone;
+              }
+            }
+            link(heroHead, t("dashboard.inspectDetail", "상세 보기") + " →", r.path, "dash-action-link dash-release-focus-detail");
 
-              const metaParts = [];
-              if (r.branch) metaParts.push(r.branch);
-              if (r.sha) metaParts.push(r.sha.slice(0, 8));
-              if (metaParts.length > 0 || r.currentStage) {
-                const metaRow = add(row, "div", "dash-release-meta");
-                if (metaParts.length > 0) {
-                  add(metaRow, "span", "dash-release-ref", metaParts.join(" · "));
+            if (r.stages?.length) {
+              const stageBar = add(focus, "div", "dash-stage-bar lineage-bar");
+              stageBar.setAttribute("role", "list");
+              stageBar.setAttribute("aria-label", (r.version || r.id) + " · " + label("stageBar"));
+              r.stages.forEach((st, idx) => {
+                if (idx > 0) {
+                  const arrow = add(stageBar, "span", "dash-stage-sep", "→");
+                  arrow.setAttribute("aria-hidden", "true");
                 }
-                if (r.currentStage) {
-                  const stagePill = add(metaRow, "span", "dash-release-current-stage", t("dashboard.currentStage", "현재 단계") + " · " + r.currentStage.stage);
-                  stagePill.dataset.tone = r.currentStage.tone;
+                const node = link(stageBar, st.stage, st.path, "dash-stage-node");
+                node.setAttribute("role", "listitem");
+                node.dataset.tone = st.tone;
+                if (r.currentStage && r.currentStage.stage === st.stage) {
+                  node.dataset.current = "true";
                 }
-              }
+                node.setAttribute("aria-label", st.stage + " · " + st.state);
+              });
+            }
 
-              if (r.stages?.length) {
-                const stageBar = add(row, "div", "dash-stage-bar lineage-bar");
-                stageBar.setAttribute("role", "list");
-                stageBar.setAttribute("aria-label", (r.version || r.id) + " · " + label("stageBar"));
-                r.stages.forEach((st, idx) => {
-                  if (idx > 0) {
-                    const arrow = add(stageBar, "span", "dash-stage-sep", "→");
-                    arrow.setAttribute("aria-hidden", "true");
-                  }
-                  const node = link(stageBar, st.stage, st.path, "dash-stage-node");
-                  node.setAttribute("role", "listitem");
-                  node.dataset.tone = st.tone;
-                  if (r.currentStage && r.currentStage.stage === st.stage) {
-                    node.dataset.current = "true";
-                  }
-                  node.setAttribute("aria-label", st.stage + " · " + st.state);
-                });
-              }
+            // Progress summary grid: Gates + Cases + PRs
+            const metricsGrid = add(focus, "div", "dash-release-focus-metrics");
 
-              const ms = r.milestoneSummary;
-              if (ms && ms.total > 0) {
-                const gateRow = add(row, "div", "dash-gate-progress");
-                const progress = add(gateRow, "md-linear-progress", "dash-gate-bar");
-                progress.value = ms.passed / ms.total;
-                progress.dataset.tone = relTone;
-                progress.dataset.passed = String(ms.passed);
-                progress.dataset.total = String(ms.total);
-                progress.setAttribute("aria-label", (r.version || r.id) + " · " + label("progress"));
-                const gateDetails = [label("gatesPassed") + " " + ms.passed + " / " + ms.total];
-                if (ms.running > 0) gateDetails.push(t("dashboard.milestonesRunning", "실행 중 {count}", {count: ms.running}));
-                if (ms.failed > 0) gateDetails.push(t("dashboard.milestonesFailed", "실패 {count}", {count: ms.failed}));
-                add(gateRow, "small", "", gateDetails.join(" · "));
-              } else {
-                add(row, "small", "dash-gate-unknown", label("gatesUnknown"));
-              }
+            // 1) Milestone gates
+            const gateCard = add(metricsGrid, "div", "dash-release-metric-card");
+            gateCard.dataset.metric = "gates";
+            add(gateCard, "span", "dash-release-metric-label", t("dashboard.focusGates", "검증 관문"));
+            const ms = r.milestoneSummary;
+            if (ms && ms.total > 0) {
+              const gateVal = add(gateCard, "strong", "dash-release-metric-val", ms.passed + " / " + ms.total);
+              gateVal.dataset.tone = relTone;
+              const gateRow = add(gateCard, "div", "dash-gate-progress");
+              const progress = add(gateRow, "md-linear-progress", "dash-gate-bar");
+              progress.value = ms.passed / ms.total;
+              progress.dataset.tone = relTone;
+              progress.dataset.passed = String(ms.passed);
+              progress.dataset.total = String(ms.total);
+              progress.setAttribute("aria-label", (r.version || r.id) + " · " + label("progress"));
+              const gateSub = [];
+              if (ms.running > 0) gateSub.push(t("dashboard.milestonesRunning", "실행 중 {count}", {count: ms.running}));
+              if (ms.failed > 0) gateSub.push(t("dashboard.milestonesFailed", "실패 {count}", {count: ms.failed}));
+              if (gateSub.length > 0) add(gateCard, "small", "dash-release-metric-sub", gateSub.join(" · "));
+            } else {
+              add(gateCard, "small", "dash-gate-unknown", label("gatesUnknown"));
+            }
 
-              if (r.caseSummary || r.prSummary) {
-                const chips = add(row, "div", "dash-release-chips");
-                if (r.caseSummary) {
-                  const cs = r.caseSummary;
-                  const caseText = cs.known > 0
-                    ? t("dashboard.includedCases", "포함 케이스") + " " + cs.done + " / " + cs.total
-                    : t("dashboard.includedCases", "포함 케이스") + " " + cs.total;
-                  add(chips, "span", "dash-release-chip", caseText);
-                }
-                if (r.prSummary) {
-                  add(chips, "span", "dash-release-chip", t("dashboard.includedPrs", "PR") + " " + r.prSummary.merged + " / " + r.prSummary.total);
-                }
+            // 2) Included cases
+            const caseCard = add(metricsGrid, "div", "dash-release-metric-card");
+            caseCard.dataset.metric = "cases";
+            add(caseCard, "span", "dash-release-metric-label", t("dashboard.focusCases", "포함 케이스"));
+            if (r.caseSummary) {
+              const cs = r.caseSummary;
+              const valText = cs.known > 0 ? (cs.done + " / " + cs.total) : String(cs.total);
+              add(caseCard, "strong", "dash-release-metric-val", valText);
+              if (cs.known > 0 && cs.total > 0) {
+                const miniBar = add(caseCard, "div", "dash-release-mini-bar");
+                const fill = add(miniBar, "span", "dash-release-mini-fill");
+                fill.style.width = Math.round((cs.done / cs.total) * 100) + "%";
+                fill.dataset.tone = cs.done >= cs.total ? "done" : "active";
               }
+            } else {
+              add(caseCard, "strong", "dash-release-metric-val", "0");
+            }
 
-              const blockerSummary = summarizeDashReleaseBlockers(r, label("merge"));
-              if (blockerSummary.total > 0) {
-                const mobileChip = link(row, label("blockersCount").replace("{count}", String(blockerSummary.total)) + " →", r.path, "dash-blocker-mobile-chip");
-                mobileChip.dataset.tone = relTone === "failed" ? "failed" : "blocked";
-                const desktopList = add(row, "div", "dash-blocker-desktop-list");
-                for (const line of blockerSummary.visible) {
-                  const p = add(desktopList, "p", "dash-blocker-item", "");
-                  p.title = line;
-                  if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, line);
-                  else p.textContent = line;
-                }
-                if (blockerSummary.hiddenCount > 0) {
-                  const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
-                  link(desktopList, moreText, r.path, "dash-blocker-more");
-                }
+            // 3) PRs merged
+            const prCard = add(metricsGrid, "div", "dash-release-metric-card");
+            prCard.dataset.metric = "prs";
+            add(prCard, "span", "dash-release-metric-label", t("dashboard.focusPrs", "PR 병합"));
+            if (r.prSummary) {
+              const ps = r.prSummary;
+              add(prCard, "strong", "dash-release-metric-val", ps.merged + " / " + ps.total);
+              if (ps.total > 0) {
+                const miniBar = add(prCard, "div", "dash-release-mini-bar");
+                const fill = add(miniBar, "span", "dash-release-mini-fill");
+                fill.style.width = Math.round((ps.merged / ps.total) * 100) + "%";
+                fill.dataset.tone = ps.merged >= ps.total ? "done" : "active";
               }
+            } else {
+              add(prCard, "strong", "dash-release-metric-val", "0");
+            }
 
-              if (r.nextAction) {
-                const nextRow = add(row, "div", "dash-release-next-action");
-                add(nextRow, "span", "dash-release-next-text", t("dashboard.nextAction", "다음 조치") + " · " + r.nextAction);
-                link(nextRow, t("dashboard.inspectDetail", "상세 보기") + " →", r.path, "dash-action-link");
+            // Blockers & Next action banner
+            const blockerSummary = summarizeDashReleaseBlockers(r, label("merge"));
+            if (blockerSummary.total > 0) {
+              const blockerBanner = add(focus, "div", "dash-release-focus-blockers");
+              blockerBanner.dataset.tone = relTone === "failed" ? "failed" : "blocked";
+              const desktopList = add(blockerBanner, "div", "dash-blocker-desktop-list");
+              for (const line of blockerSummary.visible) {
+                const p = add(desktopList, "p", "dash-blocker-item", "");
+                p.title = line;
+                if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, line);
+                else p.textContent = line;
               }
-            };
-            const MAX_VISIBLE_CANDIDATES = 2;
-            for (const r of orderedPipeline.slice(0, MAX_VISIBLE_CANDIDATES)) renderActiveReleaseCard(activeGroup, r);
-            if (orderedPipeline.length > MAX_VISIBLE_CANDIDATES) {
-              const moreFold = add(activeGroup, "details", "dash-release-more-fold");
-              moreFold.id = "dash-release-candidates-more";
-              add(moreFold, "summary", "", label("moreReleases").replace("{count}", String(orderedPipeline.length - MAX_VISIBLE_CANDIDATES)));
-              for (const r of orderedPipeline.slice(MAX_VISIBLE_CANDIDATES)) renderActiveReleaseCard(moreFold, r);
+              if (blockerSummary.hiddenCount > 0) {
+                const moreText = label("moreBlockers").replace("{count}", String(blockerSummary.hiddenCount)) + " →";
+                link(desktopList, moreText, r.path, "dash-blocker-more");
+              }
+            }
+
+            if (r.nextAction) {
+              const nextRow = add(focus, "div", "dash-release-next-action");
+              nextRow.dataset.tone = relTone;
+              add(nextRow, "span", "dash-release-next-text", t("dashboard.nextAction", "다음 조치") + " · " + r.nextAction);
+            }
+
+            // Remaining active/planned releases folded into a compact 1-line summary strip
+            if (orderedPipeline.length > 1) {
+              const others = orderedPipeline.slice(1);
+              const strip = add(activeGroup, "div", "dash-release-others-strip");
+              strip.dataset.releaseGroup = "others";
+              add(strip, "span", "dash-release-others-label", t("dashboard.otherActiveReleases", "외 진행·계획 중 {count}건", {count: others.length}));
+              const chipList = add(strip, "div", "dash-release-others-chips");
+              for (const o of others) {
+                const oTone = dashReleaseStateTone(o);
+                const chipLink = link(chipList, "", o.path, "dash-release-other-chip");
+                chipLink.dataset.tone = oTone;
+                add(chipLink, "strong", "dash-release-other-ver", o.version || o.id);
+                if (o.state) add(chipLink, "span", "dash-release-other-state", o.state);
+              }
             }
           }
         }
@@ -13861,10 +14592,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     for (const row of rows || []) {
       const seat = row?.seat;
       if (!seat) continue;
-      if (!map.has(seat)) map.set(seat, {seat, cases: 0, routines: 0, total: 0});
+      if (!map.has(seat)) {
+        map.set(seat, {
+          seat, cases: 0, routines: 0, total: 0,
+          tones: { active: 0, warning: 0, error: 0, success: 0, neutral: 0 }
+        });
+      }
       const entry = map.get(seat);
       if (row.type === "routine") entry.routines++;
       else entry.cases++;
+      const tone = workStatusTone(row?.status);
+      entry.tones[tone] = (entry.tones[tone] || 0) + 1;
       entry.total++;
     }
     const list = Array.from(map.values());
@@ -14568,6 +15306,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     const keepSections = new Set();
     const desiredSections = [];
+    const motion = typeof NervSectionMotion !== "undefined" ? NervSectionMotion : null;
+    const prevWrapH = motion && typeof curWrap.getBoundingClientRect === "function"
+      ? curWrap.getBoundingClientRect().height
+      : 0;
+    let listReconciled = false;
+    let nonListMutated = false;
     for (const nch of Array.from(nextWrap.children)) {
       const k = sectionKey(nch);
       if (k === "header" && curHeader) {
@@ -14581,22 +15325,31 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         desiredSections.push(existing);
       } else if (k === "list" && existing) {
         reconcileWorkChildList(existing, nch);
+        listReconciled = true;
         keepSections.add(existing);
         desiredSections.push(existing);
       } else if (existing && existing.outerHTML === nch.outerHTML) {
         keepSections.add(existing);
         desiredSections.push(existing);
       } else {
+        nonListMutated = true;
         desiredSections.push(nch);
       }
     }
     for (const ch of Array.from(curWrap.children)) {
-      if (!keepSections.has(ch)) ch.remove();
+      if (!keepSections.has(ch)) {
+        nonListMutated = true;
+        ch.remove();
+      }
     }
     for (let i = 0; i < desiredSections.length; i++) {
       const node = desiredSections[i];
       const curAt = curWrap.children[i] || null;
       if (curAt !== node) curWrap.insertBefore(node, curAt);
+    }
+    if (motion && nonListMutated && !listReconciled && prevWrapH > 0) {
+      const nextWrapH = typeof curWrap.getBoundingClientRect === "function" ? curWrap.getBoundingClientRect().height : 0;
+      if (nextWrapH > 0) motion.animateHeight(curWrap, prevWrapH, nextWrapH);
     }
   }
 
@@ -15260,21 +16013,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const workloads = owner ? [] : workOwnerWorkloads(workloadSource);
         if (buckets.length || workloads.length) {
           const viz = add(wrap, "div", "", "work-viz-grid work-viz-compact");
+          const bucketLabelMap = {
+            active: "bucketActive", warning: "bucketWarning", error: "bucketError",
+            success: "bucketSuccess", neutral: "bucketNeutral"
+          };
           if (buckets.length) {
+            const totalBucketCount = buckets.reduce((sum, b) => sum + b.count, 0) || 1;
             const card = add(viz, "section", "", "work-viz-card work-status-viz");
             card.setAttribute("aria-label", text("statusDistribution"));
             const head = add(card, "div", "", "work-viz-head");
             add(head, "span", text("statusDistribution"), "work-viz-title");
-            const bucketLabelMap = {
-              active: "bucketActive", warning: "bucketWarning", error: "bucketError",
-              success: "bucketSuccess", neutral: "bucketNeutral"
-            };
+            add(head, "span", t("work.vizTotalCount", "{0}건", {0: totalBucketCount}), "work-viz-count");
             const curStatus = params.get("status") || "";
+            const bar = add(card, "div", "", "work-ratio-bar");
+            bar.setAttribute("role", "group");
+            bar.setAttribute("aria-label", text("statusDistribution"));
             const legend = add(card, "div", "", "work-viz-legend");
             legend.setAttribute("role", "group");
             legend.setAttribute("aria-label", text("statusDistribution"));
             for (const b of buckets) {
               const bLabel = text(bucketLabelMap[b.tone] || "bucketNeutral");
+              const pct = Math.round((b.count / totalBucketCount) * 100);
               const next = new URLSearchParams(params);
               next.delete("page");
               next.delete("cursor");
@@ -15282,44 +16041,74 @@ Return JSON with title and milestones, a nonempty array of objects with descript
               if (isSelected) next.delete("status");
               else if (b.primaryStatus) next.set("status", b.primaryStatus);
               const target = appPath() + (next.toString() ? "?" + next : "");
-              const leg = link(legend, bLabel + " " + b.count, target, "work-legend-link");
+              const seg = link(bar, "", target, "work-ratio-seg");
+              seg.dataset.tone = b.tone;
+              if (seg.style) {
+                seg.style.flexGrow = String(b.count);
+                seg.style.flexBasis = "0";
+              }
+              if (isSelected) {
+                seg.dataset.active = "true";
+                seg.setAttribute("aria-current", "true");
+              }
+              seg.title = bLabel + " " + b.count + " (" + pct + "%)";
+              seg.setAttribute("aria-label", bLabel + " " + b.count + " (" + pct + "%)");
+              const leg = link(legend, bLabel + " " + b.count + " (" + pct + "%)", target, "work-legend-link");
               leg.dataset.tone = b.tone;
               if (isSelected) leg.setAttribute("aria-current", "true");
             }
           }
           if (workloads.length) {
+            const visibleWorkloads = workloads.slice(0, 8);
+            const maxTotal = Math.max(1, ...visibleWorkloads.map(w => w.total));
             const card = add(viz, "section", "", "work-viz-card work-workload-viz");
             card.setAttribute("aria-label", text("ownerWorkload"));
             const head = add(card, "div", "", "work-viz-head");
             add(head, "span", text("ownerWorkload"), "work-viz-title");
-            const strip = add(card, "div", "", "work-owner-strip");
+            add(head, "span", t("work.vizMaxCount", "최대 {0}건", {0: maxTotal}), "work-viz-count");
+            const strip = add(card, "div", "", "work-owner-strip work-workload-chart");
             const curSeat = params.get("seat_id") || "";
-            for (const w of workloads.slice(0, 8)) {
+            const toneOrder = ["active", "warning", "error", "success", "neutral"];
+            for (const w of visibleWorkloads) {
               const next = new URLSearchParams(params);
               next.delete("page");
               next.delete("cursor");
               const isSelected = curSeat === w.seat;
               if (isSelected) next.delete("seat_id");
               else next.set("seat_id", w.seat);
-              const chip = link(strip, "", appPath() + (next.toString() ? "?" + next : ""), "work-owner-chip");
+              const ratioPct = Number(((w.total / maxTotal) * 100).toFixed(1));
+              const toneParts = toneOrder
+                .filter(tn => (w.tones && w.tones[tn] > 0))
+                .map(tn => text(bucketLabelMap[tn] || "bucketNeutral") + " " + w.tones[tn]);
+              const detailSummary = seatName(w.seat) + " · " + t("work.vizTotalCount", "{0}건", {0: w.total})
+                + " (" + text("cases") + " " + w.cases + " · " + text("routines") + " " + w.routines
+                + (toneParts.length ? " · " + toneParts.join(", ") : "") + ")";
+              const rowEl = link(strip, "", appPath() + (next.toString() ? "?" + next : ""), "work-owner-row");
+              rowEl.dataset.seatId = w.seat;
+              rowEl.dataset.workloadRatio = String(ratioPct);
               if (isSelected) {
-                chip.dataset.active = "true";
-                chip.setAttribute("aria-current", "true");
+                rowEl.dataset.active = "true";
+                rowEl.setAttribute("aria-current", "true");
               }
-              chip.setAttribute("aria-label", seatName(w.seat) + " · " + text("cases") + " " + w.cases + " · " + text("routines") + " " + w.routines);
-              const chipTop = add(chip, "span", "", "work-owner-chip-head");
-              add(chipTop, "span", seatName(w.seat), "work-owner-chip-name");
-              add(chipTop, "span", String(w.total), "work-owner-chip-total");
-              const wBar = add(chip, "span", "", "workload-bar work-owner-bar");
-              wBar.setAttribute("aria-hidden", "true");
-              if (w.cases) {
-                const segC = add(wBar, "span", "", "workload-bar-cases");
-                if (segC.style) segC.style.flexGrow = String(w.cases);
+              rowEl.title = detailSummary;
+              rowEl.setAttribute("aria-label", detailSummary);
+              const nameEl = add(rowEl, "span", seatName(w.seat), "work-owner-row-name");
+              nameEl.title = seatName(w.seat);
+              const track = add(rowEl, "span", "", "work-owner-bar-track");
+              track.setAttribute("aria-hidden", "true");
+              const wBar = add(track, "span", "", "workload-bar work-owner-bar");
+              if (wBar.style) wBar.style.width = ratioPct + "%";
+              for (const tn of toneOrder) {
+                const cnt = w.tones ? (w.tones[tn] || 0) : 0;
+                if (!cnt) continue;
+                const seg = add(wBar, "span", "", "work-owner-seg");
+                seg.dataset.tone = tn;
+                if (seg.style) {
+                  seg.style.flexGrow = String(cnt);
+                  seg.style.flexBasis = "0";
+                }
               }
-              if (w.routines) {
-                const segR = add(wBar, "span", "", "workload-bar-routines");
-                if (segR.style) segR.style.flexGrow = String(w.routines);
-              }
+              add(rowEl, "span", String(w.total), "work-owner-row-total");
             }
           }
           wrap.insertBefore(viz, list);
@@ -15589,26 +16378,40 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
         }
         expandBtn.onclick = () => {
-          const nowExpanded = !expandedSet.has(itemKey);
-          if (nowExpanded) expandedSet.add(itemKey);
-          else expandedSet.delete(itemKey);
-          persistWorkExpandedSet(scopeKey, expandedSet);
-          expandBtn.setAttribute("aria-expanded", nowExpanded ? "true" : "false");
-          const nextLabel = nowExpanded ? text("collapseRuns") : text("expandRuns");
-          expandLabelSpan.textContent = nextLabel;
-          expandBtn.setAttribute("aria-label", (title || key) + " · " + nextLabel);
-          runsPanel.hidden = !nowExpanded;
-          if (nowExpanded) {
-            card.dataset.runsExpanded = "true";
-            const ck = workItemRunsCacheKey(scopeKey, itemKey);
-            const cur = workItemRunsState.get(ck);
-            if (!cur || cur.status === "error") {
-              fetchWorkItemRuns({scopeKey, itemKey, type, id: key, workspaceId, append: false, onUpdate: renderInlineRunsPanel, fallbackRuns: runs});
+          const motion = typeof NervSectionMotion !== "undefined" ? NervSectionMotion : null;
+          const toggleRuns = () => {
+            const nowExpanded = !expandedSet.has(itemKey);
+            if (nowExpanded) expandedSet.add(itemKey);
+            else expandedSet.delete(itemKey);
+            persistWorkExpandedSet(scopeKey, expandedSet);
+            expandBtn.setAttribute("aria-expanded", nowExpanded ? "true" : "false");
+            const nextLabel = nowExpanded ? text("collapseRuns") : text("expandRuns");
+            expandLabelSpan.textContent = nextLabel;
+            expandBtn.setAttribute("aria-label", (title || key) + " · " + nextLabel);
+            runsPanel.hidden = !nowExpanded;
+            if (nowExpanded) {
+              card.dataset.runsExpanded = "true";
+              const ck = workItemRunsCacheKey(scopeKey, itemKey);
+              const cur = workItemRunsState.get(ck);
+              if (!cur || cur.status === "error") {
+                fetchWorkItemRuns({scopeKey, itemKey, type, id: key, workspaceId, append: false, onUpdate: () => {
+                  if (motion && typeof motion.animateHeightChange === "function" && card.isConnected) {
+                    motion.animateHeightChange(card, renderInlineRunsPanel, { durationMs: 220, allowDuringFormEdit: true });
+                  } else {
+                    renderInlineRunsPanel();
+                  }
+                }, fallbackRuns: runs});
+              } else {
+                renderInlineRunsPanel();
+              }
             } else {
-              renderInlineRunsPanel();
+              delete card.dataset.runsExpanded;
             }
+          };
+          if (motion && typeof motion.animateHeightChange === "function" && card.isConnected) {
+            motion.animateHeightChange(card, toggleRuns, { durationMs: 220, allowDuringFormEdit: true });
           } else {
-            delete card.dataset.runsExpanded;
+            toggleRuns();
           }
         };
         continue;
@@ -33542,11 +34345,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     attachCaseDoc, requestDeclassify, mountHubKnowledge,
     proposeRelease, planRelease, updateReleasePlan, loadReleaseRetrospective, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
-    inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadOrgImpact, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, changeSeatMemory, dreamSeat, restartSeat,
-    runSchedulerJob, refreshAgentQuota, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
+    inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, changeSeatMemory, dreamSeat, restartSeat,
+    runSchedulerJob, refreshAgentQuota, apiRequest, manageOpenCodex, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
+    reloadWorkspacePackages: () => workspacePackages.reload(),
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
     ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream, patchStageStrip, setCaseTurnActive, requestStopRun, openStopTurnDialog,
+    animateHeightChange: (el, mutate) => {
+      if (typeof mutate !== "function") return;
+      if (el && typeof NervSectionMotion !== "undefined" && typeof NervSectionMotion.animateHeightChange === "function") {
+        NervSectionMotion.animateHeightChange(el, mutate, { allowDuringFormEdit: true });
+      } else {
+        mutate();
+      }
+    },
     getCompanionOrderState: (z, ws, knownJson) => {
       let known = null;
       try { known = knownJson ? JSON.parse(knownJson) : null; } catch (_) {}

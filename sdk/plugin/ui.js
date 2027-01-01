@@ -110,6 +110,28 @@ function createPluginGuideRunner(root, opts = {}) {
   };
 }
 
+function applyDesignSystemTokens(root, theme, tokens) {
+  const doc = root?.ownerDocument;
+  const docEl = doc?.documentElement;
+  const cleanTheme = theme === "light" ? "light" : "dark";
+  if (docEl && typeof docEl.setAttribute === "function") {
+    docEl.setAttribute("color-theme", cleanTheme);
+  }
+  if (root && typeof root.setAttribute === "function") {
+    root.setAttribute("data-nerv-ui-mode", "design_system");
+    root.setAttribute("data-nerv-theme", cleanTheme);
+  }
+  const target = docEl?.style || root?.style;
+  if (target && typeof target.setProperty === "function" && tokens && typeof tokens === "object") {
+    for (const [k, v] of Object.entries(tokens)) {
+      if (!/^--[a-z0-9-]+$/i.test(k)) continue;
+      const val = String(v ?? "").trim();
+      if (!val || /[;{}<>]/.test(val)) continue;
+      target.setProperty(k, val);
+    }
+  }
+}
+
 function connectPlugin(win, root, release, messages, mount) {
   let dispose = () => {};
   function init(event) {
@@ -118,15 +140,28 @@ function connectPlugin(win, root, release, messages, mount) {
         msg.featureId !== release.id || !msg.workspaceId || !msg.revision || event.ports?.length !== 1) return;
     dispose();
     const port = event.ports[0];
-    const pending = new Map(), cleanups = [];
+    const pending = new Map(), cleanups = [], themeListeners = new Set();
     let seq = 0, live = true;
     let guideHandler = null;
     const instanceId = String(msg.instanceId || "");
     const workspaceId = String(msg.workspaceId);
     const pluginVersion = String(msg.version || release.version || "");
+    const uiMode = String(msg.uiMode || "isolated_iframe");
+    const capabilities = Array.isArray(msg.capabilities) ? msg.capabilities.slice() : undefined;
+    let currentTheme = msg.theme === "light" ? "light" : "dark";
+    let currentTokens = msg.designTokens && typeof msg.designTokens === "object" ? Object.assign({}, msg.designTokens) : {};
     const lang = String(msg.lang).startsWith("ko") ? "ko" : "en";
     root.lang = lang;
+    if (uiMode === "design_system") {
+      applyDesignSystemTokens(root, currentTheme, currentTokens);
+    }
     const t = key => messages[lang]?.[key] ?? messages.en?.[key] ?? key;
+    const onThemeChange = fn => {
+      if (typeof fn !== "function") throw Error("invalid_theme_listener");
+      if (!live) return () => {};
+      themeListeners.add(fn);
+      return () => themeListeners.delete(fn);
+    };
     const onCleanup = fn => {
       if (typeof fn !== "function") throw Error("invalid_cleanup");
       if (live) cleanups.push(fn);
@@ -146,6 +181,7 @@ function connectPlugin(win, root, release, messages, mount) {
         try { guideHandler.cancel(); } catch { /* ignore */ }
       }
       guideHandler = null;
+      themeListeners.clear();
       port.onmessage = null;
       port.close();
       for (const item of pending.values()) {
@@ -161,6 +197,18 @@ function connectPlugin(win, root, release, messages, mount) {
     dispose = close;
     port.onmessage = ({data}) => {
       if (!live || !data || typeof data !== "object") return;
+      if (data.type === "nerv:theme") {
+        if (uiMode !== "design_system") return;
+        currentTheme = data.theme === "light" ? "light" : "dark";
+        if (data.designTokens && typeof data.designTokens === "object") {
+          currentTokens = Object.assign({}, data.designTokens);
+        }
+        applyDesignSystemTokens(root, currentTheme, currentTokens);
+        for (const fn of Array.from(themeListeners)) {
+          try { fn({ theme: currentTheme, designTokens: Object.assign({}, currentTokens) }); } catch { /* ignore */ }
+        }
+        return;
+      }
       if (data.type === "nerv:guide-cancel") {
         if (instanceId && data.instanceId && data.instanceId !== instanceId) return;
         if (guideHandler && typeof guideHandler.cancel === "function") {
@@ -240,6 +288,11 @@ function connectPlugin(win, root, release, messages, mount) {
         read:() => request("read"),
         command:body => request("command",body),
         lang, t, onCleanup, registerGuide,
+        uiMode,
+        capabilities,
+        theme: currentTheme,
+        designTokens: Object.assign({}, currentTokens),
+        onThemeChange,
         createGuideRunner: (targetRoot, opts) => createPluginGuideRunner(targetRoot || view, opts)
       })).then(fn => { if (fn) onCleanup(fn); }).catch(mountFailed);
     } catch { mountFailed(); }

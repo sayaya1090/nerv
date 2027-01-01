@@ -217,6 +217,8 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 			return nil, err
 		}
 		return CasePeerWork(events), nil
+	case "report_defect":
+		return g.reportDefect(ctx, args)
 	case "submit_result":
 		return g.submitResult(ctx, args)
 	}
@@ -437,6 +439,9 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 			}
 		}
 		if latestAttempt != nil {
+			if g.c.VerificationTarget != nil && latestAttempt.Status == "uncertain" {
+				return nil, fmt.Errorf("동료 작업 %s의 중단 전 이슈·문서·PR을 확인하세요. 같은 키로 재실행할 수 없습니다", latestAttempt.ID)
+			}
 			if !latestAttempt.Failed && latestAttempt.Status != "uncertain" {
 				existing, err := existingPeerRequest(*latestAttempt, p)
 				if err != nil {

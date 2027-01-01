@@ -3,6 +3,7 @@ package dev.sayaya.nerv.cost;
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONArray;
+import com.google.gwt.json.client.JSONNumber;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONParser;
 import com.google.gwt.json.client.JSONString;
@@ -11,9 +12,7 @@ import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.RxBindings;
-import dev.sayaya.nerv.components.RxHost;
 import dev.sayaya.nerv.components.SubscriptionBag;
-import dev.sayaya.rx.Observable;
 import dev.sayaya.rx.subject.BehaviorSubject;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLElement;
@@ -27,8 +26,6 @@ import static dev.sayaya.nerv.components.View.*;
 
 public class Cost implements EntryPoint {
     private final CostGateway gateway;
-    private JSONObject lastOrgImpact = null;
-    private String lastOrgImpactScope = "";
     private String activeWindow = "all";
     private String searchQuery = "";
     private int casePage = 1;
@@ -38,7 +35,6 @@ public class Cost implements EntryPoint {
     private JSONObject lastPayload = null;
     private String lastZone = "";
     private HTMLElement resultsHost = null;
-    private HTMLElement orgImpactBody = null;
 
     public Cost() {
         this(new HostCostGateway());
@@ -59,6 +55,7 @@ public class Cost implements EntryPoint {
         JSONObject aq = obj(payload, "approval_quality");
 
         List<JSONValue> bySeatRaw = values(payload, "by_seat");
+        int effectiveSeatCount = hasActiveSeats(payload) ? values(payload, "active_seats").size() : bySeatRaw.size();
         List<JSONValue> byDelegateRaw = values(payload, "by_delegate");
         List<JSONValue> byCaseRaw = values(payload, "by_case");
         List<JSONObject> activeCasesAll = new java.util.ArrayList<>();
@@ -76,7 +73,7 @@ public class Cost implements EntryPoint {
                 num(payload, "total_retry_waste_tokens"),
                 num(payload, "total_spent_cost_usd"),
                 num(payload, "first_pass_gate_rate"),
-                bySeatRaw.size(),
+                effectiveSeatCount,
                 byDelegateRaw.size(),
                 activeCasesAll.size(),
                 byReleaseRaw.size()
@@ -91,9 +88,6 @@ public class Cost implements EntryPoint {
                 summary.totalTokens, summary.totalRetryWasteTokens, summary.totalSpentCostUsd, summary.firstPassGateRate, aq, cache),
                 summary.totalTokens, summary.totalRetryWasteTokens, summary.totalSpentCostUsd, summary.firstPassGateRate,
                 stripVolatileTimestamps(aq), stripVolatileTimestamps(cache));
-
-        String impactScope = lastZone + "|" + activeWindow;
-        panel("orgImpactSummary", () -> renderOrgImpactSummaryPanel(impactScope), impactScope);
 
         if (summary.isEmpty()) {
             resultsHost = null;
@@ -123,6 +117,65 @@ public class Cost implements EntryPoint {
         }
     }
 
+    private static boolean hasActiveSeats(JSONObject payload) {
+        return payload != null
+                && payload.containsKey("active_seats")
+                && payload.get("active_seats") != null
+                && payload.get("active_seats").isArray() != null;
+    }
+
+    private static List<JSONObject> resolveActiveSeatRows(JSONObject payload, List<JSONValue> bySeatRaw) {
+        List<JSONObject> rows = new java.util.ArrayList<>();
+        if (!hasActiveSeats(payload)) {
+            for (JSONValue sv : bySeatRaw) {
+                JSONObject s = sv == null ? null : sv.isObject();
+                if (s != null) rows.add(s);
+            }
+            return rows;
+        }
+        Map<String, JSONObject> usageById = new LinkedHashMap<>();
+        for (JSONValue sv : bySeatRaw) {
+            JSONObject s = sv == null ? null : sv.isObject();
+            if (s == null) continue;
+            String sid = str(s, "seat_id").trim();
+            if (!sid.isEmpty() && !usageById.containsKey(sid)) {
+                usageById.put(sid, s);
+            }
+        }
+        String fallbackZone = str(payload, "zone").trim();
+        if (fallbackZone.isEmpty()) fallbackZone = "secure";
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        for (JSONValue av : values(payload, "active_seats")) {
+            JSONObject active = av == null ? null : av.isObject();
+            if (active == null) continue;
+            String sid = str(active, "seat_id").trim();
+            if (sid.isEmpty() || !seen.add(sid)) continue;
+            JSONObject existing = usageById.get(sid);
+            String activeName = str(active, "display_name").trim();
+            String activeZone = str(active, "zone").trim();
+            if (activeZone.isEmpty()) activeZone = fallbackZone;
+            if (existing != null) {
+                rows.add(existing);
+            } else {
+                JSONObject zeroRow = new JSONObject();
+                zeroRow.put("seat_id", new JSONString(sid));
+                if (!activeName.isEmpty()) {
+                    zeroRow.put("display_name", new JSONString(activeName));
+                }
+                zeroRow.put("zone", new JSONString(activeZone));
+                zeroRow.put("runs_total", new JSONNumber(0));
+                zeroRow.put("tokens_used", new JSONNumber(0));
+                zeroRow.put("retry_waste_tokens", new JSONNumber(0));
+                zeroRow.put("gates_passed", new JSONNumber(0));
+                zeroRow.put("gates_total", new JSONNumber(0));
+                zeroRow.put("first_pass_gates", new JSONNumber(0));
+                zeroRow.put("first_pass_gate_rate", new JSONNumber(0));
+                rows.add(zeroRow);
+            }
+        }
+        return rows;
+    }
+
     private void renderFilteredSections(HTMLElement host, JSONObject payload) {
         if (host == null || payload == null) return;
 
@@ -134,9 +187,10 @@ public class Cost implements EntryPoint {
         String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase();
         long cutoffMs = windowCutoffMillis(activeWindow);
 
+        boolean activeSeatsScoped = hasActiveSeats(payload);
+        List<JSONObject> scopedSeats = resolveActiveSeatRows(payload, bySeatRaw);
         List<JSONObject> bySeat = new java.util.ArrayList<>();
-        for (JSONValue sv : bySeatRaw) {
-            JSONObject s = sv == null ? null : sv.isObject();
+        for (JSONObject s : scopedSeats) {
             if (s != null && matchesQuery(q, str(s, "seat_id"), seatDisplayName(s), str(s, "zone"))) {
                 bySeat.add(s);
             }
@@ -211,7 +265,8 @@ public class Cost implements EntryPoint {
             return;
         }
 
-        if (!bySeat.isEmpty()) {
+        boolean showEmptyActiveSeatSection = activeSeatsScoped && bySeat.isEmpty() && q.isEmpty();
+        if (!bySeat.isEmpty() || showEmptyActiveSeatSection) {
             keepSections.add("cost-sec-seat");
             HTMLElement sec = panelAt(host, "cost-sec-seat", panelRoot -> {
                 HTMLElement p = add(panelRoot, "section", "");
@@ -229,25 +284,45 @@ public class Cost implements EntryPoint {
                 elemental2.dom.Element cnt = sec.querySelector(".cost-sec-count");
                 if (cnt != null) cnt.textContent = bySeat.size() + Labels.t("cost.s015", "개 컴패니언");
                 HTMLElement grid = (HTMLElement) sec.querySelector(".scheduler-grid");
-                java.util.Set<String> keepCards = new java.util.HashSet<>();
-                for (JSONObject s : bySeat) {
-                    String sid = str(s, "seat_id");
-                    String cKey = "cost-seat/" + str(s, "zone") + "/" + sid;
-                    keepCards.add(cKey);
-                    panelAt(grid, cKey, panelRoot -> {
-                        String seatName = seatDisplayName(s);
-                        double rate = num(s, "first_pass_gate_rate");
-                        double waste = num(s, "retry_waste_tokens");
-                        String tone = waste > 0 && rate < 0.5 ? "warn" : "done";
-                        HTMLElement c = subCardIn(panelRoot, str(s, "zone"), seatName, pct(rate), tone);
-                        field(c, Labels.t("cost.s016", "총 실행 횟수"), Math.round(num(s, "runs_total")) + Labels.t("cost.s017", "회"));
-                        field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(s, "tokens_used")));
-                        field(c, Labels.t("cost.s019", "재시도 낭비 토큰"), fmtInt(waste));
-                        field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(s, "first_pass_gates")) + " / " + Math.round(num(s, "gates_total")));
-                        progress(c, rate, 1.0);
-                    }, stripVolatileTimestamps(s));
+                elemental2.dom.Element existingEmpty = sec.querySelector(".cost-seat-empty");
+                if (bySeat.isEmpty()) {
+                    pruneCostChildren(grid, java.util.Collections.emptySet());
+                    String emptyMsg = Labels.t("cost.activeSeatsEmpty", "현재 사용 중인 컴패니언이 없습니다.");
+                    if (existingEmpty == null) {
+                        HTMLElement note = add(sec, "p", emptyMsg);
+                        note.className = "org-impact-empty cost-seat-empty";
+                    } else {
+                        existingEmpty.textContent = emptyMsg;
+                    }
+                } else {
+                    if (existingEmpty != null && existingEmpty.parentNode != null) {
+                        existingEmpty.parentNode.removeChild(existingEmpty);
+                    }
+                    java.util.Set<String> keepCards = new java.util.HashSet<>();
+                    for (JSONObject s : bySeat) {
+                        String sid = str(s, "seat_id");
+                        String cKey = "cost-seat/" + str(s, "zone") + "/" + sid;
+                        keepCards.add(cKey);
+                        panelAt(grid, cKey, panelRoot -> {
+                            String seatName = seatDisplayName(s);
+                            long runs = Math.round(num(s, "runs_total"));
+                            double tokens = num(s, "tokens_used");
+                            long gatesTotal = Math.round(num(s, "gates_total"));
+                            double rate = num(s, "first_pass_gate_rate");
+                            double waste = num(s, "retry_waste_tokens");
+                            boolean hasActivity = runs > 0 || tokens > 0 || gatesTotal > 0;
+                            String badgeText = hasActivity ? pct(rate) : Labels.t("cost.noRunsBadge", "기록 없음");
+                            String tone = !hasActivity ? "neutral" : (waste > 0 && rate < 0.5 ? "warn" : "done");
+                            HTMLElement c = subCardIn(panelRoot, str(s, "zone"), seatName, badgeText, tone);
+                            field(c, Labels.t("cost.s016", "총 실행 횟수"), runs + Labels.t("cost.s017", "회"));
+                            field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(tokens));
+                            field(c, Labels.t("cost.s019", "재시도 낭비 토큰"), fmtInt(waste));
+                            field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(s, "first_pass_gates")) + " / " + gatesTotal);
+                            progress(c, hasActivity ? rate : 0.0, 1.0);
+                        }, stripVolatileTimestamps(s));
+                    }
+                    pruneCostChildren(grid, keepCards);
                 }
-                pruneCostChildren(grid, keepCards);
             }
         }
 
@@ -433,7 +508,7 @@ public class Cost implements EntryPoint {
                 activeWindow$.next(winKey);
             });
         }
-        costBag.add(activeWindow$.skip(1).distinctUntilChanged().switchMap(winKey -> {
+        costBag.add(activeWindow$.skip(1).distinctUntilChanged().subscribe(winKey -> {
             activeWindow = winKey;
             casePage = 1;
             for (HTMLElement c : periodChips) {
@@ -442,20 +517,8 @@ public class Cost implements EntryPoint {
                 if (sel) c.setAttribute("selected", "");
                 else c.removeAttribute("selected");
             }
-            lastOrgImpact = null;
             if (resultsHost != null && lastPayload != null) {
-                renderFilteredSections(resultsHost, lastPayload);
-            }
-            if (orgImpactBody == null || !orgImpactBody.isConnected) {
-                return Observable.<String>empty();
-            }
-            int windowDays = "7d".equals(winKey) ? 7 : 30;
-            return RxHost.fromJsonCallback(cb -> gateway.loadOrgImpact("", windowDays, cb));
-        }).subscribe(json -> {
-            lastOrgImpactScope = lastZone + "|" + activeWindow;
-            lastOrgImpact = parse(json);
-            if (orgImpactBody != null && orgImpactBody.isConnected) {
-                renderCostOrgImpactBody(orgImpactBody, lastOrgImpact);
+                gateway.animateHeightChange(resultsHost, () -> renderFilteredSections(resultsHost, lastPayload));
             }
         }));
 
@@ -472,7 +535,7 @@ public class Cost implements EntryPoint {
             searchQuery = q;
             casePage = 1;
             if (resultsHost != null && lastPayload != null) {
-                renderFilteredSections(resultsHost, lastPayload);
+                gateway.animateHeightChange(resultsHost, () -> renderFilteredSections(resultsHost, lastPayload));
             }
         }));
     }
@@ -508,7 +571,7 @@ public class Cost implements EntryPoint {
             if (casePage > 1) {
                 casePage--;
                 if (resultsHost != null && lastPayload != null) {
-                    renderFilteredSections(resultsHost, lastPayload);
+                    gateway.animateHeightChange(resultsHost, () -> renderFilteredSections(resultsHost, lastPayload));
                 }
             }
         });
@@ -530,7 +593,7 @@ public class Cost implements EntryPoint {
             if (casePage < totalPages) {
                 casePage++;
                 if (resultsHost != null && lastPayload != null) {
-                    renderFilteredSections(resultsHost, lastPayload);
+                    gateway.animateHeightChange(resultsHost, () -> renderFilteredSections(resultsHost, lastPayload));
                 }
             }
         });
@@ -558,7 +621,7 @@ public class Cost implements EntryPoint {
                 casePageSize = targetSize;
                 casePage = 1;
                 if (resultsHost != null && lastPayload != null) {
-                    renderFilteredSections(resultsHost, lastPayload);
+                    gateway.animateHeightChange(resultsHost, () -> renderFilteredSections(resultsHost, lastPayload));
                 }
             });
         }
@@ -736,101 +799,5 @@ public class Cost implements EntryPoint {
     private static String pct(double ratio) {
         long p = Math.round(ratio * 100.0);
         return p + "%";
-    }
-
-    private void renderOrgImpactSummaryPanel(String scopeKey) {
-        HTMLElement section = add(root(), "section", "");
-        section.className = "flow-panel cost-section cost-org-impact-panel";
-        HTMLElement head = add(section, "header", "");
-        head.className = "panel-head";
-        HTMLElement titles = add(head, "div", "");
-        add(titles, "p", "ORG OPTIMIZATION COST EFFICIENCY").className = "eyebrow";
-        add(titles, "h3", Labels.t("cost.orgImpactTitle", "에이전트 구성 변경 전후 비용 효율 요약"));
-
-        HTMLElement body = add(section, "div", "");
-        body.className = "cost-org-impact-body";
-        orgImpactBody = body;
-
-        HTMLElement refreshBtn = add(head, "md-outlined-button", "");
-        Icons.slot(refreshBtn, "icon", Icons.ARROWS_ROTATE);
-        add(refreshBtn, "span", Labels.t("cost.orgImpactRefresh", "재평가"));
-        refreshBtn.className = "cost-org-impact-refresh-btn";
-        refreshBtn.addEventListener("click", e -> {
-            int windowDays = "7d".equals(activeWindow) ? 7 : 30;
-            gateway.loadOrgImpact("", windowDays, json -> {
-                lastOrgImpactScope = scopeKey;
-                lastOrgImpact = parse(json);
-                renderCostOrgImpactBody(body, lastOrgImpact);
-            });
-        });
-
-        if (!scopeKey.equals(lastOrgImpactScope) || lastOrgImpact == null) {
-            renderCostOrgImpactBody(body, null);
-            int windowDays = "7d".equals(activeWindow) ? 7 : 30;
-            gateway.loadOrgImpact("", windowDays, json -> {
-                lastOrgImpactScope = scopeKey;
-                lastOrgImpact = parse(json);
-                renderCostOrgImpactBody(body, lastOrgImpact);
-            });
-        } else {
-            renderCostOrgImpactBody(body, lastOrgImpact);
-        }
-    }
-
-    private void renderCostOrgImpactBody(HTMLElement body, JSONObject data) {
-        body.innerHTML = "";
-        if (data == null || data.size() == 0 || obj(data, "target_provision") == null) {
-            add(body, "p", Labels.t("cost.orgImpactEmpty", "완료된 에이전트 구성 변경 이력이 없어 전후 비용 비교가 아직 없습니다.")).className = "org-impact-empty";
-            return;
-        }
-        JSONObject before = obj(data, "before");
-        JSONObject after = obj(data, "after");
-        JSONObject delta = obj(data, "delta");
-        List<JSONValue> confounders = values(data, "confounders");
-        String rec = str(data, "recommendation");
-
-        HTMLElement strip = add(body, "div", "");
-        strip.className = "inbox-summary-grid kpi-strip";
-        String costBefore = hasNumber(before, "cost_per_completed_case_usd") ? "$" + fmtUsd(before.get("cost_per_completed_case_usd").isNumber().doubleValue()) : "—";
-        String costAfter = hasNumber(after, "cost_per_completed_case_usd") ? "$" + fmtUsd(after.get("cost_per_completed_case_usd").isNumber().doubleValue()) : "—";
-        String costDelta = hasNumber(delta, "cost_per_completed_case_delta_pct") ? " (" + fmtSignedPct(delta.get("cost_per_completed_case_delta_pct").isNumber().doubleValue()) + ")" : "";
-        kpiCell(strip, Labels.t("cost.orgImpactCostPerCase", "완료당 비용 (전 → 후)"), costBefore + " → " + costAfter + costDelta, Icons.BOLT);
-
-        String tokBefore = hasNumber(before, "tokens_per_completed_case") ? fmtInt(before.get("tokens_per_completed_case").isNumber().doubleValue()) : "—";
-        String tokAfter = hasNumber(after, "tokens_per_completed_case") ? fmtInt(after.get("tokens_per_completed_case").isNumber().doubleValue()) : "—";
-        String tokDelta = hasNumber(delta, "tokens_per_completed_case_delta_pct") ? " (" + fmtSignedPct(delta.get("tokens_per_completed_case_delta_pct").isNumber().doubleValue()) + ")" : "";
-        kpiCell(strip, Labels.t("cost.orgImpactTokensPerCase", "완료당 토큰 (전 → 후)"), tokBefore + " → " + tokAfter + tokDelta, Icons.CHART_COLUMN);
-
-        long bSamples = before != null ? Math.round(num(before, "completed_cases")) : 0;
-        long aSamples = after != null ? Math.round(num(after, "completed_cases")) : 0;
-        kpiCell(strip, Labels.t("cost.orgImpactSamples", "비교 표본 (전 / 후)"), bSamples + " / " + aSamples, Icons.CIRCLE_CHECK_SOLID);
-
-        String statusVal = "review_keep_or_reassign".equals(rec)
-                ? Labels.t("cost.orgImpactReview", "현행 유지·재배치 재검토 권고")
-                : Labels.t("cost.orgImpactImproved", "비용·효율 개선");
-        kpiCell(strip, Labels.t("cost.orgImpactConfounders", "교란 요인 경고"),
-                confounders.size() + " · " + statusVal,
-                confounders.isEmpty() ? Icons.SHIELD_CHECK_SOLID : Icons.TRIANGLE_EXCLAMATION_SOLID);
-
-        if (!confounders.isEmpty()) {
-            HTMLElement cfWrap = add(body, "div", "");
-            cfWrap.className = "org-impact-confounders";
-            for (JSONValue cv : confounders) {
-                JSONObject cf = cv == null ? null : cv.isObject();
-                String msg = cf != null ? str(cf, "message").trim() : (cv != null && cv.isString() != null ? cv.isString().stringValue().trim() : "");
-                if (msg.isEmpty()) continue;
-                HTMLElement item = add(cfWrap, "div", msg);
-                item.className = "org-impact-confounder";
-            }
-        }
-    }
-
-    private static boolean hasNumber(JSONObject o, String key) {
-        return o != null && o.containsKey(key) && o.get(key) != null && o.get(key).isNumber() != null;
-    }
-
-    private static String fmtSignedPct(double ratio) {
-        long p = Math.round(ratio * 100.0);
-        return (p > 0 ? "+" : "") + p + "%";
     }
 }

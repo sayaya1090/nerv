@@ -254,17 +254,20 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
         hasFlowTrend7d: Boolean(document.querySelector('.dash-flow .dash-flow-trend[data-flow-trend="7d"]')),
         flowTrendColsCount: document.querySelectorAll('.dash-flow .dash-flow-trend .dash-trend-col').length,
         hasBottleneckSummary: Boolean(document.querySelector('.dash-actions .dash-bottleneck-summary')),
+        bottleneckKpiCount: document.querySelectorAll('.dash-actions .dash-bottleneck-kpi').length,
         hasBottleneckBar: Boolean(document.querySelector('.dash-actions .dash-bottleneck-bar')),
-        bottleneckChipsCount: document.querySelectorAll('.dash-actions .dash-bottleneck-chip').length,
+        bottleneckChipsCount: document.querySelectorAll('.dash-actions .dash-bottleneck-cat').length,
         hasInboxHeaderLink: Boolean(document.querySelector('.dash-actions .dash-section-head a[href*="/inbox"]')),
         perRowShortcutButtons: document.querySelectorAll('.dash-actions .dash-action-quick-btn, .dash-actions .dash-action-retry-btn').length,
-        visibleActionRows: document.querySelectorAll('.dash-actions .dash-row').length,
+        visibleActionRows: document.querySelectorAll('.dash-actions .dash-row, .dash-actions article').length,
         hasOverflowLink: !!document.querySelector('.dash-actions-overflow-link'),
         actionsOverflowY: actionsList ? getComputedStyle(actionsList).overflowY : '',
         releasesOverflowY: relBody ? getComputedStyle(relBody).overflowY : '',
         hasActiveReleaseGroup: !!document.querySelector('.dash-releases .dash-release-group[data-release-group="active"]'),
+        activeReleaseFocusCount: document.querySelectorAll('.dash-releases .dash-release-focus').length,
         activeReleaseCardsCount: document.querySelectorAll('.dash-releases .dash-release-card').length,
-        activeReleaseText: document.querySelector('.dash-releases .dash-release-card')?.textContent || '',
+        releaseMetricCardsCount: document.querySelectorAll('.dash-releases .dash-release-metric-card').length,
+        activeReleaseText: document.querySelector('.dash-releases .dash-release-focus')?.textContent || '',
         hasCurrentStageHighlight: !!document.querySelector('.dash-releases .dash-stage-node[data-current="true"]'),
         hasReleaseGateProgress: !!document.querySelector('.dash-releases .dash-gate-progress'),
         hasReleaseNextAction: !!document.querySelector('.dash-releases .dash-release-next-action'),
@@ -290,21 +293,24 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     assert.equal(d.hasFlowRatio, true, 'Work Flow summary must render proportional status ratio bar');
     assert.equal(d.hasFlowTrend7d, true, 'CASE-NERV-1501: Work Flow summary must render 7-day trend bar');
     assert.equal(d.flowTrendColsCount, 7, 'CASE-NERV-1501: 7-day trend must render 7 daily columns');
-    assert.equal(d.hasBottleneckSummary, true, 'CASE-NERV-1501: Actions card must render bottleneck summary');
-    assert.equal(d.hasBottleneckBar, true, 'CASE-NERV-1501: Bottleneck summary must render category distribution bar');
-    assert.ok(d.bottleneckChipsCount >= 2, 'CASE-NERV-1501: Bottleneck summary must render category & affected scope chips');
-    assert.equal(d.hasInboxHeaderLink, true, 'CASE-NERV-1501: Single inbox entry link must live in section header');
-    assert.equal(d.perRowShortcutButtons, 0, 'CASE-NERV-1501: Per-row shortcut buttons must be removed');
-    assert.equal(d.visibleActionRows, 3, 'CASE-NERV-1501: Bottleneck summary must display top 3 compact snapshots');
-    assert.equal(d.hasOverflowLink, true, 'Bottleneck summary must show overflow link when >3 actions');
+    assert.equal(d.hasBottleneckSummary, true, 'CASE-NERV-1528: Actions card must render pure bottleneck summary');
+    assert.equal(d.bottleneckKpiCount, 4, 'CASE-NERV-1528: Bottleneck summary must render 4 KPI tiles');
+    assert.equal(d.hasBottleneckBar, true, 'CASE-NERV-1528: Bottleneck summary must render category distribution bar');
+    assert.equal(d.bottleneckChipsCount, 3, 'CASE-NERV-1528: Bottleneck summary must render 3 category breakdown rows');
+    assert.equal(d.hasInboxHeaderLink, true, 'CASE-NERV-1528: Single inbox entry link must live in section header');
+    assert.equal(d.perRowShortcutButtons, 0, 'CASE-NERV-1528: Per-row shortcut buttons must be removed');
+    assert.equal(d.visibleActionRows, 0, 'CASE-NERV-1528: Individual action rows must be completely removed');
+    assert.equal(d.hasOverflowLink, false, 'CASE-NERV-1528: Overflow list link must be removed');
     assert.notEqual(d.actionsOverflowY, 'auto', 'Action Required must not clip inside scrollable box');
     assert.notEqual(d.releasesOverflowY, 'auto', 'Releases must not clip inside scrollable box');
-    assert.equal(d.hasActiveReleaseGroup, true, 'CASE-NERV-1499: Releases must render active release group');
-    assert.ok(d.activeReleaseCardsCount >= 1, 'CASE-NERV-1499: Releases must focus on active working release cards');
-    assert.match(d.activeReleaseText, /v1\.8\.0/, 'CASE-NERV-1499: Active release card must display current version');
-    assert.equal(d.hasCurrentStageHighlight, true, 'CASE-NERV-1499: Active release must highlight its current stage');
-    assert.equal(d.hasReleaseGateProgress, true, 'CASE-NERV-1499: Active release must display milestone pass/block summary');
-    assert.equal(d.hasReleaseNextAction, true, 'CASE-NERV-1499: Active release must show next action');
+    assert.equal(d.hasActiveReleaseGroup, true, 'CASE-NERV-1528: Releases must render active release group');
+    assert.equal(d.activeReleaseFocusCount, 1, 'CASE-NERV-1528: Releases must render 1 top-priority active release focus board');
+    assert.equal(d.activeReleaseCardsCount, 1, 'CASE-NERV-1528: Multi-card release list must be replaced by 1 focus board');
+    assert.equal(d.releaseMetricCardsCount, 3, 'CASE-NERV-1528: Release focus board must render 3 metric cards (gates, cases, PRs)');
+    assert.match(d.activeReleaseText, /v1\.8\.0/, 'CASE-NERV-1528: Focus board must display top active version');
+    assert.equal(d.hasCurrentStageHighlight, true, 'CASE-NERV-1528: Focus board must highlight current stage');
+    assert.equal(d.hasReleaseGateProgress, true, 'CASE-NERV-1528: Focus board must display milestone progress');
+    assert.equal(d.hasReleaseNextAction, true, 'CASE-NERV-1528: Focus board must show next action');
     assert.equal(d.visibleBlockersCount, 2, 'Releases must show top 2 blocker lines');
     assert.equal(d.hasMoreBlockers, true, 'Releases must show +N more link for remaining blockers');
 

@@ -364,8 +364,8 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semant
   assert.match(dashJs, /if \((?:list \|\| )?hasWorkloads\)\s*\{\s*if \(detailsSlot\) detailsSlot\.replaceChildren\(\);/);
   assert.match(dashJs, /add\(gateRow,\s*"md-linear-progress",\s*"dash-gate-bar"\)/);
   assert.match(dashJs, /dash-release-state-badge/);
-  assert.match(dashJs, /dash-blocker-mobile-chip/);
-  assert.match(dashJs, /dash-release-more-fold/);
+  assert.match(dashJs, /dash-release-focus-blockers/);
+  assert.match(dashJs, /dash-release-others-strip/);
 
   // 4. CSS semantic tones (light + dark) & mobile compact rules
   assert.match(dashCss, /\.dash \.dash-metrics a\.dash-kpi\[data-tone="info"\]/);
@@ -605,16 +605,27 @@ test('CASE-NERV-1398: top operational signal strip aligns running count with wor
   assert.equal(byKey.failed.tone, 'neutral');
   assert.equal(byKey.scheduled.path, '/work/runs?flow=1&status=scheduled');
 
-  // 2. Renderer & CSS contracts (CASE-NERV-1501 + CASE-NERV-1499: duplicate signal strip removed; bottleneck summary, 7-day trend, and active release status integrated)
+  // 2. Renderer & CSS contracts (CASE-NERV-1528 + CASE-NERV-1501 + CASE-NERV-1499: pure bottleneck summary with zero per-item rows; single top-priority active release focus board + 1-line others strip)
   assert.doesNotMatch(dashJs, /renderPanel\(signalsSlot,\s*"dashboard-signals"/);
+  assert.doesNotMatch(dashJs, /dash-bottleneck-row/);
+  assert.doesNotMatch(dashJs, /dash-actions-overflow-link/);
+  assert.doesNotMatch(dashJs, /dash-release-more-fold/);
   assert.match(dashJs, /dash-bottleneck-summary/);
+  assert.match(dashJs, /dash-bottleneck-kpis/);
   assert.match(dashJs, /dash-bottleneck-bar/);
+  assert.match(dashJs, /dash-bottleneck-cats/);
   assert.match(dashJs, /dash-healthy-state/);
   assert.match(dashJs, /dash-flow-ratio/);
   assert.match(dashJs, /dash-flow-trend/);
+  assert.match(dashJs, /dash-release-focus/);
+  assert.match(dashJs, /dash-release-focus-metrics/);
+  assert.match(dashJs, /dash-release-others-strip/);
   assert.match(dashJs, /dash-release-recent-live/);
   assert.match(dashJs, /dash-release-next-action/);
   assert.match(dashCss, /\.dash-bottleneck-summary\s*\{/);
+  assert.match(dashCss, /\.dash-bottleneck-kpis\s*\{/);
+  assert.match(dashCss, /\.dash-release-focus\s*\{/);
+  assert.match(dashCss, /\.dash-release-others-strip\s*\{/);
   assert.match(dashCss, /\.dash-flow-trend\s*\{/);
   assert.match(dashCss, /\.dash-release-recent-live\s*\{/);
 
@@ -638,6 +649,14 @@ test('CASE-NERV-1398: top operational signal strip aligns running count with wor
     'dashboard.catRelease',
     'dashboard.catApproval',
     'dashboard.catBlocked',
+    'dashboard.metricTotal',
+    'dashboard.metricUrgent',
+    'dashboard.metricLongestWait',
+    'dashboard.metricAffected',
+    'dashboard.otherActiveReleases',
+    'dashboard.focusGates',
+    'dashboard.focusCases',
+    'dashboard.focusPrs',
     'dashboard.workStatusMix',
     'dashboard.workTrend7d',
     'dashboard.moreActions'
@@ -781,4 +800,136 @@ test('CASE-NERV-1481: CASE-NERV-1434 keeps assignee queued and peer collaborator
   const sigStale = wlModel.cellSignature(uiWlStale.recent_work);
   const sigFixed = wlModel.cellSignature(fixedBuckets.recentItems);
   assert.notEqual(sigStale, sigFixed, 'removing stale non-final parent case from recent_work must invalidate done cellSignature');
+});
+
+test('CASE-NERV-1537: excludes archived and terminal releases/back-merges (91 skipped + 5 merged) while keeping active releases and actionable back-merges', () => {
+  const buildProdDataset = (includeActive) => {
+    const releases = [];
+    // 91 skipped historical releases (including archived & stale readiness blockers like v0.2.0, v0.10.100)
+    for (let i = 0; i < 91; i++) {
+      const ver = i === 0 ? 'v0.2.0' : (i === 50 ? 'v0.10.100' : `v0.10.${i}`);
+      releases.push({
+        archived: i < 80,
+        release: {
+          release_id: `REL-SKIP-${i}`,
+          version: ver,
+          state: 'released',
+          zone: 'secure',
+          workspace_id: 'nerv',
+          target_repo_id: 'nerv',
+          updated_at: `2026-12-01T00:${String(i % 60).padStart(2, '0')}:00Z`,
+          deployment_receipts: [{ stage_id: 'prod', version: ver, deployed_at: `2026-12-01T00:${String(i % 60).padStart(2, '0')}:00Z` }]
+        },
+        readiness: i < 6 ? { blockers: ['stale-readiness-blocker-' + i] } : { blockers: [] },
+        back_merge: { status: 'skipped', reason: 'no release branch' }
+      });
+    }
+    // 5 merged historical releases
+    for (let i = 0; i < 5; i++) {
+      const ver = `v0.10.${108 + i}`;
+      releases.push({
+        archived: i < 3,
+        release: {
+          release_id: `REL-MERGED-${i}`,
+          version: ver,
+          state: 'released',
+          zone: 'secure',
+          workspace_id: 'nerv',
+          target_repo_id: 'nerv',
+          updated_at: `2026-12-30T1${i}:00:00Z`,
+          deployment_receipts: [{ stage_id: 'prod', version: ver, deployed_at: `2026-12-30T1${i}:00:00Z` }]
+        },
+        readiness: { blockers: ['old-blocker-after-release'] },
+        back_merge: { status: 'merged' }
+      });
+    }
+    if (includeActive) {
+      releases.push({
+        archived: false,
+        release: {
+          release_id: 'REL-2026.12.31-v0.10.113',
+          version: 'v0.10.113',
+          state: 'testing',
+          zone: 'secure',
+          workspace_id: 'nerv',
+          target_repo_id: 'nerv',
+          updated_at: '2026-12-31T10:00:00Z'
+        },
+        readiness: { blockers: [] }
+      });
+    }
+    return { releases };
+  };
+
+  // 1. Production distribution: 96 completed (91 skipped + 5 merged) + 1 active v0.10.113
+  const m1 = model(buildProdDataset(true));
+  assert.equal(m1.pipeline.length, 1, 'must count only 1 active release, not 97');
+  assert.equal(m1.pipeline[0].version, 'v0.10.113');
+  assert.equal(m1.pipeline[0].blockers.length, 0);
+  assert.equal(m1.actions.length, 0, 'completed releases must not produce release actions');
+  assert.equal(m1.deployed.length, 1, 'recent deployed receipt must still be preserved');
+  assert.equal(m1.deployed[0].version, 'v0.10.112');
+
+  // 2. Zero active releases -> pipeline empty, deployed summary retained
+  const m0 = model(buildProdDataset(false));
+  assert.equal(m0.pipeline.length, 0, 'zero active releases must yield empty pipeline');
+  assert.equal(m0.actions.length, 0);
+  assert.equal(m0.deployed.length, 1);
+  assert.equal(m0.deployed[0].version, 'v0.10.112');
+
+  // 3. Multiple active + in-progress/failed/blocked back-merges + archived/rolled_back exclusions + error resilience
+  const multi = model({
+    releases: [
+      // Archived even with failed back_merge must be excluded
+      {
+        archived: true,
+        release: { release_id: 'REL-ARCH-BM', version: 'v0.9.0', state: 'released', zone: 'secure', workspace_id: 'nerv', updated_at: '2026-12-10T00:00:00Z' },
+        back_merge: { status: 'failed', reason: 'archived failure' }
+      },
+      // Rolled back with skipped back_merge must be excluded
+      {
+        archived: false,
+        release: { release_id: 'REL-RB', version: 'v0.10.109', state: 'rolled_back', zone: 'secure', workspace_id: 'nerv', updated_at: '2026-12-20T00:00:00Z' },
+        back_merge: { status: 'skipped' }
+      },
+      // Failed back-merge on released -> kept, ranked 0 (failed), stale readiness blockers ignored
+      {
+        archived: false,
+        release: { release_id: 'REL-BM-FAIL', version: 'v0.10.110', state: 'released', zone: 'secure', workspace_id: 'nerv', updated_at: '2026-12-28T00:00:00Z' },
+        readiness: { blockers: ['stale-pre-release-check'] },
+        back_merge: { status: 'failed', reason: 'merge conflict on main', attempts: 2 }
+      },
+      // Blocked back-merge on released -> kept, ranked 1 (blocked)
+      {
+        archived: false,
+        release: { release_id: 'REL-BM-BLOCK', version: 'v0.10.111', state: 'released', zone: 'secure', workspace_id: 'nerv', updated_at: '2026-12-29T00:00:00Z' },
+        back_merge: { status: 'blocked', reason: 'required check pending' }
+      },
+      // Running back-merge on released -> kept as active (rank 2), stale readiness blockers ignored, no action
+      {
+        archived: false,
+        release: { release_id: 'REL-BM-RUN', version: 'v0.10.112', state: 'released', zone: 'secure', workspace_id: 'nerv', updated_at: '2026-12-30T00:00:00Z' },
+        readiness: { blockers: ['stale-check'] },
+        back_merge: { status: 'running' }
+      },
+      // Active testing release (newest) -> kept as active (rank 2), ordered before older running back-merge
+      {
+        archived: false,
+        release: { release_id: 'REL-ACTIVE', version: 'v0.10.113', state: 'testing', zone: 'secure', workspace_id: 'nerv', updated_at: '2026-12-31T10:00:00Z' },
+        readiness: { blockers: [] }
+      }
+    ]
+  });
+  const ordered = context.prioritizeDashReleases(multi.pipeline);
+  assert.deepEqual(Array.from(ordered, r => r.version), ['v0.10.110', 'v0.10.111', 'v0.10.113', 'v0.10.112']);
+  assert.deepEqual(Array.from(ordered[0].blockers), [], 'terminal release kept for back-merge must not inherit stale readiness blockers');
+  assert.deepEqual(Array.from(ordered[3].blockers), [], 'running back-merge on released must not inherit stale readiness blockers');
+  assert.equal(multi.actions.length, 2, 'only failed and blocked back-merges create release actions');
+  assert.deepEqual(Array.from(multi.actions, a => a.target).sort(), ['REL-BM-BLOCK', 'REL-BM-FAIL']);
+
+  // 4. Error / empty payload resilience
+  const errModel = model({ releases: [], warnings: [], errors: ['releases'] });
+  assert.equal(errModel.pipeline.length, 0);
+  assert.equal(errModel.deployed.length, 0);
+  assert.equal(errModel.actions.length, 0);
 });

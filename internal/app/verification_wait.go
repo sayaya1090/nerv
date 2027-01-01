@@ -29,9 +29,7 @@ func prerequisiteScope(r delivery.Release, m delivery.TestMilestone) (string, bo
 			return "", false
 		}
 		p := r.TestSchedule[pos]
-		expected, ok := r.ExpectedCandidateForMilestone(p)
-		matches, _ := r.MilestoneVerificationMatchesCandidate(p)
-		if !ok || expected.CommitSHA == "" || p.Status != delivery.MilestonePassed || p.VerifiedSHA != expected.CommitSHA || !matches || p.VerificationHold != nil || hasUncheckedItems(p) || p.IndependentDeployment() && !p.ValidDeploymentProof(r, time.Now()) {
+		if len(prerequisiteIssues(r, p)) > 0 {
 			ready = false
 		}
 		// A predecessor may not have been dispatched when the wait was recorded.
@@ -43,6 +41,50 @@ func prerequisiteScope(r delivery.Release, m delivery.TestMilestone) (string, bo
 	}
 	raw, _ := json.Marshal(inputs)
 	return sha256Hex(raw), ready
+}
+
+func prerequisiteIssues(r delivery.Release, p delivery.TestMilestone) []string {
+	var issues []string
+	expected, ok := r.ExpectedCandidateForMilestone(p)
+	matches, _ := r.MilestoneVerificationMatchesCandidate(p)
+	if p.Status != delivery.MilestonePassed {
+		issues = append(issues, p.MilestoneID+" 통과 대기 ("+string(p.Status)+")")
+	}
+	if !ok || expected.CommitSHA == "" || p.VerifiedSHA != expected.CommitSHA || !matches {
+		issues = append(issues, p.MilestoneID+" 현재 후보 검증 누락 또는 불일치")
+	}
+	if p.VerificationHold != nil {
+		issues = append(issues, p.MilestoneID+" 검증 보류")
+	}
+	if p.IndependentDeployment() && !p.ValidDeploymentProof(r, time.Now()) {
+		issues = append(issues, p.MilestoneID+" 배포 증빙 누락 또는 만료")
+	}
+	for _, item := range p.Checklist {
+		if !item.Checked {
+			label := verificationLabel(r.Policy, p, item)
+			if selfDeployment(r, p) {
+				label = deployCheckLabel(item)
+			}
+			issues = append(issues, p.MilestoneID+"/"+item.ID+" 미확인 · "+label)
+		}
+	}
+	return issues
+}
+
+func prerequisiteReason(r delivery.Release, m delivery.TestMilestone) string {
+	var issues []string
+	for _, id := range m.VerificationHold.PrerequisiteIDs {
+		pos := slices.IndexFunc(r.TestSchedule, func(p delivery.TestMilestone) bool { return p.MilestoneID == id })
+		if pos < 0 {
+			issues = append(issues, id+" 선행 항목 없음")
+			continue
+		}
+		issues = append(issues, prerequisiteIssues(r, r.TestSchedule[pos])...)
+	}
+	if len(issues) == 0 {
+		return strings.Join(m.VerificationHold.PrerequisiteIDs, ", ") + " 후보 또는 검증 계획 변경"
+	}
+	return strings.Join(issues, " · ")
 }
 
 func waitingOnMilestones(m delivery.TestMilestone) bool {
@@ -138,7 +180,7 @@ func (s *Service) checkPrerequisiteUpdate(ctx context.Context, rel delivery.Rele
 	}
 	if waitingOnMilestones(m) && (status == delivery.MilestonePassed || status == delivery.MilestoneRunning) {
 		if !milestonesPassed(rel, m) {
-			return ErrInvalidReleaseState
+			return fmt.Errorf("%w: %s", ErrInvalidReleaseState, prerequisiteReason(rel, m))
 		}
 		current, events, err := s.LoadCaseWithEvents(ctx, m.VerificationCaseID)
 		if err != nil {

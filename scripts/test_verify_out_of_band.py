@@ -30,12 +30,23 @@ class OutOfBandTest(unittest.TestCase):
                 drill.drill(home, "a" * 40, "v0.0.1", chrome_bin=binary)
             run.assert_called_once()
             env = run.call_args.kwargs["env"]
+            self.assertEqual(env["HOME"], str(home))
+            self.assertEqual(env["TMPDIR"], str(home))
             self.assertEqual(env["CHROME_BIN"], str(binary))
             self.assertEqual(env["NERV_CHROME_PATH"], str(binary))
             self.assertEqual(env["MAC_CHROMIUM_TMPDIR"], str(home / "c"))
             self.assertEqual((home / "c").stat().st_mode & 0o777, 0o700)
             self.assertNotIn("GITHUB_TOKEN", env)
             self.assertNotIn("NERV_RESTART_CMD", env)
+
+    def test_preflight_reports_renderer_stage_only(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(drill, "record") as record, \
+                patch.object(drill.sp, "run") as run, patch.object(drill.platform, "system", return_value="Linux"):
+            run.return_value = drill.sp.CompletedProcess([], 1, stderr="private endpoint\nChrome DOM marker timeout\n")
+            with self.assertRaisesRegex(RuntimeError, "^DevTools preflight failed: Chrome DOM marker timeout$"):
+                drill.browser_preflight({}, Path(directory), Path("/bin/sh"))
+            self.assertEqual(run.call_args.kwargs["timeout"], 25)
+            record.assert_not_called()
 
     def test_browser_preflight_rejects_bad_paths(self):
         with tempfile.TemporaryDirectory() as directory:

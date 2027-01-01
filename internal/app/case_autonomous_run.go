@@ -692,22 +692,25 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		combinedReport := combineTurnReports(priorTurnReport, excerptText)
 		assessmentCell := workCell
 		var repairEvidence bool
+		var assessmentErr error
+		var publication *casePRTarget
 		assessTurn := func(hasChanges bool) {
 			if !waiting {
 				steps := check.beforePR(s.ListCaseSteps(c.ID, c.Zone, c.Zone))
-				waiting, incompleteReason = s.assessCaseTurn(ctx, c, directPrompt, combinedReport, steps, hasChanges, completionWorkflowContext{
-					repairEvidence: &repairEvidence, AutoPREnabled: usePR, PostMerge: check, turn: completionTurn{seat.SeatID, sessID, "case_solve", assessmentCell},
-				}, &out)
-				if !waiting && incompleteReason == "" {
-					if todoReason := unfinishedTodoReason(steps); todoReason != "" {
-						incompleteReason = todoReason
-						todoOnlyIncomplete = true
-					}
+				if incompleteReason = unfinishedTodoReason(steps); incompleteReason != "" {
+					todoOnlyIncomplete = true
+					return
 				}
+				publication, waiting, incompleteReason, assessmentErr = s.assessForDelivery(ctx, c, seat, prConn, directPrompt, combinedReport, steps, hasChanges, completionWorkflowContext{
+					branch: targetBranch, repairEvidence: &repairEvidence, AutoPREnabled: usePR, PostMerge: check, turn: completionTurn{seat.SeatID, sessID, "case_solve", assessmentCell},
+				}, &out)
 			}
 		}
 		if !workCell.RepoBacked {
 			assessTurn(false)
+			if assessmentErr != nil {
+				return s.holdCompletion(ctx, c, minutesElapsed, assessmentErr)
+			}
 		}
 		moved := false
 		if workCell.RepoBacked {
@@ -727,6 +730,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				}
 			}
 			if !waiting && hasChanges && incompleteReason == "" {
+				incompleteReason = unfinishedTodoReason(currentCriteria(s.ListCaseSteps(c.ID, c.Zone, c.Zone), check))
+				todoOnlyIncomplete = incompleteReason != ""
+			}
+			if !waiting && hasChanges && incompleteReason == "" {
 				if e := s.checkReleaseEvidence(ctx, c, completionTurn{seat.SeatID, sessID, "case_solve", committedCell}, targetBranch); e != nil {
 					incompleteReason = e.Error()
 					moved = errors.Is(e, errReleaseMoved)
@@ -736,24 +743,30 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			if incompleteReason == "" {
 				assessTurn(hasChanges)
 			}
-			if c.Repair != nil && !waiting && incompleteReason == "" {
+			if assessmentErr == nil && c.Repair != nil && !waiting && incompleteReason == "" {
 				if !hasChanges || committedCell.HeadSHA == "" {
 					incompleteReason = "수정 커밋이 없어 독립 검증을 시작할 수 없습니다"
 				} else if e := s.verifyRepair(ctx, c, committedCell); e != nil {
 					incompleteReason = e.Error()
 				}
 			}
-			if (waiting || incompleteReason != "") && hasChanges {
+			if (assessmentErr != nil || waiting || incompleteReason != "") && hasChanges {
 				if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
 					return AutonomousSolveResult{}, err
 				}
 				workCell = committedCell
 			}
+			if assessmentErr != nil {
+				if isPublicationBlock(assessmentErr) {
+					return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, assessmentErr.Error())
+				}
+				return s.holdCompletion(ctx, c, minutesElapsed, assessmentErr)
+			}
 			if incompleteReason == "" && !waiting && hasChanges && strings.TrimSpace(committedCell.HeadSHA) != "" {
 				integ := s.integrateAutonomousCommittedCell(
 					ctx, c, seat, sessID, "case_solve", committedCell, &checkpoint,
 					targetBranch, combinedReport, fmt.Sprintf("nerv(%s): integrate %s", c.ID, seat.SeatID),
-					prConn, prCreator, usePR, "", check,
+					prConn, prCreator, usePR, "", check, publication,
 				)
 				if integ.fatalErr != nil {
 					return AutonomousSolveResult{}, integ.fatalErr
@@ -814,7 +827,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		if todoOnlyIncomplete && !retried {
 			retried = true
 			priorTurnReport = combinedReport
-			turnPrompt = "구현 및 결과 검토는 완료되었으나 NERV 투두 체크리스트에 미완료 항목이 남아 있습니다:\n" + incompleteReason + "\n\n추가 코드 수정이 필요 없다면 실제로 완료된 항목을 update_todos로 모두 done 처리하고 마무리해 주세요."
+			turnPrompt = "NERV 투두 체크리스트에 미완료 항목이 남아 있습니다:\n" + incompleteReason + "\n\n위 항목만 확인하고 실제 완료한 항목의 상태와 증빙을 갱신하세요."
 			continue
 		}
 		break
@@ -895,7 +908,7 @@ func (s *Service) solveConsultationAttempt(ctx context.Context, c *caseflow.Case
 		} else if !turn.NeedsUserInput {
 			v, jErr := s.judgeCaseCompletion(ctx, c, request, turn.Findings, result.Steps, false, completionWorkflowContext{turn: completionTurn{seat.SeatID, session, "uphill_consult", turn.cell}})
 			if jErr != nil {
-				verdict = port.Judgment{Verdict: "incomplete", Reason: "완료 평가 실패: " + jErr.Error()}
+				return s.holdCompletion(ctx, c, 0, jErr)
 			} else {
 				verdict = v
 			}

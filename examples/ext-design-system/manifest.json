@@ -1,0 +1,16 @@
+{
+  "contract_version": 1,
+  "sdk_version": "1.0.0",
+  "kind": "external",
+  "id": "ext-design-system",
+  "version": "1.0.0",
+  "source": "local",
+  "key_id": "development",
+  "artifact_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "installation": "workspace",
+  "runtime": "wasm",
+  "ui_mode": "design_system",
+  "extensions": ["api.read", "ui.iframe", "ui.design_system"],
+  "permissions": ["workspace.read"],
+  "data_version": 1
+}

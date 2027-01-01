@@ -15,6 +15,7 @@ func TestDecisionResolveDispatch(t *testing.T) {
 		{caseflow.KindCasePropose, "", "admit_case", true},
 		{caseflow.KindCasePropose, "", "defer", false},
 		{caseflow.KindRetriesExhausted, "", "retry_autonomous", true},
+		{caseflow.KindRetriesExhausted, "", "hold", false},
 		{caseflow.KindBudgetTripped, "autonomous_time", "extend_15m", true},
 		{caseflow.KindBudgetTripped, "tokens", "extend_15m", false},
 		{caseflow.KindProtectedPaths, "", "approve", true},

@@ -57,17 +57,17 @@ func TestHandleTelemetryOrgImpact_AuthValidationAndJSON(t *testing.T) {
 	reqUnauth := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/api/telemetry/org-impact?zone=secure", nil)
 	recUnauth := httptest.NewRecorder()
 	srv.ServeHTTP(recUnauth, reqUnauth)
-	if recUnauth.Code != http.StatusUnauthorized && recUnauth.Code != http.StatusForbidden {
-		t.Fatalf("expected 401/403 for unauthenticated request, got %d", recUnauth.Code)
+	if recUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated request, got %d", recUnauth.Code)
 	}
 
-	// 2. Invalid window_days returns 400.
+	// 2. Invalid window_days cannot revive the retired endpoint.
 	reqBad := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/api/telemetry/org-impact?zone=secure&window_days=abc", nil)
 	reqBad.Header.Set("Authorization", "Bearer tok-sec-impact")
 	recBad := httptest.NewRecorder()
 	srv.ServeHTTP(recBad, reqBad)
-	if recBad.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for invalid window_days, got %d (%s)", recBad.Code, recBad.Body.String())
+	if recBad.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for invalid window_days, got %d (%s)", recBad.Code, recBad.Body.String())
 	}
 
 	// 3. Authentication alone cannot grant access to an absent analysis provider.
@@ -75,7 +75,7 @@ func TestHandleTelemetryOrgImpact_AuthValidationAndJSON(t *testing.T) {
 	reqOK.Header.Set("Authorization", "Bearer tok-sec-impact")
 	recOK := httptest.NewRecorder()
 	srv.ServeHTTP(recOK, reqOK)
-	if recOK.Code != http.StatusForbidden {
+	if recOK.Code != http.StatusNotFound {
 		t.Fatalf("absent analysis provider: %d", recOK.Code)
 	}
 }

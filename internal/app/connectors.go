@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -321,4 +322,26 @@ func (s *Service) ResolveCaseExternalLinks(c *caseflow.Case, issues map[string]d
 		appendUniq(delivery.ResolveExternalLinks(iss.ExternalRef, iss.ExternalURL, iss.ExternalPRRefs, iss.ExternalPRURLs, origins))
 	}
 	return links
+}
+
+// PluginSource checks host configuration only. No connector handle is sent to a guest.
+func (s *Service) PluginSource(ws, repo, name, target string) (port.ExternalConnector, bool) {
+	w, ok := s.Workspace(ws)
+	c := s.connectorsSnapshot()[name]
+	if !ok || name == "" || target == "" || !slices.Contains(w.Repositories, repo) || !slices.Contains(w.Connectors, name) || c == nil || c.Name() != name || c.Zone() != zone.Secure || c.Target() != target || s.enforceConnectorOutboundReadPolicy(c, zone.Secure) != nil {
+		return nil, false
+	}
+	return c, true
+}
+
+func (s *Service) PermitPluginRead(ctx context.Context, ws, repo, target string) bool {
+	if !s.permits(zone.Secure, ws, port.RepositoryAccess, port.ConnectorAccess) {
+		return false
+	}
+	p, ok := s.cells.(port.WorkBranchPusher)
+	if !ok {
+		return false
+	}
+	slug, err := p.RemoteRepoSlug(ctx, repo)
+	return err == nil && slug != "" && strings.EqualFold(slug, target)
 }

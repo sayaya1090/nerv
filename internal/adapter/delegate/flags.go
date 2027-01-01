@@ -141,34 +141,14 @@ func (claudeStrategy) consultArgs(workdir, jsonSchemaPath, model string) []strin
 	return args
 }
 
-func (codexStrategy) consultArgs(workdir, jsonSchemaPath, model string) []string {
-	args := []string{"exec", "--json", "-C", workdir, "--sandbox", "read-only", "--ephemeral"}
-	if model != "" {
-		args = append(args, "--model", model)
-	}
-	if jsonSchemaPath != "" {
-		args = append(args, "--output-schema", jsonSchemaPath)
-	}
-	return args
+func (codexStrategy) consultArgs(cwd, schema, model string) []string {
+	return bundled["codex"].Args(false, cwd, schema, model, 0)
 }
-
-func (magiStrategy) consultArgs(workdir, jsonSchemaPath, model string) []string {
-	args := []string{"-p", "-", "-output", "json", "-profile", "safe", "-permission", "deny"}
-	if model != "" {
-		args = append(args, "-model", model)
-	}
-	return args
+func (magiStrategy) consultArgs(cwd, schema, model string) []string {
+	return bundled["magi"].Args(false, cwd, schema, model, 0)
 }
-
-func (openCodeStrategy) consultArgs(workdir, jsonSchemaPath, model string) []string {
-	// Use --agent build (with NERV's OS read-only sandbox and ErrConsultMutatedTree
-	// tree-hash guard) instead of --agent plan so resident OpenCode sessions do not
-	// imprint plan-mode refusals into conversation history across Consult -> Execute.
-	args := []string{"run", "--standalone", "--archived", "--agent", "build", "--format", "json"}
-	if model != "" {
-		args = append(args, "--model", model)
-	}
-	return args
+func (openCodeStrategy) consultArgs(cwd, schema, model string) []string {
+	return bundled["opencode"].Args(false, cwd, schema, model, 0)
 }
 
 func BuildVerifyArgs(harness, verifyCellPath, jsonSchemaPath string) ([]string, error) {
@@ -216,29 +196,12 @@ func (claudeStrategy) executeArgs(cellPath string, maxBudgetUSD float64, maxMinu
 	return args
 }
 
-func (codexStrategy) executeArgs(cellPath string, maxBudgetUSD float64, maxMinutes int, model string) []string {
-	args := []string{"exec", "--json", "-C", cellPath, "-c", "approval_policy=\"never\"", "--sandbox", "workspace-write"}
-	if model != "" {
-		args = append(args, "--model", model)
-	}
-	return args
+func (codexStrategy) executeArgs(cwd string, _ float64, minutes int, model string) []string {
+	return bundled["codex"].Args(true, cwd, "", model, minutes)
 }
-
-func (magiStrategy) executeArgs(cellPath string, maxBudgetUSD float64, maxMinutes int, model string) []string {
-	args := []string{"-daemon", "-client-owned", "-profile", "standard"}
-	if model != "" {
-		args = append(args, "-model", model)
-	}
-	if maxMinutes > 0 {
-		args = append(args, "-time-budget", fmt.Sprintf("%dm", maxMinutes))
-	}
-	return args
+func (magiStrategy) executeArgs(cwd string, _ float64, minutes int, model string) []string {
+	return bundled["magi"].Args(true, cwd, "", model, minutes)
 }
-
-func (openCodeStrategy) executeArgs(cellPath string, maxBudgetUSD float64, maxMinutes int, model string) []string {
-	args := []string{"run", "--standalone", "--archived", "--agent", "build", "--auto", "--format", "json"}
-	if model != "" {
-		args = append(args, "--model", model)
-	}
-	return args
+func (openCodeStrategy) executeArgs(cwd string, _ float64, minutes int, model string) []string {
+	return bundled["opencode"].Args(true, cwd, "", model, minutes)
 }

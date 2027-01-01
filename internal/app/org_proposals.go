@@ -131,7 +131,6 @@ type OrgDiagnosisRequest struct {
 	RepoIDs     []string        `json:"repo_ids,omitempty"`
 	WindowDays  int             `json:"window_days,omitempty"`
 	MinSamples  int             `json:"min_samples,omitempty"`
-	UseJudge    *bool           `json:"use_judge,omitempty"`
 	Now         time.Time       `json:"-"`
 }
 
@@ -238,19 +237,19 @@ func slugifyAreaToSeatID(area string) string {
 	return strings.Join(parts, "-")
 }
 
-// DiagnoseOrgOptimization calls ComputeOrgCoupling directly to evaluate directional co-change coupling,
-// seat load, handoffs, wait times, rework, and cache/compaction usage, optionally enriches with Judge
-// using ONLY authorized scope summaries, cross-checks against host data, and returns a read-only
-// 3-alternative comparison without mutating any config or ledger.
+// DiagnoseOrgOptimization binds the two providers' results to the scoped
+// ledger and prepares a draft without mutating config, seats or proposals.
 func (s *Service) DiagnoseOrgOptimization(ctx context.Context, req OrgDiagnosisRequest) (OrgDiagnosisResult, error) {
 	if !req.Zone.Valid() {
 		return OrgDiagnosisResult{}, zone.ErrInvalidZone
+	}
+	if req.Analysis == nil || req.Analyze == nil {
+		return OrgDiagnosisResult{}, ErrCapabilityDenied
 	}
 	now := req.Now
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-
 	s.cfgMu.RLock()
 	policy := s.orgOptPolicy
 	endpointsCopy := slices.Clone(s.endpoints)
@@ -419,77 +418,8 @@ func (s *Service) DiagnoseOrgOptimization(ctx context.Context, req OrgDiagnosisR
 		evidenceRefs = slices.Clone(coupling.CaseRefs)
 	}
 
-	// Optional Judge enrichment receiving FULL scoped coupling/load/handoff summary.
-	judgeUsed := false
-	judgeWarning := ""
-	useJudge := req.UseJudge == nil || *req.UseJudge
-	if useJudge {
-		s.cfgMu.RLock()
-		judge := s.judges[req.Zone]
-		s.cfgMu.RUnlock()
-		if judge != nil {
-			prompt := "Evaluate agent organization optimization strictly from the provided deterministic coupling, handoff, wait, rework, and usage snapshot. " +
-				"Compare three alternatives (keep_current, multi_session, provision_seat). " +
-				"Return verdict as one of keep|multi_session|provision_seat|merge_scope|reassign_scope, " +
-				"reason as concise rationale, and ids as suggested domain seat IDs."
-			jResp, jErr := judge.Judge(ctx, prompt, map[string]any{
-				"scope":                 coupling.Zone,
-				"workspace_id":          coupling.WorkspaceID,
-				"snapshot_id":           coupling.SnapshotID,
-				"confirmed_samples":     coupling.ConfirmedCaseSamples,
-				"missing_coverage_rate": coupling.MissingCoverageRate,
-				"domains":               coupling.Domains,
-				"coupling_pairs":        coupling.CouplingPairs,
-				"seats":                 coupling.Seats,
-				"handoffs":              coupling.Handoffs,
-				"counter_evidence":      counterEvidence,
-			})
-			if jErr != nil {
-				judgeWarning = "judge unavailable; fell back to deterministic coupling metrics: " + jErr.Error()
-			} else {
-				judgeUsed = true
-				if strings.TrimSpace(jResp.Reason) != "" {
-					summary = strings.TrimSpace(jResp.Reason)
-					draftRationale = summary
-				}
-				switch strings.ToLower(strings.TrimSpace(jResp.Verdict)) {
-				case OrgActionProvisionSeat, OrgActionMultiSession, OrgActionMergeScope, OrgActionReassignScope, OrgActionKeep:
-					recommended = strings.ToLower(strings.TrimSpace(jResp.Verdict))
-					for i := range alts {
-						alts[i].Recommended = (recommended == OrgActionKeep && alts[i].Option == "keep_current") ||
-							(recommended == OrgActionMultiSession && alts[i].Option == "multi_session") ||
-							(recommended == OrgActionProvisionSeat && alts[i].Option == "provision_seat")
-					}
-				}
-				// Reconcile draft config with the final Judge verdict so stale seat drafts never linger.
-				switch recommended {
-				case OrgActionKeep:
-					draftCfg = OrgSeatChangeConfig{Zone: req.Zone}
-					draftTitle = "현행 에이전트 구성 유지 검토"
-				case OrgActionMultiSession:
-					draftCfg = OrgSeatChangeConfig{Zone: req.Zone}
-					draftCfg.SeatID = decision.Overloaded
-					draftTitle = "기존 에이전트 멀티세션 병렬 실행 검토"
-				case OrgActionProvisionSeat:
-					if len(jResp.IDs) > 0 && strings.TrimSpace(jResp.IDs[0]) != "" {
-						draftCfg.SeatID = strings.TrimSpace(jResp.IDs[0])
-						draftTitle = "신규 에이전트 생성 제안 — " + draftCfg.SeatID
-					}
-					if draftCfg.Zone == "" {
-						draftCfg.Zone = req.Zone
-					}
-				case OrgActionMergeScope, OrgActionReassignScope:
-					if len(jResp.IDs) > 0 && strings.TrimSpace(jResp.IDs[0]) != "" {
-						draftCfg.SeatID = strings.TrimSpace(jResp.IDs[0])
-					}
-					draftTitle = "에이전트 담당 영역 조정 제안"
-				}
-			}
-		} else {
-			judgeWarning = "no judge configured for zone; deterministic coupling metrics and manual drafting remain available"
-		}
-	}
-
+	// The signed provider owns the verdict. The host only binds it to scoped
+	// identifiers and validates the proposed configuration for approval.
 	scope := OrgProposalScope{
 		NodeID:      coupling.NodeID,
 		Zone:        coupling.Zone,
@@ -521,7 +451,6 @@ func (s *Service) DiagnoseOrgOptimization(ctx context.Context, req OrgDiagnosisR
 		ConfigHash:         ComputeOrgConfigHash(draftCfg),
 		State:              OrgProposalStateOpen,
 		TargetNode:         coupling.NodeID,
-		JudgeUsed:          judgeUsed,
 	}
 	if recommended == OrgActionProvisionSeat || recommended == OrgActionMergeScope || recommended == OrgActionReassignScope {
 		issues := validateProposedOrgConfig(draftCfg, req.Zone, endpointsCopy, reposCopy)
@@ -539,8 +468,6 @@ func (s *Service) DiagnoseOrgOptimization(ctx context.Context, req OrgDiagnosisR
 		SampleCases:       coupling.ConfirmedCaseSamples,
 		SeatCaseCounts:    seatCaseCounts,
 		ConfirmedCaseRefs: coupling.CaseRefs,
-		JudgeUsed:         judgeUsed,
-		JudgeWarning:      judgeWarning,
 		RecommendedAction: recommended,
 		Summary:           summary,
 		Alternatives:      alts,

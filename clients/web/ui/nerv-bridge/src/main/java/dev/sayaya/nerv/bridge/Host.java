@@ -108,8 +108,6 @@ public final class Host {
     public static native void saveTeamRoles(String zone, double revision, String text);
     public static native void saveJudge(String zone, String delegate, String model, String issueFeaturesCsv, boolean delete);
     public static native void diagnoseRoleGaps(String zone, JsonCallback onDone);
-    public static native void loadOrgImpact(String provisionId, int windowDays, JsonCallback onDone);
-    public static native void diagnoseOrgOptimization(String bodyJson, JsonCallback onDone);
     public static native void submitOrgProposal(String bodyJson, JsonCallback onDone);
     public static native void decideOrgProposal(String proposalId, String bodyJson, JsonCallback onDone);
     public static native void provisionOrgProposal(String proposalId, String bodyJson, JsonCallback onDone);
@@ -128,6 +126,7 @@ public final class Host {
     public static native void deleteSchedulerRoutine(String routineId, JsonCallback onDone);
     public static native void runSchedulerRoutine(String routineId, JsonCallback onDone);
     public static native void saveSettings(String settingsJson);
+    public static native void manageOpenCodex(String bodyJson, JsonCallback onDone);
     public static native void runDoctor(JsonCallback onResult);
     public static native void triageIssues(String bodyJson);
     public static native void proposeIssues(String bodyJson);
@@ -154,4 +153,5 @@ public final class Host {
     public static native String sortCompanionIds(String zone, String workspaceId, String seatIdsJson);
     public static native String reorderCompanionIds(String zone, String workspaceId, String allKnownJson, String visibleJson, String movedId, String targetIdOrDelta);
     public static native void onCompanionOrderChange(CleanupCallback onChanged);
+    public static native void animateHeightChange(elemental2.dom.HTMLElement el, CleanupCallback mutate);
 }

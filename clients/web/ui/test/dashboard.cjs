@@ -146,21 +146,18 @@ async function check(browser, width) {
         : (w.top < f.top && f.top < a.top && f.top < r.top);
     }, {vw:width});
     assert.equal(topOrderOk, true, 'unexpected dashboard section order');
-    assert.equal(await board.locator('.dash-actions .dash-bottleneck-summary').count(), 1, 'CASE-NERV-1501: bottleneck distribution summary must render');
-    assert.equal(await board.locator('.dash-actions .dash-action-quick-btn, .dash-actions .dash-action-retry-btn').count(), 0, 'CASE-NERV-1501: per-row shortcut buttons must be removed');
-    assert.equal(await page.locator('.dash-actions article').count(), 3, 'CASE-NERV-1501: top 3 compact urgent bottleneck snapshots');
-    assert.equal(await board.locator('.dash-actions .dash-actions-overflow-link').count(), 1, '4th action must fold into single inbox overflow link');
-    assert.match(await page.locator('.dash-actions article').first().innerText(),/conflict/);
-    assert.equal(await page.locator('.dash-actions article').first().getAttribute('data-tone'), 'error');
-    assert.match(await board.innerText(),/×2/);
-    // CASE-NERV-967: no ×1 or empty — placeholder in actions; meaningful timestamp label present; no card overflow on 360px/1440px
+    assert.equal(await board.locator('.dash-actions .dash-bottleneck-summary').count(), 1, 'CASE-NERV-1528: pure bottleneck summary must render');
+    assert.equal(await board.locator('.dash-actions .dash-bottleneck-kpi').count(), 4, 'CASE-NERV-1528: 4 bottleneck KPI tiles (total, urgent, longest wait, affected)');
+    assert.equal(await board.locator('.dash-actions .dash-bottleneck-cat').count(), 3, 'CASE-NERV-1528: 3 bottleneck category breakdown rows');
+    assert.equal(await board.locator('.dash-actions .dash-action-quick-btn, .dash-actions .dash-action-retry-btn').count(), 0, 'CASE-NERV-1528: per-row shortcut buttons must be removed');
+    assert.equal(await page.locator('.dash-actions article, .dash-actions .dash-row, .dash-actions .dash-bottleneck-row').count(), 0, 'CASE-NERV-1528: individual action rows must be completely removed');
+    assert.equal(await board.locator('.dash-actions .dash-actions-overflow-link').count(), 0, 'CASE-NERV-1528: overflow list link must be removed in favor of single header inbox link');
+    assert.equal(await board.locator('.dash-actions .dash-section-head a[href*="/inbox"]').count(), 1, 'CASE-NERV-1528: single Decision inbox entry link in header');
     const actionsText = await page.locator('.dash-actions').innerText();
-    assert.doesNotMatch(actionsText,/×1|·\s*—/);
-    assert.match(actionsText,/최근 발생|Last occurred/i);
-    assert.match(actionsText,/영향 대상 4건|4 affected/i);
-    assert.match(actionsText,/\+1건 전체 보기|\+1 more/i);
-    const actionClipped = await page.locator('.dash-actions article').evaluateAll(cards => cards.some(c => c.scrollWidth > c.clientWidth + 1));
-    assert.equal(actionClipped,false,'dashboard action card must not clip horizontally at width ' + width);
+    assert.equal(await board.locator('.dash-actions .dash-bottleneck-kpi[data-metric="affected"] .dash-bottleneck-kpi-val').innerText(), '4');
+    assert.match(actionsText, /배포·병합 실패|Deploy\/merge failures/i);
+    const actionsClipped = await page.locator('.dash-actions .dash-bottleneck-summary').evaluateAll(cards => cards.some(c => c.scrollWidth > c.clientWidth + 1));
+    assert.equal(actionsClipped, false, 'dashboard bottleneck summary must not clip horizontally at width ' + width);
     assert.doesNotMatch(await board.innerText(),/WRONG|FOREIGN|EXPIRED-|DELIVERED-/);
     await board.locator('.workload-deck [aria-expanded="false"]').first().click();
     const workload = await board.locator('#companion-workloads-panel').textContent();
@@ -170,26 +167,29 @@ async function check(browser, width) {
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
     const columns = await page.locator('.dash-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
     assert.equal(columns,width<=430?1:2);
-    // CASE-NERV-1499 + CASE-NERV-1501: Releases card focuses on active working releases with current stage highlight, gate progress, and next action; Work Flow shows 7-day trend
+    // CASE-NERV-1528: Single top-priority active release focus board + 1-line compact summary strip for remaining releases
     assert.equal(await page.locator('.dash-release-group[data-release-group="active"]').count(), 1);
-    assert.ok((await page.locator('.dash-releases .dash-release-card').count()) >= 1);
-    assert.ok((await page.locator('.dash-releases .dash-release-current-stage').count()) >= 1);
-    assert.ok((await page.locator('.dash-stage-bar .dash-stage-node[data-current="true"]').count()) >= 1);
-    assert.ok((await page.locator('.dash-releases .dash-release-next-action').count()) >= 1);
+    assert.equal(await page.locator('.dash-releases .dash-release-focus').count(), 1, 'CASE-NERV-1528: exactly 1 top-priority active release focus board');
+    assert.equal(await page.locator('.dash-releases .dash-release-card').count(), 1, 'CASE-NERV-1528: no multi-card release list');
+    assert.equal(await page.locator('.dash-releases .dash-release-metric-card').count(), 3, 'CASE-NERV-1528: focus board shows 3 metric cards (gates, cases, PRs)');
+    assert.equal(await page.locator('.dash-releases .dash-release-current-stage').count(), 1);
+    assert.equal(await page.locator('.dash-stage-bar .dash-stage-node[data-current="true"]').count(), 1);
+    assert.equal(await page.locator('.dash-releases .dash-release-next-action').count(), 1);
+    assert.equal(await page.locator('.dash-releases .dash-release-others-strip').count(), 1, 'CASE-NERV-1528: remaining active releases fold into 1-line summary strip');
+    assert.ok((await page.locator('.dash-releases .dash-release-other-chip').count()) >= 1, 'CASE-NERV-1528: remaining releases appear as compact version chips');
+    assert.equal(await page.locator('.dash-releases .dash-release-more-fold').count(), 0, 'CASE-NERV-1528: old multi-card fold details must be removed');
     assert.equal(await page.locator('.dash-flow .dash-flow-trend[data-flow-trend="7d"]').count(), 1);
     assert.equal(await page.locator('.dash-flow .dash-trend-col').count(), 7);
-    // CASE-NERV-1132: MD3 linear progress + semantic state badge + compact overflow fold + mobile blocker chip
+    // MD3 linear progress + semantic state badge on focus board
     const gateBar = board.locator('.dash-gate-progress md-linear-progress.dash-gate-bar').first();
     assert.equal(await gateBar.getAttribute('data-total'),'4');
     assert.equal(await gateBar.getAttribute('data-passed'),'3');
     assert.equal(await gateBar.getAttribute('data-tone'),'blocked');
-    assert.equal(await board.locator('.dash-gate-unknown').count(),1);
-    assert.ok((await board.locator('.dash-release-state-badge[data-tone]').count()) >= 2);
+    assert.equal(await board.locator('.dash-release-state-badge[data-tone]').count(), 1);
     assert.ok((await board.locator('.dash-stage-bar .dash-stage-node').count()) >= 2);
     assert.ok((await board.locator('.dash-stage-bar .dash-stage-node[data-tone="blocked"]').count()) >= 1);
     assert.equal(await board.locator('.dash-rails, .dash-rail-row').count(), 0, 'duplicate companion activity rails must be removed from /dashboard');
     assert.equal(await board.locator('.dash-hill, .dash-hill-svg').count(), 0, 'hill chart must be removed from /dashboard');
-    assert.ok((await board.locator('.dash-release-more-fold').count()) >= 1, 'extra live stages or candidate releases must fold compactly');
     if (width <= 430) {
       const orderOk = await page.evaluate(() => {
         const a = document.querySelector('.dash-actions')?.getBoundingClientRect();
@@ -197,7 +197,6 @@ async function check(browser, width) {
         return Boolean(a && r && a.top < r.top);
       });
       assert.equal(orderOk, true, 'mobile dashboard must display actions before releases');
-      assert.equal(await board.locator('.dash-blocker-mobile-chip').first().isVisible(), false);
       assert.equal(await board.locator('.dash-blocker-desktop-list').first().isVisible(), true);
       assert.equal(await board.locator('.dash-blocker-item').first().isVisible(), true);
     }
@@ -274,7 +273,8 @@ async function check(browser, width) {
     await page.locator('.dash-top .dash-refresh-btn').click();
     await board.locator('[data-dash-top-alert]').waitFor({state:'hidden'});
     await board.locator('#dash-sync').filter({hasText:/As of|조회 기준/}).waitFor();
-    assert.equal(await page.locator('.dash-actions article').count(),3);
+    assert.equal(await page.locator('.dash-actions article').count(), 0);
+    assert.equal(await page.locator('.dash-actions .dash-bottleneck-kpi[data-metric="total"] .dash-bottleneck-kpi-val').innerText(), '3');
     assert.doesNotMatch(await board.innerText(),/conflict/);
     if (width === 360 || width === 1440) {
       await page.evaluate(()=>window.NervConsole.go('/dashboard'));
@@ -296,7 +296,7 @@ async function check(browser, width) {
       withFailedKpi = true;
       await refresh.click();
       await metric('failed').and(page.locator('[data-tone="error"]')).waitFor();
-      await board.locator('.dash-actions article').first().waitFor();
+      await board.locator('.dash-actions .dash-bottleneck-summary').waitFor();
       // Verify WCAG AA contrast ratios (>= 4.5:1 text, >= 3.0:1 progress indicator) in both light and dark themes
       for (const theme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme: theme });
@@ -335,9 +335,9 @@ async function check(browser, width) {
             const st = getComputedStyle(badge);
             results.push({ kind: `release-badge:${badge.dataset.tone}`, ratio: Number(ratio(parseColor(st.color), parseColor(st.backgroundColor)).toFixed(2)), min: 4.5 });
           }
-          for (const badge of document.querySelectorAll('.dash-actions .dash-priority-badge')) {
-            const st = getComputedStyle(badge);
-            results.push({ kind: `action-badge:${badge.dataset.tone}`, ratio: Number(ratio(parseColor(st.color), parseColor(st.backgroundColor)).toFixed(2)), min: 4.5 });
+          for (const tile of document.querySelectorAll('.dash-actions .dash-bottleneck-kpi, .dash-actions .dash-bottleneck-cat[data-zero="false"]')) {
+            const st = getComputedStyle(tile);
+            results.push({ kind: `bottleneck:${tile.dataset.metric || tile.dataset.category}:${tile.dataset.tone}`, ratio: Number(ratio(parseColor(st.color), parseColor(st.backgroundColor)).toFixed(2)), min: 4.5 });
           }
           for (const bar of document.querySelectorAll('.dash-releases md-linear-progress.dash-gate-bar')) {
             const st = getComputedStyle(bar);
@@ -369,7 +369,8 @@ async function check(browser, width) {
       await page.evaluate(()=>window.NervConsole.go('/dashboard'));
       await board.waitFor();
       assert.equal(calls,before);
-      assert.equal(await page.locator('.dash-actions article').count(),1);
+      assert.equal(await page.locator('.dash-actions article').count(), 0);
+      assert.equal(await page.locator('.dash-actions .dash-bottleneck-kpi[data-metric="total"] .dash-bottleneck-kpi-val').innerText(), '1');
     }
     assert.deepEqual(errors,[]);
     console.log('PASS dashboard',width);

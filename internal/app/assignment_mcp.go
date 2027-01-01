@@ -318,12 +318,19 @@ func (g *peerGroup) submitResult(ctx context.Context, args json.RawMessage) (any
 	id := sha256Hex([]byte(strings.Join([]string{g.c.ID, g.owner.SeatID, g.session, g.step, a.Key}, "\x00")))
 	result := AssignmentResult{ID: id, Step: g.step, Seat: g.owner.SeatID, Session: g.session, RunID: g.runID, TodoID: a.TodoID, Report: g.svc.redactObservabilityText(a.Report)}
 	for {
-		evs, err := g.svc.store.ReadCase(ctx, g.c.ID, 0)
+		fresh, evs, err := g.svc.LoadCaseWithEvents(ctx, g.c.ID)
 		if err != nil {
 			return nil, err
 		}
 		for _, old := range AssignmentResults(evs) {
 			if old.ID == id {
+				if fresh.ApprovedDefects != "" {
+					turn := completionTurn{g.owner.SeatID, g.session, g.step, g.cell}
+					current := g.svc.completionBinding(ctx, fresh, turn, g.svc.operatorAnswers(fresh, evs, turn))
+					if old.Binding == nil || old.Binding.Scope != current.Scope {
+						return nil, errors.New("scope changed: reverify and submit with a new key")
+					}
+				}
 				if old.Report != result.Report || old.TodoID != result.TodoID {
 					return nil, errors.New("result key already used with different contents")
 				}
@@ -353,7 +360,7 @@ func (g *peerGroup) submitResult(ctx context.Context, args json.RawMessage) (any
 			return nil, errors.New("case no longer exists")
 		}
 		turn := completionTurn{g.owner.SeatID, g.session, g.step, g.cell}
-		binding := g.svc.completionBinding(ctx, g.c, turn, g.svc.operatorAnswers(g.c, evs, turn))
+		binding := g.svc.completionBinding(ctx, fresh, turn, g.svc.operatorAnswers(fresh, evs, turn))
 		binding.Criterion = criterionHash(g.svc.ListCaseSteps(g.c.ID, g.c.Zone, g.c.Zone), g.step, a.TodoID)
 		if g.cell.ReleaseCheckout != nil && binding.Revision == "" {
 			return nil, errors.New("cannot bind result to release tree")
