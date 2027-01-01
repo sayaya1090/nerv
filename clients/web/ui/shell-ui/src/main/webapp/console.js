@@ -2977,9 +2977,6 @@
                     }
                   };
                   if (msg.type === "nerv:mount-failed") {
-                    // The route is removed even though the catalog revision is unchanged.
-                    // Let the next authenticated sync register a fresh instance.
-                    lastSyncedKey = "";
                     rollback();
                     return;
                   }
